@@ -1,0 +1,11 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+Package.resolved
+*.png
+*.mp4
+*.jsonl
+!research/**/*.png

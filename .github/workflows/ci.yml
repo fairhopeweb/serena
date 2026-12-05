@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (Swift 6.4 via swiftly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Swift 6.4 toolchain via swiftly
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.4"
+
+      - name: Verify toolchain
+        run: swift --version
+
+      - name: Run Serena checks (format lint, legacy-import guard, build, test)
+        run: bash scripts/check.sh
+
+  macos:
+    name: macOS (Swift 6.4)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Serena checks
+        run: bash scripts/check.sh
