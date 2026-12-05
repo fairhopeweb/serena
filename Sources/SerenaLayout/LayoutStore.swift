@@ -1,0 +1,368 @@
+/// Leaf intrinsic measurement callback invoked during layout for leaf nodes without children.
+///
+/// Receives `(nodeID, availableContentWidth, availableContentHeight)` and returns the intrinsic
+/// content `(width, height)` in points (excluding padding and border). Passing `nil` on an axis
+/// indicates unconstrained measurement along that axis.
+public typealias LeafMeasure = (LayoutNodeID, Float?, Float?) -> SIMD2<Float>
+
+/// Pure-Swift retained layout arena backed exclusively by Swift 6.4 `UniqueArray` buffers.
+///
+/// Stores dense `RetainedSlot`s, flat child slices, grid templates, incremental dirty caches,
+/// solver scratch stacks, and zero-ARC explanation records with no CoW checks or ARC traffic
+/// in the hot layout solvers.
+public struct LayoutStore: ~Copyable, Sendable {
+  internal static let noIndex: UInt32 = .max
+  internal static let maxSolveDepth = 512
+
+  internal var slots: UniqueArray<RetainedSlot>
+  internal var freeSlots: UniqueArray<UInt32>
+  internal var childArena: UniqueArray<UInt32>
+  internal var gridTemplates: UniqueArray<GridTemplateEntry>
+  internal var freeGridTemplates: UniqueArray<UInt32>
+  internal var gridTrackArena: UniqueArray<GridTrack>
+  internal var explanations: UniqueArray<ExplanationRecord>
+
+  // Stack-segmented reusable solver scratch arenas (zero heap allocations in steady state).
+  internal var flexItemsScratch: UniqueArray<FlexItem>
+  internal var flexLinesScratch: UniqueArray<FlexLine>
+  internal var gridItemsScratch: UniqueArray<GridItemState>
+  internal var gridTracksScratch: UniqueArray<GridTrackState>
+  internal var gridOccupiedScratch: UniqueArray<UInt8>
+
+  public private(set) var liveNodeCount: Int
+  public internal(set) var lastCacheHitCount: Int
+  public internal(set) var lastComputedNodeCount: Int
+  internal var liveChildLinks: Int
+  internal var liveGridTracks: Int
+  internal var solveDepth: Int
+
+  public init(capacity: Int = 32) {
+    let cap = max(4, capacity)
+    self.slots = UniqueArray<RetainedSlot>(capacity: cap)
+    self.freeSlots = UniqueArray<UInt32>(capacity: 8)
+    self.childArena = UniqueArray<UInt32>(capacity: cap)
+    self.gridTemplates = UniqueArray<GridTemplateEntry>(capacity: 4)
+    self.freeGridTemplates = UniqueArray<UInt32>(capacity: 4)
+    self.gridTrackArena = UniqueArray<GridTrack>(capacity: 16)
+    self.explanations = UniqueArray<ExplanationRecord>(capacity: cap)
+    self.flexItemsScratch = UniqueArray<FlexItem>(capacity: 32)
+    self.flexLinesScratch = UniqueArray<FlexLine>(capacity: 8)
+    self.gridItemsScratch = UniqueArray<GridItemState>(capacity: 32)
+    self.gridTracksScratch = UniqueArray<GridTrackState>(capacity: 16)
+    self.gridOccupiedScratch = UniqueArray<UInt8>(capacity: 64)
+    self.liveNodeCount = 0
+    self.lastCacheHitCount = 0
+    self.lastComputedNodeCount = 0
+    self.liveChildLinks = 0
+    self.liveGridTracks = 0
+    self.solveDepth = 0
+  }
+
+  /// Adds a new layout node with the given style and returns its dense `LayoutNodeID`.
+  public mutating func addNode(style: CompactStyle = CompactStyle()) -> LayoutNodeID {
+    liveNodeCount += 1
+    if let reused = freeSlots.popLast() {
+      let idx = Int(reused)
+      slots[idx] = RetainedSlot.make(style: style)
+      explanations[idx] = .empty
+      return LayoutNodeID(rawValue: reused)
+    }
+    let raw = UInt32(slots.count)
+    slots.append(RetainedSlot.make(style: style))
+    explanations.append(.empty)
+    return LayoutNodeID(rawValue: raw)
+  }
+
+  /// Updates the style of `id`. Skips dirtying if the new style equals the stored style.
+  public mutating func setStyle(_ style: CompactStyle, for id: LayoutNodeID) {
+    guard let idx = liveSlotIndex(id) else {
+      return
+    }
+    if slots[idx].style == style {
+      return
+    }
+    slots[idx].style = style
+    markDirty(id)
+  }
+
+  /// Returns the current style of `id`, or `nil` if the node does not exist.
+  public func style(of id: LayoutNodeID) -> CompactStyle? {
+    guard let idx = liveSlotIndex(id) else {
+      return nil
+    }
+    return slots[idx].style
+  }
+
+  /// Replaces the ordered child list of `parent`, propagating dirty state only on changes.
+  ///
+  /// Invalid/dead node IDs, duplicates, self-parenting, and ancestor cycles are filtered out.
+  /// Reparenting a child detaches it from its previous live parent and marks that parent dirty.
+  public mutating func setChildren(_ children: [LayoutNodeID], for parent: LayoutNodeID) {
+    guard let pIdx = liveSlotIndex(parent) else {
+      return
+    }
+    let filtered = filterValidChildren(children, for: parent)
+    let oldStart = Int(slots[pIdx].childStart)
+    let oldCount = Int(slots[pIdx].childCount)
+    if oldCount == filtered.count && childrenMatchSlice(filtered, start: oldStart) {
+      return
+    }
+
+    for offset in 0..<oldCount {
+      let oldChildRaw = childArena[oldStart + offset]
+      if let oldChildIdx = liveSlotIndex(LayoutNodeID(rawValue: oldChildRaw)),
+        slots[oldChildIdx].parent == parent.rawValue
+      {
+        slots[oldChildIdx].parent = Self.noIndex
+      }
+    }
+    liveChildLinks -= oldCount
+
+    for child in filtered {
+      detachFromOtherParent(childRaw: child.rawValue, newParentRaw: parent.rawValue)
+    }
+
+    let newCount = filtered.count
+    if newCount == 0 {
+      slots[pIdx].childCount = 0
+    } else if newCount <= oldCount {
+      for i in 0..<newCount {
+        let childRaw = filtered[i].rawValue
+        childArena[oldStart + i] = childRaw
+        attachParent(parent.rawValue, toChildRaw: childRaw)
+      }
+      slots[pIdx].childCount = UInt32(newCount)
+    } else {
+      let newStart = UInt32(childArena.count)
+      for i in 0..<newCount {
+        let childRaw = filtered[i].rawValue
+        childArena.append(childRaw)
+        attachParent(parent.rawValue, toChildRaw: childRaw)
+      }
+      slots[pIdx].childStart = newStart
+      slots[pIdx].childCount = UInt32(newCount)
+    }
+    liveChildLinks += newCount
+
+    if childArena.count > max(256, liveChildLinks * 4) {
+      compactChildArena()
+    }
+    markDirty(parent)
+  }
+
+  /// Sets explicit CSS Grid column and row track templates for `id`.
+  public mutating func setGridTemplate(
+    columns: [GridTrack],
+    rows: [GridTrack] = [],
+    for id: LayoutNodeID
+  ) {
+    guard let idx = liveSlotIndex(id) else {
+      return
+    }
+    let existingIdx = slots[idx].gridTemplateIndex
+    if existingIdx != Self.noIndex
+      && gridTemplateMatches(Int(existingIdx), columns: columns, rows: rows)
+    {
+      return
+    }
+
+    let newTrackTotal = columns.count + rows.count
+    let entry: GridTemplateEntry
+    if existingIdx != Self.noIndex {
+      let prev = gridTemplates[Int(existingIdx)]
+      let prevTotal = Int(prev.colCount) + Int(prev.rowCount)
+      liveGridTracks -= prevTotal
+      if newTrackTotal <= prevTotal {
+        let base = Int(prev.colStart)
+        for i in 0..<columns.count {
+          gridTrackArena[base + i] = columns[i]
+        }
+        for i in 0..<rows.count {
+          gridTrackArena[base + columns.count + i] = rows[i]
+        }
+        entry = GridTemplateEntry(
+          colStart: prev.colStart,
+          colCount: UInt32(columns.count),
+          rowStart: prev.colStart + UInt32(columns.count),
+          rowCount: UInt32(rows.count),
+          alive: true
+        )
+      } else {
+        entry = appendGridTracks(columns: columns, rows: rows)
+      }
+      gridTemplates[Int(existingIdx)] = entry
+    } else {
+      entry = appendGridTracks(columns: columns, rows: rows)
+      if let reused = freeGridTemplates.popLast() {
+        gridTemplates[Int(reused)] = entry
+        slots[idx].gridTemplateIndex = reused
+      } else {
+        let newIndex = UInt32(gridTemplates.count)
+        gridTemplates.append(entry)
+        slots[idx].gridTemplateIndex = newIndex
+      }
+    }
+
+    liveGridTracks += newTrackTotal
+    if gridTrackArena.count > max(256, liveGridTracks * 4) {
+      compactGridTrackArena()
+    }
+    markDirty(id)
+  }
+
+  /// Removes `id` from its parent, detaches its children, and recycles its slot.
+  public mutating func removeNode(_ id: LayoutNodeID) {
+    guard let idx = liveSlotIndex(id) else {
+      return
+    }
+
+    let parentRaw = slots[idx].parent
+    if parentRaw != Self.noIndex, let pIdx = liveSlotIndex(LayoutNodeID(rawValue: parentRaw)) {
+      removeChildRaw(id.rawValue, fromParentIndex: pIdx)
+      markDirty(LayoutNodeID(rawValue: parentRaw))
+    }
+
+    let cStart = Int(slots[idx].childStart)
+    let cCount = Int(slots[idx].childCount)
+    for offset in 0..<cCount {
+      let cRaw = childArena[cStart + offset]
+      if let cIdx = liveSlotIndex(LayoutNodeID(rawValue: cRaw)),
+        slots[cIdx].parent == id.rawValue
+      {
+        slots[cIdx].parent = Self.noIndex
+      }
+    }
+    liveChildLinks -= cCount
+
+    let tmplIdx = slots[idx].gridTemplateIndex
+    if tmplIdx != Self.noIndex {
+      let prev = gridTemplates[Int(tmplIdx)]
+      liveGridTracks -= Int(prev.colCount) + Int(prev.rowCount)
+      gridTemplates[Int(tmplIdx)].alive = false
+      freeGridTemplates.append(tmplIdx)
+    }
+
+    slots[idx].alive = false
+    slots[idx].dirty = true
+    slots[idx].parent = Self.noIndex
+    slots[idx].childCount = 0
+    slots[idx].gridTemplateIndex = Self.noIndex
+    slots[idx].layout = .zero
+    slots[idx].finalCache.valid = false
+    slots[idx].measureCache.valid = false
+    explanations[idx] = .empty
+    freeSlots.append(id.rawValue)
+    liveNodeCount -= 1
+  }
+
+  /// Marks `id` and all of its ancestors dirty, invalidating their layout caches.
+  public mutating func markDirty(_ id: LayoutNodeID) {
+    var current = id.rawValue
+    var steps = 0
+    let maxSteps = slots.count
+    while current != Self.noIndex && steps < maxSteps {
+      let idx = Int(current)
+      guard idx < slots.count && slots[idx].alive else {
+        break
+      }
+      slots[idx].dirty = true
+      slots[idx].finalCache.valid = false
+      slots[idx].measureCache.valid = false
+      current = slots[idx].parent
+      steps += 1
+    }
+  }
+
+  /// Returns whether `id` currently requires re-layout.
+  public func isDirty(_ id: LayoutNodeID) -> Bool {
+    guard let idx = liveSlotIndex(id) else {
+      return false
+    }
+    return slots[idx].dirty
+  }
+
+  /// Computes layout for the tree rooted at `root` within `(availableWidth, availableHeight)`.
+  public mutating func computeLayout(
+    root: LayoutNodeID,
+    availableWidth: Float,
+    availableHeight: Float,
+    measureLeaf: LeafMeasure = { _, _, _ in .zero }
+  ) {
+    guard let rootIdx = liveSlotIndex(root) else {
+      return
+    }
+    lastCacheHitCount = 0
+    lastComputedNodeCount = 0
+
+    let availW: Float? = availableWidth.isFinite ? max(0, availableWidth) : nil
+    let availH: Float? = availableHeight.isFinite ? max(0, availableHeight) : nil
+    let style = slots[rootIdx].style
+
+    if style.display == .none {
+      collapseDisplayNone(rootIdx)
+      return
+    }
+
+    let input = SolveInput(
+      knownWidth: nil,
+      knownHeight: nil,
+      availableWidth: availW,
+      availableHeight: availH,
+      parentInnerWidth: availW,
+      parentInnerHeight: availH,
+      runMode: .performLayout,
+      isRoot: true
+    )
+
+    let result = solveNode(rootIdx, input: input, measureLeaf: measureLeaf)
+    let rootRect = LayoutRect(
+      x: LayoutSanitize.finiteOrZero(style.margin.left),
+      y: LayoutSanitize.finiteOrZero(style.margin.top),
+      width: result.size.x,
+      height: result.size.y
+    )
+    slots[rootIdx].layout = rootRect
+    resetParentExplanation(rootIdx, selfResult: result, rect: rootRect)
+    explanations[rootIdx].flags.insert(.isRoot)
+  }
+
+  /// Returns the computed rect of `id` relative to its parent's border box.
+  public func layout(of id: LayoutNodeID) -> LayoutRect {
+    guard let idx = liveSlotIndex(id) else {
+      return .zero
+    }
+    return slots[idx].layout
+  }
+
+  /// Returns the computed rect of `id` with its origin accumulated from the tree root.
+  public func absoluteLayout(of id: LayoutNodeID) -> LayoutRect {
+    guard let idx = liveSlotIndex(id) else {
+      return .zero
+    }
+    let rect = slots[idx].layout
+    var absX = rect.x
+    var absY = rect.y
+    var current = slots[idx].parent
+    var steps = 0
+    let maxSteps = slots.count
+    while current != Self.noIndex && steps < maxSteps {
+      let pIdx = Int(current)
+      guard pIdx < slots.count && slots[pIdx].alive else {
+        break
+      }
+      absX += slots[pIdx].layout.x
+      absY += slots[pIdx].layout.y
+      current = slots[pIdx].parent
+      steps += 1
+    }
+    return LayoutRect(x: absX, y: absY, width: rect.width, height: rect.height)
+  }
+
+  /// Returns a diagnostic explanation for why `node` received its computed layout rect.
+  public func explain(node: LayoutNodeID) -> LayoutExplanation? {
+    guard let idx = liveSlotIndex(node), explanations[idx].valid else {
+      return nil
+    }
+    return explanations[idx].materialize(nodeID: node)
+  }
+}

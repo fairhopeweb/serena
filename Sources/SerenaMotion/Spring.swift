@@ -6,8 +6,8 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
-#elseif canImport(WinSDK)
-  private import WinSDK
+#elseif canImport(ucrt)
+  private import ucrt
 #endif
 
 /// Closed-form analytic spring parameterized by perceptual `(duration, bounce)`, matching SwiftUI
@@ -27,20 +27,20 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Damping ratio `zeta`: `1 - bounce` when `bounce >= 0`, `1 / (1 + bounce)` when `bounce < 0`.
   public let zeta: Double
 
-  public static let snappy = Spring(duration: 0.30, bounce: 0.0)
-  public static let smooth = Spring(duration: 0.40, bounce: 0.0)
-  public static let bouncy = Spring(duration: 0.45, bounce: 0.30)
+  public static let snappy = Self(duration: 0.30, bounce: 0.0)
+  public static let smooth = Self(duration: 0.40, bounce: 0.0)
+  public static let bouncy = Self(duration: 0.45, bounce: 0.30)
 
   public init(duration: Double, bounce: Double = 0.0) {
-    let clampedDuration = max(duration, 1e-4)
-    let clampedBounce = min(max(bounce, -0.99), 0.99)
-    self.duration = clampedDuration
-    self.bounce = clampedBounce
-    self.omega = (2.0 * Double.pi) / clampedDuration
-    if clampedBounce >= 0.0 {
-      self.zeta = 1.0 - clampedBounce
+    let safeDuration = duration.isFinite ? max(duration, 1e-4) : 0.30
+    let safeBounce = bounce.isFinite ? min(max(bounce, -0.99), 0.99) : 0.0
+    self.duration = safeDuration
+    self.bounce = safeBounce
+    self.omega = (2.0 * Double.pi) / safeDuration
+    if safeBounce >= 0.0 {
+      self.zeta = 1.0 - safeBounce
     } else {
-      self.zeta = 1.0 / (1.0 + clampedBounce)
+      self.zeta = 1.0 / (1.0 + safeBounce)
     }
   }
 
@@ -65,11 +65,19 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
     initialVelocity velocity: Double = 0.0,
     elapsed t: Double
   ) -> Sample {
-    if t <= 0.0 {
-      return Sample(value: from, velocity: velocity)
+    guard from.isFinite && target.isFinite else {
+      let safeTarget = target.isFinite ? target : (from.isFinite ? from : 0.0)
+      return Sample(value: safeTarget, velocity: 0.0)
+    }
+    let v0 = velocity.isFinite ? velocity : 0.0
+    if t.isNaN || t <= 0.0 {
+      return Sample(value: from, velocity: v0)
+    }
+    if !t.isFinite {
+      return Sample(value: target, velocity: 0.0)
     }
     let a = from - target
-    if a == 0.0 && velocity == 0.0 {
+    if a == 0.0 && v0 == 0.0 {
       return Sample(value: target, velocity: 0.0)
     }
 
@@ -77,17 +85,21 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
     let z = zeta
 
     if abs(z - 1.0) < 1e-4 {
-      // Critically damped: x(t) = target + (a + b*t) * e^(-w*t)
-      let b = velocity + w * a
+      if w * t > 700.0 {
+        return Sample(value: target, velocity: 0.0)
+      }
+      let b = v0 + w * a
       let decay = exp(-w * t)
       let displacement = (a + b * t) * decay
       let vel = (b - w * (a + b * t)) * decay
       return Sample(value: target + displacement, velocity: vel)
     } else if z < 1.0 {
-      // Underdamped: x(t) = target + e^(-sigma*t) * (a*cos(wd*t) + b*sin(wd*t))
       let sigma = z * w
+      if sigma * t > 700.0 {
+        return Sample(value: target, velocity: 0.0)
+      }
       let wd = w * (1.0 - z * z).squareRoot()
-      let b = (velocity + sigma * a) / wd
+      let b = (v0 + sigma * a) / wd
       let decay = exp(-sigma * t)
       let c = cos(wd * t)
       let s = sin(wd * t)
@@ -95,14 +107,16 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
       let vel = decay * ((b * wd - sigma * a) * c - (a * wd + sigma * b) * s)
       return Sample(value: target + displacement, velocity: vel)
     } else {
-      // Overdamped: x(t) = target + c1*e^(r1*t) + c2*e^(r2*t)
       let root = (z * z - 1.0).squareRoot()
-      let r1 = -w * (z - root)
+      let r1 = -w / (z + root)
       let r2 = -w * (z + root)
-      let c1 = (velocity - r2 * a) / (r1 - r2)
+      if -r1 * t > 700.0 {
+        return Sample(value: target, velocity: 0.0)
+      }
+      let c1 = (v0 - r2 * a) / (r1 - r2)
       let c2 = a - c1
       let e1 = exp(r1 * t)
-      let e2 = exp(r2 * t)
+      let e2 = (-r2 * t > 700.0) ? 0.0 : exp(r2 * t)
       let displacement = c1 * e1 + c2 * e2
       let vel = c1 * r1 * e1 + c2 * r2 * e2
       return Sample(value: target + displacement, velocity: vel)
@@ -126,27 +140,34 @@ public struct ScalarTrack: BitwiseCopyable, Sendable, Equatable {
     at time: Double = 0.0,
     epsilon: Double = 1e-3
   ) {
+    let safeValue = value.isFinite ? value : 0.0
     self.spring = spring
-    self.startTime = time
-    self.from = value
-    self.target = value
+    self.startTime = time.isFinite ? time : 0.0
+    self.from = safeValue
+    self.target = safeValue
     self.initialVelocity = 0.0
-    self.epsilon = epsilon
+    self.epsilon = epsilon.isFinite ? max(epsilon, 1e-9) : 1e-3
   }
 
   public func sample(at time: Double) -> Spring.Sample {
-    spring.sample(
+    let elapsed = time.isFinite ? max(0.0, time - startTime) : (time > 0.0 ? .infinity : 0.0)
+    return spring.sample(
       from: from,
       to: target,
       initialVelocity: initialVelocity,
-      elapsed: max(0.0, time - startTime)
+      elapsed: elapsed
     )
   }
 
   /// Retargets to `newTarget` at `time`, preserving exact instantaneous `(value, velocity)`.
   public mutating func retarget(
-    to newTarget: Double, at time: Double, spring newSpring: Spring? = nil
+    to newTarget: Double,
+    at time: Double,
+    spring newSpring: Spring? = nil
   ) {
+    guard newTarget.isFinite && time.isFinite else {
+      return
+    }
     let current = sample(at: time)
     self.from = current.value
     self.initialVelocity = current.velocity

@@ -36,15 +36,10 @@ let package = Package(
     .library(name: "SerenaMotion", targets: ["SerenaMotion"]),
     .library(name: "SerenaLayout", targets: ["SerenaLayout"]),
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
+    .library(name: "SerenaRef", targets: ["SerenaRef"]),
     .library(name: "SerenaRuntime", targets: ["SerenaRuntime"]),
   ],
-  dependencies: [
-    // Phase 0 stays zero-external-dependency so core math, ABI, concurrency, and observation
-    // spikes build in < 2 seconds on fresh Linux / macOS / Windows toolchains.
-    // Phase 1+ will pull in the Swift-on-Server backbone as each layer lands:
-    // - swift-system, swift-nio, async-http-client, swift-http-types, swift-service-lifecycle,
-    //   swift-subprocess, swift-log, swift-metrics, swift-configuration
-  ],
+  dependencies: [],
   targets: [
     // MARK: - Zero-dependency foundation layers
 
@@ -54,7 +49,7 @@ let package = Package(
     ),
     .target(
       name: "SerenaMotion",
-      dependencies: ["SerenaCore"],
+      dependencies: ["SerenaCore", "SerenaLayout"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -63,11 +58,16 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Renderer ABI & runtime
+    // MARK: - Renderer ABI, CPU reference oracle, & runtime
 
     .target(
       name: "SerenaRender",
       dependencies: ["SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaRef",
+      dependencies: ["SerenaCore", "SerenaRender"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -90,12 +90,13 @@ let package = Package(
         "SerenaMotion",
         "SerenaLayout",
         "SerenaRender",
+        "SerenaRef",
         "SerenaRuntime",
       ],
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Swift Testing suites & Phase 0 executable architecture spikes
+    // MARK: - Swift Testing suites & executable architecture spikes
 
     .testTarget(
       name: "SerenaCoreTests",
@@ -104,12 +105,22 @@ let package = Package(
     ),
     .testTarget(
       name: "SerenaMotionTests",
-      dependencies: ["SerenaMotion", "SerenaCore"],
+      dependencies: ["SerenaMotion", "SerenaLayout", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaLayoutTests",
+      dependencies: ["SerenaLayout", "SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
       name: "SerenaRenderTests",
       dependencies: ["SerenaRender", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaRefTests",
+      dependencies: ["SerenaRef", "SerenaRender", "SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(

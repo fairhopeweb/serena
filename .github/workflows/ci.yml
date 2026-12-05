@@ -11,27 +11,15 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (Swift 6.4 via swiftly)
+    name: Linux (Swift 6.4)
     runs-on: ubuntu-latest
+    container:
+      image: swift:6.4
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Swift 6.4 toolchain via swiftly
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: "6.4"
 
       - name: Verify toolchain
         run: swift --version
 
       - name: Run Serena checks (format lint, legacy-import guard, build, test)
-        run: bash scripts/check.sh
-
-  macos:
-    name: macOS (Swift 6.4)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run Serena checks
         run: bash scripts/check.sh
