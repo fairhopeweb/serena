@@ -1,0 +1,191 @@
+public import SerenaCore
+public import SerenaLayout
+public import SerenaMotion
+public import SerenaRef
+public import SerenaRender
+
+/// Scrollable viewport and content extents committed from `@AppActor` to `@RenderActor`.
+@frozen
+public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
+  public var contentSize: SIMD2<Double>
+  public var viewportSize: SIMD2<Double>
+  public var axisLock: ScrollAxisLock
+
+  @inlinable
+  public init(
+    contentSize: SIMD2<Double>,
+    viewportSize: SIMD2<Double>,
+    axisLock: ScrollAxisLock = .none
+  ) {
+    self.contentSize = SIMD2(
+      contentSize.x.isFinite ? max(contentSize.x, 0.0) : 0.0,
+      contentSize.y.isFinite ? max(contentSize.y, 0.0) : 0.0
+    )
+    self.viewportSize = SIMD2(
+      viewportSize.x.isFinite ? max(viewportSize.x, 0.0) : 0.0,
+      viewportSize.y.isFinite ? max(viewportSize.y, 0.0) : 0.0
+    )
+    self.axisLock = axisLock
+  }
+}
+
+/// Render-side retained payload for a committed node, carrying visuals, pre-emitted local text
+/// quads, live 120 Hz bindings, scroll specification, hierarchy links, and source provenance.
+public struct PresentedNodePayload: Sendable {
+  public let nodeID: NodeID
+  public let parentID: NodeID?
+  public var childIDs: [NodeID]
+  public let key: String?
+  public let role: String
+  public let label: String?
+  public let layoutRect: LayoutRect
+  /// Padding + border offset (in logical points) from the node's border box to its text origin.
+  public let contentInsetOrigin: SIMD2<Float>
+  public let visual: NodeVisual
+  /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
+  public let textInstances: [GPUInstance]
+  public let scrollSpec: ScrollSpec?
+  public let provenance: SourceProvenance
+
+  public init(
+    nodeID: NodeID,
+    parentID: NodeID?,
+    childIDs: [NodeID],
+    key: String?,
+    role: String,
+    label: String?,
+    layoutRect: LayoutRect,
+    contentInsetOrigin: SIMD2<Float>,
+    visual: NodeVisual,
+    textInstances: [GPUInstance],
+    scrollSpec: ScrollSpec?,
+    provenance: SourceProvenance
+  ) {
+    self.nodeID = nodeID
+    self.parentID = parentID
+    self.childIDs = childIDs
+    self.key = key
+    self.role = role
+    self.label = label
+    self.layoutRect = layoutRect
+    self.contentInsetOrigin = contentInsetOrigin
+    self.visual = visual
+    self.textInstances = textInstances
+    self.scrollSpec = scrollSpec
+    self.provenance = provenance
+  }
+}
+
+/// Uniquely-owned (`~Copyable`) scene commit transferred linearly from `@AppActor` to `@RenderActor`.
+///
+/// Complements Phase 0's raw `CommitBatch` with full layout targets, retained node payloads,
+/// glyph atlas & Windfoil outline snapshots, and paint-order hit entries.
+public struct SceneCommit: ~Copyable, Sendable {
+  public let commitID: UInt64
+  public let timestamp: Double
+  public let viewport: SIMD2<Float>
+  public let scale: Float
+  public let clearColor: Color
+  public let animateInsertions: Bool
+  public let targets: [SceneTargetNode]
+  public let nodes: [PresentedNodePayload]
+  public let atlasGlyphPages: [GlyphPage]
+  public let atlasRevision: UInt64
+  public let outlineStore: WindfoilOutlineStore?
+  public let hitEntries: [HitEntry]
+
+  public init(
+    commitID: UInt64,
+    timestamp: Double,
+    viewport: SIMD2<Float>,
+    scale: Float = 1.0,
+    clearColor: Color = .black,
+    animateInsertions: Bool = true,
+    targets: [SceneTargetNode],
+    nodes: [PresentedNodePayload],
+    atlasGlyphPages: [GlyphPage] = [],
+    atlasRevision: UInt64 = 0,
+    outlineStore: WindfoilOutlineStore? = nil,
+    hitEntries: [HitEntry] = []
+  ) {
+    self.commitID = commitID
+    self.timestamp = Self.sanitizeTimestamp(timestamp)
+    self.viewport = Self.sanitizeViewport(viewport)
+    self.scale = Self.sanitizeScale(scale)
+    self.clearColor = clearColor
+    self.animateInsertions = animateInsertions
+    self.targets = targets
+    self.nodes = nodes
+    self.atlasGlyphPages = atlasGlyphPages
+    self.atlasRevision = atlasRevision
+    self.outlineStore = outlineStore
+    self.hitEntries = hitEntries
+  }
+
+  internal static func sanitizeViewport(_ viewport: SIMD2<Float>) -> SIMD2<Float> {
+    SIMD2(
+      viewport.x.isFinite ? max(viewport.x, 0) : 0,
+      viewport.y.isFinite ? max(viewport.y, 0) : 0
+    )
+  }
+
+  internal static func sanitizeScale(_ scale: Float) -> Float {
+    (scale.isFinite && scale > 0) ? min(max(scale, 0.25), 16.0) : 1.0
+  }
+
+  internal static func sanitizeTimestamp(_ timestamp: Double, fallback: Double = 0.0) -> Double {
+    timestamp.isFinite ? timestamp : fallback
+  }
+
+  internal static func clampedPixelDimension(_ value: Float, maxDimension: Int) -> Int {
+    guard value.isFinite else {
+      return 0
+    }
+    let floored = value.rounded(.down)
+    if floored <= 0.0 {
+      return 0
+    }
+    let cap = max(maxDimension, 0)
+    if floored >= Float(cap) {
+      return cap
+    }
+    return Int(floored)
+  }
+}
+
+/// Per-frame presentation telemetry returned by `RenderPipeline.renderFrame(at:recordTrace:)`.
+@frozen
+public struct FrameStats: BitwiseCopyable, Sendable, Equatable {
+  public let frameIndex: UInt64
+  public let timestamp: Double
+  public let commitID: UInt64
+  public let instanceCount: Int
+  public let activeAnimations: Int
+  public let renderThreadID: UInt64
+  public let damageRectCount: Int
+  public let stagedBytes: Int
+  public let wasWholeRedraw: Bool
+
+  @inlinable
+  public init(
+    frameIndex: UInt64,
+    timestamp: Double,
+    commitID: UInt64,
+    instanceCount: Int,
+    activeAnimations: Int,
+    renderThreadID: UInt64,
+    damageRectCount: Int,
+    stagedBytes: Int,
+    wasWholeRedraw: Bool
+  ) {
+    self.frameIndex = frameIndex
+    self.timestamp = timestamp
+    self.commitID = commitID
+    self.instanceCount = instanceCount
+    self.activeAnimations = activeAnimations
+    self.renderThreadID = renderThreadID
+    self.damageRectCount = damageRectCount
+    self.stagedBytes = stagedBytes
+    self.wasWholeRedraw = wasWholeRedraw
+  }
+}

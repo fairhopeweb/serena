@@ -1,0 +1,478 @@
+public import SerenaCore
+public import SerenaGPU
+import SerenaLayout
+public import SerenaMotion
+public import SerenaRef
+import SerenaRender
+
+internal struct EmitContext {
+  var inheritedOffset: SIMD2<Float>
+  var ancestorExitDelta: SIMD2<Float>
+  var clipPt: LayoutRect
+  var inheritedOpacity: Float
+  var inExitingSubtree: Bool
+}
+
+/// `@RenderActor`-isolated presentation pipeline pinned to Serena's dedicated render thread.
+///
+/// Owns `MotionScene`, per-node `ScrollPhysics`, `SerenaGPUBackend`, `MotionTrace`, retained
+/// node payloads, and live hit-testing state. Advances springs, scrolls, and lock-free `Live<T>`
+/// bindings at 120 Hz without calling back into `@AppActor`.
+@RenderActor
+public final class RenderPipeline {
+  internal var motionScene: MotionScene
+  internal var scrollStates: [NodeID: ScrollPhysics] = [:]
+  internal var backend: SerenaGPUBackend
+  internal var motionTrace: MotionTrace
+  internal var payloadsByID: [NodeID: PresentedNodePayload] = [:]
+  internal var lastPresentedByID: [NodeID: PresentedNode] = [:]
+  internal var rootNodeID: NodeID?
+  internal var committedNodeIDs: Set<NodeID> = []
+  internal var committedOrder: [NodeID] = []
+  internal var exitingNodeIDs: [NodeID] = []
+  internal var latestHitEntries: [HitEntry] = []
+  internal var instanceBuffer: UniqueArray<GPUInstance>
+
+  private var latestCommitID: UInt64 = 0
+  private var frameCounter: UInt64 = 0
+  private var lastTimestamp: Double?
+  internal var viewport: SIMD2<Float>
+  internal var scale: Float = 1.0
+  private var clearColor: Color
+  private var installedGlyphPages: [GlyphPage] = []
+  private var installedAtlasRevision: UInt64 = 0
+  private var installedOutlineCount: Int = 0
+  private var gpuSpringsActive: Bool = false
+  private let preferNativeWebGPU: Bool
+  private let traceLaunch: String
+  private let traceHz: Double
+
+  public init(
+    width: Int = 800,
+    height: Int = 600,
+    clearColor: Color = .black,
+    preferNativeWebGPU: Bool = false,
+    reducedMotion: Bool = false,
+    traceLaunch: String = "serena",
+    traceHz: Double = 120.0
+  ) {
+    let safeW = min(max(width, 0), 8_192)
+    let safeH = min(max(height, 0), 8_192)
+    self.viewport = SIMD2(Float(safeW), Float(safeH))
+    self.clearColor = clearColor
+    self.preferNativeWebGPU = preferNativeWebGPU
+    self.traceLaunch = traceLaunch
+    self.traceHz = traceHz
+    self.motionScene = MotionScene(capacity: 64, reducedMotion: reducedMotion)
+    self.backend = SerenaGPUBackend(
+      width: safeW,
+      height: safeH,
+      clearColor: clearColor.simd,
+      preferNativeWebGPU: preferNativeWebGPU
+    )
+    self.motionTrace = MotionTrace(
+      launch: traceLaunch,
+      width: Double(safeW),
+      height: Double(safeH),
+      hz: traceHz,
+      scale: 1.0
+    )
+    self.instanceBuffer = UniqueArray<GPUInstance>(capacity: 128)
+  }
+
+  public var lastCommitID: UInt64 { latestCommitID }
+  public var renderedFrameCount: UInt64 { frameCounter }
+  public var trace: MotionTrace { motionTrace }
+  public var hitEntries: [HitEntry] { latestHitEntries }
+  public var mountedMotionNodeCount: Int { motionScene.mountedCount }
+  public var exitingMotionNodeCount: Int { motionScene.exitingCount }
+  public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
+  public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
+
+  /// Configures whether GPU-side spring buffers are active (enabling per-frame `splitTime`).
+  public func setGPUSpringsActive(_ active: Bool) {
+    gpuSpringsActive = active
+    backend.setSpringsActive(active)
+  }
+
+  public func presentedNode(for nodeID: NodeID) -> PresentedNode? {
+    motionScene.presentedNode(id: nodeID.motionID)
+  }
+
+  public func presencePhase(for nodeID: NodeID) -> PresencePhase? {
+    motionScene.phase(of: nodeID.motionID)
+  }
+
+  public func scrollOffset(for nodeID: NodeID) -> SIMD2<Double>? {
+    scrollStates[nodeID]?.offset
+  }
+
+  public func resetTrace(hz: Double? = nil) {
+    motionTrace = MotionTrace(
+      launch: traceLaunch,
+      width: Double(viewport.x),
+      height: Double(viewport.y),
+      hz: hz ?? traceHz,
+      scale: Double(scale)
+    )
+  }
+
+  /// Applies a linearly transferred `SceneCommit`, reconciling `MotionScene`, scroll containers,
+  /// glyph atlas resources, and retained node payloads on the dedicated render thread.
+  @discardableResult
+  public func apply(_ commit: consuming SceneCommit) -> UInt64 {
+    let safeViewport = SceneCommit.sanitizeViewport(commit.viewport)
+    let safeScale = SceneCommit.sanitizeScale(commit.scale)
+    let safeTimestamp = SceneCommit.sanitizeTimestamp(
+      commit.timestamp, fallback: lastTimestamp ?? 0.0
+    )
+    latestCommitID = commit.commitID
+    viewport = safeViewport
+    scale = safeScale
+    clearColor = commit.clearColor
+
+    syncBackendResources(
+      viewport: safeViewport,
+      scale: safeScale,
+      clearColor: commit.clearColor,
+      glyphPages: commit.atlasGlyphPages,
+      atlasRevision: commit.atlasRevision,
+      outlineStore: commit.outlineStore
+    )
+
+    if motionTrace.frameCount == 0 {
+      motionTrace = MotionTrace(
+        launch: traceLaunch,
+        width: Double(viewport.x),
+        height: Double(viewport.y),
+        hz: traceHz,
+        scale: Double(scale)
+      )
+    }
+
+    snapshotMountedNodesBeforeCommit()
+    let previousOrder = committedOrder
+    let previousExiting = exitingNodeIDs
+    updateCommittedPayloads(commit.nodes)
+
+    motionScene.commit(
+      targets: commit.targets,
+      at: safeTimestamp,
+      animateInsertions: commit.animateInsertions
+    )
+    _ = motionScene.drainExitedNodes()
+    rebuildExitingOrder(previousOrder: previousOrder, previousExiting: previousExiting)
+    latestHitEntries = commit.hitEntries
+    return DedicatedThreadExecutor.currentThreadNumericID()
+  }
+
+  /// Advances `MotionScene` and `ScrollPhysics` to `timestamp`, samples lock-free `Live<T>`
+  /// bindings, encodes `UniqueArray<GPUInstance>`, submits `Span<GPUInstance>` to
+  /// `SerenaGPUBackend`, updates presented hit-test entries, and returns `FrameStats`.
+  public func renderFrame(
+    at timestamp: Double,
+    recordTrace: Bool = false
+  ) throws(SerenaGPUError) -> FrameStats {
+    let safeTimestamp = SceneCommit.sanitizeTimestamp(timestamp, fallback: lastTimestamp ?? 0.0)
+    let dt = advanceTimestamp(to: safeTimestamp)
+    _ = motionScene.tick(at: safeTimestamp)
+    let exitedIDs = motionScene.drainExitedNodes()
+    removeUnmountedNodes(exitedIDs)
+    let activeScrollCount = stepScrollPhysics(dt: dt)
+
+    var nextHits: [HitEntry] = []
+    var traceNodes: [PresentedNode] = []
+    encodeSceneInstances(recordTrace: recordTrace, hits: &nextHits, traceNodes: &traceNodes)
+
+    let pixelViewport = SIMD2<Float>(viewport.x * scale, viewport.y * scale)
+    let splitTime: SIMD2<Float> =
+      (gpuSpringsActive && safeTimestamp >= 0.0 && safeTimestamp < 16_777_216.0)
+      ? GPUSpringTrack.splitTime(safeTimestamp)
+      : .zero
+    let globals = GlobalsUniform(viewport: pixelViewport, splitTime: splitTime)
+    try Self.submitInstances(backend: &backend, globals: globals, instances: instanceBuffer)
+
+    frameCounter &+= 1
+    latestHitEntries = nextHits
+    if recordTrace {
+      motionTrace.recordFrame(at: safeTimestamp, nodes: traceNodes, exited: exitedIDs)
+    }
+    return buildFrameStats(timestamp: safeTimestamp, activeScrollCount: activeScrollCount)
+  }
+
+  /// Performs top-to-bottom pixel-to-provenance picking at `point` (in logical points).
+  public func pick(at point: SIMD2<Float>) -> PickResult {
+    guard point.x.isFinite && point.y.isFinite else {
+      return PickResult(point: point, hits: [])
+    }
+    var hits: [PickHit] = []
+    for entry in latestHitEntries.reversed() where entry.contains(point) {
+      hits.append(
+        PickHit(
+          nodeID: entry.nodeID,
+          key: entry.key,
+          role: entry.role,
+          label: entry.label,
+          provenance: entry.provenance,
+          instanceIndices: entry.instanceRange,
+          rect: entry.rect
+        )
+      )
+    }
+    return PickResult(point: point, hits: hits)
+  }
+
+  /// Encodes the current rendered framebuffer into a valid RGBA8 PNG byte stream.
+  public func capturePNG(
+    compression: PNGCodec.Compression = .fixedHuffman
+  ) throws(PNGError) -> [UInt8] {
+    let fb = backend.framebuffer
+    guard fb.width > 0 && fb.height > 0 else {
+      throw .invalidIHDR
+    }
+    return PNGCodec.encode(fb, compression: compression)
+  }
+
+  /// Returns a snapshot of the current rendered `RGBA8Framebuffer`.
+  public func framebuffer() -> RGBA8Framebuffer {
+    backend.framebuffer
+  }
+
+  /// Exports recorded `MotionTrace` frames as motion-lint JSONL.
+  public func exportTraceJSONL() -> String {
+    motionTrace.toJSONL()
+  }
+
+  /// Applies an immediate scroll delta and optional release velocity to a scrollable node.
+  public func scroll(
+    nodeID: NodeID,
+    delta: SIMD2<Double>,
+    velocity: SIMD2<Double> = .zero
+  ) {
+    guard var physics = scrollStates[nodeID] else {
+      return
+    }
+    if delta != .zero {
+      physics.beginDrag()
+      physics.drag(by: delta)
+      physics.endDrag(velocity: velocity)
+    } else if velocity != .zero {
+      physics.fling(velocity: velocity)
+    }
+    scrollStates[nodeID] = physics
+  }
+
+  /// Launches inertial fling scrolling on `nodeID` with initial `velocity` (points per second).
+  public func fling(nodeID: NodeID, velocity: SIMD2<Double>) {
+    guard var physics = scrollStates[nodeID] else {
+      return
+    }
+    physics.fling(velocity: velocity)
+    scrollStates[nodeID] = physics
+  }
+}
+
+extension RenderPipeline {
+  private static func submitInstances(
+    backend: inout SerenaGPUBackend,
+    globals: GlobalsUniform,
+    instances: borrowing UniqueArray<GPUInstance>
+  ) throws(SerenaGPUError) {
+    try backend.submit(globals: globals, instances: instances.span)
+  }
+
+  private func advanceTimestamp(to timestamp: Double) -> Double {
+    guard timestamp.isFinite else {
+      return 0.0
+    }
+    if let previous = lastTimestamp {
+      let dt = max(0.0, timestamp - previous)
+      lastTimestamp = max(previous, timestamp)
+      return dt
+    }
+    lastTimestamp = timestamp
+    return 0.0
+  }
+
+  private func buildFrameStats(timestamp: Double, activeScrollCount: Int) -> FrameStats {
+    let plan = backend.lastFramePlan
+    let damageRectCount: Int
+    switch plan.keptDraw {
+    case .partial(let rects):
+      damageRectCount = rects.count
+    case .whole:
+      damageRectCount = 1
+    }
+    let activeMotion = max(motionScene.store.activeTrackCount, motionScene.exitingCount)
+    return FrameStats(
+      frameIndex: frameCounter,
+      timestamp: timestamp,
+      commitID: latestCommitID,
+      instanceCount: instanceBuffer.count,
+      activeAnimations: activeMotion + activeScrollCount,
+      renderThreadID: DedicatedThreadExecutor.currentThreadNumericID(),
+      damageRectCount: damageRectCount,
+      stagedBytes: plan.stagedBytes,
+      wasWholeRedraw: plan.keptDraw.isWhole
+    )
+  }
+
+  private func syncBackendResources(
+    viewport: SIMD2<Float>,
+    scale: Float,
+    clearColor: Color,
+    glyphPages: [GlyphPage],
+    atlasRevision: UInt64,
+    outlineStore: WindfoilOutlineStore?
+  ) {
+    let maxDim = backend.adapterInfo.maxTextureDimension2D
+    let pixelW = SceneCommit.clampedPixelDimension(viewport.x * scale, maxDimension: maxDim)
+    let pixelH = SceneCommit.clampedPixelDimension(viewport.y * scale, maxDimension: maxDim)
+    let sizeChanged =
+      backend.framebuffer.width != pixelW || backend.framebuffer.height != pixelH
+
+    let reusingInstalledPages =
+      atlasRevision != 0 && atlasRevision == installedAtlasRevision && glyphPages.isEmpty
+    let effectiveGlyphPages = reusingInstalledPages ? installedGlyphPages : glyphPages
+    let pagesChanged: Bool
+    if atlasRevision != 0 {
+      pagesChanged = atlasRevision != installedAtlasRevision
+    } else {
+      pagesChanged = effectiveGlyphPages != installedGlyphPages
+    }
+
+    if sizeChanged || pagesChanged {
+      backend = SerenaGPUBackend(
+        width: pixelW,
+        height: pixelH,
+        clearColor: clearColor.simd,
+        preferNativeWebGPU: preferNativeWebGPU
+      )
+      backend.setSpringsActive(gpuSpringsActive)
+      for page in effectiveGlyphPages {
+        backend.registerGlyphPage(page)
+      }
+      installedGlyphPages = effectiveGlyphPages
+      installedAtlasRevision = atlasRevision
+      backend.outlineStore = outlineStore
+      installedOutlineCount = outlineStore?.records.count ?? 0
+      return
+    }
+
+    backend.clearColor = clearColor.simd
+    let nextOutlineCount = outlineStore?.records.count ?? 0
+    if nextOutlineCount != installedOutlineCount {
+      backend.outlineStore = outlineStore
+      installedOutlineCount = nextOutlineCount
+      backend.invalidateDamage()
+    } else if outlineStore != nil && backend.outlineStore == nil {
+      backend.outlineStore = outlineStore
+    }
+  }
+
+  private func snapshotMountedNodesBeforeCommit() {
+    for id in committedOrder {
+      if let presented = motionScene.presentedNode(id: id.motionID) {
+        lastPresentedByID[id] = presented
+      }
+    }
+    for id in exitingNodeIDs {
+      if let presented = motionScene.presentedNode(id: id.motionID) {
+        lastPresentedByID[id] = presented
+      }
+    }
+  }
+
+  private func updateCommittedPayloads(_ nodes: [PresentedNodePayload]) {
+    rootNodeID = nodes.first?.nodeID
+    committedOrder = []
+    committedOrder.reserveCapacity(nodes.count)
+    committedNodeIDs = []
+    committedNodeIDs.reserveCapacity(nodes.count)
+
+    for payload in nodes {
+      let id = payload.nodeID
+      committedOrder.append(id)
+      committedNodeIDs.insert(id)
+      payloadsByID[id] = payload
+      if let spec = payload.scrollSpec {
+        if var existing = scrollStates[id] {
+          existing.contentSize = spec.contentSize
+          existing.viewportSize = spec.viewportSize
+          existing.axisLock = spec.axisLock
+          scrollStates[id] = existing
+        } else {
+          scrollStates[id] = ScrollPhysics(
+            contentSize: spec.contentSize,
+            viewportSize: spec.viewportSize,
+            axisLock: spec.axisLock
+          )
+        }
+      } else {
+        scrollStates.removeValue(forKey: id)
+      }
+    }
+  }
+
+  private func rebuildExitingOrder(previousOrder: [NodeID], previousExiting: [NodeID]) {
+    var nextExiting: [NodeID] = []
+    var seen: Set<NodeID> = []
+    for candidate in previousOrder + previousExiting {
+      guard !committedNodeIDs.contains(candidate),
+        seen.insert(candidate).inserted,
+        motionScene.phase(of: candidate.motionID) == .exiting,
+        payloadsByID[candidate] != nil
+      else {
+        continue
+      }
+      nextExiting.append(candidate)
+    }
+    exitingNodeIDs = nextExiting
+    pruneUnreachablePayloads()
+  }
+
+  private func removeUnmountedNodes(_ exited: [MotionNodeID]) {
+    guard !exited.isEmpty else {
+      return
+    }
+    let removedSet = Set(exited.map { NodeID($0.rawValue) })
+    exitingNodeIDs.removeAll { removedSet.contains($0) }
+    pruneUnreachablePayloads()
+  }
+
+  private func pruneUnreachablePayloads() {
+    var retained = committedNodeIDs
+    var stack = exitingNodeIDs
+    while let current = stack.popLast() {
+      guard retained.insert(current).inserted else {
+        continue
+      }
+      if let children = payloadsByID[current]?.childIDs {
+        for childID in children where !retained.contains(childID) {
+          stack.append(childID)
+        }
+      }
+    }
+    let stalePayloads = payloadsByID.keys.filter { !retained.contains($0) }
+    for id in stalePayloads {
+      payloadsByID.removeValue(forKey: id)
+      scrollStates.removeValue(forKey: id)
+      lastPresentedByID.removeValue(forKey: id)
+    }
+  }
+
+  private func stepScrollPhysics(dt: Double) -> Int {
+    var activeCount = 0
+    for nodeID in scrollStates.keys {
+      guard var physics = scrollStates[nodeID] else {
+        continue
+      }
+      let stepped = physics.step(dt: dt)
+      scrollStates[nodeID] = physics
+      if stepped || physics.isAnimating {
+        activeCount += 1
+      }
+    }
+    return activeCount
+  }
+}

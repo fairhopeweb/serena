@@ -1,0 +1,105 @@
+public import SerenaCore
+
+/// Positioned glyph ready for R8 atlas or Windfoil outline `GPUInstance` emission.
+@frozen
+public struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
+  public var glyphID: UInt32
+  public var cluster: Int
+  public var x: Float
+  public var baselineY: Float
+  public var advance: Float
+  public var fontSize: Float
+  public var color: Color
+  public var weight: FontWeight
+  public var fontStyle: FontStyle
+  public var underline: Bool
+  public var strikethrough: Bool
+
+  @inlinable
+  public init(
+    glyphID: UInt32,
+    cluster: Int,
+    x: Float,
+    baselineY: Float,
+    advance: Float,
+    fontSize: Float,
+    color: Color,
+    weight: FontWeight,
+    fontStyle: FontStyle,
+    underline: Bool = false,
+    strikethrough: Bool = false
+  ) {
+    self.glyphID = glyphID
+    self.cluster = cluster
+    self.x = x
+    self.baselineY = baselineY
+    self.advance = advance
+    self.fontSize = fontSize
+    self.color = color
+    self.weight = weight
+    self.fontStyle = fontStyle
+    self.underline = underline
+    self.strikethrough = strikethrough
+  }
+}
+
+/// Single laid-out line of positioned glyphs and vertical metrics.
+public struct TextLine: Sendable, Equatable {
+  public var glyphs: [PositionedGlyph]
+  public var byteRange: Range<Int>
+  public var width: Float
+  public var ascent: Float
+  public var descent: Float
+  public var lineHeight: Float
+  public var baselineY: Float
+  public var wasTruncated: Bool
+
+  public init(
+    glyphs: [PositionedGlyph],
+    byteRange: Range<Int>,
+    width: Float,
+    ascent: Float,
+    descent: Float,
+    lineHeight: Float,
+    baselineY: Float,
+    wasTruncated: Bool = false
+  ) {
+    self.glyphs = glyphs
+    self.byteRange = byteRange
+    self.width = width
+    self.ascent = ascent
+    self.descent = descent
+    self.lineHeight = lineHeight
+    self.baselineY = baselineY
+    self.wasTruncated = wasTruncated
+  }
+}
+
+/// Complete wrapped and aligned text layout (tier-2 cached by `TextSystem`).
+public struct TextLayout: Sendable, Equatable {
+  public var lines: [TextLine]
+  public var width: Float
+  public var height: Float
+  public var baseDirection: TextDirection
+  public var wasTruncated: Bool
+  public var estimatedByteSize: Int
+
+  public init(
+    lines: [TextLine],
+    width: Float,
+    height: Float,
+    baseDirection: TextDirection,
+    wasTruncated: Bool
+  ) {
+    self.lines = lines
+    self.width = width
+    self.height = height
+    self.baseDirection = baseDirection
+    self.wasTruncated = wasTruncated
+    let glyphCount = lines.reduce(0) { $0 + $1.glyphs.count }
+    self.estimatedByteSize =
+      lines.count * MemoryLayout<TextLine>.stride
+      + glyphCount * MemoryLayout<PositionedGlyph>.stride
+      + 128
+  }
+}

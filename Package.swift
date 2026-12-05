@@ -3,13 +3,6 @@
 import PackageDescription
 
 /// Shared Swift 6.4+ compiler settings enforced across every Serena module.
-///
-/// Design goals:
-/// - Swift 6 strict concurrency + approachable concurrency (`NonisolatedNonsendingByDefault`)
-/// - Opt-in strict memory safety (`strictMemorySafety()`) so every unsafe pointer / OS FFI call
-///   must be explicitly audited and marked `unsafe`, mirroring Rust's `#![forbid(unsafe_code)]`
-/// - Explicit existential syntax (`ExistentialAny`) and clean module hygiene
-///   (`InternalImportsByDefault`, `MemberImportVisibility`)
 let coreSwiftSettings: [SwiftSetting] = [
   .treatAllWarnings(as: .error),
   .strictMemorySafety(),
@@ -37,6 +30,8 @@ let package = Package(
     .library(name: "SerenaLayout", targets: ["SerenaLayout"]),
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
     .library(name: "SerenaRef", targets: ["SerenaRef"]),
+    .library(name: "SerenaGPU", targets: ["SerenaGPU"]),
+    .library(name: "SerenaText", targets: ["SerenaText"]),
     .library(name: "SerenaRuntime", targets: ["SerenaRuntime"]),
   ],
   dependencies: [],
@@ -48,17 +43,17 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
-      name: "SerenaMotion",
-      dependencies: ["SerenaCore", "SerenaLayout"],
-      swiftSettings: coreSwiftSettings
-    ),
-    .target(
       name: "SerenaLayout",
       dependencies: ["SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
+    .target(
+      name: "SerenaMotion",
+      dependencies: ["SerenaCore", "SerenaLayout"],
+      swiftSettings: coreSwiftSettings
+    ),
 
-    // MARK: - Renderer ABI, CPU reference oracle, & runtime
+    // MARK: - Renderer ABI, CPU oracle, GPU pipeline, & text engine
 
     .target(
       name: "SerenaRender",
@@ -71,12 +66,25 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "SerenaGPU",
+      dependencies: ["SerenaCore", "SerenaMotion", "SerenaRender", "SerenaRef"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaText",
+      dependencies: ["SerenaCore", "SerenaRender", "SerenaRef"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
       name: "SerenaRuntime",
       dependencies: [
         "SerenaCore",
         "SerenaMotion",
         "SerenaLayout",
         "SerenaRender",
+        "SerenaRef",
+        "SerenaGPU",
+        "SerenaText",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -91,6 +99,8 @@ let package = Package(
         "SerenaLayout",
         "SerenaRender",
         "SerenaRef",
+        "SerenaGPU",
+        "SerenaText",
         "SerenaRuntime",
       ],
       swiftSettings: coreSwiftSettings
@@ -121,6 +131,24 @@ let package = Package(
     .testTarget(
       name: "SerenaRefTests",
       dependencies: ["SerenaRef", "SerenaRender", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaGPUTests",
+      dependencies: ["SerenaGPU", "SerenaRef", "SerenaRender", "SerenaMotion", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaTextTests",
+      dependencies: ["SerenaText", "SerenaRef", "SerenaRender", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaRuntimeTests",
+      dependencies: [
+        "SerenaRuntime", "SerenaRef", "SerenaText", "SerenaGPU", "SerenaLayout", "SerenaMotion",
+        "SerenaCore",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(

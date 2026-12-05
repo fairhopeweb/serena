@@ -1,0 +1,257 @@
+extension ShadersWGSL {
+  /// Uber-quad fragment entry implementing all renderable `PrimitiveKind` branches.
+  static let uberFragmentWGSL = #"""
+    const PINNED_KIND: f32 = -1.0;
+
+    fn fragment_kind(i: Out) -> f32 {
+      if (PINNED_KIND >= 0.0) { return PINNED_KIND; }
+      return i.params.y;
+    }
+
+    @fragment
+    fn fs(i: Out) -> @location(0) vec4<f32> {
+      let kind = fragment_kind(i);
+      if (kind == KIND_LAYER_END || kind > 11.5) { discard; }
+      if (kind == KIND_LAYER) {
+        let screen = i.pos.xy + projection.xy;
+        var p = screen - i.rect.xy;
+        let additive = i.params.x == 1.0;
+        var color: vec4<f32>;
+        if (i.border.y != 0.0) {
+          let q = screen - i.border.zw;
+          let c = cos(i.border.y);
+          let s = sin(i.border.y);
+          p = i.border.zw + vec2<f32>(c * q.x + s * q.y, c * q.y - s * q.x) - i.rect.xy;
+          let local = p - vec2<f32>(0.5);
+          let base = floor(local);
+          let f = local - base;
+          let t0 = vec2<i32>(base);
+          let a0 = layer_texel(t0, i.rect.zw, additive);
+          let a1 = layer_texel(t0 + vec2<i32>(1, 0), i.rect.zw, additive);
+          let b0 = layer_texel(t0 + vec2<i32>(0, 1), i.rect.zw, additive);
+          let b1 = layer_texel(t0 + vec2<i32>(1, 1), i.rect.zw, additive);
+          color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+        } else if (any(p < vec2<f32>(0.0)) || any(p >= i.rect.zw)) {
+          discard;
+        } else if (i.uv.z > 0.0) {
+          let local = p * i.uv.zw / i.rect.zw - vec2<f32>(0.5);
+          let hi = max(vec2<i32>(i.uv.zw) - vec2<i32>(1), vec2<i32>(0));
+          let base = floor(local);
+          let f = local - base;
+          let t0 = clamp(vec2<i32>(base), vec2<i32>(0), hi);
+          let t1 = clamp(vec2<i32>(base) + vec2<i32>(1, 1), vec2<i32>(0), hi);
+          let a0 = layer_load(t0, additive);
+          let a1 = layer_load(vec2<i32>(t1.x, t0.y), additive);
+          let b0 = layer_load(vec2<i32>(t0.x, t1.y), additive);
+          let b1 = layer_load(t1, additive);
+          color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+        } else {
+          color = layer_load(vec2<i32>(floor(p)), additive);
+        }
+        let mask = i.fill.a * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
+        return color * mask * hole_alpha(screen, i.radii);
+      }
+      let screen = i.pos.xy + projection.xy;
+      let half = i.rect.zw * 0.5;
+      let center = i.rect.xy + half;
+      var col = vec4<f32>(0.0);
+      if (kind < 0.5) {
+        let d = sd_rounded(screen - center, half, i.radii);
+        let soft = max(i.params.z, 0.5);
+        let bw = i.params.x;
+        if (bw > 0.0) {
+          let w = i.uv;
+          let sides = w.z >= 0.0 && any(w != vec4<f32>(0.0));
+          var inner_d = d + bw;
+          if (sides) {
+            let ih = max(half - vec2<f32>(w.y + w.w, w.x + w.z) * 0.5, vec2<f32>(0.0));
+            let ic = center + vec2<f32>(w.w - w.y, w.x - w.z) * 0.5;
+            let cut = vec4<f32>(max(w.x, w.w), max(w.x, w.y), max(w.z, w.y), max(w.z, w.w));
+            let ir = sign(i.radii) * max(abs(i.radii) - cut, vec4<f32>(0.0));
+            inner_d = sd_rounded(screen - ic, ih, ir);
+          }
+          let shrink = !sides && any(i.radii != vec4<f32>(0.0));
+          col = border_over(i.fill, i.border, d, inner_d, soft, bw, i.params.w, shrink);
+        } else {
+          col = i.fill * clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
+        }
+      } else if (kind < 1.5) {
+        let sigma = max(i.params.z, 0.01);
+        let rad_src = select(i.radii, i.radii.xxxx, i.uv.z > 0.0);
+        let radii = min(abs(rad_src), vec4<f32>(min(half.x, half.y)));
+        col = i.fill * shadow(screen - center, half, sigma, radii);
+        if (i.uv.z > 0.0) {
+          let hole = i.uv.zw * 0.5;
+          let hd = sd_rounded(screen - (i.rect.xy + i.uv.xy + hole), hole, vec4<f32>(i.radii.w));
+          col = col * clamp(0.5 + hd, 0.0, 1.0);
+        }
+      } else if (kind > 6.5) {
+        let d = sd_rounded(screen - center, half, i.radii);
+        if (kind > 10.5) {
+          let soft = max(i.params.z, 0.5);
+          let cov = clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
+          let t0_raw = i.params.x;
+          let t1_raw = i.params.w;
+          let lower_open = t0_raw >= 1.5;
+          let upper_open = t1_raw >= 1.5;
+          let t0 = select(t0_raw, t0_raw - 2.0, lower_open);
+          let t1 = select(t1_raw, t1_raw - 2.0, upper_open);
+          var t: f32;
+          if (i.uv.z > 0.0) {
+            t = length((screen - i.rect.xy - i.uv.xy) / i.uv.zw);
+          } else if (i.uv.z < 0.0) {
+            let q = screen - i.rect.xy - i.uv.xy;
+            let horiz = select(1.57079633, -1.57079633, q.x < 0.0);
+            let raw_a = select(atan2(q.x, -q.y), select(horiz, 0.0, q.x == 0.0), q.y == 0.0);
+            let turn = (raw_a - i.uv.w) * 0.159154943;
+            t = turn - floor(turn);
+          } else {
+            t = 0.5 + dot(screen - center, i.uv.xy);
+          }
+          if ((lower_open && t < t0) || (upper_open && t >= t1)) {
+            col = vec4<f32>(0.0);
+          } else {
+            let span = t1 - t0;
+            let u = select(clamp((t - t0) / span, 0.0, 1.0), select(0.0, 1.0, t >= t0), span <= 1e-6);
+            col = mix(i.fill, i.border, u) * cov;
+          }
+        } else if (kind > 9.5) {
+          let soft = max(i.params.z, 0.5);
+          let bw = i.params.x;
+          let outer = clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
+          let inner = clamp(0.5 - (d + bw) / (soft * 2.0), 0.0, 1.0);
+          let t = clamp((screen.y - i.rect.y) / max(i.rect.w, 1.0), 0.0, 1.0);
+          let arc = ring_arc(screen - i.rect.xy, i.rect.zw, i.radii, bw);
+          col = mix(i.fill, i.border, t) * ((outer - inner) * dash_cov(arc.x, arc.y, i.uv.xyz));
+        } else {
+          let flags = u32(max(i.params.z, 0.0) + 0.5);
+          let premul = (flags & 1u) != 0u;
+          let tinted = (flags & 2u) != 0u;
+          let nearest = (flags & 4u) != 0u;
+          let display_p3 = (flags & 8u) != 0u;
+          let wrap = u32(max(i.params.w, 0.0) + 0.5);
+          let lo = vec2<i32>(i.uv.xy);
+          let hi = max(lo + vec2<i32>(i.uv.zw) - vec2<i32>(1), lo);
+          var c = vec4<f32>(0.0);
+          if (wrap <= 1u) {
+            let uv_pos = (screen - i.rect.xy) * i.uv.zw / i.rect.zw;
+            if (nearest) {
+              c = image_texel(clamp(lo + vec2<i32>(floor(uv_pos)), lo, hi), premul, display_p3);
+            } else {
+              let local = uv_pos - vec2<f32>(0.5);
+              let base = floor(local);
+              let f = local - base;
+              let t0 = clamp(lo + vec2<i32>(base), lo, hi);
+              let t1 = clamp(lo + vec2<i32>(base) + vec2<i32>(1, 1), lo, hi);
+              let a0 = image_texel(t0, premul, display_p3);
+              let a1 = image_texel(vec2<i32>(t1.x, t0.y), premul, display_p3);
+              let b0 = image_texel(vec2<i32>(t0.x, t1.y), premul, display_p3);
+              let b1 = image_texel(t1, premul, display_p3);
+              c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+            }
+          } else if (i.border.z > 0.0 && i.border.w > 0.0) {
+            let dim = hi - lo + vec2<i32>(1);
+            var uv_pos = (screen - i.border.xy) * i.uv.zw / i.border.zw;
+            if (wrap == 2u) {
+              uv_pos = clamp(uv_pos, vec2<f32>(-1.0), vec2<f32>(dim) + vec2<f32>(1.0));
+            } else {
+              let period = vec2<f32>(dim) * select(1.0, 2.0, wrap == 4u);
+              if (abs(uv_pos.x) > 1048576.0) {
+                uv_pos.x = uv_pos.x - period.x * floor(uv_pos.x / period.x);
+              }
+              if (abs(uv_pos.y) > 1048576.0) {
+                uv_pos.y = uv_pos.y - period.y * floor(uv_pos.y / period.y);
+              }
+            }
+            if (nearest) {
+              let b = vec2<i32>(floor(uv_pos));
+              let t = lo + vec2<i32>(wrap_texel(b.x, dim.x, wrap), wrap_texel(b.y, dim.y, wrap));
+              c = image_texel(t, premul, display_p3);
+            } else {
+              let local = uv_pos - vec2<f32>(0.5);
+              let base = floor(local);
+              let f = local - base;
+              let b = vec2<i32>(base);
+              let tx0 = lo.x + wrap_texel(b.x, dim.x, wrap);
+              let ty0 = lo.y + wrap_texel(b.y, dim.y, wrap);
+              let tx1 = lo.x + wrap_texel(b.x + 1, dim.x, wrap);
+              let ty1 = lo.y + wrap_texel(b.y + 1, dim.y, wrap);
+              let a0 = image_texel(vec2<i32>(tx0, ty0), premul, display_p3);
+              let a1 = image_texel(vec2<i32>(tx1, ty0), premul, display_p3);
+              let b0 = image_texel(vec2<i32>(tx0, ty1), premul, display_p3);
+              let b1 = image_texel(vec2<i32>(tx1, ty1), premul, display_p3);
+              c = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+            }
+          }
+          if (display_p3 && !tinted && g.flags.x <= 0.5) {
+            c = vec4<f32>(p3_to_srgb_linear(c.rgb), c.a);
+          }
+          let cov = clamp(0.5 - d, 0.0, 1.0);
+          col = select(c * (i.fill.a * cov), i.fill * (c.a * cov), tinted);
+        }
+      } else if (kind > 4.5 && kind < 5.5) {
+        col = i.fill * segment(screen, i.radii.xy, i.radii.zw, i.params.x, i.params.z > 0.5);
+      } else if (kind > 5.5 && kind < 6.5) {
+        col = i.fill * triangle(screen, i.radii.xy, i.radii.zw, i.uv.xy, u32(i.params.x + 0.5));
+      } else if (kind > 2.5) {
+        if (kind < 3.5) {
+          let spread = i.params.x;
+          let ih = max(half - vec2<f32>(spread), vec2<f32>(0.0));
+          let q = screen - center - i.uv.xy;
+          var lit: f32;
+          if (i.params.z < 0.3) {
+            let ir = sign(i.radii) * max(abs(i.radii) - vec4<f32>(spread), vec4<f32>(0.0));
+            lit = box_cov(q, ih, ir);
+          } else {
+            let ir = max(min(abs(i.radii) - vec4<f32>(spread), vec4<f32>(min(ih.x, ih.y))), vec4<f32>(0.0));
+            lit = shadow(q, ih, i.params.z, ir);
+          }
+          col = i.fill * box_cov(screen - center, half, i.radii) * (1.0 - clamp(lit, 0.0, 1.0));
+        } else {
+          let d = sd_rounded(screen - center, half, i.radii);
+          let t = clamp((screen.y - i.rect.y) / max(i.rect.w, 1.0), 0.0, 1.0);
+          let soft = max(i.params.z, 0.5);
+          let bw = i.params.x;
+          if (bw > 0.0) {
+            let edge_col = mix(i.border, i.uv, t);
+            let shrink = any(i.radii != vec4<f32>(0.0));
+            col = border_over(i.fill, edge_col, d, d + bw, soft, bw, i.params.w, shrink);
+          } else {
+            col = mix(i.fill, i.uv, t) * clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
+          }
+        }
+      } else {
+        let rotated = i.params.x != 0.0;
+        var cov: f32;
+      if i.uv.z > 0.0 || rotated {
+          let p = select(screen, i.p, rotated);
+          let span = select(i.rect.zw, i.uv.zw, i.uv.z > 0.0);
+          let local = (p - i.rect.xy) * span / i.rect.zw - vec2<f32>(0.5);
+          let uv = vec2<i32>(i.uv.xy + floor(local));
+          let f = fract(local);
+          let c00 = textureLoad(atlas, uv, 0).r;
+          let c10 = textureLoad(atlas, uv + vec2<i32>(1, 0), 0).r;
+          let c01 = textureLoad(atlas, uv + vec2<i32>(0, 1), 0).r;
+          let c11 = textureLoad(atlas, uv + vec2<i32>(1, 1), 0).r;
+          cov = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+        } else {
+          let texel = vec2<i32>(i.uv.xy + floor(screen - i.rect.xy));
+          cov = textureLoad(atlas, texel, 0).r;
+        }
+        if (i.params.w < 0.0) {
+          col = vec4<f32>(round(cov * 255.0) / 255.0);
+        } else {
+          col = i.fill * pow(cov, i.params.w);
+        }
+      }
+      let source = col * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
+      let flat_fill = kind == 0.0 && i.params.x == 0.0 && i.fill.a > 0.0 && i.fill.a < 1.0;
+      let gray_mask = kind == 2.0 && i.radii.w == 0.0 && i.radii.x == 0.0 && i.params.x == 0.0
+        && i.uv.z == 0.0 && i.params.w >= 0.0;
+      if (g.flags.y > 0.5 && projection.z == 0.0 && (flat_fill || gray_mask)) {
+        return round(clamp(source, vec4<f32>(0.0), vec4<f32>(1.0)) * 255.0) / 255.0;
+      }
+      return source;
+    }
+    """#
+}

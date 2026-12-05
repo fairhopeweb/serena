@@ -1,0 +1,281 @@
+import SerenaCore
+public import SerenaRef
+public import SerenaRender
+
+/// `GPUInstance` emission, Windfoil outline compilation, and `SerenaRefBackend` resource binding.
+extension TextSystem {
+  /// Emits 128-byte `GPUInstance` glyph quads and underline/strikethrough rects for `layout`.
+  ///
+  /// When `mode == .atlasR8` and a glyph's rasterized bounds exceed the atlas page dimensions,
+  /// this automatically falls back to `.windfoilOutline` for that glyph instead of trapping.
+  public mutating func emitInstances(
+    for layout: TextLayout,
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0
+  ) -> [GPUInstance] {
+    guard origin.x.isFinite && origin.y.isFinite && deviceScale.isFinite && deviceScale > 0.0 else {
+      return []
+    }
+    let face = resolveFont(for: style)
+    let z = max(deviceScale, 0.25)
+    var instances: [GPUInstance] = []
+    let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
+    instances.reserveCapacity(estimatedGlyphs)
+
+    for line in layout.lines {
+      for glyph in line.glyphs {
+        guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
+          glyph.x.isFinite && glyph.baselineY.isFinite
+        else {
+          continue
+        }
+        let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
+        let outlineRecord = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
+        let penX = origin.x + glyph.x * z
+        let baseY = origin.y + glyph.baselineY * z
+        let scale = face.metrics.scale(forFontSize: glyph.fontSize)
+        guard penX.isFinite && baseY.isFinite && scale.isFinite && scale > 0.0 else { continue }
+
+        if let rec = outlineRecord, rec.recordIndex >= 0 && !rec.bounds.isEmpty {
+          if let inst = emitGlyphInstance(
+            face: face,
+            glyph: glyph,
+            record: rec,
+            penX: penX,
+            baselineY: baseY,
+            scale: scale,
+            skew: skew,
+            deviceScale: z,
+            mode: mode,
+            outlineIndexMode: outlineIndexMode,
+            clip: clip
+          ) {
+            instances.append(inst)
+          }
+        }
+        appendDecorations(
+          for: glyph, face: face, penX: penX, baselineY: baseY,
+          deviceScale: z, clip: clip, into: &instances
+        )
+      }
+    }
+    return instances
+  }
+
+  /// Convenience helper laying out and emitting `GPUInstance` records in one call.
+  public mutating func emitInstances(
+    text: String,
+    spans: [TextSpan] = [],
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    maxWidth: Float? = nil,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0
+  ) -> [GPUInstance] {
+    let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
+    return emitInstances(
+      for: laidOut,
+      style: style,
+      origin: origin,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale
+    )
+  }
+
+  /// Installs current R8 glyph pages and Windfoil outline store onto a `SerenaRefBackend`.
+  public func installResources(into backend: inout SerenaRefBackend) {
+    backend.glyphPages = atlas.glyphPages()
+    backend.outlineStore = outlineStore
+  }
+
+  /// Creates a `@Sendable` `SerenaRefBackend.outlineEvaluator` backed by `packedOutlineStore`
+  /// for verifying `.packedTexelOffset` instances matching `ShadersWGSL.outlineWGSL`.
+  public func makePackedOutlineEvaluator() -> (@Sendable (GPUInstance, SIMD2<Float>) -> Float) {
+    let storeSnapshot = packedOutlineStore
+    return { instance, point in
+      let z = instance.radii.w
+      guard z.isFinite && z > 0.0 && instance.border.x.isFinite && instance.border.x >= 0.0 else {
+        return 0.0
+      }
+      let mode = UInt32(max(min((instance.border.w + 0.5).rounded(.down), 16.0), 0.0))
+      let across: Float = mode == 3 ? 3.0 : 1.0
+      let local = SIMD2((point.x - instance.radii.x) / across / z, (instance.radii.y - point.y) / z)
+      let hw = 0.5 / z
+      guard let recOffset = UInt32(exactly: instance.border.x.rounded(.down)) else { return 0.0 }
+      return storeSnapshot.coverage(
+        recordOffset: recOffset, local: local, scale: instance.radii.z, hw: hw, hx: hw
+      )
+    }
+  }
+
+  private mutating func ensureCompiledOutline(
+    face: any FontFace,
+    glyphID: UInt32,
+    skew: Float
+  ) -> CachedOutlineRecord? {
+    let key = CachedOutlineKey(faceID: face.faceID, glyphID: glyphID, skewBits: skew.bitPattern)
+    if let cached = compiledOutlines[key] {
+      return cached
+    }
+    guard let outline = face.outline(for: glyphID), !outline.isEmpty else {
+      let empty = CachedOutlineRecord(recordIndex: -1, packedOffset: 0, bounds: .zero)
+      compiledOutlines[key] = empty
+      return empty
+    }
+    let compiled = OutlineCompiler.compileAndRegister(outline, into: &outlineStore, skew: skew)
+    let packedOffset = packedOutlineStore.append(compiled)
+    let record = CachedOutlineRecord(
+      recordIndex: compiled.recordIndex,
+      packedOffset: packedOffset,
+      bounds: compiled.bounds
+    )
+    compiledOutlines[key] = record
+    return record
+  }
+
+  private mutating func emitGlyphInstance(
+    face: any FontFace,
+    glyph: PositionedGlyph,
+    record: CachedOutlineRecord,
+    penX: Float,
+    baselineY: Float,
+    scale: Float,
+    skew: Float,
+    deviceScale z: Float,
+    mode: GlyphRenderMode,
+    outlineIndexMode: OutlineIndexMode,
+    clip: SIMD4<Float>
+  ) -> GPUInstance? {
+    if mode == .atlasR8 {
+      let effectiveScale = scale * z
+      let fontSizePx = glyph.fontSize * z
+      if effectiveScale.isFinite && fontSizePx.isFinite {
+        let snappedX = penX.rounded(.down)
+        let fracX = penX - snappedX
+        let subpx = UInt8(min(max((fracX * 4.0).rounded(.down), 0.0), 3.0))
+        let skewDeg = Int8(min(max((skew * 57.3).rounded(), -60.0), 60.0))
+        let atlasKey = GlyphCacheKey(
+          faceID: face.faceID,
+          glyphID: glyph.glyphID,
+          fontSize: fontSizePx,
+          subpixelX: subpx,
+          skew: skewDeg
+        )
+        let entry = atlas.rasterizeAndCache(
+          key: atlasKey,
+          outlineStore: outlineStore,
+          recordIndex: record.recordIndex,
+          bounds: record.bounds,
+          scale: effectiveScale
+        )
+        if !entry.isEmpty {
+          let rect = SIMD4<Float>(
+            snappedX + Float(entry.bearingX),
+            baselineY.rounded() - Float(entry.bearingY),
+            Float(entry.width),
+            Float(entry.height)
+          )
+          return GPUInstance(
+            rect: rect,
+            radii: .zero,
+            fill: glyph.color.simd,
+            border: .zero,
+            params: SIMD4(0, PrimitiveKind.glyph.shaderValue, Float(entry.pageIndex), 1.0),
+            uv: SIMD4(Float(entry.x), Float(entry.y), 0, 0),
+            clip: clip,
+            fade: .zero
+          )
+        }
+      }
+      // Glyph exceeded R8 atlas page dimensions -> fall back seamlessly to Windfoil outline!
+    }
+
+    return emitWindfoilOutlineInstance(
+      glyph: glyph,
+      record: record,
+      penX: penX,
+      baselineY: baselineY,
+      scale: scale,
+      deviceScale: z,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip
+    )
+  }
+
+  private func emitWindfoilOutlineInstance(
+    glyph: PositionedGlyph,
+    record: CachedOutlineRecord,
+    penX: Float,
+    baselineY: Float,
+    scale: Float,
+    deviceScale z: Float,
+    outlineIndexMode: OutlineIndexMode,
+    clip: SIMD4<Float>
+  ) -> GPUInstance? {
+    let b = record.bounds
+    let x0 = penX + b.minX * scale * z - 1.0
+    let x1 = penX + b.maxX * scale * z + 1.0
+    let y0 = baselineY - b.maxY * scale * z - 1.0
+    let y1 = baselineY - b.minY * scale * z + 1.0
+    guard x0.isFinite && x1.isFinite && y0.isFinite && y1.isFinite else { return nil }
+    let recordField: Float =
+      switch outlineIndexMode {
+      case .referenceStoreIndex: Float(record.recordIndex)
+      case .packedTexelOffset: Float(record.packedOffset)
+      }
+    return GPUInstance(
+      rect: SIMD4(x0, y0, max(x1 - x0, 1.0), max(y1 - y0, 1.0)),
+      radii: SIMD4(penX, baselineY, scale, z),
+      fill: glyph.color.simd,
+      border: SIMD4(recordField, 0, 0, 0),
+      params: SIMD4(0, PrimitiveKind.glyph.shaderValue, 0, 1.0),
+      uv: .zero,
+      clip: clip,
+      fade: .zero
+    )
+  }
+
+  private func appendDecorations(
+    for glyph: PositionedGlyph,
+    face: any FontFace,
+    penX: Float,
+    baselineY: Float,
+    deviceScale z: Float,
+    clip: SIMD4<Float>,
+    into out: inout [GPUInstance]
+  ) {
+    let w = glyph.advance * z
+    let scale = face.metrics.scale(forFontSize: glyph.fontSize) * z
+    guard w.isFinite && w > 0.0 && scale.isFinite && scale > 0.0 else { return }
+    let thickness = max(face.metrics.underlineThickness * scale, 1.0)
+    guard thickness.isFinite else { return }
+    if glyph.underline {
+      let y = baselineY - face.metrics.underlinePosition * scale
+      if y.isFinite {
+        out.append(
+          GPUInstance.roundedRect(
+            rect: SIMD4(penX, y, w, thickness), fill: glyph.color, clip: clip
+          )
+        )
+      }
+    }
+    if glyph.strikethrough {
+      let y = baselineY - face.metrics.xHeight * 0.55 * scale
+      if y.isFinite {
+        out.append(
+          GPUInstance.roundedRect(
+            rect: SIMD4(penX, y, w, thickness), fill: glyph.color, clip: clip
+          )
+        )
+      }
+    }
+  }
+}
