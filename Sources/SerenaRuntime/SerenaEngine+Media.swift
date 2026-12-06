@@ -1,0 +1,216 @@
+import SerenaImage
+import SerenaLayout
+import SerenaRef
+import SerenaRender
+import SerenaText
+
+extension AppSession {
+  internal static let maxImageDimension = 8_192
+
+  internal func stageNodeImage(
+    _ image: NodeImage,
+    payloadIndex: Int,
+    into builder: inout CommitBuilderState
+  ) -> ResolvedNodeImage? {
+    guard Self.isValidImageFramebuffer(image.framebuffer) else {
+      return nil
+    }
+    let w = image.framebuffer.width
+    let h = image.framebuffer.height
+    let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
+    let (imageBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
+    let fitsAtlas =
+      !pOverflow && !bOverflow && imageBytes <= imageAtlasMaxBytes
+      && w + 2 <= imageAtlasPageSize && h + 2 <= imageAtlasPageSize
+
+    var allocation: ImageAtlasAllocation?
+    if fitsAtlas {
+      var atlas =
+        imageAtlas.take()
+        ?? ImageAtlas(
+          pageWidth: imageAtlasPageSize,
+          pageHeight: imageAtlasPageSize,
+          maxBytes: imageAtlasMaxBytes
+        )
+      allocation = atlas.insert(key: image.key, framebuffer: image.framebuffer)
+      imageAtlas = consume atlas
+    }
+
+    builder.imageRecords.append(
+      CommitImageRecord(payloadIndex: payloadIndex, image: image, allocation: allocation)
+    )
+    guard let allocation else {
+      return nil
+    }
+    return ResolvedNodeImage(
+      pageIndex: allocation.pageIndex,
+      uvRect: allocation.uvRect,
+      atlasOriginX: allocation.x,
+      atlasOriginY: allocation.y,
+      imageWidth: allocation.width,
+      imageHeight: allocation.height,
+      contentMode: image.contentMode,
+      tint: image.tint,
+      nearest: image.nearest
+    )
+  }
+
+  internal func finalizeCommitImages(in builder: inout CommitBuilderState) -> [RGBA8Framebuffer]? {
+    var atlas = imageAtlas.take()
+    let hasAtlasContent: Bool
+    let basePageCount: Int
+    if let unwrapped = atlas.take() {
+      hasAtlasContent = unwrapped.entryCount > 0 || hasUploadedImageAtlas
+      basePageCount = hasAtlasContent ? unwrapped.pageCount : 0
+      atlas = consume unwrapped
+    } else {
+      hasAtlasContent = false
+      basePageCount = 0
+    }
+
+    let (standalonePages, standaloneKeys) = resolveStandaloneImages(
+      records: builder.imageRecords,
+      atlas: &atlas,
+      basePageCount: basePageCount,
+      nodes: &builder.nodes
+    )
+
+    let atlasDirty: Bool
+    let atlasPages: [RGBA8Framebuffer]
+    if var unwrapped = atlas.take() {
+      let dirtyRects = unwrapped.consumeDirtyRects()
+      let currentGeneration = unwrapped.generation
+      let currentPageCount = unwrapped.pageCount
+      atlasDirty =
+        hasAtlasContent
+        && (!dirtyRects.isEmpty
+          || currentGeneration != lastImageAtlasGeneration
+          || currentPageCount != lastImageAtlasPageCount
+          || !hasUploadedImageAtlas)
+      if hasAtlasContent {
+        atlasPages = unwrapped.pages
+        lastImageAtlasGeneration = currentGeneration
+        lastImageAtlasPageCount = currentPageCount
+        hasUploadedImageAtlas = true
+      } else {
+        atlasPages = []
+      }
+      imageAtlas = consume unwrapped
+    } else {
+      atlasDirty = false
+      atlasPages = []
+    }
+
+    let standaloneChanged = standaloneKeys != lastStandaloneImageKeys
+    guard atlasDirty || standaloneChanged else {
+      return nil
+    }
+    lastStandaloneImageKeys = standaloneKeys
+    return atlasPages + standalonePages
+  }
+
+  private func resolveStandaloneImages(
+    records: [CommitImageRecord],
+    atlas: inout ImageAtlas?,
+    basePageCount: Int,
+    nodes: inout [PresentedNodePayload]
+  ) -> (pages: [RGBA8Framebuffer], keys: [ImageKey]) {
+    var standalonePages: [RGBA8Framebuffer] = []
+    var standaloneKeys: [ImageKey] = []
+    var standaloneIndexByKey: [ImageKey: Int] = [:]
+
+    for record in records {
+      let isLiveInAtlas: Bool
+      if let expected = record.allocation, var unwrapped = atlas.take() {
+        if let live = unwrapped.lookup(key: record.image.key) {
+          isLiveInAtlas =
+            live.pageIndex == expected.pageIndex
+            && live.x == expected.x
+            && live.y == expected.y
+            && live.generation == expected.generation
+        } else {
+          isLiveInAtlas = false
+        }
+        atlas = consume unwrapped
+      } else {
+        isLiveInAtlas = false
+      }
+      if isLiveInAtlas {
+        continue
+      }
+
+      let standalonePageIndex: Int
+      if let existing = standaloneIndexByKey[record.image.key] {
+        standalonePageIndex = existing
+      } else {
+        standalonePageIndex = basePageCount + standalonePages.count
+        standaloneIndexByKey[record.image.key] = standalonePageIndex
+        standalonePages.append(record.image.framebuffer)
+        standaloneKeys.append(record.image.key)
+      }
+      nodes[record.payloadIndex].resolvedImage = ResolvedNodeImage(
+        pageIndex: standalonePageIndex,
+        uvRect: SIMD4(0.0, 0.0, 1.0, 1.0),
+        atlasOriginX: 0,
+        atlasOriginY: 0,
+        imageWidth: record.image.framebuffer.width,
+        imageHeight: record.image.framebuffer.height,
+        contentMode: record.image.contentMode,
+        tint: record.image.tint,
+        nearest: record.image.nearest
+      )
+    }
+    return (standalonePages, standaloneKeys)
+  }
+
+  private static func isValidImageFramebuffer(_ fb: RGBA8Framebuffer) -> Bool {
+    let w = fb.width
+    let h = fb.height
+    guard w > 0 && h > 0 && w <= Self.maxImageDimension && h <= Self.maxImageDimension else {
+      return false
+    }
+    let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
+    let (expectedBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
+    return !pOverflow && !bOverflow && fb.bytes.count >= expectedBytes
+  }
+
+  internal func emitLocalTextInstances(
+    for node: NodeDescriptor,
+    rect: LayoutRect,
+    scale: Float
+  ) -> [GPUInstance] {
+    guard let (text, textStyle) = node.text, !text.isEmpty,
+      rect.width > 0 && rect.height > 0
+    else {
+      return []
+    }
+    let horizontalInset =
+      Self.finiteNonNegative(node.style.padding.left)
+      + Self.finiteNonNegative(node.style.padding.right)
+      + Self.finiteNonNegative(node.style.border.left)
+      + Self.finiteNonNegative(node.style.border.right)
+    let contentWidth = max(0, rect.width - horizontalInset)
+    let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
+    if node.textSpans.isEmpty {
+      return textSystem.emitInstances(
+        text: text,
+        style: textStyle,
+        origin: .zero,
+        maxWidth: wrapWidth,
+        mode: glyphRenderMode,
+        clip: GPUInstance.noClip,
+        deviceScale: scale
+      )
+    }
+    return textSystem.emitInstances(
+      text: text,
+      spans: node.textSpans,
+      style: textStyle,
+      origin: .zero,
+      maxWidth: wrapWidth,
+      mode: glyphRenderMode,
+      clip: GPUInstance.noClip,
+      deviceScale: scale
+    )
+  }
+}

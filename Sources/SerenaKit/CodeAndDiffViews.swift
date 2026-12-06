@@ -97,14 +97,19 @@ public struct CodeView: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
+    codeContainer(theme: UIEnvironment.current.theme)
+  }
+
+  @AppActor
+  private func codeContainer(theme: Theme) -> StyledView {
     let syntax = SyntaxPalette.forTheme(theme)
     let prefix = keyPrefix ?? "code"
     let maxLineNumber = startingLineNumber + max(lines.count - 1, 0)
     let gutterWidth = Float(max(String(maxLineNumber).count, 2)) * (fontSize * 0.65) + 16.0
 
+    let listView: StyledView
     if let viewportHeight {
-      VirtualList(
+      listView = VirtualList(
         totalCount: lines.count,
         rowHeight: lineHeight,
         overscan: 4,
@@ -120,15 +125,9 @@ public struct CodeView: View {
           prefix: prefix
         )
       }
-      .padding(vertical: theme.spacing.xs)
-      .fill(theme.palette.surfaceSubtle)
-      .border(theme.palette.border, width: 1)
-      .cornerRadius(theme.radii.md)
-      .clipToBounds(true)
-      .role(.group)
-      .label("Code (\(language.rawValue))")
+      .updatingStyle { _ in }
     } else {
-      VStack(alignment: .stretch, spacing: 0) {
+      listView = VStack(alignment: .stretch, spacing: 0) {
         ForEach(0..<lines.count, id: \.self) { idx in
           codeLineRow(
             index: idx,
@@ -139,6 +138,11 @@ public struct CodeView: View {
           )
         }
       }
+      .updatingStyle { _ in }
+    }
+
+    return
+      listView
       .padding(vertical: theme.spacing.xs)
       .fill(theme.palette.surfaceSubtle)
       .border(theme.palette.border, width: 1)
@@ -146,7 +150,6 @@ public struct CodeView: View {
       .clipToBounds(true)
       .role(.group)
       .label("Code (\(language.rawValue))")
-    }
   }
 
   @AppActor
@@ -171,16 +174,16 @@ public struct CodeView: View {
 
     let base = HStack(alignment: .center, spacing: 0) {
       if showLineNumbers {
-        HStack(alignment: .center, justify: .end, spacing: 0) {
-          Text("\(lineNumber)")
-            .font(monoStyle)
-            .foregroundColor(
-              isHighlighted ? theme.palette.accent : theme.palette.foregroundSubtle
-            )
-        }
-        .frame(width: gutterWidth)
-        .padding(right: theme.spacing.sm)
-        .flexShrink(0)
+        Text("\(lineNumber)")
+          .font(monoStyle)
+          .textAlignment(.trailing)
+          .maxLines(1)
+          .foregroundColor(
+            isHighlighted ? theme.palette.accent : theme.palette.foregroundSubtle
+          )
+          .frame(width: gutterWidth)
+          .padding(right: theme.spacing.sm)
+          .flexShrink(0)
       }
       Self.tokenStrip(tokens: tokens, monoStyle: monoStyle, syntax: syntax)
         .padding(horizontal: theme.spacing.sm)
@@ -210,22 +213,35 @@ public struct CodeView: View {
     syntax: SyntaxPalette
   ) -> StyledView {
     if tokens.isEmpty {
-      return HStack(alignment: .center, spacing: 0) {
-        Text(" ")
-          .font(monoStyle)
-          .foregroundColor(syntax.plain)
+      return Text(" ", style: monoStyle)
+        .maxLines(1)
+        .foregroundColor(syntax.plain)
+        .clipToBounds(true)
+    }
+    var runs: [StyledTextRun] = []
+    runs.reserveCapacity(tokens.count)
+    var lastKind: SyntaxTokenKind?
+
+    for token in tokens where !token.text.isEmpty {
+      if lastKind == token.kind, !runs.isEmpty {
+        runs[runs.count - 1].text.append(token.text)
+        continue
       }
+      lastKind = token.kind
+      if token.kind == .plain {
+        runs.append(StyledTextRun(text: token.text))
+      } else {
+        runs.append(
+          StyledTextRun(
+            text: token.text,
+            color: syntax.color(for: token.kind),
+            weight: token.kind == .keyword ? .semiBold : .regular
+          )
+        )
+      }
+    }
+    return Text(styledRuns: runs, style: monoStyle)
+      .maxLines(1)
       .clipToBounds(true)
-    }
-    return HStack(alignment: .center, spacing: 0) {
-      ForEach(0..<tokens.count, id: \.self) { tokenIndex in
-        let token = tokens[tokenIndex]
-        Text(token.text)
-          .font(monoStyle)
-          .fontWeight(token.kind == .keyword ? .semiBold : .regular)
-          .foregroundColor(syntax.color(for: token.kind))
-      }
-    }
-    .clipToBounds(true)
   }
 }

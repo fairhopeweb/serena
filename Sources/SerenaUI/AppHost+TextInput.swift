@@ -235,7 +235,7 @@ extension SerenaAppHost {
     }
   }
 
-  private func mutateTextEdit(
+  internal func mutateTextEdit(
     binding: TextEditBinding,
     nodeID: NodeID,
     notifyOnChange: Bool,

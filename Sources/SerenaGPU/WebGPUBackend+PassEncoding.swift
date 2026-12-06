@@ -7,6 +7,40 @@ private struct PassSegment {
 }
 
 extension SerenaGPUBackend {
+  /// Number of currently registered RGBA8 image atlas pages.
+  public var imageCount: Int { referenceBackend.imageCount }
+
+  /// Replaces the RGBA8 image atlas page at `index` in-place (overwriting the GPU texture without
+  /// reallocating when dimensions match) and invalidates retained partial-damage state.
+  public mutating func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
+    guard index >= 0 && index < referenceBackend.imageCount else {
+      return
+    }
+    damagePlanner.invalidate()
+    hardwareRenderer?.invalidateRetainedState()
+    if let renderer = hardwareRenderer {
+      do {
+        try renderer.resources.replaceImage(at: index, image)
+      } catch {
+        renderer.resources.setDummyImage(at: index)
+      }
+    }
+    referenceBackend.replaceImage(at: index, image)
+  }
+
+  /// Truncates registered RGBA8 image atlas pages to at most `count` pages and invalidates retained
+  /// partial-damage state when pages are removed.
+  public mutating func truncateImages(to count: Int) {
+    let clamped = max(count, 0)
+    guard clamped < referenceBackend.imageCount else {
+      return
+    }
+    damagePlanner.invalidate()
+    hardwareRenderer?.invalidateRetainedState()
+    hardwareRenderer?.resources.truncateImages(to: clamped)
+    referenceBackend.truncateImages(to: clamped)
+  }
+
   /// Number of currently registered R8 glyph atlas pages.
   public var glyphPageCount: Int { referenceBackend.glyphPageCount }
 

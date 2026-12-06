@@ -67,15 +67,20 @@ public struct MarkdownView: View {
     switch block {
     case .heading(let level, let inlines):
       let style = headingStyle(level: level, theme: theme)
-      return inlineRow(inlines: inlines, baseStyle: style, theme: theme)
-        .padding(top: level <= 2 ? theme.spacing.xs : 0)
-        .role(.heading)
-        .label(Self.plainText(of: inlines))
-        .id("\(prefix).h\(level).\(index)")
+      return inlineFlow(
+        inlines: inlines,
+        baseStyle: style,
+        theme: theme,
+        allowInlineLinkRole: false
+      )
+      .padding(top: level <= 2 ? theme.spacing.xs : 0)
+      .role(.heading)
+      .label(Self.plainText(of: inlines))
+      .id("\(prefix).h\(level).\(index)")
 
     case .paragraph(let inlines):
       let style = bodyStyle(theme: theme)
-      return inlineRow(inlines: inlines, baseStyle: style, theme: theme)
+      return inlineFlow(inlines: inlines, baseStyle: style, theme: theme)
         .id("\(prefix).p.\(index)")
 
     case .codeBlock(let language, let code):
@@ -140,7 +145,7 @@ public struct MarkdownView: View {
         .frame(width: 3)
         .fill(theme.palette.accent)
         .cornerRadius(theme.radii.pill)
-      inlineRow(inlines: inlines, baseStyle: style, theme: theme)
+      inlineFlow(inlines: inlines, baseStyle: style, theme: theme)
         .flexGrow(1)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
@@ -165,7 +170,8 @@ public struct MarkdownView: View {
         .fontWeight(.semiBold)
         .foregroundColor(markerColor)
         .frame(minWidth: markerWidth)
-      inlineRow(inlines: inlines, baseStyle: style, theme: theme)
+        .flexShrink(0)
+      inlineFlow(inlines: inlines, baseStyle: style, theme: theme)
         .flexGrow(1)
     }
     .padding(left: theme.spacing.sm)
@@ -174,91 +180,125 @@ public struct MarkdownView: View {
   }
 
   @AppActor
-  private func inlineRow(
+  private func inlineFlow(
     inlines: [MarkdownInline],
     baseStyle: TextStyle,
-    theme: Theme
+    theme: Theme,
+    allowInlineLinkRole: Bool = true
   ) -> StyledView {
-    if inlines.count == 1, case .text(let plain) = inlines[0] {
-      return Text(plain)
-        .font(baseStyle)
-        .updatingStyle { _ in }
+    let (runs, sanitizedLinks) = buildInlineRuns(
+      from: inlines,
+      baseStyle: baseStyle,
+      theme: theme
+    )
+
+    let richText = Text(styledRuns: runs, style: baseStyle)
+    if sanitizedLinks.isEmpty {
+      return richText.updatingStyle { _ in }
     }
-    return HStack(alignment: .center, spacing: 0) {
-      ForEach(0..<inlines.count, id: \.self) { idx in
-        inlineLeaf(inlines[idx], baseStyle: baseStyle, theme: theme)
+    if allowInlineLinkRole && sanitizedLinks.count == 1 {
+      let link = sanitizedLinks[0]
+      let linked =
+        richText
+        .role(.link)
+        .label(link.label)
+        .value(link.url)
+      if let onOpenLink {
+        return linked.focusable(true).onPress {
+          onOpenLink(link.url)
+        }
+      }
+      return linked
+    }
+    if sanitizedLinks.count == 1 {
+      let link = sanitizedLinks[0]
+      return ZStack(alignment: .stretch, justify: .start) {
+        richText
+        linkOverlayBox(link)
+          .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0, left: 0))
+      }
+      .updatingStyle { _ in }
+    }
+    return ZStack(alignment: .stretch, justify: .start) {
+      richText
+      HStack(alignment: .stretch, spacing: 0) {
+        ForEach(0..<sanitizedLinks.count, id: \.self) { linkIndex in
+          linkOverlayBox(sanitizedLinks[linkIndex])
+            .frame(width: .points(0), height: .percent(1.0))
+            .flexGrow(1)
+            .flexShrink(1)
+        }
+      }
+      .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0, left: 0))
+    }
+    .updatingStyle { _ in }
+  }
+}
+
+extension MarkdownView {
+  private func buildInlineRuns(
+    from inlines: [MarkdownInline],
+    baseStyle: TextStyle,
+    theme: Theme
+  ) -> (runs: [StyledTextRun], links: [(label: String, url: String)]) {
+    var runs: [StyledTextRun] = []
+    runs.reserveCapacity(inlines.count)
+    var sanitizedLinks: [(label: String, url: String)] = []
+
+    for inline in inlines {
+      switch inline {
+      case .text(let text):
+        runs.append(StyledTextRun(text: text))
+      case .bold(let text):
+        runs.append(StyledTextRun(text: text, weight: .bold))
+      case .italic(let text):
+        runs.append(
+          StyledTextRun(
+            text: text,
+            color: theme.palette.foregroundMuted,
+            italic: true
+          )
+        )
+      case .code(let code):
+        runs.append(
+          StyledTextRun(
+            text: code,
+            color: theme.palette.accent,
+            fontSize: max(baseStyle.fontSize - 1, 10),
+            weight: .medium
+          )
+        )
+      case .link(let label, let url):
+        if let safeURL = MarkdownParser.sanitizeURL(url) {
+          let displayLabel = label.isEmpty ? safeURL : label
+          runs.append(
+            StyledTextRun(
+              text: displayLabel,
+              color: theme.palette.accent,
+              underline: true
+            )
+          )
+          sanitizedLinks.append((label: displayLabel, url: safeURL))
+        } else {
+          runs.append(StyledTextRun(text: label))
+        }
       }
     }
-    .updatingStyle { patch in
-      patch.layout.wrap = .wrap
-      patch.assigned.insert(.wrap)
-    }
+    return (runs, sanitizedLinks)
   }
 
   @AppActor
-  private func inlineLeaf(
-    _ inline: MarkdownInline,
-    baseStyle: TextStyle,
-    theme: Theme
-  ) -> StyledView {
-    switch inline {
-    case .text(let text):
-      return Text(text)
-        .font(baseStyle)
-        .updatingStyle { _ in }
-
-    case .bold(let text):
-      var style = baseStyle
-      style.weight = .bold
-      return Text(text)
-        .font(style)
-        .updatingStyle { _ in }
-
-    case .italic(let text):
-      var style = baseStyle
-      style.style = .italic
-      style.color = theme.palette.foregroundMuted
-      return Text(text)
-        .font(style)
-        .updatingStyle { _ in }
-
-    case .code(let code):
-      let mono = TextStyle(
-        fontFamily: "JetBrains Mono",
-        fontSize: max(baseStyle.fontSize - 1, 10),
-        weight: .medium,
-        color: theme.palette.accent,
-        lineHeightMultiple: 1.25
-      )
-      return HStack(alignment: .center, spacing: 0) {
-        Text(code).font(mono)
+  private func linkOverlayBox(_ link: (label: String, url: String)) -> StyledView {
+    let base = Box()
+      .role(.link)
+      .label(link.label)
+      .value(link.url)
+    if let onOpenLink {
+      return base.focusable(true).onPress {
+        onOpenLink(link.url)
       }
-      .padding(horizontal: 4, vertical: 1)
-      .fill(theme.palette.surfaceSubtle)
-      .border(theme.palette.border, width: 1)
-      .cornerRadius(theme.radii.xs)
-
-    case .link(let label, let url):
-      guard let safeURL = MarkdownParser.sanitizeURL(url) else {
-        return Text(label)
-          .font(baseStyle)
-          .updatingStyle { _ in }
-      }
-      var linkStyle = baseStyle
-      linkStyle.color = theme.palette.accent
-      linkStyle.underline = true
-      let base = Text(label)
-        .font(linkStyle)
-        .role(.link)
-        .label(label)
-        .value(safeURL)
-      if let onOpenLink {
-        return base.focusable(true).onPress {
-          onOpenLink(safeURL)
-        }
-      }
-      return base
     }
+    return base
   }
 
   private func headingStyle(level: Int, theme: Theme) -> TextStyle {
@@ -306,8 +346,12 @@ public struct MarkdownView: View {
       switch inline {
       case .text(let s), .bold(let s), .italic(let s), .code(let s):
         out += s
-      case .link(let label, _):
-        out += label
+      case .link(let label, let url):
+        if label.isEmpty, let safeURL = MarkdownParser.sanitizeURL(url) {
+          out += safeURL
+        } else {
+          out += label
+        }
       }
     }
     return out

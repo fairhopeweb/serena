@@ -42,6 +42,8 @@ public struct PresentedNodePayload: Sendable {
   /// Padding + border offset (in logical points) from the node's border box to its text origin.
   public let contentInsetOrigin: SIMD2<Float>
   public let visual: NodeVisual
+  /// Atlas-resolved image placement for `visual.image`, if packed during commit.
+  public var resolvedImage: ResolvedNodeImage?
   /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
   public let textInstances: [GPUInstance]
   public let scrollSpec: ScrollSpec?
@@ -57,6 +59,7 @@ public struct PresentedNodePayload: Sendable {
     layoutRect: LayoutRect,
     contentInsetOrigin: SIMD2<Float>,
     visual: NodeVisual,
+    resolvedImage: ResolvedNodeImage? = nil,
     textInstances: [GPUInstance],
     scrollSpec: ScrollSpec?,
     provenance: SourceProvenance
@@ -70,6 +73,7 @@ public struct PresentedNodePayload: Sendable {
     self.layoutRect = layoutRect
     self.contentInsetOrigin = contentInsetOrigin
     self.visual = visual
+    self.resolvedImage = resolvedImage
     self.textInstances = textInstances
     self.scrollSpec = scrollSpec
     self.provenance = provenance
@@ -79,7 +83,7 @@ public struct PresentedNodePayload: Sendable {
 /// Uniquely-owned (`~Copyable`) scene commit transferred linearly from `@AppActor` to `@RenderActor`.
 ///
 /// Complements Phase 0's raw `CommitBatch` with full layout targets, retained node payloads,
-/// glyph atlas & Windfoil outline snapshots, and paint-order hit entries.
+/// glyph atlas & Windfoil outline snapshots, image atlas snapshots, and paint-order hit entries.
 public struct SceneCommit: ~Copyable, Sendable {
   public let commitID: UInt64
   public let timestamp: Double
@@ -91,6 +95,7 @@ public struct SceneCommit: ~Copyable, Sendable {
   public let nodes: [PresentedNodePayload]
   public let atlasGlyphPages: [GlyphPage]
   public let atlasRevision: UInt64
+  public let atlasImagePages: [RGBA8Framebuffer]?
   public let outlineStore: WindfoilOutlineStore?
   public let hitEntries: [HitEntry]
 
@@ -105,6 +110,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     nodes: [PresentedNodePayload],
     atlasGlyphPages: [GlyphPage] = [],
     atlasRevision: UInt64 = 0,
+    atlasImagePages: [RGBA8Framebuffer]? = nil,
     outlineStore: WindfoilOutlineStore? = nil,
     hitEntries: [HitEntry] = []
   ) {
@@ -118,6 +124,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.nodes = nodes
     self.atlasGlyphPages = atlasGlyphPages
     self.atlasRevision = atlasRevision
+    self.atlasImagePages = atlasImagePages
     self.outlineStore = outlineStore
     self.hitEntries = hitEntries
   }

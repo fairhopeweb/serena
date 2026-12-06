@@ -1,3 +1,4 @@
+public import SerenaCore
 public import SerenaRender
 
 /// Cache identity `(nodeID, signature)` attached to a retained `.layer` scope (`El::cache`).
@@ -234,6 +235,51 @@ extension GPUInstance {
       radii: radii,
       fill: SIMD4(0.0, 0.0, 0.0, opacity),
       params: SIMD4(sigma, PrimitiveKind.backdropBlur.shaderValue, 0.0, 1.0),
+      clip: clip,
+      fade: fade
+    )
+  }
+
+  /// Encodes a `PrimitiveKind.image` textured quad instance in atlas texel coordinates.
+  public static func image(
+    rect: SIMD4<Float>,
+    uv: SIMD4<Float>,
+    pageIndex: Int,
+    radii: SIMD4<Float> = .zero,
+    opacity: Float = 1.0,
+    tint: Color? = nil,
+    nearest: Bool = false,
+    premultiplied: Bool = false,
+    clip: SIMD4<Float> = Self.noClip,
+    fade: SIMD4<UInt32> = .zero
+  ) -> Self {
+    let safeOpacity = opacity.isFinite ? min(max(opacity, 0.0), 1.0) : 1.0
+    var flags: UInt32 = 0
+    if premultiplied {
+      flags |= 1
+    }
+    let fill: SIMD4<Float>
+    if let tint {
+      flags |= 2
+      fill = tint.scaledOpacity(by: safeOpacity).simd
+    } else {
+      fill = SIMD4(1.0, 1.0, 1.0, safeOpacity)
+    }
+    if nearest {
+      flags |= 4
+    }
+    return Self(
+      rect: rect,
+      radii: radii,
+      fill: fill,
+      border: .zero,
+      params: SIMD4(
+        Float(pageIndex),
+        PrimitiveKind.image.shaderValue,
+        Float(flags),
+        0.0
+      ),
+      uv: uv,
       clip: clip,
       fade: fade
     )

@@ -49,6 +49,7 @@ public enum NodeGradient: BitwiseCopyable, Sendable, Equatable, Hashable {
 public struct NodeVisual: Sendable, Equatable {
   public var background: Color
   public var gradient: NodeGradient?
+  public var image: NodeImage?
   public var borderColor: Color
   public var borderWidth: Float
   /// Corner radii `[topLeft, topRight, bottomRight, bottomLeft]` (negative selects squircle).
@@ -60,6 +61,8 @@ public struct NodeVisual: Sendable, Equatable {
   public var backdropBlurSigma: Float
   public var layerBlurSigma: Float
   public var clipToBounds: Bool
+  /// Soft-edge clip fade widths `[top, right, bottom, left]` in logical points.
+  public var clipFade: SIMD4<Float>
   public var layerIsolation: Bool
   public var liveBackground: Live<Color>?
   public var liveOpacity: Live<Float>?
@@ -70,6 +73,7 @@ public struct NodeVisual: Sendable, Equatable {
   public init(
     background: Color = .clear,
     gradient: NodeGradient? = nil,
+    image: NodeImage? = nil,
     borderColor: Color = .clear,
     borderWidth: Float = 0,
     cornerRadii: SIMD4<Float> = .zero,
@@ -80,6 +84,7 @@ public struct NodeVisual: Sendable, Equatable {
     backdropBlurSigma: Float = 0,
     layerBlurSigma: Float = 0,
     clipToBounds: Bool = false,
+    clipFade: SIMD4<Float> = .zero,
     layerIsolation: Bool = false,
     liveBackground: Live<Color>? = nil,
     liveOpacity: Live<Float>? = nil,
@@ -87,6 +92,7 @@ public struct NodeVisual: Sendable, Equatable {
   ) {
     self.background = background
     self.gradient = gradient
+    self.image = image
     self.borderColor = borderColor
     self.borderWidth = borderWidth.isFinite ? max(borderWidth, 0) : 0
     self.cornerRadii = SIMD4(
@@ -105,6 +111,12 @@ public struct NodeVisual: Sendable, Equatable {
     self.backdropBlurSigma = backdropBlurSigma.isFinite ? max(backdropBlurSigma, 0) : 0
     self.layerBlurSigma = layerBlurSigma.isFinite ? max(layerBlurSigma, 0) : 0
     self.clipToBounds = clipToBounds
+    self.clipFade = SIMD4(
+      clipFade.x.isFinite ? max(clipFade.x, 0) : 0,
+      clipFade.y.isFinite ? max(clipFade.y, 0) : 0,
+      clipFade.z.isFinite ? max(clipFade.z, 0) : 0,
+      clipFade.w.isFinite ? max(clipFade.w, 0) : 0
+    )
     self.layerIsolation = layerIsolation
     self.liveBackground = liveBackground
     self.liveOpacity = liveOpacity
@@ -127,6 +139,7 @@ public struct NodeVisual: Sendable, Equatable {
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.background == rhs.background
       && lhs.gradient == rhs.gradient
+      && lhs.image == rhs.image
       && lhs.borderColor == rhs.borderColor
       && lhs.borderWidth == rhs.borderWidth
       && lhs.cornerRadii == rhs.cornerRadii
@@ -137,6 +150,7 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.backdropBlurSigma == rhs.backdropBlurSigma
       && lhs.layerBlurSigma == rhs.layerBlurSigma
       && lhs.clipToBounds == rhs.clipToBounds
+      && lhs.clipFade == rhs.clipFade
       && lhs.layerIsolation == rhs.layerIsolation
       && lhs.liveBackground === rhs.liveBackground
       && lhs.liveOpacity === rhs.liveOpacity
@@ -153,6 +167,7 @@ public struct NodeDescriptor: Sendable {
   public var style: CompactStyle
   public var visual: NodeVisual
   public var text: (String, TextStyle)?
+  public var textSpans: [TextSpan]
   public var motion: MotionCurve?
   public var transition: Transition?
   public var scrollEnabled: Bool
@@ -170,6 +185,7 @@ public struct NodeDescriptor: Sendable {
     style: CompactStyle = CompactStyle(),
     visual: NodeVisual = NodeVisual(),
     text: (String, TextStyle)? = nil,
+    textSpans: [TextSpan] = [],
     motion: MotionCurve? = nil,
     transition: Transition? = nil,
     scrollEnabled: Bool = false,
@@ -189,6 +205,7 @@ public struct NodeDescriptor: Sendable {
     self.style = style
     self.visual = visual
     self.text = text
+    self.textSpans = textSpans
     self.motion = motion
     self.transition = transition
     self.scrollEnabled = scrollEnabled

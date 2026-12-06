@@ -407,7 +407,12 @@ public struct TextField: PrimitiveView, ViewLowerable {
       children: [textChild]
     )
     if !effectiveDisabled {
-      session.attachTextEditBinding(binding, to: nodeID, into: &node)
+      session.attachTextEditBinding(
+        binding,
+        textNodeID: textChild.descriptor.id,
+        to: nodeID,
+        into: &node
+      )
     }
     return [node]
   }

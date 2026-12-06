@@ -316,48 +316,33 @@ public struct SplitPane<First: View, Second: View>: View {
     let prefix = keyPrefix ?? "split"
     let firstWeight = ratio
     let secondWeight = max(1.0 - ratio, 0.05)
+    let isHorizontal = orientation == .horizontal
+    let paneW: Dimension = isHorizontal ? .points(0) : .percent(1.0)
+    let paneH: Dimension = isHorizontal ? .percent(1.0) : .points(0)
 
-    switch orientation {
-    case .horizontal:
-      HStack(alignment: .stretch, spacing: 0) {
-        Box { first }
-          .frame(width: .points(0), height: .percent(1.0))
-          .flexGrow(firstWeight)
-          .flexShrink(1)
-          .clipToBounds(true)
-          .id("\(prefix).first")
-        dragHandle(theme: theme, prefix: prefix)
-        Box { second }
-          .frame(width: .points(0), height: .percent(1.0))
-          .flexGrow(secondWeight)
-          .flexShrink(1)
-          .clipToBounds(true)
-          .id("\(prefix).second")
-      }
-      .frame(width: .percent(1.0), height: .percent(1.0))
-      .role(.group)
-      .label("Split Pane")
-
-    case .vertical:
-      VStack(alignment: .stretch, spacing: 0) {
-        Box { first }
-          .frame(width: .percent(1.0), height: .points(0))
-          .flexGrow(firstWeight)
-          .flexShrink(1)
-          .clipToBounds(true)
-          .id("\(prefix).first")
-        dragHandle(theme: theme, prefix: prefix)
-        Box { second }
-          .frame(width: .percent(1.0), height: .points(0))
-          .flexGrow(secondWeight)
-          .flexShrink(1)
-          .clipToBounds(true)
-          .id("\(prefix).second")
-      }
-      .frame(width: .percent(1.0), height: .percent(1.0))
-      .role(.group)
-      .label("Split Pane")
+    Box {
+      Box { first }
+        .frame(width: paneW, height: paneH)
+        .flexGrow(firstWeight)
+        .flexShrink(1)
+        .clipToBounds(true)
+        .id("\(prefix).first")
+      dragHandle(theme: theme, prefix: prefix)
+      Box { second }
+        .frame(width: paneW, height: paneH)
+        .flexGrow(secondWeight)
+        .flexShrink(1)
+        .clipToBounds(true)
+        .id("\(prefix).second")
     }
+    .updatingStyle { patch in
+      patch.layout.direction = isHorizontal ? .row : .column
+      patch.layout.alignItems = .stretch
+      patch.assigned.formUnion([.direction, .alignItems])
+    }
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .role(.group)
+    .label("Split Pane")
   }
 
   @AppActor

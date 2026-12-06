@@ -1,4 +1,5 @@
 public import Logging
+public import SerenaA11y
 private import SerenaGPU
 public import SerenaHost
 public import SerenaInspector
@@ -18,6 +19,8 @@ public enum LiveWindowSession {
     var framesPresented: Int = 0
     var idleWaits: Int = 0
     var eventsDispatched: Int = 0
+    var a11yUpdatesSubmitted = 0
+    var a11yActionsDispatched = 0
     var reconfigureRetryCount: Int = 0
     var pendingReconfigureRetry: Bool = false
   }
@@ -41,6 +44,7 @@ public enum LiveWindowSession {
     let usedHardwareSurface: Bool
     let controller: LiveWindowController
     let redrawFlag: LiveRedrawFlag
+    let a11yBridge: LiveAccessibilityBridge?
     let elapsedSeconds: @Sendable () -> Double
     let logger: Logger
   }
@@ -54,6 +58,7 @@ public enum LiveWindowSession {
     controller: LiveWindowController = LiveWindowController(),
     logger: Logger = Logger(label: "serena.window"),
     windowFactory: WindowFactory? = nil,
+    accessKitDriver: AccessKitLiveDriver? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
     makeRoot: @escaping @UIActor () -> Root
@@ -92,6 +97,7 @@ public enum LiveWindowSession {
       driver: driver,
       config: config,
       controller: controller,
+      accessKitDriver: accessKitDriver,
       logger: logger,
       onInspectorReady: onInspectorReady,
       onReady: onReady
@@ -128,15 +134,27 @@ extension LiveWindowSession {
     driver: any LiveAppHostDriver,
     config: LiveWindowConfig,
     controller: LiveWindowController,
+    accessKitDriver: AccessKitLiveDriver?,
     logger: Logger,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
     onReady: ReadyCallback?
   ) async throws -> LiveWindowStats {
     let usedSurface = await attachSurfaceIfSupported(
-      window: window, driver: driver, presentMode: config.presentMode, logger: logger
+      window: window,
+      driver: driver,
+      presentMode: config.presentMode,
+      logger: logger
     )
     let redrawFlag = LiveRedrawFlag()
     let callbackErrorBox = LiveErrorBox()
+    let a11yBridge: LiveAccessibilityBridge? =
+      config.enableAccessibility
+      ? LiveAccessibilityBridge(
+        driver: accessKitDriver ?? AccessKitLiveDriver(),
+        ownsDriver: accessKitDriver == nil,
+        wakeHandle: window.wakeHandle
+      )
+      : nil
     let clock = ContinuousClock()
     let startInstant = clock.now
     let elapsedSeconds: @Sendable () -> Double = {
@@ -149,6 +167,7 @@ extension LiveWindowSession {
       usedHardwareSurface: usedSurface,
       controller: controller,
       redrawFlag: redrawFlag,
+      a11yBridge: a11yBridge,
       elapsedSeconds: elapsedSeconds,
       logger: logger
     )
@@ -213,6 +232,7 @@ extension LiveWindowSession {
       callbackErrorBox: callbackErrorBox,
       driver: context.driver,
       controller: context.controller,
+      a11yBridge: context.a11yBridge,
       window: context.window,
       isTextInputActive: shellSync.isTextInputActive
     )
@@ -224,7 +244,9 @@ extension LiveWindowSession {
       idleWaits: counters.idleWaits,
       eventsDispatched: counters.eventsDispatched,
       usedHardwareSurface: context.usedHardwareSurface,
-      videoDriver: context.window.videoDriverName
+      videoDriver: context.window.videoDriverName,
+      a11yUpdatesSubmitted: counters.a11yUpdatesSubmitted,
+      a11yActionsDispatched: counters.a11yActionsDispatched
     )
   }
 
@@ -239,7 +261,8 @@ extension LiveWindowSession {
     if !initialEvents.isEmpty {
       counters.eventsDispatched += initialEvents.count
       let outcome = try await context.driver.dispatchBatch(
-        initialEvents, elapsedSeconds: context.elapsedSeconds
+        initialEvents,
+        elapsedSeconds: context.elapsedSeconds
       )
       if outcome.surfaceResized && context.usedHardwareSurface {
         await resizeSurfaceIfValid(context: context)
@@ -252,11 +275,18 @@ extension LiveWindowSession {
       let ws = context.window.windowState
       if ws.pixelWidth >= 1 && ws.pixelHeight >= 1 {
         try await presentOneFrame(
-          context: context, timestamp: context.elapsedSeconds(), counters: &counters
+          context: context,
+          timestamp: context.elapsedSeconds(),
+          counters: &counters
         )
+        if !shouldStop(context: context, framesPresented: counters.framesPresented) {
+          await Self.drainAccessibilityActions(context: context, counters: &counters)
+        }
       }
       await syncShellControls(
-        window: context.window, driver: context.driver, state: &shellSync
+        window: context.window,
+        driver: context.driver,
+        state: &shellSync
       )
     }
     return closedDuringBootstrap
@@ -344,6 +374,9 @@ extension LiveWindowSession {
         redrawFlag: context.redrawFlag,
         prepareCapturePNG: {
           try await driver.renderOffscreenSnapshotIfSurfaceAttached(at: elapsedSeconds())
+        },
+        hasUnobservedCommit: {
+          await driver.hasUnobservedCommit()
         }
       )
       let server = InspectorServer(

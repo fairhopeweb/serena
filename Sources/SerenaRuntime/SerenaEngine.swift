@@ -1,19 +1,27 @@
 public import SerenaCore
+public import SerenaImage
 public import SerenaLayout
 import SerenaMotion
 import SerenaRef
-import SerenaRender
 public import SerenaText
 
-private struct CachedTextSpec: Equatable {
+internal struct CachedTextSpec: Equatable {
   let text: String
   let style: TextStyle
+  let spans: [TextSpan]
 }
 
-private struct CommitBuilderState {
+internal struct CommitImageRecord {
+  let payloadIndex: Int
+  let image: NodeImage
+  let allocation: ImageAtlasAllocation?
+}
+
+internal struct CommitBuilderState {
   var targets: [SceneTargetNode] = []
   var nodes: [PresentedNodePayload] = []
   var hitEntries: [HitEntry] = []
+  var imageRecords: [CommitImageRecord] = []
 }
 
 /// `@AppActor`-isolated application session owning retained layout (`LayoutStore`), text shaping
@@ -25,11 +33,18 @@ public final class AppSession {
   public var clearColor: Color
   public var glyphRenderMode: GlyphRenderMode
 
-  private var layoutStore: LayoutStore
-  private var textSystem: TextSystem
+  internal var layoutStore: LayoutStore
+  internal var textSystem: TextSystem
+  internal var imageAtlas: ImageAtlas?
+  internal let imageAtlasPageSize: Int
+  internal let imageAtlasMaxBytes: Int
+  internal var lastImageAtlasGeneration: UInt64 = 0
+  internal var lastImageAtlasPageCount = 0
+  internal var hasUploadedImageAtlas = false
+  internal var lastStandaloneImageKeys: [ImageKey] = []
   private var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
   private var gridTemplateNodeIDs: Set<NodeID> = []
-  private var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
+  internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
   private var lastRects: [NodeID: LayoutRect] = [:]
   private var lastSnapshot: RuntimeNodeSnapshot?
   private var lastCommitTimestamp: Double = 0.0
@@ -41,13 +56,18 @@ public final class AppSession {
     pipeline: RenderPipeline,
     clearColor: Color = .black,
     glyphRenderMode: GlyphRenderMode = .atlasR8,
-    textCacheBudget: TextCacheBudget = TextCacheBudget()
+    textCacheBudget: TextCacheBudget = TextCacheBudget(),
+    imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
+    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes
   ) {
     self.pipeline = pipeline
     self.clearColor = clearColor
     self.glyphRenderMode = glyphRenderMode
     self.layoutStore = LayoutStore(capacity: 64)
     self.textSystem = TextSystem(cacheBudget: textCacheBudget)
+    self.imageAtlas = nil
+    self.imageAtlasPageSize = min(max(imageAtlasPageSize, 4), Self.maxImageDimension)
+    self.imageAtlasMaxBytes = max(imageAtlasMaxBytes, 64)
   }
 
   /// Convenience factory spinning up a `RenderPipeline` on `@RenderActor` and binding a new
@@ -59,7 +79,9 @@ public final class AppSession {
     preferNativeWebGPU: Bool = true,
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     traceLaunch: String = "serena",
-    traceHz: Double = 120.0
+    traceHz: Double = 120.0,
+    imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
+    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes
   ) async -> AppSession {
     let pipeline = await RenderPipeline(
       width: width,
@@ -72,7 +94,9 @@ public final class AppSession {
     return AppSession(
       pipeline: pipeline,
       clearColor: clearColor,
-      glyphRenderMode: glyphRenderMode
+      glyphRenderMode: glyphRenderMode,
+      imageAtlasPageSize: imageAtlasPageSize,
+      imageAtlasMaxBytes: imageAtlasMaxBytes
     )
   }
 
@@ -166,7 +190,7 @@ public final class AppSession {
     let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
 
     var seenNodeIDs: Set<NodeID> = []
-    var textByLayoutID: [LayoutNodeID: (String, TextStyle)] = [:]
+    var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
     let rootLayoutID = reconcileNode(
       root, seenNodeIDs: &seenNodeIDs, textByLayoutID: &textByLayoutID
     )
@@ -179,10 +203,22 @@ public final class AppSession {
         availableWidth: safeViewport.x,
         availableHeight: safeViewport.y
       ) { layoutID, availableWidth, _ in
-        guard let (text, textStyle) = textByLayoutID[layoutID] else {
+        guard let spec = textByLayoutID[layoutID] else {
           return .zero
         }
-        return textSystem.measure(text: text, style: textStyle, maxWidth: availableWidth)
+        if spec.spans.isEmpty {
+          return textSystem.measure(
+            text: spec.text,
+            style: spec.style,
+            maxWidth: availableWidth
+          )
+        }
+        return textSystem.measure(
+          text: spec.text,
+          style: spec.style,
+          maxWidth: availableWidth,
+          spans: spec.spans
+        )
       }
     }
 
@@ -201,6 +237,7 @@ public final class AppSession {
     )
 
     let (glyphPages, revision) = snapshotAtlasIfChanged()
+    let imagePages = finalizeCommitImages(in: &builder)
     let outlineSnapshot: WindfoilOutlineStore? =
       textSystem.outlineStore.records.isEmpty ? nil : textSystem.outlineStore
 
@@ -215,6 +252,7 @@ public final class AppSession {
       nodes: builder.nodes,
       atlasGlyphPages: glyphPages,
       atlasRevision: revision,
+      atlasImagePages: imagePages,
       outlineStore: outlineSnapshot,
       hitEntries: builder.hitEntries
     )
@@ -240,7 +278,7 @@ extension AppSession {
   private func reconcileNode(
     _ node: NodeDescriptor,
     seenNodeIDs: inout Set<NodeID>,
-    textByLayoutID: inout [LayoutNodeID: (String, TextStyle)]
+    textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
   ) -> LayoutNodeID? {
     guard seenNodeIDs.insert(node.id).inserted else {
       return nil
@@ -262,12 +300,12 @@ extension AppSession {
     }
 
     if let (text, textStyle) = node.text {
-      let spec = CachedTextSpec(text: text, style: textStyle)
+      let spec = CachedTextSpec(text: text, style: textStyle, spans: node.textSpans)
       if previousTextByNodeID[node.id] != spec {
         previousTextByNodeID[node.id] = spec
         layoutStore.markDirty(layoutID)
       }
-      textByLayoutID[layoutID] = (text, textStyle)
+      textByLayoutID[layoutID] = spec
     } else if previousTextByNodeID.removeValue(forKey: node.id) != nil {
       layoutStore.markDirty(layoutID)
     }
@@ -385,11 +423,16 @@ extension AppSession {
       Self.finiteNonNegative(node.style.padding.top)
         + Self.finiteNonNegative(node.style.border.top)
     )
+    let payloadIndex = builder.nodes.count
+    let resolvedImage = node.visual.image.flatMap { image in
+      stageNodeImage(image, payloadIndex: payloadIndex, into: &builder)
+    }
     let textInstances = emitLocalTextInstances(for: node, rect: absRect, scale: scale)
     let scrollSpec = makeScrollSpec(for: node, rect: absRect)
     builder.targets.append(makeMotionTarget(for: node, rect: absRect))
 
-    let payloadIndex = builder.nodes.count
+    var strippedVisual = node.visual
+    strippedVisual.image = nil
     builder.nodes.append(
       PresentedNodePayload(
         nodeID: node.id,
@@ -400,7 +443,8 @@ extension AppSession {
         label: node.label,
         layoutRect: absRect,
         contentInsetOrigin: contentInset,
-        visual: node.visual,
+        visual: strippedVisual,
+        resolvedImage: resolvedImage,
         textInstances: textInstances,
         scrollSpec: scrollSpec,
         provenance: node.provenance
@@ -419,34 +463,6 @@ extension AppSession {
       )
     )
     return payloadIndex
-  }
-
-  private func emitLocalTextInstances(
-    for node: NodeDescriptor,
-    rect: LayoutRect,
-    scale: Float
-  ) -> [GPUInstance] {
-    guard let (text, textStyle) = node.text, !text.isEmpty,
-      rect.width > 0 && rect.height > 0
-    else {
-      return []
-    }
-    let horizontalInset =
-      Self.finiteNonNegative(node.style.padding.left)
-      + Self.finiteNonNegative(node.style.padding.right)
-      + Self.finiteNonNegative(node.style.border.left)
-      + Self.finiteNonNegative(node.style.border.right)
-    let contentWidth = max(0, rect.width - horizontalInset)
-    let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
-    return textSystem.emitInstances(
-      text: text,
-      style: textStyle,
-      origin: .zero,
-      maxWidth: wrapWidth,
-      mode: glyphRenderMode,
-      clip: GPUInstance.noClip,
-      deviceScale: scale
-    )
   }
 
   private func makeScrollSpec(for node: NodeDescriptor, rect: LayoutRect) -> ScrollSpec? {
@@ -508,7 +524,7 @@ extension AppSession {
     )
   }
 
-  private nonisolated static func finiteNonNegative(_ value: Float) -> Float {
+  internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {
     value.isFinite ? max(value, 0) : 0
   }
 

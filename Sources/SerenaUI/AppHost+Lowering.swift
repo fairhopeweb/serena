@@ -9,7 +9,7 @@ import SerenaText
 /// Ephemeral lowering state created for a single `@AppActor` commit pass.
 @AppActor
 internal struct LoweringSession {
-  internal let environment: UIEnvironment
+  internal var environment: UIEnvironment
   internal let environmentVersion: UInt64
   internal let focusedNodeID: SemanticNodeID?
   internal let cache: SubtreeCacheStore
@@ -104,6 +104,7 @@ extension LoweringSession {
       slotIndex: slotIndex,
       debugID: debugID,
       environmentVersion: environmentVersion,
+      environment: environment,
       nodes: loweredNodes,
       descendantSlots: descendants,
       containedNodeIDs: contained,
@@ -122,7 +123,7 @@ extension LoweringSession {
   }
 
   private func canReuse(_ entry: CachedSubtreeEntry) -> Bool {
-    guard entry.environmentVersion == environmentVersion else {
+    guard entry.environmentVersion == environmentVersion && entry.environment == environment else {
       return false
     }
     guard !cache.tracker.isDirty(slot: entry.slotIndex) else {
@@ -191,12 +192,14 @@ extension LoweringSession {
     path: StructuralPath,
     patch: StylePatch,
     text: (String, TextStyle)?,
+    textSpans: [TextSpan] = [],
     provenance: SourceProvenance
   ) -> LoweredNode {
     makeContainerNode(
       path: path,
       patch: patch,
       text: text,
+      textSpans: textSpans,
       provenance: provenance,
       children: []
     )
@@ -206,6 +209,7 @@ extension LoweringSession {
     path: StructuralPath,
     patch: StylePatch,
     text: (String, TextStyle)? = nil,
+    textSpans: [TextSpan] = [],
     provenance: SourceProvenance,
     children: [LoweredNode]
   ) -> LoweredNode {
@@ -224,6 +228,7 @@ extension LoweringSession {
       style: style,
       visual: patch.visual,
       text: text,
+      textSpans: textSpans,
       motion: patch.motion,
       transition: patch.transition,
       scrollEnabled: patch.scrollEnabled,
@@ -265,6 +270,7 @@ extension LoweringSession {
           onHover: patch.onHover,
           onTextChange: patch.onTextChange,
           textEditBinding: nil,
+          textContentNodeID: nil,
           onVirtualScroll: nil
         )
       } else {
@@ -281,6 +287,7 @@ extension LoweringSession {
 
   internal func attachTextEditBinding(
     _ binding: TextEditBinding,
+    textNodeID: NodeID? = nil,
     to nodeID: NodeID,
     into node: inout LoweredNode
   ) {
@@ -293,6 +300,7 @@ extension LoweringSession {
         scrollEnabled: node.descriptor.scrollEnabled
       )
     record.textEditBinding = binding
+    record.textContentNodeID = textNodeID
     node.action = record
     if !node.semantic.states.contains(.disabled)
       && !node.semantic.supportedActions.contains(.setValue)

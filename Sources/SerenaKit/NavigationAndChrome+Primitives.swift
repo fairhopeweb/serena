@@ -1,7 +1,6 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaLayout
-private import SerenaRuntime
 private import SerenaText
 public import SerenaUI
 
@@ -137,7 +136,7 @@ public struct Scrollbar: View {
   }
 }
 
-/// Container layering soft-edge scroll fade indicators over top/bottom or leading/trailing edges.
+/// Container applying native analytic GPU soft-edge `clipFade` ramps along clipped edges.
 public struct ScrollFade<Content: View>: View {
   public let orientation: ScrollbarOrientation
   public let showStartFade: Bool
@@ -168,50 +167,16 @@ public struct ScrollFade<Content: View>: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
-    let edgeColor = fadeColor ?? theme.palette.surface
-    let clearEdge = edgeColor.scaledOpacity(by: 0.0)
-    let softEdge = edgeColor.scaledOpacity(by: 0.65)
+    let top = (orientation == .vertical && showStartFade) ? fadeLength : 0
+    let right = (orientation == .horizontal && showEndFade) ? fadeLength : 0
+    let bottom = (orientation == .vertical && showEndFade) ? fadeLength : 0
+    let left = (orientation == .horizontal && showStartFade) ? fadeLength : 0
 
-    ZStack(alignment: .stretch, justify: .start) {
-      Box {
-        content
-      }
-      .frame(width: .percent(1.0), height: .percent(1.0))
-
-      if orientation == .vertical {
-        if showStartFade {
-          Box()
-            .frame(height: fadeLength)
-            .position(.absolute, insets: PositionInsets(top: 0, right: 0, left: 0))
-            .gradient(.vertical(top: edgeColor, bottom: clearEdge))
-            .focusable(false)
-        }
-        if showEndFade {
-          Box()
-            .frame(height: fadeLength)
-            .position(.absolute, insets: PositionInsets(right: 0, bottom: 0, left: 0))
-            .gradient(.vertical(top: clearEdge, bottom: edgeColor))
-            .focusable(false)
-        }
-      } else {
-        if showStartFade {
-          Box()
-            .frame(width: fadeLength)
-            .position(.absolute, insets: PositionInsets(top: 0, bottom: 0, left: 0))
-            .fill(softEdge)
-            .focusable(false)
-        }
-        if showEndFade {
-          Box()
-            .frame(width: fadeLength)
-            .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0))
-            .fill(softEdge)
-            .focusable(false)
-        }
-      }
+    Box {
+      content
     }
     .clipToBounds(true)
+    .clipFade(top: top, right: right, bottom: bottom, left: left)
     .role(.group)
   }
 }
@@ -247,18 +212,16 @@ public struct Badge: View {
   public var body: some View {
     let theme = UIEnvironment.current.theme
     let (bg, fg, borderColor) = resolvedColors(theme: theme)
-    HStack(alignment: .center, spacing: 0) {
-      Text(text)
-        .font(theme.typography.caption)
-        .fontWeight(.semiBold)
-        .foregroundColor(fg)
-    }
-    .padding(horizontal: theme.spacing.sm, vertical: 2)
-    .fill(bg)
-    .border(borderColor, width: 1)
-    .cornerRadius(theme.radii.pill)
-    .role(.text)
-    .label(text)
+    Text(text)
+      .font(theme.typography.caption)
+      .fontWeight(.semiBold)
+      .foregroundColor(fg)
+      .padding(horizontal: theme.spacing.sm, vertical: 2)
+      .fill(bg)
+      .border(borderColor, width: 1)
+      .cornerRadius(theme.radii.pill)
+      .role(.text)
+      .label(text)
   }
 
   private func resolvedColors(theme: Theme) -> (Color, Color, Color) {
@@ -360,7 +323,8 @@ public struct Card<Content: View>: View {
   public var body: some View {
     let theme = UIEnvironment.current.theme
     let resolvedPadding = padding ?? theme.spacing.md
-    let card = VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    let hasTitle = title.map { !$0.isEmpty } ?? false
+    VStack(alignment: .stretch, spacing: theme.spacing.sm) {
       if let title, !title.isEmpty {
         VStack(alignment: .start, spacing: theme.spacing.xxs) {
           Text(title)
@@ -382,11 +346,11 @@ public struct Card<Content: View>: View {
     .cornerRadius(theme.radii.lg)
     .elevation(elevated ? theme.elevation.sm : theme.elevation.none)
     .role(.group)
-
-    if let title, !title.isEmpty {
-      card.label(title)
-    } else {
-      card
+    .updatingStyle { patch in
+      if hasTitle, let title {
+        patch.label = title
+        patch.assigned.insert(.label)
+      }
     }
   }
 }

@@ -81,9 +81,14 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   let videoDriverName: String = "mock"
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
+  private let onBeforeClose: (@Sendable () -> Void)?
 
-  init(config: WindowConfig = WindowConfig()) {
+  init(
+    config: WindowConfig = WindowConfig(),
+    onBeforeClose: (@Sendable () -> Void)? = nil
+  ) {
     self.state = Mutex(State(windowState: WindowState(config: config)))
+    self.onBeforeClose = onBeforeClose
   }
 
   var windowState: WindowState { state.withLock { $0.windowState } }
@@ -201,6 +206,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   }
 
   func close() {
+    onBeforeClose?()
     state.withLock { current in
       current.windowState.isOpen = false
       current.pendingWake = true

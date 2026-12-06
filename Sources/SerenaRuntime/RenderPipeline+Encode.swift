@@ -23,6 +23,7 @@ extension RenderPipeline {
       inheritedOffset: .zero,
       ancestorExitDelta: .zero,
       clipPt: LayoutRect(x: 0, y: 0, width: viewport.x, height: viewport.y),
+      clipFade: .none,
       inheritedOpacity: 1.0,
       inExitingSubtree: false
     )
@@ -119,43 +120,112 @@ extension RenderPipeline {
       return
     }
 
-    let rectPx = scaledRect(rect)
-    let clipPx = scaledClip(context.clipPt)
-    let radiiPx = resolvedRadiiPx(visual: payload.visual, presented: presented)
-    let selfStartIdx = instanceBuffer.count
-
-    emitBackdropBlurIfNeeded(
-      visual: payload.visual, rectPx: rectPx, radiiPx: radiiPx, clipPx: clipPx, opacity: opacity)
-    let hasChildren = !payload.childIDs.isEmpty || !(exitingByParent[nodeID]?.isEmpty ?? true)
-    let openedLayer = beginLayerIfNeeded(
-      visual: payload.visual, presented: presented, hasChildren: hasChildren,
-      rectPx: rectPx, clipPx: clipPx, opacity: opacity)
-    let drawOpacity: Float = openedLayer ? 1.0 : opacity
-    let childClipPt =
-      (payload.visual.clipToBounds || payload.scrollSpec != nil)
-      ? AppSession.intersectRect(context.clipPt, rect) : context.clipPt
-
-    emitNodeVisuals(
-      payload: payload, presented: presented, rect: rect, rectPx: rectPx,
-      radiiPx: radiiPx, clipPx: clipPx, contentClipPx: scaledClip(childClipPt), opacity: drawOpacity
-    )
     let isNodeExiting = context.inExitingSubtree || presented.phase == .exiting
-    if !isNodeExiting {
-      recordHit(
-        payload: payload, rect: rect, clipPt: context.clipPt,
-        instanceRange: selfStartIdx..<instanceBuffer.count, into: &hits)
-    }
+    let (openedLayer, clipState, drawOpacity) = emitSelfAndRecordHit(
+      payload: payload,
+      presented: presented,
+      rect: rect,
+      hasChildren: !payload.childIDs.isEmpty || !(exitingByParent[nodeID]?.isEmpty ?? true),
+      context: context,
+      opacity: opacity,
+      isNodeExiting: isNodeExiting,
+      hits: &hits
+    )
     let childContext = makeChildContext(
-      payload: payload, presented: presented, fromMotionScene: fromMotionScene,
-      parentContext: context, ownLiveOffset: ownLiveOffset, childClipPt: childClipPt,
-      drawOpacity: drawOpacity, isNodeExiting: isNodeExiting)
+      payload: payload,
+      presented: presented,
+      fromMotionScene: fromMotionScene,
+      parentContext: context,
+      ownLiveOffset: ownLiveOffset,
+      clipState: clipState,
+      drawOpacity: drawOpacity,
+      isNodeExiting: isNodeExiting
+    )
     emitNodeChildren(
-      payload: payload, childContext: childContext, exitingByParent: exitingByParent,
-      activePath: &activePath, depth: depth + 1, recordTrace: recordTrace,
-      hits: &hits, traceNodes: &traceNodes)
+      payload: payload,
+      childContext: childContext,
+      exitingByParent: exitingByParent,
+      activePath: &activePath,
+      depth: depth + 1,
+      recordTrace: recordTrace,
+      hits: &hits,
+      traceNodes: &traceNodes
+    )
     if openedLayer {
       instanceBuffer.append(GPUInstance.layerEnd())
     }
+  }
+
+  private func emitSelfAndRecordHit(
+    payload: PresentedNodePayload,
+    presented: PresentedNode,
+    rect: LayoutRect,
+    hasChildren: Bool,
+    context: EmitContext,
+    opacity: Float,
+    isNodeExiting: Bool,
+    hits: inout [HitEntry]
+  ) -> (openedLayer: Bool, clipState: NodeClipState, drawOpacity: Float) {
+    let rectPx = scaledRect(rect)
+    let radiiPx = resolvedRadiiPx(visual: payload.visual, presented: presented)
+    let selfStartIdx = instanceBuffer.count
+    let clipPx = scaledClip(context.clipPt)
+    let clipFade = context.clipFade.packed(for: clipPx)
+    emitBackdropBlurIfNeeded(
+      visual: payload.visual,
+      rectPx: rectPx,
+      radiiPx: radiiPx,
+      clipPx: clipPx,
+      clipFade: clipFade,
+      opacity: opacity
+    )
+    let needsClipLayer = needsNestedClipLayer(
+      payload: payload,
+      rect: rect,
+      rectPx: rectPx,
+      radiiPx: radiiPx,
+      parentClipPx: clipPx,
+      context: context
+    )
+    let openedLayer = beginLayerIfNeeded(
+      visual: payload.visual,
+      presented: presented,
+      hasChildren: hasChildren,
+      needsClipLayer: needsClipLayer,
+      rectPx: rectPx,
+      clipPx: clipPx,
+      clipFade: clipFade,
+      opacity: opacity
+    )
+    let drawOpacity: Float = openedLayer ? 1.0 : opacity
+    let clipState = resolveNodeClipState(
+      payload: payload,
+      rect: rect,
+      rectPx: rectPx,
+      radiiPx: radiiPx,
+      openedLayer: openedLayer,
+      context: context
+    )
+    emitNodeVisuals(
+      payload: payload,
+      presented: presented,
+      rect: rect,
+      rectPx: rectPx,
+      radiiPx: radiiPx,
+      clipState: clipState,
+      openedLayer: openedLayer,
+      opacity: drawOpacity
+    )
+    if !isNodeExiting {
+      recordHit(
+        payload: payload,
+        rect: rect,
+        clipPt: context.clipPt,
+        instanceRange: selfStartIdx..<instanceBuffer.count,
+        into: &hits
+      )
+    }
+    return (openedLayer, clipState, drawOpacity)
   }
 
   private func combinedOpacity(
@@ -171,7 +241,7 @@ extension RenderPipeline {
     fromMotionScene: Bool,
     parentContext: EmitContext,
     ownLiveOffset: SIMD2<Float>,
-    childClipPt: LayoutRect,
+    clipState: NodeClipState,
     drawOpacity: Float,
     isNodeExiting: Bool
   ) -> EmitContext {
@@ -184,7 +254,8 @@ extension RenderPipeline {
     return EmitContext(
       inheritedOffset: parentContext.inheritedOffset + ownLiveOffset - scrollOffset,
       ancestorExitDelta: nextExitDelta,
-      clipPt: childClipPt,
+      clipPt: clipState.childClipPt,
+      clipFade: clipState.childClipFade,
       inheritedOpacity: drawOpacity,
       inExitingSubtree: isNodeExiting
     )
@@ -195,6 +266,7 @@ extension RenderPipeline {
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
     clipPx: SIMD4<Float>,
+    clipFade: SIMD4<UInt32>,
     opacity: Float
   ) {
     guard visual.backdropBlurSigma > 0.05 && rectPx.z > 0 && rectPx.w > 0 else {
@@ -206,7 +278,8 @@ extension RenderPipeline {
         radii: radiiPx,
         sigma: visual.backdropBlurSigma * scale,
         opacity: opacity,
-        clip: clipPx
+        clip: clipPx,
+        fade: clipFade
       )
     )
   }
@@ -239,13 +312,17 @@ extension RenderPipeline {
     )
     return (fallback, false)
   }
+}
 
+extension RenderPipeline {
   private func beginLayerIfNeeded(
     visual: NodeVisual,
     presented: PresentedNode,
     hasChildren: Bool,
+    needsClipLayer: Bool,
     rectPx: SIMD4<Float>,
     clipPx: SIMD4<Float>,
+    clipFade: SIMD4<UInt32>,
     opacity: Float
   ) -> Bool {
     let effectiveBlur = max(Float(presented.blur), 0.0)
@@ -253,7 +330,7 @@ extension RenderPipeline {
     let needsGroupOpacityLayer = hasChildren && opacity < 0.999
     let needsLayer =
       visual.layerIsolation || effectiveBlur > 0.05 || abs(rotation) > 1e-4
-      || needsGroupOpacityLayer
+      || needsGroupOpacityLayer || needsClipLayer
     guard needsLayer else {
       return false
     }
@@ -265,7 +342,8 @@ extension RenderPipeline {
         isAdditive: false,
         rotation: rotation,
         pivot: SIMD2(rectPx.x + rectPx.z * 0.5, rectPx.y + rectPx.w * 0.5),
-        clip: clipPx
+        clip: clipPx,
+        fade: clipFade
       )
     )
     return true
@@ -285,9 +363,7 @@ extension RenderPipeline {
       )
     )
   }
-}
 
-extension RenderPipeline {
   private func emitNodeChildren(
     payload: PresentedNodePayload,
     childContext: EmitContext,
@@ -322,11 +398,13 @@ extension RenderPipeline {
     rect: LayoutRect,
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    contentClipPx: SIMD4<Float>,
+    clipState: NodeClipState,
+    openedLayer: Bool,
     opacity: Float
   ) {
     let visual = payload.visual
+    let clipPx = clipState.clipPx
+    let selfFade: SIMD4<UInt32> = openedLayer ? .zero : clipState.clipFade
     if rectPx.z > 0 && rectPx.w > 0 && visual.shadowColor.alpha > 0
       && (visual.shadowSigma > 0 || visual.shadowOffset != .zero)
     {
@@ -343,153 +421,60 @@ extension RenderPipeline {
           fill: visual.shadowColor.scaledOpacity(by: opacity).simd,
           border: .zero,
           params: SIMD4(
-            0, PrimitiveKind.shadow.shaderValue, max(visual.shadowSigma * scale, 0.01), 1.0
+            0,
+            PrimitiveKind.shadow.shaderValue,
+            max(visual.shadowSigma * scale, 0.01),
+            1.0
           ),
           uv: .zero,
           clip: clipPx,
-          fade: .zero
+          fade: selfFade
         )
       )
     }
 
+    let hasImage = payload.resolvedImage != nil
     emitNodeBackground(
-      visual: visual, presented: presented, rectPx: rectPx,
-      radiiPx: radiiPx, clipPx: clipPx, opacity: opacity
+      visual: visual,
+      presented: presented,
+      rectPx: rectPx,
+      radiiPx: radiiPx,
+      clipPx: clipPx,
+      clipFade: selfFade,
+      opacity: opacity,
+      deferBorder: hasImage
     )
-    emitNodeText(
-      payload: payload, rect: rect, rectPx: rectPx,
-      clipPx: contentClipPx, opacity: opacity
-    )
-  }
-
-  private func emitNodeBackground(
-    visual: NodeVisual,
-    presented: PresentedNode,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    opacity: Float
-  ) {
-    guard rectPx.z > 0 && rectPx.w > 0 else {
-      return
-    }
-    let borderWidthPx = max(visual.borderWidth, 0) * scale
-    let borderColor = visual.borderColor.scaledOpacity(by: opacity)
-
-    if let gradient = visual.gradient {
-      emitGradient(
-        gradient,
+    if let resolvedImage = payload.resolvedImage {
+      emitNodeImage(
+        resolvedImage,
         rectPx: rectPx,
         radiiPx: radiiPx,
         clipPx: clipPx,
-        opacity: opacity,
-        borderColor: borderColor,
-        borderWidthPx: borderWidthPx
+        clipFade: selfFade,
+        opacity: opacity
       )
-      return
-    }
-
-    let baseFill = visual.liveBackground?.value ?? presented.fill
-    let fillColor = baseFill.scaledOpacity(by: opacity)
-    if fillColor.alpha > 0 || (borderWidthPx > 0 && borderColor.alpha > 0) {
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: fillColor.simd,
-          border: borderColor.simd,
-          params: SIMD4(borderWidthPx, PrimitiveKind.rect.shaderValue, 0.5, opacity),
-          uv: .zero,
-          clip: clipPx,
-          fade: .zero
+      let borderWidthPx = max(visual.borderWidth, 0) * scale
+      let borderColor = visual.borderColor.scaledOpacity(by: opacity)
+      if rectPx.z > 0 && rectPx.w > 0 && borderWidthPx > 0 && borderColor.alpha > 0 {
+        emitBorderRect(
+          rectPx: rectPx,
+          radiiPx: radiiPx,
+          borderColor: borderColor,
+          borderWidthPx: borderWidthPx,
+          clipPx: clipPx,
+          clipFade: selfFade,
+          opacity: opacity
         )
-      )
-    }
-  }
-
-  private func emitGradient(
-    _ gradient: NodeGradient,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    opacity: Float,
-    borderColor: Color,
-    borderWidthPx: Float
-  ) {
-    switch gradient {
-    case .vertical(let top, let bottom):
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: top.scaledOpacity(by: opacity).simd,
-          border: .zero,
-          params: SIMD4(0, PrimitiveKind.verticalGradient.shaderValue, 0.5, 1.0),
-          uv: bottom.scaledOpacity(by: opacity).simd,
-          clip: clipPx,
-          fade: .zero
-        )
-      )
-    case .radial(let inner, let outer):
-      let halfW = max(rectPx.z * 0.5, 1.0)
-      let halfH = max(rectPx.w * 0.5, 1.0)
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: inner.scaledOpacity(by: opacity).simd,
-          border: outer.scaledOpacity(by: opacity).simd,
-          params: SIMD4(0, PrimitiveKind.radialGradient.shaderValue, 0.5, 1.0),
-          uv: SIMD4(halfW, halfH, halfW, halfH),
-          clip: clipPx,
-          fade: .zero
-        )
-      )
-    }
-    if borderWidthPx > 0 && borderColor.alpha > 0 {
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: .zero,
-          border: borderColor.simd,
-          params: SIMD4(borderWidthPx, PrimitiveKind.rect.shaderValue, 0.5, opacity),
-          uv: .zero,
-          clip: clipPx,
-          fade: .zero
-        )
-      )
-    }
-  }
-
-  private func emitNodeText(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    rectPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    opacity: Float
-  ) {
-    guard !payload.textInstances.isEmpty && rectPx.z > 0 && rectPx.w > 0 else {
-      return
-    }
-    let dx = (rect.x + payload.contentInsetOrigin.x) * scale
-    let dy = (rect.y + payload.contentInsetOrigin.y) * scale
-    let glyphKind = PrimitiveKind.glyph.shaderValue
-
-    for template in payload.textInstances {
-      var inst = template
-      inst.rect.x += dx
-      inst.rect.y += dy
-      if inst.params.y == glyphKind && inst.radii.w > 0 {
-        inst.radii.x += dx
-        inst.radii.y += dy
       }
-      if opacity < 1.0 {
-        inst.fill *= opacity
-      }
-      inst.clip = clipPx
-      instanceBuffer.append(inst)
     }
+    emitNodeText(
+      payload: payload,
+      rect: rect,
+      rectPx: rectPx,
+      clipPx: clipState.contentClipPx,
+      clipFade: clipState.contentFade,
+      opacity: opacity
+    )
   }
 
   private func resolvedRect(
@@ -525,7 +510,7 @@ extension RenderPipeline {
     SIMD4(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
   }
 
-  private func scaledClip(_ clip: LayoutRect) -> SIMD4<Float> {
+  internal func scaledClip(_ clip: LayoutRect) -> SIMD4<Float> {
     SIMD4(
       clip.x * scale,
       clip.y * scale,

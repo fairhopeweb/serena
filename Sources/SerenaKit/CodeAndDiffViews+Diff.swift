@@ -176,11 +176,7 @@ public struct SplitDiffView: View {
         Divider()
       }
 
-      if mode == .unified {
-        unifiedBody(theme: theme, syntax: syntax, monoStyle: monoStyle, prefix: prefix)
-      } else {
-        splitBody(theme: theme, syntax: syntax, monoStyle: monoStyle, prefix: prefix)
-      }
+      diffRowsView(theme: theme, syntax: syntax, monoStyle: monoStyle, prefix: prefix)
     }
     .fill(theme.palette.surface)
     .border(theme.palette.border, width: 1)
@@ -191,44 +187,25 @@ public struct SplitDiffView: View {
   }
 
   @AppActor
-  private func unifiedBody(
+  private func diffRowsView(
     theme: Theme,
     syntax: SyntaxPalette,
     monoStyle: TextStyle,
     prefix: String
-  ) -> some View {
-    DiffListContainer(
-      count: lines.count,
-      rowHeight: lineHeight,
-      viewportHeight: viewportHeight,
-      scrollOffset: scrollOffset,
-      onScroll: onScroll
-    ) { idx in
-      unifiedRow(
-        line: lines[idx],
-        theme: theme,
-        syntax: syntax,
-        monoStyle: monoStyle,
-        key: "\(prefix).u.\(idx)"
-      )
+  ) -> StyledView {
+    if mode == .unified {
+      return diffListView(count: lines.count) { idx in
+        unifiedRow(
+          line: lines[idx],
+          theme: theme,
+          syntax: syntax,
+          monoStyle: monoStyle,
+          key: "\(prefix).u.\(idx)"
+        )
+      }
     }
-  }
-
-  @AppActor
-  private func splitBody(
-    theme: Theme,
-    syntax: SyntaxPalette,
-    monoStyle: TextStyle,
-    prefix: String
-  ) -> some View {
     let rows = Self.buildSplitRows(from: lines)
-    return DiffListContainer(
-      count: rows.count,
-      rowHeight: lineHeight,
-      viewportHeight: viewportHeight,
-      scrollOffset: scrollOffset,
-      onScroll: onScroll
-    ) { idx in
+    return diffListView(count: rows.count) { idx in
       splitRow(
         row: rows[idx],
         theme: theme,
@@ -240,6 +217,31 @@ public struct SplitDiffView: View {
   }
 
   @AppActor
+  private func diffListView(
+    count: Int,
+    rowBuilder: @escaping @AppActor (Int) -> StyledView
+  ) -> StyledView {
+    if let viewportHeight {
+      return VirtualList(
+        totalCount: count,
+        rowHeight: lineHeight,
+        overscan: 4,
+        scrollOffset: scrollOffset,
+        viewportHeight: viewportHeight,
+        onScroll: onScroll,
+        rowBuilder: rowBuilder
+      )
+      .updatingStyle { _ in }
+    }
+    return VStack(alignment: .stretch, spacing: 0) {
+      ForEach(0..<count, id: \.self) { idx in
+        rowBuilder(idx)
+      }
+    }
+    .updatingStyle { _ in }
+  }
+
+  @AppActor
   private func unifiedRow(
     line: DiffLine,
     theme: Theme,
@@ -248,16 +250,15 @@ public struct SplitDiffView: View {
     key: String
   ) -> StyledView {
     if line.kind == .hunkHeader {
-      return HStack(alignment: .center, spacing: theme.spacing.sm) {
-        Text(line.text)
-          .font(monoStyle)
-          .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.accent)
-      }
-      .padding(horizontal: theme.spacing.md, vertical: 2)
-      .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-      .fill(theme.palette.accentSubtle)
-      .id(key)
+      return Text(line.text)
+        .font(monoStyle)
+        .maxLines(1)
+        .fontWeight(.semiBold)
+        .foregroundColor(theme.palette.accent)
+        .padding(horizontal: theme.spacing.md, vertical: 2)
+        .frame(width: .percent(1.0), minHeight: .points(lineHeight))
+        .fill(theme.palette.accentSubtle)
+        .id(key)
     }
 
     let bg = lineBackground(for: line.kind, theme: theme)
@@ -268,18 +269,22 @@ public struct SplitDiffView: View {
     let newLabel = line.newLineNumber.map(String.init) ?? ""
 
     return HStack(alignment: .center, spacing: 0) {
-      HStack(alignment: .center, justify: .end, spacing: 0) {
-        Text(oldLabel).font(monoStyle).foregroundColor(theme.palette.foregroundSubtle)
-      }
-      .frame(width: 38)
-      .padding(right: 6)
-      .flexShrink(0)
-      HStack(alignment: .center, justify: .end, spacing: 0) {
-        Text(newLabel).font(monoStyle).foregroundColor(theme.palette.foregroundSubtle)
-      }
-      .frame(width: 38)
-      .padding(right: 6)
-      .flexShrink(0)
+      Text(oldLabel)
+        .font(monoStyle)
+        .textAlignment(.trailing)
+        .maxLines(1)
+        .foregroundColor(theme.palette.foregroundSubtle)
+        .frame(width: 38)
+        .padding(right: 6)
+        .flexShrink(0)
+      Text(newLabel)
+        .font(monoStyle)
+        .textAlignment(.trailing)
+        .maxLines(1)
+        .foregroundColor(theme.palette.foregroundSubtle)
+        .frame(width: 38)
+        .padding(right: 6)
+        .flexShrink(0)
       Text(marker)
         .font(monoStyle)
         .fontWeight(.bold)
@@ -304,16 +309,15 @@ public struct SplitDiffView: View {
     key: String
   ) -> StyledView {
     if let hunk = row.hunkHeader {
-      return HStack(alignment: .center, spacing: 0) {
-        Text(hunk)
-          .font(monoStyle)
-          .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.accent)
-      }
-      .padding(horizontal: theme.spacing.md, vertical: 2)
-      .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-      .fill(theme.palette.accentSubtle)
-      .id(key)
+      return Text(hunk)
+        .font(monoStyle)
+        .maxLines(1)
+        .fontWeight(.semiBold)
+        .foregroundColor(theme.palette.accent)
+        .padding(horizontal: theme.spacing.md, vertical: 2)
+        .frame(width: .percent(1.0), minHeight: .points(lineHeight))
+        .fill(theme.palette.accentSubtle)
+        .id(key)
     }
 
     return HStack(alignment: .stretch, spacing: 0) {
@@ -359,12 +363,14 @@ public struct SplitDiffView: View {
     let numberText = lineNumber.map(String.init) ?? ""
 
     return HStack(alignment: .center, spacing: 0) {
-      HStack(alignment: .center, justify: .end, spacing: 0) {
-        Text(numberText).font(monoStyle).foregroundColor(theme.palette.foregroundSubtle)
-      }
-      .frame(width: 36)
-      .padding(right: 6)
-      .flexShrink(0)
+      Text(numberText)
+        .font(monoStyle)
+        .textAlignment(.trailing)
+        .maxLines(1)
+        .foregroundColor(theme.palette.foregroundSubtle)
+        .frame(width: 36)
+        .padding(right: 6)
+        .flexShrink(0)
       Text(marker)
         .font(monoStyle)
         .fontWeight(.bold)
@@ -406,35 +412,6 @@ public struct SplitDiffView: View {
     case .added: return theme.palette.success
     case .removed: return theme.palette.danger
     case .hunkHeader: return theme.palette.accent
-    }
-  }
-}
-
-private struct DiffListContainer<Row: View>: View {
-  let count: Int
-  let rowHeight: Float
-  let viewportHeight: Float?
-  let scrollOffset: Double
-  let onScroll: (@AppActor (Float) -> Void)?
-  let rowBuilder: @AppActor (Int) -> Row
-
-  var body: some View {
-    if let viewportHeight {
-      VirtualList(
-        totalCount: count,
-        rowHeight: rowHeight,
-        overscan: 4,
-        scrollOffset: scrollOffset,
-        viewportHeight: viewportHeight,
-        onScroll: onScroll,
-        rowBuilder: rowBuilder
-      )
-    } else {
-      VStack(alignment: .stretch, spacing: 0) {
-        ForEach(0..<count, id: \.self) { idx in
-          rowBuilder(idx)
-        }
-      }
     }
   }
 }

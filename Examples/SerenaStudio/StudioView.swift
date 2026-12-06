@@ -6,7 +6,7 @@ struct StudioView: View {
   let model: StudioModel
 
   var body: some View {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let resolvedTheme = model.resolvedTheme(from: UIEnvironment.current.theme)
     ZStack(alignment: .stretch, justify: .start) {
       VStack(alignment: .stretch, spacing: 0) {
         ObservedSubtree(id: "studio-header") {
@@ -38,7 +38,7 @@ struct StudioView: View {
         }
       }
       .frame(width: .percent(1.0), height: .percent(1.0))
-      .fill(theme.palette.canvas)
+      .fill(resolvedTheme.palette.canvas)
       .id("studio-workbench")
 
       ObservedSubtree(id: "studio-toasts") {
@@ -58,16 +58,17 @@ struct StudioView: View {
       }
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
-    .fill(theme.palette.canvas)
+    .fill(resolvedTheme.palette.canvas)
     .id("studio-root")
     .label("SerenaStudio")
+    .preferredTheme(resolvedTheme)
   }
 }
 
 extension StudioView {
   @AppActor
   private static func headerBar(model: StudioModel) -> StyledView {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = UIEnvironment.current.theme
     let isDark = theme.colorScheme == .dark
     let tabItems: [TabItem] = StudioTab.allCases.map { tab in
       TabItem(id: tab.rawValue, title: tab.title)
@@ -141,7 +142,7 @@ extension StudioView {
 
   @AppActor
   private static func statusBar(model: StudioModel) -> StyledView {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = UIEnvironment.current.theme
     let budget = min(max(model.frameBudget.value, 0.05), 1.0)
     let budgetPercent = Int((budget * 100.0).rounded())
     let loopback = model.loopbackStatus
@@ -214,7 +215,7 @@ extension StudioView {
 
   @AppActor
   private static func commandPaletteModal(model: StudioModel) -> StyledView {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = UIEnvironment.current.theme
     return ModalDialog(
       isPresented: model.isCommandPaletteOpen,
       title: "Command Palette",

@@ -469,10 +469,26 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     self.outlineEvaluator = nil
   }
 
+  public var imageCount: Int { atlasImages.count }
+
   public mutating func registerImage(_ image: RGBA8Framebuffer) -> Int {
     let index = atlasImages.count
     atlasImages.append(image)
     return index
+  }
+
+  public mutating func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
+    guard index >= 0 && index < atlasImages.count else {
+      return
+    }
+    atlasImages[index] = image
+  }
+
+  public mutating func truncateImages(to count: Int) {
+    let clamped = max(count, 0)
+    if clamped < atlasImages.count {
+      atlasImages.removeSubrange(clamped..<atlasImages.count)
+    }
   }
 
   public var glyphPageCount: Int { glyphPages.count }

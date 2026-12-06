@@ -12,12 +12,19 @@ enum TextLayoutEngine {
     var underline: Bool
     var strikethrough: Bool
     var runIndex: Int
+    var isJustifiableGap: Bool = false
   }
 
-  private struct RawLine {
+  struct RawLine {
     var items: [StyledItem]
     var extraWordSpacing: Float
     var wasTruncated: Bool
+    var fallbackByteOffset: Int
+  }
+
+  private struct HardParagraph {
+    var items: [StyledItem]
+    var startByteOffset: Int
   }
 
   private struct WordBox {
@@ -33,23 +40,25 @@ enum TextLayoutEngine {
     maxWidth: Float?,
     face: any FontFace
   ) -> TextLayout {
-    let flat = flattenRuns(shaped.runs)
+    let flat = Self.flattenRuns(shaped.runs)
+    let utf8ByteCount = shaped.text.utf8.count
     if let limit = style.maxLines, limit <= 0 {
       return TextLayout(
         lines: [],
         width: 0,
         height: 0,
         baseDirection: shaped.baseDirection,
-        wasTruncated: !flat.isEmpty
+        wasTruncated: !flat.isEmpty,
+        utf8ByteCount: utf8ByteCount
       )
     }
     let constrainedWidth: Float? =
       if let w = maxWidth, w.isFinite { max(w, 0.0) } else { nil }
-    let paragraphs = splitHardParagraphs(flat)
+    let paragraphs = Self.splitHardParagraphs(flat)
 
     var rawLines: [RawLine] = []
     for para in paragraphs {
-      wrapHardParagraph(
+      Self.wrapHardParagraph(
         para,
         maxWidth: constrainedWidth,
         style: style,
@@ -62,7 +71,7 @@ enum TextLayoutEngine {
     if let limit = style.maxLines, rawLines.count > limit {
       rawLines = Array(rawLines.prefix(limit))
       wasTruncated = true
-      applyEllipsis(
+      Self.applyEllipsis(
         to: &rawLines[limit - 1],
         maxWidth: constrainedWidth,
         style: style,
@@ -70,13 +79,14 @@ enum TextLayoutEngine {
       )
     }
 
-    return finalizeLines(
+    return Self.finalizeLines(
       rawLines: rawLines,
       baseDirection: shaped.baseDirection,
       style: style,
       maxWidth: constrainedWidth,
       face: face,
-      wasTruncated: wasTruncated
+      wasTruncated: wasTruncated,
+      utf8ByteCount: utf8ByteCount
     )
   }
 
@@ -102,49 +112,80 @@ enum TextLayoutEngine {
     return items
   }
 
-  private static func splitHardParagraphs(_ items: [StyledItem]) -> [[StyledItem]] {
+  private static func splitHardParagraphs(_ items: [StyledItem]) -> [HardParagraph] {
     guard !items.isEmpty else { return [] }
-    var result: [[StyledItem]] = []
+    var result: [HardParagraph] = []
     var current: [StyledItem] = []
+    var paraStartByte = items[0].glyph.cluster
     for item in items {
       if item.glyph.isLineBreak {
-        result.append(current)
+        result.append(HardParagraph(items: current, startByteOffset: paraStartByte))
         current = []
+        paraStartByte = item.glyph.cluster + Int(item.glyph.byteLength)
       } else {
         current.append(item)
       }
     }
-    result.append(current)
+    result.append(HardParagraph(items: current, startByteOffset: paraStartByte))
     return result
   }
 
   private static func wrapHardParagraph(
-    _ items: [StyledItem],
+    _ para: HardParagraph,
     maxWidth: Float?,
     style: TextStyle,
     breaks: [BreakOpportunity],
     into out: inout [RawLine]
   ) {
+    let items = para.items
+    let fallbackOffset = para.startByteOffset
     if items.isEmpty {
-      out.append(RawLine(items: [], extraWordSpacing: 0, wasTruncated: false))
+      out.append(
+        RawLine(
+          items: [],
+          extraWordSpacing: 0,
+          wasTruncated: false,
+          fallbackByteOffset: fallbackOffset
+        )
+      )
       return
     }
     guard let limit = maxWidth else {
-      out.append(RawLine(items: items, extraWordSpacing: 0, wasTruncated: false))
+      out.append(Self.makeRawLine(items: items, fallbackByteOffset: fallbackOffset))
       return
     }
 
-    let words = buildWordBoxes(items, breaks: breaks)
+    let words = Self.buildWordBoxes(items, breaks: breaks)
     guard !words.isEmpty else {
-      out.append(RawLine(items: [], extraWordSpacing: 0, wasTruncated: false))
+      out.append(
+        RawLine(
+          items: [],
+          extraWordSpacing: 0,
+          wasTruncated: false,
+          fallbackByteOffset: fallbackOffset
+        )
+      )
       return
     }
 
     let useOptimal = style.useKnuthPlass || style.alignment == .justified
     if useOptimal {
-      wrapWithKnuthPlass(items: items, words: words, maxWidth: limit, style: style, into: &out)
+      Self.wrapWithKnuthPlass(
+        items: items,
+        words: words,
+        maxWidth: limit,
+        style: style,
+        fallbackByteOffset: fallbackOffset,
+        into: &out
+      )
     } else {
-      wrapGreedily(items: items, words: words, maxWidth: limit, into: &out)
+      Self.wrapGreedily(
+        items: items,
+        words: words,
+        maxWidth: limit,
+        fallbackByteOffset: fallbackOffset,
+        into: &out
+      )
     }
   }
 
@@ -157,7 +198,6 @@ enum TextLayoutEngine {
     var idx = 0
 
     while idx < items.count {
-      // Skip leading spaces only if nothing accumulated yet on first word; preserve inner spaces.
       let wordStart = idx
       var wordWidth: Float = 0.0
       while idx < items.count && !items[idx].glyph.isWhitespace {
@@ -190,15 +230,39 @@ enum TextLayoutEngine {
     }
     return words
   }
+}
+
+extension TextLayoutEngine {
+  private static func normalizeLeadingSpaces(_ words: [WordBox]) -> [WordBox] {
+    var effective = words
+    if effective.count > 1 && effective[0].wordRange.isEmpty {
+      let lead = effective.removeFirst()
+      effective[0].wordRange =
+        lead.spaceRange.lowerBound..<effective[0].wordRange.upperBound
+      effective[0].wordWidth += lead.spaceWidth
+    }
+    return effective
+  }
 
   private static func wrapWithKnuthPlass(
     items: [StyledItem],
     words: [WordBox],
     maxWidth: Float,
     style: TextStyle,
+    fallbackByteOffset: Int,
     into out: inout [RawLine]
   ) {
-    let justifyWords = words.map { w in
+    let effectiveWords = Self.normalizeLeadingSpaces(words)
+    if effectiveWords.count == 1 && effectiveWords[0].wordRange.isEmpty {
+      Self.splitOversizedWord(
+        items: Array(items[effectiveWords[0].spaceRange]),
+        maxWidth: maxWidth,
+        fallbackByteOffset: fallbackByteOffset,
+        into: &out
+      )
+      return
+    }
+    let justifyWords = effectiveWords.map { w in
       JustifyWord(
         width: Double(w.wordWidth),
         spaceAfter: Double(w.spaceWidth),
@@ -209,31 +273,45 @@ enum TextLayoutEngine {
     }
     let opts = JustifyOptions(justify: style.alignment == .justified)
     let solved = KnuthPlassJustifier.solve(
-      words: justifyWords, lineWidth: Double(maxWidth), options: opts
+      words: justifyWords,
+      lineWidth: Double(maxWidth),
+      options: opts
     )
 
-    for line in solved.lines {
+    for (lineIdx, line) in solved.lines.enumerated() {
       let range = line.wordStart..<line.wordEnd
-      if range.count == 1 && words[range.lowerBound].wordWidth > maxWidth {
-        splitOversizedWord(
-          items: Array(items[words[range.lowerBound].wordRange]),
+      if range.count == 1 && effectiveWords[range.lowerBound].wordWidth > maxWidth {
+        Self.splitOversizedWord(
+          items: Array(items[effectiveWords[range.lowerBound].wordRange]),
           maxWidth: maxWidth,
+          fallbackByteOffset: fallbackByteOffset,
           into: &out
         )
         continue
       }
       var lineItems: [StyledItem] = []
       for wIdx in range {
-        lineItems.append(contentsOf: items[words[wIdx].wordRange])
+        lineItems.append(contentsOf: items[effectiveWords[wIdx].wordRange])
         if wIdx + 1 < range.upperBound {
-          lineItems.append(contentsOf: items[words[wIdx].spaceRange])
+          let gapStart = lineItems.count
+          lineItems.append(contentsOf: items[effectiveWords[wIdx].spaceRange])
+          if gapStart < lineItems.count {
+            lineItems[gapStart].isJustifiableGap = true
+          }
+        }
+      }
+      if lineIdx == solved.lines.count - 1, !range.isEmpty {
+        let tail = effectiveWords[range.upperBound - 1]
+        if !tail.spaceRange.isEmpty && Float(line.naturalWidth) + tail.spaceWidth <= maxWidth + 1e-4
+        {
+          lineItems.append(contentsOf: items[tail.spaceRange])
         }
       }
       out.append(
-        RawLine(
+        Self.makeRawLine(
           items: lineItems,
           extraWordSpacing: Float(line.extraWordSpacing),
-          wasTruncated: false
+          fallbackByteOffset: fallbackByteOffset
         )
       )
     }
@@ -243,31 +321,44 @@ enum TextLayoutEngine {
     items: [StyledItem],
     words: [WordBox],
     maxWidth: Float,
+    fallbackByteOffset: Int,
     into out: inout [RawLine]
   ) {
+    let effectiveWords = Self.normalizeLeadingSpaces(words)
+    if effectiveWords.count == 1 && effectiveWords[0].wordRange.isEmpty {
+      Self.splitOversizedWord(
+        items: Array(items[effectiveWords[0].spaceRange]),
+        maxWidth: maxWidth,
+        fallbackByteOffset: fallbackByteOffset,
+        into: &out
+      )
+      return
+    }
     var lineItems: [StyledItem] = []
     var currentWidth: Float = 0.0
     var pendingSpaces: [StyledItem] = []
     var pendingSpaceWidth: Float = 0.0
 
-    for w in words {
+    for w in effectiveWords {
       let wordSlice = Array(items[w.wordRange])
-      if lineItems.isEmpty && w.wordWidth > maxWidth {
-        splitOversizedWord(items: wordSlice, maxWidth: maxWidth, into: &out)
-        pendingSpaces = []
-        pendingSpaceWidth = 0
-        continue
-      }
+      let spaceSlice = Array(items[w.spaceRange])
       if !lineItems.isEmpty && currentWidth + pendingSpaceWidth + w.wordWidth > maxWidth + 1e-4 {
-        out.append(RawLine(items: lineItems, extraWordSpacing: 0, wasTruncated: false))
+        out.append(Self.makeRawLine(items: lineItems, fallbackByteOffset: fallbackByteOffset))
         lineItems = []
         currentWidth = 0
         pendingSpaces = []
         pendingSpaceWidth = 0
-        if w.wordWidth > maxWidth {
-          splitOversizedWord(items: wordSlice, maxWidth: maxWidth, into: &out)
-          continue
-        }
+      }
+      if lineItems.isEmpty && w.wordWidth > maxWidth {
+        Self.splitOversizedWord(
+          items: wordSlice,
+          maxWidth: maxWidth,
+          fallbackByteOffset: fallbackByteOffset,
+          into: &out
+        )
+        pendingSpaces = []
+        pendingSpaceWidth = 0
+        continue
       }
       if !pendingSpaces.isEmpty {
         lineItems.append(contentsOf: pendingSpaces)
@@ -275,25 +366,75 @@ enum TextLayoutEngine {
       }
       lineItems.append(contentsOf: wordSlice)
       currentWidth += w.wordWidth
-      pendingSpaces = Array(items[w.spaceRange])
+      pendingSpaces = spaceSlice
       pendingSpaceWidth = w.spaceWidth
     }
 
+    Self.flushGreedyTail(
+      lineItems: &lineItems,
+      currentWidth: currentWidth,
+      pendingSpaces: pendingSpaces,
+      maxWidth: maxWidth,
+      fallbackByteOffset: fallbackByteOffset,
+      into: &out
+    )
+  }
+
+  private static func makeRawLine(
+    items: [StyledItem],
+    extraWordSpacing: Float = 0.0,
+    fallbackByteOffset: Int
+  ) -> RawLine {
+    let lineStart = items.map(\.glyph.cluster).min() ?? fallbackByteOffset
+    return RawLine(
+      items: items,
+      extraWordSpacing: extraWordSpacing,
+      wasTruncated: false,
+      fallbackByteOffset: lineStart
+    )
+  }
+
+  private static func flushGreedyTail(
+    lineItems: inout [StyledItem],
+    currentWidth: Float,
+    pendingSpaces: [StyledItem],
+    maxWidth: Float,
+    fallbackByteOffset: Int,
+    into out: inout [RawLine]
+  ) {
+    var width = currentWidth
+    if !pendingSpaces.isEmpty {
+      if lineItems.isEmpty {
+        Self.splitOversizedWord(
+          items: pendingSpaces,
+          maxWidth: maxWidth,
+          fallbackByteOffset: fallbackByteOffset,
+          into: &out
+        )
+      } else {
+        for space in pendingSpaces {
+          guard width + space.glyph.xAdvance <= maxWidth + 1e-4 else { break }
+          lineItems.append(space)
+          width += space.glyph.xAdvance
+        }
+      }
+    }
     if !lineItems.isEmpty {
-      out.append(RawLine(items: lineItems, extraWordSpacing: 0, wasTruncated: false))
+      out.append(Self.makeRawLine(items: lineItems, fallbackByteOffset: fallbackByteOffset))
     }
   }
 
   private static func splitOversizedWord(
     items: [StyledItem],
     maxWidth: Float,
+    fallbackByteOffset: Int,
     into out: inout [RawLine]
   ) {
     var chunk: [StyledItem] = []
     var width: Float = 0.0
     for item in items {
       if !chunk.isEmpty && width + item.glyph.xAdvance > maxWidth + 1e-4 {
-        out.append(RawLine(items: chunk, extraWordSpacing: 0, wasTruncated: false))
+        out.append(Self.makeRawLine(items: chunk, fallbackByteOffset: fallbackByteOffset))
         chunk = []
         width = 0.0
       }
@@ -301,248 +442,7 @@ enum TextLayoutEngine {
       width += item.glyph.xAdvance
     }
     if !chunk.isEmpty {
-      out.append(RawLine(items: chunk, extraWordSpacing: 0, wasTruncated: false))
-    }
-  }
-}
-
-extension TextLayoutEngine {
-  private static func applyEllipsis(
-    to line: inout RawLine,
-    maxWidth: Float?,
-    style: TextStyle,
-    face: any FontFace
-  ) {
-    line.wasTruncated = true
-    line.extraWordSpacing = 0.0
-    while let last = line.items.last, last.glyph.isWhitespace {
-      line.items.removeLast()
-    }
-    let dotGID = face.glyphID(for: ".")
-    let fontSize = line.items.last?.fontSize ?? style.fontSize
-    let color = line.items.last?.color ?? style.color
-    let weight = line.items.last?.weight ?? style.weight
-    let fontStyle = line.items.last?.fontStyle ?? style.style
-    let scale = face.metrics.scale(forFontSize: fontSize)
-    let dotAdv = face.advanceWidth(for: dotGID) * scale + style.letterSpacing
-    let ellipsisWidth = dotAdv * 3.0
-
-    var lineWidth = line.items.reduce(Float(0)) { $0 + $1.glyph.xAdvance }
-    if let limit = maxWidth {
-      while !line.items.isEmpty && lineWidth + ellipsisWidth > limit + 1e-4 {
-        let removed = line.items.removeLast()
-        lineWidth -= removed.glyph.xAdvance
-      }
-      while let last = line.items.last, last.glyph.isWhitespace {
-        lineWidth -= last.glyph.xAdvance
-        line.items.removeLast()
-      }
-    }
-
-    let cluster = line.items.last?.glyph.cluster ?? 0
-    let dir = line.items.last?.direction ?? .ltr
-    for _ in 0..<3 {
-      let g = ShapedGlyph(
-        glyphID: dotGID, cluster: cluster, byteLength: 0, xAdvance: dotAdv, faceID: face.faceID
-      )
-      line.items.append(
-        StyledItem(
-          glyph: g,
-          direction: dir,
-          fontSize: fontSize,
-          weight: weight,
-          fontStyle: fontStyle,
-          color: color,
-          underline: false,
-          strikethrough: false,
-          runIndex: -1
-        )
-      )
-    }
-  }
-
-  private static func finalizeLines(
-    rawLines: [RawLine],
-    baseDirection: TextDirection,
-    style: TextStyle,
-    maxWidth: Float?,
-    face: any FontFace,
-    wasTruncated: Bool
-  ) -> TextLayout {
-    var lines: [TextLine] = []
-    lines.reserveCapacity(rawLines.count)
-    var maxLineWidth: Float = 0.0
-    var cursorY: Float = 0.0
-
-    for raw in rawLines {
-      let line = buildTextLine(
-        raw: raw,
-        cursorY: cursorY,
-        baseDirection: baseDirection,
-        style: style,
-        maxWidth: maxWidth,
-        face: face
-      )
-      maxLineWidth = max(maxLineWidth, line.width)
-      cursorY += line.lineHeight
-      lines.append(line)
-    }
-
-    return TextLayout(
-      lines: lines,
-      width: maxLineWidth,
-      height: cursorY,
-      baseDirection: baseDirection,
-      wasTruncated: wasTruncated
-    )
-  }
-
-  private static func buildTextLine(
-    raw: RawLine,
-    cursorY: Float,
-    baseDirection: TextDirection,
-    style: TextStyle,
-    maxWidth: Float?,
-    face: any FontFace
-  ) -> TextLine {
-    let orderedItems = reorderLineVisually(raw.items, baseDirection: baseDirection)
-    let maxFontSize = orderedItems.map(\.fontSize).max() ?? style.fontSize
-    let ascent = face.metrics.ascent(forFontSize: maxFontSize)
-    let descent = face.metrics.descent(forFontSize: maxFontSize)
-    let lineHeight = face.metrics.lineHeight(
-      forFontSize: maxFontSize, multiple: style.lineHeightMultiple
-    )
-    let leading = max(lineHeight - (ascent + descent), 0.0) * 0.5
-    let baselineY = (cursorY + leading + ascent).rounded()
-
-    let lineWidth = measureLineWidth(orderedItems, extraWordSpacing: raw.extraWordSpacing)
-    let xOffset = computeAlignmentOffset(
-      alignment: style.alignment,
-      direction: baseDirection,
-      lineWidth: lineWidth,
-      alignWidth: maxWidth ?? lineWidth
-    )
-
-    var positioned: [PositionedGlyph] = []
-    positioned.reserveCapacity(orderedItems.count)
-    var penX = xOffset
-    var minByte = Int.max
-    var maxByte = 0
-    var inSpaceRun = false
-    for item in orderedItems {
-      var adv = item.glyph.xAdvance
-      if item.glyph.isWhitespace {
-        if !inSpaceRun {
-          adv += raw.extraWordSpacing
-          inSpaceRun = true
-        }
-      } else {
-        inSpaceRun = false
-      }
-      if item.glyph.byteLength > 0 {
-        minByte = min(minByte, item.glyph.cluster)
-        maxByte = max(maxByte, item.glyph.cluster + Int(item.glyph.byteLength))
-      }
-      positioned.append(
-        PositionedGlyph(
-          glyphID: item.glyph.glyphID,
-          cluster: item.glyph.cluster,
-          x: penX + item.glyph.xOffset,
-          baselineY: baselineY - item.glyph.yOffset,
-          advance: adv,
-          fontSize: item.fontSize,
-          color: item.color,
-          weight: item.weight,
-          fontStyle: item.fontStyle,
-          underline: item.underline,
-          strikethrough: item.strikethrough,
-          faceID: item.glyph.faceID
-        )
-      )
-      penX += adv
-    }
-
-    let byteRange = minByte <= maxByte ? (minByte..<maxByte) : (0..<0)
-    return TextLine(
-      glyphs: positioned,
-      byteRange: byteRange,
-      width: lineWidth,
-      ascent: ascent,
-      descent: descent,
-      lineHeight: lineHeight,
-      baselineY: baselineY,
-      wasTruncated: raw.wasTruncated
-    )
-  }
-
-  private static func measureLineWidth(
-    _ items: [StyledItem],
-    extraWordSpacing: Float
-  ) -> Float {
-    var width: Float = 0.0
-    var inSpaceRun = false
-    for item in items {
-      var adv = item.glyph.xAdvance
-      if item.glyph.isWhitespace {
-        if !inSpaceRun {
-          adv += extraWordSpacing
-          inSpaceRun = true
-        }
-      } else {
-        inSpaceRun = false
-      }
-      width += adv
-    }
-    return width
-  }
-
-  /// UAX #9 L2 visual reordering for a single wrapped line: reverses glyphs inside every RTL run,
-  /// and reverses directional run order when `baseDirection == .rtl`.
-  private static func reorderLineVisually(
-    _ items: [StyledItem],
-    baseDirection: TextDirection
-  ) -> [StyledItem] {
-    guard !items.isEmpty else { return [] }
-    var groups: [(direction: TextDirection, items: [StyledItem])] = []
-    var currentDir = items[0].direction
-    var current: [StyledItem] = [items[0]]
-    for item in items.dropFirst() {
-      if item.direction == currentDir {
-        current.append(item)
-      } else {
-        groups.append((currentDir, currentDir == .rtl ? Array(current.reversed()) : current))
-        currentDir = item.direction
-        current = [item]
-      }
-    }
-    groups.append((currentDir, currentDir == .rtl ? Array(current.reversed()) : current))
-    if baseDirection == .rtl {
-      groups.reverse()
-    }
-    var out: [StyledItem] = []
-    out.reserveCapacity(items.count)
-    for group in groups {
-      out.append(contentsOf: group.items)
-    }
-    return out
-  }
-
-  private static func computeAlignmentOffset(
-    alignment: TextAlignment,
-    direction: TextDirection,
-    lineWidth: Float,
-    alignWidth: Float
-  ) -> Float {
-    let slack = max(alignWidth - lineWidth, 0.0)
-    switch alignment {
-    case .leading:
-      return direction == .rtl ? slack : 0.0
-    case .trailing:
-      return direction == .rtl ? 0.0 : slack
-    case .center:
-      return slack * 0.5
-    case .justified:
-      return direction == .rtl ? slack : 0.0
+      out.append(Self.makeRawLine(items: chunk, fallbackByteOffset: fallbackByteOffset))
     }
   }
 }

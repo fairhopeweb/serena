@@ -38,6 +38,7 @@ public final class SerenaAppHost<Root: View> {
   internal var focusSequence = AttemptSequence()
   internal var dragState: DragMachine.State = .idle
   internal var dragSequence = AttemptSequence()
+  internal var textSelectionDragState: TextSelectionDragState = .idle
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var onWakeNeeded: (@Sendable () -> Void)?
@@ -155,6 +156,7 @@ public final class SerenaAppHost<Root: View> {
     collectTables(from: loweredRoot, liveNodeIDs: &liveNodeIDs)
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     pruneStaleHoveredNodes(keeping: liveNodeIDs)
+    pruneStaleTextSelectionDrag(keeping: liveNodeIDs)
 
     let sceneCommit = session.buildCommit(
       root: loweredRoot.descriptor,
@@ -176,6 +178,7 @@ public final class SerenaAppHost<Root: View> {
     subtreeCache.previousFocusedNodeID = loweredFocus
 
     if focusState.focusedNodeID != loweredFocus {
+      clearTextSelectionDragIfFocusLost()
       cancelActiveIMEIfNeeded(for: loweredFocus)
       subtreeCache.tracker.markRootDirty()
     }
@@ -344,6 +347,17 @@ extension SerenaAppHost {
         && actionsByNodeID[id]?.disabled != true
     }
     lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
+  }
+
+  private func pruneStaleTextSelectionDrag(keeping liveNodeIDs: Set<NodeID>) {
+    guard case .active(let fieldNodeID, _, _, _) = textSelectionDragState else {
+      return
+    }
+    if !liveNodeIDs.contains(fieldNodeID) || actionsByNodeID[fieldNodeID]?.textEditBinding == nil
+      || actionsByNodeID[fieldNodeID]?.disabled == true
+    {
+      textSelectionDragState = .idle
+    }
   }
 
   private func buildSemanticTree(from rootNode: LoweredNode) -> SemanticTree {

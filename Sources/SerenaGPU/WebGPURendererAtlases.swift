@@ -238,44 +238,6 @@ extension WebGPUResourcePool {
 }
 
 extension WebGPUResourcePool {
-
-  func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
-    let maxDim = context.maxTextureDimension2D
-    guard image.width > 0 && image.height > 0 && image.width <= maxDim && image.height <= maxDim
-    else {
-      imageTextures.append(dummyImageTexture)
-      return
-    }
-    let (pixels, pOv) = image.width.multipliedReportingOverflow(by: image.height)
-    let (expected, bOv) = pixels.multipliedReportingOverflow(by: 4)
-    guard !pOv && !bOv && image.bytes.count >= expected else {
-      throw .deviceError(
-        "Image byte buffer too small: got \(image.bytes.count), need \(image.width)x\(image.height)"
-      )
-    }
-    let tex = try OwnedGPUTexture(
-      context: context,
-      label: "serena.tex.imagePage.\(imageTextures.count)",
-      width: image.width,
-      height: image.height,
-      format: WGPUTextureFormat_RGBA8UnormSrgb,
-      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
-    )
-    Self.writeTexture2D(
-      context: context,
-      texture: tex.texture,
-      width: image.width,
-      height: image.height,
-      bytesPerRow: image.width * 4,
-      bytes: image.bytes
-    )
-    imageTextures.append(tex)
-  }
-
-  func appendDummyImage() {
-    imageTextures.append(dummyImageTexture)
-  }
-
   /// Packs a `WindfoilOutlineStore` into a 1024-wide `RGBA32Uint` texture with record headers at
   /// texel indices `0..<records.count` so `inst.border.x = Float(recID)` indexes directly.
   func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
@@ -463,7 +425,7 @@ extension WebGPUResourcePool {
     return tex
   }
 
-  private static func writeTexture2D(
+  internal static func writeTexture2D(
     context: WebGPUContext,
     texture: TextureHandle,
     width: Int,

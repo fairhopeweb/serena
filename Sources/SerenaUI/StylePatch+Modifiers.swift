@@ -265,13 +265,46 @@ extension View {
     }
   }
 
+  /// Configures soft-edge GPU alpha clip fade widths `[top, right, bottom, left]` in logical
+  /// points, automatically enabling `clipToBounds` when any edge is positive unless overridden.
+  public func clipFade(_ edges: SIMD4<Float>) -> StyledView {
+    let sanitized = SIMD4<Float>(
+      edges.x.isFinite ? max(edges.x, 0) : 0,
+      edges.y.isFinite ? max(edges.y, 0) : 0,
+      edges.z.isFinite ? max(edges.z, 0) : 0,
+      edges.w.isFinite ? max(edges.w, 0) : 0
+    )
+    let hasPositiveFade =
+      sanitized.x > 0 || sanitized.y > 0 || sanitized.z > 0 || sanitized.w > 0
+    return updatingStyle { patch in
+      patch.visual.clipFade = sanitized
+      patch.assigned.insert(.clipFade)
+      if hasPositiveFade && !patch.assigned.contains(.clipToBounds) {
+        patch.visual.clipToBounds = true
+        patch.assigned.insert(.clipToBounds)
+      }
+    }
+  }
+
+  /// Configures soft-edge GPU alpha clip fade widths along individual edges in logical points.
+  public func clipFade(
+    top: Float = 0,
+    right: Float = 0,
+    bottom: Float = 0,
+    left: Float = 0
+  ) -> StyledView {
+    clipFade(SIMD4(top, right, bottom, left))
+  }
+
   public func layerIsolation(_ isolated: Bool = true) -> StyledView {
     updatingStyle { patch in
       patch.visual.layerIsolation = isolated
       patch.assigned.insert(.layerIsolation)
     }
   }
+}
 
+extension View {
   // MARK: - Motion & Live 120 Hz Bindings
 
   public func motion(_ curve: MotionCurve) -> StyledView {

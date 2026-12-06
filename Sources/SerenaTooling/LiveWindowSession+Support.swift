@@ -1,3 +1,4 @@
+internal import SerenaA11y
 public import SerenaGPU
 internal import SerenaHost
 internal import SerenaInspector
@@ -25,6 +26,7 @@ public struct LiveWindowConfig: Sendable {
   public var maxFrames: Int?
   public var traceLaunch: String
   public var traceHz: Double
+  public var enableAccessibility: Bool
 
   public init(
     title: String = "Serena",
@@ -42,7 +44,8 @@ public struct LiveWindowConfig: Sendable {
     visible: Bool = true,
     maxFrames: Int? = nil,
     traceLaunch: String = "serena",
-    traceHz: Double = 120.0
+    traceHz: Double = 120.0,
+    enableAccessibility: Bool = true
   ) {
     self.title = title
     self.width = max(width, 1)
@@ -60,6 +63,7 @@ public struct LiveWindowConfig: Sendable {
     self.maxFrames = maxFrames
     self.traceLaunch = traceLaunch
     self.traceHz = (traceHz.isFinite && traceHz > 0.0) ? traceHz : 120.0
+    self.enableAccessibility = enableAccessibility
   }
 }
 
@@ -70,19 +74,25 @@ public struct LiveWindowStats: Sendable, Equatable {
   public let eventsDispatched: Int
   public let usedHardwareSurface: Bool
   public let videoDriver: String
+  public let a11yUpdatesSubmitted: Int
+  public let a11yActionsDispatched: Int
 
   public init(
     framesPresented: Int,
     idleWaits: Int,
     eventsDispatched: Int,
     usedHardwareSurface: Bool,
-    videoDriver: String
+    videoDriver: String,
+    a11yUpdatesSubmitted: Int = 0,
+    a11yActionsDispatched: Int = 0
   ) {
     self.framesPresented = framesPresented
     self.idleWaits = idleWaits
     self.eventsDispatched = eventsDispatched
     self.usedHardwareSurface = usedHardwareSurface
     self.videoDriver = videoDriver
+    self.a11yUpdatesSubmitted = a11yUpdatesSubmitted
+    self.a11yActionsDispatched = a11yActionsDispatched
   }
 }
 
@@ -191,22 +201,39 @@ internal final class WakeForwardingInspectorTarget: InspectorTarget, Sendable {
   private let wakeHandle: any WindowWakeHandle
   private let redrawFlag: LiveRedrawFlag
   private let prepareCapturePNG: @Sendable () async throws -> Void
+  private let hasUnobservedCommit: @Sendable () async -> Bool
 
   internal init(
     wrapped: any InspectorTarget,
     wakeHandle: any WindowWakeHandle,
     redrawFlag: LiveRedrawFlag,
-    prepareCapturePNG: @escaping @Sendable () async throws -> Void
+    prepareCapturePNG: @escaping @Sendable () async throws -> Void,
+    hasUnobservedCommit: @escaping @Sendable () async -> Bool = { false }
   ) {
     self.wrapped = wrapped
     self.wakeHandle = wakeHandle
     self.redrawFlag = redrawFlag
     self.prepareCapturePNG = prepareCapturePNG
+    self.hasUnobservedCommit = hasUnobservedCommit
   }
 
   internal func handle(method: String, params: JSONValue?) async throws -> JSONValue {
     if method == "capture.png" {
-      try await prepareCapturePNG()
+      do {
+        try await prepareCapturePNG()
+        let result = try await wrapped.handle(method: method, params: params)
+        if await hasUnobservedCommit() {
+          redrawFlag.markNeeded()
+          wakeHandle.wake()
+        }
+        return result
+      } catch {
+        if await hasUnobservedCommit() {
+          redrawFlag.markNeeded()
+          wakeHandle.wake()
+        }
+        throw error
+      }
     }
     let result = try await wrapped.handle(method: method, params: params)
     switch method {
@@ -251,6 +278,11 @@ internal struct LiveBatchOutcome: Sendable {
   let surfaceResized: Bool
 }
 
+internal struct LivePresentOutcome: Sendable {
+  let status: SurfaceFrameStatus
+  let committedSemanticTree: SemanticTree?
+}
+
 /// Type-erased `@AppActor` host bridge decoupling the non-generic `@MainActor` (OS Thread 0)
 /// event pump from `Root: View` conformances under Swift 6.4 `InferIsolatedConformances`.
 internal protocol LiveAppHostDriver: Sendable {
@@ -271,15 +303,21 @@ internal protocol LiveAppHostDriver: Sendable {
     _ events: [HostEvent],
     elapsedSeconds: @escaping @Sendable () -> Double
   ) async throws -> LiveBatchOutcome
-  func presentFrame(at timestamp: Double) async throws -> SurfaceFrameStatus
+  func dispatchAccessibilityActions(_ actions: [AccessKitIncomingAction]) async -> Int
+  func presentFrame(
+    at timestamp: Double,
+    collectSemanticTree: Bool
+  ) async throws -> LivePresentOutcome
   func applyHotTokens(loader: TokenPatchLoader, baseTheme: Theme) async throws -> Bool
   func renderOffscreenSnapshotIfSurfaceAttached(at timestamp: Double) async throws
+  func hasUnobservedCommit() async -> Bool
 }
 
 @AppActor
 internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   private let host: SerenaAppHost<Root>
   private let adapter: AppHostInspectorAdapter<Root>?
+  private var lastObservedCommitID: UInt64 = 0
   internal nonisolated let inspectorTarget: (any InspectorTarget)?
 
   internal init(
@@ -325,7 +363,7 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
 
   @AppActor
   internal func queryReadiness() async -> LiveLoopReadiness {
-    let needsCommit = host.needsCommit
+    let needsCommit = host.needsCommit || (host.session.commitCount != lastObservedCommitID)
     let closeRequested = host.isCloseRequested
     let animating = await host.hasActiveAnimations
     return LiveLoopReadiness(
@@ -368,10 +406,32 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   }
 
   @AppActor
-  internal func presentFrame(at timestamp: Double) async throws -> SurfaceFrameStatus {
+  internal func dispatchAccessibilityActions(_ actions: [AccessKitIncomingAction]) async -> Int {
+    for action in actions {
+      _ = await host.invokeSemanticAction(
+        action.action,
+        on: action.targetID,
+        value: action.stringValue
+      )
+    }
+    return actions.count
+  }
+
+  @AppActor
+  internal func presentFrame(
+    at timestamp: Double,
+    collectSemanticTree: Bool
+  ) async throws -> LivePresentOutcome {
+    let didCommit = host.needsCommit
     let (stats, status) = try await host.presentCurrentFrame(at: timestamp, recordTrace: false)
     adapter?.recordFrameStats(stats)
-    return status
+    let commitChanged = didCommit || (stats.commitID != lastObservedCommitID)
+    if commitChanged && stats.commitID > 0 {
+      lastObservedCommitID = stats.commitID
+    }
+    let committedTree =
+      (collectSemanticTree && commitChanged && stats.commitID > 0) ? host.semanticTree : nil
+    return LivePresentOutcome(status: status, committedSemanticTree: committedTree)
   }
 
   @AppActor
@@ -387,5 +447,10 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
     } else {
       _ = try await host.renderFrame(at: timestamp, recordTrace: false)
     }
+  }
+
+  @AppActor
+  internal func hasUnobservedCommit() async -> Bool {
+    host.session.commitCount != lastObservedCommitID
   }
 }

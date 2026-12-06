@@ -9,10 +9,12 @@ public import SerenaText
 /// Leaf text view measured and rasterized by `SerenaText.TextSystem`.
 public struct Text: PrimitiveView, Equatable, ViewLowerable {
   public var content: String
+  public var spans: [TextSpan]
   public var explicitStyle: TextStyle?
   public var fontFamilyOverride: String?
   public var fontSizeOverride: Float?
   public var weightOverride: FontWeight?
+  public var fontStyleOverride: FontStyle?
   public var colorOverride: Color?
   public var alignmentOverride: TextAlignment?
   public var maxLinesOverride: Int?
@@ -28,8 +30,27 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     column: UInt = #column
   ) {
     self.content = content
+    self.spans = []
     self.explicitStyle = style
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+  }
+
+  internal init(
+    content: String,
+    spans: [TextSpan],
+    explicitStyle: TextStyle?,
+    fontFamilyOverride: String?,
+    alignmentOverride: TextAlignment?,
+    maxLinesOverride: Int?,
+    provenance: SourceProvenance
+  ) {
+    self.content = content
+    self.spans = spans
+    self.explicitStyle = explicitStyle
+    self.fontFamilyOverride = fontFamilyOverride
+    self.alignmentOverride = alignmentOverride
+    self.maxLinesOverride = maxLinesOverride
+    self.provenance = provenance
   }
 
   public func font(_ style: TextStyle) -> Text {
@@ -85,6 +106,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
         path: nodePath,
         patch: merged,
         text: (content, resolvedStyle),
+        textSpans: spans,
         provenance: provenance
       )
     ]
@@ -95,6 +117,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     if let fontFamilyOverride { style.fontFamily = fontFamilyOverride }
     if let fontSizeOverride { style.fontSize = fontSizeOverride }
     if let weightOverride { style.weight = weightOverride }
+    if let fontStyleOverride { style.style = fontStyleOverride }
     if let colorOverride { style.color = colorOverride }
     if let alignmentOverride { style.alignment = alignmentOverride }
     if let maxLinesOverride { style.maxLines = maxLinesOverride }

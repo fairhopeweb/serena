@@ -119,6 +119,7 @@ let package = Package(
         "SerenaRef",
         "SerenaGPU",
         "SerenaText",
+        "SerenaImage",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -155,6 +156,7 @@ let package = Package(
         "SerenaLayout",
         "SerenaMotion",
         "SerenaRender",
+        "SerenaRef",
         "SerenaGPU",
         "SerenaText",
         "SerenaImage",
@@ -388,6 +390,7 @@ let package = Package(
         "SerenaRuntime",
         "SerenaRef",
         "SerenaText",
+        "SerenaImage",
         "SerenaGPU",
         "SerenaLayout",
         "SerenaMotion",

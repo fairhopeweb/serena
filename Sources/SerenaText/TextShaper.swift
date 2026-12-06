@@ -350,14 +350,18 @@ extension TextShaper {
     spans: [TextSpan],
     baseStyle: TextStyle
   ) -> [ResolvedSpanStyle] {
+    let safeBaseFontSize =
+      (baseStyle.fontSize.isFinite && baseStyle.fontSize > 0.0) ? baseStyle.fontSize : 0.0
+    let safeBaseLetterSpacing =
+      baseStyle.letterSpacing.isFinite ? baseStyle.letterSpacing : 0.0
     let base = ResolvedSpanStyle(
-      fontSize: baseStyle.fontSize,
+      fontSize: safeBaseFontSize,
       weight: baseStyle.weight,
       fontStyle: baseStyle.style,
       color: baseStyle.color,
       underline: baseStyle.underline,
       strikethrough: baseStyle.strikethrough,
-      letterSpacing: baseStyle.letterSpacing,
+      letterSpacing: safeBaseLetterSpacing,
       spanIndex: -1
     )
     if spans.isEmpty {
@@ -369,12 +373,12 @@ extension TextShaper {
       var resolved = base
       for (spanIdx, span) in spans.enumerated() where span.range.contains(bytePos) {
         if let c = span.color { resolved.color = c }
-        if let fs = span.fontSize { resolved.fontSize = fs }
+        if let fs = span.fontSize, fs.isFinite && fs > 0.0 { resolved.fontSize = fs }
         if let w = span.weight { resolved.weight = w }
         if let st = span.style { resolved.fontStyle = st }
         if let ul = span.underline { resolved.underline = ul }
         if let st = span.strikethrough { resolved.strikethrough = st }
-        if let ls = span.letterSpacing { resolved.letterSpacing = ls }
+        if let ls = span.letterSpacing, ls.isFinite { resolved.letterSpacing = ls }
         resolved.spanIndex = spanIdx
       }
       styles[idx] = resolved

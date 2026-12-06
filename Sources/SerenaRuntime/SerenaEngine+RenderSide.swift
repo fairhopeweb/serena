@@ -5,14 +5,6 @@ public import SerenaMotion
 public import SerenaRef
 import SerenaRender
 
-internal struct EmitContext {
-  var inheritedOffset: SIMD2<Float>
-  var ancestorExitDelta: SIMD2<Float>
-  var clipPt: LayoutRect
-  var inheritedOpacity: Float
-  var inExitingSubtree: Bool
-}
-
 internal struct PreparedRenderFrame {
   let timestamp: Double
   let activeScrollCount: Int
@@ -97,6 +89,7 @@ public final class RenderPipeline {
   public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
   public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
   public var glyphPageCount: Int { backend.glyphPageCount }
+  public var imageCount: Int { backend.imageCount }
 
   /// Configures whether GPU-side spring buffers are active (enabling per-frame `splitTime`).
   public func setGPUSpringsActive(_ active: Bool) {
@@ -144,6 +137,7 @@ public final class RenderPipeline {
       clearColor: commit.clearColor,
       glyphPages: commit.atlasGlyphPages,
       atlasRevision: commit.atlasRevision,
+      imagePages: commit.atlasImagePages,
       outlineStore: commit.outlineStore
     )
 
@@ -373,10 +367,12 @@ extension RenderPipeline {
     clearColor: Color,
     glyphPages: [GlyphPage],
     atlasRevision: UInt64,
+    imagePages: [RGBA8Framebuffer]?,
     outlineStore: WindfoilOutlineStore?
   ) {
     backend.clearColor = clearColor.simd
     syncGlyphPages(glyphPages, atlasRevision: atlasRevision)
+    syncImagePages(imagePages)
 
     let nextOutlineCount = outlineStore?.records.count ?? 0
     if nextOutlineCount != installedOutlineCount {

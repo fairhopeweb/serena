@@ -202,6 +202,24 @@ internal enum TextEditBinding {
   case retained(nodeID: NodeID, onChange: @AppActor (String) -> Void)
 }
 
+/// Selection granularity captured when starting a pointer drag inside a `TextField`.
+internal enum TextSelectionDragGranularity: Sendable, Equatable {
+  case character(anchor: Int)
+  case word(originRange: Range<Int>)
+  case line(originRange: Range<Int>)
+}
+
+/// Explicit state for active primary-button pointer text selection on `SerenaAppHost`.
+internal enum TextSelectionDragState: Sendable, Equatable {
+  case idle
+  case active(
+    fieldNodeID: NodeID,
+    textNodeID: NodeID,
+    presentationDelta: SIMD2<Float>,
+    granularity: TextSelectionDragGranularity
+  )
+}
+
 /// Registered interactive callbacks and edit bindings for one lowered `NodeID`.
 public struct ActionRecord {
   public var nodeID: NodeID
@@ -212,6 +230,7 @@ public struct ActionRecord {
   public var onHover: (@AppActor (Bool) -> Void)?
   public var onTextChange: (@AppActor (String) -> Void)?
   internal var textEditBinding: TextEditBinding?
+  internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
 }
 
@@ -246,6 +265,7 @@ internal struct CachedSubtreeEntry {
   var slotIndex: Int
   var debugID: String?
   var environmentVersion: UInt64
+  var environment: UIEnvironment
   var nodes: [LoweredNode]
   var descendantSlots: [Int]
   var containedNodeIDs: Set<NodeID>

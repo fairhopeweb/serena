@@ -38,6 +38,7 @@ extension SerenaAppHost {
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+        textSelectionDragState = .idle
         clearHoverState()
         stepFocus(.blur)
       }
@@ -155,6 +156,7 @@ extension SerenaAppHost {
     _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
     semanticTree.focusedID = focusState.focusedNodeID
     if focusState.focusedNodeID != priorFocus {
+      clearTextSelectionDragIfFocusLost()
       cancelActiveIMEIfNeeded(for: priorFocus)
       subtreeCache.tracker.markRootDirty()
     }
@@ -211,32 +213,37 @@ extension SerenaAppHost {
         sequence: &dragSequence,
         event: .pointerMove(position: pointer.position)
       )
+      await handleTextFieldPointerMove(pointer, hits: activeHits)
     case .up:
       handlePointerUp(pointer, hits: activeHits)
     case .cancelled:
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+      textSelectionDragState = .idle
     case .entered, .exited:
       break
     }
   }
 
   private func handlePointerDown(_ pointer: PointerEvent, hits: [PickHit]) {
+    textSelectionDragState = .idle
     var focusTarget: NodeID?
     var pressTarget: NodeID?
+    var textEditTarget: NodeID?
     for hit in hits {
       let semID = SemanticNodeID(hit.nodeID.rawValue)
       guard let semNode = semanticTree.node(for: semID) else { continue }
       if focusTarget == nil && semNode.isFocusable {
         focusTarget = hit.nodeID
       }
-      if pressTarget == nil, let record = actionsByNodeID[hit.nodeID],
-        !record.disabled && record.onPress != nil
-      {
-        pressTarget = hit.nodeID
+      if let record = actionsByNodeID[hit.nodeID], !record.disabled {
+        if pressTarget == nil && record.onPress != nil {
+          pressTarget = hit.nodeID
+        }
+        if textEditTarget == nil && record.textEditBinding != nil {
+          textEditTarget = hit.nodeID
+        }
       }
-      if actionsByNodeID[hit.nodeID]?.textEditBinding != nil
-        || (focusTarget != nil && pressTarget != nil)
-      {
+      if textEditTarget != nil || (focusTarget != nil && pressTarget != nil) {
         break
       }
     }
@@ -248,6 +255,9 @@ extension SerenaAppHost {
     }
 
     let button = pointer.button ?? .primary
+    if let textEditTarget, button == .primary {
+      handleTextFieldPointerDown(pointer, fieldNodeID: textEditTarget, hits: hits)
+    }
     if let pressTarget {
       _ = DragMachine.step(
         state: &dragState,
@@ -259,6 +269,9 @@ extension SerenaAppHost {
 
   private func handlePointerUp(_ pointer: PointerEvent, hits: [PickHit]) {
     let button = pointer.button ?? .primary
+    if button == .primary {
+      textSelectionDragState = .idle
+    }
     let effects = DragMachine.step(
       state: &dragState,
       sequence: &dragSequence,

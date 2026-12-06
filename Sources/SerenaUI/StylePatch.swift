@@ -75,6 +75,7 @@ public struct StylePatchFields: OptionSet, BitwiseCopyable, Sendable, Equatable,
   public static let onPress = Self(rawValue: 1 << 57)
   public static let onHover = Self(rawValue: 1 << 58)
   public static let onTextChange = Self(rawValue: 1 << 59)
+  public static let clipFade = Self(rawValue: 1 << 60)
 }
 
 /// Flat, non-generic style, visual, motion, semantic, scroll, and interaction patch.
@@ -242,6 +243,7 @@ public struct StylePatch {
     if f.contains(.backdropBlur) { visual.backdropBlurSigma = o.visual.backdropBlurSigma }
     if f.contains(.layerBlur) { visual.layerBlurSigma = o.visual.layerBlurSigma }
     if f.contains(.clipToBounds) { visual.clipToBounds = o.visual.clipToBounds }
+    if f.contains(.clipFade) { visual.clipFade = o.visual.clipFade }
     if f.contains(.layerIsolation) { visual.layerIsolation = o.visual.layerIsolation }
     if f.contains(.liveBackground) { visual.liveBackground = o.visual.liveBackground }
     if f.contains(.liveOpacity) { visual.liveOpacity = o.visual.liveOpacity }
@@ -335,6 +337,7 @@ extension StylePatch {
     if p.visual.backdropBlurSigma != d.backdropBlurSigma { f.insert(.backdropBlur) }
     if p.visual.layerBlurSigma != d.layerBlurSigma { f.insert(.layerBlur) }
     if p.visual.clipToBounds != d.clipToBounds { f.insert(.clipToBounds) }
+    if p.visual.clipFade != d.clipFade { f.insert(.clipFade) }
     if p.visual.layerIsolation != d.layerIsolation { f.insert(.layerIsolation) }
     if p.visual.liveBackground != nil { f.insert(.liveBackground) }
     if p.visual.liveOpacity != nil { f.insert(.liveOpacity) }

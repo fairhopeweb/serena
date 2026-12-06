@@ -17,11 +17,13 @@ extension LiveWindowSession {
     shellSync: inout ShellSyncState
   ) async throws {
     while !shouldStop(context: context, framesPresented: counters.framesPresented) {
+      await Self.drainAccessibilityActions(context: context, counters: &counters)
       let readiness = await context.driver.queryReadiness()
       if readiness.isCloseRequested { break }
       let preSurfacePaused = isSurfacePaused(context.window.windowState)
       let preExternal = preSurfacePaused ? false : context.redrawFlag.consume()
       let preWindow = preSurfacePaused ? false : context.window.windowState.needsRedraw
+      let preA11y = context.a11yBridge?.hasPendingActions ?? false
       let immediateDrain = readiness.needsCommit || preExternal || preWindow
       let needsPresent =
         !preSurfacePaused
@@ -31,13 +33,15 @@ extension LiveWindowSession {
         context: context,
         needsPresent: needsPresent,
         immediateDrain: immediateDrain,
+        hasPendingA11yActions: preA11y,
         counters: &counters
       )
       var surfaceResized = false
       if !events.isEmpty {
         counters.eventsDispatched += events.count
         let outcome = try await context.driver.dispatchBatch(
-          events, elapsedSeconds: context.elapsedSeconds
+          events,
+          elapsedSeconds: context.elapsedSeconds
         )
         surfaceResized = outcome.surfaceResized
         if outcome.closeRequested { break }
@@ -51,6 +55,7 @@ extension LiveWindowSession {
       }
 
       if shouldStop(context: context, framesPresented: counters.framesPresented) { break }
+      await Self.drainAccessibilityActions(context: context, counters: &counters)
       if isSurfacePaused(context.window.windowState) {
         await syncShellControls(window: context.window, driver: context.driver, state: &shellSync)
         continue
@@ -64,8 +69,13 @@ extension LiveWindowSession {
         || postExternal || postWindow || counters.pendingReconfigureRetry
       {
         try await presentOneFrame(
-          context: context, timestamp: context.elapsedSeconds(), counters: &counters
+          context: context,
+          timestamp: context.elapsedSeconds(),
+          counters: &counters
         )
+        if !shouldStop(context: context, framesPresented: counters.framesPresented) {
+          await Self.drainAccessibilityActions(context: context, counters: &counters)
+        }
       }
       await syncShellControls(window: context.window, driver: context.driver, state: &shellSync)
     }
@@ -76,10 +86,11 @@ extension LiveWindowSession {
     context: LoopContext,
     needsPresent: Bool,
     immediateDrain: Bool,
+    hasPendingA11yActions: Bool,
     counters: inout LoopCounters
   ) async -> [HostEvent] {
-    if needsPresent {
-      if immediateDrain {
+    if needsPresent || hasPendingA11yActions {
+      if immediateDrain || hasPendingA11yActions {
         return context.window.pollEvents()
       }
       if counters.pendingReconfigureRetry {
@@ -123,11 +134,23 @@ extension LiveWindowSession {
     let ws = context.window.windowState
     guard !isSurfacePaused(ws) else { return }
     let marker = HostFramebuffer(
-      width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+      width: 0,
+      height: 0,
+      bytes: [],
+      scaleFactor: ws.scaleFactor,
+      timestamp: timestamp
     )
-    let status = try await context.driver.presentFrame(at: timestamp)
+    let outcome = try await context.driver.presentFrame(
+      at: timestamp,
+      collectSemanticTree: context.a11yBridge != nil
+    )
     context.window.present(framebuffer: marker)
-    switch status {
+    Self.submitAccessibilityTreeIfNeeded(
+      outcome.committedSemanticTree,
+      context: context,
+      counters: &counters
+    )
+    switch outcome.status {
     case .presented, .suboptimalPresented:
       counters.framesPresented += 1
       counters.reconfigureRetryCount = 0
@@ -210,6 +233,7 @@ extension LiveWindowSession {
     callbackErrorBox: LiveErrorBox,
     driver: any LiveAppHostDriver,
     controller: LiveWindowController,
+    a11yBridge: LiveAccessibilityBridge?,
     window: any LiveWindowHost,
     isTextInputActive: Bool
   ) async -> (any Error)? {
@@ -230,6 +254,9 @@ extension LiveWindowSession {
     if let callbackTask {
       await callbackTask.value
     }
+    // Tear down accessibility callbacks, adapter, and driver strictly BEFORE detaching
+    // the GPU swapchain surface and closing the native OS window.
+    a11yBridge?.teardown()
     await driver.clearWake()
     controller.detachWakeHandle()
     // Detach WebGPU swapchain surface strictly BEFORE closing OS window / native layer.

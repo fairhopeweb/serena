@@ -3,8 +3,10 @@ public import SerenaCore
 public import SerenaImage
 private import SerenaLayout
 public import SerenaRef
+internal import SerenaRuntime
 private import SerenaText
 public import SerenaUI
+private import Synchronization
 
 /// Built-in crisp 24x24 vector icons rasterizable via `SerenaImage.SVGRasterizer`.
 @frozen
@@ -228,12 +230,62 @@ public struct IconGlyphView: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
+    resolvedBody(theme: UIEnvironment.current.theme)
+  }
+
+  @AppActor
+  private func resolvedBody(theme: Theme) -> StyledView {
     let resolvedTint = tint ?? defaultTint(theme: theme)
+    let resolvedLabel = accessibilityLabel ?? icon.accessibilityLabel
+    let pixelSize = Self.supersampledPixelSize(for: size)
+
+    guard let cached = IconRasterCache.raster(for: icon, pixelSize: pixelSize) else {
+      return fallbackBadge(
+        theme: theme,
+        resolvedTint: resolvedTint,
+        resolvedLabel: resolvedLabel
+      )
+    }
+
+    if let badgeBackground {
+      let glyphSize = max(size * 0.68, 8)
+      return HStack(alignment: .center, justify: .center, spacing: 0) {
+        Image(
+          framebuffer: cached.framebuffer,
+          key: cached.key,
+          contentMode: .fit,
+          tint: resolvedTint
+        )
+        .frame(width: glyphSize, height: glyphSize)
+      }
+      .frame(width: size, height: size)
+      .fill(badgeBackground)
+      .border(resolvedTint.scaledOpacity(by: 0.35), width: 1)
+      .cornerRadius(min(theme.radii.sm, size * 0.3))
+      .role(.image)
+      .label(resolvedLabel)
+    }
+
+    return Image(
+      framebuffer: cached.framebuffer,
+      key: cached.key,
+      contentMode: .fit,
+      tint: resolvedTint
+    )
+    .frame(width: size, height: size)
+    .role(.image)
+    .label(resolvedLabel)
+  }
+
+  @AppActor
+  private func fallbackBadge(
+    theme: Theme,
+    resolvedTint: Color,
+    resolvedLabel: String
+  ) -> StyledView {
     let bg = badgeBackground ?? resolvedTint.scaledOpacity(by: 0.14)
     let fontSize = max(size * 0.58, 9)
-
-    HStack(alignment: .center, justify: .center, spacing: 0) {
+    return HStack(alignment: .center, justify: .center, spacing: 0) {
       Text(icon.badgeGlyph)
         .font(
           TextStyle(
@@ -250,7 +302,24 @@ public struct IconGlyphView: View {
     .border(resolvedTint.scaledOpacity(by: 0.35), width: 1)
     .cornerRadius(min(theme.radii.sm, size * 0.3))
     .role(.image)
-    .label(accessibilityLabel ?? icon.accessibilityLabel)
+    .label(resolvedLabel)
+  }
+
+  internal static let rasterLadder: [Int] = [
+    16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512,
+  ]
+
+  internal static func supersampledPixelSize(for logicalSize: Float) -> Int {
+    guard logicalSize.isFinite else { return 48 }
+    let scaled = Int(min(max((Double(logicalSize) * 2.0).rounded(), 16.0), 512.0))
+    return Self.quantizePixelSize(scaled)
+  }
+
+  internal static func quantizePixelSize(_ rawPixelSize: Int) -> Int {
+    for bucket in Self.rasterLadder where bucket >= rawPixelSize {
+      return bucket
+    }
+    return 512
   }
 
   private func defaultTint(theme: Theme) -> Color {
@@ -260,6 +329,50 @@ public struct IconGlyphView: View {
     case .close: return theme.palette.danger
     case .spark, .gitBranch, .play: return theme.palette.accent
     case .file, .folder, .search: return theme.palette.foregroundMuted
+    }
+  }
+}
+
+private struct IconRasterCacheKey: Hashable, Sendable {
+  let icon: BuiltInIcon
+  let pixelSize: Int
+}
+
+private struct CachedIconRaster: Sendable {
+  let key: ImageKey
+  let framebuffer: RGBA8Framebuffer
+}
+
+private enum IconRasterCache {
+  private static let storage = Mutex<[IconRasterCacheKey: CachedIconRaster]>([:])
+
+  static func raster(for icon: BuiltInIcon, pixelSize: Int) -> CachedIconRaster? {
+    let bucket = IconGlyphView.quantizePixelSize(pixelSize)
+    let cacheKey = IconRasterCacheKey(icon: icon, pixelSize: bucket)
+    if let hit = Self.storage.withLock({ $0[cacheKey] }) {
+      return hit
+    }
+    let bytes = icon.svgBytes(colorHex: "#FFFFFF")
+    guard
+      let framebuffer = try? SVGRasterizer.rasterize(
+        bytes,
+        targetSize: (width: bucket, height: bucket)
+      )
+    else {
+      return nil
+    }
+    let imageKey = ImageKey.from(
+      bytes: bytes,
+      targetWidth: bucket,
+      targetHeight: bucket
+    )
+    let entry = CachedIconRaster(key: imageKey, framebuffer: framebuffer)
+    return Self.storage.withLock { table in
+      if let existing = table[cacheKey] {
+        return existing
+      }
+      table[cacheKey] = entry
+      return entry
     }
   }
 }
