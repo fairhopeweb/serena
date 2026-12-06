@@ -1,6 +1,6 @@
 # Serena Research & Architecture Spikes
 
-Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–4.
+Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–8.
 
 ## Research Index
 
@@ -11,3 +11,4 @@ Design notes, comparative analyses, and verified proofs backing Serena's archite
 | [`03-gpu-rendering-and-c-interop.md`](03-gpu-rendering-and-c-interop.md) | WebGPU C ABI (`webgpu.h` dynamic loader), 128-byte `GPUInstance` ABI, WGSL shader suite, Windfoil outline text, `accesskit-c`, `SDL3`/`Wayland` probes | **Verified** in `SerenaRenderTests`, `SerenaRefTests`, `SerenaGPUTests`, `SerenaTextTests`, `SerenaA11yTests`, `SerenaHostTests` |
 | [`04-reactive-dsl-and-observation.md`](04-reactive-dsl-and-observation.md) | Solving whole-view reruns with stdlib `@Observable` (SE-0506 `ObservedSubtree`), flat `StylePatch` view DSL, and 1M-row `VirtualList` | **Verified** in `SerenaSpikeTests` and `SerenaUITests` |
 | [`05-agent-native-verification-and-inspector.md`](05-agent-native-verification-and-inspector.md) | Deterministic `VirtualClock`, `SerenaRef` differential oracle, `#fileID:#line` pixel provenance, `Swift Testing` `HeadlessSession`, `Subprocess` 1.0 video capture, and `SwiftNIO` UDS live agent inspector | **Verified** in `SerenaMacrosTests`, `SerenaInspectorTests`, `SerenaToolingTests`, and `Examples/` |
+| [`06-phases-5-to-8-runtime-gpu-windowing-plan.md`](06-phases-5-to-8-runtime-gpu-windowing-plan.md) | Next-horizon technical spec: Phase 5 real WebGPU (`wgpu-native`/Dawn) + WGSL hardware parity, Phase 6 live `SDL3` desktop windowing & surface swapchain, Phase 7 Inter/Mono typography + `SerenaImage` + 0-alloc/release perf gates, Phase 8 `SerenaKit` + live `accesskit-c` + flagship dogfood app | **Planned** (Spike 04 next) |
