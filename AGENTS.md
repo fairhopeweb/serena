@@ -1,17 +1,45 @@
 # Serena — Agent & Engineering Guidelines
 
+## Orchestration & Subagent Workflow
+
+Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** model so the main agent's context stays clean and every subsystem gets independent verification before landing.
+
+### 1. Main Agent (Planner & Orchestrator)
+- Plans phases, target boundaries, public contracts, and research specs (`PLAN.md`, `ARCHITECTURE.md`, `research/`).
+- Owns shared wiring files (`Package.swift`, `Sources/Serena/Serena.swift`, `scripts/check.sh`, `.github/workflows/ci.yml`) so parallel subagents never collide.
+- Delegates all substantive feature implementation and independent code review to subagents rather than implementing large subsystems directly on main.
+- Performs final cross-module integration verification (`./scripts/check.sh`, end-to-end sample app / hardware smoke runs), commits and pushes at logical milestones, and confirms green **Linux `swift:6.4` CI** before marking a phase complete.
+
+### 2. Subagent Implementers
+- Assigned strictly isolated, non-overlapping directory scopes (typically `Sources/<Module>/` and `Tests/<Module>Tests/`).
+- Must not edit `Package.swift`, umbrella re-exports, or sibling modules unless explicitly authorized by the orchestrator.
+- Build and test using an isolated scratch path (`--scratch-path /tmp/serena-build-<agent>`) so parallel implementers never contend on `.build/`.
+- Must pass `swift format lint --strict`, the legacy Apple import guard, size limits, and targeted `Swift Testing` suites before reporting back.
+
+### 3. Independent Subagent Reviewers
+- Every implemented subsystem is audited by a fresh, **read-only** reviewer subagent (separate context from the implementer) before any phase commit.
+- Audits `AGENTS.md` invariants (zero legacy Apple imports, `-strict-memory-safety`, `-warnings-as-errors`, Linux Glibc/Musl portability, size/lint budgets), algorithmic & concurrency edge cases (`NaN`/overflow/cycles/races/FFI lifetime), and missing test coverage.
+- Categorizes findings strictly into **Blockers** (must fix before commit) and **Suggestions** (optional).
+
+### 4. Fix, Verify, Close, & Ship Loop
+- Feed all reviewer **Blockers** back to the owning implementer (requiring regression tests for every blocker).
+- Close finished implementers and reviewers cleanly once their scope is verified.
+- Clean up `/tmp/serena-build-*`, run `./scripts/check.sh` across the full package, commit and push at the phase boundary, and watch GitHub Actions Linux `swift:6.4` CI to green.
+
+---
+
 ## Toolchain & Verification
 
 - Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.
-- Always run `./scripts/check.sh` after code changes (runs `swift format lint --strict`, legacy-import guard, `swift build`, and `swift test`).
-- Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets.
+- Always run `./scripts/check.sh` after code changes (runs legacy-import guard across `Sources/` + `Examples/`, `swift format lint --strict`, optional `swiftlint --strict`, `swift build`, and `swift test`).
+- Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
 
 ## Architectural Invariants
 
-1. **Zero legacy Apple frameworks**: Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or monolithic `Foundation` in core modules. Use Swift stdlib, `Synchronization`, `Observation`, `FoundationEssentials`, `swift-system`, or the Swift-on-Server ecosystem.
-2. **Strict memory safety**: Every target builds with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate all `unsafe` pointers and C FFI calls inside small leaf types marked `@safe`.
+1. **Zero legacy Apple frameworks**: Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or monolithic `Foundation` in `Sources/` or `Examples/`. Use Swift stdlib, `Synchronization`, `Observation`, `FoundationEssentials`, `swift-system`, or the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `Logging`).
+2. **Strict memory safety**: Every target builds with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate all `unsafe` pointers and C FFI calls inside small leaf types marked `@safe` (and audit Linux Glibc/Musl `UnnecessaryUnsafe` parity).
 3. **Zero-CoW / Zero-ARC hot paths**: Prefer `@frozen` `BitwiseCopyable` structs, `UniqueArray`, `UniqueBox`, `InlineArray`, and `Span`/`MutableSpan` in render, layout, and motion hot paths.
-4. **Two-actor discipline**: App state, layout, and `@Observable` commits stay on `@AppActor`; animations, `Live<T>` sampling, and GPU submission stay on `@RenderActor`. Transfer commits linearly via `~Copyable` payloads (`CommitBatch`).
+4. **Two-actor discipline**: App state, layout, and `@Observable` commits stay on `@AppActor`; animations, `Live<T>` sampling, and GPU submission stay on `@RenderActor` (`DedicatedThreadExecutor`). Transfer commits linearly via `~Copyable` payloads (`CommitBatch` / `SceneCommit`).
 5. **Explicit state machines**: Modal and timed logic must use `SerenaCore.StateMachine` with `Attempt` fencing tokens and inline `Effects<Effect>`, never ad-hoc boolean/timestamp clusters.
-6. **File & module hygiene**: Keep source files focused (< 600 lines warning, < 800 lines max). Every C/C++ dependency lives behind a thin replaceable leaf module and a pure-Swift protocol.
-7. **Prove before committing**: New runtime, ABI, or FFI assumptions get an executable proof in `Tests/SerenaSpikeTests/` and a written record in `research/`.
+6. **File & module hygiene**: Keep files `< 550` lines (hard cap `800`), type bodies `< 350` lines, function bodies `< 80` lines, and lines `<= 100` chars. Every C/C++ dependency lives behind a thin replaceable leaf module and a pure-Swift protocol.
+7. **Prove before committing**: New runtime, ABI, GPU, or FFI assumptions get an executable proof in `Tests/SerenaSpikeTests/` (or a dedicated hardware/spike test) and a written record in `research/`.
