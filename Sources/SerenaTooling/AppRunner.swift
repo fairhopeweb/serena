@@ -1,0 +1,403 @@
+public import Logging
+public import SerenaCore
+public import SerenaInspector
+public import SerenaMacros
+private import SerenaMotion
+private import SerenaRef
+private import SerenaRuntime
+public import SerenaUI
+public import ServiceLifecycle
+private import UnixSignals
+
+/// Named scene factory registered with `SerenaAppRunner` for `--scene` and `--list-scenes`.
+public struct AppSceneEntry<Root: View>: Sendable {
+  public let name: String
+  public let description: String
+  public let provenance: SourceProvenance
+  public let makeRoot: @AppActor () -> Root
+
+  public init(
+    name: String,
+    description: String = "",
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    makeRoot: @escaping @AppActor () -> Root
+  ) {
+    self.name = name
+    self.description = description
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.makeRoot = makeRoot
+  }
+
+  /// Builds the matching `SerenaMacros.SceneDescriptor` for `SceneRegistry` discovery.
+  public var descriptor: SceneDescriptor {
+    SceneDescriptor(name: name, description: description, provenance: provenance)
+  }
+}
+
+/// Errors thrown by `SerenaAppRunner` when resolving scenes or CLI arguments.
+public enum AppRunnerError: Error, Sendable, Equatable, CustomStringConvertible {
+  case noScenesRegistered
+  case unknownScene(name: String, available: [String])
+  case invalidCLIArgs(CLIArgsError)
+
+  public var description: String {
+    switch self {
+    case .noScenesRegistered:
+      return "SerenaAppRunner requires at least one registered AppSceneEntry"
+    case .unknownScene(let name, let available):
+      let list = available.joined(separator: ", ")
+      return "Unknown scene '\(name)'. Available scenes: [\(list)]"
+    case .invalidCLIArgs(let error):
+      return error.description
+    }
+  }
+}
+
+/// Summary returned by `SerenaAppRunner.run(...)` with captured stdout text and written artifacts.
+public struct AppRunResult: Sendable, Equatable {
+  public let exitCode: Int32
+  public let standardOutput: String
+  public let sceneName: String?
+  public let writtenFiles: [String]
+  public let traceFrameCount: Int
+  public let traceHasHitch: Bool?
+  public let appliedHotTokens: Bool
+
+  public init(
+    exitCode: Int32 = 0,
+    standardOutput: String = "",
+    sceneName: String? = nil,
+    writtenFiles: [String] = [],
+    traceFrameCount: Int = 0,
+    traceHasHitch: Bool? = nil,
+    appliedHotTokens: Bool = false
+  ) {
+    self.exitCode = exitCode
+    self.standardOutput = standardOutput
+    self.sceneName = sceneName
+    self.writtenFiles = writtenFiles
+    self.traceFrameCount = traceFrameCount
+    self.traceHasHitch = traceHasHitch
+    self.appliedHotTokens = appliedHotTokens
+  }
+}
+
+/// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
+/// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
+private final class HotTokenWatcherService: Service, Sendable {
+  private let tokenPath: String
+  private let pollInterval: Duration
+  private let logger: Logger
+  private let applyOnce: @Sendable () async throws -> Void
+
+  init(
+    tokenPath: String,
+    pollInterval: Duration = .milliseconds(25),
+    logger: Logger,
+    applyOnce: @escaping @Sendable () async throws -> Void
+  ) {
+    self.tokenPath = tokenPath
+    self.pollInterval = pollInterval
+    self.logger = logger
+    self.applyOnce = applyOnce
+  }
+
+  func run() async throws {
+    let path = tokenPath
+    let interval = pollInterval
+    let serviceLogger = logger
+    let step = applyOnce
+    try await cancelWhenGracefulShutdown {
+      var lastAttemptedStat = POSIXFileIO.fileStat(at: path)
+      while !Task.isCancelled {
+        let currentStat = POSIXFileIO.fileStat(at: path)
+        if let currentStat, currentStat != lastAttemptedStat {
+          lastAttemptedStat = currentStat
+          do {
+            try await step()
+          } catch is CancellationError {
+            break
+          } catch {
+            serviceLogger.warning("Hot token reload failed: \(error)")
+          }
+        }
+        do {
+          try await Task.sleep(for: interval)
+        } catch is CancellationError {
+          break
+        }
+      }
+    }
+  }
+}
+
+/// Top-level CLI runner driving any Serena application from `CommandLine.arguments` or explicit
+/// argument arrays across headless capture (`--snap`, `--tree`, `--script`, `--trace`, `--strip`,
+/// `--video`), live token patching (`--hot-tokens`), and live `ServiceLifecycle` inspector hosting
+/// (`--inspector-sock`).
+public enum SerenaAppRunner {
+  /// Runs a multi-scene Serena application configured by CLI `arguments`.
+  @AppActor
+  public static func run<Root: View>(
+    scenes: [AppSceneEntry<Root>],
+    arguments: [String] = CommandLine.arguments,
+    dropExecutableName: Bool = true,
+    executableName: String = "serena",
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    logger: Logger = Logger(label: "serena.runner"),
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+  ) async throws -> AppRunResult {
+    let args: CLIArgs
+    do {
+      args = try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
+    } catch {
+      throw AppRunnerError.invalidCLIArgs(error)
+    }
+
+    if args.showHelp {
+      return AppRunResult(
+        exitCode: 0,
+        standardOutput: CLIArgs.helpText(executableName: executableName)
+      )
+    }
+
+    let registry = SceneRegistry()
+    registry.register(scenes.map(\.descriptor))
+    if args.listScenes {
+      return AppRunResult(exitCode: 0, standardOutput: registry.listJSON())
+    }
+
+    let selected = try Self.selectScene(named: args.scene, from: scenes)
+    let baseTheme = Theme.preset(for: args.colorScheme)
+    var effectiveTheme = baseTheme
+    var tokenLoader: TokenPatchLoader?
+    var appliedHotTokens = false
+    if let hotTokensPath = args.hotTokensPath {
+      let loader = TokenPatchLoader(path: hotTokensPath)
+      let patch = try loader.load()
+      effectiveTheme = patch.apply(to: baseTheme)
+      tokenLoader = loader
+      appliedHotTokens = true
+    }
+
+    let session = try await HeadlessSession(
+      width: args.width,
+      height: args.height,
+      scale: args.scale,
+      theme: effectiveTheme,
+      traceLaunch: selected.name,
+      traceHz: args.fps
+    ) {
+      selected.makeRoot()
+    }
+
+    let writtenFiles = try await Self.executeHeadlessPipeline(session: session, args: args)
+    let trace = await session.host.pipeline.trace
+    let traceFrameCount = trace.frameCount
+    let traceHasHitch: Bool? = args.tracePath != nil ? trace.hasHitch() : nil
+
+    if let socketPath = args.inspectorSocketPath {
+      let adapter = AppHostInspectorAdapter(host: session.host, knobs: knobs)
+      let watcher = tokenLoader.map { loader in
+        Self.makeTokenWatcher(
+          loader: loader,
+          host: session.host,
+          baseTheme: baseTheme,
+          logger: logger
+        )
+      }
+      try await Self.serveInspector(
+        target: adapter,
+        socketPath: socketPath,
+        watcher: watcher,
+        logger: logger,
+        onInspectorReady: onInspectorReady
+      )
+    }
+
+    return AppRunResult(
+      exitCode: 0,
+      standardOutput: "",
+      sceneName: selected.name,
+      writtenFiles: writtenFiles,
+      traceFrameCount: traceFrameCount,
+      traceHasHitch: traceHasHitch,
+      appliedHotTokens: appliedHotTokens
+    )
+  }
+
+  /// Convenience single-scene entrypoint for apps with one root view.
+  @AppActor
+  public static func run<Root: View>(
+    sceneName: String = "main",
+    description: String = "",
+    arguments: [String] = CommandLine.arguments,
+    dropExecutableName: Bool = true,
+    executableName: String = "serena",
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    logger: Logger = Logger(label: "serena.runner"),
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
+    makeRoot: @escaping @AppActor () -> Root
+  ) async throws -> AppRunResult {
+    let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
+    return try await Self.run(
+      scenes: [entry],
+      arguments: arguments,
+      dropExecutableName: dropExecutableName,
+      executableName: executableName,
+      knobs: knobs,
+      logger: logger,
+      onInspectorReady: onInspectorReady
+    )
+  }
+}
+
+extension SerenaAppRunner {
+  private static func selectScene<Root: View>(
+    named requestedName: String?,
+    from scenes: [AppSceneEntry<Root>]
+  ) throws(AppRunnerError) -> AppSceneEntry<Root> {
+    guard let first = scenes.first else {
+      throw .noScenesRegistered
+    }
+    guard let requestedName else {
+      return first
+    }
+    guard let matched = scenes.first(where: { $0.name == requestedName }) else {
+      throw .unknownScene(name: requestedName, available: scenes.map(\.name))
+    }
+    return matched
+  }
+
+  @AppActor
+  private static func makeTokenWatcher<Root: View>(
+    loader: TokenPatchLoader,
+    host: SerenaAppHost<Root>,
+    baseTheme: Theme,
+    logger: Logger
+  ) -> HotTokenWatcherService {
+    HotTokenWatcherService(tokenPath: loader.path, logger: logger) { @AppActor in
+      if try loader.applyIfChanged(to: host, baseTheme: baseTheme) {
+        _ = try await host.commitAndRender(recordTrace: false)
+      }
+    }
+  }
+
+  @AppActor
+  private static func executeHeadlessPipeline<Root: View>(
+    session: HeadlessSession<Root>,
+    args: CLIArgs
+  ) async throws -> [String] {
+    let recordTrace = args.tracePath != nil
+    if recordTrace {
+      await session.host.pipeline.resetTrace(hz: args.fps)
+      _ = try await session.stepFrame(at: session.clock.now.seconds, recordTrace: true)
+    }
+
+    if let scriptPath = args.scriptPath {
+      let events = try ScriptReplay.parseFile(at: scriptPath)
+      try await ScriptReplay.replay(events, on: session, fps: args.fps, recordTrace: recordTrace)
+    }
+
+    if let targetAt = args.atSeconds {
+      let current = session.clock.now.seconds
+      if targetAt > current + 1e-9 {
+        _ = try await session.advance(
+          by: .seconds(targetAt - current),
+          fps: args.fps,
+          recordTrace: recordTrace
+        )
+      }
+    }
+
+    if args.settle {
+      _ = try await session.settle(maxFrames: 240, fps: args.fps, recordTrace: recordTrace)
+    }
+
+    return try await Self.writeOutputs(session: session, args: args)
+  }
+
+  @AppActor
+  private static func writeOutputs<Root: View>(
+    session: HeadlessSession<Root>,
+    args: CLIArgs
+  ) async throws -> [String] {
+    var writtenFiles: [String] = []
+    if let snapPath = args.snapPath {
+      let png = try await session.snapPNG()
+      try POSIXFileIO.writeBytes(png, to: snapPath)
+      writtenFiles.append(snapPath)
+    }
+    if let treePath = args.treePath {
+      let tree = try await session.treeJSON(includeProvenance: true, includeBounds: true)
+      try POSIXFileIO.writeUTF8(tree, to: treePath)
+      writtenFiles.append(treePath)
+    }
+    if let tracePath = args.tracePath {
+      let jsonl = await session.host.exportTraceJSONL()
+      try POSIXFileIO.writeUTF8(jsonl, to: tracePath)
+      writtenFiles.append(tracePath)
+    }
+    if let stripPath = args.stripPath {
+      let frameCount = args.frames ?? 6
+      let stripPNG = try await session.captureStrip(
+        frames: frameCount,
+        fps: args.fps,
+        columns: args.columns
+      )
+      try POSIXFileIO.writeBytes(stripPNG, to: stripPath)
+      writtenFiles.append(stripPath)
+    }
+    if let videoPath = args.videoPath {
+      let frameCount = args.frames ?? max(1, Int(args.fps.rounded()))
+      let frames = try await session.captureFrames(count: frameCount, fps: args.fps)
+      try await VideoRecorder().encode(frames: frames, fps: args.fps, outputPath: videoPath)
+      writtenFiles.append(videoPath)
+    }
+    return writtenFiles
+  }
+
+  private static func serveInspector(
+    target: any InspectorTarget,
+    socketPath: String,
+    watcher: HotTokenWatcherService?,
+    logger: Logger,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
+  ) async throws {
+    let server = InspectorServer(
+      transport: .unixDomainSocket(path: socketPath),
+      target: target,
+      logger: logger
+    )
+    var services: [any Service] = [server]
+    if let watcher {
+      services.append(watcher)
+    }
+    let serviceGroup = ServiceGroup(
+      services: services,
+      gracefulShutdownSignals: onInspectorReady == nil ? [.sigint, .sigterm] : [],
+      logger: logger
+    )
+
+    guard let onInspectorReady else {
+      try await serviceGroup.run()
+      return
+    }
+
+    let groupTask = Task {
+      try await serviceGroup.run()
+    }
+    do {
+      _ = try await server.waitUntilListening()
+      try await onInspectorReady(server, serviceGroup)
+      await serviceGroup.triggerGracefulShutdown()
+      try await groupTask.value
+    } catch {
+      await serviceGroup.triggerGracefulShutdown()
+      _ = try? await groupTask.value
+      throw error
+    }
+  }
+}

@@ -1,69 +1,61 @@
 # Serena Architecture
 
-This document records Serena's concrete architecture and module boundaries as built today (Phase 0) alongside the target boundaries for Phases 1–4. See [`PLAN.md`](PLAN.md) for the phased roadmap and [`research/`](research/README.md) for trade-off analyses and spike proofs.
+This document records Serena's implemented architecture across **Phases 0–4**. See [`PLAN.md`](PLAN.md) for phase milestones and [`research/README.md`](research/README.md) for trade-off notes and verified spikes.
 
 ## Module Graph & Strict Dependency Rules
 
 ```text
 SerenaCore (0 external deps; stdlib + Synchronization)
-  ├──► SerenaMotion  (analytic springs, scalar/SoA tracks)
-  ├──► SerenaLayout  (compact BitwiseCopyable layout arena & solvers)
-  └──► SerenaRender  (128-byte GPUInstance ABI, RenderBackend protocol)
-             │
-             ▼
-       SerenaRuntime (@AppActor, @RenderActor + DedicatedThreadExecutor, CommitBatch)
-             │
-             ▼
-          Serena     (umbrella re-export module)
+  ├──► SerenaLayout  (pure-Swift Flexbox/Grid/Block LayoutStore + LayoutExplanation)
+  │       ├──► SerenaMotion (analytic springs, SoA AnimationStore, MotionScene, ScrollPhysics, MotionTrace)
+  │       └──► SerenaA11y   (SemanticTree, diffing, RFC 8259 JSON, FocusStateMachine, AccessKit dynamic loader)
+  ├──► SerenaRender  (128-byte GPUInstance ABI, 32-byte GlobalsUniform, RenderBackend)
+  │       ├──► SerenaRef    (64×32 tiled CPU uber-SDF oracle, dual-filter blur, pure-Swift PNG codec, PixelDiff)
+  │       ├──► SerenaGPU    (WGSL shader suite, ShaderVariantMachine, StagingPool, LayerPlanner, DamagePlanner, WebGPU loader)
+  │       └──► SerenaText   (SFNT parser, EmbeddedVectorFont, Windfoil OutlineCompiler, R8GlyphAtlas, HarfBuzz bridge, Knuth–Plass)
+  │               └──► SerenaEdit (UTF-8 multi-caret TextEdit, inline marks & atomic pills, undo/redo, IME, HTML codec)
+  └──► SerenaMacrosPlugin / SerenaMacros (@SerenaKnob, @SerenaScene, #shaderABI, KnobRegistry, SceneRegistry)
+
+SerenaRuntime  (@AppActor AppSession + @RenderActor RenderPipeline on DedicatedThreadExecutor)
+  └──► SerenaHost      (PlatformHost, HeadlessHost, SDL3 & Wayland probes, InteractionMachines, MemoryClipboard)
+        └──► SerenaUI  (Swifty @ViewBuilder DSL, flat StylePatch, SE-0506 Observation cache, Theme, 1M-row VirtualList)
+              ├──► SerenaInspector (SwiftNIO UDS + loopback TCP JSON-RPC 2.0 ServiceLifecycle daemon & client)
+              └──► SerenaTooling   (HeadlessSession, CLIArgs, ScriptReplay, SerenaAppRunner, ContactStrip, Subprocess ffmpeg VideoRecorder, HotReloadHost)
+                    └──► Serena    (umbrella re-export module)
+                          ├──► Examples/SerenaShowcase       (`serena-showcase`)
+                          └──► Examples/SerenaAgentWorkspace (`serena-agent-workspace`)
 ```
 
 ### Hard Platform Boundary
 
-Core targets (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaRuntime`, `Serena`) **must never import**:
-`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or monolithic `Foundation`.
+Every target under `Sources/` and `Examples/` **forbids importing**:
+`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, and monolithic `Foundation` (enforced by `scripts/check.sh` and `.swiftlint.yml`).
 
 Allowed cross-platform dependencies:
-- **Swift 6.4+ toolchain modules**: `Swift` (including `UniqueArray`, `UniqueBox`, `InlineArray`, `Span`, `MutableSpan`, `RawSpan`), `Synchronization`, `Observation`, `Testing`.
-- **Swift-on-Server / cross-platform packages (Phases 1–4)**: `FoundationEssentials`, `swift-system`, `swift-nio`, `async-http-client`, `swift-http-types`, `swift-service-lifecycle`, `swift-subprocess`, `swift-log`, `swift-metrics`, `swift-configuration`.
-- **Isolated C/C++ FFI leaf targets (Phases 2–3)**: narrow, replaceable C-ABI wrappers for GPU (`CDawn` / `CWGPU`), windowing (`CSDL3` / `CWayland`), text shaping (`CHarfBuzz` / `CSheenBidi`), and accessibility (`CAccessKit`).
+- **Swift 6.4+ toolchain modules**: `Swift` (`UniqueArray`, `UniqueBox`, `InlineArray`, `Span`, `MutableSpan`, `RawSpan`), `Synchronization`, `Observation`, `Testing`.
+- **Swift-on-Server & official packages**: `swift-nio` (`NIOCore`, `NIOPosix`), `swift-service-lifecycle` (`ServiceLifecycle`), `swift-subprocess` (`Subprocess` 1.0), `swift-log` (`Logging`), `swift-syntax` (`604.0.0`).
+- **Dynamic C-ABI probes (`@safe` leaf types)**: `libwebgpu_dawn`/`libwgpu_native`, `libharfbuzz`, `libaccesskit`, `libSDL3`, `libwayland-client` — zero hard link-time failure on headless Linux servers or CI.
 
 ## Compiler Safety & Ownership Baseline
 
 Every target compiles under Swift 6 language mode with:
 - `.treatAllWarnings(as: .error)`
-- `.strictMemorySafety()` — unsafe pointers, OS libc calls, and `UnownedSerialExecutor` bridges require explicit `unsafe` annotations and `@safe` encapsulation boundaries.
+- `.strictMemorySafety()` — all pointer/C FFI calls are isolated inside small `@safe` leaf types with explicit `unsafe` annotations.
 - `ExistentialAny`, `InternalImportsByDefault`, `MemberImportVisibility`, `InferIsolatedConformances`, `NonisolatedNonsendingByDefault`, `ImmutableWeakCaptures`.
-
-Verified on Swift 6.4.3 (`Sources/SerenaRuntime/DedicatedThreadExecutor.swift`, `Sources/SerenaCore/Live.swift`):
-- `Synchronization` stays an internal implementation detail of `SerenaCore` (not leaked across public protocols) via `@frozen public struct LiveBits`.
-- `UniqueArray<Element>` (SE-0527) and `UniqueBox<Value>` (SE-0517) ship directly inside the `Swift` standard library (no separate `Containers` import). On Darwin they require OS version 27.0 (`platforms: [.macOS("27.0"), .iOS("27.0")]`); on Linux, Windows, Android, and Wasm they ship unconditionally in the Swift 6.4 toolchain.
 
 ## Two-Actor Threading & Linear Ownership Model
 
-Unlike Rune's current single-threaded frame loop (`rune/ARCHITECTURE.md`), Serena adopts the two-thread architecture from commit one:
-
 ```text
-┌─────────────────────────────────────┐    consuming CommitBatch     ┌─────────────────────────────────────┐
-│ @AppActor                           │   (UniqueArray<GPUInstance>) │ @RenderActor                        │
-│                                     │ ───────────────────────────▶ │ (DedicatedThreadExecutor / pthread) │
-│  @Observable models (SE-0506)       │                              │                                     │
-│  View lowering + #fileID:#line      │                              │  Presented scene + analytic springs │
-│  Pure-Swift LayoutStore             │ ◀─────────────────────────── │  Live<T> (Atomic<WordPair> 128-bit) │
-│  HarfBuzz/SheenBidi text shaping    │    semantic hits / settles   │  128-byte GPUInstance Span upload   │
-│  AccessKit semantic tree            │                              │  WebGPU / SerenaRef encode+present  │
-└─────────────────────────────────────┘                              └─────────────────────────────────────┘
+┌────────────────────────────────────────┐   consuming SceneCommit    ┌────────────────────────────────────────┐
+│ @AppActor (`AppSession` / `AppHost`)   │  (UniqueArray/flat batch)  │ @RenderActor (`RenderPipeline`)        │
+│                                        │ ─────────────────────────▶ │ (DedicatedThreadExecutor / pthread)    │
+│  @Observable + SE-0506 dirty bitset    │                            │  MotionScene + ScrollPhysics           │
+│  Flat StylePatch View lowering         │                            │  Live<T> (Atomic<WordPair> 128-bit)    │
+│  Pure-Swift LayoutStore + TextSystem   │ ◀───────────────────────── │  UniqueArray<GPUInstance> + Layer/Dmg  │
+│  SemanticTree + FocusStateMachine      │  PickResult / FrameStats   │  SerenaGPUBackend / SerenaRef -> PNG   │
+└────────────────────────────────────────┘                            └────────────────────────────────────────┘
 ```
 
-- **`@AppActor`**: Owns app state, fine-grained `@Observable` tracking, layout, text shaping, and semantic tree updates.
-- **`@RenderActor`**: Backed by `DedicatedThreadExecutor` (POSIX `pthread` + `pthread_cond`, no `Dispatch`). Guarantees dedicated OS thread affinity for GPU context ownership and smooth 120 Hz spring/scroll stepping even when `@AppActor` is busy.
-- **Linear handoff**: `CommitBatch` is `~Copyable, Sendable` and owns `UniqueArray<GPUInstance>`. Passing it to `@RenderActor` (`consuming CommitBatch`) moves ownership with zero CoW uniqueness checks, zero ARC refcounts, and compile-time prevention of post-commit mutation.
-- **Continuous 120 Hz values**: `Live<Value>` uses `Synchronization.Atomic<WordPair>` for lock-free 128-bit publication (`Float`, `SIMD2<Float>`, `SIMD4<Float>`, `Color`) with NaN rejection and equal-value coalescing; `LiveText` uses `Synchronization.Mutex` (futex-backed on Linux).
-
-## GPU Instance ABI (128 Bytes)
-
-`SerenaRender.GPUInstance` is `@frozen`, `BitwiseCopyable`, 16-byte aligned, and strictly 128 bytes (8 × `SIMD4`), matching Rune's uber-quad WGSL vertex instance layout (`rect`, `radii`, `fill`, `border`, `params`, `uv`, `clip`, `fade`). `RenderBackend` accepts a non-escaping `Span<GPUInstance>`, enabling zero-copy staging writes through `RawSpan` / `MutableRawSpan`.
-
-## Explicit State Machines & Deterministic Time
-
-- Modal/timed UI logic implements `SerenaCore.StateMachine` with `Attempt` fencing tokens and inline `Effects<Effect>` (zero heap allocation for 0–2 effects).
-- All frame timing, animations, and async timers take Swift's standard `Clock` protocol (`ContinuousClock` live; `SerenaCore.VirtualClock` in headless/agent/test runs).
+- **Linear handoff**: `CommitBatch` and `SceneCommit` are `~Copyable, Sendable`, moving ownership across the `@AppActor` -> `@RenderActor` boundary with zero CoW checks and zero ARC churn.
+- **Dedicated render thread**: `DedicatedThreadExecutor` allocates address-stable POSIX `pthread_mutex_t` / `pthread_cond_t` on the heap and supports Darwin, Linux Glibc, Linux Musl, and Android cleanly.
+- **Live agent introspection**: `SerenaInspector` runs a `SwiftNIO` Unix Domain Socket / loopback TCP JSON-RPC 2.0 daemon inside `ServiceLifecycle.ServiceGroup`, exposing `tree.dump`, `pick.pixel`, `layout.explain`, `motion.inspect`, `knob.*`, `action.invoke`, `input.dispatch`, `capture.png`, and `trace.export` on live or headless runs.

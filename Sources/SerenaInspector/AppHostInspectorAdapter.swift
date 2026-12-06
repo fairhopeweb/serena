@@ -1,0 +1,340 @@
+private import SerenaA11y
+private import SerenaCore
+private import SerenaLayout
+private import SerenaRef
+public import SerenaRuntime
+public import SerenaUI
+private import Synchronization
+
+/// Bridges `@AppActor SerenaAppHost<Root>` and `InspectorKnobStore` to `InspectorTarget`,
+/// exposing Serena's full live agent JSON-RPC 2.0 inspection and interaction surface.
+@AppActor
+public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
+  public nonisolated static var protocolVersion: String { "1.0" }
+
+  public let host: SerenaAppHost<Root>
+  public nonisolated let knobs: InspectorKnobStore
+  private nonisolated let latestFrameStats: Mutex<FrameStats?>
+
+  public init(
+    host: SerenaAppHost<Root>,
+    knobs: InspectorKnobStore = InspectorKnobStore()
+  ) {
+    self.host = host
+    self.knobs = knobs
+    self.latestFrameStats = Mutex(nil)
+  }
+
+  /// Records external `FrameStats` so `motion.inspect` reflects frames rendered by the host loop.
+  public nonisolated func recordFrameStats(_ stats: FrameStats) {
+    latestFrameStats.withLock { $0 = stats }
+  }
+
+  /// Commits and renders one frame through `host` while recording its `FrameStats`.
+  @discardableResult
+  public func commitAndRender(
+    at timestamp: Double? = nil,
+    recordTrace: Bool = false
+  ) async throws -> FrameStats {
+    let stats = try await host.commitAndRender(at: timestamp, recordTrace: recordTrace)
+    recordFrameStats(stats)
+    return stats
+  }
+
+  @AppActor
+  public func handle(method: String, params: JSONValue?) async throws -> JSONValue {
+    switch method {
+    case "inspector.ping":
+      _ = try InspectorAdapterCodec.objectParams(params)
+      return await handlePing()
+    case "tree.dump":
+      return try handleTreeDump(try InspectorAdapterCodec.objectParams(params))
+    case "pick.pixel":
+      return try await handlePickPixel(try InspectorAdapterCodec.objectParams(params))
+    case "layout.explain":
+      return try handleLayoutExplain(try InspectorAdapterCodec.objectParams(params))
+    case "motion.inspect":
+      return try await handleMotionInspect(try InspectorAdapterCodec.objectParams(params))
+    case "knob.list":
+      _ = try InspectorAdapterCodec.objectParams(params)
+      return handleKnobList()
+    case "knob.set":
+      return try await handleKnobSet(try InspectorAdapterCodec.objectParams(params))
+    case "action.invoke":
+      return try await handleActionInvoke(try InspectorAdapterCodec.objectParams(params))
+    case "input.dispatch":
+      return try await handleInputDispatch(try InspectorAdapterCodec.objectParams(params))
+    case "capture.png":
+      return try await handleCapturePNG(try InspectorAdapterCodec.objectParams(params))
+    case "trace.export":
+      _ = try InspectorAdapterCodec.objectParams(params)
+      return await handleTraceExport()
+    default:
+      throw JSONRPCError.makeMethodNotFound(method)
+    }
+  }
+}
+
+extension AppHostInspectorAdapter {
+  private func handlePing() async -> JSONValue {
+    let viewport = host.environment.viewportSize
+    let scale = Double(host.scale)
+    let needsCommit = host.needsCommit
+    let frameCount = await host.pipeline.renderedFrameCount
+    return .object([
+      "version": .string(Self.protocolVersion),
+      "viewport": .object([
+        "width": .double(Double(viewport.x)),
+        "height": .double(Double(viewport.y)),
+      ]),
+      "scale": .double(scale),
+      "frameCount": .int(Int64(clamping: frameCount)),
+      "needsCommit": .bool(needsCommit),
+    ])
+  }
+
+  private func handleTreeDump(_ args: [String: JSONValue]) throws -> JSONValue {
+    let includeProvenance = try InspectorAdapterCodec.optionalBool(
+      args,
+      key: "includeProvenance",
+      default: true
+    )
+    let includeBounds = try InspectorAdapterCodec.optionalBool(
+      args,
+      key: "includeBounds",
+      default: true
+    )
+    let jsonText = host.semanticTreeJSON(
+      includeProvenance: includeProvenance,
+      includeBounds: includeBounds
+    )
+    do {
+      return try JSONValue.parse(jsonText)
+    } catch {
+      throw JSONRPCError.makeInternalError("Failed to parse semantic tree JSON: \(error)")
+    }
+  }
+
+  private func handlePickPixel(_ args: [String: JSONValue]) async throws -> JSONValue {
+    let x = try InspectorAdapterCodec.requiredFiniteFloat(args, key: "x", allowNegative: false)
+    let y = try InspectorAdapterCodec.requiredFiniteFloat(args, key: "y", allowNegative: false)
+    let result = await host.pick(at: SIMD2(x, y))
+    let encodedHits: [JSONValue] = result.hits.map { hit in
+      .object([
+        "nodeID": .string(String(hit.nodeID.rawValue)),
+        "key": hit.key.map { .string($0) } ?? .null,
+        "role": .string(hit.role),
+        "label": hit.label.map { .string($0) } ?? .null,
+        "rect": InspectorAdapterCodec.encodeRect(hit.rect),
+        "instanceRange": .object([
+          "start": .int(Int64(hit.instanceIndices.lowerBound)),
+          "end": .int(Int64(hit.instanceIndices.upperBound)),
+        ]),
+        "provenance": .string(hit.provenance.description),
+      ])
+    }
+    return .object([
+      "point": .object([
+        "x": .double(Double(result.point.x)),
+        "y": .double(Double(result.point.y)),
+      ]),
+      "hits": .array(encodedHits),
+    ])
+  }
+
+  private func handleLayoutExplain(_ args: [String: JSONValue]) throws -> JSONValue {
+    let resolvedID = try resolveNodeID(from: args)
+    guard let explanation = host.explainLayout(nodeID: resolvedID) else {
+      throw JSONRPCError.makeInvalidParams(
+        "No layout explanation for nodeID \(resolvedID.rawValue)"
+      )
+    }
+    return .object([
+      "nodeID": .string(String(resolvedID.rawValue)),
+      "layoutNodeID": .int(Int64(explanation.nodeID.rawValue)),
+      "display": .string(InspectorAdapterCodec.displayModeName(explanation.display)),
+      "availableWidth": explanation.availableWidth.map { .double(Double($0)) } ?? .null,
+      "availableHeight": explanation.availableHeight.map { .double(Double($0)) } ?? .null,
+      "intrinsicSize": .object([
+        "width": .double(Double(explanation.intrinsicSize.x)),
+        "height": .double(Double(explanation.intrinsicSize.y)),
+      ]),
+      "clampedByMinMax": .bool(explanation.clampedByMinMax),
+      "flexDelta": .double(Double(explanation.flexDelta)),
+      "finalRect": InspectorAdapterCodec.encodeRect(explanation.finalRect),
+      "reason": .string(explanation.reason),
+    ])
+  }
+
+  private func handleMotionInspect(_ args: [String: JSONValue]) async throws -> JSONValue {
+    let hasKey = args["key"].map { !$0.isNull } ?? false
+    let hasNodeID = args["nodeID"].map { !$0.isNull } ?? false
+    let targetNodeID: NodeID? = (hasKey || hasNodeID) ? try resolveNodeID(from: args) : nil
+
+    let pipeline = host.pipeline
+    let snapshot = await InspectorAdapterCodec.inspectMotion(
+      on: pipeline,
+      targetNodeID: targetNodeID
+    )
+    let latestStats = latestFrameStats.withLock { $0 }
+    let activeAnimations = latestStats?.activeAnimations ?? snapshot.exitingCount
+    var payload: [String: JSONValue] = [
+      "mountedMotionNodes": .int(Int64(snapshot.mountedCount)),
+      "exitingMotionNodes": .int(Int64(snapshot.exitingCount)),
+      "activeAnimations": .int(Int64(activeAnimations)),
+      "renderedFrameCount": .int(Int64(clamping: snapshot.renderedFrameCount)),
+      "lastCommitID": .int(Int64(clamping: snapshot.lastCommitID)),
+      "traceFrameCount": .int(Int64(snapshot.traceFrameCount)),
+      "traceHasHitch": .bool(snapshot.traceHasHitch),
+      "latestFrame": latestStats.map(InspectorAdapterCodec.encodeFrameStats) ?? .null,
+    ]
+    if targetNodeID != nil {
+      payload["node"] = snapshot.nodeJSON ?? .null
+    }
+    return .object(payload)
+  }
+
+  private func handleKnobList() -> JSONValue {
+    let entries = knobs.list().map { $0.toJSON() }
+    return .object(["knobs": .array(entries)])
+  }
+
+  private func handleKnobSet(_ args: [String: JSONValue]) async throws -> JSONValue {
+    guard let id = args["id"]?.stringValue, !id.isEmpty else {
+      throw JSONRPCError.makeInvalidParams("Parameter 'id' must be a non-empty string")
+    }
+    guard let incomingValue = args["value"], !incomingValue.isNull else {
+      throw JSONRPCError.makeInvalidParams("Parameter 'value' is required")
+    }
+    let shouldCommit = try InspectorAdapterCodec.optionalBool(args, key: "commit", default: false)
+    let updated = try knobs.set(id: id, jsonValue: incomingValue)
+    host.invalidateAllSubtrees()
+    if shouldCommit {
+      let stats = try await host.commitAndRender(recordTrace: false)
+      recordFrameStats(stats)
+    }
+    return .object([
+      "knob": updated.toJSON(),
+      "needsCommit": .bool(host.needsCommit),
+    ])
+  }
+
+  private func handleActionInvoke(_ args: [String: JSONValue]) async throws -> JSONValue {
+    let resolvedID = try resolveNodeID(from: args)
+    guard let actionName = args["action"]?.stringValue else {
+      throw JSONRPCError.makeInvalidParams("Parameter 'action' must be a string")
+    }
+    let action = try InspectorAdapterCodec.parseSemanticAction(actionName)
+    let value = try InspectorAdapterCodec.optionalString(args, key: "value")
+    if action == .setValue && value == nil {
+      throw JSONRPCError.makeInvalidParams("Action 'setValue' requires string parameter 'value'")
+    }
+    let shouldCommit = try InspectorAdapterCodec.optionalBool(args, key: "commit", default: true)
+    let recordTrace = try InspectorAdapterCodec.optionalBool(
+      args,
+      key: "recordTrace",
+      default: false
+    )
+    let invoked = await host.invokeSemanticAction(action, on: resolvedID, value: value)
+    if invoked && shouldCommit {
+      let stats = try await host.commitAndRender(recordTrace: recordTrace)
+      recordFrameStats(stats)
+    }
+    return .object([
+      "invoked": .bool(invoked),
+      "nodeID": .string(String(resolvedID.rawValue)),
+      "action": .string(action.jsonName),
+      "needsCommit": .bool(host.needsCommit),
+    ])
+  }
+
+  private func handleInputDispatch(_ args: [String: JSONValue]) async throws -> JSONValue {
+    guard let kind = args["kind"]?.stringValue else {
+      throw JSONRPCError.makeInvalidParams("Parameter 'kind' must be a string")
+    }
+    let modifiers = try InspectorAdapterCodec.parseModifiers(args["modifiers"])
+    let timestamp = try InspectorAdapterCodec.optionalFiniteDouble(args, key: "timestamp")
+    let shouldCommit = try InspectorAdapterCodec.optionalBool(args, key: "commit", default: true)
+    let recordTrace = try InspectorAdapterCodec.optionalBool(
+      args,
+      key: "recordTrace",
+      default: false
+    )
+
+    let events = try InspectorAdapterCodec.buildHostEvents(
+      kind: kind,
+      args: args,
+      modifiers: modifiers,
+      timestamp: timestamp ?? 0.0
+    )
+    for event in events {
+      try await host.dispatch(event, at: timestamp)
+    }
+    if shouldCommit && host.needsCommit {
+      let stats = try await host.commitAndRender(at: timestamp, recordTrace: recordTrace)
+      recordFrameStats(stats)
+    }
+    return .object([
+      "dispatched": .bool(true),
+      "kind": .string(kind),
+      "eventCount": .int(Int64(events.count)),
+      "needsCommit": .bool(host.needsCommit),
+    ])
+  }
+
+  private func handleCapturePNG(_ args: [String: JSONValue]) async throws -> JSONValue {
+    let flush = try InspectorAdapterCodec.optionalBool(args, key: "flush", default: true)
+    let renderedFrames = await host.pipeline.renderedFrameCount
+    if flush && (host.needsCommit || renderedFrames == 0) {
+      let stats = try await host.commitAndRender(recordTrace: false)
+      recordFrameStats(stats)
+    }
+    let pngBytes = try await host.capturePNG()
+    let framebuffer = await host.pipeline.framebuffer()
+    let encoded = Base64Codec.encode(pngBytes)
+    return .object([
+      "format": .string("png"),
+      "encoding": .string("base64"),
+      "width": .int(Int64(framebuffer.width)),
+      "height": .int(Int64(framebuffer.height)),
+      "byteCount": .int(Int64(pngBytes.count)),
+      "data": .string(encoded),
+    ])
+  }
+
+  private func handleTraceExport() async -> JSONValue {
+    let (jsonl, frameCount) = await InspectorAdapterCodec.exportTrace(on: host.pipeline)
+    return .object([
+      "format": .string("jsonl"),
+      "frameCount": .int(Int64(frameCount)),
+      "jsonl": .string(jsonl),
+    ])
+  }
+
+  private func resolveNodeID(from args: [String: JSONValue]) throws -> NodeID {
+    if let rawKey = args["key"], !rawKey.isNull {
+      guard let key = rawKey.stringValue, !key.isEmpty else {
+        throw JSONRPCError.makeInvalidParams("Parameter 'key' must be a non-empty string")
+      }
+      guard let nodeID = host.nodeID(forKey: key) else {
+        throw JSONRPCError.makeInvalidParams("Unknown node key: \(key)")
+      }
+      return nodeID
+    }
+    if let rawID = args["nodeID"], !rawID.isNull {
+      if let str = rawID.stringValue, let parsed = UInt64(str) {
+        return NodeID(parsed)
+      }
+      if let intVal = rawID.intValue {
+        guard intVal >= 0 else {
+          throw JSONRPCError.makeInvalidParams("Parameter 'nodeID' must be non-negative")
+        }
+        return NodeID(UInt64(intVal))
+      }
+      throw JSONRPCError.makeInvalidParams(
+        "Parameter 'nodeID' must be a non-negative uint64 string or integer"
+      )
+    }
+    throw JSONRPCError.makeInvalidParams("Expected parameter 'key' or 'nodeID'")
+  }
+}

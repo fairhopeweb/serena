@@ -1,0 +1,420 @@
+internal import SerenaA11y
+internal import SerenaHost
+internal import SerenaLayout
+internal import SerenaMotion
+internal import SerenaRuntime
+
+/// Non-generic JSON parameter parsing and encoding helpers for `AppHostInspectorAdapter`.
+internal enum InspectorAdapterCodec {
+  internal struct MotionSnapshot: Sendable {
+    let mountedCount: Int
+    let exitingCount: Int
+    let renderedFrameCount: UInt64
+    let lastCommitID: UInt64
+    let traceFrameCount: Int
+    let traceHasHitch: Bool
+    let nodeJSON: JSONValue?
+  }
+
+  @RenderActor
+  internal static func inspectMotion(
+    on pipeline: RenderPipeline,
+    targetNodeID: NodeID?
+  ) -> MotionSnapshot {
+    var nodeJSON: JSONValue?
+    if let targetNodeID, let presented = pipeline.presentedNode(for: targetNodeID) {
+      let phase =
+        pipeline.presencePhase(for: targetNodeID).map(presencePhaseName) ?? "unknown"
+      nodeJSON = .object([
+        "nodeID": .string(String(targetNodeID.rawValue)),
+        "phase": .string(phase),
+        "rect": encodeRect(presented.rect),
+        "opacity": .double(presented.opacity),
+        "scale": .double(presented.scale),
+        "rotation": .double(presented.rotation),
+        "blur": .double(presented.blur),
+      ])
+    }
+    return MotionSnapshot(
+      mountedCount: pipeline.mountedMotionNodeCount,
+      exitingCount: pipeline.exitingMotionNodeCount,
+      renderedFrameCount: pipeline.renderedFrameCount,
+      lastCommitID: pipeline.lastCommitID,
+      traceFrameCount: pipeline.trace.frameCount,
+      traceHasHitch: pipeline.trace.hasHitch(),
+      nodeJSON: nodeJSON
+    )
+  }
+
+  @RenderActor
+  internal static func exportTrace(on pipeline: RenderPipeline) -> (jsonl: String, frameCount: Int)
+  {
+    (pipeline.exportTraceJSONL(), pipeline.trace.frameCount)
+  }
+
+  internal static func objectParams(_ params: JSONValue?) throws -> [String: JSONValue] {
+    guard let params, !params.isNull else { return [:] }
+    guard case .object(let dict) = params else {
+      throw JSONRPCError.makeInvalidParams("Params must be a JSON object")
+    }
+    return dict
+  }
+
+  internal static func optionalBool(
+    _ args: [String: JSONValue],
+    key: String,
+    default defaultValue: Bool
+  ) throws -> Bool {
+    guard let raw = args[key], !raw.isNull else { return defaultValue }
+    guard let value = raw.boolValue else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a boolean")
+    }
+    return value
+  }
+
+  internal static func optionalString(
+    _ args: [String: JSONValue],
+    key: String
+  ) throws -> String? {
+    guard let raw = args[key], !raw.isNull else { return nil }
+    guard let value = raw.stringValue else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a string")
+    }
+    return value
+  }
+
+  internal static func optionalPositiveInt(
+    _ args: [String: JSONValue],
+    key: String,
+    default defaultValue: Int
+  ) throws -> Int {
+    guard let raw = args[key], !raw.isNull else { return defaultValue }
+    guard let value = raw.intValue, value > 0, value <= Int64(Int.max) else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a positive integer")
+    }
+    return Int(value)
+  }
+
+  internal static func requiredFiniteFloat(
+    _ args: [String: JSONValue],
+    key: String,
+    allowNegative: Bool = true
+  ) throws -> Float {
+    guard let value = args[key]?.doubleValue, value.isFinite else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a finite number")
+    }
+    let converted = Float(value)
+    guard converted.isFinite else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' overflows Float range")
+    }
+    if !allowNegative && converted < 0 {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be non-negative")
+    }
+    return converted
+  }
+
+  internal static func optionalFiniteFloat(
+    _ args: [String: JSONValue],
+    key: String
+  ) throws -> Float? {
+    guard let raw = args[key], !raw.isNull else { return nil }
+    guard let value = raw.doubleValue, value.isFinite else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a finite number")
+    }
+    let converted = Float(value)
+    guard converted.isFinite else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' overflows Float range")
+    }
+    return converted
+  }
+
+  internal static func optionalFiniteDouble(
+    _ args: [String: JSONValue],
+    key: String
+  ) throws -> Double? {
+    guard let raw = args[key], !raw.isNull else { return nil }
+    guard let value = raw.doubleValue, value.isFinite else {
+      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a finite number")
+    }
+    return value
+  }
+
+  internal static func encodeRect(_ rect: LayoutRect) -> JSONValue {
+    .object([
+      "x": .double(Double(rect.x)),
+      "y": .double(Double(rect.y)),
+      "width": .double(Double(rect.width)),
+      "height": .double(Double(rect.height)),
+    ])
+  }
+
+  internal static func encodeFrameStats(_ stats: FrameStats) -> JSONValue {
+    .object([
+      "frameIndex": .int(Int64(clamping: stats.frameIndex)),
+      "timestamp": .double(stats.timestamp),
+      "commitID": .int(Int64(clamping: stats.commitID)),
+      "instanceCount": .int(Int64(stats.instanceCount)),
+      "activeAnimations": .int(Int64(stats.activeAnimations)),
+      "damageRectCount": .int(Int64(stats.damageRectCount)),
+      "stagedBytes": .int(Int64(stats.stagedBytes)),
+      "wasWholeRedraw": .bool(stats.wasWholeRedraw),
+    ])
+  }
+
+  internal static func displayModeName(_ mode: DisplayMode) -> String {
+    switch mode {
+    case .flex: return "flex"
+    case .grid: return "grid"
+    case .block: return "block"
+    case .none: return "none"
+    }
+  }
+
+  internal static func presencePhaseName(_ phase: PresencePhase) -> String {
+    switch phase {
+    case .entering: return "entering"
+    case .present: return "present"
+    case .exiting: return "exiting"
+    }
+  }
+
+  internal static func parseSemanticAction(_ name: String) throws -> SemanticAction {
+    switch name {
+    case "press": return .press
+    case "focus": return .focus
+    case "blur": return .blur
+    case "setValue", "set-value": return .setValue
+    case "select": return .select
+    case "scrollIntoView", "scroll-into-view": return .scrollIntoView
+    case "increment": return .increment
+    case "decrement": return .decrement
+    case "expand": return .expand
+    case "collapse": return .collapse
+    case "showContextMenu", "show-context-menu": return .showContextMenu
+    default:
+      throw JSONRPCError.makeInvalidParams("Unsupported semantic action: \(name)")
+    }
+  }
+
+  internal static func buildHostEvents(
+    kind: String,
+    args: [String: JSONValue],
+    modifiers: KeyModifiers,
+    timestamp: Double
+  ) throws -> [HostEvent] {
+    switch kind {
+    case "click":
+      return try buildClickEvents(args: args, modifiers: modifiers, timestamp: timestamp)
+    case "move":
+      return try buildMoveEvents(args: args, modifiers: modifiers, timestamp: timestamp)
+    case "key":
+      return try buildKeyEvents(args: args, modifiers: modifiers, timestamp: timestamp)
+    case "scroll":
+      return try buildScrollEvents(args: args, modifiers: modifiers, timestamp: timestamp)
+    default:
+      throw JSONRPCError.makeInvalidParams("Unsupported input kind: \(kind)")
+    }
+  }
+
+  internal static func parseModifiers(_ value: JSONValue?) throws -> KeyModifiers {
+    guard let value, !value.isNull else { return [] }
+    guard let array = value.arrayValue else {
+      throw JSONRPCError.makeInvalidParams("Parameter 'modifiers' must be an array of strings")
+    }
+    var result: KeyModifiers = []
+    for item in array {
+      guard let name = item.stringValue else {
+        throw JSONRPCError.makeInvalidParams("Modifier entries must be strings")
+      }
+      switch name.lowercased() {
+      case "shift": result.insert(.shift)
+      case "control", "ctrl": result.insert(.control)
+      case "alt", "option": result.insert(.alt)
+      case "meta", "cmd", "command", "super": result.insert(.meta)
+      case "capslock": result.insert(.capsLock)
+      default:
+        throw JSONRPCError.makeInvalidParams("Unknown modifier: \(name)")
+      }
+    }
+    return result
+  }
+}
+
+extension InspectorAdapterCodec {
+  private static func buildClickEvents(
+    args: [String: JSONValue],
+    modifiers: KeyModifiers,
+    timestamp: Double
+  ) throws -> [HostEvent] {
+    let x = try requiredFiniteFloat(args, key: "x")
+    let y = try requiredFiniteFloat(args, key: "y")
+    let buttonName = try optionalString(args, key: "button")
+    let button = try parsePointerButton(buttonName)
+    let clicks = try optionalPositiveInt(args, key: "clickCount", default: 1)
+    let pos = SIMD2(x, y)
+    return [
+      .pointer(
+        PointerEvent(
+          position: pos,
+          button: button,
+          phase: .down,
+          clickCount: clicks,
+          modifiers: modifiers,
+          timestamp: timestamp
+        )
+      ),
+      .pointer(
+        PointerEvent(
+          position: pos,
+          button: button,
+          phase: .up,
+          clickCount: clicks,
+          modifiers: modifiers,
+          timestamp: timestamp
+        )
+      ),
+    ]
+  }
+
+  private static func buildMoveEvents(
+    args: [String: JSONValue],
+    modifiers: KeyModifiers,
+    timestamp: Double
+  ) throws -> [HostEvent] {
+    let x = try requiredFiniteFloat(args, key: "x")
+    let y = try requiredFiniteFloat(args, key: "y")
+    let phaseName = try optionalString(args, key: "phase")
+    let phase = try parsePointerPhase(phaseName)
+    let buttonName = try optionalString(args, key: "button")
+    let button = try buttonName.map { try parsePointerButton($0) }
+    return [
+      .pointer(
+        PointerEvent(
+          position: SIMD2(x, y),
+          button: button,
+          phase: phase,
+          modifiers: modifiers,
+          timestamp: timestamp
+        )
+      )
+    ]
+  }
+
+  private static func buildKeyEvents(
+    args: [String: JSONValue],
+    modifiers: KeyModifiers,
+    timestamp: Double
+  ) throws -> [HostEvent] {
+    let text = try optionalString(args, key: "text")
+    let codeName = try optionalString(args, key: "code")
+    guard text != nil || codeName != nil else {
+      throw JSONRPCError.makeInvalidParams("Key input requires 'code' or 'text'")
+    }
+    let code = try codeName.map(parseKeyCode) ?? .unknown
+    let isDown = try optionalBool(args, key: "isDown", default: true)
+    let isRepeat = try optionalBool(args, key: "isRepeat", default: false)
+    return [
+      .key(
+        KeyEvent(
+          code: code,
+          text: text,
+          modifiers: modifiers,
+          isRepeat: isRepeat,
+          isDown: isDown,
+          timestamp: timestamp
+        )
+      )
+    ]
+  }
+
+  private static func buildScrollEvents(
+    args: [String: JSONValue],
+    modifiers: KeyModifiers,
+    timestamp: Double
+  ) throws -> [HostEvent] {
+    let x = try requiredFiniteFloat(args, key: "x")
+    let y = try requiredFiniteFloat(args, key: "y")
+    let dx = try optionalFiniteFloat(args, key: "deltaX") ?? 0.0
+    let dy = try optionalFiniteFloat(args, key: "deltaY") ?? 0.0
+    let phaseName = try optionalString(args, key: "phase")
+    let phase = try parseScrollPhase(phaseName)
+    return [
+      .scroll(
+        ScrollEvent(
+          position: SIMD2(x, y),
+          delta: SIMD2(dx, dy),
+          phase: phase,
+          modifiers: modifiers,
+          timestamp: timestamp
+        )
+      )
+    ]
+  }
+
+  private static func parsePointerButton(_ name: String?) throws -> PointerButton {
+    guard let name else { return .primary }
+    switch name.lowercased() {
+    case "primary", "left": return .primary
+    case "secondary", "right": return .secondary
+    case "auxiliary", "middle": return .auxiliary
+    case "back": return .back
+    case "forward": return .forward
+    default:
+      throw JSONRPCError.makeInvalidParams("Unknown pointer button: \(name)")
+    }
+  }
+
+  private static func parsePointerPhase(_ name: String?) throws -> PointerPhase {
+    guard let name else { return .moved }
+    switch name.lowercased() {
+    case "moved", "move": return .moved
+    case "down": return .down
+    case "up": return .up
+    case "entered", "enter": return .entered
+    case "exited", "exit": return .exited
+    case "cancelled", "cancel": return .cancelled
+    default:
+      throw JSONRPCError.makeInvalidParams("Unknown pointer phase: \(name)")
+    }
+  }
+
+  private static func parseScrollPhase(_ name: String?) throws -> ScrollPhase {
+    guard let name else { return .changed }
+    switch name.lowercased() {
+    case "began": return .began
+    case "changed": return .changed
+    case "ended": return .ended
+    case "momentum": return .momentum
+    case "cancelled": return .cancelled
+    case "discrete": return .discrete
+    default:
+      throw JSONRPCError.makeInvalidParams("Unknown scroll phase: \(name)")
+    }
+  }
+
+  private static let keyCodeTable: [String: KeyCode] = [
+    "a": .a, "b": .b, "c": .c, "d": .d, "e": .e, "f": .f, "g": .g, "h": .h,
+    "i": .i, "j": .j, "k": .k, "l": .l, "m": .m, "n": .n, "o": .o, "p": .p,
+    "q": .q, "r": .r, "s": .s, "t": .t, "u": .u, "v": .v, "w": .w, "x": .x,
+    "y": .y, "z": .z,
+    "0": .digit0, "digit0": .digit0, "1": .digit1, "digit1": .digit1,
+    "2": .digit2, "digit2": .digit2, "3": .digit3, "digit3": .digit3,
+    "4": .digit4, "digit4": .digit4, "5": .digit5, "digit5": .digit5,
+    "6": .digit6, "digit6": .digit6, "7": .digit7, "digit7": .digit7,
+    "8": .digit8, "digit8": .digit8, "9": .digit9, "digit9": .digit9,
+    "enter": .enter, "return": .enter, "escape": .escape, "esc": .escape,
+    "tab": .tab, "backspace": .backspace, "delete": .delete, "space": .space,
+    "arrowup": .arrowUp, "up": .arrowUp, "arrowdown": .arrowDown, "down": .arrowDown,
+    "arrowleft": .arrowLeft, "left": .arrowLeft, "arrowright": .arrowRight, "right": .arrowRight,
+    "home": .home, "end": .end, "pageup": .pageUp, "pagedown": .pageDown,
+    "f1": .f1, "f2": .f2, "f3": .f3, "f4": .f4, "f5": .f5, "f6": .f6,
+    "f7": .f7, "f8": .f8, "f9": .f9, "f10": .f10, "f11": .f11, "f12": .f12,
+  ]
+
+  private static func parseKeyCode(_ name: String) throws -> KeyCode {
+    guard let code = keyCodeTable[name.lowercased()] else {
+      throw JSONRPCError.makeInvalidParams("Unknown key code: \(name)")
+    }
+    return code
+  }
+}

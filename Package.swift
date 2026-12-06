@@ -1,5 +1,6 @@
 // swift-tools-version: 6.4
 
+import CompilerPluginSupport
 import PackageDescription
 
 /// Shared Swift 6.4+ compiler settings enforced across every Serena module.
@@ -37,8 +38,19 @@ let package = Package(
     .library(name: "SerenaEdit", targets: ["SerenaEdit"]),
     .library(name: "SerenaHost", targets: ["SerenaHost"]),
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
+    .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
+    .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
+    .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
+    .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
+    .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
   ],
-  dependencies: [],
+  dependencies: [
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
+    .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
+    .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0"),
+    .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
+  ],
   targets: [
     // MARK: - Zero-dependency foundation layers
 
@@ -93,7 +105,7 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Phase 3: Accessibility, rich text editing, & cross-platform host shell
+    // MARK: - Phase 3: Accessibility, editing, host shell, & Swifty reactive UI
 
     .target(
       name: "SerenaA11y",
@@ -126,6 +138,64 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
+    // MARK: - Phase 4: Macros & Swift-on-Server Live Agent Inspector
+
+    .macro(
+      name: "SerenaMacrosPlugin",
+      dependencies: [
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaMacros",
+      dependencies: [
+        "SerenaCore",
+        "SerenaMacrosPlugin",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaInspector",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaRef",
+        "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaHost",
+        "SerenaUI",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaTooling",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaRef",
+        "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaHost",
+        "SerenaUI",
+        "SerenaMacros",
+        "SerenaInspector",
+        .product(name: "Subprocess", package: "swift-subprocess"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+
     // MARK: - Umbrella framework module
 
     .target(
@@ -143,7 +213,25 @@ let package = Package(
         "SerenaEdit",
         "SerenaHost",
         "SerenaUI",
+        "SerenaMacros",
+        "SerenaInspector",
+        "SerenaTooling",
       ],
+      swiftSettings: coreSwiftSettings
+    ),
+
+    // MARK: - Sample Apps
+
+    .executableTarget(
+      name: "SerenaShowcase",
+      dependencies: ["Serena"],
+      path: "Examples/SerenaShowcase",
+      swiftSettings: coreSwiftSettings
+    ),
+    .executableTarget(
+      name: "SerenaAgentWorkspace",
+      dependencies: ["Serena"],
+      path: "Examples/SerenaAgentWorkspace",
       swiftSettings: coreSwiftSettings
     ),
 
@@ -224,6 +312,49 @@ let package = Package(
         "SerenaText",
         "SerenaMotion",
         "SerenaLayout",
+        "SerenaCore",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaMacrosTests",
+      dependencies: [
+        "SerenaMacros",
+        "SerenaMacrosPlugin",
+        "SerenaCore",
+        "SerenaRender",
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaInspectorTests",
+      dependencies: [
+        "SerenaInspector",
+        "SerenaUI",
+        "SerenaHost",
+        "SerenaA11y",
+        "SerenaRuntime",
+        "SerenaRef",
+        "SerenaCore",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaToolingTests",
+      dependencies: [
+        "SerenaTooling",
+        "SerenaInspector",
+        "SerenaMacros",
+        "SerenaUI",
+        "SerenaHost",
+        "SerenaA11y",
+        "SerenaRuntime",
+        "SerenaRef",
         "SerenaCore",
       ],
       swiftSettings: coreSwiftSettings
