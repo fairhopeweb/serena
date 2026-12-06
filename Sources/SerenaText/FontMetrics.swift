@@ -320,10 +320,15 @@ public protocol FontFace: Sendable {
   var fontStyle: FontStyle { get }
   var metrics: FontMetrics { get }
   var glyphCount: Int { get }
+  var rawFontBytes: [UInt8]? { get }
 
   func glyphID(for scalar: Unicode.Scalar) -> UInt32
   func advanceWidth(for glyphID: UInt32) -> Float
   func leftSideBearing(for glyphID: UInt32) -> Float
   func kerning(left: UInt32, right: UInt32) -> Float
   func outline(for glyphID: UInt32) -> GlyphOutline?
+}
+
+extension FontFace {
+  public var rawFontBytes: [UInt8]? { nil }
 }

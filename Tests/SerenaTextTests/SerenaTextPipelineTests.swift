@@ -37,7 +37,7 @@ struct SerenaTextPipelineTests {
     let isolated = "\u{2066}Hello\u{2069} \u{05D0}\u{05D1}"
     #expect(TextShaper.detectBaseDirection(isolated) == .rtl)
 
-    // ShapedRun preserves logical order; per-line visual RTL reversal occurs during layout wrapping!
+    // ShapedRun preserves logical order; per-line visual RTL reversal runs during layout wrapping!
     let hebrew = "\u{05D0}\u{05D1}\u{05D2}"
     let shapedRTL = TextShaper.shape(
       text: hebrew, style: TextStyle(fontSize: 16), face: EmbeddedVectorFont.sansRegular
@@ -174,7 +174,7 @@ struct SerenaTextPipelineTests {
     #expect(elided.lines[1].wasTruncated)
 
     // Last 3 glyphs on truncated line are "." (ellipsis) and line fits within maxWidth.
-    let dotGID = EmbeddedVectorFont.sansRegular.glyphID(for: ".")
+    let dotGID = system.resolveFont(for: style).glyphID(for: ".")
     let tailGIDs = elided.lines[1].glyphs.suffix(3).map(\.glyphID)
     #expect(tailGIDs == [dotGID, dotGID, dotGID])
     #expect(elided.lines[1].width <= 160.1)

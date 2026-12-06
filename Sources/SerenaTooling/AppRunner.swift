@@ -5,7 +5,7 @@ public import SerenaInspector
 public import SerenaMacros
 private import SerenaMotion
 private import SerenaRef
-private import SerenaRuntime
+internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
 private import UnixSignals
@@ -15,7 +15,7 @@ public struct AppSceneEntry<Root: View>: Sendable {
   public let name: String
   public let description: String
   public let provenance: SourceProvenance
-  public let makeRoot: @AppActor () -> Root
+  public let makeRoot: @UIActor () -> Root
 
   public init(
     name: String,
@@ -23,7 +23,7 @@ public struct AppSceneEntry<Root: View>: Sendable {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    makeRoot: @escaping @AppActor () -> Root
+    makeRoot: @escaping @UIActor () -> Root
   ) {
     self.name = name
     self.description = description
@@ -143,7 +143,7 @@ internal final class HotTokenWatcherService: Service, Sendable {
 /// (`--inspector-sock`).
 public enum SerenaAppRunner {
   /// Runs a multi-scene Serena application configured by CLI `arguments`.
-  @AppActor
+  @UIActor
   public static func run<Root: View>(
     scenes: [AppSceneEntry<Root>],
     arguments: [String] = CommandLine.arguments,
@@ -217,7 +217,7 @@ public enum SerenaAppRunner {
   }
 
   /// Convenience single-scene entrypoint for apps with one root view.
-  @AppActor
+  @UIActor
   public static func run<Root: View>(
     sceneName: String = "main",
     description: String = "",
@@ -227,7 +227,7 @@ public enum SerenaAppRunner {
     knobs: InspectorKnobStore = InspectorKnobStore(),
     logger: Logger = Logger(label: "serena.runner"),
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
-    makeRoot: @escaping @AppActor () -> Root
+    makeRoot: @escaping @UIActor () -> Root
   ) async throws -> AppRunResult {
     let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
     return try await Self.run(
@@ -243,7 +243,7 @@ public enum SerenaAppRunner {
 }
 
 extension SerenaAppRunner {
-  @AppActor
+  @UIActor
   private static func runLiveWindow<Root: View>(
     selected: AppSceneEntry<Root>,
     args: CLIArgs,
@@ -287,7 +287,7 @@ extension SerenaAppRunner {
     )
   }
 
-  @AppActor
+  @UIActor
   private static func runHeadless<Root: View>(
     selected: AppSceneEntry<Root>,
     args: CLIArgs,
@@ -361,21 +361,21 @@ extension SerenaAppRunner {
     return matched
   }
 
-  @AppActor
+  @UIActor
   private static func makeTokenWatcher<Root: View>(
     loader: TokenPatchLoader,
     host: SerenaAppHost<Root>,
     baseTheme: Theme,
     logger: Logger
   ) -> HotTokenWatcherService {
-    HotTokenWatcherService(tokenPath: loader.path, logger: logger) { @AppActor in
+    HotTokenWatcherService(tokenPath: loader.path, logger: logger) { @UIActor in
       if try loader.applyIfChanged(to: host, baseTheme: baseTheme) {
         _ = try await host.commitAndRender(recordTrace: false)
       }
     }
   }
 
-  @AppActor
+  @UIActor
   private static func executeHeadlessPipeline<Root: View>(
     session: HeadlessSession<Root>,
     args: CLIArgs
@@ -409,7 +409,7 @@ extension SerenaAppRunner {
     return try await Self.writeOutputs(session: session, args: args)
   }
 
-  @AppActor
+  @UIActor
   private static func writeOutputs<Root: View>(
     session: HeadlessSession<Root>,
     args: CLIArgs

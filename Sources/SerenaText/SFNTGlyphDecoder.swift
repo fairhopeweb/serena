@@ -285,12 +285,15 @@ extension SFNTGlyphDecoder {
       let compGID = UInt32(try reader.readUInt16(at: pos + 2))
       pos += 4
 
-      let (dx, dy) = try readComponentOffsets(
+      let (rawDX, rawDY) = try readComponentOffsets(
         reader: reader, pos: &pos, end: end, flags: flags, glyphID: glyphID
       )
       let (m00, m01, m10, m11) = try readComponentMatrix(
         reader: reader, pos: &pos, end: end, flags: flags, glyphID: glyphID
       )
+      let scaleOffset = (flags & 0x0800) != 0 && (flags & 0x1000) == 0
+      let dx = scaleOffset ? (m00 * rawDX + m10 * rawDY) : rawDX
+      let dy = scaleOffset ? (m01 * rawDX + m11 * rawDY) : rawDY
       let childContours = try decodeGlyphBounded(
         glyphID: compGID, glyfBytes: glyfBytes, locaOffsets: locaOffsets,
         depth: depth + 1, remainingComponents: &remainingComponents

@@ -161,11 +161,14 @@ extension SFNTParser {
     guard storageStart <= table.end else { return ("SFNTFont", "Regular") }
 
     var family: String?
+    var familyScore = 0
     var subfamily: String?
+    var subfamilyScore = 0
     for i in 0..<count {
       let rec = table.offset + 6 + i * 12
       guard rec + 12 <= table.end else { break }
       let platformID = try r.readUInt16(at: rec)
+      let languageID = try r.readUInt16(at: rec + 4)
       let nameID = try r.readUInt16(at: rec + 6)
       guard nameID == 1 || nameID == 2 else { continue }
       let len = Int(try r.readUInt16(at: rec + 8))
@@ -175,13 +178,70 @@ extension SFNTParser {
         r, offset: storageStart + off, length: len, platformID: platformID
       )
       guard !decoded.isEmpty else { continue }
-      if nameID == 1 && (family == nil || platformID == 3 || platformID == 0) {
+      let score = nameRecordScore(platformID: platformID, languageID: languageID)
+      if nameID == 1 && score >= familyScore {
         family = decoded
-      } else if nameID == 2 && (subfamily == nil || platformID == 3 || platformID == 0) {
+        familyScore = score
+      } else if nameID == 2 && score >= subfamilyScore {
         subfamily = decoded
+        subfamilyScore = score
       }
     }
     return (family ?? "SFNTFont", subfamily ?? "Regular")
+  }
+
+  private static func nameRecordScore(platformID: UInt16, languageID: UInt16) -> Int {
+    if platformID == 3 && languageID == 0x0409 { return 4 }
+    if platformID == 0 { return 3 }
+    if platformID == 3 { return 2 }
+    return 1
+  }
+
+  struct SFNTOS2Info: Sendable {
+    let weight: FontWeight?
+    let xHeight: Float
+    let capHeight: Float
+  }
+
+  struct SFNTPostInfo: Sendable {
+    let underlinePosition: Float
+    let underlineThickness: Float
+    let isFixedPitch: Bool
+  }
+
+  static func parseOS2(
+    _ r: SFNTReader,
+    table: SFNTTableRecord
+  ) throws(SFNTError) -> SFNTOS2Info {
+    guard table.length >= 8 else { throw SFNTError.invalidTableBounds("OS/2") }
+    let version = try r.readUInt16(at: table.offset)
+    let rawWeight = try r.readUInt16(at: table.offset + 4)
+    let weight: FontWeight? =
+      (rawWeight >= 100 && rawWeight <= 900) ? FontWeight(rawValue: rawWeight) : nil
+    var xHeight: Float = 0
+    var capHeight: Float = 0
+    if version >= 2 && table.length >= 90 {
+      let sx = try r.readInt16(at: table.offset + 86)
+      let sc = try r.readInt16(at: table.offset + 88)
+      if sx > 0 { xHeight = Float(sx) }
+      if sc > 0 { capHeight = Float(sc) }
+    }
+    return SFNTOS2Info(weight: weight, xHeight: xHeight, capHeight: capHeight)
+  }
+
+  static func parsePost(
+    _ r: SFNTReader,
+    table: SFNTTableRecord
+  ) throws(SFNTError) -> SFNTPostInfo {
+    guard table.length >= 16 else { throw SFNTError.invalidTableBounds("post") }
+    let ulPos = try r.readInt16(at: table.offset + 8)
+    let ulThick = try r.readInt16(at: table.offset + 10)
+    let isFixed = try r.readUInt32(at: table.offset + 12)
+    return SFNTPostInfo(
+      underlinePosition: Float(ulPos),
+      underlineThickness: ulThick > 0 ? Float(ulThick) : 50,
+      isFixedPitch: isFixed != 0
+    )
   }
 
   private static func decodeNameString(
@@ -253,6 +313,6 @@ extension SFNTParser {
       idx += stride
     }
     hash ^= UInt64(bytes.count)
-    return hash
+    return hash == 0 ? 1 : hash
   }
 }

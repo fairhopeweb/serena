@@ -342,7 +342,9 @@ extension TextLayoutEngine {
     let cluster = line.items.last?.glyph.cluster ?? 0
     let dir = line.items.last?.direction ?? .ltr
     for _ in 0..<3 {
-      let g = ShapedGlyph(glyphID: dotGID, cluster: cluster, byteLength: 0, xAdvance: dotAdv)
+      let g = ShapedGlyph(
+        glyphID: dotGID, cluster: cluster, byteLength: 0, xAdvance: dotAdv, faceID: face.faceID
+      )
       line.items.append(
         StyledItem(
           glyph: g,
@@ -453,7 +455,8 @@ extension TextLayoutEngine {
           weight: item.weight,
           fontStyle: item.fontStyle,
           underline: item.underline,
-          strikethrough: item.strikethrough
+          strikethrough: item.strikethrough,
+          faceID: item.glyph.faceID
         )
       )
       penX += adv

@@ -5,6 +5,7 @@ public import SerenaRender
 /// Isolates all unsafe buffer allocation and `memcpy` operations away from `StagingPool`, ensuring
 /// zero CoW and zero ARC traffic across steady frames.
 @safe
+@usableFromInline
 internal struct MappedStagingBuffer: ~Copyable {
   let capacity: Int
   private var storage: UnsafeMutableRawBufferPointer
@@ -146,6 +147,7 @@ public protocol DirectStagingWriter: Sendable {
   func tryWriteBuffer(bufferID: UInt64, offset: Int, bytes: RawSpan) -> Bool
 }
 
+@usableFromInline
 internal struct StagingChunk: ~Copyable {
   let id: UInt64
   var used: Int

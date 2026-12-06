@@ -1,0 +1,4 @@
+module CSerenaAlloc {
+    header "cserenaalloc.h"
+    export *
+}

@@ -3,7 +3,7 @@ public import SerenaCore
 public import SerenaHost
 private import SerenaLayout
 public import SerenaMotion
-private import SerenaRuntime
+internal import SerenaRuntime
 public import SerenaText
 
 /// Leaf text view measured and rasterized by `SerenaText.TextSystem`.

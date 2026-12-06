@@ -1,0 +1,251 @@
+public import SerenaRef
+
+/// Supported encoded image container and vector formats recognized by `ImageDecoder`.
+public enum ImageFormat: String, Sendable, Equatable, Hashable {
+  case png
+  case jpeg
+  case webp
+  case svg
+  case unknown
+}
+
+/// Content-addressed image identity combining a 128-bit FNV-1a digest of encoded bytes
+/// with optional target rasterization dimensions (used for vector formats like SVG).
+@frozen
+public struct ImageKey: BitwiseCopyable, Sendable, Hashable, Equatable {
+  public let lo: UInt64
+  public let hi: UInt64
+  public let targetWidth: Int
+  public let targetHeight: Int
+
+  @inlinable
+  public init(lo: UInt64, hi: UInt64, targetWidth: Int = 0, targetHeight: Int = 0) {
+    self.lo = lo
+    self.hi = hi
+    self.targetWidth = targetWidth
+    self.targetHeight = targetHeight
+  }
+
+  /// Computes a deterministic 128-bit FNV-1a content hash for `bytes` and target size.
+  public static func from(
+    bytes: [UInt8],
+    targetWidth: Int = 0,
+    targetHeight: Int = 0
+  ) -> ImageKey {
+    var hi: UInt64 = 0x6C62_272E_07BB_0142
+    var lo: UInt64 = 0x62B8_2175_6295_C58D
+    for byte in bytes {
+      lo ^= UInt64(byte)
+      let (pHi, pLo) = lo.multipliedFullWidth(by: 0x13B)
+      hi = pHi &+ (hi &* 0x13B) &+ (lo &<< 24)
+      lo = pLo
+    }
+    return Self(
+      lo: lo,
+      hi: hi,
+      targetWidth: max(targetWidth, 0),
+      targetHeight: max(targetHeight, 0)
+    )
+  }
+}
+
+/// Typed decoding errors thrown by `ImageDecoder`, codecs, and `ImageCache`.
+public enum ImageError: Error, Sendable, Equatable {
+  case emptyInput
+  case unsupportedFormat
+  case invalidHeader(String)
+  case corruptData(String)
+  case dimensionsTooLarge(width: Int, height: Int)
+  case unsupportedFeature(String)
+}
+
+/// Format detection and unified entry point for all pure-Swift `SerenaImage` decoders.
+public enum ImageDecoder {
+  public static let maxDimension = 16_384
+  public static let maxPixels = 64_000_000
+
+  private static let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+  /// Identifies the image format from magic bytes or leading XML/SVG markup.
+  public static func detectFormat(_ bytes: [UInt8]) -> ImageFormat {
+    guard !bytes.isEmpty else { return .unknown }
+    if bytes.count >= 8 && matchesPrefix(bytes, at: 0, pngMagic) {
+      return .png
+    }
+    if bytes.count >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+      return .jpeg
+    }
+    if bytes.count >= 12
+      && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+      && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50
+    {
+      return .webp
+    }
+    if looksLikeSVG(bytes) {
+      return .svg
+    }
+    return .unknown
+  }
+
+  /// Decodes PNG, baseline JPEG, lossless WebP (VP8L), or vector SVG into an `RGBA8Framebuffer`.
+  public static func decode(
+    _ bytes: [UInt8],
+    targetSize: (width: Int, height: Int)? = nil
+  ) throws(ImageError) -> RGBA8Framebuffer {
+    guard !bytes.isEmpty else { throw .emptyInput }
+    if let size = targetSize {
+      try validateDimensions(width: size.width, height: size.height)
+    }
+    switch detectFormat(bytes) {
+    case .png:
+      return try decodePNG(bytes)
+    case .jpeg:
+      return try JPEGDecoder.decode(bytes)
+    case .webp:
+      return try WebPDecoder.decode(bytes)
+    case .svg:
+      return try SVGRasterizer.rasterize(bytes, targetSize: targetSize)
+    case .unknown:
+      throw .unsupportedFormat
+    }
+  }
+
+  internal static func validateDimensions(width: Int, height: Int) throws(ImageError) {
+    guard width > 0 && height > 0 else {
+      throw .invalidHeader("Image dimensions must be positive")
+    }
+    if width > maxDimension || height > maxDimension {
+      throw .dimensionsTooLarge(width: width, height: height)
+    }
+    let (pixels, overflowPixels) = width.multipliedReportingOverflow(by: height)
+    let (_, overflowBytes) = pixels.multipliedReportingOverflow(by: 4)
+    if overflowPixels || overflowBytes || pixels > maxPixels {
+      throw .dimensionsTooLarge(width: width, height: height)
+    }
+  }
+
+  private static func decodePNG(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
+    // Pre-check IHDR dimensions before inflating so oversized PNGs fail with dimensionsTooLarge.
+    if bytes.count >= 24
+      && bytes[12] == 0x49 && bytes[13] == 0x48 && bytes[14] == 0x44 && bytes[15] == 0x52
+    {
+      let rawW = readUInt32BE(bytes, at: 16)
+      let rawH = readUInt32BE(bytes, at: 20)
+      if rawW == 0 || rawH == 0 {
+        throw .invalidHeader("PNG dimensions must be positive")
+      }
+      if rawW > UInt32(maxDimension) || rawH > UInt32(maxDimension) {
+        let clampedW = Int(min(rawW, UInt32(Int32.max)))
+        let clampedH = Int(min(rawH, UInt32(Int32.max)))
+        throw .dimensionsTooLarge(width: clampedW, height: clampedH)
+      }
+      try validateDimensions(width: Int(rawW), height: Int(rawH))
+    }
+    do {
+      return try PNGCodec.decode(bytes)
+    } catch let error {
+      throw mapPNGError(error)
+    }
+  }
+
+  private static func mapPNGError(_ error: PNGError) -> ImageError {
+    switch error {
+    case .invalidSignature:
+      return .invalidHeader("Invalid PNG signature")
+    case .missingIHDR:
+      return .invalidHeader("Missing PNG IHDR chunk")
+    case .invalidIHDR:
+      return .invalidHeader("Invalid PNG IHDR chunk")
+    case .unsupportedFormat:
+      return .unsupportedFeature("Unsupported PNG color type or bit depth")
+    case .truncatedChunk:
+      return .corruptData("Truncated PNG chunk")
+    case .invalidCRC(let chunkType):
+      return .corruptData("Invalid PNG CRC in \(chunkType)")
+    case .missingIDAT:
+      return .corruptData("Missing PNG IDAT chunk")
+    case .missingIEND:
+      return .corruptData("Missing PNG IEND chunk")
+    case .invalidIEND:
+      return .corruptData("Invalid PNG IEND chunk")
+    case .invalidZlibHeader:
+      return .corruptData("Invalid PNG zlib header")
+    case .invalidDeflateStream:
+      return .corruptData("Invalid PNG DEFLATE stream")
+    case .adler32Mismatch:
+      return .corruptData("PNG Adler-32 checksum mismatch")
+    case .invalidFilterType(let filter):
+      return .unsupportedFeature("Unsupported PNG filter type \(filter)")
+    }
+  }
+
+  private static func looksLikeSVG(_ bytes: [UInt8]) -> Bool {
+    var index = 0
+    if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+      index = 3
+    }
+    while index < bytes.count && isASCIIWhitespace(bytes[index]) {
+      index += 1
+    }
+    guard index < bytes.count && bytes[index] == 0x3C else { return false }
+    if matchesSVGTag(bytes, at: index) {
+      return true
+    }
+    let hasXMLPreamble =
+      matchesASCIIInsensitive(bytes, at: index, "<?xml")
+      || matchesASCIIInsensitive(bytes, at: index, "<!doctype")
+      || matchesASCIIInsensitive(bytes, at: index, "<!--")
+    guard hasXMLPreamble else { return false }
+    let limit = min(bytes.count, index + 4_096)
+    var scan = index + 1
+    while scan + 4 <= limit {
+      if bytes[scan] == 0x3C && matchesSVGTag(bytes, at: scan) {
+        return true
+      }
+      scan += 1
+    }
+    return false
+  }
+
+  private static func matchesSVGTag(_ bytes: [UInt8], at offset: Int) -> Bool {
+    guard matchesASCIIInsensitive(bytes, at: offset, "<svg") else { return false }
+    let after = offset + 4
+    if after >= bytes.count { return false }
+    let next = bytes[after]
+    return isASCIIWhitespace(next) || next == 0x3E || next == 0x2F
+  }
+
+  private static func matchesPrefix(_ bytes: [UInt8], at offset: Int, _ expected: [UInt8]) -> Bool {
+    guard offset + expected.count <= bytes.count else { return false }
+    for i in 0..<expected.count {
+      if bytes[offset + i] != expected[i] { return false }
+    }
+    return true
+  }
+
+  private static func matchesASCIIInsensitive(
+    _ bytes: [UInt8],
+    at offset: Int,
+    _ lowerASCII: String
+  ) -> Bool {
+    let target = Array(lowerASCII.utf8)
+    guard offset + target.count <= bytes.count else { return false }
+    for i in 0..<target.count {
+      let b = bytes[offset + i]
+      let lowered = (b >= 0x41 && b <= 0x5A) ? (b + 32) : b
+      if lowered != target[i] { return false }
+    }
+    return true
+  }
+
+  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+  }
+
+  private static func readUInt32BE(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+    (UInt32(bytes[offset]) << 24)
+      | (UInt32(bytes[offset + 1]) << 16)
+      | (UInt32(bytes[offset + 2]) << 8)
+      | UInt32(bytes[offset + 3])
+  }
+}

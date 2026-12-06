@@ -1,4 +1,3 @@
-private import SerenaRuntime
 public import SerenaUI
 private import Synchronization
 
@@ -76,7 +75,7 @@ public final class TokenPatchLoader: Sendable {
   }
 
   /// Reloads changed token overrides and applies them onto `host` on `@AppActor`.
-  @AppActor
+  @UIActor
   @discardableResult
   public func applyIfChanged<Root: View>(
     to host: SerenaAppHost<Root>,

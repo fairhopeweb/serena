@@ -169,7 +169,7 @@ public struct SFNTFontFace: FontFace, Sendable {
   let kerningPairs: [UInt32: Int16]
   let locaOffsets: [Int]
   let glyfData: [UInt8]
-  public let rawFontBytes: [UInt8]
+  public let rawFontBytes: [UInt8]?
 
   public func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
     let gid = cmap.glyphID(for: scalar)
@@ -220,7 +220,7 @@ public struct SFNTFontFace: FontFace, Sendable {
   }
 }
 
-/// Pure-Swift binary TrueType/OpenType (`sfnt`) parser reading directly from `RawSpan` or `[UInt8]`.
+/// Pure-Swift binary TrueType/OpenType (`sfnt`) parser reading from `RawSpan` or `[UInt8]`.
 public enum SFNTParser {
   private static let tagHead: UInt32 = 0x6865_6164
   private static let tagMaxp: UInt32 = 0x6D61_7870
@@ -231,6 +231,8 @@ public enum SFNTParser {
   private static let tagGlyf: UInt32 = 0x676C_7966
   private static let tagKern: UInt32 = 0x6B65_726E
   private static let tagName: UInt32 = 0x6E61_6D65
+  private static let tagOS2: UInt32 = 0x4F53_2F32
+  private static let tagPost: UInt32 = 0x706F_7374
 
   /// Parses an SFNT binary font directly from a `RawSpan`.
   @safe
@@ -300,19 +302,25 @@ public enum SFNTParser {
       } else {
         ("SFNTFont", "Regular")
       }
+    let os2Info = tables[tagOS2].flatMap { try? parseOS2(reader, table: $0) }
+    let postInfo = tables[tagPost].flatMap { try? parsePost(reader, table: $0) }
 
     let metrics = FontMetrics(
       unitsPerEm: head.unitsPerEm,
       ascender: Float(hhea.ascender),
       descender: Float(hhea.descender),
       lineGap: Float(hhea.lineGap),
-      isMonospace: isMonospaceAdvances(advances)
+      xHeight: os2Info?.xHeight ?? 0,
+      capHeight: os2Info?.capHeight ?? 0,
+      underlinePosition: postInfo?.underlinePosition ?? -100,
+      underlineThickness: postInfo?.underlineThickness ?? 50,
+      isMonospace: (postInfo?.isFixedPitch ?? false) || isMonospaceAdvances(advances)
     )
     return SFNTFontFace(
       familyName: names.0,
       styleName: names.1,
       faceID: hashBytes(bytes),
-      weight: inferWeight(from: names.1),
+      weight: os2Info?.weight ?? inferWeight(from: names.1),
       fontStyle: inferStyle(from: names.1),
       metrics: metrics,
       glyphCount: numGlyphs,
@@ -322,7 +330,7 @@ public enum SFNTParser {
       kerningPairs: kernPairs,
       locaOffsets: locaOffsets,
       glyfData: glyfData,
-      rawFontBytes: ownedBytes
+      rawFontBytes: ownedBytes.isEmpty ? nil : ownedBytes
     )
   }
 

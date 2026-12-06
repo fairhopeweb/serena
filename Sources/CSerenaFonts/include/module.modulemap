@@ -1,0 +1,4 @@
+module CSerenaFonts {
+    header "cserenafonts.h"
+    export *
+}

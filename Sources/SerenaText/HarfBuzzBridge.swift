@@ -6,8 +6,6 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
-#elseif canImport(ucrt)
-  private import ucrt
 #endif
 
 /// Single glyph positioned by dynamically loaded HarfBuzz (`hb_shape`).
@@ -50,6 +48,8 @@ public struct HarfBuzzProbeResult: Sendable, Equatable {
     self.version = version
   }
 }
+
+private let sharedHarfBuzzLoader = HarfBuzzDynamicLoader()
 
 /// Dynamic `dlopen` prober and safe shaping bridge for `libharfbuzz.so.0` / `libharfbuzz.dylib`.
 ///
@@ -99,6 +99,9 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
   private let handle: UnsafeMutableRawPointer?
   private let symbols: SymbolTable?
 
+  /// Process-wide lazily probed shared loader avoiding repeated `dlopen` syscalls.
+  public static var shared: HarfBuzzDynamicLoader { sharedHarfBuzzLoader }
+
   public var isAvailable: Bool { probeResult.isAvailable }
 
   public static var defaultCandidatePaths: [String] {
@@ -116,14 +119,16 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     #endif
   }
 
-  public init(candidatePaths: [String] = HarfBuzzDynamicLoader.defaultCandidatePaths) {
+  public init(candidatePaths: [String]? = nil) {
+    let paths = candidatePaths ?? Self.defaultCandidatePaths
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       var loadedHandle: UnsafeMutableRawPointer?
       var loadedPath: String?
       var loadedSymbols: SymbolTable?
       var loadedVersion: String?
 
-      for path in candidatePaths {
+      for path in paths {
+        guard !path.isEmpty && !path.utf8.contains(0) else { continue }
         guard let h = unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL) else { continue }
         if let syms = unsafe Self.loadSymbols(from: h) {
           unsafe loadedHandle = h

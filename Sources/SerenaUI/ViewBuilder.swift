@@ -1,5 +1,5 @@
 private import SerenaCore
-private import SerenaRuntime
+internal import SerenaRuntime
 
 /// Result builder powering Serena's declarative View DSL using Swift 6 parameter packs.
 ///

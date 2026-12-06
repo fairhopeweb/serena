@@ -1,7 +1,6 @@
 private import SerenaCore
 public import SerenaHost
 private import SerenaInspector
-private import SerenaRuntime
 public import SerenaUI
 
 /// Typed errors thrown when parsing synthetic input replay scripts.
@@ -123,7 +122,7 @@ public enum ScriptReplay {
   }
 
   /// Replays `events` deterministically on `session`, advancing `VirtualClock` between timestamps.
-  @AppActor
+  @UIActor
   public static func replay<Root: View>(
     _ events: [ScriptEvent],
     on session: HeadlessSession<Root>,
@@ -142,7 +141,7 @@ public enum ScriptReplay {
 }
 
 extension ScriptReplay {
-  @AppActor
+  @UIActor
   private static func execute<Root: View>(
     _ action: ScriptAction,
     on session: HeadlessSession<Root>,

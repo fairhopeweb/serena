@@ -1,7 +1,7 @@
 public import SerenaCore
 public import SerenaHost
 public import SerenaMotion
-private import SerenaRuntime
+internal import SerenaRuntime
 public import SerenaText
 
 /// High-level semantic appearance mode for `Theme` and `UIEnvironment`.

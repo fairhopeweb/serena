@@ -7,6 +7,10 @@ public import SerenaMotion
 public import SerenaRuntime
 public import SerenaText
 
+/// Re-exported alias for `SerenaRuntime.AppActor` so downstream modules importing `SerenaUI` can
+/// annotate `@AppActor`-isolated APIs under `InternalImportsByDefault` across debug and WMO builds.
+public typealias UIActor = AppActor
+
 /// `@AppActor`-isolated reactive UI host connecting Serena's Swifty View DSL, SE-0506 per-subtree
 /// `Observation` invalidation, `AppSession` layout/text commits, `@RenderActor RenderPipeline`,
 /// `FocusStateMachine`, `SerenaEdit.TextEdit`, and `SemanticTree` inspection.

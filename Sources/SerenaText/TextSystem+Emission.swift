@@ -20,7 +20,7 @@ extension TextSystem {
     guard origin.x.isFinite && origin.y.isFinite && deviceScale.isFinite && deviceScale > 0.0 else {
       return []
     }
-    let face = resolveFont(for: style)
+    let defaultFace = resolveFont(for: style)
     let z = max(deviceScale, 0.25)
     var instances: [GPUInstance] = []
     let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
@@ -33,6 +33,7 @@ extension TextSystem {
         else {
           continue
         }
+        let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
         let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
         let outlineRecord = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
         let penX = origin.x + glyph.x * z
@@ -64,6 +65,23 @@ extension TextSystem {
       }
     }
     return instances
+  }
+
+  private func resolveGlyphFace(
+    glyph: PositionedGlyph,
+    style: TextStyle,
+    defaultFace: any FontFace
+  ) -> any FontFace {
+    if glyph.faceID != 0, let exact = fontFace(forID: glyph.faceID) {
+      return exact
+    }
+    if glyph.weight != style.weight || glyph.fontStyle != style.style {
+      var spanStyle = style
+      spanStyle.weight = glyph.weight
+      spanStyle.style = glyph.fontStyle
+      return resolveFont(for: spanStyle)
+    }
+    return defaultFace
   }
 
   /// Convenience helper laying out and emitting `GPUInstance` records in one call.

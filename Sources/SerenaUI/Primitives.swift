@@ -1,7 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 public import SerenaLayout
-private import SerenaRuntime
+internal import SerenaRuntime
 
 /// General-purpose container view backed by a flex column layout node.
 public struct Box<Content: View>: PrimitiveView, ViewLowerable {

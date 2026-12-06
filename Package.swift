@@ -33,6 +33,7 @@ let package = Package(
     .library(name: "SerenaRef", targets: ["SerenaRef"]),
     .library(name: "SerenaGPU", targets: ["SerenaGPU"]),
     .library(name: "SerenaText", targets: ["SerenaText"]),
+    .library(name: "SerenaImage", targets: ["SerenaImage"]),
     .library(name: "SerenaRuntime", targets: ["SerenaRuntime"]),
     .library(name: "SerenaA11y", targets: ["SerenaA11y"]),
     .library(name: "SerenaEdit", targets: ["SerenaEdit"]),
@@ -41,8 +42,10 @@ let package = Package(
     .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
+    .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
     .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
     .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
+    .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
@@ -91,7 +94,16 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "CSerenaFonts",
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "SerenaText",
+      dependencies: ["CSerenaFonts", "SerenaCore", "SerenaRender", "SerenaRef"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaImage",
       dependencies: ["SerenaCore", "SerenaRender", "SerenaRef"],
       swiftSettings: coreSwiftSettings
     ),
@@ -206,6 +218,30 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
+    // MARK: - Phase 7: Performance & allocation gates
+
+    .target(
+      name: "CSerenaAlloc",
+      publicHeadersPath: "include"
+    ),
+    .target(
+      name: "SerenaPerf",
+      dependencies: [
+        "CSerenaAlloc",
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaRef",
+        "SerenaGPU",
+        "SerenaText",
+        "SerenaImage",
+        "SerenaRuntime",
+        "SerenaUI",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+
     // MARK: - Umbrella framework module
 
     .target(
@@ -218,6 +254,7 @@ let package = Package(
         "SerenaRef",
         "SerenaGPU",
         "SerenaText",
+        "SerenaImage",
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaEdit",
@@ -226,11 +263,12 @@ let package = Package(
         "SerenaMacros",
         "SerenaInspector",
         "SerenaTooling",
+        "SerenaPerf",
       ],
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Sample Apps
+    // MARK: - Sample Apps & Benchmarks
 
     .executableTarget(
       name: "SerenaShowcase",
@@ -242,6 +280,12 @@ let package = Package(
       name: "SerenaAgentWorkspace",
       dependencies: ["Serena"],
       path: "Examples/SerenaAgentWorkspace",
+      swiftSettings: coreSwiftSettings
+    ),
+    .executableTarget(
+      name: "SerenaBench",
+      dependencies: ["SerenaPerf", "Serena"],
+      path: "Examples/SerenaBench",
       swiftSettings: coreSwiftSettings
     ),
 
@@ -280,6 +324,25 @@ let package = Package(
     .testTarget(
       name: "SerenaTextTests",
       dependencies: ["SerenaText", "SerenaRef", "SerenaRender", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaImageTests",
+      dependencies: ["SerenaImage", "SerenaRef", "SerenaRender", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaPerfTests",
+      dependencies: [
+        "SerenaPerf",
+        "SerenaCore",
+        "SerenaMotion",
+        "SerenaLayout",
+        "SerenaRender",
+        "SerenaGPU",
+        "SerenaRuntime",
+        "SerenaUI",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(

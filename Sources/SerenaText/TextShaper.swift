@@ -4,6 +4,7 @@ public import SerenaCore
 @frozen
 public struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var glyphID: UInt32
+  public var faceID: UInt64
   public var cluster: Int
   public var byteLength: UInt8
   public var xAdvance: Float
@@ -25,9 +26,11 @@ public struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
     yOffset: Float = 0,
     isWhitespace: Bool = false,
     isLineBreak: Bool = false,
-    spanIndex: Int = -1
+    spanIndex: Int = -1,
+    faceID: UInt64 = 0
   ) {
     self.glyphID = glyphID
+    self.faceID = faceID
     self.cluster = cluster
     self.byteLength = byteLength
     self.xAdvance = xAdvance
@@ -123,7 +126,7 @@ public struct ShapedParagraph: Sendable, Equatable {
 }
 
 /// Resolved effective inline style for a single run segment.
-private struct ResolvedSpanStyle: Equatable {
+struct ResolvedSpanStyle: Equatable {
   var fontSize: Float
   var weight: FontWeight
   var fontStyle: FontStyle
@@ -134,9 +137,9 @@ private struct ResolvedSpanStyle: Equatable {
   var spanIndex: Int
 }
 
-/// Pure-Swift text shaper with UAX #9 BiDi detection/run reversal, kerning, and UAX #14 line breaks.
+/// Pure-Swift text shaper with UAX #9 BiDi detection, kerning, and UAX #14 line breaks.
 public enum TextShaper {
-  /// Detects base paragraph direction using UAX #9 rules P2/P3 (first strong scalar outside isolates).
+  /// Detects base paragraph direction using UAX #9 rules P2/P3 (first strong outside isolates).
   public static func detectBaseDirection(
     _ text: String,
     requested: BaseDirection = .auto
@@ -172,12 +175,18 @@ public enum TextShaper {
   /// Shapes `text` with optional rich inline `spans` against `face` in logical order.
   ///
   /// Runs break at mandatory line breaks (coalescing CRLF into a single break glyph), style
-  /// boundaries, and directional boundaries; per-line UAX #9 L2 visual reordering happens post-wrap.
+  /// boundaries, and directional boundaries; per-line UAX #9 L2 visual reversal happens post-wrap.
+  /// Optional `faceResolver` resolves span-level `weight`/`style` overrides, `fallbackFaces`
+  /// provides per-cluster `.notdef` fallback, and `backend` selects pure-Swift or HarfBuzz shaping.
   public static func shape(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle,
-    face: any FontFace
+    face: any FontFace,
+    fallbackFaces: [any FontFace] = [],
+    faceResolver: ((FontWeight, FontStyle) -> any FontFace)? = nil,
+    fallbackResolver: ((FontWeight, FontStyle, any FontFace) -> [any FontFace])? = nil,
+    backend: any TextShaperBackend = PureSwiftShaperBackend()
   ) -> ShapedParagraph {
     let baseDir = detectBaseDirection(text, requested: style.direction)
     let breaks = findBreakOpportunities(in: text)
@@ -213,11 +222,16 @@ public enum TextShaper {
         }
         runEnd = cursor
       }
+      let runFace = faceResolver?(runStyle.weight, runStyle.fontStyle) ?? face
+      let runFallbacks =
+        fallbackResolver?(runStyle.weight, runStyle.fontStyle, runFace) ?? fallbackFaces
       let run = shapeSingleRun(
         scalars: scalarEntries[runStart..<runEnd],
         direction: dir,
         runStyle: runStyle,
-        face: face
+        face: runFace,
+        fallbackFaces: runFallbacks,
+        backend: backend
       )
       runs.append(run)
       runStart = runEnd
@@ -231,7 +245,7 @@ public enum TextShaper {
     )
   }
 
-  /// UAX #14-style line-break opportunity scanner returning UTF-8 byte offsets after breakable points.
+  /// UAX #14-style line-break scanner returning UTF-8 byte offsets after breakable points.
   public static func findBreakOpportunities(in text: String) -> [BreakOpportunity] {
     let scalars = collectScalars(in: text)
     guard !scalars.isEmpty else { return [] }
@@ -292,7 +306,7 @@ public enum TextShaper {
 extension TextShaper {
   // MARK: - Internal Shaping Helpers
 
-  private struct ScalarEntry {
+  struct ScalarEntry {
     let scalar: Unicode.Scalar
     let byteStart: Int
     let byteEnd: Int
@@ -368,87 +382,7 @@ extension TextShaper {
     return styles
   }
 
-  private static func shapeSingleRun(
-    scalars: ArraySlice<ScalarEntry>,
-    direction: TextDirection,
-    runStyle: ResolvedSpanStyle,
-    face: any FontFace
-  ) -> ShapedRun {
-    let scale = face.metrics.scale(forFontSize: runStyle.fontSize)
-    let safeLetterSpacing = runStyle.letterSpacing.isFinite ? runStyle.letterSpacing : 0.0
-    var glyphs: [ShapedGlyph] = []
-    glyphs.reserveCapacity(scalars.count)
-    var prevGID: UInt32?
-    var totalAdvance: Float = 0.0
-
-    var idx = scalars.startIndex
-    while idx < scalars.endIndex {
-      let entry = scalars[idx]
-      let sc = entry.scalar
-      if isLineBreakScalar(sc) {
-        let nextIdx = scalars.index(after: idx)
-        let isCRLF =
-          sc.value == 0x000D && nextIdx < scalars.endIndex
-          && scalars[nextIdx].scalar.value == 0x000A
-        let endByte = isCRLF ? scalars[nextIdx].byteEnd : entry.byteEnd
-        let byteLen = UInt8(min(max(endByte - entry.byteStart, 0), 255))
-        glyphs.append(
-          ShapedGlyph(
-            glyphID: 0, cluster: entry.byteStart, byteLength: byteLen, xAdvance: 0,
-            isWhitespace: true, isLineBreak: true, spanIndex: runStyle.spanIndex
-          )
-        )
-        prevGID = nil
-        idx = isCRLF ? scalars.index(after: nextIdx) : nextIdx
-        continue
-      }
-
-      let whitespace = isBreakableSpace(sc) || sc.value == 0x00A0
-      let gid = face.glyphID(for: sc)
-      if let prev = prevGID, !glyphs.isEmpty {
-        let kern = face.kerning(left: prev, right: gid) * scale
-        if kern.isFinite {
-          glyphs[glyphs.count - 1].xAdvance += kern
-          totalAdvance += kern
-        }
-      }
-      let rawAdv = face.advanceWidth(for: gid) * scale + safeLetterSpacing
-      let adv = rawAdv.isFinite ? rawAdv : 0.0
-      let byteLen = UInt8(min(max(entry.byteEnd - entry.byteStart, 1), 255))
-      glyphs.append(
-        ShapedGlyph(
-          glyphID: gid,
-          cluster: entry.byteStart,
-          byteLength: byteLen,
-          xAdvance: adv,
-          isWhitespace: whitespace,
-          isLineBreak: false,
-          spanIndex: runStyle.spanIndex
-        )
-      )
-      totalAdvance += adv
-      prevGID = gid
-      idx = scalars.index(after: idx)
-    }
-
-    let rangeStart = scalars.first?.byteStart ?? 0
-    let rangeEnd = scalars.last?.byteEnd ?? rangeStart
-    return ShapedRun(
-      textRange: rangeStart..<rangeEnd,
-      direction: direction,
-      fontSize: runStyle.fontSize,
-      weight: runStyle.weight,
-      fontStyle: runStyle.fontStyle,
-      color: runStyle.color,
-      underline: runStyle.underline,
-      strikethrough: runStyle.strikethrough,
-      letterSpacing: safeLetterSpacing,
-      glyphs: glyphs,
-      totalAdvance: totalAdvance
-    )
-  }
-
-  private static func isLineBreakScalar(_ sc: Unicode.Scalar) -> Bool {
+  static func isLineBreakScalar(_ sc: Unicode.Scalar) -> Bool {
     sc.value == 0x000D || isMandatoryBreak(sc)
   }
 

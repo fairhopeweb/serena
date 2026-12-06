@@ -4,6 +4,7 @@ public import SerenaCore
 @frozen
 public struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
   public var glyphID: UInt32
+  public var faceID: UInt64
   public var cluster: Int
   public var x: Float
   public var baselineY: Float
@@ -27,9 +28,11 @@ public struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
     weight: FontWeight,
     fontStyle: FontStyle,
     underline: Bool = false,
-    strikethrough: Bool = false
+    strikethrough: Bool = false,
+    faceID: UInt64 = 0
   ) {
     self.glyphID = glyphID
+    self.faceID = faceID
     self.cluster = cluster
     self.x = x
     self.baselineY = baselineY

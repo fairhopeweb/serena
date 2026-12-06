@@ -30,6 +30,8 @@ struct SFNTTestBuilder {
   var useCmapFormat12: Bool = false
   var glyphs: [GlyphEntry] = []
   var kernPairs: [(left: UInt16, right: UInt16, value: Int16)] = []
+  var compoundExtraFlags: UInt16 = 0
+  var extraTables: [(tag: String, data: [UInt8])] = []
 
   func build() -> [UInt8] {
     let numGlyphs = UInt16(glyphs.count)
@@ -48,6 +50,7 @@ struct SFNTTestBuilder {
     if !kernPairs.isEmpty {
       tables.append(("kern", buildKern()))
     }
+    tables.append(contentsOf: extraTables)
     tables.sort { $0.tag < $1.tag }
 
     var out: [UInt8] = []
@@ -262,7 +265,7 @@ struct SFNTTestBuilder {
     appendInt16(1_000, to: &out)
     appendInt16(800, to: &out)
     for (idx, comp) in components.enumerated() {
-      var flags: UInt16 = 0x0001 | 0x0002  // ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES
+      var flags: UInt16 = 0x0001 | 0x0002 | compoundExtraFlags  // WORDS | XY_VALUES
       if idx + 1 < components.count { flags |= 0x0020 }  // MORE_COMPONENTS
       if comp.scaleF2Dot14 != nil { flags |= 0x0008 }  // WE_HAVE_A_SCALE
       appendUInt16(flags, to: &out)

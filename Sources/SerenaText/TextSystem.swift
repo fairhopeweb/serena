@@ -4,6 +4,8 @@ public import SerenaRef
 /// Tier-1 cache key for shaped paragraphs (width-, alignment-, and maxLines-independent).
 public struct ShapeCacheKey: Sendable, Equatable, Hashable {
   public var faceID: UInt64
+  public var registryGeneration: UInt64
+  public var shaperBackendName: String
   public var text: String
   public var spans: [TextSpan]
   public var fontFamily: String
@@ -16,8 +18,17 @@ public struct ShapeCacheKey: Sendable, Equatable, Hashable {
   public var underline: Bool
   public var strikethrough: Bool
 
-  public init(text: String, spans: [TextSpan], style: TextStyle, faceID: UInt64 = 0) {
+  public init(
+    text: String,
+    spans: [TextSpan],
+    style: TextStyle,
+    faceID: UInt64 = 0,
+    registryGeneration: UInt64 = 0,
+    shaperBackendName: String = ""
+  ) {
     self.faceID = faceID
+    self.registryGeneration = registryGeneration
+    self.shaperBackendName = shaperBackendName
     self.text = text
     self.spans = spans
     self.fontFamily = style.fontFamily
@@ -116,20 +127,36 @@ public struct TextSystem: ~Copyable, Sendable {
   public var outlineStore: WindfoilOutlineStore
   public var packedOutlineStore: WindfoilPackedStore
   public let cacheBudget: TextCacheBudget
+  public let useBundledFonts: Bool
+  public private(set) var shaperBackend: any TextShaperBackend
+  public private(set) var registryGeneration: UInt64 = 0
   public private(set) var stats: TextCacheStats = TextCacheStats()
 
   private var fonts: [any FontFace]
+  private let userFontStartIndex: Int
+  private var fallbackFonts: [any FontFace] = []
+  private var facesByID: [UInt64: any FontFace] = [:]
   private var shapeCache: [ShapeCacheKey: TimedEntry<ShapedParagraph>] = [:]
   private var layoutCache: [WrapCacheKey: TimedEntry<TextLayout>] = [:]
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
   private var accessTick: UInt64 = 0
 
+  /// Returns `HarfBuzzShaperBackend` when `libharfbuzz` is available on the host, or
+  /// `PureSwiftShaperBackend` otherwise.
+  public static func defaultShaperBackend() -> any TextShaperBackend {
+    HarfBuzzDynamicLoader.shared.isAvailable ? HarfBuzzShaperBackend() : PureSwiftShaperBackend()
+  }
+
   public init(
+    useBundledFonts: Bool = true,
     cacheBudget: TextCacheBudget = TextCacheBudget(),
     atlasPageSize: Int = R8GlyphAtlas.defaultPageSize,
-    atlasByteBudget: Int = R8GlyphAtlas.defaultByteBudget
+    atlasByteBudget: Int = R8GlyphAtlas.defaultByteBudget,
+    shaperBackend: any TextShaperBackend = Self.defaultShaperBackend()
   ) {
+    self.useBundledFonts = useBundledFonts
     self.cacheBudget = cacheBudget
+    self.shaperBackend = shaperBackend
     self.atlas = R8GlyphAtlas(
       pageWidth: atlasPageSize,
       pageHeight: atlasPageSize,
@@ -137,46 +164,70 @@ public struct TextSystem: ~Copyable, Sendable {
     )
     self.outlineStore = WindfoilOutlineStore()
     self.packedOutlineStore = WindfoilPackedStore()
-    self.fonts = [
+
+    var initialFonts: [any FontFace] = [
       EmbeddedVectorFont.sansRegular,
       EmbeddedVectorFont.sansBold,
       EmbeddedVectorFont.monoRegular,
       EmbeddedVectorFont.monoBold,
     ]
+    if useBundledFonts {
+      initialFonts.append(contentsOf: BundledFonts.allFaces)
+    }
+    self.fonts = initialFonts
+    self.userFontStartIndex = initialFonts.count
+    for face in initialFonts {
+      self.facesByID[face.faceID] = face
+    }
   }
 
   /// Registers an additional font face (such as an `SFNTFontFace` parsed from `.ttf` bytes) and
   /// invalidates cached shapes and layouts so subsequent queries resolve the new face cleanly.
   public mutating func registerFont(_ face: any FontFace) {
     fonts.append(face)
+    facesByID[face.faceID] = face
+    registryGeneration &+= 1
+    invalidateTextCaches()
+  }
+
+  /// Registers a high-priority fallback font face consulted per cluster whenever the primary face
+  /// returns `.notdef` (glyph ID `0`) for a non-whitespace scalar.
+  public mutating func registerFallbackFont(_ face: any FontFace) {
+    fallbackFonts.append(face)
+    facesByID[face.faceID] = face
+    registryGeneration &+= 1
+    invalidateTextCaches()
+  }
+
+  /// Replaces the active shaping backend and invalidates cached shapes and layouts.
+  public mutating func setShaperBackend(_ backend: any TextShaperBackend) {
+    shaperBackend = backend
+    registryGeneration &+= 1
+    invalidateTextCaches()
+  }
+
+  /// Looks up any registered primary, bundled, embedded, or fallback `FontFace` by its `faceID`.
+  public func fontFace(forID faceID: UInt64) -> (any FontFace)? {
+    facesByID[faceID]
+  }
+
+  /// Resolves the best matching registered font face for `style` (newer registrations win ties).
+  public func resolveFont(for style: TextStyle) -> any FontFace {
+    Self.resolveFont(
+      for: style,
+      fonts: fonts,
+      userFontStartIndex: userFontStartIndex,
+      useBundledFonts: useBundledFonts
+    )
+  }
+
+  private mutating func invalidateTextCaches() {
     shapeCache.removeAll(keepingCapacity: true)
     layoutCache.removeAll(keepingCapacity: true)
     stats.shapeEntries = 0
     stats.layoutEntries = 0
     stats.shapeBytes = 0
     stats.layoutBytes = 0
-  }
-
-  /// Resolves the best matching registered font face for `style` (newer registrations win ties).
-  public func resolveFont(for style: TextStyle) -> any FontFace {
-    let targetFamily = style.fontFamily.lowercased()
-    var bestFace: any FontFace = fonts[0]
-    var bestScore = Int.max
-
-    for face in fonts {
-      let familyMatch = face.familyName.lowercased() == targetFamily
-      let monoFallback =
-        !familyMatch && targetFamily.contains("mono") && face.metrics.isMonospace
-      let familyPenalty = familyMatch ? 0 : (monoFallback ? 500 : 10_000)
-      let weightPenalty = abs(Int(face.weight.rawValue) - Int(style.weight.rawValue))
-      let stylePenalty = face.fontStyle == style.style ? 0 : 150
-      let score = familyPenalty + weightPenalty + stylePenalty
-      if score <= bestScore {
-        bestScore = score
-        bestFace = face
-      }
-    }
-    return bestFace
   }
 
   /// Shapes or retrieves the cached tier-1 `ShapedParagraph` for `(text, spans, style)`.
@@ -186,7 +237,14 @@ public struct TextSystem: ~Copyable, Sendable {
     style: TextStyle = TextStyle()
   ) -> ShapedParagraph {
     let face = resolveFont(for: style)
-    let key = ShapeCacheKey(text: text, spans: spans, style: style, faceID: face.faceID)
+    let key = ShapeCacheKey(
+      text: text,
+      spans: spans,
+      style: style,
+      faceID: face.faceID,
+      registryGeneration: registryGeneration,
+      shaperBackendName: shaperBackend.backendName
+    )
     return lookupOrShape(key: key, text: text, spans: spans, style: style, face: face)
   }
 
@@ -200,7 +258,14 @@ public struct TextSystem: ~Copyable, Sendable {
     maxWidth: Float? = nil
   ) -> TextLayout {
     let face = resolveFont(for: style)
-    let shapeKey = ShapeCacheKey(text: text, spans: spans, style: style, faceID: face.faceID)
+    let shapeKey = ShapeCacheKey(
+      text: text,
+      spans: spans,
+      style: style,
+      faceID: face.faceID,
+      registryGeneration: registryGeneration,
+      shaperBackendName: shaperBackend.backendName
+    )
     let wrapKey = WrapCacheKey(shapeKey: shapeKey, maxWidth: maxWidth, style: style)
     accessTick &+= 1
 
@@ -251,7 +316,38 @@ extension TextSystem {
     }
 
     stats.shapeMisses += 1
-    let shaped = TextShaper.shape(text: text, spans: spans, style: style, face: face)
+    let snapshotFonts = fonts
+    let snapshotFallbacks = fallbackFonts
+    let userStart = userFontStartIndex
+    let bundled = useBundledFonts
+    let shaped = TextShaper.shape(
+      text: text,
+      spans: spans,
+      style: style,
+      face: face,
+      faceResolver: { weight, fontStyle in
+        var spanStyle = style
+        spanStyle.weight = weight
+        spanStyle.style = fontStyle
+        return Self.resolveFont(
+          for: spanStyle,
+          fonts: snapshotFonts,
+          userFontStartIndex: userStart,
+          useBundledFonts: bundled
+        )
+      },
+      fallbackResolver: { weight, _, runFace in
+        Self.fallbackChain(
+          weight: weight,
+          primary: runFace,
+          fallbackFonts: snapshotFallbacks,
+          fonts: snapshotFonts,
+          userFontStartIndex: userStart,
+          useBundledFonts: bundled
+        )
+      },
+      backend: shaperBackend
+    )
     insertShape(shaped, forKey: key)
     return shaped
   }

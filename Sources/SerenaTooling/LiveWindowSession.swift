@@ -3,7 +3,6 @@ private import SerenaGPU
 public import SerenaHost
 public import SerenaInspector
 internal import SerenaLayout
-internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
 private import UnixSignals
@@ -48,7 +47,7 @@ public enum LiveWindowSession {
 
   /// Opens a live desktop window on OS Thread 0, runs the zero-CPU idle + smooth animation loop,
   /// and tears down services, GPU swapchain surface, and OS window in strict reverse order.
-  @AppActor
+  @UIActor
   public static func run<Root: View>(
     config: LiveWindowConfig = LiveWindowConfig(),
     knobs: InspectorKnobStore = InspectorKnobStore(),
@@ -57,7 +56,7 @@ public enum LiveWindowSession {
     windowFactory: WindowFactory? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
-    makeRoot: @escaping @AppActor () -> Root
+    makeRoot: @escaping @UIActor () -> Root
   ) async throws -> LiveWindowStats {
     let window = try await openWindowOnMainActor(config: config, windowFactory: windowFactory)
     let initialState = window.windowState

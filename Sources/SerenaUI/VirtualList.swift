@@ -1,7 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaLayout
-private import SerenaRuntime
+internal import SerenaRuntime
 
 /// High-scale virtualized vertical list materializing only visible + overscan rows in O(1) time.
 ///
