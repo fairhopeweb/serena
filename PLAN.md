@@ -113,3 +113,123 @@ Detailed technical specifications and spike designs live in [`research/06-phases
    - Build one real, interactive, networked app using `SerenaKit` + `AsyncHTTPClient` + `SwiftNIO` (for example, a live local Git/PR diff & coding-agent workspace that reads real repos/diffs and talks to real HTTP/JSON-RPC APIs), running natively on Linux and macOS with full `--snap`/`--tree`/`--inspector-sock` agent verification.
 
 **Exit Gate:** Flagship app runs interactively on macOS and Linux with live WebGPU rendering, Inter/Mono typography, `SerenaKit` components, real `accesskit-c` screen-reader tree, live `SerenaInspector`, and green cross-platform CI.
+
+---
+
+## Next Horizon: Phases 9–13
+
+Detailed technical specifications, complete Phase 0–8 `SerenaUI` primitive inventory, and architecture designs live in [`research/07-phases-9-to-13-primitives-metal-and-polish.md`](research/07-phases-9-to-13-primitives-metal-and-polish.md).
+
+### Target Budgets (Phases 9–13)
+
+| Metric | Target | Gate Phase |
+|---|---|---|
+| Rich `Text(spans:)` & GPU `ImageView`/`IconView` parity | Zero collapsed code-token spaces; real GPU-textured SVG/PNG/JPEG/WebP images (`maxChannelDelta <= 2` vs. `SerenaRef`) | Phase 9 |
+| Variable-height 1M-row `List` (`LazyVStack` / Fenwick index) | `O(log N)` scroll seek (`p95 <= 1.0 ms`), `<= 40` realized rows, **0 `@AppActor` commits per intra-window scroll frame** at 120 Hz | Phase 10 |
+| `ScrollView` 2.0 inertial scroll & sticky headers | 120 Hz `@RenderActor`-driven `ScrollPhysics` + GPU sticky headers, `0` steady-frame heap allocations | Phase 10 |
+| Native Metal (`SerenaMetal`) vs. `SerenaRef` & `wgpu-native` | `maxChannelDelta <= 1`, cold start `< 5 ms`, idle RSS `<= 20 MiB` (eliminating ~31 MiB `wgpu-native` footprint on macOS) | Phase 12 |
+| Multi-platform CI | Green Linux (`x86_64` + Lavapipe + `swiftlint` + release bench), macOS (`arm64` Metal + `SerenaMetal` + SDL3), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 13 |
+
+---
+
+### Phase 9 — End-to-End Engine Wiring & Visual Craft Polish (`SerenaText` + `SerenaRuntime` + `SerenaUI` + `SerenaKit`)
+
+**Goal:** Close every real wiring and visual gap surfaced by auditing the Phase 0–8 stack and inspecting rendered `serena-studio` screenshots before expanding the DSL surface or building native Metal.
+
+**Order of work:**
+1. **Rich `Text(spans:)` End-to-End Pipeline:**
+   - Extend `SerenaUI.Text` -> `NodeDescriptor` -> `AppSession` -> `TextSystem` -> `RenderPipeline` to carry multi-color, multi-weight, multi-style `[TextSpan]` runs inside a single `TextLayout`.
+   - Refactor `SerenaKit`'s `CodeView`, `SplitDiffView`, and `MarkdownView` to emit rich `Text(spans:)` lines/paragraphs instead of per-token `HStack`s — fixing whitespace-token collapse in code/diffs, enabling true inline wrapping for Markdown bold/italic/code/links, and cutting layout node counts ~10×.
+2. **End-to-End `ImageView` & GPU-Textured SVG `IconView`:**
+   - Wire `SerenaImage.ImageAtlas` + `ImageCache` (`PNG`/`JPEG`/`WebP`/`SVG` + linear-light mipmaps) through `AppSession` -> `SceneCommit` -> `RenderPipeline` -> `SerenaGPUBackend.registerImage` / `replaceImage` -> `GPUInstance.image`.
+   - Add `SerenaUI.Image` (`contentMode: .fit / .fill / .stretch`, corner radii, tint, async off-UI decoding placeholder) and upgrade `SerenaKit.IconGlyphView` from letter badges (`[D]`/`[Y]`/`[*]`) to crisp GPU-textured SVG vector icons.
+3. **Interactive Text Hit-Testing & GPU `ScrollFade` Masks:**
+   - Add `TextLayout.hitTest(point:) -> Int` (UTF-8 byte offset) and `caretRect(forByteOffset:)` / `selectionRects(for:)` in `SerenaText`, wiring mouse click-to-place caret, double-click word select, triple-click line select, and drag selection into `TextField`, `CodeView`, and `MarkdownView`.
+   - Wire `ScrollFade` directly onto `GPUInstance.fade` packed f16 soft-edge clip ramps on GPU instead of opaque overlay strips.
+4. **Live Accessibility Wiring & Public Environment Theme Propagation:**
+   - Attach `AccessKitLiveDriver` inside `LiveWindowSession` so live OS windows publish incremental trees and route OS screen-reader actions straight into `SerenaAppHost.invokeSemanticAction`.
+   - Expose public theme/environment override hooks so toggling Light/Dark re-themes every descendant `SerenaUI` and `SerenaKit` view uniformly.
+
+**Exit Gate:** Fresh visual inspection of `serena-studio`, `serena-showcase`, and `serena-agent-workspace` PNGs confirms accurate syntax-highlighted spacing, real GPU-textured SVG icons & images, click-and-drag text selection tests pass, and `ScrollFade` renders analytic soft edges on both Metal and Lavapipe Vulkan.
+
+---
+
+### Phase 10 — SwiftUI-Grade Base Primitives, High-Performance `List` / `ScrollView`, & Ergonomics (`SerenaUI`)
+
+**Goal:** Give Serena the base building blocks SwiftUI developers expect—without SwiftUI's compile-time generic blowup or layout slowness—centered on a best-in-class 120 Hz `ScrollView` 2.0 and variable-height 1M-row `List` / `LazyVStack` / `LazyHStack` / `LazyVGrid`.
+
+**Order of work:**
+1. **`ScrollView` 2.0 (Auto-Measured, 120 Hz Native Physics, Programmatic Control):**
+   - Auto-measure viewport and content extents directly from `LayoutStore` (no manual `viewportHeight` / `scrollOffset` plumbing).
+   - Add `ScrollPosition`, `ScrollViewReader` (`scrollTo(id:anchor:animated:)`), `.onScrollGeometryChange`, `.scrollIndicators(.automatic / .visible / .hidden)` with built-in auto-fading `Scrollbar` + GPU `ScrollFade` edges, nested scroll handoff, and `.scrollTargetBehavior(.paging / .viewAligned)`.
+   - Keep inertial scrolling and rubber-band overscroll 100% on `@RenderActor` (`ScrollPhysics`) at 120 Hz with **0 `@AppActor` commits** during steady scrolling.
+2. **Ultra-High-Performance `List`, `LazyVStack`, `LazyHStack`, & `LazyVGrid`:**
+   - Implement a `UniqueArray`-backed **Fenwick tree (Binary Indexed Tree)** height/offset index supporting **1,000,000+ variable-height rows** with `O(log N)` offset-to-index lookup, `O(log N)` measured-height updates, `O(1)` materialized visible + overscan windowing, and **anchor-stable height adjustment** (zero scroll jump when variable-height rows measure on mount!).
+   - Support **`Section(header:footer:)`** with **GPU-pinned sticky section headers** computed on `@RenderActor` at 120 Hz.
+   - Add built-in single/multi-row selection (`selection: Binding<Set<ID>>`), full keyboard navigation (`Up`/`Down`/`PageUp`/`PageDown`/`Home`/`End`, `Shift`-extend, `Cmd/Ctrl+A`), and window-boundary wakeups so intra-window scrolling requires **0 `@AppActor` commits**.
+3. **Essential SwiftUI Base Views, Shapes, & Controls:**
+   - **Controls:** `Slider` (spring thumb + lock-free `Live<Float>` drag), `Checkbox`, `RadioGroup`, `Picker` (`.segmented`, `.menu`, `.inline`), `Stepper`, `TextEditor` (multi-line `SerenaEdit` with scrolling, line wrapping, and mouse selection), `SecureField`, `Link`, `Label`, `ProgressView` (determinate bar & animated indeterminate spinner).
+   - **Shapes & Custom Drawing:** `Rectangle`, `RoundedRectangle`, `ContinuousRoundedRectangle` (squircle), `Circle`, `Capsule`, `Shape` protocol, and `Canvas` (low-level GPU primitive / path drawing context for charts, sparklines, waveforms, and custom graphics).
+   - **Layout & Composition Modifiers:** `Group`, `GeometryReader` + `.onGeometryChange`, `.background(alignment:) { ... }`, `.overlay(alignment:) { ... }`, `.clipped()`, `.zIndex(...)`, `.fixedSize()`, `.layoutPriority(...)`, `.safeAreaPadding(...)`.
+4. **State, Environment, Focus, & Structured-Concurrency Lifecycle Ergonomics:**
+   - `Binding<Value>` (ergonomic two-way state bindings cleanly interoperating with `@Observable` models).
+   - Extensible `EnvironmentKey` / `EnvironmentValues` / `@Environment(\.key)` / `.environment(\.key, value)` propagated during lowering (no global singletons).
+   - `@FocusState` / `.focused(_:equals:)` wired directly to `FocusStateMachine`.
+   - `.onAppear`, `.onDisappear`, and **`.task(id:)`** tied to `AppSession`'s retained node mount/unmount reconciliation (canceling in-flight structured `Task`s automatically when a view unmounts or its `id` changes!).
+
+**Exit Gate:** 1M variable-height row `List` benchmark passes `O(log N)` seek `<= 1.0 ms`, `<= 40` realized rows, and `0` `@AppActor` commits per intra-window 120 Hz scroll tick; sticky headers, `ScrollViewReader.scrollTo`, `Binding`/`EnvironmentValues`/`.task(id:)` cancellation, `Canvas`, `Slider`, `TextEditor`, and `Picker` all pass dedicated Swift Testing & visual PNG suites on macOS and Linux CI.
+
+---
+
+### Phase 11 — Live Interactive Desktop Soak, Frame-Time Telemetry, & GPU Profiling
+
+**Goal:** Make live interactive desktop windows rock-solid at 120 Hz on macOS and Linux, and produce hard profiler measurements of `wgpu-native` before writing native Metal.
+
+**Order of work:**
+1. **Live Window Soak & Multi-Window Shell (`SerenaHost`):**
+   - Shared `windowID`-keyed SDL3 event router supporting multiple concurrent windows (main window + floating popovers/tooltips/menus without event starvation).
+   - Tear-free Cocoa `SDL_EVENT_WINDOW_METAL_VIEW_RESIZED` live resize, trackpad momentum/pinch-zoom gestures, native OS file drag-and-drop (`SDL_EVENT_DROP_FILE`), and OS-native menu/shortcut bindings.
+2. **Live GPU & Frame-Stage Profiler (`SerenaPerf` + `SerenaInspector`):**
+   - Add WebGPU pass timestamp queries (`wgpuRenderPassEncoderWriteTimestamp`) and per-frame breakdown (view lower ms, layout ms, encode ms, upload ms, GPU pass ms, present ms, command buffers, live RSS).
+   - Expose `perf.metrics` over `SerenaInspector` UDS JSON-RPC and `--gpu-profile` in `serena-bench`.
+3. **Empirical Profiling Report (`research/08-metal-backend-profile.md`):**
+   - Record median-of-7 Apple Silicon numbers comparing CPU time, GPU pass time, cold-start latency, and RSS (~31 MiB `wgpu-native` delta) on `serena-studio` and 1,000 animated quads to set concrete Phase 12 targets.
+
+**Exit Gate:** Interactive soak passes on macOS Cocoa Metal and Linux Wayland/X11 with multi-window popovers, live resize, drag-and-drop, `perf.metrics` live telemetry, and signed-off profiling baseline for Phase 12.
+
+---
+
+### Phase 12 — Native Apple Metal Backend (`SerenaMetal`)
+
+**Goal:** Deliver a thin, direct native Apple Metal backend behind `SerenaRender.RenderBackend` (matching Rune's `research/34-own-gpu-plan.md`), cutting macOS/iOS RSS and per-frame driver overhead dramatically while preserving `wgpu-native` on Linux/Windows/Android.
+
+**Order of work:**
+1. **Isolated Apple-Only `CMetal` / `SerenaMetal` Target (`#if os(macOS) || os(iOS)`):**
+   - Zero `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, or `Combine` — narrow `@safe` Metal shim owning `MTLDevice`, `MTLCommandQueue`, `CAMetalLayer`, and `MTLHeap`/texture pools; completely excluded on Linux/Windows builds.
+2. **Direct Uber-SDF & Windfoil MSL Shaders + Precompiled `.metallib`:**
+   - Translate Serena's exact WGSL shaders (`Uber`, `Windfoil`, `Lcd`, `Pinned`, `LayerBlur`, `BackdropBlur`, `Springs`, `PresentBlit`) to MSL with bit-exact 128-byte `GPUInstance` & 32-byte `GlobalsUniform` ABI.
+   - Use unified-memory `MTLStorageModeShared` zero-copy staging, single `MTLCommandBuffer` per frame, pooled `RGBA16Float` layer targets, and scissored partial damage.
+3. **Pluggable Backend Selector:**
+   - `GPUExecutionMode` / `SERENA_GPU_BACKEND=metal|wgpu|ref` selects `SerenaMetal` automatically on macOS/iOS (`wgpu-native` opt-in for differential comparison) and `wgpu-native` on Linux Vulkan / Windows D3D12.
+
+**Exit Gate:** Differential **`SerenaMetal` vs. `SerenaRef` (`maxChannelDelta <= 1`)** and **`SerenaMetal` vs. `wgpu-native`** parity suites pass across all primitives, Windfoil outlines, layers, and blur; paired `serena-bench -c release` proves measurably lower cold-start latency (`< 5 ms`), lower per-frame CPU submit time, and lower RSS (`<= 20 MiB`) than `wgpu-native`.
+
+---
+
+### Phase 13 — Multi-Platform CI Matrix, `serena dev` Hot-Reload DX, & `v0.2` Release Readiness
+
+**Goal:** Prove portability across every Swift 6.4 target platform and deliver a turnkey developer + agent workflow.
+
+**Order of work:**
+1. **Full Multi-Platform CI Matrix (`.github/workflows/ci.yml`):**
+   - **Linux `x86_64`**: `swift:6.4` + Mesa Lavapipe Vulkan + `swiftlint --strict` + `-c release` build + `serena-bench --check-alloc`.
+   - **macOS `arm64`**: Swift 6.4 + `SerenaMetal` & `wgpu-native` Metal parity + `SDL3` dummy-driver suite.
+   - **Windows `x86_64`**: Swift 6.4 verifying `DedicatedThreadExecutor+Windows.swift` and core modules.
+   - **Android (LTS NDK 30) & Wasm32**: Cross-compile checks for pure-Swift core targets (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaImage`, `SerenaUI`).
+2. **Turnkey Developer & Agent Loop (`serena dev` & MCP Bridge):**
+   - Unified `serena dev` runner combining `< 50 ms` token hot-reload, `< 500 ms` staged `@c` dylib view-code hot-reload, and an auto-bound `SERENA_INSPECTOR_SOCK` + MCP stdio bridge so any coding agent can inspect, query layout, tune knobs, and capture frames from a live running app immediately.
+3. **Public API Audit, DocC Reference, & `v0.2.0` Tag:**
+   - Complete DocC documentation catalog, clean starter template (`serena init`), and tagged `v0.2.0` release.
+
+**Exit Gate:** All 4 CI platform tracks green on `main`, `serena dev` verified end-to-end on macOS and Linux, and `v0.2.0` ready to tag.
+
