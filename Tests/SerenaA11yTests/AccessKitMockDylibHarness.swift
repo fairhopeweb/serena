@@ -35,11 +35,24 @@
       let source = mockCSource(logPath: logPath, includeQueuedRaise: includeQueuedRaise)
       try writeFile(path: sourcePath, content: source)
 
-      let exitCode = runCompiler(
-        args: ["cc", "-shared", "-fPIC", "-O1", "-o", dylibPath, sourcePath]
-      )
+      let exitCode = compileSharedLibrary(dylibPath: dylibPath, sourcePath: sourcePath)
       #expect(exitCode == 0, "Failed to compile mock AccessKit dylib")
       return (dylibPath, logPath, sourcePath)
+    }
+
+    private static func compileSharedLibrary(dylibPath: String, sourcePath: String) -> Int32 {
+      var lastStatus: Int32 = -1
+      for compiler in ["clang", "cc"] {
+        let status = runCompiler(
+          executable: compiler,
+          args: [compiler, "-shared", "-fPIC", "-O1", "-o", dylibPath, sourcePath]
+        )
+        if status == 0 {
+          return 0
+        }
+        lastStatus = status
+      }
+      return lastStatus
     }
 
     static func cleanup(paths: [String]) {
@@ -83,7 +96,7 @@
       }
     }
 
-    private static func runCompiler(args: [String]) -> Int32 {
+    private static func runCompiler(executable: String, args: [String]) -> Int32 {
       let envStrings = [
         "PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
         "TMPDIR=/tmp",
@@ -93,7 +106,9 @@
       var cEnv = unsafe makeCStringArray(envStrings)
       defer { unsafe freeCStringArray(cEnv) }
       var pid: pid_t = 0
-      let spawnStatus = unsafe posix_spawnp(&pid, "cc", nil, nil, &cArgs, &cEnv)
+      let spawnStatus = executable.withCString { cExec in
+        unsafe posix_spawnp(&pid, cExec, nil, nil, &cArgs, &cEnv)
+      }
       guard spawnStatus == 0 else { return spawnStatus }
       var waitStatus: Int32 = 0
       _ = unsafe waitpid(pid, &waitStatus, 0)
