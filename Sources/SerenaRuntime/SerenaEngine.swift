@@ -5,6 +5,19 @@ import SerenaMotion
 import SerenaRef
 public import SerenaText
 
+/// Deterministic mount/unmount node ID transitions computed on each `AppSession` commit.
+public struct CommitLifecycleDiff: Sendable, Equatable {
+  /// Newly mounted node IDs in deterministic pre-order traversal order.
+  public let mounted: [NodeID]
+  /// Newly unmounted node IDs sorted ascending by `rawValue`.
+  public let unmounted: [NodeID]
+
+  public init(mounted: [NodeID], unmounted: [NodeID]) {
+    self.mounted = mounted
+    self.unmounted = unmounted
+  }
+}
+
 internal struct CachedTextSpec: Equatable {
   let text: String
   let style: TextStyle
@@ -30,6 +43,7 @@ internal struct CommitBuilderState {
 public final class AppSession {
   public let pipeline: RenderPipeline
   public private(set) var commitCount: UInt64 = 0
+  public private(set) var lastLifecycleDiff = CommitLifecycleDiff(mounted: [], unmounted: [])
   public var clearColor: Color
   public var glyphRenderMode: GlyphRenderMode
 
@@ -43,6 +57,7 @@ public final class AppSession {
   internal var hasUploadedImageAtlas = false
   internal var lastStandaloneImageKeys: [ImageKey] = []
   private var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
+  private var lastMountedNodeIDs: Set<NodeID> = []
   private var gridTemplateNodeIDs: Set<NodeID> = []
   internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
   private var lastRects: [NodeID: LayoutRect] = [:]
@@ -190,36 +205,24 @@ public final class AppSession {
     let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
 
     var seenNodeIDs: Set<NodeID> = []
+    var preOrderNodeIDs: [NodeID] = []
     var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
     let rootLayoutID = reconcileNode(
-      root, seenNodeIDs: &seenNodeIDs, textByLayoutID: &textByLayoutID
+      root,
+      seenNodeIDs: &seenNodeIDs,
+      preOrderNodeIDs: &preOrderNodeIDs,
+      textByLayoutID: &textByLayoutID
     )
+    updateLifecycleDiff(preOrder: preOrderNodeIDs, seen: seenNodeIDs)
     pruneRemovedNodes(keeping: seenNodeIDs)
 
     textSystem.atlas.beginFrame()
     if let rootLayoutID {
-      layoutStore.computeLayout(
-        root: rootLayoutID,
-        availableWidth: safeViewport.x,
-        availableHeight: safeViewport.y
-      ) { layoutID, availableWidth, _ in
-        guard let spec = textByLayoutID[layoutID] else {
-          return .zero
-        }
-        if spec.spans.isEmpty {
-          return textSystem.measure(
-            text: spec.text,
-            style: spec.style,
-            maxWidth: availableWidth
-          )
-        }
-        return textSystem.measure(
-          text: spec.text,
-          style: spec.style,
-          maxWidth: availableWidth,
-          spans: spec.spans
-        )
-      }
+      computeCommitLayout(
+        rootLayoutID: rootLayoutID,
+        viewport: safeViewport,
+        textByLayoutID: textByLayoutID
+      )
     }
 
     lastRects.removeAll(keepingCapacity: true)
@@ -275,14 +278,51 @@ extension AppSession {
     return ([], atlasRevision)
   }
 
+  private func computeCommitLayout(
+    rootLayoutID: LayoutNodeID,
+    viewport: SIMD2<Float>,
+    textByLayoutID: [LayoutNodeID: CachedTextSpec]
+  ) {
+    layoutStore.computeLayout(
+      root: rootLayoutID,
+      availableWidth: viewport.x,
+      availableHeight: viewport.y
+    ) { layoutID, availableWidth, _ in
+      guard let spec = textByLayoutID[layoutID] else {
+        return .zero
+      }
+      if spec.spans.isEmpty {
+        return textSystem.measure(text: spec.text, style: spec.style, maxWidth: availableWidth)
+      }
+      return textSystem.measure(
+        text: spec.text,
+        style: spec.style,
+        maxWidth: availableWidth,
+        spans: spec.spans
+      )
+    }
+  }
+
+  private func updateLifecycleDiff(preOrder: [NodeID], seen: Set<NodeID>) {
+    let mounted = preOrder.filter { !lastMountedNodeIDs.contains($0) }
+    let unmounted =
+      lastMountedNodeIDs
+      .filter { !seen.contains($0) }
+      .sorted { $0.rawValue < $1.rawValue }
+    lastMountedNodeIDs = seen
+    lastLifecycleDiff = CommitLifecycleDiff(mounted: mounted, unmounted: unmounted)
+  }
+
   private func reconcileNode(
     _ node: NodeDescriptor,
     seenNodeIDs: inout Set<NodeID>,
+    preOrderNodeIDs: inout [NodeID],
     textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
   ) -> LayoutNodeID? {
     guard seenNodeIDs.insert(node.id).inserted else {
       return nil
     }
+    preOrderNodeIDs.append(node.id)
     let layoutID: LayoutNodeID
     if let existing = layoutIDByNodeID[node.id] {
       layoutID = existing
@@ -314,7 +354,10 @@ extension AppSession {
     childLayoutIDs.reserveCapacity(node.children.count)
     for child in node.children {
       if let childID = reconcileNode(
-        child, seenNodeIDs: &seenNodeIDs, textByLayoutID: &textByLayoutID
+        child,
+        seenNodeIDs: &seenNodeIDs,
+        preOrderNodeIDs: &preOrderNodeIDs,
+        textByLayoutID: &textByLayoutID
       ) {
         childLayoutIDs.append(childID)
       }
@@ -463,48 +506,6 @@ extension AppSession {
       )
     )
     return payloadIndex
-  }
-
-  private func makeScrollSpec(for node: NodeDescriptor, rect: LayoutRect) -> ScrollSpec? {
-    guard node.scrollEnabled else {
-      return nil
-    }
-    var maxRight = Double(Self.finiteNonNegative(rect.width))
-    var maxBottom = Double(Self.finiteNonNegative(rect.height))
-    let padRight = Double(
-      Self.finiteNonNegative(node.style.padding.right)
-        + Self.finiteNonNegative(node.style.border.right)
-    )
-    let padBottom = Double(
-      Self.finiteNonNegative(node.style.padding.bottom)
-        + Self.finiteNonNegative(node.style.border.bottom)
-    )
-    for child in node.children where child.style.display != .none {
-      guard let childLayoutID = layoutIDByNodeID[child.id] else {
-        continue
-      }
-      let childRect = layoutStore.absoluteLayout(of: childLayoutID)
-      let relRight =
-        Double(childRect.x + childRect.width - rect.x)
-        + Double(Self.finiteNonNegative(child.style.margin.right)) + padRight
-      let relBottom =
-        Double(childRect.y + childRect.height - rect.y)
-        + Double(Self.finiteNonNegative(child.style.margin.bottom)) + padBottom
-      if relRight.isFinite {
-        maxRight = max(maxRight, relRight)
-      }
-      if relBottom.isFinite {
-        maxBottom = max(maxBottom, relBottom)
-      }
-    }
-    return ScrollSpec(
-      contentSize: SIMD2(max(maxRight, 0.0), max(maxBottom, 0.0)),
-      viewportSize: SIMD2(
-        Double(Self.finiteNonNegative(rect.width)),
-        Double(Self.finiteNonNegative(rect.height))
-      ),
-      axisLock: node.scrollAxisLock
-    )
   }
 
   private func makeMotionTarget(for node: NodeDescriptor, rect: LayoutRect) -> SceneTargetNode {

@@ -28,6 +28,9 @@ extension LoweringSession {
     Self.applyTextOverlay(overlay, to: &updated.descriptor)
     Self.applySemanticOverlay(overlay, to: &updated)
     Self.applyActionOverlay(overlay, to: &updated)
+    if !environment.isEnabled {
+      Self.enforceEnvironmentDisabled(on: &updated)
+    }
     return [updated]
   }
 
@@ -104,6 +107,11 @@ extension LoweringSession {
     }
     if f.contains(.liveOpacity) { descriptor.visual.liveOpacity = overlay.visual.liveOpacity }
     if f.contains(.liveOffset) { descriptor.visual.liveOffset = overlay.visual.liveOffset }
+    if f.contains(.zIndex) { descriptor.visual.zIndex = overlay.visual.zIndex }
+    if f.contains(.stickyPin) { descriptor.visual.stickyPin = overlay.visual.stickyPin }
+    if f.contains(.canvasPrimitives) {
+      descriptor.visual.canvasPrimitives = overlay.visual.canvasPrimitives
+    }
     if f.contains(.motion) { descriptor.motion = overlay.motion }
     if f.contains(.transition) { descriptor.transition = overlay.transition }
     if f.contains(.scroll) {
@@ -158,6 +166,7 @@ extension LoweringSession {
     }
     if f.contains(.focusable) {
       setState(.focusable, enabled: overlay.focusable == true, in: &updated.semantic.states)
+      updated.explicitlyUnfocusable = (overlay.focusable == false)
     }
     if f.contains(.modal) {
       setState(.modal, enabled: overlay.modal, in: &updated.semantic.states)
@@ -184,7 +193,8 @@ extension LoweringSession {
     let f = overlay.assigned
     let touchesAction =
       f.contains(.onPress) || f.contains(.onHover) || f.contains(.onTextChange)
-      || f.contains(.scroll)
+      || f.contains(.scroll) || overlay.onPointer != nil || overlay.onKeyDown != nil
+      || overlay.onIncrement != nil || overlay.onDecrement != nil
     if touchesAction {
       var record =
         updated.action
@@ -198,6 +208,10 @@ extension LoweringSession {
       if f.contains(.onHover) { record.onHover = overlay.onHover }
       if f.contains(.onTextChange) { record.onTextChange = overlay.onTextChange }
       if f.contains(.scroll) { record.scrollEnabled = overlay.scrollEnabled }
+      if let onPointer = overlay.onPointer { record.onPointer = onPointer }
+      if let onKeyDown = overlay.onKeyDown { record.onKeyDown = onKeyDown }
+      if let onIncrement = overlay.onIncrement { record.onIncrement = onIncrement }
+      if let onDecrement = overlay.onDecrement { record.onDecrement = onDecrement }
       record.disabled = updated.semantic.states.contains(.disabled)
       record.key = updated.descriptor.key
       updated.action = record
@@ -205,12 +219,31 @@ extension LoweringSession {
     synchronizeSupportedActions(for: &updated)
   }
 
-  private static func synchronizeSupportedActions(for node: inout LoweredNode) {
+  private static func enforceEnvironmentDisabled(on updated: inout LoweredNode) {
+    let role = updated.semantic.role
+    let action = updated.action
+    let isInteractive =
+      updated.semantic.states.contains(.focusable) || !updated.focusRegistrations.isEmpty
+      || action?.onPress != nil || action?.onHover != nil || action?.onTextChange != nil
+      || action?.onPointer != nil || action?.onKeyDown != nil || action?.onIncrement != nil
+      || action?.onDecrement != nil || action?.textFieldBinding != nil || role == .button
+      || role == .switchControl || role == .textField || role == .multilineTextField
+      || role == .slider || role == .checkbox || role == .radio || role == .link
+    guard isInteractive else {
+      return
+    }
+    updated.semantic.states.insert(.disabled)
+    updated.semantic.states.remove(.focusable)
+    updated.action?.disabled = true
+    synchronizeSupportedActions(for: &updated)
+  }
+
+  internal static func synchronizeSupportedActions(for node: inout LoweredNode) {
     let isDisabled = node.semantic.states.contains(.disabled)
     let isFocusable = node.semantic.states.contains(.focusable)
     let hasPress = node.action?.onPress != nil
     let isTextEditable =
-      node.action?.textEditBinding != nil
+      node.action?.textFieldBinding != nil
       || node.semantic.role == .textField
       || node.semantic.role == .multilineTextField
     let isScrollable = node.descriptor.scrollEnabled || (node.action?.scrollEnabled == true)
@@ -223,6 +256,8 @@ extension LoweringSession {
         actions.append(.blur)
       }
       if isTextEditable { actions.append(.setValue) }
+      if node.action?.onIncrement != nil { actions.append(.increment) }
+      if node.action?.onDecrement != nil { actions.append(.decrement) }
     }
     if isScrollable {
       actions.append(.scrollIntoView)

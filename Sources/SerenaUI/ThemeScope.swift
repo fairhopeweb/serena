@@ -27,12 +27,8 @@ public struct ThemeScopeView<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let previousEnv = session.environment
-    let scopedEnv = UIEnvironment(
-      theme: theme,
-      colorScheme: theme.colorScheme,
-      reducedMotion: previousEnv.reducedMotion,
-      viewportSize: previousEnv.viewportSize
-    )
+    var scopedEnv = previousEnv
+    scopedEnv.theme = theme
     session.environment = scopedEnv
     defer { session.environment = previousEnv }
     return scopedEnv.withActive {

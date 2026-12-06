@@ -34,15 +34,34 @@ public final class SerenaAppHost<Root: View> {
   internal var environmentVersion: UInt64 = 1
   internal var actionsByNodeID: [NodeID: ActionRecord] = [:]
   internal var keyToNodeID: [String: NodeID] = [:]
+  internal var focusRegistrationsByNodeID: [NodeID: [FocusBindingRegistration]] = [:]
+  internal var orderedFocusRegistrations:
+    [(nodeID: NodeID, registration: FocusBindingRegistration)] = []
+  internal var previousFocusStoresByID: [ObjectIdentifier: any AnyFocusBindingStore] = [:]
+  internal var lifecycleByNodeID: [NodeID: NodeLifecycleSpec] = [:]
+  internal var orderedLifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)] = []
+  internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
+  internal let lifecycleTaskStore = LifecycleTaskStore()
+  internal var geometryReaderReportsByNodeID: [NodeID: LayoutRect] = [:]
+  internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
+  internal var lastExternalInvalidationEpoch: UInt64 = 0
+  internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
+    []
+  internal var geometryChangeValuesByNodeID: [NodeID: [any Sendable]] = [:]
   internal var focusState = FocusMachineState()
   internal var focusSequence = AttemptSequence()
   internal var dragState: DragMachine.State = .idle
   internal var dragSequence = AttemptSequence()
+  internal var activePointerCaptureNodeID: NodeID?
   internal var textSelectionDragState: TextSelectionDragState = .idle
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
+
+  deinit {
+    lifecycleTaskStore.cancelAll()
+  }
 
   public init(
     root: Root,
@@ -147,15 +166,28 @@ public final class SerenaAppHost<Root: View> {
   /// `SceneCommit` ready to transfer to `@RenderActor`.
   public func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
+    let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
+    if externalEpoch != lastExternalInvalidationEpoch {
+      geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
+      lastExternalInvalidationEpoch = externalEpoch
+    }
     let loweredFocus = focusState.focusedNodeID
     let loweredRoot = evaluateAndLowerRoot(commitMode: true)
 
     actionsByNodeID.removeAll(keepingCapacity: true)
     keyToNodeID.removeAll(keepingCapacity: true)
+    focusRegistrationsByNodeID.removeAll(keepingCapacity: true)
+    orderedFocusRegistrations.removeAll(keepingCapacity: true)
+    lifecycleByNodeID.removeAll(keepingCapacity: true)
+    orderedLifecycles.removeAll(keepingCapacity: true)
+    geometryReaderReportsByNodeID.removeAll(keepingCapacity: true)
+    orderedGeometryObservers.removeAll(keepingCapacity: true)
     var liveNodeIDs: Set<NodeID> = []
     collectTables(from: loweredRoot, liveNodeIDs: &liveNodeIDs)
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
+    subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
     pruneStaleHoveredNodes(keeping: liveNodeIDs)
+    pruneStalePointerCapture(keeping: liveNodeIDs)
     pruneStaleTextSelectionDrag(keeping: liveNodeIDs)
 
     let sceneCommit = session.buildCommit(
@@ -172,6 +204,7 @@ public final class SerenaAppHost<Root: View> {
       sequence: &focusSequence,
       event: .treeUpdated(builtTree)
     )
+    reconcileFocusBindingsAfterCommit()
     var syncedTree = builtTree
     syncedTree.focusedID = focusState.focusedNodeID
     semanticTree = syncedTree
@@ -182,6 +215,8 @@ public final class SerenaAppHost<Root: View> {
       cancelActiveIMEIfNeeded(for: loweredFocus)
       subtreeCache.tracker.markRootDirty()
     }
+    reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
     return sceneCommit
   }
 
@@ -261,6 +296,10 @@ public final class SerenaAppHost<Root: View> {
     return session.lastLayoutRect(for: id)
   }
 
+  public func layoutRect(for nodeID: NodeID) -> LayoutRect? {
+    session.lastLayoutRect(for: nodeID)
+  }
+
   public func presentedNode(forKey key: String) async -> PresentedNode? {
     guard let id = keyToNodeID[key] else { return nil }
     return await session.pipeline.presentedNode(for: id)
@@ -285,11 +324,13 @@ extension SerenaAppHost {
 
   private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredNode {
     let wasDirty = subtreeCache.tracker.hasAnyDirty
+    let sessionRef = session
     var lowering = LoweringSession(
       environment: environment,
       environmentVersion: environmentVersion,
       focusedNodeID: focusState.focusedNodeID,
-      cache: subtreeCache
+      cache: subtreeCache,
+      layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) }
     )
     if commitMode {
       subtreeCache.tracker.clearRootDirty()
@@ -336,6 +377,22 @@ extension SerenaAppHost {
     if let key = node.descriptor.key {
       keyToNodeID[key] = id
     }
+    if !node.focusRegistrations.isEmpty {
+      focusRegistrationsByNodeID[id, default: []].append(contentsOf: node.focusRegistrations)
+      for reg in node.focusRegistrations {
+        orderedFocusRegistrations.append((nodeID: id, registration: reg))
+      }
+    }
+    if let lifecycle = node.lifecycle {
+      lifecycleByNodeID[id] = lifecycle
+      orderedLifecycles.append((nodeID: id, spec: lifecycle))
+    }
+    if let reportedRect = node.geometryReaderReportedRect {
+      geometryReaderReportsByNodeID[id] = reportedRect
+    }
+    if !node.geometryChangeObservers.isEmpty {
+      orderedGeometryObservers.append((nodeID: id, observers: node.geometryChangeObservers))
+    }
     for child in node.children {
       collectTables(from: child, liveNodeIDs: &liveNodeIDs)
     }
@@ -347,6 +404,17 @@ extension SerenaAppHost {
         && actionsByNodeID[id]?.disabled != true
     }
     lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
+  }
+
+  private func pruneStalePointerCapture(keeping liveNodeIDs: Set<NodeID>) {
+    guard let captured = activePointerCaptureNodeID else {
+      return
+    }
+    if !liveNodeIDs.contains(captured) || actionsByNodeID[captured]?.onPointer == nil
+      || actionsByNodeID[captured]?.disabled == true
+    {
+      activePointerCaptureNodeID = nil
+    }
   }
 
   private func pruneStaleTextSelectionDrag(keeping liveNodeIDs: Set<NodeID>) {

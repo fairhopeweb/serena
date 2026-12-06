@@ -2,6 +2,7 @@ public import SerenaA11y
 private import SerenaCore
 private import SerenaEdit
 public import SerenaHost
+private import SerenaLayout
 public import SerenaRuntime
 
 extension SerenaAppHost {
@@ -9,6 +10,7 @@ extension SerenaAppHost {
   /// scroll physics, or environment state.
   public func dispatch(_ event: HostEvent, at timestamp: Double? = nil) async throws {
     let resolvedTime = resolveTimestamp(timestamp ?? eventTimestamp(event))
+    geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     switch event {
     case .pointer(let pointer):
       await handlePointer(pointer)
@@ -38,6 +40,7 @@ extension SerenaAppHost {
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+        activePointerCaptureNodeID = nil
         textSelectionDragState = .idle
         clearHoverState()
         stepFocus(.blur)
@@ -101,6 +104,7 @@ extension SerenaAppHost {
     guard isEffectivelyInteractive(semanticID) else {
       return false
     }
+    geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     switch action {
     case .press, .select:
       guard let record = actionsByNodeID[nodeID], !record.disabled,
@@ -126,6 +130,24 @@ extension SerenaAppHost {
         return false
       }
       applyTextCommands([.selectAll, .insertText(value)], to: binding, nodeID: nodeID, at: nil)
+      notifyWakeNeeded()
+      return true
+    case .increment:
+      guard let record = actionsByNodeID[nodeID], !record.disabled,
+        let onIncrement = record.onIncrement
+      else {
+        return false
+      }
+      onIncrement()
+      notifyWakeNeeded()
+      return true
+    case .decrement:
+      guard let record = actionsByNodeID[nodeID], !record.disabled,
+        let onDecrement = record.onDecrement
+      else {
+        return false
+      }
+      onDecrement()
       notifyWakeNeeded()
       return true
     default:
@@ -156,6 +178,7 @@ extension SerenaAppHost {
     _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
     semanticTree.focusedID = focusState.focusedNodeID
     if focusState.focusedNodeID != priorFocus {
+      syncFocusStoresFromHostFocus()
       clearTextSelectionDragIfFocusLost()
       cancelActiveIMEIfNeeded(for: priorFocus)
       subtreeCache.tracker.markRootDirty()
@@ -187,9 +210,11 @@ extension SerenaAppHost {
     }
     return allowed
   }
+}
 
-  // MARK: - Pointer & Scroll Routing
+// MARK: - Pointer & Scroll Routing
 
+extension SerenaAppHost {
   private func eventTimestamp(_ event: HostEvent) -> Double? {
     switch event {
     case .pointer(let p): return p.timestamp > 0 ? p.timestamp : nil
@@ -207,7 +232,9 @@ extension SerenaAppHost {
     switch pointer.phase {
     case .down:
       handlePointerDown(pointer, hits: activeHits)
+      handlePointerCaptureDown(pointer, hits: activeHits)
     case .moved:
+      forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: false)
       _ = DragMachine.step(
         state: &dragState,
         sequence: &dragSequence,
@@ -215,13 +242,55 @@ extension SerenaAppHost {
       )
       await handleTextFieldPointerMove(pointer, hits: activeHits)
     case .up:
+      forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       handlePointerUp(pointer, hits: activeHits)
     case .cancelled:
+      forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
       textSelectionDragState = .idle
     case .entered, .exited:
       break
     }
+  }
+
+  private func handlePointerCaptureDown(_ pointer: PointerEvent, hits: [PickHit]) {
+    activePointerCaptureNodeID = nil
+    for hit in hits {
+      guard let record = actionsByNodeID[hit.nodeID], !record.disabled,
+        let onPointer = record.onPointer
+      else {
+        continue
+      }
+      if pointer.button == nil || pointer.button == .primary {
+        activePointerCaptureNodeID = hit.nodeID
+      }
+      onPointer(pointer, hit.rect)
+      return
+    }
+  }
+
+  private func forwardCapturedPointer(
+    _ pointer: PointerEvent,
+    hits: [PickHit],
+    releaseAfter: Bool
+  ) {
+    guard let captured = activePointerCaptureNodeID else {
+      return
+    }
+    if releaseAfter {
+      activePointerCaptureNodeID = nil
+    }
+    guard let record = actionsByNodeID[captured], !record.disabled,
+      let onPointer = record.onPointer
+    else {
+      activePointerCaptureNodeID = nil
+      return
+    }
+    let rect =
+      hits.first(where: { $0.nodeID == captured })?.rect
+      ?? session.lastLayoutRect(for: captured)
+      ?? .zero
+    onPointer(pointer, rect)
   }
 
   private func handlePointerDown(_ pointer: PointerEvent, hits: [PickHit]) {

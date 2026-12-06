@@ -39,7 +39,9 @@ public struct Box<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .generic
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -91,7 +93,9 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -143,7 +147,9 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -190,7 +196,9 @@ public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    var children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    var children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     if children.count > 1 {
       for idx in 1..<children.count {
         if children[idx].descriptor.style.position != .absolute {
@@ -263,7 +271,9 @@ public struct GridView<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,

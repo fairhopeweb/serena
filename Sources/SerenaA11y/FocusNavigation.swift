@@ -2,7 +2,7 @@ public import SerenaCore
 private import SerenaLayout
 
 /// Current focus target and active modal scope tracked by `FocusStateMachine`.
-public enum FocusState: Sendable, Equatable, Hashable {
+public enum FocusTargetState: Sendable, Equatable, Hashable {
   case unfocused
   case focused(nodeID: SemanticNodeID, scopeID: SemanticNodeID?)
 
@@ -50,14 +50,14 @@ public struct ModalScopeRecord: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Complete pure state owned by `FocusStateMachine`.
 public struct FocusMachineState: Sendable, Equatable {
-  public var focus: FocusState
+  public var focus: FocusTargetState
   public var tree: SemanticTree?
   public var modalStack: [ModalScopeRecord]
   public var dismissedModalScopes: Set<SemanticNodeID>
   public var attempt: Attempt
 
   public init(
-    focus: FocusState = .unfocused,
+    focus: FocusTargetState = .unfocused,
     tree: SemanticTree? = nil,
     modalStack: [ModalScopeRecord] = [],
     dismissedModalScopes: Set<SemanticNodeID> = [],

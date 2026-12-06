@@ -1,5 +1,6 @@
-import SerenaPerf
 import Testing
+
+@testable import SerenaPerf
 
 @Suite("SerenaPerf", .serialized)
 struct SerenaPerfTests {
@@ -226,6 +227,24 @@ struct SerenaPerfTests {
     #expect(filtered.count == 1)
     #expect(filtered.first?.name == SerenaBenchmarks.layoutSolve1000NodesName)
   }
+
+  @Test("1M-row variable-height List benchmark verifies O(log N) seeks and 0-commit scroll")
+  func millionRowVariableListSmoke() async {
+    let audit = await SerenaBenchmarks.runMillionRowVariableListAudit(samples: 3)
+    #expect(audit.maxRealizedRows > 0)
+    #expect(audit.maxRealizedRows <= SerenaBenchmarks.virtualListMaxRealizedRows)
+    #expect(audit.result.name == SerenaBenchmarks.millionRowVariableListName)
+    #expect(audit.result.samples == 3)
+    #expect(audit.result.budgetMs == SerenaBenchmarks.millionRowVariableListBudgetMs)
+    #expect(audit.result.minMs <= audit.result.p50Ms)
+    #expect(audit.result.p50Ms <= audit.result.p95Ms)
+    #expect(audit.result.p95Ms <= audit.result.maxMs)
+    #expect(audit.result.residentBytes > 0)
+
+    let clamped = await SerenaBenchmarks.benchmarkMillionRowVariableList(samples: 0)
+    #expect(clamped.name == SerenaBenchmarks.millionRowVariableListName)
+    #expect(clamped.samples == 1)
+  }
 }
 
 /// Minimal strict RFC 8259 recursive-descent JSON validator (zero Foundation dependency).
@@ -241,7 +260,7 @@ internal func validateRFC8259JSON(_ text: String) -> Bool {
 
 private struct StrictJSONValidator {
   let bytes: [UInt8]
-  var cursor: Int = 0
+  var cursor = 0
 
   mutating func skipWhitespace() {
     while cursor < bytes.count {

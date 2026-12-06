@@ -13,6 +13,9 @@ internal struct LoweringSession {
   internal let environmentVersion: UInt64
   internal let focusedNodeID: SemanticNodeID?
   internal let cache: SubtreeCacheStore
+  internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
+  internal var containerDepth = 0
+  internal var activeScrollContainerStack: [(nodeID: NodeID, key: String?)] = []
   internal var visitedSubtreePaths: Set<StructuralPath> = []
   internal var activeSubtreeSlotStack: [Int] = []
   internal var collectedDescendantSlotsStack: [[Int]] = []
@@ -21,12 +24,32 @@ internal struct LoweringSession {
     environment: UIEnvironment,
     environmentVersion: UInt64,
     focusedNodeID: SemanticNodeID?,
-    cache: SubtreeCacheStore
+    cache: SubtreeCacheStore,
+    layoutRectLookup: @escaping @AppActor (NodeID) -> LayoutRect? = { _ in nil }
   ) {
     self.environment = environment
     self.environmentVersion = environmentVersion
     self.focusedNodeID = focusedNodeID
     self.cache = cache
+    self.layoutRectLookup = layoutRectLookup
+  }
+
+  internal mutating func withContainerDepth<T>(_ body: (inout Self) -> T) -> T {
+    containerDepth += 1
+    defer { containerDepth -= 1 }
+    return body(&self)
+  }
+
+  internal var currentScrollContainerID: NodeID? {
+    activeScrollContainerStack.last?.nodeID
+  }
+
+  internal func scrollContainerNodeID(forKey key: String) -> NodeID? {
+    activeScrollContainerStack.last(where: { $0.key == key })?.nodeID
+  }
+
+  internal func previousLayoutRect(for nodeID: NodeID) -> LayoutRect? {
+    layoutRectLookup(nodeID)
   }
 }
 
@@ -79,11 +102,13 @@ extension LoweringSession {
     activeSubtreeSlotStack.append(slotIndex)
     collectedDescendantSlotsStack.append([])
 
-    let loweredNodes = withObservationTracking(options: .didSet) {
-      let built = builder()
-      return lowerView(built, path: slotPath.child(0), overlayPatch: nil)
-    } onChange: { [weak tracker] _ in
-      tracker?.markDirty(slot: slotIndex, expectedGeneration: generation)
+    let loweredNodes = environment.withActive {
+      withObservationTracking(options: .didSet) {
+        let built = builder()
+        return lowerView(built, path: slotPath.child(0), overlayPatch: nil)
+      } onChange: { [weak tracker] _ in
+        tracker?.markDirty(slot: slotIndex, expectedGeneration: generation)
+      }
     }
 
     _ = activeSubtreeSlotStack.popLast()
@@ -187,7 +212,9 @@ extension LoweringSession {
     cache.retainedTextEdits[nodeID] = created
     return created
   }
+}
 
+extension LoweringSession {
   internal func makeLeafNode(
     path: StructuralPath,
     patch: StylePatch,
@@ -239,55 +266,89 @@ extension LoweringSession {
       children: children.map(\.descriptor)
     )
 
-    let (states, actions) = Self.resolveSemantics(patch: patch, role: role)
+    let effectivePatch = applyEnvironmentDisabled(to: patch, role: role)
+    let (states, actions) = Self.resolveSemantics(patch: effectivePatch, role: role)
     let semantic = SemanticNodeSpec(
       id: SemanticNodeID(nodeID.rawValue),
-      key: patch.id,
+      key: effectivePatch.id,
       role: role,
-      label: patch.label,
-      value: patch.value,
-      description: patch.accessibilityDescription,
+      label: effectivePatch.label,
+      value: effectivePatch.value,
+      description: effectivePatch.accessibilityDescription,
       states: states,
       supportedActions: actions,
-      liveRegion: patch.liveRegion,
-      setIndex: patch.setIndex,
-      setSize: patch.setSize,
-      textSelection: patch.textSelection,
+      liveRegion: effectivePatch.liveRegion,
+      setIndex: effectivePatch.setIndex,
+      setSize: effectivePatch.setSize,
+      textSelection: effectivePatch.textSelection,
       provenance: provenance,
       childIDs: children.map { $0.semantic.id }
     )
-
-    let actionRecord: ActionRecord? =
-      if patch.onPress != nil || patch.onHover != nil || patch.onTextChange != nil
-        || patch.scrollEnabled
-      {
-        ActionRecord(
-          nodeID: nodeID,
-          key: patch.id,
-          disabled: patch.disabled,
-          scrollEnabled: patch.scrollEnabled,
-          onPress: patch.onPress,
-          onHover: patch.onHover,
-          onTextChange: patch.onTextChange,
-          textEditBinding: nil,
-          textContentNodeID: nil,
-          onVirtualScroll: nil
-        )
-      } else {
-        nil
-      }
+    let actionRecord = Self.makeActionRecord(nodeID: nodeID, patch: effectivePatch)
+    let explicitlyUnfocusable =
+      effectivePatch.assigned.contains(.focusable) && effectivePatch.focusable == false
 
     return LoweredNode(
       descriptor: descriptor,
       semantic: semantic,
       action: actionRecord,
+      explicitlyUnfocusable: explicitlyUnfocusable,
       children: children
+    )
+  }
+
+  private func applyEnvironmentDisabled(
+    to patch: StylePatch,
+    role: SemanticRole
+  ) -> StylePatch {
+    guard !environment.isEnabled else {
+      return patch
+    }
+    let isInteractiveNode =
+      patch.onPress != nil || patch.onHover != nil || patch.onTextChange != nil
+      || patch.onPointer != nil || patch.onKeyDown != nil || patch.onIncrement != nil
+      || patch.onDecrement != nil || patch.focusable == true || role == .button
+      || role == .switchControl || role == .textField || role == .multilineTextField
+      || role == .slider || role == .checkbox || role == .radio || role == .link
+    guard isInteractiveNode else {
+      return patch
+    }
+    var updated = patch
+    updated.disabled = true
+    return updated
+  }
+
+  private static func makeActionRecord(nodeID: NodeID, patch: StylePatch) -> ActionRecord? {
+    guard
+      patch.onPress != nil || patch.onHover != nil || patch.onTextChange != nil
+        || patch.onPointer != nil || patch.onKeyDown != nil || patch.onIncrement != nil
+        || patch.onDecrement != nil || patch.scrollEnabled
+    else {
+      return nil
+    }
+    return ActionRecord(
+      nodeID: nodeID,
+      key: patch.id,
+      disabled: patch.disabled,
+      scrollEnabled: patch.scrollEnabled,
+      onPress: patch.onPress,
+      onHover: patch.onHover,
+      onTextChange: patch.onTextChange,
+      onPointer: patch.onPointer,
+      onKeyDown: patch.onKeyDown,
+      onIncrement: patch.onIncrement,
+      onDecrement: patch.onDecrement,
+      textFieldBinding: nil,
+      textContentNodeID: nil,
+      onVirtualScroll: nil
     )
   }
 
   internal func attachTextEditBinding(
     _ binding: TextEditBinding,
     textNodeID: NodeID? = nil,
+    isMultiline: Bool = false,
+    isSecure: Bool = false,
     to nodeID: NodeID,
     into node: inout LoweredNode
   ) {
@@ -299,7 +360,11 @@ extension LoweringSession {
         disabled: node.semantic.states.contains(.disabled),
         scrollEnabled: node.descriptor.scrollEnabled
       )
-    record.textEditBinding = binding
+    record.textFieldBinding = TextFieldBinding(
+      binding,
+      isMultiline: isMultiline,
+      isSecure: isSecure
+    )
     record.textContentNodeID = textNodeID
     node.action = record
     if !node.semantic.states.contains(.disabled)
@@ -327,6 +392,34 @@ extension LoweringSession {
     node.action = record
   }
 
+  internal func attachFocusRegistration(
+    _ registration: FocusBindingRegistration,
+    explicitUnfocusable: Bool,
+    into node: inout LoweredNode
+  ) {
+    node.focusRegistrations.append(registration)
+    if !environment.isEnabled {
+      node.semantic.states.insert(.disabled)
+      node.semantic.states.remove(.focusable)
+      node.action?.disabled = true
+      Self.synchronizeSupportedActions(for: &node)
+      return
+    }
+    guard
+      !explicitUnfocusable && !node.explicitlyUnfocusable
+        && !node.semantic.states.contains(.disabled)
+    else {
+      return
+    }
+    node.semantic.states.insert(.focusable)
+    if !node.semantic.supportedActions.contains(.focus) {
+      node.semantic.supportedActions.append(.focus)
+    }
+    if !node.semantic.supportedActions.contains(.blur) {
+      node.semantic.supportedActions.append(.blur)
+    }
+  }
+
   private static func resolveSemantics(
     patch: StylePatch,
     role: SemanticRole
@@ -345,7 +438,7 @@ extension LoweringSession {
     } else {
       isFocusable = patch.onPress != nil
     }
-    if isFocusable {
+    if isFocusable && !patch.disabled {
       states.insert(.focusable)
     }
 
@@ -359,6 +452,8 @@ extension LoweringSession {
       if role == .textField || role == .multilineTextField {
         actions.append(.setValue)
       }
+      if patch.onIncrement != nil { actions.append(.increment) }
+      if patch.onDecrement != nil { actions.append(.decrement) }
     }
     if patch.scrollEnabled {
       actions.append(.scrollIntoView)

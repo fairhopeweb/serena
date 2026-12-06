@@ -299,11 +299,15 @@ extension SerenaPerfTests {
     #expect(springUpper.count == 1)
     #expect(springUpper.first?.name == SerenaBenchmarks.thousandSpringQuadsName)
 
+    let variableFilter = await SerenaBenchmarks.runAll(samples: 1, filter: "variable_list")
+    #expect(variableFilter.count == 1)
+    #expect(variableFilter.first?.name == SerenaBenchmarks.millionRowVariableListName)
+
     let allEmpty = await SerenaBenchmarks.runAll(samples: 1, filter: "")
-    #expect(allEmpty.count == 4)
+    #expect(allEmpty.count == 5)
 
     let allNil = await SerenaBenchmarks.runAll(samples: 1, filter: nil)
-    #expect(allNil.count == 4)
+    #expect(allNil.count == 5)
   }
 
   private func expectCLIError(_ args: [String], expected: BenchCLIError) {

@@ -18,6 +18,10 @@ extension SerenaAppHost {
   internal func handleKey(_ key: KeyEvent, at timestamp: Double) {
     guard key.isDown else { return }
 
+    if dispatchKeyDownToFocusedAncestors(key) {
+      return
+    }
+
     if key.code == .tab {
       stepFocus(key.modifiers.contains(.shift) ? .tabPrevious : .tabNext)
       return
@@ -38,8 +42,8 @@ extension SerenaAppHost {
     }
 
     let focusedID = NodeID(focusedSemID.rawValue)
-    if let binding = actionsByNodeID[focusedID]?.textEditBinding {
-      routeTextFieldKey(key, binding: binding, nodeID: focusedID, at: timestamp)
+    if let fieldBinding = actionsByNodeID[focusedID]?.textFieldBinding {
+      routeTextFieldKey(key, fieldBinding: fieldBinding, nodeID: focusedID, at: timestamp)
       return
     }
 
@@ -62,6 +66,36 @@ extension SerenaAppHost {
     default:
       break
     }
+  }
+
+  private func dispatchKeyDownToFocusedAncestors(_ key: KeyEvent) -> Bool {
+    guard let focusedSemID = focusState.focusedNodeID,
+      isEffectivelyInteractive(focusedSemID)
+    else {
+      return false
+    }
+    let maxHops = max(semanticTree.nodes.count, 1)
+    var cursor: SemanticNodeID? = focusedSemID
+    var hops = 0
+    while let currentID = cursor, hops < maxHops {
+      hops += 1
+      guard isEffectivelyInteractive(currentID) else {
+        break
+      }
+      let nodeID = NodeID(currentID.rawValue)
+      if let record = actionsByNodeID[nodeID], !record.disabled,
+        let onKeyDown = record.onKeyDown
+      {
+        if onKeyDown(key) {
+          return true
+        }
+      }
+      if let activeScope = focusState.activeScopeID, currentID == activeScope {
+        break
+      }
+      cursor = semanticTree.parent(of: currentID)
+    }
+    return false
   }
 
   internal func handleIME(_ ime: IMEHostEvent, at timestamp: Double) {
@@ -109,10 +143,11 @@ extension SerenaAppHost {
 
   private func routeTextFieldKey(
     _ key: KeyEvent,
-    binding: TextEditBinding,
+    fieldBinding: TextFieldBinding,
     nodeID: NodeID,
     at timestamp: Double
   ) {
+    let binding = fieldBinding.editBinding
     let duration = Duration.seconds(timestamp)
     let mods = key.modifiers
     let shift = mods.contains(.shift)
@@ -121,12 +156,25 @@ extension SerenaAppHost {
 
     if commandOrControl {
       handleCommandShortcut(
-        key, binding: binding, nodeID: nodeID, at: duration, readOnly: readOnly
+        key,
+        fieldBinding: fieldBinding,
+        nodeID: nodeID,
+        at: duration,
+        readOnly: readOnly
       )
       return
     }
 
     switch key.code {
+    case .enter:
+      guard fieldBinding.isMultiline && !readOnly else { return }
+      applyTextCommands([.insertText("\n")], to: binding, nodeID: nodeID, at: duration)
+    case .arrowUp:
+      guard fieldBinding.isMultiline else { return }
+      moveTextVertically(up: true, extend: shift, binding: binding, nodeID: nodeID)
+    case .arrowDown:
+      guard fieldBinding.isMultiline else { return }
+      moveTextVertically(up: false, extend: shift, binding: binding, nodeID: nodeID)
     case .backspace:
       guard !readOnly else { return }
       let cmd: EditCommand = mods.contains(.alt) ? .deleteWordBackward : .deleteBackward
@@ -161,14 +209,100 @@ extension SerenaAppHost {
       }
     }
   }
+}
+
+extension SerenaAppHost {
+  private func moveTextVertically(
+    up: Bool,
+    extend: Bool,
+    binding: TextEditBinding,
+    nodeID: NodeID
+  ) {
+    mutateTextEdit(binding: binding, nodeID: nodeID, notifyOnChange: false) { edit in
+      let text = edit.text
+      let head = edit.selection.head
+      let curStart = UTF8Boundary.lineStart(for: head, in: text)
+      let curEnd = UTF8Boundary.lineEnd(for: head, in: text)
+      let colGraphemes = Self.graphemeCount(in: text, from: curStart, to: head)
+      let targetHead: Int
+      if up {
+        if curStart == 0 {
+          targetHead = 0
+        } else {
+          let prevEnd = UTF8Boundary.previousGrapheme(before: curStart, in: text)
+          let prevStart = UTF8Boundary.lineStart(for: prevEnd, in: text)
+          targetHead = Self.advanceGraphemes(
+            colGraphemes,
+            from: prevStart,
+            limit: prevEnd,
+            in: text
+          )
+        }
+      } else {
+        if curEnd >= text.utf8.count {
+          targetHead = text.utf8.count
+        } else {
+          let nextStart = UTF8Boundary.nextGrapheme(after: curEnd, in: text)
+          let nextEnd = UTF8Boundary.lineEnd(for: nextStart, in: text)
+          targetHead = Self.advanceGraphemes(
+            colGraphemes,
+            from: nextStart,
+            limit: nextEnd,
+            in: text
+          )
+        }
+      }
+      if extend {
+        edit.setSelection(TextSelection(anchor: edit.selection.anchor, head: targetHead))
+      } else {
+        edit.setCaret(targetHead)
+      }
+    }
+  }
+
+  private static func graphemeCount(in text: String, from start: Int, to end: Int) -> Int {
+    var cursor = start
+    var count = 0
+    while cursor < end {
+      let next = UTF8Boundary.nextGrapheme(after: cursor, in: text)
+      if next <= cursor {
+        break
+      }
+      cursor = next
+      count += 1
+    }
+    return count
+  }
+
+  private static func advanceGraphemes(
+    _ count: Int,
+    from start: Int,
+    limit: Int,
+    in text: String
+  ) -> Int {
+    var cursor = start
+    for _ in 0..<count {
+      if cursor >= limit {
+        return limit
+      }
+      let next = UTF8Boundary.nextGrapheme(after: cursor, in: text)
+      if next <= cursor || next > limit {
+        return limit
+      }
+      cursor = next
+    }
+    return min(cursor, limit)
+  }
 
   private func handleCommandShortcut(
     _ key: KeyEvent,
-    binding: TextEditBinding,
+    fieldBinding: TextFieldBinding,
     nodeID: NodeID,
     at duration: Duration,
     readOnly: Bool
   ) {
+    let binding = fieldBinding.editBinding
+    let isSecure = fieldBinding.isSecure
     let shift = key.modifiers.contains(.shift)
     switch key.code {
     case .z:
@@ -181,14 +315,14 @@ extension SerenaAppHost {
       guard !shift && !key.isRepeat else { return }
       applyTextCommands([.selectAll], to: binding, nodeID: nodeID, at: duration)
     case .c:
-      guard !shift && !key.isRepeat, let clipboard else { return }
+      guard !isSecure && !shift && !key.isRepeat, let clipboard else { return }
       guard !isComposing(binding: binding) else { return }
       let selected = nonEmptySelectedText(for: binding)
       if !selected.isEmpty {
         clipboard.write(.plainText(selected))
       }
     case .x:
-      guard !readOnly && !shift && !key.isRepeat, let clipboard else { return }
+      guard !isSecure && !readOnly && !shift && !key.isRepeat, let clipboard else { return }
       guard !isComposing(binding: binding) else { return }
       let selected = nonEmptySelectedText(for: binding)
       guard !selected.isEmpty else { return }
@@ -198,10 +332,13 @@ extension SerenaAppHost {
         edit.apply(.insertText(""), timestamp: duration)
       }
     case .v:
-      guard !readOnly, let clipboard, let pasted = clipboard.read()?.plainText, !pasted.isEmpty
+      guard !readOnly, let clipboard, let rawPasted = clipboard.read()?.plainText,
+        !rawPasted.isEmpty
       else {
         return
       }
+      let pasted = fieldBinding.isMultiline ? rawPasted : Self.sanitizeSingleLinePaste(rawPasted)
+      guard !pasted.isEmpty else { return }
       mutateTextEdit(binding: binding, nodeID: nodeID, notifyOnChange: true) { edit in
         edit.breakUndoGroup()
         edit.apply(.insertText(pasted), timestamp: duration)
@@ -285,10 +422,16 @@ extension SerenaAppHost {
 
     let semID = SemanticNodeID(nodeID.rawValue)
     if var semNode = semanticTree.nodes[semID] {
-      semNode.value = updatedText
-      semNode.textSelection = updatedSelection
+      let isSecure = actionsByNodeID[nodeID]?.textFieldBinding?.isSecure == true
+      semNode.value = isSecure ? String(repeating: "•", count: updatedText.count) : updatedText
+      semNode.textSelection = isSecure ? nil : updatedSelection
       semanticTree.nodes[semID] = semNode
     }
+  }
+
+  private static func sanitizeSingleLinePaste(_ raw: String) -> String {
+    let filtered = raw.unicodeScalars.filter { $0 != "\r" && $0 != "\n" }
+    return String(String.UnicodeScalarView(filtered))
   }
 
   private func printableText(for key: KeyEvent) -> String? {

@@ -489,10 +489,7 @@ public struct Theme: Sendable, Equatable, Hashable {
 
 /// Immutable environment values propagated during `@AppActor` view evaluation and lowering.
 public struct UIEnvironment: Sendable, Equatable {
-  public var theme: Theme
-  public var colorScheme: ColorScheme
-  public var reducedMotion: Bool
-  public var viewportSize: SIMD2<Float>
+  public var values: EnvironmentValues
 
   /// Current active environment during `@AppActor` view evaluation.
   @AppActor
@@ -504,13 +501,32 @@ public struct UIEnvironment: Sendable, Equatable {
     reducedMotion: Bool = false,
     viewportSize: SIMD2<Float> = SIMD2(800, 600)
   ) {
-    self.theme = theme
-    self.colorScheme = colorScheme ?? theme.colorScheme
-    self.reducedMotion = reducedMotion
-    self.viewportSize = SIMD2(
-      viewportSize.x.isFinite ? max(viewportSize.x, 0) : 0,
-      viewportSize.y.isFinite ? max(viewportSize.y, 0) : 0
+    self.values = EnvironmentValues(
+      theme: theme,
+      colorScheme: colorScheme,
+      reducedMotion: reducedMotion,
+      viewportSize: viewportSize
     )
+  }
+
+  public var theme: Theme {
+    get { values.theme }
+    set { values.theme = newValue }
+  }
+
+  public var colorScheme: ColorScheme {
+    get { values.colorScheme }
+    set { values.colorScheme = newValue }
+  }
+
+  public var reducedMotion: Bool {
+    get { values.reducedMotion }
+    set { values.reducedMotion = newValue }
+  }
+
+  public var viewportSize: SIMD2<Float> {
+    get { values.viewportSize }
+    set { values.viewportSize = EnvironmentValues.sanitizeViewport(newValue) }
   }
 
   /// Executes `body` on `@AppActor` with `self` installed as `UIEnvironment.current`.

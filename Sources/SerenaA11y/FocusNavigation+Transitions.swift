@@ -309,7 +309,7 @@ extension FocusStateMachine {
     into effects: inout Effects<FocusEffect>
   ) {
     let oldID = state.focusedNodeID
-    let nextFocus: FocusState =
+    let nextFocus: FocusTargetState =
       if let targetID { .focused(nodeID: targetID, scopeID: scopeID) } else { .unfocused }
     guard nextFocus != state.focus else { return }
     state.focus = nextFocus

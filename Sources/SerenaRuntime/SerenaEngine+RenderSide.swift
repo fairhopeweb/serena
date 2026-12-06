@@ -22,6 +22,7 @@ internal struct PreparedRenderFrame {
 public final class RenderPipeline {
   internal var motionScene: MotionScene
   internal var scrollStates: [NodeID: ScrollPhysics] = [:]
+  internal var scrollAnimations: [NodeID: ScrollSpringTarget] = [:]
   internal var backend: SerenaGPUBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var motionTrace: MotionTrace
@@ -242,6 +243,7 @@ public final class RenderPipeline {
     guard var physics = scrollStates[nodeID] else {
       return
     }
+    scrollAnimations.removeValue(forKey: nodeID)
     if delta != .zero {
       physics.beginDrag()
       physics.drag(by: delta)
@@ -257,6 +259,7 @@ public final class RenderPipeline {
     guard var physics = scrollStates[nodeID] else {
       return
     }
+    scrollAnimations.removeValue(forKey: nodeID)
     physics.fling(velocity: velocity)
     scrollStates[nodeID] = physics
   }
@@ -452,6 +455,7 @@ extension RenderPipeline {
         }
       } else {
         scrollStates.removeValue(forKey: id)
+        scrollAnimations.removeValue(forKey: id)
       }
     }
   }
@@ -499,6 +503,7 @@ extension RenderPipeline {
     for id in stalePayloads {
       payloadsByID.removeValue(forKey: id)
       scrollStates.removeValue(forKey: id)
+      scrollAnimations.removeValue(forKey: id)
       lastPresentedByID.removeValue(forKey: id)
     }
   }
@@ -507,6 +512,13 @@ extension RenderPipeline {
     var activeCount = 0
     for nodeID in scrollStates.keys {
       guard var physics = scrollStates[nodeID] else {
+        continue
+      }
+      if let active = stepAnimatedScroll(nodeID: nodeID, physics: &physics, dt: dt) {
+        scrollStates[nodeID] = physics
+        if active {
+          activeCount += 1
+        }
         continue
       }
       let stepped = physics.step(dt: dt)

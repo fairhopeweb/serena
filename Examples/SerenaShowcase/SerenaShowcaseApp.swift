@@ -1,5 +1,19 @@
 import Serena
 
+enum ShowcaseRootView: View {
+  case classic(ShowcaseModel)
+  case primitives(PrimitivesSceneModel)
+
+  var body: some View {
+    switch self {
+    case .classic(let model):
+      ShowcaseView(model: model)
+    case .primitives(let model):
+      PrimitivesShowcaseView(model: model)
+    }
+  }
+}
+
 @main
 struct SerenaShowcaseApp {
   static func main() async throws {
@@ -14,20 +28,32 @@ struct SerenaShowcaseApp {
     printSummary(result, knobs: knobs)
   }
 
-  private static func makeScenes(knobs: InspectorKnobStore) -> [AppSceneEntry<ShowcaseView>] {
-    let descriptors: [SceneDescriptor] = [
+  private static func makeScenes(knobs: InspectorKnobStore) -> [AppSceneEntry<ShowcaseRootView>] {
+    let classicDescriptors: [SceneDescriptor] = [
       DefaultShowcaseScene.serenaSceneDescriptor,
       LightsOnShowcaseScene.serenaSceneDescriptor,
       DarkModeShowcaseScene.serenaSceneDescriptor,
       VirtualScrolledShowcaseScene.serenaSceneDescriptor,
     ]
-    return descriptors.map { descriptor in
+    var entries = classicDescriptors.map { descriptor in
       let sceneName = descriptor.name
-      return AppSceneEntry(name: sceneName, description: descriptor.description) {
-        let model = ShowcaseModel.preset(for: sceneName, knobStore: knobs)
-        return ShowcaseView(model: model)
+      return AppSceneEntry<ShowcaseRootView>(
+        name: sceneName,
+        description: descriptor.description
+      ) {
+        .classic(ShowcaseModel.preset(for: sceneName, knobStore: knobs))
       }
     }
+    let primitivesDescriptor = PrimitivesShowcaseScene.serenaSceneDescriptor
+    entries.append(
+      AppSceneEntry<ShowcaseRootView>(
+        name: primitivesDescriptor.name,
+        description: primitivesDescriptor.description
+      ) {
+        .primitives(PrimitivesSceneModel())
+      }
+    )
+    return entries
   }
 
   private static func printSummary(_ result: AppRunResult, knobs: InspectorKnobStore) {

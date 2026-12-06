@@ -4,7 +4,7 @@ A modern, agent-native, GPU-rendered cross-platform UI framework written in **Sw
 
 Serena takes architectural inspiration from [Rune](../rune) — retained tree, 128-byte instanced SDF uber-shader, Windfoil GPU outlines, animations that never re-run view code, and first-class headless agent tooling — while leaning fully into modern **Swift 6.4** (`UniqueArray`, `Span`, `InlineArray`, `Synchronization`, cross-platform `Observation` SE-0506, `@AppActor`/`@RenderActor` concurrency, C23 `#embed`, `swift-syntax` macros, and the Swift-on-Server ecosystem) with **zero legacy Apple UI frameworks** (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, or monolithic `Foundation`).
 
-## Status — Phases 0–10 Complete & Verified
+## Status — Phases 0–11 Complete & Verified
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -19,19 +19,21 @@ Serena takes architectural inspiration from [Rune](../rune) — retained tree, 1
 | **Phase 8** — `SerenaKit`, Live A11y, Wayland, & Flagship App | Brand-free `SerenaKit` (`AnchorGeometry`, `Popover`, `DropdownMenu`, `ModalDialog`, `ToastStack`, `Tabs`, `SplitPane`, `Accordion`, `Scrollbar`/`ScrollFade`, `VirtualizedTable`, `TreeView`, `CodeTokenizer`/`CodeView`/`SplitDiffView`, streaming `MarkdownView`, SVG `BuiltInIcon`), live `accesskit-c` C-ABI driver (`CAccessKit`), Linux Wayland `wlr-layer-shell` overlay host, Windows `DedicatedThreadExecutor`, flagship `serena-studio` app | **Built, Reviewed & Verified** |
 | **Phase 9** — End-to-End Wiring & Visual Craft | Rich `Text(spans:)` & `Text + Text`, GPU-textured `SerenaUI.Image` & crisp SVG `IconGlyphView`, interactive `TextLayout.hitTest` click/drag/word/line selection, analytic GPU `.clipFade` masks, live `AccessKitLiveDriver` wired into `LiveWindowSession`, and `.preferredTheme(_:)` scoping across `ObservedSubtree` | **Built, Reviewed & Verified** |
 | **Phase 10** — Zero-Setup SwiftPM Binary Distribution | Public SE-0482 `staticLibrary` `.artifactbundle` packages (`swift-cloud/serena-deps` + `swift-cloud/serena-wgpu-deps`), Swift 6.4 traits (`BundledWGPU`, `BundledSDL3`, `BundledAccessKit`), isolated static C bridges (`CSerenaWGPUBridge`, `CSerenaSDL3Bridge`, `CSerenaAccessKitBridge`), 4-tier static-first loaders, zero setup scripts & zero external dylibs | **Built, Reviewed & Verified** |
+| **Phase 11** — SwiftUI-Grade Base Primitives & 1M-Row Variable `List` | `UniqueArray` Fenwick-tree `VariableHeightIndex`, `StickySectionMath`, `ScrollSnapPlanner`, direct GPU `Canvas` & `Shape`s (`Rectangle`, `RoundedRectangle`, `ContinuousRoundedRectangle`, `Circle`, `Capsule`), `zIndex`, 120 Hz GPU sticky `Section` headers, `ScrollView` 2.0 (`ScrollPosition`, `ScrollViewReader`, indicators, snap, geometry observers), 1M-row variable-height `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`, `Binding`/`@Bindable`, `EnvironmentValues`/`@Environment`, `@FocusState`, `.onAppear`/`.onDisappear`/`.task(id:)`, `Group`/`GeometryReader`/`.background`/`.overlay`, `Slider`/`Checkbox`/`RadioGroup`/`Picker`/`Stepper`/`TextEditor`/`SecureField`/`Link`/`Label`/`ProgressView`, and 8-byte CoW `StylePatch` | **Built, Reviewed & Verified** |
 
 ## Release Benchmark Results (`swift run -c release serena-bench --samples 7 --check-alloc`)
 
-Measured on Apple Silicon (`arm64-apple-macosx27.2.0`, Swift 6.4.3, real `wgpu-native` Metal GPU):
+Measured on Apple Silicon (`arm64-apple-macosx27.2.0`, Swift 6.4.3, statically bundled `wgpu-native` Metal GPU):
 
 | Benchmark | p50 (ms) | p95 (ms) | Budget (ms) | Status |
 |---|---:|---:|---:|---|
-| `thousand_spring_quads` (1,000 animated rects + 1,000 shadows) | `0.093–0.183` | `0.094–0.195` | `<= 4.00` | PASS |
-| `million_row_virtual_list` (1,000,000 rows, <= 40 realized) | `0.146–0.235` | `0.171–0.279` | `<= 1.50` | PASS |
-| `cold_first_frame` (fresh WebGPU Metal context + 64 primitives) | `9.096` | `9.495` | `<= 150.00` | PASS |
-| `layout_solve_1000_nodes` (nested Flexbox + Grid tree) | `0.106` | `0.110` | — | — |
+| `thousand_spring_quads` (1,000 animated rects + 1,000 shadows) | `0.097` | `0.098` | `<= 4.00` | PASS |
+| `million_row_virtual_list` (1,000,000 rows, <= 40 realized) | `0.147` | `0.156` | `<= 1.50` | PASS |
+| `million_row_variable_list` (1,000,000 variable-height rows, O(log N) seek, 0 intra-window commits) | `0.500` | `0.512` | `<= 1.00` | PASS |
+| `cold_first_frame` (fresh WebGPU Metal context + 64 primitives) | `10.925` | `11.445` | `<= 150.00` | PASS |
+| `layout_solve_1000_nodes` (nested Flexbox + Grid tree) | `0.111` | `0.112` | — | — |
 | Steady-frame 120 Hz alloc audit (250 nodes × 120 ticks + `StagingPool`) | `blocksDelta=0` | `bytesDelta=0` | `0 allocs` | PASS |
-| Live process RSS | `36.47 MiB` | — | `<= 60 MiB` | PASS |
+| Live process RSS | `45.20 MiB` | — | `<= 60 MiB` | PASS |
 
 ## Quick Start (Zero Setup Scripts!)
 

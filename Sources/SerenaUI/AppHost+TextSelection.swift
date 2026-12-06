@@ -52,8 +52,10 @@ extension SerenaAppHost {
     }
 
     let documentText = currentDocumentText(for: binding)
+    let isSecure = record.textFieldBinding?.isSecure == true
     let committed = session.committedText(for: textNodeID)
-    let isSynced = committed == documentText
+    let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
+    let isSynced = committed == expectedCommitted
     let granularity = resolveAndApplyPointerClick(
       pointer: pointer,
       contentOrigin: contentOrigin,
@@ -62,6 +64,7 @@ extension SerenaAppHost {
       preCancelText: preCancelText,
       markedRange: markedRange,
       isSynced: isSynced,
+      isSecure: isSecure,
       textNodeID: textNodeID,
       fieldNodeID: fieldNodeID,
       binding: binding
@@ -84,6 +87,7 @@ extension SerenaAppHost {
     preCancelText: String,
     markedRange: Range<Int>?,
     isSynced: Bool,
+    isSecure: Bool,
     textNodeID: NodeID,
     fieldNodeID: NodeID,
     binding: TextEditBinding
@@ -95,21 +99,29 @@ extension SerenaAppHost {
       return .character(anchor: 0)
     }
     let localPoint = pointer.position - contentOrigin
-    let rawOffset =
-      session.hitTestText(nodeID: textNodeID, localPoint: localPoint) ?? documentText.utf8.count
-    let offset = Self.resolvedClickOffset(
-      rawOffset: rawOffset,
-      committedText: committedText,
-      preCancelText: preCancelText,
-      markedRange: markedRange,
-      postCancelText: documentText
-    )
+    let offset: Int
+    if isSecure {
+      let fallback = documentText.count * "•".utf8.count
+      let rawOffset = session.hitTestText(nodeID: textNodeID, localPoint: localPoint) ?? fallback
+      offset = Self.plaintextOffset(fromMaskedByteOffset: rawOffset, in: documentText)
+    } else {
+      let rawOffset =
+        session.hitTestText(nodeID: textNodeID, localPoint: localPoint) ?? documentText.utf8.count
+      offset = Self.resolvedClickOffset(
+        rawOffset: rawOffset,
+        committedText: committedText,
+        preCancelText: preCancelText,
+        markedRange: markedRange,
+        postCancelText: documentText
+      )
+    }
     return applyTextPointerClick(
       clickCount: pointer.clickCount,
       shiftHeld: pointer.modifiers.contains(.shift),
       byteOffset: offset,
       documentText: documentText,
       isSynced: isSynced,
+      isSecure: isSecure,
       textNodeID: textNodeID,
       fieldNodeID: fieldNodeID,
       binding: binding
@@ -170,8 +182,29 @@ extension SerenaAppHost {
       )
     }
 
+    applyDraggedSelection(
+      pointer: pointer,
+      fieldNodeID: fieldNodeID,
+      textNodeID: textNodeID,
+      liveDelta: liveDelta,
+      granularity: granularity,
+      isSecure: record.textFieldBinding?.isSecure == true,
+      binding: binding
+    )
+  }
+
+  private func applyDraggedSelection(
+    pointer: PointerEvent,
+    fieldNodeID: NodeID,
+    textNodeID: NodeID,
+    liveDelta: SIMD2<Float>,
+    granularity: TextSelectionDragGranularity,
+    isSecure: Bool,
+    binding: TextEditBinding
+  ) {
     let documentText = currentDocumentText(for: binding)
-    guard !documentText.isEmpty, session.committedText(for: textNodeID) == documentText else {
+    let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
+    guard !documentText.isEmpty, session.committedText(for: textNodeID) == expectedCommitted else {
       return
     }
     let contentOrigin = currentTextOrigin(
@@ -180,12 +213,18 @@ extension SerenaAppHost {
       presentationDelta: liveDelta
     )
     let localPoint = pointer.position - contentOrigin
-    guard let offset = session.hitTestText(nodeID: textNodeID, localPoint: localPoint) else {
+    guard let rawOffset = session.hitTestText(nodeID: textNodeID, localPoint: localPoint) else {
       return
     }
+    let offset =
+      isSecure
+      ? Self.plaintextOffset(fromMaskedByteOffset: rawOffset, in: documentText)
+      : rawOffset
     let selection = extendedDragSelection(
       granularity: granularity,
       liveOffset: offset,
+      isSecure: isSecure,
+      documentLength: documentText.utf8.count,
       textNodeID: textNodeID
     )
     mutateTextEdit(binding: binding, nodeID: fieldNodeID, notifyOnChange: false) { edit in
@@ -227,17 +266,27 @@ extension SerenaAppHost {
       ?? .zero
     return baseOrigin + presentationDelta
   }
+}
 
+extension SerenaAppHost {
   private func applyTextPointerClick(
     clickCount: Int,
     shiftHeld: Bool,
     byteOffset: Int,
     documentText: String,
     isSynced: Bool,
+    isSecure: Bool,
     textNodeID: NodeID,
     fieldNodeID: NodeID,
     binding: TextEditBinding
   ) -> TextSelectionDragGranularity {
+    if isSecure && clickCount >= 2 {
+      let fullRange = 0..<documentText.utf8.count
+      mutateTextEdit(binding: binding, nodeID: fieldNodeID, notifyOnChange: false) { edit in
+        edit.setSelection(.range(fullRange))
+      }
+      return .line(originRange: fullRange)
+    }
     if clickCount >= 3 {
       let lineRange =
         (isSynced ? session.textLineRange(nodeID: textNodeID, byteOffset: byteOffset) : nil)
@@ -277,17 +326,25 @@ extension SerenaAppHost {
   private func extendedDragSelection(
     granularity: TextSelectionDragGranularity,
     liveOffset: Int,
+    isSecure: Bool,
+    documentLength: Int,
     textNodeID: NodeID
   ) -> TextSelection {
     switch granularity {
     case .character(let anchor):
       return TextSelection(anchor: anchor, head: liveOffset)
     case .word(let originRange):
+      if isSecure {
+        return .range(0..<documentLength)
+      }
       let target =
         session.textWordRange(nodeID: textNodeID, byteOffset: liveOffset)
         ?? (liveOffset..<liveOffset)
       return Self.combinedRangeSelection(origin: originRange, target: target)
     case .line(let originRange):
+      if isSecure {
+        return .range(0..<documentLength)
+      }
       let target =
         session.textLineRange(nodeID: textNodeID, byteOffset: liveOffset)
         ?? (liveOffset..<liveOffset)
@@ -406,6 +463,28 @@ extension SerenaAppHost {
       end += 1
     }
     return start..<end
+  }
+
+  private static func maskedBulletString(for text: String) -> String {
+    String(repeating: "•", count: text.count)
+  }
+
+  private static func plaintextOffset(
+    fromMaskedByteOffset rawOffset: Int,
+    in documentText: String
+  ) -> Int {
+    let bulletBytes = "•".utf8.count
+    guard rawOffset > 0, bulletBytes > 0, !documentText.isEmpty else {
+      return 0
+    }
+    let bulletIndex = rawOffset / bulletBytes
+    var idx = documentText.startIndex
+    var remaining = bulletIndex
+    while remaining > 0 && idx < documentText.endIndex {
+      idx = documentText.index(after: idx)
+      remaining -= 1
+    }
+    return documentText.utf8.distance(from: documentText.startIndex, to: idx)
   }
 
   private static func combinedRangeSelection(

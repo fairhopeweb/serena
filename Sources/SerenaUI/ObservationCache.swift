@@ -1,6 +1,8 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
+public import SerenaHost
+public import SerenaLayout
 public import SerenaRuntime
 import Synchronization
 
@@ -13,12 +15,17 @@ internal final class SubtreeDirtyTracker: Sendable {
     var generations: [UInt64] = []
     var parents: [Int?] = []
     var freeSlots: [Int] = []
-    var rootDirty: Bool = true
+    var rootDirty = true
     var invalidationCount: UInt64 = 0
+    var externalInvalidationEpoch: UInt64 = 0
     var onDirty: (@Sendable () -> Void)?
   }
 
   private let state = Mutex(State())
+
+  internal var externalInvalidationEpoch: UInt64 {
+    state.withLock { $0.externalInvalidationEpoch }
+  }
 
   internal func setOnDirty(_ handler: (@Sendable () -> Void)?) {
     state.withLock { $0.onDirty = handler }
@@ -98,6 +105,7 @@ internal final class SubtreeDirtyTracker: Sendable {
       Self.propagateDirty(from: slot, in: &current)
       current.rootDirty = true
       current.invalidationCount &+= 1
+      current.externalInvalidationEpoch &+= 1
       return current.onDirty
     }
     handler?()
@@ -113,6 +121,21 @@ internal final class SubtreeDirtyTracker: Sendable {
       Self.propagateDirty(from: slot, in: &current)
       current.rootDirty = true
     }
+  }
+
+  /// Marks `slot` and `rootDirty` for a `GeometryReader` convergence retry without bumping
+  /// `externalInvalidationEpoch`, allowing the host's retry cap to break oscillating layouts.
+  internal func markForGeometryRetry(slots: [Int]) {
+    let handler: (@Sendable () -> Void)? = state.withLock { current in
+      for slot in slots where slot >= 0 && slot < current.generations.count {
+        if Self.isActive(slot, in: current.activeWords) {
+          Self.propagateDirty(from: slot, in: &current)
+        }
+      }
+      current.rootDirty = true
+      return current.onDirty
+    }
+    handler?()
   }
 
   internal func isDirty(slot: Int) -> Bool {
@@ -152,6 +175,7 @@ internal final class SubtreeDirtyTracker: Sendable {
         current.dirtyWords[idx] = current.activeWords[idx]
       }
       current.rootDirty = true
+      current.externalInvalidationEpoch &+= 1
       return current.onDirty
     }
     handler?()
@@ -161,6 +185,7 @@ internal final class SubtreeDirtyTracker: Sendable {
     let handler: (@Sendable () -> Void)? = state.withLock { current in
       current.rootDirty = true
       current.invalidationCount &+= 1
+      current.externalInvalidationEpoch &+= 1
       return current.onDirty
     }
     handler?()
@@ -202,6 +227,23 @@ internal enum TextEditBinding {
   case retained(nodeID: NodeID, onChange: @AppActor (String) -> Void)
 }
 
+/// Text input binding bundled with multiline (`TextEditor`) and secure (`SecureField`) behavior.
+internal struct TextFieldBinding {
+  var editBinding: TextEditBinding
+  var isMultiline: Bool
+  var isSecure: Bool
+
+  internal init(
+    _ editBinding: TextEditBinding,
+    isMultiline: Bool = false,
+    isSecure: Bool = false
+  ) {
+    self.editBinding = editBinding
+    self.isMultiline = isMultiline
+    self.isSecure = isSecure
+  }
+}
+
 /// Selection granularity captured when starting a pointer drag inside a `TextField`.
 internal enum TextSelectionDragGranularity: Sendable, Equatable {
   case character(anchor: Int)
@@ -229,9 +271,28 @@ public struct ActionRecord {
   public var onPress: (@AppActor () -> Void)?
   public var onHover: (@AppActor (Bool) -> Void)?
   public var onTextChange: (@AppActor (String) -> Void)?
-  internal var textEditBinding: TextEditBinding?
+  public var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)?
+  public var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
+  public var onIncrement: (@AppActor () -> Void)?
+  public var onDecrement: (@AppActor () -> Void)?
+  internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
+
+  internal var textEditBinding: TextEditBinding? {
+    get { textFieldBinding?.editBinding }
+    set {
+      if let newValue {
+        textFieldBinding = TextFieldBinding(
+          newValue,
+          isMultiline: textFieldBinding?.isMultiline ?? false,
+          isSecure: textFieldBinding?.isSecure ?? false
+        )
+      } else {
+        textFieldBinding = nil
+      }
+    }
+  }
 }
 
 /// Pre-layout semantic metadata produced during view lowering.
@@ -257,6 +318,11 @@ internal struct LoweredNode {
   var descriptor: NodeDescriptor
   var semantic: SemanticNodeSpec
   var action: ActionRecord?
+  var explicitlyUnfocusable = false
+  var focusRegistrations: [FocusBindingRegistration] = []
+  var lifecycle: NodeLifecycleSpec?
+  var geometryReaderReportedRect: LayoutRect?
+  var geometryChangeObservers: [GeometryChangeObserver] = []
   var children: [LoweredNode]
 }
 
@@ -280,6 +346,7 @@ internal final class SubtreeCacheStore {
   internal var evaluationCountByDebugID: [String: Int] = [:]
   internal var totalSubtreeEvaluations: Int = 0
   internal var retainedTextEdits: [NodeID: TextEdit] = [:]
+  internal var retainedPickerMenuStates: [NodeID: PickerMenuState] = [:]
   internal var previousFocusedNodeID: SemanticNodeID?
 
   internal func invalidateAll() {
@@ -291,6 +358,13 @@ internal final class SubtreeCacheStore {
       tracker.markSlotDirtyUnconditionally(entry.slotIndex)
     }
     tracker.markRootDirty()
+  }
+
+  internal func markSubtreesContainingForGeometryRetry(_ nodeID: NodeID) {
+    let slots = entriesByPath.values.compactMap { entry in
+      entry.containedNodeIDs.contains(nodeID) ? entry.slotIndex : nil
+    }
+    tracker.markForGeometryRetry(slots: slots)
   }
 
   internal func pruneUnvisited(keeping visitedPaths: Set<StructuralPath>) {
@@ -306,6 +380,22 @@ internal final class SubtreeCacheStore {
     let stale = retainedTextEdits.keys.filter { !liveNodeIDs.contains($0) }
     for id in stale {
       retainedTextEdits.removeValue(forKey: id)
+    }
+  }
+
+  internal func retainedPickerMenuState(for nodeID: NodeID) -> PickerMenuState {
+    if let existing = retainedPickerMenuStates[nodeID] {
+      return existing
+    }
+    let created = PickerMenuState()
+    retainedPickerMenuStates[nodeID] = created
+    return created
+  }
+
+  internal func pruneRetainedPickerMenuStates(keeping liveNodeIDs: Set<NodeID>) {
+    let stale = retainedPickerMenuStates.keys.filter { !liveNodeIDs.contains($0) }
+    for id in stale {
+      retainedPickerMenuStates.removeValue(forKey: id)
     }
   }
 }

@@ -1,5 +1,6 @@
 public import SerenaA11y
 public import SerenaCore
+public import SerenaHost
 public import SerenaLayout
 public import SerenaMotion
 public import SerenaRuntime
@@ -302,6 +303,31 @@ extension View {
       patch.assigned.insert(.layerIsolation)
     }
   }
+
+  /// Sets sibling paint and hit-test priority (higher values paint and hit-test in front).
+  public func zIndex(_ value: Float) -> StyledView {
+    let sanitized: Float = (value.isFinite && value != 0.0) ? value : 0.0
+    return updatingStyle { patch in
+      patch.visual.zIndex = sanitized
+      patch.assigned.insert(.zIndex)
+    }
+  }
+
+  /// Configures GPU-accelerated `@RenderActor` sticky header pinning inside a scroll container.
+  public func stickyPin(_ spec: StickyPinSpec?) -> StyledView {
+    updatingStyle { patch in
+      patch.visual.stickyPin = spec
+      patch.assigned.insert(.stickyPin)
+    }
+  }
+
+  /// Attaches custom 2D GPU canvas primitives directly onto this view's `NodeVisual`.
+  public func canvasPrimitives(_ primitives: [CanvasPrimitive]) -> StyledView {
+    updatingStyle { patch in
+      patch.visual.canvasPrimitives = primitives
+      patch.assigned.insert(.canvasPrimitives)
+    }
+  }
 }
 
 extension View {
@@ -477,6 +503,39 @@ extension View {
     updatingStyle { patch in
       patch.onTextChange = action
       patch.assigned.insert(.onTextChange)
+    }
+  }
+
+  /// Captures pointer drag sequences from `.down` until `.up`/`.cancelled` with the node's rect.
+  public func onPointerEvent(
+    _ handler: @escaping @AppActor (PointerEvent, LayoutRect) -> Void
+  ) -> StyledView {
+    updatingStyle { patch in
+      patch.onPointer = handler
+    }
+  }
+
+  /// Registers a key-down handler invoked when this view or a focused descendant receives a key
+  /// event; return `true` to consume the event.
+  public func onKeyDown(_ handler: @escaping @AppActor (KeyEvent) -> Bool) -> StyledView {
+    updatingStyle { patch in
+      patch.onKeyDown = handler
+    }
+  }
+
+  /// Registers semantic `.increment` and/or `.decrement` adjustment callbacks for controls such as
+  /// `Slider` and `Stepper`.
+  public func onSemanticAdjust(
+    onIncrement: (@AppActor () -> Void)? = nil,
+    onDecrement: (@AppActor () -> Void)? = nil
+  ) -> StyledView {
+    updatingStyle { patch in
+      if let onIncrement {
+        patch.onIncrement = onIncrement
+      }
+      if let onDecrement {
+        patch.onDecrement = onDecrement
+      }
     }
   }
 }

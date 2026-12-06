@@ -132,7 +132,9 @@ public struct VirtualList<Row: View>: PrimitiveView, ViewLowerable {
       let yLocal = Float(Double(index) * rowH - offset)
       let rowPath = nodePath.child(tag: 0x20, value: UInt64(bitPattern: Int64(index)))
       let rowView = rowBuilder(index)
-      let loweredRows = session.lowerView(rowView, path: rowPath, overlayPatch: nil)
+      let loweredRows = session.withContainerDepth { session in
+        session.lowerView(rowView, path: rowPath, overlayPatch: nil)
+      }
       children.append(
         positionRow(
           loweredRows,

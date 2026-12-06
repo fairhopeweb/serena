@@ -1,0 +1,267 @@
+import Observation
+import Serena
+
+@SerenaScene(
+  name: "primitives",
+  description:
+    "Phase 11 SwiftUI primitives: controls, TextEditor, SecureField, shapes, Canvas, and 1M List"
+)
+enum PrimitivesShowcaseScene {}
+
+/// `@AppActor @Observable` state powering the Phase 11 SwiftUI primitives showcase scene.
+@AppActor
+@Observable
+final class PrimitivesSceneModel {
+  static let totalRows = 1_000_000
+  static let listViewportHeight = 204.0
+  static let stickyHeaderHeight = 24.0
+  static let initialFocusRow = 250_042
+
+  var renderMode = "GPU"
+  var exposure = 72.0
+  var antialiasing = true
+  var stickyHeaders = true
+  var quality = "Balanced"
+  var layerCount = 6
+  var lastOpenedURL: String?
+
+  let editorController: TextFieldController
+  let secretController: TextFieldController
+  let listController: ListController
+  let sections: [ListSectionDescriptor]
+
+  init() {
+    self.editorController = TextFieldController(
+      text: "Line 1: Multi-line SerenaEdit buffer\n"
+        + "Line 2: Caret, selection & undo ready\n"
+        + "Line 3: 120 Hz zero-alloc hot path"
+    )
+    self.secretController = TextFieldController(text: "serena-p11-key")
+    self.sections = [
+      ListSectionDescriptor(
+        id: "sec-telemetry",
+        headerHeight: Self.stickyHeaderHeight,
+        startIndex: 0,
+        rowCount: 250_000
+      ),
+      ListSectionDescriptor(
+        id: "sec-gpu",
+        headerHeight: Self.stickyHeaderHeight,
+        startIndex: 250_000,
+        rowCount: 250_000
+      ),
+      ListSectionDescriptor(
+        id: "sec-layout",
+        headerHeight: Self.stickyHeaderHeight,
+        startIndex: 500_000,
+        rowCount: 250_000
+      ),
+      ListSectionDescriptor(
+        id: "sec-motion",
+        headerHeight: Self.stickyHeaderHeight,
+        startIndex: 750_000,
+        rowCount: 250_000
+      ),
+    ]
+
+    let controller = ListController(
+      count: Self.totalRows,
+      estimatedRowHeight: 34.0,
+      spacing: 4.0,
+      viewportExtent: Self.listViewportHeight,
+      overscan: 4
+    )
+    Self.seedVariableHeights(into: controller)
+    let focusOffset = max(
+      0.0,
+      controller.index.offset(of: Self.initialFocusRow) - (Self.stickyHeaderHeight + 4.0)
+    )
+    controller.updateScrollOffset(focusOffset)
+    self.listController = controller
+  }
+
+  nonisolated static func isExpandedRow(_ index: Int) -> Bool {
+    index % 3 == 1
+  }
+
+  nonisolated static func sectionTitle(for sectionID: String) -> (badge: String, title: String) {
+    switch sectionID {
+    case "sec-telemetry": ("SEC 1", "Telemetry Stream (0 - 250k)")
+    case "sec-gpu": ("SEC 2", "GPU Pipeline Stream (250k - 500k)")
+    case "sec-layout": ("SEC 3", "Layout Solver Stream (500k - 750k)")
+    default: ("SEC 4", "Motion Spring Stream (750k - 1M)")
+    }
+  }
+
+  nonisolated static func rowMetadata(at index: Int) -> (tag: String, title: String, detail: String)
+  {
+    let tags = ["SDF", "BIT", "TEX", "LAY", "SPR"]
+    let titles = [
+      "Rounded quad batch committed",
+      "Fenwick O(log N) prefix seek",
+      "Atlas R8 glyph tile uploaded",
+      "Flex + Grid layout converged",
+      "Spring C1 retarget settled",
+    ]
+    let details = [
+      "Zero-alloc staging ring • 120 Hz",
+      "Anchor-locked height measurement",
+      "Subpixel outline SDF cache hit",
+      "Dirty-subtree cache reused",
+      "Dedicated @RenderActor frame",
+    ]
+    let slot = abs(index) % tags.count
+    return (tags[slot], titles[slot], details[slot])
+  }
+
+  private static func seedVariableHeights(into controller: ListController) {
+    for sample in 0..<32 {
+      let row = (sample * 31_193) % Self.totalRows
+      controller.reportMeasuredHeight(at: row, height: Self.isExpandedRow(row) ? 46.0 : 28.0)
+    }
+    for row in (Self.initialFocusRow - 6)...(Self.initialFocusRow + 16) {
+      let height = Self.isExpandedRow(row) ? 46.0 : 28.0
+      controller.reportMeasuredHeight(at: row, height: height)
+    }
+  }
+}
+
+/// Phase 11 SwiftUI-grade primitives showcase laid out in a cohesive 800x600 dashboard grid.
+struct PrimitivesShowcaseView: View {
+  @Bindable var model: PrimitivesSceneModel
+
+  var body: some View {
+    let theme = UIEnvironment.current.theme
+    GridView(
+      columns: [.fr(1.0), .fr(1.0)],
+      rows: [.auto, .fr(1.0)],
+      rowGap: 8,
+      columnGap: 10
+    ) {
+      headerBar(theme: theme)
+      leftControlsAndInputsCard(theme: theme)
+      VStack(alignment: .stretch, spacing: 8) {
+        PrimitivesShapesCard(theme: theme)
+        PrimitivesCanvasCard(model: model, theme: theme)
+        PrimitivesMillionListCard(model: model, theme: theme)
+      }
+    }
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .padding(10)
+    .fill(theme.palette.canvas)
+    .id("primitives-root")
+    .label("Phase 11 Primitives Showcase")
+  }
+
+  @AppActor
+  private func headerBar(theme: Theme) -> some View {
+    let scheme = theme.colorScheme == .dark ? "Dark" : "Light"
+    let statusText =
+      if let opened = model.lastOpenedURL {
+        "\(scheme) • \(model.renderMode) • \(opened)"
+      } else {
+        "\(scheme) • \(model.renderMode) • \(model.layerCount)L"
+      }
+    return HStack(alignment: .center, spacing: 8) {
+      Text("SERENA PHASE 11")
+        .font(theme.typography.caption)
+        .fontWeight(.semiBold)
+        .foregroundColor(theme.palette.accent)
+        .padding(horizontal: 6, vertical: 2)
+        .fill(theme.palette.accentSubtle)
+        .cornerRadius(theme.radii.xs)
+        .flexShrink(0)
+      Text("SwiftUI Primitives & 1M-Row Variable List")
+        .font(theme.typography.callout)
+        .fontWeight(.semiBold)
+        .foregroundColor(theme.palette.foreground)
+        .role(.heading)
+      Spacer()
+      Text(statusText)
+        .font(theme.typography.mono)
+        .fontSize(11)
+        .foregroundColor(theme.palette.foregroundMuted)
+    }
+    .gridSpan(columns: 2)
+    .padding(horizontal: 10, vertical: 6)
+    .fill(theme.palette.surface)
+    .border(theme.palette.border, width: 1)
+    .cornerRadius(theme.radii.md)
+    .id("primitives-header")
+  }
+
+  @AppActor
+  private func leftControlsAndInputsCard(theme: Theme) -> some View {
+    let modeOptions = [
+      PickerOption(value: "GPU", label: "GPU"),
+      PickerOption(value: "Metal", label: "Metal"),
+      PickerOption(value: "Ref", label: "CPU Ref"),
+    ]
+    let qualityOptions = [
+      RadioOption(value: "Fast", label: "Fast"),
+      RadioOption(value: "Balanced", label: "Balanced"),
+      RadioOption(value: "Ultra", label: "Ultra"),
+    ]
+    return VStack(alignment: .stretch, spacing: 7) {
+      Label("Controls & Inputs", badge: "P11")
+      Picker("Pipeline", selection: $model.renderMode, options: modeOptions, style: .segmented)
+      Slider(
+        value: $model.exposure,
+        in: 0...100,
+        step: 1,
+        label: "Exposure (\(Int(model.exposure))%)"
+      )
+      HStack(alignment: .center, spacing: 14) {
+        Checkbox("SDF AA", isOn: $model.antialiasing)
+        Checkbox("Sticky Headers", isOn: $model.stickyHeaders)
+      }
+      RadioGroup(
+        options: qualityOptions,
+        selection: $model.quality,
+        axis: .horizontal,
+        spacing: 12
+      )
+      HStack(alignment: .center, spacing: 8) {
+        Stepper("Layers", value: $model.layerCount, in: 1...16)
+        Spacer()
+        Link("Spec Docs", destination: "https://serena.dev/docs") { url in
+          model.lastOpenedURL = url
+        }
+      }
+      HStack(alignment: .center, spacing: 12) {
+        ProgressView(
+          value: model.exposure,
+          total: 100.0,
+          label: "Sync \(Int(model.exposure))%"
+        )
+        .flexGrow(1)
+        ProgressView("Live", phase: 0.25)
+      }
+      Divider()
+      Text("Multi-line TextEditor")
+        .font(theme.typography.caption)
+        .foregroundColor(theme.palette.foregroundMuted)
+      TextEditor(
+        controller: model.editorController,
+        placeholder: "Type multi-line notes...",
+        minHeight: 74,
+        lineHeight: 17,
+        label: "Multi-line Notes"
+      )
+      .frame(height: 82)
+      .fill(theme.palette.surfaceSubtle)
+      .id("primitives-text-editor")
+      Text("Masked SecureField")
+        .font(theme.typography.caption)
+        .foregroundColor(theme.palette.foregroundMuted)
+      SecureField("Enter API token", controller: model.secretController, label: "API Token")
+        .fill(theme.palette.surfaceSubtle)
+        .id("primitives-secure-field")
+    }
+    .padding(10)
+    .fill(theme.palette.surface)
+    .border(theme.palette.border, width: 1)
+    .cornerRadius(theme.radii.md)
+    .id("primitives-controls-card")
+  }
+}

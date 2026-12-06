@@ -15,7 +15,9 @@ extension RenderPipeline {
   /// Whether `MotionScene`, any active `ScrollPhysics`, or GPU spring tracks still require
   /// continuous frame pacing, allowing live window loops to park idle once animations settle.
   public var hasActiveAnimations: Bool {
-    if gpuSpringsActive || motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0 {
+    if gpuSpringsActive || motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
+      || !scrollAnimations.isEmpty
+    {
       return true
     }
     return scrollStates.values.contains { $0.isAnimating }

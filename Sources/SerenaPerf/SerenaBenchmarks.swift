@@ -10,12 +10,14 @@ public enum SerenaBenchmarks {
   /// Stable benchmark identifiers executed by `runAll(samples:filter:)`.
   public static let thousandSpringQuadsName = "thousand_spring_quads"
   public static let millionRowVirtualListName = "million_row_virtual_list"
+  public static let millionRowVariableListName = "million_row_variable_list"
   public static let coldFirstFrameName = "cold_first_frame"
   public static let layoutSolve1000NodesName = "layout_solve_1000_nodes"
 
   /// Release latency budgets from `PLAN.md` (milliseconds).
   public static let thousandSpringQuadsBudgetMs = 4.0
   public static let millionRowVirtualListBudgetMs = 1.5
+  public static let millionRowVariableListBudgetMs = 1.0
   public static let coldFirstFrameBudgetMs = 150.0
   public static let virtualListMaxRealizedRows = 40
 
@@ -137,6 +139,14 @@ public enum SerenaBenchmarks {
     return outcome.result
   }
 
+  /// Benchmarks 1,000,000-row variable-height `List` (`ListController` + Fenwick
+  /// `VariableHeightIndex`) O(log N) seeks and `commitAndRender` frames via `SerenaAppHost`,
+  /// verifying `<= 40` realized rows and 0 `@AppActor` commits during intra-window 120 Hz scroll.
+  public static func benchmarkMillionRowVariableList(samples: Int = 15) async -> BenchmarkResult {
+    let outcome = await Self.runMillionRowVariableListAudit(samples: samples)
+    return outcome.result
+  }
+
   /// Benchmarks constructing a fresh `SerenaGPUBackend` (`.automatic` hardware GPU when
   /// available, `SerenaRef` fallback otherwise) and submitting a 64-primitive UI frame.
   public static func benchmarkColdFirstFrame(samples: Int = 7) -> BenchmarkResult {
@@ -225,13 +235,16 @@ public enum SerenaBenchmarks {
     filter: String? = nil
   ) async -> [BenchmarkResult] {
     var results: [BenchmarkResult] = []
-    results.reserveCapacity(4)
+    results.reserveCapacity(5)
 
     if matchesFilter(thousandSpringQuadsName, filter: filter) {
       results.append(benchmarkThousandSpringQuads(samples: samples))
     }
     if matchesFilter(millionRowVirtualListName, filter: filter) {
       results.append(await benchmarkMillionRowVirtualList(samples: samples))
+    }
+    if matchesFilter(millionRowVariableListName, filter: filter) {
+      results.append(await Self.benchmarkMillionRowVariableList(samples: samples))
     }
     if matchesFilter(coldFirstFrameName, filter: filter) {
       results.append(benchmarkColdFirstFrame(samples: samples))

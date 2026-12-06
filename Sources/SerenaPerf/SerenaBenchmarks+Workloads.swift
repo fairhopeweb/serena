@@ -9,8 +9,8 @@ private import SerenaUI
 @AppActor
 @Observable
 private final class BenchVirtualListModel {
-  var scrollOffset: Double = 0.0
-  @ObservationIgnored var realizedInPass: Int = 0
+  var scrollOffset = 0.0
+  @ObservationIgnored var realizedInPass = 0
 }
 
 private struct BenchVirtualListView: View {
@@ -35,6 +35,200 @@ private struct BenchVirtualListView: View {
         .id("bench-row-\(index)")
     }
     .id("bench-million-list")
+  }
+}
+
+@AppActor
+private final class BenchVariableListTracker {
+  var realizedInPass = 0
+}
+
+private struct BenchVariableListView: View {
+  let controller: ListController
+  let tracker: BenchVariableListTracker
+
+  var body: some View {
+    List(count: 1_000_000, controller: controller) { index in
+      tracker.realizedInPass += 1
+      return Box()
+        .fill(
+          index.isMultiple(of: 2)
+            ? Color.srgb(red: 0.94, green: 0.96, blue: 0.99)
+            : Color.srgb(red: 1.0, green: 1.0, blue: 1.0)
+        )
+        .cornerRadius(4)
+        .id("bench-var-row-\(index)")
+    }
+    .frame(width: 16, height: 600)
+    .id("bench-million-variable-list")
+  }
+}
+
+@AppActor
+private enum BenchVariableListWorkload {
+  static let rowCount = 1_000_000
+  static let jumpRows = [
+    500_000, 750_000, 250_000, 900_000, 125_000, 625_000, 875_000, 350_000, 999_950, 0,
+  ]
+
+  static func populateScatteredHeights(into controller: ListController) {
+    for sample in 0..<128 {
+      let rowIndex: Int =
+        if sample == 0 {
+          0
+        } else if sample == 127 {
+          Self.rowCount - 1
+        } else {
+          (sample * 7_813) % Self.rowCount
+        }
+      controller.reportMeasuredHeight(at: rowIndex, height: Self.variableHeight(seed: sample))
+    }
+    for (idx, target) in Self.jumpRows.enumerated() {
+      for delta in -1...2 {
+        let row = target + delta
+        if row >= 0 && row < Self.rowCount {
+          let height = Self.variableHeight(seed: idx * 7 + delta + 13)
+          controller.reportMeasuredHeight(at: row, height: height)
+        }
+      }
+    }
+    precondition(
+      controller.index.measuredCount >= 128,
+      "Expected >= 128 scattered measured heights, got \(controller.index.measuredCount)"
+    )
+  }
+
+  static func verifyZeroCommitIntraWindowScroll(
+    controller: ListController,
+    host: SerenaAppHost<BenchVariableListView>
+  ) async -> UInt64 {
+    let interiorOffset = controller.resolveTargetOffset(rowIndex: 500_000, anchor: .top)
+    controller.updateScrollOffset(interiorOffset)
+    _ = await host.commit(at: 0.008)
+
+    let baseOffset = controller.scrollOffset
+    let rangeBefore = controller.materializedRange
+    let windowCommitsBefore = controller.windowCommitCount
+    let appCommitsBefore = host.session.commitCount
+    var fold: UInt64 = 0
+
+    for tick in 1...12 {
+      let nextOffset = baseOffset + Double(tick) * 4.0
+      precondition(
+        !controller.needsWindowCommit(forScrollOffset: nextOffset),
+        "Intra-window 120 Hz tick \(tick) unexpectedly required a window commit"
+      )
+      let didWindowCommit = controller.updateScrollOffset(nextOffset)
+      precondition(
+        !didWindowCommit,
+        "Intra-window 120 Hz tick \(tick) unexpectedly recomputed materializedRange"
+      )
+      let frameStats = await Self.renderFrameChecked(
+        host: host,
+        at: 0.008 + Double(tick) * (1.0 / 120.0)
+      )
+      fold =
+        (fold &* 0x9E37_79B9_7F4A_7C15)
+        ^ nextOffset.bitPattern
+        ^ UInt64(frameStats.instanceCount)
+    }
+
+    precondition(
+      controller.materializedRange == rangeBefore
+        && controller.windowCommitCount == windowCommitsBefore
+        && host.session.commitCount == appCommitsBefore,
+      "Intra-window 120 Hz scroll ticks must require 0 @AppActor and 0 window commits"
+    )
+    return fold
+  }
+
+  static func runAudit(samples: Int) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
+    let controller = ListController(
+      count: Self.rowCount,
+      estimatedRowHeight: 40.0,
+      viewportExtent: 600.0
+    )
+    Self.populateScatteredHeights(into: controller)
+
+    let tracker = BenchVariableListTracker()
+    let host = await SerenaAppHost.start(
+      root: BenchVariableListView(controller: controller, tracker: tracker),
+      width: 16,
+      height: 600,
+      preferNativeWebGPU: false
+    )
+    let initialStats = await Self.commitAndRenderChecked(host: host, at: 0.0)
+    precondition(
+      tracker.realizedInPass > 0
+        && tracker.realizedInPass <= SerenaBenchmarks.virtualListMaxRealizedRows,
+      "Initial 1M variable List realized \(tracker.realizedInPass) rows"
+    )
+    var checksum =
+      UInt64(initialStats.instanceCount)
+      ^ (await Self.verifyZeroCommitIntraWindowScroll(controller: controller, host: host))
+
+    var step = 0
+    var maxRealized = tracker.realizedInPass
+    let result = await BenchmarkRunner.runAsync(
+      name: SerenaBenchmarks.millionRowVariableListName,
+      warmup: 2,
+      samples: samples,
+      budgetMs: SerenaBenchmarks.millionRowVariableListBudgetMs
+    ) {
+      let targetRow = Self.jumpRows[step % Self.jumpRows.count]
+      let anchor: ScrollAnchor = step.isMultiple(of: 2) ? .top : .center
+      step += 1
+      tracker.realizedInPass = 0
+      let targetOffset = controller.resolveTargetOffset(rowIndex: targetRow, anchor: anchor)
+      let didWindowCommit = controller.updateScrollOffset(targetOffset)
+      let timestamp = 0.125 + Double(step) * (1.0 / 120.0)
+      let stats = await Self.commitAndRenderChecked(host: host, at: timestamp)
+      let realized = tracker.realizedInPass
+      if realized > maxRealized {
+        maxRealized = realized
+      }
+      let maxAllowed = SerenaBenchmarks.virtualListMaxRealizedRows
+      precondition(
+        realized > 0 && realized <= maxAllowed,
+        "1M variable List realized \(realized) rows (expected 1...\(maxAllowed))"
+      )
+      checksum =
+        (checksum &* 0x9E37_79B9_7F4A_7C15)
+        ^ targetOffset.bitPattern
+        ^ UInt64(stats.instanceCount)
+        ^ (UInt64(realized) << 16)
+        ^ (didWindowCommit ? 1 : 0)
+    }
+
+    AllocationGate.blackBox(checksum ^ UInt64(maxRealized))
+    return (result, maxRealized)
+  }
+
+  private static func variableHeight(seed: Int) -> Double {
+    let raw = 28.0 + Double((abs(seed) * 19) % 85)
+    return raw == 40.0 ? 44.0 : raw
+  }
+
+  private static func commitAndRenderChecked(
+    host: SerenaAppHost<BenchVariableListView>,
+    at timestamp: Double
+  ) async -> FrameStats {
+    do {
+      return try await host.commitAndRender(at: timestamp)
+    } catch {
+      preconditionFailure("1M-row variable-height List commitAndRender failed: \(error)")
+    }
+  }
+
+  private static func renderFrameChecked(
+    host: SerenaAppHost<BenchVariableListView>,
+    at timestamp: Double
+  ) async -> FrameStats {
+    do {
+      return try await host.renderFrame(at: timestamp)
+    } catch {
+      preconditionFailure("1M-row variable-height List renderFrame failed: \(error)")
+    }
   }
 }
 
@@ -340,5 +534,11 @@ extension SerenaBenchmarks {
       "1M-row VirtualList realized \(maxRealized) rows (expected 1...\(virtualListMaxRealizedRows))"
     )
     return (result, maxRealized)
+  }
+
+  internal static func runMillionRowVariableListAudit(
+    samples: Int
+  ) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
+    await BenchVariableListWorkload.runAudit(samples: samples)
   }
 }

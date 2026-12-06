@@ -264,7 +264,11 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .scrollView
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.activeScrollContainerStack.append((nodeID: nodePath.nodeID, key: merged.id))
+    defer { _ = session.activeScrollContainerStack.popLast() }
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -319,7 +323,9 @@ public struct OverlayView<Content: View>: PrimitiveView, ViewLowerable {
     base.role = isModal ? .dialog : .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withContainerDepth { session in
+      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,

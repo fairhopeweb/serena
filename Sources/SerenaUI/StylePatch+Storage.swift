@@ -1,0 +1,294 @@
+import SerenaA11y
+import SerenaCore
+import SerenaHost
+import SerenaLayout
+import SerenaMotion
+import SerenaRuntime
+import SerenaText
+
+private let defaultCompactStyle = CompactStyle()
+
+/// Heap-allocated Copy-on-Write backing storage for `StylePatch`.
+///
+/// Keeping all 34 style, visual, motion, semantic, scroll, and interaction fields behind one
+/// reference shrinks `StylePatch` (and `StylePatch?`) to a single pointer word so deep view
+/// lowering stays well inside the 512 KB cooperative-thread stack budget in Debug builds.
+internal final class StylePatchStorage {
+  internal var assigned: StylePatchFields = []
+  internal var layout = defaultCompactStyle
+  internal var visual = NodeVisual.empty
+  internal var gridColumns: [GridTrack] = []
+  internal var gridRows: [GridTrack] = []
+  internal var motion: MotionCurve?
+  internal var transition: Transition?
+  internal var scrollEnabled = false
+  internal var scrollAxisLock: ScrollAxisLock = .none
+  internal var id: String?
+  internal var role: SemanticRole?
+  internal var label: String?
+  internal var value: String?
+  internal var accessibilityDescription: String?
+  internal var checked: Bool?
+  internal var disabled = false
+  internal var focusable: Bool?
+  internal var modal = false
+  internal var hidden = false
+  internal var liveRegion: LiveRegionPoliteness = .off
+  internal var setIndex: Int?
+  internal var setSize: Int?
+  internal var textSelection: Range<Int>?
+  internal var textColor: Color?
+  internal var fontSize: Float?
+  internal var fontWeight: FontWeight?
+  internal var onPress: (@AppActor () -> Void)?
+  internal var onHover: (@AppActor (Bool) -> Void)?
+  internal var onTextChange: (@AppActor (String) -> Void)?
+  internal var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)?
+  internal var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
+  internal var onIncrement: (@AppActor () -> Void)?
+  internal var onDecrement: (@AppActor () -> Void)?
+  internal var layoutPriority: Float?
+
+  internal var hasExtraFields: Bool {
+    layoutPriority != nil || onPointer != nil || onKeyDown != nil || onIncrement != nil
+      || onDecrement != nil
+  }
+
+  /// Creates an independent shallow clone of all fields for Copy-on-Write mutation.
+  internal func copy() -> StylePatchStorage {
+    let clone = StylePatchStorage()
+    clone.assigned = assigned
+    clone.layout = layout
+    clone.visual = visual
+    clone.gridColumns = gridColumns
+    clone.gridRows = gridRows
+    clone.motion = motion
+    clone.transition = transition
+    clone.scrollEnabled = scrollEnabled
+    clone.scrollAxisLock = scrollAxisLock
+    clone.id = id
+    clone.role = role
+    clone.label = label
+    clone.value = value
+    clone.accessibilityDescription = accessibilityDescription
+    clone.checked = checked
+    clone.disabled = disabled
+    clone.focusable = focusable
+    clone.modal = modal
+    clone.hidden = hidden
+    clone.liveRegion = liveRegion
+    clone.setIndex = setIndex
+    clone.setSize = setSize
+    clone.textSelection = textSelection
+    clone.textColor = textColor
+    clone.fontSize = fontSize
+    clone.fontWeight = fontWeight
+    clone.onPress = onPress
+    clone.onHover = onHover
+    clone.onTextChange = onTextChange
+    clone.onPointer = onPointer
+    clone.onKeyDown = onKeyDown
+    clone.onIncrement = onIncrement
+    clone.onDecrement = onDecrement
+    clone.layoutPriority = layoutPriority
+    return clone
+  }
+
+  /// Applies every explicitly assigned field and extra handler from `overlay` onto `self`.
+  internal func merge(from overlay: StylePatchStorage) {
+    mergeLayout(from: overlay)
+    mergeVisual(from: overlay)
+    mergeSemanticsAndActions(from: overlay)
+    if let onPointer = overlay.onPointer { self.onPointer = onPointer }
+    if let onKeyDown = overlay.onKeyDown { self.onKeyDown = onKeyDown }
+    if let onIncrement = overlay.onIncrement { self.onIncrement = onIncrement }
+    if let onDecrement = overlay.onDecrement { self.onDecrement = onDecrement }
+    if let priority = overlay.layoutPriority { layoutPriority = priority }
+    assigned.formUnion(overlay.assigned)
+  }
+
+  private func mergeLayout(from o: StylePatchStorage) {
+    let f = o.assigned
+    if f.contains(.display) { layout.display = o.layout.display }
+    if f.contains(.direction) { layout.direction = o.layout.direction }
+    if f.contains(.wrap) { layout.wrap = o.layout.wrap }
+    if f.contains(.alignItems) { layout.alignItems = o.layout.alignItems }
+    if f.contains(.alignSelf) { layout.alignSelf = o.layout.alignSelf }
+    if f.contains(.justifyContent) { layout.justifyContent = o.layout.justifyContent }
+    if f.contains(.position) { layout.position = o.layout.position }
+    if f.contains(.padding) { layout.padding = o.layout.padding }
+    if f.contains(.margin) { layout.margin = o.layout.margin }
+    if f.contains(.borderLayout) { layout.border = o.layout.border }
+    if f.contains(.insets) { layout.insets = o.layout.insets }
+    if f.contains(.rowGap) { layout.rowGap = o.layout.rowGap }
+    if f.contains(.columnGap) { layout.columnGap = o.layout.columnGap }
+    if f.contains(.width) { layout.width = o.layout.width }
+    if f.contains(.height) { layout.height = o.layout.height }
+    if f.contains(.minWidth) { layout.minWidth = o.layout.minWidth }
+    if f.contains(.minHeight) { layout.minHeight = o.layout.minHeight }
+    if f.contains(.maxWidth) { layout.maxWidth = o.layout.maxWidth }
+    if f.contains(.maxHeight) { layout.maxHeight = o.layout.maxHeight }
+    if f.contains(.flexGrow) { layout.flexGrow = o.layout.flexGrow }
+    if f.contains(.flexShrink) { layout.flexShrink = o.layout.flexShrink }
+    if f.contains(.aspectRatio) { layout.aspectRatio = o.layout.aspectRatio }
+    if f.contains(.gridSpan) {
+      layout.gridColumnSpan = o.layout.gridColumnSpan
+      layout.gridRowSpan = o.layout.gridRowSpan
+    }
+    if f.contains(.gridTemplate) {
+      gridColumns = o.gridColumns
+      gridRows = o.gridRows
+    }
+  }
+
+  private func mergeVisual(from o: StylePatchStorage) {
+    let f = o.assigned
+    if f.contains(.background) { visual.background = o.visual.background }
+    if f.contains(.gradient) { visual.gradient = o.visual.gradient }
+    if f.contains(.border) {
+      visual.borderColor = o.visual.borderColor
+      visual.borderWidth = o.visual.borderWidth
+    }
+    if f.contains(.cornerRadii) { visual.cornerRadii = o.visual.cornerRadii }
+    if f.contains(.shadow) {
+      visual.shadowColor = o.visual.shadowColor
+      visual.shadowSigma = o.visual.shadowSigma
+      visual.shadowOffset = o.visual.shadowOffset
+    }
+    if f.contains(.opacity) { visual.opacity = o.visual.opacity }
+    if f.contains(.backdropBlur) { visual.backdropBlurSigma = o.visual.backdropBlurSigma }
+    if f.contains(.layerBlur) { visual.layerBlurSigma = o.visual.layerBlurSigma }
+    if f.contains(.clipToBounds) { visual.clipToBounds = o.visual.clipToBounds }
+    if f.contains(.clipFade) { visual.clipFade = o.visual.clipFade }
+    if f.contains(.layerIsolation) { visual.layerIsolation = o.visual.layerIsolation }
+    if f.contains(.liveBackground) { visual.liveBackground = o.visual.liveBackground }
+    if f.contains(.liveOpacity) { visual.liveOpacity = o.visual.liveOpacity }
+    if f.contains(.liveOffset) { visual.liveOffset = o.visual.liveOffset }
+    if f.contains(.zIndex) { visual.zIndex = o.visual.zIndex }
+    if f.contains(.stickyPin) { visual.stickyPin = o.visual.stickyPin }
+    if f.contains(.canvasPrimitives) { visual.canvasPrimitives = o.visual.canvasPrimitives }
+  }
+
+  private func mergeSemanticsAndActions(from o: StylePatchStorage) {
+    let f = o.assigned
+    if f.contains(.motion) { motion = o.motion }
+    if f.contains(.transition) { transition = o.transition }
+    if f.contains(.scroll) {
+      scrollEnabled = o.scrollEnabled
+      scrollAxisLock = o.scrollAxisLock
+    }
+    if f.contains(.id) { id = o.id }
+    if f.contains(.role) { role = o.role }
+    if f.contains(.label) { label = o.label }
+    if f.contains(.value) { value = o.value }
+    if f.contains(.description) { accessibilityDescription = o.accessibilityDescription }
+    if f.contains(.checked) { checked = o.checked }
+    if f.contains(.disabled) { disabled = o.disabled }
+    if f.contains(.focusable) { focusable = o.focusable }
+    if f.contains(.modal) { modal = o.modal }
+    if f.contains(.hidden) { hidden = o.hidden }
+    if f.contains(.liveRegion) { liveRegion = o.liveRegion }
+    if f.contains(.setIndex) { setIndex = o.setIndex }
+    if f.contains(.setSize) { setSize = o.setSize }
+    if f.contains(.textSelection) { textSelection = o.textSelection }
+    if f.contains(.textColor) { textColor = o.textColor }
+    if f.contains(.fontSize) { fontSize = o.fontSize }
+    if f.contains(.fontWeight) { fontWeight = o.fontWeight }
+    if f.contains(.onPress) { onPress = o.onPress }
+    if f.contains(.onHover) { onHover = o.onHover }
+    if f.contains(.onTextChange) { onTextChange = o.onTextChange }
+  }
+}
+
+extension StylePatchStorage {
+  internal func inferAssignedFields() -> StylePatchFields {
+    var fields: StylePatchFields = []
+    inferLayoutFields(into: &fields)
+    inferVisualFields(into: &fields)
+    inferSemanticFields(into: &fields)
+    return fields
+  }
+
+  private func inferLayoutFields(into f: inout StylePatchFields) {
+    let d = defaultCompactStyle
+    if layout.display != d.display { f.insert(.display) }
+    if layout.direction != d.direction { f.insert(.direction) }
+    if layout.wrap != d.wrap { f.insert(.wrap) }
+    if layout.alignItems != d.alignItems { f.insert(.alignItems) }
+    if layout.alignSelf != d.alignSelf { f.insert(.alignSelf) }
+    if layout.justifyContent != d.justifyContent { f.insert(.justifyContent) }
+    if layout.position != d.position { f.insert(.position) }
+    if layout.padding != d.padding { f.insert(.padding) }
+    if layout.margin != d.margin { f.insert(.margin) }
+    if layout.border != d.border { f.insert(.borderLayout) }
+    if layout.insets != d.insets { f.insert(.insets) }
+    if layout.rowGap != d.rowGap { f.insert(.rowGap) }
+    if layout.columnGap != d.columnGap { f.insert(.columnGap) }
+    if layout.width != d.width { f.insert(.width) }
+    if layout.height != d.height { f.insert(.height) }
+    if layout.minWidth != d.minWidth { f.insert(.minWidth) }
+    if layout.minHeight != d.minHeight { f.insert(.minHeight) }
+    if layout.maxWidth != d.maxWidth { f.insert(.maxWidth) }
+    if layout.maxHeight != d.maxHeight { f.insert(.maxHeight) }
+    if layout.flexGrow != d.flexGrow { f.insert(.flexGrow) }
+    if layout.flexShrink != d.flexShrink { f.insert(.flexShrink) }
+    if layout.aspectRatio != d.aspectRatio { f.insert(.aspectRatio) }
+    if layout.gridColumnSpan != d.gridColumnSpan || layout.gridRowSpan != d.gridRowSpan {
+      f.insert(.gridSpan)
+    }
+    if !gridColumns.isEmpty || !gridRows.isEmpty { f.insert(.gridTemplate) }
+  }
+
+  private func inferVisualFields(into f: inout StylePatchFields) {
+    let d = NodeVisual.empty
+    if visual.background != d.background { f.insert(.background) }
+    if visual.gradient != d.gradient { f.insert(.gradient) }
+    if visual.borderColor != d.borderColor || visual.borderWidth != d.borderWidth {
+      f.insert(.border)
+    }
+    if visual.cornerRadii != d.cornerRadii { f.insert(.cornerRadii) }
+    if visual.shadowColor != d.shadowColor || visual.shadowSigma != d.shadowSigma
+      || visual.shadowOffset != d.shadowOffset
+    {
+      f.insert(.shadow)
+    }
+    if visual.opacity != d.opacity { f.insert(.opacity) }
+    if visual.backdropBlurSigma != d.backdropBlurSigma { f.insert(.backdropBlur) }
+    if visual.layerBlurSigma != d.layerBlurSigma { f.insert(.layerBlur) }
+    if visual.clipToBounds != d.clipToBounds { f.insert(.clipToBounds) }
+    if visual.clipFade != d.clipFade { f.insert(.clipFade) }
+    if visual.layerIsolation != d.layerIsolation { f.insert(.layerIsolation) }
+    if visual.liveBackground != nil { f.insert(.liveBackground) }
+    if visual.liveOpacity != nil { f.insert(.liveOpacity) }
+    if visual.liveOffset != nil { f.insert(.liveOffset) }
+    if visual.zIndex != d.zIndex { f.insert(.zIndex) }
+    if visual.stickyPin != d.stickyPin { f.insert(.stickyPin) }
+    if visual.canvasPrimitives != d.canvasPrimitives { f.insert(.canvasPrimitives) }
+  }
+
+  private func inferSemanticFields(into f: inout StylePatchFields) {
+    if motion != nil { f.insert(.motion) }
+    if transition != nil { f.insert(.transition) }
+    if scrollEnabled || scrollAxisLock != .none { f.insert(.scroll) }
+    if id != nil { f.insert(.id) }
+    if role != nil { f.insert(.role) }
+    if label != nil { f.insert(.label) }
+    if value != nil { f.insert(.value) }
+    if accessibilityDescription != nil { f.insert(.description) }
+    if checked != nil { f.insert(.checked) }
+    if disabled { f.insert(.disabled) }
+    if focusable != nil { f.insert(.focusable) }
+    if modal { f.insert(.modal) }
+    if hidden { f.insert(.hidden) }
+    if liveRegion != .off { f.insert(.liveRegion) }
+    if setIndex != nil { f.insert(.setIndex) }
+    if setSize != nil { f.insert(.setSize) }
+    if textSelection != nil { f.insert(.textSelection) }
+    if textColor != nil { f.insert(.textColor) }
+    if fontSize != nil { f.insert(.fontSize) }
+    if fontWeight != nil { f.insert(.fontWeight) }
+    if onPress != nil { f.insert(.onPress) }
+    if onHover != nil { f.insert(.onHover) }
+    if onTextChange != nil { f.insert(.onTextChange) }
+  }
+}

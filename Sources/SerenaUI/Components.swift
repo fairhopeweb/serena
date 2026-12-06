@@ -52,10 +52,11 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let theme = session.environment.theme
-    let effectiveDisabled =
+    let explicitDisabled =
       overlayPatch?.assigned.contains(.disabled) == true
       ? (overlayPatch?.disabled ?? isDisabled)
       : isDisabled
+    let effectiveDisabled = explicitDisabled || !session.environment.isEnabled
 
     var base = StylePatch()
     base.layout.display = .flex
@@ -96,7 +97,9 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
       textPatch.assigned.insert(.textColor)
       labelOverlay = textPatch
     }
-    let children = session.lowerView(labelView, path: nodePath.child(0), overlayPatch: labelOverlay)
+    let children = session.withContainerDepth { session in
+      session.lowerView(labelView, path: nodePath.child(0), overlayPatch: labelOverlay)
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -142,10 +145,11 @@ public struct Toggle: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let theme = session.environment.theme
-    let effectiveDisabled =
+    let explicitDisabled =
       overlayPatch?.assigned.contains(.disabled) == true
       ? (overlayPatch?.disabled ?? isDisabled)
       : isDisabled
+    let effectiveDisabled = explicitDisabled || !session.environment.isEnabled
     let effectiveMotion =
       overlayPatch?.assigned.contains(.motion) == true
       ? (overlayPatch?.motion ?? defaultMotion)
@@ -366,10 +370,11 @@ public struct TextField: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let theme = session.environment.theme
-    let effectiveDisabled =
+    let explicitDisabled =
       overlayPatch?.assigned.contains(.disabled) == true
       ? (overlayPatch?.disabled ?? isDisabled)
       : isDisabled
+    let effectiveDisabled = explicitDisabled || !session.environment.isEnabled
 
     let base = makeBasePatch(theme: theme, disabled: effectiveDisabled)
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base

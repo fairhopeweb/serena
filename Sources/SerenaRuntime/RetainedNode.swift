@@ -67,6 +67,15 @@ public struct NodeVisual: Sendable, Equatable {
   public var liveBackground: Live<Color>?
   public var liveOpacity: Live<Float>?
   public var liveOffset: Live<SIMD2<Float>>?
+  public var canvasPrimitives: [CanvasPrimitive]
+  public var zIndex: Float {
+    didSet {
+      if !zIndex.isFinite || zIndex == 0.0 {
+        zIndex = 0.0
+      }
+    }
+  }
+  public var stickyPin: StickyPinSpec?
 
   public static let empty = Self()
 
@@ -88,7 +97,10 @@ public struct NodeVisual: Sendable, Equatable {
     layerIsolation: Bool = false,
     liveBackground: Live<Color>? = nil,
     liveOpacity: Live<Float>? = nil,
-    liveOffset: Live<SIMD2<Float>>? = nil
+    liveOffset: Live<SIMD2<Float>>? = nil,
+    canvasPrimitives: [CanvasPrimitive] = [],
+    zIndex: Float = 0.0,
+    stickyPin: StickyPinSpec? = nil
   ) {
     self.background = background
     self.gradient = gradient
@@ -121,6 +133,9 @@ public struct NodeVisual: Sendable, Equatable {
     self.liveBackground = liveBackground
     self.liveOpacity = liveOpacity
     self.liveOffset = liveOffset
+    self.canvasPrimitives = canvasPrimitives
+    self.zIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
+    self.stickyPin = stickyPin
   }
 
   /// Convenience accessor for uniform corner radii.
@@ -155,6 +170,9 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.liveBackground === rhs.liveBackground
       && lhs.liveOpacity === rhs.liveOpacity
       && lhs.liveOffset === rhs.liveOffset
+      && lhs.canvasPrimitives == rhs.canvasPrimitives
+      && lhs.zIndex == rhs.zIndex
+      && lhs.stickyPin == rhs.stickyPin
   }
 }
 
