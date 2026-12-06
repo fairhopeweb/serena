@@ -1,0 +1,74 @@
+#include "include/cserena_sdl3_bridge.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#if __has_include("csdl3bin.h")
+#include "csdl3bin.h"
+
+typedef struct SerenaSDL3SymEntry {
+  const char *name;
+  const void *addr;
+} SerenaSDL3SymEntry;
+
+#define SERENA_SDL3_SYM(fn) { #fn, (const void *)(uintptr_t)&fn }
+
+static const SerenaSDL3SymEntry kSerenaSDL3Symbols[] = {
+  SERENA_SDL3_SYM(SDL_Init),
+  SERENA_SDL3_SYM(SDL_Quit),
+  SERENA_SDL3_SYM(SDL_GetVersion),
+  SERENA_SDL3_SYM(SDL_GetError),
+  SERENA_SDL3_SYM(SDL_GetCurrentVideoDriver),
+  SERENA_SDL3_SYM(SDL_SetHint),
+  SERENA_SDL3_SYM(SDL_CreateWindow),
+  SERENA_SDL3_SYM(SDL_DestroyWindow),
+  SERENA_SDL3_SYM(SDL_GetWindowID),
+  SERENA_SDL3_SYM(SDL_GetWindowSize),
+  SERENA_SDL3_SYM(SDL_GetWindowSizeInPixels),
+  SERENA_SDL3_SYM(SDL_GetWindowDisplayScale),
+  SERENA_SDL3_SYM(SDL_SetWindowTitle),
+  SERENA_SDL3_SYM(SDL_ShowWindow),
+  SERENA_SDL3_SYM(SDL_HideWindow),
+  SERENA_SDL3_SYM(SDL_GetWindowFlags),
+  SERENA_SDL3_SYM(SDL_GetWindowProperties),
+  SERENA_SDL3_SYM(SDL_GetPointerProperty),
+  SERENA_SDL3_SYM(SDL_GetNumberProperty),
+  SERENA_SDL3_SYM(SDL_GetSystemTheme),
+  SERENA_SDL3_SYM(SDL_PollEvent),
+  SERENA_SDL3_SYM(SDL_WaitEventTimeout),
+  SERENA_SDL3_SYM(SDL_RegisterEvents),
+  SERENA_SDL3_SYM(SDL_PushEvent),
+  SERENA_SDL3_SYM(SDL_StartTextInput),
+  SERENA_SDL3_SYM(SDL_StopTextInput),
+  SERENA_SDL3_SYM(SDL_SetTextInputArea),
+  SERENA_SDL3_SYM(SDL_GetClipboardText),
+  SERENA_SDL3_SYM(SDL_SetClipboardText),
+  SERENA_SDL3_SYM(SDL_free),
+  SERENA_SDL3_SYM(SDL_CreateSystemCursor),
+  SERENA_SDL3_SYM(SDL_SetCursor),
+  SERENA_SDL3_SYM(SDL_DestroyCursor),
+#if defined(__APPLE__)
+  SERENA_SDL3_SYM(SDL_Metal_CreateView),
+  SERENA_SDL3_SYM(SDL_Metal_GetLayer),
+  SERENA_SDL3_SYM(SDL_Metal_DestroyView),
+#endif
+};
+
+const void *serena_sdl3_bundled_symbol(const char *name) {
+  if (!name) {
+    return NULL;
+  }
+  const size_t count = sizeof(kSerenaSDL3Symbols) / sizeof(kSerenaSDL3Symbols[0]);
+  for (size_t i = 0; i < count; ++i) {
+    if (strcmp(kSerenaSDL3Symbols[i].name, name) == 0) {
+      return kSerenaSDL3Symbols[i].addr;
+    }
+  }
+  return NULL;
+}
+#else
+const void *serena_sdl3_bundled_symbol(const char *name) {
+  (void)name;
+  return NULL;
+}
+#endif

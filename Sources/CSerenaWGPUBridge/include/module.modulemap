@@ -1,0 +1,4 @@
+module CSerenaWGPUBridge {
+  header "cserena_wgpu_bridge.h"
+  export *
+}

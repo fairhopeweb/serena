@@ -1,15 +1,5 @@
 public import SerenaLayout
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
 /// Stable C-ABI role codes matching AccessKit (`accesskit-c`) for AT-SPI, UIA, and NSAccessibility.
 @frozen
 public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
@@ -233,12 +223,12 @@ public struct AccessKitProbeResult: Sendable, Equatable {
   }
 }
 
-/// `@safe` dynamic `dlopen`/`dlsym`/`dlclose` prober for `libaccesskit.so` / `libaccesskit.dylib`
-/// / `accesskit.dll` with zero link-time dependency when running headless.
+/// `@safe` loader and prober for bundled static or dynamically loaded `accesskit-c` libraries
+/// (`libaccesskit.so` / `libaccesskit.dylib` / `accesskit.dll`) with headless fallback.
 @safe
-public final class AccessKitDynamicLoader: @unchecked Sendable {
+public final class AccessKitDynamicLoader: Sendable {
   public let probeResult: AccessKitProbeResult
-  private let handle: UnsafeMutableRawPointer?
+  private let libraryBox: AccessKitLibraryBox?
 
   public var isAvailable: Bool { probeResult.isAvailable }
 
@@ -260,61 +250,39 @@ public final class AccessKitDynamicLoader: @unchecked Sendable {
     #endif
   }
 
+  /// Creates a loader using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
+  /// `accesskit-c` -> system candidate paths -> headless fallback).
   public convenience init() {
-    self.init(candidatePaths: Self.defaultCandidatePaths)
+    self.init(candidatePaths: nil)
   }
 
-  public init(candidatePaths: [String]) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var loadedHandle: UnsafeMutableRawPointer?
-      var loadedPath: String?
-      var loadedSymbols: AccessKitSymbolTable?
-
-      for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
-        guard let opened = unsafe Self.openRaw(path) else { continue }
-        let table = unsafe Self.inspectSymbols(handle: opened)
-        if table.isComplete {
-          unsafe loadedHandle = opened
-          loadedPath = path
-          loadedSymbols = table
-          break
-        }
-        _ = unsafe dlclose(opened)
-      }
-
-      unsafe self.handle = loadedHandle
+  /// Creates a loader probing ONLY explicit `candidatePaths` via `dlopen` when non-nil, or using
+  /// default 4-tier discovery when `candidatePaths` is `nil`.
+  public init(candidatePaths: [String]?) {
+    if let candidatePaths {
+      let resolved = Self.loadDynamicCandidates(candidatePaths)
+      self.libraryBox = resolved.box
       self.probeResult = AccessKitProbeResult(
-        isAvailable: loadedSymbols != nil,
-        loadedPath: loadedPath,
-        symbols: loadedSymbols,
+        isAvailable: resolved.symbols != nil,
+        loadedPath: resolved.path,
+        symbols: resolved.symbols,
         probedCandidates: candidatePaths
       )
-    #else
-      unsafe self.handle = nil
-      self.probeResult = AccessKitProbeResult(
-        isAvailable: false,
-        loadedPath: nil,
-        symbols: nil,
-        probedCandidates: candidatePaths
-      )
-    #endif
+    } else {
+      let resolved = Self.loadDefaultCandidates()
+      self.libraryBox = resolved.box
+      self.probeResult = resolved.probeResult
+    }
   }
 
-  deinit {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let opened = unsafe handle {
-        _ = unsafe dlclose(opened)
-      }
-    #endif
-  }
-
-  /// Probes the host using `Self.defaultCandidatePaths` without retaining a library handle.
+  /// Probes the host using default 4-tier discovery without retaining a library handle.
   public static func probe() -> AccessKitProbeResult {
-    Self.probe(candidatePaths: Self.defaultCandidatePaths)
+    Self.probe(candidatePaths: nil)
   }
 
-  /// Probes the host with explicit `candidatePaths` without retaining a library handle.
-  public static func probe(candidatePaths: [String]) -> AccessKitProbeResult {
+  /// Probes the host with explicit `candidatePaths` (or default 4-tier discovery when `nil`)
+  /// without retaining a library handle.
+  public static func probe(candidatePaths: [String]?) -> AccessKitProbeResult {
     let loader = Self(candidatePaths: candidatePaths)
     return withExtendedLifetime(loader) { loader.probeResult }
   }
@@ -322,68 +290,129 @@ public final class AccessKitDynamicLoader: @unchecked Sendable {
   /// Checks whether the loaded library exposes `symbolName`, keeping the handle alive throughout.
   public func hasSymbol(_ symbolName: String) -> Bool {
     withExtendedLifetime(self) {
-      #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-        guard let opened = unsafe handle else { return false }
-        return unsafe Self.resolveSymbol(opened, named: symbolName)
-      #else
-        return false
-      #endif
+      libraryBox?.hasSymbol(symbolName) ?? false
     }
   }
 
-  /// Returns whether a complete native `accesskit-c` handle is currently resident.
+  /// Returns whether a complete native `accesskit-c` handle or bundled static archive is resident.
   public func canDeliverNativeUpdates() -> Bool {
-    withExtendedLifetime(self) { unsafe handle != nil && probeResult.isAvailable }
+    withExtendedLifetime(self) { libraryBox != nil && probeResult.isAvailable }
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func openRaw(_ path: String) -> UnsafeMutableRawPointer? {
-      guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
-      return path.withCString { cPath in
-        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
+  private static func loadDynamicCandidates(
+    _ candidatePaths: [String]
+  ) -> (box: AccessKitLibraryBox?, path: String?, symbols: AccessKitSymbolTable?) {
+    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
+      guard let box = AccessKitLibraryLoader.openLibrary(path) else { continue }
+      let table = Self.inspectDynamicSymbols(box: box)
+      if table.isComplete {
+        return (box, path, table)
       }
     }
+    return (nil, nil, nil)
+  }
 
-    private static func resolveSymbol(
-      _ handle: UnsafeMutableRawPointer,
-      named name: String
-    ) -> Bool {
-      guard !name.isEmpty && !name.utf8.contains(0) else { return false }
-      return name.withCString { cName in
-        unsafe dlsym(handle, cName) != nil
-      }
-    }
+  internal static func loadDefaultCandidates(
+    envOverride: String? = AccessKitLibraryLoader.envOverridePath()
+  ) -> (box: AccessKitLibraryBox?, probeResult: AccessKitProbeResult) {
+    var probed: [String] = []
 
-    private static var platformUpdateSymbolName: String? {
-      #if os(macOS)
-        return "accesskit_macos_adapter_update_if_active"
-      #elseif os(Linux)
-        return "accesskit_unix_adapter_update_if_active"
-      #elseif os(Android)
-        return "accesskit_android_adapter_update_if_active"
-      #elseif os(iOS)
-        return nil
-      #else
-        return nil
-      #endif
-    }
-
-    private static func inspectSymbols(handle: UnsafeMutableRawPointer) -> AccessKitSymbolTable {
-      let hasPlatform =
-        if let sym = platformUpdateSymbolName {
-          unsafe resolveSymbol(handle, named: sym)
-        } else {
-          false
+    // Tier 1: SERENA_ACCESSKIT_LIB environment override via dlopen.
+    if let envPath = envOverride, !envPath.isEmpty, !envPath.utf8.contains(0) {
+      probed.append(envPath)
+      if let box = AccessKitLibraryLoader.openLibrary(envPath) {
+        let table = Self.inspectDynamicSymbols(box: box)
+        if table.isComplete {
+          let result = AccessKitProbeResult(
+            isAvailable: true,
+            loadedPath: envPath,
+            symbols: table,
+            probedCandidates: probed
+          )
+          return (box, result)
         }
-      return AccessKitSymbolTable(
-        hasNodeNew: unsafe resolveSymbol(handle, named: "accesskit_node_new"),
-        hasNodeFree: unsafe resolveSymbol(handle, named: "accesskit_node_free"),
-        hasTreeNew: unsafe resolveSymbol(handle, named: "accesskit_tree_new"),
-        hasTreeUpdateFree: unsafe resolveSymbol(handle, named: "accesskit_tree_update_free"),
-        hasPlatformAdapterUpdate: hasPlatform
-      )
+      }
     }
-  #endif
+
+    // Tier 2: statically bundled accesskit-c 0.23.2 bridge when BundledAccessKit is enabled.
+    if AccessKitLibraryLoader.isBundledStaticCompiledIn {
+      probed.append(AccessKitLibraryBox.bundledLibrarySentinel)
+      if let bundled = AccessKitLibraryLoader.loadBundledStatic(), let box = bundled.libraryBox {
+        let table = AccessKitSymbolTable(
+          hasNodeNew: bundled.symbols.hasNodeNew,
+          hasNodeFree: box.hasSymbol("accesskit_node_free"),
+          hasTreeNew: bundled.symbols.hasTreeNew,
+          hasTreeUpdateFree: bundled.symbols.hasTreeUpdateFree,
+          hasPlatformAdapterUpdate: bundled.symbols.hasAllPlatformAdapterSymbols
+        )
+        if table.isComplete {
+          let result = AccessKitProbeResult(
+            isAvailable: true,
+            loadedPath: AccessKitLibraryBox.bundledLibrarySentinel,
+            symbols: table,
+            probedCandidates: probed
+          )
+          return (box, result)
+        }
+      }
+    }
+
+    // Tier 3: system candidate shared libraries via dlopen.
+    let systemCandidates = Self.defaultCandidatePaths
+    probed.append(contentsOf: systemCandidates)
+    let system = Self.loadDynamicCandidates(systemCandidates)
+    if let box = system.box, let symbols = system.symbols {
+      let result = AccessKitProbeResult(
+        isAvailable: true,
+        loadedPath: system.path,
+        symbols: symbols,
+        probedCandidates: probed
+      )
+      return (box, result)
+    }
+
+    // Tier 4: headless fallback.
+    let result = AccessKitProbeResult(
+      isAvailable: false,
+      loadedPath: nil,
+      symbols: nil,
+      probedCandidates: probed
+    )
+    return (nil, result)
+  }
+
+  private static var platformUpdateSymbolNames: [String] {
+    #if os(macOS)
+      return [
+        "accesskit_macos_subclassing_adapter_update_if_active",
+        "accesskit_macos_adapter_update_if_active",
+      ]
+    #elseif os(Linux)
+      return ["accesskit_unix_adapter_update_if_active"]
+    #elseif os(Windows)
+      return [
+        "accesskit_windows_subclassing_adapter_update_if_active",
+        "accesskit_windows_adapter_update_if_active",
+      ]
+    #elseif os(Android)
+      return ["accesskit_android_adapter_update_if_active"]
+    #else
+      return []
+    #endif
+  }
+
+  private static func inspectDynamicSymbols(box: AccessKitLibraryBox) -> AccessKitSymbolTable {
+    let hasPlatform = Self.platformUpdateSymbolNames.contains { box.hasSymbol($0) }
+    let hasTreeNew =
+      box.hasSymbol("accesskit_tree_info_new") || box.hasSymbol("accesskit_tree_new")
+    return AccessKitSymbolTable(
+      hasNodeNew: box.hasSymbol("accesskit_node_new"),
+      hasNodeFree: box.hasSymbol("accesskit_node_free"),
+      hasTreeNew: hasTreeNew,
+      hasTreeUpdateFree: box.hasSymbol("accesskit_tree_update_free"),
+      hasPlatformAdapterUpdate: hasPlatform
+    )
+  }
 }
 
 /// Cumulative delivery and incremental-encoding metrics tracked by `AccessKitAdapter`.

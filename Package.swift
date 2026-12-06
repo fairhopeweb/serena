@@ -49,12 +49,30 @@ let package = Package(
     .executable(name: "serena-studio", targets: ["SerenaStudio"]),
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
+  traits: [
+    .default(enabledTraits: ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]),
+    .trait(
+      name: "BundledWGPU",
+      description: "Statically links prebuilt wgpu-native via SwiftPM SE-0482 binary target."
+    ),
+    .trait(
+      name: "BundledSDL3",
+      description:
+        "Statically links prebuilt lean video-only SDL3 via SwiftPM SE-0482 binary target."
+    ),
+    .trait(
+      name: "BundledAccessKit",
+      description: "Statically links prebuilt accesskit-c via SwiftPM SE-0482 binary target."
+    ),
+  ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
     .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
     .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
+    .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.0"),
+    .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.0"),
   ],
   targets: [
     // MARK: - Zero-dependency foundation layers
@@ -91,8 +109,46 @@ let package = Package(
       publicHeadersPath: "include"
     ),
     .target(
+      name: "CSerenaWGPUBridge",
+      dependencies: [
+        .product(
+          name: "CWGPUNativeBin",
+          package: "serena-wgpu-deps",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
+        )
+      ],
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("Metal", .when(platforms: [.macOS, .iOS])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS, .iOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS, .iOS])),
+        .linkedLibrary("m", .when(platforms: [.linux])),
+        .linkedLibrary("dl", .when(platforms: [.linux])),
+        .linkedLibrary("pthread", .when(platforms: [.linux])),
+        .linkedLibrary("d3dcompiler", .when(platforms: [.windows])),
+        .linkedLibrary("ws2_32", .when(platforms: [.windows])),
+        .linkedLibrary("userenv", .when(platforms: [.windows])),
+        .linkedLibrary("bcrypt", .when(platforms: [.windows])),
+        .linkedLibrary("ntdll", .when(platforms: [.windows])),
+        .linkedLibrary("opengl32", .when(platforms: [.windows])),
+        .linkedLibrary("propsys", .when(platforms: [.windows])),
+        .linkedLibrary("runtimeobject", .when(platforms: [.windows])),
+      ]
+    ),
+    .target(
       name: "SerenaGPU",
-      dependencies: ["CWebGPU", "SerenaCore", "SerenaMotion", "SerenaRender", "SerenaRef"],
+      dependencies: [
+        "CWebGPU",
+        .target(
+          name: "CSerenaWGPUBridge",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
+        ),
+        "SerenaCore",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaRef",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -131,8 +187,44 @@ let package = Package(
       publicHeadersPath: "include"
     ),
     .target(
+      name: "CSerenaAccessKitBridge",
+      dependencies: [
+        "CAccessKit",
+        .product(
+          name: "CAccessKitBin",
+          package: "serena-deps",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledAccessKit"])
+        ),
+      ],
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS])),
+        .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS])),
+        .linkedLibrary("m", .when(platforms: [.linux])),
+        .linkedLibrary("dl", .when(platforms: [.linux])),
+        .linkedLibrary("pthread", .when(platforms: [.linux])),
+        .linkedLibrary("bcrypt", .when(platforms: [.windows])),
+        .linkedLibrary("ntdll", .when(platforms: [.windows])),
+        .linkedLibrary("propsys", .when(platforms: [.windows])),
+        .linkedLibrary("runtimeobject", .when(platforms: [.windows])),
+        .linkedLibrary("uiautomationcore", .when(platforms: [.windows])),
+        .linkedLibrary("userenv", .when(platforms: [.windows])),
+        .linkedLibrary("ws2_32", .when(platforms: [.windows])),
+      ]
+    ),
+    .target(
       name: "SerenaA11y",
-      dependencies: ["CAccessKit", "SerenaCore", "SerenaLayout"],
+      dependencies: [
+        "CAccessKit",
+        .target(
+          name: "CSerenaAccessKitBridge",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledAccessKit"])
+        ),
+        "SerenaCore",
+        "SerenaLayout",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -145,8 +237,60 @@ let package = Package(
       publicHeadersPath: "include"
     ),
     .target(
+      name: "CSerenaSDL3Bridge",
+      dependencies: [
+        .product(
+          name: "CSDL3Bin",
+          package: "serena-deps",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
+        )
+      ],
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("Cocoa", .when(platforms: [.macOS])),
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
+        .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
+        .linkedFramework("CoreGraphics", .when(platforms: [.macOS])),
+        .linkedFramework("CoreVideo", .when(platforms: [.macOS])),
+        .linkedFramework("CoreServices", .when(platforms: [.macOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS])),
+        .linkedFramework("IOKit", .when(platforms: [.macOS])),
+        .linkedFramework("Carbon", .when(platforms: [.macOS])),
+        .linkedFramework("Metal", .when(platforms: [.macOS])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
+        .linkedFramework("UniformTypeIdentifiers", .when(platforms: [.macOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS])),
+        .linkedLibrary("iconv", .when(platforms: [.macOS])),
+        .linkedLibrary("m", .when(platforms: [.linux])),
+        .linkedLibrary("dl", .when(platforms: [.linux])),
+        .linkedLibrary("pthread", .when(platforms: [.linux])),
+        .linkedLibrary("user32", .when(platforms: [.windows])),
+        .linkedLibrary("gdi32", .when(platforms: [.windows])),
+        .linkedLibrary("winmm", .when(platforms: [.windows])),
+        .linkedLibrary("imm32", .when(platforms: [.windows])),
+        .linkedLibrary("ole32", .when(platforms: [.windows])),
+        .linkedLibrary("oleaut32", .when(platforms: [.windows])),
+        .linkedLibrary("version", .when(platforms: [.windows])),
+        .linkedLibrary("uuid", .when(platforms: [.windows])),
+        .linkedLibrary("advapi32", .when(platforms: [.windows])),
+        .linkedLibrary("setupapi", .when(platforms: [.windows])),
+        .linkedLibrary("shell32", .when(platforms: [.windows])),
+        .linkedLibrary("cfgmgr32", .when(platforms: [.windows])),
+      ]
+    ),
+    .target(
       name: "SerenaHost",
-      dependencies: ["CSDL3", "SerenaCore", "SerenaLayout", "SerenaGPU", "SerenaRuntime"],
+      dependencies: [
+        "CSDL3",
+        .target(
+          name: "CSerenaSDL3Bridge",
+          condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
+        ),
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaGPU",
+        "SerenaRuntime",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .target(

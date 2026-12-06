@@ -1,0 +1,4 @@
+module CSerenaSDL3Bridge {
+  header "cserena_sdl3_bridge.h"
+  export *
+}

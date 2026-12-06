@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (Swift 6.4 + WebGPU Lavapipe)
+    name: Linux (Swift 6.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
     runs-on: ubuntu-latest
     container:
       image: swift:6.4
@@ -21,14 +21,16 @@ jobs:
       - name: Verify toolchain
         run: swift --version
 
-      - name: Install Vulkan software driver (Lavapipe) & fetch wgpu-native
+      - name: Install Vulkan software driver (Lavapipe ICD only — zero fetch scripts!)
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates curl unzip libvulkan1 mesa-vulkan-drivers
-          bash scripts/fetch-webgpu.sh
+            ca-certificates libvulkan1 mesa-vulkan-drivers
 
-      - name: Run Serena checks (format lint, legacy-import guard, build, full test suite)
+      - name: Run Serena checks (format lint, legacy-import guard, bundled SE-0482 build & full test suite)
         env:
           SERENA_REQUIRE_GPU: "1"
         run: bash scripts/check.sh
+
+      - name: Verify --disable-default-traits builds cleanly with zero binary deps
+        run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI

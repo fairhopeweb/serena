@@ -1,5 +1,9 @@
 internal import CSDL3
 
+#if canImport(CSerenaSDL3Bridge)
+  internal import CSerenaSDL3Bridge
+#endif
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -42,22 +46,58 @@ internal typealias SDLWindowHandle = SDLHandle<SDLWindowTag>
 internal typealias SDLMetalViewHandle = SDLHandle<SDLMetalViewTag>
 internal typealias SDLCursorHandle = SDLHandle<SDLCursorTag>
 
-/// `@safe` ref-counted leaf owning a dynamically opened `libSDL3` `dlopen` handle.
+/// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` `dlopen` handle or a
+/// statically linked bundled `libSDL3.a` proc-table bridge.
 ///
 /// Always kept alive via `withExtendedLifetime` across all C FFI invocations and released
 /// strictly AFTER `SDL_Quit()` returns so `dlclose` never races C execution.
 @safe
 internal final class SDL3LibraryBox: @unchecked Sendable {
+  static let bundledLibrarySentinel = "<bundled:SDL3>"
+
   let path: String
   private let handle: UnsafeMutableRawPointer?
+  private let isBundledStatic: Bool
+
+  static var isBundledStaticAvailable: Bool {
+    #if canImport(CSerenaSDL3Bridge)
+      return "SDL_Init".withCString { cName in
+        unsafe serena_sdl3_bundled_symbol(cName) != nil
+      }
+    #else
+      return false
+    #endif
+  }
+
+  init(bundledPath: String) {
+    self.path = bundledPath
+    unsafe self.handle = nil
+    self.isBundledStatic = true
+  }
 
   @unsafe
   init(path: String, handle: UnsafeMutableRawPointer?) {
     self.path = path
     unsafe self.handle = unsafe handle
+    self.isBundledStatic = false
+  }
+
+  func hasSymbol(_ name: String) -> Bool {
+    unsafe loadSymbol(name) != nil
   }
 
   func loadSymbol(_ name: String) -> UnsafeMutableRawPointer? {
+    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+    if isBundledStatic {
+      #if canImport(CSerenaSDL3Bridge)
+        return name.withCString { cName -> UnsafeMutableRawPointer? in
+          guard let ptr = unsafe serena_sdl3_bundled_symbol(cName) else { return nil }
+          return unsafe UnsafeMutableRawPointer(mutating: ptr)
+        }
+      #else
+        return nil
+      #endif
+    }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       return unsafe withExtendedLifetime(self) {
         guard let rawHandle = unsafe handle else { return nil }
@@ -72,7 +112,7 @@ internal final class SDL3LibraryBox: @unchecked Sendable {
 
   deinit {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let rawHandle = unsafe handle {
+      if !isBundledStatic, let rawHandle = unsafe handle {
         _ = unsafe dlclose(rawHandle)
       }
     #endif
@@ -282,163 +322,5 @@ extension SDL3NativeProcs {
       setCursor: requireSym(box, "SDL_SetCursor"),
       destroyCursor: requireSym(box, "SDL_DestroyCursor")
     )
-  }
-}
-
-/// `@safe` path discovery and `dlopen` helper for locating `libSDL3.{dylib,so.0}`.
-@safe
-internal enum SDL3LibraryDiscovery {
-  static var platformLibraryNames: [String] {
-    #if os(macOS)
-      return ["libSDL3.dylib", "libSDL3.0.dylib"]
-    #elseif os(Linux) || os(Android)
-      return ["libSDL3.so.0", "libSDL3.so"]
-    #elseif os(Windows)
-      return ["SDL3.dll"]
-    #else
-      return []
-    #endif
-  }
-
-  static var defaultSystemPaths: [String] {
-    #if os(macOS)
-      return [
-        "/opt/homebrew/opt/sdl3/lib/libSDL3.dylib",
-        "/opt/homebrew/lib/libSDL3.dylib",
-        "/usr/local/lib/libSDL3.dylib",
-        "libSDL3.dylib",
-        "libSDL3.0.dylib",
-      ]
-    #elseif os(Linux) || os(Android)
-      return [
-        "libSDL3.so.0",
-        "libSDL3.so",
-        "/usr/lib/x86_64-linux-gnu/libSDL3.so.0",
-        "/usr/lib/aarch64-linux-gnu/libSDL3.so.0",
-      ]
-    #elseif os(Windows)
-      return ["SDL3.dll"]
-    #else
-      return []
-    #endif
-  }
-
-  static func candidatePaths(searchPaths: [String] = []) -> [String] {
-    var list: [String] = []
-    var seen: Set<String> = []
-    func appendUnique(_ path: String) {
-      if !path.isEmpty && seen.insert(path).inserted {
-        list.append(path)
-      }
-    }
-
-    if let envPath = envString("SERENA_SDL3_LIB"), !envPath.isEmpty {
-      appendUnique(envPath)
-      let sep = envPath.hasSuffix("/") ? "" : "/"
-      for name in platformLibraryNames {
-        appendUnique("\(envPath)\(sep)\(name)")
-      }
-    }
-
-    for entry in searchPaths where !entry.isEmpty {
-      if entry.hasSuffix(".dylib") || entry.hasSuffix(".so") || entry.contains(".so.")
-        || entry.hasSuffix(".dll")
-      {
-        appendUnique(entry)
-      } else {
-        let sep = entry.hasSuffix("/") ? "" : "/"
-        for name in platformLibraryNames {
-          appendUnique("\(entry)\(sep)\(name)")
-        }
-      }
-    }
-
-    if let cwd = currentWorkingDirectory(), !cwd.isEmpty {
-      var dir = cwd
-      for level in 0...4 {
-        let sep = dir.hasSuffix("/") ? "" : "/"
-        for name in platformLibraryNames {
-          appendUnique("\(dir)\(sep).serena-deps/sdl3/lib/\(name)")
-        }
-        if level < 4 {
-          guard let parent = parentDirectory(of: dir) else { break }
-          dir = parent
-        }
-      }
-    }
-
-    for path in defaultSystemPaths {
-      appendUnique(path)
-    }
-    return list
-  }
-
-  static func openFirstAvailable(
-    searchPaths: [String] = []
-  ) throws(SDL3HostError) -> (box: SDL3LibraryBox, procs: SDL3NativeProcs) {
-    let candidates = candidatePaths(searchPaths: searchPaths)
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var firstMissingSymbolError: SDL3HostError?
-      for path in candidates {
-        guard let rawHandle = unsafe openRaw(path) else { continue }
-        let box = unsafe SDL3LibraryBox(path: path, handle: rawHandle)
-        do {
-          let procs = try SDL3NativeProcs.load(from: box)
-          return (box, procs)
-        } catch {
-          if firstMissingSymbolError == nil {
-            firstMissingSymbolError = error
-          }
-        }
-      }
-      if let symbolError = firstMissingSymbolError {
-        throw symbolError
-      }
-    #endif
-    throw .libraryUnavailable(searchedPaths: candidates)
-  }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func openRaw(_ path: String) -> UnsafeMutableRawPointer? {
-      path.withCString { cPath in
-        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
-      }
-    }
-  #endif
-
-  internal static func envString(_ name: String) -> String? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return name.withCString { cName in
-        guard let ptr = unsafe getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
-    #else
-      return nil
-    #endif
-  }
-
-  private static func currentWorkingDirectory() -> String? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var buffer = [CChar](repeating: 0, count: 4_096)
-      return buffer.withUnsafeMutableBufferPointer { ptr in
-        guard let base = ptr.baseAddress else { return nil }
-        guard unsafe getcwd(base, ptr.count) != nil else { return nil }
-        return unsafe String(cString: base)
-      }
-    #else
-      return nil
-    #endif
-  }
-
-  private static func parentDirectory(of path: String) -> String? {
-    var trimmed = path
-    while trimmed.count > 1 && trimmed.hasSuffix("/") {
-      trimmed.removeLast()
-    }
-    guard let slash = trimmed.lastIndex(of: "/") else { return nil }
-    if slash == trimmed.startIndex {
-      return trimmed == "/" ? nil : "/"
-    }
-    return String(trimmed[..<slash])
   }
 }

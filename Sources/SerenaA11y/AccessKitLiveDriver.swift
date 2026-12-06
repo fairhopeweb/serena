@@ -165,16 +165,27 @@ public final class AccessKitLiveDriver: Sendable {
   internal let nativeOpLock: Mutex<NativeAdapterSlot>
   private let callbackState: Mutex<CallbackState>
 
-  /// Creates a driver probing `AccessKitDynamicLoader.defaultCandidatePaths`.
+  /// Creates a driver using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
+  /// `accesskit-c` -> system candidate paths -> headless fallback).
   public convenience init(onAction: AccessKitActionCallback? = nil) {
-    self.init(candidatePaths: AccessKitDynamicLoader.defaultCandidatePaths, onAction: onAction)
+    self.init(candidatePaths: nil, onAction: onAction)
   }
 
-  /// Creates a driver probing `candidatePaths` in order for a complete `accesskit-c` library.
-  public init(candidatePaths: [String], onAction: AccessKitActionCallback? = nil) {
-    let loaded = AccessKitLibraryLoader.loadFirstComplete(candidatePaths: candidatePaths)
+  /// Creates a driver probing ONLY explicit `candidatePaths` via `dlopen` when non-nil, or using
+  /// default 4-tier discovery when `candidatePaths` is `nil`.
+  public init(candidatePaths: [String]?, onAction: AccessKitActionCallback? = nil) {
+    let loaded: AccessKitLibraryLoader.LoadedLibrary
+    let probed: [String]
+    if let candidatePaths {
+      loaded = AccessKitLibraryLoader.loadFirstComplete(candidatePaths: candidatePaths)
+      probed = candidatePaths
+    } else {
+      let result = AccessKitLibraryLoader.loadDefault()
+      loaded = result.loaded
+      probed = result.probedCandidates
+    }
     self.loadedPath = loaded.path
-    self.probedCandidates = candidatePaths
+    self.probedCandidates = probed
     self.symbols = loaded.symbols
     self.nativeOpLock = Mutex(
       NativeAdapterSlot(

@@ -163,7 +163,7 @@ internal enum AccessKitNativeDelivery {
     return unsafe built
   }
 
-  private static func buildNativeTreeUpdate(
+  static func buildNativeTreeUpdate(
     from update: AccessKitEncodedUpdate,
     procs: AccessKitNativeProcs
   ) -> UnsafeMutableRawPointer? {

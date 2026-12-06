@@ -1,0 +1,4 @@
+module CSerenaAccessKitBridge {
+  header "cserena_accesskit_bridge.h"
+  export *
+}

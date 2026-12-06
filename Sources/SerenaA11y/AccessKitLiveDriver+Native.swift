@@ -1,5 +1,9 @@
 internal import CAccessKit
 
+#if canImport(CSerenaAccessKitBridge)
+  internal import CSerenaAccessKitBridge
+#endif
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -12,31 +16,47 @@ internal import CAccessKit
   private import WinSDK
 #endif
 
-/// `@safe` ref-counted owner of a dynamically loaded `accesskit-c` shared library handle.
+/// `@safe` ref-counted owner of a dynamically loaded or statically bundled `accesskit-c` library.
 @safe
 internal final class AccessKitLibraryBox: @unchecked Sendable {
+  static let bundledLibrarySentinel = "<bundled:accesskit-c>"
+
   let path: String
+  private let isBundledStatic: Bool
   #if os(Windows)
     private let module: HMODULE?
   #else
     private let handle: UnsafeMutableRawPointer?
   #endif
 
+  init(bundledPath: String) {
+    self.path = bundledPath
+    self.isBundledStatic = true
+    #if os(Windows)
+      unsafe self.module = nil
+    #else
+      unsafe self.handle = nil
+    #endif
+  }
+
   #if os(Windows)
     @unsafe
     init(path: String, module: HMODULE?) {
       self.path = path
+      self.isBundledStatic = false
       unsafe self.module = unsafe module
     }
   #else
     @unsafe
     init(path: String, handle: UnsafeMutableRawPointer?) {
       self.path = path
+      self.isBundledStatic = false
       unsafe self.handle = unsafe handle
     }
   #endif
 
   deinit {
+    guard !isBundledStatic else { return }
     #if os(Windows)
       if let loaded = unsafe module {
         _ = unsafe FreeLibrary(loaded)
@@ -50,6 +70,18 @@ internal final class AccessKitLibraryBox: @unchecked Sendable {
 
   func resolveRawSymbol(_ name: String) -> UnsafeMutableRawPointer? {
     guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+    if isBundledStatic {
+      #if canImport(CSerenaAccessKitBridge)
+        return name.withCString { cName in
+          guard let raw = unsafe serena_accesskit_bundled_symbol(cName) else {
+            return nil
+          }
+          return unsafe UnsafeMutableRawPointer(mutating: raw)
+        }
+      #else
+        return nil
+      #endif
+    }
     return unsafe withExtendedLifetime(self) {
       #if os(Windows)
         guard let loaded = unsafe module else { return nil }
@@ -66,6 +98,10 @@ internal final class AccessKitLibraryBox: @unchecked Sendable {
         return nil
       #endif
     }
+  }
+
+  func hasSymbol(_ name: String) -> Bool {
+    unsafe resolveRawSymbol(name) != nil
   }
 }
 
@@ -183,8 +219,21 @@ internal enum AccessKitLibraryLoader {
     let nativeProcs: AccessKitNativeProcs?
   }
 
+  struct DefaultLoadResult: Sendable {
+    let loaded: LoadedLibrary
+    let probedCandidates: [String]
+  }
+
+  static var isBundledStaticCompiledIn: Bool {
+    #if canImport(CSerenaAccessKitBridge)
+      "accesskit_node_new".withCString { unsafe serena_accesskit_bundled_symbol($0) != nil }
+    #else
+      false
+    #endif
+  }
+
   static var requiresQueuedEventsRaise: Bool {
-    platformAdapterSymbolNames?.raise != nil
+    Self.platformAdapterSymbolNames?.raise != nil
   }
 
   static var platformAdapterSymbolNames:
@@ -216,11 +265,102 @@ internal enum AccessKitLibraryLoader {
     #endif
   }
 
+  static func envOverridePath() -> String? {
+    guard let value = Self.envString("SERENA_ACCESSKIT_LIB"),
+      !value.isEmpty,
+      !value.utf8.contains(0)
+    else {
+      return nil
+    }
+    return value
+  }
+
+  static func envString(_ name: String) -> String? {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      return name.withCString { cName in
+        guard let ptr = unsafe getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #else
+      return nil
+    #endif
+  }
+
+  static func loadBundledStatic() -> LoadedLibrary? {
+    #if canImport(CSerenaAccessKitBridge)
+      let box = AccessKitLibraryBox(bundledPath: AccessKitLibraryBox.bundledLibrarySentinel)
+      let (table, procs) = Self.resolveProcs(from: box)
+      guard table.isComplete, let procs else { return nil }
+      return LoadedLibrary(
+        path: AccessKitLibraryBox.bundledLibrarySentinel,
+        symbols: table,
+        libraryBox: box,
+        nativeProcs: procs
+      )
+    #else
+      return nil
+    #endif
+  }
+
+  static func loadDefault(
+    envOverride: String? = Self.envOverridePath()
+  ) -> DefaultLoadResult {
+    var probed: [String] = []
+    var partialTable: AccessKitLiveSymbolTable?
+
+    // Tier 1: SERENA_ACCESSKIT_LIB environment override via dlopen.
+    if let envPath = envOverride, !envPath.isEmpty, !envPath.utf8.contains(0) {
+      probed.append(envPath)
+      if let box = Self.openLibrary(envPath) {
+        let (table, procs) = Self.resolveProcs(from: box)
+        if table.isComplete, let procs {
+          let loaded = LoadedLibrary(
+            path: envPath,
+            symbols: table,
+            libraryBox: box,
+            nativeProcs: procs
+          )
+          return DefaultLoadResult(loaded: loaded, probedCandidates: probed)
+        }
+        partialTable = table
+      }
+    }
+
+    // Tier 2: statically bundled accesskit-c 0.23.2 bridge when BundledAccessKit is enabled.
+    if Self.isBundledStaticCompiledIn {
+      probed.append(AccessKitLibraryBox.bundledLibrarySentinel)
+      if let bundled = Self.loadBundledStatic() {
+        return DefaultLoadResult(loaded: bundled, probedCandidates: probed)
+      }
+    }
+
+    // Tier 3: system candidate shared libraries via dlopen.
+    let systemCandidates = AccessKitDynamicLoader.defaultCandidatePaths
+    probed.append(contentsOf: systemCandidates)
+    let systemLoaded = Self.loadFirstComplete(candidatePaths: systemCandidates)
+    if systemLoaded.libraryBox != nil {
+      return DefaultLoadResult(loaded: systemLoaded, probedCandidates: probed)
+    }
+
+    // Tier 4: headless fallback.
+    let fallbackSymbols =
+      systemLoaded.symbols != .empty ? systemLoaded.symbols : (partialTable ?? .empty)
+    return DefaultLoadResult(
+      loaded: LoadedLibrary(
+        path: nil,
+        symbols: fallbackSymbols,
+        libraryBox: nil,
+        nativeProcs: nil
+      ),
+      probedCandidates: probed
+    )
+  }
+
   static func loadFirstComplete(candidatePaths: [String]) -> LoadedLibrary {
     var partialTable: AccessKitLiveSymbolTable?
     for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
-      guard let box = openLibrary(path) else { continue }
-      let (table, procs) = resolveProcs(from: box)
+      guard let box = Self.openLibrary(path) else { continue }
+      let (table, procs) = Self.resolveProcs(from: box)
       if table.isComplete, let procs {
         return LoadedLibrary(path: path, symbols: table, libraryBox: box, nativeProcs: procs)
       }
@@ -236,7 +376,8 @@ internal enum AccessKitLibraryLoader {
     )
   }
 
-  private static func openLibrary(_ path: String) -> AccessKitLibraryBox? {
+  static func openLibrary(_ path: String) -> AccessKitLibraryBox? {
+    guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
     #if os(Windows)
       let loaded: HMODULE? = path.withCString(encodedAs: UTF16.self) { cPath in
         unsafe LoadLibraryW(cPath)
@@ -299,14 +440,14 @@ internal enum AccessKitLibraryLoader {
   private static func resolveProcs(
     from box: AccessKitLibraryBox
   ) -> (AccessKitLiveSymbolTable, AccessKitNativeProcs?) {
-    let raw = resolveRawPointers(from: box)
+    let raw = Self.resolveRawPointers(from: box)
     let table = raw.table
     guard table.isComplete else { return (table, nil) }
-    return (table, buildProcs(from: raw))
+    return (table, Self.buildProcs(from: raw))
   }
 
   private static func resolveRawPointers(from box: AccessKitLibraryBox) -> RawSymbolPointers {
-    let names = platformAdapterSymbolNames
+    let names = Self.platformAdapterSymbolNames
     return unsafe RawSymbolPointers(
       nodeNew: box.resolveRawSymbol("accesskit_node_new"),
       nodeSetLabel: box.resolveRawSymbol("accesskit_node_set_label"),
@@ -315,10 +456,12 @@ internal enum AccessKitLibraryLoader {
       nodeAddAction: box.resolveRawSymbol("accesskit_node_add_action"),
       nodeSetValue: box.resolveRawSymbol("accesskit_node_set_value"),
       nodeSetDisabled: box.resolveRawSymbol("accesskit_node_set_disabled"),
-      treeNew: box.resolveRawSymbol("accesskit_tree_new"),
+      treeNew: box.resolveRawSymbol("accesskit_tree_info_new")
+        ?? box.resolveRawSymbol("accesskit_tree_new"),
       updateCap: box.resolveRawSymbol("accesskit_tree_update_with_capacity_and_focus"),
       updatePush: box.resolveRawSymbol("accesskit_tree_update_push_node"),
-      updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree"),
+      updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree_info")
+        ?? box.resolveRawSymbol("accesskit_tree_update_set_tree"),
       updateFree: box.resolveRawSymbol("accesskit_tree_update_free"),
       adapterNew: names.flatMap { unsafe box.resolveRawSymbol($0.new) },
       adapterUpdate: names.flatMap { unsafe box.resolveRawSymbol($0.update) },
@@ -352,7 +495,7 @@ internal enum AccessKitLibraryLoader {
       } else {
         nil
       }
-    if requiresQueuedEventsRaise && (unsafe raiseFn == nil) {
+    if Self.requiresQueuedEventsRaise && (unsafe raiseFn == nil) {
       return nil
     }
     return unsafe AccessKitNativeProcs(
