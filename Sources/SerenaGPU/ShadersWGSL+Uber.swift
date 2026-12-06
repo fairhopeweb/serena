@@ -2,9 +2,9 @@ extension ShadersWGSL {
   /// Core instanced uber-quad WGSL shader implementing all renderable `PrimitiveKind` shapes:
   /// rect (0), shadow (1), glyph (2), insetShadow (3), verticalGradient (4), segment (5),
   /// triangle (6), image (7), layer (8), dashedBorder (10), and radialGradient (11).
-  public static let uberBaseWGSL = "\(uberVertexAndMathWGSL)\n\(uberFragmentWGSL)"
+  public static let uberBaseWGSL = "\(uberVertexWGSL)\n\(uberMathWGSL)\n\(uberFragmentWGSL)"
 
-  static let uberVertexAndMathWGSL = #"""
+  static let uberVertexWGSL = #"""
     const KIND_RECT: f32 = 0.0;
     const KIND_SHADOW: f32 = 1.0;
     const KIND_GLYPH: f32 = 2.0;
@@ -71,7 +71,7 @@ extension ShadersWGSL {
       } else if (kind > 0.5 && kind < 1.5) {
         grow = i.params.z * 3.0 + 1.0;
       } else if (kind > 1.5 && kind < 2.5) {
-        grow = 0.0;
+        grow = select(0.0, 1.0, i.radii.w > 0.0 || i.params.x != 0.0);
       } else if (kind > 2.5 && kind < 3.5) {
         grow = 1.0;
       } else if (kind > 4.5 && kind < 8.5) {
@@ -80,6 +80,14 @@ extension ShadersWGSL {
       var lo = i.rect.xy - vec2<f32>(grow);
       let size = select(i.rect.zw + vec2<f32>(2.0 * grow), vec2<f32>(0.0), is_sentinel);
       var hi = lo + size;
+      if (kind > 4.5 && kind < 5.5) {
+        let seg_pad = max(i.params.x, 0.5) + 1.5;
+        lo = min(i.radii.xy, i.radii.zw) - vec2<f32>(seg_pad);
+        hi = max(i.radii.xy, i.radii.zw) + vec2<f32>(seg_pad);
+      } else if (kind > 5.5 && kind < 6.5) {
+        lo = min(min(i.radii.xy, i.radii.zw), i.uv.xy) - vec2<f32>(1.5);
+        hi = max(max(i.radii.xy, i.radii.zw), i.uv.xy) + vec2<f32>(1.5);
+      }
       if (kind < 1.5 && i.uv.z < 0.0) {
         lo = max(lo, i.rect.xy + i.uv.xy);
         hi = max(min(hi, i.rect.xy + vec2<f32>(-i.uv.z, i.uv.w)), lo);
@@ -116,7 +124,11 @@ extension ShadersWGSL {
       o.fade = i.fade;
       return o;
     }
+    """#
+}
 
+extension ShadersWGSL {
+  static let uberMathWGSL = #"""
     fn gaussian(x: f32, sigma: f32) -> f32 {
       return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
     }
@@ -126,7 +138,7 @@ extension ShadersWGSL {
       let a = abs(x);
       var r = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
       r = r * r;
-      return s - s / (r * r);
+      return select(s - s / (r * r), s, a >= vec2<f32>(5.5));
     }
 
     fn shadow_x(x: f32, y: f32, sigma: f32, radii: vec4<f32>, half: vec2<f32>) -> f32 {
@@ -161,6 +173,7 @@ extension ShadersWGSL {
     }
 
     fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, hw: f32, round: bool) -> f32 {
+      if (hw <= 0.0) { return 0.0; }
       let w = max(hw, 0.5);
       let weight = min(hw * 2.0, 1.0);
       let ab = b - a;
@@ -214,6 +227,8 @@ extension ShadersWGSL {
     }
 
     fn triangle(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, aa: u32) -> f32 {
+      let area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      if (abs(area2) <= 1e-6) { return 0.0; }
       var cov = 1.0;
       if ((aa & 1u) == 1u) { cov = cov * soft(p, a, b, c); }
       else if (!owns(p, a, b, c)) { return 0.0; }
@@ -308,7 +323,7 @@ extension ShadersWGSL {
     }
 
     fn dash_cov(s: f32, total: f32, d: vec3<f32>) -> f32 {
-      let nominal = d.x + d.y;
+      let nominal = max(d.x + d.y, 1e-4);
       let k = max(total, 0.001) / (max(floor(total / nominal + 0.5), 1.0) * nominal);
       let period = nominal * k;
       let dash = d.x * k;
@@ -321,18 +336,14 @@ extension ShadersWGSL {
       fill: vec4<f32>,
       edge: vec4<f32>,
       d: f32,
-      inner_d: f32,
+      inner_cov: f32,
       soft: f32,
-      bw: f32,
       opacity: f32,
-      shrink: bool,
     ) -> vec4<f32> {
       let cov = clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
-      let ring = max(cov - clamp(0.5 - inner_d / (soft * 2.0), 0.0, 1.0), 0.0);
+      let ring = max(cov - inner_cov, 0.0);
       let hide = clamp(edge.a / clamp(opacity, 1e-6, 1.0), 0.0, 1.0);
-      let pull = select(0.0, bw * 0.5, shrink && hide > 0.999);
-      let under = clamp(0.5 - (d + pull) / (soft * 2.0), 0.0, 1.0);
-      return edge * ring + fill * (under * (1.0 - hide * ring));
+      return edge * ring + fill * max(cov - hide * ring, 0.0);
     }
 
     fn box_cov(p: vec2<f32>, half: vec2<f32>, radii: vec4<f32>) -> f32 {

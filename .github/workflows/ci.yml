@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (Swift 6.4)
+    name: Linux (Swift 6.4 + WebGPU Lavapipe)
     runs-on: ubuntu-latest
     container:
       image: swift:6.4
@@ -21,5 +21,14 @@ jobs:
       - name: Verify toolchain
         run: swift --version
 
-      - name: Run Serena checks (format lint, legacy-import guard, build, test)
+      - name: Install Vulkan software driver (Lavapipe) & fetch wgpu-native
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl unzip libvulkan1 mesa-vulkan-drivers
+          bash scripts/fetch-webgpu.sh
+
+      - name: Run Serena checks (format lint, legacy-import guard, build, full test suite)
+        env:
+          SERENA_REQUIRE_GPU: "1"
         run: bash scripts/check.sh

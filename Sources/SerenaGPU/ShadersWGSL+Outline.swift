@@ -165,7 +165,7 @@ extension ShadersWGSL {
           acc = acc + outline_integrate(q1, p1 - local, q3, lo, hi, hx);
         }
       }
-      return min(abs(acc) / (4.0 * hx * hw), 1.0);
+      return min(abs(acc) / max(4.0 * hx * hw, 1e-6), 1.0);
     }
 
     fn outline_rgb(rec: u32, hint: u32, local: vec2<f32>, scale: f32, r: f32, hw: f32) -> f32 {
@@ -181,8 +181,8 @@ extension ShadersWGSL {
 
     fn outline_glyph(i: Out, screen: vec2<f32>) -> f32 {
       let z = i.radii.w;
-      let rec = u32(i.border.x);
-      let hint = u32(i.border.y);
+      let rec = u32(max(i.border.x, 0.0) + 0.5);
+      let hint = u32(max(i.border.y, 0.0) + 0.5);
       let hw = 0.5 / z;
       let mode = u32(i.border.w + 0.5);
       let across = select(1.0, 3.0, mode == 3u);

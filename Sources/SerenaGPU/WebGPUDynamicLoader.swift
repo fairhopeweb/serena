@@ -36,7 +36,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     libraryPath: String? = nil,
     supportsDualSourceBlending: Bool = true,
     supportsUnifiedMemoryDirectWrite: Bool = false,
-    maxTextureDimension2D: Int = 8192
+    maxTextureDimension2D: Int = 8_192
   ) {
     self.backendKind = backendKind
     self.name = name
@@ -52,7 +52,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     libraryPath: nil,
     supportsDualSourceBlending: true,
     supportsUnifiedMemoryDirectWrite: true,
-    maxTextureDimension2D: 8192
+    maxTextureDimension2D: 8_192
   )
 }
 
@@ -105,21 +105,31 @@ public struct WebGPUProbeResult: Sendable, Equatable {
   }
 }
 
-/// Owns a dynamically opened `webgpu.h` shared library handle and closes it on `deinit`.
+/// `@safe` ref-counted leaf owning a dynamically opened `dlopen` handle.
+///
+/// `WebGPUContext` retains this box and releases every WGPU object inside
+/// `withExtendedLifetime(libraryBox)` before ARC invokes `deinit` and `dlclose`.
 @safe
-public struct WebGPULoadedLibrary: ~Copyable {
-  public let adapterInfo: WebGPUAdapterInfo
-  public let procTable: WebGPUProcTable
-  private var handle: UnsafeMutableRawPointer?
+internal final class WebGPULibraryBox: @unchecked Sendable {
+  let path: String
+  private let handle: UnsafeMutableRawPointer?
 
-  fileprivate init(
-    adapterInfo: WebGPUAdapterInfo,
-    procTable: WebGPUProcTable,
-    handle: UnsafeMutableRawPointer?
-  ) {
-    self.adapterInfo = adapterInfo
-    self.procTable = procTable
+  init(path: String, handle: UnsafeMutableRawPointer?) {
+    self.path = path
     unsafe self.handle = unsafe handle
+  }
+
+  func loadSymbol(_ name: String) -> UnsafeMutableRawPointer? {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      return unsafe withExtendedLifetime(self) {
+        guard let handle = unsafe self.handle else { return nil }
+        return name.withCString { cName in
+          unsafe dlsym(handle, cName)
+        }
+      }
+    #else
+      return nil
+    #endif
   }
 
   deinit {
@@ -131,39 +141,65 @@ public struct WebGPULoadedLibrary: ~Copyable {
   }
 }
 
-/// `@safe` dynamic `dlopen`/`dlsym` prober for `libwebgpu_dawn` and `libwgpu_native`.
+/// Owns a dynamically opened `webgpu.h` shared library handle and closes it on `deinit`.
+@safe
+public struct WebGPULoadedLibrary: ~Copyable {
+  public let adapterInfo: WebGPUAdapterInfo
+  public let procTable: WebGPUProcTable
+  internal let libraryBox: WebGPULibraryBox
+}
+
+/// `@safe` dynamic `dlopen`/`dlsym` prober for `libwgpu_native` and `libwebgpu_dawn`.
 ///
-/// Guarantees zero link-time dependency failures on GPU-less CI containers and headless hosts.
+/// Auto-discovers libraries from:
+/// 1. `SERENA_WEBGPU_LIB` environment variable (file path or directory),
+/// 2. explicit `searchPaths`,
+/// 3. `.serena-deps/webgpu/lib/libwgpu_native.{dylib,so}` (checking cwd and up to 4 parents),
+/// 4. standard system library paths.
 @safe
 public enum WebGPUDynamicLoader {
-  /// Default shared library candidates in priority order (Dawn first, then wgpu-native).
+  /// Default shared library candidates in priority order.
   public static var defaultCandidates: [(kind: WebGPUBackendKind, libraryName: String)] {
     #if os(macOS)
       return [
-        (.dawn, "libwebgpu_dawn.dylib"),
         (.wgpuNative, "libwgpu_native.dylib"),
+        (.dawn, "libwebgpu_dawn.dylib"),
       ]
     #elseif os(Linux) || os(Android)
       return [
-        (.dawn, "libwebgpu_dawn.so"),
         (.wgpuNative, "libwgpu_native.so"),
+        (.dawn, "libwebgpu_dawn.so"),
       ]
     #elseif os(Windows)
       return [
-        (.dawn, "webgpu_dawn.dll"),
         (.wgpuNative, "wgpu_native.dll"),
+        (.dawn, "webgpu_dawn.dll"),
       ]
     #else
       return []
     #endif
   }
 
-  /// Probes `searchPaths` (plus standard library names) and returns an owned library if found.
+  /// Platform filename for `libwgpu_native`.
+  public static var wgpuNativeLibraryName: String {
+    #if os(macOS)
+      return "libwgpu_native.dylib"
+    #elseif os(Linux) || os(Android)
+      return "libwgpu_native.so"
+    #elseif os(Windows)
+      return "wgpu_native.dll"
+    #else
+      return "libwgpu_native.so"
+    #endif
+  }
+
+  /// Probes auto-discovered and explicit `searchPaths` and returns an owned library if found.
   public static func open(searchPaths: [String] = []) -> WebGPULoadedLibrary? {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       for candidate in buildCandidateList(searchPaths: searchPaths) {
         guard let handle = unsafe openRaw(candidate.path) else { continue }
-        let table = unsafe inspectSymbols(handle: handle)
+        let box = unsafe WebGPULibraryBox(path: candidate.path, handle: handle)
+        let table = inspectSymbols(box: box)
         if table.isComplete {
           let name =
             candidate.kind == .dawn
@@ -175,11 +211,10 @@ public enum WebGPUDynamicLoader {
             libraryPath: candidate.path,
             supportsDualSourceBlending: true,
             supportsUnifiedMemoryDirectWrite: isUnifiedMemoryHost,
-            maxTextureDimension2D: 8192
+            maxTextureDimension2D: 8_192
           )
-          return unsafe WebGPULoadedLibrary(adapterInfo: info, procTable: table, handle: handle)
+          return WebGPULoadedLibrary(adapterInfo: info, procTable: table, libraryBox: box)
         }
-        _ = unsafe dlclose(handle)
       }
       return nil
     #else
@@ -204,7 +239,7 @@ public enum WebGPUDynamicLoader {
     )
   }
 
-  private static var isUnifiedMemoryHost: Bool {
+  internal static var isUnifiedMemoryHost: Bool {
     #if os(macOS) && arch(arm64)
       return true
     #else
@@ -212,20 +247,92 @@ public enum WebGPUDynamicLoader {
     #endif
   }
 
+  internal static func envString(_ name: String) -> String? {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      return name.withCString { cName in
+        guard let ptr = unsafe getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #else
+      return nil
+    #endif
+  }
+
+  private static func currentWorkingDirectory() -> String? {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      var buffer = [CChar](repeating: 0, count: 4_096)
+      return buffer.withUnsafeMutableBufferPointer { ptr in
+        guard let base = ptr.baseAddress else { return nil }
+        guard unsafe getcwd(base, ptr.count) != nil else { return nil }
+        return unsafe String(cString: base)
+      }
+    #else
+      return nil
+    #endif
+  }
+
   private static func buildCandidateList(
     searchPaths: [String]
   ) -> [(kind: WebGPUBackendKind, path: String)] {
     var list: [(kind: WebGPUBackendKind, path: String)] = []
-    for dir in searchPaths where !dir.isEmpty {
-      let sep = dir.hasSuffix("/") ? "" : "/"
-      for entry in defaultCandidates {
-        list.append((entry.kind, "\(dir)\(sep)\(entry.libraryName)"))
+    var seen: Set<String> = []
+
+    func appendUnique(_ kind: WebGPUBackendKind, _ path: String) {
+      if seen.insert(path).inserted {
+        list.append((kind, path))
       }
     }
+
+    if let envPath = envString("SERENA_WEBGPU_LIB"), !envPath.isEmpty {
+      let inferredKind: WebGPUBackendKind = envPath.contains("dawn") ? .dawn : .wgpuNative
+      appendUnique(inferredKind, envPath)
+      let sep = envPath.hasSuffix("/") ? "" : "/"
+      for entry in defaultCandidates {
+        appendUnique(entry.kind, "\(envPath)\(sep)\(entry.libraryName)")
+      }
+    }
+
+    for dir in searchPaths where !dir.isEmpty {
+      if dir.hasSuffix(".dylib") || dir.hasSuffix(".so") || dir.hasSuffix(".dll") {
+        let inferredKind: WebGPUBackendKind = dir.contains("dawn") ? .dawn : .wgpuNative
+        appendUnique(inferredKind, dir)
+      } else {
+        let sep = dir.hasSuffix("/") ? "" : "/"
+        for entry in defaultCandidates {
+          appendUnique(entry.kind, "\(dir)\(sep)\(entry.libraryName)")
+        }
+      }
+    }
+
+    if let cwd = currentWorkingDirectory(), !cwd.isEmpty {
+      let libName = wgpuNativeLibraryName
+      var dir = cwd
+      for level in 0...4 {
+        let sep = dir.hasSuffix("/") ? "" : "/"
+        appendUnique(.wgpuNative, "\(dir)\(sep).serena-deps/webgpu/lib/\(libName)")
+        if level < 4 {
+          guard let parent = parentDirectory(of: dir) else { break }
+          dir = parent
+        }
+      }
+    }
+
     for entry in defaultCandidates {
-      list.append((entry.kind, entry.libraryName))
+      appendUnique(entry.kind, entry.libraryName)
     }
     return list
+  }
+
+  private static func parentDirectory(of path: String) -> String? {
+    var trimmed = path
+    while trimmed.count > 1 && trimmed.hasSuffix("/") {
+      trimmed.removeLast()
+    }
+    guard let slash = trimmed.lastIndex(of: "/") else { return nil }
+    if slash == trimmed.startIndex {
+      return trimmed == "/" ? nil : "/"
+    }
+    return String(trimmed[..<slash])
   }
 
   #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -235,20 +342,14 @@ public enum WebGPUDynamicLoader {
       }
     }
 
-    private static func hasSymbol(_ handle: UnsafeMutableRawPointer, named name: String) -> Bool {
-      name.withCString { cName in
-        unsafe dlsym(handle, cName) != nil
-      }
-    }
-
-    private static func inspectSymbols(handle: UnsafeMutableRawPointer) -> WebGPUProcTable {
+    private static func inspectSymbols(box: WebGPULibraryBox) -> WebGPUProcTable {
       WebGPUProcTable(
-        hasCreateInstance: unsafe hasSymbol(handle, named: "wgpuCreateInstance"),
-        hasInstanceRelease: unsafe hasSymbol(handle, named: "wgpuInstanceRelease"),
-        hasCreateShaderModule: unsafe hasSymbol(handle, named: "wgpuDeviceCreateShaderModule"),
-        hasCreateRenderPipeline: unsafe hasSymbol(handle, named: "wgpuDeviceCreateRenderPipeline"),
-        hasCreateBuffer: unsafe hasSymbol(handle, named: "wgpuDeviceCreateBuffer"),
-        hasQueueSubmit: unsafe hasSymbol(handle, named: "wgpuQueueSubmit")
+        hasCreateInstance: unsafe box.loadSymbol("wgpuCreateInstance") != nil,
+        hasInstanceRelease: unsafe box.loadSymbol("wgpuInstanceRelease") != nil,
+        hasCreateShaderModule: unsafe box.loadSymbol("wgpuDeviceCreateShaderModule") != nil,
+        hasCreateRenderPipeline: unsafe box.loadSymbol("wgpuDeviceCreateRenderPipeline") != nil,
+        hasCreateBuffer: unsafe box.loadSymbol("wgpuDeviceCreateBuffer") != nil,
+        hasQueueSubmit: unsafe box.loadSymbol("wgpuQueueSubmit") != nil
       )
     }
   #endif

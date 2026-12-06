@@ -62,25 +62,33 @@ extension ShadersWGSL {
         if (bw > 0.0) {
           let w = i.uv;
           let sides = w.z >= 0.0 && any(w != vec4<f32>(0.0));
-          var inner_d = d + bw;
+          var inner_cov = 0.0;
           if (sides) {
-            let ih = max(half - vec2<f32>(w.y + w.w, w.x + w.z) * 0.5, vec2<f32>(0.0));
-            let ic = center + vec2<f32>(w.w - w.y, w.x - w.z) * 0.5;
-            let cut = vec4<f32>(max(w.x, w.w), max(w.x, w.y), max(w.z, w.y), max(w.z, w.w));
-            let ir = sign(i.radii) * max(abs(i.radii) - cut, vec4<f32>(0.0));
-            inner_d = sd_rounded(screen - ic, ih, ir);
+            if ((w.y + w.w) < i.rect.z && (w.x + w.z) < i.rect.w) {
+              let ih = max(half - vec2<f32>(w.y + w.w, w.x + w.z) * 0.5, vec2<f32>(0.0));
+              let ic = center + vec2<f32>(w.w - w.y, w.x - w.z) * 0.5;
+              let cut = vec4<f32>(max(w.x, w.w), max(w.x, w.y), max(w.z, w.y), max(w.z, w.w));
+              let ir = sign(i.radii) * max(abs(i.radii) - cut, vec4<f32>(0.0));
+              let inner_d = sd_rounded(screen - ic, ih, ir);
+              inner_cov = clamp(0.5 - inner_d / (soft * 2.0), 0.0, 1.0);
+            }
+          } else if (bw < min(half.x, half.y)) {
+            inner_cov = clamp(0.5 - (d + bw) / (soft * 2.0), 0.0, 1.0);
           }
-          let shrink = !sides && any(i.radii != vec4<f32>(0.0));
-          col = border_over(i.fill, i.border, d, inner_d, soft, bw, i.params.w, shrink);
+          col = border_over(i.fill, i.border, d, inner_cov, soft, i.params.w);
         } else {
           col = i.fill * clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
         }
       } else if (kind < 1.5) {
-        let sigma = max(i.params.z, 0.01);
         let rad_src = select(i.radii, i.radii.xxxx, i.uv.z > 0.0);
-        let radii = min(abs(rad_src), vec4<f32>(min(half.x, half.y)));
-        col = i.fill * shadow(screen - center, half, sigma, radii);
-        if (i.uv.z > 0.0) {
+        let radii = min(abs(rad_src), vec4<f32>(max(min(half.x, half.y), 0.0)));
+        if (i.params.z <= 0.0) {
+          col = i.fill * clamp(0.5 - sd_rounded(screen - center, half, radii), 0.0, 1.0);
+        } else {
+          let sigma = max(i.params.z, 0.01);
+          col = i.fill * shadow(screen - center, half, sigma, radii);
+        }
+        if (i.uv.z > 0.0 && i.uv.w > 0.0) {
           let hole = i.uv.zw * 0.5;
           let hd = sd_rounded(screen - (i.rect.xy + i.uv.xy + hole), hole, vec4<f32>(i.radii.w));
           col = col * clamp(0.5 + hd, 0.0, 1.0);
@@ -112,7 +120,12 @@ extension ShadersWGSL {
             col = vec4<f32>(0.0);
           } else {
             let span = t1 - t0;
-            let u = select(clamp((t - t0) / span, 0.0, 1.0), select(0.0, 1.0, t >= t0), span <= 1e-6);
+            let safe_span = select(span, 1.0, span <= 1e-6);
+            let u = select(
+              clamp((t - t0) / safe_span, 0.0, 1.0),
+              select(0.0, 1.0, t >= t0),
+              span <= 1e-6,
+            );
             col = mix(i.fill, i.border, u) * cov;
           }
         } else if (kind > 9.5) {
@@ -198,12 +211,15 @@ extension ShadersWGSL {
           let spread = i.params.x;
           let ih = max(half - vec2<f32>(spread), vec2<f32>(0.0));
           let q = screen - center - i.uv.xy;
-          var lit: f32;
-          if (i.params.z < 0.3) {
+          var lit = 0.0;
+          if (ih.x <= 0.0 || ih.y <= 0.0) {
+            lit = 0.0;
+          } else if (i.params.z < 0.3) {
             let ir = sign(i.radii) * max(abs(i.radii) - vec4<f32>(spread), vec4<f32>(0.0));
             lit = box_cov(q, ih, ir);
           } else {
-            let ir = max(min(abs(i.radii) - vec4<f32>(spread), vec4<f32>(min(ih.x, ih.y))), vec4<f32>(0.0));
+            let max_r = vec4<f32>(min(ih.x, ih.y));
+            let ir = max(min(abs(i.radii) - vec4<f32>(spread), max_r), vec4<f32>(0.0));
             lit = shadow(q, ih, i.params.z, ir);
           }
           col = i.fill * box_cov(screen - center, half, i.radii) * (1.0 - clamp(lit, 0.0, 1.0));
@@ -214,34 +230,44 @@ extension ShadersWGSL {
           let bw = i.params.x;
           if (bw > 0.0) {
             let edge_col = mix(i.border, i.uv, t);
-            let shrink = any(i.radii != vec4<f32>(0.0));
-            col = border_over(i.fill, edge_col, d, d + bw, soft, bw, i.params.w, shrink);
+            var inner_cov = 0.0;
+            if (bw < min(half.x, half.y)) {
+              inner_cov = clamp(0.5 - (d + bw) / (soft * 2.0), 0.0, 1.0);
+            }
+            col = border_over(i.fill, edge_col, d, inner_cov, soft, i.params.w);
           } else {
             col = mix(i.fill, i.uv, t) * clamp(0.5 - d / (soft * 2.0), 0.0, 1.0);
           }
         }
       } else {
         let rotated = i.params.x != 0.0;
-        var cov: f32;
+        var cov = 0.0;
       if i.uv.z > 0.0 || rotated {
           let p = select(screen, i.p, rotated);
-          let span = select(i.rect.zw, i.uv.zw, i.uv.z > 0.0);
-          let local = (p - i.rect.xy) * span / i.rect.zw - vec2<f32>(0.5);
-          let uv = vec2<i32>(i.uv.xy + floor(local));
-          let f = fract(local);
-          let c00 = textureLoad(atlas, uv, 0).r;
-          let c10 = textureLoad(atlas, uv + vec2<i32>(1, 0), 0).r;
-          let c01 = textureLoad(atlas, uv + vec2<i32>(0, 1), 0).r;
-          let c11 = textureLoad(atlas, uv + vec2<i32>(1, 1), 0).r;
-          cov = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+          if (all(p >= i.rect.xy) && all(p < i.rect.xy + i.rect.zw)) {
+            let span = select(i.rect.zw, i.uv.zw, i.uv.z > 0.0);
+            let lo = vec2<i32>(floor(i.uv.xy));
+            let hi = max(vec2<i32>(ceil(i.uv.xy + span)) - vec2<i32>(1), lo);
+            let local = (p - i.rect.xy) * span / i.rect.zw - vec2<f32>(0.5);
+            let base = floor(local);
+            let f = local - base;
+            let t0 = clamp(vec2<i32>(i.uv.xy + base), lo, hi);
+            let t1 = clamp(vec2<i32>(i.uv.xy + base) + vec2<i32>(1, 1), lo, hi);
+            let c00 = textureLoad(atlas, t0, 0).r;
+            let c10 = textureLoad(atlas, vec2<i32>(t1.x, t0.y), 0).r;
+            let c01 = textureLoad(atlas, vec2<i32>(t0.x, t1.y), 0).r;
+            let c11 = textureLoad(atlas, t1, 0).r;
+            cov = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+          }
         } else {
           let texel = vec2<i32>(i.uv.xy + floor(screen - i.rect.xy));
           cov = textureLoad(atlas, texel, 0).r;
         }
         if (i.params.w < 0.0) {
           col = vec4<f32>(round(cov * 255.0) / 255.0);
-        } else {
-          col = i.fill * pow(cov, i.params.w);
+        } else if (cov > 0.0) {
+          let c_gamma = select(pow(clamp(cov, 0.0, 1.0), i.params.w), cov, i.params.w == 1.0);
+          col = i.fill * c_gamma;
         }
       }
       let source = col * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);

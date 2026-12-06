@@ -48,10 +48,11 @@ public enum ShadersWGSL {
       } else {
         r = select(radii.x, radii.w, p.y > 0.0);
       }
+      let max_r = max(min(half.x, half.y), 0.0);
       if (r < 0.0) {
-        return sd_continuous(p, half, min(-r, min(half.x, half.y)));
+        return sd_continuous(p, half, min(-r, max_r));
       }
-      r = min(r, min(half.x, half.y));
+      r = min(r, max_r);
       let q = abs(p) - half + vec2<f32>(r);
       return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
     }
@@ -209,11 +210,15 @@ public enum ShadersWGSL {
         return DualOut(c, vec4<f32>(c.a));
       }
       let e = i.params.w;
-      let mean = pow((lcd_cov.x + lcd_cov.y + lcd_cov.z) / 3.0, e);
+      let raw_mean = (lcd_cov.x + lcd_cov.y + lcd_cov.z) / 3.0;
+      if (raw_mean < 1.0e-5) {
+        return DualOut(vec4<f32>(0.0), vec4<f32>(0.0));
+      }
+      let mean = pow(raw_mean, e);
       if (mean < 1.0e-5) {
         return DualOut(vec4<f32>(0.0), vec4<f32>(0.0));
       }
-      let k = pow(lcd_cov.xyz, vec3<f32>(e)) / mean;
+      let k = pow(max(lcd_cov.xyz, vec3<f32>(0.0)), vec3<f32>(e)) / mean;
       return DualOut(vec4<f32>(c.rgb * k, c.a), vec4<f32>(c.a * k, c.a));
     }
     """#
@@ -224,8 +229,9 @@ public enum ShadersWGSL {
 
     @vertex
     fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-      let points = array(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-      return vec4<f32>(points[index], 0.0, 1.0);
+      let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+      let y = f32(index & 2u) * 2.0 - 1.0;
+      return vec4<f32>(x, y, 0.0, 1.0);
     }
 
     @fragment
@@ -234,17 +240,79 @@ public enum ShadersWGSL {
     }
     """#
 
+  /// Fullscreen linear-to-sRGB (IEC 61966-2-1) or passthrough blit shader for `RGBA8Unorm`
+  /// readback and swapchain presentation.
+  public static let presentBlitWGSL = #"""
+    struct BlitMode {
+      flags: vec4<f32>,
+    };
+
+    @group(0) @binding(0) var source: texture_2d<f32>;
+    @group(0) @binding(1) var<uniform> mode: BlitMode;
+
+    @vertex
+    fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+      let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+      let y = f32(index & 2u) * 2.0 - 1.0;
+      return vec4<f32>(x, y, 0.0, 1.0);
+    }
+
+    fn iec_srgb(c: f32) -> f32 {
+      let v = clamp(c, 0.0, 1.0);
+      if (v <= 0.0031308) {
+        return v * 12.92;
+      }
+      return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+    }
+
+    @fragment
+    fn fs(@builtin(position) point: vec4<f32>) -> @location(0) vec4<f32> {
+      let src = textureLoad(source, vec2<i32>(point.xy), 0);
+      if (mode.flags.x > 0.5) {
+        return vec4<f32>(
+          iec_srgb(src.r),
+          iec_srgb(src.g),
+          iec_srgb(src.b),
+          clamp(src.a, 0.0, 1.0),
+        );
+      }
+      return clamp(src, vec4<f32>(0.0), vec4<f32>(1.0));
+    }
+    """#
+
   /// Fullscreen transparent-clear shader (`blend: none`) for scissored partial-damage clears.
   public static let clearWGSL = #"""
     @vertex
     fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-      let points = array(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-      return vec4<f32>(points[index], 0.0, 1.0);
+      let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+      let y = f32(index & 2u) * 2.0 - 1.0;
+      return vec4<f32>(x, y, 0.0, 1.0);
     }
 
     @fragment
     fn fs() -> @location(0) vec4<f32> {
       return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    """#
+
+  /// Fullscreen uniform-color clear shader (`blend: none`) for scissored partial-damage clears.
+  public static let clearColorWGSL = #"""
+    struct ClearUniform {
+      color: vec4<f32>,
+    };
+
+    @group(0) @binding(0) var<uniform> clear_u: ClearUniform;
+
+    @vertex
+    fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+      let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+      let y = f32(index & 2u) * 2.0 - 1.0;
+      return vec4<f32>(x, y, 0.0, 1.0);
+    }
+
+    @fragment
+    fn fs() -> @location(0) vec4<f32> {
+      return clear_u.color;
     }
     """#
 }
@@ -259,7 +327,7 @@ public enum ShaderComposer {
     "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.uberBaseWGSL)"
   }
 
-  /// Windfoil uber-quad WGSL (`clipWGSL` + `uberBaseWGSL` with outline glyph branch + `outlineWGSL`).
+  /// Windfoil uber-quad WGSL (`clipWGSL` + `uberBaseWGSL` with outline branch + `outlineWGSL`).
   public static func windfoilWGSL() -> String {
     let spliced = replaceFirstOccurrence(
       in: ShadersWGSL.uberBaseWGSL,

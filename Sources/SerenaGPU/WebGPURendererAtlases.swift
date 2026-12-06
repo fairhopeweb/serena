@@ -1,0 +1,424 @@
+internal import CWebGPU
+import SerenaRef
+import SerenaRender
+
+/// Manages persistent GPU resources (atlases, outline store, main/layer/readback targets, buffers).
+@safe
+internal final class WebGPUResourcePool: @unchecked Sendable {
+  static let outlineRowWidth = 1_024
+
+  let context: WebGPUContext
+  let dummyGlyphTexture: OwnedGPUTexture
+  let dummyImageTexture: OwnedGPUTexture
+  let dummyOutlineTexture: OwnedGPUTexture
+
+  var glyphTextures: [OwnedGPUTexture] = []
+  var imageTextures: [OwnedGPUTexture] = []
+  var outlineTexture: OwnedGPUTexture?
+  var mainLinearTarget: OwnedGPUTexture?
+  var readbackTarget: OwnedGPUTexture?
+  var readbackBuffer: OwnedGPUBuffer?
+  var instanceBuffer: OwnedGPUBuffer?
+  var layerTargetCache: [UInt64: OwnedGPUTexture] = [:]
+
+  init(context: WebGPUContext) throws(SerenaGPUError) {
+    self.context = context
+    self.dummyGlyphTexture = try Self.makeDummyTexture(
+      context: context, label: "serena.tex.dummyGlyph", format: WGPUTextureFormat_R8Unorm, bpp: 1)
+    self.dummyImageTexture = try Self.makeDummyTexture(
+      context: context,
+      label: "serena.tex.dummyImage",
+      format: WGPUTextureFormat_RGBA8UnormSrgb,
+      bpp: 4
+    )
+    self.dummyOutlineTexture = try Self.makeDummyTexture(
+      context: context,
+      label: "serena.tex.dummyOutline",
+      format: WGPUTextureFormat_RGBA32Uint,
+      bpp: 16
+    )
+  }
+
+  func ensureMainLinearTarget(width: Int, height: Int) throws(SerenaGPUError) -> OwnedGPUTexture {
+    if let existing = mainLinearTarget, existing.width == width && existing.height == height {
+      return existing
+    }
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: "serena.tex.mainLinear",
+      width: width,
+      height: height,
+      format: WGPUTextureFormat_RGBA16Float,
+      usage: WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding
+        | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst
+    )
+    mainLinearTarget = tex
+    return tex
+  }
+
+  func ensureReadbackResources(
+    width: Int,
+    height: Int
+  ) throws(SerenaGPUError) -> (OwnedGPUTexture, OwnedGPUBuffer, Int) {
+    let target: OwnedGPUTexture
+    if let existing = readbackTarget, existing.width == width && existing.height == height {
+      target = existing
+    } else {
+      let created = try OwnedGPUTexture(
+        context: context,
+        label: "serena.tex.readbackRGBA8",
+        width: width,
+        height: height,
+        format: WGPUTextureFormat_RGBA8Unorm,
+        usage: WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc
+      )
+      readbackTarget = created
+      target = created
+    }
+    let paddedRow = StagingPool.paddedRowBytes(width: width, bytesPerPixel: 4)
+    let requiredBytes = paddedRow * height
+    let buffer: OwnedGPUBuffer
+    if let existingBuf = readbackBuffer, existingBuf.size >= requiredBytes {
+      buffer = existingBuf
+    } else {
+      let created = try OwnedGPUBuffer(
+        context: context,
+        label: "serena.buf.readback",
+        size: max(requiredBytes, 256),
+        usage: WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead
+      )
+      readbackBuffer = created
+      buffer = created
+    }
+    return (target, buffer, paddedRow)
+  }
+
+  func uploadInstances(_ instances: [GPUInstance]) throws(SerenaGPUError) -> OwnedGPUBuffer {
+    let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
+    let buf: OwnedGPUBuffer
+    if let existing = instanceBuffer, existing.size >= byteCount {
+      buf = existing
+    } else {
+      let nextCap = max(byteCount, (instanceBuffer?.size ?? 16_384) * 2)
+      let created = try OwnedGPUBuffer(
+        context: context,
+        label: "serena.buf.instances",
+        size: nextCap,
+        usage: WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst
+      )
+      instanceBuffer = created
+      buf = created
+    }
+    if !instances.isEmpty {
+      buf.write(offset: 0, bytes: unsafe instances.span.bytes)
+    }
+    return buf
+  }
+}
+
+extension WebGPUResourcePool {
+  func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
+    let maxDim = context.maxTextureDimension2D
+    guard page.width > 0 && page.height > 0 && page.width <= maxDim && page.height <= maxDim else {
+      glyphTextures.append(dummyGlyphTexture)
+      return
+    }
+    let (expected, overflow) = page.width.multipliedReportingOverflow(by: page.height)
+    guard !overflow && page.bytes.count >= expected else {
+      throw .deviceError(
+        "GlyphPage buffer too small: got \(page.bytes.count), need \(page.width)x\(page.height)"
+      )
+    }
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: "serena.tex.glyphPage.\(glyphTextures.count)",
+      width: page.width,
+      height: page.height,
+      format: WGPUTextureFormat_R8Unorm,
+      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+    )
+    let paddedRow = StagingPool.paddedRowBytes(width: page.width, bytesPerPixel: 1)
+    let uploadBytes: [UInt8]
+    if paddedRow == page.width {
+      uploadBytes = page.bytes
+    } else {
+      var padded = [UInt8](repeating: 0, count: paddedRow * page.height)
+      for row in 0..<page.height {
+        let srcStart = row * page.width
+        let dstStart = row * paddedRow
+        padded.replaceSubrange(
+          dstStart..<(dstStart + page.width),
+          with: page.bytes[srcStart..<(srcStart + page.width)]
+        )
+      }
+      uploadBytes = padded
+    }
+    Self.writeTexture2D(
+      context: context,
+      texture: tex.texture,
+      width: page.width,
+      height: page.height,
+      bytesPerRow: paddedRow,
+      bytes: uploadBytes
+    )
+    glyphTextures.append(tex)
+  }
+
+  func appendDummyGlyphPage() {
+    glyphTextures.append(dummyGlyphTexture)
+  }
+
+  func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
+    let maxDim = context.maxTextureDimension2D
+    guard image.width > 0 && image.height > 0 && image.width <= maxDim && image.height <= maxDim
+    else {
+      imageTextures.append(dummyImageTexture)
+      return
+    }
+    let (pixels, pOv) = image.width.multipliedReportingOverflow(by: image.height)
+    let (expected, bOv) = pixels.multipliedReportingOverflow(by: 4)
+    guard !pOv && !bOv && image.bytes.count >= expected else {
+      throw .deviceError(
+        "Image byte buffer too small: got \(image.bytes.count), need \(image.width)x\(image.height)"
+      )
+    }
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: "serena.tex.imagePage.\(imageTextures.count)",
+      width: image.width,
+      height: image.height,
+      format: WGPUTextureFormat_RGBA8UnormSrgb,
+      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+    )
+    Self.writeTexture2D(
+      context: context,
+      texture: tex.texture,
+      width: image.width,
+      height: image.height,
+      bytesPerRow: image.width * 4,
+      bytes: image.bytes
+    )
+    imageTextures.append(tex)
+  }
+
+  func appendDummyImage() {
+    imageTextures.append(dummyImageTexture)
+  }
+
+  /// Packs a `WindfoilOutlineStore` into a 1024-wide `RGBA32Uint` texture with record headers at
+  /// texel indices `0..<records.count` so `inst.border.x = Float(recID)` indexes directly.
+  func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
+    guard let store, !store.records.isEmpty else {
+      outlineTexture = nil
+      return
+    }
+    let recordCount = store.records.count
+    var texels = [SIMD4<UInt32>](repeating: .zero, count: recordCount)
+    for recIdx in 0..<recordCount {
+      let pieces = store.records[recIdx]
+      let bandEntryIndex = UInt32(texels.count)
+      let curveStartIndex = bandEntryIndex + 1
+      texels[recIdx] = SIMD4(bandEntryIndex, 1, 0, 0)
+      texels.append(SIMD4(curveStartIndex, UInt32(pieces.count), 0, 0))
+      var sortedPieces = pieces
+      if sortedPieces.count > 4 {
+        sortedPieces.sort { lhs, rhs in
+          max(lhs.p0.x, max(lhs.p1.x, lhs.p2.x)) > max(rhs.p0.x, max(rhs.p1.x, rhs.p2.x))
+        }
+      }
+      for p in sortedPieces {
+        let rightEdge = max(p.p0.x, max(p.p1.x, p.p2.x))
+        texels.append(
+          SIMD4(p.p0.x.bitPattern, p.p0.y.bitPattern, p.p1.x.bitPattern, p.p1.y.bitPattern)
+        )
+        texels.append(SIMD4(p.p2.x.bitPattern, p.p2.y.bitPattern, 0, rightEdge.bitPattern))
+      }
+    }
+    try uploadPackedOutlineSIMD4(texels)
+  }
+
+  /// Uploads raw `UInt32` packed Windfoil words (4 `UInt32` = 1 `RGBA32Uint` texel, 1024 wide).
+  func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError) {
+    guard !words.isEmpty else {
+      outlineTexture = nil
+      return
+    }
+    let texelCount = (words.count + 3) / 4
+    var texels: [SIMD4<UInt32>] = []
+    texels.reserveCapacity(texelCount)
+    for t in 0..<texelCount {
+      let base = t * 4
+      let x = words[base]
+      let y = (base + 1) < words.count ? words[base + 1] : 0
+      let z = (base + 2) < words.count ? words[base + 2] : 0
+      let w = (base + 3) < words.count ? words[base + 3] : 0
+      texels.append(SIMD4(x, y, z, w))
+    }
+    try uploadPackedOutlineSIMD4(texels)
+  }
+
+  func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(SerenaGPUError) {
+    guard !texels.isEmpty else {
+      outlineTexture = nil
+      return
+    }
+    let width = Self.outlineRowWidth
+    let rows = max((texels.count + width - 1) / width, 1)
+    let totalTexels = rows * width
+    var padded = texels
+    if padded.count < totalTexels {
+      padded.append(
+        contentsOf: repeatElement(SIMD4<UInt32>.zero, count: totalTexels - padded.count))
+    }
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: "serena.tex.outlines",
+      width: width,
+      height: rows,
+      format: WGPUTextureFormat_RGBA32Uint,
+      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+    )
+    withExtendedLifetime(context.libraryBox) {
+      padded.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var dst = unsafe WGPUTexelCopyTextureInfo(
+          texture: tex.texture.opaque,
+          mipLevel: 0,
+          origin: WGPUOrigin3D(x: 0, y: 0, z: 0),
+          aspect: WGPUTextureAspect_All
+        )
+        var layout = WGPUTexelCopyBufferLayout(
+          offset: 0,
+          bytesPerRow: UInt32(width * 16),
+          rowsPerImage: UInt32(rows)
+        )
+        var extent = WGPUExtent3D(
+          width: UInt32(width), height: UInt32(rows), depthOrArrayLayers: 1)
+        unsafe context.procs.queueWriteTexture(
+          context.queue.opaque, &dst, base, raw.count, &layout, &extent)
+      }
+    }
+    outlineTexture = tex
+  }
+
+  func ensureLayerTarget(
+    targetID: UInt64,
+    width: Int,
+    height: Int
+  ) throws(SerenaGPUError) -> (texture: OwnedGPUTexture, isFresh: Bool) {
+    if let cached = layerTargetCache[targetID],
+      cached.width >= width && cached.height >= height
+    {
+      return (cached, false)
+    }
+    let bucket = LayerPlanner.bucketDimensions(width: max(width, 1), height: max(height, 1))
+    let maxDim = context.maxTextureDimension2D
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: "serena.tex.layer.\(targetID)",
+      width: min(max(bucket.width, 1), maxDim),
+      height: min(max(bucket.height, 1), maxDim),
+      format: WGPUTextureFormat_RGBA16Float,
+      usage: WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding
+        | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst
+    )
+    layerTargetCache[targetID] = tex
+    return (tex, true)
+  }
+
+  func makeScratchLinearTarget(
+    label: String,
+    width: Int,
+    height: Int
+  ) throws(SerenaGPUError) -> OwnedGPUTexture {
+    try OwnedGPUTexture(
+      context: context,
+      label: label,
+      width: max(width, 1),
+      height: max(height, 1),
+      format: WGPUTextureFormat_RGBA16Float,
+      usage: WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding
+        | WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst
+    )
+  }
+
+  func pruneUnusedLayerTargets(keeping activeIDs: Set<UInt64>) -> Set<UInt64> {
+    if layerTargetCache.count <= 32 { return [] }
+    var evicted: Set<UInt64> = []
+    for key in layerTargetCache.keys where !activeIDs.contains(key) {
+      evicted.insert(key)
+    }
+    for key in evicted {
+      layerTargetCache.removeValue(forKey: key)
+    }
+    return evicted
+  }
+
+  func glyphView(at pageIndex: Int) -> TextureViewHandle {
+    guard pageIndex >= 0 && pageIndex < glyphTextures.count else {
+      return dummyGlyphTexture.view
+    }
+    return glyphTextures[pageIndex].view
+  }
+
+  func imageView(at pageIndex: Int) -> TextureViewHandle {
+    guard pageIndex >= 0 && pageIndex < imageTextures.count else {
+      return dummyImageTexture.view
+    }
+    return imageTextures[pageIndex].view
+  }
+
+  var activeOutlineView: TextureViewHandle {
+    outlineTexture?.view ?? dummyOutlineTexture.view
+  }
+
+  private static func makeDummyTexture(
+    context: WebGPUContext,
+    label: String,
+    format: WGPUTextureFormat,
+    bpp: Int
+  ) throws(SerenaGPUError) -> OwnedGPUTexture {
+    let tex = try OwnedGPUTexture(
+      context: context,
+      label: label,
+      width: 1,
+      height: 1,
+      format: format,
+      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+    )
+    let zeros = [UInt8](repeating: 0, count: bpp)
+    writeTexture2D(
+      context: context, texture: tex.texture, width: 1, height: 1, bytesPerRow: bpp, bytes: zeros)
+    return tex
+  }
+
+  private static func writeTexture2D(
+    context: WebGPUContext,
+    texture: TextureHandle,
+    width: Int,
+    height: Int,
+    bytesPerRow: Int,
+    bytes: [UInt8]
+  ) {
+    withExtendedLifetime(context.libraryBox) {
+      bytes.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var dst = unsafe WGPUTexelCopyTextureInfo(
+          texture: texture.opaque,
+          mipLevel: 0,
+          origin: WGPUOrigin3D(x: 0, y: 0, z: 0),
+          aspect: WGPUTextureAspect_All
+        )
+        var layout = WGPUTexelCopyBufferLayout(
+          offset: 0,
+          bytesPerRow: UInt32(bytesPerRow),
+          rowsPerImage: UInt32(height)
+        )
+        var extent = WGPUExtent3D(
+          width: UInt32(width), height: UInt32(height), depthOrArrayLayers: 1)
+        unsafe context.procs.queueWriteTexture(
+          context.queue.opaque, &dst, base, raw.count, &layout, &extent)
+      }
+    }
+  }
+}

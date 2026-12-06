@@ -1,0 +1,391 @@
+internal import CWebGPU
+import SerenaRef
+import SerenaRender
+
+internal struct FrameRenderContext {
+  let globals: GlobalsUniform
+  let globalsSlice: UniformSlice
+  let instances: [GPUInstance]
+  let instanceBuffer: OwnedGPUBuffer
+  let variant: ActiveUberVariant
+  let pinnedEnabled: Bool
+  let clearColor: SIMD4<Float>
+  let layerPlan: LayerFramePlan
+  let scopeByBegin: [Int: Int]
+  let compositeIndices: [Int: Int]
+  let layerRects: [Int: SIMD4<Float>]
+  let layerTextures: [Int: OwnedGPUTexture]
+  let freshLayerScopes: Set<Int>
+}
+
+/// `@safe` real WebGPU frame execution engine supporting offscreen readback and live swapchain
+/// presentation with `RGBA16Float` linear targets, isolated layers, and dual-filter blurs.
+@safe
+internal final class WebGPURenderer: @unchecked Sendable {
+  let context: WebGPUContext
+  let pipelines: WebGPUPipelineCache
+  let resources: WebGPUResourcePool
+  let uniformArena: FrameUniformArena
+  var validateSwapchainFrames: Bool = false
+  private var renderedLayerTargetIDs: Set<UInt64> = []
+  private var hasRetainedMainTarget: Bool = false
+  private var retainedWidth: Int = 0
+  private var retainedHeight: Int = 0
+
+  init(context: WebGPUContext) throws(SerenaGPUError) {
+    self.context = context
+    self.pipelines = try WebGPUPipelineCache(context: context)
+    self.resources = try WebGPUResourcePool(context: context)
+    self.uniformArena = try FrameUniformArena(context: context)
+  }
+
+  func validateAllWGSLShaders() throws(SerenaGPUError) -> [String] {
+    try pipelines.validateAllWGSLShaders()
+  }
+
+  func compileVariant(_ variant: ActiveUberVariant) throws(SerenaGPUError) {
+    try pipelines.compileVariantShader(variant)
+  }
+
+  func invalidateRetainedState() {
+    hasRetainedMainTarget = false
+    renderedLayerTargetIDs.removeAll(keepingCapacity: true)
+  }
+
+  static func sanitizeColor(_ color: SIMD4<Float>) -> SIMD4<Float> {
+    SIMD4(
+      color.x.isFinite ? color.x : 0.0,
+      color.y.isFinite ? color.y : 0.0,
+      color.z.isFinite ? color.z : 0.0,
+      color.w.isFinite ? color.w : 0.0
+    )
+  }
+
+  func isLayerTargetRendered(_ targetID: UInt64) -> Bool {
+    renderedLayerTargetIDs.contains(targetID)
+  }
+
+  func markLayerTargetRendered(_ targetID: UInt64) {
+    renderedLayerTargetIDs.insert(targetID)
+  }
+
+  /// Renders one frame on the GPU and reads back `RGBA8Framebuffer` via 256B-aligned staging.
+  func renderOffscreen(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool
+  ) throws(SerenaGPUError) -> RGBA8Framebuffer {
+    guard width > 0 && height > 0 else {
+      return RGBA8Framebuffer(width: max(width, 0), height: max(height, 0))
+    }
+
+    var ephemeralTextures: [OwnedGPUTexture] = []
+    var ephemeralBindGroups: [OwnedBindGroup] = []
+    defer {
+      ephemeralBindGroups.removeAll()
+      ephemeralTextures.removeAll()
+    }
+
+    _ = context.errorSink.drain()
+    context.pushValidationScope()
+    var scopePopped = false
+    defer {
+      if !scopePopped { _ = context.popValidationScope() }
+    }
+
+    _ = try encodeMainLinearTarget(
+      width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
+      instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
+      keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
+      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+    ) { encoder, bindGroups throws(SerenaGPUError) in
+      try encodeOffscreenReadbackPass(
+        encoder: encoder, width: width, height: height, encodeSRGB: globals.flags.x <= 0.5,
+        ephemeralBindGroups: &bindGroups
+      )
+    }
+
+    scopePopped = true
+    try checkValidationAndUncaptured(label: "WebGPU render validation error")
+    return try readbackFramebuffer(width: width, height: height)
+  }
+
+  /// Renders one frame directly onto a live swapchain texture view with zero CPU readback stall.
+  func renderToTextureView(
+    destinationView: TextureViewHandle,
+    destinationFormat: WGPUTextureFormat,
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool
+  ) throws(SerenaGPUError) {
+    guard width > 0 && height > 0 else { return }
+
+    var ephemeralTextures: [OwnedGPUTexture] = []
+    var ephemeralBindGroups: [OwnedBindGroup] = []
+    defer {
+      ephemeralBindGroups.removeAll()
+      ephemeralTextures.removeAll()
+    }
+
+    let validate = validateSwapchainFrames
+    if validate {
+      _ = context.errorSink.drain()
+      context.pushValidationScope()
+    }
+    var scopePopped = !validate
+    defer {
+      if !scopePopped { _ = context.popValidationScope() }
+    }
+
+    let isHardwareSRGB =
+      destinationFormat == WGPUTextureFormat_BGRA8UnormSrgb
+      || destinationFormat == WGPUTextureFormat_RGBA8UnormSrgb
+    let manualSRGB = !isHardwareSRGB && (globals.flags.x <= 0.5)
+
+    _ = try encodeMainLinearTarget(
+      width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
+      instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
+      keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
+      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+    ) { encoder, bindGroups throws(SerenaGPUError) in
+      try encodePresentBlit(
+        encoder: encoder, source: mainTargetView(width: width, height: height),
+        destinationView: destinationView, destinationFormat: destinationFormat, width: width,
+        height: height, encodeSRGB: manualSRGB, ephemeralBindGroups: &bindGroups
+      )
+    }
+
+    if validate {
+      scopePopped = true
+      try checkValidationAndUncaptured(label: "WebGPU surface render validation error")
+    }
+  }
+
+  private func checkValidationAndUncaptured(label: String) throws(SerenaGPUError) {
+    if let err = context.popValidationScope() {
+      throw .deviceError("\(label): \(err)")
+    }
+    let uncaptured = context.errorSink.drain()
+    if !uncaptured.isEmpty {
+      throw .deviceError(uncaptured.joined(separator: "; "))
+    }
+  }
+
+  private func encodeOffscreenReadbackPass(
+    encoder: CommandEncoderHandle,
+    width: Int,
+    height: Int,
+    encodeSRGB: Bool,
+    ephemeralBindGroups: inout [OwnedBindGroup]
+  ) throws(SerenaGPUError) {
+    let (readbackTex, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
+      width: width, height: height)
+    try encodePresentBlit(
+      encoder: encoder, source: mainTargetView(width: width, height: height),
+      destinationView: readbackTex.view, destinationFormat: WGPUTextureFormat_RGBA8Unorm,
+      width: width, height: height, encodeSRGB: encodeSRGB,
+      ephemeralBindGroups: &ephemeralBindGroups
+    )
+    encodeCopyTextureToBuffer(
+      encoder: encoder, texture: readbackTex.texture, buffer: readbackBuf.buffer,
+      width: width, height: height, bytesPerRow: paddedRow
+    )
+  }
+
+  private func readbackFramebuffer(
+    width: Int,
+    height: Int
+  ) throws(SerenaGPUError) -> RGBA8Framebuffer {
+    let (_, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
+      width: width, height: height)
+    let raw = try context.readMappedBuffer(readbackBuf.buffer, size: paddedRow * height)
+    let pixels = StagingPool.unpadRows(
+      raw, rowBytes: width * 4, height: height, paddedRow: paddedRow)
+    guard pixels.count == width * height * 4 else {
+      throw .deviceError("Readback byte count mismatch: got \(pixels.count)")
+    }
+    return RGBA8Framebuffer(width: width, height: height, bytes: pixels)
+  }
+
+  private func mainTargetView(width: Int, height: Int) throws(SerenaGPUError) -> TextureViewHandle {
+    try resources.ensureMainLinearTarget(width: width, height: height).view
+  }
+}
+
+extension WebGPURenderer {
+  private func buildFrameContext(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool
+  ) throws(SerenaGPUError) -> FrameRenderContext {
+    var gpuGlobals = globals
+    gpuGlobals.viewport = SIMD2(Float(width), Float(height))
+    let globalsSlice = try uniformArena.write(gpuGlobals)
+    var allInstances: [GPUInstance] = []
+    allInstances.reserveCapacity(instances.count + layerPlan.scopes.count)
+    for i in 0..<instances.count {
+      allInstances.append(instances[i])
+    }
+    let prepared = try prepareIsolatedLayers(
+      allInstances: &allInstances, layerPlan: layerPlan, viewportWidth: width,
+      viewportHeight: height
+    )
+    let instBuf = try resources.uploadInstances(allInstances)
+    return FrameRenderContext(
+      globals: gpuGlobals, globalsSlice: globalsSlice, instances: allInstances,
+      instanceBuffer: instBuf, variant: variant, pinnedEnabled: pinnedEnabled,
+      clearColor: clearColor, layerPlan: layerPlan, scopeByBegin: prepared.scopeByBegin,
+      compositeIndices: prepared.compositeIndices, layerRects: prepared.layerRects,
+      layerTextures: prepared.layerTextures, freshLayerScopes: prepared.freshLayerScopes
+    )
+  }
+
+  private func encodeMainLinearTarget(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool,
+    ephemeralTextures: inout [OwnedGPUTexture],
+    ephemeralBindGroups: inout [OwnedBindGroup],
+    postMainPass: (CommandEncoderHandle, inout [OwnedBindGroup]) throws(SerenaGPUError) -> Void
+  ) throws(SerenaGPUError) -> OwnedGPUTexture {
+    uniformArena.reset()
+    let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
+    if retainedWidth != width || retainedHeight != height {
+      hasRetainedMainTarget = false
+      retainedWidth = width
+      retainedHeight = height
+    }
+    let frame = try buildFrameContext(
+      width: width, height: height, clearColor: clearColor, globals: globals,
+      instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled
+    )
+    guard let encoder = createCommandEncoder(label: "serena.cmd.frame") else {
+      throw .deviceError("wgpuDeviceCreateCommandEncoder returned null")
+    }
+    defer {
+      withExtendedLifetime(context.libraryBox) {
+        unsafe context.procs.commandEncoderRelease(encoder.opaque)
+      }
+    }
+
+    try renderAllIsolatedLayers(
+      encoder: encoder, frame: frame, originalCount: instances.count,
+      ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+    )
+    if case .partial(let rects) = keptDraw, hasRetainedMainTarget {
+      try encodePartialMainPass(
+        encoder: encoder, target: mainTarget, rects: rects, frame: frame,
+        originalCount: instances.count, ephemeralBindGroups: &ephemeralBindGroups
+      )
+    } else {
+      try encodeTargetRange(
+        encoder: encoder, target: mainTarget, targetOrigin: .zero,
+        targetSize: SIMD2(Float(width), Float(height)), range: 0..<instances.count,
+        scissor: PixelRect(x0: 0, y0: 0, x1: width, y1: height), clearTarget: true,
+        clearColor: clearColor, additive: false, isMainTarget: true, frame: frame,
+        ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+      )
+    }
+    try postMainPass(encoder, &ephemeralBindGroups)
+    try submitEncoder(encoder)
+
+    hasRetainedMainTarget = true
+    var keepIDs = retainedLayerIDs
+    for scope in layerPlan.scopes {
+      if let id = scope.disposition.targetID { keepIDs.insert(id) }
+    }
+    let evicted = resources.pruneUnusedLayerTargets(keeping: keepIDs)
+    if !evicted.isEmpty {
+      renderedLayerTargetIDs.subtract(evicted)
+    }
+    return mainTarget
+  }
+
+  private func submitEncoder(_ encoder: CommandEncoderHandle) throws(SerenaGPUError) {
+    guard let commandBuffer = finishCommandEncoder(encoder) else {
+      throw .deviceError("wgpuCommandEncoderFinish returned null")
+    }
+    withExtendedLifetime(context.libraryBox) {
+      var cb: WGPUCommandBuffer? = unsafe commandBuffer.opaque
+      withUnsafePointer(to: &cb) { ptr in
+        unsafe context.procs.queueSubmit(context.queue.opaque, 1, ptr)
+      }
+      unsafe context.procs.commandBufferRelease(commandBuffer.opaque)
+    }
+  }
+
+  private func encodePartialMainPass(
+    encoder: CommandEncoderHandle,
+    target: OwnedGPUTexture,
+    rects: [PixelRect],
+    frame: FrameRenderContext,
+    originalCount: Int,
+    ephemeralBindGroups: inout [OwnedBindGroup]
+  ) throws(SerenaGPUError) {
+    guard !rects.isEmpty else { return }
+    let projSlice = try uniformArena.write(SIMD4<Float>.zero)
+    let clearSlice = try uniformArena.write(frame.clearColor)
+    let clearBG = try makeClearColorBindGroup(clearSlice: clearSlice)
+    ephemeralBindGroups.append(clearBG)
+    let clearPipe = try pipelines.clearColor()
+
+    let baseSpan = Array(frame.instances[0..<originalCount])
+    let culled = DamagePlanner.cullInstances(
+      instances: baseSpan.span, to: rects, viewport: frame.globals.viewport)
+
+    guard
+      let pass = beginRenderPass(
+        encoder: encoder, view: target.view, loadOp: WGPULoadOp_Load, clearColor: .zero)
+    else {
+      throw .deviceError("Failed to begin partial-damage render pass")
+    }
+    defer { endAndReleasePass(pass) }
+
+    setPassViewport(pass: pass, width: target.width, height: target.height)
+    for (rectIdx, rect) in rects.enumerated() {
+      let clamped = rect.intersected(
+        with: PixelRect(x0: 0, y0: 0, x1: target.width, y1: target.height))
+      guard !clamped.isEmpty else { continue }
+      setPassScissor(
+        pass: pass, rect: clamped, targetWidth: target.width, targetHeight: target.height)
+      withExtendedLifetime(context.libraryBox) {
+        unsafe context.procs.renderPassEncoderSetPipeline(pass.opaque, clearPipe.opaque)
+        unsafe context.procs.renderPassEncoderSetBindGroup(
+          pass.opaque, 0, clearBG.bindGroup.opaque, 0, nil)
+        unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
+      }
+      for subRange in culled[rectIdx] {
+        try drawRangeInsideActivePass(
+          pass: pass, range: subRange, projectionSlice: projSlice, additive: false,
+          isMainTarget: true, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+        )
+      }
+    }
+  }
+}

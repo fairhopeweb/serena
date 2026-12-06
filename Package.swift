@@ -82,8 +82,12 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "CWebGPU",
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "SerenaGPU",
-      dependencies: ["SerenaCore", "SerenaMotion", "SerenaRender", "SerenaRef"],
+      dependencies: ["CWebGPU", "SerenaCore", "SerenaMotion", "SerenaRender", "SerenaRef"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
