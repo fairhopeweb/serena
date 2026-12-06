@@ -1,0 +1,135 @@
+private import SerenaA11y
+public import SerenaGPU
+public import SerenaHost
+public import SerenaLayout
+public import SerenaRuntime
+
+extension SerenaAppHost {
+  /// Registers a thread-safe wake callback invoked whenever tracked `@Observable` properties
+  /// mutate or host state changes (`setTheme`, `invalidateAllSubtrees`, `dispatch`, or
+  /// `invokeSemanticAction`) so a parked OS Thread 0 window event loop wakes immediately.
+  public func setOnWakeNeeded(_ handler: (@Sendable () -> Void)?) {
+    onWakeNeeded = handler
+    subtreeCache.tracker.setOnDirty(handler)
+  }
+
+  /// Attaches a live OS swapchain surface to the underlying `@RenderActor RenderPipeline`.
+  public func attachWindowSurface(
+    _ descriptor: NativeSurfaceDescriptor,
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode = .fifo
+  ) async throws {
+    try await session.attachSurface(
+      descriptor,
+      width: width,
+      height: height,
+      presentMode: presentMode
+    )
+  }
+
+  /// Reconfigures the attached swapchain surface dimensions on `@RenderActor`.
+  public func resizeWindowSurface(width: Int, height: Int) async throws {
+    try await session.resizeSurface(width: width, height: height)
+  }
+
+  /// Detaches and releases the attached swapchain surface synchronously on `@RenderActor`.
+  /// Must be called strictly before closing the owning native OS window.
+  public func detachWindowSurface() async {
+    await session.detachSurface()
+  }
+
+  /// Whether a live OS swapchain surface is currently attached to the render pipeline.
+  public var hasAttachedWindowSurface: Bool {
+    get async {
+      await session.hasAttachedSurface
+    }
+  }
+
+  /// Whether `MotionScene`, `ScrollPhysics`, or GPU springs still require continuous pacing.
+  public var hasActiveAnimations: Bool {
+    get async {
+      await session.hasActiveAnimations
+    }
+  }
+
+  /// Whether the underlying `SerenaGPUBackend` is executing on a real `wgpu-native` hardware GPU.
+  public var isUsingHardwareGPU: Bool {
+    get async {
+      await session.isUsingHardwareGPU
+    }
+  }
+
+  /// Commits dirty `@Observable` view state if `needsCommit`, then advances animations and
+  /// presents one frame directly to the attached swapchain surface (or offscreen when detached).
+  @discardableResult
+  public func presentCurrentFrame(
+    at timestamp: Double,
+    recordTrace: Bool = false
+  ) async throws -> (stats: FrameStats, status: SurfaceFrameStatus) {
+    let resolvedTime = resolveTimestamp(timestamp)
+    if needsCommit {
+      _ = await commit(at: resolvedTime)
+    }
+    return try await session.renderAndPresentFrame(at: resolvedTime, recordTrace: recordTrace)
+  }
+
+  /// Layout rectangle of the currently focused interactive text input in logical points, or `nil`
+  /// when no writable text field is focused. Used to anchor OS IME candidate windows.
+  public var activeTextInputRect: LayoutRect? {
+    guard let focusedSemID = focusState.focusedNodeID,
+      isEffectivelyInteractive(focusedSemID),
+      let semNode = semanticTree.node(for: focusedSemID),
+      !semNode.states.contains(.readOnly)
+    else {
+      return nil
+    }
+    let nodeID = NodeID(focusedSemID.rawValue)
+    let record = actionsByNodeID[nodeID]
+    guard record?.disabled != true else {
+      return nil
+    }
+    guard
+      record?.textEditBinding != nil || semNode.role == .textField
+        || semNode.role == .multilineTextField
+    else {
+      return nil
+    }
+    return session.lastLayoutRect(for: nodeID)
+  }
+
+  /// Semantic OS cursor style for the topmost hovered interactive node under the pointer.
+  public var activeCursorStyle: CursorStyle {
+    for nodeID in lastHoverHitNodeIDs {
+      let semID = SemanticNodeID(nodeID.rawValue)
+      guard let semNode = semanticTree.node(for: semID) else {
+        continue
+      }
+      guard isEffectivelyInteractive(semID) else {
+        break
+      }
+      let record = actionsByNodeID[nodeID]
+      if record?.disabled == true {
+        break
+      }
+      if record?.textEditBinding != nil || semNode.role == .textField
+        || semNode.role == .multilineTextField
+      {
+        return .text
+      }
+      if semNode.role == .button || semNode.role == .switchControl || semNode.role == .link
+        || record?.onPress != nil
+      {
+        return .pointer
+      }
+      if semNode.isModalScope {
+        break
+      }
+    }
+    return .default
+  }
+
+  internal func notifyWakeNeeded() {
+    onWakeNeeded?()
+  }
+}

@@ -247,6 +247,7 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
   public var transparent: Bool
   public var decorations: Bool
   public var scaleFactor: Float
+  public var visible: Bool
 
   public init(
     title: String = "Serena",
@@ -256,7 +257,8 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     resizable: Bool = true,
     transparent: Bool = false,
     decorations: Bool = true,
-    scaleFactor: Float = 1.0
+    scaleFactor: Float = 1.0,
+    visible: Bool = true
   ) {
     self.title = title
     let safeMinW = minSize.x.isFinite ? max(minSize.x, 0.0) : 0.0
@@ -270,6 +272,7 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     self.transparent = transparent
     self.decorations = decorations
     self.scaleFactor = Self.sanitizeScale(scaleFactor)
+    self.visible = visible
   }
 
   /// Logical viewport size in points.

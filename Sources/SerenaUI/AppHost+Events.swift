@@ -12,12 +12,16 @@ extension SerenaAppHost {
     switch event {
     case .pointer(let pointer):
       await handlePointer(pointer)
+      notifyWakeNeeded()
     case .key(let key):
       handleKey(key, at: resolvedTime)
+      notifyWakeNeeded()
     case .scroll(let scroll):
       try await handleScroll(scroll, at: resolvedTime)
+      notifyWakeNeeded()
     case .ime(let ime):
       handleIME(ime, at: resolvedTime)
+      notifyWakeNeeded()
     case .resize(let width, let height):
       environment.viewportSize = SIMD2(
         width.isFinite ? max(width, 0) : 0,
@@ -37,8 +41,10 @@ extension SerenaAppHost {
         clearHoverState()
         stepFocus(.blur)
       }
+      notifyWakeNeeded()
     case .closeRequested:
       isCloseRequested = true
+      notifyWakeNeeded()
     case .themeChange(let hostTheme):
       setTheme(.preset(for: ColorScheme(hostTheme)))
     }
@@ -81,10 +87,15 @@ extension SerenaAppHost {
     if action == .blur {
       guard focusState.focusedNodeID == semanticID else { return false }
       stepFocus(.blur)
+      notifyWakeNeeded()
       return true
     }
     if action == .scrollIntoView {
-      return semanticTree.isVisible(semanticID) && isWithinActiveModalScope(semanticID)
+      let visible = semanticTree.isVisible(semanticID) && isWithinActiveModalScope(semanticID)
+      if visible {
+        notifyWakeNeeded()
+      }
+      return visible
     }
     guard isEffectivelyInteractive(semanticID) else {
       return false
@@ -97,15 +108,24 @@ extension SerenaAppHost {
         return false
       }
       onPress()
+      notifyWakeNeeded()
       return true
     case .focus:
       stepFocus(.focus(semanticID))
-      return focusState.focusedNodeID == semanticID
+      let focused = focusState.focusedNodeID == semanticID
+      if focused {
+        notifyWakeNeeded()
+      }
+      return focused
     case .setValue:
-      guard let value, let binding = actionsByNodeID[nodeID]?.textEditBinding else {
+      guard semanticTree.node(for: semanticID)?.states.contains(.readOnly) != true,
+        let value,
+        let binding = actionsByNodeID[nodeID]?.textEditBinding
+      else {
         return false
       }
       applyTextCommands([.selectAll, .insertText(value)], to: binding, nodeID: nodeID, at: nil)
+      notifyWakeNeeded()
       return true
     default:
       return false
@@ -263,6 +283,7 @@ extension SerenaAppHost {
       clearHoverState()
       return
     }
+    lastHoverHitNodeIDs = hits.map(\.nodeID)
     let nextHovered = Set(
       hits.map(\.nodeID).filter { id in
         actionsByNodeID[id]?.onHover != nil && actionsByNodeID[id]?.disabled != true
@@ -282,6 +303,7 @@ extension SerenaAppHost {
       actionsByNodeID[exited]?.onHover?(false)
     }
     hoveredNodeIDs.removeAll(keepingCapacity: true)
+    lastHoverHitNodeIDs.removeAll(keepingCapacity: true)
   }
 
   private func handleScroll(_ scroll: ScrollEvent, at timestamp: Double) async throws {

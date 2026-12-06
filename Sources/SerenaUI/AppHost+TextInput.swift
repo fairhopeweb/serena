@@ -71,7 +71,9 @@ extension SerenaAppHost {
       return
     }
     let nodeID = NodeID(focusedSemID.rawValue)
-    guard let binding = actionsByNodeID[nodeID]?.textEditBinding else { return }
+    guard !isReadOnly(nodeID), let binding = actionsByNodeID[nodeID]?.textEditBinding else {
+      return
+    }
     let duration = Duration.seconds(timestamp)
     let notify: Bool
     switch ime {
@@ -114,27 +116,23 @@ extension SerenaAppHost {
     let duration = Duration.seconds(timestamp)
     let mods = key.modifiers
     let shift = mods.contains(.shift)
-    let commandOrControl = mods.contains(.meta) || mods.contains(.control)
+    let readOnly = isReadOnly(nodeID)
+    let commandOrControl = (mods.contains(.meta) || mods.contains(.control)) && !mods.contains(.alt)
 
     if commandOrControl {
-      switch key.code {
-      case .z:
-        applyTextCommands([shift ? .redo : .undo], to: binding, nodeID: nodeID, at: duration)
-      case .y:
-        applyTextCommands([.redo], to: binding, nodeID: nodeID, at: duration)
-      case .a:
-        applyTextCommands([.selectAll], to: binding, nodeID: nodeID, at: duration)
-      default:
-        break
-      }
+      handleCommandShortcut(
+        key, binding: binding, nodeID: nodeID, at: duration, readOnly: readOnly
+      )
       return
     }
 
     switch key.code {
     case .backspace:
+      guard !readOnly else { return }
       let cmd: EditCommand = mods.contains(.alt) ? .deleteWordBackward : .deleteBackward
       applyTextCommands([cmd], to: binding, nodeID: nodeID, at: duration)
     case .delete:
+      guard !readOnly else { return }
       applyTextCommands([.deleteForward], to: binding, nodeID: nodeID, at: duration)
     case .arrowLeft:
       let cmd: EditCommand =
@@ -157,10 +155,75 @@ extension SerenaAppHost {
         stepFocus(focusState.activeScopeID != nil ? .exitModal : .blur)
       }
     default:
+      guard !readOnly else { return }
       if let inserted = printableText(for: key) {
         applyTextCommands([.insertText(inserted)], to: binding, nodeID: nodeID, at: duration)
       }
     }
+  }
+
+  private func handleCommandShortcut(
+    _ key: KeyEvent,
+    binding: TextEditBinding,
+    nodeID: NodeID,
+    at duration: Duration,
+    readOnly: Bool
+  ) {
+    let shift = key.modifiers.contains(.shift)
+    switch key.code {
+    case .z:
+      guard !readOnly else { return }
+      applyTextCommands([shift ? .redo : .undo], to: binding, nodeID: nodeID, at: duration)
+    case .y:
+      guard !readOnly && !shift else { return }
+      applyTextCommands([.redo], to: binding, nodeID: nodeID, at: duration)
+    case .a:
+      guard !shift && !key.isRepeat else { return }
+      applyTextCommands([.selectAll], to: binding, nodeID: nodeID, at: duration)
+    case .c:
+      guard !shift && !key.isRepeat, let clipboard else { return }
+      guard !isComposing(binding: binding) else { return }
+      let selected = nonEmptySelectedText(for: binding)
+      if !selected.isEmpty {
+        clipboard.write(.plainText(selected))
+      }
+    case .x:
+      guard !readOnly && !shift && !key.isRepeat, let clipboard else { return }
+      guard !isComposing(binding: binding) else { return }
+      let selected = nonEmptySelectedText(for: binding)
+      guard !selected.isEmpty else { return }
+      clipboard.write(.plainText(selected))
+      mutateTextEdit(binding: binding, nodeID: nodeID, notifyOnChange: true) { edit in
+        edit.breakUndoGroup()
+        edit.apply(.insertText(""), timestamp: duration)
+      }
+    case .v:
+      guard !readOnly, let clipboard, let pasted = clipboard.read()?.plainText, !pasted.isEmpty
+      else {
+        return
+      }
+      mutateTextEdit(binding: binding, nodeID: nodeID, notifyOnChange: true) { edit in
+        edit.breakUndoGroup()
+        edit.apply(.insertText(pasted), timestamp: duration)
+      }
+    default:
+      break
+    }
+  }
+
+  private func isReadOnly(_ nodeID: NodeID) -> Bool {
+    semanticTree.node(for: SemanticNodeID(nodeID.rawValue))?.states.contains(.readOnly) == true
+  }
+
+  private func nonEmptySelectedText(for binding: TextEditBinding) -> String {
+    let slices: [String]
+    switch binding {
+    case .controller(let controller, _):
+      slices = controller.edit.selectedTexts
+    case .retained(let id, _):
+      slices = subtreeCache.retainedTextEdits[id]?.selectedTexts ?? []
+    }
+    return slices.filter { !$0.isEmpty }.joined(separator: "\n")
   }
 
   private func isComposing(binding: TextEditBinding) -> Bool {
@@ -232,6 +295,11 @@ extension SerenaAppHost {
     if let text = key.text, !text.isEmpty {
       let filtered = text.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
       return filtered.isEmpty ? nil : String(String.UnicodeScalarView(filtered))
+    }
+    if key.modifiers.contains(.control) || key.modifiers.contains(.meta)
+      || key.modifiers.contains(.alt)
+    {
+      return nil
     }
     if key.code == .space {
       return " "

@@ -122,8 +122,12 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "CSDL3",
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "SerenaHost",
-      dependencies: ["SerenaCore", "SerenaLayout", "SerenaRuntime"],
+      dependencies: ["CSDL3", "SerenaCore", "SerenaLayout", "SerenaGPU", "SerenaRuntime"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -133,6 +137,7 @@ let package = Package(
         "SerenaLayout",
         "SerenaMotion",
         "SerenaRender",
+        "SerenaGPU",
         "SerenaText",
         "SerenaRuntime",
         "SerenaA11y",
@@ -187,6 +192,7 @@ let package = Package(
         "SerenaMotion",
         "SerenaRender",
         "SerenaRef",
+        "SerenaGPU",
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaHost",
@@ -301,7 +307,7 @@ let package = Package(
     ),
     .testTarget(
       name: "SerenaHostTests",
-      dependencies: ["SerenaHost", "SerenaRuntime", "SerenaLayout", "SerenaCore"],
+      dependencies: ["SerenaHost", "SerenaGPU", "SerenaRuntime", "SerenaLayout", "SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
@@ -312,6 +318,7 @@ let package = Package(
         "SerenaEdit",
         "SerenaA11y",
         "SerenaRuntime",
+        "SerenaGPU",
         "SerenaRef",
         "SerenaText",
         "SerenaMotion",
@@ -358,6 +365,7 @@ let package = Package(
         "SerenaHost",
         "SerenaA11y",
         "SerenaRuntime",
+        "SerenaGPU",
         "SerenaRef",
         "SerenaCore",
       ],

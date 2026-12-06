@@ -1,0 +1,4 @@
+module CSDL3 {
+    header "csdl3.h"
+    export *
+}

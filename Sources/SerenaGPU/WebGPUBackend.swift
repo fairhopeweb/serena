@@ -14,11 +14,11 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   public let executionMode: GPUExecutionMode
   public let adapterInfo: WebGPUAdapterInfo
-  private let hardwareRenderer: WebGPURenderer?
-  private var referenceBackend: SerenaRefBackend
+  internal let hardwareRenderer: WebGPURenderer?
+  internal var referenceBackend: SerenaRefBackend
   private var currentFramebuffer: RGBA8Framebuffer
   private var layerPlanner: LayerPlanner
-  private var damagePlanner: DamagePlanner
+  internal var damagePlanner: DamagePlanner
   private var stagingPool: StagingPool
   internal var variantState: ShaderVariantMachine.State
   private var variantSequence: AttemptSequence

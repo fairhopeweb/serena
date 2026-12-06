@@ -160,6 +160,7 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
       return [
         "libSDL3.dylib",
         "libSDL3.0.dylib",
+        "/opt/homebrew/opt/sdl3/lib/libSDL3.dylib",
         "/opt/homebrew/lib/libSDL3.dylib",
         "/usr/local/lib/libSDL3.dylib",
       ]
@@ -167,6 +168,8 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
       return [
         "libSDL3.so.0",
         "libSDL3.so",
+        "/usr/lib/x86_64-linux-gnu/libSDL3.so.0",
+        "/usr/lib/aarch64-linux-gnu/libSDL3.so.0",
       ]
     #elseif os(Windows)
       return ["SDL3.dll"]
@@ -178,12 +181,15 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
   /// Opens the first valid SDL3 shared library found across `searchPaths` and default candidates.
   public init(searchPaths: [String] = [], includeDefaultCandidates: Bool = true) {
     let baseNames = Self.defaultCandidates.filter { !$0.hasPrefix("/") }
-    let candidates = DLProbe.candidates(
-      baseNames: baseNames,
-      searchPaths: searchPaths,
-      defaults: Self.defaultCandidates,
-      includeDefaults: includeDefaultCandidates
-    )
+    let candidates =
+      includeDefaultCandidates
+      ? SDL3LibraryDiscovery.candidatePaths(searchPaths: searchPaths)
+      : DLProbe.candidates(
+        baseNames: baseNames,
+        searchPaths: searchPaths,
+        defaults: Self.defaultCandidates,
+        includeDefaults: false
+      )
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       var loadedHandle: UnsafeMutableRawPointer?
       var loadedPath: String?

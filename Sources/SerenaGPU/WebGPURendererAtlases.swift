@@ -117,26 +117,99 @@ internal final class WebGPUResourcePool: @unchecked Sendable {
 }
 
 extension WebGPUResourcePool {
+  var glyphPageCount: Int { glyphTextures.count }
+
   func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
     let maxDim = context.maxTextureDimension2D
     guard page.width > 0 && page.height > 0 && page.width <= maxDim && page.height <= maxDim else {
       glyphTextures.append(dummyGlyphTexture)
       return
     }
+    try Self.validateGlyphPageBuffer(page)
+    let tex = try makeGlyphPageTexture(
+      label: "serena.tex.glyphPage.\(glyphTextures.count)",
+      width: page.width,
+      height: page.height
+    )
+    Self.writeGlyphPageBytes(context: context, texture: tex, page: page)
+    glyphTextures.append(tex)
+  }
+
+  func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(SerenaGPUError) {
+    guard index >= 0 && index < glyphTextures.count else {
+      return
+    }
+    let maxDim = context.maxTextureDimension2D
+    guard page.width > 0 && page.height > 0 && page.width <= maxDim && page.height <= maxDim else {
+      glyphTextures[index] = dummyGlyphTexture
+      return
+    }
+    try Self.validateGlyphPageBuffer(page)
+    let existing = glyphTextures[index]
+    let target: OwnedGPUTexture
+    if existing !== dummyGlyphTexture,
+      existing.width == page.width && existing.height == page.height
+    {
+      target = existing
+    } else {
+      let created = try makeGlyphPageTexture(
+        label: "serena.tex.glyphPage.\(index)",
+        width: page.width,
+        height: page.height
+      )
+      glyphTextures[index] = created
+      target = created
+    }
+    Self.writeGlyphPageBytes(context: context, texture: target, page: page)
+  }
+
+  func appendDummyGlyphPage() {
+    glyphTextures.append(dummyGlyphTexture)
+  }
+
+  func setDummyGlyphPage(at index: Int) {
+    guard index >= 0 && index < glyphTextures.count else {
+      return
+    }
+    glyphTextures[index] = dummyGlyphTexture
+  }
+
+  func truncateGlyphPages(to count: Int) {
+    let clamped = max(count, 0)
+    if clamped < glyphTextures.count {
+      glyphTextures.removeSubrange(clamped..<glyphTextures.count)
+    }
+  }
+
+  private func makeGlyphPageTexture(
+    label: String,
+    width: Int,
+    height: Int
+  ) throws(SerenaGPUError) -> OwnedGPUTexture {
+    try OwnedGPUTexture(
+      context: context,
+      label: label,
+      width: width,
+      height: height,
+      format: WGPUTextureFormat_R8Unorm,
+      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
+    )
+  }
+
+  private static func validateGlyphPageBuffer(_ page: GlyphPage) throws(SerenaGPUError) {
     let (expected, overflow) = page.width.multipliedReportingOverflow(by: page.height)
     guard !overflow && page.bytes.count >= expected else {
       throw .deviceError(
         "GlyphPage buffer too small: got \(page.bytes.count), need \(page.width)x\(page.height)"
       )
     }
-    let tex = try OwnedGPUTexture(
-      context: context,
-      label: "serena.tex.glyphPage.\(glyphTextures.count)",
-      width: page.width,
-      height: page.height,
-      format: WGPUTextureFormat_R8Unorm,
-      usage: WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst
-    )
+  }
+
+  private static func writeGlyphPageBytes(
+    context: WebGPUContext,
+    texture: OwnedGPUTexture,
+    page: GlyphPage
+  ) {
     let paddedRow = StagingPool.paddedRowBytes(width: page.width, bytesPerPixel: 1)
     let uploadBytes: [UInt8]
     if paddedRow == page.width {
@@ -153,20 +226,18 @@ extension WebGPUResourcePool {
       }
       uploadBytes = padded
     }
-    Self.writeTexture2D(
+    writeTexture2D(
       context: context,
-      texture: tex.texture,
+      texture: texture.texture,
       width: page.width,
       height: page.height,
       bytesPerRow: paddedRow,
       bytes: uploadBytes
     )
-    glyphTextures.append(tex)
   }
+}
 
-  func appendDummyGlyphPage() {
-    glyphTextures.append(dummyGlyphTexture)
-  }
+extension WebGPUResourcePool {
 
   func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     let maxDim = context.maxTextureDimension2D

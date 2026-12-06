@@ -1,0 +1,222 @@
+import Testing
+
+@testable import SerenaHost
+
+@Suite("SDL3 Host Pure Regressions")
+struct SDL3HostPureRegressionTests {
+  @Test("Logical SDL_Keycode overrides physical scancode for non-QWERTY layouts and numpad digits")
+  func logicalKeycodeOverridesPhysicalScancode() {
+    var translator = SDL3EventTranslator(activeWindowID: 1)
+
+    // AZERTY Cmd+Z: physical scancode is W (26), logical SDL_Keycode is 'z' (0x7A).
+    let azertyCmdZ = translator.translateSynthetic(
+      .key(
+        windowID: 1,
+        scancode: 26,
+        key: 0x0000_007A,
+        mod: 0x0400,
+        down: true,
+        timestampNS: 1_000_000_000
+      )
+    )
+    #expect(
+      azertyCmdZ.events == [
+        .key(KeyEvent(code: .z, modifiers: [.meta], isDown: true, timestamp: 1.0))
+      ]
+    )
+
+    // Special SDLK_SCANCODE_MASK keycode (0x4000_004F == Right Arrow) overrides scancode.
+    let maskedArrow = translator.translateSynthetic(
+      .key(windowID: 1, scancode: 4, key: 0x4000_004F, down: true)
+    )
+    #expect(maskedArrow.events == [.key(KeyEvent(code: .arrowRight, isDown: true))])
+
+    // Numpad scancodes 89...98 map to .digit1 ... .digit9 and .digit0.
+    let numpadChecks: [(UInt32, KeyCode)] = [
+      (89, .digit1), (90, .digit2), (91, .digit3), (92, .digit4), (93, .digit5),
+      (94, .digit6), (95, .digit7), (96, .digit8), (97, .digit9), (98, .digit0),
+    ]
+    for (scancode, expected) in numpadChecks {
+      #expect(SDL3EventTranslator.mapKey(keycode: 0, scancode: scancode) == expected)
+      #expect(
+        SDL3EventTranslator.mapKey(keycode: 0x4000_0000 | scancode, scancode: 0) == expected
+      )
+    }
+
+    // ASCII keycodes for control/editing keys resolve directly.
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x0D, scancode: 0) == .enter)
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x1B, scancode: 0) == .escape)
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x08, scancode: 0) == .backspace)
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x09, scancode: 0) == .tab)
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x20, scancode: 0) == .space)
+    #expect(SDL3EventTranslator.mapKey(keycode: 0x7F, scancode: 0) == .delete)
+  }
+
+  @Test("Natural-scroll wheel events preserve SDL3 pre-flipped scroll direction")
+  func naturalScrollPreservesPreFlippedDirection() {
+    var translator = SDL3EventTranslator(activeWindowID: 1)
+
+    let normalDown = translator.translateSynthetic(
+      .mouseWheel(windowID: 1, x: 0.25, y: -0.5, flipped: false, mouseX: 10.0, mouseY: 20.0)
+    )
+    let naturalDown = translator.translateSynthetic(
+      .mouseWheel(windowID: 1, x: 0.25, y: -0.5, flipped: true, mouseX: 10.0, mouseY: 20.0)
+    )
+    #expect(normalDown.events == naturalDown.events)
+    #expect(
+      naturalDown.events == [
+        .scroll(
+          ScrollEvent(
+            position: SIMD2(10.0, 20.0),
+            delta: SIMD2(8.0, 16.0),
+            phase: .changed,
+            isPrecise: true
+          )
+        )
+      ]
+    )
+  }
+
+  @Test("X11 Window ID helper preserves unsigned high-bit values and rejects zero")
+  func x11WindowIDBitPattern() {
+    let highBitRaw = Int64(bitPattern: 0x8000_0000_0000_0001)
+    #expect(highBitRaw < 0)
+    #expect(SDL3WindowHost.decodeX11WindowID(highBitRaw) == 0x8000_0000_0000_0001)
+    #expect(SDL3WindowHost.decodeX11WindowID(0x0040_0007) == 0x0040_0007)
+    #expect(SDL3WindowHost.decodeX11WindowID(0) == nil)
+  }
+
+  @Test("Fractional HiDPI PIXEL_SIZE_CHANGED avoids odd-width jitter and handles 0x0 minimize")
+  func fractionalScaleJitterAndMinimize() {
+    var translator = SDL3EventTranslator(
+      activeWindowID: 1,
+      logicalWidth: 301.0,
+      logicalHeight: 200.0,
+      scaleFactor: 1.5
+    )
+
+    // 301 * 1.5 = 451.5 -> rounded to 452 pixels; fallback ratio must not emit spurious jitter.
+    let oddResize = translator.translateSynthetic(
+      .windowPixelSizeChanged(windowID: 1, pixelWidth: 452, pixelHeight: 300)
+    )
+    #expect(oddResize.events.isEmpty)
+    #expect(oddResize.needsRedraw == true)
+    #expect(translator.scaleFactor == 1.5)
+
+    // With live displayScale query returning 1.5, scale stays locked at exact 1.5.
+    let queries = SDL3WindowEventQueries(
+      queryDisplayScale: { 1.5 },
+      querySystemTheme: { nil },
+      queryWindowSize: { nil }
+    )
+    let queriedResize = translator.translateSynthetic(
+      .windowPixelSizeChanged(windowID: 1, pixelWidth: 452, pixelHeight: 300),
+      queries: queries
+    )
+    #expect(queriedResize.events.isEmpty)
+    #expect(translator.scaleFactor == 1.5)
+
+    // Minimized 0x0 pixel size marks needsRedraw == false and preserves scaleFactor.
+    let minimized = translator.translateSynthetic(
+      .windowPixelSizeChanged(windowID: 1, pixelWidth: 0, pixelHeight: 0)
+    )
+    #expect(minimized.events.isEmpty)
+    #expect(minimized.needsRedraw == false)
+    #expect(translator.scaleFactor == 1.5)
+  }
+}
+
+extension SDL3LiveIntegrationTests {
+  @Test("Calling close() from another thread unblocks indefinite waitEvents(-1) safely")
+  func closeUnblocksIndefiniteWaitEvents() async throws {
+    guard SDL3DynamicLoader.probe().isAvailable else { return }
+
+    let host = try SDL3WindowHost(
+      config: WindowConfig(title: "Close Wake", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    _ = host.pollEvents()
+
+    let clock = ContinuousClock()
+    let start = clock.now
+    let closeTask = Task.detached {
+      try? await Task.sleep(for: .milliseconds(20))
+      host.close()
+    }
+    let events = host.waitEvents(timeoutMilliseconds: -1)
+    let elapsed = clock.now - start
+    await closeTask.value
+
+    #expect(events.isEmpty)
+    #expect(elapsed < .milliseconds(500))
+    #expect(host.windowState.isOpen == false)
+    #expect(host.pollEvents().isEmpty)
+  }
+
+  @Test("Concurrent wakeHandle.wake() calls racing close() never crash or trap")
+  func concurrentWakeRacingClose() async throws {
+    guard SDL3DynamicLoader.probe().isAvailable else { return }
+
+    let host = try SDL3WindowHost(
+      config: WindowConfig(title: "Race Test", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    let wake = host.wakeHandle
+
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<8 {
+        group.addTask {
+          for _ in 0..<64 {
+            wake.wake()
+          }
+        }
+      }
+      group.addTask {
+        try? await Task.sleep(for: .milliseconds(2))
+        host.close()
+      }
+    }
+
+    #expect(host.windowState.isOpen == false)
+    wake.wake()
+  }
+
+  @Test("SDL3Clipboard handles off-main-thread writes/reads and main-thread OS sync safely")
+  func threadSafeClipboardAndMainThreadSync() async throws {
+    guard SDL3DynamicLoader.probe().isAvailable else { return }
+
+    let host = try SDL3WindowHost(
+      config: WindowConfig(title: "Clipboard Sync", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    defer { host.close() }
+
+    let clipboard = host.clipboard
+    await withTaskGroup(of: Void.self) { group in
+      for idx in 0..<16 {
+        group.addTask {
+          var payload = ClipboardPayload(isConcealed: idx.isMultiple(of: 2))
+          payload.setString("bg-text-\(idx)", for: .plainText)
+          payload.setString("<b>\(idx)</b>", for: .html)
+          clipboard.write(payload)
+          _ = clipboard.read()
+          _ = clipboard.availableTypes()
+        }
+      }
+    }
+
+    // Flush queued off-main-thread write onto OS Thread 0 and confirm rich MIME preserved.
+    host.syncClipboardOnMainThread()
+    let synced = try #require(clipboard.read())
+    #expect(synced.plainText?.hasPrefix("bg-text-") == true)
+    #expect(synced.html?.hasPrefix("<b>") == true)
+
+    // Clear from background task, then sync on Thread 0.
+    await Task.detached {
+      clipboard.clear()
+    }.value
+    #expect(clipboard.read() == nil)
+    host.syncClipboardOnMainThread()
+    #expect(clipboard.read() == nil)
+  }
+}

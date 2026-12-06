@@ -188,6 +188,21 @@ public enum POSIXFileIO {
     #endif
   }
 
+  /// Reads a POSIX process environment variable by `name`, returning `nil` if unset or invalid.
+  public static func environmentVariable(_ name: String) -> String? {
+    guard Self.isValidPath(name) else {
+      return nil
+    }
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      return name.withCString { cName in
+        guard let ptr = unsafe getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #else
+      return nil
+    #endif
+  }
+
   /// Returns the current POSIX process ID (or `0` on non-POSIX targets).
   internal static func currentProcessID() -> Int32 {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)

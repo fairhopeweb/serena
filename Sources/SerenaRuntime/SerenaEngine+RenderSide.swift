@@ -13,6 +13,14 @@ internal struct EmitContext {
   var inExitingSubtree: Bool
 }
 
+internal struct PreparedRenderFrame {
+  let timestamp: Double
+  let activeScrollCount: Int
+  let exitedIDs: [MotionNodeID]
+  let traceNodes: [PresentedNode]
+  let globals: GlobalsUniform
+}
+
 /// `@RenderActor`-isolated presentation pipeline pinned to Serena's dedicated render thread.
 ///
 /// Owns `MotionScene`, per-node `ScrollPhysics`, `SerenaGPUBackend`, `MotionTrace`, retained
@@ -23,6 +31,7 @@ public final class RenderPipeline {
   internal var motionScene: MotionScene
   internal var scrollStates: [NodeID: ScrollPhysics] = [:]
   internal var backend: SerenaGPUBackend
+  internal var surfaceTarget: GPUSurfaceTarget?
   internal var motionTrace: MotionTrace
   internal var payloadsByID: [NodeID: PresentedNodePayload] = [:]
   internal var lastPresentedByID: [NodeID: PresentedNode] = [:]
@@ -42,8 +51,7 @@ public final class RenderPipeline {
   private var installedGlyphPages: [GlyphPage] = []
   private var installedAtlasRevision: UInt64 = 0
   private var installedOutlineCount: Int = 0
-  private var gpuSpringsActive: Bool = false
-  private let preferNativeWebGPU: Bool
+  internal var gpuSpringsActive: Bool = false
   private let traceLaunch: String
   private let traceHz: Double
 
@@ -51,7 +59,7 @@ public final class RenderPipeline {
     width: Int = 800,
     height: Int = 600,
     clearColor: Color = .black,
-    preferNativeWebGPU: Bool = false,
+    preferNativeWebGPU: Bool = true,
     reducedMotion: Bool = false,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0
@@ -60,7 +68,6 @@ public final class RenderPipeline {
     let safeH = min(max(height, 0), 8_192)
     self.viewport = SIMD2(Float(safeW), Float(safeH))
     self.clearColor = clearColor
-    self.preferNativeWebGPU = preferNativeWebGPU
     self.traceLaunch = traceLaunch
     self.traceHz = traceHz
     self.motionScene = MotionScene(capacity: 64, reducedMotion: reducedMotion)
@@ -70,6 +77,7 @@ public final class RenderPipeline {
       clearColor: clearColor.simd,
       preferNativeWebGPU: preferNativeWebGPU
     )
+    self.surfaceTarget = nil
     self.motionTrace = MotionTrace(
       launch: traceLaunch,
       width: Double(safeW),
@@ -88,6 +96,7 @@ public final class RenderPipeline {
   public var exitingMotionNodeCount: Int { motionScene.exitingCount }
   public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
   public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
+  public var glyphPageCount: Int { backend.glyphPageCount }
 
   /// Configures whether GPU-side spring buffers are active (enabling per-frame `splitTime`).
   public func setGPUSpringsActive(_ active: Bool) {
@@ -132,8 +141,6 @@ public final class RenderPipeline {
     clearColor = commit.clearColor
 
     syncBackendResources(
-      viewport: safeViewport,
-      scale: safeScale,
       clearColor: commit.clearColor,
       glyphPages: commit.atlasGlyphPages,
       atlasRevision: commit.atlasRevision,
@@ -173,31 +180,20 @@ public final class RenderPipeline {
     at timestamp: Double,
     recordTrace: Bool = false
   ) throws(SerenaGPUError) -> FrameStats {
-    let safeTimestamp = SceneCommit.sanitizeTimestamp(timestamp, fallback: lastTimestamp ?? 0.0)
-    let dt = advanceTimestamp(to: safeTimestamp)
-    _ = motionScene.tick(at: safeTimestamp)
-    let exitedIDs = motionScene.drainExitedNodes()
-    removeUnmountedNodes(exitedIDs)
-    let activeScrollCount = stepScrollPhysics(dt: dt)
-
-    var nextHits: [HitEntry] = []
-    var traceNodes: [PresentedNode] = []
-    encodeSceneInstances(recordTrace: recordTrace, hits: &nextHits, traceNodes: &traceNodes)
-
-    let pixelViewport = SIMD2<Float>(viewport.x * scale, viewport.y * scale)
-    let splitTime: SIMD2<Float> =
-      (gpuSpringsActive && safeTimestamp >= 0.0 && safeTimestamp < 16_777_216.0)
-      ? GPUSpringTrack.splitTime(safeTimestamp)
-      : .zero
-    let globals = GlobalsUniform(viewport: pixelViewport, splitTime: splitTime)
-    try Self.submitInstances(backend: &backend, globals: globals, instances: instanceBuffer)
-
-    frameCounter &+= 1
-    latestHitEntries = nextHits
-    if recordTrace {
-      motionTrace.recordFrame(at: safeTimestamp, nodes: traceNodes, exited: exitedIDs)
+    let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
+    let hadSurface = surfaceTarget != nil
+    if hadSurface {
+      backend.invalidateDamage()
     }
-    return buildFrameStats(timestamp: safeTimestamp, activeScrollCount: activeScrollCount)
+    defer {
+      if hadSurface {
+        backend.invalidateDamage()
+      }
+    }
+    try Self.submitInstances(
+      backend: &backend, globals: prepared.globals, instances: instanceBuffer
+    )
+    return finishRenderFrame(prepared, recordTrace: recordTrace)
   }
 
   /// Performs top-to-bottom pixel-to-provenance picking at `point` (in logical points).
@@ -273,6 +269,62 @@ public final class RenderPipeline {
 }
 
 extension RenderPipeline {
+  internal func prepareRenderFrame(
+    at timestamp: Double,
+    recordTrace: Bool
+  ) -> PreparedRenderFrame {
+    let safeTimestamp = SceneCommit.sanitizeTimestamp(timestamp, fallback: lastTimestamp ?? 0.0)
+    let dt = advanceTimestamp(to: safeTimestamp)
+    _ = motionScene.tick(at: safeTimestamp)
+    let exitedIDs = motionScene.drainExitedNodes()
+    removeUnmountedNodes(exitedIDs)
+    let activeScrollCount = stepScrollPhysics(dt: dt)
+
+    var nextHits: [HitEntry] = []
+    var traceNodes: [PresentedNode] = []
+    encodeSceneInstances(recordTrace: recordTrace, hits: &nextHits, traceNodes: &traceNodes)
+    latestHitEntries = nextHits
+
+    let maxDim = backend.adapterInfo.maxTextureDimension2D
+    let pixelW = SceneCommit.clampedPixelDimension(
+      Float(min(Double(viewport.x) * Double(scale), Double(maxDim))), maxDimension: maxDim
+    )
+    let pixelH = SceneCommit.clampedPixelDimension(
+      Float(min(Double(viewport.y) * Double(scale), Double(maxDim))), maxDimension: maxDim
+    )
+    let pixelViewport = SIMD2<Float>(Float(pixelW), Float(pixelH))
+    let splitTime: SIMD2<Float> =
+      (gpuSpringsActive && safeTimestamp >= 0.0 && safeTimestamp < 16_777_216.0)
+      ? GPUSpringTrack.splitTime(safeTimestamp)
+      : .zero
+    let globals = GlobalsUniform(viewport: pixelViewport, splitTime: splitTime)
+    return PreparedRenderFrame(
+      timestamp: safeTimestamp,
+      activeScrollCount: activeScrollCount,
+      exitedIDs: exitedIDs,
+      traceNodes: traceNodes,
+      globals: globals
+    )
+  }
+
+  internal func finishRenderFrame(
+    _ prepared: PreparedRenderFrame,
+    recordTrace: Bool
+  ) -> FrameStats {
+    frameCounter &+= 1
+    if recordTrace {
+      motionTrace.recordFrame(
+        at: prepared.timestamp,
+        nodes: prepared.traceNodes,
+        exited: prepared.exitedIDs
+      )
+    }
+    return buildFrameStats(
+      timestamp: prepared.timestamp,
+      activeScrollCount: prepared.activeScrollCount
+    )
+  }
+
   private static func submitInstances(
     backend: inout SerenaGPUBackend,
     globals: GlobalsUniform,
@@ -318,48 +370,14 @@ extension RenderPipeline {
   }
 
   private func syncBackendResources(
-    viewport: SIMD2<Float>,
-    scale: Float,
     clearColor: Color,
     glyphPages: [GlyphPage],
     atlasRevision: UInt64,
     outlineStore: WindfoilOutlineStore?
   ) {
-    let maxDim = backend.adapterInfo.maxTextureDimension2D
-    let pixelW = SceneCommit.clampedPixelDimension(viewport.x * scale, maxDimension: maxDim)
-    let pixelH = SceneCommit.clampedPixelDimension(viewport.y * scale, maxDimension: maxDim)
-    let sizeChanged =
-      backend.framebuffer.width != pixelW || backend.framebuffer.height != pixelH
-
-    let reusingInstalledPages =
-      atlasRevision != 0 && atlasRevision == installedAtlasRevision && glyphPages.isEmpty
-    let effectiveGlyphPages = reusingInstalledPages ? installedGlyphPages : glyphPages
-    let pagesChanged: Bool
-    if atlasRevision != 0 {
-      pagesChanged = atlasRevision != installedAtlasRevision
-    } else {
-      pagesChanged = effectiveGlyphPages != installedGlyphPages
-    }
-
-    if sizeChanged || pagesChanged {
-      backend = SerenaGPUBackend(
-        width: pixelW,
-        height: pixelH,
-        clearColor: clearColor.simd,
-        preferNativeWebGPU: preferNativeWebGPU
-      )
-      backend.setSpringsActive(gpuSpringsActive)
-      for page in effectiveGlyphPages {
-        backend.registerGlyphPage(page)
-      }
-      installedGlyphPages = effectiveGlyphPages
-      installedAtlasRevision = atlasRevision
-      backend.outlineStore = outlineStore
-      installedOutlineCount = outlineStore?.records.count ?? 0
-      return
-    }
-
     backend.clearColor = clearColor.simd
+    syncGlyphPages(glyphPages, atlasRevision: atlasRevision)
+
     let nextOutlineCount = outlineStore?.records.count ?? 0
     if nextOutlineCount != installedOutlineCount {
       backend.outlineStore = outlineStore
@@ -368,6 +386,34 @@ extension RenderPipeline {
     } else if outlineStore != nil && backend.outlineStore == nil {
       backend.outlineStore = outlineStore
     }
+  }
+
+  private func syncGlyphPages(_ glyphPages: [GlyphPage], atlasRevision: UInt64) {
+    if atlasRevision != 0 && atlasRevision == installedAtlasRevision {
+      return
+    }
+    if atlasRevision == 0 && glyphPages == installedGlyphPages {
+      return
+    }
+
+    if glyphPages.count < installedGlyphPages.count {
+      installedGlyphPages.removeLast(installedGlyphPages.count - glyphPages.count)
+      backend.truncateGlyphPages(to: glyphPages.count)
+    }
+
+    for idx in 0..<glyphPages.count {
+      let page = glyphPages[idx]
+      if idx < installedGlyphPages.count {
+        if installedGlyphPages[idx] != page {
+          backend.replaceGlyphPage(at: idx, page)
+          installedGlyphPages[idx] = page
+        }
+      } else {
+        _ = backend.registerGlyphPage(page)
+        installedGlyphPages.append(page)
+      }
+    }
+    installedAtlasRevision = atlasRevision
   }
 
   private func snapshotMountedNodesBeforeCommit() {

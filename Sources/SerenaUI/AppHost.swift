@@ -1,7 +1,7 @@
 private import Observation
 public import SerenaA11y
 public import SerenaCore
-import SerenaHost
+public import SerenaHost
 public import SerenaLayout
 public import SerenaMotion
 public import SerenaRuntime
@@ -23,6 +23,8 @@ public final class SerenaAppHost<Root: View> {
   public internal(set) var scale: Float
   public internal(set) var semanticTree: SemanticTree
   public internal(set) var isCloseRequested: Bool = false
+  /// Optional OS or test clipboard wired to `TextField` copy/cut/paste keyboard shortcuts.
+  public var clipboard: (any ClipboardStore)?
 
   internal let subtreeCache = SubtreeCacheStore()
   internal var environmentVersion: UInt64 = 1
@@ -33,6 +35,8 @@ public final class SerenaAppHost<Root: View> {
   internal var dragState: DragMachine.State = .idle
   internal var dragSequence = AttemptSequence()
   internal var hoveredNodeIDs: Set<NodeID> = []
+  internal var lastHoverHitNodeIDs: [NodeID] = []
+  internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
 
   public init(
@@ -335,6 +339,7 @@ extension SerenaAppHost {
       liveNodeIDs.contains(id) && actionsByNodeID[id]?.onHover != nil
         && actionsByNodeID[id]?.disabled != true
     }
+    lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
   }
 
   private func buildSemanticTree(from rootNode: LoweredNode) -> SemanticTree {

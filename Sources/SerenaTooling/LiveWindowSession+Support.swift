@@ -1,0 +1,391 @@
+public import SerenaGPU
+internal import SerenaHost
+internal import SerenaInspector
+internal import SerenaLayout
+internal import SerenaRuntime
+public import SerenaUI
+internal import ServiceLifecycle
+private import Synchronization
+
+/// Configuration for running a live interactive desktop window via `LiveWindowSession`.
+public struct LiveWindowConfig: Sendable {
+  public var title: String
+  public var width: Int
+  public var height: Int
+  public var scale: Float
+  public var presentMode: SurfacePresentMode
+  public var theme: Theme
+  public var baseTheme: Theme?
+  public var reducedMotion: Bool
+  public var preferNativeWebGPU: Bool
+  public var inspectorSocketPath: String?
+  public var hotTokensPath: String?
+  public var videoDriverOverride: String?
+  public var visible: Bool
+  public var maxFrames: Int?
+  public var traceLaunch: String
+  public var traceHz: Double
+
+  public init(
+    title: String = "Serena",
+    width: Int = 800,
+    height: Int = 600,
+    scale: Float = 1.0,
+    presentMode: SurfacePresentMode = .fifo,
+    theme: Theme = .light,
+    baseTheme: Theme? = nil,
+    reducedMotion: Bool = false,
+    preferNativeWebGPU: Bool = true,
+    inspectorSocketPath: String? = nil,
+    hotTokensPath: String? = nil,
+    videoDriverOverride: String? = nil,
+    visible: Bool = true,
+    maxFrames: Int? = nil,
+    traceLaunch: String = "serena",
+    traceHz: Double = 120.0
+  ) {
+    self.title = title
+    self.width = max(width, 1)
+    self.height = max(height, 1)
+    self.scale = (scale.isFinite && scale > 0.0) ? min(max(scale, 0.25), 16.0) : 1.0
+    self.presentMode = presentMode
+    self.theme = theme
+    self.baseTheme = baseTheme
+    self.reducedMotion = reducedMotion
+    self.preferNativeWebGPU = preferNativeWebGPU
+    self.inspectorSocketPath = inspectorSocketPath
+    self.hotTokensPath = hotTokensPath
+    self.videoDriverOverride = videoDriverOverride
+    self.visible = visible
+    self.maxFrames = maxFrames
+    self.traceLaunch = traceLaunch
+    self.traceHz = (traceHz.isFinite && traceHz > 0.0) ? traceHz : 120.0
+  }
+}
+
+/// Telemetry summary returned when `LiveWindowSession.run(...)` exits cleanly.
+public struct LiveWindowStats: Sendable, Equatable {
+  public let framesPresented: Int
+  public let idleWaits: Int
+  public let eventsDispatched: Int
+  public let usedHardwareSurface: Bool
+  public let videoDriver: String
+
+  public init(
+    framesPresented: Int,
+    idleWaits: Int,
+    eventsDispatched: Int,
+    usedHardwareSurface: Bool,
+    videoDriver: String
+  ) {
+    self.framesPresented = framesPresented
+    self.idleWaits = idleWaits
+    self.eventsDispatched = eventsDispatched
+    self.usedHardwareSurface = usedHardwareSurface
+    self.videoDriver = videoDriver
+  }
+}
+
+/// Thread-safe handle allowing tests, signals, or background services to stop or wake a running
+/// `LiveWindowSession` from any task or OS thread without lock inversion.
+public final class LiveWindowController: Sendable {
+  private struct State: Sendable {
+    var stopRequested: Bool = false
+    var wakeHandle: (any WindowWakeHandle)?
+  }
+
+  private let state = Mutex(State())
+
+  public init() {}
+
+  /// Whether `requestStop()` has been called on this controller.
+  public var isStopRequested: Bool {
+    state.withLock { $0.stopRequested }
+  }
+
+  /// Requests graceful exit of the live window loop and immediately wakes OS Thread 0.
+  public func requestStop() {
+    let wakeHandle: (any WindowWakeHandle)? = state.withLock { current in
+      current.stopRequested = true
+      return current.wakeHandle
+    }
+    wakeHandle?.wake()
+  }
+
+  /// Wakes OS Thread 0 from an idle `waitEvents` sleep without stopping the session.
+  public func wake() {
+    let wakeHandle = state.withLock { $0.wakeHandle }
+    wakeHandle?.wake()
+  }
+
+  internal func attachWakeHandle(_ handle: any WindowWakeHandle) {
+    let alreadyStopped: Bool = state.withLock { current in
+      current.wakeHandle = handle
+      return current.stopRequested
+    }
+    if alreadyStopped {
+      handle.wake()
+    }
+  }
+
+  internal func detachWakeHandle() {
+    state.withLock { $0.wakeHandle = nil }
+  }
+}
+
+// MARK: - Internal Live Session Coordination Primitives
+
+internal final class LiveRedrawFlag: Sendable {
+  private let pending = Mutex(false)
+
+  internal func markNeeded() {
+    pending.withLock { $0 = true }
+  }
+
+  internal func consume() -> Bool {
+    pending.withLock { flag in
+      let value = flag
+      flag = false
+      return value
+    }
+  }
+}
+
+internal final class LiveErrorBox: Sendable {
+  private struct State: Sendable {
+    var error: (any Error)?
+    var teardownStarted: Bool = false
+  }
+
+  private let storage = Mutex(State())
+
+  internal func markTeardownStarted() {
+    storage.withLock { $0.teardownStarted = true }
+  }
+
+  internal func storeCallbackError(_ error: any Error) {
+    if error is CancellationError {
+      return
+    }
+    storage.withLock { current in
+      guard !current.teardownStarted, current.error == nil else {
+        return
+      }
+      current.error = error
+    }
+  }
+
+  internal func take() -> (any Error)? {
+    storage.withLock { current in
+      let existing = current.error
+      current.error = nil
+      return existing
+    }
+  }
+}
+
+/// Thin `InspectorTarget` decorator forwarding mutating inspector RPCs into a live window wakeup
+/// and ensuring `capture.png` reads a fresh framebuffer even when presenting to a hardware surface.
+internal final class WakeForwardingInspectorTarget: InspectorTarget, Sendable {
+  private let wrapped: any InspectorTarget
+  private let wakeHandle: any WindowWakeHandle
+  private let redrawFlag: LiveRedrawFlag
+  private let prepareCapturePNG: @Sendable () async throws -> Void
+
+  internal init(
+    wrapped: any InspectorTarget,
+    wakeHandle: any WindowWakeHandle,
+    redrawFlag: LiveRedrawFlag,
+    prepareCapturePNG: @escaping @Sendable () async throws -> Void
+  ) {
+    self.wrapped = wrapped
+    self.wakeHandle = wakeHandle
+    self.redrawFlag = redrawFlag
+    self.prepareCapturePNG = prepareCapturePNG
+  }
+
+  internal func handle(method: String, params: JSONValue?) async throws -> JSONValue {
+    if method == "capture.png" {
+      try await prepareCapturePNG()
+    }
+    let result = try await wrapped.handle(method: method, params: params)
+    switch method {
+    case "action.invoke", "input.dispatch", "knob.set":
+      redrawFlag.markNeeded()
+      wakeHandle.wake()
+    default:
+      break
+    }
+    return result
+  }
+}
+
+/// `ServiceLifecycle.Service` translating `ServiceGroup` graceful shutdown signals (`SIGINT` /
+/// `SIGTERM`) into `LiveWindowController.requestStop()` so OS Thread 0 exits cleanly.
+internal final class LiveShutdownBridgeService: Service, Sendable {
+  private let controller: LiveWindowController
+
+  internal init(controller: LiveWindowController) {
+    self.controller = controller
+  }
+
+  internal func run() async throws {
+    try? await gracefulShutdown()
+    controller.requestStop()
+  }
+}
+
+internal struct LiveLoopReadiness: Sendable {
+  let needsCommit: Bool
+  let hasActiveAnimations: Bool
+  let isCloseRequested: Bool
+}
+
+internal struct LiveShellControls: Sendable {
+  let activeTextInputRect: LayoutRect?
+  let activeCursorStyle: CursorStyle
+}
+
+internal struct LiveBatchOutcome: Sendable {
+  let closeRequested: Bool
+  let surfaceResized: Bool
+}
+
+/// Type-erased `@AppActor` host bridge decoupling the non-generic `@MainActor` (OS Thread 0)
+/// event pump from `Root: View` conformances under Swift 6.4 `InferIsolatedConformances`.
+internal protocol LiveAppHostDriver: Sendable {
+  nonisolated var inspectorTarget: (any InspectorTarget)? { get }
+  func isUsingHardwareGPU() async -> Bool
+  func attachWindowSurface(
+    _ descriptor: NativeSurfaceDescriptor,
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode
+  ) async throws
+  func resizeWindowSurface(width: Int, height: Int) async throws
+  func detachWindowSurface() async
+  func clearWake() async
+  func queryReadiness() async -> LiveLoopReadiness
+  func queryShellControls() async -> LiveShellControls
+  func dispatchBatch(
+    _ events: [HostEvent],
+    elapsedSeconds: @escaping @Sendable () -> Double
+  ) async throws -> LiveBatchOutcome
+  func presentFrame(at timestamp: Double) async throws -> SurfaceFrameStatus
+  func applyHotTokens(loader: TokenPatchLoader, baseTheme: Theme) async throws -> Bool
+  func renderOffscreenSnapshotIfSurfaceAttached(at timestamp: Double) async throws
+}
+
+@AppActor
+internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
+  private let host: SerenaAppHost<Root>
+  private let adapter: AppHostInspectorAdapter<Root>?
+  internal nonisolated let inspectorTarget: (any InspectorTarget)?
+
+  internal init(
+    host: SerenaAppHost<Root>,
+    adapter: AppHostInspectorAdapter<Root>?
+  ) {
+    self.host = host
+    self.adapter = adapter
+    self.inspectorTarget = adapter
+  }
+
+  @AppActor
+  internal func isUsingHardwareGPU() async -> Bool {
+    await host.isUsingHardwareGPU
+  }
+
+  @AppActor
+  internal func attachWindowSurface(
+    _ descriptor: NativeSurfaceDescriptor,
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode
+  ) async throws {
+    try await host.attachWindowSurface(
+      descriptor, width: width, height: height, presentMode: presentMode
+    )
+  }
+
+  @AppActor
+  internal func resizeWindowSurface(width: Int, height: Int) async throws {
+    try await host.resizeWindowSurface(width: width, height: height)
+  }
+
+  @AppActor
+  internal func detachWindowSurface() async {
+    await host.detachWindowSurface()
+  }
+
+  @AppActor
+  internal func clearWake() async {
+    host.setOnWakeNeeded(nil)
+  }
+
+  @AppActor
+  internal func queryReadiness() async -> LiveLoopReadiness {
+    let needsCommit = host.needsCommit
+    let closeRequested = host.isCloseRequested
+    let animating = await host.hasActiveAnimations
+    return LiveLoopReadiness(
+      needsCommit: needsCommit,
+      hasActiveAnimations: animating,
+      isCloseRequested: closeRequested
+    )
+  }
+
+  @AppActor
+  internal func queryShellControls() async -> LiveShellControls {
+    LiveShellControls(
+      activeTextInputRect: host.activeTextInputRect,
+      activeCursorStyle: host.activeCursorStyle
+    )
+  }
+
+  @AppActor
+  internal func dispatchBatch(
+    _ events: [HostEvent],
+    elapsedSeconds: @escaping @Sendable () -> Double
+  ) async throws -> LiveBatchOutcome {
+    var closeRequested = false
+    var surfaceResized = false
+    for event in events {
+      try await host.dispatch(event, at: elapsedSeconds())
+      switch event {
+      case .closeRequested:
+        closeRequested = true
+      case .resize, .scaleChange:
+        surfaceResized = true
+      default:
+        break
+      }
+    }
+    return LiveBatchOutcome(
+      closeRequested: closeRequested || host.isCloseRequested,
+      surfaceResized: surfaceResized
+    )
+  }
+
+  @AppActor
+  internal func presentFrame(at timestamp: Double) async throws -> SurfaceFrameStatus {
+    let (stats, status) = try await host.presentCurrentFrame(at: timestamp, recordTrace: false)
+    adapter?.recordFrameStats(stats)
+    return status
+  }
+
+  @AppActor
+  internal func applyHotTokens(loader: TokenPatchLoader, baseTheme: Theme) async throws -> Bool {
+    try loader.applyIfChanged(to: host, baseTheme: baseTheme)
+  }
+
+  @AppActor
+  internal func renderOffscreenSnapshotIfSurfaceAttached(at timestamp: Double) async throws {
+    guard await host.hasAttachedWindowSurface else { return }
+    if host.needsCommit {
+      _ = try await host.commitAndRender(at: timestamp, recordTrace: false)
+    } else {
+      _ = try await host.renderFrame(at: timestamp, recordTrace: false)
+    }
+  }
+}

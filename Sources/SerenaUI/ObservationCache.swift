@@ -15,9 +15,14 @@ internal final class SubtreeDirtyTracker: Sendable {
     var freeSlots: [Int] = []
     var rootDirty: Bool = true
     var invalidationCount: UInt64 = 0
+    var onDirty: (@Sendable () -> Void)?
   }
 
   private let state = Mutex(State())
+
+  internal func setOnDirty(_ handler: (@Sendable () -> Void)?) {
+    state.withLock { $0.onDirty = handler }
+  }
 
   internal var hasAnyDirty: Bool {
     state.withLock { current in
@@ -83,17 +88,19 @@ internal final class SubtreeDirtyTracker: Sendable {
   }
 
   internal func markDirty(slot: Int, expectedGeneration: UInt64) {
-    state.withLock { current in
+    let handler: (@Sendable () -> Void)? = state.withLock { current in
       guard slot >= 0 && slot < current.generations.count,
         current.generations[slot] == expectedGeneration,
         Self.isActive(slot, in: current.activeWords)
       else {
-        return
+        return nil
       }
       Self.propagateDirty(from: slot, in: &current)
       current.rootDirty = true
       current.invalidationCount &+= 1
+      return current.onDirty
     }
+    handler?()
   }
 
   internal func markSlotDirtyUnconditionally(_ slot: Int) {
@@ -140,19 +147,23 @@ internal final class SubtreeDirtyTracker: Sendable {
 
   /// Marks every currently active allocated slot dirty (never unallocated or retired bits).
   internal func markAllDirty() {
-    state.withLock { current in
+    let handler: (@Sendable () -> Void)? = state.withLock { current in
       for idx in current.dirtyWords.indices {
         current.dirtyWords[idx] = current.activeWords[idx]
       }
       current.rootDirty = true
+      return current.onDirty
     }
+    handler?()
   }
 
   internal func markRootDirty() {
-    state.withLock { current in
+    let handler: (@Sendable () -> Void)? = state.withLock { current in
       current.rootDirty = true
       current.invalidationCount &+= 1
+      return current.onDirty
     }
+    handler?()
   }
 
   internal func restoreRootDirty() {

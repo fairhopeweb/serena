@@ -1,3 +1,4 @@
+public import SerenaGPU
 public import SerenaUI
 
 /// Typed validation errors emitted by `CLIArgs.parse(_:dropExecutableName:)`.
@@ -8,6 +9,7 @@ public enum CLIArgsError: Error, Sendable, Equatable, CustomStringConvertible {
   case invalidSize(String)
   case invalidNumber(flag: String, value: String)
   case invalidTheme(String)
+  case invalidPresentMode(String)
   case unexpectedPositionalArgument(String)
 
   public var description: String {
@@ -24,6 +26,8 @@ public enum CLIArgsError: Error, Sendable, Equatable, CustomStringConvertible {
       return "Invalid numeric value '\(value)' for '\(flag)'"
     case .invalidTheme(let raw):
       return "Invalid --theme '\(raw)'; expected 'light' or 'dark'"
+    case .invalidPresentMode(let raw):
+      return "Invalid --present-mode '\(raw)'; expected 'fifo', 'mailbox', or 'immediate'"
     case .unexpectedPositionalArgument(let arg):
       return "Unexpected positional argument '\(arg)'"
     }
@@ -55,6 +59,10 @@ public struct CLIArgs: Sendable, Equatable {
   public var listScenes: Bool
   public var inspectorSocketPath: String?
   public var hotTokensPath: String?
+  public var forceWindow: Bool
+  public var forceHeadless: Bool
+  public var title: String?
+  public var presentMode: SurfacePresentMode
   public var showHelp: Bool
 
   public init(
@@ -77,6 +85,10 @@ public struct CLIArgs: Sendable, Equatable {
     listScenes: Bool = false,
     inspectorSocketPath: String? = nil,
     hotTokensPath: String? = nil,
+    forceWindow: Bool = false,
+    forceHeadless: Bool = false,
+    title: String? = nil,
+    presentMode: SurfacePresentMode = .fifo,
     showHelp: Bool = false
   ) {
     self.snapPath = snapPath
@@ -98,12 +110,41 @@ public struct CLIArgs: Sendable, Equatable {
     self.listScenes = listScenes
     self.inspectorSocketPath = inspectorSocketPath
     self.hotTokensPath = hotTokensPath
+    self.forceWindow = forceWindow
+    self.forceHeadless = forceHeadless
+    self.title = title
+    self.presentMode = presentMode
     self.showHelp = showHelp
   }
 
   /// Whether any headless artifact export flag was specified.
   public var hasHeadlessOutputs: Bool {
     snapPath != nil || treePath != nil || tracePath != nil || stripPath != nil || videoPath != nil
+  }
+
+  /// Whether any headless export, script replay, or scene-listing flag was specified.
+  public var hasHeadlessOutputFlags: Bool {
+    hasHeadlessOutputs || scriptPath != nil || listScenes
+  }
+
+  /// Whether `SERENA_HEADLESS` is set to `"1"` (or `"true"`) in the current environment.
+  public static var isSerenaHeadlessEnvSet: Bool {
+    guard let raw = POSIXFileIO.environmentVariable("SERENA_HEADLESS")?.lowercased() else {
+      return false
+    }
+    return raw == "1" || raw == "true"
+  }
+
+  /// Whether this CLI configuration requests a live interactive desktop window.
+  public var shouldRunLiveWindow: Bool {
+    shouldRunLiveWindow(isHeadlessEnvSet: Self.isSerenaHeadlessEnvSet)
+  }
+
+  /// Deterministic live-window mode check accepting an explicit `SERENA_HEADLESS` state.
+  public func shouldRunLiveWindow(isHeadlessEnvSet: Bool) -> Bool {
+    forceWindow
+      || (!forceHeadless && !hasHeadlessOutputFlags && inspectorSocketPath == nil
+        && !isHeadlessEnvSet)
   }
 
   /// Parses `CommandLine.arguments`, dropping the leading executable name automatically.
@@ -161,6 +202,12 @@ public struct CLIArgs: Sendable, Equatable {
       --fps N                Frame rate for replay, trace, strip, and video (default: 60)
       --frames N             Number of frames to capture for --strip or --video
       --cols N               Column count for --strip contact sheets (default: 4)
+
+    Windowing & Presentation:
+      --window               Run interactive desktop window (combines with --inspector-sock)
+      --headless             Force deterministic headless execution
+      --title STRING         Override desktop window title
+      --present-mode MODE    Swapchain mode: fifo, mailbox, or immediate (default: fifo)
 
     Scenes, Inspector & Hot Reload:
       --scene NAME           Run named scene registered with SerenaAppRunner
@@ -230,6 +277,16 @@ extension CLIArgs {
     case "--list-scenes":
       try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
       args.listScenes = true
+    case "--window":
+      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
+      args.forceWindow = true
+    case "--headless":
+      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
+      args.forceHeadless = true
+    case "--title":
+      args.title = try Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
+      )
     case "--snap":
       args.snapPath = try Self.consumeValue(
         flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
@@ -335,6 +392,11 @@ extension CLIArgs {
         throw .invalidNumber(flag: flag, value: raw)
       }
       args.columns = cols
+    case "--present-mode":
+      let raw = try Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
+      )
+      args.presentMode = try Self.parsePresentMode(raw)
     default:
       if flag.hasPrefix("-") {
         throw .unknownFlag(flag)
@@ -364,6 +426,21 @@ extension CLIArgs {
       return .dark
     default:
       throw .invalidTheme(raw)
+    }
+  }
+
+  private static func parsePresentMode(
+    _ raw: String
+  ) throws(CLIArgsError) -> SurfacePresentMode {
+    switch raw.lowercased() {
+    case "fifo":
+      return .fifo
+    case "mailbox":
+      return .mailbox
+    case "immediate":
+      return .immediate
+    default:
+      throw .invalidPresentMode(raw)
     }
   }
 }

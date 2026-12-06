@@ -280,18 +280,14 @@ extension RenderPipeline {
   ) {
     hits.append(
       HitEntry(
-        nodeID: payload.nodeID,
-        key: payload.key,
-        role: payload.role,
-        label: payload.label,
-        rect: rect,
-        clipRect: clipPt,
-        instanceRange: instanceRange,
-        provenance: payload.provenance
+        nodeID: payload.nodeID, key: payload.key, role: payload.role, label: payload.label,
+        rect: rect, clipRect: clipPt, instanceRange: instanceRange, provenance: payload.provenance
       )
     )
   }
+}
 
+extension RenderPipeline {
   private func emitNodeChildren(
     payload: PresentedNodePayload,
     childContext: EmitContext,
@@ -357,19 +353,12 @@ extension RenderPipeline {
     }
 
     emitNodeBackground(
-      visual: visual,
-      presented: presented,
-      rectPx: rectPx,
-      radiiPx: radiiPx,
-      clipPx: clipPx,
-      opacity: opacity
+      visual: visual, presented: presented, rectPx: rectPx,
+      radiiPx: radiiPx, clipPx: clipPx, opacity: opacity
     )
     emitNodeText(
-      payload: payload,
-      rect: rect,
-      rectPx: rectPx,
-      clipPx: contentClipPx,
-      opacity: opacity
+      payload: payload, rect: rect, rectPx: rectPx,
+      clipPx: contentClipPx, opacity: opacity
     )
   }
 

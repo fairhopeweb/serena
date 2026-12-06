@@ -1,5 +1,6 @@
 public import Logging
 public import SerenaCore
+private import SerenaHost
 public import SerenaInspector
 public import SerenaMacros
 private import SerenaMotion
@@ -64,6 +65,7 @@ public struct AppRunResult: Sendable, Equatable {
   public let traceFrameCount: Int
   public let traceHasHitch: Bool?
   public let appliedHotTokens: Bool
+  public let liveWindowStats: LiveWindowStats?
 
   public init(
     exitCode: Int32 = 0,
@@ -72,7 +74,8 @@ public struct AppRunResult: Sendable, Equatable {
     writtenFiles: [String] = [],
     traceFrameCount: Int = 0,
     traceHasHitch: Bool? = nil,
-    appliedHotTokens: Bool = false
+    appliedHotTokens: Bool = false,
+    liveWindowStats: LiveWindowStats? = nil
   ) {
     self.exitCode = exitCode
     self.standardOutput = standardOutput
@@ -81,12 +84,13 @@ public struct AppRunResult: Sendable, Equatable {
     self.traceFrameCount = traceFrameCount
     self.traceHasHitch = traceHasHitch
     self.appliedHotTokens = appliedHotTokens
+    self.liveWindowStats = liveWindowStats
   }
 }
 
 /// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
 /// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
-private final class HotTokenWatcherService: Service, Sendable {
+internal final class HotTokenWatcherService: Service, Sendable {
   private let tokenPath: String
   private let pollInterval: Duration
   private let logger: Logger
@@ -182,6 +186,119 @@ public enum SerenaAppRunner {
       appliedHotTokens = true
     }
 
+    let wantsLiveWindow = args.shouldRunLiveWindow
+    let shouldOpenLiveWindow =
+      args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
+    if shouldOpenLiveWindow {
+      return try await Self.runLiveWindow(
+        selected: selected,
+        args: args,
+        executableName: executableName,
+        effectiveTheme: effectiveTheme,
+        baseTheme: baseTheme,
+        appliedHotTokens: appliedHotTokens,
+        knobs: knobs,
+        logger: logger,
+        onInspectorReady: onInspectorReady
+      )
+    }
+
+    return try await Self.runHeadless(
+      selected: selected,
+      args: args,
+      effectiveTheme: effectiveTheme,
+      baseTheme: baseTheme,
+      tokenLoader: tokenLoader,
+      appliedHotTokens: appliedHotTokens,
+      knobs: knobs,
+      logger: logger,
+      onInspectorReady: onInspectorReady
+    )
+  }
+
+  /// Convenience single-scene entrypoint for apps with one root view.
+  @AppActor
+  public static func run<Root: View>(
+    sceneName: String = "main",
+    description: String = "",
+    arguments: [String] = CommandLine.arguments,
+    dropExecutableName: Bool = true,
+    executableName: String = "serena",
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    logger: Logger = Logger(label: "serena.runner"),
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
+    makeRoot: @escaping @AppActor () -> Root
+  ) async throws -> AppRunResult {
+    let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
+    return try await Self.run(
+      scenes: [entry],
+      arguments: arguments,
+      dropExecutableName: dropExecutableName,
+      executableName: executableName,
+      knobs: knobs,
+      logger: logger,
+      onInspectorReady: onInspectorReady
+    )
+  }
+}
+
+extension SerenaAppRunner {
+  @AppActor
+  private static func runLiveWindow<Root: View>(
+    selected: AppSceneEntry<Root>,
+    args: CLIArgs,
+    executableName: String,
+    effectiveTheme: Theme,
+    baseTheme: Theme,
+    appliedHotTokens: Bool,
+    knobs: InspectorKnobStore,
+    logger: Logger,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
+  ) async throws -> AppRunResult {
+    let windowConfig = LiveWindowConfig(
+      title: args.title ?? executableName,
+      width: args.width,
+      height: args.height,
+      scale: args.scale,
+      presentMode: args.presentMode,
+      theme: effectiveTheme,
+      baseTheme: baseTheme,
+      inspectorSocketPath: args.inspectorSocketPath,
+      hotTokensPath: args.hotTokensPath,
+      traceLaunch: selected.name,
+      traceHz: args.fps
+    )
+    let liveStats = try await LiveWindowSession.run(
+      config: windowConfig,
+      knobs: knobs,
+      logger: logger,
+      onInspectorReady: onInspectorReady,
+      makeRoot: selected.makeRoot
+    )
+    return AppRunResult(
+      exitCode: 0,
+      standardOutput: "",
+      sceneName: selected.name,
+      writtenFiles: [],
+      traceFrameCount: 0,
+      traceHasHitch: nil,
+      appliedHotTokens: appliedHotTokens,
+      liveWindowStats: liveStats
+    )
+  }
+
+  @AppActor
+  private static func runHeadless<Root: View>(
+    selected: AppSceneEntry<Root>,
+    args: CLIArgs,
+    effectiveTheme: Theme,
+    baseTheme: Theme,
+    tokenLoader: TokenPatchLoader?,
+    appliedHotTokens: Bool,
+    knobs: InspectorKnobStore,
+    logger: Logger,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
+  ) async throws -> AppRunResult {
     let session = try await HeadlessSession(
       width: args.width,
       height: args.height,
@@ -228,33 +345,6 @@ public enum SerenaAppRunner {
     )
   }
 
-  /// Convenience single-scene entrypoint for apps with one root view.
-  @AppActor
-  public static func run<Root: View>(
-    sceneName: String = "main",
-    description: String = "",
-    arguments: [String] = CommandLine.arguments,
-    dropExecutableName: Bool = true,
-    executableName: String = "serena",
-    knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
-    makeRoot: @escaping @AppActor () -> Root
-  ) async throws -> AppRunResult {
-    let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
-    return try await Self.run(
-      scenes: [entry],
-      arguments: arguments,
-      dropExecutableName: dropExecutableName,
-      executableName: executableName,
-      knobs: knobs,
-      logger: logger,
-      onInspectorReady: onInspectorReady
-    )
-  }
-}
-
-extension SerenaAppRunner {
   private static func selectScene<Root: View>(
     named requestedName: String?,
     from scenes: [AppSceneEntry<Root>]

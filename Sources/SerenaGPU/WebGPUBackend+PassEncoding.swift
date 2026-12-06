@@ -1,9 +1,45 @@
-import SerenaRef
+public import SerenaRef
 import SerenaRender
 
 private struct PassSegment {
   let range: Range<Int>
   let isLayerComposite: Bool
+}
+
+extension SerenaGPUBackend {
+  /// Number of currently registered R8 glyph atlas pages.
+  public var glyphPageCount: Int { referenceBackend.glyphPageCount }
+
+  /// Replaces the R8 glyph atlas page at `index` in-place (overwriting the GPU texture without
+  /// reallocating when dimensions match) and invalidates retained partial-damage state.
+  public mutating func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
+    guard index >= 0 && index < referenceBackend.glyphPageCount else {
+      return
+    }
+    damagePlanner.invalidate()
+    hardwareRenderer?.invalidateRetainedState()
+    if let renderer = hardwareRenderer {
+      do {
+        try renderer.resources.replaceGlyphPage(at: index, page)
+      } catch {
+        renderer.resources.setDummyGlyphPage(at: index)
+      }
+    }
+    referenceBackend.replaceGlyphPage(at: index, page)
+  }
+
+  /// Truncates registered R8 glyph atlas pages to at most `count` pages and invalidates retained
+  /// partial-damage state when pages are removed.
+  public mutating func truncateGlyphPages(to count: Int) {
+    let clamped = max(count, 0)
+    guard clamped < referenceBackend.glyphPageCount else {
+      return
+    }
+    damagePlanner.invalidate()
+    hardwareRenderer?.invalidateRetainedState()
+    hardwareRenderer?.resources.truncateGlyphPages(to: clamped)
+    referenceBackend.truncateGlyphPages(to: clamped)
+  }
 }
 
 extension SerenaGPUBackend {

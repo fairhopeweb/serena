@@ -56,7 +56,7 @@ public final class AppSession {
     width: Int = 800,
     height: Int = 600,
     clearColor: Color = .black,
-    preferNativeWebGPU: Bool = false,
+    preferNativeWebGPU: Bool = true,
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0

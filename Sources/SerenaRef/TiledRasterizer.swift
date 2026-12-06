@@ -475,10 +475,26 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     return index
   }
 
+  public var glyphPageCount: Int { glyphPages.count }
+
   public mutating func registerGlyphPage(_ page: GlyphPage) -> Int {
     let index = glyphPages.count
     glyphPages.append(page)
     return index
+  }
+
+  public mutating func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
+    guard index >= 0 && index < glyphPages.count else {
+      return
+    }
+    glyphPages[index] = page
+  }
+
+  public mutating func truncateGlyphPages(to count: Int) {
+    let clamped = max(count, 0)
+    if clamped < glyphPages.count {
+      glyphPages.removeSubrange(clamped..<glyphPages.count)
+    }
   }
 
   public mutating func submit(globals: GlobalsUniform, instances: Span<GPUInstance>) throws(Never) {
