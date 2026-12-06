@@ -15,11 +15,22 @@ import SerenaPerf
 @safe
 private enum BenchProcessIO {
   static func writeStderr(_ line: String) {
-    let message = line + "\n"
+    let bytes = Array((line + "\n").utf8)
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      _ = unsafe fputs(message, stderr)
-    #elseif canImport(ucrt)
-      _ = unsafe fputs(message, stderr)
+      bytes.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        var offset = 0
+        while offset < bytes.count {
+          let written = unsafe write(STDERR_FILENO, base + offset, bytes.count - offset)
+          if written > 0 {
+            offset += written
+          } else if written < 0 && errno == EINTR {
+            continue
+          } else {
+            break
+          }
+        }
+      }
     #else
       print(line)
     #endif

@@ -1,0 +1,155 @@
+private import SerenaA11y
+public import SerenaCore
+private import SerenaLayout
+private import SerenaMotion
+internal import SerenaRuntime
+private import SerenaText
+public import SerenaUI
+
+/// Single collapsible disclosure section inside an `Accordion`.
+public struct AccordionItem: Identifiable, Sendable, Equatable, Hashable {
+  public let id: String
+  public let title: String
+  public let subtitle: String?
+  public let bodyText: String
+
+  public init(
+    id: String,
+    title: String,
+    subtitle: String? = nil,
+    bodyText: String = ""
+  ) {
+    self.id = id
+    self.title = title
+    self.subtitle = subtitle
+    self.bodyText = bodyText
+  }
+}
+
+/// Collapsible disclosure sections with spring enter/exit transitions.
+public struct Accordion<Content: View>: View {
+  public let items: [AccordionItem]
+  public let expandedIDs: Set<String>
+  public let keyPrefix: String?
+  public let onToggle: @AppActor (String) -> Void
+  public let provenance: SourceProvenance
+  internal let contentBuilder: @AppActor (AccordionItem) -> Content
+
+  public init(
+    items: [AccordionItem],
+    expandedIDs: Set<String>,
+    keyPrefix: String? = nil,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    onToggle: @escaping @AppActor (String) -> Void,
+    @ViewBuilder content: @escaping @AppActor (AccordionItem) -> Content
+  ) {
+    self.items = items
+    self.expandedIDs = expandedIDs
+    self.keyPrefix = keyPrefix
+    self.onToggle = onToggle
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.contentBuilder = content
+  }
+
+  public init(
+    items: [AccordionItem],
+    expandedIDs: Set<String>,
+    keyPrefix: String? = nil,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    onToggle: @escaping @AppActor (String) -> Void
+  ) where Content == StyledView {
+    self.init(
+      items: items,
+      expandedIDs: expandedIDs,
+      keyPrefix: keyPrefix,
+      fileID: fileID,
+      line: line,
+      column: column,
+      onToggle: onToggle
+    ) { item in
+      let theme = UIEnvironment.current.theme
+      Text(item.bodyText)
+        .font(theme.typography.body)
+        .foregroundColor(theme.palette.foregroundMuted)
+    }
+  }
+
+  public var body: some View {
+    let theme = UIEnvironment.current.theme
+    let prefix = keyPrefix ?? "accordion"
+    VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+      ForEach(items) { item in
+        sectionView(item: item, theme: theme, prefix: prefix)
+      }
+    }
+    .role(.group)
+    .label("Accordion")
+  }
+
+  @AppActor
+  private func sectionView(item: AccordionItem, theme: Theme, prefix: String) -> some View {
+    let isExpanded = expandedIDs.contains(item.id)
+    let toggleAction = onToggle
+    let itemID = item.id
+    let revealTransition = Transition(
+      opacity: 0.0,
+      scale: 1.0,
+      offset: SIMD2(0.0, -4.0),
+      enterCurve: theme.motion.standard,
+      exitCurve: theme.motion.micro
+    )
+
+    return VStack(alignment: .stretch, spacing: 0) {
+      HStack(alignment: .center, spacing: theme.spacing.sm) {
+        Text(isExpanded ? "v" : ">")
+          .font(theme.typography.mono)
+          .fontWeight(.bold)
+          .foregroundColor(theme.palette.foregroundMuted)
+          .frame(width: 14)
+        VStack(alignment: .start, spacing: theme.spacing.xxs) {
+          Text(item.title)
+            .font(theme.typography.callout)
+            .fontWeight(.semiBold)
+            .foregroundColor(theme.palette.foreground)
+          if let subtitle = item.subtitle, !subtitle.isEmpty {
+            Text(subtitle)
+              .font(theme.typography.caption)
+              .foregroundColor(theme.palette.foregroundSubtle)
+          }
+        }
+        .flexGrow(1)
+      }
+      .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
+      .fill(isExpanded ? theme.palette.surfaceInteractive : theme.palette.surface)
+      .role(.button)
+      .label(item.title)
+      .checked(isExpanded)
+      .focusable(true)
+      .onPress {
+        toggleAction(itemID)
+      }
+      .id("\(prefix).header.\(item.id)")
+
+      if isExpanded {
+        Divider()
+        Box {
+          contentBuilder(item)
+        }
+        .padding(theme.spacing.md)
+        .fill(theme.palette.surface)
+        .motion(theme.motion.standard)
+        .transition(revealTransition)
+        .id("\(prefix).body.\(item.id)")
+      }
+    }
+    .border(theme.palette.border, width: 1)
+    .cornerRadius(theme.radii.md)
+    .clipToBounds(true)
+    .motion(theme.motion.standard)
+    .id("\(prefix).section.\(item.id)")
+  }
+}

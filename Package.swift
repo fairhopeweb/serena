@@ -39,12 +39,14 @@ let package = Package(
     .library(name: "SerenaEdit", targets: ["SerenaEdit"]),
     .library(name: "SerenaHost", targets: ["SerenaHost"]),
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
+    .library(name: "SerenaKit", targets: ["SerenaKit"]),
     .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
     .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
     .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
+    .executable(name: "serena-studio", targets: ["SerenaStudio"]),
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   dependencies: [
@@ -124,8 +126,12 @@ let package = Package(
     // MARK: - Phase 3: Accessibility, editing, host shell, & Swifty reactive UI
 
     .target(
+      name: "CAccessKit",
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "SerenaA11y",
-      dependencies: ["SerenaCore", "SerenaLayout"],
+      dependencies: ["CAccessKit", "SerenaCore", "SerenaLayout"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -151,10 +157,29 @@ let package = Package(
         "SerenaRender",
         "SerenaGPU",
         "SerenaText",
+        "SerenaImage",
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaEdit",
         "SerenaHost",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaKit",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaRef",
+        "SerenaText",
+        "SerenaImage",
+        "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaEdit",
+        "SerenaHost",
+        "SerenaUI",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -260,6 +285,7 @@ let package = Package(
         "SerenaEdit",
         "SerenaHost",
         "SerenaUI",
+        "SerenaKit",
         "SerenaMacros",
         "SerenaInspector",
         "SerenaTooling",
@@ -280,6 +306,17 @@ let package = Package(
       name: "SerenaAgentWorkspace",
       dependencies: ["Serena"],
       path: "Examples/SerenaAgentWorkspace",
+      swiftSettings: coreSwiftSettings
+    ),
+    .executableTarget(
+      name: "SerenaStudio",
+      dependencies: [
+        "Serena",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "Subprocess", package: "swift-subprocess"),
+      ],
+      path: "Examples/SerenaStudio",
       swiftSettings: coreSwiftSettings
     ),
     .executableTarget(
@@ -386,6 +423,21 @@ let package = Package(
         "SerenaText",
         "SerenaMotion",
         "SerenaLayout",
+        "SerenaCore",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaKitTests",
+      dependencies: [
+        "SerenaKit",
+        "SerenaUI",
+        "SerenaImage",
+        "SerenaHost",
+        "SerenaA11y",
+        "SerenaEdit",
+        "SerenaRuntime",
+        "SerenaRef",
         "SerenaCore",
       ],
       swiftSettings: coreSwiftSettings

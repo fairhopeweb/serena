@@ -2,32 +2,58 @@
 
 A modern, agent-native, GPU-rendered cross-platform UI framework written in **Swift 6.4+**.
 
-Serena is built for **Swift the cross-platform systems language** (Linux, macOS, Windows, Android, Wasm) with **zero legacy Apple UI frameworks** (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `Dispatch`, or monolithic `Foundation`). Inspired by [Rune](https://github.com/anomalyco/rune), Serena combines a 128-byte uber-quad SDF + Windfoil outline renderer with Swift 6.4+'s ownership types (`UniqueArray`, `UniqueBox`, `InlineArray`, `Span`), compile-time two-actor isolation (`@AppActor` + `@RenderActor`), cross-platform stdlib `Observation` (SE-0506), Swift macros, and the Swift-on-Server stack (`SwiftNIO`, `ServiceLifecycle`, `Subprocess` 1.0, `Logging`).
+Serena takes architectural inspiration from [Rune](../rune) — retained tree, 128-byte instanced SDF uber-shader, Windfoil GPU outlines, animations that never re-run view code, and first-class headless agent tooling — while leaning fully into modern **Swift 6.4** (`UniqueArray`, `Span`, `InlineArray`, `Synchronization`, cross-platform `Observation` SE-0506, `@AppActor`/`@RenderActor` concurrency, C23 `#embed`, `swift-syntax` macros, and the Swift-on-Server ecosystem) with **zero legacy Apple UI frameworks** (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, or monolithic `Foundation`).
 
-## Highlights (Phases 0–4 Implemented)
+## Status — Phases 0–8 Complete & Verified
 
-- **Zero-CoW Engine Core**: `SerenaCore` (lock-free 128-bit `Live<T>`, `StateMachine`, `VirtualClock`, `#fileID:#line` `SourceProvenance`), `SerenaLayout` (pure-Swift Flexbox/Grid/Block `LayoutStore` + `LayoutExplanation`), `SerenaMotion` (closed-form springs, SoA `AnimationStore`, `MotionScene`, `ScrollPhysics`, `MotionTrace`).
-- **Unified CPU/GPU Uber-SDF & Text**: `SerenaRender` (128-byte `GPUInstance` ABI), `SerenaRef` (64×32 tiled CPU reference oracle + pure-Swift PNG codec), `SerenaGPU` (WGSL shader suite, `StagingPool`, `LayerPlanner`, `DamagePlanner`, dynamic WebGPU loader), `SerenaText` (pure-Swift SFNT parser, embedded vector font, Windfoil `OutlineCompiler`, `R8GlyphAtlas`, dynamic HarfBuzz bridge, Knuth–Plass justification, two-tier shape/rewrap cache).
-- **Two-Actor Runtime & Swifty Reactive DSL**: `SerenaRuntime` (`@AppActor AppSession` -> `consuming SceneCommit` -> `@RenderActor RenderPipeline` on POSIX `DedicatedThreadExecutor`), `SerenaA11y` (`SemanticTree`, `FocusStateMachine`, `accesskit-c` bridge), `SerenaEdit` (multi-caret rich text + IME + HTML), `SerenaHost` (`HeadlessHost`, `SDL3`/`Wayland` probes, interaction state machines), `SerenaUI` (flat `StylePatch` `@ViewBuilder` DSL, SE-0506 `ObservedSubtree` invalidation, 1M-row `VirtualList`).
-- **Agent-Native Tooling & Sample Apps**: `SerenaMacros` (`@SerenaKnob`, `@SerenaScene`, `#shaderABI`), `SerenaInspector` (`SwiftNIO` Unix Domain Socket / TCP JSON-RPC 2.0 daemon), `SerenaTooling` (`HeadlessSession`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video` via `Subprocess` 1.0 + `ffmpeg`, live token/dylib reload), plus runnable `serena-showcase` and `serena-agent-workspace` apps.
+| Phase | Scope | Status |
+|---|---|---|
+| **Phase 0** — Foundation & Spikes | Swift 6.4+ package, strict memory safety & lint guardrails, `SerenaCore`, 128B `GPUInstance` ABI, `@AppActor`/`@RenderActor` + `DedicatedThreadExecutor` | **Built & Verified** |
+| **Phase 1** — Headless Engine & CPU Oracle | `SerenaMotion` (SoA `UniqueArray` springs, `MotionScene`, `ScrollPhysics`, `MotionTrace`), `SerenaLayout` (Flexbox §9.7 / Grid / Block / Absolute + `LayoutExplanation`), `SerenaRef` (64×32 CPU uber-SDF oracle, dual-filter blur, pure-Swift PNG codec, `PixelDiff`) | **Built, Reviewed & Verified** |
+| **Phase 2** — GPU Planners, Text Core, & Runtime | `SerenaGPU` (WGSL shader suite, `ShaderVariantMachine`, 48B/144B GPU springs, `StagingPool`, `LayerPlanner`, `DamagePlanner`), `SerenaText` (SFNT parser, Windfoil `OutlineCompiler`, `R8GlyphAtlas`, BiDi, Knuth–Plass, two-tier cache), `SerenaRuntime` (`AppSession` + `RenderPipeline`) | **Built, Reviewed & Verified** |
+| **Phase 3** — Host, A11y, Editing, & Reactive DSL | `SerenaA11y` (`SemanticTree`, RFC 8259 JSON, `FocusStateMachine`), `SerenaEdit` (UTF-8 grapheme-safe multi-caret `TextEdit`, marks/pills, IME, HTML codec), `SerenaHost` (`PlatformHost`, `HeadlessHost`, interaction `StateMachine`s, `MemoryClipboard`), `SerenaUI` (flat `StylePatch` `@ViewBuilder` DSL, SE-0506 `ObservedSubtree`, `Theme`, 1M-row `VirtualList`) | **Built, Reviewed & Verified** |
+| **Phase 4** — Macros, Live Inspector, & Tooling | `SerenaMacrosPlugin`/`SerenaMacros` (`@SerenaKnob`, `@SerenaScene`, `#shaderABI`), `SerenaInspector` (`SwiftNIO` UDS/TCP JSON-RPC 2.0 `ServiceLifecycle` daemon), `SerenaTooling` (`HeadlessSession`, `CLIArgs`, `ScriptReplay`, `SerenaAppRunner`, `Subprocess` 1.0 `ffmpeg` `VideoRecorder`, `HotReloadHost`), `serena-showcase` & `serena-agent-workspace` | **Built, Reviewed & Verified** |
+| **Phase 5** — Real WebGPU Execution & Parity | Header-only `CWebGPU` (`wgpu-native v29.0.1.1`), `scripts/fetch-webgpu.sh`, real Naga WGSL validation, full `wgpu-native` Metal & Linux Vulkan (Lavapipe) execution, `GPUSurfaceTarget` swapchain hooks, differential Real GPU vs. `SerenaRef` pixel parity (`maxChannelDelta <= 2`) | **Built, Reviewed & Verified** |
+| **Phase 6** — Interactive Desktop Window & Shell | Header-only `CSDL3`, live `SDL3WindowHost` (Cocoa Metal, Wayland, X11, Win32 surface extraction, OS clipboard, IME area, cursors, thread-safe `SDL3WakeHandle`), `@RenderActor` swapchain presentation, `LiveWindowSession` (zero-CPU idle parking + simultaneous `--window` & `--inspector-sock`) | **Built, Reviewed & Verified** |
+| **Phase 7** — Production Typography, Images, & Perf | Bundled SIL OFL **Inter v4.1** & **JetBrains Mono v2.304** via C23 `#embed` (`CSerenaFonts`), OS font discovery (`Fontconfig` + POSIX scan), `HarfBuzzShaperBackend`, pure-Swift `SerenaImage` (PNG/JPEG/WebP-VP8L/SVG + linear mipmaps + shelf `ImageAtlas` + `@concurrent ImageCache`), `SerenaPerf` (`CSerenaAlloc` 0-alloc 120 Hz CI gate + `serena-bench`) | **Built, Reviewed & Verified** |
+| **Phase 8** — `SerenaKit`, Live A11y, Wayland, & Flagship App | Brand-free `SerenaKit` (`AnchorGeometry`, `Popover`, `DropdownMenu`, `ModalDialog`, `ToastStack`, `Tabs`, `SplitPane`, `Accordion`, `Scrollbar`/`ScrollFade`, `VirtualizedTable`, `TreeView`, `CodeTokenizer`/`CodeView`/`SplitDiffView`, streaming `MarkdownView`, SVG `BuiltInIcon`), live `accesskit-c` C-ABI driver (`CAccessKit`), Linux Wayland `wlr-layer-shell` overlay host, Windows `DedicatedThreadExecutor`, flagship `serena-studio` app | **Built, Reviewed & Verified** |
 
-## Toolchain & Commands
+## Release Benchmark Results (`swift run -c release serena-bench --samples 7 --check-alloc`)
 
-Toolchain version is pinned in `.swift-version` (`6.4`) for [`swiftly`](https://www.swift.org/install/).
+Measured on Apple Silicon (`arm64-apple-macosx27.2.0`, Swift 6.4.3, real `wgpu-native` Metal GPU):
 
-```sh
-swiftly use          # selects Swift 6.4.x via .swift-version
-./scripts/check.sh   # legacy-import guard, swift format lint --strict, swift build, swift test
+| Benchmark | p50 (ms) | p95 (ms) | Budget (ms) | Status |
+|---|---:|---:|---:|---|
+| `thousand_spring_quads` (1,000 animated rects + 1,000 shadows) | `0.093–0.183` | `0.094–0.195` | `<= 4.00` | PASS |
+| `million_row_virtual_list` (1,000,000 rows, <= 40 realized) | `0.146–0.235` | `0.171–0.279` | `<= 1.50` | PASS |
+| `cold_first_frame` (fresh WebGPU Metal context + 64 primitives) | `9.096` | `9.495` | `<= 150.00` | PASS |
+| `layout_solve_1000_nodes` (nested Flexbox + Grid tree) | `0.106` | `0.110` | — | — |
+| Steady-frame 120 Hz alloc audit (250 nodes × 120 ticks + `StagingPool`) | `blocksDelta=0` | `bytesDelta=0` | `0 allocs` | PASS |
+| Live process RSS | `36.47 MiB` | — | `<= 60 MiB` | PASS |
 
-# Run sample apps headlessly
-swift run serena-showcase --list-scenes
-swift run serena-showcase --scene lights-on --snap /tmp/showcase.png --tree /tmp/showcase.json --trace /tmp/showcase.jsonl --settle
-swift run serena-agent-workspace --scene diff-review --snap /tmp/workspace.png --tree /tmp/workspace.json --settle
+## Quick Start
+
+```zsh
+cd serena
+./scripts/fetch-webgpu.sh             # fetches pinned wgpu-native v29.0.1.1 (SHA-256 verified)
+SERENA_REQUIRE_GPU=1 ./scripts/check.sh
+
+# Headless agent capture (works anywhere, macOS & Linux)
+swift run serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
+swift run serena-showcase --scene dark-mode --snap /tmp/showcase.png --settle
+swift run serena-agent-workspace --scene diff-review --snap /tmp/workspace.png --settle
+
+# Live interactive desktop window (requires libSDL3 on macOS/Linux)
+swift run serena-showcase --window --inspector-sock /tmp/serena.sock
+swift run serena-studio --window --live-git
+
+# Release benchmark & 0-alloc gate
+swift run -c release serena-bench --samples 7 --check-alloc
 ```
 
 ## Documentation
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — Module graph, two-actor model, safety invariants, and Swift-on-Server backbone.
-- [`PLAN.md`](PLAN.md) — Milestone status across Phases 0–4 and next-horizon work.
-- [`AGENTS.md`](AGENTS.md) — Engineering invariants, compiler settings, and verification commands.
-- [`research/README.md`](research/README.md) — Architectural research notes and spike tracker.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — module graph, C-ABI leaf boundaries, two-actor model, and invariants.
+- [`PLAN.md`](PLAN.md) — full Phases 0–8 roadmap, verification budgets, and exit gates.
+- [`AGENTS.md`](AGENTS.md) — Orchestrator / Subagent Implementer / Independent Reviewer workflow and invariants.
+- [`research/README.md`](research/README.md) — research notes and architecture spikes (`01`–`06`).

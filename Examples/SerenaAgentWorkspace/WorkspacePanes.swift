@@ -36,7 +36,8 @@ struct WorkspaceSidebarPane: View {
       Spacer()
       sidebarAgentCard
     }
-    .frame(width: 196)
+    .frame(width: 252)
+    .flexShrink(0)
     .padding(theme.spacing.sm)
     .fill(theme.palette.surfaceSubtle)
     .id("sidebar-pane")
@@ -49,17 +50,31 @@ struct WorkspaceSidebarPane: View {
     let badgeColor = file.statusBadge == "A" ? theme.palette.success : theme.palette.warning
     return HStack(alignment: .center, spacing: theme.spacing.xs) {
       Text(file.statusBadge)
+        .maxLines(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
         .foregroundColor(badgeColor)
+        .flexShrink(0)
       Text(file.name)
+        .maxLines(1)
         .font(theme.typography.callout)
+        .fontSize(12.5)
         .fontWeight(isSelected ? .semiBold : .regular)
         .foregroundColor(isSelected ? theme.palette.accent : theme.palette.foreground)
       Spacer()
-      Text("+\(file.addedLines)")
-        .font(theme.typography.caption)
-        .foregroundColor(theme.palette.success)
+      HStack(alignment: .center, spacing: 3) {
+        Text("+\(file.addedLines)")
+          .maxLines(1)
+          .font(theme.typography.caption)
+          .foregroundColor(theme.palette.success)
+        if file.removedLines > 0 {
+          Text("-\(file.removedLines)")
+            .maxLines(1)
+            .font(theme.typography.caption)
+            .foregroundColor(theme.palette.danger)
+        }
+      }
+      .flexShrink(0)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
     .fill(isSelected ? theme.palette.accentSubtle : .clear)

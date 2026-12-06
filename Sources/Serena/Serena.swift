@@ -5,6 +5,7 @@
 @_exported public import SerenaHost
 @_exported public import SerenaImage
 @_exported public import SerenaInspector
+@_exported public import SerenaKit
 @_exported public import SerenaLayout
 @_exported public import SerenaMacros
 @_exported public import SerenaMotion

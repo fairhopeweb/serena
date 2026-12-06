@@ -1,0 +1,4 @@
+module CAccessKit {
+    header "caccesskit.h"
+    export *
+}

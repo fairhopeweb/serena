@@ -1,0 +1,386 @@
+internal import CAccessKit
+
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#elseif canImport(Android)
+  private import Android
+#elseif os(Windows)
+  private import WinSDK
+#endif
+
+/// `@safe` ref-counted owner of a dynamically loaded `accesskit-c` shared library handle.
+@safe
+internal final class AccessKitLibraryBox: @unchecked Sendable {
+  let path: String
+  #if os(Windows)
+    private let module: HMODULE?
+  #else
+    private let handle: UnsafeMutableRawPointer?
+  #endif
+
+  #if os(Windows)
+    @unsafe
+    init(path: String, module: HMODULE?) {
+      self.path = path
+      unsafe self.module = unsafe module
+    }
+  #else
+    @unsafe
+    init(path: String, handle: UnsafeMutableRawPointer?) {
+      self.path = path
+      unsafe self.handle = unsafe handle
+    }
+  #endif
+
+  deinit {
+    #if os(Windows)
+      if let loaded = unsafe module {
+        _ = unsafe FreeLibrary(loaded)
+      }
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      if let opened = unsafe handle {
+        _ = unsafe dlclose(opened)
+      }
+    #endif
+  }
+
+  func resolveRawSymbol(_ name: String) -> UnsafeMutableRawPointer? {
+    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+    return unsafe withExtendedLifetime(self) {
+      #if os(Windows)
+        guard let loaded = unsafe module else { return nil }
+        return name.withCString { cName in
+          guard let proc = unsafe GetProcAddress(loaded, cName) else { return nil }
+          return unsafe unsafeBitCast(proc, to: UnsafeMutableRawPointer.self)
+        }
+      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+        guard let opened = unsafe handle else { return nil }
+        return name.withCString { cName in
+          unsafe dlsym(opened, cName)
+        }
+      #else
+        return nil
+      #endif
+    }
+  }
+}
+
+/// `@safe` retained C-ABI trampoline state owned by a live `AccessKitNativeAdapterBox`.
+@safe
+internal final class AccessKitActionTrampolineBox: @unchecked Sendable {
+  weak var driver: AccessKitLiveDriver?
+  let initialUpdate: AccessKitEncodedUpdate?
+  let procs: AccessKitNativeProcs
+
+  init(
+    driver: AccessKitLiveDriver,
+    initialUpdate: AccessKitEncodedUpdate?,
+    procs: AccessKitNativeProcs
+  ) {
+    self.driver = driver
+    self.initialUpdate = initialUpdate
+    self.procs = procs
+  }
+}
+
+/// `@safe` owner of an opaque live platform adapter pointer and its retained C callback context.
+@safe
+internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
+  private let raw: UnsafeMutableRawPointer
+  private var retainedContext: UnsafeMutableRawPointer?
+
+  @unsafe
+  init(_ raw: UnsafeMutableRawPointer, retainedContext: UnsafeMutableRawPointer) {
+    unsafe self.raw = unsafe raw
+    unsafe self.retainedContext = unsafe retainedContext
+  }
+
+  @unsafe
+  var pointer: UnsafeMutableRawPointer {
+    unsafe raw
+  }
+
+  /// Releases the retained `AccessKitActionTrampolineBox` strictly AFTER `platformAdapterFree`.
+  func releaseCallbackContext() {
+    if let ctx = unsafe retainedContext {
+      unsafe retainedContext = nil
+      unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).release()
+    }
+  }
+}
+
+/// `@safe` table of resolved `accesskit-c` C-ABI function pointers.
+@safe
+internal struct AccessKitNativeProcs: @unchecked Sendable {
+  typealias NodeNewFn = @convention(c) (UInt8) -> UnsafeMutableRawPointer?
+  typealias NodeSetStringFn = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
+  typealias NodePushChildFn = @convention(c) (UnsafeMutableRawPointer, UInt64) -> Void
+  typealias NodeSetBoundsFn =
+    @convention(c) (UnsafeMutableRawPointer, serena_accesskit_rect) -> Void
+  typealias NodeAddActionFn = @convention(c) (UnsafeMutableRawPointer, UInt8) -> Void
+  typealias NodeSetFlagFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+  typealias TreeNewFn = @convention(c) (UInt64) -> UnsafeMutableRawPointer?
+  typealias TreeUpdateWithCapacityFn = @convention(c) (UInt, UInt64) -> UnsafeMutableRawPointer?
+  typealias TreeUpdatePushNodeFn =
+    @convention(c) (UnsafeMutableRawPointer, UInt64, UnsafeMutableRawPointer) -> Void
+  typealias TreeUpdateSetTreeFn =
+    @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Void
+  typealias TreeUpdateFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+  typealias TreeUpdateFactoryFn =
+    @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+  typealias ActionHandlerFn =
+    @convention(c) (UnsafePointer<serena_accesskit_action_request>?, UnsafeMutableRawPointer?) ->
+    Void
+  typealias DeactivationHandlerFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
+  typealias UnixAdapterNewFn =
+    @convention(c) (
+      TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
+      ActionHandlerFn, UnsafeMutableRawPointer?,
+      DeactivationHandlerFn, UnsafeMutableRawPointer?
+    ) -> UnsafeMutableRawPointer?
+  typealias WindowAdapterNewFn =
+    @convention(c) (
+      UnsafeMutableRawPointer?,
+      TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
+      ActionHandlerFn, UnsafeMutableRawPointer?
+    ) -> UnsafeMutableRawPointer?
+  typealias UnixUpdateIfActiveFn =
+    @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) -> Void
+  typealias QueuedUpdateIfActiveFn =
+    @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) ->
+    UnsafeMutableRawPointer?
+  typealias QueuedEventsRaiseFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+  typealias AdapterFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+
+  let nodeNew: NodeNewFn
+  let nodeSetLabel: NodeSetStringFn
+  let nodePushChild: NodePushChildFn
+  let nodeSetBounds: NodeSetBoundsFn
+  let nodeAddAction: NodeAddActionFn
+  let nodeSetValue: NodeSetStringFn
+  let nodeSetDisabled: NodeSetFlagFn
+  let treeNew: TreeNewFn
+  let treeUpdateWithCapacityAndFocus: TreeUpdateWithCapacityFn
+  let treeUpdatePushNode: TreeUpdatePushNodeFn
+  let treeUpdateSetTree: TreeUpdateSetTreeFn
+  let treeUpdateFree: TreeUpdateFreeFn
+  let platformAdapterNewSymbol: UnsafeMutableRawPointer
+  let platformAdapterUpdateSymbol: UnsafeMutableRawPointer
+  let platformAdapterFree: AdapterFreeFn
+  let platformQueuedEventsRaise: QueuedEventsRaiseFn?
+}
+
+@safe
+internal enum AccessKitLibraryLoader {
+  struct LoadedLibrary: Sendable {
+    let path: String?
+    let symbols: AccessKitLiveSymbolTable
+    let libraryBox: AccessKitLibraryBox?
+    let nativeProcs: AccessKitNativeProcs?
+  }
+
+  static var requiresQueuedEventsRaise: Bool {
+    platformAdapterSymbolNames?.raise != nil
+  }
+
+  static var platformAdapterSymbolNames:
+    (new: String, update: String, free: String, raise: String?)?
+  {
+    #if os(Linux)
+      return (
+        new: "accesskit_unix_adapter_new",
+        update: "accesskit_unix_adapter_update_if_active",
+        free: "accesskit_unix_adapter_free",
+        raise: nil
+      )
+    #elseif os(macOS)
+      return (
+        new: "accesskit_macos_subclassing_adapter_for_window",
+        update: "accesskit_macos_subclassing_adapter_update_if_active",
+        free: "accesskit_macos_subclassing_adapter_free",
+        raise: "accesskit_macos_queued_events_raise"
+      )
+    #elseif os(Windows)
+      return (
+        new: "accesskit_windows_subclassing_adapter_new",
+        update: "accesskit_windows_subclassing_adapter_update_if_active",
+        free: "accesskit_windows_subclassing_adapter_free",
+        raise: "accesskit_windows_queued_events_raise"
+      )
+    #else
+      return nil
+    #endif
+  }
+
+  static func loadFirstComplete(candidatePaths: [String]) -> LoadedLibrary {
+    var partialTable: AccessKitLiveSymbolTable?
+    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
+      guard let box = openLibrary(path) else { continue }
+      let (table, procs) = resolveProcs(from: box)
+      if table.isComplete, let procs {
+        return LoadedLibrary(path: path, symbols: table, libraryBox: box, nativeProcs: procs)
+      }
+      if partialTable == nil {
+        partialTable = table
+      }
+    }
+    return LoadedLibrary(
+      path: nil,
+      symbols: partialTable ?? .empty,
+      libraryBox: nil,
+      nativeProcs: nil
+    )
+  }
+
+  private static func openLibrary(_ path: String) -> AccessKitLibraryBox? {
+    #if os(Windows)
+      let loaded: HMODULE? = path.withCString(encodedAs: UTF16.self) { cPath in
+        unsafe LoadLibraryW(cPath)
+      }
+      guard let module = unsafe loaded else { return nil }
+      return unsafe AccessKitLibraryBox(path: path, module: module)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let opened: UnsafeMutableRawPointer? = path.withCString { cPath in
+        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
+      }
+      guard let handle = unsafe opened else { return nil }
+      return unsafe AccessKitLibraryBox(path: path, handle: handle)
+    #else
+      return nil
+    #endif
+  }
+
+  @safe
+  private struct RawSymbolPointers: @unchecked Sendable {
+    let nodeNew: UnsafeMutableRawPointer?
+    let nodeSetLabel: UnsafeMutableRawPointer?
+    let nodePushChild: UnsafeMutableRawPointer?
+    let nodeSetBounds: UnsafeMutableRawPointer?
+    let nodeAddAction: UnsafeMutableRawPointer?
+    let nodeSetValue: UnsafeMutableRawPointer?
+    let nodeSetDisabled: UnsafeMutableRawPointer?
+    let treeNew: UnsafeMutableRawPointer?
+    let updateCap: UnsafeMutableRawPointer?
+    let updatePush: UnsafeMutableRawPointer?
+    let updateSetTree: UnsafeMutableRawPointer?
+    let updateFree: UnsafeMutableRawPointer?
+    let adapterNew: UnsafeMutableRawPointer?
+    let adapterUpdate: UnsafeMutableRawPointer?
+    let adapterFree: UnsafeMutableRawPointer?
+    let queuedRaise: UnsafeMutableRawPointer?
+
+    var table: AccessKitLiveSymbolTable {
+      AccessKitLiveSymbolTable(
+        hasNodeNew: unsafe nodeNew != nil,
+        hasNodeSetLabel: unsafe nodeSetLabel != nil,
+        hasNodePushChild: unsafe nodePushChild != nil,
+        hasNodeSetBounds: unsafe nodeSetBounds != nil,
+        hasNodeAddAction: unsafe nodeAddAction != nil,
+        hasNodeSetValue: unsafe nodeSetValue != nil,
+        hasNodeSetDisabled: unsafe nodeSetDisabled != nil,
+        hasTreeNew: unsafe treeNew != nil,
+        hasTreeUpdateWithCapacityAndFocus: unsafe updateCap != nil,
+        hasTreeUpdatePushNode: unsafe updatePush != nil,
+        hasTreeUpdateSetTree: unsafe updateSetTree != nil,
+        hasTreeUpdateFree: unsafe updateFree != nil,
+        hasPlatformAdapterNew: unsafe adapterNew != nil,
+        hasPlatformAdapterUpdateIfActive: unsafe adapterUpdate != nil,
+        hasPlatformAdapterFree: unsafe adapterFree != nil,
+        hasPlatformQueuedEventsRaise: unsafe queuedRaise != nil,
+        requiresPlatformQueuedEventsRaise: AccessKitLibraryLoader.requiresQueuedEventsRaise
+      )
+    }
+  }
+
+  private static func resolveProcs(
+    from box: AccessKitLibraryBox
+  ) -> (AccessKitLiveSymbolTable, AccessKitNativeProcs?) {
+    let raw = resolveRawPointers(from: box)
+    let table = raw.table
+    guard table.isComplete else { return (table, nil) }
+    return (table, buildProcs(from: raw))
+  }
+
+  private static func resolveRawPointers(from box: AccessKitLibraryBox) -> RawSymbolPointers {
+    let names = platformAdapterSymbolNames
+    return unsafe RawSymbolPointers(
+      nodeNew: box.resolveRawSymbol("accesskit_node_new"),
+      nodeSetLabel: box.resolveRawSymbol("accesskit_node_set_label"),
+      nodePushChild: box.resolveRawSymbol("accesskit_node_push_child"),
+      nodeSetBounds: box.resolveRawSymbol("accesskit_node_set_bounds"),
+      nodeAddAction: box.resolveRawSymbol("accesskit_node_add_action"),
+      nodeSetValue: box.resolveRawSymbol("accesskit_node_set_value"),
+      nodeSetDisabled: box.resolveRawSymbol("accesskit_node_set_disabled"),
+      treeNew: box.resolveRawSymbol("accesskit_tree_new"),
+      updateCap: box.resolveRawSymbol("accesskit_tree_update_with_capacity_and_focus"),
+      updatePush: box.resolveRawSymbol("accesskit_tree_update_push_node"),
+      updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree"),
+      updateFree: box.resolveRawSymbol("accesskit_tree_update_free"),
+      adapterNew: names.flatMap { unsafe box.resolveRawSymbol($0.new) },
+      adapterUpdate: names.flatMap { unsafe box.resolveRawSymbol($0.update) },
+      adapterFree: names.flatMap { unsafe box.resolveRawSymbol($0.free) },
+      queuedRaise: names?.raise.flatMap { unsafe box.resolveRawSymbol($0) }
+    )
+  }
+
+  private static func buildProcs(from raw: RawSymbolPointers) -> AccessKitNativeProcs? {
+    guard let nodeNew = unsafe raw.nodeNew,
+      let nodeSetLabel = unsafe raw.nodeSetLabel,
+      let nodePushChild = unsafe raw.nodePushChild,
+      let nodeSetBounds = unsafe raw.nodeSetBounds,
+      let nodeAddAction = unsafe raw.nodeAddAction,
+      let nodeSetValue = unsafe raw.nodeSetValue,
+      let nodeSetDisabled = unsafe raw.nodeSetDisabled,
+      let treeNew = unsafe raw.treeNew,
+      let updateCap = unsafe raw.updateCap,
+      let updatePush = unsafe raw.updatePush,
+      let updateSetTree = unsafe raw.updateSetTree,
+      let updateFree = unsafe raw.updateFree,
+      let adapterNew = unsafe raw.adapterNew,
+      let adapterUpdate = unsafe raw.adapterUpdate,
+      let adapterFree = unsafe raw.adapterFree
+    else {
+      return nil
+    }
+    let raiseFn: AccessKitNativeProcs.QueuedEventsRaiseFn? =
+      if let rawRaise = unsafe raw.queuedRaise {
+        unsafe unsafeBitCast(rawRaise, to: AccessKitNativeProcs.QueuedEventsRaiseFn.self)
+      } else {
+        nil
+      }
+    if requiresQueuedEventsRaise && (unsafe raiseFn == nil) {
+      return nil
+    }
+    return unsafe AccessKitNativeProcs(
+      nodeNew: unsafeBitCast(nodeNew, to: AccessKitNativeProcs.NodeNewFn.self),
+      nodeSetLabel: unsafeBitCast(nodeSetLabel, to: AccessKitNativeProcs.NodeSetStringFn.self),
+      nodePushChild: unsafeBitCast(nodePushChild, to: AccessKitNativeProcs.NodePushChildFn.self),
+      nodeSetBounds: unsafeBitCast(nodeSetBounds, to: AccessKitNativeProcs.NodeSetBoundsFn.self),
+      nodeAddAction: unsafeBitCast(nodeAddAction, to: AccessKitNativeProcs.NodeAddActionFn.self),
+      nodeSetValue: unsafeBitCast(nodeSetValue, to: AccessKitNativeProcs.NodeSetStringFn.self),
+      nodeSetDisabled: unsafeBitCast(nodeSetDisabled, to: AccessKitNativeProcs.NodeSetFlagFn.self),
+      treeNew: unsafeBitCast(treeNew, to: AccessKitNativeProcs.TreeNewFn.self),
+      treeUpdateWithCapacityAndFocus: unsafeBitCast(
+        updateCap,
+        to: AccessKitNativeProcs.TreeUpdateWithCapacityFn.self
+      ),
+      treeUpdatePushNode: unsafeBitCast(
+        updatePush,
+        to: AccessKitNativeProcs.TreeUpdatePushNodeFn.self
+      ),
+      treeUpdateSetTree: unsafeBitCast(
+        updateSetTree,
+        to: AccessKitNativeProcs.TreeUpdateSetTreeFn.self
+      ),
+      treeUpdateFree: unsafeBitCast(updateFree, to: AccessKitNativeProcs.TreeUpdateFreeFn.self),
+      platformAdapterNewSymbol: adapterNew,
+      platformAdapterUpdateSymbol: adapterUpdate,
+      platformAdapterFree: unsafeBitCast(adapterFree, to: AccessKitNativeProcs.AdapterFreeFn.self),
+      platformQueuedEventsRaise: raiseFn
+    )
+  }
+}

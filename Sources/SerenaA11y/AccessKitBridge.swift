@@ -75,6 +75,41 @@ public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
     case .generic: self = .genericContainer
     }
   }
+
+  /// Upstream `accesskit::Role` `#[repr(u8)]` C-ABI discriminant passed to `accesskit_node_new`.
+  @inlinable
+  public var nativeAccessKitRole: UInt8 {
+    switch self {
+    case .unknown: return 0
+    case .window: return 133
+    case .group: return 78
+    case .button: return 18
+    case .switchControl: return 29
+    case .checkBox: return 15
+    case .radioButton: return 16
+    case .label: return 3
+    case .textInput: return 17
+    case .multilineTextInput: return 31
+    case .link: return 5
+    case .list: return 24
+    case .listItem: return 7
+    case .scrollView: return 108
+    case .slider: return 113
+    case .dialog: return 66
+    case .menu: return 30
+    case .menuItem: return 11
+    case .tabList: return 121
+    case .tab: return 120
+    case .image: return 4
+    case .heading: return 80
+    case .toolbar: return 127
+    case .separator: return 115
+    case .table: return 25
+    case .row: return 6
+    case .cell: return 2
+    case .genericContainer: return 14
+    }
+  }
 }
 
 /// Bitmask of built-in `SemanticAction` capabilities encoded in flat `AccessKitNodeRecord`s.
@@ -375,11 +410,25 @@ public struct AccessKitAdapter: Sendable {
   public private(set) var stats: AccessKitDeliveryStats
   public private(set) var lastUpdate: AccessKitEncodedUpdate?
   public let isNativeLibraryAvailable: Bool
+  public let liveDriver: AccessKitLiveDriver?
+
+  public var onAction: AccessKitActionCallback? {
+    didSet {
+      liveDriver?.setActionCallback(onAction)
+    }
+  }
 
   private let loader: AccessKitDynamicLoader?
 
-  public init(loader: AccessKitDynamicLoader? = nil, active: Bool = true) {
-    let available = loader?.canDeliverNativeUpdates() ?? false
+  public init(
+    loader: AccessKitDynamicLoader? = nil,
+    liveDriver: AccessKitLiveDriver? = nil,
+    active: Bool = true,
+    onAction: AccessKitActionCallback? = nil
+  ) {
+    let available =
+      (liveDriver?.isNativeDeliveryCapable ?? false)
+      || (loader?.canDeliverNativeUpdates() ?? false)
     self.previousTree = nil
     self.isActive = active
     var initialStats = AccessKitDeliveryStats()
@@ -387,7 +436,23 @@ public struct AccessKitAdapter: Sendable {
     self.stats = initialStats
     self.lastUpdate = nil
     self.loader = loader
+    self.liveDriver = liveDriver
+    self.onAction = onAction
     self.isNativeLibraryAvailable = available
+    if let onAction {
+      liveDriver?.setActionCallback(onAction)
+    }
+  }
+
+  /// Routes an incoming accessibility action through `liveDriver` (when attached) or `onAction`.
+  @discardableResult
+  public func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
+    if let liveDriver {
+      return liveDriver.dispatchIncomingAction(action)
+    }
+    guard let onAction else { return false }
+    onAction(action)
+    return true
   }
 
   public mutating func activate() {
@@ -405,7 +470,7 @@ public struct AccessKitAdapter: Sendable {
     lastUpdate = nil
   }
 
-  /// Submits a new `SemanticTree`, returning a minimal `AccessKitEncodedUpdate` if anything changed.
+  /// Submits a new `SemanticTree`, returning a minimal `AccessKitEncodedUpdate` on change.
   @discardableResult
   public mutating func submit(_ tree: SemanticTree) -> AccessKitEncodedUpdate? {
     stats.treesSubmitted += 1
@@ -434,9 +499,14 @@ public struct AccessKitAdapter: Sendable {
     stats.totalNodesEncoded += UInt64(update.nodes.count)
     stats.totalNodesRemoved += UInt64(update.removedNodeIDs.count)
     stats.totalWireBytesEncoded += UInt64(update.wireBytes.count)
-    stats.nativeAvailable = loader?.canDeliverNativeUpdates() ?? false
-    // Pure-Swift encoder path; native C-ABI delivery will increment `nativeDeliveries` once bound.
-    stats.headlessDeliveries += 1
+    stats.nativeAvailable =
+      (liveDriver?.isNativeDeliveryCapable ?? false)
+      || (loader?.canDeliverNativeUpdates() ?? false)
+    if let liveDriver, liveDriver.deliverUpdate(update) {
+      stats.nativeDeliveries += 1
+    } else {
+      stats.headlessDeliveries += 1
+    }
     return update
   }
 }
