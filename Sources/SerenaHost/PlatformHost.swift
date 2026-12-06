@@ -1,0 +1,417 @@
+public import SerenaCore
+import Synchronization
+
+/// Snapshot of a host window's mutable runtime geometry, scale, focus, and lifecycle state.
+public struct WindowState: Sendable, Equatable {
+  public var title: String
+  public var width: Float
+  public var height: Float
+  public var scaleFactor: Float
+  public var isFocused: Bool
+  public var isOpen: Bool
+  public var hasPendingCloseRequest: Bool
+  public var theme: HostTheme
+  public var overlaySpec: OverlaySpec?
+  public var needsRedraw: Bool
+
+  public init(
+    config: WindowConfig = WindowConfig(),
+    overlaySpec: OverlaySpec? = nil,
+    theme: HostTheme = .dark,
+    isFocused: Bool = true
+  ) {
+    self.title = config.title
+    self.width = config.width
+    self.height = config.height
+    self.scaleFactor = config.scaleFactor
+    self.isFocused = isFocused
+    self.isOpen = true
+    self.hasPendingCloseRequest = false
+    self.theme = theme
+    self.overlaySpec = overlaySpec
+    self.needsRedraw = true
+  }
+
+  /// Logical viewport dimensions in points.
+  public var viewport: SIMD2<Float> {
+    SIMD2(width, height)
+  }
+
+  /// Backing framebuffer width in device pixels.
+  public var pixelWidth: Int {
+    WindowConfig.pixelDimension(width, scale: scaleFactor)
+  }
+
+  /// Backing framebuffer height in device pixels.
+  public var pixelHeight: Int {
+    WindowConfig.pixelDimension(height, scale: scaleFactor)
+  }
+}
+
+/// Tightly-packed RGBA8 framebuffer handed off to a `PlatformHost` for presentation or capture.
+public struct HostFramebuffer: Sendable, Equatable {
+  public let width: Int
+  public let height: Int
+  public var bytes: [UInt8]
+  public let scaleFactor: Float
+  public let timestamp: Double
+
+  public init(
+    width: Int,
+    height: Int,
+    bytes: [UInt8],
+    scaleFactor: Float = 1.0,
+    timestamp: Double = 0.0
+  ) {
+    precondition(width >= 0 && height >= 0, "HostFramebuffer dimensions must be non-negative")
+    precondition(
+      bytes.count == width * height * 4,
+      "HostFramebuffer expects exactly width * height * 4 bytes"
+    )
+    self.width = width
+    self.height = height
+    self.bytes = bytes
+    self.scaleFactor = WindowConfig.sanitizeScale(scaleFactor)
+    self.timestamp = timestamp.isFinite ? timestamp : 0.0
+  }
+
+  /// Creates a solid-filled RGBA8 framebuffer for deterministic tests and clear handoffs.
+  public init(
+    width: Int,
+    height: Int,
+    fill pixel: SIMD4<UInt8> = SIMD4(0, 0, 0, 255),
+    scaleFactor: Float = 1.0,
+    timestamp: Double = 0.0
+  ) {
+    precondition(width >= 0 && height >= 0, "HostFramebuffer dimensions must be non-negative")
+    var buffer = [UInt8](repeating: 0, count: width * height * 4)
+    var offset = 0
+    while offset < buffer.count {
+      buffer[offset] = pixel.x
+      buffer[offset + 1] = pixel.y
+      buffer[offset + 2] = pixel.z
+      buffer[offset + 3] = pixel.w
+      offset += 4
+    }
+    self.width = width
+    self.height = height
+    self.bytes = buffer
+    self.scaleFactor = WindowConfig.sanitizeScale(scaleFactor)
+    self.timestamp = timestamp.isFinite ? timestamp : 0.0
+  }
+
+  /// Reads the RGBA8 pixel at `(x, y)`.
+  public func pixel(x: Int, y: Int) -> SIMD4<UInt8> {
+    precondition(x >= 0 && x < width && y >= 0 && y < height, "Pixel coordinates out of bounds")
+    let offset = (y * width + x) * 4
+    return SIMD4(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
+  }
+
+  /// Writes the RGBA8 pixel at `(x, y)`.
+  public mutating func setPixel(x: Int, y: Int, _ pixel: SIMD4<UInt8>) {
+    precondition(x >= 0 && x < width && y >= 0 && y < height, "Pixel coordinates out of bounds")
+    let offset = (y * width + x) * 4
+    bytes[offset] = pixel.x
+    bytes[offset + 1] = pixel.y
+    bytes[offset + 2] = pixel.z
+    bytes[offset + 3] = pixel.w
+  }
+
+  /// Total byte count (`width * height * 4`).
+  public var byteCount: Int {
+    bytes.count
+  }
+}
+
+/// Cross-platform host windowing and event loop abstraction.
+public protocol PlatformHost: Sendable {
+  var windowState: WindowState { get }
+  var clipboard: any ClipboardStore { get }
+
+  func pollEvents() -> [HostEvent]
+  func enqueueSynthetic(_ event: HostEvent)
+  func present(framebuffer: HostFramebuffer)
+  func requestRedraw()
+  func close()
+}
+
+/// Timestamped host event scheduled for deterministic replay on a `HeadlessHost`.
+public struct HostScriptEvent: Sendable, Equatable {
+  internal static let maxScriptSeconds: Double = 1e15
+
+  public let timestamp: VirtualClock.Instant
+  public let event: HostEvent
+
+  public init(timestamp: VirtualClock.Instant, event: HostEvent) {
+    self.timestamp = timestamp
+    self.event = event
+  }
+
+  /// Convenience initializer accepting fractional virtual seconds since epoch `0`.
+  public init(atSeconds seconds: Double, event: HostEvent) {
+    self.timestamp = Self.instant(forSeconds: seconds)
+    self.event = event
+  }
+
+  internal static func instant(forSeconds seconds: Double) -> VirtualClock.Instant {
+    let clamped = seconds.isFinite ? min(max(seconds, 0.0), Self.maxScriptSeconds) : 0.0
+    return VirtualClock.Instant(offset: .seconds(clamped))
+  }
+}
+
+/// Deterministic headless `PlatformHost` backed by `VirtualClock`, `MemoryClipboard`,
+/// scripted timestamped event replay, and in-memory framebuffer capture.
+public final class HeadlessHost: PlatformHost, Sendable {
+  private struct QueuedScript: Sendable {
+    let sequence: UInt64
+    let timestamp: VirtualClock.Instant
+    let event: HostEvent
+  }
+
+  private struct InternalState: Sendable {
+    var windowState: WindowState
+    var syntheticQueue: [HostEvent] = []
+    var scriptQueue: [QueuedScript] = []
+    var nextScriptSequence: UInt64 = 0
+    var lastPresentedFrame: HostFramebuffer?
+    var capturedFrames: [HostFramebuffer] = []
+    var maxCapturedFrames: Int
+    var presentedFrameCount: UInt64 = 0
+    var redrawRequestCount: UInt64 = 0
+  }
+
+  public let clock: VirtualClock
+  public let memoryClipboard: MemoryClipboard
+  private let state: Mutex<InternalState>
+
+  public init(
+    config: WindowConfig = WindowConfig(),
+    overlaySpec: OverlaySpec? = nil,
+    theme: HostTheme = .dark,
+    clock: VirtualClock = VirtualClock(),
+    clipboard: MemoryClipboard = MemoryClipboard(),
+    maxCapturedFrames: Int = 16
+  ) {
+    self.clock = clock
+    self.memoryClipboard = clipboard
+    self.state = Mutex(
+      InternalState(
+        windowState: WindowState(config: config, overlaySpec: overlaySpec, theme: theme),
+        maxCapturedFrames: max(maxCapturedFrames, 0)
+      )
+    )
+  }
+
+  public var windowState: WindowState {
+    state.withLock { $0.windowState }
+  }
+
+  public var clipboard: any ClipboardStore {
+    memoryClipboard
+  }
+
+  /// Most recently presented framebuffer, if any.
+  public var lastPresentedFrame: HostFramebuffer? {
+    state.withLock { $0.lastPresentedFrame }
+  }
+
+  /// Rolling history of captured framebuffers (bounded by `maxCapturedFrames`).
+  public var capturedFrames: [HostFramebuffer] {
+    state.withLock { $0.capturedFrames }
+  }
+
+  /// Total number of frames handed off via `present(framebuffer:)`.
+  public var presentedFrameCount: UInt64 {
+    state.withLock { $0.presentedFrameCount }
+  }
+
+  /// Total number of `requestRedraw()` calls observed by this host.
+  public var redrawRequestCount: UInt64 {
+    state.withLock { $0.redrawRequestCount }
+  }
+
+  /// Number of scripted events still awaiting future timestamps.
+  public var pendingScriptEventCount: Int {
+    state.withLock { $0.scriptQueue.count }
+  }
+
+  /// Schedules a single timestamped `HostScriptEvent` for deterministic virtual-clock replay.
+  public func enqueueScript(_ scriptEvent: HostScriptEvent) {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.nextScriptSequence &+= 1
+      current.scriptQueue.append(
+        QueuedScript(
+          sequence: current.nextScriptSequence,
+          timestamp: scriptEvent.timestamp,
+          event: scriptEvent.event
+        )
+      )
+    }
+  }
+
+  /// Schedules a batch of timestamped `HostScriptEvent`s for deterministic replay.
+  public func enqueueScript(_ scriptEvents: [HostScriptEvent]) {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      for item in scriptEvents {
+        current.nextScriptSequence &+= 1
+        current.scriptQueue.append(
+          QueuedScript(
+            sequence: current.nextScriptSequence,
+            timestamp: item.timestamp,
+            event: item.event
+          )
+        )
+      }
+    }
+  }
+
+  /// Advances `clock` to `deadline` (if ahead of `clock.now`) and drains all scripted events due at
+  /// or before `deadline` in exact `(timestamp, insertionOrder)` order.
+  public func drainDueEvents(upTo deadline: VirtualClock.Instant) -> [HostEvent] {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return [] }
+      if deadline > clock.now {
+        clock.advance(to: deadline)
+      }
+      return Self.extractDueScriptEvents(upTo: deadline, state: &current)
+    }
+  }
+
+  /// Convenience helper advancing the virtual clock to `seconds` and draining due scripted events.
+  public func drainDueEvents(upToSeconds seconds: Double) -> [HostEvent] {
+    drainDueEvents(upTo: HostScriptEvent.instant(forSeconds: seconds))
+  }
+
+  /// Advances `clock` by `duration` and drains all synthetic and due scripted events.
+  public func step(by duration: Duration) -> [HostEvent] {
+    precondition(duration >= .zero, "HeadlessHost step duration must be non-negative")
+    return state.withLock { current in
+      guard current.windowState.isOpen else { return [] }
+      clock.advance(by: duration)
+      return Self.drainOpenEvents(at: clock.now, state: &current)
+    }
+  }
+
+  public func pollEvents() -> [HostEvent] {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return [] }
+      return Self.drainOpenEvents(at: clock.now, state: &current)
+    }
+  }
+
+  public func enqueueSynthetic(_ event: HostEvent) {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.syntheticQueue.append(event)
+    }
+  }
+
+  public func present(framebuffer: HostFramebuffer) {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.lastPresentedFrame = framebuffer
+      current.presentedFrameCount &+= 1
+      current.windowState.needsRedraw = false
+      if current.maxCapturedFrames > 0 {
+        if current.capturedFrames.count >= current.maxCapturedFrames {
+          current.capturedFrames.removeFirst()
+        }
+        current.capturedFrames.append(framebuffer)
+      }
+    }
+  }
+
+  public func requestRedraw() {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.windowState.needsRedraw = true
+      current.redrawRequestCount &+= 1
+    }
+  }
+
+  public func close() {
+    state.withLock { current in
+      current.windowState.isOpen = false
+      current.windowState.isFocused = false
+      current.windowState.needsRedraw = false
+      current.windowState.hasPendingCloseRequest = false
+      current.syntheticQueue.removeAll(keepingCapacity: false)
+      current.scriptQueue.removeAll(keepingCapacity: false)
+    }
+  }
+
+  private static func drainOpenEvents(
+    at now: VirtualClock.Instant,
+    state: inout InternalState
+  ) -> [HostEvent] {
+    var drained: [HostEvent] = []
+    if !state.syntheticQueue.isEmpty {
+      let synthetic = state.syntheticQueue
+      state.syntheticQueue.removeAll(keepingCapacity: true)
+      for event in synthetic {
+        applyWindowEffects(of: event, to: &state.windowState)
+        drained.append(event)
+      }
+    }
+    drained.append(contentsOf: extractDueScriptEvents(upTo: now, state: &state))
+    return drained
+  }
+
+  private static func extractDueScriptEvents(
+    upTo deadline: VirtualClock.Instant,
+    state: inout InternalState
+  ) -> [HostEvent] {
+    var ready: [QueuedScript] = []
+    var remaining: [QueuedScript] = []
+    for entry in state.scriptQueue {
+      if entry.timestamp <= deadline {
+        ready.append(entry)
+      } else {
+        remaining.append(entry)
+      }
+    }
+    state.scriptQueue = remaining
+    ready.sort { lhs, rhs in
+      if lhs.timestamp != rhs.timestamp {
+        return lhs.timestamp < rhs.timestamp
+      }
+      return lhs.sequence < rhs.sequence
+    }
+    var output: [HostEvent] = []
+    output.reserveCapacity(ready.count)
+    for entry in ready {
+      applyWindowEffects(of: entry.event, to: &state.windowState)
+      output.append(entry.event)
+    }
+    return output
+  }
+
+  private static func applyWindowEffects(of event: HostEvent, to windowState: inout WindowState) {
+    switch event {
+    case .resize(let width, let height):
+      guard width.isFinite && width >= 0.0 && height.isFinite && height >= 0.0 else {
+        return
+      }
+      windowState.width = width
+      windowState.height = height
+      windowState.needsRedraw = true
+    case .scaleChange(let scale):
+      guard scale.isFinite && scale > 0.0 else {
+        return
+      }
+      windowState.scaleFactor = min(max(scale, 0.25), 16.0)
+      windowState.needsRedraw = true
+    case .focusChange(let focused):
+      windowState.isFocused = focused
+    case .themeChange(let theme):
+      windowState.theme = theme
+      windowState.needsRedraw = true
+    case .closeRequested:
+      windowState.hasPendingCloseRequest = true
+    case .pointer, .key, .scroll, .ime:
+      break
+    }
+  }
+}

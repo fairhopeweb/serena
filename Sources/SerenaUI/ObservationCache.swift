@@ -1,0 +1,280 @@
+import SerenaA11y
+import SerenaCore
+import SerenaEdit
+public import SerenaRuntime
+import Synchronization
+
+/// Thread-safe, `Mutex`-backed compact dirty bitset and generation fence for SE-0506
+/// `withObservationTracking(options: .didSet)` invalidations across `ObservedSubtree` slots.
+internal final class SubtreeDirtyTracker: Sendable {
+  private struct State: Sendable {
+    var dirtyWords: [UInt64] = []
+    var activeWords: [UInt64] = []
+    var generations: [UInt64] = []
+    var parents: [Int?] = []
+    var freeSlots: [Int] = []
+    var rootDirty: Bool = true
+    var invalidationCount: UInt64 = 0
+  }
+
+  private let state = Mutex(State())
+
+  internal var hasAnyDirty: Bool {
+    state.withLock { current in
+      if current.rootDirty {
+        return true
+      }
+      for idx in current.dirtyWords.indices {
+        if (current.dirtyWords[idx] & current.activeWords[idx]) != 0 {
+          return true
+        }
+      }
+      return false
+    }
+  }
+
+  internal var totalInvalidations: UInt64 {
+    state.withLock { $0.invalidationCount }
+  }
+
+  internal var activeSlotCount: Int {
+    state.withLock { current in
+      current.activeWords.reduce(0) { $0 + $1.nonzeroBitCount }
+    }
+  }
+
+  internal func allocateSlot(parent: Int?) -> Int {
+    state.withLock { current in
+      let slot: Int
+      if let recycled = current.freeSlots.popLast() {
+        slot = recycled
+        current.generations[slot] &+= 1
+        current.parents[slot] = parent
+      } else {
+        slot = current.generations.count
+        current.generations.append(0)
+        current.parents.append(parent)
+        let wordIndex = slot >> 6
+        if wordIndex >= current.dirtyWords.count {
+          current.dirtyWords.append(0)
+          current.activeWords.append(0)
+        }
+      }
+      let mask = UInt64(1) << UInt64(slot & 63)
+      current.activeWords[slot >> 6] |= mask
+      current.dirtyWords[slot >> 6] |= mask
+      return slot
+    }
+  }
+
+  internal func beginTracking(slot: Int, parent: Int?) -> UInt64 {
+    state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count else {
+        return 0
+      }
+      let wordIndex = slot >> 6
+      let mask = UInt64(1) << UInt64(slot & 63)
+      current.generations[slot] &+= 1
+      current.parents[slot] = parent
+      current.activeWords[wordIndex] |= mask
+      current.dirtyWords[wordIndex] &= ~mask
+      return current.generations[slot]
+    }
+  }
+
+  internal func markDirty(slot: Int, expectedGeneration: UInt64) {
+    state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count,
+        current.generations[slot] == expectedGeneration,
+        Self.isActive(slot, in: current.activeWords)
+      else {
+        return
+      }
+      Self.propagateDirty(from: slot, in: &current)
+      current.rootDirty = true
+      current.invalidationCount &+= 1
+    }
+  }
+
+  internal func markSlotDirtyUnconditionally(_ slot: Int) {
+    state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count,
+        Self.isActive(slot, in: current.activeWords)
+      else {
+        return
+      }
+      Self.propagateDirty(from: slot, in: &current)
+      current.rootDirty = true
+    }
+  }
+
+  internal func isDirty(slot: Int) -> Bool {
+    state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count,
+        Self.isActive(slot, in: current.activeWords)
+      else {
+        return true
+      }
+      return (current.dirtyWords[slot >> 6] & (UInt64(1) << UInt64(slot & 63))) != 0
+    }
+  }
+
+  /// Retires an unmounted slot, fencing stale callbacks, clearing its dirty bit, and recycling it.
+  internal func retireSlot(_ slot: Int) {
+    state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count else {
+        return
+      }
+      let wordIndex = slot >> 6
+      let mask = UInt64(1) << UInt64(slot & 63)
+      guard (current.activeWords[wordIndex] & mask) != 0 else {
+        return
+      }
+      current.generations[slot] &+= 1
+      current.parents[slot] = nil
+      current.dirtyWords[wordIndex] &= ~mask
+      current.activeWords[wordIndex] &= ~mask
+      current.freeSlots.append(slot)
+    }
+  }
+
+  /// Marks every currently active allocated slot dirty (never unallocated or retired bits).
+  internal func markAllDirty() {
+    state.withLock { current in
+      for idx in current.dirtyWords.indices {
+        current.dirtyWords[idx] = current.activeWords[idx]
+      }
+      current.rootDirty = true
+    }
+  }
+
+  internal func markRootDirty() {
+    state.withLock { current in
+      current.rootDirty = true
+      current.invalidationCount &+= 1
+    }
+  }
+
+  internal func restoreRootDirty() {
+    state.withLock { current in
+      current.rootDirty = true
+    }
+  }
+
+  internal func clearRootDirty() {
+    state.withLock { current in
+      current.rootDirty = false
+    }
+  }
+
+  private static func isActive(_ slot: Int, in activeWords: [UInt64]) -> Bool {
+    (activeWords[slot >> 6] & (UInt64(1) << UInt64(slot & 63))) != 0
+  }
+
+  private static func propagateDirty(from slot: Int, in state: inout State) {
+    var cursor: Int? = slot
+    var hops = 0
+    let limit = state.generations.count
+    while let idx = cursor, idx >= 0 && idx < limit && hops <= limit {
+      if isActive(idx, in: state.activeWords) {
+        state.dirtyWords[idx >> 6] |= (UInt64(1) << UInt64(idx & 63))
+      }
+      cursor = state.parents[idx]
+      hops += 1
+    }
+  }
+}
+
+/// Binding connecting an interactive `TextField` node to its underlying `SerenaEdit.TextEdit`.
+internal enum TextEditBinding {
+  case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
+  case retained(nodeID: NodeID, onChange: @AppActor (String) -> Void)
+}
+
+/// Registered interactive callbacks and edit bindings for one lowered `NodeID`.
+public struct ActionRecord {
+  public var nodeID: NodeID
+  public var key: String?
+  public var disabled: Bool
+  public var scrollEnabled: Bool
+  public var onPress: (@AppActor () -> Void)?
+  public var onHover: (@AppActor (Bool) -> Void)?
+  public var onTextChange: (@AppActor (String) -> Void)?
+  internal var textEditBinding: TextEditBinding?
+  internal var onVirtualScroll: (@AppActor (Float) -> Void)?
+}
+
+/// Pre-layout semantic metadata produced during view lowering.
+internal struct SemanticNodeSpec {
+  var id: SemanticNodeID
+  var key: String?
+  var role: SemanticRole
+  var label: String?
+  var value: String?
+  var description: String?
+  var states: SemanticStates
+  var supportedActions: [SemanticAction]
+  var liveRegion: LiveRegionPoliteness
+  var setIndex: Int?
+  var setSize: Int?
+  var textSelection: Range<Int>?
+  var provenance: SourceProvenance
+  var childIDs: [SemanticNodeID]
+}
+
+/// Combined descriptor, semantic specification, and interactive actions for one lowered node.
+internal struct LoweredNode {
+  var descriptor: NodeDescriptor
+  var semantic: SemanticNodeSpec
+  var action: ActionRecord?
+  var children: [LoweredNode]
+}
+
+/// Cached evaluation result for one `ObservedSubtree` boundary.
+internal struct CachedSubtreeEntry {
+  var slotIndex: Int
+  var debugID: String?
+  var environmentVersion: UInt64
+  var nodes: [LoweredNode]
+  var descendantSlots: [Int]
+  var containedNodeIDs: Set<NodeID>
+  var evaluationCount: Int
+}
+
+/// Persistent SE-0506 `Observation` subtree cache owned by `SerenaAppHost`.
+@AppActor
+internal final class SubtreeCacheStore {
+  internal let tracker = SubtreeDirtyTracker()
+  internal var entriesByPath: [StructuralPath: CachedSubtreeEntry] = [:]
+  internal var evaluationCountByDebugID: [String: Int] = [:]
+  internal var totalSubtreeEvaluations: Int = 0
+  internal var retainedTextEdits: [NodeID: TextEdit] = [:]
+  internal var previousFocusedNodeID: SemanticNodeID?
+
+  internal func invalidateAll() {
+    tracker.markAllDirty()
+  }
+
+  internal func markSubtreesContaining(_ nodeID: NodeID) {
+    for entry in entriesByPath.values where entry.containedNodeIDs.contains(nodeID) {
+      tracker.markSlotDirtyUnconditionally(entry.slotIndex)
+    }
+    tracker.markRootDirty()
+  }
+
+  internal func pruneUnvisited(keeping visitedPaths: Set<StructuralPath>) {
+    let stalePaths = entriesByPath.keys.filter { !visitedPaths.contains($0) }
+    for path in stalePaths {
+      if let removed = entriesByPath.removeValue(forKey: path) {
+        tracker.retireSlot(removed.slotIndex)
+      }
+    }
+  }
+
+  internal func pruneRetainedTextEdits(keeping liveNodeIDs: Set<NodeID>) {
+    let stale = retainedTextEdits.keys.filter { !liveNodeIDs.contains($0) }
+    for id in stale {
+      retainedTextEdits.removeValue(forKey: id)
+    }
+  }
+}

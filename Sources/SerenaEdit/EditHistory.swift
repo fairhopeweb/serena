@@ -1,0 +1,177 @@
+/// Immutable snapshot of a `TextEdit` document's editable state for undo/redo history.
+public struct DocumentSnapshot: Sendable, Equatable {
+  public var text: String
+  public var selectionSet: SelectionSet
+  public var marks: [InlineMark]
+  public var blocks: [BlockKind]
+
+  public init(
+    text: String,
+    selectionSet: SelectionSet,
+    marks: [InlineMark],
+    blocks: [BlockKind]
+  ) {
+    self.text = text
+    self.selectionSet = selectionSet
+    self.marks = marks
+    self.blocks = blocks
+  }
+}
+
+/// Classification determining whether consecutive edits may coalesce into one undo step.
+public enum EditCoalescingKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case none = 0
+  case singleCharacterTyping = 1
+}
+
+/// Bounded coalescing undo/redo history stack.
+///
+/// Rapid single-grapheme non-whitespace typing at consecutive caret positions within
+/// `coalescingWindow` merges into a single undo entry. Whitespace, newlines, multi-character
+/// pastes, deletions, mark toggles, and selection jumps break coalescing groups cleanly.
+public struct EditHistory: Sendable, Equatable {
+  public static let defaultMaxEntries = 200
+  public static let defaultCoalescingWindow: Duration = .milliseconds(750)
+
+  private struct Entry: Sendable, Equatable {
+    var before: DocumentSnapshot
+    var after: DocumentSnapshot
+    var kind: EditCoalescingKind
+    var lastTimestamp: Duration?
+    var lastCaretOffset: Int?
+  }
+
+  public var maxEntries: Int {
+    didSet {
+      maxEntries = max(maxEntries, 0)
+      trimToCapacity()
+    }
+  }
+
+  public var coalescingWindow: Duration
+
+  private var undoStack: [Entry] = []
+  private var redoStack: [Entry] = []
+  private var coalescingOpen = false
+
+  public init(
+    maxEntries: Int = Self.defaultMaxEntries,
+    coalescingWindow: Duration = Self.defaultCoalescingWindow
+  ) {
+    self.maxEntries = max(maxEntries, 0)
+    self.coalescingWindow = coalescingWindow
+  }
+
+  public var canUndo: Bool {
+    !undoStack.isEmpty
+  }
+
+  public var canRedo: Bool {
+    !redoStack.isEmpty
+  }
+
+  public var undoCount: Int {
+    undoStack.count
+  }
+
+  public var redoCount: Int {
+    redoStack.count
+  }
+
+  /// Explicitly closes the active coalescing group (called on navigation, selection jumps, etc.).
+  public mutating func breakGroup() {
+    coalescingOpen = false
+  }
+
+  /// Clears all undo and redo entries.
+  public mutating func clear() {
+    undoStack.removeAll()
+    redoStack.removeAll()
+    coalescingOpen = false
+  }
+
+  /// Records a document change, coalescing rapid single-character typing when eligible.
+  public mutating func record(
+    before: DocumentSnapshot,
+    after: DocumentSnapshot,
+    kind: EditCoalescingKind,
+    caretBefore: Int?,
+    caretAfter: Int?,
+    timestamp: Duration?
+  ) {
+    guard before != after else { return }
+    redoStack.removeAll()
+    guard maxEntries > 0 else {
+      coalescingOpen = false
+      return
+    }
+
+    if canCoalesce(kind: kind, caretBefore: caretBefore, timestamp: timestamp),
+      !undoStack.isEmpty
+    {
+      let lastIndex = undoStack.count - 1
+      undoStack[lastIndex].after = after
+      undoStack[lastIndex].lastTimestamp = timestamp
+      undoStack[lastIndex].lastCaretOffset = caretAfter
+      coalescingOpen = true
+      return
+    }
+
+    undoStack.append(
+      Entry(
+        before: before,
+        after: after,
+        kind: kind,
+        lastTimestamp: timestamp,
+        lastCaretOffset: caretAfter
+      )
+    )
+    coalescingOpen = (kind == .singleCharacterTyping)
+    trimToCapacity()
+  }
+
+  /// Pops the most recent undo entry and returns the snapshot to restore.
+  public mutating func undo() -> DocumentSnapshot? {
+    guard let entry = undoStack.popLast() else { return nil }
+    redoStack.append(entry)
+    coalescingOpen = false
+    return entry.before
+  }
+
+  /// Pops the most recent redo entry and returns the snapshot to restore.
+  public mutating func redo() -> DocumentSnapshot? {
+    guard let entry = redoStack.popLast() else { return nil }
+    undoStack.append(entry)
+    trimToCapacity()
+    coalescingOpen = false
+    return entry.after
+  }
+
+  private func canCoalesce(
+    kind: EditCoalescingKind,
+    caretBefore: Int?,
+    timestamp: Duration?
+  ) -> Bool {
+    guard coalescingOpen,
+      kind == .singleCharacterTyping,
+      let last = undoStack.last,
+      last.kind == .singleCharacterTyping,
+      let expectedCaret = last.lastCaretOffset,
+      let actualCaret = caretBefore,
+      expectedCaret == actualCaret
+    else {
+      return false
+    }
+    if let now = timestamp, let prev = last.lastTimestamp {
+      guard now >= prev else { return false }
+      return (now - prev) <= coalescingWindow
+    }
+    return true
+  }
+
+  private mutating func trimToCapacity() {
+    if undoStack.count > maxEntries {
+      undoStack.removeFirst(undoStack.count - maxEntries)
+    }
+  }
+}

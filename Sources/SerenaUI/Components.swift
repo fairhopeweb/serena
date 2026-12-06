@@ -1,0 +1,498 @@
+public import Observation
+private import SerenaA11y
+public import SerenaCore
+public import SerenaEdit
+private import SerenaLayout
+public import SerenaMotion
+public import SerenaRuntime
+private import SerenaText
+
+/// Interactive push button wired to focus navigation, pointer clicks, and semantic `.press`.
+public struct Button<Label: View>: PrimitiveView, ViewLowerable {
+  public let isDisabled: Bool
+  public let inferredLabel: String?
+  public let provenance: SourceProvenance
+  public let labelView: Label
+  public let action: @AppActor () -> Void
+
+  public init(
+    disabled: Bool = false,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    action: @escaping @AppActor () -> Void,
+    @ViewBuilder label: () -> Label
+  ) {
+    self.isDisabled = disabled
+    self.inferredLabel = nil
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.labelView = label()
+    self.action = action
+  }
+
+  public init(
+    _ title: String,
+    disabled: Bool = false,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    action: @escaping @AppActor () -> Void
+  ) where Label == Text {
+    self.isDisabled = disabled
+    self.inferredLabel = title
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.labelView = Text(title, fileID: fileID, line: line, column: column)
+    self.action = action
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let theme = session.environment.theme
+    let effectiveDisabled =
+      overlayPatch?.assigned.contains(.disabled) == true
+      ? (overlayPatch?.disabled ?? isDisabled)
+      : isDisabled
+
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.justifyContent = .center
+    base.layout.padding = EdgeInsets(
+      top: theme.spacing.sm,
+      right: theme.spacing.lg,
+      bottom: theme.spacing.sm,
+      left: theme.spacing.lg
+    )
+    base.visual.background =
+      effectiveDisabled ? theme.palette.surfaceSubtle : theme.palette.accent
+    base.visual.cornerRadius = theme.radii.md
+    base.role = .button
+    base.label = inferredLabel
+    base.disabled = effectiveDisabled
+    base.focusable = !effectiveDisabled
+    base.onPress = effectiveDisabled ? nil : action
+
+    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let nodePath = session.resolvePath(path, key: merged.id)
+    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
+    var finalPatch = merged
+    if isFocused && !finalPatch.assigned.contains(.border) {
+      finalPatch.visual.borderColor = theme.palette.focusRing
+      finalPatch.visual.borderWidth = 2
+      finalPatch.layout.border = .all(2)
+    }
+
+    var labelOverlay: StylePatch?
+    if inferredLabel != nil {
+      var textPatch = StylePatch()
+      textPatch.textColor =
+        merged.textColor
+        ?? (effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foregroundOnAccent)
+      textPatch.assigned.insert(.textColor)
+      labelOverlay = textPatch
+    }
+    let children = session.lowerView(labelView, path: nodePath.child(0), overlayPatch: labelOverlay)
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: finalPatch,
+        provenance: provenance,
+        children: children
+      )
+    ]
+  }
+}
+
+/// Interactive binary switch control with a spring-animated knob and `.switchControl` role.
+public struct Toggle: PrimitiveView, ViewLowerable {
+  public let title: String?
+  public let isOn: Bool
+  public let isDisabled: Bool
+  public let defaultMotion: MotionCurve
+  public let provenance: SourceProvenance
+  public let onChange: @AppActor (Bool) -> Void
+
+  public init(
+    _ title: String? = nil,
+    isOn: Bool,
+    disabled: Bool = false,
+    motion: MotionCurve = .spring(.snappy),
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    onChange: @escaping @AppActor (Bool) -> Void
+  ) {
+    self.title = title
+    self.isOn = isOn
+    self.isDisabled = disabled
+    self.defaultMotion = motion
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.onChange = onChange
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let theme = session.environment.theme
+    let effectiveDisabled =
+      overlayPatch?.assigned.contains(.disabled) == true
+      ? (overlayPatch?.disabled ?? isDisabled)
+      : isDisabled
+    let effectiveMotion =
+      overlayPatch?.assigned.contains(.motion) == true
+      ? (overlayPatch?.motion ?? defaultMotion)
+      : defaultMotion
+
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.columnGap = theme.spacing.sm
+    base.layout.rowGap = theme.spacing.sm
+    base.motion = effectiveMotion
+    base.role = .switchControl
+    base.label = title
+    base.value = isOn ? "on" : "off"
+    base.checked = isOn
+    base.disabled = effectiveDisabled
+    base.focusable = !effectiveDisabled
+    let nextState = !isOn
+    let callback = onChange
+    if !effectiveDisabled {
+      base.onPress = { callback(nextState) }
+    }
+
+    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let nodePath = session.resolvePath(path, key: merged.id)
+    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
+
+    let trackNode = makeTrackNode(
+      parentPath: nodePath,
+      parentKey: merged.id,
+      theme: theme,
+      motion: effectiveMotion,
+      isFocused: isFocused,
+      session: &session
+    )
+
+    var children = [trackNode]
+    if let title {
+      var labelPatch = StylePatch()
+      labelPatch.role = .text
+      labelPatch.label = title
+      let loweredTitle = session.makeLeafNode(
+        path: nodePath.child(1),
+        patch: labelPatch,
+        text: (
+          title,
+          TextStyle(
+            fontFamily: theme.typography.body.fontFamily,
+            fontSize: theme.typography.body.fontSize,
+            weight: theme.typography.body.weight,
+            color: effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+          )
+        ),
+        provenance: provenance
+      )
+      children.append(loweredTitle)
+    }
+
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: merged,
+        provenance: provenance,
+        children: children
+      )
+    ]
+  }
+
+  @AppActor
+  private func makeTrackNode(
+    parentPath: StructuralPath,
+    parentKey: String?,
+    theme: Theme,
+    motion: MotionCurve,
+    isFocused: Bool,
+    session: inout LoweringSession
+  ) -> LoweredNode {
+    let trackKey = parentKey.map { "\($0).track" }
+    let knobKey = parentKey.map { "\($0).knob" }
+    let trackPath = session.resolvePath(parentPath.child(0), key: trackKey)
+    let knobPath = session.resolvePath(trackPath.child(0), key: knobKey)
+
+    var knobPatch = StylePatch()
+    knobPatch.id = knobKey
+    knobPatch.layout.position = .absolute
+    knobPatch.layout.insets = PositionInsets(top: 3, left: isOn ? 25 : 3)
+    knobPatch.layout.width = .points(24)
+    knobPatch.layout.height = .points(24)
+    knobPatch.visual.background = theme.palette.controlThumb
+    knobPatch.visual.cornerRadius = 12
+    knobPatch.visual.shadowColor = theme.elevation.sm.color
+    knobPatch.visual.shadowSigma = theme.elevation.sm.sigma
+    knobPatch.visual.shadowOffset = theme.elevation.sm.offset
+    knobPatch.motion = motion
+    knobPatch.role = .generic
+    let knobNode = session.makeLeafNode(
+      path: knobPath,
+      patch: knobPatch,
+      text: nil,
+      provenance: provenance
+    )
+
+    var trackPatch = StylePatch()
+    trackPatch.id = trackKey
+    trackPatch.layout.display = .flex
+    trackPatch.layout.width = .points(52)
+    trackPatch.layout.height = .points(30)
+    trackPatch.visual.background =
+      isOn ? theme.palette.controlTrackActive : theme.palette.controlTrack
+    trackPatch.visual.cornerRadius = 15
+    if isFocused {
+      trackPatch.visual.borderColor = theme.palette.focusRing
+      trackPatch.visual.borderWidth = 2
+    }
+    trackPatch.motion = motion
+    trackPatch.role = .generic
+    return session.makeContainerNode(
+      path: trackPath,
+      patch: trackPatch,
+      provenance: provenance,
+      children: [knobNode]
+    )
+  }
+}
+
+/// `@AppActor @Observable` controller wrapping `SerenaEdit.TextEdit` for `TextField` binding.
+@AppActor
+@Observable
+public final class TextFieldController {
+  public var edit: TextEdit
+
+  public init(text: String = "") {
+    self.edit = TextEdit(text: text)
+  }
+
+  public init(edit: TextEdit) {
+    self.edit = edit
+  }
+
+  public var text: String {
+    edit.text
+  }
+
+  public var selection: TextSelection {
+    edit.selection
+  }
+
+  public var canUndo: Bool {
+    edit.canUndo
+  }
+
+  public var canRedo: Bool {
+    edit.canRedo
+  }
+
+  public func apply(_ command: EditCommand, timestamp: Duration? = nil) {
+    edit.apply(command, timestamp: timestamp)
+  }
+
+  public func setText(_ newText: String, timestamp: Duration? = nil) {
+    edit.apply(.selectAll, timestamp: timestamp)
+    edit.apply(.insertText(newText), timestamp: timestamp)
+  }
+}
+
+/// Interactive single-line text input wired directly to `SerenaEdit.TextEdit`.
+public struct TextField: PrimitiveView, ViewLowerable {
+  internal enum Backing {
+    case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
+    case controlled(text: String, onChange: @AppActor (String) -> Void)
+  }
+
+  public let label: String?
+  public let placeholder: String
+  public let isDisabled: Bool
+  public let provenance: SourceProvenance
+  internal let backing: Backing
+
+  public init(
+    _ label: String? = nil,
+    controller: TextFieldController,
+    placeholder: String = "",
+    disabled: Bool = false,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    onChange: (@AppActor (String) -> Void)? = nil
+  ) {
+    self.label = label
+    self.placeholder = placeholder
+    self.isDisabled = disabled
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.backing = .controller(controller, onChange: onChange)
+  }
+
+  public init(
+    _ label: String? = nil,
+    text: String,
+    placeholder: String = "",
+    disabled: Bool = false,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    onChange: @escaping @AppActor (String) -> Void
+  ) {
+    self.label = label
+    self.placeholder = placeholder
+    self.isDisabled = disabled
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.backing = .controlled(text: text, onChange: onChange)
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let theme = session.environment.theme
+    let effectiveDisabled =
+      overlayPatch?.assigned.contains(.disabled) == true
+      ? (overlayPatch?.disabled ?? isDisabled)
+      : isDisabled
+
+    let base = makeBasePatch(theme: theme, disabled: effectiveDisabled)
+    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let nodePath = session.resolvePath(path, key: merged.id)
+    let nodeID = nodePath.nodeID
+    let isFocused = session.focusedNodeID == SemanticNodeID(nodeID.rawValue)
+
+    let (currentText, selectionRange, binding) = resolveEditState(
+      nodeID: nodeID,
+      extraOnChange: merged.onTextChange,
+      session: &session
+    )
+
+    var finalPatch = merged
+    finalPatch.value = currentText
+    finalPatch.textSelection = selectionRange
+    if !finalPatch.assigned.contains(.border) {
+      let borderWidth: Float = isFocused ? 2.0 : 1.0
+      finalPatch.visual.borderColor = isFocused ? theme.palette.focusRing : theme.palette.border
+      finalPatch.visual.borderWidth = borderWidth
+      finalPatch.layout.border = .all(borderWidth)
+    }
+
+    let textChild = makeTextChild(
+      currentText: currentText,
+      theme: theme,
+      patch: finalPatch,
+      path: nodePath.child(0),
+      session: session
+    )
+    var node = session.makeContainerNode(
+      path: nodePath,
+      patch: finalPatch,
+      provenance: provenance,
+      children: [textChild]
+    )
+    if !effectiveDisabled {
+      session.attachTextEditBinding(binding, to: nodeID, into: &node)
+    }
+    return [node]
+  }
+
+  private func makeBasePatch(theme: Theme, disabled: Bool) -> StylePatch {
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.minWidth = .points(160)
+    base.layout.minHeight = .points(36)
+    base.layout.padding = EdgeInsets(
+      top: theme.spacing.sm,
+      right: theme.spacing.md,
+      bottom: theme.spacing.sm,
+      left: theme.spacing.md
+    )
+    base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
+    base.visual.cornerRadius = theme.radii.sm
+    base.role = .textField
+    base.label = label ?? (placeholder.isEmpty ? nil : placeholder)
+    base.disabled = disabled
+    base.focusable = !disabled
+    return base
+  }
+
+  @AppActor
+  private func makeTextChild(
+    currentText: String,
+    theme: Theme,
+    patch: StylePatch,
+    path: StructuralPath,
+    session: LoweringSession
+  ) -> LoweredNode {
+    let showingPlaceholder = currentText.isEmpty && !placeholder.isEmpty
+    let displayString = showingPlaceholder ? placeholder : currentText
+    var textStyle = theme.typography.body
+    textStyle.color =
+      showingPlaceholder
+      ? theme.palette.foregroundSubtle
+      : (patch.textColor ?? theme.palette.foreground)
+    if let size = patch.fontSize { textStyle.fontSize = size }
+    if let weight = patch.fontWeight { textStyle.weight = weight }
+    return session.makeLeafNode(
+      path: path,
+      patch: StylePatch(role: .text, label: displayString),
+      text: (displayString, textStyle),
+      provenance: provenance
+    )
+  }
+
+  @AppActor
+  private func resolveEditState(
+    nodeID: NodeID,
+    extraOnChange: (@AppActor (String) -> Void)?,
+    session: inout LoweringSession
+  ) -> (String, Range<Int>, TextEditBinding) {
+    switch backing {
+    case .controller(let controller, let onChange):
+      let current = controller.edit
+      let combinedChange: (@AppActor (String) -> Void)? =
+        if onChange != nil || extraOnChange != nil {
+          { updated in
+            onChange?(updated)
+            extraOnChange?(updated)
+          }
+        } else {
+          nil
+        }
+      return (
+        current.text,
+        current.selection.range,
+        .controller(controller, onChange: combinedChange)
+      )
+    case .controlled(let text, let onChange):
+      let active = session.syncRetainedTextEdit(for: nodeID, externalText: text)
+      let combinedChange: @AppActor (String) -> Void = { updated in
+        onChange(updated)
+        extraOnChange?(updated)
+      }
+      return (
+        active.text,
+        active.selection.range,
+        .retained(nodeID: nodeID, onChange: combinedChange)
+      )
+    }
+  }
+}

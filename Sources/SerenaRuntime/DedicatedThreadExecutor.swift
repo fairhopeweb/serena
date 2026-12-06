@@ -58,7 +58,7 @@ public final class DedicatedThreadExecutor: SerialExecutor, @unchecked Sendable 
         }
       #else
         if hasThread {
-          return unsafe pthread_equal(pthread_self(), thread) != 0
+          return pthread_equal(pthread_self(), thread) != 0
         }
       #endif
       return started && threadID != 0
@@ -281,7 +281,7 @@ public final class DedicatedThreadExecutor: SerialExecutor, @unchecked Sendable 
       if queue.hasThread {
         let active = queue.thread
         queue.hasThread = false
-        unsafe pthread_detach(active)
+        pthread_detach(active)
       }
     #endif
   }
@@ -310,7 +310,7 @@ public final class DedicatedThreadExecutor: SerialExecutor, @unchecked Sendable 
       queue.hasThread = false
       let active = queue.thread
       unsafe pthread_mutex_unlock(queue.mutex)
-      unsafe pthread_join(active, nil)
+      pthread_join(active, nil)
       unsafe pthread_mutex_lock(queue.mutex)
       return true
     #endif

@@ -1,0 +1,377 @@
+private import Observation
+public import SerenaA11y
+public import SerenaCore
+import SerenaHost
+public import SerenaLayout
+public import SerenaMotion
+public import SerenaRuntime
+public import SerenaText
+
+/// `@AppActor`-isolated reactive UI host connecting Serena's Swifty View DSL, SE-0506 per-subtree
+/// `Observation` invalidation, `AppSession` layout/text commits, `@RenderActor RenderPipeline`,
+/// `FocusStateMachine`, `SerenaEdit.TextEdit`, and `SemanticTree` inspection.
+@AppActor
+public final class SerenaAppHost<Root: View> {
+  public var root: Root {
+    didSet {
+      invalidateAllSubtrees()
+    }
+  }
+  public let session: AppSession
+  public let clock: VirtualClock
+  public internal(set) var environment: UIEnvironment
+  public internal(set) var scale: Float
+  public internal(set) var semanticTree: SemanticTree
+  public internal(set) var isCloseRequested: Bool = false
+
+  internal let subtreeCache = SubtreeCacheStore()
+  internal var environmentVersion: UInt64 = 1
+  internal var actionsByNodeID: [NodeID: ActionRecord] = [:]
+  internal var keyToNodeID: [String: NodeID] = [:]
+  internal var focusState = FocusMachineState()
+  internal var focusSequence = AttemptSequence()
+  internal var dragState: DragMachine.State = .idle
+  internal var dragSequence = AttemptSequence()
+  internal var hoveredNodeIDs: Set<NodeID> = []
+  internal var lastTimestamp: Double = 0.0
+
+  public init(
+    root: Root,
+    session: AppSession,
+    viewport: SIMD2<Float> = SIMD2(800, 600),
+    scale: Float = 1.0,
+    theme: Theme = .light,
+    reducedMotion: Bool = false,
+    clock: VirtualClock = VirtualClock()
+  ) {
+    self.root = root
+    self.session = session
+    self.clock = clock
+    self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
+    self.environment = UIEnvironment(
+      theme: theme,
+      colorScheme: theme.colorScheme,
+      reducedMotion: reducedMotion,
+      viewportSize: viewport
+    )
+    self.semanticTree = SemanticTree(rootID: SemanticNodeID(1))
+  }
+
+  /// Convenience factory spinning up `AppSession` and `@RenderActor RenderPipeline` for `root`.
+  public static func start(
+    root: Root,
+    width: Int = 800,
+    height: Int = 600,
+    scale: Float = 1.0,
+    theme: Theme = .light,
+    reducedMotion: Bool = false,
+    clock: VirtualClock = VirtualClock(),
+    preferNativeWebGPU: Bool = false,
+    glyphRenderMode: GlyphRenderMode = .atlasR8,
+    traceLaunch: String = "serena",
+    traceHz: Double = 120.0
+  ) async -> SerenaAppHost<Root> {
+    let pipeline = await RenderPipeline(
+      width: width,
+      height: height,
+      clearColor: theme.palette.canvas,
+      preferNativeWebGPU: preferNativeWebGPU,
+      reducedMotion: reducedMotion,
+      traceLaunch: traceLaunch,
+      traceHz: traceHz
+    )
+    let session = AppSession(
+      pipeline: pipeline,
+      clearColor: theme.palette.canvas,
+      glyphRenderMode: glyphRenderMode
+    )
+    return SerenaAppHost(
+      root: root,
+      session: session,
+      viewport: SIMD2(Float(max(width, 0)), Float(max(height, 0))),
+      scale: scale,
+      theme: theme,
+      reducedMotion: reducedMotion,
+      clock: clock
+    )
+  }
+
+  /// Underlying `@RenderActor` presentation pipeline.
+  public var pipeline: RenderPipeline { session.pipeline }
+
+  /// Currently focused node ID managed by `FocusStateMachine`, if any.
+  public var focusedNodeID: SemanticNodeID? { focusState.focusedNodeID }
+
+  /// Whether any tracked `@Observable` property or environment change awaits commit.
+  public var needsCommit: Bool { subtreeCache.tracker.hasAnyDirty }
+
+  /// Total number of `ObservedSubtree` evaluations executed across all commits.
+  public var subtreeEvaluationCount: Int { subtreeCache.totalSubtreeEvaluations }
+
+  /// Number of times the `ObservedSubtree` with explicit `id` was evaluated.
+  public func evaluationCount(forSubtree id: String) -> Int {
+    subtreeCache.evaluationCountByDebugID[id] ?? 0
+  }
+
+  /// Forces every cached `ObservedSubtree` to re-evaluate on the next commit.
+  public func invalidateAllSubtrees() {
+    subtreeCache.invalidateAll()
+  }
+
+  /// Updates the active `Theme` and invalidates cached subtrees.
+  public func setTheme(_ theme: Theme) {
+    environment.theme = theme
+    environment.colorScheme = theme.colorScheme
+    session.clearColor = theme.palette.canvas
+    environmentVersion &+= 1
+    subtreeCache.invalidateAll()
+  }
+
+  /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
+  /// or clearing pending `needsCommit` state.
+  public func lowerDescriptor() -> NodeDescriptor {
+    evaluateAndLowerRoot(commitMode: false).descriptor
+  }
+
+  /// Synchronously evaluates `root` (reusing clean SE-0506 `ObservedSubtree` caches), computes
+  /// layout and text shaping, updates `SemanticTree` + `FocusStateMachine`, and produces a linear
+  /// `SceneCommit` ready to transfer to `@RenderActor`.
+  public func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
+    let resolvedTime = resolveTimestamp(timestamp)
+    let loweredFocus = focusState.focusedNodeID
+    let loweredRoot = evaluateAndLowerRoot(commitMode: true)
+
+    actionsByNodeID.removeAll(keepingCapacity: true)
+    keyToNodeID.removeAll(keepingCapacity: true)
+    var liveNodeIDs: Set<NodeID> = []
+    collectTables(from: loweredRoot, liveNodeIDs: &liveNodeIDs)
+    subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
+    pruneStaleHoveredNodes(keeping: liveNodeIDs)
+
+    let sceneCommit = session.buildCommit(
+      root: loweredRoot.descriptor,
+      viewport: environment.viewportSize,
+      scale: scale,
+      at: resolvedTime,
+      clearColor: environment.theme.palette.canvas
+    )
+
+    let builtTree = buildSemanticTree(from: loweredRoot)
+    _ = FocusStateMachine.step(
+      state: &focusState,
+      sequence: &focusSequence,
+      event: .treeUpdated(builtTree)
+    )
+    var syncedTree = builtTree
+    syncedTree.focusedID = focusState.focusedNodeID
+    semanticTree = syncedTree
+    subtreeCache.previousFocusedNodeID = loweredFocus
+
+    if focusState.focusedNodeID != loweredFocus {
+      cancelActiveIMEIfNeeded(for: loweredFocus)
+      subtreeCache.tracker.markRootDirty()
+    }
+    return sceneCommit
+  }
+
+  /// Evaluates `root`, builds a linear `SceneCommit`, and applies it on `@RenderActor`.
+  @discardableResult
+  public func commit(at timestamp: Double? = nil) async -> UInt64 {
+    let sceneCommit = buildSceneCommit(at: timestamp)
+    let commitID = sceneCommit.commitID
+    await session.pipeline.apply(sceneCommit)
+    return commitID
+  }
+
+  /// Evaluates `root`, commits the scene linearly to `@RenderActor`, and renders one frame.
+  @discardableResult
+  public func commitAndRender(
+    at timestamp: Double? = nil,
+    recordTrace: Bool = false
+  ) async throws -> FrameStats {
+    let resolvedTime = resolveTimestamp(timestamp)
+    _ = await commit(at: resolvedTime)
+    return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
+  }
+
+  /// Steps presentation animations, springs, and scroll physics on `@RenderActor` without running
+  /// a new `@AppActor` view commit.
+  @discardableResult
+  public func renderFrame(
+    at timestamp: Double,
+    recordTrace: Bool = false
+  ) async throws -> FrameStats {
+    let resolvedTime = resolveTimestamp(timestamp)
+    return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
+  }
+
+  // MARK: - Inspection & Agent APIs
+
+  public func semanticTreeJSON(
+    includeProvenance: Bool = true,
+    includeBounds: Bool = true
+  ) -> String {
+    SemanticTreeJSON.encode(
+      semanticTree,
+      includeProvenance: includeProvenance,
+      includeBounds: includeBounds
+    )
+  }
+
+  public func pick(at point: SIMD2<Float>) async -> PickResult {
+    await session.pipeline.pick(at: point)
+  }
+
+  public func explainLayout(key: String) -> LayoutExplanation? {
+    guard let nodeID = keyToNodeID[key] else {
+      return nil
+    }
+    return session.explainLayout(for: nodeID)
+  }
+
+  public func explainLayout(nodeID: NodeID) -> LayoutExplanation? {
+    session.explainLayout(for: nodeID)
+  }
+
+  public func capturePNG() async throws -> [UInt8] {
+    try await session.pipeline.capturePNG()
+  }
+
+  public func exportTraceJSONL() async -> String {
+    await session.pipeline.exportTraceJSONL()
+  }
+
+  public func nodeID(forKey key: String) -> NodeID? {
+    keyToNodeID[key]
+  }
+
+  public func layoutRect(forKey key: String) -> LayoutRect? {
+    guard let id = keyToNodeID[key] else { return nil }
+    return session.lastLayoutRect(for: id)
+  }
+
+  public func presentedNode(forKey key: String) async -> PresentedNode? {
+    guard let id = keyToNodeID[key] else { return nil }
+    return await session.pipeline.presentedNode(for: id)
+  }
+}
+
+// MARK: - Internal Commit Helpers
+
+extension SerenaAppHost {
+  internal func resolveTimestamp(_ explicit: Double?) -> Double {
+    if let explicit, explicit.isFinite {
+      lastTimestamp = explicit
+      return explicit
+    }
+    let clockTime = clock.now.seconds
+    if clockTime.isFinite {
+      lastTimestamp = max(lastTimestamp, clockTime)
+      return lastTimestamp
+    }
+    return lastTimestamp
+  }
+
+  private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredNode {
+    let wasDirty = subtreeCache.tracker.hasAnyDirty
+    var lowering = LoweringSession(
+      environment: environment,
+      environmentVersion: environmentVersion,
+      focusedNodeID: focusState.focusedNodeID,
+      cache: subtreeCache
+    )
+    if commitMode {
+      subtreeCache.tracker.clearRootDirty()
+    }
+    let tracker = subtreeCache.tracker
+
+    let lowered = environment.withActive {
+      withObservationTracking(options: .didSet) {
+        lowering.lowerView(root, path: .root, overlayPatch: nil)
+      } onChange: { [weak tracker] _ in
+        tracker?.markRootDirty()
+      }
+    }
+
+    if commitMode {
+      subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
+    } else if wasDirty {
+      subtreeCache.tracker.restoreRootDirty()
+    }
+
+    if lowered.count == 1 {
+      return lowered[0]
+    }
+    var windowPatch = StylePatch()
+    windowPatch.layout.display = .flex
+    windowPatch.layout.direction = .column
+    windowPatch.layout.width = .points(environment.viewportSize.x)
+    windowPatch.layout.height = .points(environment.viewportSize.y)
+    windowPatch.role = .window
+    return lowering.makeContainerNode(
+      path: .root,
+      patch: windowPatch,
+      provenance: SourceProvenance(),
+      children: lowered
+    )
+  }
+
+  private func collectTables(from node: LoweredNode, liveNodeIDs: inout Set<NodeID>) {
+    let id = node.descriptor.id
+    liveNodeIDs.insert(id)
+    if let action = node.action {
+      actionsByNodeID[id] = action
+    }
+    if let key = node.descriptor.key {
+      keyToNodeID[key] = id
+    }
+    for child in node.children {
+      collectTables(from: child, liveNodeIDs: &liveNodeIDs)
+    }
+  }
+
+  private func pruneStaleHoveredNodes(keeping liveNodeIDs: Set<NodeID>) {
+    hoveredNodeIDs = hoveredNodeIDs.filter { id in
+      liveNodeIDs.contains(id) && actionsByNodeID[id]?.onHover != nil
+        && actionsByNodeID[id]?.disabled != true
+    }
+  }
+
+  private func buildSemanticTree(from rootNode: LoweredNode) -> SemanticTree {
+    var map: [SemanticNodeID: SemanticNode] = [:]
+    collectSemanticNodes(rootNode, into: &map)
+    return SemanticTree(
+      rootID: rootNode.semantic.id,
+      focusedID: focusState.focusedNodeID,
+      nodes: map
+    )
+  }
+
+  private func collectSemanticNodes(
+    _ node: LoweredNode,
+    into map: inout [SemanticNodeID: SemanticNode]
+  ) {
+    let spec = node.semantic
+    let bounds = session.lastLayoutRect(for: node.descriptor.id) ?? .zero
+    map[spec.id] = SemanticNode(
+      id: spec.id,
+      key: spec.key,
+      role: spec.role,
+      label: spec.label,
+      value: spec.value,
+      description: spec.description,
+      bounds: bounds,
+      states: spec.states,
+      supportedActions: spec.supportedActions,
+      liveRegion: spec.liveRegion,
+      setIndex: spec.setIndex,
+      setSize: spec.setSize,
+      textSelection: spec.textSelection,
+      provenance: spec.provenance,
+      children: spec.childIDs
+    )
+    for child in node.children {
+      collectSemanticNodes(child, into: &map)
+    }
+  }
+}

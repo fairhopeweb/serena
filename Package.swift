@@ -33,6 +33,10 @@ let package = Package(
     .library(name: "SerenaGPU", targets: ["SerenaGPU"]),
     .library(name: "SerenaText", targets: ["SerenaText"]),
     .library(name: "SerenaRuntime", targets: ["SerenaRuntime"]),
+    .library(name: "SerenaA11y", targets: ["SerenaA11y"]),
+    .library(name: "SerenaEdit", targets: ["SerenaEdit"]),
+    .library(name: "SerenaHost", targets: ["SerenaHost"]),
+    .library(name: "SerenaUI", targets: ["SerenaUI"]),
   ],
   dependencies: [],
   targets: [
@@ -89,6 +93,39 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
+    // MARK: - Phase 3: Accessibility, rich text editing, & cross-platform host shell
+
+    .target(
+      name: "SerenaA11y",
+      dependencies: ["SerenaCore", "SerenaLayout"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaEdit",
+      dependencies: ["SerenaCore", "SerenaText"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaHost",
+      dependencies: ["SerenaCore", "SerenaLayout", "SerenaRuntime"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaUI",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaRender",
+        "SerenaText",
+        "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaEdit",
+        "SerenaHost",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+
     // MARK: - Umbrella framework module
 
     .target(
@@ -102,6 +139,10 @@ let package = Package(
         "SerenaGPU",
         "SerenaText",
         "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaEdit",
+        "SerenaHost",
+        "SerenaUI",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -146,7 +187,43 @@ let package = Package(
     .testTarget(
       name: "SerenaRuntimeTests",
       dependencies: [
-        "SerenaRuntime", "SerenaRef", "SerenaText", "SerenaGPU", "SerenaLayout", "SerenaMotion",
+        "SerenaRuntime",
+        "SerenaRef",
+        "SerenaText",
+        "SerenaGPU",
+        "SerenaLayout",
+        "SerenaMotion",
+        "SerenaCore",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaA11yTests",
+      dependencies: ["SerenaA11y", "SerenaLayout", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaEditTests",
+      dependencies: ["SerenaEdit", "SerenaText", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaHostTests",
+      dependencies: ["SerenaHost", "SerenaRuntime", "SerenaLayout", "SerenaCore"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaUITests",
+      dependencies: [
+        "SerenaUI",
+        "SerenaHost",
+        "SerenaEdit",
+        "SerenaA11y",
+        "SerenaRuntime",
+        "SerenaRef",
+        "SerenaText",
+        "SerenaMotion",
+        "SerenaLayout",
         "SerenaCore",
       ],
       swiftSettings: coreSwiftSettings

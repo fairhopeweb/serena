@@ -1,0 +1,306 @@
+public import SerenaA11y
+private import SerenaCore
+private import SerenaEdit
+public import SerenaHost
+public import SerenaRuntime
+
+extension SerenaAppHost {
+  /// Routes a platform `HostEvent` to pointer hit-testing, `FocusStateMachine`, `TextEdit`, IME,
+  /// scroll physics, or environment state.
+  public func dispatch(_ event: HostEvent, at timestamp: Double? = nil) async throws {
+    let resolvedTime = resolveTimestamp(timestamp ?? eventTimestamp(event))
+    switch event {
+    case .pointer(let pointer):
+      await handlePointer(pointer)
+    case .key(let key):
+      handleKey(key, at: resolvedTime)
+    case .scroll(let scroll):
+      try await handleScroll(scroll, at: resolvedTime)
+    case .ime(let ime):
+      handleIME(ime, at: resolvedTime)
+    case .resize(let width, let height):
+      environment.viewportSize = SIMD2(
+        width.isFinite ? max(width, 0) : 0,
+        height.isFinite ? max(height, 0) : 0
+      )
+      environmentVersion &+= 1
+      subtreeCache.invalidateAll()
+    case .scaleChange(let newScale):
+      if newScale.isFinite && newScale > 0 {
+        scale = min(max(newScale, 0.25), 16.0)
+        environmentVersion &+= 1
+        subtreeCache.invalidateAll()
+      }
+    case .focusChange(let isWindowFocused):
+      if !isWindowFocused {
+        _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+        clearHoverState()
+        stepFocus(.blur)
+      }
+    case .closeRequested:
+      isCloseRequested = true
+    case .themeChange(let hostTheme):
+      setTheme(.preset(for: ColorScheme(hostTheme)))
+    }
+  }
+
+  /// Triggers an accessibility/agent `SemanticAction` on the node matching stable author `key`.
+  @discardableResult
+  public func invokeSemanticAction(
+    _ action: SemanticAction,
+    on key: String,
+    value: String? = nil
+  ) async -> Bool {
+    guard let nodeID = keyToNodeID[key] else {
+      return false
+    }
+    return await invokeSemanticAction(action, on: nodeID, value: value)
+  }
+
+  /// Triggers an accessibility/agent `SemanticAction` on `semanticID`.
+  @discardableResult
+  public func invokeSemanticAction(
+    _ action: SemanticAction,
+    on semanticID: SemanticNodeID,
+    value: String? = nil
+  ) async -> Bool {
+    await invokeSemanticAction(action, on: NodeID(semanticID.rawValue), value: value)
+  }
+
+  /// Triggers an accessibility/agent `SemanticAction` on `nodeID`.
+  @discardableResult
+  public func invokeSemanticAction(
+    _ action: SemanticAction,
+    on nodeID: NodeID,
+    value: String? = nil
+  ) async -> Bool {
+    let semanticID = SemanticNodeID(nodeID.rawValue)
+    guard semanticTree.node(for: semanticID) != nil else {
+      return false
+    }
+    if action == .blur {
+      guard focusState.focusedNodeID == semanticID else { return false }
+      stepFocus(.blur)
+      return true
+    }
+    if action == .scrollIntoView {
+      return semanticTree.isVisible(semanticID) && isWithinActiveModalScope(semanticID)
+    }
+    guard isEffectivelyInteractive(semanticID) else {
+      return false
+    }
+    switch action {
+    case .press, .select:
+      guard let record = actionsByNodeID[nodeID], !record.disabled,
+        let onPress = record.onPress
+      else {
+        return false
+      }
+      onPress()
+      return true
+    case .focus:
+      stepFocus(.focus(semanticID))
+      return focusState.focusedNodeID == semanticID
+    case .setValue:
+      guard let value, let binding = actionsByNodeID[nodeID]?.textEditBinding else {
+        return false
+      }
+      applyTextCommands([.selectAll, .insertText(value)], to: binding, nodeID: nodeID, at: nil)
+      return true
+    default:
+      return false
+    }
+  }
+
+  // MARK: - Interactivity & Modal Scope Barriers
+
+  internal func isWithinActiveModalScope(_ semanticID: SemanticNodeID) -> Bool {
+    guard let activeScope = focusState.activeScopeID else {
+      return true
+    }
+    return semanticTree.isInSubtree(
+      semanticID,
+      of: activeScope,
+      skipHiddenSubtrees: true,
+      skipDisabledSubtrees: true
+    )
+  }
+
+  internal func isEffectivelyInteractive(_ semanticID: SemanticNodeID) -> Bool {
+    semanticTree.isInteractive(semanticID) && isWithinActiveModalScope(semanticID)
+  }
+
+  internal func stepFocus(_ event: FocusEvent) {
+    let priorFocus = focusState.focusedNodeID
+    _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
+    semanticTree.focusedID = focusState.focusedNodeID
+    if focusState.focusedNodeID != priorFocus {
+      cancelActiveIMEIfNeeded(for: priorFocus)
+      subtreeCache.tracker.markRootDirty()
+    }
+  }
+
+  /// Filters paint-order hits front-to-back, stopping at disabled controls and modal barriers.
+  private func effectiveHits(from hits: [PickHit]) -> [PickHit] {
+    let activeModal = focusState.activeScopeID
+    var allowed: [PickHit] = []
+    allowed.reserveCapacity(hits.count)
+    for hit in hits {
+      let semID = SemanticNodeID(hit.nodeID.rawValue)
+      guard let semNode = semanticTree.node(for: semID) else {
+        continue
+      }
+      if let activeModal,
+        !semanticTree.isInSubtree(semID, of: activeModal, skipHiddenSubtrees: true)
+      {
+        break
+      }
+      if !semanticTree.isInteractive(semID) {
+        break
+      }
+      allowed.append(hit)
+      if semNode.isModalScope {
+        break
+      }
+    }
+    return allowed
+  }
+
+  // MARK: - Pointer & Scroll Routing
+
+  private func eventTimestamp(_ event: HostEvent) -> Double? {
+    switch event {
+    case .pointer(let p): return p.timestamp > 0 ? p.timestamp : nil
+    case .key(let k): return k.timestamp > 0 ? k.timestamp : nil
+    case .scroll(let s): return s.timestamp > 0 ? s.timestamp : nil
+    default: return nil
+    }
+  }
+
+  private func handlePointer(_ pointer: PointerEvent) async {
+    let result = await session.pipeline.pick(at: pointer.position)
+    let activeHits = effectiveHits(from: result.hits)
+    updateHoverState(for: pointer.phase, hits: activeHits)
+
+    switch pointer.phase {
+    case .down:
+      handlePointerDown(pointer, hits: activeHits)
+    case .moved:
+      _ = DragMachine.step(
+        state: &dragState,
+        sequence: &dragSequence,
+        event: .pointerMove(position: pointer.position)
+      )
+    case .up:
+      handlePointerUp(pointer, hits: activeHits)
+    case .cancelled:
+      _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+    case .entered, .exited:
+      break
+    }
+  }
+
+  private func handlePointerDown(_ pointer: PointerEvent, hits: [PickHit]) {
+    var focusTarget: NodeID?
+    var pressTarget: NodeID?
+    for hit in hits {
+      let semID = SemanticNodeID(hit.nodeID.rawValue)
+      guard let semNode = semanticTree.node(for: semID) else { continue }
+      if focusTarget == nil && semNode.isFocusable {
+        focusTarget = hit.nodeID
+      }
+      if pressTarget == nil, let record = actionsByNodeID[hit.nodeID],
+        !record.disabled && record.onPress != nil
+      {
+        pressTarget = hit.nodeID
+      }
+      if actionsByNodeID[hit.nodeID]?.textEditBinding != nil
+        || (focusTarget != nil && pressTarget != nil)
+      {
+        break
+      }
+    }
+
+    if let focusTarget {
+      stepFocus(.focus(SemanticNodeID(focusTarget.rawValue)))
+    } else if focusState.activeScopeID == nil {
+      stepFocus(.blur)
+    }
+
+    let button = pointer.button ?? .primary
+    if let pressTarget {
+      _ = DragMachine.step(
+        state: &dragState,
+        sequence: &dragSequence,
+        event: .pointerDown(nodeID: pressTarget, position: pointer.position, button: button)
+      )
+    }
+  }
+
+  private func handlePointerUp(_ pointer: PointerEvent, hits: [PickHit]) {
+    let button = pointer.button ?? .primary
+    let effects = DragMachine.step(
+      state: &dragState,
+      sequence: &dragSequence,
+      event: .pointerUp(position: pointer.position, button: button)
+    )
+    effects.forEachEffect { effect in
+      guard case .clicked(let nodeID, _, let clickedButton) = effect,
+        clickedButton == .primary,
+        hits.contains(where: { $0.nodeID == nodeID }),
+        isEffectivelyInteractive(SemanticNodeID(nodeID.rawValue)),
+        let record = actionsByNodeID[nodeID],
+        !record.disabled
+      else {
+        return
+      }
+      record.onPress?()
+    }
+  }
+
+  private func updateHoverState(for phase: PointerPhase, hits: [PickHit]) {
+    if phase == .exited || phase == .cancelled {
+      clearHoverState()
+      return
+    }
+    let nextHovered = Set(
+      hits.map(\.nodeID).filter { id in
+        actionsByNodeID[id]?.onHover != nil && actionsByNodeID[id]?.disabled != true
+      }
+    )
+    for exited in hoveredNodeIDs where !nextHovered.contains(exited) {
+      actionsByNodeID[exited]?.onHover?(false)
+    }
+    for entered in nextHovered where !hoveredNodeIDs.contains(entered) {
+      actionsByNodeID[entered]?.onHover?(true)
+    }
+    hoveredNodeIDs = nextHovered
+  }
+
+  private func clearHoverState() {
+    for exited in hoveredNodeIDs {
+      actionsByNodeID[exited]?.onHover?(false)
+    }
+    hoveredNodeIDs.removeAll(keepingCapacity: true)
+  }
+
+  private func handleScroll(_ scroll: ScrollEvent, at timestamp: Double) async throws {
+    let result = await session.pipeline.pick(at: scroll.position)
+    for hit in effectiveHits(from: result.hits) {
+      let semID = SemanticNodeID(hit.nodeID.rawValue)
+      guard isEffectivelyInteractive(semID) else { continue }
+      if let record = actionsByNodeID[hit.nodeID], record.scrollEnabled {
+        if let virtualScroll = record.onVirtualScroll {
+          virtualScroll(scroll.delta.y)
+          return
+        }
+        await session.pipeline.scroll(
+          nodeID: hit.nodeID,
+          delta: SIMD2(Double(scroll.delta.x), Double(scroll.delta.y))
+        )
+        _ = try await session.pipeline.renderFrame(at: timestamp, recordTrace: false)
+        return
+      }
+    }
+  }
+}
