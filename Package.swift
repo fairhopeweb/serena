@@ -90,7 +90,7 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
     .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
-    .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.1"),
+    .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
   targets: [
     // MARK: - Zero-dependency foundation layers
