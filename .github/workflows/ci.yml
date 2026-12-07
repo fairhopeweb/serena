@@ -13,6 +13,7 @@ jobs:
   linux:
     name: Linux (Swift 6.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     container:
       image: swift:6.4
     steps:
@@ -67,6 +68,7 @@ jobs:
   macos:
     name: macOS (Xcode 27 / Swift 6.4 + SerenaMetal + BundledWGPU)
     runs-on: xcode-27
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -96,6 +98,7 @@ jobs:
   windows:
     name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -132,10 +135,13 @@ jobs:
           swift --version
 
       - name: Verify --disable-default-traits core build on Windows
-        run: swift build --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
+        run: swift build --jobs 2 --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
 
       - name: Build (bundled SE-0482 deps)
-        run: swift build
+        run: swift build --jobs 2
 
-      - name: Test
-        run: swift test
+      - name: Build tests (bundled SE-0482 deps)
+        run: swift build --jobs 2 --build-tests
+
+      - name: Run tests
+        run: swift test --skip-build
