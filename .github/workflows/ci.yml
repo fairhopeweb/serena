@@ -22,7 +22,7 @@ jobs:
         run: swift --version
 
       - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Package.swift
+        run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
 
       - name: Install Vulkan software driver (Lavapipe ICD only — zero fetch scripts!)
         run: |

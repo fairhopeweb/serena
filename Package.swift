@@ -55,6 +55,8 @@ let package = Package(
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
+    .executable(name: "serena", targets: ["serena"]),
+    .plugin(name: "SerenaPlugin", targets: ["SerenaPlugin"]),
     .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
     .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
     .executable(name: "serena-studio", targets: ["SerenaStudio"]),
@@ -422,6 +424,7 @@ let package = Package(
         "SerenaRender",
         "SerenaRef",
         "SerenaGPU",
+        "SerenaImage",
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaHost",
@@ -486,8 +489,30 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Sample Apps & Benchmarks
+    // MARK: - CLI, Command Plugin, & Sample Apps
 
+    .executableTarget(
+      name: "serena",
+      dependencies: ["SerenaTooling", "SerenaCore"],
+      path: "Sources/SerenaCLI",
+      swiftSettings: coreSwiftSettings
+    ),
+    .plugin(
+      name: "SerenaPlugin",
+      capability: .command(
+        intent: .custom(
+          verb: "serena",
+          description: "Package and manage Serena apps (defaults to `package`)."
+        ),
+        permissions: [
+          .writeToPackageDirectory(
+            reason: "Write packaged app bundles into the package output directory."
+          )
+        ]
+      ),
+      dependencies: ["serena"],
+      path: "Plugins/SerenaPlugin"
+    ),
     .executableTarget(
       name: "SerenaShowcase",
       dependencies: ["Serena"],

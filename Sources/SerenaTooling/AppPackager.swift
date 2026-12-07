@@ -1,0 +1,470 @@
+private import SerenaInspector
+
+/// Summary returned by `AppPackager.package(_:)` describing the generated distribution artifact.
+public struct PackageResult: Sendable, Equatable {
+  public let productName: String
+  public let format: PackageFormat
+  public let artifactPath: String
+  public let binarySizeBytes: Int64
+  public let copiedResourceBundles: [String]
+  public let embeddedLibraries: [String]
+  public let auditReport: DynamicDependencyAuditReport?
+  public let signed: Bool
+  public let verified: Bool
+  public let dryRunPlan: [String]
+
+  public init(
+    productName: String,
+    format: PackageFormat,
+    artifactPath: String,
+    binarySizeBytes: Int64 = 0,
+    copiedResourceBundles: [String] = [],
+    embeddedLibraries: [String] = [],
+    auditReport: DynamicDependencyAuditReport? = nil,
+    signed: Bool = false,
+    verified: Bool = false,
+    dryRunPlan: [String] = []
+  ) {
+    self.productName = productName
+    self.format = format
+    self.artifactPath = artifactPath
+    self.binarySizeBytes = binarySizeBytes
+    self.copiedResourceBundles = copiedResourceBundles
+    self.embeddedLibraries = embeddedLibraries
+    self.auditReport = auditReport
+    self.signed = signed
+    self.verified = verified
+    self.dryRunPlan = dryRunPlan
+  }
+}
+
+/// Resolved product metadata and target paths shared between `AppPackager` orchestration and
+/// platform packagers.
+internal struct ResolvedPackageContext: Sendable {
+  internal let options: PackageOptions
+  internal let productName: String
+  internal let displayName: String
+  internal let bundleIdentifier: String
+  internal let artifactPath: String
+}
+
+/// Cross-platform standalone application packager driving `serena package` across macOS, Linux,
+/// and Windows.
+public struct AppPackager: Sendable {
+  public init() {}
+
+  /// Builds (or consumes `--binary`), stages, optionally strips/signs/notarizes, and verifies a
+  /// standalone Serena distribution artifact.
+  public static func package(
+    _ options: PackageOptions
+  ) async throws(PackageError) -> PackageResult {
+    try options.validate()
+    let context = try await Self.resolveContext(for: options)
+
+    if options.dryRun {
+      let plan = Self.buildDryRunPlan(for: context)
+      return PackageResult(
+        productName: context.productName,
+        format: options.format,
+        artifactPath: context.artifactPath,
+        dryRunPlan: plan
+      )
+    }
+
+    try Self.validateHostCompatibility(for: options)
+    let acquired = try await Self.acquireBinary(for: context)
+    defer {
+      for tempPath in acquired.cleanupPaths {
+        try? PackageFileSystem.removeItemIfExists(at: tempPath)
+      }
+    }
+
+    let resourceBundles = Self.discoverResourceBundles(in: acquired.resourceSearchDir)
+    return try await Self.packageForFormat(
+      context: context,
+      binaryPath: acquired.binaryPath,
+      resourceBundles: resourceBundles
+    )
+  }
+
+  /// Extracts executable product names from `swift package dump-package` JSON output.
+  public static func parseExecutableProducts(
+    fromDumpPackageJSON jsonText: String
+  ) throws(PackageError) -> [String] {
+    let root: JSONValue
+    do {
+      root = try JSONValue.parse(jsonText)
+    } catch {
+      throw .manifestParseFailed(reason: String(describing: error))
+    }
+
+    var products: [String] = []
+    if let productItems = root["products"]?.arrayValue {
+      for item in productItems {
+        if item["type"]?["executable"] != nil, let name = item["name"]?.stringValue {
+          products.append(name)
+        }
+      }
+    }
+    if !products.isEmpty {
+      return products
+    }
+
+    var targets: [String] = []
+    if let targetItems = root["targets"]?.arrayValue {
+      for item in targetItems where item["type"]?.stringValue == "executable" {
+        if let name = item["name"]?.stringValue {
+          targets.append(name)
+        }
+      }
+    }
+    return targets
+  }
+
+  /// Derives a sanitized reverse-DNS bundle identifier from `productName`.
+  public static func defaultBundleIdentifier(for productName: String) -> String {
+    var segment = ""
+    var previousWasDash = false
+    for byte in productName.utf8 {
+      let lower: UInt8 = (byte >= 0x41 && byte <= 0x5A) ? (byte + 32) : byte
+      let isAlphaNum =
+        (lower >= 0x30 && lower <= 0x39) || (lower >= 0x61 && lower <= 0x7A)
+      if isAlphaNum {
+        segment.unicodeScalars.append(Unicode.Scalar(lower))
+        previousWasDash = false
+      } else if !previousWasDash && !segment.isEmpty {
+        segment.append("-")
+        previousWasDash = true
+      }
+    }
+    while segment.hasSuffix("-") {
+      segment.removeLast()
+    }
+    let cleanSegment = segment.isEmpty ? "app" : segment
+    return "dev.serena.\(cleanSegment)"
+  }
+}
+
+extension AppPackager {
+  private struct AcquiredBinary: Sendable {
+    let binaryPath: String
+    let resourceSearchDir: String
+    let cleanupPaths: [String]
+  }
+
+  internal static var hostName: String {
+    #if os(macOS)
+      return "macOS"
+    #elseif os(Windows)
+      return "Windows"
+    #else
+      return "Linux"
+    #endif
+  }
+
+  internal static var hostArchLabel: String {
+    #if arch(arm64)
+      return "aarch64"
+    #else
+      return "x86_64"
+    #endif
+  }
+
+  internal static func resolveContext(
+    for options: PackageOptions
+  ) async throws(PackageError) -> ResolvedPackageContext {
+    let productName = try await Self.resolveProductName(for: options)
+    let displayName = options.displayName ?? productName
+    try PackageOptions.validateSafeName(displayName, field: "display name")
+
+    let bundleID = options.bundleIdentifier ?? Self.defaultBundleIdentifier(for: productName)
+    try PackageOptions.validateBundleIdentifier(bundleID)
+
+    let artifactPath = Self.resolveArtifactPath(
+      format: options.format,
+      outputDirectory: options.outputDirectory,
+      productName: productName,
+      displayName: displayName
+    )
+    return ResolvedPackageContext(
+      options: options,
+      productName: productName,
+      displayName: displayName,
+      bundleIdentifier: bundleID,
+      artifactPath: artifactPath
+    )
+  }
+
+  private static func resolveProductName(
+    for options: PackageOptions
+  ) async throws(PackageError) -> String {
+    if let explicit = options.product {
+      return explicit
+    }
+    if let prebuilt = options.prebuiltBinaryPath {
+      var base = PackageFileSystem.lastPathComponent(of: prebuilt)
+      if base.lowercased().hasSuffix(".exe") && base.count > 4 {
+        base = String(base.dropLast(4))
+      }
+      try PackageOptions.validateSafeName(base, field: "product name")
+      return base
+    }
+    let dump = try await PackageCommandRunner.run(
+      "swift",
+      arguments: ["package", "--package-path", options.packagePath, "dump-package"]
+    )
+    let executables = try Self.parseExecutableProducts(fromDumpPackageJSON: dump.stdout)
+    if executables.isEmpty {
+      throw .noExecutableProduct(packagePath: options.packagePath)
+    }
+    if executables.count > 1 {
+      throw .ambiguousExecutableProducts(products: executables)
+    }
+    let detected = executables[0]
+    try PackageOptions.validateSafeName(detected, field: "product name")
+    return detected
+  }
+
+  private static func resolveArtifactPath(
+    format: PackageFormat,
+    outputDirectory: String,
+    productName: String,
+    displayName: String
+  ) -> String {
+    let filename: String
+    switch format {
+    case .singleBinary:
+      #if os(Windows)
+        filename =
+          productName.lowercased().hasSuffix(".exe") ? productName : "\(productName).exe"
+      #else
+        filename = productName
+      #endif
+    case .app:
+      filename = "\(displayName).app"
+    case .dmg:
+      filename = "\(displayName).dmg"
+    case .tarball:
+      filename = "\(displayName)-linux-\(Self.hostArchLabel).tar.gz"
+    case .appImage:
+      filename = "\(displayName)-\(Self.hostArchLabel).AppImage"
+    case .portableWin:
+      filename = "\(displayName)-windows-x86_64"
+    }
+    return PackageFileSystem.joinPath(outputDirectory, filename)
+  }
+
+  private static func validateHostCompatibility(
+    for options: PackageOptions
+  ) throws(PackageError) {
+    #if !os(macOS)
+      if options.universal {
+        throw .invalidConfiguration("--universal is only supported on macOS hosts")
+      }
+      if options.notarizeProfile != nil {
+        throw .invalidConfiguration("--notarize-profile is only supported on macOS hosts")
+      }
+      if options.format == .app || options.format == .dmg {
+        throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
+      }
+    #endif
+
+    #if !os(Linux)
+      if (options.format == .tarball || options.format == .appImage)
+        && options.prebuiltBinaryPath == nil
+      {
+        throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
+      }
+    #endif
+
+    #if !os(Windows)
+      if options.format == .portableWin && options.prebuiltBinaryPath == nil {
+        throw .unsupportedFormatForHost(format: .portableWin, host: Self.hostName)
+      }
+    #endif
+
+    if options.notarizeProfile != nil {
+      guard options.format == .app || options.format == .dmg else {
+        throw .invalidConfiguration(
+          "--notarize-profile is only supported for 'app' and 'dmg' formats"
+        )
+      }
+      guard case .identity = options.sign else {
+        throw .invalidConfiguration(
+          "--notarize-profile requires a Developer ID signing identity via --sign <identity>"
+        )
+      }
+    }
+  }
+
+  private static func acquireBinary(
+    for context: ResolvedPackageContext
+  ) async throws(PackageError) -> AcquiredBinary {
+    let options = context.options
+    if let prebuilt = options.prebuiltBinaryPath {
+      guard PackageFileSystem.isRegularFile(at: prebuilt) else {
+        throw .binaryNotFound(path: prebuilt)
+      }
+      return AcquiredBinary(
+        binaryPath: prebuilt,
+        resourceSearchDir: PackageFileSystem.parentDirectory(of: prebuilt),
+        cleanupPaths: []
+      )
+    }
+
+    if options.universal {
+      return try await Self.buildUniversalMacOSBinary(context: context)
+    }
+    return try await Self.buildSingleArchBinary(context: context)
+  }
+
+  private static func buildSingleArchBinary(
+    context: ResolvedPackageContext
+  ) async throws(PackageError) -> AcquiredBinary {
+    let options = context.options
+    var buildArgs = [
+      "build",
+      "--package-path",
+      options.packagePath,
+      "-c",
+      "release",
+      "--product",
+      context.productName,
+    ]
+    var showPathArgs = [
+      "build",
+      "--package-path",
+      options.packagePath,
+      "-c",
+      "release",
+    ]
+    #if os(Linux)
+      if options.staticSwiftStdlib {
+        buildArgs.append("--static-swift-stdlib")
+        showPathArgs.append("--static-swift-stdlib")
+      }
+    #elseif os(Windows)
+      if options.guiSubsystem {
+        buildArgs.append(contentsOf: [
+          "-Xlinker", "/SUBSYSTEM:WINDOWS",
+          "-Xlinker", "/ENTRY:mainCRTStartup",
+        ])
+      }
+    #endif
+    showPathArgs.append("--show-bin-path")
+
+    _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
+    let binPathOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
+    let binDir = PackageCommandRunner.trimASCIIWhitespace(binPathOut.stdout)
+
+    #if os(Windows)
+      let execName =
+        context.productName.lowercased().hasSuffix(".exe")
+        ? context.productName
+        : "\(context.productName).exe"
+    #else
+      let execName = context.productName
+    #endif
+
+    let builtPath = PackageFileSystem.joinPath(binDir, execName)
+    guard PackageFileSystem.isRegularFile(at: builtPath) else {
+      throw .binaryNotFound(path: builtPath)
+    }
+    return AcquiredBinary(
+      binaryPath: builtPath,
+      resourceSearchDir: binDir,
+      cleanupPaths: []
+    )
+  }
+
+  private static func buildUniversalMacOSBinary(
+    context: ResolvedPackageContext
+  ) async throws(PackageError) -> AcquiredBinary {
+    let options = context.options
+    let triples = ["arm64-apple-macosx", "x86_64-apple-macosx"]
+    var slicePaths: [String] = []
+    var primaryBinDir = ""
+
+    for triple in triples {
+      let buildArgs = [
+        "build",
+        "--package-path",
+        options.packagePath,
+        "-c",
+        "release",
+        "--triple",
+        triple,
+        "--product",
+        context.productName,
+      ]
+      _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
+
+      let showPathArgs = [
+        "build",
+        "--package-path",
+        options.packagePath,
+        "-c",
+        "release",
+        "--triple",
+        triple,
+        "--show-bin-path",
+      ]
+      let binOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
+      let binDir = PackageCommandRunner.trimASCIIWhitespace(binOut.stdout)
+      if primaryBinDir.isEmpty {
+        primaryBinDir = binDir
+      }
+      let slice = PackageFileSystem.joinPath(binDir, context.productName)
+      guard PackageFileSystem.isRegularFile(at: slice) else {
+        throw .binaryNotFound(path: slice)
+      }
+      slicePaths.append(slice)
+    }
+
+    try PackageFileSystem.createDirectory(at: options.outputDirectory)
+    let tempUniversal = PackageFileSystem.makeTemporaryPath(
+      in: options.outputDirectory,
+      prefix: "universal-\(context.productName)"
+    )
+    _ = try await PackageCommandRunner.run(
+      "lipo",
+      arguments: ["-create", slicePaths[0], slicePaths[1], "-output", tempUniversal]
+    )
+    return AcquiredBinary(
+      binaryPath: tempUniversal,
+      resourceSearchDir: primaryBinDir,
+      cleanupPaths: [tempUniversal]
+    )
+  }
+
+  internal static func discoverResourceBundles(in directory: String) -> [String] {
+    guard let entries = try? PackageFileSystem.contentsOfDirectory(at: directory) else {
+      return []
+    }
+    var bundles: [String] = []
+    for entry in entries {
+      guard entry.hasSuffix(".bundle") || entry.hasSuffix(".resources") else {
+        continue
+      }
+      let fullPath = PackageFileSystem.joinPath(directory, entry)
+      if PackageFileSystem.isDirectory(at: fullPath) {
+        bundles.append(fullPath)
+      }
+    }
+    return bundles
+  }
+
+  internal static func copyResourceBundles(
+    _ bundlePaths: [String],
+    into destinationDir: String
+  ) throws(PackageError) -> [String] {
+    var copiedNames: [String] = []
+    for bundlePath in bundlePaths {
+      let name = PackageFileSystem.lastPathComponent(of: bundlePath)
+      let destination = PackageFileSystem.joinPath(destinationDir, name)
+      try PackageFileSystem.copyItem(from: bundlePath, to: destination, overwrite: true)
+      copiedNames.append(name)
+    }
+    return copiedNames
+  }
+}
