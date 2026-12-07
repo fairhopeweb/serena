@@ -135,13 +135,13 @@ jobs:
           swift --version
 
       - name: Verify --disable-default-traits core build on Windows
-        run: swift build --jobs 2 --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
+        run: swift build --build-system native --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
 
       - name: Build (bundled SE-0482 deps)
-        run: swift build --jobs 2
+        run: swift build --build-system native
 
       - name: Build tests (bundled SE-0482 deps)
-        run: swift build --jobs 2 --build-tests
+        run: swift build --build-system native --build-tests
 
       - name: Run tests
-        run: swift test --skip-build
+        run: swift test --build-system native --skip-build

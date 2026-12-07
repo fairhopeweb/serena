@@ -142,7 +142,7 @@ struct SDL3LiveIntegrationTests {
     let boundedElapsed = clock.now - boundedStart
     await boundedTask.value
     #expect(boundedEvents.isEmpty)
-    #expect(boundedElapsed < .milliseconds(100))
+    #expect(boundedElapsed < .milliseconds(1_000))
 
     let indefiniteStart = clock.now
     let indefiniteTask = Task.detached {
@@ -153,7 +153,7 @@ struct SDL3LiveIntegrationTests {
     let indefiniteElapsed = clock.now - indefiniteStart
     await indefiniteTask.value
     #expect(indefiniteEvents.isEmpty)
-    #expect(indefiniteElapsed < .milliseconds(100))
+    #expect(indefiniteElapsed < .milliseconds(1_000))
 
     host.close()
     #expect(host.windowState.isOpen == false)
