@@ -27,104 +27,87 @@ jobs:
 
       - name: Guard zero legacy Apple framework imports & portable FoundationEssentials
         run: |
-          python3 - <<'PY'
-          import pathlib, re, sys
+          find Sources Examples -name '*.swift' -print0 | xargs -0 perl -e '
+            use strict;
+            use warnings;
 
-          import_prefix = (
-              r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
-              r"(?:(?:public|package|internal|private|fileprivate)\s+)?"
-              r"import\s+"
-              r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
-          )
-          forbidden = re.compile(
-              import_prefix
-              + r"(AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Combine|SwiftUI|Dispatch|ObjectiveC|FoundationInternationalization|FoundationNetworking|FoundationXML)\b"
-          )
-          metal_re = re.compile(import_prefix + r"Metal\b")
-          foundation_re = re.compile(import_prefix + r"Foundation\b")
-          if_fe_re = re.compile(r"^\s*#if\s+canImport\(FoundationEssentials\)\s*$")
-          if_metal_re = re.compile(r"^\s*#if\b.*(?<!!)canImport\(Metal\)")
-          if_any_re = re.compile(r"^\s*#if\b")
-          elseif_re = re.compile(r"^\s*#elseif\b")
-          else_re = re.compile(r"^\s*#else\s*$")
-          endif_re = re.compile(r"^\s*#endif\s*$")
+            my $prefix = qr/^\s*(?:\@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?/;
+            my $forbidden = qr/${prefix}(?:AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Combine|SwiftUI|Dispatch|ObjectiveC|FoundationInternationalization|FoundationNetworking|FoundationXML)\b/;
+            my $metal_re = qr/${prefix}Metal\b/;
+            my $foundation_re = qr/${prefix}Foundation\b/;
 
-          def strip_comments_and_strings(text: str):
-              in_block = 0
-              in_multiline = False
-              for lineno, raw in enumerate(text.splitlines(), 1):
-                  i = 0
-                  n = len(raw)
-                  out = []
-                  while i < n:
-                      if in_multiline:
-                          if raw.startswith('"""', i):
-                              in_multiline = False
-                              i += 3
-                          else:
-                              i += 1
-                      elif in_block > 0:
-                          if raw.startswith("/*", i):
-                              in_block += 1
-                              i += 2
-                          elif raw.startswith("*/", i):
-                              in_block -= 1
-                              i += 2
-                          else:
-                              i += 1
-                      else:
-                          if raw.startswith("//", i):
-                              break
-                          if raw.startswith("/*", i):
-                              in_block += 1
-                              i += 2
-                          elif raw.startswith('"""', i):
-                              in_multiline = True
-                              i += 3
-                          else:
-                              out.append(raw[i])
-                              i += 1
-                  yield lineno, "".join(out)
-
-          errors = []
-          for root in ("Sources", "Examples"):
-              for path in sorted(pathlib.Path(root).rglob("*.swift")):
-                  rel = path.as_posix()
-                  stack = []
-                  for lineno, line in strip_comments_and_strings(path.read_text(encoding="utf-8")):
-                      if if_fe_re.match(line):
-                          stack.append("fe_if")
-                      elif if_metal_re.match(line):
-                          stack.append("metal_if")
-                      elif if_any_re.match(line):
-                          stack.append("other")
-                      elif elseif_re.match(line) and stack:
-                          if re.match(r"^\s*#elseif\b.*(?<!!)canImport\(Metal\)", line):
-                              stack[-1] = "metal_if"
-                          elif re.match(r"^\s*#elseif\s+canImport\(FoundationEssentials\)\s*$", line):
-                              stack[-1] = "fe_if"
-                          else:
-                              stack[-1] = "other"
-                      elif else_re.match(line) and stack:
-                          stack[-1] = "fe_else" if stack[-1] == "fe_if" else "other"
-                      elif endif_re.match(line) and stack:
-                          stack.pop()
-                      if forbidden.match(line):
-                          errors.append(f"{rel}:{lineno}: forbidden legacy framework import: {line.strip()}")
-                      if metal_re.match(line):
-                          if not rel.startswith("Sources/SerenaMetal/") or "metal_if" not in stack:
-                              errors.append(
-                                  f"{rel}:{lineno}: import Metal is restricted to Sources/SerenaMetal/ behind #if canImport(Metal)"
-                              )
-                      if foundation_re.match(line) and "fe_else" not in stack:
-                          errors.append(
-                              f"{rel}:{lineno}: bare import Foundation; guard with #if canImport(FoundationEssentials) ... #else"
-                          )
-          if errors:
-              print("\n".join(errors), file=sys.stderr)
-              sys.exit(1)
-          print("Import policy guard passed.")
-          PY
+            my @errors;
+            for my $rel (sort @ARGV) {
+              open my $fh, "<:raw", $rel or die "Cannot read $rel: $!";
+              my $in_block = 0;
+              my $in_multiline = 0;
+              my @stack;
+              my $lineno = 0;
+              while (my $raw = <$fh>) {
+                $lineno++;
+                $raw =~ s/\r?\n\z//;
+                my $out = "";
+                my $i = 0;
+                my $n = length($raw);
+                while ($i < $n) {
+                  if ($in_multiline) {
+                    if (substr($raw, $i, 3) eq q{"""}) { $in_multiline = 0; $i += 3; }
+                    else { $i++; }
+                  } elsif ($in_block > 0) {
+                    if (substr($raw, $i, 2) eq "/*") { $in_block++; $i += 2; }
+                    elsif (substr($raw, $i, 2) eq "*/") { $in_block--; $i += 2; }
+                    else { $i++; }
+                  } else {
+                    if (substr($raw, $i, 2) eq "//") { last; }
+                    if (substr($raw, $i, 2) eq "/*") { $in_block++; $i += 2; }
+                    elsif (substr($raw, $i, 3) eq q{"""}) { $in_multiline = 1; $i += 3; }
+                    else { $out .= substr($raw, $i, 1); $i++; }
+                  }
+                }
+                if ($out =~ /^\s*#if\s+canImport\(FoundationEssentials\)\s*$/) {
+                  push @stack, "fe_if";
+                } elsif ($out =~ /^\s*#if\b.*(?<!!)canImport\(Metal\)/) {
+                  push @stack, "metal_if";
+                } elsif ($out =~ /^\s*#if\b/) {
+                  push @stack, "other";
+                } elsif ($out =~ /^\s*#elseif\b/ && @stack) {
+                  if ($out =~ /^\s*#elseif\b.*(?<!!)canImport\(Metal\)/) {
+                    $stack[-1] = "metal_if";
+                  } elsif ($out =~ /^\s*#elseif\s+canImport\(FoundationEssentials\)\s*$/) {
+                    $stack[-1] = "fe_if";
+                  } else {
+                    $stack[-1] = "other";
+                  }
+                } elsif ($out =~ /^\s*#else\s*$/ && @stack) {
+                  $stack[-1] = ($stack[-1] eq "fe_if") ? "fe_else" : "other";
+                } elsif ($out =~ /^\s*#endif\s*$/ && @stack) {
+                  pop @stack;
+                }
+                if ($out =~ $forbidden) {
+                  (my $trimmed = $out) =~ s/^\s+|\s+$//g;
+                  push @errors, "$rel:$lineno: forbidden legacy framework import: $trimmed";
+                }
+                if ($out =~ $metal_re) {
+                  my $has_metal = grep { $_ eq "metal_if" } @stack;
+                  if ($rel !~ m{^Sources/SerenaMetal/} || !$has_metal) {
+                    push @errors, "$rel:$lineno: import Metal is restricted to Sources/SerenaMetal/ behind #if canImport(Metal)";
+                  }
+                }
+                if ($out =~ $foundation_re) {
+                  my $has_fe_else = grep { $_ eq "fe_else" } @stack;
+                  if (!$has_fe_else) {
+                    push @errors, "$rel:$lineno: bare import Foundation; guard with #if canImport(FoundationEssentials) ... #else";
+                  }
+                }
+              }
+              close $fh;
+            }
+            if (@errors) {
+              print STDERR join("\n", @errors), "\n";
+              exit 1;
+            }
+            print "Import policy guard passed.\n";
+          '
 
       - name: Install Vulkan software driver (Lavapipe ICD)
         run: |
