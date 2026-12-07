@@ -246,7 +246,7 @@ jobs:
       - name: Run Windows core Swift Testing suites
         shell: pwsh
         run: |
-          swift test --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          swift test --scratch-path C:\serena-win-tests --disable-default-traits --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
 
       - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
         shell: pwsh

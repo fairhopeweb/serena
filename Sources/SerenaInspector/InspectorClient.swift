@@ -238,6 +238,10 @@ public final class InspectorClient: Sendable {
           pending.resume(with: .success(reply))
         }
       }
+    } catch let error as ChannelError
+      where error == .ioOnClosedChannel || error == .eof || error == .alreadyClosed
+    {
+      terminalError = InspectorClientError.connectionClosed
     } catch {
       terminalError = error
     }
