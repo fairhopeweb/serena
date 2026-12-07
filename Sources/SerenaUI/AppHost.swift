@@ -29,6 +29,10 @@ public final class SerenaAppHost<Root: View> {
   public internal(set) var isCloseRequested: Bool = false
   /// Optional OS or test clipboard wired to `TextField` copy/cut/paste keyboard shortcuts.
   public var clipboard: (any ClipboardStore)?
+  /// Optional callback invoked when OS file or text drops are dispatched to this host.
+  public var onFileDrop: (@AppActor (FileDropEvent) -> Void)?
+  /// Optional callback invoked when pinch-to-zoom magnification events are dispatched to this host.
+  public var onMagnify: (@AppActor (MagnifyEvent) -> Void)?
 
   internal let subtreeCache = SubtreeCacheStore()
   internal var environmentVersion: UInt64 = 1

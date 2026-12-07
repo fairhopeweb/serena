@@ -16,7 +16,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   public let adapterInfo: WebGPUAdapterInfo
   internal let hardwareRenderer: WebGPURenderer?
   internal var referenceBackend: SerenaRefBackend
-  private var currentFramebuffer: RGBA8Framebuffer
+  internal var currentFramebuffer: RGBA8Framebuffer
   private var layerPlanner: LayerPlanner
   internal var damagePlanner: DamagePlanner
   private var stagingPool: StagingPool
@@ -29,6 +29,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   private var lastSplitTime: SIMD2<Float>
 
   public private(set) var lastFramePlan: GPUFramePlan
+  public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
 
   /// Backwards-compatible initializer: `preferNativeWebGPU: true` uses `.automatic`; `false` uses
   /// `.referenceOnly`.
@@ -109,6 +110,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     self.hasPackedOutlineTexels = false
     self.lastSplitTime = .zero
     self.lastFramePlan = .empty
+    self.lastSubmitTimings = .zero
   }
 
   /// `true` when backed by a live `wgpu-native` hardware/software-Vulkan device.
@@ -265,35 +267,46 @@ extension SerenaGPUBackend {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
+    lastSubmitTimings = .zero
+    let planStart = GPUClock.now()
     let (vpWidth, vpHeight, zeroArea, skipped, plan) = try prepareFrame(
       globals: globals, instances: instances)
+    let planEncodeMs = GPUClock.elapsedMs(since: planStart)
 
-    if !skipped && !zeroArea {
-      let needsCPUOracle = referenceBackend.outlineEvaluator != nil && !hasPackedOutlineTexels
-      if let renderer = hardwareRenderer, !needsCPUOracle {
-        do {
-          currentFramebuffer = try renderer.renderOffscreen(
-            width: vpWidth,
-            height: vpHeight,
-            clearColor: referenceBackend.clearColor,
-            globals: globals,
-            instances: instances,
-            layerPlan: plan.layerPlan,
-            retainedLayerIDs: retainedLayerTargetIDs,
-            keptDraw: plan.keptDraw,
-            variant: variantState.activeVariant,
-            pinnedEnabled: pinnedPipelinesEnabled
-          )
-        } catch {
-          damagePlanner.invalidate()
-          renderer.invalidateRetainedState()
-          stagingPool.retire(completedFence: frameCounter)
-          throw error
-        }
-      } else {
-        referenceBackend.submit(globals: globals, instances: instances)
-        currentFramebuffer = referenceBackend.framebuffer
+    if skipped || zeroArea {
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped)
+      stagingPool.retire(completedFence: frameCounter)
+      return
+    }
+    let needsCPUOracle = referenceBackend.outlineEvaluator != nil && !hasPackedOutlineTexels
+    if let renderer = hardwareRenderer, !needsCPUOracle {
+      do {
+        currentFramebuffer = try renderer.renderOffscreen(
+          width: vpWidth,
+          height: vpHeight,
+          clearColor: referenceBackend.clearColor,
+          globals: globals,
+          instances: instances,
+          layerPlan: plan.layerPlan,
+          retainedLayerIDs: retainedLayerTargetIDs,
+          keptDraw: plan.keptDraw,
+          variant: variantState.activeVariant,
+          pinnedEnabled: pinnedPipelinesEnabled
+        )
+        lastSubmitTimings = renderer.lastSubmitTimings
+      } catch {
+        damagePlanner.invalidate()
+        renderer.invalidateRetainedState()
+        stagingPool.retire(completedFence: frameCounter)
+        throw error
       }
+    } else {
+      lastSubmitTimings = executeSoftwareReference(
+        globals: globals,
+        instances: instances,
+        plan: plan,
+        planEncodeMs: planEncodeMs
+      )
     }
     stagingPool.retire(completedFence: frameCounter)
   }
@@ -303,10 +316,12 @@ extension SerenaGPUBackend {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
+    lastSubmitTimings = .zero
     guard let renderer = hardwareRenderer else {
       throw .hardwareUnavailable("Real WebGPU device is required for surface presentation")
     }
     guard surface.isConfigured && surface.width > 0 && surface.height > 0 else {
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
       return .needsReconfigure
     }
     var surfaceGlobals = globals
@@ -318,6 +333,7 @@ extension SerenaGPUBackend {
       globals: surfaceGlobals, instances: instances)
     defer { stagingPool.retire(completedFence: frameCounter) }
     if zeroArea || (skipped && !surface.needsFreshPresent) {
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped && !zeroArea)
       return .presented
     }
     do {
@@ -335,8 +351,10 @@ extension SerenaGPUBackend {
       switch status {
       case .presented, .suboptimalPresented:
         surface.needsFreshPresent = false
+        lastSubmitTimings = renderer.lastSubmitTimings
       case .skippedOccluded, .needsReconfigure:
         surface.needsFreshPresent = true
+        lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
         damagePlanner.invalidate()
         renderer.invalidateRetainedState()
       }
@@ -358,26 +376,6 @@ extension SerenaGPUBackend {
       ids.insert(target.id)
     }
     return ids
-  }
-
-  /// Compares this backend's current `framebuffer` against a `SerenaRefBackend` oracle.
-  public func verifyParity(
-    against reference: inout SerenaRefBackend,
-    channelTolerance: UInt8 = 0
-  ) -> PixelDiff {
-    PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
-  }
-
-  /// Submits the exact same frame to both `self` and `reference`, returning their `PixelDiff`.
-  public mutating func submitAndVerifyParity(
-    against reference: inout SerenaRefBackend,
-    globals: GlobalsUniform,
-    instances: Span<GPUInstance>,
-    channelTolerance: UInt8 = 0
-  ) throws(SerenaGPUError) -> PixelDiff {
-    try submit(globals: globals, instances: instances)
-    reference.submit(globals: globals, instances: instances)
-    return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
   }
 }
 

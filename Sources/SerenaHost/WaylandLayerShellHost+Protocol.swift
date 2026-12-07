@@ -222,7 +222,7 @@ extension WaylandLayerShellHost {
       state.windowState.needsRedraw = true
     case .closeRequested:
       state.windowState.hasPendingCloseRequest = true
-    case .pointer, .key, .scroll, .ime:
+    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }
   }

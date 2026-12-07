@@ -469,3 +469,15 @@ internal final class SDL3Driver: @unchecked Sendable {
     }
   }
 }
+
+extension SDL3Driver {
+  /// Pushes a pointer-free scalar `SDL3DecodedEvent` onto the live SDL3 event queue via
+  /// `SDL_PushEvent`. Returns `false` for pointer-bearing events or if SDL rejects the push.
+  @discardableResult
+  func pushDecodedEvent(_ event: SDL3DecodedEvent) -> Bool {
+    withExtendedLifetime(box) {
+      guard var raw = unsafe SDL3EventCodec.encodeScalarEvent(event) else { return false }
+      return unsafe procs.pushEvent(&raw)
+    }
+  }
+}

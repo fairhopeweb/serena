@@ -64,8 +64,9 @@ public final class AppSession {
   private var lastSnapshot: RuntimeNodeSnapshot?
   private var lastCommitTimestamp: Double = 0.0
   private var atlasRevision: UInt64 = 0
-  private var lastAtlasRasterizedCount: Int = 0
+  private var lastAtlasRasterizedCount = 0
   private var lastAtlasGeneration: UInt64 = 0
+  internal var pendingLowerMs = 0.0
 
   public init(
     pipeline: RenderPipeline,
@@ -169,7 +170,8 @@ public final class AppSession {
     scale: Float = 1.0,
     at timestamp: Double,
     clearColor overrideClearColor: Color? = nil,
-    animateInsertions: Bool? = nil
+    animateInsertions: Bool? = nil,
+    lowerMs: Double? = nil
   ) async -> UInt64 {
     let sceneCommit = buildCommit(
       root: root,
@@ -177,7 +179,8 @@ public final class AppSession {
       scale: scale,
       at: timestamp,
       clearColor: overrideClearColor,
-      animateInsertions: animateInsertions
+      animateInsertions: animateInsertions,
+      lowerMs: lowerMs
     )
     let id = sceneCommit.commitID
     await pipeline.apply(sceneCommit)
@@ -192,7 +195,8 @@ public final class AppSession {
     scale: Float = 1.0,
     at timestamp: Double,
     clearColor overrideClearColor: Color? = nil,
-    animateInsertions: Bool? = nil
+    animateInsertions: Bool? = nil,
+    lowerMs: Double? = nil
   ) -> SceneCommit {
     let isFirstCommit = commitCount == 0
     commitCount &+= 1
@@ -203,7 +207,10 @@ public final class AppSession {
     lastCommitTimestamp = safeTimestamp
     let resolvedClear = overrideClearColor ?? clearColor
     let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
+    let resolvedLowerMs = lowerMs.map(FrameProfileSample.sanitizeDuration) ?? pendingLowerMs
+    pendingLowerMs = 0.0
 
+    let layoutStart = FrameProfilerClock.now()
     var seenNodeIDs: Set<NodeID> = []
     var preOrderNodeIDs: [NodeID] = []
     var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
@@ -224,6 +231,7 @@ public final class AppSession {
         textByLayoutID: textByLayoutID
       )
     }
+    let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
 
     lastRects.removeAll(keepingCapacity: true)
     var builder = CommitBuilderState()
@@ -257,7 +265,9 @@ public final class AppSession {
       atlasRevision: revision,
       atlasImagePages: imagePages,
       outlineStore: outlineSnapshot,
-      hitEntries: builder.hitEntries
+      hitEntries: builder.hitEntries,
+      lowerMs: resolvedLowerMs,
+      layoutMs: layoutMs
     )
   }
 }
@@ -523,25 +533,5 @@ extension AppSession {
       transition: node.transition ?? .identity,
       layoutCurve: node.motion ?? .instant
     )
-  }
-
-  internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {
-    value.isFinite ? max(value, 0) : 0
-  }
-
-  internal nonisolated static func intersectRect(_ a: LayoutRect, _ b: LayoutRect) -> LayoutRect {
-    guard a.x.isFinite && a.y.isFinite && a.width.isFinite && a.height.isFinite,
-      b.x.isFinite && b.y.isFinite && b.width.isFinite && b.height.isFinite
-    else {
-      return .zero
-    }
-    let x0 = max(a.x, b.x)
-    let y0 = max(a.y, b.y)
-    let x1 = min(a.x + a.width, b.x + b.width)
-    let y1 = min(a.y + a.height, b.y + b.height)
-    if !(x1 > x0) || !(y1 > y0) {
-      return LayoutRect(x: x0, y: y0, width: 0, height: 0)
-    }
-    return LayoutRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
   }
 }

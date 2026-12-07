@@ -19,6 +19,12 @@ _Static_assert(offsetof(SerenaSDLMouseWheelEvent, x) == 24, "SDL_MouseWheelEvent
 _Static_assert(offsetof(SerenaSDLMouseWheelEvent, direction) == 32, "SDL_MouseWheelEvent.direction offset");
 _Static_assert(offsetof(SerenaSDLMouseWheelEvent, mouse_x) == 36, "SDL_MouseWheelEvent.mouse_x offset");
 _Static_assert(offsetof(SerenaSDLUserEvent, code) == 20, "SDL_UserEvent.code offset");
+_Static_assert(sizeof(SerenaSDLDropEvent) == 48, "SDL_DropEvent must be 48 bytes");
+_Static_assert(offsetof(SerenaSDLDropEvent, windowID) == 16, "SDL_DropEvent.windowID offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, x) == 20, "SDL_DropEvent.x offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, y) == 24, "SDL_DropEvent.y offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, source) == 32, "SDL_DropEvent.source offset");
+_Static_assert(offsetof(SerenaSDLDropEvent, data) == 40, "SDL_DropEvent.data offset");
 _Static_assert(sizeof(SerenaSDLRect) == 16, "SDL_Rect must be 16 bytes");
 
 int serena_csdl3_header_abi_marker(void) {

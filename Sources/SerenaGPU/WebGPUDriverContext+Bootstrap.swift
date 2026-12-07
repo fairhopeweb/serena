@@ -277,4 +277,14 @@ extension WebGPUContext {
       return 8_192
     }
   }
+
+  internal static func querySupportsTimestampQueries(
+    box: WebGPULibraryBox,
+    procs: WebGPUNativeProcs,
+    adapter: AdapterHandle
+  ) -> Bool {
+    withExtendedLifetime(box) {
+      unsafe procs.adapterHasFeature(adapter.opaque, WGPUFeatureName_TimestampQuery) != 0
+    }
+  }
 }

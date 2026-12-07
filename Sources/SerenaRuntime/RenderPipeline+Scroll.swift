@@ -318,6 +318,30 @@ extension RenderPipeline {
   }
 }
 
+extension RenderPipeline {
+  internal func stepScrollPhysics(dt: Double) -> Int {
+    var activeCount = 0
+    for nodeID in scrollStates.keys {
+      guard var physics = scrollStates[nodeID] else {
+        continue
+      }
+      if let active = stepAnimatedScroll(nodeID: nodeID, physics: &physics, dt: dt) {
+        scrollStates[nodeID] = physics
+        if active {
+          activeCount += 1
+        }
+        continue
+      }
+      let stepped = physics.step(dt: dt)
+      scrollStates[nodeID] = physics
+      if stepped || physics.isAnimating {
+        activeCount += 1
+      }
+    }
+    return activeCount
+  }
+}
+
 extension AppSession {
   /// Returns live `ScrollGeometry` for `nodeID` sampled on `@RenderActor`.
   public func scrollGeometry(for nodeID: NodeID) async -> ScrollGeometry? {

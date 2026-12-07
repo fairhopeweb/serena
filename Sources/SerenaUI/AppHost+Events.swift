@@ -51,6 +51,12 @@ extension SerenaAppHost {
       notifyWakeNeeded()
     case .themeChange(let hostTheme):
       setTheme(.preset(for: ColorScheme(hostTheme)))
+    case .fileDrop(let drop):
+      onFileDrop?(drop)
+      notifyWakeNeeded()
+    case .magnify(let magnify):
+      onMagnify?(magnify)
+      notifyWakeNeeded()
     }
   }
 

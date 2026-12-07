@@ -224,6 +224,42 @@ public enum HostTheme: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, Ca
   case highContrastDark = 3
 }
 
+/// OS file or text drag-and-drop payload delivered in logical window coordinates.
+public struct FileDropEvent: Sendable, Equatable, Hashable {
+  public var paths: [String]
+  public var text: String?
+  public var position: SIMD2<Float>
+
+  public init(
+    paths: [String] = [],
+    text: String? = nil,
+    position: SIMD2<Float> = .zero
+  ) {
+    self.paths = paths
+    self.text = text
+    self.position = SIMD2(
+      position.x.isFinite ? position.x : 0.0,
+      position.y.isFinite ? position.y : 0.0
+    )
+  }
+}
+
+/// Pinch-to-zoom magnification gesture event in logical window coordinates.
+@frozen
+public struct MagnifyEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var delta: Float
+  public var position: SIMD2<Float>
+
+  @inlinable
+  public init(delta: Float, position: SIMD2<Float> = .zero) {
+    self.delta = delta.isFinite ? delta : 0.0
+    self.position = SIMD2(
+      position.x.isFinite ? position.x : 0.0,
+      position.y.isFinite ? position.y : 0.0
+    )
+  }
+}
+
 /// Unified host event emitted by `PlatformHost.pollEvents()`.
 public enum HostEvent: Sendable, Equatable, Hashable {
   case pointer(PointerEvent)
@@ -235,6 +271,8 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case focusChange(Bool)
   case closeRequested
   case themeChange(HostTheme)
+  case fileDrop(FileDropEvent)
+  case magnify(MagnifyEvent)
 }
 
 /// Portable top-level window creation parameters.

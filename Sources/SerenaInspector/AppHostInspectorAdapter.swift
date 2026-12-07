@@ -69,6 +69,8 @@ public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
     case "trace.export":
       _ = try InspectorAdapterCodec.objectParams(params)
       return await handleTraceExport()
+    case "perf.metrics":
+      return try await handlePerfMetrics(try InspectorAdapterCodec.objectParams(params))
     default:
       throw JSONRPCError.makeMethodNotFound(method)
     }

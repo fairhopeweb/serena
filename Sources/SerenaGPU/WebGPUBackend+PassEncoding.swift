@@ -1,5 +1,5 @@
 public import SerenaRef
-import SerenaRender
+public import SerenaRender
 
 private struct PassSegment {
   let range: Range<Int>
@@ -73,6 +73,26 @@ extension SerenaGPUBackend {
     hardwareRenderer?.invalidateRetainedState()
     hardwareRenderer?.resources.truncateGlyphPages(to: clamped)
     referenceBackend.truncateGlyphPages(to: clamped)
+  }
+
+  /// Compares this backend's current `framebuffer` against a `SerenaRefBackend` oracle.
+  public func verifyParity(
+    against reference: inout SerenaRefBackend,
+    channelTolerance: UInt8 = 0
+  ) -> PixelDiff {
+    PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
+  }
+
+  /// Submits the exact same frame to both `self` and `reference`, returning their `PixelDiff`.
+  public mutating func submitAndVerifyParity(
+    against reference: inout SerenaRefBackend,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    channelTolerance: UInt8 = 0
+  ) throws(SerenaGPUError) -> PixelDiff {
+    try submit(globals: globals, instances: instances)
+    reference.submit(globals: globals, instances: instances)
+    return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
   }
 }
 

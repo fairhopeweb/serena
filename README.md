@@ -4,7 +4,7 @@ A modern, agent-native, GPU-rendered cross-platform UI framework written in **Sw
 
 Serena takes architectural inspiration from [Rune](../rune) — retained tree, 128-byte instanced SDF uber-shader, Windfoil GPU outlines, animations that never re-run view code, and first-class headless agent tooling — while leaning fully into modern **Swift 6.4** (`UniqueArray`, `Span`, `InlineArray`, `Synchronization`, cross-platform `Observation` SE-0506, `@AppActor`/`@RenderActor` concurrency, C23 `#embed`, `swift-syntax` macros, and the Swift-on-Server ecosystem) with **zero legacy Apple UI frameworks** (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, or monolithic `Foundation`).
 
-## Status — Phases 0–11 Complete & Verified
+## Status — Phases 0–12 Complete & Verified
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -20,6 +20,7 @@ Serena takes architectural inspiration from [Rune](../rune) — retained tree, 1
 | **Phase 9** — End-to-End Wiring & Visual Craft | Rich `Text(spans:)` & `Text + Text`, GPU-textured `SerenaUI.Image` & crisp SVG `IconGlyphView`, interactive `TextLayout.hitTest` click/drag/word/line selection, analytic GPU `.clipFade` masks, live `AccessKitLiveDriver` wired into `LiveWindowSession`, and `.preferredTheme(_:)` scoping across `ObservedSubtree` | **Built, Reviewed & Verified** |
 | **Phase 10** — Zero-Setup SwiftPM Binary Distribution | Public SE-0482 `staticLibrary` `.artifactbundle` packages (`swift-cloud/serena-deps` + `swift-cloud/serena-wgpu-deps`), Swift 6.4 traits (`BundledWGPU`, `BundledSDL3`, `BundledAccessKit`), isolated static C bridges (`CSerenaWGPUBridge`, `CSerenaSDL3Bridge`, `CSerenaAccessKitBridge`), 4-tier static-first loaders, zero setup scripts & zero external dylibs | **Built, Reviewed & Verified** |
 | **Phase 11** — SwiftUI-Grade Base Primitives & 1M-Row Variable `List` | `UniqueArray` Fenwick-tree `VariableHeightIndex`, `StickySectionMath`, `ScrollSnapPlanner`, direct GPU `Canvas` & `Shape`s (`Rectangle`, `RoundedRectangle`, `ContinuousRoundedRectangle`, `Circle`, `Capsule`), `zIndex`, 120 Hz GPU sticky `Section` headers, `ScrollView` 2.0 (`ScrollPosition`, `ScrollViewReader`, indicators, snap, geometry observers), 1M-row variable-height `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`, `Binding`/`@Bindable`, `EnvironmentValues`/`@Environment`, `@FocusState`, `.onAppear`/`.onDisappear`/`.task(id:)`, `Group`/`GeometryReader`/`.background`/`.overlay`, `Slider`/`Checkbox`/`RadioGroup`/`Picker`/`Stepper`/`TextEditor`/`SecureField`/`Link`/`Label`/`ProgressView`, and 8-byte CoW `StylePatch` | **Built, Reviewed & Verified** |
+| **Phase 12** — Multi-Window Shell & Live GPU Profiler | Shared `windowID`-keyed `SDL3EventRouter` (zero multi-window starvation), tear-free `METAL_VIEW_RESIZED`, native OS `HostEvent.fileDrop` & `.magnify`, WebGPU `TimestampQuery` probe, zero-alloc 120-frame `FrameProfilerRing`, live `perf.metrics` UDS JSON-RPC endpoint, `serena-bench --gpu-profile`, and empirical Apple Silicon profiling report (`research/09-metal-backend-profile.md`) | **Built, Reviewed & Verified** |
 
 ## Release Benchmark Results (`swift run -c release serena-bench --samples 7 --check-alloc`)
 

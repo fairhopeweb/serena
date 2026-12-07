@@ -80,7 +80,8 @@ public struct PresentedNodePayload: Sendable {
   }
 }
 
-/// Uniquely-owned (`~Copyable`) scene commit transferred linearly from `@AppActor` to `@RenderActor`.
+/// Uniquely-owned (`~Copyable`) scene commit transferred linearly from `@AppActor` to
+/// `@RenderActor`.
 ///
 /// Complements Phase 0's raw `CommitBatch` with full layout targets, retained node payloads,
 /// glyph atlas & Windfoil outline snapshots, image atlas snapshots, and paint-order hit entries.
@@ -98,6 +99,8 @@ public struct SceneCommit: ~Copyable, Sendable {
   public let atlasImagePages: [RGBA8Framebuffer]?
   public let outlineStore: WindfoilOutlineStore?
   public let hitEntries: [HitEntry]
+  public let lowerMs: Double
+  public let layoutMs: Double
 
   public init(
     commitID: UInt64,
@@ -112,7 +115,9 @@ public struct SceneCommit: ~Copyable, Sendable {
     atlasRevision: UInt64 = 0,
     atlasImagePages: [RGBA8Framebuffer]? = nil,
     outlineStore: WindfoilOutlineStore? = nil,
-    hitEntries: [HitEntry] = []
+    hitEntries: [HitEntry] = [],
+    lowerMs: Double = 0.0,
+    layoutMs: Double = 0.0
   ) {
     self.commitID = commitID
     self.timestamp = Self.sanitizeTimestamp(timestamp)
@@ -127,6 +132,8 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.atlasImagePages = atlasImagePages
     self.outlineStore = outlineStore
     self.hitEntries = hitEntries
+    self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
+    self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
   }
 
   internal static func sanitizeViewport(_ viewport: SIMD2<Float>) -> SIMD2<Float> {

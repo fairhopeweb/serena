@@ -410,7 +410,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
       windowState.needsRedraw = true
     case .closeRequested:
       windowState.hasPendingCloseRequest = true
-    case .pointer, .key, .scroll, .ime:
+    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }
   }

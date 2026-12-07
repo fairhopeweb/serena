@@ -78,8 +78,9 @@ extension RenderPipeline {
     backend.invalidateDamage()
   }
 
-  /// Advances `MotionScene` and `ScrollPhysics`, encodes `UniqueArray<GPUInstance>`, and presents
-  /// directly to the attached swapchain surface with zero CPU readback stall.
+  /// Advances `MotionScene` and `ScrollPhysics`, encodes `UniqueArray<GPUInstance>`, presents
+  /// directly to the attached swapchain surface with zero CPU readback stall, and records a
+  /// `FrameProfileSample` into `profilerRing`.
   ///
   /// When no surface is attached, delegates cleanly to `renderFrame(at:recordTrace:)` and returns
   /// `(stats, .presented)`.

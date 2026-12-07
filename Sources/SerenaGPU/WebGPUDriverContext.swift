@@ -74,6 +74,7 @@ internal final class WebGPUContext: @unchecked Sendable {
   let adapterInfo: WebGPUAdapterInfo
   let maxTextureDimension2D: Int
   let supportsDualSourceBlending: Bool
+  let supportsTimestampQueries: Bool
   let errorSink: DeviceErrorSink
 
   init(library: consuming WebGPULoadedLibrary) throws(SerenaGPUError) {
@@ -101,17 +102,22 @@ internal final class WebGPUContext: @unchecked Sendable {
     let maxDim = Self.queryMaxTextureDimension2D(
       box: box, procs: procs, device: handles.device, adapter: handles.adapter
     )
+    let timestampQueries = Self.querySupportsTimestampQueries(
+      box: box, procs: procs, adapter: handles.adapter
+    )
     self.maxTextureDimension2D = maxDim
     self.supportsDualSourceBlending = withExtendedLifetime(box) {
       unsafe procs.deviceHasFeature(handles.device.opaque, WGPUFeatureName_DualSourceBlending) != 0
     }
+    self.supportsTimestampQueries = timestampQueries
     self.adapterInfo = WebGPUAdapterInfo(
       backendKind: baseInfo.backendKind,
       name: queriedName,
       libraryPath: baseInfo.libraryPath,
       supportsDualSourceBlending: self.supportsDualSourceBlending,
       supportsUnifiedMemoryDirectWrite: WebGPUDynamicLoader.isUnifiedMemoryHost,
-      maxTextureDimension2D: maxDim
+      maxTextureDimension2D: maxDim,
+      supportsTimestampQueries: timestampQueries
     )
   }
 

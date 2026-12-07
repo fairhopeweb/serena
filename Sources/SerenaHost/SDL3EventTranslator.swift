@@ -1,15 +1,24 @@
 /// Pure query callbacks injected into `SDL3EventTranslator` for SDL3 events that require
-/// follow-up window or OS state inspection (display scale, system theme, logical window size).
+/// follow-up window or OS state inspection (display scale, system theme, logical/pixel size).
 internal struct SDL3WindowEventQueries: Sendable {
   let queryDisplayScale: @Sendable () -> Float?
   let querySystemTheme: @Sendable () -> Int32?
   let queryWindowSize: @Sendable () -> (width: Int32, height: Int32)?
+  let queryWindowPixelSize: @Sendable () -> (width: Int32, height: Int32)?
 
-  static let none = Self(
-    queryDisplayScale: { nil },
-    querySystemTheme: { nil },
-    queryWindowSize: { nil }
-  )
+  init(
+    queryDisplayScale: @escaping @Sendable () -> Float? = { nil },
+    querySystemTheme: @escaping @Sendable () -> Int32? = { nil },
+    queryWindowSize: @escaping @Sendable () -> (width: Int32, height: Int32)? = { nil },
+    queryWindowPixelSize: @escaping @Sendable () -> (width: Int32, height: Int32)? = { nil }
+  ) {
+    self.queryDisplayScale = queryDisplayScale
+    self.querySystemTheme = querySystemTheme
+    self.queryWindowSize = queryWindowSize
+    self.queryWindowPixelSize = queryWindowPixelSize
+  }
+
+  static let none = Self()
 }
 
 /// Output of translating a single decoded SDL3 event.
@@ -24,10 +33,13 @@ internal struct SDL3TranslationResult: Sendable, Equatable {
 /// Pure, stateful translator converting decoded SDL3 events into portable `HostEvent`s.
 ///
 /// Tracks `lastPointerPosition`, `activeWindowID`, `scaleFactor`, `pressedModifiers`,
-/// `wakeEventType`, and `isTextInputActive` (suppressing duplicate character-producing `KEY_DOWN`
-/// events while SDL text input is active so `SerenaAppHost` does not double-type characters).
+/// `wakeEventType`, batched OS drag-and-drop state, and `isTextInputActive` (suppressing
+/// duplicate character-producing `KEY_DOWN` events while SDL text input is active so
+/// `SerenaAppHost` does not double-type characters).
 internal struct SDL3EventTranslator: Sendable {
   static let defaultScrollLinePixels: Float = 32.0
+  static let maxDropPathCount = 1_024
+  static let maxDropTextBytes = 1_048_576
 
   var activeWindowID: UInt32
   var logicalWidth: Float
@@ -39,6 +51,11 @@ internal struct SDL3EventTranslator: Sendable {
   var isTextInputActive: Bool
   var scrollLinePixels: Float
   internal var suppressedTextScancodes: Set<UInt32>
+  internal var isDropBatchActive: Bool
+  internal var pendingDropPaths: [String]
+  internal var pendingDropText: String?
+  internal var pendingDropPosition: SIMD2<Float>
+  internal var hasPendingDropPosition: Bool
 
   init(
     activeWindowID: UInt32 = 0,
@@ -60,6 +77,11 @@ internal struct SDL3EventTranslator: Sendable {
       (scrollLinePixels.isFinite && scrollLinePixels > 0.0)
       ? scrollLinePixels : Self.defaultScrollLinePixels
     self.suppressedTextScancodes = []
+    self.isDropBatchActive = false
+    self.pendingDropPaths = []
+    self.pendingDropText = nil
+    self.pendingDropPosition = .zero
+    self.hasPendingDropPosition = false
   }
 
   mutating func setTextInputActive(_ active: Bool) {
@@ -67,6 +89,14 @@ internal struct SDL3EventTranslator: Sendable {
     if !active {
       suppressedTextScancodes.removeAll(keepingCapacity: true)
     }
+  }
+
+  mutating func resetDropBatch(keepingCapacity: Bool = false) {
+    isDropBatchActive = false
+    pendingDropPaths.removeAll(keepingCapacity: keepingCapacity)
+    pendingDropText = nil
+    pendingDropPosition = .zero
+    hasPendingDropPosition = false
   }
 
   /// Round-trips `synthetic` through a real C `SerenaSDLEvent` union before translating.
@@ -83,12 +113,14 @@ internal struct SDL3EventTranslator: Sendable {
     queries: SDL3WindowEventQueries = .none
   ) -> SDL3TranslationResult {
     switch event {
-    case .user(let type, _, _):
+    case .user(let type, let windowID, _):
+      guard matchesWindow(windowID) else { return .empty }
       if wakeEventType != 0 && type == wakeEventType {
         return SDL3TranslationResult(events: [], needsRedraw: false, wasWakeEvent: true)
       }
       return .empty
     case .quit:
+      resetDropBatch()
       return SDL3TranslationResult(
         events: [.closeRequested],
         needsRedraw: false,
@@ -96,49 +128,19 @@ internal struct SDL3EventTranslator: Sendable {
       )
     case .systemThemeChanged:
       return translateSystemTheme(queries: queries)
-    case .windowCloseRequested(let windowID):
-      guard matchesWindow(windowID) else { return .empty }
-      return SDL3TranslationResult(
-        events: [.closeRequested],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
-    case .windowResized(let windowID, let width, let height):
-      return translateResized(windowID: windowID, width: width, height: height)
-    case .windowPixelSizeChanged(let windowID, let pixelWidth, let pixelHeight):
-      return translatePixelSizeChanged(
-        windowID: windowID,
-        pixelWidth: pixelWidth,
-        pixelHeight: pixelHeight,
-        queries: queries
-      )
-    case .windowDisplayScaleChanged(let windowID):
-      return translateDisplayScaleChanged(windowID: windowID, queries: queries)
-    case .windowFocusGained(let windowID):
-      guard matchesWindow(windowID) else { return .empty }
-      return SDL3TranslationResult(
-        events: [.focusChange(true)],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
-    case .windowFocusLost(let windowID):
-      guard matchesWindow(windowID) else { return .empty }
-      pressedModifiers = []
-      suppressedTextScancodes.removeAll(keepingCapacity: true)
-      return SDL3TranslationResult(
-        events: [.focusChange(false)],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
-    case .windowExposed(let windowID),
-      .windowRestored(let windowID),
-      .windowShown(let windowID):
-      guard matchesWindow(windowID) else { return .empty }
-      return SDL3TranslationResult(events: [], needsRedraw: true, wasWakeEvent: false)
-    case .windowMouseEnter(let windowID, let ts):
-      return translateMouseCrossing(windowID: windowID, phase: .entered, timestampNS: ts)
-    case .windowMouseLeave(let windowID, let ts):
-      return translateMouseCrossing(windowID: windowID, phase: .exited, timestampNS: ts)
+    case .windowCloseRequested,
+      .windowResized,
+      .windowPixelSizeChanged,
+      .metalViewResized,
+      .windowDisplayScaleChanged,
+      .windowFocusGained,
+      .windowFocusLost,
+      .windowExposed,
+      .windowRestored,
+      .windowShown,
+      .windowMouseEnter,
+      .windowMouseLeave:
+      return translateWindowEvent(event, queries: queries)
     case .mouseMotion(let windowID, let x, let y, let ts):
       return translateMouseMotion(windowID: windowID, x: x, y: y, timestampNS: ts)
     case .mouseButton(let windowID, let button, let down, let clicks, let x, let y, let ts):
@@ -174,15 +176,72 @@ internal struct SDL3EventTranslator: Sendable {
       return translateTextInput(windowID: windowID, text: text)
     case .textEditing(let windowID, let text, let start, let length):
       return translateTextEditing(windowID: windowID, text: text, start: start, length: length)
+    case .dropBegin, .dropFile, .dropText, .dropPosition, .dropComplete:
+      return translateDropEvent(event)
     case .ignored:
       return .empty
     }
   }
 
-  // MARK: - Window & System Translation
-
   internal func matchesWindow(_ windowID: UInt32) -> Bool {
     activeWindowID == 0 || windowID == 0 || windowID == activeWindowID
+  }
+
+  private mutating func translateWindowEvent(
+    _ event: SDL3DecodedEvent,
+    queries: SDL3WindowEventQueries
+  ) -> SDL3TranslationResult {
+    switch event {
+    case .windowCloseRequested(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      resetDropBatch()
+      return SDL3TranslationResult(
+        events: [.closeRequested],
+        needsRedraw: false,
+        wasWakeEvent: false
+      )
+    case .windowResized(let windowID, let width, let height):
+      return translateResized(windowID: windowID, width: width, height: height)
+    case .windowPixelSizeChanged(let windowID, let pixelWidth, let pixelHeight):
+      return translatePixelSizeChanged(
+        windowID: windowID,
+        pixelWidth: pixelWidth,
+        pixelHeight: pixelHeight,
+        queries: queries
+      )
+    case .metalViewResized(let windowID):
+      return translateMetalViewResized(windowID: windowID, queries: queries)
+    case .windowDisplayScaleChanged(let windowID):
+      return translateDisplayScaleChanged(windowID: windowID, queries: queries)
+    case .windowFocusGained(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return SDL3TranslationResult(
+        events: [.focusChange(true)],
+        needsRedraw: false,
+        wasWakeEvent: false
+      )
+    case .windowFocusLost(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      pressedModifiers = []
+      suppressedTextScancodes.removeAll(keepingCapacity: true)
+      resetDropBatch()
+      return SDL3TranslationResult(
+        events: [.focusChange(false)],
+        needsRedraw: false,
+        wasWakeEvent: false
+      )
+    case .windowExposed(let windowID),
+      .windowRestored(let windowID),
+      .windowShown(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return SDL3TranslationResult(events: [], needsRedraw: true, wasWakeEvent: false)
+    case .windowMouseEnter(let windowID, let ts):
+      return translateMouseCrossing(windowID: windowID, phase: .entered, timestampNS: ts)
+    case .windowMouseLeave(let windowID, let ts):
+      return translateMouseCrossing(windowID: windowID, phase: .exited, timestampNS: ts)
+    default:
+      return .empty
+    }
   }
 
   private mutating func translateResized(
@@ -222,13 +281,59 @@ internal struct SDL3EventTranslator: Sendable {
     guard pixelWidth > 0 && pixelHeight > 0 else {
       return SDL3TranslationResult(events: emitted, needsRedraw: false, wasWakeEvent: false)
     }
+    updateScaleFromQueriesOrPixels(
+      pixelWidth: pixelWidth,
+      queries: queries,
+      emitted: &emitted
+    )
+    return SDL3TranslationResult(events: emitted, needsRedraw: true, wasWakeEvent: false)
+  }
+
+  private mutating func translateMetalViewResized(
+    windowID: UInt32,
+    queries: SDL3WindowEventQueries
+  ) -> SDL3TranslationResult {
+    guard matchesWindow(windowID) else { return .empty }
+    var emitted: [HostEvent] = []
+    if let queried = queries.queryWindowSize() {
+      logicalWidth = Float(max(queried.width, 0))
+      logicalHeight = Float(max(queried.height, 0))
+    }
+    let pixels = queries.queryWindowPixelSize()
+    if let pixels, pixels.width <= 0 || pixels.height <= 0 {
+      if logicalWidth == 0.0 || logicalHeight == 0.0 {
+        emitted.append(.resize(width: logicalWidth, height: logicalHeight))
+      }
+      return SDL3TranslationResult(events: emitted, needsRedraw: false, wasWakeEvent: false)
+    }
+    let hasPositiveLogical = logicalWidth > 0.0 && logicalHeight > 0.0
+    emitted.append(.resize(width: logicalWidth, height: logicalHeight))
+    if hasPositiveLogical {
+      updateScaleFromQueriesOrPixels(
+        pixelWidth: pixels?.width,
+        queries: queries,
+        emitted: &emitted
+      )
+    }
+    return SDL3TranslationResult(
+      events: emitted,
+      needsRedraw: hasPositiveLogical,
+      wasWakeEvent: false
+    )
+  }
+
+  private mutating func updateScaleFromQueriesOrPixels(
+    pixelWidth: Int32?,
+    queries: SDL3WindowEventQueries,
+    emitted: inout [HostEvent]
+  ) {
     if let queriedScale = queries.queryDisplayScale(), queriedScale.isFinite, queriedScale > 0.0 {
       let nextScale = WindowConfig.sanitizeScale(queriedScale)
       if abs(nextScale - scaleFactor) > 0.001 {
         scaleFactor = nextScale
         emitted.append(.scaleChange(nextScale))
       }
-    } else if logicalWidth > 0.0 {
+    } else if let pixelWidth, pixelWidth > 0, logicalWidth > 0.0 {
       let pxW = Float(pixelWidth)
       let expectedPx = (logicalWidth * scaleFactor).rounded()
       let derived = WindowConfig.sanitizeScale(pxW / logicalWidth)
@@ -237,7 +342,6 @@ internal struct SDL3EventTranslator: Sendable {
         emitted.append(.scaleChange(derived))
       }
     }
-    return SDL3TranslationResult(events: emitted, needsRedraw: true, wasWakeEvent: false)
   }
 
   private mutating func translateDisplayScaleChanged(

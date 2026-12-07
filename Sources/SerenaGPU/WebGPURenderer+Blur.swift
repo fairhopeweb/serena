@@ -89,6 +89,7 @@ extension WebGPURenderer {
       unsafe context.procs.renderPassEncoderSetBindGroup(pass.opaque, 0, bindGroup.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
     }
+    activeDrawCallCount &+= 1
   }
 
   func encodeBackdropBlurAndComposite(
@@ -199,6 +200,7 @@ extension WebGPURenderer {
         pass.opaque, 0, frame.instanceBuffer.buffer.opaque, 0, instBufSize)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 4, 1, 0, UInt32(backdropIndex))
     }
+    activeDrawCallCount &+= 1
   }
 
   private func runDualFilterPyramid(

@@ -351,6 +351,7 @@ let package = Package(
     .target(
       name: "SerenaInspector",
       dependencies: [
+        "CSerenaAlloc",
         "SerenaCore",
         "SerenaLayout",
         "SerenaMotion",

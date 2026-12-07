@@ -31,6 +31,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
   public let supportsDualSourceBlending: Bool
   public let supportsUnifiedMemoryDirectWrite: Bool
   public let maxTextureDimension2D: Int
+  public let supportsTimestampQueries: Bool
 
   public init(
     backendKind: WebGPUBackendKind,
@@ -38,7 +39,8 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     libraryPath: String? = nil,
     supportsDualSourceBlending: Bool = true,
     supportsUnifiedMemoryDirectWrite: Bool = false,
-    maxTextureDimension2D: Int = 8_192
+    maxTextureDimension2D: Int = 8_192,
+    supportsTimestampQueries: Bool = false
   ) {
     self.backendKind = backendKind
     self.name = name
@@ -46,6 +48,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     self.supportsDualSourceBlending = supportsDualSourceBlending
     self.supportsUnifiedMemoryDirectWrite = supportsUnifiedMemoryDirectWrite
     self.maxTextureDimension2D = maxTextureDimension2D
+    self.supportsTimestampQueries = supportsTimestampQueries
   }
 
   public static let softwareReference = Self(
@@ -54,7 +57,8 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     libraryPath: nil,
     supportsDualSourceBlending: true,
     supportsUnifiedMemoryDirectWrite: true,
-    maxTextureDimension2D: 8_192
+    maxTextureDimension2D: 8_192,
+    supportsTimestampQueries: false
   )
 }
 

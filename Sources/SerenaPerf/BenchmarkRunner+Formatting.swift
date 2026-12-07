@@ -138,7 +138,7 @@ extension BenchmarkRunner {
     return out
   }
 
-  private static func bytesToMiB(_ bytes: UInt64) -> Double {
+  internal static func bytesToMiB(_ bytes: UInt64) -> Double {
     Double(bytes) / 1_048_576.0
   }
 
@@ -150,7 +150,7 @@ extension BenchmarkRunner {
     return result
   }
 
-  private static func formatTableMetric(_ value: Double, places: Int) -> String {
+  internal static func formatTableMetric(_ value: Double, places: Int) -> String {
     if value.isNaN {
       return "NaN"
     }
@@ -160,7 +160,7 @@ extension BenchmarkRunner {
     return formatDecimal(value, places: places)
   }
 
-  private static func sanitizeTableCell(_ text: String) -> String {
+  internal static func sanitizeTableCell(_ text: String) -> String {
     var out = ""
     out.reserveCapacity(text.utf8.count)
     for scalar in text.unicodeScalars {
@@ -176,7 +176,7 @@ extension BenchmarkRunner {
     return out
   }
 
-  private static func formatJSONNumber(_ value: Double, places: Int) -> String {
+  internal static func formatJSONNumber(_ value: Double, places: Int) -> String {
     guard value.isFinite else {
       return "0"
     }
@@ -211,7 +211,7 @@ extension BenchmarkRunner {
     ]
   }
 
-  private static func columnWidths(headers: [String], rows: [[String]]) -> [Int] {
+  internal static func columnWidths(headers: [String], rows: [[String]]) -> [Int] {
     var widths = headers.map(\.count)
     for row in rows {
       for (index, cell) in row.enumerated() where index < widths.count {
@@ -221,7 +221,7 @@ extension BenchmarkRunner {
     return widths
   }
 
-  private static func formatRow(
+  internal static func formatRow(
     _ cells: [String],
     widths: [Int],
     rightAligned: [Bool]
@@ -240,7 +240,7 @@ extension BenchmarkRunner {
     return "| " + parts.joined(separator: " | ") + " |"
   }
 
-  private static func formatSeparator(widths: [Int], rightAligned: [Bool]) -> String {
+  internal static func formatSeparator(widths: [Int], rightAligned: [Bool]) -> String {
     var parts: [String] = []
     parts.reserveCapacity(widths.count)
     for (index, width) in widths.enumerated() {

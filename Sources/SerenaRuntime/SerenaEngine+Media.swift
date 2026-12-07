@@ -213,4 +213,24 @@ extension AppSession {
       deviceScale: scale
     )
   }
+
+  internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {
+    value.isFinite ? max(value, 0) : 0
+  }
+
+  internal nonisolated static func intersectRect(_ a: LayoutRect, _ b: LayoutRect) -> LayoutRect {
+    guard a.x.isFinite && a.y.isFinite && a.width.isFinite && a.height.isFinite,
+      b.x.isFinite && b.y.isFinite && b.width.isFinite && b.height.isFinite
+    else {
+      return .zero
+    }
+    let x0 = max(a.x, b.x)
+    let y0 = max(a.y, b.y)
+    let x1 = min(a.x + a.width, b.x + b.width)
+    let y1 = min(a.y + a.height, b.y + b.height)
+    if !(x1 > x0) || !(y1 > y0) {
+      return LayoutRect(x: x0, y: y0, width: 0, height: 0)
+    }
+    return LayoutRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+  }
 }

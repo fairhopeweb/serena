@@ -129,6 +129,7 @@ extension WebGPURenderer {
         pass.opaque, 0, bg.bindGroup.opaque, 0, nil)
       unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
     }
+    activeDrawCallCount &+= 1
   }
 
   func encodeCopyTextureToBuffer(

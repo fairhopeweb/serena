@@ -34,24 +34,52 @@ public enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible {
 
 /// Parsed command-line options for the `serena-bench` executable.
 public struct BenchCLIOptions: Sendable, Equatable {
-  public var samples: Int
+  public static let defaultSamples = 7
+  public static let defaultGPUProfileFrames = 60
+
+  public var samples: Int {
+    didSet {
+      hasExplicitSamples = true
+    }
+  }
   public var filter: String?
   public var json: Bool
   public var checkAlloc: Bool
+  public var gpuProfile: Bool
   public var showHelp: Bool
+  private var hasExplicitSamples: Bool
 
   public init(
-    samples: Int = 7,
+    samples: Int = Self.defaultSamples,
     filter: String? = nil,
     json: Bool = false,
     checkAlloc: Bool = false,
-    showHelp: Bool = false
+    gpuProfile: Bool = false,
+    showHelp: Bool = false,
+    hasExplicitSamples: Bool? = nil
   ) {
     self.samples = samples
     self.filter = filter
     self.json = json
     self.checkAlloc = checkAlloc
+    self.gpuProfile = gpuProfile
     self.showHelp = showHelp
+    self.hasExplicitSamples = hasExplicitSamples ?? (samples != Self.defaultSamples)
+  }
+
+  /// Frame count used by `--gpu-profile`: explicit `--samples N` when provided, otherwise `60`.
+  public var effectiveGPUProfileFrames: Int {
+    hasExplicitSamples ? max(samples, 1) : Self.defaultGPUProfileFrames
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.samples == rhs.samples
+      && lhs.filter == rhs.filter
+      && lhs.json == rhs.json
+      && lhs.checkAlloc == rhs.checkAlloc
+      && lhs.gpuProfile == rhs.gpuProfile
+      && lhs.showHelp == rhs.showHelp
+      && lhs.hasExplicitSamples == rhs.hasExplicitSamples
   }
 
   /// Parses `CommandLine.arguments`-style arrays (skipping argv[0]) with strict validation.
@@ -67,12 +95,14 @@ public struct BenchCLIOptions: Sendable, Equatable {
         options.json = true
       case "--check-alloc":
         options.checkAlloc = true
+      case "--gpu-profile":
+        options.gpuProfile = true
       case "--samples":
         index += 1
         guard index < arguments.count else {
           throw .missingValue("--samples")
         }
-        options.samples = try parseSampleCount(arguments[index])
+        options.samples = try Self.parseSampleCount(arguments[index])
       case "--filter":
         index += 1
         guard index < arguments.count else {
@@ -80,9 +110,9 @@ public struct BenchCLIOptions: Sendable, Equatable {
         }
         options.filter = arguments[index]
       default:
-        if let value = stripPrefix("--samples=", from: arg) {
-          options.samples = try parseSampleCount(value)
-        } else if let value = stripPrefix("--filter=", from: arg) {
+        if let value = Self.stripPrefix("--samples=", from: arg) {
+          options.samples = try Self.parseSampleCount(value)
+        } else if let value = Self.stripPrefix("--filter=", from: arg) {
           options.filter = value
         } else {
           throw .unknownArgument(arg)
@@ -98,8 +128,9 @@ public struct BenchCLIOptions: Sendable, Equatable {
     Usage: serena-bench [options]
 
     Options:
-      --samples N        Number of timed samples per benchmark (default: 7)
+      --samples N        Samples per benchmark, or frames for --gpu-profile (default: 7 / 60)
       --filter <substr>  Only run benchmarks whose name contains <substr>
+      --gpu-profile      Profile WebGPU cold init, RSS delta, and per-stage frame timings
       --json             Emit a pure-Swift RFC 8259 JSON report
       --check-alloc      Exit non-zero if steady-frame 120 Hz allocation gate fails
       --help, -h         Print this help message

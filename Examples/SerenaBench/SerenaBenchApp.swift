@@ -63,6 +63,11 @@ struct SerenaBenchApp {
       return
     }
 
+    if options.gpuProfile {
+      await Self.runGPUProfileMode(options: options)
+      return
+    }
+
     let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
     let results = await SerenaBenchmarks.runAll(
       samples: options.samples,
@@ -79,6 +84,28 @@ struct SerenaBenchApp {
       let gateError = BenchCLIError.allocationGateFailed(allocationAudit)
       BenchProcessIO.writeStderr(gateError.description)
       BenchProcessIO.terminate(code: gateError.exitCode)
+    }
+  }
+
+  private static func runGPUProfileMode(options: BenchCLIOptions) async {
+    let report = await SerenaBenchmarks.runGPUProfile(
+      frames: options.effectiveGPUProfileFrames,
+      filter: options.filter
+    )
+    if options.json {
+      print(BenchmarkRunner.formatGPUProfileJSON(report))
+    } else {
+      print("Serena GPU Backend Profile")
+      print("")
+      print(BenchmarkRunner.formatGPUProfileTable(report))
+    }
+    if options.checkAlloc {
+      let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
+      if !allocationAudit.isZeroNetAllocation {
+        let gateError = BenchCLIError.allocationGateFailed(allocationAudit)
+        BenchProcessIO.writeStderr(gateError.description)
+        BenchProcessIO.terminate(code: gateError.exitCode)
+      }
     }
   }
 

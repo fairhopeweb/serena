@@ -228,7 +228,7 @@ extension SDL3WindowHost {
       guard width.isFinite && width >= 0.0 && height.isFinite && height >= 0.0 else { return }
       windowState.width = width
       windowState.height = height
-      windowState.needsRedraw = true
+      windowState.needsRedraw = width > 0.0 && height > 0.0
     case .scaleChange(let scale):
       guard scale.isFinite && scale > 0.0 else { return }
       windowState.scaleFactor = WindowConfig.sanitizeScale(scale)
@@ -240,7 +240,7 @@ extension SDL3WindowHost {
       windowState.needsRedraw = true
     case .closeRequested:
       windowState.hasPendingCloseRequest = true
-    case .pointer, .key, .scroll, .ime:
+    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }
   }

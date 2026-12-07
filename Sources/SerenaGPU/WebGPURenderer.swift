@@ -26,7 +26,11 @@ internal final class WebGPURenderer: @unchecked Sendable {
   let pipelines: WebGPUPipelineCache
   let resources: WebGPUResourcePool
   let uniformArena: FrameUniformArena
-  var validateSwapchainFrames: Bool = false
+  var validateSwapchainFrames = false
+  var lastSubmitTimings: GPUSubmitTimings = .zero
+  var activeDrawCallCount = 0
+  var activeLayerPassCount = 0
+  var activeCommandBufferCount = 0
   private var renderedLayerTargetIDs: Set<UInt64> = []
   private var hasRetainedMainTarget: Bool = false
   private var retainedWidth: Int = 0
@@ -82,10 +86,13 @@ internal final class WebGPURenderer: @unchecked Sendable {
     variant: ActiveUberVariant,
     pinnedEnabled: Bool
   ) throws(SerenaGPUError) -> RGBA8Framebuffer {
+    lastSubmitTimings = .zero
     guard width > 0 && height > 0 else {
       return RGBA8Framebuffer(width: max(width, 0), height: max(height, 0))
     }
 
+    let frameStart = GPUClock.now()
+    resetFrameCounters()
     var ephemeralTextures: [OwnedGPUTexture] = []
     var ephemeralBindGroups: [OwnedBindGroup] = []
     defer {
@@ -100,7 +107,7 @@ internal final class WebGPURenderer: @unchecked Sendable {
       if !scopePopped { _ = context.popValidationScope() }
     }
 
-    _ = try encodeMainLinearTarget(
+    let stageTimings = try encodeMainLinearTarget(
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
@@ -112,9 +119,28 @@ internal final class WebGPURenderer: @unchecked Sendable {
       )
     }
 
+    let validateStart = GPUClock.now()
     scopePopped = true
     try checkValidationAndUncaptured(label: "WebGPU render validation error")
-    return try readbackFramebuffer(width: width, height: height)
+    let readbackStart = GPUClock.now()
+    let framebuffer = try readbackFramebuffer(width: width, height: height)
+    let frameEnd = GPUClock.now()
+
+    let validationMs = GPUClock.elapsedMs(since: validateStart, to: readbackStart)
+    let readbackMs = GPUClock.elapsedMs(since: readbackStart, to: frameEnd)
+    lastSubmitTimings = GPUSubmitTimings(
+      uploadMs: stageTimings.uploadMs,
+      encodeMs: stageTimings.encodeMs,
+      submitMs: stageTimings.submitMs + validationMs,
+      readbackMs: readbackMs,
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
+      commandBufferCount: activeCommandBufferCount,
+      drawCallCount: activeDrawCallCount,
+      layerPassCount: activeLayerPassCount,
+      instanceCount: instances.count,
+      wasSkipped: false
+    )
+    return framebuffer
   }
 
   /// Renders one frame directly onto a live swapchain texture view with zero CPU readback stall.
@@ -132,8 +158,11 @@ internal final class WebGPURenderer: @unchecked Sendable {
     variant: ActiveUberVariant,
     pinnedEnabled: Bool
   ) throws(SerenaGPUError) {
+    lastSubmitTimings = .zero
     guard width > 0 && height > 0 else { return }
 
+    let frameStart = GPUClock.now()
+    resetFrameCounters()
     var ephemeralTextures: [OwnedGPUTexture] = []
     var ephemeralBindGroups: [OwnedBindGroup] = []
     defer {
@@ -156,7 +185,7 @@ internal final class WebGPURenderer: @unchecked Sendable {
       || destinationFormat == WGPUTextureFormat_RGBA8UnormSrgb
     let manualSRGB = !isHardwareSRGB && (globals.flags.x <= 0.5)
 
-    _ = try encodeMainLinearTarget(
+    let stageTimings = try encodeMainLinearTarget(
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
@@ -169,10 +198,31 @@ internal final class WebGPURenderer: @unchecked Sendable {
       )
     }
 
+    var validationMs = 0.0
     if validate {
+      let validateStart = GPUClock.now()
       scopePopped = true
       try checkValidationAndUncaptured(label: "WebGPU surface render validation error")
+      validationMs = GPUClock.elapsedMs(since: validateStart)
     }
+    lastSubmitTimings = GPUSubmitTimings(
+      uploadMs: stageTimings.uploadMs,
+      encodeMs: stageTimings.encodeMs,
+      submitMs: stageTimings.submitMs + validationMs,
+      readbackMs: 0.0,
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart),
+      commandBufferCount: activeCommandBufferCount,
+      drawCallCount: activeDrawCallCount,
+      layerPassCount: activeLayerPassCount,
+      instanceCount: instances.count,
+      wasSkipped: false
+    )
+  }
+
+  private func resetFrameCounters() {
+    activeDrawCallCount = 0
+    activeLayerPassCount = 0
+    activeCommandBufferCount = 0
   }
 
   private func checkValidationAndUncaptured(label: String) throws(SerenaGPUError) {
@@ -273,7 +323,8 @@ extension WebGPURenderer {
     ephemeralTextures: inout [OwnedGPUTexture],
     ephemeralBindGroups: inout [OwnedBindGroup],
     postMainPass: (CommandEncoderHandle, inout [OwnedBindGroup]) throws(SerenaGPUError) -> Void
-  ) throws(SerenaGPUError) -> OwnedGPUTexture {
+  ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
+    let uploadStart = GPUClock.now()
     uniformArena.reset()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
     if retainedWidth != width || retainedHeight != height {
@@ -285,6 +336,7 @@ extension WebGPURenderer {
       width: width, height: height, clearColor: clearColor, globals: globals,
       instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled
     )
+    let uploadEnd = GPUClock.now()
     guard let encoder = createCommandEncoder(label: "serena.cmd.frame") else {
       throw .deviceError("wgpuDeviceCreateCommandEncoder returned null")
     }
@@ -313,7 +365,9 @@ extension WebGPURenderer {
       )
     }
     try postMainPass(encoder, &ephemeralBindGroups)
+    let encodeEnd = GPUClock.now()
     try submitEncoder(encoder)
+    let submitEnd = GPUClock.now()
 
     hasRetainedMainTarget = true
     var keepIDs = retainedLayerIDs
@@ -324,7 +378,11 @@ extension WebGPURenderer {
     if !evicted.isEmpty {
       renderedLayerTargetIDs.subtract(evicted)
     }
-    return mainTarget
+    return (
+      uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
+      encodeMs: GPUClock.elapsedMs(since: uploadEnd, to: encodeEnd),
+      submitMs: GPUClock.elapsedMs(since: encodeEnd, to: submitEnd)
+    )
   }
 
   private func submitEncoder(_ encoder: CommandEncoderHandle) throws(SerenaGPUError) {
@@ -338,6 +396,7 @@ extension WebGPURenderer {
       }
       unsafe context.procs.commandBufferRelease(commandBuffer.opaque)
     }
+    activeCommandBufferCount &+= 1
   }
 
   private func encodePartialMainPass(
@@ -380,6 +439,7 @@ extension WebGPURenderer {
           pass.opaque, 0, clearBG.bindGroup.opaque, 0, nil)
         unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
       }
+      activeDrawCallCount &+= 1
       for subRange in culled[rectIdx] {
         try drawRangeInsideActivePass(
           pass: pass, range: subRange, projectionSlice: projSlice, additive: false,

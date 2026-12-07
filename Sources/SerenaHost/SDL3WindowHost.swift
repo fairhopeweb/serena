@@ -2,11 +2,12 @@ import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
 public final class SDL3WindowHost: LiveWindowHost, Sendable {
-  private static let maxDrainBatchCount = 4_096
+  internal static let maxDrainBatchCount = 4_096
 
   internal struct ActiveLease: Sendable {
     let driver: SDL3Driver
     let window: SDLWindowHandle
+    let windowID: UInt32
   }
 
   internal struct TeardownResources: Sendable {
@@ -83,6 +84,12 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     }
 
     let windowID = driver.windowID(for: window)
+    guard windowID != 0 else {
+      let detail = driver.lastError()
+      driver.destroyWindow(window)
+      driver.release()
+      throw .windowCreationFailed("SDL_GetWindowID returned 0: \(detail)")
+    }
     let initialState = Self.buildInitialWindowState(
       driver: driver,
       window: window,
@@ -112,6 +119,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
         translator: translator
       )
     )
+    SDL3EventRouter.shared.register(windowID: windowID)
   }
 
   deinit {
@@ -124,12 +132,20 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.syncOnMainThread(driver: lease.driver)
-    var decodedEvents: [SDL3DecodedEvent] = []
-    while !isCloseRequested(),
-      decodedEvents.count < Self.maxDrainBatchCount,
-      let decoded = lease.driver.pollEvent()
-    {
-      decodedEvents.append(decoded)
+    var decodedEvents = SDL3EventRouter.shared.drainInbox(
+      forWindowID: lease.windowID,
+      maxCount: Self.maxDrainBatchCount
+    )
+    let remaining = Self.maxDrainBatchCount - decodedEvents.count
+    if remaining > 0 && !isCloseRequested() {
+      let routed = SDL3EventRouter.shared.drainAndRoute(
+        driver: lease.driver,
+        forWindowID: lease.windowID,
+        firstEvent: nil,
+        maxBatch: remaining,
+        shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
+      )
+      decodedEvents.append(contentsOf: routed)
     }
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
   }
@@ -141,23 +157,42 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     if isCloseRequested() {
       return []
     }
-    var decodedEvents: [SDL3DecodedEvent] = []
-    if timeoutMilliseconds == 0 || hasPendingSyntheticEvents() {
-      while !isCloseRequested(),
-        decodedEvents.count < Self.maxDrainBatchCount,
-        let decoded = lease.driver.pollEvent()
-      {
-        decodedEvents.append(decoded)
+    var decodedEvents = SDL3EventRouter.shared.drainInbox(
+      forWindowID: lease.windowID,
+      maxCount: Self.maxDrainBatchCount
+    )
+    if !decodedEvents.isEmpty {
+      let remaining = Self.maxDrainBatchCount - decodedEvents.count
+      if remaining > 0 && !isCloseRequested() {
+        decodedEvents.append(
+          contentsOf: SDL3EventRouter.shared.drainAndRoute(
+            driver: lease.driver,
+            forWindowID: lease.windowID,
+            firstEvent: nil,
+            maxBatch: remaining,
+            shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
+          )
+        )
       }
+    } else if timeoutMilliseconds == 0 || hasPendingSyntheticEvents() {
+      decodedEvents = SDL3EventRouter.shared.drainAndRoute(
+        driver: lease.driver,
+        forWindowID: lease.windowID,
+        firstEvent: nil,
+        maxBatch: Self.maxDrainBatchCount,
+        shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
+      )
     } else if let first = lease.driver.waitEventTimeout(timeoutMilliseconds) {
       if !isCloseRequested() {
-        decodedEvents.append(first)
-        while !isCloseRequested(),
-          decodedEvents.count < Self.maxDrainBatchCount,
-          let next = lease.driver.pollEvent()
-        {
-          decodedEvents.append(next)
-        }
+        decodedEvents = SDL3EventRouter.shared.drainAndRoute(
+          driver: lease.driver,
+          forWindowID: lease.windowID,
+          firstEvent: first,
+          maxBatch: Self.maxDrainBatchCount,
+          shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
+        )
+      } else {
+        SDL3EventRouter.shared.routeDecoded(first)
       }
     }
     if !isCloseRequested() {
@@ -200,10 +235,13 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
   public func close() {
     var shouldWakeBlockedPump = false
     var immediateTeardown: TeardownResources?
+    var windowIDToUnregister: UInt32 = 0
     state.withLock { current in
       guard current.windowState.isOpen || !current.closeRequested || current.driver != nil else {
         return
       }
+      windowIDToUnregister = current.windowID
+      current.windowID = 0
       current.closeRequested = true
       current.windowState.isOpen = false
       current.windowState.isFocused = false
@@ -211,11 +249,15 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       current.windowState.hasPendingCloseRequest = false
       current.syntheticQueue.removeAll(keepingCapacity: false)
       current.translator.setTextInputActive(false)
+      current.translator.resetDropBatch()
       if current.activeEventPumpCount > 0 {
         shouldWakeBlockedPump = true
       } else {
         immediateTeardown = Self.takeTeardownResources(from: &current)
       }
+    }
+    if windowIDToUnregister != 0 {
+      SDL3EventRouter.shared.unregister(windowID: windowIDToUnregister)
     }
     if shouldWakeBlockedPump {
       // Push wake BEFORE invalidating so Thread 0 exits `SDL_WaitEventTimeout` and performs teardown.
@@ -239,7 +281,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
         return nil
       }
       current.activeEventPumpCount += 1
-      return ActiveLease(driver: driver, window: window)
+      return ActiveLease(driver: driver, window: window, windowID: current.windowID)
     }
   }
 
@@ -258,74 +300,11 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     }
   }
 
-  private func isCloseRequested() -> Bool {
+  internal func isCloseRequested() -> Bool {
     state.withLock { $0.closeRequested }
   }
 
-  private func hasPendingSyntheticEvents() -> Bool {
+  internal func hasPendingSyntheticEvents() -> Bool {
     state.withLock { !$0.syntheticQueue.isEmpty }
-  }
-
-  private func finalizeEventBatch(
-    decodedEvents: [SDL3DecodedEvent],
-    lease: ActiveLease
-  ) -> [HostEvent] {
-    let queries = SDL3WindowEventQueries(
-      queryDisplayScale: { lease.driver.windowDisplayScale(for: lease.window) },
-      querySystemTheme: { lease.driver.systemTheme() },
-      queryWindowSize: { lease.driver.windowSize(for: lease.window) }
-    )
-    return state.withLock { current in
-      guard current.windowState.isOpen && !current.closeRequested else { return [] }
-      var output: [HostEvent] = []
-      if !current.syntheticQueue.isEmpty {
-        let synthetic = current.syntheticQueue
-        current.syntheticQueue.removeAll(keepingCapacity: true)
-        for event in synthetic {
-          Self.applyWindowEffects(of: event, to: &current.windowState)
-          output.append(event)
-        }
-      }
-      for decoded in decodedEvents {
-        let translated = current.translator.translate(decoded, queries: queries)
-        if translated.needsRedraw {
-          current.windowState.needsRedraw = true
-        }
-        for event in translated.events {
-          Self.applyWindowEffects(of: event, to: &current.windowState)
-          output.append(event)
-        }
-      }
-      return output
-    }
-  }
-
-  private static func takeTeardownResources(from current: inout InternalState) -> TeardownResources?
-  {
-    guard let driver = current.driver else { return nil }
-    let resources = TeardownResources(
-      driver: driver,
-      window: current.window,
-      metalView: current.metalView,
-      cursors: Array(current.cachedCursors.values)
-    )
-    current.driver = nil
-    current.window = nil
-    current.metalView = nil
-    current.cachedCursors.removeAll(keepingCapacity: false)
-    return resources
-  }
-
-  private static func performTeardown(_ resources: TeardownResources) {
-    for cursor in resources.cursors {
-      resources.driver.destroyCursor(cursor)
-    }
-    if let metalView = resources.metalView {
-      resources.driver.metalDestroyView(metalView)
-    }
-    if let window = resources.window {
-      resources.driver.destroyWindow(window)
-    }
-    resources.driver.release()
   }
 }

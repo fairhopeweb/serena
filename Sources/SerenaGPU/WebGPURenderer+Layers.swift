@@ -134,6 +134,7 @@ extension WebGPURenderer {
       let targetH = clampedInt(rect.w, min: 1, max: target.height)
       let childStart = min(scope.beginIndex + 1, min(scope.endIndex, originalCount))
       let childEnd = min(scope.endIndex, originalCount)
+      activeLayerPassCount &+= 1
       try encodeTargetRange(
         encoder: encoder,
         target: target,
@@ -467,5 +468,6 @@ extension WebGPURenderer {
       unsafe context.procs.renderPassEncoderDraw(
         pass.opaque, 4, UInt32(range.count), 0, UInt32(range.lowerBound))
     }
+    activeDrawCallCount &+= 1
   }
 }

@@ -6,6 +6,8 @@ public import SerenaRef
 import SerenaRender
 
 internal struct PreparedRenderFrame {
+  let frameStart: ContinuousClock.Instant
+  let sceneEncodeMs: Double
   let timestamp: Double
   let activeScrollCount: Int
   let exitedIDs: [MotionNodeID]
@@ -34,6 +36,9 @@ public final class RenderPipeline {
   internal var exitingNodeIDs: [NodeID] = []
   internal var latestHitEntries: [HitEntry] = []
   internal var instanceBuffer: UniqueArray<GPUInstance>
+  internal var profilerRing = FrameProfilerRing(capacity: 120)
+  internal var pendingLowerMs = 0.0
+  internal var pendingLayoutMs = 0.0
 
   private var latestCommitID: UInt64 = 0
   private var frameCounter: UInt64 = 0
@@ -133,6 +138,8 @@ public final class RenderPipeline {
     viewport = safeViewport
     scale = safeScale
     clearColor = commit.clearColor
+    pendingLowerMs = commit.lowerMs
+    pendingLayoutMs = commit.layoutMs
 
     syncBackendResources(
       clearColor: commit.clearColor,
@@ -270,6 +277,7 @@ extension RenderPipeline {
     at timestamp: Double,
     recordTrace: Bool
   ) -> PreparedRenderFrame {
+    let frameStart = FrameProfilerClock.now()
     let safeTimestamp = SceneCommit.sanitizeTimestamp(timestamp, fallback: lastTimestamp ?? 0.0)
     let dt = advanceTimestamp(to: safeTimestamp)
     _ = motionScene.tick(at: safeTimestamp)
@@ -295,7 +303,10 @@ extension RenderPipeline {
       ? GPUSpringTrack.splitTime(safeTimestamp)
       : .zero
     let globals = GlobalsUniform(viewport: pixelViewport, splitTime: splitTime)
+    let sceneEncodeMs = FrameProfilerClock.elapsedMs(since: frameStart)
     return PreparedRenderFrame(
+      frameStart: frameStart,
+      sceneEncodeMs: sceneEncodeMs,
       timestamp: safeTimestamp,
       activeScrollCount: activeScrollCount,
       exitedIDs: exitedIDs,
@@ -316,6 +327,7 @@ extension RenderPipeline {
         exited: prepared.exitedIDs
       )
     }
+    recordFrameProfile(prepared: prepared)
     return buildFrameStats(
       timestamp: prepared.timestamp,
       activeScrollCount: prepared.activeScrollCount
@@ -506,27 +518,5 @@ extension RenderPipeline {
       scrollAnimations.removeValue(forKey: id)
       lastPresentedByID.removeValue(forKey: id)
     }
-  }
-
-  private func stepScrollPhysics(dt: Double) -> Int {
-    var activeCount = 0
-    for nodeID in scrollStates.keys {
-      guard var physics = scrollStates[nodeID] else {
-        continue
-      }
-      if let active = stepAnimatedScroll(nodeID: nodeID, physics: &physics, dt: dt) {
-        scrollStates[nodeID] = physics
-        if active {
-          activeCount += 1
-        }
-        continue
-      }
-      let stepped = physics.step(dt: dt)
-      scrollStates[nodeID] = physics
-      if stepped || physics.isAnimating {
-        activeCount += 1
-      }
-    }
-    return activeCount
   }
 }

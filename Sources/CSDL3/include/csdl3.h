@@ -46,6 +46,7 @@ enum {
   SERENA_SDL_EVENT_WINDOW_EXPOSED = 0x204u,
   SERENA_SDL_EVENT_WINDOW_RESIZED = 0x206u,
   SERENA_SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED = 0x207u,
+  SERENA_SDL_EVENT_WINDOW_METAL_VIEW_RESIZED = 0x208u,
   SERENA_SDL_EVENT_WINDOW_MINIMIZED = 0x209u,
   SERENA_SDL_EVENT_WINDOW_RESTORED = 0x20Bu,
   SERENA_SDL_EVENT_WINDOW_MOUSE_ENTER = 0x20Cu,
@@ -63,6 +64,11 @@ enum {
   SERENA_SDL_EVENT_MOUSE_BUTTON_DOWN = 0x401u,
   SERENA_SDL_EVENT_MOUSE_BUTTON_UP = 0x402u,
   SERENA_SDL_EVENT_MOUSE_WHEEL = 0x403u,
+  SERENA_SDL_EVENT_DROP_FILE = 0x1000u,
+  SERENA_SDL_EVENT_DROP_TEXT = 0x1001u,
+  SERENA_SDL_EVENT_DROP_BEGIN = 0x1002u,
+  SERENA_SDL_EVENT_DROP_COMPLETE = 0x1003u,
+  SERENA_SDL_EVENT_DROP_POSITION = 0x1004u,
   SERENA_SDL_EVENT_USER = 0x8000u
 };
 
@@ -205,6 +211,17 @@ typedef struct SerenaSDLMouseWheelEvent {
   uint32_t reserved_tail;
 } SerenaSDLMouseWheelEvent;
 
+typedef struct SerenaSDLDropEvent {
+  uint32_t type;
+  uint32_t reserved;
+  uint64_t timestamp;
+  SerenaSDLWindowID windowID;
+  float x;
+  float y;
+  const char *source;
+  const char *data;
+} SerenaSDLDropEvent;
+
 typedef struct SerenaSDLUserEvent {
   uint32_t type;
   uint32_t reserved;
@@ -225,6 +242,7 @@ typedef union SerenaSDLEvent {
   SerenaSDLMouseMotionEvent motion;
   SerenaSDLMouseButtonEvent button;
   SerenaSDLMouseWheelEvent wheel;
+  SerenaSDLDropEvent drop;
   SerenaSDLUserEvent user;
   uint8_t padding[128];
 } SerenaSDLEvent;
