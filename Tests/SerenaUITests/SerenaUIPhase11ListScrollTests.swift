@@ -53,7 +53,7 @@ private struct MillionRowListView: View {
 
 private struct StickySectionsGPUView: View {
   var body: some View {
-    ScrollView2(indicators: .hidden) {
+    ScrollView(indicators: .hidden) {
       Section {
         Box()
           .frame(width: 160, height: 130)
@@ -115,13 +115,13 @@ private struct SingleSelectListView: View {
   }
 }
 
-private struct ScrollView2TestView: View {
+private struct ScrollViewTestView: View {
   let position: ScrollPosition
   let model: IndicatorToggleModel
   let onOffsetYChange: @AppActor (Float, Float) -> Void
 
   var body: some View {
-    ScrollView2(clipFade: SIMD4(8, 0, 8, 0)) {
+    ScrollView(clipFade: SIMD4(8, 0, 8, 0)) {
       ForEach(0..<(model.tallContent ? 8 : 1), id: \.self) { idx in
         Box()
           .frame(width: 240, height: 100)
@@ -163,7 +163,7 @@ private func findDescriptor(_ node: NodeDescriptor, key: String) -> NodeDescript
 
 // MARK: - Test Suite
 
-@Suite("SerenaUI Phase 11 Wave B2a ScrollView 2.0, Sticky Section, 1M List, & Lazy Stacks")
+@Suite("SerenaUI Phase 11 Wave B2a ScrollView, Sticky Section, 1M List, & Lazy Stacks")
 struct SerenaUIPhase11ListScrollTests {
   @Test("1M-row variable-height List: <=35 nodes, O(log N) jump <1ms, anchor-stable, 0-commit")
   @AppActor
@@ -364,7 +364,7 @@ struct SerenaUIPhase11ListScrollTests {
 }
 
 extension SerenaUIPhase11ListScrollTests {
-  @Test("ScrollView 2.0: position, indicators, paging snap, clipFade, and geometry dedup")
+  @Test("ScrollView: position, indicators, paging snap, clipFade, and geometry dedup")
   @AppActor
   func scrollView2PositionIndicatorsSnapAndGeometry() async throws {
     let position = ScrollPosition()
@@ -372,7 +372,7 @@ extension SerenaUIPhase11ListScrollTests {
     var recordedOffsets: [(Float, Float)] = []
 
     let host = await SerenaAppHost.start(
-      root: ScrollView2TestView(
+      root: ScrollViewTestView(
         position: position,
         model: model,
         onOffsetYChange: { old, new in recordedOffsets.append((old, new)) }

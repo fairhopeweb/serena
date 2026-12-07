@@ -48,7 +48,7 @@ This document audits Serena's current `SerenaUI` / `SerenaKit` view surface afte
 
 ---
 
-## 3. Phase 10 — SwiftUI-Grade Base Primitives, High-Performance `List`, & `ScrollView` 2.0
+## 3. Phase 10 — SwiftUI-Grade Base Primitives, High-Performance `List`, & `ScrollView`
 
 ### 3.1 Variable-Height 1M-Row `List` & `LazyVStack` Architecture
 
@@ -76,11 +76,11 @@ Today's `VirtualList` requires a fixed uniform `rowHeight` and manual `scrollOff
 
 **Key invariants:**
 - **Zero scroll jump on measurement:** When a row *above* the current anchor row measures taller/shorter than `estimatedRowHeight`, adjust `scrollOffset` atomically by `delta = measured - previous` so visible content stays pixel-locked on screen!
-- **Auto-measured viewport:** `ScrollView` 2.0 and `List` read their resolved layout rect from `AppSession`'s retained `LayoutStore` (no manual `viewportHeight: 600` parameter required!).
+- **Auto-measured viewport:** `ScrollView` and `List` read their resolved layout rect from `AppSession`'s retained `LayoutStore` (no manual `viewportHeight: 600` parameter required!).
 - **`Double`-precision virtual coordinates:** Materialized rows position relative to the current viewport window in `Double`, avoiding `Float` 24-bit mantissa precision loss even at row `1_000_000` (`> 32,000,000 pt`).
 - **Full keyboard & selection ergonomics:** `List(data, selection: $selectedIDs)` supports `Up`/`Down`, `Shift+Up/Down`, `PageUp`/`PageDown`, `Home`/`End`, `Cmd/Ctrl+A`, and `ScrollViewReader` `proxy.scrollTo(id, anchor: .top / .center / .bottom, animated: true)`.
 
-### 3.2 `ScrollView` 2.0 Design
+### 3.2 `ScrollView` Design
 
 - `ScrollPosition` (`@AppActor @Observable` or value binding) supporting programmatic `scrollTo(id:)`, `scrollTo(edge:)`, and `scrollTo(y:)`.
 - `ScrollViewReader { proxy in ... }` resolving target node IDs / `List` item indices cleanly (even for unmaterialized rows in a 1M-row `List` via `VariableHeightIndex.offset(of:)`!).

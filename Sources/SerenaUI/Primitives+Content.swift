@@ -2,7 +2,6 @@ private import SerenaA11y
 public import SerenaCore
 public import SerenaHost
 private import SerenaLayout
-public import SerenaMotion
 internal import SerenaRuntime
 public import SerenaText
 
@@ -223,58 +222,6 @@ public struct Divider: PrimitiveView, Equatable, ViewLowerable {
         patch: merged,
         text: nil,
         provenance: provenance
-      )
-    ]
-  }
-}
-
-/// Scrollable viewport container wired to `@RenderActor`'s inertial `ScrollPhysics`.
-public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
-  public let axisLock: ScrollAxisLock
-  public let clipToBounds: Bool
-  public let provenance: SourceProvenance
-  public let content: Content
-
-  public init(
-    axisLock: ScrollAxisLock = .vertical,
-    clipToBounds: Bool = true,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    @ViewBuilder content: () -> Content
-  ) {
-    self.axisLock = axisLock
-    self.clipToBounds = clipToBounds
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.content = content()
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    var base = StylePatch()
-    base.layout.display = .flex
-    base.layout.direction = axisLock == .horizontal ? .row : .column
-    base.visual.clipToBounds = clipToBounds
-    base.scrollEnabled = true
-    base.scrollAxisLock = axisLock
-    base.role = .scrollView
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
-    session.activeScrollContainerStack.append((nodeID: nodePath.nodeID, key: merged.id))
-    defer { _ = session.activeScrollContainerStack.popLast() }
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
-    return [
-      session.makeContainerNode(
-        path: nodePath,
-        patch: merged,
-        provenance: provenance,
-        children: children
       )
     ]
   }

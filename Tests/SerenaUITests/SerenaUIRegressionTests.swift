@@ -407,7 +407,7 @@ struct SerenaUIRegressionTests {
     let scrollHost = await SerenaAppHost.start(
       root: VStack {
         ForEach(["dup", "dup", "dup"], id: \.self) { label in Text(label) }
-        ScrollView(axisLock: .vertical) {
+        ScrollView(.vertical) {
           VStack(spacing: 0) {
             ForEach(0..<6, id: \.self) { idx in
               Button("Row \(idx)") { clickedRows.append(idx) }

@@ -28,6 +28,19 @@ Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** mod
 
 ---
 
+## API Evolution (Pre-1.0)
+
+Serena is pre-1.0 and has no compatibility obligations. Prefer clean architecture over stability.
+
+- **Break APIs fully.** When a design needs to change, replace it in place and migrate every caller
+  in `Sources/`, `Examples/`, and `Tests/` in the same change.
+- **Leave no trace.** No versioned or suffixed names (`Foo2`, `FooV2`, `NewFoo`, `LegacyFoo`),
+  no deprecated shims, typealiases, forwarding wrappers, or parallel old/new implementations.
+- **Never reference what came before.** Doc comments, code comments, commit messages, docs, and
+  `research/` describe only the current design: no "replaces", "previously", "2.0", "old/new",
+  or migration notes.
+- Delete dead code and obsolete tests outright rather than keeping them alongside the replacement.
+
 ## Toolchain & Verification
 
 - Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.

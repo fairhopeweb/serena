@@ -79,7 +79,7 @@ private struct GridAndScrollView: View {
         }
       }
       Divider()
-      ScrollView(axisLock: .vertical) {
+      ScrollView(.vertical) {
         VStack(spacing: 4) {
           ForEach(0..<10, id: \.self) { idx in
             Text("Item \(idx)").frame(height: 30)

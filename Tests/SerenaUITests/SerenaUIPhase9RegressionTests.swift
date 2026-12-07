@@ -22,7 +22,7 @@ private struct ScrolledFieldView: View {
   let model: ScrolledFieldModel
 
   var body: some View {
-    ScrollView(axisLock: .vertical) {
+    ScrollView(.vertical) {
       Box().frame(width: 320, height: 100).flexShrink(0)
       TextField("Scrolled", controller: model.field)
         .frame(width: 300, height: 40)

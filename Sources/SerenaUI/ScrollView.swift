@@ -1,6 +1,6 @@
 public import Observation
 private import SerenaA11y
-private import SerenaCore
+public import SerenaCore
 public import SerenaLayout
 public import SerenaMotion
 public import SerenaRuntime
@@ -27,8 +27,8 @@ public enum ScrollEdge: Sendable, Equatable, Hashable {
 
 // MARK: - ScrollPosition
 
-/// `@AppActor`-isolated observable scroll state driving programmatic scrolling on `ScrollView2`,
-/// `ScrollView`, `List`, and lazy stacks.
+/// `@AppActor`-isolated observable scroll state driving programmatic scrolling on `ScrollView`,
+/// `List`, and lazy stacks.
 @AppActor
 @Observable
 public final class ScrollPosition {
@@ -315,17 +315,18 @@ extension EnvironmentValues {
   }
 }
 
-// MARK: - ScrollView2 & Modifiers
+// MARK: - ScrollView & Modifiers
 
 /// Auto-measured scrollable viewport with overlay scroll indicators, soft GPU `.clipFade` edges,
 /// `ScrollPosition` binding, `ScrollSnapBehavior` snapping, and `ScrollViewReader` integration.
-public struct ScrollView2<Content: View>: PrimitiveView, ViewLowerable {
+public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
   public let axisLock: ScrollAxisLock
   public let clipToBounds: Bool
   public let clipFadeEdges: SIMD4<Float>
   public let position: ScrollPosition?
   public let indicators: ScrollIndicatorVisibility?
   public let snapBehavior: ScrollSnapBehavior?
+  public let provenance: SourceProvenance
   public let content: Content
 
   public init(
@@ -335,6 +336,9 @@ public struct ScrollView2<Content: View>: PrimitiveView, ViewLowerable {
     position: ScrollPosition? = nil,
     indicators: ScrollIndicatorVisibility? = nil,
     snapBehavior: ScrollSnapBehavior? = nil,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) {
     let clamp: (Float) -> Float = { $0.isFinite ? max($0, 0) : 0 }
@@ -349,6 +353,7 @@ public struct ScrollView2<Content: View>: PrimitiveView, ViewLowerable {
     self.position = position
     self.indicators = indicators
     self.snapBehavior = snapBehavior
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
   }
 
@@ -407,23 +412,13 @@ public struct ScrollView2<Content: View>: PrimitiveView, ViewLowerable {
     }
     let token = session.environment.values[ScrollPositionTokenKey.self].id
     let pos = position ?? ScrollPositionTokenStore.position(forToken: token)
-    let pr = SourceProvenance()
-    var node = session.makeContainerNode(path: np, patch: merged, provenance: pr, children: kids)
+    var node = session.makeContainerNode(
+      path: np, patch: merged, provenance: provenance, children: kids
+    )
     let ind = indicators ?? session.environment.values.scrollIndicatorsVisibility
     let snap = snapBehavior ?? session.environment.values.scrollTargetBehavior
     ScrollLayoutHelpers.configure(&node, (pos, true, ind, snap, true, true), session: session)
     return [node]
-  }
-}
-
-extension ScrollView {
-  /// SwiftUI-style positional axis initializer for `ScrollView`.
-  public init(
-    _ axes: ScrollAxisLock,
-    clipToBounds: Bool = true,
-    @ViewBuilder content: () -> Content
-  ) {
-    self.init(axisLock: axes, clipToBounds: clipToBounds, content: content)
   }
 }
 

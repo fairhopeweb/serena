@@ -73,7 +73,7 @@ private struct ReaderNoPositionScrollView: View {
   var body: some View {
     ScrollViewReader { proxy in
       proxyBox.proxy = proxy
-      return ScrollView2(indicators: .hidden) {
+      return ScrollView(indicators: .hidden) {
         ForEach(0..<10, id: \.self) { idx in
           Box().frame(width: 200, height: 80).id("sv-item-\(idx)")
         }
@@ -91,7 +91,7 @@ private struct ChainedObserversView: View {
   let onOuter: @AppActor (Float, Float) -> Void
 
   var body: some View {
-    let base = ScrollView2(position: position, indicators: .hidden) {
+    let base = ScrollView(position: position, indicators: .hidden) {
       ForEach(0..<8, id: \.self) { idx in
         Box().frame(width: 200, height: 100).id("ch-\(idx)-\(model.bump)")
       }
@@ -113,7 +113,7 @@ private struct DynamicConfigScrollView: View {
   let position: ScrollPosition
 
   var body: some View {
-    ScrollView2(
+    ScrollView(
       position: model.attachPosition ? position : nil,
       indicators: .hidden,
       snapBehavior: model.attachSnap ? .paging(pageExtent: 100) : ScrollSnapBehavior.none
@@ -304,7 +304,7 @@ struct SerenaUIPhase11ListScrollRegressionTests {
     proxy.scrollTo(500, anchor: .top)
     #expect(ctrl.materializedRange.contains(500))
 
-    // ScrollViewReader + ScrollView2 without any explicit ScrollPosition scrolls on proxy.scrollTo.
+    // ScrollViewReader + ScrollView without any explicit ScrollPosition scrolls on proxy.scrollTo.
     let svBox = RegProxyBox()
     let svHost = await SerenaAppHost.start(
       root: ReaderNoPositionScrollView(proxyBox: svBox),
@@ -485,7 +485,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
     // 2. Section preceding non-Section sibling, horizontal scroll skip, nested Section skip.
     let secHost = await SerenaAppHost.start(
       root: VStack {
-        ScrollView2(indicators: .hidden) {
+        ScrollView(indicators: .hidden) {
           Box().frame(width: 160, height: 50).id("lead-box")
           Section {
             Box().frame(width: 160, height: 100)
@@ -499,7 +499,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
           }
         }
         .frame(width: 160, height: 120)
-        ScrollView2(.horizontal, indicators: .hidden) {
+        ScrollView(.horizontal, indicators: .hidden) {
           Section {
             Box().frame(width: 100, height: 60)
           } header: {

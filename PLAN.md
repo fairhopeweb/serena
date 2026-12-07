@@ -127,7 +127,7 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 | Rich `Text(spans:)` & GPU `ImageView`/`IconView` parity | Zero collapsed code-token spaces; real GPU-textured SVG/PNG/JPEG/WebP images (`maxChannelDelta <= 2` vs. `SerenaRef`) | Phase 9 |
 | Zero-setup downstream SwiftPM build | Clean `/tmp/` SwiftPM consumer builds & runs real GPU + SDL3 with **0 setup scripts**, **0 non-OS dylibs**, and **0 bytes** of `wgpu-native` downloaded on macOS post-`SerenaMetal` | Phase 10 & Phase 13 |
 | Variable-height 1M-row `List` (`LazyVStack` / Fenwick index) | `O(log N)` scroll seek (`p95 <= 1.0 ms`), `<= 40` realized rows, **0 `@AppActor` commits per intra-window scroll frame** at 120 Hz | Phase 11 |
-| `ScrollView` 2.0 inertial scroll & sticky headers | 120 Hz `@RenderActor`-driven `ScrollPhysics` + GPU sticky headers, `0` steady-frame heap allocations | Phase 11 |
+| `ScrollView` inertial scroll & sticky headers | 120 Hz `@RenderActor`-driven `ScrollPhysics` + GPU sticky headers, `0` steady-frame heap allocations | Phase 11 |
 | Native Metal (`SerenaMetal`) vs. `SerenaRef` & `wgpu-native` | `maxChannelDelta <= 1`, cold start `< 5 ms`, idle RSS `<= 20 MiB` (eliminating ~31 MiB `wgpu-native` footprint on macOS) | Phase 13 |
 | Packaged release app bundle (`serena package`) | macOS `.app` passes `codesign --verify --deep --strict` + `otool -L` purity; Linux tarball/AppImage passes `ldd` purity and launches relocated from `/tmp/` | Phase 14 |
 | Multi-platform CI | Green Linux (`x86_64` + Lavapipe + `swiftlint` + release bench), macOS (`arm64` Metal + `SerenaMetal` + SDL3), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 15 |
@@ -178,10 +178,10 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 
 ### Phase 11 — SwiftUI-Grade Base Primitives, High-Performance `List` / `ScrollView`, & Ergonomics (`SerenaUI`)
 
-**Goal:** Give Serena the base building blocks SwiftUI developers expect—without SwiftUI's compile-time generic blowup or layout slowness—centered on a best-in-class 120 Hz `ScrollView` 2.0 and variable-height 1M-row `List` / `LazyVStack` / `LazyHStack` / `LazyVGrid`.
+**Goal:** Give Serena the base building blocks SwiftUI developers expect—without SwiftUI's compile-time generic blowup or layout slowness—centered on a best-in-class 120 Hz `ScrollView` and variable-height 1M-row `List` / `LazyVStack` / `LazyHStack` / `LazyVGrid`.
 
 **Order of work:**
-1. **`ScrollView` 2.0 (Auto-Measured, 120 Hz Native Physics, Programmatic Control):**
+1. **`ScrollView` (Auto-Measured, 120 Hz Native Physics, Programmatic Control):**
    - Auto-measure viewport and content extents directly from `LayoutStore` (no manual `viewportHeight` / `scrollOffset` plumbing).
    - Add `ScrollPosition`, `ScrollViewReader` (`scrollTo(id:anchor:animated:)`), `.onScrollGeometryChange`, `.scrollIndicators(.automatic / .visible / .hidden)` with built-in auto-fading `Scrollbar` + GPU `ScrollFade` edges, nested scroll handoff, and `.scrollTargetBehavior(.paging / .viewAligned)`.
    - Keep inertial scrolling and rubber-band overscroll 100% on `@RenderActor` (`ScrollPhysics`) at 120 Hz with **0 `@AppActor` commits** during steady scrolling.

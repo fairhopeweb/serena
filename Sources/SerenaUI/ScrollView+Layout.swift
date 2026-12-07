@@ -418,7 +418,7 @@ internal enum ScrollLayoutHelpers {
   }
 }
 
-// MARK: - SerenaAppHost ScrollView 2.0 Integration
+// MARK: - SerenaAppHost Scroll Integration
 
 extension SerenaAppHost {
   public func scrollGeometry(forKey key: String) async -> ScrollGeometry? {
