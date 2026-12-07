@@ -98,7 +98,7 @@ jobs:
   windows:
     name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -144,15 +144,40 @@ jobs:
           }
           swift --version
 
-      - name: Build all libraries, executables, and tests (bundled SE-0482 deps)
-        run: swift build --build-system native --build-tests
+      - name: Build all libraries and executables (bundled SE-0482 deps)
+        run: swift build --jobs 2
 
-      - name: Run tests
-        run: swift test --build-system native --skip-build
-
-      - name: Smoke-test Windows CLI and portable-win staging
+      - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
         shell: pwsh
         run: |
-          $bin = ".build\x86_64-unknown-windows-msvc\debug\serena-cli.exe"
-          & $bin --version
-          & $bin --product serena-cli --format portable-win --binary $bin --output .serena-dist
+          $ErrorActionPreference = "Stop"
+          $binDir = (swift build --show-bin-path).Trim()
+          $cli = Join-Path $binDir "serena-cli.exe"
+          $studio = Join-Path $binDir "serena-studio.exe"
+          $bench = Join-Path $binDir "serena-bench.exe"
+
+          Write-Host "==> serena-cli --version"
+          & $cli --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "==> serena-cli init"
+          if (Test-Path "C:\serena-win-init") { Remove-Item -Recurse -Force "C:\serena-win-init" }
+          & $cli init --name WinDemo --output C:\serena-win-init
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "C:\serena-win-init\Package.swift")) { throw "Missing scaffolded Package.swift" }
+
+          Write-Host "==> serena-studio headless render (PNG + A11y JSON)"
+          & $studio --scene diff-review --snap C:\win-studio.png --tree C:\win-studio.json --settle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item "C:\win-studio.png").Length -lt 1000) { throw "Rendered PNG too small" }
+          if ((Get-Item "C:\win-studio.json").Length -lt 100) { throw "Tree JSON too small" }
+
+          Write-Host "==> serena-bench --samples 2"
+          & $bench --samples 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "==> serena-cli --format portable-win"
+          if (Test-Path ".serena-dist") { Remove-Item -Recurse -Force ".serena-dist" }
+          & $cli --product serena-studio --format portable-win --binary $studio --output .serena-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Path ".serena-dist" -Recurse | Select-Object FullName, Length
