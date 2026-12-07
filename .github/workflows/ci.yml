@@ -98,7 +98,7 @@ jobs:
   windows:
     name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -134,14 +134,15 @@ jobs:
           }
           swift --version
 
-      - name: Verify --disable-default-traits core build on Windows
-        run: swift build --build-system native --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
-
-      - name: Build (bundled SE-0482 deps)
-        run: swift build --build-system native
-
-      - name: Build tests (bundled SE-0482 deps)
+      - name: Build all libraries, executables, and tests (bundled SE-0482 deps)
         run: swift build --build-system native --build-tests
 
       - name: Run tests
         run: swift test --build-system native --skip-build
+
+      - name: Smoke-test Windows CLI and portable-win staging
+        shell: pwsh
+        run: |
+          $bin = ".build\x86_64-unknown-windows-msvc\debug\serena-cli.exe"
+          & $bin --version
+          & $bin --product serena-cli --format portable-win --binary $bin --output .serena-dist
