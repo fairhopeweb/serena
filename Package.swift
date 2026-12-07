@@ -475,6 +475,11 @@ let package = Package(
 
     // MARK: - Swift Testing suites & executable architecture spikes
 
+    .target(
+      name: "SerenaTestSupport",
+      path: "Tests/SerenaTestSupport",
+      swiftSettings: coreSwiftSettings
+    ),
     .testTarget(
       name: "SerenaCoreTests",
       dependencies: ["SerenaCore"],
@@ -502,7 +507,14 @@ let package = Package(
     ),
     .testTarget(
       name: "SerenaGPUTests",
-      dependencies: ["SerenaGPU", "SerenaRef", "SerenaRender", "SerenaMotion", "SerenaCore"],
+      dependencies: [
+        "SerenaGPU",
+        "SerenaRef",
+        "SerenaRender",
+        "SerenaMotion",
+        "SerenaCore",
+        "SerenaTestSupport",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
@@ -540,6 +552,7 @@ let package = Package(
         "SerenaLayout",
         "SerenaMotion",
         "SerenaCore",
+        "SerenaTestSupport",
       ],
       swiftSettings: coreSwiftSettings
     ),

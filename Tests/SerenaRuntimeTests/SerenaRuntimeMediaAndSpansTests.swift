@@ -4,6 +4,7 @@ import SerenaImage
 import SerenaLayout
 import SerenaRef
 import SerenaRuntime
+import SerenaTestSupport
 import SerenaText
 import Testing
 
@@ -123,7 +124,7 @@ struct SerenaRuntimeMediaAndSpansTests {
       clearColor: .black,
       preferNativeWebGPU: true
     )
-    if MediaTestHelpers.requiresGPU {
+    if GPUTestEnvironment.requiresGPU {
       #expect(await session.isUsingHardwareGPU)
     }
     let pipeline = await session.pipeline

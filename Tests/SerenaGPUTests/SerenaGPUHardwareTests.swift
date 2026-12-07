@@ -2,40 +2,16 @@ import SerenaCore
 import SerenaGPU
 import SerenaRef
 import SerenaRender
+import SerenaTestSupport
 import Testing
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
-@safe
 internal enum HardwareTestEnv {
-  static var requiresGPU: Bool {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard let raw = "SERENA_REQUIRE_GPU".withCString({ unsafe getenv($0) }) else {
-        return false
-      }
-      let value = unsafe String(cString: raw)
-      return value == "1" || value == "true" || value == "TRUE"
-    #else
-      return false
-    #endif
-  }
-
   static func makeHardwareBackend(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = SIMD4(0.05, 0.07, 0.10, 1.0)
   ) throws -> SerenaGPUBackend? {
-    if requiresGPU {
+    if GPUTestEnvironment.requiresGPU {
       return try SerenaGPUBackend(
         width: width, height: height, clearColor: clearColor, executionMode: .hardwareOnly
       )

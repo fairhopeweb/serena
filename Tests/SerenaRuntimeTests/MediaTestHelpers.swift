@@ -3,35 +3,11 @@ import SerenaLayout
 import SerenaMotion
 import SerenaRef
 import SerenaRuntime
+import SerenaTestSupport
 import SerenaText
 import Testing
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
 internal enum MediaTestHelpers {
-  @safe
-  static var requiresGPU: Bool {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard let raw = "SERENA_REQUIRE_GPU".withCString({ unsafe getenv($0) }) else {
-        return false
-      }
-      let value = unsafe String(cString: raw)
-      return value == "1" || value == "true" || value == "TRUE"
-    #else
-      return false
-    #endif
-  }
-
   static func renderOnGPUAndRef(
     root: NodeDescriptor,
     width: Int,
@@ -51,7 +27,7 @@ internal enum MediaTestHelpers {
       imageAtlasPageSize: imageAtlasPageSize,
       imageAtlasMaxBytes: imageAtlasMaxBytes
     )
-    if Self.requiresGPU {
+    if GPUTestEnvironment.requiresGPU {
       #expect(await gpuSession.isUsingHardwareGPU)
     }
     let refSession = await AppSession.start(

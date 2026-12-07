@@ -47,8 +47,9 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 - After code changes, run the checks directly (CI runs the same commands as separate steps):
   - `swift format lint --strict --recursive Sources Tests Examples Package.swift`
   - `swift build`
-  - `swift test` (use `--filter <Suite>` for focused runs; `SERENA_REQUIRE_GPU=1` fails instead of
-    skipping when no real GPU is available)
+  - `swift test` (use `--filter <Suite>` for focused runs). GPU suites pass on the software
+    fallback when no hardware adapter is available; set `SERENA_REQUIRE_GPU=1` to make them
+    require a real GPU and fail without one (CI sets it on Lavapipe).
 - Linting uses only the toolchain's built-in `swift format` with the repo `.swift-format` config. Do not add SwiftLint or other third-party linters.
 - Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
 

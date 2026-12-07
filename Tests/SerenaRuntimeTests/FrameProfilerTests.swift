@@ -3,32 +3,8 @@ import SerenaGPU
 import SerenaLayout
 import SerenaMotion
 import SerenaRuntime
+import SerenaTestSupport
 import Testing
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
-@safe
-private enum ProfilerTestEnv {
-  static var requiresGPU: Bool {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard let raw = "SERENA_REQUIRE_GPU".withCString({ unsafe getenv($0) }) else {
-        return false
-      }
-      let value = unsafe String(cString: raw)
-      return value == "1" || value == "true" || value == "TRUE"
-    #else
-      return false
-    #endif
-  }
-}
 
 @Suite("Phase 12 Wave A FrameProfilerRing & Runtime Telemetry")
 struct FrameProfilerTests {
@@ -227,7 +203,7 @@ extension FrameProfilerTests {
     )
     let pipeline = await session.pipeline
     let usingHardware = await session.isUsingHardwareGPU
-    if ProfilerTestEnv.requiresGPU {
+    if GPUTestEnvironment.requiresGPU {
       #expect(usingHardware)
     }
     #expect(await session.lastFrameProfile() == nil)
@@ -353,7 +329,7 @@ extension FrameProfilerTests {
     )
     let pipeline = await session.pipeline
     let usingHardware = await session.isUsingHardwareGPU
-    if ProfilerTestEnv.requiresGPU {
+    if GPUTestEnvironment.requiresGPU {
       #expect(usingHardware)
     }
 
