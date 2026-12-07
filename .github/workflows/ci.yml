@@ -102,6 +102,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Disable Windows Defender real-time scan for CI workspace
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
       - name: Visual Studio developer environment
         uses: compnerd/gha-setup-vsdevenv@v7
 
