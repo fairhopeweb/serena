@@ -4,7 +4,7 @@ A modern, agent-native, GPU-rendered cross-platform UI framework written in **Sw
 
 Serena takes architectural inspiration from [Rune](../rune) — retained tree, 128-byte instanced SDF uber-shader, Windfoil GPU outlines, animations that never re-run view code, and first-class headless agent tooling — while leaning fully into modern **Swift 6.4** (`UniqueArray`, `Span`, `InlineArray`, `Synchronization`, cross-platform `Observation` SE-0506, `@AppActor`/`@RenderActor` concurrency, C23 `#embed`, `swift-syntax` macros, and the Swift-on-Server ecosystem) with **zero legacy Apple UI frameworks** (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, or monolithic `Foundation`).
 
-## Status — Phases 0–14 Complete & Verified
+## Status — Phases 0–15 Complete & Verified (`v0.2.0`)
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -23,6 +23,7 @@ Serena takes architectural inspiration from [Rune](../rune) — retained tree, 1
 | **Phase 12** — Multi-Window Shell & Live GPU Profiler | Shared `windowID`-keyed `SDL3EventRouter` (zero multi-window starvation), tear-free `METAL_VIEW_RESIZED`, native OS `HostEvent.fileDrop` & `.magnify`, WebGPU `TimestampQuery` probe, zero-alloc 120-frame `FrameProfilerRing`, live `perf.metrics` UDS JSON-RPC endpoint, `serena-bench --gpu-profile`, and empirical Apple Silicon profiling report (`research/09-metal-backend-profile.md`) | **Built, Reviewed & Verified** |
 | **Phase 13** — Native Apple Metal Backend (`SerenaMetal`) | Isolated `CSerenaMetal` C/ObjC leaf + pure-Swift `SerenaMetal` (18 specialized MSL pipelines, unified-memory `MTLStorageModeShared` buffers/readback, fenced triple-buffered instance ring, live `CAMetalLayer` swapchain, `maxChannelDelta <= 1` parity vs. `SerenaRef`, `SERENA_GPU_BACKEND=metal\|wgpu\|ref`), macOS default trait with `0 bytes` of `serena-wgpu-deps` downloaded | **Built, Reviewed & Verified** |
 | **Phase 14** — Standalone App Packaging (`swift package serena`) & Docs | SwiftPM Command Plugin (`SerenaPlugin`, verb `serena`, `package` as default) + `serena` CLI + cross-platform `AppPackager` (macOS `.app`/`.dmg`/inside-out `codesign`/notarization + pure-Swift Retina `.icns`, Linux `AppDir`/`.tar.gz`/`.AppImage`/Swift `.so` bundling, Windows `PerMonitorV2` `portable-win`), `otool -L`/`ldd` purity audits, and [`docs/building-and-packaging.md`](docs/building-and-packaging.md) | **Built, Reviewed & Verified** |
+| **Phase 15** — Multi-Platform CI, `serena init`/`dev`/`mcp`, & `v0.2.0` | `ProjectScaffolder` (`serena init`), hot-reload `DevRunner` (`serena dev`), stdio MCP bridge (`serena mcp` with 9 `serena_*` tools), 7-article DocC catalog (`Sources/Serena/Serena.docc/`), `CHANGELOG.md`, and 3-platform GitHub Actions CI (`Linux`, `macOS` `xcode-27`, `Windows`) | **Built, Reviewed & Verified** |
 
 ## Release Benchmark Results (`swift run -c release serena-bench --samples 7 --check-alloc`)
 
@@ -59,6 +60,11 @@ swift run serena-studio --window --live-git
 # Release benchmark & 0-alloc gate
 swift run -c release serena-bench --samples 7 --check-alloc
 
+# Scaffold, live-dev, and package your own standalone app
+swift package --allow-writing-to-package-directory serena init --name HelloSerena
+swift package --allow-writing-to-package-directory serena dev --product serena-studio
+swift package --allow-writing-to-package-directory serena --product serena-studio
+
 # Pure-Swift / headless / Wasm build (0 bytes of binary artifacts downloaded)
 swift build --disable-default-traits --target SerenaUI
 ```
@@ -68,4 +74,7 @@ swift build --disable-default-traits --target SerenaUI
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — module graph, C-ABI leaf boundaries, two-actor model, and invariants.
 - [`PLAN.md`](PLAN.md) — full Phases 0–15 roadmap, verification budgets, and exit gates.
 - [`AGENTS.md`](AGENTS.md) — Orchestrator / Subagent Implementer / Independent Reviewer workflow and invariants.
-- [`research/README.md`](research/README.md) — research notes and architecture spikes (`01`–`08`).
+- [`docs/building-and-packaging.md`](docs/building-and-packaging.md) — SwiftPM traits, cross-platform builds, and standalone app packaging guide.
+- [`Sources/Serena/Serena.docc/Serena.md`](Sources/Serena/Serena.docc/Serena.md) — DocC documentation catalog.
+- [`CHANGELOG.md`](CHANGELOG.md) — `v0.2.0` release notes.
+- [`research/README.md`](research/README.md) — research notes and architecture spikes (`01`–`09`).

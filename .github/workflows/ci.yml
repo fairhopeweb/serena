@@ -24,7 +24,15 @@ jobs:
       - name: Lint (swift format)
         run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
 
-      - name: Install Vulkan software driver (Lavapipe ICD only — zero fetch scripts!)
+      - name: Guard zero legacy Apple framework imports
+        run: |
+          LEGACY_PATTERN='^[[:space:]]*(@preconcurrency[[:space:]]+)?(public[[:space:]]+|internal[[:space:]]+|private[[:space:]]+|fileprivate[[:space:]]+)?import[[:space:]]+(AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Metal|Combine|SwiftUI|Dispatch|ObjectiveC|Foundation|FoundationEssentials)\b'
+          if grep -rnE --include='*.swift' "$LEGACY_PATTERN" Sources/ Examples/; then
+            echo "ERROR: Forbidden legacy Apple framework import found in Sources/ or Examples/"
+            exit 1
+          fi
+
+      - name: Install Vulkan software driver (Lavapipe ICD)
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
@@ -40,3 +48,94 @@ jobs:
 
       - name: Verify --disable-default-traits builds cleanly with zero binary deps
         run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
+
+      - name: Release benchmark & 0-alloc steady-frame gate
+        run: |
+          swift build -c release --product serena-bench
+          .build/release/serena-bench --samples 3 --check-alloc
+
+      - name: Package standalone Linux tarball via SwiftPM plugin
+        run: |
+          rm -rf .serena-dist /tmp/serena-unpacked
+          swift package --allow-writing-to-package-directory serena \
+            --product serena-bench --format tarball \
+            --binary .build/release/serena-bench --output .serena-dist
+          mkdir -p /tmp/serena-unpacked
+          tar -xzf .serena-dist/*.tar.gz -C /tmp/serena-unpacked
+          /tmp/serena-unpacked/*/AppRun --help
+
+  macos:
+    name: macOS (Xcode 27 / Swift 6.4 + SerenaMetal + BundledWGPU)
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27 toolchain
+        run: |
+          if [ -d "/Applications/Xcode_27.2.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          swift --version
+          sw_vers
+
+      - name: Build (SerenaMetal + BundledWGPU + BundledSDL3 + BundledAccessKit)
+        run: swift build --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
+
+      - name: Test (SerenaMetal + wgpu-native Metal + SDL3 dummy)
+        env:
+          SERENA_REQUIRE_GPU: "1"
+        run: swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
+
+      - name: Package standalone macOS .app via SwiftPM plugin
+        run: |
+          rm -rf .serena-dist
+          swift package --allow-writing-to-package-directory serena \
+            --product serena-studio --format app --output .serena-dist
+          codesign --verify --deep --strict .serena-dist/*.app
+
+  windows:
+    name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Visual Studio developer environment
+        uses: compnerd/gha-setup-vsdevenv@v7
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Ensure swift.exe on PATH and verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
+              "C:\Program Files\Swift\Toolchains",
+              "C:\Library\Developer\Toolchains"
+            )
+            foreach ($root in $candidates) {
+              if (Test-Path $root) {
+                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($exe) {
+                  $dir = $exe.Directory.FullName
+                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                  $env:PATH = "$dir;$env:PATH"
+                  break
+                }
+              }
+            }
+          }
+          swift --version
+
+      - name: Verify --disable-default-traits core build on Windows
+        run: swift build --scratch-path C:\serena-notraits --disable-default-traits --target SerenaUI
+
+      - name: Build (bundled SE-0482 deps)
+        run: swift build
+
+      - name: Test
+        run: swift test

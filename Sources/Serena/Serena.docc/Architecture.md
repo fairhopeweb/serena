@@ -1,0 +1,76 @@
+# Architecture
+
+Understand Serena's two-actor execution model, linear `~Copyable` scene commits, 128-byte SDF uber-shader, Windfoil vector glyphs, and zero-allocation 120 Hz render path.
+
+## Two-actor concurrency model
+
+Serena isolates application state evaluation from frame pacing and GPU submission across dedicated execution lanes:
+
+```text
+  OS Main Thread (SDL3WindowHost / LiveWindowSession)
+       │  bounded event slices · 0 GPU work when idle · < 1 ms wake via SDL3WakeHandle
+       ▼
+  @AppActor (SerenaAppHost · AppSession · ObservedSubtree · LayoutStore · TextSystem)
+       │  linear ownership transfer: consuming SceneCommit: ~Copyable
+       ▼
+  @RenderActor (DedicatedThreadExecutor · RenderPipeline · MotionScene · ScrollPhysics)
+       │  lock-free Live<T> sampling · UniqueArray<GPUInstance> · 1 command buffer / frame
+       ▼
+  GPU Backend (SerenaMetal on Apple · wgpu-native on Linux/Windows · SerenaRef CPU oracle)
+```
+
+- **OS main thread (`SDL3WindowHost` and `LiveWindowSession`)**: Pumps native window, pointer, keyboard, IME, and resize events in bounded slices. When the UI is idle and no springs are active, the loop parks with zero commits and zero GPU submissions, waking in under 1 ms via the thread-safe `SDL3WakeHandle`.
+- **`@AppActor` (aliased as `@UIActor` in `SerenaUI`)**: Owns `@Observable` models, SE-0506 `ObservedSubtree` dirty tracking, `LayoutStore` (Flexbox, CSS Grid, Block, Absolute, and `LayoutExplanation`), `TextSystem`, `SemanticTree`, `FocusStateMachine`, and `AppHostInspectorAdapter`.
+- **`@RenderActor`**: Runs on a dedicated OS thread owned by `DedicatedThreadExecutor` (`pthread` and `pthread_cond` on Darwin, Linux Glibc/Musl, and Android; `CreateThread`, `SRWLOCK`, and `CONDITION_VARIABLE` on Windows). Owns `RenderPipeline`, `MotionScene` analytic spring tracks, `ScrollPhysics`, lock-free `Live<T>` sampling, `UniqueArray<GPUInstance>` encoding, and swapchain submission. Application-thread work on `@AppActor` never blocks `@RenderActor` animations or inertial scrolling.
+- **Background `@concurrent` tasks and `ServiceGroup`**: Asynchronous image decoding (`ImageCache.decodeAsync`), the embedded `SwiftNIO` inspector (`InspectorServer`), live token file watching (`HotTokenWatcherService`), and `Subprocess` 1.0 jobs (`VideoRecorder` with `ffmpeg`) run outside both UI actors with structured cancellation via `ServiceLifecycle`.
+
+## Linear scene commits with ~Copyable
+
+When `@AppActor` finishes lowering dirty subtrees and solving layout, `SerenaAppHost` builds a `SceneCommit: ~Copyable, Sendable` (and lower-level callers can submit raw `CommitBatch: ~Copyable, Sendable` batches backed by `UniqueArray<GPUInstance>`).
+
+Because `SceneCommit` is noncopyable and transferred as `consuming SceneCommit`, Swift's ownership checker prevents `@AppActor` from reading or mutating committed layout targets, node payloads, glyph atlas snapshots, image atlas pages, Windfoil outline tables, or hit-test entries after handoff. Ownership moves linearly to `@RenderActor` without locks or defensive array copies.
+
+For continuous 120 Hz updates that must bypass view evaluation altogether, `SerenaCore.Live<Value>` wraps a 128-bit `Synchronization.Atomic<WordPair>` slot supporting `Float`, `SIMD2<Float>`, `SIMD4<Float>`, and `Color`. Updating a `Live` value normalizes `-0.0`, rejects `NaN`, clamps infinities, allocates zero heap memory, and updates `@RenderActor` directly through `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
+
+## 128-byte GPUInstance SDF uber-shader
+
+Every visual element lowers into flat 128-byte `@frozen` `BitwiseCopyable` `GPUInstance` records paired with a 32-byte `GlobalsUniform` block (`viewport`, split timestamp `splitTime`, and `flags`). Each `GPUInstance` holds eight 16-byte SIMD vectors with zero padding bytes:
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `rect` | `SIMD4<Float>` | `[x, y, width, height]` in device pixels |
+| `radii` | `SIMD4<Float>` | Corner radii `[tl, tr, br, bl]` (negative selects continuous squircle curvature) |
+| `fill` | `SIMD4<Float>` | Premultiplied linear RGBA fill color |
+| `border` | `SIMD4<Float>` | Premultiplied linear RGBA border color or primitive-specific metadata |
+| `params` | `SIMD4<Float>` | `[borderWidth, kind, shadowSigma, opacityOrGamma]` |
+| `uv` | `SIMD4<Float>` | Atlas UV bounds, gradient stops, or per-side border widths |
+| `clip` | `SIMD4<Float>` | Scissor/SDF clip rectangle `[x0, y0, x1, y1]` in device pixels |
+| `fade` | `SIMD4<UInt32>` | Packed `Float16` soft-edge `.clipFade` widths, offsets, and clip corner radii |
+
+The `#shaderABI` macro verifies `MemoryLayout` size, stride, and alignment against both MSL and WGSL vertex attributes so `Span<GPUInstance>` and `RawSpan` upload without serialization or per-instance conversion.
+
+`GPUInstance.params.y` selects among 14 `PrimitiveKind` modes inside one instanced uber-quad pipeline: `rect`, `shadow` (analytic Gaussian rounded-box shadow), `glyph`, `insetShadow`, `verticalGradient`, `segment`, `triangle`, `image`, `layer`, `layerEnd`, `dashedBorder`, `radialGradient`, `effect`, and `backdropBlur`. Isolated layers and frosted blur regions render into linear `RGBA16Float` targets planned by `LayerPlanner`, while `DamagePlanner` restricts unchanged regions with partial-damage scissors.
+
+## Windfoil GPU outlines and typography
+
+`SerenaText` renders resolution-independent text without platform text stacks:
+
+- **Bundled and system fonts**: `BundledFonts` embeds SIL OFL `Inter` v4.1 and `JetBrains Mono` v2.304 (Regular and Bold) into `CSerenaFonts` via C23 `#embed`, parsed once by the pure-Swift `SFNTParser` and process-cached behind `Synchronization.Mutex`. `FontDiscovery` locates system fonts through `Fontconfig` and POSIX directory scanning, and `HarfBuzzShaperBackend` integrates complex script shaping alongside pure-Swift BiDi and Knuth-Plass justification.
+- **Windfoil outline compilation**: `OutlineCompiler` splits quadratic Bezier glyph contours at horizontal and vertical extrema into xy-monotone `QuadraticOutlinePiece` segments and packs horizontal bands (up to `maxBands = 64`, `targetPiecesPerBand = 10`, sorted by descending `maxX`) into `WindfoilOutlineStore`.
+- **GPU evaluation**: Shaders sample packed `RGBA32Uint` outline bands directly per pixel for crisp outlines at any scale or zoom level, alongside `R8GlyphAtlas` bitmap caching and optional dual-source LCD subpixel blending.
+
+## Zero-allocation 120 Hz hot path
+
+Serena designs render, layout, and motion hot paths around value types and explicit arenas:
+
+- Swift 6.4 `UniqueArray`, `Span`, `RawSpan`, `InlineArray`, and `@frozen BitwiseCopyable` structs avoid Copy-on-Write checks and ARC traffic inside frame loops.
+- `StylePatch` stores its style, visual, motion, semantic, scroll, and handler fields behind an 8-byte Copy-on-Write pointer (`StylePatchStorage`), keeping deep view lowering well inside the 512 KB cooperative-thread stack limit in debug builds.
+- `SerenaMotion.AnimationStore` packs active spring tracks into Structure-of-Arrays `UniqueArray` buffers, sampling 1,000 animated quads in sub-millisecond frame budgets without re-evaluating views.
+- Modal, drag, press, hover, and timed interaction logic runs through `SerenaCore.StateMachine` with monotonic `Attempt` fencing tokens and inline `Effects` rather than ad-hoc booleans.
+- `SerenaPerf.AllocationGate` wraps platform heap counters (`malloc_zone_statistics` on macOS and `mallinfo2` on Linux via `CSerenaAlloc`) and gates CI on `blocksDelta <= 0 && bytesDelta <= 0` across 120 steady-state 120 Hz ticks (250 nodes plus `StagingPool` upload).
+
+## Zero legacy Apple UI frameworks
+
+No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or monolithic `Foundation`. Concurrency, atomics, observation, and OS services come strictly from the Swift 6.4 standard library, `Synchronization`, `Observation`, `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging`.
+
+Every C or Objective-C integration (`CSerenaMetal`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.

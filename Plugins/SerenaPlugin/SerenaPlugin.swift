@@ -1,7 +1,7 @@
 import Foundation
 import PackagePlugin
 
-/// SwiftPM command plugin exposing `swift package serena [package] [options]`.
+/// SwiftPM command plugin exposing `swift package serena [init|dev|mcp|package] [options]`.
 @main
 struct SerenaPlugin: CommandPlugin {
   private static let valueFlags: Set<String> = [
@@ -74,7 +74,8 @@ struct SerenaPlugin: CommandPlugin {
     guard let first = arguments.first else {
       return false
     }
-    if first == "help" || first == "--help" || first == "-h"
+    if first == "init" || first == "dev" || first == "mcp"
+      || first == "help" || first == "--help" || first == "-h"
       || first == "version" || first == "-V"
     {
       return true

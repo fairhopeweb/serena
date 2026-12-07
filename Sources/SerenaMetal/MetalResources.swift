@@ -226,6 +226,10 @@ internal final class MetalResourcePool: @unchecked Sendable {
     self.dummyOutlineTexture = try Self.makeDummyTexture(context: context, format: .rgba32Uint)
   }
 
+  deinit {
+    waitAllInFlight()
+  }
+
   func ensureMainLinearTarget(width: Int, height: Int) throws(MetalError) -> MetalOwnedTexture {
     if let existing = mainLinearTarget, existing.width == width && existing.height == height {
       return existing

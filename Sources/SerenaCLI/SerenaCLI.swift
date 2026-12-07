@@ -15,8 +15,8 @@ private import SerenaTooling
 @safe
 private enum CLIProcessIO {
   static func writeStderr(_ line: String) {
-    let bytes = Array((line + "\n").utf8)
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let bytes = Array((line + "\n").utf8)
       bytes.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         var offset = 0
@@ -50,23 +50,29 @@ private enum CLIProcessIO {
 /// Top-level `serena` developer CLI entrypoint.
 @main
 struct SerenaCLI {
-  private static let versionLine = "serena 0.2.0-dev (Swift 6.4+)"
+  private static let versionLine = "serena 0.2.0 (Swift 6.4+)"
 
   private static let topLevelUsage = """
     Usage:
+      serena <command> [options]
       serena [package] [options]
-      swift package serena [package] [options]
+      swift package serena <command> [options]
 
     Commands:
+      init       Scaffold a new Swift 6.4+ Serena application project
+      dev        Build, launch, and hot-reload a Serena app during local development
+      mcp        Bridge a live Serena inspector UDS socket over stdio MCP
       package    Build and package a Serena executable (default command)
       version    Print Serena CLI version information
       help       Show this help message and exit
 
     Examples:
+      serena init --name DemoApp --template counter
+      swift package serena dev --product MyApp
+      serena mcp --inspector-sock /tmp/serena-dev.sock
       swift package serena --format app --version 1.0.0
-      swift package serena package --product MyApp --dry-run
 
-    Run 'serena package --help' for all packaging options.
+    Run 'serena <command> --help' for command-specific options.
     """
 
   static func main() async {
@@ -83,10 +89,107 @@ struct SerenaCLI {
     switch command {
     case .package(let packageArgs):
       await Self.runPackageCommand(packageArgs)
+    case .initProject(let initArgs):
+      Self.runInitCommand(initArgs)
+    case .dev(let devArgs):
+      await Self.runDevCommand(devArgs)
+    case .mcp(let mcpArgs):
+      await Self.runMCPCommand(mcpArgs)
     case .version:
       print(Self.versionLine)
     case .help:
       print(Self.topLevelUsage)
+    }
+  }
+
+  private static func runInitCommand(_ arguments: [String]) {
+    let options: InitOptions
+    do {
+      options = try InitOptions.parse(arguments)
+    } catch {
+      CLIProcessIO.writeStderr("serena init: \(error.description)")
+      CLIProcessIO.terminate(code: 2)
+    }
+
+    if options.showHelp {
+      print(InitOptions.usageText)
+      return
+    }
+
+    do {
+      let result = try ProjectScaffolder.scaffold(options)
+      print("Initialized Serena project '\(result.name)' (\(result.template.rawValue))")
+      print("  Directory: \(result.outputDirectory)")
+      for file in result.writtenFiles {
+        print("  Created:   \(file)")
+      }
+      print("Next steps:")
+      print("  cd \(result.outputDirectory)")
+      print("  swift run")
+    } catch {
+      CLIProcessIO.writeStderr("serena init: \(error.description)")
+      CLIProcessIO.terminate(code: 1)
+    }
+  }
+
+  private static func runDevCommand(_ arguments: [String]) async {
+    let options: DevOptions
+    do {
+      options = try DevOptions.parse(arguments)
+    } catch {
+      CLIProcessIO.writeStderr("serena dev: \(error.description)")
+      CLIProcessIO.terminate(code: 2)
+    }
+
+    if options.showHelp {
+      print(DevOptions.usageText)
+      return
+    }
+
+    if options.dryRun {
+      do {
+        let steps = try DevRunner.plan(options)
+        print("Dry run: serena dev (\(options.packagePath))")
+        for (index, step) in steps.enumerated() {
+          print("  \(index + 1). \(step)")
+        }
+      } catch {
+        CLIProcessIO.writeStderr("serena dev: \(error.description)")
+        CLIProcessIO.terminate(code: 1)
+      }
+      return
+    }
+
+    do {
+      let exitCode = try await DevRunner.run(options)
+      if exitCode != 0 {
+        CLIProcessIO.terminate(code: exitCode)
+      }
+    } catch {
+      CLIProcessIO.writeStderr("serena dev: \(error.description)")
+      CLIProcessIO.terminate(code: 1)
+    }
+  }
+
+  private static func runMCPCommand(_ arguments: [String]) async {
+    let options: MCPOptions
+    do {
+      options = try MCPOptions.parse(arguments)
+    } catch {
+      CLIProcessIO.writeStderr("serena mcp: \(error.description)")
+      CLIProcessIO.terminate(code: 2)
+    }
+
+    if options.showHelp {
+      print(MCPOptions.usageText)
+      return
+    }
+
+    do {
+      try await MCPServerBridge.runStdio(socketPath: options.socketPath)
+    } catch {
+      CLIProcessIO.writeStderr("serena mcp: \(error.description)")
+      CLIProcessIO.terminate(code: 1)
     }
   }
 

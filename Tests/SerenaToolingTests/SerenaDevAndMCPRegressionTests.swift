@@ -1,0 +1,309 @@
+import NIOCore
+import SerenaInspector
+import Testing
+
+@testable import SerenaTooling
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Musl)
+  import Musl
+#elseif canImport(Android)
+  import Android
+#endif
+
+private final class GenerationInspectorTarget: InspectorTarget {
+  let generation: Int64
+
+  init(generation: Int64) {
+    self.generation = generation
+  }
+
+  func handle(method: String, params: JSONValue?) async throws -> JSONValue {
+    switch method {
+    case "perf.metrics", "tree.dump":
+      return .object(["generation": .int(generation), "method": .string(method)])
+    case "slow.ping":
+      try await Task.sleep(for: .milliseconds(120))
+      return .object(["generation": .int(generation), "slow": .bool(true)])
+    default:
+      throw JSONRPCError.makeMethodNotFound(method)
+    }
+  }
+}
+
+private struct EchoTransport: MCPInspectorTransport {
+  func call(method: String, params: JSONValue?) async throws -> JSONValue {
+    .object(["method": .string(method)])
+  }
+}
+
+@safe
+private enum RegressionFS {
+  static func makeTempDir(prefix: String) throws -> String {
+    let path =
+      "/tmp/\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
+    try PackageFileSystem.createDirectory(at: path)
+    return path
+  }
+
+  static func uniqueSocketPath(prefix: String) -> String {
+    "/tmp/\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
+  }
+
+  static func createStaleUnixSocket(at path: String) throws {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let address = try SocketAddress(unixDomainSocketPath: path)
+      #if os(Linux) && !canImport(Musl)
+        let streamType = Int32(SOCK_STREAM.rawValue)
+      #else
+        let streamType = SOCK_STREAM
+      #endif
+      let fd = socket(AF_UNIX, streamType, 0)
+      guard fd >= 0 else {
+        throw FileIOError.openFailed(path: path, errno: errno)
+      }
+      defer { _ = close(fd) }
+      let status = unsafe address.withSockAddr { ptr, size in
+        unsafe bind(fd, ptr, socklen_t(size))
+      }
+      guard status == 0 else {
+        throw FileIOError.openFailed(path: path, errno: errno)
+      }
+    #endif
+  }
+}
+
+@Suite("Scaffolder, DevRunner & MCP Bridge Regressions")
+struct SerenaDevAndMCPRegressionTests {
+  @Test("Scaffolder escapes paths/identities, prints CLI stdout, and rejects reserved names")
+  func scaffolderEscapingReservedNamesAndExistingFile() throws {
+    let escaped = ProjectScaffolder.escapeSwiftStringLiteral(
+      "a\\b\"c\nd\re\tf\0g\u{2028}h\u{2029}\u{07}"
+    )
+    #expect(escaped == "a\\\\b\\\"c\\nd\\re\\tf\\0g\\u{2028}h\\u{2029}\\u{7}")
+    #expect(ProjectScaffolder.sanitizePackageIdentity("bad\"\\name\n") == "badname")
+    #expect(ProjectScaffolder.sanitizePackageIdentity("\"\\") == "serena")
+
+    let root = try RegressionFS.makeTempDir(prefix: "serena-reg-init")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+
+    let quotedPath = "/tmp/my \"quoted\"\\serena\"dir"
+    let appDir = "\(root)/CleanApp"
+    try ProjectScaffolder.scaffold(
+      InitOptions(name: "CleanApp", outputDirectory: appDir, serenaPath: quotedPath)
+    )
+    let manifest = try POSIXFileIO.readUTF8(at: "\(appDir)/Package.swift")
+    #expect(manifest.contains(".package(path: \"/tmp/my \\\"quoted\\\"\\\\serena\\\"dir\")"))
+    #expect(manifest.contains("package: \"serenadir\""))
+
+    let counterMain = try POSIXFileIO.readUTF8(at: "\(appDir)/Sources/CleanApp/main.swift")
+    #expect(counterMain.contains("if !result.standardOutput.isEmpty"))
+
+    let wsDir = "\(root)/CleanWorkspace"
+    try ProjectScaffolder.scaffold(
+      InitOptions(name: "CleanWorkspace", outputDirectory: wsDir, template: .workspace)
+    )
+    let wsMain = try POSIXFileIO.readUTF8(at: "\(wsDir)/Sources/CleanWorkspace/main.swift")
+    #expect(wsMain.contains("if !result.standardOutput.isEmpty"))
+
+    // Reject existing regular file without --force; allow replacement with --force.
+    let existingFile = "\(root)/ExistingFile"
+    try POSIXFileIO.writeUTF8("hello", to: existingFile)
+    #expect(throws: PackageError.self) {
+      try ProjectScaffolder.scaffold(
+        InitOptions(name: "FromFile", outputDirectory: existingFile, overwrite: false)
+      )
+    }
+    try ProjectScaffolder.scaffold(
+      InitOptions(name: "FromFile", outputDirectory: existingFile, overwrite: true)
+    )
+    #expect(PackageFileSystem.isDirectory(at: existingFile))
+
+    let rejectedNames = [
+      "class", "struct", "enum", "func", "import", "default", "self", "Self", "package", "actor",
+      "Serena", "serena", "Swift", "Observation",
+      "CON", "con", "PRN", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9",
+    ]
+    for name in rejectedNames {
+      #expect(throws: PackageError.self) {
+        try InitOptions.validatePackageName(name)
+      }
+    }
+  }
+
+  @Test("DevRunner keeps auto-detected tokens.json package-relative without double prefixing")
+  func devRunnerRelativeTokensNoDoublePrefix() throws {
+    let root = try RegressionFS.makeTempDir(prefix: "serena-reg-dev")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+
+    let pkgDir = "\(root)/DemoApp"
+    try ProjectScaffolder.scaffold(InitOptions(name: "DemoApp", outputDirectory: pkgDir))
+
+    let options = DevOptions(
+      product: "DemoApp",
+      packagePath: pkgDir,
+      inspectorSocketPath: "\(root)/dev.sock"
+    )
+    let resolved = DevRunner.resolveTokensPath(for: options)
+    #expect(resolved == "tokens.json")
+
+    let plan = try DevRunner.plan(options)
+    #expect(plan.contains { $0.contains("--hot-tokens tokens.json") })
+    #expect(plan.allSatisfy { !$0.contains("DemoApp/DemoApp") })
+
+    let roots = DevRunner.effectiveWatchRoots(options: options, resolvedTokensPath: resolved)
+    let before = SourceTreeSnapshot.capture(roots: roots, baseDirectory: pkgDir)
+    #expect(before.entries["\(pkgDir)/tokens.json"] != nil)
+
+    try POSIXFileIO.writeUTF8("{\"colorScheme\":\"light\"}\n", to: "\(pkgDir)/tokens.json")
+    let after = SourceTreeSnapshot.capture(roots: roots, baseDirectory: pkgDir)
+    let delta = SourceTreeSnapshot.diff(from: before, to: after)
+    #expect(delta.tokenFileChanged)
+    #expect(delta.swiftFilesChanged.isEmpty)
+  }
+
+  @Test("removeSocketIfPresent removes only real UDS files and preserves files, dirs, and symlinks")
+  func removeSocketIfPresentPreservesNonSockets() throws {
+    let root = try RegressionFS.makeTempDir(prefix: "serena-reg-sock")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+
+    let regularFile = "\(root)/regular.txt"
+    let nestedDir = "\(root)/subdir"
+    let symlinkPath = "\(root)/link-to-regular"
+    let socketPath = RegressionFS.uniqueSocketPath(prefix: "serena-reg-uds")
+    defer { POSIXFileIO.removeIfExists(at: socketPath) }
+
+    try POSIXFileIO.writeUTF8("keep", to: regularFile)
+    try PackageFileSystem.createDirectory(at: nestedDir)
+    try PackageFileSystem.createSymbolicLink(at: symlinkPath, destination: regularFile)
+    try RegressionFS.createStaleUnixSocket(at: socketPath)
+
+    PackageFileSystem.removeSocketIfPresent(at: regularFile)
+    PackageFileSystem.removeSocketIfPresent(at: nestedDir)
+    PackageFileSystem.removeSocketIfPresent(at: symlinkPath)
+    PackageFileSystem.removeSocketIfPresent(at: socketPath)
+
+    #expect(PackageFileSystem.isRegularFile(at: regularFile))
+    #expect(PackageFileSystem.isDirectory(at: nestedDir))
+    #expect(PackageFileSystem.fileExists(at: symlinkPath))
+    #expect(!PackageFileSystem.fileExists(at: socketPath))
+  }
+
+  @Test("MCPStdioLineBuffer handles pipelining, per-line caps, CRLF, EOF tail, and bad UTF-8")
+  func mcpLineBufferFramingEdgeCases() throws {
+    // Two valid 12-byte lines arriving in one 26-byte chunk (> maxLineBytes=16 combined).
+    var framer = MCPStdioLineBuffer(maxLineBytes: 16)
+    let pipelined = Array("{\"id\":1,\"a\":1}\n{\"id\":2,\"a\":2}\n".utf8)
+    let batch = try framer.append(pipelined)
+    #expect(batch == ["{\"id\":1,\"a\":1}", "{\"id\":2,\"a\":2}"])
+    #expect(try framer.finish() == nil)
+
+    // Split CRLF at exact maxLineBytes boundary + unterminated tail at EOF.
+    var splitFramer = MCPStdioLineBuffer(maxLineBytes: 8)
+    #expect(try splitFramer.append(Array("12345678\r".utf8)).isEmpty)
+    #expect(try splitFramer.append(Array("\nfinal".utf8)) == ["12345678"])
+    #expect(try splitFramer.finish() == "final")
+
+    // Single line exceeding maxLineBytes throws immediately without waiting for newline.
+    var capped = MCPStdioLineBuffer(maxLineBytes: 8)
+    #expect(throws: PackageError.self) {
+      _ = try capped.append(Array("123456789".utf8))
+    }
+
+    // Invalid UTF-8 rejected strictly.
+    var utf8Check = MCPStdioLineBuffer(maxLineBytes: 64)
+    #expect(throws: PackageError.self) {
+      _ = try utf8Check.append([0xFF, 0xFE, 0x0A])
+    }
+  }
+
+  @Test("MCPServerBridge preserves string/null IDs and responds to ID-bearing notifications")
+  func mcpStringNullIDsAndIDBearingNotification() async throws {
+    let transport = EchoTransport()
+
+    let strIDRaw = await MCPServerBridge.handleLine(
+      "{\"jsonrpc\":\"2.0\",\"id\":\"req-42\",\"method\":\"ping\"}",
+      client: transport
+    )
+    let strResp = try JSONRPCResponse.parse(#require(strIDRaw))
+    #expect(strResp.id == .string("req-42"))
+    #expect(strResp.result == .object([:]))
+
+    let nullIDRaw = await MCPServerBridge.handleLine(
+      "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"ping\"}",
+      client: transport
+    )
+    let nullResp = try JSONRPCResponse.parse(#require(nullIDRaw))
+    #expect(nullResp.id == .null)
+    #expect(nullResp.result == .object([:]))
+
+    let idNotifRaw = await MCPServerBridge.handleLine(
+      "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"notifications/initialized\"}",
+      client: transport
+    )
+    let idNotifResp = try JSONRPCResponse.parse(#require(idNotifRaw))
+    #expect(idNotifResp.id == .int(99))
+    #expect(idNotifResp.error?.code == JSONRPCError.methodNotFound)
+  }
+
+  @Test(
+    "ReconnectingMCPInspectorTransport survives cancellation, reconnects on restart, and closes")
+  func reconnectingTransportCancellationAndRestart() async throws {
+    let socketPath = RegressionFS.uniqueSocketPath(prefix: "serena-reg-reconnect")
+    defer { POSIXFileIO.removeIfExists(at: socketPath) }
+
+    let server1 = InspectorServer(
+      transport: .unixDomainSocket(path: socketPath),
+      target: GenerationInspectorTarget(generation: 1)
+    )
+    let task1 = Task { try await server1.run() }
+    _ = try await server1.waitUntilListening()
+
+    let transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
+    let first = try await transport.call(method: "perf.metrics", params: nil)
+    #expect(first["generation"]?.intValue == 1)
+
+    // Mid-flight cancelled caller throws CancellationError without closing the healthy connection.
+    let inFlightTask = Task {
+      try await transport.call(method: "slow.ping", params: nil)
+    }
+    try await Task.sleep(for: .milliseconds(25))
+    inFlightTask.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await inFlightTask.value
+    }
+    let afterCancel = try await transport.call(method: "perf.metrics", params: nil)
+    #expect(afterCancel["generation"]?.intValue == 1)
+
+    // Stop server 1 and start server 2 on the same UDS socket path.
+    task1.cancel()
+    _ = try? await task1.value
+
+    let server2 = InspectorServer(
+      transport: .unixDomainSocket(path: socketPath),
+      target: GenerationInspectorTarget(generation: 2)
+    )
+    let task2 = Task { try await server2.run() }
+    do {
+      _ = try await server2.waitUntilListening()
+      let reconnected = try await transport.call(method: "perf.metrics", params: nil)
+      #expect(reconnected["generation"]?.intValue == 2)
+
+      await transport.close()
+      await #expect(throws: InspectorClientError.connectionClosed) {
+        _ = try await transport.call(method: "perf.metrics", params: nil)
+      }
+
+      task2.cancel()
+      _ = try? await task2.value
+    } catch {
+      await transport.close()
+      task2.cancel()
+      _ = try? await task2.value
+      throw error
+    }
+  }
+}

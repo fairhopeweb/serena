@@ -61,7 +61,9 @@ public enum PackageError: Error, Sendable, Equatable, CustomStringConvertible {
   public var description: String {
     switch self {
     case .unknownCommand(let command):
-      return "Unknown command '\(command)'. Available commands: package (default), version, help"
+      return
+        "Unknown command '\(command)'. Available commands: init, dev, mcp, package (default), "
+        + "version, help"
     case .unknownFlag(let flag):
       return "Unknown option '\(flag)'"
     case .missingValue(let flag):
@@ -212,6 +214,9 @@ public struct PackageOptions: Sendable, Equatable {
 /// Routed top-level `serena` CLI command with `package` as the optional default subcommand.
 public enum SerenaCLICommand: Sendable, Equatable {
   case package([String])
+  case initProject([String])
+  case dev([String])
+  case mcp([String])
   case version
   case help
 
@@ -227,6 +232,12 @@ public enum SerenaCLICommand: Sendable, Equatable {
     switch first {
     case "package":
       return .package(Array(arguments.dropFirst()))
+    case "init":
+      return .initProject(Array(arguments.dropFirst()))
+    case "dev":
+      return .dev(Array(arguments.dropFirst()))
+    case "mcp":
+      return .mcp(Array(arguments.dropFirst()))
     case "version", "-V":
       if arguments.count > 1 {
         throw .unexpectedArgument(arguments[1])

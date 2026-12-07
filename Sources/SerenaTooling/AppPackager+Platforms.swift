@@ -335,7 +335,7 @@ extension AppPackager {
         )
         copied.append(lib.soname)
       }
-      if !copied.isEmpty && (await PackageCommandRunner.isAvailable("patchelf")) {
+      if !copied.isEmpty, await PackageCommandRunner.isAvailable("patchelf") {
         _ = try await PackageCommandRunner.run(
           "patchelf",
           arguments: ["--set-rpath", "$ORIGIN/../lib", stagedBinary]
