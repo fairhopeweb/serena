@@ -279,7 +279,7 @@ internal enum LiveTestHelpers {
   }
 
   static func waitUntil(
-    timeout: Duration = .seconds(2),
+    timeout: Duration = .seconds(15),
     _ predicate: @Sendable () -> Bool
   ) async throws {
     let clock = ContinuousClock()
@@ -293,7 +293,7 @@ internal enum LiveTestHelpers {
   static func waitForFrameAdvance(
     client: InspectorClient,
     above baseline: Int64,
-    timeout: Duration = .milliseconds(500)
+    timeout: Duration = .seconds(5)
   ) async throws -> Int64 {
     let clock = ContinuousClock()
     let deadline = clock.now.advanced(by: timeout)

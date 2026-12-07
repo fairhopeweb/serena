@@ -13,7 +13,7 @@ internal import CAccessKit
 #elseif canImport(Android)
   private import Android
 #elseif os(Windows)
-  private import WinSDK
+  internal import WinSDK
 #endif
 
 /// `@safe` ref-counted owner of a dynamically loaded or statically bundled `accesskit-c` library.
