@@ -19,6 +19,7 @@ internal final class ScrollHostBucket {
   internal var retainedControllers: [NodeID: ListController] = [:]
   internal var selectionCursors: [NodeID: (cursor: Int?, anchor: Int?)] = [:]
   internal var observerChainStack: [[StructuralPath]] = []
+  internal var activeMomentumScrollNodeID: NodeID?
 
   internal init(cache: SubtreeCacheStore) {
     self.cache = cache
@@ -233,6 +234,7 @@ internal enum ScrollLayoutHelpers {
       }
     }
     if let ind = cfg.ind, cfg.handled || !already {
+      node.descriptor.scrollShowsIndicators = (ind != .hidden)
       let off = effectivePos?.offset ?? bucket.scrollRegistrations[id]?.position?.offset ?? .zero
       Self.appendIndicator(&node, ind, (view, content, off), cfg.handled ? 1 : 2, session)
     }
@@ -284,6 +286,28 @@ internal enum ScrollLayoutHelpers {
     )
     Self.attachCleanup(&nodes[i], id, session)
     return id
+  }
+
+  /// Prevents auto-sized flex descendants aligned with `axisLock` from shrinking to fit the
+  /// scroll viewport, keeping `LoweredNode.children` and `NodeDescriptor.children` synchronized.
+  internal static func preventScrollAxisShrink(
+    in nodes: inout [LoweredNode],
+    axisLock: ScrollAxisLock
+  ) {
+    let preventsColumn = axisLock != .horizontal
+    let preventsRow = axisLock != .vertical
+    for i in nodes.indices where nodes[i].descriptor.style.position != .absolute {
+      nodes[i].descriptor.style.flexShrink = 0
+      let style = nodes[i].descriptor.style
+      guard style.display == .flex, !nodes[i].descriptor.scrollEnabled else { continue }
+      let matchesAxis =
+        (preventsColumn && style.direction == .column && style.height == .auto)
+        || (preventsRow && style.direction == .row && style.width == .auto)
+      if matchesAxis {
+        Self.preventScrollAxisShrink(in: &nodes[i].children, axisLock: axisLock)
+        nodes[i].descriptor.children = nodes[i].children.map(\.descriptor)
+      }
+    }
   }
 
   internal static func estimateVerticalExtent(of nodes: [LoweredNode]) -> Float {
@@ -388,9 +412,9 @@ internal enum ScrollLayoutHelpers {
       horiz ? PositionInsets(bottom: 3, left: pos) : PositionInsets(top: pos, right: 3)
     patch.layout.width = .points(horiz ? len : 4)
     patch.layout.height = .points(horiz ? 4 : len)
-    patch.visual.background = session.environment.theme.palette.foregroundSubtle
+    patch.visual.background = .clear
     patch.visual.cornerRadii = SIMD4(repeating: 2)
-    patch.visual.opacity = 0.55
+    patch.visual.opacity = 0.0
     patch.visual.zIndex = 20
     patch.visual.stickyPin = pin
     let p = StructuralPath(rawHash: node.descriptor.id.rawValue).child(tag: 0x39, value: tag)

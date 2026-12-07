@@ -63,7 +63,7 @@ struct SerenaStudioApp {
     "--hot-tokens",
   ]
 
-  static func main() async {
+  static func main() {
     let options: StudioLaunchOptions
     do {
       options = try Self.parseLaunchOptions(CommandLine.arguments)
@@ -75,11 +75,14 @@ struct SerenaStudioApp {
     let knobs = StudioKnobs.makeStore()
     let shouldProbeLive = Self.shouldRunLiveBackends(options: options)
 
-    let gitSnapshot: StudioGitSnapshot
-    let loopbackStatus: StudioLoopbackStatus
+    let (gitSnapshot, loopbackStatus): (StudioGitSnapshot, StudioLoopbackStatus)
     if shouldProbeLive {
-      gitSnapshot = await StudioGitService.loadSnapshot(repoPath: options.repoPath)
-      loopbackStatus = await StudioLoopbackService.runSelfProbe(snapshot: gitSnapshot)
+      let repoPath = options.repoPath
+      (gitSnapshot, loopbackStatus) = MainThreadAwaiter.wait {
+        let git = await StudioGitService.loadSnapshot(repoPath: repoPath)
+        let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)
+        return (git, probe)
+      }
     } else {
       gitSnapshot = .deterministicFixture()
       loopbackStatus = .deterministicFixture()
@@ -91,7 +94,7 @@ struct SerenaStudioApp {
       loopbackStatus: loopbackStatus
     )
     do {
-      let result = try await SerenaAppRunner.run(
+      let result = try SerenaAppRunner.launch(
         scenes: scenes,
         arguments: options.runnerArguments,
         executableName: "serena-studio",

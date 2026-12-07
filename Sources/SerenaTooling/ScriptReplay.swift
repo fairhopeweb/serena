@@ -443,6 +443,7 @@ extension ScriptReplay {
   ) throws(ScriptReplayError) -> ScrollPhase {
     guard let name else { return .changed }
     switch name.lowercased() {
+    case "maybegin", "may-begin": return .mayBegin
     case "began": return .began
     case "changed": return .changed
     case "ended": return .ended

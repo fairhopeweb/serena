@@ -2,9 +2,9 @@ import Serena
 
 @main
 struct SerenaAgentWorkspaceApp {
-  static func main() async throws {
+  static func main() throws {
     let scenes = makeScenes()
-    let result = try await SerenaAppRunner.run(
+    let result = try SerenaAppRunner.launch(
       scenes: scenes,
       arguments: CommandLine.arguments,
       executableName: "serena-agent-workspace"

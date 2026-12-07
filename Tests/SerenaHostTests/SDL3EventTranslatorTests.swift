@@ -237,7 +237,7 @@ extension SDL3EventTranslatorTests {
         .scroll(
           ScrollEvent(
             position: SIMD2(40.0, 50.0),
-            delta: SIMD2(16.0, -8.0),
+            delta: SIMD2(5.0, -2.5),
             phase: .changed,
             isPrecise: true,
             timestamp: 2.5
@@ -256,6 +256,125 @@ extension SDL3EventTranslatorTests {
         )
       ]
     )
+  }
+
+  @Test("Trackpad precise scaling keeps mid-gesture integer deltas smooth and expires after 250ms")
+  func preciseTrackpadScalingAndGestureWindow() {
+    var translator = SDL3EventTranslator(activeWindowID: 1)
+    let pos = SIMD2<Float>(120.0, 80.0)
+
+    func wheel(_ x: Float, _ y: Float, flipped: Bool, tsNS: UInt64) -> [HostEvent] {
+      translator.translateSynthetic(
+        .mouseWheel(
+          windowID: 1, x: x, y: y, flipped: flipped,
+          mouseX: pos.x, mouseY: pos.y, timestampNS: tsNS
+        )
+      ).events
+    }
+
+    // 1. Fractional trackpad swipe uses 1:1 preciseScrollPixels (10.0) and opens gesture window.
+    #expect(
+      wheel(0.0, -0.5, flipped: true, tsNS: 1_000_000_000) == [
+        .scroll(
+          ScrollEvent(
+            position: pos, delta: SIMD2(0.0, 5.0), phase: .changed, isPrecise: true, timestamp: 1.0
+          )
+        )
+      ]
+    )
+
+    // 2. Mid-gesture integer trackpad event 16 ms later stays in precise mode (10.0, no spike).
+    #expect(
+      wheel(0.0, -1.0, flipped: true, tsNS: 1_016_000_000) == [
+        .scroll(
+          ScrollEvent(
+            position: pos, delta: SIMD2(0.0, 10.0), phase: .changed, isPrecise: true,
+            timestamp: 1.016
+          )
+        )
+      ]
+    )
+
+    // 3. Zero/non-finite wheel inside the gesture window stays discrete with zero delta.
+    #expect(
+      wheel(.nan, .infinity, flipped: false, tsNS: 1_032_000_000) == [
+        .scroll(
+          ScrollEvent(
+            position: pos, delta: .zero, phase: .discrete, isPrecise: false, timestamp: 1.032
+          )
+        )
+      ]
+    )
+
+    // 4. Discrete mouse wheel > 250 ms later uses scrollLinePixels (32.0).
+    #expect(
+      wheel(0.0, -1.0, flipped: false, tsNS: 1_300_000_000) == [
+        .scroll(
+          ScrollEvent(
+            position: pos, delta: SIMD2(0.0, 32.0), phase: .discrete, isPrecise: false,
+            timestamp: 1.3
+          )
+        )
+      ]
+    )
+  }
+
+  @Test("Precise scroll init sanitization, boundary timestamps, zero sign, and focus/leave resets")
+  func preciseScrollEdgeCasesAndResets() throws {
+    for invalid: Float in [.nan, .infinity, -.infinity, 0.0, -5.0] {
+      let t = SDL3EventTranslator(activeWindowID: 1, preciseScrollPixels: invalid)
+      #expect(t.preciseScrollPixels == SDL3EventTranslator.defaultPreciseScrollPixels)
+    }
+    #expect(
+      SDL3EventTranslator(activeWindowID: 1, preciseScrollPixels: 12.5).preciseScrollPixels == 12.5)
+
+    var t = SDL3EventTranslator(activeWindowID: 1)
+    func nextScroll(_ x: Float, _ y: Float, flipped: Bool, tsNS: UInt64) throws -> ScrollEvent {
+      let res = t.translateSynthetic(
+        .mouseWheel(
+          windowID: 1, x: x, y: y, flipped: flipped, mouseX: 10, mouseY: 20, timestampNS: tsNS
+        )
+      )
+      guard case .scroll(let ev)? = res.events.first, res.events.count == 1 else {
+        Issue.record("Expected single scroll event")
+        throw CancellationError()
+      }
+      return ev
+    }
+
+    // timestampNS == 0 does not arm gesture window; horizontal-only wheel avoids -0.0.
+    let tsZero = try nextScroll(0.5, 0.0, flipped: true, tsNS: 0)
+    #expect(tsZero.delta == SIMD2(5.0, 0.0) && tsZero.delta.y.sign == .plus && tsZero.isPrecise)
+    #expect(t.lastPreciseWheelTimestampNS == 0)
+    let afterZero = try nextScroll(0.0, -1.0, flipped: false, tsNS: 0)
+    #expect(
+      afterZero.delta == SIMD2(0.0, 32.0) && !afterZero.isPrecise && afterZero.phase == .discrete)
+
+    // Exact 250_000_000 ns boundary stays precise; 250_000_001 ns & non-monotonic are discrete.
+    let base: UInt64 = 2_000_000_000
+    _ = try nextScroll(0.0, -0.5, flipped: true, tsNS: base)
+    let atBound = try nextScroll(0.0, -1.0, flipped: true, tsNS: base + 250_000_000)
+    #expect(atBound.delta == SIMD2(0.0, 10.0) && atBound.isPrecise && atBound.phase == .changed)
+    let pastBound = try nextScroll(0.0, -1.0, flipped: false, tsNS: base + 250_000_001)
+    #expect(
+      pastBound.delta == SIMD2(0.0, 32.0) && !pastBound.isPrecise && pastBound.phase == .discrete)
+    let nonMono = try nextScroll(0.0, -1.0, flipped: false, tsNS: base - 1)
+    #expect(nonMono.delta == SIMD2(0.0, 32.0) && !nonMono.isPrecise && nonMono.phase == .discrete)
+
+    // windowFocusLost & windowMouseLeave reset gesture window; other window leave does not.
+    _ = t.translateSynthetic(.windowMouseLeave(windowID: 99, timestampNS: base + 5_000_000))
+    #expect(t.lastPreciseWheelTimestampNS == base)
+    _ = t.translateSynthetic(.windowMouseLeave(windowID: 1, timestampNS: base + 5_000_000))
+    #expect(t.lastPreciseWheelTimestampNS == 0)
+    let afterLeave = try nextScroll(0.0, -1.0, flipped: false, tsNS: base + 10_000_000)
+    #expect(afterLeave.delta == SIMD2(0.0, 32.0) && !afterLeave.isPrecise)
+
+    _ = try nextScroll(0.0, -0.5, flipped: true, tsNS: base + 20_000_000)
+    #expect(t.lastPreciseWheelTimestampNS == base + 20_000_000)
+    _ = t.translateSynthetic(.windowFocusLost(windowID: 1))
+    #expect(t.lastPreciseWheelTimestampNS == 0)
+    let afterBlur = try nextScroll(0.0, -1.0, flipped: false, tsNS: base + 30_000_000)
+    #expect(afterBlur.delta == SIMD2(0.0, 32.0) && !afterBlur.isPrecise)
   }
 
   @Test("Translates all SDL3 scancodes, modifiers, key repeat, and clears state on focus loss")

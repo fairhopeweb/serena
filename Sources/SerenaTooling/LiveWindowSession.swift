@@ -1,6 +1,6 @@
 public import Logging
 public import SerenaA11y
-private import SerenaGPU
+internal import SerenaGPU
 public import SerenaHost
 public import SerenaInspector
 internal import SerenaLayout
@@ -31,13 +31,13 @@ public enum LiveWindowSession {
     var lastCursorStyle: CursorStyle = .default
   }
 
-  internal struct BackgroundRuntime {
+  internal struct BackgroundRuntime: Sendable {
     let serviceGroup: ServiceGroup
     let inspectorServer: InspectorServer?
     let groupTask: Task<Void, any Error>
   }
 
-  internal struct LoopContext {
+  internal struct LoopContext: Sendable {
     let window: any LiveWindowHost
     let driver: any LiveAppHostDriver
     let config: LiveWindowConfig
@@ -67,28 +67,18 @@ public enum LiveWindowSession {
     let initialState = window.windowState
     let safeLogicalW = Self.sanitizeDimension(initialState.width, fallback: config.width)
     let safeLogicalH = Self.sanitizeDimension(initialState.height, fallback: config.height)
-    let appHost = await SerenaAppHost.start(
-      root: makeRoot(),
+    let wakeHandle = window.wakeHandle
+    controller.attachWakeHandle(wakeHandle)
+    let driver = await Self.startAppHostDriver(
       width: safeLogicalW,
       height: safeLogicalH,
       scale: initialState.scaleFactor,
-      theme: config.theme,
-      reducedMotion: config.reducedMotion,
-      preferNativeWebGPU: config.preferNativeWebGPU,
-      traceLaunch: config.traceLaunch,
-      traceHz: config.traceHz
+      config: config,
+      knobs: knobs,
+      clipboard: window.clipboard,
+      wakeHandle: wakeHandle,
+      makeRoot: makeRoot
     )
-    let wakeHandle = window.wakeHandle
-    controller.attachWakeHandle(wakeHandle)
-    appHost.clipboard = window.clipboard
-    appHost.setOnWakeNeeded {
-      wakeHandle.wake()
-    }
-    let adapter: AppHostInspectorAdapter<Root>? =
-      config.inspectorSocketPath != nil
-      ? AppHostInspectorAdapter(host: appHost, knobs: knobs)
-      : nil
-    let driver = LiveAppHostDriverBox(host: appHost, adapter: adapter)
 
     // Hand off completely to `@MainActor` (OS Thread 0), releasing `@AppActor` for concurrent
     // inspector RPCs, hot-token reloads, and reactive commits during the window lifetime.
@@ -103,21 +93,94 @@ public enum LiveWindowSession {
       onReady: onReady
     )
   }
+
+  @UIActor
+  internal static func startAppHostDriver<Root: View>(
+    width: Int,
+    height: Int,
+    scale: Float,
+    config: LiveWindowConfig,
+    knobs: InspectorKnobStore,
+    clipboard: any ClipboardStore,
+    wakeHandle: any WindowWakeHandle,
+    makeRoot: @escaping @UIActor () -> Root
+  ) async -> any LiveAppHostDriver {
+    let appHost = await SerenaAppHost.start(
+      root: makeRoot(),
+      width: width,
+      height: height,
+      scale: scale,
+      theme: config.theme,
+      reducedMotion: config.reducedMotion,
+      preferNativeWebGPU: config.preferNativeWebGPU,
+      traceLaunch: config.traceLaunch,
+      traceHz: config.traceHz
+    )
+    appHost.clipboard = clipboard
+    appHost.setOnWakeNeeded {
+      wakeHandle.wake()
+    }
+    let adapter: AppHostInspectorAdapter<Root>? =
+      config.inspectorSocketPath != nil
+      ? AppHostInspectorAdapter(host: appHost, knobs: knobs)
+      : nil
+    return LiveAppHostDriverBox(host: appHost, adapter: adapter)
+  }
 }
 
 extension LiveWindowSession {
-  @MainActor
-  internal static func openWindowOnMainActor(
-    config: LiveWindowConfig,
-    windowFactory: WindowFactory?
-  ) throws -> any LiveWindowHost {
-    let windowConfig = WindowConfig(
+  internal static func makeWindowConfig(from config: LiveWindowConfig) -> WindowConfig {
+    WindowConfig(
       title: config.title,
       width: Float(config.width),
       height: Float(config.height),
       scaleFactor: config.scale,
       visible: config.visible
     )
+  }
+
+  internal static func makeLoopContext(
+    window: any LiveWindowHost,
+    driver: any LiveAppHostDriver,
+    config: LiveWindowConfig,
+    usedHardwareSurface: Bool,
+    controller: LiveWindowController,
+    accessKitDriver: AccessKitLiveDriver?,
+    logger: Logger
+  ) -> LoopContext {
+    let redrawFlag = LiveRedrawFlag()
+    let a11yBridge: LiveAccessibilityBridge? =
+      config.enableAccessibility
+      ? LiveAccessibilityBridge(
+        driver: accessKitDriver ?? AccessKitLiveDriver(),
+        ownsDriver: accessKitDriver == nil,
+        wakeHandle: window.wakeHandle
+      )
+      : nil
+    let clock = ContinuousClock()
+    let startInstant = clock.now
+    let elapsedSeconds: @Sendable () -> Double = {
+      Self.elapsedSeconds(since: startInstant, clock: clock)
+    }
+    return LoopContext(
+      window: window,
+      driver: driver,
+      config: config,
+      usedHardwareSurface: usedHardwareSurface,
+      controller: controller,
+      redrawFlag: redrawFlag,
+      a11yBridge: a11yBridge,
+      elapsedSeconds: elapsedSeconds,
+      logger: logger
+    )
+  }
+
+  @MainActor
+  internal static func openWindowOnMainActor(
+    config: LiveWindowConfig,
+    windowFactory: WindowFactory?
+  ) throws -> any LiveWindowHost {
+    let windowConfig = Self.makeWindowConfig(from: config)
     if let windowFactory {
       return try windowFactory(windowConfig)
     }
@@ -145,30 +208,14 @@ extension LiveWindowSession {
       presentMode: config.presentMode,
       logger: logger
     )
-    let redrawFlag = LiveRedrawFlag()
     let callbackErrorBox = LiveErrorBox()
-    let a11yBridge: LiveAccessibilityBridge? =
-      config.enableAccessibility
-      ? LiveAccessibilityBridge(
-        driver: accessKitDriver ?? AccessKitLiveDriver(),
-        ownsDriver: accessKitDriver == nil,
-        wakeHandle: window.wakeHandle
-      )
-      : nil
-    let clock = ContinuousClock()
-    let startInstant = clock.now
-    let elapsedSeconds: @Sendable () -> Double = {
-      Self.elapsedSeconds(since: startInstant, clock: clock)
-    }
-    let context = LoopContext(
+    let context = Self.makeLoopContext(
       window: window,
       driver: driver,
       config: config,
       usedHardwareSurface: usedSurface,
       controller: controller,
-      redrawFlag: redrawFlag,
-      a11yBridge: a11yBridge,
-      elapsedSeconds: elapsedSeconds,
+      accessKitDriver: accessKitDriver,
       logger: logger
     )
     return try await driveLifecycle(
@@ -239,15 +286,7 @@ extension LiveWindowSession {
     if let error = primaryError ?? callbackErrorBox.take() ?? teardownError {
       throw error
     }
-    return LiveWindowStats(
-      framesPresented: counters.framesPresented,
-      idleWaits: counters.idleWaits,
-      eventsDispatched: counters.eventsDispatched,
-      usedHardwareSurface: context.usedHardwareSurface,
-      videoDriver: context.window.videoDriverName,
-      a11yUpdatesSubmitted: counters.a11yUpdatesSubmitted,
-      a11yActionsDispatched: counters.a11yActionsDispatched
-    )
+    return Self.makeStats(context: context, counters: counters)
   }
 
   @MainActor
@@ -292,7 +331,7 @@ extension LiveWindowSession {
     return closedDuringBootstrap
   }
 
-  private static func sanitizeDimension(_ value: Float, fallback: Int) -> Int {
+  internal static func sanitizeDimension(_ value: Float, fallback: Int) -> Int {
     guard value.isFinite else {
       return min(max(fallback, 1), 16_384)
     }
@@ -312,6 +351,25 @@ extension LiveWindowSession {
     return seconds.isFinite ? max(seconds, 0.0) : 0.0
   }
 
+  internal static func extractNativeSurfaceOrLog(
+    window: any LiveWindowHost,
+    logger: Logger
+  ) -> NativeSurfaceDescriptor? {
+    do {
+      return try window.extractNativeSurface()
+    } catch let hostError as SDL3HostError {
+      if case .unsupportedVideoDriver(let driverName) = hostError {
+        logger.debug("Video driver '\(driverName)' has no native WebGPU surface; running offscreen")
+        return nil
+      }
+      logger.warning("Native surface extraction failed; running offscreen: \(hostError)")
+      return nil
+    } catch {
+      logger.warning("Native surface extraction failed; running offscreen: \(error)")
+      return nil
+    }
+  }
+
   @MainActor
   private static func attachSurfaceIfSupported(
     window: any LiveWindowHost,
@@ -322,18 +380,7 @@ extension LiveWindowSession {
     guard await driver.isUsingHardwareGPU() else {
       return false
     }
-    let descriptor: NativeSurfaceDescriptor
-    do {
-      descriptor = try window.extractNativeSurface()
-    } catch let hostError as SDL3HostError {
-      if case .unsupportedVideoDriver(let driverName) = hostError {
-        logger.debug("Video driver '\(driverName)' has no native WebGPU surface; running offscreen")
-        return false
-      }
-      logger.warning("Native surface extraction failed; running offscreen: \(hostError)")
-      return false
-    } catch {
-      logger.warning("Native surface extraction failed; running offscreen: \(error)")
+    guard let descriptor = Self.extractNativeSurfaceOrLog(window: window, logger: logger) else {
       return false
     }
 
@@ -354,7 +401,6 @@ extension LiveWindowSession {
 }
 
 extension LiveWindowSession {
-  @MainActor
   internal static func startBackgroundServicesIfNeeded(
     context: LoopContext,
     wakeHandle: any WindowWakeHandle,
@@ -428,7 +474,7 @@ extension LiveWindowSession {
   private nonisolated static func spawnServiceGroupTask(
     _ serviceGroup: ServiceGroup
   ) -> Task<Void, any Error> {
-    Task { try await serviceGroup.run() }
+    Task.detached(priority: .userInitiated) { try await serviceGroup.run() }
   }
 
   internal nonisolated static func launchReadyCallbackIfNeeded(
@@ -442,7 +488,7 @@ extension LiveWindowSession {
     if let onInspectorReady, let server = background?.inspectorServer,
       let group = background?.serviceGroup
     {
-      return Task {
+      return Task.detached(priority: .userInitiated) {
         do {
           try await onInspectorReady(server, group)
         } catch {
@@ -452,7 +498,7 @@ extension LiveWindowSession {
       }
     }
     if let onReady {
-      return Task {
+      return Task.detached(priority: .userInitiated) {
         do {
           try await onReady(controller, inspectorSocketPath)
         } catch {

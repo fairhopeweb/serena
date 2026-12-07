@@ -64,6 +64,10 @@ enum {
   SERENA_SDL_EVENT_MOUSE_BUTTON_DOWN = 0x401u,
   SERENA_SDL_EVENT_MOUSE_BUTTON_UP = 0x402u,
   SERENA_SDL_EVENT_MOUSE_WHEEL = 0x403u,
+  SERENA_SDL_EVENT_FINGER_DOWN = 0x700u,
+  SERENA_SDL_EVENT_FINGER_UP = 0x701u,
+  SERENA_SDL_EVENT_FINGER_CANCELED = 0x703u,
+  SERENA_SDL_EVENT_CLIPBOARD_UPDATE = 0x900u,
   SERENA_SDL_EVENT_DROP_FILE = 0x1000u,
   SERENA_SDL_EVENT_DROP_TEXT = 0x1001u,
   SERENA_SDL_EVENT_DROP_BEGIN = 0x1002u,
@@ -211,6 +215,20 @@ typedef struct SerenaSDLMouseWheelEvent {
   uint32_t reserved_tail;
 } SerenaSDLMouseWheelEvent;
 
+typedef struct SerenaSDLTouchFingerEvent {
+  uint32_t type;
+  uint32_t reserved;
+  uint64_t timestamp;
+  uint64_t touchID;
+  uint64_t fingerID;
+  float x;
+  float y;
+  float dx;
+  float dy;
+  float pressure;
+  SerenaSDLWindowID windowID;
+} SerenaSDLTouchFingerEvent;
+
 typedef struct SerenaSDLDropEvent {
   uint32_t type;
   uint32_t reserved;
@@ -242,6 +260,7 @@ typedef union SerenaSDLEvent {
   SerenaSDLMouseMotionEvent motion;
   SerenaSDLMouseButtonEvent button;
   SerenaSDLMouseWheelEvent wheel;
+  SerenaSDLTouchFingerEvent tfinger;
   SerenaSDLDropEvent drop;
   SerenaSDLUserEvent user;
   uint8_t padding[128];

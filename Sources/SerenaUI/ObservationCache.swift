@@ -278,6 +278,8 @@ public struct ActionRecord {
   internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
+  internal var virtualScrollRowHeight: Double = 0.0
+  internal var virtualScrollBaseOffset: Double = 0.0
 
   internal var textEditBinding: TextEditBinding? {
     get { textFieldBinding?.editBinding }

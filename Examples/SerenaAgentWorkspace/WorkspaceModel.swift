@@ -178,7 +178,7 @@ final class WorkspaceModel {
     guard deltaY.isFinite else { return }
     let contentHeight = Double(Self.totalLogRows) * Double(Self.logRowHeight)
     let maxOffset = max(0.0, contentHeight - Double(Self.logViewportHeight))
-    logScrollOffset = min(max(logScrollOffset - Double(deltaY), 0.0), maxOffset)
+    logScrollOffset = min(max(logScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
   /// Jumps immediately to the active tail of the 50,000-row agent log stream.

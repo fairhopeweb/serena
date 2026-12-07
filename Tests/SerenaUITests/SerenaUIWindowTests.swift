@@ -289,4 +289,64 @@ struct SerenaUIWindowTests {
     )
     #expect(model.retainedNote == "Swift 6.4")
   }
+
+  @Test("ScrollView scroll sets needsPresent and presentCurrentFrame/renderFrame clear it")
+  @AppActor
+  func scrollViewSetsAndClearsNeedsPresent() async throws {
+    let host = await SerenaAppHost.start(
+      root: ScrollView {
+        VStack(spacing: 0) {
+          ForEach(0..<8, id: \.self) { idx in
+            Box()
+              .frame(width: 200, height: 40)
+              .fill(Theme.light.palette.surface)
+              .id("scroll-item-\(idx)")
+          }
+        }
+      }
+      .frame(width: 200, height: 100)
+      .id("needs-present-scroller"),
+      width: 240,
+      height: 160
+    )
+
+    _ = try await host.commitAndRender(at: 0.0)
+    #expect(!host.needsPresent)
+
+    let scrollerRect = try #require(host.layoutRect(forKey: "needs-present-scroller"))
+    let target = centerPoint(of: scrollerRect)
+
+    // Zero-delta scroll must be a no-op and leave needsPresent false.
+    try await host.dispatch(
+      .scroll(ScrollEvent(position: target, delta: .zero, timestamp: 0.02)),
+      at: 0.02
+    )
+    #expect(!host.needsPresent)
+
+    try await host.dispatch(
+      .scroll(ScrollEvent(position: target, delta: SIMD2(0, 24), timestamp: 0.05)),
+      at: 0.05
+    )
+    #expect(host.needsPresent)
+    #expect(!host.needsCommit)
+
+    _ = try await host.presentCurrentFrame(at: 0.066)
+    #expect(!host.needsPresent)
+
+    try await host.dispatch(
+      .scroll(ScrollEvent(position: target, delta: SIMD2(0, 16), timestamp: 0.1)),
+      at: 0.1
+    )
+    #expect(host.needsPresent)
+    #expect(host.consumeNeedsPresent())
+    #expect(!host.needsPresent)
+
+    try await host.dispatch(
+      .scroll(ScrollEvent(position: target, delta: SIMD2(0, 12), timestamp: 0.15)),
+      at: 0.15
+    )
+    #expect(host.needsPresent)
+    _ = try await host.renderFrame(at: 0.166)
+    #expect(!host.needsPresent)
+  }
 }

@@ -8,12 +8,14 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     let driver: SDL3Driver
     let window: SDLWindowHandle
     let windowID: UInt32
+    let macScrollBridge: SDL3MacScrollBridge?
   }
 
   internal struct TeardownResources: Sendable {
     let driver: SDL3Driver
     let window: SDLWindowHandle?
     let metalView: SDLMetalViewHandle?
+    let macScrollBridge: SDL3MacScrollBridge?
     let cursors: [SDLCursorHandle]
   }
 
@@ -22,6 +24,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
     var window: SDLWindowHandle?
     var windowID: UInt32
     var metalView: SDLMetalViewHandle?
+    var macScrollBridge: SDL3MacScrollBridge?
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
     var windowState: WindowState
     var translator: SDL3EventTranslator
@@ -96,14 +99,20 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       config: config,
       overlaySpec: overlaySpec
     )
+    let wakeState = SDL3WakeHandle.SharedState(driver: driver, windowID: windowID)
+    let macScrollBridge = Self.installMacScrollBridgeIfSupported(
+      driver: driver,
+      window: window,
+      wakeShared: wakeState
+    )
     let translator = SDL3EventTranslator(
       activeWindowID: windowID,
       logicalWidth: initialState.width,
       logicalHeight: initialState.height,
       scaleFactor: initialState.scaleFactor,
-      wakeEventType: driver.wakeEventType
+      wakeEventType: driver.wakeEventType,
+      hasNativeMacScrollMonitor: macScrollBridge != nil
     )
-    let wakeState = SDL3WakeHandle.SharedState(driver: driver, windowID: windowID)
     let initialOSText = driver.getClipboardText()
 
     self.videoDriverName = driver.videoDriverName
@@ -115,6 +124,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
         driver: driver,
         window: window,
         windowID: windowID,
+        macScrollBridge: macScrollBridge,
         windowState: initialState,
         translator: translator
       )
@@ -131,7 +141,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
   public func pollEvents() -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
-    sdlClipboard.syncOnMainThread(driver: lease.driver)
+    sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
     var decodedEvents = SDL3EventRouter.shared.drainInbox(
       forWindowID: lease.windowID,
       maxCount: Self.maxDrainBatchCount
@@ -147,13 +157,19 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       )
       decodedEvents.append(contentsOf: routed)
     }
+    if !isCloseRequested() {
+      sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+      if Self.shouldRefreshClipboard(for: decodedEvents) {
+        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+      }
+    }
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
   }
 
   public func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
-    sdlClipboard.syncOnMainThread(driver: lease.driver)
+    sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
     if isCloseRequested() {
       return []
     }
@@ -161,6 +177,7 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       forWindowID: lease.windowID,
       maxCount: Self.maxDrainBatchCount
     )
+    var preDrainedScrollEvents: [HostEvent] = []
     if !decodedEvents.isEmpty {
       let remaining = Self.maxDrainBatchCount - decodedEvents.count
       if remaining > 0 && !isCloseRequested() {
@@ -182,23 +199,41 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
         maxBatch: Self.maxDrainBatchCount,
         shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
       )
-    } else if let first = lease.driver.waitEventTimeout(timeoutMilliseconds) {
-      if !isCloseRequested() {
+    } else {
+      preDrainedScrollEvents = lease.macScrollBridge?.drainEvents() ?? []
+      if !preDrainedScrollEvents.isEmpty {
         decodedEvents = SDL3EventRouter.shared.drainAndRoute(
           driver: lease.driver,
           forWindowID: lease.windowID,
-          firstEvent: first,
+          firstEvent: nil,
           maxBatch: Self.maxDrainBatchCount,
           shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
         )
-      } else {
-        SDL3EventRouter.shared.routeDecoded(first)
+      } else if let first = lease.driver.waitEventTimeout(timeoutMilliseconds) {
+        if !isCloseRequested() {
+          decodedEvents = SDL3EventRouter.shared.drainAndRoute(
+            driver: lease.driver,
+            forWindowID: lease.windowID,
+            firstEvent: first,
+            maxBatch: Self.maxDrainBatchCount,
+            shouldContinue: { [weak self] in !(self?.isCloseRequested() ?? true) }
+          )
+        } else {
+          SDL3EventRouter.shared.routeDecoded(first)
+        }
       }
     }
     if !isCloseRequested() {
-      sdlClipboard.syncOnMainThread(driver: lease.driver)
+      sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+      if Self.shouldRefreshClipboard(for: decodedEvents) {
+        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+      }
     }
-    return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
+    return finalizeEventBatch(
+      decodedEvents: decodedEvents,
+      lease: lease,
+      preDrainedScrollEvents: preDrainedScrollEvents
+    )
   }
 
   public func enqueueSynthetic(_ event: HostEvent) {
@@ -260,51 +295,17 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       SDL3EventRouter.shared.unregister(windowID: windowIDToUnregister)
     }
     if shouldWakeBlockedPump {
-      // Push wake BEFORE invalidating so Thread 0 exits `SDL_WaitEventTimeout` and performs teardown.
+      // Wake before invalidating so Thread 0 exits `SDL_WaitEventTimeout` and performs teardown.
       wakeShared.wake()
+    }
+    if let immediateTeardown {
+      // Uninstall macOS scroll monitor before invalidating wake state and before SDL_DestroyWindow.
+      immediateTeardown.macScrollBridge?.uninstall()
     }
     wakeShared.invalidate()
     sdlClipboard.invalidate()
     if let immediateTeardown {
       Self.performTeardown(immediateTeardown)
     }
-  }
-
-  internal func beginEventPump() -> ActiveLease? {
-    state.withLock { current in
-      guard
-        current.windowState.isOpen,
-        !current.closeRequested,
-        let driver = current.driver,
-        let window = current.window
-      else {
-        return nil
-      }
-      current.activeEventPumpCount += 1
-      return ActiveLease(driver: driver, window: window, windowID: current.windowID)
-    }
-  }
-
-  internal func endEventPump() {
-    var deferredTeardown: TeardownResources?
-    state.withLock { current in
-      current.activeEventPumpCount = max(current.activeEventPumpCount - 1, 0)
-      if current.activeEventPumpCount == 0 && current.closeRequested {
-        deferredTeardown = Self.takeTeardownResources(from: &current)
-      }
-    }
-    if let deferredTeardown {
-      wakeShared.invalidate()
-      sdlClipboard.invalidate()
-      Self.performTeardown(deferredTeardown)
-    }
-  }
-
-  internal func isCloseRequested() -> Bool {
-    state.withLock { $0.closeRequested }
-  }
-
-  internal func hasPendingSyntheticEvents() -> Bool {
-    state.withLock { !$0.syntheticQueue.isEmpty }
   }
 }

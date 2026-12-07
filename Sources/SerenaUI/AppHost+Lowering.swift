@@ -376,6 +376,8 @@ extension LoweringSession {
 
   internal func attachScrollCallback(
     _ callback: @escaping @AppActor (Float) -> Void,
+    rowHeight: Double = 0.0,
+    baseOffset: Double = 0.0,
     to nodeID: NodeID,
     into node: inout LoweredNode
   ) {
@@ -389,6 +391,8 @@ extension LoweringSession {
       )
     record.scrollEnabled = true
     record.onVirtualScroll = callback
+    record.virtualScrollRowHeight = rowHeight.isFinite ? max(rowHeight, 0.0) : 0.0
+    record.virtualScrollBaseOffset = baseOffset.isFinite ? max(baseOffset, 0.0) : 0.0
     node.action = record
   }
 

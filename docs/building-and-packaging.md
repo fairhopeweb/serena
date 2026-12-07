@@ -15,12 +15,11 @@ This walkthrough creates a Swift 6.4 executable package, adds Serena as a depend
 
 ### 1. Initialize the package
 
-Create an executable Swift package and remove the generated `@main` starter file so `main.swift` acts as the single top-level entry point:
+Create an executable Swift package:
 
 ```bash
 mkdir HelloSerena && cd HelloSerena
 swift package init --type executable --name HelloSerena
-rm Sources/HelloSerena/HelloSerena.swift
 ```
 
 ### 2. Configure `Package.swift`
@@ -55,9 +54,9 @@ SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 
 
 Serena exports the umbrella `Serena` product along with narrower libraries (`SerenaCore`, `SerenaUI`, `SerenaKit`, `SerenaMetal`, `SerenaGPU`, `SerenaTooling`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena`, `serena-studio`, `serena-showcase`, `serena-bench`).
 
-### 3. Write `Sources/HelloSerena/main.swift`
+### 3. Write `Sources/HelloSerena/HelloSerena.swift`
 
-Create `Sources/HelloSerena/main.swift`:
+Update `Sources/HelloSerena/HelloSerena.swift` with a synchronous `@main` entry point calling `SerenaAppRunner.launch`:
 
 ```swift
 import Observation
@@ -88,8 +87,16 @@ struct CounterView: View {
   }
 }
 
-_ = try await SerenaAppRunner.run(executableName: "HelloSerena") {
-  CounterView(model: CounterModel())
+@main
+struct HelloSerenaApp {
+  static func main() throws {
+    let result = try SerenaAppRunner.launch(executableName: "HelloSerena") {
+      CounterView(model: CounterModel())
+    }
+    if !result.standardOutput.isEmpty {
+      print(result.standardOutput)
+    }
+  }
 }
 ```
 

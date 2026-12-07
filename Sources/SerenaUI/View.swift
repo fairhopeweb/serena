@@ -2,7 +2,7 @@ public import SerenaCore
 public import SerenaRuntime
 
 /// Declarative reactive UI view protocol evaluated on `@AppActor`.
-public protocol View {
+public protocol View: SendableMetatype {
   associatedtype Body: View
 
   @ViewBuilder

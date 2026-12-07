@@ -1,6 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaLayout
+private import SerenaMotion
 internal import SerenaRuntime
 
 /// High-scale virtualized vertical list materializing only visible + overscan rows in O(1) time.
@@ -17,6 +18,11 @@ public struct VirtualList<Row: View>: PrimitiveView, ViewLowerable {
   internal let onScroll: (@AppActor (Float) -> Void)?
   internal let rowBuilder: @AppActor (Int) -> Row
 
+  /// Creates a virtualized vertical list backed by a `Double` scroll offset.
+  ///
+  /// When provided, `onScroll` receives incremental vertical `deltaY` in logical points using the
+  /// same sign convention as `ScrollEvent.delta.y` (positive values scroll down and increase
+  /// `scrollOffset`).
   public init(
     totalCount: Int,
     rowHeight: Float,
@@ -39,6 +45,11 @@ public struct VirtualList<Row: View>: PrimitiveView, ViewLowerable {
     self.rowBuilder = rowBuilder
   }
 
+  /// Creates a virtualized vertical list from a `Float` scroll offset.
+  ///
+  /// When provided, `onScroll` receives incremental vertical `deltaY` in logical points using the
+  /// same sign convention as `ScrollEvent.delta.y` (positive values scroll down and increase
+  /// `scrollOffset`).
   public init(
     totalCount: Int,
     rowHeight: Float,
@@ -96,10 +107,11 @@ public struct VirtualList<Row: View>: PrimitiveView, ViewLowerable {
     let (visiblePlusOne, visOverflow) = Int(clampedVisible).addingReportingOverflow(1)
     let visibleCount = visOverflow ? totalCount : min(totalCount, visiblePlusOne)
 
-    let start = firstVisible > overscan ? (firstVisible - overscan) : 0
+    let effectiveOverscan = onScroll != nil ? max(overscan, 8) : overscan
+    let start = firstVisible > effectiveOverscan ? (firstVisible - effectiveOverscan) : 0
     let (afterVisible, ov1) = firstVisible.addingReportingOverflow(visibleCount)
     let boundedVisible = ov1 ? totalCount : min(totalCount, afterVisible)
-    let (withOverscan, ov2) = boundedVisible.addingReportingOverflow(overscan)
+    let (withOverscan, ov2) = boundedVisible.addingReportingOverflow(effectiveOverscan)
     let end = ov2 ? totalCount : min(totalCount, withOverscan)
     return start..<max(start, end)
   }
@@ -153,7 +165,22 @@ public struct VirtualList<Row: View>: PrimitiveView, ViewLowerable {
       children: children
     )
     if let onScroll {
-      session.attachScrollCallback(onScroll, to: nodePath.nodeID, into: &container)
+      container.descriptor.scrollEnabled = true
+      container.descriptor.scrollAxisLock = .vertical
+      container.descriptor.scrollShowsIndicators = true
+      let contentHeight = Double(totalCount) * rowH
+      container.descriptor.scrollContentSizeOverride = SIMD2(
+        0.0,
+        contentHeight.isFinite ? max(contentHeight, 0.0) : 0.0
+      )
+      container.descriptor.virtualScrollBaseOffset = offset
+      session.attachScrollCallback(
+        onScroll,
+        rowHeight: rowH,
+        baseOffset: offset,
+        to: nodePath.nodeID,
+        into: &container
+      )
     }
     return [container]
   }

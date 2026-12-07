@@ -396,9 +396,7 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
     var kids = session.withContainerDepth {
       $0.lowerView(content, path: np.child(0), overlayPatch: nil)
     }
-    for i in kids.indices where kids[i].descriptor.style.position != .absolute {
-      kids[i].descriptor.style.flexShrink = 0
-    }
+    ScrollLayoutHelpers.preventScrollAxisShrink(in: &kids, axisLock: axisLock)
     if axisLock != .horizontal {
       StickySectionCursor.reconcileSiblingOffsets(
         in: &kids,

@@ -322,7 +322,7 @@ struct SerenaRuntimePhase11ScrollAndLifecycleTests {
     await session.setScrollOffset(for: 1, offset: SIMD2(0, 150), animated: true)
     #expect(await pipeline.hasActiveAnimations)
     var sawIntermediate = false
-    for step in 1...60 {
+    for step in 1...120 {
       _ = try await pipeline.renderFrame(at: 0.10 + Double(step) / 60.0)
       let y = await pipeline.scrollGeometry(for: 1)?.contentOffset.y ?? 0
       if y > 10 && y < 140 {
@@ -336,8 +336,8 @@ struct SerenaRuntimePhase11ScrollAndLifecycleTests {
     // applyScrollSnap glides cleanly to clamped target offset.
     await pipeline.applyScrollSnap(for: 1, targetOffset: SIMD2(0, 50))
     #expect(await pipeline.hasActiveAnimations)
-    for step in 1...60 {
-      _ = try await pipeline.renderFrame(at: 1.10 + Double(step) / 60.0)
+    for step in 1...120 {
+      _ = try await pipeline.renderFrame(at: 2.10 + Double(step) / 60.0)
     }
     #expect(abs((await pipeline.scrollGeometry(for: 1)?.contentOffset.y ?? 0) - 50) < 0.1)
     #expect(await pipeline.hasActiveAnimations == false)

@@ -16,9 +16,20 @@ extension RenderPipeline {
   /// continuous frame pacing, allowing live window loops to park idle once animations settle.
   public var hasActiveAnimations: Bool {
     if gpuSpringsActive || motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
-      || !scrollAnimations.isEmpty
+      || !scrollAnimations.isEmpty || hasActiveScrollBars
     {
       return true
+    }
+    for (nodeID, gesture) in scrollGestures where gesture.isActive {
+      if gesture.hasNativePhases {
+        continue
+      }
+      if !gesture.hasExplicitPhase {
+        return true
+      }
+      if scrollStates[nodeID]?.isCurrentlyDragging == true {
+        return true
+      }
     }
     return scrollStates.values.contains { $0.isAnimating }
   }

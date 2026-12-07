@@ -38,6 +38,10 @@ internal struct SDL3TranslationResult: Sendable, Equatable {
 /// `SerenaAppHost` does not double-type characters).
 internal struct SDL3EventTranslator: Sendable {
   static let defaultScrollLinePixels: Float = 32.0
+  static let defaultPreciseScrollPixels: Float = 10.0
+  static let preciseGestureWindowNS: UInt64 = 250_000_000
+  static let staleTouchFingerTimeoutNS: UInt64 = 2_000_000_000
+  static let maxTrackedTouchFingers = 16
   static let maxDropPathCount = 1_024
   static let maxDropTextBytes = 1_048_576
 
@@ -50,6 +54,11 @@ internal struct SDL3EventTranslator: Sendable {
   var wakeEventType: UInt32
   var isTextInputActive: Bool
   var scrollLinePixels: Float
+  var preciseScrollPixels: Float
+  var hasNativeMacScrollMonitor: Bool
+  internal var lastPreciseWheelTimestampNS: UInt64
+  internal var activeTouchFingers: [TouchFingerKey: UInt64]
+  internal var isTwoFingerTrackpadContact: Bool
   internal var suppressedTextScancodes: Set<UInt32>
   internal var isDropBatchActive: Bool
   internal var pendingDropPaths: [String]
@@ -63,7 +72,9 @@ internal struct SDL3EventTranslator: Sendable {
     logicalHeight: Float = 600.0,
     scaleFactor: Float = 1.0,
     wakeEventType: UInt32 = 0,
-    scrollLinePixels: Float = Self.defaultScrollLinePixels
+    scrollLinePixels: Float = Self.defaultScrollLinePixels,
+    preciseScrollPixels: Float = Self.defaultPreciseScrollPixels,
+    hasNativeMacScrollMonitor: Bool = false
   ) {
     self.activeWindowID = activeWindowID
     self.logicalWidth = logicalWidth.isFinite ? max(logicalWidth, 0.0) : 0.0
@@ -76,6 +87,13 @@ internal struct SDL3EventTranslator: Sendable {
     self.scrollLinePixels =
       (scrollLinePixels.isFinite && scrollLinePixels > 0.0)
       ? scrollLinePixels : Self.defaultScrollLinePixels
+    self.preciseScrollPixels =
+      (preciseScrollPixels.isFinite && preciseScrollPixels > 0.0)
+      ? preciseScrollPixels : Self.defaultPreciseScrollPixels
+    self.hasNativeMacScrollMonitor = hasNativeMacScrollMonitor
+    self.lastPreciseWheelTimestampNS = 0
+    self.activeTouchFingers = [:]
+    self.isTwoFingerTrackpadContact = false
     self.suppressedTextScancodes = []
     self.isDropBatchActive = false
     self.pendingDropPaths = []
@@ -120,6 +138,8 @@ internal struct SDL3EventTranslator: Sendable {
       }
       return .empty
     case .quit:
+      activeTouchFingers.removeAll(keepingCapacity: false)
+      isTwoFingerTrackpadContact = false
       resetDropBatch()
       return SDL3TranslationResult(
         events: [.closeRequested],
@@ -128,6 +148,8 @@ internal struct SDL3EventTranslator: Sendable {
       )
     case .systemThemeChanged:
       return translateSystemTheme(queries: queries)
+    case .clipboardUpdate, .ignored:
+      return .empty
     case .windowCloseRequested,
       .windowResized,
       .windowPixelSizeChanged,
@@ -141,6 +163,26 @@ internal struct SDL3EventTranslator: Sendable {
       .windowMouseEnter,
       .windowMouseLeave:
       return translateWindowEvent(event, queries: queries)
+    case .mouseMotion,
+      .mouseButton,
+      .mouseWheel,
+      .finger,
+      .key,
+      .textInput,
+      .textEditing,
+      .dropBegin,
+      .dropFile,
+      .dropText,
+      .dropPosition,
+      .dropComplete:
+      return translateInputOrDropEvent(event)
+    }
+  }
+
+  private mutating func translateInputOrDropEvent(
+    _ event: SDL3DecodedEvent
+  ) -> SDL3TranslationResult {
+    switch event {
     case .mouseMotion(let windowID, let x, let y, let ts):
       return translateMouseMotion(windowID: windowID, x: x, y: y, timestampNS: ts)
     case .mouseButton(let windowID, let button, let down, let clicks, let x, let y, let ts):
@@ -162,6 +204,14 @@ internal struct SDL3EventTranslator: Sendable {
         mouseY: my,
         timestampNS: ts
       )
+    case .finger(let windowID, let touchID, let fingerID, let phase, let ts):
+      return translateFinger(
+        windowID: windowID,
+        touchID: touchID,
+        fingerID: fingerID,
+        phase: phase,
+        timestampNS: ts
+      )
     case .key(let windowID, let scancode, let key, let mod, let down, let repeatKey, let ts):
       return translateKey(
         windowID: windowID,
@@ -178,7 +228,7 @@ internal struct SDL3EventTranslator: Sendable {
       return translateTextEditing(windowID: windowID, text: text, start: start, length: length)
     case .dropBegin, .dropFile, .dropText, .dropPosition, .dropComplete:
       return translateDropEvent(event)
-    case .ignored:
+    default:
       return .empty
     }
   }
@@ -194,6 +244,8 @@ internal struct SDL3EventTranslator: Sendable {
     switch event {
     case .windowCloseRequested(let windowID):
       guard matchesWindow(windowID) else { return .empty }
+      activeTouchFingers.removeAll(keepingCapacity: false)
+      isTwoFingerTrackpadContact = false
       resetDropBatch()
       return SDL3TranslationResult(
         events: [.closeRequested],
@@ -222,11 +274,18 @@ internal struct SDL3EventTranslator: Sendable {
       )
     case .windowFocusLost(let windowID):
       guard matchesWindow(windowID) else { return .empty }
+      let cancelScroll = clearTouchFingersIfActive(timestampNS: 0)
       pressedModifiers = []
+      lastPreciseWheelTimestampNS = 0
       suppressedTextScancodes.removeAll(keepingCapacity: true)
       resetDropBatch()
+      var events: [HostEvent] = []
+      if let cancelScroll {
+        events.append(.scroll(cancelScroll))
+      }
+      events.append(.focusChange(false))
       return SDL3TranslationResult(
-        events: [.focusChange(false)],
+        events: events,
         needsRedraw: false,
         wasWakeEvent: false
       )
@@ -238,12 +297,21 @@ internal struct SDL3EventTranslator: Sendable {
     case .windowMouseEnter(let windowID, let ts):
       return translateMouseCrossing(windowID: windowID, phase: .entered, timestampNS: ts)
     case .windowMouseLeave(let windowID, let ts):
-      return translateMouseCrossing(windowID: windowID, phase: .exited, timestampNS: ts)
+      guard matchesWindow(windowID) else { return .empty }
+      lastPreciseWheelTimestampNS = 0
+      let cancelScroll = clearTouchFingersIfActive(timestampNS: ts)
+      var result = translateMouseCrossing(windowID: windowID, phase: .exited, timestampNS: ts)
+      if let cancelScroll {
+        result.events.insert(.scroll(cancelScroll), at: 0)
+      }
+      return result
     default:
       return .empty
     }
   }
+}
 
+extension SDL3EventTranslator {
   private mutating func translateResized(
     windowID: UInt32,
     width: Int32,
@@ -343,8 +411,10 @@ internal struct SDL3EventTranslator: Sendable {
       }
     }
   }
+}
 
-  private mutating func translateDisplayScaleChanged(
+extension SDL3EventTranslator {
+  internal mutating func translateDisplayScaleChanged(
     windowID: UInt32,
     queries: SDL3WindowEventQueries
   ) -> SDL3TranslationResult {
@@ -364,123 +434,13 @@ internal struct SDL3EventTranslator: Sendable {
     return SDL3TranslationResult(events: [], needsRedraw: true, wasWakeEvent: false)
   }
 
-  private func translateSystemTheme(queries: SDL3WindowEventQueries) -> SDL3TranslationResult {
+  internal func translateSystemTheme(queries: SDL3WindowEventQueries) -> SDL3TranslationResult {
     guard let rawTheme = queries.querySystemTheme(), let theme = Self.mapTheme(rawTheme) else {
       return .empty
     }
     return SDL3TranslationResult(
       events: [.themeChange(theme)],
       needsRedraw: true,
-      wasWakeEvent: false
-    )
-  }
-}
-
-extension SDL3EventTranslator {
-  // MARK: - Pointer & Scroll Translation
-
-  internal func translateMouseCrossing(
-    windowID: UInt32,
-    phase: PointerPhase,
-    timestampNS: UInt64
-  ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
-    let pointer = PointerEvent(
-      position: lastPointerPosition,
-      phase: phase,
-      modifiers: pressedModifiers,
-      timestamp: Self.nanosecondsToSeconds(timestampNS)
-    )
-    return SDL3TranslationResult(
-      events: [.pointer(pointer)],
-      needsRedraw: false,
-      wasWakeEvent: false
-    )
-  }
-
-  internal mutating func translateMouseMotion(
-    windowID: UInt32,
-    x: Float,
-    y: Float,
-    timestampNS: UInt64
-  ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
-    let pos = SIMD2(Self.sanitizeCoord(x), Self.sanitizeCoord(y))
-    lastPointerPosition = pos
-    let pointer = PointerEvent(
-      position: pos,
-      button: nil,
-      phase: .moved,
-      clickCount: 0,
-      modifiers: pressedModifiers,
-      timestamp: Self.nanosecondsToSeconds(timestampNS)
-    )
-    return SDL3TranslationResult(
-      events: [.pointer(pointer)],
-      needsRedraw: false,
-      wasWakeEvent: false
-    )
-  }
-
-  internal mutating func translateMouseButton(
-    windowID: UInt32,
-    button: UInt8,
-    down: Bool,
-    clicks: UInt8,
-    x: Float,
-    y: Float,
-    timestampNS: UInt64
-  ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
-    let pos = SIMD2(Self.sanitizeCoord(x), Self.sanitizeCoord(y))
-    lastPointerPosition = pos
-    let pointer = PointerEvent(
-      position: pos,
-      button: Self.mapMouseButton(button),
-      phase: down ? .down : .up,
-      clickCount: Int(clicks),
-      modifiers: pressedModifiers,
-      timestamp: Self.nanosecondsToSeconds(timestampNS)
-    )
-    return SDL3TranslationResult(
-      events: [.pointer(pointer)],
-      needsRedraw: false,
-      wasWakeEvent: false
-    )
-  }
-
-  internal mutating func translateMouseWheel(
-    windowID: UInt32,
-    x: Float,
-    y: Float,
-    mouseX: Float,
-    mouseY: Float,
-    timestampNS: UInt64
-  ) -> SDL3TranslationResult {
-    guard matchesWindow(windowID) else { return .empty }
-    let pos: SIMD2<Float>
-    if mouseX.isFinite && mouseY.isFinite {
-      pos = SIMD2(mouseX, mouseY)
-      lastPointerPosition = pos
-    } else {
-      pos = lastPointerPosition
-    }
-    // SDL3 wheel deltas already incorporate OS natural scrolling when direction == FLIPPED.
-    let rawX = Self.sanitizeCoord(x)
-    let rawY = Self.sanitizeCoord(y)
-    let delta = SIMD2(rawX * scrollLinePixels, -rawY * scrollLinePixels)
-    let isFractional = (rawX.rounded() != rawX) || (rawY.rounded() != rawY)
-    let scroll = ScrollEvent(
-      position: pos,
-      delta: delta,
-      phase: isFractional ? .changed : .discrete,
-      isPrecise: isFractional,
-      modifiers: pressedModifiers,
-      timestamp: Self.nanosecondsToSeconds(timestampNS)
-    )
-    return SDL3TranslationResult(
-      events: [.scroll(scroll)],
-      needsRedraw: false,
       wasWakeEvent: false
     )
   }

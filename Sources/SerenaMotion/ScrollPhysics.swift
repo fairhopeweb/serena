@@ -32,6 +32,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   public var axisLock: ScrollAxisLock
   public var rubberBandCoefficient: Double
   public var allowsOverscroll: Bool
+  public var alwaysBounce: Bool
 
   private var isDragging: Bool = false
   private var rawDragOffset: SIMD2<Double> = .zero
@@ -42,6 +43,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   private static let positionEpsilon = 0.05
   private static let velocityEpsilon = 0.5
   private static let axisLockThreshold = 6.0
+  private static let automaticBounceThreshold = 0.5
 
   public init(
     contentSize: SIMD2<Double>,
@@ -51,7 +53,8 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     bounceSpring: Spring = .snappy,
     axisLock: ScrollAxisLock = .none,
     rubberBandCoefficient: Double = 0.55,
-    allowsOverscroll: Bool = true
+    allowsOverscroll: Bool = true,
+    alwaysBounce: Bool = true
   ) {
     self.offset = SIMD2(offset.x.isFinite ? offset.x : 0.0, offset.y.isFinite ? offset.y : 0.0)
     self.velocity = .zero
@@ -69,6 +72,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     self.rubberBandCoefficient =
       rubberBandCoefficient.isFinite ? max(rubberBandCoefficient, 0.0) : 0.55
     self.allowsOverscroll = allowsOverscroll
+    self.alwaysBounce = alwaysBounce
   }
 
   /// Maximum scrollable offset along each axis (`max(0, contentSize - viewportSize)`).
@@ -86,6 +90,9 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     let bounds = maxOffset
     return offset.x < 0.0 || offset.x > bounds.x || offset.y < 0.0 || offset.y > bounds.y
   }
+
+  /// Whether a direct drag gesture is currently active.
+  public var isCurrentlyDragging: Bool { isDragging }
 
   /// Whether momentum decay or overscroll bounce-back is still active.
   public var isAnimating: Bool {
@@ -107,31 +114,18 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     let bounds = maxOffset
     let safeOffset = SIMD2(offset.x.isFinite ? offset.x : 0.0, offset.y.isFinite ? offset.y : 0.0)
     offset = safeOffset
-    if allowsOverscroll {
-      rawDragOffset = SIMD2(
-        DecayCurve.inverseRubberBandClamp(
-          safeOffset.x,
-          min: 0.0,
-          max: bounds.x,
-          dimension: max(viewportSize.x, 1.0),
-          coefficient: rubberBandCoefficient
-        ),
-        DecayCurve.inverseRubberBandClamp(
-          safeOffset.y,
-          min: 0.0,
-          max: bounds.y,
-          dimension: max(viewportSize.y, 1.0),
-          coefficient: rubberBandCoefficient
-        )
-      )
-    } else {
-      let clamped = SIMD2(
-        min(max(safeOffset.x, 0.0), bounds.x),
-        min(max(safeOffset.y, 0.0), bounds.y)
-      )
-      rawDragOffset = clamped
-      offset = clamped
-    }
+    let (rawX, clampedX) = resolveBeginDragAxis(
+      safeOffset.x,
+      maxBound: bounds.x,
+      viewportDim: viewportSize.x
+    )
+    let (rawY, clampedY) = resolveBeginDragAxis(
+      safeOffset.y,
+      maxBound: bounds.y,
+      viewportDim: viewportSize.y
+    )
+    rawDragOffset = SIMD2(rawX, rawY)
+    offset = SIMD2(clampedX, clampedY)
   }
 
   /// Applies an incremental drag delta with axis locking and rubber-band overscroll clamping.
@@ -145,31 +139,18 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     let filtered = applyAxisLock(delta, updateAutoLock: true)
     rawDragOffset += filtered
     let bounds = maxOffset
-    if allowsOverscroll {
-      offset = SIMD2(
-        DecayCurve.rubberBandClamp(
-          rawDragOffset.x,
-          min: 0.0,
-          max: bounds.x,
-          dimension: max(viewportSize.x, 1.0),
-          coefficient: rubberBandCoefficient
-        ),
-        DecayCurve.rubberBandClamp(
-          rawDragOffset.y,
-          min: 0.0,
-          max: bounds.y,
-          dimension: max(viewportSize.y, 1.0),
-          coefficient: rubberBandCoefficient
-        )
-      )
-    } else {
-      let clamped = SIMD2(
-        min(max(rawDragOffset.x, 0.0), bounds.x),
-        min(max(rawDragOffset.y, 0.0), bounds.y)
-      )
-      rawDragOffset = clamped
-      offset = clamped
-    }
+    let (nextRawX, nextOffsetX) = resolveDragAxis(
+      rawDragOffset.x,
+      maxBound: bounds.x,
+      viewportDim: viewportSize.x
+    )
+    let (nextRawY, nextOffsetY) = resolveDragAxis(
+      rawDragOffset.y,
+      maxBound: bounds.y,
+      viewportDim: viewportSize.y
+    )
+    rawDragOffset = SIMD2(nextRawX, nextRawY)
+    offset = SIMD2(nextOffsetX, nextOffsetY)
   }
 
   /// Releases the active drag gesture with the given velocity (points per second).
@@ -231,10 +212,29 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
       velocity.y = 0.0
     }
     let bounds = maxOffset
-    let activeX = stepAxis(pos: &offset.x, vel: &velocity.x, maxBound: bounds.x, dt: dt)
-    let activeY = stepAxis(pos: &offset.y, vel: &velocity.y, maxBound: bounds.y, dt: dt)
+    let activeX = stepAxis(
+      pos: &offset.x,
+      vel: &velocity.x,
+      maxBound: bounds.x,
+      viewportDim: viewportSize.x,
+      dt: dt
+    )
+    let activeY = stepAxis(
+      pos: &offset.y,
+      vel: &velocity.y,
+      maxBound: bounds.y,
+      viewportDim: viewportSize.y,
+      dt: dt
+    )
     return activeX || activeY
   }
+}
+
+extension ScrollPhysics {
+  private static let eulerE = 2.718281828459045
+  private static let maxImpactOvershootRatio = 0.28
+  private static let minImpactViewportDim = 100.0
+  private static let impactRubberBandCoefficient = 0.75
 
   private mutating func applyAxisLock(
     _ vector: SIMD2<Double>,
@@ -264,23 +264,84 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     }
   }
 
+  private func allowsAxisOverscroll(maxBound: Double) -> Bool {
+    allowsOverscroll && (alwaysBounce || maxBound > Self.automaticBounceThreshold)
+  }
+
+  private func effectiveAxisMaxBound(_ maxBound: Double) -> Double {
+    (!alwaysBounce && maxBound <= Self.automaticBounceThreshold) ? 0.0 : maxBound
+  }
+
+  private func resolveBeginDragAxis(
+    _ currentOffset: Double,
+    maxBound: Double,
+    viewportDim: Double
+  ) -> (raw: Double, offset: Double) {
+    if allowsAxisOverscroll(maxBound: maxBound) {
+      let raw = DecayCurve.inverseRubberBandClamp(
+        currentOffset,
+        min: 0.0,
+        max: maxBound,
+        dimension: max(viewportDim, 1.0),
+        coefficient: rubberBandCoefficient
+      )
+      return (raw, currentOffset)
+    }
+    let clamped = min(max(currentOffset, 0.0), effectiveAxisMaxBound(maxBound))
+    return (clamped, clamped)
+  }
+
+  private func resolveDragAxis(
+    _ rawOffset: Double,
+    maxBound: Double,
+    viewportDim: Double
+  ) -> (raw: Double, offset: Double) {
+    if allowsAxisOverscroll(maxBound: maxBound) {
+      let banded = DecayCurve.rubberBandClamp(
+        rawOffset,
+        min: 0.0,
+        max: maxBound,
+        dimension: max(viewportDim, 1.0),
+        coefficient: rubberBandCoefficient
+      )
+      return (rawOffset, banded)
+    }
+    let clamped = min(max(rawOffset, 0.0), effectiveAxisMaxBound(maxBound))
+    return (clamped, clamped)
+  }
+
   private func stepAxis(
     pos: inout Double,
     vel: inout Double,
     maxBound: Double,
+    viewportDim: Double,
     dt: Double
   ) -> Bool {
-    if pos < 0.0 || pos > maxBound {
-      return stepOverscrollAxis(pos: &pos, vel: &vel, target: pos < 0.0 ? 0.0 : maxBound, dt: dt)
+    let effMax = effectiveAxisMaxBound(maxBound)
+    if pos < 0.0 || pos > effMax {
+      return stepOverscrollAxis(
+        pos: &pos,
+        vel: &vel,
+        target: pos < 0.0 ? 0.0 : effMax,
+        maxBound: maxBound,
+        dt: dt
+      )
     }
     if abs(vel) <= Self.velocityEpsilon {
       vel = 0.0
       return false
     }
     let next = decay.sample(from: pos, initialVelocity: vel, elapsed: dt)
-    if next.value < 0.0 || next.value > maxBound {
-      let bound = next.value < 0.0 ? 0.0 : maxBound
-      return stepBoundaryCrossing(pos: &pos, vel: &vel, bound: bound, dt: dt)
+    if next.value < 0.0 || next.value > effMax {
+      let bound = next.value < 0.0 ? 0.0 : effMax
+      return stepBoundaryCrossing(
+        pos: &pos,
+        vel: &vel,
+        bound: bound,
+        maxBound: maxBound,
+        viewportDim: viewportDim,
+        dt: dt
+      )
     }
     pos = next.value
     if abs(next.velocity) <= Self.velocityEpsilon {
@@ -295,9 +356,10 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     pos: inout Double,
     vel: inout Double,
     target: Double,
+    maxBound: Double,
     dt: Double
   ) -> Bool {
-    if !allowsOverscroll {
+    if !allowsAxisOverscroll(maxBound: maxBound) {
       pos = target
       vel = 0.0
       return false
@@ -319,9 +381,11 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     pos: inout Double,
     vel: inout Double,
     bound: Double,
+    maxBound: Double,
+    viewportDim: Double,
     dt: Double
   ) -> Bool {
-    if !allowsOverscroll {
+    if !allowsAxisOverscroll(maxBound: maxBound) {
       pos = bound
       vel = 0.0
       return false
@@ -330,12 +394,31 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
     let tCross = ratio > 0.0 ? min(max(-log(ratio) / decay.rate, 0.0), dt) : 0.0
     let vCross = vel * exp(-decay.rate * tCross)
     let remaining = max(0.0, dt - tCross)
+    if remaining == 0.0 {
+      pos = bound
+      vel = abs(vCross) > Self.velocityEpsilon ? vCross : 0.0
+      return vel != 0.0
+    }
+    let maxOvershoot = max(viewportDim, Self.minImpactViewportDim) * Self.maxImpactOvershootRatio
+    let maxImpactSpeed = maxOvershoot * Self.eulerE * bounceSpring.omega
+    let cappedVel = DecayCurve.rubberBand(
+      overshoot: vCross,
+      dimension: maxImpactSpeed,
+      coefficient: Self.impactRubberBandCoefficient
+    )
     let bounced = bounceSpring.sample(
       from: bound,
       to: bound,
-      initialVelocity: vCross,
+      initialVelocity: cappedVel,
       elapsed: remaining
     )
+    if abs(bounced.value - bound) <= Self.positionEpsilon
+      && abs(bounced.velocity) <= Self.velocityEpsilon
+    {
+      pos = bound
+      vel = 0.0
+      return false
+    }
     pos = bounced.value
     vel = bounced.velocity
     return true

@@ -49,12 +49,11 @@ private final class SDL3SessionRegistry: @unchecked Sendable {
       let (box, procs) = try SDL3LibraryDiscovery.openFirstAvailable(searchPaths: searchPaths)
       let initialized: Result<SDL3SessionSnapshot, SDL3HostError> = withExtendedLifetime(box) {
         if let override = videoDriverOverride, !override.isEmpty {
-          _ = override.withCString { cDriver in
-            "SDL_VIDEO_DRIVER".withCString { cName in
-              unsafe procs.setHint(cName, cDriver)
-            }
-          }
+          _ = Self.setHint("SDL_VIDEO_DRIVER", value: override, procs: procs)
         }
+        #if os(macOS)
+          _ = Self.setHint("SDL_MAC_SCROLL_MOMENTUM", value: "1", procs: procs)
+        #endif
         guard procs.`init`(UInt32(SERENA_SDL_INIT_VIDEO)) else {
           let detail = Self.readError(procs: procs)
           procs.quit()
@@ -111,6 +110,14 @@ private final class SDL3SessionRegistry: @unchecked Sendable {
     // `boxToClose` drops here outside the lock, invoking `dlclose` strictly AFTER `SDL_Quit()`.
     boxToClose = nil
     _ = boxToClose
+  }
+
+  private static func setHint(_ name: String, value: String, procs: SDL3NativeProcs) -> Bool {
+    value.withCString { cValue in
+      name.withCString { cName in
+        unsafe procs.setHint(cName, cValue)
+      }
+    }
   }
 
   private static func readError(procs: SDL3NativeProcs) -> String {

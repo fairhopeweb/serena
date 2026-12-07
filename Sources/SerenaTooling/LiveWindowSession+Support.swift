@@ -264,6 +264,7 @@ internal final class LiveShutdownBridgeService: Service, Sendable {
 
 internal struct LiveLoopReadiness: Sendable {
   let needsCommit: Bool
+  let needsPresent: Bool
   let hasActiveAnimations: Bool
   let isCloseRequested: Bool
 }
@@ -276,6 +277,9 @@ internal struct LiveShellControls: Sendable {
 internal struct LiveBatchOutcome: Sendable {
   let closeRequested: Bool
   let surfaceResized: Bool
+  let needsPresent: Bool
+
+  static let empty = Self(closeRequested: false, surfaceResized: false, needsPresent: false)
 }
 
 internal struct LivePresentOutcome: Sendable {
@@ -317,15 +321,19 @@ internal protocol LiveAppHostDriver: Sendable {
 internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   private let host: SerenaAppHost<Root>
   private let adapter: AppHostInspectorAdapter<Root>?
+  private let surfaceAttachedCheck: (@AppActor () async -> Bool)?
   private var lastObservedCommitID: UInt64 = 0
+  private var pendingSwapchainPresentFromSnapshot: Bool = false
   internal nonisolated let inspectorTarget: (any InspectorTarget)?
 
   internal init(
     host: SerenaAppHost<Root>,
-    adapter: AppHostInspectorAdapter<Root>?
+    adapter: AppHostInspectorAdapter<Root>?,
+    surfaceAttachedCheck: (@AppActor () async -> Bool)? = nil
   ) {
     self.host = host
     self.adapter = adapter
+    self.surfaceAttachedCheck = surfaceAttachedCheck
     self.inspectorTarget = adapter
   }
 
@@ -364,10 +372,12 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   @AppActor
   internal func queryReadiness() async -> LiveLoopReadiness {
     let needsCommit = host.needsCommit || (host.session.commitCount != lastObservedCommitID)
+    let needsPresent = host.needsPresent || pendingSwapchainPresentFromSnapshot
     let closeRequested = host.isCloseRequested
     let animating = await host.hasActiveAnimations
     return LiveLoopReadiness(
       needsCommit: needsCommit,
+      needsPresent: needsPresent,
       hasActiveAnimations: animating,
       isCloseRequested: closeRequested
     )
@@ -386,9 +396,10 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
     _ events: [HostEvent],
     elapsedSeconds: @escaping @Sendable () -> Double
   ) async throws -> LiveBatchOutcome {
+    let coalesced = LiveWindowSession.coalesceScrollEvents(events)
     var closeRequested = false
     var surfaceResized = false
-    for event in events {
+    for event in coalesced {
       try await host.dispatch(event, at: elapsedSeconds())
       switch event {
       case .closeRequested:
@@ -401,7 +412,8 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
     }
     return LiveBatchOutcome(
       closeRequested: closeRequested || host.isCloseRequested,
-      surfaceResized: surfaceResized
+      surfaceResized: surfaceResized,
+      needsPresent: host.needsPresent || pendingSwapchainPresentFromSnapshot
     )
   }
 
@@ -423,6 +435,7 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
     collectSemanticTree: Bool
   ) async throws -> LivePresentOutcome {
     let didCommit = host.needsCommit
+    pendingSwapchainPresentFromSnapshot = false
     let (stats, status) = try await host.presentCurrentFrame(at: timestamp, recordTrace: false)
     adapter?.recordFrameStats(stats)
     let commitChanged = didCommit || (stats.commitID != lastObservedCommitID)
@@ -441,7 +454,16 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
 
   @AppActor
   internal func renderOffscreenSnapshotIfSurfaceAttached(at timestamp: Double) async throws {
-    guard await host.hasAttachedWindowSurface else { return }
+    let isAttached: Bool
+    if let surfaceAttachedCheck {
+      isAttached = await surfaceAttachedCheck()
+    } else {
+      isAttached = await host.hasAttachedWindowSurface
+    }
+    guard isAttached else { return }
+    if host.needsPresent {
+      pendingSwapchainPresentFromSnapshot = true
+    }
     if host.needsCommit {
       _ = try await host.commitAndRender(at: timestamp, recordTrace: false)
     } else {
@@ -451,6 +473,69 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
 
   @AppActor
   internal func hasUnobservedCommit() async -> Bool {
-    host.session.commitCount != lastObservedCommitID
+    host.session.commitCount != lastObservedCommitID || pendingSwapchainPresentFromSnapshot
+  }
+}
+
+extension LiveWindowSession {
+  /// Coalesces consecutive incremental `.scroll` events with matching `position`, `modifiers`,
+  /// `phase`, and `isPrecise` when their summed `delta` remains finite, keeping the latest
+  /// `timestamp` and preserving exact ordering across panes, phases, and non-scroll events.
+  internal static func coalesceScrollEvents(_ events: [HostEvent]) -> [HostEvent] {
+    guard events.count > 1 else { return events }
+    var coalesced: [HostEvent] = []
+    coalesced.reserveCapacity(events.count)
+    for event in events {
+      if case .scroll(let next) = event,
+        case .scroll(let previous)? = coalesced.last,
+        Self.canCoalesceScroll(previous, with: next),
+        let mergedDelta = Self.finiteScrollDeltaSum(previous.delta, next.delta)
+      {
+        let merged = ScrollEvent(
+          position: next.position,
+          delta: mergedDelta,
+          phase: next.phase,
+          momentumPhase: next.momentumPhase,
+          isPrecise: next.isPrecise,
+          hasNativePhases: next.hasNativePhases,
+          modifiers: next.modifiers,
+          timestamp: next.timestamp
+        )
+        coalesced[coalesced.count - 1] = .scroll(merged)
+      } else {
+        coalesced.append(event)
+      }
+    }
+    return coalesced
+  }
+
+  private static func canCoalesceScroll(_ previous: ScrollEvent, with next: ScrollEvent) -> Bool {
+    let isIncremental: Bool
+    switch previous.phase {
+    case .changed, .discrete:
+      isIncremental = true
+    case .momentum:
+      isIncremental = previous.momentumPhase == .changed
+    case .mayBegin, .began, .ended, .cancelled:
+      isIncremental = false
+    }
+    return isIncremental
+      && previous.position == next.position
+      && previous.modifiers == next.modifiers
+      && previous.phase == next.phase
+      && previous.momentumPhase == next.momentumPhase
+      && previous.isPrecise == next.isPrecise
+      && previous.hasNativePhases == next.hasNativePhases
+  }
+
+  private static func finiteScrollDeltaSum(
+    _ lhs: SIMD2<Float>,
+    _ rhs: SIMD2<Float>
+  ) -> SIMD2<Float>? {
+    guard lhs.x.isFinite, lhs.y.isFinite, rhs.x.isFinite, rhs.y.isFinite else { return nil }
+    let sumX = lhs.x + rhs.x
+    let sumY = lhs.y + rhs.y
+    guard sumX.isFinite, sumY.isFinite else { return nil }
+    return SIMD2(sumX, sumY)
   }
 }

@@ -25,6 +25,14 @@ let coreSwiftSettings: [SwiftSetting] = [
   let cSerenaMetalExclude: [String] = ["serena_metal.m"]
 #endif
 
+#if os(macOS)
+  let cSerenaSDL3BridgeSources: [String] = ["serena_sdl3_bridge.c", "serena_mac_scroll.m"]
+  let cSerenaSDL3BridgeExclude: [String] = ["serena_mac_scroll_stub.c"]
+#else
+  let cSerenaSDL3BridgeSources: [String] = ["serena_sdl3_bridge.c", "serena_mac_scroll_stub.c"]
+  let cSerenaSDL3BridgeExclude: [String] = ["serena_mac_scroll.m"]
+#endif
+
 let package = Package(
   name: "Serena",
   // Darwin minimum OS floors for Swift 6.4 stdlib Synchronization, Observation (SE-0506), Span,
@@ -292,6 +300,8 @@ let package = Package(
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
         )
       ],
+      exclude: cSerenaSDL3BridgeExclude,
+      sources: cSerenaSDL3BridgeSources,
       publicHeadersPath: "include",
       linkerSettings: [
         .linkedFramework("Cocoa", .when(platforms: [.macOS])),

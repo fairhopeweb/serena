@@ -71,7 +71,68 @@ extension SerenaAppHost {
     if needsCommit {
       _ = await commit(at: resolvedTime)
     }
-    return try await session.renderAndPresentFrame(at: resolvedTime, recordTrace: recordTrace)
+    needsPresent = false
+    let outcome = try await session.renderAndPresentFrame(
+      at: resolvedTime,
+      recordTrace: recordTrace
+    )
+    await syncVirtualScrollOffsetsIfNeeded()
+    return outcome
+  }
+
+  /// Synchronizes live 120 Hz `ScrollPhysics` offsets back into mounted `VirtualList` models
+  /// whenever coasting crosses the row-window threshold or settles at rest.
+  internal func syncVirtualScrollOffsetsIfNeeded() async {
+    var virtualNodeIDs: [NodeID] = []
+    for (nodeID, record) in actionsByNodeID where record.onVirtualScroll != nil {
+      virtualNodeIDs.append(nodeID)
+    }
+    guard !virtualNodeIDs.isEmpty else {
+      return
+    }
+    let snapshots = await session.pipeline.virtualScrollSyncSnapshot(for: virtualNodeIDs)
+    for entry in snapshots {
+      guard let record = actionsByNodeID[entry.nodeID],
+        let virtualScroll = record.onVirtualScroll
+      else {
+        continue
+      }
+      let clampedMax = entry.maxY.isFinite ? max(entry.maxY, 0.0) : 0.0
+      let rawY = entry.offsetY.isFinite ? entry.offsetY : 0.0
+      let targetY = min(max(rawY, 0.0), clampedMax)
+      let referenceY = lastVirtualSyncTargetByNodeID[entry.nodeID] ?? record.virtualScrollBaseOffset
+      let delta = targetY - referenceY
+      let threshold = max(record.virtualScrollRowHeight, 16.0)
+      let shouldSync = abs(delta) >= threshold || (!entry.isActive && abs(delta) > 0.25)
+      guard shouldSync else {
+        continue
+      }
+      lastVirtualSyncTargetByNodeID[entry.nodeID] = targetY
+      await session.pipeline.markVirtualScrollSynced(nodeID: entry.nodeID, offset: targetY)
+      virtualScroll(Float(delta))
+    }
+  }
+
+  /// Immediately synchronizes a single `VirtualList` scroll offset for headless/offscreen runs.
+  internal func syncVirtualScrollNodeImmediate(nodeID: NodeID) async {
+    let snapshots = await session.pipeline.virtualScrollSyncSnapshot(for: [nodeID])
+    guard let entry = snapshots.first,
+      let record = actionsByNodeID[nodeID],
+      let virtualScroll = record.onVirtualScroll
+    else {
+      return
+    }
+    let clampedMax = entry.maxY.isFinite ? max(entry.maxY, 0.0) : 0.0
+    let rawY = entry.offsetY.isFinite ? entry.offsetY : 0.0
+    let targetY = min(max(rawY, 0.0), clampedMax)
+    let referenceY = lastVirtualSyncTargetByNodeID[nodeID] ?? record.virtualScrollBaseOffset
+    let delta = targetY - referenceY
+    guard abs(delta) > 1e-6 else {
+      return
+    }
+    lastVirtualSyncTargetByNodeID[nodeID] = targetY
+    await session.pipeline.markVirtualScrollSynced(nodeID: nodeID, offset: targetY)
+    virtualScroll(Float(delta))
   }
 
   /// Layout rectangle of the currently focused interactive text input in logical points, or `nil`
@@ -131,5 +192,190 @@ extension SerenaAppHost {
 
   internal func notifyWakeNeeded() {
     onWakeNeeded?()
+  }
+}
+
+// MARK: - Scroll Gesture & Native Momentum Routing
+
+extension SerenaAppHost {
+  internal func handleScroll(_ scroll: ScrollEvent, at timestamp: Double) async throws {
+    let isZeroDeltaIgnorable =
+      (scroll.phase == .changed || scroll.phase == .discrete
+        || (scroll.phase == .momentum
+          && (scroll.momentumPhase == .changed || scroll.momentumPhase == .none)))
+      && scroll.delta.x == 0 && scroll.delta.y == 0
+    if isZeroDeltaIgnorable {
+      return
+    }
+    guard let targetNodeID = await resolveScrollTarget(for: scroll, at: timestamp),
+      let record = actionsByNodeID[targetNodeID],
+      record.scrollEnabled
+    else {
+      return
+    }
+
+    let changed = await session.pipeline.handleScrollGesture(
+      nodeID: targetNodeID,
+      delta: SIMD2(Double(scroll.delta.x), Double(scroll.delta.y)),
+      phase: Self.mapScrollPhase(scroll.phase),
+      momentumPhase: Self.mapMomentumPhase(scroll.momentumPhase),
+      isPrecise: scroll.isPrecise,
+      hasNativePhases: scroll.hasNativePhases,
+      timestamp: timestamp
+    )
+    if changed {
+      needsPresent = true
+    }
+
+    if !(await hasAttachedWindowSurface) {
+      if record.onVirtualScroll != nil {
+        await syncVirtualScrollNodeImmediate(nodeID: targetNodeID)
+      }
+      if changed {
+        _ = try await session.pipeline.renderFrame(at: timestamp, recordTrace: false)
+      }
+    }
+  }
+
+  internal func cancelCapturedScrollGesture(nodeID: NodeID, at timestamp: Double) async {
+    let changed = await session.pipeline.handleScrollGesture(
+      nodeID: nodeID, delta: .zero, phase: .cancelled, isPrecise: true, timestamp: timestamp
+    )
+    if changed { needsPresent = true }
+  }
+
+  internal func cancelActiveMomentumScroll(nodeID: NodeID, at timestamp: Double) async {
+    let changed = await session.pipeline.handleScrollGesture(
+      nodeID: nodeID, delta: .zero, phase: .momentum, momentumPhase: .cancelled,
+      isPrecise: true, hasNativePhases: true, timestamp: timestamp
+    )
+    if changed { needsPresent = true }
+  }
+
+  private func resolveScrollTarget(
+    for scroll: ScrollEvent,
+    at timestamp: Double
+  ) async -> NodeID? {
+    let bucket = ScrollHostStore.existingBucket(for: subtreeCache)
+    switch scroll.phase {
+    case .mayBegin, .began, .discrete:
+      let previousMomentum = bucket?.activeMomentumScrollNodeID
+      bucket?.activeMomentumScrollNodeID = nil
+      var hitID = await findScrollableNodeID(at: scroll.position)
+      if scroll.phase == .mayBegin, hitID == nil, let previousMomentum,
+        isScrollableAndInteractive(previousMomentum)
+      {
+        hitID = previousMomentum
+      }
+      if let previous = activeScrollGestureNodeID, previous != hitID {
+        await cancelCapturedScrollGesture(nodeID: previous, at: timestamp)
+      }
+      if let previousMomentum, previousMomentum != hitID {
+        await cancelActiveMomentumScroll(nodeID: previousMomentum, at: timestamp)
+      }
+      activeScrollGestureNodeID = scroll.phase == .discrete ? nil : hitID
+      return hitID
+    case .ended, .cancelled:
+      let previousMomentum = bucket?.activeMomentumScrollNodeID
+      let target = await resolveActiveOrHitScrollTarget(
+        at: scroll.position, clearCapture: true, timestamp: timestamp
+      )
+      if let previousMomentum, previousMomentum != target {
+        await cancelActiveMomentumScroll(nodeID: previousMomentum, at: timestamp)
+      }
+      if scroll.phase == .ended && scroll.hasNativePhases, let target {
+        ScrollHostStore.bucket(for: subtreeCache).activeMomentumScrollNodeID = target
+      } else {
+        bucket?.activeMomentumScrollNodeID = nil
+      }
+      return target
+    case .changed:
+      let previousMomentum = bucket?.activeMomentumScrollNodeID
+      bucket?.activeMomentumScrollNodeID = nil
+      let target = await resolveActiveOrHitScrollTarget(
+        at: scroll.position, clearCapture: false, timestamp: timestamp
+      )
+      if let previousMomentum, previousMomentum != target {
+        await cancelActiveMomentumScroll(nodeID: previousMomentum, at: timestamp)
+      }
+      return target
+    case .momentum:
+      if !scroll.hasNativePhases {
+        return await resolveActiveOrHitScrollTarget(
+          at: scroll.position, clearCapture: false, timestamp: timestamp
+        )
+      }
+      let target: NodeID?
+      if let momID = bucket?.activeMomentumScrollNodeID {
+        if isScrollableAndInteractive(momID) {
+          target = momID
+        } else {
+          bucket?.activeMomentumScrollNodeID = nil
+          await cancelActiveMomentumScroll(nodeID: momID, at: timestamp)
+          target = await resolveActiveOrHitScrollTarget(
+            at: scroll.position, clearCapture: false, timestamp: timestamp
+          )
+        }
+      } else {
+        target = await resolveActiveOrHitScrollTarget(
+          at: scroll.position, clearCapture: false, timestamp: timestamp
+        )
+      }
+      if scroll.momentumPhase == .ended || scroll.momentumPhase == .cancelled {
+        bucket?.activeMomentumScrollNodeID = nil
+      } else if let target {
+        ScrollHostStore.bucket(for: subtreeCache).activeMomentumScrollNodeID = target
+      }
+      return target
+    }
+  }
+
+  private func resolveActiveOrHitScrollTarget(
+    at position: SIMD2<Float>,
+    clearCapture: Bool,
+    timestamp: Double
+  ) async -> NodeID? {
+    if let captured = activeScrollGestureNodeID {
+      if clearCapture { activeScrollGestureNodeID = nil }
+      if isScrollableAndInteractive(captured) { return captured }
+      activeScrollGestureNodeID = nil
+      await cancelCapturedScrollGesture(nodeID: captured, at: timestamp)
+    }
+    return await findScrollableNodeID(at: position)
+  }
+
+  private func findScrollableNodeID(at position: SIMD2<Float>) async -> NodeID? {
+    let result = await session.pipeline.pick(at: position)
+    return effectiveHits(from: result.hits).first { isScrollableAndInteractive($0.nodeID) }?.nodeID
+  }
+
+  private func isScrollableAndInteractive(_ nodeID: NodeID) -> Bool {
+    guard isEffectivelyInteractive(SemanticNodeID(nodeID.rawValue)),
+      let record = actionsByNodeID[nodeID],
+      record.scrollEnabled, !record.disabled
+    else { return false }
+    return true
+  }
+
+  private static func mapScrollPhase(_ phase: ScrollPhase) -> ScrollGesturePhase {
+    switch phase {
+    case .began: return .began
+    case .changed: return .changed
+    case .ended: return .ended
+    case .momentum: return .momentum
+    case .cancelled: return .cancelled
+    case .discrete: return .discrete
+    case .mayBegin: return .mayBegin
+    }
+  }
+
+  private static func mapMomentumPhase(_ phase: ScrollMomentumPhase) -> ScrollGestureMomentumPhase {
+    switch phase {
+    case .none: return .none
+    case .began: return .began
+    case .changed: return .changed
+    case .ended: return .ended
+    case .cancelled: return .cancelled
+    }
   }
 }

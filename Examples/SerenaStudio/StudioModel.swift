@@ -112,6 +112,7 @@ final class StudioModel {
   static let eventViewportHeight: Float = 412
   static let codeLineHeight: Float = 20
   static let codeViewportHeight: Float = 412
+  static let diffViewportHeight: Float = 388
 
   var activeTab: StudioTab
   var selectedFileID: String
@@ -326,7 +327,7 @@ final class StudioModel {
       let maxOffset = max(
         1.0,
         Double(Self.totalEventRows) * Double(Self.eventRowHeight)
-          - Double(Self.eventViewportHeight - Self.eventHeaderHeight)
+          - Double(Self.eventViewportHeight - Self.eventHeaderHeight - 1)
       )
       return Float(min(max(eventScrollOffset / maxOffset, 0.0), 1.0))
     case .code:
@@ -339,7 +340,7 @@ final class StudioModel {
         ? SplitDiffView.buildSplitRows(from: selectedFile.diffLines).count
         : selectedFile.diffLines.count
       let total = Double(count) * Double(Self.codeLineHeight)
-      let maxOffset = max(1.0, total - Double(Self.codeViewportHeight))
+      let maxOffset = max(1.0, total - Double(Self.diffViewportHeight))
       return Float(min(max(diffScrollOffset / maxOffset, 0.0), 1.0))
     case .docs:
       return markdownChunkCount > 1 ? 0.85 : 0.35
@@ -444,10 +445,10 @@ extension StudioModel {
 
   func scrollEvents(by deltaY: Float) {
     guard deltaY.isFinite else { return }
-    let bodyHeight = Double(Self.eventViewportHeight - Self.eventHeaderHeight)
+    let bodyHeight = Double(Self.eventViewportHeight - Self.eventHeaderHeight - 1)
     let contentHeight = Double(Self.totalEventRows) * Double(Self.eventRowHeight)
     let maxOffset = max(0.0, contentHeight - bodyHeight)
-    eventScrollOffset = min(max(eventScrollOffset - Double(deltaY), 0.0), maxOffset)
+    eventScrollOffset = min(max(eventScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
   func jumpEvents(toRow row: Int) {
@@ -467,7 +468,7 @@ extension StudioModel {
     guard deltaY.isFinite else { return }
     let contentHeight = Double(selectedFile.sourceLines.count) * Double(Self.codeLineHeight)
     let maxOffset = max(0.0, contentHeight - Double(Self.codeViewportHeight))
-    codeScrollOffset = min(max(codeScrollOffset - Double(deltaY), 0.0), maxOffset)
+    codeScrollOffset = min(max(codeScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
   func scrollDiff(by deltaY: Float) {
@@ -477,8 +478,8 @@ extension StudioModel {
       ? SplitDiffView.buildSplitRows(from: selectedFile.diffLines).count
       : selectedFile.diffLines.count
     let contentHeight = Double(rowCount) * Double(Self.codeLineHeight)
-    let maxOffset = max(0.0, contentHeight - Double(Self.codeViewportHeight))
-    diffScrollOffset = min(max(diffScrollOffset - Double(deltaY), 0.0), maxOffset)
+    let maxOffset = max(0.0, contentHeight - Double(Self.diffViewportHeight))
+    diffScrollOffset = min(max(diffScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
   func pushToast(title: String, message: String, severity: ToastSeverity) {

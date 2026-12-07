@@ -225,7 +225,7 @@ final class ShowcaseModel {
     guard deltaY.isFinite else { return }
     let contentHeight = Double(Self.totalRowCount) * Double(Self.listRowHeight)
     let maxOffset = max(0.0, contentHeight - Double(Self.listViewportHeight))
-    virtualScrollOffset = min(max(virtualScrollOffset - Double(deltaY), 0.0), maxOffset)
+    virtualScrollOffset = min(max(virtualScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
   /// Jumps the 100,000-row virtual list directly to `row`.

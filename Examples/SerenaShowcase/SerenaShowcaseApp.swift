@@ -16,10 +16,10 @@ enum ShowcaseRootView: View {
 
 @main
 struct SerenaShowcaseApp {
-  static func main() async throws {
+  static func main() throws {
     let knobs = ShowcaseKnobs.makeStore()
     let scenes = makeScenes(knobs: knobs)
-    let result = try await SerenaAppRunner.run(
+    let result = try SerenaAppRunner.launch(
       scenes: scenes,
       arguments: CommandLine.arguments,
       executableName: "serena-showcase",

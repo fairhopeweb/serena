@@ -1,11 +1,19 @@
 internal import CSDL3
 
+/// Lifecycle phase of an SDL3 trackpad or touch finger contact event.
+internal enum SDL3FingerPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case down = 0
+  case up = 1
+  case canceled = 2
+}
+
 /// Pure-Swift, `Sendable`, memory-safe value representation decoded immediately from a C
 /// `SerenaSDLEvent` union (copying any temporary SDL event `const char *` strings before the
 /// next `SDL_PollEvent` / `SDL_PumpEvents` call can invalidate SDL's event string arena).
 internal enum SDL3DecodedEvent: Sendable, Equatable {
   case quit(timestampNS: UInt64 = 0)
   case systemThemeChanged
+  case clipboardUpdate
   case windowCloseRequested(windowID: UInt32 = 1)
   case windowResized(windowID: UInt32 = 1, width: Int32, height: Int32)
   case windowPixelSizeChanged(windowID: UInt32 = 1, pixelWidth: Int32, pixelHeight: Int32)
@@ -35,6 +43,13 @@ internal enum SDL3DecodedEvent: Sendable, Equatable {
     flipped: Bool = false,
     mouseX: Float,
     mouseY: Float,
+    timestampNS: UInt64 = 0
+  )
+  case finger(
+    windowID: UInt32 = 1,
+    touchID: UInt64,
+    fingerID: UInt64,
+    phase: SDL3FingerPhase,
     timestampNS: UInt64 = 0
   )
   case key(
@@ -70,6 +85,8 @@ internal enum SDL3EventCodec {
       return .quit(timestampNS: unsafe raw.common.timestamp)
     case UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED):
       return .systemThemeChanged
+    case UInt32(SERENA_SDL_EVENT_CLIPBOARD_UPDATE):
+      return .clipboardUpdate
     case UInt32(SERENA_SDL_EVENT_WINDOW_CLOSE_REQUESTED),
       UInt32(SERENA_SDL_EVENT_WINDOW_RESIZED),
       UInt32(SERENA_SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED),
@@ -90,6 +107,10 @@ internal enum SDL3EventCodec {
       return decodeMouseButton(unsafe raw.button, eventType: eventType)
     case UInt32(SERENA_SDL_EVENT_MOUSE_WHEEL):
       return decodeMouseWheel(unsafe raw.wheel)
+    case UInt32(SERENA_SDL_EVENT_FINGER_DOWN),
+      UInt32(SERENA_SDL_EVENT_FINGER_UP),
+      UInt32(SERENA_SDL_EVENT_FINGER_CANCELED):
+      return decodeFinger(unsafe raw.tfinger, eventType: eventType)
     case UInt32(SERENA_SDL_EVENT_KEY_DOWN), UInt32(SERENA_SDL_EVENT_KEY_UP):
       return decodeKey(unsafe raw.key, eventType: eventType)
     case UInt32(SERENA_SDL_EVENT_TEXT_INPUT):
@@ -142,6 +163,28 @@ internal enum SDL3EventCodec {
       mouseX: w.mouse_x,
       mouseY: w.mouse_y,
       timestampNS: w.timestamp
+    )
+  }
+
+  private static func decodeFinger(
+    _ f: SerenaSDLTouchFingerEvent,
+    eventType: UInt32
+  ) -> SDL3DecodedEvent {
+    let phase: SDL3FingerPhase
+    switch eventType {
+    case UInt32(SERENA_SDL_EVENT_FINGER_DOWN):
+      phase = .down
+    case UInt32(SERENA_SDL_EVENT_FINGER_CANCELED):
+      phase = .canceled
+    default:
+      phase = .up
+    }
+    return .finger(
+      windowID: f.windowID,
+      touchID: f.touchID,
+      fingerID: f.fingerID,
+      phase: phase,
+      timestampNS: f.timestamp
     )
   }
 

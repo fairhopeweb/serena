@@ -68,7 +68,7 @@ struct SDL3HostPureRegressionTests {
         .scroll(
           ScrollEvent(
             position: SIMD2(10.0, 20.0),
-            delta: SIMD2(8.0, 16.0),
+            delta: SIMD2(2.5, 5.0),
             phase: .changed,
             isPrecise: true
           )

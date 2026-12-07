@@ -27,6 +27,8 @@ public final class SerenaAppHost<Root: View> {
   public internal(set) var scale: Float
   public internal(set) var semanticTree: SemanticTree
   public internal(set) var isCloseRequested: Bool = false
+  /// Whether render-side visual state (such as a `ScrollView` scroll offset) awaits presentation.
+  public internal(set) var needsPresent: Bool = false
   /// Optional OS or test clipboard wired to `TextField` copy/cut/paste keyboard shortcuts.
   public var clipboard: (any ClipboardStore)?
   /// Optional callback invoked when OS file or text drops are dispatched to this host.
@@ -57,6 +59,8 @@ public final class SerenaAppHost<Root: View> {
   internal var dragState: DragMachine.State = .idle
   internal var dragSequence = AttemptSequence()
   internal var activePointerCaptureNodeID: NodeID?
+  internal var activeScrollGestureNodeID: NodeID?
+  internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
   internal var textSelectionDragState: TextSelectionDragState = .idle
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
@@ -137,6 +141,13 @@ public final class SerenaAppHost<Root: View> {
   /// Whether any tracked `@Observable` property or environment change awaits commit.
   public var needsCommit: Bool { subtreeCache.tracker.hasAnyDirty }
 
+  /// Returns `needsPresent` and clears the flag.
+  public func consumeNeedsPresent() -> Bool {
+    let pending = needsPresent
+    needsPresent = false
+    return pending
+  }
+
   /// Total number of `ObservedSubtree` evaluations executed across all commits.
   public var subtreeEvaluationCount: Int { subtreeCache.totalSubtreeEvaluations }
 
@@ -192,6 +203,7 @@ public final class SerenaAppHost<Root: View> {
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
     pruneStaleHoveredNodes(keeping: liveNodeIDs)
     pruneStalePointerCapture(keeping: liveNodeIDs)
+    pruneStaleScrollState(keeping: liveNodeIDs)
     pruneStaleTextSelectionDrag(keeping: liveNodeIDs)
 
     let sceneCommit = session.buildCommit(
@@ -241,6 +253,7 @@ public final class SerenaAppHost<Root: View> {
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
     _ = await commit(at: resolvedTime)
+    needsPresent = false
     return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
   }
 
@@ -252,6 +265,7 @@ public final class SerenaAppHost<Root: View> {
     recordTrace: Bool = false
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
+    needsPresent = false
     return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
   }
 
@@ -418,6 +432,24 @@ extension SerenaAppHost {
       || actionsByNodeID[captured]?.disabled == true
     {
       activePointerCaptureNodeID = nil
+    }
+  }
+
+  private func pruneStaleScrollState(keeping liveNodeIDs: Set<NodeID>) {
+    if let captured = activeScrollGestureNodeID,
+      !liveNodeIDs.contains(captured) || actionsByNodeID[captured]?.scrollEnabled != true
+        || actionsByNodeID[captured]?.disabled == true
+    {
+      activeScrollGestureNodeID = nil
+    }
+    lastVirtualSyncTargetByNodeID = lastVirtualSyncTargetByNodeID.filter { nodeID, target in
+      guard liveNodeIDs.contains(nodeID),
+        let record = actionsByNodeID[nodeID],
+        record.onVirtualScroll != nil
+      else {
+        return false
+      }
+      return abs(record.virtualScrollBaseOffset - target) <= 1.0
     }
   }
 

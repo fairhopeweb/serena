@@ -172,6 +172,18 @@ public enum ScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, 
   case momentum = 3
   case cancelled = 4
   case discrete = 5
+  case mayBegin = 6
+}
+
+/// Native OS-synthesized momentum phase following a trackpad flick release.
+@frozen
+public enum ScrollMomentumPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
+{
+  case none = 0
+  case began = 1
+  case changed = 2
+  case ended = 3
+  case cancelled = 4
 }
 
 /// Trackpad or mouse-wheel scroll event in logical points.
@@ -180,7 +192,9 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var position: SIMD2<Float>
   public var delta: SIMD2<Float>
   public var phase: ScrollPhase
+  public var momentumPhase: ScrollMomentumPhase
   public var isPrecise: Bool
+  public var hasNativePhases: Bool
   public var modifiers: KeyModifiers
   public var timestamp: Double
 
@@ -189,7 +203,9 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
     position: SIMD2<Float>,
     delta: SIMD2<Float>,
     phase: ScrollPhase = .changed,
+    momentumPhase: ScrollMomentumPhase = .none,
     isPrecise: Bool = true,
+    hasNativePhases: Bool = false,
     modifiers: KeyModifiers = [],
     timestamp: Double = 0.0
   ) {
@@ -202,7 +218,9 @@ public struct ScrollEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
       delta.y.isFinite ? delta.y : 0.0
     )
     self.phase = phase
+    self.momentumPhase = momentumPhase
     self.isPrecise = isPrecise
+    self.hasNativePhases = hasNativePhases
     self.modifiers = modifiers
     self.timestamp = timestamp.isFinite ? timestamp : 0.0
   }

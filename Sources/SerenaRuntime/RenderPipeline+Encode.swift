@@ -148,13 +148,13 @@ extension RenderPipeline {
     )
     let pushedScrollOrigin = scrollStates[nodeID] != nil
     if pushedScrollOrigin { state.scrollOrigins.append((id: nodeID, originY: rect.y)) }
-    emitNodeChildren(
-      payload: payload,
-      childContext: childContext,
-      depth: depth + 1,
-      state: &state
-    )
-    if pushedScrollOrigin { state.scrollOrigins.removeLast() }
+    emitNodeChildren(payload: payload, childContext: childContext, depth: depth + 1, state: &state)
+    if pushedScrollOrigin {
+      state.scrollOrigins.removeLast()
+      emitOverlayScrollBarsIfNeeded(
+        nodeID: nodeID, payload: payload, rect: rect, clipState: clipState, opacity: drawOpacity
+      )
+    }
     if openedLayer { instanceBuffer.append(GPUInstance.layerEnd()) }
   }
 
@@ -252,7 +252,10 @@ extension RenderPipeline {
       ? SIMD2(presented.rect.x - payload.layoutRect.x, presented.rect.y - payload.layoutRect.y)
       : parentContext.ancestorExitDelta
     let scrollOffset =
-      scrollStates[payload.nodeID].map { SIMD2(Float($0.offset.x), Float($0.offset.y)) } ?? .zero
+      scrollStates[payload.nodeID].map { state -> SIMD2<Float> in
+        let baseY = virtualScrollBaseOffsets[payload.nodeID] ?? 0.0
+        return SIMD2(Float(state.offset.x), Float(state.offset.y - baseY))
+      } ?? .zero
     return EmitContext(
       inheritedOffset: parentContext.inheritedOffset + ownLiveOffset - scrollOffset,
       ancestorExitDelta: nextExitDelta,

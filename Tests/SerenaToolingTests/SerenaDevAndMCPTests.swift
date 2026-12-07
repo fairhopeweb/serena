@@ -114,7 +114,8 @@ struct SerenaInitAndDevTests {
     #expect(counterMain.contains("@AppActor"))
     #expect(counterMain.contains("@Observable"))
     #expect(counterMain.contains("@Environment(\\.theme)"))
-    #expect(counterMain.contains("SerenaAppRunner.run"))
+    #expect(counterMain.contains("SerenaAppRunner.launch"))
+    #expect(!counterMain.contains("try await"))
 
     let tokensText = try POSIXFileIO.readUTF8(at: "\(counterDir)/tokens.json")
     let parsedPatch = try TokenPatch.parse(tokensText)
@@ -145,7 +146,8 @@ struct SerenaInitAndDevTests {
     #expect(wsMain.contains("CodeView"))
     #expect(wsMain.contains("List"))
     #expect(wsMain.contains(".preferredTheme("))
-    #expect(wsMain.contains("SerenaAppRunner.run"))
+    #expect(wsMain.contains("SerenaAppRunner.launch"))
+    #expect(!wsMain.contains("try await"))
   }
 
   @Test("ProjectScaffolder enforces --force protection and rejects unsafe project names")

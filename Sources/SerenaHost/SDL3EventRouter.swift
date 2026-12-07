@@ -10,10 +10,12 @@ internal enum SDL3EventRouteTarget: Sendable, Equatable {
 extension SDL3DecodedEvent {
   internal var routeTarget: SDL3EventRouteTarget {
     switch self {
-    case .quit, .systemThemeChanged:
+    case .quit, .systemThemeChanged, .clipboardUpdate:
       return .broadcast
     case .ignored:
       return .ignore
+    case .finger(let wid, _, _, _, _):
+      return wid != 0 ? .window(wid) : .broadcast
     case .windowCloseRequested(let wid),
       .windowResized(let wid, _, _),
       .windowPixelSizeChanged(let wid, _, _),

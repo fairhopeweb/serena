@@ -190,6 +190,9 @@ public struct NodeDescriptor: Sendable {
   public var transition: Transition?
   public var scrollEnabled: Bool
   public var scrollAxisLock: ScrollAxisLock
+  public var scrollShowsIndicators: Bool
+  public var scrollContentSizeOverride: SIMD2<Double>?
+  public var virtualScrollBaseOffset: Double
   public var gridColumns: [GridTrack]
   public var gridRows: [GridTrack]
   public var provenance: SourceProvenance
@@ -208,6 +211,9 @@ public struct NodeDescriptor: Sendable {
     transition: Transition? = nil,
     scrollEnabled: Bool = false,
     scrollAxisLock: ScrollAxisLock = .none,
+    scrollShowsIndicators: Bool = true,
+    scrollContentSizeOverride: SIMD2<Double>? = nil,
+    virtualScrollBaseOffset: Double = 0.0,
     gridColumns: [GridTrack] = [],
     gridRows: [GridTrack] = [],
     provenance: SourceProvenance? = nil,
@@ -228,6 +234,12 @@ public struct NodeDescriptor: Sendable {
     self.transition = transition
     self.scrollEnabled = scrollEnabled
     self.scrollAxisLock = scrollAxisLock
+    self.scrollShowsIndicators = scrollShowsIndicators
+    self.scrollContentSizeOverride = scrollContentSizeOverride.map {
+      SIMD2($0.x.isFinite ? max($0.x, 0.0) : 0.0, $0.y.isFinite ? max($0.y, 0.0) : 0.0)
+    }
+    self.virtualScrollBaseOffset =
+      virtualScrollBaseOffset.isFinite ? max(virtualScrollBaseOffset, 0.0) : 0.0
     self.gridColumns = gridColumns
     self.gridRows = gridRows
     self.provenance =

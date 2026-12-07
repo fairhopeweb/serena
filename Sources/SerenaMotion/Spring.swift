@@ -30,6 +30,8 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
   public static let snappy = Self(duration: 0.30, bounce: 0.0)
   public static let smooth = Self(duration: 0.40, bounce: 0.0)
   public static let bouncy = Self(duration: 0.45, bounce: 0.30)
+  /// Critically damped scroll boundary bounce-back spring matching macOS `NSScrollView`.
+  public static let scrollBounce = Self(duration: 0.42, bounce: 0.0)
 
   public init(duration: Double, bounce: Double = 0.0) {
     let safeDuration = duration.isFinite ? max(duration, 1e-4) : 0.30

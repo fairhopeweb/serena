@@ -25,6 +25,11 @@ public final class RenderPipeline {
   internal var motionScene: MotionScene
   internal var scrollStates: [NodeID: ScrollPhysics] = [:]
   internal var scrollAnimations: [NodeID: ScrollSpringTarget] = [:]
+  internal var scrollGestures: [NodeID: ScrollGestureState] = [:]
+  internal var scrollGestureEndTimestamps: [NodeID: Double] = [:]
+  internal var scrollBars: [NodeID: ScrollBarOverlayState] = [:]
+  internal var virtualScrollBaseOffsets: [NodeID: Double] = [:]
+  internal var lastSyncedVirtualOffsets: [NodeID: Double] = [:]
   internal var backend: SerenaGPUBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var motionTrace: MotionTrace
@@ -42,7 +47,7 @@ public final class RenderPipeline {
 
   private var latestCommitID: UInt64 = 0
   private var frameCounter: UInt64 = 0
-  private var lastTimestamp: Double?
+  internal var lastTimestamp: Double?
   internal var viewport: SIMD2<Float>
   internal var scale: Float = 1.0
   private var clearColor: Color
@@ -251,6 +256,8 @@ public final class RenderPipeline {
       return
     }
     scrollAnimations.removeValue(forKey: nodeID)
+    scrollGestures.removeValue(forKey: nodeID)
+    scrollGestureEndTimestamps.removeValue(forKey: nodeID)
     if delta != .zero {
       physics.beginDrag()
       physics.drag(by: delta)
@@ -267,6 +274,8 @@ public final class RenderPipeline {
       return
     }
     scrollAnimations.removeValue(forKey: nodeID)
+    scrollGestures.removeValue(forKey: nodeID)
+    scrollGestureEndTimestamps.removeValue(forKey: nodeID)
     physics.fling(velocity: velocity)
     scrollStates[nodeID] = physics
   }
@@ -283,7 +292,7 @@ extension RenderPipeline {
     _ = motionScene.tick(at: safeTimestamp)
     let exitedIDs = motionScene.drainExitedNodes()
     removeUnmountedNodes(exitedIDs)
-    let activeScrollCount = stepScrollPhysics(dt: dt)
+    let activeScrollCount = stepScrollPhysics(dt: dt, now: safeTimestamp)
 
     var nextHits: [HitEntry] = []
     var traceNodes: [PresentedNode] = []
@@ -452,23 +461,7 @@ extension RenderPipeline {
       committedOrder.append(id)
       committedNodeIDs.insert(id)
       payloadsByID[id] = payload
-      if let spec = payload.scrollSpec {
-        if var existing = scrollStates[id] {
-          existing.contentSize = spec.contentSize
-          existing.viewportSize = spec.viewportSize
-          existing.axisLock = spec.axisLock
-          scrollStates[id] = existing
-        } else {
-          scrollStates[id] = ScrollPhysics(
-            contentSize: spec.contentSize,
-            viewportSize: spec.viewportSize,
-            axisLock: spec.axisLock
-          )
-        }
-      } else {
-        scrollStates.removeValue(forKey: id)
-        scrollAnimations.removeValue(forKey: id)
-      }
+      reconcileScrollState(for: id, spec: payload.scrollSpec)
     }
   }
 
@@ -514,8 +507,7 @@ extension RenderPipeline {
     let stalePayloads = payloadsByID.keys.filter { !retained.contains($0) }
     for id in stalePayloads {
       payloadsByID.removeValue(forKey: id)
-      scrollStates.removeValue(forKey: id)
-      scrollAnimations.removeValue(forKey: id)
+      removeScrollState(for: id)
       lastPresentedByID.removeValue(forKey: id)
     }
   }

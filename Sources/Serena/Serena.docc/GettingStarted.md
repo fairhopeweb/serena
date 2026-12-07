@@ -57,7 +57,7 @@ When your shipping application does not embed the live `SwiftNIO` inspector or c
 
 ## Write your first view with SerenaAppRunner
 
-Create `Sources/HelloSerena/main.swift` using an `@AppActor` `@Observable` model, a declarative `View`, and `SerenaAppRunner.run(executableName:makeRoot:)`:
+Create `Sources/HelloSerena/HelloSerena.swift` using an `@AppActor` `@Observable` model, a declarative `View`, and a synchronous `@main` entry point calling `SerenaAppRunner.launch(executableName:makeRoot:)`:
 
 ```swift
 import Observation
@@ -89,12 +89,20 @@ struct CounterView: View {
   }
 }
 
-_ = try await SerenaAppRunner.run(executableName: "HelloSerena") {
-  CounterView(model: CounterModel())
+@main
+struct HelloSerenaApp {
+  static func main() throws {
+    let result = try SerenaAppRunner.launch(executableName: "HelloSerena") {
+      CounterView(model: CounterModel())
+    }
+    if !result.standardOutput.isEmpty {
+      print(result.standardOutput)
+    }
+  }
 }
 ```
 
-For multi-scene applications, pass an array of `AppSceneEntry` descriptors to `SerenaAppRunner.run(scenes:arguments:executableName:knobs:)` so users and verification agents can list scenes with `--list-scenes` and launch any named scene with `--scene <name>`.
+For multi-scene applications, pass an array of `AppSceneEntry` descriptors to `SerenaAppRunner.launch(scenes:arguments:executableName:knobs:)` so users and verification agents can list scenes with `--list-scenes` and launch any named scene with `--scene <name>`.
 
 ## Run interactively or headless
 

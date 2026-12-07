@@ -249,7 +249,7 @@ extension StudioPanes {
         fontSize: model.editorFontSize,
         lineHeight: StudioModel.codeLineHeight,
         scrollOffset: model.diffScrollOffset,
-        viewportHeight: 388,
+        viewportHeight: StudioModel.diffViewportHeight,
         keyPrefix: "studio-diff",
         onScroll: { deltaY in model.scrollDiff(by: deltaY) }
       )
@@ -271,17 +271,18 @@ extension StudioPanes {
       .id("studio-code-view")
 
     case .docs:
-      return MarkdownView(
-        model.activeMarkdownDocument,
-        keyPrefix: "studio-md",
-        onOpenLink: { url in model.handleMarkdownLink(url) }
-      )
-      .padding(theme.spacing.md)
+      return ScrollView(.vertical, indicators: .visible) {
+        MarkdownView(
+          model.activeMarkdownDocument,
+          keyPrefix: "studio-md",
+          onOpenLink: { url in model.handleMarkdownLink(url) }
+        )
+        .padding(theme.spacing.md)
+      }
       .frame(width: .percent(1.0), height: .points(422))
       .fill(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
-      .clipToBounds(true)
       .id("studio-markdown-pane")
 
     case .events:
@@ -307,7 +308,7 @@ extension StudioPanes {
       headerHeight: StudioModel.eventHeaderHeight,
       viewportHeight: StudioModel.eventViewportHeight,
       scrollOffset: model.eventScrollOffset,
-      overscan: 2,
+      overscan: 6,
       sort: currentSort,
       selectedRowIndex: model.selectedEventRow,
       keyPrefix: "studio-events",

@@ -52,15 +52,18 @@ internal final class LiveA11yActionQueue: Sendable {
   }
 }
 
-/// `@MainActor`-isolated bridge pairing `AccessKitAdapter` incremental tree diffs with a
+/// Thread-safe bridge pairing `AccessKitAdapter` incremental tree diffs with a
 /// thread-safe `AccessKitLiveDriver` action callback queue and strict ordered teardown.
-@MainActor
-internal final class LiveAccessibilityBridge {
+internal final class LiveAccessibilityBridge: Sendable {
+  private struct State: Sendable {
+    var adapter: AccessKitAdapter
+    var isTornDown: Bool = false
+  }
+
   private let driver: AccessKitLiveDriver
   private let ownsDriver: Bool
-  private var adapter: AccessKitAdapter
   private let actionQueue: LiveA11yActionQueue
-  private var isTornDown = false
+  private let state: Mutex<State>
 
   internal init(
     driver: AccessKitLiveDriver,
@@ -71,20 +74,23 @@ internal final class LiveAccessibilityBridge {
     self.driver = driver
     self.ownsDriver = ownsDriver
     self.actionQueue = queue
-    self.adapter = AccessKitAdapter(
+    let adapter = AccessKitAdapter(
       liveDriver: driver,
       onAction: { incoming in
         queue.enqueue(incoming)
       }
     )
+    self.state = Mutex(State(adapter: adapter))
   }
 
   internal var hasPendingActions: Bool {
-    !isTornDown && actionQueue.hasPending
+    let active = state.withLock { !$0.isTornDown }
+    return active && actionQueue.hasPending
   }
 
   internal func drainPendingActions() -> [AccessKitIncomingAction] {
-    guard !isTornDown else { return [] }
+    let active = state.withLock { !$0.isTornDown }
+    guard active else { return [] }
     return actionQueue.drain()
   }
 
@@ -92,20 +98,28 @@ internal final class LiveAccessibilityBridge {
   /// a non-nil incremental diff was emitted.
   @discardableResult
   internal func submit(_ tree: SemanticTree) -> Bool {
-    guard !isTornDown else { return false }
-    return adapter.submit(tree) != nil
+    state.withLock { current in
+      guard !current.isTornDown else { return false }
+      return current.adapter.submit(tree) != nil
+    }
   }
 
   /// Clears callbacks, deactivates `AccessKitAdapter`, and closes an owned `AccessKitLiveDriver`
   /// (or detaches any native adapter on an injected driver). Must run strictly before
   /// `detachWindowSurface()` and `window.close()`.
   internal func teardown() {
-    guard !isTornDown else { return }
-    isTornDown = true
+    let shouldTeardown = state.withLock { current -> Bool in
+      guard !current.isTornDown else { return false }
+      current.isTornDown = true
+      current.adapter.deactivate()
+      return true
+    }
+    guard shouldTeardown else { return }
     actionQueue.close()
-    adapter.onAction = nil
+    state.withLock { current in
+      current.adapter.onAction = nil
+    }
     driver.clearActionCallback()
-    adapter.deactivate()
     if ownsDriver {
       driver.close()
     } else {
@@ -115,7 +129,6 @@ internal final class LiveAccessibilityBridge {
 }
 
 extension LiveWindowSession {
-  @MainActor
   internal static func drainAccessibilityActions(
     context: LoopContext,
     counters: inout LoopCounters
@@ -127,7 +140,20 @@ extension LiveWindowSession {
     counters.a11yActionsDispatched += dispatched
   }
 
-  @MainActor
+  internal static func drainAccessibilityActionsOnMainThread(
+    context: LoopContext,
+    counters: inout LoopCounters
+  ) {
+    guard let bridge = context.a11yBridge else { return }
+    let actions = bridge.drainPendingActions()
+    guard !actions.isEmpty else { return }
+    let driver = context.driver
+    let dispatched = MainThreadAwaiter.wait {
+      await driver.dispatchAccessibilityActions(actions)
+    }
+    counters.a11yActionsDispatched += dispatched
+  }
+
   internal static func submitAccessibilityTreeIfNeeded(
     _ tree: SemanticTree?,
     context: LoopContext,

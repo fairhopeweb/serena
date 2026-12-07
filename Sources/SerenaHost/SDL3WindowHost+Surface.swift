@@ -113,6 +113,31 @@ extension SDL3WindowHost {
     return .androidNativeWindow(nativeWindow)
   }
 
+  /// Attaches the macOS native `NSEvent` scroll phase/momentum monitor to a real Cocoa `NSWindow*`.
+  /// Returns `nil` for dummy/offscreen video drivers, non-macOS platforms, or null window handles.
+  internal static func installMacScrollBridgeIfSupported(
+    driver: SDL3Driver,
+    window: SDLWindowHandle,
+    wakeShared: SDL3WakeHandle.SharedState
+  ) -> SDL3MacScrollBridge? {
+    #if os(macOS)
+      guard driver.videoDriverName == "cocoa" else { return nil }
+      let props = driver.windowProperties(for: window)
+      guard props != 0 else { return nil }
+      guard let nsWindow = driver.pointerProperty(props, name: "SDL.window.cocoa.window"),
+        !nsWindow.isNull
+      else {
+        return nil
+      }
+      return SDL3MacScrollBridge.install(nsWindow: nsWindow, wakeShared: wakeShared)
+    #else
+      _ = driver
+      _ = window
+      _ = wakeShared
+      return nil
+    #endif
+  }
+
   /// Reinterprets an SDL3 signed `Int64` X11 window property as an unsigned `UInt64` `Window` ID,
   /// preserving high-bit values without trapping and rejecting `0`.
   internal static func decodeX11WindowID(_ raw: Int64) -> UInt64? {

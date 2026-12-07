@@ -142,6 +142,20 @@ internal final class HotTokenWatcherService: Service, Sendable {
 /// `--video`), live token patching (`--hot-tokens`), and live `ServiceLifecycle` inspector hosting
 /// (`--inspector-sock`).
 public enum SerenaAppRunner {
+  internal struct PreparedLaunch<Root: View>: Sendable {
+    let selected: AppSceneEntry<Root>
+    let args: CLIArgs
+    let effectiveTheme: Theme
+    let baseTheme: Theme
+    let tokenLoader: TokenPatchLoader?
+    let appliedHotTokens: Bool
+  }
+
+  internal enum LaunchPlan<Root: View>: Sendable {
+    case immediate(AppRunResult)
+    case ready(PreparedLaunch<Root>)
+  }
+
   /// Runs a multi-scene Serena application configured by CLI `arguments`.
   @UIActor
   public static func run<Root: View>(
@@ -153,67 +167,34 @@ public enum SerenaAppRunner {
     logger: Logger = Logger(label: "serena.runner"),
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
   ) async throws -> AppRunResult {
-    let args: CLIArgs
-    do {
-      args = try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
-    } catch {
-      throw AppRunnerError.invalidCLIArgs(error)
-    }
-
-    if args.showHelp {
-      return AppRunResult(
-        exitCode: 0,
-        standardOutput: CLIArgs.helpText(executableName: executableName)
-      )
-    }
-
-    let registry = SceneRegistry()
-    registry.register(scenes.map(\.descriptor))
-    if args.listScenes {
-      return AppRunResult(exitCode: 0, standardOutput: registry.listJSON())
-    }
-
-    let selected = try Self.selectScene(named: args.scene, from: scenes)
-    let baseTheme = Theme.preset(for: args.colorScheme)
-    var effectiveTheme = baseTheme
-    var tokenLoader: TokenPatchLoader?
-    var appliedHotTokens = false
-    if let hotTokensPath = args.hotTokensPath {
-      let loader = TokenPatchLoader(path: hotTokensPath)
-      let patch = try loader.load()
-      effectiveTheme = patch.apply(to: baseTheme)
-      tokenLoader = loader
-      appliedHotTokens = true
-    }
-
-    let wantsLiveWindow = args.shouldRunLiveWindow
-    let shouldOpenLiveWindow =
-      args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
-    if shouldOpenLiveWindow {
-      return try await Self.runLiveWindow(
-        selected: selected,
-        args: args,
-        executableName: executableName,
-        effectiveTheme: effectiveTheme,
-        baseTheme: baseTheme,
-        appliedHotTokens: appliedHotTokens,
+    switch try Self.prepareLaunch(
+      scenes: scenes,
+      arguments: arguments,
+      dropExecutableName: dropExecutableName,
+      executableName: executableName
+    ) {
+    case .immediate(let result):
+      return result
+    case .ready(let plan):
+      let wantsLiveWindow = plan.args.shouldRunLiveWindow
+      let shouldOpenLiveWindow =
+        plan.args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
+      if shouldOpenLiveWindow {
+        return try await Self.runLiveWindow(
+          plan: plan,
+          executableName: executableName,
+          knobs: knobs,
+          logger: logger,
+          onInspectorReady: onInspectorReady
+        )
+      }
+      return try await Self.runHeadless(
+        plan: plan,
         knobs: knobs,
         logger: logger,
         onInspectorReady: onInspectorReady
       )
     }
-
-    return try await Self.runHeadless(
-      selected: selected,
-      args: args,
-      effectiveTheme: effectiveTheme,
-      baseTheme: baseTheme,
-      tokenLoader: tokenLoader,
-      appliedHotTokens: appliedHotTokens,
-      knobs: knobs,
-      logger: logger,
-      onInspectorReady: onInspectorReady
-    )
   }
 
   /// Convenience single-scene entrypoint for apps with one root view.
@@ -243,67 +224,127 @@ public enum SerenaAppRunner {
 }
 
 extension SerenaAppRunner {
-  @UIActor
-  private static func runLiveWindow<Root: View>(
-    selected: AppSceneEntry<Root>,
-    args: CLIArgs,
-    executableName: String,
-    effectiveTheme: Theme,
-    baseTheme: Theme,
-    appliedHotTokens: Bool,
-    knobs: InspectorKnobStore,
-    logger: Logger,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
-  ) async throws -> AppRunResult {
-    let windowConfig = LiveWindowConfig(
-      title: args.title ?? executableName,
-      width: args.width,
-      height: args.height,
-      scale: args.scale,
-      presentMode: args.presentMode,
-      theme: effectiveTheme,
-      baseTheme: baseTheme,
-      inspectorSocketPath: args.inspectorSocketPath,
-      hotTokensPath: args.hotTokensPath,
-      traceLaunch: selected.name,
-      traceHz: args.fps
+  internal static func prepareLaunch<Root: View>(
+    scenes: [AppSceneEntry<Root>],
+    arguments: [String],
+    dropExecutableName: Bool,
+    executableName: String
+  ) throws -> LaunchPlan<Root> {
+    let args: CLIArgs
+    do {
+      args = try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
+    } catch {
+      throw AppRunnerError.invalidCLIArgs(error)
+    }
+
+    if args.showHelp {
+      return .immediate(
+        AppRunResult(
+          exitCode: 0,
+          standardOutput: CLIArgs.helpText(executableName: executableName)
+        )
+      )
+    }
+
+    let registry = SceneRegistry()
+    registry.register(scenes.map(\.descriptor))
+    if args.listScenes {
+      return .immediate(AppRunResult(exitCode: 0, standardOutput: registry.listJSON()))
+    }
+
+    let selected = try Self.selectScene(named: args.scene, from: scenes)
+    let baseTheme = Theme.preset(for: args.colorScheme)
+    var effectiveTheme = baseTheme
+    var tokenLoader: TokenPatchLoader?
+    var appliedHotTokens = false
+    if let hotTokensPath = args.hotTokensPath {
+      let loader = TokenPatchLoader(path: hotTokensPath)
+      let patch = try loader.load()
+      effectiveTheme = patch.apply(to: baseTheme)
+      tokenLoader = loader
+      appliedHotTokens = true
+    }
+
+    return .ready(
+      PreparedLaunch(
+        selected: selected,
+        args: args,
+        effectiveTheme: effectiveTheme,
+        baseTheme: baseTheme,
+        tokenLoader: tokenLoader,
+        appliedHotTokens: appliedHotTokens
+      )
     )
-    let liveStats = try await LiveWindowSession.run(
-      config: windowConfig,
-      knobs: knobs,
-      logger: logger,
-      onInspectorReady: onInspectorReady,
-      makeRoot: selected.makeRoot
+  }
+
+  internal static func makeLiveWindowConfig<Root: View>(
+    plan: PreparedLaunch<Root>,
+    executableName: String
+  ) -> LiveWindowConfig {
+    LiveWindowConfig(
+      title: plan.args.title ?? executableName,
+      width: plan.args.width,
+      height: plan.args.height,
+      scale: plan.args.scale,
+      presentMode: plan.args.presentMode,
+      theme: plan.effectiveTheme,
+      baseTheme: plan.baseTheme,
+      inspectorSocketPath: plan.args.inspectorSocketPath,
+      hotTokensPath: plan.args.hotTokensPath,
+      traceLaunch: plan.selected.name,
+      traceHz: plan.args.fps
     )
-    return AppRunResult(
+  }
+
+  internal static func makeLiveWindowResult<Root: View>(
+    plan: PreparedLaunch<Root>,
+    liveStats: LiveWindowStats
+  ) -> AppRunResult {
+    AppRunResult(
       exitCode: 0,
       standardOutput: "",
-      sceneName: selected.name,
+      sceneName: plan.selected.name,
       writtenFiles: [],
       traceFrameCount: 0,
       traceHasHitch: nil,
-      appliedHotTokens: appliedHotTokens,
+      appliedHotTokens: plan.appliedHotTokens,
       liveWindowStats: liveStats
     )
   }
 
   @UIActor
-  private static func runHeadless<Root: View>(
-    selected: AppSceneEntry<Root>,
-    args: CLIArgs,
-    effectiveTheme: Theme,
-    baseTheme: Theme,
-    tokenLoader: TokenPatchLoader?,
-    appliedHotTokens: Bool,
+  private static func runLiveWindow<Root: View>(
+    plan: PreparedLaunch<Root>,
+    executableName: String,
     knobs: InspectorKnobStore,
     logger: Logger,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
   ) async throws -> AppRunResult {
+    let windowConfig = Self.makeLiveWindowConfig(plan: plan, executableName: executableName)
+    let liveStats = try await LiveWindowSession.run(
+      config: windowConfig,
+      knobs: knobs,
+      logger: logger,
+      onInspectorReady: onInspectorReady,
+      makeRoot: plan.selected.makeRoot
+    )
+    return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
+  }
+
+  @UIActor
+  internal static func runHeadless<Root: View>(
+    plan: PreparedLaunch<Root>,
+    knobs: InspectorKnobStore,
+    logger: Logger,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
+  ) async throws -> AppRunResult {
+    let selected = plan.selected
+    let args = plan.args
     let session = try await HeadlessSession(
       width: args.width,
       height: args.height,
       scale: args.scale,
-      theme: effectiveTheme,
+      theme: plan.effectiveTheme,
       traceLaunch: selected.name,
       traceHz: args.fps
     ) {
@@ -317,11 +358,11 @@ extension SerenaAppRunner {
 
     if let socketPath = args.inspectorSocketPath {
       let adapter = AppHostInspectorAdapter(host: session.host, knobs: knobs)
-      let watcher = tokenLoader.map { loader in
+      let watcher = plan.tokenLoader.map { loader in
         Self.makeTokenWatcher(
           loader: loader,
           host: session.host,
-          baseTheme: baseTheme,
+          baseTheme: plan.baseTheme,
           logger: logger
         )
       }
@@ -341,7 +382,7 @@ extension SerenaAppRunner {
       writtenFiles: writtenFiles,
       traceFrameCount: traceFrameCount,
       traceHasHitch: traceHasHitch,
-      appliedHotTokens: appliedHotTokens
+      appliedHotTokens: plan.appliedHotTokens
     )
   }
 

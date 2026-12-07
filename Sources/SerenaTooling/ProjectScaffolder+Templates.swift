@@ -107,7 +107,7 @@ extension ProjectScaffolder {
       }
     }
 
-    let result = try await SerenaAppRunner.run(
+    let result = try SerenaAppRunner.launch(
       sceneName: "counter",
       description: "Interactive Serena counter application",
       arguments: CommandLine.arguments,
@@ -247,7 +247,7 @@ extension ProjectScaffolder {
 
   private static func renderWorkspaceEntrypointSection(name: String) -> String {
     """
-    let result = try await SerenaAppRunner.run(
+    let result = try SerenaAppRunner.launch(
       sceneName: "workspace",
       description: "SerenaKit split-pane developer workspace",
       arguments: CommandLine.arguments,

@@ -10,12 +10,18 @@ public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
   public var contentSize: SIMD2<Double>
   public var viewportSize: SIMD2<Double>
   public var axisLock: ScrollAxisLock
+  public var virtualScrollBaseOffset: Double
+  public var isVirtualScroll: Bool
+  public var scrollShowsIndicators: Bool
 
   @inlinable
   public init(
     contentSize: SIMD2<Double>,
     viewportSize: SIMD2<Double>,
-    axisLock: ScrollAxisLock = .none
+    axisLock: ScrollAxisLock = .none,
+    virtualScrollBaseOffset: Double = 0.0,
+    isVirtualScroll: Bool = false,
+    scrollShowsIndicators: Bool = true
   ) {
     self.contentSize = SIMD2(
       contentSize.x.isFinite ? max(contentSize.x, 0.0) : 0.0,
@@ -26,6 +32,10 @@ public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
       viewportSize.y.isFinite ? max(viewportSize.y, 0.0) : 0.0
     )
     self.axisLock = axisLock
+    self.virtualScrollBaseOffset =
+      virtualScrollBaseOffset.isFinite ? max(virtualScrollBaseOffset, 0.0) : 0.0
+    self.isVirtualScroll = isVirtualScroll
+    self.scrollShowsIndicators = scrollShowsIndicators
   }
 }
 

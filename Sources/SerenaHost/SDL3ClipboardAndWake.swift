@@ -56,9 +56,13 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
   }
 
   private let storage: Mutex<Storage>
-  private let wakeShared: SDL3WakeHandle.SharedState
+  private let onWake: @Sendable () -> Void
 
-  internal init(initialOSText: String?, wakeShared: SDL3WakeHandle.SharedState) {
+  internal convenience init(initialOSText: String?, wakeShared: SDL3WakeHandle.SharedState) {
+    self.init(initialOSText: initialOSText, onWake: { wakeShared.wake() })
+  }
+
+  internal init(initialOSText: String?, onWake: @escaping @Sendable () -> Void) {
     let initialPayload = initialOSText.map { ClipboardPayload.plainText($0) }
     self.storage = Mutex(
       Storage(
@@ -69,7 +73,7 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
         pendingOSClear: false
       )
     )
-    self.wakeShared = wakeShared
+    self.onWake = onWake
   }
 
   internal func invalidate() {
@@ -104,7 +108,7 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
       return true
     }
     if shouldWake {
-      wakeShared.wake()
+      onWake()
     }
   }
 
@@ -121,42 +125,77 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
       return true
     }
     if shouldWake {
-      wakeShared.wake()
+      onWake()
+    }
+  }
+
+  /// Flushes any pending writes or clears to `SDL_SetClipboardText`. Performs zero OS/SDL calls
+  /// when no write or clear is queued. Must only be called on OS Thread 0 while `driver` is alive.
+  @discardableResult
+  internal func flushPendingWritesOnMainThread(driver: SDL3Driver) -> Bool {
+    flushPendingWrites { text in
+      driver.setClipboardText(text)
+    }
+  }
+
+  /// Refreshes cached clipboard state from `SDL_GetClipboardText` to observe external OS updates.
+  /// Must only be called on OS Thread 0 while `driver` is alive.
+  internal func refreshFromOSOnMainThread(driver: SDL3Driver) {
+    refreshFromOS {
+      driver.getClipboardText()
     }
   }
 
   /// Flushes any pending writes/clears to `SDL_SetClipboardText` and refreshes from
   /// `SDL_GetClipboardText`. Must only be called on OS Thread 0 while `driver` is alive.
   internal func syncOnMainThread(driver: SDL3Driver) {
-    let pending = storage.withLock { current -> (write: String?, clear: Bool, open: Bool) in
+    flushPendingWritesOnMainThread(driver: driver)
+    refreshFromOSOnMainThread(driver: driver)
+  }
+
+  @discardableResult
+  internal func flushPendingWrites(setText: (String) -> Bool) -> Bool {
+    let pending = storage.withLock { current -> (write: String?, clear: Bool, hasWork: Bool) in
       guard current.isOpen else { return (nil, false, false) }
+      guard current.pendingOSWrite != nil || current.pendingOSClear else {
+        return (nil, false, false)
+      }
       let write = current.pendingOSWrite
       let clear = current.pendingOSClear
       current.pendingOSWrite = nil
       current.pendingOSClear = false
       return (write, clear, true)
     }
-    guard pending.open else { return }
+    guard pending.hasWork else { return false }
 
     if let text = pending.write {
-      if driver.setClipboardText(text) {
+      if setText(text) {
         storage.withLock { current in
           if current.isOpen {
             current.cachedOSText = text
           }
         }
       }
-    } else if pending.clear {
-      if driver.setClipboardText("") {
+      return true
+    }
+    if pending.clear {
+      if setText("") {
         storage.withLock { current in
           if current.isOpen {
             current.cachedOSText = nil
           }
         }
       }
+      return true
     }
+    return false
+  }
 
-    let osText = driver.getClipboardText()
+  internal func refreshFromOS(getText: () -> String?) {
+    let isOpen = storage.withLock { $0.isOpen }
+    guard isOpen else { return }
+
+    let osText = getText()
     storage.withLock { current in
       guard current.isOpen, current.pendingOSWrite == nil, !current.pendingOSClear else { return }
       guard osText != current.cachedOSText else { return }

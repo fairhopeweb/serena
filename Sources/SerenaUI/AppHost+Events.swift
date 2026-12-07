@@ -41,6 +41,16 @@ extension SerenaAppHost {
       if !isWindowFocused {
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
         activePointerCaptureNodeID = nil
+        let scrollBucket = ScrollHostStore.existingBucket(for: subtreeCache)
+        let previousMomentum = scrollBucket?.activeMomentumScrollNodeID
+        scrollBucket?.activeMomentumScrollNodeID = nil
+        if let activeScroll = activeScrollGestureNodeID {
+          activeScrollGestureNodeID = nil
+          await cancelCapturedScrollGesture(nodeID: activeScroll, at: resolvedTime)
+        }
+        if let previousMomentum {
+          await cancelActiveMomentumScroll(nodeID: previousMomentum, at: resolvedTime)
+        }
         textSelectionDragState = .idle
         clearHoverState()
         stepFocus(.blur)
@@ -192,7 +202,7 @@ extension SerenaAppHost {
   }
 
   /// Filters paint-order hits front-to-back, stopping at disabled controls and modal barriers.
-  private func effectiveHits(from hits: [PickHit]) -> [PickHit] {
+  internal func effectiveHits(from hits: [PickHit]) -> [PickHit] {
     let activeModal = focusState.activeScopeID
     var allowed: [PickHit] = []
     allowed.reserveCapacity(hits.count)
@@ -392,25 +402,5 @@ extension SerenaAppHost {
     }
     hoveredNodeIDs.removeAll(keepingCapacity: true)
     lastHoverHitNodeIDs.removeAll(keepingCapacity: true)
-  }
-
-  private func handleScroll(_ scroll: ScrollEvent, at timestamp: Double) async throws {
-    let result = await session.pipeline.pick(at: scroll.position)
-    for hit in effectiveHits(from: result.hits) {
-      let semID = SemanticNodeID(hit.nodeID.rawValue)
-      guard isEffectivelyInteractive(semID) else { continue }
-      if let record = actionsByNodeID[hit.nodeID], record.scrollEnabled {
-        if let virtualScroll = record.onVirtualScroll {
-          virtualScroll(scroll.delta.y)
-          return
-        }
-        await session.pipeline.scroll(
-          nodeID: hit.nodeID,
-          delta: SIMD2(Double(scroll.delta.x), Double(scroll.delta.y))
-        )
-        _ = try await session.pipeline.renderFrame(at: timestamp, recordTrace: false)
-        return
-      }
-    }
   }
 }

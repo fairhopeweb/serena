@@ -53,6 +53,8 @@ extension RenderPipeline {
     guard var physics = scrollStates[nodeID] else {
       return
     }
+    scrollGestures.removeValue(forKey: nodeID)
+    scrollGestureEndTimestamps.removeValue(forKey: nodeID)
     let clamped = Self.clampScrollTarget(offset, bounds: physics.maxOffset)
     physics.endDrag(velocity: .zero)
     let curX = physics.offset.x.isFinite ? physics.offset.x : 0.0
@@ -69,6 +71,7 @@ extension RenderPipeline {
       physics.offset = clamped
     }
     scrollStates[nodeID] = physics
+    _ = markScrollBarActive(nodeID: nodeID, physics: physics, at: nil)
     backend.invalidateDamage()
   }
 
@@ -78,6 +81,8 @@ extension RenderPipeline {
     guard var physics = scrollStates[nodeID] else {
       return
     }
+    scrollGestures.removeValue(forKey: nodeID)
+    scrollGestureEndTimestamps.removeValue(forKey: nodeID)
     let clamped = Self.clampScrollTarget(targetOffset, bounds: physics.maxOffset)
     let safeVel = SIMD2(
       physics.velocity.x.isFinite ? physics.velocity.x : 0.0,
@@ -101,6 +106,9 @@ extension RenderPipeline {
       scrollAnimations[nodeID] = ScrollSpringTarget(target: clamped, spring: physics.bounceSpring)
     }
     scrollStates[nodeID] = physics
+    if !settled {
+      _ = markScrollBarActive(nodeID: nodeID, physics: physics, at: nil)
+    }
     backend.invalidateDamage()
   }
 
@@ -319,26 +327,115 @@ extension RenderPipeline {
 }
 
 extension RenderPipeline {
-  internal func stepScrollPhysics(dt: Double) -> Int {
+  internal func stepScrollPhysics(dt: Double, now: Double) -> Int {
     var activeCount = 0
     for nodeID in scrollStates.keys {
       guard var physics = scrollStates[nodeID] else {
         continue
       }
-      if let active = stepAnimatedScroll(nodeID: nodeID, physics: &physics, dt: dt) {
-        scrollStates[nodeID] = physics
-        if active {
-          activeCount += 1
+      if scrollAnimations[nodeID] != nil {
+        let animDT: Double
+        if let endTS = scrollGestureEndTimestamps.removeValue(forKey: nodeID) {
+          animDT = max(0.0, min(dt, now - endTS))
+        } else {
+          animDT = dt
         }
+        if let active = stepAnimatedScroll(nodeID: nodeID, physics: &physics, dt: animDT) {
+          scrollStates[nodeID] = physics
+          if active {
+            activeCount += 1
+          }
+          continue
+        }
+      }
+      if let waiting = stepScrollGestureInactivity(nodeID: nodeID, physics: &physics, now: now),
+        waiting
+      {
+        scrollStates[nodeID] = physics
+        activeCount += 1
         continue
       }
-      let stepped = physics.step(dt: dt)
+      let effectiveDT: Double
+      if let endTS = scrollGestureEndTimestamps.removeValue(forKey: nodeID) {
+        effectiveDT = max(0.0, min(dt, now - endTS))
+      } else {
+        effectiveDT = dt
+      }
+      let stepped = physics.step(dt: effectiveDT)
       scrollStates[nodeID] = physics
       if stepped || physics.isAnimating {
         activeCount += 1
       }
     }
+    activeCount += stepScrollBars(dt: dt, now: now)
     return activeCount
+  }
+
+  private static let externalJumpThreshold = 1.0
+
+  internal func reconcileScrollState(for id: NodeID, spec: ScrollSpec?) {
+    guard let spec else {
+      removeScrollState(for: id)
+      return
+    }
+    if !spec.scrollShowsIndicators { scrollBars.removeValue(forKey: id) }
+    if var existing = scrollStates[id] {
+      let previousContentSize = existing.contentSize
+      existing.contentSize = spec.contentSize
+      existing.viewportSize = spec.viewportSize
+      existing.axisLock = spec.axisLock
+      existing.alwaysBounce = false
+      virtualScrollBaseOffsets[id] = spec.virtualScrollBaseOffset
+      let synced = lastSyncedVirtualOffsets[id] ?? spec.virtualScrollBaseOffset
+      let isExternalJump = abs(spec.virtualScrollBaseOffset - synced) > Self.externalJumpThreshold
+      let isVirtualContentReset =
+        spec.isVirtualScroll
+        && spec.virtualScrollBaseOffset == 0.0
+        && spec.contentSize != previousContentSize
+        && (abs(existing.offset.y) > 0.5 || abs(existing.velocity.y) > 0.5 || existing.isAnimating)
+      if isExternalJump || isVirtualContentReset {
+        existing.offset.y = spec.virtualScrollBaseOffset
+        existing.endDrag(velocity: .zero)
+        clearTransientScrollState(for: id)
+        lastSyncedVirtualOffsets[id] = spec.virtualScrollBaseOffset
+      } else if !existing.isCurrentlyDragging && !existing.isAnimating {
+        let bounds = existing.maxOffset
+        if existing.offset.x > bounds.x || existing.offset.y > bounds.y {
+          existing.offset = SIMD2(
+            min(max(existing.offset.x, 0.0), bounds.x),
+            min(max(existing.offset.y, 0.0), bounds.y)
+          )
+          existing.velocity = .zero
+        }
+      }
+      scrollStates[id] = existing
+    } else {
+      scrollStates[id] = ScrollPhysics(
+        contentSize: spec.contentSize,
+        viewportSize: spec.viewportSize,
+        offset: SIMD2(0.0, spec.virtualScrollBaseOffset),
+        decay: .normal,
+        bounceSpring: .scrollBounce,
+        axisLock: spec.axisLock,
+        alwaysBounce: false
+      )
+      virtualScrollBaseOffsets[id] = spec.virtualScrollBaseOffset
+      lastSyncedVirtualOffsets[id] = spec.virtualScrollBaseOffset
+    }
+  }
+
+  internal func removeScrollState(for id: NodeID) {
+    scrollStates.removeValue(forKey: id)
+    clearTransientScrollState(for: id)
+    virtualScrollBaseOffsets.removeValue(forKey: id)
+    lastSyncedVirtualOffsets.removeValue(forKey: id)
+  }
+
+  private func clearTransientScrollState(for id: NodeID) {
+    scrollAnimations.removeValue(forKey: id)
+    scrollGestures.removeValue(forKey: id)
+    scrollGestureEndTimestamps.removeValue(forKey: id)
+    scrollBars.removeValue(forKey: id)
   }
 }
 
@@ -371,8 +468,22 @@ extension AppSession {
     guard node.scrollEnabled else {
       return nil
     }
-    var maxRight = Double(Self.finiteNonNegative(rect.width))
-    var maxBottom = Double(Self.finiteNonNegative(rect.height))
+    let viewW = Double(Self.finiteNonNegative(rect.width))
+    let viewH = Double(Self.finiteNonNegative(rect.height))
+    if let override = node.scrollContentSizeOverride {
+      let contentW = max(override.x.isFinite ? max(override.x, 0.0) : 0.0, viewW)
+      let contentH = max(override.y.isFinite ? max(override.y, 0.0) : 0.0, viewH)
+      return ScrollSpec(
+        contentSize: SIMD2(contentW, contentH),
+        viewportSize: SIMD2(viewW, viewH),
+        axisLock: node.scrollAxisLock,
+        virtualScrollBaseOffset: node.virtualScrollBaseOffset,
+        isVirtualScroll: true,
+        scrollShowsIndicators: node.scrollShowsIndicators
+      )
+    }
+    var maxRight = viewW
+    var maxBottom = viewH
     let padRight = Double(
       Self.finiteNonNegative(node.style.padding.right)
         + Self.finiteNonNegative(node.style.border.right)
@@ -381,7 +492,8 @@ extension AppSession {
       Self.finiteNonNegative(node.style.padding.bottom)
         + Self.finiteNonNegative(node.style.border.bottom)
     )
-    for child in node.children where child.style.display != .none {
+    for child in node.children
+    where child.style.display != .none && child.label != "scroll-indicator" {
       guard let childLayoutID = layoutNodeID(for: child.id) else {
         continue
       }
@@ -401,11 +513,10 @@ extension AppSession {
     }
     return ScrollSpec(
       contentSize: SIMD2(max(maxRight, 0.0), max(maxBottom, 0.0)),
-      viewportSize: SIMD2(
-        Double(Self.finiteNonNegative(rect.width)),
-        Double(Self.finiteNonNegative(rect.height))
-      ),
-      axisLock: node.scrollAxisLock
+      viewportSize: SIMD2(viewW, viewH),
+      axisLock: node.scrollAxisLock,
+      virtualScrollBaseOffset: node.virtualScrollBaseOffset,
+      scrollShowsIndicators: node.scrollShowsIndicators
     )
   }
 }

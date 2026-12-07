@@ -1,14 +1,14 @@
 private import Logging
-private import SerenaGPU
+internal import SerenaGPU
 internal import SerenaHost
 internal import ServiceLifecycle
 
 extension LiveWindowSession {
   internal static let idleWaitSliceMilliseconds: Int32 = 50
-  private static let offscreenAnimationPaceMilliseconds: Int32 = 8
+  internal static let offscreenAnimationPaceMilliseconds: Int32 = 8
   private static let reconfigureRetryBaseMilliseconds: Int32 = 16
   private static let maxReconfigureRetryMilliseconds: Int32 = 64
-  private static let maxConsecutiveReconfigureRetries = 8
+  internal static let maxConsecutiveReconfigureRetries = 8
 
   @MainActor
   internal static func runEventLoop(
@@ -24,7 +24,8 @@ extension LiveWindowSession {
       let preExternal = preSurfacePaused ? false : context.redrawFlag.consume()
       let preWindow = preSurfacePaused ? false : context.window.windowState.needsRedraw
       let preA11y = context.a11yBridge?.hasPendingActions ?? false
-      let immediateDrain = readiness.needsCommit || preExternal || preWindow
+      let immediateDrain =
+        readiness.needsCommit || readiness.needsPresent || preExternal || preWindow
       let needsPresent =
         !preSurfacePaused
         && (immediateDrain || readiness.hasActiveAnimations || counters.pendingReconfigureRetry)
@@ -36,16 +37,15 @@ extension LiveWindowSession {
         hasPendingA11yActions: preA11y,
         counters: &counters
       )
-      var surfaceResized = false
+      var batch = LiveBatchOutcome.empty
       if !events.isEmpty {
         counters.eventsDispatched += events.count
-        let outcome = try await context.driver.dispatchBatch(
+        batch = try await context.driver.dispatchBatch(
           events,
           elapsedSeconds: context.elapsedSeconds
         )
-        surfaceResized = outcome.surfaceResized
-        if outcome.closeRequested { break }
-        if surfaceResized {
+        if batch.closeRequested { break }
+        if batch.surfaceResized {
           counters.reconfigureRetryCount = 0
           counters.pendingReconfigureRetry = false
           if context.usedHardwareSurface {
@@ -65,9 +65,14 @@ extension LiveWindowSession {
       if post.isCloseRequested { break }
       let postExternal = context.redrawFlag.consume()
       let postWindow = context.window.windowState.needsRedraw
-      if needsPresent || surfaceResized || post.needsCommit || post.hasActiveAnimations
-        || postExternal || postWindow || counters.pendingReconfigureRetry
-      {
+      if Self.shouldPresentFrame(
+        preNeedsPresent: needsPresent,
+        batch: batch,
+        post: post,
+        externalRedraw: postExternal,
+        windowRedraw: postWindow,
+        pendingReconfigureRetry: counters.pendingReconfigureRetry
+      ) {
         try await presentOneFrame(
           context: context,
           timestamp: context.elapsedSeconds(),
@@ -94,11 +99,8 @@ extension LiveWindowSession {
         return context.window.pollEvents()
       }
       if counters.pendingReconfigureRetry {
-        let step = Int32(max(counters.reconfigureRetryCount, 1))
-        let delay = min(
-          Self.reconfigureRetryBaseMilliseconds * step,
-          Self.maxReconfigureRetryMilliseconds
-        )
+        let delay = Self.reconfigureRetryDelayMilliseconds(
+          retryCount: counters.reconfigureRetryCount)
         let events = context.window.waitEvents(timeoutMilliseconds: delay)
         if events.isEmpty { await Task.yield() }
         return events
@@ -150,26 +152,13 @@ extension LiveWindowSession {
       context: context,
       counters: &counters
     )
-    switch outcome.status {
-    case .presented, .suboptimalPresented:
-      counters.framesPresented += 1
-      counters.reconfigureRetryCount = 0
-      counters.pendingReconfigureRetry = false
-    case .skippedOccluded:
-      counters.reconfigureRetryCount = 0
-      counters.pendingReconfigureRetry = false
-    case .needsReconfigure:
-      if context.usedHardwareSurface {
-        await resizeSurfaceIfValid(context: context)
-        if counters.reconfigureRetryCount < Self.maxConsecutiveReconfigureRetries {
-          counters.reconfigureRetryCount += 1
-          counters.pendingReconfigureRetry = true
-        } else {
-          counters.pendingReconfigureRetry = false
-        }
-      } else {
-        counters.pendingReconfigureRetry = false
-      }
+    let needsResize = Self.recordPresentStatus(
+      outcome.status,
+      usedHardwareSurface: context.usedHardwareSurface,
+      counters: &counters
+    )
+    if needsResize {
+      await resizeSurfaceIfValid(context: context)
     }
   }
 
@@ -191,6 +180,91 @@ extension LiveWindowSession {
     state: inout ShellSyncState
   ) async {
     let controls = await driver.queryShellControls()
+    Self.applyShellControls(controls, to: window, state: &state)
+  }
+
+  @MainActor
+  internal static func shouldStop(
+    context: LoopContext,
+    framesPresented: Int
+  ) -> Bool {
+    if Task.isCancelled {
+      return true
+    }
+    return Self.shouldStopOnMainThread(context: context, framesPresented: framesPresented)
+  }
+
+  @MainActor
+  internal static func performOrderedTeardown(
+    background: BackgroundRuntime?,
+    callbackTask: Task<Void, Never>?,
+    callbackErrorBox: LiveErrorBox,
+    driver: any LiveAppHostDriver,
+    controller: LiveWindowController,
+    a11yBridge: LiveAccessibilityBridge?,
+    window: any LiveWindowHost,
+    isTextInputActive: Bool
+  ) async -> (any Error)? {
+    // Fence callback error recording BEFORE cancelling callback or stopping server/UDS.
+    callbackErrorBox.markTeardownStarted()
+    callbackTask?.cancel()
+    let teardownError = await Self.stopBackgroundAndTasks(
+      background: background,
+      callbackTask: callbackTask,
+      signalTask: nil
+    )
+    // Tear down accessibility callbacks, adapter, and driver strictly BEFORE detaching
+    // the GPU swapchain surface and closing the native OS window.
+    a11yBridge?.teardown()
+    await Self.detachHostBeforeWindowClose(driver: driver, controller: controller)
+    Self.finishWindowClose(window: window, isTextInputActive: isTextInputActive)
+    return teardownError
+  }
+}
+
+extension LiveWindowSession {
+  internal static func reconfigureRetryDelayMilliseconds(retryCount: Int) -> Int32 {
+    let step = Int32(max(retryCount, 1))
+    return min(Self.reconfigureRetryBaseMilliseconds * step, Self.maxReconfigureRetryMilliseconds)
+  }
+
+  /// Updates loop counters for a presented frame status; returns `true` when the caller should
+  /// resize the hardware swapchain surface.
+  internal static func recordPresentStatus(
+    _ status: SurfaceFrameStatus,
+    usedHardwareSurface: Bool,
+    counters: inout LoopCounters
+  ) -> Bool {
+    switch status {
+    case .presented, .suboptimalPresented:
+      counters.framesPresented += 1
+      counters.reconfigureRetryCount = 0
+      counters.pendingReconfigureRetry = false
+      return false
+    case .skippedOccluded:
+      counters.reconfigureRetryCount = 0
+      counters.pendingReconfigureRetry = false
+      return false
+    case .needsReconfigure:
+      if usedHardwareSurface {
+        if counters.reconfigureRetryCount < Self.maxConsecutiveReconfigureRetries {
+          counters.reconfigureRetryCount += 1
+          counters.pendingReconfigureRetry = true
+        } else {
+          counters.pendingReconfigureRetry = false
+        }
+        return true
+      }
+      counters.pendingReconfigureRetry = false
+      return false
+    }
+  }
+
+  internal static func applyShellControls(
+    _ controls: LiveShellControls,
+    to window: any LiveWindowHost,
+    state: inout ShellSyncState
+  ) {
     if let rect = controls.activeTextInputRect {
       if state.lastTextInputRect != rect {
         window.setTextInputArea(rect: rect, cursorOffset: 0)
@@ -211,13 +285,11 @@ extension LiveWindowSession {
     }
   }
 
-  @MainActor
-  internal static func shouldStop(
+  internal static func shouldStopOnMainThread(
     context: LoopContext,
     framesPresented: Int
   ) -> Bool {
-    if context.controller.isStopRequested || Task.isCancelled || !context.window.windowState.isOpen
-    {
+    if context.controller.isStopRequested || !context.window.windowState.isOpen {
       return true
     }
     if let maxFrames = context.config.maxFrames, framesPresented >= maxFrames {
@@ -226,21 +298,12 @@ extension LiveWindowSession {
     return false
   }
 
-  @MainActor
-  internal static func performOrderedTeardown(
+  internal static func stopBackgroundAndTasks(
     background: BackgroundRuntime?,
     callbackTask: Task<Void, Never>?,
-    callbackErrorBox: LiveErrorBox,
-    driver: any LiveAppHostDriver,
-    controller: LiveWindowController,
-    a11yBridge: LiveAccessibilityBridge?,
-    window: any LiveWindowHost,
-    isTextInputActive: Bool
+    signalTask: Task<Void, Never>?
   ) async -> (any Error)? {
     var teardownError: (any Error)?
-    // Fence callback error recording BEFORE cancelling callback or stopping server/UDS.
-    callbackErrorBox.markTeardownStarted()
-    callbackTask?.cancel()
     if let background {
       await background.serviceGroup.triggerGracefulShutdown()
       do {
@@ -254,21 +317,60 @@ extension LiveWindowSession {
     if let callbackTask {
       await callbackTask.value
     }
-    // Tear down accessibility callbacks, adapter, and driver strictly BEFORE detaching
-    // the GPU swapchain surface and closing the native OS window.
-    a11yBridge?.teardown()
+    if let signalTask {
+      await signalTask.value
+    }
+    return teardownError
+  }
+
+  internal static func detachHostBeforeWindowClose(
+    driver: any LiveAppHostDriver,
+    controller: LiveWindowController
+  ) async {
     await driver.clearWake()
     controller.detachWakeHandle()
-    // Detach WebGPU swapchain surface strictly BEFORE closing OS window / native layer.
     await driver.detachWindowSurface()
+  }
+
+  internal static func finishWindowClose(
+    window: any LiveWindowHost,
+    isTextInputActive: Bool
+  ) {
     if isTextInputActive {
       window.stopTextInput()
     }
     window.close()
-    return teardownError
   }
 
-  private static func isSurfacePaused(_ ws: WindowState) -> Bool {
+  internal static func makeStats(
+    context: LoopContext,
+    counters: LoopCounters
+  ) -> LiveWindowStats {
+    LiveWindowStats(
+      framesPresented: counters.framesPresented,
+      idleWaits: counters.idleWaits,
+      eventsDispatched: counters.eventsDispatched,
+      usedHardwareSurface: context.usedHardwareSurface,
+      videoDriver: context.window.videoDriverName,
+      a11yUpdatesSubmitted: counters.a11yUpdatesSubmitted,
+      a11yActionsDispatched: counters.a11yActionsDispatched
+    )
+  }
+
+  internal static func isSurfacePaused(_ ws: WindowState) -> Bool {
     ws.pixelWidth < 1 || ws.pixelHeight < 1
+  }
+
+  internal static func shouldPresentFrame(
+    preNeedsPresent: Bool,
+    batch: LiveBatchOutcome,
+    post: LiveLoopReadiness,
+    externalRedraw: Bool,
+    windowRedraw: Bool,
+    pendingReconfigureRetry: Bool
+  ) -> Bool {
+    preNeedsPresent || batch.surfaceResized || batch.needsPresent || post.needsCommit
+      || post.needsPresent || post.hasActiveAnimations || externalRedraw || windowRedraw
+      || pendingReconfigureRetry
   }
 }

@@ -67,17 +67,11 @@ extension SDL3EventCodec {
     }
     switch event {
     case .quit(let ts):
-      unsafe raw.common = SerenaSDLCommonEvent(
-        type: UInt32(SERENA_SDL_EVENT_QUIT),
-        reserved: 0,
-        timestamp: ts
-      )
+      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_QUIT), timestamp: ts)
     case .systemThemeChanged:
-      unsafe raw.common = SerenaSDLCommonEvent(
-        type: UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED),
-        reserved: 0,
-        timestamp: 0
-      )
+      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED))
+    case .clipboardUpdate:
+      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_CLIPBOARD_UPDATE))
     case .mouseMotion(let wid, let x, let y, let ts):
       unsafe raw.motion = encodeMotion(windowID: wid, x: x, y: y, timestamp: ts)
     case .mouseButton(let wid, let btn, let down, let clicks, let x, let y, let ts):
@@ -98,6 +92,14 @@ extension SDL3EventCodec {
         flipped: flipped,
         mouseX: mx,
         mouseY: my,
+        timestamp: ts
+      )
+    case .finger(let wid, let touchID, let fingerID, let phase, let ts):
+      unsafe raw.tfinger = encodeFinger(
+        windowID: wid,
+        touchID: touchID,
+        fingerID: fingerID,
+        phase: phase,
         timestamp: ts
       )
     case .key(let wid, let scancode, let key, let mod, let down, let repeatKey, let ts):
@@ -127,13 +129,17 @@ extension SDL3EventCodec {
         data2: nil
       )
     case .ignored(let type):
-      unsafe raw.common = SerenaSDLCommonEvent(type: type, reserved: 0, timestamp: 0)
+      unsafe raw.common = makeCommon(type)
     case .textInput, .textEditing, .dropFile, .dropText:
       return nil
     default:
       return nil
     }
     return unsafe raw
+  }
+
+  private static func makeCommon(_ type: UInt32, timestamp: UInt64 = 0) -> SerenaSDLCommonEvent {
+    SerenaSDLCommonEvent(type: type, reserved: 0, timestamp: timestamp)
   }
 
   private static func encodeWindowEvent(_ event: SDL3DecodedEvent) -> SerenaSDLWindowEvent? {
@@ -240,6 +246,37 @@ extension SDL3EventCodec {
       integer_x: clampToInt32(x),
       integer_y: clampToInt32(y),
       reserved_tail: 0
+    )
+  }
+
+  private static func encodeFinger(
+    windowID: UInt32,
+    touchID: UInt64,
+    fingerID: UInt64,
+    phase: SDL3FingerPhase,
+    timestamp: UInt64
+  ) -> SerenaSDLTouchFingerEvent {
+    let kind: UInt32
+    switch phase {
+    case .down:
+      kind = UInt32(SERENA_SDL_EVENT_FINGER_DOWN)
+    case .up:
+      kind = UInt32(SERENA_SDL_EVENT_FINGER_UP)
+    case .canceled:
+      kind = UInt32(SERENA_SDL_EVENT_FINGER_CANCELED)
+    }
+    return SerenaSDLTouchFingerEvent(
+      type: kind,
+      reserved: 0,
+      timestamp: timestamp,
+      touchID: touchID,
+      fingerID: fingerID,
+      x: 0.0,
+      y: 0.0,
+      dx: 0.0,
+      dy: 0.0,
+      pressure: 0.0,
+      windowID: windowID
     )
   }
 
