@@ -61,37 +61,38 @@ struct SerenaGPUBundledTests {
       ctx.pushValidationScope()
       #expect(ctx.popValidationScope() == nil)
 
-      // Verify SerenaGPUBackend(.hardwareOnly) compiles all WGSL shaders via Naga and matches ref.
+      // Verify explicit WebGPU preference compiles all WGSL shaders via Naga and matches ref.
       let width = 160
       let height = 120
       let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
-      var gpu = try SerenaGPUBackend(
+      var wgpu = try SerenaGPUBackend(
         width: width,
         height: height,
         clearColor: clear,
-        executionMode: .hardwareOnly
+        executionMode: .hardwareOnly,
+        backendPreference: .wgpu
       )
       var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
-      #expect(gpu.isUsingHardwareGPU == true)
-      #expect(gpu.adapterInfo.backendKind == .wgpuNative)
+      #expect(wgpu.isUsingHardwareGPU == true)
+      #expect(wgpu.adapterInfo.backendKind == .wgpuNative)
       if envOverride == nil || envOverride?.isEmpty == true {
-        #expect(gpu.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+        #expect(wgpu.adapterInfo.libraryPath == "<bundled:wgpu-native>")
       }
 
-      let validated = try gpu.validateAllWGSLShaders()
+      let validatedWGSL = try wgpu.validateAllWGSLShaders()
       let requiredShaders = [
         "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
         "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
         "blit", "presentBlit", "clear", "clearColor",
       ]
       for shader in requiredShaders {
-        #expect(validated.contains(shader), "Missing Naga validation for \(shader)")
+        #expect(validatedWGSL.contains(shader), "Missing Naga validation for \(shader)")
       }
 
       let scene = Self.makeUberSDFScene()
       let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
-      let diff = try gpu.submitAndVerifyParity(
+      let diff = try wgpu.submitAndVerifyParity(
         against: &ref,
         globals: globals,
         instances: scene.span,
@@ -102,7 +103,16 @@ struct SerenaGPUBundledTests {
         "Bundled static Uber-SDF drift: maxDelta=\(diff.maxChannelDelta), psnr=\(diff.psnr)"
       )
       #expect(diff.mismatchedPixels == 0)
-      #expect(gpu.framebuffer.pixel(x: 40, y: 40).r > 150)
+      #expect(wgpu.framebuffer.pixel(x: 40, y: 40).r > 150)
+
+      // Verify default SerenaGPUBackend(.hardwareOnly) honors SerenaMetal default & env override.
+      try Self.verifyDefaultHardwareBackend(
+        width: width,
+        height: height,
+        clear: clear,
+        scene: scene,
+        globals: globals
+      )
     #endif
   }
 
@@ -275,6 +285,55 @@ struct SerenaGPUBundledTests {
       }
     #endif
   }
+}
+
+extension SerenaGPUBundledTests {
+  #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
+    private static func verifyDefaultHardwareBackend(
+      width: Int,
+      height: Int,
+      clear: SIMD4<Float>,
+      scene: [GPUInstance],
+      globals: GlobalsUniform
+    ) throws {
+      let envPref = GPUBackendPreference.envBackendPreference()
+      guard envPref != .reference else { return }
+      #if !(SerenaMetal && (os(macOS) || os(iOS)))
+        guard envPref != .metal else { return }
+      #endif
+      var defaultGPU = try SerenaGPUBackend(
+        width: width,
+        height: height,
+        clearColor: clear,
+        executionMode: .hardwareOnly
+      )
+      #expect(defaultGPU.isUsingHardwareGPU == true)
+      #if SerenaMetal && (os(macOS) || os(iOS))
+        if envPref == .automatic || envPref == .metal {
+          #expect(defaultGPU.adapterInfo.backendKind == .metalNative)
+          #expect(defaultGPU.adapterInfo.libraryPath == "<native:Metal>")
+          let metalPipelines = try defaultGPU.validateAllWGSLShaders()
+          #expect(metalPipelines.contains("uber.classic.sourceOver"))
+          #expect(metalPipelines.contains("uber.windfoil.sourceOver"))
+          #expect(metalPipelines.contains("clearColor"))
+        } else {
+          #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
+        }
+      #else
+        if envPref != .metal {
+          #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
+        }
+      #endif
+      var defaultRef = SerenaRefBackend(width: width, height: height, clearColor: clear)
+      let defaultDiff = try defaultGPU.submitAndVerifyParity(
+        against: &defaultRef,
+        globals: globals,
+        instances: scene.span,
+        channelTolerance: 2
+      )
+      #expect(defaultDiff.maxChannelDelta <= 2)
+    }
+  #endif
 
   private static func makeUberSDFScene() -> [GPUInstance] {
     [

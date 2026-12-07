@@ -13,7 +13,7 @@ Serena is built in disciplined, verification-gated phases. Every phase preserves
 | **Phase 2** — GPU Planners, Text Core, & Two-Actor Runtime | `SerenaGPU` (WGSL shader suite, `ShaderVariantMachine`, 48B/144B GPU springs, `StagingPool`, `LayerPlanner`, `DamagePlanner`, `WebGPUDynamicLoader`, `SerenaGPUBackend`), `SerenaText` (pure-Swift SFNT parser, `EmbeddedVectorFont`, Windfoil `OutlineCompiler`, `R8GlyphAtlas`, `HarfBuzzDynamicLoader`, BiDi, Knuth–Plass, two-tier cache), `SerenaRuntime` (`AppSession` + `RenderPipeline`) | **Built, Reviewed & Verified** |
 | **Phase 3** — Host Primitives, Swifty Reactive DSL, & A11y | `SerenaA11y` (`SemanticTree`, diffs, RFC 8259 JSON, `FocusStateMachine`, `AccessKitDynamicLoader`), `SerenaEdit` (UTF-8 multi-caret `TextEdit`, inline marks & atomic `.pill`s, undo/redo, IME, HTML codec), `SerenaHost` (`PlatformHost`, `HeadlessHost`, `SDL3`/`Wayland` probes, interaction `StateMachine`s, `MemoryClipboard`), `SerenaUI` (flat `StylePatch` `@ViewBuilder` DSL, SE-0506 `ObservedSubtree` cache, `Theme`, 1M-row `VirtualList`, `SerenaAppHost`) | **Built, Reviewed & Verified** |
 | **Phase 4** — Agent Tooling, Macros, & Sample Apps | `SerenaMacrosPlugin`/`SerenaMacros` (`@SerenaKnob`, `@SerenaScene`, `#shaderABI`, registries), `SerenaInspector` (`SwiftNIO` UDS/TCP JSON-RPC 2.0 `ServiceLifecycle` daemon + client), `SerenaTooling` (`HeadlessSession`, `CLIArgs`, `ScriptReplay`, `SerenaAppRunner`, `ContactStripComposer`, `Subprocess` 1.0 `ffmpeg` `VideoRecorder`, `HotReloadHost`), `serena-showcase` and `serena-agent-workspace` | **Built, Reviewed & Verified** |
-| **Phase 5** — Real WebGPU Execution & WGSL Parity | Header-only `CWebGPU` (`wgpu-native v29.0.1.1`), `scripts/fetch-webgpu.sh`, real Naga WGSL validation, full Metal & Linux Vulkan (Lavapipe) execution, `GPUSurfaceTarget` swapchain hooks, differential Real GPU vs. `SerenaRef` parity (`maxChannelDelta <= 2`) | **Built, Reviewed & Verified** (macOS Metal + Linux Lavapipe CI) |
+| **Phase 5** — Real WebGPU Execution & WGSL Parity | Header-only `CWebGPU` (`wgpu-native v29.0.1.1`), `scripts/fetch-webgpu.sh`, real Naga WGSL validation, full Metal & Linux Vulkan (Lavapipe) execution, `GPUSurfaceTarget` swapchain hooks, differential Real GPU vs. `SerenaRef` parity (`maxChannelDelta <= 2`) | **Built, Reviewed & Verified** (local macOS Metal + Linux Lavapipe CI) |
 | **Phase 6** — Live Desktop Window & OS Shell | Header-only `CSDL3`, `SDL3WindowHost` (Cocoa Metal/Wayland/X11/Win32 surface extraction, OS clipboard, IME area, cursors, `SDL3WakeHandle`), `@RenderActor` swapchain presentation, `LiveWindowSession` (zero-CPU idle + simultaneous `--window` & `--inspector-sock`) | **Built, Reviewed & Verified** |
 | **Phase 7** — Typography, Images, & Perf Gates | Bundled SIL OFL **Inter v4.1** & **JetBrains Mono v2.304** via C23 `#embed` (`CSerenaFonts`), `Fontconfig` + POSIX font discovery, `HarfBuzzShaperBackend`, pure-Swift `SerenaImage` (PNG/JPEG/WebP-VP8L/SVG + linear mipmaps + shelf `ImageAtlas` + `@concurrent ImageCache`), `SerenaPerf` (`CSerenaAlloc` 0-alloc 120 Hz gate + `serena-bench`) | **Built, Reviewed & Verified** (`serena-bench -c release` passes all budgets) |
 | **Phase 8** — `SerenaKit`, Live A11y, Wayland, & Flagship App | Brand-free `SerenaKit` (anchored `Popover`/`DropdownMenu`/`Tooltip`/`ModalDialog`/`ToastStack`, `Tabs`, `SplitPane`, `Accordion`, `Scrollbar`/`ScrollFade`, `VirtualizedTable`, `TreeView`, `CodeTokenizer`/`CodeView`/`SplitDiffView`, streaming `MarkdownView`, SVG `BuiltInIcon`), live `accesskit-c` C-ABI driver (`CAccessKit` + mock-dylib suite), Linux Wayland `wlr-layer-shell` host, Windows `DedicatedThreadExecutor`, flagship networked `serena-studio` app | **Built, Reviewed & Verified** |
@@ -112,7 +112,7 @@ Detailed technical specifications and spike designs live in [`research/06-phases
 4. **Flagship Dogfood Application (`Examples/SerenaStudio` or Git/Agent Client):**
    - Build one real, interactive, networked app using `SerenaKit` + `AsyncHTTPClient` + `SwiftNIO` (for example, a live local Git/PR diff & coding-agent workspace that reads real repos/diffs and talks to real HTTP/JSON-RPC APIs), running natively on Linux and macOS with full `--snap`/`--tree`/`--inspector-sock` agent verification.
 
-**Exit Gate:** Flagship app runs interactively on macOS and Linux with live WebGPU rendering, Inter/Mono typography, `SerenaKit` components, real `accesskit-c` screen-reader tree, live `SerenaInspector`, and green cross-platform CI.
+**Exit Gate:** Flagship app runs interactively on macOS and Linux with live WebGPU rendering, Inter/Mono typography, `SerenaKit` components, real `accesskit-c` screen-reader tree, live `SerenaInspector`, and green Linux CI.
 
 ---
 
@@ -130,7 +130,8 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 | `ScrollView` inertial scroll & sticky headers | 120 Hz `@RenderActor`-driven `ScrollPhysics` + GPU sticky headers, `0` steady-frame heap allocations | Phase 11 |
 | Native Metal (`SerenaMetal`) vs. `SerenaRef` & `wgpu-native` | `maxChannelDelta <= 1`, cold start `< 5 ms`, idle RSS `<= 20 MiB` (eliminating ~31 MiB `wgpu-native` footprint on macOS) | Phase 13 |
 | Packaged release app bundle (`serena package`) | macOS `.app` passes `codesign --verify --deep --strict` + `otool -L` purity; Linux tarball/AppImage passes `ldd` purity and launches relocated from `/tmp/` | Phase 14 |
-| Multi-platform CI | Green Linux (`x86_64` + Lavapipe + release bench), macOS (`arm64` Metal + `SerenaMetal` + SDL3), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 15 |
+| macOS `arm64` CI | `swift build` + `SERENA_REQUIRE_GPU=1 swift test` green on GitHub-hosted `macos-26` (Apple Paravirtual Metal device), covering `SerenaMetal`, `wgpu-native` Metal, and SDL3 | Phase 13 |
+| Multi-platform CI | Green Linux (`x86_64` + Lavapipe + release bench), macOS (`arm64` job from Phase 13 + `.app` packaging smoke test), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 15 |
 
 ---
 
@@ -199,7 +200,7 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
    - `@FocusState` / `.focused(_:equals:)` wired directly to `FocusStateMachine`.
    - `.onAppear`, `.onDisappear`, and **`.task(id:)`** tied to `AppSession`'s retained node mount/unmount reconciliation (canceling in-flight structured `Task`s automatically when a view unmounts or its `id` changes!).
 
-**Exit Gate:** 1M variable-height row `List` benchmark passes `O(log N)` seek `<= 1.0 ms`, `<= 40` realized rows, and `0` `@AppActor` commits per intra-window 120 Hz scroll tick; sticky headers, `ScrollViewReader.scrollTo`, `Binding`/`EnvironmentValues`/`.task(id:)` cancellation, `Canvas`, `Slider`, `TextEditor`, and `Picker` all pass dedicated Swift Testing & visual PNG suites on macOS and Linux CI.
+**Exit Gate:** 1M variable-height row `List` benchmark passes `O(log N)` seek `<= 1.0 ms`, `<= 40` realized rows, and `0` `@AppActor` commits per intra-window 120 Hz scroll tick; sticky headers, `ScrollViewReader.scrollTo`, `Binding`/`EnvironmentValues`/`.task(id:)` cancellation, `Canvas`, `Slider`, `TextEditor`, and `Picker` all pass dedicated Swift Testing & visual PNG suites locally on macOS and on Linux CI.
 
 ---
 
@@ -234,8 +235,13 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 3. **Pluggable Backend Selector & Apple Default Trait Cutover:**
    - `GPUExecutionMode` / `SERENA_GPU_BACKEND=metal|wgpu|ref` selects `SerenaMetal` automatically on macOS/iOS (`BundledWGPU` opt-in for differential comparison) and `wgpu-native` on Linux Vulkan / Windows D3D12.
    - Flip macOS/iOS default SwiftPM traits in `Package.swift` from `BundledWGPU` -> `SerenaMetal`, immediately dropping macOS `serena-wgpu-deps` download to **0 bytes**!
+4. **macOS `arm64` CI Job (Lands With the Backend):**
+   - The orchestrator adds a `macos` job to `.github/workflows/ci.yml` (implementers never edit CI) no later than the first `SerenaMetal` merge, so no Metal code lands on `main` without CI coverage. `SerenaMetal` compiles only on Apple platforms, so the Linux job never builds or tests it. The Linux job keeps `swift format lint`.
+   - Runs on GitHub-hosted `macos-26` (arm64): install Swift 6.4 via `swiftly` (`.swift-version`), then `swift build` and `SERENA_REQUIRE_GPU=1 swift test` with both the `SerenaMetal` and `BundledWGPU` traits enabled (`--traits`) so the `SerenaMetal` vs. `wgpu-native` differential suites build after the default-trait cutover, covering `SerenaMetal`, `wgpu-native` Metal, the parity suites, and the SDL3 dummy-driver suite. Use arm64 images only: Intel macOS runners hang and return wrong results on multisampled Metal work ([actions/runner-images#14836](https://github.com/actions/runner-images/issues/14836)).
+   - The runner GPU is an **Apple Paravirtual device** that supports only `MTLGPUFamilyMac2` / `MTLGPUFamilyCommon3` (no `Apple6`–`Apple10`, `Metal3`, `Metal4`, or simdgroup reduction/matrix ops) and does not implement argument encoders ([pytorch/pytorch#202529](https://github.com/pytorch/pytorch/issues/202529), [adriandeleon/Editora#611](https://github.com/adriandeleon/Editora/pull/611)). The baseline `SerenaMetal` path must run on that feature set; higher GPU families are capability-checked fast paths that fall back to the baseline, and CI exercises the baseline.
+   - Always wait on the final command buffer before tearing down a device or exiting: on the paravirtual GPU, a process that exits with work in flight faults the GPU channel shared by every process on the VM.
 
-**Exit Gate:** Differential **`SerenaMetal` vs. `SerenaRef` (`maxChannelDelta <= 1`)** and **`SerenaMetal` vs. `wgpu-native`** parity suites pass across all primitives, Windfoil outlines, layers, and blur; paired `serena-bench -c release` proves measurably lower cold-start latency (`< 5 ms`), lower per-frame CPU submit time, and lower RSS (`<= 20 MiB`) than `wgpu-native`, with **0 bytes** of `serena-wgpu-deps` downloaded on default macOS consumer builds.
+**Exit Gate:** Differential **`SerenaMetal` vs. `SerenaRef` (`maxChannelDelta <= 1`)** and **`SerenaMetal` vs. `wgpu-native`** parity suites pass across all primitives, Windfoil outlines, layers, and blur; paired `serena-bench -c release` proves measurably lower cold-start latency (`< 5 ms`), lower per-frame CPU submit time, and lower RSS (`<= 20 MiB`) than `wgpu-native`, with **0 bytes** of `serena-wgpu-deps` downloaded on default macOS consumer builds; the macOS `arm64` CI job is green on `main` alongside Linux.
 
 ---
 
@@ -262,7 +268,7 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 **Order of work:**
 1. **Full Multi-Platform CI Matrix (`.github/workflows/ci.yml`):**
    - **Linux `x86_64`**: `swift:6.4` + Mesa Lavapipe Vulkan + `-c release` build + `serena-bench --check-alloc` + `serena package --format tarball` smoke test.
-   - **macOS `arm64`**: Swift 6.4 + `SerenaMetal` & `wgpu-native` Metal parity + `SDL3` dummy-driver suite + `serena package --format app` smoke test.
+   - **macOS `arm64`**: extend the Phase 13 job with a `serena package --format app` smoke test.
    - **Windows `x86_64`**: Swift 6.4 verifying `DedicatedThreadExecutor+Windows.swift`, binary deps, and core modules.
    - **Android (LTS NDK 30) & Wasm32**: Cross-compile checks for pure-Swift core targets (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaImage`, `SerenaUI`) with `--disable-default-traits`.
 2. **Turnkey Developer & Agent Loop (`serena dev` & MCP Bridge):**

@@ -15,6 +15,16 @@ let coreSwiftSettings: [SwiftSetting] = [
   .enableUpcomingFeature("ImmutableWeakCaptures"),
 ]
 
+#if os(macOS) || os(iOS)
+  let defaultTraits: Set<String> = ["SerenaMetal", "BundledSDL3", "BundledAccessKit"]
+  let cSerenaMetalSources: [String] = ["serena_metal.m"]
+  let cSerenaMetalExclude: [String] = ["serena_metal_stub.c"]
+#else
+  let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
+  let cSerenaMetalSources: [String] = ["serena_metal_stub.c"]
+  let cSerenaMetalExclude: [String] = ["serena_metal.m"]
+#endif
+
 let package = Package(
   name: "Serena",
   // Darwin minimum OS floors for Swift 6.4 stdlib Synchronization, Observation (SE-0506), Span,
@@ -31,6 +41,7 @@ let package = Package(
     .library(name: "SerenaLayout", targets: ["SerenaLayout"]),
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
     .library(name: "SerenaRef", targets: ["SerenaRef"]),
+    .library(name: "SerenaMetal", targets: ["SerenaMetal"]),
     .library(name: "SerenaGPU", targets: ["SerenaGPU"]),
     .library(name: "SerenaText", targets: ["SerenaText"]),
     .library(name: "SerenaImage", targets: ["SerenaImage"]),
@@ -50,7 +61,12 @@ let package = Package(
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   traits: [
-    .default(enabledTraits: ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]),
+    .default(enabledTraits: defaultTraits),
+    .trait(
+      name: "SerenaMetal",
+      description:
+        "Enables the native Apple Metal GPU backend on macOS/iOS with zero wgpu-native/Naga overhead."
+    ),
     .trait(
       name: "BundledWGPU",
       description: "Statically links prebuilt wgpu-native via SwiftPM SE-0482 binary target."
@@ -105,6 +121,31 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "CSerenaMetal",
+      exclude: cSerenaMetalExclude,
+      sources: cSerenaMetalSources,
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("Metal", .when(platforms: [.macOS, .iOS])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS, .iOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS, .iOS])),
+      ]
+    ),
+    .target(
+      name: "SerenaMetal",
+      dependencies: [
+        .target(
+          name: "CSerenaMetal",
+          condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
+        ),
+        "SerenaCore",
+        "SerenaRender",
+        "SerenaRef",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
       name: "CWebGPU",
       publicHeadersPath: "include"
     ),
@@ -140,6 +181,10 @@ let package = Package(
       name: "SerenaGPU",
       dependencies: [
         "CWebGPU",
+        .target(
+          name: "SerenaMetal",
+          condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
+        ),
         .target(
           name: "CSerenaWGPUBridge",
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
@@ -645,6 +690,11 @@ let package = Package(
         "SerenaRef",
         "SerenaCore",
       ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .testTarget(
+      name: "SerenaMetalTests",
+      dependencies: ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(

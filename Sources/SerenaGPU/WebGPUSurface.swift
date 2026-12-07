@@ -1,6 +1,10 @@
 internal import CWebGPU
 public import SerenaRender
 
+#if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+  internal import SerenaMetal
+#endif
+
 /// Opaque, `Sendable`, `CWebGPU`-free handle wrapping a native OS window or layer pointer.
 @frozen
 @safe
@@ -396,10 +400,96 @@ internal final class OwnedWebGPUSurface: @unchecked Sendable {
 }
 
 /// Owned, `~Copyable` live swapchain presentation target (`CWebGPU`-free public surface hook for
-/// Phase 6 `SerenaHost`).
+/// `SerenaHost`, dispatching seamlessly to either WebGPU or native Apple Metal).
 public struct GPUSurfaceTarget: ~Copyable {
-  private let owned: OwnedWebGPUSurface
-  private var presentMode: SurfacePresentMode
+  internal enum Storage: Sendable {
+    case webgpu(OwnedWebGPUSurface)
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case metal(MetalSurface)
+    #endif
+
+    var width: Int {
+      switch self {
+      case .webgpu(let owned):
+        return owned.width
+      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+        case .metal(let surface):
+          return surface.width
+      #endif
+      }
+    }
+
+    var height: Int {
+      switch self {
+      case .webgpu(let owned):
+        return owned.height
+      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+        case .metal(let surface):
+          return surface.height
+      #endif
+      }
+    }
+
+    var isConfigured: Bool {
+      switch self {
+      case .webgpu(let owned):
+        return owned.isConfigured
+      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+        case .metal(let surface):
+          return surface.isConfigured
+      #endif
+      }
+    }
+
+    var needsFreshPresent: Bool {
+      get {
+        switch self {
+        case .webgpu(let owned):
+          return owned.needsFreshPresent
+        #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+          case .metal(let surface):
+            return surface.needsFreshPresent
+        #endif
+        }
+      }
+      nonmutating set {
+        switch self {
+        case .webgpu(let owned):
+          owned.needsFreshPresent = newValue
+        #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+          case .metal(let surface):
+            surface.needsFreshPresent = newValue
+        #endif
+        }
+      }
+    }
+
+    func configure(
+      width: Int,
+      height: Int,
+      presentMode: SurfacePresentMode
+    ) throws(SerenaGPUError) {
+      switch self {
+      case .webgpu(let owned):
+        try owned.configure(width: width, height: height, presentMode: presentMode)
+      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+        case .metal(let surface):
+          do {
+            try surface.configure(
+              width: width,
+              height: height,
+              presentMode: MetalHardwareRenderer.toMetalPresentMode(presentMode)
+            )
+          } catch {
+            throw MetalHardwareRenderer.translateError(error)
+          }
+      #endif
+      }
+    }
+  }
+
+  internal let storage: Storage
+  internal private(set) var presentMode: SurfacePresentMode
 
   internal init(
     context: WebGPUContext,
@@ -412,25 +502,35 @@ public struct GPUSurfaceTarget: ~Copyable {
     if width != 0 || height != 0 {
       try surface.configure(width: width, height: height, presentMode: presentMode)
     }
-    self.owned = surface
+    self.storage = .webgpu(surface)
     self.presentMode = presentMode
   }
 
-  public var width: Int { owned.width }
-  public var height: Int { owned.height }
-  public var isConfigured: Bool { owned.isConfigured }
+  #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+    internal init(
+      metalSurface: MetalSurface,
+      presentMode: SurfacePresentMode = .fifo
+    ) {
+      self.storage = .metal(metalSurface)
+      self.presentMode = presentMode
+    }
+  #endif
+
+  public var width: Int { storage.width }
+  public var height: Int { storage.height }
+  public var isConfigured: Bool { storage.isConfigured }
 
   public mutating func configure(
     width: Int,
     height: Int,
     presentMode: SurfacePresentMode = .fifo
   ) throws(SerenaGPUError) {
+    try storage.configure(width: width, height: height, presentMode: presentMode)
     self.presentMode = presentMode
-    try owned.configure(width: width, height: height, presentMode: presentMode)
   }
 
   public mutating func resize(width: Int, height: Int) throws(SerenaGPUError) {
-    try owned.configure(width: width, height: height, presentMode: presentMode)
+    try storage.configure(width: width, height: height, presentMode: presentMode)
   }
 
   public mutating func renderAndPresent(
@@ -438,6 +538,6 @@ public struct GPUSurfaceTarget: ~Copyable {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try backend.presentToSurface(owned, globals: globals, instances: instances)
+    try backend.presentToSurface(storage, globals: globals, instances: instances)
   }
 }

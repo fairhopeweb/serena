@@ -72,7 +72,7 @@ internal enum HardwareTestEnv {
 struct SerenaGPUHardwareTests {
   // MARK: - 1. Dynamic Discovery & Real Naga WGSL Validation
 
-  @Test("All composed WGSL shader variants compile cleanly through real Naga with zero errors")
+  @Test("All shader pipeline variants compile cleanly on the active hardware GPU with zero errors")
   func realNagaWGSLValidation() throws {
     guard let gpu = try HardwareTestEnv.makeHardwareBackend(width: 64, height: 64) else {
       return
@@ -83,16 +83,34 @@ struct SerenaGPUHardwareTests {
     #expect(gpu.adapterInfo.maxTextureDimension2D >= 2_048)
 
     let validated = try gpu.validateAllWGSLShaders()
-    let requiredNames = [
-      "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
-      "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
-      "blit", "presentBlit", "clear", "clearColor",
-    ]
-    for name in requiredNames {
-      #expect(validated.contains(name), "Missing Naga validation for \(name)")
-    }
-    if gpu.adapterInfo.supportsDualSourceBlending {
-      #expect(validated.contains("lcdDualSource"))
+    if gpu.adapterInfo.backendKind == .metalNative {
+      let requiredMetalPipelines = [
+        "uber.classic.sourceOver", "uber.windfoil.sourceOver", "uber.windfoil.additive",
+        "uber.pinned.rect", "uber.pinned.shadow", "uber.pinned.glyph",
+        "backdropBlur.down", "backdropBlur.up", "backdropComposite",
+        "layerBlur.normal", "layerBlur.additive", "layerBlur.areaPrefilter",
+        "layerBlur.downsample", "clearColor",
+        "presentBlit.rgba8Unorm", "presentBlit.bgra8Unorm", "presentBlit.bgra8UnormSRGB",
+      ]
+      for name in requiredMetalPipelines {
+        #expect(validated.contains(name), "Missing Metal pipeline validation for \(name)")
+      }
+      if gpu.adapterInfo.supportsDualSourceBlending {
+        #expect(validated.contains("uber.lcdDualSource"))
+        #expect(validated.count == 18)
+      }
+    } else {
+      let requiredNames = [
+        "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
+        "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
+        "blit", "presentBlit", "clear", "clearColor",
+      ]
+      for name in requiredNames {
+        #expect(validated.contains(name), "Missing Naga validation for \(name)")
+      }
+      if gpu.adapterInfo.supportsDualSourceBlending {
+        #expect(validated.contains("lcdDualSource"))
+      }
     }
   }
 

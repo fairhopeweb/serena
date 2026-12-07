@@ -10,6 +10,8 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif canImport(ucrt)
+  private import ucrt
 #endif
 
 /// Active execution backend powering `SerenaGPUBackend`.
@@ -21,6 +23,8 @@ public enum WebGPUBackendKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
   case wgpuNative = 1
   /// Deterministic pure-Swift `SerenaRefBackend` software fallback on GPU-less hosts.
   case softwareReference = 2
+  /// Native Apple Metal backend (zero wgpu-native / Naga overhead).
+  case metalNative = 3
 }
 
 /// Capabilities and identity reported for the active WebGPU or software fallback adapter.
@@ -289,16 +293,25 @@ public enum WebGPUDynamicLoader {
     #endif
   }
 
-  internal static func envString(_ name: String) -> String? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return name.withCString { cName in
+  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    internal static func envString(_ name: String) -> String? {
+      name.withCString { cName in
         guard let ptr = unsafe getenv(cName) else { return nil }
         return unsafe String(cString: ptr)
       }
-    #else
-      return nil
-    #endif
-  }
+    }
+  #elseif canImport(Android) || canImport(ucrt)
+    internal static func envString(_ name: String) -> String? {
+      name.withCString { cName in
+        guard let ptr = unsafe getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    }
+  #else
+    internal static func envString(_ name: String) -> String? {
+      nil
+    }
+  #endif
 
   private static func openTrackingCandidates(
     searchPaths: [String],

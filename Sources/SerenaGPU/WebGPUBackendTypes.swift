@@ -1,14 +1,52 @@
 public import SerenaRef
 
-/// Execution mode selecting hardware WebGPU vs deterministic pure-Swift `SerenaRef` rendering.
+/// Execution mode selecting hardware GPU vs deterministic pure-Swift `SerenaRef` rendering.
 @frozen
 public enum GPUExecutionMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  /// Use real `wgpu-native` hardware when available; fall back seamlessly to `SerenaRef`.
+  /// Use native Apple Metal or `wgpu-native` hardware when available; fall back to `SerenaRef`.
   case automatic = 0
-  /// Require real `wgpu-native` hardware initialization; throw if unavailable.
+  /// Require real hardware GPU initialization; throw if unavailable.
   case hardwareOnly = 1
   /// Force pure-Swift `SerenaRefBackend` execution without loading GPU drivers.
   case referenceOnly = 2
+}
+
+/// GPU backend selection preference controlled by `SERENA_GPU_BACKEND` or caller override.
+@frozen
+public enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  /// Prefer native Apple Metal on supported Apple hosts, then WebGPU, then `SerenaRef`.
+  case automatic = 0
+  /// Restrict hardware initialization to native Apple Metal (`SerenaMetal`).
+  case metal = 1
+  /// Restrict hardware initialization to `wgpu-native` / Dawn WebGPU.
+  case wgpu = 2
+  /// Disable hardware GPU initialization and use `SerenaRef`.
+  case reference = 3
+
+  internal static func parse(_ raw: String?) -> Self {
+    guard let raw else { return .automatic }
+    var slice = raw[...]
+    while let first = slice.first, first.isWhitespace {
+      slice.removeFirst()
+    }
+    while let last = slice.last, last.isWhitespace {
+      slice.removeLast()
+    }
+    switch slice.lowercased() {
+    case "metal":
+      return .metal
+    case "wgpu", "webgpu":
+      return .wgpu
+    case "ref", "reference", "software":
+      return .reference
+    default:
+      return .automatic
+    }
+  }
+
+  internal static func envBackendPreference() -> Self {
+    Self.parse(WebGPUDynamicLoader.envString("SERENA_GPU_BACKEND"))
+  }
 }
 
 /// Errors thrown by `SerenaGPUBackend` when submitted frame parameters or GPU operations fail.

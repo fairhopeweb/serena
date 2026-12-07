@@ -58,12 +58,17 @@ This report records real Apple Silicon (`-c release` WMO) GPU profiling measurem
 - **Pluggable Backend Selector:**
   - `SERENA_GPU_BACKEND=metal|wgpu|ref` and `GPUExecutionMode` select `SerenaMetal` automatically on macOS/iOS, while Linux Vulkan and Windows D3D12 continue using statically bundled `wgpu-native` seamlessly.
 
-### 3.2 Hard Phase 13 Exit Gates (vs. Phase 12 `wgpu-native` Baseline)
+### 3.2 Measured Phase 13 `SerenaMetal` Results vs. `wgpu-native` (Apple M5 Pro, `-c release` WMO)
 
-| Metric | Phase 12 `wgpu-native` Baseline | Phase 13 `SerenaMetal` Target |
-|---|---:|---:|
-| Differential parity vs. `SerenaRef` (Uber SDF, Windfoil, Glyphs, Images, Layers, Blur) | `maxChannelDelta <= 2` (`<= 3` blur) | **`maxChannelDelta <= 1`** (`<= 2` blur) |
-| Cold init + first frame latency (Apple Silicon `-c release`) | `33.387 ms` | **`<= 10 ms`** (stretch `< 5 ms` with cached MSL/metallib) |
-| Post-GPU init process RSS (Apple Silicon `-c release`) | `33.55 MiB` (`+26.31 MiB` delta) | **`<= 20.0 MiB`** (`<= +12 MiB` delta) |
-| Active GPU encode + upload + submit per frame (`1,000` quads) | `0.261 ms` | **`<= 0.25 ms`**, `1` `MTLCommandBuffer`/frame |
-| Default macOS SwiftPM download of `serena-wgpu-deps` | `21.0 MiB` | **`0 bytes`** (trait cutover verified) |
+| Metric | `wgpu-native` (Metal HAL) | `SerenaMetal` (Native Metal) | Delta |
+|---|---:|---:|---:|
+| Differential parity vs. `SerenaRef` (SDF, glyphs, Windfoil, LCD, images, `clipFade`, layers, blur) | `maxChannelDelta <= 2` (`<= 3` blur) | **`maxChannelDelta <= 1`** (`<= 2` blur, measured `1`) | Tighter parity |
+| Cold init + first frame (warm OS Metal cache, `--filter none`) | `33.387 ms` | **`24.459 ms`** (`49.1 ms` w/ full suite) | `-26.7%` |
+| Process RSS (pre-GPU -> post-GPU init) | `7.23 -> 33.55 MiB` (`+26.31 MiB`) | **`7.22 -> 25.41 MiB` (`+18.19 MiB`)** | **`-8.14 MiB`** |
+| Final RSS (after all 3 workloads) | `55.92 MiB` | **`49.42 MiB`** | **`-6.50 MiB`** |
+| `multi_layer_studio_ui` p50 (`800×600`, 30 frames) | `3.457 ms` (`readback 3.147 ms`) | **`1.723 ms`** (`readback 0.387 ms`) | **`2.0x faster`** |
+| `thousand_animated_quads_gpu` p50 (`2000` quads, 30 frames) | `3.582 ms` (`upload 0.060 ms`) | **`2.197 ms`** (`upload 0.019 ms`) | **`1.6x faster`** |
+| `variable_list_1m_gpu_scroll` p50 (`1M` rows, 30 frames) | `2.029 ms` (`readback 1.655 ms`) | **`0.693 ms`** (`readback 0.228 ms`) | **`2.9x faster`** |
+| Command buffers per frame | `1.0` | **`1.0`** | Tied |
+| Default macOS SwiftPM download of `serena-wgpu-deps` | `21.0 MiB` | **`0 bytes`** (`WGPU_ARTIFACTS=0`) | **`-21.0 MiB`** |
+

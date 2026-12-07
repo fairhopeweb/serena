@@ -376,6 +376,7 @@ public struct FrameProfilerRing: ~Copyable {
     case .dawn: return "dawn"
     case .wgpuNative: return "wgpu-native"
     case .softwareReference: return "software-reference"
+    case .metalNative: return "metal-native"
     }
   }
 }

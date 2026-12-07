@@ -1,3 +1,4 @@
+import SerenaCore
 public import SerenaRef
 public import SerenaRender
 
@@ -20,9 +21,9 @@ extension SerenaGPUBackend {
     hardwareRenderer?.invalidateRetainedState()
     if let renderer = hardwareRenderer {
       do {
-        try renderer.resources.replaceImage(at: index, image)
+        try renderer.replaceImage(at: index, image)
       } catch {
-        renderer.resources.setDummyImage(at: index)
+        renderer.setDummyImage(at: index)
       }
     }
     referenceBackend.replaceImage(at: index, image)
@@ -37,7 +38,7 @@ extension SerenaGPUBackend {
     }
     damagePlanner.invalidate()
     hardwareRenderer?.invalidateRetainedState()
-    hardwareRenderer?.resources.truncateImages(to: clamped)
+    hardwareRenderer?.truncateImages(to: clamped)
     referenceBackend.truncateImages(to: clamped)
   }
 
@@ -54,9 +55,9 @@ extension SerenaGPUBackend {
     hardwareRenderer?.invalidateRetainedState()
     if let renderer = hardwareRenderer {
       do {
-        try renderer.resources.replaceGlyphPage(at: index, page)
+        try renderer.replaceGlyphPage(at: index, page)
       } catch {
-        renderer.resources.setDummyGlyphPage(at: index)
+        renderer.setDummyGlyphPage(at: index)
       }
     }
     referenceBackend.replaceGlyphPage(at: index, page)
@@ -71,7 +72,7 @@ extension SerenaGPUBackend {
     }
     damagePlanner.invalidate()
     hardwareRenderer?.invalidateRetainedState()
-    hardwareRenderer?.resources.truncateGlyphPages(to: clamped)
+    hardwareRenderer?.truncateGlyphPages(to: clamped)
     referenceBackend.truncateGlyphPages(to: clamped)
   }
 
@@ -334,6 +335,73 @@ extension SerenaGPUBackend {
             targetID: nil
           )
         )
+      }
+    }
+  }
+
+  internal mutating func stepShaderVariantIfNeeded(instances: Span<GPUInstance>) {
+    var wantsOutlines = false
+    var wantsLCD = false
+    for idx in 0..<instances.count {
+      let inst = instances[idx]
+      guard PinnedSpanPlanner.decodeKind(inst) == .glyph else { continue }
+      if inst.radii.w > 0.0 {
+        wantsOutlines = true
+        if inst.border.w >= 1.5 && inst.border.w < 2.5 { wantsLCD = true }
+      } else if inst.radii.x > 0.5 {
+        wantsOutlines = true
+        wantsLCD = true
+      }
+    }
+    if wantsLCD {
+      driveVariantMachine(event: .lcdRequested)
+    } else if wantsOutlines {
+      driveVariantMachine(event: .outlinesRequested)
+    }
+  }
+
+  private mutating func driveVariantMachine(event: ShaderVariantMachine.Event) {
+    var queue: [ShaderVariantMachine.Event] = [event]
+    while !queue.isEmpty {
+      let nextEvent = queue.removeFirst()
+      let effects = ShaderVariantMachine.step(
+        state: &variantState, sequence: &variantSequence, event: nextEvent
+      )
+      effects.forEachEffect { effect in
+        switch effect {
+        case .compileWindfoil(let attempt):
+          if let renderer = hardwareRenderer {
+            do {
+              try renderer.compileVariant(.windfoil)
+              queue.append(.windfoilBuilt(attempt: attempt, source: .compiledWGSL))
+            } catch {
+              queue.append(.windfoilFailed(attempt: attempt, reason: "\(error)"))
+            }
+          } else {
+            let wgsl = ShaderComposer.windfoilWGSL()
+            queue.append(
+              wgsl.isEmpty
+                ? .windfoilFailed(attempt: attempt, reason: "empty windfoil WGSL")
+                : .windfoilBuilt(attempt: attempt, source: .compiledWGSL)
+            )
+          }
+        case .compileLCD(let attempt):
+          if !adapterInfo.supportsDualSourceBlending {
+            queue.append(.lcdFailed(attempt: attempt, reason: "dual-source blending unsupported"))
+          } else if let renderer = hardwareRenderer {
+            do {
+              try renderer.compileVariant(.lcdDualSource)
+              queue.append(.lcdBuilt(attempt: attempt))
+            } catch {
+              queue.append(.lcdFailed(attempt: attempt, reason: "\(error)"))
+            }
+          } else {
+            queue.append(.lcdBuilt(attempt: attempt))
+          }
+        case .adoptWindfoil, .adoptLCD, .fallbackToClassic,
+          .fallbackToGrayscaleWindfoil, .resetPipelines:
+          break
+        }
       }
     }
   }
