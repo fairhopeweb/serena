@@ -121,5 +121,5 @@ Following `../rune/research/34-own-gpu-plan.md` while honoring Serena's zero-leg
 
 ## 5. Phase 13 — Multi-Platform CI, `serena dev`, & `v0.2` Readiness
 
-- Expand `.github/workflows/ci.yml` to Linux `x86_64` (Lavapipe + `swiftlint --strict` + release `serena-bench --check-alloc`), macOS `arm64` (`SerenaMetal` + `wgpu-native` + `SDL3`), Windows `x86_64` (`DedicatedThreadExecutor+Windows.swift`), and Android/Wasm32 core cross-compile checks.
+- Expand `.github/workflows/ci.yml` to Linux `x86_64` (Lavapipe + release `serena-bench --check-alloc`), macOS `arm64` (`SerenaMetal` + `wgpu-native` + `SDL3`), Windows `x86_64` (`DedicatedThreadExecutor+Windows.swift`), and Android/Wasm32 core cross-compile checks.
 - Build `serena dev` CLI tying together `< 50 ms` token hot-reload, `< 500 ms` staged `@c` dylib view reload, and an auto-bound `SERENA_INSPECTOR_SOCK` + MCP stdio bridge for agent-in-the-loop UI development.

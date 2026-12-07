@@ -130,7 +130,7 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 | `ScrollView` inertial scroll & sticky headers | 120 Hz `@RenderActor`-driven `ScrollPhysics` + GPU sticky headers, `0` steady-frame heap allocations | Phase 11 |
 | Native Metal (`SerenaMetal`) vs. `SerenaRef` & `wgpu-native` | `maxChannelDelta <= 1`, cold start `< 5 ms`, idle RSS `<= 20 MiB` (eliminating ~31 MiB `wgpu-native` footprint on macOS) | Phase 13 |
 | Packaged release app bundle (`serena package`) | macOS `.app` passes `codesign --verify --deep --strict` + `otool -L` purity; Linux tarball/AppImage passes `ldd` purity and launches relocated from `/tmp/` | Phase 14 |
-| Multi-platform CI | Green Linux (`x86_64` + Lavapipe + `swiftlint` + release bench), macOS (`arm64` Metal + `SerenaMetal` + SDL3), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 15 |
+| Multi-platform CI | Green Linux (`x86_64` + Lavapipe + release bench), macOS (`arm64` Metal + `SerenaMetal` + SDL3), Windows (`x86_64`), Android/Wasm32 core cross-compile | Phase 15 |
 
 ---
 
@@ -261,7 +261,7 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
 
 **Order of work:**
 1. **Full Multi-Platform CI Matrix (`.github/workflows/ci.yml`):**
-   - **Linux `x86_64`**: `swift:6.4` + Mesa Lavapipe Vulkan + `swiftlint --strict` + `-c release` build + `serena-bench --check-alloc` + `serena package --format tarball` smoke test.
+   - **Linux `x86_64`**: `swift:6.4` + Mesa Lavapipe Vulkan + `-c release` build + `serena-bench --check-alloc` + `serena package --format tarball` smoke test.
    - **macOS `arm64`**: Swift 6.4 + `SerenaMetal` & `wgpu-native` Metal parity + `SDL3` dummy-driver suite + `serena package --format app` smoke test.
    - **Windows `x86_64`**: Swift 6.4 verifying `DedicatedThreadExecutor+Windows.swift`, binary deps, and core modules.
    - **Android (LTS NDK 30) & Wasm32**: Cross-compile checks for pure-Swift core targets (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaImage`, `SerenaUI`) with `--disable-default-traits`.

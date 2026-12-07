@@ -76,7 +76,6 @@
         0,
         { context -> DWORD in
           if let context = unsafe context {
-            // swiftlint:disable:next prefer_self_in_static_references
             unsafe DedicatedThreadExecutor.runWorkerLoop(context: context)
           }
           return 0

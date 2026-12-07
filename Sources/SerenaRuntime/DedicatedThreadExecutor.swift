@@ -99,7 +99,6 @@
           &createdThread,
           nil,
           { context in
-            // swiftlint:disable:next prefer_self_in_static_references
             unsafe DedicatedThreadExecutor.runWorkerLoop(context: context)
             return nil
           },
@@ -116,7 +115,6 @@
           nil,
           { context in
             if let context = unsafe context {
-              // swiftlint:disable:next prefer_self_in_static_references
               unsafe DedicatedThreadExecutor.runWorkerLoop(context: context)
             }
             return nil
@@ -134,7 +132,6 @@
           nil,
           { context in
             if let context = unsafe context {
-              // swiftlint:disable:next prefer_self_in_static_references
               unsafe DedicatedThreadExecutor.runWorkerLoop(context: context)
             }
             return nil

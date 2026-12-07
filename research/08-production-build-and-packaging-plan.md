@@ -100,10 +100,10 @@ Static `.a` / `.lib` archives require explicit OS system libraries at link time 
 | **`SDL3` (lean video-only)** (`libSDL3.a` / `SDL3-static.lib`) | `Cocoa`, `AppKit`, `CoreFoundation`, `CoreGraphics`, `CoreVideo`, `CoreServices`, `Foundation`, `IOKit`, `Carbon`, `Metal`, `QuartzCore`, `UniformTypeIdentifiers`, `objc`, `iconv` *(exact set audited from `sdl3.pc` in CI; zero Audio/GameController/CoreHaptics/AVFoundation bloat)* | `m`, `dl`, `pthread` *(Wayland/X11/xkbcommon/dbus all `dlopen`'d at runtime!)* | `user32`, `gdi32`, `winmm`, `imm32`, `ole32`, `oleaut32`, `version`, `uuid`, `advapi32`, `setupapi`, `shell32`, `cfgmgr32` |
 | **`accesskit-c`** (`libaccesskit.a` / `accesskit.lib`) | `AppKit`, `Foundation`, `CoreFoundation`, `objc`, `c++` *(from upstream `accesskit-config.cmake`)* | `m` *(pure-Rust `zbus` over D-Bus/AT-SPI; zero GTK/ATK C deps!)* | `bcrypt`, `ntdll`, `propsys`, `runtimeobject`, `uiautomationcore`, `userenv`, `ws2_32` |
 
-**Compatibility with Serena's "Zero Legacy Apple UI Frameworks" invariant (`AGENTS.md` + `scripts/check.sh`):**
+**Compatibility with Serena's "Zero Legacy Apple UI Frameworks" invariant (`AGENTS.md`):**
 - Serena's rule prohibits importing `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Foundation`, `Dispatch`, or `ObjectiveC` in any Swift source file under `Sources/` or `Examples/`.
 - Today, `dlopen("libSDL3.dylib")` and `dlopen("libwgpu_native.dylib")` on macOS **already** load those exact OS frameworks into the process at runtime (`otool -L` proved `libSDL3.0.dylib` links `AppKit`/`Cocoa`/`CoreGraphics`/`Foundation` and `libwgpu_native.dylib` links `Metal`/`QuartzCore`/`Foundation`/`libobjc`).
-- Placing `.linkedFramework(...)` entries exclusively inside isolated, platform-conditioned C-bridge targets (`SerenaWGPUBridge`, `SerenaSDL3Bridge`, `SerenaAccessKitBridge`) keeps **zero legacy Apple imports in Swift source** (verified in Exp 5A against the exact regex in `scripts/check.sh`), keeps Linux/Windows/Android/Wasm builds 100% free of Apple framework flags, and lets **Phase 12 (`SerenaMetal`)** eliminate `wgpu-native` on macOS/iOS altogether.
+- Placing `.linkedFramework(...)` entries exclusively inside isolated, platform-conditioned C-bridge targets (`SerenaWGPUBridge`, `SerenaSDL3Bridge`, `SerenaAccessKitBridge`) keeps **zero legacy Apple imports in Swift source** (verified by the Exp 5A legacy-import grep), keeps Linux/Windows/Android/Wasm builds 100% free of Apple framework flags, and lets **Phase 12 (`SerenaMetal`)** eliminate `wgpu-native` on macOS/iOS altogether.
 
 ### 2.6 Critical Gotcha: Private Repository (`vercel-labs/serena`) Binary Hosting
 
@@ -646,7 +646,7 @@ Key safety invariants preserved:
 - Standalone downstream package in `/tmp/` referencing Serena with **zero setup scripts and zero custom linker flags** builds (`swift build -c release`), relocates to an empty directory, executes real GPU rendering (macOS Metal + Linux Lavapipe Vulkan) and SDL3 initialization (`SDL_VIDEO_DRIVER=dummy`), and passes `otool -L`/`ldd` single-binary purity audit.
 - `swift test` passes 100% across all Serena test suites (including mock-dylib `AccessKit` & `SDL3` tests via explicit `searchPaths` override) under Swift 6.4 default `swiftbuild`.
 - `swift build --disable-default-traits` builds core/headless targets with **0 bytes** of binary artifacts fetched.
-- `./scripts/check.sh` (including legacy Apple import guard and `swift format lint --strict`) and Linux `swift:6.4` CI are green without running `scripts/fetch-webgpu.sh`.
+- `swift format lint --strict`, `swift build`, `swift test`, and Linux `swift:6.4` CI are green without running `scripts/fetch-webgpu.sh`.
 
 ---
 

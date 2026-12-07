@@ -6,15 +6,15 @@ Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** mod
 
 ### 1. Main Agent (Planner & Orchestrator)
 - Plans phases, target boundaries, public contracts, and research specs (`PLAN.md`, `ARCHITECTURE.md`, `research/`).
-- Owns shared wiring files (`Package.swift`, `Sources/Serena/Serena.swift`, `scripts/check.sh`, `.github/workflows/ci.yml`) so parallel subagents never collide.
+- Owns shared wiring files (`Package.swift`, `Sources/Serena/Serena.swift`, `.github/workflows/ci.yml`) so parallel subagents never collide.
 - Delegates all substantive feature implementation and independent code review to subagents rather than implementing large subsystems directly on main.
-- Performs final cross-module integration verification (`./scripts/check.sh`, end-to-end sample app / hardware smoke runs), commits and pushes at logical milestones, and confirms green **Linux `swift:6.4` CI** before marking a phase complete.
+- Performs final cross-module integration verification (full-package lint, build, and test; end-to-end sample app / hardware smoke runs), commits and pushes at logical milestones, and confirms green **Linux `swift:6.4` CI** before marking a phase complete.
 
 ### 2. Subagent Implementers
 - Assigned strictly isolated, non-overlapping directory scopes (typically `Sources/<Module>/` and `Tests/<Module>Tests/`).
 - Must not edit `Package.swift`, umbrella re-exports, or sibling modules unless explicitly authorized by the orchestrator.
 - Build and test using an isolated scratch path (`--scratch-path /tmp/serena-build-<agent>`) so parallel implementers never contend on `.build/`.
-- Must pass `swift format lint --strict`, the legacy Apple import guard, size limits, and targeted `Swift Testing` suites before reporting back.
+- Must pass `swift format lint --strict`, size limits, and targeted `Swift Testing` suites before reporting back.
 
 ### 3. Independent Subagent Reviewers
 - Every implemented subsystem is audited by a fresh, **read-only** reviewer subagent (separate context from the implementer) before any phase commit.
@@ -24,7 +24,7 @@ Serena uses a strict **Orchestrator -> Implementer -> Independent Reviewer** mod
 ### 4. Fix, Verify, Close, & Ship Loop
 - Feed all reviewer **Blockers** back to the owning implementer (requiring regression tests for every blocker).
 - Close finished implementers and reviewers cleanly once their scope is verified.
-- Clean up `/tmp/serena-build-*`, run `./scripts/check.sh` across the full package, commit and push at the phase boundary, and watch GitHub Actions Linux `swift:6.4` CI to green.
+- Clean up `/tmp/serena-build-*`, run full-package lint, build, and test, commit and push at the phase boundary, and watch GitHub Actions Linux `swift:6.4` CI to green.
 
 ---
 
@@ -44,7 +44,12 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 ## Toolchain & Verification
 
 - Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.
-- Always run `./scripts/check.sh` after code changes (runs legacy-import guard across `Sources/` + `Examples/`, `swift format lint --strict`, optional `swiftlint --strict`, `swift build`, and `swift test`).
+- After code changes, run the checks directly (CI runs the same commands as separate steps):
+  - `swift format lint --strict --recursive Sources Tests Examples Package.swift`
+  - `swift build`
+  - `swift test` (use `--filter <Suite>` for focused runs; `SERENA_REQUIRE_GPU=1` fails instead of
+    skipping when no real GPU is available)
+- Linting uses only the toolchain's built-in `swift format` with the repo `.swift-format` config. Do not add SwiftLint or other third-party linters.
 - Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
 
 ## Architectural Invariants

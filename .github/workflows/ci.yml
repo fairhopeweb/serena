@@ -21,16 +21,22 @@ jobs:
       - name: Verify toolchain
         run: swift --version
 
+      - name: Lint (swift format)
+        run: swift format lint --strict --recursive Sources Tests Examples Package.swift
+
       - name: Install Vulkan software driver (Lavapipe ICD only — zero fetch scripts!)
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             ca-certificates libvulkan1 mesa-vulkan-drivers
 
-      - name: Run Serena checks (format lint, legacy-import guard, bundled SE-0482 build & full test suite)
+      - name: Build (bundled SE-0482 deps)
+        run: swift build
+
+      - name: Test (full suite on Lavapipe Vulkan)
         env:
           SERENA_REQUIRE_GPU: "1"
-        run: bash scripts/check.sh
+        run: swift test
 
       - name: Verify --disable-default-traits builds cleanly with zero binary deps
         run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI

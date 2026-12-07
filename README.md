@@ -42,7 +42,8 @@ Serena automatically resolves prebuilt, SHA-256-verified **SE-0482 static SwiftP
 
 ```zsh
 cd serena
-SERENA_REQUIRE_GPU=1 ./scripts/check.sh
+swift build
+SERENA_REQUIRE_GPU=1 swift test
 
 # Headless agent capture (works anywhere, macOS & Linux)
 swift run serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
