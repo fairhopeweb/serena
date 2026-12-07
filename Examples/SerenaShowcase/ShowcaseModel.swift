@@ -1,5 +1,7 @@
 import Observation
 import Serena
+import SerenaInspector
+import SerenaMacros
 
 /// Live-tunable showcase parameters exposed to the JSON-RPC inspector via `@SerenaKnob`.
 struct ShowcaseKnobs: Sendable {

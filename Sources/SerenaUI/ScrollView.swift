@@ -286,11 +286,11 @@ public struct ScrollViewReader<Content: View>: PrimitiveView, ViewLowerable {
 
 // MARK: - Environment Keys
 
-public struct ScrollIndicatorsVisibilityKey: EnvironmentKey {
-  public static let defaultValue = ScrollIndicatorVisibility.automatic
+package struct ScrollIndicatorsVisibilityKey: EnvironmentKey {
+  package static let defaultValue = ScrollIndicatorVisibility.automatic
 }
-public struct ScrollTargetBehaviorKey: EnvironmentKey {
-  public static let defaultValue = ScrollSnapBehavior.none
+package struct ScrollTargetBehaviorKey: EnvironmentKey {
+  package static let defaultValue = ScrollSnapBehavior.none
 }
 internal struct ScrollReaderTokenKey: EnvironmentKey {
   internal static let defaultValue: UInt64 = 0
@@ -421,7 +421,7 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
 }
 
 /// Modifier view configuring scroll indicators, snap behavior, or `ScrollPosition` on its subtree.
-public struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
+package struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
   internal enum Kind {
     case indicators(ScrollIndicatorVisibility)
     case snapBehavior(ScrollSnapBehavior)
@@ -429,7 +429,7 @@ public struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
   }
 
   internal let kind: Kind
-  public let content: Content
+  package let content: Content
 
   @AppActor
   internal func lower(
@@ -466,10 +466,10 @@ public struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
 }
 
 /// Modifier view observing derived `ScrollGeometry` values and firing only on changes.
-public struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable & Sendable>:
+package struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable & Sendable>:
   PrimitiveView, ViewLowerable
 {
-  public let content: Content
+  package let content: Content
   internal let transform: @AppActor (ScrollGeometry) -> Value
   internal let action: @AppActor (Value, Value) -> Void
 
@@ -507,21 +507,20 @@ public struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable &
 }
 
 extension View {
-  public func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> ScrollModifierView<Self>
-  {
+  public func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> some View {
     ScrollModifierView(kind: .indicators(visibility), content: self)
   }
-  public func scrollTargetBehavior(_ behavior: ScrollSnapBehavior) -> ScrollModifierView<Self> {
+  public func scrollTargetBehavior(_ behavior: ScrollSnapBehavior) -> some View {
     ScrollModifierView(kind: .snapBehavior(behavior), content: self)
   }
-  public func scrollPosition(_ position: ScrollPosition) -> ScrollModifierView<Self> {
+  public func scrollPosition(_ position: ScrollPosition) -> some View {
     ScrollModifierView(kind: .position(position), content: self)
   }
   public func onScrollGeometryChange<T: Equatable & Sendable>(
     for type: T.Type,
     of transform: @escaping @AppActor (ScrollGeometry) -> T,
     action: @escaping @AppActor (_ oldValue: T, _ newValue: T) -> Void
-  ) -> ScrollGeometryChangeModifierView<Self, T> {
+  ) -> some View {
     _ = type
     return ScrollGeometryChangeModifierView(content: self, transform: transform, action: action)
   }

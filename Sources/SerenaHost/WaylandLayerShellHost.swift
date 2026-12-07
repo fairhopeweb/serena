@@ -41,17 +41,17 @@ public struct WaylandLayerSurfaceConfig: Sendable, Equatable, Hashable {
   public var namespace: String
 
   /// `zwlr_layer_shell_v1_layer` enum integer (`0=background, 1=bottom, 2=top, 3=overlay`).
-  public var layerProtocolValue: UInt32 {
+  package var layerProtocolValue: UInt32 {
     UInt32(layer.rawValue)
   }
 
   /// `zwlr_layer_surface_v1_anchor` bitmask (`top=1, bottom=2, left=4, right=8`).
-  public var anchorBitmask: UInt32 {
+  package var anchorBitmask: UInt32 {
     UInt32(anchors.rawValue & 0x0F)
   }
 
   /// `zwlr_layer_surface_v1_keyboard_interactivity` value (`0=none, 1=exclusive, 2=onDemand`).
-  public var keyboardInteractivityValue: UInt32 {
+  package var keyboardInteractivityValue: UInt32 {
     keyboardInteractivity.rawValue
   }
 
@@ -129,7 +129,7 @@ public final class WaylandLayerShellHost: PlatformHost, Sendable {
   }
 
   public let mode: WaylandLayerShellMode
-  public let probeResult: WaylandProbeResult
+  package let probeResult: WaylandProbeResult
   public let memoryClipboard: MemoryClipboard
 
   internal let state: Mutex<InternalState>

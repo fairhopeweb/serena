@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 internal import SerenaRuntime
 private import Synchronization
 
@@ -86,15 +86,15 @@ internal final class LifecycleTaskStore: Sendable {
 
 /// Modifier view attaching mount/unmount lifecycle callbacks and structured `.task(id:)` hooks to
 /// its lowered node.
-public struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerable {
+package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerable {
   internal enum Kind {
     case onAppear(@AppActor () -> Void)
     case onDisappear(@AppActor () -> Void)
     case task(LifecycleTaskSpec)
   }
 
-  public let provenance: SourceProvenance
-  public let content: Content
+  package let provenance: SourceProvenance
+  package let content: Content
   internal let kind: Kind
 
   internal init(
@@ -153,7 +153,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     _ action: @escaping @AppActor () -> Void
-  ) -> LifecycleModifierView<Self> {
+  ) -> some View {
     LifecycleModifierView(
       kind: .onAppear(action),
       fileID: fileID,
@@ -170,7 +170,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     _ action: @escaping @AppActor () -> Void
-  ) -> LifecycleModifierView<Self> {
+  ) -> some View {
     LifecycleModifierView(
       kind: .onDisappear(action),
       fileID: fileID,
@@ -189,7 +189,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     _ action: @escaping @AppActor () async -> Void
-  ) -> LifecycleModifierView<Self> {
+  ) -> some View {
     LifecycleModifierView(
       kind: .task(
         LifecycleTaskSpec(
@@ -215,7 +215,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     _ action: @escaping @AppActor () async -> Void
-  ) -> LifecycleModifierView<Self> {
+  ) -> some View {
     LifecycleModifierView(
       kind: .task(
         LifecycleTaskSpec(

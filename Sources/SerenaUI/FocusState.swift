@@ -1,7 +1,7 @@
 private import Observation
 private import SerenaA11y
-public import SerenaCore
-public import SerenaRuntime
+package import SerenaCore
+internal import SerenaRuntime
 
 @AppActor
 @Observable
@@ -38,7 +38,7 @@ private struct WeakDirtyTrackerRef {
 ///
 /// Backed by an internal `@Observable` box so reading `wrappedValue` inside an `ObservedSubtree`
 /// invalidates only the observing subtree when focus changes.
-public final class FocusBindingStore<Value: Hashable & Sendable> {
+package final class FocusBindingStore<Value: Hashable & Sendable> {
   private let initialValue: Value
   private let unfocusedValue: Value
 
@@ -51,28 +51,28 @@ public final class FocusBindingStore<Value: Hashable & Sendable> {
   @AppActor
   private var trackers: [WeakDirtyTrackerRef] = []
 
-  public init(initialValue: Value, unfocusedValue: Value) {
+  package init(initialValue: Value, unfocusedValue: Value) {
     self.initialValue = initialValue
     self.unfocusedValue = unfocusedValue
     self.programmaticVersion = (initialValue != unfocusedValue) ? 1 : 0
   }
 
-  public convenience init() where Value == Bool {
+  package convenience init() where Value == Bool {
     self.init(initialValue: false, unfocusedValue: false)
   }
 
-  public convenience init<Wrapped: Hashable & Sendable>() where Value == Wrapped? {
+  package convenience init<Wrapped: Hashable & Sendable>() where Value == Wrapped? {
     self.init(initialValue: nil, unfocusedValue: nil)
   }
 
   /// Binding projection usable with `.focused(_:equals:)` or `.focused(_:)`.
-  public var binding: FocusState<Value>.Binding {
+  package var binding: FocusState<Value>.Binding {
     FocusState<Value>.Binding(store: self)
   }
 
   /// Live focus value tracked via SE-0506 `Observation` on `@AppActor`.
   @AppActor
-  public var value: Value {
+  package var value: Value {
     get { ensureBox().value }
     set { setProgrammatically(newValue) }
   }
@@ -157,10 +157,10 @@ extension FocusBindingStore: AnyFocusBindingStore {
 public struct FocusState<Value: Hashable & Sendable> {
   /// Lightweight projection passed to `.focused(_:equals:)` and `.focused(_:)`.
   public struct Binding {
-    public let store: FocusBindingStore<Value>
+    package let store: FocusBindingStore<Value>
   }
 
-  public let store: FocusBindingStore<Value>
+  package let store: FocusBindingStore<Value>
 
   public init() where Value == Bool {
     self.store = FocusBindingStore(initialValue: false, unfocusedValue: false)
@@ -178,7 +178,7 @@ public struct FocusState<Value: Hashable & Sendable> {
     self.store = FocusBindingStore(initialValue: wrappedValue, unfocusedValue: nil)
   }
 
-  public init(store: FocusBindingStore<Value>) {
+  package init(store: FocusBindingStore<Value>) {
     self.store = store
   }
 
@@ -197,16 +197,16 @@ public struct FocusState<Value: Hashable & Sendable> {
 
 /// Modifier view attaching two-way focus synchronization between a lowered node and a
 /// `FocusBindingStore`.
-public struct FocusModifierView<
+package struct FocusModifierView<
   Content: View,
   Value: Hashable & Sendable
 >: PrimitiveView, ViewLowerable {
-  public let binding: FocusState<Value>.Binding
-  public let matchValue: Value
-  public let provenance: SourceProvenance
-  public let content: Content
+  package let binding: FocusState<Value>.Binding
+  package let matchValue: Value
+  package let provenance: SourceProvenance
+  package let content: Content
 
-  public init(
+  package init(
     binding: FocusState<Value>.Binding,
     equals matchValue: Value,
     fileID: StaticString = #fileID,
@@ -282,7 +282,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> FocusModifierView<Self, Value> {
+  ) -> some View {
     FocusModifierView(
       binding: binding,
       equals: value,
@@ -302,7 +302,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> FocusModifierView<Self, Value?> {
+  ) -> some View {
     FocusModifierView(
       binding: binding,
       equals: .some(value),
@@ -320,7 +320,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> FocusModifierView<Self, Bool> {
+  ) -> some View {
     FocusModifierView(
       binding: binding,
       equals: true,

@@ -1,10 +1,10 @@
 # Agent inspection, macros, and MCP
 
-Inspect, drive, profile, and verify Serena applications deterministically using built-in CLI flags, the live `SerenaInspector` Unix domain socket JSON-RPC daemon, Swift macros, `serena dev`, and the `serena mcp` stdio bridge.
+Inspect, drive, profile, and verify Serena applications deterministically using the opt-in `SerenaTooling`, `SerenaInspector`, and `SerenaMacros` products together with `serena dev` and the `serena mcp` stdio bridge.
 
 ## Deterministic headless CLI verification
 
-Every executable launched through `SerenaAppRunner` accepts `CLIArgs` flags for repeatable capture, input replay, and scene discovery:
+Add `.product(name: "SerenaTooling", package: "serena")` alongside `Serena` to launch applications with `SerenaAppRunner`. Every executable launched through `SerenaAppRunner` accepts `CLIArgs` flags for repeatable capture, input replay, and scene discovery:
 
 | Flag | Purpose |
 | --- | --- |
@@ -90,6 +90,8 @@ Example request and response over the Unix domain socket:
 
 ```swift
 import Serena
+import SerenaInspector
+import SerenaMacros
 
 struct PanelKnobs: Sendable {
   @SerenaKnob(id: "panel.radius", min: 4, max: 28, label: "Card Radius")

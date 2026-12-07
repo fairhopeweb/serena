@@ -26,11 +26,11 @@ let coreSwiftSettings: [SwiftSetting] = [
 #endif
 
 #if os(macOS)
-  let cSerenaSDL3BridgeSources: [String] = ["serena_sdl3_bridge.c", "serena_mac_scroll.m"]
-  let cSerenaSDL3BridgeExclude: [String] = ["serena_mac_scroll_stub.c"]
+  let cSerenaMacScrollSources: [String] = ["serena_mac_scroll.m"]
+  let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll_stub.c"]
 #else
-  let cSerenaSDL3BridgeSources: [String] = ["serena_sdl3_bridge.c", "serena_mac_scroll_stub.c"]
-  let cSerenaSDL3BridgeExclude: [String] = ["serena_mac_scroll.m"]
+  let cSerenaMacScrollSources: [String] = ["serena_mac_scroll_stub.c"]
+  let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll.m"]
 #endif
 
 let package = Package(
@@ -48,15 +48,6 @@ let package = Package(
     .library(name: "SerenaMotion", targets: ["SerenaMotion"]),
     .library(name: "SerenaLayout", targets: ["SerenaLayout"]),
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
-    .library(name: "SerenaRef", targets: ["SerenaRef"]),
-    .library(name: "SerenaMetal", targets: ["SerenaMetal"]),
-    .library(name: "SerenaGPU", targets: ["SerenaGPU"]),
-    .library(name: "SerenaText", targets: ["SerenaText"]),
-    .library(name: "SerenaImage", targets: ["SerenaImage"]),
-    .library(name: "SerenaRuntime", targets: ["SerenaRuntime"]),
-    .library(name: "SerenaA11y", targets: ["SerenaA11y"]),
-    .library(name: "SerenaEdit", targets: ["SerenaEdit"]),
-    .library(name: "SerenaHost", targets: ["SerenaHost"]),
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
     .library(name: "SerenaKit", targets: ["SerenaKit"]),
     .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
@@ -94,7 +85,8 @@ let package = Package(
   dependencies: [
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.105.0"),
     .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.13.0"),
-    .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0"),
+    .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0", traits: []),
+    .package(url: "https://github.com/apple/swift-system.git", from: "1.9.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
     .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
@@ -208,6 +200,7 @@ let package = Package(
     ),
     .target(
       name: "CSerenaFonts",
+      exclude: ["fonts"],
       publicHeadersPath: "include"
     ),
     .target(
@@ -300,8 +293,6 @@ let package = Package(
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
         )
       ],
-      exclude: cSerenaSDL3BridgeExclude,
-      sources: cSerenaSDL3BridgeSources,
       publicHeadersPath: "include",
       linkerSettings: [
         .linkedFramework("Cocoa", .when(platforms: [.macOS])),
@@ -336,12 +327,27 @@ let package = Package(
       ]
     ),
     .target(
+      name: "CSerenaMacScroll",
+      exclude: cSerenaMacScrollExclude,
+      sources: cSerenaMacScrollSources,
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS])),
+      ]
+    ),
+    .target(
       name: "SerenaHost",
       dependencies: [
         "CSDL3",
         .target(
           name: "CSerenaSDL3Bridge",
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
+        ),
+        .target(
+          name: "CSerenaMacScroll",
+          condition: .when(platforms: [.macOS])
         ),
         "SerenaCore",
         "SerenaLayout",
@@ -442,6 +448,7 @@ let package = Package(
         "SerenaMacros",
         "SerenaInspector",
         .product(name: "Subprocess", package: "swift-subprocess"),
+        .product(name: "SystemPackage", package: "swift-system"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "Logging", package: "swift-log"),
       ],
@@ -481,7 +488,6 @@ let package = Package(
         "SerenaMotion",
         "SerenaLayout",
         "SerenaRender",
-        "SerenaRef",
         "SerenaGPU",
         "SerenaText",
         "SerenaImage",
@@ -491,10 +497,6 @@ let package = Package(
         "SerenaHost",
         "SerenaUI",
         "SerenaKit",
-        "SerenaMacros",
-        "SerenaInspector",
-        "SerenaTooling",
-        "SerenaPerf",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -525,13 +527,13 @@ let package = Package(
     ),
     .executableTarget(
       name: "SerenaShowcase",
-      dependencies: ["Serena"],
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector", "SerenaMacros"],
       path: "Examples/SerenaShowcase",
       swiftSettings: coreSwiftSettings
     ),
     .executableTarget(
       name: "SerenaAgentWorkspace",
-      dependencies: ["Serena"],
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector", "SerenaMacros"],
       path: "Examples/SerenaAgentWorkspace",
       swiftSettings: coreSwiftSettings
     ),
@@ -539,9 +541,13 @@ let package = Package(
       name: "SerenaStudio",
       dependencies: [
         "Serena",
+        "SerenaTooling",
+        "SerenaInspector",
+        "SerenaMacros",
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "Subprocess", package: "swift-subprocess"),
+        .product(name: "SystemPackage", package: "swift-system"),
       ],
       path: "Examples/SerenaStudio",
       swiftSettings: coreSwiftSettings
@@ -555,11 +561,6 @@ let package = Package(
 
     // MARK: - Swift Testing suites & executable architecture spikes
 
-    .target(
-      name: "SerenaTestSupport",
-      path: "Tests/SerenaTestSupport",
-      swiftSettings: coreSwiftSettings
-    ),
     .testTarget(
       name: "SerenaCoreTests",
       dependencies: ["SerenaCore"],
@@ -593,7 +594,6 @@ let package = Package(
         "SerenaRender",
         "SerenaMotion",
         "SerenaCore",
-        "SerenaTestSupport",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -632,7 +632,6 @@ let package = Package(
         "SerenaLayout",
         "SerenaMotion",
         "SerenaCore",
-        "SerenaTestSupport",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -648,7 +647,14 @@ let package = Package(
     ),
     .testTarget(
       name: "SerenaHostTests",
-      dependencies: ["SerenaHost", "SerenaGPU", "SerenaRuntime", "SerenaLayout", "SerenaCore"],
+      dependencies: [
+        "SerenaHost",
+        "CSDL3",
+        "SerenaGPU",
+        "SerenaRuntime",
+        "SerenaLayout",
+        "SerenaCore",
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
@@ -705,6 +711,7 @@ let package = Package(
         "SerenaRuntime",
         "SerenaRef",
         "SerenaCore",
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
@@ -724,6 +731,9 @@ let package = Package(
         "SerenaGPU",
         "SerenaRef",
         "SerenaCore",
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "Subprocess", package: "swift-subprocess"),
+        .product(name: "SystemPackage", package: "swift-system"),
       ],
       swiftSettings: coreSwiftSettings
     ),

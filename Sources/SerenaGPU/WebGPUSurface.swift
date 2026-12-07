@@ -489,7 +489,7 @@ public struct GPUSurfaceTarget: ~Copyable {
   }
 
   internal let storage: Storage
-  internal private(set) var presentMode: SurfacePresentMode
+  package private(set) var presentMode: SurfacePresentMode
 
   internal init(
     context: WebGPUContext,

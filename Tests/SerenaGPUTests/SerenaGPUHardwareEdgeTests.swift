@@ -6,13 +6,14 @@ import Testing
 
 @Suite("SerenaGPU Real WebGPU Lifecycle, Advanced Layers & Contracts")
 struct SerenaGPUHardwareEdgeTests {
-  @Test("Multi-frame lifecycle: resize, partial damage parity, steady skip & CPU fallback")
+  @Test(
+    "Multi-frame lifecycle: resize, partial damage parity, steady skip & CPU fallback",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func multiFrameLifecycleAndPartialDamage() throws {
     let clear = SIMD4<Float>(0.08, 0.10, 0.14, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 160, height: 120, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 160, height: 120, clearColor: clear)
     var ref = SerenaRefBackend(width: 160, height: 120, clearColor: clear)
 
     var scene: [GPUInstance] = [
@@ -74,13 +75,14 @@ struct SerenaGPUHardwareEdgeTests {
     #expect(d7.maxChannelDelta == 0)
   }
 
-  @Test("Additive layers, hole cutouts, nested layers, and cached VRAM layers match SerenaRef")
+  @Test(
+    "Additive layers, hole cutouts, nested layers, and cached VRAM layers match SerenaRef",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func advancedLayerModesAndCacheReuse() throws {
     let clear = SIMD4<Float>(0.05, 0.05, 0.07, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 200, height: 140, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
     let cacheKey = LayerCacheKey(nodeID: 77, signature: 1_001)
@@ -147,13 +149,14 @@ struct SerenaGPUHardwareEdgeTests {
     }
   }
 
-  @Test("Pinned Windfoil pipelines execute on real GPU and match SerenaRef")
+  @Test(
+    "Pinned Windfoil pipelines execute on real GPU and match SerenaRef",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func pinnedPipelinesHardwareParity() throws {
     let clear = SIMD4<Float>(0.04, 0.06, 0.09, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 200, height: 140, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
     let (outlines, squareRec, _) = HardwareTestEnv.makeOutlineStore()
@@ -192,13 +195,14 @@ struct SerenaGPUHardwareEdgeTests {
     #expect(dPinned.maxChannelDelta <= 2)
   }
 
-  @Test("Multi-page glyph/image atlases and srgbBlend mode match SerenaRef on real GPU")
+  @Test(
+    "Multi-page glyph/image atlases and srgbBlend mode match SerenaRef on real GPU",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func multiPageAtlasesAndSRGBBlendParity() throws {
     let clear = SIMD4<Float>(0.04, 0.06, 0.09, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 200, height: 140, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
     let g0 = HardwareTestEnv.makeTestGlyphPage(width: 32, height: 32, radius: 5.5)
@@ -242,9 +246,8 @@ struct SerenaGPUHardwareEdgeTests {
     #expect(dSRGB.maxChannelDelta <= 2)
   }
 
-  @Test("Repeated GPU lifecycle teardown, execution modes & CWebGPU-free surface error contracts")
-  func teardownCyclesAndSurfaceContracts() throws {
-    // Reference-only mode must cleanly reject hardware-only calls.
+  @Test("Reference-only execution mode rejects hardware-only shader and surface calls")
+  func referenceOnlyRejectsHardwareCalls() throws {
     let refOnly = try SerenaGPUBackend(width: 32, height: 32, executionMode: .referenceOnly)
     #expect(refOnly.isUsingHardwareGPU == false)
     #expect(refOnly.activeAdapterInfo == nil)
@@ -256,14 +259,18 @@ struct SerenaGPUHardwareEdgeTests {
         descriptor: .metalLayer(NativeSurfaceHandle(bitPattern: 0)), width: 32, height: 32
       )
     }
+  }
 
+  @Test(
+    "Repeated GPU lifecycle teardown & CWebGPU-free surface error contracts",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
+  func teardownCyclesAndSurfaceContracts() throws {
     // Repeated create -> render -> destroy cycles on real GPU verify deterministic teardown.
     let scene = [GPUInstance.roundedRect(rect: SIMD4(4, 4, 24, 24), radius: 6, fill: .white)]
     let globals = GlobalsUniform(viewport: SIMD2(32, 32))
     for _ in 0..<4 {
-      guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32) else {
-        return
-      }
+      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
       try gpu.submit(globals: globals, instances: scene.span)
       #expect(gpu.framebuffer.pixel(x: 16, y: 16) == .white)
       // Null native surface handle fails safely with `.surfaceError` without crashing.

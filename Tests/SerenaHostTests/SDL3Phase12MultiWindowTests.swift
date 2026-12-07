@@ -387,8 +387,6 @@ extension SDL3LiveIntegrationTests {
 
   @Test("Live multi-window SDL3EventRouter routes pushed SDL events from A poll to B without loss")
   func liveMultiWindowRoutingWithDummyDriver() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let hostA = try SDL3WindowHost(
       config: WindowConfig(title: "Window A", width: 640.0, height: 480.0, visible: false),
       videoDriverOverride: "dummy"
@@ -438,8 +436,6 @@ extension SDL3LiveIntegrationTests {
 
   @Test("Live multi-window inbox unblocks waitEvents immediately and fans out global quit")
   func liveMultiWindowInboxWaitAndGlobalQuit() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let hostA = try SDL3WindowHost(
       config: WindowConfig(title: "Wait A", width: 400.0, height: 300.0, visible: false),
       videoDriverOverride: "dummy"

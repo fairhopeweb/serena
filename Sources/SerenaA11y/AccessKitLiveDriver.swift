@@ -24,8 +24,7 @@ public struct AccessKitIncomingAction: Sendable, Equatable {
 public typealias AccessKitActionCallback = @Sendable (AccessKitIncomingAction) -> Void
 
 /// Canonical `accesskit-c` (`accesskit_action`) raw action codes for C-ABI translation.
-@frozen
-public enum AccessKitCActionCode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable,
+package enum AccessKitCActionCode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable,
   CaseIterable
 {
   case click = 0
@@ -42,28 +41,27 @@ public enum AccessKitCActionCode: UInt32, BitwiseCopyable, Sendable, Equatable, 
 }
 
 /// Detailed `accesskit-c` builder and platform-adapter symbol presence inventory.
-@frozen
-public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
-  public let hasNodeNew: Bool
-  public let hasNodeSetLabel: Bool
-  public let hasNodePushChild: Bool
-  public let hasNodeSetBounds: Bool
-  public let hasNodeAddAction: Bool
-  public let hasNodeSetValue: Bool
-  public let hasNodeSetDisabled: Bool
-  public let hasTreeNew: Bool
-  public let hasTreeUpdateWithCapacityAndFocus: Bool
-  public let hasTreeUpdatePushNode: Bool
-  public let hasTreeUpdateSetTree: Bool
-  public let hasTreeUpdateFree: Bool
-  public let hasActionRequestFree: Bool
-  public let hasPlatformAdapterNew: Bool
-  public let hasPlatformAdapterUpdateIfActive: Bool
-  public let hasPlatformAdapterFree: Bool
-  public let hasPlatformQueuedEventsRaise: Bool
-  public let requiresPlatformQueuedEventsRaise: Bool
+package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
+  package let hasNodeNew: Bool
+  package let hasNodeSetLabel: Bool
+  package let hasNodePushChild: Bool
+  package let hasNodeSetBounds: Bool
+  package let hasNodeAddAction: Bool
+  package let hasNodeSetValue: Bool
+  package let hasNodeSetDisabled: Bool
+  package let hasTreeNew: Bool
+  package let hasTreeUpdateWithCapacityAndFocus: Bool
+  package let hasTreeUpdatePushNode: Bool
+  package let hasTreeUpdateSetTree: Bool
+  package let hasTreeUpdateFree: Bool
+  package let hasActionRequestFree: Bool
+  package let hasPlatformAdapterNew: Bool
+  package let hasPlatformAdapterUpdateIfActive: Bool
+  package let hasPlatformAdapterFree: Bool
+  package let hasPlatformQueuedEventsRaise: Bool
+  package let requiresPlatformQueuedEventsRaise: Bool
 
-  public static let empty = Self(
+  package static let empty = Self(
     hasNodeNew: false,
     hasNodeSetLabel: false,
     hasNodePushChild: false,
@@ -85,7 +83,7 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   )
 
   /// True only when all 12 required node and tree builder C symbols are resolved.
-  public var hasAllBuilderSymbols: Bool {
+  package var hasAllBuilderSymbols: Bool {
     hasNodeNew && hasNodeSetLabel && hasNodePushChild && hasNodeSetBounds && hasNodeAddAction
       && hasNodeSetValue && hasNodeSetDisabled && hasTreeNew
       && hasTreeUpdateWithCapacityAndFocus && hasTreeUpdatePushNode && hasTreeUpdateSetTree
@@ -94,18 +92,18 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 
   /// True only when all platform adapter lifecycle hooks (`new`/`update_if_active`/`free` and
   /// `queued_events_raise` where required by the OS) exist.
-  public var hasAllPlatformAdapterSymbols: Bool {
+  package var hasAllPlatformAdapterSymbols: Bool {
     hasPlatformAdapterNew && hasPlatformAdapterUpdateIfActive && hasPlatformAdapterFree
       && (!requiresPlatformQueuedEventsRaise || hasPlatformQueuedEventsRaise)
   }
 
   /// True only when builder symbols, `accesskit_action_request_free`, and OS platform adapter hooks
   /// are all resolved.
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasAllBuilderSymbols && hasActionRequestFree && hasAllPlatformAdapterSymbols
   }
 
-  public init(
+  package init(
     hasNodeNew: Bool,
     hasNodeSetLabel: Bool,
     hasNodePushChild: Bool,
@@ -156,8 +154,8 @@ public final class AccessKitLiveDriver: Sendable {
   }
 
   public let loadedPath: String?
-  public let probedCandidates: [String]
-  public let symbols: AccessKitLiveSymbolTable
+  package let probedCandidates: [String]
+  package let symbols: AccessKitLiveSymbolTable
 
   internal let nativeOpLock: AccessKitNativeOpCoordinator
   private let callbackState: Mutex<CallbackState>
@@ -308,7 +306,7 @@ public final class AccessKitLiveDriver: Sendable {
 
 extension AccessKitLiveDriver {
   /// Translates a raw `accesskit-c` action code into a typed `AccessKitIncomingAction`.
-  public func translateActionCode(
+  package func translateActionCode(
     _ rawCode: UInt32,
     targetID: UInt64,
     textValue: String?
@@ -317,7 +315,7 @@ extension AccessKitLiveDriver {
   }
 
   /// Translates a raw `accesskit-c` action code with optional string and numeric payloads.
-  public func translateActionCode(
+  package func translateActionCode(
     _ rawCode: UInt32,
     targetID: UInt64,
     textValue: String?,
@@ -366,7 +364,7 @@ extension AccessKitLiveDriver {
 
   /// Translates a raw `accesskit-c` action code and dispatches it to the registered callback.
   @discardableResult
-  public func dispatchRawAction(
+  package func dispatchRawAction(
     code rawCode: UInt32,
     targetID: UInt64,
     textValue: String? = nil,

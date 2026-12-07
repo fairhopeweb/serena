@@ -1,47 +1,20 @@
+import SerenaLayout
+import Synchronization
 import Testing
 
 @testable import SerenaHost
 
-#if BundledSDL3 && (os(macOS) || os(Linux) || os(Windows))
-  import SerenaLayout
-  import Synchronization
-#endif
-
 @Suite("SDL3 Bundled Static Loader")
 struct SDL3BundledTests {
-  @Test("Bundled static libSDL3.a probes as <bundled:SDL3> without external dylibs")
-  func bundledStaticProbeAndLoader() throws {
+  static var isBundledStaticActiveWithoutEnvOverride: Bool {
+    SDL3LibraryBox.isBundledStaticAvailable
+      && (SDL3LibraryDiscovery.envString("SERENA_SDL3_LIB")?.isEmpty ?? true)
+  }
+
+  @Test("Bundled static SDL3 availability matches BundledSDL3 trait")
+  func bundledStaticAvailabilityMatchesTrait() {
     #if BundledSDL3 && (os(macOS) || os(Linux) || os(Windows))
       #expect(SDL3LibraryBox.isBundledStaticAvailable == true)
-
-      let hasEnvOverride = !(SDL3LibraryDiscovery.envString("SERENA_SDL3_LIB")?.isEmpty ?? true)
-      if !hasEnvOverride {
-        let probe = SDL3DynamicLoader.probe()
-        #expect(probe.isAvailable == true)
-        #expect(probe.libraryPath == SDL3LibraryBox.bundledLibrarySentinel)
-        #expect(probe.libraryPath == "<bundled:SDL3>")
-        #expect(probe.version?.major == 3)
-        #expect(probe.procTable?.isComplete == true)
-        #expect(probe.procTable?.supportsClipboard == true)
-        #expect(probe.probedCandidates.contains("<bundled:SDL3>"))
-
-        let loader = SDL3DynamicLoader()
-        #expect(loader.isAvailable == true)
-        #expect(loader.probeResult.libraryPath == "<bundled:SDL3>")
-        #expect(loader.queryVersion()?.major == 3)
-        #expect(loader.hasSymbol("SDL_Init") == true)
-        #expect(loader.hasSymbol("SDL_Quit") == true)
-        #expect(loader.hasSymbol("SDL_CreateWindow") == true)
-        #expect(loader.hasSymbol("") == false)
-        #expect(loader.hasSymbol("SDL_Init\0evil") == false)
-        #expect(loader.hasSymbol("SDL_Serena_Nonexistent_Symbol") == false)
-
-        let (box, procs) = try SDL3LibraryDiscovery.openFirstAvailable()
-        #expect(box.path == "<bundled:SDL3>")
-        #expect(box.hasSymbol("") == false)
-        #expect(box.hasSymbol("SDL_Init\0evil") == false)
-        #expect(SDL3Version(packed: procs.getVersion()).major == 3)
-      }
     #else
       #expect(SDL3LibraryBox.isBundledStaticAvailable == false)
       let box = SDL3LibraryBox(bundledPath: SDL3LibraryBox.bundledLibrarySentinel)
@@ -55,6 +28,38 @@ struct SDL3BundledTests {
       )
       #expect(!merged.contains(SDL3LibraryBox.bundledLibrarySentinel))
     #endif
+  }
+
+  @Test(
+    "Bundled static libSDL3.a probes as <bundled:SDL3> without external dylibs",
+    .enabled(if: SDL3BundledTests.isBundledStaticActiveWithoutEnvOverride)
+  )
+  func bundledStaticProbeAndLoader() throws {
+    let probe = SDL3DynamicLoader.probe()
+    #expect(probe.isAvailable == true)
+    #expect(probe.libraryPath == SDL3LibraryBox.bundledLibrarySentinel)
+    #expect(probe.libraryPath == "<bundled:SDL3>")
+    #expect(probe.version?.major == 3)
+    #expect(probe.procTable?.isComplete == true)
+    #expect(probe.procTable?.supportsClipboard == true)
+    #expect(probe.probedCandidates.contains("<bundled:SDL3>"))
+
+    let loader = SDL3DynamicLoader()
+    #expect(loader.isAvailable == true)
+    #expect(loader.probeResult.libraryPath == "<bundled:SDL3>")
+    #expect(loader.queryVersion()?.major == 3)
+    #expect(loader.hasSymbol("SDL_Init") == true)
+    #expect(loader.hasSymbol("SDL_Quit") == true)
+    #expect(loader.hasSymbol("SDL_CreateWindow") == true)
+    #expect(loader.hasSymbol("") == false)
+    #expect(loader.hasSymbol("SDL_Init\0evil") == false)
+    #expect(loader.hasSymbol("SDL_Serena_Nonexistent_Symbol") == false)
+
+    let (box, procs) = try SDL3LibraryDiscovery.openFirstAvailable()
+    #expect(box.path == "<bundled:SDL3>")
+    #expect(box.hasSymbol("") == false)
+    #expect(box.hasSymbol("SDL_Init\0evil") == false)
+    #expect(SDL3Version(packed: procs.getVersion()).major == 3)
   }
 
   @Test("Negative probe and embedded-NUL paths are rejected without falling back to bundled")
@@ -111,108 +116,110 @@ struct SDL3BundledTests {
     }
   }
 
-  @Test("Tier 1 explicit searchPaths precede Tier 2 bundled static and fall through when absent")
+  @Test(
+    "Tier 1 explicit searchPaths precede Tier 2 bundled static and fall through when absent",
+    .enabled(if: SDL3BundledTests.isBundledStaticActiveWithoutEnvOverride)
+  )
   func tierOrderingWithMissingExplicitOverride() {
-    #if BundledSDL3 && (os(macOS) || os(Linux) || os(Windows))
-      let hasEnvOverride = !(SDL3LibraryDiscovery.envString("SERENA_SDL3_LIB")?.isEmpty ?? true)
-      guard !hasEnvOverride else { return }
+    let probe = SDL3DynamicLoader.probe(
+      searchPaths: ["/nonexistent/override/libSDL3.dylib"],
+      includeDefaultCandidates: true
+    )
+    #expect(probe.isAvailable == true)
+    #expect(probe.libraryPath == "<bundled:SDL3>")
+    #expect(probe.probedCandidates.first == "/nonexistent/override/libSDL3.dylib")
+    let bundledIndex = probe.probedCandidates.firstIndex(of: "<bundled:SDL3>")
+    #expect(bundledIndex == 1)
+  }
 
-      let probe = SDL3DynamicLoader.probe(
-        searchPaths: ["/nonexistent/override/libSDL3.dylib"],
-        includeDefaultCandidates: true
-      )
-      #expect(probe.isAvailable == true)
-      #expect(probe.libraryPath == "<bundled:SDL3>")
-      #expect(probe.probedCandidates.first == "/nonexistent/override/libSDL3.dylib")
-      let bundledIndex = probe.probedCandidates.firstIndex(of: "<bundled:SDL3>")
-      #expect(bundledIndex == 1)
-    #else
-      let merged = SDL3LibraryDiscovery.mergeCandidatePaths(
-        explicit: ["/nonexistent/override/libSDL3.dylib"],
-        includeDefaultCandidates: true,
-        fallback: ["libSDL3.dylib"]
-      )
-      #expect(merged == ["/nonexistent/override/libSDL3.dylib", "libSDL3.dylib"])
-    #endif
+  @Test(
+    "Without BundledSDL3, candidate merge omits the bundled sentinel",
+    .enabled(if: !SDL3LibraryBox.isBundledStaticAvailable)
+  )
+  func tierOrderingWithoutBundledStatic() {
+    let merged = SDL3LibraryDiscovery.mergeCandidatePaths(
+      explicit: ["/nonexistent/override/libSDL3.dylib"],
+      includeDefaultCandidates: true,
+      fallback: ["libSDL3.dylib"]
+    )
+    #expect(merged == ["/nonexistent/override/libSDL3.dylib", "libSDL3.dylib"])
   }
 }
 
-#if BundledSDL3 && (os(macOS) || os(Linux) || os(Windows))
-  extension SDL3LiveIntegrationTests {
-    @Test("Bundled static libSDL3.a runs SDL3WindowHost dummy lifecycle, IME, clipboard, and wake")
-    func bundledStaticDummyWindowLifecycle() async throws {
-      let hasEnvOverride = !(SDL3LibraryDiscovery.envString("SERENA_SDL3_LIB")?.isEmpty ?? true)
-      guard !hasEnvOverride else { return }
+extension SDL3LiveIntegrationTests {
+  @Test(
+    "Bundled static libSDL3.a runs SDL3WindowHost dummy lifecycle, IME, clipboard, and wake",
+    .enabled(if: SDL3BundledTests.isBundledStaticActiveWithoutEnvOverride)
+  )
+  func bundledStaticDummyWindowLifecycle() async throws {
+    let host = try SDL3WindowHost(
+      config: WindowConfig(
+        title: "Bundled Static Host",
+        width: 640.0,
+        height: 480.0,
+        visible: false
+      ),
+      videoDriverOverride: "dummy"
+    )
+    defer { host.close() }
 
-      let host = try SDL3WindowHost(
-        config: WindowConfig(
-          title: "Bundled Static Host",
-          width: 640.0,
-          height: 480.0,
-          visible: false
-        ),
-        videoDriverOverride: "dummy"
-      )
-      defer { host.close() }
+    let activePath = host.state.withLock { $0.driver?.libraryPath }
+    #expect(activePath == "<bundled:SDL3>")
+    #expect(host.videoDriverName == "dummy")
+    #expect(host.sdlVersion.major == 3)
+    #expect(host.windowState.isOpen == true)
+    #expect(host.windowState.width == 640.0)
+    #expect(host.windowState.height == 480.0)
+    #expect(host.windowState.pixelWidth >= 640)
+    #expect(host.windowState.pixelHeight >= 480)
 
-      let activePath = host.state.withLock { $0.driver?.libraryPath }
-      #expect(activePath == "<bundled:SDL3>")
-      #expect(host.videoDriverName == "dummy")
-      #expect(host.sdlVersion.major == 3)
-      #expect(host.windowState.isOpen == true)
-      #expect(host.windowState.width == 640.0)
-      #expect(host.windowState.height == 480.0)
-      #expect(host.windowState.pixelWidth >= 640)
-      #expect(host.windowState.pixelHeight >= 480)
+    host.setTitle("Bundled Static Renamed")
+    #expect(host.windowState.title == "Bundled Static Renamed")
 
-      host.setTitle("Bundled Static Renamed")
-      #expect(host.windowState.title == "Bundled Static Renamed")
+    host.startTextInput()
+    host.setTextInputArea(
+      rect: LayoutRect(x: 12.0, y: 18.0, width: 200.0, height: 28.0),
+      cursorOffset: 8
+    )
+    host.stopTextInput()
 
-      host.startTextInput()
-      host.setTextInputArea(
-        rect: LayoutRect(x: 12.0, y: 18.0, width: 200.0, height: 28.0),
-        cursorOffset: 8
-      )
-      host.stopTextInput()
+    host.clipboard.writePlainText("bundled-sdl3-clipboard")
+    host.syncClipboardOnMainThread()
+    #expect(host.clipboard.readPlainText() == "bundled-sdl3-clipboard")
+    host.clipboard.clear()
+    host.syncClipboardOnMainThread()
+    #expect(host.clipboard.read() == nil)
 
-      host.clipboard.writePlainText("bundled-sdl3-clipboard")
-      host.syncClipboardOnMainThread()
-      #expect(host.clipboard.readPlainText() == "bundled-sdl3-clipboard")
-      host.clipboard.clear()
-      host.syncClipboardOnMainThread()
-      #expect(host.clipboard.read() == nil)
-
-      let wake = host.wakeHandle
-      let clock = ContinuousClock()
-      let start = clock.now
-      let wakeTask = Task.detached {
-        try? await Task.sleep(for: .milliseconds(15))
-        wake.wake()
-      }
-      let events = host.waitEvents(timeoutMilliseconds: 2_000)
-      let elapsed = clock.now - start
-      await wakeTask.value
-      #expect(events.isEmpty)
-      #expect(elapsed < .milliseconds(250))
-
-      // Verify overlapping and sequential reopen cleanly cycle SDL_Quit without dlclose.
-      let peer = try SDL3WindowHost(
-        config: WindowConfig(title: "Bundled Peer", width: 320.0, height: 240.0, visible: false),
-        videoDriverOverride: "dummy"
-      )
-      host.close()
-      #expect(host.windowState.isOpen == false)
-      #expect(peer.windowState.isOpen == true)
-      peer.close()
-
-      let reopened = try SDL3WindowHost(
-        config: WindowConfig(title: "Bundled Reopen", width: 512.0, height: 384.0, visible: false),
-        videoDriverOverride: "dummy"
-      )
-      defer { reopened.close() }
-      #expect(reopened.state.withLock { $0.driver?.libraryPath } == "<bundled:SDL3>")
-      #expect(reopened.videoDriverName == "dummy")
-      #expect(reopened.windowState.isOpen == true)
+    let wake = host.wakeHandle
+    let clock = ContinuousClock()
+    let start = clock.now
+    let wakeTask = Task.detached {
+      try? await Task.sleep(for: .milliseconds(15))
+      wake.wake()
     }
+    let events = host.waitEvents(timeoutMilliseconds: 2_000)
+    let elapsed = clock.now - start
+    await wakeTask.value
+    #expect(events.isEmpty)
+    #expect(elapsed < .milliseconds(250))
+
+    // Verify overlapping and sequential reopen cleanly cycle SDL_Quit without dlclose.
+    let peer = try SDL3WindowHost(
+      config: WindowConfig(title: "Bundled Peer", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    host.close()
+    #expect(host.windowState.isOpen == false)
+    #expect(peer.windowState.isOpen == true)
+    peer.close()
+
+    let reopened = try SDL3WindowHost(
+      config: WindowConfig(title: "Bundled Reopen", width: 512.0, height: 384.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    defer { reopened.close() }
+    #expect(reopened.state.withLock { $0.driver?.libraryPath } == "<bundled:SDL3>")
+    #expect(reopened.videoDriverName == "dummy")
+    #expect(reopened.windowState.isOpen == true)
   }
-#endif
+}

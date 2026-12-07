@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaRuntime
+package import SerenaRuntime
 
 /// Declarative reactive UI view protocol evaluated on `@AppActor`.
 public protocol View: SendableMetatype {
@@ -45,30 +45,25 @@ internal protocol ViewLowerable {
 ///
 /// Encodes static call-tree position, tuple indices, conditional branch discriminators, and
 /// explicit dynamic `ForEach` / `VirtualList` keys without allocating path arrays.
-@frozen
-public struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let hash: UInt64
+package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let hash: UInt64
 
   private static let fnvOffsetBasis: UInt64 = 14_695_981_039_346_656_037
-  @usableFromInline
   internal static let fnvPrime: UInt64 = 1_099_511_628_211
 
-  @inlinable
-  public init(rawHash: UInt64 = 14_695_981_039_346_656_037) {
+  package init(rawHash: UInt64 = 14_695_981_039_346_656_037) {
     self.hash = rawHash == 0 ? 1 : rawHash
   }
 
-  public static let root = StructuralPath(rawHash: fnvOffsetBasis)
+  package static let root = StructuralPath(rawHash: fnvOffsetBasis)
 
   /// Mixes a 64-bit integer discriminator (such as a tuple slot or branch tag) into the path.
-  @inlinable
-  public func child(_ index: Int) -> StructuralPath {
+  package func child(_ index: Int) -> StructuralPath {
     child(tag: 0x01, value: UInt64(bitPattern: Int64(index)))
   }
 
   /// Mixes an explicit tag byte and 64-bit payload into the path.
-  @inlinable
-  public func child(tag: UInt8, value: UInt64) -> StructuralPath {
+  package func child(tag: UInt8, value: UInt64) -> StructuralPath {
     var h = mixByte(hash, tag)
     h = mixUInt64(h, value)
     return StructuralPath(rawHash: h)
@@ -76,8 +71,7 @@ public struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Mixes an explicit stable string key (such as `.id(...)` or `ObservedSubtree(id:)`) into
   /// the path using deterministic UTF-8 byte hashing.
-  @inlinable
-  public func child(key: String) -> StructuralPath {
+  package func child(key: String) -> StructuralPath {
     var h = mixByte(hash, 0x02)
     for byte in key.utf8 {
       h = mixByte(h, byte)
@@ -87,7 +81,7 @@ public struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Mixes a dynamic `Hashable` item identifier (e.g. `ForEach` element ID) deterministically.
-  public func child<ID: Hashable>(id: ID) -> StructuralPath {
+  package func child<ID: Hashable>(id: ID) -> StructuralPath {
     if let stringID = id as? String {
       return child(key: stringID)
     }
@@ -101,22 +95,19 @@ public struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Mixes a concrete Swift view type discriminator into the path.
-  public func child<T>(type: T.Type) -> StructuralPath {
+  package func child<T>(type: T.Type) -> StructuralPath {
     child(key: String(reflecting: type))
   }
 
   /// Stable `NodeID` derived directly from this structural path (guaranteed non-zero).
-  @inlinable
-  public var nodeID: NodeID {
+  package var nodeID: NodeID {
     NodeID(hash == 0 ? 1 : hash)
   }
 
-  @inlinable
   internal func mixByte(_ current: UInt64, _ byte: UInt8) -> UInt64 {
     (current ^ UInt64(byte)) &* Self.fnvPrime
   }
 
-  @inlinable
   internal func mixUInt64(_ current: UInt64, _ value: UInt64) -> UInt64 {
     var h = current
     var remaining = value

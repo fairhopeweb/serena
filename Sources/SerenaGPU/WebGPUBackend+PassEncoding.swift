@@ -1,6 +1,6 @@
 import SerenaCore
 public import SerenaRef
-public import SerenaRender
+package import SerenaRender
 
 private struct PassSegment {
   let range: Range<Int>
@@ -77,7 +77,7 @@ extension SerenaGPUBackend {
   }
 
   /// Compares this backend's current `framebuffer` against a `SerenaRefBackend` oracle.
-  public func verifyParity(
+  package func verifyParity(
     against reference: inout SerenaRefBackend,
     channelTolerance: UInt8 = 0
   ) -> PixelDiff {
@@ -85,7 +85,7 @@ extension SerenaGPUBackend {
   }
 
   /// Submits the exact same frame to both `self` and `reference`, returning their `PixelDiff`.
-  public mutating func submitAndVerifyParity(
+  package mutating func submitAndVerifyParity(
     against reference: inout SerenaRefBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,

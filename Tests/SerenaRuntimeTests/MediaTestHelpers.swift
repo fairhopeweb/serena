@@ -1,9 +1,9 @@
 import SerenaCore
+import SerenaGPU
 import SerenaLayout
 import SerenaMotion
 import SerenaRef
 import SerenaRuntime
-import SerenaTestSupport
 import SerenaText
 import Testing
 

@@ -67,21 +67,20 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
 }
 
 /// Resolved `webgpu.h` C ABI function presence snapshot from a dynamically loaded library.
-@frozen
-public struct WebGPUProcTable: BitwiseCopyable, Sendable, Equatable {
-  public let hasCreateInstance: Bool
-  public let hasInstanceRelease: Bool
-  public let hasCreateShaderModule: Bool
-  public let hasCreateRenderPipeline: Bool
-  public let hasCreateBuffer: Bool
-  public let hasQueueSubmit: Bool
+package struct WebGPUProcTable: BitwiseCopyable, Sendable, Equatable {
+  package let hasCreateInstance: Bool
+  package let hasInstanceRelease: Bool
+  package let hasCreateShaderModule: Bool
+  package let hasCreateRenderPipeline: Bool
+  package let hasCreateBuffer: Bool
+  package let hasQueueSubmit: Bool
 
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasCreateInstance && hasInstanceRelease && hasCreateShaderModule
       && hasCreateRenderPipeline && hasCreateBuffer && hasQueueSubmit
   }
 
-  public init(
+  package init(
     hasCreateInstance: Bool,
     hasInstanceRelease: Bool,
     hasCreateShaderModule: Bool,
@@ -99,12 +98,12 @@ public struct WebGPUProcTable: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Result of probing the host for a dynamically loadable `webgpu.h` shared library.
-public struct WebGPUProbeResult: Sendable, Equatable {
-  public let adapterInfo: WebGPUAdapterInfo
-  public let procTable: WebGPUProcTable?
-  public let probedCandidates: [String]
+package struct WebGPUProbeResult: Sendable, Equatable {
+  package let adapterInfo: WebGPUAdapterInfo
+  package let procTable: WebGPUProcTable?
+  package let probedCandidates: [String]
 
-  public init(
+  package init(
     adapterInfo: WebGPUAdapterInfo,
     procTable: WebGPUProcTable?,
     probedCandidates: [String]
@@ -186,9 +185,9 @@ internal final class WebGPULibraryBox: @unchecked Sendable {
 
 /// Owns a resolved `webgpu.h` library provider (bundled static or dynamic `dlopen` handle).
 @safe
-public struct WebGPULoadedLibrary: ~Copyable {
-  public let adapterInfo: WebGPUAdapterInfo
-  public let procTable: WebGPUProcTable
+package struct WebGPULoadedLibrary: ~Copyable {
+  package let adapterInfo: WebGPUAdapterInfo
+  package let procTable: WebGPUProcTable
   internal let libraryBox: WebGPULibraryBox
 }
 
@@ -204,17 +203,17 @@ public struct WebGPULoadedLibrary: ~Copyable {
 ///
 /// When `includeDefaultCandidates == false`, only explicit `searchPaths` are probed.
 @safe
-public enum WebGPUDynamicLoader {
+package enum WebGPUDynamicLoader {
   /// Sentinel `libraryPath` reported when resolving the statically linked bundled `wgpu-native`.
-  public static let bundledLibrarySentinel = WebGPULibraryBox.bundledLibrarySentinel
+  package static let bundledLibrarySentinel = WebGPULibraryBox.bundledLibrarySentinel
 
   /// `true` when `CSerenaWGPUBridge` statically links `wgpu-native` into the current binary.
-  public static var isBundledStaticAvailable: Bool {
+  package static var isBundledStaticAvailable: Bool {
     WebGPULibraryBox.isBundledStaticAvailable
   }
 
   /// Default shared library candidates in priority order.
-  public static var defaultCandidates: [(kind: WebGPUBackendKind, libraryName: String)] {
+  package static var defaultCandidates: [(kind: WebGPUBackendKind, libraryName: String)] {
     #if os(macOS)
       return [
         (.wgpuNative, "libwgpu_native.dylib"),
@@ -236,7 +235,7 @@ public enum WebGPUDynamicLoader {
   }
 
   /// Platform filename for `libwgpu_native`.
-  public static var wgpuNativeLibraryName: String {
+  package static var wgpuNativeLibraryName: String {
     #if os(macOS)
       return "libwgpu_native.dylib"
     #elseif os(Linux) || os(Android)
@@ -249,7 +248,7 @@ public enum WebGPUDynamicLoader {
   }
 
   /// Resolves the first available WebGPU library and returns an owned handle if found.
-  public static func open(
+  package static func open(
     searchPaths: [String] = [],
     includeDefaultCandidates: Bool = true
   ) -> WebGPULoadedLibrary? {
@@ -262,7 +261,7 @@ public enum WebGPUDynamicLoader {
   }
 
   /// Probes the host without retaining a handle, returning `.softwareReference` if none found.
-  public static func probe(
+  package static func probe(
     searchPaths: [String] = [],
     includeDefaultCandidates: Bool = true
   ) -> WebGPUProbeResult {

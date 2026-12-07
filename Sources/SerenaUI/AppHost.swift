@@ -142,17 +142,17 @@ public final class SerenaAppHost<Root: View> {
   public var needsCommit: Bool { subtreeCache.tracker.hasAnyDirty }
 
   /// Returns `needsPresent` and clears the flag.
-  public func consumeNeedsPresent() -> Bool {
+  package func consumeNeedsPresent() -> Bool {
     let pending = needsPresent
     needsPresent = false
     return pending
   }
 
   /// Total number of `ObservedSubtree` evaluations executed across all commits.
-  public var subtreeEvaluationCount: Int { subtreeCache.totalSubtreeEvaluations }
+  package var subtreeEvaluationCount: Int { subtreeCache.totalSubtreeEvaluations }
 
   /// Number of times the `ObservedSubtree` with explicit `id` was evaluated.
-  public func evaluationCount(forSubtree id: String) -> Int {
+  package func evaluationCount(forSubtree id: String) -> Int {
     subtreeCache.evaluationCountByDebugID[id] ?? 0
   }
 
@@ -172,14 +172,14 @@ public final class SerenaAppHost<Root: View> {
 
   /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
   /// or clearing pending `needsCommit` state.
-  public func lowerDescriptor() -> NodeDescriptor {
+  package func lowerDescriptor() -> NodeDescriptor {
     evaluateAndLowerRoot(commitMode: false).descriptor
   }
 
   /// Synchronously evaluates `root` (reusing clean SE-0506 `ObservedSubtree` caches), computes
   /// layout and text shaping, updates `SemanticTree` + `FocusStateMachine`, and produces a linear
   /// `SceneCommit` ready to transfer to `@RenderActor`.
-  public func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
+  package func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
     let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
     if externalEpoch != lastExternalInvalidationEpoch {

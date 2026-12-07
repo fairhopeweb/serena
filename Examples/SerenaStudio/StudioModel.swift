@@ -1,5 +1,7 @@
 import Observation
 import Serena
+import SerenaInspector
+import SerenaMacros
 
 /// Live-tunable Studio layout & editor parameters exposed to JSON-RPC inspector via `@SerenaKnob`.
 struct StudioKnobs: Sendable {

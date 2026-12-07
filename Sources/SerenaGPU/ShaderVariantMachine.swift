@@ -1,24 +1,21 @@
-public import SerenaCore
-public import SerenaRender
+package import SerenaCore
+package import SerenaRender
 
 /// Provenance of a compiled Windfoil shader pipeline.
-@frozen
-public enum ShaderSourceKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum ShaderSourceKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case precompiled = 0
   case compiledWGSL = 1
 }
 
 /// What text layout/shaping can expect from the active renderer's outline shader support.
-@frozen
-public enum OutlineSupport: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum OutlineSupport: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case untried = 0
   case drawn = 1
   case unavailable = 2
 }
 
 /// Active uber-shader variant currently bound for the main frame pass.
-@frozen
-public enum ActiveUberVariant: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum ActiveUberVariant: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case classic = 0
   case windfoil = 1
   case lcdDualSource = 2
@@ -27,8 +24,8 @@ public enum ActiveUberVariant: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 /// Explicit `SerenaCore.StateMachine` governing uber-shader variant transitions (`classic` ->
 /// `buildingWindfoil` -> `windfoil` -> `buildingLCD` -> `lcd`, or `unavailable` fallback) with
 /// strict `Attempt` fencing so stale async shader compilation callbacks are cleanly dropped.
-public enum ShaderVariantMachine: StateMachine {
-  public enum State: Sendable, Equatable {
+package enum ShaderVariantMachine: StateMachine {
+  package enum State: Sendable, Equatable {
     /// `clip.wgsl` + `shader.wgsl` alone, no outline texture binding.
     case classic
     /// Compiling Windfoil asynchronously under `attempt`; optionally chains into LCD if requested.
@@ -42,7 +39,7 @@ public enum ShaderVariantMachine: StateMachine {
     /// Windfoil could not be built on this device; remains Classic until device reset.
     case unavailable(reason: String)
 
-    public var activeVariant: ActiveUberVariant {
+    package var activeVariant: ActiveUberVariant {
       switch self {
       case .classic, .buildingWindfoil, .unavailable:
         return .classic
@@ -53,7 +50,7 @@ public enum ShaderVariantMachine: StateMachine {
       }
     }
 
-    public var outlineSupport: OutlineSupport {
+    package var outlineSupport: OutlineSupport {
       switch self {
       case .classic, .buildingWindfoil:
         return .untried
@@ -64,7 +61,7 @@ public enum ShaderVariantMachine: StateMachine {
       }
     }
 
-    public var activeAttempt: Attempt? {
+    package var activeAttempt: Attempt? {
       switch self {
       case .buildingWindfoil(let attempt, _), .buildingLCD(_, let attempt):
         return attempt
@@ -73,7 +70,7 @@ public enum ShaderVariantMachine: StateMachine {
       }
     }
 
-    public var diagnosticLabel: String {
+    package var diagnosticLabel: String {
       switch self {
       case .classic:
         return "classic"
@@ -93,7 +90,7 @@ public enum ShaderVariantMachine: StateMachine {
     }
   }
 
-  public enum Event: Sendable, Equatable {
+  package enum Event: Sendable, Equatable {
     case outlinesRequested
     case lcdRequested
     case windfoilBuilt(attempt: Attempt, source: ShaderSourceKind)
@@ -103,7 +100,7 @@ public enum ShaderVariantMachine: StateMachine {
     case deviceReset
   }
 
-  public enum Effect: Sendable, Equatable {
+  package enum Effect: Sendable, Equatable {
     case compileWindfoil(attempt: Attempt)
     case adoptWindfoil(source: ShaderSourceKind)
     case fallbackToClassic(reason: String)
@@ -113,7 +110,7 @@ public enum ShaderVariantMachine: StateMachine {
     case resetPipelines
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event
@@ -179,39 +176,34 @@ public enum ShaderVariantMachine: StateMachine {
 }
 
 /// Pipeline choice for a contiguous instance draw run.
-@frozen
-public enum PipelineChoice: BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum PipelineChoice: BitwiseCopyable, Sendable, Equatable, Hashable {
   case generalUber
   case pinned(PrimitiveKind)
 }
 
 /// Contiguous instance subrange paired with the pipeline selected to draw it.
-@frozen
-public struct PinnedDrawRun: BitwiseCopyable, Sendable, Equatable {
-  public let start: Int
-  public let end: Int
-  public let pipeline: PipelineChoice
+package struct PinnedDrawRun: BitwiseCopyable, Sendable, Equatable {
+  package let start: Int
+  package let end: Int
+  package let pipeline: PipelineChoice
 
-  @inlinable
-  public init(start: Int, end: Int, pipeline: PipelineChoice) {
+  package init(start: Int, end: Int, pipeline: PipelineChoice) {
     self.start = start
     self.end = end
     self.pipeline = pipeline
   }
 
-  @inlinable
-  public var range: Range<Int> { start..<end }
+  package var range: Range<Int> { start..<end }
 
-  @inlinable
-  public var count: Int { max(end - start, 0) }
+  package var count: Int { max(end - start, 0) }
 }
 
 /// Result of Rune's `fewRuns` heuristic for a draw span.
-public enum SpanDrawPlan: Sendable, Equatable {
+package enum SpanDrawPlan: Sendable, Equatable {
   case singleUber(Range<Int>)
   case pinnedRuns([PinnedDrawRun])
 
-  public var drawCallCount: Int {
+  package var drawCallCount: Int {
     switch self {
     case .singleUber(let range):
       return range.isEmpty ? 0 : 1
@@ -220,7 +212,7 @@ public enum SpanDrawPlan: Sendable, Equatable {
     }
   }
 
-  public var usesPinnedSplit: Bool {
+  package var usesPinnedSplit: Bool {
     if case .pinnedRuns = self {
       return true
     }
@@ -230,21 +222,19 @@ public enum SpanDrawPlan: Sendable, Equatable {
 
 /// Rune's `fewRuns` heuristic deciding when to split homogeneous `.rect`/`.shadow`/`.glyph` spans
 /// onto kind-pinned fragment pipelines vs drawing one call with the general uber pipeline.
-public enum PinnedSpanPlanner {
+package enum PinnedSpanPlanner {
   /// Maximum number of homogeneous runs before pipeline switching outweighs smaller shaders.
-  public static let maxRuns = 64
+  package static let maxRuns = 64
   /// Minimum average instances per run required to justify splitting multi-run spans.
-  public static let minAverageRunLength = 8
+  package static let minAverageRunLength = 8
 
   /// Returns whether `kind` has a dedicated pinned fragment pipeline.
-  @inlinable
-  public static func isPinnedKind(_ kind: PrimitiveKind) -> Bool {
+  package static func isPinnedKind(_ kind: PrimitiveKind) -> Bool {
     kind == .rect || kind == .shadow || kind == .glyph
   }
 
   /// Decodes the `PrimitiveKind` discriminant stored in `instance.params.y`.
-  @inlinable
-  public static func decodeKind(_ instance: GPUInstance) -> PrimitiveKind? {
+  package static func decodeKind(_ instance: GPUInstance) -> PrimitiveKind? {
     let raw = instance.params.y
     guard raw.isFinite && raw >= 0.0 && raw <= 255.0 else { return nil }
     let rounded = Int((raw + 0.5).rounded(.down))
@@ -254,7 +244,7 @@ public enum PinnedSpanPlanner {
 
   /// Rune's `few_runs` predicate over an instance `Span`: true for a single homogeneous run, or
   /// `runs <= maxRuns && runs * minAverageRunLength <= span.count`.
-  public static func fewRuns(instances: Span<GPUInstance>, range: Range<Int>) -> Bool {
+  package static func fewRuns(instances: Span<GPUInstance>, range: Range<Int>) -> Bool {
     let lo = min(max(range.lowerBound, 0), instances.count)
     let hi = min(max(range.upperBound, lo), instances.count)
     let len = hi - lo
@@ -277,7 +267,7 @@ public enum PinnedSpanPlanner {
   }
 
   /// Splits `range` into contiguous runs of equal `PrimitiveKind`.
-  public static func kindRuns(
+  package static func kindRuns(
     instances: Span<GPUInstance>,
     range: Range<Int>
   ) -> [(kind: PrimitiveKind?, range: Range<Int>)] {
@@ -300,7 +290,7 @@ public enum PinnedSpanPlanner {
   }
 
   /// Plans either a single general uber draw or kind-pinned sub-runs for `range`.
-  public static func plan(
+  package static func plan(
     instances: Span<GPUInstance>,
     range: Range<Int>,
     pinnedAvailable: Bool = true,

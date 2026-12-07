@@ -20,9 +20,12 @@ struct SerenaGPUHardwareReviewTests {
     #expect(WGPUStringBridge.decodeForTesting(nil, useStrlenSentinel: false) == "")
   }
 
-  @Test("All 6 NativeSurfaceDescriptor null handles & invalid texture/surface bounds reject safely")
+  @Test(
+    "All 6 NativeSurfaceDescriptor null handles & invalid texture/surface bounds reject safely",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func surfaceDescriptorsNullAndBoundsGuards() throws {
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32) else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
     let nullHandle = NativeSurfaceHandle(bitPattern: 0)
     let descriptors: [NativeSurfaceDescriptor] = [
       .metalLayer(nullHandle),
@@ -82,11 +85,13 @@ struct SerenaGPUHardwareReviewTests {
 
   // MARK: - 2. Non-64-Multiple Viewports & Empty Instance Stream
 
-  @Test("Non-64-multiple viewports (1x1, 3x5, 63x1, 65x3) and empty instance list match SerenaRef")
+  @Test(
+    "Non-64-multiple viewports (1x1, 3x5, 63x1, 65x3) and empty instance list match SerenaRef",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func non64MultipleViewportsAndEmptyScene() throws {
     let clear = SIMD4<Float>(0.18, 0.32, 0.55, 1.0)
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
     var ref = SerenaRefBackend(width: 1, height: 1, clearColor: clear)
 
     let sizes = [(1, 1), (3, 5), (63, 1), (65, 3)]
@@ -124,13 +129,14 @@ struct SerenaGPUHardwareReviewTests {
 
   // MARK: - 3. Non-Finite clearColor & Primitive Sanitization
 
-  @Test("NaN/Inf clearColor and non-finite primitive inputs produce zero WGPU validation errors")
+  @Test(
+    "NaN/Inf clearColor and non-finite primitive inputs produce zero WGPU validation errors",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func nonFiniteClearColorAndPrimitiveSanitization() throws {
     let badClear = SIMD4<Float>(.nan, .infinity, -.infinity, .nan)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 48, height: 48, clearColor: badClear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 48, height: 48, clearColor: badClear)
     var ref = SerenaRefBackend(width: 48, height: 48, clearColor: badClear)
 
     let scene: [GPUInstance] = [
@@ -158,11 +164,13 @@ struct SerenaGPUHardwareReviewTests {
 
   // MARK: - 4. BackdropBlur Extremes (1x1, Small Sigma, Large Sigma, Multiple Splits)
 
-  @Test("BackdropBlur handles 1x1 viewport, small/large sigma, and multiple blurs per frame")
+  @Test(
+    "BackdropBlur handles 1x1 viewport, small/large sigma, and multiple blurs per frame",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func backdropBlurExtremesAndMultipleSplits() throws {
     let clear = SIMD4<Float>(0.1, 0.2, 0.35, 1.0)
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
     var ref = SerenaRefBackend(width: 1, height: 1, clearColor: clear)
 
     // 1x1 viewport with BackdropBlur.
@@ -200,12 +208,13 @@ struct SerenaGPUHardwareReviewTests {
 
   // MARK: - 5. Large-Sigma LayerBlur (sigma = 120) Energy Conservation
 
-  @Test("Large-sigma LayerBlur (sigma = 120) preserves unit energy with no dropped tail darkening")
+  @Test(
+    "Large-sigma LayerBlur (sigma = 120) preserves unit energy with no dropped tail darkening",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func largeSigmaLayerBlurEnergyConservation() throws {
     let clear = SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32, clearColor: clear)
     var ref = SerenaRefBackend(width: 32, height: 32, clearColor: clear)
 
     // Uniform white rect inside a sigma=120 blurred layer: radius clamps to 254 with unit sum so
@@ -229,12 +238,13 @@ struct SerenaGPUHardwareReviewTests {
 
   // MARK: - 6. LCD Dual-Source + Isolated/Additive Layers, Cache Eviction & Multi-Rect Damage
 
-  @Test("LCD dual-source variant cleanly composites isolated & additive layers without mismatch")
+  @Test(
+    "LCD dual-source variant cleanly composites isolated & additive layers without mismatch",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func lcdDualSourceWithIsolatedAndAdditiveLayers() throws {
     let clear = SIMD4<Float>(0.05, 0.07, 0.10, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 140, height: 100, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 140, height: 100, clearColor: clear)
     let (outlines, squareRec, _) = HardwareTestEnv.makeOutlineStore()
     gpu.outlineStore = outlines
 
@@ -270,12 +280,12 @@ struct SerenaGPUHardwareReviewTests {
   }
 
   @Test(
-    "Cached layer eviction (> 32 targets) re-renders cleanly & multi-rect partial damage matches")
+    "Cached layer eviction (> 32 targets) re-renders cleanly & multi-rect partial damage matches",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func cachedLayerEvictionAndMultiRectPartialDamage() throws {
     let clear = SIMD4<Float>(0.05, 0.06, 0.08, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 240, height: 180, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 240, height: 180, clearColor: clear)
     var ref = SerenaRefBackend(width: 240, height: 180, clearColor: clear)
     let globals = GlobalsUniform(viewport: SIMD2(240, 180))
 

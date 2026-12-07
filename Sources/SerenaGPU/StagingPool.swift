@@ -1,4 +1,4 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Small `@safe` leaf owning raw aligned host-mapped memory for a single staging chunk.
 ///
@@ -87,19 +87,19 @@ internal struct MappedStagingBuffer: ~Copyable {
 }
 
 /// Destination resource for a staged GPU upload recorded by `StagingPool`.
-public enum StagingDestination: Sendable, Equatable {
+package enum StagingDestination: Sendable, Equatable {
   case buffer(id: UInt64, offset: Int)
   case textureRect(id: UInt64, x: Int, y: Int, width: Int, height: Int, bytesPerRow: Int)
 }
 
 /// Single copy command recorded out of a mapped staging chunk during `StagingPool.flush`.
-public struct StagedCopy: Sendable, Equatable {
-  public let chunkID: UInt64
-  public let sourceOffset: Int
-  public let byteCount: Int
-  public let destination: StagingDestination
+package struct StagedCopy: Sendable, Equatable {
+  package let chunkID: UInt64
+  package let sourceOffset: Int
+  package let byteCount: Int
+  package let destination: StagingDestination
 
-  public init(
+  package init(
     chunkID: UInt64,
     sourceOffset: Int,
     byteCount: Int,
@@ -113,17 +113,16 @@ public struct StagedCopy: Sendable, Equatable {
 }
 
 /// Diagnostic counters tracking `StagingPool` allocations, recycling, and direct fast-path writes.
-@frozen
-public struct StagingStats: BitwiseCopyable, Sendable, Equatable {
-  public var chunkAllocations: UInt64
-  public var recycledChunks: UInt64
-  public var writes: UInt64
-  public var bytesStaged: UInt64
-  public var directWrites: UInt64
-  public var flushes: UInt64
-  public var retiredFences: UInt64
+package struct StagingStats: BitwiseCopyable, Sendable, Equatable {
+  package var chunkAllocations: UInt64
+  package var recycledChunks: UInt64
+  package var writes: UInt64
+  package var bytesStaged: UInt64
+  package var directWrites: UInt64
+  package var flushes: UInt64
+  package var retiredFences: UInt64
 
-  public init(
+  package init(
     chunkAllocations: UInt64 = 0,
     recycledChunks: UInt64 = 0,
     writes: UInt64 = 0,
@@ -143,11 +142,10 @@ public struct StagingStats: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Optional unified-memory direct buffer write hook bypassing staging chunk copies.
-public protocol DirectStagingWriter: Sendable {
+package protocol DirectStagingWriter: Sendable {
   func tryWriteBuffer(bufferID: UInt64, offset: Int, bytes: RawSpan) -> Bool
 }
 
-@usableFromInline
 internal struct StagingChunk: ~Copyable {
   let id: UInt64
   var used: Int
@@ -170,13 +168,13 @@ internal struct StagingChunk: ~Copyable {
 ///
 /// Allocates power-of-two mapped chunks starting at `128 KiB`, retains up to `keepChunks = 8` and
 /// `keepBytes = 4 MiB` on GPU fence retirement, and aligns texture rows to `rowAlignment = 256`.
-public struct StagingPool: ~Copyable {
-  public static let defaultChunkBytes = 128 * 1024
-  public static let keepChunks = 8
-  public static let keepBytes = 4 * 1024 * 1024
-  public static let rowAlignment = 256
-  public static let copyBufferAlignment = 4
-  public static let mapAlignment = 8
+package struct StagingPool: ~Copyable {
+  package static let defaultChunkBytes = 128 * 1024
+  package static let keepChunks = 8
+  package static let keepBytes = 4 * 1024 * 1024
+  package static let rowAlignment = 256
+  package static let copyBufferAlignment = 4
+  package static let mapAlignment = 8
 
   private var active: UniqueArray<StagingChunk>
   private var free: UniqueArray<StagingChunk>
@@ -185,10 +183,10 @@ public struct StagingPool: ~Copyable {
   private var nextChunkID: UInt64
   private var freeByteCount: Int
   private var pendingByteCount: Int
-  public var directWriter: (any DirectStagingWriter)?
-  public private(set) var stats: StagingStats
+  package var directWriter: (any DirectStagingWriter)?
+  package private(set) var stats: StagingStats
 
-  public init(directWriter: (any DirectStagingWriter)? = nil) {
+  package init(directWriter: (any DirectStagingWriter)? = nil) {
     self.active = UniqueArray(capacity: 4)
     self.free = UniqueArray(capacity: Self.keepChunks)
     self.inFlight = UniqueArray(capacity: 8)
@@ -200,15 +198,14 @@ public struct StagingPool: ~Copyable {
     self.stats = StagingStats()
   }
 
-  public var activeChunkCount: Int { active.count }
-  public var freeChunkCount: Int { free.count }
-  public var inFlightChunkCount: Int { inFlight.count }
-  public var retainedFreeBytes: Int { freeByteCount }
-  public var pendingBytes: Int { pendingByteCount }
+  package var activeChunkCount: Int { active.count }
+  package var freeChunkCount: Int { free.count }
+  package var inFlightChunkCount: Int { inFlight.count }
+  package var retainedFreeBytes: Int { freeByteCount }
+  package var pendingBytes: Int { pendingByteCount }
 
   /// Aligns a texture row byte width up to WebGPU's 256-byte `COPY_BYTES_PER_ROW_ALIGNMENT`.
-  @inlinable
-  public static func paddedRowBytes(width: Int, bytesPerPixel: Int) -> Int {
+  package static func paddedRowBytes(width: Int, bytesPerPixel: Int) -> Int {
     guard width > 0 && bytesPerPixel > 0 else { return 0 }
     let (raw, overflow) = width.multipliedReportingOverflow(by: bytesPerPixel)
     guard !overflow else { return 0 }
@@ -216,7 +213,7 @@ public struct StagingPool: ~Copyable {
   }
 
   /// Strips trailing row padding from a 256-byte-aligned texture staging buffer.
-  public static func unpadRows(
+  package static func unpadRows(
     _ data: [UInt8],
     rowBytes: Int,
     height: Int,
@@ -238,7 +235,7 @@ public struct StagingPool: ~Copyable {
 
   /// Stages raw bytes to `bufferID` at `offset`, or writes directly if unified memory accepts it.
   @discardableResult
-  public mutating func writeBuffer(
+  package mutating func writeBuffer(
     bufferID: UInt64,
     offset: Int = 0,
     bytes: RawSpan
@@ -277,7 +274,7 @@ public struct StagingPool: ~Copyable {
 
   /// Zero-copy staging upload of a contiguous `Span<GPUInstance>`.
   @discardableResult
-  public mutating func writeInstances(
+  package mutating func writeInstances(
     bufferID: UInt64,
     offset: Int = 0,
     instances: Span<GPUInstance>
@@ -289,7 +286,7 @@ public struct StagingPool: ~Copyable {
 
   /// Zero-copy staging upload of any `BitwiseCopyable` uniform value (e.g. `GlobalsUniform`).
   @discardableResult
-  public mutating func writeUniform<Value: BitwiseCopyable>(
+  package mutating func writeUniform<Value: BitwiseCopyable>(
     bufferID: UInt64,
     offset: Int = 0,
     value: Value
@@ -300,7 +297,7 @@ public struct StagingPool: ~Copyable {
 
   /// Stages a tightly packed `width × height` texture rectangle with 256-byte row alignment.
   @discardableResult
-  public mutating func writeTextureRect(
+  package mutating func writeTextureRect(
     textureID: UInt64,
     x: Int,
     y: Int,
@@ -348,7 +345,7 @@ public struct StagingPool: ~Copyable {
   }
 
   /// Flushes all pending copies for `fence`, moving active chunks to the in-flight queue.
-  public mutating func flush(fence: UInt64) -> [StagedCopy] {
+  package mutating func flush(fence: UInt64) -> [StagedCopy] {
     let drained = pending
     pending.removeAll(keepingCapacity: true)
     pendingByteCount = 0
@@ -362,7 +359,7 @@ public struct StagingPool: ~Copyable {
   }
 
   /// Retires all in-flight chunks with `fence <= completedFence` back into the free ring.
-  public mutating func retire(completedFence: UInt64) {
+  package mutating func retire(completedFence: UInt64) {
     stats.retiredFences &+= 1
     var cursor = 0
     while cursor < inFlight.count {
@@ -386,13 +383,13 @@ public struct StagingPool: ~Copyable {
   }
 
   /// Releases all idle free chunks while keeping active and in-flight chunks intact.
-  public mutating func trim() {
+  package mutating func trim() {
     free.removeAll()
     freeByteCount = 0
   }
 
   /// Reads back staged bytes from an active or in-flight chunk for verification/testing.
-  public func inspectStagedBytes(for copy: StagedCopy) -> [UInt8]? {
+  package func inspectStagedBytes(for copy: StagedCopy) -> [UInt8]? {
     for idx in 0..<active.count where active[idx].id == copy.chunkID {
       return active[idx].buffer.readBytes(at: copy.sourceOffset, count: copy.byteCount)
     }

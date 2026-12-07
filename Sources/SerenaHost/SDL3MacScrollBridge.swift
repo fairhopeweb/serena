@@ -1,26 +1,26 @@
 internal import SerenaGPU
 
-#if canImport(CSerenaSDL3Bridge)
-  internal import CSerenaSDL3Bridge
+#if canImport(CSerenaMacScroll)
+  internal import CSerenaMacScroll
 #endif
 
-#if os(macOS) && canImport(CSerenaSDL3Bridge)
+#if os(macOS) && canImport(CSerenaMacScroll)
   private import Synchronization
 #endif
 
 /// Pure-Swift mirror of `SerenaMacScrollSample` supporting deterministic cross-platform tests.
-internal struct SDL3MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
-  var x: Float
-  var y: Float
-  var deltaX: Float
-  var deltaY: Float
-  var phase: UInt8
-  var momentumPhase: UInt8
-  var hasPrecise: UInt8
-  var modifiers: UInt8
-  var timestamp: Double
+package struct SDL3MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var x: Float
+  package var y: Float
+  package var deltaX: Float
+  package var deltaY: Float
+  package var phase: UInt8
+  package var momentumPhase: UInt8
+  package var hasPrecise: UInt8
+  package var modifiers: UInt8
+  package var timestamp: Double
 
-  init(
+  package init(
     x: Float = 0.0,
     y: Float = 0.0,
     deltaX: Float = 0.0,
@@ -45,15 +45,15 @@ internal struct SDL3MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hasha
 
 /// `@safe` macOS native `NSEvent` scroll phase and momentum capture bridge.
 ///
-/// Wraps the isolated Objective-C local scroll monitor in `CSerenaSDL3Bridge`, wakes the SDL3
+/// Wraps the isolated Objective-C local scroll monitor in `CSerenaMacScroll`, wakes the SDL3
 /// event loop with zero latency when scroll events arrive, drains samples without heap churn on
 /// idle frames, and guarantees the C monitor is uninstalled strictly before `SDL_DestroyWindow`
 /// and before releasing the retained wake context.
 @safe
-internal final class SDL3MacScrollBridge: Sendable {
-  internal static let drainBufferCapacity = 256
+package final class SDL3MacScrollBridge: Sendable {
+  package static let drainBufferCapacity = 256
 
-  #if os(macOS) && canImport(CSerenaSDL3Bridge)
+  #if os(macOS) && canImport(CSerenaMacScroll)
     @safe
     private struct Storage: @unchecked Sendable {
       var monitor: UnsafeMutableRawPointer?
@@ -92,12 +92,12 @@ internal final class SDL3MacScrollBridge: Sendable {
   }
 
   /// Installs a local scroll monitor bound strictly to `nsWindow`. Returns `nil` on non-macOS
-  /// platforms, when `CSerenaSDL3Bridge` is unavailable, or when `nsWindow` is null.
+  /// platforms, when `CSerenaMacScroll` is unavailable, or when `nsWindow` is null.
   static func install(
     nsWindow: NativeSurfaceHandle,
     wakeShared: SDL3WakeHandle.SharedState
   ) -> SDL3MacScrollBridge? {
-    #if os(macOS) && canImport(CSerenaSDL3Bridge)
+    #if os(macOS) && canImport(CSerenaMacScroll)
       guard !nsWindow.isNull,
         let rawWindow = unsafe UnsafeMutableRawPointer(bitPattern: nsWindow.bitPattern)
       else {
@@ -124,7 +124,7 @@ internal final class SDL3MacScrollBridge: Sendable {
 
   /// Drains all buffered native scroll samples in FIFO order and converts them to `HostEvent`s.
   func drainEvents() -> [HostEvent] {
-    #if os(macOS) && canImport(CSerenaSDL3Bridge)
+    #if os(macOS) && canImport(CSerenaMacScroll)
       return storage.withLock { current -> [HostEvent] in
         guard let monitor = unsafe current.monitor else { return [] }
         let drainedCount = current.scratch.withUnsafeMutableBufferPointer { ptr -> Int in
@@ -149,7 +149,7 @@ internal final class SDL3MacScrollBridge: Sendable {
   /// Idempotently removes the native monitor, drains any in-flight wake callback, and releases
   /// the retained wake context. Must run strictly before `SDL_DestroyWindow`.
   func uninstall() {
-    #if os(macOS) && canImport(CSerenaSDL3Bridge)
+    #if os(macOS) && canImport(CSerenaMacScroll)
       let pair: (monitor: UnsafeMutableRawPointer, wakeContext: UnsafeMutableRawPointer)? =
         unsafe storage.withLock { current in
           guard
@@ -173,7 +173,7 @@ internal final class SDL3MacScrollBridge: Sendable {
 
   /// Translates a captured scroll sample into a portable `ScrollEvent`, or `nil` for zero-delta
   /// stationary samples or zero-delta non-precise phase markers.
-  internal static func translateSample(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
+  package static func translateSample(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
     let rawX = sample.deltaX.isFinite ? sample.deltaX : 0.0
     let rawY = sample.deltaY.isFinite ? sample.deltaY : 0.0
     let isPrecise = sample.hasPrecise != 0
@@ -238,7 +238,7 @@ internal final class SDL3MacScrollBridge: Sendable {
     )
   }
 
-  internal static func decodeMomentumPhase(_ raw: UInt8) -> ScrollMomentumPhase {
+  package static func decodeMomentumPhase(_ raw: UInt8) -> ScrollMomentumPhase {
     switch raw {
     case 1:
       return .began
@@ -253,7 +253,7 @@ internal final class SDL3MacScrollBridge: Sendable {
     }
   }
 
-  internal static func decodeModifiers(_ mask: UInt8) -> KeyModifiers {
+  package static func decodeModifiers(_ mask: UInt8) -> KeyModifiers {
     var result: KeyModifiers = []
     if (mask & (1 << 0)) != 0 { result.insert(.shift) }
     if (mask & (1 << 1)) != 0 { result.insert(.control) }
@@ -262,8 +262,8 @@ internal final class SDL3MacScrollBridge: Sendable {
     return result
   }
 
-  #if canImport(CSerenaSDL3Bridge)
-    internal static var cSampleLayoutSize: Int? {
+  #if canImport(CSerenaMacScroll)
+    package static var cSampleLayoutSize: Int? {
       MemoryLayout<SerenaMacScrollSample>.size
     }
 
@@ -283,7 +283,7 @@ internal final class SDL3MacScrollBridge: Sendable {
       )
     }
 
-    internal static func roundTripThroughCStruct(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
+    package static func roundTripThroughCStruct(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
       let cSample = SerenaMacScrollSample(
         x: sample.x,
         y: sample.y,
@@ -298,9 +298,9 @@ internal final class SDL3MacScrollBridge: Sendable {
       return translateSample(cSample)
     }
   #else
-    internal static var cSampleLayoutSize: Int? { nil }
+    package static var cSampleLayoutSize: Int? { nil }
 
-    internal static func roundTripThroughCStruct(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
+    package static func roundTripThroughCStruct(_ sample: SDL3MacScrollSample) -> ScrollEvent? {
       translateSample(sample)
     }
   #endif

@@ -1,12 +1,9 @@
+import SerenaCore
 import SerenaRef
+import SerenaRender
 import Testing
 
 @testable import SerenaMetal
-
-#if SerenaMetal && (os(macOS) || os(iOS))
-  import SerenaCore
-  import SerenaRender
-#endif
 
 @Suite("SerenaMetal Core")
 struct MetalCoreTests {
@@ -92,246 +89,268 @@ struct MetalCoreTests {
     }
   }
 
-  #if SerenaMetal && (os(macOS) || os(iOS))
-    @Test("Hardware Metal device reports real Apple GPU adapter info")
-    func hardwareAdapterInfo() throws {
-      #expect(MetalContext.isSupported)
-      let ctx = try MetalContext()
-      #expect(!ctx.adapterInfo.name.isEmpty)
-      #expect(ctx.adapterInfo.maxTextureDimension2D >= 8_192)
-      #expect(ctx.adapterInfo.supportsDualSourceBlending)
-      #expect(ctx.adapterInfo.registryID != 0)
+  @Test(
+    "Hardware Metal device reports real Apple GPU adapter info",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func hardwareAdapterInfo() throws {
+    #expect(MetalContext.isSupported)
+    let ctx = try MetalContext()
+    #expect(!ctx.adapterInfo.name.isEmpty)
+    #expect(ctx.adapterInfo.maxTextureDimension2D >= 8_192)
+    #expect(ctx.adapterInfo.supportsDualSourceBlending)
+    #expect(ctx.adapterInfo.registryID != 0)
+  }
+
+  @Test(
+    "All Metal render pipelines compile cleanly from unified MSL library",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func validateAllMetalShaders() throws {
+    let ctx = try MetalContext()
+    let validated = try ctx.validateAllShaders()
+    #expect(validated.count >= 12)
+    #expect(validated.contains("uber.classic.sourceOver"))
+    #expect(validated.contains("uber.windfoil.sourceOver"))
+    #expect(validated.contains("uber.windfoil.additive"))
+    #expect(validated.contains("uber.lcdDualSource"))
+    #expect(validated.contains("uber.pinned.rect"))
+    #expect(validated.contains("uber.pinned.shadow"))
+    #expect(validated.contains("uber.pinned.glyph"))
+    #expect(validated.contains("backdropBlur.down"))
+    #expect(validated.contains("backdropBlur.up"))
+    #expect(validated.contains("backdropComposite"))
+    #expect(validated.contains("layerBlur.normal"))
+    #expect(validated.contains("layerBlur.additive"))
+    #expect(validated.contains("clearColor"))
+    #expect(validated.contains("presentBlit.rgba8Unorm"))
+    #expect(validated.contains("presentBlit.bgra8Unorm"))
+    #expect(validated.contains("presentBlit.bgra8UnormSRGB"))
+  }
+
+  @Test(
+    "Process-level MTLLibrary cache makes second MetalContext init fast (< 25 ms)",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func cachedLibraryInitLatency() throws {
+    let warm = try MetalContext()
+    #expect(!warm.adapterInfo.name.isEmpty)
+
+    let start = ContinuousClock.now
+    let cached = try MetalContext()
+    let elapsed = start.duration(to: ContinuousClock.now)
+    let (sec, atto) = elapsed.components
+    let ms = Double(sec) * 1_000.0 + Double(atto) / 1_000_000_000_000_000.0
+
+    #expect(cached.adapterInfo.registryID == warm.adapterInfo.registryID)
+    #expect(ms < 25.0, "Expected cached MetalContext init < 25 ms, measured \(ms) ms")
+  }
+
+  @Test(
+    "MetalResourcePool manages shared buffers, glyph/image atlases, and outlines",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func resourcePoolAtlasesAndBuffers() throws {
+    let ctx = try MetalContext()
+    let pool = try MetalResourcePool(context: ctx)
+
+    let probe: [UInt8] = [0x11, 0x22, 0x33, 0x44, 0xAA, 0xBB, 0xCC, 0xDD]
+    let sharedBuf = try MetalOwnedBuffer(context: ctx, byteLength: 64)
+    sharedBuf.write(offset: 8, bytes: probe.span.bytes)
+    #expect(sharedBuf.readBytes(offset: 8, count: probe.count) == probe)
+
+    let rect = GPUInstance.roundedRect(
+      rect: SIMD4(2, 2, 10, 10), radius: 0, fill: Color(red: 1, green: 0, blue: 0, alpha: 1))
+    let instBuf = try pool.uploadInstances([rect])
+    #expect(instBuf.byteLength >= MemoryLayout<GPUInstance>.stride)
+
+    try pool.uploadGlyphPage(
+      GlyphPage(width: 16, height: 16, bytes: [UInt8](repeating: 180, count: 256)))
+    #expect(pool.glyphPageCount == 1)
+    #expect(pool.glyphTexture(at: 0).format == .r8Unorm)
+    try pool.replaceGlyphPage(
+      at: 0, GlyphPage(width: 16, height: 16, bytes: [UInt8](repeating: 255, count: 256)))
+    try pool.replaceGlyphPage(
+      at: 0, GlyphPage(width: 32, height: 16, bytes: [UInt8](repeating: 64, count: 512)))
+    #expect(pool.glyphTexture(at: 0).width == 32)
+    pool.truncateGlyphPages(to: 0)
+    #expect(pool.glyphTexture(at: 0) === pool.dummyGlyphTexture)
+
+    let img = RGBA8Framebuffer(
+      width: 8, height: 8, clear: RGBA8Pixel(r: 10, g: 20, b: 30, a: 255))
+    try pool.uploadImage(img)
+    #expect(pool.imageTexture(at: 0).format == .rgba8UnormSRGB)
+    try pool.replaceImage(at: 0, RGBA8Framebuffer(width: 12, height: 8, clear: .white))
+    #expect(pool.imageTexture(at: 0).width == 12)
+
+    var store = WindfoilOutlineStore()
+    _ = store.register([
+      QuadraticOutlinePiece(p0: SIMD2(0, 0), p1: SIMD2(4, 0), p2: SIMD2(8, 8))
+    ])
+    try pool.uploadOutlineStore(store)
+    #expect(pool.activeOutlineTexture !== pool.dummyOutlineTexture)
+    #expect(pool.activeOutlineTexture.width == MetalResourcePool.outlineRowWidth)
+    #expect(pool.activeOutlineTexture.format == .rgba32Uint)
+    try pool.uploadPackedOutlineWords([1, 2, 3, 4, 5, 6, 7, 8])
+    #expect(pool.activeOutlineTexture.width == MetalResourcePool.outlineRowWidth)
+  }
+
+  @Test(
+    "MetalResourcePool buckets, reuses, and prunes cached layer targets",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func resourcePoolLayerTargets() throws {
+    let ctx = try MetalContext()
+    let pool = try MetalResourcePool(context: ctx)
+
+    let first = try pool.ensureLayerTarget(targetID: 42, width: 100, height: 50)
+    #expect(first.isFresh)
+    #expect(first.texture.width == 128)
+    #expect(first.texture.height == 64)
+    let second = try pool.ensureLayerTarget(targetID: 42, width: 80, height: 40)
+    #expect(!second.isFresh)
+    #expect(second.texture === first.texture)
+
+    for id in UInt64(100)..<UInt64(135) {
+      _ = try pool.ensureLayerTarget(targetID: id, width: 64, height: 64)
     }
+    let evicted = pool.pruneLayerTargets(keeping: [42, 100])
+    #expect(!evicted.isEmpty)
+    #expect(!evicted.contains(42))
+    #expect(!evicted.contains(100))
+  }
 
-    @Test("All Metal render pipelines compile cleanly from unified MSL library")
-    func validateAllMetalShaders() throws {
-      let ctx = try MetalContext()
-      let validated = try ctx.validateAllShaders()
-      #expect(validated.count >= 12)
-      #expect(validated.contains("uber.classic.sourceOver"))
-      #expect(validated.contains("uber.windfoil.sourceOver"))
-      #expect(validated.contains("uber.windfoil.additive"))
-      #expect(validated.contains("uber.lcdDualSource"))
-      #expect(validated.contains("uber.pinned.rect"))
-      #expect(validated.contains("uber.pinned.shadow"))
-      #expect(validated.contains("uber.pinned.glyph"))
-      #expect(validated.contains("backdropBlur.down"))
-      #expect(validated.contains("backdropBlur.up"))
-      #expect(validated.contains("backdropComposite"))
-      #expect(validated.contains("layerBlur.normal"))
-      #expect(validated.contains("layerBlur.additive"))
-      #expect(validated.contains("clearColor"))
-      #expect(validated.contains("presentBlit.rgba8Unorm"))
-      #expect(validated.contains("presentBlit.bgra8Unorm"))
-      #expect(validated.contains("presentBlit.bgra8UnormSRGB"))
+  @Test(
+    "Real Metal clearColor + presentBlit + unified memory RGBA8 readback matches IEC sRGB",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func clearColorAndPresentBlitReadback() throws {
+    let ctx = try MetalContext()
+    let pool = try MetalResourcePool(context: ctx)
+    let width = 16
+    let height = 16
+    let linearTarget = try pool.ensureMainLinearTarget(width: width, height: height)
+    let readbackTarget = try pool.ensureReadbackTarget(width: width, height: height)
+
+    let clearLinear = SIMD4<Float>(0.5, 0.25, 0.125, 1.0)
+    let clearPipe = try ctx.pipelines.clearColor()
+    let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
+
+    let cmd = try MetalCommandBuffer(context: ctx)
+    do {
+      let enc = try cmd.beginRenderPass(target: linearTarget, loadClear: true)
+      enc.setPipeline(clearPipe)
+      enc.setViewport(width: width, height: height)
+      enc.setScissor(
+        x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
+      enc.setFragmentBytes(clearLinear, index: 0)
+      enc.draw(primitive: .triangle, vertexCount: 3)
+      enc.end()
     }
-
-    @Test("Process-level MTLLibrary cache makes second MetalContext init fast (< 25 ms)")
-    func cachedLibraryInitLatency() throws {
-      let warm = try MetalContext()
-      #expect(!warm.adapterInfo.name.isEmpty)
-
-      let start = ContinuousClock.now
-      let cached = try MetalContext()
-      let elapsed = start.duration(to: ContinuousClock.now)
-      let (sec, atto) = elapsed.components
-      let ms = Double(sec) * 1_000.0 + Double(atto) / 1_000_000_000_000_000.0
-
-      #expect(cached.adapterInfo.registryID == warm.adapterInfo.registryID)
-      #expect(ms < 25.0, "Expected cached MetalContext init < 25 ms, measured \(ms) ms")
+    do {
+      let enc = try cmd.beginRenderPass(target: readbackTarget, loadClear: true)
+      enc.setPipeline(blitPipe)
+      enc.setViewport(width: width, height: height)
+      enc.setScissor(
+        x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
+      enc.setFragmentTexture(linearTarget, index: 0)
+      enc.setFragmentBytes(SIMD4<Float>(1.0, 0.0, 0.0, 0.0), index: 0)
+      enc.draw(primitive: .triangle, vertexCount: 3)
+      enc.end()
     }
+    try cmd.commitAndWait()
 
-    @Test("MetalResourcePool manages shared buffers, glyph/image atlases, and outlines")
-    func resourcePoolAtlasesAndBuffers() throws {
-      let ctx = try MetalContext()
-      let pool = try MetalResourcePool(context: ctx)
+    let fb = try readbackTarget.readbackRGBA8()
+    let expected = RGBA8Framebuffer.encodeSRGB(clearLinear)
+    let center = fb.pixel(x: 8, y: 8)
+    let corner = fb.pixel(x: 0, y: 0)
+    #expect(abs(Int(center.r) - Int(expected.r)) <= 1)
+    #expect(abs(Int(center.g) - Int(expected.g)) <= 1)
+    #expect(abs(Int(center.b) - Int(expected.b)) <= 1)
+    #expect(center.a == 255)
+    #expect(corner == center)
+  }
 
-      let probe: [UInt8] = [0x11, 0x22, 0x33, 0x44, 0xAA, 0xBB, 0xCC, 0xDD]
-      let sharedBuf = try MetalOwnedBuffer(context: ctx, byteLength: 64)
-      sharedBuf.write(offset: 8, bytes: probe.span.bytes)
-      #expect(sharedBuf.readBytes(offset: 8, count: probe.count) == probe)
+  @Test(
+    "Instanced uber_vs + uber_fs respects 128B GPUInstance ABI and baseInstance indexing",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func uberInstancedBaseInstanceDraw() throws {
+    let ctx = try MetalContext()
+    let pool = try MetalResourcePool(context: ctx)
+    let width = 32
+    let height = 32
+    let linearTarget = try pool.ensureMainLinearTarget(width: width, height: height)
+    let readbackTarget = try pool.ensureReadbackTarget(width: width, height: height)
 
-      let rect = GPUInstance.roundedRect(
-        rect: SIMD4(2, 2, 10, 10), radius: 0, fill: Color(red: 1, green: 0, blue: 0, alpha: 1))
-      let instBuf = try pool.uploadInstances([rect])
-      #expect(instBuf.byteLength >= MemoryLayout<GPUInstance>.stride)
+    let instances = [
+      GPUInstance.roundedRect(
+        rect: SIMD4(4, 4, 24, 24),
+        radius: 0,
+        fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
+      ),
+      GPUInstance.roundedRect(
+        rect: SIMD4(4, 4, 24, 24),
+        radius: 0,
+        fill: Color(red: 0, green: 1, blue: 0, alpha: 1)
+      ),
+    ]
+    let instBuf = try pool.uploadInstances(instances)
+    let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
+    let projection = SIMD4<Float>.zero
 
-      try pool.uploadGlyphPage(
-        GlyphPage(width: 16, height: 16, bytes: [UInt8](repeating: 180, count: 256)))
-      #expect(pool.glyphPageCount == 1)
-      #expect(pool.glyphTexture(at: 0).format == .r8Unorm)
-      try pool.replaceGlyphPage(
-        at: 0, GlyphPage(width: 16, height: 16, bytes: [UInt8](repeating: 255, count: 256)))
-      try pool.replaceGlyphPage(
-        at: 0, GlyphPage(width: 32, height: 16, bytes: [UInt8](repeating: 64, count: 512)))
-      #expect(pool.glyphTexture(at: 0).width == 32)
-      pool.truncateGlyphPages(to: 0)
-      #expect(pool.glyphTexture(at: 0) === pool.dummyGlyphTexture)
+    let uberPipe = try ctx.pipelines.uberPipeline(
+      variant: .windfoil, blendMode: .sourceOver, pinnedKind: .rect)
+    let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
 
-      let img = RGBA8Framebuffer(
-        width: 8, height: 8, clear: RGBA8Pixel(r: 10, g: 20, b: 30, a: 255))
-      try pool.uploadImage(img)
-      #expect(pool.imageTexture(at: 0).format == .rgba8UnormSRGB)
-      try pool.replaceImage(at: 0, RGBA8Framebuffer(width: 12, height: 8, clear: .white))
-      #expect(pool.imageTexture(at: 0).width == 12)
-
-      var store = WindfoilOutlineStore()
-      _ = store.register([
-        QuadraticOutlinePiece(p0: SIMD2(0, 0), p1: SIMD2(4, 0), p2: SIMD2(8, 8))
-      ])
-      try pool.uploadOutlineStore(store)
-      #expect(pool.activeOutlineTexture !== pool.dummyOutlineTexture)
-      #expect(pool.activeOutlineTexture.width == MetalResourcePool.outlineRowWidth)
-      #expect(pool.activeOutlineTexture.format == .rgba32Uint)
-      try pool.uploadPackedOutlineWords([1, 2, 3, 4, 5, 6, 7, 8])
-      #expect(pool.activeOutlineTexture.width == MetalResourcePool.outlineRowWidth)
+    let cmd = try MetalCommandBuffer(context: ctx)
+    do {
+      let enc = try cmd.beginRenderPass(
+        target: linearTarget, loadClear: true, clearColor: SIMD4(0, 0, 0, 1))
+      enc.setPipeline(uberPipe)
+      enc.setViewport(width: width, height: height)
+      enc.setScissor(
+        x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
+      enc.setVertexBytes(globals, index: 0)
+      enc.setVertexBuffer(instBuf, offset: 0, index: 1)
+      enc.setVertexBytes(projection, index: 2)
+      enc.setFragmentBytes(globals, index: 0)
+      enc.setFragmentBytes(projection, index: 2)
+      enc.setFragmentTexture(pool.dummyGlyphTexture, index: 0)
+      enc.setFragmentTexture(pool.dummyImageTexture, index: 1)
+      enc.setFragmentTexture(pool.activeOutlineTexture, index: 2)
+      enc.setFragmentSampler(ctx.linearSampler, index: 0)
+      enc.draw(primitive: .triangleStrip, vertexCount: 4, instanceCount: 1, baseInstance: 1)
+      enc.end()
     }
-
-    @Test("MetalResourcePool buckets, reuses, and prunes cached layer targets")
-    func resourcePoolLayerTargets() throws {
-      let ctx = try MetalContext()
-      let pool = try MetalResourcePool(context: ctx)
-
-      let first = try pool.ensureLayerTarget(targetID: 42, width: 100, height: 50)
-      #expect(first.isFresh)
-      #expect(first.texture.width == 128)
-      #expect(first.texture.height == 64)
-      let second = try pool.ensureLayerTarget(targetID: 42, width: 80, height: 40)
-      #expect(!second.isFresh)
-      #expect(second.texture === first.texture)
-
-      for id in UInt64(100)..<UInt64(135) {
-        _ = try pool.ensureLayerTarget(targetID: id, width: 64, height: 64)
-      }
-      let evicted = pool.pruneLayerTargets(keeping: [42, 100])
-      #expect(!evicted.isEmpty)
-      #expect(!evicted.contains(42))
-      #expect(!evicted.contains(100))
+    do {
+      let enc = try cmd.beginRenderPass(target: readbackTarget, loadClear: true)
+      enc.setPipeline(blitPipe)
+      enc.setViewport(width: width, height: height)
+      enc.setScissor(
+        x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
+      enc.setFragmentTexture(linearTarget, index: 0)
+      enc.setFragmentBytes(SIMD4<Float>(1.0, 0.0, 0.0, 0.0), index: 0)
+      enc.draw(primitive: .triangle, vertexCount: 3)
+      enc.end()
     }
+    try cmd.commitAndWait()
 
-    @Test("Real Metal clearColor + presentBlit + unified memory RGBA8 readback matches IEC sRGB")
-    func clearColorAndPresentBlitReadback() throws {
-      let ctx = try MetalContext()
-      let pool = try MetalResourcePool(context: ctx)
-      let width = 16
-      let height = 16
-      let linearTarget = try pool.ensureMainLinearTarget(width: width, height: height)
-      let readbackTarget = try pool.ensureReadbackTarget(width: width, height: height)
+    let fb = try readbackTarget.readbackRGBA8()
+    let inside = fb.pixel(x: 16, y: 16)
+    let outside = fb.pixel(x: 1, y: 1)
+    #expect(inside == RGBA8Pixel(r: 0, g: 255, b: 0, a: 255))
+    #expect(outside == RGBA8Pixel(r: 0, g: 0, b: 0, a: 255))
+  }
 
-      let clearLinear = SIMD4<Float>(0.5, 0.25, 0.125, 1.0)
-      let clearPipe = try ctx.pipelines.clearColor()
-      let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
-
-      let cmd = try MetalCommandBuffer(context: ctx)
-      do {
-        let enc = try cmd.beginRenderPass(target: linearTarget, loadClear: true)
-        enc.setPipeline(clearPipe)
-        enc.setViewport(width: width, height: height)
-        enc.setScissor(
-          x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
-        enc.setFragmentBytes(clearLinear, index: 0)
-        enc.draw(primitive: .triangle, vertexCount: 3)
-        enc.end()
-      }
-      do {
-        let enc = try cmd.beginRenderPass(target: readbackTarget, loadClear: true)
-        enc.setPipeline(blitPipe)
-        enc.setViewport(width: width, height: height)
-        enc.setScissor(
-          x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
-        enc.setFragmentTexture(linearTarget, index: 0)
-        enc.setFragmentBytes(SIMD4<Float>(1.0, 0.0, 0.0, 0.0), index: 0)
-        enc.draw(primitive: .triangle, vertexCount: 3)
-        enc.end()
-      }
-      try cmd.commitAndWait()
-
-      let fb = try readbackTarget.readbackRGBA8()
-      let expected = RGBA8Framebuffer.encodeSRGB(clearLinear)
-      let center = fb.pixel(x: 8, y: 8)
-      let corner = fb.pixel(x: 0, y: 0)
-      #expect(abs(Int(center.r) - Int(expected.r)) <= 1)
-      #expect(abs(Int(center.g) - Int(expected.g)) <= 1)
-      #expect(abs(Int(center.b) - Int(expected.b)) <= 1)
-      #expect(center.a == 255)
-      #expect(corner == center)
+  @Test(
+    "MetalContext reports unsupported when SerenaMetal trait is disabled",
+    .enabled(if: !MetalTestEnv.isMetalCompiledIn)
+  )
+  func disabledTraitFallback() {
+    #expect(!MetalContext.isSupported)
+    #expect(throws: MetalError.self) {
+      _ = try MetalContext()
     }
-
-    @Test("Instanced uber_vs + uber_fs respects 128B GPUInstance ABI and baseInstance indexing")
-    func uberInstancedBaseInstanceDraw() throws {
-      let ctx = try MetalContext()
-      let pool = try MetalResourcePool(context: ctx)
-      let width = 32
-      let height = 32
-      let linearTarget = try pool.ensureMainLinearTarget(width: width, height: height)
-      let readbackTarget = try pool.ensureReadbackTarget(width: width, height: height)
-
-      let instances = [
-        GPUInstance.roundedRect(
-          rect: SIMD4(4, 4, 24, 24),
-          radius: 0,
-          fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
-        ),
-        GPUInstance.roundedRect(
-          rect: SIMD4(4, 4, 24, 24),
-          radius: 0,
-          fill: Color(red: 0, green: 1, blue: 0, alpha: 1)
-        ),
-      ]
-      let instBuf = try pool.uploadInstances(instances)
-      let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
-      let projection = SIMD4<Float>.zero
-
-      let uberPipe = try ctx.pipelines.uberPipeline(
-        variant: .windfoil, blendMode: .sourceOver, pinnedKind: .rect)
-      let blitPipe = try ctx.pipelines.presentBlit(format: .rgba8Unorm)
-
-      let cmd = try MetalCommandBuffer(context: ctx)
-      do {
-        let enc = try cmd.beginRenderPass(
-          target: linearTarget, loadClear: true, clearColor: SIMD4(0, 0, 0, 1))
-        enc.setPipeline(uberPipe)
-        enc.setViewport(width: width, height: height)
-        enc.setScissor(
-          x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
-        enc.setVertexBytes(globals, index: 0)
-        enc.setVertexBuffer(instBuf, offset: 0, index: 1)
-        enc.setVertexBytes(projection, index: 2)
-        enc.setFragmentBytes(globals, index: 0)
-        enc.setFragmentBytes(projection, index: 2)
-        enc.setFragmentTexture(pool.dummyGlyphTexture, index: 0)
-        enc.setFragmentTexture(pool.dummyImageTexture, index: 1)
-        enc.setFragmentTexture(pool.activeOutlineTexture, index: 2)
-        enc.setFragmentSampler(ctx.linearSampler, index: 0)
-        enc.draw(primitive: .triangleStrip, vertexCount: 4, instanceCount: 1, baseInstance: 1)
-        enc.end()
-      }
-      do {
-        let enc = try cmd.beginRenderPass(target: readbackTarget, loadClear: true)
-        enc.setPipeline(blitPipe)
-        enc.setViewport(width: width, height: height)
-        enc.setScissor(
-          x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height)
-        enc.setFragmentTexture(linearTarget, index: 0)
-        enc.setFragmentBytes(SIMD4<Float>(1.0, 0.0, 0.0, 0.0), index: 0)
-        enc.draw(primitive: .triangle, vertexCount: 3)
-        enc.end()
-      }
-      try cmd.commitAndWait()
-
-      let fb = try readbackTarget.readbackRGBA8()
-      let inside = fb.pixel(x: 16, y: 16)
-      let outside = fb.pixel(x: 1, y: 1)
-      #expect(inside == RGBA8Pixel(r: 0, g: 255, b: 0, a: 255))
-      #expect(outside == RGBA8Pixel(r: 0, g: 0, b: 0, a: 255))
-    }
-  #else
-    @Test("MetalContext reports unsupported when SerenaMetal trait is disabled")
-    func disabledTraitFallback() {
-      #expect(!MetalContext.isSupported)
-      #expect(throws: MetalError.self) {
-        _ = try MetalContext()
-      }
-    }
-  #endif
+  }
 }

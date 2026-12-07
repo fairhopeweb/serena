@@ -4,7 +4,6 @@ import SerenaImage
 import SerenaLayout
 import SerenaRef
 import SerenaRuntime
-import SerenaTestSupport
 import SerenaText
 import Testing
 

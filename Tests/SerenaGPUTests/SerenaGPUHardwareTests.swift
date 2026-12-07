@@ -2,24 +2,37 @@ import SerenaCore
 import SerenaGPU
 import SerenaRef
 import SerenaRender
-import SerenaTestSupport
 import Testing
 
 internal enum HardwareTestEnv {
+  private static let cachedHardwareProbe: Bool = {
+    guard
+      let backend = try? SerenaGPUBackend(
+        width: 1,
+        height: 1,
+        executionMode: .automatic
+      )
+    else {
+      return false
+    }
+    return backend.isUsingHardwareGPU
+  }()
+
+  static var isHardwareAvailableOrRequired: Bool {
+    GPUTestEnvironment.requiresGPU || cachedHardwareProbe
+  }
+
   static func makeHardwareBackend(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = SIMD4(0.05, 0.07, 0.10, 1.0)
-  ) throws -> SerenaGPUBackend? {
-    if GPUTestEnvironment.requiresGPU {
-      return try SerenaGPUBackend(
-        width: width, height: height, clearColor: clearColor, executionMode: .hardwareOnly
-      )
-    }
-    let backend = try SerenaGPUBackend(
-      width: width, height: height, clearColor: clearColor, executionMode: .automatic
+  ) throws -> SerenaGPUBackend {
+    try SerenaGPUBackend(
+      width: width,
+      height: height,
+      clearColor: clearColor,
+      executionMode: .hardwareOnly
     )
-    return backend.isUsingHardwareGPU ? consume backend : nil
   }
 
   static func makeTestImage(width: Int, height: Int, seed: UInt8 = 0) -> RGBA8Framebuffer {
@@ -68,15 +81,16 @@ internal enum HardwareTestEnv {
   }
 }
 
-@Suite("SerenaGPU Real WebGPU Hardware & Naga Parity")
+@Suite(
+  "SerenaGPU Real WebGPU Hardware & Naga Parity",
+  .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+)
 struct SerenaGPUHardwareTests {
   // MARK: - 1. Dynamic Discovery & Real Naga WGSL Validation
 
   @Test("All shader pipeline variants compile cleanly on the active hardware GPU with zero errors")
   func realNagaWGSLValidation() throws {
-    guard let gpu = try HardwareTestEnv.makeHardwareBackend(width: 64, height: 64) else {
-      return
-    }
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 64, height: 64)
     #expect(gpu.isUsingHardwareGPU == true)
     #expect(gpu.activeAdapterInfo != nil)
     #expect(gpu.adapterInfo.backendKind != .softwareReference)
@@ -121,10 +135,8 @@ struct SerenaGPUHardwareTests {
     let width = 320
     let height = 240
     let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: width, height: height, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
     let img = HardwareTestEnv.makeTestImage(width: 16, height: 16)
@@ -151,10 +163,8 @@ struct SerenaGPUHardwareTests {
     let width = 220
     let height = 140
     let clear = SIMD4<Float>(0.04, 0.05, 0.08, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: width, height: height, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
     let glyphPage = HardwareTestEnv.makeTestGlyphPage(width: 32, height: 32)
@@ -180,9 +190,7 @@ struct SerenaGPUHardwareTests {
   @Test("Explicit packed Windfoil outline texels via setPackedOutlineTexels match SerenaRef")
   func packedOutlineTexelsHardwareParity() throws {
     let clear = SIMD4<Float>(0.04, 0.05, 0.08, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 80, height: 80, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 80, height: 80, clearColor: clear)
     var ref = SerenaRefBackend(width: 80, height: 80, clearColor: clear)
 
     let (outlines, squareRec, _) = HardwareTestEnv.makeOutlineStore()
@@ -216,10 +224,8 @@ struct SerenaGPUHardwareTests {
     let width = 220
     let height = 180
     let clear = SIMD4<Float>(0.05, 0.06, 0.09, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: width, height: height, clearColor: clear)
-    else { return }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
     let scene = Self.makeLayersAndBackdropScene()

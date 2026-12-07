@@ -131,7 +131,7 @@ public struct KnobDescriptor: Sendable, Equatable, Hashable {
   }
 
   /// Constructs a canonical RFC 8259 JSON Schema object for a knob specification.
-  public static func buildJSONSchema(
+  package static func buildJSONSchema(
     id: String,
     kind: KnobKind,
     min: Double? = nil,

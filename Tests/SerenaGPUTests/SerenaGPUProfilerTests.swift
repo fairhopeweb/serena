@@ -58,11 +58,12 @@ struct SerenaGPUProfilerTests {
     #expect(dirty == .zero)
   }
 
-  @Test("Real GPU probes supportsTimestampQueries cleanly and records exact GPUSubmitTimings")
+  @Test(
+    "Real GPU probes supportsTimestampQueries cleanly and records exact GPUSubmitTimings",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func hardwareGPUProbeAndTimings() throws {
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128) else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     #expect(gpu.isUsingHardwareGPU == true)
     #expect(gpu.lastSubmitTimings == .zero)
 
@@ -108,11 +109,12 @@ struct SerenaGPUProfilerTests {
     #expect(resumed.instanceCount == instanceCount)
   }
 
-  @Test("Real GPU counts rendered isolated layer passes in GPUSubmitTimings")
+  @Test(
+    "Real GPU counts rendered isolated layer passes in GPUSubmitTimings",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func hardwareGPUIsolatedLayerPassCount() throws {
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128) else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     let instances: [GPUInstance] = [
       GPUInstance.roundedRect(
         rect: SIMD4(0, 0, 128, 128),
@@ -223,11 +225,12 @@ struct SerenaGPUProfilerTests {
     #expect(backend.lastSubmitTimings == .zero)
   }
 
-  @Test("Real GPU counts backdrop blur pyramid and composite draws in GPUSubmitTimings")
+  @Test(
+    "Real GPU counts backdrop blur pyramid and composite draws in GPUSubmitTimings",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func hardwareGPUBackdropBlurDrawCount() throws {
-    guard var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128) else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     let instances: [GPUInstance] = [
       GPUInstance.roundedRect(
         rect: SIMD4(0, 0, 128, 128),

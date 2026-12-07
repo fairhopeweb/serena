@@ -1,8 +1,8 @@
-public import SerenaRef
-public import SerenaRender
+package import SerenaRef
+package import SerenaRender
 
 /// Reason why `DamagePlanner` fell back to redrawing the whole frame.
-public enum WholeFrameReason: Sendable, Equatable {
+package enum WholeFrameReason: Sendable, Equatable {
   case firstFrame
   case viewportChanged
   case clearColorChanged
@@ -17,18 +17,18 @@ public enum WholeFrameReason: Sendable, Equatable {
 }
 
 /// Outcome of partial-damage planning for one frame.
-public enum KeptDraw: Sendable, Equatable {
+package enum KeptDraw: Sendable, Equatable {
   /// Kept framebuffer is current: only `rects` (`<= 4`) need redrawing; empty array skips redraw.
   case partial([PixelRect])
   /// Whole frame must be drawn into the retained framebuffer to keep it current.
   case whole(reason: WholeFrameReason)
 
-  public var isWhole: Bool {
+  package var isWhole: Bool {
     if case .whole = self { return true }
     return false
   }
 
-  public var isNoOpSkip: Bool {
+  package var isNoOpSkip: Bool {
     if case .partial(let rects) = self { return rects.isEmpty }
     return false
   }
@@ -39,11 +39,11 @@ public enum KeptDraw: Sendable, Equatable {
 /// Diffs current vs previous frame `Span<GPUInstance>`, coalesces up to 4 dirty `PixelRect`s, and
 /// falls back to `.whole(reason:)` on first frame, viewport changes, unsupported clears, or
 /// blur/effect/turned layers.
-public struct DamagePlanner: ~Copyable {
-  public static let maxRects = 4
-  public static let bleedPadding = 2
-  public static let mergeProximity = 8
-  public static let cullGapBridge = 16
+package struct DamagePlanner: ~Copyable {
+  package static let maxRects = 4
+  package static let bleedPadding = 2
+  package static let mergeProximity = 8
+  package static let cullGapBridge = 16
 
   private var previousInstances: [GPUInstance]
   private var previousViewport: SIMD2<Float>
@@ -53,7 +53,7 @@ public struct DamagePlanner: ~Copyable {
   private var hasBaseline: Bool
   private var explicitlyInvalidated: Bool
 
-  public init() {
+  package init() {
     self.previousInstances = []
     self.previousViewport = .zero
     self.previousClearColor = .zero
@@ -64,13 +64,12 @@ public struct DamagePlanner: ~Copyable {
   }
 
   /// Whether a scissored partial-damage clear supports `clearColor` (opaque or transparent black).
-  @inlinable
-  public static func supportsPartialClear(_ clearColor: SIMD4<Float>) -> Bool {
+  package static func supportsPartialClear(_ clearColor: SIMD4<Float>) -> Bool {
     clearColor.w == 1.0 || clearColor == .zero
   }
 
   /// Marks the retained baseline stale so the next planned frame redraws whole.
-  public mutating func invalidate() {
+  package mutating func invalidate() {
     hasBaseline = false
     explicitlyInvalidated = true
     previousHazard = nil
@@ -78,7 +77,7 @@ public struct DamagePlanner: ~Copyable {
   }
 
   /// Plans either `.partial([PixelRect])` (`<= 4` coalesced dirty rects) or `.whole(reason:)`.
-  public mutating func plan(
+  package mutating func plan(
     viewport: SIMD2<Float>,
     clearColor: SIMD4<Float> = .zero,
     globalsFlags: SIMD4<Float> = .zero,
@@ -132,7 +131,7 @@ public struct DamagePlanner: ~Copyable {
   }
 
   /// Coalesces arbitrary dirty `PixelRect`s into at most `maxRects` (4) clamped rectangles.
-  public static func coalesce(
+  package static func coalesce(
     rects: [PixelRect],
     viewportWidth: Int,
     viewportHeight: Int
@@ -166,7 +165,7 @@ public struct DamagePlanner: ~Copyable {
   }
 
   /// Culls `instances` against each dirty rect (1 px extra bleed, bridging gaps `<= 16`).
-  public static func cullInstances(
+  package static func cullInstances(
     instances: Span<GPUInstance>,
     to rects: [PixelRect],
     viewport: SIMD2<Float>

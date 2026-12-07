@@ -1,4 +1,6 @@
 import Serena
+import SerenaMacros
+import SerenaTooling
 
 @main
 struct SerenaAgentWorkspaceApp {

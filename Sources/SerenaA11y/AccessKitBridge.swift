@@ -1,8 +1,8 @@
-public import SerenaLayout
+package import SerenaLayout
 
 /// Stable C-ABI role codes matching AccessKit (`accesskit-c`) for AT-SPI, UIA, and NSAccessibility.
-@frozen
-public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
+{
   case unknown = 0
   case window = 1
   case group = 2
@@ -33,8 +33,7 @@ public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
   case genericContainer = 27
 
   /// Maps a Serena `SemanticRole` onto its corresponding `AccessKitRoleCode`.
-  @inlinable
-  public init(semanticRole: SemanticRole) {
+  package init(semanticRole: SemanticRole) {
     switch semanticRole {
     case .window: self = .window
     case .group: self = .group
@@ -67,8 +66,7 @@ public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
   }
 
   /// Upstream `accesskit::Role` `#[repr(u8)]` C-ABI discriminant passed to `accesskit_node_new`.
-  @inlinable
-  public var nativeAccessKitRole: UInt8 {
+  package var nativeAccessKitRole: UInt8 {
     switch self {
     case .unknown: return 0
     case .window: return 133
@@ -103,92 +101,84 @@ public enum AccessKitRoleCode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 }
 
 /// Bitmask of built-in `SemanticAction` capabilities encoded in flat `AccessKitNodeRecord`s.
-@frozen
-public struct AccessKitActionMask: OptionSet, BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let rawValue: UInt32
+package struct AccessKitActionMask: OptionSet, BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let rawValue: UInt32
 
-  @inlinable
-  public init(rawValue: UInt32) {
+  package init(rawValue: UInt32) {
     self.rawValue = rawValue
   }
 
-  public static let press = Self(rawValue: 1 << 0)
-  public static let focus = Self(rawValue: 1 << 1)
-  public static let blur = Self(rawValue: 1 << 2)
-  public static let setValue = Self(rawValue: 1 << 3)
-  public static let increment = Self(rawValue: 1 << 4)
-  public static let decrement = Self(rawValue: 1 << 5)
-  public static let scrollIntoView = Self(rawValue: 1 << 6)
-  public static let expand = Self(rawValue: 1 << 7)
-  public static let collapse = Self(rawValue: 1 << 8)
-  public static let select = Self(rawValue: 1 << 9)
-  public static let showContextMenu = Self(rawValue: 1 << 10)
-  public static let hasCustomActions = Self(rawValue: 1 << 11)
+  package static let press = Self(rawValue: 1 << 0)
+  package static let focus = Self(rawValue: 1 << 1)
+  package static let blur = Self(rawValue: 1 << 2)
+  package static let setValue = Self(rawValue: 1 << 3)
+  package static let increment = Self(rawValue: 1 << 4)
+  package static let decrement = Self(rawValue: 1 << 5)
+  package static let scrollIntoView = Self(rawValue: 1 << 6)
+  package static let expand = Self(rawValue: 1 << 7)
+  package static let collapse = Self(rawValue: 1 << 8)
+  package static let select = Self(rawValue: 1 << 9)
+  package static let showContextMenu = Self(rawValue: 1 << 10)
+  package static let hasCustomActions = Self(rawValue: 1 << 11)
 }
 
 /// Compact UTF-8 string table reference (`offset == -1` represents `nil`).
-@frozen
-public struct AccessKitStringSlice: BitwiseCopyable, Sendable, Equatable {
-  public let offset: Int32
-  public let length: UInt32
+package struct AccessKitStringSlice: BitwiseCopyable, Sendable, Equatable {
+  package let offset: Int32
+  package let length: UInt32
 
-  public static let absent = Self(offset: -1, length: 0)
+  package static let absent = Self(offset: -1, length: 0)
 
-  @inlinable
-  public init(offset: Int32, length: UInt32) {
+  package init(offset: Int32, length: UInt32) {
     self.offset = offset
     self.length = length
   }
 }
 
 /// Compact contiguous array range reference into flat child or custom-action tables.
-@frozen
-public struct AccessKitIndexRange: BitwiseCopyable, Sendable, Equatable {
-  public let start: UInt32
-  public let count: UInt32
+package struct AccessKitIndexRange: BitwiseCopyable, Sendable, Equatable {
+  package let start: UInt32
+  package let count: UInt32
 
-  @inlinable
-  public init(start: UInt32, count: UInt32) {
+  package init(start: UInt32, count: UInt32) {
     self.start = start
     self.count = count
   }
 }
 
 /// Flat POD C-ABI-ready record describing one added or updated accessibility node.
-@frozen
-public struct AccessKitNodeRecord: BitwiseCopyable, Sendable, Equatable {
-  public let id: SemanticNodeID
-  public let roleCode: AccessKitRoleCode
-  public let statesBits: UInt32
-  public let liveRegionCode: UInt8
-  public let actionMask: AccessKitActionMask
-  public let bounds: LayoutRect
-  public let setIndex: Int32
-  public let setSize: Int32
-  public let selectionStart: Int32
-  public let selectionEnd: Int32
-  public let key: AccessKitStringSlice
-  public let label: AccessKitStringSlice
-  public let value: AccessKitStringSlice
-  public let description: AccessKitStringSlice
-  public let children: AccessKitIndexRange
-  public let customActions: AccessKitIndexRange
+package struct AccessKitNodeRecord: BitwiseCopyable, Sendable, Equatable {
+  package let id: SemanticNodeID
+  package let roleCode: AccessKitRoleCode
+  package let statesBits: UInt32
+  package let liveRegionCode: UInt8
+  package let actionMask: AccessKitActionMask
+  package let bounds: LayoutRect
+  package let setIndex: Int32
+  package let setSize: Int32
+  package let selectionStart: Int32
+  package let selectionEnd: Int32
+  package let key: AccessKitStringSlice
+  package let label: AccessKitStringSlice
+  package let value: AccessKitStringSlice
+  package let description: AccessKitStringSlice
+  package let children: AccessKitIndexRange
+  package let customActions: AccessKitIndexRange
 }
 
 /// Resolved `accesskit-c` C-ABI symbol presence snapshot from a dynamically loaded library.
-@frozen
-public struct AccessKitSymbolTable: BitwiseCopyable, Sendable, Equatable {
-  public let hasNodeNew: Bool
-  public let hasNodeFree: Bool
-  public let hasTreeNew: Bool
-  public let hasTreeUpdateFree: Bool
-  public let hasPlatformAdapterUpdate: Bool
+package struct AccessKitSymbolTable: BitwiseCopyable, Sendable, Equatable {
+  package let hasNodeNew: Bool
+  package let hasNodeFree: Bool
+  package let hasTreeNew: Bool
+  package let hasTreeUpdateFree: Bool
+  package let hasPlatformAdapterUpdate: Bool
 
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasNodeNew && hasNodeFree && hasTreeNew && hasTreeUpdateFree && hasPlatformAdapterUpdate
   }
 
-  public init(
+  package init(
     hasNodeNew: Bool,
     hasNodeFree: Bool,
     hasTreeNew: Bool,
@@ -204,13 +194,13 @@ public struct AccessKitSymbolTable: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Result of probing the host system for a dynamically loadable `accesskit-c` shared library.
-public struct AccessKitProbeResult: Sendable, Equatable {
-  public let isAvailable: Bool
-  public let loadedPath: String?
-  public let symbols: AccessKitSymbolTable?
-  public let probedCandidates: [String]
+package struct AccessKitProbeResult: Sendable, Equatable {
+  package let isAvailable: Bool
+  package let loadedPath: String?
+  package let symbols: AccessKitSymbolTable?
+  package let probedCandidates: [String]
 
-  public init(
+  package init(
     isAvailable: Bool,
     loadedPath: String?,
     symbols: AccessKitSymbolTable?,
@@ -226,14 +216,14 @@ public struct AccessKitProbeResult: Sendable, Equatable {
 /// `@safe` loader and prober for bundled static or dynamically loaded `accesskit-c` libraries
 /// (`libaccesskit.so` / `libaccesskit.dylib` / `accesskit.dll`) with headless fallback.
 @safe
-public final class AccessKitDynamicLoader: Sendable {
-  public let probeResult: AccessKitProbeResult
+package final class AccessKitDynamicLoader: Sendable {
+  package let probeResult: AccessKitProbeResult
   private let libraryBox: AccessKitLibraryBox?
 
-  public var isAvailable: Bool { probeResult.isAvailable }
+  package var isAvailable: Bool { probeResult.isAvailable }
 
   /// Default platform shared library candidates in priority order.
-  public static var defaultCandidatePaths: [String] {
+  package static var defaultCandidatePaths: [String] {
     #if os(macOS)
       return [
         "libaccesskit.dylib",
@@ -252,13 +242,13 @@ public final class AccessKitDynamicLoader: Sendable {
 
   /// Creates a loader using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
   /// `accesskit-c` -> system candidate paths -> headless fallback).
-  public convenience init() {
+  package convenience init() {
     self.init(candidatePaths: nil)
   }
 
   /// Creates a loader probing ONLY explicit `candidatePaths` via `dlopen` when non-nil, or using
   /// default 4-tier discovery when `candidatePaths` is `nil`.
-  public init(candidatePaths: [String]?) {
+  package init(candidatePaths: [String]?) {
     if let candidatePaths {
       let resolved = Self.loadDynamicCandidates(candidatePaths)
       self.libraryBox = resolved.box
@@ -276,26 +266,26 @@ public final class AccessKitDynamicLoader: Sendable {
   }
 
   /// Probes the host using default 4-tier discovery without retaining a library handle.
-  public static func probe() -> AccessKitProbeResult {
+  package static func probe() -> AccessKitProbeResult {
     Self.probe(candidatePaths: nil)
   }
 
   /// Probes the host with explicit `candidatePaths` (or default 4-tier discovery when `nil`)
   /// without retaining a library handle.
-  public static func probe(candidatePaths: [String]?) -> AccessKitProbeResult {
+  package static func probe(candidatePaths: [String]?) -> AccessKitProbeResult {
     let loader = Self(candidatePaths: candidatePaths)
     return withExtendedLifetime(loader) { loader.probeResult }
   }
 
   /// Checks whether the loaded library exposes `symbolName`, keeping the handle alive throughout.
-  public func hasSymbol(_ symbolName: String) -> Bool {
+  package func hasSymbol(_ symbolName: String) -> Bool {
     withExtendedLifetime(self) {
       libraryBox?.hasSymbol(symbolName) ?? false
     }
   }
 
   /// Returns whether a complete native `accesskit-c` handle or bundled static archive is resident.
-  public func canDeliverNativeUpdates() -> Bool {
+  package func canDeliverNativeUpdates() -> Bool {
     withExtendedLifetime(self) { libraryBox != nil && probeResult.isAvailable }
   }
 
@@ -450,7 +440,20 @@ public struct AccessKitAdapter: Sendable {
   private let loader: AccessKitDynamicLoader?
 
   public init(
-    loader: AccessKitDynamicLoader? = nil,
+    liveDriver: AccessKitLiveDriver? = nil,
+    active: Bool = true,
+    onAction: AccessKitActionCallback? = nil
+  ) {
+    self.init(
+      loader: nil,
+      liveDriver: liveDriver,
+      active: active,
+      onAction: onAction
+    )
+  }
+
+  package init(
+    loader: AccessKitDynamicLoader?,
     liveDriver: AccessKitLiveDriver? = nil,
     active: Bool = true,
     onAction: AccessKitActionCallback? = nil

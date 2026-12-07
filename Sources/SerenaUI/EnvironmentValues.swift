@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
 
@@ -180,16 +180,16 @@ public struct Environment<Value> {
 
 /// Scoping primitive view that overrides a single `EnvironmentValues` key path for its subtree
 /// and restores the enclosing environment cleanly after lowering.
-public struct EnvironmentScopeView<
+package struct EnvironmentScopeView<
   Content: View,
   Value: Equatable & Sendable
 >: PrimitiveView, ViewLowerable {
-  public let keyPath: WritableKeyPath<EnvironmentValues, Value>
-  public let value: Value
-  public let provenance: SourceProvenance
-  public let content: Content
+  package let keyPath: WritableKeyPath<EnvironmentValues, Value>
+  package let value: Value
+  package let provenance: SourceProvenance
+  package let content: Content
 
-  public init(
+  package init(
     keyPath: WritableKeyPath<EnvironmentValues, Value>,
     value: Value,
     fileID: StaticString = #fileID,
@@ -254,7 +254,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> EnvironmentScopeView<Self, V> {
+  ) -> some View {
     EnvironmentScopeView(
       keyPath: keyPath,
       value: value,

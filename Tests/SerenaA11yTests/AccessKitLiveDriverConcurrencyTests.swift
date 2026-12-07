@@ -4,7 +4,7 @@
   import Synchronization
   import Testing
 
-  @testable import SerenaA11y
+  import SerenaA11y
 
   @Suite("AccessKitLiveDriver Concurrency & Re-entrancy")
   struct AccessKitLiveDriverConcurrencyTests {

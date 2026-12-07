@@ -73,26 +73,25 @@ public struct SDL3Version: BitwiseCopyable, Sendable, Equatable, Hashable, Custo
 }
 
 /// Resolved SDL3 C ABI function presence snapshot from a dynamically opened shared library.
-@frozen
-public struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
-  public let hasGetVersion: Bool
-  public let hasInit: Bool
-  public let hasQuit: Bool
-  public let hasCreateWindow: Bool
-  public let hasDestroyWindow: Bool
-  public let hasPollEvent: Bool
-  public let hasGetClipboardText: Bool
-  public let hasSetClipboardText: Bool
+package struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
+  package let hasGetVersion: Bool
+  package let hasInit: Bool
+  package let hasQuit: Bool
+  package let hasCreateWindow: Bool
+  package let hasDestroyWindow: Bool
+  package let hasPollEvent: Bool
+  package let hasGetClipboardText: Bool
+  package let hasSetClipboardText: Bool
 
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasGetVersion && hasInit && hasQuit && hasCreateWindow && hasDestroyWindow && hasPollEvent
   }
 
-  public var supportsClipboard: Bool {
+  package var supportsClipboard: Bool {
     hasGetClipboardText && hasSetClipboardText
   }
 
-  public init(
+  package init(
     hasGetVersion: Bool,
     hasInit: Bool,
     hasQuit: Bool,
@@ -114,14 +113,14 @@ public struct SDL3ProcTable: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Result of probing the host machine for a dynamically loadable SDL3 shared library.
-public struct SDL3ProbeResult: Sendable, Equatable {
-  public let isAvailable: Bool
-  public let libraryPath: String?
-  public let version: SDL3Version?
-  public let procTable: SDL3ProcTable?
-  public let probedCandidates: [String]
+package struct SDL3ProbeResult: Sendable, Equatable {
+  package let isAvailable: Bool
+  package let libraryPath: String?
+  package let version: SDL3Version?
+  package let procTable: SDL3ProcTable?
+  package let probedCandidates: [String]
 
-  public init(
+  package init(
     isAvailable: Bool,
     libraryPath: String?,
     version: SDL3Version?,
@@ -139,19 +138,19 @@ public struct SDL3ProbeResult: Sendable, Equatable {
 /// `@safe` loader for SDL3 supporting statically bundled `libSDL3.a` as well as dynamic
 /// `dlopen`/`dlsym`/`dlclose` resolution of `libSDL3.so.0` / `libSDL3.dylib` / `SDL3.dll`.
 @safe
-public final class SDL3DynamicLoader: @unchecked Sendable {
+package final class SDL3DynamicLoader: @unchecked Sendable {
   private typealias SDLGetVersionFn = @convention(c) () -> Int32
 
-  public let probeResult: SDL3ProbeResult
+  package let probeResult: SDL3ProbeResult
   private let libraryBox: SDL3LibraryBox?
   private let getVersionFn: SDLGetVersionFn?
 
-  public var isAvailable: Bool {
+  package var isAvailable: Bool {
     probeResult.isAvailable
   }
 
   /// Default platform shared library names searched when probing SDL3 dynamically.
-  public static var defaultCandidates: [String] {
+  package static var defaultCandidates: [String] {
     #if os(macOS)
       return [
         "libSDL3.dylib",
@@ -177,7 +176,7 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
   /// Opens the first valid SDL3 library using 4-tier resolution:
   /// 1) explicit `SERENA_SDL3_LIB` / `searchPaths`, 2) bundled static `libSDL3.a`,
   /// 3) `.serena-deps/sdl3/lib/` + system/Homebrew fallback, 4) unavailable.
-  public init(searchPaths: [String] = [], includeDefaultCandidates: Bool = true) {
+  package init(searchPaths: [String] = [], includeDefaultCandidates: Bool = true) {
     let explicit = SDL3LibraryDiscovery.explicitCandidates(
       searchPaths: searchPaths,
       includeDefaultCandidates: includeDefaultCandidates
@@ -231,7 +230,7 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
   }
 
   /// Probes the host without retaining the library handle.
-  public static func probe(
+  package static func probe(
     searchPaths: [String] = [],
     includeDefaultCandidates: Bool = true
   ) -> SDL3ProbeResult {
@@ -242,7 +241,7 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
   }
 
   /// Queries `SDL_GetVersion()` on the opened library, extending lifetime across the C call.
-  public func queryVersion() -> SDL3Version? {
+  package func queryVersion() -> SDL3Version? {
     withExtendedLifetime(self) {
       guard let versionFn = getVersionFn else { return nil }
       return SDL3Version(packed: versionFn())
@@ -250,7 +249,7 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
   }
 
   /// Checks whether the loaded SDL3 library exports a C symbol named `name`.
-  public func hasSymbol(_ name: String) -> Bool {
+  package func hasSymbol(_ name: String) -> Bool {
     withExtendedLifetime(self) {
       libraryBox?.hasSymbol(name) ?? false
     }
@@ -292,20 +291,19 @@ public final class SDL3DynamicLoader: @unchecked Sendable {
 }
 
 /// Resolved `libwayland-client` C ABI symbols needed for `xdg-shell` and `wlr-layer-shell`.
-@frozen
-public struct WaylandClientSymbols: BitwiseCopyable, Sendable, Equatable {
-  public let hasDisplayConnect: Bool
-  public let hasDisplayDisconnect: Bool
-  public let hasDisplayDispatch: Bool
-  public let hasDisplayRoundtrip: Bool
-  public let hasProxyMarshalFlags: Bool
+package struct WaylandClientSymbols: BitwiseCopyable, Sendable, Equatable {
+  package let hasDisplayConnect: Bool
+  package let hasDisplayDisconnect: Bool
+  package let hasDisplayDispatch: Bool
+  package let hasDisplayRoundtrip: Bool
+  package let hasProxyMarshalFlags: Bool
 
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasDisplayConnect && hasDisplayDisconnect && hasDisplayDispatch && hasDisplayRoundtrip
       && hasProxyMarshalFlags
   }
 
-  public init(
+  package init(
     hasDisplayConnect: Bool,
     hasDisplayDisconnect: Bool,
     hasDisplayDispatch: Bool,
@@ -321,20 +319,19 @@ public struct WaylandClientSymbols: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Resolved `libxkbcommon` C ABI symbols needed for native Wayland keymap translation.
-@frozen
-public struct XKBCommonSymbols: BitwiseCopyable, Sendable, Equatable {
-  public let hasContextNew: Bool
-  public let hasContextUnref: Bool
-  public let hasKeymapNewFromString: Bool
-  public let hasStateNew: Bool
-  public let hasStateKeyGetUTF8: Bool
+package struct XKBCommonSymbols: BitwiseCopyable, Sendable, Equatable {
+  package let hasContextNew: Bool
+  package let hasContextUnref: Bool
+  package let hasKeymapNewFromString: Bool
+  package let hasStateNew: Bool
+  package let hasStateKeyGetUTF8: Bool
 
-  public var isComplete: Bool {
+  package var isComplete: Bool {
     hasContextNew && hasContextUnref && hasKeymapNewFromString && hasStateNew
       && hasStateKeyGetUTF8
   }
 
-  public init(
+  package init(
     hasContextNew: Bool,
     hasContextUnref: Bool,
     hasKeymapNewFromString: Bool,
@@ -350,8 +347,7 @@ public struct XKBCommonSymbols: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Readiness classification for Linux native Wayland + `wlr-layer-shell` overlay hosting.
-@frozen
-public enum WaylandReadiness: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum WaylandReadiness: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case unsupportedPlatform = 0
   case missingDisplayEnvironment = 1
   case missingLibraries = 2
@@ -359,21 +355,21 @@ public enum WaylandReadiness: UInt8, BitwiseCopyable, Sendable, Equatable, Hasha
 }
 
 /// Result of probing Linux Wayland (`libwayland-client` + `libxkbcommon` + `WAYLAND_DISPLAY`).
-public struct WaylandProbeResult: Sendable, Equatable {
-  public let readiness: WaylandReadiness
-  public let waylandDisplay: String?
-  public let waylandClientPath: String?
-  public let xkbCommonPath: String?
-  public let waylandSymbols: WaylandClientSymbols?
-  public let xkbSymbols: XKBCommonSymbols?
-  public let supportsLayerShell: Bool
-  public let probedCandidates: [String]
+package struct WaylandProbeResult: Sendable, Equatable {
+  package let readiness: WaylandReadiness
+  package let waylandDisplay: String?
+  package let waylandClientPath: String?
+  package let xkbCommonPath: String?
+  package let waylandSymbols: WaylandClientSymbols?
+  package let xkbSymbols: XKBCommonSymbols?
+  package let supportsLayerShell: Bool
+  package let probedCandidates: [String]
 
-  public var isAvailable: Bool {
+  package var isAvailable: Bool {
     readiness == .ready
   }
 
-  public init(
+  package init(
     readiness: WaylandReadiness,
     waylandDisplay: String?,
     waylandClientPath: String?,
@@ -397,16 +393,16 @@ public struct WaylandProbeResult: Sendable, Equatable {
 /// `@safe` dynamic prober on Linux for `libwayland-client.so.0`, `libxkbcommon.so.0`,
 /// `WAYLAND_DISPLAY`, and `wlr-layer-shell` marshalling readiness.
 @safe
-public enum WaylandDynamicProbe {
-  public static let defaultWaylandCandidates: [String] = [
+package enum WaylandDynamicProbe {
+  package static let defaultWaylandCandidates: [String] = [
     "libwayland-client.so.0", "libwayland-client.so",
   ]
-  public static let defaultXKBCandidates: [String] = [
+  package static let defaultXKBCandidates: [String] = [
     "libxkbcommon.so.0", "libxkbcommon.so",
   ]
 
   /// Reads the `WAYLAND_DISPLAY` environment variable safely, returning `nil` when unset or empty.
-  public static func readWaylandDisplayEnvironment() -> String? {
+  package static func readWaylandDisplayEnvironment() -> String? {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       guard let raw = unsafe getenv("WAYLAND_DISPLAY") else { return nil }
       let value = unsafe String(cString: raw)
@@ -417,7 +413,7 @@ public enum WaylandDynamicProbe {
   }
 
   /// Pure readiness evaluator combining OS support, `WAYLAND_DISPLAY`, and probed symbol tables.
-  public static func evaluateReadiness(
+  package static func evaluateReadiness(
     isLinux: Bool,
     waylandDisplay: String?,
     waylandSymbols: WaylandClientSymbols?,
@@ -435,7 +431,7 @@ public enum WaylandDynamicProbe {
 
   /// Probes `WAYLAND_DISPLAY`, `libwayland-client.so.0`, and `libxkbcommon.so.0` without crashing
   /// on headless containers or non-Linux hosts.
-  public static func probe(
+  package static func probe(
     waylandDisplayOverride: String? = nil,
     searchPaths: [String] = [],
     includeDefaultCandidates: Bool = true,

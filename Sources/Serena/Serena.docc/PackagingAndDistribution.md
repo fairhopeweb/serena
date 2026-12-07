@@ -14,15 +14,16 @@ Serena distributes prebuilt native C and Rust dependencies as SHA-256-verified S
 | `BundledAccessKit` | macOS, Linux, Windows | Statically linked `accesskit-c 0.23.2` for VoiceOver, AT-SPI/D-Bus, and Windows UI Automation |
 | `traits: []` | Explicit opt-in | Pure-Swift builds (`0 bytes` downloaded) for headless servers, Android, Wasm32, and `--swift-sdk` cross-compilation |
 
-To disable all desktop binary downloads for a pure-Swift target:
+To disable all desktop binary downloads for a pure-Swift target, or build only the slim `Serena` UI umbrella with zero `swift-syntax`/`swift-nio` dependencies:
 
 ```bash
 swift build --disable-default-traits --target SerenaUI
+swift build --target Serena
 ```
 
 ## Packaging with `swift package serena`
 
-Serena provides a SwiftPM command plugin (`SerenaPlugin`, verb `serena`) and standalone `serena` CLI backed by `SerenaTooling.AppPackager`. Running `swift package serena` without a subcommand defaults to `package`:
+Serena provides a SwiftPM command plugin (`SerenaPlugin`, verb `serena`) and standalone `serena-cli` executable backed by `SerenaTooling.AppPackager`. Running `swift package serena` without a subcommand defaults to `package`:
 
 ```bash
 # Default platform artifact inside the SwiftPM sandbox

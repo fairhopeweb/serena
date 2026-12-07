@@ -17,7 +17,7 @@ jobs:
     container:
       image: swift:6.4
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Verify toolchain
         run: swift --version
@@ -25,13 +25,106 @@ jobs:
       - name: Lint (swift format)
         run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
 
-      - name: Guard zero legacy Apple framework imports
+      - name: Guard zero legacy Apple framework imports & portable FoundationEssentials
         run: |
-          LEGACY_PATTERN='^[[:space:]]*(@preconcurrency[[:space:]]+)?(public[[:space:]]+|internal[[:space:]]+|private[[:space:]]+|fileprivate[[:space:]]+)?import[[:space:]]+(AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Metal|Combine|SwiftUI|Dispatch|ObjectiveC|Foundation|FoundationEssentials)\b'
-          if grep -rnE --include='*.swift' "$LEGACY_PATTERN" Sources/ Examples/; then
-            echo "ERROR: Forbidden legacy Apple framework import found in Sources/ or Examples/"
-            exit 1
-          fi
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          import_prefix = (
+              r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*"
+              r"(?:(?:public|package|internal|private|fileprivate)\s+)?"
+              r"import\s+"
+              r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?"
+          )
+          forbidden = re.compile(
+              import_prefix
+              + r"(AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Combine|SwiftUI|Dispatch|ObjectiveC|FoundationInternationalization|FoundationNetworking|FoundationXML)\b"
+          )
+          metal_re = re.compile(import_prefix + r"Metal\b")
+          foundation_re = re.compile(import_prefix + r"Foundation\b")
+          if_fe_re = re.compile(r"^\s*#if\s+canImport\(FoundationEssentials\)\s*$")
+          if_metal_re = re.compile(r"^\s*#if\b.*(?<!!)canImport\(Metal\)")
+          if_any_re = re.compile(r"^\s*#if\b")
+          elseif_re = re.compile(r"^\s*#elseif\b")
+          else_re = re.compile(r"^\s*#else\s*$")
+          endif_re = re.compile(r"^\s*#endif\s*$")
+
+          def strip_comments_and_strings(text: str):
+              in_block = 0
+              in_multiline = False
+              for lineno, raw in enumerate(text.splitlines(), 1):
+                  i = 0
+                  n = len(raw)
+                  out = []
+                  while i < n:
+                      if in_multiline:
+                          if raw.startswith('"""', i):
+                              in_multiline = False
+                              i += 3
+                          else:
+                              i += 1
+                      elif in_block > 0:
+                          if raw.startswith("/*", i):
+                              in_block += 1
+                              i += 2
+                          elif raw.startswith("*/", i):
+                              in_block -= 1
+                              i += 2
+                          else:
+                              i += 1
+                      else:
+                          if raw.startswith("//", i):
+                              break
+                          if raw.startswith("/*", i):
+                              in_block += 1
+                              i += 2
+                          elif raw.startswith('"""', i):
+                              in_multiline = True
+                              i += 3
+                          else:
+                              out.append(raw[i])
+                              i += 1
+                  yield lineno, "".join(out)
+
+          errors = []
+          for root in ("Sources", "Examples"):
+              for path in sorted(pathlib.Path(root).rglob("*.swift")):
+                  rel = path.as_posix()
+                  stack = []
+                  for lineno, line in strip_comments_and_strings(path.read_text(encoding="utf-8")):
+                      if if_fe_re.match(line):
+                          stack.append("fe_if")
+                      elif if_metal_re.match(line):
+                          stack.append("metal_if")
+                      elif if_any_re.match(line):
+                          stack.append("other")
+                      elif elseif_re.match(line) and stack:
+                          if re.match(r"^\s*#elseif\b.*(?<!!)canImport\(Metal\)", line):
+                              stack[-1] = "metal_if"
+                          elif re.match(r"^\s*#elseif\s+canImport\(FoundationEssentials\)\s*$", line):
+                              stack[-1] = "fe_if"
+                          else:
+                              stack[-1] = "other"
+                      elif else_re.match(line) and stack:
+                          stack[-1] = "fe_else" if stack[-1] == "fe_if" else "other"
+                      elif endif_re.match(line) and stack:
+                          stack.pop()
+                      if forbidden.match(line):
+                          errors.append(f"{rel}:{lineno}: forbidden legacy framework import: {line.strip()}")
+                      if metal_re.match(line):
+                          if not rel.startswith("Sources/SerenaMetal/") or "metal_if" not in stack:
+                              errors.append(
+                                  f"{rel}:{lineno}: import Metal is restricted to Sources/SerenaMetal/ behind #if canImport(Metal)"
+                              )
+                      if foundation_re.match(line) and "fe_else" not in stack:
+                          errors.append(
+                              f"{rel}:{lineno}: bare import Foundation; guard with #if canImport(FoundationEssentials) ... #else"
+                          )
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              sys.exit(1)
+          print("Import policy guard passed.")
+          PY
 
       - name: Install Vulkan software driver (Lavapipe ICD)
         run: |
@@ -49,6 +142,17 @@ jobs:
 
       - name: Verify --disable-default-traits builds cleanly with zero binary deps
         run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
+
+      - name: Verify slim Serena umbrella builds with zero swift-syntax/swift-nio deps
+        run: |
+          rm -rf /tmp/serena-umbrella
+          swift build --scratch-path /tmp/serena-umbrella --target Serena
+          for forbidden_mod in SwiftSyntax NIOCore ServiceLifecycle Subprocess; do
+            if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
+              echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
+              exit 1
+            fi
+          done
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
@@ -68,9 +172,9 @@ jobs:
   macos:
     name: macOS (Xcode 27 / Swift 6.4 + SerenaMetal + BundledWGPU)
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Select Xcode 27 toolchain
         run: |
@@ -79,6 +183,15 @@ jobs:
           fi
           swift --version
           sw_vers
+
+      - name: Lint (swift format)
+        run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
+
+      - name: Build default traits (SerenaMetal, zero wgpu-native download)
+        run: swift build
+
+      - name: Verify --disable-default-traits builds cleanly on macOS
+        run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
 
       - name: Build (SerenaMetal + BundledWGPU + BundledSDL3 + BundledAccessKit)
         run: swift build --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
@@ -98,9 +211,9 @@ jobs:
   windows:
     name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Disable Windows Defender real-time scan for CI workspace
         shell: pwsh
@@ -146,6 +259,11 @@ jobs:
 
       - name: Build all libraries and executables (bundled SE-0482 deps)
         run: swift build --jobs 2
+
+      - name: Run Windows core Swift Testing suites
+        shell: pwsh
+        run: |
+          swift test --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
 
       - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
         shell: pwsh

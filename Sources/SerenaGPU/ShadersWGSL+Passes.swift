@@ -1,6 +1,6 @@
 extension ShadersWGSL {
   /// 13-tap Jimenez downsample + 9-tap tent upsample dual-filter backdrop blur pyramid.
-  public static let backdropBlurWGSL = #"""
+  package static let backdropBlurWGSL = #"""
     @group(0) @binding(0) var src: texture_2d<f32>;
     @group(0) @binding(1) var fine: texture_2d<f32>;
     @group(0) @binding(2) var smp: sampler;
@@ -70,7 +70,7 @@ extension ShadersWGSL {
     """#
 
   /// Composites a dual-filter blurred backdrop inside a rounded, soft-clipped quad.
-  public static let backdropCompositeWGSL = #"""
+  package static let backdropCompositeWGSL = #"""
     struct Globals {
       viewport: vec2<f32>,
       split_time: vec2<f32>,
@@ -139,7 +139,7 @@ extension ShadersWGSL {
     """#
 
   /// Separable Gaussian blur + exact area prefilter for isolated `Rgba16Float` layer targets.
-  public static let layerBlurWGSL = #"""
+  package static let layerBlurWGSL = #"""
     struct Uniforms {
       config: vec4<f32>,
       mapping: vec4<f32>,
@@ -213,7 +213,7 @@ extension ShadersWGSL {
     """#
 
   /// Analytic GPU spring vertex shader matching 48-byte `GPUSpringTrack` and 144-byte `GPUSpringNode`.
-  public static let springsWGSL = #"""
+  package static let springsWGSL = #"""
     struct SpringTrack {
       abcd: vec4<f32>,
       rates: vec2<f32>,

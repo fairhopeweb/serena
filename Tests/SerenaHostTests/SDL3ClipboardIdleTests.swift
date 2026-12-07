@@ -125,8 +125,6 @@ struct SDL3ClipboardIdleTests {
 extension SDL3LiveIntegrationTests {
   @Test("Live dummy SDL3WindowHost flushes clipboard writes and handles 0x900 clipboardUpdate")
   func liveDummyHostClipboardUpdateEvent() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Clipboard Idle", width: 320, height: 240, visible: false),
       videoDriverOverride: "dummy"

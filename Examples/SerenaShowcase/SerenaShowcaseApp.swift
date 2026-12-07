@@ -1,4 +1,7 @@
 import Serena
+import SerenaInspector
+import SerenaMacros
+import SerenaTooling
 
 enum ShowcaseRootView: View {
   case classic(ShowcaseModel)

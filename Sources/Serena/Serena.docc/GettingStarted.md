@@ -21,7 +21,7 @@ swift package --allow-writing-to-package-directory serena init --name HelloSeren
 serena init --name HelloSerena --template counter
 ```
 
-The generated manifest configures Swift 6.4, adds the `Serena` dependency, and creates a starter entry point wired to `SerenaAppRunner`. Pass `--template workspace` for a multi-pane workspace starter or `--output <dir>` to customize the destination directory.
+The generated manifest configures Swift 6.4, adds the `Serena` and `SerenaTooling` dependencies, and creates a starter entry point wired to `SerenaAppRunner`. Pass `--template workspace` for a multi-pane workspace starter or `--output <dir>` to customize the destination directory.
 
 ## Configure Package.swift manually
 
@@ -44,7 +44,8 @@ let package = Package(
     .executableTarget(
       name: "HelloSerena",
       dependencies: [
-        .product(name: "Serena", package: "serena")
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaTooling", package: "serena"),
       ]
     )
   ]
@@ -53,7 +54,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
 
-When your shipping application does not embed the live `SwiftNIO` inspector or capture tooling, depend on `SerenaUI` (and optionally `SerenaKit`) instead of the full `Serena` umbrella to produce a smaller executable.
+The slim `Serena` umbrella product re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and builds with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Depend on `SerenaTooling` (and optionally `SerenaInspector` or `SerenaMacros`) when your target uses `SerenaAppRunner`, live JSON-RPC inspection, or compile-time macros. Shipping applications that embed `SerenaAppHost` directly without the tooling runner can depend on `Serena` alone (or narrower products such as `SerenaUI` and `SerenaKit`).
 
 ## Write your first view with SerenaAppRunner
 
@@ -62,6 +63,7 @@ Create `Sources/HelloSerena/HelloSerena.swift` using an `@AppActor` `@Observable
 ```swift
 import Observation
 import Serena
+import SerenaTooling
 
 @AppActor
 @Observable

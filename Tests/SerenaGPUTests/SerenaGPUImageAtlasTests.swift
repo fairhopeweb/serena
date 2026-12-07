@@ -5,18 +5,17 @@ import Testing
 
 @Suite("Phase 9 SerenaGPU Bounded Image Atlas Tests")
 struct SerenaGPUImageAtlasTests {
-  @Test("30 in-place same-size image replacements keep imageCount == 1 with GPU/Ref parity")
+  @Test(
+    "30 in-place same-size image replacements keep imageCount == 1 with GPU/Ref parity",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func thirtyInPlaceImageReplacementsStayBounded() throws {
     let clear = SIMD4<Float>(0.02, 0.03, 0.05, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 96,
-        height: 48,
-        clearColor: clear
-      )
-    else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 96,
+      height: 48,
+      clearColor: clear
+    )
     var ref = SerenaRefBackend(width: 96, height: 48, clearColor: clear)
 
     let initial = Self.makeSolidImage(
@@ -65,18 +64,17 @@ struct SerenaGPUImageAtlasTests {
     }
   }
 
-  @Test("Image page resize replacement, multi-page append, and truncate match SerenaRef")
+  @Test(
+    "Image page resize replacement, multi-page append, and truncate match SerenaRef",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func imagePageResizeAppendAndTruncateParity() throws {
     let clear = SIMD4<Float>(0.02, 0.03, 0.05, 1.0)
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 96,
-        height: 48,
-        clearColor: clear
-      )
-    else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 96,
+      height: 48,
+      clearColor: clear
+    )
     var ref = SerenaRefBackend(width: 96, height: 48, clearColor: clear)
 
     let page0 = Self.makeSolidImage(
@@ -193,17 +191,16 @@ struct SerenaGPUImageAtlasTests {
     #expect(gpu.framebuffer.pixel(x: 16, y: 16) == .white)
   }
 
-  @Test("Replacing dummy slot with 1x1 image allocates new texture leaving other dummy slots clear")
+  @Test(
+    "Replacing dummy slot with 1x1 image allocates new texture leaving other dummy slots clear",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
   func replacingDummySlotWith1x1LeavesOtherDummySlotsUntouched() throws {
-    guard
-      var gpu = try HardwareTestEnv.makeHardwareBackend(
-        width: 48,
-        height: 24,
-        clearColor: .zero
-      )
-    else {
-      return
-    }
+    var gpu = try HardwareTestEnv.makeHardwareBackend(
+      width: 48,
+      height: 24,
+      clearColor: .zero
+    )
     var ref = SerenaRefBackend(width: 48, height: 24, clearColor: .zero)
     let empty = RGBA8Framebuffer(width: 0, height: 0)
 

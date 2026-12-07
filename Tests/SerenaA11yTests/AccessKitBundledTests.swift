@@ -7,16 +7,23 @@ import Testing
 
 @Suite("AccessKitBundled")
 struct AccessKitBundledTests {
-  @Test("Default AccessKitLiveDriver resolves statically bundled accesskit-c 0.23.2")
-  func defaultDriverResolvesBundledStaticLibrary() {
+  @Test("Bundled static AccessKit capability probe matches BundledAccessKit trait")
+  func bundledStaticCapabilityMatchesTrait() {
     #if BundledAccessKit && (os(macOS) || (os(Linux) && arch(x86_64)) || os(Windows))
       #expect(AccessKitLibraryLoader.isBundledStaticCompiledIn == true)
     #else
       #expect(AccessKitLibraryLoader.isBundledStaticCompiledIn == false)
     #endif
-    guard AccessKitLibraryLoader.isBundledStaticCompiledIn else { return }
-    guard AccessKitLibraryLoader.envOverridePath() == nil else { return }
+  }
 
+  @Test(
+    "Default AccessKitLiveDriver resolves statically bundled accesskit-c 0.23.2",
+    .enabled(
+      if: AccessKitLibraryLoader.isBundledStaticCompiledIn
+        && AccessKitLibraryLoader.envOverridePath() == nil
+    )
+  )
+  func defaultDriverResolvesBundledStaticLibrary() {
     let driver = AccessKitLiveDriver()
     #expect(driver.loadedPath == AccessKitLibraryBox.bundledLibrarySentinel)
     #expect(driver.loadedPath == "<bundled:accesskit-c>")
@@ -48,11 +55,14 @@ struct AccessKitBundledTests {
     nilCandidatesDriver.close()
   }
 
-  @Test("AccessKitDynamicLoader.probe() reports bundled static accesskit-c when available")
+  @Test(
+    "AccessKitDynamicLoader.probe() reports bundled static accesskit-c when available",
+    .enabled(
+      if: AccessKitLibraryLoader.isBundledStaticCompiledIn
+        && AccessKitLibraryLoader.envOverridePath() == nil
+    )
+  )
   func dynamicLoaderProbesBundledStaticLibrary() {
-    guard AccessKitLibraryLoader.isBundledStaticCompiledIn else { return }
-    guard AccessKitLibraryLoader.envOverridePath() == nil else { return }
-
     let probe = AccessKitDynamicLoader.probe()
     #expect(probe.isAvailable == true)
     #expect(probe.loadedPath == "<bundled:accesskit-c>")
@@ -80,11 +90,14 @@ struct AccessKitBundledTests {
     #expect(loader.hasSymbol("accesskit_node_new\0evil") == false)
   }
 
-  @Test("Real libaccesskit.a 0.23.2 builds and frees initial and incremental tree updates cleanly")
+  @Test(
+    "Real libaccesskit.a 0.23.2 builds and frees initial and incremental tree updates cleanly",
+    .enabled(
+      if: AccessKitLibraryLoader.isBundledStaticCompiledIn
+        && AccessKitLibraryLoader.envOverridePath() == nil
+    )
+  )
   func realBundledAccessKitTreeUpdateSmokeTest() throws {
-    guard AccessKitLibraryLoader.isBundledStaticCompiledIn else { return }
-    guard AccessKitLibraryLoader.envOverridePath() == nil else { return }
-
     let driver = AccessKitLiveDriver()
     defer { driver.close() }
     #expect(driver.loadedPath == "<bundled:accesskit-c>")

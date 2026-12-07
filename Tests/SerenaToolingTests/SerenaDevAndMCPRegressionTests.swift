@@ -102,9 +102,11 @@ struct SerenaDevAndMCPRegressionTests {
     )
     let manifest = try POSIXFileIO.readUTF8(at: "\(appDir)/Package.swift")
     #expect(manifest.contains(".package(path: \"/tmp/my \\\"quoted\\\"\\\\serena\\\"dir\")"))
-    #expect(manifest.contains("package: \"serenadir\""))
+    #expect(manifest.contains(".product(name: \"Serena\", package: \"serenadir\")"))
+    #expect(manifest.contains(".product(name: \"SerenaTooling\", package: \"serenadir\")"))
 
     let counterMain = try POSIXFileIO.readUTF8(at: "\(appDir)/Sources/CleanApp/main.swift")
+    #expect(counterMain.contains("import SerenaTooling"))
     #expect(counterMain.contains("if !result.standardOutput.isEmpty"))
 
     let wsDir = "\(root)/CleanWorkspace"
@@ -112,6 +114,7 @@ struct SerenaDevAndMCPRegressionTests {
       InitOptions(name: "CleanWorkspace", outputDirectory: wsDir, template: .workspace)
     )
     let wsMain = try POSIXFileIO.readUTF8(at: "\(wsDir)/Sources/CleanWorkspace/main.swift")
+    #expect(wsMain.contains("import SerenaTooling"))
     #expect(wsMain.contains("if !result.standardOutput.isEmpty"))
 
     // Reject existing regular file without --force; allow replacement with --force.

@@ -195,16 +195,16 @@ internal struct GeometryChangeObserver {
 }
 
 /// Modifier view observing derived geometry values and firing only when the derived value changes.
-public struct GeometryChangeModifierView<
+package struct GeometryChangeModifierView<
   Content: View,
   Value: Equatable & Sendable
 >: PrimitiveView, ViewLowerable {
-  public let provenance: SourceProvenance
-  public let content: Content
+  package let provenance: SourceProvenance
+  package let content: Content
   internal let transform: @AppActor (LayoutRect) -> Value
   internal let action: @AppActor (Value, Value) -> Void
 
-  public init(
+  package init(
     transform: @escaping @AppActor (LayoutRect) -> Value,
     action: @escaping @AppActor (Value, Value) -> Void,
     fileID: StaticString = #fileID,

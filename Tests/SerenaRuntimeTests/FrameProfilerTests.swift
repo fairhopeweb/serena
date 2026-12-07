@@ -3,7 +3,6 @@ import SerenaGPU
 import SerenaLayout
 import SerenaMotion
 import SerenaRuntime
-import SerenaTestSupport
 import Testing
 
 @Suite("Phase 12 Wave A FrameProfilerRing & Runtime Telemetry")

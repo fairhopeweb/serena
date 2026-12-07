@@ -1,4 +1,4 @@
-public import SerenaRef
+package import SerenaRef
 
 /// Execution mode selecting hardware GPU vs deterministic pure-Swift `SerenaRef` rendering.
 @frozen
@@ -60,12 +60,12 @@ public enum SerenaGPUError: Error, Sendable, Equatable {
 }
 
 /// Bind group slot encoded in a `GPUFramePlan`.
-public struct GPUBindGroupDescriptor: Sendable, Equatable {
-  public let groupIndex: Int
-  public let label: String
-  public let bindingCount: Int
+package struct GPUBindGroupDescriptor: Sendable, Equatable {
+  package let groupIndex: Int
+  package let label: String
+  package let bindingCount: Int
 
-  public init(groupIndex: Int, label: String, bindingCount: Int) {
+  package init(groupIndex: Int, label: String, bindingCount: Int) {
     self.groupIndex = groupIndex
     self.label = label
     self.bindingCount = bindingCount
@@ -73,15 +73,15 @@ public struct GPUBindGroupDescriptor: Sendable, Equatable {
 }
 
 /// Single instanced draw call encoded inside a `GPUFramePlan`.
-public struct GPUDrawCall: Sendable, Equatable {
-  public let pipeline: PipelineChoice
-  public let shaderVariant: ActiveUberVariant
-  public let bindGroupIndex: Int
-  public let instanceRange: Range<Int>
-  public let scissorRect: PixelRect
-  public let targetID: UInt64?
+package struct GPUDrawCall: Sendable, Equatable {
+  package let pipeline: PipelineChoice
+  package let shaderVariant: ActiveUberVariant
+  package let bindGroupIndex: Int
+  package let instanceRange: Range<Int>
+  package let scissorRect: PixelRect
+  package let targetID: UInt64?
 
-  public init(
+  package init(
     pipeline: PipelineChoice,
     shaderVariant: ActiveUberVariant,
     bindGroupIndex: Int,
@@ -99,16 +99,16 @@ public struct GPUDrawCall: Sendable, Equatable {
 }
 
 /// Isolated `Rgba16Float` layer render pass recorded in a `GPUFramePlan`.
-public struct GPULayerPass: Sendable, Equatable {
-  public let scopeIndex: Int
-  public let targetID: UInt64
-  public let rect: SIMD4<Float>
-  public let instanceRange: Range<Int>
-  public let blurSigma: Float
-  public let isAdditive: Bool
-  public let cacheKey: LayerCacheKey?
+package struct GPULayerPass: Sendable, Equatable {
+  package let scopeIndex: Int
+  package let targetID: UInt64
+  package let rect: SIMD4<Float>
+  package let instanceRange: Range<Int>
+  package let blurSigma: Float
+  package let isAdditive: Bool
+  package let cacheKey: LayerCacheKey?
 
-  public init(
+  package init(
     scopeIndex: Int,
     targetID: UInt64,
     rect: SIMD4<Float>,
@@ -131,13 +131,13 @@ public struct GPULayerPass: Sendable, Equatable {
 public struct GPUFramePlan: Sendable, Equatable {
   public let frameIndex: UInt64
   public let backendKind: WebGPUBackendKind
-  public let activeShaderVariant: ActiveUberVariant
-  public let layerPlan: LayerFramePlan
-  public let keptDraw: KeptDraw
-  public let layerPasses: [GPULayerPass]
-  public let drawCalls: [GPUDrawCall]
-  public let bindGroups: [GPUBindGroupDescriptor]
-  public let stagedCopies: [StagedCopy]
+  package let activeShaderVariant: ActiveUberVariant
+  package let layerPlan: LayerFramePlan
+  package let keptDraw: KeptDraw
+  package let layerPasses: [GPULayerPass]
+  package let drawCalls: [GPUDrawCall]
+  package let bindGroups: [GPUBindGroupDescriptor]
+  package let stagedCopies: [StagedCopy]
   public let stagedBytes: Int
   public let skippedRedraw: Bool
 

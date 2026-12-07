@@ -1,4 +1,7 @@
 import Serena
+import SerenaInspector
+import SerenaMacros
+import SerenaTooling
 
 #if canImport(Darwin)
   private import Darwin

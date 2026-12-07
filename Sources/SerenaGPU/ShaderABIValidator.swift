@@ -1,19 +1,19 @@
 import SerenaRender
 
 /// Result of validating Swift memory layouts against embedded WGSL declarations and constants.
-public struct ShaderABIReport: Sendable, Equatable {
-  public let failures: [String]
-  public var isValid: Bool { failures.isEmpty }
+package struct ShaderABIReport: Sendable, Equatable {
+  package let failures: [String]
+  package var isValid: Bool { failures.isEmpty }
 
-  public init(failures: [String]) {
+  package init(failures: [String]) {
     self.failures = failures
   }
 }
 
 /// Validates compile-time/runtime lockstep between Swift ABI structs and embedded WGSL shaders.
-public enum ShaderABIValidator {
+package enum ShaderABIValidator {
   /// Runs all ABI layout, WGSL `@location(0..7)`, `KIND_*`, and composer anchor checks.
-  public static func validateAll() -> ShaderABIReport {
+  package static func validateAll() -> ShaderABIReport {
     var failures: [String] = []
     validateGPUInstanceLayout(into: &failures)
     validateGlobalsUniformLayout(into: &failures)

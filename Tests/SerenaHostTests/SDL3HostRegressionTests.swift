@@ -129,8 +129,6 @@ struct SDL3HostPureRegressionTests {
 extension SDL3LiveIntegrationTests {
   @Test("Calling close() from another thread unblocks indefinite waitEvents(-1) safely")
   func closeUnblocksIndefiniteWaitEvents() async throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Close Wake", width: 320.0, height: 240.0, visible: false),
       videoDriverOverride: "dummy"
@@ -155,8 +153,6 @@ extension SDL3LiveIntegrationTests {
 
   @Test("Concurrent wakeHandle.wake() calls racing close() never crash or trap")
   func concurrentWakeRacingClose() async throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Race Test", width: 320.0, height: 240.0, visible: false),
       videoDriverOverride: "dummy"
@@ -183,8 +179,6 @@ extension SDL3LiveIntegrationTests {
 
   @Test("SDL3Clipboard handles off-main-thread writes/reads and main-thread OS sync safely")
   func threadSafeClipboardAndMainThreadSync() async throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Clipboard Sync", width: 320.0, height: 240.0, visible: false),
       videoDriverOverride: "dummy"
@@ -222,8 +216,6 @@ extension SDL3LiveIntegrationTests {
 
   @Test("SDL3WindowHost synthetic queue drains in FIFO order with zero duplicate retention")
   func syntheticEventDrainingFifoAndReset() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Synthetic Drain", width: 320.0, height: 240.0, visible: false),
       videoDriverOverride: "dummy"

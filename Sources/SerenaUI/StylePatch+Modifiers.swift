@@ -8,7 +8,7 @@ public import SerenaText
 
 extension View {
   /// Applies a batch mutation to the view's single flat `StylePatch` without nesting generic types.
-  public func updatingStyle(_ mutate: (inout StylePatch) -> Void) -> StyledView {
+  package func updatingStyle(_ mutate: (inout StylePatch) -> Void) -> StyledView {
     if var existing = self as? StyledView {
       mutate(&existing.stylePatch)
       return existing

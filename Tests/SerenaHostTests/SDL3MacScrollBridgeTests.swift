@@ -77,42 +77,24 @@ struct SDL3MacScrollBridgeTests {
     let ended = try #require(
       SDL3MacScrollBridge.translateSample(
         SDL3MacScrollSample(
-          x: 122.0,
-          y: 244.0,
-          deltaX: 0.0,
-          deltaY: 0.0,
-          phase: 4,
-          momentumPhase: 0,
-          hasPrecise: 1,
-          timestamp: 10.53
+          x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
+          phase: 4, momentumPhase: 0, hasPrecise: 1, timestamp: 10.53
         )
       )
     )
-    #expect(ended.phase == .ended)
-    #expect(ended.momentumPhase == .none)
-    #expect(ended.delta == .zero)
-    #expect(ended.isPrecise)
-    #expect(ended.hasNativePhases)
+    #expect(ended.phase == .ended && ended.momentumPhase == .none && ended.delta == .zero)
+    #expect(ended.isPrecise && ended.hasNativePhases)
 
     let cancelled = try #require(
       SDL3MacScrollBridge.translateSample(
         SDL3MacScrollSample(
-          x: 122.0,
-          y: 244.0,
-          deltaX: 0.0,
-          deltaY: 0.0,
-          phase: 5,
-          momentumPhase: 0,
-          hasPrecise: 1,
-          timestamp: 10.54
+          x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
+          phase: 5, momentumPhase: 0, hasPrecise: 1, timestamp: 10.54
         )
       )
     )
-    #expect(cancelled.phase == .cancelled)
-    #expect(cancelled.momentumPhase == .none)
-    #expect(cancelled.delta == .zero)
-    #expect(cancelled.isPrecise)
-    #expect(cancelled.hasNativePhases)
+    #expect(cancelled.phase == .cancelled && cancelled.momentumPhase == .none)
+    #expect(cancelled.delta == .zero && cancelled.isPrecise && cancelled.hasNativePhases)
   }
 
   @Test("Momentum phases map to ScrollPhase.momentum with exact ScrollMomentumPhase and 1:1 delta")
@@ -426,11 +408,43 @@ extension SDL3MacScrollBridgeTests {
     )
   }
 
+  static var isMacOS: Bool {
+    #if os(macOS)
+      true
+    #else
+      false
+    #endif
+  }
+
+  @Test("CSerenaMacScroll C ABI is linked unconditionally on macOS independent of BundledSDL3")
+  func macScrollCStructLinkedIndependentlyOfBundledSDL3() throws {
+    #if os(macOS)
+      #expect(SDL3MacScrollBridge.cSampleLayoutSize == 32)
+      let event = try #require(
+        SDL3MacScrollBridge.roundTripThroughCStruct(
+          SDL3MacScrollSample(
+            x: 64.0, y: 96.0, deltaX: -2.5, deltaY: 11.25,
+            phase: 3, momentumPhase: 0, hasPrecise: 1,
+            modifiers: (1 << 0) | (1 << 2), timestamp: 123.456
+          )
+        )
+      )
+      #expect(event.position == SIMD2<Float>(64.0, 96.0))
+      #expect(event.delta == SIMD2<Float>(-2.5, 11.25))
+      #expect(event.phase == .changed && event.momentumPhase == .none)
+      #expect(event.isPrecise && event.hasNativePhases && event.modifiers == [.shift, .alt])
+    #else
+      #expect(SDL3MacScrollBridge.cSampleLayoutSize == nil)
+    #endif
+  }
+
   @Test("Native scroll draining syncs translator.lastPointerPosition and C ABI struct is 32 bytes")
   func pointerSyncAndCStructABI() {
-    if let size = SDL3MacScrollBridge.cSampleLayoutSize {
-      #expect(size == 32)
-    }
+    #if os(macOS)
+      #expect(SDL3MacScrollBridge.cSampleLayoutSize == 32)
+    #else
+      #expect(SDL3MacScrollBridge.cSampleLayoutSize == nil)
+    #endif
 
     var translator = SDL3EventTranslator(activeWindowID: 1, hasNativeMacScrollMonitor: true)
     var windowState = WindowState(config: WindowConfig(width: 800.0, height: 600.0))
@@ -454,10 +468,11 @@ extension SDL3MacScrollBridgeTests {
     #expect(output == [.scroll(scroll)])
   }
 
-  @Test("Dummy video driver skips macOS scroll monitor install and null NSWindow is rejected")
+  @Test(
+    "Dummy video driver skips macOS scroll monitor install and null NSWindow is rejected",
+    .enabled(if: SDL3TestEnv.isSDL3Available)
+  )
   func dummyDriverAndNullWindowSafety() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(
         title: "Dummy Scroll Bridge", width: 320.0, height: 240.0, visible: false),
@@ -477,50 +492,49 @@ extension SDL3MacScrollBridgeTests {
     _ = host.waitEvents(timeoutMilliseconds: 0)
   }
 
-  #if os(macOS)
-    @Test("SDL3MacScrollBridge install, concurrent drain, idempotent uninstall, and deinit")
-    func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
-      guard SDL3DynamicLoader.probe().isAvailable else { return }
+  @Test(
+    "SDL3MacScrollBridge install, concurrent drain, idempotent uninstall, and deinit",
+    .enabled(if: SDL3MacScrollBridgeTests.isMacOS && SDL3TestEnv.isSDL3Available)
+  )
+  func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
+    let host = try SDL3WindowHost(
+      config: WindowConfig(
+        title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    defer { host.close() }
 
-      let host = try SDL3WindowHost(
-        config: WindowConfig(
-          title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
-        videoDriverOverride: "dummy"
+    let bridge = try #require(
+      SDL3MacScrollBridge.install(
+        nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
+        wakeShared: host.wakeShared
       )
-      defer { host.close() }
+    )
+    #expect(bridge.drainEvents().isEmpty)
 
-      let bridge = try #require(
-        SDL3MacScrollBridge.install(
-          nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
-          wakeShared: host.wakeShared
-        )
-      )
-      #expect(bridge.drainEvents().isEmpty)
-
-      await withTaskGroup(of: Void.self) { group in
-        for _ in 0..<4 {
-          group.addTask {
-            for _ in 0..<32 {
-              _ = bridge.drainEvents()
-            }
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<4 {
+        group.addTask {
+          for _ in 0..<32 {
+            _ = bridge.drainEvents()
           }
         }
-        group.addTask {
-          bridge.uninstall()
-          bridge.uninstall()
-        }
       }
-      #expect(bridge.drainEvents().isEmpty)
-
-      // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
-      do {
-        let transient = SDL3MacScrollBridge.install(
-          nsWindow: NativeSurfaceHandle(bitPattern: 0x2000),
-          wakeShared: host.wakeShared
-        )
-        #expect(transient != nil)
-        #expect(transient?.drainEvents().isEmpty == true)
+      group.addTask {
+        bridge.uninstall()
+        bridge.uninstall()
       }
     }
-  #endif
+    #expect(bridge.drainEvents().isEmpty)
+
+    // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
+    do {
+      let transient = SDL3MacScrollBridge.install(
+        nsWindow: NativeSurfaceHandle(bitPattern: 0x2000),
+        wakeShared: host.wakeShared
+      )
+      #expect(transient != nil)
+      #expect(transient?.drainEvents().isEmpty == true)
+    }
+  }
 }

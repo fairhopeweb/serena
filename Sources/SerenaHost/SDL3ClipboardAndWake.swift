@@ -46,7 +46,7 @@ public struct SDL3WakeHandle: WindowWakeHandle, Sendable {
 /// Rich MIME types (`.html`, `.png`, `.uriList`, `.custom`, and `isConcealed`) are retained in
 /// memory alongside the synchronized OS plain-text representation. Writes and clears trigger the
 /// host wake handle so Thread 0 flushes them to `SDL_SetClipboardText` immediately.
-public final class SDL3Clipboard: ClipboardStore, Sendable {
+package final class SDL3Clipboard: ClipboardStore, Sendable {
   private struct Storage: Sendable {
     var isOpen: Bool = true
     var cachedPayload: ClipboardPayload?
@@ -62,7 +62,7 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
     self.init(initialOSText: initialOSText, onWake: { wakeShared.wake() })
   }
 
-  internal init(initialOSText: String?, onWake: @escaping @Sendable () -> Void) {
+  package init(initialOSText: String?, onWake: @escaping @Sendable () -> Void) {
     let initialPayload = initialOSText.map { ClipboardPayload.plainText($0) }
     self.storage = Mutex(
       Storage(
@@ -86,14 +86,14 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
     }
   }
 
-  public func read() -> ClipboardPayload? {
+  package func read() -> ClipboardPayload? {
     storage.withLock { current in
       guard current.isOpen else { return nil }
       return current.cachedPayload
     }
   }
 
-  public func write(_ payload: ClipboardPayload) {
+  package func write(_ payload: ClipboardPayload) {
     let shouldWake = storage.withLock { current -> Bool in
       guard current.isOpen else { return false }
       current.cachedPayload = payload
@@ -112,11 +112,11 @@ public final class SDL3Clipboard: ClipboardStore, Sendable {
     }
   }
 
-  public func availableTypes() -> [ClipboardMIME] {
+  package func availableTypes() -> [ClipboardMIME] {
     read()?.availableTypes ?? []
   }
 
-  public func clear() {
+  package func clear() {
     let shouldWake = storage.withLock { current -> Bool in
       guard current.isOpen else { return false }
       current.cachedPayload = nil

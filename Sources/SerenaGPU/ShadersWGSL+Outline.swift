@@ -1,7 +1,7 @@
 extension ShadersWGSL {
   /// Windfoil banded monotone quadratic outline coverage evaluator matching
   /// `SerenaRef.WindfoilOutlineStore` and Rune's `outline.wgsl`.
-  public static let outlineWGSL = #"""
+  package static let outlineWGSL = #"""
     @group(0) @binding(4) var outlines: texture_2d<u32>;
     const OUTLINE_HINT_REACH: f32 = 1.5;
     const OUTLINE_SUBPIXEL: bool = false;

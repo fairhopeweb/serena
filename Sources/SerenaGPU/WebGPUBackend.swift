@@ -8,9 +8,9 @@ public import SerenaRender
 public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   public typealias BackendError = SerenaGPUError
 
-  public static let globalsBufferID: UInt64 = 1
-  public static let instanceBufferID: UInt64 = 2
-  public static let springNodesBufferID: UInt64 = 3
+  package static let globalsBufferID: UInt64 = 1
+  package static let instanceBufferID: UInt64 = 2
+  package static let springNodesBufferID: UInt64 = 3
 
   public let executionMode: GPUExecutionMode
   public let adapterInfo: WebGPUAdapterInfo
@@ -142,8 +142,8 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     set { referenceBackend.clearColor = newValue }
   }
 
-  public var shaderVariantState: ShaderVariantMachine.State { variantState }
-  public var stagingStats: StagingStats { stagingPool.stats }
+  package var shaderVariantState: ShaderVariantMachine.State { variantState }
+  package var stagingStats: StagingStats { stagingPool.stats }
 
   /// When `true`, live swapchain frames push/pop a blocking validation scope (default `false` for
   /// non-blocking 120 Hz presentation; uncaptured device errors are always recorded).

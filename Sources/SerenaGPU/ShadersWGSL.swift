@@ -1,13 +1,13 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Embedded WGSL shader sources matching Serena's 128-byte `GPUInstance` and 32-byte
 /// `GlobalsUniform` ABI.
-public enum ShadersWGSL {
+package enum ShadersWGSL {
   /// Anchor in `uberBaseWGSL` before which Windfoil splices the outline and LCD glyph branches.
-  public static let glyphBranchAnchor = "  if i.uv.z > 0.0 || rotated {"
+  package static let glyphBranchAnchor = "  if i.uv.z > 0.0 || rotated {"
 
   /// Outline and subpixel-mask branch spliced by `ShaderComposer.windfoilWGSL()`.
-  public static let outlineBranchSplice = """
+  package static let outlineBranchSplice = """
       if i.radii.w > 0.0 {
         cov = outline_glyph(i, screen);
       } else if i.radii.x > 0.5 && !(i.uv.z > 0.0 || rotated) {
@@ -16,16 +16,16 @@ public enum ShadersWGSL {
     """
 
   /// Marker in `uberBaseWGSL` selecting the general uber shader (`-1.0`) vs a kind-pinned shader.
-  public static let pinnedKindOffDecl = "const PINNED_KIND: f32 = -1.0;"
+  package static let pinnedKindOffDecl = "const PINNED_KIND: f32 = -1.0;"
 
   /// Marker in `outlineWGSL` disabling subpixel LCD coverage unless enabled by dual-source variant.
-  public static let outlineSubpixelOffDecl = "const OUTLINE_SUBPIXEL: bool = false;"
+  package static let outlineSubpixelOffDecl = "const OUTLINE_SUBPIXEL: bool = false;"
 
   /// Fragment entry header renamed when composing the dual-source LCD variant.
-  public static let fragmentEntryDecl = "@fragment\nfn fs(i: Out) -> @location(0) vec4<f32> {"
+  package static let fragmentEntryDecl = "@fragment\nfn fs(i: Out) -> @location(0) vec4<f32> {"
 
   /// Shared soft-edge fade, rounded, and Apple continuous squircle clip math (`clip.wgsl`).
-  public static let clipWGSL = #"""
+  package static let clipWGSL = #"""
     const CONTINUOUS_K: f32 = 1.52866483;
 
     fn sd_continuous(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
@@ -197,7 +197,7 @@ public enum ShadersWGSL {
     """#
 
   /// Dual-source fragment entry appended when composing the LCD subpixel variant.
-  public static let dualEntryWGSL = #"""
+  package static let dualEntryWGSL = #"""
     struct DualOut {
       @location(0) @blend_src(0) color: vec4<f32>,
       @location(0) @blend_src(1) blend: vec4<f32>,
@@ -224,7 +224,7 @@ public enum ShadersWGSL {
     """#
 
   /// Fullscreen exact-texel blit shader for targets without `COPY_DST`.
-  public static let blitWGSL = #"""
+  package static let blitWGSL = #"""
     @group(0) @binding(0) var source: texture_2d<f32>;
 
     @vertex
@@ -242,7 +242,7 @@ public enum ShadersWGSL {
 
   /// Fullscreen linear-to-sRGB (IEC 61966-2-1) or passthrough blit shader for `RGBA8Unorm`
   /// readback and swapchain presentation.
-  public static let presentBlitWGSL = #"""
+  package static let presentBlitWGSL = #"""
     struct BlitMode {
       flags: vec4<f32>,
     };
@@ -281,7 +281,7 @@ public enum ShadersWGSL {
     """#
 
   /// Fullscreen transparent-clear shader (`blend: none`) for scissored partial-damage clears.
-  public static let clearWGSL = #"""
+  package static let clearWGSL = #"""
     @vertex
     fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
       let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
@@ -296,7 +296,7 @@ public enum ShadersWGSL {
     """#
 
   /// Fullscreen uniform-color clear shader (`blend: none`) for scissored partial-damage clears.
-  public static let clearColorWGSL = #"""
+  package static let clearColorWGSL = #"""
     struct ClearUniform {
       color: vec4<f32>,
     };
@@ -318,17 +318,17 @@ public enum ShadersWGSL {
 }
 
 /// Composes Classic, Windfoil, LCD dual-source, kind-pinned, and GPU-spring WGSL uber variants.
-public enum ShaderComposer {
+package enum ShaderComposer {
   /// Primitive kinds that receive dedicated fragment-pinned pipelines in the frame pass.
-  public static let pinnedKinds: [PrimitiveKind] = [.rect, .shadow, .glyph]
+  package static let pinnedKinds: [PrimitiveKind] = [.rect, .shadow, .glyph]
 
   /// Classic uber-quad WGSL (`clipWGSL` + `uberBaseWGSL`, bindings 0..3, no outline store).
-  public static func classicWGSL() -> String {
+  package static func classicWGSL() -> String {
     "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.uberBaseWGSL)"
   }
 
   /// Windfoil uber-quad WGSL (`clipWGSL` + `uberBaseWGSL` with outline branch + `outlineWGSL`).
-  public static func windfoilWGSL() -> String {
+  package static func windfoilWGSL() -> String {
     let spliced = replaceFirstOccurrence(
       in: ShadersWGSL.uberBaseWGSL,
       target: ShadersWGSL.glyphBranchAnchor,
@@ -338,7 +338,7 @@ public enum ShaderComposer {
   }
 
   /// Dual-source subpixel LCD variant built from Windfoil WGSL.
-  public static func lcdDualSourceWGSL() -> String {
+  package static func lcdDualSourceWGSL() -> String {
     let windfoil = windfoilWGSL()
     let renamed = replaceFirstOccurrence(
       in: windfoil,
@@ -354,7 +354,7 @@ public enum ShaderComposer {
   }
 
   /// Kind-pinned Windfoil WGSL for `.rect`, `.shadow`, or `.glyph`; returns `nil` for other kinds.
-  public static func pinnedKindWGSL(for kind: PrimitiveKind) -> String? {
+  package static func pinnedKindWGSL(for kind: PrimitiveKind) -> String? {
     guard pinnedKinds.contains(kind) else { return nil }
     let windfoil = windfoilWGSL()
     guard countOccurrences(of: ShadersWGSL.pinnedKindOffDecl, in: windfoil) == 1 else {
@@ -369,12 +369,12 @@ public enum ShaderComposer {
   }
 
   /// Appends GPU-spring vertex evaluation (`vs_springs`) to a composed uber shader.
-  public static func withSpringsWGSL(_ base: String = classicWGSL()) -> String {
+  package static func withSpringsWGSL(_ base: String = classicWGSL()) -> String {
     "\(base)\n\(ShadersWGSL.springsWGSL)"
   }
 
   /// Composes the backdrop composite shader prepended with shared `clipWGSL` math.
-  public static func backdropCompositeWGSL() -> String {
+  package static func backdropCompositeWGSL() -> String {
     "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.backdropCompositeWGSL)"
   }
 

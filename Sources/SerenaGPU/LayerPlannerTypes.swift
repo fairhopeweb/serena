@@ -1,21 +1,19 @@
-public import SerenaCore
-public import SerenaRender
+package import SerenaCore
+package import SerenaRender
 
 /// Cache identity `(nodeID, signature)` attached to a retained `.layer` scope (`El::cache`).
-@frozen
-public struct LayerCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var nodeID: UInt64
-  public var signature: UInt64
+package struct LayerCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var nodeID: UInt64
+  package var signature: UInt64
 
-  @inlinable
-  public init(nodeID: UInt64, signature: UInt64) {
+  package init(nodeID: UInt64, signature: UInt64) {
     self.nodeID = nodeID
     self.signature = signature
   }
 }
 
 /// Decision made once per balanced `Layer` / `LayerEnd` scope for a frame.
-public enum LayerDisposition: Sendable, Equatable {
+package enum LayerDisposition: Sendable, Equatable {
   /// Transparent, empty, unbalanced, or inside a `.skip`/`.cached` ancestor.
   case skip
   /// Drawn directly into its parent pass without acquiring an offscreen target.
@@ -25,7 +23,7 @@ public enum LayerDisposition: Sendable, Equatable {
   /// Composited directly from a retained `Rgba16Float` cache target without redrawing children.
   case cached(rect: SIMD4<Float>, targetID: UInt64, cache: LayerCacheKey?)
 
-  public var targetRect: SIMD4<Float> {
+  package var targetRect: SIMD4<Float> {
     switch self {
     case .render(let rect, _, _), .cached(let rect, _, _):
       return rect
@@ -34,7 +32,7 @@ public enum LayerDisposition: Sendable, Equatable {
     }
   }
 
-  public var targetID: UInt64? {
+  package var targetID: UInt64? {
     switch self {
     case .render(_, let id, _), .cached(_, let id, _):
       return id
@@ -45,20 +43,18 @@ public enum LayerDisposition: Sendable, Equatable {
 }
 
 /// Mid-pass split trigger inside an instance stream.
-@frozen
-public enum PassSplitKind: UInt8, BitwiseCopyable, Sendable, Equatable {
+package enum PassSplitKind: UInt8, BitwiseCopyable, Sendable, Equatable {
   case backdropBlur = 0
   case effect = 1
 }
 
 /// Recorded mid-pass split marker for `BackdropBlur` or `Effect` slots.
-@frozen
-public struct PassSplitMarker: BitwiseCopyable, Sendable, Equatable {
-  public let instanceIndex: Int
-  public let kind: PassSplitKind
-  public let enclosingLayerIndex: Int?
+package struct PassSplitMarker: BitwiseCopyable, Sendable, Equatable {
+  package let instanceIndex: Int
+  package let kind: PassSplitKind
+  package let enclosingLayerIndex: Int?
 
-  public init(instanceIndex: Int, kind: PassSplitKind, enclosingLayerIndex: Int?) {
+  package init(instanceIndex: Int, kind: PassSplitKind, enclosingLayerIndex: Int?) {
     self.instanceIndex = instanceIndex
     self.kind = kind
     self.enclosingLayerIndex = enclosingLayerIndex
@@ -66,17 +62,16 @@ public struct PassSplitMarker: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Pooled offscreen `Rgba16Float` layer target descriptor (8 bytes per pixel).
-@frozen
-public struct LayerTargetDescriptor: BitwiseCopyable, Sendable, Equatable {
-  public let id: UInt64
-  public let width: Int
-  public let height: Int
-  public let bytes: UInt64
-  public var cacheKey: LayerCacheKey?
-  public var lastUsedFrame: UInt64
-  public var hasBlurScratch: Bool
+package struct LayerTargetDescriptor: BitwiseCopyable, Sendable, Equatable {
+  package let id: UInt64
+  package let width: Int
+  package let height: Int
+  package let bytes: UInt64
+  package var cacheKey: LayerCacheKey?
+  package var lastUsedFrame: UInt64
+  package var hasBlurScratch: Bool
 
-  public init(
+  package init(
     id: UInt64,
     width: Int,
     height: Int,
@@ -95,18 +90,18 @@ public struct LayerTargetDescriptor: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Resolved scope metadata for one `Layer` / `LayerEnd` pair in a planned frame.
-public struct PlannedLayerScope: Sendable, Equatable {
-  public let index: Int
-  public let beginIndex: Int
-  public let endIndex: Int
-  public let parentIndex: Int?
-  public let depth: Int
-  public let disposition: LayerDisposition
-  public let blurSigma: Float
-  public let isAdditive: Bool
-  public let isTurned: Bool
+package struct PlannedLayerScope: Sendable, Equatable {
+  package let index: Int
+  package let beginIndex: Int
+  package let endIndex: Int
+  package let parentIndex: Int?
+  package let depth: Int
+  package let disposition: LayerDisposition
+  package let blurSigma: Float
+  package let isAdditive: Bool
+  package let isTurned: Bool
 
-  public init(
+  package init(
     index: Int,
     beginIndex: Int,
     endIndex: Int,
@@ -130,19 +125,19 @@ public struct PlannedLayerScope: Sendable, Equatable {
 }
 
 /// Complete layer planning output for one frame.
-public struct LayerFramePlan: Sendable, Equatable {
-  public let scopes: [PlannedLayerScope]
-  public let splits: [PassSplitMarker]
-  public let hasUnbalancedScopes: Bool
-  public let hasIsolatedLayers: Bool
-  public let hasTurnedLayers: Bool
-  public let hasBlurOrEffect: Bool
-  public let activeTargetCount: Int
-  public let retainedBytes: UInt64
-  public let spareBytes: UInt64
-  public let targetAllocationsThisFrame: UInt64
+package struct LayerFramePlan: Sendable, Equatable {
+  package let scopes: [PlannedLayerScope]
+  package let splits: [PassSplitMarker]
+  package let hasUnbalancedScopes: Bool
+  package let hasIsolatedLayers: Bool
+  package let hasTurnedLayers: Bool
+  package let hasBlurOrEffect: Bool
+  package let activeTargetCount: Int
+  package let retainedBytes: UInt64
+  package let spareBytes: UInt64
+  package let targetAllocationsThisFrame: UInt64
 
-  public static let empty = Self(
+  package static let empty = Self(
     scopes: [],
     splits: [],
     hasUnbalancedScopes: false,
@@ -175,7 +170,7 @@ struct ParsedLayerScope {
 
 extension GPUInstance {
   /// Encodes a `PrimitiveKind.layer` scope-begin instance compatible with `LayerPlanner` and `SerenaRef`.
-  public static func layerBegin(
+  package static func layerBegin(
     rect: SIMD4<Float> = .zero,
     opacity: Float = 1.0,
     blurSigma: Float = 0.0,
@@ -214,7 +209,7 @@ extension GPUInstance {
   }
 
   /// Encodes a balanced `PrimitiveKind.layerEnd` scope sentinel.
-  public static func layerEnd() -> GPUInstance {
+  package static func layerEnd() -> GPUInstance {
     GPUInstance(
       rect: .zero,
       params: SIMD4(0.0, PrimitiveKind.layerEnd.shaderValue, 0.0, 0.0)
@@ -222,7 +217,7 @@ extension GPUInstance {
   }
 
   /// Encodes a `PrimitiveKind.backdropBlur` split record.
-  public static func backdropBlur(
+  package static func backdropBlur(
     rect: SIMD4<Float>,
     radii: SIMD4<Float> = .zero,
     sigma: Float,
@@ -241,7 +236,7 @@ extension GPUInstance {
   }
 
   /// Encodes a `PrimitiveKind.image` textured quad instance in atlas texel coordinates.
-  public static func image(
+  package static func image(
     rect: SIMD4<Float>,
     uv: SIMD4<Float>,
     pageIndex: Int,
@@ -286,7 +281,7 @@ extension GPUInstance {
   }
 
   /// Encodes a `PrimitiveKind.effect` compositor split slot.
-  public static func effectSlot(
+  package static func effectSlot(
     rect: SIMD4<Float>,
     needsBackdrop: Bool = false,
     clip: SIMD4<Float> = GPUInstance.noClip

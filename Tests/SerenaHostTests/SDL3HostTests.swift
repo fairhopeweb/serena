@@ -41,12 +41,19 @@ struct SDL3HostTypesTests {
   }
 }
 
-@Suite("SDL3WindowHost Live Integration", .serialized)
+internal enum SDL3TestEnv {
+  static let isSDL3Available: Bool = SDL3DynamicLoader.probe().isAvailable
+}
+
+@Suite(
+  "SDL3WindowHost Live Integration",
+  .serialized,
+  .enabled(if: SDL3TestEnv.isSDL3Available)
+)
 struct SDL3LiveIntegrationTests {
+
   @Test("Live dummy window covers dimensions, title, cursors, IME, clipboard, and surface error")
   func liveDummyWindowCapabilities() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let config = WindowConfig(
       title: "Serena Dummy Host",
       width: 640.0,
@@ -113,8 +120,6 @@ struct SDL3LiveIntegrationTests {
 
   @Test("Multi-threaded SDL3WakeHandle wakes bounded and indefinite waitEvents and isolates close")
   func multiThreadedWakeAndCloseIsolation() async throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     let host = try SDL3WindowHost(
       config: WindowConfig(title: "Wake Test", width: 320.0, height: 240.0, visible: false),
       videoDriverOverride: "dummy"
@@ -173,8 +178,6 @@ struct SDL3LiveIntegrationTests {
   @Test(
     "Ref-counted sessions survive overlapping close, sequential reopen, and invalid driver error")
   func refCountedSessionLifecycle() throws {
-    guard SDL3DynamicLoader.probe().isAvailable else { return }
-
     do {
       _ = try SDL3WindowHost(
         config: WindowConfig(width: 320.0, height: 240.0, visible: false),

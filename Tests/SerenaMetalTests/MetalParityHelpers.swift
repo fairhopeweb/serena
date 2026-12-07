@@ -6,6 +6,21 @@ import Testing
 
 @testable import SerenaMetal
 
+internal enum MetalTestEnv {
+  static var isMetalCompiledIn: Bool {
+    #if SerenaMetal && (os(macOS) || os(iOS))
+      true
+    #else
+      false
+    #endif
+  }
+
+  static var isMetalAvailableOrRequired: Bool {
+    guard isMetalCompiledIn else { return false }
+    return GPUTestEnvironment.requiresGPU || MetalContext.isSupported
+  }
+}
+
 internal enum MetalParityHelpers {
   static func toMetalLayerPlan(_ plan: LayerFramePlan) -> MetalLayerPlan {
     let scopes = plan.scopes.map { s in
@@ -214,12 +229,13 @@ struct MetalPureSwiftUnitTests {
     }
   }
 
-  #if !(SerenaMetal && (os(macOS) || os(iOS)))
-    @Test("MetalRenderer throws unavailable when SerenaMetal trait is disabled")
-    func disabledTraitRendererFallback() {
-      #expect(throws: MetalError.self) {
-        _ = try MetalRenderer()
-      }
+  @Test(
+    "MetalRenderer throws unavailable when SerenaMetal trait is disabled",
+    .enabled(if: !MetalTestEnv.isMetalCompiledIn)
+  )
+  func disabledTraitRendererFallback() {
+    #expect(throws: MetalError.self) {
+      _ = try MetalRenderer()
     }
-  #endif
+  }
 }

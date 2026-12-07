@@ -2,7 +2,7 @@ extension ShadersWGSL {
   /// Core instanced uber-quad WGSL shader implementing all renderable `PrimitiveKind` shapes:
   /// rect (0), shadow (1), glyph (2), insetShadow (3), verticalGradient (4), segment (5),
   /// triangle (6), image (7), layer (8), dashedBorder (10), and radialGradient (11).
-  public static let uberBaseWGSL = "\(uberVertexWGSL)\n\(uberMathWGSL)\n\(uberFragmentWGSL)"
+  package static let uberBaseWGSL = "\(uberVertexWGSL)\n\(uberMathWGSL)\n\(uberFragmentWGSL)"
 
   static let uberVertexWGSL = #"""
     const KIND_RECT: f32 = 0.0;

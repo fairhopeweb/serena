@@ -69,8 +69,18 @@ Serena designs render, layout, and motion hot paths around value types and expli
 - Modal, drag, press, hover, and timed interaction logic runs through `SerenaCore.StateMachine` with monotonic `Attempt` fencing tokens and inline `Effects` rather than ad-hoc booleans.
 - `SerenaPerf.AllocationGate` wraps platform heap counters (`malloc_zone_statistics` on macOS and `mallinfo2` on Linux via `CSerenaAlloc`) and gates CI on `blocksDelta <= 0 && bytesDelta <= 0` across 120 steady-state 120 Hz ticks (250 nodes plus `StagingPool` upload).
 
-## Zero legacy Apple UI frameworks
+## Zero legacy Apple frameworks and portable `FoundationEssentials`
 
-No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or monolithic `Foundation`. Concurrency, atomics, observation, and OS services come strictly from the Swift 6.4 standard library, `Synchronization`, `Observation`, `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging`.
+No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`. Concurrency, atomics, observation, and OS services come from the Swift 6.4 standard library, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging` in opt-in products such as `SerenaInspector` and `SerenaTooling`), and the built-in toolchain `FoundationEssentials` guarded as:
 
-Every C or Objective-C integration (`CSerenaMetal`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
+```swift
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+```
+
+On Linux, Windows, Android, and Wasm, this guard links pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`; on Darwin it links OS `Foundation`. Native Swift `import Metal` is permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)`.
+
+Every C or Objective-C integration (`CSerenaMetal`, `CSerenaMacScroll`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.

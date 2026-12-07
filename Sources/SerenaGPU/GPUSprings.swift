@@ -1,5 +1,5 @@
-public import SerenaMotion
-public import SerenaRender
+package import SerenaMotion
+package import SerenaRender
 
 #if canImport(Darwin)
   private import Darwin
@@ -17,29 +17,27 @@ public import SerenaRender
 ///
 /// Closed-form coefficients are precomputed once at retarget across all three damping regimes
 /// (`kind`: `0` rest/constant, `1` underdamped, `2` critically damped, `3` overdamped).
-@frozen
-public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
+package struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   /// Closed-form regime coefficients matching `SpringTrack.abcd` (offset 0, 16 bytes).
-  public var abcd: SIMD4<Float>
+  package var abcd: SIMD4<Float>
   /// Decay/frequency rates `[sigma, wd]` or `[omega, 0]` (offset 16, 8 bytes).
-  public var rates: SIMD2<Float>
+  package var rates: SIMD2<Float>
   /// Target value `goal` (offset 24, 4 bytes).
-  public var target: Float
+  package var target: Float
   /// Regime tag: `0` rest, `1` underdamped, `2` critical, `3` overdamped (offset 28, 4 bytes).
-  public var kind: UInt32
+  package var kind: UInt32
   /// Split start timestamp `[floor(t0), frac(t0)]` (offset 32, 8 bytes).
-  public var start: SIMD2<Float>
+  package var start: SIMD2<Float>
   /// Tail-settled duration in seconds (offset 40, 4 bytes).
-  public var duration: Float
+  package var duration: Float
   /// Explicit ABI tail padding (offset 44, 4 bytes).
-  public var pad: Float
+  package var pad: Float
 
   private static let maxSettleSeconds: Double = 120.0
 
   /// Splits a `Double` presentation timestamp in `[0, 2^24)` into `[floor(t), frac(t)]` so GPU
   /// vertex shaders preserve sub-frame precision after days of uptime.
-  @inlinable
-  public static func splitTime(_ time: Double) -> SIMD2<Float> {
+  package static func splitTime(_ time: Double) -> SIMD2<Float> {
     precondition(
       time.isFinite && time >= 0.0 && time < 16_777_216.0,
       "GPU spring timestamp must be finite and in [0, 16_777_216)"
@@ -49,7 +47,7 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Creates a constant (already-settled) GPU spring track at `value`.
-  public static func constant(_ value: Float) -> Self {
+  package static func constant(_ value: Float) -> Self {
     precondition(value.isFinite, "GPUSpringTrack value must be finite")
     return Self(
       abcd: .zero,
@@ -62,8 +60,7 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
     )
   }
 
-  @inlinable
-  public init(
+  package init(
     abcd: SIMD4<Float>,
     rates: SIMD2<Float>,
     target: Float,
@@ -82,7 +79,7 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Compiles a closed-form `GPUSpringTrack` from a `SerenaMotion.Spring` retarget.
-  public init(
+  package init(
     spring: Spring,
     startTime: Double,
     from: Float,
@@ -165,26 +162,22 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Presentation timestamp when this track reaches its settled tail bound.
-  @inlinable
-  public var settleAt: Double {
+  package var settleAt: Double {
     Double(start.x) + Double(start.y) + Double(duration)
   }
 
   /// Returns `true` for rest/constant tracks that require no ongoing animation.
-  @inlinable
-  public var isRest: Bool {
+  package var isRest: Bool {
     kind == 0 || !duration.isFinite || duration <= 0.0
   }
 
   /// Returns `true` when this track is actively animating at `time`.
-  @inlinable
-  public func isAnimating(at time: Double) -> Bool {
+  package func isAnimating(at time: Double) -> Bool {
     !isRest && time.isFinite && time < settleAt
   }
 
   /// Exact port of `spring_exp` in `springs.wgsl` matching GPU overdamped exponential accuracy.
-  @inlinable
-  public static func springExp(_ x: Float) -> Float {
+  package static func springExp(_ x: Float) -> Float {
     if x.isNaN || x < -87.0 { return 0.0 }
     let xc = min(max(x, -87.0), 88.0)
     let k = (xc * 1.4426950408889634).rounded(.toNearestOrEven)
@@ -202,7 +195,7 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Evaluates `(value, velocity)` using the exact `Float` vertex-shader arithmetic of `spring_sample`.
-  public func sampleSIMD(at time: SIMD2<Float>) -> SIMD2<Float> {
+  package func sampleSIMD(at time: SIMD2<Float>) -> SIMD2<Float> {
     guard target.isFinite else { return .zero }
     if isRest { return SIMD2(target, 0.0) }
     guard start.x.isFinite && start.y.isFinite else { return SIMD2(target, 0.0) }
@@ -229,7 +222,7 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Evaluates `(value, velocity)` at `time` in seconds, matching `springs.wgsl` vertex evaluation.
-  public func sample(at time: Double) -> Spring.Sample {
+  package func sample(at time: Double) -> Spring.Sample {
     let safeTarget = target.isFinite ? Double(target) : 0.0
     if isRest || time.isNaN || !start.x.isFinite || !start.y.isFinite {
       return Spring.Sample(value: safeTarget, velocity: 0.0)
@@ -332,14 +325,12 @@ public struct GPUSpringTrack: BitwiseCopyable, Sendable, Equatable {
 
 /// Strictly 144-byte GPU spring node (`x`, `y`, `opacity`) matching `struct SpringNode` in
 /// `springs.wgsl`.
-@frozen
-public struct GPUSpringNode: BitwiseCopyable, Sendable, Equatable {
-  public var x: GPUSpringTrack
-  public var y: GPUSpringTrack
-  public var opacity: GPUSpringTrack
+package struct GPUSpringNode: BitwiseCopyable, Sendable, Equatable {
+  package var x: GPUSpringTrack
+  package var y: GPUSpringTrack
+  package var opacity: GPUSpringTrack
 
-  @inlinable
-  public init(
+  package init(
     x: GPUSpringTrack = .constant(0.0),
     y: GPUSpringTrack = .constant(0.0),
     opacity: GPUSpringTrack = .constant(1.0)
@@ -350,23 +341,21 @@ public struct GPUSpringNode: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Identity node with zero translation and unit opacity.
-  public static let identity = Self()
+  package static let identity = Self()
 
   /// Maximum settling deadline across `x`, `y`, and `opacity` tracks.
-  @inlinable
-  public var settleAt: Double {
+  package var settleAt: Double {
     max(max(x.settleAt, y.settleAt), opacity.settleAt)
   }
 
   /// Returns `true` while any non-rest track is still active before its settling deadline.
-  @inlinable
-  public func isAnimating(at time: Double) -> Bool {
+  package func isAnimating(at time: Double) -> Bool {
     x.isAnimating(at: time) || y.isAnimating(at: time) || opacity.isAnimating(at: time)
   }
 
   /// CPU mirror of `vs_springs` in `springs.wgsl`: translates screen-space geometry and scales
   /// only color-bearing fields for `instance`'s `PrimitiveKind`.
-  public func apply(to instance: inout GPUInstance, at time: Double) {
+  package func apply(to instance: inout GPUInstance, at time: Double) {
     let dx = Float(x.sample(at: time).value)
     let dy = Float(y.sample(at: time).value)
     let alpha = min(max(Float(opacity.sample(at: time).value), 0.0), 1.0)

@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaMacros
 
 @SerenaScene(
   name: "primitives",

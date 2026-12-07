@@ -33,6 +33,7 @@ extension ProjectScaffolder {
             name: "\(options.name)",
             dependencies: [
               .product(name: "Serena", package: "\(packageIdentity)"),
+              .product(name: "SerenaTooling", package: "\(packageIdentity)"),
             ]
           ),
         ]
@@ -55,6 +56,7 @@ extension ProjectScaffolder {
     """
     import Observation
     import Serena
+    import SerenaTooling
 
     @AppActor
     @Observable
@@ -126,6 +128,7 @@ extension ProjectScaffolder {
     """
     import Observation
     import Serena
+    import SerenaTooling
 
     struct WorkspaceFile: Sendable, Equatable {
       let name: String

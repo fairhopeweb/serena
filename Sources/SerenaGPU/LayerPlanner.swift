@@ -1,28 +1,28 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Balanced `Layer`/`LayerEnd` scope planner managing pooled `Rgba16Float` targets across
 /// `active`, `retained` (64 MiB LRU cache budget), and `spare` (32 MiB spare pool).
-public struct LayerPlanner: ~Copyable {
-  public static let rgba16FloatBPP: UInt64 = 8
-  public static let defaultCacheBudgetBytes: UInt64 = 64 * 1024 * 1024
-  public static let defaultSpareBudgetBytes: UInt64 = 32 * 1024 * 1024
-  public static let bucketSize = 64
-  public static let maxCacheDimension = 4096
-  public static let defaultMaxTargetDimension = 8192
+package struct LayerPlanner: ~Copyable {
+  package static let rgba16FloatBPP: UInt64 = 8
+  package static let defaultCacheBudgetBytes: UInt64 = 64 * 1024 * 1024
+  package static let defaultSpareBudgetBytes: UInt64 = 32 * 1024 * 1024
+  package static let bucketSize = 64
+  package static let maxCacheDimension = 4096
+  package static let defaultMaxTargetDimension = 8192
 
-  public let cacheBudgetBytes: UInt64
-  public let spareBudgetBytes: UInt64
-  public let maxCacheDimension: Int
-  public let maxTargetDimension: Int
+  package let cacheBudgetBytes: UInt64
+  package let spareBudgetBytes: UInt64
+  package let maxCacheDimension: Int
+  package let maxTargetDimension: Int
 
-  public private(set) var active: [LayerTargetDescriptor?]
-  public private(set) var retained: [LayerTargetDescriptor]
-  public private(set) var spare: [LayerTargetDescriptor]
-  public private(set) var totalTargetAllocations: UInt64
-  public private(set) var frameStamp: UInt64
+  package private(set) var active: [LayerTargetDescriptor?]
+  package private(set) var retained: [LayerTargetDescriptor]
+  package private(set) var spare: [LayerTargetDescriptor]
+  package private(set) var totalTargetAllocations: UInt64
+  package private(set) var frameStamp: UInt64
   private var nextTargetID: UInt64
 
-  public init(
+  package init(
     cacheBudgetBytes: UInt64 = LayerPlanner.defaultCacheBudgetBytes,
     spareBudgetBytes: UInt64 = LayerPlanner.defaultSpareBudgetBytes,
     maxCacheDimension: Int = LayerPlanner.maxCacheDimension,
@@ -40,16 +40,16 @@ public struct LayerPlanner: ~Copyable {
     self.nextTargetID = 1
   }
 
-  public var retainedBytes: UInt64 {
+  package var retainedBytes: UInt64 {
     retained.reduce(0) { $0 + $1.bytes }
   }
 
-  public var spareBytes: UInt64 {
+  package var spareBytes: UInt64 {
     spare.reduce(0) { $0 + $1.bytes }
   }
 
   /// Whether a layer clip can be applied via hardware scissor without isolating into an offscreen target.
-  public static func isScissorClip(_ clip: SIMD4<Float>, fade: SIMD4<UInt32>) -> Bool {
+  package static func isScissorClip(_ clip: SIMD4<Float>, fade: SIMD4<UInt32>) -> Bool {
     if clip == GPUInstance.noClip { return true }
     guard fade == .zero else { return false }
     return abs(clip.x - clip.x.rounded()) < 1e-3
@@ -59,14 +59,14 @@ public struct LayerPlanner: ~Copyable {
   }
 
   /// Rounds `(width, height)` up to whole 64-pixel target buckets.
-  public static func bucketDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
+  package static func bucketDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
     let bw = ((max(width, 0) + bucketSize - 1) / bucketSize) * bucketSize
     let bh = ((max(height, 0) + bucketSize - 1) / bucketSize) * bucketSize
     return (bw, bh)
   }
 
   /// Returns `true` when `target` fits `(width, height)` without exceeding 2x bucketed area.
-  public static func sizeFits(
+  package static func sizeFits(
     targetWidth: Int,
     targetHeight: Int,
     width: Int,
@@ -81,14 +81,14 @@ public struct LayerPlanner: ~Copyable {
   }
 
   /// Releases all active, retained, and spare target descriptors.
-  public mutating func reset() {
+  package mutating func reset() {
     active.removeAll()
     retained.removeAll()
     spare.removeAll()
   }
 
   /// Plans layer scopes, dispositions, pass splits, and target pool transitions for one frame.
-  public mutating func plan(
+  package mutating func plan(
     instances: Span<GPUInstance>,
     viewport: SIMD2<Float>,
     isolate: Bool = true

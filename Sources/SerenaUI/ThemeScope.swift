@@ -1,14 +1,14 @@
-public import SerenaCore
+package import SerenaCore
 internal import SerenaRuntime
 
 /// Environment scoping view that applies an explicit `Theme` to all descendant `SerenaUI` and
 /// `SerenaKit` views during lowering and restores the enclosing environment afterward.
-public struct ThemeScopeView<Content: View>: PrimitiveView, ViewLowerable {
-  public let theme: Theme
-  public let provenance: SourceProvenance
-  public let content: Content
+package struct ThemeScopeView<Content: View>: PrimitiveView, ViewLowerable {
+  package let theme: Theme
+  package let provenance: SourceProvenance
+  package let content: Content
 
-  public init(
+  package init(
     theme: Theme,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -49,7 +49,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> ThemeScopeView<Self> {
+  ) -> some View {
     ThemeScopeView(theme: theme, fileID: fileID, line: line, column: column) {
       self
     }

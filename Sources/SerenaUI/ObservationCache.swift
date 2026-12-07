@@ -1,9 +1,9 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-public import SerenaHost
-public import SerenaLayout
-public import SerenaRuntime
+package import SerenaHost
+package import SerenaLayout
+package import SerenaRuntime
 import Synchronization
 
 /// Thread-safe, `Mutex`-backed compact dirty bitset and generation fence for SE-0506
@@ -263,18 +263,18 @@ internal enum TextSelectionDragState: Sendable, Equatable {
 }
 
 /// Registered interactive callbacks and edit bindings for one lowered `NodeID`.
-public struct ActionRecord {
-  public var nodeID: NodeID
-  public var key: String?
-  public var disabled: Bool
-  public var scrollEnabled: Bool
-  public var onPress: (@AppActor () -> Void)?
-  public var onHover: (@AppActor (Bool) -> Void)?
-  public var onTextChange: (@AppActor (String) -> Void)?
-  public var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)?
-  public var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
-  public var onIncrement: (@AppActor () -> Void)?
-  public var onDecrement: (@AppActor () -> Void)?
+package struct ActionRecord {
+  package var nodeID: NodeID
+  package var key: String?
+  package var disabled: Bool
+  package var scrollEnabled: Bool
+  package var onPress: (@AppActor () -> Void)?
+  package var onHover: (@AppActor (Bool) -> Void)?
+  package var onTextChange: (@AppActor (String) -> Void)?
+  package var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)?
+  package var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
+  package var onIncrement: (@AppActor () -> Void)?
+  package var onDecrement: (@AppActor () -> Void)?
   internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?

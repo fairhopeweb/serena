@@ -1,19 +1,19 @@
 private import SerenaA11y
-public import SerenaCore
+package import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
 
 /// Layering wrapper placing `background` behind `content` without expanding `content`'s bounds.
-public struct BackgroundLayerView<
+package struct BackgroundLayerView<
   Content: View,
   Background: View
 >: PrimitiveView, ViewLowerable {
-  public let alignment: StackAlignment
-  public let provenance: SourceProvenance
-  public let content: Content
-  public let background: Background
+  package let alignment: StackAlignment
+  package let provenance: SourceProvenance
+  package let content: Content
+  package let background: Background
 
-  public init(
+  package init(
     alignment: StackAlignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -159,16 +159,16 @@ public struct BackgroundLayerView<
 }
 
 /// Layering wrapper placing `overlay` in front of `content` without expanding `content`'s bounds.
-public struct OverlayLayerView<
+package struct OverlayLayerView<
   Content: View,
   Overlay: View
 >: PrimitiveView, ViewLowerable {
-  public let alignment: StackAlignment
-  public let provenance: SourceProvenance
-  public let content: Content
-  public let overlay: Overlay
+  package let alignment: StackAlignment
+  package let provenance: SourceProvenance
+  package let content: Content
+  package let overlay: Overlay
 
-  public init(
+  package init(
     alignment: StackAlignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -232,12 +232,12 @@ public struct OverlayLayerView<
 }
 
 /// Modifier adding active `EnvironmentValues.safeAreaInsets` plus optional extra insets to padding.
-public struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable {
-  public let extraInsets: EdgeInsets
-  public let provenance: SourceProvenance
-  public let content: Content
+package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable {
+  package let extraInsets: EdgeInsets
+  package let provenance: SourceProvenance
+  package let content: Content
 
-  public init(
+  package init(
     edges: EdgeInsets,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -300,7 +300,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     action: @escaping @AppActor (_ oldValue: T, _ newValue: T) -> Void
-  ) -> GeometryChangeModifierView<Self, T> {
+  ) -> some View {
     GeometryChangeModifierView(
       transform: transform,
       action: action,
@@ -319,7 +319,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder _ background: () -> Background
-  ) -> BackgroundLayerView<Self, Background> {
+  ) -> some View {
     BackgroundLayerView(
       alignment: alignment,
       fileID: fileID,
@@ -337,7 +337,7 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder _ overlay: () -> Overlay
-  ) -> OverlayLayerView<Self, Overlay> {
+  ) -> some View {
     OverlayLayerView(
       alignment: alignment,
       fileID: fileID,
@@ -408,7 +408,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> SafeAreaPaddingView<Self> {
+  ) -> some View {
     SafeAreaPaddingView(
       edges: edges,
       fileID: fileID,
@@ -425,7 +425,7 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> SafeAreaPaddingView<Self> {
+  ) -> some View {
     let safeAmount = amount.isFinite ? max(amount, 0) : 0
     return safeAreaPadding(
       .all(safeAmount),

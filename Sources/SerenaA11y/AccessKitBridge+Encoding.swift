@@ -2,10 +2,10 @@ private import SerenaLayout
 
 /// Structured flat + binary C-ABI-ready tree update for AT-SPI, UIA, and NSAccessibility.
 public struct AccessKitEncodedUpdate: Sendable, Equatable {
-  public static let wireMagic: (UInt8, UInt8, UInt8, UInt8) = (0x53, 0x41, 0x31, 0x31)
-  public static let wireVersion: UInt16 = 1
-  public static let wireHeaderByteCount = 52
-  public static let wireRecordByteCount = 100
+  package static let wireMagic: (UInt8, UInt8, UInt8, UInt8) = (0x53, 0x41, 0x31, 0x31)
+  package static let wireVersion: UInt16 = 1
+  package static let wireHeaderByteCount = 52
+  package static let wireRecordByteCount = 100
 
   public let sequenceNumber: UInt64
   public let isInitialTree: Bool
@@ -13,16 +13,16 @@ public struct AccessKitEncodedUpdate: Sendable, Equatable {
   public let focusChanged: Bool
   public let rootID: SemanticNodeID
   public let focusedID: SemanticNodeID?
-  public let nodes: [AccessKitNodeRecord]
+  package let nodes: [AccessKitNodeRecord]
   public let removedNodeIDs: [SemanticNodeID]
   public let childIDs: [SemanticNodeID]
-  public let customActionSlices: [AccessKitStringSlice]
+  package let customActionSlices: [AccessKitStringSlice]
   public let customActionNames: [String]
-  public let stringTable: [UInt8]
+  package let stringTable: [UInt8]
   public let wireBytes: [UInt8]
 
   /// Safely decodes a UTF-8 `slice` from `stringTable`, returning `nil` if absent or invalid.
-  public func string(for slice: AccessKitStringSlice) -> String? {
+  package func string(for slice: AccessKitStringSlice) -> String? {
     guard slice.offset >= 0,
       let start = Int(exactly: slice.offset),
       let len = Int(exactly: slice.length),
@@ -35,7 +35,7 @@ public struct AccessKitEncodedUpdate: Sendable, Equatable {
   }
 
   /// Returns the flat child ID slice belonging to `record`.
-  public func children(for record: AccessKitNodeRecord) -> ArraySlice<SemanticNodeID> {
+  package func children(for record: AccessKitNodeRecord) -> ArraySlice<SemanticNodeID> {
     guard let start = Int(exactly: record.children.start),
       let count = Int(exactly: record.children.count),
       start <= childIDs.count,
@@ -47,7 +47,7 @@ public struct AccessKitEncodedUpdate: Sendable, Equatable {
   }
 
   /// Returns the custom action name slice belonging to `record`.
-  public func customActions(for record: AccessKitNodeRecord) -> ArraySlice<String> {
+  package func customActions(for record: AccessKitNodeRecord) -> ArraySlice<String> {
     guard let start = Int(exactly: record.customActions.start),
       let count = Int(exactly: record.customActions.count),
       start <= customActionNames.count,
@@ -59,7 +59,7 @@ public struct AccessKitEncodedUpdate: Sendable, Equatable {
   }
 
   /// Encodes a minimal `SemanticTreeDiff` into flat C-ABI tables and deterministic wire bytes.
-  public static func encode(
+  package static func encode(
     diff: SemanticTreeDiff,
     sequenceNumber: UInt64,
     isInitialTree: Bool

@@ -72,7 +72,7 @@ public enum SemanticTreeJSON {
 
   /// Escapes `text` as a double-quoted RFC 8259 JSON string literal, escaping all `< 0x20`
   /// control characters as well as `"`, `\`, `U+2028`, and `U+2029`.
-  public static func escapeString(_ text: String) -> String {
+  package static func escapeString(_ text: String) -> String {
     let hex: [Character] = [
       "0", "1", "2", "3", "4", "5", "6", "7",
       "8", "9", "a", "b", "c", "d", "e", "f",
@@ -112,7 +112,7 @@ public enum SemanticTreeJSON {
   }
 
   /// Formats a finite `Float` deterministically to at most 3 fractional digits without `-0` or NaN.
-  public static func formatFloat(_ value: Float) -> String {
+  package static func formatFloat(_ value: Float) -> String {
     guard value.isFinite else { return "0" }
     let scaled = (Double(value) * 1_000.0).rounded()
     if scaled == 0.0 { return "0" }

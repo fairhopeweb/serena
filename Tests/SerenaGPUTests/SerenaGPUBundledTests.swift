@@ -5,32 +5,31 @@ import Testing
 
 @testable import SerenaGPU
 
-@Suite("Phase 10 Bundled Static WebGPU Loader & Hardware Tests")
+@Suite("Bundled Static WebGPU Loader & Hardware Tests")
 struct SerenaGPUBundledTests {
-  @Test("Bundled static WebGPU availability matches BundledWGPU trait and resolves all C ABI procs")
-  func bundledStaticAvailabilityAndProcResolution() {
+  static var isBundledStaticAvailable: Bool {
+    WebGPUDynamicLoader.isBundledStaticAvailable
+  }
+
+  static var hasNoWebGPUEnvOverride: Bool {
+    let env = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
+    return env == nil || env?.isEmpty == true
+  }
+
+  static var isDefaultHardwareBackendAllowed: Bool {
+    let envPref = GPUBackendPreference.envBackendPreference()
+    guard envPref != .reference else { return false }
+    #if !(SerenaMetal && (os(macOS) || os(iOS)))
+      guard envPref != .metal else { return false }
+    #endif
+    return true
+  }
+
+  @Test("Bundled static WebGPU availability matches BundledWGPU trait")
+  func bundledStaticAvailabilityMatchesTrait() {
     #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
       #expect(WebGPULibraryBox.isBundledStaticAvailable == true)
       #expect(WebGPUDynamicLoader.isBundledStaticAvailable == true)
-      #expect(WebGPULibraryBox.bundledLibrarySentinel == "<bundled:wgpu-native>")
-      #expect(WebGPUDynamicLoader.bundledLibrarySentinel == "<bundled:wgpu-native>")
-
-      let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-      #expect(box.path == "<bundled:wgpu-native>")
-      #expect(WebGPUNativeProcs.load(from: box) != nil)
-      #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
-      #expect(unsafe box.loadSymbol("wgpuDoesNotExist_SerenaTest") == nil)
-      #expect(unsafe box.loadSymbol("") == nil)
-      #expect(unsafe box.loadSymbol("wgpu\0CreateInstance") == nil)
-
-      let envOverride = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
-      if envOverride == nil || envOverride?.isEmpty == true {
-        let probe = WebGPUDynamicLoader.probe()
-        #expect(probe.adapterInfo.backendKind == .wgpuNative)
-        #expect(probe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-        #expect(probe.procTable?.isComplete == true)
-        #expect(probe.probedCandidates == ["<bundled:wgpu-native>"])
-      }
     #else
       #expect(WebGPULibraryBox.isBundledStaticAvailable == false)
       #expect(WebGPUDynamicLoader.isBundledStaticAvailable == false)
@@ -40,80 +39,147 @@ struct SerenaGPUBundledTests {
     #endif
   }
 
-  @Test("Bundled static WebGPU compiles all WGSL shaders via Naga and renders Uber-SDF with parity")
+  @Test(
+    "Bundled static WebGPU resolves all C ABI procs",
+    .enabled(if: SerenaGPUBundledTests.isBundledStaticAvailable)
+  )
+  func bundledStaticProcResolution() {
+    #expect(WebGPULibraryBox.bundledLibrarySentinel == "<bundled:wgpu-native>")
+    #expect(WebGPUDynamicLoader.bundledLibrarySentinel == "<bundled:wgpu-native>")
+
+    let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
+    #expect(box.path == "<bundled:wgpu-native>")
+    #expect(WebGPUNativeProcs.load(from: box) != nil)
+    #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
+    #expect(unsafe box.loadSymbol("wgpuDoesNotExist_SerenaTest") == nil)
+    #expect(unsafe box.loadSymbol("") == nil)
+    #expect(unsafe box.loadSymbol("wgpu\0CreateInstance") == nil)
+
+    if Self.hasNoWebGPUEnvOverride {
+      let probe = WebGPUDynamicLoader.probe()
+      #expect(probe.adapterInfo.backendKind == .wgpuNative)
+      #expect(probe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+      #expect(probe.procTable?.isComplete == true)
+      #expect(probe.probedCandidates == ["<bundled:wgpu-native>"])
+    }
+  }
+
+  @Test(
+    "Bundled static WebGPU compiles all WGSL shaders via Naga and renders Uber-SDF with parity",
+    .enabled(
+      if: SerenaGPUBundledTests.isBundledStaticAvailable
+        && HardwareTestEnv.isHardwareAvailableOrRequired
+    )
+  )
   func bundledStaticHardwareRenderAndNagaValidation() throws {
-    #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
-      guard let loaded = WebGPUDynamicLoader.open() else {
-        Issue.record("Expected bundled static WebGPU library to open")
-        return
+    guard let loaded = WebGPUDynamicLoader.open() else {
+      Issue.record("Expected bundled static WebGPU library to open")
+      return
+    }
+    if Self.hasNoWebGPUEnvOverride {
+      #expect(loaded.adapterInfo.backendKind == .wgpuNative)
+      #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+      #expect(loaded.procTable.isComplete)
+    }
+
+    // Verify direct WebGPUContext bootstrap on the statically linked library.
+    let ctx = try WebGPUContext(library: loaded)
+    #expect(ctx.adapterInfo.backendKind == .wgpuNative)
+    #expect(ctx.maxTextureDimension2D >= 2_048)
+    ctx.pushValidationScope()
+    #expect(ctx.popValidationScope() == nil)
+
+    // Verify explicit WebGPU preference compiles all WGSL shaders via Naga and matches ref.
+    let width = 160
+    let height = 120
+    let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
+    var wgpu = try SerenaGPUBackend(
+      width: width,
+      height: height,
+      clearColor: clear,
+      executionMode: .hardwareOnly,
+      backendPreference: .wgpu
+    )
+    var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
+
+    #expect(wgpu.isUsingHardwareGPU == true)
+    #expect(wgpu.adapterInfo.backendKind == .wgpuNative)
+    if Self.hasNoWebGPUEnvOverride {
+      #expect(wgpu.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+    }
+
+    let validatedWGSL = try wgpu.validateAllWGSLShaders()
+    let requiredShaders = [
+      "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
+      "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
+      "blit", "presentBlit", "clear", "clearColor",
+    ]
+    for shader in requiredShaders {
+      #expect(validatedWGSL.contains(shader), "Missing Naga validation for \(shader)")
+    }
+
+    let scene = Self.makeUberSDFScene()
+    let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
+    let diff = try wgpu.submitAndVerifyParity(
+      against: &ref,
+      globals: globals,
+      instances: scene.span,
+      channelTolerance: 2
+    )
+    #expect(
+      diff.maxChannelDelta <= 2,
+      "Bundled static Uber-SDF drift: maxDelta=\(diff.maxChannelDelta), psnr=\(diff.psnr)"
+    )
+    #expect(diff.mismatchedPixels == 0)
+    #expect(wgpu.framebuffer.pixel(x: 40, y: 40).r > 150)
+  }
+
+  @Test(
+    "Default hardware backend honors SerenaMetal default and env preference with parity",
+    .enabled(
+      if: SerenaGPUBundledTests.isBundledStaticAvailable
+        && SerenaGPUBundledTests.isDefaultHardwareBackendAllowed
+        && HardwareTestEnv.isHardwareAvailableOrRequired
+    )
+  )
+  func defaultHardwareBackendHonorsPreferenceAndParity() throws {
+    let width = 160
+    let height = 120
+    let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
+    let envPref = GPUBackendPreference.envBackendPreference()
+    var defaultGPU = try SerenaGPUBackend(
+      width: width,
+      height: height,
+      clearColor: clear,
+      executionMode: .hardwareOnly
+    )
+    #expect(defaultGPU.isUsingHardwareGPU == true)
+    #if SerenaMetal && (os(macOS) || os(iOS))
+      if envPref == .automatic || envPref == .metal {
+        #expect(defaultGPU.adapterInfo.backendKind == .metalNative)
+        #expect(defaultGPU.adapterInfo.libraryPath == "<native:Metal>")
+        let metalPipelines = try defaultGPU.validateAllWGSLShaders()
+        #expect(metalPipelines.contains("uber.classic.sourceOver"))
+        #expect(metalPipelines.contains("uber.windfoil.sourceOver"))
+        #expect(metalPipelines.contains("clearColor"))
+      } else {
+        #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
       }
-      let envOverride = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
-      if envOverride == nil || envOverride?.isEmpty == true {
-        #expect(loaded.adapterInfo.backendKind == .wgpuNative)
-        #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-        #expect(loaded.procTable.isComplete)
+    #else
+      if envPref != .metal {
+        #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
       }
-
-      // Verify direct WebGPUContext bootstrap on the statically linked library.
-      let ctx = try WebGPUContext(library: loaded)
-      #expect(ctx.adapterInfo.backendKind == .wgpuNative)
-      #expect(ctx.maxTextureDimension2D >= 2_048)
-      ctx.pushValidationScope()
-      #expect(ctx.popValidationScope() == nil)
-
-      // Verify explicit WebGPU preference compiles all WGSL shaders via Naga and matches ref.
-      let width = 160
-      let height = 120
-      let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
-      var wgpu = try SerenaGPUBackend(
-        width: width,
-        height: height,
-        clearColor: clear,
-        executionMode: .hardwareOnly,
-        backendPreference: .wgpu
-      )
-      var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
-
-      #expect(wgpu.isUsingHardwareGPU == true)
-      #expect(wgpu.adapterInfo.backendKind == .wgpuNative)
-      if envOverride == nil || envOverride?.isEmpty == true {
-        #expect(wgpu.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-      }
-
-      let validatedWGSL = try wgpu.validateAllWGSLShaders()
-      let requiredShaders = [
-        "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
-        "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
-        "blit", "presentBlit", "clear", "clearColor",
-      ]
-      for shader in requiredShaders {
-        #expect(validatedWGSL.contains(shader), "Missing Naga validation for \(shader)")
-      }
-
-      let scene = Self.makeUberSDFScene()
-      let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
-      let diff = try wgpu.submitAndVerifyParity(
-        against: &ref,
-        globals: globals,
-        instances: scene.span,
-        channelTolerance: 2
-      )
-      #expect(
-        diff.maxChannelDelta <= 2,
-        "Bundled static Uber-SDF drift: maxDelta=\(diff.maxChannelDelta), psnr=\(diff.psnr)"
-      )
-      #expect(diff.mismatchedPixels == 0)
-      #expect(wgpu.framebuffer.pixel(x: 40, y: 40).r > 150)
-
-      // Verify default SerenaGPUBackend(.hardwareOnly) honors SerenaMetal default & env override.
-      try Self.verifyDefaultHardwareBackend(
-        width: width,
-        height: height,
-        clear: clear,
-        scene: scene,
-        globals: globals
-      )
     #endif
+    let scene = Self.makeUberSDFScene()
+    let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
+    var defaultRef = SerenaRefBackend(width: width, height: height, clearColor: clear)
+    let defaultDiff = try defaultGPU.submitAndVerifyParity(
+      against: &defaultRef,
+      globals: globals,
+      instances: scene.span,
+      channelTolerance: 2
+    )
+    #expect(defaultDiff.maxChannelDelta <= 2)
   }
 
   @Test("Disabled default candidates honestly return softwareReference even when bundled is active")
@@ -211,130 +277,91 @@ struct SerenaGPUBundledTests {
     #expect(poisonedIsNil)
   }
 
-  @Test("Resolution tier precedence: missing explicit falls through to bundled; valid overrides")
-  func tierResolutionPrecedence() {
-    #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
-      let envOverride = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
-      if envOverride == nil || envOverride?.isEmpty == true {
-        let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
-        let fallbackProbe = WebGPUDynamicLoader.probe(
-          searchPaths: [missingPath],
-          includeDefaultCandidates: true
-        )
-        #expect(fallbackProbe.adapterInfo.backendKind == .wgpuNative)
-        #expect(fallbackProbe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-        #expect(fallbackProbe.procTable?.isComplete == true)
-        #expect(fallbackProbe.probedCandidates == [missingPath, "<bundled:wgpu-native>"])
+  @Test(
+    "Resolution tier precedence: missing explicit falls through to bundled; valid overrides",
+    .enabled(
+      if: SerenaGPUBundledTests.isBundledStaticAvailable
+        && SerenaGPUBundledTests.hasNoWebGPUEnvOverride
+    )
+  )
+  func tierResolutionPrecedenceWithBundled() {
+    let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
+    let fallbackProbe = WebGPUDynamicLoader.probe(
+      searchPaths: [missingPath],
+      includeDefaultCandidates: true
+    )
+    #expect(fallbackProbe.adapterInfo.backendKind == .wgpuNative)
+    #expect(fallbackProbe.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+    #expect(fallbackProbe.procTable?.isComplete == true)
+    #expect(fallbackProbe.probedCandidates == [missingPath, "<bundled:wgpu-native>"])
 
-        // If a local dynamic library exists, explicit searchPaths (Tier 1) beat bundled (Tier 2).
-        let localDynamic = ".serena-deps/webgpu/lib/\(WebGPUDynamicLoader.wgpuNativeLibraryName)"
-        let localOpened = WebGPUDynamicLoader.open(
-          searchPaths: [localDynamic],
-          includeDefaultCandidates: false
-        )
-        if localOpened != nil {
-          let overrideProbe = WebGPUDynamicLoader.probe(
-            searchPaths: [localDynamic],
-            includeDefaultCandidates: true
-          )
-          #expect(overrideProbe.adapterInfo.backendKind == .wgpuNative)
-          #expect(overrideProbe.adapterInfo.libraryPath == localDynamic)
-          #expect(overrideProbe.procTable?.isComplete == true)
-          #expect(overrideProbe.probedCandidates == [localDynamic])
-        }
-      }
-    #else
-      let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
-      let fallbackProbe = WebGPUDynamicLoader.probe(
-        searchPaths: [missingPath],
+    // If a local dynamic library exists, explicit searchPaths (Tier 1) beat bundled (Tier 2).
+    let localDynamic = ".serena-deps/webgpu/lib/\(WebGPUDynamicLoader.wgpuNativeLibraryName)"
+    let localOpened = WebGPUDynamicLoader.open(
+      searchPaths: [localDynamic],
+      includeDefaultCandidates: false
+    )
+    if localOpened != nil {
+      let overrideProbe = WebGPUDynamicLoader.probe(
+        searchPaths: [localDynamic],
         includeDefaultCandidates: true
       )
-      #expect(fallbackProbe.probedCandidates.first == missingPath)
-      #expect(!fallbackProbe.probedCandidates.contains("<bundled:wgpu-native>"))
-      #expect(fallbackProbe.probedCandidates.count > 1)
-    #endif
+      #expect(overrideProbe.adapterInfo.backendKind == .wgpuNative)
+      #expect(overrideProbe.adapterInfo.libraryPath == localDynamic)
+      #expect(overrideProbe.procTable?.isComplete == true)
+      #expect(overrideProbe.probedCandidates == [localDynamic])
+    }
   }
 
   @Test(
-    "Repeated WebGPUContext and WebGPULibraryBox init/deinit cycles never dlclose or double-free"
+    "Without BundledWGPU, default candidate probing omits the bundled sentinel",
+    .enabled(if: !SerenaGPUBundledTests.isBundledStaticAvailable)
+  )
+  func tierResolutionPrecedenceWithoutBundled() {
+    let missingPath = "/nonexistent/tier1-override/libwgpu_native.dylib"
+    let fallbackProbe = WebGPUDynamicLoader.probe(
+      searchPaths: [missingPath],
+      includeDefaultCandidates: true
+    )
+    #expect(fallbackProbe.probedCandidates.first == missingPath)
+    #expect(!fallbackProbe.probedCandidates.contains("<bundled:wgpu-native>"))
+    #expect(fallbackProbe.probedCandidates.count > 1)
+  }
+
+  @Test(
+    "Repeated WebGPUContext and WebGPULibraryBox init/deinit cycles never dlclose or double-free",
+    .enabled(
+      if: SerenaGPUBundledTests.isBundledStaticAvailable
+        && HardwareTestEnv.isHardwareAvailableOrRequired
+    )
   )
   func repeatedBundledContextInitDeinitCycles() throws {
-    #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
-      // Stress standalone bundled box lifecycle first to confirm deinit skips dlclose.
-      for _ in 0..<16 {
-        let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
-        #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
-        #expect(unsafe box.loadSymbol("wgpuInstanceRelease") != nil)
-      }
+    // Stress standalone bundled box lifecycle first to confirm deinit skips dlclose.
+    for _ in 0..<16 {
+      let box = WebGPULibraryBox(bundledPath: WebGPULibraryBox.bundledLibrarySentinel)
+      #expect(unsafe box.loadSymbol("wgpuCreateInstance") != nil)
+      #expect(unsafe box.loadSymbol("wgpuInstanceRelease") != nil)
+    }
 
-      // Stress full WebGPUContext init/poll/deinit cycles on bundled static lib.
-      let envOverride = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
-      for _ in 0..<6 {
-        guard let loaded = WebGPUDynamicLoader.open() else {
-          Issue.record("Expected bundled static WebGPU library in lifecycle cycle")
-          return
-        }
-        if envOverride == nil || envOverride?.isEmpty == true {
-          #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
-        }
-        let ctx = try WebGPUContext(library: loaded)
-        ctx.pushValidationScope()
-        ctx.poll(wait: true)
-        #expect(ctx.popValidationScope() == nil)
-        #expect(ctx.adapterInfo.backendKind == .wgpuNative)
+    // Stress full WebGPUContext init/poll/deinit cycles on bundled static lib.
+    for _ in 0..<6 {
+      guard let loaded = WebGPUDynamicLoader.open() else {
+        Issue.record("Expected bundled static WebGPU library in lifecycle cycle")
+        return
       }
-    #endif
+      if Self.hasNoWebGPUEnvOverride {
+        #expect(loaded.adapterInfo.libraryPath == "<bundled:wgpu-native>")
+      }
+      let ctx = try WebGPUContext(library: loaded)
+      ctx.pushValidationScope()
+      ctx.poll(wait: true)
+      #expect(ctx.popValidationScope() == nil)
+      #expect(ctx.adapterInfo.backendKind == .wgpuNative)
+    }
   }
 }
 
 extension SerenaGPUBundledTests {
-  #if BundledWGPU && (os(macOS) || os(Linux) || os(Windows))
-    private static func verifyDefaultHardwareBackend(
-      width: Int,
-      height: Int,
-      clear: SIMD4<Float>,
-      scene: [GPUInstance],
-      globals: GlobalsUniform
-    ) throws {
-      let envPref = GPUBackendPreference.envBackendPreference()
-      guard envPref != .reference else { return }
-      #if !(SerenaMetal && (os(macOS) || os(iOS)))
-        guard envPref != .metal else { return }
-      #endif
-      var defaultGPU = try SerenaGPUBackend(
-        width: width,
-        height: height,
-        clearColor: clear,
-        executionMode: .hardwareOnly
-      )
-      #expect(defaultGPU.isUsingHardwareGPU == true)
-      #if SerenaMetal && (os(macOS) || os(iOS))
-        if envPref == .automatic || envPref == .metal {
-          #expect(defaultGPU.adapterInfo.backendKind == .metalNative)
-          #expect(defaultGPU.adapterInfo.libraryPath == "<native:Metal>")
-          let metalPipelines = try defaultGPU.validateAllWGSLShaders()
-          #expect(metalPipelines.contains("uber.classic.sourceOver"))
-          #expect(metalPipelines.contains("uber.windfoil.sourceOver"))
-          #expect(metalPipelines.contains("clearColor"))
-        } else {
-          #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
-        }
-      #else
-        if envPref != .metal {
-          #expect(defaultGPU.adapterInfo.backendKind == .wgpuNative)
-        }
-      #endif
-      var defaultRef = SerenaRefBackend(width: width, height: height, clearColor: clear)
-      let defaultDiff = try defaultGPU.submitAndVerifyParity(
-        against: &defaultRef,
-        globals: globals,
-        instances: scene.span,
-        channelTolerance: 2
-      )
-      #expect(defaultDiff.maxChannelDelta <= 2)
-    }
-  #endif
-
   private static func makeUberSDFScene() -> [GPUInstance] {
     [
       GPUInstance.shadow(

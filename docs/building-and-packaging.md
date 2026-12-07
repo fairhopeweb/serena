@@ -43,7 +43,8 @@ let package = Package(
     .executableTarget(
       name: "HelloSerena",
       dependencies: [
-        .product(name: "Serena", package: "serena")
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaTooling", package: "serena"),
       ]
     )
   ]
@@ -52,7 +53,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains ship the required `Synchronization`, `Observation`, `Span`, and `UniqueArray` standard library APIs directly without OS-version floors, so this manifest builds unmodified on macOS, Linux, and Windows.
 
-Serena exports the umbrella `Serena` product along with narrower libraries (`SerenaCore`, `SerenaUI`, `SerenaKit`, `SerenaMetal`, `SerenaGPU`, `SerenaTooling`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena`, `serena-studio`, `serena-showcase`, `serena-bench`).
+Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaMacros`, `SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
 
 ### 3. Write `Sources/HelloSerena/HelloSerena.swift`
 
@@ -61,6 +62,7 @@ Update `Sources/HelloSerena/HelloSerena.swift` with a synchronous `@main` entry 
 ```swift
 import Observation
 import Serena
+import SerenaTooling
 
 @AppActor
 @Observable
@@ -195,7 +197,7 @@ From the command line inside a package:
 swift build --disable-default-traits --target SerenaUI
 ```
 
-With `traits: []`, Serena compiles pure-Swift core, layout, text, image, UI, and `SerenaRef` software rendering modules cleanly. On desktop hosts, you can still point `SERENA_WEBGPU_LIB`, `SERENA_SDL3_LIB`, or `SERENA_ACCESSKIT_LIB` at external shared libraries at runtime.
+With `traits: []`, Serena compiles pure-Swift core, layout, text, image, UI, and `SerenaRef` software rendering modules cleanly. On desktop hosts, you can still point `SERENA_WEBGPU_LIB`, `SERENA_SDL3_LIB`, or `SERENA_ACCESSKIT_LIB` at external shared libraries at runtime. On macOS, native trackpad scroll capture lives in the dedicated `CSerenaMacScroll` leaf target so precise scroll phases and momentum continue working even when `BundledSDL3` is disabled and SDL3 is loaded dynamically.
 
 ### Cross-compiling with `--swift-sdk`
 
@@ -278,20 +280,38 @@ On Linux:
 ldd .build/release/HelloSerena
 ```
 
-Expected entries are standard system libraries (`libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `libgcc_s.so.1`, plus `libswift*.so` when built without `--static-swift-stdlib`). No `NEEDED` entries should appear for `libwgpu_native.so`, `libSDL3.so`, `libaccesskit.so`, `libvulkan.so.1`, `libwayland-client.so.0`, or `libX11.so.6`: `wgpu-native` and `SDL3` open Vulkan, Wayland, X11, and `xkbcommon` via `dlopen` at runtime.
+Expected entries are standard system libraries (`libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `libgcc_s.so.1`, plus `libswift*.so` and `libFoundationEssentials.so` when built without `--static-swift-stdlib`). No `NEEDED` entries should appear for `libFoundationICU.so`, `libwgpu_native.so`, `libSDL3.so`, `libaccesskit.so`, `libvulkan.so.1`, `libwayland-client.so`, or `libX11.so`: `wgpu-native` and `SDL3` open Vulkan, Wayland, X11, and `xkbcommon` via `dlopen` at runtime.
+
+### Portable `FoundationEssentials` and `SerenaMetal` import policy
+
+Serena enforces strict cross-platform import hygiene across `Sources/` and `Examples/`:
+
+- **Zero legacy Apple frameworks**: Swift sources do not import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`.
+- **Portable `FoundationEssentials`**: Where foundation utilities (such as `ProcessInfo` or JSON/file helpers) are needed, Swift sources use the built-in toolchain module guarded as:
+
+  ```swift
+  #if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+  #else
+    internal import Foundation
+  #endif
+  ```
+
+  This links pure-Swift `FoundationEssentials` on Linux, Windows, Android, and Wasm with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`, while linking OS `Foundation` on macOS and iOS.
+- **`SerenaMetal` isolation**: Native Swift `import Metal` is permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)`. Objective-C Metal and `CAMetalLayer` interop lives in `CSerenaMetal`, and macOS trackpad scroll interop lives in `CSerenaMacScroll`.
 
 ### Realistic release binary sizes
 
-Executable size depends on which Serena modules your target imports and whether `BundledWGPU` is linked:
+Executable size depends on which Serena products your target imports and whether `BundledWGPU` is linked:
 
 | Artifact or component | Unstripped release size | Stripped release size | Notes |
 | --- | --- | --- | --- |
 | Embedded typography (`CSerenaFonts`) | ~1.35 MB | ~1.35 MB | Inter Regular/Bold (~813 KB) + JetBrains Mono Regular/Bold (~538 KB) embedded via C23 `#embed` |
 | `BundledWGPU` static contribution (`libwgpu_native.a`) | ~6.8 MB | ~5.7 MB | Dead-stripped from 34 MB archive (Linux/Windows default, opt-in on macOS) |
-| Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links full `Serena` umbrella (`SerenaKit`, `SerenaInspector`/`SwiftNIO`, `SerenaTooling`/`Subprocess`), static `SDL3`, `accesskit-c`, and fonts |
-| `serena-bench` (macOS `arm64`, `SerenaMetal`) | 22 MB | 14 MB | Links `SerenaPerf`, `Serena` umbrella, static `SDL3`, `accesskit-c`, and fonts |
+| Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links `Serena`, `SerenaTooling`, `SerenaInspector` (`SwiftNIO`), `SerenaMacros`, `Subprocess`, static `SDL3`, `accesskit-c`, and fonts |
+| `serena-bench` (macOS `arm64`, `SerenaMetal`) | 22 MB | 14 MB | Links `SerenaPerf`, `Serena`, static `SDL3`, `accesskit-c`, and fonts |
 
-If your shipping application does not embed the live `SwiftNIO` inspector or `SerenaTooling` capture runner, depend on `SerenaUI` (and optionally `SerenaKit`) instead of the full `Serena` umbrella product to reduce binary size further.
+Because the slim `Serena` umbrella excludes `SerenaMacros`, `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Add `SerenaTooling`, `SerenaInspector`, or `SerenaMacros` only to targets that embed `SerenaAppRunner`, the live JSON-RPC inspector, or compile-time macros.
 
 ## Packaging for end users (`swift package serena`)
 
@@ -471,7 +491,7 @@ swift package --disable-sandbox serena \
 
 #### Relocatable `.tar.gz` and `AppImage`
 
-When building with the dynamic Swift standard library (default when `--static-swift-stdlib` is omitted), `serena package` bundles the required Swift toolchain runtime libraries (`libswiftCore.so`, `libswift_Concurrency.so`, `libswiftSynchronization.so`, `libBlocksRuntime.so`, `libdispatch.so`) alongside the stripped executable and sets ELF `RUNPATH` to `'$ORIGIN/../lib'`. Moving the extracted tarball or `AppImage` anywhere on the filesystem preserves library lookup.
+When building with the dynamic Swift standard library (default when `--static-swift-stdlib` is omitted), `serena package` bundles the required Swift toolchain runtime libraries (`libswiftCore.so`, `libswift_Concurrency.so`, `libswiftSynchronization.so`, `libFoundationEssentials.so`, `libBlocksRuntime.so`, `libdispatch.so`) alongside the stripped executable and sets ELF `RUNPATH` to `'$ORIGIN/../lib'`. Moving the extracted tarball or `AppImage` anywhere on the filesystem preserves library lookup.
 
 `serena package --format appimage` stages a FreeDesktop-compliant `AppDir`:
 
