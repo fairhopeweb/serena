@@ -353,7 +353,7 @@ swift package --disable-sandbox serena \
 Inside the Serena repository checkout or when using a preinstalled `serena` binary on `PATH`, you can invoke the `serena` executable directly with the same subcommands and flags:
 
 ```bash
-swift run serena package --product serena-studio --format app --bundle-id dev.serena.studio
+swift run serena-cli package --product serena-studio --format app --bundle-id dev.serena.studio
 serena package --product HelloSerena --format tarball --static-swift-stdlib
 ```
 

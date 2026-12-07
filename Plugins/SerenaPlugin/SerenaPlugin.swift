@@ -133,11 +133,7 @@ struct SerenaPlugin: CommandPlugin {
   }
 
   private static func resolveSerenaTool(in context: PluginContext) throws -> PluginContext.Tool {
-    do {
-      return try context.tool(named: "serena")
-    } catch {
-      return try context.tool(named: "SerenaCLI")
-    }
+    try context.tool(named: "serena-cli")
   }
 
   private static func resolveTargetProduct(

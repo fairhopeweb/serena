@@ -55,7 +55,7 @@ let package = Package(
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
-    .executable(name: "serena", targets: ["serena"]),
+    .executable(name: "serena-cli", targets: ["serena-cli"]),
     .plugin(name: "SerenaPlugin", targets: ["SerenaPlugin"]),
     .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
     .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
@@ -492,7 +492,7 @@ let package = Package(
     // MARK: - CLI, Command Plugin, & Sample Apps
 
     .executableTarget(
-      name: "serena",
+      name: "serena-cli",
       dependencies: ["SerenaTooling", "SerenaCore"],
       path: "Sources/SerenaCLI",
       swiftSettings: coreSwiftSettings
@@ -510,7 +510,7 @@ let package = Package(
           )
         ]
       ),
-      dependencies: ["serena"],
+      dependencies: ["serena-cli"],
       path: "Plugins/SerenaPlugin"
     ),
     .executableTarget(
