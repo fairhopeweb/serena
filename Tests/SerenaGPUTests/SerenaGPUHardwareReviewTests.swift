@@ -414,8 +414,8 @@ struct SerenaGPUConcurrencyTests {
     #expect(sleeps[24..<29].allSatisfy { $0 == 1_000_000 })
   }
 
-  @Test("WebGPUContext.pollUntilDone enforces iteration bounds and wakes on async completion")
-  func pollUntilDoneBoundsAndAsyncWakeup() async {
+  @Test("WebGPUContext.pollUntilDone enforces iteration bounds and wakes with real backoff sleep")
+  func pollUntilDoneBoundsAndAsyncWakeup() {
     var polls = 0
     var sleeps: [Int] = []
     let timedOut = WebGPUContext.pollUntilDone(
@@ -442,17 +442,21 @@ struct SerenaGPUConcurrencyTests {
     #expect(sleeps.isEmpty)
 
     let box = CallbackMutexBox(false)
-    let completer = Task.detached {
-      WebGPUContext.sleepNanoseconds(2_000_000)
-      box.update { $0 = true }
-    }
+    let deadline = ContinuousClock.now + .milliseconds(3)
+    var realPolls = 0
     let realCompleted = WebGPUContext.pollUntilDone(
       maxIterations: 2_000,
-      poll: {},
+      poll: {
+        realPolls += 1
+        if ContinuousClock.now >= deadline {
+          box.update { $0 = true }
+        }
+      },
       sleep: WebGPUContext.sleepNanoseconds,
       isDone: { box.snapshot() }
     )
-    await completer.value
     #expect(realCompleted)
+    #expect(realPolls >= 2)
+    #expect(ContinuousClock.now >= deadline)
   }
 }
