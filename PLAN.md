@@ -1,6 +1,6 @@
 # Serena Development Plan
 
-Serena is built in disciplined, verification-gated phases. Every phase preserves three non-negotiable rules: **Swift 6.4+ strict safety** (`.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, `swift format lint --strict`), **Linux-first portability** (zero legacy Apple UI frameworks: no `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, or monolithic `Foundation`), and **hard exit gates** proven by automated tests and visual/hardware checks.
+Serena is built in disciplined, verification-gated phases. Every phase preserves three non-negotiable rules: **Swift 6.4+ strict safety** (`.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, `swift format lint --strict`), **Linux-first portability** (zero legacy Apple UI/ObjC frameworks: no `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`; portable `FoundationEssentials` is imported via `#if canImport(FoundationEssentials)` / `#else import Foundation #endif`, and native Swift `Metal` is scoped strictly to `SerenaMetal`), and **hard exit gates** proven by automated tests and visual/hardware checks.
 
 ---
 
@@ -277,4 +277,115 @@ Detailed technical specifications live in [`research/07-phases-9-to-13-primitive
    - Complete DocC documentation catalog and tagged `v0.2.0` release.
 
 **Exit Gate:** All 4 CI platform tracks green on `main`, `serena dev` and `serena package` verified end-to-end on macOS and Linux, and `v0.2.0` ready to tag.
+
+---
+
+## Next Horizon: Modern Swift 6.4+ Cleanup & Simplification (Phases 16–20)
+
+Detailed audit findings, verified late-2026 ecosystem baselines (`apple`, `swiftlang`, `swift-server`), and exact module specs live in [`research/10-modern-swift-cleanup-and-simplification-plan.md`](research/10-modern-swift-cleanup-and-simplification-plan.md).
+
+### Target Budgets (Phases 16–20)
+
+| Metric | Target | Gate Phase |
+| --- | --- | --- |
+| Concurrency & ABI safety | 0 unsynchronized `@unchecked Sendable` GPU classes, 0 `sched_yield()` spin-waits, 0 `VirtualClock`/`DedicatedThreadExecutor`/`ImageCache`/`accesskit-c` race or ABI defects | Phase 16 |
+| Packaging & visibility purity | 0 host `#if os(...)` manifest forks, `serena-wgpu-deps` pinned in `Package.resolved`, SE-0386 `package` visibility across internal boundaries, `import Serena` compiles without `swift-syntax` or `swift-nio`, Windows `swift test` green | Phase 17 |
+| Logging, lifecycle, config, & CLI | 0 logs on stdout, unified `ServiceGroup` + `SIGINT`/`SIGTERM` across all run modes, SLG-0006 `Logger.current` + `Configuration` + `ArgumentParser`, 0 raw `getenv` or `STDERR_FILENO` log helpers | Phase 18 |
+| Two-actor event loop & UI environment | 0 detached tasks/sec and 0 idle timer wakeups/sec on idle desktop windows, decoupled `@RenderActor` 120 Hz pacing under `@AppActor` stalls, scoped `@Environment` inside closures/tasks, value-safe `@State`/`@FocusState`, serialized `.task(id:)` restarts | Phase 19 |
+| Infrastructure simplification | ~4,000–6,000+ LOC custom code retired (`FoundationEssentials` JSON/FS/Plist, `swift-system`, `_NIOFileSystem`, native Swift `Metal`, `NIOHTTP1`, `swift-markdown`, `modelcontextprotocol/swift-sdk` / `NIOPipeBootstrap`), compliant PNG/DEFLATE decode, cumulative per-frame `AllocationGate` | Phase 20 |
+
+---
+
+### Phase 16 — Concurrency Correctness, Safety, & Memory Discipline (`SerenaCore`, `SerenaRuntime`, `SerenaImage`, `SerenaGPU`, `SerenaMetal`, `SerenaA11y`, `SerenaHost`, `SerenaTooling`)
+
+**Goal:** Resolve every verified concurrency, lifetime, spin-wait, and C-ABI defect before refactoring packaging and runtime infrastructure.
+
+**Order of work:**
+1. **`VirtualClock`, `ImageCache`, & `MCP` Correctness:**
+   - Fix `VirtualClock.sleep` cancellation hang race (tracking cancelled waiter IDs and adopting SE-0528 noncopyable `Continuation`), fix `advance(by:)` TOCTOU race, make `waitForWaiters` cancellable, and drop redundant `@unchecked Sendable`.
+   - Fix `ImageCache` (`Task` spawn outside `Mutex`, caller cancellation handling, `clear()` generation fencing, remove redundant `@concurrent` double hop) and deduplicate concurrent reconnects in `ReconnectingMCPInspectorTransport`.
+2. **Harden `DedicatedThreadExecutor` & Remove Unsynchronized `@unchecked Sendable`:**
+   - Fix per-wakeup CoW array allocation via `swap(&batch, &box.jobs)` (and apply the same `swap` fix to `WebGPUDriverContext.DeviceErrorSink` and `SDL3WindowHost+Controls`), fix self-thread `deinit` UAF, stop post-shutdown caller-thread blocking, make `renderThreadID` lock-free (`Atomic<UInt64>`), set OS thread names, override `SerialExecutor.checkIsolated()`, and delete dead Phase-0 `CommitBatch`/`RenderCoordinator`.
+   - Remove `@unchecked Sendable` from the 9 unsynchronized mutable GPU classes (`MetalRenderer`, `MetalSurface`, `MetalResourcePool`, `MetalRenderEncoder`, `MetalCommandBuffer`, `WebGPURenderer`, `OwnedWebGPUSurface`, `WebGPUPipelineCache`, `WebGPUResourcePool`, `FrameUniformArena`) via `@RenderActor` isolation or SE-0430 `sending`, and strip ~21 redundant `@unchecked Sendable` annotations.
+3. **FFI ABI, Spin-Wait, & `Live<T>` Fixes:**
+   - Fix dynamic `accesskit-c` struct-layout ABI mismatch and action-request leak (`AccessKitLiveDriver+Delivery`), align `AccessKitMockDylibHarness` with real `accesskit.h`, release `initialUpdate` after delivery, decouple `platformAdapterFree` from `nativeOpLock`, and preserve `0.0` numeric action values.
+   - Eliminate `sched_yield()` busy-waits in `WebGPUDriverContext.pollUntilDone` and `serena_mac_scroll.m` (fixing its monitor retain cycle); fix `Live<T>` 32-bit `UInt` truncation and wire a wake notification hook.
+
+**Exit Gate:** Stress/regression Swift Testing suites pass for every fixed race/UAF/ABI defect; 0 unsynchronized `@unchecked Sendable` GPU classes remain; macOS and Linux CI green.
+
+---
+
+### Phase 17 — Packaging, Cross-Platform `FoundationEssentials` Policy, `package` Visibility, & CI Hygiene (`Package.swift`, `Sources/Serena/`, `.github/workflows/ci.yml`, `Tests/`)
+
+**Goal:** Make Serena's SwiftPM manifest cross-compilation-safe, lock down public vs. `package` visibility, unblock portable `FoundationEssentials` and native `Metal`, and close Windows/macOS/Swift Testing CI blind spots.
+
+**Order of work:**
+1. **Manifest, Traits, & Dependencies (`Package.swift`, `Package.resolved`):**
+   - Eliminate host-evaluated `#if os(...)` source/trait forks (`Package.swift:18-34`) so `--swift-sdk` cross-compilation succeeds from any host OS; pin `serena-wgpu-deps` in `Package.resolved`; declare `apple/swift-system` explicitly; remove `SerenaTestSupport` as a non-test `.target`.
+2. **SE-0386 `package` Visibility & Slim Umbrella (`Sources/Serena/Serena.swift`):**
+   - Downgrade cross-module plumbing across all 20+ modules from `public` to `package`; narrow exposed library/executable products in `Package.swift`; stop re-exporting `SerenaRef`, `SerenaPerf`, `SerenaMacros`, `SerenaInspector`, and `SerenaTooling` from `Serena` so downstream UI apps do not build `swift-syntax` or `swift-nio`.
+3. **CI Policy Alignment & Multi-Platform Test Completeness (`.github/workflows/ci.yml`, `Tests/`):**
+   - Update `.github/workflows/ci.yml` import guard to permit `#if canImport(FoundationEssentials)` / `#else import Foundation #endif` and Apple-only `import Metal` in `SerenaMetal` while forbidding bare `import Foundation` and all legacy Apple UI/ObjC frameworks.
+   - Enable `swift test` on Windows CI, test default traits + `--disable-default-traits` + lint on macOS CI, align Linux `aarch64` `accesskit-c` parity, and migrate conditional tests from `#if`/early-`return` to Swift Testing `.enabled(if:)`.
+
+**Exit Gate:** Zero `#if os(...)` forks in `Package.swift`; `Package.resolved` pins all companion repos; `import Serena` builds without `swift-syntax` or `swift-nio`; Linux, macOS (default + full traits), and Windows `swift test` CI jobs are all green.
+
+---
+
+### Phase 18 — Unified `ServiceLifecycle`, Structured `swift-log`, `swift-configuration`, & `swift-argument-parser` (`SerenaInspector`, `SerenaTooling`, `SerenaCLI`, `SerenaPerf`, `Examples/`)
+
+**Goal:** Adopt standard Apple / Swift Server packages for logging, process lifecycle, configuration, and CLI parsing, retiring ~1,000+ LOC of duplicated parsers, `getenv` helpers, raw stderr writers, and ad-hoc signal loops.
+
+**Order of work:**
+1. **Structured `swift-log` (1.17+ / SLG-0006):**
+   - Call `LoggingSystem.bootstrap(StreamLogHandler.standardError)` once in every executable entrypoint and `ProjectScaffolder` template; configure levels via `SERENA_LOG_LEVEL` / `--log-level`.
+   - Adopt task-local `Logger.current` / `withLogger(mergingMetadata:)`, SLG-0003 `error:` parameters, and structured metadata across runtime, GPU, host, inspector, and tooling modules; delete the 3 duplicated `STDERR_FILENO` helpers and `DevStreamIO` status writers.
+2. **Unified `ServiceLifecycle` (`ServiceGroup` 2.13+):**
+   - Route window-only `LiveWindowSession`, `DevRunner`, `MCPServerBridge`, and `StudioLoopbackService` through `ServiceGroup` (`gracefulShutdownSignals: [.sigint, .sigterm]`, default `Logger.current`), deleting duplicate `UnixSignalsSequence` watchers and hard libc `exit(code)` calls inside `async main`.
+   - Simplify `InspectorServer` with `cancelWhenGracefulShutdown` (deleting `InFlightTaskBox` and per-request unstructured `Task`s) and remove `AppRunner.serveInspector`'s unstructured `Task` wrapper.
+3. **`apple/swift-configuration` (1.6+) & `apple/swift-argument-parser` (1.8+):**
+   - Consolidate all 6+ `getenv`/`GetEnvironmentVariableW` readers onto `ConfigReader` (`EnvironmentVariablesProvider` + `CommandLineArgumentsProvider`, plus `InMemoryProvider` in tests) with typed validation warnings.
+   - Migrate all 9 hand-rolled CLI parsers (`serena-cli`, `SerenaAppRunner` `@OptionGroup`, `serena-studio`, `serena-bench`) to `AsyncParsableCommand`.
+
+**Exit Gate:** Zero logs emitted to stdout across all CLI/MCP/inspector/bench modes; `SIGINT`/`SIGTERM` cleanly shuts down every mode; zero raw `getenv` or `STDERR_FILENO` log helpers remain; full `Configuration` and `ArgumentParser` suites green on Linux, macOS, and Windows.
+
+---
+
+### Phase 19 — Two-Actor Event Loop Decoupling, UI `EnvironmentValues`, & Observation/Lifecycle Modernization (`SerenaTooling`, `SerenaHost`, `SerenaRuntime`, `SerenaUI`, `SerenaKit`)
+
+**Goal:** Restore true Thread-0 / `@AppActor` / `@RenderActor` decoupling with zero idle wakeups, and bring `SerenaUI`'s environment, state, observation, and `.task(id:)` semantics to SwiftUI-grade soundness.
+
+**Order of work:**
+1. **Decoupled Thread-0 / `@AppActor` / `@RenderActor` Loop:**
+   - Retire `public MainThreadAwaiter` and per-frame blocking round-trips in `LiveWindowSession+MainThread`: stream `[HostEvent]` batches from Thread 0 to `@AppActor` via `AsyncStream`, pace `@RenderActor` presentation independently of `@AppActor` layout pauses, and read cursor/IME/close state synchronously from a `Mutex<ShellControlSnapshot>`.
+   - Eliminate the 50 ms idle polling timeout (`SDL_WaitEventTimeout`) by waking `SDL3WakeHandle` from every producer, and delete the duplicate blocking `@MainActor` `LiveWindowSession.run` loop.
+2. **Scoped `EnvironmentValues`, `@State`, & `@FocusState`:**
+   - Remove global mutable `UIEnvironment.current`, redundant `UIEnvironment`, `ThemeScopeView`, and global `ScrollPositionTokenStore`/`ScrollHostStore` side-tables.
+   - Propagate `EnvironmentValues` cleanly through lowering and `@TaskLocal`/captured scopes so `@Environment` works inside `.onPress`, `.onAppear`, `.onDisappear`, and `.task`, migrate all 39 internal `UIEnvironment.current` call sites to `@Environment`, and track per-key environment dependencies in `ObservedSubtree`.
+   - Add `StructuralPath`-keyed `@State` storage and back `@FocusState` with it so composite views retain focus state across rebuilds.
+3. **Observation, `StylePatch`, & Lifecycle Modifiers:**
+   - Keep `lowerDescriptor()` strictly read-only, eliminate O(N^2) `markVisitedTransitively` dictionary allocations and per-commit `String(reflecting:)` in `StructuralPath`, widen `StylePatchFields` beyond 64 bits with unique-ref in-place merge, serialize `.task(id:)` cancel-before-restart with stable task keys and completion pruning, and add `.onChange(of:initial:_:)`.
+
+**Exit Gate:** Idle desktop window measures 0 detached tasks/sec and 0 timer wakeups/sec; 120 Hz `@RenderActor` frames remain smooth during 25 ms `@AppActor` stalls; `@Environment` works inside closures/tasks; `@FocusState` persists across composite rebuilds; `.task(id:)` and `.onChange(of:)` suites pass green.
+
+---
+
+### Phase 20 — Retire Custom Infrastructure, Native Swift `Metal`, & Clean Ecosystem Bridges (`SerenaMetal`, `SerenaGPU`, `SerenaTooling`, `SerenaInspector`, `SerenaMacros`, `SerenaPerf`, `SerenaText`, `SerenaRef`, `SerenaImage`, `SerenaEdit`, `SerenaKit`, `Examples/`)
+
+**Goal:** Delete ~4,000–6,000+ LOC of custom filesystem, JSON, Objective-C Metal, HTTP, MCP, Markdown, and macro scaffolding in favor of standard Swift 6.4+ libraries and compliant codecs.
+
+**Order of work:**
+1. **Filesystem, JSON, Base64, & Plist (`swift-system` + `FoundationEssentials` + `_NIOFileSystem`):**
+   - Retire ~1,400+ LOC raw POSIX/Win32 `FileIO*`, `PackageFileSystem*`, `POSIXSocketSupport`, `FontDiscovery` raw `dirent`, and `getcwd` wrappers (fixing `TMPDIR`, Windows junctions/symlinks, streaming copies, atomic writes, and async disk I/O off the cooperative pool).
+   - Retire custom `JSONParser`, `Base64Codec`, 7 duplicated JSON escapers (fixing `StudioServices+Loopback` RFC 8259 control-char bug), manual XML plist builders (`PropertyListEncoder`), and `tree.dump`'s double serialization via `Codable` + `FoundationEssentials` `JSONEncoder`/`JSONDecoder`; unify ASCII/URL helpers and drop redundant `Array(utf8)` copies in `SerenaEdit`.
+2. **Native Swift `Metal`, FFI Pruning, Networking, Markdown, & Macros:**
+   - Implement `SerenaMetal` directly via native Swift `import Metal` (deleting `CSerenaMetal` Objective-C/C/stub files, per-draw `@autoreleasepool` overhead, and `MetalBackendBridge` bloat); decouple `serena_mac_scroll.m` from `BundledSDL3`; deduplicate SDL3/AccessKit dynamic loaders and resolve Wayland live stub status.
+   - Adopt `modelcontextprotocol/swift-sdk` (or `NIOPipeBootstrap`) for MCP stdio (retiring raw `pthread`/`CreateThread` + 100 ms `poll()`), `NIOHTTP1` for `StudioServices+Loopback`, and `swiftlang/swift-markdown` for `SerenaKit.MarkdownView`.
+   - Delete `#shaderABI` (generic function) and dead `KnobRegistry`, and either drop `SerenaMacros`/`swift-syntax` completely or scope it to an opt-in product/trait delivering `@Entry` and real knob binding.
+3. **Zero-Copy Fonts, Compliant Codecs, & Cumulative Allocation Gate:**
+   - Add `exclude: ["fonts"]` on `CSerenaFonts`, parse C23 `#embed` font bytes zero-copy via `Span<UInt8>`, and cache `FcConfig` / `hb_face` / `hb_font` across calls.
+   - Support DEFLATE `BTYPE=2` (dynamic Huffman) and all 5 PNG filters (`Up`/`Average`/`Paeth` + RGB/grayscale/indexed) in `DeflateCodec`/`PNGCodec`; upgrade `AllocationGate` to measure cumulative per-frame allocations (catching transient churn) and remove `SerenaInspector`'s direct `CSerenaAlloc` dependency.
+
+**Exit Gate:** ~4,000–6,000+ LOC net code reduction; pure-Swift `SerenaMetal` passes `maxChannelDelta <= 1` with zero Objective-C; standard PNGs decode cleanly; `AllocationGate` fails on intentional transient per-frame allocation; full Linux, macOS, and Windows CI suites pass green.
+
 
