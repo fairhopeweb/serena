@@ -93,8 +93,8 @@ public struct PresentedNodePayload: Sendable {
 /// Uniquely-owned (`~Copyable`) scene commit transferred linearly from `@AppActor` to
 /// `@RenderActor`.
 ///
-/// Complements Phase 0's raw `CommitBatch` with full layout targets, retained node payloads,
-/// glyph atlas & Windfoil outline snapshots, image atlas snapshots, and paint-order hit entries.
+/// Carries layout targets, retained node payloads, glyph atlas and Windfoil outline snapshots,
+/// image atlas snapshots, and paint-order hit entries.
 public struct SceneCommit: ~Copyable, Sendable {
   public let commitID: UInt64
   public let timestamp: Double

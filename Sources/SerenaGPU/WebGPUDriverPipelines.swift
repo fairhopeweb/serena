@@ -18,7 +18,7 @@ internal struct UberPipelineKey: Hashable, Sendable {
 /// `@safe` cache of WebGPU bind group layouts, pipeline layouts, shader modules, samplers, and
 /// render pipelines for all Serena shader variants and post-processing passes.
 @safe
-internal final class WebGPUPipelineCache: @unchecked Sendable {
+internal final class WebGPUPipelineCache {
   let context: WebGPUContext
   let linearSampler: SamplerHandle
 

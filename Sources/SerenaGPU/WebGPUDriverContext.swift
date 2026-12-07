@@ -9,6 +9,8 @@ import Synchronization
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif os(Windows)
+  private import WinSDK
 #endif
 
 internal struct ErrorScopePayload: Sendable {
@@ -25,7 +27,7 @@ internal struct BufferMapPayload: Sendable {
 }
 
 @safe
-internal final class CallbackMutexBox<Payload: Sendable>: @unchecked Sendable {
+internal final class CallbackMutexBox<Payload: Sendable>: Sendable {
   private let mutex: Mutex<Payload>
 
   init(_ initial: Payload) {
@@ -42,7 +44,7 @@ internal final class CallbackMutexBox<Payload: Sendable>: @unchecked Sendable {
 }
 
 @safe
-internal final class DeviceErrorSink: @unchecked Sendable {
+internal final class DeviceErrorSink: Sendable {
   private let errors = Mutex<[String]>([])
 
   func append(_ message: String) {
@@ -51,9 +53,10 @@ internal final class DeviceErrorSink: @unchecked Sendable {
 
   func drain() -> [String] {
     errors.withLock { list in
-      let copy = list
-      list.removeAll(keepingCapacity: true)
-      return copy
+      guard !list.isEmpty else { return [] }
+      var drained: [String] = []
+      swap(&drained, &list)
+      return drained
     }
   }
 }
@@ -62,8 +65,8 @@ internal final class DeviceErrorSink: @unchecked Sendable {
 ///
 /// Retains `WebGPULibraryBox` so all WGPU handles are deterministically released before `dlclose`.
 @safe
-internal final class WebGPUContext: @unchecked Sendable {
-  internal static let maxPollIterations = 10_000
+internal final class WebGPUContext: Sendable {
+  internal static let maxPollIterations = 5_000
 
   let libraryBox: WebGPULibraryBox
   let procs: WebGPUNativeProcs
@@ -277,6 +280,48 @@ internal final class WebGPUContext: @unchecked Sendable {
     return bytes
   }
 
+  internal static func backoffNanoseconds(forAttempt attempt: Int) -> Int {
+    if attempt < 8 {
+      return 50_000
+    }
+    if attempt < 24 {
+      return 200_000
+    }
+    return 1_000_000
+  }
+
+  internal static func sleepNanoseconds(_ nanoseconds: Int) {
+    guard nanoseconds > 0 else { return }
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let seconds = nanoseconds / 1_000_000_000
+      let remNanos = nanoseconds % 1_000_000_000
+      var req = timespec(tv_sec: .init(seconds), tv_nsec: .init(remNanos))
+      _ = unsafe nanosleep(&req, nil)
+    #elseif os(Windows)
+      let ms = (nanoseconds - 1) / 1_000_000 + 1
+      Sleep(DWORD(clamping: ms))
+    #endif
+  }
+
+  @discardableResult
+  internal static func pollUntilDone(
+    maxIterations: Int = maxPollIterations,
+    poll: () -> Void,
+    sleep: (Int) -> Void = sleepNanoseconds,
+    isDone: () -> Bool
+  ) -> Bool {
+    guard maxIterations > 0 else { return isDone() }
+    for attempt in 0..<maxIterations {
+      if isDone() { return true }
+      poll()
+      if isDone() { return true }
+      if attempt + 1 < maxIterations {
+        sleep(backoffNanoseconds(forAttempt: attempt))
+      }
+    }
+    return isDone()
+  }
+
   internal static func pollUntilDone(
     box: WebGPULibraryBox,
     procs: WebGPUNativeProcs,
@@ -284,20 +329,20 @@ internal final class WebGPUContext: @unchecked Sendable {
     device: DeviceHandle?,
     isDone: () -> Bool
   ) {
-    for _ in 0..<maxPollIterations {
-      if isDone() { return }
-      withExtendedLifetime(box) {
-        if let device {
-          _ = unsafe procs.devicePoll(device.opaque, wgpuTrue, nil)
+    _ = pollUntilDone(
+      maxIterations: maxPollIterations,
+      poll: {
+        withExtendedLifetime(box) {
+          if let device {
+            _ = unsafe procs.devicePoll(device.opaque, wgpuTrue, nil)
+          }
+          if let processEvents = unsafe procs.instanceProcessEvents {
+            unsafe processEvents(instance.opaque)
+          }
         }
-        if let processEvents = unsafe procs.instanceProcessEvents {
-          unsafe processEvents(instance.opaque)
-        }
-      }
-      if isDone() { return }
-      #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-        _ = sched_yield()
-      #endif
-    }
+      },
+      sleep: sleepNanoseconds,
+      isDone: isDone
+    )
   }
 }

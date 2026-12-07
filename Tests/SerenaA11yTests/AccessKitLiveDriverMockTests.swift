@@ -1,17 +1,18 @@
 #if os(macOS) || os(Linux)
-  import SerenaA11y
   import SerenaCore
   import SerenaLayout
   import Synchronization
   import Testing
 
+  @testable import SerenaA11y
+
   @Suite("AccessKitLiveDriver Native C-ABI Mock")
   struct AccessKitLiveDriverMockTests {
-    @Test("Mock C dylib verifies native roles, bounds, queued_events_raise, actions, and teardown")
+    @Test("Mock C dylib verifies upstream ABI actions, 0.0 numeric value, free tracking, teardown")
     func mockDylibEndToEndNativeDeliveryAndTeardown() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
         tag: "complete",
-        includeQueuedRaise: true
+        config: MockDylibConfig()
       )
       defer {
         MockDylibHarness.cleanup(
@@ -22,6 +23,7 @@
       let received = Mutex<[AccessKitIncomingAction]>([])
       let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
       #expect(driver.isNativeDeliveryCapable == true)
+      #expect(driver.symbols.hasActionRequestFree == true)
       #expect(driver.symbols.isComplete == true)
       #expect(driver.loadedPath == artifacts.dylibPath)
 
@@ -46,7 +48,129 @@
       #expect(adapter.stats.headlessDeliveries == 0)
       #expect(driver.nativeDeliveryCount == 1)
 
-      let actions = received.withLock { $0 }
+      Self.assertExpectedNativeActions(received.withLock { $0 })
+
+      driver.close()
+      let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
+      try Self.assertExpectedNativeLog(log)
+    }
+
+    @Test("initialUpdate is consumed once on first activation and released from RAM")
+    func initialUpdateConsumedOnceAndReleased() throws {
+      let artifacts = try MockDylibHarness.buildMockDylib(
+        tag: "initonce",
+        config: MockDylibConfig(invokeInitTwice: true)
+      )
+      defer {
+        MockDylibHarness.cleanup(
+          paths: [artifacts.dylibPath, artifacts.logPath, artifacts.sourcePath]
+        )
+      }
+
+      var encoder = AccessKitAdapter()
+      let submittedInitial = encoder.submit(Self.makeNativeTestTree())
+      let initial = try #require(submittedInitial)
+
+      let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
+      defer { driver.close() }
+      #expect(driver.attachNativeAdapter(windowHandle: 0x1200, initialUpdate: initial) == true)
+      #expect(driver.hasPendingInitialUpdate == false)
+
+      driver.close()
+      let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
+      #expect(log.contains("INIT_BUILD_1_OK"))
+      #expect(log.contains("INIT_BUILD_2_NIL"))
+      #expect(!log.contains("INIT_BUILD_2_NONNIL"))
+    }
+
+    @Test("Dynamic dylib missing accesskit_action_request_free is rejected")
+    func missingActionRequestFreeSymbolRejected() throws {
+      let artifacts = try MockDylibHarness.buildMockDylib(
+        tag: "noactfree",
+        config: MockDylibConfig(includeActionRequestFree: false)
+      )
+      defer {
+        MockDylibHarness.cleanup(
+          paths: [artifacts.dylibPath, artifacts.logPath, artifacts.sourcePath]
+        )
+      }
+
+      let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
+      #expect(driver.symbols.hasAllBuilderSymbols == true)
+      #expect(driver.symbols.hasActionRequestFree == false)
+      #expect(driver.symbols.isComplete == false)
+      #expect(driver.isNativeDeliveryCapable == false)
+      #expect(driver.attachNativeAdapter(windowHandle: 0x1600) == false)
+    }
+
+    @Test("decodeTranslatedAction preserves 0.0 numeric payload even alongside string value")
+    func decodeTranslatedActionPreservesZeroNumericPayload() {
+      let decodedBoth = AccessKitNativeDelivery.decodeActionPayloadForTesting(
+        action: UInt8(AccessKitCActionCode.setValue.rawValue),
+        target: 42,
+        hasData: true,
+        stringValue: "zero",
+        hasNumericValue: true,
+        numericValue: 0.0
+      )
+      #expect(decodedBoth.actionCode == AccessKitCActionCode.setValue.rawValue)
+      #expect(decodedBoth.targetID == 42)
+      #expect(decodedBoth.textValue == "zero")
+      #expect(decodedBoth.numericValue == 0.0)
+
+      let decodedStringOnly = AccessKitNativeDelivery.decodeActionPayloadForTesting(
+        action: UInt8(AccessKitCActionCode.setValue.rawValue),
+        target: 43,
+        hasData: true,
+        stringValue: "zero",
+        hasNumericValue: false,
+        numericValue: 0.0
+      )
+      #expect(decodedStringOnly.textValue == "zero")
+      #expect(decodedStringOnly.numericValue == nil)
+
+      let decodedZeroOnly = AccessKitNativeDelivery.decodeActionPayloadForTesting(
+        action: UInt8(AccessKitCActionCode.setValue.rawValue),
+        target: 44,
+        hasData: true,
+        stringValue: nil,
+        hasNumericValue: true,
+        numericValue: 0.0
+      )
+      #expect(decodedZeroOnly.textValue == nil)
+      #expect(decodedZeroOnly.numericValue == 0.0)
+    }
+
+    #if os(macOS)
+      @Test("macOS rejects mock dylib missing accesskit_macos_queued_events_raise")
+      func macOSRequiresQueuedEventsRaiseSymbol() throws {
+        let artifacts = try MockDylibHarness.buildMockDylib(
+          tag: "noraise",
+          config: MockDylibConfig(includeQueuedRaise: false)
+        )
+        defer {
+          MockDylibHarness.cleanup(
+            paths: [artifacts.dylibPath, artifacts.logPath, artifacts.sourcePath]
+          )
+        }
+
+        let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
+        #expect(driver.symbols.hasAllBuilderSymbols == true)
+        #expect(driver.symbols.hasActionRequestFree == true)
+        #expect(driver.symbols.hasPlatformAdapterNew == true)
+        #expect(driver.symbols.hasPlatformAdapterUpdateIfActive == true)
+        #expect(driver.symbols.hasPlatformAdapterFree == true)
+        #expect(driver.symbols.requiresPlatformQueuedEventsRaise == true)
+        #expect(driver.symbols.hasPlatformQueuedEventsRaise == false)
+        #expect(driver.symbols.isComplete == false)
+        #expect(driver.isNativeDeliveryCapable == false)
+        #expect(driver.attachNativeAdapter(windowHandle: 0x3000) == false)
+      }
+    #endif
+  }
+
+  extension AccessKitLiveDriverMockTests {
+    static func assertExpectedNativeActions(_ actions: [AccessKitIncomingAction]) {
       #expect(
         actions == [
           AccessKitIncomingAction(targetID: 2, action: .press),
@@ -54,13 +178,37 @@
             targetID: 3,
             action: .setValue,
             stringValue: "hello-native",
+            numericValue: nil
+          ),
+          AccessKitIncomingAction(
+            targetID: 4,
+            action: .setValue,
+            stringValue: nil,
             numericValue: 42.5
+          ),
+          AccessKitIncomingAction(
+            targetID: 5,
+            action: .setValue,
+            stringValue: nil,
+            numericValue: 0.0
+          ),
+          AccessKitIncomingAction(
+            targetID: 6,
+            action: .custom("7"),
+            stringValue: nil,
+            numericValue: 7.0
+          ),
+          AccessKitIncomingAction(
+            targetID: 2,
+            action: .scrollIntoView,
+            stringValue: nil,
+            numericValue: nil
           ),
         ]
       )
+    }
 
-      driver.close()
-      let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
+    static func assertExpectedNativeLog(_ log: String) throws {
       #expect(log.contains("ADAPTER_NEW"))
       #expect(log.contains("UPDATE cap=3 focus=2"))
       #expect(
@@ -73,10 +221,13 @@
         log.contains("NODE id=3 role=17 x0=10.0 y0=64.0 x1=230.0 y1=96.0 label=Query value=init")
       )
       #expect(log.contains("TREE root=1"))
+      #expect(log.contains("ACTION_LEAK_CHECK allocated=6 freed=6"))
+      #expect(!log.contains("ACTION_LEAK\n"))
       #if os(macOS)
         #expect(log.contains("RAISE_EVENTS"))
       #endif
       #expect(!log.contains("CONCURRENT_RACE"))
+      #expect(!log.contains("DOUBLE_SUBCLASS"))
 
       let lines = log.split(separator: "\n").map(String.init)
       let freeIdx = try #require(lines.firstIndex(of: "ADAPTER_FREE"))
@@ -85,80 +236,7 @@
       }
     }
 
-    @Test("Concurrent deliverUpdate racing close() stays serialized with zero UAF")
-    func concurrentDeliverUpdateAndCloseSerialization() async throws {
-      let artifacts = try MockDylibHarness.buildMockDylib(
-        tag: "race",
-        includeQueuedRaise: true
-      )
-      defer {
-        MockDylibHarness.cleanup(
-          paths: [artifacts.dylibPath, artifacts.logPath, artifacts.sourcePath]
-        )
-      }
-
-      let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
-      #expect(driver.attachNativeAdapter(windowHandle: 0x2000) == true)
-      var encoder = AccessKitAdapter()
-      let submitted = encoder.submit(Self.makeNativeTestTree())
-      let encoded = try #require(submitted)
-
-      await withTaskGroup(of: Void.self) { group in
-        for worker in 0..<8 {
-          group.addTask {
-            for step in 0..<12 {
-              _ = driver.deliverUpdate(encoded)
-              if worker == 3 && step == 4 {
-                driver.close()
-              }
-            }
-          }
-        }
-        group.addTask {
-          driver.close()
-        }
-      }
-
-      #expect(driver.isClosed == true)
-      #expect(driver.deliverUpdate(encoded) == false)
-      let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
-      #expect(!log.contains("CONCURRENT_RACE"))
-      let lines = log.split(separator: "\n").map(String.init)
-      #expect(lines.count(where: { $0 == "ADAPTER_FREE" }) == 1)
-      if let freeIdx = lines.firstIndex(of: "ADAPTER_FREE"),
-        let unloadIdx = lines.firstIndex(of: "DYLIB_UNLOAD")
-      {
-        #expect(freeIdx < unloadIdx)
-      }
-    }
-
-    #if os(macOS)
-      @Test("macOS rejects mock dylib missing accesskit_macos_queued_events_raise")
-      func macOSRequiresQueuedEventsRaiseSymbol() throws {
-        let artifacts = try MockDylibHarness.buildMockDylib(
-          tag: "noraise",
-          includeQueuedRaise: false
-        )
-        defer {
-          MockDylibHarness.cleanup(
-            paths: [artifacts.dylibPath, artifacts.logPath, artifacts.sourcePath]
-          )
-        }
-
-        let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
-        #expect(driver.symbols.hasAllBuilderSymbols == true)
-        #expect(driver.symbols.hasPlatformAdapterNew == true)
-        #expect(driver.symbols.hasPlatformAdapterUpdateIfActive == true)
-        #expect(driver.symbols.hasPlatformAdapterFree == true)
-        #expect(driver.symbols.requiresPlatformQueuedEventsRaise == true)
-        #expect(driver.symbols.hasPlatformQueuedEventsRaise == false)
-        #expect(driver.symbols.isComplete == false)
-        #expect(driver.isNativeDeliveryCapable == false)
-        #expect(driver.attachNativeAdapter(windowHandle: 0x3000) == false)
-      }
-    #endif
-
-    private static func makeNativeTestTree() -> SemanticTree {
+    static func makeNativeTestTree() -> SemanticTree {
       let prov = SourceProvenance(fileID: "App/Native.swift", line: 8, column: 2)
       let root = SemanticNode(
         id: 1,

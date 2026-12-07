@@ -476,4 +476,51 @@ extension SDL3MacScrollBridgeTests {
     _ = host.pollEvents()
     _ = host.waitEvents(timeoutMilliseconds: 0)
   }
+
+  #if os(macOS)
+    @Test("SDL3MacScrollBridge install, concurrent drain, idempotent uninstall, and deinit")
+    func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
+      guard SDL3DynamicLoader.probe().isAvailable else { return }
+
+      let host = try SDL3WindowHost(
+        config: WindowConfig(
+          title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
+        videoDriverOverride: "dummy"
+      )
+      defer { host.close() }
+
+      let bridge = try #require(
+        SDL3MacScrollBridge.install(
+          nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
+          wakeShared: host.wakeShared
+        )
+      )
+      #expect(bridge.drainEvents().isEmpty)
+
+      await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<4 {
+          group.addTask {
+            for _ in 0..<32 {
+              _ = bridge.drainEvents()
+            }
+          }
+        }
+        group.addTask {
+          bridge.uninstall()
+          bridge.uninstall()
+        }
+      }
+      #expect(bridge.drainEvents().isEmpty)
+
+      // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
+      do {
+        let transient = SDL3MacScrollBridge.install(
+          nsWindow: NativeSurfaceHandle(bitPattern: 0x2000),
+          wakeShared: host.wakeShared
+        )
+        #expect(transient != nil)
+        #expect(transient?.drainEvents().isEmpty == true)
+      }
+    }
+  #endif
 }

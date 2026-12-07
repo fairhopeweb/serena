@@ -3,7 +3,9 @@ import Testing
 @testable import SerenaMetal
 
 #if SerenaMetal && (os(macOS) || os(iOS))
+  import SerenaCore
   import SerenaRef
+  import SerenaRender
 #endif
 
 @Suite("SerenaMetal Core Regressions")
@@ -252,5 +254,57 @@ struct MetalCoreRegressionTests {
       #expect(fb.pixel(x: 0, y: 3).r == 0 && fb.pixel(x: 0, y: 3).b == 0)
       #expect(fb.pixel(x: 7, y: 7).r == 0 && fb.pixel(x: 7, y: 7).b == 0)
     }
+
+    @Test("Shared Sendable MetalContext drives per-task MetalRenderer offscreen parity")
+    func sharedSendableContextPerTaskRendererParity() async throws {
+      let ctx = try MetalContext()
+      let maxDeltas = try await withThrowingTaskGroup(of: UInt8.self) { group in
+        for idx in 0..<4 {
+          group.addTask {
+            let renderer = try MetalRenderer(context: ctx)
+            let clear = SIMD4<Float>(0.08, 0.12, 0.18, 1.0)
+            let shift = Float(idx * 4)
+            let instances = [
+              GPUInstance.roundedRect(
+                rect: SIMD4(4 + shift, 4 + shift, 16, 16),
+                radius: 3,
+                fill: Color(red: 0.9, green: 0.35, blue: 0.2, alpha: 1.0)
+              )
+            ]
+            let globals = GlobalsUniform(viewport: SIMD2(40, 40))
+            let metalFB = try renderer.renderOffscreen(
+              width: 40,
+              height: 40,
+              clearColor: clear,
+              globals: globals,
+              instances: instances.span
+            )
+            var ref = SerenaRefBackend(width: 40, height: 40, clearColor: clear)
+            ref.submit(globals: globals, instances: instances.span)
+            return PixelDiff.compare(metalFB, ref.framebuffer, channelTolerance: 2).maxChannelDelta
+          }
+        }
+        var results: [UInt8] = []
+        for try await delta in group {
+          results.append(delta)
+        }
+        return results
+      }
+      #expect(maxDeltas.count == 4)
+      for delta in maxDeltas {
+        #expect(delta <= 2)
+      }
+    }
   #endif
+
+  private static func assertSendable<T: Sendable>(_: T.Type) {}
+
+  @Test("Immutable and Mutex-backed Metal resource types conform to genuine Sendable")
+  func sendableResourceTypes() {
+    Self.assertSendable(MetalContext.self)
+    Self.assertSendable(MetalPipelineCache.self)
+    Self.assertSendable(MetalOwnedDrawable.self)
+    Self.assertSendable(MetalOwnedBuffer.self)
+    Self.assertSendable(MetalOwnedTexture.self)
+  }
 }

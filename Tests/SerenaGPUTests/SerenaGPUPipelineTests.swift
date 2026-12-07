@@ -5,7 +5,7 @@ import SerenaRender
 import Synchronization
 import Testing
 
-private final class RecordingDirectWriter: DirectStagingWriter, @unchecked Sendable {
+private final class RecordingDirectWriter: DirectStagingWriter, Sendable {
   let writes = Atomic<Int>(0)
   let bytes = Atomic<Int>(0)
   let accept: Bool

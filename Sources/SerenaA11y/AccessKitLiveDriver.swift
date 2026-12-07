@@ -56,6 +56,7 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   public let hasTreeUpdatePushNode: Bool
   public let hasTreeUpdateSetTree: Bool
   public let hasTreeUpdateFree: Bool
+  public let hasActionRequestFree: Bool
   public let hasPlatformAdapterNew: Bool
   public let hasPlatformAdapterUpdateIfActive: Bool
   public let hasPlatformAdapterFree: Bool
@@ -75,6 +76,7 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasTreeUpdatePushNode: false,
     hasTreeUpdateSetTree: false,
     hasTreeUpdateFree: false,
+    hasActionRequestFree: false,
     hasPlatformAdapterNew: false,
     hasPlatformAdapterUpdateIfActive: false,
     hasPlatformAdapterFree: false,
@@ -97,9 +99,10 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
       && (!requiresPlatformQueuedEventsRaise || hasPlatformQueuedEventsRaise)
   }
 
-  /// True only when both builder symbols and OS platform adapter hooks are complete.
+  /// True only when builder symbols, `accesskit_action_request_free`, and OS platform adapter hooks
+  /// are all resolved.
   public var isComplete: Bool {
-    hasAllBuilderSymbols && hasAllPlatformAdapterSymbols
+    hasAllBuilderSymbols && hasActionRequestFree && hasAllPlatformAdapterSymbols
   }
 
   public init(
@@ -115,6 +118,7 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasTreeUpdatePushNode: Bool,
     hasTreeUpdateSetTree: Bool,
     hasTreeUpdateFree: Bool,
+    hasActionRequestFree: Bool,
     hasPlatformAdapterNew: Bool,
     hasPlatformAdapterUpdateIfActive: Bool,
     hasPlatformAdapterFree: Bool,
@@ -133,6 +137,7 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     self.hasTreeUpdatePushNode = hasTreeUpdatePushNode
     self.hasTreeUpdateSetTree = hasTreeUpdateSetTree
     self.hasTreeUpdateFree = hasTreeUpdateFree
+    self.hasActionRequestFree = hasActionRequestFree
     self.hasPlatformAdapterNew = hasPlatformAdapterNew
     self.hasPlatformAdapterUpdateIfActive = hasPlatformAdapterUpdateIfActive
     self.hasPlatformAdapterFree = hasPlatformAdapterFree
@@ -145,14 +150,6 @@ public struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 /// adapter attachment/updates/teardown, and incoming assistive-technology action routing.
 @safe
 public final class AccessKitLiveDriver: Sendable {
-  internal struct NativeAdapterSlot: Sendable {
-    var libraryBox: AccessKitLibraryBox?
-    var nativeProcs: AccessKitNativeProcs?
-    var nativeAdapter: AccessKitNativeAdapterBox?
-    var nativeDeliveryCount: UInt64 = 0
-    var isClosed = false
-  }
-
   private struct CallbackState: Sendable {
     var actionCallback: AccessKitActionCallback?
     var isClosed = false
@@ -162,7 +159,7 @@ public final class AccessKitLiveDriver: Sendable {
   public let probedCandidates: [String]
   public let symbols: AccessKitLiveSymbolTable
 
-  internal let nativeOpLock: Mutex<NativeAdapterSlot>
+  internal let nativeOpLock: AccessKitNativeOpCoordinator
   private let callbackState: Mutex<CallbackState>
 
   /// Creates a driver using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
@@ -187,8 +184,8 @@ public final class AccessKitLiveDriver: Sendable {
     self.loadedPath = loaded.path
     self.probedCandidates = probed
     self.symbols = loaded.symbols
-    self.nativeOpLock = Mutex(
-      NativeAdapterSlot(
+    self.nativeOpLock = AccessKitNativeOpCoordinator(
+      initialSlot: AccessKitNativeOpCoordinator.Slot(
         libraryBox: loaded.libraryBox,
         nativeProcs: loaded.nativeProcs,
         nativeAdapter: nil
@@ -206,13 +203,19 @@ public final class AccessKitLiveDriver: Sendable {
   public var isNativeDeliveryCapable: Bool {
     guard symbols.isComplete else { return false }
     return nativeOpLock.withLock { slot in
-      !slot.isClosed && slot.libraryBox != nil && slot.nativeProcs != nil
+      !slot.isClosed && !slot.closeInProgress && slot.libraryBox != nil && slot.nativeProcs != nil
     }
   }
 
   /// Whether a live platform OS accessibility adapter is currently attached to this driver.
   public var isAttachedToNativeAdapter: Bool {
-    nativeOpLock.withLock { !$0.isClosed && $0.nativeAdapter != nil }
+    nativeOpLock.withLock { !$0.isClosed && !$0.closeInProgress && $0.nativeAdapter != nil }
+  }
+
+  internal var hasPendingInitialUpdate: Bool {
+    nativeOpLock.withLock {
+      !$0.isClosed && !$0.closeInProgress && ($0.nativeAdapter?.hasPendingInitialUpdate ?? false)
+    }
   }
 
   /// Number of tree updates successfully delivered through a real native OS adapter.
@@ -243,55 +246,67 @@ public final class AccessKitLiveDriver: Sendable {
     setActionCallback(nil)
   }
 
-  /// Attaches a live platform OS accessibility adapter (`accesskit-c`) bound to `windowHandle`
-  /// (native window pointer address on macOS/Windows, or `0` on Linux AT-SPI) with an optional
-  /// initial tree update and C-ABI action callback routing into `dispatchIncomingAction(_:)`.
+  /// Invokes the currently registered `AccessKitActionCallback` completely outside all locks.
   @discardableResult
-  public func attachNativeAdapter(
-    windowHandle: UInt = 0,
-    initialUpdate: AccessKitEncodedUpdate? = nil
-  ) -> Bool {
-    nativeOpLock.withLock { slot in
-      guard !slot.isClosed,
-        let box = slot.libraryBox,
+  public func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
+    let callback = callbackState.withLock { current -> AccessKitActionCallback? in
+      guard !current.isClosed else { return nil }
+      return current.actionCallback
+    }
+    guard let callback else { return false }
+    callback(action)
+    return true
+  }
+
+  /// Tears down any live native OS adapter and trampoline context strictly before `dlclose`.
+  public func close() {
+    callbackState.withLock { current in
+      current.isClosed = true
+      current.actionCallback = nil
+    }
+    let selfTID = AccessKitNativeOpCoordinator.currentThreadID()
+    let teardown:
+      (
+        box: AccessKitLibraryBox?,
+        procs: AccessKitNativeProcs?,
+        adapter: AccessKitNativeAdapterBox?
+      )? = nativeOpLock.withExclusiveOrReentrantLock(selfTID: selfTID) { slot, isReentrant in
+        if isReentrant {
+          slot.isClosed = true
+          slot.closeInProgress = true
+          slot.detachRequestedDuringOp = true
+          if let adapter = slot.nativeAdapter {
+            slot.nativeAdapter = nil
+            slot.pendingFreeAdapter = adapter
+          }
+          return nil
+        }
+        guard !slot.isClosed else { return nil }
+        slot.isClosed = true
+        let box = slot.libraryBox
         let procs = slot.nativeProcs
-      else {
-        return false
-      }
-      if let previous = slot.nativeAdapter {
-        slot.nativeAdapter = nil
-        AccessKitNativeDelivery.freeAdapter(previous, libraryBox: box, procs: procs)
-      }
-      guard
-        let created = AccessKitNativeDelivery.createAdapter(
-          driver: self,
-          windowHandle: windowHandle,
-          initialUpdate: initialUpdate,
-          libraryBox: box,
-          procs: procs
-        )
-      else {
-        return false
-      }
-      slot.nativeAdapter = created
-      return true
-    }
-  }
-
-  /// Detaches and frees any attached native OS accessibility adapter without unloading the library.
-  public func detachNativeAdapter() {
-    nativeOpLock.withLock { slot in
-      guard let box = slot.libraryBox,
-        let procs = slot.nativeProcs,
         let adapter = slot.nativeAdapter
-      else {
-        return
+        slot.libraryBox = nil
+        slot.nativeProcs = nil
+        slot.nativeAdapter = nil
+        if let box, let procs, let adapter {
+          slot.opOwnerThread = selfTID
+          slot.opDepth = 1
+          slot.detachRequestedDuringOp = false
+          return (box, procs, adapter)
+        }
+        return (box, nil, nil)
       }
-      slot.nativeAdapter = nil
+    guard let teardown else { return }
+    if let box = teardown.box, let procs = teardown.procs, let adapter = teardown.adapter {
       AccessKitNativeDelivery.freeAdapter(adapter, libraryBox: box, procs: procs)
+      completeNativeOp(box: box, procs: procs)
     }
+    // `teardown.box` drops here, invoking `dlclose` strictly AFTER `platformAdapterFree`.
   }
+}
 
+extension AccessKitLiveDriver {
   /// Translates a raw `accesskit-c` action code into a typed `AccessKitIncomingAction`.
   public func translateActionCode(
     _ rawCode: UInt32,
@@ -324,6 +339,8 @@ public final class AccessKitLiveDriver: Sendable {
     case .customAction:
       if let name = textValue, !name.isEmpty {
         semanticAction = .custom(name)
+      } else if let numericValue, let actionID = Int32(exactly: numericValue) {
+        semanticAction = .custom(String(actionID))
       } else {
         semanticAction = nil
       }
@@ -347,18 +364,6 @@ public final class AccessKitLiveDriver: Sendable {
     )
   }
 
-  /// Invokes the currently registered `AccessKitActionCallback` completely outside all locks.
-  @discardableResult
-  public func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
-    let callback = callbackState.withLock { current -> AccessKitActionCallback? in
-      guard !current.isClosed else { return nil }
-      return current.actionCallback
-    }
-    guard let callback else { return false }
-    callback(action)
-    return true
-  }
-
   /// Translates a raw `accesskit-c` action code and dispatches it to the registered callback.
   @discardableResult
   public func dispatchRawAction(
@@ -378,57 +383,5 @@ public final class AccessKitLiveDriver: Sendable {
       return false
     }
     return dispatchIncomingAction(incoming)
-  }
-
-  /// Serializes delivery of an encoded accessibility update through an attached native OS adapter.
-  ///
-  /// Returns `true` ONLY when a live native OS adapter is attached and executes the C-ABI tree
-  /// update factory successfully; increments `nativeDeliveryCount` atomically under `nativeOpLock`.
-  @discardableResult
-  public func deliverUpdate(_ update: AccessKitEncodedUpdate) -> Bool {
-    nativeOpLock.withLock { slot in
-      guard !slot.isClosed,
-        let box = slot.libraryBox,
-        let procs = slot.nativeProcs,
-        let adapter = slot.nativeAdapter
-      else {
-        return false
-      }
-      let delivered = AccessKitNativeDelivery.pushUpdate(
-        update,
-        libraryBox: box,
-        procs: procs,
-        adapter: adapter
-      )
-      if delivered {
-        slot.nativeDeliveryCount &+= 1
-      }
-      return delivered
-    }
-  }
-
-  /// Tears down any live native OS adapter and trampoline context strictly before `dlclose`.
-  public func close() {
-    callbackState.withLock { current in
-      current.isClosed = true
-      current.actionCallback = nil
-    }
-    let boxToDrop: AccessKitLibraryBox? = nativeOpLock.withLock { slot in
-      guard !slot.isClosed else { return nil }
-      slot.isClosed = true
-      let box = slot.libraryBox
-      let procs = slot.nativeProcs
-      let adapter = slot.nativeAdapter
-      slot.libraryBox = nil
-      slot.nativeProcs = nil
-      slot.nativeAdapter = nil
-      if let box, let procs, let adapter {
-        // Free native adapter & release C callback context while `box` is alive and serialized.
-        AccessKitNativeDelivery.freeAdapter(adapter, libraryBox: box, procs: procs)
-      }
-      return box
-    }
-    // `boxToDrop` drops here, invoking `dlclose` strictly AFTER `platformAdapterFree` completes.
-    _ = boxToDrop
   }
 }

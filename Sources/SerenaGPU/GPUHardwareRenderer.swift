@@ -6,7 +6,7 @@ import SerenaRender
 #endif
 
 /// Internal hardware rendering contract shared by `WebGPURenderer` and `MetalHardwareRenderer`.
-internal protocol GPUHardwareRenderer: AnyObject, Sendable {
+internal protocol GPUHardwareRenderer: AnyObject {
   var adapterInfo: WebGPUAdapterInfo { get }
   var validateSwapchainFrames: Bool { get set }
   var lastSubmitTimings: GPUSubmitTimings { get }

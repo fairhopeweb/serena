@@ -21,7 +21,7 @@ internal struct FrameRenderContext {
 /// `@safe` real WebGPU frame execution engine supporting offscreen readback and live swapchain
 /// presentation with `RGBA16Float` linear targets, isolated layers, and dual-filter blurs.
 @safe
-internal final class WebGPURenderer: @unchecked Sendable {
+internal final class WebGPURenderer {
   let context: WebGPUContext
   let pipelines: WebGPUPipelineCache
   let resources: WebGPUResourcePool

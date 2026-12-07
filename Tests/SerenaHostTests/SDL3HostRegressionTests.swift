@@ -219,4 +219,47 @@ extension SDL3LiveIntegrationTests {
     host.syncClipboardOnMainThread()
     #expect(clipboard.read() == nil)
   }
+
+  @Test("SDL3WindowHost synthetic queue drains in FIFO order with zero duplicate retention")
+  func syntheticEventDrainingFifoAndReset() throws {
+    guard SDL3DynamicLoader.probe().isAvailable else { return }
+
+    let host = try SDL3WindowHost(
+      config: WindowConfig(title: "Synthetic Drain", width: 320.0, height: 240.0, visible: false),
+      videoDriverOverride: "dummy"
+    )
+    defer { host.close() }
+
+    let firstBatch: [HostEvent] = [
+      .resize(width: 640.0, height: 480.0),
+      .focusChange(true),
+      .key(KeyEvent(code: .a, modifiers: [.shift], isDown: true, timestamp: 1.25)),
+      .scroll(ScrollEvent(position: SIMD2(10.0, 20.0), delta: SIMD2(0.0, 12.0), timestamp: 1.5)),
+    ]
+    for event in firstBatch {
+      host.enqueueSynthetic(event)
+    }
+
+    let drainedFirst = host.pollEvents()
+    #expect(drainedFirst == firstBatch)
+    #expect(host.windowState.width == 640.0)
+    #expect(host.windowState.height == 480.0)
+    #expect(host.windowState.isFocused == true)
+    #expect(host.pollEvents().isEmpty)
+
+    let secondBatch: [HostEvent] = [
+      .focusChange(false),
+      .resize(width: 800.0, height: 600.0),
+    ]
+    for event in secondBatch {
+      host.enqueueSynthetic(event)
+    }
+
+    let drainedSecond = host.waitEvents(timeoutMilliseconds: 1_000)
+    #expect(drainedSecond == secondBatch)
+    #expect(host.windowState.isFocused == false)
+    #expect(host.windowState.width == 800.0)
+    #expect(host.windowState.height == 600.0)
+    #expect(host.pollEvents().isEmpty)
+  }
 }

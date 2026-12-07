@@ -105,50 +105,6 @@ internal final class AccessKitLibraryBox: @unchecked Sendable {
   }
 }
 
-/// `@safe` retained C-ABI trampoline state owned by a live `AccessKitNativeAdapterBox`.
-@safe
-internal final class AccessKitActionTrampolineBox: @unchecked Sendable {
-  weak var driver: AccessKitLiveDriver?
-  let initialUpdate: AccessKitEncodedUpdate?
-  let procs: AccessKitNativeProcs
-
-  init(
-    driver: AccessKitLiveDriver,
-    initialUpdate: AccessKitEncodedUpdate?,
-    procs: AccessKitNativeProcs
-  ) {
-    self.driver = driver
-    self.initialUpdate = initialUpdate
-    self.procs = procs
-  }
-}
-
-/// `@safe` owner of an opaque live platform adapter pointer and its retained C callback context.
-@safe
-internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
-  private let raw: UnsafeMutableRawPointer
-  private var retainedContext: UnsafeMutableRawPointer?
-
-  @unsafe
-  init(_ raw: UnsafeMutableRawPointer, retainedContext: UnsafeMutableRawPointer) {
-    unsafe self.raw = unsafe raw
-    unsafe self.retainedContext = unsafe retainedContext
-  }
-
-  @unsafe
-  var pointer: UnsafeMutableRawPointer {
-    unsafe raw
-  }
-
-  /// Releases the retained `AccessKitActionTrampolineBox` strictly AFTER `platformAdapterFree`.
-  func releaseCallbackContext() {
-    if let ctx = unsafe retainedContext {
-      unsafe retainedContext = nil
-      unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).release()
-    }
-  }
-}
-
 /// `@safe` table of resolved `accesskit-c` C-ABI function pointers.
 @safe
 internal struct AccessKitNativeProcs: @unchecked Sendable {
@@ -166,11 +122,11 @@ internal struct AccessKitNativeProcs: @unchecked Sendable {
   typealias TreeUpdateSetTreeFn =
     @convention(c) (UnsafeMutableRawPointer, UnsafeMutableRawPointer) -> Void
   typealias TreeUpdateFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
+  typealias ActionRequestFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
   typealias TreeUpdateFactoryFn =
     @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
   typealias ActionHandlerFn =
-    @convention(c) (UnsafePointer<serena_accesskit_action_request>?, UnsafeMutableRawPointer?) ->
-    Void
+    @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
   typealias DeactivationHandlerFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
   typealias UnixAdapterNewFn =
     @convention(c) (
@@ -204,6 +160,7 @@ internal struct AccessKitNativeProcs: @unchecked Sendable {
   let treeUpdatePushNode: TreeUpdatePushNodeFn
   let treeUpdateSetTree: TreeUpdateSetTreeFn
   let treeUpdateFree: TreeUpdateFreeFn
+  let actionRequestFree: ActionRequestFreeFn
   let platformAdapterNewSymbol: UnsafeMutableRawPointer
   let platformAdapterUpdateSymbol: UnsafeMutableRawPointer
   let platformAdapterFree: AdapterFreeFn
@@ -423,6 +380,7 @@ internal enum AccessKitLibraryLoader {
     let updatePush: UnsafeMutableRawPointer?
     let updateSetTree: UnsafeMutableRawPointer?
     let updateFree: UnsafeMutableRawPointer?
+    let actionRequestFree: UnsafeMutableRawPointer?
     let adapterNew: UnsafeMutableRawPointer?
     let adapterUpdate: UnsafeMutableRawPointer?
     let adapterFree: UnsafeMutableRawPointer?
@@ -442,6 +400,7 @@ internal enum AccessKitLibraryLoader {
         hasTreeUpdatePushNode: unsafe updatePush != nil,
         hasTreeUpdateSetTree: unsafe updateSetTree != nil,
         hasTreeUpdateFree: unsafe updateFree != nil,
+        hasActionRequestFree: unsafe actionRequestFree != nil,
         hasPlatformAdapterNew: unsafe adapterNew != nil,
         hasPlatformAdapterUpdateIfActive: unsafe adapterUpdate != nil,
         hasPlatformAdapterFree: unsafe adapterFree != nil,
@@ -477,6 +436,7 @@ internal enum AccessKitLibraryLoader {
       updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree_info")
         ?? box.resolveRawSymbol("accesskit_tree_update_set_tree"),
       updateFree: box.resolveRawSymbol("accesskit_tree_update_free"),
+      actionRequestFree: box.resolveRawSymbol("accesskit_action_request_free"),
       adapterNew: names.flatMap { unsafe box.resolveRawSymbol($0.new) },
       adapterUpdate: names.flatMap { unsafe box.resolveRawSymbol($0.update) },
       adapterFree: names.flatMap { unsafe box.resolveRawSymbol($0.free) },
@@ -497,6 +457,7 @@ internal enum AccessKitLibraryLoader {
       let updatePush = unsafe raw.updatePush,
       let updateSetTree = unsafe raw.updateSetTree,
       let updateFree = unsafe raw.updateFree,
+      let actionRequestFree = unsafe raw.actionRequestFree,
       let adapterNew = unsafe raw.adapterNew,
       let adapterUpdate = unsafe raw.adapterUpdate,
       let adapterFree = unsafe raw.adapterFree
@@ -534,6 +495,10 @@ internal enum AccessKitLibraryLoader {
         to: AccessKitNativeProcs.TreeUpdateSetTreeFn.self
       ),
       treeUpdateFree: unsafeBitCast(updateFree, to: AccessKitNativeProcs.TreeUpdateFreeFn.self),
+      actionRequestFree: unsafeBitCast(
+        actionRequestFree,
+        to: AccessKitNativeProcs.ActionRequestFreeFn.self
+      ),
       platformAdapterNewSymbol: adapterNew,
       platformAdapterUpdateSymbol: adapterUpdate,
       platformAdapterFree: unsafeBitCast(adapterFree, to: AccessKitNativeProcs.AdapterFreeFn.self),

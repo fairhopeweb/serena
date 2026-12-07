@@ -69,7 +69,7 @@ internal enum MetalErrorBuffer {
 /// `@safe` owner of an Apple Metal device, command queue, unified MSL library, linear sampler,
 /// and thread-safe compiled render pipeline cache.
 @safe
-public final class MetalContext: @unchecked Sendable {
+public final class MetalContext: Sendable {
   /// Returns `true` when compiled with `CSerenaMetal` and a hardware Metal device is available.
   public static var isSupported: Bool {
     #if canImport(CSerenaMetal)

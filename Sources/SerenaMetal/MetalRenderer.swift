@@ -20,7 +20,7 @@ internal struct MetalFrameContext {
 /// Native single-command-buffer Apple Metal frame execution engine supporting `RGBA16Float`
 /// linear rendering, isolated & cached layers, Gaussian layer blur, dual-filter backdrop blur,
 /// partial-damage scissor culling, unified-memory readback, and 120 Hz `CAMetalLayer` presentation.
-public final class MetalRenderer: @unchecked Sendable {
+public final class MetalRenderer {
   public let context: MetalContext
   internal let resources: MetalResourcePool
   public var validateSwapchainFrames = false

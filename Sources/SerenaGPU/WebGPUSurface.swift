@@ -65,7 +65,7 @@ public enum SurfaceFrameStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Has
 
 /// Internal `@safe` owner of a live `WGPUSurface` handle and its active configuration.
 @safe
-internal final class OwnedWebGPUSurface: @unchecked Sendable {
+internal final class OwnedWebGPUSurface {
   let context: WebGPUContext
   let surface: SurfaceHandle
   var configuredFormat: WGPUTextureFormat
@@ -402,7 +402,7 @@ internal final class OwnedWebGPUSurface: @unchecked Sendable {
 /// Owned, `~Copyable` live swapchain presentation target (`CWebGPU`-free public surface hook for
 /// `SerenaHost`, dispatching seamlessly to either WebGPU or native Apple Metal).
 public struct GPUSurfaceTarget: ~Copyable {
-  internal enum Storage: Sendable {
+  internal enum Storage {
     case webgpu(OwnedWebGPUSurface)
     #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
       case metal(MetalSurface)

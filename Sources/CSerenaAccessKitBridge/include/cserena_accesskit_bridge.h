@@ -3,8 +3,8 @@
 
 /*
  * Thin static proc-table bridge over CAccessKitBin (accesskit-c 0.23.2).
- * Translates upstream accesskit-c 0.23.2 action requests and tree_info
- * symbols cleanly into Serena's header-only CAccessKit ABI.
+ * Exposes upstream accesskit-c 0.23.2 symbols directly and verifies exact ABI
+ * layout parity with Serena's header-only CAccessKit definitions.
  */
 const void *serena_accesskit_bundled_symbol(const char *name);
 

@@ -8,8 +8,8 @@ import Synchronization
 /// SDL3 video session, and guarantees `SDL_Quit()` runs strictly BEFORE `dlclose` (`libraryBox`
 /// deallocation) once the final active lease releases.
 @safe
-private final class SDL3SessionRegistry: @unchecked Sendable {
-  private struct State: @unchecked Sendable {
+private final class SDL3SessionRegistry: Sendable {
+  private struct State: Sendable {
     var activeCount: Int = 0
     var libraryBox: SDL3LibraryBox?
     var procs: SDL3NativeProcs?
@@ -134,7 +134,7 @@ private final class SDL3SessionRegistry: @unchecked Sendable {
 }
 
 @safe
-private struct SDL3SessionSnapshot: @unchecked Sendable {
+private struct SDL3SessionSnapshot: Sendable {
   let box: SDL3LibraryBox
   let procs: SDL3NativeProcs
   let videoDriverName: String
@@ -146,7 +146,7 @@ private struct SDL3SessionSnapshot: @unchecked Sendable {
 /// Wraps every C FFI invocation in `withExtendedLifetime(box)` and guarantees `SDL_Quit()` +
 /// `dlclose` only execute after this lease (and all peer leases) have been released.
 @safe
-internal final class SDL3Driver: @unchecked Sendable {
+internal final class SDL3Driver: Sendable {
   let libraryPath: String
   let videoDriverName: String
   let wakeEventType: UInt32

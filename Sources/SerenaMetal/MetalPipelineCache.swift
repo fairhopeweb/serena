@@ -20,7 +20,7 @@ internal struct MetalLayerBlurKey: Hashable, Sendable {
 /// Thread-safe `@safe` cache of compiled `MTLRenderPipelineState` objects specialized via
 /// function constants from Serena's unified MSL shader library.
 @safe
-internal final class MetalPipelineCache: @unchecked Sendable {
+internal final class MetalPipelineCache: Sendable {
   private struct State: Sendable {
     var closed = false
     var uberPipelines: [MetalUberPipelineKey: MetalPipelineHandle] = [:]

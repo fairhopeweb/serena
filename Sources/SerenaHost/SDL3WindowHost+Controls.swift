@@ -189,11 +189,9 @@ extension SDL3WindowHost {
       guard current.windowState.isOpen && !current.closeRequested else { return [] }
       var output: [HostEvent] = []
       if !current.syntheticQueue.isEmpty {
-        let synthetic = current.syntheticQueue
-        current.syntheticQueue.removeAll(keepingCapacity: true)
-        for event in synthetic {
+        swap(&output, &current.syntheticQueue)
+        for event in output {
           Self.applyWindowEffects(of: event, to: &current.windowState)
-          output.append(event)
         }
       }
       Self.appendNativeScrollEvents(

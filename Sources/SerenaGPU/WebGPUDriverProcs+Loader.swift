@@ -1,7 +1,7 @@
 internal import CWebGPU
 
 @safe
-private struct CoreProcs: @unchecked Sendable {
+private struct CoreProcs {
   let createInstance: WGPUProcCreateInstance
   let instanceRelease: WGPUProcInstanceRelease
   let instanceRequestAdapter: WGPUProcInstanceRequestAdapter
@@ -36,7 +36,7 @@ private struct CoreProcs: @unchecked Sendable {
 }
 
 @safe
-private struct ResourceProcs: @unchecked Sendable {
+private struct ResourceProcs {
   let queueSubmit: WGPUProcQueueSubmit
   let queueWriteBuffer: WGPUProcQueueWriteBuffer
   let queueWriteTexture: WGPUProcQueueWriteTexture
@@ -60,7 +60,7 @@ private struct ResourceProcs: @unchecked Sendable {
 }
 
 @safe
-private struct CommandSurfaceProcs: @unchecked Sendable {
+private struct CommandSurfaceProcs {
   let commandEncoderBeginRenderPass: WGPUProcCommandEncoderBeginRenderPass
   let commandEncoderCopyBufferToBuffer: WGPUProcCommandEncoderCopyBufferToBuffer
   let commandEncoderCopyBufferToTexture: WGPUProcCommandEncoderCopyBufferToTexture

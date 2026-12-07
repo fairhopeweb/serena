@@ -22,6 +22,7 @@ struct AccessKitBundledTests {
     #expect(driver.loadedPath == "<bundled:accesskit-c>")
     #expect(driver.isNativeDeliveryCapable == true)
     #expect(driver.symbols.hasAllBuilderSymbols == true)
+    #expect(driver.symbols.hasActionRequestFree == true)
     #expect(driver.symbols.hasAllPlatformAdapterSymbols == true)
     #expect(driver.symbols.isComplete == true)
     #expect(driver.probedCandidates.contains("<bundled:accesskit-c>"))
@@ -74,6 +75,7 @@ struct AccessKitBundledTests {
     #expect(loader.hasSymbol("accesskit_tree_update_set_tree_info") == true)
     #expect(loader.hasSymbol("accesskit_tree_update_set_tree") == true)
     #expect(loader.hasSymbol("accesskit_tree_update_free") == true)
+    #expect(loader.hasSymbol("accesskit_action_request_free") == true)
     #expect(loader.hasSymbol("accesskit_nonexistent_symbol") == false)
     #expect(loader.hasSymbol("accesskit_node_new\0evil") == false)
   }

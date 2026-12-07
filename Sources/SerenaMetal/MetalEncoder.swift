@@ -4,7 +4,7 @@
 
 /// `@safe` owned `CAMetalDrawable` released deterministically in `deinit`.
 @safe
-internal final class MetalOwnedDrawable: @unchecked Sendable {
+internal final class MetalOwnedDrawable: Sendable {
   let handle: MetalDrawableHandle
   let width: Int
   let height: Int
@@ -86,7 +86,7 @@ internal enum MetalLayerBridge {
 /// `@safe` owned `MTLRenderCommandEncoder` retaining its parent `MetalCommandBuffer` so teardown
 /// is strictly ordered `encoder -> commandBuffer -> context`.
 @safe
-internal final class MetalRenderEncoder: @unchecked Sendable {
+internal final class MetalRenderEncoder {
   private let commandBuffer: MetalCommandBuffer
   private let handle: MetalRenderEncHandle
   private var ended = false
@@ -251,7 +251,7 @@ internal final class MetalRenderEncoder: @unchecked Sendable {
 
 /// `@safe` owned `MTLCommandBuffer` encapsulating render passes, texture blits, and submission.
 @safe
-internal final class MetalCommandBuffer: @unchecked Sendable {
+internal final class MetalCommandBuffer {
   let context: MetalContext
   private let handle: MetalCmdBufHandle
   private var committed = false

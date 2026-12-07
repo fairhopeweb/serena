@@ -2,7 +2,7 @@ internal import CWebGPU
 
 /// `@safe` owned `WGPUBuffer` handle released deterministically in `deinit`.
 @safe
-internal final class OwnedGPUBuffer: @unchecked Sendable {
+internal final class OwnedGPUBuffer: Sendable {
   let context: WebGPUContext
   let buffer: BufferHandle
   let size: Int
@@ -61,7 +61,7 @@ internal final class OwnedGPUBuffer: @unchecked Sendable {
 
 /// `@safe` owned `WGPUTexture` + default `WGPUTextureView` released deterministically in `deinit`.
 @safe
-internal final class OwnedGPUTexture: @unchecked Sendable {
+internal final class OwnedGPUTexture: Sendable {
   let context: WebGPUContext
   let texture: TextureHandle
   let view: TextureViewHandle
@@ -136,7 +136,7 @@ internal final class OwnedGPUTexture: @unchecked Sendable {
 
 /// `@safe` owned `WGPUBindGroup` handle released deterministically in `deinit`.
 @safe
-internal final class OwnedBindGroup: @unchecked Sendable {
+internal final class OwnedBindGroup: Sendable {
   let context: WebGPUContext
   let bindGroup: BindGroupHandle
 
@@ -162,7 +162,7 @@ internal struct UniformSlice: Sendable {
 /// passes recorded into a single frame's command buffer without ever invalidating earlier bind
 /// groups.
 @safe
-internal final class FrameUniformArena: @unchecked Sendable {
+internal final class FrameUniformArena {
   static let alignment = 256
   static let initialChunkBytes = 65_536
 

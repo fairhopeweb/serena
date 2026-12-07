@@ -1,5 +1,77 @@
 internal import CAccessKit
 private import SerenaLayout
+import Synchronization
+
+/// `@safe` retained C-ABI trampoline state owned by a live `AccessKitNativeAdapterBox`.
+@safe
+internal final class AccessKitActionTrampolineBox: Sendable {
+  private struct DriverRef {
+    weak var value: AccessKitLiveDriver?
+  }
+
+  private let driverRef: Mutex<DriverRef>
+  private let initialUpdate: Mutex<AccessKitEncodedUpdate?>
+  let procs: AccessKitNativeProcs
+
+  init(
+    driver: AccessKitLiveDriver,
+    initialUpdate: AccessKitEncodedUpdate?,
+    procs: AccessKitNativeProcs
+  ) {
+    self.driverRef = Mutex(DriverRef(value: driver))
+    self.initialUpdate = Mutex(initialUpdate)
+    self.procs = procs
+  }
+
+  var driver: AccessKitLiveDriver? {
+    driverRef.withLock { $0.value }
+  }
+
+  var hasPendingInitialUpdate: Bool {
+    initialUpdate.withLock { $0 != nil }
+  }
+
+  /// Consumes and releases the stored initial tree snapshot on first activation.
+  func takeInitialUpdate() -> AccessKitEncodedUpdate? {
+    initialUpdate.withLock { current in
+      let taken = current
+      current = nil
+      return taken
+    }
+  }
+}
+
+/// `@safe` owner of an opaque live platform adapter pointer and its retained C callback context.
+@safe
+internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
+  private let raw: UnsafeMutableRawPointer
+  private var retainedContext: UnsafeMutableRawPointer?
+
+  @unsafe
+  init(_ raw: UnsafeMutableRawPointer, retainedContext: UnsafeMutableRawPointer) {
+    unsafe self.raw = unsafe raw
+    unsafe self.retainedContext = unsafe retainedContext
+  }
+
+  @unsafe
+  var pointer: UnsafeMutableRawPointer {
+    unsafe raw
+  }
+
+  var hasPendingInitialUpdate: Bool {
+    guard let ctx = unsafe retainedContext else { return false }
+    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).takeUnretainedValue()
+    return box.hasPendingInitialUpdate
+  }
+
+  /// Releases the retained `AccessKitActionTrampolineBox` strictly AFTER `platformAdapterFree`.
+  func releaseCallbackContext() {
+    if let ctx = unsafe retainedContext {
+      unsafe retainedContext = nil
+      unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).release()
+    }
+  }
+}
 
 @safe
 internal enum AccessKitNativeDelivery {
@@ -110,41 +182,87 @@ internal enum AccessKitNativeDelivery {
     }
   }
 
-  private static let initialTreeTrampoline: AccessKitNativeProcs.TreeUpdateFactoryFn = { rawCtx in
-    guard let rawCtx = unsafe rawCtx else { return nil }
-    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
-      .takeUnretainedValue()
-    guard let update = box.initialUpdate else { return nil }
-    return unsafe buildNativeTreeUpdate(from: update, procs: box.procs)
-  }
-
-  private static let actionHandlerTrampoline: AccessKitNativeProcs.ActionHandlerFn = {
-    requestPtr, rawCtx in
-    guard let requestPtr = unsafe requestPtr, let rawCtx = unsafe rawCtx else { return }
-    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
-      .takeUnretainedValue()
-    guard let driver = box.driver else { return }
-    let actionCode = UInt32(unsafe requestPtr.pointee.action)
-    let targetID = unsafe requestPtr.pointee.target
-    let hasData = unsafe requestPtr.pointee.has_data != 0
-    let rawNumeric = unsafe requestPtr.pointee.numeric_value
+  internal static func decodeTranslatedAction(
+    _ request: serena_accesskit_action_request
+  ) -> (actionCode: UInt32, targetID: UInt64, textValue: String?, numericValue: Double?) {
+    let actionCode = UInt32(unsafe request.action)
+    let targetID = unsafe request.target
+    let hasData = unsafe request.has_data != 0
+    let hasString = unsafe request.has_string_value != 0
+    let hasNumeric = unsafe request.has_numeric_value != 0
+    let rawNumeric = unsafe request.numeric_value
     let textValue: String? =
-      if hasData, let cStr = unsafe requestPtr.pointee.string_value {
+      if hasData, hasString, let cStr = unsafe request.string_value {
         unsafe String(cString: cStr)
       } else {
         nil
       }
     let numericValue: Double? =
-      if hasData, rawNumeric.isFinite, textValue == nil || rawNumeric != 0.0 {
+      if hasData, hasNumeric, rawNumeric.isFinite {
         rawNumeric
       } else {
         nil
       }
+    return (actionCode, targetID, textValue, numericValue)
+  }
+
+  internal static func decodeActionPayloadForTesting(
+    action: UInt8,
+    target: UInt64,
+    hasData: Bool,
+    stringValue: String?,
+    hasNumericValue: Bool,
+    numericValue: Double
+  ) -> (actionCode: UInt32, targetID: UInt64, textValue: String?, numericValue: Double?) {
+    if let stringValue {
+      return stringValue.withCString { cStr in
+        let req = unsafe serena_accesskit_action_request(
+          action: action,
+          target: target,
+          has_data: hasData ? 1 : 0,
+          has_string_value: 1,
+          has_numeric_value: hasNumericValue ? 1 : 0,
+          string_value: cStr,
+          numeric_value: numericValue
+        )
+        return unsafe decodeTranslatedAction(req)
+      }
+    }
+    let req = unsafe serena_accesskit_action_request(
+      action: action,
+      target: target,
+      has_data: hasData ? 1 : 0,
+      has_string_value: 0,
+      has_numeric_value: hasNumericValue ? 1 : 0,
+      string_value: nil,
+      numeric_value: numericValue
+    )
+    return unsafe decodeTranslatedAction(req)
+  }
+
+  private static let initialTreeTrampoline: AccessKitNativeProcs.TreeUpdateFactoryFn = { rawCtx in
+    guard let rawCtx = unsafe rawCtx else { return nil }
+    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
+      .takeUnretainedValue()
+    guard let update = box.takeInitialUpdate() else { return nil }
+    return unsafe buildNativeTreeUpdate(from: update, procs: box.procs)
+  }
+
+  private static let actionHandlerTrampoline: AccessKitNativeProcs.ActionHandlerFn = {
+    rawRequest, rawCtx in
+    guard let rawRequest = unsafe rawRequest, let rawCtx = unsafe rawCtx else { return }
+    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
+      .takeUnretainedValue()
+    var translated = unsafe serena_accesskit_action_request()
+    unsafe serena_accesskit_translate_action_request(rawRequest, &translated)
+    let decoded = unsafe decodeTranslatedAction(translated)
+    unsafe box.procs.actionRequestFree(rawRequest)
+    guard let driver = box.driver else { return }
     _ = driver.dispatchRawAction(
-      code: actionCode,
-      targetID: targetID,
-      textValue: textValue,
-      numericValue: numericValue
+      code: decoded.actionCode,
+      targetID: decoded.targetID,
+      textValue: decoded.textValue,
+      numericValue: decoded.numericValue
     )
   }
 

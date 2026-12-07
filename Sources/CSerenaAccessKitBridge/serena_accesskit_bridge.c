@@ -2,250 +2,92 @@
 #include "caccesskit.h"
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #if __has_include("caccesskitbin.h")
 #include "caccesskitbin.h"
 
-#if defined(ACCESSKIT_MACOS) || (defined(__linux__) && !defined(__ANDROID__)) || defined(_WIN32)
-typedef void (*serena_bridge_ak_action_cb)(
-  const serena_accesskit_action_request *request,
-  void *userdata
+_Static_assert(
+  sizeof(serena_accesskit_rect) == sizeof(struct accesskit_rect),
+  "serena_accesskit_rect size mismatch with accesskit_rect"
 );
-
-typedef struct SerenaAKAdapterWrapper {
-  void *native_adapter;
-  serena_bridge_ak_action_cb swift_action_cb;
-  void *swift_action_userdata;
-} SerenaAKAdapterWrapper;
-
-static void serena_ak_action_trampoline(
-  struct accesskit_action_request *request,
-  void *userdata
-) {
-  if (!request) {
-    return;
-  }
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)userdata;
-  if (wrapper && wrapper->swift_action_cb) {
-    serena_accesskit_action_request translated;
-    memset(&translated, 0, sizeof(translated));
-    translated.action = (uint8_t)request->action;
-    translated.target = (uint64_t)request->target_node;
-    if (request->data.has_value) {
-      switch (request->data.value.tag) {
-      case ACCESSKIT_ACTION_DATA_VALUE:
-        translated.has_data = 1;
-        translated.string_value = request->data.value.value;
-        break;
-      case ACCESSKIT_ACTION_DATA_NUMERIC_VALUE:
-        translated.has_data = 1;
-        translated.numeric_value = request->data.value.numeric_value;
-        break;
-      case ACCESSKIT_ACTION_DATA_CUSTOM_ACTION:
-        translated.has_data = 1;
-        translated.numeric_value = (double)request->data.value.custom_action;
-        break;
-      default:
-        /* Unhandled action data variants keep has_data = 0 to avoid fabricating 0.0. */
-        break;
-      }
-    }
-    wrapper->swift_action_cb(&translated, wrapper->swift_action_userdata);
-  }
-  accesskit_action_request_free(request);
-}
-#endif
-
-#if defined(ACCESSKIT_MACOS)
-static void *serena_ak_macos_adapter_new(
-  void *window,
-  accesskit_activation_handler_callback activation_cb,
-  void *activation_userdata,
-  serena_bridge_ak_action_cb action_cb,
-  void *action_userdata
-) {
-  if (!window || !activation_cb || !action_cb) {
-    return NULL;
-  }
-  SerenaAKAdapterWrapper *wrapper =
-    (SerenaAKAdapterWrapper *)calloc(1, sizeof(SerenaAKAdapterWrapper));
-  if (!wrapper) {
-    return NULL;
-  }
-  wrapper->swift_action_cb = action_cb;
-  wrapper->swift_action_userdata = action_userdata;
-  struct accesskit_macos_subclassing_adapter *adapter =
-    accesskit_macos_subclassing_adapter_for_window(
-      window,
-      activation_cb,
-      activation_userdata,
-      serena_ak_action_trampoline,
-      wrapper
-    );
-  if (!adapter) {
-    free(wrapper);
-    return NULL;
-  }
-  wrapper->native_adapter = adapter;
-  return wrapper;
-}
-
-static struct accesskit_macos_queued_events *serena_ak_macos_adapter_update(
-  void *wrapped,
-  accesskit_tree_update_factory factory,
-  void *userdata
-) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper || !wrapper->native_adapter || !factory) {
-    return NULL;
-  }
-  return accesskit_macos_subclassing_adapter_update_if_active(
-    (struct accesskit_macos_subclassing_adapter *)wrapper->native_adapter,
-    factory,
-    userdata
-  );
-}
-
-static void serena_ak_macos_adapter_free(void *wrapped) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper) {
-    return;
-  }
-  if (wrapper->native_adapter) {
-    accesskit_macos_subclassing_adapter_free(
-      (struct accesskit_macos_subclassing_adapter *)wrapper->native_adapter
-    );
-  }
-  free(wrapper);
-}
-#elif defined(__linux__) && !defined(__ANDROID__)
-static void *serena_ak_unix_adapter_new(
-  accesskit_activation_handler_callback activation_cb,
-  void *activation_userdata,
-  serena_bridge_ak_action_cb action_cb,
-  void *action_userdata,
-  accesskit_deactivation_handler_callback deactivation_cb,
-  void *deactivation_userdata
-) {
-  if (!activation_cb || !action_cb || !deactivation_cb) {
-    return NULL;
-  }
-  SerenaAKAdapterWrapper *wrapper =
-    (SerenaAKAdapterWrapper *)calloc(1, sizeof(SerenaAKAdapterWrapper));
-  if (!wrapper) {
-    return NULL;
-  }
-  wrapper->swift_action_cb = action_cb;
-  wrapper->swift_action_userdata = action_userdata;
-  struct accesskit_unix_adapter *adapter = accesskit_unix_adapter_new(
-    activation_cb,
-    activation_userdata,
-    serena_ak_action_trampoline,
-    wrapper,
-    deactivation_cb,
-    deactivation_userdata
-  );
-  if (!adapter) {
-    free(wrapper);
-    return NULL;
-  }
-  wrapper->native_adapter = adapter;
-  return wrapper;
-}
-
-static void serena_ak_unix_adapter_update(
-  void *wrapped,
-  accesskit_tree_update_factory factory,
-  void *userdata
-) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper || !wrapper->native_adapter || !factory) {
-    return;
-  }
-  accesskit_unix_adapter_update_if_active(
-    (struct accesskit_unix_adapter *)wrapper->native_adapter,
-    factory,
-    userdata
-  );
-}
-
-static void serena_ak_unix_adapter_free(void *wrapped) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper) {
-    return;
-  }
-  if (wrapper->native_adapter) {
-    accesskit_unix_adapter_free(
-      (struct accesskit_unix_adapter *)wrapper->native_adapter
-    );
-  }
-  free(wrapper);
-}
-#elif defined(_WIN32)
-static void *serena_ak_windows_adapter_new(
-  HWND hwnd,
-  accesskit_activation_handler_callback activation_cb,
-  void *activation_userdata,
-  serena_bridge_ak_action_cb action_cb,
-  void *action_userdata
-) {
-  if (!hwnd || !activation_cb || !action_cb) {
-    return NULL;
-  }
-  SerenaAKAdapterWrapper *wrapper =
-    (SerenaAKAdapterWrapper *)calloc(1, sizeof(SerenaAKAdapterWrapper));
-  if (!wrapper) {
-    return NULL;
-  }
-  wrapper->swift_action_cb = action_cb;
-  wrapper->swift_action_userdata = action_userdata;
-  struct accesskit_windows_subclassing_adapter *adapter =
-    accesskit_windows_subclassing_adapter_new(
-      hwnd,
-      activation_cb,
-      activation_userdata,
-      serena_ak_action_trampoline,
-      wrapper
-    );
-  if (!adapter) {
-    free(wrapper);
-    return NULL;
-  }
-  wrapper->native_adapter = adapter;
-  return wrapper;
-}
-
-static struct accesskit_windows_queued_events *serena_ak_windows_adapter_update(
-  void *wrapped,
-  accesskit_tree_update_factory factory,
-  void *userdata
-) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper || !wrapper->native_adapter || !factory) {
-    return NULL;
-  }
-  return accesskit_windows_subclassing_adapter_update_if_active(
-    (struct accesskit_windows_subclassing_adapter *)wrapper->native_adapter,
-    factory,
-    userdata
-  );
-}
-
-static void serena_ak_windows_adapter_free(void *wrapped) {
-  SerenaAKAdapterWrapper *wrapper = (SerenaAKAdapterWrapper *)wrapped;
-  if (!wrapper) {
-    return;
-  }
-  if (wrapper->native_adapter) {
-    accesskit_windows_subclassing_adapter_free(
-      (struct accesskit_windows_subclassing_adapter *)wrapper->native_adapter
-    );
-  }
-  free(wrapper);
-}
-#endif
+_Static_assert(
+  sizeof(serena_accesskit_raw_tree_id) == sizeof(struct accesskit_tree_id),
+  "serena_accesskit_raw_tree_id size mismatch with accesskit_tree_id"
+);
+_Static_assert(
+  sizeof(serena_accesskit_raw_action_data) == sizeof(struct accesskit_action_data),
+  "serena_accesskit_raw_action_data size mismatch with accesskit_action_data"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_data, tag) == offsetof(struct accesskit_action_data, tag),
+  "action_data.tag offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_data, payload.custom_action_variant.custom_action)
+    == offsetof(struct accesskit_action_data, custom_action),
+  "action_data.custom_action offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_data, payload.value_variant.value)
+    == offsetof(struct accesskit_action_data, value),
+  "action_data.value offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_data, payload.numeric_value_variant.numeric_value)
+    == offsetof(struct accesskit_action_data, numeric_value),
+  "action_data.numeric_value offset mismatch"
+);
+_Static_assert(
+  sizeof(serena_accesskit_raw_opt_action_data) == sizeof(struct accesskit_opt_action_data),
+  "serena_accesskit_raw_opt_action_data size mismatch with accesskit_opt_action_data"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_opt_action_data, has_value)
+    == offsetof(struct accesskit_opt_action_data, has_value),
+  "opt_action_data.has_value offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_opt_action_data, value)
+    == offsetof(struct accesskit_opt_action_data, value),
+  "opt_action_data.value offset mismatch"
+);
+_Static_assert(
+  sizeof(serena_accesskit_raw_action_request) == sizeof(struct accesskit_action_request),
+  "serena_accesskit_raw_action_request size mismatch with accesskit_action_request"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_request, action)
+    == offsetof(struct accesskit_action_request, action),
+  "action_request.action offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_request, target_tree)
+    == offsetof(struct accesskit_action_request, target_tree),
+  "action_request.target_tree offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_request, target_node)
+    == offsetof(struct accesskit_action_request, target_node),
+  "action_request.target_node offset mismatch"
+);
+_Static_assert(
+  offsetof(serena_accesskit_raw_action_request, data)
+    == offsetof(struct accesskit_action_request, data),
+  "action_request.data offset mismatch"
+);
+_Static_assert(
+  (int)SERENA_ACCESSKIT_RAW_ACTION_DATA_CUSTOM_ACTION == (int)ACCESSKIT_ACTION_DATA_CUSTOM_ACTION,
+  "CUSTOM_ACTION tag mismatch"
+);
+_Static_assert(
+  (int)SERENA_ACCESSKIT_RAW_ACTION_DATA_VALUE == (int)ACCESSKIT_ACTION_DATA_VALUE,
+  "VALUE tag mismatch"
+);
+_Static_assert(
+  (int)SERENA_ACCESSKIT_RAW_ACTION_DATA_NUMERIC_VALUE == (int)ACCESSKIT_ACTION_DATA_NUMERIC_VALUE,
+  "NUMERIC_VALUE tag mismatch"
+);
 
 typedef struct SerenaAKSymEntry {
   const char *name;
@@ -273,28 +115,38 @@ static const SerenaAKSymEntry kSerenaAKSymbols[] = {
   SERENA_AK_SYM("accesskit_tree_update_set_tree", accesskit_tree_update_set_tree_info),
   SERENA_AK_SYM("accesskit_tree_update_set_tree_info", accesskit_tree_update_set_tree_info),
   SERENA_AK_SYM("accesskit_tree_update_free", accesskit_tree_update_free),
+  SERENA_AK_SYM("accesskit_action_request_free", accesskit_action_request_free),
 #if defined(ACCESSKIT_MACOS)
   SERENA_AK_SYM(
     "accesskit_macos_subclassing_adapter_for_window",
-    serena_ak_macos_adapter_new
+    accesskit_macos_subclassing_adapter_for_window
   ),
   SERENA_AK_SYM(
     "accesskit_macos_subclassing_adapter_update_if_active",
-    serena_ak_macos_adapter_update
+    accesskit_macos_subclassing_adapter_update_if_active
   ),
-  SERENA_AK_SYM("accesskit_macos_subclassing_adapter_free", serena_ak_macos_adapter_free),
+  SERENA_AK_SYM(
+    "accesskit_macos_subclassing_adapter_free",
+    accesskit_macos_subclassing_adapter_free
+  ),
   SERENA_AK_SYM("accesskit_macos_queued_events_raise", accesskit_macos_queued_events_raise),
 #elif defined(__linux__) && !defined(__ANDROID__)
-  SERENA_AK_SYM("accesskit_unix_adapter_new", serena_ak_unix_adapter_new),
-  SERENA_AK_SYM("accesskit_unix_adapter_update_if_active", serena_ak_unix_adapter_update),
-  SERENA_AK_SYM("accesskit_unix_adapter_free", serena_ak_unix_adapter_free),
+  SERENA_AK_SYM("accesskit_unix_adapter_new", accesskit_unix_adapter_new),
+  SERENA_AK_SYM("accesskit_unix_adapter_update_if_active", accesskit_unix_adapter_update_if_active),
+  SERENA_AK_SYM("accesskit_unix_adapter_free", accesskit_unix_adapter_free),
 #elif defined(_WIN32)
-  SERENA_AK_SYM("accesskit_windows_subclassing_adapter_new", serena_ak_windows_adapter_new),
+  SERENA_AK_SYM(
+    "accesskit_windows_subclassing_adapter_new",
+    accesskit_windows_subclassing_adapter_new
+  ),
   SERENA_AK_SYM(
     "accesskit_windows_subclassing_adapter_update_if_active",
-    serena_ak_windows_adapter_update
+    accesskit_windows_subclassing_adapter_update_if_active
   ),
-  SERENA_AK_SYM("accesskit_windows_subclassing_adapter_free", serena_ak_windows_adapter_free),
+  SERENA_AK_SYM(
+    "accesskit_windows_subclassing_adapter_free",
+    accesskit_windows_subclassing_adapter_free
+  ),
   SERENA_AK_SYM("accesskit_windows_queued_events_raise", accesskit_windows_queued_events_raise),
 #endif
 };

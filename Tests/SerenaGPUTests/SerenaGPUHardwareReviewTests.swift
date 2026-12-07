@@ -327,3 +327,132 @@ struct SerenaGPUHardwareReviewTests {
     #expect(multiDiff.maxChannelDelta <= 2)
   }
 }
+
+@Suite("SerenaGPU Concurrency, ErrorSink & Polling Tests")
+struct SerenaGPUConcurrencyTests {
+  private static func assertSendable<T: Sendable>(_: T.Type) {}
+
+  @Test("DeviceErrorSink.drain preserves order, empty semantics, and concurrent append safety")
+  func deviceErrorSinkDrainAndSendable() async {
+    Self.assertSendable(DeviceErrorSink.self)
+    Self.assertSendable(CallbackMutexBox<Int>.self)
+    Self.assertSendable(WebGPUContext.self)
+    Self.assertSendable(OwnedGPUBuffer.self)
+    Self.assertSendable(OwnedGPUTexture.self)
+    Self.assertSendable(OwnedBindGroup.self)
+
+    let sink = DeviceErrorSink()
+    #expect(sink.drain().isEmpty)
+    #expect(sink.drain().isEmpty)
+
+    sink.append("first")
+    sink.append("second")
+    sink.append("third")
+    #expect(sink.drain() == ["first", "second", "third"])
+    #expect(sink.drain().isEmpty)
+
+    sink.append("fourth")
+    #expect(sink.drain() == ["fourth"])
+    #expect(sink.drain().isEmpty)
+
+    await withTaskGroup(of: Void.self) { group in
+      for idx in 0..<16 {
+        group.addTask {
+          sink.append("err-\(idx)")
+        }
+      }
+    }
+    let concurrent = sink.drain()
+    #expect(concurrent.count == 16)
+    #expect(Set(concurrent).count == 16)
+    #expect(sink.drain().isEmpty)
+  }
+
+  @Test("WebGPUContext.pollUntilDone takes zero-sleep fast path and progressive backoff")
+  func pollUntilDoneFastPathAndBackoff() {
+    var polls = 0
+    var sleeps: [Int] = []
+    let immediate = WebGPUContext.pollUntilDone(
+      maxIterations: 10,
+      poll: { polls += 1 },
+      sleep: { sleeps.append($0) },
+      isDone: { true }
+    )
+    #expect(immediate)
+    #expect(polls == 0)
+    #expect(sleeps.isEmpty)
+
+    polls = 0
+    sleeps = []
+    var ready = false
+    let singlePoll = WebGPUContext.pollUntilDone(
+      maxIterations: 10,
+      poll: {
+        polls += 1
+        ready = true
+      },
+      sleep: { sleeps.append($0) },
+      isDone: { ready }
+    )
+    #expect(singlePoll)
+    #expect(polls == 1)
+    #expect(sleeps.isEmpty)
+
+    polls = 0
+    sleeps = []
+    let delayed = WebGPUContext.pollUntilDone(
+      maxIterations: 40,
+      poll: { polls += 1 },
+      sleep: { sleeps.append($0) },
+      isDone: { polls >= 30 }
+    )
+    #expect(delayed)
+    #expect(polls == 30)
+    #expect(sleeps.count == 29)
+    #expect(sleeps[0..<8].allSatisfy { $0 == 50_000 })
+    #expect(sleeps[8..<24].allSatisfy { $0 == 200_000 })
+    #expect(sleeps[24..<29].allSatisfy { $0 == 1_000_000 })
+  }
+
+  @Test("WebGPUContext.pollUntilDone enforces iteration bounds and wakes on async completion")
+  func pollUntilDoneBoundsAndAsyncWakeup() async {
+    var polls = 0
+    var sleeps: [Int] = []
+    let timedOut = WebGPUContext.pollUntilDone(
+      maxIterations: 5,
+      poll: { polls += 1 },
+      sleep: { sleeps.append($0) },
+      isDone: { false }
+    )
+    #expect(!timedOut)
+    #expect(polls == 5)
+    #expect(sleeps.count == 4)
+
+    polls = 0
+    sleeps = []
+    #expect(
+      !WebGPUContext.pollUntilDone(
+        maxIterations: 0,
+        poll: { polls += 1 },
+        sleep: { sleeps.append($0) },
+        isDone: { false }
+      )
+    )
+    #expect(polls == 0)
+    #expect(sleeps.isEmpty)
+
+    let box = CallbackMutexBox(false)
+    let completer = Task.detached {
+      WebGPUContext.sleepNanoseconds(2_000_000)
+      box.update { $0 = true }
+    }
+    let realCompleted = WebGPUContext.pollUntilDone(
+      maxIterations: 2_000,
+      poll: {},
+      sleep: WebGPUContext.sleepNanoseconds,
+      isDone: { box.snapshot() }
+    )
+    await completer.value
+    #expect(realCompleted)
+  }
+}

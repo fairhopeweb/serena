@@ -42,6 +42,12 @@ struct AccessKitLiveDriverTests {
     #expect(partialPlatform.hasAllPlatformAdapterSymbols == false)
     #expect(partialPlatform.isComplete == false)
 
+    let missingActionRequestFree = Self.makeSymbolTable(hasActionRequestFree: false)
+    #expect(missingActionRequestFree.hasAllBuilderSymbols == true)
+    #expect(missingActionRequestFree.hasActionRequestFree == false)
+    #expect(missingActionRequestFree.hasAllPlatformAdapterSymbols == true)
+    #expect(missingActionRequestFree.isComplete == false)
+
     let missingQueuedRaise = Self.makeSymbolTable(
       hasPlatformQueuedEventsRaise: false,
       requiresPlatformQueuedEventsRaise: true
@@ -131,6 +137,16 @@ struct AccessKitLiveDriverTests {
       #expect(driver.dispatchRawAction(code: item.0.rawValue, targetID: target, textValue: item.2))
     }
 
+    let snapshot = received.withLock { $0 }
+    #expect(snapshot.count == cases.count)
+    #expect(snapshot.first?.action == .press)
+    #expect(snapshot.first?.targetID == SemanticNodeID(100))
+  }
+
+  @Test("Numeric action payloads and custom-action numeric ID fallback handle edge values safely")
+  func numericPayloadAndCustomActionIDFallback() {
+    let driver = AccessKitLiveDriver(candidatePaths: ["/nonexistent/libaccesskit.so"])
+
     let numericAction = driver.translateActionCode(
       AccessKitCActionCode.setValue.rawValue,
       targetID: 55,
@@ -138,6 +154,7 @@ struct AccessKitLiveDriverTests {
       numericValue: 75.5
     )
     #expect(numericAction?.numericValue == 75.5)
+
     let nanAction = driver.translateActionCode(
       AccessKitCActionCode.setValue.rawValue,
       targetID: 56,
@@ -146,21 +163,42 @@ struct AccessKitLiveDriverTests {
     )
     #expect(nanAction?.numericValue == nil)
     #expect(driver.translateActionCode(999, targetID: 1, textValue: nil) == nil)
-    #expect(
-      driver.translateActionCode(
-        AccessKitCActionCode.customAction.rawValue,
-        targetID: 1,
-        textValue: nil
-      ) == nil
-    )
     #expect(driver.dispatchRawAction(code: 999, targetID: 1) == false)
 
-    let snapshot = received.withLock { $0 }
-    #expect(snapshot.count == cases.count)
-    #expect(snapshot.first?.action == .press)
-    #expect(snapshot.first?.targetID == SemanticNodeID(100))
-  }
+    let customZero = driver.translateActionCode(
+      AccessKitCActionCode.customAction.rawValue,
+      targetID: 10,
+      textValue: nil,
+      numericValue: 0.0
+    )
+    #expect(
+      customZero == AccessKitIncomingAction(targetID: 10, action: .custom("0"), numericValue: 0.0)
+    )
 
+    let customNeg = driver.translateActionCode(
+      AccessKitCActionCode.customAction.rawValue,
+      targetID: 11,
+      textValue: nil,
+      numericValue: -3.0
+    )
+    #expect(
+      customNeg == AccessKitIncomingAction(targetID: 11, action: .custom("-3"), numericValue: -3.0)
+    )
+
+    for invalid: Double? in [nil, .nan, .infinity, 1e20, 1.5] {
+      #expect(
+        driver.translateActionCode(
+          AccessKitCActionCode.customAction.rawValue,
+          targetID: 12,
+          textValue: nil,
+          numericValue: invalid
+        ) == nil
+      )
+    }
+  }
+}
+
+extension AccessKitLiveDriverTests {
   @Test("Callbacks execute outside the lock and close isolates subsequent operations")
   func reentrantCallbackAndCloseIsolation() {
     let driver = AccessKitLiveDriver(candidatePaths: ["/nonexistent/libaccesskit.so"])
@@ -291,6 +329,7 @@ struct AccessKitLiveDriverTests {
 
   private static func makeSymbolTable(
     hasNodeSetBounds: Bool = true,
+    hasActionRequestFree: Bool = true,
     hasPlatformAdapterUpdateIfActive: Bool = true,
     hasPlatformQueuedEventsRaise: Bool = true,
     requiresPlatformQueuedEventsRaise: Bool = false
@@ -308,6 +347,7 @@ struct AccessKitLiveDriverTests {
       hasTreeUpdatePushNode: true,
       hasTreeUpdateSetTree: true,
       hasTreeUpdateFree: true,
+      hasActionRequestFree: hasActionRequestFree,
       hasPlatformAdapterNew: true,
       hasPlatformAdapterUpdateIfActive: hasPlatformAdapterUpdateIfActive,
       hasPlatformAdapterFree: true,

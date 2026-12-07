@@ -10,41 +10,60 @@ private final class SpikeAppModel {
   var unrelatedCounter: Int = 0
 }
 
-/// Executable Phase 0 architectural proofs verifying Swift 6.4+ runtime guarantees before
-/// committing to Serena's full rendering, reactivity, and threading design.
-@Suite("Phase 0 Architecture Spikes")
+/// Executable architectural proofs verifying Swift 6.4+ runtime guarantees for Serena's rendering,
+/// reactivity, and threading design.
+@Suite("Architecture Spikes")
 struct ArchitectureSpikeTests {
-  @Test("Spike 01: @RenderActor runs on a dedicated OS thread with linear transfer")
+  @Test("Spike 01: @RenderActor runs on a dedicated OS thread with linear SceneCommit transfer")
   func dedicatedRenderActorAffinity() async {
     let expectedRenderTID = RenderActor.shared.renderThreadID
     #expect(expectedRenderTID != 0)
 
-    let coordinator = await RenderCoordinator()
+    let pipeline = await RenderPipeline(
+      width: 1440,
+      height: 900,
+      clearColor: .black,
+      preferNativeWebGPU: false
+    )
 
     var observedTIDs: Set<UInt64> = []
     for commitID: UInt64 in 1...10 {
-      var instances = UniqueArray<GPUInstance>(capacity: 2)
-      instances.append(
-        GPUInstance.roundedRect(
-          rect: SIMD4(Float(commitID), 0, 120, 44),
-          radius: 10,
-          fill: .white
-        )
+      let rect = LayoutRect(x: Float(commitID), y: 0, width: 120, height: 44)
+      let node = PresentedNodePayload(
+        nodeID: NodeID(1),
+        parentID: nil,
+        childIDs: [],
+        key: nil,
+        role: "panel",
+        label: nil,
+        layoutRect: rect,
+        contentInsetOrigin: .zero,
+        visual: NodeVisual(background: .white, cornerRadii: SIMD4(repeating: 10)),
+        textInstances: [],
+        scrollSpec: nil,
+        provenance: SourceProvenance()
       )
-      let batch = CommitBatch(
+      let target = SceneTargetNode(
+        id: NodeID(1).motionID,
+        rect: rect,
+        cornerRadius: 10,
+        fill: .white
+      )
+      let commit = SceneCommit(
         commitID: commitID,
+        timestamp: Double(commitID) * 0.016,
         viewport: SIMD2(1440, 900),
-        instances: instances,
-        provenance: [SourceProvenance()]
+        targets: [target],
+        nodes: [node]
       )
-      // `batch` is `~Copyable` and consumed by `@RenderActor`: linear ownership transfer.
-      let tid = await coordinator.apply(batch)
+      // `commit` is `~Copyable` and consumed by `@RenderActor`: linear ownership transfer.
+      let tid = await pipeline.apply(commit)
       observedTIDs.insert(tid)
     }
 
     #expect(observedTIDs == [expectedRenderTID])
-    let presented = await coordinator.presentedFrames
-    #expect(presented == 10)
+    let lastCommitID = await pipeline.lastCommitID
+    #expect(lastCommitID == 10)
   }
 
   @Test("Spike 02: @AppActor + Observation SE-0506 tracks per-property didSet cleanly")

@@ -50,7 +50,7 @@ internal struct SDL3MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hasha
 /// idle frames, and guarantees the C monitor is uninstalled strictly before `SDL_DestroyWindow`
 /// and before releasing the retained wake context.
 @safe
-internal final class SDL3MacScrollBridge: @unchecked Sendable {
+internal final class SDL3MacScrollBridge: Sendable {
   internal static let drainBufferCapacity = 256
 
   #if os(macOS) && canImport(CSerenaSDL3Bridge)

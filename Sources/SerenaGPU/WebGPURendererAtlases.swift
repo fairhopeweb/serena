@@ -4,7 +4,7 @@ import SerenaRender
 
 /// Manages persistent GPU resources (atlases, outline store, main/layer/readback targets, buffers).
 @safe
-internal final class WebGPUResourcePool: @unchecked Sendable {
+internal final class WebGPUResourcePool {
   static let outlineRowWidth = 1_024
 
   let context: WebGPUContext

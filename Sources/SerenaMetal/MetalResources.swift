@@ -7,7 +7,7 @@ import SerenaRender
 
 /// `@safe` owned `MTLStorageModeShared` buffer supporting zero-copy CPU writes/reads.
 @safe
-internal final class MetalOwnedBuffer: @unchecked Sendable {
+internal final class MetalOwnedBuffer: Sendable {
   let context: MetalContext
   let handle: MetalBufferHandle
   let byteLength: Int
@@ -63,7 +63,7 @@ internal final class MetalOwnedBuffer: @unchecked Sendable {
 
 /// `@safe` owned `MTLTexture` supporting direct shared uploads and unified-memory RGBA8 readback.
 @safe
-internal final class MetalOwnedTexture: @unchecked Sendable {
+internal final class MetalOwnedTexture: Sendable {
   let context: MetalContext
   let handle: MetalTextureHandle
   let width: Int
@@ -200,7 +200,7 @@ internal final class MetalOwnedTexture: @unchecked Sendable {
 /// textures, `RGBA16Float` main/layer targets, `R8Unorm` glyph atlases, `RGBA8Unorm_sRGB` image
 /// pages, `RGBA32Uint` Windfoil outline store, and shared `RGBA8Unorm` readback target.
 @safe
-internal final class MetalResourcePool: @unchecked Sendable {
+internal final class MetalResourcePool {
   static let outlineRowWidth = 1_024
   static let layerBucketSize = 64
 
