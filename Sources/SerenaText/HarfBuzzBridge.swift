@@ -120,8 +120,8 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
   }
 
   public init(candidatePaths: [String]? = nil) {
-    let paths = candidatePaths ?? Self.defaultCandidatePaths
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let paths = candidatePaths ?? Self.defaultCandidatePaths
       var loadedHandle: UnsafeMutableRawPointer?
       var loadedPath: String?
       var loadedSymbols: SymbolTable?

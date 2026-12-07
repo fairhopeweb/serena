@@ -43,14 +43,19 @@ private struct EchoTransport: MCPInspectorTransport {
 @safe
 private enum RegressionFS {
   static func makeTempDir(prefix: String) throws -> String {
-    let path =
-      "/tmp/\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
+    let path = PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
+    )
     try PackageFileSystem.createDirectory(at: path)
     return path
   }
 
   static func uniqueSocketPath(prefix: String) -> String {
-    "/tmp/\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
+    PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
+    )
   }
 
   static func createStaleUnixSocket(at path: String) throws {
@@ -172,24 +177,30 @@ struct SerenaDevAndMCPRegressionTests {
 
     let regularFile = "\(root)/regular.txt"
     let nestedDir = "\(root)/subdir"
-    let symlinkPath = "\(root)/link-to-regular"
-    let socketPath = RegressionFS.uniqueSocketPath(prefix: "serena-reg-uds")
-    defer { POSIXFileIO.removeIfExists(at: socketPath) }
 
     try POSIXFileIO.writeUTF8("keep", to: regularFile)
     try PackageFileSystem.createDirectory(at: nestedDir)
-    try PackageFileSystem.createSymbolicLink(at: symlinkPath, destination: regularFile)
-    try RegressionFS.createStaleUnixSocket(at: socketPath)
 
     PackageFileSystem.removeSocketIfPresent(at: regularFile)
     PackageFileSystem.removeSocketIfPresent(at: nestedDir)
-    PackageFileSystem.removeSocketIfPresent(at: symlinkPath)
-    PackageFileSystem.removeSocketIfPresent(at: socketPath)
 
     #expect(PackageFileSystem.isRegularFile(at: regularFile))
     #expect(PackageFileSystem.isDirectory(at: nestedDir))
-    #expect(PackageFileSystem.fileExists(at: symlinkPath))
-    #expect(!PackageFileSystem.fileExists(at: socketPath))
+
+    #if !os(Windows)
+      let symlinkPath = "\(root)/link-to-regular"
+      let socketPath = RegressionFS.uniqueSocketPath(prefix: "serena-reg-uds")
+      defer { POSIXFileIO.removeIfExists(at: socketPath) }
+
+      try PackageFileSystem.createSymbolicLink(at: symlinkPath, destination: regularFile)
+      try RegressionFS.createStaleUnixSocket(at: socketPath)
+
+      PackageFileSystem.removeSocketIfPresent(at: symlinkPath)
+      PackageFileSystem.removeSocketIfPresent(at: socketPath)
+
+      #expect(PackageFileSystem.fileExists(at: symlinkPath))
+      #expect(!PackageFileSystem.fileExists(at: socketPath))
+    #endif
   }
 
   @Test("MCPStdioLineBuffer handles pipelining, per-line caps, CRLF, EOF tail, and bad UTF-8")

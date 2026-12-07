@@ -32,7 +32,7 @@ struct LiveWindowPerfMetricsTests {
       onReady: { controller, socketPath in
         let path = try #require(socketPath)
         let mock = try #require(capturedHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
 
         let client = try await InspectorClient.connect(to: .unixDomainSocket(path: path))
         do {

@@ -222,7 +222,7 @@ internal final class WebGPUPipelineCache: @unchecked Sendable {
       variant: effectiveVariant,
       blendMode: blendMode,
       pinnedKind: effectivePinned,
-      formatRaw: targetFormat.rawValue
+      formatRaw: UInt32(truncatingIfNeeded: targetFormat.rawValue)
     )
     if let existing = uberPipelines[key] {
       return existing
@@ -310,10 +310,11 @@ internal final class WebGPUPipelineCache: @unchecked Sendable {
   }
 
   func presentBlit(format: WGPUTextureFormat) throws(SerenaGPUError) -> RenderPipelineHandle {
-    if let existing = presentBlitPipelines[format.rawValue] { return existing }
+    let formatKey = UInt32(truncatingIfNeeded: format.rawValue)
+    if let existing = presentBlitPipelines[formatKey] { return existing }
     let mod = try shaderModule(key: "presentBlit", wgsl: ShadersWGSL.presentBlitWGSL)
     let pipe = try buildFullscreenPipeline(
-      label: "serena.pipe.present.blit.\(format.rawValue)",
+      label: "serena.pipe.present.blit.\(formatKey)",
       layout: presentBlitLayout,
       module: mod,
       fragmentEntry: "fs",
@@ -321,7 +322,7 @@ internal final class WebGPUPipelineCache: @unchecked Sendable {
       targetFormat: format,
       blendMode: .none
     )
-    presentBlitPipelines[format.rawValue] = pipe
+    presentBlitPipelines[formatKey] = pipe
     return pipe
   }
 

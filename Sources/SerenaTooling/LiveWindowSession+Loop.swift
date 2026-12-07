@@ -4,7 +4,7 @@ internal import SerenaHost
 internal import ServiceLifecycle
 
 extension LiveWindowSession {
-  private static let idleWaitSliceMilliseconds: Int32 = 50
+  internal static let idleWaitSliceMilliseconds: Int32 = 50
   private static let offscreenAnimationPaceMilliseconds: Int32 = 8
   private static let reconfigureRetryBaseMilliseconds: Int32 = 16
   private static let maxReconfigureRetryMilliseconds: Int32 = 64

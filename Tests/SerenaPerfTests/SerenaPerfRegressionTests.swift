@@ -93,14 +93,16 @@ extension SerenaPerfTests {
 
     withExtendedLifetime(retained) {}
     #expect(calls == 1)
-    #expect(delta.hasAnyAllocatorCounter)
     #expect(!delta.isZeroNetAllocation)
-    if delta.hasByteCounter {
-      #expect(delta.bytesDelta >= 512 * 1_024)
-    }
-    if delta.hasBlockCounter {
-      #expect(delta.blocksDelta > 0)
-    }
+    #if !os(Windows)
+      #expect(delta.hasAnyAllocatorCounter)
+      if delta.hasByteCounter {
+        #expect(delta.bytesDelta >= 512 * 1_024)
+      }
+      if delta.hasBlockCounter {
+        #expect(delta.blocksDelta > 0)
+      }
+    #endif
   }
 
   @Test("BenchmarkRunner.percentile handles empty, out-of-range, and non-finite inputs")

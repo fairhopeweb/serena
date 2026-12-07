@@ -397,46 +397,50 @@ public final class DynamicViewReloader: @unchecked Sendable {
     return active
   }
 
-  private static func stageLibraryCopy(from source: String, gen: Int) -> String? {
-    let ext: String
-    if source.hasSuffix(".dylib") {
-      ext = "dylib"
-    } else if source.hasSuffix(".so") {
-      ext = "so"
-    } else {
-      ext = "bin"
-    }
-    let pid = POSIXFileIO.currentProcessID()
-    let nonce = UInt32.random(in: 100_000...999_999)
-    let staged = "/tmp/serena-hot-reload-\(pid)-\(gen)-\(nonce).\(ext)"
-    do {
-      try POSIXFileIO.copyFile(from: source, to: staged)
-      return staged
-    } catch {
-      POSIXFileIO.removeIfExists(at: staged)
+  private static func lookupSymbol(
+    in handle: LibraryHandle,
+    name: String
+  ) -> UnsafeMutableRawPointer? {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      guard !name.isEmpty && !name.utf8.contains(0) else {
+        return nil
+      }
+      return name.withCString { cName in
+        unsafe dlsym(handle.rawHandle, cName)
+      }
+    #else
       return nil
-    }
+    #endif
   }
 
   #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+    private static func stageLibraryCopy(from source: String, gen: Int) -> String? {
+      let ext: String
+      if source.hasSuffix(".dylib") {
+        ext = "dylib"
+      } else if source.hasSuffix(".so") {
+        ext = "so"
+      } else {
+        ext = "bin"
+      }
+      let pid = POSIXFileIO.currentProcessID()
+      let nonce = UInt32.random(in: 100_000...999_999)
+      let staged = "/tmp/serena-hot-reload-\(pid)-\(gen)-\(nonce).\(ext)"
+      do {
+        try POSIXFileIO.copyFile(from: source, to: staged)
+        return staged
+      } catch {
+        POSIXFileIO.removeIfExists(at: staged)
+        return nil
+      }
+    }
+
     private static func openHandle(path: String) -> UnsafeMutableRawPointer? {
       guard POSIXFileIO.isValidPath(path) else {
         return nil
       }
       return path.withCString { cPath in
         unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
-      }
-    }
-
-    private static func lookupSymbol(
-      in handle: LibraryHandle,
-      name: String
-    ) -> UnsafeMutableRawPointer? {
-      guard !name.isEmpty && !name.utf8.contains(0) else {
-        return nil
-      }
-      return name.withCString { cName in
-        unsafe dlsym(handle.rawHandle, cName)
       }
     }
 

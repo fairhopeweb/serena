@@ -44,7 +44,9 @@ private func uniqueTempPath(_ label: String, ext: String) -> String {
     pid = 0
   #endif
   let suffix = UInt32.random(in: 100_000...999_999)
-  return "/tmp/serena-tooling-test-\(label)-\(pid)-\(suffix).\(ext)"
+  let base = POSIXFileIO.temporaryDirectory
+  let sep = base.hasSuffix("/") || base.hasSuffix("\\") ? "" : "/"
+  return "\(base)\(sep)serena-tooling-\(label)-\(pid)-\(suffix).\(ext)"
 }
 
 @Suite("SerenaTooling Primitives, ContactStrip, FileIO & Retarget Continuity")

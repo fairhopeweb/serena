@@ -62,7 +62,9 @@ private func regressionTempPath(_ label: String, ext: String) -> String {
     pid = 0
   #endif
   let suffix = UInt32.random(in: 100_000...999_999)
-  return "/tmp/serena-tooling-test-reg-\(label)-\(pid)-\(suffix).\(ext)"
+  let base = POSIXFileIO.temporaryDirectory
+  let sep = base.hasSuffix("/") || base.hasSuffix("\\") ? "" : "/"
+  return "\(base)\(sep)serena-reg-\(label)-\(pid)-\(suffix).\(ext)"
 }
 
 @Suite("SerenaTooling Review Blocker Regressions")
@@ -358,11 +360,13 @@ extension SerenaToolingRegressionTests {
       }
     }
 
-    try reloader.loadCurrentProcess()
-    #expect(!reloader.hasSymbol(""))
-    #expect(!reloader.hasSymbol("getpid\0junk"))
-    #expect(reloader.hasSymbol("getpid"))
-    reloader.unload()
+    #if !os(Windows)
+      try reloader.loadCurrentProcess()
+      #expect(!reloader.hasSymbol(""))
+      #expect(!reloader.hasSymbol("getpid\0junk"))
+      #expect(reloader.hasSymbol("getpid"))
+      reloader.unload()
+    #endif
 
     #if os(macOS)
       let sysLib = "/usr/lib/libSystem.B.dylib"
@@ -376,63 +380,66 @@ extension SerenaToolingRegressionTests {
     #endif
   }
 
-  @Test("Blocker 9: DynamicViewReloader genuinely reloads rebuilt shared library at same path")
-  func dynamicViewReloaderSamePathHotReload() async throws {
-    let compiler: Executable = .name("cc")
-    guard let compilerPath = try? await compiler.resolveExecutablePath(in: .inherit),
-      POSIXFileIO.isExecutableFile(at: compilerPath.string)
-    else {
-      return
+  #if !os(Windows)
+    @Test("Blocker 9: DynamicViewReloader genuinely reloads rebuilt shared library at same path")
+    func dynamicViewReloaderSamePathHotReload() async throws {
+      let compiler: Executable = .name("cc")
+      guard let compilerPath = try? await compiler.resolveExecutablePath(in: .inherit),
+        POSIXFileIO.isExecutableFile(at: compilerPath.string)
+      else {
+        return
+      }
+
+      let cPath = regressionTempPath("hotlib", ext: "c")
+      #if os(macOS)
+        let libPath = regressionTempPath("hotlib", ext: "dylib")
+        let sharedFlags = ["-dynamiclib", "-o", libPath, cPath]
+      #else
+        let libPath = regressionTempPath("hotlib", ext: "so")
+        let sharedFlags = ["-shared", "-fPIC", "-o", libPath, cPath]
+      #endif
+      defer {
+        POSIXFileIO.removeIfExists(at: cPath)
+        POSIXFileIO.removeIfExists(at: libPath)
+      }
+
+      let rev1Source =
+        "#include <stdint.h>\nint64_t serena_hot_reload_revision(void) { return 1; }\n"
+      try POSIXFileIO.writeUTF8(rev1Source, to: cPath)
+      let build1 = try await Subprocess.run(
+        .path(compilerPath),
+        arguments: Arguments(sharedFlags),
+        output: .discarded,
+        error: .string(limit: 16_384)
+      )
+      #expect(build1.terminationStatus.isSuccess)
+
+      let reloader = DynamicViewReloader()
+      defer { reloader.unload() }
+      let initial = try reloader.load(path: libPath)
+      #expect(initial.isLoaded)
+      #expect(initial.revision == 1)
+      #expect(try reloader.queryRevision() == 1)
+      #expect(try reloader.reloadIfChanged() == nil)
+
+      // Rebuild at the EXACT same path with revision 2 (padding comment ensures distinct size/mtime).
+      let rev2Source =
+        "#include <stdint.h>\n/* rev2 */\nint64_t serena_hot_reload_revision(void) { return 2; }\n"
+      try POSIXFileIO.writeUTF8(rev2Source, to: cPath)
+      try await Task.sleep(for: .milliseconds(20))
+      let build2 = try await Subprocess.run(
+        .path(compilerPath),
+        arguments: Arguments(sharedFlags),
+        output: .discarded,
+        error: .string(limit: 16_384)
+      )
+      #expect(build2.terminationStatus.isSuccess)
+
+      let reloaded = try #require(try reloader.reloadIfChanged())
+      #expect(reloaded.isLoaded)
+      #expect(reloaded.revision == 2)
+      #expect(try reloader.queryRevision() == 2)
+      #expect(reloader.loadCount == 2)
     }
-
-    let cPath = regressionTempPath("hotlib", ext: "c")
-    #if os(macOS)
-      let libPath = regressionTempPath("hotlib", ext: "dylib")
-      let sharedFlags = ["-dynamiclib", "-o", libPath, cPath]
-    #else
-      let libPath = regressionTempPath("hotlib", ext: "so")
-      let sharedFlags = ["-shared", "-fPIC", "-o", libPath, cPath]
-    #endif
-    defer {
-      POSIXFileIO.removeIfExists(at: cPath)
-      POSIXFileIO.removeIfExists(at: libPath)
-    }
-
-    let rev1Source = "#include <stdint.h>\nint64_t serena_hot_reload_revision(void) { return 1; }\n"
-    try POSIXFileIO.writeUTF8(rev1Source, to: cPath)
-    let build1 = try await Subprocess.run(
-      .path(compilerPath),
-      arguments: Arguments(sharedFlags),
-      output: .discarded,
-      error: .string(limit: 16_384)
-    )
-    #expect(build1.terminationStatus.isSuccess)
-
-    let reloader = DynamicViewReloader()
-    defer { reloader.unload() }
-    let initial = try reloader.load(path: libPath)
-    #expect(initial.isLoaded)
-    #expect(initial.revision == 1)
-    #expect(try reloader.queryRevision() == 1)
-    #expect(try reloader.reloadIfChanged() == nil)
-
-    // Rebuild at the EXACT same path with revision 2 (padding comment ensures distinct size/mtime).
-    let rev2Source =
-      "#include <stdint.h>\n/* rev2 */\nint64_t serena_hot_reload_revision(void) { return 2; }\n"
-    try POSIXFileIO.writeUTF8(rev2Source, to: cPath)
-    try await Task.sleep(for: .milliseconds(20))
-    let build2 = try await Subprocess.run(
-      .path(compilerPath),
-      arguments: Arguments(sharedFlags),
-      output: .discarded,
-      error: .string(limit: 16_384)
-    )
-    #expect(build2.terminationStatus.isSuccess)
-
-    let reloaded = try #require(try reloader.reloadIfChanged())
-    #expect(reloaded.isLoaded)
-    #expect(reloaded.revision == 2)
-    #expect(try reloader.queryRevision() == 2)
-    #expect(reloader.loadCount == 2)
-  }
+  #endif
 }

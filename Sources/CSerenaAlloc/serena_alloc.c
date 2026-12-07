@@ -17,6 +17,15 @@
 #if defined(__GLIBC__)
 #include <malloc.h>
 #endif
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifndef PSAPI_VERSION
+#define PSAPI_VERSION 2
+#endif
+#include <psapi.h>
 #endif
 
 static volatile uint64_t g_serena_sink = 0;
@@ -113,6 +122,13 @@ uint64_t serena_read_process_rss_bytes(void) {
       return UINT64_MAX;
     }
     return kb * 1024ull;
+  }
+  return 0;
+#elif defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc;
+  pmc.cb = (DWORD)sizeof(pmc);
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, (DWORD)sizeof(pmc))) {
+    return (uint64_t)pmc.WorkingSetSize;
   }
   return 0;
 #else

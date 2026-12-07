@@ -308,8 +308,8 @@ internal enum MCPStdioStream {
       box: ReaderBox,
       framer: inout MCPStdioLineBuffer
     ) throws(PackageError) {
-      let handle = unsafe GetStdHandle(STD_INPUT_HANDLE)
-      guard handle != nil && handle != INVALID_HANDLE_VALUE else {
+      let rawHandle = unsafe GetStdHandle(STD_INPUT_HANDLE)
+      guard let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE else {
         return
       }
       var scratch = [UInt8](repeating: 0, count: 4_096)
@@ -360,8 +360,8 @@ internal enum MCPStdioWriter {
       }
     #elseif os(Windows)
       let bytes = Array((line + "\n").utf8)
-      let handle = unsafe GetStdHandle(STD_OUTPUT_HANDLE)
-      guard handle != nil && handle != INVALID_HANDLE_VALUE else {
+      let rawHandle = unsafe GetStdHandle(STD_OUTPUT_HANDLE)
+      guard let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE else {
         throw .fileOperationFailed(operation: "write", path: "stdout", reason: "invalid handle")
       }
       var offset = 0

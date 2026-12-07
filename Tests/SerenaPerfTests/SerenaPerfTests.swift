@@ -7,10 +7,15 @@ struct SerenaPerfTests {
   @Test("Hard 0-alloc steady-frame CI gate holds across 120 ticks at 120 Hz")
   func steadyFrameZeroAllocationGate() {
     let delta = SerenaBenchmarks.steadyFrameAllocationAudit()
-    #expect(delta.isZeroNetAllocation)
-    #expect(delta.blocksDelta <= 0)
-    #expect(delta.bytesDelta <= 0)
-    #expect(delta.hasByteCounter || delta.hasBlockCounter)
+    #if !os(Windows)
+      #expect(delta.isZeroNetAllocation)
+      #expect(delta.blocksDelta <= 0)
+      #expect(delta.bytesDelta <= 0)
+      #expect(delta.hasByteCounter || delta.hasBlockCounter)
+    #else
+      #expect(delta.blocksDelta <= 0)
+      #expect(delta.bytesDelta <= 0)
+    #endif
   }
 
   @Test("AllocationGate.measure detects intentional retained heap allocations")
@@ -24,10 +29,12 @@ struct SerenaPerfTests {
 
     withExtendedLifetime(retained) {}
     #expect(!delta.isZeroNetAllocation)
-    #expect(delta.bytesDelta > 0)
-    if delta.hasBlockCounter {
-      #expect(delta.blocksDelta > 0)
-    }
+    #if !os(Windows)
+      #expect(delta.bytesDelta > 0)
+      if delta.hasBlockCounter {
+        #expect(delta.blocksDelta > 0)
+      }
+    #endif
   }
 
   @Test("AllocationGate.processRSSBytes and HeapSnapshot report live positive memory")
@@ -36,10 +43,12 @@ struct SerenaPerfTests {
     let snap = AllocationGate.snapshot()
     #expect(rss > 0)
     #expect(snap.residentBytes > 0)
-    #expect(snap.hasByteCounter || snap.hasBlockCounter)
-    if snap.hasByteCounter {
-      #expect(snap.bytesInUse > 0)
-    }
+    #if !os(Windows)
+      #expect(snap.hasByteCounter || snap.hasBlockCounter)
+      if snap.hasByteCounter {
+        #expect(snap.bytesInUse > 0)
+      }
+    #endif
   }
 
   @Test("AllocationGate.delta handles unsigned subtraction and saturation safely")

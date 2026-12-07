@@ -1,17 +1,8 @@
 import SerenaRef
-import SerenaTooling
 import Subprocess
 import Testing
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Musl)
-  import Musl
-#elseif canImport(Android)
-  import Android
-#endif
+@testable import SerenaTooling
 
 #if canImport(System)
   import System
@@ -22,77 +13,23 @@ import Testing
 @safe
 private enum PackagerTestSupport {
   static func makeTempWorkspace(prefix: String) throws -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
+    let pid = POSIXFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
-    let dir = "/tmp/serena-pkg-test-\(prefix)-\(pid)-\(suffix)"
+    let dir = PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "serena-pkg-test-\(prefix)-\(pid)-\(suffix)"
+    )
     try Self.makeDirectory(dir)
     return dir
   }
 
   static func makeDirectory(_ path: String) throws {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let status = path.withCString { cPath in
-        unsafe mkdir(cPath, mode_t(0o755))
-      }
-      if status != 0 && errno != EEXIST {
-        Issue.record("mkdir failed at \(path) (errno \(errno))")
-      }
-    #endif
+    try PackageFileSystem.createDirectory(at: path)
   }
 
   static func removeTree(_ path: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var info = stat()
-      let st = path.withCString { cPath in
-        unsafe lstat(cPath, &info)
-      }
-      guard st == 0 else { return }
-      if (info.st_mode & S_IFMT) == S_IFDIR {
-        if let dir = path.withCString({ cPath in unsafe opendir(cPath) }) {
-          defer { _ = unsafe closedir(dir) }
-          while let entry = unsafe readdir(dir) {
-            let name = unsafe Self.readEntryName(entry)
-            if !name.isEmpty && name != "." && name != ".." {
-              Self.removeTree("\(path)/\(name)")
-            }
-          }
-        }
-        _ = path.withCString { cPath in unsafe rmdir(cPath) }
-      } else {
-        _ = path.withCString { cPath in unsafe unlink(cPath) }
-      }
-    #endif
+    try? PackageFileSystem.removeItemIfExists(at: path)
   }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func readEntryName(_ entryPtr: UnsafeMutablePointer<dirent>) -> String {
-      guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name),
-        let reclenOffset = MemoryLayout<dirent>.offset(of: \.d_reclen)
-      else {
-        return ""
-      }
-      let rawBase = UnsafeRawPointer(entryPtr)
-      let reclen = Int(
-        unsafe rawBase.loadUnaligned(fromByteOffset: reclenOffset, as: UInt16.self)
-      )
-      let maxLen = max(reclen - nameOffset, 0)
-      guard maxLen > 0 else { return "" }
-      let nameBase = unsafe rawBase.advanced(by: nameOffset)
-      var bytes: [UInt8] = []
-      bytes.reserveCapacity(min(maxLen, 64))
-      for idx in 0..<maxLen {
-        let b = unsafe nameBase.load(fromByteOffset: idx, as: UInt8.self)
-        if b == 0 { break }
-        bytes.append(b)
-      }
-      return String(decoding: bytes, as: UTF8.self)
-    }
-  #endif
 
   static func resolveCCompiler() async throws -> FilePath {
     if let clang = try? await Executable.name("clang").resolveExecutablePath(in: .inherit) {
@@ -290,72 +227,77 @@ struct AppPackagerEndToEndTests {
     }
   #endif
 
-  @Test(
-    "Linux AppDir .tar.gz staging packages AppRun, .desktop, 256x256 PNG, and executes relocated")
-  func tarballAppDirEndToEnd() async throws {
-    let root = try PackagerTestSupport.makeTempWorkspace(prefix: "tarball")
-    defer { PackagerTestSupport.removeTree(root) }
-    let binDir = "\(root)/build"
-    let outDir = "\(root)/dist"
-    let extractDir = "\(root)/relocated"
-    try PackagerTestSupport.makeDirectory(binDir)
-    try PackagerTestSupport.makeDirectory(extractDir)
-
-    let prebuilt = try await PackagerTestSupport.compileHelloBinary(in: binDir, name: "demo-linux")
-    try PackagerTestSupport.createSampleResourceBundle(in: binDir)
-
-    let options = PackageOptions(
-      product: "demo-linux",
-      format: .tarball,
-      outputDirectory: outDir,
-      prebuiltBinaryPath: prebuilt,
-      bundleIdentifier: "dev.serena.demolinux",
-      displayName: "DemoLinux",
-      strip: true,
-      verify: true
+  #if !os(Windows)
+    @Test(
+      "Linux AppDir .tar.gz staging packages AppRun, .desktop, 256x256 PNG, and executes relocated"
     )
-    let result = try await AppPackager.package(options)
-    #expect(result.format == .tarball)
-    #expect(result.verified)
-    #expect(result.copiedResourceBundles == ["SampleAssets.bundle"])
-    #expect(POSIXFileIO.fileExists(at: result.artifactPath))
-    #if os(Linux)
-      #expect(result.auditReport?.isPure == true)
-    #endif
+    func tarballAppDirEndToEnd() async throws {
+      let root = try PackagerTestSupport.makeTempWorkspace(prefix: "tarball")
+      defer { PackagerTestSupport.removeTree(root) }
+      let binDir = "\(root)/build"
+      let outDir = "\(root)/dist"
+      let extractDir = "\(root)/relocated"
+      try PackagerTestSupport.makeDirectory(binDir)
+      try PackagerTestSupport.makeDirectory(extractDir)
 
-    let extract = try await Subprocess.run(
-      .name("tar"),
-      arguments: ["-xzf", result.artifactPath, "-C", extractDir],
-      output: .discarded,
-      error: .string(limit: 16_384)
-    )
-    #expect(extract.terminationStatus.isSuccess)
+      let prebuilt = try await PackagerTestSupport.compileHelloBinary(
+        in: binDir, name: "demo-linux"
+      )
+      try PackagerTestSupport.createSampleResourceBundle(in: binDir)
 
-    let appDir = "\(extractDir)/DemoLinux.AppDir"
-    let appRunPath = "\(appDir)/AppRun"
-    #expect(POSIXFileIO.isExecutableFile(at: appRunPath))
-    let desktopText = try POSIXFileIO.readUTF8(at: "\(appDir)/dev.serena.demolinux.desktop")
-    #expect(desktopText.contains("Name=DemoLinux"))
-    #expect(desktopText.contains("Exec=demo-linux"))
+      let options = PackageOptions(
+        product: "demo-linux",
+        format: .tarball,
+        outputDirectory: outDir,
+        prebuiltBinaryPath: prebuilt,
+        bundleIdentifier: "dev.serena.demolinux",
+        displayName: "DemoLinux",
+        strip: true,
+        verify: true
+      )
+      let result = try await AppPackager.package(options)
+      #expect(result.format == .tarball)
+      #expect(result.verified)
+      #expect(result.copiedResourceBundles == ["SampleAssets.bundle"])
+      #expect(POSIXFileIO.fileExists(at: result.artifactPath))
+      #if os(Linux)
+        #expect(result.auditReport?.isPure == true)
+      #endif
 
-    let pngBytes = try POSIXFileIO.readBytes(at: "\(appDir)/dev.serena.demolinux.png")
-    let decodedPNG = try PNGCodec.decode(pngBytes)
-    #expect(decodedPNG.width == 256)
-    #expect(decodedPNG.height == 256)
+      let extract = try await Subprocess.run(
+        .name("tar"),
+        arguments: ["-xzf", result.artifactPath, "-C", extractDir],
+        output: .discarded,
+        error: .string(limit: 16_384)
+      )
+      #expect(extract.terminationStatus.isSuccess)
 
-    let copiedAsset = try POSIXFileIO.readUTF8(
-      at: "\(appDir)/usr/bin/SampleAssets.bundle/data.txt"
-    )
-    #expect(copiedAsset == "serena-resource-v1")
+      let appDir = "\(extractDir)/DemoLinux.AppDir"
+      let appRunPath = "\(appDir)/AppRun"
+      #expect(POSIXFileIO.isExecutableFile(at: appRunPath))
+      let desktopText = try POSIXFileIO.readUTF8(at: "\(appDir)/dev.serena.demolinux.desktop")
+      #expect(desktopText.contains("Name=DemoLinux"))
+      #expect(desktopText.contains("Exec=demo-linux"))
 
-    let runAppRun = try await Subprocess.run(
-      .path(FilePath(appRunPath)),
-      output: .string(limit: 8_192),
-      error: .string(limit: 8_192)
-    )
-    #expect(runAppRun.terminationStatus.isSuccess)
-    #expect(PackagerTestSupport.trimOutput(runAppRun.standardOutput) == "SERENA_PACKAGED_OK")
-  }
+      let pngBytes = try POSIXFileIO.readBytes(at: "\(appDir)/dev.serena.demolinux.png")
+      let decodedPNG = try PNGCodec.decode(pngBytes)
+      #expect(decodedPNG.width == 256)
+      #expect(decodedPNG.height == 256)
+
+      let copiedAsset = try POSIXFileIO.readUTF8(
+        at: "\(appDir)/usr/bin/SampleAssets.bundle/data.txt"
+      )
+      #expect(copiedAsset == "serena-resource-v1")
+
+      let runAppRun = try await Subprocess.run(
+        .path(FilePath(appRunPath)),
+        output: .string(limit: 8_192),
+        error: .string(limit: 8_192)
+      )
+      #expect(runAppRun.terminationStatus.isSuccess)
+      #expect(PackagerTestSupport.trimOutput(runAppRun.standardOutput) == "SERENA_PACKAGED_OK")
+    }
+  #endif
 
   @Test("Windows portable-win staging works on any host with HiDPI manifest and resource bundles")
   func windowsPortableStagingCrossHost() async throws {
@@ -410,29 +352,48 @@ struct AppPackagerEndToEndTests {
     let binDir = "\(root)/build"
     let outDir = "\(root)/dist"
     try PackagerTestSupport.makeDirectory(binDir)
-    let prebuilt = try await PackagerTestSupport.compileHelloBinary(in: binDir, name: "solo-app")
 
-    let options = PackageOptions(
-      product: "solo-app",
-      format: .singleBinary,
-      outputDirectory: outDir,
-      prebuiltBinaryPath: prebuilt,
-      strip: true,
-      verify: true
-    )
-    let result = try await AppPackager.package(options)
-    #expect(result.format == .singleBinary)
-    #expect(result.verified)
-    #expect(result.auditReport?.isPure == true)
-    #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
+    #if os(Windows)
+      let prebuilt = "\(binDir)/solo-app.exe"
+      try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: prebuilt)
+      let options = PackageOptions(
+        product: "solo-app",
+        format: .singleBinary,
+        outputDirectory: outDir,
+        prebuiltBinaryPath: prebuilt,
+        strip: false,
+        sign: .none,
+        verify: true
+      )
+      let result = try await AppPackager.package(options)
+      #expect(result.format == .singleBinary)
+      #expect(result.verified)
+      #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
+      #expect(try POSIXFileIO.readBytes(at: result.artifactPath) == [0x4D, 0x5A, 0x90, 0x00])
+    #else
+      let prebuilt = try await PackagerTestSupport.compileHelloBinary(in: binDir, name: "solo-app")
+      let options = PackageOptions(
+        product: "solo-app",
+        format: .singleBinary,
+        outputDirectory: outDir,
+        prebuiltBinaryPath: prebuilt,
+        strip: true,
+        verify: true
+      )
+      let result = try await AppPackager.package(options)
+      #expect(result.format == .singleBinary)
+      #expect(result.verified)
+      #expect(result.auditReport?.isPure == true)
+      #expect(POSIXFileIO.isExecutableFile(at: result.artifactPath))
 
-    let run = try await Subprocess.run(
-      .path(FilePath(result.artifactPath)),
-      output: .string(limit: 8_192),
-      error: .string(limit: 8_192)
-    )
-    #expect(run.terminationStatus.isSuccess)
-    #expect(PackagerTestSupport.trimOutput(run.standardOutput) == "SERENA_PACKAGED_OK")
+      let run = try await Subprocess.run(
+        .path(FilePath(result.artifactPath)),
+        output: .string(limit: 8_192),
+        error: .string(limit: 8_192)
+      )
+      #expect(run.terminationStatus.isSuccess)
+      #expect(PackagerTestSupport.trimOutput(run.standardOutput) == "SERENA_PACKAGED_OK")
+    #endif
   }
 
   @Test("AppImage format reports clean toolNotFound when appimagetool is unavailable")

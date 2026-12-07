@@ -67,6 +67,8 @@ public enum POSIXFileIO {
         _ = close(fd)
       }
       return try Self.readAll(fd: fd, path: path)
+    #elseif os(Windows)
+      return try Self.windowsReadBytes(at: path)
     #else
       throw .unsupportedPlatform
     #endif
@@ -92,6 +94,8 @@ public enum POSIXFileIO {
         _ = close(fd)
       }
       try Self.writeAll(bytes, to: fd, path: path)
+    #elseif os(Windows)
+      try Self.windowsWriteBytes(bytes, to: path)
     #else
       throw .unsupportedPlatform
     #endif
@@ -117,6 +121,8 @@ public enum POSIXFileIO {
       return path.withCString { cPath in
         unsafe access(cPath, F_OK) == 0
       }
+    #elseif os(Windows)
+      return Self.windowsFileExists(at: path)
     #else
       return false
     #endif
@@ -138,6 +144,8 @@ public enum POSIXFileIO {
       return path.withCString { cPath in
         unsafe access(cPath, X_OK) == 0
       }
+    #elseif os(Windows)
+      return Self.windowsIsExecutableFile(at: path)
     #else
       return false
     #endif
@@ -163,6 +171,8 @@ public enum POSIXFileIO {
         mtime = Double(info.st_mtim.tv_sec) + Double(info.st_mtim.tv_nsec) * 1e-9
       #endif
       return POSIXFileStat(modificationTime: mtime, size: Int64(info.st_size))
+    #elseif os(Windows)
+      return Self.windowsFileStat(at: path)
     #else
       return nil
     #endif
@@ -183,12 +193,14 @@ public enum POSIXFileIO {
       return path.withCString { cPath in
         unsafe unlink(cPath) == 0
       }
+    #elseif os(Windows)
+      return Self.windowsRemoveIfExists(at: path)
     #else
       return false
     #endif
   }
 
-  /// Reads a POSIX process environment variable by `name`, returning `nil` if unset or invalid.
+  /// Reads a process environment variable by `name`, returning `nil` if unset or invalid.
   public static func environmentVariable(_ name: String) -> String? {
     guard Self.isValidPath(name) else {
       return nil
@@ -198,15 +210,28 @@ public enum POSIXFileIO {
         guard let ptr = unsafe getenv(cName) else { return nil }
         return unsafe String(cString: ptr)
       }
+    #elseif os(Windows)
+      return Self.windowsEnvironmentVariable(name)
     #else
       return nil
     #endif
   }
 
-  /// Returns the current POSIX process ID (or `0` on non-POSIX targets).
+  /// Returns the platform temporary directory path without a trailing separator (except drive roots).
+  public static var temporaryDirectory: String {
+    #if os(Windows)
+      return Self.windowsTemporaryDirectory()
+    #else
+      return "/tmp"
+    #endif
+  }
+
+  /// Returns the current process ID (or `0` on unsupported targets).
   internal static func currentProcessID() -> Int32 {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       return Int32(getpid())
+    #elseif os(Windows)
+      return Self.windowsCurrentProcessID()
     #else
       return 0
     #endif

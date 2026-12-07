@@ -220,7 +220,7 @@ struct LiveWindowSessionTests {
       },
       onReady: { _, _ in
         let mock = try #require(capturedHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let model = try #require(modelBox.withLock { $0 })
         await { @AppActor in
           model.count = 42

@@ -15,8 +15,8 @@ import SerenaPerf
 @safe
 private enum BenchProcessIO {
   static func writeStderr(_ line: String) {
-    let bytes = Array((line + "\n").utf8)
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let bytes = Array((line + "\n").utf8)
       bytes.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return }
         var offset = 0

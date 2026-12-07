@@ -259,7 +259,10 @@ struct AppPackagerRegressionTests {
 @Suite("AppPackager Filesystem & Symlink Safety Regressions")
 struct AppPackagerFileSystemRegressionTests {
   private static func makeTempDir(prefix: String) throws -> String {
-    let dir = "/tmp/serena-reg-\(prefix)-\(UInt32.random(in: 100_000...999_999))"
+    let dir = PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "serena-reg-\(prefix)-\(UInt32.random(in: 100_000...999_999))"
+    )
     try PackageFileSystem.createDirectory(at: dir)
     return dir
   }
@@ -298,40 +301,44 @@ struct AppPackagerFileSystemRegressionTests {
     }
   }
 
-  @Test("Symlinked --binary is dereferenced into independent regular copy without mutating source")
-  func symlinkedBinaryDereferencedSafely() async throws {
-    let root = try Self.makeTempDir(prefix: "sym-bin")
-    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
-
-    let srcDir = PackageFileSystem.joinPath(root, "src")
-    let outDir = PackageFileSystem.joinPath(root, "out")
-    try PackageFileSystem.createDirectory(at: srcDir)
-
-    let realBin = PackageFileSystem.joinPath(srcDir, "real-app")
-    let originalBytes: [UInt8] = [0x4D, 0x5A, 0x90, 0x00, 0xDE, 0xAD]
-    try PackageFileSystem.writeBytes(originalBytes, to: realBin)
-
-    let linkBin = PackageFileSystem.joinPath(srcDir, "link-app")
-    try PackageFileSystem.createSymbolicLink(at: linkBin, destination: realBin)
-
-    let options = PackageOptions(
-      product: "link-app",
-      format: .portableWin,
-      outputDirectory: outDir,
-      prebuiltBinaryPath: linkBin,
-      strip: false,
-      sign: .none,
-      verify: true
+  #if !os(Windows)
+    @Test(
+      "Symlinked --binary is dereferenced into independent regular copy without mutating source"
     )
-    let result = try await AppPackager.package(options)
-    let stagedExe = PackageFileSystem.joinPath(result.artifactPath, "link-app.exe")
-    #expect(try PackageFileSystem.readBytes(at: stagedExe) == originalBytes)
-    #expect(try PackageFileSystem.readBytes(at: realBin) == originalBytes)
+    func symlinkedBinaryDereferencedSafely() async throws {
+      let root = try Self.makeTempDir(prefix: "sym-bin")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
 
-    // Verify staged artifact is a regular file, not a symlink to realBin.
-    try PackageFileSystem.removeItemIfExists(at: realBin)
-    #expect(try PackageFileSystem.readBytes(at: stagedExe) == originalBytes)
-  }
+      let srcDir = PackageFileSystem.joinPath(root, "src")
+      let outDir = PackageFileSystem.joinPath(root, "out")
+      try PackageFileSystem.createDirectory(at: srcDir)
+
+      let realBin = PackageFileSystem.joinPath(srcDir, "real-app")
+      let originalBytes: [UInt8] = [0x4D, 0x5A, 0x90, 0x00, 0xDE, 0xAD]
+      try PackageFileSystem.writeBytes(originalBytes, to: realBin)
+
+      let linkBin = PackageFileSystem.joinPath(srcDir, "link-app")
+      try PackageFileSystem.createSymbolicLink(at: linkBin, destination: realBin)
+
+      let options = PackageOptions(
+        product: "link-app",
+        format: .portableWin,
+        outputDirectory: outDir,
+        prebuiltBinaryPath: linkBin,
+        strip: false,
+        sign: .none,
+        verify: true
+      )
+      let result = try await AppPackager.package(options)
+      let stagedExe = PackageFileSystem.joinPath(result.artifactPath, "link-app.exe")
+      #expect(try PackageFileSystem.readBytes(at: stagedExe) == originalBytes)
+      #expect(try PackageFileSystem.readBytes(at: realBin) == originalBytes)
+
+      // Verify staged artifact is a regular file, not a symlink to realBin.
+      try PackageFileSystem.removeItemIfExists(at: realBin)
+      #expect(try PackageFileSystem.readBytes(at: stagedExe) == originalBytes)
+    }
+  #endif
 
   #if os(macOS)
     private static func compileTransitiveDylibFixture(

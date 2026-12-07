@@ -244,7 +244,7 @@ struct LiveWindowA11yRegressionTests {
       accessKitDriver: driver,
       onReady: { controller, _ in
         let mock = try #require(hostBox.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let baseline = mock.presentCount
         #expect(await LiveA11yTestHelpers.dispatchInBackground(action, on: driver))
         try await LiveTestHelpers.waitUntil { mock.presentCount > baseline }
@@ -319,7 +319,7 @@ struct LiveWindowA11yRegressionTests {
       onReady: { controller, socketPath in
         let path = try #require(socketPath)
         let mock = try #require(hostBox.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let baseline = mock.presentCount
         let model = try #require(modelBox.withLock { $0 })
         let client = try await InspectorClient.connect(to: .unixDomainSocket(path: path))

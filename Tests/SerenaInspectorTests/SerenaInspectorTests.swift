@@ -21,6 +21,8 @@ import Testing
   import Musl
 #elseif canImport(Android)
   import Android
+#elseif os(Windows)
+  import WinSDK
 #endif
 
 @AppActor
@@ -69,20 +71,26 @@ private struct InspectorDemoView: View {
 @safe
 private enum TestSocketPaths {
   static func uniqueUnixSocketPath() -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
     let suffix = UInt32.random(in: 100_000...999_999)
-    return "/tmp/serena-insp-\(pid)-\(suffix).sock"
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let pid = Int32(getpid())
+      return "/tmp/serena-insp-\(pid)-\(suffix).sock"
+    #elseif os(Windows)
+      let pid = Int32(truncatingIfNeeded: GetCurrentProcessId())
+      return "\(PerfTestSocketPath.windowsTempDir())\\serena-insp-\(pid)-\(suffix).sock"
+    #else
+      return "/tmp/serena-insp-0-\(suffix).sock"
+    #endif
   }
 
   static func exists(_ path: String) -> Bool {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       path.withCString { pointer in
         unsafe access(pointer, F_OK) == 0
+      }
+    #elseif os(Windows)
+      path.withCString(encodedAs: UTF16.self) { wide in
+        unsafe GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES
       }
     #else
       return false
@@ -268,36 +276,38 @@ struct SerenaInspectorTests {
     try await groupTask.value
   }
 
-  @Test("Unix Domain Socket server unlinks stale socket file before binding and on shutdown")
-  func staleUnixSocketCleanup() async throws {
-    let socketPath = TestSocketPaths.uniqueUnixSocketPath()
-    try TestSocketPaths.createStaleUnixSocket(at: socketPath)
-    #expect(TestSocketPaths.exists(socketPath))
+  #if !os(Windows)
+    @Test("Unix Domain Socket server unlinks stale socket file before binding and on shutdown")
+    func staleUnixSocketCleanup() async throws {
+      let socketPath = TestSocketPaths.uniqueUnixSocketPath()
+      try TestSocketPaths.createStaleUnixSocket(at: socketPath)
+      #expect(TestSocketPaths.exists(socketPath))
 
-    let (_, adapter) = await makeLiveDemoAdapter(knobs: InspectorKnobStore())
-    _ = try await adapter.commitAndRender(at: 0.0, recordTrace: false)
+      let (_, adapter) = await makeLiveDemoAdapter(knobs: InspectorKnobStore())
+      _ = try await adapter.commitAndRender(at: 0.0, recordTrace: false)
 
-    let server = InspectorServer(
-      transport: .unixDomainSocket(path: socketPath),
-      target: adapter,
-      logger: Logger(label: "serena.inspector.test.stale-uds")
-    )
-    let serviceGroup = ServiceGroup(
-      services: [server],
-      logger: Logger(label: "serena.service-group.test.stale-uds")
-    )
-    let groupTask = Task { try await serviceGroup.run() }
+      let server = InspectorServer(
+        transport: .unixDomainSocket(path: socketPath),
+        target: adapter,
+        logger: Logger(label: "serena.inspector.test.stale-uds")
+      )
+      let serviceGroup = ServiceGroup(
+        services: [server],
+        logger: Logger(label: "serena.service-group.test.stale-uds")
+      )
+      let groupTask = Task { try await serviceGroup.run() }
 
-    _ = try await server.waitUntilListening()
-    let client = try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
-    let ping = try await client.call(method: "inspector.ping")
-    #expect(ping["version"] == .string("1.0"))
+      _ = try await server.waitUntilListening()
+      let client = try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
+      let ping = try await client.call(method: "inspector.ping")
+      #expect(ping["version"] == .string("1.0"))
 
-    await client.close()
-    await serviceGroup.triggerGracefulShutdown()
-    try await groupTask.value
-    #expect(!TestSocketPaths.exists(socketPath))
-  }
+      await client.close()
+      await serviceGroup.triggerGracefulShutdown()
+      try await groupTask.value
+      #expect(!TestSocketPaths.exists(socketPath))
+    }
+  #endif
 }
 
 extension SerenaInspectorTests {

@@ -102,46 +102,48 @@ private enum EdgeCaseFS {
 
 @Suite("SerenaInspector Security, Lifecycle, & Protocol Edge Cases")
 struct SerenaInspectorEdgeCaseTests {
-  @Test("UDS server rejects regular files and symlinks via lstat/S_IFSOCK and leaves them intact")
-  func udsRejectsRegularFileAndSymlink() async throws {
-    let regularPath = EdgeCaseFS.uniquePath("regular")
-    let linkPath = EdgeCaseFS.uniquePath("symlink")
-    defer {
-      EdgeCaseFS.unlinkPath(linkPath)
-      EdgeCaseFS.unlinkPath(regularPath)
-    }
+  #if !os(Windows)
+    @Test("UDS server rejects regular files and symlinks via lstat/S_IFSOCK and leaves them intact")
+    func udsRejectsRegularFileAndSymlink() async throws {
+      let regularPath = EdgeCaseFS.uniquePath("regular")
+      let linkPath = EdgeCaseFS.uniquePath("symlink")
+      defer {
+        EdgeCaseFS.unlinkPath(linkPath)
+        EdgeCaseFS.unlinkPath(regularPath)
+      }
 
-    #expect(EdgeCaseFS.writeRegularFile(at: regularPath, content: "keep-me"))
-    #expect(EdgeCaseFS.createSymlink(at: linkPath, target: regularPath))
+      #expect(EdgeCaseFS.writeRegularFile(at: regularPath, content: "keep-me"))
+      #expect(EdgeCaseFS.createSymlink(at: linkPath, target: regularPath))
 
-    let target = HangingInspectorTarget()
-    let regularServer = InspectorServer(
-      transport: .unixDomainSocket(path: regularPath),
-      target: target,
-      logger: Logger(label: "serena.test.uds.regular")
-    )
-    do {
-      try await regularServer.run()
-      Issue.record("Expected unixSocketPathNotASocket for regular file")
-    } catch let error as InspectorServerError {
-      #expect(error == .unixSocketPathNotASocket(path: regularPath))
-    }
-    #expect(EdgeCaseFS.lstatExists(regularPath))
+      let target = HangingInspectorTarget()
+      let regularServer = InspectorServer(
+        transport: .unixDomainSocket(path: regularPath),
+        target: target,
+        logger: Logger(label: "serena.test.uds.regular")
+      )
+      do {
+        try await regularServer.run()
+        Issue.record("Expected unixSocketPathNotASocket for regular file")
+      } catch let error as InspectorServerError {
+        #expect(error == .unixSocketPathNotASocket(path: regularPath))
+      }
+      #expect(EdgeCaseFS.lstatExists(regularPath))
 
-    let symlinkServer = InspectorServer(
-      transport: .unixDomainSocket(path: linkPath),
-      target: target,
-      logger: Logger(label: "serena.test.uds.symlink")
-    )
-    do {
-      try await symlinkServer.run()
-      Issue.record("Expected unixSocketPathNotASocket for symlink")
-    } catch let error as InspectorServerError {
-      #expect(error == .unixSocketPathNotASocket(path: linkPath))
+      let symlinkServer = InspectorServer(
+        transport: .unixDomainSocket(path: linkPath),
+        target: target,
+        logger: Logger(label: "serena.test.uds.symlink")
+      )
+      do {
+        try await symlinkServer.run()
+        Issue.record("Expected unixSocketPathNotASocket for symlink")
+      } catch let error as InspectorServerError {
+        #expect(error == .unixSocketPathNotASocket(path: linkPath))
+      }
+      #expect(EdgeCaseFS.lstatExists(linkPath))
+      #expect(EdgeCaseFS.lstatExists(regularPath))
     }
-    #expect(EdgeCaseFS.lstatExists(linkPath))
-    #expect(EdgeCaseFS.lstatExists(regularPath))
-  }
+  #endif
 
   @Test("Loopback TCP transport rejects non-loopback hosts before binding")
   func rejectsNonLoopbackTCPHosts() async throws {

@@ -82,7 +82,9 @@ private enum ToolingTestPaths {
       pid = 0
     #endif
     let suffix = UInt32.random(in: 100_000...999_999)
-    return "/tmp/serena-tooling-test-\(prefix)-\(pid)-\(suffix).\(ext)"
+    let base = POSIXFileIO.temporaryDirectory
+    let sep = base.hasSuffix("/") || base.hasSuffix("\\") ? "" : "/"
+    return "\(base)\(sep)serena-tool-\(prefix)-\(pid)-\(suffix).\(ext)"
   }
 
   static func findNode(in tree: JSONValue, key targetKey: String) -> JSONValue? {
@@ -490,22 +492,31 @@ extension SerenaToolingTests {
 
     let reloader = DynamicViewReloader()
     #expect(!reloader.isLoaded)
-    do {
-      _ = try reloader.load(path: "/tmp/serena-nonexistent-hot-view.dylib")
-      Issue.record("Expected openFailed for missing shared library")
-    } catch {
-      guard case .openFailed = error else {
-        Issue.record("Unexpected error: \(error)")
-        return
+    #if !os(Windows)
+      do {
+        _ = try reloader.load(path: "/tmp/serena-nonexistent-hot-view.dylib")
+        Issue.record("Expected openFailed for missing shared library")
+      } catch {
+        guard case .openFailed = error else {
+          Issue.record("Unexpected error: \(error)")
+          return
+        }
       }
-    }
 
-    try reloader.loadCurrentProcess()
-    #expect(reloader.isLoaded)
-    #expect(reloader.hasSymbol("getpid"))
-    let pid = try reloader.callInt32Symbol("getpid")
-    #expect(pid > 0)
-    reloader.unload()
-    #expect(!reloader.isLoaded)
+      try reloader.loadCurrentProcess()
+      #expect(reloader.isLoaded)
+      #expect(reloader.hasSymbol("getpid"))
+      let pid = try reloader.callInt32Symbol("getpid")
+      #expect(pid > 0)
+      reloader.unload()
+      #expect(!reloader.isLoaded)
+    #else
+      #expect(throws: DynamicReloaderError.unsupportedPlatform) {
+        _ = try reloader.load(path: "/tmp/serena-nonexistent-hot-view.dylib")
+      }
+      #expect(throws: DynamicReloaderError.unsupportedPlatform) {
+        try reloader.loadCurrentProcess()
+      }
+    #endif
   }
 }

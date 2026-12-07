@@ -2,107 +2,40 @@ import Observation
 import SerenaCore
 import SerenaInspector
 import SerenaRuntime
-import SerenaTooling
 import SerenaUI
 import Testing
 
-#if canImport(Darwin)
-  import Darwin
-#elseif canImport(Glibc)
-  import Glibc
-#elseif canImport(Musl)
-  import Musl
-#elseif canImport(Android)
-  import Android
-#endif
+@testable import SerenaTooling
 
 @safe
 private enum DevTestFS {
   static func makeTempDir(prefix: String) throws -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
+    let pid = POSIXFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
-    let path = "/tmp/\(prefix)-\(pid)-\(token)"
+    let path = PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "\(prefix)-\(pid)-\(token)"
+    )
     try Self.mkdirP(path)
     return path
   }
 
   static func uniqueSocketPath(prefix: String) -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
+    let pid = POSIXFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
-    return "/tmp/\(prefix)-\(pid)-\(token).sock"
+    return PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "\(prefix)-\(pid)-\(token).sock"
+    )
   }
 
   static func mkdirP(_ path: String) throws {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var current = path.hasPrefix("/") ? "/" : ""
-      for part in path.split(separator: "/", omittingEmptySubsequences: true) {
-        current =
-          current.isEmpty ? String(part) : (current == "/" ? "/\(part)" : "\(current)/\(part)")
-        let status = current.withCString { cPath in
-          unsafe mkdir(cPath, mode_t(0o755))
-        }
-        if status != 0 && errno != EEXIST {
-          throw FileIOError.openFailed(path: current, errno: errno)
-        }
-      }
-    #endif
+    try PackageFileSystem.createDirectory(at: path)
   }
 
   static func removeTree(_ path: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var info = stat()
-      let status = path.withCString { cPath in
-        unsafe lstat(cPath, &info)
-      }
-      guard status == 0 else { return }
-      if (UInt32(info.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFDIR) {
-        if let dir = path.withCString({ cPath in unsafe opendir(cPath) }) {
-          defer { _ = unsafe closedir(dir) }
-          while let entry = unsafe readdir(dir) {
-            let name = unsafe Self.readDirentName(entry)
-            if !name.isEmpty && name != "." && name != ".." {
-              Self.removeTree("\(path)/\(name)")
-            }
-          }
-        }
-        _ = path.withCString { cPath in unsafe rmdir(cPath) }
-      } else {
-        _ = path.withCString { cPath in unsafe unlink(cPath) }
-      }
-    #endif
+    try? PackageFileSystem.removeItemIfExists(at: path)
   }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func readDirentName(_ entryPtr: UnsafeMutablePointer<dirent>) -> String {
-      guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name),
-        let reclenOffset = MemoryLayout<dirent>.offset(of: \.d_reclen)
-      else {
-        return ""
-      }
-      let rawBase = UnsafeRawPointer(entryPtr)
-      let reclen = Int(unsafe rawBase.loadUnaligned(fromByteOffset: reclenOffset, as: UInt16.self))
-      let maxLen = max(reclen - nameOffset, 0)
-      guard maxLen > 0 else { return "" }
-      let nameBase = unsafe rawBase.advanced(by: nameOffset)
-      var bytes: [UInt8] = []
-      for idx in 0..<maxLen {
-        let byte = unsafe nameBase.load(fromByteOffset: idx, as: UInt8.self)
-        if byte == 0 { break }
-        bytes.append(byte)
-      }
-      return String(decoding: bytes, as: UTF8.self)
-    }
-  #endif
 }
 
 @AppActor

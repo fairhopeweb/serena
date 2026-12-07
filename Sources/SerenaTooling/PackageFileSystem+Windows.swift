@@ -3,20 +3,20 @@
 
   extension PackageFileSystem {
     internal static func windowsFileExists(at path: String) -> Bool {
-      Self.withWideCString(path) { wide in
+      path.withCString(encodedAs: UTF16.self) { wide in
         unsafe GetFileAttributesW(wide) != INVALID_FILE_ATTRIBUTES
       }
     }
 
     internal static func windowsIsRegularFile(at path: String) -> Bool {
-      let attrs = Self.withWideCString(path) { wide in
+      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe GetFileAttributesW(wide)
       }
       return attrs != INVALID_FILE_ATTRIBUTES && (attrs & DWORD(FILE_ATTRIBUTE_DIRECTORY)) == 0
     }
 
     internal static func windowsIsDirectory(at path: String) -> Bool {
-      let attrs = Self.withWideCString(path) { wide in
+      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe GetFileAttributesW(wide)
       }
       return attrs != INVALID_FILE_ATTRIBUTES && (attrs & DWORD(FILE_ATTRIBUTE_DIRECTORY)) != 0
@@ -24,7 +24,7 @@
 
     internal static func windowsFileSize(at path: String) -> Int64 {
       var data = WIN32_FILE_ATTRIBUTE_DATA()
-      let ok = Self.withWideCString(path) { wide in
+      let ok = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe GetFileAttributesExW(wide, GetFileExInfoStandard, &data)
       }
       guard ok else { return 0 }
@@ -32,7 +32,8 @@
     }
 
     internal static func windowsEnvironmentVariable(_ name: String) -> String? {
-      Self.withWideCString(name) { wideName in
+      guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+      return name.withCString(encodedAs: UTF16.self) { wideName in
         let required = unsafe GetEnvironmentVariableW(wideName, nil, 0)
         guard required > 0 else { return nil }
         var buffer = [WCHAR](repeating: 0, count: Int(required))
@@ -40,7 +41,8 @@
           guard let base = buf.baseAddress else { return DWORD(0) }
           return unsafe GetEnvironmentVariableW(wideName, base, DWORD(buf.count))
         }
-        guard written > 0 else { return nil }
+        guard written < DWORD(buffer.count) else { return nil }
+        if written == 0 && GetLastError() != 0 { return nil }
         return String(decoding: buffer[0..<Int(written)], as: UTF16.self)
       }
     }
@@ -63,7 +65,7 @@
         if current.count == 2 && current.hasSuffix(":") {
           continue
         }
-        let ok = Self.withWideCString(current) { wide in
+        let ok = current.withCString(encodedAs: UTF16.self) { wide in
           unsafe CreateDirectoryW(wide, nil)
         }
         if !ok {
@@ -80,10 +82,10 @@
     {
       let pattern = Self.normalizeWindowsSeparators(path) + "\\*"
       var findData = WIN32_FIND_DATAW()
-      let handle = Self.withWideCString(pattern) { wide in
+      let rawHandle = pattern.withCString(encodedAs: UTF16.self) { wide in
         unsafe FindFirstFileW(wide, &findData)
       }
-      guard handle != INVALID_HANDLE_VALUE else {
+      guard let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE else {
         throw .fileOperationFailed(
           operation: "FindFirstFileW",
           path: path,
@@ -115,7 +117,7 @@
     }
 
     internal static func windowsRemoveItemIfExists(at path: String) throws(PackageError) {
-      let attrs = Self.withWideCString(path) { wide in
+      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe GetFileAttributesW(wide)
       }
       guard attrs != INVALID_FILE_ATTRIBUTES else { return }
@@ -123,7 +125,7 @@
         for child in try Self.windowsContentsOfDirectory(at: path) {
           try Self.windowsRemoveItemIfExists(at: Self.joinPath(path, child))
         }
-        let ok = Self.withWideCString(path) { wide in
+        let ok = path.withCString(encodedAs: UTF16.self) { wide in
           unsafe RemoveDirectoryW(wide)
         }
         if !ok {
@@ -134,7 +136,7 @@
           )
         }
       } else {
-        let ok = Self.withWideCString(path) { wide in
+        let ok = path.withCString(encodedAs: UTF16.self) { wide in
           unsafe DeleteFileW(wide)
         }
         if !ok {
@@ -162,8 +164,8 @@
           reason: "source and destination refer to the same file"
         )
       }
-      let ok = Self.withWideCString(source) { wideSrc in
-        Self.withWideCString(destination) { wideDst in
+      let ok = source.withCString(encodedAs: UTF16.self) { wideSrc in
+        destination.withCString(encodedAs: UTF16.self) { wideDst in
           unsafe CopyFileW(wideSrc, wideDst, !overwrite)
         }
       }
@@ -208,7 +210,7 @@
     }
 
     internal static func windowsReadBytes(at path: String) throws(PackageError) -> [UInt8] {
-      let handle = Self.withWideCString(path) { wide in
+      let rawHandle = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe CreateFileW(
           wide,
           DWORD(GENERIC_READ),
@@ -219,7 +221,7 @@
           nil
         )
       }
-      guard handle != INVALID_HANDLE_VALUE else {
+      guard let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE else {
         throw .fileOperationFailed(
           operation: "read",
           path: path,
@@ -251,7 +253,7 @@
       _ bytes: [UInt8],
       to path: String
     ) throws(PackageError) {
-      let handle = Self.withWideCString(path) { wide in
+      let rawHandle = path.withCString(encodedAs: UTF16.self) { wide in
         unsafe CreateFileW(
           wide,
           DWORD(GENERIC_WRITE),
@@ -262,7 +264,7 @@
           nil
         )
       }
-      guard handle != INVALID_HANDLE_VALUE else {
+      guard let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE else {
         throw .fileOperationFailed(
           operation: "write",
           path: path,
@@ -290,22 +292,10 @@
       }
     }
 
-    private static func withWideCString<R>(_ text: String, _ body: (UnsafePointer<WCHAR>) -> R) -> R
-    {
-      var units = Array(text.utf16)
-      units.append(0)
-      return units.withUnsafeBufferPointer { buf in
-        guard let base = buf.baseAddress else {
-          preconditionFailure("Empty UTF-16 buffer")
-        }
-        return unsafe body(base)
-      }
-    }
-
     private static func decodeFindFileName(_ data: inout WIN32_FIND_DATAW) -> String {
       withUnsafeBytes(of: &data.cFileName) { raw in
         var units: [UInt16] = []
-        let count = unsafe raw.count / 2
+        let count = raw.count / 2
         units.reserveCapacity(min(count, 64))
         for i in 0..<count {
           let unit = unsafe raw.loadUnaligned(fromByteOffset: i * 2, as: UInt16.self)

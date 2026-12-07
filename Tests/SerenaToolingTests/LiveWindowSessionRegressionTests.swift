@@ -32,7 +32,7 @@ struct LiveWindowSessionRegressionTests {
       },
       onReady: { controller, _ in
         let mock = try #require(capturedHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let framesBefore = mock.presentCount
 
         // Must acquire @MainActor promptly without deadlocking on waitEvents!
@@ -75,7 +75,7 @@ struct LiveWindowSessionRegressionTests {
       },
       onReady: { controller, _ in
         let mock = try #require(capturedHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let baselinePresents = mock.presentCount
 
         // Minimize to 0x0 and dirty @Observable state while minimized.
@@ -86,8 +86,8 @@ struct LiveWindowSessionRegressionTests {
         }()
 
         // Wait across multiple idle slices and verify ZERO presents happen while minimized.
-        let waitsBefore = mock.waitCallCount
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= waitsBefore + 2 }
+        let waitsBefore = mock.idleWaitCallCount
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= waitsBefore + 2 }
         #expect(mock.presentCount == baselinePresents)
 
         // Restore window to 400x300 -> must present cleanly now.
@@ -212,7 +212,7 @@ struct LiveWindowSessionRegressionTests {
       onReady: { controller, socketPath in
         let path = try #require(socketPath)
         let mock = try #require(capturedHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let client = try await InspectorClient.connect(to: .unixDomainSocket(path: path))
         do {
           let beforeKnob = mock.presentCount

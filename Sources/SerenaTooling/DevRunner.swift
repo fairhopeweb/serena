@@ -53,7 +53,10 @@ public struct DevOptions: Sendable, Equatable {
 
   /// Returns a process-unique Unix domain socket path for the live dev inspector.
   public static func defaultInspectorSocketPath() -> String {
-    "/tmp/serena-dev-\(POSIXFileIO.currentProcessID()).sock"
+    PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "serena-dev-\(POSIXFileIO.currentProcessID()).sock"
+    )
   }
 
   /// Clamps `milliseconds` into `50...5000`.
@@ -399,26 +402,33 @@ extension PackageFileSystem {
       if status == 0 && (UInt32(info.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFSOCK) {
         POSIXFileIO.removeIfExists(at: path)
       }
+    #elseif os(Windows)
+      guard POSIXFileIO.isValidPath(path) else { return }
+      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
+        unsafe GetFileAttributesW(wide)
+      }
+      guard attrs != INVALID_FILE_ATTRIBUTES,
+        (attrs & DWORD(FILE_ATTRIBUTE_REPARSE_POINT)) != 0,
+        (attrs & DWORD(FILE_ATTRIBUTE_DIRECTORY)) == 0
+      else {
+        return
+      }
+      var findData = WIN32_FIND_DATAW()
+      let rawHandle = path.withCString(encodedAs: UTF16.self) { wide in
+        unsafe FindFirstFileW(wide, &findData)
+      }
+      if let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE {
+        _ = unsafe FindClose(handle)
+        if findData.dwReserved0 == DWORD(0x8000_0023) {
+          POSIXFileIO.removeIfExists(at: path)
+        }
+      }
     #endif
   }
 
   #if os(Windows)
     private static func windowsFileModificationSnapshot(at path: String) -> POSIXFileStat? {
-      var data = WIN32_FILE_ATTRIBUTE_DATA()
-      var wide = Array(path.utf16)
-      wide.append(0)
-      let ok = wide.withUnsafeBufferPointer { buf in
-        guard let base = buf.baseAddress else { return false }
-        return unsafe GetFileAttributesExW(base, GetFileExInfoStandard, &data)
-      }
-      guard ok else { return nil }
-      let ticks =
-        (UInt64(data.ftLastWriteTime.dwHighDateTime) << 32)
-        | UInt64(data.ftLastWriteTime.dwLowDateTime)
-      let unixEpochTicks: UInt64 = 116_444_736_000_000_000
-      let seconds = ticks >= unixEpochTicks ? Double(ticks - unixEpochTicks) * 1e-7 : 0.0
-      let size = (Int64(data.nFileSizeHigh) << 32) | Int64(data.nFileSizeLow)
-      return POSIXFileStat(modificationTime: seconds, size: size)
+      POSIXFileIO.fileStat(at: path)
     }
   #endif
 }

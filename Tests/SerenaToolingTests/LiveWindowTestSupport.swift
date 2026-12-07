@@ -9,6 +9,8 @@ import SerenaUI
 import Synchronization
 import Testing
 
+@testable import SerenaTooling
+
 #if canImport(Darwin)
   import Darwin
 #elseif canImport(Glibc)
@@ -17,6 +19,8 @@ import Testing
   import Musl
 #elseif canImport(Android)
   import Android
+#elseif os(Windows)
+  import WinSDK
 #endif
 
 @AppActor
@@ -66,6 +70,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
     var lastTextInputRect: LayoutRect?
     var presentCount: Int = 0
     var waitCallCount: Int = 0
+    var idleWaitCallCount: Int = 0
     var sawNegativeTimeoutWait: Bool = false
     var closeCount: Int = 0
   }
@@ -102,6 +107,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   var lastTextInputRect: LayoutRect? { state.withLock { $0.lastTextInputRect } }
   var presentCount: Int { state.withLock { $0.presentCount } }
   var waitCallCount: Int { state.withLock { $0.waitCallCount } }
+  var idleWaitCallCount: Int { state.withLock { $0.idleWaitCallCount } }
   var sawNegativeTimeoutWait: Bool { state.withLock { $0.sawNegativeTimeoutWait } }
   var closeCount: Int { state.withLock { $0.closeCount } }
 
@@ -116,6 +122,9 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
     state.withLock { current in
       current.waitCallCount += 1
+      if timeoutMilliseconds >= LiveWindowSession.idleWaitSliceMilliseconds {
+        current.idleWaitCallCount += 1
+      }
       if timeoutMilliseconds < 0 {
         current.sawNegativeTimeoutWait = true
       }
@@ -141,6 +150,8 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
       }
       #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
         _ = usleep(1_000)
+      #elseif os(Windows)
+        Sleep(1)
       #endif
     }
   }
@@ -242,14 +253,12 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
 
 internal enum LiveTestHelpers {
   static func uniquePath(prefix: String, ext: String) -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
+    let pid = POSIXFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
-    return "/tmp/serena-live-test-\(prefix)-\(pid)-\(suffix).\(ext)"
+    return PackageFileSystem.joinPath(
+      POSIXFileIO.temporaryDirectory,
+      "serena-live-\(prefix)-\(pid)-\(suffix).\(ext)"
+    )
   }
 
   static func findNode(in tree: JSONValue, key targetKey: String) -> JSONValue? {

@@ -15,6 +15,8 @@ import Testing
   import Musl
 #elseif canImport(Android)
   import Android
+#elseif os(Windows)
+  import WinSDK
 #endif
 
 private struct PerfMetricsDemoView: View {
@@ -33,17 +35,37 @@ private struct PerfMetricsDemoView: View {
 }
 
 @safe
-private enum PerfTestSocketPath {
+internal enum PerfTestSocketPath {
   static func unique() -> String {
-    let pid: Int32
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      pid = Int32(getpid())
-    #else
-      pid = 0
-    #endif
     let suffix = UInt32.random(in: 100_000...999_999)
-    return "/tmp/serena-perf-insp-\(pid)-\(suffix).sock"
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let pid = Int32(getpid())
+      return "/tmp/serena-perf-insp-\(pid)-\(suffix).sock"
+    #elseif os(Windows)
+      let pid = Int32(truncatingIfNeeded: GetCurrentProcessId())
+      return "\(Self.windowsTempDir())\\serena-perf-\(pid)-\(suffix).sock"
+    #else
+      return "/tmp/serena-perf-insp-0-\(suffix).sock"
+    #endif
   }
+
+  #if os(Windows)
+    internal static func windowsTempDir() -> String {
+      var buffer = [WCHAR](repeating: 0, count: 512)
+      let written = buffer.withUnsafeMutableBufferPointer { buf in
+        guard let base = buf.baseAddress else { return DWORD(0) }
+        return unsafe GetTempPathW(DWORD(buf.count), base)
+      }
+      if written > 0 && written < DWORD(buffer.count) {
+        var dir = String(decoding: buffer[0..<Int(written)], as: UTF16.self)
+        while dir.count > 3 && (dir.hasSuffix("\\") || dir.hasSuffix("/")) {
+          dir.removeLast()
+        }
+        return dir
+      }
+      return "."
+    }
+  #endif
 }
 
 @Suite("SerenaInspector perf.metrics RPC")

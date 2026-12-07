@@ -6,6 +6,8 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif os(Windows)
+  private import WinSDK
 #endif
 
 /// `@safe` 4-tier path discovery and loader for `libSDL3` (explicit override, bundled static,
@@ -213,6 +215,20 @@ internal enum SDL3LibraryDiscovery {
       return name.withCString { cName in
         guard let ptr = unsafe getenv(cName) else { return nil }
         return unsafe String(cString: ptr)
+      }
+    #elseif os(Windows)
+      guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+      return name.withCString(encodedAs: UTF16.self) { wideName in
+        let required = unsafe GetEnvironmentVariableW(wideName, nil, 0)
+        guard required > 0 else { return nil }
+        var buffer = [WCHAR](repeating: 0, count: Int(required))
+        let written = buffer.withUnsafeMutableBufferPointer { buf in
+          guard let base = buf.baseAddress else { return DWORD(0) }
+          return unsafe GetEnvironmentVariableW(wideName, base, DWORD(buf.count))
+        }
+        guard written < DWORD(buffer.count) else { return nil }
+        if written == 0 && GetLastError() != 0 { return nil }
+        return String(decoding: buffer[0..<Int(written)], as: UTF16.self)
       }
     #else
       return nil

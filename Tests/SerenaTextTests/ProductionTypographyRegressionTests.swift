@@ -16,67 +16,69 @@ import Testing
 struct ProductionTypographyRegressionTests {
   // MARK: - Blockers 1, 2, & 7: Readdir Refills, File Bounds, Corrupt TTF, & Non-Blocking FIFO
 
-  @Test(
-    "Blocker 1, 2, & 7: 600-entry directory scan, fileTooLarge, parseFailed, and non-blocking FIFO"
-  )
-  func largeDirectoryScanAndFileReadErrors() throws {
-    let tempRoot = "/tmp/serena-p7-reg-scan-\(RegressionPOSIX.pid())"
-    RegressionPOSIX.removeDir(tempRoot, fileCount: 600)
-    defer { RegressionPOSIX.removeDir(tempRoot, fileCount: 600) }
+  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    @Test(
+      "Blocker 1, 2, & 7: 600-entry directory scan, fileTooLarge, parseFailed, and non-blocking FIFO"
+    )
+    func largeDirectoryScanAndFileReadErrors() throws {
+      let tempRoot = "/tmp/serena-p7-reg-scan-\(RegressionPOSIX.pid())"
+      RegressionPOSIX.removeDir(tempRoot, fileCount: 600)
+      defer { RegressionPOSIX.removeDir(tempRoot, fileCount: 600) }
 
-    try RegressionPOSIX.makeDir(tempRoot)
-    for idx in 0..<600 {
-      try RegressionPOSIX.writeFile(
-        [0x00, 0x01, 0x00, 0x00],
-        at: "\(tempRoot)/font_\(idx).ttf"
+      try RegressionPOSIX.makeDir(tempRoot)
+      for idx in 0..<600 {
+        try RegressionPOSIX.writeFile(
+          [0x00, 0x01, 0x00, 0x00],
+          at: "\(tempRoot)/font_\(idx).ttf"
+        )
+      }
+
+      // 600 entries force multiple readdir() buffer refills with variable-length d_reclen records.
+      let allFound = FontDiscovery.listSystemFontFiles(
+        in: [tempRoot], limit: 700, maxDepth: 1, maxEntries: 1_024
       )
-    }
+      #expect(allFound.count == 600)
+      #expect(Set(allFound).count == 600)
 
-    // 600 entries force multiple readdir() buffer refills with variable-length d_reclen records.
-    let allFound = FontDiscovery.listSystemFontFiles(
-      in: [tempRoot], limit: 700, maxDepth: 1, maxEntries: 1_024
-    )
-    #expect(allFound.count == 600)
-    #expect(Set(allFound).count == 600)
+      let capped = FontDiscovery.listSystemFontFiles(
+        in: [tempRoot], limit: 25, maxDepth: 1, maxEntries: 1_024
+      )
+      #expect(capped.count == 25)
 
-    let capped = FontDiscovery.listSystemFontFiles(
-      in: [tempRoot], limit: 25, maxDepth: 1, maxEntries: 1_024
-    )
-    #expect(capped.count == 25)
+      // maxBytes <= 0 and size > maxBytes both throw .fileTooLarge cleanly.
+      let samplePath = "\(tempRoot)/font_0.ttf"
+      #expect(throws: FontDiscoveryError.fileTooLarge(path: samplePath, maxBytes: 0)) {
+        _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: samplePath, maxBytes: 0)
+      }
+      #expect(throws: FontDiscoveryError.fileTooLarge(path: samplePath, maxBytes: 0)) {
+        _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: samplePath, maxBytes: -10)
+      }
+      let bigPath = "\(tempRoot)/oversized.ttf"
+      try RegressionPOSIX.writeFile([UInt8](repeating: 0x41, count: 64), at: bigPath)
+      #expect(throws: FontDiscoveryError.fileTooLarge(path: bigPath, maxBytes: 16)) {
+        _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: bigPath, maxBytes: 16)
+      }
 
-    // maxBytes <= 0 and size > maxBytes both throw .fileTooLarge cleanly.
-    let samplePath = "\(tempRoot)/font_0.ttf"
-    #expect(throws: FontDiscoveryError.fileTooLarge(path: samplePath, maxBytes: 0)) {
-      _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: samplePath, maxBytes: 0)
-    }
-    #expect(throws: FontDiscoveryError.fileTooLarge(path: samplePath, maxBytes: 0)) {
-      _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: samplePath, maxBytes: -10)
-    }
-    let bigPath = "\(tempRoot)/oversized.ttf"
-    try RegressionPOSIX.writeFile([UInt8](repeating: 0x41, count: 64), at: bigPath)
-    #expect(throws: FontDiscoveryError.fileTooLarge(path: bigPath, maxBytes: 16)) {
-      _ = try POSIXFontDirectoryScanner.readRegularFileBytes(at: bigPath, maxBytes: 16)
-    }
+      // Corrupt non-SFNT regular file throws .parseFailed.
+      let corruptPath = "\(tempRoot)/corrupt.ttf"
+      try RegressionPOSIX.writeFile(
+        [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02, 0x03], at: corruptPath)
+      var sawParseError = false
+      do {
+        _ = try FontDiscovery.loadFace(atPath: corruptPath)
+      } catch FontDiscoveryError.parseFailed {
+        sawParseError = true
+      }
+      #expect(sawParseError)
 
-    // Corrupt non-SFNT regular file throws .parseFailed.
-    let corruptPath = "\(tempRoot)/corrupt.ttf"
-    try RegressionPOSIX.writeFile(
-      [0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02, 0x03], at: corruptPath)
-    var sawParseError = false
-    do {
-      _ = try FontDiscovery.loadFace(atPath: corruptPath)
-    } catch FontDiscoveryError.parseFailed {
-      sawParseError = true
+      // Opening a FIFO with O_NONBLOCK must reject immediately via fstat as .notRegularFile.
+      let fifoPath = "\(tempRoot)/pipe.fifo"
+      try RegressionPOSIX.makeFIFO(at: fifoPath)
+      #expect(throws: FontDiscoveryError.notRegularFile(path: fifoPath)) {
+        _ = try FontDiscovery.loadFace(atPath: fifoPath)
+      }
     }
-    #expect(sawParseError)
-
-    // Opening a FIFO with O_NONBLOCK must reject immediately via fstat as .notRegularFile.
-    let fifoPath = "\(tempRoot)/pipe.fifo"
-    try RegressionPOSIX.makeFIFO(at: fifoPath)
-    #expect(throws: FontDiscoveryError.notRegularFile(path: fifoPath)) {
-      _ = try FontDiscovery.loadFace(atPath: fifoPath)
-    }
-  }
+  #endif
 
   // MARK: - Blocker 3: Fontconfig Injection & Non-Generic Fallback Hijacking
 

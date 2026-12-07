@@ -66,10 +66,10 @@ public enum POSIXFontDirectoryScanner {
   ) -> [String] {
     let clampedLimit = max(limit, 0)
     guard clampedLimit > 0 else { return [] }
-    let clampedDepth = min(max(maxDepth, 0), 16)
-    let clampedEntries = min(max(maxEntries, 1), 65_536)
 
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let clampedDepth = min(max(maxDepth, 0), 16)
+      let clampedEntries = min(max(maxEntries, 1), 65_536)
       var results: [String] = []
       var visitedDirs: Set<DirectoryIdentity> = []
       var stack: [(path: String, depth: Int)] = []

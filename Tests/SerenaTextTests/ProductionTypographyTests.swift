@@ -307,51 +307,53 @@ extension ProductionTypographyTests {
       _ = try FontDiscovery.loadFace(atPath: "/nonexistent/serena-missing-font.ttf")
     }
 
-    // Bounded real-directory scan using a temporary directory with nested .ttf + symlink cycle!
-    let tempRoot = "/tmp/serena-font-discovery-test-\(POSIXTestFS.pid())"
-    POSIXTestFS.removeTree(tempRoot)
-    defer { POSIXTestFS.removeTree(tempRoot) }
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+      // Bounded real-directory scan using a temporary directory with nested .ttf + symlink cycle!
+      let tempRoot = "/tmp/serena-font-discovery-test-\(POSIXTestFS.pid())"
+      POSIXTestFS.removeTree(tempRoot)
+      defer { POSIXTestFS.removeTree(tempRoot) }
 
-    try POSIXTestFS.makeDir(tempRoot)
-    try POSIXTestFS.makeDir("\(tempRoot)/sub")
-    try POSIXTestFS.makeDir("\(tempRoot)/sub/deep")
-    let sampleTTF = makeSingleGlyphTTFBytes(family: "DiscoveredFont", scalar: 0x41)
-    try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/Alpha-Regular.ttf")
-    try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/sub/Beta-Bold.ttf")
-    try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/sub/deep/Gamma.ttf")
-    try POSIXTestFS.writeFile([0x01, 0x02], at: "\(tempRoot)/ignored.txt")
-    POSIXTestFS.makeSymlink(target: tempRoot, linkPath: "\(tempRoot)/sub/loop")
+      try POSIXTestFS.makeDir(tempRoot)
+      try POSIXTestFS.makeDir("\(tempRoot)/sub")
+      try POSIXTestFS.makeDir("\(tempRoot)/sub/deep")
+      let sampleTTF = makeSingleGlyphTTFBytes(family: "DiscoveredFont", scalar: 0x41)
+      try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/Alpha-Regular.ttf")
+      try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/sub/Beta-Bold.ttf")
+      try POSIXTestFS.writeFile(sampleTTF, at: "\(tempRoot)/sub/deep/Gamma.ttf")
+      try POSIXTestFS.writeFile([0x01, 0x02], at: "\(tempRoot)/ignored.txt")
+      POSIXTestFS.makeSymlink(target: tempRoot, linkPath: "\(tempRoot)/sub/loop")
 
-    // Verify bounded limit, bounded depth, symlink loop termination, and .ttf filtering.
-    let depthZero = FontDiscovery.listSystemFontFiles(
-      in: [tempRoot], limit: 16, maxDepth: 0, maxEntries: 128
-    )
-    #expect(depthZero == ["\(tempRoot)/Alpha-Regular.ttf"])
+      // Verify bounded limit, bounded depth, symlink loop termination, and .ttf filtering.
+      let depthZero = FontDiscovery.listSystemFontFiles(
+        in: [tempRoot], limit: 16, maxDepth: 0, maxEntries: 128
+      )
+      #expect(depthZero == ["\(tempRoot)/Alpha-Regular.ttf"])
 
-    let limited = FontDiscovery.listSystemFontFiles(
-      in: [tempRoot], limit: 2, maxDepth: 4, maxEntries: 128
-    )
-    #expect(limited.count == 2)
+      let limited = FontDiscovery.listSystemFontFiles(
+        in: [tempRoot], limit: 2, maxDepth: 4, maxEntries: 128
+      )
+      #expect(limited.count == 2)
 
-    let allFound = FontDiscovery.listSystemFontFiles(
-      in: [tempRoot], limit: 32, maxDepth: 4, maxEntries: 128
-    )
-    #expect(allFound.count == 3)
-    #expect(allFound.allSatisfy { $0.hasSuffix(".ttf") })
+      let allFound = FontDiscovery.listSystemFontFiles(
+        in: [tempRoot], limit: 32, maxDepth: 4, maxEntries: 128
+      )
+      #expect(allFound.count == 3)
+      #expect(allFound.allSatisfy { $0.hasSuffix(".ttf") })
 
-    // Verify family discovery + POSIX open/read/close loadFace parsing!
-    let foundPath = try #require(
-      FontDiscovery.discoverSystemFontPath(family: "Beta", in: [tempRoot])
-    )
-    #expect(foundPath == "\(tempRoot)/sub/Beta-Bold.ttf")
-    let loadedFace = try FontDiscovery.loadFace(atPath: foundPath)
-    #expect(loadedFace.familyName == "DiscoveredFont")
-    #expect(loadedFace.glyphID(for: "A") == 1)
+      // Verify family discovery + POSIX open/read/close loadFace parsing!
+      let foundPath = try #require(
+        FontDiscovery.discoverSystemFontPath(family: "Beta", in: [tempRoot])
+      )
+      #expect(foundPath == "\(tempRoot)/sub/Beta-Bold.ttf")
+      let loadedFace = try FontDiscovery.loadFace(atPath: foundPath)
+      #expect(loadedFace.familyName == "DiscoveredFont")
+      #expect(loadedFace.glyphID(for: "A") == 1)
 
-    // Loading a directory path throws .notRegularFile cleanly.
-    #expect(throws: FontDiscoveryError.notRegularFile(path: tempRoot)) {
-      _ = try FontDiscovery.loadFace(atPath: tempRoot)
-    }
+      // Loading a directory path throws .notRegularFile cleanly.
+      #expect(throws: FontDiscoveryError.notRegularFile(path: tempRoot)) {
+        _ = try FontDiscovery.loadFace(atPath: tempRoot)
+      }
+    #endif
 
     // FontconfigDynamicLoader handles missing library cleanly and never crashes on system probe.
     let missingFC = FontconfigDynamicLoader(candidatePaths: ["/nonexistent/libfontconfig.so.99"])

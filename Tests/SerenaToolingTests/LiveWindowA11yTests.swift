@@ -86,7 +86,7 @@ struct LiveWindowA11yTests {
       accessKitDriver: driver,
       onReady: { controller, _ in
         let mock = try #require(hostBox.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         #expect(mock.presentCount == 1)
         #expect(driver.hasActionCallback)
 
@@ -150,7 +150,7 @@ struct LiveWindowA11yTests {
       onReady: { controller, socketPath in
         let path = try #require(socketPath)
         let mock = try #require(hostBox.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
 
         let beforeFocus = mock.presentCount
         let focus = AccessKitIncomingAction(targetID: ids.textFieldID, action: .focus)
@@ -254,7 +254,7 @@ struct LiveWindowA11yTests {
       accessKitDriver: redrawDriver,
       onReady: { controller, _ in
         let mock = try #require(redrawHost.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let baseline = mock.presentCount
         mock.requestRedraw()
         try await LiveTestHelpers.waitUntil { mock.presentCount > baseline }
@@ -295,7 +295,7 @@ struct LiveWindowA11yTests {
       accessKitDriver: driver,
       onReady: { _, _ in
         let mock = try #require(hostBox.withLock { $0 })
-        try await LiveTestHelpers.waitUntil { mock.waitCallCount >= 1 }
+        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= 1 }
         let beforeBurst = mock.presentCount
         await Task.detached {
           for _ in 0..<3 {
@@ -312,9 +312,9 @@ struct LiveWindowA11yTests {
           if await { @AppActor in model.count }() == 3 { break }
           try await Task.sleep(for: .milliseconds(5))
         }
-        let waitsAfterBurst = mock.waitCallCount
+        let waitsAfterBurst = mock.idleWaitCallCount
         try await LiveTestHelpers.waitUntil {
-          mock.presentCount > beforeBurst && mock.waitCallCount > waitsAfterBurst
+          mock.presentCount > beforeBurst && mock.idleWaitCallCount > waitsAfterBurst
         }
         #expect(await { @AppActor in model.count }() == 3)
         mock.enqueueSynthetic(.closeRequested)

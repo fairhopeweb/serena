@@ -8,6 +8,8 @@ internal import NIOCore
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif os(Windows)
+  private import WinSDK
 #endif
 
 /// Framing errors raised when a peer sends an oversized, non-UTF-8, or newline-injected frame.
@@ -41,6 +43,32 @@ internal enum POSIXSocketSupport {
         return .socket
       }
       return .nonSocket
+    #elseif os(Windows)
+      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
+        unsafe GetFileAttributesW(wide)
+      }
+      if attrs == INVALID_FILE_ATTRIBUTES {
+        let code = GetLastError()
+        if code == DWORD(ERROR_FILE_NOT_FOUND) || code == DWORD(ERROR_PATH_NOT_FOUND) {
+          return .missing
+        }
+        return .failed(Int32(truncatingIfNeeded: code))
+      }
+      let isReparse = (attrs & DWORD(FILE_ATTRIBUTE_REPARSE_POINT)) != 0
+      let isDir = (attrs & DWORD(FILE_ATTRIBUTE_DIRECTORY)) != 0
+      if isReparse && !isDir {
+        var findData = WIN32_FIND_DATAW()
+        let rawHandle = path.withCString(encodedAs: UTF16.self) { wide in
+          unsafe FindFirstFileW(wide, &findData)
+        }
+        if let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE {
+          _ = unsafe FindClose(handle)
+          if findData.dwReserved0 == DWORD(0x8000_0023) {
+            return .socket
+          }
+        }
+      }
+      return .nonSocket
     #else
       return .missing
     #endif
@@ -67,6 +95,19 @@ internal enum POSIXSocketSupport {
             throw .unixSocketCleanupFailed(path: path, errno: code)
           }
         }
+      #elseif os(Windows)
+        let ok = path.withCString(encodedAs: UTF16.self) { wide in
+          unsafe DeleteFileW(wide)
+        }
+        if !ok {
+          let code = GetLastError()
+          if code != DWORD(ERROR_FILE_NOT_FOUND) {
+            throw .unixSocketCleanupFailed(
+              path: path,
+              errno: Int32(truncatingIfNeeded: code)
+            )
+          }
+        }
       #endif
     }
   }
@@ -76,6 +117,10 @@ internal enum POSIXSocketSupport {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       _ = path.withCString { pointer in
         unsafe unlink(pointer)
+      }
+    #elseif os(Windows)
+      _ = path.withCString(encodedAs: UTF16.self) { wide in
+        unsafe DeleteFileW(wide)
       }
     #endif
   }
