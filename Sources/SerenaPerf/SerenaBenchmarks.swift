@@ -330,12 +330,14 @@ extension SerenaBenchmarks {
 
   private static func foldInstances(_ span: Span<GPUInstance>) -> UInt64 {
     var hash = UInt64(span.count)
-    for i in span.indices {
+    var i = 0
+    while i < span.count {
       let inst = span[i]
       let rx = UInt64(inst.rect.x.bitPattern)
       let ry = UInt64(inst.rect.y.bitPattern)
       let fa = UInt64(inst.fill.w.bitPattern)
       hash = (hash &* 0x9E37_79B9_7F4A_7C15) ^ rx ^ (ry << 17) ^ (fa << 33)
+      i &+= 1
     }
     return hash
   }

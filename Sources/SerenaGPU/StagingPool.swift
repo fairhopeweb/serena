@@ -419,23 +419,27 @@ package struct StagingPool: ~Copyable {
   }
 
   private mutating func acquireSpace(size: Int, alignment: Int) -> (chunkIndex: Int, offset: Int) {
-    for idx in 0..<active.count {
-      if let aligned = Self.alignUpChecked(active[idx].used, to: alignment) {
+    var activeIdx = 0
+    while activeIdx < active.count {
+      if let aligned = Self.alignUpChecked(active[activeIdx].used, to: alignment) {
         let (nextUsed, overflow) = aligned.addingReportingOverflow(size)
-        if !overflow && nextUsed <= active[idx].capacity {
-          active[idx].used = nextUsed
-          return (idx, aligned)
+        if !overflow && nextUsed <= active[activeIdx].capacity {
+          active[activeIdx].used = nextUsed
+          return (activeIdx, aligned)
         }
       }
+      activeIdx &+= 1
     }
     var bestFreeIndex: Int?
     var bestCapacity = Int.max
-    for idx in 0..<free.count {
-      let cap = free[idx].capacity
+    var freeIdx = 0
+    while freeIdx < free.count {
+      let cap = free[freeIdx].capacity
       if cap >= size && cap < bestCapacity {
         bestCapacity = cap
-        bestFreeIndex = idx
+        bestFreeIndex = freeIdx
       }
+      freeIdx &+= 1
     }
     if let freeIdx = bestFreeIndex {
       if freeIdx != free.count - 1 {

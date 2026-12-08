@@ -123,8 +123,10 @@ extension MotionScene {
   internal mutating func reconcileSettledPresence() {
     pendingUnmounts.removeAll()
     let eventCount = store.settledEventCount
-    for i in 0..<eventCount {
+    var i = 0
+    while i < eventCount {
       let event = store.settledEvent(at: i)
+      i &+= 1
       guard event.property == .presence, let rawSlot = slotByID[event.node] else {
         continue
       }
@@ -146,8 +148,10 @@ extension MotionScene {
     }
     store.clearSettledEvents()
 
-    for i in 0..<pendingUnmounts.count {
-      unmount(slot: Int(pendingUnmounts[i]))
+    var unmountIdx = 0
+    while unmountIdx < pendingUnmounts.count {
+      unmount(slot: Int(pendingUnmounts[unmountIdx]))
+      unmountIdx &+= 1
     }
     pendingUnmounts.removeAll()
   }

@@ -353,50 +353,5 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $scratch = "C:\serena-win-tests"
-          $swiftDir = Split-Path -Parent (Get-Command swift.exe).Source
-          $toolchainRoot = Split-Path -Parent (Split-Path -Parent $swiftDir)
-          $helper = Get-ChildItem -Path $toolchainRoot -Recurse -Filter "swiftpm-testing-helper.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          $targets = @(
-            "SerenaCoreTests", "SerenaLayoutTests", "SerenaMotionTests",
-            "SerenaRenderTests", "SerenaRefTests", "SerenaTextTests",
-            "SerenaImageTests", "SerenaEditTests", "SerenaA11yTests",
-            "SerenaRuntimeTests", "SerenaHostTests", "SerenaUITests"
-          )
-          $executed = 0
-          foreach ($t in $targets) {
-            Write-Host "=== Building & running $t ==="
-            swift build --jobs 2 --scratch-path $scratch --disable-default-traits --target $t
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $productsDir = Join-Path $scratch "out\Products\Debug"
-            $runner = Get-ChildItem -Path $productsDir -Recurse -Filter "$t-test-runner.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($runner) {
-              & $runner.FullName
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $executed++
-              continue
-            }
-            $bundle = Get-ChildItem -Path $productsDir -Recurse -Filter "$t.xctest" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($bundle -and $helper) {
-              $bundleBin = if (Test-Path (Join-Path $bundle.FullName "$t.dll")) {
-                Join-Path $bundle.FullName "$t.dll"
-              } elseif (Test-Path (Join-Path $bundle.FullName "$t.exe")) {
-                Join-Path $bundle.FullName "$t.exe"
-              } else {
-                $bundle.FullName
-              }
-              & $helper.FullName --test-bundle-path $bundleBin --testing-library swift-testing
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $executed++
-              continue
-            }
-            Write-Error "Failed to locate executable test runner or bundle for $t under $productsDir"
-            Get-ChildItem -Path $productsDir -Recurse -Depth 2 | Select-Object FullName
-            exit 1
-          }
-          if ($executed -ne $targets.Count) {
-            Write-Error "Expected $($targets.Count) Windows test suites to execute, ran $executed"
-            exit 1
-          }
-          Write-Host "All $executed Windows core Swift Testing suites executed and passed!"
+          swift test --jobs 2 --disable-xctest --scratch-path C:\serena-win-tests --disable-default-traits -Xswiftc -gnone --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaTextTests|SerenaImageTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

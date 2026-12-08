@@ -276,8 +276,12 @@ public struct MotionScene: ~Copyable, Sendable {
 
   /// Zero-allocation visitor iterating every mounted `PresentedNode`.
   public func forEachPresentedNode(_ body: (PresentedNode) -> Void) {
-    for i in 0..<records.count where records[i].alive != 0 {
-      body(resolvePresented(slot: i))
+    var i = 0
+    while i < records.count {
+      if records[i].alive != 0 {
+        body(resolvePresented(slot: i))
+      }
+      i &+= 1
     }
   }
 
