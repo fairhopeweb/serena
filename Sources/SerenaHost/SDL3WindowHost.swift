@@ -1,7 +1,7 @@
 import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
-public final class SDL3WindowHost: LiveWindowHost, Sendable {
+public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   internal static let maxDrainBatchCount = 4_096
 
   internal struct ActiveLease: Sendable {
@@ -157,6 +157,39 @@ public final class SDL3WindowHost: LiveWindowHost, Sendable {
       )
       decodedEvents.append(contentsOf: routed)
     }
+    if !isCloseRequested() {
+      sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+      if Self.shouldRefreshClipboard(for: decodedEvents) {
+        sdlClipboard.refreshFromOSOnMainThread(driver: lease.driver)
+      }
+    }
+    return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
+  }
+
+  package var hasBufferedEvents: Bool {
+    guard
+      let windowID = state.withLock({ current -> UInt32? in
+        guard current.windowState.isOpen && !current.closeRequested else { return nil }
+        if !current.syntheticQueue.isEmpty { return 0 }
+        return current.windowID
+      })
+    else {
+      return false
+    }
+    if windowID == 0 {
+      return true
+    }
+    return SDL3EventRouter.shared.inboxCount(forWindowID: windowID) > 0
+  }
+
+  package func drainBufferedEvents() -> [HostEvent] {
+    guard let lease = beginEventPump() else { return [] }
+    defer { endEventPump() }
+    sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
+    let decodedEvents = SDL3EventRouter.shared.drainInbox(
+      forWindowID: lease.windowID,
+      maxCount: Self.maxDrainBatchCount
+    )
     if !isCloseRequested() {
       sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
       if Self.shouldRefreshClipboard(for: decodedEvents) {

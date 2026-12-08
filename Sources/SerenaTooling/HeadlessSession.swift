@@ -2,78 +2,10 @@ private import SerenaA11y
 public import SerenaCore
 public import SerenaHost
 public import SerenaLayout
-public import SerenaMotion
+private import SerenaMotion
 public import SerenaRef
 public import SerenaRuntime
 public import SerenaUI
-
-/// Structured motion-audit report returned by `HeadlessSession.recordTrace(for:fps:)`.
-public struct MotionAuditReport: Sendable, Equatable {
-  public let jsonl: String
-  public let maxVelocityJump: Double
-  public let hasHitch: Bool
-  public let frameCount: Int
-  public let fps: Double
-  public let durationSeconds: Double
-  public let maxFrameDelta: Double
-
-  private let trace: MotionTrace
-  private let keyToNodeID: [String: NodeID]
-
-  internal init(
-    trace: MotionTrace,
-    keyToNodeID: [String: NodeID],
-    maxVelocityJump: Double,
-    hasHitch: Bool,
-    fps: Double,
-    durationSeconds: Double
-  ) {
-    self.trace = trace
-    self.keyToNodeID = keyToNodeID
-    self.jsonl = trace.toJSONL()
-    self.maxVelocityJump = maxVelocityJump
-    self.hasHitch = hasHitch
-    self.frameCount = trace.frameCount
-    self.fps = fps
-    self.durationSeconds = durationSeconds
-    self.maxFrameDelta = trace.maxFrameDelta()
-  }
-
-  public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.jsonl == rhs.jsonl
-      && lhs.maxVelocityJump == rhs.maxVelocityJump
-      && lhs.hasHitch == rhs.hasHitch
-      && lhs.frameCount == rhs.frameCount
-      && lhs.fps == rhs.fps
-      && lhs.durationSeconds == rhs.durationSeconds
-      && lhs.maxFrameDelta == rhs.maxFrameDelta
-  }
-
-  /// Largest observed velocity jump for the node matching author `id` across `property`
-  /// (or across all tracked frame properties when `property` is `nil`).
-  public func maxVelocityJump(id key: String, property: MotionProperty? = nil) -> Double {
-    guard let nodeID = keyToNodeID[key] else { return 0.0 }
-    return maxVelocityJump(nodeID: nodeID, property: property)
-  }
-
-  /// Largest observed velocity jump for `nodeID` across `property` (or all tracked properties).
-  public func maxVelocityJump(nodeID: NodeID, property: MotionProperty? = nil) -> Double {
-    if let property {
-      return trace.maxVelocityJump(node: nodeID.motionID, property: property)
-    }
-    var worst = 0.0
-    for prop in Self.trackedProperties {
-      let jump = trace.maxVelocityJump(node: nodeID.motionID, property: prop)
-      if !jump.isFinite { return .infinity }
-      worst = max(worst, jump)
-    }
-    return worst
-  }
-
-  internal static let trackedProperties: [MotionProperty] = [
-    .x, .y, .width, .height, .opacity, .scale, .rotation, .blur,
-  ]
-}
 
 /// Deterministic `@AppActor` verification and `Swift Testing` harness driving `SerenaAppHost`
 /// with a `VirtualClock` across both `@AppActor` and `@RenderActor`.
@@ -102,20 +34,32 @@ public final class HeadlessSession<Root: View> {
     preferNativeWebGPU: Bool = false,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
+    applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
     root: () -> Root
   ) async throws {
+    var resolvedTheme = theme
+    var resolvedReducedMotion = reducedMotion
+    if let applyEnvironment {
+      var preview = EnvironmentValues(theme: theme, reducedMotion: reducedMotion)
+      applyEnvironment(&preview)
+      resolvedTheme = preview.theme
+      resolvedReducedMotion = preview.reducedMotion
+    }
     let createdHost = await SerenaAppHost.start(
       root: root(),
       width: width,
       height: height,
       scale: scale,
-      theme: theme,
-      reducedMotion: reducedMotion,
+      theme: resolvedTheme,
+      reducedMotion: resolvedReducedMotion,
       clock: clock,
       preferNativeWebGPU: preferNativeWebGPU,
       traceLaunch: traceLaunch,
       traceHz: traceHz
     )
+    if let applyEnvironment {
+      createdHost.applySceneEnvironment(applyEnvironment)
+    }
     self.host = createdHost
     _ = try await createdHost.commitAndRender(at: clock.now.seconds, recordTrace: false)
   }
@@ -127,6 +71,7 @@ public final class HeadlessSession<Root: View> {
     theme: Theme = .light,
     reducedMotion: Bool = false,
     clock: VirtualClock = VirtualClock(),
+    applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
     root: () -> Root
   ) async throws {
     try await self.init(
@@ -136,6 +81,7 @@ public final class HeadlessSession<Root: View> {
       theme: theme,
       reducedMotion: reducedMotion,
       clock: clock,
+      applyEnvironment: applyEnvironment,
       root: root
     )
   }

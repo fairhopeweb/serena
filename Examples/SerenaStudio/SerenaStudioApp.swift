@@ -1,16 +1,9 @@
 import ArgumentParser
-import Logging
 import Serena
 import SerenaInspector
 import SerenaTooling
 
-@main
-struct SerenaStudioApp: ParsableCommand {
-  static let configuration = CommandConfiguration(
-    commandName: "serena-studio",
-    abstract: "Serena Studio interactive workbench with live Git and SwiftNIO loopback telemetry."
-  )
-
+struct StudioOptions: ParsableArguments, Sendable {
   @Flag(
     name: .customLong("live-git"),
     help: "Probe live local Git repository state and the SwiftNIO loopback health service."
@@ -26,172 +19,147 @@ struct SerenaStudioApp: ParsableCommand {
   )
   var repoPath: String?
 
-  @OptionGroup
-  var launch: SerenaLaunchOptions
-
   mutating func validate() throws {
     if let repoPath, repoPath.isEmpty {
       throw ValidationError("--repo value must not be empty.")
     }
   }
+}
 
-  mutating func run() throws {
-    let cliArgs: CLIArgs
-    do {
-      cliArgs = try launch.toCLIArgs()
-    } catch {
-      throw ValidationError(error.description)
-    }
+@main
+struct SerenaStudioApp: ToolingApp {
+  typealias ExtraOptions = StudioOptions
 
-    SerenaLogging.bootstrapStandardError(defaultLevel: cliArgs.logLevel)
+  static let executableName = "serena-studio"
+  static let abstract =
+    "Serena Studio interactive workbench with live Git and SwiftNIO loopback telemetry."
 
+  let knobs: InspectorKnobStore
+  let gitSnapshot: StudioGitSnapshot
+  let loopbackStatus: StudioLoopbackStatus
+
+  init() {
+    self.knobs = StudioKnobs.makeStore()
+    self.gitSnapshot = .deterministicFixture()
+    self.loopbackStatus = .deterministicFixture()
+  }
+
+  private init(
+    knobs: InspectorKnobStore,
+    gitSnapshot: StudioGitSnapshot,
+    loopbackStatus: StudioLoopbackStatus
+  ) {
+    self.knobs = knobs
+    self.gitSnapshot = gitSnapshot
+    self.loopbackStatus = loopbackStatus
+  }
+
+  static func makeApp(
+    options: StudioOptions,
+    context: ToolingLaunchContext
+  ) async throws -> Self {
     let knobs = StudioKnobs.makeStore()
-    let shouldProbeLive = Self.shouldRunLiveBackends(
-      args: cliArgs,
-      enableLiveServices: enableLiveServices || repoPath != nil
-    )
+    let shouldProbeLive =
+      !context.args.showHelp && !context.args.listScenes
+      && (options.enableLiveServices || options.repoPath != nil || context.isLiveWindowMode)
 
-    let (gitSnapshot, loopbackStatus): (StudioGitSnapshot, StudioLoopbackStatus)
+    let gitSnapshot: StudioGitSnapshot
+    let loopbackStatus: StudioLoopbackStatus
     if shouldProbeLive {
-      let targetRepo = repoPath ?? "."
-      (gitSnapshot, loopbackStatus) = SerenaAppRunner.runStartupStep {
-        await SerenaLogging.withComponent("studio") { _ in
-          let git = await StudioGitService.loadSnapshot(repoPath: targetRepo)
-          let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)
-          return (git, probe)
-        }
+      let targetRepo = options.repoPath ?? "."
+      (gitSnapshot, loopbackStatus) = await SerenaLogging.withComponent("studio") { _ in
+        let git = await StudioGitService.loadSnapshot(repoPath: targetRepo)
+        let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)
+        return (git, probe)
       }
     } else {
       gitSnapshot = .deterministicFixture()
       loopbackStatus = .deterministicFixture()
     }
-
-    let scenes = Self.makeScenes(
-      knobs: knobs,
-      gitSnapshot: gitSnapshot,
-      loopbackStatus: loopbackStatus
-    )
-    do {
-      let result = try SerenaAppRunner.launch(
-        appName: "serena-studio",
-        description: Self.configuration.abstract,
-        scenes: scenes,
-        knobStore: knobs,
-        args: cliArgs
-      )
-      Self.printSummary(
-        result,
-        knobs: knobs,
-        gitSnapshot: gitSnapshot,
-        loopbackStatus: loopbackStatus
-      )
-      if result.exitCode != 0 {
-        throw ExitCode(result.exitCode)
-      }
-    } catch let error as AppRunnerError {
-      Logger.current.error(
-        "SerenaStudio launch failed",
-        error: error,
-        metadata: ["serena.component": "studio"]
-      )
-      throw ExitCode(2)
-    } catch let exitCode as ExitCode {
-      throw exitCode
-    } catch {
-      Logger.current.error(
-        "SerenaStudio failed",
-        error: error,
-        metadata: ["serena.component": "studio"]
-      )
-      throw ExitCode.failure
-    }
+    return Self(knobs: knobs, gitSnapshot: gitSnapshot, loopbackStatus: loopbackStatus)
   }
 
-  private static func makeScenes(
-    knobs: InspectorKnobStore,
-    gitSnapshot: StudioGitSnapshot,
-    loopbackStatus: StudioLoopbackStatus
-  ) -> [AppSceneEntry<StudioView>] {
-    let descriptors: [SceneDescriptor] = [
-      SceneDescriptor(
-        name: "default",
-        description:
-          "SerenaStudio multi-pane IDE workbench with file tree, diff review, and live telemetry"
-      ),
-      SceneDescriptor(
-        name: "diff-review",
-        description: "Split Swift diff review with CodeTokenizer highlighting and repository status"
-      ),
-      SceneDescriptor(
-        name: "markdown-docs",
-        description: "Streaming Markdown architecture runbook rendered with SerenaKit MarkdownView"
-      ),
-      SceneDescriptor(
-        name: "modal-command",
-        description:
-          "Centered ModalDialog command palette overlay with keyboard actions and active toasts"
-      ),
-    ]
-    return descriptors.map { descriptor in
-      let sceneName = descriptor.name
-      return AppSceneEntry(name: sceneName, description: descriptor.description) {
-        let model = StudioModel.preset(
-          for: sceneName,
+  var body: some Scene {
+    let knobs = self.knobs
+    let git = self.gitSnapshot
+    let loopback = self.loopbackStatus
+
+    Window("Serena Studio", width: 1280, height: 800) {
+      StudioView(
+        model: StudioModel.preset(
+          for: "default",
           knobStore: knobs,
-          gitSnapshot: gitSnapshot,
-          loopbackStatus: loopbackStatus
+          gitSnapshot: git,
+          loopbackStatus: loopback
         )
-        return StudioView(model: model)
-      }
+      )
+    }
+    NamedScene(
+      "diff-review",
+      description:
+        "Split Swift diff review with CodeTokenizer highlighting and repository status"
+    ) {
+      StudioView(
+        model: StudioModel.preset(
+          for: "diff-review",
+          knobStore: knobs,
+          gitSnapshot: git,
+          loopbackStatus: loopback
+        )
+      )
+    }
+    NamedScene(
+      "markdown-docs",
+      description:
+        "Streaming Markdown architecture runbook rendered with SerenaKit MarkdownView"
+    ) {
+      StudioView(
+        model: StudioModel.preset(
+          for: "markdown-docs",
+          knobStore: knobs,
+          gitSnapshot: git,
+          loopbackStatus: loopback
+        )
+      )
+    }
+    NamedScene(
+      "modal-command",
+      description:
+        "Centered ModalDialog command palette overlay with keyboard actions and active toasts"
+    ) {
+      StudioView(
+        model: StudioModel.preset(
+          for: "modal-command",
+          knobStore: knobs,
+          gitSnapshot: git,
+          loopbackStatus: loopback
+        )
+      )
     }
   }
 
-  private static func shouldRunLiveBackends(
-    args: CLIArgs,
-    enableLiveServices: Bool
-  ) -> Bool {
-    if args.showHelp || args.listScenes {
-      return false
-    }
-    if enableLiveServices {
-      return true
-    }
-    return args.forceWindow
-      || (args.shouldRunLiveWindow && SDL3DynamicLoader.probe().isAvailable)
-  }
-
-  private static func printSummary(
-    _ result: AppRunResult,
-    knobs: InspectorKnobStore,
-    gitSnapshot: StudioGitSnapshot,
-    loopbackStatus: StudioLoopbackStatus
-  ) {
-    if !result.standardOutput.isEmpty {
-      print(result.standardOutput)
-      return
-    }
+  func formatSummary(for result: AppRunResult) -> String? {
     let sceneLabel = result.sceneName ?? "default"
     let knobIDs = knobs.list().map(\.id).joined(separator: ", ")
-    print("serena-studio completed (scene: \(sceneLabel), knobs: [\(knobIDs)])")
     let gitMode = gitSnapshot.isLive ? "live" : "fixture"
-    print(
-      "git: \(gitSnapshot.repoName)@\(gitSnapshot.branch) (\(gitMode), "
-        + "\(gitSnapshot.changes.count) changes, \(gitSnapshot.recentCommits.count) commits)"
-    )
     let probeMode = loopbackStatus.isLiveProbe ? "live" : "fixture"
-    print(
+    var lines = [
+      "serena-studio completed (scene: \(sceneLabel), knobs: [\(knobIDs)])",
+      "git: \(gitSnapshot.repoName)@\(gitSnapshot.branch) (\(gitMode), "
+        + "\(gitSnapshot.changes.count) changes, \(gitSnapshot.recentCommits.count) commits)",
       "loopback: \(loopbackStatus.endpoint) HTTP \(loopbackStatus.statusCode) "
-        + "(\(loopbackStatus.formattedLatency), \(probeMode))"
-    )
+        + "(\(loopbackStatus.formattedLatency), \(probeMode))",
+    ]
     if !result.writtenFiles.isEmpty {
-      print("artifacts: \(result.writtenFiles.joined(separator: ", "))")
+      lines.append("artifacts: \(result.writtenFiles.joined(separator: ", "))")
     }
     if result.traceFrameCount > 0 {
       let hitchStatus = result.traceHasHitch == true ? "hitch" : "clean"
-      print("trace: \(result.traceFrameCount) frames (\(hitchStatus))")
+      lines.append("trace: \(result.traceFrameCount) frames (\(hitchStatus))")
     }
     if result.appliedHotTokens {
-      print("hot-tokens: applied")
+      lines.append("hot-tokens: applied")
     }
+    return lines.joined(separator: "\n")
   }
 }

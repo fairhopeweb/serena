@@ -70,7 +70,11 @@ struct SerenaInitAndDevTests {
   func scaffoldCounterAndWorkspaceTemplates() throws {
     let root = try DevTestFS.makeTempDir(prefix: "serena-init-test")
     defer { DevTestFS.removeTree(root) }
+    try verifyCounterTemplate(in: root)
+    try verifyWorkspaceTemplate(in: root)
+  }
 
+  private func verifyCounterTemplate(in root: String) throws {
     let counterDir = "\(root)/CounterApp"
     let counterOpts = InitOptions(
       name: "CounterApp",
@@ -93,15 +97,22 @@ struct SerenaInitAndDevTests {
     let swiftVersion = try POSIXFileIO.readUTF8(at: "\(counterDir)/.swift-version")
     #expect(swiftVersion.trimmingPrefix(" ") == "6.4\n")
 
-    let counterMain = try POSIXFileIO.readUTF8(at: "\(counterDir)/Sources/CounterApp/main.swift")
-    #expect(counterMain.contains("import Serena\n"))
-    #expect(counterMain.contains("import SerenaTooling\n"))
-    #expect(!counterMain.contains("SerenaLogging.bootstrapStandardError()"))
-    #expect(counterMain.contains("@AppActor"))
-    #expect(counterMain.contains("@Observable"))
-    #expect(counterMain.contains("@Environment(\\.theme)"))
-    #expect(counterMain.contains("SerenaAppRunner.launch"))
-    #expect(!counterMain.contains("try await"))
+    #expect(!POSIXFileIO.fileExists(at: "\(counterDir)/Sources/CounterApp/main.swift"))
+    let counterApp = try POSIXFileIO.readUTF8(
+      at: "\(counterDir)/Sources/CounterApp/CounterAppApp.swift"
+    )
+    #expect(counterApp.contains("import Serena\n"))
+    #expect(counterApp.contains("import SerenaTooling\n"))
+    #expect(!counterApp.contains("SerenaLogging.bootstrapStandardError()"))
+    #expect(counterApp.contains("@AppActor"))
+    #expect(counterApp.contains("@Observable"))
+    #expect(counterApp.contains("@Environment(\\.theme)"))
+    #expect(counterApp.contains("@main"))
+    #expect(counterApp.contains("struct CounterAppApp: ToolingApp"))
+    #expect(counterApp.contains("static let executableName = \"CounterApp\""))
+    #expect(counterApp.contains("Window(\"CounterApp\""))
+    #expect(!counterApp.contains("static func main("))
+    #expect(!counterApp.contains("try await"))
 
     let tokensText = try POSIXFileIO.readUTF8(at: "\(counterDir)/tokens.json")
     let parsedPatch = try TokenPatch.parse(tokensText)
@@ -112,7 +123,9 @@ struct SerenaInitAndDevTests {
     #expect(readme.contains("swift run"))
     #expect(readme.contains("swift package serena dev"))
     #expect(readme.contains("swift package serena"))
+  }
 
+  private func verifyWorkspaceTemplate(in root: String) throws {
     let workspaceDir = "\(root)/StudioApp"
     let workspaceOpts = try InitOptions.parse([
       "--name", "StudioApp",
@@ -127,18 +140,25 @@ struct SerenaInitAndDevTests {
     #expect(wsManifest.contains(".product(name: \"Serena\", package: \"serena\")"))
     #expect(wsManifest.contains(".product(name: \"SerenaTooling\", package: \"serena\")"))
 
-    let wsMain = try POSIXFileIO.readUTF8(at: "\(workspaceDir)/Sources/StudioApp/main.swift")
-    #expect(wsMain.contains("import Serena\n"))
-    #expect(wsMain.contains("import SerenaTooling\n"))
-    #expect(!wsMain.contains("SerenaLogging.bootstrapStandardError()"))
-    #expect(wsMain.contains("SplitPane"))
-    #expect(wsMain.contains("Card"))
-    #expect(wsMain.contains("Badge"))
-    #expect(wsMain.contains("CodeView"))
-    #expect(wsMain.contains("List"))
-    #expect(wsMain.contains(".preferredTheme("))
-    #expect(wsMain.contains("SerenaAppRunner.launch"))
-    #expect(!wsMain.contains("try await"))
+    #expect(!POSIXFileIO.fileExists(at: "\(workspaceDir)/Sources/StudioApp/main.swift"))
+    let wsApp = try POSIXFileIO.readUTF8(
+      at: "\(workspaceDir)/Sources/StudioApp/StudioAppApp.swift"
+    )
+    #expect(wsApp.contains("import Serena\n"))
+    #expect(wsApp.contains("import SerenaTooling\n"))
+    #expect(!wsApp.contains("SerenaLogging.bootstrapStandardError()"))
+    #expect(wsApp.contains("SplitPane"))
+    #expect(wsApp.contains("Card"))
+    #expect(wsApp.contains("Badge"))
+    #expect(wsApp.contains("CodeView"))
+    #expect(wsApp.contains("List"))
+    #expect(wsApp.contains(".preferredTheme("))
+    #expect(wsApp.contains("@main"))
+    #expect(wsApp.contains("struct StudioAppApp: ToolingApp"))
+    #expect(wsApp.contains("static let executableName = \"StudioApp\""))
+    #expect(wsApp.contains("Window(\"StudioApp\""))
+    #expect(!wsApp.contains("static func main("))
+    #expect(!wsApp.contains("try await"))
   }
 
   @Test("ProjectScaffolder enforces --force protection and rejects unsafe project names")

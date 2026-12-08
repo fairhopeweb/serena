@@ -140,7 +140,7 @@ private enum RegressionFS {
 
 @Suite("Scaffolder, DevRunner & MCP Bridge Regressions")
 struct SerenaDevAndMCPRegressionTests {
-  @Test("Scaffolder escapes paths/identities, prints CLI stdout, and rejects reserved names")
+  @Test("Scaffolder escapes paths/identities, emits @main ToolingApp, and rejects reserved names")
   func scaffolderEscapingReservedNamesAndExistingFile() throws {
     let escaped = ProjectScaffolder.escapeSwiftStringLiteral(
       "a\\b\"c\nd\re\tf\0g\u{2028}h\u{2029}\u{07}"
@@ -162,17 +162,25 @@ struct SerenaDevAndMCPRegressionTests {
     #expect(manifest.contains(".product(name: \"Serena\", package: \"serenadir\")"))
     #expect(manifest.contains(".product(name: \"SerenaTooling\", package: \"serenadir\")"))
 
-    let counterMain = try POSIXFileIO.readUTF8(at: "\(appDir)/Sources/CleanApp/main.swift")
-    #expect(counterMain.contains("import SerenaTooling"))
-    #expect(counterMain.contains("if !result.standardOutput.isEmpty"))
+    #expect(!POSIXFileIO.fileExists(at: "\(appDir)/Sources/CleanApp/main.swift"))
+    let counterApp = try POSIXFileIO.readUTF8(at: "\(appDir)/Sources/CleanApp/CleanAppApp.swift")
+    #expect(counterApp.contains("import SerenaTooling"))
+    #expect(counterApp.contains("@main"))
+    #expect(counterApp.contains("struct CleanAppApp: ToolingApp"))
+    #expect(counterApp.contains("Window(\"CleanApp\""))
 
     let wsDir = "\(root)/CleanWorkspace"
     try ProjectScaffolder.scaffold(
       InitOptions(name: "CleanWorkspace", outputDirectory: wsDir, template: .workspace)
     )
-    let wsMain = try POSIXFileIO.readUTF8(at: "\(wsDir)/Sources/CleanWorkspace/main.swift")
-    #expect(wsMain.contains("import SerenaTooling"))
-    #expect(wsMain.contains("if !result.standardOutput.isEmpty"))
+    #expect(!POSIXFileIO.fileExists(at: "\(wsDir)/Sources/CleanWorkspace/main.swift"))
+    let wsApp = try POSIXFileIO.readUTF8(
+      at: "\(wsDir)/Sources/CleanWorkspace/CleanWorkspaceApp.swift"
+    )
+    #expect(wsApp.contains("import SerenaTooling"))
+    #expect(wsApp.contains("@main"))
+    #expect(wsApp.contains("struct CleanWorkspaceApp: ToolingApp"))
+    #expect(wsApp.contains("Window(\"CleanWorkspace\""))
 
     // Reject existing regular file without --force; allow replacement with --force.
     let existingFile = "\(root)/ExistingFile"
@@ -319,7 +327,9 @@ struct SerenaDevAndMCPRegressionTests {
     #expect(idNotifResp.id == .int(99))
     #expect(idNotifResp.error?.code == JSONRPCError.methodNotFound)
   }
+}
 
+extension SerenaDevAndMCPRegressionTests {
   @Test(
     "ReconnectingMCPInspectorTransport survives cancellation, reconnects on restart, and closes")
   func reconnectingTransportCancellationAndRestart() async throws {

@@ -1,0 +1,284 @@
+internal import SerenaA11y
+internal import SerenaGPU
+internal import SerenaHost
+internal import SerenaRuntime
+
+// MARK: - Decoupled @AppActor & @RenderActor Per-Window Workers
+
+extension DesktopWindowLoop {
+  internal static let offscreenAnimationPaceMilliseconds: Int32 = 8
+  private static let reconfigureRetryBaseMilliseconds: Int32 = 16
+  private static let maxReconfigureRetryMilliseconds: Int32 = 64
+
+  internal static func reconfigureRetryDelayMilliseconds(retryCount: Int) -> Int32 {
+    let step = Int32(max(retryCount, 1))
+    return min(reconfigureRetryBaseMilliseconds * step, maxReconfigureRetryMilliseconds)
+  }
+
+  internal static func shouldStopWindow(_ context: DesktopWindowContext) -> Bool {
+    if context.controller.isStopRequested || context.shellControls.isCloseRequested {
+      return true
+    }
+    if context.controller.isCloseRequested(for: context.windowID) {
+      return true
+    }
+    if let maxFrames = context.options.maxFrames,
+      context.statsStore.framesPresented >= maxFrames
+    {
+      return true
+    }
+    if let maxDuration = context.options.maxDurationSeconds,
+      context.elapsedSeconds() >= maxDuration
+    {
+      return true
+    }
+    return !context.host.windowState.isOpen
+  }
+
+  internal static func runWindowWorkerGroup(
+    context: DesktopWindowContext,
+    workerErrorBox: DesktopErrorBox
+  ) async {
+    do {
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask { try await Self.runAppActorWorker(context: context) }
+        group.addTask { try await Self.runRenderActorWorker(context: context) }
+        try await group.waitForAll()
+      }
+    } catch is CancellationError {
+      // Expected on clean window or session shutdown.
+    } catch {
+      workerErrorBox.storeError(error)
+      context.controller.requestStop()
+    }
+  }
+
+  @AppActor
+  private static func runAppActorWorker(context: DesktopWindowContext) async throws {
+    let initialReadiness = context.appState.queryReadiness()
+    let hasInitialWork =
+      context.appChannel.hasPendingWork || initialReadiness.needsCommit
+      || initialReadiness.needsPresent || (context.a11yBridge?.hasPendingActions ?? false)
+    if hasInitialWork {
+      let initial = context.appChannel.drainPending() ?? DesktopAppWorkBatch(dirtyObserved: true)
+      if try await Self.processAppBatch(initial, context: context) { return }
+    }
+
+    for await _ in context.appChannel.signals {
+      if Task.isCancelled || Self.shouldStopWindow(context) { return }
+      while let batch = context.appChannel.drainPending() {
+        if try await Self.processAppBatch(batch, context: context) { return }
+      }
+    }
+  }
+
+  @AppActor
+  private static func processAppBatch(
+    _ batch: DesktopAppWorkBatch,
+    context: DesktopWindowContext
+  ) async throws -> Bool {
+    if Task.isCancelled || Self.shouldStopWindow(context) { return true }
+    var shouldPresent = false
+    var surfaceResized = false
+
+    if !batch.events.isEmpty {
+      context.statsStore.addEventsDispatched(batch.events.count)
+      let outcome = try await context.appState.dispatchBatch(
+        batch.events, elapsedSeconds: context.elapsedSeconds
+      )
+      if outcome.closeRequested {
+        context.renderChannel.finish()
+        context.shellControls.markCloseRequested()
+        return true
+      }
+      surfaceResized = outcome.surfaceResized
+      shouldPresent = shouldPresent || outcome.needsPresent
+    }
+
+    if let bridge = context.a11yBridge {
+      let actions = bridge.drainPendingActions()
+      if !actions.isEmpty {
+        _ = await context.appState.dispatchAccessibilityActions(actions)
+      }
+    }
+
+    if batch.virtualScrollSyncNeeded {
+      let geom = context.shellControls.geometrySnapshot()
+      if !geom.hasSurfacePaused {
+        await context.appState.syncVirtualScrollIfNeeded()
+      }
+    }
+
+    return await Self.commitAndPublishAppState(
+      shouldPresent: shouldPresent, surfaceResized: surfaceResized, context: context
+    )
+  }
+
+  @AppActor
+  private static func commitAndPublishAppState(
+    shouldPresent initialPresent: Bool,
+    surfaceResized: Bool,
+    context: DesktopWindowContext
+  ) async -> Bool {
+    let readiness = context.appState.queryReadiness()
+    if readiness.isCloseRequested {
+      context.renderChannel.finish()
+      context.shellControls.markCloseRequested()
+      return true
+    }
+
+    var shouldPresent = initialPresent
+    let geom = context.shellControls.geometrySnapshot()
+    let surfaceReady = !geom.hasSurfacePaused && !Self.isSurfacePaused(context.host.windowState)
+    var committedTree: SemanticTree?
+    if surfaceReady {
+      let collectA11y = context.a11yBridge != nil
+      if readiness.needsCommit {
+        committedTree = await context.appState.commitScene(
+          at: context.elapsedSeconds(), collectSemanticTree: collectA11y
+        )
+        shouldPresent = true
+      } else if readiness.hasUnobservedCommit {
+        committedTree = context.appState.consumeUnobservedSemanticTree(
+          collectSemanticTree: collectA11y
+        )
+        shouldPresent = true
+      }
+      if context.appState.consumePendingPresent() {
+        shouldPresent = true
+      }
+    }
+
+    let controls = context.appState.queryShellControls()
+    context.shellControls.publishAppControls(
+      textInputRect: controls.activeTextInputRect,
+      cursorStyle: controls.activeCursorStyle,
+      closeRequested: readiness.isCloseRequested,
+      semanticTree: committedTree
+    )
+
+    if surfaceReady {
+      if surfaceResized {
+        context.shellControls.resetReconfigureRetries()
+        context.renderChannel.requestResizeAndPresent(
+          width: geom.pixelWidth, height: geom.pixelHeight, clearReconfigureRetry: true
+        )
+      } else if shouldPresent {
+        context.renderChannel.requestPresent()
+      }
+    }
+    return false
+  }
+
+  @RenderActor
+  private static func runRenderActorWorker(context: DesktopWindowContext) async throws {
+    let pipeline = context.appState.renderPipeline
+    if pipeline.hasActiveAnimations || context.renderChannel.hasPendingWork {
+      try await Self.drainRenderPresentationBurst(
+        initialTrigger: context.renderChannel.drainPending(),
+        pipeline: pipeline,
+        context: context
+      )
+    }
+
+    for await _ in context.renderChannel.signals {
+      if Task.isCancelled || Self.shouldStopWindow(context) { return }
+      guard let trigger = context.renderChannel.drainPending() else { continue }
+      try await Self.drainRenderPresentationBurst(
+        initialTrigger: trigger, pipeline: pipeline, context: context
+      )
+    }
+  }
+
+  @RenderActor
+  private static func drainRenderPresentationBurst(
+    initialTrigger: DesktopRenderTrigger?,
+    pipeline: RenderPipeline,
+    context: DesktopWindowContext
+  ) async throws {
+    let clock = ContinuousClock()
+    let targetInterval = Duration.milliseconds(Int(Self.offscreenAnimationPaceMilliseconds))
+    var pendingTrigger = initialTrigger
+    while !Task.isCancelled && !Self.shouldStopWindow(context) {
+      let frameStart = clock.now
+      if let trigger = pendingTrigger ?? context.renderChannel.drainPending() {
+        pendingTrigger = nil
+        if trigger.clearReconfigureRetry {
+          context.shellControls.resetReconfigureRetries()
+        }
+        if let size = trigger.pendingResize, context.usedHardwareSurface,
+          size.width >= 1 && size.height >= 1
+        {
+          Self.resizeSurfaceOnRenderActor(
+            pipeline: pipeline, width: size.width, height: size.height
+          )
+        }
+      }
+
+      let ws = context.host.windowState
+      if !ws.isOpen || Self.isSurfacePaused(ws) { return }
+
+      let outcome = try Self.presentSingleRenderFrame(
+        pipeline: pipeline, ws: ws, context: context
+      )
+      if outcome.hitMaxFrames {
+        context.controller.requestStop()
+        return
+      }
+      if pipeline.hasPendingVirtualScrollSync(
+        thresholds: context.appState.virtualScrollThresholdSnapshot()
+      ) {
+        context.appChannel.signalVirtualScrollSync()
+      }
+      if outcome.shouldRetryReconfigure {
+        let delay = Self.reconfigureRetryDelayMilliseconds(retryCount: outcome.retryCount)
+        try? await Task.sleep(for: .milliseconds(Int(delay)))
+        continue
+      }
+      if context.renderChannel.hasPendingWork { continue }
+      if !pipeline.hasActiveAnimations { return }
+      let mode = context.descriptor.presentMode
+      if context.usedHardwareSurface && (mode == .fifo || mode == .fifoRelaxed) {
+        await Task.yield()
+      } else {
+        let elapsed = frameStart.duration(to: clock.now)
+        if elapsed < targetInterval {
+          try? await Task.sleep(for: targetInterval - elapsed)
+        } else {
+          await Task.yield()
+        }
+      }
+    }
+  }
+
+  @RenderActor
+  private static func presentSingleRenderFrame(
+    pipeline: RenderPipeline,
+    ws: WindowState,
+    context: DesktopWindowContext
+  ) throws -> DesktopPresentRecordOutcome {
+    let timestamp = context.elapsedSeconds()
+    let (_, status) = try pipeline.renderAndPresentFrame(at: timestamp, recordTrace: false)
+    context.host.present(
+      framebuffer: HostFramebuffer(
+        width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+      )
+    )
+    return context.shellControls.recordPresentStatus(
+      status,
+      usedHardwareSurface: context.usedHardwareSurface,
+      statsStore: context.statsStore,
+      maxFrames: context.options.maxFrames
+    )
+  }
+
+  @RenderActor
+  internal static func resizeSurfaceOnRenderActor(
+    pipeline: RenderPipeline,
+    width: Int,
+    height: Int
+  ) {
+    guard width >= 1 && height >= 1 else { return }
+    try? pipeline.resizeSurface(width: width, height: height)
+  }
+}

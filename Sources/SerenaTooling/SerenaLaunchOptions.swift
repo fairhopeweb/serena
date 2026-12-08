@@ -197,6 +197,7 @@ extension SerenaLaunchOptions {
       let (w, h) = try Self.parseSize(rawSize)
       result.width = w
       result.height = h
+      result.hasExplicitSize = true
     }
     if let rawScale = try Self.nonEmpty(scale, flag: "--scale") {
       guard let parsed = Float(rawScale), parsed.isFinite && parsed > 0.0 && parsed <= 16.0 else {
@@ -206,6 +207,7 @@ extension SerenaLaunchOptions {
     }
     if let rawTheme = try Self.nonEmpty(theme, flag: "--theme") {
       result.colorScheme = try Self.parseTheme(rawTheme)
+      result.hasExplicitTheme = true
     }
     if let rawFPS = try Self.nonEmpty(fps, flag: "--fps") {
       guard let parsed = Double(rawFPS), parsed.isFinite && parsed > 0.0 && parsed <= 1_000.0 else {
@@ -227,6 +229,7 @@ extension SerenaLaunchOptions {
     }
     if let rawMode = try Self.nonEmpty(presentMode, flag: "--present-mode") {
       result.presentMode = try Self.parsePresentMode(rawMode)
+      result.hasExplicitPresentMode = true
     }
     if let rawLogLevel = try Self.nonEmpty(logLevel, flag: "--log-level") {
       guard let parsed = SerenaLogging.parseLogLevel(rawLogLevel) else {

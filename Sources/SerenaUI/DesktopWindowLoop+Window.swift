@@ -1,0 +1,356 @@
+internal import SerenaA11y
+internal import SerenaGPU
+internal import SerenaHost
+internal import SerenaLayout
+internal import SerenaRuntime
+private import Synchronization
+
+internal struct DesktopAppReadiness: Sendable {
+  let needsCommit: Bool
+  let hasUnobservedCommit: Bool
+  let needsPresent: Bool
+  let isCloseRequested: Bool
+}
+
+internal struct DesktopShellControls: Sendable {
+  let activeTextInputRect: LayoutRect?
+  let activeCursorStyle: CursorStyle
+}
+
+internal struct DesktopBatchOutcome: Sendable {
+  let closeRequested: Bool
+  let surfaceResized: Bool
+  let needsPresent: Bool
+}
+
+/// `@AppActor`-isolated per-window host driver keeping commit tracking and virtual-scroll
+/// thresholds decoupled from the non-generic Thread-0 pump and `@RenderActor` pacer.
+@AppActor
+internal final class DesktopWindowAppState {
+  internal let appHost: SerenaAppHost<AnyView>
+  internal nonisolated let renderPipeline: RenderPipeline
+  private var lastObservedCommitID: UInt64 = 0
+  private nonisolated let virtualScrollThresholds = Mutex<[NodeID: Double]>([:])
+
+  internal init(appHost: SerenaAppHost<AnyView>) {
+    self.appHost = appHost
+    self.renderPipeline = appHost.pipeline
+  }
+
+  internal nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double] {
+    virtualScrollThresholds.withLock { $0 }
+  }
+
+  internal func isUsingHardwareGPU() async -> Bool {
+    await appHost.isUsingHardwareGPU
+  }
+
+  internal func attachWindowSurface(
+    _ descriptor: NativeSurfaceDescriptor,
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode
+  ) async throws {
+    try await appHost.attachWindowSurface(
+      descriptor, width: width, height: height, presentMode: presentMode
+    )
+  }
+
+  internal func clearWakeAndDetachSurface() async {
+    appHost.setOnWakeNeeded(nil)
+    await renderPipeline.setLiveWakeHandler(nil)
+    await appHost.detachWindowSurface()
+  }
+
+  internal func queryReadiness() -> DesktopAppReadiness {
+    DesktopAppReadiness(
+      needsCommit: appHost.needsCommit,
+      hasUnobservedCommit: appHost.session.commitCount != lastObservedCommitID,
+      needsPresent: appHost.needsPresent,
+      isCloseRequested: appHost.isCloseRequested
+    )
+  }
+
+  internal func queryShellControls() -> DesktopShellControls {
+    DesktopShellControls(
+      activeTextInputRect: appHost.activeTextInputRect,
+      activeCursorStyle: appHost.activeCursorStyle
+    )
+  }
+
+  internal func dispatchBatch(
+    _ events: [HostEvent],
+    elapsedSeconds: @escaping @Sendable () -> Double
+  ) async throws -> DesktopBatchOutcome {
+    let coalesced = DesktopWindowLoop.coalesceScrollEvents(events)
+    var closeRequested = false
+    var surfaceResized = false
+    for event in coalesced {
+      try await appHost.dispatch(event, at: elapsedSeconds())
+      switch event {
+      case .closeRequested:
+        closeRequested = true
+      case .resize, .scaleChange:
+        surfaceResized = true
+      default:
+        break
+      }
+    }
+    return DesktopBatchOutcome(
+      closeRequested: closeRequested || appHost.isCloseRequested,
+      surfaceResized: surfaceResized,
+      needsPresent: appHost.needsPresent
+    )
+  }
+
+  internal func dispatchAccessibilityActions(_ actions: [AccessKitIncomingAction]) async -> Int {
+    for action in actions {
+      _ = await appHost.invokeSemanticAction(
+        action.action, on: action.targetID, value: action.stringValue
+      )
+    }
+    return actions.count
+  }
+
+  internal func commitScene(
+    at timestamp: Double,
+    collectSemanticTree: Bool
+  ) async -> SemanticTree? {
+    let commitID = await appHost.commit(at: timestamp)
+    publishVirtualScrollThresholds()
+    let changed = commitID > 0 && commitID != lastObservedCommitID
+    if commitID > 0 {
+      lastObservedCommitID = commitID
+    }
+    return (collectSemanticTree && changed) ? appHost.semanticTree : nil
+  }
+
+  internal func consumeUnobservedSemanticTree(collectSemanticTree: Bool) -> SemanticTree? {
+    let commitID = appHost.session.commitCount
+    guard commitID > 0 && commitID != lastObservedCommitID else { return nil }
+    lastObservedCommitID = commitID
+    publishVirtualScrollThresholds()
+    return collectSemanticTree ? appHost.semanticTree : nil
+  }
+
+  internal func consumePendingPresent() -> Bool {
+    appHost.consumeNeedsPresent()
+  }
+
+  internal func syncVirtualScrollIfNeeded() async {
+    await appHost.syncVirtualScrollOffsetsIfNeeded()
+  }
+
+  private func publishVirtualScrollThresholds() {
+    let next = appHost.virtualScrollSyncThresholds
+    virtualScrollThresholds.withLock { $0 = next }
+  }
+}
+
+/// Immutable, `Sendable` per-window runtime context shared across Thread 0, `@AppActor`, and
+/// `@RenderActor` lanes.
+internal final class DesktopWindowContext: Sendable {
+  let windowID: String
+  let descriptor: WindowSceneDescriptor
+  let host: any LiveWindowHost
+  let appState: DesktopWindowAppState
+  let shellControls: DesktopShellControlStore
+  let appChannel: DesktopAppWorkChannel
+  let renderChannel: DesktopRenderSignalChannel
+  let a11yBridge: DesktopAccessibilityBridge?
+  let controller: DesktopAppController
+  let statsStore: DesktopSessionStatsStore
+  let options: DesktopLaunchOptions
+  let elapsedSeconds: @Sendable () -> Double
+  private let hardwareSurfaceFlag = Mutex(false)
+
+  init(
+    windowID: String,
+    descriptor: WindowSceneDescriptor,
+    host: any LiveWindowHost,
+    appState: DesktopWindowAppState,
+    shellControls: DesktopShellControlStore,
+    appChannel: DesktopAppWorkChannel,
+    renderChannel: DesktopRenderSignalChannel,
+    a11yBridge: DesktopAccessibilityBridge?,
+    controller: DesktopAppController,
+    statsStore: DesktopSessionStatsStore,
+    options: DesktopLaunchOptions,
+    elapsedSeconds: @escaping @Sendable () -> Double
+  ) {
+    self.windowID = windowID
+    self.descriptor = descriptor
+    self.host = host
+    self.appState = appState
+    self.shellControls = shellControls
+    self.appChannel = appChannel
+    self.renderChannel = renderChannel
+    self.a11yBridge = a11yBridge
+    self.controller = controller
+    self.statsStore = statsStore
+    self.options = options
+    self.elapsedSeconds = elapsedSeconds
+  }
+
+  var usedHardwareSurface: Bool {
+    hardwareSurfaceFlag.withLock { $0 }
+  }
+
+  func markHardwareSurfaceAttached() {
+    hardwareSurfaceFlag.withLock { $0 = true }
+    statsStore.markUsedHardwareSurface()
+  }
+
+  func makeHandle() -> DesktopWindowHandle {
+    DesktopWindowHandle(
+      windowID: windowID,
+      controller: controller,
+      host: host,
+      appHost: appState.appHost
+    )
+  }
+}
+
+/// Thread-0-owned mutable state paired with each active `DesktopWindowContext`.
+internal struct DesktopWindowSlot {
+  let context: DesktopWindowContext
+  var shellSync = DesktopShellSyncState()
+  var lastAppliedRevision: UInt64 = 0
+  var lastForwardedWindowRedraw: Bool = false
+  var workersTask: Task<Void, Never>?
+}
+
+// MARK: - Per-Window Startup & Bootstrap
+
+extension DesktopWindowLoop {
+  @AppActor
+  internal static func startWindowAppState(
+    descriptor: WindowSceneDescriptor,
+    width: Int,
+    height: Int,
+    scale: Float,
+    preferNativeWebGPU: Bool,
+    clipboard: any ClipboardStore,
+    appChannel: DesktopAppWorkChannel,
+    renderChannel: DesktopRenderSignalChannel
+  ) async -> (DesktopWindowAppState, Bool) {
+    var previewEnv = EnvironmentValues(theme: descriptor.resolvedTheme())
+    descriptor.applyEnvironment(&previewEnv)
+    let appHost = await SerenaAppHost.start(
+      root: descriptor.makeRoot(),
+      width: width,
+      height: height,
+      scale: scale,
+      theme: previewEnv.theme,
+      reducedMotion: previewEnv.reducedMotion,
+      preferNativeWebGPU: preferNativeWebGPU
+    )
+    appHost.applySceneEnvironment(descriptor.applyEnvironment)
+    appHost.clipboard = clipboard
+    appHost.setOnWakeNeeded { appChannel.signalDirty() }
+    await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
+    let appState = DesktopWindowAppState(appHost: appHost)
+    let isHardware = await appState.isUsingHardwareGPU()
+    return (appState, isHardware)
+  }
+
+  internal static func bootstrapWindow(
+    context: DesktopWindowContext,
+    surfaceDescriptor: NativeSurfaceDescriptor?,
+    initialEvents: [HostEvent]
+  ) async throws {
+    let ws = context.host.windowState
+    _ = context.shellControls.updateWindowGeometry(ws)
+    if let surfaceDescriptor {
+      do {
+        try await context.appState.attachWindowSurface(
+          surfaceDescriptor,
+          width: max(ws.pixelWidth, 1),
+          height: max(ws.pixelHeight, 1),
+          presentMode: context.descriptor.presentMode
+        )
+        context.markHardwareSurfaceAttached()
+      } catch {
+        // Fall back to offscreen rendering when swapchain attachment is unavailable.
+      }
+    }
+    var closedDuringBootstrap = false
+    if !initialEvents.isEmpty {
+      context.statsStore.addEventsDispatched(initialEvents.count)
+      let outcome = try await context.appState.dispatchBatch(
+        initialEvents, elapsedSeconds: context.elapsedSeconds
+      )
+      if outcome.surfaceResized && context.usedHardwareSurface {
+        let geom = context.shellControls.geometrySnapshot()
+        if !geom.hasSurfacePaused {
+          await Self.resizeSurfaceOnRenderActor(
+            pipeline: context.appState.renderPipeline,
+            width: geom.pixelWidth,
+            height: geom.pixelHeight
+          )
+        }
+      }
+      closedDuringBootstrap = outcome.closeRequested
+      if closedDuringBootstrap {
+        context.shellControls.markCloseRequested(suppressWake: true)
+      }
+    }
+    if !closedDuringBootstrap && !Self.shouldStopWindow(context) {
+      try await Self.presentBootstrapFrame(context: context)
+    }
+  }
+
+  private static func presentBootstrapFrame(context: DesktopWindowContext) async throws {
+    let ws = context.host.windowState
+    _ = context.shellControls.updateWindowGeometry(ws)
+    var committedTree: SemanticTree?
+    if !Self.isSurfacePaused(ws) {
+      let timestamp = context.elapsedSeconds()
+      committedTree = await context.appState.commitScene(
+        at: timestamp, collectSemanticTree: context.a11yBridge != nil
+      )
+      _ = await context.appState.consumePendingPresent()
+      let (_, status) = try await context.appState.renderPipeline.renderAndPresentFrame(
+        at: timestamp, recordTrace: false
+      )
+      context.host.present(
+        framebuffer: HostFramebuffer(
+          width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+        )
+      )
+      let record = context.shellControls.recordPresentStatus(
+        status,
+        usedHardwareSurface: context.usedHardwareSurface,
+        statsStore: context.statsStore,
+        maxFrames: context.options.maxFrames,
+        suppressWake: true
+      )
+      if record.hitMaxFrames {
+        context.controller.requestStop()
+      } else if record.shouldRetryReconfigure && context.usedHardwareSurface {
+        let currentWS = context.host.windowState
+        if !Self.isSurfacePaused(currentWS) {
+          await Self.resizeSurfaceOnRenderActor(
+            pipeline: context.appState.renderPipeline,
+            width: currentWS.pixelWidth,
+            height: currentWS.pixelHeight
+          )
+        }
+      }
+      if !Self.shouldStopWindow(context), let bridge = context.a11yBridge {
+        let actions = bridge.drainPendingActions()
+        if !actions.isEmpty {
+          _ = await context.appState.dispatchAccessibilityActions(actions)
+        }
+      }
+    }
+    let controls = await context.appState.queryShellControls()
+    context.shellControls.publishAppControls(
+      textInputRect: controls.activeTextInputRect,
+      cursorStyle: controls.activeCursorStyle,
+      closeRequested: false,
+      semanticTree: committedTree,
+      suppressWake: true
+    )
+  }
+}

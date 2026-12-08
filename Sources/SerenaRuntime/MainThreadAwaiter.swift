@@ -1,4 +1,3 @@
-internal import SerenaRuntime
 private import Synchronization
 
 #if os(Windows)

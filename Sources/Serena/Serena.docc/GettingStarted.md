@@ -21,11 +21,11 @@ swift package --allow-writing-to-package-directory serena init --name HelloSeren
 serena init --name HelloSerena --template counter
 ```
 
-The generated manifest configures Swift 6.4, adds the `Serena` and `SerenaTooling` dependencies, and creates a starter entry point wired to `SerenaAppRunner`. Pass `--template workspace` for a multi-pane workspace starter or `--output <dir>` to customize the destination directory.
+The generated manifest configures Swift 6.4, adds the `Serena` and `SerenaTooling` dependencies, and creates `Sources/HelloSerena/HelloSerenaApp.swift` with a declarative `@main` `ToolingApp` entry point and `tokens.json`. Pass `--template workspace` for a multi-pane workspace starter or `--output <dir>` to customize the destination directory.
 
 ## Configure Package.swift manually
 
-To add Serena to an existing executable package, create a Swift 6.4 manifest in `Package.swift`:
+To create a shipping desktop application with zero server or CLI dependencies, depend on the slim `Serena` product alone in `Package.swift`:
 
 ```swift
 // swift-tools-version: 6.4
@@ -45,7 +45,6 @@ let package = Package(
       name: "HelloSerena",
       dependencies: [
         .product(name: "Serena", package: "serena"),
-        .product(name: "SerenaTooling", package: "serena"),
       ]
     )
   ]
@@ -54,16 +53,15 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
 
-The slim `Serena` umbrella product re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and builds with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Depend on `SerenaTooling` (and optionally `SerenaInspector`) when your target uses `SerenaAppRunner` or live JSON-RPC inspection. Shipping applications that embed `SerenaAppHost` directly without the tooling runner can depend on `Serena` alone (or narrower products such as `SerenaUI` and `SerenaKit`).
+The slim `Serena` umbrella product re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and opens live GPU windows via `App` and `Window` with zero `swift-nio`, `swift-service-lifecycle`, `swift-subprocess`, or `swift-argument-parser` dependencies. Add `.product(name: "SerenaTooling", package: "serena")` (and optionally `SerenaInspector`) when you want opt-in `ToolingApp` CLI capture flags, multi-scene `--scene` / `--list-scenes` routing, hot tokens, or live JSON-RPC inspection.
 
-## Write your first view with SerenaAppRunner
+## Write a declarative App entry point
 
-Create `Sources/HelloSerena/HelloSerena.swift` using an `@AppActor` `@Observable` model, a declarative `View`, and a synchronous `@main` entry point calling `SerenaAppRunner.launch(executableName:makeRoot:)`:
+Create `Sources/HelloSerena/HelloSerenaApp.swift` using an `@AppActor` `@Observable` model, a declarative `View`, and a `@main` `App` conforming type. `App` provides a synchronous OS Thread-0 `main()` entry point automatically:
 
 ```swift
 import Observation
 import Serena
-import SerenaTooling
 
 @AppActor
 @Observable
@@ -92,19 +90,41 @@ struct CounterView: View {
 }
 
 @main
-struct HelloSerenaApp {
-  static func main() throws {
-    let result = try SerenaAppRunner.launch(executableName: "HelloSerena") {
+struct HelloSerenaApp: App {
+  var body: some Scene {
+    Window("Hello Serena", width: 800, height: 600) {
       CounterView(model: CounterModel())
-    }
-    if !result.standardOutput.isEmpty {
-      print(result.standardOutput)
     }
   }
 }
 ```
 
-For multi-scene applications, pass an array of `AppSceneEntry` descriptors to `SerenaAppRunner.launch(scenes:arguments:executableName:knobs:)` so users and verification agents can list scenes with `--list-scenes` and launch any named scene with `--scene <name>`.
+## Opt into ToolingApp for CLI capture, NamedScene, and inspection
+
+When your target also depends on `SerenaTooling`, conform to `ToolingApp` instead of `App` to gain built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--hot-tokens`, `--inspector-sock`, `--scene`, `--list-scenes`, and `--help`) with zero manual `main()` code:
+
+```swift
+import Observation
+import Serena
+import SerenaTooling
+
+@main
+struct HelloSerenaApp: ToolingApp {
+  static let executableName = "HelloSerena"
+
+  var body: some Scene {
+    Window("Hello Serena", width: 800, height: 600) {
+      CounterView(model: CounterModel())
+    }
+    NamedScene("dark-preview", description: "Dark theme preview") {
+      CounterView(model: CounterModel())
+    }
+    .preferredColorScheme(.dark)
+  }
+}
+```
+
+Any `App` or `ToolingApp` scene graph can also be inspected and rendered in-process inside `Swift Testing` suites via `AppSceneCatalog.descriptors(for:)` and `SerenaAppRunner.run(HelloSerenaApp.self, arguments: [...])`.
 
 ## Run interactively or headless
 
@@ -114,13 +134,13 @@ Launch a live GPU-rendered desktop window from the package directory:
 swift run
 ```
 
-Every executable driven by `SerenaAppRunner` also supports headless capture and deterministic verification out of the box. Capture a settled PNG snapshot and semantic accessibility tree without opening a window:
+Every `ToolingApp` executable also supports headless capture and deterministic verification out of the box. Capture a settled PNG snapshot and semantic accessibility tree without opening a window:
 
 ```bash
 swift run HelloSerena --snap /tmp/hello.png --tree /tmp/hello.json --settle
 ```
 
-Inspect all supported runtime flags with `swift run HelloSerena --help`. See <doc:AgentInspectionAndMCP> for script replay, live JSON-RPC inspection, and MCP integration.
+Inspect all supported runtime flags with `swift run HelloSerena --help` or list declared scenes with `swift run HelloSerena --list-scenes`. See <doc:AgentInspectionAndMCP> for script replay, live JSON-RPC inspection, and MCP integration.
 
 ## Iterate with live reload
 

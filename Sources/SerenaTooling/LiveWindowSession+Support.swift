@@ -29,6 +29,7 @@ public struct LiveWindowConfig: Sendable {
   public var traceHz: Double
   public var enableAccessibility: Bool
   public var maxDurationSeconds: Double?
+  public var applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)?
 
   public init(
     title: String = "Serena",
@@ -48,7 +49,8 @@ public struct LiveWindowConfig: Sendable {
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
     enableAccessibility: Bool = true,
-    maxDurationSeconds: Double? = nil
+    maxDurationSeconds: Double? = nil,
+    applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil
   ) {
     self.title = title
     self.width = max(width, 1)
@@ -72,6 +74,7 @@ public struct LiveWindowConfig: Sendable {
     } else {
       self.maxDurationSeconds = nil
     }
+    self.applyEnvironment = applyEnvironment
   }
 }
 

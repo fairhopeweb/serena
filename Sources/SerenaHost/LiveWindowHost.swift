@@ -73,3 +73,13 @@ public protocol LiveWindowHost: PlatformHost {
   func stopTextInput()
   func setTextInputArea(rect: LayoutRect, cursorOffset: Int32)
 }
+
+/// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and
+/// synthetic events without re-pumping the process-wide OS event queue.
+package protocol BufferedMultiWindowHost: LiveWindowHost {
+  /// Whether this window still has buffered routed or synthetic events awaiting drain.
+  var hasBufferedEvents: Bool { get }
+
+  /// Drains already-routed events for this window without pumping the process-wide OS queue.
+  func drainBufferedEvents() -> [HostEvent]
+}

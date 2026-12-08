@@ -15,16 +15,20 @@ This walkthrough creates a Swift 6.4 executable package, adds Serena as a depend
 
 ### 1. Initialize the package
 
-Create an executable Swift package:
+Create a starter Serena package with `serena init` (which generates `Sources/HelloSerena/HelloSerenaApp.swift` and `tokens.json`) or initialize an empty SwiftPM executable package manually:
 
 ```bash
+# Starter template with ToolingApp and tokens.json
+serena init --name HelloSerena --template counter
+
+# Or create an executable package manually
 mkdir HelloSerena && cd HelloSerena
 swift package init --type executable --name HelloSerena
 ```
 
 ### 2. Configure `Package.swift`
 
-Set `Package.swift` to the following manifest:
+For a shipping desktop application with zero server or CLI dependencies, depend solely on the slim `Serena` product:
 
 ```swift
 // swift-tools-version: 6.4
@@ -44,7 +48,6 @@ let package = Package(
       name: "HelloSerena",
       dependencies: [
         .product(name: "Serena", package: "serena"),
-        .product(name: "SerenaTooling", package: "serena"),
       ]
     )
   ]
@@ -53,16 +56,15 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains ship the required `Synchronization`, `Observation`, `Span`, and `UniqueArray` standard library APIs directly without OS-version floors, so this manifest builds unmodified on macOS, Linux, and Windows.
 
-Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
+Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-nio`, `swift-service-lifecycle`, `swift-subprocess`, or `swift-argument-parser` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
 
-### 3. Write `Sources/HelloSerena/HelloSerena.swift`
+### 3. Write `Sources/HelloSerena/HelloSerenaApp.swift`
 
-Update `Sources/HelloSerena/HelloSerena.swift` with a synchronous `@main` entry point calling `SerenaAppRunner.launch`:
+Declare a zero-boilerplate `@main` `App` entry point using `import Serena` alone (`App` synthesizes a synchronous OS Thread-0 `main()` entry point that opens every declared `Window` scene):
 
 ```swift
 import Observation
 import Serena
-import SerenaTooling
 
 @AppActor
 @Observable
@@ -90,19 +92,38 @@ struct CounterView: View {
 }
 
 @main
-struct HelloSerenaApp {
-  static func main() throws {
-    let result = try SerenaAppRunner.launch(executableName: "HelloSerena") {
+struct HelloSerenaApp: App {
+  var body: some Scene {
+    Window("Hello Serena", width: 800, height: 600) {
       CounterView(model: CounterModel())
-    }
-    if !result.standardOutput.isEmpty {
-      print(result.standardOutput)
     }
   }
 }
 ```
 
-`SerenaAppRunner` opens an interactive GPU window by default and also provides built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--theme light|dark`, `--size WxH`, `--inspector-sock`, and `--help`).
+#### Opt-in `ToolingApp` for CLI flags, `NamedScene`, and live inspection
+
+Add `.product(name: "SerenaTooling", package: "serena")` to your executable target and conform to `ToolingApp` when you want built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--scene`, `--list-scenes`, `--theme light|dark`, `--size WxH`, `--hot-tokens`, `--inspector-sock`, and `--help`) with zero manual `main()` code:
+
+```swift
+import Serena
+import SerenaTooling
+
+@main
+struct HelloSerenaApp: ToolingApp {
+  static let executableName = "HelloSerena"
+
+  var body: some Scene {
+    Window("Hello Serena", width: 800, height: 600) {
+      CounterView(model: CounterModel())
+    }
+    NamedScene("dark-preview", description: "Dark semantic theme preview") {
+      CounterView(model: CounterModel())
+    }
+    .preferredColorScheme(.dark)
+  }
+}
+```
 
 ### 4. Build and run
 
@@ -311,7 +332,7 @@ Executable size depends on which Serena products your target imports and whether
 | Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links `Serena`, `SerenaTooling`, `SerenaInspector` (`SwiftNIO`), `Subprocess`, static `SDL3`, `accesskit-c`, and fonts |
 | `serena-bench` (macOS `arm64`, `SerenaMetal`) | 22 MB | 14 MB | Links `SerenaPerf`, `Serena`, static `SDL3`, `accesskit-c`, and fonts |
 
-Because the slim `Serena` umbrella excludes `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Add `SerenaTooling` or `SerenaInspector` only to targets that embed `SerenaAppRunner` or the live JSON-RPC inspector.
+Because the slim `Serena` umbrella excludes `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-nio`, `swift-service-lifecycle`, `swift-subprocess`, or `swift-argument-parser` dependencies. Add `SerenaTooling` or `SerenaInspector` only to targets that embed `ToolingApp`, `SerenaAppRunner`, or the live JSON-RPC inspector.
 
 ## Packaging for end users (`swift package serena`)
 

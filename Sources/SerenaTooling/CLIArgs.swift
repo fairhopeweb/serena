@@ -77,6 +77,9 @@ public struct CLIArgs: Sendable, Equatable {
   public var presentMode: SurfacePresentMode
   public var logLevel: Logger.Level?
   public var showHelp: Bool
+  public var hasExplicitSize: Bool
+  public var hasExplicitTheme: Bool
+  public var hasExplicitPresentMode: Bool
 
   public init(
     snapPath: String? = nil,
@@ -103,7 +106,10 @@ public struct CLIArgs: Sendable, Equatable {
     title: String? = nil,
     presentMode: SurfacePresentMode = .fifo,
     logLevel: Logger.Level? = nil,
-    showHelp: Bool = false
+    showHelp: Bool = false,
+    hasExplicitSize: Bool = false,
+    hasExplicitTheme: Bool = false,
+    hasExplicitPresentMode: Bool = false
   ) {
     self.snapPath = snapPath
     self.treePath = treePath
@@ -130,6 +136,9 @@ public struct CLIArgs: Sendable, Equatable {
     self.presentMode = presentMode
     self.logLevel = logLevel
     self.showHelp = showHelp
+    self.hasExplicitSize = hasExplicitSize
+    self.hasExplicitTheme = hasExplicitTheme
+    self.hasExplicitPresentMode = hasExplicitPresentMode
   }
 
   /// Whether any headless artifact export flag was specified.

@@ -1,0 +1,434 @@
+public import SerenaCore
+public import SerenaGPU
+public import SerenaRuntime
+
+/// Declarative entry point for a Serena desktop application.
+///
+/// Conforming types are isolated to `@AppActor` so stored `@Observable` models initialize on
+/// `@AppActor` with zero boilerplate, while inheriting a synchronous OS Thread-0 `main()` entry
+/// point from the protocol extension.
+@AppActor
+public protocol App: SendableMetatype {
+  associatedtype Body: Scene
+
+  init()
+
+  @SceneBuilder
+  var body: Body { get }
+}
+
+extension App {
+  /// Synchronous OS Thread-0 entry point launching this application's declared scenes.
+  public nonisolated static func main() throws {
+    let makeApp: @AppActor () -> Self = { Self() }
+    try DesktopAppLauncher.launch(makeApp: makeApp)
+  }
+}
+
+/// Declarative application scene protocol evaluated on `@AppActor`.
+public protocol Scene: SendableMetatype {
+  associatedtype Body: Scene
+
+  @SceneBuilder
+  @AppActor
+  var body: Body { get }
+}
+
+extension Never: Scene {}
+
+/// Marker protocol for built-in scenes that lower directly into `SceneCatalog` without a composite
+/// `body` expansion.
+public protocol PrimitiveScene: Scene where Body == Never {}
+
+extension PrimitiveScene {
+  @AppActor
+  public var body: Never {
+    fatalError("Primitive SerenaUI scenes do not evaluate `body`.")
+  }
+}
+
+/// Result builder composing declarative scenes using Swift 6 parameter packs.
+@resultBuilder
+public enum SceneBuilder {
+  public static func buildBlock() -> EmptyScene {
+    EmptyScene()
+  }
+
+  public static func buildBlock<Content: Scene>(_ content: Content) -> Content {
+    content
+  }
+
+  public static func buildBlock<First: Scene, Second: Scene, each Rest: Scene>(
+    _ first: First,
+    _ second: Second,
+    _ rest: repeat each Rest
+  ) -> TupleScene<First, Second, repeat each Rest> {
+    TupleScene(first, second, repeat each rest)
+  }
+
+  public static func buildExpression<Content: Scene>(_ expression: Content) -> Content {
+    expression
+  }
+
+  public static func buildOptional<Content: Scene>(
+    _ component: Content?
+  ) -> OptionalScene<Content> {
+    OptionalScene(component)
+  }
+
+  public static func buildEither<First: Scene, Second: Scene>(
+    first component: First
+  ) -> ConditionalScene<First, Second> {
+    .first(component)
+  }
+
+  public static func buildEither<First: Scene, Second: Scene>(
+    second component: Second
+  ) -> ConditionalScene<First, Second> {
+    .second(component)
+  }
+
+  public static func buildLimitedAvailability<Content: Scene>(_ component: Content) -> Content {
+    component
+  }
+}
+
+// MARK: - Scene Lowering Context & Descriptors
+
+/// Tracks whichever appearance modifier (`.preferredTheme` or `.preferredColorScheme`) was applied
+/// closest to a leaf scene so inner modifiers override outer modifiers deterministically.
+package enum SceneThemePreference: Sendable, Equatable {
+  case theme(Theme)
+  case colorScheme(ColorScheme)
+}
+
+/// Scoped modifier context propagated top-down (outer to inner) during static `Scene` lowering.
+package struct SceneEnvironmentContext: Sendable {
+  internal static let maxRecursionDepth = 32
+
+  package var defaultWidth: Int?
+  package var defaultHeight: Int?
+  private var explicitThemeBox: ThemeBox?
+  package var colorScheme: ColorScheme?
+  private var preferredThemeBox: ThemeBox?
+  private var preferredColorScheme: ColorScheme?
+  package var presentMode: SurfacePresentMode?
+  package var environmentMutations: [@Sendable (inout EnvironmentValues) -> Void]
+  package var recursionDepth: Int
+
+  package var explicitTheme: Theme? {
+    get { explicitThemeBox?.value }
+    set { explicitThemeBox = newValue.map(ThemeBox.init) }
+  }
+
+  package var themePreference: SceneThemePreference? {
+    get {
+      if let box = preferredThemeBox {
+        return .theme(box.value)
+      }
+      if let scheme = preferredColorScheme {
+        return .colorScheme(scheme)
+      }
+      return nil
+    }
+    set {
+      switch newValue {
+      case .theme(let theme):
+        preferredThemeBox = ThemeBox(theme)
+        preferredColorScheme = nil
+      case .colorScheme(let scheme):
+        preferredThemeBox = nil
+        preferredColorScheme = scheme
+      case nil:
+        preferredThemeBox = nil
+        preferredColorScheme = nil
+      }
+    }
+  }
+
+  package init(
+    defaultWidth: Int? = nil,
+    defaultHeight: Int? = nil,
+    explicitTheme: Theme? = nil,
+    colorScheme: ColorScheme? = nil,
+    themePreference: SceneThemePreference? = nil,
+    presentMode: SurfacePresentMode? = nil,
+    environmentMutations: [@Sendable (inout EnvironmentValues) -> Void] = [],
+    recursionDepth: Int = 0
+  ) {
+    self.defaultWidth = defaultWidth
+    self.defaultHeight = defaultHeight
+    self.explicitThemeBox = explicitTheme.map(ThemeBox.init)
+    self.colorScheme = colorScheme
+    switch themePreference {
+    case .theme(let theme):
+      self.preferredThemeBox = ThemeBox(theme)
+      self.preferredColorScheme = nil
+    case .colorScheme(let scheme):
+      self.preferredThemeBox = nil
+      self.preferredColorScheme = scheme
+    case nil:
+      self.preferredThemeBox = nil
+      self.preferredColorScheme = nil
+    }
+    self.presentMode = presentMode
+    self.environmentMutations = environmentMutations
+    self.recursionDepth = recursionDepth
+  }
+
+  package func makeApplyEnvironment() -> @Sendable (inout EnvironmentValues) -> Void {
+    let mutations = environmentMutations
+    guard !mutations.isEmpty else {
+      return { _ in }
+    }
+    return { env in
+      for mutation in mutations {
+        mutation(&env)
+      }
+    }
+  }
+}
+
+/// Static-dispatch protocol implemented by built-in scenes and scene modifiers so `AppSceneCatalog`
+/// collects descriptors without runtime reflection.
+package protocol SceneLowerable {
+  @AppActor
+  func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext)
+}
+
+/// Resolved descriptor for a `Window` or `WindowGroup` scene declared in an `App`.
+public struct WindowSceneDescriptor: Sendable {
+  public let id: String
+  public let title: String
+  public let width: Int
+  public let height: Int
+  public let isGroup: Bool
+  public let presentMode: SurfacePresentMode
+  public let explicitTheme: Theme?
+  public let colorScheme: ColorScheme?
+  public let provenance: SourceProvenance
+  public let makeRoot: @AppActor () -> AnyView
+  package let applyEnvironment: @Sendable (inout EnvironmentValues) -> Void
+  package let themePreference: SceneThemePreference?
+
+  package init(
+    id: String,
+    title: String,
+    width: Int,
+    height: Int,
+    isGroup: Bool,
+    presentMode: SurfacePresentMode = .fifo,
+    explicitTheme: Theme? = nil,
+    colorScheme: ColorScheme? = nil,
+    themePreference: SceneThemePreference? = nil,
+    provenance: SourceProvenance = SourceProvenance(),
+    makeRoot: @escaping @AppActor () -> AnyView,
+    applyEnvironment: @escaping @Sendable (inout EnvironmentValues) -> Void = { _ in }
+  ) {
+    self.id = id
+    self.title = title
+    self.width = max(width, 1)
+    self.height = max(height, 1)
+    self.isGroup = isGroup
+    self.presentMode = presentMode
+    self.explicitTheme = explicitTheme
+    self.colorScheme = colorScheme
+    self.themePreference = themePreference
+    self.provenance = provenance
+    self.makeRoot = makeRoot
+    self.applyEnvironment = applyEnvironment
+  }
+
+  /// Resolves the effective initial `Theme`, honoring whichever of `.preferredTheme` or
+  /// `.preferredColorScheme` was applied innermost, or `fallback` when neither was set.
+  public func resolvedTheme(fallback: Theme = .light) -> Theme {
+    switch themePreference {
+    case .theme(let theme):
+      return theme
+    case .colorScheme(let scheme):
+      return .preset(for: scheme)
+    case nil:
+      if let explicitTheme {
+        return explicitTheme
+      }
+      if let colorScheme {
+        return .preset(for: colorScheme)
+      }
+      return fallback
+    }
+  }
+}
+
+/// Resolved descriptor for a `NamedScene` declared in an `App`.
+public struct NamedSceneDescriptor: Sendable {
+  public let name: String
+  public let description: String
+  public let width: Int?
+  public let height: Int?
+  public let presentMode: SurfacePresentMode
+  public let explicitTheme: Theme?
+  public let colorScheme: ColorScheme?
+  public let provenance: SourceProvenance
+  public let makeRoot: @AppActor () -> AnyView
+  package let applyEnvironment: @Sendable (inout EnvironmentValues) -> Void
+  package let themePreference: SceneThemePreference?
+
+  package init(
+    name: String,
+    description: String = "",
+    width: Int? = nil,
+    height: Int? = nil,
+    presentMode: SurfacePresentMode = .fifo,
+    explicitTheme: Theme? = nil,
+    colorScheme: ColorScheme? = nil,
+    themePreference: SceneThemePreference? = nil,
+    provenance: SourceProvenance = SourceProvenance(),
+    makeRoot: @escaping @AppActor () -> AnyView,
+    applyEnvironment: @escaping @Sendable (inout EnvironmentValues) -> Void = { _ in }
+  ) {
+    self.name = name
+    self.description = description
+    self.width = width.map { max($0, 1) }
+    self.height = height.map { max($0, 1) }
+    self.presentMode = presentMode
+    self.explicitTheme = explicitTheme
+    self.colorScheme = colorScheme
+    self.themePreference = themePreference
+    self.provenance = provenance
+    self.makeRoot = makeRoot
+    self.applyEnvironment = applyEnvironment
+  }
+
+  /// Resolves the effective initial `Theme`, honoring whichever of `.preferredTheme` or
+  /// `.preferredColorScheme` was applied innermost, or `fallback` when neither was set.
+  public func resolvedTheme(fallback: Theme = .light) -> Theme {
+    switch themePreference {
+    case .theme(let theme):
+      return theme
+    case .colorScheme(let scheme):
+      return .preset(for: scheme)
+    case nil:
+      if let explicitTheme {
+        return explicitTheme
+      }
+      if let colorScheme {
+        return .preset(for: colorScheme)
+      }
+      return fallback
+    }
+  }
+}
+
+/// Flattened catalog of windows and named scenes extracted from a declarative `App`.
+public struct SceneCatalog: Sendable {
+  public var windows: [WindowSceneDescriptor]
+  public var namedScenes: [NamedSceneDescriptor]
+
+  public init(
+    windows: [WindowSceneDescriptor] = [],
+    namedScenes: [NamedSceneDescriptor] = []
+  ) {
+    self.windows = windows
+    self.namedScenes = namedScenes
+  }
+
+  public var isEmpty: Bool { windows.isEmpty && namedScenes.isEmpty }
+}
+
+/// Static scene-graph resolver converting an `App` or `Scene` declaration into a `SceneCatalog`.
+public enum AppSceneCatalog {
+  @AppActor
+  public static func resolve<A: App>(_ app: A) -> SceneCatalog {
+    resolve(scene: app.body)
+  }
+
+  @AppActor
+  public static func resolve<A: App>(_ appType: A.Type) -> SceneCatalog {
+    let app = appType.init()
+    return resolve(app)
+  }
+
+  @AppActor
+  package static func resolve<S: Scene>(scene: S) -> SceneCatalog {
+    var catalog = SceneCatalog()
+    collect(scene, into: &catalog, context: SceneEnvironmentContext())
+    return catalog
+  }
+
+  @AppActor
+  package static func collect<S: Scene>(
+    _ scene: S,
+    into catalog: inout SceneCatalog,
+    context: SceneEnvironmentContext
+  ) {
+    if let lowerable = scene as? any SceneLowerable {
+      lowerable.collectScenes(into: &catalog, context: context)
+      return
+    }
+    guard context.recursionDepth < SceneEnvironmentContext.maxRecursionDepth else {
+      return
+    }
+    var nextContext = context
+    nextContext.recursionDepth += 1
+    collect(scene.body, into: &catalog, context: nextContext)
+  }
+}
+
+// MARK: - Structural Scenes
+
+/// Structural empty scene producing zero windows or named scenes.
+@frozen
+public struct EmptyScene: PrimitiveScene, Sendable, Equatable, SceneLowerable {
+  @inlinable
+  public init() {}
+
+  @AppActor
+  package func collectScenes(into _: inout SceneCatalog, context _: SceneEnvironmentContext) {}
+}
+
+/// Variadic parameter-pack scene container collecting each child scene in declaration order.
+public struct TupleScene<each Child: Scene>: PrimitiveScene, SceneLowerable {
+  public var children: (repeat each Child)
+
+  public init(_ children: repeat each Child) {
+    self.children = (repeat each children)
+  }
+
+  @AppActor
+  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
+    for child in repeat each children {
+      AppSceneCatalog.collect(child, into: &catalog, context: context)
+    }
+  }
+}
+
+/// Structural scene wrapper for `if` statements without an `else` branch.
+public struct OptionalScene<Content: Scene>: PrimitiveScene, SceneLowerable {
+  public let content: Content?
+
+  public init(_ content: Content?) {
+    self.content = content
+  }
+
+  @AppActor
+  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
+    guard let content else { return }
+    AppSceneCatalog.collect(content, into: &catalog, context: context)
+  }
+}
+
+/// Structural scene wrapper for `if / else` and `switch` conditional branches.
+public enum ConditionalScene<First: Scene, Second: Scene>: PrimitiveScene, SceneLowerable {
+  case first(First)
+  case second(Second)
+
+  @AppActor
+  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
+    switch self {
+    case .first(let scene):
+      AppSceneCatalog.collect(scene, into: &catalog, context: context)
+    case .second(let scene):
+      AppSceneCatalog.collect(scene, into: &catalog, context: context)
+    }
+  }
+}

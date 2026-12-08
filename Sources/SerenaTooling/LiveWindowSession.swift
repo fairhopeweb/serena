@@ -165,12 +165,23 @@ public enum LiveWindowSession {
     renderChannel: RenderSignalChannel,
     makeRoot: @escaping @UIActor () -> Root
   ) async -> any LiveAppHostDriver {
+    var resolvedTheme = config.theme
+    var resolvedReducedMotion = config.reducedMotion
+    if let applyEnvironment = config.applyEnvironment {
+      var preview = EnvironmentValues(theme: config.theme, reducedMotion: config.reducedMotion)
+      applyEnvironment(&preview)
+      resolvedTheme = preview.theme
+      resolvedReducedMotion = preview.reducedMotion
+    }
     let appHost = await SerenaAppHost.start(
       root: makeRoot(), width: width, height: height, scale: scale,
-      theme: config.theme, reducedMotion: config.reducedMotion,
+      theme: resolvedTheme, reducedMotion: resolvedReducedMotion,
       preferNativeWebGPU: config.preferNativeWebGPU,
       traceLaunch: config.traceLaunch, traceHz: config.traceHz
     )
+    if let applyEnvironment = config.applyEnvironment {
+      appHost.applySceneEnvironment(applyEnvironment)
+    }
     appHost.clipboard = clipboard
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await Self.setLiveWakeHandler(on: appHost) { renderChannel.signalLiveValueChanged() }

@@ -41,7 +41,7 @@ extension ProjectScaffolder {
       """ + "\n"
   }
 
-  internal static func renderMainSource(_ options: InitOptions) -> String {
+  internal static func renderAppSource(_ options: InitOptions) -> String {
     switch options.template {
     case .counter:
       return Self.renderCounterTemplate(name: options.name)
@@ -109,17 +109,16 @@ extension ProjectScaffolder {
       }
     }
 
-    let result = try SerenaAppRunner.launch(
-      sceneName: "counter",
-      description: "Interactive Serena counter application",
-      arguments: CommandLine.arguments,
-      executableName: "\(name)"
-    ) {
-      let model = CounterModel()
-      return CounterView(model: model)
-    }
-    if !result.standardOutput.isEmpty {
-      print(result.standardOutput)
+    @main
+    struct \(name)App: ToolingApp {
+      static let executableName = "\(name)"
+      static let abstract = "Interactive Serena counter application."
+
+      var body: some Scene {
+        Window("\(name)", width: 800, height: 600) {
+          CounterView(model: CounterModel())
+        }
+      }
     }
     """ + "\n"
   }
@@ -250,17 +249,16 @@ extension ProjectScaffolder {
 
   private static func renderWorkspaceEntrypointSection(name: String) -> String {
     """
-    let result = try SerenaAppRunner.launch(
-      sceneName: "workspace",
-      description: "SerenaKit split-pane developer workspace",
-      arguments: CommandLine.arguments,
-      executableName: "\(name)"
-    ) {
-      let model = WorkspaceModel()
-      return WorkspaceView(model: model)
-    }
-    if !result.standardOutput.isEmpty {
-      print(result.standardOutput)
+    @main
+    struct \(name)App: ToolingApp {
+      static let executableName = "\(name)"
+      static let abstract = "SerenaKit split-pane developer workspace."
+
+      var body: some Scene {
+        Window("\(name)", width: 1280, height: 800) {
+          WorkspaceView(model: WorkspaceModel())
+        }
+      }
     }
     """ + "\n"
   }

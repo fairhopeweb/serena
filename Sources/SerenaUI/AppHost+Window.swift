@@ -13,6 +13,20 @@ extension SerenaAppHost {
     subtreeCache.tracker.setOnDirty(handler)
   }
 
+  /// Applies scene-level `.environment(...)` overrides to the host's root `EnvironmentValues`
+  /// while preserving host-owned viewport dimensions and synchronizing canvas clear color.
+  package func applySceneEnvironment(_ mutate: @Sendable (inout EnvironmentValues) -> Void) {
+    let savedViewport = environment.viewportSize
+    let previous = environment
+    var updated = environment
+    mutate(&updated)
+    updated.viewportSize = savedViewport
+    guard updated != previous else { return }
+    environment = updated
+    session.clearColor = updated.theme.palette.canvas
+    subtreeCache.tracker.markRootDirty()
+  }
+
   /// Attaches a live OS swapchain surface to the underlying `@RenderActor RenderPipeline`.
   public func attachWindowSurface(
     _ descriptor: NativeSurfaceDescriptor,

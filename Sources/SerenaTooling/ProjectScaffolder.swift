@@ -300,7 +300,7 @@ public struct ProjectScaffolder: Sendable {
     let files: [(relativePath: String, content: String)] = [
       ("Package.swift", Self.renderPackageManifest(options)),
       (".swift-version", "6.4\n"),
-      ("Sources/\(options.name)/main.swift", Self.renderMainSource(options)),
+      ("Sources/\(options.name)/\(options.name)App.swift", Self.renderAppSource(options)),
       ("tokens.json", Self.renderStarterTokensJSON()),
       (".gitignore", Self.renderGitIgnore()),
       ("README.md", Self.renderReadme(options)),
