@@ -50,6 +50,9 @@ public enum DynamicDependencyAudit {
     "libBlocksRuntime",
     "libdispatch",
     "libFoundationEssentials",
+    "libFoundationInternationalization",
+    "libFoundation.so",
+    "lib_FoundationICU",
     "libatomic.so",
     "libutil.so",
   ]
@@ -59,6 +62,9 @@ public enum DynamicDependencyAudit {
     "libBlocksRuntime",
     "libdispatch",
     "libFoundationEssentials",
+    "libFoundationInternationalization",
+    "libFoundation.so",
+    "lib_FoundationICU",
   ]
 
   private static let linuxForbiddenLibraryPrefixes: [String] = [
