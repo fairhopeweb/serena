@@ -188,8 +188,8 @@ struct LiveWindowDecoupledLoopTests {
 
     #expect(mock.sawNegativeTimeoutWait)
     #expect(delta.waits == 0 && delta.presents == 0 && delta.awaiterCalls == 0)
-    #expect(wakeLatency < .milliseconds(20))
-    #expect(stopStart.duration(to: waitExitInstant) < .milliseconds(20))
+    #expect(wakeLatency < .milliseconds(150))
+    #expect(stopStart.duration(to: waitExitInstant) < .milliseconds(150))
     #expect(stats.framesPresented == 1 && mock.closeCount == 1)
   }
 

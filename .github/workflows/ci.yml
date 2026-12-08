@@ -353,5 +353,5 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          swift test --scratch-path C:\serena-win-tests --build-system native --disable-default-traits --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          swift test --jobs 2 --scratch-path C:\serena-win-tests --disable-default-traits --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaTextTests|SerenaImageTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
