@@ -21,9 +21,11 @@ private struct VirtualTableDemoView: View {
 
   var body: some View {
     let columns = [
-      TableColumn(id: "id", title: "ID", width: 80, alignment: .end, isSortable: true),
-      TableColumn(id: "name", title: "Service", width: .auto, alignment: .start, isSortable: true),
-      TableColumn(id: "status", title: "Status", width: 100, alignment: .center),
+      VirtualizedTableColumn(id: "id", title: "ID", width: 80, alignment: .end, isSortable: true),
+      VirtualizedTableColumn(
+        id: "name", title: "Service", width: .auto, alignment: .start, isSortable: true
+      ),
+      VirtualizedTableColumn(id: "status", title: "Status", width: 100, alignment: .center),
     ]
     VirtualizedTable(
       columns: columns,

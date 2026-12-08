@@ -159,4 +159,4 @@ List(
 
 - **Overlays and menus**: `AnchorGeometry` and `AnchorPlacement`, `Popover`, `Tooltip`, `DropdownMenu`, `ContextMenu`, `ModalDialog`, and `ToastStack` (`ToastItem`, `ToastSeverity`, `ToastPosition`).
 - **Navigation and chrome**: `Tabs` (`TabItem`), `SplitPane` (`SplitOrientation`, `SplitPaneDragController`), `Accordion` (`AccordionItem`), `Scrollbar`, `ScrollFade`, `Badge` (`BadgeVariant`), `ProgressBar`, and `Card`.
-- **Data and developer views**: `VirtualizedTable` (`TableColumn`, `TableSort`, `SortDirection`), `TreeView` (`TreeNode`, `FlattenedTreeRow`), `CodeTokenizer` (`CodeLanguage`, `SyntaxPalette`), `CodeView`, `SplitDiffView` (`DiffMode`, `DiffLine`, `SplitDiffRow`), streaming `MarkdownView` (`MarkdownParser`), and crisp SVG `IconGlyphView` (`BuiltInIcon`).
+- **Data and developer views**: `VirtualizedTable` (`VirtualizedTableColumn`, `TableSort`, `SortDirection`), `TreeView` (`TreeNode`, `FlattenedTreeRow`), `CodeTokenizer` (`CodeLanguage`, `SyntaxPalette`), `CodeView`, `SplitDiffView` (`DiffMode`, `DiffLine`, `SplitDiffRow`), streaming `MarkdownView` (`MarkdownParser`), and crisp SVG `IconGlyphView` (`BuiltInIcon`).

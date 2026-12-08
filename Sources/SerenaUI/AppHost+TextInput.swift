@@ -28,15 +28,21 @@ extension SerenaAppHost {
     }
 
     guard let focusedSemID = focusState.focusedNodeID else {
-      if key.code == .escape && focusState.activeScopeID != nil {
-        stepFocus(.exitModal)
+      if key.code == .escape {
+        if dispatchEscapeToActivePresentation() { return }
+        if focusState.activeScopeID != nil {
+          stepFocus(.exitModal)
+        }
       }
       return
     }
 
     guard isEffectivelyInteractive(focusedSemID) else {
-      if key.code == .escape && focusState.activeScopeID != nil {
-        stepFocus(.exitModal)
+      if key.code == .escape {
+        if dispatchEscapeToActivePresentation() { return }
+        if focusState.activeScopeID != nil {
+          stepFocus(.exitModal)
+        }
       }
       return
     }
@@ -62,6 +68,7 @@ extension SerenaAppHost {
     case .arrowRight:
       stepFocus(.move(.right))
     case .escape:
+      if dispatchEscapeToActivePresentation() { return }
       stepFocus(focusState.activeScopeID != nil ? .exitModal : .blur)
     default:
       break
@@ -204,7 +211,7 @@ extension SerenaAppHost {
     case .escape:
       if isComposing(binding: binding) {
         cancelActiveIMEIfNeeded(for: SemanticNodeID(nodeID.rawValue))
-      } else {
+      } else if !dispatchEscapeToActivePresentation() {
         stepFocus(focusState.activeScopeID != nil ? .exitModal : .blur)
       }
     default:

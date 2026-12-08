@@ -194,11 +194,19 @@ internal final class ViewStateStore {
     slotsByPath[path, default: [:]][slot] = entry
   }
 
-  internal func pruneUnvisited(keeping visitedPaths: Set<StructuralPath>) {
+  internal func pruneUnvisited(
+    keeping visitedPaths: Set<StructuralPath>,
+    onPrune: (@AppActor (AnyObject) -> Void)? = nil
+  ) {
     guard !slotsByPath.isEmpty else { return }
     let stalePaths = slotsByPath.keys.filter { !visitedPaths.contains($0) }
     for path in stalePaths {
-      slotsByPath.removeValue(forKey: path)
+      guard let removed = slotsByPath.removeValue(forKey: path), let onPrune else { continue }
+      for slot in removed.keys.sorted() {
+        if let entry = removed[slot] {
+          onPrune(entry)
+        }
+      }
     }
   }
 }
@@ -211,16 +219,21 @@ internal final class ViewStateStore {
 /// the owning view unmounts and later remounts.
 @propertyWrapper
 public struct State<Value> {
-  private let initialValue: Value
+  private let makeInitial: @AppActor () -> Value
   private let handle: StateHandle
 
-  public init(wrappedValue: Value) {
-    self.initialValue = wrappedValue
+  public init(wrappedValue: @autoclosure @escaping @AppActor () -> Value) {
+    self.makeInitial = wrappedValue
     self.handle = StateHandle()
   }
 
-  public init(initialValue: Value) {
-    self.initialValue = initialValue
+  public init(initialValue: @autoclosure @escaping @AppActor () -> Value) {
+    self.makeInitial = initialValue
+    self.handle = StateHandle()
+  }
+
+  public init() where Value: ExpressibleByNilLiteral {
+    self.makeInitial = { nil }
     self.handle = StateHandle()
   }
 
@@ -246,7 +259,7 @@ public struct State<Value> {
     if let existing = handle.box as? StateBox<Value> {
       return existing
     }
-    let created = StateBox(initialValue)
+    let created = StateBox(makeInitial())
     handle.box = created
     return created
   }
@@ -274,9 +287,9 @@ extension State: ViewStateBindableProperty {
 }
 
 extension LoweringSession {
-  internal mutating func bindCompositeState<V: View>(of view: V, at statePath: StructuralPath) {
-    guard MemoryLayout<V>.size > 0 else { return }
-    let mirror = Mirror(reflecting: view)
+  internal mutating func bindCompositeState<T>(of value: T, at statePath: StructuralPath) {
+    guard MemoryLayout<T>.size > 0 else { return }
+    let mirror = Mirror(reflecting: value)
     var slot = 0
     for child in mirror.children {
       guard let prop = child.value as? any ViewStateBindableProperty else { continue }

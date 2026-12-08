@@ -26,8 +26,9 @@ internal enum EnvironmentKeyID: Hashable, Sendable {
   case tintColor, foregroundStyle, font, fontWeight
   case isBold, isItalic, isUnderlined, isStrikethrough
   case multilineTextAlignment, lineLimit
-  case openURL, submitLabel, submitAction, buttonSizing
+  case openURL, dismiss, submitLabel, submitAction, buttonSizing
   case buttonStyle, toggleStyle, textFieldStyle, pickerStyle, labelStyle, progressViewStyle
+  case object(ObjectIdentifier)
   case custom(ObjectIdentifier)
 }
 
@@ -151,6 +152,7 @@ internal enum EnvironmentDependency: Sendable {
   case multilineTextAlignment(TextAlignment?)
   case lineLimit(Int?)
   case openURL(OpenURLAction)
+  case dismiss(DismissAction)
   case submitLabel(SubmitLabel)
   case submitAction(SubmitAction?)
   case buttonSizing(ButtonSizing)
@@ -160,6 +162,7 @@ internal enum EnvironmentDependency: Sendable {
   case pickerStyle(AnyPickerStyle)
   case labelStyle(AnyLabelStyle)
   case progressViewStyle(AnyProgressViewStyle)
+  case object(typeID: ObjectIdentifier, instanceID: ObjectIdentifier?)
   case custom(CustomEnvironmentDependency)
 }
 
@@ -191,6 +194,7 @@ public struct EnvironmentValues: Sendable, Equatable {
     var multilineTextAlignment: TextAlignment?
     var lineLimit: Int?
     var openURL: OpenURLAction = .default
+    var dismiss: DismissAction = .default
     var submitLabel: SubmitLabel = .return
     var submitAction: SubmitAction?
     var buttonSizing: ButtonSizing = .automatic
@@ -200,6 +204,7 @@ public struct EnvironmentValues: Sendable, Equatable {
     var pickerStyle: AnyPickerStyle = .automaticSingleton
     var labelStyle: AnyLabelStyle = .automaticSingleton
     var progressViewStyle: AnyProgressViewStyle = .automaticSingleton
+    var objects: [ObjectIdentifier: EnvironmentObjectBox] = [:]
     var custom: [ObjectIdentifier: AnyEnvironmentEntry] = [:]
 
     func copy() -> Storage {
@@ -222,6 +227,7 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.multilineTextAlignment = multilineTextAlignment
       clone.lineLimit = lineLimit
       clone.openURL = openURL
+      clone.dismiss = dismiss
       clone.submitLabel = submitLabel
       clone.submitAction = submitAction
       clone.buttonSizing = buttonSizing
@@ -231,6 +237,7 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.pickerStyle = pickerStyle
       clone.labelStyle = labelStyle
       clone.progressViewStyle = progressViewStyle
+      clone.objects = objects
       clone.custom = custom
       return clone
     }
@@ -437,6 +444,7 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.multilineTextAlignment == r.multilineTextAlignment,
       l.lineLimit == r.lineLimit,
       l.openURL == r.openURL,
+      l.dismiss == r.dismiss,
       l.submitLabel == r.submitLabel,
       l.submitAction == r.submitAction,
       l.buttonSizing == r.buttonSizing,
@@ -446,8 +454,14 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.pickerStyle == r.pickerStyle,
       l.labelStyle == r.labelStyle,
       l.progressViewStyle == r.progressViewStyle,
+      l.objects.count == r.objects.count,
       l.custom.count == r.custom.count
     else { return false }
+    for (id, lhsBox) in l.objects {
+      guard let rhsBox = r.objects[id], lhsBox.instanceID == rhsBox.instanceID else {
+        return false
+      }
+    }
     for (id, lhsEntry) in l.custom {
       guard let rhsEntry = r.custom[id], lhsEntry.matches(rhsEntry) else { return false }
     }

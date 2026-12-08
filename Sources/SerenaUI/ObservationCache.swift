@@ -279,6 +279,7 @@ package struct ActionRecord {
   package var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
   package var onIncrement: (@AppActor () -> Void)?
   package var onDecrement: (@AppActor () -> Void)?
+  package var onContextMenu: (@AppActor () -> Void)?
   package var multiTap: MultiTapHandler?
   internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
@@ -345,6 +346,9 @@ internal struct CachedSubtreeEntry {
   var childPaths: [StructuralPath]
   var containedStatePaths: [StructuralPath]
   var containedNodeIDs: Set<NodeID>
+  var preferences: PreferenceValues
+  var presentationOverlays: [PresentationOverlayEntry]
+  var containedPreferenceObserverKeys: [PreferenceObserverKey]
   var evaluationCount: Int
 }
 

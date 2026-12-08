@@ -6,7 +6,7 @@ private import SerenaText
 public import SerenaUI
 
 /// Column specification for `VirtualizedTable`.
-public struct TableColumn: Identifiable, Sendable, Equatable, Hashable {
+public struct VirtualizedTableColumn: Identifiable, Sendable, Equatable, Hashable {
   public let id: String
   public let title: String
   public let width: Dimension
@@ -70,7 +70,7 @@ public struct TableSort: Sendable, Equatable, Hashable {
 
 /// Sticky-header O(1) virtualized data table scaling smoothly to 1,000,000+ rows.
 public struct VirtualizedTable<Cell: View>: View {
-  public let columns: [TableColumn]
+  public let columns: [VirtualizedTableColumn]
   public let rowCount: Int
   public let rowHeight: Float
   public let headerHeight: Float
@@ -84,11 +84,11 @@ public struct VirtualizedTable<Cell: View>: View {
   public let onSelectRow: (@AppActor (Int) -> Void)?
   public let onScroll: (@AppActor (Float) -> Void)?
   public let provenance: SourceProvenance
-  internal let cellBuilder: @AppActor (Int, TableColumn) -> Cell
+  internal let cellBuilder: @AppActor (Int, VirtualizedTableColumn) -> Cell
   @Environment(\.theme) private var theme
 
   public init(
-    columns: [TableColumn],
+    columns: [VirtualizedTableColumn],
     rowCount: Int,
     rowHeight: Float = 32,
     headerHeight: Float = 36,
@@ -104,7 +104,7 @@ public struct VirtualizedTable<Cell: View>: View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    @ViewBuilder cellBuilder: @escaping @AppActor (Int, TableColumn) -> Cell
+    @ViewBuilder cellBuilder: @escaping @AppActor (Int, VirtualizedTableColumn) -> Cell
   ) {
     self.columns = columns
     self.rowCount = max(rowCount, 0)
@@ -125,7 +125,7 @@ public struct VirtualizedTable<Cell: View>: View {
 
   /// Creates a virtualized table whose cells display themed plain text.
   public static func textTable(
-    columns: [TableColumn],
+    columns: [VirtualizedTableColumn],
     rowCount: Int,
     rowHeight: Float = 32,
     headerHeight: Float = 36,
@@ -141,7 +141,7 @@ public struct VirtualizedTable<Cell: View>: View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    cellText: @escaping @AppActor (Int, TableColumn) -> String
+    cellText: @escaping @AppActor (Int, VirtualizedTableColumn) -> String
   ) -> VirtualizedTable<StyledView> where Cell == StyledView {
     VirtualizedTable<StyledView>(
       columns: columns,
@@ -228,7 +228,11 @@ public struct VirtualizedTable<Cell: View>: View {
   }
 
   @AppActor
-  private func headerCell(column: TableColumn, theme: Theme, prefix: String) -> StyledView {
+  private func headerCell(
+    column: VirtualizedTableColumn,
+    theme: Theme,
+    prefix: String
+  ) -> StyledView {
     let isSorted = sort?.columnID == column.id
     let indicator =
       if let sort, isSorted {
@@ -264,12 +268,12 @@ public struct VirtualizedTable<Cell: View>: View {
   @AppActor
   private static func dataRow(
     rowIndex: Int,
-    columns: [TableColumn],
+    columns: [VirtualizedTableColumn],
     isSelected: Bool,
     theme: Theme,
     prefix: String,
     onSelect: (@AppActor (Int) -> Void)?,
-    cellBuilder: @escaping @AppActor (Int, TableColumn) -> Cell
+    cellBuilder: @escaping @AppActor (Int, VirtualizedTableColumn) -> Cell
   ) -> StyledView {
     let rowFill: Color =
       if isSelected {

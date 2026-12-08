@@ -53,6 +53,8 @@ public final class SerenaAppHost<Root: View> {
   internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
     []
   internal var geometryChangeValuesByNodeID: [NodeID: [any Sendable]] = [:]
+  internal var preferenceValuesByKey: [PreferenceObserverKey: AnyPreferenceValue] = [:]
+  internal var activePresentationEscapeHandlers: [PresentationEscapeHandler] = []
   internal var tapTrackerByNodeID: [NodeID: (count: Int, lastTimestamp: Double)] = [:]
   internal var focusState = FocusMachineState()
   internal var focusSequence = AttemptSequence()
@@ -172,7 +174,7 @@ public final class SerenaAppHost<Root: View> {
   /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
   /// or clearing pending `needsCommit` state.
   package func lowerDescriptor() -> NodeDescriptor {
-    evaluateAndLowerRoot(commitMode: false).descriptor
+    evaluateAndLowerRoot(commitMode: false).node.descriptor
   }
 
   /// Synchronously evaluates `root` (reusing clean SE-0506 `ObservedSubtree` caches), computes
@@ -187,7 +189,8 @@ public final class SerenaAppHost<Root: View> {
     }
     let loweredFocus = focusState.focusedNodeID
     let loweredPressed = activePressedNodeID
-    let loweredRoot = evaluateAndLowerRoot(commitMode: true)
+    let loweredResult = evaluateAndLowerRoot(commitMode: true)
+    let loweredRoot = loweredResult.node
 
     actionsByNodeID.removeAll(keepingCapacity: true)
     keyToNodeID.removeAll(keepingCapacity: true)
@@ -239,6 +242,8 @@ public final class SerenaAppHost<Root: View> {
     }
     reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
     reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcilePreferenceChangesAfterCommit(from: loweredResult)
+    reconcilePresentationsAfterCommit(from: loweredResult)
     return sceneCommit
   }
 
@@ -356,7 +361,7 @@ extension SerenaAppHost {
     }
   }
 
-  private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredNode {
+  private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredRootResult {
     let sessionRef = session
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
@@ -382,7 +387,9 @@ extension SerenaAppHost {
         }
       }
       subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
-      subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths)
+      subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths) { entry in
+        PresentationPortalHelpers.enqueuePrunedDismissIfNeeded(entry, into: &lowering)
+      }
     } else {
       lowered = EnvironmentValues.$current.withValue(environment) {
         EnvironmentValues.$activeRecorder.withValue(nil) {
@@ -391,20 +398,13 @@ extension SerenaAppHost {
       }
     }
 
-    if lowered.count == 1 {
-      return lowered[0]
-    }
-    var windowPatch = StylePatch()
-    windowPatch.layout.display = .flex
-    windowPatch.layout.direction = .column
-    windowPatch.layout.width = .points(environment.rawViewportSize.x)
-    windowPatch.layout.height = .points(environment.rawViewportSize.y)
-    windowPatch.role = .window
-    return lowering.makeContainerNode(
-      path: .root,
-      patch: windowPatch,
-      provenance: SourceProvenance(),
-      children: lowered
+    let rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
+    return LoweredRootResult(
+      node: rootNode,
+      preferenceObservers: lowering.collectedPreferenceObservers,
+      visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
+      presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
+      postCommitCallbacks: lowering.collectedPostCommitCallbacks
     )
   }
 

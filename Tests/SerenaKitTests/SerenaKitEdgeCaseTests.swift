@@ -78,8 +78,8 @@ struct SerenaKitEdgeCaseTests {
   @AppActor
   func verticalSplitAndBadgeVariantsRender() async throws {
     let columns = [
-      TableColumn(id: "k", title: "Key", width: 80),
-      TableColumn(id: "v", title: "Value", width: .auto),
+      VirtualizedTableColumn(id: "k", title: "Key", width: 80),
+      VirtualizedTableColumn(id: "v", title: "Value", width: .auto),
     ]
     let root = VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .center, spacing: 6) {

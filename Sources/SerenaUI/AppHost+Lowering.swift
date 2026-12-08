@@ -18,6 +18,7 @@ internal struct LoweringSession {
   internal let accessRecorder: EnvironmentAccessRecorder?
   internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
   internal var activeTagCollector: PickerTagCollector? = nil
+  internal var activeTabCollector: TabCollector? = nil
   internal var containerDepth = 0
   internal var parentStackAxis: Axis? = nil
   internal var enclosingStackAxis: Axis? = nil
@@ -29,6 +30,12 @@ internal struct LoweringSession {
   internal var activeSubtreeSlotStack: [Int] = []
   internal var collectedChildPathsStack: [[StructuralPath]] = []
   internal var collectedStatePathsStack: [[StructuralPath]] = []
+  internal var collectedPreferences = PreferenceValues()
+  internal var collectedPreferenceObservers: [CollectedPreferenceObserver] = []
+  internal var visitedPreferenceObserverKeys: Set<PreferenceObserverKey> = []
+  internal var collectedPreferenceKeysStack: [[PreferenceObserverKey]] = []
+  internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
+  internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
 
   internal init(
     environment: EnvironmentValues,
@@ -152,6 +159,8 @@ extension LoweringSession {
   ) -> [LoweredNode] {
     if !isCommit {
       if let existing = cache.entriesByPath[slotPath], canReuse(existing) {
+        collectedPreferences.merge(existing.preferences)
+        collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
         return existing.nodes
       }
       return EnvironmentValues.$current.withValue(environment) {
@@ -167,6 +176,8 @@ extension LoweringSession {
     if let existing = cache.entriesByPath[slotPath], canReuse(existing) {
       existing.liveEnvironment.rebind(to: environmentLayer)
       accessRecorder?.replay(existing.environmentDependencies)
+      collectedPreferences.merge(existing.preferences)
+      collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
       markVisitedTransitively(startingAt: existing)
       return existing.nodes
     }
@@ -197,6 +208,11 @@ extension LoweringSession {
     activeSubtreeSlotStack.append(slotIndex)
     collectedChildPathsStack.append([])
     collectedStatePathsStack.append([])
+    collectedPreferenceKeysStack.append([])
+    let outerPreferences = collectedPreferences
+    let outerOverlays = collectedPresentationOverlays
+    collectedPreferences = PreferenceValues()
+    collectedPresentationOverlays = []
     accessRecorder?.pushSubtree()
 
     let loweredNodes = EnvironmentValues.$current.withValue(environment) {
@@ -208,14 +224,24 @@ extension LoweringSession {
       }
     }
 
+    let subtreePreferences = collectedPreferences
+    let subtreeOverlays = collectedPresentationOverlays
+    collectedPreferences = outerPreferences
+    collectedPreferences.merge(subtreePreferences)
+    collectedPresentationOverlays = outerOverlays + subtreeOverlays
     let dependencies = accessRecorder?.popSubtree() ?? []
     let childPaths = collectedChildPathsStack.popLast() ?? []
     let statePaths = collectedStatePathsStack.popLast() ?? []
+    if !collectedStatePathsStack.isEmpty && !statePaths.isEmpty {
+      collectedStatePathsStack[collectedStatePathsStack.count - 1].append(contentsOf: statePaths)
+    }
+    let preferenceKeys = collectedPreferenceKeysStack.popLast() ?? []
     _ = activeSubtreeSlotStack.popLast()
     environmentLayer = previousLayer
 
     var contained: Set<NodeID> = []
     for node in loweredNodes { Self.collectNodeIDs(node, into: &contained) }
+    for overlay in subtreeOverlays { Self.collectNodeIDs(overlay.node, into: &contained) }
     let nextCount = previousCount + 1
     cache.totalSubtreeEvaluations += 1
     if let debugID { cache.evaluationCountByDebugID[debugID] = nextCount }
@@ -228,6 +254,9 @@ extension LoweringSession {
       childPaths: childPaths,
       containedStatePaths: statePaths,
       containedNodeIDs: contained,
+      preferences: subtreePreferences,
+      presentationOverlays: subtreeOverlays,
+      containedPreferenceObserverKeys: preferenceKeys,
       evaluationCount: nextCount
     )
     return loweredNodes
@@ -268,21 +297,33 @@ extension LoweringSession {
   /// Transitively marks every cached descendant subtree and state path visited directly via
   /// stored `childPaths` in O(subtree children) time without dictionary scans.
   private mutating func markVisitedTransitively(startingAt entry: CachedSubtreeEntry) {
-    for statePath in entry.containedStatePaths {
-      visitedStatePaths.insert(statePath)
+    recordRetainedStatePaths(entry.containedStatePaths)
+    for prefKey in entry.containedPreferenceObserverKeys {
+      visitedPreferenceObserverKeys.insert(prefKey)
     }
     guard !entry.childPaths.isEmpty else { return }
     var stack = entry.childPaths
     while let childPath = stack.popLast() {
       guard visitedSubtreePaths.insert(childPath).inserted else { continue }
       if let childEntry = cache.entriesByPath[childPath] {
-        for statePath in childEntry.containedStatePaths {
-          visitedStatePaths.insert(statePath)
+        recordRetainedStatePaths(childEntry.containedStatePaths)
+        for prefKey in childEntry.containedPreferenceObserverKeys {
+          visitedPreferenceObserverKeys.insert(prefKey)
         }
         if !childEntry.childPaths.isEmpty {
           stack.append(contentsOf: childEntry.childPaths)
         }
       }
+    }
+  }
+
+  private mutating func recordRetainedStatePaths(_ paths: [StructuralPath]) {
+    guard !paths.isEmpty else { return }
+    for statePath in paths {
+      visitedStatePaths.insert(statePath)
+    }
+    if !collectedStatePathsStack.isEmpty {
+      collectedStatePathsStack[collectedStatePathsStack.count - 1].append(contentsOf: paths)
     }
   }
 

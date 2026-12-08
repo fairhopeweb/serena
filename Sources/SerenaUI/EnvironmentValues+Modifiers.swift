@@ -1,3 +1,4 @@
+public import Observation
 public import SerenaCore
 internal import SerenaLayout
 internal import SerenaRuntime
@@ -193,16 +194,78 @@ extension EnvironmentValues {
 
 // MARK: - @Environment Property Wrapper & Scoping Modifiers
 
-/// Property wrapper reading a value from the active `@TaskLocal` `EnvironmentValues.current`.
+private protocol EnvironmentOptionalNil {
+  static var environmentNilValue: Self { get }
+}
+
+extension Optional: EnvironmentOptionalNil {
+  fileprivate static var environmentNilValue: Self { nil }
+}
+
+/// Property wrapper reading a value or type-keyed `@Observable` object from the active `@TaskLocal`
+/// `EnvironmentValues.current`.
 @propertyWrapper
 public struct Environment<Value>: Sendable {
-  private let keyPath: any KeyPath<EnvironmentValues, Value> & Sendable
-
-  public init(_ keyPath: any KeyPath<EnvironmentValues, Value> & Sendable) {
-    self.keyPath = keyPath
+  private enum Source: Sendable {
+    case keyPath(any KeyPath<EnvironmentValues, Value> & Sendable)
+    case requiredObject(typeID: ObjectIdentifier, typeName: String)
+    case optionalObject(typeID: ObjectIdentifier)
   }
 
-  public var wrappedValue: Value { EnvironmentValues.current[keyPath: keyPath] }
+  private let source: Source
+
+  public init(_ keyPath: any KeyPath<EnvironmentValues, Value> & Sendable) {
+    self.source = .keyPath(keyPath)
+  }
+
+  /// Reads a required `@Observable` object injected via `.environment(_:)`.
+  public init(_ objectType: Value.Type) where Value: AnyObject & Observable {
+    self.source = .requiredObject(
+      typeID: ObjectIdentifier(objectType),
+      typeName: String(reflecting: objectType)
+    )
+  }
+
+  /// Reads an optional `@Observable` object injected via `.environment(_:)`, returning `nil` when
+  /// no instance is present in the enclosing environment.
+  @_disfavoredOverload
+  public init<T: AnyObject & Observable>(_ objectType: T.Type) where Value == T? {
+    self.source = .optionalObject(typeID: ObjectIdentifier(objectType))
+  }
+
+  /// Reads an optional `@Observable` object using `@Environment(Model?.self)` shorthand.
+  public init<T: AnyObject & Observable>(_ objectType: T?.Type) where Value == T? {
+    self.source = .optionalObject(typeID: ObjectIdentifier(T.self))
+  }
+
+  public var wrappedValue: Value {
+    let env = EnvironmentValues.current
+    switch source {
+    case .keyPath(let keyPath):
+      return env[keyPath: keyPath]
+    case .requiredObject(let typeID, let typeName):
+      guard let box = env.objectBox(for: typeID) else {
+        preconditionFailure(
+          "No Observable object of type \(typeName) found in EnvironmentValues. "
+            + "Attach .environment(_:) to an ancestor view or use optional @Environment."
+        )
+      }
+      guard let typed = box.object as? Value else {
+        preconditionFailure("Expected @Environment(\(typeName).self) object type mismatch.")
+      }
+      return typed
+    case .optionalObject(let typeID):
+      if let box = env.objectBox(for: typeID), let typed = box.object as? Value {
+        return typed
+      }
+      guard let nilProvider = Value.self as? any EnvironmentOptionalNil.Type,
+        let empty = nilProvider.environmentNilValue as? Value
+      else {
+        preconditionFailure("Optional @Environment storage expects an Optional Value type.")
+      }
+      return empty
+    }
+  }
 }
 
 /// Scoping primitive view that overrides a single `EnvironmentValues` key path for its subtree

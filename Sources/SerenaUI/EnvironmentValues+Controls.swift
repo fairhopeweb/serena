@@ -23,6 +23,7 @@ extension EnvironmentDependency {
     case .multilineTextAlignment: .multilineTextAlignment
     case .lineLimit: .lineLimit
     case .openURL: .openURL
+    case .dismiss: .dismiss
     case .submitLabel: .submitLabel
     case .submitAction: .submitAction
     case .buttonSizing: .buttonSizing
@@ -32,6 +33,7 @@ extension EnvironmentDependency {
     case .pickerStyle: .pickerStyle
     case .labelStyle: .labelStyle
     case .progressViewStyle: .progressViewStyle
+    case .object(let typeID, _): .object(typeID)
     case .custom(let box): .custom(box.keyID)
     }
   }
@@ -56,6 +58,7 @@ extension EnvironmentDependency {
     case .multilineTextAlignment(let expected): env.rawMultilineTextAlignment == expected
     case .lineLimit(let expected): env.rawLineLimit == expected
     case .openURL(let expected): env.rawOpenURL == expected
+    case .dismiss(let expected): env.rawDismiss == expected
     case .submitLabel(let expected): env.rawSubmitLabel == expected
     case .submitAction(let expected): env.rawSubmitAction == expected
     case .buttonSizing(let expected): env.rawButtonSizing == expected
@@ -65,6 +68,8 @@ extension EnvironmentDependency {
     case .pickerStyle(let expected): env.rawPickerStyle == expected
     case .labelStyle(let expected): env.rawLabelStyle == expected
     case .progressViewStyle(let expected): env.rawProgressViewStyle == expected
+    case .object(let typeID, let expectedInstance):
+      env.rawObjectInstanceID(for: typeID) == expectedInstance
     case .custom(let box):
       if let entry = env.rawCustomEntry(for: box.keyID) {
         entry.revision == box.revision || box.matchesEntry(entry)

@@ -171,6 +171,13 @@ extension SerenaAppHost {
       onDecrement()
       notifyWakeNeeded()
       return true
+    case .showContextMenu:
+      guard let record = actionsByNodeID[nodeID], !record.disabled,
+        let onContextMenu = record.onContextMenu
+      else { return false }
+      onContextMenu()
+      notifyWakeNeeded()
+      return true
     default:
       return false
     }

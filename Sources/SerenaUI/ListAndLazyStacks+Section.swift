@@ -138,13 +138,14 @@ public struct Section<Header: View, Content: View, Footer: View>: PrimitiveView,
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    if session.environment[FormContextKey.self] {
+      return FormSectionLayout.lower(self, in: &session, path: path, overlayPatch: overlayPatch)
+    }
     let scrollerID = session.currentScrollContainerID
     let bucket = session.scrollHost
     let isNested =
       scrollerID.map { StickySectionCursor.enterSection(in: $0, bucket: bucket) } ?? false
-    defer {
-      if let scrollerID { StickySectionCursor.exitSection(in: scrollerID, bucket: bucket) }
-    }
+    defer { if let scrollerID { StickySectionCursor.exitSection(in: scrollerID, bucket: bucket) } }
     let p = session.resolvePath(path, key: overlayPatch?.id)
     var hNodes = session.lowerView(header, path: p.child(tag: 0x30, value: 0), overlayPatch: nil)
     var bNodes = session.lowerView(content, path: p.child(tag: 0x30, value: 1), overlayPatch: nil)

@@ -311,6 +311,7 @@ extension LoweringSession {
       if isTextEditable { actions.append(.setValue) }
       if node.action?.onIncrement != nil { actions.append(.increment) }
       if node.action?.onDecrement != nil { actions.append(.decrement) }
+      if node.action?.onContextMenu != nil { actions.append(.showContextMenu) }
     }
     if isScrollable {
       actions.append(.scrollIntoView)
