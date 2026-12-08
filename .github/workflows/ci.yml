@@ -367,7 +367,7 @@ jobs:
           )
           foreach ($t in $targets) {
             Write-Host "=== Building $t ==="
-            swift build --jobs 2 --scratch-path $scratch --disable-default-traits --target $t
+            swift build --jobs 2 --scratch-path $scratch --disable-default-traits -Xswiftc -gnone --target $t
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Write-Host "All $($targets.Count) Windows core test targets built cleanly."
