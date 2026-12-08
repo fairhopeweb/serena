@@ -20,7 +20,10 @@ public enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible {
       return
         "error: steady-frame allocation gate failed (blocksDelta=\(delta.blocksDelta), "
         + "bytesDelta=\(delta.bytesDelta), hasBlockCounter=\(delta.hasBlockCounter), "
-        + "hasByteCounter=\(delta.hasByteCounter))"
+        + "hasByteCounter=\(delta.hasByteCounter), "
+        + "cumulativeAllocations=\(delta.cumulativeAllocations), "
+        + "cumulativeAllocatedBytes=\(delta.cumulativeAllocatedBytes), "
+        + "hasCumulativeCounter=\(delta.hasCumulativeCounter))"
     }
   }
 }

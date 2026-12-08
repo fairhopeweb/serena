@@ -1,5 +1,11 @@
 internal import SerenaLayout
 
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 /// Structured motion-lint JSONL trace recorder and velocity/frame continuity auditor.
 public struct MotionTrace: Sendable {
   private struct SampleKey: BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -145,17 +151,54 @@ public struct MotionTrace: Sendable {
     return !jump.isFinite || jump > velocityThreshold
   }
 
-  /// Serializes the recorded trace as deterministic motion-lint JSONL (pure Swift, zero Foundation).
+  /// Serializes the recorded trace as deterministic motion-lint JSONL.
   public func toJSONL() -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+
     var out = ""
     out.reserveCapacity(128 + frames.count * 128)
-    out += "{\"type\":\"header\",\"launch\":\(Self.jsonString(launch))"
-    out += ",\"width\":\(Self.formatNumber(width)),\"height\":\(Self.formatNumber(height))"
-    out += ",\"hz\":\(Self.formatNumber(hz)),\"scale\":\(Self.formatNumber(scale))"
-    out += ",\"platform\":\"serena\",\"units\":\"pt\",\"clock\":\"virtual\"}\n"
+    let header = TraceHeaderRecord(
+      type: "header",
+      launch: launch,
+      width: Self.sanitizeNumber(width),
+      height: Self.sanitizeNumber(height),
+      hz: Self.sanitizeNumber(hz),
+      scale: Self.sanitizeNumber(scale),
+      platform: "serena",
+      units: "pt",
+      clock: "virtual"
+    )
+    if let encoded = try? encoder.encode(header) {
+      out += String(decoding: encoded, as: UTF8.self)
+      out += "\n"
+    }
 
     for frame in frames {
-      appendFrameJSON(frame, into: &out)
+      let nodes = frame.nodes.map { node in
+        TraceNodeRecord(
+          id: node.id.rawValue,
+          x: Self.sanitizeNumber(Double(node.rect.x)),
+          y: Self.sanitizeNumber(Double(node.rect.y)),
+          w: Self.sanitizeNumber(Double(node.rect.width)),
+          h: Self.sanitizeNumber(Double(node.rect.height)),
+          o: Self.sanitizeNumber(node.opacity),
+          s: Self.sanitizeNumber(node.scale),
+          r: Self.sanitizeNumber(node.rotation),
+          b: Self.sanitizeNumber(node.blur),
+          p: node.phase.traceLabel
+        )
+      }
+      let record = TraceFrameRecord(
+        t: Self.sanitizeNumber(frame.time * 1_000.0),
+        n: frame.index,
+        e: nodes,
+        g: frame.exited.isEmpty ? nil : frame.exited.map(\.rawValue)
+      )
+      if let encoded = try? encoder.encode(record) {
+        out += String(decoding: encoded, as: UTF8.self)
+        out += "\n"
+      }
     }
     return out
   }
@@ -170,38 +213,6 @@ public struct MotionTrace: Sendable {
     samples[key, default: []].append(
       TraceSample(time: time, value: value, velocity: 0.0, hasExplicitVelocity: false)
     )
-  }
-
-  private func appendFrameJSON(_ frame: TraceFrame, into out: inout String) {
-    let tMs = Self.formatNumber(frame.time * 1000.0)
-    out += "{\"t\":\(tMs),\"n\":\(frame.index),\"e\":["
-    for (idx, node) in frame.nodes.enumerated() {
-      if idx > 0 {
-        out += ","
-      }
-      out += "{\"id\":\(node.id.rawValue)"
-      out += ",\"x\":\(Self.formatNumber(Double(node.rect.x)))"
-      out += ",\"y\":\(Self.formatNumber(Double(node.rect.y)))"
-      out += ",\"w\":\(Self.formatNumber(Double(node.rect.width)))"
-      out += ",\"h\":\(Self.formatNumber(Double(node.rect.height)))"
-      out += ",\"o\":\(Self.formatNumber(node.opacity))"
-      out += ",\"s\":\(Self.formatNumber(node.scale))"
-      out += ",\"r\":\(Self.formatNumber(node.rotation))"
-      out += ",\"b\":\(Self.formatNumber(node.blur))"
-      out += ",\"p\":\"\(node.phase.traceLabel)\"}"
-    }
-    out += "]"
-    if !frame.exited.isEmpty {
-      out += ",\"g\":["
-      for (idx, id) in frame.exited.enumerated() {
-        if idx > 0 {
-          out += ","
-        }
-        out += "\(id.rawValue)"
-      }
-      out += "]"
-    }
-    out += "}\n"
   }
 
   private static func computeMaxVelocityJump(_ series: [TraceSample]) -> Double {
@@ -261,67 +272,48 @@ public struct MotionTrace: Sendable {
     return maxJump
   }
 
-  private static func jsonString(_ text: String) -> String {
-    let hex: [Character] = [
-      "0", "1", "2", "3", "4", "5", "6", "7",
-      "8", "9", "a", "b", "c", "d", "e", "f",
-    ]
-    var escaped = "\""
-    for scalar in text.unicodeScalars {
-      switch scalar.value {
-      case 0x22:
-        escaped += "\\\""
-      case 0x5C:
-        escaped += "\\\\"
-      case 0x08:
-        escaped += "\\b"
-      case 0x0C:
-        escaped += "\\f"
-      case 0x0A:
-        escaped += "\\n"
-      case 0x0D:
-        escaped += "\\r"
-      case 0x09:
-        escaped += "\\t"
-      case 0x00..<0x20:
-        let hi = Int((scalar.value >> 4) & 0xF)
-        let lo = Int(scalar.value & 0xF)
-        escaped += "\\u00\(hex[hi])\(hex[lo])"
-      default:
-        escaped.unicodeScalars.append(scalar)
-      }
+  private static func sanitizeNumber(_ value: Double) -> Double {
+    guard value.isFinite else {
+      return 0.0
     }
-    escaped += "\""
-    return escaped
-  }
-
-  private static func formatNumber(_ value: Double) -> String {
-    if !value.isFinite {
-      return "0"
-    }
-    let scaled = (value * 1000.0).rounded()
-    if scaled == 0.0 {
-      return "0"
+    let scaled = (value * 1_000.0).rounded()
+    guard scaled.isFinite && scaled != 0.0 else {
+      return 0.0
     }
     let clamped = min(max(scaled, Double(Int64.min / 2)), Double(Int64.max / 2))
-    let total = Int64(clamped)
-    let isNegative = total < 0
-    let magnitude = total.magnitude
-    let whole = magnitude / 1000
-    var frac = magnitude % 1000
-    let sign = isNegative ? "-" : ""
-    if frac == 0 {
-      return "\(sign)\(whole)"
-    }
-    var width = 3
-    while frac % 10 == 0 && width > 1 {
-      frac /= 10
-      width -= 1
-    }
-    var fracStr = String(frac)
-    while fracStr.count < width {
-      fracStr = "0" + fracStr
-    }
-    return "\(sign)\(whole).\(fracStr)"
+    let rounded = clamped / 1_000.0
+    return rounded == 0.0 ? 0.0 : rounded
   }
+}
+
+private struct TraceHeaderRecord: Encodable {
+  let type: String
+  let launch: String
+  let width: Double
+  let height: Double
+  let hz: Double
+  let scale: Double
+  let platform: String
+  let units: String
+  let clock: String
+}
+
+private struct TraceNodeRecord: Encodable {
+  let id: UInt64
+  let x: Double
+  let y: Double
+  let w: Double
+  let h: Double
+  let o: Double
+  let s: Double
+  let r: Double
+  let b: Double
+  let p: String
+}
+
+private struct TraceFrameRecord: Encodable {
+  let t: Double
+  let n: Int
+  let e: [TraceNodeRecord]
+  let g: [UInt64]?
 }

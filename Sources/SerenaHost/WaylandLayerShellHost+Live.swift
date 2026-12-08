@@ -57,21 +57,34 @@ private struct WaylandClientProcs: @unchecked Sendable {
   let displayConnect: DisplayConnectFn
   let displayDisconnect: DisplayDisconnectFn
   let displayDispatchPending: DisplayIntOpFn?
-  let displayFlush: DisplayIntOpFn?
 }
 
 /// `@safe` live `wl_display` connection ensuring `wl_display_disconnect` always executes strictly
-/// before `dlclose` (`WaylandLibraryBox` teardown).
+/// before `dlclose` (`WaylandLibraryBox` teardown), and honestly reporting `.protocolNotBound`
+/// when `wl_compositor` and `zwlr_layer_shell_v1` protocol objects are not bound.
 @safe
 internal final class WaylandLiveConnection: Sendable {
+  internal static let unboundProtocolReason =
+    "wl_compositor and zwlr_layer_shell_v1 globals are not bound for live surface presentation"
+
   @safe
   private struct ConnectionState: @unchecked Sendable {
     var libraryBox: WaylandLibraryBox?
     var procs: WaylandClientProcs?
     var display: UnsafeMutableRawPointer?
+    var hasBoundCompositor = false
+    var hasBoundLayerShell = false
   }
 
   private let state: Mutex<ConnectionState>
+
+  /// `true` only when both `wl_compositor` and `zwlr_layer_shell_v1` protocol globals are bound.
+  var isProtocolBound: Bool {
+    state.withLock { current in
+      current.libraryBox != nil && (unsafe current.display != nil)
+        && current.hasBoundCompositor && current.hasBoundLayerShell
+    }
+  }
 
   @unsafe
   private init(
@@ -118,8 +131,7 @@ internal final class WaylandLiveConnection: Sendable {
       let procs = unsafe WaylandClientProcs(
         displayConnect: connectFn,
         displayDisconnect: disconnectFn,
-        displayDispatchPending: box.resolve("wl_display_dispatch_pending"),
-        displayFlush: box.resolve("wl_display_flush")
+        displayDispatchPending: box.resolve("wl_display_dispatch_pending")
       )
       let displayName = probeResult.waylandDisplay ?? ""
       guard !displayName.utf8.contains(0) else {
@@ -143,6 +155,21 @@ internal final class WaylandLiveConnection: Sendable {
     #endif
   }
 
+  /// Validates that a live Wayland connection has active `wl_compositor` and
+  /// `zwlr_layer_shell_v1` protocol bindings before permitting framebuffer presentation.
+  internal static func validateProtocolBinding(
+    isConnected: Bool,
+    hasBoundCompositor: Bool,
+    hasBoundLayerShell: Bool
+  ) throws(WaylandLayerShellError) {
+    guard isConnected else {
+      throw .alreadyClosed
+    }
+    guard hasBoundCompositor && hasBoundLayerShell else {
+      throw .protocolNotBound(Self.unboundProtocolReason)
+    }
+  }
+
   func dispatchPending() {
     state.withLock { current in
       guard let box = current.libraryBox,
@@ -158,19 +185,20 @@ internal final class WaylandLiveConnection: Sendable {
     }
   }
 
-  func flush() {
-    state.withLock { current in
-      guard let box = current.libraryBox,
-        let procs = current.procs,
-        let flushFn = unsafe procs.displayFlush,
-        let display = unsafe current.display
-      else {
-        return
-      }
-      withExtendedLifetime(box) {
-        _ = unsafe flushFn(display)
-      }
+  /// Verifies protocol bindings before presenting a framebuffer on a live Wayland connection.
+  func present() throws(WaylandLayerShellError) {
+    let snapshot = state.withLock { current in
+      (
+        isConnected: current.libraryBox != nil && (unsafe current.display != nil),
+        hasBoundCompositor: current.hasBoundCompositor,
+        hasBoundLayerShell: current.hasBoundLayerShell
+      )
     }
+    try Self.validateProtocolBinding(
+      isConnected: snapshot.isConnected,
+      hasBoundCompositor: snapshot.hasBoundCompositor,
+      hasBoundLayerShell: snapshot.hasBoundLayerShell
+    )
   }
 
   func disconnect() {
@@ -179,6 +207,8 @@ internal final class WaylandLiveConnection: Sendable {
       current.libraryBox = nil
       current.procs = nil
       unsafe current.display = nil
+      current.hasBoundCompositor = false
+      current.hasBoundLayerShell = false
       return snapshot
     }
     if let box = taken.libraryBox, let procs = taken.procs, let display = unsafe taken.display {

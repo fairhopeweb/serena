@@ -85,19 +85,23 @@ public struct MCPServerBridge: Service, Sendable {
   public static let serverName: String = "serena-mcp"
   public static let serverVersion: String = "0.2.0"
 
+  private enum StdioDriver: Sendable {
+    case live
+    case custom(
+      makeLineStream: @Sendable () -> AsyncThrowingStream<String, any Error>,
+      writeLine: @Sendable (String) throws(PackageError) -> Void
+    )
+  }
+
   private let socketPath: String?
   private let transport: any MCPInspectorTransport
-  private let makeLineStream: @Sendable () -> AsyncThrowingStream<String, any Error>
-  private let writeLine: @Sendable (String) throws(PackageError) -> Void
+  private let stdioDriver: StdioDriver
   private let configuredLogger: Logger?
 
   public init(socketPath: String, logger: Logger? = nil) {
     self.socketPath = socketPath
     self.transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
-    self.makeLineStream = { MCPStdioStream.makeLineStream() }
-    self.writeLine = { line throws(PackageError) in
-      try MCPStdioWriter.writeLine(line)
-    }
+    self.stdioDriver = .live
     self.configuredLogger = logger
   }
 
@@ -109,8 +113,7 @@ public struct MCPServerBridge: Service, Sendable {
   ) {
     self.socketPath = nil
     self.transport = transport
-    self.makeLineStream = makeLineStream
-    self.writeLine = writeLine
+    self.stdioDriver = .custom(makeLineStream: makeLineStream, writeLine: writeLine)
     self.configuredLogger = logger
   }
 
@@ -120,7 +123,7 @@ public struct MCPServerBridge: Service, Sendable {
     _ line: String,
     client: any MCPInspectorTransport
   ) async -> String? {
-    let trimmed = PackageCommandRunner.trimASCIIWhitespace(line)
+    let trimmed = line.trimmingASCIIWhitespace()
     if trimmed.isEmpty {
       return nil
     }
@@ -222,16 +225,23 @@ public struct MCPServerBridge: Service, Sendable {
 
   private func executeBridgeLoop(logger: Logger) async throws {
     logger.debug("Starting Serena MCP stdio bridge")
-    let lines = makeLineStream()
     var caughtError: (any Error)?
     do {
       try await cancelWhenGracefulShutdown {
-        for try await line in lines {
-          if Task.isCancelled {
-            break
+        switch stdioDriver {
+        case .live:
+          try await MCPStdioSession.run { line in
+            await Self.handleLine(line, client: transport)
           }
-          if let responseLine = await Self.handleLine(line, client: transport) {
-            try writeLine(responseLine)
+        case .custom(let makeLineStream, let writeLine):
+          let lines = makeLineStream()
+          for try await line in lines {
+            if Task.isCancelled {
+              break
+            }
+            if let responseLine = await Self.handleLine(line, client: transport) {
+              try writeLine(responseLine)
+            }
           }
         }
       }

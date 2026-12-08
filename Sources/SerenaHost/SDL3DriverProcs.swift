@@ -12,6 +12,8 @@ internal import CSDL3
   private import Musl
 #elseif canImport(Android)
   private import Android
+#elseif os(Windows)
+  internal import WinSDK
 #endif
 
 internal enum SDLWindowTag {}
@@ -46,18 +48,22 @@ internal typealias SDLWindowHandle = SDLHandle<SDLWindowTag>
 internal typealias SDLMetalViewHandle = SDLHandle<SDLMetalViewTag>
 internal typealias SDLCursorHandle = SDLHandle<SDLCursorTag>
 
-/// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` `dlopen` handle or a
-/// statically linked bundled `libSDL3.a` proc-table bridge.
+/// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` handle (`dlopen` or
+/// `LoadLibraryW`) or a statically linked bundled `libSDL3.a` proc-table bridge.
 ///
 /// Always kept alive via `withExtendedLifetime` across all C FFI invocations and released
-/// strictly AFTER `SDL_Quit()` returns so `dlclose` never races C execution.
+/// strictly AFTER `SDL_Quit()` returns so handle teardown never races C execution.
 @safe
 internal final class SDL3LibraryBox: @unchecked Sendable {
   static let bundledLibrarySentinel = "<bundled:SDL3>"
 
   let path: String
-  private let handle: UnsafeMutableRawPointer?
   private let isBundledStatic: Bool
+  #if os(Windows)
+    private let module: HMODULE?
+  #else
+    private let handle: UnsafeMutableRawPointer?
+  #endif
 
   static var isBundledStaticAvailable: Bool {
     #if canImport(CSerenaSDL3Bridge)
@@ -71,15 +77,47 @@ internal final class SDL3LibraryBox: @unchecked Sendable {
 
   init(bundledPath: String) {
     self.path = bundledPath
-    unsafe self.handle = nil
     self.isBundledStatic = true
+    #if os(Windows)
+      unsafe self.module = nil
+    #else
+      unsafe self.handle = nil
+    #endif
   }
 
-  @unsafe
-  init(path: String, handle: UnsafeMutableRawPointer?) {
-    self.path = path
-    unsafe self.handle = unsafe handle
-    self.isBundledStatic = false
+  #if os(Windows)
+    @unsafe
+    init(path: String, module: HMODULE?) {
+      self.path = path
+      self.isBundledStatic = false
+      unsafe self.module = unsafe module
+    }
+  #else
+    @unsafe
+    init(path: String, handle: UnsafeMutableRawPointer?) {
+      self.path = path
+      self.isBundledStatic = false
+      unsafe self.handle = unsafe handle
+    }
+  #endif
+
+  static func openDynamic(_ path: String) -> SDL3LibraryBox? {
+    guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
+    #if os(Windows)
+      let loaded: HMODULE? = path.withCString(encodedAs: UTF16.self) { cPath in
+        unsafe LoadLibraryW(cPath)
+      }
+      guard let module = unsafe loaded else { return nil }
+      return unsafe SDL3LibraryBox(path: path, module: module)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let opened: UnsafeMutableRawPointer? = path.withCString { cPath in
+        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
+      }
+      guard let handle = unsafe opened else { return nil }
+      return unsafe SDL3LibraryBox(path: path, handle: handle)
+    #else
+      return nil
+    #endif
   }
 
   func hasSymbol(_ name: String) -> Bool {
@@ -98,21 +136,32 @@ internal final class SDL3LibraryBox: @unchecked Sendable {
         return nil
       #endif
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return unsafe withExtendedLifetime(self) {
+    return unsafe withExtendedLifetime(self) {
+      #if os(Windows)
+        guard let loaded = unsafe module else { return nil }
+        return name.withCString { cName in
+          guard let proc = unsafe GetProcAddress(loaded, cName) else { return nil }
+          return unsafe unsafeBitCast(proc, to: UnsafeMutableRawPointer.self)
+        }
+      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
         guard let rawHandle = unsafe handle else { return nil }
         return name.withCString { cName in
           unsafe dlsym(rawHandle, cName)
         }
-      }
-    #else
-      return nil
-    #endif
+      #else
+        return nil
+      #endif
+    }
   }
 
   deinit {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if !isBundledStatic, let rawHandle = unsafe handle {
+    guard !isBundledStatic else { return }
+    #if os(Windows)
+      if let loaded = unsafe module {
+        _ = unsafe FreeLibrary(loaded)
+      }
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      if let rawHandle = unsafe handle {
         _ = unsafe dlclose(rawHandle)
       }
     #endif

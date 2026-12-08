@@ -24,6 +24,53 @@ struct SerenaGPUTests {
     #expect(MemoryLayout<GPUSpringNode>.stride == 144)
   }
 
+  @Test("ShaderABICheck.verify validates GPUInstance, GlobalsUniform, and reports mismatches")
+  func shaderABICheckVerificationAndDiagnostics() {
+    let instanceCheck = ShaderABICheck.verify(
+      GPUInstance.self,
+      expectedBytes: 128,
+      expectedAlignment: 16
+    )
+    #expect(instanceCheck.isValid)
+    #expect(instanceCheck.diagnostic == nil)
+    #expect(instanceCheck.typeName == "GPUInstance")
+    #expect(instanceCheck.actualSize == 128)
+    #expect(instanceCheck.actualStride == 128)
+    #expect(instanceCheck.actualAlignment == 16)
+    #expect(instanceCheck.provenance.fileID.contains("SerenaGPUTests.swift"))
+    #expect(instanceCheck.provenance.line > 0)
+
+    let globalsCheck = ShaderABICheck.verify(
+      GlobalsUniform.self,
+      expectedBytes: 32,
+      expectedAlignment: 16
+    )
+    #expect(globalsCheck.isValid)
+    #expect(globalsCheck.diagnostic == nil)
+
+    let sizeMismatch = ShaderABICheck.verify(
+      GPUInstance.self,
+      expectedBytes: 64,
+      expectedAlignment: 16
+    )
+    #expect(!sizeMismatch.isValid)
+    let sizeDiag = sizeMismatch.diagnostic ?? ""
+    #expect(sizeDiag.contains("GPUInstance"))
+    #expect(sizeDiag.contains("size 128 != expected 64"))
+    #expect(sizeDiag.contains("stride 128 != expected 64"))
+    #expect(sizeDiag.contains("SerenaGPUTests.swift"))
+
+    let alignMismatch = ShaderABICheck.verify(
+      GlobalsUniform.self,
+      expectedBytes: 32,
+      expectedAlignment: 32
+    )
+    #expect(!alignMismatch.isValid)
+    let alignDiag = alignMismatch.diagnostic ?? ""
+    #expect(alignDiag.contains("GlobalsUniform"))
+    #expect(alignDiag.contains("alignment 16 != expected 32"))
+  }
+
   @Test("ShaderComposer builds Classic, Windfoil, LCD dual-source, and kind-pinned variants")
   func shaderComposerVariants() {
     let classic = ShaderComposer.classicWGSL()

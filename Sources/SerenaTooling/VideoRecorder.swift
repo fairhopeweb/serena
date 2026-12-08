@@ -1,3 +1,4 @@
+private import SerenaCore
 public import SerenaRef
 public import Subprocess
 
@@ -281,7 +282,7 @@ extension VideoRecorder {
     stderr rawStderr: String,
     outcome: StdinWriteOutcome
   ) throws(VideoRecorderError) {
-    let stderr = Self.trimWhitespace(rawStderr)
+    let stderr = rawStderr.trimmingASCIIWhitespace()
     guard status.isSuccess else {
       throw .encodingFailed(status: status.description, stderr: stderr)
     }
@@ -328,22 +329,5 @@ extension VideoRecorder {
       return String(Int(rounded))
     }
     return String(fps)
-  }
-
-  private static func trimWhitespace(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && Self.isASCIIWhitespace(bytes[start]) {
-      start += 1
-    }
-    while end > start && Self.isASCIIWhitespace(bytes[end - 1]) {
-      end -= 1
-    }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

@@ -346,8 +346,15 @@ package struct StagingPool: ~Copyable {
 
   /// Flushes all pending copies for `fence`, moving active chunks to the in-flight queue.
   package mutating func flush(fence: UInt64) -> [StagedCopy] {
-    let drained = pending
-    pending.removeAll(keepingCapacity: true)
+    var drained: [StagedCopy] = []
+    flush(fence: fence, into: &drained)
+    return drained
+  }
+
+  /// Flushes all pending copies for `fence` into `output` by swapping buffers without CoW copies.
+  package mutating func flush(fence: UInt64, into output: inout [StagedCopy]) {
+    output.removeAll(keepingCapacity: true)
+    swap(&output, &pending)
     pendingByteCount = 0
     while !active.isEmpty {
       var chunk = active.removeLast()
@@ -355,7 +362,6 @@ package struct StagingPool: ~Copyable {
       inFlight.append(chunk)
     }
     stats.flushes &+= 1
-    return drained
   }
 
   /// Retires all in-flight chunks with `fence <= completedFence` back into the free ring.

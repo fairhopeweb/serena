@@ -453,7 +453,7 @@ extension MetalRenderer {
 
   private func issueInstancedDraw(
     enc: MetalRenderEncoder,
-    pipeline: MetalPipelineHandle,
+    pipeline: MetalRenderPipeline,
     range: Range<Int>
   ) {
     guard !range.isEmpty else { return }

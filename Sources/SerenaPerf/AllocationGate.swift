@@ -31,7 +31,7 @@ public struct HeapSnapshot: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 }
 
-/// Net heap and RSS change observed across a steady-state measurement window.
+/// Net heap, RSS, and cumulative allocation telemetry across a steady-state measurement window.
 @frozen
 public struct AllocationDelta: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Net change in live heap blocks (`after - before`).
@@ -44,6 +44,12 @@ public struct AllocationDelta: BitwiseCopyable, Sendable, Equatable, Hashable {
   public let hasBlockCounter: Bool
   /// Whether the platform allocator reported live byte counts during measurement.
   public let hasByteCounter: Bool
+  /// Total allocation events observed on the calling thread during the measured window.
+  public let cumulativeAllocations: UInt64
+  /// Total allocated bytes observed on the calling thread during the measured window.
+  public let cumulativeAllocatedBytes: UInt64
+  /// Whether the platform supports thread-filtered cumulative allocation measurement.
+  public let hasCumulativeCounter: Bool
 
   @inlinable
   public init(
@@ -51,13 +57,19 @@ public struct AllocationDelta: BitwiseCopyable, Sendable, Equatable, Hashable {
     bytesDelta: Int64,
     residentDelta: Int64,
     hasBlockCounter: Bool,
-    hasByteCounter: Bool
+    hasByteCounter: Bool,
+    cumulativeAllocations: UInt64 = 0,
+    cumulativeAllocatedBytes: UInt64 = 0,
+    hasCumulativeCounter: Bool = false
   ) {
     self.blocksDelta = blocksDelta
     self.bytesDelta = bytesDelta
     self.residentDelta = residentDelta
     self.hasBlockCounter = hasBlockCounter
     self.hasByteCounter = hasByteCounter
+    self.cumulativeAllocations = cumulativeAllocations
+    self.cumulativeAllocatedBytes = cumulativeAllocatedBytes
+    self.hasCumulativeCounter = hasCumulativeCounter
   }
 
   /// `true` when at least one live heap allocator counter was active during measurement.
@@ -77,15 +89,49 @@ public struct AllocationDelta: BitwiseCopyable, Sendable, Equatable, Hashable {
     let bytesOK = !hasByteCounter || bytesDelta <= 0
     return blocksOK && bytesOK
   }
+
+  /// `true` when the measured window incurred zero cumulative allocations (when supported by the
+  /// platform) and zero net live heap growth.
+  @inlinable
+  public var isZeroAllocation: Bool {
+    if hasCumulativeCounter && (cumulativeAllocations > 0 || cumulativeAllocatedBytes > 0) {
+      return false
+    }
+    return isZeroNetAllocation
+  }
+}
+
+/// Safe leaf wrapper isolating C pointer FFI for cumulative allocation windows.
+@safe
+private enum CumulativeWindowBridge {
+  static var isAvailable: Bool {
+    serena_alloc_has_cumulative_counter()
+  }
+
+  static func begin() {
+    serena_alloc_begin_cumulative_window()
+  }
+
+  static func end() -> (count: UInt64, bytes: UInt64) {
+    var count: UInt64 = 0
+    var bytes: UInt64 = 0
+    unsafe serena_alloc_end_cumulative_window(&count, &bytes)
+    return (count, bytes)
+  }
 }
 
 /// Cross-platform heap counter and steady-frame zero-allocation measurement gate.
 ///
-/// Wraps `CSerenaAlloc` (`malloc_zone_statistics` + `mach_task_basic_info` on macOS,
-/// `mallinfo2` + zero-alloc `/proc/self/statm` on Linux) behind a strictly internal C boundary
-/// and serializes measurement windows with `Synchronization.Mutex`.
+/// Wraps `CSerenaAlloc` (`malloc_zone_statistics`, `malloc_logger` cumulative counters, and
+/// `mach_task_basic_info` on macOS; `mallinfo2` + zero-alloc `/proc/self/statm` on Linux) behind
+/// a strictly internal C boundary and serializes measurement windows with `Synchronization.Mutex`.
 public enum AllocationGate {
   private static let measurementLock = Mutex<UInt64>(0)
+
+  /// `true` when the current platform supports thread-filtered cumulative allocation counting.
+  public static var hasCumulativeAllocationCounter: Bool {
+    CumulativeWindowBridge.isAvailable
+  }
 
   /// Captures a point-in-time snapshot of live heap counters and process RSS.
   public static func snapshot() -> HeapSnapshot {
@@ -135,23 +181,43 @@ public enum AllocationGate {
       }
       // Prime any one-time OS/libc snapshot paths before taking the baseline reading.
       _ = snapshot()
+      let hasCumulative = CumulativeWindowBridge.isAvailable
       let before = snapshot()
+      if hasCumulative {
+        CumulativeWindowBridge.begin()
+      }
       for _ in 0..<safeIterations {
         body()
       }
+      let cumulative = hasCumulative ? CumulativeWindowBridge.end() : (count: 0, bytes: 0)
       let after = snapshot()
-      return delta(from: before, to: after)
+      return delta(
+        from: before,
+        to: after,
+        cumulativeAllocations: cumulative.count,
+        cumulativeAllocatedBytes: cumulative.bytes,
+        hasCumulativeCounter: hasCumulative
+      )
     }
   }
 
   /// Computes an overflow-safe signed `AllocationDelta` between two `HeapSnapshot` readings.
-  public static func delta(from before: HeapSnapshot, to after: HeapSnapshot) -> AllocationDelta {
+  public static func delta(
+    from before: HeapSnapshot,
+    to after: HeapSnapshot,
+    cumulativeAllocations: UInt64 = 0,
+    cumulativeAllocatedBytes: UInt64 = 0,
+    hasCumulativeCounter: Bool = false
+  ) -> AllocationDelta {
     AllocationDelta(
       blocksDelta: saturatingDelta(after: after.blocksInUse, before: before.blocksInUse),
       bytesDelta: saturatingDelta(after: after.bytesInUse, before: before.bytesInUse),
       residentDelta: saturatingDelta(after: after.residentBytes, before: before.residentBytes),
       hasBlockCounter: before.hasBlockCounter && after.hasBlockCounter,
-      hasByteCounter: before.hasByteCounter && after.hasByteCounter
+      hasByteCounter: before.hasByteCounter && after.hasByteCounter,
+      cumulativeAllocations: cumulativeAllocations,
+      cumulativeAllocatedBytes: cumulativeAllocatedBytes,
+      hasCumulativeCounter: hasCumulativeCounter
     )
   }
 

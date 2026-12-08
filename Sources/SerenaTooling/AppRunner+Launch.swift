@@ -4,6 +4,8 @@ internal import SerenaHost
 public import SerenaInspector
 public import SerenaUI
 public import ServiceLifecycle
+private import SystemPackage
+private import _NIOFileSystem
 
 /// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
 /// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
@@ -33,9 +35,9 @@ internal final class HotTokenWatcherService: Service, Sendable {
 
     let body: @Sendable (Logger) async throws -> Void = { serviceLogger in
       try await cancelWhenGracefulShutdown {
-        var lastAttemptedStat = POSIXFileIO.fileStat(at: path)
+        var lastAttemptedStat = await Self.asyncFileStat(at: path)
         while !Task.isCancelled {
-          let currentStat = POSIXFileIO.fileStat(at: path)
+          let currentStat = await Self.asyncFileStat(at: path)
           if let currentStat, currentStat != lastAttemptedStat {
             lastAttemptedStat = currentStat
             do {
@@ -68,6 +70,24 @@ internal final class HotTokenWatcherService: Service, Sendable {
         try await body(scoped)
       }
     }
+  }
+
+  private static func asyncFileStat(at path: String) async -> POSIXFileStat? {
+    guard POSIXFileIO.isValidPath(path) else {
+      return nil
+    }
+    guard
+      let info = try? await FileSystem.shared.info(
+        forFileAt: FilePath(path),
+        infoAboutSymbolicLink: false
+      )
+    else {
+      return nil
+    }
+    let mtime =
+      Double(info.lastDataModificationTime.seconds)
+      + Double(info.lastDataModificationTime.nanoseconds) * 1e-9
+    return POSIXFileStat(modificationTime: mtime, size: info.size)
   }
 }
 

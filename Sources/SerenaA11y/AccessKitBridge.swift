@@ -224,20 +224,7 @@ package final class AccessKitDynamicLoader: Sendable {
 
   /// Default platform shared library candidates in priority order.
   package static var defaultCandidatePaths: [String] {
-    #if os(macOS)
-      return [
-        "libaccesskit.dylib",
-        "libaccesskit_c.dylib",
-        "/opt/homebrew/lib/libaccesskit.dylib",
-        "/usr/local/lib/libaccesskit.dylib",
-      ]
-    #elseif os(Linux) || os(Android)
-      return ["libaccesskit.so", "libaccesskit.so.0", "libaccesskit_c.so"]
-    #elseif os(Windows)
-      return ["accesskit.dll", "accesskit_c.dll"]
-    #else
-      return []
-    #endif
+    AccessKitLibraryLoader.defaultCandidatePaths
   }
 
   /// Creates a loader using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
@@ -246,16 +233,19 @@ package final class AccessKitDynamicLoader: Sendable {
     self.init(candidatePaths: nil)
   }
 
-  /// Creates a loader probing ONLY explicit `candidatePaths` via `dlopen` when non-nil, or using
-  /// default 4-tier discovery when `candidatePaths` is `nil`.
+  /// Creates a loader probing ONLY explicit `candidatePaths` via dynamic loading when non-nil, or
+  /// using default 4-tier discovery when `candidatePaths` is `nil`.
   package init(candidatePaths: [String]?) {
     if let candidatePaths {
-      let resolved = Self.loadDynamicCandidates(candidatePaths)
-      self.libraryBox = resolved.box
+      let resolved = AccessKitLibraryLoader.discoverDynamic(
+        candidatePaths: candidatePaths,
+        accept: Self.acceptDynamicSymbols
+      )
+      self.libraryBox = resolved?.box
       self.probeResult = AccessKitProbeResult(
-        isAvailable: resolved.symbols != nil,
-        loadedPath: resolved.path,
-        symbols: resolved.symbols,
+        isAvailable: resolved != nil,
+        loadedPath: resolved?.path,
+        symbols: resolved?.value,
         probedCandidates: candidatePaths
       )
     } else {
@@ -289,86 +279,49 @@ package final class AccessKitDynamicLoader: Sendable {
     withExtendedLifetime(self) { libraryBox != nil && probeResult.isAvailable }
   }
 
-  private static func loadDynamicCandidates(
-    _ candidatePaths: [String]
-  ) -> (box: AccessKitLibraryBox?, path: String?, symbols: AccessKitSymbolTable?) {
-    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
-      guard let box = AccessKitLibraryLoader.openLibrary(path) else { continue }
-      let table = Self.inspectDynamicSymbols(box: box)
-      if table.isComplete {
-        return (box, path, table)
-      }
-    }
-    return (nil, nil, nil)
-  }
-
   internal static func loadDefaultCandidates(
     envOverride: String? = AccessKitLibraryLoader.envOverridePath()
   ) -> (box: AccessKitLibraryBox?, probeResult: AccessKitProbeResult) {
-    var probed: [String] = []
-
-    // Tier 1: SERENA_ACCESSKIT_LIB environment override via dlopen.
-    if let envPath = envOverride, !envPath.isEmpty, !envPath.utf8.contains(0) {
-      probed.append(envPath)
-      if let box = AccessKitLibraryLoader.openLibrary(envPath) {
-        let table = Self.inspectDynamicSymbols(box: box)
-        if table.isComplete {
-          let result = AccessKitProbeResult(
-            isAvailable: true,
-            loadedPath: envPath,
-            symbols: table,
-            probedCandidates: probed
-          )
-          return (box, result)
-        }
-      }
-    }
-
-    // Tier 2: statically bundled accesskit-c 0.23.2 bridge when BundledAccessKit is enabled.
-    if AccessKitLibraryLoader.isBundledStaticCompiledIn {
-      probed.append(AccessKitLibraryBox.bundledLibrarySentinel)
-      if let bundled = AccessKitLibraryLoader.loadBundledStatic(), let box = bundled.libraryBox {
-        let table = AccessKitSymbolTable(
-          hasNodeNew: bundled.symbols.hasNodeNew,
-          hasNodeFree: box.hasSymbol("accesskit_node_free"),
-          hasTreeNew: bundled.symbols.hasTreeNew,
-          hasTreeUpdateFree: bundled.symbols.hasTreeUpdateFree,
-          hasPlatformAdapterUpdate: bundled.symbols.hasAllPlatformAdapterSymbols
-        )
-        if table.isComplete {
-          let result = AccessKitProbeResult(
-            isAvailable: true,
-            loadedPath: AccessKitLibraryBox.bundledLibrarySentinel,
-            symbols: table,
-            probedCandidates: probed
-          )
-          return (box, result)
-        }
-      }
-    }
-
-    // Tier 3: system candidate shared libraries via dlopen.
-    let systemCandidates = Self.defaultCandidatePaths
-    probed.append(contentsOf: systemCandidates)
-    let system = Self.loadDynamicCandidates(systemCandidates)
-    if let box = system.box, let symbols = system.symbols {
+    let discovery = AccessKitLibraryLoader.discoverDefault(
+      envOverride: envOverride,
+      acceptDynamic: Self.acceptDynamicSymbols,
+      acceptBundled: Self.acceptBundledSymbols
+    )
+    if let match = discovery.match {
       let result = AccessKitProbeResult(
         isAvailable: true,
-        loadedPath: system.path,
-        symbols: symbols,
-        probedCandidates: probed
+        loadedPath: match.path,
+        symbols: match.value,
+        probedCandidates: discovery.probedCandidates
       )
-      return (box, result)
+      return (match.box, result)
     }
-
-    // Tier 4: headless fallback.
     let result = AccessKitProbeResult(
       isAvailable: false,
       loadedPath: nil,
       symbols: nil,
-      probedCandidates: probed
+      probedCandidates: discovery.probedCandidates
     )
     return (nil, result)
+  }
+
+  private static func acceptDynamicSymbols(_ box: AccessKitLibraryBox) -> AccessKitSymbolTable? {
+    let table = Self.inspectDynamicSymbols(box: box)
+    return table.isComplete ? table : nil
+  }
+
+  private static func acceptBundledSymbols(
+    _ bundled: AccessKitLibraryLoader.LoadedLibrary
+  ) -> AccessKitSymbolTable? {
+    guard let box = bundled.libraryBox else { return nil }
+    let table = AccessKitSymbolTable(
+      hasNodeNew: bundled.symbols.hasNodeNew,
+      hasNodeFree: box.hasSymbol("accesskit_node_free"),
+      hasTreeNew: bundled.symbols.hasTreeNew,
+      hasTreeUpdateFree: bundled.symbols.hasTreeUpdateFree,
+      hasPlatformAdapterUpdate: bundled.symbols.hasAllPlatformAdapterSymbols
+    )
+    return table.isComplete ? table : nil
   }
 
   private static var platformUpdateSymbolNames: [String] {

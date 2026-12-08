@@ -10,9 +10,7 @@ import Testing
 
 // MARK: - Custom Non-Equatable Environment Keys & Models
 
-@AppActor
-@Observable
-private final class ScopedSessionModel {
+@AppActor @Observable private final class ScopedSessionModel {
   var name: String
   init(name: String) { self.name = name }
 }
@@ -23,9 +21,7 @@ private struct ScopedActionKey: EnvironmentKey {
 private struct ScopedSessionKey: EnvironmentKey {
   static let defaultValue: ScopedSessionModel? = nil
 }
-private struct ScopedTagKey: EnvironmentKey {
-  static let defaultValue = "default"
-}
+private struct ScopedTagKey: EnvironmentKey { static let defaultValue = "default" }
 
 extension EnvironmentValues {
   fileprivate var scopedAction: @AppActor (String) -> Void {
@@ -58,19 +54,19 @@ private struct ScopedLifecycleLeaf: View {
   let changeValue: Int
   let log: EnvEventLog
   private var schemeTag: String { theme.colorScheme == .dark ? "dark" : "light" }
+  @AppActor private var sig: String { "\(schemeTag)|\(session?.name ?? "nil")|\(tag)" }
 
   var body: some View {
     VStack(spacing: 4) {
-      Text("body:\(schemeTag)|\(session?.name ?? "nil")|\(tag)").id("scoped-body-label")
-      Button("Trigger") { action("press:\(schemeTag)|\(session?.name ?? "nil")|\(tag)") }
-        .id("scoped-trigger-btn")
+      Text("body:\(sig)").id("scoped-body-label")
+      Button("Trigger") { action("press:\(sig)") }.id("scoped-trigger-btn")
       Box().frame(width: 40, height: 20).id("scoped-lifecycle-box")
-        .onAppear { action("appear:\(schemeTag)|\(session?.name ?? "nil")|\(tag)") }
-        .onDisappear { action("disappear:\(schemeTag)|\(session?.name ?? "nil")|\(tag)") }
+        .onAppear { action("appear:\(sig)") }
+        .onDisappear { action("disappear:\(sig)") }
         .task {
-          action("task-before:\(schemeTag)|\(session?.name ?? "nil")|\(tag)")
+          action("task-before:\(sig)")
           await Task.yield()
-          action("task-after:\(schemeTag)|\(session?.name ?? "nil")|\(tag)")
+          action("task-after:\(sig)")
         }
         .onChange(of: changeValue, initial: true) { _, next in
           log.entries.append("onchange:\(next)|\(schemeTag)|\(tag)")
@@ -78,19 +74,15 @@ private struct ScopedLifecycleLeaf: View {
     }
   }
 }
-
 private struct OuterInnerPressProbe: View {
   @Environment(\.scopedTag) private var tag
   let log: EnvEventLog
   var body: some View {
-    Box().frame(width: 40, height: 20)
-      .environment(\.scopedTag, "inner")
-      .onPress { log.entries.append("outer-press:\(tag)") }
-      .id("outer-press-box")
+    Box().frame(width: 40, height: 20).environment(\.scopedTag, "inner")
+      .onPress { log.entries.append("outer-press:\(tag)") }.id("outer-press-box")
       .environment(\.scopedTag, "outer")
   }
 }
-
 private struct CachedButtonSubtreeView: View {
   @Environment(\.scopedTag) private var tag
   let log: EnvEventLog
@@ -98,7 +90,6 @@ private struct CachedButtonSubtreeView: View {
     Button("CachedPress") { log.entries.append("cached-press:\(tag)") }.id("cached-press-btn")
   }
 }
-
 private struct ScopedEnvRootView: View {
   let model: EnvCallbackHostModel
   let sessionModel: ScopedSessionModel
@@ -106,10 +97,8 @@ private struct ScopedEnvRootView: View {
   var body: some View {
     VStack(spacing: 6) {
       if model.showChild {
-        ScopedLifecycleLeaf(changeValue: model.changeValue, log: log)
-          .preferredTheme(.dark)
-          .environment(\.scopedSession, sessionModel)
-          .environment(\.scopedTag, "panel-dark")
+        ScopedLifecycleLeaf(changeValue: model.changeValue, log: log).preferredTheme(.dark)
+          .environment(\.scopedSession, sessionModel).environment(\.scopedTag, "panel-dark")
           .environment(\.scopedAction) { msg in log.entries.append(msg) }
       }
       OuterInnerPressProbe(log: log)
@@ -127,7 +116,6 @@ private struct ScopedEnvRootView: View {
   var outerTick = 0
   init(session: ScopedSessionModel) { self.session = session }
 }
-
 private struct ThemeReaderBox: View {
   @Environment(\.theme) private var theme
   let onEval: @AppActor () -> Void
@@ -136,7 +124,6 @@ private struct ThemeReaderBox: View {
     return Box().frame(width: 40, height: 20).fill(theme.palette.surface).id("theme-only-box")
   }
 }
-
 private struct ViewportReaderBox: View {
   @Environment(\.viewportSize) private var viewportSize
   let onEval: @AppActor () -> Void
@@ -145,7 +132,6 @@ private struct ViewportReaderBox: View {
     return Box().frame(width: min(viewportSize.x, 120), height: 20).id("viewport-only-box")
   }
 }
-
 private struct TagReaderBox: View {
   @Environment(\.scopedTag) private var tag
   let onEval: @AppActor () -> Void
@@ -154,7 +140,6 @@ private struct TagReaderBox: View {
     return Box().frame(width: 40, height: 20).label(tag).id("tag-only-box")
   }
 }
-
 private struct SessionReaderBox: View {
   @Environment(\.scopedSession) private var session
   let onEval: @AppActor () -> Void
@@ -173,7 +158,6 @@ private struct SessionReaderBox: View {
   var nestedInner = 0
   var shadowedOuter = 0
 }
-
 private struct PerKeyInvalidationRootView: View {
   let model: PerKeyEnvModel
   let counts: PerKeyEvalCounts
@@ -195,8 +179,7 @@ private struct PerKeyInvalidationRootView: View {
         return VStack { ThemeReaderBox {}.preferredTheme(.dark) }
       }
     }
-    .environment(\.scopedTag, model.customTag)
-    .environment(\.scopedSession, model.session)
+    .environment(\.scopedTag, model.customTag).environment(\.scopedSession, model.session)
   }
 }
 
@@ -208,12 +191,10 @@ private struct PerKeyInvalidationRootView: View {
   var identityKey = "first"
   var siblingText = "stable"
 }
-
 private struct BoundEditorChild: View {
   @Binding var name: String
   var body: some View { Button("Rename") { name = "Grace" }.id("state-rename-btn") }
 }
-
 private struct CompositeCounterView: View {
   @State var count = 0
   @State var name = "Ada"
@@ -225,7 +206,6 @@ private struct CompositeCounterView: View {
     }
   }
 }
-
 private struct StateParentView: View {
   let model: StateParentModel
   let onSiblingEval: @AppActor () -> Void
@@ -233,9 +213,7 @@ private struct StateParentView: View {
     VStack(spacing: 6) {
       Text("parent:\(model.parentTick)").id("parent-tick")
       if model.showChild {
-        ObservedSubtree(id: "state-counter-sub") {
-          CompositeCounterView().id(model.identityKey)
-        }
+        ObservedSubtree(id: "state-counter-sub") { CompositeCounterView().id(model.identityKey) }
       }
       ObservedSubtree(id: "state-sibling-sub") {
         onSiblingEval()
@@ -244,19 +222,12 @@ private struct StateParentView: View {
     }
   }
 }
-
 private enum CompositeFocusField: Hashable, Sendable { case email, password }
-
 private struct CompositeFocusChildView: View {
   @FocusState var toggleFocused: Bool
   @FocusState var activeField: CompositeFocusField?
   var body: some View {
-    let fieldLabel =
-      switch activeField {
-      case .email: "email"
-      case .password: "password"
-      case nil: "nil"
-      }
+    let fieldLabel = activeField.map { $0 == .email ? "email" : "password" } ?? "nil"
     VStack(spacing: 6) {
       Text("bool:\(toggleFocused)|field:\(fieldLabel)").id("composite-focus-status")
       Button("Focus Email") { activeField = .email }.id("btn-focus-email")
@@ -268,7 +239,6 @@ private struct CompositeFocusChildView: View {
     }
   }
 }
-
 private struct CompositeFocusParentView: View {
   let model: StateParentModel
   var body: some View {
@@ -279,13 +249,12 @@ private struct CompositeFocusParentView: View {
   }
 }
 
-// MARK: - Read-Only lowerDescriptor & Deep Nested Subtree Views
+// MARK: - Read-Only lowerDescriptor, Deep Subtree & Stack Safety Views
 
 @AppActor @Observable private final class ReadOnlyProbeModel {
   var title = "initial"
   var outerTick = 0
 }
-
 private struct ReadOnlyProbeView: View {
   let model: ReadOnlyProbeModel
   @State var localCounter = 7
@@ -301,7 +270,6 @@ private struct ReadOnlyProbeView: View {
     }
   }
 }
-
 private struct DeepNestedSubtreeView: View {
   let model: ReadOnlyProbeModel
   var body: some View {
@@ -319,6 +287,29 @@ private struct DeepNestedSubtreeView: View {
     }
   }
 }
+private struct DeepStackProbeLeaf: View {
+  @Environment(\.theme) private var theme
+  @Environment(\.scopedTag) private var tag
+  @Environment(\.isEnabled) private var isEnabled
+  var body: some View {
+    let mode = theme.colorScheme == .dark ? "dark" : "light"
+    Text("deep:\(mode)|\(tag)|\(isEnabled)").id("deep-stack-leaf")
+  }
+}
+private struct DeepStackProbeView: View {
+  let depth: Int
+  var body: some View {
+    if depth <= 0 {
+      DeepStackProbeLeaf()
+    } else if depth.isMultiple(of: 2) {
+      VStack(spacing: 1) { DeepStackProbeView(depth: depth - 1) }.frame(width: 200, height: 40)
+        .padding(1).environment(\.scopedTag, "depth-\(depth)").environment(\.controlSize, .small)
+    } else {
+      HStack(spacing: 1) { DeepStackProbeView(depth: depth - 1) }.frame(width: 200, height: 40)
+        .padding(1).environment(\.reducedMotion, true)
+    }
+  }
+}
 
 // MARK: - Test Suite
 
@@ -327,26 +318,21 @@ struct Phase19EnvironmentStateTests {
   @Test("@Environment returns scoped values in body, .onPress, .onAppear, .onDisappear, and .task")
   @AppActor
   func scopedEnvironmentInBodyCallbacksAndLifecycle() async throws {
-    let model = EnvCallbackHostModel()
+    let (model, log) = (EnvCallbackHostModel(), EnvEventLog())
     let session = ScopedSessionModel(name: "alpha-session")
-    let log = EnvEventLog()
     let root = ScopedEnvRootView(model: model, sessionModel: session, log: log)
     let host = await SerenaAppHost.start(root: root, width: 320, height: 240, theme: .light)
-
     _ = await host.commit(at: 0.0)
-    await Self.waitUntil { log.entries.contains("task-after:dark|alpha-session|panel-dark") }
-    let bodyLabel = host.semanticTree.node(forKey: "scoped-body-label")?.label
-    #expect(bodyLabel == "body:dark|alpha-session|panel-dark")
-    #expect(log.entries.contains("appear:dark|alpha-session|panel-dark"))
-    #expect(log.entries.contains("task-before:dark|alpha-session|panel-dark"))
-    #expect(log.entries.contains("task-after:dark|alpha-session|panel-dark"))
+    let exp = "dark|alpha-session|panel-dark"
+    await Self.waitUntil { log.entries.contains("task-after:\(exp)") }
+    #expect(host.semanticTree.node(forKey: "scoped-body-label")?.label == "body:\(exp)")
+    #expect(log.entries.contains("appear:\(exp)") && log.entries.contains("task-before:\(exp)"))
+    #expect(log.entries.contains("task-after:\(exp)"))
     #expect(log.entries.contains("onchange:1|dark|panel-dark"))
-
     #expect(await host.invokeSemanticAction(.press, on: "scoped-trigger-btn") == true)
-    #expect(log.entries.contains("press:dark|alpha-session|panel-dark"))
+    #expect(log.entries.contains("press:\(exp)"))
     #expect(await host.invokeSemanticAction(.press, on: "outer-press-box") == true)
     #expect(log.entries.contains("outer-press:outer"))
-
     #expect(host.evaluationCount(forSubtree: "cached-press-sub") == 1)
     #expect(await host.invokeSemanticAction(.press, on: "cached-press-btn") == true)
     #expect(log.entries.last == "cached-press:v1")
@@ -355,48 +341,40 @@ struct Phase19EnvironmentStateTests {
     #expect(host.evaluationCount(forSubtree: "cached-press-sub") == 1)
     #expect(await host.invokeSemanticAction(.press, on: "cached-press-btn") == true)
     #expect(log.entries.last == "cached-press:v2")
-
     model.changeValue = 2
     _ = await host.commit(at: 0.032)
     #expect(log.entries.contains("onchange:2|dark|panel-dark"))
     model.showChild = false
     _ = await host.commit(at: 0.048)
-    #expect(log.entries.contains("disappear:dark|alpha-session|panel-dark"))
+    #expect(log.entries.contains("disappear:\(exp)"))
   }
 
   @Test("Per-key ObservedSubtree invalidation ignores unrelated viewport, custom, & theme changes")
   @AppActor
   func perKeyEnvironmentInvalidation() async throws {
     let (sessionA, sessionB) = (ScopedSessionModel(name: "A"), ScopedSessionModel(name: "B"))
-    let model = PerKeyEnvModel(session: sessionA)
-    let counts = PerKeyEvalCounts()
+    let (model, counts) = (PerKeyEnvModel(session: sessionA), PerKeyEvalCounts())
     let root = PerKeyInvalidationRootView(model: model, counts: counts)
     let host = await SerenaAppHost.start(root: root, width: 400, height: 300, theme: .light)
-
     _ = await host.commit(at: 0.0)
     #expect(counts.theme == 1 && counts.viewport == 1 && counts.tag == 1 && counts.session == 1)
     #expect(counts.nestedOuter == 1 && counts.nestedInner == 1 && counts.shadowedOuter == 1)
-
     try await host.dispatch(.resize(width: 960, height: 640), at: 0.016)
     _ = await host.commit(at: 0.016)
     #expect(counts.viewport == 2 && counts.theme == 1 && counts.tag == 1 && counts.session == 1)
     #expect(counts.nestedOuter == 1 && counts.nestedInner == 1 && counts.shadowedOuter == 1)
-
     model.customTag = "tag-2"
     _ = await host.commit(at: 0.032)
     #expect(counts.tag == 2 && counts.theme == 1 && counts.viewport == 2 && counts.session == 1)
     #expect(counts.nestedOuter == 1 && counts.nestedInner == 1 && counts.shadowedOuter == 1)
-
     model.outerTick += 1
     _ = await host.commit(at: 0.048)
     #expect(counts.nestedOuter == 2 && counts.nestedInner == 1)
-
     host.setTheme(.dark)
     _ = await host.commit(at: 0.064)
     #expect(counts.theme == 2 && counts.nestedOuter == 3 && counts.nestedInner == 2)
     #expect(counts.viewport == 2 && counts.tag == 2 && counts.session == 1)
     #expect(counts.shadowedOuter == 1)
-
     model.session = sessionB
     _ = await host.commit(at: 0.080)
     #expect(counts.session == 2 && host.semanticTree.node(forKey: "session-only-box")?.label == "B")
@@ -410,131 +388,153 @@ struct Phase19EnvironmentStateTests {
     var siblingEvals = 0
     let root = StateParentView(model: model) { siblingEvals += 1 }
     let host = await SerenaAppHost.start(root: root, width: 300, height: 200)
-
+    let label: @AppActor (String) -> String? = { host.semanticTree.node(forKey: $0)?.label }
+    let mounted: @AppActor () -> Int = { host.subtreeCache.viewStateStore.mountedPathCount }
     _ = await host.commit(at: 0.0)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Ada:0")
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 1 && siblingEvals == 1)
-
+    #expect(label("state-readout") == "Ada:0" && mounted() == 1 && siblingEvals == 1)
     #expect(await host.invokeSemanticAction(.press, on: "state-inc-btn") == true)
     #expect(host.needsCommit == true)
     _ = await host.commit(at: 0.016)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Ada:1")
-    #expect(siblingEvals == 1 && host.evaluationCount(forSubtree: "state-counter-sub") == 2)
-
+    #expect(label("state-readout") == "Ada:1" && siblingEvals == 1)
+    #expect(host.evaluationCount(forSubtree: "state-counter-sub") == 2)
     #expect(await host.invokeSemanticAction(.press, on: "state-rename-btn") == true)
     _ = await host.commit(at: 0.032)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Grace:1")
-    #expect(siblingEvals == 1)
+    #expect(label("state-readout") == "Grace:1" && siblingEvals == 1)
     model.parentTick += 1
     _ = await host.commit(at: 0.048)
-    #expect(host.semanticTree.node(forKey: "parent-tick")?.label == "parent:1")
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Grace:1")
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 1)
-    #expect(await host.invokeSemanticAction(.press, on: "state-inc-btn") == true)
+    #expect(label("parent-tick") == "parent:1" && label("state-readout") == "Grace:1")
+    #expect(await host.invokeSemanticAction(.press, on: "state-inc-btn") && mounted() == 1)
     _ = await host.commit(at: 0.064)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Grace:2")
+    #expect(label("state-readout") == "Grace:2")
     model.identityKey = "second"
     _ = await host.commit(at: 0.080)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Ada:0")
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 1)
+    #expect(label("state-readout") == "Ada:0" && mounted() == 1)
     #expect(await host.invokeSemanticAction(.press, on: "state-inc-btn") == true)
     _ = await host.commit(at: 0.096)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Ada:1")
+    #expect(label("state-readout") == "Ada:1")
     model.showChild = false
     _ = await host.commit(at: 0.112)
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 0)
+    #expect(mounted() == 0)
     model.showChild = true
     _ = await host.commit(at: 0.128)
-    #expect(host.semanticTree.node(forKey: "state-readout")?.label == "Ada:0")
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 1)
+    #expect(label("state-readout") == "Ada:0" && mounted() == 1)
   }
 
   @Test("@FocusState Bool and Field? inside composite View struct persist across parent rebuilds")
   @AppActor
   func compositeViewFocusStatePersistsAcrossRebuilds() async throws {
     let model = StateParentModel()
-    let root = CompositeFocusParentView(model: model)
-    let host = await SerenaAppHost.start(root: root, width: 300, height: 240)
+    let host = await SerenaAppHost.start(
+      root: CompositeFocusParentView(model: model), width: 300, height: 240)
+    let status: @AppActor () -> String? = {
+      host.semanticTree.node(forKey: "composite-focus-status")?.label
+    }
+    let focused: @AppActor () -> UInt64? = { host.focusedNodeID?.rawValue }
     _ = await host.commit(at: 0.0)
-    let statusKey = "composite-focus-status"
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:false|field:nil")
-    let emailID = try #require(host.nodeID(forKey: "email-target"))
-    let passwordID = try #require(host.nodeID(forKey: "password-target"))
-    let boolID = try #require(host.nodeID(forKey: "bool-target"))
+    #expect(status() == "bool:false|field:nil")
+    let emailID = try #require(host.nodeID(forKey: "email-target")).rawValue
+    let passwordID = try #require(host.nodeID(forKey: "password-target")).rawValue
+    let boolID = try #require(host.nodeID(forKey: "bool-target")).rawValue
     #expect(await host.invokeSemanticAction(.press, on: "btn-focus-email") == true)
     #expect(host.needsCommit == true)
     _ = await host.commit(at: 0.016)
-    #expect(host.focusedNodeID?.rawValue == emailID.rawValue)
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:false|field:email")
+    #expect(focused() == emailID && status() == "bool:false|field:email")
     model.parentTick += 1
     _ = await host.commit(at: 0.032)
-    #expect(host.focusedNodeID?.rawValue == emailID.rawValue)
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:false|field:email")
+    #expect(focused() == emailID && status() == "bool:false|field:email")
     try await host.dispatch(.key(KeyEvent(code: .tab, timestamp: 0.048)), at: 0.048)
-    #expect(host.focusedNodeID?.rawValue == passwordID.rawValue)
+    #expect(focused() == passwordID)
     model.parentTick += 1
     _ = await host.commit(at: 0.064)
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:false|field:password")
+    #expect(status() == "bool:false|field:password")
     #expect(await host.invokeSemanticAction(.press, on: "btn-focus-toggle") == true)
     _ = await host.commit(at: 0.080)
-    #expect(host.focusedNodeID?.rawValue == boolID.rawValue)
+    #expect(focused() == boolID)
     model.parentTick += 1
     _ = await host.commit(at: 0.096)
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:true|field:nil")
+    #expect(status() == "bool:true|field:nil")
     model.showChild = false
     _ = await host.commit(at: 0.112)
     #expect(host.focusedNodeID == nil && host.subtreeCache.viewStateStore.mountedPathCount == 0)
     model.showChild = true
     _ = await host.commit(at: 0.128)
-    #expect(host.focusedNodeID == nil)
-    #expect(host.semanticTree.node(forKey: statusKey)?.label == "bool:false|field:nil")
+    #expect(host.focusedNodeID == nil && status() == "bool:false|field:nil")
   }
 
   @Test("lowerDescriptor() is strictly read-only and childPaths retains deep cached subtrees")
   @AppActor
   func lowerDescriptorIsReadOnlyAndChildPathsRetainsDeepSubtrees() async throws {
     let model = ReadOnlyProbeModel()
-    let probeRoot = ReadOnlyProbeView(model: model)
-    let host = await SerenaAppHost.start(root: probeRoot, width: 280, height: 180)
-    let preDesc = host.lowerDescriptor()
-    #expect(Self.findDescriptor(preDesc, key: "ro-label")?.text?.0 == "initial:7")
+    let host = await SerenaAppHost.start(
+      root: ReadOnlyProbeView(model: model), width: 280, height: 180)
+    let c = host.subtreeCache
+    #expect(Self.findDescriptor(host.lowerDescriptor(), key: "ro-label")?.text?.0 == "initial:7")
     #expect(host.subtreeEvaluationCount == 0 && host.evaluationCount(forSubtree: "ro-sub") == 0)
-    #expect(host.subtreeCache.entriesByPath.isEmpty)
-    #expect(host.subtreeCache.tracker.activeSlotCount == 0)
-    #expect(host.subtreeCache.viewStateStore.mountedPathCount == 0)
-    #expect(host.subtreeCache.scrollHost.scrollRegistrations.isEmpty)
-    let invalidationsBefore = host.subtreeCache.tracker.totalInvalidations
+    #expect(c.entriesByPath.isEmpty && c.tracker.activeSlotCount == 0)
+    #expect(c.viewStateStore.mountedPathCount == 0 && c.scrollHost.scrollRegistrations.isEmpty)
+    let invalidationsBefore = c.tracker.totalInvalidations
     model.title = "mutated-before-commit"
-    #expect(host.subtreeCache.tracker.totalInvalidations == invalidationsBefore)
+    #expect(c.tracker.totalInvalidations == invalidationsBefore)
     _ = await host.commit(at: 0.0)
     #expect(host.subtreeEvaluationCount == 1 && host.needsCommit == false)
     model.title = "updated"
     #expect(host.needsCommit == true)
-    let evalsBefore = host.subtreeEvaluationCount
-    let invalidationsMid = host.subtreeCache.tracker.totalInvalidations
-    let dirtyDesc = host.lowerDescriptor()
-    #expect(Self.findDescriptor(dirtyDesc, key: "ro-label")?.text?.0 == "updated:7")
-    #expect(host.subtreeEvaluationCount == evalsBefore && host.needsCommit == true)
-    #expect(host.subtreeCache.tracker.totalInvalidations == invalidationsMid)
+    let (evals, invMid) = (host.subtreeEvaluationCount, c.tracker.totalInvalidations)
+    #expect(Self.findDescriptor(host.lowerDescriptor(), key: "ro-label")?.text?.0 == "updated:7")
+    #expect(host.subtreeEvaluationCount == evals && host.needsCommit == true)
+    #expect(c.tracker.totalInvalidations == invMid)
     let deepModel = ReadOnlyProbeModel()
-    let deepRoot = DeepNestedSubtreeView(model: deepModel)
-    let deepHost = await SerenaAppHost.start(root: deepRoot, width: 240, height: 120)
+    let deepHost = await SerenaAppHost.start(
+      root: DeepNestedSubtreeView(model: deepModel), width: 240, height: 120)
     _ = await deepHost.commit(at: 0.0)
     #expect(deepHost.subtreeCache.entriesByPath.count == 3)
     deepModel.outerTick += 1
     _ = await deepHost.commit(at: 0.016)
     #expect(deepHost.subtreeCache.entriesByPath.count == 3)
-    #expect(deepHost.evaluationCount(forSubtree: "deep-level-1") == 1)
-    #expect(deepHost.evaluationCount(forSubtree: "deep-level-2") == 1)
-    #expect(deepHost.evaluationCount(forSubtree: "deep-level-3") == 1)
+    for id in ["deep-level-1", "deep-level-2", "deep-level-3"] {
+      #expect(deepHost.evaluationCount(forSubtree: id) == 1)
+    }
+  }
+
+  @Test("EnvironmentValues is 1-word CoW, isolates copy mutations, and lowers deep trees safely")
+  @AppActor
+  func environmentCoWSizeIsolationAndDeepLoweringSafety() async throws {
+    #expect(MemoryLayout<EnvironmentValues>.size == MemoryLayout<Int>.size)
+    #expect(MemoryLayout<EnvironmentDependency>.size <= 32)
+    let (defaultA, defaultB) = (EnvironmentValues(), EnvironmentValues())
+    #expect(defaultA.storageIdentity == defaultB.storageIdentity && defaultA == defaultB)
+    var copy = defaultA
+    #expect(copy.storageIdentity == defaultA.storageIdentity)
+    copy.isEnabled = false
+    let forkedID = copy.storageIdentity
+    #expect(forkedID != defaultA.storageIdentity && defaultA.isEnabled == true && copy != defaultA)
+    copy.theme = .dark
+    copy.reducedMotion = true
+    copy.controlSize = .small
+    copy.viewportSize = SIMD2(1280, 720)
+    copy.safeAreaInsets = EdgeInsets(top: 12, right: 4, bottom: 8, left: 4)
+    copy.scopedTag = "isolated"
+    #expect(copy.storageIdentity == forkedID)
+    #expect(defaultA.theme == .light && defaultA.colorScheme == .light)
+    #expect(defaultA.reducedMotion == false && defaultA.controlSize == .regular)
+    #expect(defaultA.viewportSize == SIMD2(800, 600) && defaultA.safeAreaInsets == .zero)
+    #expect(defaultA.scopedTag == "default")
+    var equalCopy = EnvironmentValues(theme: .light)
+    #expect(equalCopy.storageIdentity != defaultA.storageIdentity && equalCopy == defaultA)
+    equalCopy.scopedTag = "temp"
+    equalCopy.scopedTag = "default"
+    #expect(equalCopy == defaultA)
+    let deepRoot = ObservedSubtree(id: "deep-stack-obs") {
+      DeepStackProbeView(depth: 24).disabled(true).preferredTheme(.dark)
+    }
+    let host = await SerenaAppHost.start(root: deepRoot, width: 400, height: 300, theme: .light)
+    _ = await host.commit(at: 0.0)
+    #expect(host.semanticTree.node(forKey: "deep-stack-leaf")?.label == "deep:dark|depth-2|false")
   }
 
   private static func findDescriptor(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
-    for child in root.children {
-      if let found = findDescriptor(child, key: key) { return found }
-    }
-    return nil
+    return root.children.lazy.compactMap { findDescriptor($0, key: key) }.first
   }
 
   @AppActor

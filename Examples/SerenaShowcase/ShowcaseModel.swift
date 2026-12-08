@@ -1,46 +1,32 @@
 import Observation
 import Serena
 import SerenaInspector
-import SerenaMacros
 
-/// Live-tunable showcase parameters exposed to the JSON-RPC inspector via `@SerenaKnob`.
+/// Live-tunable showcase parameters registered directly with `InspectorKnobStore`.
 struct ShowcaseKnobs: Sendable {
-  @SerenaKnob(
-    id: "showcase.cardRadius",
-    min: 4,
-    max: 28,
-    label: "Card Corner Radius"
-  )
-  var cardRadius: Float = 14
+  static let cardRadiusID = "showcase.cardRadius"
+  static let accentBoostID = "showcase.accentBoost"
 
-  @SerenaKnob(
-    id: "showcase.accentBoost",
-    min: 0.6,
-    max: 1.4,
-    label: "Accent Luminance Boost"
-  )
+  var cardRadius: Float = 14
   var accentBoost: Double = 1.0
 
-  /// Registers all `@SerenaKnob` descriptors into an `InspectorKnobStore`.
+  /// Registers all showcase knob descriptors into `store`.
   func register(into store: InspectorKnobStore) {
-    let radius = Self.__serenaKnob_cardRadius
     store.registerFloat(
-      id: radius.id,
+      id: Self.cardRadiusID,
       value: Double(cardRadius),
-      min: radius.min,
-      max: radius.max,
-      description: radius.label ?? radius.propertyName,
-      provenance: radius.provenance
+      min: 4,
+      max: 28,
+      description: "Card Corner Radius",
+      provenance: SourceProvenance()
     )
-
-    let boost = Self.__serenaKnob_accentBoost
     store.registerFloat(
-      id: boost.id,
+      id: Self.accentBoostID,
       value: accentBoost,
-      min: boost.min,
-      max: boost.max,
-      description: boost.label ?? boost.propertyName,
-      provenance: boost.provenance
+      min: 0.6,
+      max: 1.4,
+      description: "Accent Luminance Boost",
+      provenance: SourceProvenance()
     )
   }
 
@@ -51,32 +37,6 @@ struct ShowcaseKnobs: Sendable {
     return store
   }
 }
-
-@SerenaScene(
-  name: "default",
-  description: "Light showcase with spring toggle, glass card, live meter, and 100k virtual list"
-)
-enum DefaultShowcaseScene {}
-
-@SerenaScene(
-  name: "lights-on",
-  description:
-    "Studio lights enabled with spring-animated switch, active hero banner, and live meter"
-)
-enum LightsOnShowcaseScene {}
-
-@SerenaScene(
-  name: "dark-mode",
-  description: "Dark semantic theme highlighting frosted backdropBlur glass and OKLab contrast"
-)
-enum DarkModeShowcaseScene {}
-
-@SerenaScene(
-  name: "virtual-scrolled",
-  description:
-    "100,000-row VirtualList scrolled to row 42,000 with O(1) visible row materialization"
-)
-enum VirtualScrolledShowcaseScene {}
 
 /// `@AppActor @Observable` state powering `SerenaShowcase`.
 @AppActor
@@ -115,13 +75,13 @@ final class ShowcaseModel {
     self.didToggleTheme = isDark
   }
 
-  /// Creates the configured model preset matching one of the registered `@SerenaScene` names.
+  /// Creates the configured model preset matching one of the registered showcase scene names.
   static func preset(
     for sceneName: String,
     knobStore: InspectorKnobStore
   ) -> ShowcaseModel {
     switch sceneName {
-    case LightsOnShowcaseScene.serenaSceneDescriptor.name:
+    case "lights-on":
       return ShowcaseModel(
         lightsOn: true,
         isDark: false,
@@ -130,7 +90,7 @@ final class ShowcaseModel {
         audioLevel: 0.86,
         knobStore: knobStore
       )
-    case DarkModeShowcaseScene.serenaSceneDescriptor.name:
+    case "dark-mode":
       return ShowcaseModel(
         lightsOn: true,
         isDark: true,
@@ -139,7 +99,7 @@ final class ShowcaseModel {
         audioLevel: 0.74,
         knobStore: knobStore
       )
-    case VirtualScrolledShowcaseScene.serenaSceneDescriptor.name:
+    case "virtual-scrolled":
       return ShowcaseModel(
         lightsOn: false,
         isDark: false,
@@ -155,15 +115,14 @@ final class ShowcaseModel {
 
   /// Active card corner radius read live from `InspectorKnobStore`.
   var cardRadius: Float {
-    let id = ShowcaseKnobs.__serenaKnob_cardRadius.id
-    let raw = knobStore.floatValue(for: id) ?? Double(defaultKnobs.cardRadius)
+    let raw =
+      knobStore.floatValue(for: ShowcaseKnobs.cardRadiusID) ?? Double(defaultKnobs.cardRadius)
     return Float(min(max(raw, 4.0), 28.0))
   }
 
   /// Active accent luminance boost read live from `InspectorKnobStore`.
   var accentBoost: Double {
-    let id = ShowcaseKnobs.__serenaKnob_accentBoost.id
-    let raw = knobStore.floatValue(for: id) ?? defaultKnobs.accentBoost
+    let raw = knobStore.floatValue(for: ShowcaseKnobs.accentBoostID) ?? defaultKnobs.accentBoost
     return min(max(raw, 0.6), 1.4)
   }
 

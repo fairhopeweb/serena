@@ -49,38 +49,9 @@ extension BenchmarkRunner {
     return lines.joined(separator: "\n")
   }
 
-  /// Formats `report` as a pure-Swift RFC 8259 JSON document with zero `Foundation` dependency.
+  /// Formats `report` as a deterministic RFC 8259 JSON document.
   public static func formatGPUProfileJSON(_ report: GPUProfileReport) -> String {
-    var out = ""
-    out.reserveCapacity(384 + report.workloads.count * 420)
-    out += "{\n"
-    out += "  \"adapterName\": \(Self.escapeJSONString(report.adapterName)),\n"
-    out += "  \"backendKind\": \(Self.escapeJSONString(report.backendKind)),\n"
-    let tsFlag = report.supportsTimestampQueries ? "true" : "false"
-    let hwFlag = report.isUsingHardwareGPU ? "true" : "false"
-    out += "  \"supportsTimestampQueries\": \(tsFlag),\n"
-    out += "  \"isUsingHardwareGPU\": \(hwFlag),\n"
-    out += "  \"coldInitMs\": \(Self.formatJSONNumber(report.coldInitMs, places: 3)),\n"
-    out += "  \"preGPURssBytes\": \(report.preGPURssBytes),\n"
-    out += "  \"postGPURssBytes\": \(report.postGPURssBytes),\n"
-    out += "  \"gpuRssDeltaBytes\": \(report.gpuRssDeltaBytes),\n"
-    out += "  \"finalRssBytes\": \(report.finalRssBytes),\n"
-    out += "  \"workloads\": ["
-    if report.workloads.isEmpty {
-      out += "]\n"
-    } else {
-      out += "\n"
-      for (index, workload) in report.workloads.enumerated() {
-        Self.appendGPUWorkloadJSON(
-          workload,
-          isLast: index == report.workloads.count - 1,
-          into: &out
-        )
-      }
-      out += "  ]\n"
-    }
-    out += "}"
-    return out
+    Self.encodePrettyJSON(GPUProfileJSONReport(report))
   }
 
   private static func formatSignedMiB(_ deltaBytes: Int64) -> String {
@@ -107,39 +78,81 @@ extension BenchmarkRunner {
       Self.formatMiB(workload.residentBytes),
     ]
   }
+}
 
-  private static func appendGPUWorkloadJSON(
-    _ workload: GPUProfileWorkloadReport,
-    isLast: Bool,
-    into out: inout String
-  ) {
+private struct GPUProfileJSONReport: Encodable {
+  let adapterName: String
+  let backendKind: String
+  let supportsTimestampQueries: Bool
+  let isUsingHardwareGPU: Bool
+  let coldInitMs: Double
+  let preGPURssBytes: UInt64
+  let postGPURssBytes: UInt64
+  let gpuRssDeltaBytes: Int64
+  let finalRssBytes: UInt64
+  let workloads: [GPUProfileWorkloadJSON]
+
+  init(_ report: GPUProfileReport) {
+    self.adapterName = report.adapterName
+    self.backendKind = report.backendKind
+    self.supportsTimestampQueries = report.supportsTimestampQueries
+    self.isUsingHardwareGPU = report.isUsingHardwareGPU
+    self.coldInitMs = BenchmarkRunner.roundJSONNumber(report.coldInitMs, places: 3)
+    self.preGPURssBytes = report.preGPURssBytes
+    self.postGPURssBytes = report.postGPURssBytes
+    self.gpuRssDeltaBytes = report.gpuRssDeltaBytes
+    self.finalRssBytes = report.finalRssBytes
+    self.workloads = report.workloads.map(GPUProfileWorkloadJSON.init)
+  }
+}
+
+private struct GPUProfileWorkloadJSON: Encodable {
+  let name: String
+  let frames: Int
+  let residentBytes: UInt64
+  let sampleCount: Int
+  let totalFramesRecorded: UInt64
+  let p50TotalMs: Double
+  let p95TotalMs: Double
+  let p50LowerMs: Double
+  let p50LayoutMs: Double
+  let p50EncodeMs: Double
+  let p50UploadMs: Double
+  let p50GpuSubmitMs: Double
+  let p50ReadbackMs: Double
+  let avgInstances: Double
+  let avgLayerPasses: Double
+  let avgCommandBuffers: Double
+  let avgDrawCalls: Double
+  let skippedFrames: Int
+  let adapterName: String
+  let backendKind: String
+  let supportsTimestampQueries: Bool
+  let isUsingHardwareGPU: Bool
+
+  init(_ workload: GPUProfileWorkloadReport) {
     let s = workload.summary
-    let tsFlag = s.supportsTimestampQueries ? "true" : "false"
-    let hwFlag = s.isUsingHardwareGPU ? "true" : "false"
-    out += "    {\n"
-    out += "      \"name\": \(Self.escapeJSONString(workload.name)),\n"
-    out += "      \"frames\": \(workload.frames),\n"
-    out += "      \"residentBytes\": \(workload.residentBytes),\n"
-    out += "      \"sampleCount\": \(s.sampleCount),\n"
-    out += "      \"totalFramesRecorded\": \(s.totalFramesRecorded),\n"
-    out += "      \"p50TotalMs\": \(Self.formatJSONNumber(s.p50TotalMs, places: 3)),\n"
-    out += "      \"p95TotalMs\": \(Self.formatJSONNumber(s.p95TotalMs, places: 3)),\n"
-    out += "      \"p50LowerMs\": \(Self.formatJSONNumber(s.p50LowerMs, places: 3)),\n"
-    out += "      \"p50LayoutMs\": \(Self.formatJSONNumber(s.p50LayoutMs, places: 3)),\n"
-    out += "      \"p50EncodeMs\": \(Self.formatJSONNumber(s.p50EncodeMs, places: 3)),\n"
-    out += "      \"p50UploadMs\": \(Self.formatJSONNumber(s.p50UploadMs, places: 3)),\n"
-    out += "      \"p50GpuSubmitMs\": \(Self.formatJSONNumber(s.p50GpuSubmitMs, places: 3)),\n"
-    out += "      \"p50ReadbackMs\": \(Self.formatJSONNumber(s.p50ReadbackMs, places: 3)),\n"
-    out += "      \"avgInstances\": \(Self.formatJSONNumber(s.avgInstances, places: 2)),\n"
-    out += "      \"avgLayerPasses\": \(Self.formatJSONNumber(s.avgLayerPasses, places: 2)),\n"
-    out +=
-      "      \"avgCommandBuffers\": \(Self.formatJSONNumber(s.avgCommandBuffers, places: 2)),\n"
-    out += "      \"avgDrawCalls\": \(Self.formatJSONNumber(s.avgDrawCalls, places: 2)),\n"
-    out += "      \"skippedFrames\": \(s.skippedFrames),\n"
-    out += "      \"adapterName\": \(Self.escapeJSONString(s.adapterName)),\n"
-    out += "      \"backendKind\": \(Self.escapeJSONString(s.backendKind)),\n"
-    out += "      \"supportsTimestampQueries\": \(tsFlag),\n"
-    out += "      \"isUsingHardwareGPU\": \(hwFlag)\n"
-    out += isLast ? "    }\n" : "    },\n"
+    self.name = workload.name
+    self.frames = workload.frames
+    self.residentBytes = workload.residentBytes
+    self.sampleCount = s.sampleCount
+    self.totalFramesRecorded = s.totalFramesRecorded
+    self.p50TotalMs = BenchmarkRunner.roundJSONNumber(s.p50TotalMs, places: 3)
+    self.p95TotalMs = BenchmarkRunner.roundJSONNumber(s.p95TotalMs, places: 3)
+    self.p50LowerMs = BenchmarkRunner.roundJSONNumber(s.p50LowerMs, places: 3)
+    self.p50LayoutMs = BenchmarkRunner.roundJSONNumber(s.p50LayoutMs, places: 3)
+    self.p50EncodeMs = BenchmarkRunner.roundJSONNumber(s.p50EncodeMs, places: 3)
+    self.p50UploadMs = BenchmarkRunner.roundJSONNumber(s.p50UploadMs, places: 3)
+    self.p50GpuSubmitMs = BenchmarkRunner.roundJSONNumber(s.p50GpuSubmitMs, places: 3)
+    self.p50ReadbackMs = BenchmarkRunner.roundJSONNumber(s.p50ReadbackMs, places: 3)
+    self.avgInstances = BenchmarkRunner.roundJSONNumber(s.avgInstances, places: 2)
+    self.avgLayerPasses = BenchmarkRunner.roundJSONNumber(s.avgLayerPasses, places: 2)
+    self.avgCommandBuffers = BenchmarkRunner.roundJSONNumber(s.avgCommandBuffers, places: 2)
+    self.avgDrawCalls = BenchmarkRunner.roundJSONNumber(s.avgDrawCalls, places: 2)
+    self.skippedFrames = s.skippedFrames
+    self.adapterName = s.adapterName
+    self.backendKind = s.backendKind
+    self.supportsTimestampQueries = s.supportsTimestampQueries
+    self.isUsingHardwareGPU = s.isUsingHardwareGPU
   }
 }

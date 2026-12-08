@@ -90,12 +90,12 @@ internal enum MCPToolCatalog {
     ),
     Self.tool(
       name: "serena_knob_list",
-      description: "List all registered live @SerenaKnob entries, values, and bounds.",
+      description: "List all registered live inspector knob entries, values, and bounds.",
       properties: [:]
     ),
     Self.tool(
       name: "serena_knob_set",
-      description: "Update a live @SerenaKnob value by identifier.",
+      description: "Update a live inspector knob value by identifier.",
       properties: [
         "id": Self.prop("string", "Registered knob identifier."),
         "value": .object(["description": .string("New knob value (number, boolean, or string).")]),

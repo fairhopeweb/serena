@@ -1,6 +1,5 @@
 // swift-tools-version: 6.4
 
-import CompilerPluginSupport
 import PackageDescription
 
 /// Shared Swift 6.4+ compiler settings enforced across every Serena module.
@@ -17,12 +16,8 @@ let coreSwiftSettings: [SwiftSetting] = [
 
 #if os(macOS) || os(iOS)
   let defaultTraits: Set<String> = ["SerenaMetal", "BundledSDL3", "BundledAccessKit"]
-  let cSerenaMetalSources: [String] = ["serena_metal.m"]
-  let cSerenaMetalExclude: [String] = ["serena_metal_stub.c"]
 #else
   let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
-  let cSerenaMetalSources: [String] = ["serena_metal_stub.c"]
-  let cSerenaMetalExclude: [String] = ["serena_metal.m"]
 #endif
 
 #if os(macOS)
@@ -50,7 +45,6 @@ let package = Package(
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
     .library(name: "SerenaKit", targets: ["SerenaKit"]),
-    .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
@@ -94,7 +88,6 @@ let package = Package(
       traits: ["JSON", "Logging", "CommandLineArguments"]
     ),
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
     .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
@@ -102,8 +95,13 @@ let package = Package(
     // MARK: - Core foundation layers
 
     .target(
+      name: "CSerenaAlloc",
+      publicHeadersPath: "include"
+    ),
+    .target(
       name: "SerenaCore",
       dependencies: [
+        "CSerenaAlloc",
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
       ],
@@ -133,29 +131,17 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
-      name: "CSerenaMetal",
-      exclude: cSerenaMetalExclude,
-      sources: cSerenaMetalSources,
-      publicHeadersPath: "include",
-      linkerSettings: [
-        .linkedFramework("Metal", .when(platforms: [.macOS, .iOS])),
-        .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS])),
-        .linkedFramework("Foundation", .when(platforms: [.macOS, .iOS])),
-        .linkedLibrary("objc", .when(platforms: [.macOS, .iOS])),
-      ]
-    ),
-    .target(
       name: "SerenaMetal",
       dependencies: [
-        .target(
-          name: "CSerenaMetal",
-          condition: .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
-        ),
         "SerenaCore",
         "SerenaRender",
         "SerenaRef",
       ],
-      swiftSettings: coreSwiftSettings
+      swiftSettings: coreSwiftSettings,
+      linkerSettings: [
+        .linkedFramework("Metal", .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])),
+      ]
     ),
     .target(
       name: "CWebGPU",
@@ -404,28 +390,11 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
-    // MARK: - Phase 4: Macros & Swift-on-Server Live Agent Inspector
+    // MARK: - Phase 4: Swift-on-Server Live Agent Inspector & Tooling
 
-    .macro(
-      name: "SerenaMacrosPlugin",
-      dependencies: [
-        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
-      ],
-      swiftSettings: coreSwiftSettings
-    ),
-    .target(
-      name: "SerenaMacros",
-      dependencies: [
-        "SerenaCore",
-        "SerenaMacrosPlugin",
-      ],
-      swiftSettings: coreSwiftSettings
-    ),
     .target(
       name: "SerenaInspector",
       dependencies: [
-        "CSerenaAlloc",
         "SerenaCore",
         "SerenaLayout",
         "SerenaMotion",
@@ -456,9 +425,11 @@ let package = Package(
         "SerenaA11y",
         "SerenaHost",
         "SerenaUI",
-        "SerenaMacros",
         "SerenaInspector",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "_NIOFileSystem", package: "swift-nio"),
         .product(name: "Subprocess", package: "swift-subprocess"),
         .product(name: "SystemPackage", package: "swift-system"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
@@ -470,10 +441,6 @@ let package = Package(
 
     // MARK: - Phase 7: Performance & allocation gates
 
-    .target(
-      name: "CSerenaAlloc",
-      publicHeadersPath: "include"
-    ),
     .target(
       name: "SerenaPerf",
       dependencies: [
@@ -547,13 +514,13 @@ let package = Package(
     ),
     .executableTarget(
       name: "SerenaShowcase",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector", "SerenaMacros"],
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
       path: "Examples/SerenaShowcase",
       swiftSettings: coreSwiftSettings
     ),
     .executableTarget(
       name: "SerenaAgentWorkspace",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector", "SerenaMacros"],
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
       path: "Examples/SerenaAgentWorkspace",
       swiftSettings: coreSwiftSettings
     ),
@@ -563,10 +530,10 @@ let package = Package(
         "Serena",
         "SerenaTooling",
         "SerenaInspector",
-        "SerenaMacros",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOHTTP1", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "Subprocess", package: "swift-subprocess"),
@@ -725,18 +692,6 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
-      name: "SerenaMacrosTests",
-      dependencies: [
-        "SerenaMacros",
-        "SerenaMacrosPlugin",
-        "SerenaCore",
-        "SerenaRender",
-        .product(name: "SwiftParser", package: "swift-syntax"),
-        .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
-      ],
-      swiftSettings: coreSwiftSettings
-    ),
-    .testTarget(
       name: "SerenaInspectorTests",
       dependencies: [
         "SerenaInspector",
@@ -758,7 +713,6 @@ let package = Package(
       dependencies: [
         "SerenaTooling",
         "SerenaInspector",
-        "SerenaMacros",
         "SerenaUI",
         "SerenaHost",
         "SerenaA11y",
@@ -770,6 +724,7 @@ let package = Package(
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "Subprocess", package: "swift-subprocess"),
         .product(name: "SystemPackage", package: "swift-system"),

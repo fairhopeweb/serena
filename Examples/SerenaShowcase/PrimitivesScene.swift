@@ -1,13 +1,5 @@
 import Observation
 import Serena
-import SerenaMacros
-
-@SerenaScene(
-  name: "primitives",
-  description:
-    "Phase 11 SwiftUI primitives: controls, TextEditor, SecureField, shapes, Canvas, and 1M List"
-)
-enum PrimitivesShowcaseScene {}
 
 /// `@AppActor @Observable` state powering the Phase 11 SwiftUI primitives showcase scene.
 @AppActor

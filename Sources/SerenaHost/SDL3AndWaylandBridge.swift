@@ -153,70 +153,34 @@ package final class SDL3DynamicLoader: @unchecked Sendable {
 
   /// Default platform shared library names searched when probing SDL3 dynamically.
   package static var defaultCandidates: [String] {
-    #if os(macOS)
-      return [
-        "libSDL3.dylib",
-        "libSDL3.0.dylib",
-        "/opt/homebrew/opt/sdl3/lib/libSDL3.dylib",
-        "/opt/homebrew/lib/libSDL3.dylib",
-        "/usr/local/lib/libSDL3.dylib",
-      ]
-    #elseif os(Linux) || os(Android)
-      return [
-        "libSDL3.so.0",
-        "libSDL3.so",
-        "/usr/lib/x86_64-linux-gnu/libSDL3.so.0",
-        "/usr/lib/aarch64-linux-gnu/libSDL3.so.0",
-      ]
-    #elseif os(Windows)
-      return ["SDL3.dll"]
-    #else
-      return []
-    #endif
+    SDL3LibraryDiscovery.defaultSystemPaths
   }
 
-  /// Opens the first valid SDL3 library using 4-tier resolution:
+  /// Opens the first valid SDL3 library using `SDL3LibraryDiscovery`'s canonical 4-tier resolver:
   /// 1) explicit `SERENA_SDL3_LIB` / `searchPaths`, 2) bundled static `libSDL3.a`,
   /// 3) `.serena-deps/sdl3/lib/` + system/Homebrew fallback, 4) unavailable.
   package init(searchPaths: [String] = [], includeDefaultCandidates: Bool = true) {
-    let explicit = SDL3LibraryDiscovery.explicitCandidates(
+    let discovery = SDL3LibraryDiscovery.discover(
       searchPaths: searchPaths,
       includeDefaultCandidates: includeDefaultCandidates
-    )
-    let fallback = includeDefaultCandidates ? SDL3LibraryDiscovery.fallbackDynamicCandidates() : []
-    let candidates = SDL3LibraryDiscovery.mergeCandidatePaths(
-      explicit: explicit,
-      includeDefaultCandidates: includeDefaultCandidates,
-      fallback: fallback
-    )
-
-    var loaded = Self.openFirstValidDynamic(in: explicit)
-    if loaded == nil, includeDefaultCandidates, SDL3LibraryBox.isBundledStaticAvailable {
-      let bundledBox = SDL3LibraryBox(bundledPath: SDL3LibraryBox.bundledLibrarySentinel)
-      let table = Self.inspectSymbols(box: bundledBox)
-      if table.isComplete {
-        loaded = (bundledBox, table)
-      }
-    }
-    if loaded == nil, includeDefaultCandidates {
-      let explicitSet = Set(explicit)
-      let remaining = fallback.filter { !explicitSet.contains($0) }
-      loaded = Self.openFirstValidDynamic(in: remaining)
+    ) { box -> SDL3ProcTable? in
+      let table = Self.inspectSymbols(box: box)
+      return table.isComplete ? table : nil
     }
 
-    if let loaded {
-      let versionFn = Self.resolveGetVersion(from: loaded.box)
-      let version = withExtendedLifetime(loaded.box) {
+    if let match = discovery.match {
+      let versionFn = Self.resolveGetVersion(from: match.box)
+      let version = withExtendedLifetime(match.box) {
         versionFn.map { SDL3Version(packed: $0()) }
       }
-      self.libraryBox = loaded.box
+      self.libraryBox = match.box
       self.getVersionFn = versionFn
       self.probeResult = SDL3ProbeResult(
         isAvailable: true,
-        libraryPath: loaded.box.path,
+        libraryPath: match.box.path,
         version: version,
-        procTable: loaded.table,
-        probedCandidates: candidates
+        procTable: match.value,
+        probedCandidates: discovery.searchedPaths
       )
     } else {
       self.libraryBox = nil
@@ -226,7 +190,7 @@ package final class SDL3DynamicLoader: @unchecked Sendable {
         libraryPath: nil,
         version: nil,
         procTable: nil,
-        probedCandidates: candidates
+        probedCandidates: discovery.searchedPaths
       )
     }
   }
@@ -255,22 +219,6 @@ package final class SDL3DynamicLoader: @unchecked Sendable {
     withExtendedLifetime(self) {
       libraryBox?.hasSymbol(name) ?? false
     }
-  }
-
-  private static func openFirstValidDynamic(
-    in candidates: [String]
-  ) -> (box: SDL3LibraryBox, table: SDL3ProcTable)? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      for path in candidates {
-        guard let rawHandle = unsafe DLProbe.open(path) else { continue }
-        let box = unsafe SDL3LibraryBox(path: path, handle: rawHandle)
-        let table = inspectSymbols(box: box)
-        if table.isComplete {
-          return (box, table)
-        }
-      }
-    #endif
-    return nil
   }
 
   private static func resolveGetVersion(from box: SDL3LibraryBox) -> SDLGetVersionFn? {

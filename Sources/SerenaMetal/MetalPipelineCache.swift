@@ -1,8 +1,8 @@
 import SerenaRender
 import Synchronization
 
-#if canImport(CSerenaMetal)
-  internal import CSerenaMetal
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  internal import Metal
 #endif
 
 internal struct MetalUberPipelineKey: Hashable, Sendable {
@@ -23,13 +23,13 @@ internal struct MetalLayerBlurKey: Hashable, Sendable {
 internal final class MetalPipelineCache: Sendable {
   private struct State: Sendable {
     var closed = false
-    var uberPipelines: [MetalUberPipelineKey: MetalPipelineHandle] = [:]
-    var backdropDownPipeline: MetalPipelineHandle?
-    var backdropUpPipeline: MetalPipelineHandle?
-    var backdropCompositePipeline: MetalPipelineHandle?
-    var layerBlurPipelines: [MetalLayerBlurKey: MetalPipelineHandle] = [:]
-    var clearColorPipelines: [MetalPixelFormat: MetalPipelineHandle] = [:]
-    var presentBlitPipelines: [MetalPixelFormat: MetalPipelineHandle] = [:]
+    var uberPipelines: [MetalUberPipelineKey: MetalRenderPipeline] = [:]
+    var backdropDownPipeline: MetalRenderPipeline?
+    var backdropUpPipeline: MetalRenderPipeline?
+    var backdropCompositePipeline: MetalRenderPipeline?
+    var layerBlurPipelines: [MetalLayerBlurKey: MetalRenderPipeline] = [:]
+    var clearColorPipelines: [MetalPixelFormat: MetalRenderPipeline] = [:]
+    var presentBlitPipelines: [MetalPixelFormat: MetalRenderPipeline] = [:]
   }
 
   private struct PipelineSpec {
@@ -45,20 +45,28 @@ internal final class MetalPipelineCache: Sendable {
     var blurAdditive = false
   }
 
-  private let device: MetalDeviceHandle
-  private let library: MetalLibraryHandle
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private let device: any MTLDevice
+    private let library: any MTLLibrary
+  #endif
   private let supportsDualSource: Bool
   private let state = Mutex<State>(State())
 
-  init(
-    device: MetalDeviceHandle,
-    library: MetalLibraryHandle,
-    supportsDualSource: Bool
-  ) {
-    self.device = device
-    self.library = library
-    self.supportsDualSource = supportsDualSource
-  }
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    init(
+      device: any MTLDevice,
+      library: any MTLLibrary,
+      supportsDualSource: Bool
+    ) {
+      self.device = device
+      self.library = library
+      self.supportsDualSource = supportsDualSource
+    }
+  #else
+    init(supportsDualSource: Bool) {
+      self.supportsDualSource = supportsDualSource
+    }
+  #endif
 
   deinit {
     releaseAll()
@@ -66,28 +74,26 @@ internal final class MetalPipelineCache: Sendable {
 
   /// Idempotently releases every cached `MTLRenderPipelineState` and marks the cache closed.
   func releaseAll() {
-    let drained: [MetalPipelineHandle] = state.withLock { s in
+    let drained: [MetalRenderPipeline] = state.withLock { s in
       s.closed = true
-      var handles: [MetalPipelineHandle] = []
-      handles.append(contentsOf: s.uberPipelines.values)
+      var pipelines: [MetalRenderPipeline] = []
+      pipelines.append(contentsOf: s.uberPipelines.values)
       s.uberPipelines.removeAll()
-      if let p = s.backdropDownPipeline { handles.append(p) }
+      if let p = s.backdropDownPipeline { pipelines.append(p) }
       s.backdropDownPipeline = nil
-      if let p = s.backdropUpPipeline { handles.append(p) }
+      if let p = s.backdropUpPipeline { pipelines.append(p) }
       s.backdropUpPipeline = nil
-      if let p = s.backdropCompositePipeline { handles.append(p) }
+      if let p = s.backdropCompositePipeline { pipelines.append(p) }
       s.backdropCompositePipeline = nil
-      handles.append(contentsOf: s.layerBlurPipelines.values)
+      pipelines.append(contentsOf: s.layerBlurPipelines.values)
       s.layerBlurPipelines.removeAll()
-      handles.append(contentsOf: s.clearColorPipelines.values)
+      pipelines.append(contentsOf: s.clearColorPipelines.values)
       s.clearColorPipelines.removeAll()
-      handles.append(contentsOf: s.presentBlitPipelines.values)
+      pipelines.append(contentsOf: s.presentBlitPipelines.values)
       s.presentBlitPipelines.removeAll()
-      return handles
+      return pipelines
     }
-    for pipe in drained {
-      Self.releasePipelineHandle(pipe)
-    }
+    _ = drained
   }
 
   func uberPipeline(
@@ -95,7 +101,7 @@ internal final class MetalPipelineCache: Sendable {
     blendMode: MetalBlendMode,
     pinnedKind: PrimitiveKind? = nil,
     pixelFormat: MetalPixelFormat = .rgba16Float
-  ) throws(MetalError) -> MetalPipelineHandle {
+  ) throws(MetalError) -> MetalRenderPipeline {
     let effectiveVariant: MetalUberVariant =
       (variant == .lcdDualSource && blendMode != .dualSourceLCD) ? .windfoil : variant
     if effectiveVariant == .lcdDualSource && !supportsDualSource {
@@ -129,7 +135,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropDown() throws(MetalError) -> MetalPipelineHandle {
+  func backdropDown() throws(MetalError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropDownPipeline },
       write: { $0.backdropDownPipeline = $1 },
@@ -143,7 +149,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropUp() throws(MetalError) -> MetalPipelineHandle {
+  func backdropUp() throws(MetalError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropUpPipeline },
       write: { $0.backdropUpPipeline = $1 },
@@ -157,7 +163,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropComposite() throws(MetalError) -> MetalPipelineHandle {
+  func backdropComposite() throws(MetalError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropCompositePipeline },
       write: { $0.backdropCompositePipeline = $1 },
@@ -171,7 +177,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func layerBlur(mode: UInt32 = 0, additive: Bool) throws(MetalError) -> MetalPipelineHandle {
+  func layerBlur(mode: UInt32 = 0, additive: Bool) throws(MetalError) -> MetalRenderPipeline {
     let key = MetalLayerBlurKey(mode: mode, additive: additive)
     return try cached(
       read: { $0.layerBlurPipelines[key] },
@@ -190,7 +196,7 @@ internal final class MetalPipelineCache: Sendable {
 
   func clearColor(
     pixelFormat: MetalPixelFormat = .rgba16Float
-  ) throws(MetalError) -> MetalPipelineHandle {
+  ) throws(MetalError) -> MetalRenderPipeline {
     try cached(
       read: { $0.clearColorPipelines[pixelFormat] },
       write: { $0.clearColorPipelines[pixelFormat] = $1 },
@@ -204,7 +210,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func presentBlit(format: MetalPixelFormat) throws(MetalError) -> MetalPipelineHandle {
+  func presentBlit(format: MetalPixelFormat) throws(MetalError) -> MetalRenderPipeline {
     try cached(
       read: { $0.presentBlitPipelines[format] },
       write: { $0.presentBlitPipelines[format] = $1 },
@@ -219,11 +225,11 @@ internal final class MetalPipelineCache: Sendable {
   }
 
   private func cached(
-    read: (State) -> MetalPipelineHandle?,
-    write: (inout State, MetalPipelineHandle) -> Void,
+    read: (State) -> MetalRenderPipeline?,
+    write: (inout State, MetalRenderPipeline) -> Void,
     spec: PipelineSpec
-  ) throws(MetalError) -> MetalPipelineHandle {
-    let preflight: Result<MetalPipelineHandle?, MetalError> = state.withLock { s in
+  ) throws(MetalError) -> MetalRenderPipeline {
+    let preflight: Result<MetalRenderPipeline?, MetalError> = state.withLock { s in
       if s.closed { return .failure(.unavailable("MetalPipelineCache has been released")) }
       return .success(read(s))
     }
@@ -231,7 +237,7 @@ internal final class MetalPipelineCache: Sendable {
       return existing
     }
     let created = try createPipeline(spec)
-    let outcome: (result: Result<MetalPipelineHandle, MetalError>, discard: MetalPipelineHandle?) =
+    let outcome: (result: Result<MetalRenderPipeline, MetalError>, discard: MetalRenderPipeline?) =
       state.withLock { s in
         if s.closed {
           return (.failure(.unavailable("MetalPipelineCache has been released")), created)
@@ -242,55 +248,89 @@ internal final class MetalPipelineCache: Sendable {
         write(&s, created)
         return (.success(created), nil)
       }
-    if let discard = outcome.discard {
-      Self.releasePipelineHandle(discard)
-    }
+    _ = outcome.discard
     return try outcome.result.get()
   }
 
-  private static func releasePipelineHandle(_ pipe: MetalPipelineHandle) {
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_pipeline_release(pipe.opaque)
-    #else
-      _ = pipe
-    #endif
-  }
+  private func createPipeline(_ spec: PipelineSpec) throws(MetalError) -> MetalRenderPipeline {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let constants = MTLFunctionConstantValues()
+      Self.setFunctionConstant(
+        constants, spec.pinnedKind?.shaderValue ?? -1.0, type: .float, index: 0)
+      Self.setFunctionConstant(constants, spec.useOutlineTex, type: .bool, index: 1)
+      Self.setFunctionConstant(constants, spec.outlineSubpixel, type: .bool, index: 2)
+      Self.setFunctionConstant(constants, spec.blurMode, type: .uint, index: 3)
+      Self.setFunctionConstant(constants, spec.blurAdditive, type: .bool, index: 4)
 
-  private func createPipeline(_ spec: PipelineSpec) throws(MetalError) -> MetalPipelineHandle {
-    #if canImport(CSerenaMetal)
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      let handle: MetalPipelineHandle? = spec.vertexFn.withCString { vsPtr in
-        spec.fragmentFn.withCString { fsPtr in
-          errBuf.withUnsafeMutableBufferPointer { errPtr in
-            var desc = unsafe SerenaMetalPipelineDesc(
-              vertex_fn: vsPtr,
-              fragment_fn: fsPtr,
-              pixel_format: spec.pixelFormat.rawValue,
-              blend_mode: spec.blendMode.rawValue,
-              pinned_kind: spec.pinnedKind?.shaderValue ?? -1.0,
-              has_pinned_kind: spec.pinnedKind != nil ? 1 : 0,
-              use_outline_tex: spec.useOutlineTex ? 1 : 0,
-              outline_subpixel: spec.outlineSubpixel ? 1 : 0,
-              blur_mode: spec.blurMode,
-              blur_additive: spec.blurAdditive ? 1 : 0
-            )
-            guard
-              let raw = unsafe serena_metal_pipeline_create(
-                device.opaque, library.opaque, &desc, errPtr.baseAddress, errPtr.count)
-            else {
-              return nil
-            }
-            return unsafe MetalPipelineHandle(raw)
-          }
-        }
+      let vertexFn: any MTLFunction
+      let fragmentFn: any MTLFunction
+      do {
+        vertexFn = try library.makeFunction(name: spec.vertexFn, constantValues: constants)
+        fragmentFn = try library.makeFunction(name: spec.fragmentFn, constantValues: constants)
+      } catch {
+        throw .pipelineCreationFailed(name: spec.name, message: String(describing: error))
       }
-      guard let handle else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Failed to create Metal pipeline")
-        throw .pipelineCreationFailed(name: spec.name, message: msg)
+
+      let descriptor = MTLRenderPipelineDescriptor()
+      descriptor.vertexFunction = vertexFn
+      descriptor.fragmentFunction = fragmentFn
+      guard let attachment = descriptor.colorAttachments[0] else {
+        throw .pipelineCreationFailed(
+          name: spec.name, message: "Missing color attachment 0 on MTLRenderPipelineDescriptor")
       }
-      return handle
+      attachment.pixelFormat = spec.pixelFormat.mtlPixelFormat
+      attachment.writeMask = .all
+      Self.configureBlend(on: attachment, mode: spec.blendMode)
+
+      do {
+        let pipelineState = try device.makeRenderPipelineState(descriptor: descriptor)
+        return MetalRenderPipeline(pipelineState)
+      } catch {
+        throw .pipelineCreationFailed(name: spec.name, message: String(describing: error))
+      }
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private static func setFunctionConstant<T: BitwiseCopyable>(
+      _ values: MTLFunctionConstantValues,
+      _ value: T,
+      type: MTLDataType,
+      index: Int
+    ) {
+      var copy = value
+      withUnsafeBytes(of: &copy) { raw in
+        guard let base = raw.baseAddress else { return }
+        unsafe values.setConstantValue(base, type: type, index: index)
+      }
+    }
+
+    private static func configureBlend(
+      on attachment: MTLRenderPipelineColorAttachmentDescriptor,
+      mode: MetalBlendMode
+    ) {
+      if mode == .none {
+        attachment.isBlendingEnabled = false
+        return
+      }
+      attachment.isBlendingEnabled = true
+      attachment.rgbBlendOperation = .add
+      attachment.alphaBlendOperation = .add
+      attachment.sourceRGBBlendFactor = .one
+      attachment.sourceAlphaBlendFactor = .one
+      switch mode {
+      case .additive:
+        attachment.destinationRGBBlendFactor = .one
+        attachment.destinationAlphaBlendFactor = .one
+      case .dualSourceLCD:
+        attachment.destinationRGBBlendFactor = .oneMinusSource1Color
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+      case .sourceOver, .none:
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+      }
+    }
+  #endif
 }

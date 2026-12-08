@@ -1,4 +1,77 @@
+public import SerenaCore
 import SerenaRender
+
+/// Layout verification snapshot comparing a Swift ABI struct's `MemoryLayout` against expected
+/// GPU shader byte size, stride, and alignment, with captured `SourceProvenance`.
+public struct ShaderABICheck: Sendable, Equatable {
+  public let typeName: String
+  public let expectedBytes: Int
+  public let expectedAlignment: Int
+  public let actualSize: Int
+  public let actualStride: Int
+  public let actualAlignment: Int
+  public let provenance: SourceProvenance
+
+  public var isValid: Bool {
+    actualSize == expectedBytes
+      && actualStride == expectedBytes
+      && actualAlignment == expectedAlignment
+  }
+
+  public var diagnostic: String? {
+    guard !isValid else { return nil }
+    var mismatches: [String] = []
+    if actualSize != expectedBytes {
+      mismatches.append("size \(actualSize) != expected \(expectedBytes)")
+    }
+    if actualStride != expectedBytes {
+      mismatches.append("stride \(actualStride) != expected \(expectedBytes)")
+    }
+    if actualAlignment != expectedAlignment {
+      mismatches.append("alignment \(actualAlignment) != expected \(expectedAlignment)")
+    }
+    return "\(typeName) shader ABI mismatch at \(provenance): \(mismatches.joined(separator: ", "))"
+  }
+
+  public init(
+    typeName: String,
+    expectedBytes: Int,
+    expectedAlignment: Int,
+    actualSize: Int,
+    actualStride: Int,
+    actualAlignment: Int,
+    provenance: SourceProvenance
+  ) {
+    self.typeName = typeName
+    self.expectedBytes = expectedBytes
+    self.expectedAlignment = expectedAlignment
+    self.actualSize = actualSize
+    self.actualStride = actualStride
+    self.actualAlignment = actualAlignment
+    self.provenance = provenance
+  }
+
+  /// Verifies `type`'s `MemoryLayout` size, stride, and alignment against expected shader ABI
+  /// expectations without requiring Swift macros.
+  public static func verify<T>(
+    _ type: T.Type,
+    expectedBytes: Int,
+    expectedAlignment: Int,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> ShaderABICheck {
+    ShaderABICheck(
+      typeName: String(describing: type),
+      expectedBytes: expectedBytes,
+      expectedAlignment: expectedAlignment,
+      actualSize: MemoryLayout<T>.size,
+      actualStride: MemoryLayout<T>.stride,
+      actualAlignment: MemoryLayout<T>.alignment,
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
+    )
+  }
+}
 
 /// Result of validating Swift memory layouts against embedded WGSL declarations and constants.
 package struct ShaderABIReport: Sendable, Equatable {

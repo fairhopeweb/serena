@@ -1,5 +1,4 @@
 import Serena
-import SerenaMacros
 import SerenaTooling
 
 @main
@@ -16,9 +15,20 @@ struct SerenaAgentWorkspaceApp {
 
   private static func makeScenes() -> [AppSceneEntry<WorkspaceView>] {
     let descriptors: [SceneDescriptor] = [
-      DefaultWorkspaceScene.serenaSceneDescriptor,
-      DiffReviewWorkspaceScene.serenaSceneDescriptor,
-      LogStreamWorkspaceScene.serenaSceneDescriptor,
+      SceneDescriptor(
+        name: "default",
+        description:
+          "Agent-native 3-pane coding workspace with file tree, code pane, 50k logs, and prompt"
+      ),
+      SceneDescriptor(
+        name: "diff-review",
+        description:
+          "Split diff review highlighting staged Swift patch hunks and verification telemetry"
+      ),
+      SceneDescriptor(
+        name: "log-stream",
+        description: "50,000-row virtualized agent tool log stream scrolled deep to active tail"
+      ),
     ]
     return descriptors.map { descriptor in
       let sceneName = descriptor.name

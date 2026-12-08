@@ -1,4 +1,4 @@
-/// Pure-Swift RFC 1950 zlib + RFC 1951 DEFLATE codec (stored and fixed-Huffman blocks).
+/// Pure-Swift RFC 1950 zlib + RFC 1951 DEFLATE codec (stored, fixed-Huffman, and dynamic-Huffman).
 enum DeflateCodec {
   private static let lengthBases: [UInt16] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
@@ -8,14 +8,244 @@ enum DeflateCodec {
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
   ]
   private static let distBases: [UInt16] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
-    2049, 3073, 4097, 6145, 8193, 12_289, 16_385, 24_577,
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1_025, 1_537,
+    2_049, 3_073, 4_097, 6_145, 8_193, 12_289, 16_385, 24_577,
   ]
   private static let distExtraBits: [UInt8] = [
     0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
     13, 13,
   ]
+  private static let codeLengthOrder: [Int] = [
+    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+  ]
 
+  private static let fixedLitLenTable: HuffmanTable = {
+    var lengths = [Int](repeating: 0, count: 288)
+    for i in 0...143 { lengths[i] = 8 }
+    for i in 144...255 { lengths[i] = 9 }
+    for i in 256...279 { lengths[i] = 7 }
+    for i in 280...287 { lengths[i] = 8 }
+    return HuffmanTable.buildUnchecked(lengths: lengths, maxBits: 9)
+  }()
+
+  private static let fixedDistTable = HuffmanTable.buildUnchecked(
+    lengths: [Int](repeating: 5, count: 32),
+    maxBits: 5
+  )
+
+  static func inflateZlib(_ data: [UInt8], maxOutputSize: Int) throws(PNGError) -> ([UInt8], UInt32)
+  {
+    guard data.count >= 6 else { throw PNGError.invalidZlibHeader }
+    let cmf = UInt16(data[0])
+    let flg = UInt16(data[1])
+    guard
+      (cmf & 0x0F) == 8 && (cmf >> 4) <= 7
+        && ((cmf * 256 + flg) % 31) == 0 && (flg & 0x20) == 0
+    else {
+      throw PNGError.invalidZlibHeader
+    }
+    let storedAdler = PNGCodec.readUInt32BE(data, at: data.count - 4)
+    var reader = BitReader(bytes: data, start: 2, end: data.count - 4)
+    var out: [UInt8] = []
+
+    var finished = false
+    while !finished {
+      guard let bfinal = reader.readBits(1), let btype = reader.readBits(2) else {
+        throw PNGError.invalidDeflateStream
+      }
+      finished = bfinal == 1
+      switch btype {
+      case 0:
+        try inflateStoredBlock(reader: &reader, into: &out, maxOutputSize: maxOutputSize)
+      case 1:
+        try inflateHuffmanBlock(
+          reader: &reader,
+          litLenTable: fixedLitLenTable,
+          distTable: fixedDistTable,
+          into: &out,
+          maxOutputSize: maxOutputSize
+        )
+      case 2:
+        try inflateDynamicBlock(reader: &reader, into: &out, maxOutputSize: maxOutputSize)
+      default:
+        throw PNGError.invalidDeflateStream
+      }
+    }
+
+    let computed = PNGCodec.adler32(out)
+    guard computed == storedAdler else { throw PNGError.adler32Mismatch }
+    return (out, computed)
+  }
+
+  private static func inflateStoredBlock(
+    reader: inout BitReader,
+    into out: inout [UInt8],
+    maxOutputSize: Int
+  ) throws(PNGError) {
+    reader.alignToByte()
+    guard let len = reader.readUInt16LE(), let nlen = reader.readUInt16LE(), len == ~nlen else {
+      throw PNGError.invalidDeflateStream
+    }
+    let blockLen = Int(len)
+    guard out.count <= maxOutputSize - blockLen else { throw PNGError.invalidDeflateStream }
+    guard let block = reader.readBytes(blockLen) else { throw PNGError.invalidDeflateStream }
+    out.append(contentsOf: block)
+  }
+
+  private static func inflateDynamicBlock(
+    reader: inout BitReader,
+    into out: inout [UInt8],
+    maxOutputSize: Int
+  ) throws(PNGError) {
+    guard
+      let hlitBits = reader.readBits(5),
+      let hdistBits = reader.readBits(5),
+      let hclenBits = reader.readBits(4)
+    else {
+      throw PNGError.invalidDeflateStream
+    }
+    let hlit = Int(hlitBits) + 257
+    let hdist = Int(hdistBits) + 1
+    let hclen = Int(hclenBits) + 4
+    guard hlit <= 286 && hdist <= 32 && hclen <= 19 else {
+      throw PNGError.invalidDeflateStream
+    }
+
+    var clLengths = [Int](repeating: 0, count: 19)
+    for i in 0..<hclen {
+      guard let bits = reader.readBits(3) else { throw PNGError.invalidDeflateStream }
+      clLengths[codeLengthOrder[i]] = Int(bits)
+    }
+    let clTable = try HuffmanTable.build(
+      lengths: clLengths,
+      maxBits: 7,
+      allowEmpty: false,
+      allowSingleCode: false
+    )
+
+    let totalLengths = hlit + hdist
+    let combined = try readCodeLengths(
+      count: totalLengths,
+      clTable: clTable,
+      reader: &reader
+    )
+    let litLenLengths = Array(combined[0..<hlit])
+    let distLengths = Array(combined[hlit..<totalLengths])
+    guard litLenLengths[256] > 0 else {
+      throw PNGError.invalidDeflateStream
+    }
+
+    let litLenTable = try HuffmanTable.build(
+      lengths: litLenLengths,
+      maxBits: 15,
+      allowEmpty: false,
+      allowSingleCode: true
+    )
+    let distTable = try HuffmanTable.build(
+      lengths: distLengths,
+      maxBits: 15,
+      allowEmpty: true,
+      allowSingleCode: true
+    )
+
+    try inflateHuffmanBlock(
+      reader: &reader,
+      litLenTable: litLenTable,
+      distTable: distTable,
+      into: &out,
+      maxOutputSize: maxOutputSize
+    )
+  }
+
+  private static func readCodeLengths(
+    count total: Int,
+    clTable: HuffmanTable,
+    reader: inout BitReader
+  ) throws(PNGError) -> [Int] {
+    var lengths = [Int](repeating: 0, count: total)
+    var idx = 0
+    while idx < total {
+      let sym = try clTable.decode(from: &reader)
+      if sym <= 15 {
+        lengths[idx] = sym
+        idx += 1
+      } else if sym == 16 {
+        guard idx > 0, let extra = reader.readBits(2) else {
+          throw PNGError.invalidDeflateStream
+        }
+        let repeatCount = 3 + Int(extra)
+        guard idx + repeatCount <= total else { throw PNGError.invalidDeflateStream }
+        let prev = lengths[idx - 1]
+        for _ in 0..<repeatCount {
+          lengths[idx] = prev
+          idx += 1
+        }
+      } else if sym == 17 {
+        guard let extra = reader.readBits(3) else { throw PNGError.invalidDeflateStream }
+        let repeatCount = 3 + Int(extra)
+        guard idx + repeatCount <= total else { throw PNGError.invalidDeflateStream }
+        idx += repeatCount
+      } else if sym == 18 {
+        guard let extra = reader.readBits(7) else { throw PNGError.invalidDeflateStream }
+        let repeatCount = 11 + Int(extra)
+        guard idx + repeatCount <= total else { throw PNGError.invalidDeflateStream }
+        idx += repeatCount
+      } else {
+        throw PNGError.invalidDeflateStream
+      }
+    }
+    return lengths
+  }
+
+  private static func inflateHuffmanBlock(
+    reader: inout BitReader,
+    litLenTable: HuffmanTable,
+    distTable: HuffmanTable,
+    into out: inout [UInt8],
+    maxOutputSize: Int
+  ) throws(PNGError) {
+    while true {
+      let sym = try litLenTable.decode(from: &reader)
+      if sym < 256 {
+        guard out.count < maxOutputSize else { throw PNGError.invalidDeflateStream }
+        out.append(UInt8(sym))
+      } else if sym == 256 {
+        return
+      } else {
+        let lenIdx = sym - 257
+        guard lenIdx >= 0 && lenIdx < lengthBases.count else { throw PNGError.invalidDeflateStream }
+        let extraLen = Int(lengthExtraBits[lenIdx])
+        let lenAdd: Int
+        if extraLen > 0 {
+          guard let bits = reader.readBits(extraLen) else { throw PNGError.invalidDeflateStream }
+          lenAdd = Int(bits)
+        } else {
+          lenAdd = 0
+        }
+        let length = Int(lengthBases[lenIdx]) + lenAdd
+
+        let distIdx = try distTable.decode(from: &reader)
+        guard distIdx >= 0 && distIdx < distBases.count else { throw PNGError.invalidDeflateStream }
+        let extraDist = Int(distExtraBits[distIdx])
+        let distAdd: Int
+        if extraDist > 0 {
+          guard let bits = reader.readBits(extraDist) else { throw PNGError.invalidDeflateStream }
+          distAdd = Int(bits)
+        } else {
+          distAdd = 0
+        }
+        let distance = Int(distBases[distIdx]) + distAdd
+        guard distance > 0 && distance <= out.count else { throw PNGError.invalidDeflateStream }
+        guard length <= maxOutputSize - out.count else { throw PNGError.invalidDeflateStream }
+        for _ in 0..<length {
+          out.append(out[out.count - distance])
+        }
+      }
+    }
+  }
+}
+
+extension DeflateCodec {
   static func encodeZlibStored(_ raw: [UInt8]) -> [UInt8] {
     let maxBlock = 65_535
     let blocks = max((raw.count + maxBlock - 1) / maxBlock, 1)
@@ -79,91 +309,6 @@ enum DeflateCodec {
     return out
   }
 
-  static func inflateZlib(_ data: [UInt8], maxOutputSize: Int) throws(PNGError) -> ([UInt8], UInt32)
-  {
-    guard data.count >= 6 else { throw PNGError.invalidZlibHeader }
-    let cmf = UInt16(data[0])
-    let flg = UInt16(data[1])
-    guard (cmf & 0x0F) == 8 && ((cmf * 256 + flg) % 31) == 0 && (flg & 0x20) == 0 else {
-      throw PNGError.invalidZlibHeader
-    }
-    let storedAdler = PNGCodec.readUInt32BE(data, at: data.count - 4)
-    var reader = BitReader(bytes: data, start: 2, end: data.count - 4)
-    var out: [UInt8] = []
-
-    var finished = false
-    while !finished {
-      guard let bfinal = reader.readBits(1), let btype = reader.readBits(2) else {
-        throw PNGError.invalidDeflateStream
-      }
-      finished = bfinal == 1
-      switch btype {
-      case 0:
-        reader.alignToByte()
-        guard let len = reader.readUInt16LE(), let nlen = reader.readUInt16LE(), len == ~nlen
-        else { throw PNGError.invalidDeflateStream }
-        let blockLen = Int(len)
-        guard out.count <= maxOutputSize - blockLen else { throw PNGError.invalidDeflateStream }
-        guard let block = reader.readBytes(blockLen) else { throw PNGError.invalidDeflateStream }
-        out.append(contentsOf: block)
-      case 1:
-        try inflateFixedBlock(reader: &reader, into: &out, maxOutputSize: maxOutputSize)
-      default:
-        throw PNGError.invalidDeflateStream
-      }
-    }
-
-    let computed = PNGCodec.adler32(out)
-    guard computed == storedAdler else { throw PNGError.adler32Mismatch }
-    return (out, computed)
-  }
-
-  private static func inflateFixedBlock(
-    reader: inout BitReader,
-    into out: inout [UInt8],
-    maxOutputSize: Int
-  ) throws(PNGError) {
-    while true {
-      let sym = try readFixedLitLen(from: &reader)
-      if sym < 256 {
-        guard out.count < maxOutputSize else { throw PNGError.invalidDeflateStream }
-        out.append(UInt8(sym))
-      } else if sym == 256 {
-        return
-      } else {
-        let lenIdx = sym - 257
-        guard lenIdx >= 0 && lenIdx < lengthBases.count else { throw PNGError.invalidDeflateStream }
-        let extraLen = Int(lengthExtraBits[lenIdx])
-        let lenAdd: Int
-        if extraLen > 0 {
-          guard let bits = reader.readBits(extraLen) else { throw PNGError.invalidDeflateStream }
-          lenAdd = Int(bits)
-        } else {
-          lenAdd = 0
-        }
-        let length = Int(lengthBases[lenIdx]) + lenAdd
-
-        guard let distCodeRev = reader.readBits(5) else { throw PNGError.invalidDeflateStream }
-        let distIdx = Int(reverseBits(distCodeRev, count: 5))
-        guard distIdx < distBases.count else { throw PNGError.invalidDeflateStream }
-        let extraDist = Int(distExtraBits[distIdx])
-        let distAdd: Int
-        if extraDist > 0 {
-          guard let bits = reader.readBits(extraDist) else { throw PNGError.invalidDeflateStream }
-          distAdd = Int(bits)
-        } else {
-          distAdd = 0
-        }
-        let distance = Int(distBases[distIdx]) + distAdd
-        guard distance > 0 && distance <= out.count else { throw PNGError.invalidDeflateStream }
-        guard length <= maxOutputSize - out.count else { throw PNGError.invalidDeflateStream }
-        for _ in 0..<length {
-          out.append(out[out.count - distance])
-        }
-      }
-    }
-  }
-
   private static func writeFixedLitLen(_ symbol: Int, to writer: inout BitWriter) {
     let code: UInt32
     let bits: Int
@@ -199,20 +344,6 @@ enum DeflateCodec {
     if extra > 0 { writer.writeBits(UInt32(distance - Int(distBases[idx])), count: extra) }
   }
 
-  private static func readFixedLitLen(from reader: inout BitReader) throws(PNGError) -> Int {
-    guard let b7 = reader.readBits(7) else { throw PNGError.invalidDeflateStream }
-    var code = reverseBits(b7, count: 7)
-    if code <= 23 { return Int(256 + code) }
-    guard let next1 = reader.readBits(1) else { throw PNGError.invalidDeflateStream }
-    code = (code << 1) | next1
-    if code >= 48 && code <= 191 { return Int(code - 48) }
-    if code >= 192 && code <= 199 { return Int(280 + (code - 192)) }
-    guard let next2 = reader.readBits(1) else { throw PNGError.invalidDeflateStream }
-    code = (code << 1) | next2
-    if code >= 400 && code <= 511 { return Int(144 + (code - 400)) }
-    throw PNGError.invalidDeflateStream
-  }
-
   private static func reverseBits(_ value: UInt32, count: Int) -> UInt32 {
     var v = value
     var result: UInt32 = 0
@@ -221,6 +352,99 @@ enum DeflateCodec {
       v >>= 1
     }
     return result
+  }
+}
+
+private struct HuffmanTable: Sendable {
+  let counts: [Int]
+  let symbols: [UInt16]
+  let maxLen: Int
+
+  static func build(
+    lengths: [Int],
+    maxBits: Int,
+    allowEmpty: Bool,
+    allowSingleCode: Bool
+  ) throws(PNGError) -> Self {
+    var counts = [Int](repeating: 0, count: maxBits + 1)
+    var maxLen = 0
+    var totalNonZero = 0
+    for len in lengths {
+      guard len >= 0 && len <= maxBits else { throw PNGError.invalidDeflateStream }
+      if len > 0 {
+        counts[len] += 1
+        totalNonZero += 1
+        if len > maxLen { maxLen = len }
+      }
+    }
+    if totalNonZero == 0 {
+      guard allowEmpty else { throw PNGError.invalidDeflateStream }
+      return Self(counts: counts, symbols: [], maxLen: 0)
+    }
+
+    var left = 1
+    for len in 1...maxLen {
+      left <<= 1
+      left -= counts[len]
+      if left < 0 {
+        throw PNGError.invalidDeflateStream
+      }
+    }
+    if left > 0 {
+      let validSingle = allowSingleCode && totalNonZero == 1 && maxLen == 1
+      guard validSingle else { throw PNGError.invalidDeflateStream }
+    }
+    return populate(lengths, counts: counts, maxBits: maxBits, maxLen: maxLen, total: totalNonZero)
+  }
+
+  static func buildUnchecked(lengths: [Int], maxBits: Int) -> Self {
+    var counts = [Int](repeating: 0, count: maxBits + 1)
+    var maxLen = 0
+    var totalNonZero = 0
+    for len in lengths where len > 0 {
+      counts[len] += 1
+      totalNonZero += 1
+      if len > maxLen { maxLen = len }
+    }
+    return populate(lengths, counts: counts, maxBits: maxBits, maxLen: maxLen, total: totalNonZero)
+  }
+
+  private static func populate(
+    _ lengths: [Int],
+    counts: [Int],
+    maxBits: Int,
+    maxLen: Int,
+    total: Int
+  ) -> Self {
+    var offsets = [Int](repeating: 0, count: maxBits + 1)
+    for len in 1..<maxLen {
+      offsets[len + 1] = offsets[len] + counts[len]
+    }
+    var symbols = [UInt16](repeating: 0, count: total)
+    for (symbol, len) in lengths.enumerated() where len > 0 {
+      symbols[offsets[len]] = UInt16(symbol)
+      offsets[len] += 1
+    }
+    return Self(counts: counts, symbols: symbols, maxLen: maxLen)
+  }
+
+  func decode(from reader: inout BitReader) throws(PNGError) -> Int {
+    guard maxLen > 0 else { throw PNGError.invalidDeflateStream }
+    var code = 0
+    var first = 0
+    var index = 0
+    for len in 1...maxLen {
+      guard let bit = reader.readBit() else { throw PNGError.invalidDeflateStream }
+      code |= bit
+      let count = counts[len]
+      if code - count < first {
+        return Int(symbols[index + (code - first)])
+      }
+      index += count
+      first = (first + count) << 1
+      code <<= 1
+    }
+    throw PNGError.invalidDeflateStream
   }
 }
 
@@ -253,7 +477,7 @@ private struct BitReader {
   private let bytes: [UInt8]
   private var pos: Int
   private let end: Int
-  private var buffer: UInt32 = 0
+  private var buffer: UInt64 = 0
   private var bitCount = 0
 
   init(bytes: [UInt8], start: Int, end: Int) {
@@ -262,15 +486,29 @@ private struct BitReader {
     self.end = end
   }
 
+  mutating func readBit() -> Int? {
+    if bitCount == 0 {
+      guard pos < end else { return nil }
+      buffer = UInt64(bytes[pos])
+      pos += 1
+      bitCount = 8
+    }
+    let bit = Int(buffer & 1)
+    buffer >>= 1
+    bitCount -= 1
+    return bit
+  }
+
   mutating func readBits(_ count: Int) -> UInt32? {
     while bitCount < count {
       guard pos < end else { return nil }
-      buffer |= UInt32(bytes[pos]) << UInt32(bitCount)
+      buffer |= UInt64(bytes[pos]) << UInt64(bitCount)
       pos += 1
       bitCount += 8
     }
-    let value = buffer & ((UInt32(1) << UInt32(count)) - 1)
-    buffer >>= UInt32(count)
+    let mask = (UInt64(1) << UInt64(count)) - 1
+    let value = UInt32(buffer & mask)
+    buffer >>= UInt64(count)
     bitCount -= count
     return value
   }
@@ -278,7 +516,7 @@ private struct BitReader {
   mutating func alignToByte() {
     let drop = bitCount & 7
     if drop > 0 {
-      buffer >>= UInt32(drop)
+      buffer >>= UInt64(drop)
       bitCount -= drop
     }
   }

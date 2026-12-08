@@ -1,127 +1,261 @@
 import SerenaRender
+import Synchronization
 
-#if canImport(CSerenaMetal)
-  internal import CSerenaMetal
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  internal import Metal
 #endif
 
-internal enum MetalDeviceTag {}
-internal enum MetalLibraryTag {}
-internal enum MetalPipelineTag {}
-internal enum MetalBufferTag {}
-internal enum MetalTextureTag {}
-internal enum MetalSamplerTag {}
-internal enum MetalCmdBufTag {}
-internal enum MetalRenderEncTag {}
-internal enum MetalDrawableTag {}
+/// Immutable, `Sendable` wrapper around a compiled `MTLRenderPipelineState`.
+internal struct MetalRenderPipeline: Sendable, Equatable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any MTLRenderPipelineState
 
-/// Zero-cost `@safe` phantom-typed wrapper isolating opaque `CSerenaMetal` pointers.
-@safe
-internal struct MetalHandle<Tag>: BitwiseCopyable, @unchecked Sendable, Equatable, Hashable {
-  #if canImport(CSerenaMetal)
-    private let raw: OpaquePointer
-
-    @unsafe
-    init(_ raw: OpaquePointer) {
-      unsafe self.raw = unsafe raw
-    }
-
-    @unsafe
-    var opaque: OpaquePointer {
-      unsafe raw
+    init(_ raw: any MTLRenderPipelineState) {
+      self.raw = raw
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-      unsafe lhs.raw == rhs.raw
+      ObjectIdentifier(lhs.raw) == ObjectIdentifier(rhs.raw)
     }
+  #endif
+}
 
-    func hash(into hasher: inout Hasher) {
-      hasher.combine(UInt(bitPattern: unsafe raw))
-    }
-  #else
-    private let raw: UInt
+/// Immutable, `Sendable` wrapper around a compiled `MTLSamplerState`.
+internal struct MetalSampler: Sendable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any MTLSamplerState
 
-    init(_ raw: UInt = 0) {
+    init(_ raw: any MTLSamplerState) {
       self.raw = raw
     }
   #endif
 }
 
-internal typealias MetalDeviceHandle = MetalHandle<MetalDeviceTag>
-internal typealias MetalLibraryHandle = MetalHandle<MetalLibraryTag>
-internal typealias MetalPipelineHandle = MetalHandle<MetalPipelineTag>
-internal typealias MetalBufferHandle = MetalHandle<MetalBufferTag>
-internal typealias MetalTextureHandle = MetalHandle<MetalTextureTag>
-internal typealias MetalSamplerHandle = MetalHandle<MetalSamplerTag>
-internal typealias MetalCmdBufHandle = MetalHandle<MetalCmdBufTag>
-internal typealias MetalRenderEncHandle = MetalHandle<MetalRenderEncTag>
-internal typealias MetalDrawableHandle = MetalHandle<MetalDrawableTag>
+/// Collision-free cache key identifying a compiled MSL shader library by GPU device registry ID,
+/// FNV-1a-64 hash, UTF-8 byte count, and exact MSL source text.
+internal struct MetalLibraryCacheKey: Hashable, Sendable {
+  let registryID: UInt64
+  let sourceHash: UInt64
+  let sourceByteCount: Int
+  let source: String
 
-internal enum MetalErrorBuffer {
-  static let capacity = 1_024
+  init(registryID: UInt64, source: String, precomputedHash: UInt64? = nil) {
+    self.registryID = registryID
+    self.sourceHash = precomputedHash ?? Self.fnv1a64(source)
+    self.sourceByteCount = source.utf8.count
+    self.source = source
+  }
 
-  static func decode(_ buffer: [CChar], fallback: String) -> String {
-    let utf8 = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
-    let text = String(decoding: utf8, as: UTF8.self)
-    return text.isEmpty ? fallback : text
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.registryID == rhs.registryID
+      && lhs.sourceHash == rhs.sourceHash
+      && lhs.sourceByteCount == rhs.sourceByteCount
+      && lhs.source == rhs.source
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(registryID)
+    hasher.combine(sourceHash)
+    hasher.combine(sourceByteCount)
+  }
+
+  static func fnv1a64(_ text: String) -> UInt64 {
+    var hash: UInt64 = 14_695_981_039_346_656_037
+    for byte in text.utf8 {
+      hash ^= UInt64(byte)
+      hash &*= 1_099_511_628_211
+    }
+    return hash
   }
 }
 
-/// `@safe` owner of an Apple Metal device, command queue, unified MSL library, linear sampler,
+/// Bounded, `Mutex`-synchronized cache of compiled `MTLLibrary` instances keyed by
+/// `MetalLibraryCacheKey` with FIFO eviction so memory usage remains bounded with zero leaks.
+internal final class MetalLibraryCache: Sendable {
+  static let defaultCapacity = 16
+  static let shared = MetalLibraryCache(capacity: defaultCapacity)
+
+  struct Stats: Sendable, Equatable {
+    let entryCount: Int
+    let hitCount: Int
+    let missCount: Int
+  }
+
+  private struct State: Sendable {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      var entries: [MetalLibraryCacheKey: any MTLLibrary] = [:]
+    #endif
+    var insertionOrder: [MetalLibraryCacheKey] = []
+    var hitCount = 0
+    var missCount = 0
+  }
+
+  let capacity: Int
+  private let state = Mutex<State>(State())
+
+  init(capacity: Int = defaultCapacity) {
+    self.capacity = max(capacity, 1)
+  }
+
+  var stats: Stats {
+    state.withLock { s in
+      #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+        return Stats(entryCount: s.entries.count, hitCount: s.hitCount, missCount: s.missCount)
+      #else
+        return Stats(entryCount: 0, hitCount: s.hitCount, missCount: s.missCount)
+      #endif
+    }
+  }
+
+  func cachedLibraryIdentity(
+    context: MetalContext,
+    source: String,
+    shaderName: String = "customMSL"
+  ) throws(MetalError) -> UInt {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let lib = try library(device: context.device, source: source, shaderName: shaderName)
+      return UInt(bitPattern: ObjectIdentifier(lib))
+    #else
+      throw .unavailable("SerenaMetal is unavailable in this build configuration")
+    #endif
+  }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    func library(
+      device: any MTLDevice,
+      source: String,
+      shaderName: String = "unifiedMSL",
+      precomputedHash: UInt64? = nil
+    ) throws(MetalError) -> any MTLLibrary {
+      let key = MetalLibraryCacheKey(
+        registryID: device.registryID,
+        source: source,
+        precomputedHash: precomputedHash
+      )
+      if let cached = lookup(key) {
+        return cached
+      }
+      let options = MTLCompileOptions()
+      let compiled: any MTLLibrary
+      do {
+        compiled = try device.makeLibrary(source: source, options: options)
+      } catch {
+        throw .shaderCompilationFailed(shader: shaderName, message: String(describing: error))
+      }
+      return insertOrReuse(key: key, compiled: compiled)
+    }
+
+    private func lookup(_ key: MetalLibraryCacheKey) -> (any MTLLibrary)? {
+      state.withLock { s in
+        guard let existing = s.entries[key] else { return nil }
+        s.hitCount &+= 1
+        return existing
+      }
+    }
+
+    private func insertOrReuse(
+      key: MetalLibraryCacheKey,
+      compiled: any MTLLibrary
+    ) -> any MTLLibrary {
+      let outcome: (winner: any MTLLibrary, released: (any MTLLibrary)?) = state.withLock { s in
+        if let existing = s.entries[key] {
+          s.hitCount &+= 1
+          return (existing, compiled)
+        }
+        var evicted: (any MTLLibrary)?
+        while s.entries.count >= capacity, !s.insertionOrder.isEmpty {
+          let oldest = s.insertionOrder.removeFirst()
+          if let removed = s.entries.removeValue(forKey: oldest) {
+            evicted = removed
+          }
+        }
+        s.entries[key] = compiled
+        s.insertionOrder.append(key)
+        s.missCount &+= 1
+        return (compiled, evicted)
+      }
+      _ = outcome.released
+      return outcome.winner
+    }
+  #endif
+}
+
+/// Owner of an Apple Metal device, command queue, unified MSL library, linear sampler,
 /// and thread-safe compiled render pipeline cache.
 @safe
 public final class MetalContext: Sendable {
-  /// Returns `true` when compiled with `CSerenaMetal` and a hardware Metal device is available.
+  /// Returns `true` when compiled with the `SerenaMetal` trait on Apple platforms and a hardware
+  /// Metal device is available.
   public static var isSupported: Bool {
-    #if canImport(CSerenaMetal)
-      return serena_metal_is_supported() != 0
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      return MTLCreateSystemDefaultDevice() != nil
     #else
       return false
     #endif
   }
 
+  private static let unifiedMSLHash: UInt64 = MetalLibraryCacheKey.fnv1a64(
+    MetalShaders.unifiedMSLSource
+  )
+
   /// Capabilities and identity of the active Metal GPU adapter.
   public let adapterInfo: MetalAdapterInfo
 
-  internal let device: MetalDeviceHandle
-  internal let library: MetalLibraryHandle
-  internal let linearSampler: MetalSamplerHandle
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    internal let device: any MTLDevice
+    internal let commandQueue: any MTLCommandQueue
+    internal let library: any MTLLibrary
+  #endif
+
+  internal let linearSampler: MetalSampler
   internal let pipelines: MetalPipelineCache
 
+  internal var libraryIdentity: UInt {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      return UInt(bitPattern: ObjectIdentifier(library))
+    #else
+      return 0
+    #endif
+  }
+
   /// Initializes a native Apple Metal device, retrieves or compiles the unified MSL library
-  /// (process-cached on `(registryID, sourceHash)`), and prepares the pipeline cache.
+  /// from the bounded process cache, and prepares the pipeline cache.
   public init() throws(MetalError) {
-    #if canImport(CSerenaMetal)
-      let (createdDevice, info) = try Self.createDevice()
-      var committed = false
-      var createdLibrary: MetalLibraryHandle?
-      var createdSampler: MetalSamplerHandle?
-      defer {
-        if !committed {
-          if let s = createdSampler { unsafe serena_metal_sampler_release(s.opaque) }
-          if let l = createdLibrary { unsafe serena_metal_library_release(l.opaque) }
-          unsafe serena_metal_device_release(createdDevice.opaque)
-        }
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard let device = MTLCreateSystemDefaultDevice() else {
+        throw .unavailable("No Metal device available")
       }
-
-      let lib = try Self.compileLibrary(device: createdDevice)
-      createdLibrary = lib
-
-      guard let rawSampler = unsafe serena_metal_sampler_create_linear(createdDevice.opaque) else {
-        throw .resourceCreationFailed("Failed to create linear MTLSamplerState")
+      guard let commandQueue = device.makeCommandQueue() else {
+        throw .unavailable("Failed to create MTLCommandQueue")
       }
-      let sampler = unsafe MetalSamplerHandle(rawSampler)
-      createdSampler = sampler
+      let maxTex =
+        (device.supportsFamily(.apple3) || device.supportsFamily(.metal3)) ? 16_384 : 8_192
+      let info = MetalAdapterInfo(
+        name: device.name,
+        hasUnifiedMemory: device.hasUnifiedMemory,
+        maxTextureDimension2D: maxTex,
+        supportsDualSourceBlending: true,
+        supportsTimestampQueries: device.supportsCounterSampling(.atStageBoundary),
+        registryID: device.registryID
+      )
+      let lib = try MetalLibraryCache.shared.library(
+        device: device,
+        source: MetalShaders.unifiedMSLSource,
+        shaderName: "unifiedMSL",
+        precomputedHash: Self.unifiedMSLHash
+      )
+      let sampler = try Self.createLinearSampler(device: device)
 
       self.adapterInfo = info
-      self.device = createdDevice
+      self.device = device
+      self.commandQueue = commandQueue
       self.library = lib
       self.linearSampler = sampler
       self.pipelines = MetalPipelineCache(
-        device: createdDevice,
+        device: device,
         library: lib,
         supportsDualSource: info.supportsDualSourceBlending
       )
-      committed = true
     #else
       throw .unavailable("SerenaMetal is unavailable in this build configuration")
     #endif
@@ -129,11 +263,6 @@ public final class MetalContext: Sendable {
 
   deinit {
     pipelines.releaseAll()
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_sampler_release(linearSampler.opaque)
-      unsafe serena_metal_library_release(library.opaque)
-      unsafe serena_metal_device_release(device.opaque)
-    #endif
   }
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU, returning
@@ -187,66 +316,68 @@ public final class MetalContext: Sendable {
     return validated
   }
 
-  #if canImport(CSerenaMetal)
-    private static func createDevice() throws(MetalError) -> (MetalDeviceHandle, MetalAdapterInfo) {
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      var rawInfo = SerenaMetalDeviceInfo()
-      let created: MetalDeviceHandle? = errBuf.withUnsafeMutableBufferPointer { errPtr in
-        guard
-          let raw = unsafe serena_metal_device_create(&rawInfo, errPtr.baseAddress, errPtr.count)
-        else {
-          return nil
-        }
-        return unsafe MetalDeviceHandle(raw)
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private static func createLinearSampler(
+      device: any MTLDevice
+    ) throws(MetalError) -> MetalSampler {
+      let descriptor = MTLSamplerDescriptor()
+      descriptor.minFilter = .linear
+      descriptor.magFilter = .linear
+      descriptor.mipFilter = .notMipmapped
+      descriptor.sAddressMode = .clampToEdge
+      descriptor.tAddressMode = .clampToEdge
+      descriptor.rAddressMode = .clampToEdge
+      descriptor.maxAnisotropy = 1
+      descriptor.lodMinClamp = 0.0
+      descriptor.lodMaxClamp = 32.0
+      guard let sampler = device.makeSamplerState(descriptor: descriptor) else {
+        throw .resourceCreationFailed("Failed to create linear MTLSamplerState")
       }
-      guard let created else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Failed to create Metal device")
-        throw .unavailable(msg)
-      }
-      let info = MetalAdapterInfo(
-        name: Self.decodeDeviceName(rawInfo),
-        hasUnifiedMemory: rawInfo.has_unified_memory != 0,
-        maxTextureDimension2D: Int(rawInfo.max_tex_2d),
-        supportsDualSourceBlending: rawInfo.supports_dual_src != 0,
-        supportsTimestampQueries: rawInfo.supports_timestamps != 0,
-        registryID: rawInfo.registry_id
-      )
-      return (created, info)
-    }
-
-    private static func compileLibrary(
-      device: MetalDeviceHandle
-    ) throws(MetalError) -> MetalLibraryHandle {
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      let lib: MetalLibraryHandle? = MetalShaders.unifiedMSLSource.withCString { mslPtr in
-        errBuf.withUnsafeMutableBufferPointer { errPtr in
-          guard
-            let raw = unsafe serena_metal_library_create(
-              device.opaque, mslPtr, errPtr.baseAddress, errPtr.count)
-          else {
-            return nil
-          }
-          return unsafe MetalLibraryHandle(raw)
-        }
-      }
-      guard let lib else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Failed to compile unified MSL library")
-        throw .shaderCompilationFailed(shader: "unifiedMSL", message: msg)
-      }
-      return lib
-    }
-
-    private static func decodeDeviceName(_ info: SerenaMetalDeviceInfo) -> String {
-      withUnsafeBytes(of: info.name) { raw in
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(128)
-        for idx in 0..<raw.count {
-          let byte = unsafe raw[idx]
-          if byte == 0 { break }
-          bytes.append(byte)
-        }
-        return String(decoding: bytes, as: UTF8.self)
-      }
+      return MetalSampler(sampler)
     }
   #endif
 }
+
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  extension MetalPixelFormat {
+    internal var mtlPixelFormat: MTLPixelFormat {
+      switch self {
+      case .rgba16Float:
+        return .rgba16Float
+      case .rgba8Unorm:
+        return .rgba8Unorm
+      case .bgra8Unorm:
+        return .bgra8Unorm
+      case .bgra8UnormSRGB:
+        return .bgra8Unorm_srgb
+      case .r8Unorm:
+        return .r8Unorm
+      case .rgba8UnormSRGB:
+        return .rgba8Unorm_srgb
+      case .rgba32Uint:
+        return .rgba32Uint
+      }
+    }
+  }
+
+  extension MetalTextureUsage {
+    internal var mtlTextureUsage: MTLTextureUsage {
+      var usage: MTLTextureUsage = []
+      if contains(.shaderRead) { usage.insert(.shaderRead) }
+      if contains(.renderTarget) { usage.insert(.renderTarget) }
+      if contains(.shaderWrite) { usage.insert(.shaderWrite) }
+      return usage.isEmpty ? .shaderRead : usage
+    }
+  }
+
+  extension MetalPrimitiveType {
+    internal var mtlPrimitiveType: MTLPrimitiveType {
+      switch self {
+      case .triangle:
+        return .triangle
+      case .triangleStrip:
+        return .triangleStrip
+      }
+    }
+  }
+#endif

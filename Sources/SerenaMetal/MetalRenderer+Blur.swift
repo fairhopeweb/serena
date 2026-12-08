@@ -57,7 +57,7 @@ extension MetalRenderer {
     destination: MetalOwnedTexture,
     width: Int,
     height: Int,
-    pipeline: MetalPipelineHandle,
+    pipeline: MetalRenderPipeline,
     uniforms: MetalLayerBlurUniforms
   ) throws(MetalError) {
     let enc = try cmd.beginRenderPass(target: destination, loadClear: true, clearColor: .zero)
@@ -336,7 +336,7 @@ extension MetalRenderer {
 
   private func encodePresentBlitBody(
     enc: MetalRenderEncoder,
-    pipeline: MetalPipelineHandle,
+    pipeline: MetalRenderPipeline,
     source: MetalOwnedTexture,
     width: Int,
     height: Int,

@@ -23,8 +23,8 @@ public struct FontconfigProbeResult: Sendable, Equatable {
 
 private let sharedFontconfigLoader = FontconfigDynamicLoader()
 
-/// Dynamic `dlopen` bridge to `libfontconfig.so.1` for zero-CoreText, zero-Foundation Linux
-/// font family path resolution.
+/// Dynamic `dlopen` bridge to `libfontconfig.so.1` for zero-CoreText Linux font family path
+/// resolution, caching its initialized `FcConfig` handle across lookups.
 ///
 /// Requires zero link-time dependency on Fontconfig. All raw pointers and C calls are isolated
 /// inside this `@safe` leaf type with `withExtendedLifetime` guarding the dynamic library handle.
@@ -66,8 +66,13 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
   public let probeResult: FontconfigProbeResult
   private let handle: UnsafeMutableRawPointer?
   private let symbols: SymbolTable?
+  private var cachedConfig: OpaquePointer?
 
   public var isAvailable: Bool { probeResult.isAvailable }
+
+  internal var hasCachedConfig: Bool {
+    Self.callLock.withLock { _ in unsafe cachedConfig != nil }
+  }
 
   public static var defaultCandidatePaths: [String] {
     #if canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -106,6 +111,7 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
 
       unsafe self.handle = loadedHandle
       self.symbols = loadedSymbols
+      unsafe self.cachedConfig = nil
       self.probeResult = FontconfigProbeResult(
         isAvailable: loadedSymbols != nil,
         loadedPath: loadedPath
@@ -113,11 +119,18 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
     #else
       unsafe self.handle = nil
       self.symbols = nil
+      unsafe self.cachedConfig = nil
       self.probeResult = FontconfigProbeResult(isAvailable: false, loadedPath: nil)
     #endif
   }
 
   deinit {
+    Self.callLock.withLock { _ in
+      if let syms = symbols, let config = unsafe cachedConfig {
+        unsafe cachedConfig = nil
+        unsafe syms.configDestroy(config)
+      }
+    }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       if let h = unsafe handle {
         unsafe dlclose(h)
@@ -126,8 +139,8 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
   }
 
   /// Resolves `family` via Fontconfig (`FcPatternCreate` + `FcPatternAddString` + `FcFontMatch`)
-  /// to an on-disk font file path, or `nil` when unavailable or when a non-generic family falls
-  /// back to an unrelated font.
+  /// using the cached `FcConfig`, or returns `nil` when unavailable or when a non-generic family
+  /// falls back to an unrelated font.
   public func resolveFontPath(family: String) -> String? {
     guard POSIXFontDirectoryScanner.isValidPath(family), family.utf8.count <= 512 else {
       return nil
@@ -137,19 +150,34 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
     return withExtendedLifetime(self) {
       guard let syms = symbols else { return nil }
       return Self.callLock.withLock { _ in
-        Self.queryMatch(syms: syms, family: family, normalizedRequest: normalizedRequest)
+        guard let config = unsafe ensureConfigLocked(syms: syms) else { return nil }
+        return unsafe Self.queryMatch(
+          syms: syms,
+          config: config,
+          family: family,
+          normalizedRequest: normalizedRequest
+        )
       }
     }
   }
 
+  @unsafe
+  private func ensureConfigLocked(syms: SymbolTable) -> OpaquePointer? {
+    if let existing = unsafe cachedConfig {
+      return unsafe existing
+    }
+    guard let loaded = unsafe syms.initLoadConfigAndFonts() else { return nil }
+    unsafe cachedConfig = unsafe loaded
+    return unsafe loaded
+  }
+
+  @unsafe
   private static func queryMatch(
     syms: SymbolTable,
+    config: OpaquePointer,
     family: String,
     normalizedRequest: String
   ) -> String? {
-    guard let config = unsafe syms.initLoadConfigAndFonts() else { return nil }
-    defer { unsafe syms.configDestroy(config) }
-
     guard let pat = unsafe syms.patternCreate() else { return nil }
     defer { unsafe syms.patternDestroy(pat) }
 

@@ -521,19 +521,28 @@ public struct StyledView: PrimitiveView, ViewLowerable {
     let scopedPatch = session.wrapStylePatchCallbacks(stylePatch, with: session.environmentLayer)
     let effective = overlayPatch.map { scopedPatch.merged(with: $0) } ?? scopedPatch
     if effective.assigned.contains(.disabled) && effective.disabled {
-      var scopedEnv = session.environment
-      if scopedEnv.rawIsEnabled {
-        scopedEnv.isEnabled = false
-      }
-      return session.withScopedEnvironment(
-        scopedEnv,
-        shadowedKeys: [.isEnabled],
-        apply: { $0.isEnabled = false },
-        body: { session in
-          session.lowerView(wrapped, path: path, overlayPatch: effective)
-        }
-      )
+      return lowerDisabled(in: &session, path: path, effective: effective)
     }
     return session.lowerView(wrapped, path: path, overlayPatch: effective)
+  }
+
+  @AppActor
+  private func lowerDisabled(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    effective: StylePatch
+  ) -> [LoweredNode] {
+    var scopedEnv = session.environment
+    if scopedEnv.rawIsEnabled {
+      scopedEnv.isEnabled = false
+    }
+    return session.withScopedEnvironment(
+      scopedEnv,
+      shadowedKeys: [.isEnabled],
+      apply: { $0.isEnabled = false },
+      body: { session in
+        session.lowerView(wrapped, path: path, overlayPatch: effective)
+      }
+    )
   }
 }

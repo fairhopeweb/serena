@@ -1,46 +1,32 @@
 import Observation
 import Serena
 import SerenaInspector
-import SerenaMacros
 
-/// Live-tunable Studio layout & editor parameters exposed to JSON-RPC inspector via `@SerenaKnob`.
+/// Live-tunable Studio layout & editor parameters registered directly with `InspectorKnobStore`.
 struct StudioKnobs: Sendable {
-  @SerenaKnob(
-    id: "studio.sidebarRatio",
-    min: 0.30,
-    max: 0.44,
-    label: "Sidebar Split Ratio"
-  )
-  var sidebarRatio: Float = 0.325
+  static let sidebarRatioID = "studio.sidebarRatio"
+  static let fontSizeID = "studio.fontSize"
 
-  @SerenaKnob(
-    id: "studio.fontSize",
-    min: 10.5,
-    max: 16,
-    label: "Editor Font Size"
-  )
+  var sidebarRatio: Float = 0.325
   var fontSize: Float = 11.5
 
-  /// Registers all `@SerenaKnob` metadata descriptors into `store`.
+  /// Registers all Studio knob metadata descriptors into `store`.
   func register(into store: InspectorKnobStore) {
-    let ratio = Self.__serenaKnob_sidebarRatio
     store.registerFloat(
-      id: ratio.id,
+      id: Self.sidebarRatioID,
       value: Double(sidebarRatio),
-      min: ratio.min,
-      max: ratio.max,
-      description: ratio.label ?? ratio.propertyName,
-      provenance: ratio.provenance
+      min: 0.30,
+      max: 0.44,
+      description: "Sidebar Split Ratio",
+      provenance: SourceProvenance()
     )
-
-    let size = Self.__serenaKnob_fontSize
     store.registerFloat(
-      id: size.id,
+      id: Self.fontSizeID,
       value: Double(fontSize),
-      min: size.min,
-      max: size.max,
-      description: size.label ?? size.propertyName,
-      provenance: size.provenance
+      min: 10.5,
+      max: 16,
+      description: "Editor Font Size",
+      provenance: SourceProvenance()
     )
   }
 
@@ -51,32 +37,6 @@ struct StudioKnobs: Sendable {
     return store
   }
 }
-
-@SerenaScene(
-  name: "default",
-  description:
-    "SerenaStudio multi-pane IDE workbench with file tree, diff review, and live telemetry"
-)
-enum DefaultStudioScene {}
-
-@SerenaScene(
-  name: "diff-review",
-  description: "Split Swift diff review with CodeTokenizer highlighting and repository status"
-)
-enum DiffReviewStudioScene {}
-
-@SerenaScene(
-  name: "markdown-docs",
-  description: "Streaming Markdown architecture runbook rendered with SerenaKit MarkdownView"
-)
-enum MarkdownDocsStudioScene {}
-
-@SerenaScene(
-  name: "modal-command",
-  description:
-    "Centered ModalDialog command palette overlay with keyboard actions and active toasts"
-)
-enum ModalCommandStudioScene {}
 
 /// Active main workspace tab inside `SerenaStudio`.
 enum StudioTab: String, Sendable, Equatable, CaseIterable {
@@ -180,7 +140,7 @@ final class StudioModel {
     self.knobStore = knobStore
   }
 
-  /// Creates the configured model preset matching one of the four registered `@SerenaScene` names.
+  /// Creates the configured model preset matching one of the four registered Studio scene names.
   static func preset(
     for sceneName: String,
     knobStore: InspectorKnobStore,
@@ -188,7 +148,7 @@ final class StudioModel {
     loopbackStatus: StudioLoopbackStatus = .deterministicFixture()
   ) -> Self {
     switch sceneName {
-    case DiffReviewStudioScene.serenaSceneDescriptor.name:
+    case "diff-review":
       return Self(
         activeTab: .diff,
         selectedFileID: "split-diff",
@@ -200,7 +160,7 @@ final class StudioModel {
         loopbackStatus: loopbackStatus,
         knobStore: knobStore
       )
-    case MarkdownDocsStudioScene.serenaSceneDescriptor.name:
+    case "markdown-docs":
       return Self(
         activeTab: .docs,
         selectedFileID: "markdown-view",
@@ -213,7 +173,7 @@ final class StudioModel {
         loopbackStatus: loopbackStatus,
         knobStore: knobStore
       )
-    case ModalCommandStudioScene.serenaSceneDescriptor.name:
+    case "modal-command":
       return Self(
         activeTab: .code,
         selectedFileID: "studio-services",
@@ -253,15 +213,14 @@ final class StudioModel {
     if let override = sidebarRatioOverride {
       return SplitPaneGeometry.clampRatio(override, min: 0.30, max: 0.44)
     }
-    let id = StudioKnobs.__serenaKnob_sidebarRatio.id
-    let raw = knobStore.floatValue(for: id) ?? Double(defaultKnobs.sidebarRatio)
+    let raw =
+      knobStore.floatValue(for: StudioKnobs.sidebarRatioID) ?? Double(defaultKnobs.sidebarRatio)
     return SplitPaneGeometry.clampRatio(Float(raw), min: 0.30, max: 0.44)
   }
 
   /// Active monospace editor font size read live from `InspectorKnobStore`.
   var editorFontSize: Float {
-    let id = StudioKnobs.__serenaKnob_fontSize.id
-    let raw = knobStore.floatValue(for: id) ?? Double(defaultKnobs.fontSize)
+    let raw = knobStore.floatValue(for: StudioKnobs.fontSizeID) ?? Double(defaultKnobs.fontSize)
     return Float(min(max(raw, 10.5), 16.0))
   }
 

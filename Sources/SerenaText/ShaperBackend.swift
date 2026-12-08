@@ -110,21 +110,22 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
 
   /// Returns `true` when `hb_shape` will be invoked for `face` instead of the pure-Swift fallback.
   public func canShape(face: any FontFace) -> Bool {
-    guard loader.isAvailable, let bytes = face.rawFontBytes else { return false }
-    return !bytes.isEmpty
+    loader.isAvailable && face.hasRawFontData
   }
 
   public func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
     guard loader.isAvailable,
-      let rawBytes = face.rawFontBytes,
-      !rawBytes.isEmpty,
-      let hbGlyphs = loader.shape(
-        text: request.text,
-        fontBytes: rawBytes,
-        faceIndex: 0,
-        direction: request.direction
-      )
+      face.hasRawFontData,
+      let hbGlyphs = face.withRawFontSpan({ span in
+        loader.shape(
+          text: request.text,
+          fontSpan: span,
+          faceIndex: 0,
+          direction: request.direction,
+          cacheKey: face.faceID
+        )
+      }) ?? nil
     else {
       return fallback.shapeRun(request, face: face)
     }

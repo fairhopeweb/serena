@@ -1,6 +1,7 @@
 import SerenaCore
-import SerenaHost
 import Testing
+
+@testable import SerenaHost
 
 @Suite("WaylandLayerShellHost")
 struct WaylandLayerShellTests {
@@ -321,5 +322,58 @@ struct WaylandLayerShellTests {
     #expect(host.isSurfaceMounted == false)
     #expect(host.windowState.isFocused == false)
     host.close()
+  }
+
+  @Test("Live Wayland presentation reports protocolNotBound honestly when globals are unbound")
+  func liveWaylandProtocolBindingHonesty() throws {
+    // Disconnected live connection throws .alreadyClosed.
+    #expect(throws: WaylandLayerShellError.alreadyClosed) {
+      try WaylandLiveConnection.validateProtocolBinding(
+        isConnected: false,
+        hasBoundCompositor: false,
+        hasBoundLayerShell: false
+      )
+    }
+
+    // Connected wl_display without wl_compositor and zwlr_layer_shell_v1 throws .protocolNotBound.
+    let expectedError = WaylandLayerShellError.protocolNotBound(
+      WaylandLiveConnection.unboundProtocolReason
+    )
+    #expect(throws: expectedError) {
+      try WaylandLiveConnection.validateProtocolBinding(
+        isConnected: true,
+        hasBoundCompositor: false,
+        hasBoundLayerShell: false
+      )
+    }
+    #expect(throws: expectedError) {
+      try WaylandLiveConnection.validateProtocolBinding(
+        isConnected: true,
+        hasBoundCompositor: true,
+        hasBoundLayerShell: false
+      )
+    }
+    #expect(expectedError.description.contains("not bound"))
+
+    // Both protocol globals bound succeeds cleanly.
+    try WaylandLiveConnection.validateProtocolBinding(
+      isConnected: true,
+      hasBoundCompositor: true,
+      hasBoundLayerShell: true
+    )
+
+    // Simulated host tryPresent commits cleanly while open and throws .alreadyClosed once closed.
+    let host = try WaylandLayerShellHost(mode: .simulated)
+    #expect(host.isLivePresentationBound == true)
+    let frame = HostFramebuffer(width: 2, height: 2)
+    try host.tryPresent(framebuffer: frame)
+    #expect(host.presentedFrameCount == 1)
+    #expect(host.lastPresentationError == nil)
+
+    host.close()
+    #expect(host.isLivePresentationBound == false)
+    #expect(throws: WaylandLayerShellError.alreadyClosed) {
+      try host.tryPresent(framebuffer: frame)
+    }
   }
 }

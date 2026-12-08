@@ -1,11 +1,16 @@
 private import SerenaCore
 private import SerenaLayout
 
-/// Pure-Swift RFC 8259 deterministic JSON encoder for `SemanticTree` and `SemanticTreeDiff`.
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
+/// Deterministic RFC 8259 JSON encoder for `SemanticTree` and `SemanticTreeDiff`.
 ///
-/// Shared directly by headless `--tree` CLI dumps and the Phase 4 live agent inspector with zero
-/// `Foundation` dependency, deterministic field ordering, iterative cycle-safe encoding, and
-/// strict RFC 8259 string escaping for all control characters `< 0x20`.
+/// Uses an iterative explicit stack for cycle-safe encoding of arbitrarily deep trees without
+/// recursion stack overflow, delegating RFC 8259 string escaping to `JSONEncoder`.
 public enum SemanticTreeJSON {
   /// Encodes `tree` as a single deterministic RFC 8259 JSON object.
   public static func encode(
@@ -13,6 +18,7 @@ public enum SemanticTreeJSON {
     includeProvenance: Bool = true,
     includeBounds: Bool = true
   ) -> String {
+    let encoder = makeStringEncoder()
     var out = ""
     out.reserveCapacity(128 + tree.nodes.count * 128)
     out += "{\"rootID\":\(tree.rootID.rawValue),\"focusedID\":"
@@ -26,6 +32,7 @@ public enum SemanticTreeJSON {
       in: tree,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
+      encoder: encoder,
       into: &out
     )
     out += "}"
@@ -38,6 +45,7 @@ public enum SemanticTreeJSON {
     includeProvenance: Bool = true,
     includeBounds: Bool = true
   ) -> String {
+    let encoder = makeStringEncoder()
     var out = ""
     out.reserveCapacity(128 + (diff.added.count + diff.updated.count) * 96)
     out += "{\"rootChanged\":\(diff.rootChanged ? "true" : "false")"
@@ -51,6 +59,7 @@ public enum SemanticTreeJSON {
       focusedID: diff.newFocusedID,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
+      encoder: encoder,
       into: &out
     )
     out += "],\"updated\":["
@@ -59,6 +68,7 @@ public enum SemanticTreeJSON {
       focusedID: diff.newFocusedID,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
+      encoder: encoder,
       into: &out
     )
     out += "],\"removed\":["
@@ -70,45 +80,9 @@ public enum SemanticTreeJSON {
     return out
   }
 
-  /// Escapes `text` as a double-quoted RFC 8259 JSON string literal, escaping all `< 0x20`
-  /// control characters as well as `"`, `\`, `U+2028`, and `U+2029`.
+  /// Escapes `text` as a double-quoted RFC 8259 JSON string literal via `JSONEncoder`.
   package static func escapeString(_ text: String) -> String {
-    let hex: [Character] = [
-      "0", "1", "2", "3", "4", "5", "6", "7",
-      "8", "9", "a", "b", "c", "d", "e", "f",
-    ]
-    var escaped = "\""
-    escaped.reserveCapacity(text.utf8.count + 2)
-    for scalar in text.unicodeScalars {
-      switch scalar.value {
-      case 0x22:
-        escaped += "\\\""
-      case 0x5C:
-        escaped += "\\\\"
-      case 0x08:
-        escaped += "\\b"
-      case 0x0C:
-        escaped += "\\f"
-      case 0x0A:
-        escaped += "\\n"
-      case 0x0D:
-        escaped += "\\r"
-      case 0x09:
-        escaped += "\\t"
-      case 0x00..<0x20:
-        let hi = Int((scalar.value >> 4) & 0xF)
-        let lo = Int(scalar.value & 0xF)
-        escaped += "\\u00\(hex[hi])\(hex[lo])"
-      case 0x2028:
-        escaped += "\\u2028"
-      case 0x2029:
-        escaped += "\\u2029"
-      default:
-        escaped.unicodeScalars.append(scalar)
-      }
-    }
-    escaped += "\""
-    return escaped
+    escapeString(text, using: makeStringEncoder())
   }
 
   /// Formats a finite `Float` deterministically to at most 3 fractional digits without `-0` or NaN.
@@ -146,10 +120,24 @@ public enum SemanticTreeJSON {
     var emittedChildCount: Int
   }
 
+  private static func makeStringEncoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.withoutEscapingSlashes]
+    return encoder
+  }
+
+  private static func escapeString(_ text: String, using encoder: JSONEncoder) -> String {
+    guard let data = try? encoder.encode(text) else {
+      return "\"\""
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
   private static func encodeRootIterative(
     in tree: SemanticTree,
     includeProvenance: Bool,
     includeBounds: Bool,
+    encoder: JSONEncoder,
     into out: inout String
   ) {
     guard let rootNode = tree.nodes[tree.rootID] else {
@@ -166,6 +154,7 @@ public enum SemanticTreeJSON {
       focusedID: tree.focusedID,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
+      encoder: encoder,
       into: &out
     )
 
@@ -186,6 +175,7 @@ public enum SemanticTreeJSON {
           focusedID: tree.focusedID,
           includeProvenance: includeProvenance,
           includeBounds: includeBounds,
+          encoder: encoder,
           into: &out
         )
         stack.append(EncodeFrame(node: childNode, nextChildIndex: 0, emittedChildCount: 0))
@@ -202,6 +192,7 @@ public enum SemanticTreeJSON {
     focusedID: SemanticNodeID?,
     includeProvenance: Bool,
     includeBounds: Bool,
+    encoder: JSONEncoder,
     into out: inout String
   ) {
     for (idx, node) in nodes.enumerated() {
@@ -212,6 +203,7 @@ public enum SemanticTreeJSON {
         focusedID: focusedID,
         includeProvenance: includeProvenance,
         includeBounds: includeBounds,
+        encoder: encoder,
         into: &out
       )
       if !node.children.isEmpty {
@@ -231,19 +223,20 @@ public enum SemanticTreeJSON {
     focusedID: SemanticNodeID?,
     includeProvenance: Bool,
     includeBounds: Bool,
+    encoder: JSONEncoder,
     into out: inout String
   ) {
     out += "\"id\":\(node.id.rawValue)"
-    out += ",\"role\":\(escapeString(node.role.jsonName))"
-    if let key = node.key { out += ",\"key\":\(escapeString(key))" }
-    if let label = node.label { out += ",\"label\":\(escapeString(label))" }
-    if let value = node.value { out += ",\"value\":\(escapeString(value))" }
+    out += ",\"role\":\(escapeString(node.role.jsonName, using: encoder))"
+    if let key = node.key { out += ",\"key\":\(escapeString(key, using: encoder))" }
+    if let label = node.label { out += ",\"label\":\(escapeString(label, using: encoder))" }
+    if let value = node.value { out += ",\"value\":\(escapeString(value, using: encoder))" }
     if let description = node.description {
-      out += ",\"description\":\(escapeString(description))"
+      out += ",\"description\":\(escapeString(description, using: encoder))"
     }
     if includeBounds { appendBounds(node.bounds, into: &out) }
-    appendStatesAndActions(node, focusedID: focusedID, into: &out)
-    appendMetadata(node, includeProvenance: includeProvenance, into: &out)
+    appendStatesAndActions(node, focusedID: focusedID, encoder: encoder, into: &out)
+    appendMetadata(node, includeProvenance: includeProvenance, encoder: encoder, into: &out)
   }
 
   private static func appendBounds(_ bounds: LayoutRect, into out: inout String) {
@@ -256,6 +249,7 @@ public enum SemanticTreeJSON {
   private static func appendStatesAndActions(
     _ node: SemanticNode,
     focusedID: SemanticNodeID?,
+    encoder: JSONEncoder,
     into out: inout String
   ) {
     let effectiveStates =
@@ -267,7 +261,7 @@ public enum SemanticTreeJSON {
       out += ",\"states\":["
       for (idx, stateName) in stateLabels.enumerated() {
         if idx > 0 { out += "," }
-        out += escapeString(stateName)
+        out += escapeString(stateName, using: encoder)
       }
       out += "]"
     }
@@ -275,7 +269,7 @@ public enum SemanticTreeJSON {
       out += ",\"actions\":["
       for (idx, action) in node.supportedActions.enumerated() {
         if idx > 0 { out += "," }
-        out += escapeString(action.jsonName)
+        out += escapeString(action.jsonName, using: encoder)
       }
       out += "]"
     }
@@ -284,10 +278,11 @@ public enum SemanticTreeJSON {
   private static func appendMetadata(
     _ node: SemanticNode,
     includeProvenance: Bool,
+    encoder: JSONEncoder,
     into out: inout String
   ) {
     if node.liveRegion != .off {
-      out += ",\"liveRegion\":\(escapeString(node.liveRegion.jsonName))"
+      out += ",\"liveRegion\":\(escapeString(node.liveRegion.jsonName, using: encoder))"
     }
     if let setIndex = node.setIndex { out += ",\"setIndex\":\(setIndex)" }
     if let setSize = node.setSize { out += ",\"setSize\":\(setSize)" }
@@ -296,7 +291,7 @@ public enum SemanticTreeJSON {
       out += "\"end\":\(selection.upperBound)}"
     }
     if includeProvenance {
-      out += ",\"provenance\":\(escapeString(node.provenance.description))"
+      out += ",\"provenance\":\(escapeString(node.provenance.description, using: encoder))"
     }
   }
 }

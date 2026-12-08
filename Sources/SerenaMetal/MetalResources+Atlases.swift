@@ -1,9 +1,5 @@
 import SerenaRef
 
-#if canImport(CSerenaMetal)
-  internal import CSerenaMetal
-#endif
-
 // MARK: - Glyph & Image Atlas Management
 
 extension MetalResourcePool {
@@ -240,16 +236,7 @@ extension MetalResourcePool {
       usage: [.shaderRead],
       shared: true
     )
-    #if canImport(CSerenaMetal)
-      let ok: Int32 = padded.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return 0 }
-        return unsafe serena_metal_texture_upload(
-          tex.handle.opaque, 0, 0, UInt32(width), UInt32(rows), base, width * 16)
-      }
-      guard ok != 0 else {
-        throw .resourceCreationFailed("Failed to upload Windfoil outline RGBA32Uint texture")
-      }
-    #endif
+    try tex.uploadElements(width: width, height: rows, elements: padded, bytesPerRow: width * 16)
     outlineTexture = tex
   }
 

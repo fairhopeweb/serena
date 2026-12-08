@@ -4,32 +4,8 @@ internal import SerenaGPU
 public import SerenaHost
 public import SerenaInspector
 internal import SerenaLayout
-internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
-
-/// Dedicated-thread shell pump actor running `LiveWindowSession.runShellPumpLoop` off `@MainActor`
-/// and off Swift's cooperative pool for async `LiveWindowSession.run(...)` callers.
-private actor ShellPumpThread {
-  nonisolated let executor: DedicatedThreadExecutor
-
-  init() {
-    self.executor = DedicatedThreadExecutor(name: "serena.shell.pump")
-  }
-
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
-
-  func runPump(
-    context: LiveWindowSession.LoopContext,
-    initialShellSync: LiveWindowSession.ShellSyncState
-  ) -> LiveWindowSession.ShellSyncState {
-    var shellSync = initialShellSync
-    LiveWindowSession.runShellPumpLoop(context: context, shellSync: &shellSync)
-    return shellSync
-  }
-}
 
 /// Interactive desktop window loop coordinating OS Thread 0 event pumping (`LiveWindowHost`),
 /// reactive view/layout commits (`@AppActor`), independent swapchain presentation (`@RenderActor`),
@@ -91,6 +67,31 @@ public enum LiveWindowSession {
     makeRoot: @escaping @UIActor () -> Root
   ) async throws -> LiveWindowStats {
     try await Self.runWithHooks(
+      config: config, knobs: knobs, controller: controller, logger: logger,
+      windowFactory: windowFactory, accessKitDriver: accessKitDriver,
+      onInspectorReady: onInspectorReady, onReady: onReady,
+      onServiceGroupReady: nil, makeRoot: makeRoot
+    )
+  }
+
+  /// Opens a live desktop window and runs the decoupled three-lane event loop synchronously on OS
+  /// Thread 0 without entering `swift_task_asyncMainDrainQueue()` or `@MainActor`.
+  ///
+  /// All `LiveWindowHost` / SDL3 calls execute directly on the calling OS thread (Thread 0),
+  /// streaming `[HostEvent]` batches asynchronously to `@AppActor` while `@RenderActor` paces
+  /// frame presentation independently and Thread 0 reads shell controls in O(1).
+  public static func runOnMainThread<Root: View>(
+    config: LiveWindowConfig = LiveWindowConfig(),
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    controller: LiveWindowController = LiveWindowController(),
+    logger: Logger? = nil,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
+    accessKitDriver: AccessKitLiveDriver? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
+    onReady: ReadyCallback? = nil,
+    makeRoot: @escaping @UIActor () -> Root
+  ) throws -> LiveWindowStats {
+    try Self.runOnMainThreadWithHooks(
       config: config, knobs: knobs, controller: controller, logger: logger,
       windowFactory: windowFactory, accessKitDriver: accessKitDriver,
       onInspectorReady: onInspectorReady, onReady: onReady,
@@ -172,7 +173,7 @@ public enum LiveWindowSession {
     )
     appHost.clipboard = clipboard
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
-    await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
+    await Self.setLiveWakeHandler(on: appHost) { renderChannel.signalLiveValueChanged() }
     let adapter: AppHostInspectorAdapter<Root>? =
       config.inspectorSocketPath != nil
       ? AppHostInspectorAdapter(host: appHost, knobs: knobs)
@@ -362,7 +363,7 @@ extension LiveWindowSession {
     let finalSync: ShellSyncState
     if Self.usesDedicatedShellPumpThread(forVideoDriver: context.window.videoDriverName) {
       let pumpThread = ShellPumpThread()
-      defer { pumpThread.executor.stop() }
+      defer { pumpThread.stop() }
       finalSync = await pumpThread.runPump(context: context, initialShellSync: initialShellSync)
     } else {
       finalSync = await Self.runMainActorAsyncPump(
@@ -473,10 +474,10 @@ extension LiveWindowSession {
         at: timestamp, collectSemanticTree: context.a11yBridge != nil
       )
       _ = await context.driver.consumePendingPresent()
-      let (stats, status) = try await context.driver.renderPipeline.renderAndPresentFrame(
-        at: timestamp, recordTrace: false
+      let status = try await Self.renderAndPresentInitialFrame(
+        driver: context.driver,
+        at: timestamp
       )
-      context.driver.recordFrameStats(stats)
       context.window.present(
         framebuffer: HostFramebuffer(
           width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp

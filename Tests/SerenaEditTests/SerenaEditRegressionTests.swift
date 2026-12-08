@@ -109,6 +109,8 @@ struct SerenaEditRegressionTests {
     #expect(UTF8Boundary.previousGrapheme(before: 2, in: crlf) == 1)
     #expect(UTF8Boundary.paragraphIndex(of: 2, in: crlf) == 0)
     #expect(UTF8Boundary.paragraphIndex(of: 3, in: crlf) == 1)
+    #expect(UTF8Boundary.lineBreakCount(in: "a\rb\r\nc\nd\r\r\ne") == 5)
+    #expect(UTF8Boundary.paragraphIndex(of: 8, in: "a\r\r\nb") == 2)
 
     // Mid-ZWJ emoji offset snaps to start of emoji instead of skipping the prior ASCII char.
     let zwj = "A👨‍👩‍👧‍👦B"

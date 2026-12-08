@@ -1,8 +1,9 @@
 import SerenaCore
 import SerenaRef
 import SerenaRender
-import SerenaText
 import Testing
+
+@testable import SerenaText
 
 #if canImport(Darwin)
   private import Darwin
@@ -277,6 +278,75 @@ extension ProductionTypographyRegressionTests {
     for ids in observed {
       #expect(ids == expectedIDs)
     }
+  }
+
+  @Test("Zero-copy BundledFonts Span parse matches owned array parse in metrics and outlines")
+  func bundledFontsZeroCopySpanParity() throws {
+    for bundled in BundledFonts.allFaces {
+      #expect(bundled.hasRawFontData == true)
+      let spanLength = bundled.withRawFontSpan { $0.count }
+      let rawBytes = try #require(bundled.rawFontBytes)
+      #expect(spanLength == rawBytes.count)
+
+      let fromArray = try SFNTParser.parse(rawBytes)
+      let fromSpan = try SFNTParser.parse(rawBytes.span)
+      #expect(fromSpan.rawFontBytes == nil)
+      #expect(fromSpan.hasRawFontData == false)
+
+      #expect(bundled.faceID == fromArray.faceID)
+      #expect(bundled.familyName == fromArray.familyName)
+      #expect(bundled.styleName == fromArray.styleName)
+      #expect(bundled.weight == fromArray.weight)
+      #expect(bundled.metrics == fromArray.metrics)
+      #expect(bundled.glyphCount == fromArray.glyphCount)
+
+      for scalar in "AaBbGgQq09&→".unicodeScalars {
+        let gid = bundled.glyphID(for: scalar)
+        #expect(gid == fromArray.glyphID(for: scalar))
+        #expect(bundled.advanceWidth(for: gid) == fromArray.advanceWidth(for: gid))
+        #expect(bundled.leftSideBearing(for: gid) == fromArray.leftSideBearing(for: gid))
+        #expect(bundled.outline(for: gid) == fromArray.outline(for: gid))
+      }
+    }
+  }
+
+  @Test("HarfBuzzDynamicLoader caches hb_face/hb_font handles with bounded LRU eviction")
+  func harfBuzzFontCacheAndEviction() throws {
+    let loader = HarfBuzzDynamicLoader(maxCachedFonts: 2)
+    guard loader.isAvailable else { return }
+
+    let f1 = try makeSingleGlyphFace(family: "CacheFont1", scalar: 0x41)
+    let f2 = try makeSingleGlyphFace(family: "CacheFont2", scalar: 0x41)
+    let f3 = try makeSingleGlyphFace(family: "CacheFont3", scalar: 0x41)
+    let b1 = try #require(f1.rawFontBytes)
+    let b2 = try #require(f2.rawFontBytes)
+    let b3 = try #require(f3.rawFontBytes)
+
+    let r1 = loader.shape(text: "A", fontBytes: b1)
+    let r1Repeat = loader.shape(text: "A", fontBytes: b1)
+    #expect(r1 != nil && r1 == r1Repeat)
+    #expect(loader.cachedFontCount == 1)
+    #expect(loader.cacheStats.misses == 1)
+    #expect(loader.cacheStats.hits == 1)
+
+    #expect(loader.shape(text: "A", fontBytes: b2) != nil)
+    #expect(loader.cachedFontCount == 2)
+    #expect(loader.shape(text: "A", fontBytes: b3) != nil)
+    #expect(loader.cachedFontCount == 2)
+
+    let bundled = BundledFonts.interRegular
+    let bundledGlyphs =
+      bundled.withRawFontSpan { span in
+        loader.shape(text: "Hello", fontSpan: span, cacheKey: bundled.faceID)
+      } ?? nil
+    let hitsBefore = loader.cacheStats.hits
+    let bundledRepeat =
+      bundled.withRawFontSpan { span in
+        loader.shape(text: "World", fontSpan: span, cacheKey: bundled.faceID)
+      } ?? nil
+    #expect(bundledGlyphs != nil && !(bundledGlyphs?.isEmpty ?? true))
+    #expect(bundledRepeat != nil && !(bundledRepeat?.isEmpty ?? true))
+    #expect(loader.cacheStats.hits == hitsBefore + 1)
   }
 
   private func makeSingleGlyphFace(family: String, scalar: UInt32) throws -> SFNTFontFace {

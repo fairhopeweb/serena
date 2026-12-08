@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 extension HTMLFragmentParser {
   internal mutating func parseTextRun() {
     let start = cursor
@@ -44,19 +46,19 @@ extension HTMLFragmentParser {
       return
     }
 
-    let innerBytes = Array(bytes[nextIdx..<closeIdx])
+    let innerBytes = bytes[nextIdx..<closeIdx]
     cursor = closeIdx + 1
     guard !innerBytes.isEmpty else { return }
 
     if isClosingStart {
-      let closingName = extractTagName(from: Array(innerBytes.dropFirst())).lowercasedASCII()
+      let closingName = extractTagName(from: innerBytes.dropFirst()).lowercasedASCII()
       handleClosingTag(closingName)
       return
     }
 
     let name = extractTagName(from: innerBytes).lowercasedASCII()
     guard !name.isEmpty else { return }
-    let rawTail = Array(innerBytes.dropFirst(name.utf8.count))
+    let rawTail = innerBytes.dropFirst(name.utf8.count)
     let (attrTail, selfClosing) = splitAttributeTail(rawTail)
 
     if name == "script" || name == "style" || name == "head" {
@@ -67,16 +69,19 @@ extension HTMLFragmentParser {
     handleOpeningTag(name: name, attrs: attrTail, selfClosing: selfClosing)
   }
 
-  internal func extractAttribute(_ attrs: String, named targetName: String) -> String? {
-    let attrBytes = Array(attrs.utf8)
+  internal func extractAttribute(
+    _ attrBytes: ArraySlice<UInt8>,
+    named targetName: String
+  ) -> String? {
     let expected = targetName.lowercasedASCII()
-    var i = 0
-    while i < attrBytes.count {
-      while i < attrBytes.count && attrBytes[i] <= 0x20 {
+    var i = attrBytes.startIndex
+    let end = attrBytes.endIndex
+    while i < end {
+      while i < end && attrBytes[i] <= 0x20 {
         i += 1
       }
       let keyStart = i
-      while i < attrBytes.count && Self.isAttributeNameByte(attrBytes[i]) {
+      while i < end && Self.isAttributeNameByte(attrBytes[i]) {
         i += 1
       }
       guard i > keyStart else {
@@ -84,17 +89,17 @@ extension HTMLFragmentParser {
         continue
       }
       let key = String(decoding: attrBytes[keyStart..<i], as: UTF8.self).lowercasedASCII()
-      while i < attrBytes.count && attrBytes[i] <= 0x20 {
+      while i < end && attrBytes[i] <= 0x20 {
         i += 1
       }
-      guard i < attrBytes.count && attrBytes[i] == 0x3D else {
+      guard i < end && attrBytes[i] == 0x3D else {
         continue
       }
       i += 1
-      while i < attrBytes.count && attrBytes[i] <= 0x20 {
+      while i < end && attrBytes[i] <= 0x20 {
         i += 1
       }
-      guard i < attrBytes.count else { break }
+      guard i < end else { break }
 
       let rawValue = readAttributeValue(attrBytes, index: &i)
       if key == expected {
@@ -119,91 +124,105 @@ extension HTMLFragmentParser {
   }
 
   private mutating func appendPreText(_ content: String) {
-    let preBytes = Array(content.utf8)
-    var i = 0
-    var segStart = 0
-    while i < preBytes.count {
-      if preBytes[i] == 0x0D || preBytes[i] == 0x0A {
+    let utf8 = content.utf8
+    var i = utf8.startIndex
+    var segStart = i
+    while i < utf8.endIndex {
+      let byte = utf8[i]
+      if byte == 0x0D || byte == 0x0A {
         if segStart < i {
-          text.append(String(decoding: preBytes[segStart..<i], as: UTF8.self))
+          text.append(contentsOf: content[segStart..<i])
           lineHasContent = true
         }
         appendNewline(block: blocks.last ?? .codeBlock(language: nil))
-        if preBytes[i] == 0x0D && i + 1 < preBytes.count && preBytes[i + 1] == 0x0A {
-          i += 2
+        let next = utf8.index(after: i)
+        if byte == 0x0D && next < utf8.endIndex && utf8[next] == 0x0A {
+          i = utf8.index(after: next)
         } else {
-          i += 1
+          i = next
         }
         segStart = i
       } else {
-        i += 1
+        i = utf8.index(after: i)
       }
     }
-    if segStart < preBytes.count {
-      text.append(String(decoding: preBytes[segStart..<preBytes.count], as: UTF8.self))
+    if segStart < utf8.endIndex {
+      text.append(contentsOf: content[segStart..<utf8.endIndex])
       lineHasContent = true
     }
   }
 
-  private func splitAttributeTail(_ raw: [UInt8]) -> (attrs: String, selfClosing: Bool) {
-    var i = 0
-    while i < raw.count {
-      while i < raw.count && raw[i] <= 0x20 {
+  private func splitAttributeTail(
+    _ raw: ArraySlice<UInt8>
+  ) -> (attrs: ArraySlice<UInt8>, selfClosing: Bool) {
+    var i = raw.startIndex
+    let end = raw.endIndex
+    while i < end {
+      while i < end && raw[i] <= 0x20 {
         i += 1
       }
-      guard i < raw.count else { break }
+      guard i < end else { break }
       if raw[i] == 0x2F {
         var j = i + 1
-        while j < raw.count && raw[j] <= 0x20 {
+        while j < end && raw[j] <= 0x20 {
           j += 1
         }
-        if j == raw.count {
-          return (String(decoding: raw[0..<i], as: UTF8.self), true)
+        if j == end {
+          return (raw[raw.startIndex..<i], true)
         }
         i += 1
         continue
       }
       let keyStart = i
-      while i < raw.count && Self.isAttributeNameByte(raw[i]) {
+      while i < end && Self.isAttributeNameByte(raw[i]) {
         i += 1
       }
       guard i > keyStart else {
         i += 1
         continue
       }
-      while i < raw.count && raw[i] <= 0x20 {
+      while i < end && raw[i] <= 0x20 {
         i += 1
       }
-      guard i < raw.count && raw[i] == 0x3D else { continue }
+      guard i < end && raw[i] == 0x3D else { continue }
       i += 1
-      while i < raw.count && raw[i] <= 0x20 {
+      while i < end && raw[i] <= 0x20 {
         i += 1
       }
-      guard i < raw.count else { break }
+      guard i < end else { break }
       _ = readAttributeValue(raw, index: &i)
     }
-    return (String(decoding: raw, as: UTF8.self), false)
+    return (raw, false)
   }
 
   private func startsWith(_ literal: String) -> Bool {
-    let target = Array(literal.utf8)
+    let target = literal.utf8
     guard cursor + target.count <= bytes.count else { return false }
-    for idx in 0..<target.count where bytes[cursor + idx] != target[idx] {
-      return false
+    var pos = cursor
+    for byte in target {
+      if bytes[pos] != byte {
+        return false
+      }
+      pos += 1
     }
     return true
   }
 
   private mutating func skipUntil(_ terminator: String) {
-    let target = Array(terminator.utf8)
-    while cursor + target.count <= bytes.count {
+    let target = terminator.utf8
+    let targetLen = target.count
+    while cursor + targetLen <= bytes.count {
       var matched = true
-      for idx in 0..<target.count where bytes[cursor + idx] != target[idx] {
-        matched = false
-        break
+      var pos = cursor
+      for byte in target {
+        if bytes[pos] != byte {
+          matched = false
+          break
+        }
+        pos += 1
       }
       if matched {
-        cursor += target.count
+        cursor += targetLen
         return
       }
       cursor += 1
@@ -212,22 +231,26 @@ extension HTMLFragmentParser {
   }
 
   private mutating func skipRawElement(named name: String) {
-    let endPattern = Array("</\(name)".utf8)
+    let endPattern = "</\(name)"
+    let endUTF8 = endPattern.utf8
+    let patternLen = endUTF8.count
     while cursor < bytes.count {
-      if bytes[cursor] == 0x3C && cursor + endPattern.count < bytes.count {
+      if bytes[cursor] == 0x3C && cursor + patternLen < bytes.count {
         var matched = true
-        for idx in 0..<endPattern.count {
-          let actual = bytes[cursor + idx]
+        var pos = cursor
+        for expected in endUTF8 {
+          let actual = bytes[pos]
           let lower = (actual >= 0x41 && actual <= 0x5A) ? actual + 32 : actual
-          if lower != endPattern[idx] {
+          if lower != expected {
             matched = false
             break
           }
+          pos += 1
         }
         if matched {
-          let after = bytes[cursor + endPattern.count]
+          let after = bytes[cursor + patternLen]
           if after <= 0x20 || after == 0x2F || after == 0x3E {
-            cursor += endPattern.count
+            cursor += patternLen
             skipUntil(">")
             return
           }
@@ -256,7 +279,7 @@ extension HTMLFragmentParser {
     return nil
   }
 
-  private func extractTagName(from raw: [UInt8]) -> String {
+  private func extractTagName(from raw: ArraySlice<UInt8>) -> String {
     var name = ""
     for byte in raw {
       let isNameByte =
@@ -271,22 +294,23 @@ extension HTMLFragmentParser {
     return name
   }
 
-  private func readAttributeValue(_ attrBytes: [UInt8], index i: inout Int) -> String {
+  private func readAttributeValue(_ attrBytes: ArraySlice<UInt8>, index i: inout Int) -> String {
+    let end = attrBytes.endIndex
     if attrBytes[i] == 0x22 || attrBytes[i] == 0x27 {
       let quote = attrBytes[i]
       i += 1
       let valStart = i
-      while i < attrBytes.count && attrBytes[i] != quote {
+      while i < end && attrBytes[i] != quote {
         i += 1
       }
       let value = String(decoding: attrBytes[valStart..<i], as: UTF8.self)
-      if i < attrBytes.count {
+      if i < end {
         i += 1
       }
       return value
     }
     let valStart = i
-    while i < attrBytes.count && attrBytes[i] > 0x20 && attrBytes[i] != 0x3E {
+    while i < end && attrBytes[i] > 0x20 && attrBytes[i] != 0x3E {
       i += 1
     }
     return String(decoding: attrBytes[valStart..<i], as: UTF8.self)

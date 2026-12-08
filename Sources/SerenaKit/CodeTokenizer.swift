@@ -233,18 +233,3 @@ public enum CodeTokenizer {
     tokens.append(SyntaxToken(kind: .plain, text: text, byteRange: range))
   }
 }
-
-extension String {
-  internal func trimmingASCIIWhitespace() -> String {
-    let bytes = Array(utf8)
-    var start = 0
-    while start < bytes.count && Self.isTrimByte(bytes[start]) { start += 1 }
-    var end = bytes.count
-    while end > start && Self.isTrimByte(bytes[end - 1]) { end -= 1 }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isTrimByte(_ b: UInt8) -> Bool {
-    b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
-  }
-}

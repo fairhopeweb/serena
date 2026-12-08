@@ -7,8 +7,13 @@
 #include <stddef.h>
 
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
 #include <mach/mach.h>
 #include <malloc/malloc.h>
+#if defined(TARGET_OS_OSX) && TARGET_OS_OSX
+#include <pthread.h>
+#include <stdatomic.h>
+#endif
 #elif defined(__linux__)
 #include <errno.h>
 #include <fcntl.h>
@@ -162,3 +167,135 @@ SerenaHeapStats serena_read_heap_stats(void) {
   out.resident_bytes = serena_read_process_rss_bytes();
   return out;
 }
+
+#if defined(__APPLE__) && defined(TARGET_OS_OSX) && TARGET_OS_OSX
+typedef void(serena_malloc_logger_t)(
+    uint32_t type,
+    uintptr_t arg1,
+    uintptr_t arg2,
+    uintptr_t arg3,
+    uintptr_t result,
+    uint32_t num_hot_frames_to_skip);
+
+extern serena_malloc_logger_t *malloc_logger;
+
+/* 0 = idle, 1 = active window, 2 = ending window */
+static _Atomic int g_window_active = 0;
+static _Atomic int g_logger_installed = 0;
+static _Atomic(pthread_t) g_window_thread = NULL;
+static _Atomic(serena_malloc_logger_t *) g_prev_logger = NULL;
+static _Atomic uint64_t g_window_alloc_count = 0;
+static _Atomic uint64_t g_window_alloc_bytes = 0;
+static pthread_once_t g_reentry_key_once = PTHREAD_ONCE_INIT;
+static pthread_key_t g_reentry_key;
+static _Atomic int g_reentry_key_ready = 0;
+
+static void serena_init_reentry_key(void) {
+  if (pthread_key_create(&g_reentry_key, NULL) == 0) {
+    atomic_store_explicit(&g_reentry_key_ready, 1, memory_order_release);
+  }
+}
+
+static void serena_malloc_logger(
+    uint32_t type,
+    uintptr_t a1,
+    uintptr_t a2,
+    uintptr_t a3,
+    uintptr_t res,
+    uint32_t num_hot_frames_to_skip) {
+  int has_key = atomic_load_explicit(&g_reentry_key_ready, memory_order_acquire);
+  if (has_key != 0) {
+    if (pthread_getspecific(g_reentry_key) != NULL) {
+      return;
+    }
+    (void)pthread_setspecific(g_reentry_key, (const void *)(uintptr_t)1);
+  }
+  if (atomic_load_explicit(&g_window_active, memory_order_acquire) == 1) {
+    pthread_t target = atomic_load_explicit(&g_window_thread, memory_order_acquire);
+    if (target != NULL && pthread_equal(pthread_self(), target) != 0) {
+      if ((type & 2u) != 0 && res != 0) {
+        uint64_t size = ((type & 4u) != 0) ? (uint64_t)a3 : (uint64_t)a2;
+        atomic_fetch_add_explicit(&g_window_alloc_count, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_window_alloc_bytes, size, memory_order_relaxed);
+      }
+    }
+  }
+  serena_malloc_logger_t *prev = atomic_load_explicit(&g_prev_logger, memory_order_acquire);
+  if (prev != NULL && prev != serena_malloc_logger) {
+    prev(type, a1, a2, a3, res, num_hot_frames_to_skip);
+  }
+  if (has_key != 0) {
+    (void)pthread_setspecific(g_reentry_key, NULL);
+  }
+}
+
+bool serena_alloc_has_cumulative_counter(void) {
+  return true;
+}
+
+void serena_alloc_begin_cumulative_window(void) {
+  int expected = 0;
+  if (!atomic_compare_exchange_strong_explicit(
+          &g_window_active, &expected, 1, memory_order_acq_rel, memory_order_acquire)) {
+    return;
+  }
+  pthread_once(&g_reentry_key_once, serena_init_reentry_key);
+  atomic_store_explicit(&g_window_alloc_count, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_window_alloc_bytes, 0, memory_order_relaxed);
+  if (atomic_load_explicit(&g_logger_installed, memory_order_acquire) == 0) {
+    serena_malloc_logger_t *current = malloc_logger;
+    if (current != serena_malloc_logger) {
+      atomic_store_explicit(&g_prev_logger, current, memory_order_release);
+      atomic_store_explicit(&g_logger_installed, 1, memory_order_release);
+      malloc_logger = serena_malloc_logger;
+    } else {
+      atomic_store_explicit(&g_logger_installed, 1, memory_order_release);
+    }
+  }
+  atomic_store_explicit(&g_window_thread, pthread_self(), memory_order_release);
+}
+
+void serena_alloc_end_cumulative_window(uint64_t *out_count, uint64_t *out_bytes) {
+  int expected = 1;
+  if (!atomic_compare_exchange_strong_explicit(
+          &g_window_active, &expected, 2, memory_order_acq_rel, memory_order_acquire)) {
+    if (out_count != NULL) {
+      *out_count = 0;
+    }
+    if (out_bytes != NULL) {
+      *out_bytes = 0;
+    }
+    return;
+  }
+  atomic_store_explicit(&g_window_thread, NULL, memory_order_release);
+  uint64_t count = atomic_load_explicit(&g_window_alloc_count, memory_order_acquire);
+  uint64_t bytes = atomic_load_explicit(&g_window_alloc_bytes, memory_order_acquire);
+  if (malloc_logger == serena_malloc_logger) {
+    serena_malloc_logger_t *prev = atomic_load_explicit(&g_prev_logger, memory_order_acquire);
+    malloc_logger = prev;
+    atomic_store_explicit(&g_logger_installed, 0, memory_order_release);
+  }
+  atomic_store_explicit(&g_window_active, 0, memory_order_release);
+  if (out_count != NULL) {
+    *out_count = count;
+  }
+  if (out_bytes != NULL) {
+    *out_bytes = bytes;
+  }
+}
+#else
+bool serena_alloc_has_cumulative_counter(void) {
+  return false;
+}
+
+void serena_alloc_begin_cumulative_window(void) {}
+
+void serena_alloc_end_cumulative_window(uint64_t *out_count, uint64_t *out_bytes) {
+  if (out_count != NULL) {
+    *out_count = 0;
+  }
+  if (out_bytes != NULL) {
+    *out_bytes = 0;
+  }
+}
+#endif

@@ -38,7 +38,7 @@ public struct MetalAdapterInfo: Sendable, Equatable {
   }
 }
 
-/// Texture pixel formats matching `CSerenaMetal` `SERENA_MTL_FMT_*` constants.
+/// Texture pixel formats supported by the native Apple Metal backend.
 @frozen
 public enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case rgba16Float = 0
@@ -69,7 +69,7 @@ public enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hash
   }
 }
 
-/// Render pipeline color blend modes matching `CSerenaMetal` `SERENA_MTL_BLEND_*` constants.
+/// Render pipeline color blend modes supported by the native Apple Metal backend.
 @frozen
 public enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case sourceOver = 0
@@ -109,7 +109,7 @@ public enum MetalSurfaceStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Has
   case needsReconfigure = 3
 }
 
-/// Opaque, `Sendable` wrapper around a `CAMetalLayer` pointer without importing QuartzCore.
+/// Opaque, `Sendable` wrapper around a host `CAMetalLayer` pointer passed across module boundaries.
 @frozen
 @safe
 public struct MetalLayerHandle: BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -302,7 +302,7 @@ public enum MetalKeptDraw: Sendable, Equatable {
   }
 }
 
-/// Texture usage bitmask matching `CSerenaMetal` `SERENA_MTL_TEX_USAGE_*`.
+/// Texture usage bitmask for Metal render targets and shader resources.
 internal struct MetalTextureUsage: OptionSet, BitwiseCopyable, Sendable, Equatable {
   let rawValue: UInt32
 
@@ -311,7 +311,7 @@ internal struct MetalTextureUsage: OptionSet, BitwiseCopyable, Sendable, Equatab
   static let shaderWrite = Self(rawValue: 1 << 2)
 }
 
-/// Primitive topology matching `CSerenaMetal` `SERENA_MTL_PRIM_*`.
+/// Primitive topology for Metal draw calls.
 internal enum MetalPrimitiveType: UInt32, BitwiseCopyable, Sendable, Equatable {
   case triangle = 0
   case triangleStrip = 1

@@ -1,7 +1,7 @@
 public import SerenaRender
 
 /// Native Apple `CAMetalLayer` presentation surface driving non-blocking 120 Hz Metal swapchain
-/// frames without importing QuartzCore or Metal in Swift.
+/// frames.
 public final class MetalSurface {
   public let context: MetalContext
   public let layerHandle: MetalLayerHandle

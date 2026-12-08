@@ -1,3 +1,5 @@
+private import SerenaCore
+
 /// Classification result produced by auditing Mach-O (`otool -L`) or ELF (`ldd`) dependencies.
 public struct DynamicDependencyAuditReport: Sendable, Equatable {
   /// Standard operating system or language runtime shared libraries.
@@ -100,7 +102,7 @@ public enum DynamicDependencyAudit {
 
     for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
       let line = Self.stripTrailingCR(String(rawLine))
-      let trimmed = Self.trimASCIIWhitespace(line)
+      let trimmed = line.trimmingASCIIWhitespace()
       if trimmed.isEmpty {
         continue
       }
@@ -149,7 +151,7 @@ public enum DynamicDependencyAudit {
     var inRpathCommand = false
 
     for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
-      let trimmed = Self.trimASCIIWhitespace(Self.stripTrailingCR(String(rawLine)))
+      let trimmed = Self.stripTrailingCR(String(rawLine)).trimmingASCIIWhitespace()
       if trimmed.hasPrefix("Load command ") {
         inRpathCommand = false
       } else if trimmed == "cmd LC_RPATH" {
@@ -184,7 +186,7 @@ public enum DynamicDependencyAudit {
     let normalizedPrefix = bundleLibraryPrefix.map(Self.normalizeDirectoryPrefix)
 
     for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
-      let trimmed = Self.trimASCIIWhitespace(Self.stripTrailingCR(String(rawLine)))
+      let trimmed = Self.stripTrailingCR(String(rawLine)).trimmingASCIIWhitespace()
       if Self.isIgnorableLddLine(trimmed) {
         continue
       }
@@ -218,7 +220,7 @@ public enum DynamicDependencyAudit {
     var result: [(soname: String, resolvedPath: String)] = []
     var seen: Set<String> = []
     for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
-      let trimmed = Self.trimASCIIWhitespace(Self.stripTrailingCR(String(rawLine)))
+      let trimmed = Self.stripTrailingCR(String(rawLine)).trimmingASCIIWhitespace()
       if Self.isIgnorableLddLine(trimmed) { continue }
       let (soname, resolvedPath) = Self.splitLddEntry(trimmed)
       guard let resolvedPath, !resolvedPath.isEmpty, resolvedPath != "not found" else { continue }
@@ -250,11 +252,11 @@ extension DynamicDependencyAudit {
   private static func splitLddEntry(_ line: String) -> (soname: String, resolvedPath: String?) {
     let withoutAddress = Self.stripLddAddressSuffix(line)
     if let arrowRange = Self.firstRange(of: " =>", in: withoutAddress) {
-      let soname = Self.trimASCIIWhitespace(String(withoutAddress[..<arrowRange.lowerBound]))
-      let rhs = Self.trimASCIIWhitespace(String(withoutAddress[arrowRange.upperBound...]))
+      let soname = String(withoutAddress[..<arrowRange.lowerBound]).trimmingASCIIWhitespace()
+      let rhs = String(withoutAddress[arrowRange.upperBound...]).trimmingASCIIWhitespace()
       return (soname, rhs.isEmpty ? nil : rhs)
     }
-    return (Self.trimASCIIWhitespace(withoutAddress), nil)
+    return (withoutAddress.trimmingASCIIWhitespace(), nil)
   }
 
   private static func parseLddLine(
@@ -305,24 +307,24 @@ extension DynamicDependencyAudit {
 
   private static func stripOtoolMetadataSuffix(_ text: String) -> String {
     if let range = Self.lastRange(of: " (compatibility version ", in: text) {
-      return Self.trimASCIIWhitespace(String(text[..<range.lowerBound]))
+      return String(text[..<range.lowerBound]).trimmingASCIIWhitespace()
     }
     if text.hasSuffix(")"), let range = Self.lastRange(of: " (", in: text) {
-      return Self.trimASCIIWhitespace(String(text[..<range.lowerBound]))
+      return String(text[..<range.lowerBound]).trimmingASCIIWhitespace()
     }
-    return Self.trimASCIIWhitespace(text)
+    return text.trimmingASCIIWhitespace()
   }
 
   private static func stripOtoolOffsetSuffix(_ text: String) -> String {
     if let range = Self.lastRange(of: " (offset ", in: text) {
-      return Self.trimASCIIWhitespace(String(text[..<range.lowerBound]))
+      return String(text[..<range.lowerBound]).trimmingASCIIWhitespace()
     }
-    return Self.trimASCIIWhitespace(text)
+    return text.trimmingASCIIWhitespace()
   }
 
   private static func stripLddAddressSuffix(_ text: String) -> String {
     if let range = Self.lastRange(of: " (0x", in: text) {
-      return Self.trimASCIIWhitespace(String(text[..<range.lowerBound]))
+      return String(text[..<range.lowerBound]).trimmingASCIIWhitespace()
     }
     return text
   }
@@ -381,22 +383,5 @@ extension DynamicDependencyAudit {
 
   private static func stripTrailingCR(_ text: String) -> String {
     text.hasSuffix("\r") ? String(text.dropLast()) : text
-  }
-
-  private static func trimASCIIWhitespace(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && Self.isASCIIWhitespace(bytes[start]) {
-      start += 1
-    }
-    while end > start && Self.isASCIIWhitespace(bytes[end - 1]) {
-      end -= 1
-    }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

@@ -3,6 +3,7 @@ public import SerenaGPU
 internal import SerenaHost
 internal import SerenaInspector
 internal import SerenaLayout
+private import SerenaMotion
 internal import SerenaRuntime
 public import SerenaUI
 internal import ServiceLifecycle
@@ -452,5 +453,64 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   private func publishVirtualScrollThresholds() {
     let next = host.virtualScrollSyncThresholds
     virtualScrollThresholds.withLock { $0 = next }
+  }
+}
+
+/// Dedicated-thread shell pump actor running `LiveWindowSession.runShellPumpLoop` off `@MainActor`
+/// and off Swift's cooperative pool for async `LiveWindowSession.run(...)` callers.
+internal actor ShellPumpThread {
+  nonisolated let executor: DedicatedThreadExecutor
+
+  init() {
+    self.executor = DedicatedThreadExecutor(name: "serena.shell.pump")
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  nonisolated func stop() {
+    executor.stop()
+  }
+
+  func runPump(
+    context: LiveWindowSession.LoopContext,
+    initialShellSync: LiveWindowSession.ShellSyncState
+  ) -> LiveWindowSession.ShellSyncState {
+    var shellSync = initialShellSync
+    LiveWindowSession.runShellPumpLoop(context: context, shellSync: &shellSync)
+    return shellSync
+  }
+}
+
+extension LiveWindowSession {
+  internal static func setLiveWakeHandler<Root: View>(
+    on host: SerenaAppHost<Root>,
+    _ handler: @escaping @Sendable () -> Void
+  ) async {
+    await host.pipeline.setLiveWakeHandler(handler)
+  }
+
+  internal static func renderAndPresentInitialFrame(
+    driver: any LiveAppHostDriver,
+    at timestamp: Double
+  ) async throws -> SurfaceFrameStatus {
+    let (stats, status) = try await driver.renderPipeline.renderAndPresentFrame(
+      at: timestamp,
+      recordTrace: false
+    )
+    driver.recordFrameStats(stats)
+    return status
+  }
+}
+
+extension HeadlessSession {
+  internal func resetTrace(hz: Double) async {
+    await host.pipeline.resetTrace(hz: hz)
+  }
+
+  internal func traceSummary() async -> (frameCount: Int, hasHitch: Bool) {
+    let trace = await host.pipeline.trace
+    return (trace.frameCount, trace.hasHitch())
   }
 }

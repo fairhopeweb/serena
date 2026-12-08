@@ -1,3 +1,4 @@
+private import SerenaCore
 private import SerenaInspector
 
 /// Summary returned by `AppPackager.package(_:)` describing the generated distribution artifact.
@@ -355,7 +356,7 @@ extension AppPackager {
 
     _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
     let binPathOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
-    let binDir = PackageCommandRunner.trimASCIIWhitespace(binPathOut.stdout)
+    let binDir = binPathOut.stdout.trimmingASCIIWhitespace()
 
     #if os(Windows)
       let execName =
@@ -410,7 +411,7 @@ extension AppPackager {
         "--show-bin-path",
       ]
       let binOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
-      let binDir = PackageCommandRunner.trimASCIIWhitespace(binOut.stdout)
+      let binDir = binOut.stdout.trimmingASCIIWhitespace()
       if primaryBinDir.isEmpty {
         primaryBinDir = binDir
       }

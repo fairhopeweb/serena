@@ -1,43 +1,64 @@
 import SerenaRef
 import SerenaRender
 
-#if canImport(CSerenaMetal)
-  internal import CSerenaMetal
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  internal import Metal
 #endif
 
-/// `@safe` owned `MTLStorageModeShared` buffer supporting zero-copy CPU writes/reads.
+/// `@safe` wrapper isolating a thread-safe immutable `MTLBuffer` reference.
+@safe
+internal struct MetalBufferRef: @unchecked Sendable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any MTLBuffer
+
+    init(_ raw: any MTLBuffer) {
+      self.raw = raw
+    }
+  #endif
+}
+
+/// `@safe` wrapper isolating a thread-safe immutable `MTLTexture` reference.
+@safe
+internal struct MetalTextureRef: @unchecked Sendable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any MTLTexture
+
+    init(_ raw: any MTLTexture) {
+      self.raw = raw
+    }
+  #endif
+}
+
+/// `@safe` owned `MTLStorageModeShared` buffer supporting zero-copy CPU writes and reads.
 @safe
 internal final class MetalOwnedBuffer: Sendable {
   let context: MetalContext
-  let handle: MetalBufferHandle
+  let buffer: MetalBufferRef
   let byteLength: Int
 
   init(context: MetalContext, byteLength: Int) throws(MetalError) {
-    #if canImport(CSerenaMetal)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard byteLength >= 0 && byteLength <= Int.max - 15 else {
+        throw .resourceCreationFailed("Invalid shared MTLBuffer byteLength (\(byteLength))")
+      }
       let aligned = max(((byteLength + 15) / 16) * 16, 16)
-      guard let raw = unsafe serena_metal_buffer_create_shared(context.device.opaque, aligned)
+      guard let created = context.device.makeBuffer(length: aligned, options: .storageModeShared)
       else {
         throw .resourceCreationFailed("Failed to allocate shared MTLBuffer (\(aligned) bytes)")
       }
       self.context = context
-      self.handle = unsafe MetalBufferHandle(raw)
+      self.buffer = MetalBufferRef(created)
       self.byteLength = aligned
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  deinit {
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_buffer_release(handle.opaque)
-    #endif
-  }
-
   func write(offset: Int = 0, bytes: RawSpan) {
     let count = bytes.byteCount
-    guard count > 0, offset >= 0, offset + count <= byteLength else { return }
-    #if canImport(CSerenaMetal)
-      guard let dst = unsafe serena_metal_buffer_contents(handle.opaque) else { return }
+    guard count > 0, offset >= 0, count <= byteLength, offset <= byteLength - count else { return }
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let dst = unsafe buffer.raw.contents()
       bytes.withUnsafeBytes { raw in
         guard let src = raw.baseAddress else { return }
         unsafe dst.advanced(by: offset).copyMemory(from: src, byteCount: count)
@@ -46,9 +67,11 @@ internal final class MetalOwnedBuffer: Sendable {
   }
 
   func readBytes(offset: Int = 0, count: Int) -> [UInt8] {
-    guard count > 0, offset >= 0, offset + count <= byteLength else { return [] }
-    #if canImport(CSerenaMetal)
-      guard let src = unsafe serena_metal_buffer_contents(handle.opaque) else { return [] }
+    guard count > 0, offset >= 0, count <= byteLength, offset <= byteLength - count else {
+      return []
+    }
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let src = unsafe buffer.raw.contents()
       var out = [UInt8](repeating: 0, count: count)
       out.withUnsafeMutableBytes { dst in
         guard let dstBase = dst.baseAddress else { return }
@@ -65,7 +88,7 @@ internal final class MetalOwnedBuffer: Sendable {
 @safe
 internal final class MetalOwnedTexture: Sendable {
   let context: MetalContext
-  let handle: MetalTextureHandle
+  let texture: MetalTextureRef
   let width: Int
   let height: Int
   let format: MetalPixelFormat
@@ -85,33 +108,26 @@ internal final class MetalOwnedTexture: Sendable {
         "MTLTexture dimensions out of bounds: \(width)x\(height) (max \(maxDim))"
       )
     }
-    #if canImport(CSerenaMetal)
-      guard
-        let raw = unsafe serena_metal_texture_create(
-          context.device.opaque,
-          UInt32(width),
-          UInt32(height),
-          format.rawValue,
-          usage.rawValue,
-          shared ? 1 : 0
-        )
-      else {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: format.mtlPixelFormat,
+        width: width,
+        height: height,
+        mipmapped: false
+      )
+      descriptor.usage = usage.mtlTextureUsage
+      descriptor.storageMode = shared ? .shared : .private
+      guard let created = context.device.makeTexture(descriptor: descriptor) else {
         throw .resourceCreationFailed("Failed to create MTLTexture (\(width)x\(height) \(format))")
       }
       self.context = context
-      self.handle = unsafe MetalTextureHandle(raw)
+      self.texture = MetalTextureRef(created)
       self.width = width
       self.height = height
       self.format = format
       self.isShared = shared
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
-    #endif
-  }
-
-  deinit {
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_texture_release(handle.opaque)
     #endif
   }
 
@@ -123,6 +139,24 @@ internal final class MetalOwnedTexture: Sendable {
     bytes: [UInt8],
     bytesPerRow: Int
   ) throws(MetalError) {
+    try uploadElements(
+      x: x,
+      y: y,
+      width: uploadW,
+      height: uploadH,
+      elements: bytes,
+      bytesPerRow: bytesPerRow
+    )
+  }
+
+  func uploadElements<T: BitwiseCopyable>(
+    x: Int = 0,
+    y: Int = 0,
+    width uploadW: Int,
+    height uploadH: Int,
+    elements: [T],
+    bytesPerRow: Int
+  ) throws(MetalError) {
     guard uploadW > 0 && uploadH > 0 else {
       throw .resourceCreationFailed("MTLTexture upload dimensions must be positive")
     }
@@ -130,6 +164,9 @@ internal final class MetalOwnedTexture: Sendable {
       throw .resourceCreationFailed(
         "MTLTexture upload rect (\(x),\(y) \(uploadW)x\(uploadH)) exceeds \(width)x\(height)"
       )
+    }
+    guard isShared else {
+      throw .resourceCreationFailed("Cannot upload directly into private MTLTexture")
     }
     let bpp = format.bytesPerPixel
     let (minRow, rowOv) = uploadW.multipliedReportingOverflow(by: bpp)
@@ -140,25 +177,33 @@ internal final class MetalOwnedTexture: Sendable {
     }
     let (priorBytes, priorOv) = (uploadH - 1).multipliedReportingOverflow(by: bytesPerRow)
     let (requiredBytes, reqOv) = priorBytes.addingReportingOverflow(minRow)
-    guard !priorOv && !reqOv && bytes.count >= requiredBytes else {
+    let (availableBytes, availOv) = elements.count.multipliedReportingOverflow(
+      by: MemoryLayout<T>.stride
+    )
+    guard !priorOv && !reqOv && !availOv && availableBytes >= requiredBytes else {
       throw .resourceCreationFailed(
-        "MTLTexture upload buffer too small: got \(bytes.count), need \(requiredBytes)"
+        "MTLTexture upload buffer too small: got \(availableBytes), need \(requiredBytes)"
       )
     }
-    #if canImport(CSerenaMetal)
-      let ok: Int32 = bytes.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return 0 }
-        return unsafe serena_metal_texture_upload(
-          handle.opaque,
-          UInt32(x),
-          UInt32(y),
-          UInt32(uploadW),
-          UInt32(uploadH),
-          base,
-          bytesPerRow
-        )
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard texture.raw.storageMode != .private else {
+        throw .resourceCreationFailed("Cannot upload directly into private MTLTexture")
       }
-      guard ok != 0 else {
+      let region = MTLRegion(
+        origin: MTLOrigin(x: x, y: y, z: 0),
+        size: MTLSize(width: uploadW, height: uploadH, depth: 1)
+      )
+      let copied: Bool = elements.withUnsafeBytes { raw in
+        guard let base = raw.baseAddress else { return false }
+        unsafe texture.raw.replace(
+          region: region,
+          mipmapLevel: 0,
+          withBytes: base,
+          bytesPerRow: bytesPerRow
+        )
+        return true
+      }
+      guard copied else {
         throw .resourceCreationFailed(
           "MTLTexture upload failed (\(uploadW)x\(uploadH) at \(x),\(y))"
         )
@@ -172,28 +217,84 @@ internal final class MetalOwnedTexture: Sendable {
     guard format == .rgba8Unorm || format == .rgba8UnormSRGB else {
       throw .readbackFailed("RGBA8 readback requires rgba8Unorm target, got \(format)")
     }
-    #if canImport(CSerenaMetal)
-      let rowBytes = width * 4
-      var out = [UInt8](repeating: 0, count: rowBytes * height)
-      let ok: Int32 = out.withUnsafeMutableBytes { raw in
-        guard let base = raw.baseAddress else { return 0 }
-        return unsafe serena_metal_texture_readback_rgba8(
-          context.device.opaque,
-          handle.opaque,
-          base,
-          rowBytes,
-          UInt32(width),
-          UInt32(height)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      let (rowBytes, rowOv) = width.multipliedReportingOverflow(by: 4)
+      let (byteCount, totalOv) = rowBytes.multipliedReportingOverflow(by: height)
+      guard !rowOv && !totalOv && byteCount > 0 else {
+        throw .readbackFailed("MTLTexture RGBA8 readback size overflow (\(width)x\(height))")
+      }
+      var out = [UInt8](repeating: 0, count: byteCount)
+      if texture.raw.storageMode == .shared {
+        let region = MTLRegion(
+          origin: MTLOrigin(x: 0, y: 0, z: 0),
+          size: MTLSize(width: width, height: height, depth: 1)
         )
+        out.withUnsafeMutableBytes { raw in
+          guard let base = raw.baseAddress else { return }
+          unsafe texture.raw.getBytes(
+            base,
+            bytesPerRow: rowBytes,
+            from: region,
+            mipmapLevel: 0
+          )
+        }
+        return RGBA8Framebuffer(width: width, height: height, bytes: out)
       }
-      guard ok != 0 else {
-        throw .readbackFailed("MTLTexture RGBA8 readback failed (\(width)x\(height))")
-      }
+      try readbackPrivateRGBA8(into: &out, rowBytes: rowBytes)
       return RGBA8Framebuffer(width: width, height: height, bytes: out)
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private func readbackPrivateRGBA8(
+      into out: inout [UInt8],
+      rowBytes: Int
+    ) throws(MetalError) {
+      guard rowBytes <= Int.max - 255 else {
+        throw .readbackFailed("MTLTexture readback stride overflow (\(width)x\(height))")
+      }
+      let alignedRow = ((rowBytes + 255) / 256) * 256
+      let (totalBytes, totalOv) = alignedRow.multipliedReportingOverflow(by: height)
+      guard !totalOv && totalBytes > 0 else {
+        throw .readbackFailed("MTLTexture readback staging overflow (\(width)x\(height))")
+      }
+      guard
+        let staging = context.device.makeBuffer(length: totalBytes, options: .storageModeShared),
+        let cmd = context.commandQueue.makeCommandBuffer(),
+        let blit = cmd.makeBlitCommandEncoder()
+      else {
+        throw .readbackFailed("Failed to allocate Metal readback staging resources")
+      }
+      blit.copy(
+        from: texture.raw,
+        sourceSlice: 0,
+        sourceLevel: 0,
+        sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+        sourceSize: MTLSize(width: width, height: height, depth: 1),
+        to: staging,
+        destinationOffset: 0,
+        destinationBytesPerRow: alignedRow,
+        destinationBytesPerImage: totalBytes
+      )
+      blit.endEncoding()
+      cmd.commit()
+      cmd.waitUntilCompleted()
+      guard cmd.status == .completed else {
+        let detail = cmd.error.map { String(describing: $0) } ?? "Command buffer failed"
+        throw .readbackFailed("MTLTexture RGBA8 readback failed: \(detail)")
+      }
+      let src = unsafe staging.contents()
+      out.withUnsafeMutableBytes { raw in
+        guard let dst = raw.baseAddress else { return }
+        for row in 0..<height {
+          unsafe dst.advanced(by: row * rowBytes)
+            .copyMemory(from: src.advanced(by: row * alignedRow), byteCount: rowBytes)
+        }
+      }
+    }
+  #endif
 }
 
 /// `@safe` pool managing persistent Metal GPU resources: unified-memory instance buffer, dummy

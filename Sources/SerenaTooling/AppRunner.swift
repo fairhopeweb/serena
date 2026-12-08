@@ -2,10 +2,8 @@ public import Logging
 public import SerenaCore
 private import SerenaHost
 public import SerenaInspector
-public import SerenaMacros
 private import SerenaMotion
 private import SerenaRef
-internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
 
@@ -30,7 +28,7 @@ public struct AppSceneEntry<Root: View>: Sendable {
     self.makeRoot = makeRoot
   }
 
-  /// Builds the matching `SerenaMacros.SceneDescriptor` for `SceneRegistry` discovery.
+  /// Builds the matching `SceneDescriptor` for `SceneRegistry` discovery.
   public var descriptor: SceneDescriptor {
     SceneDescriptor(name: name, description: description, provenance: provenance)
   }
@@ -349,9 +347,9 @@ extension SerenaAppRunner {
     }
 
     let writtenFiles = try await Self.executeHeadlessPipeline(session: session, args: args)
-    let trace = await session.host.pipeline.trace
-    let traceFrameCount = trace.frameCount
-    let traceHasHitch: Bool? = args.tracePath != nil ? trace.hasHitch() : nil
+    let traceSummary = await session.traceSummary()
+    let traceFrameCount = traceSummary.frameCount
+    let traceHasHitch: Bool? = args.tracePath != nil ? traceSummary.hasHitch : nil
 
     if let socketPath = args.inspectorSocketPath {
       let adapter = AppHostInspectorAdapter(host: session.host, knobs: knobs)
@@ -420,7 +418,7 @@ extension SerenaAppRunner {
   ) async throws -> [String] {
     let recordTrace = args.tracePath != nil
     if recordTrace {
-      await session.host.pipeline.resetTrace(hz: args.fps)
+      await session.resetTrace(hz: args.fps)
       _ = try await session.stepFrame(at: session.clock.now.seconds, recordTrace: true)
     }
 

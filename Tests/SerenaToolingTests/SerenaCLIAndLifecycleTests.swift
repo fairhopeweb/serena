@@ -497,7 +497,7 @@ struct SerenaCLIAndLifecycleTests {
       error: .string(limit: 16_384)
     )
     #expect(versionOut.terminationStatus.isSuccess)
-    let versionTrimmed = PackageCommandRunner.trimASCIIWhitespace(versionOut.standardOutput)
+    let versionTrimmed = versionOut.standardOutput.trimmingASCIIWhitespace()
     #expect(versionTrimmed == SerenaCLIInfo.version)
     #expect(versionOut.standardError.isEmpty)
 

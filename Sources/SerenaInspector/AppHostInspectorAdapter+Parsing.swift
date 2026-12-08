@@ -1,4 +1,5 @@
 internal import SerenaA11y
+private import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaMotion
@@ -141,11 +142,17 @@ internal enum InspectorAdapterCodec {
 
   internal static func encodeRect(_ rect: LayoutRect) -> JSONValue {
     .object([
-      "x": .double(Double(rect.x)),
-      "y": .double(Double(rect.y)),
-      "width": .double(Double(rect.width)),
-      "height": .double(Double(rect.height)),
+      "x": .double(Self.roundLayoutFloat(rect.x)),
+      "y": .double(Self.roundLayoutFloat(rect.y)),
+      "width": .double(Self.roundLayoutFloat(rect.width)),
+      "height": .double(Self.roundLayoutFloat(rect.height)),
     ])
+  }
+
+  internal static func roundLayoutFloat(_ value: Float) -> Double {
+    guard value.isFinite else { return 0.0 }
+    let rounded = (Double(value) * 1_000.0).rounded() / 1_000.0
+    return rounded == 0.0 ? 0.0 : rounded
   }
 
   internal static func encodeFrameStats(_ stats: FrameStats) -> JSONValue {
@@ -417,5 +424,124 @@ extension InspectorAdapterCodec {
       throw JSONRPCError.makeInvalidParams("Unknown key code: \(name)")
     }
     return code
+  }
+}
+
+extension InspectorAdapterCodec {
+  private struct SemanticEncodeFrame {
+    let node: SemanticNode
+    var nextChildIndex: Int
+    var encodedChildren: [JSONValue]
+  }
+
+  /// Builds `JSONValue` directly from `SemanticTree` iteratively and cycle-safely without
+  /// intermediate JSON string encoding or reparsing.
+  internal static func encodeSemanticTree(
+    _ tree: SemanticTree,
+    includeProvenance: Bool,
+    includeBounds: Bool
+  ) -> JSONValue {
+    let encodedRoot: JSONValue
+    if let rootNode = tree.nodes[tree.rootID] {
+      encodedRoot = encodeSemanticRoot(
+        rootNode,
+        in: tree,
+        includeProvenance: includeProvenance,
+        includeBounds: includeBounds
+      )
+    } else {
+      encodedRoot = .null
+    }
+    return .object([
+      "rootID": .int(Int64(clamping: tree.rootID.rawValue)),
+      "focusedID": tree.focusedID.map { .int(Int64(clamping: $0.rawValue)) } ?? .null,
+      "tree": encodedRoot,
+    ])
+  }
+
+  private static func encodeSemanticRoot(
+    _ rootNode: SemanticNode,
+    in tree: SemanticTree,
+    includeProvenance: Bool,
+    includeBounds: Bool
+  ) -> JSONValue {
+    var visited: Set<SemanticNodeID> = [rootNode.id]
+    var stack: [SemanticEncodeFrame] = [
+      SemanticEncodeFrame(node: rootNode, nextChildIndex: 0, encodedChildren: [])
+    ]
+
+    while !stack.isEmpty {
+      let top = stack.count - 1
+      let parentNode = stack[top].node
+      if stack[top].nextChildIndex < parentNode.children.count {
+        let childID = parentNode.children[stack[top].nextChildIndex]
+        stack[top].nextChildIndex += 1
+        guard let childNode = tree.nodes[childID], visited.insert(childID).inserted else {
+          continue
+        }
+        stack.append(SemanticEncodeFrame(node: childNode, nextChildIndex: 0, encodedChildren: []))
+      } else {
+        let finished = stack.removeLast()
+        let encoded = encodeSemanticNode(
+          finished.node,
+          focusedID: tree.focusedID,
+          includeProvenance: includeProvenance,
+          includeBounds: includeBounds,
+          children: finished.encodedChildren
+        )
+        if stack.isEmpty {
+          return encoded
+        }
+        stack[stack.count - 1].encodedChildren.append(encoded)
+      }
+    }
+    return .null
+  }
+
+  private static func encodeSemanticNode(
+    _ node: SemanticNode,
+    focusedID: SemanticNodeID?,
+    includeProvenance: Bool,
+    includeBounds: Bool,
+    children: [JSONValue]
+  ) -> JSONValue {
+    var fields: [String: JSONValue] = [
+      "id": .int(Int64(clamping: node.id.rawValue)),
+      "role": .string(node.role.jsonName),
+    ]
+    if let key = node.key { fields["key"] = .string(key) }
+    if let label = node.label { fields["label"] = .string(label) }
+    if let value = node.value { fields["value"] = .string(value) }
+    if let description = node.description { fields["description"] = .string(description) }
+    if includeBounds { fields["bounds"] = encodeRect(node.bounds) }
+    let effectiveStates =
+      focusedID == node.id
+      ? node.states.union(.focused)
+      : node.states.subtracting(.focused)
+    let stateLabels = effectiveStates.labels
+    if !stateLabels.isEmpty {
+      fields["states"] = .array(stateLabels.map(JSONValue.string))
+    }
+    if !node.supportedActions.isEmpty {
+      fields["actions"] = .array(node.supportedActions.map { .string($0.jsonName) })
+    }
+    if node.liveRegion != .off {
+      fields["liveRegion"] = .string(node.liveRegion.jsonName)
+    }
+    if let setIndex = node.setIndex { fields["setIndex"] = .int(Int64(setIndex)) }
+    if let setSize = node.setSize { fields["setSize"] = .int(Int64(setSize)) }
+    if let selection = node.textSelection {
+      fields["textSelection"] = .object([
+        "start": .int(Int64(selection.lowerBound)),
+        "end": .int(Int64(selection.upperBound)),
+      ])
+    }
+    if includeProvenance {
+      fields["provenance"] = .string(node.provenance.description)
+    }
+    if !children.isEmpty {
+      fields["children"] = .array(children)
+    }
+    return .object(fields)
   }
 }

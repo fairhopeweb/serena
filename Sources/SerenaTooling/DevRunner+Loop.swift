@@ -221,7 +221,7 @@ extension DevRunner {
       "swift",
       arguments: ["build", "--package-path", packagePath, "--show-bin-path"]
     )
-    let binDir = PackageCommandRunner.trimASCIIWhitespace(binOut.stdout)
+    let binDir = binOut.stdout.trimmingASCIIWhitespace()
     #if os(Windows)
       let execName =
         productName.lowercased().hasSuffix(".exe") ? productName : "\(productName).exe"
@@ -272,7 +272,10 @@ extension DevRunner {
     options: DevOptions
   ) async throws(PackageError) -> Int32 {
     var currentBinary = initialBinaryPath
-    var snapshot = SourceTreeSnapshot.capture(roots: watchRoots, baseDirectory: options.packagePath)
+    var snapshot = await SourceTreeSnapshot.captureAsync(
+      roots: watchRoots,
+      baseDirectory: options.packagePath
+    )
 
     while !Task.isCancelled {
       PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
@@ -473,7 +476,10 @@ extension DevRunner {
       } catch {
         return nil
       }
-      let scanned = SourceTreeSnapshot.capture(roots: roots, baseDirectory: baseDirectory)
+      let scanned = await SourceTreeSnapshot.captureAsync(
+        roots: roots,
+        baseDirectory: baseDirectory
+      )
       let delta = SourceTreeSnapshot.diff(from: current, to: scanned)
       if delta.requiresRebuild {
         Logger.current.info(

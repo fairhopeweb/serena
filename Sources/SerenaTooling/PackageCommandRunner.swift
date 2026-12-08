@@ -1,3 +1,4 @@
+private import SerenaCore
 private import Subprocess
 
 #if canImport(System)
@@ -42,8 +43,8 @@ internal enum PackageCommandRunner {
     )
     guard output.succeeded else {
       let commandLabel = ([executableName] + arguments).joined(separator: " ")
-      let stderr = Self.trimASCIIWhitespace(output.stderr)
-      let stdout = Self.trimASCIIWhitespace(output.stdout)
+      let stderr = output.stderr.trimmingASCIIWhitespace()
+      let stdout = output.stdout.trimmingASCIIWhitespace()
       let detail = stderr.isEmpty ? stdout : stderr
       throw .commandFailed(
         command: commandLabel,
@@ -129,22 +130,5 @@ internal enum PackageCommandRunner {
         stderr: error.description
       )
     }
-  }
-
-  internal static func trimASCIIWhitespace(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && Self.isASCIIWhitespace(bytes[start]) {
-      start += 1
-    }
-    while end > start && Self.isASCIIWhitespace(bytes[end - 1]) {
-      end -= 1
-    }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

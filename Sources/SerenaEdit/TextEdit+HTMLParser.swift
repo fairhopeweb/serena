@@ -52,7 +52,11 @@ internal struct HTMLFragmentParser {
     return TextEdit(text: text, marks: marks, blocks: blocks)
   }
 
-  internal mutating func handleOpeningTag(name: String, attrs: String, selfClosing: Bool) {
+  internal mutating func handleOpeningTag(
+    name: String,
+    attrs: ArraySlice<UInt8>,
+    selfClosing: Bool
+  ) {
     if name == "br" {
       handleBreakTag()
       return
@@ -221,7 +225,7 @@ internal struct HTMLFragmentParser {
     )
   }
 
-  private mutating func applyCodeBlockLanguage(from attrs: String) {
+  private mutating func applyCodeBlockLanguage(from attrs: ArraySlice<UInt8>) {
     guard let cls = extractAttribute(attrs, named: "class"),
       cls.hasPrefix("language-"),
       !blocks.isEmpty
@@ -259,7 +263,7 @@ internal struct HTMLFragmentParser {
     }
   }
 
-  private func inlineMarkForTag(name: String, attrs: String) -> InlineMarkKind? {
+  private func inlineMarkForTag(name: String, attrs: ArraySlice<UInt8>) -> InlineMarkKind? {
     switch name {
     case "b", "strong":
       return .bold

@@ -175,11 +175,38 @@ internal enum AccessKitLibraryLoader {
     let symbols: AccessKitLiveSymbolTable
     let libraryBox: AccessKitLibraryBox?
     let nativeProcs: AccessKitNativeProcs?
+
+    static func unavailable(symbols: AccessKitLiveSymbolTable) -> Self {
+      Self(path: nil, symbols: symbols, libraryBox: nil, nativeProcs: nil)
+    }
   }
 
   struct DefaultLoadResult: Sendable {
     let loaded: LoadedLibrary
     let probedCandidates: [String]
+  }
+
+  struct DiscoveryResult<Value> {
+    let match: (box: AccessKitLibraryBox, path: String, value: Value)?
+    let probedCandidates: [String]
+  }
+
+  /// Canonical platform shared library candidates in priority order.
+  static var defaultCandidatePaths: [String] {
+    #if os(macOS)
+      return [
+        "libaccesskit.dylib",
+        "libaccesskit_c.dylib",
+        "/opt/homebrew/lib/libaccesskit.dylib",
+        "/usr/local/lib/libaccesskit.dylib",
+      ]
+    #elseif os(Linux) || os(Android)
+      return ["libaccesskit.so", "libaccesskit.so.0", "libaccesskit_c.so"]
+    #elseif os(Windows)
+      return ["accesskit.dll", "accesskit_c.dll"]
+    #else
+      return []
+    #endif
   }
 
   static var isBundledStaticCompiledIn: Bool {
@@ -249,78 +276,113 @@ internal enum AccessKitLibraryLoader {
     #endif
   }
 
-  static func loadDefault(
-    envOverride: String? = Self.envOverridePath()
-  ) -> DefaultLoadResult {
+  /// Canonical 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static -> system paths ->
+  /// headless fallback) shared by `AccessKitDynamicLoader` and `AccessKitLiveDriver`.
+  static func discoverDefault<Value>(
+    envOverride: String? = Self.envOverridePath(),
+    acceptDynamic: (AccessKitLibraryBox) -> Value?,
+    acceptBundled: (LoadedLibrary) -> Value?
+  ) -> DiscoveryResult<Value> {
     var probed: [String] = []
-    var partialTable: AccessKitLiveSymbolTable?
 
-    // Tier 1: SERENA_ACCESSKIT_LIB environment override via dlopen.
+    // Tier 1: SERENA_ACCESSKIT_LIB environment override via dynamic loader.
     if let envPath = envOverride, !envPath.isEmpty, !envPath.utf8.contains(0) {
       probed.append(envPath)
-      if let box = Self.openLibrary(envPath) {
-        let (table, procs) = Self.resolveProcs(from: box)
-        if table.isComplete, let procs {
-          let loaded = LoadedLibrary(
-            path: envPath,
-            symbols: table,
-            libraryBox: box,
-            nativeProcs: procs
-          )
-          return DefaultLoadResult(loaded: loaded, probedCandidates: probed)
-        }
-        partialTable = table
+      if let box = Self.openLibrary(envPath), let value = acceptDynamic(box) {
+        return DiscoveryResult(match: (box, envPath, value), probedCandidates: probed)
       }
     }
 
     // Tier 2: statically bundled accesskit-c 0.23.2 bridge when BundledAccessKit is enabled.
     if Self.isBundledStaticCompiledIn {
       probed.append(AccessKitLibraryBox.bundledLibrarySentinel)
-      if let bundled = Self.loadBundledStatic() {
-        return DefaultLoadResult(loaded: bundled, probedCandidates: probed)
+      if let bundled = Self.loadBundledStatic(),
+        let box = bundled.libraryBox,
+        let value = acceptBundled(bundled)
+      {
+        return DiscoveryResult(
+          match: (box, AccessKitLibraryBox.bundledLibrarySentinel, value),
+          probedCandidates: probed
+        )
       }
     }
 
-    // Tier 3: system candidate shared libraries via dlopen.
-    let systemCandidates = AccessKitDynamicLoader.defaultCandidatePaths
+    // Tier 3: system candidate shared libraries via dynamic loader.
+    let systemCandidates = Self.defaultCandidatePaths
     probed.append(contentsOf: systemCandidates)
-    let systemLoaded = Self.loadFirstComplete(candidatePaths: systemCandidates)
-    if systemLoaded.libraryBox != nil {
-      return DefaultLoadResult(loaded: systemLoaded, probedCandidates: probed)
+    if let match = Self.discoverDynamic(candidatePaths: systemCandidates, accept: acceptDynamic) {
+      return DiscoveryResult(match: match, probedCandidates: probed)
     }
 
     // Tier 4: headless fallback.
-    let fallbackSymbols =
-      systemLoaded.symbols != .empty ? systemLoaded.symbols : (partialTable ?? .empty)
+    return DiscoveryResult(match: nil, probedCandidates: probed)
+  }
+
+  static func discoverDynamic<Value>(
+    candidatePaths: [String],
+    accept: (AccessKitLibraryBox) -> Value?
+  ) -> (box: AccessKitLibraryBox, path: String, value: Value)? {
+    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
+      guard let box = Self.openLibrary(path) else { continue }
+      if let value = accept(box) {
+        return (box, path, value)
+      }
+    }
+    return nil
+  }
+
+  static func loadDefault(
+    envOverride: String? = Self.envOverridePath()
+  ) -> DefaultLoadResult {
+    var partialTable: AccessKitLiveSymbolTable?
+    let discovery = Self.discoverDefault(
+      envOverride: envOverride,
+      acceptDynamic: { Self.acceptCompleteProcs($0, partialTable: &partialTable) },
+      acceptBundled: { bundled in bundled.nativeProcs.map { (bundled.symbols, $0) } }
+    )
+    if let match = discovery.match {
+      let loaded = LoadedLibrary(
+        path: match.path,
+        symbols: match.value.0,
+        libraryBox: match.box,
+        nativeProcs: match.value.1
+      )
+      return DefaultLoadResult(loaded: loaded, probedCandidates: discovery.probedCandidates)
+    }
     return DefaultLoadResult(
-      loaded: LoadedLibrary(
-        path: nil,
-        symbols: fallbackSymbols,
-        libraryBox: nil,
-        nativeProcs: nil
-      ),
-      probedCandidates: probed
+      loaded: .unavailable(symbols: partialTable ?? .empty),
+      probedCandidates: discovery.probedCandidates
     )
   }
 
   static func loadFirstComplete(candidatePaths: [String]) -> LoadedLibrary {
     var partialTable: AccessKitLiveSymbolTable?
-    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
-      guard let box = Self.openLibrary(path) else { continue }
-      let (table, procs) = Self.resolveProcs(from: box)
-      if table.isComplete, let procs {
-        return LoadedLibrary(path: path, symbols: table, libraryBox: box, nativeProcs: procs)
-      }
-      if partialTable == nil {
-        partialTable = table
-      }
+    if let match = Self.discoverDynamic(
+      candidatePaths: candidatePaths,
+      accept: { Self.acceptCompleteProcs($0, partialTable: &partialTable) }
+    ) {
+      return LoadedLibrary(
+        path: match.path,
+        symbols: match.value.0,
+        libraryBox: match.box,
+        nativeProcs: match.value.1
+      )
     }
-    return LoadedLibrary(
-      path: nil,
-      symbols: partialTable ?? .empty,
-      libraryBox: nil,
-      nativeProcs: nil
-    )
+    return .unavailable(symbols: partialTable ?? .empty)
+  }
+
+  private static func acceptCompleteProcs(
+    _ box: AccessKitLibraryBox,
+    partialTable: inout AccessKitLiveSymbolTable?
+  ) -> (AccessKitLiveSymbolTable, AccessKitNativeProcs)? {
+    let (table, procs) = Self.resolveProcs(from: box)
+    if table.isComplete, let procs {
+      return (table, procs)
+    }
+    if partialTable == nil {
+      partialTable = table
+    }
+    return nil
   }
 
   static func openLibrary(_ path: String) -> AccessKitLibraryBox? {
@@ -341,7 +403,9 @@ internal enum AccessKitLibraryLoader {
       return nil
     #endif
   }
+}
 
+extension AccessKitLibraryLoader {
   @safe
   private struct RawSymbolPointers: @unchecked Sendable {
     let nodeNew: UnsafeMutableRawPointer?
@@ -386,7 +450,7 @@ internal enum AccessKitLibraryLoader {
     }
   }
 
-  private static func resolveProcs(
+  fileprivate static func resolveProcs(
     from box: AccessKitLibraryBox
   ) -> (AccessKitLiveSymbolTable, AccessKitNativeProcs?) {
     let raw = Self.resolveRawPointers(from: box)

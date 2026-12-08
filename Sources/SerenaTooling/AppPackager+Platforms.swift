@@ -1,3 +1,5 @@
+private import SerenaCore
+
 extension AppPackager {
   internal static func packageForFormat(
     context: ResolvedPackageContext,
@@ -412,9 +414,8 @@ extension AppPackager {
       {
         return DynamicDependencyAuditReport()
       }
-      let detail = PackageCommandRunner.trimASCIIWhitespace(
-        output.stderr.isEmpty ? output.stdout : output.stderr
-      )
+      let detail = (output.stderr.isEmpty ? output.stdout : output.stderr)
+        .trimmingASCIIWhitespace()
       throw .commandFailed(
         command: "ldd \(binaryPath)",
         status: output.statusDescription,

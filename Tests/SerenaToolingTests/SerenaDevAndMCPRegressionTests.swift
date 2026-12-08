@@ -1,4 +1,5 @@
 import NIOCore
+import SerenaCore
 import SerenaInspector
 import Testing
 
@@ -79,6 +80,62 @@ private enum RegressionFS {
       }
     #endif
   }
+
+  #if !os(Windows)
+    static func openPath(_ path: String, flags: Int32, mode: mode_t = 0) throws -> Int32 {
+      let fd = path.withCString { pointer in
+        unsafe open(pointer, flags, mode)
+      }
+      guard fd >= 0 else {
+        throw FileIOError.openFailed(path: path, errno: errno)
+      }
+      return fd
+    }
+
+    static func makePipe() throws -> (readFD: Int32, writeFD: Int32) {
+      var fds: [Int32] = [-1, -1]
+      let rc = fds.withUnsafeMutableBufferPointer { buf in
+        guard let base = buf.baseAddress else { return Int32(-1) }
+        return unsafe pipe(base)
+      }
+      guard rc == 0 else {
+        throw FileIOError.openFailed(path: "pipe", errno: errno)
+      }
+      return (fds[0], fds[1])
+    }
+
+    static func writeAll(_ bytes: [UInt8], to fd: Int32) throws {
+      var offset = 0
+      while offset < bytes.count {
+        let written: Int = bytes.withUnsafeBytes { raw in
+          guard let base = raw.baseAddress else { return 0 }
+          return unsafe write(fd, base.advanced(by: offset), bytes.count - offset)
+        }
+        if written > 0 {
+          offset += written
+        } else if written < 0 && errno == EINTR {
+          continue
+        } else {
+          throw FileIOError.writeFailed(path: "pipe", errno: errno)
+        }
+      }
+    }
+
+    static func isDescriptorOpen(_ fd: Int32) -> Bool {
+      var info = stat()
+      return unsafe fstat(fd, &info) == 0
+    }
+
+    static func readAvailable(from fd: Int32) -> String {
+      var scratch = [UInt8](repeating: 0, count: 4_096)
+      let count: Int = scratch.withUnsafeMutableBytes { raw in
+        guard let base = raw.baseAddress else { return 0 }
+        return unsafe read(fd, base, raw.count)
+      }
+      guard count > 0 else { return "" }
+      return String(decoding: scratch[0..<count], as: UTF8.self)
+    }
+  #endif
 }
 
 @Suite("Scaffolder, DevRunner & MCP Bridge Regressions")
@@ -319,5 +376,147 @@ struct SerenaDevAndMCPRegressionTests {
       _ = try? await task2.value
       throw error
     }
+  }
+
+  @Test("SourceTreeSnapshot.captureAsync scans .swift and .json edits off the cooperative pool")
+  func asyncSourceTreeSnapshotCapture() async throws {
+    let root = try RegressionFS.makeTempDir(prefix: "serena-reg-async-snap")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+
+    let srcDir = PackageFileSystem.joinPath(root, "Sources")
+    try PackageFileSystem.createDirectory(at: srcDir)
+    let swiftFile = PackageFileSystem.joinPath(srcDir, "App.swift")
+    let tokenFile = PackageFileSystem.joinPath(root, "tokens.json")
+    try POSIXFileIO.writeUTF8("let x = 1\n", to: swiftFile)
+    try POSIXFileIO.writeUTF8("{\"accent\":\"#2563eb\"}\n", to: tokenFile)
+
+    let before = await SourceTreeSnapshot.captureAsync(
+      roots: ["Sources", "tokens.json"],
+      baseDirectory: root
+    )
+    #expect(before.entries[swiftFile] != nil)
+    #expect(before.entries[tokenFile] != nil)
+
+    try POSIXFileIO.writeUTF8("let x = 222\n", to: swiftFile)
+    let after = await SourceTreeSnapshot.captureAsync(
+      roots: ["Sources", "tokens.json"],
+      baseDirectory: root
+    )
+    let delta = SourceTreeSnapshot.diff(from: before, to: after)
+    #expect(delta.requiresRebuild)
+    #expect(delta.swiftFilesChanged == [swiftFile])
+    #expect(!delta.tokenFileChanged)
+  }
+
+  #if !os(Windows)
+    @Test("MCPStdioSession serves NIOPipeBootstrap round-trip, half-closure EOF, and cancellation")
+    func mcpStdioNIOPipeRoundTripAndCancellation() async throws {
+      let (inRead, inWrite) = try RegressionFS.makePipe()
+      let (outRead, outWrite) = try RegressionFS.makePipe()
+      defer {
+        _ = close(inRead)
+        _ = close(outRead)
+        _ = close(outWrite)
+      }
+
+      let transport = EchoTransport()
+      let sessionTask = Task {
+        try await MCPStdioSession.run(inputFD: inRead, outputFD: outWrite) { line in
+          await MCPServerBridge.handleLine(line, client: transport)
+        }
+      }
+
+      // Send a request and immediately close stdin write-end (half-closure EOF).
+      let requestLine = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n"
+      try RegressionFS.writeAll(Array(requestLine.utf8), to: inWrite)
+      _ = close(inWrite)
+
+      try await sessionTask.value
+
+      // Original descriptors must remain valid because MCPStdioSession duplicates them.
+      #expect(RegressionFS.isDescriptorOpen(inRead))
+      #expect(RegressionFS.isDescriptorOpen(outWrite))
+
+      let replyText = RegressionFS.readAvailable(from: outRead)
+      let replyLine = replyText.split(separator: "\n").first.map(String.init)
+      let parsed = try JSONRPCResponse.parse(#require(replyLine))
+      #expect(parsed.id == .int(7))
+      #expect(parsed.result == .object([:]))
+
+      // Open pipe cancelled while idle must exit promptly without blocking or leaking.
+      let (idleInRead, idleInWrite) = try RegressionFS.makePipe()
+      let (idleOutRead, idleOutWrite) = try RegressionFS.makePipe()
+      defer {
+        _ = close(idleInRead)
+        _ = close(idleInWrite)
+        _ = close(idleOutRead)
+        _ = close(idleOutWrite)
+      }
+      let idleTask = Task {
+        try await MCPStdioSession.run(inputFD: idleInRead, outputFD: idleOutWrite) { line in
+          await MCPServerBridge.handleLine(line, client: transport)
+        }
+      }
+      try await Task.sleep(for: .milliseconds(30))
+      idleTask.cancel()
+      _ = try? await idleTask.value
+    }
+
+    @Test("MCPStdioSession routes /dev/null and regular files through fallback without EPERM")
+    func mcpStdioDevNullAndRegularFileFallback() async throws {
+      let devNullIn = try RegressionFS.openPath("/dev/null", flags: O_RDONLY)
+      let devNullOut = try RegressionFS.openPath("/dev/null", flags: O_WRONLY)
+      defer {
+        _ = close(devNullIn)
+        _ = close(devNullOut)
+      }
+
+      #expect(!MCPStdioSession.isPipeCompatibleDescriptor(devNullIn))
+      #expect(!MCPStdioSession.isPipeCompatibleDescriptor(devNullOut))
+
+      let transport = EchoTransport()
+      try await MCPStdioSession.run(inputFD: devNullIn, outputFD: devNullOut) { line in
+        await MCPServerBridge.handleLine(line, client: transport)
+      }
+      #expect(RegressionFS.isDescriptorOpen(devNullIn))
+      #expect(RegressionFS.isDescriptorOpen(devNullOut))
+
+      let root = try RegressionFS.makeTempDir(prefix: "serena-reg-mcp-file")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+      let inFile = PackageFileSystem.joinPath(root, "in.jsonl")
+      let outFile = PackageFileSystem.joinPath(root, "out.jsonl")
+      try POSIXFileIO.writeUTF8("{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"}\n", to: inFile)
+
+      let fileIn = try RegressionFS.openPath(inFile, flags: O_RDONLY)
+      let fileOut = try RegressionFS.openPath(
+        outFile,
+        flags: O_WRONLY | O_CREAT | O_TRUNC,
+        mode: mode_t(0o600)
+      )
+      defer {
+        _ = close(fileIn)
+        _ = close(fileOut)
+      }
+      #expect(!MCPStdioSession.isPipeCompatibleDescriptor(fileIn))
+      try await MCPStdioSession.run(inputFD: fileIn, outputFD: fileOut) { line in
+        await MCPServerBridge.handleLine(line, client: transport)
+      }
+      let outLine = try POSIXFileIO.readUTF8(at: outFile).trimmingASCIIWhitespace()
+      let parsed = try JSONRPCResponse.parse(outLine)
+      #expect(parsed.id == .int(11))
+      #expect(parsed.result == .object([:]))
+    }
+  #endif
+
+  @Test("POSIXFileIO.extractInt64 handles FoundationEssentials UInt and clamps UInt.max safely")
+  func posixFileIOExtractInt64HandlesUIntAndClamping() {
+    #expect(POSIXFileIO.extractInt64(UInt(4_096)) == 4_096)
+    #expect(POSIXFileIO.extractInt64(UInt.max) == Int64.max)
+    #expect(POSIXFileIO.extractInt64(UInt64.max) == Int64.max)
+    #expect(POSIXFileIO.extractInt64(Int64(-42)) == -42)
+    #expect(POSIXFileIO.extractInt64(UInt32(99)) == 99)
+    #expect(POSIXFileIO.extractInt64(Int32(-7)) == -7)
+    #expect(POSIXFileIO.extractInt64(nil) == nil)
+    #expect(POSIXFileIO.extractInt64("4096") == nil)
   }
 }

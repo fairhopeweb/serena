@@ -47,7 +47,7 @@ Every visual element lowers into flat 128-byte `@frozen` `BitwiseCopyable` `GPUI
 | `clip` | `SIMD4<Float>` | Scissor/SDF clip rectangle `[x0, y0, x1, y1]` in device pixels |
 | `fade` | `SIMD4<UInt32>` | Packed `Float16` soft-edge `.clipFade` widths, offsets, and clip corner radii |
 
-The `#shaderABI` macro verifies `MemoryLayout` size, stride, and alignment against both MSL and WGSL vertex attributes so `Span<GPUInstance>` and `RawSpan` upload without serialization or per-instance conversion.
+Compile-time and test `MemoryLayout` checks verify `GPUInstance` and `GlobalsUniform` size, stride, and alignment against both MSL and WGSL vertex attributes so `Span<GPUInstance>` and `RawSpan` upload without serialization or per-instance conversion.
 
 `GPUInstance.params.y` selects among 14 `PrimitiveKind` modes inside one instanced uber-quad pipeline: `rect`, `shadow` (analytic Gaussian rounded-box shadow), `glyph`, `insetShadow`, `verticalGradient`, `segment`, `triangle`, `image`, `layer`, `layerEnd`, `dashedBorder`, `radialGradient`, `effect`, and `backdropBlur`. Isolated layers and frosted blur regions render into linear `RGBA16Float` targets planned by `LayerPlanner`, while `DamagePlanner` restricts unchanged regions with partial-damage scissors.
 
@@ -81,6 +81,6 @@ No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraph
 #endif
 ```
 
-On Linux, Windows, Android, and Wasm, this guard links pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`; on Darwin it links OS `Foundation`. Native Swift `import Metal` is permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)`.
+On Linux, Windows, Android, and Wasm, this guard links pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`; on Darwin it links OS `Foundation`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) are permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`.
 
-Every C or Objective-C integration (`CSerenaMetal`, `CSerenaMacScroll`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
+Every C or Objective-C integration (`CSerenaMacScroll`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.

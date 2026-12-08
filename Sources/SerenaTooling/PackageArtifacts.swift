@@ -1,5 +1,43 @@
-/// Deterministic pure-Swift generators for macOS, Linux, and Windows application packaging files.
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
+/// Deterministic generators for macOS, Linux, and Windows application packaging files.
 public enum PackageArtifacts {
+  private struct InfoPlistPayload: Encodable {
+    let developmentRegion = "en"
+    let displayName: String
+    let executable: String
+    let iconFile: String
+    let identifier: String
+    let infoDictionaryVersion = "6.0"
+    let name: String
+    let packageType = "APPL"
+    let shortVersionString: String
+    let version: String
+    let minimumSystemVersion: String
+    let highResolutionCapable = true
+    let supportsAutomaticGraphicsSwitching = true
+
+    enum CodingKeys: String, CodingKey {
+      case developmentRegion = "CFBundleDevelopmentRegion"
+      case displayName = "CFBundleDisplayName"
+      case executable = "CFBundleExecutable"
+      case iconFile = "CFBundleIconFile"
+      case identifier = "CFBundleIdentifier"
+      case infoDictionaryVersion = "CFBundleInfoDictionaryVersion"
+      case name = "CFBundleName"
+      case packageType = "CFBundlePackageType"
+      case shortVersionString = "CFBundleShortVersionString"
+      case version = "CFBundleVersion"
+      case minimumSystemVersion = "LSMinimumSystemVersion"
+      case highResolutionCapable = "NSHighResolutionCapable"
+      case supportsAutomaticGraphicsSwitching = "NSSupportsAutomaticGraphicsSwitching"
+    }
+  }
+
   /// Eight-byte macOS `Contents/PkgInfo` payload (`"APPL????"`).
   public static let pkgInfoBytes: [UInt8] = Array("APPL????".utf8)
 
@@ -30,7 +68,7 @@ public enum PackageArtifacts {
     return out
   }
 
-  /// Renders a standards-compliant macOS `Contents/Info.plist` with strict XML escaping.
+  /// Renders a standards-compliant macOS `Contents/Info.plist` via `PropertyListEncoder`.
   public static func renderInfoPlist(
     executable: String,
     bundleIdentifier: String,
@@ -40,71 +78,25 @@ public enum PackageArtifacts {
     iconFileName: String = "AppIcon",
     minimumSystemVersion: String = "27.0"
   ) -> String {
-    let escExec = Self.escapeXML(executable)
-    let escBundleID = Self.escapeXML(bundleIdentifier)
-    let escDisplay = Self.escapeXML(displayName)
-    let escVersion = Self.escapeXML(version)
-    let escBuild = Self.escapeXML(buildNumber)
-    let escIcon = Self.escapeXML(iconFileName)
-    let escMinOS = Self.escapeXML(minimumSystemVersion)
-
-    return """
-      <?xml version="1.0" encoding="UTF-8"?>
-      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" \
-      "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-      <plist version="1.0">
-      <dict>
-        <key>CFBundleDevelopmentRegion</key>
-        <string>en</string>
-        <key>CFBundleDisplayName</key>
-        <string>\(escDisplay)</string>
-        <key>CFBundleExecutable</key>
-        <string>\(escExec)</string>
-        <key>CFBundleIconFile</key>
-        <string>\(escIcon)</string>
-        <key>CFBundleIdentifier</key>
-        <string>\(escBundleID)</string>
-        <key>CFBundleInfoDictionaryVersion</key>
-        <string>6.0</string>
-        <key>CFBundleName</key>
-        <string>\(escDisplay)</string>
-        <key>CFBundlePackageType</key>
-        <string>APPL</string>
-        <key>CFBundleShortVersionString</key>
-        <string>\(escVersion)</string>
-        <key>CFBundleVersion</key>
-        <string>\(escBuild)</string>
-        <key>LSMinimumSystemVersion</key>
-        <string>\(escMinOS)</string>
-        <key>NSHighResolutionCapable</key>
-        <true/>
-        <key>NSSupportsAutomaticGraphicsSwitching</key>
-        <true/>
-      </dict>
-      </plist>
-      """
+    let cleanDisplay = Self.stripIllegalXMLScalars(displayName)
+    let payload = InfoPlistPayload(
+      displayName: cleanDisplay,
+      executable: Self.stripIllegalXMLScalars(executable),
+      iconFile: Self.stripIllegalXMLScalars(iconFileName),
+      identifier: Self.stripIllegalXMLScalars(bundleIdentifier),
+      name: cleanDisplay,
+      shortVersionString: Self.stripIllegalXMLScalars(version),
+      version: Self.stripIllegalXMLScalars(buildNumber),
+      minimumSystemVersion: Self.stripIllegalXMLScalars(minimumSystemVersion)
+    )
+    return Self.encodeXMLPropertyList(payload)
   }
 
-  /// Renders default hardened-runtime macOS entitlements plist for Developer ID code signing.
+  /// Renders default hardened-runtime macOS entitlements plist via `PropertyListEncoder`.
   public static func renderDefaultEntitlements(allowNetworkClient: Bool = false) -> String {
-    let entries: String
-    if allowNetworkClient {
-      entries = """
-          <key>com.apple.security.network.client</key>
-          <true/>
-        """
-    } else {
-      entries = ""
-    }
-    let body = entries.isEmpty ? "<dict/>" : "<dict>\n\(entries)\n</dict>"
-    return """
-      <?xml version="1.0" encoding="UTF-8"?>
-      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" \
-      "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-      <plist version="1.0">
-      \(body)
-      </plist>
-      """
+    let entitlements: [String: Bool] =
+      allowNetworkClient ? ["com.apple.security.network.client": true] : [:]
+    return Self.encodeXMLPropertyList(entitlements)
   }
 
   /// Renders a FreeDesktop `.desktop` entry, stripping newlines and control characters safely.
@@ -188,6 +180,31 @@ public enum PackageArtifacts {
 }
 
 extension PackageArtifacts {
+  private static func encodeXMLPropertyList<T: Encodable>(_ value: T) -> String {
+    let encoder = PropertyListEncoder()
+    encoder.outputFormat = .xml
+    guard let data = try? encoder.encode(value) else {
+      return ""
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  private static func stripIllegalXMLScalars(_ text: String) -> String {
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(text.unicodeScalars.count)
+    for scalar in text.unicodeScalars {
+      switch scalar.value {
+      case 0x09, 0x0A, 0x0D:
+        scalars.append(scalar)
+      case 0x00..<0x20, 0x7F, 0xFFFE, 0xFFFF:
+        continue
+      default:
+        scalars.append(scalar)
+      }
+    }
+    return String(scalars)
+  }
+
   /// Removes newlines and ASCII control characters from FreeDesktop values.
   private static func stripDesktopControls(_ text: String) -> String {
     var scalars = String.UnicodeScalarView()

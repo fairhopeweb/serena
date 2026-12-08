@@ -75,6 +75,7 @@ public struct WaylandLayerSurfaceConfig: Sendable, Equatable, Hashable {
 public enum WaylandLayerShellError: Error, Sendable, Equatable, CustomStringConvertible {
   case waylandUnavailable
   case layerShellUnsupported
+  case protocolNotBound(String)
   case connectionFailed(String)
   case alreadyClosed
   case invalidSize(width: Int, height: Int)
@@ -85,6 +86,8 @@ public enum WaylandLayerShellError: Error, Sendable, Equatable, CustomStringConv
       return "Wayland compositor environment or libwayland-client is unavailable on this host"
     case .layerShellUnsupported:
       return "Wayland client does not support wlr-layer-shell marshalling"
+    case .protocolNotBound(let detail):
+      return "Wayland layer-shell protocol objects are not bound: \(detail)"
     case .connectionFailed(let detail):
       return "Failed to connect to Wayland display: \(detail)"
     case .alreadyClosed:
@@ -123,6 +126,7 @@ public final class WaylandLayerShellHost: PlatformHost, Sendable {
     var surfaceCommitCount: UInt64 = 0
     var eventQueue: [HostEvent] = []
     var lastPresentedFrame: HostFramebuffer?
+    var lastPresentationError: WaylandLayerShellError?
     var presentedFrameCount: UInt64 = 0
     var redrawRequestCount: UInt64 = 0
     var liveConnection: WaylandLiveConnection?
@@ -180,6 +184,24 @@ public final class WaylandLayerShellHost: PlatformHost, Sendable {
 
   public var lastPresentedFrame: HostFramebuffer? {
     state.withLock { $0.lastPresentedFrame }
+  }
+
+  /// Most recent presentation error observed when live presentation could not commit.
+  public var lastPresentationError: WaylandLayerShellError? {
+    state.withLock { $0.lastPresentationError }
+  }
+
+  /// Whether surface presentation is bound and capable of committing frames.
+  public var isLivePresentationBound: Bool {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return false }
+      switch mode {
+      case .simulated:
+        return true
+      case .live:
+        return current.liveConnection?.isProtocolBound ?? false
+      }
+    }
   }
 
   public var presentedFrameCount: UInt64 {

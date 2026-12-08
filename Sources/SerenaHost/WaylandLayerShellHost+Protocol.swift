@@ -87,16 +87,56 @@ extension WaylandLayerShellHost {
     }
   }
 
-  public func present(framebuffer: HostFramebuffer) {
-    let connection = state.withLock { current -> WaylandLiveConnection? in
-      guard current.windowState.isOpen else { return nil }
-      current.lastPresentedFrame = framebuffer
-      current.presentedFrameCount &+= 1
-      current.surfaceCommitCount &+= 1
-      current.windowState.needsRedraw = false
-      return current.liveConnection
+  /// Presents `framebuffer`, throwing `WaylandLayerShellError.protocolNotBound` in `.live` mode
+  /// when `wl_compositor` and `zwlr_layer_shell_v1` protocol objects are not bound.
+  public func tryPresent(framebuffer: HostFramebuffer) throws(WaylandLayerShellError) {
+    let liveConnection: WaylandLiveConnection? = try state.withLock {
+      current throws(WaylandLayerShellError) in
+      guard current.windowState.isOpen else { throw .alreadyClosed }
+      switch mode {
+      case .simulated:
+        current.lastPresentedFrame = framebuffer
+        current.lastPresentationError = nil
+        current.presentedFrameCount &+= 1
+        current.surfaceCommitCount &+= 1
+        current.windowState.needsRedraw = false
+        return nil
+      case .live:
+        guard let connection = current.liveConnection else {
+          let err = WaylandLayerShellError.waylandUnavailable
+          current.lastPresentationError = err
+          throw err
+        }
+        return connection
+      }
     }
-    connection?.flush()
+    if let liveConnection {
+      do throws(WaylandLayerShellError) {
+        try liveConnection.present()
+      } catch {
+        state.withLock { current in
+          current.lastPresentationError = error
+        }
+        throw error
+      }
+      state.withLock { current in
+        guard current.windowState.isOpen else { return }
+        current.lastPresentedFrame = framebuffer
+        current.lastPresentationError = nil
+        current.presentedFrameCount &+= 1
+        current.surfaceCommitCount &+= 1
+        current.windowState.needsRedraw = false
+      }
+    }
+  }
+
+  public func present(framebuffer: HostFramebuffer) {
+    do {
+      try tryPresent(framebuffer: framebuffer)
+    } catch {
+      // Honest non-throwing PlatformHost handoff: error recorded in `lastPresentationError`
+      // without fabricating a successful frame presentation.
+    }
   }
 
   public func requestRedraw() {

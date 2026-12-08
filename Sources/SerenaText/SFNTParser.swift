@@ -153,6 +153,67 @@ enum SFNTCmap: Sendable, Equatable {
   }
 }
 
+/// Process-lifetime read-only font blob backed by embedded static `rodata` bytes.
+@safe
+internal struct StaticFontBlob: @unchecked Sendable {
+  private let baseAddress: UnsafePointer<UInt8>
+  let count: Int
+
+  @unsafe
+  init(baseAddress: UnsafePointer<UInt8>, count: Int) {
+    unsafe self.baseAddress = unsafe baseAddress
+    self.count = count
+  }
+
+  func withSpan<R, E: Error>(_ body: (Span<UInt8>) throws(E) -> R) throws(E) -> R {
+    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
+    let span = unsafe Span<UInt8>(_unsafeElements: buffer)
+    return try body(span)
+  }
+
+  func copyBytes() -> [UInt8] {
+    guard count > 0 else { return [] }
+    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
+    return unsafe Array(buffer)
+  }
+}
+
+/// Backing storage for raw SFNT bytes, avoiding startup heap copies for static embedded fonts.
+internal enum RawFontBacking: Sendable {
+  case none
+  case owned([UInt8])
+  case staticRodata(StaticFontBlob)
+
+  var isEmpty: Bool {
+    switch self {
+    case .none: return true
+    case .owned(let bytes): return bytes.isEmpty
+    case .staticRodata(let blob): return blob.count == 0
+    }
+  }
+
+  var materializedBytes: [UInt8]? {
+    switch self {
+    case .none: return nil
+    case .owned(let bytes): return bytes.isEmpty ? nil : bytes
+    case .staticRodata(let blob): return blob.count > 0 ? blob.copyBytes() : nil
+    }
+  }
+
+  func withSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+    switch self {
+    case .none:
+      return nil
+    case .owned(let bytes):
+      guard !bytes.isEmpty else { return nil }
+      return body(bytes.span)
+    case .staticRodata(let blob):
+      guard blob.count > 0 else { return nil }
+      return blob.withSpan(body)
+    }
+  }
+}
+
 /// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face implementing `FontFace`.
 public struct SFNTFontFace: FontFace, Sendable {
   public let familyName: String
@@ -169,7 +230,38 @@ public struct SFNTFontFace: FontFace, Sendable {
   let kerningPairs: [UInt32: Int16]
   let locaOffsets: [Int]
   let glyfData: [UInt8]
-  public let rawFontBytes: [UInt8]?
+  let rawFontBacking: RawFontBacking
+
+  public var rawFontBytes: [UInt8]? {
+    rawFontBacking.materializedBytes
+  }
+
+  public var hasRawFontData: Bool {
+    !rawFontBacking.isEmpty
+  }
+
+  public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+    rawFontBacking.withSpan(body)
+  }
+
+  internal func attachingStaticRodata(_ blob: StaticFontBlob) -> SFNTFontFace {
+    SFNTFontFace(
+      familyName: familyName,
+      styleName: styleName,
+      faceID: faceID,
+      weight: weight,
+      fontStyle: fontStyle,
+      metrics: metrics,
+      glyphCount: glyphCount,
+      cmap: cmap,
+      advances: advances,
+      leftSideBearings: leftSideBearings,
+      kerningPairs: kerningPairs,
+      locaOffsets: locaOffsets,
+      glyfData: glyfData,
+      rawFontBacking: .staticRodata(blob)
+    )
+  }
 
   public func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
     let gid = cmap.glyphID(for: scalar)
@@ -234,35 +326,28 @@ public enum SFNTParser {
   private static let tagOS2: UInt32 = 0x4F53_2F32
   private static let tagPost: UInt32 = 0x706F_7374
 
-  /// Parses an SFNT binary font directly from a `RawSpan`.
+  /// Parses an SFNT binary font directly from a `RawSpan` without copying the full font buffer.
   @safe
   public static func parse(_ rawBytes: RawSpan) throws(SFNTError) -> SFNTFontFace {
-    var copied: [UInt8] = []
-    copied.reserveCapacity(rawBytes.byteCount)
-    for idx in 0..<rawBytes.byteCount {
-      copied.append(unsafe rawBytes.unsafeLoad(fromByteOffset: idx, as: UInt8.self))
+    try rawBytes.withUnsafeBytes { rawBuffer throws(SFNTError) in
+      let span = unsafe Span<UInt8>(_unsafeBytes: rawBuffer)
+      return try parse(span, rawFontBacking: .none)
     }
-    return try parse(copied.span, ownedBytes: copied)
   }
 
   /// Parses an SFNT binary font from an in-memory `[UInt8]` buffer.
   public static func parse(_ bytes: [UInt8]) throws(SFNTError) -> SFNTFontFace {
-    try parse(bytes.span, ownedBytes: bytes)
+    try parse(bytes.span, rawFontBacking: bytes.isEmpty ? .none : .owned(bytes))
   }
 
-  /// Parses an SFNT binary font directly from a `Span<UInt8>`.
+  /// Parses an SFNT binary font directly from a `Span<UInt8>` without copying the full font buffer.
   public static func parse(_ bytes: Span<UInt8>) throws(SFNTError) -> SFNTFontFace {
-    var owned: [UInt8] = []
-    owned.reserveCapacity(bytes.count)
-    for idx in 0..<bytes.count {
-      owned.append(bytes[idx])
-    }
-    return try parse(bytes, ownedBytes: owned)
+    try parse(bytes, rawFontBacking: .none)
   }
 
   private static func parse(
     _ bytes: Span<UInt8>,
-    ownedBytes: [UInt8]
+    rawFontBacking: RawFontBacking
   ) throws(SFNTError) -> SFNTFontFace {
     let reader = bytes
     let tables = try parseDirectory(reader)
@@ -330,7 +415,7 @@ public enum SFNTParser {
       kerningPairs: kernPairs,
       locaOffsets: locaOffsets,
       glyfData: glyfData,
-      rawFontBytes: ownedBytes.isEmpty ? nil : ownedBytes
+      rawFontBacking: rawFontBacking
     )
   }
 

@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 /// Single inline formatting run inside a parsed Markdown block.
 public enum MarkdownInline: Sendable, Equatable, Hashable {
   case text(String)
@@ -129,39 +131,7 @@ public enum MarkdownParser {
   /// Validates and trims a link URL, rejecting protocol-relative, control-char, and non-allowlisted
   /// schemes (`javascript:`, `vbscript:`, `data:`).
   public static func sanitizeURL(_ raw: String) -> String? {
-    let trimmed = raw.trimmingASCIIWhitespace()
-    guard !trimmed.isEmpty else { return nil }
-    for scalar in trimmed.unicodeScalars {
-      let v = scalar.value
-      if v <= 0x20 || v == 0x7F || (v >= 0x80 && v <= 0x9F) {
-        return nil
-      }
-    }
-    let lowered = trimmed.lowercased()
-    if lowered.hasPrefix("//") || lowered.hasPrefix("/\\") || lowered.hasPrefix("\\") {
-      return nil
-    }
-    if lowered.hasPrefix("https://") {
-      return trimmed.utf8.count > 8 ? trimmed : nil
-    }
-    if lowered.hasPrefix("http://") {
-      return trimmed.utf8.count > 7 ? trimmed : nil
-    }
-    if lowered.hasPrefix("mailto:") {
-      return trimmed.utf8.count > 7 ? trimmed : nil
-    }
-    if lowered.hasPrefix("/") || lowered.hasPrefix("./") || lowered.hasPrefix("../")
-      || lowered.hasPrefix("#")
-    {
-      return trimmed
-    }
-    if let colon = lowered.firstIndex(of: ":") {
-      let scheme = lowered[..<colon]
-      if !scheme.contains("/") && !scheme.contains("?") && !scheme.contains("#") {
-        return nil
-      }
-    }
-    return trimmed
+    SerenaURLSanitizer.sanitize(raw)
   }
 
   private static func consumeLine(_ line: String, into acc: inout BlockAccumulator) {

@@ -3,6 +3,44 @@ import SerenaRef
 import SerenaTooling
 import Testing
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+private struct DecodedInfoPlist: Decodable {
+  let developmentRegion: String
+  let displayName: String
+  let executable: String
+  let iconFile: String
+  let identifier: String
+  let infoDictionaryVersion: String
+  let name: String
+  let packageType: String
+  let shortVersionString: String
+  let version: String
+  let minimumSystemVersion: String
+  let highResolutionCapable: Bool
+  let supportsAutomaticGraphicsSwitching: Bool
+
+  enum CodingKeys: String, CodingKey {
+    case developmentRegion = "CFBundleDevelopmentRegion"
+    case displayName = "CFBundleDisplayName"
+    case executable = "CFBundleExecutable"
+    case iconFile = "CFBundleIconFile"
+    case identifier = "CFBundleIdentifier"
+    case infoDictionaryVersion = "CFBundleInfoDictionaryVersion"
+    case name = "CFBundleName"
+    case packageType = "CFBundlePackageType"
+    case shortVersionString = "CFBundleShortVersionString"
+    case version = "CFBundleVersion"
+    case minimumSystemVersion = "LSMinimumSystemVersion"
+    case highResolutionCapable = "NSHighResolutionCapable"
+    case supportsAutomaticGraphicsSwitching = "NSSupportsAutomaticGraphicsSwitching"
+  }
+}
+
 @Suite("PackageOptions, Artifacts, Icon Synthesis & Dependency Audits")
 struct AppPackagerTests {
   // MARK: - PackageOptions.parse
@@ -137,7 +175,7 @@ struct AppPackagerTests {
   // MARK: - PackageArtifacts
 
   @Test("Info.plist XML escaping, PkgInfo bytes, and hardened entitlements")
-  func macOSArtifactGenerators() {
+  func macOSArtifactGenerators() throws {
     let plist = PackageArtifacts.renderInfoPlist(
       executable: "Serena<App>&1",
       bundleIdentifier: "dev.serena.app",
@@ -147,13 +185,26 @@ struct AppPackagerTests {
       iconFileName: "AppIcon"
     )
     #expect(plist.contains("<string>Serena&lt;App&gt;&amp;1</string>"))
-    #expect(
-      plist.contains("<string>Serena &quot;Studio&quot; &amp; &apos;Lab&apos; &lt;v1&gt;</string>"))
-    #expect(plist.contains("<key>CFBundlePackageType</key>\n  <string>APPL</string>"))
-    #expect(plist.contains("<key>LSMinimumSystemVersion</key>\n  <string>27.0</string>"))
-    #expect(plist.contains("<key>NSHighResolutionCapable</key>\n  <true/>"))
-    #expect(plist.contains("<key>NSSupportsAutomaticGraphicsSwitching</key>\n  <true/>"))
-    #expect(plist.contains("<key>CFBundleIconFile</key>\n  <string>AppIcon</string>"))
+    #expect(plist.contains("&amp;"))
+    #expect(plist.contains("&lt;v1&gt;"))
+
+    let decoded = try PropertyListDecoder().decode(
+      DecodedInfoPlist.self,
+      from: Data(plist.utf8)
+    )
+    #expect(decoded.developmentRegion == "en")
+    #expect(decoded.executable == "Serena<App>&1")
+    #expect(decoded.displayName == "Serena \"Studio\" & 'Lab' <v1>")
+    #expect(decoded.name == "Serena \"Studio\" & 'Lab' <v1>")
+    #expect(decoded.identifier == "dev.serena.app")
+    #expect(decoded.infoDictionaryVersion == "6.0")
+    #expect(decoded.packageType == "APPL")
+    #expect(decoded.shortVersionString == "0.2.0")
+    #expect(decoded.version == "7")
+    #expect(decoded.iconFile == "AppIcon")
+    #expect(decoded.minimumSystemVersion == "27.0")
+    #expect(decoded.highResolutionCapable)
+    #expect(decoded.supportsAutomaticGraphicsSwitching)
 
     #expect(PackageArtifacts.pkgInfoBytes == Array("APPL????".utf8))
     #expect(PackageArtifacts.pkgInfoBytes.count == 8)
@@ -161,10 +212,20 @@ struct AppPackagerTests {
     let minimalEnt = PackageArtifacts.renderDefaultEntitlements(allowNetworkClient: false)
     #expect(!minimalEnt.contains("com.apple.security.network.client"))
     #expect(minimalEnt.contains("<dict/>"))
+    let decodedMinimal = try PropertyListDecoder().decode(
+      [String: Bool].self,
+      from: Data(minimalEnt.utf8)
+    )
+    #expect(decodedMinimal.isEmpty)
 
     let netEnt = PackageArtifacts.renderDefaultEntitlements(allowNetworkClient: true)
     #expect(netEnt.contains("<key>com.apple.security.network.client</key>"))
     #expect(netEnt.contains("<true/>"))
+    let decodedNet = try PropertyListDecoder().decode(
+      [String: Bool].self,
+      from: Data(netEnt.utf8)
+    )
+    #expect(decodedNet == ["com.apple.security.network.client": true])
   }
 
   @Test(

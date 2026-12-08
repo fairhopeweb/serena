@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 extension MarkdownParser {
   // MARK: - Block Scanning Helpers
 

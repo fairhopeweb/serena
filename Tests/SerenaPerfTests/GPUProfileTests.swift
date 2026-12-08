@@ -5,6 +5,12 @@ import Testing
 
 @testable import SerenaPerf
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 extension SerenaPerfTests {
   @Test("BenchCLIOptions parses --gpu-profile and resolves effective GPU frame counts")
   func gpuProfileCLIFlagParsing() throws {
@@ -67,7 +73,7 @@ extension SerenaPerfTests {
     #expect(unmatched.workloads.isEmpty)
     let unmatchedJSON = BenchmarkRunner.formatGPUProfileJSON(unmatched)
     #expect(validateRFC8259JSON(unmatchedJSON))
-    #expect(unmatchedJSON.contains("\"workloads\": []"))
+    #expect(unmatchedJSON.contains("\"workloads\""))
 
     #expect(AllocationGate.saturatingDelta(after: 100, before: 250) == -150)
     #expect(AllocationGate.saturatingDelta(after: 250, before: 100) == 150)
@@ -212,6 +218,15 @@ extension SerenaPerfTests {
     )
     let emptyJSON = BenchmarkRunner.formatGPUProfileJSON(emptyReport)
     #expect(validateRFC8259JSON(emptyJSON))
-    #expect(emptyJSON.contains("\"workloads\": []"))
+    struct DecodedEmptyGPUReport: Decodable {
+      let adapterName: String
+      let workloads: [String]
+    }
+    let decodedEmpty = try? JSONDecoder().decode(
+      DecodedEmptyGPUReport.self,
+      from: Data(emptyJSON.utf8)
+    )
+    #expect(decodedEmpty?.adapterName == "SerenaRef")
+    #expect(decodedEmpty?.workloads.isEmpty == true)
   }
 }

@@ -106,15 +106,11 @@ extension AppHostInspectorAdapter {
       key: "includeBounds",
       default: true
     )
-    let jsonText = host.semanticTreeJSON(
+    return InspectorAdapterCodec.encodeSemanticTree(
+      host.semanticTree,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds
     )
-    do {
-      return try JSONValue.parse(jsonText)
-    } catch {
-      throw JSONRPCError.makeInternalError("Failed to parse semantic tree JSON: \(error)")
-    }
   }
 
   private func handlePickPixel(_ args: [String: JSONValue]) async throws -> JSONValue {

@@ -324,9 +324,9 @@ extension SerenaInspectorTests {
   private func verifyReadAndLayoutMethods(client: InspectorClient) async throws {
     let ping = try await client.call(method: "inspector.ping")
     #expect(ping["version"] == .string("1.0"))
-    #expect(ping["viewport"]?["width"] == .double(480))
-    #expect(ping["viewport"]?["height"] == .double(320))
-    #expect(ping["scale"] == .double(1))
+    #expect(ping["viewport"]?["width"]?.doubleValue == 480)
+    #expect(ping["viewport"]?["height"]?.doubleValue == 320)
+    #expect(ping["scale"]?.doubleValue == 1)
     #expect(ping["frameCount"] == .int(1))
     #expect(ping["needsCommit"] == .bool(false))
 
@@ -385,13 +385,15 @@ extension SerenaInspectorTests {
     let knobList = try await client.call(method: "knob.list")
     let listed = try #require(knobList["knobs"]?.arrayValue)
     #expect(listed.count == 3)
-    #expect(listed.first { $0["id"] == .string("spring.stiffness") }?["max"] == .double(800))
+    #expect(
+      listed.first { $0["id"] == .string("spring.stiffness") }?["max"]?.doubleValue == 800
+    )
 
     let setResp = try await client.call(
       method: "knob.set",
       params: .object(["id": .string("spring.stiffness"), "value": .double(420)])
     )
-    #expect(setResp["knob"]?["value"] == .double(420))
+    #expect(setResp["knob"]?["value"]?.doubleValue == 420)
     #expect(setResp["needsCommit"] == .bool(true))
     #expect(knobChanges.snapshot() == ["spring.stiffness"])
 

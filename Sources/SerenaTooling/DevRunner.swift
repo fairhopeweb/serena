@@ -1,16 +1,7 @@
 public import ArgumentParser
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
-  private import WinSDK
-#endif
+private import SerenaInspector
+private import SystemPackage
+private import _NIOFileSystem
 
 /// `ArgumentParser` option group for `serena dev`.
 public struct DevCLIOptions: ParsableArguments, Sendable {
@@ -258,6 +249,22 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
     return SourceTreeSnapshot(entries: collected)
   }
 
+  /// Scans `roots` asynchronously via `_NIOFileSystem` off Swift's cooperative thread pool.
+  public static func captureAsync(
+    roots: [String],
+    baseDirectory: String = "."
+  ) async -> SourceTreeSnapshot {
+    var collected: [String: POSIXFileStat] = [:]
+    for root in roots {
+      if Task.isCancelled {
+        break
+      }
+      let resolved = Self.resolveRootPath(root, baseDirectory: baseDirectory)
+      await Self.scanPathAsync(resolved, depth: 0, into: &collected)
+    }
+    return SourceTreeSnapshot(entries: collected)
+  }
+
   /// Computes a deterministic `SourceChangeSet` comparing `previous` against `current`.
   public static func diff(
     from previous: SourceTreeSnapshot,
@@ -339,6 +346,59 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
       Self.scanPath(PackageFileSystem.joinPath(path, child), depth: depth + 1, into: &entries)
     }
   }
+
+  private static func scanPathAsync(
+    _ path: String,
+    depth: Int,
+    into entries: inout [String: POSIXFileStat]
+  ) async {
+    guard depth < 32, !Task.isCancelled, POSIXFileIO.isValidPath(path) else {
+      return
+    }
+    let baseName = PackageFileSystem.lastPathComponent(of: path)
+    if Self.ignoredDirectories.contains(baseName) {
+      return
+    }
+    guard
+      let info = try? await FileSystem.shared.info(
+        forFileAt: FilePath(path),
+        infoAboutSymbolicLink: false
+      )
+    else {
+      return
+    }
+    if info.type == .regular {
+      let lowered = baseName.lowercased()
+      if lowered.hasSuffix(".swift") || lowered.hasSuffix(".json") {
+        let mtime =
+          Double(info.lastDataModificationTime.seconds)
+          + Double(info.lastDataModificationTime.nanoseconds) * 1e-9
+        entries[path] = POSIXFileStat(modificationTime: mtime, size: info.size)
+      }
+      return
+    }
+    guard info.type == .directory else {
+      return
+    }
+    let children: [String] =
+      (try? await FileSystem.shared.withDirectoryHandle(atPath: FilePath(path)) { dir in
+        var names: [String] = []
+        for try await entry in dir.listContents(recursive: false) {
+          let name = entry.name.string
+          if !Self.ignoredDirectories.contains(name) {
+            names.append(name)
+          }
+        }
+        return names.sorted()
+      }) ?? []
+    for child in children {
+      await Self.scanPathAsync(
+        PackageFileSystem.joinPath(path, child),
+        depth: depth + 1,
+        into: &entries
+      )
+    }
+  }
 }
 
 extension AppPackager {
@@ -366,53 +426,12 @@ extension AppPackager {
 extension PackageFileSystem {
   /// Returns high-resolution modification time and byte size for `path`, or `nil` if unavailable.
   internal static func fileModificationSnapshot(at path: String) -> POSIXFileStat? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return POSIXFileIO.fileStat(at: path)
-    #elseif os(Windows)
-      return Self.windowsFileModificationSnapshot(at: path)
-    #else
-      return nil
-    #endif
+    POSIXFileIO.fileStat(at: path)
   }
 
   /// Removes a stale Unix domain socket file at `path` without touching regular files or dirs.
   internal static func removeSocketIfPresent(at path: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard POSIXFileIO.isValidPath(path) else { return }
-      var info = stat()
-      let status = path.withCString { cPath in
-        unsafe lstat(cPath, &info)
-      }
-      if status == 0 && (UInt32(info.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFSOCK) {
-        POSIXFileIO.removeIfExists(at: path)
-      }
-    #elseif os(Windows)
-      guard POSIXFileIO.isValidPath(path) else { return }
-      let attrs = path.withCString(encodedAs: UTF16.self) { wide in
-        unsafe GetFileAttributesW(wide)
-      }
-      guard attrs != INVALID_FILE_ATTRIBUTES,
-        (attrs & DWORD(FILE_ATTRIBUTE_REPARSE_POINT)) != 0,
-        (attrs & DWORD(FILE_ATTRIBUTE_DIRECTORY)) == 0
-      else {
-        return
-      }
-      var findData = WIN32_FIND_DATAW()
-      let rawHandle = path.withCString(encodedAs: UTF16.self) { wide in
-        unsafe FindFirstFileW(wide, &findData)
-      }
-      if let handle = unsafe rawHandle, unsafe handle != INVALID_HANDLE_VALUE {
-        _ = unsafe FindClose(handle)
-        if findData.dwReserved0 == DWORD(0x8000_0023) {
-          POSIXFileIO.removeIfExists(at: path)
-        }
-      }
-    #endif
+    guard POSIXFileIO.isValidPath(path) else { return }
+    POSIXSocketSupport.unlinkIfSocket(path: path)
   }
-
-  #if os(Windows)
-    private static func windowsFileModificationSnapshot(at path: String) -> POSIXFileStat? {
-      POSIXFileIO.fileStat(at: path)
-    }
-  #endif
 }

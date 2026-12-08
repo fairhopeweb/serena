@@ -354,3 +354,68 @@ struct MetalCoreTests {
     }
   }
 }
+
+extension MetalCoreTests {
+  @Test("MetalLibraryCacheKey hashes and distinguishes registry IDs and MSL source")
+  func libraryCacheKeyEqualityAndHashing() {
+    let srcA = "#include <metal_stdlib>\nkernel void k0() {}\n"
+    let srcB = "#include <metal_stdlib>\nkernel void k1() {}\n"
+    let hashA = MetalLibraryCacheKey.fnv1a64(srcA)
+
+    let k1 = MetalLibraryCacheKey(registryID: 42, source: srcA)
+    let k2 = MetalLibraryCacheKey(registryID: 42, source: srcA, precomputedHash: hashA)
+    let kDiffReg = MetalLibraryCacheKey(registryID: 99, source: srcA)
+    let kDiffSrc = MetalLibraryCacheKey(registryID: 42, source: srcB)
+
+    #expect(k1 == k2)
+    #expect(k1.sourceHash == hashA)
+    #expect(k1.sourceByteCount == srcA.utf8.count)
+    #expect(k1 != kDiffReg)
+    #expect(k1 != kDiffSrc)
+  }
+
+  @Test(
+    "Repeated MetalContext creation hits bounded Swift MTLLibrary cache and evicts cleanly",
+    .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+  )
+  func boundedSwiftLibraryCacheHitsAndEviction() throws {
+    let ctx0 = try MetalContext()
+    let before = MetalLibraryCache.shared.stats
+    let ctx1 = try MetalContext()
+    let ctx2 = try MetalContext()
+    let ctx3 = try MetalContext()
+    let after = MetalLibraryCache.shared.stats
+
+    #expect(ctx0.libraryIdentity != 0)
+    #expect(ctx1.libraryIdentity == ctx0.libraryIdentity)
+    #expect(ctx2.libraryIdentity == ctx0.libraryIdentity)
+    #expect(ctx3.libraryIdentity == ctx0.libraryIdentity)
+    #expect(after.hitCount >= before.hitCount + 3)
+    #expect(after.entryCount >= 1 && after.entryCount <= MetalLibraryCache.defaultCapacity)
+
+    let isolated = MetalLibraryCache(capacity: 2)
+    let msl0 = "#include <metal_stdlib>\nkernel void k0() {}\n"
+    let msl1 = "#include <metal_stdlib>\nkernel void k1() {}\n"
+    let msl2 = "#include <metal_stdlib>\nkernel void k2() {}\n"
+
+    let id0First = try isolated.cachedLibraryIdentity(context: ctx0, source: msl0)
+    #expect(isolated.stats == .init(entryCount: 1, hitCount: 0, missCount: 1))
+
+    let id0Second = try isolated.cachedLibraryIdentity(context: ctx0, source: msl0)
+    #expect(id0Second == id0First)
+    #expect(isolated.stats == .init(entryCount: 1, hitCount: 1, missCount: 1))
+
+    let id1First = try isolated.cachedLibraryIdentity(context: ctx0, source: msl1)
+    #expect(isolated.stats == .init(entryCount: 2, hitCount: 1, missCount: 2))
+
+    _ = try isolated.cachedLibraryIdentity(context: ctx0, source: msl2)
+    #expect(isolated.stats == .init(entryCount: 2, hitCount: 1, missCount: 3))
+
+    let id1Second = try isolated.cachedLibraryIdentity(context: ctx0, source: msl1)
+    #expect(id1Second == id1First)
+    #expect(isolated.stats == .init(entryCount: 2, hitCount: 2, missCount: 3))
+
+    _ = try isolated.cachedLibraryIdentity(context: ctx0, source: msl0)
+    #expect(isolated.stats == .init(entryCount: 2, hitCount: 2, missCount: 4))
+  }
+}

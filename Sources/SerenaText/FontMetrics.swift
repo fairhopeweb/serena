@@ -321,14 +321,22 @@ public protocol FontFace: Sendable {
   var metrics: FontMetrics { get }
   var glyphCount: Int { get }
   var rawFontBytes: [UInt8]? { get }
+  var hasRawFontData: Bool { get }
 
   func glyphID(for scalar: Unicode.Scalar) -> UInt32
   func advanceWidth(for glyphID: UInt32) -> Float
   func leftSideBearing(for glyphID: UInt32) -> Float
   func kerning(left: UInt32, right: UInt32) -> Float
   func outline(for glyphID: UInt32) -> GlyphOutline?
+  func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R?
 }
 
 extension FontFace {
   public var rawFontBytes: [UInt8]? { nil }
+  public var hasRawFontData: Bool { rawFontBytes.map { !$0.isEmpty } ?? false }
+
+  public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+    guard let bytes = rawFontBytes, !bytes.isEmpty else { return nil }
+    return body(bytes.span)
+  }
 }

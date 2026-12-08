@@ -2,7 +2,6 @@ import ArgumentParser
 import Logging
 import Serena
 import SerenaInspector
-import SerenaMacros
 import SerenaTooling
 
 @main
@@ -114,10 +113,24 @@ struct SerenaStudioApp: ParsableCommand {
     loopbackStatus: StudioLoopbackStatus
   ) -> [AppSceneEntry<StudioView>] {
     let descriptors: [SceneDescriptor] = [
-      DefaultStudioScene.serenaSceneDescriptor,
-      DiffReviewStudioScene.serenaSceneDescriptor,
-      MarkdownDocsStudioScene.serenaSceneDescriptor,
-      ModalCommandStudioScene.serenaSceneDescriptor,
+      SceneDescriptor(
+        name: "default",
+        description:
+          "SerenaStudio multi-pane IDE workbench with file tree, diff review, and live telemetry"
+      ),
+      SceneDescriptor(
+        name: "diff-review",
+        description: "Split Swift diff review with CodeTokenizer highlighting and repository status"
+      ),
+      SceneDescriptor(
+        name: "markdown-docs",
+        description: "Streaming Markdown architecture runbook rendered with SerenaKit MarkdownView"
+      ),
+      SceneDescriptor(
+        name: "modal-command",
+        description:
+          "Centered ModalDialog command palette overlay with keyboard actions and active toasts"
+      ),
     ]
     return descriptors.map { descriptor in
       let sceneName = descriptor.name

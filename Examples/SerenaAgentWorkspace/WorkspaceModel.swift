@@ -1,25 +1,5 @@
 import Observation
 import Serena
-import SerenaMacros
-
-@SerenaScene(
-  name: "default",
-  description:
-    "Agent-native 3-pane coding workspace with file tree, code pane, 50k logs, and prompt"
-)
-enum DefaultWorkspaceScene {}
-
-@SerenaScene(
-  name: "diff-review",
-  description: "Split diff review highlighting staged Swift patch hunks and verification telemetry"
-)
-enum DiffReviewWorkspaceScene {}
-
-@SerenaScene(
-  name: "log-stream",
-  description: "50,000-row virtualized agent tool log stream scrolled deep to active tail"
-)
-enum LogStreamWorkspaceScene {}
 
 /// Classification for one line rendered inside the workspace code/diff pane.
 enum DiffLineKind: UInt8, Sendable, Equatable {
@@ -113,10 +93,10 @@ final class WorkspaceModel {
     self.tokenProgress = Live(Float(clampedPercent) / 100.0)
   }
 
-  /// Creates the configured workspace preset matching a registered `@SerenaScene` name.
+  /// Creates the configured workspace preset matching a registered scene name.
   static func preset(for sceneName: String) -> WorkspaceModel {
     switch sceneName {
-    case DiffReviewWorkspaceScene.serenaSceneDescriptor.name:
+    case "diff-review":
       return WorkspaceModel(
         selectedFileID: "virtual-list",
         paneMode: .diff,
@@ -126,7 +106,7 @@ final class WorkspaceModel {
         tokenUsagePercent: 64,
         pulseColor: Palette.light.accent
       )
-    case LogStreamWorkspaceScene.serenaSceneDescriptor.name:
+    case "log-stream":
       let tailOffset = Double(Self.totalLogRows - 12) * Double(Self.logRowHeight)
       return WorkspaceModel(
         selectedFileID: "render-pipeline",

@@ -1,24 +1,31 @@
-#if canImport(CSerenaMetal)
-  internal import CSerenaMetal
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  internal import Metal
+  internal import QuartzCore
 #endif
 
-/// `@safe` owned `CAMetalDrawable` released deterministically in `deinit`.
+/// `@safe` wrapper isolating an immutable `CAMetalDrawable` reference.
+@safe
+internal struct MetalDrawableRef: @unchecked Sendable {
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    let raw: any CAMetalDrawable
+
+    init(_ raw: any CAMetalDrawable) {
+      self.raw = raw
+    }
+  #endif
+}
+
+/// `@safe` owned `CAMetalDrawable` released deterministically via Swift ARC.
 @safe
 internal final class MetalOwnedDrawable: Sendable {
-  let handle: MetalDrawableHandle
+  let drawable: MetalDrawableRef
   let width: Int
   let height: Int
 
-  init(handle: MetalDrawableHandle, width: Int, height: Int) {
-    self.handle = handle
+  init(drawable: MetalDrawableRef, width: Int, height: Int) {
+    self.drawable = drawable
     self.width = width
     self.height = height
-  }
-
-  deinit {
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_drawable_release(handle.opaque)
-    #endif
   }
 }
 
@@ -40,47 +47,55 @@ internal enum MetalLayerBridge {
     guard isSupportedDrawableFormat(pixelFormat) else {
       throw .surfaceError("Unsupported CAMetalLayer pixel format: \(pixelFormat)")
     }
-    #if canImport(CSerenaMetal)
-      guard !layer.isNull, let ptr = unsafe layer.rawPointer else {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard !layer.isNull else {
         throw .surfaceError("Cannot configure a null CAMetalLayer handle")
       }
       let maxDim = context.adapterInfo.maxTextureDimension2D
       guard width >= 1 && height >= 1 && width <= maxDim && height <= maxDim else {
         throw .surfaceError("Invalid CAMetalLayer dimensions: \(width)x\(height) (max \(maxDim))")
       }
-      let ok = unsafe serena_metal_layer_configure(
-        context.device.opaque,
-        ptr,
-        UInt32(width),
-        UInt32(height),
-        pixelFormat.rawValue,
-        presentMode.displaySyncEnabled ? 1 : 0
-      )
-      guard ok != 0 else {
-        throw .surfaceError("Failed to configure CAMetalLayer (\(width)x\(height))")
+      guard let caLayer = borrowMetalLayer(layer) else {
+        throw .surfaceError("Cannot configure a null CAMetalLayer handle")
       }
+      caLayer.device = context.device
+      caLayer.pixelFormat = pixelFormat.mtlPixelFormat
+      caLayer.framebufferOnly = true
+      caLayer.drawableSize = .init(width: Double(width), height: Double(height))
+      #if os(macOS)
+        caLayer.displaySyncEnabled = presentMode.displaySyncEnabled
+      #endif
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
   static func nextDrawable(from layer: MetalLayerHandle) -> MetalOwnedDrawable? {
-    #if canImport(CSerenaMetal)
-      guard !layer.isNull, let ptr = unsafe layer.rawPointer else { return nil }
-      var width: UInt32 = 0
-      var height: UInt32 = 0
-      guard let raw = unsafe serena_metal_layer_next_drawable(ptr, &width, &height) else {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard let caLayer = borrowMetalLayer(layer),
+        let drawable = caLayer.nextDrawable()
+      else {
         return nil
       }
+      let tex = drawable.texture
+      guard tex.width > 0 && tex.height > 0 else { return nil }
       return MetalOwnedDrawable(
-        handle: unsafe MetalDrawableHandle(raw),
-        width: Int(width),
-        height: Int(height)
+        drawable: MetalDrawableRef(drawable),
+        width: tex.width,
+        height: tex.height
       )
     #else
       return nil
     #endif
   }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    @safe
+    private static func borrowMetalLayer(_ handle: MetalLayerHandle) -> CAMetalLayer? {
+      guard !handle.isNull, let raw = unsafe handle.rawPointer else { return nil }
+      return unsafe Unmanaged<CAMetalLayer>.fromOpaque(raw).takeUnretainedValue()
+    }
+  #endif
 }
 
 /// `@safe` owned `MTLRenderCommandEncoder` retaining its parent `MetalCommandBuffer` so teardown
@@ -88,30 +103,46 @@ internal enum MetalLayerBridge {
 @safe
 internal final class MetalRenderEncoder {
   private let commandBuffer: MetalCommandBuffer
-  private let handle: MetalRenderEncHandle
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private let encoder: any MTLRenderCommandEncoder
+  #endif
   private var ended = false
 
-  init(commandBuffer: MetalCommandBuffer, handle: MetalRenderEncHandle) {
-    self.commandBuffer = commandBuffer
-    self.handle = handle
-  }
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    init(commandBuffer: MetalCommandBuffer, encoder: any MTLRenderCommandEncoder) {
+      self.commandBuffer = commandBuffer
+      self.encoder = encoder
+    }
+  #else
+    init(commandBuffer: MetalCommandBuffer) {
+      self.commandBuffer = commandBuffer
+    }
+  #endif
 
   deinit {
     end()
   }
 
-  func setPipeline(_ pipeline: MetalPipelineHandle) {
+  func setPipeline(_ pipeline: MetalRenderPipeline) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_pipeline(handle.opaque, pipeline.opaque)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setRenderPipelineState(pipeline.raw)
     #endif
   }
 
   func setViewport(width: Int, height: Int) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_viewport(
-        handle.opaque, 0.0, 0.0, Double(max(width, 1)), Double(max(height, 1)))
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setViewport(
+        MTLViewport(
+          originX: 0.0,
+          originY: 0.0,
+          width: Double(max(width, 1)),
+          height: Double(max(height, 1)),
+          znear: 0.0,
+          zfar: 1.0
+        )
+      )
     #endif
   }
 
@@ -152,71 +183,75 @@ internal final class MetalRenderEncoder {
       x: x, y: y, width: width, height: height,
       targetWidth: targetWidth, targetHeight: targetHeight
     )
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_scissor(
-        handle.opaque, rect.x, rect.y, rect.width, rect.height)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setScissorRect(
+        MTLScissorRect(
+          x: Int(rect.x),
+          y: Int(rect.y),
+          width: Int(rect.width),
+          height: Int(rect.height)
+        )
+      )
     #endif
   }
 
   func setVertexBuffer(_ buffer: MetalOwnedBuffer, offset: Int = 0, index: UInt32) {
     guard !ended, offset >= 0 else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_vertex_buffer(
-        handle.opaque, buffer.handle.opaque, offset, index)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setVertexBuffer(buffer.buffer.raw, offset: offset, index: Int(index))
     #endif
   }
 
   func setFragmentBuffer(_ buffer: MetalOwnedBuffer, offset: Int = 0, index: UInt32) {
     guard !ended, offset >= 0 else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_fragment_buffer(
-        handle.opaque, buffer.handle.opaque, offset, index)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setFragmentBuffer(buffer.buffer.raw, offset: offset, index: Int(index))
     #endif
   }
 
   func setVertexBytes<T: BitwiseCopyable>(_ value: T, index: UInt32) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       var copy = value
       withUnsafeBytes(of: &copy) { raw in
-        guard let base = raw.baseAddress else { return }
-        unsafe serena_metal_render_set_vertex_bytes(handle.opaque, base, raw.count, index)
+        guard let base = raw.baseAddress, raw.count > 0 else { return }
+        unsafe encoder.setVertexBytes(base, length: raw.count, index: Int(index))
       }
     #endif
   }
 
   func setFragmentBytes<T: BitwiseCopyable>(_ value: T, index: UInt32) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       var copy = value
       withUnsafeBytes(of: &copy) { raw in
-        guard let base = raw.baseAddress else { return }
-        unsafe serena_metal_render_set_fragment_bytes(handle.opaque, base, raw.count, index)
+        guard let base = raw.baseAddress, raw.count > 0 else { return }
+        unsafe encoder.setFragmentBytes(base, length: raw.count, index: Int(index))
       }
     #endif
   }
 
   func setFragmentRawBytes(_ bytes: [UInt8], index: UInt32) {
     guard !ended, !bytes.isEmpty else { return }
-    #if canImport(CSerenaMetal)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       bytes.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        unsafe serena_metal_render_set_fragment_bytes(handle.opaque, base, raw.count, index)
+        guard let base = raw.baseAddress, raw.count > 0 else { return }
+        unsafe encoder.setFragmentBytes(base, length: raw.count, index: Int(index))
       }
     #endif
   }
 
   func setFragmentTexture(_ texture: MetalOwnedTexture, index: UInt32) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_fragment_texture(handle.opaque, texture.handle.opaque, index)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setFragmentTexture(texture.texture.raw, index: Int(index))
     #endif
   }
 
-  func setFragmentSampler(_ sampler: MetalSamplerHandle, index: UInt32) {
+  func setFragmentSampler(_ sampler: MetalSampler, index: UInt32) {
     guard !ended else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_set_fragment_sampler(handle.opaque, sampler.opaque, index)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.setFragmentSamplerState(sampler.raw, index: Int(index))
     #endif
   }
 
@@ -228,14 +263,13 @@ internal final class MetalRenderEncoder {
     baseInstance: Int = 0
   ) {
     guard !ended, vertexCount > 0, instanceCount > 0 else { return }
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_draw(
-        handle.opaque,
-        primitive.rawValue,
-        UInt32(max(vertexStart, 0)),
-        UInt32(vertexCount),
-        UInt32(instanceCount),
-        UInt32(max(baseInstance, 0))
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.drawPrimitives(
+        type: primitive.mtlPrimitiveType,
+        vertexStart: max(vertexStart, 0),
+        vertexCount: vertexCount,
+        instanceCount: instanceCount,
+        baseInstance: max(baseInstance, 0)
       )
     #endif
   }
@@ -243,8 +277,8 @@ internal final class MetalRenderEncoder {
   func end() {
     guard !ended else { return }
     ended = true
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_render_end(handle.opaque)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      encoder.endEncoding()
     #endif
   }
 }
@@ -253,24 +287,20 @@ internal final class MetalRenderEncoder {
 @safe
 internal final class MetalCommandBuffer {
   let context: MetalContext
-  private let handle: MetalCmdBufHandle
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private let commandBuffer: any MTLCommandBuffer
+  #endif
   private var committed = false
 
   init(context: MetalContext) throws(MetalError) {
-    #if canImport(CSerenaMetal)
-      guard let raw = unsafe serena_metal_cmdbuf_begin(context.device.opaque) else {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard let created = context.commandQueue.makeCommandBuffer() else {
         throw .commandBufferFailed("Failed to allocate MTLCommandBuffer")
       }
       self.context = context
-      self.handle = unsafe MetalCmdBufHandle(raw)
+      self.commandBuffer = created
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
-    #endif
-  }
-
-  deinit {
-    #if canImport(CSerenaMetal)
-      unsafe serena_metal_cmdbuf_release(handle.opaque)
     #endif
   }
 
@@ -282,15 +312,13 @@ internal final class MetalCommandBuffer {
     guard !committed else {
       throw .commandBufferFailed("Metal command buffer was already committed")
     }
-    #if canImport(CSerenaMetal)
-      let c = Self.sanitize(clearColor)
-      guard
-        let raw = unsafe serena_metal_render_begin(
-          handle.opaque, target.handle.opaque, loadClear ? 1 : 0, c.x, c.y, c.z, c.w)
-      else {
-        throw .commandBufferFailed("Failed to begin Metal render pass")
-      }
-      return MetalRenderEncoder(commandBuffer: self, handle: unsafe MetalRenderEncHandle(raw))
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      return try beginPass(
+        for: target.texture.raw,
+        loadClear: loadClear,
+        clearColor: clearColor,
+        errorMessage: "Failed to begin Metal render pass"
+      )
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
@@ -304,15 +332,13 @@ internal final class MetalCommandBuffer {
     guard !committed else {
       throw .commandBufferFailed("Metal command buffer was already committed")
     }
-    #if canImport(CSerenaMetal)
-      let c = Self.sanitize(clearColor)
-      guard
-        let raw = unsafe serena_metal_render_begin_drawable(
-          handle.opaque, drawable.handle.opaque, loadClear ? 1 : 0, c.x, c.y, c.z, c.w)
-      else {
-        throw .commandBufferFailed("Failed to begin Metal drawable render pass")
-      }
-      return MetalRenderEncoder(commandBuffer: self, handle: unsafe MetalRenderEncHandle(raw))
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      return try beginPass(
+        for: drawable.drawable.raw.texture,
+        loadClear: loadClear,
+        clearColor: clearColor,
+        errorMessage: "Failed to begin Metal drawable render pass"
+      )
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
@@ -341,21 +367,22 @@ internal final class MetalCommandBuffer {
     else {
       throw .commandBufferFailed("Metal texture blit copy region out of bounds")
     }
-    #if canImport(CSerenaMetal)
-      let ok = unsafe serena_metal_cmdbuf_blit_copy_texture(
-        handle.opaque,
-        src.handle.opaque,
-        UInt32(srcX),
-        UInt32(srcY),
-        dst.handle.opaque,
-        UInt32(dstX),
-        UInt32(dstY),
-        UInt32(width),
-        UInt32(height)
-      )
-      guard ok != 0 else {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard isOpen, let blit = commandBuffer.makeBlitCommandEncoder() else {
         throw .commandBufferFailed("Metal texture blit copy failed (\(width)x\(height))")
       }
+      blit.copy(
+        from: src.texture.raw,
+        sourceSlice: 0,
+        sourceLevel: 0,
+        sourceOrigin: MTLOrigin(x: srcX, y: srcY, z: 0),
+        sourceSize: MTLSize(width: width, height: height, depth: 1),
+        to: dst.texture.raw,
+        destinationSlice: 0,
+        destinationLevel: 0,
+        destinationOrigin: MTLOrigin(x: dstX, y: dstY, z: 0)
+      )
+      blit.endEncoding()
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
@@ -366,14 +393,18 @@ internal final class MetalCommandBuffer {
       throw .commandBufferFailed("Metal command buffer was already committed")
     }
     committed = true
-    #if canImport(CSerenaMetal)
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      let ok: Int32 = errBuf.withUnsafeMutableBufferPointer { errPtr in
-        unsafe serena_metal_cmdbuf_commit_and_wait(handle.opaque, errPtr.baseAddress, errPtr.count)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard isOpen else {
+        throw .commandBufferFailed("Metal command buffer was already committed")
       }
-      guard ok != 0 else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Metal command buffer execution failed")
-        throw .commandBufferFailed(msg)
+      commandBuffer.commit()
+      commandBuffer.waitUntilCompleted()
+      guard commandBuffer.status == .completed else {
+        throw .commandBufferFailed(
+          Self.errorMessage(
+            for: commandBuffer, fallback: "Metal command buffer execution failed"
+          )
+        )
       }
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
@@ -385,16 +416,12 @@ internal final class MetalCommandBuffer {
       throw .commandBufferFailed("Metal command buffer was already committed")
     }
     committed = true
-    #if canImport(CSerenaMetal)
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      let ok: Int32 = errBuf.withUnsafeMutableBufferPointer { errPtr in
-        unsafe serena_metal_cmdbuf_present_and_commit(
-          handle.opaque, drawable.handle.opaque, errPtr.baseAddress, errPtr.count)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard isOpen else {
+        throw .commandBufferFailed("Metal command buffer was already committed")
       }
-      guard ok != 0 else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Metal present commit failed")
-        throw .commandBufferFailed(msg)
-      }
+      commandBuffer.present(drawable.drawable.raw)
+      commandBuffer.commit()
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
@@ -402,19 +429,63 @@ internal final class MetalCommandBuffer {
 
   func waitUntilCompleted() throws(MetalError) {
     guard committed else { return }
-    #if canImport(CSerenaMetal)
-      var errBuf = [CChar](repeating: 0, count: MetalErrorBuffer.capacity)
-      let ok: Int32 = errBuf.withUnsafeMutableBufferPointer { errPtr in
-        unsafe serena_metal_cmdbuf_wait(handle.opaque, errPtr.baseAddress, errPtr.count)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      if commandBuffer.status == .committed || commandBuffer.status == .scheduled {
+        commandBuffer.waitUntilCompleted()
       }
-      guard ok != 0 else {
-        let msg = MetalErrorBuffer.decode(errBuf, fallback: "Metal command buffer execution failed")
-        throw .commandBufferFailed(msg)
+      guard commandBuffer.status != .error else {
+        throw .commandBufferFailed(
+          Self.errorMessage(
+            for: commandBuffer, fallback: "Metal command buffer execution failed"
+          )
+        )
       }
     #else
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private var isOpen: Bool {
+      commandBuffer.status == .notEnqueued || commandBuffer.status == .enqueued
+    }
+
+    private func beginPass(
+      for texture: any MTLTexture,
+      loadClear: Bool,
+      clearColor: SIMD4<Float>,
+      errorMessage: String
+    ) throws(MetalError) -> MetalRenderEncoder {
+      guard isOpen else {
+        throw .commandBufferFailed("Metal command buffer was already committed")
+      }
+      let c = Self.sanitize(clearColor)
+      let descriptor = MTLRenderPassDescriptor()
+      guard let attachment = descriptor.colorAttachments[0] else {
+        throw .commandBufferFailed(errorMessage)
+      }
+      attachment.texture = texture
+      attachment.loadAction = loadClear ? .clear : .load
+      attachment.storeAction = .store
+      attachment.clearColor = MTLClearColor(
+        red: Double(c.x),
+        green: Double(c.y),
+        blue: Double(c.z),
+        alpha: Double(c.w)
+      )
+      guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
+        throw .commandBufferFailed(errorMessage)
+      }
+      return MetalRenderEncoder(commandBuffer: self, encoder: encoder)
+    }
+
+    private static func errorMessage(
+      for commandBuffer: any MTLCommandBuffer,
+      fallback: String
+    ) -> String {
+      commandBuffer.error.map { String(describing: $0) } ?? fallback
+    }
+  #endif
 
   private static func sanitize(_ color: SIMD4<Float>) -> SIMD4<Float> {
     SIMD4(

@@ -32,8 +32,9 @@ jobs:
             use warnings;
 
             my $prefix = qr/^\s*(?:\@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|private|fileprivate)\s+)?import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?/;
-            my $forbidden = qr/${prefix}(?:AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|QuartzCore|Combine|SwiftUI|Dispatch|ObjectiveC|FoundationInternationalization|FoundationNetworking|FoundationXML)\b/;
+            my $forbidden = qr/${prefix}(?:AppKit|UIKit|CoreGraphics|CoreText|CoreAnimation|Combine|SwiftUI|Dispatch|ObjectiveC|FoundationInternationalization|FoundationNetworking|FoundationXML)\b/;
             my $metal_re = qr/${prefix}Metal\b/;
+            my $quartz_re = qr/${prefix}QuartzCore\b/;
             my $foundation_re = qr/${prefix}Foundation\b/;
 
             my @errors;
@@ -66,13 +67,21 @@ jobs:
                 }
                 if ($out =~ /^\s*#if\s+canImport\(FoundationEssentials\)\s*$/) {
                   push @stack, "fe_if";
+                } elsif ($out =~ /^\s*#if\b.*(?<!!)canImport\(Metal\)/ && $out =~ /(?<!!)canImport\(QuartzCore\)/) {
+                  push @stack, "metal_quartz_if";
                 } elsif ($out =~ /^\s*#if\b.*(?<!!)canImport\(Metal\)/) {
                   push @stack, "metal_if";
+                } elsif ($out =~ /^\s*#if\b.*(?<!!)canImport\(QuartzCore\)/) {
+                  push @stack, "quartz_if";
                 } elsif ($out =~ /^\s*#if\b/) {
                   push @stack, "other";
                 } elsif ($out =~ /^\s*#elseif\b/ && @stack) {
-                  if ($out =~ /^\s*#elseif\b.*(?<!!)canImport\(Metal\)/) {
+                  if ($out =~ /^\s*#elseif\b.*(?<!!)canImport\(Metal\)/ && $out =~ /(?<!!)canImport\(QuartzCore\)/) {
+                    $stack[-1] = "metal_quartz_if";
+                  } elsif ($out =~ /^\s*#elseif\b.*(?<!!)canImport\(Metal\)/) {
                     $stack[-1] = "metal_if";
+                  } elsif ($out =~ /^\s*#elseif\b.*(?<!!)canImport\(QuartzCore\)/) {
+                    $stack[-1] = "quartz_if";
                   } elsif ($out =~ /^\s*#elseif\s+canImport\(FoundationEssentials\)\s*$/) {
                     $stack[-1] = "fe_if";
                   } else {
@@ -88,9 +97,15 @@ jobs:
                   push @errors, "$rel:$lineno: forbidden legacy framework import: $trimmed";
                 }
                 if ($out =~ $metal_re) {
-                  my $has_metal = grep { $_ eq "metal_if" } @stack;
+                  my $has_metal = grep { $_ eq "metal_if" || $_ eq "metal_quartz_if" } @stack;
                   if ($rel !~ m{^Sources/SerenaMetal/} || !$has_metal) {
                     push @errors, "$rel:$lineno: import Metal is restricted to Sources/SerenaMetal/ behind #if canImport(Metal)";
+                  }
+                }
+                if ($out =~ $quartz_re) {
+                  my $has_quartz = grep { $_ eq "quartz_if" || $_ eq "metal_quartz_if" } @stack;
+                  if ($rel !~ m{^Sources/SerenaMetal/} || !$has_quartz) {
+                    push @errors, "$rel:$lineno: import QuartzCore is restricted to Sources/SerenaMetal/ behind #if canImport(QuartzCore)";
                   }
                 }
                 if ($out =~ $foundation_re) {

@@ -1,13 +1,10 @@
 private import SerenaCore
+private import SystemPackage
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
 #endif
 
 /// Typed errors thrown by `POSIXFileIO` on file open, read, write, path, or UTF-8 decode failures.
@@ -37,7 +34,7 @@ public enum FileIOError: Error, Sendable, Equatable, CustomStringConvertible {
   }
 }
 
-/// Snapshot of POSIX `stat` file metadata returned by `POSIXFileIO.fileStat(at:)`.
+/// Snapshot of file modification metadata returned by `POSIXFileIO.fileStat(at:)`.
 @frozen
 public struct POSIXFileStat: BitwiseCopyable, Sendable, Equatable {
   public let modificationTime: Double
@@ -49,9 +46,8 @@ public struct POSIXFileStat: BitwiseCopyable, Sendable, Equatable {
   }
 }
 
-/// Cross-platform `@safe` POSIX file I/O (`open`/`read`/`write`/`close`/`stat`/`unlink`) over
-/// `Darwin`, `Glibc`, `Musl`, and `Android` with zero `Foundation` dependency.
-@safe
+/// Cross-platform file I/O helpers backed by `SystemPackage.FilePath` and
+/// `FoundationEssentials.FileManager` / `Data`.
 public enum POSIXFileIO {
   /// Returns `true` when `path` is non-empty and free of embedded NUL bytes.
   public static func isValidPath(_ path: String) -> Bool {
@@ -63,17 +59,12 @@ public enum POSIXFileIO {
     guard Self.isValidPath(path) else {
       throw .invalidPath(path: path)
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let fd = try Self.openForRead(path: path)
-      defer {
-        _ = close(fd)
-      }
-      return try Self.readAll(fd: fd, path: path)
-    #elseif os(Windows)
-      return try Self.windowsReadBytes(at: path)
-    #else
-      throw .unsupportedPlatform
-    #endif
+    do {
+      let data = try Data(contentsOf: URL(fileURLWithPath: path))
+      return Array(data)
+    } catch {
+      throw .openFailed(path: path, errno: Self.errorCode(from: error))
+    }
   }
 
   /// Reads and validates a UTF-8 text file at `path`.
@@ -85,33 +76,57 @@ public enum POSIXFileIO {
     return text
   }
 
-  /// Writes `bytes` to `path`, creating or truncating the file with mode `0o644`.
+  /// Atomically writes `bytes` to `path`, creating or replacing the file.
   public static func writeBytes(_ bytes: [UInt8], to path: String) throws(FileIOError) {
     guard Self.isValidPath(path) else {
       throw .invalidPath(path: path)
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let fd = try Self.openForWrite(path: path)
-      defer {
-        _ = close(fd)
-      }
-      try Self.writeAll(bytes, to: fd, path: path)
-    #elseif os(Windows)
-      try Self.windowsWriteBytes(bytes, to: path)
-    #else
-      throw .unsupportedPlatform
-    #endif
+    do {
+      try Data(bytes).write(to: URL(fileURLWithPath: path), options: .atomic)
+    } catch {
+      throw .writeFailed(path: path, errno: Self.errorCode(from: error))
+    }
   }
 
-  /// Writes UTF-8 `text` to `path`, creating or truncating the file.
+  /// Atomically writes UTF-8 `text` to `path`, creating or replacing the file.
   public static func writeUTF8(_ text: String, to path: String) throws(FileIOError) {
     try Self.writeBytes(Array(text.utf8), to: path)
   }
 
-  /// Copies all bytes from `source` to `destination`.
+  /// Streams a copy of the file at `source` to `destination` without buffering the whole file.
   public static func copyFile(from source: String, to destination: String) throws(FileIOError) {
-    let bytes = try Self.readBytes(at: source)
-    try Self.writeBytes(bytes, to: destination)
+    guard Self.isValidPath(source) else {
+      throw .invalidPath(path: source)
+    }
+    guard Self.isValidPath(destination) else {
+      throw .invalidPath(path: destination)
+    }
+    let resolvedSource = URL(fileURLWithPath: source).resolvingSymlinksInPath().path
+    let resolvedDest = URL(fileURLWithPath: destination).resolvingSymlinksInPath().path
+    guard FileManager.default.fileExists(atPath: resolvedSource) else {
+      throw .openFailed(path: source, errno: 2)
+    }
+    if resolvedSource == resolvedDest {
+      return
+    }
+    do {
+      if (try? FileManager.default.attributesOfItem(atPath: destination)) != nil {
+        let token = UInt32.random(in: 1...999_999)
+        let staging = "\(destination).tmp-\(Self.currentProcessID())-\(token)"
+        try FileManager.default.copyItem(atPath: resolvedSource, toPath: staging)
+        do {
+          try FileManager.default.removeItem(atPath: destination)
+          try FileManager.default.moveItem(atPath: staging, toPath: destination)
+        } catch {
+          try? FileManager.default.removeItem(atPath: staging)
+          throw error
+        }
+      } else {
+        try FileManager.default.copyItem(atPath: resolvedSource, toPath: destination)
+      }
+    } catch {
+      throw .writeFailed(path: destination, errno: Self.errorCode(from: error))
+    }
   }
 
   /// Returns `true` if a filesystem entry exists at `path`.
@@ -119,15 +134,7 @@ public enum POSIXFileIO {
     guard Self.isValidPath(path) else {
       return false
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return path.withCString { cPath in
-        unsafe access(cPath, F_OK) == 0
-      }
-    #elseif os(Windows)
-      return Self.windowsFileExists(at: path)
-    #else
-      return false
-    #endif
+    return FileManager.default.fileExists(atPath: path)
   }
 
   /// Returns `true` if `path` resolves to an existing executable regular file.
@@ -135,49 +142,39 @@ public enum POSIXFileIO {
     guard Self.isValidPath(path) else {
       return false
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var info = stat()
-      let status = path.withCString { cPath in
-        unsafe stat(cPath, &info)
-      }
-      guard status == 0 && (info.st_mode & S_IFMT) == S_IFREG else {
-        return false
-      }
-      return path.withCString { cPath in
-        unsafe access(cPath, X_OK) == 0
-      }
-    #elseif os(Windows)
-      return Self.windowsIsExecutableFile(at: path)
-    #else
+    let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    guard
+      let attrs = try? FileManager.default.attributesOfItem(atPath: resolved),
+      (attrs[.type] as? FileAttributeType) == .typeRegular
+    else {
       return false
+    }
+    #if os(Windows)
+      let lower = resolved.lowercasedASCII()
+      return lower.hasSuffix(".exe") || lower.hasSuffix(".bat")
+        || lower.hasSuffix(".cmd") || lower.hasSuffix(".com")
+    #else
+      return FileManager.default.isExecutableFile(atPath: resolved)
     #endif
   }
 
-  /// Returns high-resolution modification time (seconds since Unix epoch) and byte size via `stat`.
+  /// Returns high-resolution modification time (seconds since Unix epoch) and byte size.
   public static func fileStat(at path: String) -> POSIXFileStat? {
     guard Self.isValidPath(path) else {
       return nil
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var info = stat()
-      let status = path.withCString { cPath in
-        unsafe stat(cPath, &info)
-      }
-      guard status == 0 else {
-        return nil
-      }
-      let mtime: Double
-      #if canImport(Darwin)
-        mtime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) * 1e-9
-      #else
-        mtime = Double(info.st_mtim.tv_sec) + Double(info.st_mtim.tv_nsec) * 1e-9
-      #endif
-      return POSIXFileStat(modificationTime: mtime, size: Int64(info.st_size))
-    #elseif os(Windows)
-      return Self.windowsFileStat(at: path)
-    #else
+    let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved) else {
       return nil
-    #endif
+    }
+    guard (attrs[.type] as? FileAttributeType) != .typeSymbolicLink else {
+      return nil
+    }
+    guard let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 else {
+      return nil
+    }
+    let size = Self.extractInt64(attrs[.size]) ?? 0
+    return POSIXFileStat(modificationTime: mtime, size: size)
   }
 
   /// Returns the file's modification timestamp in seconds since Unix epoch, or `nil` if absent.
@@ -185,21 +182,21 @@ public enum POSIXFileIO {
     Self.fileStat(at: path)?.modificationTime
   }
 
-  /// Unlinks the file at `path` if it exists; returns `true` when an entry was removed.
+  /// Removes the entry at `path` if it exists; returns `true` when an entry was removed.
   @discardableResult
   public static func removeIfExists(at path: String) -> Bool {
     guard Self.isValidPath(path) else {
       return false
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return path.withCString { cPath in
-        unsafe unlink(cPath) == 0
-      }
-    #elseif os(Windows)
-      return Self.windowsRemoveIfExists(at: path)
-    #else
+    guard (try? FileManager.default.attributesOfItem(atPath: path)) != nil else {
       return false
-    #endif
+    }
+    do {
+      try FileManager.default.removeItem(atPath: path)
+      return true
+    } catch {
+      return false
+    }
   }
 
   /// Reads a process environment variable by `name`, returning `nil` if unset or invalid.
@@ -208,114 +205,48 @@ public enum POSIXFileIO {
   }
 
   /// Returns the platform temporary directory path without a trailing separator
-  /// (except drive roots).
+  /// (except drive roots), honoring `TMPDIR`, `TEMP`, and `TMP`.
   public static var temporaryDirectory: String {
-    #if os(Windows)
-      return Self.windowsTemporaryDirectory()
-    #else
-      return "/tmp"
-    #endif
+    var path = FileManager.default.temporaryDirectory.path
+    while path.count > 1 && (path.hasSuffix("/") || path.hasSuffix("\\")) {
+      #if os(Windows)
+        if path.count == 3 && path.utf8.dropFirst().first == 0x3A {
+          break
+        }
+      #endif
+      path.removeLast()
+    }
+    return FilePath(path).lexicallyNormalized().string
   }
 
-  /// Returns the current process ID (or `0` on unsupported targets).
+  /// Returns the current process ID.
   internal static func currentProcessID() -> Int32 {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return Int32(getpid())
-    #elseif os(Windows)
-      return Self.windowsCurrentProcessID()
-    #else
-      return 0
-    #endif
+    ProcessInfo.processInfo.processIdentifier
   }
-}
 
-extension POSIXFileIO {
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func currentErrno() -> Int32 {
-      errno
+  internal static func extractInt64(_ raw: Any?) -> Int64? {
+    if let value = raw as? any BinaryInteger {
+      return Int64(clamping: value)
     }
+    if let value = raw as? Int64 {
+      return value
+    }
+    if let value = raw as? UInt64 {
+      return Int64(clamping: value)
+    }
+    if let value = raw as? Int {
+      return Int64(value)
+    }
+    if let value = raw as? UInt {
+      return Int64(clamping: value)
+    }
+    return nil
+  }
 
-    private static func openForRead(path: String) throws(FileIOError) -> Int32 {
-      let flags = O_RDONLY | O_CLOEXEC
-      while true {
-        let fd = path.withCString { cPath in
-          unsafe open(cPath, flags)
-        }
-        if fd >= 0 {
-          return fd
-        }
-        let err = Self.currentErrno()
-        if err == EINTR {
-          continue
-        }
-        throw .openFailed(path: path, errno: err)
-      }
+  private static func errorCode(from error: any Error) -> Int32 {
+    if let cocoa = error as? CocoaError {
+      return Int32(cocoa.code.rawValue)
     }
-
-    private static func openForWrite(path: String) throws(FileIOError) -> Int32 {
-      let flags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
-      while true {
-        let fd = path.withCString { cPath in
-          unsafe open(cPath, flags, mode_t(0o644))
-        }
-        if fd >= 0 {
-          return fd
-        }
-        let err = Self.currentErrno()
-        if err == EINTR {
-          continue
-        }
-        throw .openFailed(path: path, errno: err)
-      }
-    }
-
-    private static func readAll(fd: Int32, path: String) throws(FileIOError) -> [UInt8] {
-      var result: [UInt8] = []
-      var scratch = [UInt8](repeating: 0, count: 16_384)
-      while true {
-        let count: Int = scratch.withUnsafeMutableBytes { rawBuffer in
-          guard let base = rawBuffer.baseAddress else { return 0 }
-          return unsafe read(fd, base, rawBuffer.count)
-        }
-        if count > 0 {
-          result.append(contentsOf: scratch[0..<count])
-        } else if count == 0 {
-          return result
-        } else {
-          let err = Self.currentErrno()
-          if err == EINTR {
-            continue
-          }
-          throw .readFailed(path: path, errno: err)
-        }
-      }
-    }
-
-    private static func writeAll(
-      _ bytes: [UInt8],
-      to fd: Int32,
-      path: String
-    ) throws(FileIOError) {
-      guard !bytes.isEmpty else { return }
-      var written = 0
-      while written < bytes.count {
-        let step: Int = bytes.withUnsafeBytes { rawBuffer in
-          guard let base = rawBuffer.baseAddress else { return 0 }
-          let ptr = unsafe base.advanced(by: written)
-          return unsafe write(fd, ptr, bytes.count - written)
-        }
-        if step > 0 {
-          written += step
-        } else if step == 0 {
-          throw .writeFailed(path: path, errno: EIO)
-        } else {
-          let err = Self.currentErrno()
-          if err == EINTR {
-            continue
-          }
-          throw .writeFailed(path: path, errno: err)
-        }
-      }
-    }
-  #endif
+    return -1
+  }
 }

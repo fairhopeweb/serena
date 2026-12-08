@@ -53,7 +53,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains ship the required `Synchronization`, `Observation`, `Span`, and `UniqueArray` standard library APIs directly without OS-version floors, so this manifest builds unmodified on macOS, Linux, and Windows.
 
-Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaMacros`, `SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
+Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
 
 ### 3. Write `Sources/HelloSerena/HelloSerena.swift`
 
@@ -298,7 +298,7 @@ Serena enforces strict cross-platform import hygiene across `Sources/` and `Exam
   ```
 
   This links pure-Swift `FoundationEssentials` on Linux, Windows, Android, and Wasm with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`, while linking OS `Foundation` on macOS and iOS.
-- **`SerenaMetal` isolation**: Native Swift `import Metal` is permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)`. Objective-C Metal and `CAMetalLayer` interop lives in `CSerenaMetal`, and macOS trackpad scroll interop lives in `CSerenaMacScroll`.
+- **`SerenaMetal` isolation**: Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) are permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`. macOS trackpad scroll interop lives in `CSerenaMacScroll`.
 
 ### Realistic release binary sizes
 
@@ -308,10 +308,10 @@ Executable size depends on which Serena products your target imports and whether
 | --- | --- | --- | --- |
 | Embedded typography (`CSerenaFonts`) | ~1.35 MB | ~1.35 MB | Inter Regular/Bold (~813 KB) + JetBrains Mono Regular/Bold (~538 KB) embedded via C23 `#embed` |
 | `BundledWGPU` static contribution (`libwgpu_native.a`) | ~6.8 MB | ~5.7 MB | Dead-stripped from 34 MB archive (Linux/Windows default, opt-in on macOS) |
-| Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links `Serena`, `SerenaTooling`, `SerenaInspector` (`SwiftNIO`), `SerenaMacros`, `Subprocess`, static `SDL3`, `accesskit-c`, and fonts |
+| Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links `Serena`, `SerenaTooling`, `SerenaInspector` (`SwiftNIO`), `Subprocess`, static `SDL3`, `accesskit-c`, and fonts |
 | `serena-bench` (macOS `arm64`, `SerenaMetal`) | 22 MB | 14 MB | Links `SerenaPerf`, `Serena`, static `SDL3`, `accesskit-c`, and fonts |
 
-Because the slim `Serena` umbrella excludes `SerenaMacros`, `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Add `SerenaTooling`, `SerenaInspector`, or `SerenaMacros` only to targets that embed `SerenaAppRunner`, the live JSON-RPC inspector, or compile-time macros.
+Because the slim `Serena` umbrella excludes `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Add `SerenaTooling` or `SerenaInspector` only to targets that embed `SerenaAppRunner` or the live JSON-RPC inspector.
 
 ## Packaging for end users (`swift package serena`)
 

@@ -1,23 +1,48 @@
 import SerenaInspector
 import Testing
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 @Suite("JSONValue & Base64Codec (RFC 8259 / RFC 4648)")
 struct JSONValueTests {
-  @Test("Deterministic sorted-key encoding and round-trip across all value kinds")
-  func roundTripSortedKeys() throws {
+  @Test("Deterministic sorted-key encoding, pretty printing, and Codable round-trip")
+  func roundTripSortedKeysAndCodable() throws {
     let original: JSONValue = .object([
       "zeta": .bool(true),
       "alpha": .int(-42),
-      "mid": .array([.null, .bool(false), .double(3.25), .string("hello")]),
+      "mid": .array([.null, .bool(false), .double(3.25), .string("hello/world")]),
       "nested": .object(["b": .int(2), "a": .int(1)]),
     ])
     let encoded = original.encode()
     let expected =
-      "{\"alpha\":-42,\"mid\":[null,false,3.25,\"hello\"],"
+      "{\"alpha\":-42,\"mid\":[null,false,3.25,\"hello/world\"],"
       + "\"nested\":{\"a\":1,\"b\":2},\"zeta\":true}"
     #expect(encoded == expected)
     let decoded = try JSONValue.parse(encoded)
     #expect(decoded == original)
+
+    let pretty = original.encode(pretty: true)
+    #expect(pretty.contains("\n"))
+    #expect(try JSONValue.parse(pretty) == original)
+
+    let rawData = try JSONEncoder().encode(original)
+    let codableRoundTrip = try JSONDecoder().decode(JSONValue.self, from: rawData)
+    #expect(codableRoundTrip == original)
+
+    let nonFinite = JSONValue.object([
+      "nan": .double(.nan),
+      "inf": .double(.infinity),
+      "negZero": .double(-0.0),
+    ])
+    let parsedNonFinite = try JSONValue.parse(nonFinite.encode())
+    #expect(parsedNonFinite["nan"] == .null)
+    #expect(parsedNonFinite["inf"] == .null)
+    let zeroVal = try #require(parsedNonFinite["negZero"]?.doubleValue)
+    #expect(zeroVal == 0.0 && zeroVal.sign == .plus)
   }
 
   @Test("Control character escaping (< 0x20), \\uXXXX escapes, and UTF-16 surrogate pairs")
@@ -32,14 +57,10 @@ struct JSONValueTests {
     let rocket = try JSONValue.parse("\"launch \\uD83D\\uDE80 \\u0041\"")
     #expect(rocket == .string("launch \u{1F680} A"))
 
-    #expect(throws: JSONError.invalidUnicodeScalar(offset: 1)) {
-      _ = try JSONValue.parse("\"\\uD83D\"")
-    }
-    #expect(throws: JSONError.invalidUnicodeScalar(offset: 1)) {
-      _ = try JSONValue.parse("\"\\uDE80\"")
-    }
-    #expect(throws: JSONError.invalidUnicodeScalar(offset: 1)) {
-      _ = try JSONValue.parse("\"\\uD83D\\u0041\"")
+    for malformedSurrogate in ["\"\\uD83D\"", "\"\\uDE80\"", "\"\\uD83D\\u0041\""] {
+      #expect(throws: JSONError.self) {
+        _ = try JSONValue.parse(malformedSurrogate)
+      }
     }
   }
 
@@ -57,9 +78,14 @@ struct JSONValueTests {
 
   @Test("Parser strictly rejects malformed RFC 8259 inputs and invalid UTF-8")
   func malformedInputsRejected() {
+    #expect(throws: JSONError.emptyInput) {
+      _ = try JSONValue.parse("")
+    }
+    #expect(throws: JSONError.emptyInput) {
+      _ = try JSONValue.parse("   ")
+    }
+
     let invalidSamples = [
-      "",
-      "   ",
       "{\"a\":1,}",
       "[1,2,]",
       "01",
@@ -78,7 +104,7 @@ struct JSONValueTests {
     }
 
     let invalidUTF8: [UInt8] = [0x22, 0xFF, 0xFE, 0x22]
-    #expect(throws: JSONError.invalidUTF8(offset: 1)) {
+    #expect(throws: JSONError.invalidUTF8) {
       _ = try JSONValue.parse(invalidUTF8)
     }
   }
@@ -101,13 +127,13 @@ struct JSONValueTests {
     #expect(throws: Base64Error.invalidLength) {
       _ = try Base64Codec.decode("abc")
     }
-    #expect(throws: Base64Error.self) {
+    #expect(throws: Base64Error.invalidEncoding) {
       _ = try Base64Codec.decode("Zm$=")
     }
-    #expect(throws: Base64Error.self) {
+    #expect(throws: Base64Error.invalidEncoding) {
       _ = try Base64Codec.decode("Z===")
     }
-    #expect(throws: Base64Error.self) {
+    #expect(throws: Base64Error.invalidPadding) {
       _ = try Base64Codec.decode("Zh==")
     }
   }

@@ -16,4 +16,8 @@ SerenaHeapStats serena_read_heap_stats(void);
 uint64_t serena_read_process_rss_bytes(void);
 void serena_black_box_u64(uint64_t value);
 
+bool serena_alloc_has_cumulative_counter(void);
+void serena_alloc_begin_cumulative_window(void);
+void serena_alloc_end_cumulative_window(uint64_t *out_count, uint64_t *out_bytes);
+
 #endif /* SERENA_CALLOC_H_ */

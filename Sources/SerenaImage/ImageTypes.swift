@@ -156,6 +156,14 @@ public enum ImageDecoder {
       return .invalidHeader("Missing PNG IHDR chunk")
     case .invalidIHDR:
       return .invalidHeader("Invalid PNG IHDR chunk")
+    case .missingPLTE:
+      return .corruptData("Missing PNG PLTE palette chunk")
+    case .invalidPLTE:
+      return .corruptData("Invalid PNG PLTE palette chunk")
+    case .invalidTRNS:
+      return .corruptData("Invalid PNG tRNS transparency chunk")
+    case .invalidPaletteIndex(let index):
+      return .corruptData("Out-of-range PNG palette index \(index)")
     case .unsupportedFormat:
       return .unsupportedFeature("Unsupported PNG color type or bit depth")
     case .truncatedChunk:

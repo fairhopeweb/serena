@@ -1,6 +1,5 @@
 import Serena
 import SerenaInspector
-import SerenaMacros
 import SerenaTooling
 
 enum ShowcaseRootView: View {
@@ -33,10 +32,26 @@ struct SerenaShowcaseApp {
 
   private static func makeScenes(knobs: InspectorKnobStore) -> [AppSceneEntry<ShowcaseRootView>] {
     let classicDescriptors: [SceneDescriptor] = [
-      DefaultShowcaseScene.serenaSceneDescriptor,
-      LightsOnShowcaseScene.serenaSceneDescriptor,
-      DarkModeShowcaseScene.serenaSceneDescriptor,
-      VirtualScrolledShowcaseScene.serenaSceneDescriptor,
+      SceneDescriptor(
+        name: "default",
+        description:
+          "Light showcase with spring toggle, glass card, live meter, and 100k virtual list"
+      ),
+      SceneDescriptor(
+        name: "lights-on",
+        description:
+          "Studio lights enabled with spring-animated switch, active hero banner, and live meter"
+      ),
+      SceneDescriptor(
+        name: "dark-mode",
+        description:
+          "Dark semantic theme highlighting frosted backdropBlur glass and OKLab contrast"
+      ),
+      SceneDescriptor(
+        name: "virtual-scrolled",
+        description:
+          "100,000-row VirtualList scrolled to row 42,000 with O(1) visible row materialization"
+      ),
     ]
     var entries = classicDescriptors.map { descriptor in
       let sceneName = descriptor.name
@@ -47,11 +62,11 @@ struct SerenaShowcaseApp {
         .classic(ShowcaseModel.preset(for: sceneName, knobStore: knobs))
       }
     }
-    let primitivesDescriptor = PrimitivesShowcaseScene.serenaSceneDescriptor
     entries.append(
       AppSceneEntry<ShowcaseRootView>(
-        name: primitivesDescriptor.name,
-        description: primitivesDescriptor.description
+        name: "primitives",
+        description:
+          "SwiftUI primitives: controls, TextEditor, SecureField, shapes, Canvas, and 1M List"
       ) {
         .primitives(PrimitivesSceneModel())
       }

@@ -241,7 +241,11 @@ struct SerenaEditHistoryIMEHTMLTests {
   func htmlXSSSafety() {
     #expect(TextEditHTML.isSafeURL("https://vercel.com/docs"))
     #expect(TextEditHTML.isSafeURL("mailto:dev@example.com"))
+    #expect(TextEditHTML.isSafeURL("tel:+15551234567"))
     #expect(TextEditHTML.isSafeURL("/relative/path"))
+    #expect(!TextEditHTML.isSafeURL("//evil.com/phish"))
+    #expect(!TextEditHTML.isSafeURL("/\\evil.com/phish"))
+    #expect(!TextEditHTML.isSafeURL("https://"))
     #expect(!TextEditHTML.isSafeURL("javascript:alert(1)"))
     #expect(!TextEditHTML.isSafeURL("  JaVa\tScRiPt:alert(1)"))
     #expect(!TextEditHTML.isSafeURL("java&#x09;script:alert(1)"))

@@ -1,13 +1,9 @@
 internal import SerenaCore
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
 #endif
 
 /// Typed errors thrown when loading an on-disk SFNT font file through `FontDiscovery`.
@@ -18,21 +14,24 @@ public enum FontDiscoveryError: Error, Sendable, Equatable {
   case notRegularFile(path: String)
   case fileTooLarge(path: String, maxBytes: Int)
   case parseFailed(SFNTError)
-  case unsupportedPlatform
 }
 
-/// Bounded POSIX `opendir`/`readdir`/`closedir` + `stat` scanner discovering `.ttf` files across
-/// standard macOS, BSD, and Linux font directories with zero Foundation or CoreText dependency.
-@safe
+/// Bounded cross-platform directory scanner discovering `.ttf` files across macOS, Linux, BSD,
+/// Android, and Windows font directories using portable `FoundationEssentials` `FileManager`.
 public enum POSIXFontDirectoryScanner {
   public static let defaultMaxDepth: Int = 4
   public static let defaultMaxEntriesVisited: Int = 4_096
   public static let defaultLimit: Int = 256
   public static let maxFontFileBytes: Int = 64 * 1_024 * 1_024
 
-  private struct DirectoryIdentity: Hashable {
-    let dev: UInt64
-    let ino: UInt64
+  private enum DirectoryIdentity: Hashable {
+    case fileID(dev: UInt64, ino: UInt64)
+    case canonicalPath(String)
+  }
+
+  private enum EntryKind {
+    case regularFile
+    case directory(DirectoryIdentity)
   }
 
   /// Standard OS font directories for the active platform.
@@ -42,6 +41,14 @@ public enum POSIXFontDirectoryScanner {
       dirs = ["/System/Library/Fonts", "/Library/Fonts"]
       if let home = SerenaConfiguration.environmentVariable("HOME"), isValidPath(home) {
         dirs.append("\(home)/Library/Fonts")
+      }
+    #elseif os(Windows)
+      let winDir = SerenaConfiguration.environmentVariable("WINDIR") ?? "C:\\Windows"
+      dirs = isValidPath(winDir) ? ["\(winDir)\\Fonts"] : ["C:\\Windows\\Fonts"]
+      if let localAppData = SerenaConfiguration.environmentVariable("LOCALAPPDATA"),
+        isValidPath(localAppData)
+      {
+        dirs.append("\(localAppData)\\Microsoft\\Windows\\Fonts")
       }
     #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
       dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
@@ -69,217 +76,166 @@ public enum POSIXFontDirectoryScanner {
     let clampedLimit = max(limit, 0)
     guard clampedLimit > 0 else { return [] }
 
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let clampedDepth = min(max(maxDepth, 0), 16)
-      let clampedEntries = min(max(maxEntries, 1), 65_536)
-      var results: [String] = []
-      var visitedDirs: Set<DirectoryIdentity> = []
-      var stack: [(path: String, depth: Int)] = []
-      var entriesVisited = 0
+    let clampedDepth = min(max(maxDepth, 0), 16)
+    let clampedEntries = min(max(maxEntries, 1), 65_536)
+    var results: [String] = []
+    var visitedDirs: Set<DirectoryIdentity> = []
+    var stack: [(path: String, depth: Int)] = []
+    var entriesVisited = 0
 
-      for root in directories.reversed() where isValidPath(root) {
-        if let id = directoryIdentity(at: root), visitedDirs.insert(id).inserted {
-          stack.append((root, 0))
-        }
+    for root in directories.reversed() where isValidPath(root) {
+      if case .directory(let id) = inspectEntry(at: root), visitedDirs.insert(id).inserted {
+        stack.append((root, 0))
       }
+    }
 
-      while let current = stack.popLast(),
-        results.count < clampedLimit,
-        entriesVisited < clampedEntries
-      {
-        let names = readSortedEntryNames(at: current.path, budget: clampedEntries - entriesVisited)
-        var subdirs: [String] = []
-        for name in names {
-          guard results.count < clampedLimit && entriesVisited < clampedEntries else { break }
-          entriesVisited += 1
-          let child = joinPath(current.path, name)
-          guard let kind = statEntry(at: child) else { continue }
-          switch kind {
-          case .regularFile:
-            if name.lowercased().hasSuffix(".ttf") {
-              results.append(child)
-            }
-          case .directory(let id):
-            if current.depth < clampedDepth && visitedDirs.insert(id).inserted {
-              subdirs.append(child)
-            }
+    while let current = stack.popLast(),
+      results.count < clampedLimit,
+      entriesVisited < clampedEntries
+    {
+      let names = readSortedEntryNames(at: current.path, budget: clampedEntries - entriesVisited)
+      var subdirs: [String] = []
+      for name in names {
+        guard results.count < clampedLimit && entriesVisited < clampedEntries else { break }
+        entriesVisited += 1
+        let child = joinPath(current.path, name)
+        guard let kind = inspectEntry(at: child) else { continue }
+        switch kind {
+        case .regularFile:
+          if name.lowercasedASCII().hasSuffix(".ttf") {
+            results.append(child)
+          }
+        case .directory(let id):
+          if current.depth < clampedDepth && visitedDirs.insert(id).inserted {
+            subdirs.append(child)
           }
         }
-        for sub in subdirs.reversed() {
-          stack.append((sub, current.depth + 1))
-        }
       }
-      return results
-    #else
-      return []
-    #endif
+      for sub in subdirs.reversed() {
+        stack.append((sub, current.depth + 1))
+      }
+    }
+    return results
   }
 
   /// Returns `true` when `path` resolves to an existing readable regular file.
   public static func isReadableRegularFile(at path: String) -> Bool {
     guard isValidPath(path) else { return false }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard case .regularFile = statEntry(at: path) else { return false }
-      return path.withCString { unsafe access($0, R_OK) == 0 }
-    #else
-      return false
-    #endif
+    guard case .regularFile = inspectEntry(at: path) else { return false }
+    return FileManager.default.isReadableFile(atPath: resolvePath(path))
   }
 
-  /// Reads raw bytes from a regular file at `path` using POSIX `open`/`fstat`/`read`/`close`.
+  /// Reads raw bytes from a regular file at `path` via portable `FoundationEssentials`.
   public static func readRegularFileBytes(
     at path: String,
     maxBytes: Int = maxFontFileBytes
   ) throws(FontDiscoveryError) -> [UInt8] {
     guard isValidPath(path) else { throw .invalidPath(path) }
     guard maxBytes > 0 else { throw .fileTooLarge(path: path, maxBytes: max(maxBytes, 0)) }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let fd = try openForRead(path: path)
-      defer { _ = close(fd) }
+    guard FileManager.default.fileExists(atPath: path) else {
+      throw .openFailed(path: path, errno: 2)
+    }
 
-      var info = stat()
-      guard unsafe fstat(fd, &info) == 0 else {
-        throw .readFailed(path: path, errno: errno)
-      }
-      guard (UInt32(info.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFREG) else {
-        throw .notRegularFile(path: path)
-      }
-      if Int64(info.st_size) > Int64(maxBytes) {
-        throw .fileTooLarge(path: path, maxBytes: maxBytes)
-      }
-      return try readBounded(fd: fd, path: path, maxBytes: maxBytes)
+    let resolved = resolvePath(path)
+    let attrs: [FileAttributeKey: Any]
+    do {
+      attrs = try FileManager.default.attributesOfItem(atPath: resolved)
+    } catch {
+      throw .openFailed(path: path, errno: 2)
+    }
+    guard let fileType = attrs[.type] as? FileAttributeType, fileType == .typeRegular else {
+      throw .notRegularFile(path: path)
+    }
+    if let size = extractUInt64(attrs[.size]), size > UInt64(maxBytes) {
+      throw .fileTooLarge(path: path, maxBytes: maxBytes)
+    }
+
+    let data: Data
+    do {
+      data = try Data(contentsOf: URL(fileURLWithPath: resolved))
+    } catch {
+      throw .readFailed(path: path, errno: 5)
+    }
+    if data.count > maxBytes {
+      throw .fileTooLarge(path: path, maxBytes: maxBytes)
+    }
+    return Array(data)
+  }
+
+  private static func joinPath(_ dir: String, _ name: String) -> String {
+    if dir.hasSuffix("/") || dir.hasSuffix("\\") {
+      return "\(dir)\(name)"
+    }
+    #if os(Windows)
+      let sep = dir.contains("\\") ? "\\" : "/"
+      return "\(dir)\(sep)\(name)"
     #else
-      throw .unsupportedPlatform
+      return "\(dir)/\(name)"
     #endif
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private enum EntryKind {
-      case regularFile
-      case directory(DirectoryIdentity)
-    }
+  private static func resolvePath(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+  }
 
-    private static func joinPath(_ dir: String, _ name: String) -> String {
-      dir.hasSuffix("/") ? "\(dir)\(name)" : "\(dir)/\(name)"
-    }
-
-    private static func directoryIdentity(at path: String) -> DirectoryIdentity? {
-      if case .directory(let id) = statEntry(at: path) {
-        return id
-      }
+  private static func inspectEntry(at path: String) -> EntryKind? {
+    guard FileManager.default.fileExists(atPath: path) else { return nil }
+    let resolved = resolvePath(path)
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved),
+      let fileType = attrs[.type] as? FileAttributeType
+    else {
       return nil
     }
-
-    private static func statEntry(at path: String) -> EntryKind? {
-      var info = stat()
-      let status = path.withCString { unsafe stat($0, &info) }
-      guard status == 0 else { return nil }
-      let mode = UInt32(info.st_mode) & UInt32(S_IFMT)
-      if mode == UInt32(S_IFREG) {
-        return .regularFile
+    switch fileType {
+    case .typeRegular:
+      return .regularFile
+    case .typeDirectory:
+      if let dev = extractUInt64(attrs[.systemNumber]),
+        let ino = extractUInt64(attrs[.systemFileNumber]),
+        ino != 0
+      {
+        return .directory(.fileID(dev: dev, ino: ino))
       }
-      if mode == UInt32(S_IFDIR) {
-        return .directory(
-          DirectoryIdentity(
-            dev: UInt64(truncatingIfNeeded: info.st_dev),
-            ino: UInt64(truncatingIfNeeded: info.st_ino)
-          )
-        )
-      }
+      return .directory(.canonicalPath(resolved))
+    default:
       return nil
     }
+  }
 
-    private static func readSortedEntryNames(at dirPath: String, budget: Int) -> [String] {
-      guard budget > 0 else { return [] }
-      guard let dir = dirPath.withCString({ unsafe opendir($0) }) else { return [] }
-      defer { _ = unsafe closedir(dir) }
-
-      var names: [String] = []
-      while names.count < budget, let entryPtr = unsafe readdir(dir) {
-        let name = unsafe readEntryName(entryPtr)
-        if name.isEmpty || name == "." || name == ".." {
-          continue
-        }
-        names.append(name)
-      }
-      names.sort()
-      return names
+  private static func readSortedEntryNames(at dirPath: String, budget: Int) -> [String] {
+    guard budget > 0 else { return [] }
+    guard var names = try? FileManager.default.contentsOfDirectory(atPath: dirPath) else {
+      return []
     }
-
-    private static func readEntryName(_ entryPtr: UnsafeMutablePointer<dirent>) -> String {
-      guard let nameOffset = MemoryLayout<dirent>.offset(of: \.d_name),
-        let reclenOffset = MemoryLayout<dirent>.offset(of: \.d_reclen)
-      else {
-        return ""
-      }
-      let rawBase = UnsafeRawPointer(entryPtr)
-      let reclen = Int(
-        unsafe rawBase.loadUnaligned(fromByteOffset: reclenOffset, as: UInt16.self)
-      )
-      let maxLen = max(reclen - nameOffset, 0)
-      guard maxLen > 0 else { return "" }
-      let nameBase = unsafe rawBase.advanced(by: nameOffset)
-      var bytes: [UInt8] = []
-      bytes.reserveCapacity(min(maxLen, 64))
-      for idx in 0..<maxLen {
-        let b = unsafe nameBase.load(fromByteOffset: idx, as: UInt8.self)
-        if b == 0 { break }
-        bytes.append(b)
-      }
-      return String(decoding: bytes, as: UTF8.self)
+    names.removeAll { $0.isEmpty || $0 == "." || $0 == ".." }
+    names.sort()
+    if names.count > budget {
+      names.removeSubrange(budget...)
     }
+    return names
+  }
 
-    private static func openForRead(path: String) throws(FontDiscoveryError) -> Int32 {
-      let flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK
-      while true {
-        let fd = path.withCString { unsafe open($0, flags) }
-        if fd >= 0 { return fd }
-        let code = errno
-        if code == EINTR { continue }
-        throw .openFailed(path: path, errno: code)
-      }
-    }
-
-    private static func readBounded(
-      fd: Int32,
-      path: String,
-      maxBytes: Int
-    ) throws(FontDiscoveryError) -> [UInt8] {
-      var result: [UInt8] = []
-      var scratch = [UInt8](repeating: 0, count: 16_384)
-      while true {
-        let count: Int = scratch.withUnsafeMutableBytes { rawBuffer in
-          guard let base = rawBuffer.baseAddress else { return 0 }
-          return unsafe read(fd, base, rawBuffer.count)
-        }
-        if count > 0 {
-          if count > maxBytes - result.count {
-            throw .fileTooLarge(path: path, maxBytes: maxBytes)
-          }
-          result.append(contentsOf: scratch[0..<count])
-        } else if count == 0 {
-          return result
-        } else {
-          let code = errno
-          if code == EINTR { continue }
-          throw .readFailed(path: path, errno: code)
-        }
-      }
-    }
-  #endif
+  private static func extractUInt64(_ value: Any?) -> UInt64? {
+    if let u = value as? UInt { return UInt64(u) }
+    if let u64 = value as? UInt64 { return u64 }
+    if let i = value as? Int, i >= 0 { return UInt64(i) }
+    if let i64 = value as? Int64, i64 >= 0 { return UInt64(i64) }
+    return nil
+  }
 }
 
-/// Cross-platform OS font discovery without CoreText or Foundation.
+/// Cross-platform OS font discovery without CoreText.
 ///
-/// Uses `FontconfigDynamicLoader` (`libfontconfig.so.1`) on Linux with bounded POSIX directory
-/// scanning (`POSIXFontDirectoryScanner`) across macOS, BSD, and Linux font directories.
+/// Uses `FontconfigDynamicLoader` (`libfontconfig.so.1`) when available with bounded
+/// `FoundationEssentials` directory scanning (`POSIXFontDirectoryScanner`) across macOS, Linux,
+/// BSD, Android, and Windows font directories.
 public enum FontDiscovery {
   /// Standard platform font search directories.
   public static var standardDirectories: [String] {
     POSIXFontDirectoryScanner.standardFontDirectories
   }
 
-  /// Lists up to `limit` `.ttf` font files across `directories` using bounded POSIX traversal.
+  /// Lists up to `limit` `.ttf` font files across `directories` using bounded traversal.
   public static func listSystemFontFiles(
     in directories: [String] = POSIXFontDirectoryScanner.standardFontDirectories,
     limit: Int = POSIXFontDirectoryScanner.defaultLimit,
@@ -297,7 +253,7 @@ public enum FontDiscovery {
   /// Discovers an on-disk `.ttf` path matching `family`.
   ///
   /// When searching standard directories on systems with `libfontconfig`, consults Fontconfig
-  /// first and falls back to bounded POSIX directory scanning by normalized family name.
+  /// first and falls back to bounded directory scanning by normalized family name.
   public static func discoverSystemFontPath(
     family: String,
     in directories: [String] = POSIXFontDirectoryScanner.standardFontDirectories,
@@ -310,7 +266,7 @@ public enum FontDiscovery {
     let usingStandardDirs = directories == POSIXFontDirectoryScanner.standardFontDirectories
     if usingStandardDirs,
       let fcPath = FontconfigDynamicLoader.shared.resolveFontPath(family: family),
-      fcPath.lowercased().hasSuffix(".ttf"),
+      fcPath.lowercasedASCII().hasSuffix(".ttf"),
       POSIXFontDirectoryScanner.isReadableRegularFile(at: fcPath)
     {
       return fcPath
@@ -333,7 +289,7 @@ public enum FontDiscovery {
     return prefixMatch ?? containsMatch
   }
 
-  /// Loads and parses an on-disk TrueType `.ttf` font face via POSIX `open`/`read`/`close`.
+  /// Loads and parses an on-disk TrueType `.ttf` font face.
   public static func loadFace(atPath path: String) throws(FontDiscoveryError) -> SFNTFontFace {
     let bytes = try POSIXFontDirectoryScanner.readRegularFileBytes(at: path)
     do {
@@ -357,9 +313,11 @@ public enum FontDiscovery {
   }
 
   private static func normalizedFilenameStem(of path: String) -> String {
-    let filename = path.split(separator: "/").last.map(String.init) ?? path
+    let filename =
+      path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
+      ?? path
     let stem: String
-    if filename.lowercased().hasSuffix(".ttf") {
+    if filename.lowercasedASCII().hasSuffix(".ttf") {
       stem = String(filename.dropLast(4))
     } else {
       stem = filename

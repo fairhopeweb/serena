@@ -1,7 +1,7 @@
 internal import CSerenaFonts
 import Synchronization
 
-/// Isolated `@safe` reader copying embedded C23 `#embed` font bytes out of `CSerenaFonts`.
+/// Isolated `@safe` reader exposing embedded C23 `#embed` font `rodata` directly as `Span<UInt8>`.
 @safe
 private enum EmbeddedFontBlobReader {
   enum FontKind: Sendable {
@@ -11,7 +11,19 @@ private enum EmbeddedFontBlobReader {
     case jetBrainsMonoBold
   }
 
-  static func copyBytes(for kind: FontKind) -> [UInt8] {
+  static func withFontSpan<R, E: Error>(
+    for kind: FontKind,
+    _ body: (Span<UInt8>) throws(E) -> R
+  ) throws(E) -> R {
+    guard let rodata = staticRodata(for: kind) else {
+      let emptyBuffer = unsafe UnsafeBufferPointer<UInt8>(start: nil, count: 0)
+      let empty = unsafe Span<UInt8>(_unsafeElements: emptyBuffer)
+      return try body(empty)
+    }
+    return try rodata.withSpan(body)
+  }
+
+  static func staticRodata(for kind: FontKind) -> StaticFontBlob? {
     let blob: SerenaEmbeddedFontBlob =
       switch kind {
       case .interRegular: unsafe serena_font_inter_regular()
@@ -20,9 +32,8 @@ private enum EmbeddedFontBlobReader {
       case .jetBrainsMonoBold: unsafe serena_font_jetbrains_mono_bold()
       }
     let length = unsafe blob.length
-    guard let ptr = unsafe blob.bytes, length > 0 else { return [] }
-    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: ptr, count: length)
-    return unsafe Array(buffer)
+    guard let ptr = unsafe blob.bytes, length > 0 else { return nil }
+    return unsafe StaticFontBlob(baseAddress: ptr, count: length)
   }
 }
 
@@ -36,8 +47,9 @@ private struct BundledFontCacheState: Sendable {
 /// Process-cached production TrueType fonts bundled with Serena (`Inter` v4.1 and
 /// `JetBrains Mono` v2.304, Regular & Bold).
 ///
-/// Each `.ttf` binary is parsed once on first access and cached behind a `Synchronization.Mutex`
-/// so constructing new `TextSystem` instances performs zero re-parsing and zero disk I/O.
+/// Each `.ttf` binary is parsed directly from static C23 `#embed` `rodata` via `Span<UInt8>` once
+/// on first access and cached behind a `Synchronization.Mutex` with zero startup heap copies of
+/// the raw `.ttf` blobs and zero disk I/O.
 public enum BundledFonts {
   private static let cache = Mutex(BundledFontCacheState())
 
@@ -90,12 +102,16 @@ public enum BundledFonts {
     if let existing = cache.withLock({ get($0) }) {
       return existing
     }
-    let bytes = EmbeddedFontBlobReader.copyBytes(for: kind)
-    let parsed: SFNTFontFace
+    var parsed: SFNTFontFace
     do {
-      parsed = try SFNTParser.parse(bytes)
+      parsed = try EmbeddedFontBlobReader.withFontSpan(for: kind) { span throws(SFNTError) in
+        try SFNTParser.parse(span)
+      }
     } catch {
       preconditionFailure("Bundled font '\(kind)' failed SFNT parsing: \(error)")
+    }
+    if let rodata = EmbeddedFontBlobReader.staticRodata(for: kind) {
+      parsed = parsed.attachingStaticRodata(rodata)
     }
     return cache.withLock { state in
       if let existing = get(state) {

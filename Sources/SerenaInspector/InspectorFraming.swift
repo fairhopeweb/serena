@@ -19,17 +19,17 @@ public enum InspectorFramingError: Error, Sendable, Equatable {
   case embeddedNewline
 }
 
-/// Isolated `@safe` POSIX helpers verifying `lstat`/`S_IFSOCK` before unlinking Unix socket files.
+/// Isolated `@safe` platform helpers verifying socket file type before unlinking Unix sockets.
 @safe
-internal enum POSIXSocketSupport {
-  internal enum PathKind: Sendable, Equatable {
+package enum POSIXSocketSupport {
+  package enum PathKind: Sendable, Equatable {
     case missing
     case socket
     case nonSocket
     case failed(Int32)
   }
 
-  internal static func inspectPath(_ path: String) -> PathKind {
+  package static func inspectPath(_ path: String) -> PathKind {
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       var info = stat()
       let status = path.withCString { pointer in
@@ -74,7 +74,7 @@ internal enum POSIXSocketSupport {
     #endif
   }
 
-  internal static func removeStaleSocketIfSafe(
+  package static func removeStaleSocketIfSafe(
     at path: String
   ) throws(InspectorServerError) {
     switch inspectPath(path) {
@@ -112,7 +112,7 @@ internal enum POSIXSocketSupport {
     }
   }
 
-  internal static func unlinkIfSocket(path: String) {
+  package static func unlinkIfSocket(path: String) {
     guard inspectPath(path) == .socket else { return }
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
       _ = path.withCString { pointer in

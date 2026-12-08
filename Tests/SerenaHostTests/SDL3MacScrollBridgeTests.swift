@@ -467,7 +467,9 @@ extension SDL3MacScrollBridgeTests {
     #expect(translator.lastPointerPosition == SIMD2<Float>(312.5, 428.0))
     #expect(output == [.scroll(scroll)])
   }
+}
 
+extension SDL3LiveIntegrationTests {
   @Test(
     "Dummy video driver skips macOS scroll monitor install and null NSWindow is rejected",
     .enabled(if: SDL3TestEnv.isSDL3Available)

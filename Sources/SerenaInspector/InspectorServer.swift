@@ -1,6 +1,7 @@
 public import Logging
 public import NIOCore
 public import NIOPosix
+private import SerenaCore
 public import ServiceLifecycle
 private import Synchronization
 
@@ -342,7 +343,7 @@ extension InspectorServer {
               if Task.isCancelled {
                 break
               }
-              let trimmed = Self.trimASCIIWhitespace(line)
+              let trimmed = line.trimmingASCIIWhitespace()
               if trimmed.isEmpty {
                 continue
               }
@@ -517,25 +518,5 @@ extension InspectorServer {
     if case .unixDomainSocket(let path) = transport {
       POSIXSocketSupport.unlinkIfSocket(path: path)
     }
-  }
-
-  private static func trimASCIIWhitespace(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && isASCIIWhitespace(bytes[start]) {
-      start += 1
-    }
-    while end > start && isASCIIWhitespace(bytes[end - 1]) {
-      end -= 1
-    }
-    if start == 0 && end == bytes.count {
-      return text
-    }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

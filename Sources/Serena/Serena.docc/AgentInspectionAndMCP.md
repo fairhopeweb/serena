@@ -1,6 +1,6 @@
-# Agent inspection, macros, and MCP
+# Agent inspection and MCP
 
-Inspect, drive, profile, and verify Serena applications deterministically using the opt-in `SerenaTooling`, `SerenaInspector`, and `SerenaMacros` products together with `serena dev` and the `serena mcp` stdio bridge.
+Inspect, drive, profile, and verify Serena applications deterministically using the opt-in `SerenaTooling` and `SerenaInspector` products together with `serena dev` and the `serena mcp` stdio bridge.
 
 ## Deterministic headless CLI verification
 
@@ -80,38 +80,39 @@ Example request and response over the Unix domain socket:
 {"jsonrpc":"2.0","id":1,"result":{"nodeID":"42","layoutNodeID":4,"display":"flex","availableWidth":800,"availableHeight":600,"intrinsicSize":{"width":118,"height":36},"clampedByMinMax":false,"flexDelta":0,"finalRect":{"x":341,"y":282,"width":118,"height":36},"reason":"flex item sized from intrinsic content"}}
 ```
 
-## Compile-time macros: `@SerenaKnob`, `@SerenaScene`, and `#shaderABI`
+## Registering scenes and live knobs
 
-`SerenaMacros` eliminates boilerplate when exposing scenes, live-tunable parameters, and GPU structs to the inspector and test suites:
+Expose named scenes and live-tunable parameters directly to `SerenaAppRunner` and `SerenaInspector` using plain Swift values and `SourceProvenance()`:
 
-- **`@SerenaKnob(id:min:max:label:)`**: Generates a compile-time `KnobDescriptor` peer (`static var __serenaKnob_<property>`) capturing bounds and call-site `SourceProvenance` for registration in `InspectorKnobStore`.
-- **`@SerenaScene(name:description:)`**: Generates `static var serenaSceneDescriptor: SceneDescriptor` on a `struct`, `enum`, or `class` for `SceneRegistry`, `--scene`, and `--list-scenes` discovery without platform-specific linker sections.
-- **`#shaderABI(of:expectedBytes:expectedAlignment:)`**: Produces a `ShaderABICheck` verifying Swift `MemoryLayout` size, stride, and alignment against GPU shader ABI expectations.
+- **`InspectorKnobStore`**: Registers typed float, boolean, and string knobs (`registerFloat`, `registerBool`, `registerString`) with bounds and call-site `SourceProvenance()` for live mutation via `knob.list` and `knob.set`.
+- **`AppSceneEntry` and `SceneDescriptor` / `SceneRegistry`**: Registers named scenes and descriptions with `SerenaAppRunner` for `--scene` and `--list-scenes` discovery without platform-specific linker sections.
 
 ```swift
 import Serena
 import SerenaInspector
-import SerenaMacros
+import SerenaTooling
 
 struct PanelKnobs: Sendable {
-  @SerenaKnob(id: "panel.radius", min: 4, max: 28, label: "Card Radius")
+  static let cardRadiusID = "panel.radius"
   var cardRadius: Float = 12
 
   func register(into store: InspectorKnobStore) {
-    let k = Self.__serenaKnob_cardRadius
     store.registerFloat(
-      id: k.id,
+      id: Self.cardRadiusID,
       value: Double(cardRadius),
-      min: k.min,
-      max: k.max,
-      description: k.label ?? k.propertyName,
-      provenance: k.provenance
+      min: 4,
+      max: 28,
+      description: "Card Radius",
+      provenance: SourceProvenance()
     )
   }
 }
 
-@SerenaScene(name: "settings", description: "Interactive settings dashboard")
-enum SettingsScene {}
+let scenes = [
+  AppSceneEntry(name: "settings", description: "Interactive settings dashboard") {
+    SettingsView()
+  }
+]
 ```
 
 ## Live development loop with `serena dev`
@@ -132,7 +133,7 @@ Run `swift package --allow-writing-to-package-directory serena dev` (or `serena 
 | `serena_capture_png` | `capture.png` | Capture a base64-encoded RGBA8 PNG screenshot |
 | `serena_action_invoke` | `action.invoke` | Invoke a semantic accessibility action by `key` or `nodeID` |
 | `serena_input_dispatch` | `input.dispatch` | Dispatch synthetic `click`, `move`, `key`, or `scroll` events |
-| `serena_knob_list` | `knob.list` | List registered `@SerenaKnob` entries, bounds, and provenance |
+| `serena_knob_list` | `knob.list` | List registered `InspectorKnobStore` entries, bounds, and provenance |
 | `serena_knob_set` | `knob.set` | Mutate a live knob by `id` and invalidate subtrees |
 | `serena_layout_explain` | `layout.explain` | Explain layout sizing and constraints for a `key` or `nodeID` |
 | `serena_pick_pixel` | `pick.pixel` | Hit-test logical `(x, y)` coordinates in paint order |

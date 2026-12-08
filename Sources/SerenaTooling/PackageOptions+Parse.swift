@@ -1,4 +1,5 @@
 public import ArgumentParser
+private import SerenaCore
 
 /// `ArgumentParser` option group for `serena package`.
 public struct PackageCLIOptions: ParsableArguments, Sendable {
@@ -237,7 +238,7 @@ extension PackageOptions {
     _ value: String,
     field: String
   ) throws(PackageError) {
-    let trimmed = Self.trimASCIIWhitespace(value)
+    let trimmed = value.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else {
       throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
     }
@@ -333,7 +334,7 @@ extension PackageOptions {
 
   /// Validates a filesystem path against empty strings, leading '-', and control characters.
   public static func validateFilePath(_ path: String, field: String) throws(PackageError) {
-    let trimmed = Self.trimASCIIWhitespace(path)
+    let trimmed = path.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else {
       throw .invalidPath(field: field, path: path, reason: "must not be empty")
     }
@@ -367,7 +368,7 @@ extension PackageOptions {
   }
 
   private static func validateSafeToken(_ value: String, field: String) throws(PackageError) {
-    let trimmed = Self.trimASCIIWhitespace(value)
+    let trimmed = value.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else {
       throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
     }
@@ -399,22 +400,5 @@ extension PackageOptions {
       return true
     }
     return false
-  }
-
-  private static func trimASCIIWhitespace(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && Self.isASCIIWhitespace(bytes[start]) {
-      start += 1
-    }
-    while end > start && Self.isASCIIWhitespace(bytes[end - 1]) {
-      end -= 1
-    }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

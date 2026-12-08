@@ -1,11 +1,11 @@
-public import Logging
-public import SerenaA11y
+internal import Logging
+internal import SerenaA11y
 private import SerenaGPU
-public import SerenaHost
-public import SerenaInspector
+internal import SerenaHost
+internal import SerenaInspector
 internal import SerenaRuntime
-public import SerenaUI
-public import ServiceLifecycle
+internal import SerenaUI
+internal import ServiceLifecycle
 
 extension LiveWindowSession {
   private struct MainThreadStartupResult: Sendable {
@@ -14,31 +14,6 @@ extension LiveWindowSession {
     let callbackTask: Task<Void, Never>?
     let workersTask: Task<Void, Never>?
     let shouldRunLoop: Bool
-  }
-
-  /// Opens a live desktop window and runs the decoupled three-lane event loop synchronously on OS
-  /// Thread 0 without entering `swift_task_asyncMainDrainQueue()` or `@MainActor`.
-  ///
-  /// All `LiveWindowHost` / SDL3 calls execute directly on the calling OS thread (Thread 0),
-  /// streaming `[HostEvent]` batches asynchronously to `@AppActor` while `@RenderActor` paces
-  /// frame presentation independently and Thread 0 reads shell controls in O(1).
-  public static func runOnMainThread<Root: View>(
-    config: LiveWindowConfig = LiveWindowConfig(),
-    knobs: InspectorKnobStore = InspectorKnobStore(),
-    controller: LiveWindowController = LiveWindowController(),
-    logger: Logger? = nil,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
-    accessKitDriver: AccessKitLiveDriver? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
-    onReady: ReadyCallback? = nil,
-    makeRoot: @escaping @UIActor () -> Root
-  ) throws -> LiveWindowStats {
-    try Self.runOnMainThreadWithHooks(
-      config: config, knobs: knobs, controller: controller, logger: logger,
-      windowFactory: windowFactory, accessKitDriver: accessKitDriver,
-      onInspectorReady: onInspectorReady, onReady: onReady,
-      onServiceGroupReady: nil, makeRoot: makeRoot
-    )
   }
 
   internal static func runOnMainThreadWithHooks<Root: View>(

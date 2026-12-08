@@ -2,6 +2,12 @@ import Testing
 
 @testable import SerenaPerf
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 @Suite("SerenaPerf", .serialized)
 struct SerenaPerfTests {
   @Test("Hard 0-alloc steady-frame CI gate holds across 120 ticks at 120 Hz")
@@ -155,7 +161,7 @@ struct SerenaPerfTests {
   }
 
   @Test("BenchmarkRunner.formatTable and formatJSON emit clean table and valid RFC 8259 JSON")
-  func benchmarkFormatters() {
+  func benchmarkFormatters() throws {
     let sampleResults = [
       BenchmarkResult(
         name: "alpha \"quoted\"\\line\n\u{0007}",
@@ -200,8 +206,15 @@ struct SerenaPerfTests {
     let json = BenchmarkRunner.formatJSON(sampleResults, allocationAudit: audit)
     #expect(validateRFC8259JSON(json))
     #expect(json.contains("\\\"quoted\\\"\\\\line\\n\\u0007"))
-    #expect(json.contains("\"allPassed\": false"))
-    #expect(json.contains("\"isZeroNetAllocation\": true"))
+
+    let decoded = try JSONDecoder().decode(DecodedBenchmarkReport.self, from: Data(json.utf8))
+    #expect(!decoded.allPassed)
+    #expect(decoded.allocationAudit?.isZeroNetAllocation == true)
+    #expect(decoded.allocationAudit?.isZeroAllocation == true)
+    #expect(decoded.benchmarks.count == 2)
+    #expect(decoded.benchmarks[0].name == sampleResults[0].name)
+    #expect(decoded.benchmarks[0].passedBudget)
+    #expect(!decoded.benchmarks[1].passedBudget)
   }
 
   @Test("Smoke runs of thousandSpringQuads, layoutSolve1000Nodes, virtualList, and coldFirstFrame")
@@ -254,6 +267,39 @@ struct SerenaPerfTests {
     #expect(clamped.name == SerenaBenchmarks.millionRowVariableListName)
     #expect(clamped.samples == 1)
   }
+}
+
+private struct DecodedAudit: Decodable {
+  let blocksDelta: Int64
+  let bytesDelta: Int64
+  let residentDelta: Int64
+  let hasBlockCounter: Bool
+  let hasByteCounter: Bool
+  let isZeroNetAllocation: Bool
+  let cumulativeAllocations: UInt64
+  let cumulativeAllocatedBytes: UInt64
+  let hasCumulativeCounter: Bool
+  let isZeroAllocation: Bool
+}
+
+private struct DecodedBench: Decodable {
+  let name: String
+  let samples: Int
+  let minMs: Double
+  let p50Ms: Double
+  let p95Ms: Double
+  let maxMs: Double
+  let residentBytes: UInt64
+  let budgetMs: Double?
+  let passedBudget: Bool
+}
+
+private struct DecodedBenchmarkReport: Decodable {
+  let residentBytes: UInt64
+  let residentMiB: Double
+  let allPassed: Bool
+  let allocationAudit: DecodedAudit?
+  let benchmarks: [DecodedBench]
 }
 
 /// Minimal strict RFC 8259 recursive-descent JSON validator (zero Foundation dependency).

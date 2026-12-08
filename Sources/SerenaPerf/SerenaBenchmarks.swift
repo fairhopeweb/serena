@@ -32,6 +32,8 @@ public enum SerenaBenchmarks {
     var scroll = makeSteadyScrollPhysics()
     var instances = UniqueArray<GPUInstance>(capacity: nodeCount * 4)
     var stagingPool = StagingPool()
+    var flushedCopies: [StagedCopy] = []
+    flushedCopies.reserveCapacity(8)
     var time = 0.0
     var frameFence: UInt64 = 0
     var checksum: UInt64 = 0
@@ -63,8 +65,8 @@ public enum SerenaBenchmarks {
       ) {
         checksum ^= UInt64(staged.byteCount)
       }
-      let copies = stagingPool.flush(fence: frameFence)
-      checksum ^= UInt64(copies.count)
+      stagingPool.flush(fence: frameFence, into: &flushedCopies)
+      checksum ^= UInt64(flushedCopies.count)
       stagingPool.retire(completedFence: frameFence)
     }
 

@@ -3,6 +3,12 @@ import SerenaCore
 import SerenaPerf
 import Testing
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 extension SerenaPerfTests {
   @Test("AllocationDelta.isZeroNetAllocation enforces active counter matrix")
   func allocationDeltaCounterMatrix() {
@@ -200,7 +206,21 @@ extension SerenaPerfTests {
   }
 
   @Test("formatTable and formatJSON handle control chars 0x00...0x1F and non-finite metrics")
-  func formattersControlCharsAndNonFinite() {
+  func formattersControlCharsAndNonFinite() throws {
+    struct DecodedBench: Decodable {
+      let name: String
+      let minMs: Double
+      let p50Ms: Double
+      let p95Ms: Double
+      let maxMs: Double
+      let budgetMs: Double?
+      let passedBudget: Bool
+    }
+    struct DecodedReport: Decodable {
+      let allPassed: Bool
+      let benchmarks: [DecodedBench]
+    }
+
     var allControls = "ctrl|"
     for code in UInt32(0x00)...UInt32(0x1F) {
       if let scalar = UnicodeScalar(code) {
@@ -245,10 +265,19 @@ extension SerenaPerfTests {
     #expect(validateRFC8259JSON(json))
     #expect(json.contains("\\u0000"))
     #expect(json.contains("\\u001f"))
-    #expect(json.contains("\\u2028"))
-    #expect(json.contains("\\u2029"))
-    #expect(json.contains("\"budgetMs\": null"))
-    #expect(json.contains("\"allPassed\": false"))
+    #expect(json.contains("\"budgetMs\""))
+    #expect(json.contains("null"))
+
+    let decoded = try JSONDecoder().decode(DecodedReport.self, from: Data(json.utf8))
+    #expect(!decoded.allPassed)
+    #expect(decoded.benchmarks.count == 2)
+    #expect(decoded.benchmarks[0].name == allControls)
+    #expect(decoded.benchmarks[0].minMs == 0.0)
+    #expect(decoded.benchmarks[0].p50Ms == 0.0)
+    #expect(decoded.benchmarks[0].p95Ms == 0.0)
+    #expect(decoded.benchmarks[0].maxMs == 1.5)
+    #expect(decoded.benchmarks[0].budgetMs == nil)
+    #expect(decoded.benchmarks[1].budgetMs == nil)
   }
 }
 

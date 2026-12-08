@@ -360,39 +360,7 @@ public struct Link: View {
   /// Validates and trims `raw`, permitting `https://`, `http://`, `mailto:`, and safe single-slash,
   /// relative, or fragment paths while rejecting dangerous schemes and control characters.
   public static func sanitizeURL(_ raw: String) -> String? {
-    let bytes = Array(raw.utf8)
-    var lo = 0
-    var hi = bytes.count
-    while lo < hi && bytes[lo] == 0x20 { lo += 1 }
-    while hi > lo && bytes[hi - 1] == 0x20 { hi -= 1 }
-    guard lo < hi else { return nil }
-    let trimmed = String(decoding: bytes[lo..<hi], as: UTF8.self)
-    for scalar in trimmed.unicodeScalars {
-      let v = scalar.value
-      if v <= 0x20 || v == 0x7F || (v >= 0x80 && v <= 0x9F) { return nil }
-    }
-    let lowered = trimmed.lowercased()
-    if lowered.hasPrefix("//") || lowered.hasPrefix("/\\") || lowered.hasPrefix("\\") { return nil }
-    let httpPrefix = lowered.hasPrefix("https://") ? 8 : (lowered.hasPrefix("http://") ? 7 : 0)
-    if httpPrefix > 0 { return Self.hasValidAuthority(trimmed, after: httpPrefix) ? trimmed : nil }
-    if lowered.hasPrefix("mailto:") { return trimmed.utf8.count > 7 ? trimmed : nil }
-    if lowered.hasPrefix("/") || lowered.hasPrefix("./") || lowered.hasPrefix("../")
-      || lowered.hasPrefix("#")
-    {
-      return trimmed
-    }
-    if let colon = lowered.firstIndex(of: ":") {
-      let prefix = lowered[..<colon]
-      if !prefix.contains("/") && !prefix.contains("?") && !prefix.contains("#") { return nil }
-    }
-    return trimmed
-  }
-
-  private static func hasValidAuthority(_ url: String, after prefixCount: Int) -> Bool {
-    guard url.utf8.count > prefixCount else { return false }
-    let rest = url[url.utf8.index(url.utf8.startIndex, offsetBy: prefixCount)...]
-    let auth = rest[..<(rest.firstIndex { $0 == "/" || $0 == "?" || $0 == "#" } ?? rest.endIndex)]
-    return auth.first.map { $0 != "@" && $0 != ":" && !auth.contains("\\") } ?? false
+    SerenaURLSanitizer.sanitize(raw)
   }
 
   @AppActor

@@ -441,6 +441,19 @@ struct SerenaInspectorEdgeCaseTests {
     await group.triggerGracefulShutdown()
     try await groupTask.value
   }
+
+  @Test(
+    "InspectorAdapterCodec.roundLayoutFloat sanitizes non-finite values and rounds to 3 decimals"
+  )
+  func encodeRectSanitizesNonFiniteAndRounds() {
+    for raw: Float in [.nan, .infinity, -.infinity, -0.0, -0.0001] {
+      let val = InspectorAdapterCodec.roundLayoutFloat(raw)
+      #expect(val == 0.0 && val.sign == .plus)
+    }
+    #expect(InspectorAdapterCodec.roundLayoutFloat(12.3456) == 12.346)
+    #expect(InspectorAdapterCodec.roundLayoutFloat(100.1254) == 100.125)
+    #expect(InspectorAdapterCodec.roundLayoutFloat(42.9999) == 43.0)
+  }
 }
 
 extension SerenaInspectorEdgeCaseTests {

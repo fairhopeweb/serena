@@ -31,7 +31,7 @@ SERENA_GPU_BACKEND=ref swift run serena-showcase --snap /tmp/ref.png --settle
 
 On macOS 27.0+ and iOS 27.0+, the `SerenaMetal` trait is enabled by default while `BundledWGPU` is disabled, reducing default macOS `serena-wgpu-deps` binary downloads to `0 bytes`.
 
-`SerenaMetal` is an internal Apple-platform target enabled by the `SerenaMetal` trait and linked automatically by `SerenaGPU`. Native Swift `import Metal` is permitted strictly inside `SerenaMetal` behind `#if canImport(Metal)`, while Objective-C Metal and `CAMetalLayer` calls live inside the isolated leaf target `CSerenaMetal` (`Sources/CSerenaMetal/serena_metal.m` on Darwin, stubbed out on non-Apple platforms). Swift sources in `SerenaMetal` wrap opaque handles in phantom-typed `@safe` wrappers (`MetalContext`, `MetalRenderer`, `MetalSurface`, `MetalPipelineCache`, `MetalResourcePool`) without importing `AppKit`, `UIKit`, `CoreGraphics`, `CoreAnimation`, `QuartzCore`, or `ObjectiveC`.
+`SerenaMetal` is an internal Apple-platform target enabled by the `SerenaMetal` trait and linked automatically by `SerenaGPU`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) live directly inside `SerenaMetal` behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`, implementing `MetalContext`, `MetalRenderer`, `MetalSurface`, `MetalPipelineCache`, and `MetalResourcePool` in pure Swift without importing `AppKit`, `UIKit`, `CoreGraphics`, `CoreAnimation`, or `ObjectiveC`.
 
 Key architectural characteristics of `SerenaMetal`:
 

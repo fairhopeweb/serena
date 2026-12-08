@@ -1,3 +1,9 @@
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 extension BenchmarkRunner {
   /// Formats `results` as an aligned GitHub-flavored Markdown / ASCII terminal table.
   public static func formatTable(_ results: [BenchmarkResult]) -> String {
@@ -26,51 +32,36 @@ extension BenchmarkRunner {
     return lines.joined(separator: "\n")
   }
 
-  /// Formats `results` as a pure-Swift RFC 8259 JSON document with zero `Foundation` dependency.
+  /// Formats `results` as a deterministic RFC 8259 JSON document.
   public static func formatJSON(_ results: [BenchmarkResult]) -> String {
     formatJSON(results, allocationAudit: nil)
   }
 
-  /// Formats `results` and an optional steady-frame `allocationAudit` as a pure-Swift RFC 8259
-  /// JSON document with zero `Foundation` dependency.
+  /// Formats `results` and an optional steady-frame `allocationAudit` as a deterministic
+  /// RFC 8259 JSON document.
   public static func formatJSON(
     _ results: [BenchmarkResult],
     allocationAudit: AllocationDelta?
   ) -> String {
     let liveRSS = AllocationGate.processRSSBytes()
     let budgetsPassed = results.allSatisfy(\.passedBudget)
-    let allocPassed = allocationAudit?.isZeroNetAllocation ?? true
-    let allPassed = budgetsPassed && allocPassed
-
-    var out = ""
-    out.reserveCapacity(256 + results.count * 220)
-    out += "{\n"
-    out += "  \"residentBytes\": \(liveRSS),\n"
-    out += "  \"residentMiB\": \(formatJSONNumber(bytesToMiB(liveRSS), places: 2)),\n"
-    out += "  \"allPassed\": \(allPassed ? "true" : "false"),\n"
-    if let audit = allocationAudit {
-      appendAllocationAuditJSON(audit, into: &out)
-    }
-    out += "  \"benchmarks\": ["
-    if results.isEmpty {
-      out += "]\n"
-    } else {
-      out += "\n"
-      for (index, result) in results.enumerated() {
-        appendResultJSON(result, isLast: index == results.count - 1, into: &out)
-      }
-      out += "  ]\n"
-    }
-    out += "}"
-    return out
+    let allocPassed = allocationAudit?.isZeroAllocation ?? true
+    let report = BenchmarkJSONReport(
+      residentBytes: liveRSS,
+      residentMiB: roundJSONNumber(bytesToMiB(liveRSS), places: 2),
+      allPassed: budgetsPassed && allocPassed,
+      allocationAudit: allocationAudit.map(AllocationAuditJSON.init),
+      benchmarks: results.map(BenchmarkJSONItem.init)
+    )
+    return encodePrettyJSON(report)
   }
 
-  /// Formats a byte count in mebibytes (`MiB`) to two decimal places without `Foundation`.
+  /// Formats a byte count in mebibytes (`MiB`) to two decimal places.
   public static func formatMiB(_ bytes: UInt64) -> String {
     formatDecimal(bytesToMiB(bytes), places: 2)
   }
 
-  /// Formats a finite `Double` with a fixed number of fractional digits without `Foundation`.
+  /// Formats a finite `Double` with a fixed number of fractional digits.
   public static func formatDecimal(_ value: Double, places: Int) -> String {
     let safePlaces = min(max(places, 0), 9)
     guard value.isFinite else {
@@ -98,44 +89,27 @@ extension BenchmarkRunner {
     return "\(sign)\(whole).\(paddedFraction)"
   }
 
-  /// Escapes `text` as a double-quoted RFC 8259 JSON string literal.
-  public static func escapeJSONString(_ text: String) -> String {
-    let hexDigits: [Character] = [
-      "0", "1", "2", "3", "4", "5", "6", "7",
-      "8", "9", "a", "b", "c", "d", "e", "f",
-    ]
-    var out = "\""
-    out.reserveCapacity(text.utf8.count + 2)
-    for scalar in text.unicodeScalars {
-      switch scalar.value {
-      case 0x22:
-        out += "\\\""
-      case 0x5C:
-        out += "\\\\"
-      case 0x08:
-        out += "\\b"
-      case 0x0C:
-        out += "\\f"
-      case 0x0A:
-        out += "\\n"
-      case 0x0D:
-        out += "\\r"
-      case 0x09:
-        out += "\\t"
-      case 0x00..<0x20:
-        let hi = Int((scalar.value >> 4) & 0xF)
-        let lo = Int(scalar.value & 0xF)
-        out += "\\u00\(hexDigits[hi])\(hexDigits[lo])"
-      case 0x2028:
-        out += "\\u2028"
-      case 0x2029:
-        out += "\\u2029"
-      default:
-        out.unicodeScalars.append(scalar)
-      }
+  internal static func encodePrettyJSON<T: Encodable>(_ value: T) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(value) else {
+      return "{}"
     }
-    out += "\""
-    return out
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  internal static func roundJSONNumber(_ value: Double, places: Int) -> Double {
+    guard value.isFinite else {
+      return 0.0
+    }
+    let safePlaces = min(max(places, 0), 9)
+    let scale = Double(powerOfTen(safePlaces))
+    let scaled = (value * scale).rounded()
+    guard scaled.isFinite else {
+      return 0.0
+    }
+    let rounded = scaled / scale
+    return rounded == 0.0 ? 0.0 : rounded
   }
 
   internal static func bytesToMiB(_ bytes: UInt64) -> Double {
@@ -174,13 +148,6 @@ extension BenchmarkRunner {
       }
     }
     return out
-  }
-
-  internal static func formatJSONNumber(_ value: Double, places: Int) -> String {
-    guard value.isFinite else {
-      return "0"
-    }
-    return formatDecimal(value, places: places)
   }
 
   private static func tableCells(for result: BenchmarkResult) -> [String] {
@@ -253,37 +220,95 @@ extension BenchmarkRunner {
     }
     return "| " + parts.joined(separator: " | ") + " |"
   }
+}
 
-  private static func appendAllocationAuditJSON(_ audit: AllocationDelta, into out: inout String) {
-    out += "  \"allocationAudit\": {\n"
-    out += "    \"blocksDelta\": \(audit.blocksDelta),\n"
-    out += "    \"bytesDelta\": \(audit.bytesDelta),\n"
-    out += "    \"residentDelta\": \(audit.residentDelta),\n"
-    out += "    \"hasBlockCounter\": \(audit.hasBlockCounter ? "true" : "false"),\n"
-    out += "    \"hasByteCounter\": \(audit.hasByteCounter ? "true" : "false"),\n"
-    out += "    \"isZeroNetAllocation\": \(audit.isZeroNetAllocation ? "true" : "false")\n"
-    out += "  },\n"
+private struct BenchmarkJSONReport: Encodable {
+  let residentBytes: UInt64
+  let residentMiB: Double
+  let allPassed: Bool
+  let allocationAudit: AllocationAuditJSON?
+  let benchmarks: [BenchmarkJSONItem]
+}
+
+private struct AllocationAuditJSON: Encodable {
+  let blocksDelta: Int64
+  let bytesDelta: Int64
+  let residentDelta: Int64
+  let hasBlockCounter: Bool
+  let hasByteCounter: Bool
+  let isZeroNetAllocation: Bool
+  let cumulativeAllocations: UInt64
+  let cumulativeAllocatedBytes: UInt64
+  let hasCumulativeCounter: Bool
+  let isZeroAllocation: Bool
+
+  init(_ audit: AllocationDelta) {
+    self.blocksDelta = audit.blocksDelta
+    self.bytesDelta = audit.bytesDelta
+    self.residentDelta = audit.residentDelta
+    self.hasBlockCounter = audit.hasBlockCounter
+    self.hasByteCounter = audit.hasByteCounter
+    self.isZeroNetAllocation = audit.isZeroNetAllocation
+    self.cumulativeAllocations = audit.cumulativeAllocations
+    self.cumulativeAllocatedBytes = audit.cumulativeAllocatedBytes
+    self.hasCumulativeCounter = audit.hasCumulativeCounter
+    self.isZeroAllocation = audit.isZeroAllocation
+  }
+}
+
+private struct BenchmarkJSONItem: Encodable {
+  let name: String
+  let samples: Int
+  let minMs: Double
+  let p50Ms: Double
+  let p95Ms: Double
+  let maxMs: Double
+  let residentBytes: UInt64
+  let budgetMs: Double?
+  let passedBudget: Bool
+
+  enum CodingKeys: String, CodingKey {
+    case name
+    case samples
+    case minMs
+    case p50Ms
+    case p95Ms
+    case maxMs
+    case residentBytes
+    case budgetMs
+    case passedBudget
   }
 
-  private static func appendResultJSON(
-    _ result: BenchmarkResult,
-    isLast: Bool,
-    into out: inout String
-  ) {
-    out += "    {\n"
-    out += "      \"name\": \(escapeJSONString(result.name)),\n"
-    out += "      \"samples\": \(result.samples),\n"
-    out += "      \"minMs\": \(formatJSONNumber(result.minMs, places: 3)),\n"
-    out += "      \"p50Ms\": \(formatJSONNumber(result.p50Ms, places: 3)),\n"
-    out += "      \"p95Ms\": \(formatJSONNumber(result.p95Ms, places: 3)),\n"
-    out += "      \"maxMs\": \(formatJSONNumber(result.maxMs, places: 3)),\n"
-    out += "      \"residentBytes\": \(result.residentBytes),\n"
+  init(_ result: BenchmarkResult) {
+    self.name = result.name
+    self.samples = result.samples
+    self.minMs = BenchmarkRunner.roundJSONNumber(result.minMs, places: 3)
+    self.p50Ms = BenchmarkRunner.roundJSONNumber(result.p50Ms, places: 3)
+    self.p95Ms = BenchmarkRunner.roundJSONNumber(result.p95Ms, places: 3)
+    self.maxMs = BenchmarkRunner.roundJSONNumber(result.maxMs, places: 3)
+    self.residentBytes = result.residentBytes
     if let budget = result.budgetMs, budget.isFinite && budget > 0.0 {
-      out += "      \"budgetMs\": \(formatJSONNumber(budget, places: 3)),\n"
+      self.budgetMs = BenchmarkRunner.roundJSONNumber(budget, places: 3)
     } else {
-      out += "      \"budgetMs\": null,\n"
+      self.budgetMs = nil
     }
-    out += "      \"passedBudget\": \(result.passedBudget ? "true" : "false")\n"
-    out += isLast ? "    }\n" : "    },\n"
+    self.passedBudget = result.passedBudget
+  }
+
+  func encode(to encoder: any Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encode(name, forKey: .name)
+    try container.encode(samples, forKey: .samples)
+    try container.encode(minMs, forKey: .minMs)
+    try container.encode(p50Ms, forKey: .p50Ms)
+    try container.encode(p95Ms, forKey: .p95Ms)
+    try container.encode(maxMs, forKey: .maxMs)
+    try container.encode(residentBytes, forKey: .residentBytes)
+    if let budgetMs {
+      try container.encode(budgetMs, forKey: .budgetMs)
+    } else {
+      try container.encodeNil(forKey: .budgetMs)
+    }
+    try container.encode(passedBudget, forKey: .passedBudget)
   }
 }

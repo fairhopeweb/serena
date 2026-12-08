@@ -54,7 +54,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
 
-The slim `Serena` umbrella product re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and builds with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Depend on `SerenaTooling` (and optionally `SerenaInspector` or `SerenaMacros`) when your target uses `SerenaAppRunner`, live JSON-RPC inspection, or compile-time macros. Shipping applications that embed `SerenaAppHost` directly without the tooling runner can depend on `Serena` alone (or narrower products such as `SerenaUI` and `SerenaKit`).
+The slim `Serena` umbrella product re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and builds with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Depend on `SerenaTooling` (and optionally `SerenaInspector`) when your target uses `SerenaAppRunner` or live JSON-RPC inspection. Shipping applications that embed `SerenaAppHost` directly without the tooling runner can depend on `Serena` alone (or narrower products such as `SerenaUI` and `SerenaKit`).
 
 ## Write your first view with SerenaAppRunner
 

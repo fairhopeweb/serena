@@ -1,13 +1,6 @@
-internal import CSerenaAlloc
+private import SerenaCore
 internal import SerenaRuntime
 private import SerenaUI
-
-@safe
-internal enum InspectorProcessMetrics {
-  static func residentBytes() -> UInt64 {
-    serena_read_process_rss_bytes()
-  }
-}
 
 internal enum InspectorPerfCodec {
   static let maxRecentLimit = 120
@@ -108,7 +101,7 @@ extension AppHostInspectorAdapter {
       recentLimit: recentLimit,
       reset: shouldReset
     )
-    let residentBytes = InspectorProcessMetrics.residentBytes()
+    let residentBytes = ProcessMetrics.residentBytes()
     return InspectorPerfCodec.encodeMetrics(
       summary: summary,
       residentBytes: residentBytes,

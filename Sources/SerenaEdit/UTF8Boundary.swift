@@ -227,28 +227,35 @@ public enum UTF8Boundary {
 
   /// Counts line breaks in `text`, treating `\r\n`, `\n`, and lone `\r` each as a single break.
   public static func lineBreakCount(in text: String) -> Int {
-    let bytes = Array(text.utf8)
-    var count = 0
-    var i = 0
-    while i < bytes.count {
-      if bytes[i] == 0x0D {
-        count += 1
-        i += (i + 1 < bytes.count && bytes[i + 1] == 0x0A) ? 2 : 1
-      } else if bytes[i] == 0x0A {
-        count += 1
-        i += 1
-      } else {
-        i += 1
-      }
-    }
-    return count
+    lineBreakCount(in: text.utf8)
   }
 
   /// Returns the 0-based paragraph index containing UTF-8 byte `offset`.
   public static func paragraphIndex(of offset: Int, in text: String) -> Int {
     let clamped = snapToGrapheme(in: text, offset: offset, roundUp: false)
     guard clamped > 0 else { return 0 }
-    return lineBreakCount(in: slice(text, range: 0..<clamped))
+    let utf8 = text.utf8
+    let endIdx = utf8.index(utf8.startIndex, offsetBy: clamped)
+    return lineBreakCount(in: utf8[..<endIdx])
+  }
+
+  private static func lineBreakCount<Bytes: Sequence<UInt8>>(in bytes: Bytes) -> Int {
+    var count = 0
+    var prevWasCR = false
+    for byte in bytes {
+      if byte == 0x0D {
+        count += 1
+        prevWasCR = true
+      } else if byte == 0x0A {
+        if !prevWasCR {
+          count += 1
+        }
+        prevWasCR = false
+      } else {
+        prevWasCR = false
+      }
+    }
+    return count
   }
 
   private static func categorize(_ ch: Character) -> CharCategory {

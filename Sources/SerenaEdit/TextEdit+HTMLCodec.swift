@@ -12,8 +12,8 @@ extension TextEditHTML {
   /// Unescapes HTML named and numeric character entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`,
   /// `&apos;`, `&#39;`, `&nbsp;`, `&#123;`, `&#x1F600;`) in guaranteed linear time.
   public static func unescape(_ html: String) -> String {
+    guard html.utf8.contains(0x26) else { return html }
     let bytes = Array(html.utf8)
-    guard bytes.contains(0x26) else { return html }
 
     var out = ""
     out.reserveCapacity(bytes.count)
@@ -45,51 +45,10 @@ extension TextEditHTML {
   }
 
   /// Returns whether `url` uses an allowlisted safe scheme (`http`, `https`, `mailto`, `tel`) or
-  /// is a relative/fragment URL. Rejects `javascript:`, `vbscript:`, `data:`, `file:`, and
-  /// whitespace/control/entity-obfuscated variants with no length-truncation bypass.
+  /// is a relative/fragment URL. Rejects `javascript:`, `vbscript:`, `data:`, `file:`,
+  /// protocol-relative (`//`), and whitespace/control/entity-obfuscated vectors.
   public static func isSafeURL(_ url: String) -> Bool {
-    let decoded = unescape(url)
-    var hasVisibleScalar = false
-    var scheme = ""
-    var schemeOverflow = false
-    var foundColon = false
-    var foundDelimiter = false
-
-    for scalar in decoded.unicodeScalars {
-      if scalar.value <= 0x20 || scalar.value == 0x7F {
-        continue
-      }
-      hasVisibleScalar = true
-      if scalar == ":" {
-        foundColon = true
-        break
-      }
-      if scalar == "/" || scalar == "?" || scalar == "#" {
-        foundDelimiter = true
-        break
-      }
-      let lowerValue =
-        (scalar.value >= 0x41 && scalar.value <= 0x5A) ? (scalar.value + 32) : scalar.value
-      let isSchemeChar =
-        (lowerValue >= 0x61 && lowerValue <= 0x7A)
-        || (lowerValue >= 0x30 && lowerValue <= 0x39)
-        || lowerValue == 0x2B || lowerValue == 0x2D || lowerValue == 0x2E
-      if !isSchemeChar {
-        return false
-      }
-      if scheme.utf8.count < 16, let lowerScalar = Unicode.Scalar(lowerValue) {
-        scheme.unicodeScalars.append(lowerScalar)
-      } else {
-        schemeOverflow = true
-      }
-    }
-
-    guard hasVisibleScalar else { return false }
-    if foundDelimiter || !foundColon {
-      return true
-    }
-    guard !schemeOverflow else { return false }
-    return scheme == "http" || scheme == "https" || scheme == "mailto" || scheme == "tel"
+    SerenaURLSanitizer.sanitize(unescape(url), allowTel: true) != nil
   }
 
   internal static func appendEscaped(_ text: String, to out: inout String) {
@@ -116,16 +75,16 @@ extension TextEditHTML {
   }
 
   internal static func decodeHighlightColor(_ raw: String) -> Color? {
-    let trimmed = raw.trimmingASCIISpaces()
+    let trimmed = raw.trimmingASCIIWhitespace()
     if trimmed.hasPrefix("#") {
       return decodeHexColor(trimmed)
     }
     let parts = trimmed.split(separator: ",")
     guard parts.count == 4,
-      let r = Float(parts[0].trimmingASCIISpaces()),
-      let g = Float(parts[1].trimmingASCIISpaces()),
-      let b = Float(parts[2].trimmingASCIISpaces()),
-      let a = Float(parts[3].trimmingASCIISpaces()),
+      let r = Float(String(parts[0]).trimmingASCIIWhitespace()),
+      let g = Float(String(parts[1]).trimmingASCIIWhitespace()),
+      let b = Float(String(parts[2]).trimmingASCIIWhitespace()),
+      let a = Float(String(parts[3]).trimmingASCIIWhitespace()),
       r.isFinite && g.isFinite && b.isFinite && a.isFinite
     else {
       return nil
@@ -233,35 +192,5 @@ extension TextEditHTML {
     (byte >= 0x30 && byte <= 0x39)
       || (byte >= 0x41 && byte <= 0x46)
       || (byte >= 0x61 && byte <= 0x66)
-  }
-}
-
-extension StringProtocol {
-  internal func trimmingASCIISpaces() -> String {
-    let bytes = Array(utf8)
-    var lo = 0
-    var hi = bytes.count
-    while lo < hi && bytes[lo] <= 0x20 {
-      lo += 1
-    }
-    while hi > lo && bytes[hi - 1] <= 0x20 {
-      hi -= 1
-    }
-    return String(decoding: bytes[lo..<hi], as: UTF8.self)
-  }
-
-  internal func lowercasedASCII() -> String {
-    var out = ""
-    out.reserveCapacity(utf8.count)
-    for scalar in unicodeScalars {
-      if scalar.value >= 0x41 && scalar.value <= 0x5A,
-        let lowered = Unicode.Scalar(scalar.value + 32)
-      {
-        out.unicodeScalars.append(lowered)
-      } else {
-        out.unicodeScalars.append(scalar)
-      }
-    }
-    return out
   }
 }

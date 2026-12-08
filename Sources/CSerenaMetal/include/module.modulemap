@@ -1,4 +1,0 @@
-module CSerenaMetal {
-    header "cserena_metal.h"
-    export *
-}

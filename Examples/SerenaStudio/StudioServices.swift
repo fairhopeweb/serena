@@ -1,4 +1,5 @@
 import Logging
+import Serena
 import Subprocess
 
 #if canImport(System)
@@ -127,7 +128,7 @@ enum StudioGitService {
     else {
       return .deterministicFixture()
     }
-    let branch = Self.trimASCII(branchRaw)
+    let branch = branchRaw.trimmingASCIIWhitespace()
     guard !branch.isEmpty else {
       return .deterministicFixture()
     }
@@ -170,7 +171,7 @@ enum StudioGitService {
       let bytes = Array(line.utf8)
       let xByte = bytes[0]
       let yByte = bytes[1]
-      let rawPath = Self.trimASCII(String(decoding: bytes[3...], as: UTF8.self))
+      let rawPath = String(decoding: bytes[3...], as: UTF8.self).trimmingASCIIWhitespace()
       let path = Self.extractDestinationPath(rawPath)
       guard !path.isEmpty else { continue }
       let status = Self.normalizeStatusCode(indexByte: xByte, worktreeByte: yByte)
@@ -199,10 +200,10 @@ enum StudioGitService {
     var commits: [StudioGitCommit] = []
     let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
     for (index, rawLine) in lines.enumerated() {
-      let line = Self.trimASCII(String(rawLine))
+      let line = String(rawLine).trimmingASCIIWhitespace()
       guard let splitIndex = line.firstIndex(of: " ") else { continue }
       let hash = String(line[..<splitIndex])
-      let summary = Self.trimASCII(String(line[line.index(after: splitIndex)...]))
+      let summary = String(line[line.index(after: splitIndex)...]).trimmingASCIIWhitespace()
       guard !hash.isEmpty else { continue }
       commits.append(
         StudioGitCommit(
@@ -257,7 +258,7 @@ enum StudioGitService {
 
   private static func resolveRepoName(topLevel: String?, fallbackPath: String) -> String {
     if let topLevel {
-      let trimmed = Self.trimASCII(topLevel)
+      let trimmed = topLevel.trimmingASCIIWhitespace()
       let candidate = Self.lastPathComponent(trimmed)
       if !candidate.isEmpty {
         return candidate
@@ -316,18 +317,5 @@ enum StudioGitService {
 
   private static func stripTrailingCR(_ text: String) -> String {
     text.hasSuffix("\r") ? String(text.dropLast()) : text
-  }
-
-  private static func trimASCII(_ text: String) -> String {
-    let bytes = Array(text.utf8)
-    var start = 0
-    var end = bytes.count
-    while start < end && Self.isASCIIWhitespace(bytes[start]) { start += 1 }
-    while end > start && Self.isASCIIWhitespace(bytes[end - 1]) { end -= 1 }
-    return String(decoding: bytes[start..<end], as: UTF8.self)
-  }
-
-  private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
-    byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 }

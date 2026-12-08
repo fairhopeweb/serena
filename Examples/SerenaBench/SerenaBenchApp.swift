@@ -42,7 +42,7 @@ struct SerenaBenchApp: AsyncParsableCommand {
       Self.printTextReport(results: results, allocationAudit: allocationAudit)
     }
 
-    if options.checkAlloc && !allocationAudit.isZeroNetAllocation {
+    if options.checkAlloc && !allocationAudit.isZeroAllocation {
       Self.logAllocationGateFailure(allocationAudit)
       return .failure
     }
@@ -64,7 +64,7 @@ struct SerenaBenchApp: AsyncParsableCommand {
     }
     if options.checkAlloc {
       let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
-      if !allocationAudit.isZeroNetAllocation {
+      if !allocationAudit.isZeroAllocation {
         Self.logAllocationGateFailure(allocationAudit)
         return .failure
       }
@@ -80,8 +80,11 @@ struct SerenaBenchApp: AsyncParsableCommand {
       metadata: [
         "blocksDelta": "\(allocationAudit.blocksDelta)",
         "bytesDelta": "\(allocationAudit.bytesDelta)",
+        "cumulativeAllocations": "\(allocationAudit.cumulativeAllocations)",
+        "cumulativeAllocatedBytes": "\(allocationAudit.cumulativeAllocatedBytes)",
         "hasBlockCounter": "\(allocationAudit.hasBlockCounter)",
         "hasByteCounter": "\(allocationAudit.hasByteCounter)",
+        "hasCumulativeCounter": "\(allocationAudit.hasCumulativeCounter)",
       ]
     )
   }
@@ -98,12 +101,14 @@ struct SerenaBenchApp: AsyncParsableCommand {
       print(BenchmarkRunner.formatTable(results))
     }
     print("")
-    let allocStatus = allocationAudit.isZeroNetAllocation ? "PASS" : "FAIL"
+    let allocStatus = allocationAudit.isZeroAllocation ? "PASS" : "FAIL"
     print(
       "Steady-frame 120 Hz allocation audit (250 nodes, 120 ticks): "
         + "\(allocStatus) "
         + "(blocksDelta=\(allocationAudit.blocksDelta), "
         + "bytesDelta=\(allocationAudit.bytesDelta), "
+        + "cumulativeAllocations=\(allocationAudit.cumulativeAllocations), "
+        + "cumulativeAllocatedBytes=\(allocationAudit.cumulativeAllocatedBytes), "
         + "hasBlockCounter=\(allocationAudit.hasBlockCounter), "
         + "hasByteCounter=\(allocationAudit.hasByteCounter))"
     )

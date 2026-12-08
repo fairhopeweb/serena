@@ -6,7 +6,7 @@ A GPU-rendered, agent-native cross-platform UI framework written in Swift 6.4+.
 
 Serena builds desktop and cross-platform graphical applications directly in Swift 6.4+ with a retained UI tree, two-actor execution (`@AppActor` and `@RenderActor`), a 128-byte instanced signed-distance-field (SDF) uber-shader, and Windfoil vector glyph outlines. Pair the slim `Serena` core UI umbrella with the opt-in `SerenaTooling` and `SerenaInspector` products to add deterministic headless screenshot capture, accessibility tree inspection, synthetic input replay, and a live Unix domain socket JSON-RPC inspector without extra instrumentation.
 
-Serena enforces Swift 6 language mode, `.strictMemorySafety()`, and `.treatAllWarnings(as: .error)` across every module. Swift sources import zero legacy Apple frameworks (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`). Portable toolchain `FoundationEssentials` is guarded as `#if canImport(FoundationEssentials) internal import FoundationEssentials #else internal import Foundation #endif` so non-Darwin platforms link pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`, while Darwin uses OS `Foundation`. Native Swift `import Metal` is permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)`. Platform C and Objective-C bridges live inside isolated internal leaf targets wrapped in `@safe` Swift interfaces.
+Serena enforces Swift 6 language mode, `.strictMemorySafety()`, and `.treatAllWarnings(as: .error)` across every module. Swift sources import zero legacy Apple frameworks (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`). Portable toolchain `FoundationEssentials` is guarded as `#if canImport(FoundationEssentials) internal import FoundationEssentials #else internal import Foundation #endif` so non-Darwin platforms link pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`, while Darwin uses OS `Foundation`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) are permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`. Platform C and Objective-C bridges live inside isolated internal leaf targets wrapped in `@safe` Swift interfaces.
 
 Default desktop builds resolve native rendering, windowing, accessibility, and bundled typography automatically through Swift Package Manager (SwiftPM) traits:
 
@@ -17,7 +17,7 @@ Default desktop builds resolve native rendering, windowing, accessibility, and b
 
 ## Consumer products and framework modules
 
-Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and compiles with zero `swift-syntax`, `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`) let targets depend on a focused layer directly, while developer tooling, live inspection, compile-time macros, and allocation benchmarks are opt-in library products (`SerenaMacros`, `SerenaInspector`, `SerenaTooling`, `SerenaPerf`).
+Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` through `SerenaKit`) and compiles with zero `swift-nio`, `swift-service-lifecycle`, or `swift-subprocess` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`) let targets depend on a focused layer directly, while developer tooling, live inspection, and allocation benchmarks are opt-in library products (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`).
 
 `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits. Serena also exports the `SerenaPlugin` SwiftPM command plugin (verb `serena`), the `serena-cli` executable, and sample/benchmark executables (`serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`).
 
@@ -50,9 +50,8 @@ Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` thr
 
 | Product | Role |
 | --- | --- |
-| `SerenaMacros` | `@SerenaKnob`, `@SerenaScene`, and `#shaderABI` macros with `KnobRegistry` and `SceneRegistry` |
 | `SerenaInspector` | Embedded `SwiftNIO` + `ServiceLifecycle` Unix domain socket and loopback TCP JSON-RPC server (`InspectorServer`, `AppHostInspectorAdapter`) |
-| `SerenaTooling` | `SerenaAppRunner`, `HeadlessSession`, `LiveWindowSession`, `CLIArgs`, `ScriptReplay`, `VideoRecorder`, `TokenPatchLoader`, `DynamicViewReloader`, and cross-platform `AppPackager` |
+| `SerenaTooling` | `SerenaAppRunner`, `SceneRegistry`, `HeadlessSession`, `LiveWindowSession`, `CLIArgs`, `ScriptReplay`, `VideoRecorder`, `TokenPatchLoader`, `DynamicViewReloader`, and cross-platform `AppPackager` |
 | `SerenaPerf` | Cross-platform heap counter `AllocationGate` enforcing zero steady-frame allocations at 120 Hz and `serena-bench` benchmark runner |
 
 ## Topics
