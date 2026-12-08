@@ -176,8 +176,10 @@ public enum AllocationGate {
     let safeWarmup = max(warmup, 0)
     let safeIterations = max(iterations, 1)
     return measurementLock.withLock { _ in
-      for _ in 0..<safeWarmup {
+      var warmupIndex = 0
+      while warmupIndex < safeWarmup {
         body()
+        warmupIndex &+= 1
       }
       // Prime any one-time OS/libc snapshot paths before taking the baseline reading.
       _ = snapshot()
@@ -186,8 +188,10 @@ public enum AllocationGate {
       if hasCumulative {
         CumulativeWindowBridge.begin()
       }
-      for _ in 0..<safeIterations {
+      var iteration = 0
+      while iteration < safeIterations {
         body()
+        iteration &+= 1
       }
       let cumulative = hasCumulative ? CumulativeWindowBridge.end() : (count: 0, bytes: 0)
       let after = snapshot()

@@ -466,7 +466,7 @@ internal enum MCPStdioSession {
           )
           return
         }
-        box.attachThreadHandleBits(unsafe UInt(bitPattern: handle))
+        box.attachThreadHandleBits(UInt(bitPattern: handle))
       }
     }
 

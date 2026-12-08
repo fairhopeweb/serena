@@ -199,6 +199,11 @@ jobs:
           SERENA_REQUIRE_GPU: "1"
         run: swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
 
+      - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
+        run: |
+          swift build -c release --product serena-bench
+          .build/release/serena-bench --samples 3 --check-alloc
+
       - name: Package standalone macOS .app via SwiftPM plugin
         run: |
           rm -rf .serena-dist

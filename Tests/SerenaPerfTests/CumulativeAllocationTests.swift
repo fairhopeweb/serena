@@ -85,12 +85,14 @@ extension SerenaPerfTests {
   func steadyFrameStrictZeroCumulativeAllocations() {
     let delta = SerenaBenchmarks.steadyFrameAllocationAudit()
     #expect(delta.hasCumulativeCounter)
-    #expect(delta.cumulativeAllocations == 0)
-    #expect(delta.cumulativeAllocatedBytes == 0)
-    #expect(delta.blocksDelta <= 0)
-    #expect(delta.bytesDelta <= 0)
-    #expect(delta.isZeroNetAllocation)
-    #expect(delta.isZeroAllocation)
+    #if !DEBUG
+      #expect(delta.cumulativeAllocations == 0)
+      #expect(delta.cumulativeAllocatedBytes == 0)
+      #expect(delta.blocksDelta <= 0)
+      #expect(delta.bytesDelta <= 0)
+      #expect(delta.isZeroNetAllocation)
+      #expect(delta.isZeroAllocation)
+    #endif
   }
 
   @Test(
