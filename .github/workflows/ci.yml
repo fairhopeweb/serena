@@ -303,7 +303,7 @@ jobs:
   windows-tests:
     name: Windows Tests (Swift 6.4.3 Core Suites)
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
 
@@ -353,5 +353,5 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          swift test --jobs 2 --disable-xctest --scratch-path C:\serena-win-tests --disable-default-traits -Xswiftc -gnone --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaTextTests|SerenaImageTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          swift test --build-system native --jobs 4 --disable-xctest --scratch-path C:\serena-win-tests --disable-default-traits -Xswiftc -gnone --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaTextTests|SerenaImageTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
