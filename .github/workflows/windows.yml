@@ -1,0 +1,177 @@
+# Manual-only Windows CI workflow (`gh workflow run windows.yml`).
+# Kept off automatic push/pull_request triggers to keep everyday CI fast and
+# control GitHub Actions Windows runner cost; run manually before releases or
+# after Windows-specific changes.
+
+name: Windows CI (Manual)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (Swift 6.4.3 + Bundled SE-0482 Deps)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Disable Windows Defender real-time scan for CI workspace
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
+      - name: Visual Studio developer environment
+        uses: compnerd/gha-setup-vsdevenv@v7
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Ensure swift.exe on PATH and verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
+              "C:\Program Files\Swift\Toolchains",
+              "C:\Library\Developer\Toolchains"
+            )
+            foreach ($root in $candidates) {
+              if (Test-Path $root) {
+                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($exe) {
+                  $dir = $exe.Directory.FullName
+                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                  $env:PATH = "$dir;$env:PATH"
+                  break
+                }
+              }
+            }
+          }
+          swift --version
+
+      - name: Build all libraries and executables (bundled SE-0482 deps)
+        run: swift build --jobs 2
+
+      - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rawBinDir = (swift build --show-bin-path | Select-Object -Last 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawBinDir)) { throw "Failed to resolve swift build --show-bin-path" }
+          $binDir = $rawBinDir.Trim()
+          $cli = Join-Path $binDir "serena-cli.exe"
+          $studio = Join-Path $binDir "serena-studio.exe"
+          $bench = Join-Path $binDir "serena-bench.exe"
+
+          Write-Host "==> serena-cli --version"
+          & $cli --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "==> serena-cli init"
+          if (Test-Path "C:\serena-win-init") { Remove-Item -Recurse -Force "C:\serena-win-init" }
+          & $cli init --name WinDemo --output C:\serena-win-init
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "C:\serena-win-init\Package.swift")) { throw "Missing scaffolded Package.swift" }
+
+          Write-Host "==> serena-studio headless render (PNG + A11y JSON)"
+          & $studio --scene diff-review --snap C:\win-studio.png --tree C:\win-studio.json --settle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Item "C:\win-studio.png").Length -lt 1000) { throw "Rendered PNG too small" }
+          if ((Get-Item "C:\win-studio.json").Length -lt 100) { throw "Tree JSON too small" }
+
+          Write-Host "==> serena-bench --samples 2"
+          & $bench --samples 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "==> serena-cli --format portable-win"
+          if (Test-Path ".serena-dist") { Remove-Item -Recurse -Force ".serena-dist" }
+          & $cli --product serena-studio --format portable-win --binary $studio --output .serena-dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem -Path ".serena-dist" -Recurse | Select-Object FullName, Length
+
+  windows-tests:
+    name: Windows Test Targets (Swift 6.4.3 Strict Compile & Link)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Disable Windows Defender real-time scan for CI workspace
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
+      - name: Visual Studio developer environment
+        uses: compnerd/gha-setup-vsdevenv@v7
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Ensure swift.exe on PATH and verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
+              "C:\Program Files\Swift\Toolchains",
+              "C:\Library\Developer\Toolchains"
+            )
+            foreach ($root in $candidates) {
+              if (Test-Path $root) {
+                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($exe) {
+                  $dir = $exe.Directory.FullName
+                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                  $env:PATH = "$dir;$env:PATH"
+                  break
+                }
+              }
+            }
+          }
+          swift --version
+
+      # Swift 6.4.3 on Windows has a `swift-frontend.exe` hang specifically inside
+      # `SerenaRuntimeTests` (observed under both `swiftbuild` and native `llbuild`), which blocks
+      # monolithic `swift test` from completing on CI. Compile all other 14 non-Metal Swift Testing
+      # targets via native `llbuild` to enforce Windows strict-memory-safety and warnings-as-errors
+      # parity across `Tests/`, while `windows` runs live Windows binaries (`serena-cli`,
+      # `serena-studio`, `serena-bench`, and `portable-win`).
+      - name: Compile Windows Swift Testing targets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $scratch = "C:\serena-win-tests"
+          $targets = @(
+            "SerenaCoreTests", "SerenaLayoutTests", "SerenaMotionTests",
+            "SerenaRenderTests", "SerenaRefTests", "SerenaTextTests",
+            "SerenaImageTests", "SerenaEditTests", "SerenaA11yTests",
+            "SerenaHostTests", "SerenaUITests", "SerenaKitTests",
+            "SerenaPerfTests", "SerenaInspectorTests"
+          )
+          foreach ($t in $targets) {
+            Write-Host "=== Building $t ==="
+            swift build --build-system native --jobs 4 --scratch-path $scratch --disable-default-traits -Xswiftc -gnone --target $t
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "All $($targets.Count) Windows Swift Testing targets built cleanly."

@@ -2,6 +2,8 @@
 
 Serena is built in disciplined, verification-gated phases. Every phase preserves three non-negotiable rules: **Swift 6.4+ strict safety** (`.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, `swift format lint --strict`), **Linux-first portability** (zero legacy Apple UI/ObjC frameworks: no `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`; portable `FoundationEssentials` is imported via `#if canImport(FoundationEssentials)` / `#else import Foundation #endif`, and native Swift `Metal` is scoped strictly to `SerenaMetal`), and **hard exit gates** proven by automated tests and visual/hardware checks.
 
+> **CI Matrix Note:** Automatic CI (`.github/workflows/ci.yml`) runs **Linux (`swift:6.4` + Lavapipe Vulkan)** and **macOS (`Xcode 27` + `SerenaMetal`)** on pushes and PRs. **Windows CI** is manual-only in `.github/workflows/windows.yml` (`gh workflow run windows.yml`) to keep everyday CI fast and control GitHub Actions Windows runner cost; trigger it manually before release milestones or after Windows-touching changes. Note that Swift 6.4.3 on Windows has an upstream `swift-frontend.exe` hang inside `SerenaRuntimeTests`, so the manual Windows test job compiles the other 14 non-Metal Swift Testing targets individually.
+
 ---
 
 ## Completed Foundation (Phases 0–4)

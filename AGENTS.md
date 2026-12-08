@@ -52,6 +52,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
     require a real GPU and fail without one (CI sets it on Lavapipe).
 - Linting uses only the toolchain's built-in `swift format` with the repo `.swift-format` config. Do not add SwiftLint or other third-party linters.
 - Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
+- **CI matrix**: Automatic CI (`.github/workflows/ci.yml`) runs **Linux (`swift:6.4`)** and **macOS (`Xcode 27`)** on `push`/`pull_request`. **Windows CI** is disabled on automatic runs to save CI latency and runner cost; run it on demand via `.github/workflows/windows.yml` (`gh workflow run windows.yml`) before releases or after Windows-specific changes.
 
 ## Architectural Invariants
 
