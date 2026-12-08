@@ -168,6 +168,23 @@ private final class SpikeMockWindowHost: LiveWindowHost, Sendable {
   }
 }
 
+private actor SpikeDedicatedShellThread {
+  nonisolated let executor: DedicatedThreadExecutor
+
+  init(name: String) {
+    self.executor = DedicatedThreadExecutor(name: name)
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> (UInt64, T) {
+    let tid = DedicatedThreadExecutor.currentThreadNumericID()
+    return (tid, try work())
+  }
+}
+
 @Suite("Declarative App & Scene Spikes", .serialized)
 struct DeclarativeAppSpikeTests {
   @Test("Spike 04: struct: App and @AppActor final class: App satisfy synchronous nonisolated main")
@@ -187,14 +204,14 @@ struct DeclarativeAppSpikeTests {
   }
 
   @Test("Spike 05: DesktopAppLauncher.run pins shell, App (@AppActor), and GPU (@RenderActor)")
-  func synchronousThreadAffinityAcrossThreeLanes() throws {
+  func synchronousThreadAffinityAcrossThreeLanes() async throws {
+    let shellThread = SpikeDedicatedShellThread(name: "test.spike.shell")
+    defer { shellThread.executor.stop() }
+
     for isClassApp in [false, true] {
       let recorder = SpikeThreadRecorder()
       SpikeSharedRecorder.current.withLock { $0 = recorder }
       defer { SpikeSharedRecorder.current.withLock { $0 = nil } }
-
-      let callerTID = DedicatedThreadExecutor.currentThreadNumericID()
-      #expect(callerTID != 0)
 
       let capturedHost = Mutex<SpikeMockWindowHost?>(nil)
       let observedRenderTID = Mutex<UInt64>(0)
@@ -213,21 +230,21 @@ struct DeclarativeAppSpikeTests {
         first.controller.requestStop()
       }
 
-      let stats: DesktopWindowStats
-      if isClassApp {
-        stats = try DesktopAppLauncher.run(
-          makeApp: { SpikeClassApp() },
-          options: options,
-          controller: controller,
-          windowFactory: { cfg in
-            let mock = SpikeMockWindowHost(config: cfg)
-            capturedHost.withLock { $0 = mock }
-            return mock
-          },
-          onWindowsReady: onReady
-        )
-      } else {
-        stats = try DesktopAppLauncher.run(
+      let (callerTID, stats): (UInt64, DesktopWindowStats) = try await shellThread.run {
+        if isClassApp {
+          return try DesktopAppLauncher.run(
+            makeApp: { SpikeClassApp() },
+            options: options,
+            controller: controller,
+            windowFactory: { cfg in
+              let mock = SpikeMockWindowHost(config: cfg)
+              capturedHost.withLock { $0 = mock }
+              return mock
+            },
+            onWindowsReady: onReady
+          )
+        }
+        return try DesktopAppLauncher.run(
           makeApp: { SpikeStructApp() },
           options: options,
           controller: controller,
@@ -240,6 +257,7 @@ struct DeclarativeAppSpikeTests {
         )
       }
 
+      #expect(callerTID != 0)
       #expect(stats.windowsOpened == 1)
       #expect(stats.framesPresented >= 1)
       let mock = try #require(capturedHost.withLock { $0 })

@@ -450,24 +450,26 @@ struct DeclarativeToolingAppTests {
   }
 
   @Test("Synchronous SerenaAppRunner.launch drives live window mode with scene metadata")
-  func synchronousLaunchLiveWindowAndContext() throws {
+  func synchronousLaunchLiveWindowAndContext() async throws {
     LaunchCaptureStore.reset()
     let seenConfig = Mutex<WindowConfig?>(nil)
     let controller = LiveWindowController()
 
-    let result = try SerenaAppRunner.launchWithHooks(
-      DemoToolingApp.self,
-      arguments: ["--enable-pro", "--workspace-tag", "win", "--window"],
-      dropExecutableName: false,
-      windowFactory: { config in
-        seenConfig.withLock { $0 = config }
-        return MockLiveWindowHost(config: config)
-      },
-      controller: controller,
-      onReady: { liveController, _ in
-        liveController.requestStop()
-      }
-    )
+    let result = try await runToolingOffCooperativePool(name: "test.tooling.live") {
+      try SerenaAppRunner.launchWithHooks(
+        DemoToolingApp.self,
+        arguments: ["--enable-pro", "--workspace-tag", "win", "--window"],
+        dropExecutableName: false,
+        windowFactory: { config in
+          seenConfig.withLock { $0 = config }
+          return MockLiveWindowHost(config: config)
+        },
+        controller: controller,
+        onReady: { liveController, _ in
+          liveController.requestStop()
+        }
+      )
+    }
 
     #expect(result.exitCode == 0)
     #expect(result.sceneName == "default")

@@ -196,10 +196,34 @@ private enum RegressionToolingFS {
 
 // MARK: - Review Blocker & Cleanup Regressions
 
+internal actor DedicatedToolingSyncThread {
+  nonisolated let executor: DedicatedThreadExecutor
+
+  init(name: String) {
+    self.executor = DedicatedThreadExecutor(name: name)
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
+    try work()
+  }
+}
+
+internal func runToolingOffCooperativePool<T: Sendable>(
+  name: String = "test.tooling.sync",
+  _ work: @escaping @Sendable () throws -> T
+) async throws -> T {
+  let thread = DedicatedToolingSyncThread(name: name)
+  defer { thread.executor.stop() }
+  return try await thread.run(work)
+}
+
 @Suite("Declarative ToolingApp Review Regressions", .serialized)
 struct DeclarativeToolingAppRegressionTests {
   @Test("Blocker 4: CleanExit.message and --help-hidden emit exact output without makeApp/summary")
-  @AppActor
   func cleanExitMessageAndHiddenHelp() async throws {
     RegressionTracker.reset()
 
@@ -210,11 +234,13 @@ struct DeclarativeToolingAppRegressionTests {
     #expect(versionRun.exitCode == 0)
     #expect(versionRun.standardOutput == "1.0.0")
 
-    let versionLaunch = try SerenaAppRunner.launch(
-      CleanExitAndLiveToolingApp.self,
-      arguments: ["--print-version"],
-      dropExecutableName: false
-    )
+    let versionLaunch = try await runToolingOffCooperativePool(name: "test.tooling.ver") {
+      try SerenaAppRunner.launch(
+        CleanExitAndLiveToolingApp.self,
+        arguments: ["--print-version"],
+        dropExecutableName: false
+      )
+    }
     #expect(versionLaunch.exitCode == 0)
     #expect(versionLaunch.standardOutput == "1.0.0")
 
@@ -247,23 +273,27 @@ struct DeclarativeToolingAppRegressionTests {
   }
 
   @Test("Synchronous launch handles --help without makeApp, --list-scenes, and skips formatSummary")
-  func synchronousLaunchHelpListScenesAndSummarySkip() throws {
+  func synchronousLaunchHelpListScenesAndSummarySkip() async throws {
     RegressionTracker.reset()
 
-    let help = try SerenaAppRunner.launch(
-      CleanExitAndLiveToolingApp.self,
-      arguments: ["--help"],
-      dropExecutableName: false
-    )
+    let help = try await runToolingOffCooperativePool(name: "test.tooling.help") {
+      try SerenaAppRunner.launch(
+        CleanExitAndLiveToolingApp.self,
+        arguments: ["--help"],
+        dropExecutableName: false
+      )
+    }
     #expect(help.exitCode == 0)
     #expect(help.standardOutput.contains("reg-tooling-app"))
     #expect(RegressionTracker.snapshot().makeAppCount == 0)
 
-    let list = try SerenaAppRunner.launch(
-      CleanExitAndLiveToolingApp.self,
-      arguments: ["--list-scenes"],
-      dropExecutableName: false
-    )
+    let list = try await runToolingOffCooperativePool(name: "test.tooling.list") {
+      try SerenaAppRunner.launch(
+        CleanExitAndLiveToolingApp.self,
+        arguments: ["--list-scenes"],
+        dropExecutableName: false
+      )
+    }
     #expect(list.exitCode == 0)
     let listJSON = try JSONValue.parse(list.standardOutput)
     let names = listJSON.arrayValue?.compactMap { $0["name"]?.stringValue }
@@ -274,11 +304,13 @@ struct DeclarativeToolingAppRegressionTests {
     #expect(afterList.lastIsLiveWindowMode == false)
     #expect(afterList.formatSummaryCount == 0)
 
-    let headless = try SerenaAppRunner.launch(
-      CleanExitAndLiveToolingApp.self,
-      arguments: ["--headless"],
-      dropExecutableName: false
-    )
+    let headless = try await runToolingOffCooperativePool(name: "test.tooling.headless") {
+      try SerenaAppRunner.launch(
+        CleanExitAndLiveToolingApp.self,
+        arguments: ["--headless"],
+        dropExecutableName: false
+      )
+    }
     #expect(headless.exitCode == 0)
     #expect(RegressionTracker.snapshot().formatSummaryCount == 0)
   }
@@ -310,7 +342,7 @@ struct DeclarativeToolingAppRegressionTests {
   }
 
   @Test("LiveWindowSession propagates .environment/.preferredTheme and honors --theme/--hot-tokens")
-  func liveWindowEnvironmentThemeAndHotTokensPrecedence() throws {
+  func liveWindowEnvironmentThemeAndHotTokensPrecedence() async throws {
     let sockDefault = RegressionToolingFS.uniquePath(prefix: "live-default", ext: "sock")
     let sockOverride = RegressionToolingFS.uniquePath(prefix: "live-override", ext: "sock")
     let tokenPath = RegressionToolingFS.uniquePath(prefix: "live-tokens", ext: "json")
@@ -327,21 +359,23 @@ struct DeclarativeToolingAppRegressionTests {
 
     let defaultLabel = Mutex<String>("")
     let defaultController = LiveWindowController()
-    let defaultResult = try SerenaAppRunner.launchWithHooks(
-      CleanExitAndLiveToolingApp.self,
-      arguments: ["--window", "--inspector-sock", sockDefault],
-      dropExecutableName: false,
-      windowFactory: { config in MockLiveWindowHost(config: config) },
-      controller: defaultController,
-      onInspectorReady: { _, _ in
-        let label = try await RegressionToolingFS.dumpLiveTreeLabel(
-          socketPath: sockDefault,
-          key: "live-probe-label"
-        )
-        defaultLabel.withLock { $0 = label }
-        defaultController.requestStop()
-      }
-    )
+    let defaultResult = try await runToolingOffCooperativePool(name: "test.tooling.envdef") {
+      try SerenaAppRunner.launchWithHooks(
+        CleanExitAndLiveToolingApp.self,
+        arguments: ["--window", "--inspector-sock", sockDefault],
+        dropExecutableName: false,
+        windowFactory: { config in MockLiveWindowHost(config: config) },
+        controller: defaultController,
+        onInspectorReady: { _, _ in
+          let label = try await RegressionToolingFS.dumpLiveTreeLabel(
+            socketPath: sockDefault,
+            key: "live-probe-label"
+          )
+          defaultLabel.withLock { $0 = label }
+          defaultController.requestStop()
+        }
+      )
+    }
     #expect(defaultResult.exitCode == 0)
     #expect(!defaultResult.appliedHotTokens)
     let capturedDefault = defaultLabel.withLock { $0 }
@@ -352,26 +386,28 @@ struct DeclarativeToolingAppRegressionTests {
 
     let overrideLabel = Mutex<String>("")
     let overrideController = LiveWindowController()
-    let overrideResult = try SerenaAppRunner.launchWithHooks(
-      CleanExitAndLiveToolingApp.self,
-      arguments: [
-        "--window",
-        "--theme", "light",
-        "--hot-tokens", tokenPath,
-        "--inspector-sock", sockOverride,
-      ],
-      dropExecutableName: false,
-      windowFactory: { config in MockLiveWindowHost(config: config) },
-      controller: overrideController,
-      onInspectorReady: { _, _ in
-        let label = try await RegressionToolingFS.dumpLiveTreeLabel(
-          socketPath: sockOverride,
-          key: "live-probe-label"
-        )
-        overrideLabel.withLock { $0 = label }
-        overrideController.requestStop()
-      }
-    )
+    let overrideResult = try await runToolingOffCooperativePool(name: "test.tooling.envovr") {
+      try SerenaAppRunner.launchWithHooks(
+        CleanExitAndLiveToolingApp.self,
+        arguments: [
+          "--window",
+          "--theme", "light",
+          "--hot-tokens", tokenPath,
+          "--inspector-sock", sockOverride,
+        ],
+        dropExecutableName: false,
+        windowFactory: { config in MockLiveWindowHost(config: config) },
+        controller: overrideController,
+        onInspectorReady: { _, _ in
+          let label = try await RegressionToolingFS.dumpLiveTreeLabel(
+            socketPath: sockOverride,
+            key: "live-probe-label"
+          )
+          overrideLabel.withLock { $0 = label }
+          overrideController.requestStop()
+        }
+      )
+    }
     #expect(overrideResult.exitCode == 0)
     #expect(overrideResult.appliedHotTokens)
     let capturedOverride = overrideLabel.withLock { $0 }

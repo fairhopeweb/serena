@@ -7,10 +7,10 @@ import Testing
 
 @testable import SerenaUI
 
-@Suite("DesktopAppLauncher & Multi-Window Loop")
+@Suite("DesktopAppLauncher & Multi-Window Loop", .serialized)
 struct DesktopWindowLoopTests {
   @Test("Single window renders initial frame, parks idle, dispatches input, and stops cleanly")
-  func singleWindowLifecycleAndIdleZeroWakeups() throws {
+  func singleWindowLifecycleAndIdleZeroWakeups() async throws {
     let mockBox = Mutex<MockDesktopWindowHost?>(nil)
     let controller = DesktopAppController()
     let options = DesktopLaunchOptions(
@@ -19,38 +19,40 @@ struct DesktopWindowLoopTests {
       enableAccessibility: false
     )
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { SingleWindowLoopApp() },
-      options: options,
-      controller: controller,
-      windowFactory: { cfg in
-        let mock = MockDesktopWindowHost(config: cfg)
-        mockBox.withLock { $0 = mock }
-        return mock
-      },
-      onWindowsReady: { handles in
-        #expect(handles.count == 1)
-        let handle = handles[0]
-        let mock = try #require(mockBox.withLock { $0 })
+    let stats = try await runOffCooperativePool(name: "test.desktop.single") {
+      try DesktopAppLauncher.run(
+        makeApp: { SingleWindowLoopApp() },
+        options: options,
+        controller: controller,
+        windowFactory: { cfg in
+          let mock = MockDesktopWindowHost(config: cfg)
+          mockBox.withLock { $0 = mock }
+          return mock
+        },
+        onWindowsReady: { handles in
+          #expect(handles.count == 1)
+          let handle = handles[0]
+          let mock = try #require(mockBox.withLock { $0 })
 
-        let enteredWait = await waitUntilDesktopCondition { mock.sawNegativeTimeoutWait }
-        #expect(enteredWait)
-        let waitsWhileIdleStart = mock.waitCallCount
-        try? await Task.sleep(for: .milliseconds(40))
-        #expect(mock.waitCallCount == waitsWhileIdleStart)
+          let enteredWait = await waitUntilDesktopCondition { mock.sawNegativeTimeoutWait }
+          #expect(enteredWait)
+          let waitsWhileIdleStart = mock.waitCallCount
+          try? await Task.sleep(for: .milliseconds(40))
+          #expect(mock.waitCallCount == waitsWhileIdleStart)
 
-        let presentedBefore = mock.presentCount
-        #expect(await clickDesktopButton(key: "tap-btn", handle: handle))
-        let updated = await waitUntilDesktopCondition {
-          let tree = await handle.appHost.semanticTree
-          return tree.nodes.values.contains { $0.key == "tap-label" && $0.label == "Clicks: 1" }
-            && mock.presentCount > presentedBefore
+          let presentedBefore = mock.presentCount
+          #expect(await clickDesktopButton(key: "tap-btn", handle: handle))
+          let updated = await waitUntilDesktopCondition {
+            let tree = await handle.appHost.semanticTree
+            return tree.nodes.values.contains { $0.key == "tap-label" && $0.label == "Clicks: 1" }
+              && mock.presentCount > presentedBefore
+          }
+          #expect(updated)
+
+          controller.requestStop()
         }
-        #expect(updated)
-
-        controller.requestStop()
-      }
-    )
+      )
+    }
 
     let mock = try #require(mockBox.withLock { $0 })
     #expect(stats.windowsOpened == 1)
@@ -62,7 +64,7 @@ struct DesktopWindowLoopTests {
   }
 
   @Test("Multi-window routes per-window input, isolates Window 1 close, and tears down in reverse")
-  func multiWindowIsolationAndReverseTeardown() throws {
+  func multiWindowIsolationAndReverseTeardown() async throws {
     let sharedWake = SharedMockQueueWake()
     let teardownLog = Mutex<[String]>([])
     let hostsByTitle = Mutex<[String: MockDesktopWindowHost]>([:])
@@ -72,32 +74,34 @@ struct DesktopWindowLoopTests {
       preferNativeWebGPU: false, visible: false, enableAccessibility: true
     )
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { MultiWindowLoopApp() },
-      options: options,
-      controller: controller,
-      windowFactory: { cfg in
-        let title = cfg.title
-        let mock = MockDesktopWindowHost(config: cfg, sharedWake: sharedWake) {
-          teardownLog.withLock { $0.append("close:\(title)") }
+    let stats = try await runOffCooperativePool(name: "test.desktop.multi") {
+      try DesktopAppLauncher.run(
+        makeApp: { MultiWindowLoopApp() },
+        options: options,
+        controller: controller,
+        windowFactory: { cfg in
+          let title = cfg.title
+          let mock = MockDesktopWindowHost(config: cfg, sharedWake: sharedWake) {
+            teardownLog.withLock { $0.append("close:\(title)") }
+          }
+          hostsByTitle.withLock { $0[title] = mock }
+          return mock
+        },
+        accessKitDriverFactory: {
+          let driver = AccessKitLiveDriver(candidatePaths: [])
+          drivers.withLock { $0.append(driver) }
+          return driver
+        },
+        onWindowsReady: { handles in
+          try await Self.driveMultiWindowScenario(
+            handles: handles,
+            hostsByTitle: hostsByTitle,
+            teardownLog: teardownLog,
+            controller: controller
+          )
         }
-        hostsByTitle.withLock { $0[title] = mock }
-        return mock
-      },
-      accessKitDriverFactory: {
-        let driver = AccessKitLiveDriver(candidatePaths: [])
-        drivers.withLock { $0.append(driver) }
-        return driver
-      },
-      onWindowsReady: { handles in
-        try await Self.driveMultiWindowScenario(
-          handles: handles,
-          hostsByTitle: hostsByTitle,
-          teardownLog: teardownLog,
-          controller: controller
-        )
-      }
-    )
+      )
+    }
 
     let mock1 = try #require(hostsByTitle.withLock { $0["Primary"] })
     let mock2 = try #require(hostsByTitle.withLock { $0["Inspector"] })
@@ -165,32 +169,34 @@ struct DesktopWindowLoopTests {
   }
 
   @Test("Duplicate default window IDs disambiguate and requestClose closes a specific window")
-  func duplicateWindowIDsAndControllerRequestClose() throws {
+  func duplicateWindowIDsAndControllerRequestClose() async throws {
     let hosts = Mutex<[MockDesktopWindowHost]>([])
     let controller = DesktopAppController()
     let options = DesktopLaunchOptions(
       preferNativeWebGPU: false, visible: false, enableAccessibility: false
     )
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { DuplicateIDWindowsApp() },
-      options: options,
-      controller: controller,
-      windowFactory: { cfg in
-        let mock = MockDesktopWindowHost(config: cfg)
-        hosts.withLock { $0.append(mock) }
-        return mock
-      },
-      onWindowsReady: { handles in
-        #expect(handles.map(\.windowID) == ["main", "main#2"])
-        controller.requestClose(windowID: "main#2")
-        let allHosts = hosts.withLock { $0 }
-        let closedSecond = await waitUntilDesktopCondition { allHosts[1].closeCount == 1 }
-        #expect(closedSecond)
-        #expect(allHosts[0].closeCount == 0)
-        controller.requestClose(windowID: "main")
-      }
-    )
+    let stats = try await runOffCooperativePool(name: "test.desktop.dupid") {
+      try DesktopAppLauncher.run(
+        makeApp: { DuplicateIDWindowsApp() },
+        options: options,
+        controller: controller,
+        windowFactory: { cfg in
+          let mock = MockDesktopWindowHost(config: cfg)
+          hosts.withLock { $0.append(mock) }
+          return mock
+        },
+        onWindowsReady: { handles in
+          #expect(handles.map(\.windowID) == ["main", "main#2"])
+          controller.requestClose(windowID: "main#2")
+          let allHosts = hosts.withLock { $0 }
+          let closedSecond = await waitUntilDesktopCondition { allHosts[1].closeCount == 1 }
+          #expect(closedSecond)
+          #expect(allHosts[0].closeCount == 0)
+          controller.requestClose(windowID: "main")
+        }
+      )
+    }
 
     #expect(stats.windowsOpened == 2)
     let allHosts = hosts.withLock { $0 }
@@ -199,7 +205,7 @@ struct DesktopWindowLoopTests {
   }
 
   @Test("3-window BufferedMultiWindowHost drains peers without pollEvents or event stranding")
-  func threeWindowBufferedPeerDrainPreventsStranding() throws {
+  func threeWindowBufferedPeerDrainPreventsStranding() async throws {
     let osQueue = SharedBufferedOSQueue()
     let hostsByTitle = Mutex<[String: BufferedMockWindowHost]>([:])
     let controller = DesktopAppController()
@@ -207,24 +213,26 @@ struct DesktopWindowLoopTests {
       preferNativeWebGPU: false, visible: false, enableAccessibility: false
     )
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { ThreeWindowLoopApp() },
-      options: options,
-      controller: controller,
-      windowFactory: { cfg in
-        let maxDrain: Int? = cfg.title == "W1" ? 1 : nil
-        let mock = BufferedMockWindowHost(
-          config: cfg, queue: osQueue, maxDrainPerCall: maxDrain
-        )
-        hostsByTitle.withLock { $0[cfg.title] = mock }
-        return mock
-      },
-      onWindowsReady: { handles in
-        try await Self.driveThreeWindowBufferedScenario(
-          handles: handles, osQueue: osQueue, hostsByTitle: hostsByTitle, controller: controller
-        )
-      }
-    )
+    let stats = try await runOffCooperativePool(name: "test.desktop.3win") {
+      try DesktopAppLauncher.run(
+        makeApp: { ThreeWindowLoopApp() },
+        options: options,
+        controller: controller,
+        windowFactory: { cfg in
+          let maxDrain: Int? = cfg.title == "W1" ? 1 : nil
+          let mock = BufferedMockWindowHost(
+            config: cfg, queue: osQueue, maxDrainPerCall: maxDrain
+          )
+          hostsByTitle.withLock { $0[cfg.title] = mock }
+          return mock
+        },
+        onWindowsReady: { handles in
+          try await Self.driveThreeWindowBufferedScenario(
+            handles: handles, osQueue: osQueue, hostsByTitle: hostsByTitle, controller: controller
+          )
+        }
+      )
+    }
 
     let mock0 = try #require(hostsByTitle.withLock { $0["W0"] })
     let mock1 = try #require(hostsByTitle.withLock { $0["W1"] })

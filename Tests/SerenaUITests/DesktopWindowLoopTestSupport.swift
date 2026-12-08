@@ -318,3 +318,30 @@ internal func clickDesktopButton(
   handle.host.enqueueSynthetic(.pointer(PointerEvent(position: pt, button: .primary, phase: .up)))
   return true
 }
+
+/// Dedicated non-cooperative OS thread runner mirroring real OS Thread 0 so synchronous
+/// `DesktopAppLauncher.run` tests never block Swift's cooperative thread pool on 4-vCPU CI hosts.
+internal actor DedicatedDesktopTestThread {
+  nonisolated let executor: DedicatedThreadExecutor
+
+  init(name: String) {
+    self.executor = DedicatedThreadExecutor(name: name)
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
+    try work()
+  }
+}
+
+internal func runOffCooperativePool<T: Sendable>(
+  name: String = "test.desktop.loop",
+  _ work: @escaping @Sendable () throws -> T
+) async throws -> T {
+  let thread = DedicatedDesktopTestThread(name: name)
+  defer { thread.executor.stop() }
+  return try await thread.run(work)
+}
