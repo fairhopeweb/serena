@@ -350,11 +350,12 @@ jobs:
           swift --version
 
       # Swift 6.4.3 on Windows stalls linking the monolithic package-wide test runner under both
-      # swiftbuild ([1460/1469]) and native llbuild ([2296/2313]) on 16 GB CI runners. Compile and
-      # link each core test target individually to enforce Windows strict-memory-safety and
-      # warnings-as-errors parity across Tests/, while the `windows` job executes end-to-end
-      # Windows binaries (`serena-cli`, `serena-studio`, `serena-bench`, and `portable-win`).
-      - name: Compile and link Windows core Swift Testing targets
+      # swiftbuild ([1460/1469]) and native llbuild ([2296/2313]) on 16 GB CI runners, and
+      # swiftbuild stalls per-target on SerenaRuntime ([50/52]). Compile each core test target
+      # via native llbuild to enforce Windows strict-memory-safety and warnings-as-errors parity
+      # across Tests/, while `windows` runs live Windows binaries (`serena-cli`, `serena-studio`,
+      # `serena-bench`, and `portable-win`).
+      - name: Compile Windows core Swift Testing targets
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -367,7 +368,7 @@ jobs:
           )
           foreach ($t in $targets) {
             Write-Host "=== Building $t ==="
-            swift build --jobs 2 --scratch-path $scratch --disable-default-traits -Xswiftc -gnone --target $t
+            swift build --build-system native --jobs 4 --scratch-path $scratch --disable-default-traits -Xswiftc -gnone --target $t
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           Write-Host "All $($targets.Count) Windows core test targets built cleanly."
