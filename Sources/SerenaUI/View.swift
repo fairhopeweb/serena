@@ -44,7 +44,7 @@ internal protocol ViewLowerable {
 /// Lightweight deterministic 64-bit structural identity path built via FNV-1a mixing.
 ///
 /// Encodes static call-tree position, tuple indices, conditional branch discriminators, and
-/// explicit dynamic `ForEach` / `VirtualList` keys without allocating path arrays.
+/// explicit dynamic `ForEach` / `List` keys without allocating path arrays.
 package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
   package let hash: UInt64
 

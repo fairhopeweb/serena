@@ -376,6 +376,7 @@ extension WebGPURenderer {
     frame: FrameRenderContext,
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
+    guard !range.isEmpty && !frame.instances.isEmpty else { return }
     let blendMode: WebGPUBlendMode
     if additive {
       blendMode = .additive

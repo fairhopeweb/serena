@@ -29,7 +29,7 @@ struct SerenaShowcaseApp: ToolingApp {
     NamedScene(
       "virtual-scrolled",
       description:
-        "100,000-row VirtualList scrolled to row 42,000 with O(1) visible row materialization"
+        "100,000-row List scrolled to row 42,000 with O(1) visible row materialization"
     ) {
       ShowcaseView(model: ShowcaseModel.preset(for: "virtual-scrolled", knobStore: knobs))
     }

@@ -38,17 +38,17 @@ private struct ToolingDemoView: View {
       Text(model.isOn ? "Power On (\(model.pressCount))" : "Power Off (\(model.pressCount))")
         .font(theme.typography.headline)
         .id("status-label")
-      Toggle("Power Switch", isOn: model.isOn) { next in
-        model.isOn = next
-      }
-      .id("power-switch")
+      Toggle("Power Switch", isOn: Binding(get: { model.isOn }, set: { model.isOn = $0 }))
+        .id("power-switch")
       Button("Increment") {
         model.pressCount += 1
       }
       .id("inc-button")
-      TextField("Note", text: model.note, placeholder: "Enter note") { updated in
-        model.note = updated
-      }
+      TextField(
+        "Note",
+        text: Binding(get: { model.note }, set: { model.note = $0 }),
+        prompt: Text("Enter note")
+      )
       .id("note-field")
     }
     .padding(theme.spacing.lg)

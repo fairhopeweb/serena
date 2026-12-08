@@ -1,4 +1,3 @@
-private import Observation
 internal import SerenaCore
 internal import SerenaLayout
 internal import SerenaMotion
@@ -7,24 +6,17 @@ internal import SerenaRuntime
 private import SerenaUI
 
 @AppActor
-@Observable
-private final class BenchVirtualListModel {
-  var scrollOffset = 0.0
-  @ObservationIgnored var realizedInPass = 0
+private final class BenchListTracker {
+  var realizedInPass = 0
 }
 
-private struct BenchVirtualListView: View {
-  let model: BenchVirtualListModel
+private struct BenchListView: View {
+  let controller: ListController
+  let tracker: BenchListTracker
 
   var body: some View {
-    VirtualList(
-      totalCount: 1_000_000,
-      rowHeight: 32,
-      overscan: 3,
-      scrollOffset: model.scrollOffset,
-      viewportHeight: 480
-    ) { index in
-      model.realizedInPass += 1
+    List(count: 1_000_000, controller: controller, estimatedRowHeight: 32.0, overscan: 3) { index in
+      tracker.realizedInPass += 1
       return Box()
         .background(
           index % 2 == 0
@@ -34,6 +26,7 @@ private struct BenchVirtualListView: View {
         .cornerRadius(4)
         .id("bench-row-\(index)")
     }
+    .frame(width: 480, height: 480)
     .id("bench-million-list")
   }
 }
@@ -163,7 +156,7 @@ private enum BenchVariableListWorkload {
     let initialStats = await Self.commitAndRenderChecked(host: host, at: 0.0)
     precondition(
       tracker.realizedInPass > 0
-        && tracker.realizedInPass <= SerenaBenchmarks.virtualListMaxRealizedRows,
+        && tracker.realizedInPass <= SerenaBenchmarks.listMaxRealizedRows,
       "Initial 1M variable List realized \(tracker.realizedInPass) rows"
     )
     var checksum =
@@ -190,7 +183,7 @@ private enum BenchVariableListWorkload {
       if realized > maxRealized {
         maxRealized = realized
       }
-      let maxAllowed = SerenaBenchmarks.virtualListMaxRealizedRows
+      let maxAllowed = SerenaBenchmarks.listMaxRealizedRows
       precondition(
         realized > 0 && realized <= maxAllowed,
         "1M variable List realized \(realized) rows (expected 1...\(maxAllowed))"
@@ -495,13 +488,19 @@ extension SerenaBenchmarks {
   }
 
   @AppActor
-  internal static func runMillionRowVirtualListAudit(
+  internal static func runMillionRowListAudit(
     samples: Int,
     warmup: Int = 2
   ) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
-    let model = BenchVirtualListModel()
+    let controller = ListController(
+      count: 1_000_000,
+      estimatedRowHeight: 32.0,
+      viewportExtent: 480.0,
+      overscan: 3
+    )
+    let tracker = BenchListTracker()
     let host = await SerenaAppHost.start(
-      root: BenchVirtualListView(model: model),
+      root: BenchListView(controller: controller, tracker: tracker),
       width: 480,
       height: 480,
       preferNativeWebGPU: false
@@ -516,26 +515,26 @@ extension SerenaBenchmarks {
     var commitChecksum: UInt64 = 0
 
     let result = await BenchmarkRunner.runAsync(
-      name: millionRowVirtualListName,
+      name: millionRowListName,
       warmup: warmup,
       samples: samples,
-      budgetMs: millionRowVirtualListBudgetMs
+      budgetMs: millionRowListBudgetMs
     ) {
       let targetRow = jumpRows[step % jumpRows.count]
       step += 1
-      model.realizedInPass = 0
-      model.scrollOffset = Double(targetRow) * 32.0
+      tracker.realizedInPass = 0
+      controller.updateScrollOffset(Double(targetRow) * 32.0)
       let commitID = await host.commit(at: Double(step) * (1.0 / 120.0))
       commitChecksum = (commitChecksum &* 0x9E37_79B9_7F4A_7C15) ^ commitID
-      if model.realizedInPass > maxRealized {
-        maxRealized = model.realizedInPass
+      if tracker.realizedInPass > maxRealized {
+        maxRealized = tracker.realizedInPass
       }
     }
 
     AllocationGate.blackBox(commitChecksum ^ UInt64(maxRealized))
     precondition(
-      maxRealized > 0 && maxRealized <= virtualListMaxRealizedRows,
-      "1M-row VirtualList realized \(maxRealized) rows (expected 1...\(virtualListMaxRealizedRows))"
+      maxRealized > 0 && maxRealized <= listMaxRealizedRows,
+      "1M-row List realized \(maxRealized) rows (expected 1...\(listMaxRealizedRows))"
     )
     return (result, maxRealized)
   }

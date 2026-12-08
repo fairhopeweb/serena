@@ -43,9 +43,11 @@ internal struct LiveSessionView: View {
         model.count += 1
       }
       .id("inc-button")
-      TextField("Note", text: model.note, placeholder: "Type note") { updated in
-        model.note = updated
-      }
+      TextField(
+        "Note",
+        text: Binding(get: { model.note }, set: { model.note = $0 }),
+        prompt: Text("Type note")
+      )
       .id("note-field")
     }
     .padding(theme.spacing.lg)

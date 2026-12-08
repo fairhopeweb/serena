@@ -238,16 +238,16 @@ struct WorkspaceLogStreamPane: View {
       }
       .alignSelf(.stretch)
       Divider()
-      VirtualList(
-        totalCount: WorkspaceModel.totalLogRows,
-        rowHeight: WorkspaceModel.logRowHeight,
+      List(
+        count: WorkspaceModel.totalLogRows,
+        estimatedRowHeight: Double(WorkspaceModel.logRowHeight),
         overscan: 2,
         scrollOffset: model.logScrollOffset,
-        viewportHeight: WorkspaceModel.logViewportHeight,
         onScroll: { model.scrollLogs(by: $0) }
       ) { index in
         logRow(index: index)
       }
+      .frame(width: .percent(1.0), height: .points(WorkspaceModel.logViewportHeight))
       .alignSelf(.stretch)
       .cornerRadius(theme.radii.xs)
       .id("agent-log-list")

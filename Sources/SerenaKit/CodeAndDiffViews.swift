@@ -5,8 +5,8 @@ internal import SerenaRuntime
 internal import SerenaText
 public import SerenaUI
 
-/// Line-numbered `JetBrains Mono` syntax-highlighted code viewer with optional `VirtualList`
-/// virtualization.
+/// Line-numbered `JetBrains Mono` syntax-highlighted code viewer with optional virtualized `List`
+/// backing.
 public struct CodeView: View {
   public let lines: [String]
   public let language: CodeLanguage
@@ -110,12 +110,11 @@ public struct CodeView: View {
 
     let listView: StyledView
     if let viewportHeight {
-      listView = VirtualList(
-        totalCount: lines.count,
-        rowHeight: lineHeight,
+      listView = List(
+        count: lines.count,
+        estimatedRowHeight: Double(lineHeight),
         overscan: 4,
         scrollOffset: scrollOffset,
-        viewportHeight: viewportHeight,
         onScroll: onScroll
       ) { idx in
         codeLineRow(
@@ -126,7 +125,7 @@ public struct CodeView: View {
           prefix: prefix
         )
       }
-      .updatingStyle { _ in }
+      .frame(width: .percent(1.0), height: .points(viewportHeight))
     } else {
       listView = VStack(alignment: .leading, spacing: 0) {
         ForEach(0..<lines.count, id: \.self) { idx in

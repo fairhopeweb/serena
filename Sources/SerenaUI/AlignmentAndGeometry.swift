@@ -180,15 +180,20 @@ public enum Edge: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIte
 
 // MARK: - CoordinateSpace & GeometryProxy
 
-internal struct AnySendableHashable: Sendable, Equatable, Hashable {
+/// Type-erased `Hashable & Sendable` identifier box safe across strict Swift 6 concurrency domains.
+public struct AnySendableHashable: Sendable, Equatable, Hashable {
   private let typeID: ObjectIdentifier
-  private let value: any Hashable & Sendable
+  public let base: any Hashable & Sendable
   private let hashFn: @Sendable (inout Hasher) -> Void
   private let equalsFn: @Sendable (any Sendable) -> Bool
 
-  internal init<T: Hashable & Sendable>(_ value: T) {
+  public init<T: Hashable & Sendable>(_ value: T) {
+    if let already = value as? Self {
+      self = already
+      return
+    }
     self.typeID = ObjectIdentifier(T.self)
-    self.value = value
+    self.base = value
     self.hashFn = { hasher in
       hasher.combine(ObjectIdentifier(T.self))
       value.hash(into: &hasher)
@@ -198,11 +203,23 @@ internal struct AnySendableHashable: Sendable, Equatable, Hashable {
     }
   }
 
-  internal static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.typeID == rhs.typeID && lhs.equalsFn(rhs.value)
+  /// Unboxes the wrapped value as `T`, returning `nil` when the dynamic type differs.
+  public func value<T: Hashable & Sendable>(as _: T.Type = T.self) -> T? {
+    base as? T
   }
 
-  internal func hash(into hasher: inout Hasher) {
+  internal static func boxing(_ existential: any Hashable & Sendable) -> Self {
+    func open<T: Hashable & Sendable>(_ concrete: T) -> Self {
+      Self(concrete)
+    }
+    return open(existential)
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.typeID == rhs.typeID && lhs.equalsFn(rhs.base)
+  }
+
+  public func hash(into hasher: inout Hasher) {
     hashFn(&hasher)
   }
 }

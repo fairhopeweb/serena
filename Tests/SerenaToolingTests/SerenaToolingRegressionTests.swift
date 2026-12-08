@@ -43,10 +43,8 @@ private struct RegressionDemoView: View {
         model.pressCount += 1
       }
       .id("submit-btn")
-      TextField("Note", text: model.note) { updated in
-        model.note = updated
-      }
-      .id("note-input")
+      TextField("Note", text: Binding(get: { model.note }, set: { model.note = $0 }))
+        .id("note-input")
     }
     .padding(theme.spacing.md)
     .background(theme.palette.surface)

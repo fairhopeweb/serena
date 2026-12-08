@@ -111,21 +111,22 @@ Canvas(width: 240, height: 80) { ctx, size in
 
 ## ScrollView and sticky sections
 
-`ScrollView` runs inertial scroll physics on `@RenderActor` at 120 Hz and exposes declarative controls on `@AppActor`:
+`ScrollView(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true)` runs inertial scroll physics on `@RenderActor` at 120 Hz and exposes declarative controls on `@AppActor`:
 
-- **`ScrollPosition`**: `@AppActor @Observable` scroll controller supporting `scrollTo(y:animated:)`, `scrollTo(x:animated:)`, `scrollTo(offset:animated:)`, `scrollTo(edge:animated:)`, and `scrollTo(id:anchor:animated:)` with `ScrollAnchor` and `ScrollEdge`.
+- **Value-type `ScrollPosition`**: `Sendable`, `Equatable`, `Hashable` scroll state bound via `.scrollPosition($position)` (`Binding<ScrollPosition>`), supporting `scrollTo(id:anchor:)`, `scrollTo(edge:)`, `scrollTo(x:)`, `scrollTo(y:)`, `scrollTo(point:)`, `viewID(type:)`, and bidirectional user-scroll writeback (`isPositionedByUser`).
 - **`ScrollViewReader`**: Passes a `ScrollViewProxy` into its closure for programmatic `proxy.scrollTo(id, anchor:animated:)` jumps.
-- **Indicators, snapping, and geometry**: Configure `.scrollIndicators(_:)` (`ScrollIndicatorVisibility`), `.scrollTargetBehavior(_:)` (`ScrollSnapBehavior`: `.none`, `.paging(pageExtent:)`, `.viewAligned(itemOffsets:)`, `.uniformStride(stride:)` resolved by `ScrollSnapPlanner`), and `.onScrollGeometryChange(for:of:action:)`.
-- **Sticky `Section` headers**: Wrap grouped content in `Section` inside a vertical `ScrollView` to attach GPU-pinned sticky headers (`StickyPinSpec` and `.zIndex(10)`) resolved in `Double`-precision virtual coordinates by `StickySectionMath`.
+- **Indicators, snapping, axis locking, edge fades, and geometry**: Configure `.scrollIndicators(_:)` (`ScrollIndicatorVisibility`), `.scrollTargetBehavior(_:)` (`ScrollTargetBehavior`: `.free`, `.viewAligned`, `.paging` resolved by `ScrollSnapPlanner`), `.scrollGestureAxisLock(_:)` (`Axis.Set`), `.scrollEdgeEffectStyle(_:for:)` (`ScrollEdgeEffectStyle`: `.automatic`, `.soft`, `.hard`, `.none` lowered directly onto GPU `clipFade`), and `.onScrollGeometryChange(for:of:action:)`.
+- **Sticky `Section` headers**: Wrap grouped content in `Section` inside a vertical `ScrollView`, declarative `List`, or `LazyVStack(pinnedViews: [.sectionHeaders])` to attach GPU-pinned sticky headers (`StickyPinSpec` and `.zIndex(10)`) resolved in `Double`-precision virtual coordinates by `StickySectionMath`.
 
-## Million-row variable-height List and lazy stacks
+## Declarative and million-row variable-height List, lazy stacks, and grids
 
-`List`, `LazyVStack`, `LazyHStack`, and `LazyVGrid` materialize only visible rows plus an overscan margin in `O(1)` retained nodes, backed by `SerenaLayout.VariableHeightIndex` and `ListController`:
+`List`, `LazyVStack`, `LazyHStack`, `LazyVGrid`, and `LazyHGrid` support both SwiftUI-aligned declarative `@ViewBuilder` composition (`Section`, `ForEach`, static rows, `PinnedScrollableViews`, and `GridItem` tracks) and high-scale `O(1)` realized-node virtualization backed by `SerenaLayout.VariableHeightIndex` and `ListController`:
 
+- **Declarative `@ViewBuilder` composition**: Compose `List { Section("A") { ... }; ForEach(...) }`, `List(selection: $selected) { ... }`, `LazyVStack(alignment:spacing:pinnedViews:)`, `LazyHStack(alignment:spacing:pinnedViews:)`, `LazyVGrid(columns: [GridItem], ...)`, and `LazyHGrid(rows: [GridItem], ...)` with `.fixed`, `.flexible`, and `.adaptive` `GridItem` tracks.
 - **Fenwick-tree `VariableHeightIndex`**: Stores row heights in `Double`-precision virtual coordinates using a `UniqueArray<Double>` Binary Indexed Tree. When all rows match `estimatedRowHeight`, initialization allocates zero Fenwick storage and runs offset queries in `O(1)`. Once measured heights diverge, height updates, prefix-sum offsets (`offset(of:)`), and offset-to-row binary lifting (`rowIndex(atOffset:)`) run in `O(log N)`.
 - **Anchor-locked height measurement**: Calling `ListController.reportMeasuredHeight(at:height:anchorIndex:)` adjusts `scrollOffset` atomically whenever rows above the visible anchor change height, preventing scroll jumps.
-- **Zero intra-window commits**: `ListController.needsWindowCommit(forScrollOffset:)` avoids view lowering while scrolling stays within the materialized overscan window.
-- **Sections, selection, and grids**: `List` supports sticky `ListSectionDescriptor` headers, `ScrollViewReader` jumps, and keyboard/pointer selection. `VirtualList` handles fixed-height streams, while `LazyVGrid` arranges virtualized rows across `.fixed`, `.flexible`, and `.adaptive` `GridColumnSpec` columns.
+- **Zero intra-window commits and 120 Hz scroll sync**: `ListController.needsWindowCommit(forScrollOffset:)` avoids view lowering while scrolling stays within the materialized overscan window, while indexed `List(count:controller:...)` synchronizes live 120 Hz `ScrollPhysics` coasting, overscroll bounce, and row-window updates seamlessly.
+- **Sections, selection, and grids**: Indexed `List` supports sticky `ListSectionDescriptor` headers, `ScrollViewReader` jumps, `.scrollPosition($position)`, and keyboard/pointer selection. Indexed `LazyVGrid` and `LazyHGrid` arrange virtualized cells across `[GridItem]` column and row tracks in `O(1)` realized nodes.
 
 ```swift
 List(

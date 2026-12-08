@@ -67,16 +67,17 @@ private struct MenuAndEdgeRegressionView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       if model.showMenuPicker {
-        Picker("Auto", selection: $model.autoChoice, options: autoOpts, style: .menu)
+        Picker("Auto", selection: $model.autoChoice, options: autoOpts)
+          .pickerStyle(.menu)
           .id("auto-menu")
       }
       Picker(
         "Layer",
         selection: $model.zChoice,
         options: zOpts,
-        style: .menu,
         menuState: model.zMenuState
       )
+      .pickerStyle(.menu)
       .id("z-menu")
       Button("Below") { model.siblingClicks += 1 }
         .frame(width: 180, height: 80)
@@ -323,10 +324,10 @@ struct SerenaUIPhase11ControlsRegressionTests {
       "https://\\evil.com", "https://good.com\\@evil.com", "http://?x", "http://#y",
       "http://@host", "http://:8080", "http://\\evil", "https://", "http://",
     ] {
-      #expect(Link.sanitizeURL(bad) == nil)
+      #expect(Link<Text>.sanitizeURL(bad) == nil)
     }
-    #expect(Link.sanitizeURL("https://serena.dev:8443/docs?q=1#top") != nil)
-    #expect(Link.sanitizeURL("http://localhost:8080/") != nil)
+    #expect(Link<Text>.sanitizeURL("https://serena.dev:8443/docs?q=1#top") != nil)
+    #expect(Link<Text>.sanitizeURL("http://localhost:8080/") != nil)
 
     let model = RegressionControlsModel()
     let live = Live<Float>(0)

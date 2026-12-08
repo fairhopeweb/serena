@@ -33,9 +33,11 @@ private struct FormView: View {
       .id("submit-btn")
       TextField("Username", controller: model.nameController, placeholder: "Type username")
         .id("username-field")
-      TextField("Note", text: model.noteText, placeholder: "Optional note") { updated in
-        model.noteText = updated
-      }
+      TextField(
+        "Note",
+        text: Binding(get: { model.noteText }, set: { model.noteText = $0 }),
+        prompt: Text("Optional note")
+      )
       .id("note-field")
     }
     .padding(16)

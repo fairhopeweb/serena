@@ -9,17 +9,17 @@ private import SerenaRender
 public enum SerenaBenchmarks {
   /// Stable benchmark identifiers executed by `runAll(samples:filter:)`.
   public static let thousandSpringQuadsName = "thousand_spring_quads"
-  public static let millionRowVirtualListName = "million_row_virtual_list"
+  public static let millionRowListName = "million_row_list"
   public static let millionRowVariableListName = "million_row_variable_list"
   public static let coldFirstFrameName = "cold_first_frame"
   public static let layoutSolve1000NodesName = "layout_solve_1000_nodes"
 
   /// Release latency budgets from `PLAN.md` (milliseconds).
   public static let thousandSpringQuadsBudgetMs = 4.0
-  public static let millionRowVirtualListBudgetMs = 1.5
+  public static let millionRowListBudgetMs = 1.5
   public static let millionRowVariableListBudgetMs = 1.0
   public static let coldFirstFrameBudgetMs = 150.0
-  public static let virtualListMaxRealizedRows = 40
+  public static let listMaxRealizedRows = 40
 
   /// Warms up a 250-node `AnimationStore`, `MotionScene`, `ScrollPhysics`, pre-reserved
   /// `UniqueArray<GPUInstance>` encoder, and `StagingPool` upload ring, then executes 120
@@ -137,13 +137,13 @@ public enum SerenaBenchmarks {
     return result
   }
 
-  /// Benchmarks 1,000,000-row `VirtualList` scroll jumps and commits via `SerenaAppHost`
+  /// Benchmarks 1,000,000-row `List` scroll jumps and commits via `SerenaAppHost`
   /// while ensuring `<= 40` rows are realized on every commit.
-  public static func benchmarkMillionRowVirtualList(
+  public static func benchmarkMillionRowList(
     samples: Int = 7,
     warmup: Int = 2
   ) async -> BenchmarkResult {
-    let outcome = await runMillionRowVirtualListAudit(samples: samples, warmup: warmup)
+    let outcome = await runMillionRowListAudit(samples: samples, warmup: warmup)
     return outcome.result
   }
 
@@ -261,9 +261,9 @@ public enum SerenaBenchmarks {
         benchmarkThousandSpringQuads(samples: samples, warmup: defaultWarmup ?? 2)
       )
     }
-    if matchesFilter(millionRowVirtualListName, filter: filter) {
+    if matchesFilter(millionRowListName, filter: filter) {
       results.append(
-        await benchmarkMillionRowVirtualList(samples: samples, warmup: defaultWarmup ?? 2)
+        await benchmarkMillionRowList(samples: samples, warmup: defaultWarmup ?? 2)
       )
     }
     if matchesFilter(millionRowVariableListName, filter: filter) {

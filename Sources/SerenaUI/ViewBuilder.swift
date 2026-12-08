@@ -255,7 +255,12 @@ public struct ForEach<
         itemPath = itemPath.child(tag: 0x13, value: UInt64(bitPattern: Int64(occurrence)))
       }
       let itemView = contentBuilder(element)
-      result.append(contentsOf: session.lowerView(itemView, path: itemPath, overlayPatch: nil))
+      var lowered = session.lowerView(itemView, path: itemPath, overlayPatch: nil)
+      let boxed = AnyHashable(stableID)
+      for idx in lowered.indices where lowered[idx].selectionTag == nil {
+        lowered[idx].selectionTag = boxed
+      }
+      result.append(contentsOf: lowered)
     }
     guard let overlayPatch else {
       return result

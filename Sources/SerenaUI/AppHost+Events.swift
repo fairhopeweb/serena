@@ -37,7 +37,9 @@ extension SerenaAppHost {
       }
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
+        let prevPressed = activePressedNodeID
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+        markPressedSubtreeDirtyIfChanged(from: prevPressed)
         activePointerCaptureNodeID = nil
         let scrollBucket = subtreeCache.scrollHost
         let previousMomentum = scrollBucket.activeMomentumScrollNodeID
@@ -265,7 +267,9 @@ extension SerenaAppHost {
       handlePointerUp(pointer, hits: activeHits, at: timestamp)
     case .cancelled:
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
+      let prevPressed = activePressedNodeID
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+      markPressedSubtreeDirtyIfChanged(from: prevPressed)
       textSelectionDragState = .idle
     case .entered, .exited:
       break
@@ -347,12 +351,21 @@ extension SerenaAppHost {
       handleTextFieldPointerDown(pointer, fieldNodeID: textEditTarget, hits: hits)
     }
     if let pressTarget {
+      let prevPressed = activePressedNodeID
       _ = DragMachine.step(
         state: &dragState,
         sequence: &dragSequence,
         event: .pointerDown(nodeID: pressTarget, position: pointer.position, button: button)
       )
+      markPressedSubtreeDirtyIfChanged(from: prevPressed)
     }
+  }
+
+  private func markPressedSubtreeDirtyIfChanged(from previous: NodeID?) {
+    let next = activePressedNodeID
+    guard previous != next else { return }
+    if let previous { subtreeCache.markSubtreesContaining(previous) }
+    if let next { subtreeCache.markSubtreesContaining(next) }
   }
 
   private func handlePointerUp(_ pointer: PointerEvent, hits: [PickHit], at timestamp: Double) {
@@ -360,11 +373,13 @@ extension SerenaAppHost {
     if button == .primary {
       textSelectionDragState = .idle
     }
+    let prevPressed = activePressedNodeID
     let effects = DragMachine.step(
       state: &dragState,
       sequence: &dragSequence,
       event: .pointerUp(position: pointer.position, button: button)
     )
+    markPressedSubtreeDirtyIfChanged(from: prevPressed)
     var clickedMultiTapNode: NodeID?
     effects.forEachEffect { effect in
       guard case .clicked(let nodeID, _, let clickedButton) = effect,

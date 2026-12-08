@@ -200,13 +200,11 @@ struct PrimitivesShowcaseView: View {
     ]
     return VStack(alignment: .leading, spacing: 7) {
       Label("Controls & Inputs", badge: "P11")
-      Picker("Pipeline", selection: $model.renderMode, options: modeOptions, style: .segmented)
-      Slider(
-        value: $model.exposure,
-        in: 0...100,
-        step: 1,
-        label: "Exposure (\(Int(model.exposure))%)"
-      )
+      Picker("Pipeline", selection: $model.renderMode, options: modeOptions)
+        .pickerStyle(.segmented)
+      Slider(value: $model.exposure, in: 0...100, step: 1) {
+        Text("Exposure (\(Int(model.exposure))%)")
+      }
       .alignSelf(.stretch)
       HStack(alignment: .center, spacing: 14) {
         Checkbox("SDF AA", isOn: $model.antialiasing)
@@ -227,12 +225,8 @@ struct PrimitivesShowcaseView: View {
       }
       .alignSelf(.stretch)
       HStack(alignment: .center, spacing: 12) {
-        ProgressView(
-          value: model.exposure,
-          total: 100.0,
-          label: "Sync \(Int(model.exposure))%"
-        )
-        .flexGrow(1)
+        ProgressView("Sync \(Int(model.exposure))%", value: model.exposure, total: 100.0)
+          .flexGrow(1)
         ProgressView("Live", phase: 0.25)
       }
       .alignSelf(.stretch)

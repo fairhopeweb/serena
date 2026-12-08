@@ -1,0 +1,329 @@
+internal import SerenaRuntime
+
+// MARK: - EnvironmentDependency Matching
+
+extension EnvironmentDependency {
+  internal var keyID: EnvironmentKeyID {
+    switch self {
+    case .theme: .theme
+    case .colorScheme: .colorScheme
+    case .isEnabled: .isEnabled
+    case .reducedMotion: .reducedMotion
+    case .controlSize: .controlSize
+    case .viewportSize: .viewportSize
+    case .safeAreaInsets: .safeAreaInsets
+    case .tintColor: .tintColor
+    case .foregroundStyle: .foregroundStyle
+    case .font: .font
+    case .fontWeight: .fontWeight
+    case .isBold: .isBold
+    case .isItalic: .isItalic
+    case .isUnderlined: .isUnderlined
+    case .isStrikethrough: .isStrikethrough
+    case .multilineTextAlignment: .multilineTextAlignment
+    case .lineLimit: .lineLimit
+    case .openURL: .openURL
+    case .submitLabel: .submitLabel
+    case .submitAction: .submitAction
+    case .buttonSizing: .buttonSizing
+    case .buttonStyle: .buttonStyle
+    case .toggleStyle: .toggleStyle
+    case .textFieldStyle: .textFieldStyle
+    case .pickerStyle: .pickerStyle
+    case .labelStyle: .labelStyle
+    case .progressViewStyle: .progressViewStyle
+    case .custom(let box): .custom(box.keyID)
+    }
+  }
+
+  internal func matches(_ env: EnvironmentValues) -> Bool {
+    switch self {
+    case .theme(let expected): env.rawThemeBox.matches(expected)
+    case .colorScheme(let expected): env.rawColorScheme == expected
+    case .isEnabled(let expected): env.rawIsEnabled == expected
+    case .reducedMotion(let expected): env.rawReducedMotion == expected
+    case .controlSize(let expected): env.rawControlSize == expected
+    case .viewportSize(let expected): env.rawViewportSize == expected
+    case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
+    case .tintColor(let expected): env.rawTintColor == expected
+    case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
+    case .font(let expected): env.rawFont == expected.value
+    case .fontWeight(let expected): env.rawFontWeight == expected
+    case .isBold(let expected): env.rawIsBold == expected
+    case .isItalic(let expected): env.rawIsItalic == expected
+    case .isUnderlined(let expected): env.rawIsUnderlined == expected
+    case .isStrikethrough(let expected): env.rawIsStrikethrough == expected
+    case .multilineTextAlignment(let expected): env.rawMultilineTextAlignment == expected
+    case .lineLimit(let expected): env.rawLineLimit == expected
+    case .openURL(let expected): env.rawOpenURL == expected
+    case .submitLabel(let expected): env.rawSubmitLabel == expected
+    case .submitAction(let expected): env.rawSubmitAction == expected
+    case .buttonSizing(let expected): env.rawButtonSizing == expected
+    case .buttonStyle(let expected): env.rawButtonStyle == expected
+    case .toggleStyle(let expected): env.rawToggleStyle == expected
+    case .textFieldStyle(let expected): env.rawTextFieldStyle == expected
+    case .pickerStyle(let expected): env.rawPickerStyle == expected
+    case .labelStyle(let expected): env.rawLabelStyle == expected
+    case .progressViewStyle(let expected): env.rawProgressViewStyle == expected
+    case .custom(let box):
+      if let entry = env.rawCustomEntry(for: box.keyID) {
+        entry.revision == box.revision || box.matchesEntry(entry)
+      } else {
+        box.revision == 0 || box.matchesEntry(nil)
+      }
+    }
+  }
+}
+
+// MARK: - Control Action & Style Environment Properties
+
+extension EnvironmentValues {
+  /// Action used by `Link` and custom controls to open external URLs.
+  public var openURL: OpenURLAction {
+    get {
+      Self.activeRecorder?.record(.openURL) { .openURL(storage.openURL) }
+      return storage.openURL
+    }
+    set {
+      Self.activeWriteTracker?.record(.openURL)
+      guard storage.openURL != newValue else { return }
+      ensureUnique().openURL = newValue
+    }
+  }
+
+  /// Semantic Return-key label for text input controls.
+  public var submitLabel: SubmitLabel {
+    get {
+      Self.activeRecorder?.record(.submitLabel) { .submitLabel(storage.submitLabel) }
+      return storage.submitLabel
+    }
+    set {
+      Self.activeWriteTracker?.record(.submitLabel)
+      guard storage.submitLabel != newValue else { return }
+      ensureUnique().submitLabel = newValue
+    }
+  }
+
+  /// Submission callback invoked when Return/Enter is pressed in a horizontal text input.
+  public var submitAction: SubmitAction? {
+    get {
+      Self.activeRecorder?.record(.submitAction) { .submitAction(storage.submitAction) }
+      return storage.submitAction
+    }
+    set {
+      Self.activeWriteTracker?.record(.submitAction)
+      guard storage.submitAction != newValue else { return }
+      ensureUnique().submitAction = newValue
+    }
+  }
+
+  /// Sizing policy applied to descendant `Button` controls.
+  public var buttonSizing: ButtonSizing {
+    get {
+      Self.activeRecorder?.record(.buttonSizing) { .buttonSizing(storage.buttonSizing) }
+      return storage.buttonSizing
+    }
+    set {
+      Self.activeWriteTracker?.record(.buttonSizing)
+      guard storage.buttonSizing != newValue else { return }
+      ensureUnique().buttonSizing = newValue
+    }
+  }
+
+  /// Style applied to descendant `Button` views.
+  public var buttonStyle: AnyButtonStyle {
+    get {
+      Self.activeRecorder?.record(.buttonStyle) { .buttonStyle(storage.buttonStyle) }
+      return storage.buttonStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.buttonStyle)
+      guard storage.buttonStyle != newValue else { return }
+      ensureUnique().buttonStyle = newValue
+    }
+  }
+
+  /// Style applied to descendant `Toggle` views.
+  public var toggleStyle: AnyToggleStyle {
+    get {
+      Self.activeRecorder?.record(.toggleStyle) { .toggleStyle(storage.toggleStyle) }
+      return storage.toggleStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.toggleStyle)
+      guard storage.toggleStyle != newValue else { return }
+      ensureUnique().toggleStyle = newValue
+    }
+  }
+
+  /// Style applied to descendant `TextField` and `SecureField` views.
+  public var textFieldStyle: AnyTextFieldStyle {
+    get {
+      Self.activeRecorder?.record(.textFieldStyle) { .textFieldStyle(storage.textFieldStyle) }
+      return storage.textFieldStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.textFieldStyle)
+      guard storage.textFieldStyle != newValue else { return }
+      ensureUnique().textFieldStyle = newValue
+    }
+  }
+
+  /// Style applied to descendant `Picker` views.
+  public var pickerStyle: AnyPickerStyle {
+    get {
+      Self.activeRecorder?.record(.pickerStyle) { .pickerStyle(storage.pickerStyle) }
+      return storage.pickerStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.pickerStyle)
+      guard storage.pickerStyle != newValue else { return }
+      ensureUnique().pickerStyle = newValue
+    }
+  }
+
+  /// Style applied to descendant `Label` views.
+  public var labelStyle: AnyLabelStyle {
+    get {
+      Self.activeRecorder?.record(.labelStyle) { .labelStyle(storage.labelStyle) }
+      return storage.labelStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.labelStyle)
+      guard storage.labelStyle != newValue else { return }
+      ensureUnique().labelStyle = newValue
+    }
+  }
+
+  /// Style applied to descendant `ProgressView` controls.
+  public var progressViewStyle: AnyProgressViewStyle {
+    get {
+      Self.activeRecorder?.record(.progressViewStyle) {
+        .progressViewStyle(storage.progressViewStyle)
+      }
+      return storage.progressViewStyle
+    }
+    set {
+      Self.activeWriteTracker?.record(.progressViewStyle)
+      guard storage.progressViewStyle != newValue else { return }
+      ensureUnique().progressViewStyle = newValue
+    }
+  }
+
+  internal var rawOpenURL: OpenURLAction { storage.openURL }
+  internal var rawSubmitLabel: SubmitLabel { storage.submitLabel }
+  internal var rawSubmitAction: SubmitAction? { storage.submitAction }
+  internal var rawButtonSizing: ButtonSizing { storage.buttonSizing }
+  internal var rawButtonStyle: AnyButtonStyle { storage.buttonStyle }
+  internal var rawToggleStyle: AnyToggleStyle { storage.toggleStyle }
+  internal var rawTextFieldStyle: AnyTextFieldStyle { storage.textFieldStyle }
+  internal var rawPickerStyle: AnyPickerStyle { storage.pickerStyle }
+  internal var rawLabelStyle: AnyLabelStyle { storage.labelStyle }
+  internal var rawProgressViewStyle: AnyProgressViewStyle { storage.progressViewStyle }
+}
+
+// MARK: - Control Style & Submit View Modifiers
+
+extension View {
+  /// Sets the semantic submit label for descendant text inputs.
+  public func submitLabel(
+    _ submitLabel: SubmitLabel,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.submitLabel, submitLabel, fileID: fileID, line: line, column: column)
+  }
+
+  /// Attaches an action invoked when a descendant horizontal text input is submitted via Return.
+  public func onSubmit(
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    _ action: @escaping @AppActor () -> Void
+  ) -> some View {
+    environment(\.submitAction, SubmitAction(action), fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the sizing policy for descendant `Button` views.
+  public func buttonSizing(
+    _ sizing: ButtonSizing,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.buttonSizing, sizing, fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the style for descendant `Button` views.
+  public func buttonStyle<S: ButtonStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.buttonStyle, AnyButtonStyle(style), fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the style for descendant `Toggle` views.
+  public func toggleStyle<S: ToggleStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.toggleStyle, AnyToggleStyle(style), fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the style for descendant `TextField` and `SecureField` views.
+  public func textFieldStyle<S: TextFieldStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(
+      \.textFieldStyle,
+      AnyTextFieldStyle(style),
+      fileID: fileID,
+      line: line,
+      column: column
+    )
+  }
+
+  /// Sets the style for descendant `Picker` views.
+  public func pickerStyle<S: PickerStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.pickerStyle, AnyPickerStyle(style), fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the style for descendant `Label` views.
+  public func labelStyle<S: LabelStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.labelStyle, AnyLabelStyle(style), fileID: fileID, line: line, column: column)
+  }
+
+  /// Sets the style for descendant `ProgressView` controls.
+  public func progressViewStyle<S: ProgressViewStyle>(
+    _ style: S,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(
+      \.progressViewStyle,
+      AnyProgressViewStyle(style),
+      fileID: fileID,
+      line: line,
+      column: column
+    )
+  }
+}

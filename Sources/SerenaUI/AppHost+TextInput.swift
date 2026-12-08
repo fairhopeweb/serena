@@ -167,8 +167,13 @@ extension SerenaAppHost {
 
     switch key.code {
     case .enter:
-      guard fieldBinding.isMultiline && !readOnly else { return }
-      applyTextCommands([.insertText("\n")], to: binding, nodeID: nodeID, at: duration)
+      if fieldBinding.isMultiline {
+        guard !readOnly else { return }
+        applyTextCommands([.insertText("\n")], to: binding, nodeID: nodeID, at: duration)
+      } else {
+        guard !key.isRepeat else { return }
+        fieldBinding.onSubmit?()
+      }
     case .arrowUp:
       guard fieldBinding.isMultiline else { return }
       moveTextVertically(up: true, extend: shift, binding: binding, nodeID: nodeID)

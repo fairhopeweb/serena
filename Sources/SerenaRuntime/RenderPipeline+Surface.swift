@@ -195,11 +195,21 @@ extension RenderPipeline {
     liveWakeRegistry.sync(payloads: payloadsByID.values)
   }
 
-  /// Whether any mounted `VirtualList` scroll container has drifted far enough from its last
+  /// Whether any mounted virtualized `List` scroll container has drifted far enough from its last
   /// synced row window (or settled with residual drift) to require an asynchronous `@AppActor`
   /// row-window sync.
   public var hasPendingVirtualScrollSync: Bool {
     hasPendingVirtualScrollSync(thresholds: [:])
+  }
+
+  /// Returns live `(offset, projectedOffset, velocity)` from `ScrollPhysics` for `nodeID`, or `nil`
+  /// when `nodeID` is not a mounted scroll container.
+  public func scrollSnapKinematics(
+    for nodeID: NodeID
+  ) -> (offset: SIMD2<Double>, projectedOffset: SIMD2<Double>, velocity: SIMD2<Double>)? {
+    guard let physics = scrollStates[nodeID] else { return nil }
+    let projected = scrollAnimations[nodeID]?.target ?? physics.projectedOffset()
+    return (physics.offset, projected, physics.velocity)
   }
 
   /// Evaluates virtual-scroll row-window drift using explicit per-node thresholds

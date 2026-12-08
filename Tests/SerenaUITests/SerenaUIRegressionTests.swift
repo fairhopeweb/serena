@@ -85,7 +85,8 @@ private struct BarrierView: View {
         Button("Background") { model.bgClicks += 1 }.alignSelf(.stretch).id("bg-btn")
 
         VStack(spacing: 8) {
-          Button("Disabled Child", disabled: true) { model.disabledClicks += 1 }
+          Button("Disabled Child") { model.disabledClicks += 1 }
+            .disabled(true)
             .id("disabled-child-btn")
         }
         .padding(8)
@@ -159,7 +160,8 @@ private struct EphemeralNoteView: View {
   var body: some View {
     VStack {
       if model.mounted {
-        TextField("Note", text: model.text) { updated in model.text = updated }.id("temp-note")
+        TextField("Note", text: Binding(get: { model.text }, set: { model.text = $0 }))
+          .id("temp-note")
       }
     }
   }
@@ -323,9 +325,9 @@ struct SerenaUIRegressionTests {
     #expect(model.repeatPressCount == 1)
   }
 
-  @Test("StylePatch auto-assigned, overlay completeness, and VirtualList overflow/Double precision")
+  @Test("StylePatch auto-assigned, overlay completeness, and List overflow/Double precision")
   @AppActor
-  func stylePatchOverlayAndVirtualListGuards() async throws {
+  func stylePatchOverlayAndListGuards() async throws {
     let merged = StylePatch(role: .generic, label: "Old").merged(
       with: StylePatch(label: "Go", value: "Ready", checked: true, liveRegion: .polite)
     )
@@ -350,29 +352,28 @@ struct SerenaUIRegressionTests {
     #expect(ovNode.states.contains(.checked))
     #expect(ovNode.liveRegion == .assertive)
 
-    let zeroList = VirtualList(totalCount: 1_000, rowHeight: 0, viewportHeight: 600) { _ in Box() }
-    let nanList = VirtualList(totalCount: 1_000, rowHeight: .nan, viewportHeight: 600) { _ in Box()
-    }
-    let hugeList = VirtualList(
-      totalCount: Int.max,
-      rowHeight: 1.0,
+    let zeroCtrl = ListController(count: 0, estimatedRowHeight: 0, viewportExtent: 600)
+    let nanCtrl = ListController(count: 1_000, estimatedRowHeight: .nan, viewportExtent: 0)
+    let hugeCtrl = ListController(
+      count: Int.max,
+      estimatedRowHeight: 1.0,
+      viewportExtent: 600,
       overscan: Int.max,
-      scrollOffset: Double.greatestFiniteMagnitude,
-      viewportHeight: 600
-    ) { _ in Box() }
-    #expect(zeroList.visibleRange == 0..<0)
-    #expect(nanList.visibleRange == 0..<0)
-    #expect(hugeList.visibleRange.count >= 0)
+      initialScrollOffset: Double.greatestFiniteMagnitude
+    )
+    #expect(zeroCtrl.materializedRange == 0..<0)
+    #expect(nanCtrl.materializedRange == 0..<0)
+    #expect(hugeCtrl.materializedRange.count >= 0)
 
     let subpixelOffset = Double(600_000) * 32.0 + 0.5
     let spHost = await SerenaAppHost.start(
-      root: VirtualList(
-        totalCount: 1_000_000,
-        rowHeight: 32,
+      root: List(
+        count: 1_000_000,
+        estimatedRowHeight: 32,
         overscan: 1,
-        scrollOffset: subpixelOffset,
-        viewportHeight: 200
-      ) { idx in Box().id("sp-row-\(idx)") },
+        scrollOffset: subpixelOffset
+      ) { idx in Box().id("sp-row-\(idx)") }
+      .frame(width: 300, height: 200),
       width: 300,
       height: 200
     )

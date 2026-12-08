@@ -26,6 +26,8 @@ internal enum EnvironmentKeyID: Hashable, Sendable {
   case tintColor, foregroundStyle, font, fontWeight
   case isBold, isItalic, isUnderlined, isStrikethrough
   case multilineTextAlignment, lineLimit
+  case openURL, submitLabel, submitAction, buttonSizing
+  case buttonStyle, toggleStyle, textFieldStyle, pickerStyle, labelStyle, progressViewStyle
   case custom(ObjectIdentifier)
 }
 
@@ -148,58 +150,17 @@ internal enum EnvironmentDependency: Sendable {
   case isStrikethrough(Bool?)
   case multilineTextAlignment(TextAlignment?)
   case lineLimit(Int?)
+  case openURL(OpenURLAction)
+  case submitLabel(SubmitLabel)
+  case submitAction(SubmitAction?)
+  case buttonSizing(ButtonSizing)
+  case buttonStyle(AnyButtonStyle)
+  case toggleStyle(AnyToggleStyle)
+  case textFieldStyle(AnyTextFieldStyle)
+  case pickerStyle(AnyPickerStyle)
+  case labelStyle(AnyLabelStyle)
+  case progressViewStyle(AnyProgressViewStyle)
   case custom(CustomEnvironmentDependency)
-
-  internal var keyID: EnvironmentKeyID {
-    switch self {
-    case .theme: .theme
-    case .colorScheme: .colorScheme
-    case .isEnabled: .isEnabled
-    case .reducedMotion: .reducedMotion
-    case .controlSize: .controlSize
-    case .viewportSize: .viewportSize
-    case .safeAreaInsets: .safeAreaInsets
-    case .tintColor: .tintColor
-    case .foregroundStyle: .foregroundStyle
-    case .font: .font
-    case .fontWeight: .fontWeight
-    case .isBold: .isBold
-    case .isItalic: .isItalic
-    case .isUnderlined: .isUnderlined
-    case .isStrikethrough: .isStrikethrough
-    case .multilineTextAlignment: .multilineTextAlignment
-    case .lineLimit: .lineLimit
-    case .custom(let box): .custom(box.keyID)
-    }
-  }
-
-  internal func matches(_ env: EnvironmentValues) -> Bool {
-    switch self {
-    case .theme(let expected): env.rawThemeBox.matches(expected)
-    case .colorScheme(let expected): env.rawColorScheme == expected
-    case .isEnabled(let expected): env.rawIsEnabled == expected
-    case .reducedMotion(let expected): env.rawReducedMotion == expected
-    case .controlSize(let expected): env.rawControlSize == expected
-    case .viewportSize(let expected): env.rawViewportSize == expected
-    case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
-    case .tintColor(let expected): env.rawTintColor == expected
-    case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
-    case .font(let expected): env.rawFont == expected.value
-    case .fontWeight(let expected): env.rawFontWeight == expected
-    case .isBold(let expected): env.rawIsBold == expected
-    case .isItalic(let expected): env.rawIsItalic == expected
-    case .isUnderlined(let expected): env.rawIsUnderlined == expected
-    case .isStrikethrough(let expected): env.rawIsStrikethrough == expected
-    case .multilineTextAlignment(let expected): env.rawMultilineTextAlignment == expected
-    case .lineLimit(let expected): env.rawLineLimit == expected
-    case .custom(let box):
-      if let entry = env.rawCustomEntry(for: box.keyID) {
-        entry.revision == box.revision || box.matchesEntry(entry)
-      } else {
-        box.revision == 0 || box.matchesEntry(nil)
-      }
-    }
-  }
 }
 
 /// Value-semantic, extensible environment bag propagated down the `SerenaUI` view tree during
@@ -229,6 +190,16 @@ public struct EnvironmentValues: Sendable, Equatable {
     var isStrikethrough: Bool?
     var multilineTextAlignment: TextAlignment?
     var lineLimit: Int?
+    var openURL: OpenURLAction = .default
+    var submitLabel: SubmitLabel = .return
+    var submitAction: SubmitAction?
+    var buttonSizing: ButtonSizing = .automatic
+    var buttonStyle: AnyButtonStyle = .automaticSingleton
+    var toggleStyle: AnyToggleStyle = .automaticSingleton
+    var textFieldStyle: AnyTextFieldStyle = .automaticSingleton
+    var pickerStyle: AnyPickerStyle = .automaticSingleton
+    var labelStyle: AnyLabelStyle = .automaticSingleton
+    var progressViewStyle: AnyProgressViewStyle = .automaticSingleton
     var custom: [ObjectIdentifier: AnyEnvironmentEntry] = [:]
 
     func copy() -> Storage {
@@ -250,6 +221,16 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.isStrikethrough = isStrikethrough
       clone.multilineTextAlignment = multilineTextAlignment
       clone.lineLimit = lineLimit
+      clone.openURL = openURL
+      clone.submitLabel = submitLabel
+      clone.submitAction = submitAction
+      clone.buttonSizing = buttonSizing
+      clone.buttonStyle = buttonStyle
+      clone.toggleStyle = toggleStyle
+      clone.textFieldStyle = textFieldStyle
+      clone.pickerStyle = pickerStyle
+      clone.labelStyle = labelStyle
+      clone.progressViewStyle = progressViewStyle
       clone.custom = custom
       return clone
     }
@@ -455,6 +436,16 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.isStrikethrough == r.isStrikethrough,
       l.multilineTextAlignment == r.multilineTextAlignment,
       l.lineLimit == r.lineLimit,
+      l.openURL == r.openURL,
+      l.submitLabel == r.submitLabel,
+      l.submitAction == r.submitAction,
+      l.buttonSizing == r.buttonSizing,
+      l.buttonStyle == r.buttonStyle,
+      l.toggleStyle == r.toggleStyle,
+      l.textFieldStyle == r.textFieldStyle,
+      l.pickerStyle == r.pickerStyle,
+      l.labelStyle == r.labelStyle,
+      l.progressViewStyle == r.progressViewStyle,
       l.custom.count == r.custom.count
     else { return false }
     for (id, lhsEntry) in l.custom {

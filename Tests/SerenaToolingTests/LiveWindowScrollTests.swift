@@ -43,17 +43,17 @@ private struct CoalesceListView: View {
   let model: CoalesceListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: 200,
-      rowHeight: 24,
+    List(
+      count: 200,
+      estimatedRowHeight: 24,
       overscan: 2,
       scrollOffset: model.scrollOffset,
-      viewportHeight: 160,
       onScroll: { deltaY in model.applyScroll(deltaY) }
     ) { idx in
       Text("Row #\(idx)")
         .id("coalesce-row-\(idx)")
     }
+    .frame(width: .percent(1.0), height: .points(160))
     .id("coalesce-list")
   }
 }
@@ -61,7 +61,7 @@ private struct CoalesceListView: View {
 private struct LiveScrollPaneView: View {
   var body: some View {
     let theme = Environment(\.theme).wrappedValue
-    ScrollView(indicators: .visible) {
+    ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         ForEach(0..<12, id: \.self) { idx in
           let fill = idx.isMultiple(of: 2) ? theme.palette.surface : theme.palette.surfaceSubtle
@@ -72,6 +72,7 @@ private struct LiveScrollPaneView: View {
         }
       }
     }
+    .scrollIndicators(.visible)
     .frame(width: 240, height: 120)
     .background(theme.palette.canvas)
     .id("live-scroll-pane")
@@ -136,9 +137,9 @@ struct LiveWindowScrollTests {
     )
   }
 
-  @Test("dispatchBatch coalesces consecutive scrolls into a single VirtualList callback")
+  @Test("dispatchBatch coalesces consecutive scrolls into a single List callback")
   @AppActor
-  func dispatchBatchCoalescesVirtualListScrolls() async throws {
+  func dispatchBatchCoalescesListScrolls() async throws {
     let model = CoalesceListModel()
     let host = await SerenaAppHost.start(
       root: CoalesceListView(model: model),
@@ -313,9 +314,9 @@ private struct DualPaneListView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      VirtualList(
-        totalCount: 100, rowHeight: 24, overscan: 2,
-        scrollOffset: leftModel.scrollOffset, viewportHeight: 160,
+      List(
+        count: 100, estimatedRowHeight: 24, overscan: 2,
+        scrollOffset: leftModel.scrollOffset,
         onScroll: { leftModel.applyScroll($0) }
       ) { idx in
         Text("L-\(idx)").id("left-row-\(idx)")
@@ -323,9 +324,9 @@ private struct DualPaneListView: View {
       .frame(width: 120, height: 160)
       .id("left-list")
 
-      VirtualList(
-        totalCount: 100, rowHeight: 24, overscan: 2,
-        scrollOffset: rightModel.scrollOffset, viewportHeight: 160,
+      List(
+        count: 100, estimatedRowHeight: 24, overscan: 2,
+        scrollOffset: rightModel.scrollOffset,
         onScroll: { rightModel.applyScroll($0) }
       ) { idx in
         Text("R-\(idx)").id("right-row-\(idx)")

@@ -9,7 +9,7 @@ import Testing
 
 @AppActor
 @Observable
-private final class PhysicsVirtualListModel {
+private final class PhysicsListModel {
   var totalCount: Int
   let rowHeight: Float
   let viewportHeight: Float
@@ -38,16 +38,15 @@ private final class PhysicsVirtualListModel {
   }
 }
 
-private struct PhysicsVirtualListView: View {
-  let model: PhysicsVirtualListModel
+private struct PhysicsListView: View {
+  let model: PhysicsListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: model.totalCount,
-      rowHeight: model.rowHeight,
+    List(
+      count: model.totalCount,
+      estimatedRowHeight: Double(model.rowHeight),
       overscan: 4,
       scrollOffset: model.scrollOffset,
-      viewportHeight: model.viewportHeight,
       onScroll: { deltaY in model.scroll(by: deltaY) }
     ) { idx in
       Box()
@@ -64,14 +63,14 @@ private struct PhysicsVirtualListView: View {
   }
 }
 
-@Suite("SerenaUI Unified 120 Hz VirtualList Scroll Physics")
-struct VirtualListScrollPhysicsTests {
-  @Test("VirtualList overscrolls at top with shifted rows, zero commits, and bounces back to 0")
+@Suite("SerenaUI Unified 120 Hz List Scroll Physics")
+struct ListScrollPhysicsTests {
+  @Test("List overscrolls at top with shifted rows, zero commits, and bounces back to 0")
   @AppActor
-  func virtualListTopOverscrollAndBounceBack() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
+  func listTopOverscrollAndBounceBack() async throws {
+    let model = PhysicsListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 240,
       height: 240
     )
@@ -115,12 +114,12 @@ struct VirtualListScrollPhysicsTests {
     #expect(host.session.commitCount == initialCommits)
   }
 
-  @Test("VirtualList fast flick coasts across rows, syncs model seamlessly, and honors jumps")
+  @Test("List fast flick coasts across rows, syncs model seamlessly, and honors jumps")
   @AppActor
-  func virtualListCoastSyncAndProgrammaticJump() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 5_000, rowHeight: 24.0, viewportHeight: 240.0)
+  func listCoastSyncAndProgrammaticJump() async throws {
+    let model = PhysicsListModel(totalCount: 5_000, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 240,
       height: 240
     )
@@ -162,7 +161,6 @@ struct VirtualListScrollPhysicsTests {
       prevOffset = current
       if !(await host.hasActiveAnimations) && !host.needsCommit { break }
     }
-    // Commit final settled sync if pending.
     if host.needsCommit {
       t += 1.0 / 60.0
       _ = try await host.presentCurrentFrame(at: t)
@@ -178,7 +176,7 @@ struct VirtualListScrollPhysicsTests {
     let topRowIndex = Int((settledOffset / Double(model.rowHeight)).rounded(.down))
     #expect(host.nodeID(forKey: "vrow-\(topRowIndex)") != nil)
 
-    // External programmatic jump (e.g. "25k" / "Tail") resets ScrollPhysics cleanly.
+    // External programmatic jump resets ScrollPhysics cleanly.
     model.jump(toRow: 2_500)
     _ = try await host.presentCurrentFrame(at: t + 0.1)
     let jumpedOffset = try #require(await host.pipeline.scrollOffset(for: listID)).y
@@ -188,12 +186,12 @@ struct VirtualListScrollPhysicsTests {
     #expect(host.nodeID(forKey: "vrow-2500") != nil)
   }
 
-  @Test("VirtualList bottom coast bounce stays bounded and gesture capture tracks cursor drift")
+  @Test("List bottom coast bounce stays bounded and gesture capture tracks cursor drift")
   @AppActor
-  func virtualListBottomBounceAndGestureCapture() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 30, rowHeight: 24.0, viewportHeight: 240.0)
+  func listBottomBounceAndGestureCapture() async throws {
+    let model = PhysicsListModel(totalCount: 30, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 300,
       height: 300
     )
@@ -202,7 +200,7 @@ struct VirtualListScrollPhysicsTests {
     let insidePt = SIMD2<Float>(60.0, 60.0)
     let driftedOutsidePt = SIMD2<Float>(280.0, 280.0)
 
-    // Begin gesture inside VirtualList, then drift pointer outside during .changed and .ended.
+    // Begin gesture inside List, then drift pointer outside during .changed and .ended.
     try await host.dispatch(
       .scroll(ScrollEvent(position: insidePt, delta: .zero, phase: .began, isPrecise: true)),
       at: 0.100
@@ -238,13 +236,13 @@ struct VirtualListScrollPhysicsTests {
   }
 }
 
-extension VirtualListScrollPhysicsTests {
-  @Test("Two-finger .began arrests VirtualList coasting momentum immediately")
+extension ListScrollPhysicsTests {
+  @Test("Two-finger .began arrests List coasting momentum immediately")
   @AppActor
-  func twoFingerBeganArrestsVirtualListMomentum() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
+  func twoFingerBeganArrestsListMomentum() async throws {
+    let model = PhysicsListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 240,
       height: 240
     )
@@ -288,9 +286,9 @@ extension VirtualListScrollPhysicsTests {
   @Test("Focus loss mid-overscroll cancels active gesture, marks needsPresent, and bounces to 0")
   @AppActor
   func focusLossMidOverscrollCancelsAndBouncesBack() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
+    let model = PhysicsListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 240,
       height: 240
     )
@@ -310,7 +308,6 @@ extension VirtualListScrollPhysicsTests {
     let overscrolledY = try #require(await host.pipeline.scrollOffset(for: listID)).y
     #expect(overscrolledY < -10.0)
 
-    // Window focus loss cancels the captured scroll gesture without waiting for .ended.
     try await host.dispatch(.focusChange(false), at: 0.120)
     #expect(host.needsPresent)
     #expect(await host.hasActiveAnimations)
@@ -324,12 +321,12 @@ extension VirtualListScrollPhysicsTests {
     #expect(!(await host.hasActiveAnimations))
   }
 
-  @Test("VirtualList content-size change on file switch resets stale velocity and overscroll")
+  @Test("List content-size change on file switch resets stale velocity and overscroll")
   @AppActor
-  func virtualListContentSizeSwitchResetsStaleVelocityAndOverscroll() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
+  func listContentSizeSwitchResetsStaleVelocityAndOverscroll() async throws {
+    let model = PhysicsListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 240,
       height: 240
     )
@@ -337,7 +334,6 @@ extension VirtualListScrollPhysicsTests {
     let listID = try #require(host.nodeID(forKey: "physics-vlist"))
     let pt = SIMD2<Float>(80.0, 80.0)
 
-    // Launch a downward flick on File A (500 rows), then switch to shorter File B (120 rows) at 0.
     try await host.dispatch(
       .scroll(ScrollEvent(position: pt, delta: .zero, phase: .began, isPrecise: true)),
       at: 0.100
@@ -356,7 +352,6 @@ extension VirtualListScrollPhysicsTests {
     )
     #expect(await host.hasActiveAnimations)
 
-    // Switch files while mid-coast: totalCount changes and scrollOffset resets to 0.0.
     model.totalCount = 120
     model.scrollOffset = 0.0
     _ = try await host.presentCurrentFrame(at: 0.140)
@@ -365,7 +360,6 @@ extension VirtualListScrollPhysicsTests {
     #expect(abs(afterSwitchY) < 0.05)
     #expect(!(await host.hasActiveAnimations))
 
-    // Subsequent frames stay stably at 0.0 (no inherited File A momentum).
     _ = try await host.presentCurrentFrame(at: 0.200)
     let stillZeroY = try #require(await host.pipeline.scrollOffset(for: listID)).y
     #expect(abs(stillZeroY) < 0.05)
@@ -374,9 +368,9 @@ extension VirtualListScrollPhysicsTests {
   @Test("AppHost routes native macOS mayBegin and zero-delta momentum.ended with cursor drift")
   @AppActor
   func appHostNativePhasesAndMomentumRoutingWithDrift() async throws {
-    let model = PhysicsVirtualListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
+    let model = PhysicsListModel(totalCount: 500, rowHeight: 24.0, viewportHeight: 240.0)
     let host = await SerenaAppHost.start(
-      root: PhysicsVirtualListView(model: model),
+      root: PhysicsListView(model: model),
       width: 300,
       height: 300
     )
@@ -433,7 +427,6 @@ extension VirtualListScrollPhysicsTests {
     let offsetY = try #require(await host.pipeline.scrollOffset(for: listID)).y
     #expect(abs(offsetY - 54.0) < 0.05)
 
-    // After momentum.ended, overlay scrollbar fades out cleanly and parks at 0% CPU.
     _ = try await host.presentCurrentFrame(at: 1.50)
     #expect(!(await host.hasActiveAnimations))
   }

@@ -34,6 +34,13 @@ private final class ChainedObserverModel {
 private final class DynamicScrollConfigModel {
   var attachPosition = true
   var attachSnap = true
+  var position = ScrollPosition()
+}
+
+@AppActor
+@Observable
+private final class PositionBoxModel {
+  var position = ScrollPosition()
 }
 
 @AppActor
@@ -73,7 +80,7 @@ private struct ReaderNoPositionScrollView: View {
   var body: some View {
     ScrollViewReader { proxy in
       proxyBox.proxy = proxy
-      return ScrollView(indicators: .hidden) {
+      return ScrollView(showsIndicators: false) {
         ForEach(0..<10, id: \.self) { idx in
           Box().frame(width: 200, height: 80).id("sv-item-\(idx)")
         }
@@ -86,19 +93,28 @@ private struct ReaderNoPositionScrollView: View {
 
 private struct ChainedObserversView: View {
   let model: ChainedObserverModel
-  let position: ScrollPosition?
+  let position: Binding<ScrollPosition>?
   let onInner: @AppActor (Float, Float) -> Void
   let onOuter: @AppActor (Float, Float) -> Void
 
   var body: some View {
-    let base = ScrollView(position: position, indicators: .hidden) {
+    let inner = ScrollView(showsIndicators: false) {
       ForEach(0..<8, id: \.self) { idx in
         Box().frame(width: 200, height: 100).id("ch-\(idx)-\(model.bump)")
       }
     }
     .frame(width: 200, height: 160)
     .id("chained-sv")
-    .onScrollGeometryChange(for: Float.self, of: { $0.contentOffset.y }, action: onInner)
+    let positioned = Group {
+      if let position {
+        inner.scrollPosition(position)
+      } else {
+        inner
+      }
+    }
+    let base = positioned.onScrollGeometryChange(
+      for: Float.self, of: { $0.contentOffset.y }, action: onInner
+    )
 
     if model.showOuter {
       base.onScrollGeometryChange(for: Float.self, of: { $0.containerSize.y }, action: onOuter)
@@ -109,21 +125,18 @@ private struct ChainedObserversView: View {
 }
 
 private struct DynamicConfigScrollView: View {
-  let model: DynamicScrollConfigModel
-  let position: ScrollPosition
+  @Bindable var model: DynamicScrollConfigModel
 
   var body: some View {
-    ScrollView(
-      position: model.attachPosition ? position : nil,
-      indicators: .hidden,
-      snapBehavior: model.attachSnap ? .paging(pageExtent: 100) : ScrollSnapBehavior.none
-    ) {
+    ScrollView(showsIndicators: false) {
       ForEach(0..<6, id: \.self) { idx in
         Box().frame(width: 200, height: 100).id("dc-\(idx)")
       }
     }
     .frame(width: 200, height: 120)
     .id("dyn-sv")
+    .scrollTargetBehavior(model.attachSnap ? .paging : .free)
+    .scrollPosition(model.attachPosition ? $model.position : nil)
   }
 }
 
@@ -182,85 +195,83 @@ private func countNodes(_ node: NodeDescriptor) -> Int {
 
 @Suite("SerenaUI Phase 11 Wave B2a Scroll/List Regression Suite")
 struct SerenaUIPhase11ListScrollRegressionTests {
-  @Test("Zero ScrollPosition retain cycle on unmount + axis-filtered targetEdge & clamped offset")
+  @Test("Value-type ScrollPosition axis-filtered targetEdge, clamped offset, & clean unmount")
   @AppActor
   func scrollPositionZeroRetainCycleAndEdgeFiltering() async {
-    weak var weakPos: ScrollPosition?
-    do {
-      let pos = ScrollPosition()
-      weakPos = pos
-      let vCtrl = ListController(count: 100, estimatedRowHeight: 40.0, viewportExtent: 200.0)
-      let host = await SerenaAppHost.start(
-        root: List(count: 100, controller: vCtrl, estimatedRowHeight: 40.0) { idx in
-          Text("V\(idx)")
-        }
-        .frame(width: 200, height: 200)
-        .scrollPosition(pos),
-        width: 200,
-        height: 200
-      )
-      _ = await host.commit(at: 0.0)
-
-      // Vertical list ignores horizontal edges and clamps oversized offsets back into pos.offset.
-      pos.scrollTo(edge: .trailing)
-      #expect(vCtrl.scrollOffset == 0.0)
-      pos.scrollTo(edge: .bottom)
-      #expect(abs(vCtrl.scrollOffset - vCtrl.maxScrollOffset) < 1e-6)
-      pos.scrollTo(y: 999_999.0)
-      #expect(abs(pos.offset.y - vCtrl.maxScrollOffset) < 1e-6)
-
-      // Horizontal stack ignores vertical edges.
-      let hPos = ScrollPosition()
-      let hCtrl = ListController(count: 50, estimatedRowHeight: 80.0, viewportExtent: 200.0)
-      let hHost = await SerenaAppHost.start(
-        root: LazyHStack(count: 50, controller: hCtrl, estimatedItemWidth: 80.0) { idx in
-          Text("H\(idx)")
-        }
-        .frame(width: 200, height: 80)
-        .scrollPosition(hPos),
-        width: 200,
-        height: 80
-      )
-      _ = await hHost.commit(at: 0.0)
-      hPos.scrollTo(edge: .bottom)
-      #expect(hCtrl.scrollOffset == 0.0)
-      hPos.scrollTo(edge: .trailing)
-      #expect(abs(hCtrl.scrollOffset - hCtrl.maxScrollOffset) < 1e-6)
-      #expect(abs(hPos.offset.x - hCtrl.maxScrollOffset) < 1e-6)
-    }
-
-    // Sweeping host buckets via a new host confirms zero retain cycles hold `weakPos`.
-    let sweepHost = await SerenaAppHost.start(
-      root: Box().frame(width: 10, height: 10),
-      width: 10,
-      height: 10
+    let vModel = PositionBoxModel()
+    let vCtrl = ListController(count: 100, estimatedRowHeight: 40.0, viewportExtent: 200.0)
+    let vBinding = Binding<ScrollPosition>(
+      get: { vModel.position },
+      set: { vModel.position = $0 }
     )
-    _ = await sweepHost.commit(at: 0.0)
-    #expect(weakPos == nil)
+    let host = await SerenaAppHost.start(
+      root: List(count: 100, controller: vCtrl, estimatedRowHeight: 40.0) { idx in
+        Text("V\(idx)")
+      }
+      .frame(width: 200, height: 200)
+      .scrollPosition(vBinding),
+      width: 200,
+      height: 200
+    )
+    _ = await host.commit(at: 0.0)
+
+    // Vertical list ignores horizontal edges and clamps oversized offsets back into pos.point.
+    vModel.position.scrollTo(edge: .trailing)
+    await host.syncScrollState()
+    #expect(vCtrl.scrollOffset == 0.0)
+    vModel.position.scrollTo(edge: .bottom)
+    await host.syncScrollState()
+    #expect(abs(vCtrl.scrollOffset - vCtrl.maxScrollOffset) < 1e-6)
+    vModel.position.scrollTo(y: 999_999.0)
+    await host.syncScrollState()
+    #expect(abs((vModel.position.point?.y ?? -1) - vCtrl.maxScrollOffset) < 1e-6)
+
+    // Horizontal stack ignores vertical edges.
+    let hModel = PositionBoxModel()
+    let hBinding = Binding<ScrollPosition>(
+      get: { hModel.position },
+      set: { hModel.position = $0 }
+    )
+    let hCtrl = ListController(count: 50, estimatedRowHeight: 80.0, viewportExtent: 200.0)
+    let hHost = await SerenaAppHost.start(
+      root: LazyHStack(count: 50, controller: hCtrl, estimatedItemWidth: 80.0) { idx in
+        Text("H\(idx)")
+      }
+      .frame(width: 200, height: 80)
+      .scrollPosition(hBinding),
+      width: 200,
+      height: 80
+    )
+    _ = await hHost.commit(at: 0.0)
+    hModel.position.scrollTo(edge: .bottom)
+    await hHost.syncScrollState()
+    #expect(hCtrl.scrollOffset == 0.0)
+    hModel.position.scrollTo(edge: .trailing)
+    await hHost.syncScrollState()
+    #expect(abs(hCtrl.scrollOffset - hCtrl.maxScrollOffset) < 1e-6)
+    #expect(abs((hModel.position.point?.x ?? -1) - hCtrl.maxScrollOffset) < 1e-6)
   }
 
   @Test("Two concurrent SerenaAppHost instances stay isolated & stale container props clear")
   @AppActor
   func multiHostIsolationAndStaleContainerClearing() async throws {
-    let posA = ScrollPosition()
-    let posB = ScrollPosition()
     let modelA = DynamicScrollConfigModel()
     let modelB = DynamicScrollConfigModel()
 
     let hostA = await SerenaAppHost.start(
-      root: DynamicConfigScrollView(model: modelA, position: posA),
+      root: DynamicConfigScrollView(model: modelA),
       width: 200,
       height: 120
     )
     let hostB = await SerenaAppHost.start(
-      root: DynamicConfigScrollView(model: modelB, position: posB),
+      root: DynamicConfigScrollView(model: modelB),
       width: 200,
       height: 120
     )
     _ = try await hostA.commitAndRender(at: 0.0)
     _ = try await hostB.commitAndRender(at: 0.0)
 
-    posA.scrollTo(y: 180)
+    modelA.position.scrollTo(y: 180)
     await hostA.syncScrollState()
     await hostB.syncScrollState()
     let geomA = try #require(await hostA.scrollGeometry(forKey: "dyn-sv"))
@@ -277,7 +288,7 @@ struct SerenaUIPhase11ListScrollRegressionTests {
     )
     #expect(abs(snapCleared.y - 145) < 0.5)
 
-    posA.scrollTo(y: 0)
+    modelA.position.scrollTo(y: 0)
     await hostA.syncScrollState()
     let geomAfterDetach = try #require(await hostA.scrollGeometry(forKey: "dyn-sv"))
     #expect(abs(geomAfterDetach.contentOffset.y - 180) < 0.5)
@@ -413,7 +424,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
     #expect(mModel.selected.contains(999_999))
   }
 
-  @Test("Explicit controller shrink/sanitization, 0pt containers, & GridColumnSpec edge cases")
+  @Test("Explicit controller shrink/sanitization, 0pt containers, & GridItem edge cases")
   @AppActor
   func controllerShrinkZeroPtAndGridEdgeCases() async {
     // 1. Explicit ListController shrink + sanitization + 0pt container.
@@ -441,7 +452,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
     _ = await zeroHost.commit(at: 0.0)
     #expect(countNodes(zeroHost.lowerDescriptor()) == 1)
 
-    // 2. GridColumnSpec adaptive(0 / .nan / -.infinity / greatestFiniteMagnitude) safety.
+    // 2. GridItem adaptive(0 / .nan / -.infinity / greatestFiniteMagnitude) safety.
     let gridHost = await SerenaAppHost.start(
       root: VStack {
         LazyVGrid(columns: [.adaptive(minimum: 0), .adaptive(minimum: .nan)], count: 6) {
@@ -485,7 +496,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
     // 2. Section preceding non-Section sibling, horizontal scroll skip, nested Section skip.
     let secHost = await SerenaAppHost.start(
       root: VStack {
-        ScrollView(indicators: .hidden) {
+        ScrollView(showsIndicators: false) {
           Box().frame(width: 160, height: 50).id("lead-box")
           Section {
             Box().frame(width: 160, height: 100)
@@ -499,7 +510,7 @@ extension SerenaUIPhase11ListScrollRegressionTests {
           }
         }
         .frame(width: 160, height: 120)
-        ScrollView(.horizontal, indicators: .hidden) {
+        ScrollView(.horizontal, showsIndicators: false) {
           Section {
             Box().frame(width: 100, height: 60)
           } header: {

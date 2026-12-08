@@ -414,9 +414,14 @@ extension WebGPURenderer {
     ephemeralBindGroups.append(clearBG)
     let clearPipe = try pipelines.clearColor()
 
-    let baseSpan = Array(frame.instances[0..<originalCount])
-    let culled = DamagePlanner.cullInstances(
-      instances: baseSpan.span, to: rects, viewport: frame.globals.viewport)
+    let culled: [[Range<Int>]]
+    if originalCount > 0 {
+      let baseSpan = Array(frame.instances[0..<originalCount])
+      culled = DamagePlanner.cullInstances(
+        instances: baseSpan.span, to: rects, viewport: frame.globals.viewport)
+    } else {
+      culled = rects.map { _ in [] }
+    }
 
     guard
       let pass = beginRenderPass(

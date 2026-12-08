@@ -49,7 +49,7 @@ final class ShowcaseModel {
   var lightsOn: Bool
   var isDark: Bool
   let notesController: TextFieldController
-  var virtualScrollOffset: Double
+  var listScrollOffset: Double
   let audioLevel: Live<Float>
   var pulseCount: Int
   let knobStore: InspectorKnobStore
@@ -61,14 +61,14 @@ final class ShowcaseModel {
     lightsOn: Bool = false,
     isDark: Bool = false,
     notes: String = "Inspect with --tree or --inspector-sock",
-    virtualScrollOffset: Double = 0.0,
+    listScrollOffset: Double = 0.0,
     audioLevel: Float = 0.42,
     knobStore: InspectorKnobStore = ShowcaseKnobs.makeStore()
   ) {
     self.lightsOn = lightsOn
     self.isDark = isDark
     self.notesController = TextFieldController(text: notes)
-    self.virtualScrollOffset = max(0.0, virtualScrollOffset)
+    self.listScrollOffset = max(0.0, listScrollOffset)
     self.audioLevel = Live(min(max(audioLevel, 0.0), 1.0))
     self.pulseCount = 0
     self.knobStore = knobStore
@@ -86,7 +86,7 @@ final class ShowcaseModel {
         lightsOn: true,
         isDark: false,
         notes: "Studio key lights warm at 5600K",
-        virtualScrollOffset: 120.0 * Double(Self.listRowHeight),
+        listScrollOffset: 120.0 * Double(Self.listRowHeight),
         audioLevel: 0.86,
         knobStore: knobStore
       )
@@ -95,7 +95,7 @@ final class ShowcaseModel {
         lightsOn: true,
         isDark: true,
         notes: "Dark palette + frosted glass telemetry",
-        virtualScrollOffset: 2_048.0 * Double(Self.listRowHeight),
+        listScrollOffset: 2_048.0 * Double(Self.listRowHeight),
         audioLevel: 0.74,
         knobStore: knobStore
       )
@@ -104,7 +104,7 @@ final class ShowcaseModel {
         lightsOn: false,
         isDark: false,
         notes: "Deep scroll precision at row 42,000",
-        virtualScrollOffset: 42_000.0 * Double(Self.listRowHeight),
+        listScrollOffset: 42_000.0 * Double(Self.listRowHeight),
         audioLevel: 0.64,
         knobStore: knobStore
       )
@@ -129,7 +129,7 @@ final class ShowcaseModel {
   /// Index of the top visible row in the 100,000-row virtual feed.
   var firstVisibleRow: Int {
     let maxRow = max(0, Self.totalRowCount - 1)
-    let row = Int((virtualScrollOffset / Double(Self.listRowHeight)).rounded(.down))
+    let row = Int((listScrollOffset / Double(Self.listRowHeight)).rounded(.down))
     return min(max(row, 0), maxRow)
   }
 
@@ -181,18 +181,18 @@ final class ShowcaseModel {
     setAudioLevel(steps[pulseCount % steps.count])
   }
 
-  /// Applies an incremental scroll delta to the 100,000-row virtual list offset.
-  func scrollVirtualList(by deltaY: Float) {
+  /// Applies an incremental scroll delta to the 100,000-row list offset.
+  func scrollList(by deltaY: Float) {
     guard deltaY.isFinite else { return }
     let contentHeight = Double(Self.totalRowCount) * Double(Self.listRowHeight)
     let maxOffset = max(0.0, contentHeight - Double(Self.listViewportHeight))
-    virtualScrollOffset = min(max(virtualScrollOffset + Double(deltaY), 0.0), maxOffset)
+    listScrollOffset = min(max(listScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
-  /// Jumps the 100,000-row virtual list directly to `row`.
+  /// Jumps the 100,000-row list directly to `row`.
   func jumpToRow(_ row: Int) {
     let clamped = min(max(row, 0), Self.totalRowCount - 1)
-    virtualScrollOffset = Double(clamped) * Double(Self.listRowHeight)
+    listScrollOffset = Double(clamped) * Double(Self.listRowHeight)
   }
 
   /// Deterministic O(1) synthetic telemetry entry for any row in `0..<100_000`.

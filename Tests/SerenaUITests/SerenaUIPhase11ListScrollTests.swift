@@ -28,6 +28,7 @@ private final class SelectionListModel {
 private final class IndicatorToggleModel {
   var visibility = ScrollIndicatorVisibility.visible
   var tallContent = true
+  var position = ScrollPosition()
 }
 
 private struct ListItem: Identifiable, Hashable, Sendable {
@@ -53,7 +54,7 @@ private struct MillionRowListView: View {
 
 private struct StickySectionsGPUView: View {
   var body: some View {
-    ScrollView(indicators: .hidden) {
+    ScrollView(showsIndicators: false) {
       Section {
         Box()
           .frame(width: 160, height: 130)
@@ -116,12 +117,11 @@ private struct SingleSelectListView: View {
 }
 
 private struct ScrollViewTestView: View {
-  let position: ScrollPosition
-  let model: IndicatorToggleModel
+  @Bindable var model: IndicatorToggleModel
   let onOffsetYChange: @AppActor (Float, Float) -> Void
 
   var body: some View {
-    ScrollView(clipFade: SIMD4(8, 0, 8, 0)) {
+    ScrollView {
       ForEach(0..<(model.tallContent ? 8 : 1), id: \.self) { idx in
         Box()
           .frame(width: 240, height: 100)
@@ -134,10 +134,11 @@ private struct ScrollViewTestView: View {
       }
     }
     .frame(width: 240, height: 200)
+    .clipFade(SIMD4(8, 0, 8, 0))
     .id("sv2")
     .scrollIndicators(model.visibility)
-    .scrollTargetBehavior(.paging(pageExtent: 200))
-    .scrollPosition(position)
+    .scrollTargetBehavior(.paging)
+    .scrollPosition($model.position)
     .onScrollGeometryChange(for: Float.self, of: { $0.contentOffset.y }, action: onOffsetYChange)
   }
 }
@@ -367,13 +368,11 @@ extension SerenaUIPhase11ListScrollTests {
   @Test("ScrollView: position, indicators, paging snap, clipFade, and geometry dedup")
   @AppActor
   func scrollView2PositionIndicatorsSnapAndGeometry() async throws {
-    let position = ScrollPosition()
     let model = IndicatorToggleModel()
     var recordedOffsets: [(Float, Float)] = []
 
     let host = await SerenaAppHost.start(
       root: ScrollViewTestView(
-        position: position,
         model: model,
         onOffsetYChange: { old, new in recordedOffsets.append((old, new)) }
       ),
@@ -396,10 +395,8 @@ extension SerenaUIPhase11ListScrollTests {
     await host.syncScrollState()
     #expect(recordedOffsets.count == 1)
 
-    // Programmatic scrollTo(y: 120) bumps commandRevision & updates live ScrollGeometry.
-    let revBefore = position.commandRevision
-    position.scrollTo(y: 120)
-    #expect(position.commandRevision == revBefore + 1)
+    // Programmatic scrollTo(y: 120) updates live ScrollGeometry.
+    model.position.scrollTo(y: 120)
     await host.syncScrollState()
     let geom120 = try #require(await host.scrollGeometry(forKey: "sv2"))
     #expect(abs(geom120.contentOffset.y - 120) < 0.5)
@@ -407,17 +404,17 @@ extension SerenaUIPhase11ListScrollTests {
     #expect(abs(recordedOffsets[1].0 - 0) < 0.5 && abs(recordedOffsets[1].1 - 120) < 0.5)
 
     // Programmatic scrollTo(edge: .bottom) & .top.
-    position.scrollTo(edge: .bottom)
+    model.position.scrollTo(edge: .bottom)
     await host.syncScrollState()
     let geomBottom = try #require(await host.scrollGeometry(forKey: "sv2"))
     #expect(abs(geomBottom.contentOffset.y - 600) < 1.0)
 
-    position.scrollTo(edge: .top)
+    model.position.scrollTo(edge: .top)
     await host.syncScrollState()
     let geomTop = try #require(await host.scrollGeometry(forKey: "sv2"))
     #expect(abs(geomTop.contentOffset.y - 0) < 0.5)
 
-    // .scrollTargetBehavior(.paging(pageExtent: 200)) snaps smoothly to page multiple.
+    // .scrollTargetBehavior(.paging) snaps smoothly to page multiple (200pt viewport height).
     let proj = SIMD2<Double>(0, 260)
     let vel = SIMD2<Double>(0, 200)
     let snapped = try #require(

@@ -121,7 +121,7 @@ private struct LiveBindingView: View {
 }
 
 @AppActor @Observable
-private final class TallVirtualListModel {
+private final class TallListModel {
   var scrollOffset: Double = 0.0
   var receivedDeltas: [Float] = []
   func applyScroll(_ deltaY: Float) {
@@ -130,14 +130,15 @@ private final class TallVirtualListModel {
   }
 }
 
-private struct TallVirtualListView: View {
-  let model: TallVirtualListModel
+private struct TallListView: View {
+  let model: TallListModel
   var body: some View {
-    VirtualList(
-      totalCount: 200, rowHeight: 40, overscan: 2,
-      scrollOffset: model.scrollOffset, viewportHeight: 160,
+    List(
+      count: 200, estimatedRowHeight: 40, overscan: 2,
+      scrollOffset: model.scrollOffset,
       onScroll: { model.applyScroll($0) }
     ) { idx in Text("Tall Row #\(idx)").id("tall-row-\(idx)") }
+    .frame(width: .percent(1.0), height: .points(160))
     .id("tall-virtual-list")
   }
 }
@@ -438,12 +439,12 @@ struct LiveWindowDecoupledLoopTests {
     #expect(!waylandMock.sawNegativeTimeoutWait && waylandMock.closeCount == 1)
   }
 
-  @Test("VirtualList rowHeight=40 drifting 20 pt avoids spurious sync and present ping-pong")
+  @Test("List rowHeight=40 drifting 20 pt avoids spurious sync and present ping-pong")
   @AppActor
-  func virtualListRowHeightThresholdAvoidsPingPong() async throws {
-    let model = TallVirtualListModel()
+  func listRowHeightThresholdAvoidsPingPong() async throws {
+    let model = TallListModel()
     let host = await SerenaAppHost.start(
-      root: TallVirtualListView(model: model), width: 240, height: 160, preferNativeWebGPU: false
+      root: TallListView(model: model), width: 240, height: 160, preferNativeWebGPU: false
     )
     let driver = LiveAppHostDriverBox(host: host, adapter: nil)
     _ = await driver.commitScene(at: 0.0, collectSemanticTree: false)

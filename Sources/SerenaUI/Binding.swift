@@ -8,7 +8,7 @@ public import SerenaRuntime
 @dynamicMemberLookup
 @propertyWrapper
 public struct Binding<Value> {
-  private enum Storage {
+  fileprivate enum Storage {
     case closure(get: @AppActor () -> Value, set: @AppActor (Value) -> Void)
     case constant(Value)
   }
@@ -83,6 +83,9 @@ public struct Binding<Value> {
     }
   }
 }
+
+extension Binding: Sendable where Value: Sendable {}
+extension Binding.Storage: Sendable where Value: Sendable {}
 
 /// Property wrapper projecting mutable properties of an `@Observable` reference object into
 /// `Binding<Subject>` values via `$model.property` on `@AppActor`.

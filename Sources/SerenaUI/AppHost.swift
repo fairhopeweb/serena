@@ -186,6 +186,7 @@ public final class SerenaAppHost<Root: View> {
       lastExternalInvalidationEpoch = externalEpoch
     }
     let loweredFocus = focusState.focusedNodeID
+    let loweredPressed = activePressedNodeID
     let loweredRoot = evaluateAndLowerRoot(commitMode: true)
 
     actionsByNodeID.removeAll(keepingCapacity: true)
@@ -229,6 +230,7 @@ public final class SerenaAppHost<Root: View> {
     syncedTree.focusedID = focusState.focusedNodeID
     semanticTree = syncedTree
     subtreeCache.previousFocusedNodeID = loweredFocus
+    subtreeCache.previousPressedNodeID = loweredPressed
 
     if focusState.focusedNodeID != loweredFocus {
       clearTextSelectionDragIfFocusLost()
@@ -246,6 +248,7 @@ public final class SerenaAppHost<Root: View> {
     let sceneCommit = buildSceneCommit(at: timestamp)
     let commitID = sceneCommit.commitID
     await session.pipeline.apply(sceneCommit)
+    await applyPendingProgrammaticScrollPositions()
     return commitID
   }
 
@@ -344,12 +347,22 @@ extension SerenaAppHost {
     return lastTimestamp
   }
 
+  internal var activePressedNodeID: NodeID? {
+    switch dragState {
+    case .armed(let id, _, .primary), .dragging(let id, _, _, _, .primary):
+      return id
+    default:
+      return nil
+    }
+  }
+
   private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredNode {
     let sessionRef = session
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
       environment: environment,
       focusedNodeID: focusState.focusedNodeID,
+      pressedNodeID: activePressedNodeID,
       cache: subtreeCache,
       isCommit: commitMode,
       accessRecorder: recorder,

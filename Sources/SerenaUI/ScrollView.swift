@@ -1,160 +1,9 @@
-public import Observation
+private import Observation
 private import SerenaA11y
 public import SerenaCore
-public import SerenaLayout
-public import SerenaMotion
+internal import SerenaLayout
+internal import SerenaMotion
 public import SerenaRuntime
-
-// MARK: - Scroll Enums
-
-/// Visibility policy for automatic overlay scroll indicator thumbs.
-@frozen
-public enum ScrollIndicatorVisibility: Sendable, Equatable, Hashable {
-  case automatic, visible, hidden
-}
-
-/// Alignment anchor used when scrolling programmatically to a row or child view ID.
-@frozen
-public enum ScrollAnchor: Sendable, Equatable, Hashable {
-  case top, center, bottom, leading, trailing
-}
-
-/// Viewport edge target used by `ScrollPosition.scrollTo(edge:animated:)`.
-@frozen
-public enum ScrollEdge: Sendable, Equatable, Hashable {
-  case top, bottom, leading, trailing
-}
-
-// MARK: - ScrollPosition
-
-/// `@AppActor`-isolated observable scroll state driving programmatic scrolling on `ScrollView`,
-/// `List`, and lazy stacks.
-@AppActor
-@Observable
-public final class ScrollPosition {
-  public var offset: SIMD2<Double>
-  public var targetID: AnyHashable?
-  public var targetAnchor = ScrollAnchor.top
-  public var animated = false
-  public private(set) var commandRevision: UInt64 = 0
-  public private(set) var targetEdge: ScrollEdge?
-
-  @ObservationIgnored internal var lastKnownContentSize = SIMD2<Double>.zero
-  @ObservationIgnored internal var lastKnownContainerSize = SIMD2<Double>.zero
-  @ObservationIgnored internal var attachedScrollNodeID: NodeID?
-  @ObservationIgnored internal var commandOwner: (host: ObjectIdentifier, nodeID: NodeID)?
-  @ObservationIgnored internal var onCommand: (@AppActor (ScrollPosition) -> Void)?
-  @ObservationIgnored internal var onResolveID:
-    (@AppActor (AnyHashable, ScrollAnchor, Bool, SIMD2<Double>) -> SIMD2<Double>?)?
-
-  public init(offset: SIMD2<Double> = .zero) {
-    self.offset = Self.sanitize(offset)
-  }
-
-  public func scrollTo(y: Double, animated: Bool = false) {
-    commit(SIMD2(Self.sanitize(offset.x), Self.sanitize(y)), animated: animated)
-  }
-
-  public func scrollTo(x: Double, animated: Bool = false) {
-    commit(SIMD2(Self.sanitize(x), Self.sanitize(offset.y)), animated: animated)
-  }
-
-  public func scrollTo(offset: SIMD2<Double>, animated: Bool = false) {
-    commit(Self.sanitize(offset), animated: animated)
-  }
-
-  public func scrollTo(edge: ScrollEdge, animated: Bool = false) {
-    let maxOff = SIMD2(
-      max(0.0, lastKnownContentSize.x - lastKnownContainerSize.x),
-      max(0.0, lastKnownContentSize.y - lastKnownContainerSize.y)
-    )
-    let next = Self.edgeOffset(edge, current: offset, maxOffset: maxOff)
-    commit(next, edge: edge, animated: animated)
-  }
-
-  public func scrollTo<ID: Hashable>(id: ID, anchor: ScrollAnchor = .top, animated: Bool = false) {
-    let boxed = AnyHashable(id)
-    targetID = boxed
-    targetAnchor = anchor
-    targetEdge = nil
-    self.animated = animated
-    if let resolved = onResolveID?(boxed, anchor, animated, offset) {
-      offset = Self.sanitize(resolved)
-    }
-    commandRevision &+= 1
-    onCommand?(self)
-  }
-
-  private func commit(_ next: SIMD2<Double>, edge: ScrollEdge? = nil, animated: Bool) {
-    offset = next
-    targetID = nil
-    targetEdge = edge
-    self.animated = animated
-    commandRevision &+= 1
-    onCommand?(self)
-  }
-
-  internal func syncGeometryFromRuntime(_ g: ScrollGeometry) {
-    lastKnownContentSize = Self.sanitize(SIMD2(Double(g.contentSize.x), Double(g.contentSize.y)))
-    lastKnownContainerSize = Self.sanitize(
-      SIMD2(Double(g.containerSize.x), Double(g.containerSize.y))
-    )
-    let next = Self.sanitize(SIMD2(Double(g.contentOffset.x), Double(g.contentOffset.y)))
-    if next != offset { offset = next }
-  }
-
-  internal func resolvedRuntimeOffset(
-    for g: ScrollGeometry,
-    childRectLookup: (@AppActor (AnyHashable) -> LayoutRect?)? = nil
-  ) -> SIMD2<Float> {
-    let maxOff = SIMD2(
-      max(0.0, Double(g.contentSize.x - g.containerSize.x)),
-      max(0.0, Double(g.contentSize.y - g.containerSize.y))
-    )
-    let raw: SIMD2<Double>
-    if let targetEdge {
-      raw = Self.edgeOffset(targetEdge, current: offset, maxOffset: maxOff)
-    } else if let targetID, let r = childRectLookup?(targetID) {
-      let (vw, vh) = (Double(g.containerSize.x), Double(g.containerSize.y))
-      let cur = SIMD2(Double(g.contentOffset.x), Double(g.contentOffset.y))
-      raw =
-        switch targetAnchor {
-        case .top: SIMD2(cur.x, Double(r.y))
-        case .center:
-          SIMD2(
-            Double(r.x) + (Double(r.width) - vw) * 0.5,
-            Double(r.y) + (Double(r.height) - vh) * 0.5
-          )
-        case .bottom: SIMD2(cur.x, Double(r.y + r.height) - vh)
-        case .leading: SIMD2(Double(r.x), cur.y)
-        case .trailing: SIMD2(Double(r.x + r.width) - vw, cur.y)
-        }
-    } else {
-      raw = offset
-    }
-    let safe = Self.sanitize(raw)
-    return SIMD2(Float(min(safe.x, maxOff.x)), Float(min(safe.y, maxOff.y)))
-  }
-
-  private static func edgeOffset(
-    _ edge: ScrollEdge,
-    current: SIMD2<Double>,
-    maxOffset: SIMD2<Double>
-  ) -> SIMD2<Double> {
-    let s = Self.sanitize(current)
-    return switch edge {
-    case .top: SIMD2(min(s.x, maxOffset.x), 0.0)
-    case .bottom: SIMD2(min(s.x, maxOffset.x), maxOffset.y)
-    case .leading: SIMD2(0.0, min(s.y, maxOffset.y))
-    case .trailing: SIMD2(maxOffset.x, min(s.y, maxOffset.y))
-    }
-  }
-
-  internal static func sanitize(_ v: Double) -> Double { v.isFinite ? max(0.0, v) : 0.0 }
-  internal static func sanitize(_ v: SIMD2<Double>) -> SIMD2<Double> {
-    SIMD2(Self.sanitize(v.x), Self.sanitize(v.y))
-  }
-}
 
 // MARK: - ScrollViewProxy & ScrollViewReader
 
@@ -275,14 +124,23 @@ public struct ScrollViewReader<Content: View>: PrimitiveView, ViewLowerable {
 package struct ScrollIndicatorsVisibilityKey: EnvironmentKey {
   package static let defaultValue = ScrollIndicatorVisibility.automatic
 }
+internal struct ScrollIndicatorsExplicitKey: EnvironmentKey {
+  internal static let defaultValue = false
+}
 package struct ScrollTargetBehaviorKey: EnvironmentKey {
-  package static let defaultValue = ScrollSnapBehavior.none
+  package static let defaultValue = ScrollTargetBehavior.free
+}
+internal struct ScrollGestureAxisLockKey: EnvironmentKey {
+  internal static let defaultValue: ScrollAxisLock? = nil
+}
+internal struct ScrollEdgeEffectConfigKey: EnvironmentKey {
+  internal static let defaultValue = ScrollEdgeEffectConfig()
 }
 internal struct ScrollProxyRegistryKey: EnvironmentKey {
   internal static let defaultValue: ScrollProxyRegistry? = nil
 }
-internal struct ScrollPositionKey: EnvironmentKey {
-  internal static let defaultValue: ScrollPosition? = nil
+internal struct ScrollPositionBindingKey: EnvironmentKey {
+  internal static let defaultValue: Binding<ScrollPosition>? = nil
 }
 
 extension EnvironmentValues {
@@ -290,7 +148,7 @@ extension EnvironmentValues {
     get { self[ScrollIndicatorsVisibilityKey.self] }
     set { self[ScrollIndicatorsVisibilityKey.self] = newValue }
   }
-  public var scrollTargetBehavior: ScrollSnapBehavior {
+  public var scrollTargetBehavior: ScrollTargetBehavior {
     get { self[ScrollTargetBehaviorKey.self] }
     set { self[ScrollTargetBehaviorKey.self] = newValue }
   }
@@ -298,42 +156,25 @@ extension EnvironmentValues {
 
 // MARK: - ScrollView & Modifiers
 
-/// Auto-measured scrollable viewport with overlay scroll indicators, soft GPU `.clipFade` edges,
-/// `ScrollPosition` binding, `ScrollSnapBehavior` snapping, and `ScrollViewReader` integration.
+/// Auto-measured scrollable viewport with overlay scroll indicators, GPU `.scrollEdgeEffectStyle`
+/// soft fades, value-type `ScrollPosition` binding, `ScrollTargetBehavior` snapping, and
+/// `ScrollViewReader` integration.
 public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
-  public let axisLock: ScrollAxisLock
-  public let clipToBounds: Bool
-  public let clipFadeEdges: SIMD4<Float>
-  public let position: ScrollPosition?
-  public let indicators: ScrollIndicatorVisibility?
-  public let snapBehavior: ScrollSnapBehavior?
+  public let axes: Axis.Set
+  public let showsIndicators: Bool
   public let provenance: SourceProvenance
   public let content: Content
 
   public init(
-    _ axisLock: ScrollAxisLock = .vertical,
-    clipToBounds: Bool = true,
-    clipFade: SIMD4<Float> = .zero,
-    position: ScrollPosition? = nil,
-    indicators: ScrollIndicatorVisibility? = nil,
-    snapBehavior: ScrollSnapBehavior? = nil,
+    _ axes: Axis.Set = .vertical,
+    showsIndicators: Bool = true,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) {
-    let clamp: (Float) -> Float = { $0.isFinite ? max($0, 0) : 0 }
-    self.axisLock = axisLock
-    self.clipToBounds = clipToBounds
-    self.clipFadeEdges = SIMD4(
-      clamp(clipFade.x),
-      clamp(clipFade.y),
-      clamp(clipFade.z),
-      clamp(clipFade.w)
-    )
-    self.position = position
-    self.indicators = indicators
-    self.snapBehavior = snapBehavior
+    self.axes = axes
+    self.showsIndicators = showsIndicators
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
   }
@@ -344,15 +185,21 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    var base = StylePatch(
-      layout: CompactStyle(display: .flex, direction: axisLock == .horizontal ? .row : .column),
-      visual: NodeVisual(clipToBounds: clipToBounds, clipFade: clipFadeEdges),
-      scrollEnabled: true,
-      scrollAxisLock: axisLock,
+    let baseAxis = axes.scrollAxisLock
+    let effectiveAxis = session.environment[ScrollGestureAxisLockKey.self] ?? baseAxis
+    let base = StylePatch(
+      layout: CompactStyle(display: .flex, direction: axes == .horizontal ? .row : .column),
+      visual: NodeVisual(clipToBounds: true),
+      scrollEnabled: !axes.isEmpty,
+      scrollAxisLock: effectiveAxis,
       role: .scrollView
     )
-    if clipFadeEdges == .zero { base.assigned.remove(.clipFade) }
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let edgeConfig = session.environment[ScrollEdgeEffectConfigKey.self]
+    if edgeConfig.hasExplicitOverride {
+      merged.visual.clipFade = edgeConfig.resolvedClipFade(over: merged.visual.clipFade)
+      merged.assigned.insert(.clipFade)
+    }
     let np = session.resolvePath(path, key: merged.id)
     let id = np.nodeID
     let bucket = session.scrollHost
@@ -361,51 +208,58 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
     bucket.observerChainStack = []
     session.activeScrollContainerStack.append((nodeID: id, key: merged.id))
     let prevAxis = bucket.activeScrollAxes[id]
-    bucket.activeScrollAxes[id] = axisLock
+    bucket.activeScrollAxes[id] = effectiveAxis
     StickySectionCursor.beginContainer(id, in: bucket)
     defer {
       bucket.observerChainStack = savedChain
       _ = session.activeScrollContainerStack.popLast()
-      if let prevAxis {
-        bucket.activeScrollAxes[id] = prevAxis
-      } else {
-        bucket.activeScrollAxes.removeValue(forKey: id)
-      }
+      bucket.activeScrollAxes[id] = prevAxis
       StickySectionCursor.endContainer(id, in: bucket)
     }
 
-    var kids = session.withContainerDepth {
-      $0.lowerView(content, path: np.child(0), overlayPatch: nil)
+    var kids = session.withContainerDepth { s in
+      s.withIsolatedScrollChildEnvironment { s in
+        s.lowerView(content, path: np.child(0), overlayPatch: nil)
+      }
     }
-    ScrollLayoutHelpers.preventScrollAxisShrink(in: &kids, axisLock: axisLock)
-    if axisLock != .horizontal {
+    ScrollLayoutHelpers.preventScrollAxisShrink(in: &kids, axisLock: effectiveAxis)
+    if effectiveAxis != .horizontal {
       StickySectionCursor.reconcileSiblingOffsets(
-        in: &kids,
-        scrollerID: id,
-        bucket: bucket,
-        session: session
+        in: &kids, scrollerID: id, bucket: bucket, session: session
       )
     }
     if session.isCommit && !hasOuterObserver {
       ScrollRuntimeCoordinator.pruneObservers(in: bucket, for: id, keeping: [])
     }
-    let pos = position ?? session.environment[ScrollPositionKey.self]
+    let ind: ScrollIndicatorVisibility =
+      session.environment[ScrollIndicatorsExplicitKey.self]
+      ? session.environment.scrollIndicatorsVisibility
+      : (showsIndicators ? .automatic : .hidden)
     var node = session.makeContainerNode(
       path: np, patch: merged, provenance: provenance, children: kids
     )
-    let ind = indicators ?? session.environment.scrollIndicatorsVisibility
-    let snap = snapBehavior ?? session.environment.scrollTargetBehavior
-    ScrollLayoutHelpers.configure(&node, (pos, true, ind, snap, true, true), session: session)
+    let cfg = ScrollLayoutHelpers.NodeConfig(
+      position: session.environment[ScrollPositionBindingKey.self],
+      updatePosition: true,
+      indicators: ind,
+      targetBehavior: session.environment.scrollTargetBehavior,
+      updateTargetBehavior: true,
+      handled: true
+    )
+    ScrollLayoutHelpers.configure(&node, cfg, session: session)
     return [node]
   }
 }
 
-/// Modifier view configuring scroll indicators, snap behavior, or `ScrollPosition` on its subtree.
+/// Modifier view configuring scroll indicators, target snap behavior, gesture axis lock, edge
+/// effects, or value-type `ScrollPosition` binding on its subtree.
 package struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
   internal enum Kind {
     case indicators(ScrollIndicatorVisibility)
-    case snapBehavior(ScrollSnapBehavior)
-    case position(ScrollPosition)
+    case targetBehavior(ScrollTargetBehavior)
+    case gestureAxisLock(Axis.Set)
+    case edgeEffect(ScrollEdgeEffectStyle, Edge.Set)
+    case position(Binding<ScrollPosition>?)
   }
 
   internal let kind: Kind
@@ -418,42 +272,109 @@ package struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var env = session.environment
-    let shadowedKey: EnvironmentKeyID
+    let shadowedKeys: [EnvironmentKeyID]
     let applyOverride: @AppActor (inout EnvironmentValues) -> Void
     switch kind {
     case .indicators(let v):
       env.scrollIndicatorsVisibility = v
-      shadowedKey = .custom(ObjectIdentifier(ScrollIndicatorsVisibilityKey.self))
-      applyOverride = { $0.scrollIndicatorsVisibility = v }
-    case .snapBehavior(let b):
+      env[ScrollIndicatorsExplicitKey.self] = true
+      shadowedKeys = [
+        .custom(ObjectIdentifier(ScrollIndicatorsVisibilityKey.self)),
+        .custom(ObjectIdentifier(ScrollIndicatorsExplicitKey.self)),
+      ]
+      applyOverride = {
+        $0.scrollIndicatorsVisibility = v
+        $0[ScrollIndicatorsExplicitKey.self] = true
+      }
+    case .targetBehavior(let b):
       env.scrollTargetBehavior = b
-      shadowedKey = .custom(ObjectIdentifier(ScrollTargetBehaviorKey.self))
+      shadowedKeys = [.custom(ObjectIdentifier(ScrollTargetBehaviorKey.self))]
       applyOverride = { $0.scrollTargetBehavior = b }
-    case .position(let p):
-      _ = p.commandRevision
-      _ = p.offset
-      env[ScrollPositionKey.self] = p
-      shadowedKey = .custom(ObjectIdentifier(ScrollPositionKey.self))
-      applyOverride = { $0[ScrollPositionKey.self] = p }
+    case .gestureAxisLock(let axes):
+      let lock = axes.gestureAxisLock
+      env[ScrollGestureAxisLockKey.self] = lock
+      shadowedKeys = [.custom(ObjectIdentifier(ScrollGestureAxisLockKey.self))]
+      applyOverride = { $0[ScrollGestureAxisLockKey.self] = lock }
+    case .edgeEffect(let style, let edges):
+      var next = env[ScrollEdgeEffectConfigKey.self]
+      next.apply(style, for: edges)
+      env[ScrollEdgeEffectConfigKey.self] = next
+      shadowedKeys = [.custom(ObjectIdentifier(ScrollEdgeEffectConfigKey.self))]
+      applyOverride = {
+        var c = $0[ScrollEdgeEffectConfigKey.self]
+        c.apply(style, for: edges)
+        $0[ScrollEdgeEffectConfigKey.self] = c
+      }
+    case .position(let binding):
+      if let binding {
+        let current = binding.wrappedValue
+        _ = current.commandRevision
+        _ = current.point
+        _ = current.edge
+        _ = current.id
+      }
+      env[ScrollPositionBindingKey.self] = binding
+      shadowedKeys = [.custom(ObjectIdentifier(ScrollPositionBindingKey.self))]
+      applyOverride = { $0[ScrollPositionBindingKey.self] = binding }
     }
     var nodes = session.withScopedEnvironment(
       env,
-      shadowedKeys: [shadowedKey],
+      shadowedKeys: shadowedKeys,
       apply: applyOverride,
       body: { session in
         session.lowerView(content, path: path, overlayPatch: overlayPatch)
       }
     )
     if let i = nodes.firstIndex(where: { $0.descriptor.scrollEnabled }) {
-      let cfg: ScrollLayoutHelpers.NodeConfig =
-        switch kind {
-        case .indicators(let v): (nil, false, v, .none, false, false)
-        case .snapBehavior(let b): (nil, false, nil, b, true, false)
-        case .position(let p): (p, true, nil, .none, false, false)
-        }
-      ScrollLayoutHelpers.configure(&nodes[i], cfg, session: session)
+      let id = nodes[i].descriptor.id
+      let existing = session.scrollHost.scrollRegistrations[id]
+      if existing?.handledIndicators != true && existing?.isIndexedList != true {
+        applyFallbackModifier(to: &nodes[i], session: session)
+      }
     }
     return nodes
+  }
+
+  @AppActor
+  private func applyFallbackModifier(
+    to node: inout LoweredNode,
+    session: LoweringSession
+  ) {
+    switch kind {
+    case .indicators(let v):
+      ScrollLayoutHelpers.configure(
+        &node,
+        .init(
+          position: nil, updatePosition: false, indicators: v,
+          targetBehavior: .free, updateTargetBehavior: false, handled: false
+        ),
+        session: session
+      )
+    case .targetBehavior(let b):
+      ScrollLayoutHelpers.configure(
+        &node,
+        .init(
+          position: nil, updatePosition: false, indicators: nil,
+          targetBehavior: b, updateTargetBehavior: true, handled: false
+        ),
+        session: session
+      )
+    case .gestureAxisLock(let axes):
+      node.descriptor.scrollAxisLock = axes.gestureAxisLock
+    case .edgeEffect(let style, let edges):
+      var cfg = ScrollEdgeEffectConfig()
+      cfg.apply(style, for: edges)
+      node.descriptor.visual.clipFade = cfg.resolvedClipFade(over: node.descriptor.visual.clipFade)
+    case .position(let binding):
+      ScrollLayoutHelpers.configure(
+        &node,
+        .init(
+          position: binding, updatePosition: true, indicators: nil,
+          targetBehavior: .free, updateTargetBehavior: false, handled: false
+        ),
+        session: session
+      )
+    }
   }
 }
 
@@ -503,16 +424,69 @@ package struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable 
   }
 }
 
+extension LoweringSession {
+  /// Resets container-local scroll environment overrides (`scrollPosition`,
+  /// `scrollGestureAxisLock`, `scrollEdgeEffectStyle`, and `scrollTargetBehavior`) before lowering
+  /// children of a scroll container so outer scroll modifiers never leak into nested scroll views
+  /// or lists.
+  internal mutating func withIsolatedScrollChildEnvironment<T>(
+    _ body: (inout Self) -> T
+  ) -> T {
+    let hasOverrides =
+      environment[ScrollPositionBindingKey.self] != nil
+      || environment[ScrollGestureAxisLockKey.self] != nil
+      || environment[ScrollEdgeEffectConfigKey.self].hasExplicitOverride
+      || environment.scrollTargetBehavior != .free
+    guard hasOverrides else { return body(&self) }
+    var childEnv = environment
+    childEnv[ScrollPositionBindingKey.self] = nil
+    childEnv[ScrollGestureAxisLockKey.self] = nil
+    childEnv[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()
+    childEnv.scrollTargetBehavior = .free
+    let keys: [EnvironmentKeyID] = [
+      .custom(ObjectIdentifier(ScrollPositionBindingKey.self)),
+      .custom(ObjectIdentifier(ScrollGestureAxisLockKey.self)),
+      .custom(ObjectIdentifier(ScrollEdgeEffectConfigKey.self)),
+      .custom(ObjectIdentifier(ScrollTargetBehaviorKey.self)),
+    ]
+    return withScopedEnvironment(
+      childEnv,
+      shadowedKeys: keys,
+      apply: { env in
+        env[ScrollPositionBindingKey.self] = nil
+        env[ScrollGestureAxisLockKey.self] = nil
+        env[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()
+        env.scrollTargetBehavior = .free
+      },
+      body: body
+    )
+  }
+}
+
 extension View {
   public func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> some View {
     ScrollModifierView(kind: .indicators(visibility), content: self)
   }
-  public func scrollTargetBehavior(_ behavior: ScrollSnapBehavior) -> some View {
-    ScrollModifierView(kind: .snapBehavior(behavior), content: self)
+
+  public func scrollTargetBehavior(_ behavior: ScrollTargetBehavior) -> some View {
+    ScrollModifierView(kind: .targetBehavior(behavior), content: self)
   }
-  public func scrollPosition(_ position: ScrollPosition) -> some View {
+
+  public func scrollGestureAxisLock(_ axes: Axis.Set) -> some View {
+    ScrollModifierView(kind: .gestureAxisLock(axes), content: self)
+  }
+
+  public func scrollEdgeEffectStyle(
+    _ style: ScrollEdgeEffectStyle,
+    for edges: Edge.Set = .all
+  ) -> some View {
+    ScrollModifierView(kind: .edgeEffect(style, edges), content: self)
+  }
+
+  public func scrollPosition(_ position: Binding<ScrollPosition>?) -> some View {
     ScrollModifierView(kind: .position(position), content: self)
   }
+
   public func onScrollGeometryChange<T: Equatable & Sendable>(
     for type: T.Type,
     of transform: @escaping @AppActor (ScrollGeometry) -> T,

@@ -40,9 +40,11 @@ private struct SliderAndBasicView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Slider(value: $model.sliderValue, in: 0...100, step: 5, label: "Vol", liveProgress: live)
-        .frame(width: 200)
-        .id("vol-slider")
+      Slider(value: $model.sliderValue, in: 0...100, step: 5, liveProgress: live) {
+        Text("Vol")
+      }
+      .frame(width: 200)
+      .id("vol-slider")
       Slider(value: $model.floatSlider, in: 0...1)
         .frame(width: 100)
         .disabled(true)
@@ -56,8 +58,8 @@ private struct SliderAndBasicView: View {
         .id("xss-link")
       Label("Status", badge: "PRO").id("badge-label")
       Label("Iconed") { Circle().fill(.white).frame(width: 10, height: 10) }.id("icon-label")
-      ProgressView(value: 0.75, total: 1.0, label: "Upload").id("det-prog")
-      ProgressView(value: .nan, total: -5.0).id("nan-prog")
+      ProgressView("Upload", value: 0.75, total: 1.0).id("det-prog")
+      ProgressView(value: Double.nan, total: -5.0).id("nan-prog")
       ProgressView("Loading", phase: 0.25).id("ind-prog")
     }
     .padding(8)
@@ -93,18 +95,12 @@ private struct PickersTestView: View {
         .id("radio-v")
       RadioGroup(options: radioOpts, selection: $model.radioChoice, axis: .horizontal)
         .id("radio-h")
-      Picker("Range", selection: $model.segChoice, options: segOpts, style: .segmented)
+      Picker("Range", selection: $model.segChoice, options: segOpts).pickerStyle(.segmented)
         .id("seg-picker")
-      Picker("Priority", selection: $model.inlineChoice, options: inlineOpts, style: .inline)
+      Picker("Priority", selection: $model.inlineChoice, options: inlineOpts).pickerStyle(.inline)
         .id("inline-picker")
-      Picker(
-        "Item",
-        selection: $model.menuChoice,
-        options: menuOpts,
-        style: .menu,
-        menuState: model.menuState
-      )
-      .id("menu-picker")
+      Picker("Item", selection: $model.menuChoice, options: menuOpts, menuState: model.menuState)
+        .pickerStyle(.menu).id("menu-picker")
     }
     .padding(10)
   }
@@ -349,11 +345,11 @@ struct SerenaUIPhase11ControlsTests {
       "javascript:alert(1)", "vbscript:x", "data:text/html,x", "file:///etc/passwd",
       "//evil.test/x", "/\\evil.test", "https://ok.dev/a\nb",
     ] {
-      #expect(Link.sanitizeURL(bad) == nil)
+      #expect(Link<Text>.sanitizeURL(bad) == nil)
     }
-    #expect(Link.sanitizeURL("mailto:hi@serena.dev") == "mailto:hi@serena.dev")
-    #expect(Link.sanitizeURL("/docs/start") == "/docs/start")
-    #expect(Link.sanitizeURL("#top") == "#top")
+    #expect(Link<Text>.sanitizeURL("mailto:hi@serena.dev") == "mailto:hi@serena.dev")
+    #expect(Link<Text>.sanitizeURL("/docs/start") == "/docs/start")
+    #expect(Link<Text>.sanitizeURL("#top") == "#top")
 
     #expect(host.semanticTree.node(forKey: "badge-label")?.label == "Status")
     #expect(host.semanticTree.node(forKey: "icon-label")?.label == "Iconed")

@@ -158,16 +158,16 @@ public struct TreeView: View {
     let rows = Self.flatten(roots, expandedIDs: expandedIDs, maxDepth: maxDepth)
 
     if let viewportHeight {
-      VirtualList(
-        totalCount: rows.count,
-        rowHeight: rowHeight,
+      List(
+        count: rows.count,
+        estimatedRowHeight: Double(rowHeight),
         overscan: 3,
         scrollOffset: scrollOffset,
-        viewportHeight: viewportHeight,
         onScroll: onScroll
       ) { index in
         treeRowView(row: rows[index], theme: theme, prefix: prefix)
       }
+      .frame(width: .percent(1.0), height: .points(viewportHeight))
       .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)

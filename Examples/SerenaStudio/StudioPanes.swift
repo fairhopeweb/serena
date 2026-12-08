@@ -277,7 +277,7 @@ extension StudioPanes {
       .id("studio-code-view")
 
     case .docs:
-      return ScrollView(.vertical, indicators: .visible) {
+      return ScrollView(.vertical) {
         MarkdownView(
           model.activeMarkdownDocument,
           keyPrefix: "studio-md",
@@ -285,6 +285,7 @@ extension StudioPanes {
         )
         .padding(theme.spacing.md)
       }
+      .scrollIndicators(.visible)
       .frame(width: .percent(1.0), height: .points(422))
       .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)

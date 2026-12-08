@@ -227,20 +227,24 @@ internal enum TextEditBinding {
   case retained(nodeID: NodeID, onChange: @AppActor (String) -> Void)
 }
 
-/// Text input binding bundled with multiline (`TextEditor`) and secure (`SecureField`) behavior.
+/// Text input binding bundled with multiline (`TextEditor`), secure (`SecureField`), and
+/// submit callback behavior.
 internal struct TextFieldBinding {
   var editBinding: TextEditBinding
   var isMultiline: Bool
   var isSecure: Bool
+  var onSubmit: (@AppActor () -> Void)?
 
   internal init(
     _ editBinding: TextEditBinding,
     isMultiline: Bool = false,
-    isSecure: Bool = false
+    isSecure: Bool = false,
+    onSubmit: (@AppActor () -> Void)? = nil
   ) {
     self.editBinding = editBinding
     self.isMultiline = isMultiline
     self.isSecure = isSecure
+    self.onSubmit = onSubmit
   }
 }
 
@@ -289,7 +293,8 @@ package struct ActionRecord {
         textFieldBinding = TextFieldBinding(
           newValue,
           isMultiline: textFieldBinding?.isMultiline ?? false,
-          isSecure: textFieldBinding?.isSecure ?? false
+          isSecure: textFieldBinding?.isSecure ?? false,
+          onSubmit: textFieldBinding?.onSubmit
         )
       } else {
         textFieldBinding = nil
@@ -326,6 +331,7 @@ internal struct LoweredNode {
   var lifecycle: NodeLifecycleSpec?
   var geometryReaderReport: GeometryReaderReport?
   var geometryChangeObservers: [GeometryChangeObserver] = []
+  var selectionTag: AnyHashable?
   var children: [LoweredNode]
 }
 
@@ -354,6 +360,7 @@ internal final class SubtreeCacheStore {
   internal var retainedTextEdits: [NodeID: TextEdit] = [:]
   internal var retainedPickerMenuStates: [NodeID: PickerMenuState] = [:]
   internal var previousFocusedNodeID: SemanticNodeID?
+  internal var previousPressedNodeID: NodeID?
 
   internal func invalidateAll() {
     tracker.markAllDirty()

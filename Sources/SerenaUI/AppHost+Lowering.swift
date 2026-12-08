@@ -12,15 +12,18 @@ internal struct LoweringSession {
   internal var environment: EnvironmentValues
   internal var environmentLayer: EnvironmentScopeLayer
   internal let focusedNodeID: SemanticNodeID?
+  internal let pressedNodeID: NodeID?
   internal let cache: SubtreeCacheStore
   internal let isCommit: Bool
   internal let accessRecorder: EnvironmentAccessRecorder?
   internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
+  internal var activeTagCollector: PickerTagCollector? = nil
   internal var containerDepth = 0
   internal var parentStackAxis: Axis? = nil
   internal var enclosingStackAxis: Axis? = nil
   internal var activeCoordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID)] = []
   internal var activeScrollContainerStack: [(nodeID: NodeID, key: String?)] = []
+  internal var activePinnedViews: PinnedScrollableViews? = nil
   internal var visitedSubtreePaths: Set<StructuralPath> = []
   internal var visitedStatePaths: Set<StructuralPath> = []
   internal var activeSubtreeSlotStack: [Int] = []
@@ -30,6 +33,7 @@ internal struct LoweringSession {
   internal init(
     environment: EnvironmentValues,
     focusedNodeID: SemanticNodeID?,
+    pressedNodeID: NodeID? = nil,
     cache: SubtreeCacheStore,
     isCommit: Bool = true,
     accessRecorder: EnvironmentAccessRecorder? = nil,
@@ -38,6 +42,7 @@ internal struct LoweringSession {
     self.environment = environment
     self.environmentLayer = EnvironmentScopeLayer(snapshot: environment)
     self.focusedNodeID = focusedNodeID
+    self.pressedNodeID = pressedNodeID
     self.cache = cache
     self.isCommit = isCommit
     self.accessRecorder = accessRecorder
@@ -92,6 +97,16 @@ internal struct LoweringSession {
   ) -> T {
     activeCoordinateSpaces.append((space: space, nodeID: nodeID))
     defer { _ = activeCoordinateSpaces.popLast() }
+    return body(&self)
+  }
+
+  internal mutating func withPinnedViews<T>(
+    _ pinnedViews: PinnedScrollableViews?,
+    _ body: (inout Self) -> T
+  ) -> T {
+    let previous = activePinnedViews
+    activePinnedViews = pinnedViews
+    defer { activePinnedViews = previous }
     return body(&self)
   }
 
@@ -239,6 +254,14 @@ extension LoweringSession {
         return false
       }
     }
+    if cache.previousPressedNodeID != pressedNodeID {
+      if let prev = cache.previousPressedNodeID, entry.containedNodeIDs.contains(prev) {
+        return false
+      }
+      if let curr = pressedNodeID, entry.containedNodeIDs.contains(curr) {
+        return false
+      }
+    }
     return true
   }
 
@@ -261,6 +284,39 @@ extension LoweringSession {
         }
       }
     }
+  }
+
+  internal mutating func retainTextFieldController(
+    at statePath: StructuralPath,
+    externalText: String
+  ) -> TextFieldController {
+    if !isCommit {
+      if let existing = cache.viewStateStore.existingEntry(
+        as: TextFieldController.self,
+        at: statePath,
+        slot: 0
+      ), existing.text == externalText {
+        return existing
+      }
+      return TextFieldController(text: externalText)
+    }
+    visitedStatePaths.insert(statePath)
+    if !collectedStatePathsStack.isEmpty {
+      collectedStatePathsStack[collectedStatePathsStack.count - 1].append(statePath)
+    }
+    if let existing = cache.viewStateStore.existingEntry(
+      as: TextFieldController.self,
+      at: statePath,
+      slot: 0
+    ) {
+      if existing.rawText != externalText {
+        existing.syncExternalTextSilently(externalText)
+      }
+      return existing
+    }
+    let created = TextFieldController(text: externalText)
+    cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
+    return created
   }
 
   internal mutating func syncRetainedTextEdit(

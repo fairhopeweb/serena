@@ -29,14 +29,13 @@ private struct WindowTestView: View {
         Text("Count: \(model.count)")
           .id("count-text")
       }
-      Button("Increment", disabled: model.buttonDisabled) {
+      Button("Increment") {
         model.count += 1
       }
+      .disabled(model.buttonDisabled)
       .id("inc-btn")
-      Toggle("Feature", isOn: model.toggleOn) { next in
-        model.toggleOn = next
-      }
-      .id("feature-toggle")
+      Toggle("Feature", isOn: Binding(get: { model.toggleOn }, set: { model.toggleOn = $0 }))
+        .id("feature-toggle")
       Text("Docs Link")
         .role(.link)
         .id("docs-link")
@@ -44,9 +43,11 @@ private struct WindowTestView: View {
         model.lastChangedText = updated
       }
       .id("primary-input")
-      TextField("Retained", text: model.retainedNote, placeholder: "Note") { updated in
-        model.retainedNote = updated
-      }
+      TextField(
+        "Retained",
+        text: Binding(get: { model.retainedNote }, set: { model.retainedNote = $0 }),
+        prompt: Text("Note")
+      )
       .id("retained-input")
     }
     .padding(16)

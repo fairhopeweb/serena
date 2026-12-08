@@ -217,7 +217,7 @@ struct SerenaPerfTests {
     #expect(!decoded.benchmarks[1].passedBudget)
   }
 
-  @Test("Smoke runs of thousandSpringQuads, layoutSolve1000Nodes, virtualList, and coldFirstFrame")
+  @Test("Smoke runs of thousandSpringQuads, layoutSolve1000Nodes, list, and coldFirstFrame")
   func canonicalBenchmarkSmokeRuns() async {
     let springs = SerenaBenchmarks.benchmarkThousandSpringQuads(samples: 3)
     #expect(springs.name == SerenaBenchmarks.thousandSpringQuadsName)
@@ -233,11 +233,11 @@ struct SerenaPerfTests {
     #expect(layout.minMs <= layout.p50Ms)
     #expect(layout.p50Ms <= layout.maxMs)
 
-    let virtualList = await SerenaBenchmarks.benchmarkMillionRowVirtualList(samples: 3)
-    #expect(virtualList.name == SerenaBenchmarks.millionRowVirtualListName)
-    #expect(virtualList.samples == 3)
-    #expect(virtualList.minMs <= virtualList.p50Ms)
-    #expect(virtualList.p50Ms <= virtualList.maxMs)
+    let listBench = await SerenaBenchmarks.benchmarkMillionRowList(samples: 3)
+    #expect(listBench.name == SerenaBenchmarks.millionRowListName)
+    #expect(listBench.samples == 3)
+    #expect(listBench.minMs <= listBench.p50Ms)
+    #expect(listBench.p50Ms <= listBench.maxMs)
 
     let cold = SerenaBenchmarks.benchmarkColdFirstFrame(samples: 3)
     #expect(cold.name == SerenaBenchmarks.coldFirstFrameName)
@@ -254,7 +254,7 @@ struct SerenaPerfTests {
   func millionRowVariableListSmoke() async {
     let audit = await SerenaBenchmarks.runMillionRowVariableListAudit(samples: 3)
     #expect(audit.maxRealizedRows > 0)
-    #expect(audit.maxRealizedRows <= SerenaBenchmarks.virtualListMaxRealizedRows)
+    #expect(audit.maxRealizedRows <= SerenaBenchmarks.listMaxRealizedRows)
     #expect(audit.result.name == SerenaBenchmarks.millionRowVariableListName)
     #expect(audit.result.samples == 3)
     #expect(audit.result.budgetMs == SerenaBenchmarks.millionRowVariableListBudgetMs)

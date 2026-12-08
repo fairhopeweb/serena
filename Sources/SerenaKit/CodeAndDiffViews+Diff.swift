@@ -224,21 +224,14 @@ public struct SplitDiffView: View {
     rowBuilder: @escaping @AppActor (Int) -> StyledView
   ) -> StyledView {
     if let viewportHeight {
-      return VirtualList(
-        totalCount: count,
-        rowHeight: lineHeight,
-        overscan: 4,
-        scrollOffset: scrollOffset,
-        viewportHeight: viewportHeight,
-        onScroll: onScroll,
-        rowBuilder: rowBuilder
+      return List(
+        count: count, estimatedRowHeight: Double(lineHeight), overscan: 4,
+        scrollOffset: scrollOffset, onScroll: onScroll, rowContent: rowBuilder
       )
-      .updatingStyle { _ in }
+      .frame(width: .percent(1.0), height: .points(viewportHeight))
     }
     return VStack(alignment: .leading, spacing: 0) {
-      ForEach(0..<count, id: \.self) { idx in
-        rowBuilder(idx)
-      }
+      ForEach(0..<count, id: \.self) { rowBuilder($0) }
     }
     .updatingStyle { _ in }
   }

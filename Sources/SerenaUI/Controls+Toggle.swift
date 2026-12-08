@@ -1,0 +1,395 @@
+private import SerenaA11y
+public import SerenaCore
+private import SerenaLayout
+public import SerenaMotion
+internal import SerenaRuntime
+
+/// Interactive binary control supporting `Binding<Bool>` and `@Environment(\.toggleStyle)`
+/// (`.automatic`/`.switch`, `.checkbox`, `.button`, and custom `ToggleStyle`).
+public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
+  public let isOn: Binding<Bool>
+  public let inferredLabel: String?
+  public let defaultMotion: MotionCurve
+  public let provenance: SourceProvenance
+  public let labelView: Label
+
+  public init(
+    isOn: Binding<Bool>,
+    motion: MotionCurve = .spring(.snappy),
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    @ViewBuilder label: () -> Label
+  ) {
+    self.isOn = isOn
+    self.inferredLabel = nil
+    self.defaultMotion = motion
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.labelView = label()
+  }
+
+  public init(
+    _ title: String,
+    isOn: Binding<Bool>,
+    motion: MotionCurve = .spring(.snappy),
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) where Label == Text {
+    self.isOn = isOn
+    self.inferredLabel = title
+    self.defaultMotion = motion
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.labelView = Text(title, fileID: fileID, line: line, column: column)
+  }
+
+  public init(
+    isOn: Binding<Bool>,
+    motion: MotionCurve = .spring(.snappy),
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) where Label == EmptyView {
+    self.isOn = isOn
+    self.inferredLabel = nil
+    self.defaultMotion = motion
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.labelView = EmptyView()
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let theme = session.environment.theme
+    let style = session.environment.toggleStyle
+    let explicitDisabled =
+      overlayPatch?.assigned.contains(.disabled) == true ? (overlayPatch?.disabled ?? false) : false
+    let disabled = explicitDisabled || !session.environment.isEnabled
+    let currentOn = isOn.wrappedValue
+
+    switch style.builtInKind {
+    case .automatic, .switch:
+      return lowerSwitch(
+        isOn: currentOn,
+        disabled: disabled,
+        theme: theme,
+        in: &session,
+        path: path,
+        overlayPatch: overlayPatch
+      )
+    case .checkbox:
+      return lowerCheckbox(
+        isOn: currentOn,
+        disabled: disabled,
+        theme: theme,
+        in: &session,
+        path: path,
+        overlayPatch: overlayPatch
+      )
+    case .button:
+      return lowerButtonPill(
+        isOn: currentOn,
+        disabled: disabled,
+        theme: theme,
+        in: &session,
+        path: path,
+        overlayPatch: overlayPatch
+      )
+    case nil:
+      var base = StylePatch()
+      base.layout.display = .flex
+      base.layout.direction = .row
+      base.layout.alignItems = .center
+      base.role = .group
+      base.label = inferredLabel
+      base.disabled = disabled
+      if let overlayPatch { base.formMerge(with: overlayPatch) }
+      let nodePath = session.resolvePath(path, key: base.id)
+      let effectiveBinding = disabled ? Binding.constant(currentOn) : isOn
+      let config = ToggleStyleConfiguration(label: AnyView(labelView), isOn: effectiveBinding)
+      let children = session.withContainerDepth { session in
+        session.lowerView(
+          style.makeBody(configuration: config),
+          path: nodePath.child(0),
+          overlayPatch: nil
+        )
+      }
+      return [
+        session.makeContainerNode(
+          path: nodePath,
+          patch: base,
+          provenance: provenance,
+          children: children
+        )
+      ]
+    }
+  }
+
+  @AppActor
+  private func lowerSwitch(
+    isOn currentOn: Bool,
+    disabled: Bool,
+    theme: Theme,
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let effectiveMotion =
+      overlayPatch?.assigned.contains(.motion) == true
+      ? (overlayPatch?.motion ?? defaultMotion) : defaultMotion
+    let binding = self.isOn
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.columnGap = theme.spacing.sm
+    base.layout.rowGap = theme.spacing.sm
+    base.motion = effectiveMotion
+    base.role = .switchControl
+    base.label = inferredLabel
+    base.value = currentOn ? "on" : "off"
+    base.checked = currentOn
+    base.disabled = disabled
+    base.focusable = !disabled
+    if !disabled { base.onPress = { binding.wrappedValue.toggle() } }
+    if let overlayPatch { base.formMerge(with: overlayPatch) }
+
+    let nodePath = session.resolvePath(path, key: base.id)
+    let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
+    let trackNode = makeTrackNode(
+      isOn: currentOn,
+      parentPath: nodePath,
+      parentKey: base.id,
+      theme: theme,
+      motion: effectiveMotion,
+      isFocused: isFocused,
+      session: &session
+    )
+    var children = [trackNode]
+    appendLabelChildren(
+      to: &children,
+      parentPath: nodePath,
+      fgColor: disabled ? theme.palette.foregroundSubtle : theme.palette.foreground,
+      session: &session
+    )
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: base,
+        provenance: provenance,
+        children: children
+      )
+    ]
+  }
+}
+
+extension Toggle {
+  @AppActor
+  fileprivate func lowerCheckbox(
+    isOn currentOn: Bool,
+    disabled: Bool,
+    theme: Theme,
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let controlSize = session.environment.controlSize
+    let s: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
+    let fillColor: Color =
+      currentOn
+      ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
+      : (disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
+    var prims: [CanvasPrimitive] = [
+      .rect(
+        origin: .zero,
+        size: SIMD2(s, s),
+        fill: fillColor,
+        borderColor: currentOn ? fillColor : theme.palette.borderStrong,
+        borderWidth: 1.5,
+        cornerRadii: SIMD4(repeating: 4)
+      )
+    ]
+    if currentOn {
+      let sw = max(s * 0.12, 1.8)
+      let p1 = SIMD2(s * 0.43, s * 0.72)
+      let fg = theme.palette.foregroundOnAccent
+      prims.append(.line(from: SIMD2(s * 0.24, s * 0.52), to: p1, width: sw, color: fg))
+      prims.append(.line(from: p1, to: SIMD2(s * 0.78, s * 0.30), width: sw, color: fg))
+    }
+    let binding = self.isOn
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.columnGap = theme.spacing.sm
+    base.layout.rowGap = theme.spacing.sm
+    base.role = .checkbox
+    base.label = inferredLabel
+    base.value = currentOn ? "checked" : "unchecked"
+    base.checked = currentOn
+    base.disabled = disabled
+    base.focusable = !disabled
+    if !disabled { base.onPress = { binding.wrappedValue.toggle() } }
+    if let overlayPatch { base.formMerge(with: overlayPatch) }
+    let nodePath = session.resolvePath(path, key: base.id)
+
+    var boxPatch = StylePatch(role: .generic)
+    boxPatch.layout.width = .points(s)
+    boxPatch.layout.height = .points(s)
+    boxPatch.layout.flexShrink = 0
+    boxPatch.visual.canvasPrimitives = prims
+    var children = [
+      session.makeLeafNode(
+        path: nodePath.child(0),
+        patch: boxPatch,
+        text: nil,
+        provenance: provenance
+      )
+    ]
+    appendLabelChildren(
+      to: &children,
+      parentPath: nodePath,
+      fgColor: disabled ? theme.palette.foregroundSubtle : theme.palette.foreground,
+      session: &session
+    )
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: base,
+        provenance: provenance,
+        children: children
+      )
+    ]
+  }
+
+  @AppActor
+  fileprivate func lowerButtonPill(
+    isOn currentOn: Bool,
+    disabled: Bool,
+    theme: Theme,
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    let accent = session.environment.tintColor ?? theme.palette.accent
+    let binding = self.isOn
+    var base = StylePatch()
+    base.layout.display = .flex
+    base.layout.direction = .row
+    base.layout.alignItems = .center
+    base.layout.justifyContent = .center
+    base.layout.padding = EdgeInsets(
+      top: theme.spacing.xs,
+      leading: theme.spacing.md,
+      bottom: theme.spacing.xs,
+      trailing: theme.spacing.md
+    )
+    base.visual.background =
+      disabled
+      ? theme.palette.surfaceSubtle : (currentOn ? accent : theme.palette.surfaceInteractive)
+    base.visual.borderColor = currentOn ? accent : theme.palette.border
+    base.visual.borderWidth = 1
+    base.layout.border = .all(1)
+    base.visual.cornerRadius = theme.radii.pill
+    base.role = .button
+    base.label = inferredLabel
+    base.value = currentOn ? "on" : "off"
+    base.checked = currentOn
+    base.disabled = disabled
+    base.focusable = !disabled
+    if !disabled { base.onPress = { binding.wrappedValue.toggle() } }
+    if let overlayPatch { base.formMerge(with: overlayPatch) }
+    let nodePath = session.resolvePath(path, key: base.id)
+    let fg: Color =
+      disabled
+      ? theme.palette.foregroundSubtle
+      : (currentOn ? theme.palette.foregroundOnAccent : theme.palette.foreground)
+    var children: [LoweredNode] = []
+    appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: base,
+        provenance: provenance,
+        children: children
+      )
+    ]
+  }
+
+  @AppActor
+  fileprivate func appendLabelChildren(
+    to children: inout [LoweredNode],
+    parentPath: StructuralPath,
+    fgColor: Color,
+    session: inout LoweringSession
+  ) {
+    guard Label.self != EmptyView.self else { return }
+    var labelPatch = StylePatch()
+    labelPatch.textColor = fgColor
+    labelPatch.assigned.insert(.textColor)
+    let lowered = session.withContainerDepth { session in
+      session.lowerView(labelView, path: parentPath.child(1), overlayPatch: labelPatch)
+    }
+    children.append(contentsOf: lowered)
+  }
+
+  @AppActor
+  fileprivate func makeTrackNode(
+    isOn currentOn: Bool,
+    parentPath: StructuralPath,
+    parentKey: String?,
+    theme: Theme,
+    motion: MotionCurve,
+    isFocused: Bool,
+    session: inout LoweringSession
+  ) -> LoweredNode {
+    let trackKey = parentKey.map { "\($0).track" }
+    let knobKey = parentKey.map { "\($0).knob" }
+    let trackPath = session.resolvePath(parentPath.child(0), key: trackKey)
+    let knobPath = session.resolvePath(trackPath.child(0), key: knobKey)
+
+    var knobPatch = StylePatch()
+    knobPatch.id = knobKey
+    knobPatch.layout.position = .absolute
+    knobPatch.layout.insets = PositionInsets(top: 3, left: currentOn ? 25 : 3)
+    knobPatch.layout.width = .points(24)
+    knobPatch.layout.height = .points(24)
+    knobPatch.visual.background = theme.palette.controlThumb
+    knobPatch.visual.cornerRadius = 12
+    knobPatch.visual.shadowColor = theme.elevation.sm.color
+    knobPatch.visual.shadowSigma = theme.elevation.sm.sigma
+    knobPatch.visual.shadowOffset = theme.elevation.sm.offset
+    knobPatch.motion = motion
+    knobPatch.role = .generic
+    let knobNode = session.makeLeafNode(
+      path: knobPath,
+      patch: knobPatch,
+      text: nil,
+      provenance: provenance
+    )
+
+    var trackPatch = StylePatch()
+    trackPatch.id = trackKey
+    trackPatch.layout.display = .flex
+    trackPatch.layout.width = .points(52)
+    trackPatch.layout.height = .points(30)
+    trackPatch.visual.background =
+      currentOn ? theme.palette.controlTrackActive : theme.palette.controlTrack
+    trackPatch.visual.cornerRadius = 15
+    if isFocused {
+      trackPatch.visual.borderColor = theme.palette.focusRing
+      trackPatch.visual.borderWidth = 2
+    }
+    trackPatch.motion = motion
+    trackPatch.role = .generic
+    return session.makeContainerNode(
+      path: trackPath,
+      patch: trackPatch,
+      provenance: provenance,
+      children: [knobNode]
+    )
+  }
+}

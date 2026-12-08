@@ -5,172 +5,6 @@ public import SerenaLayout
 private import SerenaMotion
 public import SerenaRuntime
 
-// MARK: - Section
-
-/// Scrollable section pairing a 120 Hz GPU-pinned sticky header (`StickyPinSpec` + `.zIndex(10)`),
-/// body content, and an optional footer.
-public struct Section<Header: View, Content: View, Footer: View>: PrimitiveView, ViewLowerable {
-  public let pinTop: Float
-  public let minContentY: Float?
-  public let maxContentY: Float?
-  public let stickyHeader: Bool
-  public let header: Header
-  public let content: Content
-  public let footer: Footer
-
-  public init(
-    pinTop: Float = 0,
-    minContentY: Float? = nil,
-    maxContentY: Float? = nil,
-    stickyHeader: Bool = true,
-    @ViewBuilder content: () -> Content,
-    @ViewBuilder header: () -> Header,
-    @ViewBuilder footer: () -> Footer
-  ) {
-    self.pinTop = pinTop.isFinite ? pinTop : 0
-    self.minContentY = minContentY.flatMap { $0.isFinite ? $0 : nil }
-    self.maxContentY = maxContentY.flatMap { $0.isFinite ? $0 : nil }
-    self.stickyHeader = stickyHeader
-    self.header = header()
-    self.content = content()
-    self.footer = footer()
-  }
-
-  public init(
-    pinTop: Float = 0,
-    minContentY: Float? = nil,
-    maxContentY: Float? = nil,
-    stickyHeader: Bool = true,
-    @ViewBuilder content: () -> Content,
-    @ViewBuilder header: () -> Header
-  ) where Footer == EmptyView {
-    self.init(
-      pinTop: pinTop,
-      minContentY: minContentY,
-      maxContentY: maxContentY,
-      stickyHeader: stickyHeader,
-      content: content,
-      header: header,
-      footer: { EmptyView() }
-    )
-  }
-
-  public init(
-    _ title: String,
-    pinTop: Float = 0,
-    stickyHeader: Bool = true,
-    @ViewBuilder content: () -> Content
-  ) where Header == Text, Footer == EmptyView {
-    self.init(pinTop: pinTop, stickyHeader: stickyHeader, content: content) { Text(title) }
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    let scrollerID = session.currentScrollContainerID
-    let bucket = session.scrollHost
-    let isNested =
-      scrollerID.map { StickySectionCursor.enterSection(in: $0, bucket: bucket) } ?? false
-    defer {
-      if let scrollerID { StickySectionCursor.exitSection(in: scrollerID, bucket: bucket) }
-    }
-    let p = session.resolvePath(path, key: overlayPatch?.id)
-    var hNodes = session.lowerView(header, path: p.child(tag: 0x30, value: 0), overlayPatch: nil)
-    var bNodes =
-      session.lowerView(content, path: p.child(tag: 0x30, value: 1), overlayPatch: nil)
-      + session.lowerView(footer, path: p.child(tag: 0x30, value: 2), overlayPatch: nil)
-    for i in hNodes.indices where hNodes[i].descriptor.style.position != .absolute {
-      hNodes[i].descriptor.style.flexShrink = 0
-    }
-    for i in bNodes.indices where bNodes[i].descriptor.style.position != .absolute {
-      bNodes[i].descriptor.style.flexShrink = 0
-    }
-
-    var result: [LoweredNode] = []
-    result.reserveCapacity((hNodes.isEmpty ? 0 : 1) + bNodes.count)
-    if !hNodes.isEmpty {
-      var node =
-        hNodes.count == 1
-        ? hNodes[0]
-        : LazyStackHelpers.wrapNodes(
-          hNodes,
-          path: p.child(tag: 0x30, value: 3),
-          role: .heading,
-          session: session
-        )
-      if node.semantic.role == .generic || node.semantic.role == .group {
-        node.semantic.role = .heading
-        node.descriptor.role = SemanticRole.heading.jsonName
-      }
-      if stickyHeader, !isNested, let scrollerID,
-        bucket.activeScrollAxes[scrollerID] != .horizontal
-      {
-        let (lo, hi) = resolveBounds(p.nodeID, scrollerID, node, bNodes, bucket, session)
-        node.descriptor.visual.zIndex = max(node.descriptor.visual.zIndex, 10)
-        node.descriptor.visual.stickyPin = StickyPinSpec(
-          scrollContainerID: scrollerID,
-          pinTop: pinTop,
-          minContentY: lo,
-          maxContentY: hi
-        )
-      }
-      result.append(node)
-    }
-    result.append(contentsOf: bNodes)
-    guard let overlayPatch else { return result }
-    let pr = SourceProvenance()
-    return session.applyOverlayPatch(overlayPatch, to: result, path: p, fallbackProvenance: pr)
-  }
-
-  @AppActor
-  private func resolveBounds(
-    _ sectionID: NodeID,
-    _ scrollerID: NodeID,
-    _ header: LoweredNode,
-    _ body: [LoweredNode],
-    _ bucket: ScrollHostBucket,
-    _ session: LoweringSession
-  ) -> (Float, Float) {
-    if let lo = minContentY, let hi = maxContentY {
-      let resolvedHi = max(lo, hi)
-      StickySectionCursor.advanceCursor(
-        for: sectionID,
-        in: scrollerID,
-        to: resolvedHi,
-        bucket: bucket
-      )
-      return (lo, resolvedHi)
-    }
-    if let sRect = session.previousLayoutRect(for: scrollerID),
-      let hRect = session.previousLayoutRect(for: header.descriptor.id)
-    {
-      let rects = body.compactMap { session.previousLayoutRect(for: $0.descriptor.id) }
-      if rects.count == body.count {
-        let maxB = rects.reduce(hRect.y + hRect.height) { max($0, $1.y + $1.height) }
-        let minY = minContentY ?? (hRect.y - sRect.y)
-        let maxY = maxContentY ?? max(minY, maxB - sRect.y)
-        StickySectionCursor.advanceCursor(for: sectionID, in: scrollerID, to: maxY, bucket: bucket)
-        return (minY, maxY)
-      }
-    }
-    let est = ScrollLayoutHelpers.estimateVerticalExtent(of: [header] + body)
-    let span = StickySectionCursor.allocateRange(
-      for: sectionID,
-      headerID: header.descriptor.id,
-      in: scrollerID,
-      estimatedHeight: est,
-      explicitMin: minContentY != nil,
-      explicitMax: maxContentY != nil,
-      bucket: bucket
-    )
-    let minY = minContentY ?? span.minY
-    return (minY, maxContentY ?? max(minY, span.maxY))
-  }
-}
-
 // MARK: - ListController
 
 /// `@AppActor`-isolated observable virtual list controller backed by `VariableHeightIndex`.
@@ -359,20 +193,56 @@ public final class ListController {
 
 // MARK: - List
 
-/// High-scale variable-height virtualized `List` supporting 1,000,000+ rows in O(1) realized nodes,
-/// sticky `ListSectionDescriptor` headers, `ScrollViewReader` jumps, and selection.
+/// Scrollable list supporting both declarative `@ViewBuilder` composition (`Section`, `ForEach`,
+/// static rows) and high-scale 1,000,000+ row `O(log N)` Fenwick-tree virtualization with 120 Hz
+/// scroll sync, sticky section headers, `ScrollPosition`, `ScrollViewReader`, and selection.
 public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
-  public let count: Int
-  public var controller: ListController?
-  public var sections: [ListSectionDescriptor] = []
-  public var estimatedRowHeight = 44.0
-  public var spacing: Float = 0
+  internal struct IndexedSpec {
+    let count: Int
+    let controller: ListController?
+    let sections: [ListSectionDescriptor]
+    let estimatedRowHeight: Double
+    let spacing: Float
+    let overscan: Int
+    let explicitScrollOffset: Double?
+    let onScroll: (@AppActor (Float) -> Void)?
+    let rowBuilder: @AppActor (Int) -> RowContent
+    let sectionHeaderBuilder: (@AppActor (ListSectionDescriptor) -> any View)?
+    let idResolver: (@AppActor (AnyHashable) -> Int?)?
+    let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
+    let selectionBridge: ListSelectionBridge?
+  }
 
-  internal let rowBuilder: @AppActor (Int) -> RowContent
-  internal let sectionHeaderBuilder: (@AppActor (ListSectionDescriptor) -> any View)?
-  internal let idResolver: (@AppActor (AnyHashable) -> Int?)?
-  internal let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
-  internal let selectionBridge: ListSelectionBridge?
+  internal enum Storage {
+    case declarative(content: RowContent, selection: DeclarativeListSelectionBridge?)
+    case indexed(IndexedSpec)
+  }
+
+  internal let storage: Storage
+
+  public init(
+    @ViewBuilder content: () -> RowContent
+  ) {
+    self.storage = .declarative(content: content(), selection: nil)
+  }
+
+  @AppActor
+  public init<Selection: Hashable & Sendable>(
+    selection: Binding<Selection?>?,
+    @ViewBuilder content: () -> RowContent
+  ) {
+    let bridge = selection.map { DeclarativeListSelectionBridge.single($0) }
+    self.storage = .declarative(content: content(), selection: bridge)
+  }
+
+  @AppActor
+  public init<Selection: Hashable & Sendable>(
+    selection: Binding<Set<Selection>>?,
+    @ViewBuilder content: () -> RowContent
+  ) {
+    let bridge = selection.map { DeclarativeListSelectionBridge.multi($0) }
+    self.storage = .declarative(content: content(), selection: bridge)
+  }
 
   public init(
     count: Int,
@@ -380,40 +250,34 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     sections: [ListSectionDescriptor] = [],
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
+    overscan: Int = 4,
+    scrollOffset: Double? = nil,
+    onScroll: (@AppActor (Float) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
   ) {
-    self.count = max(0, count)
-    self.controller = controller
-    self.sections = sections
-    self.estimatedRowHeight = estimatedRowHeight
-    self.spacing = spacing.isFinite ? max(spacing, 0) : 0
-    self.rowBuilder = rowContent
-    self.sectionHeaderBuilder = sectionHeader
-    self.idResolver = nil
-    self.rowKeyProvider = nil
-    self.selectionBridge = nil
+    let safeOffset = scrollOffset.map { $0.isFinite ? max($0, 0.0) : 0.0 }
+    self.storage = .indexed(
+      IndexedSpec(
+        count: max(0, count),
+        controller: controller,
+        sections: sections,
+        estimatedRowHeight: estimatedRowHeight,
+        spacing: spacing.isFinite ? max(spacing, 0) : 0,
+        overscan: max(0, overscan),
+        explicitScrollOffset: safeOffset,
+        onScroll: onScroll,
+        rowBuilder: rowContent,
+        sectionHeaderBuilder: sectionHeader,
+        idResolver: nil,
+        rowKeyProvider: nil,
+        selectionBridge: nil
+      )
+    )
   }
 
-  internal init(
-    count: Int,
-    controller: ListController?,
-    estimatedRowHeight: Double,
-    spacing: Float,
-    rowBuilder: @escaping @AppActor (Int) -> RowContent,
-    idResolver: (@AppActor (AnyHashable) -> Int?)?,
-    rowKeyProvider: (@AppActor (Int) -> AnyHashable)?,
-    selectionBridge: ListSelectionBridge?
-  ) {
-    self.count = max(0, count)
-    self.controller = controller
-    self.estimatedRowHeight = estimatedRowHeight
-    self.spacing = spacing.isFinite ? max(spacing, 0) : 0
-    self.rowBuilder = rowBuilder
-    self.sectionHeaderBuilder = nil
-    self.idResolver = idResolver
-    self.rowKeyProvider = rowKeyProvider
-    self.selectionBridge = selectionBridge
+  internal init(indexed spec: IndexedSpec) {
+    self.storage = .indexed(spec)
   }
 
   @AppActor
@@ -422,40 +286,74 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    var base = LazyStackHelpers.basePatch(isHorizontal: false, count: count)
+    switch storage {
+    case .declarative(let content, let selection):
+      return DeclarativeListHelpers.lowerDeclarativeList(
+        content: content,
+        selection: selection,
+        in: &session,
+        path: path,
+        overlayPatch: overlayPatch
+      )
+    case .indexed(let spec):
+      return lowerIndexed(spec, in: &session, path: path, overlayPatch: overlayPatch)
+    }
+  }
+
+  @AppActor
+  private func lowerIndexed(
+    _ spec: IndexedSpec,
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    var base = LazyStackHelpers.basePatch(isHorizontal: false, count: spec.count)
     base.role = .list
-    if selectionBridge != nil { base.focusable = true }
+    if spec.selectionBridge != nil { base.focusable = true }
     var patch = base
     if let overlayPatch { patch.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: patch.id)
     let listID = nodePath.nodeID
-    let spec = (count, estimatedRowHeight, Double(spacing), 4, false)
-    let active = LazyStackHelpers.prepare(controller, listID, spec, patch.layout.height, session)
-    let boundPos = LazyStackHelpers.connect(listID, active, false, sections, idResolver, session)
-    let bucket = session.scrollHost
-
-    var children = lowerRows(
-      active,
-      nodePath: nodePath,
-      listID: listID,
-      bucket: bucket,
-      session: &session
+    let effectiveOverscan = spec.onScroll != nil ? max(spec.overscan, 8) : spec.overscan
+    let prep = LazyStackHelpers.PrepareSpec(
+      count: spec.count,
+      extent: spec.estimatedRowHeight,
+      spacing: Double(spec.spacing),
+      overscan: effectiveOverscan,
+      isHorizontal: false,
+      explicitScrollOffset: spec.explicitScrollOffset
     )
-    if !sections.isEmpty {
-      children.append(contentsOf: lowerSections(active, nodePath: nodePath, session: &session))
+    let active = LazyStackHelpers.prepare(
+      spec.controller, listID, prep, patch.layout.height, session
+    )
+    LazyStackHelpers.connect(listID, active, false, spec.sections, spec.idResolver, session)
+    let bucket = session.scrollHost
+    let children = session.withIsolatedScrollChildEnvironment { s in
+      var lowered = lowerRows(
+        spec, active, nodePath: nodePath, listID: listID, bucket: bucket, session: &s
+      )
+      if !spec.sections.isEmpty {
+        lowered.append(
+          contentsOf: lowerSections(spec, active, nodePath: nodePath, session: &s))
+      }
+      return lowered
     }
-    if let bridge = selectionBridge {
+    if let bridge = spec.selectionBridge {
       let prev = patch.onKeyDown
       patch.onKeyDown = { [weak bucket] event in
         guard let bucket else { return prev?(event) ?? false }
         return bridge.handleKeyDown(event, listID, active, bucket) || (prev?(event) ?? false)
       }
     }
-    return [LazyStackHelpers.finish(nodePath, patch, children, active, false, boundPos, session)]
+    let fin = LazyStackHelpers.FinishSpec(
+      controller: active, isHorizontal: false, onScroll: spec.onScroll
+    )
+    return [LazyStackHelpers.finish(nodePath, patch, children, fin, session)]
   }
 
   @AppActor
   private func lowerRows(
+    _ spec: IndexedSpec,
     _ controller: ListController,
     nodePath: StructuralPath,
     listID: NodeID,
@@ -463,35 +361,36 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     session: inout LoweringSession
   ) -> [LoweredNode] {
     let scrollOffset = controller.scrollOffset
-    let lo = min(max(0, controller.materializedRange.lowerBound), count)
-    let hi = min(max(lo, controller.materializedRange.upperBound), count)
+    let lo = min(max(0, controller.materializedRange.lowerBound), spec.count)
+    let hi = min(max(lo, controller.materializedRange.upperBound), spec.count)
     return (lo..<hi).map { idx in
       let basePath = nodePath.child(tag: 0x22, value: UInt64(bitPattern: Int64(idx)))
       let rowPath: StructuralPath =
-        if let key = rowKeyProvider?(idx) { basePath.child(id: key) } else { basePath }
+        if let key = spec.rowKeyProvider?(idx) { basePath.child(id: key) } else { basePath }
       let lowered = session.withContainerDepth {
-        $0.lowerView(rowBuilder(idx), path: rowPath, overlayPatch: nil)
+        $0.lowerView(spec.rowBuilder(idx), path: rowPath, overlayPatch: nil)
       }
       let top = Float(controller.index.offset(of: idx) - scrollOffset)
       let insets = PositionInsets(top: top, right: 0, left: 0)
       let sz: (Dimension?, Dimension?) = (nil, .points(Float(controller.index.height(at: idx))))
       let meta = (idx, controller.count, SemanticRole.listItem)
       var rowNode = LazyStackHelpers.position(lowered, insets, sz, meta, rowPath, session)
-      let theme = session.environment.theme
-      selectionBridge?.decorateRowNode(&rowNode, idx, listID, bucket, theme)
+      spec.selectionBridge?.decorateRowNode(
+        &rowNode, idx, listID, bucket, session.environment.theme)
       return rowNode
     }
   }
 
   @AppActor
   private func lowerSections(
+    _ spec: IndexedSpec,
     _ controller: ListController,
     nodePath: StructuralPath,
     session: inout LoweringSession
   ) -> [LoweredNode] {
     let rowTotal = controller.count
     guard rowTotal > 0 && controller.viewportExtent > 0 else { return [] }
-    let validSections = sections.filter {
+    let validSections = spec.sections.filter {
       $0.headerHeight.isFinite && $0.headerHeight > 0 && $0.startIndex < rowTotal
     }
     guard !validSections.isEmpty else { return [] }
@@ -518,7 +417,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       let contentY = pinned ? (sticky?.pinnedOffset ?? span.sectionStart) : span.sectionStart
       let hPath = nodePath.child(tag: 0x26, value: UInt64(bitPattern: Int64(idx)))
       let view: any View =
-        sectionHeaderBuilder?(sec)
+        spec.sectionHeaderBuilder?(sec)
         ?? Text(sec.id).background(session.environment.theme.palette.surfaceSubtle)
       let lowered = session.withContainerDepth {
         $0.lowerView(view, path: hPath, overlayPatch: nil)

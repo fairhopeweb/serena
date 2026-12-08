@@ -1,10 +1,12 @@
 public import Observation
 private import SerenaA11y
 public import SerenaCore
-private import SerenaHost
+internal import SerenaHost
 private import SerenaLayout
 public import SerenaRuntime
 private import SerenaText
+
+// MARK: - ControlAxis & Option Types
 
 /// Layout orientation axis for multi-option controls such as `RadioGroup`.
 @frozen
@@ -13,7 +15,7 @@ public enum ControlAxis: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, 
   case horizontal = 1
 }
 
-/// Option descriptor used by `RadioGroup` and `Picker`.
+/// Option descriptor used by `RadioGroup` and typed-array `Picker` convenience overloads.
 public struct RadioOption<Value: Hashable & Sendable>: Sendable, Equatable, Hashable {
   public let value: Value
   public let label: String
@@ -26,8 +28,129 @@ public struct RadioOption<Value: Hashable & Sendable>: Sendable, Equatable, Hash
   }
 }
 
-/// Semantic alias for options passed to `Picker`.
+/// Semantic alias for options passed to `Picker(_:selection:options:)`.
 public typealias PickerOption<Value: Hashable & Sendable> = RadioOption<Value>
+
+// MARK: - Declarative .tag(_:) Support
+
+private protocol OptionalTagBridge {
+  static func wrapIfMatching(_ box: any Hashable & Sendable) -> Self?
+}
+
+extension Optional: OptionalTagBridge {
+  fileprivate static func wrapIfMatching(_ box: any Hashable & Sendable) -> Self? {
+    if let exact = box as? Self { return exact }
+    if let wrapped = box as? Wrapped { return .some(wrapped) }
+    return nil
+  }
+}
+
+internal struct AnyTagValue: Sendable {
+  private let box: any Hashable & Sendable
+
+  internal init<V: Hashable & Sendable>(_ value: V) {
+    self.box = value
+  }
+
+  internal func match<V: Hashable & Sendable>(as _: V.Type = V.self) -> V? {
+    if let exact = box as? V { return exact }
+    if let optType = V.self as? any OptionalTagBridge.Type,
+      let bridged = optType.wrapIfMatching(box) as? V
+    {
+      return bridged
+    }
+    return nil
+  }
+}
+
+internal struct CollectedTaggedOption {
+  let tag: AnyTagValue
+  let labelView: AnyView
+  let textLabel: String
+  let isDisabled: Bool
+}
+
+@AppActor
+internal final class PickerTagCollector {
+  internal var items: [CollectedTaggedOption] = []
+}
+
+/// Primitive wrapper tagging a view with a `Hashable & Sendable` selection value for declarative
+/// `Picker` (and future selection containers).
+public struct TaggedView<Content: View, Tag: Hashable & Sendable>: PrimitiveView, ViewLowerable {
+  public let content: Content
+  public let tagValue: Tag
+
+  public init(content: Content, tag: Tag) {
+    self.content = content
+    self.tagValue = tag
+  }
+
+  @AppActor
+  internal func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    if let collector = session.activeTagCollector {
+      let explicitDisabled =
+        overlayPatch?.assigned.contains(.disabled) == true
+        ? (overlayPatch?.disabled ?? false) : false
+      let envDisabled = !session.environment.isEnabled
+      var probeSession = LoweringSession(
+        environment: session.environment,
+        focusedNodeID: nil,
+        pressedNodeID: nil,
+        cache: session.cache,
+        isCommit: false,
+        accessRecorder: nil
+      )
+      let probed = probeSession.lowerView(content, path: path, overlayPatch: overlayPatch)
+      let extractedText = Self.extractText(from: probed)
+      let innerDisabled = probed.first?.semantic.states.contains(.disabled) == true
+      let isDisabled = explicitDisabled || envDisabled || innerDisabled
+      collector.items.append(
+        CollectedTaggedOption(
+          tag: AnyTagValue(tagValue),
+          labelView: AnyView(content),
+          textLabel: extractedText,
+          isDisabled: isDisabled
+        )
+      )
+      return []
+    }
+    var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
+    let boxed = AnyHashable(tagValue)
+    for idx in nodes.indices {
+      nodes[idx].selectionTag = boxed
+    }
+    return nodes
+  }
+
+  private static func extractText(from nodes: [LoweredNode]) -> String {
+    var parts: [String] = []
+    var stack = Array(nodes.reversed())
+    while let node = stack.popLast() {
+      if let text = node.descriptor.text?.0, !text.isEmpty {
+        parts.append(text)
+      } else if node.children.isEmpty, let label = node.semantic.label, !label.isEmpty {
+        parts.append(label)
+      } else {
+        for child in node.children.reversed() {
+          stack.append(child)
+        }
+      }
+    }
+    return parts.joined(separator: " ")
+  }
+}
+
+extension View {
+  /// Associates a hashable selection tag with this view inside a declarative `Picker`.
+  public func tag<V: Hashable & Sendable>(_ tag: V) -> TaggedView<Self, V> {
+    TaggedView(content: self, tag: tag)
+  }
+}
 
 // MARK: - RadioGroup
 
@@ -138,7 +261,7 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
   }
 
   @AppActor
-  fileprivate static func handleNavigationKey(
+  internal static func handleNavigationKey(
     _ key: KeyEvent,
     fallbackIndex: Int,
     options: [RadioOption<Value>],
@@ -165,15 +288,7 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
   }
 }
 
-// MARK: - Picker Style & Menu State
-
-/// Presentation style for `Picker`.
-@frozen
-public enum PickerStyle: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
-  case segmented = 0
-  case menu = 1
-  case inline = 2
-}
+// MARK: - PickerMenuState & Picker
 
 /// Observable open/closed state holder for `.menu` `Picker` controls.
 @AppActor
@@ -183,56 +298,107 @@ public final class PickerMenuState {
   public init(isExpanded: Bool = false) { self.isExpanded = isExpanded }
 }
 
-// MARK: - Picker
+internal struct ResolvedPickerOption<SelectionValue: Hashable & Sendable> {
+  let value: SelectionValue
+  let labelView: AnyView?
+  let textLabel: String
+  let isDisabled: Bool
+}
 
-/// Multi-style selection control supporting `.segmented`, `.inline`, and `.menu` presentations.
-public struct Picker<Selection: Hashable & Sendable>: PrimitiveView, ViewLowerable {
-  fileprivate enum ExpansionSource {
+/// Multi-style declarative selection control supporting `@ViewBuilder` + `.tag(_:)`, typed
+/// `PickerOption` arrays, and `@Environment(\.pickerStyle)` (`.automatic`, `.segmented`, `.menu`,
+/// `.inline`, `.radioGroup`, `.tabs`, and custom `PickerStyle`).
+public struct Picker<
+  Label: View,
+  SelectionValue: Hashable & Sendable,
+  Content: View
+>: PrimitiveView, ViewLowerable {
+  internal enum OptionSource {
+    case declarative(Content)
+    case array([PickerOption<SelectionValue>])
+  }
+
+  internal enum ExpansionSource {
     case automatic
     case binding(Binding<Bool>)
     case state(PickerMenuState)
   }
 
   public let title: String?
-  public let selection: Binding<Selection>
-  public let options: [PickerOption<Selection>]
-  public let style: PickerStyle
+  public let selection: Binding<SelectionValue>
+  public let labelView: Label
   public let provenance: SourceProvenance
-  fileprivate let expansionSource: ExpansionSource
+  internal let optionSource: OptionSource
+  internal let expansionSource: ExpansionSource
 
+  /// Declarative `@ViewBuilder` initializer with a string title (`Label == Text`).
+  public init(
+    _ title: String,
+    selection: Binding<SelectionValue>,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    @ViewBuilder content: () -> Content
+  ) where Label == Text {
+    self.title = title
+    self.selection = selection
+    self.labelView = Text(title, fileID: fileID, line: line, column: column)
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.optionSource = .declarative(content())
+    self.expansionSource = .automatic
+  }
+
+  /// Declarative `@ViewBuilder` initializer with a custom `label` view.
+  public init(
+    selection: Binding<SelectionValue>,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    @ViewBuilder content: () -> Content,
+    @ViewBuilder label: () -> Label
+  ) {
+    let builtLabel = label()
+    self.title = (builtLabel as? Text)?.content
+    self.selection = selection
+    self.labelView = builtLabel
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.optionSource = .declarative(content())
+    self.expansionSource = .automatic
+  }
+
+  /// Additive typed-array convenience initializer with optional external menu expansion binding.
   public init(
     _ title: String? = nil,
-    selection: Binding<Selection>,
-    options: [PickerOption<Selection>],
-    style: PickerStyle = .segmented,
+    selection: Binding<SelectionValue>,
+    options: [PickerOption<SelectionValue>],
     isExpanded: Binding<Bool>? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) {
+  ) where Label == EmptyView, Content == EmptyView {
     self.title = title
     self.selection = selection
-    self.options = options
-    self.style = style
+    self.labelView = EmptyView()
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.optionSource = .array(options)
     self.expansionSource = isExpanded.map(ExpansionSource.binding) ?? .automatic
   }
 
+  /// Additive typed-array convenience initializer wired to an explicit `PickerMenuState`.
   public init(
     _ title: String? = nil,
-    selection: Binding<Selection>,
-    options: [PickerOption<Selection>],
-    style: PickerStyle = .menu,
+    selection: Binding<SelectionValue>,
+    options: [PickerOption<SelectionValue>],
     menuState: PickerMenuState,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) {
+  ) where Label == EmptyView, Content == EmptyView {
     self.title = title
     self.selection = selection
-    self.options = options
-    self.style = style
+    self.labelView = EmptyView()
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+    self.optionSource = .array(options)
     self.expansionSource = .state(menuState)
   }
 
@@ -246,303 +412,89 @@ public struct Picker<Selection: Hashable & Sendable>: PrimitiveView, ViewLowerab
       overlayPatch?.assigned.contains(.disabled) == true ? (overlayPatch?.disabled ?? false) : false
     let disabled = explicit || !session.environment.isEnabled
     let theme = session.environment.theme
-    switch style {
+    let style = session.environment.pickerStyle
+    let resolved = resolveOptions(in: &session, path: path)
+
+    switch style.builtInKind {
+    case .automatic, .menu:
+      return lowerMenu(
+        options: resolved,
+        disabled: disabled,
+        in: &session,
+        path: path,
+        overlayPatch: overlayPatch
+      )
     case .segmented:
       return session.lowerView(
-        segmentedView(disabled: disabled, theme: theme),
+        segmentedView(options: resolved, disabled: disabled, theme: theme),
         path: path,
         overlayPatch: overlayPatch
       )
     case .inline:
-      let list = VStack(alignment: .leading, spacing: 2) {
-        optionListContent(disabled: disabled, onSelect: nil, onEscape: nil, theme: theme)
-      }
-      .padding(4)
-      .background(theme.palette.surface)
-      .border(theme.palette.border, width: 1)
-      .cornerRadius(theme.radii.md)
-      .controlSemantics(role: .list, label: title, disabled: disabled)
-      return session.lowerView(list, path: path, overlayPatch: overlayPatch)
-    case .menu:
-      return lowerMenu(disabled: disabled, in: &session, path: path, overlayPatch: overlayPatch)
-    }
-  }
-
-  @AppActor
-  private func segmentedView(disabled: Bool, theme: Theme) -> some View {
-    let current = selection.wrappedValue
-    let opts = options
-    let sel = selection
-    return HStack(alignment: .center, spacing: 2) {
-      ForEach(Array(opts.enumerated()), id: \.offset) { pair in
-        let opt = pair.element
-        let off = disabled || opt.isDisabled
-        let on = opt.value == current
-        let fg =
-          off
-          ? theme.palette.foregroundSubtle
-          : (on ? theme.palette.foregroundOnAccent : theme.palette.foregroundMuted)
-        let bg = on ? (off ? theme.palette.foregroundSubtle : theme.palette.accent) : .clear
-        Text(opt.label)
-          .font(theme.typography.callout)
-          .fontWeight(on ? .semiBold : .medium)
-          .foregroundStyle(fg)
-          .padding(horizontal: 12, vertical: 6)
-          .background(bg)
-          .cornerRadius(theme.radii.sm)
-          .optionSemantics(
-            role: .tab,
-            label: opt.label,
-            selected: on,
-            disabled: off,
-            index: pair.offset,
-            count: opts.count,
-            onPress: { sel.wrappedValue = opt.value },
-            onKeyDown: { k in
-              RadioGroup<Selection>.handleNavigationKey(
-                k,
-                fallbackIndex: pair.offset,
-                options: opts,
-                selection: sel
-              )
-            }
-          )
-      }
-    }
-    .padding(3)
-    .background(theme.palette.surfaceSubtle)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.md)
-    .controlSemantics(role: .tabList, label: title, disabled: disabled)
-  }
-}
-
-extension Picker {
-  @AppActor
-  fileprivate func optionListContent(
-    disabled: Bool,
-    onSelect: (@AppActor () -> Void)?,
-    onEscape: (@AppActor () -> Void)?,
-    theme: Theme
-  ) -> some View {
-    let current = selection.wrappedValue
-    let opts = options
-    let sel = selection
-    return ForEach(Array(opts.enumerated()), id: \.offset) { pair in
-      let opt = pair.element
-      let off = disabled || opt.isDisabled
-      let on = opt.value == current
-      let c = off ? theme.palette.foregroundSubtle : theme.palette.accent
-      let checkPrims: [CanvasPrimitive] =
-        on
-        ? [
-          .line(from: SIMD2(2, 7.5), to: SIMD2(5.5, 11), width: 1.8, color: c),
-          .line(from: SIMD2(5.5, 11), to: SIMD2(12, 3.5), width: 1.8, color: c),
-        ] : []
-      HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
-        Text(opt.label).foregroundStyle(
-          off ? theme.palette.foregroundSubtle : theme.palette.foreground
-        )
-        Box().frame(width: 14, height: 14).flexShrink(0).canvasPrimitives(checkPrims)
-      }
-      .alignSelf(.stretch)
-      .padding(horizontal: 10, vertical: 6)
-      .frame(minHeight: 30)
-      .flexShrink(0)
-      .background(on ? theme.palette.accentSubtle : .clear)
-      .cornerRadius(theme.radii.sm)
-      .optionSemantics(
-        role: .menuItem,
-        label: opt.label,
-        selected: on,
-        disabled: off,
-        index: pair.offset,
-        count: opts.count,
-        onPress: {
-          sel.wrappedValue = opt.value
-          onSelect?()
-        },
-        onKeyDown: { k in
-          if k.code == .escape, let onEscape {
-            onEscape()
-            return true
-          }
-          return RadioGroup<Selection>.handleNavigationKey(
-            k,
-            fallbackIndex: pair.offset,
-            options: opts,
-            selection: sel
-          )
-        }
-      )
-    }
-  }
-
-  @AppActor
-  fileprivate func lowerMenu(
-    disabled: Bool,
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    let theme = session.environment.theme
-    let triggerPath = session.resolvePath(path.child(tag: 0x24, value: 0), key: overlayPatch?.id)
-    let expansion = resolveExpansion(
-      nodeID: triggerPath.nodeID,
-      cache: session.cache,
-      createIfMissing: session.isCommit
-    )
-    let isCollapsed =
-      (overlayPatch?.assigned.contains(.collapsed) == true && overlayPatch?.collapsed == true)
-      || (overlayPatch?.assigned.contains(.display) == true
-        && overlayPatch?.layout.display == DisplayMode.none)
-    let isVisuallyHidden =
-      overlayPatch?.assigned.contains(.isVisuallyHidden) == true
-      && overlayPatch?.visual.isVisuallyHidden == true
-    let isHidden = isCollapsed || isVisuallyHidden
-    let isOpen = !disabled && !isHidden && expansion.wrappedValue
-    var fgNodes = session.lowerView(
-      menuTriggerView(isOpen: isOpen, disabled: disabled, expansion: expansion, theme: theme),
-      path: path.child(tag: 0x24, value: 0),
-      overlayPatch: overlayPatch
-    )
-    var ovNodes: [LoweredNode] = []
-    if isOpen {
-      let card = menuCardView(
-        measured: session.previousLayoutRect(for: triggerPath.nodeID),
-        menuID: overlayPatch?.id.map { "\($0).menu" },
-        expansion: expansion,
-        theme: theme
-      )
-      ovNodes = session.lowerView(card, path: path.child(tag: 0x25, value: 0), overlayPatch: nil)
-    }
-    var wrapperPatch = StylePatch(
-      layout: CompactStyle(display: .flex, direction: .column, alignItems: .stretch),
-      role: .group
-    )
-    if overlayPatch?.assigned.contains(.zIndex) == true, let z = overlayPatch?.visual.zIndex {
-      wrapperPatch.visual.zIndex = z
-      wrapperPatch.assigned.insert(.zIndex)
-    } else if isOpen {
-      wrapperPatch.visual.zIndex = 1_000
-      wrapperPatch.assigned.insert(.zIndex)
-    }
-    if isCollapsed {
-      wrapperPatch.collapsed = true
-      wrapperPatch.assigned.insert(.collapsed)
-    } else if isVisuallyHidden {
-      wrapperPatch.visual.isVisuallyHidden = true
-      wrapperPatch.accessibilityHidden = true
-      wrapperPatch.assigned.formUnion([.isVisuallyHidden, .accessibilityHidden])
-    }
-    BackgroundLayerView<EmptyView, EmptyView>.adoptForegroundBounds(
-      from: &fgNodes,
-      into: &wrapperPatch
-    )
-    let ovLayer = BackgroundLayerView<EmptyView, EmptyView>.makeAbsoluteLayerNode(
-      children: ovNodes,
-      alignment: .topLeading,
-      path: path.child(tag: 0x26, value: 0),
-      provenance: provenance,
-      session: &session
-    )
-    return [
-      session.makeContainerNode(
+      return session.lowerView(
+        inlineView(options: resolved, disabled: disabled, theme: theme),
         path: path,
-        patch: wrapperPatch,
-        provenance: provenance,
-        children: fgNodes + [ovLayer]
+        overlayPatch: overlayPatch
       )
-    ]
-  }
-
-  @AppActor
-  private func menuTriggerView(
-    isOpen: Bool, disabled: Bool, expansion: Binding<Bool>, theme: Theme
-  ) -> some View {
-    let current = selection.wrappedValue
-    let currentLabel = options.first { $0.value == current }?.label ?? title ?? ""
-    let chevronColor = disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted
-    let y0: Float = isOpen ? 8 : 4
-    let y1: Float = isOpen ? 4 : 8
-    let pressAction: (@AppActor () -> Void)? =
-      disabled ? nil : { @AppActor in expansion.wrappedValue.toggle() }
-    return HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
-      Text(currentLabel).foregroundStyle(
-        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+    case .radioGroup:
+      return session.lowerView(
+        radioGroupView(options: resolved, disabled: disabled, theme: theme),
+        path: path,
+        overlayPatch: overlayPatch
       )
-      Box().frame(width: 12, height: 12).flexShrink(0).canvasPrimitives([
-        .line(from: SIMD2(2, y0), to: SIMD2(6, y1), width: 1.6, color: chevronColor),
-        .line(from: SIMD2(6, y1), to: SIMD2(10, y0), width: 1.6, color: chevronColor),
-      ])
-    }
-    .padding(top: 7, leading: 12, bottom: 7, trailing: 10)
-    .frame(minWidth: 140)
-    .background(disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
-    .border(isOpen ? theme.palette.focusRing : theme.palette.border, width: isOpen ? 2 : 1)
-    .cornerRadius(theme.radii.sm)
-    .controlSemantics(
-      role: .button,
-      label: title ?? currentLabel,
-      value: currentLabel,
-      disabled: disabled,
-      focusable: !disabled,
-      onPress: pressAction
-    )
-    .updatingStyle { patch in
-      guard !disabled else { return }
-      patch.onKeyDown = { key in
-        guard key.code == .escape && expansion.wrappedValue else { return false }
-        expansion.wrappedValue = false
-        return true
-      }
+    case .tabs:
+      return session.lowerView(
+        tabsView(options: resolved, disabled: disabled, theme: theme),
+        path: path,
+        overlayPatch: overlayPatch
+      )
+    case nil:
+      let config = makeStyleConfiguration(options: resolved, disabled: disabled)
+      return session.lowerView(
+        style.makeBody(configuration: config),
+        path: path,
+        overlayPatch: overlayPatch
+      )
     }
   }
 
   @AppActor
-  private func menuCardView(
-    measured: LayoutRect?,
-    menuID: String?,
-    expansion: Binding<Bool>,
-    theme: Theme
-  ) -> some View {
-    let dismiss: @AppActor () -> Void = { expansion.wrappedValue = false }
-    return VStack(alignment: .leading, spacing: 2) {
-      optionListContent(disabled: false, onSelect: dismiss, onEscape: dismiss, theme: theme)
-    }
-    .position(.absolute, insets: PositionInsets(top: (measured?.height ?? 34) + 4, left: 0))
-    .padding(4)
-    .frame(minWidth: max(measured?.width ?? 140, 140))
-    .flexShrink(0)
-    .background(theme.palette.surfaceElevated)
-    .border(theme.palette.border, width: 1)
-    .cornerRadius(theme.radii.md)
-    .elevation(theme.elevation.md)
-    .zIndex(1_000)
-    .role(.menu)
-    .updatingStyle { patch in
-      if let menuID {
-        patch.id = menuID
-        patch.assigned.insert(.id)
+  private func resolveOptions(
+    in session: inout LoweringSession,
+    path: StructuralPath
+  ) -> [ResolvedPickerOption<SelectionValue>] {
+    switch optionSource {
+    case .array(let array):
+      return array.map { opt in
+        ResolvedPickerOption(
+          value: opt.value,
+          labelView: nil,
+          textLabel: opt.label,
+          isDisabled: opt.isDisabled
+        )
       }
-      patch.onKeyDown = { key in
-        guard key.code == .escape else { return false }
-        dismiss()
-        return true
+    case .declarative(let content):
+      let collector = PickerTagCollector()
+      var collectSession = LoweringSession(
+        environment: session.environment,
+        focusedNodeID: nil,
+        pressedNodeID: nil,
+        cache: session.cache,
+        isCommit: false,
+        accessRecorder: session.accessRecorder
+      )
+      collectSession.activeTagCollector = collector
+      _ = collectSession.lowerView(
+        content, path: path.child(tag: 0x29, value: 0), overlayPatch: nil)
+      return collector.items.compactMap { item in
+        guard let matched = item.tag.match(as: SelectionValue.self) else { return nil }
+        return ResolvedPickerOption(
+          value: matched,
+          labelView: item.labelView,
+          textLabel: item.textLabel,
+          isDisabled: item.isDisabled
+        )
       }
-    }
-  }
-
-  @AppActor
-  private func resolveExpansion(
-    nodeID: NodeID, cache: SubtreeCacheStore, createIfMissing: Bool
-  ) -> Binding<Bool> {
-    switch expansionSource {
-    case .binding(let b): return b
-    case .state(let s): return Binding(get: { s.isExpanded }, set: { s.isExpanded = $0 })
-    case .automatic:
-      let s = cache.retainedPickerMenuState(for: nodeID, createIfMissing: createIfMissing)
-      return Binding(get: { s.isExpanded }, set: { s.isExpanded = $0 })
     }
   }
 }

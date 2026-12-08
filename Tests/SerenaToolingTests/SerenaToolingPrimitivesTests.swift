@@ -27,10 +27,8 @@ private struct RetargetSwitchView: View {
 
   var body: some View {
     VStack(spacing: 12) {
-      Toggle("Switch", isOn: model.isOn) { next in
-        model.isOn = next
-      }
-      .id("switch")
+      Toggle("Switch", isOn: Binding(get: { model.isOn }, set: { model.isOn = $0 }))
+        .id("switch")
     }
     .padding(16)
   }

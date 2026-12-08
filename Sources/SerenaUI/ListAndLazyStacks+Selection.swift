@@ -4,185 +4,6 @@ internal import SerenaHost
 internal import SerenaLayout
 public import SerenaRuntime
 
-// MARK: - ListSectionDescriptor, StickySectionCursor, & GridColumnSpec
-
-/// Virtualized section metadata for sectioned `List` layouts and sticky headers.
-@frozen
-public struct ListSectionDescriptor: Sendable, Equatable, Hashable {
-  public let id: String
-  public let headerHeight: Double
-  public let startIndex: Int
-  public let rowCount: Int
-
-  public init(id: String, headerHeight: Double, startIndex: Int, rowCount: Int) {
-    self.id = id
-    self.headerHeight = headerHeight.isFinite ? max(0.0, headerHeight) : 0.0
-    self.startIndex = max(0, startIndex)
-    self.rowCount = max(0, rowCount)
-  }
-
-  public var endIndex: Int {
-    let (sum, overflow) = startIndex.addingReportingOverflow(rowCount)
-    return overflow ? Int.max : sum
-  }
-
-  public var rowRange: Range<Int> { startIndex..<endIndex }
-}
-
-internal struct StickySectionState {
-  var cursorY: Float = 0
-  var seen: Set<NodeID> = []
-  var depth = 0
-  var autoPinned: [NodeID: (explicitMin: Bool, explicitMax: Bool, estHeight: Float)] = [:]
-}
-
-@AppActor
-internal enum StickySectionCursor {
-  internal static func beginContainer(_ id: NodeID, in bucket: ScrollHostBucket) {
-    bucket.stickyStates[id] = StickySectionState()
-  }
-
-  internal static func endContainer(_ id: NodeID, in bucket: ScrollHostBucket) {
-    bucket.stickyStates.removeValue(forKey: id)
-  }
-
-  internal static func enterSection(in scrollerID: NodeID, bucket: ScrollHostBucket) -> Bool {
-    var st = bucket.stickyStates[scrollerID] ?? StickySectionState()
-    let isNested = st.depth > 0
-    st.depth += 1
-    bucket.stickyStates[scrollerID] = st
-    return isNested
-  }
-
-  internal static func exitSection(in scrollerID: NodeID, bucket: ScrollHostBucket) {
-    guard var st = bucket.stickyStates[scrollerID] else { return }
-    st.depth = max(0, st.depth - 1)
-    bucket.stickyStates[scrollerID] = st
-  }
-
-  internal static func advanceCursor(
-    for sectionID: NodeID,
-    in scrollerID: NodeID,
-    to maxY: Float,
-    bucket: ScrollHostBucket
-  ) {
-    var st = bucket.stickyStates[scrollerID] ?? StickySectionState()
-    if st.seen.contains(sectionID) {
-      st.cursorY = 0
-      st.seen.removeAll()
-    }
-    st.seen.insert(sectionID)
-    if maxY.isFinite { st.cursorY = max(st.cursorY, maxY) }
-    bucket.stickyStates[scrollerID] = st
-  }
-
-  internal static func allocateRange(
-    for sectionID: NodeID,
-    headerID: NodeID,
-    in scrollerID: NodeID,
-    estimatedHeight: Float,
-    explicitMin: Bool,
-    explicitMax: Bool,
-    bucket: ScrollHostBucket
-  ) -> (minY: Float, maxY: Float) {
-    var st = bucket.stickyStates[scrollerID] ?? StickySectionState()
-    if st.seen.contains(sectionID) {
-      st.cursorY = 0
-      st.seen.removeAll()
-    }
-    st.seen.insert(sectionID)
-    let safeEst = estimatedHeight.isFinite ? max(0, estimatedHeight) : 0
-    let start = st.cursorY
-    let end = start + safeEst
-    st.cursorY = end
-    st.autoPinned[headerID] = (explicitMin, explicitMax, safeEst)
-    bucket.stickyStates[scrollerID] = st
-    return (start, end)
-  }
-
-  internal static func reconcileSiblingOffsets(
-    in kids: inout [LoweredNode],
-    scrollerID: NodeID,
-    bucket: ScrollHostBucket,
-    session: LoweringSession
-  ) {
-    guard let st = bucket.stickyStates[scrollerID], !st.autoPinned.isEmpty else { return }
-    let sRect = session.previousLayoutRect(for: scrollerID)
-    var runningY: Float = 0
-    for i in kids.indices {
-      if kids[i].descriptor.style.position == .absolute { continue }
-      let cid = kids[i].descriptor.id
-      let measuredY: Float? =
-        if let sRect, let r = session.previousLayoutRect(for: cid) { r.y - sRect.y } else { nil }
-      let topY = measuredY ?? runningY
-      if let info = st.autoPinned[cid], var pin = kids[i].descriptor.visual.stickyPin,
-        pin.scrollContainerID == scrollerID
-      {
-        if !info.explicitMin { pin.minContentY = topY }
-        if !info.explicitMax { pin.maxContentY = max(pin.minContentY, topY + info.estHeight) }
-        kids[i].descriptor.visual.stickyPin = pin
-      }
-      let extent =
-        session.previousLayoutRect(for: cid)?.height
-        ?? ScrollLayoutHelpers.estimateNode(kids[i], false)
-      runningY = topY + (extent.isFinite ? max(0, extent) : 0)
-    }
-  }
-}
-
-/// Column sizing specification for virtualized `LazyVGrid` layouts.
-@frozen
-public enum GridColumnSpec: Sendable, Equatable, Hashable {
-  case fixed(Float)
-  case flexible(minimum: Float = 10, maximum: Float = .infinity)
-  case adaptive(minimum: Float, maximum: Float = .infinity)
-
-  private static func resolveMax(_ hi: Float, minWidth sLo: Float) -> Float {
-    if hi.isNaN || hi == .infinity { return .greatestFiniteMagnitude }
-    if hi == -.infinity || hi < sLo { return sLo }
-    return hi
-  }
-
-  internal static func resolve(
-    _ specs: [GridColumnSpec],
-    availableWidth: Float,
-    columnSpacing: Float
-  ) -> [(x: Float, width: Float)] {
-    let safeW = (availableWidth.isFinite && availableWidth >= 0) ? availableWidth : 320
-    let gap = (columnSpacing.isFinite && columnSpacing >= 0) ? columnSpacing : 0
-    let activeSpecs = specs.isEmpty ? [Self.flexible()] : specs
-    var expanded: [(minW: Float, maxW: Float, isFixed: Bool)] = []
-    for spec in activeSpecs {
-      switch spec {
-      case .fixed(let w):
-        let c = (w.isFinite && w > 0) ? w : 44
-        expanded.append((c, c, true))
-      case .flexible(let lo, let hi):
-        let sLo = (lo.isFinite && lo > 0) ? lo : 10
-        expanded.append((sLo, Self.resolveMax(hi, minWidth: sLo), false))
-      case .adaptive(let lo, let hi):
-        let sLo = (lo.isFinite && lo > 0) ? lo : 44
-        let sHi = Self.resolveMax(hi, minWidth: sLo)
-        let denom = Double(sLo) + Double(gap)
-        let rawFit = denom > 0 ? ((Double(safeW) + Double(gap)) / denom).rounded(.down) : 1.0
-        let clampedFit = rawFit.isFinite ? min(max(1.0, rawFit), 256.0) : 1.0
-        for _ in 0..<Int(clampedFit) { expanded.append((sLo, sHi, false)) }
-      }
-    }
-    let fixedSum = expanded.reduce(Float(0)) { $0 + ($1.isFixed ? $1.minW : 0) }
-    let flexCount = expanded.reduce(0) { $0 + ($1.isFixed ? 0 : 1) }
-    let free = max(0, safeW - gap * Float(max(1, expanded.count) - 1) - fixedSum)
-    let share = flexCount > 0 ? free / Float(flexCount) : 0
-    var x: Float = 0
-    return expanded.map { item in
-      let w = item.isFixed ? item.minW : min(item.maxW, max(item.minW, share))
-      let track = (x: x, width: w)
-      x += w + gap
-      return track
-    }
-  }
-}
-
 // MARK: - List Selection Engine
 
 internal struct ListSelectionBridge {
@@ -393,9 +214,77 @@ internal enum ListSelectionEngine {
   }
 }
 
-// MARK: - Collection & Selection List Initializers
+// MARK: - Indexed Selection & Collection List Initializers
 
 extension List {
+  @AppActor
+  public init(
+    count: Int,
+    controller: ListController? = nil,
+    sections: [ListSectionDescriptor] = [],
+    estimatedRowHeight: Double = 44.0,
+    spacing: Float = 0,
+    overscan: Int = 4,
+    selection: Binding<Int?>,
+    onActivate: (@AppActor (Int) -> Void)? = nil,
+    sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
+    @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
+  ) {
+    let safeCount = max(0, count)
+    let bridge = ListSelectionEngine.makeBridge(safeCount, .single(selection), { $0 }, onActivate)
+    self.init(
+      indexed: IndexedSpec(
+        count: safeCount,
+        controller: controller,
+        sections: sections,
+        estimatedRowHeight: estimatedRowHeight,
+        spacing: spacing.isFinite ? max(spacing, 0) : 0,
+        overscan: max(0, overscan),
+        explicitScrollOffset: nil,
+        onScroll: nil,
+        rowBuilder: rowContent,
+        sectionHeaderBuilder: sectionHeader,
+        idResolver: nil,
+        rowKeyProvider: nil,
+        selectionBridge: bridge
+      )
+    )
+  }
+
+  @AppActor
+  public init(
+    count: Int,
+    controller: ListController? = nil,
+    sections: [ListSectionDescriptor] = [],
+    estimatedRowHeight: Double = 44.0,
+    spacing: Float = 0,
+    overscan: Int = 4,
+    selection: Binding<Set<Int>>,
+    onActivate: (@AppActor (Int) -> Void)? = nil,
+    sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
+    @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
+  ) {
+    let safeCount = max(0, count)
+    let bridge = ListSelectionEngine.makeBridge(safeCount, .multi(selection), { $0 }, onActivate)
+    self.init(
+      indexed: IndexedSpec(
+        count: safeCount,
+        controller: controller,
+        sections: sections,
+        estimatedRowHeight: estimatedRowHeight,
+        spacing: spacing.isFinite ? max(spacing, 0) : 0,
+        overscan: max(0, overscan),
+        explicitScrollOffset: nil,
+        onScroll: nil,
+        rowBuilder: rowContent,
+        sectionHeaderBuilder: sectionHeader,
+        idResolver: nil,
+        rowKeyProvider: nil,
+        selectionBridge: bridge
+      )
+    )
+  }
+
   @AppActor
   public init<Data: RandomAccessCollection, ID: Hashable>(
     _ data: Data,
@@ -469,14 +358,21 @@ extension List {
     }
     let bridge = mode.map { ListSelectionEngine.makeBridge(data.count, $0, idAt, onActivate) }
     self.init(
-      count: data.count,
-      controller: controller,
-      estimatedRowHeight: metrics.rowH,
-      spacing: metrics.spacing,
-      rowBuilder: { rowContent(data[data.index(data.startIndex, offsetBy: $0)]) },
-      idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
-      rowKeyProvider: { AnyHashable(idAt($0)) },
-      selectionBridge: bridge
+      indexed: IndexedSpec(
+        count: data.count,
+        controller: controller,
+        sections: [],
+        estimatedRowHeight: metrics.rowH,
+        spacing: metrics.spacing.isFinite ? max(metrics.spacing, 0) : 0,
+        overscan: 4,
+        explicitScrollOffset: nil,
+        onScroll: nil,
+        rowBuilder: { rowContent(data[data.index(data.startIndex, offsetBy: $0)]) },
+        sectionHeaderBuilder: nil,
+        idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
+        rowKeyProvider: { AnyHashable(idAt($0)) },
+        selectionBridge: bridge
+      )
     )
   }
 }

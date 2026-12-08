@@ -184,12 +184,11 @@ public struct VirtualizedTable<Cell: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       headerRow(theme: theme, prefix: prefix)
       Divider()
-      VirtualList(
-        totalCount: rowCount,
-        rowHeight: rowHeight,
+      List(
+        count: rowCount,
+        estimatedRowHeight: Double(rowHeight),
         overscan: overscan,
         scrollOffset: scrollOffset,
-        viewportHeight: bodyViewportHeight,
         onScroll: onScroll
       ) { rowIndex in
         Self.dataRow(
@@ -202,6 +201,7 @@ public struct VirtualizedTable<Cell: View>: View {
           cellBuilder: builder
         )
       }
+      .frame(width: .percent(1.0), height: .points(bodyViewportHeight))
       .alignSelf(.stretch)
       .id("\(prefix).list")
     }

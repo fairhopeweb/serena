@@ -48,17 +48,13 @@ private struct InspectorDemoView: View {
       )
       .font(theme.typography.headline)
       .id("status-label")
-      Toggle("Room Light", isOn: model.isOn) { next in
-        model.isOn = next
-      }
-      .id("light-switch")
-      Button("Pulse") {
-        model.pressCount += 1
-      }
-      .id("pulse-button")
-      TextField("Notes", text: model.note, placeholder: "Type...") { updated in
-        model.note = updated
-      }
+      Toggle("Room Light", isOn: Binding(get: { model.isOn }, set: { model.isOn = $0 }))
+        .id("light-switch")
+      Button("Pulse") { model.pressCount += 1 }.id("pulse-button")
+      TextField(
+        "Notes", text: Binding(get: { model.note }, set: { model.note = $0 }),
+        prompt: Text("Type...")
+      )
       .id("note-field")
     }
     .padding(theme.spacing.lg)

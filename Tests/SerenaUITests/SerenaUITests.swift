@@ -26,11 +26,9 @@ private struct LightSwitchView: View {
       Text(model.isOn ? "Lights On" : "Lights Off")
         .font(theme.typography.headline)
         .id("status-label")
-      Toggle("Room Light", isOn: model.isOn) { next in
-        model.isOn = next
-      }
-      .id("light-switch")
-      .motion(.snappy)
+      Toggle("Room Light", isOn: Binding(get: { model.isOn }, set: { model.isOn = $0 }))
+        .id("light-switch")
+        .motion(.snappy)
       Button("Pulse") {
         model.pressCount += 1
       }
@@ -77,21 +75,20 @@ private struct SplitDashboardView: View {
 
 @AppActor
 @Observable
-private final class VirtualListModel {
-  var scrollOffset: Float = 0
+private final class LargeListModel {
+  var scrollOffset: Double = 0
   var materializedRows: [Int] = []
 }
 
 private struct MillionRowListView: View {
-  let model: VirtualListModel
+  let model: LargeListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: 1_000_000,
-      rowHeight: 32,
+    List(
+      count: 1_000_000,
+      estimatedRowHeight: 32,
       overscan: 3,
-      scrollOffset: model.scrollOffset,
-      viewportHeight: 480
+      scrollOffset: model.scrollOffset
     ) { index in
       model.materializedRows.append(index)
       return HStack(spacing: 8) {
@@ -106,30 +103,31 @@ private struct MillionRowListView: View {
       )
       .id("row-\(index)")
     }
+    .frame(width: .percent(1.0), height: .points(480))
     .id("million-list")
   }
 }
 
-private struct BoxVirtualListView: View {
-  let model: VirtualListModel
+private struct BoxListView: View {
+  let model: LargeListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: 1_000_000,
-      rowHeight: 32,
+    List(
+      count: 1_000_000,
+      estimatedRowHeight: 32,
       overscan: 3,
-      scrollOffset: model.scrollOffset,
-      viewportHeight: 480
+      scrollOffset: model.scrollOffset
     ) { index in
       Box()
         .background(index % 2 == 0 ? .white : .srgb(red: 0.95, green: 0.95, blue: 0.97))
         .id("box-row-\(index)")
     }
+    .frame(width: .percent(1.0), height: .points(480))
     .id("box-million-list")
   }
 }
 
-@Suite("SerenaUI Phase 3 Reactive DSL & VirtualList")
+@Suite("SerenaUI Phase 3 Reactive DSL & Million-Row List")
 struct SerenaUITests {
   @Test("LightSwitchView renders valid PNG, flips via pointer click, and spring-animates knob")
   @AppActor
@@ -248,10 +246,10 @@ struct SerenaUITests {
     #expect(host.semanticTree.node(forKey: "label-a")?.label == "A: Omega")
   }
 
-  @Test("1,000,000-row VirtualList realizes <= 40 rows and scrolls to row 500,000 in < 2 ms")
+  @Test("1,000,000-row List realizes <= 40 rows and scrolls to row 500,000 in < 2 ms")
   @AppActor
-  func millionRowVirtualList() async throws {
-    let model = VirtualListModel()
+  func millionRowList() async throws {
+    let model = LargeListModel()
     let host = await SerenaAppHost.start(
       root: MillionRowListView(model: model),
       width: 400,
@@ -270,7 +268,7 @@ struct SerenaUITests {
 
     // Scroll directly to row 500,000 and verify O(1) view lowering completes in < 2 ms.
     model.materializedRows.removeAll()
-    model.scrollOffset = Float(500_000) * 32.0
+    model.scrollOffset = Double(500_000) * 32.0
 
     #if DEBUG
       let scrollBudget = Duration.milliseconds(50)
@@ -289,15 +287,15 @@ struct SerenaUITests {
     #expect(!model.materializedRows.contains(0))
 
     // Also prove full lowering + LayoutStore + SemanticTree + SceneCommit stays within budget
-    // for a 1,000,000-row VirtualList scrolling to row 500,000.
-    let layoutModel = VirtualListModel()
+    // for a 1,000,000-row List scrolling to row 500,000.
+    let layoutModel = LargeListModel()
     let layoutHost = await SerenaAppHost.start(
-      root: BoxVirtualListView(model: layoutModel),
+      root: BoxListView(model: layoutModel),
       width: 400,
       height: 480
     )
     _ = layoutHost.buildSceneCommit(at: 0.0)
-    layoutModel.scrollOffset = Float(500_000) * 32.0
+    layoutModel.scrollOffset = Double(500_000) * 32.0
     let commitStart = clock.now
     _ = layoutHost.buildSceneCommit(at: 0.016)
     let commitDuration = commitStart.duration(to: clock.now)

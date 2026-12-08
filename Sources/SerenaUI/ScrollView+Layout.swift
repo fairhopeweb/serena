@@ -2,7 +2,7 @@ private import SerenaA11y
 private import SerenaCore
 internal import SerenaLayout
 internal import SerenaMotion
-public import SerenaRuntime
+internal import SerenaRuntime
 private import SerenaText
 
 // MARK: - Per-Host Scroll State & Runtime Coordinator
@@ -30,15 +30,28 @@ internal enum ScrollRuntimeCoordinator {
       nextValue: any Sendable, fire: (@AppActor () -> Void)?
     )
 
+  internal struct PendingProxyScroll {
+    var targetID: AnyHashable
+    var anchor: ScrollAnchor
+    var animated: Bool
+    var revision: UInt64
+  }
+
   internal struct Registration {
-    var position: ScrollPosition?
-    var internalPosition: ScrollPosition?
+    var positionBinding: Binding<ScrollPosition>?
     var lastAppliedRevision: UInt64 = 0
+    var lastAppliedSnapshot: ScrollPosition?
+    var hasAppliedInitialPosition = false
+    var pendingProxyScroll: PendingProxyScroll?
+    var lastAppliedProxyRevision: UInt64 = 0
     var lastSyncedGeometry: ScrollGeometry?
-    var snapBehavior = ScrollSnapBehavior.none
+    var targetBehavior = ScrollTargetBehavior.free
     var axisLock = ScrollAxisLock.vertical
     var childKeys: [String: NodeID] = [:]
+    var snapChildNodeIDs: [NodeID] = []
     var handledIndicators = false
+    var isIndexedList = false
+    var onListCommand: (@AppActor (ScrollPosition) -> SIMD2<Double>?)?
     var observers: [(path: StructuralPath, eval: ObserverEval)] = []
     var lastValues: [StructuralPath: any Sendable] = [:]
   }
@@ -48,29 +61,92 @@ internal enum ScrollRuntimeCoordinator {
     id: NodeID,
     axis: ScrollAxisLock,
     cfg: ScrollLayoutHelpers.NodeConfig,
-    internalPos: ScrollPosition?,
-    keys: [String: NodeID]
+    keys: [String: NodeID],
+    snapChildIDs: [NodeID]
   ) {
     var r = bucket.scrollRegistrations[id] ?? Registration()
     r.axisLock = axis
-    let pos = cfg.pos ?? internalPos
-    if cfg.handled || cfg.updatePos {
-      if r.position !== pos {
-        if r.position?.attachedScrollNodeID == id { r.position?.attachedScrollNodeID = nil }
+    r.isIndexedList = false
+    r.onListCommand = nil
+    if cfg.handled || cfg.updatePosition {
+      if cfg.position == nil {
+        r.positionBinding = nil
+        r.hasAppliedInitialPosition = false
+        r.lastAppliedSnapshot = nil
         r.lastAppliedRevision = 0
+      } else {
+        r.positionBinding = cfg.position
       }
-      r.position = pos
-      r.internalPosition = cfg.handled ? internalPos : nil
-      pos?.attachedScrollNodeID = id
     }
     if cfg.handled {
-      r.snapBehavior = cfg.snap
+      r.targetBehavior = cfg.targetBehavior
       r.childKeys = keys
+      r.snapChildNodeIDs = snapChildIDs
       r.handledIndicators = true
     } else {
-      if cfg.updateSnap { r.snapBehavior = cfg.snap }
+      if cfg.updateTargetBehavior { r.targetBehavior = cfg.targetBehavior }
       if !keys.isEmpty { r.childKeys = keys }
+      if !snapChildIDs.isEmpty { r.snapChildNodeIDs = snapChildIDs }
     }
+    bucket.scrollRegistrations[id] = r
+  }
+
+  internal static func registerIndexedList(
+    in bucket: ScrollHostBucket,
+    id: NodeID,
+    axis: ScrollAxisLock,
+    position: Binding<ScrollPosition>?,
+    targetBehavior: ScrollTargetBehavior,
+    onListCommand: @escaping @AppActor (ScrollPosition) -> SIMD2<Double>?
+  ) {
+    var r = bucket.scrollRegistrations[id] ?? Registration()
+    r.axisLock = axis
+    r.isIndexedList = true
+    r.targetBehavior = targetBehavior
+    r.onListCommand = onListCommand
+    if position == nil {
+      r.positionBinding = nil
+      r.hasAppliedInitialPosition = false
+      r.lastAppliedSnapshot = nil
+      r.lastAppliedRevision = 0
+    } else {
+      r.positionBinding = position
+    }
+    bucket.scrollRegistrations[id] = r
+  }
+
+  internal static func needsProgrammaticApply(
+    _ current: ScrollPosition,
+    _ reg: Registration
+  ) -> Bool {
+    guard !current.isPositionedByUser else { return false }
+    if !reg.hasAppliedInitialPosition {
+      return current.hasExplicitTarget || current.commandRevision != 0
+    }
+    if current.commandRevision != reg.lastAppliedRevision {
+      return true
+    }
+    if let prev = reg.lastAppliedSnapshot, prev != current, current.hasExplicitTarget {
+      return true
+    }
+    return false
+  }
+
+  internal static func recordProxyScroll(
+    in bucket: ScrollHostBucket,
+    id: NodeID,
+    targetID: AnyHashable,
+    anchor: ScrollAnchor,
+    animated: Bool
+  ) {
+    var r = bucket.scrollRegistrations[id] ?? Registration()
+    let nextRev = (r.pendingProxyScroll?.revision ?? r.lastAppliedProxyRevision) &+ 1
+    r.pendingProxyScroll = PendingProxyScroll(
+      targetID: targetID,
+      anchor: anchor,
+      animated: animated,
+      revision: nextRev
+    )
     bucket.scrollRegistrations[id] = r
   }
 
@@ -134,11 +210,7 @@ internal enum ScrollRuntimeCoordinator {
   }
 
   internal static func unregister(in bucket: ScrollHostBucket, id: NodeID) {
-    if let prev = bucket.scrollRegistrations.removeValue(forKey: id),
-      prev.position?.attachedScrollNodeID == id
-    {
-      prev.position?.attachedScrollNodeID = nil
-    }
+    bucket.scrollRegistrations.removeValue(forKey: id)
   }
 }
 
@@ -146,14 +218,14 @@ internal enum ScrollRuntimeCoordinator {
 
 @AppActor
 internal enum ScrollLayoutHelpers {
-  internal typealias NodeConfig = (
-    pos: ScrollPosition?,
-    updatePos: Bool,
-    ind: ScrollIndicatorVisibility?,
-    snap: ScrollSnapBehavior,
-    updateSnap: Bool,
-    handled: Bool
-  )
+  internal struct NodeConfig {
+    let position: Binding<ScrollPosition>?
+    let updatePosition: Bool
+    let indicators: ScrollIndicatorVisibility?
+    let targetBehavior: ScrollTargetBehavior
+    let updateTargetBehavior: Bool
+    let handled: Bool
+  }
 
   internal static func activeProxyRegistry(in session: LoweringSession) -> ScrollProxyRegistry? {
     let bucket = session.scrollHost
@@ -170,21 +242,20 @@ internal enum ScrollLayoutHelpers {
     let existingReg = bucket.scrollRegistrations[id]
     let already = existingReg?.handledIndicators == true
     let activeProxy = cfg.handled ? Self.activeProxyRegistry(in: session) : nil
-    let internalPos: ScrollPosition? =
-      (cfg.handled && cfg.pos == nil && activeProxy != nil)
-      ? (existingReg?.internalPosition ?? ScrollPosition())
-      : nil
-    let effectivePos = cfg.pos ?? internalPos
-    let needMetrics = cfg.handled || (cfg.ind != nil && cfg.ind != .hidden && !already)
+    let needMetrics =
+      cfg.handled || (cfg.indicators != nil && cfg.indicators != .hidden && !already)
     let (view, content) = needMetrics ? Self.metrics(node, session) : (.zero, .zero)
     var keys: [String: NodeID] = [:]
-    if let pos = effectivePos {
+    if cfg.position != nil || activeProxy != nil {
       Self.collectKeys(node.children, &keys)
-      _ = pos.commandRevision
-      if session.isCommit && needMetrics {
-        pos.lastKnownContentSize = SIMD2(Double(content.x), Double(content.y))
-        pos.lastKnownContainerSize = SIMD2(Double(view.x), Double(view.y))
-      }
+    }
+    let snapChildIDs = cfg.handled ? Self.collectSnapChildIDs(node.children) : []
+    if let posBinding = cfg.position {
+      let current = posBinding.wrappedValue
+      _ = current.commandRevision
+      _ = current.point
+      _ = current.edge
+      _ = current.id
     }
     if session.isCommit {
       ScrollRuntimeCoordinator.registerContainer(
@@ -192,21 +263,30 @@ internal enum ScrollLayoutHelpers {
         id: id,
         axis: node.descriptor.scrollAxisLock,
         cfg: cfg,
-        internalPos: internalPos,
-        keys: keys
+        keys: keys,
+        snapChildIDs: snapChildIDs
       )
-      if let reg = activeProxy, let pos = effectivePos {
-        reg.registerResolver(key: id) { [weak pos] keyID, anchor, animated in
-          guard let pos, let key = keyID.base as? String, keys[key] != nil else { return false }
-          pos.scrollTo(id: key, anchor: anchor, animated: animated)
+      if let reg = activeProxy {
+        reg.registerResolver(key: id) { [weak bucket] keyID, anchor, animated in
+          guard let bucket, let key = keyID.base as? String, keys[key] != nil else {
+            return false
+          }
+          ScrollRuntimeCoordinator.recordProxyScroll(
+            in: bucket, id: id, targetID: keyID, anchor: anchor, animated: animated
+          )
           return true
         }
       }
     }
-    if let ind = cfg.ind, cfg.handled || !already {
+    if let ind = cfg.indicators, cfg.handled || !already {
       node.descriptor.scrollShowsIndicators = (ind != .hidden)
-      let off = effectivePos?.offset ?? bucket.scrollRegistrations[id]?.position?.offset ?? .zero
-      Self.appendIndicator(&node, ind, (view, content, off), cfg.handled ? 1 : 2, session)
+      let currentOff: SIMD2<Double> =
+        cfg.position?.wrappedValue.point
+        ?? existingReg?.lastSyncedGeometry.map {
+          SIMD2(Double($0.contentOffset.x), Double($0.contentOffset.y))
+        }
+        ?? .zero
+      Self.appendIndicator(&node, ind, (view, content, currentOff), cfg.handled ? 1 : 2, session)
     }
     if session.isCommit {
       Self.attachCleanup(&node, id, session)
@@ -241,8 +321,8 @@ internal enum ScrollLayoutHelpers {
           off = synced.contentOffset
           cSize = SIMD2(
             max(rect.width, synced.contentSize.x), max(rect.height, synced.contentSize.y))
-        } else if let pos = reg.position {
-          off = SIMD2(Float(pos.offset.x), Float(pos.offset.y))
+        } else if let pt = reg.positionBinding?.wrappedValue.point {
+          off = SIMD2(Float(pt.x), Float(pt.y))
           cSize = SIMD2(max(rect.width, est.x), max(rect.height, est.y))
         } else if !wasMounted {
           off = .zero
@@ -356,6 +436,19 @@ internal enum ScrollLayoutHelpers {
     }
   }
 
+  private static func collectSnapChildIDs(_ nodes: [LoweredNode]) -> [NodeID] {
+    let flow = nodes.filter {
+      $0.descriptor.style.position != .absolute && $0.descriptor.label != "scroll-indicator"
+    }
+    if flow.count == 1, !flow[0].descriptor.scrollEnabled {
+      let nested = flow[0].children.filter {
+        $0.descriptor.style.position != .absolute && $0.descriptor.label != "scroll-indicator"
+      }
+      if nested.count >= 2 { return nested.map(\.descriptor.id) }
+    }
+    return flow.map(\.descriptor.id)
+  }
+
   private static func appendIndicator(
     _ node: inout LoweredNode,
     _ visibility: ScrollIndicatorVisibility,
@@ -415,106 +508,5 @@ internal enum ScrollLayoutHelpers {
       registry?.unregisterResolver(key: id)
     }
     node.lifecycle = spec
-  }
-}
-
-// MARK: - SerenaAppHost Scroll Integration
-
-extension SerenaAppHost {
-  public func scrollGeometry(forKey key: String) async -> ScrollGeometry? {
-    guard let id = keyToNodeID[key] else { return nil }
-    return await session.scrollGeometry(for: id)
-  }
-
-  public func setScrollOffset(
-    forKey key: String,
-    offset: SIMD2<Float>,
-    animated: Bool = false
-  ) async {
-    guard let id = keyToNodeID[key] else { return }
-    await session.setScrollOffset(for: id, offset: offset, animated: animated)
-    let bucket = subtreeCache.scrollHost
-    guard let g = await session.scrollGeometry(for: id) else { return }
-    if var reg = bucket.scrollRegistrations[id] {
-      reg.lastSyncedGeometry = g
-      bucket.scrollRegistrations[id] = reg
-      reg.position?.syncGeometryFromRuntime(g)
-    }
-    ScrollRuntimeCoordinator.evaluateObservers(in: bucket, for: id, geometry: g)
-  }
-
-  public func syncScrollState() async {
-    let bucket = subtreeCache.scrollHost
-    for id in Array(bucket.scrollRegistrations.keys) {
-      guard let initReg = bucket.scrollRegistrations[id],
-        var g = await session.scrollGeometry(for: id)
-      else { continue }
-      if let pos = initReg.position {
-        let rev = pos.commandRevision
-        if rev != initReg.lastAppliedRevision {
-          let sRect = session.lastLayoutRect(for: id) ?? .zero
-          let keys = initReg.childKeys
-          let target = pos.resolvedRuntimeOffset(for: g) { tid in
-            guard let k = tid.base as? String,
-              let cid = keys[k],
-              let r = self.session.lastLayoutRect(for: cid)
-            else { return nil }
-            return LayoutRect(x: r.x - sRect.x, y: r.y - sRect.y, width: r.width, height: r.height)
-          }
-          await session.setScrollOffset(for: id, offset: target, animated: pos.animated)
-          guard var fresh = bucket.scrollRegistrations[id] else { continue }
-          if fresh.position === pos { fresh.lastAppliedRevision = rev }
-          if let updated = await session.scrollGeometry(for: id) {
-            g = updated
-            if pos.commandRevision == rev { pos.syncGeometryFromRuntime(updated) }
-          }
-          fresh.lastSyncedGeometry = g
-          bucket.scrollRegistrations[id] = fresh
-        } else {
-          guard var fresh = bucket.scrollRegistrations[id] else { continue }
-          fresh.lastSyncedGeometry = g
-          bucket.scrollRegistrations[id] = fresh
-          if fresh.position === pos, pos.commandRevision == rev { pos.syncGeometryFromRuntime(g) }
-        }
-      } else {
-        guard var fresh = bucket.scrollRegistrations[id] else { continue }
-        fresh.lastSyncedGeometry = g
-        bucket.scrollRegistrations[id] = fresh
-      }
-      ScrollRuntimeCoordinator.evaluateObservers(in: bucket, for: id, geometry: g)
-    }
-  }
-
-  @discardableResult
-  public func applyScrollSnap(
-    forKey key: String,
-    projectedOffset: SIMD2<Double>? = nil,
-    velocity: SIMD2<Double> = .zero
-  ) async -> SIMD2<Float>? {
-    guard let id = keyToNodeID[key], let g = await session.scrollGeometry(for: id) else {
-      return nil
-    }
-    let reg = subtreeCache.scrollHost.scrollRegistrations[id]
-    let (behavior, axis) = (reg?.snapBehavior ?? .none, reg?.axisLock ?? .vertical)
-    let cur = SIMD2(Double(g.contentOffset.x), Double(g.contentOffset.y))
-    let proj = projectedOffset ?? cur
-    let snap: (Double, Double, Double, Double) -> Double = {
-      ScrollSnapPlanner.snapTarget(
-        projectedOffset: $0,
-        currentOffset: $1,
-        velocity: $2,
-        maxOffset: max(0.0, $3),
-        behavior: behavior
-      )
-    }
-    let tx =
-      axis == .vertical
-      ? cur.x : snap(proj.x, cur.x, velocity.x, Double(g.contentSize.x - g.containerSize.x))
-    let ty =
-      axis == .horizontal
-      ? cur.y : snap(proj.y, cur.y, velocity.y, Double(g.contentSize.y - g.containerSize.y))
-    let snapped = SIMD2(Float(tx), Float(ty))
-    await session.applyScrollSnap(for: id, targetOffset: snapped)
-    return snapped
   }
 }

@@ -98,10 +98,10 @@ final class WorkspaceModel {
     switch sceneName {
     case "diff-review":
       return WorkspaceModel(
-        selectedFileID: "virtual-list",
+        selectedFileID: "list-stacks",
         paneMode: .diff,
         logScrollOffset: 1_240.0 * Double(Self.logRowHeight),
-        initialPrompt: "Verify VirtualList O(1) bounds and run swift test",
+        initialPrompt: "Verify List O(log N) bounds and run swift test",
         agentStateLabel: "Diff Review",
         tokenUsagePercent: 64,
         pulseColor: Palette.light.accent
@@ -191,7 +191,7 @@ final class WorkspaceModel {
     let tenth = (clamped * 3) % 10
     let ts = "\(twoDigits(minutes)):\(twoDigits(seconds)).\(tenth)"
     let entries: [(String, String)] = [
-      ("TOOL", "read_file VirtualList.swift (194 lines)"),
+      ("TOOL", "read_file ListAndLazyStacks.swift (428 lines)"),
       ("DIFF", "staged +14 -3 hunk in AppRunner.swift"),
       ("PASS", "swift format lint --strict exited 0"),
       ("INFO", "ObservedSubtree surgical hit 1/4 panes"),
@@ -251,31 +251,31 @@ private enum WorkspaceFixtures {
       ])
     ),
     WorkspaceFile(
-      id: "virtual-list",
-      name: "VirtualList.swift",
-      path: "Sources/SerenaUI/VirtualList.swift",
+      id: "list-stacks",
+      name: "ListAndLazyStacks.swift",
+      path: "Sources/SerenaUI/ListAndLazyStacks.swift",
       statusBadge: "M",
       addedLines: 19,
       removedLines: 6,
       codeLines: makeLines([
-        ("82", .context, "public var visibleRange: Range<Int> {"),
-        ("86", .context, "  let offset = clampedScrollOffset"),
-        ("87", .context, "  let rowH = Double(rowHeight)"),
-        ("90", .context, "  let rawFirst = (offset / rowH).rounded(.down)"),
-        ("94", .context, "  let visible = (Double(viewportHeight) / rowH)"),
-        ("99", .context, "  let start = max(0, firstVisible - overscan)"),
-        ("103", .context, "  let end = min(totalCount, bounded + overscan)"),
-        ("104", .context, "  return start..<max(start, end)"),
+        ("82", .context, "public func recomputeMaterializedRange() {"),
+        ("86", .context, "  let next = index.visibleRange("),
+        ("87", .context, "    viewportOffset: scrollOffset,"),
+        ("90", .context, "    viewportExtent: viewportExtent,"),
+        ("94", .context, "    overscan: overscan"),
+        ("99", .context, "  )"),
+        ("103", .context, "  if next != materializedRange { materializedRange = next }"),
+        ("104", .context, "}"),
       ]),
       diffLines: makeLines([
-        ("@@", .header, "@@ -82,7 +82,11 @@ VirtualList.visibleRange"),
+        ("@@", .header, "@@ -82,7 +82,11 @@ ListController.recomputeMaterializedRange"),
         ("86", .removed, "  let offset = Float(scrollOffset)"),
-        ("86", .added, "  let offset = clampedScrollOffset // Double"),
-        ("87", .added, "  let rowH = Double(rowHeight)"),
-        ("90", .context, "  let firstVisible = Int((offset / rowH).rounded(.down))"),
-        ("131", .context, "  for index in visibleRange {"),
-        ("132", .added, "    let yLocal = Float(Double(index) * rowH - offset)"),
-        ("133", .context, "    children.append(positionRow(index, yLocal))"),
+        ("86", .added, "  let offset = clampOffset(scrollOffset) // Double"),
+        ("87", .added, "  let next = index.visibleRange(viewportOffset: offset, ...)"),
+        ("90", .context, "  if next != materializedRange { windowCommitCount &+= 1 }"),
+        ("131", .context, "  for idx in lo..<hi {"),
+        ("132", .added, "    let top = Float(index.offset(of: idx) - scrollOffset)"),
+        ("133", .context, "    children.append(positionRow(idx, top))"),
       ])
     ),
     WorkspaceFile(

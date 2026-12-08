@@ -60,6 +60,7 @@ extension LoweringSession {
     textNodeID: NodeID? = nil,
     isMultiline: Bool = false,
     isSecure: Bool = false,
+    onSubmit: (@AppActor () -> Void)? = nil,
     to nodeID: NodeID,
     into node: inout LoweredNode
   ) {
@@ -80,6 +81,12 @@ extension LoweringSession {
         onChange: { text in layer.withCurrent { onChange(text) } }
       )
     }
+    let wrappedOnSubmit: (@AppActor () -> Void)?
+    if let onSubmit {
+      wrappedOnSubmit = { layer.withCurrent { onSubmit() } }
+    } else {
+      wrappedOnSubmit = nil
+    }
     var record =
       node.action
       ?? ActionRecord(
@@ -91,7 +98,8 @@ extension LoweringSession {
     record.textFieldBinding = TextFieldBinding(
       wrappedBinding,
       isMultiline: isMultiline,
-      isSecure: isSecure
+      isSecure: isSecure,
+      onSubmit: wrappedOnSubmit
     )
     record.textContentNodeID = textNodeID
     node.action = record

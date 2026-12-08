@@ -21,16 +21,15 @@ private final class NativeRegressionListModel {
   }
 }
 
-private struct HiddenIndicatorVirtualListView: View {
+private struct HiddenIndicatorListView: View {
   let model: NativeRegressionListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: 500,
-      rowHeight: 24.0,
+    List(
+      count: 500,
+      estimatedRowHeight: 24.0,
       overscan: 4,
       scrollOffset: model.scrollOffset,
-      viewportHeight: 240.0,
       onScroll: { deltaY in model.scroll(by: deltaY) }
     ) { idx in
       Box().frame(width: 200, height: 24).id("hrow-\(idx)")
@@ -41,16 +40,15 @@ private struct HiddenIndicatorVirtualListView: View {
   }
 }
 
-private struct VisibleIndicatorVirtualListView: View {
+private struct VisibleIndicatorListView: View {
   let model: NativeRegressionListModel
 
   var body: some View {
-    VirtualList(
-      totalCount: 500,
-      rowHeight: 24.0,
+    List(
+      count: 500,
+      estimatedRowHeight: 24.0,
       overscan: 4,
       scrollOffset: model.scrollOffset,
-      viewportHeight: 240.0,
       onScroll: { deltaY in model.scroll(by: deltaY) }
     ) { idx in
       Box().frame(width: 200, height: 24).id("vreg-row-\(idx)")
@@ -60,13 +58,13 @@ private struct VisibleIndicatorVirtualListView: View {
   }
 }
 
-extension VirtualListScrollPhysicsTests {
+extension ListScrollPhysicsTests {
   @Test("focusChange(false) during active OS momentum cancels momentum and fades scrollbar")
   @AppActor
   func focusLossClearsOSMomentumAndFadesBar() async throws {
     let model = NativeRegressionListModel()
     let host = await SerenaAppHost.start(
-      root: VisibleIndicatorVirtualListView(model: model),
+      root: VisibleIndicatorListView(model: model),
       width: 300,
       height: 300
     )
@@ -115,7 +113,7 @@ extension VirtualListScrollPhysicsTests {
   func driftedMayBeginCatchesCoastingPane() async throws {
     let model = NativeRegressionListModel()
     let host = await SerenaAppHost.start(
-      root: VisibleIndicatorVirtualListView(model: model),
+      root: VisibleIndicatorListView(model: model),
       width: 300,
       height: 300
     )
@@ -174,13 +172,12 @@ extension VirtualListScrollPhysicsTests {
     #expect(abs(afterY - caughtY) < 1e-5)
   }
 
-  @Test(
-    "Hidden-indicator VirtualList marks needsPresent and completes final sync on momentum.ended")
+  @Test("Hidden-indicator List marks needsPresent and completes final sync on momentum.ended")
   @AppActor
-  func hiddenIndicatorVirtualListFinalSyncOnMomentumEnded() async throws {
+  func hiddenIndicatorListFinalSyncOnMomentumEnded() async throws {
     let model = NativeRegressionListModel()
     let host = await SerenaAppHost.start(
-      root: HiddenIndicatorVirtualListView(model: model),
+      root: HiddenIndicatorListView(model: model),
       width: 240,
       height: 240
     )

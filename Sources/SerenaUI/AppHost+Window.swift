@@ -91,10 +91,16 @@ extension SerenaAppHost {
       recordTrace: recordTrace
     )
     await syncVirtualScrollOffsetsIfNeeded()
+    let hasBoundScrollPositions = subtreeCache.scrollHost.scrollRegistrations.values.contains {
+      !$0.isIndexedList && $0.positionBinding != nil
+    }
+    if hasBoundScrollPositions {
+      await syncScrollState()
+    }
     return outcome
   }
 
-  /// Synchronizes live 120 Hz `ScrollPhysics` offsets back into mounted `VirtualList` models
+  /// Synchronizes live 120 Hz `ScrollPhysics` offsets back into mounted virtualized `List` models
   /// whenever coasting crosses the row-window threshold or settles at rest.
   package func syncVirtualScrollOffsetsIfNeeded() async {
     var virtualNodeIDs: [NodeID] = []
@@ -124,10 +130,13 @@ extension SerenaAppHost {
       lastVirtualSyncTargetByNodeID[entry.nodeID] = targetY
       await session.pipeline.markVirtualScrollSynced(nodeID: entry.nodeID, offset: targetY)
       virtualScroll(Float(delta))
+      if subtreeCache.scrollHost.scrollRegistrations[entry.nodeID]?.positionBinding != nil {
+        await syncUserScrollPosition(for: entry.nodeID)
+      }
     }
   }
 
-  /// Row-window sync thresholds (`max(rowHeight, 16.0)`) for currently mounted `VirtualList`
+  /// Row-window sync thresholds (`max(rowHeight, 16.0)`) for currently mounted virtualized `List`
   /// containers so `@RenderActor` matches `syncVirtualScrollOffsetsIfNeeded()` exactly.
   package var virtualScrollSyncThresholds: [NodeID: Double] {
     var thresholds: [NodeID: Double] = [:]
@@ -137,7 +146,7 @@ extension SerenaAppHost {
     return thresholds
   }
 
-  /// Immediately synchronizes a single `VirtualList` scroll offset for headless/offscreen runs.
+  /// Immediately synchronizes a single virtualized `List` scroll offset for headless runs.
   internal func syncVirtualScrollNodeImmediate(nodeID: NodeID) async {
     let snapshots = await session.pipeline.virtualScrollSyncSnapshot(for: [nodeID])
     guard let entry = snapshots.first,
@@ -157,6 +166,9 @@ extension SerenaAppHost {
     lastVirtualSyncTargetByNodeID[nodeID] = targetY
     await session.pipeline.markVirtualScrollSynced(nodeID: nodeID, offset: targetY)
     virtualScroll(Float(delta))
+    if subtreeCache.scrollHost.scrollRegistrations[nodeID]?.positionBinding != nil {
+      await syncUserScrollPosition(for: nodeID)
+    }
   }
 
   /// Layout rectangle of the currently focused interactive text input in logical points, or `nil`
@@ -251,6 +263,13 @@ extension SerenaAppHost {
       needsPresent = true
     }
 
+    await applyScrollSnapIfNeeded(
+      for: targetNodeID,
+      phase: scroll.phase,
+      momentumPhase: scroll.momentumPhase,
+      hasNativePhases: scroll.hasNativePhases
+    )
+
     if !(await hasAttachedWindowSurface) {
       if record.onVirtualScroll != nil {
         await syncVirtualScrollNodeImmediate(nodeID: targetNodeID)
@@ -258,6 +277,11 @@ extension SerenaAppHost {
       if changed {
         _ = try await session.pipeline.renderFrame(at: timestamp, recordTrace: false)
       }
+    }
+
+    if changed && subtreeCache.scrollHost.scrollRegistrations[targetNodeID]?.positionBinding != nil
+    {
+      await syncUserScrollPosition(for: targetNodeID)
     }
   }
 

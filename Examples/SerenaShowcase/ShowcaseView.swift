@@ -2,7 +2,7 @@ import Serena
 
 /// Multi-panel Serena showcase demonstrating surgical SE-0506 `ObservedSubtree` boundaries,
 /// spring-animated controls, frosted `backdropBlur` glass, 120 Hz `Live<Float>` meters,
-/// and a 100,000-row `VirtualList`.
+/// and a 100,000-row virtualized `List`.
 struct ShowcaseView: View {
   let model: ShowcaseModel
   @Environment(\.theme) private var envTheme
@@ -30,7 +30,7 @@ struct ShowcaseView: View {
           .alignSelf(.stretch)
         }
         ObservedSubtree(id: "showcase-virtual-list") {
-          ShowcaseVirtualListPanel(model: model, theme: theme)
+          ShowcaseListPanel(model: model, theme: theme)
         }
       }
       .alignSelf(.stretch)
@@ -233,7 +233,7 @@ private struct ShowcaseControlsPanel: View {
     onChange: @escaping @AppActor (Bool) -> Void
   ) -> some View {
     HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Toggle(isOn: isOn, motion: motion, onChange: onChange)
+      Toggle(isOn: Binding(get: { isOn }, set: onChange), motion: motion)
         .id(id)
         .accessibilityLabel(label)
       Text(title)
@@ -335,7 +335,7 @@ private struct ShowcaseGlassTelemetryCard: View {
   }
 }
 
-private struct ShowcaseVirtualListPanel: View {
+private struct ShowcaseListPanel: View {
   let model: ShowcaseModel
   let theme: Theme
 
@@ -359,18 +359,18 @@ private struct ShowcaseVirtualListPanel: View {
       }
       .alignSelf(.stretch)
       Divider()
-      VirtualList(
-        totalCount: ShowcaseModel.totalRowCount,
-        rowHeight: ShowcaseModel.listRowHeight,
+      List(
+        count: ShowcaseModel.totalRowCount,
+        estimatedRowHeight: Double(ShowcaseModel.listRowHeight),
         overscan: 2,
-        scrollOffset: model.virtualScrollOffset,
-        viewportHeight: ShowcaseModel.listViewportHeight,
+        scrollOffset: model.listScrollOffset,
         onScroll: { deltaY in
-          model.scrollVirtualList(by: deltaY)
+          model.scrollList(by: deltaY)
         }
       ) { index in
         virtualRow(index: index, accent: accent)
       }
+      .frame(width: .percent(1.0), height: .points(ShowcaseModel.listViewportHeight))
       .alignSelf(.stretch)
       .cornerRadius(theme.radii.sm)
       .id("showcase-virtual-list")
