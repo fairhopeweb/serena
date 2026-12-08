@@ -2,7 +2,7 @@
 
 This specification defines Serena's declarative `@main` application entry-point architecture (`App`, `Scene`, `SceneBuilder`, `Window`, `WindowGroup`, `NamedScene`, and opt-in `ToolingApp`), aligning every Serena executable and scaffolded project on modern Swift 6.4+ `@main` declarations while preserving OS Thread-0 windowing affinity and keeping the core `Serena` umbrella free of server/CLI dependencies.
 
-**Prerequisites:** Phase 18 (`SerenaLogging`, unified `ServiceGroup`, synchronous `ArgumentParser` `SerenaLaunchOptions`) and Phase 19 (decoupled Thread-0 / `@AppActor` / `@RenderActor` loop with `AsyncStream<[HostEvent]>` and `Mutex<ShellControlSnapshot>`).
+**Baseline:** Builds on completed Phases 16–20 (`SerenaLogging`, `SerenaConfiguration`, unified `ServiceGroup`, synchronous `ArgumentParser` `SerenaLaunchOptions`, decoupled three-lane Thread-0 / `@AppActor` / `@RenderActor` loop with `AsyncStream<[HostEvent]>` and `Mutex<ShellControlSnapshot>`, pure-Swift `SerenaMetal`, and slim `Serena` umbrella).
 
 ---
 
@@ -12,10 +12,10 @@ This specification defines Serena's declarative `@main` application entry-point 
 
 | Surface | Current entry-point pattern | Location |
 | --- | --- | --- |
-| Sample apps (`showcase`, `agent-workspace`, `studio`, `bench`) | Manual `@main struct ...App { static func main() ... }` | `Examples/*/*App.swift` |
-| Tooling executables & plugins | Manual `@main struct ...` | `Sources/SerenaCLI/SerenaCLI.swift`, `Plugins/SerenaPlugin/SerenaPlugin.swift`, `Sources/SerenaMacrosPlugin/SerenaMacrosPlugin.swift` |
+| Sample apps (`showcase`, `agent-workspace`, `studio`, `bench`) | Manual `@main struct ...App { static func main() ... }` or `ParsableCommand` | `Examples/*/*App.swift` |
+| Tooling executables & plugins | Manual `@main struct ...` | `Sources/SerenaCLI/SerenaCLI.swift`, `Plugins/SerenaPlugin/SerenaPlugin.swift` |
 | User guides | Manual `@main struct HelloSerenaApp { static func main() throws }` in `HelloSerena.swift` | `Sources/Serena/Serena.docc/GettingStarted.md`, `docs/building-and-packaging.md` |
-| `serena init` scaffolder | Top-level executable statements in `Sources/<Name>/main.swift` | `Sources/SerenaTooling/ProjectScaffolder.swift:340`, `ProjectScaffolder+Templates.swift` |
+| `serena init` scaffolder | Top-level executable statements in `Sources/<Name>/main.swift` | `Sources/SerenaTooling/ProjectScaffolder.swift:303`, `ProjectScaffolder+Templates.swift` |
 
 Three concrete gaps remain:
 
@@ -76,7 +76,7 @@ Verified directly against Swift 6.4.3 with full executable compilation and linki
 
 ## 3. Core Declarative `App` & `Scene` API (`SerenaUI`)
 
-All core entry-point protocols live in `SerenaUI` (re-exported by the slim `Serena` umbrella) with zero `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `ArgumentParser`, or `swift-syntax` dependencies.
+All core entry-point protocols live in `SerenaUI` (re-exported by the slim `Serena` umbrella) with zero `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, or `ArgumentParser` dependencies.
 
 ### 3.1 `Scene`, `PrimitiveScene`, & `SceneBuilder`
 
@@ -128,7 +128,7 @@ public enum SceneBuilder {
 }
 ```
 
-Internal lowering uses a package-visible `SceneLowerable` protocol (`@AppActor func collectScenes(into catalog: inout SceneCatalog, environment: EnvironmentValues)`) with static dispatch and zero runtime reflection, extracting concrete `WindowDescriptor` and `NamedSceneDescriptor` entries from `app.body`.
+Internal lowering uses a package-visible `SceneLowerable` protocol (`@AppActor func collectScenes(into catalog: inout SceneCatalog, environment: EnvironmentValues)`) with static dispatch and zero runtime reflection, extracting concrete `WindowDescriptor` and `NamedSceneDescriptor` entries from `app.body`. A lightweight `AnyView: PrimitiveView` in `SerenaUI` erases heterogeneous scene root types while preserving static type identity (`ObjectIdentifier`) in `StructuralPath`, allowing mixed `Window` and `NamedScene` declarations without manual wrapper enums.
 
 ### 3.2 Built-In Scenes & Scene Modifiers
 
@@ -193,19 +193,24 @@ final class WorkspaceApp: App {
 
 ## 4. Module Layering: Slim `Serena` vs. Opt-In `SerenaTooling`
 
-### 4.1 Slim Core Runtime (`SerenaUI` + `SerenaHost`)
+### 4.1 Slim Core Runtime (`SerenaRuntime` + `SerenaUI` + `SerenaHost`)
 
-Move the minimal Thread-0 desktop window driver (Phase 19's decoupled `AsyncStream<[HostEvent]>` + `Mutex<ShellControlSnapshot>` loop with zero-CPU idle wake via `WindowWakeHandle`, `SerenaAppHost`, `SDL3WindowHost`, and `AccessKitLiveDriver`) into `SerenaUI` as `DesktopAppLauncher` / `DesktopWindowLoop`:
+Place the minimal Thread-0 desktop window driver (decoupled `AsyncStream<[HostEvent]>` + `Mutex<ShellControlSnapshot>` loop with zero-CPU idle wake via `WindowWakeHandle`, `SerenaAppHost`, `SDL3WindowHost`, and `AccessKitLiveDriver`) in `SerenaUI` as `DesktopAppLauncher` / `DesktopWindowLoop`, sharing `package enum MainThreadAwaiter` from `SerenaRuntime`:
 
-- Zero dependency on `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `ArgumentParser`, `Configuration`, `SerenaInspector`, or `SerenaMacros`.
+- Zero dependency on `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `ArgumentParser`, `Configuration`, or `SerenaInspector`.
 - `App.main()` delegates directly to `DesktopAppLauncher.launch(makeApp:)`, opening the declared `Window` / `WindowGroup` scenes on OS Thread 0.
-- `DesktopWindowLoop` exposes lightweight lifecycle hooks (`onWindowReady`, `onShutdownRequested`, optional external `AppHostInspectorAdapter` attachment point) as `package` APIs so `SerenaTooling` layers on top without duplicating the event loop.
+- `DesktopWindowLoop` exposes lightweight lifecycle hooks (`onWindowReady`, `onShutdownRequested`, and external host attachment points) as `package` APIs so `SerenaTooling` layers on top cleanly.
 
 ### 4.2 Opt-In Tooling Runner (`SerenaTooling.ToolingApp`)
 
-Applications that want built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--scene`, `--list-scenes`, `--inspector-sock`, `--hot-tokens`, `--theme`, `--size`), `ServiceGroup` signal supervision, `SerenaLogging.bootstrapStandardError()`, and `@SerenaKnob` hosting conform to `ToolingApp: App` (defined in `SerenaTooling`):
+Applications that want built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--scene`, `--list-scenes`, `--inspector-sock`, `--hot-tokens`, `--theme`, `--size`), `ServiceGroup` signal supervision, `SerenaLogging.bootstrapStandardError()`, and `InspectorKnobStore` hosting conform to `ToolingApp: App` (defined in `SerenaTooling`):
 
 ```swift
+public struct ToolingLaunchContext: Sendable {
+  public let args: CLIArgs
+  public let isLiveWindowMode: Bool
+}
+
 public protocol ToolingApp: App {
   /// Optional extra CLI flags composed alongside `SerenaLaunchOptions` via `ArgumentParser`.
   associatedtype ExtraOptions: ParsableArguments = EmptyLaunchOptions
@@ -213,18 +218,33 @@ public protocol ToolingApp: App {
   /// Executable name shown in `--help` and summary output (defaults to `String(describing: Self.self)`).
   static var executableName: String { get }
 
+  /// One-line description shown in `--help` output.
+  static var abstract: String { get }
+
   /// Optional live knob store exposed to `InspectorServer`.
   @AppActor
   var knobs: InspectorKnobStore { get }
 
-  /// Optional `@AppActor` initializer receiving parsed `ExtraOptions` (for apps such as
-  /// `SerenaStudio` with `--live-git` and `--repo`).
+  /// Optional synchronous `@AppActor` initializer receiving parsed `ExtraOptions`.
   @AppActor
   init(options: ExtraOptions)
+
+  /// Optional asynchronous `@AppActor` factory for startup probes (such as `SerenaStudio`'s
+  /// live Git and loopback checks) executed off OS Thread 0 before opening the window.
+  @AppActor
+  static func makeApp(
+    options: ExtraOptions,
+    context: ToolingLaunchContext
+  ) async throws -> Self
+
+  /// Optional custom completion summary printed when `result.standardOutput` is empty.
+  @AppActor
+  func formatSummary(for result: AppRunResult) -> String?
 }
 
 extension ToolingApp {
   public static var executableName: String { String(describing: Self.self) }
+  public static var abstract: String { "" }
 
   @AppActor
   public var knobs: InspectorKnobStore { InspectorKnobStore() }
@@ -232,6 +252,19 @@ extension ToolingApp {
   @AppActor
   public init(options: ExtraOptions) {
     self.init()
+  }
+
+  @AppActor
+  public static func makeApp(
+    options: ExtraOptions,
+    context: ToolingLaunchContext
+  ) async throws -> Self {
+    Self(options: options)
+  }
+
+  @AppActor
+  public func formatSummary(for result: AppRunResult) -> String? {
+    nil
   }
 
   /// Synchronous Thread-0 entrypoint: bootstraps stderr logging, parses `SerenaLaunchOptions`
@@ -301,19 +334,20 @@ let result = try await SerenaAppRunner.run(
 
 ## 6. Execution Plan (Phase 21) & Exit Gates
 
-**Target modules:** `SerenaUI`, `SerenaTooling`, `Serena`, `Examples/`, `Sources/Serena/Serena.docc/`, `docs/`, `Tests/`.
+**Target modules:** `SerenaRuntime`, `SerenaUI`, `SerenaTooling`, `Serena`, `Examples/`, `Sources/Serena/Serena.docc/`, `docs/`, `Tests/`.
 
 ### 6.1 Order of Work
 
 1. **Scaffolder & Docs Alignment (`SerenaTooling`, `Serena.docc`, `docs/`):**
    - Update `ProjectScaffolder` (`Sources/SerenaTooling/ProjectScaffolder.swift` and `ProjectScaffolder+Templates.swift`) to emit `Sources/<Name>/<Name>App.swift` with `@main` for both `counter` and `workspace` templates (eliminating `main.swift` generation).
    - Update `SerenaDevAndMCPTests` and `SerenaDevAndMCPRegressionTests` to verify `<Name>App.swift` and `@main` compilation.
-2. **Core `App`, `Scene`, & Slim `DesktopWindowLoop` (`SerenaUI`):**
-   - Implement `App`, `Scene`, `PrimitiveScene`, `SceneBuilder` (`TupleScene`, `EmptyScene`, `OptionalScene`, `ConditionalScene`), `Window`, `WindowGroup`, `NamedScene`, scene modifiers, and `SceneCatalog` lowering in `Sources/SerenaUI/`.
-   - Extract the decoupled Thread-0 `DesktopWindowLoop` into `SerenaUI` (built on Phase 19's `AsyncStream` + `Mutex<ShellControlSnapshot>`) with `package` instrumentation hooks for `SerenaTooling`.
+2. **Core `App`, `Scene`, `AnyView`, & Slim `DesktopWindowLoop` (`SerenaRuntime`, `SerenaUI`):**
+   - Relocate `package enum MainThreadAwaiter` into `SerenaRuntime` so both `SerenaUI` and `SerenaTooling` share the Thread-0 synchronous latch cleanly.
+   - Implement `AnyView`, `App`, `Scene`, `PrimitiveScene`, `SceneBuilder` (`TupleScene`, `EmptyScene`, `OptionalScene`, `ConditionalScene`), `Window`, `WindowGroup`, `NamedScene`, scene modifiers, and `SceneCatalog` lowering in `Sources/SerenaUI/`.
+   - Extract the decoupled Thread-0 `DesktopWindowLoop` into `SerenaUI` (built on `AsyncStream` + `Mutex<ShellControlSnapshot>`) with `package` instrumentation hooks for `SerenaTooling`.
    - Support multi-window `Window` declarations via `SDL3EventRouter` with deterministic per-window teardown.
 3. **`ToolingApp` & Sample Migration (`SerenaTooling`, `Examples/`):**
-   - Implement `ToolingApp`, `EmptyLaunchOptions`, synchronous `SerenaAppRunner.launch(_ appType:)` (composing `SerenaLaunchOptions` + `ExtraOptions` via synchronous `ArgumentParser`), and in-process `SerenaAppRunner.run(_ appType:arguments:)` / `HeadlessSession` helpers.
+   - Implement `ToolingApp`, `ToolingLaunchContext`, `EmptyLaunchOptions`, synchronous `SerenaAppRunner.launch(_ appType:)` (composing `SerenaLaunchOptions` + `ExtraOptions` via synchronous `ArgumentParser` and invoking `makeApp(options:context:)` off Thread 0), and in-process `SerenaAppRunner.run(_ appType:arguments:)` / `AppSceneCatalog` helpers.
    - Migrate `SerenaShowcaseApp`, `SerenaAgentWorkspaceApp`, `SerenaStudioApp`, `ProjectScaffolder` templates, `GettingStarted.md`, and `docs/building-and-packaging.md` to declarative `@main` `App` / `ToolingApp` declarations, deleting all manual launch boilerplate.
 4. **Spikes & Regression Tests (`Tests/`):**
    - Add an executable spike test in `Tests/SerenaSpikeTests/` verifying `struct: App`, `@AppActor final class: App`, `InferIsolatedConformances`, and synchronous Thread-0 `main()` execution without `@MainActor` / `swift_task_asyncMainDrainQueue()`.
@@ -323,6 +357,6 @@ let result = try await SerenaAppRunner.run(
 ### 6.2 Exit Gates
 
 - Zero `main.swift` files or templates exist anywhere in `Sources/`, `Examples/`, `Tests/`, or `docs/`.
-- A standalone executable depending solely on `.product(name: "Serena", package: "serena")` builds with zero `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `ArgumentParser`, or `swift-syntax` dependencies and launches a live GPU window via `@main struct MyApp: App`.
+- A standalone executable depending solely on `.product(name: "Serena", package: "serena")` builds with zero `SwiftNIO`, `ServiceLifecycle`, `Subprocess`, or `ArgumentParser` dependencies and launches a live GPU window via `@main struct MyApp: App`.
 - `serena-showcase`, `serena-agent-workspace`, and `serena-studio` use declarative `@main` `ToolingApp` structs with zero manual `static func main()` implementations and pass `--list-scenes`, `--scene`, `--snap`, `--tree`, `--window`, and `--inspector-sock` checks.
-- `swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift`, `swift build`, and `SERENA_REQUIRE_GPU=1 swift test` pass green across Linux, macOS, and Windows CI.
+- `swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift`, `swift build`, and `SERENA_REQUIRE_GPU=1 swift test` pass green across Linux (`swift:6.4` + Lavapipe Vulkan) and macOS (`Xcode 27` + `SerenaMetal`) automatic CI (with Windows CI available on demand via `.github/workflows/windows.yml`).
