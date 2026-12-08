@@ -24,7 +24,7 @@ private struct WindowTestView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    VStack(alignment: .start, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       ObservedSubtree(id: "counter-subtree") {
         Text("Count: \(model.count)")
           .id("count-text")
@@ -50,7 +50,7 @@ private struct WindowTestView: View {
       .id("retained-input")
     }
     .padding(16)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id("window-test-root")
   }
 }
@@ -299,7 +299,7 @@ struct SerenaUIWindowTests {
           ForEach(0..<8, id: \.self) { idx in
             Box()
               .frame(width: 200, height: 40)
-              .fill(Theme.light.palette.surface)
+              .background(Theme.light.palette.surface)
               .id("scroll-item-\(idx)")
           }
         }

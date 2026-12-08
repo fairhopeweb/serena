@@ -33,7 +33,7 @@ private struct SecureRegressionView: View {
   @Bindable var model: RegressionSecureModel
 
   var body: some View {
-    VStack(alignment: .stretch, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       SecureField("Secret", text: $model.boundSecret)
         .frame(width: 260, height: 36)
         .id("sec-field")
@@ -65,7 +65,7 @@ private struct MenuAndEdgeRegressionView: View {
   ]
 
   var body: some View {
-    VStack(alignment: .start, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       if model.showMenuPicker {
         Picker("Auto", selection: $model.autoChoice, options: autoOpts, style: .menu)
           .id("auto-menu")
@@ -79,8 +79,8 @@ private struct MenuAndEdgeRegressionView: View {
       )
       .id("z-menu")
       Button("Below") { model.siblingClicks += 1 }
-        .fill(Color(red: 1, green: 0, blue: 0, alpha: 1))
         .frame(width: 180, height: 80)
+        .background(Color(red: 1, green: 0, blue: 0, alpha: 1))
         .id("below-btn")
       Slider(value: $model.sliderValue, in: 0...100, step: 5, liveProgress: live)
         .frame(width: 200)

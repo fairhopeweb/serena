@@ -26,7 +26,7 @@ private struct BenchVirtualListView: View {
     ) { index in
       model.realizedInPass += 1
       return Box()
-        .fill(
+        .background(
           index % 2 == 0
             ? Color.srgb(red: 0.96, green: 0.97, blue: 0.99)
             : Color.srgb(red: 1.0, green: 1.0, blue: 1.0)
@@ -51,7 +51,7 @@ private struct BenchVariableListView: View {
     List(count: 1_000_000, controller: controller) { index in
       tracker.realizedInPass += 1
       return Box()
-        .fill(
+        .background(
           index.isMultiple(of: 2)
             ? Color.srgb(red: 0.94, green: 0.96, blue: 0.99)
             : Color.srgb(red: 1.0, green: 1.0, blue: 1.0)

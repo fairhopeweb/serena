@@ -39,7 +39,7 @@ private struct SliderAndBasicView: View {
   let live: Live<Float>
 
   var body: some View {
-    VStack(alignment: .start, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       Slider(value: $model.sliderValue, in: 0...100, step: 5, label: "Vol", liveProgress: live)
         .frame(width: 200)
         .id("vol-slider")
@@ -88,7 +88,7 @@ private struct PickersTestView: View {
   ]
 
   var body: some View {
-    VStack(alignment: .start, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       RadioGroup("Plan", options: radioOpts, selection: $model.radioChoice, axis: .vertical)
         .id("radio-v")
       RadioGroup(options: radioOpts, selection: $model.radioChoice, axis: .horizontal)
@@ -114,7 +114,7 @@ private struct TextEditorAndSecureView: View {
   @Bindable var model: TextControlsModel
 
   var body: some View {
-    VStack(alignment: .stretch, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       TextEditor(controller: model.editorController, placeholder: "Write", minHeight: 100)
         .frame(width: 280, height: 110)
         .id("ctrl-editor")
@@ -134,7 +134,7 @@ private struct TextEditorAndSecureView: View {
 
 private struct ShapesAndCanvasGPUView: View {
   var body: some View {
-    VStack(alignment: .start, spacing: 12) {
+    VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .center, spacing: 10) {
         Rectangle()
           .fill(Color(red: 1, green: 0, blue: 0, alpha: 1))
@@ -185,7 +185,7 @@ private struct ShapesAndCanvasGPUView: View {
       .id("gpu-canvas")
     }
     .padding(12)
-    .fill(.black)
+    .background(.black)
   }
 }
 

@@ -121,7 +121,7 @@ private struct ThemeReaderBox: View {
   let onEval: @AppActor () -> Void
   var body: some View {
     onEval()
-    return Box().frame(width: 40, height: 20).fill(theme.palette.surface).id("theme-only-box")
+    return Box().frame(width: 40, height: 20).background(theme.palette.surface).id("theme-only-box")
   }
 }
 private struct ViewportReaderBox: View {
@@ -137,7 +137,7 @@ private struct TagReaderBox: View {
   let onEval: @AppActor () -> Void
   var body: some View {
     onEval()
-    return Box().frame(width: 40, height: 20).label(tag).id("tag-only-box")
+    return Box().frame(width: 40, height: 20).accessibilityLabel(tag).id("tag-only-box")
   }
 }
 private struct SessionReaderBox: View {
@@ -145,7 +145,9 @@ private struct SessionReaderBox: View {
   let onEval: @AppActor () -> Void
   var body: some View {
     onEval()
-    return Box().frame(width: 40, height: 20).label(session?.name ?? "none").id("session-only-box")
+    return Box().frame(width: 40, height: 20).accessibilityLabel(session?.name ?? "none").id(
+      "session-only-box"
+    )
   }
 }
 
@@ -512,7 +514,7 @@ struct Phase19EnvironmentStateTests {
     copy.reducedMotion = true
     copy.controlSize = .small
     copy.viewportSize = SIMD2(1280, 720)
-    copy.safeAreaInsets = EdgeInsets(top: 12, right: 4, bottom: 8, left: 4)
+    copy.safeAreaInsets = EdgeInsets(top: 12, leading: 4, bottom: 8, trailing: 4)
     copy.scopedTag = "isolated"
     #expect(copy.storageIdentity == forkedID)
     #expect(defaultA.theme == .light && defaultA.colorScheme == .light)

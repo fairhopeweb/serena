@@ -82,7 +82,7 @@ private struct BarrierView: View {
   var body: some View {
     ZStack {
       VStack(spacing: 12) {
-        Button("Background") { model.bgClicks += 1 }.id("bg-btn")
+        Button("Background") { model.bgClicks += 1 }.alignSelf(.stretch).id("bg-btn")
 
         VStack(spacing: 8) {
           Button("Disabled Child", disabled: true) { model.disabledClicks += 1 }
@@ -110,7 +110,7 @@ private struct BarrierView: View {
       if model.showModal {
         OverlayView(spec: .floatingHUD, isModal: true) {
           VStack(spacing: 8) {
-            Button("Modal OK") { model.modalClicks += 1 }.id("modal-ok")
+            Button("Modal OK") { model.modalClicks += 1 }.alignSelf(.stretch).id("modal-ok")
           }
           .padding(16)
           .frame(width: 240, height: 120)
@@ -336,7 +336,7 @@ struct SerenaUIRegressionTests {
 
     let overlayHost = await SerenaAppHost.start(
       root: ObservedSubtree(id: "ov") { Text("Hello") }
-        .accessibilityDescription("Hint")
+        .accessibilityHint("Hint")
         .checked(true)
         .liveRegion(.assertive)
         .fontSize(20)

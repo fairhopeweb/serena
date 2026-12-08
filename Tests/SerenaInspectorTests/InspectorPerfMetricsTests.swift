@@ -26,7 +26,7 @@ private struct PerfMetricsDemoView: View {
         .id("perf-title")
       Box()
         .frame(width: 160, height: 64)
-        .fill(Color.srgb(red: 0.22, green: 0.48, blue: 0.86))
+        .background(Color.srgb(red: 0.22, green: 0.48, blue: 0.86))
         .cornerRadius(8)
         .id("perf-card")
     }

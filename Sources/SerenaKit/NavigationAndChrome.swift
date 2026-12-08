@@ -62,11 +62,11 @@ public struct Tabs: View {
       }
     }
     .padding(theme.spacing.xs)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .role(.tabList)
-    .label(accessibilityLabel)
+    .accessibilityLabel(accessibilityLabel)
   }
 
   @AppActor
@@ -90,23 +90,23 @@ public struct Tabs: View {
         Text(item.title)
           .font(theme.typography.callout)
           .fontWeight(isSelected ? .semiBold : .medium)
-          .foregroundColor(textColor)
+          .foregroundStyle(textColor)
         if let badgeText = item.badge, !badgeText.isEmpty {
           Badge(badgeText, variant: isSelected ? .accent : .neutral)
         }
       }
       Box()
         .frame(width: .percent(1.0), height: .points(2))
-        .fill(indicatorFill)
+        .background(indicatorFill)
         .cornerRadius(theme.radii.pill)
         .motion(theme.motion.standard)
     }
     .padding(horizontal: theme.spacing.md, vertical: 6)
-    .fill(pillFill)
+    .background(pillFill)
     .cornerRadius(theme.radii.sm)
     .motion(theme.motion.standard)
     .role(.tab)
-    .label(item.title)
+    .accessibilityLabel(item.title)
     .checked(isSelected)
     .disabled(item.isDisabled)
     .focusable(!item.isDisabled)
@@ -342,7 +342,7 @@ public struct SplitPane<First: View, Second: View>: View {
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
     .role(.group)
-    .label("Split Pane")
+    .accessibilityLabel("Split Pane")
   }
 
   @AppActor
@@ -352,10 +352,10 @@ public struct SplitPane<First: View, Second: View>: View {
     let gripHeight: Float = isHorizontal ? 28 : 2
     let pct = Int((ratio * 100.0).rounded())
 
-    let handle = VStack(alignment: .center, justify: .center) {
+    let handle = VStack(alignment: .center, spacing: 0, justify: .center) {
       Box()
         .frame(width: gripWidth, height: gripHeight)
-        .fill(theme.palette.borderStrong)
+        .background(theme.palette.borderStrong)
         .cornerRadius(theme.radii.pill)
     }
     .frame(
@@ -363,10 +363,10 @@ public struct SplitPane<First: View, Second: View>: View {
       height: isHorizontal ? .percent(1.0) : .points(dividerThickness)
     )
     .flexShrink(0)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .role(.separator)
-    .label("Resize split pane")
-    .value("\(pct)%")
+    .accessibilityLabel("Resize split pane")
+    .accessibilityValue("\(pct)%")
     .focusable(onRatioChange != nil)
     .id("\(prefix).handle")
 

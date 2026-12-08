@@ -108,7 +108,7 @@ private struct EnvReaderBadge: View {
     let summary =
       "\(tag)|\(scheme == .dark ? "dark" : "light")|\(isEnabled)|\(controlSize)|\(reducedMotion)"
     Text(summary)
-      .fill(theme.palette.surface)
+      .background(theme.palette.surface)
       .id(id)
   }
 }

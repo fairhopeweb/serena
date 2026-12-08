@@ -75,19 +75,21 @@ public struct Accordion<Content: View>: View {
       let theme = EnvironmentValues.current.theme
       Text(item.bodyText)
         .font(theme.typography.body)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .updatingStyle { _ in }
     }
   }
 
   public var body: some View {
     let prefix = keyPrefix ?? "accordion"
-    VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+    VStack(alignment: .leading, spacing: theme.spacing.xs) {
       ForEach(items) { item in
         sectionView(item: item, theme: theme, prefix: prefix)
+          .alignSelf(.stretch)
       }
     }
     .role(.group)
-    .label("Accordion")
+    .accessibilityLabel("Accordion")
   }
 
   @AppActor
@@ -103,30 +105,31 @@ public struct Accordion<Content: View>: View {
       exitCurve: theme.motion.micro
     )
 
-    return VStack(alignment: .stretch, spacing: 0) {
+    return VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Text(isExpanded ? "v" : ">")
           .font(theme.typography.mono)
           .fontWeight(.bold)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .frame(width: 14)
-        VStack(alignment: .start, spacing: theme.spacing.xxs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
           Text(item.title)
             .font(theme.typography.callout)
             .fontWeight(.semiBold)
-            .foregroundColor(theme.palette.foreground)
+            .foregroundStyle(theme.palette.foreground)
           if let subtitle = item.subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .font(theme.typography.caption)
-              .foregroundColor(theme.palette.foregroundSubtle)
+              .foregroundStyle(theme.palette.foregroundSubtle)
           }
         }
         .flexGrow(1)
       }
+      .alignSelf(.stretch)
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
-      .fill(isExpanded ? theme.palette.surfaceInteractive : theme.palette.surface)
+      .background(isExpanded ? theme.palette.surfaceInteractive : theme.palette.surface)
       .role(.button)
-      .label(item.title)
+      .accessibilityLabel(item.title)
       .checked(isExpanded)
       .focusable(true)
       .onPress {
@@ -139,8 +142,9 @@ public struct Accordion<Content: View>: View {
         Box {
           contentBuilder(item)
         }
+        .alignSelf(.stretch)
         .padding(theme.spacing.md)
-        .fill(theme.palette.surface)
+        .background(theme.palette.surface)
         .motion(theme.motion.standard)
         .transition(revealTransition)
         .id("\(prefix).body.\(item.id)")

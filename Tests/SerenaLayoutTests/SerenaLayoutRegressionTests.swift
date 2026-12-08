@@ -267,9 +267,9 @@ struct SerenaLayoutRegressionTests {
     let root = store.addNode(
       style: CompactStyle(
         direction: .row,
-        padding: EdgeInsets(top: .nan, right: .infinity, bottom: -.infinity, left: 10),
-        margin: EdgeInsets(top: .nan, right: 0, bottom: 0, left: .infinity),
-        border: EdgeInsets(top: .nan, right: 0, bottom: 0, left: 0),
+        padding: EdgeInsets(top: .nan, leading: 10, bottom: -.infinity, trailing: .infinity),
+        margin: EdgeInsets(top: .nan, leading: .infinity, bottom: 0, trailing: 0),
+        border: EdgeInsets(top: .nan, leading: 0, bottom: 0, trailing: 0),
         rowGap: .nan,
         columnGap: .infinity,
         width: .points(200),

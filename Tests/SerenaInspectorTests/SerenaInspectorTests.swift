@@ -62,7 +62,7 @@ private struct InspectorDemoView: View {
       .id("note-field")
     }
     .padding(theme.spacing.lg)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .cornerRadius(theme.radii.lg)
     .id("demo-card")
   }

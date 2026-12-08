@@ -300,12 +300,18 @@ extension LoweringSession {
     with layer: EnvironmentScopeLayer
   ) -> StylePatch {
     guard
-      patch.onPress != nil || patch.onHover != nil || patch.onTextChange != nil
-        || patch.onPointer != nil || patch.onKeyDown != nil || patch.onIncrement != nil
-        || patch.onDecrement != nil
+      patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
+        || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
+        || patch.onIncrement != nil || patch.onDecrement != nil
     else { return patch }
     var wrapped = patch
     if let onPress = patch.onPress { wrapped.onPress = { layer.withCurrent { onPress() } } }
+    if let multiTap = patch.multiTap {
+      let action = multiTap.action
+      wrapped.multiTap = MultiTapHandler(count: multiTap.count) {
+        layer.withCurrent { action() }
+      }
+    }
     if let onHover = patch.onHover { wrapped.onHover = { v in layer.withCurrent { onHover(v) } } }
     if let onTextChange = patch.onTextChange {
       wrapped.onTextChange = { text in layer.withCurrent { onTextChange(text) } }

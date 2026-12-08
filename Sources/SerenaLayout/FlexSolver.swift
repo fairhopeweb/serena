@@ -252,10 +252,10 @@ extension LayoutStore {
   ) -> FlexItem {
     let isRow = axis.isRow
     let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-    let mMainStart = isRow ? margin.left : margin.top
-    let mMainEnd = isRow ? margin.right : margin.bottom
-    let mCrossStart = isRow ? margin.top : margin.left
-    let mCrossEnd = isRow ? margin.bottom : margin.right
+    let mMainStart = isRow ? margin.leading : margin.top
+    let mMainEnd = isRow ? margin.trailing : margin.bottom
+    let mCrossStart = isRow ? margin.top : margin.leading
+    let mCrossEnd = isRow ? margin.bottom : margin.trailing
     let mMain = mMainStart + mMainEnd
     let mCross = mCrossStart + mCrossEnd
 

@@ -122,17 +122,17 @@ public struct Scrollbar: View {
       Box()
         .frame(width: thumbW, height: thumbH)
         .position(.absolute, insets: PositionInsets(top: insetTop, left: insetLeft))
-        .fill(thumbColor)
+        .background(thumbColor)
         .cornerRadius(theme.radii.pill)
         .motion(theme.motion.micro)
     }
     .frame(width: trackW, height: trackH)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .cornerRadius(theme.radii.pill)
     .clipToBounds(true)
     .role(.slider)
-    .label(isVertical ? "Vertical scrollbar" : "Horizontal scrollbar")
-    .value("\(pct)%")
+    .accessibilityLabel(isVertical ? "Vertical scrollbar" : "Horizontal scrollbar")
+    .accessibilityValue("\(pct)%")
   }
 }
 
@@ -215,13 +215,13 @@ public struct Badge: View {
     Text(text)
       .font(theme.typography.caption)
       .fontWeight(.semiBold)
-      .foregroundColor(fg)
+      .foregroundStyle(fg)
       .padding(horizontal: theme.spacing.sm, vertical: 2)
-      .fill(bg)
+      .background(bg)
       .border(borderColor, width: 1)
       .cornerRadius(theme.radii.pill)
       .role(.text)
-      .label(text)
+      .accessibilityLabel(text)
   }
 
   private func resolvedColors(theme: Theme) -> (Color, Color, Color) {
@@ -275,20 +275,20 @@ public struct ProgressBar: View {
     let fillColor = tint ?? theme.palette.accent
     let pct = Int((value * 100.0).rounded())
 
-    HStack(alignment: .stretch, spacing: 0) {
+    HStack(alignment: .center, spacing: 0) {
       Box()
         .frame(width: .percent(value), height: .percent(1.0))
-        .fill(fillColor)
+        .background(fillColor)
         .cornerRadius(theme.radii.pill)
         .motion(theme.motion.standard)
     }
     .frame(width: .percent(1.0), height: .points(height))
-    .fill(theme.palette.controlTrack)
+    .background(theme.palette.controlTrack)
     .cornerRadius(theme.radii.pill)
     .clipToBounds(true)
     .role(.slider)
-    .label(accessibilityLabel)
-    .value("\(pct)%")
+    .accessibilityLabel(accessibilityLabel)
+    .accessibilityValue("\(pct)%")
   }
 }
 
@@ -324,24 +324,27 @@ public struct Card<Content: View>: View {
   public var body: some View {
     let resolvedPadding = padding ?? theme.spacing.md
     let hasTitle = title.map { !$0.isEmpty } ?? false
-    VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       if let title, !title.isEmpty {
-        VStack(alignment: .start, spacing: theme.spacing.xxs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
           Text(title)
             .font(theme.typography.title)
             .role(.heading)
-            .label(title)
+            .accessibilityLabel(title)
           if let subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .font(theme.typography.callout)
-              .foregroundColor(theme.palette.foregroundMuted)
+              .foregroundStyle(theme.palette.foregroundMuted)
           }
         }
       }
-      content
+      Box {
+        content
+      }
+      .alignSelf(.stretch)
     }
     .padding(resolvedPadding)
-    .fill(elevated ? theme.palette.surfaceElevated : theme.palette.surface)
+    .background(elevated ? theme.palette.surfaceElevated : theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.lg)
     .elevation(elevated ? theme.elevation.sm : theme.elevation.none)

@@ -72,7 +72,7 @@ private struct GridAndScrollView: View {
       GridView(columns: [.fr(1), .fr(1)], rowGap: 4, columnGap: 4) {
         ForEach(items, id: \.self) { item in
           ZStack {
-            Box().fill(.srgb(red: 0.9, green: 0.9, blue: 0.95)).frame(height: 36)
+            Box().frame(height: 36).background(.srgb(red: 0.9, green: 0.9, blue: 0.95))
             Text(item)
           }
           .id("cell-\(item)")
@@ -211,14 +211,13 @@ struct SerenaUIControlsTests {
 
     // Compile-time type assertion: 22 chained modifiers collapse to one flat `StyledView`.
     let styled: StyledView = Box()
-      .frame(width: 220, height: 96)
       .padding(16)
+      .frame(width: 220, height: 96)
       .margin(8)
-      .fill(.srgb(red: 0.2, green: 0.4, blue: 0.8))
-      .gradient(.vertical(top: .white, bottom: .black))
+      .background(.srgb(red: 0.2, green: 0.4, blue: 0.8))
       .cornerRadius(12)
       .border(.black, width: 1.5)
-      .shadow(color: .black, sigma: 8, offset: SIMD2(0, 4))
+      .shadow(color: .black, radius: 8, x: 0, y: 4)
       .backdropBlur(6)
       .opacity(0.92)
       .motion(.snappy)
@@ -228,7 +227,7 @@ struct SerenaUIControlsTests {
       .liveOpacity(liveAlpha)
       .id("flat-card")
       .role(.group)
-      .label("Flat Card")
+      .accessibilityLabel("Flat Card")
       .disabled(false)
       .focusable(true)
       .onPress {}

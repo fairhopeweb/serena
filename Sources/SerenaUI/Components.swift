@@ -8,7 +8,7 @@ public import SerenaRuntime
 private import SerenaText
 
 /// Interactive push button wired to focus navigation, pointer clicks, and semantic `.press`.
-public struct Button<Label: View>: PrimitiveView, ViewLowerable {
+public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   public let isDisabled: Bool
   public let inferredLabel: String?
   public let provenance: SourceProvenance
@@ -65,9 +65,9 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
     base.layout.justifyContent = .center
     base.layout.padding = EdgeInsets(
       top: theme.spacing.sm,
-      right: theme.spacing.lg,
+      leading: theme.spacing.lg,
       bottom: theme.spacing.sm,
-      left: theme.spacing.lg
+      trailing: theme.spacing.lg
     )
     base.visual.background =
       effectiveDisabled ? theme.palette.surfaceSubtle : theme.palette.accent
@@ -91,9 +91,11 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
     var labelOverlay: StylePatch?
     if inferredLabel != nil {
       var textPatch = StylePatch()
-      textPatch.textColor =
-        finalPatch.textColor
+      let resolvedColor =
+        finalPatch.foregroundStyle?.resolve(in: session.environment).primaryColor
+        ?? finalPatch.textColor
         ?? (effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foregroundOnAccent)
+      textPatch.textColor = resolvedColor
       textPatch.assigned.insert(.textColor)
       labelOverlay = textPatch
     }
@@ -170,50 +172,38 @@ public struct Toggle: PrimitiveView, ViewLowerable {
     base.focusable = !effectiveDisabled
     let nextState = !isOn
     let callback = onChange
-    if !effectiveDisabled {
-      base.onPress = { callback(nextState) }
-    }
-
+    if !effectiveDisabled { base.onPress = { callback(nextState) } }
     if let overlayPatch { base.formMerge(with: overlayPatch) }
-    let merged = base
-    let nodePath = session.resolvePath(path, key: merged.id)
+    let nodePath = session.resolvePath(path, key: base.id)
     let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
-
     let trackNode = makeTrackNode(
       parentPath: nodePath,
-      parentKey: merged.id,
+      parentKey: base.id,
       theme: theme,
       motion: effectiveMotion,
       isFocused: isFocused,
       session: &session
     )
-
     var children = [trackNode]
     if let title {
-      var labelPatch = StylePatch()
-      labelPatch.role = .text
-      labelPatch.label = title
-      let loweredTitle = session.makeLeafNode(
-        path: nodePath.child(1),
-        patch: labelPatch,
-        text: (
-          title,
-          TextStyle(
-            fontFamily: theme.typography.body.fontFamily,
-            fontSize: theme.typography.body.fontSize,
-            weight: theme.typography.body.weight,
-            color: effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-          )
-        ),
-        provenance: provenance
+      var titleStyle = theme.typography.body
+      titleStyle.color =
+        effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+      var labelPatch = StylePatch(role: .text, label: title)
+      labelPatch.assigned.formUnion([.role, .label])
+      children.append(
+        session.makeLeafNode(
+          path: nodePath.child(1),
+          patch: labelPatch,
+          text: (title, titleStyle),
+          provenance: provenance
+        )
       )
-      children.append(loweredTitle)
     }
-
     return [
       session.makeContainerNode(
         path: nodePath,
-        patch: merged,
+        patch: base,
         provenance: provenance,
         children: children
       )
@@ -357,7 +347,7 @@ public final class TextFieldController {
 }
 
 /// Interactive single-line text input wired directly to `SerenaEdit.TextEdit`.
-public struct TextField: PrimitiveView, ViewLowerable {
+public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   internal enum Backing {
     case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
     case controlled(text: String, onChange: @AppActor (String) -> Void)
@@ -470,9 +460,9 @@ public struct TextField: PrimitiveView, ViewLowerable {
     base.layout.minHeight = .points(36)
     base.layout.padding = EdgeInsets(
       top: theme.spacing.sm,
-      right: theme.spacing.md,
+      leading: theme.spacing.md,
       bottom: theme.spacing.sm,
-      left: theme.spacing.md
+      trailing: theme.spacing.md
     )
     base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
     base.visual.cornerRadius = theme.radii.sm
@@ -497,7 +487,8 @@ public struct TextField: PrimitiveView, ViewLowerable {
     textStyle.color =
       showingPlaceholder
       ? theme.palette.foregroundSubtle
-      : (patch.textColor ?? theme.palette.foreground)
+      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
+        ?? patch.textColor ?? theme.palette.foreground)
     if let size = patch.fontSize { textStyle.fontSize = size }
     if let weight = patch.fontWeight { textStyle.weight = weight }
     return session.makeLeafNode(

@@ -44,7 +44,7 @@ extension Shape {
 }
 
 /// Concrete primitive view lowering any `Shape` directly into one leaf node's `canvasPrimitives`.
-public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable {
+public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, PaintedLeafView {
   public let shape: Content
   public let fillColor: Color
   public let strokeColor: Color
@@ -122,7 +122,12 @@ public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable {
     }
     var node = session.makeLeafNode(
       path: nodePath, patch: merged, text: nil, provenance: provenance)
-    if let reported = resolved.reportedRect { node.geometryReaderReportedRect = reported }
+    if let reported = resolved.reportedRect {
+      node.geometryReaderReport = GeometryReaderReport(
+        reportedRect: reported,
+        coordinateSpaces: []
+      )
+    }
     return [node]
   }
 }
@@ -446,7 +451,12 @@ public struct Canvas: PrimitiveView, ViewLowerable {
     }
     var node = session.makeLeafNode(
       path: nodePath, patch: merged, text: nil, provenance: provenance)
-    if let reported = resolved.reportedRect { node.geometryReaderReportedRect = reported }
+    if let reported = resolved.reportedRect {
+      node.geometryReaderReport = GeometryReaderReport(
+        reportedRect: reported,
+        coordinateSpaces: []
+      )
+    }
     return [node]
   }
 }

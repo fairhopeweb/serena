@@ -97,14 +97,14 @@ internal struct GPUProfileStudioView: View {
       VStack(spacing: 8) {
         HStack(spacing: 12) {
           Text("Serena Studio GPU Profile")
-            .foregroundColor(labelColor)
+            .foregroundStyle(labelColor)
             .fontSize(15)
           Text("Frame \(model.frameTick)")
-            .foregroundColor(Color.srgb(red: 0.62, green: 0.76, blue: 0.96))
+            .foregroundStyle(Color.srgb(red: 0.62, green: 0.76, blue: 0.96))
             .fontSize(12)
         }
         .padding(horizontal: 12, vertical: 8)
-        .fill(Color.srgb(red: 0.13, green: 0.16, blue: 0.22))
+        .background(Color.srgb(red: 0.13, green: 0.16, blue: 0.22))
         .border(borderColor, width: 1.0)
         .cornerRadius(8)
 
@@ -122,16 +122,16 @@ internal struct GPUProfileStudioView: View {
                 Box {
                   if col.isMultiple(of: 4) {
                     Text("T\(idx)")
-                      .foregroundColor(labelColor)
+                      .foregroundStyle(labelColor)
                       .fontSize(10)
                   }
                 }
                 .padding(4)
                 .frame(width: 88, height: 54)
-                .fill(tileFill)
+                .background(tileFill)
                 .cornerRadius(8)
                 .border(isActive ? highlightBorder : borderColor, width: 1.0)
-                .shadow(color: shadowColor, sigma: 4.0, offset: SIMD2(0, 2))
+                .shadow(color: shadowColor, radius: 4.0, x: 0, y: 2)
               }
             }
           }
@@ -139,28 +139,28 @@ internal struct GPUProfileStudioView: View {
       }
       .padding(12)
       .frame(width: 800, height: 600)
-      .fill(Color.srgb(red: 0.07, green: 0.09, blue: 0.12))
+      .background(Color.srgb(red: 0.07, green: 0.09, blue: 0.12))
 
       VStack(spacing: 6) {
         Text("Isolated Blur Layer")
-          .foregroundColor(labelColor)
+          .foregroundStyle(labelColor)
           .fontSize(13)
         Text("Tick \(model.frameTick)")
-          .foregroundColor(Color.srgb(red: 0.76, green: 0.86, blue: 1.0))
+          .foregroundStyle(Color.srgb(red: 0.76, green: 0.86, blue: 1.0))
           .fontSize(11)
         Box()
           .frame(width: 140 + Float((model.frameTick % 8) * 6), height: 8)
-          .fill(Color.srgb(red: 0.35, green: 0.68, blue: 0.98))
+          .background(Color.srgb(red: 0.35, green: 0.68, blue: 0.98))
           .cornerRadius(4)
       }
       .padding(14)
       .frame(width: 240, height: 96)
-      .fill(Color.srgb(red: 0.16, green: 0.20, blue: 0.28, alpha: 0.88))
+      .background(Color.srgb(red: 0.16, green: 0.20, blue: 0.28, alpha: 0.88))
       .cornerRadius(12)
       .border(highlightBorder, width: 1.0)
-      .shadow(color: shadowColor, sigma: 8.0, offset: SIMD2(0, 4))
+      .shadow(color: shadowColor, radius: 8.0, x: 0, y: 4)
       .layerIsolation(true)
-      .layerBlur(6.0)
+      .blur(radius: 6.0)
     }
     .frame(width: 800, height: 600)
   }
@@ -176,18 +176,18 @@ internal struct GPUProfileVariableListView: View {
       HStack(spacing: 12) {
         Box()
           .frame(width: 12, height: 12)
-          .fill(
+          .background(
             index.isMultiple(of: 2)
               ? Color.srgb(red: 0.32, green: 0.64, blue: 0.96)
               : Color.srgb(red: 0.48, green: 0.78, blue: 0.54)
           )
           .cornerRadius(4)
         Text("Row #\(index)")
-          .foregroundColor(textColor)
+          .foregroundStyle(textColor)
           .fontSize(12)
       }
       .padding(horizontal: 14, vertical: 8)
-      .fill(
+      .background(
         index.isMultiple(of: 2)
           ? Color.srgb(red: 0.11, green: 0.13, blue: 0.18)
           : Color.srgb(red: 0.14, green: 0.16, blue: 0.22)

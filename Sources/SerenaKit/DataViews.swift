@@ -164,7 +164,8 @@ public struct VirtualizedTable<Cell: View>: View {
       let theme = EnvironmentValues.current.theme
       Text(cellText(row, col))
         .font(theme.typography.callout)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
+        .updatingStyle { _ in }
     }
   }
 
@@ -180,7 +181,7 @@ public struct VirtualizedTable<Cell: View>: View {
     let selected = selectedRowIndex
     let selectAction = onSelectRow
 
-    VStack(alignment: .stretch, spacing: 0) {
+    VStack(alignment: .leading, spacing: 0) {
       headerRow(theme: theme, prefix: prefix)
       Divider()
       VirtualList(
@@ -201,15 +202,16 @@ public struct VirtualizedTable<Cell: View>: View {
           cellBuilder: builder
         )
       }
+      .alignSelf(.stretch)
       .id("\(prefix).list")
     }
     .frame(width: .percent(1.0), height: .points(viewportHeight))
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .clipToBounds(true)
     .role(.table)
-    .label("Table")
+    .accessibilityLabel("Table")
   }
 
   @AppActor
@@ -220,7 +222,7 @@ public struct VirtualizedTable<Cell: View>: View {
       }
     }
     .frame(width: .percent(1.0), height: .points(headerHeight))
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .role(.row)
     .id("\(prefix).header")
   }
@@ -237,15 +239,15 @@ public struct VirtualizedTable<Cell: View>: View {
     let justify = Self.justify(for: column.alignment)
     let title = "\(column.title)\(indicator)"
 
-    var cell = HStack(alignment: .center, justify: justify, spacing: theme.spacing.xs) {
+    var cell = HStack(alignment: .center, spacing: theme.spacing.xs, justify: justify) {
       Text(title)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(isSorted ? theme.palette.accent : theme.palette.foregroundMuted)
+        .foregroundStyle(isSorted ? theme.palette.accent : theme.palette.foregroundMuted)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
     .role(column.isSortable ? .button : .cell)
-    .label(column.title)
+    .accessibilityLabel(column.title)
     .id("\(prefix).col.\(column.id)")
 
     cell = Self.applyColumnWidth(column.width, to: cell)
@@ -281,17 +283,17 @@ public struct VirtualizedTable<Cell: View>: View {
     let base = HStack(alignment: .center, spacing: 0) {
       ForEach(columns) { col in
         let justify = Self.justify(for: col.alignment)
-        let cell = HStack(alignment: .center, justify: justify, spacing: 0) {
+        let cell = HStack(alignment: .center, spacing: 0, justify: justify) {
           cellBuilder(rowIndex, col)
         }
         .padding(horizontal: theme.spacing.sm, vertical: 2)
-        .clipToBounds(true)
         .role(.cell)
         Self.applyColumnWidth(col.width, to: cell)
+          .clipToBounds(true)
       }
     }
     .frame(width: .percent(1.0))
-    .fill(rowFill)
+    .background(rowFill)
     .role(.row)
     .checked(isSelected)
     .id("\(prefix).row.\(rowIndex)")

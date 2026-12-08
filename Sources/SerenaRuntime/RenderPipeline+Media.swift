@@ -39,6 +39,17 @@ internal struct NodeClipState {
   let contentClipPx: SIMD4<Float>
   let childClipFade: ClipFadeContext
   let contentFade: SIMD4<UInt32>
+
+  static func hitOnly(childClipPt: LayoutRect) -> Self {
+    Self(
+      clipPx: .zero,
+      clipFade: .zero,
+      childClipPt: childClipPt,
+      contentClipPx: .zero,
+      childClipFade: .none,
+      contentFade: .zero
+    )
+  }
 }
 
 internal struct EmitContext {
@@ -48,6 +59,8 @@ internal struct EmitContext {
   var clipFade: ClipFadeContext
   var inheritedOpacity: Float
   var inExitingSubtree: Bool
+  var allowsHitTesting: Bool
+  var isVisuallyHidden: Bool
 }
 
 extension RenderPipeline {

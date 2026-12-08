@@ -199,7 +199,7 @@ enum StudioFixtures {
         "      }",
         "    }",
         "    .role(.group)",
-        "    .label(\"Markdown\")",
+        "    .accessibilityLabel(\"Markdown\")",
         "  }",
         "}",
       ],

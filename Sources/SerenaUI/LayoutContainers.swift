@@ -3,46 +3,6 @@ public import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
 
-/// Two-dimensional alignment grid for `.background(alignment:)` and `.overlay(alignment:)`.
-@frozen
-public enum StackAlignment: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
-  case topLeading = 0
-  case top = 1
-  case topTrailing = 2
-  case leading = 3
-  case center = 4
-  case trailing = 5
-  case bottomLeading = 6
-  case bottom = 7
-  case bottomTrailing = 8
-
-  /// Horizontal flex alignment corresponding to this `StackAlignment`.
-  @inlinable
-  public var horizontal: AlignItems {
-    switch self {
-    case .topLeading, .leading, .bottomLeading:
-      .start
-    case .top, .center, .bottom:
-      .center
-    case .topTrailing, .trailing, .bottomTrailing:
-      .end
-    }
-  }
-
-  /// Vertical flex alignment corresponding to this `StackAlignment`.
-  @inlinable
-  public var vertical: JustifyContent {
-    switch self {
-    case .topLeading, .top, .topTrailing:
-      .start
-    case .leading, .center, .trailing:
-      .center
-    case .bottomLeading, .bottom, .bottomTrailing:
-      .end
-    }
-  }
-}
-
 /// Transparent grouping container preserving flat lowering with zero extra layout box.
 public struct Group<Content: View>: PrimitiveView, ViewLowerable {
   public let provenance: SourceProvenance
@@ -94,42 +54,23 @@ public struct Group<Content: View>: PrimitiveView, ViewLowerable {
   }
 }
 
-/// Resolved layout geometry passed into `GeometryReader` content builders.
-@frozen
-public struct GeometryProxy: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let size: SIMD2<Float>
-  public let frame: LayoutRect
+/// Snapshot of the geometry and named coordinate spaces observed by one `GeometryReader` pass.
+internal final class GeometryReaderReport {
+  let reportedRect: LayoutRect
+  let coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)]
 
-  @inlinable
-  public init(frame: LayoutRect) {
-    let safeX = frame.x.isFinite ? frame.x : 0
-    let safeY = frame.y.isFinite ? frame.y : 0
-    let safeW = frame.width.isFinite ? max(frame.width, 0) : 0
-    let safeH = frame.height.isFinite ? max(frame.height, 0) : 0
-    self.frame = LayoutRect(x: safeX, y: safeY, width: safeW, height: safeH)
-    self.size = SIMD2(safeW, safeH)
-  }
-
-  @inlinable
-  public init(size: SIMD2<Float>, frame: LayoutRect? = nil) {
-    let safeW = size.x.isFinite ? max(size.x, 0) : 0
-    let safeH = size.y.isFinite ? max(size.y, 0) : 0
-    self.size = SIMD2(safeW, safeH)
-    if let frame {
-      self.frame = LayoutRect(
-        x: frame.x.isFinite ? frame.x : 0,
-        y: frame.y.isFinite ? frame.y : 0,
-        width: frame.width.isFinite ? max(frame.width, 0) : safeW,
-        height: frame.height.isFinite ? max(frame.height, 0) : safeH
-      )
-    } else {
-      self.frame = LayoutRect(x: 0, y: 0, width: safeW, height: safeH)
-    }
+  init(
+    reportedRect: LayoutRect,
+    coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)]
+  ) {
+    self.reportedRect = reportedRect
+    self.coordinateSpaces = coordinateSpaces
   }
 }
 
-/// Container that supplies its committed `LayoutRect` via `GeometryProxy`, falling back to the
-/// host viewport on frame 0 and scheduling a follow-up commit whenever its measured rect changes.
+/// Container that supplies its committed geometry via `GeometryProxy`, falling back to the host
+/// viewport on frame 0 and scheduling a follow-up commit whenever measured bounds or ancestor
+/// coordinate spaces change.
 public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
   public let provenance: SourceProvenance
   internal let contentBuilder: @AppActor (GeometryProxy) -> Content
@@ -170,10 +111,32 @@ public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
       height: session.environment.viewportSize.y
     )
     let resolvedRect = session.previousLayoutRect(for: nodePath.nodeID) ?? fallbackRect
-    let proxy = GeometryProxy(frame: resolvedRect)
+    var namedOrigins: [CoordinateSpace: SIMD2<Float>] = [:]
+    var reportedSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)] =
+      []
+    for entry in session.activeCoordinateSpaces {
+      if let spaceRect = session.previousLayoutRect(for: entry.nodeID) {
+        let origin = SIMD2<Float>(
+          spaceRect.x.isFinite ? spaceRect.x : 0,
+          spaceRect.y.isFinite ? spaceRect.y : 0
+        )
+        namedOrigins[entry.space] = origin
+        reportedSpaces.append((entry.space, entry.nodeID, origin))
+      } else {
+        reportedSpaces.append((entry.space, entry.nodeID, nil))
+      }
+    }
+
+    let proxy = GeometryProxy(
+      frame: resolvedRect,
+      safeAreaInsets: session.environment.safeAreaInsets,
+      namedOrigins: namedOrigins
+    )
     let built = contentBuilder(proxy)
-    let children = session.withContainerDepth { session in
-      session.lowerView(built, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withParentStackAxis(nil) { session in
+      session.withContainerDepth { session in
+        session.lowerView(built, path: nodePath.child(0), overlayPatch: nil)
+      }
     }
     var node = session.makeContainerNode(
       path: nodePath,
@@ -181,31 +144,37 @@ public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
       provenance: provenance,
       children: children
     )
-    node.geometryReaderReportedRect = proxy.frame
+    node.geometryReaderReport = GeometryReaderReport(
+      reportedRect: proxy.frame,
+      coordinateSpaces: reportedSpaces
+    )
     return [node]
   }
 }
 
 internal struct GeometryChangeObserver {
+  let coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID)]
+  let safeAreaInsets: EdgeInsets
   let evaluate:
-    @AppActor (LayoutRect, (any Sendable)?) -> (
+    @AppActor (GeometryProxy, (any Sendable)?) -> (
       nextValue: any Sendable,
       fire: (@AppActor () -> Void)?
     )
 }
 
-/// Modifier view observing derived geometry values and firing only when the derived value changes.
+/// Modifier view observing derived `GeometryProxy` values and firing only when the derived value
+/// changes.
 package struct GeometryChangeModifierView<
   Content: View,
   Value: Equatable & Sendable
 >: PrimitiveView, ViewLowerable {
   package let provenance: SourceProvenance
   package let content: Content
-  internal let transform: @AppActor (LayoutRect) -> Value
+  internal let transform: @AppActor (GeometryProxy) -> Value
   internal let action: @AppActor (Value, Value) -> Void
 
   package init(
-    transform: @escaping @AppActor (LayoutRect) -> Value,
+    transform: @escaping @AppActor (GeometryProxy) -> Value,
     action: @escaping @AppActor (Value, Value) -> Void,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -224,11 +193,16 @@ package struct GeometryChangeModifierView<
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let spacesSnapshot = session.activeCoordinateSpaces
+    let safeArea = session.environment.safeAreaInsets
     let nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
     let transformFn = transform
     let actionFn = action
-    let observer = GeometryChangeObserver { rect, previousBox in
-      let next = transformFn(rect)
+    let observer = GeometryChangeObserver(
+      coordinateSpaces: spacesSnapshot,
+      safeAreaInsets: safeArea
+    ) { proxy, previousBox in
+      let next = transformFn(proxy)
       if let previous = previousBox as? Value {
         guard previous != next else {
           return (next, nil)
@@ -265,9 +239,22 @@ extension SerenaAppHost {
     for key in staleRetries {
       geometryReaderRetriesByNodeID.removeValue(forKey: key)
     }
-    for (nodeID, reportedRect) in geometryReaderReportsByNodeID {
+    for (nodeID, report) in geometryReaderReportsByNodeID {
       let actualRect = GeometryProxy(frame: session.lastLayoutRect(for: nodeID) ?? .zero).frame
-      if Self.rectsApproximatelyEqual(actualRect, reportedRect) {
+      var matches = Self.rectsApproximatelyEqual(actualRect, report.reportedRect)
+      if matches {
+        for entry in report.coordinateSpaces {
+          let actualSpace = session.lastLayoutRect(for: entry.nodeID)
+          let actualOrigin = actualSpace.map {
+            SIMD2<Float>($0.x.isFinite ? $0.x : 0, $0.y.isFinite ? $0.y : 0)
+          }
+          if !Self.optionalPointsApproximatelyEqual(actualOrigin, entry.reportedOrigin) {
+            matches = false
+            break
+          }
+        }
+      }
+      if matches {
         geometryReaderRetriesByNodeID[nodeID] = 0
       } else {
         let retries = geometryReaderRetriesByNodeID[nodeID, default: 0]
@@ -287,7 +274,7 @@ extension SerenaAppHost {
       geometryChangeValuesByNodeID.removeValue(forKey: key)
     }
 
-    // 3. Evaluate `.onGeometryChange` observers and fire deduplicated callbacks.
+    // 3. Evaluate `.onGeometryChange` observers with live `GeometryProxy` and deduplicate.
     var callbacksToFire: [@AppActor () -> Void] = []
     for entry in orderedGeometryObservers {
       let nodeID = entry.nodeID
@@ -296,8 +283,22 @@ extension SerenaAppHost {
       var nextValues: [any Sendable] = []
       nextValues.reserveCapacity(entry.observers.count)
       for (idx, observer) in entry.observers.enumerated() {
+        var namedOrigins: [CoordinateSpace: SIMD2<Float>] = [:]
+        for spaceEntry in observer.coordinateSpaces {
+          if let rect = session.lastLayoutRect(for: spaceEntry.nodeID) {
+            namedOrigins[spaceEntry.space] = SIMD2(
+              rect.x.isFinite ? rect.x : 0,
+              rect.y.isFinite ? rect.y : 0
+            )
+          }
+        }
+        let proxy = GeometryProxy(
+          frame: actualRect,
+          safeAreaInsets: observer.safeAreaInsets,
+          namedOrigins: namedOrigins
+        )
         let prev: (any Sendable)? = idx < previousValues.count ? previousValues[idx] : nil
-        let result = observer.evaluate(actualRect, prev)
+        let result = observer.evaluate(proxy, prev)
         nextValues.append(result.nextValue)
         if let fire = result.fire {
           callbacksToFire.append(fire)
@@ -316,5 +317,20 @@ extension SerenaAppHost {
       && abs(lhs.y - rhs.y) <= epsilon
       && abs(lhs.width - rhs.width) <= epsilon
       && abs(lhs.height - rhs.height) <= epsilon
+  }
+
+  private static func optionalPointsApproximatelyEqual(
+    _ lhs: SIMD2<Float>?,
+    _ rhs: SIMD2<Float>?
+  ) -> Bool {
+    switch (lhs, rhs) {
+    case (nil, nil):
+      return true
+    case (let a?, let b?):
+      let epsilon: Float = 1e-3
+      return abs(a.x - b.x) <= epsilon && abs(a.y - b.y) <= epsilon
+    default:
+      return false
+    }
   }
 }

@@ -57,23 +57,23 @@ private struct StickySectionsGPUView: View {
       Section {
         Box()
           .frame(width: 160, height: 130)
-          .fill(Color(red: 0, green: 1, blue: 0, alpha: 1))
+          .background(Color(red: 0, green: 1, blue: 0, alpha: 1))
           .id("body-a")
       } header: {
         Box()
           .frame(width: 160, height: 30)
-          .fill(Color(red: 1, green: 0, blue: 0, alpha: 1))
+          .background(Color(red: 1, green: 0, blue: 0, alpha: 1))
           .id("header-a")
       }
       Section {
         Box()
           .frame(width: 160, height: 130)
-          .fill(Color(red: 1, green: 1, blue: 0, alpha: 1))
+          .background(Color(red: 1, green: 1, blue: 0, alpha: 1))
           .id("body-b")
       } header: {
         Box()
           .frame(width: 160, height: 30)
-          .fill(Color(red: 0, green: 0, blue: 1, alpha: 1))
+          .background(Color(red: 0, green: 0, blue: 1, alpha: 1))
           .id("header-b")
       }
     }
@@ -125,7 +125,7 @@ private struct ScrollViewTestView: View {
       ForEach(0..<(model.tallContent ? 8 : 1), id: \.self) { idx in
         Box()
           .frame(width: 240, height: 100)
-          .fill(
+          .background(
             idx.isMultiple(of: 2)
               ? Color(red: 0.2, green: 0.5, blue: 0.9, alpha: 1)
               : Color(red: 0.15, green: 0.35, blue: 0.7, alpha: 1)
@@ -454,7 +454,7 @@ extension SerenaUIPhase11ListScrollTests {
     let vCtrl = ListController(count: items.count, estimatedRowHeight: 36.0, viewportExtent: 240.0)
     let vHost = await SerenaAppHost.start(
       root: LazyVStack(items, controller: vCtrl, estimatedItemHeight: 36.0) { item in
-        Box().fill(Color(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)).id("v-\(item.id)")
+        Box().background(Color(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)).id("v-\(item.id)")
       }
       .frame(width: 240, height: 240),
       width: 240,
@@ -476,7 +476,7 @@ extension SerenaUIPhase11ListScrollTests {
     let hCtrl = ListController(count: items.count, estimatedRowHeight: 60.0, viewportExtent: 240.0)
     let hHost = await SerenaAppHost.start(
       root: LazyHStack(items, controller: hCtrl, estimatedItemWidth: 60.0) { item in
-        Box().fill(Color(red: 0.9, green: 0.4, blue: 0.2, alpha: 1)).id("h-\(item.id)")
+        Box().background(Color(red: 0.9, green: 0.4, blue: 0.2, alpha: 1)).id("h-\(item.id)")
       }
       .frame(width: 240, height: 80),
       width: 240,
@@ -511,7 +511,7 @@ extension SerenaUIPhase11ListScrollTests {
         estimatedRowHeight: 60.0,
         spacing: 8
       ) { item in
-        Box().fill(Color(red: 0, green: 0.85, blue: 0.1, alpha: 1)).id("g-\(item.id)")
+        Box().background(Color(red: 0, green: 0.85, blue: 0.1, alpha: 1)).id("g-\(item.id)")
       }
       .frame(width: 320, height: 240),
       width: 320,

@@ -275,6 +275,7 @@ package struct ActionRecord {
   package var onKeyDown: (@AppActor (KeyEvent) -> Bool)?
   package var onIncrement: (@AppActor () -> Void)?
   package var onDecrement: (@AppActor () -> Void)?
+  package var multiTap: MultiTapHandler?
   internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
@@ -323,7 +324,7 @@ internal struct LoweredNode {
   var explicitlyUnfocusable = false
   var focusRegistrations: [FocusBindingRegistration] = []
   var lifecycle: NodeLifecycleSpec?
-  var geometryReaderReportedRect: LayoutRect?
+  var geometryReaderReport: GeometryReaderReport?
   var geometryChangeObservers: [GeometryChangeObserver] = []
   var children: [LoweredNode]
 }

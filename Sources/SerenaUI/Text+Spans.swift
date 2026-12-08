@@ -122,20 +122,6 @@ extension Text {
     self.spans = builtSpans
   }
 
-  /// Sets an inline text color override while preserving the `Text` type for `+` concatenation.
-  public func color(_ color: Color) -> Text {
-    var copy = self
-    copy.colorOverride = color
-    return copy
-  }
-
-  /// Sets an inline font weight override while preserving the `Text` type for `+` concatenation.
-  public func weight(_ weight: FontWeight) -> Text {
-    var copy = self
-    copy.weightOverride = weight
-    return copy
-  }
-
   /// Sets bold or regular weight while preserving the `Text` type for `+` concatenation.
   public func bold(_ enabled: Bool = true) -> Text {
     var copy = self
@@ -161,7 +147,7 @@ extension Text {
   }
 
   /// Concatenates two `Text` views into a single rich `Text` node, shifting UTF-8 `TextSpan`
-  /// ranges and preserving each side's explicit inline color, weight, slant, size, and decoration.
+  /// ranges and preserving each side's explicit inline style, weight, slant, size, and decoration.
   public static func + (lhs: Text, rhs: Text) -> Text {
     let lhsBytes = lhs.content.utf8.count
     let rhsBytes = rhs.content.utf8.count
@@ -175,20 +161,23 @@ extension Text {
     )
 
     var mergedSpans: [TextSpan] = []
+    var mergedPending: [PendingStyleSpan] = []
     mergedSpans.reserveCapacity(lhs.spans.count + rhs.spans.count + 4)
     Self.appendMergedSpans(
       from: lhs,
       byteCount: lhsBytes,
       offset: 0,
       liftExplicitStyle: liftLhsExplicit,
-      into: &mergedSpans
+      into: &mergedSpans,
+      pending: &mergedPending
     )
     Self.appendMergedSpans(
       from: rhs,
       byteCount: rhsBytes,
       offset: lhsBytes,
       liftExplicitStyle: liftRhsExplicit,
-      into: &mergedSpans
+      into: &mergedSpans,
+      pending: &mergedPending
     )
 
     let inheritedFontFamily = Self.selectNonEmpty(
@@ -206,14 +195,18 @@ extension Text {
     ) { text in
       text.maxLinesOverride ?? (baseExplicitStyle == nil ? text.explicitStyle?.maxLines : nil)
     }
+    let hasExplicitLimit =
+      lhs.hasExplicitLineLimit || rhs.hasExplicitLineLimit || inheritedMaxLines != nil
 
     return Self(
       content: combinedContent,
       spans: mergedSpans,
+      pendingStyleSpans: mergedPending,
       explicitStyle: baseExplicitStyle,
       fontFamilyOverride: inheritedFontFamily,
       alignmentOverride: inheritedAlignment,
       maxLinesOverride: inheritedMaxLines,
+      hasExplicitLineLimit: hasExplicitLimit,
       provenance: lhs.provenance
     )
   }
@@ -227,12 +220,8 @@ extension Text {
     if lhsBytes == 0 && rhsBytes == 0 {
       return (lhs.explicitStyle ?? rhs.explicitStyle, false, false)
     }
-    if lhsBytes == 0 {
-      return (rhs.explicitStyle, false, false)
-    }
-    if rhsBytes == 0 {
-      return (lhs.explicitStyle, false, false)
-    }
+    if lhsBytes == 0 { return (rhs.explicitStyle, false, false) }
+    if rhsBytes == 0 { return (lhs.explicitStyle, false, false) }
     if lhs.explicitStyle == rhs.explicitStyle {
       return (lhs.explicitStyle, false, false)
     }
@@ -246,15 +235,9 @@ extension Text {
     rhsBytes: Int,
     extract: (Text) -> T?
   ) -> T? {
-    if lhsBytes > 0 && rhsBytes > 0 {
-      return extract(lhs) ?? extract(rhs)
-    }
-    if lhsBytes > 0 {
-      return extract(lhs)
-    }
-    if rhsBytes > 0 {
-      return extract(rhs)
-    }
+    if lhsBytes > 0 && rhsBytes > 0 { return extract(lhs) ?? extract(rhs) }
+    if lhsBytes > 0 { return extract(lhs) }
+    if rhsBytes > 0 { return extract(rhs) }
     return extract(lhs) ?? extract(rhs)
   }
 
@@ -263,7 +246,8 @@ extension Text {
     byteCount: Int,
     offset: Int,
     liftExplicitStyle: Bool,
-    into out: inout [TextSpan]
+    into out: inout [TextSpan],
+    pending: inout [PendingStyleSpan]
   ) {
     guard byteCount > 0 else { return }
     let fullRange = offset..<(offset + byteCount)
@@ -282,15 +266,16 @@ extension Text {
       )
     }
     let safeSize = Self.sanitizeFontSize(text.fontSizeOverride)
-    let hasOverrides =
-      text.colorOverride != nil || safeSize != nil || text.weightOverride != nil
+    let concreteColor = text.foregroundStyleOverride?.concreteColor
+    let hasInlineSpan =
+      concreteColor != nil || safeSize != nil || text.weightOverride != nil
       || text.fontStyleOverride != nil || text.underlineOverride != nil
       || text.strikethroughOverride != nil
-    if hasOverrides {
+    if hasInlineSpan {
       out.append(
         TextSpan(
           range: fullRange,
-          color: text.colorOverride,
+          color: concreteColor,
           fontSize: safeSize,
           weight: text.weightOverride,
           style: text.fontStyleOverride,
@@ -299,7 +284,16 @@ extension Text {
         )
       )
     }
+    if let fgStyle = text.foregroundStyleOverride, concreteColor == nil {
+      pending.append(PendingStyleSpan(range: fullRange, style: fgStyle))
+    }
     out.append(contentsOf: Self.clampedSpans(text.spans, byteCount: byteCount, offset: offset))
+    for item in text.pendingStyleSpans {
+      let lo = min(max(item.range.lowerBound, 0), byteCount)
+      let hi = min(max(item.range.upperBound, lo), byteCount)
+      guard lo < hi else { continue }
+      pending.append(PendingStyleSpan(range: (lo + offset)..<(hi + offset), style: item.style))
+    }
   }
 
   private static func sanitizeFontSize(_ value: Float?) -> Float? {

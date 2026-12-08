@@ -12,19 +12,20 @@ enum StudioPanes {
     let loopback = model.loopbackStatus
     let healthVariant: BadgeVariant = loopback.statusCode == 200 ? .success : .warning
 
-    return VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    return VStack(alignment: .leading, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
         IconGlyphView(.folder, size: 18, label: "Repository Explorer")
         Text("EXPLORER")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
           .fontWeight(.bold)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("studio-sidebar-heading")
         Spacer()
         Badge("\(git.changes.count)", variant: .neutral)
           .id("studio-sidebar-change-count")
       }
+      .alignSelf(.stretch)
       .padding(horizontal: theme.spacing.xs)
 
       TreeView(
@@ -37,24 +38,26 @@ enum StudioPanes {
         onToggle: { id in model.toggleTreeFolder(id: id) },
         onSelect: { id in model.selectTreeNode(id: id) }
       )
+      .alignSelf(.stretch)
       .id("studio-explorer-tree")
 
       Spacer()
 
       Card(padding: 10, elevated: false) {
-        VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xs) {
           HStack(alignment: .center, spacing: theme.spacing.xs) {
             IconGlyphView(.gitBranch, size: 18, label: "Git Branch")
             Text("Workspace Health")
-              .maxLines(1)
+              .lineLimit(1)
               .font(theme.typography.callout)
               .fontWeight(.semiBold)
-              .foregroundColor(theme.palette.foreground)
+              .foregroundStyle(theme.palette.foreground)
               .id("studio-health-title")
             Spacer()
             Badge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
               .id("studio-health-badge")
           }
+          .alignSelf(.stretch)
           ProgressBar(
             value: model.verificationProgress,
             height: 6,
@@ -63,42 +66,45 @@ enum StudioPanes {
           )
           .id("studio-health-progress")
           Text("\(git.repoName)  +\(git.totalAddedLines) -\(git.totalRemovedLines)")
-            .maxLines(1)
+            .lineLimit(1)
             .font(theme.typography.caption)
-            .foregroundColor(theme.palette.foregroundMuted)
+            .foregroundStyle(theme.palette.foregroundMuted)
             .id("studio-git-stats")
           Text(
             "NIO \(loopback.statusCode)  \(loopback.formattedLatency)"
               + "  \(git.recentCommits.count) logs"
           )
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundSubtle)
+          .foregroundStyle(theme.palette.foregroundSubtle)
           .id("studio-loopback-stats")
         }
       }
+      .alignSelf(.stretch)
       .id("studio-health-card")
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(10)
-    .fill(theme.palette.surfaceSubtle)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.surfaceSubtle)
     .id("studio-sidebar-pane")
-    .label("Studio Explorer Sidebar")
+    .accessibilityLabel("Studio Explorer Sidebar")
   }
 
   @AppActor
   static func workspace(model: StudioModel) -> StyledView {
     let theme = model.resolvedTheme(from: Environment(\.theme).wrappedValue)
-    return VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    return VStack(alignment: .leading, spacing: theme.spacing.sm) {
       Self.workspaceToolbar(model: model, theme: theme)
+        .alignSelf(.stretch)
       Self.activePaneContent(model: model, theme: theme)
+        .alignSelf(.stretch)
         .flexGrow(1)
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(theme.spacing.md)
-    .fill(theme.palette.canvas)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.canvas)
     .id("studio-workspace-pane")
-    .label("Studio Main Workspace")
+    .accessibilityLabel("Studio Main Workspace")
   }
 }
 
@@ -110,10 +116,10 @@ extension StudioPanes {
       IconGlyphView(Self.toolbarIcon(for: model.activeTab), size: 18, label: model.activeTab.title)
         .flexShrink(0)
       Text(Self.toolbarTitle(tab: model.activeTab, file: file))
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.callout)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .flexShrink(1)
         .role(.heading)
         .id("studio-workspace-title")
@@ -184,8 +190,8 @@ extension StudioPanes {
         }
         .padding(horizontal: theme.spacing.sm, vertical: 4)
         .fontSize(12)
-        .fill(theme.palette.surfaceInteractive)
-        .foregroundColor(theme.palette.foreground)
+        .background(theme.palette.surfaceInteractive)
+        .foregroundStyle(theme.palette.foreground)
         .cornerRadius(theme.radii.sm)
         .id("studio-md-stream-button")
       }
@@ -193,23 +199,23 @@ extension StudioPanes {
     case .events:
       return HStack(alignment: .center, spacing: theme.spacing.xs) {
         Text("Row #\(model.firstVisibleEventRow)")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.mono)
           .fontSize(11)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("studio-events-cursor")
         Button("25k") { model.jumpEvents(toRow: 25_000) }
           .padding(horizontal: theme.spacing.sm, vertical: 4)
           .fontSize(12)
-          .fill(theme.palette.surfaceInteractive)
-          .foregroundColor(theme.palette.foreground)
+          .background(theme.palette.surfaceInteractive)
+          .foregroundStyle(theme.palette.foreground)
           .cornerRadius(theme.radii.sm)
           .id("studio-events-mid-button")
         Button("Tail") { model.jumpEvents(toRow: StudioModel.totalEventRows - 10) }
           .padding(horizontal: theme.spacing.sm, vertical: 4)
           .fontSize(12)
-          .fill(theme.palette.accent)
-          .foregroundColor(theme.palette.foregroundOnAccent)
+          .background(theme.palette.accent)
+          .foregroundStyle(theme.palette.foregroundOnAccent)
           .cornerRadius(theme.radii.sm)
           .id("studio-events-tail-button")
       }
@@ -229,8 +235,8 @@ extension StudioPanes {
     return Button(title) { model.setDiffMode(target) }
       .padding(horizontal: 10, vertical: 4)
       .fontSize(12)
-      .fill(isActive ? theme.palette.accent : theme.palette.surfaceInteractive)
-      .foregroundColor(isActive ? theme.palette.foregroundOnAccent : theme.palette.foreground)
+      .background(isActive ? theme.palette.accent : theme.palette.surfaceInteractive)
+      .foregroundStyle(isActive ? theme.palette.foregroundOnAccent : theme.palette.foreground)
       .cornerRadius(theme.radii.sm)
       .flexShrink(0)
       .id(id)
@@ -280,7 +286,7 @@ extension StudioPanes {
         .padding(theme.spacing.md)
       }
       .frame(width: .percent(1.0), height: .points(422))
-      .fill(theme.palette.surface)
+      .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .id("studio-markdown-pane")
@@ -332,38 +338,40 @@ extension StudioPanes {
     switch column.id {
     case "seq":
       return Text("#\(entry.sequence)")
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
     case "sub":
       return Text(entry.subsystem)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
-        .foregroundColor(theme.palette.accent)
+        .foregroundStyle(theme.palette.accent)
+        .updatingStyle { _ in }
     case "state":
       let stateColor =
         entry.state == "PASS" || entry.state == "200"
         ? theme.palette.success
         : theme.palette.warning
       return Text(entry.state)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(stateColor)
+        .foregroundStyle(stateColor)
+        .updatingStyle { _ in }
     case "dur":
       return Text(entry.duration)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
-        .foregroundColor(theme.palette.foregroundSubtle)
+        .foregroundStyle(theme.palette.foregroundSubtle)
     default:
       return Text(entry.message)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.callout)
         .fontSize(12)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
     }
   }
 

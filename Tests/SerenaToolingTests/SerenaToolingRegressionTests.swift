@@ -38,7 +38,7 @@ private struct RegressionDemoView: View {
 
   var body: some View {
     let theme = Environment(\.theme).wrappedValue
-    VStack(alignment: .start, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       Button("Submit (\(model.pressCount))") {
         model.pressCount += 1
       }
@@ -49,7 +49,7 @@ private struct RegressionDemoView: View {
       .id("note-input")
     }
     .padding(theme.spacing.md)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id("regression-root")
   }
 }

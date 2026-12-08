@@ -11,7 +11,7 @@ private import SerenaText
 
 /// Multi-line scrollable text editor wired to `SerenaEdit.TextEdit` with real newline insertion,
 /// vertical caret navigation, pointer selection, clipboard support, and undo/redo.
-public struct TextEditor: PrimitiveView, ViewLowerable {
+public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   private enum Backing {
     case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
     case binding(Binding<String>)
@@ -136,9 +136,9 @@ public struct TextEditor: PrimitiveView, ViewLowerable {
     base.layout.minHeight = .points(minHeight)
     base.layout.padding = EdgeInsets(
       top: theme.spacing.sm,
-      right: theme.spacing.md,
+      leading: theme.spacing.md,
       bottom: theme.spacing.sm,
-      left: theme.spacing.md
+      trailing: theme.spacing.md
     )
     base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
     base.visual.cornerRadius = theme.radii.sm
@@ -167,7 +167,8 @@ public struct TextEditor: PrimitiveView, ViewLowerable {
     textStyle.color =
       showingPlaceholder
       ? theme.palette.foregroundSubtle
-      : (patch.textColor ?? theme.palette.foreground)
+      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
+        ?? patch.textColor ?? theme.palette.foreground)
     if let size = patch.fontSize { textStyle.fontSize = size }
     if let weight = patch.fontWeight { textStyle.weight = weight }
     let effectiveFontSize = max(textStyle.fontSize, 1.0)
@@ -220,7 +221,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable {
 
 /// Single-line password input masking displayed and semantic values with `"•"` bullets while
 /// blocking clipboard copy/cut shortcuts (`isSecure: true`).
-public struct SecureField: PrimitiveView, ViewLowerable {
+public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
   private enum Backing {
     case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
     case binding(Binding<String>)
@@ -337,9 +338,9 @@ public struct SecureField: PrimitiveView, ViewLowerable {
     base.layout.minHeight = .points(36)
     base.layout.padding = EdgeInsets(
       top: theme.spacing.sm,
-      right: theme.spacing.md,
+      leading: theme.spacing.md,
       bottom: theme.spacing.sm,
-      left: theme.spacing.md
+      trailing: theme.spacing.md
     )
     base.visual.background = disabled ? theme.palette.surfaceSubtle : theme.palette.surface
     base.visual.cornerRadius = theme.radii.sm
@@ -366,7 +367,8 @@ public struct SecureField: PrimitiveView, ViewLowerable {
     textStyle.color =
       showingPlaceholder
       ? theme.palette.foregroundSubtle
-      : (patch.textColor ?? theme.palette.foreground)
+      : (patch.foregroundStyle?.resolve(in: session.environment).primaryColor
+        ?? patch.textColor ?? theme.palette.foreground)
     if let size = patch.fontSize { textStyle.fontSize = size }
     if let weight = patch.fontWeight { textStyle.weight = weight }
     return session.makeLeafNode(
@@ -521,12 +523,8 @@ extension View {
   }
 
   internal func optionSemantics(
-    role: SemanticRole,
-    label: String,
-    selected: Bool,
-    disabled: Bool,
-    index: Int,
-    count: Int,
+    role: SemanticRole, label: String, selected: Bool, disabled: Bool,
+    index: Int, count: Int,
     onPress: @escaping @AppActor () -> Void,
     onKeyDown: @escaping @AppActor (KeyEvent) -> Bool
   ) -> StyledView {

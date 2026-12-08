@@ -27,13 +27,13 @@ private struct GeometryConvergenceView: View {
   let recorder: GeometryRecorder
 
   var body: some View {
-    VStack(alignment: .start, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       Box {
         GeometryReader { proxy in
           recorder.reportedSizes.append(proxy.size)
           return Box()
             .frame(width: proxy.size.x * 0.5, height: proxy.size.y * 0.5)
-            .fill(.srgb(red: 0.2, green: 0.6, blue: 1.0))
+            .background(.srgb(red: 0.2, green: 0.6, blue: 1.0))
             .id("half-child")
         }
         .id("geo-reader")
@@ -43,7 +43,7 @@ private struct GeometryConvergenceView: View {
 
       Box()
         .frame(width: model.boxWidth, height: model.boxHeight)
-        .onGeometryChange(for: Float.self, of: \.width) { oldVal, newVal in
+        .onGeometryChange(for: Float.self, of: \.size.x) { oldVal, newVal in
           recorder.widthChanges.append((old: oldVal, new: newVal))
         }
         .id("geo-observed-box")
@@ -59,16 +59,16 @@ private struct StackingGPUView: View {
   let onFrontPress: @AppActor () -> Void
 
   var body: some View {
-    HStack(alignment: .start, spacing: 16) {
+    HStack(alignment: .top, spacing: 16) {
       // 1. Background behind foreground, non-expanding despite oversized background box.
       Box()
         .frame(width: 80, height: 60)
-        .fill(Color(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0))
+        .background(Color(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0))
         .id("bg-fg")
         .background(alignment: .center) {
           Box()
             .frame(width: 140, height: 120)
-            .fill(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
+            .background(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
             .id("bg-layer")
         }
         .id("bg-host")
@@ -76,12 +76,12 @@ private struct StackingGPUView: View {
       // 2. Overlay in front of foreground at .topTrailing alignment.
       Box()
         .frame(width: 80, height: 60)
-        .fill(Color(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0))
+        .background(Color(red: 0.0, green: 1.0, blue: 0.0, alpha: 1.0))
         .id("ov-fg")
         .overlay(alignment: .topTrailing) {
           Box()
             .frame(width: 24, height: 24)
-            .fill(Color(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0))
+            .background(Color(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0))
             .id("ov-badge")
         }
         .id("ov-host")
@@ -90,13 +90,13 @@ private struct StackingGPUView: View {
       ZStack {
         Box()
           .frame(width: 70, height: 60)
-          .fill(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
+          .background(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
           .zIndex(10)
           .onPress { onFrontPress() }
           .id("z-promoted")
         Box()
           .frame(width: 70, height: 60)
-          .fill(Color(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0))
+          .background(Color(red: 0.0, green: 0.0, blue: 1.0, alpha: 1.0))
           .zIndex(1)
           .onPress { onBackPress() }
           .id("z-lower")
@@ -105,7 +105,7 @@ private struct StackingGPUView: View {
       .id("z-host")
     }
     .padding(12)
-    .fill(.black)
+    .background(.black)
   }
 }
 
@@ -113,7 +113,7 @@ private struct LayoutModifiersView: View {
   let safeInsets: EdgeInsets
 
   var body: some View {
-    VStack(alignment: .start, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 0) {
         Box()
           .frame(width: 140, height: 24)
@@ -142,7 +142,7 @@ private struct LayoutModifiersView: View {
           .frame(width: 40, height: 20)
           .id("safe-inner")
       }
-      .safeAreaPadding(EdgeInsets(top: 4, right: 6, bottom: 4, left: 6))
+      .safeAreaPadding(EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
       .clipped()
       .id("safe-box")
     }
@@ -174,7 +174,7 @@ struct SerenaUIPhase11LayoutTests {
         Text("Third").id("g-3")
         Text("Fourth").id("g-4")
       }
-      .foregroundColor(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
+      .foregroundStyle(Color(red: 1.0, green: 0.0, blue: 0.0, alpha: 1.0))
     }
     .id("group-root")
 
@@ -299,7 +299,8 @@ struct SerenaUIPhase11LayoutTests {
   @AppActor
   func layoutModifiersAndWaveAStylePatchHooks() async throws {
     let host = await SerenaAppHost.start(
-      root: LayoutModifiersView(safeInsets: EdgeInsets(top: 10, right: 8, bottom: 12, left: 8)),
+      root: LayoutModifiersView(
+        safeInsets: EdgeInsets(top: 10, leading: 8, bottom: 12, trailing: 8)),
       width: 340,
       height: 180
     )

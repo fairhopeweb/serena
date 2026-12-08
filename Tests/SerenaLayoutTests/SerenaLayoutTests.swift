@@ -41,7 +41,7 @@ struct SerenaLayoutTests {
     #expect(LayoutRect.zero == LayoutRect(x: 0, y: 0, width: 0, height: 0))
 
     let insets = EdgeInsets.all(6)
-    #expect(insets == EdgeInsets(top: 6, right: 6, bottom: 6, left: 6))
+    #expect(insets == EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6))
     #expect(EdgeInsets.zero == EdgeInsets())
 
     let rowStyle = CompactStyle(direction: .row, gap: 12)
@@ -83,7 +83,7 @@ struct SerenaLayoutTests {
     )
     let a = store.addNode(
       style: CompactStyle(
-        margin: EdgeInsets(top: 0, right: 0, bottom: 0, left: 0),
+        margin: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0),
         width: .points(60),
         height: .points(40),
         flexShrink: 0
@@ -120,7 +120,7 @@ struct SerenaLayoutTests {
     )
     let s2 = store.addNode(
       style: CompactStyle(
-        margin: EdgeInsets(top: 10, right: 0, bottom: 10, left: 0),
+        margin: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0),
         height: .points(100),
         flexShrink: 1
       )
@@ -338,7 +338,7 @@ struct SerenaLayoutTests {
     let block = store.addNode(
       style: CompactStyle(
         display: .block,
-        padding: EdgeInsets(top: 10, right: 12, bottom: 10, left: 12),
+        padding: EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12),
         width: .points(224)
       )
     )
@@ -346,7 +346,7 @@ struct SerenaLayoutTests {
     let video = store.addNode(style: CompactStyle(aspectRatio: 2.0))
     let caption = store.addNode(
       style: CompactStyle(
-        margin: EdgeInsets(top: 8, right: 0, bottom: 0, left: 0),
+        margin: EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0),
         height: .points(24)
       )
     )

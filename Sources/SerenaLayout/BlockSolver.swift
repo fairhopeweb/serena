@@ -62,8 +62,8 @@ extension LayoutStore {
   ) -> ResolvedBox {
     let padding = LayoutSanitize.finiteEdgesNonNegative(style.padding)
     let border = LayoutSanitize.finiteEdgesNonNegative(style.border)
-    let insetLeft = padding.left + border.left
-    let insetRight = padding.right + border.right
+    let insetLeft = padding.leading + border.leading
+    let insetRight = padding.trailing + border.trailing
     let insetTop = padding.top + border.top
     let insetBottom = padding.bottom + border.bottom
     let insetH = insetLeft + insetRight
@@ -293,7 +293,7 @@ extension LayoutStore {
 
       if input.runMode == .performLayout {
         let rect = LayoutRect(
-          x: box.insetLeft + margin.left,
+          x: box.insetLeft + margin.leading,
           y: cursorY + margin.top,
           width: childResult.size.x,
           height: childResult.size.y
@@ -304,7 +304,7 @@ extension LayoutStore {
       }
 
       cursorY += margin.top + childResult.size.y + margin.bottom
-      maxChildW = max(maxChildW, margin.left + childResult.size.x + margin.right)
+      maxChildW = max(maxChildW, margin.leading + childResult.size.x + margin.trailing)
     }
 
     let contentW = maxChildW + box.insetH
@@ -340,11 +340,11 @@ extension LayoutStore {
   ) {
     let parentBorder = LayoutSanitize.finiteEdgesNonNegative(parentStyle.border)
     let parentPadding = LayoutSanitize.finiteEdgesNonNegative(parentStyle.padding)
-    let cbX = parentBorder.left
+    let cbX = parentBorder.leading
     let cbY = parentBorder.top
     let cbW = max(0, parentSize.x - parentBorder.horizontal)
     let cbH = max(0, parentSize.y - parentBorder.vertical)
-    let staticX = parentBorder.left + parentPadding.left
+    let staticX = parentBorder.leading + parentPadding.leading
     let staticY = parentBorder.top + parentPadding.top
 
     let childStart = Int(slots[parentIdx].childStart)
@@ -365,8 +365,8 @@ extension LayoutStore {
       let top = childStyle.insets.top
       let bottom = childStyle.insets.bottom
       let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-      let mL = margin.left
-      let mR = margin.right
+      let mL = margin.leading
+      let mR = margin.trailing
       let mT = margin.top
       let mB = margin.bottom
 

@@ -34,15 +34,15 @@ private struct ProbeSceneView: View {
 
   var body: some View {
     let schemeLabel = theme.colorScheme == .dark ? "dark" : "light"
-    VStack(alignment: .start, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       Text("\(title)|scheme=\(schemeLabel)|badge=\(badge)|rm=\(reducedMotion)")
         .font(theme.typography.headline)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .id("probe-summary")
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(theme.spacing.md)
-    .fill(theme.palette.canvas)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.canvas)
     .id("probe-root")
   }
 }

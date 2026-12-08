@@ -112,6 +112,16 @@ extension LoweringSession {
     if f.contains(.canvasPrimitives) {
       descriptor.visual.canvasPrimitives = overlay.visual.canvasPrimitives
     }
+    if f.contains(.offset) { descriptor.visual.offset = overlay.visual.offset }
+    if f.contains(.allowsHitTesting) {
+      descriptor.visual.allowsHitTesting = overlay.visual.allowsHitTesting
+    }
+    if f.contains(.isVisuallyHidden) {
+      descriptor.visual.isVisuallyHidden = overlay.visual.isVisuallyHidden
+    }
+    if f.contains(.contentShapeRect) {
+      descriptor.visual.contentShapeRect = overlay.visual.contentShapeRect
+    }
     if f.contains(.motion) { descriptor.motion = overlay.motion }
     if f.contains(.transition) { descriptor.transition = overlay.transition }
     if f.contains(.scroll) {
@@ -142,15 +152,7 @@ extension LoweringSession {
     to updated: inout LoweredNode
   ) {
     let f = overlay.assigned
-    if f.contains(.id) {
-      updated.descriptor.key = overlay.id
-      updated.semantic.key = overlay.id
-      updated.action?.key = overlay.id
-    }
-    if f.contains(.role), let role = overlay.role {
-      updated.descriptor.role = role.jsonName
-      updated.semantic.role = role
-    }
+    applySemanticIdentityAndTraits(overlay, fields: f, to: &updated)
     if f.contains(.label) {
       updated.descriptor.label = overlay.label
       updated.semantic.label = overlay.label
@@ -171,13 +173,16 @@ extension LoweringSession {
     if f.contains(.modal) {
       setState(.modal, enabled: overlay.modal, in: &updated.semantic.states)
     }
-    if f.contains(.hidden) {
-      setState(.hidden, enabled: overlay.hidden, in: &updated.semantic.states)
-      if overlay.hidden {
-        updated.descriptor.style.display = .none
-      }
+    if f.contains(.collapsed) {
+      setState(.hidden, enabled: overlay.collapsed, in: &updated.semantic.states)
+      if overlay.collapsed { updated.descriptor.style.display = .none }
     }
-    if f.contains(.display) && overlay.layout.display == .none {
+    if f.contains(.accessibilityHidden) {
+      setState(.hidden, enabled: overlay.accessibilityHidden, in: &updated.semantic.states)
+    }
+    if (f.contains(.isVisuallyHidden) && overlay.visual.isVisuallyHidden)
+      || (f.contains(.display) && overlay.layout.display == .none)
+    {
       updated.semantic.states.insert(.hidden)
     }
     if f.contains(.liveRegion) { updated.semantic.liveRegion = overlay.liveRegion }
@@ -186,25 +191,67 @@ extension LoweringSession {
     if f.contains(.textSelection) { updated.semantic.textSelection = overlay.textSelection }
   }
 
+  private static func applySemanticIdentityAndTraits(
+    _ overlay: StylePatch,
+    fields f: StylePatchFields,
+    to updated: inout LoweredNode
+  ) {
+    if f.contains(.id) {
+      updated.descriptor.key = overlay.id
+      if updated.semantic.key == nil { updated.semantic.key = overlay.id }
+      updated.action?.key = updated.semantic.key
+    }
+    if f.contains(.accessibilityIdentifier) {
+      updated.semantic.key = overlay.accessibilityIdentifier
+      if updated.descriptor.key == nil {
+        updated.descriptor.key = overlay.accessibilityIdentifier
+      }
+      updated.action?.key = overlay.accessibilityIdentifier
+    }
+    if f.contains(.role), let role = overlay.role {
+      updated.descriptor.role = role.jsonName
+      updated.semantic.role = role
+    } else if f.contains(.accessibilityTraits),
+      let traitRole = overlay.accessibilityTraits.semanticRole
+    {
+      updated.descriptor.role = traitRole.jsonName
+      updated.semantic.role = traitRole
+    }
+    if f.contains(.accessibilityTraits) {
+      if overlay.accessibilityTraits.contains(.isSelected) {
+        updated.semantic.states.insert(.selected)
+      }
+      if overlay.accessibilityTraits.contains(.isModal) {
+        updated.semantic.states.insert(.modal)
+      }
+      if overlay.accessibilityTraits.contains(.updatesFrequently)
+        && updated.semantic.liveRegion == .off
+      {
+        updated.semantic.liveRegion = .polite
+      }
+    }
+  }
+
   private static func applyActionOverlay(
     _ overlay: StylePatch,
     to updated: inout LoweredNode
   ) {
     let f = overlay.assigned
     let touchesAction =
-      f.contains(.onPress) || f.contains(.onHover) || f.contains(.onTextChange)
-      || f.contains(.scroll) || f.contains(.onPointer) || f.contains(.onKeyDown)
-      || f.contains(.onIncrement) || f.contains(.onDecrement)
+      f.contains(.onPress) || f.contains(.multiTap) || f.contains(.onHover)
+      || f.contains(.onTextChange) || f.contains(.scroll) || f.contains(.onPointer)
+      || f.contains(.onKeyDown) || f.contains(.onIncrement) || f.contains(.onDecrement)
     if touchesAction {
       var record =
         updated.action
         ?? ActionRecord(
           nodeID: updated.descriptor.id,
-          key: updated.descriptor.key,
+          key: updated.semantic.key ?? updated.descriptor.key,
           disabled: updated.semantic.states.contains(.disabled),
           scrollEnabled: updated.descriptor.scrollEnabled
         )
       if f.contains(.onPress) { record.onPress = overlay.onPress }
+      if f.contains(.multiTap) { record.multiTap = overlay.multiTap }
       if f.contains(.onHover) { record.onHover = overlay.onHover }
       if f.contains(.onTextChange) { record.onTextChange = overlay.onTextChange }
       if f.contains(.scroll) { record.scrollEnabled = overlay.scrollEnabled }
@@ -213,12 +260,12 @@ extension LoweringSession {
       if f.contains(.onIncrement) { record.onIncrement = overlay.onIncrement }
       if f.contains(.onDecrement) { record.onDecrement = overlay.onDecrement }
       record.disabled = updated.semantic.states.contains(.disabled)
-      record.key = updated.descriptor.key
+      record.key = updated.semantic.key ?? updated.descriptor.key
       let hasActiveBehavior =
-        record.onPress != nil || record.onHover != nil || record.onTextChange != nil
-        || record.onPointer != nil || record.onKeyDown != nil || record.onIncrement != nil
-        || record.onDecrement != nil || record.scrollEnabled || record.textFieldBinding != nil
-        || record.onVirtualScroll != nil
+        record.onPress != nil || record.multiTap != nil || record.onHover != nil
+        || record.onTextChange != nil || record.onPointer != nil || record.onKeyDown != nil
+        || record.onIncrement != nil || record.onDecrement != nil || record.scrollEnabled
+        || record.textFieldBinding != nil || record.onVirtualScroll != nil
       updated.action = hasActiveBehavior ? record : nil
     }
     synchronizeSupportedActions(for: &updated)
@@ -229,11 +276,12 @@ extension LoweringSession {
     let action = updated.action
     let isInteractive =
       updated.semantic.states.contains(.focusable) || !updated.focusRegistrations.isEmpty
-      || action?.onPress != nil || action?.onHover != nil || action?.onTextChange != nil
-      || action?.onPointer != nil || action?.onKeyDown != nil || action?.onIncrement != nil
-      || action?.onDecrement != nil || action?.textFieldBinding != nil || role == .button
-      || role == .switchControl || role == .textField || role == .multilineTextField
-      || role == .slider || role == .checkbox || role == .radio || role == .link
+      || action?.onPress != nil || action?.multiTap != nil || action?.onHover != nil
+      || action?.onTextChange != nil || action?.onPointer != nil || action?.onKeyDown != nil
+      || action?.onIncrement != nil || action?.onDecrement != nil
+      || action?.textFieldBinding != nil || role == .button || role == .switchControl
+      || role == .textField || role == .multilineTextField || role == .slider
+      || role == .checkbox || role == .radio || role == .link
     guard isInteractive else {
       return
     }
@@ -246,7 +294,7 @@ extension LoweringSession {
   internal static func synchronizeSupportedActions(for node: inout LoweredNode) {
     let isDisabled = node.semantic.states.contains(.disabled)
     let isFocusable = node.semantic.states.contains(.focusable)
-    let hasPress = node.action?.onPress != nil
+    let hasPress = node.action?.onPress != nil || node.action?.multiTap != nil
     let isTextEditable =
       node.action?.textFieldBinding != nil
       || node.semantic.role == .textField

@@ -76,6 +76,18 @@ public struct NodeVisual: Sendable, Equatable {
     }
   }
   public var stickyPin: StickyPinSpec?
+  public var offset: SIMD2<Float> {
+    didSet {
+      let x = offset.x.isFinite ? offset.x : 0
+      let y = offset.y.isFinite ? offset.y : 0
+      if offset.x != x || offset.y != y {
+        offset = SIMD2(x, y)
+      }
+    }
+  }
+  public var allowsHitTesting: Bool
+  public var isVisuallyHidden: Bool
+  public var contentShapeRect: Bool
 
   public static let empty = Self()
 
@@ -100,7 +112,11 @@ public struct NodeVisual: Sendable, Equatable {
     liveOffset: Live<SIMD2<Float>>? = nil,
     canvasPrimitives: [CanvasPrimitive] = [],
     zIndex: Float = 0.0,
-    stickyPin: StickyPinSpec? = nil
+    stickyPin: StickyPinSpec? = nil,
+    offset: SIMD2<Float> = .zero,
+    allowsHitTesting: Bool = true,
+    isVisuallyHidden: Bool = false,
+    contentShapeRect: Bool = false
   ) {
     self.background = background
     self.gradient = gradient
@@ -136,6 +152,25 @@ public struct NodeVisual: Sendable, Equatable {
     self.canvasPrimitives = canvasPrimitives
     self.zIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
     self.stickyPin = stickyPin
+    self.offset = SIMD2(
+      offset.x.isFinite ? offset.x : 0,
+      offset.y.isFinite ? offset.y : 0
+    )
+    self.allowsHitTesting = allowsHitTesting
+    self.isVisuallyHidden = isVisuallyHidden
+    self.contentShapeRect = contentShapeRect
+  }
+
+  /// Combined finite static `offset` + `liveOffset` translation in logical points.
+  internal var combinedOffset: SIMD2<Float> {
+    let sx = offset.x.isFinite ? offset.x : 0
+    let sy = offset.y.isFinite ? offset.y : 0
+    let live = liveOffset?.value ?? .zero
+    let lx = live.x.isFinite ? live.x : 0
+    let ly = live.y.isFinite ? live.y : 0
+    let ox = sx + lx
+    let oy = sy + ly
+    return SIMD2(ox.isFinite ? ox : 0, oy.isFinite ? oy : 0)
   }
 
   /// Convenience accessor for uniform corner radii.
@@ -173,6 +208,10 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.canvasPrimitives == rhs.canvasPrimitives
       && lhs.zIndex == rhs.zIndex
       && lhs.stickyPin == rhs.stickyPin
+      && lhs.offset == rhs.offset
+      && lhs.allowsHitTesting == rhs.allowsHitTesting
+      && lhs.isVisuallyHidden == rhs.isVisuallyHidden
+      && lhs.contentShapeRect == rhs.contentShapeRect
   }
 }
 

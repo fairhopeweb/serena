@@ -84,11 +84,11 @@ private struct DecoupledMotionView: View {
       )
       model.stallObservedFrames.withLock { $0 = span }
     }
-    return VStack(alignment: .start, spacing: 8) {
+    return VStack(alignment: .leading, spacing: 8) {
       Text("Tick: \(model.tick)").id("tick-label")
       Spacer()
         .frame(width: model.expanded ? 220 : 40, height: 32)
-        .fill(Color(red: 0.2, green: 0.4, blue: 0.9, alpha: 1.0))
+        .background(Color(red: 0.2, green: 0.4, blue: 0.9, alpha: 1.0))
         .motion(Spring(duration: 3.0, bounce: 0.45))
         .id("spring-box")
     }
@@ -111,10 +111,10 @@ private struct LiveBindingView: View {
 
   var body: some View {
     let _ = model.bodyEvaluations.withLock { $0 += 1 }
-    return VStack(alignment: .start, spacing: 8) {
+    return VStack(alignment: .leading, spacing: 8) {
       Text(model.label).id("live-title")
       Spacer().frame(width: 80, height: 40)
-        .fill(Color(red: 0.2, green: 0.8, blue: 0.3, alpha: 1.0))
+        .background(Color(red: 0.2, green: 0.8, blue: 0.3, alpha: 1.0))
         .liveOpacity(liveOpacity).liveOffset(liveOffset).id("live-target")
     }.padding(12).id("live-binding-root")
   }

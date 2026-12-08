@@ -65,11 +65,11 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
     let current = selection.wrappedValue
     let opts = options
     let sel = selection
-    return VStack(alignment: .start, spacing: gap) {
+    return VStack(alignment: .leading, spacing: gap) {
       if let title {
         Text(title)
           .font(theme.typography.callout)
-          .color(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+          .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
       }
       ForEach(Array(opts.enumerated()), id: \.offset) { pair in
         Self.optionRow(
@@ -119,7 +119,7 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
     if isSelected { prims.append(.circle(center: center, radius: r * 0.44, fill: activeColor)) }
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
       Box().frame(width: diameter, height: diameter).flexShrink(0).canvasPrimitives(prims)
-      Text(option.label).color(
+      Text(option.label).foregroundStyle(
         isDisabled ? theme.palette.foregroundSubtle : theme.palette.foreground
       )
     }
@@ -254,11 +254,11 @@ public struct Picker<Selection: Hashable & Sendable>: PrimitiveView, ViewLowerab
         overlayPatch: overlayPatch
       )
     case .inline:
-      let list = VStack(alignment: .stretch, spacing: 2) {
+      let list = VStack(alignment: .leading, spacing: 2) {
         optionListContent(disabled: disabled, onSelect: nil, onEscape: nil, theme: theme)
       }
       .padding(4)
-      .fill(theme.palette.surface)
+      .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .controlSemantics(role: .list, label: title, disabled: disabled)
@@ -285,10 +285,10 @@ public struct Picker<Selection: Hashable & Sendable>: PrimitiveView, ViewLowerab
         let bg = on ? (off ? theme.palette.foregroundSubtle : theme.palette.accent) : .clear
         Text(opt.label)
           .font(theme.typography.callout)
-          .weight(on ? .semiBold : .medium)
-          .color(fg)
+          .fontWeight(on ? .semiBold : .medium)
+          .foregroundStyle(fg)
           .padding(horizontal: 12, vertical: 6)
-          .fill(bg)
+          .background(bg)
           .cornerRadius(theme.radii.sm)
           .optionSemantics(
             role: .tab,
@@ -310,7 +310,7 @@ public struct Picker<Selection: Hashable & Sendable>: PrimitiveView, ViewLowerab
       }
     }
     .padding(3)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .controlSemantics(role: .tabList, label: title, disabled: disabled)
@@ -339,14 +339,17 @@ extension Picker {
           .line(from: SIMD2(2, 7.5), to: SIMD2(5.5, 11), width: 1.8, color: c),
           .line(from: SIMD2(5.5, 11), to: SIMD2(12, 3.5), width: 1.8, color: c),
         ] : []
-      HStack(alignment: .center, justify: .spaceBetween, spacing: theme.spacing.sm) {
-        Text(opt.label).color(off ? theme.palette.foregroundSubtle : theme.palette.foreground)
+      HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
+        Text(opt.label).foregroundStyle(
+          off ? theme.palette.foregroundSubtle : theme.palette.foreground
+        )
         Box().frame(width: 14, height: 14).flexShrink(0).canvasPrimitives(checkPrims)
       }
+      .alignSelf(.stretch)
       .padding(horizontal: 10, vertical: 6)
       .frame(minHeight: 30)
       .flexShrink(0)
-      .fill(on ? theme.palette.accentSubtle : .clear)
+      .background(on ? theme.palette.accentSubtle : .clear)
       .cornerRadius(theme.radii.sm)
       .optionSemantics(
         role: .menuItem,
@@ -389,10 +392,14 @@ extension Picker {
       cache: session.cache,
       createIfMissing: session.isCommit
     )
-    let isHidden =
-      (overlayPatch?.assigned.contains(.hidden) == true && overlayPatch?.hidden == true)
+    let isCollapsed =
+      (overlayPatch?.assigned.contains(.collapsed) == true && overlayPatch?.collapsed == true)
       || (overlayPatch?.assigned.contains(.display) == true
         && overlayPatch?.layout.display == DisplayMode.none)
+    let isVisuallyHidden =
+      overlayPatch?.assigned.contains(.isVisuallyHidden) == true
+      && overlayPatch?.visual.isVisuallyHidden == true
+    let isHidden = isCollapsed || isVisuallyHidden
     let isOpen = !disabled && !isHidden && expansion.wrappedValue
     var fgNodes = session.lowerView(
       menuTriggerView(isOpen: isOpen, disabled: disabled, expansion: expansion, theme: theme),
@@ -420,9 +427,13 @@ extension Picker {
       wrapperPatch.visual.zIndex = 1_000
       wrapperPatch.assigned.insert(.zIndex)
     }
-    if isHidden {
-      wrapperPatch.hidden = true
-      wrapperPatch.assigned.insert(.hidden)
+    if isCollapsed {
+      wrapperPatch.collapsed = true
+      wrapperPatch.assigned.insert(.collapsed)
+    } else if isVisuallyHidden {
+      wrapperPatch.visual.isVisuallyHidden = true
+      wrapperPatch.accessibilityHidden = true
+      wrapperPatch.assigned.formUnion([.isVisuallyHidden, .accessibilityHidden])
     }
     BackgroundLayerView<EmptyView, EmptyView>.adoptForegroundBounds(
       from: &fgNodes,
@@ -447,10 +458,7 @@ extension Picker {
 
   @AppActor
   private func menuTriggerView(
-    isOpen: Bool,
-    disabled: Bool,
-    expansion: Binding<Bool>,
-    theme: Theme
+    isOpen: Bool, disabled: Bool, expansion: Binding<Bool>, theme: Theme
   ) -> some View {
     let current = selection.wrappedValue
     let currentLabel = options.first { $0.value == current }?.label ?? title ?? ""
@@ -459,21 +467,18 @@ extension Picker {
     let y1: Float = isOpen ? 4 : 8
     let pressAction: (@AppActor () -> Void)? =
       disabled ? nil : { @AppActor in expansion.wrappedValue.toggle() }
-    return HStack(alignment: .center, justify: .spaceBetween, spacing: theme.spacing.sm) {
-      Text(currentLabel).color(
+    return HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
+      Text(currentLabel).foregroundStyle(
         disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
       )
-      Box()
-        .frame(width: 12, height: 12)
-        .flexShrink(0)
-        .canvasPrimitives([
-          .line(from: SIMD2(2, y0), to: SIMD2(6, y1), width: 1.6, color: chevronColor),
-          .line(from: SIMD2(6, y1), to: SIMD2(10, y0), width: 1.6, color: chevronColor),
-        ])
+      Box().frame(width: 12, height: 12).flexShrink(0).canvasPrimitives([
+        .line(from: SIMD2(2, y0), to: SIMD2(6, y1), width: 1.6, color: chevronColor),
+        .line(from: SIMD2(6, y1), to: SIMD2(10, y0), width: 1.6, color: chevronColor),
+      ])
     }
+    .padding(top: 7, leading: 12, bottom: 7, trailing: 10)
     .frame(minWidth: 140)
-    .padding(top: 7, right: 10, bottom: 7, left: 12)
-    .fill(disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
+    .background(disabled ? theme.palette.surfaceSubtle : theme.palette.surface)
     .border(isOpen ? theme.palette.focusRing : theme.palette.border, width: isOpen ? 2 : 1)
     .cornerRadius(theme.radii.sm)
     .controlSemantics(
@@ -502,14 +507,14 @@ extension Picker {
     theme: Theme
   ) -> some View {
     let dismiss: @AppActor () -> Void = { expansion.wrappedValue = false }
-    return VStack(alignment: .stretch, spacing: 2) {
+    return VStack(alignment: .leading, spacing: 2) {
       optionListContent(disabled: false, onSelect: dismiss, onEscape: dismiss, theme: theme)
     }
     .position(.absolute, insets: PositionInsets(top: (measured?.height ?? 34) + 4, left: 0))
+    .padding(4)
     .frame(minWidth: max(measured?.width ?? 140, 140))
     .flexShrink(0)
-    .padding(4)
-    .fill(theme.palette.surfaceElevated)
+    .background(theme.palette.surfaceElevated)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .elevation(theme.elevation.md)
@@ -530,9 +535,7 @@ extension Picker {
 
   @AppActor
   private func resolveExpansion(
-    nodeID: NodeID,
-    cache: SubtreeCacheStore,
-    createIfMissing: Bool
+    nodeID: NodeID, cache: SubtreeCacheStore, createIfMissing: Bool
   ) -> Binding<Bool> {
     switch expansionSource {
     case .binding(let b): return b

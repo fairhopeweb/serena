@@ -20,7 +20,8 @@ extension AppSession {
       return SIMD2(rect.x, rect.y)
     }
     let insetX =
-      Self.finiteNonNegative(style.padding.left) + Self.finiteNonNegative(style.border.left)
+      Self.finiteNonNegative(style.padding.leading)
+      + Self.finiteNonNegative(style.border.leading)
     let insetY =
       Self.finiteNonNegative(style.padding.top) + Self.finiteNonNegative(style.border.top)
     return SIMD2(rect.x + insetX, rect.y + insetY)
@@ -92,10 +93,10 @@ extension AppSession {
     let horizontalInset: Float
     if let layoutID = layoutNodeID(for: nodeID), let style = layoutStore.style(of: layoutID) {
       horizontalInset =
-        Self.finiteNonNegative(style.padding.left)
-        + Self.finiteNonNegative(style.padding.right)
-        + Self.finiteNonNegative(style.border.left)
-        + Self.finiteNonNegative(style.border.right)
+        Self.finiteNonNegative(style.padding.leading)
+        + Self.finiteNonNegative(style.padding.trailing)
+        + Self.finiteNonNegative(style.border.leading)
+        + Self.finiteNonNegative(style.border.trailing)
     } else {
       horizontalInset = 0
     }

@@ -161,29 +161,31 @@ public struct SplitDiffView: View {
       lineHeightMultiple: 1.25
     )
 
-    VStack(alignment: .stretch, spacing: 0) {
+    VStack(alignment: .leading, spacing: 0) {
       if let title, !title.isEmpty {
         HStack(alignment: .center, spacing: theme.spacing.sm) {
           Text(title)
             .font(theme.typography.callout)
             .fontWeight(.semiBold)
-            .foregroundColor(theme.palette.foreground)
+            .foregroundStyle(theme.palette.foreground)
           Spacer()
           Badge(mode == .split ? "Split" : "Unified", variant: .neutral)
         }
+        .alignSelf(.stretch)
         .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-        .fill(theme.palette.surfaceSubtle)
+        .background(theme.palette.surfaceSubtle)
         Divider()
       }
 
       diffRowsView(theme: theme, syntax: syntax, monoStyle: monoStyle, prefix: prefix)
+        .alignSelf(.stretch)
     }
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .clipToBounds(true)
     .role(.group)
-    .label(title ?? "Diff Viewer")
+    .accessibilityLabel(title ?? "Diff Viewer")
   }
 
   @AppActor
@@ -233,7 +235,7 @@ public struct SplitDiffView: View {
       )
       .updatingStyle { _ in }
     }
-    return VStack(alignment: .stretch, spacing: 0) {
+    return VStack(alignment: .leading, spacing: 0) {
       ForEach(0..<count, id: \.self) { idx in
         rowBuilder(idx)
       }
@@ -252,12 +254,12 @@ public struct SplitDiffView: View {
     if line.kind == .hunkHeader {
       return Text(line.text)
         .font(monoStyle)
-        .maxLines(1)
+        .lineLimit(1)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.accent)
+        .foregroundStyle(theme.palette.accent)
         .padding(horizontal: theme.spacing.md, vertical: 2)
         .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-        .fill(theme.palette.accentSubtle)
+        .background(theme.palette.accentSubtle)
         .id(key)
     }
 
@@ -271,24 +273,24 @@ public struct SplitDiffView: View {
     return HStack(alignment: .center, spacing: 0) {
       Text(oldLabel)
         .font(monoStyle)
-        .textAlignment(.trailing)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foregroundSubtle)
-        .frame(width: 38)
-        .padding(right: 6)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .padding(.trailing, 6)
+        .frame(width: 38, alignment: .trailing)
         .flexShrink(0)
       Text(newLabel)
         .font(monoStyle)
-        .textAlignment(.trailing)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foregroundSubtle)
-        .frame(width: 38)
-        .padding(right: 6)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .padding(.trailing, 6)
+        .frame(width: 38, alignment: .trailing)
         .flexShrink(0)
       Text(marker)
         .font(monoStyle)
         .fontWeight(.bold)
-        .foregroundColor(markerColor)
+        .foregroundStyle(markerColor)
         .frame(width: 16)
         .flexShrink(0)
       CodeView.tokenStrip(tokens: tokens, monoStyle: monoStyle, syntax: syntax)
@@ -296,7 +298,7 @@ public struct SplitDiffView: View {
     }
     .padding(horizontal: theme.spacing.xs)
     .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-    .fill(bg)
+    .background(bg)
     .id(key)
   }
 
@@ -311,16 +313,16 @@ public struct SplitDiffView: View {
     if let hunk = row.hunkHeader {
       return Text(hunk)
         .font(monoStyle)
-        .maxLines(1)
+        .lineLimit(1)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.accent)
+        .foregroundStyle(theme.palette.accent)
         .padding(horizontal: theme.spacing.md, vertical: 2)
         .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-        .fill(theme.palette.accentSubtle)
+        .background(theme.palette.accentSubtle)
         .id(key)
     }
 
-    return HStack(alignment: .stretch, spacing: 0) {
+    return HStack(alignment: .center, spacing: 0) {
       splitSideCell(
         line: row.left,
         lineNumber: row.left?.oldLineNumber,
@@ -328,7 +330,7 @@ public struct SplitDiffView: View {
         syntax: syntax,
         monoStyle: monoStyle
       )
-      Divider(orientation: .vertical)
+      Divider()
       splitSideCell(
         line: row.right,
         lineNumber: row.right?.newLineNumber,
@@ -352,9 +354,10 @@ public struct SplitDiffView: View {
     guard let line else {
       return Box()
         .frame(width: .points(0), minHeight: .points(lineHeight))
+        .alignSelf(.stretch)
         .flexGrow(1)
         .flexShrink(1)
-        .fill(theme.palette.surfaceSubtle)
+        .background(theme.palette.surfaceSubtle)
     }
     let bg = lineBackground(for: line.kind, theme: theme)
     let marker = lineMarker(for: line.kind)
@@ -365,16 +368,16 @@ public struct SplitDiffView: View {
     return HStack(alignment: .center, spacing: 0) {
       Text(numberText)
         .font(monoStyle)
-        .textAlignment(.trailing)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foregroundSubtle)
-        .frame(width: 36)
-        .padding(right: 6)
+        .multilineTextAlignment(.trailing)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .padding(.trailing, 6)
+        .frame(width: 36, alignment: .trailing)
         .flexShrink(0)
       Text(marker)
         .font(monoStyle)
         .fontWeight(.bold)
-        .foregroundColor(markerColor)
+        .foregroundStyle(markerColor)
         .frame(width: 14)
         .flexShrink(0)
       CodeView.tokenStrip(tokens: tokens, monoStyle: monoStyle, syntax: syntax)
@@ -382,9 +385,10 @@ public struct SplitDiffView: View {
     }
     .padding(horizontal: theme.spacing.xs)
     .frame(width: .points(0), minHeight: .points(lineHeight))
+    .alignSelf(.stretch)
     .flexGrow(1)
     .flexShrink(1)
-    .fill(bg)
+    .background(bg)
     .clipToBounds(true)
   }
 

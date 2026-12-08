@@ -519,7 +519,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       let hPath = nodePath.child(tag: 0x26, value: UInt64(bitPattern: Int64(idx)))
       let view: any View =
         sectionHeaderBuilder?(sec)
-        ?? Text(sec.id).fill(session.environment.theme.palette.surfaceSubtle)
+        ?? Text(sec.id).background(session.environment.theme.palette.surfaceSubtle)
       let lowered = session.withContainerDepth {
         $0.lowerView(view, path: hPath, overlayPatch: nil)
       }

@@ -1,0 +1,211 @@
+internal import SerenaA11y
+internal import SerenaCore
+private import SerenaLayout
+internal import SerenaRuntime
+
+extension LoweringSession {
+  internal func applyEnvironmentDisabled(
+    to patch: StylePatch,
+    role: SemanticRole
+  ) -> StylePatch {
+    let isInteractiveNode =
+      patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
+      || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
+      || patch.onIncrement != nil || patch.onDecrement != nil || patch.focusable == true
+      || role == .button || role == .switchControl || role == .textField
+      || role == .multilineTextField || role == .slider || role == .checkbox
+      || role == .radio || role == .link
+    guard isInteractiveNode, !environment.isEnabled else {
+      return patch
+    }
+    var updated = patch
+    updated.disabled = true
+    return updated
+  }
+
+  internal func makeActionRecord(
+    nodeID: NodeID,
+    patch: StylePatch,
+    layer: EnvironmentScopeLayer
+  ) -> ActionRecord? {
+    guard
+      patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
+        || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
+        || patch.onIncrement != nil || patch.onDecrement != nil || patch.scrollEnabled
+    else {
+      return nil
+    }
+    let scoped = wrapStylePatchCallbacks(patch, with: layer)
+    return ActionRecord(
+      nodeID: nodeID,
+      key: scoped.accessibilityIdentifier ?? scoped.id,
+      disabled: scoped.disabled,
+      scrollEnabled: scoped.scrollEnabled,
+      onPress: scoped.onPress,
+      onHover: scoped.onHover,
+      onTextChange: scoped.onTextChange,
+      onPointer: scoped.onPointer,
+      onKeyDown: scoped.onKeyDown,
+      onIncrement: scoped.onIncrement,
+      onDecrement: scoped.onDecrement,
+      multiTap: scoped.multiTap,
+      textFieldBinding: nil,
+      textContentNodeID: nil,
+      onVirtualScroll: nil
+    )
+  }
+
+  internal func attachTextEditBinding(
+    _ binding: TextEditBinding,
+    textNodeID: NodeID? = nil,
+    isMultiline: Bool = false,
+    isSecure: Bool = false,
+    to nodeID: NodeID,
+    into node: inout LoweredNode
+  ) {
+    let layer = environmentLayer
+    let wrappedBinding: TextEditBinding
+    switch binding {
+    case .controller(let controller, let onChange):
+      let wrappedOnChange: (@AppActor (String) -> Void)?
+      if let onChange {
+        wrappedOnChange = { text in layer.withCurrent { onChange(text) } }
+      } else {
+        wrappedOnChange = nil
+      }
+      wrappedBinding = .controller(controller, onChange: wrappedOnChange)
+    case .retained(let retainedNodeID, let onChange):
+      wrappedBinding = .retained(
+        nodeID: retainedNodeID,
+        onChange: { text in layer.withCurrent { onChange(text) } }
+      )
+    }
+    var record =
+      node.action
+      ?? ActionRecord(
+        nodeID: nodeID,
+        key: node.descriptor.key,
+        disabled: node.semantic.states.contains(.disabled),
+        scrollEnabled: node.descriptor.scrollEnabled
+      )
+    record.textFieldBinding = TextFieldBinding(
+      wrappedBinding,
+      isMultiline: isMultiline,
+      isSecure: isSecure
+    )
+    record.textContentNodeID = textNodeID
+    node.action = record
+    if !node.semantic.states.contains(.disabled)
+      && !node.semantic.supportedActions.contains(.setValue)
+    {
+      node.semantic.supportedActions.append(.setValue)
+    }
+  }
+
+  internal func attachScrollCallback(
+    _ callback: @escaping @AppActor (Float) -> Void,
+    rowHeight: Double = 0.0,
+    baseOffset: Double = 0.0,
+    to nodeID: NodeID,
+    into node: inout LoweredNode
+  ) {
+    var record =
+      node.action
+      ?? ActionRecord(
+        nodeID: nodeID,
+        key: node.descriptor.key,
+        disabled: node.semantic.states.contains(.disabled),
+        scrollEnabled: true
+      )
+    record.scrollEnabled = true
+    record.onVirtualScroll = callback
+    record.virtualScrollRowHeight = rowHeight.isFinite ? max(rowHeight, 0.0) : 0.0
+    record.virtualScrollBaseOffset = baseOffset.isFinite ? max(baseOffset, 0.0) : 0.0
+    node.action = record
+  }
+
+  internal func attachFocusRegistration(
+    _ registration: FocusBindingRegistration,
+    explicitUnfocusable: Bool,
+    into node: inout LoweredNode
+  ) {
+    node.focusRegistrations.append(registration)
+    if !environment.isEnabled {
+      node.semantic.states.insert(.disabled)
+      node.semantic.states.remove(.focusable)
+      node.action?.disabled = true
+      Self.synchronizeSupportedActions(for: &node)
+      return
+    }
+    guard
+      !explicitUnfocusable && !node.explicitlyUnfocusable
+        && !node.semantic.states.contains(.disabled)
+    else {
+      return
+    }
+    node.semantic.states.insert(.focusable)
+    if !node.semantic.supportedActions.contains(.focus) {
+      node.semantic.supportedActions.append(.focus)
+    }
+    if !node.semantic.supportedActions.contains(.blur) {
+      node.semantic.supportedActions.append(.blur)
+    }
+  }
+
+  internal static func resolveSemantics(
+    patch: StylePatch,
+    role: SemanticRole
+  ) -> (SemanticStates, [SemanticAction]) {
+    var states: SemanticStates = []
+    if patch.disabled { states.insert(.disabled) }
+    if patch.collapsed || patch.accessibilityHidden || patch.visual.isVisuallyHidden
+      || patch.layout.display == .none
+    {
+      states.insert(.hidden)
+    }
+    if patch.modal || patch.accessibilityTraits.contains(.isModal) { states.insert(.modal) }
+    if patch.checked == true { states.insert(.checked) }
+    if patch.accessibilityTraits.contains(.isSelected) { states.insert(.selected) }
+
+    let hasTapAction = patch.onPress != nil || patch.multiTap != nil
+    let isFocusable: Bool
+    if patch.assigned.contains(.focusable) {
+      isFocusable = patch.focusable == true
+    } else if let explicit = patch.focusable {
+      isFocusable = explicit
+    } else {
+      isFocusable = hasTapAction
+    }
+    if isFocusable && !patch.disabled {
+      states.insert(.focusable)
+    }
+
+    var actions: [SemanticAction] = []
+    if !patch.disabled {
+      if hasTapAction { actions.append(.press) }
+      if isFocusable {
+        actions.append(.focus)
+        actions.append(.blur)
+      }
+      if role == .textField || role == .multilineTextField {
+        actions.append(.setValue)
+      }
+      if patch.onIncrement != nil { actions.append(.increment) }
+      if patch.onDecrement != nil { actions.append(.decrement) }
+    }
+    if patch.scrollEnabled {
+      actions.append(.scrollIntoView)
+    }
+    return (states, actions)
+  }
+
+  internal static func collectNodeIDs(_ rootNode: LoweredNode, into set: inout Set<NodeID>) {
+    var stack: [LoweredNode] = [rootNode]
+    while let node = stack.popLast() {
+      set.insert(node.descriptor.id)
+      for child in node.children {
+        stack.append(child)
+      }
+    }
+  }
+}

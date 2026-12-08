@@ -8,13 +8,13 @@ package struct BackgroundLayerView<
   Content: View,
   Background: View
 >: PrimitiveView, ViewLowerable {
-  package let alignment: StackAlignment
+  package let alignment: Alignment
   package let provenance: SourceProvenance
   package let content: Content
   package let background: Background
 
   package init(
-    alignment: StackAlignment = .center,
+    alignment: Alignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -83,11 +83,11 @@ package struct BackgroundLayerView<
       return
     }
     let fgStyle = fgChildren[0].descriptor.style
-    let mH = Self.safeInset(fgStyle.margin.left) + Self.safeInset(fgStyle.margin.right)
+    let mH = Self.safeInset(fgStyle.margin.leading) + Self.safeInset(fgStyle.margin.trailing)
     let mV = Self.safeInset(fgStyle.margin.top) + Self.safeInset(fgStyle.margin.bottom)
     let borderPadH =
-      Self.safeInset(merged.layout.padding.left) + Self.safeInset(merged.layout.padding.right)
-      + Self.safeInset(merged.layout.border.left) + Self.safeInset(merged.layout.border.right)
+      Self.safeInset(merged.layout.padding.leading) + Self.safeInset(merged.layout.padding.trailing)
+      + Self.safeInset(merged.layout.border.leading) + Self.safeInset(merged.layout.border.trailing)
     let borderPadV =
       Self.safeInset(merged.layout.padding.top) + Self.safeInset(merged.layout.padding.bottom)
       + Self.safeInset(merged.layout.border.top) + Self.safeInset(merged.layout.border.bottom)
@@ -122,7 +122,8 @@ package struct BackgroundLayerView<
   @AppActor
   internal static func makeAbsoluteLayerNode(
     children rawChildren: [LoweredNode],
-    alignment: StackAlignment,
+    alignment: Alignment,
+    insets: PositionInsets = .all(0),
     path: StructuralPath,
     provenance: SourceProvenance,
     session: inout LoweringSession
@@ -136,9 +137,9 @@ package struct BackgroundLayerView<
     layerPatch.layout.display = .flex
     layerPatch.layout.direction = .column
     layerPatch.layout.position = .absolute
-    layerPatch.layout.insets = .all(0)
-    layerPatch.layout.alignItems = alignment.horizontal
-    layerPatch.layout.justifyContent = alignment.vertical
+    layerPatch.layout.insets = insets
+    layerPatch.layout.alignItems = alignment.horizontal.alignItems
+    layerPatch.layout.justifyContent = alignment.vertical.justifyContent
     layerPatch.role = .generic
     return session.makeContainerNode(
       path: path,
@@ -163,13 +164,13 @@ package struct OverlayLayerView<
   Content: View,
   Overlay: View
 >: PrimitiveView, ViewLowerable {
-  package let alignment: StackAlignment
+  package let alignment: Alignment
   package let provenance: SourceProvenance
   package let content: Content
   package let overlay: Overlay
 
   package init(
-    alignment: StackAlignment = .center,
+    alignment: Alignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -258,9 +259,9 @@ package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable 
     let safe = EnvironmentValues.sanitizeInsets(session.environment.safeAreaInsets)
     let added = EdgeInsets(
       top: safe.top + extraInsets.top,
-      right: safe.right + extraInsets.right,
+      leading: safe.leading + extraInsets.leading,
       bottom: safe.bottom + extraInsets.bottom,
-      left: safe.left + extraInsets.left
+      trailing: safe.trailing + extraInsets.trailing
     )
     let nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
     if nodes.count == 1 {
@@ -268,9 +269,9 @@ package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable 
       let current = updated.descriptor.style.padding
       updated.descriptor.style.padding = EdgeInsets(
         top: (current.top.isFinite ? current.top : 0) + added.top,
-        right: (current.right.isFinite ? current.right : 0) + added.right,
+        leading: (current.leading.isFinite ? current.leading : 0) + added.leading,
         bottom: (current.bottom.isFinite ? current.bottom : 0) + added.bottom,
-        left: (current.left.isFinite ? current.left : 0) + added.left
+        trailing: (current.trailing.isFinite ? current.trailing : 0) + added.trailing
       )
       return [updated]
     }
@@ -291,11 +292,11 @@ package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable 
 }
 
 extension View {
-  /// Fires `action` on `@AppActor` when the value derived from this view's committed `LayoutRect`
-  /// is first measured and whenever it subsequently changes.
+  /// Fires `action` on `@AppActor` when the value derived from this view's committed
+  /// `GeometryProxy` is first measured and whenever it subsequently changes.
   public func onGeometryChange<T: Equatable & Sendable>(
     for type: T.Type,
-    of transform: @escaping @AppActor (LayoutRect) -> T,
+    of transform: @escaping @AppActor (GeometryProxy) -> T,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -312,13 +313,13 @@ extension View {
     }
   }
 
-  /// Layers `background` behind this view without expanding this view's measured bounds.
+  /// Layers `content` behind this view without expanding this view's measured bounds.
   public func background<Background: View>(
-    alignment: StackAlignment = .center,
+    alignment: Alignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    @ViewBuilder _ background: () -> Background
+    @ViewBuilder content: () -> Background
   ) -> some View {
     BackgroundLayerView(
       alignment: alignment,
@@ -326,17 +327,17 @@ extension View {
       line: line,
       column: column,
       content: self,
-      background: background
+      background: content
     )
   }
 
-  /// Layers `overlay` in front of this view without expanding this view's measured bounds.
+  /// Layers `content` in front of this view without expanding this view's measured bounds.
   public func overlay<Overlay: View>(
-    alignment: StackAlignment = .center,
+    alignment: Alignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    @ViewBuilder _ overlay: () -> Overlay
+    @ViewBuilder content: () -> Overlay
   ) -> some View {
     OverlayLayerView(
       alignment: alignment,
@@ -344,7 +345,7 @@ extension View {
       line: line,
       column: column,
       content: self,
-      overlay: overlay
+      overlay: content
     )
   }
 

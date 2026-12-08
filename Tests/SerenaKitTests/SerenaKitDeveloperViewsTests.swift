@@ -118,8 +118,8 @@ private struct DevViewsShowcase: View {
         let value = 42
       """
 
-    VStack(alignment: .stretch, spacing: 8) {
-      HStack(alignment: .stretch, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(alignment: .top, spacing: 8) {
         TreeView(
           roots: treeRoots,
           expandedIDs: model.expandedTreeIDs,
@@ -150,6 +150,7 @@ private struct DevViewsShowcase: View {
         .flexGrow(1)
         .id("dev-code")
       }
+      .alignSelf(.stretch)
 
       SplitDiffView(
         lines: diffLines,
@@ -158,11 +159,13 @@ private struct DevViewsShowcase: View {
         title: "App.swift",
         keyPrefix: "dev-diff"
       )
+      .alignSelf(.stretch)
       .id("dev-diff")
 
       MarkdownView(markdown, keyPrefix: "dev-md") { url in
         model.openedLinkURL = url
       }
+      .alignSelf(.stretch)
       .id("dev-md")
     }
     .padding(10)

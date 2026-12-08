@@ -48,13 +48,14 @@ public struct MarkdownView: View {
 
   public var body: some View {
     let prefix = keyPrefix ?? "md"
-    VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       ForEach(0..<blocks.count, id: \.self) { index in
         blockView(blocks[index], index: index, theme: theme, prefix: prefix)
+          .alignSelf(.stretch)
       }
     }
     .role(.group)
-    .label("Markdown")
+    .accessibilityLabel("Markdown")
   }
 
   @AppActor
@@ -75,7 +76,7 @@ public struct MarkdownView: View {
       )
       .padding(top: level <= 2 ? theme.spacing.xs : 0)
       .role(.heading)
-      .label(Self.plainText(of: inlines))
+      .accessibilityLabel(Self.plainText(of: inlines))
       .id("\(prefix).h\(level).\(index)")
 
     case .paragraph(let inlines):
@@ -140,16 +141,17 @@ public struct MarkdownView: View {
       color: theme.palette.foregroundMuted,
       lineHeightMultiple: 1.4
     )
-    return HStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    return HStack(alignment: .top, spacing: theme.spacing.sm) {
       Box()
         .frame(width: 3)
-        .fill(theme.palette.accent)
+        .alignSelf(.stretch)
+        .background(theme.palette.accent)
         .cornerRadius(theme.radii.pill)
       inlineFlow(inlines: inlines, baseStyle: style, theme: theme)
         .flexGrow(1)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .cornerRadius(theme.radii.sm)
     .id("\(prefix).quote.\(index)")
   }
@@ -164,17 +166,17 @@ public struct MarkdownView: View {
     key: String
   ) -> StyledView {
     let style = bodyStyle(theme: theme)
-    return HStack(alignment: .start, spacing: theme.spacing.sm) {
+    return HStack(alignment: .top, spacing: theme.spacing.sm) {
       Text(marker)
         .font(theme.typography.mono)
         .fontWeight(.semiBold)
-        .foregroundColor(markerColor)
-        .frame(minWidth: markerWidth)
+        .foregroundStyle(markerColor)
+        .frame(minWidth: markerWidth, alignment: .leading)
         .flexShrink(0)
       inlineFlow(inlines: inlines, baseStyle: style, theme: theme)
         .flexGrow(1)
     }
-    .padding(left: theme.spacing.sm)
+    .padding(.leading, theme.spacing.sm)
     .role(.listItem)
     .id(key)
   }
@@ -201,8 +203,8 @@ public struct MarkdownView: View {
       let linked =
         richText
         .role(.link)
-        .label(link.label)
-        .value(link.url)
+        .accessibilityLabel(link.label)
+        .accessibilityValue(link.url)
       if let onOpenLink {
         return linked.focusable(true).onPress {
           onOpenLink(link.url)
@@ -212,16 +214,16 @@ public struct MarkdownView: View {
     }
     if sanitizedLinks.count == 1 {
       let link = sanitizedLinks[0]
-      return ZStack(alignment: .stretch, justify: .start) {
+      return ZStack(alignment: .topLeading) {
         richText
         linkOverlayBox(link)
           .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0, left: 0))
       }
       .updatingStyle { _ in }
     }
-    return ZStack(alignment: .stretch, justify: .start) {
+    return ZStack(alignment: .topLeading) {
       richText
-      HStack(alignment: .stretch, spacing: 0) {
+      HStack(alignment: .center, spacing: 0) {
         ForEach(0..<sanitizedLinks.count, id: \.self) { linkIndex in
           linkOverlayBox(sanitizedLinks[linkIndex])
             .frame(width: .points(0), height: .percent(1.0))
@@ -291,8 +293,8 @@ extension MarkdownView {
   private func linkOverlayBox(_ link: (label: String, url: String)) -> StyledView {
     let base = Box()
       .role(.link)
-      .label(link.label)
-      .value(link.url)
+      .accessibilityLabel(link.label)
+      .accessibilityValue(link.url)
     if let onOpenLink {
       return base.focusable(true).onPress {
         onOpenLink(link.url)

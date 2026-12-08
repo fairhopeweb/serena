@@ -133,17 +133,20 @@ struct PrimitivesShowcaseView: View {
     ) {
       headerBar(theme: theme)
       leftControlsAndInputsCard(theme: theme)
-      VStack(alignment: .stretch, spacing: 8) {
+      VStack(alignment: .leading, spacing: 8) {
         PrimitivesShapesCard(theme: theme)
+          .alignSelf(.stretch)
         PrimitivesCanvasCard(model: model, theme: theme)
+          .alignSelf(.stretch)
         PrimitivesMillionListCard(model: model, theme: theme)
+          .alignSelf(.stretch)
       }
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(10)
-    .fill(theme.palette.canvas)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.canvas)
     .id("primitives-root")
-    .label("Phase 11 Primitives Showcase")
+    .accessibilityLabel("Phase 11 Primitives Showcase")
   }
 
   @AppActor
@@ -159,25 +162,25 @@ struct PrimitivesShowcaseView: View {
       Text("SERENA PHASE 11")
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.accent)
+        .foregroundStyle(theme.palette.accent)
         .padding(horizontal: 6, vertical: 2)
-        .fill(theme.palette.accentSubtle)
+        .background(theme.palette.accentSubtle)
         .cornerRadius(theme.radii.xs)
         .flexShrink(0)
       Text("SwiftUI Primitives & 1M-Row Variable List")
         .font(theme.typography.callout)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .role(.heading)
       Spacer()
       Text(statusText)
         .font(theme.typography.mono)
         .fontSize(11)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
     }
     .gridSpan(columns: 2)
     .padding(horizontal: 10, vertical: 6)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-header")
@@ -195,7 +198,7 @@ struct PrimitivesShowcaseView: View {
       RadioOption(value: "Balanced", label: "Balanced"),
       RadioOption(value: "Ultra", label: "Ultra"),
     ]
-    return VStack(alignment: .stretch, spacing: 7) {
+    return VStack(alignment: .leading, spacing: 7) {
       Label("Controls & Inputs", badge: "P11")
       Picker("Pipeline", selection: $model.renderMode, options: modeOptions, style: .segmented)
       Slider(
@@ -204,6 +207,7 @@ struct PrimitivesShowcaseView: View {
         step: 1,
         label: "Exposure (\(Int(model.exposure))%)"
       )
+      .alignSelf(.stretch)
       HStack(alignment: .center, spacing: 14) {
         Checkbox("SDF AA", isOn: $model.antialiasing)
         Checkbox("Sticky Headers", isOn: $model.stickyHeaders)
@@ -221,6 +225,7 @@ struct PrimitivesShowcaseView: View {
           model.lastOpenedURL = url
         }
       }
+      .alignSelf(.stretch)
       HStack(alignment: .center, spacing: 12) {
         ProgressView(
           value: model.exposure,
@@ -230,10 +235,11 @@ struct PrimitivesShowcaseView: View {
         .flexGrow(1)
         ProgressView("Live", phase: 0.25)
       }
+      .alignSelf(.stretch)
       Divider()
       Text("Multi-line TextEditor")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
       TextEditor(
         controller: model.editorController,
         placeholder: "Type multi-line notes...",
@@ -241,18 +247,20 @@ struct PrimitivesShowcaseView: View {
         lineHeight: 17,
         label: "Multi-line Notes"
       )
+      .alignSelf(.stretch)
       .frame(height: 82)
-      .fill(theme.palette.surfaceSubtle)
+      .background(theme.palette.surfaceSubtle)
       .id("primitives-text-editor")
       Text("Masked SecureField")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
       SecureField("Enter API token", controller: model.secretController, label: "API Token")
-        .fill(theme.palette.surfaceSubtle)
+        .alignSelf(.stretch)
+        .background(theme.palette.surfaceSubtle)
         .id("primitives-secure-field")
     }
     .padding(10)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-controls-card")

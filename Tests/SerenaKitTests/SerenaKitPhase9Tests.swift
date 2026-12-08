@@ -20,11 +20,12 @@ private struct ThemeToggleKitView: View {
 
   var body: some View {
     let resolvedTheme: Theme = model.isDark ? .dark : .light
-    VStack(alignment: .stretch, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       ObservedSubtree(id: "themed-code") {
         CodeView("let value = 42", language: .swift, keyPrefix: "theme-code")
           .id("theme-code-box")
       }
+      .alignSelf(.stretch)
       ObservedSubtree(id: "themed-icon") {
         HStack(alignment: .center, spacing: 8) {
           IconGlyphView(.spark, size: 20).id("theme-spark")
@@ -33,7 +34,7 @@ private struct ThemeToggleKitView: View {
       }
     }
     .padding(12)
-    .fill(resolvedTheme.palette.canvas)
+    .background(resolvedTheme.palette.canvas)
     .preferredTheme(resolvedTheme)
   }
 }
@@ -107,7 +108,7 @@ struct SerenaKitPhase9Tests {
     let theme = Theme.dark
     let syntax = SyntaxPalette.forTheme(theme)
 
-    let root = VStack(alignment: .stretch, spacing: 8) {
+    let root = VStack(alignment: .leading, spacing: 8) {
       CodeView(
         lines: [sampleLine, indentedLine, ""],
         language: .swift,
@@ -116,10 +117,11 @@ struct SerenaKitPhase9Tests {
         lineHeight: 22,
         keyPrefix: "p9-code"
       )
+      .alignSelf(.stretch)
       .id("p9-code-view")
     }
     .padding(12)
-    .fill(theme.palette.canvas)
+    .background(theme.palette.canvas)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -175,9 +177,11 @@ struct SerenaKitPhase9Tests {
         text: "let git = await StudioGitService.load()"
       ),
     ]
-    let root = VStack(alignment: .stretch, spacing: 8) {
+    let root = VStack(alignment: .leading, spacing: 8) {
       SplitDiffView(lines: diffLines, language: .swift, mode: .split, keyPrefix: "p9-split")
+        .alignSelf(.stretch)
       SplitDiffView(lines: diffLines, language: .swift, mode: .unified, keyPrefix: "p9-unified")
+        .alignSelf(.stretch)
     }
     .padding(8)
 
@@ -225,11 +229,12 @@ struct SerenaKitPhase9Tests {
       """
     var openedLinks: [String] = []
     let theme = Theme.dark
-    let root = VStack(alignment: .stretch, spacing: 8) {
+    let root = VStack(alignment: .leading, spacing: 8) {
       MarkdownView(doc, keyPrefix: "p9-md") { url in openedLinks.append(url) }
+        .alignSelf(.stretch)
     }
     .padding(14)
-    .fill(theme.palette.canvas)
+    .background(theme.palette.canvas)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -297,7 +302,7 @@ extension SerenaKitPhase9Tests {
       IconGlyphView(.check, size: 32, tint: blue, badgeBackground: badgeBG).id("icon-check-badge")
     }
     .padding(16)
-    .fill(.black)
+    .background(.black)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -357,27 +362,27 @@ extension SerenaKitPhase9Tests {
   @Test("ScrollFade sets analytic NodeVisual.clipFade and renders smooth edge alpha fades on GPU")
   @AppActor
   func scrollFadeAnalyticClipFadeAndGPU() async throws {
-    let root = HStack(alignment: .start, spacing: 12) {
+    let root = HStack(alignment: .top, spacing: 12) {
       ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true, fadeLength: 20) {
-        Box().frame(width: 80, height: 80).fill(.white)
+        Box().frame(width: 80, height: 80).background(.white)
       }
       .frame(width: 80, height: 80)
       .id("v-fade")
 
       ScrollFade(orientation: .horizontal, showStartFade: true, showEndFade: true, fadeLength: 20) {
-        Box().frame(width: 80, height: 80).fill(.white)
+        Box().frame(width: 80, height: 80).background(.white)
       }
       .frame(width: 80, height: 80)
       .id("h-fade")
 
       ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: false, fadeLength: 16) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .frame(width: 40, height: 40)
       .id("start-only")
     }
     .padding(12)
-    .fill(.black)
+    .background(.black)
 
     let host = await SerenaAppHost.start(
       root: root,

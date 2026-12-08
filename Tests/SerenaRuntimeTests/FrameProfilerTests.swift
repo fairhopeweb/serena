@@ -381,7 +381,7 @@ extension FrameProfilerTests {
       id: 1,
       style: CompactStyle(
         direction: .column,
-        padding: EdgeInsets(top: 10, right: 10, bottom: 10, left: 10),
+        padding: EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10),
         gap: 8,
         width: .points(240),
         height: .points(160)
@@ -391,7 +391,7 @@ extension FrameProfilerTests {
         NodeDescriptor(
           id: 2,
           style: CompactStyle(
-            margin: EdgeInsets(top: 0, right: 0, bottom: 0, left: offsetX),
+            margin: EdgeInsets(top: 0, leading: offsetX, bottom: 0, trailing: 0),
             width: .points(90),
             height: .points(36)
           ),

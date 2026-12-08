@@ -47,12 +47,13 @@ public final class SerenaAppHost<Root: View> {
   internal var orderedLifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)] = []
   internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
   internal let lifecycleTaskStore = LifecycleTaskStore()
-  internal var geometryReaderReportsByNodeID: [NodeID: LayoutRect] = [:]
+  internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
   internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
   internal var lastExternalInvalidationEpoch: UInt64 = 0
   internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
     []
   internal var geometryChangeValuesByNodeID: [NodeID: [any Sendable]] = [:]
+  internal var tapTrackerByNodeID: [NodeID: (count: Int, lastTimestamp: Double)] = [:]
   internal var focusState = FocusMachineState()
   internal var focusSequence = AttemptSequence()
   internal var dragState: DragMachine.State = .idle
@@ -203,6 +204,11 @@ public final class SerenaAppHost<Root: View> {
     pruneStalePointerCapture(keeping: liveNodeIDs)
     pruneStaleScrollState(keeping: liveNodeIDs)
     pruneStaleTextSelectionDrag(keeping: liveNodeIDs)
+    tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in
+      liveNodeIDs.contains(id)
+        && actionsByNodeID[id]?.multiTap != nil
+        && actionsByNodeID[id]?.disabled != true
+    }
 
     let sceneCommit = session.buildCommit(
       root: loweredRoot.descriptor,
@@ -389,33 +395,39 @@ extension SerenaAppHost {
     )
   }
 
-  private func collectTables(from node: LoweredNode, liveNodeIDs: inout Set<NodeID>) {
-    let id = node.descriptor.id
-    liveNodeIDs.insert(id)
-    if let action = node.action {
-      actionsByNodeID[id] = action
-    }
-    if let key = node.descriptor.key {
-      keyToNodeID[key] = id
-    }
-    if !node.focusRegistrations.isEmpty {
-      focusRegistrationsByNodeID[id, default: []].append(contentsOf: node.focusRegistrations)
-      for reg in node.focusRegistrations {
-        orderedFocusRegistrations.append((nodeID: id, registration: reg))
+  private func collectTables(from rootNode: LoweredNode, liveNodeIDs: inout Set<NodeID>) {
+    var stack: [LoweredNode] = [rootNode]
+    while let node = stack.popLast() {
+      let id = node.descriptor.id
+      liveNodeIDs.insert(id)
+      if let action = node.action {
+        actionsByNodeID[id] = action
       }
-    }
-    if let lifecycle = node.lifecycle {
-      lifecycleByNodeID[id] = lifecycle
-      orderedLifecycles.append((nodeID: id, spec: lifecycle))
-    }
-    if let reportedRect = node.geometryReaderReportedRect {
-      geometryReaderReportsByNodeID[id] = reportedRect
-    }
-    if !node.geometryChangeObservers.isEmpty {
-      orderedGeometryObservers.append((nodeID: id, observers: node.geometryChangeObservers))
-    }
-    for child in node.children {
-      collectTables(from: child, liveNodeIDs: &liveNodeIDs)
+      if let key = node.descriptor.key {
+        keyToNodeID[key] = id
+      }
+      if let semKey = node.semantic.key {
+        keyToNodeID[semKey] = id
+      }
+      if !node.focusRegistrations.isEmpty {
+        focusRegistrationsByNodeID[id, default: []].append(contentsOf: node.focusRegistrations)
+        for reg in node.focusRegistrations {
+          orderedFocusRegistrations.append((nodeID: id, registration: reg))
+        }
+      }
+      if let lifecycle = node.lifecycle {
+        lifecycleByNodeID[id] = lifecycle
+        orderedLifecycles.append((nodeID: id, spec: lifecycle))
+      }
+      if let report = node.geometryReaderReport {
+        geometryReaderReportsByNodeID[id] = report
+      }
+      if !node.geometryChangeObservers.isEmpty {
+        orderedGeometryObservers.append((nodeID: id, observers: node.geometryChangeObservers))
+      }
+      for child in node.children.reversed() {
+        stack.append(child)
+      }
     }
   }
 
@@ -478,30 +490,33 @@ extension SerenaAppHost {
   }
 
   private func collectSemanticNodes(
-    _ node: LoweredNode,
+    _ rootNode: LoweredNode,
     into map: inout [SemanticNodeID: SemanticNode]
   ) {
-    let spec = node.semantic
-    let bounds = session.lastLayoutRect(for: node.descriptor.id) ?? .zero
-    map[spec.id] = SemanticNode(
-      id: spec.id,
-      key: spec.key,
-      role: spec.role,
-      label: spec.label,
-      value: spec.value,
-      description: spec.description,
-      bounds: bounds,
-      states: spec.states,
-      supportedActions: spec.supportedActions,
-      liveRegion: spec.liveRegion,
-      setIndex: spec.setIndex,
-      setSize: spec.setSize,
-      textSelection: spec.textSelection,
-      provenance: spec.provenance,
-      children: spec.childIDs
-    )
-    for child in node.children {
-      collectSemanticNodes(child, into: &map)
+    var stack: [LoweredNode] = [rootNode]
+    while let node = stack.popLast() {
+      let spec = node.semantic
+      let bounds = session.lastLayoutRect(for: node.descriptor.id) ?? .zero
+      map[spec.id] = SemanticNode(
+        id: spec.id,
+        key: spec.key,
+        role: spec.role,
+        label: spec.label,
+        value: spec.value,
+        description: spec.description,
+        bounds: bounds,
+        states: spec.states,
+        supportedActions: spec.supportedActions,
+        liveRegion: spec.liveRegion,
+        setIndex: spec.setIndex,
+        setSize: spec.setSize,
+        textSelection: spec.textSelection,
+        provenance: spec.provenance,
+        children: spec.childIDs
+      )
+      for child in node.children.reversed() {
+        stack.append(child)
+      }
     }
   }
 }

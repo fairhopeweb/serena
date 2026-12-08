@@ -9,9 +9,9 @@ Views conform to `View` (or `PrimitiveView` for built-in leaves) and compose chi
 Core modifier families include:
 
 - **Layout**: `.frame(...)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.alignSelf(_:)`, `.position(...)`, `.aspectRatio(_:)`, `.gridSpan(columns:rows:)`, `.fixedSize(...)`, `.layoutPriority(_:)`, `.safeAreaPadding(...)`.
-- **Visuals and layers**: `.fill(_:)`, `.gradient(_:)`, `.cornerRadius(_:)`, `.cornerRadii(_:)`, `.squircleRadius(_:)`, `.border(_:width:)`, `.shadow(...)`, `.elevation(_:)`, `.backdropBlur(_:)`, `.layerBlur(_:)`, `.opacity(_:)`, `.clipToBounds(_:)`, `.clipFade(...)`, `.layerIsolation(_:)`, `.zIndex(_:)`.
+- **Visuals and layers**: `.background(_:)`, `.foregroundStyle(_:)`, `.gradient(_:)`, `.cornerRadius(_:)`, `.cornerRadii(_:)`, `.squircleRadius(_:)`, `.border(_:width:)`, `.shadow(color:radius:x:y:)`, `.elevation(_:)`, `.backdropBlur(_:)`, `.blur(radius:)`, `.opacity(_:)`, `.offset(x:y:)`, `.clipToBounds(_:)`, `.clipFade(...)`, `.layerIsolation(_:)`, `.zIndex(_:)`.
 - **Motion and live bindings**: `.motion(_:)`, `.transition(_:)`, `.liveOffset(_:)`, `.liveColor(_:)`, `.liveOpacity(_:)`.
-- **Semantics and events**: `.id(_:)`, `.role(_:)`, `.label(_:)`, `.value(_:)`, `.accessibilityDescription(_:)`, `.checked(_:)`, `.disabled(_:)`, `.focusable(_:)`, `.modal(_:)`, `.hidden(_:)`, `.liveRegion(_:)`, `.onPress(_:)`, `.onHover(_:)`, `.onPointerEvent(_:)`, `.onKeyDown(_:)`.
+- **Semantics and events**: `.id(_:)`, `.accessibilityLabel(_:)`, `.accessibilityValue(_:)`, `.accessibilityHint(_:)`, `.accessibilityAddTraits(_:)`, `.accessibilityHidden(_:)`, `.allowsHitTesting(_:)`, `.contentShape(_:)`, `.disabled(_:)`, `.focusable(_:)`, `.modal(_:)`, `.hidden()`, `.liveRegion(_:)`, `.onTapGesture(count:perform:)`, `.onPress(_:)`, `.onHover(_:)`, `.onPointerEvent(_:)`, `.onKeyDown(_:)`.
 
 Wrap expensive subtrees in `ObservedSubtree` to scope SE-0506 `Observation` tracking per branch so mutations outside a subtree skip lowering and reuse cached `LoweredNode` outputs.
 
@@ -65,8 +65,8 @@ struct SearchBar: View {
 Arrange views with `Box`, `VStack`, `HStack`, `ZStack`, `GridView`, `Spacer`, and `Divider`. Additional structural primitives handle grouping, measurement, and layered composition:
 
 - **`Group`**: Groups children transparently without emitting an extra layout container node.
-- **`GeometryReader` and `.onGeometryChange`**: Supplies the node's committed `LayoutRect` through `GeometryProxy` (`size` and `frame`) and schedules a follow-up commit whenever measured bounds change.
-- **`.background(alignment:content:)` and `.overlay(alignment:content:)`**: Attach behind-content or above-content layers aligned with `StackAlignment` (`topLeading`, `center`, `bottomTrailing`, and related edges).
+- **`GeometryReader` and `.onGeometryChange`**: Supplies the node's committed geometry through `GeometryProxy` (`size`, `safeAreaInsets`, and `frame(in: CoordinateSpace)`) and schedules a follow-up commit whenever measured bounds change.
+- **`.background(alignment:content:)` and `.overlay(alignment:content:)`**: Attach behind-content or above-content layers aligned with `Alignment` (`topLeading`, `center`, `bottomTrailing`, and related edges).
 
 ## Interactive controls
 
@@ -138,15 +138,15 @@ List(
     Text(descriptor.id)
       .font(theme.typography.caption)
       .padding(horizontal: 10, vertical: 4)
-      .fill(theme.palette.surfaceElevated)
+      .background(theme.palette.surfaceElevated)
   }
 ) { index in
   HStack(spacing: 8) {
     Text("#\(index)")
       .font(theme.typography.code)
-      .foregroundColor(theme.palette.foregroundMuted)
+      .foregroundStyle(.secondary)
     Text("Row \(index)")
-      .foregroundColor(theme.palette.foreground)
+      .foregroundStyle(.primary)
   }
   .padding(horizontal: 10, vertical: 6)
 }

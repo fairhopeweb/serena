@@ -5,18 +5,26 @@ private import SerenaLayout
 internal import SerenaRuntime
 public import SerenaText
 
+/// Deferred semantic `ShapeStyle` color override applied to a UTF-8 byte range at lowering time.
+internal struct PendingStyleSpan: Sendable, Equatable {
+  internal var range: Range<Int>
+  internal var style: AnyShapeStyle
+}
+
 /// Leaf text view measured and rasterized by `SerenaText.TextSystem`.
 public struct Text: PrimitiveView, Equatable, ViewLowerable {
   public var content: String
   public var spans: [TextSpan]
+  internal var pendingStyleSpans: [PendingStyleSpan]
   public var explicitStyle: TextStyle?
   public var fontFamilyOverride: String?
   public var fontSizeOverride: Float?
   public var weightOverride: FontWeight?
   public var fontStyleOverride: FontStyle?
-  public var colorOverride: Color?
+  public var foregroundStyleOverride: AnyShapeStyle?
   public var alignmentOverride: TextAlignment?
   public var maxLinesOverride: Int?
+  internal var hasExplicitLineLimit: Bool
   public var underlineOverride: Bool?
   public var strikethroughOverride: Bool?
   public let provenance: SourceProvenance
@@ -30,61 +38,98 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   ) {
     self.content = content
     self.spans = []
+    self.pendingStyleSpans = []
     self.explicitStyle = style
+    self.hasExplicitLineLimit = false
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
   }
 
   internal init(
     content: String,
     spans: [TextSpan],
+    pendingStyleSpans: [PendingStyleSpan],
     explicitStyle: TextStyle?,
     fontFamilyOverride: String?,
     alignmentOverride: TextAlignment?,
     maxLinesOverride: Int?,
+    hasExplicitLineLimit: Bool,
     provenance: SourceProvenance
   ) {
     self.content = content
     self.spans = spans
+    self.pendingStyleSpans = pendingStyleSpans
     self.explicitStyle = explicitStyle
     self.fontFamilyOverride = fontFamilyOverride
     self.alignmentOverride = alignmentOverride
     self.maxLinesOverride = maxLinesOverride
+    self.hasExplicitLineLimit = hasExplicitLineLimit
     self.provenance = provenance
   }
 
   public func font(_ style: TextStyle) -> Text {
     var copy = self
-    copy.explicitStyle = style
+    if copy.explicitStyle == nil {
+      copy.explicitStyle = style
+    }
     return copy
   }
 
   public func fontFamily(_ family: String) -> Text {
     var copy = self
-    copy.fontFamilyOverride = family
+    if copy.fontFamilyOverride == nil {
+      copy.fontFamilyOverride = family
+    }
     return copy
   }
 
-  public func textAlignment(_ alignment: TextAlignment) -> Text {
+  /// Sets an inline foreground `ShapeStyle` override while preserving `Text` for `+` composition.
+  public func foregroundStyle<S: ShapeStyle>(_ style: S) -> Text {
     var copy = self
-    copy.alignmentOverride = alignment
+    if copy.foregroundStyleOverride == nil {
+      copy.foregroundStyleOverride = AnyShapeStyle(style)
+    }
     return copy
   }
 
-  public func maxLines(_ count: Int?) -> Text {
+  /// Sets an inline font weight override while preserving `Text` for `+` composition.
+  public func fontWeight(_ weight: FontWeight) -> Text {
     var copy = self
-    copy.maxLinesOverride = count
+    if copy.weightOverride == nil {
+      copy.weightOverride = weight
+    }
+    return copy
+  }
+
+  public func multilineTextAlignment(_ alignment: TextAlignment) -> Text {
+    var copy = self
+    if copy.alignmentOverride == nil {
+      copy.alignmentOverride = alignment
+    }
+    return copy
+  }
+
+  public func lineLimit(_ number: Int?) -> Text {
+    var copy = self
+    if !copy.hasExplicitLineLimit {
+      copy.maxLinesOverride = number.map { max($0, 1) }
+      copy.hasExplicitLineLimit = true
+    }
     return copy
   }
 
   public func underline(_ enabled: Bool = true) -> Text {
     var copy = self
-    copy.underlineOverride = enabled
+    if copy.underlineOverride == nil {
+      copy.underlineOverride = enabled
+    }
     return copy
   }
 
   public func strikethrough(_ enabled: Bool = true) -> Text {
     var copy = self
-    copy.strikethroughOverride = enabled
+    if copy.strikethroughOverride == nil {
+      copy.strikethroughOverride = enabled
+    }
     return copy
   }
 
@@ -99,32 +144,61 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     base.label = content
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let resolvedStyle = resolveTextStyle(theme: session.environment.theme, patch: merged)
+    let resolvedStyle = resolveTextStyle(environment: session.environment, patch: merged)
+    var resolvedSpans = spans
+    if !pendingStyleSpans.isEmpty {
+      resolvedSpans.reserveCapacity(spans.count + pendingStyleSpans.count)
+      for pending in pendingStyleSpans {
+        let color = pending.style.resolve(in: session.environment).primaryColor
+        resolvedSpans.append(TextSpan(range: pending.range, color: color))
+      }
+    }
     return [
       session.makeLeafNode(
         path: nodePath,
         patch: merged,
         text: (content, resolvedStyle),
-        textSpans: spans,
+        textSpans: resolvedSpans,
         provenance: provenance
       )
     ]
   }
 
-  private func resolveTextStyle(theme: Theme, patch: StylePatch) -> TextStyle {
-    var style = explicitStyle ?? theme.typography.body
+  @AppActor
+  private func resolveTextStyle(
+    environment: EnvironmentValues,
+    patch: StylePatch
+  ) -> TextStyle {
+    var style = explicitStyle ?? environment.font ?? environment.theme.typography.body
+    if let envStyle = environment.foregroundStyle {
+      style.color = envStyle.resolve(in: environment).primaryColor
+    }
+    if let envWeight = environment.fontWeight { style.weight = envWeight }
+    if let envBold = environment.isBold { style.weight = envBold ? .bold : .regular }
+    if let envItalic = environment.isItalic { style.style = envItalic ? .italic : .normal }
+    if let envUnderline = environment.isUnderlined { style.underline = envUnderline }
+    if let envStrike = environment.isStrikethrough { style.strikethrough = envStrike }
+    if let envAlign = environment.multilineTextAlignment { style.alignment = envAlign }
+    if let envLimit = environment.lineLimit { style.maxLines = envLimit }
+
     if let fontFamilyOverride { style.fontFamily = fontFamilyOverride }
     if let fontSizeOverride { style.fontSize = fontSizeOverride }
     if let weightOverride { style.weight = weightOverride }
     if let fontStyleOverride { style.style = fontStyleOverride }
-    if let colorOverride { style.color = colorOverride }
+    if let foregroundStyleOverride {
+      style.color = foregroundStyleOverride.resolve(in: environment).primaryColor
+    }
     if let alignmentOverride { style.alignment = alignmentOverride }
-    if let maxLinesOverride { style.maxLines = maxLinesOverride }
+    if hasExplicitLineLimit { style.maxLines = maxLinesOverride }
     if let underlineOverride { style.underline = underlineOverride }
     if let strikethroughOverride { style.strikethrough = strikethroughOverride }
-    if let patchColor = patch.textColor { style.color = patchColor }
-    if let patchSize = patch.fontSize { style.fontSize = patchSize }
-    if let patchWeight = patch.fontWeight { style.weight = patchWeight }
+
+    if let patchColor = patch.textColor, foregroundStyleOverride == nil {
+      style.color = patchColor
+    }
+    if let patchSize = patch.fontSize, fontSizeOverride == nil {
+      style.fontSize = patchSize
+    }
     return style
   }
 }
@@ -171,21 +245,22 @@ public struct Spacer: PrimitiveView, Equatable, ViewLowerable {
   }
 }
 
-/// Visual separator rule supporting horizontal and vertical orientations.
-public struct Divider: PrimitiveView, Equatable, ViewLowerable {
+/// Visual separator rule that auto-orients vertically inside `HStack` and horizontally inside
+/// `VStack` unless an explicit `orientation` is provided.
+public struct Divider: PrimitiveView, Equatable, ViewLowerable, PaintedLeafView {
   @frozen
   public enum Orientation: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
     case horizontal = 0
     case vertical = 1
   }
 
-  public let orientation: Orientation
+  public let orientation: Orientation?
   public let thickness: Float
   public let color: Color?
   public let provenance: SourceProvenance
 
   public init(
-    orientation: Orientation = .horizontal,
+    orientation: Orientation? = nil,
     thickness: Float = 1.0,
     color: Color? = nil,
     fileID: StaticString = #fileID,
@@ -204,14 +279,28 @@ public struct Divider: PrimitiveView, Equatable, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let semanticAxis = session.enclosingStackAxis ?? session.parentStackAxis
+    let resolvedOrientation: Orientation =
+      orientation ?? (semanticAxis == .horizontal ? .vertical : .horizontal)
     var base = StylePatch()
     base.visual.background = color ?? session.environment.theme.palette.border
-    base.layout.alignSelf = .stretch
-    switch orientation {
+    let hasExplicitWidth = overlayPatch?.assigned.contains(.width) == true
+    let hasExplicitHeight = overlayPatch?.assigned.contains(.height) == true
+    switch resolvedOrientation {
     case .horizontal:
       base.layout.height = .points(thickness)
+      if session.parentStackAxis == .horizontal {
+        if !hasExplicitWidth { base.layout.flexGrow = 1 }
+      } else if !hasExplicitWidth {
+        base.layout.alignSelf = .stretch
+      }
     case .vertical:
       base.layout.width = .points(thickness)
+      if session.parentStackAxis == .horizontal {
+        if !hasExplicitHeight { base.layout.alignSelf = .stretch }
+      } else if !hasExplicitHeight {
+        base.layout.flexGrow = 1
+      }
     }
     base.role = .separator
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
@@ -270,8 +359,10 @@ public struct OverlayView<Content: View>: PrimitiveView, ViewLowerable {
     base.role = isModal ? .dialog : .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withParentStackAxis(nil) { session in
+      session.withContainerDepth { session in
+        session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+      }
     }
     return [
       session.makeContainerNode(

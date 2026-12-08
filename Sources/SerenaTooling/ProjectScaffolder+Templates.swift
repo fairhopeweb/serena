@@ -76,36 +76,36 @@ extension ProjectScaffolder {
         VStack(alignment: .center, spacing: theme.spacing.lg) {
           Text("\(name)")
             .font(theme.typography.headline)
-            .foregroundColor(theme.palette.foreground)
-            .role(.heading)
+            .foregroundStyle(theme.palette.foreground)
+            .accessibilityAddTraits(.isHeader)
             .id("app-title")
           Text("Count: \\(model.count)")
             .font(theme.typography.title)
-            .foregroundColor(theme.palette.accent)
+            .foregroundStyle(theme.palette.accent)
             .id("counter-value")
           HStack(alignment: .center, spacing: theme.spacing.sm) {
             Button("Decrement") { model.decrement() }
-              .fill(theme.palette.surfaceInteractive)
-              .foregroundColor(theme.palette.foreground)
+              .background(theme.palette.surfaceInteractive)
+              .foregroundStyle(theme.palette.foreground)
               .cornerRadius(theme.radii.sm)
               .id("decrement-button")
             Button("Reset") { model.reset() }
-              .fill(theme.palette.surfaceSubtle)
-              .foregroundColor(theme.palette.foregroundMuted)
+              .background(theme.palette.surfaceSubtle)
+              .foregroundStyle(theme.palette.foregroundMuted)
               .cornerRadius(theme.radii.sm)
               .id("reset-button")
             Button("Increment") { model.increment() }
-              .fill(theme.palette.accent)
-              .foregroundColor(theme.palette.foregroundOnAccent)
+              .background(theme.palette.accent)
+              .foregroundStyle(theme.palette.foregroundOnAccent)
               .cornerRadius(theme.radii.sm)
               .id("increment-button")
           }
         }
         .frame(width: .percent(1.0), height: .percent(1.0))
         .padding(theme.spacing.xl)
-        .fill(theme.palette.canvas)
+        .background(theme.palette.canvas)
         .id("counter-root")
-        .label("\(name)")
+        .accessibilityLabel("\(name)")
       }
     }
 
@@ -180,23 +180,24 @@ extension ProjectScaffolder {
         let theme: Theme = model.useDarkTheme ? .dark : .light
         let file = model.selectedFile
 
-        VStack(alignment: .stretch, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
           HStack(alignment: .center, spacing: theme.spacing.sm) {
             Text("\(name)")
               .font(theme.typography.title)
-              .foregroundColor(theme.palette.foreground)
-              .role(.heading)
+              .foregroundStyle(theme.palette.foreground)
+              .accessibilityAddTraits(.isHeader)
               .id("workspace-title")
             Badge(file.tag, variant: .accent).id("workspace-file-badge")
             Spacer()
             Button(model.useDarkTheme ? "Light Theme" : "Dark Theme") { model.toggleTheme() }
-              .fill(theme.palette.surfaceInteractive)
-              .foregroundColor(theme.palette.foreground)
+              .background(theme.palette.surfaceInteractive)
+              .foregroundStyle(theme.palette.foreground)
               .cornerRadius(theme.radii.sm)
               .id("theme-toggle-button")
           }
+          .alignSelf(.stretch)
           .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
-          .fill(theme.palette.surface)
+          .background(theme.palette.surface)
           Divider()
           SplitPane(
             orientation: .horizontal,
@@ -206,26 +207,27 @@ extension ProjectScaffolder {
             keyPrefix: "workspace-split",
             onRatioChange: { next in model.splitRatio = next }
           ) {
-            VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+            VStack(alignment: .leading, spacing: theme.spacing.sm) {
               Text("Files")
                 .font(theme.typography.caption)
-                .foregroundColor(theme.palette.foregroundMuted)
+                .foregroundStyle(theme.palette.foregroundMuted)
                 .id("files-heading")
               List(count: model.files.count, estimatedRowHeight: 36, spacing: 4) { index in
                 let item = model.files[index]
                 let active = index == model.selectedIndex
                 Button(item.name) { model.selectedIndex = index }
-                  .fill(active ? theme.palette.accentSubtle : theme.palette.surface)
-                  .foregroundColor(active ? theme.palette.accent : theme.palette.foreground)
+                  .background(active ? theme.palette.accentSubtle : theme.palette.surface)
+                  .foregroundStyle(active ? theme.palette.accent : theme.palette.foreground)
                   .cornerRadius(theme.radii.sm)
                   .id("file-row-\\(index)")
               }
+              .alignSelf(.stretch)
               .flexGrow(1)
               .id("file-list")
             }
-            .frame(width: .percent(1.0), height: .percent(1.0))
             .padding(theme.spacing.md)
-            .fill(theme.palette.surfaceSubtle)
+            .frame(width: .percent(1.0), height: .percent(1.0))
+            .background(theme.palette.surfaceSubtle)
           } second: {
             Card(title: file.name, subtitle: "Live SerenaKit code preview") {
               CodeView(file.source, language: .swift, showLineNumbers: true)
@@ -234,13 +236,14 @@ extension ProjectScaffolder {
             .padding(theme.spacing.md)
             .id("workspace-preview-card")
           }
+          .alignSelf(.stretch)
           .flexGrow(1)
           .id("workspace-main-split")
         }
         .frame(width: .percent(1.0), height: .percent(1.0))
-        .fill(theme.palette.canvas)
+        .background(theme.palette.canvas)
         .id("workspace-root")
-        .label("\(name)")
+        .accessibilityLabel("\(name)")
         .preferredTheme(theme)
       }
     }

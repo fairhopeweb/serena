@@ -39,9 +39,15 @@ public struct Box<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .generic
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
+    let previousAxis = session.parentStackAxis
+    let previousEnclosing = session.enclosingStackAxis
+    session.parentStackAxis = nil
+    session.enclosingStackAxis = nil
+    session.containerDepth += 1
+    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.containerDepth -= 1
+    session.parentStackAxis = previousAxis
+    session.enclosingStackAxis = previousEnclosing
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -55,24 +61,24 @@ public struct Box<Content: View>: PrimitiveView, ViewLowerable {
 
 /// Vertical flex container arranging children top-to-bottom.
 public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
-  public let alignment: AlignItems
-  public let justify: JustifyContent
-  public let spacing: Float
+  public let alignment: HorizontalAlignment
+  public let spacing: Float?
+  public let justify: JustifyContent?
   public let provenance: SourceProvenance
   public let content: Content
 
   public init(
-    alignment: AlignItems = .stretch,
-    justify: JustifyContent = .start,
-    spacing: Float = 0,
+    alignment: HorizontalAlignment = .center,
+    spacing: Float? = nil,
+    justify: JustifyContent? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) {
     self.alignment = alignment
+    self.spacing = spacing.flatMap { $0.isFinite ? max($0, 0) : nil }
     self.justify = justify
-    self.spacing = spacing.isFinite ? max(spacing, 0) : 0
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
   }
@@ -83,19 +89,26 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let resolvedSpacing = spacing ?? 0
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .column
-    base.layout.alignItems = alignment
-    base.layout.justifyContent = justify
-    base.layout.rowGap = spacing
-    base.layout.columnGap = spacing
+    base.layout.alignItems = alignment.alignItems
+    base.layout.justifyContent = justify ?? .start
+    base.layout.rowGap = resolvedSpacing
+    base.layout.columnGap = resolvedSpacing
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
+    let previousAxis = session.parentStackAxis
+    let previousEnclosing = session.enclosingStackAxis
+    session.parentStackAxis = .vertical
+    session.enclosingStackAxis = .vertical
+    session.containerDepth += 1
+    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.containerDepth -= 1
+    session.parentStackAxis = previousAxis
+    session.enclosingStackAxis = previousEnclosing
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -109,24 +122,24 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
 
 /// Horizontal flex container arranging children left-to-right.
 public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
-  public let alignment: AlignItems
-  public let justify: JustifyContent
-  public let spacing: Float
+  public let alignment: VerticalAlignment
+  public let spacing: Float?
+  public let justify: JustifyContent?
   public let provenance: SourceProvenance
   public let content: Content
 
   public init(
-    alignment: AlignItems = .center,
-    justify: JustifyContent = .start,
-    spacing: Float = 0,
+    alignment: VerticalAlignment = .center,
+    spacing: Float? = nil,
+    justify: JustifyContent? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) {
     self.alignment = alignment
+    self.spacing = spacing.flatMap { $0.isFinite ? max($0, 0) : nil }
     self.justify = justify
-    self.spacing = spacing.isFinite ? max(spacing, 0) : 0
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
   }
@@ -137,19 +150,26 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let resolvedSpacing = spacing ?? 0
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .row
-    base.layout.alignItems = alignment
-    base.layout.justifyContent = justify
-    base.layout.rowGap = spacing
-    base.layout.columnGap = spacing
+    base.layout.alignItems = alignment.alignItems
+    base.layout.justifyContent = justify ?? .start
+    base.layout.rowGap = resolvedSpacing
+    base.layout.columnGap = resolvedSpacing
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
+    let previousAxis = session.parentStackAxis
+    let previousEnclosing = session.enclosingStackAxis
+    session.parentStackAxis = .horizontal
+    session.enclosingStackAxis = .horizontal
+    session.containerDepth += 1
+    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.containerDepth -= 1
+    session.parentStackAxis = previousAxis
+    session.enclosingStackAxis = previousEnclosing
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -161,23 +181,20 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
   }
 }
 
-/// Depth-layering container painting subsequent children over the first base child.
+/// Depth-layering container aligning and painting subsequent children over the first base child.
 public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
-  public let alignment: AlignItems
-  public let justify: JustifyContent
+  public let alignment: Alignment
   public let provenance: SourceProvenance
   public let content: Content
 
   public init(
-    alignment: AlignItems = .center,
-    justify: JustifyContent = .center,
+    alignment: Alignment = .center,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) {
     self.alignment = alignment
-    self.justify = justify
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
   }
@@ -191,26 +208,43 @@ public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .column
-    base.layout.alignItems = alignment
-    base.layout.justifyContent = justify
+    base.layout.alignItems = alignment.horizontal.alignItems
+    base.layout.justifyContent = alignment.vertical.justifyContent
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    var children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
+    let previousAxis = session.parentStackAxis
+    let previousEnclosing = session.enclosingStackAxis
+    session.parentStackAxis = nil
+    session.enclosingStackAxis = nil
+    session.containerDepth += 1
+    var children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.containerDepth -= 1
+    session.parentStackAxis = previousAxis
+    session.enclosingStackAxis = previousEnclosing
     if children.count > 1 {
+      let pad = merged.layout.padding
+      let layerInsets = PositionInsets(
+        top: (pad.top.isFinite && pad.top > 0) ? pad.top : 0,
+        right: (pad.trailing.isFinite && pad.trailing > 0) ? pad.trailing : 0,
+        bottom: (pad.bottom.isFinite && pad.bottom > 0) ? pad.bottom : 0,
+        left: (pad.leading.isFinite && pad.leading > 0) ? pad.leading : 0
+      )
       for idx in 1..<children.count {
         if children[idx].descriptor.style.position != .absolute {
-          children[idx].descriptor.style.position = .absolute
-          let hasWidth = children[idx].descriptor.style.width != .auto
-          let hasHeight = children[idx].descriptor.style.height != .auto
-          children[idx].descriptor.style.insets = PositionInsets(
-            top: 0,
-            right: hasWidth ? nil : 0,
-            bottom: hasHeight ? nil : 0,
-            left: 0
+          let childZ = children[idx].descriptor.visual.zIndex
+          var layer = BackgroundLayerView<EmptyView, EmptyView>.makeAbsoluteLayerNode(
+            children: [children[idx]],
+            alignment: alignment,
+            insets: layerInsets,
+            path: nodePath.child(tag: 0x12, value: UInt64(idx)),
+            provenance: provenance,
+            session: &session
           )
+          if childZ != 0 {
+            layer.descriptor.visual.zIndex = childZ
+          }
+          children[idx] = layer
         }
       }
     }
@@ -271,9 +305,15 @@ public struct GridView<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    let children = session.withContainerDepth { session in
-      session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
-    }
+    let previousAxis = session.parentStackAxis
+    let previousEnclosing = session.enclosingStackAxis
+    session.parentStackAxis = nil
+    session.enclosingStackAxis = nil
+    session.containerDepth += 1
+    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    session.containerDepth -= 1
+    session.parentStackAxis = previousAxis
+    session.enclosingStackAxis = previousEnclosing
     return [
       session.makeContainerNode(
         path: nodePath,

@@ -170,14 +170,14 @@ public struct DropdownMenu: View {
         panel
       }
     } else {
-      EmptyView().hidden(true)
+      EmptyView().collapsed(true)
     }
   }
 
   @AppActor
   private func menuPanel(theme: Theme) -> StyledView {
     let prefix = keyPrefix ?? "menu"
-    return VStack(alignment: .stretch, spacing: 2) {
+    return VStack(alignment: .leading, spacing: 2) {
       ForEach(items) { item in
         if item.isSeparator {
           Divider()
@@ -185,19 +185,20 @@ public struct DropdownMenu: View {
             .id("\(prefix).sep.\(item.id)")
         } else {
           menuRow(item: item, theme: theme, key: "\(prefix).item.\(item.id)")
+            .alignSelf(.stretch)
         }
       }
     }
     .padding(theme.spacing.xs)
     .frame(width: width)
-    .fill(theme.palette.surfaceElevated)
+    .background(theme.palette.surfaceElevated)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .elevation(theme.elevation.md)
     .layerIsolation(true)
     .transition(theme.motion.panel)
     .role(.menu)
-    .label(accessibilityLabel)
+    .accessibilityLabel(accessibilityLabel)
   }
 
   @AppActor
@@ -216,19 +217,19 @@ public struct DropdownMenu: View {
     let base = HStack(alignment: .center, spacing: theme.spacing.sm) {
       Text(item.title)
         .font(theme.typography.body)
-        .foregroundColor(titleColor)
+        .foregroundStyle(titleColor)
       Spacer()
       if let shortcut = item.shortcut, !shortcut.isEmpty {
         Text(shortcut)
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
       }
     }
     .padding(horizontal: theme.spacing.sm, vertical: 6)
-    .fill(rowFill)
+    .background(rowFill)
     .cornerRadius(theme.radii.sm)
     .role(.menuItem)
-    .label(item.title)
+    .accessibilityLabel(item.title)
     .disabled(item.isDisabled)
     .focusable(item.isSelectable)
     .id(key)
@@ -380,14 +381,15 @@ public struct ToastStack: View {
   public var body: some View {
     let visible = Array(items.prefix(maxVisible))
     if !visible.isEmpty {
-      let stack = VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+      let stack = VStack(alignment: .leading, spacing: theme.spacing.sm) {
         ForEach(visible) { item in
           toastCard(item: item, theme: theme)
+            .alignSelf(.stretch)
         }
       }
       .frame(width: width)
       .role(.group)
-      .label("Notifications")
+      .accessibilityLabel("Notifications")
 
       switch position {
       case .topTrailing:
@@ -402,7 +404,7 @@ public struct ToastStack: View {
         stack
       }
     } else {
-      EmptyView().hidden(true)
+      EmptyView().collapsed(true)
     }
   }
 
@@ -416,20 +418,21 @@ public struct ToastStack: View {
       enterCurve: .spring(.bouncy),
       exitCurve: .spring(.snappy)
     )
-    return HStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    return HStack(alignment: .top, spacing: theme.spacing.sm) {
       Box()
         .frame(width: 4)
-        .fill(accentColor)
+        .alignSelf(.stretch)
+        .background(accentColor)
         .cornerRadius(theme.radii.pill)
-      VStack(alignment: .start, spacing: theme.spacing.xxs) {
+      VStack(alignment: .leading, spacing: theme.spacing.xxs) {
         Text(item.title)
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
         if let message = item.message, !message.isEmpty {
           Text(message)
             .font(theme.typography.caption)
-            .foregroundColor(theme.palette.foregroundMuted)
+            .foregroundStyle(theme.palette.foregroundMuted)
         }
       }
       .flexGrow(1)
@@ -439,15 +442,15 @@ public struct ToastStack: View {
           onDismiss(itemID)
         }
         .padding(horizontal: 6, vertical: 2)
-        .fill(theme.palette.surfaceSubtle)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .background(theme.palette.surfaceSubtle)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .cornerRadius(theme.radii.xs)
-        .label("Dismiss \(item.title)")
+        .accessibilityLabel("Dismiss \(item.title)")
         .id("toast.dismiss.\(item.id)")
       }
     }
     .padding(theme.spacing.sm)
-    .fill(theme.palette.surfaceElevated)
+    .background(theme.palette.surfaceElevated)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .elevation(theme.elevation.md)
@@ -455,7 +458,7 @@ public struct ToastStack: View {
     .transition(transition)
     .liveRegion(item.severity == .error ? .assertive : .polite)
     .role(.group)
-    .label(item.title)
+    .accessibilityLabel(item.title)
     .id("toast.\(item.id)")
   }
 

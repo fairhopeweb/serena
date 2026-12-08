@@ -6,42 +6,47 @@ struct WorkspaceSidebarPane: View {
   let theme: Theme
 
   var body: some View {
-    VStack(alignment: .stretch, spacing: theme.spacing.sm) {
-      VStack(alignment: .start, spacing: 2) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
+      VStack(alignment: .leading, spacing: 2) {
         Text("SERENA AGENT")
           .font(theme.typography.caption)
           .fontWeight(.bold)
-          .foregroundColor(theme.palette.accent)
+          .foregroundStyle(theme.palette.accent)
           .id("sidebar-brand")
         Text("serena / main")
           .font(theme.typography.callout)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("sidebar-branch")
       }
+      .alignSelf(.stretch)
       .padding(horizontal: theme.spacing.xs, vertical: theme.spacing.xs)
       Divider()
       Text("CHANGED FILES")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundSubtle)
+        .foregroundStyle(theme.palette.foregroundSubtle)
         .padding(horizontal: theme.spacing.xs)
         .id("sidebar-section-files")
-      VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+      VStack(alignment: .leading, spacing: theme.spacing.xs) {
         ForEach(model.files) { file in
           fileRow(file)
+            .alignSelf(.stretch)
         }
       }
+      .alignSelf(.stretch)
       .role(.list)
       .id("sidebar-file-tree")
-      .label("Workspace File Tree")
+      .accessibilityLabel("Workspace File Tree")
       Spacer()
       sidebarAgentCard
+        .alignSelf(.stretch)
     }
-    .frame(width: 252)
-    .flexShrink(0)
     .padding(theme.spacing.sm)
-    .fill(theme.palette.surfaceSubtle)
+    .frame(width: 252)
+    .alignSelf(.stretch)
+    .flexShrink(0)
+    .background(theme.palette.surfaceSubtle)
     .id("sidebar-pane")
-    .label("Explorer Sidebar")
+    .accessibilityLabel("Explorer Sidebar")
   }
 
   @AppActor
@@ -50,45 +55,45 @@ struct WorkspaceSidebarPane: View {
     let badgeColor = file.statusBadge == "A" ? theme.palette.success : theme.palette.warning
     return HStack(alignment: .center, spacing: theme.spacing.xs) {
       Text(file.statusBadge)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
-        .foregroundColor(badgeColor)
+        .foregroundStyle(badgeColor)
         .flexShrink(0)
       Text(file.name)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.callout)
         .fontSize(12.5)
         .fontWeight(isSelected ? .semiBold : .regular)
-        .foregroundColor(isSelected ? theme.palette.accent : theme.palette.foreground)
+        .foregroundStyle(isSelected ? theme.palette.accent : theme.palette.foreground)
       Spacer()
       HStack(alignment: .center, spacing: 3) {
         Text("+\(file.addedLines)")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.success)
+          .foregroundStyle(theme.palette.success)
         if file.removedLines > 0 {
           Text("-\(file.removedLines)")
-            .maxLines(1)
+            .lineLimit(1)
             .font(theme.typography.caption)
-            .foregroundColor(theme.palette.danger)
+            .foregroundStyle(theme.palette.danger)
         }
       }
       .flexShrink(0)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .fill(isSelected ? theme.palette.accentSubtle : .clear)
+    .background(isSelected ? theme.palette.accentSubtle : .clear)
     .cornerRadius(theme.radii.sm)
     .role(.listItem)
     .focusable(true)
     .onPress { model.selectFile(id: file.id) }
     .id("file-\(file.id)")
-    .label(file.path)
+    .accessibilityLabel(file.path)
   }
 
   @AppActor
   private var sidebarAgentCard: some View {
-    VStack(alignment: .start, spacing: theme.spacing.xs) {
+    VStack(alignment: .leading, spacing: theme.spacing.xs) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
         LiveStatusDot(
           pulse: model.statusPulse,
@@ -99,20 +104,20 @@ struct WorkspaceSidebarPane: View {
         Text(model.agentStateLabel)
           .font(theme.typography.caption)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .id("sidebar-status-text")
       }
       Text("Context \(model.tokenUsagePercent)% | 50k logs")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .id("sidebar-token-summary")
     }
     .padding(theme.spacing.sm)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.sm)
     .id("sidebar-agent-card")
-    .label("Agent Status Summary")
+    .accessibilityLabel("Agent Status Summary")
   }
 }
 
@@ -124,34 +129,38 @@ struct WorkspaceEditorPane: View {
   var body: some View {
     let file = model.selectedFile
     let heading = model.paneMode == .diff ? "Split Diff Review" : "Source Inspector"
-    VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+    VStack(alignment: .leading, spacing: theme.spacing.xs) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Text(heading)
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .role(.heading)
           .id("editor-pane-heading")
         Spacer()
         Text("+\(file.addedLines)  -\(file.removedLines)")
           .font(theme.typography.mono)
-          .foregroundColor(theme.palette.success)
+          .foregroundStyle(theme.palette.success)
           .id("editor-diff-stats")
       }
+      .alignSelf(.stretch)
       Divider()
-      VStack(alignment: .stretch, spacing: 2) {
+      VStack(alignment: .leading, spacing: 2) {
         ForEach(model.activeLines) { line in
           codeLineRow(line)
+            .alignSelf(.stretch)
         }
       }
+      .alignSelf(.stretch)
       .id("editor-code-lines")
     }
+    .alignSelf(.stretch)
     .padding(theme.spacing.sm)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("editor-pane")
-    .label("Code and Diff Pane")
+    .accessibilityLabel("Code and Diff Pane")
   }
 
   @AppActor
@@ -160,25 +169,25 @@ struct WorkspaceEditorPane: View {
     mono.fontSize = 12
     return HStack(alignment: .center, spacing: 6) {
       Text(line.lineNumber, style: mono)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foregroundSubtle)
-        .frame(width: 30)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .frame(width: 30, alignment: .leading)
         .flexShrink(0)
       Text(line.kind.gutterSymbol, style: mono)
-        .maxLines(1)
+        .lineLimit(1)
         .fontWeight(.bold)
-        .foregroundColor(symbolColor(for: line.kind))
+        .foregroundStyle(symbolColor(for: line.kind))
         .frame(width: 12)
         .flexShrink(0)
       Text(line.text, style: mono)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foreground)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foreground)
     }
     .padding(horizontal: theme.spacing.xs, vertical: 3)
-    .fill(backgroundColor(for: line.kind))
+    .background(backgroundColor(for: line.kind))
     .cornerRadius(theme.radii.xs)
     .id("code-line-\(line.id)")
-    .label("Line \(line.lineNumber)")
+    .accessibilityLabel("Line \(line.lineNumber)")
   }
 
   private func backgroundColor(for kind: DiffLineKind) -> Color {
@@ -206,27 +215,28 @@ struct WorkspaceLogStreamPane: View {
   let theme: Theme
 
   var body: some View {
-    VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+    VStack(alignment: .leading, spacing: theme.spacing.xs) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Text("Agent Tool Log Stream (50,000 rows)")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .role(.heading)
           .id("log-stream-heading")
         Spacer()
         Text("Line #\(model.firstVisibleLogRow)")
           .font(theme.typography.mono)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("log-stream-cursor")
         Button("Tail") { model.jumpToLogTail() }
           .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-          .fill(theme.palette.surfaceInteractive)
-          .foregroundColor(theme.palette.foreground)
+          .background(theme.palette.surfaceInteractive)
+          .foregroundStyle(theme.palette.foreground)
           .cornerRadius(theme.radii.xs)
           .id("log-tail-button")
-          .label("Jump To Log Tail")
+          .accessibilityLabel("Jump To Log Tail")
       }
+      .alignSelf(.stretch)
       Divider()
       VirtualList(
         totalCount: WorkspaceModel.totalLogRows,
@@ -238,16 +248,18 @@ struct WorkspaceLogStreamPane: View {
       ) { index in
         logRow(index: index)
       }
+      .alignSelf(.stretch)
       .cornerRadius(theme.radii.xs)
       .id("agent-log-list")
-      .label("50,000 Row Agent Log Stream")
+      .accessibilityLabel("50,000 Row Agent Log Stream")
     }
+    .alignSelf(.stretch)
     .padding(theme.spacing.sm)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("log-stream-pane")
-    .label("Agent Log Stream Pane")
+    .accessibilityLabel("Agent Log Stream Pane")
   }
 
   @AppActor
@@ -257,26 +269,26 @@ struct WorkspaceLogStreamPane: View {
     mono.fontSize = 12
     return HStack(alignment: .center, spacing: 6) {
       Text(entry.timestamp, style: mono)
-        .maxLines(1)
+        .lineLimit(1)
         .fontSize(11)
-        .foregroundColor(theme.palette.foregroundSubtle)
-        .frame(width: 56)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .frame(width: 56, alignment: .leading)
         .flexShrink(0)
       Text(entry.level)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
-        .foregroundColor(color(forLevel: entry.level))
-        .frame(width: 34)
+        .foregroundStyle(color(forLevel: entry.level))
+        .frame(width: 34, alignment: .leading)
         .flexShrink(0)
       Text(entry.message, style: mono)
-        .maxLines(1)
-        .foregroundColor(theme.palette.foreground)
+        .lineLimit(1)
+        .foregroundStyle(theme.palette.foreground)
     }
     .padding(horizontal: theme.spacing.sm, vertical: 3)
-    .fill(index % 2 == 0 ? theme.palette.surface : theme.palette.surfaceSubtle)
+    .background(index % 2 == 0 ? theme.palette.surface : theme.palette.surfaceSubtle)
     .id("log-row-\(index)")
-    .label("Log \(index) \(entry.level)")
+    .accessibilityLabel("Log \(index) \(entry.level)")
   }
 
   private func color(forLevel level: String) -> Color {

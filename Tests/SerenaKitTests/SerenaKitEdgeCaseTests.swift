@@ -45,7 +45,7 @@ struct SerenaKitEdgeCaseTests {
     #expect(dismissed == true)
 
     var clicked = false
-    let ctxRoot = ZStack(alignment: .stretch, justify: .start) {
+    let ctxRoot = ZStack(alignment: .topLeading) {
       Box().frame(width: .percent(1.0), height: .percent(1.0))
       ContextMenu(
         items: [
@@ -81,7 +81,7 @@ struct SerenaKitEdgeCaseTests {
       TableColumn(id: "k", title: "Key", width: 80),
       TableColumn(id: "v", title: "Value", width: .auto),
     ]
-    let root = VStack(alignment: .stretch, spacing: 8) {
+    let root = VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .center, spacing: 6) {
         ForEach(BadgeVariant.allCases, id: \.self) { variant in
           Badge("v\(variant.rawValue)", variant: variant)
@@ -106,6 +106,7 @@ struct SerenaKitEdgeCaseTests {
           "\(col.id)-\(row)"
         }
       }
+      .alignSelf(.stretch)
       .frame(height: 220)
     }
     .padding(12)

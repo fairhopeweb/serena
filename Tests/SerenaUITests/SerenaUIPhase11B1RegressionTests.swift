@@ -23,7 +23,7 @@ private struct OscillatingGeometryView: View {
   let onMeasure: @AppActor (SIMD2<Float>) -> Void
 
   var body: some View {
-    VStack(alignment: .start) {
+    VStack(alignment: .leading) {
       let _ = model.bump
       GeometryReader { proxy in
         onMeasure(proxy.size)
@@ -158,7 +158,7 @@ private struct DynamicGeoToggle<Content: View>: PrimitiveView, ViewLowerable {
   ) -> [LoweredNode] {
     if attach {
       return session.lowerView(
-        content.onGeometryChange(for: Float.self, of: \.width, action: handler),
+        content.onGeometryChange(for: Float.self, of: \.size.x, action: handler),
         path: path,
         overlayPatch: overlayPatch
       )
@@ -321,7 +321,7 @@ struct SerenaUIPhase11B1RegressionTests {
   @AppActor
   func sanitizedEnvironmentAndBorderBoxBackground() async throws {
     var env = EnvironmentValues()
-    env.safeAreaInsets = EdgeInsets(top: .nan, right: -.infinity, bottom: -0.0, left: -12)
+    env.safeAreaInsets = EdgeInsets(top: .nan, leading: -12, bottom: -0.0, trailing: -.infinity)
     env.viewportSize = SIMD2(.nan, -0.0)
     #expect(env.safeAreaInsets == .zero)
     #expect(env.viewportSize == .zero)
@@ -336,12 +336,12 @@ struct SerenaUIPhase11B1RegressionTests {
       }
       .environment(
         \.safeAreaInsets,
-        EdgeInsets(top: .nan, right: -5, bottom: -0.0, left: .infinity)
+        EdgeInsets(top: .nan, leading: .infinity, bottom: -0.0, trailing: -5)
       )
       Box()
         .frame(width: 80, height: 60)
         .id("padded-bg-fg")
-        .background { Box().fill(.srgb(red: 1, green: 0, blue: 0)) }
+        .background { Box().background(.srgb(red: 1, green: 0, blue: 0)) }
         .padding(10)
         .border(.white, width: 2)
         .id("padded-bg-outer")
@@ -409,10 +409,10 @@ struct SerenaUIPhase11B1RegressionTests {
     var keyLog: [KeyCode] = []
     var adjustValue = 10
 
-    let root = VStack(alignment: .start, spacing: 8) {
+    let root = VStack(alignment: .leading, spacing: 8) {
       Box()
         .frame(width: 120, height: 32)
-        .fill(.srgb(red: 0.2, green: 0.4, blue: 0.8))
+        .background(.srgb(red: 0.2, green: 0.4, blue: 0.8))
         .onPointerEvent { event, rect in
           pointerLog.append((event.phase, rect.width))
         }

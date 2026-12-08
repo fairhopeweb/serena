@@ -77,17 +77,17 @@ struct CounterView: View {
   let model: CounterModel
 
   var body: some View {
-    VStack(alignment: .center, justify: .center, spacing: theme.spacing.md) {
+    VStack(alignment: .center, spacing: theme.spacing.md, justify: .center) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(.primary)
       Button("Increment") {
         model.count += 1
       }
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(theme.spacing.lg)
-    .fill(theme.palette.canvas)
+    .background(theme.palette.canvas)
   }
 }
 

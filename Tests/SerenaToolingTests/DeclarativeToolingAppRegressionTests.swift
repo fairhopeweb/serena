@@ -33,15 +33,15 @@ private struct LiveProbeView: View {
   var body: some View {
     let schemeLabel = theme.colorScheme == .dark ? "dark" : "light"
     let patched = theme.palette.accent == Color.srgb(red: 1.0, green: 85.0 / 255.0, blue: 0.0)
-    VStack(alignment: .start, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       Text("\(title)|scheme=\(schemeLabel)|tag=\(liveTag)|rm=\(reducedMotion)|patched=\(patched)")
         .font(theme.typography.headline)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .id("live-probe-label")
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(theme.spacing.md)
-    .fill(theme.palette.canvas)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.canvas)
     .id("live-probe-root")
   }
 }

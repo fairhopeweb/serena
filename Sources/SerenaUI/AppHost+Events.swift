@@ -13,7 +13,7 @@ extension SerenaAppHost {
     geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
     switch event {
     case .pointer(let pointer):
-      await handlePointer(pointer)
+      await handlePointer(pointer, at: resolvedTime)
       notifyWakeNeeded()
     case .key(let key):
       handleKey(key, at: resolvedTime)
@@ -50,6 +50,7 @@ extension SerenaAppHost {
           await cancelActiveMomentumScroll(nodeID: previousMomentum, at: resolvedTime)
         }
         textSelectionDragState = .idle
+        tapTrackerByNodeID.removeAll(keepingCapacity: true)
         clearHoverState()
         stepFocus(.blur)
       }
@@ -99,9 +100,7 @@ extension SerenaAppHost {
     value: String? = nil
   ) async -> Bool {
     let semanticID = SemanticNodeID(nodeID.rawValue)
-    guard semanticTree.node(for: semanticID) != nil else {
-      return false
-    }
+    guard semanticTree.node(for: semanticID) != nil else { return false }
     if action == .blur {
       guard focusState.focusedNodeID == semanticID else { return false }
       stepFocus(.blur)
@@ -110,57 +109,63 @@ extension SerenaAppHost {
     }
     if action == .scrollIntoView {
       let visible = semanticTree.isVisible(semanticID) && isWithinActiveModalScope(semanticID)
-      if visible {
-        notifyWakeNeeded()
-      }
+      if visible { notifyWakeNeeded() }
       return visible
     }
-    guard isEffectivelyInteractive(semanticID) else {
-      return false
-    }
+    guard isEffectivelyInteractive(semanticID) else { return false }
     geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
+    return dispatchInteractiveSemanticAction(
+      action,
+      nodeID: nodeID,
+      semanticID: semanticID,
+      value: value
+    )
+  }
+
+  private func dispatchInteractiveSemanticAction(
+    _ action: SemanticAction,
+    nodeID: NodeID,
+    semanticID: SemanticNodeID,
+    value: String?
+  ) -> Bool {
     switch action {
     case .press, .select:
-      guard let record = actionsByNodeID[nodeID], !record.disabled,
-        let onPress = record.onPress
-      else {
-        return false
+      guard let record = actionsByNodeID[nodeID], !record.disabled else { return false }
+      if let onPress = record.onPress {
+        onPress()
+        notifyWakeNeeded()
+        return true
       }
-      onPress()
-      notifyWakeNeeded()
-      return true
+      if let multiTap = record.multiTap {
+        multiTap.action()
+        notifyWakeNeeded()
+        return true
+      }
+      return false
     case .focus:
       stepFocus(.focus(semanticID))
       let focused = focusState.focusedNodeID == semanticID
-      if focused {
-        notifyWakeNeeded()
-      }
+      if focused { notifyWakeNeeded() }
       return focused
     case .setValue:
       guard semanticTree.node(for: semanticID)?.states.contains(.readOnly) != true,
         let value,
         let binding = actionsByNodeID[nodeID]?.textEditBinding
-      else {
-        return false
-      }
+      else { return false }
       applyTextCommands([.selectAll, .insertText(value)], to: binding, nodeID: nodeID, at: nil)
       notifyWakeNeeded()
       return true
     case .increment:
       guard let record = actionsByNodeID[nodeID], !record.disabled,
         let onIncrement = record.onIncrement
-      else {
-        return false
-      }
+      else { return false }
       onIncrement()
       notifyWakeNeeded()
       return true
     case .decrement:
       guard let record = actionsByNodeID[nodeID], !record.disabled,
         let onDecrement = record.onDecrement
-      else {
-        return false
-      }
+      else { return false }
       onDecrement()
       notifyWakeNeeded()
       return true
@@ -238,7 +243,7 @@ extension SerenaAppHost {
     }
   }
 
-  private func handlePointer(_ pointer: PointerEvent) async {
+  private func handlePointer(_ pointer: PointerEvent, at timestamp: Double) async {
     let result = await session.pipeline.pick(at: pointer.position)
     let activeHits = effectiveHits(from: result.hits)
     updateHoverState(for: pointer.phase, hits: activeHits)
@@ -257,7 +262,7 @@ extension SerenaAppHost {
       await handleTextFieldPointerMove(pointer, hits: activeHits)
     case .up:
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
-      handlePointerUp(pointer, hits: activeHits)
+      handlePointerUp(pointer, hits: activeHits, at: timestamp)
     case .cancelled:
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
@@ -319,7 +324,7 @@ extension SerenaAppHost {
         focusTarget = hit.nodeID
       }
       if let record = actionsByNodeID[hit.nodeID], !record.disabled {
-        if pressTarget == nil && record.onPress != nil {
+        if pressTarget == nil && (record.onPress != nil || record.multiTap != nil) {
           pressTarget = hit.nodeID
         }
         if textEditTarget == nil && record.textEditBinding != nil {
@@ -350,7 +355,7 @@ extension SerenaAppHost {
     }
   }
 
-  private func handlePointerUp(_ pointer: PointerEvent, hits: [PickHit]) {
+  private func handlePointerUp(_ pointer: PointerEvent, hits: [PickHit], at timestamp: Double) {
     let button = pointer.button ?? .primary
     if button == .primary {
       textSelectionDragState = .idle
@@ -360,6 +365,7 @@ extension SerenaAppHost {
       sequence: &dragSequence,
       event: .pointerUp(position: pointer.position, button: button)
     )
+    var clickedMultiTapNode: NodeID?
     effects.forEachEffect { effect in
       guard case .clicked(let nodeID, _, let clickedButton) = effect,
         clickedButton == .primary,
@@ -371,6 +377,32 @@ extension SerenaAppHost {
         return
       }
       record.onPress?()
+      if let multiTap = record.multiTap {
+        clickedMultiTapNode = nodeID
+        let now = timestamp.isFinite ? timestamp : 0.0
+        let nextCount: Int
+        if let prev = tapTrackerByNodeID[nodeID],
+          now >= prev.lastTimestamp,
+          (now - prev.lastTimestamp) <= 0.4
+        {
+          nextCount = prev.count + 1
+        } else {
+          nextCount = 1
+        }
+        if nextCount >= multiTap.count {
+          tapTrackerByNodeID.removeValue(forKey: nodeID)
+          multiTap.action()
+        } else {
+          tapTrackerByNodeID[nodeID] = (count: nextCount, lastTimestamp: now)
+        }
+      }
+    }
+    if button == .primary {
+      if let keep = clickedMultiTapNode {
+        tapTrackerByNodeID = tapTrackerByNodeID.filter { $0.key == keep }
+      } else {
+        tapTrackerByNodeID.removeAll(keepingCapacity: true)
+      }
     }
   }
 

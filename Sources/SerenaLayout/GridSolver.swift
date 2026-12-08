@@ -328,8 +328,8 @@ extension LayoutStore {
       )
 
       let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-      let mL = margin.left
-      let mR = margin.right
+      let mL = margin.leading
+      let mR = margin.trailing
       let mT = margin.top
       let mB = margin.bottom
       let align = childStyle.alignSelf ?? alignItems

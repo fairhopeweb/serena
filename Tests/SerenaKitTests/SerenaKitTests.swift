@@ -22,8 +22,8 @@ private struct ModalDemoView: View {
   let model: ModalDemoModel
 
   var body: some View {
-    ZStack(alignment: .stretch, justify: .start) {
-      VStack(alignment: .start, spacing: 12) {
+    ZStack(alignment: .topLeading) {
+      VStack(alignment: .leading, spacing: 12) {
         Button("Background Action") {
           model.backgroundClicks += 1
         }
@@ -79,8 +79,8 @@ private struct ChromeDemoView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    ZStack(alignment: .stretch, justify: .start) {
-      VStack(alignment: .stretch, spacing: 10) {
+    ZStack(alignment: .topLeading) {
+      VStack(alignment: .leading, spacing: 10) {
         HStack(alignment: .center, spacing: 8) {
           Tabs(
             items: [
@@ -98,6 +98,7 @@ private struct ChromeDemoView: View {
           IconGlyphView(.spark, size: 22).id("spark-icon")
           Badge("Ready", variant: .success).id("ready-badge")
         }
+        .alignSelf(.stretch)
 
         SplitPane(
           orientation: .horizontal,
@@ -110,7 +111,7 @@ private struct ChromeDemoView: View {
           }
         ) {
           Card(title: "Details", subtitle: "Status") {
-            VStack(alignment: .stretch, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
               ProgressBar(value: 0.72, label: "Sync Progress").id("sync-progress")
               Accordion(
                 items: [
@@ -126,12 +127,13 @@ private struct ChromeDemoView: View {
                   model.expandedAccordion.insert(toggled)
                 }
               }
+              .alignSelf(.stretch)
             }
           }
         } second: {
-          HStack(alignment: .stretch, spacing: 8) {
+          HStack(alignment: .top, spacing: 8) {
             ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true) {
-              VStack(alignment: .stretch, spacing: 6) {
+              VStack(alignment: .leading, spacing: 6) {
                 DropdownMenu(
                   items: [
                     MenuItem(id: "open", title: "Open", shortcut: "Cmd+O") {
@@ -158,6 +160,7 @@ private struct ChromeDemoView: View {
               }
               .padding(8)
             }
+            .alignSelf(.stretch)
             .flexGrow(1)
             Scrollbar(
               progress: 0.5,
@@ -169,12 +172,13 @@ private struct ChromeDemoView: View {
             .id("demo-scrollbar")
           }
         }
+        .alignSelf(.stretch)
         .frame(height: 240)
         .id("demo-split")
       }
       .padding(12)
       .frame(width: .percent(1.0), height: .percent(1.0))
-      .fill(theme.palette.canvas)
+      .background(theme.palette.canvas)
 
       Popover(
         isPresented: true,

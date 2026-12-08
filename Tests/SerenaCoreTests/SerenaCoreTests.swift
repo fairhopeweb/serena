@@ -128,4 +128,42 @@ struct SerenaCoreTests {
     #expect(order.value == "AB")
     #expect(clock.now.seconds == 0.2)
   }
+
+  @Test("Color stays 16-byte premultiplied RGBA with safe opacity(_:) and 13 named sRGB hues")
+  func colorOpacityAndNamedPalette() {
+    #expect(MemoryLayout<Color>.size == 16)
+    #expect(MemoryLayout<Color>.stride == 16)
+
+    let base = Color(red: 0.8, green: 0.4, blue: 0.2, alpha: 1.0)
+    let half = base.opacity(0.5)
+    #expect(half == base.scaledOpacity(by: 0.5))
+    #expect(abs(half.red - 0.4) < 1e-6)
+    #expect(abs(half.green - 0.2) < 1e-6)
+    #expect(abs(half.blue - 0.1) < 1e-6)
+    #expect(abs(half.alpha - 0.5) < 1e-6)
+
+    let quarter = half.opacity(0.5)
+    #expect(abs(quarter.red - 0.2) < 1e-6)
+    #expect(abs(quarter.alpha - 0.25) < 1e-6)
+
+    #expect(base.opacity(-1.5) == Color(red: 0, green: 0, blue: 0, alpha: 0))
+    #expect(base.opacity(-0.0) == Color(red: 0, green: 0, blue: 0, alpha: 0))
+    #expect(base.opacity(2.5) == base)
+    #expect(base.opacity(.nan) == base)
+    #expect(base.opacity(.infinity) == base)
+    #expect(base.opacity(-.infinity) == base)
+
+    let palette: [Color] = [
+      .red, .orange, .yellow, .green, .mint, .teal, .cyan,
+      .blue, .indigo, .purple, .pink, .brown, .gray,
+    ]
+    #expect(palette.count == 13)
+    #expect(Set(palette).count == 13)
+    for color in palette {
+      #expect(color.red.isFinite && color.red >= 0 && color.red <= 1)
+      #expect(color.green.isFinite && color.green >= 0 && color.green <= 1)
+      #expect(color.blue.isFinite && color.blue >= 0 && color.blue <= 1)
+      #expect(color.alpha == 1.0)
+    }
+  }
 }

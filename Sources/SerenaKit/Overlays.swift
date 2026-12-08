@@ -71,12 +71,12 @@ public struct Popover<Content: View>: View {
         content
       }
       .padding(theme.spacing.md)
-      .frame(width: resolved.rect.width, minHeight: resolved.rect.height)
+      .frame(width: .points(resolved.rect.width), minHeight: .points(resolved.rect.height))
       .position(
         .absolute,
         insets: PositionInsets(top: resolved.rect.y, left: resolved.rect.x)
       )
-      .fill(theme.palette.surfaceElevated)
+      .background(theme.palette.surfaceElevated)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .elevation(theme.elevation.md)
@@ -86,12 +86,12 @@ public struct Popover<Content: View>: View {
       .role(semanticRole)
 
       if let accessibilityLabel {
-        panel.label(accessibilityLabel)
+        panel.accessibilityLabel(accessibilityLabel)
       } else {
         panel
       }
     } else {
-      EmptyView().hidden(true)
+      EmptyView().collapsed(true)
     }
   }
 }
@@ -204,15 +204,15 @@ public struct Tooltip: View {
         Text(text)
           .font(theme.typography.caption)
           .fontSize(12)
-          .foregroundColor(fg)
+          .foregroundStyle(fg)
       }
       .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-      .frame(width: resolved.rect.width, minHeight: resolved.rect.height)
+      .frame(width: .points(resolved.rect.width), minHeight: .points(resolved.rect.height))
       .position(
         .absolute,
         insets: PositionInsets(top: resolved.rect.y, left: resolved.rect.x)
       )
-      .fill(fill)
+      .background(fill)
       .border(borderColor, width: 1)
       .cornerRadius(theme.radii.sm)
       .elevation(theme.elevation.sm)
@@ -220,9 +220,9 @@ public struct Tooltip: View {
       .transition(theme.motion.fade)
       .focusable(false)
       .role(.text)
-      .label(text)
+      .accessibilityLabel(text)
     } else {
-      EmptyView().hidden(true)
+      EmptyView().collapsed(true)
     }
   }
 }
@@ -310,9 +310,9 @@ public struct ModalDialog<Content: View, Footer: View>: View {
   public var body: some View {
     if isPresented {
       let prefix = keyPrefix ?? "modal"
-      ZStack(alignment: .center, justify: .center) {
+      ZStack(alignment: .center) {
         backdropView(theme: theme, key: "\(prefix).backdrop")
-        VStack(alignment: .center, justify: .center) {
+        VStack(alignment: .center, spacing: 0, justify: .center) {
           dialogCard(theme: theme, prefix: prefix)
         }
         .padding(theme.spacing.lg)
@@ -322,9 +322,9 @@ public struct ModalDialog<Content: View, Footer: View>: View {
       .transition(theme.motion.panel)
       .modal(true)
       .role(.dialog)
-      .label(title)
+      .accessibilityLabel(title)
     } else {
-      EmptyView().hidden(true)
+      EmptyView().collapsed(true)
     }
   }
 
@@ -332,7 +332,7 @@ public struct ModalDialog<Content: View, Footer: View>: View {
   private func backdropView(theme: Theme, key: String) -> StyledView {
     let base = Box()
       .frame(width: .percent(1.0), height: .percent(1.0))
-      .fill(theme.palette.scrim)
+      .background(theme.palette.scrim)
       .focusable(false)
       .id(key)
     if dismissOnBackdropPress, let onDismiss {
@@ -343,17 +343,17 @@ public struct ModalDialog<Content: View, Footer: View>: View {
 
   @AppActor
   private func dialogCard(theme: Theme, prefix: String) -> some View {
-    VStack(alignment: .stretch, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
-        VStack(alignment: .start, spacing: theme.spacing.xxs) {
+        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
           Text(title)
             .font(theme.typography.title)
             .role(.heading)
-            .label(title)
+            .accessibilityLabel(title)
           if let subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .font(theme.typography.callout)
-              .foregroundColor(theme.palette.foregroundMuted)
+              .foregroundStyle(theme.palette.foregroundMuted)
           }
         }
         .flexGrow(1)
@@ -362,27 +362,30 @@ public struct ModalDialog<Content: View, Footer: View>: View {
             onDismiss()
           }
           .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-          .fill(theme.palette.surfaceSubtle)
-          .foregroundColor(theme.palette.foreground)
+          .background(theme.palette.surfaceSubtle)
+          .foregroundStyle(theme.palette.foreground)
           .cornerRadius(theme.radii.sm)
-          .label("Close dialog")
+          .accessibilityLabel("Close dialog")
           .id("\(prefix).close")
         }
       }
+      .alignSelf(.stretch)
       Divider()
       Box {
         content
       }
+      .alignSelf(.stretch)
       if hasFooter {
         Divider()
-        HStack(alignment: .center, justify: .end, spacing: theme.spacing.sm) {
+        HStack(alignment: .center, spacing: theme.spacing.sm, justify: .end) {
           footer
         }
+        .alignSelf(.stretch)
       }
     }
     .padding(theme.spacing.lg)
     .frame(width: width)
-    .fill(theme.palette.surfaceElevated)
+    .background(theme.palette.surfaceElevated)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.lg)
     .elevation(theme.elevation.lg)

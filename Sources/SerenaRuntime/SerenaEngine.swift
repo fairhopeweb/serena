@@ -240,9 +240,8 @@ public final class AppSession {
     lastSnapshot = collectSubtree(
       node: root,
       parentID: nil,
-      inheritedClip: viewportClip,
+      context: .root(clip: viewportClip),
       scale: safeScale,
-      hiddenByDisplayNone: false,
       emittedNodeIDs: &emittedNodeIDs,
       into: &builder
     )
@@ -391,9 +390,8 @@ extension AppSession {
   private func collectSubtree(
     node: NodeDescriptor,
     parentID: NodeID?,
-    inheritedClip: LayoutRect,
+    context: SubtreeCollectContext,
     scale: Float,
-    hiddenByDisplayNone: Bool,
     emittedNodeIDs: inout Set<NodeID>,
     into builder: inout CommitBuilderState
   ) -> RuntimeNodeSnapshot? {
@@ -401,25 +399,23 @@ extension AppSession {
       return nil
     }
     let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
-    let isHidden = hiddenByDisplayNone || node.style.display == .none
+    let isHidden = context.hiddenByDisplayNone || node.style.display == .none
     let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
     lastRects[node.id] = absRect
 
+    let (hitRect, emitHit, childContext) = context.resolve(for: node, absRect: absRect)
     var payloadIndex: Int?
-    let childClip: LayoutRect
     if !isHidden {
       payloadIndex = appendVisibleNode(
         node: node,
         parentID: parentID,
         absRect: absRect,
-        inheritedClip: inheritedClip,
+        hitRect: hitRect,
+        inheritedClip: context.inheritedClip,
+        emitHit: emitHit,
         scale: scale,
         into: &builder
       )
-      let clipsChildren = node.visual.clipToBounds || node.scrollEnabled
-      childClip = clipsChildren ? Self.intersectRect(inheritedClip, absRect) : inheritedClip
-    } else {
-      childClip = .zero
     }
 
     var childSnapshots: [RuntimeNodeSnapshot] = []
@@ -430,9 +426,8 @@ extension AppSession {
         let childSnap = collectSubtree(
           node: child,
           parentID: node.id,
-          inheritedClip: childClip,
+          context: childContext,
           scale: scale,
-          hiddenByDisplayNone: isHidden,
           emittedNodeIDs: &emittedNodeIDs,
           into: &builder
         )
@@ -466,13 +461,15 @@ extension AppSession {
     node: NodeDescriptor,
     parentID: NodeID?,
     absRect: LayoutRect,
+    hitRect: LayoutRect,
     inheritedClip: LayoutRect,
+    emitHit: Bool,
     scale: Float,
     into builder: inout CommitBuilderState
   ) -> Int {
     let contentInset = SIMD2<Float>(
-      Self.finiteNonNegative(node.style.padding.left)
-        + Self.finiteNonNegative(node.style.border.left),
+      Self.finiteNonNegative(node.style.padding.leading)
+        + Self.finiteNonNegative(node.style.border.leading),
       Self.finiteNonNegative(node.style.padding.top)
         + Self.finiteNonNegative(node.style.border.top)
     )
@@ -503,28 +500,30 @@ extension AppSession {
         provenance: node.provenance
       )
     )
-    builder.hitEntries.append(
-      HitEntry(
-        nodeID: node.id,
-        key: node.key,
-        role: node.role,
-        label: node.label,
-        rect: absRect,
-        clipRect: inheritedClip,
-        instanceRange: 0..<0,
-        provenance: node.provenance
+    if emitHit {
+      builder.hitEntries.append(
+        HitEntry(
+          nodeID: node.id,
+          key: node.key,
+          role: node.role,
+          label: node.label,
+          rect: hitRect,
+          clipRect: inheritedClip,
+          instanceRange: 0..<0,
+          provenance: node.provenance
+        )
       )
-    )
+    }
     return payloadIndex
   }
 
   private func makeMotionTarget(for node: NodeDescriptor, rect: LayoutRect) -> SceneTargetNode {
-    let targetOpacity: Double =
-      node.visual.liveOpacity == nil ? Double(node.visual.opacity) : 1.0
+    let safeOpacity =
+      node.visual.opacity.isFinite ? min(max(node.visual.opacity, 0.0), 1.0) : 1.0
     return SceneTargetNode(
       id: node.id.motionID,
       rect: rect,
-      opacity: targetOpacity,
+      opacity: Double(safeOpacity),
       scale: 1.0,
       rotation: 0.0,
       cornerRadius: Double(abs(node.visual.cornerRadii.x)),

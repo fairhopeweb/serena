@@ -193,7 +193,7 @@ struct DedicatedThreadExecutorTests {
         NodeDescriptor(
           id: 4,
           style: CompactStyle(
-            padding: EdgeInsets(top: .nan, right: 10, bottom: -5, left: 10),
+            padding: EdgeInsets(top: .nan, leading: 10, bottom: -5, trailing: 10),
             width: .points(20),
             height: .points(20)
           ),

@@ -8,11 +8,12 @@ struct StudioView: View {
 
   var body: some View {
     let resolvedTheme = model.resolvedTheme(from: envTheme)
-    ZStack(alignment: .stretch, justify: .start) {
-      VStack(alignment: .stretch, spacing: 0) {
+    ZStack(alignment: .topLeading) {
+      VStack(alignment: .leading, spacing: 0) {
         ObservedSubtree(id: "studio-header") {
           Self.headerBar(model: model)
         }
+        .alignSelf(.stretch)
         Divider()
         SplitPane(
           orientation: .horizontal,
@@ -31,15 +32,17 @@ struct StudioView: View {
             StudioPanes.workspace(model: model)
           }
         }
+        .alignSelf(.stretch)
         .flexGrow(1)
         .id("studio-main-split")
         Divider()
         ObservedSubtree(id: "studio-status-bar") {
           Self.statusBar(model: model)
         }
+        .alignSelf(.stretch)
       }
       .frame(width: .percent(1.0), height: .percent(1.0))
-      .fill(resolvedTheme.palette.canvas)
+      .background(resolvedTheme.palette.canvas)
       .id("studio-workbench")
 
       ObservedSubtree(id: "studio-toasts") {
@@ -59,9 +62,9 @@ struct StudioView: View {
       }
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
-    .fill(resolvedTheme.palette.canvas)
+    .background(resolvedTheme.palette.canvas)
     .id("studio-root")
-    .label("SerenaStudio")
+    .accessibilityLabel("SerenaStudio")
     .preferredTheme(resolvedTheme)
   }
 }
@@ -80,10 +83,10 @@ extension StudioView {
         IconGlyphView(.spark, size: 22, label: "SerenaStudio")
           .flexShrink(0)
         Text("Studio")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.callout)
           .fontWeight(.bold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .flexShrink(0)
           .id("studio-brand-title")
         Badge(model.gitSnapshot.branch, variant: .accent)
@@ -112,33 +115,33 @@ extension StudioView {
       }
       .padding(horizontal: theme.spacing.sm, vertical: 5)
       .fontSize(12)
-      .fill(theme.palette.surfaceInteractive)
-      .foregroundColor(theme.palette.foreground)
+      .background(theme.palette.surfaceInteractive)
+      .foregroundStyle(theme.palette.foreground)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.sm)
       .flexShrink(0)
       .id("studio-command-trigger")
-      .label("Open Command Palette")
+      .accessibilityLabel("Open Command Palette")
 
       Button(isDark ? "Light" : "Dark") {
         model.toggleTheme(currentScheme: theme.colorScheme)
       }
       .padding(horizontal: theme.spacing.sm, vertical: 5)
       .fontSize(12)
-      .fill(theme.palette.surfaceSubtle)
-      .foregroundColor(theme.palette.foreground)
+      .background(theme.palette.surfaceSubtle)
+      .foregroundStyle(theme.palette.foreground)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.sm)
       .flexShrink(0)
       .id("studio-theme-toggle")
-      .label("Toggle Light or Dark Theme")
+      .accessibilityLabel("Toggle Light or Dark Theme")
     }
-    .frame(height: 48)
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-    .fill(theme.palette.surface)
+    .frame(height: 48)
+    .background(theme.palette.surface)
     .role(.toolbar)
     .id("studio-header-bar")
-    .label("SerenaStudio Header")
+    .accessibilityLabel("SerenaStudio Header")
   }
 
   @AppActor
@@ -153,44 +156,44 @@ extension StudioView {
       HStack(alignment: .center, spacing: 6) {
         Box()
           .frame(width: 8, height: 8)
-          .fill(theme.palette.success)
+          .background(theme.palette.success)
           .liveColor(model.statusPulse)
           .cornerRadius(4)
           .id("studio-status-pulse")
         Text("NIO \(loopback.statusCode) OK · \(loopback.formattedLatency)")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .id("studio-status-loopback")
       }
       .flexShrink(0)
 
       Text("Git [\(modeTag)] \(model.gitSnapshot.changes.count) changed")
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .id("studio-status-git")
 
       Spacer()
 
       HStack(alignment: .center, spacing: 6) {
         Text("Frame \(budgetPercent)%")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.mono)
           .fontSize(11)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("studio-budget-label")
         HStack(alignment: .center, spacing: 0) {
           Box()
             .frame(width: .percent(budget), height: .points(7))
-            .fill(theme.palette.accent)
+            .background(theme.palette.accent)
             .liveOpacity(model.frameBudget)
             .cornerRadius(4)
             .id("studio-budget-fill")
         }
         .frame(width: 68, height: 7)
-        .fill(theme.palette.surfaceInteractive)
+        .background(theme.palette.surfaceInteractive)
         .cornerRadius(4)
         .clipToBounds(true)
         .id("studio-budget-track")
@@ -207,11 +210,11 @@ extension StudioView {
       .flexShrink(0)
       .id("studio-status-scrollbar")
     }
-    .frame(height: 32)
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-    .fill(theme.palette.surfaceSubtle)
+    .frame(height: 32)
+    .background(theme.palette.surfaceSubtle)
     .id("studio-status-bar")
-    .label("Studio Status Bar")
+    .accessibilityLabel("Studio Status Bar")
   }
 
   @AppActor
@@ -225,13 +228,14 @@ extension StudioView {
       keyPrefix: "studio-cmd",
       onDismiss: { model.closeCommandPalette() }
     ) {
-      VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+      VStack(alignment: .leading, spacing: theme.spacing.sm) {
         TextField(
           "Filter commands",
           controller: model.commandSearchController,
           placeholder: "Type a command (diff, code, markdown, events)..."
         )
-        .fill(theme.palette.surface)
+        .alignSelf(.stretch)
+        .background(theme.palette.surface)
         .border(theme.palette.border, width: 1)
         .id("studio-cmd-input")
 
@@ -249,14 +253,14 @@ extension StudioView {
       }
     } footer: {
       Text("Esc to dismiss")
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundSubtle)
+        .foregroundStyle(theme.palette.foregroundSubtle)
       Spacer()
       Button("Close") { model.closeCommandPalette() }
         .padding(horizontal: theme.spacing.md, vertical: 6)
-        .fill(theme.palette.surfaceInteractive)
-        .foregroundColor(theme.palette.foreground)
+        .background(theme.palette.surfaceInteractive)
+        .foregroundStyle(theme.palette.foreground)
         .cornerRadius(theme.radii.sm)
         .id("studio-cmd-cancel")
       Button("Run Toggle") {

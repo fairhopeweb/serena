@@ -7,17 +7,18 @@ struct WorkspaceView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    HStack(alignment: .stretch, spacing: 0) {
+    HStack(alignment: .top, spacing: 0) {
       ObservedSubtree(id: "workspace-sidebar") {
         WorkspaceSidebarPane(model: model, theme: theme)
       }
-      Divider(orientation: .vertical)
-      VStack(alignment: .stretch, spacing: 0) {
+      Divider()
+      VStack(alignment: .leading, spacing: 0) {
         ObservedSubtree(id: "workspace-header") {
           WorkspaceHeaderBar(model: model, theme: theme)
         }
+        .alignSelf(.stretch)
         Divider()
-        VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+        VStack(alignment: .leading, spacing: theme.spacing.sm) {
           ObservedSubtree(id: "workspace-editor") {
             WorkspaceEditorPane(model: model, theme: theme)
           }
@@ -25,6 +26,7 @@ struct WorkspaceView: View {
             WorkspaceLogStreamPane(model: model, theme: theme)
           }
         }
+        .alignSelf(.stretch)
         .flexGrow(1)
         .padding(theme.spacing.sm)
         .id("workspace-main-split")
@@ -32,18 +34,21 @@ struct WorkspaceView: View {
         ObservedSubtree(id: "workspace-composer") {
           WorkspacePromptComposer(model: model, theme: theme)
         }
+        .alignSelf(.stretch)
         Divider()
         ObservedSubtree(id: "workspace-status-bar") {
           WorkspaceStatusBar(model: model, theme: theme)
         }
+        .alignSelf(.stretch)
       }
+      .alignSelf(.stretch)
       .flexGrow(1)
       .id("workspace-main-column")
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
-    .fill(theme.palette.canvas)
+    .background(theme.palette.canvas)
     .id("workspace-root")
-    .label("Serena Agent Workspace")
+    .accessibilityLabel("Serena Agent Workspace")
   }
 }
 
@@ -57,11 +62,11 @@ struct LiveStatusDot: View {
   var body: some View {
     Box()
       .frame(width: 8, height: 8)
-      .fill(fallback)
+      .background(fallback)
       .liveColor(pulse)
       .cornerRadius(4)
       .id(id)
-      .label(label)
+      .accessibilityLabel(label)
   }
 }
 
@@ -74,21 +79,21 @@ private struct WorkspaceHeaderBar: View {
     HStack(alignment: .center, spacing: theme.spacing.sm) {
       Text(file.path)
         .font(theme.typography.title)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .role(.heading)
         .id("active-file-title")
-        .label(file.path)
+        .accessibilityLabel(file.path)
       Spacer()
       modeButton(title: "Code", target: .code, id: "mode-code-button")
       modeButton(title: "Diff", target: .diff, id: "mode-diff-button")
       statusPill
     }
-    .frame(height: 46)
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-    .fill(theme.palette.surface)
+    .frame(height: 46)
+    .background(theme.palette.surface)
     .role(.toolbar)
     .id("workspace-header")
-    .label("Workspace Header")
+    .accessibilityLabel("Workspace Header")
   }
 
   @AppActor
@@ -96,11 +101,11 @@ private struct WorkspaceHeaderBar: View {
     let isActive = model.paneMode == target
     return Button(title) { model.setPaneMode(target) }
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-      .fill(isActive ? theme.palette.accent : theme.palette.surfaceInteractive)
-      .foregroundColor(isActive ? theme.palette.foregroundOnAccent : theme.palette.foreground)
+      .background(isActive ? theme.palette.accent : theme.palette.surfaceInteractive)
+      .foregroundStyle(isActive ? theme.palette.foregroundOnAccent : theme.palette.foreground)
       .cornerRadius(theme.radii.sm)
       .id(id)
-      .label("\(title) Mode")
+      .accessibilityLabel("\(title) Mode")
   }
 
   @AppActor
@@ -115,15 +120,15 @@ private struct WorkspaceHeaderBar: View {
       Text(model.agentStateLabel)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
         .id("header-status-label")
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.pill)
     .id("header-status-pill")
-    .label("Live Agent Status")
+    .accessibilityLabel("Live Agent Status")
   }
 }
 
@@ -140,15 +145,15 @@ private struct WorkspacePromptComposer: View {
       )
       .flexGrow(1)
       .id("prompt-field")
-      .label("Agent Prompt Input")
+      .accessibilityLabel("Agent Prompt Input")
       Button("Run") { model.submitPrompt() }
         .id("prompt-submit-button")
-        .label("Run Agent Prompt")
+        .accessibilityLabel("Run Agent Prompt")
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.sm)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id("prompt-composer")
-    .label("Prompt Composer")
+    .accessibilityLabel("Prompt Composer")
   }
 }
 
@@ -168,38 +173,38 @@ private struct WorkspaceStatusBar: View {
         )
         Text(model.agentStateLabel)
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .id("status-bar-state")
       }
       Text("Runs: \(model.submittedPrompts)")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .id("status-bar-runs")
       Spacer()
       Text("Tokens \(model.tokenUsagePercent)%")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .id("status-bar-tokens")
       HStack(alignment: .center, spacing: 0) {
         Box()
           .frame(width: .percent(fraction), height: .points(8))
-          .fill(theme.palette.accent)
+          .background(theme.palette.accent)
           .liveOpacity(model.tokenProgress)
           .cornerRadius(4)
           .id("token-progress-fill")
-          .label("Live Token Progress")
+          .accessibilityLabel("Live Token Progress")
       }
       .frame(width: 88, height: 8)
-      .fill(theme.palette.surfaceInteractive)
+      .background(theme.palette.surfaceInteractive)
       .cornerRadius(4)
       .clipToBounds(true)
       .id("token-progress-track")
-      .label("Token Progress Track")
+      .accessibilityLabel("Token Progress Track")
     }
-    .frame(height: 30)
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
-    .fill(theme.palette.surfaceSubtle)
+    .frame(height: 30)
+    .background(theme.palette.surfaceSubtle)
     .id("status-bar")
-    .label("Workspace Status Bar")
+    .accessibilityLabel("Workspace Status Bar")
   }
 }

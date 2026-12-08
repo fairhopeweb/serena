@@ -52,7 +52,7 @@ private struct PhysicsVirtualListView: View {
     ) { idx in
       Box()
         .frame(width: 240, height: model.rowHeight)
-        .fill(
+        .background(
           idx.isMultiple(of: 2)
             ? Color(red: 0.2, green: 0.5, blue: 0.9, alpha: 1.0)
             : Color(red: 0.1, green: 0.3, blue: 0.7, alpha: 1.0)

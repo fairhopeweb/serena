@@ -228,7 +228,7 @@ internal struct LoopCounterView: View {
   let labelKey: String
 
   var body: some View {
-    VStack(alignment: .start, spacing: 8) {
+    VStack(alignment: .leading, spacing: 8) {
       ObservedSubtree(id: labelKey) {
         Text("Clicks: \(model.clicks)")
           .id(labelKey)

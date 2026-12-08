@@ -168,7 +168,7 @@ extension RenderPipeline {
     presented: PresentedNode,
     fromMotionScene: Bool,
     context: EmitContext,
-    ownLiveOffset: SIMD2<Float>,
+    ownOffset: SIMD2<Float>,
     scrollOrigins: [(id: NodeID, originY: Float)]
   ) -> (rect: LayoutRect, stickyDeltaY: Float) {
     let baseOffset =
@@ -177,7 +177,7 @@ extension RenderPipeline {
     var rect = Self.resolvedPresentedRect(
       presented: presented,
       inheritedOffset: baseOffset,
-      liveOffset: ownLiveOffset
+      ownOffset: ownOffset
     )
     let stickyDeltaY = resolveStickyDeltaY(for: payload, rect: rect, scrollOrigins: scrollOrigins)
     rect.y += stickyDeltaY
@@ -187,7 +187,7 @@ extension RenderPipeline {
   private static func resolvedPresentedRect(
     presented: PresentedNode,
     inheritedOffset: SIMD2<Float>,
-    liveOffset: SIMD2<Float>
+    ownOffset: SIMD2<Float>
   ) -> LayoutRect {
     var rect = presented.rect
     let rawScale = Float(presented.scale)
@@ -199,8 +199,10 @@ extension RenderPipeline {
       let sh = max(rect.height * nodeScale, 0.0)
       rect = LayoutRect(x: cx - sw * 0.5, y: cy - sh * 0.5, width: sw, height: sh)
     }
-    rect.x += inheritedOffset.x + liveOffset.x
-    rect.y += inheritedOffset.y + liveOffset.y
+    let nextX = rect.x + inheritedOffset.x + ownOffset.x
+    let nextY = rect.y + inheritedOffset.y + ownOffset.y
+    rect.x = nextX.isFinite ? nextX : rect.x
+    rect.y = nextY.isFinite ? nextY : rect.y
     return rect
   }
 
@@ -484,9 +486,9 @@ extension AppSession {
     }
     var maxRight = viewW
     var maxBottom = viewH
-    let padRight = Double(
-      Self.finiteNonNegative(node.style.padding.right)
-        + Self.finiteNonNegative(node.style.border.right)
+    let padTrailing = Double(
+      Self.finiteNonNegative(node.style.padding.trailing)
+        + Self.finiteNonNegative(node.style.border.trailing)
     )
     let padBottom = Double(
       Self.finiteNonNegative(node.style.padding.bottom)
@@ -500,7 +502,7 @@ extension AppSession {
       let childRect = layoutStore.absoluteLayout(of: childLayoutID)
       let relRight =
         Double(childRect.x + childRect.width - rect.x)
-        + Double(Self.finiteNonNegative(child.style.margin.right)) + padRight
+        + Double(Self.finiteNonNegative(child.style.margin.trailing)) + padTrailing
       let relBottom =
         Double(childRect.y + childRect.height - rect.y)
         + Double(Self.finiteNonNegative(child.style.margin.bottom)) + padBottom

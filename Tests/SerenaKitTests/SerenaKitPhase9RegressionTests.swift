@@ -54,13 +54,14 @@ struct SerenaKitPhase9RegressionTests {
       # Open [Heading Guide](https://heading.dev)
       """
     var opened: [String] = []
-    let root = VStack(alignment: .stretch, spacing: 12) {
+    let root = VStack(alignment: .leading, spacing: 12) {
       MarkdownView(doc, keyPrefix: "md-click") { url in
         opened.append(url)
       }
+      .alignSelf(.stretch)
     }
     .padding(16)
-    .fill(Theme.dark.palette.canvas)
+    .background(Theme.dark.palette.canvas)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -129,10 +130,11 @@ struct SerenaKitPhase9RegressionTests {
       .heading(level: 3, inlines: []),
     ]
     var opened: [String] = []
-    let root = VStack(alignment: .stretch, spacing: 10) {
+    let root = VStack(alignment: .leading, spacing: 10) {
       MarkdownView(blocks: blocks, keyPrefix: "direct-md") { url in
         opened.append(url)
       }
+      .alignSelf(.stretch)
     }
     .padding(12)
 
@@ -168,17 +170,17 @@ struct SerenaKitPhase9RegressionTests {
   @Test("ScrollFade sanitizes negative, zero, non-finite fadeLength and disabled fades")
   @AppActor
   func scrollFadeSanitizationAndZeroFadeBounds() async throws {
-    let root = HStack(alignment: .start, spacing: 8) {
+    let root = HStack(alignment: .top, spacing: 8) {
       ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true, fadeLength: -10) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .id("sf-neg")
       ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true, fadeLength: 0) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .id("sf-zero")
       ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true, fadeLength: .nan) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .id("sf-nan")
       ScrollFade(
@@ -187,7 +189,7 @@ struct SerenaKitPhase9RegressionTests {
         showEndFade: true,
         fadeLength: .infinity
       ) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .id("sf-inf")
       ScrollFade(
@@ -196,7 +198,7 @@ struct SerenaKitPhase9RegressionTests {
         showEndFade: false,
         fadeLength: 20
       ) {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .id("sf-off")
     }
@@ -256,19 +258,21 @@ struct SerenaKitPhase9RegressionTests {
   @Test("CodeView.tokenStrip omits plain spans and coalesces adjacent same-kind tokens")
   @AppActor
   func codeViewCoalescesSameKindTokensAndSkipsPlainSpans() async throws {
-    let root = VStack(alignment: .stretch, spacing: 6) {
+    let root = VStack(alignment: .leading, spacing: 6) {
       CodeView(
         lines: ["plain text with spaces"],
         language: .plain,
         showLineNumbers: false,
         keyPrefix: "plain-code"
       )
+      .alignSelf(.stretch)
       CodeView(
         lines: ["foo(())"],
         language: .swift,
         showLineNumbers: false,
         keyPrefix: "coalesce-code"
       )
+      .alignSelf(.stretch)
     }
     .padding(8)
 

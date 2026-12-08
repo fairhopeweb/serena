@@ -24,14 +24,14 @@ private struct EnvironmentCardView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    VStack(alignment: .start, spacing: 4) {
+    VStack(alignment: .leading, spacing: 4) {
       Text(title)
         .id(labelID)
       Divider()
         .id("\(cardID)-divider")
     }
     .padding(8)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id(cardID)
   }
 }
@@ -48,7 +48,7 @@ private struct MixedThemeScopeView: View {
           let theme = Environment(\.theme).wrappedValue
           Box()
             .frame(width: 120, height: 24)
-            .fill(theme.palette.surfaceElevated)
+            .background(theme.palette.surfaceElevated)
             .id("observed-box")
         }
         Button("Scoped Action") {}
@@ -211,7 +211,7 @@ struct SerenaUIPhase9Tests {
     let blue = Color.srgb(red: 0.2, green: 0.55, blue: 1.0)
     let mono = TextStyle(fontFamily: "SerenaMono", fontSize: 18, color: .white)
 
-    let root = VStack(alignment: .start, spacing: 10) {
+    let root = VStack(alignment: .leading, spacing: 10) {
       Text(
         styledRuns: [
           StyledTextRun("let ", color: red, weight: .bold),
@@ -221,16 +221,16 @@ struct SerenaUIPhase9Tests {
         style: mono
       )
       .id("runs-text")
-      (Text("let ").color(red).bold() + Text("x = 1").color(green))
+      (Text("let ").foregroundStyle(red).bold() + Text("x = 1").foregroundStyle(green))
         .font(mono)
         .id("concat-text")
       (Text("let ") + Text("x = 1"))
         .id("plain-concat")
-      ((Text("a").color(red) + Text(" b")).underline() + Text(" c"))
+      ((Text("a").foregroundStyle(red) + Text(" b")).underline() + Text(" c"))
         .id("chained-text")
     }
     .padding(12)
-    .fill(.black)
+    .background(.black)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -286,22 +286,22 @@ struct SerenaUIPhase9Tests {
       """#
     let blueTint = Color.srgb(red: 0.1, green: 0.35, blue: 1.0)
     let pngImage = try #require(Image(encodedBytes: PNGCodec.encode(greenFB)))
-      .contentMode(.fill)
-      .nearestSampling(true)
+      .aspectRatio(contentMode: .fill)
+      .interpolation(.none)
     let svgImage = try #require(Image(svgMarkup: svgMarkup, size: 24))
-      .tinted(blueTint)
-      .contentMode(.fit)
+      .renderingMode(.template)
+      .aspectRatio(contentMode: .fit)
     #expect(Image(encodedBytes: [0x01, 0x02, 0x03]) == nil)
     #expect(Image(svgMarkup: svgMarkup, size: 0) == nil)
 
-    let root = HStack(alignment: .start, spacing: 12) {
-      Image(framebuffer: redFB).nearestSampling(true).id("img-fb")
+    let root = HStack(alignment: .top, spacing: 12) {
+      Image(framebuffer: redFB).interpolation(.none).id("img-fb")
       pngImage.frame(width: 32, height: 32).id("img-png")
-      svgImage.frame(width: 32, height: 32).id("img-svg")
+      svgImage.foregroundStyle(blueTint).frame(width: 32, height: 32).id("img-svg")
       Image(framebuffer: redFB).frame(width: 48).id("img-aspect")
     }
     .padding(12)
-    .fill(.black)
+    .background(.black)
 
     let host = await SerenaAppHost.start(
       root: root,
@@ -332,13 +332,13 @@ struct SerenaUIPhase9Tests {
   @Test(".clipFade propagates through StylePatch & overlay and renders smooth GPU alpha ramp")
   @AppActor
   func clipFadeModifierAndAlphaRampGPU() async throws {
-    let root = VStack(alignment: .start, spacing: 8) {
-      Box { Box().frame(width: 80, height: 80).fill(.white) }
+    let root = VStack(alignment: .leading, spacing: 8) {
+      Box { Box().frame(width: 80, height: 80).background(.white) }
         .frame(width: 80, height: 80)
         .clipFade(top: 16, bottom: 16)
         .id("fade-box")
       ObservedSubtree(id: "fade-sub") {
-        Box().frame(width: 40, height: 40).fill(.white)
+        Box().frame(width: 40, height: 40).background(.white)
       }
       .clipFade(SIMD4(16, 0, 16, 0))
       .id("fade-overlay")
@@ -346,7 +346,7 @@ struct SerenaUIPhase9Tests {
         .clipFade(top: -4, right: .nan, bottom: 8, left: 0)
         .id("fade-sanitized")
     }
-    .fill(.black)
+    .background(.black)
 
     let host = await SerenaAppHost.start(
       root: root,

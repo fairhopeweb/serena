@@ -9,36 +9,40 @@ struct ShowcaseView: View {
 
   var body: some View {
     let theme = model.resolvedTheme(from: envTheme)
-    VStack(alignment: .stretch, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       ObservedSubtree(id: "showcase-hero") {
         ShowcaseHeroBanner(model: model, theme: theme)
       }
+      .alignSelf(.stretch)
       GridView(
         columns: [.fr(1.05), .fr(1.0)],
         rowGap: theme.spacing.md,
         columnGap: theme.spacing.md
       ) {
-        VStack(alignment: .stretch, spacing: theme.spacing.md) {
+        VStack(alignment: .leading, spacing: theme.spacing.md) {
           ObservedSubtree(id: "showcase-controls") {
             ShowcaseControlsPanel(model: model, theme: theme)
           }
+          .alignSelf(.stretch)
           ObservedSubtree(id: "showcase-glass-card") {
             ShowcaseGlassTelemetryCard(model: model, theme: theme)
           }
+          .alignSelf(.stretch)
         }
         ObservedSubtree(id: "showcase-virtual-list") {
           ShowcaseVirtualListPanel(model: model, theme: theme)
         }
       }
+      .alignSelf(.stretch)
       .flexGrow(1)
       .id("showcase-grid")
-      .label("Showcase Main Grid")
+      .accessibilityLabel("Showcase Main Grid")
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
     .padding(theme.spacing.lg)
-    .fill(theme.palette.canvas)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .background(theme.palette.canvas)
     .id("showcase-root")
-    .label("Serena Showcase")
+    .accessibilityLabel("Serena Showcase")
   }
 }
 
@@ -62,21 +66,21 @@ private struct ShowcaseHeroBanner: View {
       : theme.palette.foregroundMuted
 
     HStack(alignment: .center, spacing: theme.spacing.md) {
-      VStack(alignment: .start, spacing: theme.spacing.xs) {
+      VStack(alignment: .leading, spacing: theme.spacing.xs) {
         Text("SERENA PHASE 4 SHOWCASE")
           .font(theme.typography.caption)
-          .foregroundColor(mutedColor)
+          .foregroundStyle(mutedColor)
           .id("hero-eyebrow")
-          .label("Serena Phase 4 Showcase")
+          .accessibilityLabel("Serena Phase 4 Showcase")
         Text(model.lightsOn ? "Studio Lights Active" : "Studio Standby")
           .font(theme.typography.headline)
-          .foregroundColor(textColor)
+          .foregroundStyle(textColor)
           .role(.heading)
           .id("hero-status-title")
-          .label(model.lightsOn ? "Studio Lights Active" : "Studio Standby")
+          .accessibilityLabel(model.lightsOn ? "Studio Lights Active" : "Studio Standby")
         Text(heroSubtitle)
           .font(theme.typography.callout)
-          .foregroundColor(mutedColor)
+          .foregroundStyle(mutedColor)
           .id("hero-subtitle")
       }
       Spacer()
@@ -88,7 +92,7 @@ private struct ShowcaseHeroBanner: View {
     .elevation(theme.elevation.md)
     .motion(.spring(.smooth))
     .id("hero-banner")
-    .label("Studio Status Banner")
+    .accessibilityLabel("Studio Status Banner")
   }
 
   private var heroSubtitle: String {
@@ -110,24 +114,24 @@ private struct ShowcaseHeroBanner: View {
       theme.colorScheme == .dark
       ? theme.palette.foreground : Color.srgb(red: 0.08, green: 0.10, blue: 0.14)
 
-    return VStack(alignment: .end, spacing: 2) {
+    return VStack(alignment: .trailing, spacing: 2) {
       Text(model.lightsOn ? "ACTIVE - 5600K" : "STANDBY - IDLE")
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(pillText)
+        .foregroundStyle(pillText)
         .id("hero-glass-state")
       Text("Radius \(Int(radius))pt")
         .font(theme.typography.caption)
-        .foregroundColor(pillText.scaledOpacity(by: 0.8))
+        .foregroundStyle(pillText.scaledOpacity(by: 0.8))
         .id("hero-glass-radius")
     }
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
-    .fill(glassFill)
+    .background(glassFill)
     .backdropBlur(10)
     .border(pillBorder, width: 1)
     .cornerRadius(max(6, radius - 4))
     .id("hero-glass-pill")
-    .label("Frosted Status Badge")
+    .accessibilityLabel("Frosted Status Badge")
   }
 }
 
@@ -139,19 +143,20 @@ private struct ShowcaseControlsPanel: View {
     let radius = model.cardRadius
     let accent = model.boostedAccent(for: theme)
 
-    VStack(alignment: .stretch, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Text("Interactive Controls")
           .font(theme.typography.title)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .role(.heading)
           .id("controls-heading")
         Spacer()
         Text("Pulses: \(model.pulseCount)")
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
           .id("pulse-count-label")
       }
+      .alignSelf(.stretch)
       toggleRow(
         title: "Studio Lights",
         isOn: model.lightsOn,
@@ -174,45 +179,47 @@ private struct ShowcaseControlsPanel: View {
         Button("Pulse Meter") {
           model.pulseMeter()
         }
-        .fill(accent)
+        .background(accent)
         .id("pulse-meter-button")
-        .label("Pulse Audio Meter")
+        .accessibilityLabel("Pulse Audio Meter")
         Button("Jump 42k") {
           model.jumpToRow(42_000)
         }
-        .fill(theme.palette.surfaceInteractive)
-        .foregroundColor(theme.palette.foreground)
+        .background(theme.palette.surfaceInteractive)
+        .foregroundStyle(theme.palette.foreground)
         .id("jump-row-button")
-        .label("Jump To Row 42000")
+        .accessibilityLabel("Jump To Row 42000")
       }
       notesSection
+        .alignSelf(.stretch)
     }
     .padding(theme.spacing.md)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(radius)
     .elevation(theme.elevation.sm)
     .id("controls-panel")
-    .label("Interactive Controls Panel")
+    .accessibilityLabel("Interactive Controls Panel")
   }
 
   @AppActor
   private var notesSection: some View {
-    VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+    VStack(alignment: .leading, spacing: theme.spacing.xs) {
       Text("Live SerenaEdit Notes")
         .font(theme.typography.caption)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .id("notes-label")
       TextField(
         "Session Notes",
         controller: model.notesController,
         placeholder: "Type live notes..."
       )
-      .fill(theme.palette.surfaceElevated)
-      .foregroundColor(theme.palette.foreground)
+      .alignSelf(.stretch)
+      .background(theme.palette.surfaceElevated)
+      .foregroundStyle(theme.palette.foreground)
       .border(theme.palette.border, width: 1)
       .id("notes-field")
-      .label("Session Notes Input")
+      .accessibilityLabel("Session Notes Input")
     }
   }
 
@@ -228,10 +235,10 @@ private struct ShowcaseControlsPanel: View {
     HStack(alignment: .center, spacing: theme.spacing.sm) {
       Toggle(isOn: isOn, motion: motion, onChange: onChange)
         .id(id)
-        .label(label)
+        .accessibilityLabel(label)
       Text(title)
         .font(theme.typography.body)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
     }
   }
 }
@@ -254,47 +261,50 @@ private struct ShowcaseGlassTelemetryCard: View {
       ? Color.srgb(red: 0.78, green: 0.84, blue: 0.96, alpha: 0.22)
       : Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.78)
 
-    ZStack(alignment: .stretch, justify: .center) {
+    ZStack(alignment: .center) {
       Box()
-        .frame(height: 126)
+        .frame(width: .percent(1.0), height: .points(126))
         .gradient(.radial(inner: accent, outer: theme.palette.surfaceElevated))
         .cornerRadius(radius)
         .id("glass-backdrop")
-      VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+      VStack(alignment: .leading, spacing: theme.spacing.sm) {
         HStack(alignment: .center, spacing: theme.spacing.sm) {
           Text("120 Hz Lock-Free Meter")
             .font(theme.typography.title)
-            .foregroundColor(theme.palette.foreground)
+            .foregroundStyle(theme.palette.foreground)
             .role(.heading)
             .id("meter-heading")
           Spacer()
           Text("\(percent)%")
             .font(theme.typography.mono)
             .fontWeight(.semiBold)
-            .foregroundColor(accent)
+            .foregroundStyle(accent)
             .id("meter-percent")
         }
+        .alignSelf(.stretch)
         audioMeterBar(level: level, accent: accent)
         HStack(alignment: .center, spacing: theme.spacing.sm) {
           Text("Knobs: radius \(Int(radius))pt")
             .font(theme.typography.caption)
-            .foregroundColor(theme.palette.foregroundMuted)
+            .foregroundStyle(theme.palette.foregroundMuted)
             .id("knob-radius-readout")
           Spacer()
           Text("boost \(formatTenths(model.accentBoost))x")
             .font(theme.typography.caption)
-            .foregroundColor(theme.palette.foregroundMuted)
+            .foregroundStyle(theme.palette.foregroundMuted)
             .id("knob-boost-readout")
         }
+        .alignSelf(.stretch)
       }
+      .alignSelf(.stretch)
       .padding(theme.spacing.md)
-      .fill(glassFill)
+      .background(glassFill)
       .backdropBlur(12)
       .border(glassBorder, width: 1)
       .cornerRadius(radius)
       .elevation(theme.elevation.sm)
       .id("glass-card")
-      .label("Frosted Glass Telemetry Card")
+      .accessibilityLabel("Frosted Glass Telemetry Card")
     }
     .id("glass-card-stack")
   }
@@ -304,19 +314,19 @@ private struct ShowcaseGlassTelemetryCard: View {
     HStack(alignment: .center, spacing: 0) {
       Box()
         .frame(width: .percent(level), height: .points(16))
-        .fill(accent)
+        .background(accent)
         .liveOpacity(model.audioLevel)
         .cornerRadius(8)
         .id("audio-meter-fill")
-        .label("Audio Level Fill")
+        .accessibilityLabel("Audio Level Fill")
     }
     .frame(width: .percent(1.0), height: .points(16))
-    .fill(theme.palette.surfaceSubtle)
+    .background(theme.palette.surfaceSubtle)
     .border(theme.palette.border, width: 1)
     .cornerRadius(8)
     .clipToBounds(true)
     .id("audio-meter-track")
-    .label("120 Hz Audio Meter Track")
+    .accessibilityLabel("120 Hz Audio Meter Track")
   }
 
   private func formatTenths(_ value: Double) -> String {
@@ -333,20 +343,21 @@ private struct ShowcaseVirtualListPanel: View {
     let radius = model.cardRadius
     let accent = model.boostedAccent(for: theme)
 
-    VStack(alignment: .stretch, spacing: theme.spacing.sm) {
+    VStack(alignment: .leading, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Text("Virtual Stream (100,000 rows)")
           .font(theme.typography.title)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .role(.heading)
           .id("virtual-list-heading")
         Spacer()
         Text("Row #\(model.firstVisibleRow)")
           .font(theme.typography.mono)
-          .foregroundColor(accent)
+          .foregroundStyle(accent)
           .id("virtual-row-indicator")
-          .label("First Visible Row")
+          .accessibilityLabel("First Visible Row")
       }
+      .alignSelf(.stretch)
       Divider()
       VirtualList(
         totalCount: ShowcaseModel.totalRowCount,
@@ -360,17 +371,18 @@ private struct ShowcaseVirtualListPanel: View {
       ) { index in
         virtualRow(index: index, accent: accent)
       }
+      .alignSelf(.stretch)
       .cornerRadius(theme.radii.sm)
       .id("showcase-virtual-list")
-      .label("100,000 Row Virtual List")
+      .accessibilityLabel("100,000 Row Virtual List")
     }
     .padding(theme.spacing.md)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(radius)
     .elevation(theme.elevation.sm)
     .id("virtual-list-panel")
-    .label("Virtual List Panel")
+    .accessibilityLabel("Virtual List Panel")
   }
 
   @AppActor
@@ -384,36 +396,36 @@ private struct ShowcaseVirtualListPanel: View {
 
     return HStack(alignment: .center, spacing: 6) {
       Text(entry.tag)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(accent)
+        .foregroundStyle(accent)
         .padding(horizontal: 5, vertical: 2)
-        .fill(badgeFill)
+        .background(badgeFill)
         .cornerRadius(theme.radii.xs)
         .flexShrink(0)
       Text("#\(index)")
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(12)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
         .flexShrink(0)
       Text(entry.label)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.body)
         .fontSize(12)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
       Spacer()
       Text(entry.latency)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
-        .foregroundColor(theme.palette.foregroundSubtle)
+        .foregroundStyle(theme.palette.foregroundSubtle)
         .flexShrink(0)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .fill(rowFill)
+    .background(rowFill)
     .id("virtual-row-\(index)")
-    .label("Row \(index) \(entry.tag)")
+    .accessibilityLabel("Row \(index) \(entry.tag)")
   }
 }

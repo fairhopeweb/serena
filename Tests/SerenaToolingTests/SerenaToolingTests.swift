@@ -34,7 +34,7 @@ private struct ToolingDemoView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    VStack(alignment: .start, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       Text(model.isOn ? "Power On (\(model.pressCount))" : "Power Off (\(model.pressCount))")
         .font(theme.typography.headline)
         .id("status-label")
@@ -52,7 +52,7 @@ private struct ToolingDemoView: View {
       .id("note-field")
     }
     .padding(theme.spacing.lg)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .cornerRadius(theme.radii.md)
     .id("demo-root")
   }
@@ -68,7 +68,7 @@ private struct SecondarySceneView: View {
         .id("secondary-title")
     }
     .padding(theme.spacing.md)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id("secondary-root")
   }
 }

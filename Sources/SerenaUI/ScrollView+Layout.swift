@@ -230,7 +230,11 @@ internal enum ScrollLayoutHelpers {
     let (_, est) = Self.metrics(nodes[i], session)
     ScrollRuntimeCoordinator.registerObserver(in: bucket, path: obsPath, eval: eval, for: id)
     nodes[i].geometryChangeObservers.append(
-      GeometryChangeObserver { [weak bucket] rect, _ in
+      GeometryChangeObserver(
+        coordinateSpaces: [],
+        safeAreaInsets: .zero
+      ) { [weak bucket] proxy, _ in
+        let rect = proxy.frame
         guard let bucket, let reg = bucket.scrollRegistrations[id] else { return (rect, nil) }
         let (off, cSize): (SIMD2<Float>, SIMD2<Float>)
         if let synced = reg.lastSyncedGeometry {
@@ -311,7 +315,7 @@ internal enum ScrollLayoutHelpers {
   }
 
   private static func edgeSum(_ e: EdgeInsets, _ horiz: Bool) -> Float {
-    horiz ? max(0, e.left) + max(0, e.right) : max(0, e.top) + max(0, e.bottom)
+    horiz ? max(0, e.leading) + max(0, e.trailing) : max(0, e.top) + max(0, e.bottom)
   }
 
   private static func metrics(

@@ -4,22 +4,24 @@ struct PrimitivesShapesCard: View {
   let theme: Theme
 
   var body: some View {
-    VStack(alignment: .stretch, spacing: 6) {
+    VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .center, spacing: 6) {
         Text("GPU Vector Shapes")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(theme.palette.foreground)
+          .foregroundStyle(theme.palette.foreground)
           .role(.heading)
         Spacer()
         Text("5 Analytic SDFs")
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
       }
+      .alignSelf(.stretch)
       PrimitivesShapesRow(theme: theme)
+        .alignSelf(.stretch)
     }
     .padding(10)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-shapes-card")
@@ -31,20 +33,20 @@ private struct PrimitivesShapesRow: View {
 
   var body: some View {
     let rim = theme.palette.borderStrong
-    HStack(alignment: .center, justify: .spaceBetween, spacing: 6) {
+    HStack(alignment: .center, spacing: 6, justify: .spaceBetween) {
       VStack(alignment: .center, spacing: 3) {
         Rectangle()
           .fill(theme.palette.accent)
           .stroke(rim, lineWidth: 1)
           .frame(width: 44, height: 26)
-        Text("Rect").font(theme.typography.caption).foregroundColor(theme.palette.foregroundMuted)
+        Text("Rect").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
       }
       VStack(alignment: .center, spacing: 3) {
         RoundedRectangle(cornerRadius: 8)
           .fill(theme.palette.success)
           .stroke(rim, lineWidth: 1)
           .frame(width: 44, height: 26)
-        Text("Round").font(theme.typography.caption).foregroundColor(theme.palette.foregroundMuted)
+        Text("Round").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
       }
       VStack(alignment: .center, spacing: 3) {
         ContinuousRoundedRectangle(cornerRadius: 10)
@@ -53,14 +55,14 @@ private struct PrimitivesShapesRow: View {
           .frame(width: 44, height: 26)
         Text("Squircle")
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
       }
       VStack(alignment: .center, spacing: 3) {
         Circle()
           .fill(theme.palette.danger)
           .stroke(rim, lineWidth: 1.5)
           .frame(width: 28, height: 28)
-        Text("Circle").font(theme.typography.caption).foregroundColor(theme.palette.foregroundMuted)
+        Text("Circle").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
       }
       VStack(alignment: .center, spacing: 3) {
         Capsule()
@@ -69,7 +71,7 @@ private struct PrimitivesShapesRow: View {
           .frame(width: 54, height: 24)
         Text("Capsule")
           .font(theme.typography.caption)
-          .foregroundColor(theme.palette.foregroundMuted)
+          .foregroundStyle(theme.palette.foregroundMuted)
       }
     }
   }
@@ -83,18 +85,19 @@ struct PrimitivesCanvasCard: View {
     let exposureScale = Float(min(max(model.exposure / 100.0, 0.35), 1.0))
     let palette = theme.palette
 
-    VStack(alignment: .stretch, spacing: 6) {
+    VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .center, spacing: 6) {
         Text("Canvas Telemetry")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(palette.foreground)
+          .foregroundStyle(palette.foreground)
           .role(.heading)
         Spacer()
         Text("Bars • Sparkline • Peak")
           .font(theme.typography.caption)
-          .foregroundColor(palette.foregroundMuted)
+          .foregroundStyle(palette.foregroundMuted)
       }
+      .alignSelf(.stretch)
       Canvas(height: 112) { ctx, size in
         Self.drawTelemetryChart(ctx: &ctx, size: size, scale: exposureScale, palette: palette)
       }
@@ -102,7 +105,7 @@ struct PrimitivesCanvasCard: View {
       .id("primitives-canvas")
     }
     .padding(10)
-    .fill(palette.surface)
+    .background(palette.surface)
     .border(palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-canvas-card")
@@ -177,19 +180,20 @@ struct PrimitivesMillionListCard: View {
 
   var body: some View {
     let palette = theme.palette
-    VStack(alignment: .stretch, spacing: 6) {
+    VStack(alignment: .leading, spacing: 6) {
       HStack(alignment: .center, spacing: 6) {
         Text("1M-Row Variable List")
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
-          .foregroundColor(palette.foreground)
+          .foregroundStyle(palette.foreground)
           .role(.heading)
         Spacer()
         Text("1,000,000 rows")
           .font(theme.typography.mono)
           .fontSize(11)
-          .foregroundColor(palette.accent)
+          .foregroundStyle(palette.accent)
       }
+      .alignSelf(.stretch)
       List(
         count: PrimitivesSceneModel.totalRows,
         controller: model.listController,
@@ -198,16 +202,17 @@ struct PrimitivesMillionListCard: View {
         sectionHeader: { PrimitivesStickyHeaderView(section: $0, theme: theme) },
         rowContent: { PrimitivesVariableRowView(index: $0, theme: theme) }
       )
+      .alignSelf(.stretch)
       .frame(height: Float(PrimitivesSceneModel.listViewportHeight))
-      .fill(palette.surfaceSubtle)
+      .background(palette.surfaceSubtle)
       .border(palette.border, width: 1)
       .cornerRadius(theme.radii.sm)
       .id("primitives-million-list")
-      .label("1,000,000 Row Variable List")
+      .accessibilityLabel("1,000,000 Row Variable List")
     }
     .padding(10)
     .flexGrow(1)
-    .fill(palette.surface)
+    .background(palette.surface)
     .border(palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .id("primitives-list-card")
@@ -225,24 +230,24 @@ private struct PrimitivesStickyHeaderView: View {
       Text(info.badge)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(palette.foregroundOnAccent)
+        .foregroundStyle(palette.foregroundOnAccent)
         .padding(horizontal: 5, vertical: 1)
-        .fill(palette.accent)
+        .background(palette.accent)
         .cornerRadius(3)
         .flexShrink(0)
       Text(info.title)
-        .maxLines(1)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
-        .foregroundColor(palette.foreground)
+        .foregroundStyle(palette.foreground)
         .flexGrow(1)
       Text("STICKY")
         .font(theme.typography.caption)
-        .foregroundColor(palette.accent)
+        .foregroundStyle(palette.accent)
         .flexShrink(0)
     }
     .padding(horizontal: 8, vertical: 3)
-    .fill(palette.surfaceElevated)
+    .background(palette.surfaceElevated)
     .border(palette.borderStrong, width: 1)
     .id("sticky-header-\(section.id)")
   }
@@ -258,44 +263,45 @@ private struct PrimitivesVariableRowView: View {
     let palette = theme.palette
     let fill = index.isMultiple(of: 2) ? palette.surface : palette.surfaceSubtle
 
-    VStack(alignment: .stretch, justify: .center, spacing: 2) {
+    VStack(alignment: .leading, spacing: 2, justify: .center) {
       HStack(alignment: .center, spacing: 6) {
         Text(meta.tag)
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
           .fontWeight(.semiBold)
-          .foregroundColor(palette.accent)
+          .foregroundStyle(palette.accent)
           .padding(horizontal: 4, vertical: 1)
-          .fill(palette.accentSubtle)
+          .background(palette.accentSubtle)
           .cornerRadius(3)
           .flexShrink(0)
         Text("#\(index)")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.mono)
           .fontSize(11)
-          .foregroundColor(palette.foregroundMuted)
+          .foregroundStyle(palette.foregroundMuted)
           .flexShrink(0)
         Text(meta.title)
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
-          .foregroundColor(palette.foreground)
+          .foregroundStyle(palette.foreground)
           .flexGrow(1)
         Text(expanded ? "46pt" : "28pt")
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.mono)
           .fontSize(10)
-          .foregroundColor(expanded ? palette.success : palette.foregroundSubtle)
+          .foregroundStyle(expanded ? palette.success : palette.foregroundSubtle)
           .flexShrink(0)
       }
+      .alignSelf(.stretch)
       if expanded {
         Text(meta.detail)
-          .maxLines(1)
+          .lineLimit(1)
           .font(theme.typography.caption)
-          .foregroundColor(palette.foregroundMuted)
+          .foregroundStyle(palette.foregroundMuted)
       }
     }
     .padding(horizontal: 8, vertical: 3)
-    .fill(fill)
+    .background(fill)
     .border(palette.border.scaledOpacity(by: 0.5), width: 1)
     .cornerRadius(4)
     .id("p11-row-\(index)")

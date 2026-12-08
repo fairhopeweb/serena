@@ -316,7 +316,7 @@ public struct LayoutStore: ~Copyable, Sendable {
 
     let result = solveNode(rootIdx, input: input, measureLeaf: measureLeaf)
     let rootRect = LayoutRect(
-      x: LayoutSanitize.finiteOrZero(style.margin.left),
+      x: LayoutSanitize.finiteOrZero(style.margin.leading),
       y: LayoutSanitize.finiteOrZero(style.margin.top),
       width: result.size.x,
       height: result.size.y

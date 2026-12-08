@@ -35,7 +35,7 @@ internal struct LiveSessionView: View {
 
   var body: some View {
     let theme = Environment(\.theme).wrappedValue
-    VStack(alignment: .start, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)
         .id("status-label")
@@ -49,7 +49,7 @@ internal struct LiveSessionView: View {
       .id("note-field")
     }
     .padding(theme.spacing.lg)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .cornerRadius(theme.radii.md)
     .id("live-session-root")
   }

@@ -46,7 +46,7 @@ private struct IMEAndFenceView: View {
   let model: IMEAndFenceModel
 
   var body: some View {
-    VStack(alignment: .start, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       TextField("Editor", controller: model.field)
         .frame(width: 340, height: 40)
         .id("ime-field")
@@ -78,7 +78,7 @@ private struct NestedThemeView: View {
             let theme = Environment(\.theme).wrappedValue
             Box()
               .frame(width: 80, height: 24)
-              .fill(theme.palette.surfaceElevated)
+              .background(theme.palette.surfaceElevated)
               .id("inner-box")
           }
         }
@@ -417,7 +417,8 @@ struct SerenaUIPhase9RegressionTests {
     let styleA = TextStyle(fontFamily: "SerenaMono", fontSize: 16, weight: .bold, color: red)
     let styleB = TextStyle(fontFamily: "SerenaSans", fontSize: 14, weight: .regular, color: blue)
 
-    let symmetric = (Text("let ", style: styleA) + Text("x = 1", style: styleB)).color(green)
+    let symmetric = (Text("let ", style: styleA) + Text("x = 1", style: styleB))
+      .foregroundStyle(green)
     #expect(symmetric.explicitStyle == nil)
     #expect(symmetric.spans.count == 2)
     #expect(symmetric.spans[0].range == 0..<4 && symmetric.spans[0].color == red)
@@ -462,7 +463,7 @@ struct SerenaUIPhase9RegressionTests {
     truncatedFB.bytes = [0, 1, 2, 3]
 
     let imageHost = await SerenaAppHost.start(
-      root: VStack(alignment: .start, spacing: 4) {
+      root: VStack(alignment: .leading, spacing: 4) {
         Image(framebuffer: fb24x16).frame(width: .points(48), height: .auto).id("w-auto-h")
         Image(framebuffer: fb24x16).frame(width: .auto, height: .points(32)).id("auto-w-h")
         Image(framebuffer: fb24x16).frame(width: .auto, height: .auto).id("auto-both")

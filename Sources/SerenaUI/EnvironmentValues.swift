@@ -1,6 +1,7 @@
-package import SerenaCore
+public import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
+internal import SerenaText
 private import Synchronization
 
 /// Semantic alias for `SerenaUI.Theme` matching `EnvironmentValues.theme`.
@@ -15,9 +16,6 @@ public enum ControlSize: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, 
 }
 
 /// Extensible typed key for values propagated through `EnvironmentValues` during lowering.
-///
-/// Keys do not require `Equatable`, allowing `@AppActor` actions and `@Observable` reference
-/// models to live directly in `EnvironmentValues` with per-key revision tracking.
 public protocol EnvironmentKey {
   associatedtype Value: Sendable
   static var defaultValue: Value { get }
@@ -25,6 +23,9 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
+  case tintColor, foregroundStyle, font, fontWeight
+  case isBold, isItalic, isUnderlined, isStrikethrough
+  case multilineTextAlignment, lineLimit
   case custom(ObjectIdentifier)
 }
 
@@ -91,6 +92,12 @@ internal struct AnyEnvironmentEntry: Sendable {
   }
 }
 
+/// Immutable pointer-sized box keeping large payloads out of `EnvironmentDependency`.
+internal final class SendableBox<Value: Sendable>: Sendable {
+  internal let value: Value
+  internal init(_ value: Value) { self.value = value }
+}
+
 /// Immutable reference box keeping `Theme` out of inline enum and stack payloads.
 internal final class ThemeBox: Sendable {
   internal static let light = ThemeBox(.light)
@@ -131,6 +138,16 @@ internal enum EnvironmentDependency: Sendable {
   case controlSize(ControlSize)
   case viewportSize(SIMD2<Float>)
   case safeAreaInsets(EdgeInsets)
+  case tintColor(Color?)
+  case foregroundStyle(SendableBox<AnyShapeStyle?>)
+  case font(SendableBox<TextStyle?>)
+  case fontWeight(FontWeight?)
+  case isBold(Bool?)
+  case isItalic(Bool?)
+  case isUnderlined(Bool?)
+  case isStrikethrough(Bool?)
+  case multilineTextAlignment(TextAlignment?)
+  case lineLimit(Int?)
   case custom(CustomEnvironmentDependency)
 
   internal var keyID: EnvironmentKeyID {
@@ -142,6 +159,16 @@ internal enum EnvironmentDependency: Sendable {
     case .controlSize: .controlSize
     case .viewportSize: .viewportSize
     case .safeAreaInsets: .safeAreaInsets
+    case .tintColor: .tintColor
+    case .foregroundStyle: .foregroundStyle
+    case .font: .font
+    case .fontWeight: .fontWeight
+    case .isBold: .isBold
+    case .isItalic: .isItalic
+    case .isUnderlined: .isUnderlined
+    case .isStrikethrough: .isStrikethrough
+    case .multilineTextAlignment: .multilineTextAlignment
+    case .lineLimit: .lineLimit
     case .custom(let box): .custom(box.keyID)
     }
   }
@@ -155,6 +182,16 @@ internal enum EnvironmentDependency: Sendable {
     case .controlSize(let expected): env.rawControlSize == expected
     case .viewportSize(let expected): env.rawViewportSize == expected
     case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
+    case .tintColor(let expected): env.rawTintColor == expected
+    case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
+    case .font(let expected): env.rawFont == expected.value
+    case .fontWeight(let expected): env.rawFontWeight == expected
+    case .isBold(let expected): env.rawIsBold == expected
+    case .isItalic(let expected): env.rawIsItalic == expected
+    case .isUnderlined(let expected): env.rawIsUnderlined == expected
+    case .isStrikethrough(let expected): env.rawIsStrikethrough == expected
+    case .multilineTextAlignment(let expected): env.rawMultilineTextAlignment == expected
+    case .lineLimit(let expected): env.rawLineLimit == expected
     case .custom(let box):
       if let entry = env.rawCustomEntry(for: box.keyID) {
         entry.revision == box.revision || box.matchesEntry(entry)
@@ -168,17 +205,11 @@ internal enum EnvironmentDependency: Sendable {
 /// Value-semantic, extensible environment bag propagated down the `SerenaUI` view tree during
 /// `@AppActor` lowering and bound via `@TaskLocal` for `@Environment` reads.
 public struct EnvironmentValues: Sendable, Equatable {
-  /// Active scoped `EnvironmentValues` bound during view lowering, event callbacks, and lifecycle
-  /// hooks.
   @TaskLocal package static var current = EnvironmentValues()
   @TaskLocal internal static var activeRecorder: EnvironmentAccessRecorder?
   @TaskLocal internal static var activeWriteTracker: EnvironmentWriteTracker?
 
-  /// Heap-allocated Copy-on-Write backing storage keeping `EnvironmentValues` one pointer wide.
-  ///
-  /// Shared instances (including `default`) are strictly immutable; every mutating setter calls
-  /// `EnvironmentValues.ensureUnique()` before writing, preserving value and `Sendable` safety.
-  private final class Storage: @unchecked Sendable {
+  internal final class Storage: @unchecked Sendable {
     static let `default` = Storage()
 
     var themeBox: ThemeBox = .light
@@ -188,6 +219,16 @@ public struct EnvironmentValues: Sendable, Equatable {
     var controlSize: ControlSize = .regular
     var viewportSize = SIMD2<Float>(800, 600)
     var safeAreaInsets = EdgeInsets.zero
+    var tintColor: Color?
+    var foregroundStyle: AnyShapeStyle?
+    var font: TextStyle?
+    var fontWeight: FontWeight?
+    var isBold: Bool?
+    var isItalic: Bool?
+    var isUnderlined: Bool?
+    var isStrikethrough: Bool?
+    var multilineTextAlignment: TextAlignment?
+    var lineLimit: Int?
     var custom: [ObjectIdentifier: AnyEnvironmentEntry] = [:]
 
     func copy() -> Storage {
@@ -199,12 +240,22 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.controlSize = controlSize
       clone.viewportSize = viewportSize
       clone.safeAreaInsets = safeAreaInsets
+      clone.tintColor = tintColor
+      clone.foregroundStyle = foregroundStyle
+      clone.font = font
+      clone.fontWeight = fontWeight
+      clone.isBold = isBold
+      clone.isItalic = isItalic
+      clone.isUnderlined = isUnderlined
+      clone.isStrikethrough = isStrikethrough
+      clone.multilineTextAlignment = multilineTextAlignment
+      clone.lineLimit = lineLimit
       clone.custom = custom
       return clone
     }
   }
 
-  private var storage: Storage
+  internal var storage: Storage
 
   /// Fast zero-argument initializer sharing immutable default storage with zero heap allocations.
   public init() {
@@ -218,7 +269,8 @@ public struct EnvironmentValues: Sendable, Equatable {
     reducedMotion: Bool = false,
     controlSize: ControlSize = .regular,
     viewportSize: SIMD2<Float> = SIMD2(800, 600),
-    safeAreaInsets: EdgeInsets = .zero
+    safeAreaInsets: EdgeInsets = .zero,
+    tintColor: Color? = nil
   ) {
     let storage = Storage()
     storage.themeBox = ThemeBox(theme)
@@ -229,17 +281,17 @@ public struct EnvironmentValues: Sendable, Equatable {
     storage.controlSize = controlSize
     storage.viewportSize = Self.sanitizeViewport(viewportSize)
     storage.safeAreaInsets = Self.sanitizeInsets(safeAreaInsets)
+    storage.tintColor = tintColor
     self.storage = storage
   }
 
-  private mutating func ensureUnique() -> Storage {
+  internal mutating func ensureUnique() -> Storage {
     if !isKnownUniquelyReferenced(&storage) {
       storage = storage.copy()
     }
     return storage
   }
 
-  /// Identity of the underlying CoW storage instance.
   internal var storageIdentity: ObjectIdentifier { ObjectIdentifier(storage) }
 
   /// Active design token theme. Updating `theme` synchronizes `colorScheme` automatically.
@@ -382,45 +434,6 @@ public struct EnvironmentValues: Sendable, Equatable {
     }
   }
 
-  internal var rawTheme: Theme { storage.themeBox.value }
-  internal var rawThemeBox: ThemeBox { storage.themeBox }
-  internal var rawColorScheme: ColorScheme {
-    storage.colorSchemeOverride ?? storage.themeBox.colorScheme
-  }
-  internal var rawIsEnabled: Bool { storage.isEnabled }
-  internal var rawReducedMotion: Bool { storage.reducedMotion }
-  internal var rawControlSize: ControlSize { storage.controlSize }
-  internal var rawViewportSize: SIMD2<Float> { storage.viewportSize }
-  internal var rawSafeAreaInsets: EdgeInsets { storage.safeAreaInsets }
-  internal func rawCustomEntry(for id: ObjectIdentifier) -> AnyEnvironmentEntry? {
-    storage.custom[id]
-  }
-
-  internal mutating func setTrackingKeys<V>(
-    _ keyPath: WritableKeyPath<EnvironmentValues, V>,
-    to value: V
-  ) -> [EnvironmentKeyID] {
-    let tracker = EnvironmentWriteTracker()
-    Self.$activeWriteTracker.withValue(tracker) {
-      Self.$activeRecorder.withValue(nil) {
-        self[keyPath: keyPath] = value
-      }
-    }
-    return tracker.takeKeys()
-  }
-
-  internal func withCurrent<T>(_ body: () throws -> T) rethrows -> T {
-    try Self.$current.withValue(self) {
-      try Self.$activeRecorder.withValue(nil, operation: body)
-    }
-  }
-
-  internal func withCurrentAsync<T>(_ body: () async throws -> T) async rethrows -> T {
-    try await Self.$current.withValue(self) {
-      try await Self.$activeRecorder.withValue(nil, operation: body)
-    }
-  }
-
   public static func == (lhs: Self, rhs: Self) -> Bool {
     if lhs.storage === rhs.storage { return true }
     let l = lhs.storage
@@ -432,6 +445,16 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.controlSize == r.controlSize,
       l.viewportSize == r.viewportSize,
       l.safeAreaInsets == r.safeAreaInsets,
+      l.tintColor == r.tintColor,
+      l.foregroundStyle == r.foregroundStyle,
+      l.font == r.font,
+      l.fontWeight == r.fontWeight,
+      l.isBold == r.isBold,
+      l.isItalic == r.isItalic,
+      l.isUnderlined == r.isUnderlined,
+      l.isStrikethrough == r.isStrikethrough,
+      l.multilineTextAlignment == r.multilineTextAlignment,
+      l.lineLimit == r.lineLimit,
       l.custom.count == r.custom.count
     else { return false }
     for (id, lhsEntry) in l.custom {
@@ -447,98 +470,13 @@ public struct EnvironmentValues: Sendable, Equatable {
   internal static func sanitizeInsets(_ insets: EdgeInsets) -> EdgeInsets {
     EdgeInsets(
       top: Self.sanitizeNonNegative(insets.top),
-      right: Self.sanitizeNonNegative(insets.right),
+      leading: Self.sanitizeNonNegative(insets.leading),
       bottom: Self.sanitizeNonNegative(insets.bottom),
-      left: Self.sanitizeNonNegative(insets.left)
+      trailing: Self.sanitizeNonNegative(insets.trailing)
     )
   }
 
   private static func sanitizeNonNegative(_ value: Float) -> Float {
     (value.isFinite && value > 0) ? value : 0
-  }
-}
-
-/// Property wrapper reading a value from the active `@TaskLocal` `EnvironmentValues.current`.
-@propertyWrapper
-public struct Environment<Value>: Sendable {
-  private let keyPath: any KeyPath<EnvironmentValues, Value> & Sendable
-
-  public init(_ keyPath: any KeyPath<EnvironmentValues, Value> & Sendable) {
-    self.keyPath = keyPath
-  }
-
-  public var wrappedValue: Value { EnvironmentValues.current[keyPath: keyPath] }
-}
-
-/// Scoping primitive view that overrides a single `EnvironmentValues` key path for its subtree
-/// and restores the enclosing environment cleanly after lowering.
-package struct EnvironmentScopeView<
-  Content: View, Value: Sendable
->: PrimitiveView, ViewLowerable {
-  package let keyPath: any WritableKeyPath<EnvironmentValues, Value> & Sendable
-  package let value: Value
-  package let provenance: SourceProvenance
-  package let content: Content
-
-  package init(
-    keyPath: any WritableKeyPath<EnvironmentValues, Value> & Sendable,
-    value: Value,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    @ViewBuilder content: () -> Content
-  ) {
-    self.keyPath = keyPath
-    self.value = value
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.content = content()
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    let previousLayer = session.environmentLayer
-    let wrappedOverlay = overlayPatch.map {
-      session.wrapStylePatchCallbacks($0, with: previousLayer)
-    }
-    var scopedEnv = session.environment
-    let writtenKeys = scopedEnv.setTrackingKeys(keyPath, to: value)
-    let (kp, val) = (keyPath, value)
-    let childPath = path.child(tag: 0x0C, value: 1)
-    return session.withScopedEnvironment(
-      scopedEnv,
-      shadowedKeys: writtenKeys,
-      apply: { $0[keyPath: kp] = val },
-      body: { $0.lowerView(content, path: childPath, overlayPatch: wrappedOverlay) }
-    )
-  }
-}
-
-extension View {
-  /// Overrides a single `EnvironmentValues` property for all descendant views during lowering.
-  public func environment<V: Sendable>(
-    _ keyPath: any WritableKeyPath<EnvironmentValues, V> & Sendable,
-    _ value: V,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) -> some View {
-    EnvironmentScopeView(
-      keyPath: keyPath, value: value, fileID: fileID, line: line, column: column
-    ) { self }
-  }
-
-  /// Overrides the active `Theme` and `ColorScheme` for all descendant views while restoring the
-  /// enclosing environment cleanly after lowering.
-  public func preferredTheme(
-    _ theme: Theme,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) -> some View {
-    environment(\.theme, theme, fileID: fileID, line: line, column: column)
   }
 }

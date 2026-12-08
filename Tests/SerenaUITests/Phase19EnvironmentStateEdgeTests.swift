@@ -126,7 +126,7 @@ private struct DefaultTagReaderBox: View {
 
   var body: some View {
     onEval()
-    return Box().frame(width: 40, height: 20).label(tag).id("default-tag-box")
+    return Box().frame(width: 40, height: 20).accessibilityLabel(tag).id("default-tag-box")
   }
 }
 

@@ -52,21 +52,21 @@ public struct LayoutRect: BitwiseCopyable, Sendable, Equatable, Hashable {
 @frozen
 public struct EdgeInsets: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var top: Float
-  public var right: Float
+  public var leading: Float
   public var bottom: Float
-  public var left: Float
+  public var trailing: Float
 
   @inlinable
-  public init(top: Float = 0, right: Float = 0, bottom: Float = 0, left: Float = 0) {
+  public init(top: Float = 0, leading: Float = 0, bottom: Float = 0, trailing: Float = 0) {
     self.top = top
-    self.right = right
+    self.leading = leading
     self.bottom = bottom
-    self.left = left
+    self.trailing = trailing
   }
 
   @inlinable
   public var horizontal: Float {
-    left + right
+    leading + trailing
   }
 
   @inlinable
@@ -76,7 +76,7 @@ public struct EdgeInsets: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   @inlinable
   public static func all(_ value: Float) -> EdgeInsets {
-    EdgeInsets(top: value, right: value, bottom: value, left: value)
+    EdgeInsets(top: value, leading: value, bottom: value, trailing: value)
   }
 
   @inlinable
@@ -395,9 +395,9 @@ internal enum LayoutSanitize {
   internal static func finiteEdgesNonNegative(_ edges: EdgeInsets) -> EdgeInsets {
     EdgeInsets(
       top: finiteNonNegative(edges.top),
-      right: finiteNonNegative(edges.right),
+      leading: finiteNonNegative(edges.leading),
       bottom: finiteNonNegative(edges.bottom),
-      left: finiteNonNegative(edges.left)
+      trailing: finiteNonNegative(edges.trailing)
     )
   }
 
@@ -405,9 +405,9 @@ internal enum LayoutSanitize {
   internal static func finiteEdges(_ edges: EdgeInsets) -> EdgeInsets {
     EdgeInsets(
       top: finiteOrZero(edges.top),
-      right: finiteOrZero(edges.right),
+      leading: finiteOrZero(edges.leading),
       bottom: finiteOrZero(edges.bottom),
-      left: finiteOrZero(edges.left)
+      trailing: finiteOrZero(edges.trailing)
     )
   }
 }

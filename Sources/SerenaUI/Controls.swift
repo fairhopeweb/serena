@@ -69,24 +69,24 @@ public struct Slider: View {
     let thumbD = trackH * 0.72
     let activeColor = disabled ? theme.palette.foregroundSubtle : theme.palette.accent
 
-    return VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+    return VStack(alignment: .leading, spacing: theme.spacing.xs) {
       if let label {
         Text(label)
           .font(theme.typography.callout)
-          .color(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+          .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
       }
       Box()
         .frame(width: .percent(1.0), height: .points(trackH))
         .overlay(alignment: .leading) {
           Box()
             .frame(width: .percent(1.0), height: .points(barH))
-            .fill(theme.palette.controlTrack)
+            .background(theme.palette.controlTrack)
             .cornerRadius(barH * 0.5)
             .overlay(alignment: .leading) {
               if frac > 0 {
                 Box()
                   .frame(width: .percent(frac), height: .points(barH))
-                  .fill(activeColor)
+                  .background(activeColor)
                   .cornerRadius(barH * 0.5)
               }
             }
@@ -97,7 +97,7 @@ public struct Slider: View {
             Box()
               .frame(width: thumbD, height: thumbD)
               .flexShrink(0)
-              .fill(theme.palette.controlThumb)
+              .background(theme.palette.controlThumb)
               .border(theme.palette.borderStrong, width: 1)
               .cornerRadius(thumbD * 0.5)
             Box().flexGrow(max(1.0 - frac, 0.0))
@@ -208,7 +208,9 @@ public struct Checkbox: View {
       disabled ? nil : { @AppActor in binding.wrappedValue.toggle() }
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
       Box().frame(width: s, height: s).flexShrink(0).canvasPrimitives(prims)
-      Text(title).color(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+      Text(title).foregroundStyle(
+        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+      )
     }
     .controlSemantics(
       role: .checkbox,
@@ -258,10 +260,14 @@ public struct Stepper: View {
     let disabled = !isEnabled
     let (formatted, canDec, canInc, inc, dec) = evaluate(disabled: disabled)
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Text(title).color(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+      Text(title).foregroundStyle(
+        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+      )
       Text(formatted)
         .font(theme.typography.callout)
-        .color(disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted)
+        .foregroundStyle(
+          disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted
+        )
       stepButton("-", enabled: canDec, theme: theme, action: dec)
       stepButton("+", enabled: canInc, theme: theme, action: inc)
     }
@@ -295,10 +301,10 @@ public struct Stepper: View {
     action: @escaping @AppActor () -> Void
   ) -> some View {
     Button(symbol, disabled: !enabled, action: action)
-      .frame(width: 28, height: 28)
       .padding(0)
-      .fill(enabled ? theme.palette.surfaceInteractive : theme.palette.surfaceSubtle)
-      .foregroundColor(enabled ? theme.palette.foreground : theme.palette.foregroundSubtle)
+      .frame(width: 28, height: 28)
+      .background(enabled ? theme.palette.surfaceInteractive : theme.palette.surfaceSubtle)
+      .foregroundStyle(enabled ? theme.palette.foreground : theme.palette.foregroundSubtle)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.sm)
   }
@@ -371,7 +377,7 @@ public struct Link: View {
     let press: (@AppActor () -> Void)? =
       enabled ? safeURL.map { u in { @AppActor in open?(u) } } : nil
     return Text(title).underline(true)
-      .color(enabled ? theme.palette.accent : theme.palette.foregroundSubtle)
+      .foregroundStyle(enabled ? theme.palette.accent : theme.palette.foregroundSubtle)
       .controlSemantics(
         role: .link,
         label: title,
@@ -393,10 +399,10 @@ public struct LabelBadgeView: View {
   public var body: some View {
     Text(badge)
       .font(theme.typography.caption)
-      .weight(.semiBold)
-      .color(theme.palette.accent)
+      .fontWeight(.semiBold)
+      .foregroundStyle(theme.palette.accent)
       .padding(horizontal: 6, vertical: 2)
-      .fill(theme.palette.accentSubtle)
+      .background(theme.palette.accentSubtle)
       .cornerRadius(theme.radii.pill)
   }
 }
@@ -425,12 +431,12 @@ public struct Label<Icon: View>: View {
   public var body: some View {
     HStack(alignment: .center, spacing: spacing) {
       icon
-      Text(title).color(
+      Text(title).foregroundStyle(
         isEnabled ? theme.palette.foreground : theme.palette.foregroundSubtle
       )
     }
     .role(.group)
-    .label(title)
+    .accessibilityLabel(title)
   }
 }
 
@@ -464,18 +470,18 @@ public struct ProgressView: View {
     switch mode {
     case .determinate(let frac):
       let h: Float = controlSize == .small ? 4 : (controlSize == .large ? 8 : 6)
-      VStack(alignment: .stretch, spacing: theme.spacing.xs) {
+      VStack(alignment: .leading, spacing: theme.spacing.xs) {
         if let label { Text(label).font(theme.typography.callout) }
         Box()
           .frame(width: .percent(1.0), height: .points(h))
-          .fill(theme.palette.controlTrack)
+          .background(theme.palette.controlTrack)
           .cornerRadius(h * 0.5)
           .clipped()
           .overlay(alignment: .leading) {
             if frac > 0 {
               Box()
                 .frame(width: .percent(frac), height: .points(h))
-                .fill(theme.palette.accent)
+                .background(theme.palette.accent)
                 .cornerRadius(h * 0.5)
             }
           }

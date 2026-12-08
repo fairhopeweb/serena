@@ -22,7 +22,7 @@ private struct LightSwitchView: View {
   @Environment(\.theme) private var theme
 
   var body: some View {
-    VStack(alignment: .start, spacing: theme.spacing.md) {
+    VStack(alignment: .leading, spacing: theme.spacing.md) {
       Text(model.isOn ? "Lights On" : "Lights Off")
         .font(theme.typography.headline)
         .id("status-label")
@@ -37,7 +37,7 @@ private struct LightSwitchView: View {
       .id("pulse-button")
     }
     .padding(theme.spacing.lg)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .cornerRadius(theme.radii.lg)
     .id("switch-card")
   }
@@ -99,7 +99,7 @@ private struct MillionRowListView: View {
           .id("row-text-\(index)")
       }
       .padding(horizontal: 12, vertical: 6)
-      .fill(
+      .background(
         index % 2 == 0
           ? Color.srgb(red: 0.96, green: 0.96, blue: 0.98)
           : Color.srgb(red: 1.0, green: 1.0, blue: 1.0)
@@ -122,7 +122,7 @@ private struct BoxVirtualListView: View {
       viewportHeight: 480
     ) { index in
       Box()
-        .fill(index % 2 == 0 ? .white : .srgb(red: 0.95, green: 0.95, blue: 0.97))
+        .background(index % 2 == 0 ? .white : .srgb(red: 0.95, green: 0.95, blue: 0.97))
         .id("box-row-\(index)")
     }
     .id("box-million-list")

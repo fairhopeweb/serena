@@ -59,7 +59,7 @@ private struct MCPTestCounterView: View {
       .id("mcp-inc-button")
     }
     .padding(theme.spacing.lg)
-    .fill(theme.palette.surface)
+    .background(theme.palette.surface)
     .id("mcp-root")
   }
 }

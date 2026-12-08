@@ -62,18 +62,18 @@ private struct LiveScrollPaneView: View {
   var body: some View {
     let theme = Environment(\.theme).wrappedValue
     ScrollView(indicators: .visible) {
-      VStack(alignment: .stretch, spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
         ForEach(0..<12, id: \.self) { idx in
           let fill = idx.isMultiple(of: 2) ? theme.palette.surface : theme.palette.surfaceSubtle
           Text("Scroll Item #\(idx)")
             .frame(width: 240, height: 40)
-            .fill(fill)
+            .background(fill)
             .id("scroll-row-\(idx)")
         }
       }
     }
     .frame(width: 240, height: 120)
-    .fill(theme.palette.canvas)
+    .background(theme.palette.canvas)
     .id("live-scroll-pane")
   }
 }
@@ -312,7 +312,7 @@ private struct DualPaneListView: View {
   let rightModel: CoalesceListModel
 
   var body: some View {
-    HStack(alignment: .stretch, spacing: 0) {
+    HStack(alignment: .top, spacing: 0) {
       VirtualList(
         totalCount: 100, rowHeight: 24, overscan: 2,
         scrollOffset: leftModel.scrollOffset, viewportHeight: 160,

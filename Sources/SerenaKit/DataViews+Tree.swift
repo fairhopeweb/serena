@@ -168,23 +168,24 @@ public struct TreeView: View {
       ) { index in
         treeRowView(row: rows[index], theme: theme, prefix: prefix)
       }
-      .fill(theme.palette.surface)
+      .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .role(.list)
-      .label("Tree")
+      .accessibilityLabel("Tree")
     } else {
-      VStack(alignment: .stretch, spacing: 2) {
+      VStack(alignment: .leading, spacing: 2) {
         ForEach(rows) { row in
           treeRowView(row: row, theme: theme, prefix: prefix)
+            .alignSelf(.stretch)
         }
       }
       .padding(theme.spacing.xs)
-      .fill(theme.palette.surface)
+      .background(theme.palette.surface)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .role(.list)
-      .label("Tree")
+      .accessibilityLabel("Tree")
     }
   }
 
@@ -201,12 +202,12 @@ public struct TreeView: View {
 
     let content = HStack(alignment: .center, spacing: theme.spacing.xs) {
       if row.depth > 0 {
-        HStack(alignment: .stretch, spacing: 0) {
+        HStack(alignment: .center, spacing: 0) {
           ForEach(0..<row.depth, id: \.self) { _ in
-            HStack(alignment: .stretch, spacing: 0) {
+            HStack(alignment: .center, spacing: 0) {
               Box()
                 .frame(width: 1, height: max(rowHeight - 6, 12))
-                .fill(theme.palette.border)
+                .background(theme.palette.border)
               Spacer()
             }
             .frame(width: indentWidth)
@@ -216,7 +217,7 @@ public struct TreeView: View {
       disclosureControl(row: row, theme: theme, prefix: prefix)
       Text(row.node.label)
         .font(theme.typography.callout)
-        .foregroundColor(theme.palette.foreground)
+        .foregroundStyle(theme.palette.foreground)
       Spacer()
       if let badge = row.node.badge, !badge.isEmpty {
         Badge(badge, variant: isSelected ? .accent : .neutral)
@@ -224,10 +225,10 @@ public struct TreeView: View {
     }
     .padding(horizontal: theme.spacing.sm, vertical: 4)
     .frame(minHeight: rowHeight)
-    .fill(rowFill)
+    .background(rowFill)
     .cornerRadius(theme.radii.sm)
     .role(.listItem)
-    .label(row.node.label)
+    .accessibilityLabel(row.node.label)
     .checked(isSelected)
     .id("\(prefix).row.\(row.id)")
 
@@ -252,17 +253,17 @@ public struct TreeView: View {
       return Box().frame(width: 18, height: 18)
     }
     let glyph = row.isExpanded ? "v" : ">"
-    let base = HStack(alignment: .center, justify: .center, spacing: 0) {
+    let base = HStack(alignment: .center, spacing: 0, justify: .center) {
       Text(glyph)
         .font(theme.typography.mono)
         .fontSize(11)
         .fontWeight(.bold)
-        .foregroundColor(theme.palette.foregroundMuted)
+        .foregroundStyle(theme.palette.foregroundMuted)
     }
     .frame(width: 18, height: 18)
     .cornerRadius(theme.radii.xs)
     .role(.button)
-    .label(row.isExpanded ? "Collapse \(row.node.label)" : "Expand \(row.node.label)")
+    .accessibilityLabel(row.isExpanded ? "Collapse \(row.node.label)" : "Expand \(row.node.label)")
     .checked(row.isExpanded)
     .id("\(prefix).toggle.\(row.id)")
 

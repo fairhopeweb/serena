@@ -128,7 +128,7 @@ public struct CodeView: View {
       }
       .updatingStyle { _ in }
     } else {
-      listView = VStack(alignment: .stretch, spacing: 0) {
+      listView = VStack(alignment: .leading, spacing: 0) {
         ForEach(0..<lines.count, id: \.self) { idx in
           codeLineRow(
             index: idx,
@@ -145,12 +145,12 @@ public struct CodeView: View {
     return
       listView
       .padding(vertical: theme.spacing.xs)
-      .fill(theme.palette.surfaceSubtle)
+      .background(theme.palette.surfaceSubtle)
       .border(theme.palette.border, width: 1)
       .cornerRadius(theme.radii.md)
       .clipToBounds(true)
       .role(.group)
-      .label("Code (\(language.rawValue))")
+      .accessibilityLabel("Code (\(language.rawValue))")
   }
 
   @AppActor
@@ -177,23 +177,27 @@ public struct CodeView: View {
       if showLineNumbers {
         Text("\(lineNumber)")
           .font(monoStyle)
-          .textAlignment(.trailing)
-          .maxLines(1)
-          .foregroundColor(
+          .multilineTextAlignment(.trailing)
+          .lineLimit(1)
+          .foregroundStyle(
             isHighlighted ? theme.palette.accent : theme.palette.foregroundSubtle
           )
-          .frame(width: gutterWidth)
-          .padding(right: theme.spacing.sm)
+          .padding(.trailing, theme.spacing.sm)
+          .frame(width: gutterWidth, alignment: .trailing)
           .flexShrink(0)
       }
-      Self.tokenStrip(tokens: tokens, monoStyle: monoStyle, syntax: syntax)
-        .padding(horizontal: theme.spacing.sm)
-        .flexGrow(1)
+      Self.tokenStrip(
+        tokens: tokens,
+        monoStyle: monoStyle,
+        syntax: syntax,
+        horizontalPadding: theme.spacing.sm
+      )
+      .flexGrow(1)
     }
     .frame(width: .percent(1.0), minHeight: .points(lineHeight))
-    .fill(isHighlighted ? theme.palette.accentSubtle : .clear)
+    .background(isHighlighted ? theme.palette.accentSubtle : .clear)
     .role(.listItem)
-    .label("Line \(lineNumber)")
+    .accessibilityLabel("Line \(lineNumber)")
     .id("\(prefix).line.\(lineNumber)")
 
     guard let onSelectLine else {
@@ -211,13 +215,17 @@ public struct CodeView: View {
   internal static func tokenStrip(
     tokens: [SyntaxToken],
     monoStyle: TextStyle,
-    syntax: SyntaxPalette
+    syntax: SyntaxPalette,
+    horizontalPadding: Float = 0
   ) -> StyledView {
     if tokens.isEmpty {
-      return Text(" ", style: monoStyle)
-        .maxLines(1)
-        .foregroundColor(syntax.plain)
-        .clipToBounds(true)
+      let base = Text(" ", style: monoStyle)
+        .lineLimit(1)
+        .foregroundStyle(syntax.plain)
+      if horizontalPadding > 0 {
+        return base.padding(horizontal: horizontalPadding).clipToBounds(true)
+      }
+      return base.clipToBounds(true)
     }
     var runs: [StyledTextRun] = []
     runs.reserveCapacity(tokens.count)
@@ -241,8 +249,10 @@ public struct CodeView: View {
         )
       }
     }
-    return Text(styledRuns: runs, style: monoStyle)
-      .maxLines(1)
-      .clipToBounds(true)
+    let text = Text(styledRuns: runs, style: monoStyle).lineLimit(1)
+    if horizontalPadding > 0 {
+      return text.padding(horizontal: horizontalPadding).clipToBounds(true)
+    }
+    return text.clipToBounds(true)
   }
 }

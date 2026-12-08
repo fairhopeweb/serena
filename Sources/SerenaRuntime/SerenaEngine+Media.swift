@@ -1,8 +1,81 @@
+import SerenaCore
 import SerenaImage
 import SerenaLayout
 import SerenaRef
 import SerenaRender
 import SerenaText
+
+internal struct SubtreeCollectContext {
+  var inheritedClip: LayoutRect
+  var inheritedOffset: SIMD2<Float>
+  var inheritedOpacity: Float
+  var hiddenByDisplayNone: Bool
+  var isVisuallyHidden: Bool
+  var allowsHitTesting: Bool
+
+  static func root(clip: LayoutRect) -> Self {
+    Self(
+      inheritedClip: clip,
+      inheritedOffset: .zero,
+      inheritedOpacity: 1.0,
+      hiddenByDisplayNone: false,
+      isVisuallyHidden: false,
+      allowsHitTesting: true
+    )
+  }
+
+  func resolve(for node: NodeDescriptor, absRect: LayoutRect) -> (
+    hitRect: LayoutRect,
+    emitHit: Bool,
+    childContext: Self
+  ) {
+    let isDisplayNone = hiddenByDisplayNone || node.style.display == .none
+    let ownOffset = node.visual.combinedOffset
+    let rawOffset = inheritedOffset + ownOffset
+    let effectiveOffset = SIMD2<Float>(
+      rawOffset.x.isFinite ? rawOffset.x : 0,
+      rawOffset.y.isFinite ? rawOffset.y : 0
+    )
+    let effectiveHidden = isVisuallyHidden || node.visual.isVisuallyHidden
+    let effectiveAllowsHit = allowsHitTesting && node.visual.allowsHitTesting
+    let baseOpacity: Float =
+      node.visual.opacity.isFinite ? min(max(node.visual.opacity, 0.0), 1.0) : 1.0
+    let liveOpacity: Float =
+      node.visual.liveOpacity.map { live in
+        let v = live.value
+        return v.isFinite ? min(max(v, 0.0), 1.0) : 1.0
+      } ?? 1.0
+    let effectiveOpacity = inheritedOpacity * min(max(baseOpacity * liveOpacity, 0.0), 1.0)
+    let hx = absRect.x + effectiveOffset.x
+    let hy = absRect.y + effectiveOffset.y
+    let hitRect = LayoutRect(
+      x: hx.isFinite ? hx : absRect.x,
+      y: hy.isFinite ? hy : absRect.y,
+      width: absRect.width,
+      height: absRect.height
+    )
+    let emitHit =
+      !isDisplayNone && !effectiveHidden && effectiveAllowsHit
+      && (effectiveOpacity > 0.001 || node.visual.contentShapeRect)
+    let childClip: LayoutRect
+    if isDisplayNone {
+      childClip = .zero
+    } else if node.visual.clipToBounds || node.scrollEnabled {
+      childClip = AppSession.intersectRect(inheritedClip, hitRect)
+    } else {
+      childClip = inheritedClip
+    }
+    let next = Self(
+      inheritedClip: childClip,
+      inheritedOffset: effectiveOffset,
+      inheritedOpacity: effectiveOpacity,
+      hiddenByDisplayNone: isDisplayNone,
+      isVisuallyHidden: effectiveHidden,
+      allowsHitTesting: effectiveAllowsHit
+    )
+    return (hitRect, emitHit, next)
+  }
+}
 
 extension AppSession {
   internal static let maxImageDimension = 8_192
@@ -185,10 +258,10 @@ extension AppSession {
       return []
     }
     let horizontalInset =
-      Self.finiteNonNegative(node.style.padding.left)
-      + Self.finiteNonNegative(node.style.padding.right)
-      + Self.finiteNonNegative(node.style.border.left)
-      + Self.finiteNonNegative(node.style.border.right)
+      Self.finiteNonNegative(node.style.padding.leading)
+      + Self.finiteNonNegative(node.style.padding.trailing)
+      + Self.finiteNonNegative(node.style.border.leading)
+      + Self.finiteNonNegative(node.style.border.trailing)
     let contentWidth = max(0, rect.width - horizontalInset)
     let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
     if node.textSpans.isEmpty {

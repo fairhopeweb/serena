@@ -55,6 +55,78 @@ public struct Color: BitwiseCopyable, Sendable, Equatable, Hashable {
     Color(red: 1, green: 1, blue: 1, alpha: 1)
   }
 
+  @inlinable
+  public static var red: Color {
+    Color.srgb(red: 1.0, green: 0.231, blue: 0.188)
+  }
+
+  @inlinable
+  public static var orange: Color {
+    Color.srgb(red: 1.0, green: 0.584, blue: 0.0)
+  }
+
+  @inlinable
+  public static var yellow: Color {
+    Color.srgb(red: 1.0, green: 0.800, blue: 0.0)
+  }
+
+  @inlinable
+  public static var green: Color {
+    Color.srgb(red: 0.204, green: 0.780, blue: 0.349)
+  }
+
+  @inlinable
+  public static var mint: Color {
+    Color.srgb(red: 0.0, green: 0.780, blue: 0.745)
+  }
+
+  @inlinable
+  public static var teal: Color {
+    Color.srgb(red: 0.188, green: 0.690, blue: 0.780)
+  }
+
+  @inlinable
+  public static var cyan: Color {
+    Color.srgb(red: 0.196, green: 0.678, blue: 0.902)
+  }
+
+  @inlinable
+  public static var blue: Color {
+    Color.srgb(red: 0.0, green: 0.478, blue: 1.0)
+  }
+
+  @inlinable
+  public static var indigo: Color {
+    Color.srgb(red: 0.345, green: 0.337, blue: 0.839)
+  }
+
+  @inlinable
+  public static var purple: Color {
+    Color.srgb(red: 0.686, green: 0.322, blue: 0.871)
+  }
+
+  @inlinable
+  public static var pink: Color {
+    Color.srgb(red: 1.0, green: 0.176, blue: 0.333)
+  }
+
+  @inlinable
+  public static var brown: Color {
+    Color.srgb(red: 0.635, green: 0.518, blue: 0.369)
+  }
+
+  @inlinable
+  public static var gray: Color {
+    Color.srgb(red: 0.557, green: 0.557, blue: 0.576)
+  }
+
+  /// Multiplies premultiplied opacity by a clamped `0...1` factor (non-finite defaults to `1`).
+  @inlinable
+  public func opacity(_ value: Double) -> Color {
+    let factor: Float = value.isFinite ? (value <= 0.0 ? 0.0 : Float(min(value, 1.0))) : 1.0
+    return scaledOpacity(by: factor)
+  }
+
   /// Scales premultiplied color components by an enclosing opacity factor.
   @inlinable
   public func scaledOpacity(by factor: Float) -> Color {
