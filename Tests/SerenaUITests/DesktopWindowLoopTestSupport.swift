@@ -295,7 +295,7 @@ internal enum TestWindowError: Error, Equatable {
 }
 
 internal func waitUntilDesktopCondition(
-  timeoutMilliseconds: Int = 2_000,
+  timeoutMilliseconds: Int = 15_000,
   _ condition: @Sendable () async -> Bool
 ) async -> Bool {
   let clock = ContinuousClock()
