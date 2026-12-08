@@ -1,24 +1,202 @@
-extension PackageOptions {
-  /// Parses CLI arguments passed after `serena package` and validates identifiers and paths.
-  public static func parse(_ arguments: [String]) throws(PackageError) -> PackageOptions {
+public import ArgumentParser
+
+/// `ArgumentParser` option group for `serena package`.
+public struct PackageCLIOptions: ParsableArguments, Sendable {
+  @Option(
+    name: .customLong("product"),
+    help: ArgumentHelp("Executable product to build (default: auto-detect).", valueName: "name")
+  )
+  public var product: String?
+
+  @Option(
+    name: .customLong("package-path"),
+    help: ArgumentHelp("SwiftPM package root directory (default: .).", valueName: "dir")
+  )
+  public var packagePath: String?
+
+  @Option(
+    name: .customLong("binary"),
+    help: ArgumentHelp("Package an existing prebuilt executable directly.", valueName: "path")
+  )
+  public var prebuiltBinaryPath: String?
+
+  @Option(
+    name: .customLong("format"),
+    help: ArgumentHelp(
+      "Distribution format: single-binary | app | dmg | tarball | appimage | portable-win.",
+      valueName: "format"
+    )
+  )
+  public var format: String?
+
+  @Option(
+    name: .customLong("output"),
+    help: ArgumentHelp(
+      "Output directory for packaged artifact (default: .serena-dist).",
+      valueName: "dir"
+    )
+  )
+  public var outputDirectory: String?
+
+  @Flag(
+    name: .customLong("universal"),
+    help: "Build arm64 + x86_64 macOS universal binary via lipo."
+  )
+  public var universal: Bool = false
+
+  @Flag(
+    name: .customLong("static-swift-stdlib"),
+    help: "Pass --static-swift-stdlib on Linux release builds."
+  )
+  public var staticSwiftStdlib: Bool = false
+
+  @Flag(
+    name: .customLong("gui-subsystem"),
+    help: "Link Windows /SUBSYSTEM:WINDOWS without console window."
+  )
+  public var guiSubsystem: Bool = false
+
+  @Option(
+    name: .customLong("bundle-id"),
+    help: ArgumentHelp("Bundle / desktop application identifier.", valueName: "reverse-dns")
+  )
+  public var bundleIdentifier: String?
+
+  @Option(
+    name: .customLong("display-name"),
+    help: ArgumentHelp("Human-readable application bundle name.", valueName: "name")
+  )
+  public var displayName: String?
+
+  @Option(
+    name: .customLong("version"),
+    help: ArgumentHelp("Short marketing version string (default: 0.1.0).", valueName: "semver")
+  )
+  public var version: String?
+
+  @Option(
+    name: .customLong("build"),
+    help: ArgumentHelp("Build version string (default: 1).", valueName: "number")
+  )
+  public var buildNumber: String?
+
+  @Option(
+    name: .customLong("icon"),
+    help: ArgumentHelp("Icon source (.icns, .png, .jpg, .webp, or .svg).", valueName: "path")
+  )
+  public var iconPath: String?
+
+  @Flag(
+    name: .customLong("strip"),
+    inversion: .prefixedNo,
+    exclusivity: .chooseLast,
+    help: "Strip non-global symbols."
+  )
+  public var strip: Bool = true
+
+  @Option(
+    name: .customLong("sign"),
+    help: ArgumentHelp("Signing identity, '-' ad-hoc, or 'none'.", valueName: "id|-|none")
+  )
+  public var sign: String?
+
+  @Option(
+    name: .customLong("entitlements"),
+    help: ArgumentHelp("Custom macOS hardened-runtime entitlements plist.", valueName: "path")
+  )
+  public var entitlementsPath: String?
+
+  @Option(
+    name: .customLong("notarize-profile"),
+    help: ArgumentHelp(
+      "Apple notarytool keychain profile for submission and stapling.",
+      valueName: "name"
+    )
+  )
+  public var notarizeProfile: String?
+
+  @Flag(
+    name: .customLong("verify"),
+    inversion: .prefixedNo,
+    exclusivity: .chooseLast,
+    help: "Run dependency audit and signature checks."
+  )
+  public var verify: Bool = true
+
+  @Flag(
+    name: .customLong("dry-run"),
+    help: "Print resolved artifact path and plan without mutating disk."
+  )
+  public var dryRun: Bool = false
+
+  public init() {}
+
+  /// Validates and converts these parsed flags into a `PackageOptions` value.
+  public func toPackageOptions() throws(PackageError) -> PackageOptions {
     var options = PackageOptions()
-    var index = 0
-    while index < arguments.count {
-      let token = arguments[index]
-      index += 1
-      let (flag, inlineValue) = Self.splitFlag(token)
-      try Self.applyFlag(
-        flag,
-        inlineValue: inlineValue,
-        tokens: arguments,
-        index: &index,
-        into: &options
-      )
+    options.product = try Self.nonEmpty(product, flag: "--product")
+    if let rawFormat = try Self.nonEmpty(format, flag: "--format") {
+      guard let parsed = PackageFormat(rawValue: rawFormat.lowercased()) else {
+        throw .invalidFormat(rawFormat)
+      }
+      options.format = parsed
     }
-    if !options.showHelp {
-      try options.validate()
+    if let rawOutput = try Self.nonEmpty(outputDirectory, flag: "--output") {
+      options.outputDirectory = rawOutput
     }
+    if let rawPackagePath = try Self.nonEmpty(packagePath, flag: "--package-path") {
+      options.packagePath = rawPackagePath
+    }
+    options.prebuiltBinaryPath = try Self.nonEmpty(prebuiltBinaryPath, flag: "--binary")
+    options.bundleIdentifier = try Self.nonEmpty(bundleIdentifier, flag: "--bundle-id")
+    options.displayName = try Self.nonEmpty(displayName, flag: "--display-name")
+    if let rawVersion = try Self.nonEmpty(version, flag: "--version") {
+      options.version = rawVersion
+    }
+    if let rawBuild = try Self.nonEmpty(buildNumber, flag: "--build") {
+      options.buildNumber = rawBuild
+    }
+    options.iconPath = try Self.nonEmpty(iconPath, flag: "--icon")
+    options.strip = strip
+    options.universal = universal
+    options.staticSwiftStdlib = staticSwiftStdlib
+    options.guiSubsystem = guiSubsystem
+    if let rawSign = try Self.nonEmpty(sign, flag: "--sign") {
+      options.sign = PackageOptions.parseSignMode(rawSign)
+    }
+    options.entitlementsPath = try Self.nonEmpty(entitlementsPath, flag: "--entitlements")
+    options.notarizeProfile = try Self.nonEmpty(notarizeProfile, flag: "--notarize-profile")
+    options.verify = verify
+    options.dryRun = dryRun
+    try options.validate()
     return options
+  }
+
+  private static func nonEmpty(
+    _ value: String?,
+    flag: String
+  ) throws(PackageError) -> String? {
+    guard let value else { return nil }
+    guard !value.isEmpty else {
+      throw .emptyValue(flag: flag)
+    }
+    return value
+  }
+}
+
+extension PackageOptions {
+  /// Parses CLI arguments via `PackageCLIOptions` (`ArgumentParser`) and validates all fields.
+  public static func parse(_ arguments: [String]) throws(PackageError) -> PackageOptions {
+    let parsed: PackageCLIOptions
+    do {
+      parsed = try PackageCLIOptions.parse(arguments)
+    } catch {
+      if error is CleanExit || PackageCLIOptions.exitCode(for: error).isSuccess {
+        return PackageOptions(showHelp: true)
+      }
+      throw ArgumentParserErrorMapper.packageError(from: error, type: PackageCLIOptions.self)
+    }
+    return try parsed.toPackageOptions()
   }
 
   /// Validates all configured names, bundle identifiers, versions, and filesystem paths.
@@ -177,6 +355,17 @@ extension PackageOptions {
     }
   }
 
+  internal static func parseSignMode(_ raw: String) -> CodeSignMode {
+    let lowered = raw.lowercased()
+    if lowered == "none" {
+      return .none
+    }
+    if raw == "-" || lowered == "ad-hoc" || lowered == "adhoc" {
+      return .adHoc
+    }
+    return .identity(raw)
+  }
+
   private static func validateSafeToken(_ value: String, field: String) throws(PackageError) {
     let trimmed = Self.trimASCIIWhitespace(value)
     guard !trimmed.isEmpty else {
@@ -210,178 +399,6 @@ extension PackageOptions {
       return true
     }
     return false
-  }
-}
-
-extension PackageOptions {
-  private static func splitFlag(_ token: String) -> (flag: String, inlineValue: String?) {
-    guard token.hasPrefix("--"), let eqIndex = token.firstIndex(of: "=") else {
-      return (token, nil)
-    }
-    let flag = String(token[..<eqIndex])
-    let value = String(token[token.index(after: eqIndex)...])
-    return (flag, value)
-  }
-
-  private static func consumeValue(
-    flag: String,
-    inlineValue: String?,
-    tokens: [String],
-    index: inout Int
-  ) throws(PackageError) -> String {
-    let raw: String
-    if let inlineValue {
-      raw = inlineValue
-    } else {
-      guard index < tokens.count else {
-        throw .missingValue(flag: flag)
-      }
-      raw = tokens[index]
-      index += 1
-    }
-    guard !raw.isEmpty else {
-      throw .emptyValue(flag: flag)
-    }
-    return raw
-  }
-
-  private static func rejectInlineValue(
-    flag: String,
-    inlineValue: String?
-  ) throws(PackageError) {
-    if inlineValue != nil {
-      throw .unknownFlag("\(flag)=...")
-    }
-  }
-
-  private static func applyFlag(
-    _ flag: String,
-    inlineValue: String?,
-    tokens: [String],
-    index: inout Int,
-    into options: inout PackageOptions
-  ) throws(PackageError) {
-    switch flag {
-    case "--help", "-h":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.showHelp = true
-    case "--strip":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.strip = true
-    case "--no-strip":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.strip = false
-    case "--universal":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.universal = true
-    case "--static-swift-stdlib":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.staticSwiftStdlib = true
-    case "--gui-subsystem":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.guiSubsystem = true
-    case "--verify":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.verify = true
-    case "--no-verify":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.verify = false
-    case "--dry-run":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.dryRun = true
-    default:
-      try Self.applyValueFlag(
-        flag,
-        inlineValue: inlineValue,
-        tokens: tokens,
-        index: &index,
-        into: &options
-      )
-    }
-  }
-
-  private static func applyValueFlag(
-    _ flag: String,
-    inlineValue: String?,
-    tokens: [String],
-    index: inout Int,
-    into options: inout PackageOptions
-  ) throws(PackageError) {
-    switch flag {
-    case "--product":
-      options.product = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--format":
-      let raw = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-      guard let parsed = PackageFormat(rawValue: raw.lowercased()) else {
-        throw .invalidFormat(raw)
-      }
-      options.format = parsed
-    case "--output":
-      options.outputDirectory = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--package-path":
-      options.packagePath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--binary":
-      options.prebuiltBinaryPath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--bundle-id":
-      options.bundleIdentifier = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--display-name":
-      options.displayName = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--version":
-      options.version = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--build":
-      options.buildNumber = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--icon":
-      options.iconPath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--sign":
-      let raw = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-      options.sign = Self.parseSignMode(raw)
-    case "--entitlements":
-      options.entitlementsPath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--notarize-profile":
-      options.notarizeProfile = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    default:
-      if flag.hasPrefix("-") {
-        throw .unknownFlag(flag)
-      }
-      throw .unexpectedArgument(flag)
-    }
-  }
-
-  private static func parseSignMode(_ raw: String) -> CodeSignMode {
-    let lowered = raw.lowercased()
-    if lowered == "none" {
-      return .none
-    }
-    if raw == "-" || lowered == "ad-hoc" || lowered == "adhoc" {
-      return .adHoc
-    }
-    return .identity(raw)
   }
 
   private static func trimASCIIWhitespace(_ text: String) -> String {

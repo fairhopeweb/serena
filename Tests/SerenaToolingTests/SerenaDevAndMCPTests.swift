@@ -64,27 +64,8 @@ private struct MCPTestCounterView: View {
   }
 }
 
-@Suite("CLI Routing, Scaffolder & Dev Loop")
+@Suite("Scaffolder & Dev Loop")
 struct SerenaInitAndDevTests {
-  @Test("SerenaCLICommand routes init, dev, mcp, default package, version, help, and unknown")
-  func cliRoutingAllCommands() throws {
-    #expect(
-      try SerenaCLICommand.route(["init", "--name", "Demo"]) == .initProject(["--name", "Demo"]))
-    #expect(try SerenaCLICommand.route(["dev", "--dry-run"]) == .dev(["--dry-run"]))
-    #expect(try SerenaCLICommand.route(["mcp", "--help"]) == .mcp(["--help"]))
-    #expect(try SerenaCLICommand.route([]) == .package([]))
-    #expect(try SerenaCLICommand.route(["--format", "app"]) == .package(["--format", "app"]))
-    #expect(try SerenaCLICommand.route(["--version"]) == .version)
-    #expect(
-      try SerenaCLICommand.route(["--version", "1.2.0"]) == .package(["--version", "1.2.0"])
-    )
-    #expect(try SerenaCLICommand.route(["help"]) == .help)
-    #expect(try SerenaCLICommand.route(["--help"]) == .help)
-    #expect(throws: PackageError.unknownCommand("unknown-sub")) {
-      _ = try SerenaCLICommand.route(["unknown-sub"])
-    }
-  }
-
   @Test("ProjectScaffolder generates valid counter and workspace templates with tokens.json")
   func scaffoldCounterAndWorkspaceTemplates() throws {
     let root = try DevTestFS.makeTempDir(prefix: "serena-init-test")
@@ -115,6 +96,7 @@ struct SerenaInitAndDevTests {
     let counterMain = try POSIXFileIO.readUTF8(at: "\(counterDir)/Sources/CounterApp/main.swift")
     #expect(counterMain.contains("import Serena\n"))
     #expect(counterMain.contains("import SerenaTooling\n"))
+    #expect(!counterMain.contains("SerenaLogging.bootstrapStandardError()"))
     #expect(counterMain.contains("@AppActor"))
     #expect(counterMain.contains("@Observable"))
     #expect(counterMain.contains("@Environment(\\.theme)"))
@@ -148,6 +130,7 @@ struct SerenaInitAndDevTests {
     let wsMain = try POSIXFileIO.readUTF8(at: "\(workspaceDir)/Sources/StudioApp/main.swift")
     #expect(wsMain.contains("import Serena\n"))
     #expect(wsMain.contains("import SerenaTooling\n"))
+    #expect(!wsMain.contains("SerenaLogging.bootstrapStandardError()"))
     #expect(wsMain.contains("SplitPane"))
     #expect(wsMain.contains("Card"))
     #expect(wsMain.contains("Badge"))

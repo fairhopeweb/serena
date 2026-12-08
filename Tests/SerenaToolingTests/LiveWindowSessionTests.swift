@@ -57,10 +57,12 @@ struct CLIArgsWindowTests {
     #expect(!listOnly.shouldRunLiveWindow(isHeadlessEnvSet: false))
 
     let help = CLIArgs.helpText(executableName: "serena-showcase")
+    #expect(help.contains("Usage: serena-showcase"))
     #expect(help.contains("--window"))
     #expect(help.contains("--headless"))
-    #expect(help.contains("--title STRING"))
-    #expect(help.contains("--present-mode MODE"))
+    #expect(help.contains("--title <string>"))
+    #expect(help.contains("--present-mode <mode>"))
+    #expect(help.contains("--log-level <level>"))
 
     #expect(throws: CLIArgsError.invalidPresentMode("vsync")) {
       _ = try CLIArgs.parse(["--present-mode", "vsync"])

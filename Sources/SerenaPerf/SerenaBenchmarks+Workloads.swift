@@ -142,7 +142,10 @@ private enum BenchVariableListWorkload {
     return fold
   }
 
-  static func runAudit(samples: Int) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
+  static func runAudit(
+    samples: Int,
+    warmup: Int = 2
+  ) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
     let controller = ListController(
       count: Self.rowCount,
       estimatedRowHeight: 40.0,
@@ -171,7 +174,7 @@ private enum BenchVariableListWorkload {
     var maxRealized = tracker.realizedInPass
     let result = await BenchmarkRunner.runAsync(
       name: SerenaBenchmarks.millionRowVariableListName,
-      warmup: 2,
+      warmup: warmup,
       samples: samples,
       budgetMs: SerenaBenchmarks.millionRowVariableListBudgetMs
     ) {
@@ -493,7 +496,8 @@ extension SerenaBenchmarks {
 
   @AppActor
   internal static func runMillionRowVirtualListAudit(
-    samples: Int
+    samples: Int,
+    warmup: Int = 2
   ) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
     let model = BenchVirtualListModel()
     let host = await SerenaAppHost.start(
@@ -513,7 +517,7 @@ extension SerenaBenchmarks {
 
     let result = await BenchmarkRunner.runAsync(
       name: millionRowVirtualListName,
-      warmup: 2,
+      warmup: warmup,
       samples: samples,
       budgetMs: millionRowVirtualListBudgetMs
     ) {
@@ -537,8 +541,9 @@ extension SerenaBenchmarks {
   }
 
   internal static func runMillionRowVariableListAudit(
-    samples: Int
+    samples: Int,
+    warmup: Int = 2
   ) async -> (result: BenchmarkResult, maxRealizedRows: Int) {
-    await BenchVariableListWorkload.runAudit(samples: samples)
+    await BenchVariableListWorkload.runAudit(samples: samples, warmup: warmup)
   }
 }

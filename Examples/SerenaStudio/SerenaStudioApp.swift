@@ -1,90 +1,66 @@
+import ArgumentParser
+import Logging
 import Serena
 import SerenaInspector
 import SerenaMacros
 import SerenaTooling
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
-@safe
-private enum StudioProcessIO {
-  static func writeStderr(_ line: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let bytes = Array((line + "\n").utf8)
-      bytes.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        var offset = 0
-        while offset < bytes.count {
-          let written = unsafe write(STDERR_FILENO, base + offset, bytes.count - offset)
-          if written > 0 {
-            offset += written
-          } else if written < 0 && errno == EINTR {
-            continue
-          } else {
-            break
-          }
-        }
-      }
-    #else
-      print(line)
-    #endif
-  }
-
-  static func terminate(code: Int32) -> Never {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      exit(code)
-    #elseif canImport(ucrt)
-      exit(code)
-    #else
-      preconditionFailure("serena-studio exited with code \(code)")
-    #endif
-  }
-}
-
-/// Studio CLI switches extracted before forwarding standard flags to `SerenaAppRunner`.
-private struct StudioLaunchOptions: Sendable {
-  let enableLiveServices: Bool
-  let repoPath: String
-  let runnerArguments: [String]
-}
-
 @main
-struct SerenaStudioApp {
-  private static let cliValueFlags: Set<String> = [
-    "--snap", "--tree", "--script", "--trace", "--strip", "--video",
-    "--at", "--size", "--scale", "--theme", "--fps", "--frames",
-    "--cols", "--title", "--present-mode", "--scene", "--inspector-sock",
-    "--hot-tokens",
-  ]
+struct SerenaStudioApp: ParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "serena-studio",
+    abstract: "Serena Studio interactive workbench with live Git and SwiftNIO loopback telemetry."
+  )
 
-  static func main() {
-    let options: StudioLaunchOptions
+  @Flag(
+    name: .customLong("live-git"),
+    help: "Probe live local Git repository state and the SwiftNIO loopback health service."
+  )
+  var enableLiveServices = false
+
+  @Option(
+    name: .customLong("repo"),
+    help: ArgumentHelp(
+      "Git repository path probed in live mode (enables live services; default: .).",
+      valueName: "path"
+    )
+  )
+  var repoPath: String?
+
+  @OptionGroup
+  var launch: SerenaLaunchOptions
+
+  mutating func validate() throws {
+    if let repoPath, repoPath.isEmpty {
+      throw ValidationError("--repo value must not be empty.")
+    }
+  }
+
+  mutating func run() throws {
+    let cliArgs: CLIArgs
     do {
-      options = try Self.parseLaunchOptions(CommandLine.arguments)
+      cliArgs = try launch.toCLIArgs()
     } catch {
-      StudioProcessIO.writeStderr("serena-studio: \(error.description)")
-      StudioProcessIO.terminate(code: 2)
+      throw ValidationError(error.description)
     }
 
+    SerenaLogging.bootstrapStandardError(defaultLevel: cliArgs.logLevel)
+
     let knobs = StudioKnobs.makeStore()
-    let shouldProbeLive = Self.shouldRunLiveBackends(options: options)
+    let shouldProbeLive = Self.shouldRunLiveBackends(
+      args: cliArgs,
+      enableLiveServices: enableLiveServices || repoPath != nil
+    )
 
     let (gitSnapshot, loopbackStatus): (StudioGitSnapshot, StudioLoopbackStatus)
     if shouldProbeLive {
-      let repoPath = options.repoPath
+      let targetRepo = repoPath ?? "."
       (gitSnapshot, loopbackStatus) = MainThreadAwaiter.wait {
-        let git = await StudioGitService.loadSnapshot(repoPath: repoPath)
-        let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)
-        return (git, probe)
+        await SerenaLogging.withComponent("studio") { _ in
+          let git = await StudioGitService.loadSnapshot(repoPath: targetRepo)
+          let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)
+          return (git, probe)
+        }
       }
     } else {
       gitSnapshot = .deterministicFixture()
@@ -98,10 +74,11 @@ struct SerenaStudioApp {
     )
     do {
       let result = try SerenaAppRunner.launch(
+        appName: "serena-studio",
+        description: Self.configuration.abstract,
         scenes: scenes,
-        arguments: options.runnerArguments,
-        executableName: "serena-studio",
-        knobs: knobs
+        knobStore: knobs,
+        args: cliArgs
       )
       Self.printSummary(
         result,
@@ -109,12 +86,25 @@ struct SerenaStudioApp {
         gitSnapshot: gitSnapshot,
         loopbackStatus: loopbackStatus
       )
+      if result.exitCode != 0 {
+        throw ExitCode(result.exitCode)
+      }
     } catch let error as AppRunnerError {
-      StudioProcessIO.writeStderr("serena-studio: \(error.description)")
-      StudioProcessIO.terminate(code: 2)
+      Logger.current.error(
+        "SerenaStudio launch failed",
+        error: error,
+        metadata: ["serena.component": "studio"]
+      )
+      throw ExitCode(2)
+    } catch let exitCode as ExitCode {
+      throw exitCode
     } catch {
-      StudioProcessIO.writeStderr("serena-studio: \(error)")
-      StudioProcessIO.terminate(code: 1)
+      Logger.current.error(
+        "SerenaStudio failed",
+        error: error,
+        metadata: ["serena.component": "studio"]
+      )
+      throw ExitCode.failure
     }
   }
 
@@ -143,92 +133,18 @@ struct SerenaStudioApp {
     }
   }
 
-  private static func parseLaunchOptions(
-    _ arguments: [String]
-  ) throws(CLIArgsError) -> StudioLaunchOptions {
-    var enableLive = false
-    var repoPath = "."
-    var forwarded: [String] = []
-    forwarded.reserveCapacity(arguments.count)
-
-    if let first = arguments.first {
-      forwarded.append(first)
-    }
-
-    var index = 1
-    while index < arguments.count {
-      let arg = arguments[index]
-      index += 1
-
-      if Self.cliValueFlags.contains(arg) {
-        forwarded.append(arg)
-        if index < arguments.count {
-          forwarded.append(arguments[index])
-          index += 1
-        }
-        continue
-      }
-      if arg == "--live-git" {
-        enableLive = true
-        continue
-      }
-      if arg.hasPrefix("--live-git=") {
-        throw .unknownFlag(arg)
-      }
-      if arg == "--repo" {
-        repoPath = try Self.consumeRepoValue(arguments: arguments, index: &index)
-        enableLive = true
-        continue
-      }
-      if arg.hasPrefix("--repo=") {
-        let value = String(arg.dropFirst("--repo=".count))
-        guard !value.isEmpty else {
-          throw .emptyValue(flag: "--repo")
-        }
-        repoPath = value
-        enableLive = true
-        continue
-      }
-      forwarded.append(arg)
-    }
-
-    return StudioLaunchOptions(
-      enableLiveServices: enableLive,
-      repoPath: repoPath,
-      runnerArguments: forwarded
-    )
-  }
-
-  private static func consumeRepoValue(
-    arguments: [String],
-    index: inout Int
-  ) throws(CLIArgsError) -> String {
-    guard index < arguments.count else {
-      throw .missingValue(flag: "--repo")
-    }
-    let value = arguments[index]
-    index += 1
-    if value.isEmpty {
-      throw .emptyValue(flag: "--repo")
-    }
-    if value.hasPrefix("-") {
-      throw .missingValue(flag: "--repo")
-    }
-    return value
-  }
-
-  private static func shouldRunLiveBackends(options: StudioLaunchOptions) -> Bool {
-    guard let parsed = try? CLIArgs.parse(options.runnerArguments, dropExecutableName: true) else {
+  private static func shouldRunLiveBackends(
+    args: CLIArgs,
+    enableLiveServices: Bool
+  ) -> Bool {
+    if args.showHelp || args.listScenes {
       return false
     }
-    if parsed.showHelp || parsed.listScenes {
-      return false
-    }
-    if options.enableLiveServices {
+    if enableLiveServices {
       return true
     }
-    return parsed.forceWindow
-      || (parsed.shouldRunLiveWindow && SDL3DynamicLoader.probe().isAvailable)
+    return args.forceWindow
+      || (args.shouldRunLiveWindow && SDL3DynamicLoader.probe().isAvailable)
   }
 
   private static func printSummary(

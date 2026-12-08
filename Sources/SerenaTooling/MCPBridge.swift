@@ -1,4 +1,49 @@
-public import SerenaInspector
+public import ArgumentParser
+public import Logging
+private import SerenaCore
+private import SerenaInspector
+public import ServiceLifecycle
+
+/// `ArgumentParser` option group for `serena mcp`.
+public struct MCPCLIOptions: ParsableArguments, Sendable {
+  @Option(
+    name: .customLong("inspector-sock"),
+    help: ArgumentHelp(
+      "Unix domain socket of the live Serena inspector (defaults to SERENA_INSPECTOR_SOCK).",
+      valueName: "path"
+    )
+  )
+  public var inspectorSocketPath: String?
+
+  public init() {}
+
+  /// Resolves the socket path (flag or `SERENA_INSPECTOR_SOCK` via `SerenaConfiguration`) and
+  /// validates it into `MCPOptions`.
+  public func toMCPOptions(
+    environment: (@Sendable (String) -> String?)? = nil
+  ) throws(PackageError) -> MCPOptions {
+    if let explicit = inspectorSocketPath {
+      guard !explicit.isEmpty else {
+        throw .emptyValue(flag: "--inspector-sock")
+      }
+      try PackageOptions.validateFilePath(explicit, field: "inspector socket")
+      return MCPOptions(socketPath: explicit, showHelp: false)
+    }
+    let fromEnv: String?
+    if let environment {
+      fromEnv = environment("SERENA_INSPECTOR_SOCK")
+    } else {
+      fromEnv = SerenaConfiguration.string(forKey: "serena.inspector.sock")
+    }
+    guard let resolved = fromEnv, !resolved.isEmpty else {
+      throw .invalidConfiguration(
+        "Missing inspector socket path; pass --inspector-sock <path> or set SERENA_INSPECTOR_SOCK"
+      )
+    }
+    try PackageOptions.validateFilePath(resolved, field: "inspector socket")
+    return MCPOptions(socketPath: resolved, showHelp: false)
+  }
+}
 
 /// Configuration for `serena mcp` stdio Model Context Protocol server bridge.
 public struct MCPOptions: Sendable, Equatable {
@@ -10,358 +55,64 @@ public struct MCPOptions: Sendable, Equatable {
     self.showHelp = showHelp
   }
 
-  /// Formatted CLI help text describing all `serena mcp` options.
-  public static let usageText: String = """
-    Usage: serena mcp [options]
-
-    Expose a running Serena application's live inspector over stdio Model Context Protocol (MCP).
-
-    Options:
-      --inspector-sock <path>  Unix domain socket of the live Serena inspector
-                               (defaults to SERENA_INSPECTOR_SOCK environment variable)
-      -h, --help               Show this help message and exit
-    """
-
-  /// Parses CLI arguments passed after `serena mcp`.
+  /// Parses CLI arguments via `MCPCLIOptions` (`ArgumentParser`) with `SERENA_INSPECTOR_SOCK`
+  /// fallback through `SerenaConfiguration`.
   public static func parse(
     _ arguments: [String],
     environment: (@Sendable (String) -> String?)? = nil
   ) throws(PackageError) -> MCPOptions {
-    let lookupEnvironment = environment ?? PackageFileSystem.environmentVariable
-    var socketPath: String?
-    var showHelp = false
-
-    var index = 0
-    while index < arguments.count {
-      let token = arguments[index]
-      index += 1
-      let (flag, inlineValue) = Self.splitFlag(token)
-      switch flag {
-      case "--help", "-h":
-        if inlineValue != nil {
-          throw .unknownFlag("\(flag)=...")
-        }
-        showHelp = true
-      case "--inspector-sock":
-        let raw: String
-        if let inlineValue {
-          raw = inlineValue
-        } else {
-          guard index < arguments.count else {
-            throw .missingValue(flag: flag)
-          }
-          raw = arguments[index]
-          index += 1
-        }
-        guard !raw.isEmpty else {
-          throw .emptyValue(flag: flag)
-        }
-        socketPath = raw
-      default:
-        if flag.hasPrefix("-") {
-          throw .unknownFlag(flag)
-        }
-        throw .unexpectedArgument(flag)
-      }
-    }
-
-    let resolvedSocket = socketPath ?? lookupEnvironment("SERENA_INSPECTOR_SOCK") ?? ""
-    if showHelp {
-      return MCPOptions(socketPath: resolvedSocket, showHelp: true)
-    }
-    guard !resolvedSocket.isEmpty else {
-      throw .invalidConfiguration(
-        "Missing inspector socket path; pass --inspector-sock <path> or set SERENA_INSPECTOR_SOCK"
-      )
-    }
-    try PackageOptions.validateFilePath(resolvedSocket, field: "inspector socket")
-    return MCPOptions(socketPath: resolvedSocket, showHelp: false)
-  }
-
-  private static func splitFlag(_ token: String) -> (flag: String, inlineValue: String?) {
-    guard token.hasPrefix("--"), let eqIndex = token.firstIndex(of: "=") else {
-      return (token, nil)
-    }
-    return (String(token[..<eqIndex]), String(token[token.index(after: eqIndex)...]))
-  }
-}
-
-/// Abstract inspector RPC transport used by `MCPServerBridge` for UDS connections and unit tests.
-public protocol MCPInspectorTransport: Sendable {
-  func call(method: String, params: JSONValue?) async throws -> JSONValue
-}
-
-/// Concrete `MCPInspectorTransport` forwarding calls over an established `InspectorClient`.
-public struct LiveMCPInspectorTransport: MCPInspectorTransport {
-  private let client: InspectorClient
-
-  public init(client: InspectorClient) {
-    self.client = client
-  }
-
-  public func call(method: String, params: JSONValue?) async throws -> JSONValue {
-    try await client.call(method: method, params: params)
-  }
-}
-
-/// Lazily connecting, auto-reconnecting Unix-domain-socket transport for `serena mcp`.
-///
-/// Preserves healthy connections across task cancellations, deduplicates concurrent reconnects,
-/// and rejects new calls once closed.
-public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
-  internal typealias Connector = @Sendable () async throws -> InspectorClient
-  private typealias ConnectWaiter = CheckedContinuation<InspectorClient, any Error>
-
-  private struct ConnectAttempt {
-    var task: Task<Void, Never>?
-    var activeWaiterIDs: Set<UInt64>
-    var continuations: [UInt64: ConnectWaiter] = [:]
-    var completedResult: Result<InspectorClient, any Error>?
-  }
-
-  private let connector: Connector
-  private var activeClient: InspectorClient?
-  private var activeConnectGeneration: UInt64?
-  private var connectAttempts: [UInt64: ConnectAttempt] = [:]
-  private var nextConnectGeneration: UInt64 = 1
-  private var nextConnectWaiterID: UInt64 = 1
-  private var isClosed = false
-
-  public init(socketPath: String) {
-    self.connector = {
-      try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
-    }
-  }
-
-  internal init(connector: @escaping Connector) {
-    self.connector = connector
-  }
-
-  internal var inFlightConnectWaiterCount: Int {
-    guard let generation = activeConnectGeneration,
-      let attempt = connectAttempts[generation]
-    else {
-      return 0
-    }
-    return attempt.continuations.count
-  }
-
-  public func call(method: String, params: JSONValue?) async throws -> JSONValue {
-    try Task.checkCancellation()
-    guard !isClosed else {
-      throw InspectorClientError.connectionClosed
-    }
-    if let existing = activeClient {
-      do {
-        return try await existing.call(method: method, params: params)
-      } catch is CancellationError {
-        throw CancellationError()
-      } catch let rpcError as JSONRPCError {
-        throw rpcError
-      } catch {
-        if activeClient === existing {
-          activeClient = nil
-          await existing.close()
-        }
-      }
-    }
-
-    let client = try await self.acquireConnectedClient()
+    let parsed: MCPCLIOptions
     do {
-      return try await client.call(method: method, params: params)
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch let rpcError as JSONRPCError {
-      throw rpcError
+      parsed = try MCPCLIOptions.parse(arguments)
     } catch {
-      if activeClient === client {
-        activeClient = nil
-        await client.close()
+      if error is CleanExit || MCPCLIOptions.exitCode(for: error).isSuccess {
+        let fallback =
+          environment?("SERENA_INSPECTOR_SOCK")
+          ?? SerenaConfiguration.string(forKey: "serena.inspector.sock")
+          ?? ""
+        return MCPOptions(socketPath: fallback, showHelp: true)
       }
-      throw error
+      throw ArgumentParserErrorMapper.packageError(from: error, type: MCPCLIOptions.self)
     }
-  }
-
-  public func close() async {
-    isClosed = true
-    activeConnectGeneration = nil
-    let attempts = Array(connectAttempts.values)
-    connectAttempts.removeAll()
-    for attempt in attempts {
-      attempt.task?.cancel()
-      for waiter in attempt.continuations.values {
-        waiter.resume(throwing: InspectorClientError.connectionClosed)
-      }
-    }
-
-    guard let client = activeClient else { return }
-    activeClient = nil
-    await client.close()
-  }
-
-  private func acquireConnectedClient() async throws -> InspectorClient {
-    try Task.checkCancellation()
-    guard !isClosed else {
-      throw InspectorClientError.connectionClosed
-    }
-    if let existing = activeClient {
-      return existing
-    }
-
-    let waiterID = nextConnectWaiterID
-    nextConnectWaiterID &+= 1
-
-    let generation: UInt64
-    if let currentGeneration = activeConnectGeneration,
-      var attempt = connectAttempts[currentGeneration]
-    {
-      generation = currentGeneration
-      attempt.activeWaiterIDs.insert(waiterID)
-      connectAttempts[currentGeneration] = attempt
-    } else {
-      generation = nextConnectGeneration
-      nextConnectGeneration &+= 1
-      activeConnectGeneration = generation
-      connectAttempts[generation] = ConnectAttempt(activeWaiterIDs: [waiterID])
-    }
-
-    return try await withTaskCancellationHandler {
-      try await withCheckedThrowingContinuation { continuation in
-        guard var attempt = connectAttempts[generation],
-          attempt.activeWaiterIDs.contains(waiterID)
-        else {
-          continuation.resume(
-            throwing: isClosed ? InspectorClientError.connectionClosed : CancellationError()
-          )
-          return
-        }
-        if let completed = attempt.completedResult {
-          attempt.activeWaiterIDs.remove(waiterID)
-          if attempt.activeWaiterIDs.isEmpty {
-            connectAttempts.removeValue(forKey: generation)
-          } else {
-            connectAttempts[generation] = attempt
-          }
-          continuation.resume(with: completed)
-          return
-        }
-        attempt.continuations[waiterID] = continuation
-        if attempt.task == nil {
-          attempt.task = Self.makeConnectTask(
-            transport: self,
-            generation: generation,
-            connector: connector
-          )
-        }
-        connectAttempts[generation] = attempt
-      }
-    } onCancel: {
-      Task {
-        await self.cancelConnectWaiter(id: waiterID, generation: generation)
-      }
-    }
-  }
-
-  private func cancelConnectWaiter(id: UInt64, generation: UInt64) {
-    guard var attempt = connectAttempts[generation] else {
-      return
-    }
-    let removedActive = attempt.activeWaiterIDs.remove(id) != nil
-    let continuation = attempt.continuations.removeValue(forKey: id)
-    guard removedActive || continuation != nil else {
-      return
-    }
-    continuation?.resume(throwing: CancellationError())
-    if attempt.activeWaiterIDs.isEmpty {
-      if activeConnectGeneration == generation {
-        activeConnectGeneration = nil
-      }
-      let taskToCancel = attempt.completedResult == nil ? attempt.task : nil
-      connectAttempts.removeValue(forKey: generation)
-      taskToCancel?.cancel()
-    } else {
-      connectAttempts[generation] = attempt
-    }
-  }
-
-  private func finishConnect(
-    generation: UInt64,
-    result: Result<InspectorClient, any Error>
-  ) async {
-    guard var attempt = connectAttempts[generation] else {
-      if case .success(let staleClient) = result {
-        await staleClient.close()
-      }
-      return
-    }
-    if activeConnectGeneration == generation {
-      activeConnectGeneration = nil
-    }
-    let waiters = Array(attempt.continuations.values)
-    for waiterID in attempt.continuations.keys {
-      attempt.activeWaiterIDs.remove(waiterID)
-    }
-    attempt.continuations.removeAll()
-    attempt.task = nil
-
-    let delivered: Result<InspectorClient, any Error>
-    var clientToClose: InspectorClient?
-    switch result {
-    case .success(let client):
-      if isClosed {
-        delivered = .failure(InspectorClientError.connectionClosed)
-        clientToClose = client
-      } else if let existing = activeClient {
-        delivered = .success(existing)
-        clientToClose = client
-      } else {
-        activeClient = client
-        delivered = .success(client)
-      }
-    case .failure(let error):
-      delivered = .failure(isClosed ? InspectorClientError.connectionClosed : error)
-    }
-
-    if attempt.activeWaiterIDs.isEmpty {
-      connectAttempts.removeValue(forKey: generation)
-    } else {
-      attempt.completedResult = delivered
-      connectAttempts[generation] = attempt
-    }
-
-    for waiter in waiters {
-      waiter.resume(with: delivered)
-    }
-    if let clientToClose {
-      await clientToClose.close()
-    }
-  }
-
-  private nonisolated static func makeConnectTask(
-    transport: ReconnectingMCPInspectorTransport,
-    generation: UInt64,
-    connector: @escaping Connector
-  ) -> Task<Void, Never> {
-    Task {
-      do {
-        try Task.checkCancellation()
-        let client = try await connector()
-        await transport.finishConnect(generation: generation, result: .success(client))
-      } catch {
-        await transport.finishConnect(generation: generation, result: .failure(error))
-      }
-    }
+    return try parsed.toMCPOptions(environment: environment)
   }
 }
 
-/// Pure-Swift JSON-RPC 2.0 Model Context Protocol (MCP) stdio bridge forwarding to
-/// `SerenaInspector`.
-public struct MCPServerBridge: Sendable {
+/// Pure-Swift JSON-RPC 2.0 Model Context Protocol (MCP) stdio bridge conforming to
+/// `ServiceLifecycle.Service` and forwarding tool calls to `SerenaInspector`.
+public struct MCPServerBridge: Service, Sendable {
   public static let protocolVersion: String = "2025-03-26"
   public static let serverName: String = "serena-mcp"
   public static let serverVersion: String = "0.2.0"
 
-  public init() {}
+  private let socketPath: String?
+  private let transport: any MCPInspectorTransport
+  private let makeLineStream: @Sendable () -> AsyncThrowingStream<String, any Error>
+  private let writeLine: @Sendable (String) throws(PackageError) -> Void
+  private let configuredLogger: Logger?
+
+  public init(socketPath: String, logger: Logger? = nil) {
+    self.socketPath = socketPath
+    self.transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
+    self.makeLineStream = { MCPStdioStream.makeLineStream() }
+    self.writeLine = { line throws(PackageError) in
+      try MCPStdioWriter.writeLine(line)
+    }
+    self.configuredLogger = logger
+  }
+
+  internal init(
+    transport: any MCPInspectorTransport,
+    makeLineStream: @escaping @Sendable () -> AsyncThrowingStream<String, any Error>,
+    writeLine: @escaping @Sendable (String) throws(PackageError) -> Void = { _ in },
+    logger: Logger? = nil
+  ) {
+    self.socketPath = nil
+    self.transport = transport
+    self.makeLineStream = makeLineStream
+    self.writeLine = writeLine
+    self.configuredLogger = logger
+  }
 
   /// Processes one newline-delimited JSON-RPC 2.0 MCP request line and returns an encoded JSON
   /// response line, or `nil` for blank lines and notifications.
@@ -403,37 +154,106 @@ public struct MCPServerBridge: Sendable {
     }
   }
 
-  /// Runs the stdio MCP loop reading newline-delimited JSON-RPC off the cooperative thread pool
-  /// and flushing responses directly to stdout until EOF or cancellation.
-  public static func runStdio(socketPath: String) async throws(PackageError) {
-    try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
-    let transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
-    let lines = MCPStdioStream.makeLineStream()
+  /// Runs the MCP stdio bridge loop until stdin EOF, graceful shutdown, or task cancellation,
+  /// always closing its inspector transport before returning.
+  public func run() async throws {
+    if let socketPath {
+      try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
+    }
+    let metadata: Logger.Metadata = socketPath.map { ["inspector_socket": "\($0)"] } ?? [:]
+    if var explicit = configuredLogger {
+      explicit[metadataKey: "serena.component"] = "mcp"
+      for (key, value) in metadata {
+        explicit[metadataKey: key] = value
+      }
+      try await withLogger(explicit) { scoped in
+        try await executeBridgeLoop(logger: scoped)
+      }
+    } else {
+      try await SerenaLogging.withComponent("mcp", metadata: metadata) { scoped in
+        try await executeBridgeLoop(logger: scoped)
+      }
+    }
+  }
 
+  /// Runs `MCPServerBridge` inside `ServiceGroup` with `SIGINT`/`SIGTERM` graceful shutdown.
+  public static func runStdio(
+    socketPath: String,
+    logger: Logger? = nil
+  ) async throws(PackageError) {
+    try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
+    let bridge = MCPServerBridge(socketPath: socketPath, logger: logger)
+    let runGroup: @Sendable () async throws(PackageError) -> Void = {
+      let serviceGroup = ServiceGroup(
+        services: [bridge],
+        gracefulShutdownSignals: LifecycleSignals.gracefulShutdown
+      )
+      do {
+        try await serviceGroup.run()
+      } catch let error as PackageError {
+        throw error
+      } catch is CancellationError {
+        return
+      } catch {
+        throw .fileOperationFailed(
+          operation: "read",
+          path: "stdin",
+          reason: String(describing: error)
+        )
+      }
+    }
+
+    let metadata: Logger.Metadata = ["inspector_socket": "\(socketPath)"]
+    if var explicit = logger {
+      explicit[metadataKey: "serena.component"] = "mcp"
+      for (key, value) in metadata {
+        explicit[metadataKey: key] = value
+      }
+      try await withLogger(explicit) { _ async throws(PackageError) in
+        try await runGroup()
+      }
+    } else {
+      try await SerenaLogging.withComponent("mcp", metadata: metadata) {
+        _ async throws(PackageError) in
+        try await runGroup()
+      }
+    }
+  }
+
+  private func executeBridgeLoop(logger: Logger) async throws {
+    logger.debug("Starting Serena MCP stdio bridge")
+    let lines = makeLineStream()
+    var caughtError: (any Error)?
     do {
-      for try await line in lines {
-        if Task.isCancelled {
-          break
-        }
-        if let responseLine = await Self.handleLine(line, client: transport) {
-          try MCPStdioWriter.writeLine(responseLine)
+      try await cancelWhenGracefulShutdown {
+        for try await line in lines {
+          if Task.isCancelled {
+            break
+          }
+          if let responseLine = await Self.handleLine(line, client: transport) {
+            try writeLine(responseLine)
+          }
         }
       }
-    } catch let error as PackageError {
-      await transport.close()
-      throw error
     } catch is CancellationError {
-      await transport.close()
-      return
+      logger.debug("Serena MCP stdio bridge cancelled")
+    } catch let error as PackageError {
+      logger.warning("Serena MCP stdio bridge failed", error: error)
+      caughtError = error
     } catch {
-      await transport.close()
-      throw .fileOperationFailed(
+      let wrapped = PackageError.fileOperationFailed(
         operation: "read",
         path: "stdin",
         reason: String(describing: error)
       )
+      logger.warning("Serena MCP stdio bridge failed", error: wrapped)
+      caughtError = wrapped
     }
     await transport.close()
+    logger.debug("Serena MCP stdio bridge stopped")
+    if let caughtError {
+      throw caughtError
+    }
   }
 
   private static func handleInitialize(id: JSONRPCID, params: JSONValue?) -> String {
@@ -508,8 +328,18 @@ public struct MCPServerBridge: Sendable {
       let rpcResult = try await client.call(method: inspectorMethod, params: rpcParams)
       return Self.toolContentResponse(id: id, text: rpcResult.encode(), isError: false)
     } catch let rpcError as JSONRPCError {
+      Logger.current.debug(
+        "MCP tool call returned JSON-RPC error",
+        error: rpcError,
+        metadata: ["tool": "\(toolName)", "method": "\(inspectorMethod)"]
+      )
       return Self.toolContentResponse(id: id, text: rpcError.toJSON().encode(), isError: true)
     } catch {
+      Logger.current.warning(
+        "MCP inspector tool call failed",
+        error: error,
+        metadata: ["tool": "\(toolName)", "method": "\(inspectorMethod)"]
+      )
       let errorPayload: JSONValue = .object(["error": .string(String(describing: error))])
       return Self.toolContentResponse(id: id, text: errorPayload.encode(), isError: true)
     }

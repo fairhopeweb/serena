@@ -62,29 +62,6 @@ struct AppPackagerRegressionTests {
     }
   }
 
-  @Test("--version with value routes to package; version/-V reject trailing arguments")
-  func versionRoutingDisambiguation() throws {
-    #expect(try SerenaCLICommand.route(["--version"]) == .version)
-    #expect(try SerenaCLICommand.route(["version"]) == .version)
-    #expect(try SerenaCLICommand.route(["-V"]) == .version)
-
-    #expect(
-      try SerenaCLICommand.route(["--version", "1.2.0", "--format", "app"])
-        == .package(["--version", "1.2.0", "--format", "app"])
-    )
-    #expect(
-      try SerenaCLICommand.route(["--version", "1.2.0"])
-        == .package(["--version", "1.2.0"])
-    )
-
-    #expect(throws: PackageError.unexpectedArgument("extra")) {
-      _ = try SerenaCLICommand.route(["version", "extra"])
-    }
-    #expect(throws: PackageError.unexpectedArgument("extra")) {
-      _ = try SerenaCLICommand.route(["-V", "extra"])
-    }
-  }
-
   @Test(
     "Notarize-profile rejects non-app/dmg formats and non-Linux rejects tarball without --binary")
   func hostAndNotarizeCompatibilityGuards() async {

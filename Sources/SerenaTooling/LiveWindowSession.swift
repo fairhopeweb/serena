@@ -6,11 +6,11 @@ public import SerenaInspector
 internal import SerenaLayout
 public import SerenaUI
 public import ServiceLifecycle
-private import UnixSignals
 
 /// Interactive desktop window loop hosting `LiveWindowHost` on OS Thread 0 (`@MainActor`),
 /// reactive view/layout commits on `@AppActor`, WebGPU presentation on `@RenderActor`, and
-/// optional concurrent `InspectorServer` + `HotTokenWatcherService` inside `ServiceGroup`.
+/// concurrent `ServiceGroup` lifecycle management (`LiveShutdownBridgeService`, optional
+/// `InspectorServer`, and optional `HotTokenWatcherService`).
 public enum LiveWindowSession {
   public typealias WindowFactory = @MainActor (WindowConfig) throws -> any LiveWindowHost
   public typealias ReadyCallback = @Sendable (LiveWindowController, String?) async throws -> Void
@@ -56,13 +56,41 @@ public enum LiveWindowSession {
     config: LiveWindowConfig = LiveWindowConfig(),
     knobs: InspectorKnobStore = InspectorKnobStore(),
     controller: LiveWindowController = LiveWindowController(),
-    logger: Logger = Logger(label: "serena.window"),
+    logger: Logger? = nil,
     windowFactory: WindowFactory? = nil,
     accessKitDriver: AccessKitLiveDriver? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
     makeRoot: @escaping @UIActor () -> Root
   ) async throws -> LiveWindowStats {
+    try await Self.runWithHooks(
+      config: config,
+      knobs: knobs,
+      controller: controller,
+      logger: logger,
+      windowFactory: windowFactory,
+      accessKitDriver: accessKitDriver,
+      onInspectorReady: onInspectorReady,
+      onReady: onReady,
+      onServiceGroupReady: nil,
+      makeRoot: makeRoot
+    )
+  }
+
+  @UIActor
+  internal static func runWithHooks<Root: View>(
+    config: LiveWindowConfig = LiveWindowConfig(),
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    controller: LiveWindowController = LiveWindowController(),
+    logger: Logger? = nil,
+    windowFactory: WindowFactory? = nil,
+    accessKitDriver: AccessKitLiveDriver? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
+    onReady: ReadyCallback? = nil,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil,
+    makeRoot: @escaping @UIActor () -> Root
+  ) async throws -> LiveWindowStats {
+    let resolvedLogger = Self.resolveWindowLogger(explicit: logger)
     let window = try await openWindowOnMainActor(config: config, windowFactory: windowFactory)
     let initialState = window.windowState
     let safeLogicalW = Self.sanitizeDimension(initialState.width, fallback: config.width)
@@ -88,10 +116,17 @@ public enum LiveWindowSession {
       config: config,
       controller: controller,
       accessKitDriver: accessKitDriver,
-      logger: logger,
+      logger: resolvedLogger,
       onInspectorReady: onInspectorReady,
-      onReady: onReady
+      onReady: onReady,
+      onServiceGroupReady: onServiceGroupReady
     )
+  }
+
+  internal static func resolveWindowLogger(explicit: Logger?) -> Logger {
+    var resolved = explicit ?? Logger.current
+    resolved[metadataKey: "serena.component"] = "window"
+    return resolved
   }
 
   @UIActor
@@ -200,7 +235,8 @@ extension LiveWindowSession {
     accessKitDriver: AccessKitLiveDriver?,
     logger: Logger,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?
+    onReady: ReadyCallback?,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
   ) async throws -> LiveWindowStats {
     let usedSurface = await attachSurfaceIfSupported(
       window: window,
@@ -223,7 +259,8 @@ extension LiveWindowSession {
       wakeHandle: window.wakeHandle,
       callbackErrorBox: callbackErrorBox,
       onInspectorReady: onInspectorReady,
-      onReady: onReady
+      onReady: onReady,
+      onServiceGroupReady: onServiceGroupReady
     )
   }
 
@@ -233,7 +270,8 @@ extension LiveWindowSession {
     wakeHandle: any WindowWakeHandle,
     callbackErrorBox: LiveErrorBox,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?
+    onReady: ReadyCallback?,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
   ) async throws -> LiveWindowStats {
     var counters = LoopCounters()
     var shellSync = ShellSyncState()
@@ -248,16 +286,20 @@ extension LiveWindowSession {
       if !closedDuringBootstrap
         && !shouldStop(context: context, framesPresented: counters.framesPresented)
       {
-        background = try await startBackgroundServicesIfNeeded(
+        let hasExternalCallbacks =
+          onReady != nil || onInspectorReady != nil || onServiceGroupReady != nil
+        let runtime = try await startBackgroundServices(
           context: context,
           wakeHandle: wakeHandle,
-          hasExternalCallbacks: onReady != nil || onInspectorReady != nil
+          hasExternalCallbacks: hasExternalCallbacks,
+          onServiceGroupReady: onServiceGroupReady
         )
+        background = runtime
         if !shouldStop(context: context, framesPresented: counters.framesPresented) {
           callbackTask = launchReadyCallbackIfNeeded(
             controller: context.controller,
             inspectorSocketPath: context.config.inspectorSocketPath,
-            background: background,
+            background: runtime,
             onInspectorReady: onInspectorReady,
             onReady: onReady,
             errorBox: callbackErrorBox
@@ -359,13 +401,16 @@ extension LiveWindowSession {
       return try window.extractNativeSurface()
     } catch let hostError as SDL3HostError {
       if case .unsupportedVideoDriver(let driverName) = hostError {
-        logger.debug("Video driver '\(driverName)' has no native WebGPU surface; running offscreen")
+        logger.debug(
+          "Video driver has no native WebGPU surface; running offscreen",
+          metadata: ["video_driver": "\(driverName)"]
+        )
         return nil
       }
-      logger.warning("Native surface extraction failed; running offscreen: \(hostError)")
+      logger.warning("Native surface extraction failed; running offscreen", error: hostError)
       return nil
     } catch {
-      logger.warning("Native surface extraction failed; running offscreen: \(error)")
+      logger.warning("Native surface extraction failed; running offscreen", error: error)
       return nil
     }
   }
@@ -394,119 +439,8 @@ extension LiveWindowSession {
       )
       return true
     } catch {
-      logger.warning("Swapchain attach failed; running offscreen: \(error)")
+      logger.warning("Swapchain attach failed; running offscreen", error: error)
       return false
     }
-  }
-}
-
-extension LiveWindowSession {
-  internal static func startBackgroundServicesIfNeeded(
-    context: LoopContext,
-    wakeHandle: any WindowWakeHandle,
-    hasExternalCallbacks: Bool
-  ) async throws -> BackgroundRuntime? {
-    var services: [any Service] = []
-    var inspectorServer: InspectorServer?
-
-    if let socketPath = context.config.inspectorSocketPath,
-      let baseTarget = context.driver.inspectorTarget
-    {
-      let driver = context.driver
-      let elapsedSeconds = context.elapsedSeconds
-      let wrappedTarget = WakeForwardingInspectorTarget(
-        wrapped: baseTarget,
-        wakeHandle: wakeHandle,
-        redrawFlag: context.redrawFlag,
-        prepareCapturePNG: {
-          try await driver.renderOffscreenSnapshotIfSurfaceAttached(at: elapsedSeconds())
-        },
-        hasUnobservedCommit: {
-          await driver.hasUnobservedCommit()
-        }
-      )
-      let server = InspectorServer(
-        transport: .unixDomainSocket(path: socketPath),
-        target: wrappedTarget,
-        logger: context.logger
-      )
-      inspectorServer = server
-      services.append(server)
-    }
-
-    if let hotTokensPath = context.config.hotTokensPath {
-      let loader = TokenPatchLoader(path: hotTokensPath)
-      let baseTheme = context.config.baseTheme ?? context.config.theme
-      let driver = context.driver
-      let redrawFlag = context.redrawFlag
-      let watcher = HotTokenWatcherService(tokenPath: hotTokensPath, logger: context.logger) {
-        if try await driver.applyHotTokens(loader: loader, baseTheme: baseTheme) {
-          redrawFlag.markNeeded()
-          wakeHandle.wake()
-        }
-      }
-      services.append(watcher)
-    }
-
-    guard !services.isEmpty else { return nil }
-    services.append(LiveShutdownBridgeService(controller: context.controller))
-
-    let serviceGroup = ServiceGroup(
-      services: services,
-      gracefulShutdownSignals: hasExternalCallbacks ? [] : [.sigint, .sigterm],
-      logger: context.logger
-    )
-    let groupTask = spawnServiceGroupTask(serviceGroup)
-    if let inspectorServer {
-      do {
-        _ = try await inspectorServer.waitUntilListening()
-      } catch {
-        await serviceGroup.triggerGracefulShutdown()
-        _ = try? await groupTask.value
-        throw error
-      }
-    }
-    return BackgroundRuntime(
-      serviceGroup: serviceGroup, inspectorServer: inspectorServer, groupTask: groupTask
-    )
-  }
-
-  private nonisolated static func spawnServiceGroupTask(
-    _ serviceGroup: ServiceGroup
-  ) -> Task<Void, any Error> {
-    Task.detached(priority: .userInitiated) { try await serviceGroup.run() }
-  }
-
-  internal nonisolated static func launchReadyCallbackIfNeeded(
-    controller: LiveWindowController,
-    inspectorSocketPath: String?,
-    background: BackgroundRuntime?,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?,
-    errorBox: LiveErrorBox
-  ) -> Task<Void, Never>? {
-    if let onInspectorReady, let server = background?.inspectorServer,
-      let group = background?.serviceGroup
-    {
-      return Task.detached(priority: .userInitiated) {
-        do {
-          try await onInspectorReady(server, group)
-        } catch {
-          errorBox.storeCallbackError(error)
-        }
-        controller.requestStop()
-      }
-    }
-    if let onReady {
-      return Task.detached(priority: .userInitiated) {
-        do {
-          try await onReady(controller, inspectorSocketPath)
-        } catch {
-          errorBox.storeCallbackError(error)
-          controller.requestStop()
-        }
-      }
-    }
-    return nil
   }
 }

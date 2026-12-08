@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -403,13 +405,12 @@ package enum WaylandDynamicProbe {
 
   /// Reads the `WAYLAND_DISPLAY` environment variable safely, returning `nil` when unset or empty.
   package static func readWaylandDisplayEnvironment() -> String? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      guard let raw = unsafe getenv("WAYLAND_DISPLAY") else { return nil }
-      let value = unsafe String(cString: raw)
-      return value.isEmpty ? nil : value
-    #else
+    guard let value = SerenaConfiguration.environmentVariable("WAYLAND_DISPLAY"),
+      !value.isEmpty
+    else {
       return nil
-    #endif
+    }
+    return value
   }
 
   /// Pure readiness evaluator combining OS support, `WAYLAND_DISPLAY`, and probed symbol tables.

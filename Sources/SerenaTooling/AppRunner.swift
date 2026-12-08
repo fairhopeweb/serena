@@ -8,7 +8,6 @@ private import SerenaRef
 internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
-private import UnixSignals
 
 /// Named scene factory registered with `SerenaAppRunner` for `--scene` and `--list-scenes`.
 public struct AppSceneEntry<Root: View>: Sendable {
@@ -88,59 +87,10 @@ public struct AppRunResult: Sendable, Equatable {
   }
 }
 
-/// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
-/// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
-internal final class HotTokenWatcherService: Service, Sendable {
-  private let tokenPath: String
-  private let pollInterval: Duration
-  private let logger: Logger
-  private let applyOnce: @Sendable () async throws -> Void
-
-  init(
-    tokenPath: String,
-    pollInterval: Duration = .milliseconds(25),
-    logger: Logger,
-    applyOnce: @escaping @Sendable () async throws -> Void
-  ) {
-    self.tokenPath = tokenPath
-    self.pollInterval = pollInterval
-    self.logger = logger
-    self.applyOnce = applyOnce
-  }
-
-  func run() async throws {
-    let path = tokenPath
-    let interval = pollInterval
-    let serviceLogger = logger
-    let step = applyOnce
-    try await cancelWhenGracefulShutdown {
-      var lastAttemptedStat = POSIXFileIO.fileStat(at: path)
-      while !Task.isCancelled {
-        let currentStat = POSIXFileIO.fileStat(at: path)
-        if let currentStat, currentStat != lastAttemptedStat {
-          lastAttemptedStat = currentStat
-          do {
-            try await step()
-          } catch is CancellationError {
-            break
-          } catch {
-            serviceLogger.warning("Hot token reload failed: \(error)")
-          }
-        }
-        do {
-          try await Task.sleep(for: interval)
-        } catch is CancellationError {
-          break
-        }
-      }
-    }
-  }
-}
-
-/// Top-level CLI runner driving any Serena application from `CommandLine.arguments` or explicit
-/// argument arrays across headless capture (`--snap`, `--tree`, `--script`, `--trace`, `--strip`,
-/// `--video`), live token patching (`--hot-tokens`), and live `ServiceLifecycle` inspector hosting
-/// (`--inspector-sock`).
+/// Top-level CLI runner driving any Serena application from `CommandLine.arguments`, explicit
+/// argument arrays, or pre-parsed `CLIArgs` across headless capture (`--snap`, `--tree`,
+/// `--script`, `--trace`, `--strip`, `--video`), live token patching (`--hot-tokens`), and live
+/// `ServiceLifecycle` inspector hosting (`--inspector-sock`).
 public enum SerenaAppRunner {
   internal struct PreparedLaunch<Root: View>: Sendable {
     let selected: AppSceneEntry<Root>
@@ -164,36 +114,66 @@ public enum SerenaAppRunner {
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
+    logger: Logger? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+  ) async throws -> AppRunResult {
+    let args = try Self.parseArguments(arguments, dropExecutableName: dropExecutableName)
+    return try await Self.run(
+      appName: executableName,
+      description: "",
+      scenes: scenes,
+      knobStore: knobs,
+      args: args,
+      logger: logger,
+      onInspectorReady: onInspectorReady
+    )
+  }
+
+  /// Runs a multi-scene Serena application using pre-parsed `CLIArgs`.
+  @UIActor
+  public static func run<Root: View>(
+    appName: String,
+    description: String = "",
+    scenes: [AppSceneEntry<Root>],
+    knobStore: InspectorKnobStore = InspectorKnobStore(),
+    args: CLIArgs,
+    logger: Logger? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
   ) async throws -> AppRunResult {
     switch try Self.prepareLaunch(
       scenes: scenes,
-      arguments: arguments,
-      dropExecutableName: dropExecutableName,
-      executableName: executableName
+      args: args,
+      executableName: appName,
+      description: description
     ) {
     case .immediate(let result):
       return result
     case .ready(let plan):
-      let wantsLiveWindow = plan.args.shouldRunLiveWindow
-      let shouldOpenLiveWindow =
-        plan.args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
-      if shouldOpenLiveWindow {
-        return try await Self.runLiveWindow(
+      SerenaLogging.bootstrapStandardError(defaultLevel: plan.args.logLevel)
+      let scopedLogger = Self.resolveRunnerLogger(
+        explicit: logger,
+        logLevel: plan.args.logLevel
+      )
+      return try await withLogger(scopedLogger) { activeLogger in
+        let wantsLiveWindow = plan.args.shouldRunLiveWindow
+        let shouldOpenLiveWindow =
+          plan.args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
+        if shouldOpenLiveWindow {
+          return try await Self.runLiveWindow(
+            plan: plan,
+            executableName: appName,
+            knobs: knobStore,
+            logger: activeLogger,
+            onInspectorReady: onInspectorReady
+          )
+        }
+        return try await Self.runHeadless(
           plan: plan,
-          executableName: executableName,
-          knobs: knobs,
-          logger: logger,
+          knobs: knobStore,
+          logger: activeLogger,
           onInspectorReady: onInspectorReady
         )
       }
-      return try await Self.runHeadless(
-        plan: plan,
-        knobs: knobs,
-        logger: logger,
-        onInspectorReady: onInspectorReady
-      )
     }
   }
 
@@ -206,7 +186,7 @@ public enum SerenaAppRunner {
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
+    logger: Logger? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     makeRoot: @escaping @UIActor () -> Root
   ) async throws -> AppRunResult {
@@ -224,24 +204,41 @@ public enum SerenaAppRunner {
 }
 
 extension SerenaAppRunner {
+  internal static func parseArguments(
+    _ arguments: [String],
+    dropExecutableName: Bool
+  ) throws(AppRunnerError) -> CLIArgs {
+    do {
+      return try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
+    } catch {
+      throw .invalidCLIArgs(error)
+    }
+  }
+
+  internal static func resolveRunnerLogger(
+    explicit: Logger?,
+    logLevel: Logger.Level?
+  ) -> Logger {
+    var resolved = explicit ?? Logger.current
+    resolved[metadataKey: "serena.component"] = "runner"
+    if let logLevel {
+      resolved.logLevel = logLevel
+    }
+    return resolved
+  }
+
   internal static func prepareLaunch<Root: View>(
     scenes: [AppSceneEntry<Root>],
-    arguments: [String],
-    dropExecutableName: Bool,
-    executableName: String
+    args: CLIArgs,
+    executableName: String,
+    description: String = ""
   ) throws -> LaunchPlan<Root> {
-    let args: CLIArgs
-    do {
-      args = try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
-    } catch {
-      throw AppRunnerError.invalidCLIArgs(error)
-    }
-
     if args.showHelp {
+      let header = description.isEmpty ? "" : "\(description)\n\n"
       return .immediate(
         AppRunResult(
           exitCode: 0,
-          standardOutput: CLIArgs.helpText(executableName: executableName)
+          standardOutput: header + CLIArgs.helpText(executableName: executableName)
         )
       )
     }
@@ -490,6 +487,7 @@ extension SerenaAppRunner {
     return writtenFiles
   }
 
+  @concurrent
   private static func serveInspector(
     target: any InspectorTarget,
     socketPath: String,
@@ -497,38 +495,45 @@ extension SerenaAppRunner {
     logger: Logger,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
   ) async throws {
-    let server = InspectorServer(
-      transport: .unixDomainSocket(path: socketPath),
-      target: target,
-      logger: logger
-    )
-    var services: [any Service] = [server]
-    if let watcher {
-      services.append(watcher)
-    }
-    let serviceGroup = ServiceGroup(
-      services: services,
-      gracefulShutdownSignals: onInspectorReady == nil ? [.sigint, .sigterm] : [],
-      logger: logger
-    )
+    try await withLogger(logger) { activeLogger in
+      let server = InspectorServer(
+        transport: .unixDomainSocket(path: socketPath),
+        target: target,
+        logger: activeLogger
+      )
+      var services: [any Service] = [server]
+      if let watcher {
+        services.append(watcher)
+      }
+      let shutdownSignals = onInspectorReady == nil ? LifecycleSignals.gracefulShutdown : []
+      let serviceGroup = ServiceGroup(
+        services: services,
+        gracefulShutdownSignals: shutdownSignals
+      )
 
-    guard let onInspectorReady else {
-      try await serviceGroup.run()
-      return
-    }
+      guard let onInspectorReady else {
+        try await serviceGroup.run()
+        return
+      }
 
-    let groupTask = Task {
-      try await serviceGroup.run()
-    }
-    do {
-      _ = try await server.waitUntilListening()
-      try await onInspectorReady(server, serviceGroup)
-      await serviceGroup.triggerGracefulShutdown()
-      try await groupTask.value
-    } catch {
-      await serviceGroup.triggerGracefulShutdown()
-      _ = try? await groupTask.value
-      throw error
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask {
+          try await serviceGroup.run()
+        }
+        var callbackError: (any Error)?
+        do {
+          _ = try await server.waitUntilListening()
+          try await onInspectorReady(server, serviceGroup)
+        } catch {
+          callbackError = error
+        }
+        await serviceGroup.triggerGracefulShutdown()
+        if let callbackError {
+          _ = try? await group.waitForAll()
+          throw callbackError
+        }
+        try await group.waitForAll()
+      }
     }
   }
 }

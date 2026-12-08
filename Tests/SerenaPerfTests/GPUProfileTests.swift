@@ -1,3 +1,5 @@
+import ArgumentParser
+import SerenaCore
 import SerenaRuntime
 import Testing
 
@@ -6,50 +8,49 @@ import Testing
 extension SerenaPerfTests {
   @Test("BenchCLIOptions parses --gpu-profile and resolves effective GPU frame counts")
   func gpuProfileCLIFlagParsing() throws {
-    let defaultOpts = try BenchCLIOptions.parse(["serena-bench"])
+    let defaultOpts = try BenchCLIOptions.parse([])
     #expect(!defaultOpts.gpuProfile)
+    #expect(defaultOpts.effectiveSamples == BenchCLIOptions.defaultSamples)
     #expect(defaultOpts.effectiveGPUProfileFrames == BenchCLIOptions.defaultGPUProfileFrames)
 
-    let profileOnly = try BenchCLIOptions.parse(["serena-bench", "--gpu-profile"])
+    let profileOnly = try BenchCLIOptions.parse(["--gpu-profile"])
     #expect(profileOnly.gpuProfile)
     #expect(!profileOnly.json)
     #expect(profileOnly.effectiveGPUProfileFrames == 60)
 
     let profileJSONAndSamples = try BenchCLIOptions.parse([
-      "serena-bench", "--gpu-profile", "--json", "--samples", "30",
+      "--gpu-profile", "--json", "--samples", "30", "--warmup", "0", "--log-level", "info",
     ])
     #expect(profileJSONAndSamples.gpuProfile)
     #expect(profileJSONAndSamples.json)
     #expect(profileJSONAndSamples.samples == 30)
+    #expect(profileJSONAndSamples.warmup == 0)
+    #expect(profileJSONAndSamples.logLevel == SerenaLogging.parseLogLevel("info"))
     #expect(profileJSONAndSamples.effectiveGPUProfileFrames == 30)
 
     let explicitDefaultSamples = try BenchCLIOptions.parse([
-      "serena-bench", "--samples=7", "--gpu-profile", "--filter", "studio",
+      "--samples=7", "--gpu-profile", "--filter", "studio",
     ])
     #expect(explicitDefaultSamples.gpuProfile)
     #expect(explicitDefaultSamples.samples == 7)
     #expect(explicitDefaultSamples.effectiveGPUProfileFrames == 7)
     #expect(explicitDefaultSamples.filter == "studio")
 
-    let implicitSeven = try BenchCLIOptions.parse(["serena-bench", "--gpu-profile"])
+    let implicitSeven = try BenchCLIOptions.parse(["--gpu-profile"])
     let explicitSeven = try BenchCLIOptions.parse([
-      "serena-bench", "--gpu-profile", "--samples", "7",
+      "--gpu-profile", "--samples", "7",
     ])
     #expect(implicitSeven != explicitSeven)
-    #expect(
-      explicitSeven
-        == BenchCLIOptions(samples: 7, gpuProfile: true, hasExplicitSamples: true)
-    )
+    #expect(explicitSeven == BenchCLIOptions(samples: 7, gpuProfile: true))
 
     do {
-      _ = try BenchCLIOptions.parse(["serena-bench", "--gpu-profile", "--samples", "0"])
-      Issue.record("Expected BenchCLIError.invalidSamples(\"0\")")
+      _ = try BenchCLIOptions.parse(["--gpu-profile", "--samples", "0"])
+      Issue.record("Expected validation failure for --samples 0")
     } catch {
-      #expect(error == .invalidSamples("0"))
-      #expect(error.exitCode == 2)
+      #expect(BenchCLIOptions.exitCode(for: error) == .validationFailure)
     }
 
-    #expect(BenchCLIOptions.usageText.contains("--gpu-profile"))
+    #expect(BenchCLIOptions.helpMessage().contains("--gpu-profile"))
   }
 
   @Test("runGPUProfile clamps frames: 0, supports unmatched filter, and saturatingDelta clamps")

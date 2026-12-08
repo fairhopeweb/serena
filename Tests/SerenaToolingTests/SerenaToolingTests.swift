@@ -234,9 +234,11 @@ struct SerenaToolingTests {
     #expect(parsed.hasHeadlessOutputs)
 
     let help = CLIArgs.helpText(executableName: "demo-app")
-    #expect(help.contains("--snap OUT.png"))
-    #expect(help.contains("--inspector-sock PATH"))
-    #expect(help.contains("--hot-tokens PATH"))
+    #expect(help.contains("Usage: demo-app"))
+    #expect(help.contains("--snap <out.png>"))
+    #expect(help.contains("--inspector-sock <path>"))
+    #expect(help.contains("--hot-tokens <path>"))
+    #expect(help.contains("--log-level <level>"))
 
     #expect(throws: CLIArgsError.unknownFlag("--bogus")) {
       _ = try CLIArgs.parse(["--bogus"])

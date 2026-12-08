@@ -1,20 +1,12 @@
+public import Logging
+private import SerenaCore
+internal import ServiceLifecycle
 private import Subprocess
-private import UnixSignals
 
 #if canImport(System)
   private import System
 #else
   private import SystemPackage
-#endif
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
 #endif
 
 /// Live incremental build-and-restart development runner powering `serena dev`.
@@ -79,13 +71,59 @@ public struct DevRunner: Sendable {
     return args
   }
 
-  /// Executes the live build, launch, and hot-reload loop until exit or termination signal.
-  public static func run(_ options: DevOptions) async throws(PackageError) -> Int32 {
+  /// Executes the live build, launch, and hot-reload loop inside `ServiceGroup` until exit or
+  /// graceful shutdown signal.
+  public static func run(
+    _ options: DevOptions,
+    logger: Logger? = nil
+  ) async throws(PackageError) -> Int32 {
     try options.validate()
     if options.dryRun {
       return 0
     }
 
+    let runGroup: @Sendable () async throws(PackageError) -> Int32 = {
+      let service = DevRunnerService(options: options)
+      let serviceGroup = ServiceGroup(
+        services: [service],
+        gracefulShutdownSignals: LifecycleSignals.gracefulShutdown
+      )
+      do {
+        try await serviceGroup.run()
+      } catch let error as PackageError {
+        throw error
+      } catch is CancellationError {
+        return 0
+      } catch {
+        throw .commandFailed(
+          command: options.product ?? "serena-dev",
+          status: "dev-loop-error",
+          stderr: String(describing: error)
+        )
+      }
+      return service.exitCode
+    }
+
+    let baseMetadata: Logger.Metadata =
+      options.product.map { ["product": "\($0)"] } ?? [:]
+    if var explicit = logger {
+      explicit[metadataKey: "serena.component"] = "dev"
+      for (key, value) in baseMetadata {
+        explicit[metadataKey: key] = value
+      }
+      return try await withLogger(explicit) { _ async throws(PackageError) in
+        try await runGroup()
+      }
+    }
+    return try await SerenaLogging.withComponent("dev", metadata: baseMetadata) {
+      _ async throws(PackageError) in
+      try await runGroup()
+    }
+  }
+}
+
+extension DevRunner {
+  internal static func executeSession(options: DevOptions) async throws(PackageError) -> Int32 {
     let productName: String
     if let explicit = options.product {
       productName = explicit
@@ -93,22 +131,33 @@ public struct DevRunner: Sendable {
       productName = try await AppPackager.detectSingleExecutableProduct(in: options.packagePath)
     }
 
-    let resolvedTokens = Self.resolveTokensPath(for: options)
-    let launchArgs = Self.childLaunchArguments(options: options, resolvedTokensPath: resolvedTokens)
-    let watchRoots = Self.effectiveWatchRoots(options: options, resolvedTokensPath: resolvedTokens)
+    return try await withLogger(
+      mergingMetadata: [
+        "product": "\(productName)",
+        "inspector_socket": "\(options.inspectorSocketPath)",
+      ]
+    ) { logger async throws(PackageError) in
+      let resolvedTokens = Self.resolveTokensPath(for: options)
+      let launchArgs = Self.childLaunchArguments(
+        options: options,
+        resolvedTokensPath: resolvedTokens
+      )
+      let watchRoots = Self.effectiveWatchRoots(
+        options: options,
+        resolvedTokensPath: resolvedTokens
+      )
 
-    PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
-    defer {
       PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
-    }
+      defer {
+        PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
+      }
 
-    DevStreamIO.writeStatus("[serena dev] inspector socket: \(options.inspectorSocketPath)")
-    let binaryPath = try await Self.buildDebugProduct(
-      packagePath: options.packagePath,
-      productName: productName
-    )
+      logger.info("Inspector socket configured")
+      let binaryPath = try await Self.buildDebugProduct(
+        packagePath: options.packagePath,
+        productName: productName
+      )
 
-    return try await Self.runWithSignalTrapping(productName: productName) {
       if options.once {
         return try await Self.runSingleLaunch(
           binaryPath: binaryPath,
@@ -126,9 +175,7 @@ public struct DevRunner: Sendable {
       )
     }
   }
-}
 
-extension DevRunner {
   internal static func resolveTokensPath(for options: DevOptions) -> String? {
     if let explicit = options.tokensPath {
       return explicit
@@ -186,43 +233,6 @@ extension DevRunner {
       throw .binaryNotFound(path: binaryPath)
     }
     return binaryPath
-  }
-
-  private static func runWithSignalTrapping(
-    productName: String,
-    body: @escaping @Sendable () async throws -> Int32
-  ) async throws(PackageError) -> Int32 {
-    do {
-      return try await withThrowingTaskGroup(of: Int32?.self) { group in
-        group.addTask {
-          let signals = await UnixSignalsSequence(trapping: .sigint, .sigterm)
-          for await _ in signals {
-            return 0
-          }
-          return nil
-        }
-        group.addTask {
-          try await body()
-        }
-        while let result = try await group.next() {
-          if let code = result {
-            group.cancelAll()
-            return code
-          }
-        }
-        return 0
-      }
-    } catch let error as PackageError {
-      throw error
-    } catch is CancellationError {
-      return 0
-    } catch {
-      throw .commandFailed(
-        command: productName,
-        status: "dev-loop-error",
-        stderr: String(describing: error)
-      )
-    }
   }
 
   private static func runSingleLaunch(
@@ -306,12 +316,18 @@ extension DevRunner {
     snapshot: inout SourceTreeSnapshot
   ) async -> String? {
     while !Task.isCancelled {
-      DevStreamIO.writeStatus("[serena dev] rebuilding '\(productName)'...")
+      Logger.current.info("Rebuilding product", metadata: ["product": "\(productName)"])
       do {
         return try await Self.buildDebugProduct(packagePath: packagePath, productName: productName)
       } catch {
-        DevStreamIO.writeStatus("[serena dev] build failed: \(error.description)")
-        DevStreamIO.writeStatus("[serena dev] waiting for next Swift edit...")
+        if Task.isCancelled {
+          return nil
+        }
+        Logger.current.error(
+          "Build failed; waiting for next Swift edit",
+          error: error,
+          metadata: ["product": "\(productName)"]
+        )
         guard
           let updated = await Self.waitForSwiftEdit(
             roots: watchRoots,
@@ -460,14 +476,15 @@ extension DevRunner {
       let scanned = SourceTreeSnapshot.capture(roots: roots, baseDirectory: baseDirectory)
       let delta = SourceTreeSnapshot.diff(from: current, to: scanned)
       if delta.requiresRebuild {
-        DevStreamIO.writeStatus(
-          "[serena dev] detected \(delta.swiftFilesChanged.count) Swift file edit(s)"
+        Logger.current.info(
+          "Detected Swift file edits; restarting",
+          metadata: ["changed_files": "\(delta.swiftFilesChanged.count)"]
         )
         return scanned
       }
       if delta.tokenFileChanged {
         current = scanned
-        DevStreamIO.writeStatus("[serena dev] theme tokens updated (live hot-reload)")
+        Logger.current.info("Theme tokens updated; hot-reloading in place")
       }
     }
     return nil
@@ -483,60 +500,4 @@ extension DevRunner {
     #endif
     }
   }
-}
-
-@safe
-private enum DevStreamIO {
-  static func writeStdout(_ chunk: SubprocessOutputSequence.Buffer) {
-    let bytes = Self.extractBytes(chunk)
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      Self.writeBytes(bytes, to: STDOUT_FILENO)
-    #else
-      print(String(decoding: bytes, as: UTF8.self), terminator: "")
-    #endif
-  }
-
-  static func writeStderr(_ chunk: SubprocessOutputSequence.Buffer) {
-    let bytes = Self.extractBytes(chunk)
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      Self.writeBytes(bytes, to: STDERR_FILENO)
-    #else
-      print(String(decoding: bytes, as: UTF8.self), terminator: "")
-    #endif
-  }
-
-  static func writeStatus(_ message: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let bytes = Array((message + "\n").utf8)
-      Self.writeBytes(bytes, to: STDERR_FILENO)
-    #else
-      print(message)
-    #endif
-  }
-
-  private static func extractBytes(_ chunk: SubprocessOutputSequence.Buffer) -> [UInt8] {
-    unsafe chunk.withUnsafeBytes { raw in
-      unsafe Array(raw)
-    }
-  }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func writeBytes(_ bytes: [UInt8], to fd: Int32) {
-      guard !bytes.isEmpty else { return }
-      var offset = 0
-      while offset < bytes.count {
-        let written: Int = bytes.withUnsafeBytes { raw in
-          guard let base = raw.baseAddress else { return 0 }
-          return unsafe write(fd, base.advanced(by: offset), bytes.count - offset)
-        }
-        if written > 0 {
-          offset += written
-        } else if written < 0 && errno == EINTR {
-          continue
-        } else {
-          break
-        }
-      }
-    }
-  #endif
 }

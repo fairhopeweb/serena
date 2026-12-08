@@ -1,6 +1,6 @@
 # Serena Research & Architecture Spikes
 
-Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–20.
+Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–21.
 
 ## Research Index
 
@@ -16,3 +16,4 @@ Design notes, comparative analyses, and verified proofs backing Serena's archite
 | [`08-production-build-and-packaging-plan.md`](08-production-build-and-packaging-plan.md) | Empirical Swift 6.4.3 SwiftPM binary target findings (`SE-0482` `staticLibrary` `.artifactbundle`, dead-stripping, trait-level download pruning, private-repo companion repos) & two-phase production build (Phase 10) and standalone app packaging / `serena package` (Phase 14) plan | **Built & Verified** (Phases 10 & 14) |
 | [`09-metal-backend-profile.md`](09-metal-backend-profile.md) | Real Apple M5 Pro `-c release` GPU profiling baseline (`serena-bench --gpu-profile`) quantifying `wgpu-native` cold init (`33.39 ms`), RSS delta (`+26.31 MiB`), and per-frame breakdown to lock Phase 13 `SerenaMetal` targets | **Measured & Signed Off** (Phase 12) |
 | [`10-modern-swift-cleanup-and-simplification-plan.md`](10-modern-swift-cleanup-and-simplification-plan.md) | Phases 16–20 technical spec: Swift 6.4+ concurrency/safety fixes, cross-platform `FoundationEssentials` & `package` visibility, unified `ServiceLifecycle`/`Logging`/`Configuration`/`ArgumentParser`, decoupled Thread-0/`@AppActor`/`@RenderActor` loop & `@Environment`/`@State`, and native Swift `Metal` / ecosystem infrastructure consolidation | **Planned** (Phases 16–20) |
+| [`11-declarative-app-and-scene-entrypoint-plan.md`](11-declarative-app-and-scene-entrypoint-plan.md) | Phase 21 technical spec: declarative `@main` `App` & `Scene` (`SceneBuilder`, `Window`, `WindowGroup`, `NamedScene`), mandatory synchronous Thread-0 `main()` invariant, slim `Serena`-only `DesktopWindowLoop` vs. opt-in `SerenaTooling.ToolingApp`, and `serena init` `@main` scaffolding | **Planned** (Phase 21) |

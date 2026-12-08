@@ -1,8 +1,75 @@
 public import Logging
+private import SerenaCore
 internal import SerenaHost
 public import SerenaInspector
 public import SerenaUI
 public import ServiceLifecycle
+
+/// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
+/// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
+internal final class HotTokenWatcherService: Service, Sendable {
+  private let tokenPath: String
+  private let pollInterval: Duration
+  private let configuredLogger: Logger?
+  private let applyOnce: @Sendable () async throws -> Void
+
+  init(
+    tokenPath: String,
+    pollInterval: Duration = .milliseconds(25),
+    logger: Logger? = nil,
+    applyOnce: @escaping @Sendable () async throws -> Void
+  ) {
+    self.tokenPath = tokenPath
+    self.pollInterval = pollInterval
+    self.configuredLogger = logger
+    self.applyOnce = applyOnce
+  }
+
+  func run() async throws {
+    let path = tokenPath
+    let interval = pollInterval
+    let step = applyOnce
+    let metadata: Logger.Metadata = ["token_path": "\(path)"]
+
+    let body: @Sendable (Logger) async throws -> Void = { serviceLogger in
+      try await cancelWhenGracefulShutdown {
+        var lastAttemptedStat = POSIXFileIO.fileStat(at: path)
+        while !Task.isCancelled {
+          let currentStat = POSIXFileIO.fileStat(at: path)
+          if let currentStat, currentStat != lastAttemptedStat {
+            lastAttemptedStat = currentStat
+            do {
+              try await step()
+            } catch is CancellationError {
+              break
+            } catch {
+              serviceLogger.warning("Hot token reload failed", error: error)
+            }
+          }
+          do {
+            try await Task.sleep(for: interval)
+          } catch is CancellationError {
+            break
+          }
+        }
+      }
+    }
+
+    if var explicit = configuredLogger {
+      explicit[metadataKey: "serena.component"] = "hot-tokens"
+      for (key, value) in metadata {
+        explicit[metadataKey: key] = value
+      }
+      try await withLogger(explicit) { scoped in
+        try await body(scoped)
+      }
+    } else {
+      try await SerenaLogging.withComponent("hot-tokens", metadata: metadata) { scoped in
+        try await body(scoped)
+      }
+    }
+  }
+}
 
 extension SerenaAppRunner {
   /// Synchronously launches a multi-scene Serena application directly on OS Thread 0.
@@ -17,15 +84,40 @@ extension SerenaAppRunner {
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
+    logger: Logger? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+  ) throws -> AppRunResult {
+    let args = try Self.parseArguments(arguments, dropExecutableName: dropExecutableName)
+    return try Self.launchWithHooks(
+      appName: executableName,
+      description: "",
+      scenes: scenes,
+      knobStore: knobs,
+      args: args,
+      logger: logger,
+      windowFactory: nil,
+      controller: LiveWindowController(),
+      onReady: nil,
+      onInspectorReady: onInspectorReady
+    )
+  }
+
+  /// Synchronously launches a multi-scene Serena application using pre-parsed `CLIArgs`.
+  public static func launch<Root: View>(
+    appName: String,
+    description: String = "",
+    scenes: [AppSceneEntry<Root>],
+    knobStore: InspectorKnobStore = InspectorKnobStore(),
+    args: CLIArgs,
+    logger: Logger? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
   ) throws -> AppRunResult {
     try Self.launchWithHooks(
+      appName: appName,
+      description: description,
       scenes: scenes,
-      arguments: arguments,
-      dropExecutableName: dropExecutableName,
-      executableName: executableName,
-      knobs: knobs,
+      knobStore: knobStore,
+      args: args,
       logger: logger,
       windowFactory: nil,
       controller: LiveWindowController(),
@@ -42,7 +134,7 @@ extension SerenaAppRunner {
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
+    logger: Logger? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     makeRoot: @escaping @UIActor () -> Root
   ) throws -> AppRunResult {
@@ -64,7 +156,34 @@ extension SerenaAppRunner {
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger = Logger(label: "serena.runner"),
+    logger: Logger? = nil,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
+    controller: LiveWindowController = LiveWindowController(),
+    onReady: LiveWindowSession.ReadyCallback? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+  ) throws -> AppRunResult {
+    let args = try Self.parseArguments(arguments, dropExecutableName: dropExecutableName)
+    return try Self.launchWithHooks(
+      appName: executableName,
+      description: "",
+      scenes: scenes,
+      knobStore: knobs,
+      args: args,
+      logger: logger,
+      windowFactory: windowFactory,
+      controller: controller,
+      onReady: onReady,
+      onInspectorReady: onInspectorReady
+    )
+  }
+
+  internal static func launchWithHooks<Root: View>(
+    appName: String,
+    description: String = "",
+    scenes: [AppSceneEntry<Root>],
+    knobStore: InspectorKnobStore = InspectorKnobStore(),
+    args: CLIArgs,
+    logger: Logger? = nil,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
     controller: LiveWindowController = LiveWindowController(),
     onReady: LiveWindowSession.ReadyCallback? = nil,
@@ -72,23 +191,28 @@ extension SerenaAppRunner {
   ) throws -> AppRunResult {
     switch try Self.prepareLaunch(
       scenes: scenes,
-      arguments: arguments,
-      dropExecutableName: dropExecutableName,
-      executableName: executableName
+      args: args,
+      executableName: appName,
+      description: description
     ) {
     case .immediate(let result):
       return result
     case .ready(let plan):
+      SerenaLogging.bootstrapStandardError(defaultLevel: plan.args.logLevel)
+      let scopedLogger = Self.resolveRunnerLogger(
+        explicit: logger,
+        logLevel: plan.args.logLevel
+      )
       let wantsLiveWindow = plan.args.shouldRunLiveWindow
       let canOpenWindow = windowFactory != nil || SDL3DynamicLoader.probe().isAvailable
       let shouldOpenLiveWindow = plan.args.forceWindow || (wantsLiveWindow && canOpenWindow)
       if shouldOpenLiveWindow {
-        let windowConfig = Self.makeLiveWindowConfig(plan: plan, executableName: executableName)
+        let windowConfig = Self.makeLiveWindowConfig(plan: plan, executableName: appName)
         let liveStats = try LiveWindowSession.runOnMainThread(
           config: windowConfig,
-          knobs: knobs,
+          knobs: knobStore,
           controller: controller,
-          logger: logger,
+          logger: scopedLogger,
           windowFactory: windowFactory,
           onInspectorReady: onInspectorReady,
           onReady: onReady,
@@ -97,12 +221,14 @@ extension SerenaAppRunner {
         return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
       }
       return try MainThreadAwaiter.waitThrowing {
-        try await Self.runHeadless(
-          plan: plan,
-          knobs: knobs,
-          logger: logger,
-          onInspectorReady: onInspectorReady
-        )
+        try await withLogger(scopedLogger) { activeLogger in
+          try await Self.runHeadless(
+            plan: plan,
+            knobs: knobStore,
+            logger: activeLogger,
+            onInspectorReady: onInspectorReady
+          )
+        }
       }
     }
   }

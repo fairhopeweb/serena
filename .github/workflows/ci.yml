@@ -246,13 +246,17 @@ jobs:
       - name: Run Windows core Swift Testing suites
         shell: pwsh
         run: |
-          swift test --scratch-path C:\serena-win-tests --disable-default-traits --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          $ErrorActionPreference = "Stop"
+          swift test --scratch-path C:\serena-win-tests --build-system native --disable-default-traits --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $binDir = (swift build --show-bin-path).Trim()
+          $rawBinDir = (swift build --show-bin-path | Select-Object -Last 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawBinDir)) { throw "Failed to resolve swift build --show-bin-path" }
+          $binDir = $rawBinDir.Trim()
           $cli = Join-Path $binDir "serena-cli.exe"
           $studio = Join-Path $binDir "serena-studio.exe"
           $bench = Join-Path $binDir "serena-bench.exe"

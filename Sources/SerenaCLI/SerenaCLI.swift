@@ -1,218 +1,75 @@
-private import SerenaTooling
+internal import ArgumentParser
+private import Logging
+private import SerenaCore
+internal import SerenaTooling
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+/// Top-level `serena` developer CLI built on `ArgumentParser` with `package` as the default
+/// subcommand, global `--log-level`, and stderr-only structured `swift-log` bootstrap.
+@main
+struct SerenaRootCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "serena",
+    abstract: "Build, develop, inspect, and package Swift 6.4+ Serena applications.",
+    version: SerenaCLIInfo.version,
+    subcommands: [
+      PackageCommand.self,
+      InitCommand.self,
+      DevCommand.self,
+      MCPCommand.self,
+    ],
+    defaultSubcommand: PackageCommand.self
+  )
 
-@safe
-private enum CLIProcessIO {
-  static func writeStderr(_ line: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let bytes = Array((line + "\n").utf8)
-      bytes.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        var offset = 0
-        while offset < bytes.count {
-          let written = unsafe write(STDERR_FILENO, base + offset, bytes.count - offset)
-          if written > 0 {
-            offset += written
-          } else if written < 0 && errno == EINTR {
-            continue
-          } else {
-            break
-          }
-        }
-      }
-    #else
-      print(line)
-    #endif
-  }
+  @OptionGroup
+  var global: SerenaGlobalOptions
+}
 
-  static func terminate(code: Int32) -> Never {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      exit(code)
-    #elseif canImport(ucrt)
-      exit(code)
-    #else
-      preconditionFailure("serena exited with code \(code)")
-    #endif
+extension SerenaRootCommand {
+  fileprivate static func configureLogging(global: SerenaGlobalOptions) throws -> Logger.Level? {
+    let level = try global.resolveLogLevel()
+    SerenaLogging.bootstrapStandardError(defaultLevel: level, labelPrefix: "serena")
+    return level
   }
 }
 
-/// Top-level `serena` developer CLI entrypoint.
-@main
-struct SerenaCLI {
-  private static let versionLine = "serena 0.2.0 (Swift 6.4+)"
+/// Builds and packages a Serena executable into a standalone distribution artifact.
+struct PackageCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "package",
+    abstract: "Build and package a Serena executable (default command)."
+  )
 
-  private static let topLevelUsage = """
-    Usage:
-      serena <command> [options]
-      serena [package] [options]
-      swift package serena <command> [options]
+  @OptionGroup
+  var global: SerenaGlobalOptions
 
-    Commands:
-      init       Scaffold a new Swift 6.4+ Serena application project
-      dev        Build, launch, and hot-reload a Serena app during local development
-      mcp        Bridge a live Serena inspector UDS socket over stdio MCP
-      package    Build and package a Serena executable (default command)
-      version    Print Serena CLI version information
-      help       Show this help message and exit
+  @OptionGroup
+  var options: PackageCLIOptions
 
-    Examples:
-      serena init --name DemoApp --template counter
-      swift package serena dev --product MyApp
-      serena mcp --inspector-sock /tmp/serena-dev.sock
-      swift package serena --format app --version 1.0.0
-
-    Run 'serena <command> --help' for command-specific options.
-    """
-
-  static func main() async {
-    let args = Array(CommandLine.arguments.dropFirst())
-    let command: SerenaCLICommand
+  mutating func validate() throws {
     do {
-      command = try SerenaCLICommand.route(args)
+      _ = try options.toPackageOptions()
     } catch {
-      CLIProcessIO.writeStderr("serena: \(error.description)")
-      CLIProcessIO.writeStderr("Run 'serena --help' for available commands.")
-      CLIProcessIO.terminate(code: 2)
-    }
-
-    switch command {
-    case .package(let packageArgs):
-      await Self.runPackageCommand(packageArgs)
-    case .initProject(let initArgs):
-      Self.runInitCommand(initArgs)
-    case .dev(let devArgs):
-      await Self.runDevCommand(devArgs)
-    case .mcp(let mcpArgs):
-      await Self.runMCPCommand(mcpArgs)
-    case .version:
-      print(Self.versionLine)
-    case .help:
-      print(Self.topLevelUsage)
+      throw ValidationError(error.description)
     }
   }
 
-  private static func runInitCommand(_ arguments: [String]) {
-    let options: InitOptions
+  mutating func run() async throws {
+    _ = try SerenaRootCommand.configureLogging(global: global)
+    let packageOptions: PackageOptions
     do {
-      options = try InitOptions.parse(arguments)
+      packageOptions = try options.toPackageOptions()
     } catch {
-      CLIProcessIO.writeStderr("serena init: \(error.description)")
-      CLIProcessIO.terminate(code: 2)
+      throw ValidationError(error.description)
     }
 
-    if options.showHelp {
-      print(InitOptions.usageText)
-      return
-    }
-
-    do {
-      let result = try ProjectScaffolder.scaffold(options)
-      print("Initialized Serena project '\(result.name)' (\(result.template.rawValue))")
-      print("  Directory: \(result.outputDirectory)")
-      for file in result.writtenFiles {
-        print("  Created:   \(file)")
-      }
-      print("Next steps:")
-      print("  cd \(result.outputDirectory)")
-      print("  swift run")
-    } catch {
-      CLIProcessIO.writeStderr("serena init: \(error.description)")
-      CLIProcessIO.terminate(code: 1)
-    }
-  }
-
-  private static func runDevCommand(_ arguments: [String]) async {
-    let options: DevOptions
-    do {
-      options = try DevOptions.parse(arguments)
-    } catch {
-      CLIProcessIO.writeStderr("serena dev: \(error.description)")
-      CLIProcessIO.terminate(code: 2)
-    }
-
-    if options.showHelp {
-      print(DevOptions.usageText)
-      return
-    }
-
-    if options.dryRun {
+    try await SerenaLogging.withComponent("package") { logger in
       do {
-        let steps = try DevRunner.plan(options)
-        print("Dry run: serena dev (\(options.packagePath))")
-        for (index, step) in steps.enumerated() {
-          print("  \(index + 1). \(step)")
-        }
+        let result = try await AppPackager.package(packageOptions)
+        Self.printPackageSummary(result)
       } catch {
-        CLIProcessIO.writeStderr("serena dev: \(error.description)")
-        CLIProcessIO.terminate(code: 1)
+        logger.error("serena package failed", error: error)
+        throw ExitCode.failure
       }
-      return
-    }
-
-    do {
-      let exitCode = try await DevRunner.run(options)
-      if exitCode != 0 {
-        CLIProcessIO.terminate(code: exitCode)
-      }
-    } catch {
-      CLIProcessIO.writeStderr("serena dev: \(error.description)")
-      CLIProcessIO.terminate(code: 1)
-    }
-  }
-
-  private static func runMCPCommand(_ arguments: [String]) async {
-    let options: MCPOptions
-    do {
-      options = try MCPOptions.parse(arguments)
-    } catch {
-      CLIProcessIO.writeStderr("serena mcp: \(error.description)")
-      CLIProcessIO.terminate(code: 2)
-    }
-
-    if options.showHelp {
-      print(MCPOptions.usageText)
-      return
-    }
-
-    do {
-      try await MCPServerBridge.runStdio(socketPath: options.socketPath)
-    } catch {
-      CLIProcessIO.writeStderr("serena mcp: \(error.description)")
-      CLIProcessIO.terminate(code: 1)
-    }
-  }
-
-  private static func runPackageCommand(_ arguments: [String]) async {
-    let options: PackageOptions
-    do {
-      options = try PackageOptions.parse(arguments)
-    } catch {
-      CLIProcessIO.writeStderr("serena package: \(error.description)")
-      CLIProcessIO.terminate(code: 2)
-    }
-
-    if options.showHelp {
-      print(PackageOptions.usageText)
-      return
-    }
-
-    do {
-      let result = try await AppPackager.package(options)
-      Self.printPackageSummary(result)
-    } catch {
-      CLIProcessIO.writeStderr("serena package: \(error.description)")
-      CLIProcessIO.terminate(code: 1)
     }
   }
 
@@ -259,5 +116,155 @@ struct SerenaCLI {
       return "\(whole).\(tenths) KiB (\(bytes) bytes)"
     }
     return "\(bytes) bytes"
+  }
+}
+
+/// Scaffolds a new Swift 6.4+ Serena desktop application project.
+struct InitCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "init",
+    abstract: "Scaffold a new Swift 6.4+ Serena application project."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  @OptionGroup
+  var options: InitCLIOptions
+
+  mutating func validate() throws {
+    do {
+      _ = try options.toInitOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+  }
+
+  mutating func run() async throws {
+    _ = try SerenaRootCommand.configureLogging(global: global)
+    let initOptions: InitOptions
+    do {
+      initOptions = try options.toInitOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+
+    try SerenaLogging.withComponent("init") { logger in
+      do {
+        let result = try ProjectScaffolder.scaffold(initOptions)
+        print("Initialized Serena project '\(result.name)' (\(result.template.rawValue))")
+        print("  Directory: \(result.outputDirectory)")
+        for file in result.writtenFiles {
+          print("  Created:   \(file)")
+        }
+        print("Next steps:")
+        print("  cd \(result.outputDirectory)")
+        print("  swift run")
+      } catch {
+        logger.error("serena init failed", error: error)
+        throw ExitCode.failure
+      }
+    }
+  }
+}
+
+/// Builds, launches, and hot-reloads a Serena application during local development.
+struct DevCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "dev",
+    abstract: "Build, launch, and hot-reload a Serena app during local development."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  @OptionGroup
+  var options: DevCLIOptions
+
+  mutating func validate() throws {
+    do {
+      _ = try options.toDevOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+  }
+
+  mutating func run() async throws {
+    _ = try SerenaRootCommand.configureLogging(global: global)
+    let devOptions: DevOptions
+    do {
+      devOptions = try options.toDevOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+
+    try await SerenaLogging.withComponent("dev") { logger in
+      if devOptions.dryRun {
+        do {
+          let steps = try DevRunner.plan(devOptions)
+          print("Dry run: serena dev (\(devOptions.packagePath))")
+          for (index, step) in steps.enumerated() {
+            print("  \(index + 1). \(step)")
+          }
+          return
+        } catch {
+          logger.error("serena dev dry-run failed", error: error)
+          throw ExitCode.failure
+        }
+      }
+
+      do {
+        let exitCode = try await DevRunner.run(devOptions)
+        if exitCode != 0 {
+          throw ExitCode(exitCode)
+        }
+      } catch let exitCode as ExitCode {
+        throw exitCode
+      } catch {
+        logger.error("serena dev failed", error: error)
+        throw ExitCode.failure
+      }
+    }
+  }
+}
+
+/// Bridges a live Serena inspector Unix domain socket over stdio Model Context Protocol (MCP).
+struct MCPCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "mcp",
+    abstract: "Bridge a live Serena inspector UDS socket over stdio MCP."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  @OptionGroup
+  var options: MCPCLIOptions
+
+  mutating func validate() throws {
+    do {
+      _ = try options.toMCPOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+  }
+
+  mutating func run() async throws {
+    _ = try SerenaRootCommand.configureLogging(global: global)
+    let mcpOptions: MCPOptions
+    do {
+      mcpOptions = try options.toMCPOptions()
+    } catch {
+      throw ValidationError(error.description)
+    }
+
+    try await SerenaLogging.withComponent("mcp") { logger in
+      do {
+        try await MCPServerBridge.runStdio(socketPath: mcpOptions.socketPath)
+      } catch {
+        logger.error("serena mcp failed", error: error)
+        throw ExitCode.failure
+      }
+    }
   }
 }

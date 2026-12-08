@@ -1,8 +1,4 @@
-#if canImport(FoundationEssentials)
-  internal import FoundationEssentials
-#else
-  internal import Foundation
-#endif
+internal import SerenaCore
 
 /// Hardware GPU policy shared across package test suites exercising WebGPU and Metal paths.
 ///
@@ -11,7 +7,7 @@
 package enum GPUTestEnvironment {
   /// `true` when `SERENA_REQUIRE_GPU` is set to `1`, `true`, or `TRUE`.
   package static var requiresGPU: Bool {
-    guard let value = ProcessInfo.processInfo.environment["SERENA_REQUIRE_GPU"] else {
+    guard let value = SerenaConfiguration.environmentVariable("SERENA_REQUIRE_GPU") else {
       return false
     }
     return value == "1" || value == "true" || value == "TRUE"

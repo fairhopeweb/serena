@@ -88,15 +88,25 @@ let package = Package(
     .package(url: "https://github.com/swiftlang/swift-subprocess.git", from: "1.0.0", traits: []),
     .package(url: "https://github.com/apple/swift-system.git", from: "1.9.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
+    .package(
+      url: "https://github.com/apple/swift-configuration.git",
+      from: "1.6.0",
+      traits: ["JSON", "Logging", "CommandLineArguments"]
+    ),
+    .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
     .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
     .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
   targets: [
-    // MARK: - Zero-dependency foundation layers
+    // MARK: - Core foundation layers
 
     .target(
       name: "SerenaCore",
+      dependencies: [
+        .product(name: "Configuration", package: "swift-configuration"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -195,6 +205,7 @@ let package = Package(
         "SerenaMotion",
         "SerenaRender",
         "SerenaRef",
+        .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -447,9 +458,11 @@ let package = Package(
         "SerenaUI",
         "SerenaMacros",
         "SerenaInspector",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "Subprocess", package: "swift-subprocess"),
         .product(name: "SystemPackage", package: "swift-system"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+        .product(name: "UnixSignals", package: "swift-service-lifecycle"),
         .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: coreSwiftSettings
@@ -475,6 +488,8 @@ let package = Package(
         "SerenaImage",
         "SerenaRuntime",
         "SerenaUI",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -505,7 +520,12 @@ let package = Package(
 
     .executableTarget(
       name: "serena-cli",
-      dependencies: ["SerenaTooling", "SerenaCore"],
+      dependencies: [
+        "SerenaTooling",
+        "SerenaCore",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
       path: "Sources/SerenaCLI",
       swiftSettings: coreSwiftSettings
     ),
@@ -544,8 +564,11 @@ let package = Package(
         "SerenaTooling",
         "SerenaInspector",
         "SerenaMacros",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "Subprocess", package: "swift-subprocess"),
         .product(name: "SystemPackage", package: "swift-system"),
       ],
@@ -554,7 +577,12 @@ let package = Package(
     ),
     .executableTarget(
       name: "SerenaBench",
-      dependencies: ["SerenaPerf", "Serena"],
+      dependencies: [
+        "SerenaPerf",
+        "Serena",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
       path: "Examples/SerenaBench",
       swiftSettings: coreSwiftSettings
     ),
@@ -563,7 +591,11 @@ let package = Package(
 
     .testTarget(
       name: "SerenaCoreTests",
-      dependencies: ["SerenaCore"],
+      dependencies: [
+        "SerenaCore",
+        .product(name: "Configuration", package: "swift-configuration"),
+        .product(name: "Logging", package: "swift-log"),
+      ],
       swiftSettings: coreSwiftSettings
     ),
     .testTarget(
@@ -594,6 +626,8 @@ let package = Package(
         "SerenaRender",
         "SerenaMotion",
         "SerenaCore",
+        .product(name: "Configuration", package: "swift-configuration"),
+        .product(name: "Logging", package: "swift-log"),
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -618,6 +652,7 @@ let package = Package(
         "SerenaGPU",
         "SerenaRuntime",
         "SerenaUI",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -731,7 +766,11 @@ let package = Package(
         "SerenaGPU",
         "SerenaRef",
         "SerenaCore",
+        .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        .product(name: "Configuration", package: "swift-configuration"),
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "Subprocess", package: "swift-subprocess"),
         .product(name: "SystemPackage", package: "swift-system"),
       ],

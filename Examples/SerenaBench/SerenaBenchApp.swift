@@ -1,95 +1,58 @@
+import ArgumentParser
+import Logging
+import Serena
 import SerenaPerf
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
-@safe
-private enum BenchProcessIO {
-  static func writeStderr(_ line: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let bytes = Array((line + "\n").utf8)
-      bytes.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        var offset = 0
-        while offset < bytes.count {
-          let written = unsafe write(STDERR_FILENO, base + offset, bytes.count - offset)
-          if written > 0 {
-            offset += written
-          } else if written < 0 && errno == EINTR {
-            continue
-          } else {
-            break
-          }
-        }
-      }
-    #else
-      print(line)
-    #endif
-  }
-
-  static func terminate(code: Int32) -> Never {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      exit(code)
-    #elseif canImport(ucrt)
-      exit(code)
-    #else
-      preconditionFailure("serena-bench exited with code \(code)")
-    #endif
-  }
-}
-
 @main
-struct SerenaBenchApp {
-  static func main() async {
-    let options: BenchCLIOptions
-    do {
-      options = try BenchCLIOptions.parse(CommandLine.arguments)
-    } catch {
-      BenchProcessIO.writeStderr(error.description)
-      BenchProcessIO.terminate(code: error.exitCode)
-    }
+struct SerenaBenchApp: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "serena-bench",
+    abstract: "Run Serena performance benchmarks, GPU profiling, and allocation gates."
+  )
 
-    if options.showHelp {
-      print(BenchCLIOptions.usageText)
-      return
-    }
+  @OptionGroup
+  var options: BenchCLIOptions
 
+  mutating func run() async throws {
+    SerenaLogging.bootstrapStandardError(defaultLevel: options.logLevel)
+    let activeOptions = options
+    let exitCode = await SerenaLogging.withComponent("bench") { _ in
+      await Self.execute(options: activeOptions)
+    }
+    if !exitCode.isSuccess {
+      throw exitCode
+    }
+  }
+
+  private static func execute(options: BenchCLIOptions) async -> ExitCode {
     if options.gpuProfile {
-      await Self.runGPUProfileMode(options: options)
-      return
+      return await Self.runGPUProfileMode(options: options)
     }
 
     let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
     let results = await SerenaBenchmarks.runAll(
-      samples: options.samples,
+      samples: options.effectiveSamples,
+      warmup: options.warmup,
       filter: options.filter
     )
 
     if options.json {
       print(BenchmarkRunner.formatJSON(results, allocationAudit: allocationAudit))
     } else {
-      printTextReport(results: results, allocationAudit: allocationAudit)
+      Self.printTextReport(results: results, allocationAudit: allocationAudit)
     }
 
     if options.checkAlloc && !allocationAudit.isZeroNetAllocation {
-      let gateError = BenchCLIError.allocationGateFailed(allocationAudit)
-      BenchProcessIO.writeStderr(gateError.description)
-      BenchProcessIO.terminate(code: gateError.exitCode)
+      Self.logAllocationGateFailure(allocationAudit)
+      return .failure
     }
+    return .success
   }
 
-  private static func runGPUProfileMode(options: BenchCLIOptions) async {
+  private static func runGPUProfileMode(options: BenchCLIOptions) async -> ExitCode {
     let report = await SerenaBenchmarks.runGPUProfile(
       frames: options.effectiveGPUProfileFrames,
+      warmup: options.warmup,
       filter: options.filter
     )
     if options.json {
@@ -102,18 +65,32 @@ struct SerenaBenchApp {
     if options.checkAlloc {
       let allocationAudit = SerenaBenchmarks.steadyFrameAllocationAudit()
       if !allocationAudit.isZeroNetAllocation {
-        let gateError = BenchCLIError.allocationGateFailed(allocationAudit)
-        BenchProcessIO.writeStderr(gateError.description)
-        BenchProcessIO.terminate(code: gateError.exitCode)
+        Self.logAllocationGateFailure(allocationAudit)
+        return .failure
       }
     }
+    return .success
+  }
+
+  private static func logAllocationGateFailure(_ allocationAudit: AllocationDelta) {
+    let gateError = BenchCLIError.allocationGateFailed(allocationAudit)
+    Logger.current.error(
+      "Steady-frame allocation gate failed",
+      error: gateError,
+      metadata: [
+        "blocksDelta": "\(allocationAudit.blocksDelta)",
+        "bytesDelta": "\(allocationAudit.bytesDelta)",
+        "hasBlockCounter": "\(allocationAudit.hasBlockCounter)",
+        "hasByteCounter": "\(allocationAudit.hasByteCounter)",
+      ]
+    )
   }
 
   private static func printTextReport(
     results: [BenchmarkResult],
     allocationAudit: AllocationDelta
   ) {
-    print("Serena Phase 7 Release Benchmark Suite")
+    print("Serena Benchmark Suite")
     print("")
     if results.isEmpty {
       print("(no benchmarks matched filter)")

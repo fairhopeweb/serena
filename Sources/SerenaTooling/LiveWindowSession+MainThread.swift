@@ -6,10 +6,6 @@ public import SerenaInspector
 public import SerenaUI
 public import ServiceLifecycle
 
-#if !os(Windows)
-  private import UnixSignals
-#endif
-
 extension LiveWindowSession {
   /// Opens a live desktop window and runs the event loop synchronously on OS Thread 0 without
   /// entering `swift_task_asyncMainDrainQueue()` or `@MainActor`.
@@ -21,13 +17,40 @@ extension LiveWindowSession {
     config: LiveWindowConfig = LiveWindowConfig(),
     knobs: InspectorKnobStore = InspectorKnobStore(),
     controller: LiveWindowController = LiveWindowController(),
-    logger: Logger = Logger(label: "serena.window"),
+    logger: Logger? = nil,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
     accessKitDriver: AccessKitLiveDriver? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
     makeRoot: @escaping @UIActor () -> Root
   ) throws -> LiveWindowStats {
+    try Self.runOnMainThreadWithHooks(
+      config: config,
+      knobs: knobs,
+      controller: controller,
+      logger: logger,
+      windowFactory: windowFactory,
+      accessKitDriver: accessKitDriver,
+      onInspectorReady: onInspectorReady,
+      onReady: onReady,
+      onServiceGroupReady: nil,
+      makeRoot: makeRoot
+    )
+  }
+
+  internal static func runOnMainThreadWithHooks<Root: View>(
+    config: LiveWindowConfig = LiveWindowConfig(),
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    controller: LiveWindowController = LiveWindowController(),
+    logger: Logger? = nil,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
+    accessKitDriver: AccessKitLiveDriver? = nil,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
+    onReady: ReadyCallback? = nil,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil,
+    makeRoot: @escaping @UIActor () -> Root
+  ) throws -> LiveWindowStats {
+    let resolvedLogger = Self.resolveWindowLogger(explicit: logger)
     let window = try Self.openWindowOnMainThread(config: config, windowFactory: windowFactory)
     let initialState = window.windowState
     let safeLogicalW = Self.sanitizeDimension(initialState.width, fallback: config.width)
@@ -36,22 +59,24 @@ extension LiveWindowSession {
     controller.attachWakeHandle(wakeHandle)
     let clipboard = window.clipboard
     let driver = MainThreadAwaiter.wait {
-      await Self.startAppHostDriver(
-        width: safeLogicalW,
-        height: safeLogicalH,
-        scale: initialState.scaleFactor,
-        config: config,
-        knobs: knobs,
-        clipboard: clipboard,
-        wakeHandle: wakeHandle,
-        makeRoot: makeRoot
-      )
+      await withLogger(resolvedLogger) { _ in
+        await Self.startAppHostDriver(
+          width: safeLogicalW,
+          height: safeLogicalH,
+          scale: initialState.scaleFactor,
+          config: config,
+          knobs: knobs,
+          clipboard: clipboard,
+          wakeHandle: wakeHandle,
+          makeRoot: makeRoot
+        )
+      }
     }
     let usedSurface = Self.attachSurfaceOnMainThread(
       window: window,
       driver: driver,
       presentMode: config.presentMode,
-      logger: logger
+      logger: resolvedLogger
     )
     let callbackErrorBox = LiveErrorBox()
     let context = Self.makeLoopContext(
@@ -61,14 +86,15 @@ extension LiveWindowSession {
       usedHardwareSurface: usedSurface,
       controller: controller,
       accessKitDriver: accessKitDriver,
-      logger: logger
+      logger: resolvedLogger
     )
     return try Self.driveLifecycleOnMainThread(
       context: context,
       wakeHandle: wakeHandle,
       callbackErrorBox: callbackErrorBox,
       onInspectorReady: onInspectorReady,
-      onReady: onReady
+      onReady: onReady,
+      onServiceGroupReady: onServiceGroupReady
     )
   }
 }
@@ -115,7 +141,7 @@ extension LiveWindowSession {
       }
       return true
     } catch {
-      logger.warning("Swapchain attach failed; running offscreen: \(error)")
+      logger.warning("Swapchain attach failed; running offscreen", error: error)
       return false
     }
   }
@@ -125,13 +151,13 @@ extension LiveWindowSession {
     wakeHandle: any WindowWakeHandle,
     callbackErrorBox: LiveErrorBox,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?
+    onReady: ReadyCallback?,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
   ) throws -> LiveWindowStats {
     var counters = LoopCounters()
     var shellSync = ShellSyncState()
     var background: BackgroundRuntime?
     var callbackTask: Task<Void, Never>?
-    var signalTask: Task<Void, Never>?
     var primaryError: (any Error)?
 
     do {
@@ -141,23 +167,23 @@ extension LiveWindowSession {
       if !closedDuringBootstrap
         && !Self.shouldStopOnMainThread(context: context, framesPresented: counters.framesPresented)
       {
-        let hasExternalCallbacks = onReady != nil || onInspectorReady != nil
-        background = try MainThreadAwaiter.waitThrowing {
-          try await Self.startBackgroundServicesIfNeeded(
+        let hasExternalCallbacks =
+          onReady != nil || onInspectorReady != nil || onServiceGroupReady != nil
+        let runtime = try MainThreadAwaiter.waitThrowing {
+          try await Self.startBackgroundServices(
             context: context,
             wakeHandle: wakeHandle,
-            hasExternalCallbacks: hasExternalCallbacks
+            hasExternalCallbacks: hasExternalCallbacks,
+            onServiceGroupReady: onServiceGroupReady
           )
         }
+        background = runtime
         if !Self.shouldStopOnMainThread(context: context, framesPresented: counters.framesPresented)
         {
-          if background == nil && !hasExternalCallbacks {
-            signalTask = Self.startSignalWatcher(controller: context.controller)
-          }
           callbackTask = Self.launchReadyCallbackIfNeeded(
             controller: context.controller,
             inspectorSocketPath: context.config.inspectorSocketPath,
-            background: background,
+            background: runtime,
             onInspectorReady: onInspectorReady,
             onReady: onReady,
             errorBox: callbackErrorBox
@@ -174,7 +200,6 @@ extension LiveWindowSession {
     let teardownError = Self.performOrderedTeardownOnMainThread(
       background: background,
       callbackTask: callbackTask,
-      signalTask: signalTask,
       callbackErrorBox: callbackErrorBox,
       driver: context.driver,
       controller: context.controller,
@@ -402,7 +427,11 @@ extension LiveWindowSession {
         try await driver.resizeWindowSurface(width: width, height: height)
       }
     } catch {
-      context.logger.warning("Swapchain surface resize failed: \(error)")
+      context.logger.warning(
+        "Swapchain surface resize failed",
+        error: error,
+        metadata: ["pixel_width": "\(width)", "pixel_height": "\(height)"]
+      )
     }
   }
 
@@ -418,7 +447,6 @@ extension LiveWindowSession {
   private static func performOrderedTeardownOnMainThread(
     background: BackgroundRuntime?,
     callbackTask: Task<Void, Never>?,
-    signalTask: Task<Void, Never>?,
     callbackErrorBox: LiveErrorBox,
     driver: any LiveAppHostDriver,
     controller: LiveWindowController,
@@ -428,12 +456,10 @@ extension LiveWindowSession {
   ) -> (any Error)? {
     callbackErrorBox.markTeardownStarted()
     callbackTask?.cancel()
-    signalTask?.cancel()
     let teardownError = MainThreadAwaiter.wait {
       await Self.stopBackgroundAndTasks(
         background: background,
-        callbackTask: callbackTask,
-        signalTask: signalTask
+        callbackTask: callbackTask
       )
     }
     a11yBridge?.teardown()
@@ -442,20 +468,5 @@ extension LiveWindowSession {
     }
     Self.finishWindowClose(window: window, isTextInputActive: isTextInputActive)
     return teardownError
-  }
-
-  private static func startSignalWatcher(controller: LiveWindowController) -> Task<Void, Never>? {
-    #if !os(Windows)
-      return Task.detached(priority: .userInitiated) {
-        let signals = await UnixSignalsSequence(trapping: .sigint, .sigterm)
-        for await _ in signals {
-          controller.requestStop()
-          break
-        }
-      }
-    #else
-      _ = controller
-      return nil
-    #endif
   }
 }

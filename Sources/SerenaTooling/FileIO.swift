@@ -1,3 +1,5 @@
+private import SerenaCore
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -202,22 +204,11 @@ public enum POSIXFileIO {
 
   /// Reads a process environment variable by `name`, returning `nil` if unset or invalid.
   public static func environmentVariable(_ name: String) -> String? {
-    guard Self.isValidPath(name) else {
-      return nil
-    }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return name.withCString { cName in
-        guard let ptr = unsafe getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
-    #elseif os(Windows)
-      return Self.windowsEnvironmentVariable(name)
-    #else
-      return nil
-    #endif
+    SerenaConfiguration.environmentVariable(name)
   }
 
-  /// Returns the platform temporary directory path without a trailing separator (except drive roots).
+  /// Returns the platform temporary directory path without a trailing separator
+  /// (except drive roots).
   public static var temporaryDirectory: String {
     #if os(Windows)
       return Self.windowsTemporaryDirectory()

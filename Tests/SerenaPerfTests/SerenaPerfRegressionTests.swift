@@ -1,3 +1,5 @@
+import ArgumentParser
+import SerenaCore
 import SerenaPerf
 import Testing
 
@@ -248,36 +250,88 @@ extension SerenaPerfTests {
     #expect(json.contains("\"budgetMs\": null"))
     #expect(json.contains("\"allPassed\": false"))
   }
+}
 
-  @Test("BenchCLIOptions.parse validates flags, values, and exit codes")
+extension SerenaPerfTests {
+  @Test("BenchCLIOptions parses defaults, flags, help, and log levels")
   func cliOptionsParsing() throws {
-    let defaults = try BenchCLIOptions.parse(["serena-bench"])
-    #expect(defaults == BenchCLIOptions())
+    let defaults = try BenchCLIOptions.parse([])
+    #expect(defaults.samples == nil)
+    #expect(defaults.effectiveSamples == BenchCLIOptions.defaultSamples)
+    #expect(defaults.effectiveGPUProfileFrames == BenchCLIOptions.defaultGPUProfileFrames)
+    #expect(defaults.warmup == nil)
+    #expect(defaults.filter == nil)
+    #expect(!defaults.json)
+    #expect(!defaults.checkAlloc)
+    #expect(!defaults.gpuProfile)
+    #expect(defaults.logLevel == nil)
 
-    let help = try BenchCLIOptions.parse(["serena-bench", "--help"])
-    #expect(help.showHelp)
-    let shortHelp = try BenchCLIOptions.parse(["serena-bench", "-h"])
-    #expect(shortHelp.showHelp)
+    for helpFlag in ["--help", "-h"] {
+      do {
+        _ = try BenchCLIOptions.parse([helpFlag])
+        Issue.record("Expected help request exit for \(helpFlag)")
+      } catch {
+        #expect(BenchCLIOptions.exitCode(for: error) == .success)
+      }
+    }
 
     let combined = try BenchCLIOptions.parse([
-      "serena-bench", "--samples=3", "--filter", "spring", "--json", "--check-alloc",
+      "--samples=3", "--warmup=1", "--filter", "spring", "--json", "--check-alloc",
+      "--log-level", "debug",
     ])
     #expect(combined.samples == 3)
+    #expect(combined.effectiveSamples == 3)
+    #expect(combined.warmup == 1)
     #expect(combined.filter == "spring")
     #expect(combined.json)
     #expect(combined.checkAlloc)
+    #expect(combined.logLevel == SerenaLogging.parseLogLevel("debug"))
 
-    let eqFilter = try BenchCLIOptions.parse(["serena-bench", "--samples", "5", "--filter=layout"])
-    #expect(eqFilter.samples == 5)
-    #expect(eqFilter.filter == "layout")
+    let eqOptions = try BenchCLIOptions.parse([
+      "--samples", "5", "--warmup", "0", "--filter=layout", "--log-level=WARN",
+    ])
+    #expect(eqOptions.samples == 5)
+    #expect(eqOptions.warmup == 0)
+    #expect(eqOptions.filter == "layout")
+    #expect(eqOptions.logLevel == SerenaLogging.parseLogLevel("warning"))
 
-    expectCLIError(["serena-bench", "--samples", "0"], expected: .invalidSamples("0"))
-    expectCLIError(["serena-bench", "--samples", "-1"], expected: .invalidSamples("-1"))
-    expectCLIError(["serena-bench", "--samples", "abc"], expected: .invalidSamples("abc"))
-    expectCLIError(["serena-bench", "--samples=0"], expected: .invalidSamples("0"))
-    expectCLIError(["serena-bench", "--samples"], expected: .missingValue("--samples"))
-    expectCLIError(["serena-bench", "--filter"], expected: .missingValue("--filter"))
-    expectCLIError(["serena-bench", "--bogus"], expected: .unknownArgument("--bogus"))
+    let critical = try BenchCLIOptions.parse(["--log-level", "critical"])
+    #expect(critical.logLevel == SerenaLogging.parseLogLevel("critical"))
+
+    let help = BenchCLIOptions.helpMessage()
+    for flag in [
+      "--samples", "--warmup", "--filter", "--json", "--check-alloc", "--gpu-profile",
+      "--log-level",
+    ] {
+      #expect(help.contains(flag))
+    }
+  }
+
+  @Test("BenchCLIOptions rejects invalid values and BenchCLIError formats gate failures")
+  func cliOptionsValidationAndErrors() {
+    let invalidInvocations: [[String]] = [
+      ["--samples", "0"],
+      ["--samples", "-1"],
+      ["--samples=-2"],
+      ["--samples", "abc"],
+      ["--samples=0"],
+      ["--samples"],
+      ["--warmup", "-1"],
+      ["--warmup=-3"],
+      ["--warmup", "abc"],
+      ["--warmup"],
+      ["--filter", ""],
+      ["--filter", "   "],
+      ["--filter="],
+      ["--filter"],
+      ["--log-level", "verbose"],
+      ["--log-level", ""],
+      ["--log-level"],
+      ["--bogus"],
+    ]
+    for args in invalidInvocations {
+      expectCLIValidationFailure(args)
+    }
 
     let gateDelta = AllocationDelta(
       blocksDelta: 2,
@@ -287,7 +341,7 @@ extension SerenaPerfTests {
       hasByteCounter: false
     )
     let gateErr = BenchCLIError.allocationGateFailed(gateDelta)
-    #expect(gateErr.exitCode == 1)
+    #expect(gateErr.exitCode == ExitCode.failure.rawValue)
     #expect(gateErr.description.contains("hasBlockCounter=false"))
     #expect(gateErr.description.contains("hasByteCounter=false"))
   }
@@ -297,7 +351,7 @@ extension SerenaPerfTests {
     let none = await SerenaBenchmarks.runAll(samples: 1, filter: "no_such_bench")
     #expect(none.isEmpty)
 
-    let springUpper = await SerenaBenchmarks.runAll(samples: 1, filter: "SPRING")
+    let springUpper = await SerenaBenchmarks.runAll(samples: 1, warmup: 0, filter: "SPRING")
     #expect(springUpper.count == 1)
     #expect(springUpper.first?.name == SerenaBenchmarks.thousandSpringQuadsName)
 
@@ -312,13 +366,12 @@ extension SerenaPerfTests {
     #expect(allNil.count == 5)
   }
 
-  private func expectCLIError(_ args: [String], expected: BenchCLIError) {
+  private func expectCLIValidationFailure(_ args: [String]) {
     do {
       _ = try BenchCLIOptions.parse(args)
-      Issue.record("Expected BenchCLIError \(expected) for \(args)")
+      Issue.record("Expected validation failure for \(args)")
     } catch {
-      #expect(error == expected)
-      #expect(error.exitCode == 2)
+      #expect(BenchCLIOptions.exitCode(for: error) == .validationFailure)
     }
   }
 }

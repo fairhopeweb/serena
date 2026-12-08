@@ -1,3 +1,5 @@
+public import ArgumentParser
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -9,6 +11,118 @@
 #elseif os(Windows)
   private import WinSDK
 #endif
+
+/// `ArgumentParser` option group for `serena dev`.
+public struct DevCLIOptions: ParsableArguments, Sendable {
+  @Option(
+    name: .customLong("product"),
+    help: ArgumentHelp("Executable product to build (default: auto-detect).", valueName: "name")
+  )
+  public var product: String?
+
+  @Option(
+    name: .customLong("package-path"),
+    help: ArgumentHelp("SwiftPM package root directory (default: .).", valueName: "dir")
+  )
+  public var packagePath: String?
+
+  @Option(
+    name: .customLong("watch"),
+    parsing: .singleValue,
+    help: ArgumentHelp("Path to watch for edits (repeatable; default: Sources).", valueName: "path")
+  )
+  public var watchPaths: [String] = []
+
+  @Option(
+    name: .customLong("tokens"),
+    help: ArgumentHelp("Theme token JSON file for live hot-reload.", valueName: "path")
+  )
+  public var tokensPath: String?
+
+  @Option(
+    name: .customLong("inspector-sock"),
+    help: ArgumentHelp(
+      "Unix socket path (default: <tmp>/serena-dev-<pid>.sock).",
+      valueName: "path"
+    )
+  )
+  public var inspectorSocketPath: String?
+
+  @Option(
+    name: .customLong("poll-ms"),
+    help: ArgumentHelp(
+      "Source scan interval in ms, clamped 50...5000 (default: 250).",
+      valueName: "ms"
+    )
+  )
+  public var pollIntervalMs: String?
+
+  @Flag(
+    name: .customLong("once"),
+    help: "Build and run a single launch cycle without watching."
+  )
+  public var once: Bool = false
+
+  @Flag(
+    name: .customLong("dry-run"),
+    help: "Print resolved dev plan without building or launching."
+  )
+  public var dryRun: Bool = false
+
+  @Argument(
+    parsing: .postTerminator,
+    help: "Application arguments forwarded after '--'."
+  )
+  public var passThroughArguments: [String] = []
+
+  public init() {}
+
+  /// Validates and converts these parsed flags into a `DevOptions` value.
+  public func toDevOptions() throws(PackageError) -> DevOptions {
+    var options = DevOptions()
+    options.product = try Self.nonEmpty(product, flag: "--product")
+    if let rawPackage = try Self.nonEmpty(packagePath, flag: "--package-path") {
+      options.packagePath = rawPackage
+    }
+    if !watchPaths.isEmpty {
+      var validatedWatch: [String] = []
+      validatedWatch.reserveCapacity(watchPaths.count)
+      for path in watchPaths {
+        guard !path.isEmpty else {
+          throw .emptyValue(flag: "--watch")
+        }
+        validatedWatch.append(path)
+      }
+      options.watchPaths = validatedWatch
+    }
+    options.tokensPath = try Self.nonEmpty(tokensPath, flag: "--tokens")
+    if let rawSocket = try Self.nonEmpty(inspectorSocketPath, flag: "--inspector-sock") {
+      options.inspectorSocketPath = rawSocket
+    }
+    if let rawPoll = try Self.nonEmpty(pollIntervalMs, flag: "--poll-ms") {
+      guard let parsed = Int(rawPoll) else {
+        throw .invalidConfiguration("Invalid --poll-ms '\(rawPoll)'; expected an integer")
+      }
+      options.pollIntervalMs = DevOptions.clampPollInterval(parsed)
+    }
+    options.passThroughArguments = passThroughArguments
+    options.once = once
+    options.dryRun = dryRun
+    try options.validate()
+    return options
+  }
+
+  private static func nonEmpty(
+    _ value: String?,
+    flag: String
+  ) throws(PackageError) -> String? {
+    guard let value else { return nil }
+    guard !value.isEmpty else {
+      throw .emptyValue(flag: flag)
+    }
+    return value
+  }
+}
 
 /// Configuration for `serena dev` and `DevRunner`.
 public struct DevOptions: Sendable, Equatable {
@@ -64,55 +178,18 @@ public struct DevOptions: Sendable, Equatable {
     min(max(milliseconds, Self.minPollIntervalMs), Self.maxPollIntervalMs)
   }
 
-  /// Formatted CLI help text describing all `serena dev` options.
-  public static let usageText: String = """
-    Usage: serena dev [options] [-- <app-arguments>...]
-
-    Build, launch, and hot-reload a Serena application during local development.
-
-    Options:
-      --product <name>         Executable product to build (default: auto-detect)
-      --package-path <dir>     SwiftPM package root directory (default: .)
-      --watch <path>           Path to watch for edits (repeatable; default: Sources)
-      --tokens <path>          Theme token JSON file for live hot-reload
-      --inspector-sock <path>  Unix socket path (default: /tmp/serena-dev-<pid>.sock)
-      --poll-ms <ms>           Source scan interval in ms, clamped 50...5000 (default: 250)
-      --once                   Build and run a single launch cycle without watching
-      --dry-run                Print resolved dev plan without building or launching
-      -h, --help               Show this help message and exit
-    """
-
-  /// Parses CLI arguments passed after `serena dev`.
+  /// Parses CLI arguments via `DevCLIOptions` (`ArgumentParser`) and validates all fields.
   public static func parse(_ arguments: [String]) throws(PackageError) -> DevOptions {
-    var options = DevOptions()
-    var customWatchPaths: [String] = []
-    var index = 0
-
-    while index < arguments.count {
-      let token = arguments[index]
-      index += 1
-      if token == "--" {
-        options.passThroughArguments = Array(arguments[index...])
-        break
+    let parsed: DevCLIOptions
+    do {
+      parsed = try DevCLIOptions.parse(arguments)
+    } catch {
+      if error is CleanExit || DevCLIOptions.exitCode(for: error).isSuccess {
+        return DevOptions(showHelp: true)
       }
-      let (flag, inlineValue) = Self.splitFlag(token)
-      try Self.applyFlag(
-        flag,
-        inlineValue: inlineValue,
-        tokens: arguments,
-        index: &index,
-        watchPaths: &customWatchPaths,
-        into: &options
-      )
+      throw ArgumentParserErrorMapper.packageError(from: error, type: DevCLIOptions.self)
     }
-
-    if !customWatchPaths.isEmpty {
-      options.watchPaths = customWatchPaths
-    }
-    if !options.showHelp {
-      try options.validate()
-    }
-    return options
+    return try parsed.toDevOptions()
   }
 
   /// Validates configured identifiers, paths, and poll interval.
@@ -131,99 +208,6 @@ public struct DevOptions: Sendable, Equatable {
       try PackageOptions.validateFilePath(tokensPath, field: "tokens")
     }
     try PackageOptions.validateFilePath(inspectorSocketPath, field: "inspector socket")
-  }
-
-  private static func applyFlag(
-    _ flag: String,
-    inlineValue: String?,
-    tokens: [String],
-    index: inout Int,
-    watchPaths: inout [String],
-    into options: inout DevOptions
-  ) throws(PackageError) {
-    switch flag {
-    case "--help", "-h":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.showHelp = true
-    case "--once":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.once = true
-    case "--dry-run":
-      try Self.rejectInlineValue(flag: flag, inlineValue: inlineValue)
-      options.dryRun = true
-    case "--product":
-      options.product = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--package-path":
-      options.packagePath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--watch":
-      let path = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-      watchPaths.append(path)
-    case "--tokens":
-      options.tokensPath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--inspector-sock":
-      options.inspectorSocketPath = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-    case "--poll-ms":
-      let raw = try Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, tokens: tokens, index: &index
-      )
-      guard let parsed = Int(raw) else {
-        throw .invalidConfiguration("Invalid --poll-ms '\(raw)'; expected an integer")
-      }
-      options.pollIntervalMs = Self.clampPollInterval(parsed)
-    default:
-      if flag.hasPrefix("-") {
-        throw .unknownFlag(flag)
-      }
-      throw .unexpectedArgument(flag)
-    }
-  }
-
-  private static func splitFlag(_ token: String) -> (flag: String, inlineValue: String?) {
-    guard token.hasPrefix("--"), let eqIndex = token.firstIndex(of: "=") else {
-      return (token, nil)
-    }
-    return (String(token[..<eqIndex]), String(token[token.index(after: eqIndex)...]))
-  }
-
-  private static func consumeValue(
-    flag: String,
-    inlineValue: String?,
-    tokens: [String],
-    index: inout Int
-  ) throws(PackageError) -> String {
-    let raw: String
-    if let inlineValue {
-      raw = inlineValue
-    } else {
-      guard index < tokens.count else {
-        throw .missingValue(flag: flag)
-      }
-      raw = tokens[index]
-      index += 1
-    }
-    guard !raw.isEmpty else {
-      throw .emptyValue(flag: flag)
-    }
-    return raw
-  }
-
-  private static func rejectInlineValue(
-    flag: String,
-    inlineValue: String?
-  ) throws(PackageError) {
-    if inlineValue != nil {
-      throw .unknownFlag("\(flag)=...")
-    }
   }
 }
 

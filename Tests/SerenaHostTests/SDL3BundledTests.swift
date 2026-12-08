@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaLayout
 import Synchronization
 import Testing
@@ -8,7 +9,7 @@ import Testing
 struct SDL3BundledTests {
   static var isBundledStaticActiveWithoutEnvOverride: Bool {
     SDL3LibraryBox.isBundledStaticAvailable
-      && (SDL3LibraryDiscovery.envString("SERENA_SDL3_LIB")?.isEmpty ?? true)
+      && (SerenaConfiguration.environmentVariable("SERENA_SDL3_LIB")?.isEmpty ?? true)
   }
 
   @Test("Bundled static SDL3 availability matches BundledSDL3 trait")
@@ -143,6 +144,27 @@ struct SDL3BundledTests {
       fallback: ["libSDL3.dylib"]
     )
     #expect(merged == ["/nonexistent/override/libSDL3.dylib", "libSDL3.dylib"])
+  }
+
+  @Test("SDL3LibraryDiscovery and WaylandDynamicProbe honor SerenaConfiguration overrides")
+  func configurationOverridesForSDL3AndWayland() {
+    SerenaConfiguration.withValues([
+      "SERENA_SDL3_LIB": "/opt/custom/libSDL3.dylib",
+      "WAYLAND_DISPLAY": "wayland-7",
+    ]) {
+      let candidates = SDL3LibraryDiscovery.explicitCandidates()
+      #expect(candidates == ["/opt/custom/libSDL3.dylib"])
+      #expect(WaylandDynamicProbe.readWaylandDisplayEnvironment() == "wayland-7")
+    }
+
+    SerenaConfiguration.withValues(["WAYLAND_DISPLAY": ""]) {
+      #expect(WaylandDynamicProbe.readWaylandDisplayEnvironment() == nil)
+    }
+
+    SerenaConfiguration.withValues([:]) {
+      #expect(SDL3LibraryDiscovery.explicitCandidates().isEmpty)
+      #expect(WaylandDynamicProbe.readWaylandDisplayEnvironment() == nil)
+    }
   }
 }
 

@@ -24,22 +24,30 @@ extension SerenaBenchmarks {
   /// `800x600`, capturing per-stage `FrameProfileSummary` metrics and adapter capabilities.
   public static func runGPUProfile(
     frames: Int = 60,
+    warmup: Int? = nil,
     filter: String? = nil
   ) async -> GPUProfileReport {
     let safeFrames = max(frames, 1)
+    let safeWarmup = max(warmup ?? 2, 0)
     let cold = Self.measureColdGPUInit()
 
     var workloads: [GPUProfileWorkloadReport] = []
     workloads.reserveCapacity(3)
 
     if Self.matchesFilter(Self.multiLayerStudioUIName, filter: filter) {
-      workloads.append(await Self.profileMultiLayerStudioUI(frames: safeFrames))
+      workloads.append(
+        await Self.profileMultiLayerStudioUI(frames: safeFrames, warmup: safeWarmup)
+      )
     }
     if Self.matchesFilter(Self.thousandAnimatedQuadsGPUName, filter: filter) {
-      workloads.append(Self.profileThousandAnimatedQuadsGPU(frames: safeFrames))
+      workloads.append(
+        Self.profileThousandAnimatedQuadsGPU(frames: safeFrames, warmup: safeWarmup)
+      )
     }
     if Self.matchesFilter(Self.variableList1MGPUScrollName, filter: filter) {
-      workloads.append(await Self.profileVariableList1MGPUScroll(frames: safeFrames))
+      workloads.append(
+        await Self.profileVariableList1MGPUScroll(frames: safeFrames, warmup: safeWarmup)
+      )
     }
 
     let finalRss = AllocationGate.processRSSBytes()
@@ -103,7 +111,10 @@ extension SerenaBenchmarks {
   }
 
   @AppActor
-  private static func profileMultiLayerStudioUI(frames: Int) async -> GPUProfileWorkloadReport {
+  private static func profileMultiLayerStudioUI(
+    frames: Int,
+    warmup: Int
+  ) async -> GPUProfileWorkloadReport {
     let model = GPUProfileStudioModel()
     let host = await SerenaAppHost.start(
       root: GPUProfileStudioView(model: model),
@@ -115,7 +126,7 @@ extension SerenaBenchmarks {
 
     let dt = 1.0 / 120.0
     var step = 0
-    for _ in 0..<2 {
+    for _ in 0..<warmup {
       step += 1
       model.frameTick = step
       do {
@@ -148,7 +159,10 @@ extension SerenaBenchmarks {
     )
   }
 
-  private static func profileThousandAnimatedQuadsGPU(frames: Int) -> GPUProfileWorkloadReport {
+  private static func profileThousandAnimatedQuadsGPU(
+    frames: Int,
+    warmup: Int
+  ) -> GPUProfileWorkloadReport {
     let width = 800
     let height = 600
     let quadCount = 1_000
@@ -171,7 +185,7 @@ extension SerenaBenchmarks {
     var time = 0.0
     var checksum: UInt64 = 0
 
-    for _ in 0..<2 {
+    for _ in 0..<warmup {
       time += dt
       _ = Self.submitAnimatedQuadsFrame(
         backend: &backend,
@@ -221,8 +235,10 @@ extension SerenaBenchmarks {
   }
 
   @AppActor
-  private static func profileVariableList1MGPUScroll(frames: Int) async -> GPUProfileWorkloadReport
-  {
+  private static func profileVariableList1MGPUScroll(
+    frames: Int,
+    warmup: Int
+  ) async -> GPUProfileWorkloadReport {
     let rowCount = 1_000_000
     let jumpRows = [
       500_000, 750_000, 250_000, 900_000, 125_000, 625_000, 875_000, 350_000, 999_950, 0,
@@ -252,7 +268,7 @@ extension SerenaBenchmarks {
 
     let dt = 1.0 / 120.0
     var step = 0
-    for _ in 0..<2 {
+    for _ in 0..<warmup {
       step += 1
       let warmupOffset = controller.resolveTargetOffset(rowIndex: step * 1_000, anchor: .top)
       controller.updateScrollOffset(warmupOffset)

@@ -352,4 +352,21 @@ extension SerenaTextTests {
     builder.kernPairs = [(left: 1, right: 2, value: -65)]
     return builder.build()
   }
+
+  @Test("POSIXFontDirectoryScanner.standardFontDirectories honors HOME via SerenaConfiguration")
+  func standardFontDirectoriesHonorConfigurationHome() {
+    SerenaConfiguration.withValues(["HOME": "/tmp/serena-font-home"]) {
+      let dirs = POSIXFontDirectoryScanner.standardFontDirectories
+      #if canImport(Darwin)
+        #expect(dirs.contains("/tmp/serena-font-home/Library/Fonts"))
+      #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+        #expect(dirs.contains("/tmp/serena-font-home/.local/share/fonts"))
+      #endif
+    }
+    SerenaConfiguration.withValues(["HOME": ""]) {
+      let dirs = POSIXFontDirectoryScanner.standardFontDirectories
+      #expect(!dirs.contains("/Library/Fonts/"))
+      #expect(!dirs.contains("/.local/share/fonts"))
+    }
+  }
 }

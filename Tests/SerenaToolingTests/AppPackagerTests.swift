@@ -1,32 +1,10 @@
+import ArgumentParser
 import SerenaRef
 import SerenaTooling
 import Testing
 
 @Suite("PackageOptions, Artifacts, Icon Synthesis & Dependency Audits")
 struct AppPackagerTests {
-  // MARK: - SerenaCLICommand Routing
-
-  @Test("SerenaCLICommand routes default package, explicit subcommands, and unknown errors")
-  func cliSubcommandRouting() throws {
-    #expect(try SerenaCLICommand.route([]) == .package([]))
-    #expect(
-      try SerenaCLICommand.route(["--format", "app", "--version", "1.2.0"])
-        == .package(["--format", "app", "--version", "1.2.0"])
-    )
-    #expect(try SerenaCLICommand.route(["package", "--dry-run"]) == .package(["--dry-run"]))
-    #expect(try SerenaCLICommand.route(["package"]) == .package([]))
-    #expect(try SerenaCLICommand.route(["--help"]) == .help)
-    #expect(try SerenaCLICommand.route(["-h"]) == .help)
-    #expect(try SerenaCLICommand.route(["help"]) == .help)
-    #expect(try SerenaCLICommand.route(["version"]) == .version)
-    #expect(try SerenaCLICommand.route(["--version"]) == .version)
-    #expect(try SerenaCLICommand.route(["-V"]) == .version)
-
-    #expect(throws: PackageError.unknownCommand("bogus")) {
-      _ = try SerenaCLICommand.route(["bogus"])
-    }
-  }
-
   // MARK: - PackageOptions.parse
 
   @Test("PackageOptions defaults and complete flag parsing")
@@ -107,7 +85,11 @@ struct AppPackagerTests {
 
     let help = try PackageOptions.parse(["-h"])
     #expect(help.showHelp)
-    #expect(PackageOptions.usageText.contains("serena package"))
+    let helpText = PackageCLIOptions.helpMessage()
+    #expect(helpText.contains("--product"))
+    #expect(helpText.contains("--format"))
+    #expect(helpText.contains("--strip/--no-strip"))
+    #expect(helpText.contains("--verify/--no-verify"))
   }
 
   @Test("PackageOptions rejects invalid flags, missing values, and unsafe names")
@@ -118,8 +100,11 @@ struct AppPackagerTests {
     #expect(throws: PackageError.missingValue(flag: "--product")) {
       _ = try PackageOptions.parse(["--product"])
     }
-    #expect(throws: PackageError.emptyValue(flag: "--output")) {
+    #expect(throws: PackageError.missingValue(flag: "--output")) {
       _ = try PackageOptions.parse(["--output="])
+    }
+    #expect(throws: PackageError.emptyValue(flag: "--output")) {
+      _ = try PackageOptions.parse(["--output", ""])
     }
     #expect(throws: PackageError.unknownFlag("--bogus")) {
       _ = try PackageOptions.parse(["--bogus"])

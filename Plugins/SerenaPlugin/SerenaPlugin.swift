@@ -7,7 +7,7 @@ struct SerenaPlugin: CommandPlugin {
   private static let valueFlags: Set<String> = [
     "--product", "--format", "--output", "--package-path", "--binary",
     "--bundle-id", "--display-name", "--version", "--build", "--icon",
-    "--sign", "--entitlements", "--notarize-profile",
+    "--sign", "--entitlements", "--notarize-profile", "--log-level",
   ]
 
   private static let knownBoolFlags: Set<String> = [
@@ -76,7 +76,6 @@ struct SerenaPlugin: CommandPlugin {
     }
     if first == "init" || first == "dev" || first == "mcp"
       || first == "help" || first == "--help" || first == "-h"
-      || first == "version" || first == "-V"
     {
       return true
     }

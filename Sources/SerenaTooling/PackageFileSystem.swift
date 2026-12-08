@@ -1,3 +1,5 @@
+private import SerenaCore
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -125,13 +127,7 @@ internal enum PackageFileSystem {
   }
 
   internal static func environmentVariable(_ name: String) -> String? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return POSIXFileIO.environmentVariable(name)
-    #elseif os(Windows)
-      return Self.windowsEnvironmentVariable(name)
-    #else
-      return nil
-    #endif
+    SerenaConfiguration.environmentVariable(name)
   }
 
   internal static func createDirectory(at path: String) throws(PackageError) {

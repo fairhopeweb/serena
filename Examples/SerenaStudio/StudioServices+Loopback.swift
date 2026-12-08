@@ -1,5 +1,7 @@
+import Logging
 import NIOCore
 import NIOPosix
+import ServiceLifecycle
 import Synchronization
 
 /// Health probe snapshot produced by `StudioLoopbackService` over pure `NIOCore` + `NIOPosix`.
@@ -31,77 +33,135 @@ struct StudioLoopbackStatus: Sendable, Equatable {
 /// Errors emitted by `StudioLoopbackService` during loopback bind or HTTP probe execution.
 enum StudioLoopbackError: Error, Sendable, Equatable {
   case missingBoundPort
+  case stoppedBeforeBind
   case invalidPath
   case timedOut
   case malformedHTTPResponse
   case responseTooLarge
 }
 
-/// Pure `NIOCore` + `NIOPosix` HTTP/1.1 loopback health/status server (`127.0.0.1:0`) and async
-/// client probe proving real Swift-on-Server networking inside Serena with zero `Foundation`.
-final class StudioLoopbackService: Sendable {
+/// Pure `NIOCore` + `NIOPosix` HTTP/1.1 loopback health/status server (`127.0.0.1:0`) conforming to
+/// `ServiceLifecycle.Service` with structured cancellation and graceful shutdown.
+final class StudioLoopbackService: Service, Sendable {
   private static let maxRequestBytes = 8_192
   private static let maxResponseBytes = 65_536
 
-  private let channel: any Channel
-  private let serveTask: Task<Void, Never>
-  private let isStopped = Mutex(false)
-
-  let boundPort: Int
-
-  var endpointURL: String {
-    "http://127.0.0.1:\(boundPort)/health"
+  private struct BindState: Sendable {
+    var port: Int?
+    var failure: (any Error)?
+    var nextWaiterID: UInt64 = 1
+    var waiters: [UInt64: CheckedContinuation<Int, any Error>] = [:]
+    var cancelledWaiters: Set<UInt64> = []
   }
 
-  private init(
-    channel: any Channel,
-    boundPort: Int,
-    serveTask: Task<Void, Never>
-  ) {
-    self.channel = channel
-    self.boundPort = boundPort
-    self.serveTask = serveTask
-  }
+  private let jsonBody: String
+  private let eventLoopGroup: any EventLoopGroup
+  private let bindState = Mutex(BindState())
 
-  deinit {
-    closeAndCancel()
-  }
-
-  /// Starts a lightweight HTTP/1.1 loopback health server bound on `127.0.0.1:0`.
-  static func start(
+  init(
     snapshot: StudioGitSnapshot,
     eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton
-  ) async throws -> StudioLoopbackService {
-    let jsonBody = Self.encodeHealthJSON(snapshot: snapshot)
-    typealias RawChild = NIOAsyncChannel<ByteBuffer, ByteBuffer>
+  ) {
+    self.jsonBody = Self.encodeHealthJSON(snapshot: snapshot)
+    self.eventLoopGroup = eventLoopGroup
+  }
 
-    let bootstrap = ServerBootstrap(group: eventLoopGroup)
-      .serverChannelOption(.backlog, value: 32)
-      .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
-      .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
+  var boundPort: Int? { bindState.withLock { $0.port } }
 
-    let serverChannel = try await bootstrap.bind(
-      host: "127.0.0.1",
-      port: 0
-    ) { childChannel in
-      childChannel.eventLoop.makeCompletedFuture {
-        try RawChild(wrappingChannelSynchronously: childChannel)
+  var endpointURL: String? { boundPort.map { "http://127.0.0.1:\($0)/health" } }
+
+  /// Suspends until the loopback listener has bound an ephemeral TCP port.
+  func waitUntilBound() async throws -> Int {
+    try Task.checkCancellation()
+    let waiterID: UInt64 = bindState.withLock { state in
+      let id = state.nextWaiterID
+      state.nextWaiterID &+= 1
+      return id
+    }
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        let immediate: Result<Int, any Error>? = bindState.withLock { state in
+          if let port = state.port { return .success(port) }
+          if let failure = state.failure { return .failure(failure) }
+          if state.cancelledWaiters.remove(waiterID) != nil || Task.isCancelled {
+            return .failure(CancellationError())
+          }
+          state.waiters[waiterID] = continuation
+          return nil
+        }
+        if let immediate { continuation.resume(with: immediate) }
       }
+    } onCancel: {
+      let waiter: CheckedContinuation<Int, any Error>? = bindState.withLock { state in
+        if let existing = state.waiters.removeValue(forKey: waiterID) { return existing }
+        state.cancelledWaiters.insert(waiterID)
+        return nil
+      }
+      waiter?.resume(throwing: CancellationError())
+    }
+  }
+
+  /// Binds `127.0.0.1:0` and serves HTTP/1.1 health requests until graceful shutdown.
+  func run() async throws {
+    bindState.withLock { state in
+      state.port = nil
+      state.failure = nil
+    }
+    if Task.isCancelled {
+      finishBind(port: nil, failure: StudioLoopbackError.stoppedBeforeBind)
+      throw CancellationError()
+    }
+    if Task.isShuttingDownGracefully {
+      finishBind(port: nil, failure: nil, waiterError: StudioLoopbackError.stoppedBeforeBind)
+      return
+    }
+
+    let serverChannel: NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never>
+    do {
+      serverChannel = try await bindServerChannel()
+    } catch {
+      Logger.current.warning(
+        "Studio loopback failed to bind",
+        error: error,
+        metadata: ["serena.component": "studio.loopback"]
+      )
+      finishBind(port: nil, failure: error)
+      throw error
+    }
+
+    if Task.isCancelled {
+      try? await serverChannel.channel.close().get()
+      finishBind(port: nil, failure: StudioLoopbackError.stoppedBeforeBind)
+      throw CancellationError()
+    }
+    if Task.isShuttingDownGracefully {
+      try? await serverChannel.channel.close().get()
+      finishBind(port: nil, failure: nil, waiterError: StudioLoopbackError.stoppedBeforeBind)
+      return
     }
 
     guard let port = serverChannel.channel.localAddress?.port, port > 0 else {
-      serverChannel.channel.close(promise: nil)
-      throw StudioLoopbackError.missingBoundPort
+      try? await serverChannel.channel.close().get()
+      let error = StudioLoopbackError.missingBoundPort
+      Logger.current.warning(
+        "Studio loopback missing bound port",
+        error: error,
+        metadata: ["serena.component": "studio.loopback"]
+      )
+      finishBind(port: nil, failure: error)
+      throw error
     }
 
-    let task = Task {
-      await Self.acceptLoop(serverChannel: serverChannel, jsonBody: jsonBody)
+    finishBind(port: port, failure: nil)
+    defer {
+      finishBind(port: nil, failure: nil, waiterError: StudioLoopbackError.stoppedBeforeBind)
     }
-    return Self(
-      channel: serverChannel.channel,
-      boundPort: port,
-      serveTask: task
+
+    Logger.current.debug(
+      "Studio loopback listening",
+      metadata: ["serena.component": "studio.loopback", "port": "\(port)"]
     )
+    try await serveUntilShutdown(serverChannel: serverChannel, port: port)
   }
 
   /// Connects to `127.0.0.1:port` over `NIOPosix`, sends HTTP/1.1 `GET`, and enforces `timeout`.
@@ -121,11 +181,7 @@ final class StudioLoopbackService: Sendable {
 
     return try await withThrowingTaskGroup(of: StudioLoopbackStatus.self) { group in
       group.addTask {
-        try await Self.performProbe(
-          port: port,
-          path: path,
-          eventLoopGroup: eventLoopGroup
-        )
+        try await Self.performProbe(port: port, path: path, eventLoopGroup: eventLoopGroup)
       }
       group.addTask {
         try await Task.sleep(for: timeout)
@@ -139,51 +195,146 @@ final class StudioLoopbackService: Sendable {
     }
   }
 
-  /// Starts an ephemeral loopback server, probes `/health` over TCP, and shuts down cleanly.
+  /// Runs an ephemeral loopback server inside a `ServiceGroup`, probes `/health` over TCP, and
+  /// triggers graceful shutdown cleanly.
   static func runSelfProbe(
     snapshot: StudioGitSnapshot,
     eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton
   ) async -> StudioLoopbackStatus {
+    let service = StudioLoopbackService(snapshot: snapshot, eventLoopGroup: eventLoopGroup)
+    let serviceGroup = ServiceGroup(services: [service])
+
     do {
-      let server = try await Self.start(snapshot: snapshot, eventLoopGroup: eventLoopGroup)
-      let status: StudioLoopbackStatus
-      do {
-        status = try await Self.probe(
-          port: server.boundPort,
-          timeout: .seconds(3),
-          eventLoopGroup: eventLoopGroup
-        )
-      } catch {
-        await server.shutdown()
-        return .deterministicFixture()
+      return try await withThrowingTaskGroup(of: StudioLoopbackStatus?.self) { tasks in
+        tasks.addTask {
+          try await serviceGroup.run()
+          return nil
+        }
+        tasks.addTask {
+          do {
+            let port = try await service.waitUntilBound()
+            let status = try await Self.probe(
+              port: port,
+              timeout: .seconds(3),
+              eventLoopGroup: eventLoopGroup
+            )
+            await serviceGroup.triggerGracefulShutdown()
+            return status
+          } catch {
+            await serviceGroup.triggerGracefulShutdown()
+            throw error
+          }
+        }
+
+        var probeStatus: StudioLoopbackStatus?
+        while let result = try await tasks.next() {
+          if let status = result { probeStatus = status }
+        }
+        return probeStatus ?? .deterministicFixture()
       }
-      await server.shutdown()
-      return status
+    } catch is CancellationError {
+      Logger.current.debug(
+        "Studio loopback self-probe cancelled; using deterministic fixture",
+        metadata: ["serena.component": "studio.loopback"]
+      )
+      return .deterministicFixture()
     } catch {
+      Logger.current.warning(
+        "Studio loopback self-probe failed; using deterministic fixture",
+        error: error,
+        metadata: [
+          "serena.component": "studio.loopback",
+          "repo": "\(snapshot.repoName)",
+          "branch": "\(snapshot.branch)",
+        ]
+      )
       return .deterministicFixture()
     }
-  }
-
-  /// Stops the loopback listener and awaits accept-loop completion.
-  func shutdown() async {
-    closeAndCancel()
-    await serveTask.value
-  }
-
-  private func closeAndCancel() {
-    let shouldClose = isStopped.withLock { stopped -> Bool in
-      if stopped { return false }
-      stopped = true
-      return true
-    }
-    if shouldClose {
-      channel.close(promise: nil)
-    }
-    serveTask.cancel()
   }
 }
 
 extension StudioLoopbackService {
+  private func finishBind(
+    port: Int?,
+    failure: (any Error)?,
+    waiterError: (any Error)? = nil
+  ) {
+    let waiters: [CheckedContinuation<Int, any Error>] = bindState.withLock { state in
+      state.port = port
+      state.failure = failure
+      let pending = Array(state.waiters.values)
+      state.waiters.removeAll(keepingCapacity: false)
+      state.cancelledWaiters.removeAll(keepingCapacity: false)
+      return pending
+    }
+    let result: Result<Int, any Error>
+    if let port {
+      result = .success(port)
+    } else {
+      result = .failure(waiterError ?? failure ?? StudioLoopbackError.stoppedBeforeBind)
+    }
+    for waiter in waiters {
+      waiter.resume(with: result)
+    }
+  }
+
+  private func bindServerChannel() async throws -> NIOAsyncChannel<
+    NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never
+  > {
+    typealias RawChild = NIOAsyncChannel<ByteBuffer, ByteBuffer>
+
+    let bootstrap = ServerBootstrap(group: eventLoopGroup)
+      .serverChannelOption(.backlog, value: 32)
+      .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
+      .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
+
+    return try await bootstrap.bind(host: "127.0.0.1", port: 0) { childChannel in
+      childChannel.eventLoop.makeCompletedFuture {
+        try RawChild(wrappingChannelSynchronously: childChannel)
+      }
+    }
+  }
+
+  private func serveUntilShutdown(
+    serverChannel: NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never>,
+    port: Int
+  ) async throws {
+    let listeningChannel = serverChannel.channel
+    let body = jsonBody
+    try await cancelWhenGracefulShutdown {
+      try await withTaskCancellationHandler {
+        try await serverChannel.executeThenClose { inbound in
+          await withDiscardingTaskGroup { group in
+            do {
+              for try await clientChannel in inbound {
+                let added = group.addTaskUnlessCancelled {
+                  await Self.handleClient(clientChannel, jsonBody: body)
+                }
+                if !added {
+                  clientChannel.channel.close(promise: nil)
+                  break
+                }
+              }
+            } catch is CancellationError {
+              Logger.current.debug(
+                "Studio loopback accept loop cancelled",
+                metadata: ["serena.component": "studio.loopback", "port": "\(port)"]
+              )
+            } catch {
+              Logger.current.debug(
+                "Studio loopback accept loop exited",
+                error: error,
+                metadata: ["serena.component": "studio.loopback", "port": "\(port)"]
+              )
+            }
+          }
+        }
+      } onCancel: {
+        listeningChannel.close(promise: nil)
+      }
+    }
+  }
+
   private static func performProbe(
     port: Int,
     path: String,
@@ -197,10 +348,7 @@ extension StudioLoopbackService {
       .connectTimeout(.seconds(3))
       .channelOption(.tcpOption(.tcp_nodelay), value: 1)
 
-    let asyncChannel = try await bootstrap.connect(
-      host: "127.0.0.1",
-      port: port
-    ) { channel in
+    let asyncChannel = try await bootstrap.connect(host: "127.0.0.1", port: port) { channel in
       channel.eventLoop.makeCompletedFuture {
         try RawClient(wrappingChannelSynchronously: channel)
       }
@@ -239,8 +387,7 @@ extension StudioLoopbackService {
       rawChannel.close(promise: nil)
     }
 
-    let elapsed = startedAt.duration(to: clock.now)
-    let micros = Self.durationMicros(elapsed)
+    let micros = Self.durationMicros(startedAt.duration(to: clock.now))
     let (statusCode, body) = try Self.parseHTTPResponse(rawResponse)
     return StudioLoopbackStatus(
       endpoint: "http://127.0.0.1:\(port)\(path)",
@@ -251,74 +398,65 @@ extension StudioLoopbackService {
     )
   }
 
-  private static func acceptLoop(
-    serverChannel: NIOAsyncChannel<NIOAsyncChannel<ByteBuffer, ByteBuffer>, Never>,
-    jsonBody: String
-  ) async {
-    do {
-      try await serverChannel.executeThenClose { inbound in
-        await withDiscardingTaskGroup { group in
-          do {
-            for try await clientChannel in inbound {
-              group.addTask {
-                await Self.handleClient(clientChannel, jsonBody: jsonBody)
-              }
-            }
-          } catch {
-            // Shutdown closes the listening socket and ends the accept stream cleanly.
-          }
-        }
-      }
-    } catch {
-      // Listener closed.
-    }
-  }
-
   private static func handleClient(
     _ clientChannel: NIOAsyncChannel<ByteBuffer, ByteBuffer>,
     jsonBody: String
   ) async {
+    let rawChannel = clientChannel.channel
     do {
-      try await clientChannel.executeThenClose { inbound, outbound in
-        var requestBytes: [UInt8] = []
-        var sawTerminator = false
-        var exceededLimit = false
+      try await withTaskCancellationHandler {
+        try await clientChannel.executeThenClose { inbound, outbound in
+          var requestBytes: [UInt8] = []
+          var sawTerminator = false
+          var exceededLimit = false
 
-        for try await var chunk in inbound {
-          let readable = chunk.readableBytes
-          if requestBytes.count + readable > Self.maxRequestBytes {
-            exceededLimit = true
-            break
+          for try await var chunk in inbound {
+            let readable = chunk.readableBytes
+            if requestBytes.count + readable > Self.maxRequestBytes {
+              exceededLimit = true
+              break
+            }
+            if let bytes = chunk.readBytes(length: readable) {
+              requestBytes.append(contentsOf: bytes)
+            }
+            if Self.headerTerminatorIndex(requestBytes) != nil {
+              sawTerminator = true
+              break
+            }
           }
-          if let bytes = chunk.readBytes(length: readable) {
-            requestBytes.append(contentsOf: bytes)
-          }
-          if Self.containsHeaderTerminator(requestBytes) {
-            sawTerminator = true
-            break
-          }
-        }
 
-        let response: String
-        if exceededLimit && !sawTerminator {
-          response =
-            "HTTP/1.1 431 Request Header Fields Too Large\r\n"
-            + "Connection: close\r\n"
-            + "Content-Length: 0\r\n\r\n"
-        } else if !sawTerminator {
-          response =
-            "HTTP/1.1 400 Bad Request\r\n"
-            + "Connection: close\r\n"
-            + "Content-Length: 0\r\n\r\n"
-        } else {
-          response = Self.buildHTTPResponse(requestBytes: requestBytes, jsonBody: jsonBody)
+          let response: String
+          if exceededLimit && !sawTerminator {
+            response =
+              "HTTP/1.1 431 Request Header Fields Too Large\r\n"
+              + "Connection: close\r\n"
+              + "Content-Length: 0\r\n\r\n"
+          } else if !sawTerminator {
+            response =
+              "HTTP/1.1 400 Bad Request\r\n"
+              + "Connection: close\r\n"
+              + "Content-Length: 0\r\n\r\n"
+          } else {
+            response = Self.buildHTTPResponse(requestBytes: requestBytes, jsonBody: jsonBody)
+          }
+          var outBuffer = rawChannel.allocator.buffer(capacity: response.utf8.count)
+          outBuffer.writeString(response)
+          try await outbound.write(outBuffer)
         }
-        var outBuffer = clientChannel.channel.allocator.buffer(capacity: response.utf8.count)
-        outBuffer.writeString(response)
-        try await outbound.write(outBuffer)
+      } onCancel: {
+        rawChannel.close(promise: nil)
       }
+    } catch is CancellationError {
+      Logger.current.debug(
+        "Studio loopback client cancelled",
+        metadata: ["serena.component": "studio.loopback"]
+      )
     } catch {
-      // Client disconnected.
+      Logger.current.debug(
+        "Studio loopback client disconnected",
+        error: error,
+        metadata: ["serena.component": "studio.loopback"]
+      )
     }
   }
 
@@ -342,8 +480,7 @@ extension StudioLoopbackService {
       throw StudioLoopbackError.malformedHTTPResponse
     }
     let headerBlock = String(decoding: bytes[..<splitIndex], as: UTF8.self)
-    let bodyStart = splitIndex + 4
-    let body = String(decoding: bytes[bodyStart...], as: UTF8.self)
+    let body = String(decoding: bytes[(splitIndex + 4)...], as: UTF8.self)
     let statusLine = headerBlock.split(separator: "\n", maxSplits: 1).first ?? ""
     let cleanStatus = statusLine.hasSuffix("\r") ? statusLine.dropLast() : statusLine
     let parts = cleanStatus.split(separator: " ")
@@ -351,10 +488,6 @@ extension StudioLoopbackService {
       throw StudioLoopbackError.malformedHTTPResponse
     }
     return (code, body)
-  }
-
-  private static func containsHeaderTerminator(_ bytes: [UInt8]) -> Bool {
-    Self.headerTerminatorIndex(bytes) != nil
   }
 
   private static func headerTerminatorIndex(_ bytes: [UInt8]) -> Int? {
@@ -387,9 +520,7 @@ extension StudioLoopbackService {
       case 0x0D: escaped += "\\r"
       case 0x09: escaped += "\\t"
       default:
-        if scalar.value >= 0x20 {
-          escaped.unicodeScalars.append(scalar)
-        }
+        if scalar.value >= 0x20 { escaped.unicodeScalars.append(scalar) }
       }
     }
     return escaped

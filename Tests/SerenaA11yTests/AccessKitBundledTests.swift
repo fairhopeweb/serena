@@ -168,6 +168,22 @@ struct AccessKitBundledTests {
     #expect(emptyLoader.canDeliverNativeUpdates() == false)
   }
 
+  @Test("AccessKitLibraryLoader.envOverridePath honors SerenaConfiguration overrides")
+  func envOverridePathHonorsConfiguration() {
+    SerenaConfiguration.withValues(["SERENA_ACCESSKIT_LIB": "/custom/libaccesskit.dylib"]) {
+      #expect(AccessKitLibraryLoader.envOverridePath() == "/custom/libaccesskit.dylib")
+    }
+    SerenaConfiguration.withValues(["SERENA_ACCESSKIT_LIB": ""]) {
+      #expect(AccessKitLibraryLoader.envOverridePath() == nil)
+    }
+    SerenaConfiguration.withValues(["SERENA_ACCESSKIT_LIB": "/bad\0path"]) {
+      #expect(AccessKitLibraryLoader.envOverridePath() == nil)
+    }
+    SerenaConfiguration.withValues([:]) {
+      #expect(AccessKitLibraryLoader.envOverridePath() == nil)
+    }
+  }
+
   #if os(macOS) || os(Linux)
     @Test("4-tier discovery prioritizes SERENA_ACCESSKIT_LIB over bundled static and falls through")
     func fourTierEnvOverridePriorityAndFallthrough() throws {

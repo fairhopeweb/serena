@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -38,12 +40,12 @@ public enum POSIXFontDirectoryScanner {
     var dirs: [String]
     #if canImport(Darwin)
       dirs = ["/System/Library/Fonts", "/Library/Fonts"]
-      if let home = environmentVariable("HOME"), isValidPath(home) {
+      if let home = SerenaConfiguration.environmentVariable("HOME"), isValidPath(home) {
         dirs.append("\(home)/Library/Fonts")
       }
     #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
       dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
-      if let home = environmentVariable("HOME"), isValidPath(home) {
+      if let home = SerenaConfiguration.environmentVariable("HOME"), isValidPath(home) {
         dirs.append("\(home)/.local/share/fonts")
       }
     #else
@@ -155,13 +157,6 @@ public enum POSIXFontDirectoryScanner {
     private enum EntryKind {
       case regularFile
       case directory(DirectoryIdentity)
-    }
-
-    private static func environmentVariable(_ name: String) -> String? {
-      name.withCString { cName in
-        guard let ptr = unsafe getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
     }
 
     private static func joinPath(_ dir: String, _ name: String) -> String {

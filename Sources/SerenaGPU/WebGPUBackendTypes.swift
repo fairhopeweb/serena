@@ -1,3 +1,5 @@
+internal import Logging
+internal import SerenaCore
 package import SerenaRef
 
 /// Execution mode selecting hardware GPU vs deterministic pure-Swift `SerenaRef` rendering.
@@ -32,7 +34,14 @@ public enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, H
     while let last = slice.last, last.isWhitespace {
       slice.removeLast()
     }
-    switch slice.lowercased() {
+    guard !slice.isEmpty else { return .automatic }
+    return parseNormalized(slice.lowercased()) ?? .automatic
+  }
+
+  private static func parseNormalized(_ lowercased: String) -> Self? {
+    switch lowercased {
+    case "auto", "automatic":
+      return .automatic
     case "metal":
       return .metal
     case "wgpu", "webgpu":
@@ -40,12 +49,22 @@ public enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, H
     case "ref", "reference", "software":
       return .reference
     default:
-      return .automatic
+      return nil
     }
   }
 
   internal static func envBackendPreference() -> Self {
-    Self.parse(WebGPUDynamicLoader.envString("SERENA_GPU_BACKEND"))
+    guard let raw = SerenaConfiguration.trimmedString(forKey: "serena.gpu.backend") else {
+      return .automatic
+    }
+    if let parsed = parseNormalized(raw.lowercased()) {
+      return parsed
+    }
+    Logger.current.warning(
+      "Unrecognized SERENA_GPU_BACKEND value; falling back to automatic",
+      metadata: ["serena.component": "gpu", "value": "\(raw)"]
+    )
+    return .automatic
   }
 }
 

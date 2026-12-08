@@ -29,7 +29,8 @@ public enum InspectorServerError: Error, Sendable, Equatable {
 }
 
 /// Embedded `SwiftNIO` + `ServiceLifecycle` live JSON-RPC 2.0 inspector server supporting Unix
-/// Domain Sockets and loopback TCP with bounded line framing and deterministic graceful shutdown.
+/// Domain Sockets and loopback TCP with bounded line framing, structured cancellation, and
+/// restartable lifecycle management.
 public final class InspectorServer: Service, Sendable {
   /// Default per-line frame cap (4 MiB) to prevent unbounded memory growth.
   public static let defaultMaxLineBytes: Int = 4_194_304
@@ -42,50 +43,10 @@ public final class InspectorServer: Service, Sendable {
     var cancelledWaiters: Set<UInt64> = []
   }
 
-  private final class InFlightTaskBox: Sendable {
-    private struct BoxState: Sendable {
-      var cancelled: Bool = false
-      var task: Task<JSONRPCResponse?, Never>?
-    }
-
-    private let state = Mutex(BoxState())
-
-    func set(_ task: Task<JSONRPCResponse?, Never>) {
-      let shouldCancel: Bool = state.withLock { current in
-        if current.cancelled {
-          return true
-        }
-        current.task = task
-        return false
-      }
-      if shouldCancel {
-        task.cancel()
-      }
-    }
-
-    func clear() {
-      state.withLock { $0.task = nil }
-    }
-
-    func cancel() {
-      let existing: Task<JSONRPCResponse?, Never>? = state.withLock { current in
-        current.cancelled = true
-        let task = current.task
-        current.task = nil
-        return task
-      }
-      existing?.cancel()
-    }
-  }
-
-  private struct ActiveClient: Sendable {
-    let channel: any Channel
-    let cancelInFlight: @Sendable () -> Void
-  }
-
   private struct ConnectionState: Sendable {
     var isShuttingDown: Bool = false
-    var clients: [ObjectIdentifier: ActiveClient] = [:]
+    var nextClientID: UInt64 = 1
+    var activeChannels: [ObjectIdentifier: any Channel] = [:]
   }
 
   public let transport: InspectorTransport
@@ -93,7 +54,7 @@ public final class InspectorServer: Service, Sendable {
 
   private let target: any InspectorTarget
   private let eventLoopGroup: any EventLoopGroup
-  private let logger: Logger
+  private let configuredLogger: Logger?
   private let bindState: Mutex<BindState>
   private let connections: Mutex<ConnectionState>
 
@@ -102,13 +63,13 @@ public final class InspectorServer: Service, Sendable {
     target: any InspectorTarget,
     eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
     maxLineBytes: Int? = nil,
-    logger: Logger = Logger(label: "serena.inspector")
+    logger: Logger? = nil
   ) {
     self.transport = transport
     self.target = target
     self.eventLoopGroup = eventLoopGroup
     self.maxLineBytes = max(maxLineBytes ?? Self.defaultMaxLineBytes, 1_024)
-    self.logger = logger
+    self.configuredLogger = logger
     self.bindState = Mutex(BindState())
     self.connections = Mutex(ConnectionState())
   }
@@ -143,7 +104,7 @@ public final class InspectorServer: Service, Sendable {
           if let failure = state.failure {
             return .failure(failure)
           }
-          if state.cancelledWaiters.remove(waiterID) != nil {
+          if state.cancelledWaiters.remove(waiterID) != nil || Task.isCancelled {
             return .failure(CancellationError())
           }
           state.waiters[waiterID] = continuation
@@ -167,38 +128,56 @@ public final class InspectorServer: Service, Sendable {
 
   /// Runs the inspector accept loop until graceful shutdown or task cancellation.
   public func run() async throws {
-    if Task.isCancelled {
-      let error = InspectorServerError.stoppedBeforeBind
-      publishBindFailure(error)
-      throw error
-    }
+    try await runWithScopedLogger { baseLogger in
+      prepareForRun()
 
-    let serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>
-    do {
-      serverChannel = try await bindServerChannel()
-    } catch {
-      publishBindFailure(error)
-      throw error
-    }
+      if Task.isCancelled {
+        try failBeforeBind(InspectorServerError.stoppedBeforeBind)
+      }
+      if Task.isShuttingDownGracefully {
+        resetStateForRestart(waiterError: InspectorServerError.stoppedBeforeBind)
+        return
+      }
 
-    guard let localAddress = serverChannel.channel.localAddress else {
-      serverChannel.channel.close(promise: nil)
-      cleanupUnixSocketIfNeeded()
-      let error = InspectorServerError.missingBoundAddress
-      publishBindFailure(error)
-      throw error
-    }
-    publishBoundAddress(localAddress)
-    logger.info("Serena inspector listening on \(localAddress)")
+      let serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>
+      do {
+        serverChannel = try await bindServerChannel()
+      } catch {
+        baseLogger.error("Serena inspector failed to bind", error: error)
+        try failBeforeBind(error)
+      }
 
-    do {
-      try await serveUntilShutdown(serverChannel: serverChannel)
-      clearBoundAddress()
-      cleanupUnixSocketIfNeeded()
-    } catch {
-      clearBoundAddress()
-      cleanupUnixSocketIfNeeded()
-      throw error
+      if Task.isCancelled {
+        try? await serverChannel.channel.close().get()
+        cleanupUnixSocketIfNeeded()
+        try failBeforeBind(InspectorServerError.stoppedBeforeBind)
+      }
+      if Task.isShuttingDownGracefully {
+        try? await serverChannel.channel.close().get()
+        cleanupUnixSocketIfNeeded()
+        resetStateForRestart(waiterError: InspectorServerError.stoppedBeforeBind)
+        return
+      }
+
+      guard let localAddress = serverChannel.channel.localAddress else {
+        try? await serverChannel.channel.close().get()
+        cleanupUnixSocketIfNeeded()
+        let error = InspectorServerError.missingBoundAddress
+        baseLogger.error("Serena inspector missing bound address", error: error)
+        try failBeforeBind(error)
+      }
+
+      publishBoundAddress(localAddress)
+      defer {
+        resetStateForRestart(waiterError: InspectorServerError.stoppedBeforeBind)
+        cleanupUnixSocketIfNeeded()
+      }
+
+      try await withLogger(mergingMetadata: ["address": "\(localAddress)"]) { listeningLogger in
+        listeningLogger.info("Serena inspector listening")
+        try await serveUntilShutdown(serverChannel: serverChannel, logger: listeningLogger)
+        listeningLogger.debug("Serena inspector stopped")
+      }
     }
   }
 }
@@ -219,6 +198,27 @@ extension InspectorServer {
       guard let value = Int(octet), value >= 0 && value <= 255 else { return false }
     }
     return true
+  }
+
+  private func runWithScopedLogger(
+    _ operation: (Logger) async throws -> Void
+  ) async throws {
+    let baseMetadata: Logger.Metadata = [
+      "serena.component": "inspector",
+      "transport": "\(transport)",
+    ]
+    if var explicit = configuredLogger {
+      for (key, value) in baseMetadata {
+        explicit[metadataKey: key] = value
+      }
+      try await withLogger(explicit) { scoped in
+        try await operation(scoped)
+      }
+    } else {
+      try await withLogger(mergingMetadata: baseMetadata) { scoped in
+        try await operation(scoped)
+      }
+    }
   }
 
   private func checkImmediateBindState() -> Result<SocketAddress, any Error>? {
@@ -287,83 +287,135 @@ extension InspectorServer {
   }
 
   private func serveUntilShutdown(
-    serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>
+    serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>,
+    logger: Logger
   ) async throws {
     let listeningChannel = serverChannel.channel
-    try await withTaskCancellationOrGracefulShutdownHandler {
-      try await serverChannel.executeThenClose { inbound in
-        await withDiscardingTaskGroup { group in
-          do {
-            for try await clientChannel in inbound {
-              group.addTask {
-                await self.serveClient(clientChannel)
+    try await cancelWhenGracefulShutdown {
+      try await withTaskCancellationHandler {
+        try await serverChannel.executeThenClose { inbound in
+          await withDiscardingTaskGroup { group in
+            do {
+              for try await clientChannel in inbound {
+                let clientID = self.nextClientID()
+                let added = group.addTaskUnlessCancelled {
+                  await self.serveClient(clientChannel, clientID: clientID)
+                }
+                if !added {
+                  clientChannel.channel.close(promise: nil)
+                  break
+                }
               }
+            } catch is CancellationError {
+              logger.debug("Serena inspector accept loop cancelled")
+            } catch {
+              logger.debug("Serena inspector accept loop exited", error: error)
             }
-          } catch {
-            logger.debug("Inspector accept loop exited: \(error)")
           }
         }
+      } onCancel: {
+        listeningChannel.close(promise: nil)
+        self.closeAllActiveChannels()
       }
-    } onCancelOrGracefulShutdown: {
-      listeningChannel.close(promise: nil)
-      self.closeAllActiveClients()
     }
   }
 
-  private func serveClient(_ clientChannel: NIOAsyncChannel<String, String>) async {
+  private func serveClient(
+    _ clientChannel: NIOAsyncChannel<String, String>,
+    clientID: UInt64
+  ) async {
     let rawChannel = clientChannel.channel
-    let inFlight = InFlightTaskBox()
-    guard registerClient(channel: rawChannel, cancelInFlight: { inFlight.cancel() }) else {
+    guard !Task.isCancelled, registerChannel(rawChannel) else {
       rawChannel.close(promise: nil)
       return
     }
     defer {
-      inFlight.cancel()
-      unregisterClient(channel: rawChannel)
+      unregisterChannel(rawChannel)
     }
-    do {
-      try await clientChannel.executeThenClose { inbound, outbound in
-        for try await line in inbound {
-          let trimmed = Self.trimASCIIWhitespace(line)
-          if trimmed.isEmpty {
-            continue
+
+    let clientLabel = Self.describeClient(channel: rawChannel, id: clientID)
+    await withLogger(mergingMetadata: ["client": "\(clientLabel)"]) { clientLogger in
+      do {
+        try await withTaskCancellationHandler {
+          try await clientChannel.executeThenClose { inbound, outbound in
+            for try await line in inbound {
+              if Task.isCancelled {
+                break
+              }
+              let trimmed = Self.trimASCIIWhitespace(line)
+              if trimmed.isEmpty {
+                continue
+              }
+              let response = await self.processRequestLine(trimmed)
+              if Task.isCancelled {
+                break
+              }
+              if let response {
+                try await outbound.write(response.encode())
+              }
+            }
           }
-          let task = Task { await self.processRequestLine(trimmed) }
-          inFlight.set(task)
-          let response = await task.value
-          inFlight.clear()
-          if let response {
-            try await outbound.write(response.encode())
-          }
+        } onCancel: {
+          rawChannel.close(promise: nil)
         }
+      } catch is CancellationError {
+        clientLogger.debug("Serena inspector client cancelled")
+      } catch {
+        clientLogger.debug("Serena inspector client disconnected", error: error)
       }
-    } catch {
-      logger.debug("Inspector client disconnected: \(error)")
     }
   }
 
   private func processRequestLine(_ line: String) async -> JSONRPCResponse? {
     switch JSONRPCRequest.parse(line) {
     case .failure(let failure):
+      Logger.current.debug(
+        "Serena inspector rejected malformed JSON-RPC request",
+        error: failure.error
+      )
       return .failure(id: failure.id, error: failure.error)
     case .success(let request):
-      do {
-        let result = try await target.handle(method: request.method, params: request.params)
-        guard let id = request.id else { return nil }
-        return .success(id: id, result: result)
-      } catch let rpcError as JSONRPCError {
-        guard let id = request.id else { return nil }
-        return .failure(id: id, error: rpcError)
-      } catch {
-        guard let id = request.id else { return nil }
-        return .failure(id: id, error: .makeInternalError(String(describing: error)))
+      return await withLogger(mergingMetadata: ["method": "\(request.method)"]) { logger in
+        do {
+          let result = try await target.handle(method: request.method, params: request.params)
+          guard let id = request.id else { return nil }
+          return .success(id: id, result: result)
+        } catch is CancellationError where Task.isCancelled {
+          logger.debug("Serena inspector request cancelled")
+          return nil
+        } catch let rpcError as JSONRPCError {
+          logger.debug("Serena inspector RPC error", error: rpcError)
+          guard let id = request.id else { return nil }
+          return .failure(id: id, error: rpcError)
+        } catch {
+          logger.warning("Serena inspector request failed", error: error)
+          guard let id = request.id else { return nil }
+          return .failure(id: id, error: .makeInternalError(String(describing: error)))
+        }
       }
     }
+  }
+}
+
+extension InspectorServer {
+  private func prepareForRun() {
+    bindState.withLock { state in
+      state.address = nil
+      state.failure = nil
+    }
+    resetConnections()
+  }
+
+  private func failBeforeBind(_ error: any Error) throws -> Never {
+    publishBindFailure(error)
+    resetConnections()
+    throw error
   }
 
   private func publishBoundAddress(_ address: SocketAddress) {
     let waiters: [CheckedContinuation<SocketAddress, any Error>] = bindState.withLock { state in
       state.address = address
+      state.failure = nil
       let pending = Array(state.waiters.values)
       state.waiters.removeAll()
       state.cancelledWaiters.removeAll()
@@ -376,6 +428,7 @@ extension InspectorServer {
 
   private func publishBindFailure(_ error: any Error) {
     let waiters: [CheckedContinuation<SocketAddress, any Error>] = bindState.withLock { state in
+      state.address = nil
       state.failure = error
       let pending = Array(state.waiters.values)
       state.waiters.removeAll()
@@ -387,43 +440,77 @@ extension InspectorServer {
     }
   }
 
-  private func clearBoundAddress() {
-    bindState.withLock { state in
+  private func resetStateForRestart(waiterError: any Error) {
+    resetConnections()
+    let waiters: [CheckedContinuation<SocketAddress, any Error>] = bindState.withLock { state in
       state.address = nil
+      state.failure = nil
+      let pending = Array(state.waiters.values)
+      state.waiters.removeAll()
+      state.cancelledWaiters.removeAll()
+      return pending
+    }
+    for waiter in waiters {
+      waiter.resume(throwing: waiterError)
     }
   }
 
-  private func registerClient(
-    channel: any Channel,
-    cancelInFlight: @escaping @Sendable () -> Void
-  ) -> Bool {
+  private func nextClientID() -> UInt64 {
+    connections.withLock { state in
+      let id = state.nextClientID
+      state.nextClientID &+= 1
+      return id
+    }
+  }
+
+  private func registerChannel(_ channel: any Channel) -> Bool {
     connections.withLock { state in
       guard !state.isShuttingDown else { return false }
-      state.clients[ObjectIdentifier(channel)] = ActiveClient(
-        channel: channel,
-        cancelInFlight: cancelInFlight
-      )
+      state.activeChannels[ObjectIdentifier(channel)] = channel
       return true
     }
   }
 
-  private func unregisterClient(channel: any Channel) {
+  private func unregisterChannel(_ channel: any Channel) {
     connections.withLock { state in
-      _ = state.clients.removeValue(forKey: ObjectIdentifier(channel))
+      _ = state.activeChannels.removeValue(forKey: ObjectIdentifier(channel))
     }
   }
 
-  private func closeAllActiveClients() {
-    let activeClients: [ActiveClient] = connections.withLock { state in
+  private func closeAllActiveChannels() {
+    let activeChannels: [any Channel] = connections.withLock { state in
       state.isShuttingDown = true
-      let current = Array(state.clients.values)
-      state.clients.removeAll()
+      let current = Array(state.activeChannels.values)
+      state.activeChannels.removeAll()
       return current
     }
-    for client in activeClients {
-      client.cancelInFlight()
-      client.channel.close(promise: nil)
+    for channel in activeChannels {
+      channel.close(promise: nil)
     }
+  }
+
+  private func resetConnections() {
+    let danglingChannels: [any Channel] = connections.withLock { state in
+      state.isShuttingDown = false
+      let current = Array(state.activeChannels.values)
+      state.activeChannels.removeAll()
+      return current
+    }
+    for channel in danglingChannels {
+      channel.close(promise: nil)
+    }
+  }
+
+  private static func describeClient(channel: any Channel, id: UInt64) -> String {
+    if let remote = channel.remoteAddress {
+      if let ip = remote.ipAddress, let port = remote.port {
+        return "\(ip):\(port)"
+      }
+      if let path = remote.pathname, !path.isEmpty {
+        return path
+      }
+    }
+    return "client-\(id)"
   }
 
   private func cleanupUnixSocketIfNeeded() {

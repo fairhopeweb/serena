@@ -1,6 +1,7 @@
 private import Logging
 internal import SerenaGPU
 internal import SerenaHost
+internal import SerenaInspector
 internal import ServiceLifecycle
 
 extension LiveWindowSession {
@@ -169,7 +170,11 @@ extension LiveWindowSession {
     do {
       try await context.driver.resizeWindowSurface(width: ws.pixelWidth, height: ws.pixelHeight)
     } catch {
-      context.logger.warning("Swapchain surface resize failed: \(error)")
+      context.logger.warning(
+        "Swapchain surface resize failed",
+        error: error,
+        metadata: ["pixel_width": "\(ws.pixelWidth)", "pixel_height": "\(ws.pixelHeight)"]
+      )
     }
   }
 
@@ -210,8 +215,7 @@ extension LiveWindowSession {
     callbackTask?.cancel()
     let teardownError = await Self.stopBackgroundAndTasks(
       background: background,
-      callbackTask: callbackTask,
-      signalTask: nil
+      callbackTask: callbackTask
     )
     // Tear down accessibility callbacks, adapter, and driver strictly BEFORE detaching
     // the GPU swapchain surface and closing the native OS window.
@@ -300,8 +304,7 @@ extension LiveWindowSession {
 
   internal static func stopBackgroundAndTasks(
     background: BackgroundRuntime?,
-    callbackTask: Task<Void, Never>?,
-    signalTask: Task<Void, Never>?
+    callbackTask: Task<Void, Never>?
   ) async -> (any Error)? {
     var teardownError: (any Error)?
     if let background {
@@ -316,9 +319,6 @@ extension LiveWindowSession {
     }
     if let callbackTask {
       await callbackTask.value
-    }
-    if let signalTask {
-      await signalTask.value
     }
     return teardownError
   }
@@ -372,5 +372,122 @@ extension LiveWindowSession {
     preNeedsPresent || batch.surfaceResized || batch.needsPresent || post.needsCommit
       || post.needsPresent || post.hasActiveAnimations || externalRedraw || windowRedraw
       || pendingReconfigureRetry
+  }
+
+  internal static func startBackgroundServices(
+    context: LoopContext,
+    wakeHandle: any WindowWakeHandle,
+    hasExternalCallbacks: Bool,
+    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil
+  ) async throws -> BackgroundRuntime {
+    var services: [any Service] = []
+    var inspectorServer: InspectorServer?
+
+    if let socketPath = context.config.inspectorSocketPath,
+      let baseTarget = context.driver.inspectorTarget
+    {
+      let driver = context.driver
+      let elapsedSeconds = context.elapsedSeconds
+      let wrappedTarget = WakeForwardingInspectorTarget(
+        wrapped: baseTarget,
+        wakeHandle: wakeHandle,
+        redrawFlag: context.redrawFlag,
+        prepareCapturePNG: {
+          try await driver.renderOffscreenSnapshotIfSurfaceAttached(at: elapsedSeconds())
+        },
+        hasUnobservedCommit: {
+          await driver.hasUnobservedCommit()
+        }
+      )
+      let server = InspectorServer(
+        transport: .unixDomainSocket(path: socketPath),
+        target: wrappedTarget,
+        logger: context.logger
+      )
+      inspectorServer = server
+      services.append(server)
+    }
+
+    if let hotTokensPath = context.config.hotTokensPath {
+      let loader = TokenPatchLoader(path: hotTokensPath)
+      let baseTheme = context.config.baseTheme ?? context.config.theme
+      let driver = context.driver
+      let redrawFlag = context.redrawFlag
+      let watcher = HotTokenWatcherService(tokenPath: hotTokensPath, logger: context.logger) {
+        if try await driver.applyHotTokens(loader: loader, baseTheme: baseTheme) {
+          redrawFlag.markNeeded()
+          wakeHandle.wake()
+        }
+      }
+      services.append(watcher)
+    }
+
+    services.append(LiveShutdownBridgeService(controller: context.controller))
+
+    let shutdownSignals = hasExternalCallbacks ? [] : LifecycleSignals.gracefulShutdown
+    let serviceGroup = withLogger(context.logger) { _ in
+      ServiceGroup(
+        services: services,
+        gracefulShutdownSignals: shutdownSignals
+      )
+    }
+    let groupTask = spawnServiceGroupTask(serviceGroup, logger: context.logger)
+    if let inspectorServer {
+      do {
+        _ = try await inspectorServer.waitUntilListening()
+      } catch {
+        await serviceGroup.triggerGracefulShutdown()
+        _ = try? await groupTask.value
+        throw error
+      }
+    }
+    onServiceGroupReady?(serviceGroup)
+    return BackgroundRuntime(
+      serviceGroup: serviceGroup, inspectorServer: inspectorServer, groupTask: groupTask
+    )
+  }
+
+  private nonisolated static func spawnServiceGroupTask(
+    _ serviceGroup: ServiceGroup,
+    logger: Logger
+  ) -> Task<Void, any Error> {
+    Task.detached(priority: .userInitiated) {
+      try await withLogger(logger) { _ in
+        try await serviceGroup.run()
+      }
+    }
+  }
+
+  internal nonisolated static func launchReadyCallbackIfNeeded(
+    controller: LiveWindowController,
+    inspectorSocketPath: String?,
+    background: BackgroundRuntime?,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
+    onReady: ReadyCallback?,
+    errorBox: LiveErrorBox
+  ) -> Task<Void, Never>? {
+    if let onInspectorReady, let server = background?.inspectorServer,
+      let group = background?.serviceGroup
+    {
+      return Task.detached(priority: .userInitiated) {
+        do {
+          try await onInspectorReady(server, group)
+        } catch {
+          errorBox.storeCallbackError(error)
+        }
+        controller.requestStop()
+      }
+    }
+    if let onReady {
+      return Task.detached(priority: .userInitiated) {
+        do {
+          try await onReady(controller, inspectorSocketPath)
+        } catch {
+          errorBox.storeCallbackError(error)
+          controller.requestStop()
+        }
+      }
+    }
+    return nil
   }
 }

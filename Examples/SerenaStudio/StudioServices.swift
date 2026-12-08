@@ -1,3 +1,4 @@
+import Logging
 import Subprocess
 
 #if canImport(System)
@@ -218,6 +219,7 @@ enum StudioGitService {
     arguments: [String],
     workingDirectory: FilePath
   ) async -> String? {
+    let commandSummary = arguments.joined(separator: " ")
     do {
       let result = try await Subprocess.run(
         .name("git"),
@@ -227,10 +229,28 @@ enum StudioGitService {
         error: .string(limit: Self.maxErrorBytes)
       )
       guard result.terminationStatus.isSuccess else {
+        Logger.current.debug(
+          "Studio git command exited non-zero",
+          metadata: [
+            "serena.component": "studio.git",
+            "command": "\(commandSummary)",
+            "workingDirectory": "\(workingDirectory)",
+            "status": "\(result.terminationStatus)",
+          ]
+        )
         return nil
       }
       return result.standardOutput
     } catch {
+      Logger.current.warning(
+        "Studio git command failed",
+        error: error,
+        metadata: [
+          "serena.component": "studio.git",
+          "command": "\(commandSummary)",
+          "workingDirectory": "\(workingDirectory)",
+        ]
+      )
       return nil
     }
   }

@@ -80,7 +80,10 @@ public enum SerenaBenchmarks {
 
   /// Benchmarks 1,000 spring-animated rounded rectangles plus analytic shadows ticked in
   /// `AnimationStore` and encoded into a pre-reserved `UniqueArray<GPUInstance>`.
-  public static func benchmarkThousandSpringQuads(samples: Int = 7) -> BenchmarkResult {
+  public static func benchmarkThousandSpringQuads(
+    samples: Int = 7,
+    warmup: Int = 2
+  ) -> BenchmarkResult {
     let quadCount = 1_000
     let dt = 1.0 / 120.0
     var store = makeThousandSpringStore(quadCount: quadCount)
@@ -93,7 +96,7 @@ public enum SerenaBenchmarks {
 
     let result = BenchmarkRunner.run(
       name: thousandSpringQuadsName,
-      warmup: 2,
+      warmup: warmup,
       samples: samples,
       budgetMs: thousandSpringQuadsBudgetMs
     ) {
@@ -134,22 +137,31 @@ public enum SerenaBenchmarks {
 
   /// Benchmarks 1,000,000-row `VirtualList` scroll jumps and commits via `SerenaAppHost`
   /// while ensuring `<= 40` rows are realized on every commit.
-  public static func benchmarkMillionRowVirtualList(samples: Int = 7) async -> BenchmarkResult {
-    let outcome = await runMillionRowVirtualListAudit(samples: samples)
+  public static func benchmarkMillionRowVirtualList(
+    samples: Int = 7,
+    warmup: Int = 2
+  ) async -> BenchmarkResult {
+    let outcome = await runMillionRowVirtualListAudit(samples: samples, warmup: warmup)
     return outcome.result
   }
 
   /// Benchmarks 1,000,000-row variable-height `List` (`ListController` + Fenwick
   /// `VariableHeightIndex`) O(log N) seeks and `commitAndRender` frames via `SerenaAppHost`,
   /// verifying `<= 40` realized rows and 0 `@AppActor` commits during intra-window 120 Hz scroll.
-  public static func benchmarkMillionRowVariableList(samples: Int = 15) async -> BenchmarkResult {
-    let outcome = await Self.runMillionRowVariableListAudit(samples: samples)
+  public static func benchmarkMillionRowVariableList(
+    samples: Int = 15,
+    warmup: Int = 2
+  ) async -> BenchmarkResult {
+    let outcome = await Self.runMillionRowVariableListAudit(samples: samples, warmup: warmup)
     return outcome.result
   }
 
   /// Benchmarks constructing a fresh `SerenaGPUBackend` (`.automatic` hardware GPU when
   /// available, `SerenaRef` fallback otherwise) and submitting a 64-primitive UI frame.
-  public static func benchmarkColdFirstFrame(samples: Int = 7) -> BenchmarkResult {
+  public static func benchmarkColdFirstFrame(
+    samples: Int = 7,
+    warmup: Int = 1
+  ) -> BenchmarkResult {
     let width = 640
     let height = 480
     let clearColor = Color.srgb(red: 0.07, green: 0.08, blue: 0.11).simd
@@ -160,7 +172,7 @@ public enum SerenaBenchmarks {
 
     let result = BenchmarkRunner.run(
       name: coldFirstFrameName,
-      warmup: 1,
+      warmup: warmup,
       samples: samples,
       budgetMs: coldFirstFrameBudgetMs
     ) {
@@ -191,14 +203,17 @@ public enum SerenaBenchmarks {
   }
 
   /// Benchmarks pure-Swift `LayoutStore` solving a full 1,000-node nested Flexbox + Grid tree.
-  public static func benchmarkLayoutSolve1000Nodes(samples: Int = 7) -> BenchmarkResult {
+  public static func benchmarkLayoutSolve1000Nodes(
+    samples: Int = 7,
+    warmup: Int = 2
+  ) -> BenchmarkResult {
     var tree = makeThousandNodeLayoutTree()
     var iteration = 0
     var checksum: UInt64 = 0
 
     let result = BenchmarkRunner.run(
       name: layoutSolve1000NodesName,
-      warmup: 2,
+      warmup: warmup,
       samples: samples,
       budgetMs: nil
     ) {
@@ -232,29 +247,43 @@ public enum SerenaBenchmarks {
   /// and returns their latency summaries with live process RSS.
   public static func runAll(
     samples: Int = 7,
+    warmup: Int? = nil,
     filter: String? = nil
   ) async -> [BenchmarkResult] {
     var results: [BenchmarkResult] = []
     results.reserveCapacity(5)
+    let defaultWarmup = warmup.map { max($0, 0) }
 
     if matchesFilter(thousandSpringQuadsName, filter: filter) {
-      results.append(benchmarkThousandSpringQuads(samples: samples))
+      results.append(
+        benchmarkThousandSpringQuads(samples: samples, warmup: defaultWarmup ?? 2)
+      )
     }
     if matchesFilter(millionRowVirtualListName, filter: filter) {
-      results.append(await benchmarkMillionRowVirtualList(samples: samples))
+      results.append(
+        await benchmarkMillionRowVirtualList(samples: samples, warmup: defaultWarmup ?? 2)
+      )
     }
     if matchesFilter(millionRowVariableListName, filter: filter) {
-      results.append(await Self.benchmarkMillionRowVariableList(samples: samples))
+      results.append(
+        await Self.benchmarkMillionRowVariableList(samples: samples, warmup: defaultWarmup ?? 2)
+      )
     }
     if matchesFilter(coldFirstFrameName, filter: filter) {
-      results.append(benchmarkColdFirstFrame(samples: samples))
+      results.append(
+        benchmarkColdFirstFrame(samples: samples, warmup: defaultWarmup ?? 1)
+      )
     }
     if matchesFilter(layoutSolve1000NodesName, filter: filter) {
-      results.append(benchmarkLayoutSolve1000Nodes(samples: samples))
+      results.append(
+        benchmarkLayoutSolve1000Nodes(samples: samples, warmup: defaultWarmup ?? 2)
+      )
     }
     return results
   }
+}
 
+extension SerenaBenchmarks {
   internal static func matchesFilter(_ name: String, filter: String?) -> Bool {
     guard let filter, !filter.isEmpty else {
       return true

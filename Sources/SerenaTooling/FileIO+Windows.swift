@@ -1,4 +1,5 @@
 #if os(Windows)
+  private import SerenaCore
   private import WinSDK
 
   extension POSIXFileIO {
@@ -111,21 +112,6 @@
       }
     }
 
-    internal static func windowsEnvironmentVariable(_ name: String) -> String? {
-      name.withCString(encodedAs: UTF16.self) { wideName in
-        let required = unsafe GetEnvironmentVariableW(wideName, nil, 0)
-        guard required > 0 else { return nil }
-        var buffer = [WCHAR](repeating: 0, count: Int(required))
-        let written = buffer.withUnsafeMutableBufferPointer { buf in
-          guard let base = buf.baseAddress else { return DWORD(0) }
-          return unsafe GetEnvironmentVariableW(wideName, base, DWORD(buf.count))
-        }
-        guard written < DWORD(buffer.count) else { return nil }
-        if written == 0 && GetLastError() != 0 { return nil }
-        return String(decoding: buffer[0..<Int(written)], as: UTF16.self)
-      }
-    }
-
     internal static func windowsCurrentProcessID() -> Int32 {
       Int32(truncatingIfNeeded: GetCurrentProcessId())
     }
@@ -143,8 +129,8 @@
         }
         return path
       }
-      return Self.windowsEnvironmentVariable("TEMP")
-        ?? Self.windowsEnvironmentVariable("TMP")
+      return SerenaConfiguration.environmentVariable("TEMP")
+        ?? SerenaConfiguration.environmentVariable("TMP")
         ?? "."
     }
   }

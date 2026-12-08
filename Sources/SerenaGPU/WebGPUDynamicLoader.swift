@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 #if canImport(CSerenaWGPUBridge)
   internal import CSerenaWGPUBridge
 #endif
@@ -10,8 +12,6 @@
   private import Musl
 #elseif canImport(Android)
   private import Android
-#elseif os(Windows)
-  private import WinSDK
 #endif
 
 /// Active execution backend powering `SerenaGPUBackend`.
@@ -292,35 +292,6 @@ package enum WebGPUDynamicLoader {
     #endif
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    internal static func envString(_ name: String) -> String? {
-      name.withCString { cName in
-        guard let ptr = unsafe getenv(cName) else { return nil }
-        return unsafe String(cString: ptr)
-      }
-    }
-  #elseif os(Windows)
-    internal static func envString(_ name: String) -> String? {
-      guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
-      return name.withCString(encodedAs: UTF16.self) { wideName in
-        let required = unsafe GetEnvironmentVariableW(wideName, nil, 0)
-        guard required > 0 else { return nil }
-        var buffer = [WCHAR](repeating: 0, count: Int(required))
-        let written = buffer.withUnsafeMutableBufferPointer { buf in
-          guard let base = buf.baseAddress else { return DWORD(0) }
-          return unsafe GetEnvironmentVariableW(wideName, base, DWORD(buf.count))
-        }
-        guard written < DWORD(buffer.count) else { return nil }
-        if written == 0 && GetLastError() != 0 { return nil }
-        return String(decoding: buffer[0..<Int(written)], as: UTF16.self)
-      }
-    }
-  #else
-    internal static func envString(_ name: String) -> String? {
-      nil
-    }
-  #endif
-
   private static func openTrackingCandidates(
     searchPaths: [String],
     includeDefaultCandidates: Bool,
@@ -338,7 +309,9 @@ package enum WebGPUDynamicLoader {
     // Tier 1: Explicit SERENA_WEBGPU_LIB override (when includeDefaultCandidates) or searchPaths.
     let explicit = buildExplicitCandidates(
       searchPaths: searchPaths,
-      envOverride: includeDefaultCandidates ? envString("SERENA_WEBGPU_LIB") : nil
+      envOverride: includeDefaultCandidates
+        ? SerenaConfiguration.environmentVariable("SERENA_WEBGPU_LIB")
+        : nil
     )
     if let loaded = openFirstDynamic(candidates: explicit, recordCandidate: recordCandidate) {
       return loaded

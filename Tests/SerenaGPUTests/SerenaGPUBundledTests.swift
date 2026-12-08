@@ -12,7 +12,7 @@ struct SerenaGPUBundledTests {
   }
 
   static var hasNoWebGPUEnvOverride: Bool {
-    let env = WebGPUDynamicLoader.envString("SERENA_WEBGPU_LIB")
+    let env = SerenaConfiguration.environmentVariable("SERENA_WEBGPU_LIB")
     return env == nil || env?.isEmpty == true
   }
 
