@@ -80,7 +80,10 @@ package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
     return StructuralPath(rawHash: h)
   }
 
-  /// Mixes a dynamic `Hashable` item identifier (e.g. `ForEach` element ID) deterministically.
+  /// Mixes a dynamic `Hashable` item identifier (e.g. `ForEach` element ID) into the path.
+  ///
+  /// `String`, `Int`, and `UInt64` keys use deterministic FNV-1a hashing; other `Hashable` types
+  /// mix `ObjectIdentifier` and `Hasher`, which are process-local for the lifetime of the run.
   package func child<ID: Hashable>(id: ID) -> StructuralPath {
     if let stringID = id as? String {
       return child(key: stringID)
@@ -91,12 +94,26 @@ package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
     if let uintID = id as? UInt64 {
       return child(tag: 0x04, value: uintID)
     }
-    return child(key: String(describing: id))
+    let dynamicType: Any.Type =
+      if ID.self == AnyHashable.self, let anyHashable = (id as Any) as? AnyHashable {
+        type(of: anyHashable.base)
+      } else {
+        type(of: id)
+      }
+    let typeBits = UInt64(UInt(bitPattern: ObjectIdentifier(dynamicType)))
+    var hasher = Hasher()
+    id.hash(into: &hasher)
+    let digest = UInt64(bitPattern: Int64(hasher.finalize()))
+    var h = mixByte(hash, 0x06)
+    h = mixUInt64(h, typeBits)
+    h = mixUInt64(h, digest)
+    return StructuralPath(rawHash: h)
   }
 
-  /// Mixes a concrete Swift view type discriminator into the path.
+  /// Mixes a concrete Swift view type discriminator (`ObjectIdentifier`, process-local) into the
+  /// path without heap allocation.
   package func child<T>(type: T.Type) -> StructuralPath {
-    child(key: String(reflecting: type))
+    child(tag: 0x05, value: UInt64(UInt(bitPattern: ObjectIdentifier(type))))
   }
 
   /// Stable `NodeID` derived directly from this structural path (guaranteed non-zero).
@@ -123,8 +140,8 @@ package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
 ///
 /// The wrapped closure is evaluated lazily inside `withObservationTracking(options: .didSet)`.
 /// While none of the `@Observable` properties read during that evaluation have changed (and the
-/// `UIEnvironment` is unchanged), `SerenaAppHost` reuses the cached lowered subtree without
-/// re-evaluating `content` or its descendant `View.body` properties.
+/// `EnvironmentValues` keys read by this subtree are unchanged), `SerenaAppHost` reuses the cached
+/// lowered subtree without re-evaluating `content` or its descendant `View.body` properties.
 public struct ObservedSubtree<Content: View>: PrimitiveView, ViewLowerable {
   public let id: String?
   public let provenance: SourceProvenance
@@ -148,7 +165,9 @@ public struct ObservedSubtree<Content: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let slotPath = id.map { path.child(key: "observed:\($0)") } ?? path.child(tag: 0x0A, value: 1)
+    let basePath = session.resolvePath(path, key: overlayPatch?.id)
+    let slotPath =
+      id.map { basePath.child(key: "observed:\($0)") } ?? basePath.child(tag: 0x0A, value: 1)
     let nodes = session.lowerObservedSubtree(
       slotPath: slotPath,
       debugID: id,

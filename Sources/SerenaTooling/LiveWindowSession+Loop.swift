@@ -1,267 +1,502 @@
-private import Logging
+internal import SerenaA11y
 internal import SerenaGPU
 internal import SerenaHost
-internal import SerenaInspector
-internal import ServiceLifecycle
+internal import SerenaLayout
+private import Synchronization
+
+/// Compact shell-control state read in O(1) on OS Thread 0 without actor hops or task spawns.
+internal struct ShellControlSnapshot: Sendable, Equatable {
+  var revision: UInt64 = 0
+  var activeTextInputRect: LayoutRect?
+  var activeCursorStyle: CursorStyle = .default
+  var isCloseRequested: Bool = false
+  var hasSurfacePaused: Bool = false
+  var pendingReconfigure: Bool = false
+  var reconfigureRetryCount: Int = 0
+}
+
+internal struct ShellWindowGeometry: Sendable {
+  let pixelWidth: Int
+  let pixelHeight: Int
+  let scaleFactor: Float
+  let isWindowOpen: Bool
+  let hasSurfacePaused: Bool
+}
+
+internal struct PresentRecordOutcome: Sendable {
+  let hitMaxFrames: Bool
+  let shouldRetryReconfigure: Bool
+  let retryCount: Int
+}
+
+/// Thread-safe O(1) snapshot store bridging OS Thread 0 shell controls, `@AppActor` state,
+/// `@RenderActor` surface status, and session telemetry. All wake signals run outside the mutex.
+internal final class ShellControlStore: Sendable {
+  private struct Storage: Sendable {
+    var snapshot = ShellControlSnapshot()
+    var pendingSemanticTree: SemanticTree?
+    var framesPresented: Int = 0
+    var idleWaits: Int = 0
+    var eventsDispatched: Int = 0
+    var a11yUpdatesSubmitted: Int = 0
+    var a11yActionsDispatched: Int = 0
+    var pixelWidth: Int
+    var pixelHeight: Int
+    var scaleFactor: Float
+    var isWindowOpen: Bool
+  }
+
+  private let storage: Mutex<Storage>
+  private let wakeHandle: any WindowWakeHandle
+
+  internal init(initialWindowState: WindowState, wakeHandle: any WindowWakeHandle) {
+    var initial = Storage(
+      pixelWidth: initialWindowState.pixelWidth,
+      pixelHeight: initialWindowState.pixelHeight,
+      scaleFactor: initialWindowState.scaleFactor,
+      isWindowOpen: initialWindowState.isOpen
+    )
+    initial.snapshot.hasSurfacePaused = LiveWindowSession.isSurfacePaused(initialWindowState)
+    self.storage = Mutex(initial)
+    self.wakeHandle = wakeHandle
+  }
+
+  internal var framesPresented: Int { storage.withLock { $0.framesPresented } }
+  internal var isCloseRequested: Bool { storage.withLock { $0.snapshot.isCloseRequested } }
+
+  internal func geometrySnapshot() -> ShellWindowGeometry {
+    storage.withLock { current in
+      ShellWindowGeometry(
+        pixelWidth: current.pixelWidth,
+        pixelHeight: current.pixelHeight,
+        scaleFactor: current.scaleFactor,
+        isWindowOpen: current.isWindowOpen,
+        hasSurfacePaused: current.snapshot.hasSurfacePaused
+      )
+    }
+  }
+
+  /// Updates window geometry and open state from Thread 0; returns `true` if previously paused.
+  @discardableResult
+  internal func updateWindowGeometry(_ ws: WindowState) -> Bool {
+    let paused = LiveWindowSession.isSurfacePaused(ws)
+    return storage.withLock { current in
+      let wasPaused = current.snapshot.hasSurfacePaused
+      current.pixelWidth = ws.pixelWidth
+      current.pixelHeight = ws.pixelHeight
+      current.scaleFactor = ws.scaleFactor
+      current.isWindowOpen = ws.isOpen
+      current.snapshot.hasSurfacePaused = paused
+      return wasPaused
+    }
+  }
+
+  internal func publishAppControls(
+    textInputRect: LayoutRect?,
+    cursorStyle: CursorStyle,
+    closeRequested: Bool,
+    semanticTree: SemanticTree?
+  ) {
+    let shouldWake = storage.withLock { current -> Bool in
+      var changed = false
+      if current.snapshot.activeTextInputRect != textInputRect {
+        current.snapshot.activeTextInputRect = textInputRect
+        changed = true
+      }
+      if current.snapshot.activeCursorStyle != cursorStyle {
+        current.snapshot.activeCursorStyle = cursorStyle
+        changed = true
+      }
+      if closeRequested && !current.snapshot.isCloseRequested {
+        current.snapshot.isCloseRequested = true
+        changed = true
+      }
+      if let tree = semanticTree {
+        current.pendingSemanticTree = tree
+        changed = true
+      }
+      if changed { current.snapshot.revision &+= 1 }
+      return changed
+    }
+    if shouldWake { wakeHandle.wake() }
+  }
+
+  internal func markCloseRequested() {
+    let shouldWake = storage.withLock { current -> Bool in
+      guard !current.snapshot.isCloseRequested else { return false }
+      current.snapshot.isCloseRequested = true
+      current.snapshot.revision &+= 1
+      return true
+    }
+    if shouldWake { wakeHandle.wake() }
+  }
+
+  internal func takeShellUpdate() -> (snapshot: ShellControlSnapshot, tree: SemanticTree?) {
+    storage.withLock { current in
+      let tree = current.pendingSemanticTree
+      current.pendingSemanticTree = nil
+      return (current.snapshot, tree)
+    }
+  }
+
+  internal func clearPendingReconfigure() {
+    storage.withLock { $0.snapshot.pendingReconfigure = false }
+  }
+
+  internal func resetReconfigureRetries() {
+    storage.withLock { current in
+      current.snapshot.reconfigureRetryCount = 0
+      current.snapshot.pendingReconfigure = false
+    }
+  }
+
+  internal func recordPresentStatus(
+    _ status: SurfaceFrameStatus,
+    usedHardwareSurface: Bool,
+    maxFrames: Int?
+  ) -> PresentRecordOutcome {
+    let result = storage.withLock { current -> (PresentRecordOutcome, Bool) in
+      switch status {
+      case .presented, .suboptimalPresented:
+        current.framesPresented += 1
+        current.snapshot.reconfigureRetryCount = 0
+        current.snapshot.pendingReconfigure = false
+        let hitMax = maxFrames.map { current.framesPresented >= $0 } ?? false
+        return (
+          PresentRecordOutcome(hitMaxFrames: hitMax, shouldRetryReconfigure: false, retryCount: 0),
+          false
+        )
+      case .skippedOccluded:
+        current.snapshot.reconfigureRetryCount = 0
+        current.snapshot.pendingReconfigure = false
+        return (
+          PresentRecordOutcome(hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0),
+          false
+        )
+      case .needsReconfigure:
+        guard usedHardwareSurface,
+          current.snapshot.reconfigureRetryCount
+            < LiveWindowSession.maxConsecutiveReconfigureRetries
+        else {
+          current.snapshot.pendingReconfigure = false
+          return (
+            PresentRecordOutcome(hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0),
+            false
+          )
+        }
+        current.snapshot.reconfigureRetryCount += 1
+        current.snapshot.pendingReconfigure = true
+        current.snapshot.revision &+= 1
+        return (
+          PresentRecordOutcome(
+            hitMaxFrames: false,
+            shouldRetryReconfigure: true,
+            retryCount: current.snapshot.reconfigureRetryCount
+          ),
+          true
+        )
+      }
+    }
+    if result.1 { wakeHandle.wake() }
+    return result.0
+  }
+
+  internal func incrementIdleWaits() { storage.withLock { $0.idleWaits += 1 } }
+  internal func addEventsDispatched(_ count: Int) {
+    storage.withLock { $0.eventsDispatched += count }
+  }
+  internal func incrementA11yUpdatesSubmitted() {
+    storage.withLock { $0.a11yUpdatesSubmitted += 1 }
+  }
+  internal func addA11yActionsDispatched(_ count: Int) {
+    storage.withLock { $0.a11yActionsDispatched += count }
+  }
+
+  internal func makeStats(usedHardwareSurface: Bool, videoDriver: String) -> LiveWindowStats {
+    storage.withLock { current in
+      LiveWindowStats(
+        framesPresented: current.framesPresented,
+        idleWaits: current.idleWaits,
+        eventsDispatched: current.eventsDispatched,
+        usedHardwareSurface: usedHardwareSurface,
+        videoDriver: videoDriver,
+        a11yUpdatesSubmitted: current.a11yUpdatesSubmitted,
+        a11yActionsDispatched: current.a11yActionsDispatched
+      )
+    }
+  }
+}
+
+internal protocol CoalescingPayload: Sendable {
+  init()
+  var isEmpty: Bool { get }
+}
+
+/// Lock-free-signal coalescing channel backed by a single `bufferingNewest(1)` `AsyncStream<Void>`.
+/// Yields strictly outside its internal mutex so lock inversion and lost wakeups are impossible.
+internal final class CoalescingSignalChannel<Payload: CoalescingPayload>: Sendable {
+  private struct State: Sendable {
+    var pending = Payload()
+    var hasPendingSignal: Bool = false
+    var isFinished: Bool = false
+  }
+
+  private let state = Mutex(State())
+  internal let signals: AsyncStream<Void>
+  private let continuation: AsyncStream<Void>.Continuation
+
+  internal init() {
+    let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    self.signals = stream
+    self.continuation = continuation
+  }
+
+  internal var hasPendingWork: Bool {
+    state.withLock { !$0.isFinished && !$0.pending.isEmpty }
+  }
+
+  internal func update(_ body: (inout Payload) -> Void) {
+    let shouldYield = state.withLock { current -> Bool in
+      guard !current.isFinished else { return false }
+      body(&current.pending)
+      if current.hasPendingSignal { return false }
+      current.hasPendingSignal = true
+      return true
+    }
+    if shouldYield {
+      continuation.yield(())
+    }
+  }
+
+  internal func drainPending() -> Payload? {
+    state.withLock { current in
+      current.hasPendingSignal = false
+      guard !current.pending.isEmpty else { return nil }
+      var drained = Payload()
+      swap(&drained, &current.pending)
+      return drained
+    }
+  }
+
+  internal func finish() {
+    let shouldFinish = state.withLock { current -> Bool in
+      guard !current.isFinished else { return false }
+      current.isFinished = true
+      return true
+    }
+    if shouldFinish {
+      continuation.finish()
+    }
+  }
+}
+
+/// Coalesced work batch delivered from Thread 0 and background producers to `@AppActor`.
+internal struct AppWorkBatch: CoalescingPayload {
+  var events: [HostEvent] = []
+  var dirtyObserved: Bool = false
+  var a11yActionsPending: Bool = false
+  var externalMutation: Bool = false
+  var virtualScrollSyncNeeded: Bool = false
+  var windowUnpaused: Bool = false
+
+  var isEmpty: Bool {
+    events.isEmpty && !dirtyObserved && !a11yActionsPending && !externalMutation
+      && !virtualScrollSyncNeeded && !windowUnpaused
+  }
+}
+
+internal typealias AppWorkChannel = CoalescingSignalChannel<AppWorkBatch>
+
+extension AppWorkChannel {
+  internal func pushEvents(_ events: [HostEvent]) {
+    guard !events.isEmpty else { return }
+    update { $0.events.append(contentsOf: events) }
+  }
+  internal func signalDirty() { update { $0.dirtyObserved = true } }
+  internal func signalA11yActions() { update { $0.a11yActionsPending = true } }
+  internal func signalExternalMutation() { update { $0.externalMutation = true } }
+  internal func signalVirtualScrollSync() { update { $0.virtualScrollSyncNeeded = true } }
+  internal func signalWindowUnpaused() { update { $0.windowUnpaused = true } }
+}
+
+/// Coalesced presentation and resize triggers delivered to the `@RenderActor` pacing task.
+internal struct RenderTrigger: CoalescingPayload {
+  var presentRequested: Bool = false
+  var liveValueChanged: Bool = false
+  var pendingResize: (width: Int, height: Int)?
+  var clearReconfigureRetry: Bool = false
+
+  var isEmpty: Bool {
+    !presentRequested && !liveValueChanged && pendingResize == nil && !clearReconfigureRetry
+  }
+}
+
+internal typealias RenderSignalChannel = CoalescingSignalChannel<RenderTrigger>
+
+extension RenderSignalChannel {
+  internal func requestPresent() { update { $0.presentRequested = true } }
+  internal func signalLiveValueChanged() { update { $0.liveValueChanged = true } }
+
+  internal func requestResizeAndPresent(
+    width: Int,
+    height: Int,
+    clearReconfigureRetry: Bool
+  ) {
+    update { trigger in
+      trigger.pendingResize = (width, height)
+      trigger.presentRequested = true
+      if clearReconfigureRetry { trigger.clearReconfigureRetry = true }
+    }
+  }
+}
+
+internal struct ChannelWakeHandle: WindowWakeHandle, Sendable {
+  let onWake: @Sendable () -> Void
+  func wake() { onWake() }
+}
 
 extension LiveWindowSession {
-  internal static let idleWaitSliceMilliseconds: Int32 = 50
   internal static let offscreenAnimationPaceMilliseconds: Int32 = 8
   private static let reconfigureRetryBaseMilliseconds: Int32 = 16
   private static let maxReconfigureRetryMilliseconds: Int32 = 64
   internal static let maxConsecutiveReconfigureRetries = 8
 
-  @MainActor
-  internal static func runEventLoop(
-    context: LoopContext,
-    counters: inout LoopCounters,
-    shellSync: inout ShellSyncState
-  ) async throws {
-    while !shouldStop(context: context, framesPresented: counters.framesPresented) {
-      await Self.drainAccessibilityActions(context: context, counters: &counters)
-      let readiness = await context.driver.queryReadiness()
-      if readiness.isCloseRequested { break }
-      let preSurfacePaused = isSurfacePaused(context.window.windowState)
-      let preExternal = preSurfacePaused ? false : context.redrawFlag.consume()
-      let preWindow = preSurfacePaused ? false : context.window.windowState.needsRedraw
-      let preA11y = context.a11yBridge?.hasPendingActions ?? false
-      let immediateDrain =
-        readiness.needsCommit || readiness.needsPresent || preExternal || preWindow
-      let needsPresent =
-        !preSurfacePaused
-        && (immediateDrain || readiness.hasActiveAnimations || counters.pendingReconfigureRetry)
-
-      let events = await pumpEvents(
-        context: context,
-        needsPresent: needsPresent,
-        immediateDrain: immediateDrain,
-        hasPendingA11yActions: preA11y,
-        counters: &counters
-      )
-      var batch = LiveBatchOutcome.empty
-      if !events.isEmpty {
-        counters.eventsDispatched += events.count
-        batch = try await context.driver.dispatchBatch(
-          events,
-          elapsedSeconds: context.elapsedSeconds
-        )
-        if batch.closeRequested { break }
-        if batch.surfaceResized {
-          counters.reconfigureRetryCount = 0
-          counters.pendingReconfigureRetry = false
-          if context.usedHardwareSurface {
-            await resizeSurfaceIfValid(context: context)
-          }
-        }
-      }
-
-      if shouldStop(context: context, framesPresented: counters.framesPresented) { break }
-      await Self.drainAccessibilityActions(context: context, counters: &counters)
-      if isSurfacePaused(context.window.windowState) {
-        await syncShellControls(window: context.window, driver: context.driver, state: &shellSync)
-        continue
-      }
-
-      let post = await context.driver.queryReadiness()
-      if post.isCloseRequested { break }
-      let postExternal = context.redrawFlag.consume()
-      let postWindow = context.window.windowState.needsRedraw
-      if Self.shouldPresentFrame(
-        preNeedsPresent: needsPresent,
-        batch: batch,
-        post: post,
-        externalRedraw: postExternal,
-        windowRedraw: postWindow,
-        pendingReconfigureRetry: counters.pendingReconfigureRetry
-      ) {
-        try await presentOneFrame(
-          context: context,
-          timestamp: context.elapsedSeconds(),
-          counters: &counters
-        )
-        if !shouldStop(context: context, framesPresented: counters.framesPresented) {
-          await Self.drainAccessibilityActions(context: context, counters: &counters)
-        }
-      }
-      await syncShellControls(window: context.window, driver: context.driver, state: &shellSync)
-    }
-  }
-
-  @MainActor
-  internal static func pumpEvents(
-    context: LoopContext,
-    needsPresent: Bool,
-    immediateDrain: Bool,
-    hasPendingA11yActions: Bool,
-    counters: inout LoopCounters
-  ) async -> [HostEvent] {
-    if needsPresent || hasPendingA11yActions {
-      if immediateDrain || hasPendingA11yActions {
-        return context.window.pollEvents()
-      }
-      if counters.pendingReconfigureRetry {
-        let delay = Self.reconfigureRetryDelayMilliseconds(
-          retryCount: counters.reconfigureRetryCount)
-        let events = context.window.waitEvents(timeoutMilliseconds: delay)
-        if events.isEmpty { await Task.yield() }
-        return events
-      }
-      let mode = context.config.presentMode
-      let fifoPaced = context.usedHardwareSurface && (mode == .fifo || mode == .fifoRelaxed)
-      if fifoPaced {
-        return context.window.pollEvents()
-      }
-      let events = context.window.waitEvents(
-        timeoutMilliseconds: Self.offscreenAnimationPaceMilliseconds
-      )
-      if events.isEmpty { await Task.yield() }
-      return events
-    }
-    if shouldStop(context: context, framesPresented: counters.framesPresented) {
-      return []
-    }
-    counters.idleWaits += 1
-    let events = context.window.waitEvents(timeoutMilliseconds: Self.idleWaitSliceMilliseconds)
-    if events.isEmpty {
-      await Task.yield()
-    }
-    return events
-  }
-
-  @MainActor
-  internal static func presentOneFrame(
-    context: LoopContext,
-    timestamp: Double,
-    counters: inout LoopCounters
-  ) async throws {
-    let ws = context.window.windowState
-    guard !isSurfacePaused(ws) else { return }
-    let marker = HostFramebuffer(
-      width: 0,
-      height: 0,
-      bytes: [],
-      scaleFactor: ws.scaleFactor,
-      timestamp: timestamp
-    )
-    let outcome = try await context.driver.presentFrame(
-      at: timestamp,
-      collectSemanticTree: context.a11yBridge != nil
-    )
-    context.window.present(framebuffer: marker)
-    Self.submitAccessibilityTreeIfNeeded(
-      outcome.committedSemanticTree,
-      context: context,
-      counters: &counters
-    )
-    let needsResize = Self.recordPresentStatus(
-      outcome.status,
-      usedHardwareSurface: context.usedHardwareSurface,
-      counters: &counters
-    )
-    if needsResize {
-      await resizeSurfaceIfValid(context: context)
-    }
-  }
-
-  @MainActor
-  internal static func resizeSurfaceIfValid(context: LoopContext) async {
-    let ws = context.window.windowState
-    guard !isSurfacePaused(ws) else { return }
-    do {
-      try await context.driver.resizeWindowSurface(width: ws.pixelWidth, height: ws.pixelHeight)
-    } catch {
-      context.logger.warning(
-        "Swapchain surface resize failed",
-        error: error,
-        metadata: ["pixel_width": "\(ws.pixelWidth)", "pixel_height": "\(ws.pixelHeight)"]
-      )
-    }
-  }
-
-  @MainActor
-  internal static func syncShellControls(
-    window: any LiveWindowHost,
-    driver: any LiveAppHostDriver,
-    state: inout ShellSyncState
-  ) async {
-    let controls = await driver.queryShellControls()
-    Self.applyShellControls(controls, to: window, state: &state)
-  }
-
-  @MainActor
-  internal static func shouldStop(
-    context: LoopContext,
-    framesPresented: Int
-  ) -> Bool {
-    if Task.isCancelled {
-      return true
-    }
-    return Self.shouldStopOnMainThread(context: context, framesPresented: framesPresented)
-  }
-
-  @MainActor
-  internal static func performOrderedTeardown(
-    background: BackgroundRuntime?,
-    callbackTask: Task<Void, Never>?,
-    callbackErrorBox: LiveErrorBox,
-    driver: any LiveAppHostDriver,
-    controller: LiveWindowController,
-    a11yBridge: LiveAccessibilityBridge?,
-    window: any LiveWindowHost,
-    isTextInputActive: Bool
-  ) async -> (any Error)? {
-    // Fence callback error recording BEFORE cancelling callback or stopping server/UDS.
-    callbackErrorBox.markTeardownStarted()
-    callbackTask?.cancel()
-    let teardownError = await Self.stopBackgroundAndTasks(
-      background: background,
-      callbackTask: callbackTask
-    )
-    // Tear down accessibility callbacks, adapter, and driver strictly BEFORE detaching
-    // the GPU swapchain surface and closing the native OS window.
-    a11yBridge?.teardown()
-    await Self.detachHostBeforeWindowClose(driver: driver, controller: controller)
-    Self.finishWindowClose(window: window, isTextInputActive: isTextInputActive)
-    return teardownError
-  }
-}
-
-extension LiveWindowSession {
   internal static func reconfigureRetryDelayMilliseconds(retryCount: Int) -> Int32 {
     let step = Int32(max(retryCount, 1))
     return min(Self.reconfigureRetryBaseMilliseconds * step, Self.maxReconfigureRetryMilliseconds)
   }
 
-  /// Updates loop counters for a presented frame status; returns `true` when the caller should
-  /// resize the hardware swapchain surface.
-  internal static func recordPresentStatus(
-    _ status: SurfaceFrameStatus,
-    usedHardwareSurface: Bool,
-    counters: inout LoopCounters
-  ) -> Bool {
-    switch status {
-    case .presented, .suboptimalPresented:
-      counters.framesPresented += 1
-      counters.reconfigureRetryCount = 0
-      counters.pendingReconfigureRetry = false
-      return false
-    case .skippedOccluded:
-      counters.reconfigureRetryCount = 0
-      counters.pendingReconfigureRetry = false
-      return false
-    case .needsReconfigure:
-      if usedHardwareSurface {
-        if counters.reconfigureRetryCount < Self.maxConsecutiveReconfigureRetries {
-          counters.reconfigureRetryCount += 1
-          counters.pendingReconfigureRetry = true
-        } else {
-          counters.pendingReconfigureRetry = false
-        }
-        return true
-      }
-      counters.pendingReconfigureRetry = false
-      return false
+  internal static func isSurfacePaused(_ ws: WindowState) -> Bool {
+    ws.pixelWidth < 1 || ws.pixelHeight < 1
+  }
+
+  internal static func shouldStopSession(context: LoopContext) -> Bool {
+    if context.controller.isStopRequested || context.shellControls.isCloseRequested {
+      return true
     }
+    if let maxFrames = context.config.maxFrames,
+      context.shellControls.framesPresented >= maxFrames
+    {
+      return true
+    }
+    if let maxDuration = context.config.maxDurationSeconds,
+      context.elapsedSeconds() >= maxDuration
+    {
+      return true
+    }
+    return !context.window.windowState.isOpen
+  }
+
+  /// Unified OS Thread 0 / dedicated-pump event loop. Reads shell controls in O(1) from
+  /// `ShellControlStore`, streams non-empty `[HostEvent]` batches to `@AppActor` without blocking,
+  /// and parks indefinitely in `waitEvents(timeoutMilliseconds: -1)` when idle.
+  internal static func runShellPumpLoop(
+    context: LoopContext,
+    shellSync: inout ShellSyncState
+  ) {
+    var lastAppliedRevision: UInt64 = 0
+    var lastForwardedWindowRedraw = false
+
+    _ = Self.applyPendingShellUpdates(
+      context: context, shellSync: &shellSync, lastAppliedRevision: &lastAppliedRevision
+    )
+
+    while !Self.shouldStopSession(context: context) {
+      let snapshot = Self.applyPendingShellUpdates(
+        context: context, shellSync: &shellSync, lastAppliedRevision: &lastAppliedRevision
+      )
+      if snapshot.isCloseRequested || Self.shouldStopSession(context: context) {
+        break
+      }
+      Self.forwardPendingReconfigureIfNeeded(snapshot: snapshot, context: context)
+      guard let timeoutMs = Self.resolveWaitTimeout(context: context) else {
+        context.controller.requestStop()
+        break
+      }
+      context.shellControls.incrementIdleWaits()
+      let events = context.window.waitEvents(timeoutMilliseconds: timeoutMs)
+      Self.forwardPumpedEventsAndState(
+        events: events,
+        context: context,
+        lastForwardedWindowRedraw: &lastForwardedWindowRedraw
+      )
+    }
+
+    _ = Self.applyPendingShellUpdates(
+      context: context, shellSync: &shellSync, lastAppliedRevision: &lastAppliedRevision
+    )
+  }
+
+  private static func resolveWaitTimeout(context: LoopContext) -> Int32? {
+    guard let maxDuration = context.config.maxDurationSeconds else { return -1 }
+    let remaining = maxDuration - context.elapsedSeconds()
+    guard remaining > 0 else { return nil }
+    let millis = min(max(Int64((remaining * 1000.0).rounded(.up)), 1), Int64(Int32.max))
+    return Int32(millis)
+  }
+
+  internal static func forwardPendingReconfigureIfNeeded(
+    snapshot: ShellControlSnapshot,
+    context: LoopContext
+  ) {
+    guard snapshot.pendingReconfigure else { return }
+    let ws = context.window.windowState
+    _ = context.shellControls.updateWindowGeometry(ws)
+    context.shellControls.clearPendingReconfigure()
+    if !Self.isSurfacePaused(ws) && context.usedHardwareSurface {
+      context.renderChannel.requestResizeAndPresent(
+        width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: false
+      )
+    }
+  }
+
+  internal static func forwardPumpedEventsAndState(
+    events: [HostEvent],
+    context: LoopContext,
+    lastForwardedWindowRedraw: inout Bool
+  ) {
+    let ws = context.window.windowState
+    let wasPaused = context.shellControls.updateWindowGeometry(ws)
+    let isNowPaused = Self.isSurfacePaused(ws)
+    if wasPaused && !isNowPaused {
+      context.appChannel.signalWindowUnpaused()
+      context.renderChannel.requestPresent()
+    }
+    if !events.isEmpty {
+      context.appChannel.pushEvents(events)
+    }
+    if ws.needsRedraw && !isNowPaused {
+      if !lastForwardedWindowRedraw || events.isEmpty {
+        lastForwardedWindowRedraw = true
+        context.renderChannel.requestPresent()
+      }
+    } else {
+      lastForwardedWindowRedraw = false
+    }
+  }
+
+  @discardableResult
+  internal static func applyPendingShellUpdates(
+    context: LoopContext,
+    shellSync: inout ShellSyncState,
+    lastAppliedRevision: inout UInt64
+  ) -> ShellControlSnapshot {
+    let (snapshot, pendingTree) = context.shellControls.takeShellUpdate()
+    if snapshot.revision != lastAppliedRevision || pendingTree != nil {
+      lastAppliedRevision = snapshot.revision
+      Self.applyShellControls(
+        LiveShellControls(
+          activeTextInputRect: snapshot.activeTextInputRect,
+          activeCursorStyle: snapshot.activeCursorStyle
+        ),
+        to: context.window,
+        state: &shellSync
+      )
+      Self.submitAccessibilityTreeIfNeeded(
+        pendingTree, bridge: context.a11yBridge, shellControls: context.shellControls
+      )
+    }
+    return snapshot
   }
 
   internal static func applyShellControls(
@@ -287,207 +522,5 @@ extension LiveWindowSession {
       window.setCursor(controls.activeCursorStyle)
       state.lastCursorStyle = controls.activeCursorStyle
     }
-  }
-
-  internal static func shouldStopOnMainThread(
-    context: LoopContext,
-    framesPresented: Int
-  ) -> Bool {
-    if context.controller.isStopRequested || !context.window.windowState.isOpen {
-      return true
-    }
-    if let maxFrames = context.config.maxFrames, framesPresented >= maxFrames {
-      return true
-    }
-    return false
-  }
-
-  internal static func stopBackgroundAndTasks(
-    background: BackgroundRuntime?,
-    callbackTask: Task<Void, Never>?
-  ) async -> (any Error)? {
-    var teardownError: (any Error)?
-    if let background {
-      await background.serviceGroup.triggerGracefulShutdown()
-      do {
-        try await background.groupTask.value
-      } catch is CancellationError {
-        // Expected on cancellation.
-      } catch {
-        teardownError = error
-      }
-    }
-    if let callbackTask {
-      await callbackTask.value
-    }
-    return teardownError
-  }
-
-  internal static func detachHostBeforeWindowClose(
-    driver: any LiveAppHostDriver,
-    controller: LiveWindowController
-  ) async {
-    await driver.clearWake()
-    controller.detachWakeHandle()
-    await driver.detachWindowSurface()
-  }
-
-  internal static func finishWindowClose(
-    window: any LiveWindowHost,
-    isTextInputActive: Bool
-  ) {
-    if isTextInputActive {
-      window.stopTextInput()
-    }
-    window.close()
-  }
-
-  internal static func makeStats(
-    context: LoopContext,
-    counters: LoopCounters
-  ) -> LiveWindowStats {
-    LiveWindowStats(
-      framesPresented: counters.framesPresented,
-      idleWaits: counters.idleWaits,
-      eventsDispatched: counters.eventsDispatched,
-      usedHardwareSurface: context.usedHardwareSurface,
-      videoDriver: context.window.videoDriverName,
-      a11yUpdatesSubmitted: counters.a11yUpdatesSubmitted,
-      a11yActionsDispatched: counters.a11yActionsDispatched
-    )
-  }
-
-  internal static func isSurfacePaused(_ ws: WindowState) -> Bool {
-    ws.pixelWidth < 1 || ws.pixelHeight < 1
-  }
-
-  internal static func shouldPresentFrame(
-    preNeedsPresent: Bool,
-    batch: LiveBatchOutcome,
-    post: LiveLoopReadiness,
-    externalRedraw: Bool,
-    windowRedraw: Bool,
-    pendingReconfigureRetry: Bool
-  ) -> Bool {
-    preNeedsPresent || batch.surfaceResized || batch.needsPresent || post.needsCommit
-      || post.needsPresent || post.hasActiveAnimations || externalRedraw || windowRedraw
-      || pendingReconfigureRetry
-  }
-
-  internal static func startBackgroundServices(
-    context: LoopContext,
-    wakeHandle: any WindowWakeHandle,
-    hasExternalCallbacks: Bool,
-    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil
-  ) async throws -> BackgroundRuntime {
-    var services: [any Service] = []
-    var inspectorServer: InspectorServer?
-
-    if let socketPath = context.config.inspectorSocketPath,
-      let baseTarget = context.driver.inspectorTarget
-    {
-      let driver = context.driver
-      let elapsedSeconds = context.elapsedSeconds
-      let wrappedTarget = WakeForwardingInspectorTarget(
-        wrapped: baseTarget,
-        wakeHandle: wakeHandle,
-        redrawFlag: context.redrawFlag,
-        prepareCapturePNG: {
-          try await driver.renderOffscreenSnapshotIfSurfaceAttached(at: elapsedSeconds())
-        },
-        hasUnobservedCommit: {
-          await driver.hasUnobservedCommit()
-        }
-      )
-      let server = InspectorServer(
-        transport: .unixDomainSocket(path: socketPath),
-        target: wrappedTarget,
-        logger: context.logger
-      )
-      inspectorServer = server
-      services.append(server)
-    }
-
-    if let hotTokensPath = context.config.hotTokensPath {
-      let loader = TokenPatchLoader(path: hotTokensPath)
-      let baseTheme = context.config.baseTheme ?? context.config.theme
-      let driver = context.driver
-      let redrawFlag = context.redrawFlag
-      let watcher = HotTokenWatcherService(tokenPath: hotTokensPath, logger: context.logger) {
-        if try await driver.applyHotTokens(loader: loader, baseTheme: baseTheme) {
-          redrawFlag.markNeeded()
-          wakeHandle.wake()
-        }
-      }
-      services.append(watcher)
-    }
-
-    services.append(LiveShutdownBridgeService(controller: context.controller))
-
-    let shutdownSignals = hasExternalCallbacks ? [] : LifecycleSignals.gracefulShutdown
-    let serviceGroup = withLogger(context.logger) { _ in
-      ServiceGroup(
-        services: services,
-        gracefulShutdownSignals: shutdownSignals
-      )
-    }
-    let groupTask = spawnServiceGroupTask(serviceGroup, logger: context.logger)
-    if let inspectorServer {
-      do {
-        _ = try await inspectorServer.waitUntilListening()
-      } catch {
-        await serviceGroup.triggerGracefulShutdown()
-        _ = try? await groupTask.value
-        throw error
-      }
-    }
-    onServiceGroupReady?(serviceGroup)
-    return BackgroundRuntime(
-      serviceGroup: serviceGroup, inspectorServer: inspectorServer, groupTask: groupTask
-    )
-  }
-
-  private nonisolated static func spawnServiceGroupTask(
-    _ serviceGroup: ServiceGroup,
-    logger: Logger
-  ) -> Task<Void, any Error> {
-    Task.detached(priority: .userInitiated) {
-      try await withLogger(logger) { _ in
-        try await serviceGroup.run()
-      }
-    }
-  }
-
-  internal nonisolated static func launchReadyCallbackIfNeeded(
-    controller: LiveWindowController,
-    inspectorSocketPath: String?,
-    background: BackgroundRuntime?,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?,
-    errorBox: LiveErrorBox
-  ) -> Task<Void, Never>? {
-    if let onInspectorReady, let server = background?.inspectorServer,
-      let group = background?.serviceGroup
-    {
-      return Task.detached(priority: .userInitiated) {
-        do {
-          try await onInspectorReady(server, group)
-        } catch {
-          errorBox.storeCallbackError(error)
-        }
-        controller.requestStop()
-      }
-    }
-    if let onReady {
-      return Task.detached(priority: .userInitiated) {
-        do {
-          try await onReady(controller, inspectorSocketPath)
-        } catch {
-          errorBox.storeCallbackError(error)
-          controller.requestStop()
-        }
-      }
-    }
-    return nil
   }
 }

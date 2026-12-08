@@ -34,6 +34,7 @@ public struct Accordion<Content: View>: View {
   public let onToggle: @AppActor (String) -> Void
   public let provenance: SourceProvenance
   internal let contentBuilder: @AppActor (AccordionItem) -> Content
+  @Environment(\.theme) private var theme
 
   public init(
     items: [AccordionItem],
@@ -71,7 +72,7 @@ public struct Accordion<Content: View>: View {
       column: column,
       onToggle: onToggle
     ) { item in
-      let theme = UIEnvironment.current.theme
+      let theme = EnvironmentValues.current.theme
       Text(item.bodyText)
         .font(theme.typography.body)
         .foregroundColor(theme.palette.foregroundMuted)
@@ -79,7 +80,6 @@ public struct Accordion<Content: View>: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "accordion"
     VStack(alignment: .stretch, spacing: theme.spacing.xs) {
       ForEach(items) { item in

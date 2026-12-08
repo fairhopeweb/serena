@@ -332,10 +332,11 @@ internal struct LoweredNode {
 internal struct CachedSubtreeEntry {
   var slotIndex: Int
   var debugID: String?
-  var environmentVersion: UInt64
-  var environment: UIEnvironment
+  var environmentDependencies: [EnvironmentDependency]
+  var liveEnvironment: EnvironmentScopeLayer
   var nodes: [LoweredNode]
-  var descendantSlots: [Int]
+  var childPaths: [StructuralPath]
+  var containedStatePaths: [StructuralPath]
   var containedNodeIDs: Set<NodeID>
   var evaluationCount: Int
 }
@@ -344,6 +345,8 @@ internal struct CachedSubtreeEntry {
 @AppActor
 internal final class SubtreeCacheStore {
   internal let tracker = SubtreeDirtyTracker()
+  internal let viewStateStore = ViewStateStore()
+  internal let scrollHost = ScrollHostBucket()
   internal var entriesByPath: [StructuralPath: CachedSubtreeEntry] = [:]
   internal var evaluationCountByDebugID: [String: Int] = [:]
   internal var totalSubtreeEvaluations: Int = 0
@@ -385,12 +388,17 @@ internal final class SubtreeCacheStore {
     }
   }
 
-  internal func retainedPickerMenuState(for nodeID: NodeID) -> PickerMenuState {
+  internal func retainedPickerMenuState(
+    for nodeID: NodeID,
+    createIfMissing: Bool = true
+  ) -> PickerMenuState {
     if let existing = retainedPickerMenuStates[nodeID] {
       return existing
     }
     let created = PickerMenuState()
-    retainedPickerMenuStates[nodeID] = created
+    if createIfMissing {
+      retainedPickerMenuStates[nodeID] = created
+    }
     return created
   }
 

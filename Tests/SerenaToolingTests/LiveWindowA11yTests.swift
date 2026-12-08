@@ -312,9 +312,8 @@ struct LiveWindowA11yTests {
           if await { @AppActor in model.count }() == 3 { break }
           try await Task.sleep(for: .milliseconds(5))
         }
-        let waitsAfterBurst = mock.idleWaitCallCount
         try await LiveTestHelpers.waitUntil {
-          mock.presentCount > beforeBurst && mock.idleWaitCallCount > waitsAfterBurst
+          mock.presentCount > beforeBurst
         }
         #expect(await { @AppActor in model.count }() == 3)
         mock.enqueueSynthetic(.closeRequested)

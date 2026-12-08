@@ -21,9 +21,9 @@ private final class WindowTestModel {
 
 private struct WindowTestView: View {
   let model: WindowTestModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     VStack(alignment: .start, spacing: theme.spacing.sm) {
       ObservedSubtree(id: "counter-subtree") {
         Text("Count: \(model.count)")

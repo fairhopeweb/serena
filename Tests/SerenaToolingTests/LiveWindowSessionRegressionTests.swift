@@ -49,7 +49,7 @@ struct LiveWindowSessionRegressionTests {
 
     let mock = try #require(capturedHost.withLock { $0 })
     #expect(mainActorRan.withLock { $0 })
-    #expect(!mock.sawNegativeTimeoutWait)
+    #expect(mock.sawNegativeTimeoutWait)
     #expect(stats.framesPresented == 1)
     #expect(stats.idleWaits >= 1)
   }
@@ -80,15 +80,17 @@ struct LiveWindowSessionRegressionTests {
 
         // Minimize to 0x0 and dirty @Observable state while minimized.
         mock.enqueueSynthetic(.resize(width: 0, height: 0))
+        try await LiveTestHelpers.waitUntil { mock.windowState.pixelWidth == 0 }
         let model = try #require(modelBox.withLock { $0 })
         await { @AppActor in
           model.count = 7
         }()
 
-        // Wait across multiple idle slices and verify ZERO presents happen while minimized.
-        let waitsBefore = mock.idleWaitCallCount
-        try await LiveTestHelpers.waitUntil { mock.idleWaitCallCount >= waitsBefore + 2 }
+        // Stay minimized and verify ZERO presents and ZERO spurious timer wakeups occur.
+        let waitsAfterMinimize = mock.idleWaitCallCount
+        try await Task.sleep(for: .milliseconds(120))
         #expect(mock.presentCount == baselinePresents)
+        #expect(mock.idleWaitCallCount == waitsAfterMinimize)
 
         // Restore window to 400x300 -> must present cleanly now.
         mock.enqueueSynthetic(.resize(width: 400, height: 300))

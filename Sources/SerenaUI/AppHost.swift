@@ -23,7 +23,7 @@ public final class SerenaAppHost<Root: View> {
   }
   public let session: AppSession
   public let clock: VirtualClock
-  public internal(set) var environment: UIEnvironment
+  public internal(set) var environment: EnvironmentValues
   public internal(set) var scale: Float
   public internal(set) var semanticTree: SemanticTree
   public internal(set) var isCloseRequested: Bool = false
@@ -37,7 +37,6 @@ public final class SerenaAppHost<Root: View> {
   public var onMagnify: (@AppActor (MagnifyEvent) -> Void)?
 
   internal let subtreeCache = SubtreeCacheStore()
-  internal var environmentVersion: UInt64 = 1
   internal var actionsByNodeID: [NodeID: ActionRecord] = [:]
   internal var keyToNodeID: [String: NodeID] = [:]
   internal var focusRegistrationsByNodeID: [NodeID: [FocusBindingRegistration]] = [:]
@@ -84,7 +83,7 @@ public final class SerenaAppHost<Root: View> {
     self.session = session
     self.clock = clock
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
-    self.environment = UIEnvironment(
+    self.environment = EnvironmentValues(
       theme: theme,
       colorScheme: theme.colorScheme,
       reducedMotion: reducedMotion,
@@ -161,13 +160,12 @@ public final class SerenaAppHost<Root: View> {
     subtreeCache.invalidateAll()
   }
 
-  /// Updates the active `Theme` and invalidates cached subtrees.
+  /// Updates the active `Theme` and schedules a commit so subtrees reading `\.theme` or
+  /// `\.colorScheme` re-evaluate cleanly.
   public func setTheme(_ theme: Theme) {
     environment.theme = theme
-    environment.colorScheme = theme.colorScheme
     session.clearColor = theme.palette.canvas
-    environmentVersion &+= 1
-    subtreeCache.invalidateAll()
+    subtreeCache.tracker.markRootDirty()
   }
 
   /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
@@ -341,32 +339,37 @@ extension SerenaAppHost {
   }
 
   private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredNode {
-    let wasDirty = subtreeCache.tracker.hasAnyDirty
     let sessionRef = session
+    let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
       environment: environment,
-      environmentVersion: environmentVersion,
       focusedNodeID: focusState.focusedNodeID,
       cache: subtreeCache,
+      isCommit: commitMode,
+      accessRecorder: recorder,
       layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) }
     )
+    let lowered: [LoweredNode]
     if commitMode {
       subtreeCache.tracker.clearRootDirty()
-    }
-    let tracker = subtreeCache.tracker
-
-    let lowered = environment.withActive {
-      withObservationTracking(options: .didSet) {
-        lowering.lowerView(root, path: .root, overlayPatch: nil)
-      } onChange: { [weak tracker] _ in
-        tracker?.markRootDirty()
+      let tracker = subtreeCache.tracker
+      lowered = EnvironmentValues.$current.withValue(environment) {
+        EnvironmentValues.$activeRecorder.withValue(recorder) {
+          withObservationTracking(options: .didSet) {
+            lowering.lowerView(root, path: .root, overlayPatch: nil)
+          } onChange: { [weak tracker] _ in
+            tracker?.markRootDirty()
+          }
+        }
       }
-    }
-
-    if commitMode {
       subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
-    } else if wasDirty {
-      subtreeCache.tracker.restoreRootDirty()
+      subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths)
+    } else {
+      lowered = EnvironmentValues.$current.withValue(environment) {
+        EnvironmentValues.$activeRecorder.withValue(nil) {
+          lowering.lowerView(root, path: .root, overlayPatch: nil)
+        }
+      }
     }
 
     if lowered.count == 1 {
@@ -375,8 +378,8 @@ extension SerenaAppHost {
     var windowPatch = StylePatch()
     windowPatch.layout.display = .flex
     windowPatch.layout.direction = .column
-    windowPatch.layout.width = .points(environment.viewportSize.x)
-    windowPatch.layout.height = .points(environment.viewportSize.y)
+    windowPatch.layout.width = .points(environment.rawViewportSize.x)
+    windowPatch.layout.height = .points(environment.rawViewportSize.y)
     windowPatch.role = .window
     return lowering.makeContainerNode(
       path: .root,

@@ -192,6 +192,7 @@ public struct IconGlyphView: View {
   public let badgeBackground: Color?
   public let accessibilityLabel: String?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     _ icon: BuiltInIcon,
@@ -230,7 +231,7 @@ public struct IconGlyphView: View {
   }
 
   public var body: some View {
-    resolvedBody(theme: UIEnvironment.current.theme)
+    resolvedBody(theme: theme)
   }
 
   @AppActor

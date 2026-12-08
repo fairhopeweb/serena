@@ -20,6 +20,9 @@ public struct Slider: View {
   public let step: Double?
   public let label: String?
   public let liveProgress: Live<Float>?
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.controlSize) private var controlSize
 
   public init(
     value: Binding<Double>,
@@ -51,9 +54,7 @@ public struct Slider: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let theme = env.theme
-    let disabled = !env.isEnabled
+    let disabled = !isEnabled
     let binding: Binding<Double> =
       switch backing {
       case .double(let b): b
@@ -63,8 +64,8 @@ public struct Slider: View {
     let current = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: step)
     let frac = ControlMath.fraction(for: current, in: bounds)
     liveProgress?.set(frac)
-    let trackH: Float = env.controlSize == .small ? 18 : (env.controlSize == .large ? 28 : 24)
-    let barH: Float = env.controlSize == .large ? 5 : 4
+    let trackH: Float = controlSize == .small ? 18 : (controlSize == .large ? 28 : 24)
+    let barH: Float = controlSize == .large ? 5 : 4
     let thumbD = trackH * 0.72
     let activeColor = disabled ? theme.palette.foregroundSubtle : theme.palette.accent
 
@@ -166,6 +167,9 @@ public struct Checkbox: View {
   public let title: String
   public let isOn: Binding<Bool>
   public let isDisabled: Bool
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.controlSize) private var controlSize
 
   public init(_ title: String, isOn: Binding<Bool>, disabled: Bool = false) {
     self.title = title
@@ -175,11 +179,9 @@ public struct Checkbox: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let theme = env.theme
-    let disabled = isDisabled || !env.isEnabled
+    let disabled = isDisabled || !isEnabled
     let checked = isOn.wrappedValue
-    let s: Float = env.controlSize == .small ? 16 : (env.controlSize == .large ? 22 : 18)
+    let s: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
     let fillColor: Color =
       checked
       ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
@@ -232,6 +234,8 @@ public struct Stepper: View {
 
   public let title: String
   private let backing: Backing
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
 
   public init(_ title: String, value: Binding<Int>, in bounds: ClosedRange<Int>, step: Int = 1) {
     self.title = title
@@ -251,9 +255,7 @@ public struct Stepper: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let theme = env.theme
-    let disabled = !env.isEnabled
+    let disabled = !isEnabled
     let (formatted, canDec, canInc, inc, dec) = evaluate(disabled: disabled)
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
       Text(title).color(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
@@ -346,6 +348,8 @@ public struct Link: View {
   public let title: String
   public let destination: String
   public let onOpen: (@AppActor (String) -> Void)?
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
 
   public init(_ title: String, destination: String, onOpen: (@AppActor (String) -> Void)? = nil) {
     self.title = title
@@ -393,14 +397,13 @@ public struct Link: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let enabled = env.isEnabled
+    let enabled = isEnabled
     let safeURL = Self.sanitizeURL(destination)
     let open = onOpen
     let press: (@AppActor () -> Void)? =
       enabled ? safeURL.map { u in { @AppActor in open?(u) } } : nil
     return Text(title).underline(true)
-      .color(enabled ? env.theme.palette.accent : env.theme.palette.foregroundSubtle)
+      .color(enabled ? theme.palette.accent : theme.palette.foregroundSubtle)
       .controlSemantics(
         role: .link,
         label: title,
@@ -415,11 +418,11 @@ public struct Link: View {
 /// Default pill badge icon view used by `Label(_:badge:)`.
 public struct LabelBadgeView: View {
   public let badge: String
+  @Environment(\.theme) private var theme
   public init(_ badge: String) { self.badge = badge }
 
   @AppActor
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     Text(badge)
       .font(theme.typography.caption)
       .weight(.semiBold)
@@ -435,6 +438,8 @@ public struct Label<Icon: View>: View {
   public let title: String
   public let spacing: Float
   public let icon: Icon
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
 
   public init(_ title: String, spacing: Float = 6, @ViewBuilder icon: () -> Icon) {
     self.title = title
@@ -450,11 +455,10 @@ public struct Label<Icon: View>: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
     HStack(alignment: .center, spacing: spacing) {
       icon
       Text(title).color(
-        env.isEnabled ? env.theme.palette.foreground : env.theme.palette.foregroundSubtle
+        isEnabled ? theme.palette.foreground : theme.palette.foregroundSubtle
       )
     }
     .role(.group)
@@ -473,6 +477,8 @@ public struct ProgressView: View {
 
   public let label: String?
   private let mode: Mode
+  @Environment(\.theme) private var theme
+  @Environment(\.controlSize) private var controlSize
 
   public init(value: Double, total: Double = 1.0, label: String? = nil) {
     self.label = label
@@ -487,11 +493,9 @@ public struct ProgressView: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let theme = env.theme
     switch mode {
     case .determinate(let frac):
-      let h: Float = env.controlSize == .small ? 4 : (env.controlSize == .large ? 8 : 6)
+      let h: Float = controlSize == .small ? 4 : (controlSize == .large ? 8 : 6)
       VStack(alignment: .stretch, spacing: theme.spacing.xs) {
         if let label { Text(label).font(theme.typography.callout) }
         Box()
@@ -511,7 +515,7 @@ public struct ProgressView: View {
       .frame(minWidth: 160)
       .controlSemantics(role: .generic, label: label, value: "\(Int((frac * 100.0).rounded()))%")
     case .indeterminate(let phase):
-      let d: Float = env.controlSize == .small ? 18 : (env.controlSize == .large ? 28 : 22)
+      let d: Float = controlSize == .small ? 18 : (controlSize == .large ? 28 : 22)
       let prims = Self.spinnerPrimitives(diameter: d, phase: phase, color: theme.palette.accent)
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         Box().frame(width: d, height: d).flexShrink(0).canvasPrimitives(prims)

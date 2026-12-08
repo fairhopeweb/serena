@@ -34,6 +34,7 @@ public struct Tabs: View {
   public let accessibilityLabel: String
   public let onSelect: @AppActor (String) -> Void
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     items: [TabItem],
@@ -54,7 +55,6 @@ public struct Tabs: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "tabs"
     HStack(alignment: .center, spacing: theme.spacing.xs) {
       ForEach(items) { item in
@@ -279,6 +279,7 @@ public struct SplitPane<First: View, Second: View>: View {
   public let provenance: SourceProvenance
   public let first: First
   public let second: Second
+  @Environment(\.theme) private var theme
 
   public init(
     orientation: SplitOrientation = .horizontal,
@@ -312,7 +313,6 @@ public struct SplitPane<First: View, Second: View>: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "split"
     let firstWeight = ratio
     let secondWeight = max(1.0 - ratio, 0.05)

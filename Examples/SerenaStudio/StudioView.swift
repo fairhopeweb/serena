@@ -4,9 +4,10 @@ import Serena
 /// surgical SE-0506 `ObservedSubtree` boundaries, `ModalDialog` palette, and `ToastStack`.
 struct StudioView: View {
   let model: StudioModel
+  @Environment(\.theme) private var envTheme
 
   var body: some View {
-    let resolvedTheme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let resolvedTheme = model.resolvedTheme(from: envTheme)
     ZStack(alignment: .stretch, justify: .start) {
       VStack(alignment: .stretch, spacing: 0) {
         ObservedSubtree(id: "studio-header") {
@@ -68,7 +69,7 @@ struct StudioView: View {
 extension StudioView {
   @AppActor
   private static func headerBar(model: StudioModel) -> StyledView {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     let isDark = theme.colorScheme == .dark
     let tabItems: [TabItem] = StudioTab.allCases.map { tab in
       TabItem(id: tab.rawValue, title: tab.title)
@@ -142,7 +143,7 @@ extension StudioView {
 
   @AppActor
   private static func statusBar(model: StudioModel) -> StyledView {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     let budget = min(max(model.frameBudget.value, 0.05), 1.0)
     let budgetPercent = Int((budget * 100.0).rounded())
     let loopback = model.loopbackStatus
@@ -215,7 +216,7 @@ extension StudioView {
 
   @AppActor
   private static func commandPaletteModal(model: StudioModel) -> StyledView {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     return ModalDialog(
       isPresented: model.isCommandPaletteOpen,
       title: "Command Palette",

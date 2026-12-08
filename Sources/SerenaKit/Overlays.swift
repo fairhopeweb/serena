@@ -18,6 +18,8 @@ public struct Popover<Content: View>: View {
   public let accessibilityLabel: String?
   public let provenance: SourceProvenance
   public let content: Content
+  @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewportSize
 
   public init(
     isPresented: Bool = true,
@@ -61,11 +63,9 @@ public struct Popover<Content: View>: View {
 
   public var body: some View {
     if isPresented {
-      let env = UIEnvironment.current
-      let theme = env.theme
       let resolvedViewport =
         viewport
-        ?? LayoutRect(x: 0, y: 0, width: env.viewportSize.x, height: env.viewportSize.y)
+        ?? LayoutRect(x: 0, y: 0, width: viewportSize.x, height: viewportSize.y)
       let resolved = resolvedPlacement(in: resolvedViewport)
       let panel = Box {
         content
@@ -107,6 +107,8 @@ public struct Tooltip: View {
   public let margin: Float
   public let maxWidth: Float
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewportSize
 
   public init(
     _ text: String,
@@ -182,11 +184,9 @@ public struct Tooltip: View {
 
   public var body: some View {
     if isVisible && !text.isEmpty {
-      let env = UIEnvironment.current
-      let theme = env.theme
       let resolvedViewport =
         viewport
-        ?? LayoutRect(x: 0, y: 0, width: env.viewportSize.x, height: env.viewportSize.y)
+        ?? LayoutRect(x: 0, y: 0, width: viewportSize.x, height: viewportSize.y)
       let resolved = AnchorGeometry.resolve(
         anchor: anchorRect,
         contentSize: estimatedSize,
@@ -241,6 +241,7 @@ public struct ModalDialog<Content: View, Footer: View>: View {
   public let content: Content
   public let footer: Footer
   private let hasFooter: Bool
+  @Environment(\.theme) private var theme
 
   public init(
     isPresented: Bool,
@@ -308,7 +309,6 @@ public struct ModalDialog<Content: View, Footer: View>: View {
 
   public var body: some View {
     if isPresented {
-      let theme = UIEnvironment.current.theme
       let prefix = keyPrefix ?? "modal"
       ZStack(alignment: .center, justify: .center) {
         backdropView(theme: theme, key: "\(prefix).backdrop")

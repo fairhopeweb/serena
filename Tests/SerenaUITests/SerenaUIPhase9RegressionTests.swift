@@ -75,7 +75,7 @@ private struct NestedThemeView: View {
           Text("Outer")
             .id("outer-text")
           ObservedSubtree(id: "inner-theme") {
-            let theme = UIEnvironment.current.theme
+            let theme = Environment(\.theme).wrappedValue
             Box()
               .frame(width: 80, height: 24)
               .fill(theme.palette.surfaceElevated)

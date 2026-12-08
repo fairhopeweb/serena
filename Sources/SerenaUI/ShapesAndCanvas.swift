@@ -21,7 +21,7 @@ extension Shape {
   public var body: StyledShapeView<Self> {
     StyledShapeView(
       shape: self,
-      fill: UIEnvironment.current.theme.palette.foreground,
+      fill: EnvironmentValues.current.theme.palette.foreground,
       stroke: .clear,
       lineWidth: 0
     )

@@ -21,9 +21,9 @@ private struct EnvironmentCardView: View {
   let title: String
   let cardID: String
   let labelID: String
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     VStack(alignment: .start, spacing: 4) {
       Text(title)
         .id(labelID)
@@ -45,7 +45,7 @@ private struct MixedThemeScopeView: View {
       VStack(spacing: 6) {
         EnvironmentCardView(title: "Inside", cardID: "inside-card", labelID: "inside-label")
         ObservedSubtree(id: "scoped-observed") {
-          let theme = UIEnvironment.current.theme
+          let theme = Environment(\.theme).wrappedValue
           Box()
             .frame(width: 120, height: 24)
             .fill(theme.palette.surfaceElevated)

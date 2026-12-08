@@ -243,13 +243,6 @@ jobs:
       - name: Build all libraries and executables (bundled SE-0482 deps)
         run: swift build --jobs 2
 
-      - name: Run Windows core Swift Testing suites
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          swift test --scratch-path C:\serena-win-tests --build-system native --disable-default-traits --jobs 2 --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
         shell: pwsh
         run: |
@@ -286,3 +279,59 @@ jobs:
           & $cli --product serena-studio --format portable-win --binary $studio --output .serena-dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem -Path ".serena-dist" -Recurse | Select-Object FullName, Length
+
+  windows-tests:
+    name: Windows Tests (Swift 6.4.3 Core Suites)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Disable Windows Defender real-time scan for CI workspace
+        shell: pwsh
+        run: |
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true
+            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
+          } catch {
+            Write-Host "Defender exclusion skipped: $_"
+          }
+
+      - name: Visual Studio developer environment
+        uses: compnerd/gha-setup-vsdevenv@v7
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Ensure swift.exe on PATH and verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
+              "C:\Program Files\Swift\Toolchains",
+              "C:\Library\Developer\Toolchains"
+            )
+            foreach ($root in $candidates) {
+              if (Test-Path $root) {
+                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($exe) {
+                  $dir = $exe.Directory.FullName
+                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                  $env:PATH = "$dir;$env:PATH"
+                  break
+                }
+              }
+            }
+          }
+          swift --version
+
+      - name: Run Windows core Swift Testing suites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          swift test --scratch-path C:\serena-win-tests --build-system native --disable-default-traits --filter '^(SerenaCoreTests|SerenaLayoutTests|SerenaMotionTests|SerenaRenderTests|SerenaRefTests|SerenaEditTests|SerenaA11yTests|SerenaRuntimeTests|SerenaHostTests|SerenaUITests)\.'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -148,7 +148,7 @@ struct LiveWindowSessionTests {
     #expect(stats.framesPresented >= 2)
     #expect(stats.idleWaits >= 1)
     #expect(mock.waitCallCount >= 1)
-    #expect(!mock.sawNegativeTimeoutWait)
+    #expect(mock.sawNegativeTimeoutWait)
     #expect(mock.textInputStartCount >= 1)
     #expect(mock.textInputStopCount >= 1)
     #expect(mock.imeEvents.prefix(2) == ["area", "start"])

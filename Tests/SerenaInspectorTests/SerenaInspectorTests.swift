@@ -36,9 +36,9 @@ private final class InspectorDemoModel {
 private struct InspectorDemoView: View {
   let model: InspectorDemoModel
   let knobs: InspectorKnobStore
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     let stiffness = knobs.floatValue(for: "spring.stiffness") ?? 300.0
     VStack(spacing: theme.spacing.md) {
       Text(

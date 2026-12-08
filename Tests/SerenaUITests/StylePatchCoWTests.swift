@@ -89,7 +89,7 @@ struct StylePatchCoWTests {
       onIncrement: { extraInvocations += 1 },
       layoutPriority: 3.0
     )
-    #expect(extraOnlyOverlay.assigned.isEmpty)
+    #expect(extraOnlyOverlay.assigned == [.onIncrement, .layoutPriority])
 
     var mergedExtra = base.merged(with: extraOnlyOverlay)
     #expect(mergedExtra.layout.width == .points(100))

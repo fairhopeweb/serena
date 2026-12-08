@@ -60,7 +60,7 @@ private struct CoalesceListView: View {
 
 private struct LiveScrollPaneView: View {
   var body: some View {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     ScrollView(indicators: .visible) {
       VStack(alignment: .stretch, spacing: 0) {
         ForEach(0..<12, id: \.self) { idx in
@@ -393,7 +393,7 @@ extension LiveWindowScrollTests {
     }()
   }
 
-  @Test("renderOffscreenSnapshotIfSurfaceAttached preserves queryReadiness().needsPresent")
+  @Test("renderOffscreenSnapshotIfSurfaceAttached preserves queryAppReadiness().needsPresent")
   @AppActor
   func offscreenSnapshotPreservesPendingScrollPresent() async throws {
     let host = await SerenaAppHost.start(
@@ -407,8 +407,9 @@ extension LiveWindowScrollTests {
       adapter: nil,
       surfaceAttachedCheck: { true }
     )
-    _ = try await driver.presentFrame(at: 0.0, collectSemanticTree: false)
-    #expect(!(await driver.queryReadiness()).needsPresent)
+    _ = await driver.commitScene(at: 0.0, collectSemanticTree: false)
+    _ = driver.consumePendingPresent()
+    #expect(!driver.queryAppReadiness().needsPresent)
 
     let batchOutcome = try await driver.dispatchBatch(
       [.scroll(ScrollEvent(position: SIMD2(40, 40), delta: SIMD2(0, 24), timestamp: 0.01))],
@@ -416,17 +417,17 @@ extension LiveWindowScrollTests {
     )
     #expect(batchOutcome.needsPresent)
     #expect(host.needsPresent)
-    #expect((await driver.queryReadiness()).needsPresent)
+    #expect(driver.queryAppReadiness().needsPresent)
 
     // Offscreen inspector snapshot clears host.needsPresent, yet driver readiness stays true.
     try await driver.renderOffscreenSnapshotIfSurfaceAttached(at: 0.016)
     #expect(!host.needsPresent)
     #expect(await driver.hasUnobservedCommit())
-    #expect((await driver.queryReadiness()).needsPresent)
+    #expect(driver.queryAppReadiness().needsPresent)
 
     // Subsequent swapchain present clears pending snapshot present state cleanly.
-    _ = try await driver.presentFrame(at: 0.032, collectSemanticTree: false)
-    #expect(!(await driver.queryReadiness()).needsPresent)
+    #expect(driver.consumePendingPresent())
+    #expect(!driver.queryAppReadiness().needsPresent)
     #expect(!(await driver.hasUnobservedCommit()))
   }
 

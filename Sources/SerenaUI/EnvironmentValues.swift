@@ -1,6 +1,7 @@
 package import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
+private import Synchronization
 
 /// Semantic alias for `SerenaUI.Theme` matching `EnvironmentValues.theme`.
 public typealias SerenaTheme = Theme
@@ -15,36 +16,141 @@ public enum ControlSize: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, 
 
 /// Extensible typed key for values propagated through `EnvironmentValues` during lowering.
 ///
-/// Requiring `Equatable & Sendable` lets `ObservedSubtree` compare scoped environments accurately
-/// without false cache hits or concurrency warnings.
+/// Keys do not require `Equatable`, allowing `@AppActor` actions and `@Observable` reference
+/// models to live directly in `EnvironmentValues` with per-key revision tracking.
 public protocol EnvironmentKey {
-  associatedtype Value: Equatable & Sendable
+  associatedtype Value: Sendable
   static var defaultValue: Value { get }
 }
 
-private struct AnyEnvironmentEntry: Sendable {
-  let value: any Sendable
-  let isEqualToValue: @Sendable (any Sendable) -> Bool
+internal enum EnvironmentKeyID: Hashable, Sendable {
+  case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
+  case custom(ObjectIdentifier)
+}
 
-  init<K: EnvironmentKey>(key _: K.Type, value: K.Value) {
-    self.value = value
-    self.isEqualToValue = { other in
-      guard let typed = other as? K.Value else {
-        return false
+private protocol EnvironmentOptionalInspector {
+  var isNilOptional: Bool { get }
+  var wrappedObjectIdentifier: ObjectIdentifier? { get }
+}
+
+extension Optional: EnvironmentOptionalInspector {
+  fileprivate var isNilOptional: Bool { self == nil }
+
+  fileprivate var wrappedObjectIdentifier: ObjectIdentifier? {
+    guard let wrapped = self, type(of: wrapped) is AnyClass else { return nil }
+    return ObjectIdentifier(wrapped as AnyObject)
+  }
+}
+
+private enum EnvironmentRevisionCounter {
+  private static let nextRevision = Mutex<UInt64>(1)
+
+  static func next() -> UInt64 {
+    nextRevision.withLock { current in
+      let allocated = current
+      current = current == .max ? 1 : current &+ 1
+      return allocated
+    }
+  }
+}
+
+internal struct AnyEnvironmentEntry: Sendable {
+  internal let value: any Sendable
+  internal let revision: UInt64
+
+  internal func matches(_ other: AnyEnvironmentEntry) -> Bool {
+    revision == other.revision || (Self.valuesEqual(value, other.value) ?? false)
+  }
+
+  internal static func valuesEqual(_ lhs: any Sendable, _ rhs: any Sendable) -> Bool? {
+    if let lhsEq = lhs as? any Equatable {
+      return openExistentialEqual(lhsEq, rhs)
+    }
+    if let lhsOpt = lhs as? any EnvironmentOptionalInspector,
+      let rhsOpt = rhs as? any EnvironmentOptionalInspector
+    {
+      if lhsOpt.isNilOptional || rhsOpt.isNilOptional {
+        return lhsOpt.isNilOptional && rhsOpt.isNilOptional
       }
-      return typed == value
+      if let lhsID = lhsOpt.wrappedObjectIdentifier,
+        let rhsID = rhsOpt.wrappedObjectIdentifier
+      {
+        return lhsID == rhsID
+      }
+      return nil
+    }
+    if type(of: lhs) is AnyClass && type(of: rhs) is AnyClass {
+      return ObjectIdentifier(lhs as AnyObject) == ObjectIdentifier(rhs as AnyObject)
+    }
+    return nil
+  }
+
+  private static func openExistentialEqual<T: Equatable>(_ lhs: T, _ rhs: Any) -> Bool {
+    guard let rhsTyped = rhs as? T else { return false }
+    return lhs == rhsTyped
+  }
+}
+
+internal enum EnvironmentDependency: Sendable {
+  case theme(Theme)
+  case colorScheme(ColorScheme)
+  case isEnabled(Bool)
+  case reducedMotion(Bool)
+  case controlSize(ControlSize)
+  case viewportSize(SIMD2<Float>)
+  case safeAreaInsets(EdgeInsets)
+  case custom(
+    keyID: ObjectIdentifier,
+    revision: UInt64,
+    matchesEntry: @Sendable (AnyEnvironmentEntry?) -> Bool
+  )
+
+  internal var keyID: EnvironmentKeyID {
+    switch self {
+    case .theme: .theme
+    case .colorScheme: .colorScheme
+    case .isEnabled: .isEnabled
+    case .reducedMotion: .reducedMotion
+    case .controlSize: .controlSize
+    case .viewportSize: .viewportSize
+    case .safeAreaInsets: .safeAreaInsets
+    case .custom(let keyID, _, _): .custom(keyID)
+    }
+  }
+
+  internal func matches(_ env: EnvironmentValues) -> Bool {
+    switch self {
+    case .theme(let expected): env.rawTheme == expected
+    case .colorScheme(let expected): env.rawColorScheme == expected
+    case .isEnabled(let expected): env.rawIsEnabled == expected
+    case .reducedMotion(let expected): env.rawReducedMotion == expected
+    case .controlSize(let expected): env.rawControlSize == expected
+    case .viewportSize(let expected): env.rawViewportSize == expected
+    case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
+    case .custom(let keyID, let expectedRevision, let matchesEntry):
+      if let entry = env.rawCustomEntry(for: keyID) {
+        entry.revision == expectedRevision || matchesEntry(entry)
+      } else {
+        expectedRevision == 0 || matchesEntry(nil)
+      }
     }
   }
 }
 
 /// Value-semantic, extensible environment bag propagated down the `SerenaUI` view tree during
-/// `@AppActor` lowering.
+/// `@AppActor` lowering and bound via `@TaskLocal` for `@Environment` reads.
 public struct EnvironmentValues: Sendable, Equatable {
+  /// Active scoped `EnvironmentValues` bound during view lowering, event callbacks, and lifecycle
+  /// hooks.
+  @TaskLocal package static var current = EnvironmentValues()
+  @TaskLocal internal static var activeRecorder: EnvironmentAccessRecorder?
+  @TaskLocal internal static var activeWriteTracker: EnvironmentWriteTracker?
+
   private var storedTheme: Theme
   private var colorSchemeOverride: ColorScheme?
-  public var isEnabled: Bool
-  public var reducedMotion: Bool
-  public var controlSize: ControlSize
+  private var storedIsEnabled: Bool
+  private var storedReducedMotion: Bool
+  private var storedControlSize: ControlSize
   private var storedViewportSize: SIMD2<Float>
   private var storedSafeAreaInsets: EdgeInsets
   private var storage: [ObjectIdentifier: AnyEnvironmentEntry]
@@ -59,14 +165,11 @@ public struct EnvironmentValues: Sendable, Equatable {
     safeAreaInsets: EdgeInsets = .zero
   ) {
     self.storedTheme = theme
-    if let colorScheme, colorScheme != theme.colorScheme {
-      self.colorSchemeOverride = colorScheme
-    } else {
-      self.colorSchemeOverride = nil
-    }
-    self.isEnabled = isEnabled
-    self.reducedMotion = reducedMotion
-    self.controlSize = controlSize
+    self.colorSchemeOverride =
+      (colorScheme != nil && colorScheme != theme.colorScheme) ? colorScheme : nil
+    self.storedIsEnabled = isEnabled
+    self.storedReducedMotion = reducedMotion
+    self.storedControlSize = controlSize
     self.storedViewportSize = Self.sanitizeViewport(viewportSize)
     self.storedSafeAreaInsets = Self.sanitizeInsets(safeAreaInsets)
     self.storage = [:]
@@ -74,8 +177,13 @@ public struct EnvironmentValues: Sendable, Equatable {
 
   /// Active design token theme. Updating `theme` synchronizes `colorScheme` automatically.
   public var theme: Theme {
-    get { storedTheme }
+    get {
+      Self.activeRecorder?.record(.theme) { .theme(storedTheme) }
+      return storedTheme
+    }
     set {
+      Self.activeWriteTracker?.record(.theme)
+      Self.activeWriteTracker?.record(.colorScheme)
       storedTheme = newValue
       colorSchemeOverride = nil
     }
@@ -83,70 +191,168 @@ public struct EnvironmentValues: Sendable, Equatable {
 
   /// Active semantic color scheme (`theme.colorScheme` unless explicitly overridden).
   public var colorScheme: ColorScheme {
-    get { colorSchemeOverride ?? storedTheme.colorScheme }
+    get {
+      let resolved = colorSchemeOverride ?? storedTheme.colorScheme
+      Self.activeRecorder?.record(.colorScheme) { .colorScheme(resolved) }
+      return resolved
+    }
     set {
+      Self.activeWriteTracker?.record(.colorScheme)
       colorSchemeOverride = (newValue == storedTheme.colorScheme) ? nil : newValue
+    }
+  }
+
+  /// Whether interactive controls in the current subtree are enabled.
+  public var isEnabled: Bool {
+    get {
+      Self.activeRecorder?.record(.isEnabled) { .isEnabled(storedIsEnabled) }
+      return storedIsEnabled
+    }
+    set {
+      Self.activeWriteTracker?.record(.isEnabled)
+      storedIsEnabled = newValue
+    }
+  }
+
+  /// Whether motion-sensitive animations should prefer reduced motion.
+  public var reducedMotion: Bool {
+    get {
+      Self.activeRecorder?.record(.reducedMotion) { .reducedMotion(storedReducedMotion) }
+      return storedReducedMotion
+    }
+    set {
+      Self.activeWriteTracker?.record(.reducedMotion)
+      storedReducedMotion = newValue
+    }
+  }
+
+  /// Semantic sizing tier for controls and chrome.
+  public var controlSize: ControlSize {
+    get {
+      Self.activeRecorder?.record(.controlSize) { .controlSize(storedControlSize) }
+      return storedControlSize
+    }
+    set {
+      Self.activeWriteTracker?.record(.controlSize)
+      storedControlSize = newValue
     }
   }
 
   /// Host viewport size in logical points, always sanitized to finite non-negative coordinates.
   public var viewportSize: SIMD2<Float> {
-    get { storedViewportSize }
-    set { storedViewportSize = Self.sanitizeViewport(newValue) }
+    get {
+      Self.activeRecorder?.record(.viewportSize) { .viewportSize(storedViewportSize) }
+      return storedViewportSize
+    }
+    set {
+      Self.activeWriteTracker?.record(.viewportSize)
+      storedViewportSize = Self.sanitizeViewport(newValue)
+    }
   }
 
   /// Safe-area insets in logical points, always sanitized to finite non-negative edges.
   public var safeAreaInsets: EdgeInsets {
-    get { storedSafeAreaInsets }
-    set { storedSafeAreaInsets = Self.sanitizeInsets(newValue) }
+    get {
+      Self.activeRecorder?.record(.safeAreaInsets) { .safeAreaInsets(storedSafeAreaInsets) }
+      return storedSafeAreaInsets
+    }
+    set {
+      Self.activeWriteTracker?.record(.safeAreaInsets)
+      storedSafeAreaInsets = Self.sanitizeInsets(newValue)
+    }
   }
 
-  /// Reads or writes a custom `EnvironmentKey` value. Storing `K.defaultValue` removes any override
-  /// so canonical `Equatable` comparison remains exact.
+  /// Reads or writes a custom `EnvironmentKey` value with per-key revision tracking.
   public subscript<K: EnvironmentKey>(key: K.Type) -> K.Value {
     get {
-      if let entry = storage[ObjectIdentifier(key)], let typed = entry.value as? K.Value {
-        return typed
+      let id = ObjectIdentifier(key)
+      let entry = storage[id]
+      if let recorder = Self.activeRecorder {
+        recorder.record(.custom(id)) {
+          if let entry {
+            return .custom(keyID: id, revision: entry.revision) { other in
+              other.map { entry.matches($0) } ?? false
+            }
+          }
+          let defaultVal = K.defaultValue
+          return .custom(keyID: id, revision: 0) { other in
+            guard let other else { return true }
+            return AnyEnvironmentEntry.valuesEqual(defaultVal, other.value) ?? false
+          }
+        }
       }
+      if let entry, let typed = entry.value as? K.Value { return typed }
       return K.defaultValue
     }
     set {
       let id = ObjectIdentifier(key)
-      if newValue == K.defaultValue {
+      Self.activeWriteTracker?.record(.custom(id))
+      if AnyEnvironmentEntry.valuesEqual(newValue, K.defaultValue) == true {
         storage.removeValue(forKey: id)
-      } else {
-        storage[id] = AnyEnvironmentEntry(key: key, value: newValue)
+        return
       }
+      if let existing = storage[id],
+        AnyEnvironmentEntry.valuesEqual(existing.value, newValue) == true
+      {
+        return
+      }
+      let rev = EnvironmentRevisionCounter.next()
+      storage[id] = AnyEnvironmentEntry(value: newValue, revision: rev)
+    }
+  }
+
+  internal var rawTheme: Theme { storedTheme }
+  internal var rawColorScheme: ColorScheme { colorSchemeOverride ?? storedTheme.colorScheme }
+  internal var rawIsEnabled: Bool { storedIsEnabled }
+  internal var rawReducedMotion: Bool { storedReducedMotion }
+  internal var rawControlSize: ControlSize { storedControlSize }
+  internal var rawViewportSize: SIMD2<Float> { storedViewportSize }
+  internal var rawSafeAreaInsets: EdgeInsets { storedSafeAreaInsets }
+  internal func rawCustomEntry(for id: ObjectIdentifier) -> AnyEnvironmentEntry? { storage[id] }
+
+  internal mutating func setTrackingKeys<V>(
+    _ keyPath: WritableKeyPath<EnvironmentValues, V>,
+    to value: V
+  ) -> [EnvironmentKeyID] {
+    let tracker = EnvironmentWriteTracker()
+    Self.$activeWriteTracker.withValue(tracker) {
+      Self.$activeRecorder.withValue(nil) {
+        self[keyPath: keyPath] = value
+      }
+    }
+    return tracker.takeKeys()
+  }
+
+  internal func withCurrent<T>(_ body: () throws -> T) rethrows -> T {
+    try Self.$current.withValue(self) {
+      try Self.$activeRecorder.withValue(nil, operation: body)
+    }
+  }
+
+  internal func withCurrentAsync<T>(_ body: () async throws -> T) async rethrows -> T {
+    try await Self.$current.withValue(self) {
+      try await Self.$activeRecorder.withValue(nil, operation: body)
     }
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
     guard lhs.storedTheme == rhs.storedTheme,
       lhs.colorSchemeOverride == rhs.colorSchemeOverride,
-      lhs.isEnabled == rhs.isEnabled,
-      lhs.reducedMotion == rhs.reducedMotion,
-      lhs.controlSize == rhs.controlSize,
+      lhs.storedIsEnabled == rhs.storedIsEnabled,
+      lhs.storedReducedMotion == rhs.storedReducedMotion,
+      lhs.storedControlSize == rhs.storedControlSize,
       lhs.storedViewportSize == rhs.storedViewportSize,
       lhs.storedSafeAreaInsets == rhs.storedSafeAreaInsets,
       lhs.storage.count == rhs.storage.count
-    else {
-      return false
-    }
+    else { return false }
     for (id, lhsEntry) in lhs.storage {
-      guard let rhsEntry = rhs.storage[id],
-        lhsEntry.isEqualToValue(rhsEntry.value)
-      else {
-        return false
-      }
+      guard let rhsEntry = rhs.storage[id], lhsEntry.matches(rhsEntry) else { return false }
     }
     return true
   }
 
   internal static func sanitizeViewport(_ size: SIMD2<Float>) -> SIMD2<Float> {
-    SIMD2(
-      Self.sanitizeNonNegative(size.x),
-      Self.sanitizeNonNegative(size.y)
-    )
+    SIMD2(Self.sanitizeNonNegative(size.x), Self.sanitizeNonNegative(size.y))
   }
 
   internal static func sanitizeInsets(_ insets: EdgeInsets) -> EdgeInsets {
@@ -163,18 +369,17 @@ public struct EnvironmentValues: Sendable, Equatable {
   }
 }
 
-/// Property wrapper reading a value from the active `@AppActor` `UIEnvironment.current.values`.
+/// Property wrapper reading a value from the active `@TaskLocal` `EnvironmentValues.current`.
 @propertyWrapper
-public struct Environment<Value> {
-  private let keyPath: KeyPath<EnvironmentValues, Value>
+public struct Environment<Value>: Sendable {
+  private let keyPath: any KeyPath<EnvironmentValues, Value> & Sendable
 
-  public init(_ keyPath: KeyPath<EnvironmentValues, Value>) {
+  public init(_ keyPath: any KeyPath<EnvironmentValues, Value> & Sendable) {
     self.keyPath = keyPath
   }
 
-  @AppActor
   public var wrappedValue: Value {
-    UIEnvironment.current.values[keyPath: keyPath]
+    EnvironmentValues.current[keyPath: keyPath]
   }
 }
 
@@ -182,15 +387,15 @@ public struct Environment<Value> {
 /// and restores the enclosing environment cleanly after lowering.
 package struct EnvironmentScopeView<
   Content: View,
-  Value: Equatable & Sendable
+  Value: Sendable
 >: PrimitiveView, ViewLowerable {
-  package let keyPath: WritableKeyPath<EnvironmentValues, Value>
+  package let keyPath: any WritableKeyPath<EnvironmentValues, Value> & Sendable
   package let value: Value
   package let provenance: SourceProvenance
   package let content: Content
 
   package init(
-    keyPath: WritableKeyPath<EnvironmentValues, Value>,
+    keyPath: any WritableKeyPath<EnvironmentValues, Value> & Sendable,
     value: Value,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -209,47 +414,33 @@ package struct EnvironmentScopeView<
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let previousEnv = session.environment
-    var scopedEnv = previousEnv
-    scopedEnv.values[keyPath: keyPath] = value
-    session.environment = scopedEnv
-    defer { session.environment = previousEnv }
-    return scopedEnv.withActive {
-      session.lowerView(
-        content,
-        path: path.child(tag: 0x0C, value: 1),
-        overlayPatch: overlayPatch
-      )
+    let previousLayer = session.environmentLayer
+    let wrappedOverlay = overlayPatch.map {
+      session.wrapStylePatchCallbacks($0, with: previousLayer)
     }
-  }
-}
-
-extension UIEnvironment {
-  public init(values: EnvironmentValues) {
-    self.init(
-      theme: values.theme,
-      colorScheme: values.colorScheme,
-      reducedMotion: values.reducedMotion,
-      viewportSize: values.viewportSize
+    var scopedEnv = session.environment
+    let writtenKeys = scopedEnv.setTrackingKeys(keyPath, to: value)
+    let kp = keyPath
+    let val = value
+    return session.withScopedEnvironment(
+      scopedEnv,
+      shadowedKeys: writtenKeys,
+      apply: { $0[keyPath: kp] = val },
+      body: { session in
+        session.lowerView(
+          content,
+          path: path.child(tag: 0x0C, value: 1),
+          overlayPatch: wrappedOverlay
+        )
+      }
     )
-    self.values = values
-  }
-
-  public var isEnabled: Bool {
-    get { values.isEnabled }
-    set { values.isEnabled = newValue }
-  }
-
-  public var controlSize: ControlSize {
-    get { values.controlSize }
-    set { values.controlSize = newValue }
   }
 }
 
 extension View {
   /// Overrides a single `EnvironmentValues` property for all descendant views during lowering.
-  public func environment<V: Equatable & Sendable>(
-    _ keyPath: WritableKeyPath<EnvironmentValues, V>,
+  public func environment<V: Sendable>(
+    _ keyPath: any WritableKeyPath<EnvironmentValues, V> & Sendable,
     _ value: V,
     fileID: StaticString = #fileID,
     line: UInt = #line,
@@ -264,5 +455,16 @@ extension View {
     ) {
       self
     }
+  }
+
+  /// Overrides the active `Theme` and `ColorScheme` for all descendant views while restoring the
+  /// enclosing environment cleanly after lowering.
+  public func preferredTheme(
+    _ theme: Theme,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    environment(\.theme, theme, fileID: fileID, line: line, column: column)
   }
 }

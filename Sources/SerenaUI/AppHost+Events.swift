@@ -29,21 +29,19 @@ extension SerenaAppHost {
         width.isFinite ? max(width, 0) : 0,
         height.isFinite ? max(height, 0) : 0
       )
-      environmentVersion &+= 1
-      subtreeCache.invalidateAll()
+      subtreeCache.tracker.markRootDirty()
     case .scaleChange(let newScale):
       if newScale.isFinite && newScale > 0 {
         scale = min(max(newScale, 0.25), 16.0)
-        environmentVersion &+= 1
         subtreeCache.invalidateAll()
       }
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
         activePointerCaptureNodeID = nil
-        let scrollBucket = ScrollHostStore.existingBucket(for: subtreeCache)
-        let previousMomentum = scrollBucket?.activeMomentumScrollNodeID
-        scrollBucket?.activeMomentumScrollNodeID = nil
+        let scrollBucket = subtreeCache.scrollHost
+        let previousMomentum = scrollBucket.activeMomentumScrollNodeID
+        scrollBucket.activeMomentumScrollNodeID = nil
         if let activeScroll = activeScrollGestureNodeID {
           activeScrollGestureNodeID = nil
           await cancelCapturedScrollGesture(nodeID: activeScroll, at: resolvedTime)

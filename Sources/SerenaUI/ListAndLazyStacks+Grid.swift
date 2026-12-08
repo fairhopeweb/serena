@@ -335,14 +335,18 @@ internal enum LazyStackHelpers {
   ) -> ListController {
     let view = Self.resolveExtent(nodeID, dimension, explicit, spec.horiz, session)
     if let explicit {
-      if explicit.count != spec.count { explicit.reset(count: spec.count) }
-      explicit.updateViewportExtent(view)
+      if session.isCommit {
+        if explicit.count != spec.count { explicit.reset(count: spec.count) }
+        explicit.updateViewportExtent(view)
+      }
       return explicit
     }
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     if let existing = bucket.retainedControllers[nodeID] {
-      if existing.count != spec.count { existing.reset(count: spec.count) }
-      existing.updateViewportExtent(view)
+      if session.isCommit {
+        if existing.count != spec.count { existing.reset(count: spec.count) }
+        existing.updateViewportExtent(view)
+      }
       return existing
     }
     let c = ListController(
@@ -352,7 +356,9 @@ internal enum LazyStackHelpers {
       viewportExtent: view,
       overscan: spec.overscan
     )
-    bucket.retainedControllers[nodeID] = c
+    if session.isCommit {
+      bucket.retainedControllers[nodeID] = c
+    }
     return c
   }
 
@@ -365,8 +371,8 @@ internal enum LazyStackHelpers {
     _ idResolver: (@AppActor (AnyHashable) -> Int?)?,
     _ session: LoweringSession
   ) -> ScrollPosition? {
-    let token = session.environment.values[ScrollPositionTokenKey.self].id
-    let pos = ScrollPositionTokenStore.position(forToken: token)
+    let pos = session.environment[ScrollPositionKey.self]
+    guard session.isCommit else { return pos }
     let resolveRow: @AppActor (AnyHashable) -> Int? = { t in
       if let idx = idResolver?(t) { return idx }
       if let i = t.base as? Int, i >= 0 && i < controller.count { return i }
@@ -384,7 +390,7 @@ internal enum LazyStackHelpers {
       }
     }
     guard let pos else { return nil }
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     pos.commandOwner = (bucket.hostID, nodeID)
     pos.lastKnownContentSize = setAxis(controller.totalContentExtent, pos.lastKnownContentSize)
     pos.lastKnownContainerSize = setAxis(controller.viewportExtent, pos.lastKnownContainerSize)
@@ -470,16 +476,16 @@ internal enum LazyStackHelpers {
       to: id,
       into: &container
     )
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     let hostID = bucket.hostID
-    let token = session.environment.values[ScrollReaderTokenKey.self]
+    let registry = session.environment[ScrollProxyRegistryKey.self]
     var spec = container.lifecycle ?? NodeLifecycleSpec()
-    spec.onDisappearHandlers.append { [weak bucket, weak boundPosition] in
+    spec.onDisappearHandlers.append { [weak bucket, weak registry, weak boundPosition] in
       if let bucket {
         bucket.retainedControllers.removeValue(forKey: id)
         bucket.selectionCursors.removeValue(forKey: id)
-        if token != 0 { bucket.proxyRegistries[token]?.unregisterResolver(key: id) }
       }
+      registry?.unregisterResolver(key: id)
       if let pos = boundPosition, let owner = pos.commandOwner,
         owner.host == hostID && owner.nodeID == id
       {

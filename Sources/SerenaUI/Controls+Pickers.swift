@@ -39,6 +39,9 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
   public let selection: Binding<Value>
   public let axis: ControlAxis
   public let spacing: Float?
+  @Environment(\.theme) private var theme
+  @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.controlSize) private var controlSize
 
   public init(
     _ title: String? = nil,
@@ -56,11 +59,9 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
 
   @AppActor
   public var body: some View {
-    let env = UIEnvironment.current
-    let theme = env.theme
-    let disabled = !env.isEnabled
+    let disabled = !isEnabled
     let gap = spacing ?? (axis == .vertical ? theme.spacing.sm : theme.spacing.md)
-    let diameter: Float = env.controlSize == .small ? 16 : (env.controlSize == .large ? 22 : 18)
+    let diameter: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
     let current = selection.wrappedValue
     let opts = options
     let sel = selection
@@ -383,7 +384,11 @@ extension Picker {
   ) -> [LoweredNode] {
     let theme = session.environment.theme
     let triggerPath = session.resolvePath(path.child(tag: 0x24, value: 0), key: overlayPatch?.id)
-    let expansion = resolveExpansion(nodeID: triggerPath.nodeID, cache: session.cache)
+    let expansion = resolveExpansion(
+      nodeID: triggerPath.nodeID,
+      cache: session.cache,
+      createIfMissing: session.isCommit
+    )
     let isHidden =
       (overlayPatch?.assigned.contains(.hidden) == true && overlayPatch?.hidden == true)
       || (overlayPatch?.assigned.contains(.display) == true
@@ -524,12 +529,16 @@ extension Picker {
   }
 
   @AppActor
-  private func resolveExpansion(nodeID: NodeID, cache: SubtreeCacheStore) -> Binding<Bool> {
+  private func resolveExpansion(
+    nodeID: NodeID,
+    cache: SubtreeCacheStore,
+    createIfMissing: Bool
+  ) -> Binding<Bool> {
     switch expansionSource {
     case .binding(let b): return b
     case .state(let s): return Binding(get: { s.isExpanded }, set: { s.isExpanded = $0 })
     case .automatic:
-      let s = cache.retainedPickerMenuState(for: nodeID)
+      let s = cache.retainedPickerMenuState(for: nodeID, createIfMissing: createIfMissing)
       return Binding(get: { s.isExpanded }, set: { s.isExpanded = $0 })
     }
   }

@@ -72,6 +72,13 @@ internal final class HotTokenWatcherService: Service, Sendable {
 }
 
 extension SerenaAppRunner {
+  /// Executes a one-shot asynchronous startup step off Thread 0 before synchronous app launch.
+  package static func runStartupStep<T: Sendable>(
+    _ operation: @escaping @Sendable () async -> T
+  ) -> T {
+    MainThreadAwaiter.wait(operation)
+  }
+
   /// Synchronously launches a multi-scene Serena application directly on OS Thread 0.
   ///
   /// When opening a live desktop window, runs `LiveWindowSession.runOnMainThread(...)` directly

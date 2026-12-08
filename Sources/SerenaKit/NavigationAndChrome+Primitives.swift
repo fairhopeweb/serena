@@ -40,6 +40,7 @@ public struct Scrollbar: View {
   public let minThumbLength: Float
   public let isActive: Bool
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     progress: Float,
@@ -105,7 +106,6 @@ public struct Scrollbar: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let m = metrics
     let thumbColor =
       isActive ? theme.palette.foregroundMuted : theme.palette.borderStrong
@@ -196,6 +196,7 @@ public struct Badge: View {
   public let text: String
   public let variant: BadgeVariant
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     _ text: String,
@@ -210,7 +211,6 @@ public struct Badge: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let (bg, fg, borderColor) = resolvedColors(theme: theme)
     Text(text)
       .font(theme.typography.caption)
@@ -248,6 +248,7 @@ public struct ProgressBar: View {
   public let tint: Color?
   public let accessibilityLabel: String
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     value: Float,
@@ -271,7 +272,6 @@ public struct ProgressBar: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let fillColor = tint ?? theme.palette.accent
     let pct = Int((value * 100.0).rounded())
 
@@ -301,6 +301,7 @@ public struct Card<Content: View>: View {
   public let elevated: Bool
   public let provenance: SourceProvenance
   public let content: Content
+  @Environment(\.theme) private var theme
 
   public init(
     title: String? = nil,
@@ -321,7 +322,6 @@ public struct Card<Content: View>: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let resolvedPadding = padding ?? theme.spacing.md
     let hasTitle = title.map { !$0.isEmpty } ?? false
     VStack(alignment: .stretch, spacing: theme.spacing.sm) {

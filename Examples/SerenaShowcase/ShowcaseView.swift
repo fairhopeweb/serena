@@ -5,9 +5,10 @@ import Serena
 /// and a 100,000-row `VirtualList`.
 struct ShowcaseView: View {
   let model: ShowcaseModel
+  @Environment(\.theme) private var envTheme
 
   var body: some View {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = model.resolvedTheme(from: envTheme)
     VStack(alignment: .stretch, spacing: theme.spacing.md) {
       ObservedSubtree(id: "showcase-hero") {
         ShowcaseHeroBanner(model: model, theme: theme)

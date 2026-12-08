@@ -6,78 +6,171 @@ package import SerenaMotion
 package import SerenaRuntime
 package import SerenaText
 
-/// Compact 64-bit bitmask recording which fields of a `StylePatch` were explicitly set.
-package struct StylePatchFields: OptionSet, BitwiseCopyable, Sendable, Equatable, Hashable {
-  package let rawValue: UInt64
+/// Compact 128-bit bitmask recording which fields of a `StylePatch` were explicitly set.
+@frozen
+package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var low: UInt64
+  package var high: UInt64
 
-  package init(rawValue: UInt64) {
-    self.rawValue = rawValue
+  package init() {
+    self.low = 0
+    self.high = 0
   }
 
-  package static let display = Self(rawValue: 1 << 0)
-  package static let direction = Self(rawValue: 1 << 1)
-  package static let wrap = Self(rawValue: 1 << 2)
-  package static let alignItems = Self(rawValue: 1 << 3)
-  package static let alignSelf = Self(rawValue: 1 << 4)
-  package static let justifyContent = Self(rawValue: 1 << 5)
-  package static let position = Self(rawValue: 1 << 6)
-  package static let padding = Self(rawValue: 1 << 7)
-  package static let margin = Self(rawValue: 1 << 8)
-  package static let borderLayout = Self(rawValue: 1 << 9)
-  package static let insets = Self(rawValue: 1 << 10)
-  package static let rowGap = Self(rawValue: 1 << 11)
-  package static let columnGap = Self(rawValue: 1 << 12)
-  package static let width = Self(rawValue: 1 << 13)
-  package static let height = Self(rawValue: 1 << 14)
-  package static let minWidth = Self(rawValue: 1 << 15)
-  package static let minHeight = Self(rawValue: 1 << 16)
-  package static let maxWidth = Self(rawValue: 1 << 17)
-  package static let maxHeight = Self(rawValue: 1 << 18)
-  package static let flexGrow = Self(rawValue: 1 << 19)
-  package static let flexShrink = Self(rawValue: 1 << 20)
-  package static let aspectRatio = Self(rawValue: 1 << 21)
-  package static let gridSpan = Self(rawValue: 1 << 22)
-  package static let gridTemplate = Self(rawValue: 1 << 23)
-  package static let background = Self(rawValue: 1 << 24)
-  package static let gradient = Self(rawValue: 1 << 25)
-  package static let border = Self(rawValue: 1 << 26)
-  package static let cornerRadii = Self(rawValue: 1 << 27)
-  package static let shadow = Self(rawValue: 1 << 28)
-  package static let opacity = Self(rawValue: 1 << 29)
-  package static let backdropBlur = Self(rawValue: 1 << 30)
-  package static let layerBlur = Self(rawValue: 1 << 31)
-  package static let clipToBounds = Self(rawValue: 1 << 32)
-  package static let layerIsolation = Self(rawValue: 1 << 33)
-  package static let liveBackground = Self(rawValue: 1 << 34)
-  package static let liveOpacity = Self(rawValue: 1 << 35)
-  package static let liveOffset = Self(rawValue: 1 << 36)
-  package static let motion = Self(rawValue: 1 << 37)
-  package static let transition = Self(rawValue: 1 << 38)
-  package static let scroll = Self(rawValue: 1 << 39)
-  package static let id = Self(rawValue: 1 << 40)
-  package static let role = Self(rawValue: 1 << 41)
-  package static let label = Self(rawValue: 1 << 42)
-  package static let value = Self(rawValue: 1 << 43)
-  package static let description = Self(rawValue: 1 << 44)
-  package static let checked = Self(rawValue: 1 << 45)
-  package static let disabled = Self(rawValue: 1 << 46)
-  package static let focusable = Self(rawValue: 1 << 47)
-  package static let modal = Self(rawValue: 1 << 48)
-  package static let hidden = Self(rawValue: 1 << 49)
-  package static let liveRegion = Self(rawValue: 1 << 50)
-  package static let setIndex = Self(rawValue: 1 << 51)
-  package static let setSize = Self(rawValue: 1 << 52)
-  package static let textSelection = Self(rawValue: 1 << 53)
-  package static let textColor = Self(rawValue: 1 << 54)
-  package static let fontSize = Self(rawValue: 1 << 55)
-  package static let fontWeight = Self(rawValue: 1 << 56)
-  package static let onPress = Self(rawValue: 1 << 57)
-  package static let onHover = Self(rawValue: 1 << 58)
-  package static let onTextChange = Self(rawValue: 1 << 59)
-  package static let clipFade = Self(rawValue: 1 << 60)
-  package static let zIndex = Self(rawValue: 1 << 61)
-  package static let stickyPin = Self(rawValue: 1 << 62)
-  package static let canvasPrimitives = Self(rawValue: 1 << 63)
+  package init(low: UInt64, high: UInt64 = 0) {
+    self.low = low
+    self.high = high
+  }
+
+  package var isEmpty: Bool { low == 0 && high == 0 }
+
+  package func contains(_ member: Self) -> Bool {
+    (low & member.low) == member.low && (high & member.high) == member.high
+  }
+
+  package func union(_ other: Self) -> Self {
+    Self(low: low | other.low, high: high | other.high)
+  }
+
+  package func intersection(_ other: Self) -> Self {
+    Self(low: low & other.low, high: high & other.high)
+  }
+
+  package func symmetricDifference(_ other: Self) -> Self {
+    Self(low: low ^ other.low, high: high ^ other.high)
+  }
+
+  @discardableResult
+  package mutating func insert(_ newMember: Self) -> (inserted: Bool, memberAfterInsert: Self) {
+    let oldLow = low
+    let oldHigh = high
+    low |= newMember.low
+    high |= newMember.high
+    return ((oldLow != low) || (oldHigh != high), newMember)
+  }
+
+  @discardableResult
+  package mutating func remove(_ member: Self) -> Self? {
+    let intersected = intersection(member)
+    guard !intersected.isEmpty else { return nil }
+    low &= ~member.low
+    high &= ~member.high
+    return intersected
+  }
+
+  @discardableResult
+  package mutating func update(with newMember: Self) -> Self? {
+    let existing = intersection(newMember)
+    low |= newMember.low
+    high |= newMember.high
+    return existing.isEmpty ? nil : existing
+  }
+
+  package mutating func formUnion(_ other: Self) {
+    low |= other.low
+    high |= other.high
+  }
+
+  package mutating func formIntersection(_ other: Self) {
+    low &= other.low
+    high &= other.high
+  }
+
+  package mutating func formSymmetricDifference(_ other: Self) {
+    low ^= other.low
+    high ^= other.high
+  }
+
+  package func subtracting(_ other: Self) -> Self {
+    Self(low: low & ~other.low, high: high & ~other.high)
+  }
+
+  package mutating func subtract(_ other: Self) {
+    low &= ~other.low
+    high &= ~other.high
+  }
+
+  package func isDisjoint(with other: Self) -> Bool {
+    (low & other.low) == 0 && (high & other.high) == 0
+  }
+
+  package func isSubset(of other: Self) -> Bool {
+    (low & ~other.low) == 0 && (high & ~other.high) == 0
+  }
+
+  package func isSuperset(of other: Self) -> Bool {
+    other.isSubset(of: self)
+  }
+
+  package static let display = Self(low: 1 << 0)
+  package static let direction = Self(low: 1 << 1)
+  package static let wrap = Self(low: 1 << 2)
+  package static let alignItems = Self(low: 1 << 3)
+  package static let alignSelf = Self(low: 1 << 4)
+  package static let justifyContent = Self(low: 1 << 5)
+  package static let position = Self(low: 1 << 6)
+  package static let padding = Self(low: 1 << 7)
+  package static let margin = Self(low: 1 << 8)
+  package static let borderLayout = Self(low: 1 << 9)
+  package static let insets = Self(low: 1 << 10)
+  package static let rowGap = Self(low: 1 << 11)
+  package static let columnGap = Self(low: 1 << 12)
+  package static let width = Self(low: 1 << 13)
+  package static let height = Self(low: 1 << 14)
+  package static let minWidth = Self(low: 1 << 15)
+  package static let minHeight = Self(low: 1 << 16)
+  package static let maxWidth = Self(low: 1 << 17)
+  package static let maxHeight = Self(low: 1 << 18)
+  package static let flexGrow = Self(low: 1 << 19)
+  package static let flexShrink = Self(low: 1 << 20)
+  package static let aspectRatio = Self(low: 1 << 21)
+  package static let gridSpan = Self(low: 1 << 22)
+  package static let gridTemplate = Self(low: 1 << 23)
+  package static let background = Self(low: 1 << 24)
+  package static let gradient = Self(low: 1 << 25)
+  package static let border = Self(low: 1 << 26)
+  package static let cornerRadii = Self(low: 1 << 27)
+  package static let shadow = Self(low: 1 << 28)
+  package static let opacity = Self(low: 1 << 29)
+  package static let backdropBlur = Self(low: 1 << 30)
+  package static let layerBlur = Self(low: 1 << 31)
+  package static let clipToBounds = Self(low: 1 << 32)
+  package static let layerIsolation = Self(low: 1 << 33)
+  package static let liveBackground = Self(low: 1 << 34)
+  package static let liveOpacity = Self(low: 1 << 35)
+  package static let liveOffset = Self(low: 1 << 36)
+  package static let motion = Self(low: 1 << 37)
+  package static let transition = Self(low: 1 << 38)
+  package static let scroll = Self(low: 1 << 39)
+  package static let id = Self(low: 1 << 40)
+  package static let role = Self(low: 1 << 41)
+  package static let label = Self(low: 1 << 42)
+  package static let value = Self(low: 1 << 43)
+  package static let description = Self(low: 1 << 44)
+  package static let checked = Self(low: 1 << 45)
+  package static let disabled = Self(low: 1 << 46)
+  package static let focusable = Self(low: 1 << 47)
+  package static let modal = Self(low: 1 << 48)
+  package static let hidden = Self(low: 1 << 49)
+  package static let liveRegion = Self(low: 1 << 50)
+  package static let setIndex = Self(low: 1 << 51)
+  package static let setSize = Self(low: 1 << 52)
+  package static let textSelection = Self(low: 1 << 53)
+  package static let textColor = Self(low: 1 << 54)
+  package static let fontSize = Self(low: 1 << 55)
+  package static let fontWeight = Self(low: 1 << 56)
+  package static let onPress = Self(low: 1 << 57)
+  package static let onHover = Self(low: 1 << 58)
+  package static let onTextChange = Self(low: 1 << 59)
+  package static let clipFade = Self(low: 1 << 60)
+  package static let zIndex = Self(low: 1 << 61)
+  package static let stickyPin = Self(low: 1 << 62)
+  package static let canvasPrimitives = Self(low: 1 << 63)
+  package static let layoutPriority = Self(low: 0, high: 1 << 0)
+  package static let onPointer = Self(low: 0, high: 1 << 1)
+  package static let onKeyDown = Self(low: 0, high: 1 << 2)
+  package static let onIncrement = Self(low: 0, high: 1 << 3)
+  package static let onDecrement = Self(low: 0, high: 1 << 4)
 }
 
 /// Flat, non-generic style, visual, motion, semantic, scroll, and interaction patch.
@@ -181,14 +274,21 @@ package struct StylePatch {
     return storage
   }
 
-  /// Returns a copy of `self` with every explicitly assigned field of `overlay` applied on top.
-  package func merged(with overlay: StylePatch) -> StylePatch {
-    guard !overlay.storage.assigned.isEmpty || overlay.storage.hasExtraFields else {
-      return self
-    }
-    let mergedStorage = storage.copy()
-    mergedStorage.merge(from: overlay.storage)
-    return StylePatch(storage: mergedStorage)
+  /// Identity of the underlying CoW storage instance.
+  package var storageIdentity: ObjectIdentifier { ObjectIdentifier(storage) }
+
+  /// Applies every explicitly assigned field of `overlay` onto `self`, mutating backing storage
+  /// in place when uniquely referenced.
+  package mutating func formMerge(with overlay: StylePatch) {
+    guard !overlay.storage.assigned.isEmpty else { return }
+    ensureUnique().merge(from: overlay.storage)
+  }
+
+  /// Returns `self` with every explicitly assigned field of `overlay` applied on top, reusing
+  /// backing storage in place when uniquely referenced.
+  package consuming func merged(with overlay: StylePatch) -> StylePatch {
+    self.formMerge(with: overlay)
+    return self
   }
 }
 
@@ -340,27 +440,47 @@ extension StylePatch {
 
   package var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)? {
     get { storage.onPointer }
-    set { ensureUnique().onPointer = newValue }
+    set {
+      let unique = ensureUnique()
+      unique.onPointer = newValue
+      unique.assigned.insert(.onPointer)
+    }
   }
 
   package var onKeyDown: (@AppActor (KeyEvent) -> Bool)? {
     get { storage.onKeyDown }
-    set { ensureUnique().onKeyDown = newValue }
+    set {
+      let unique = ensureUnique()
+      unique.onKeyDown = newValue
+      unique.assigned.insert(.onKeyDown)
+    }
   }
 
   package var onIncrement: (@AppActor () -> Void)? {
     get { storage.onIncrement }
-    set { ensureUnique().onIncrement = newValue }
+    set {
+      let unique = ensureUnique()
+      unique.onIncrement = newValue
+      unique.assigned.insert(.onIncrement)
+    }
   }
 
   package var onDecrement: (@AppActor () -> Void)? {
     get { storage.onDecrement }
-    set { ensureUnique().onDecrement = newValue }
+    set {
+      let unique = ensureUnique()
+      unique.onDecrement = newValue
+      unique.assigned.insert(.onDecrement)
+    }
   }
 
   package var layoutPriority: Float? {
     get { storage.layoutPriority }
-    set { ensureUnique().layoutPriority = newValue }
+    set {
+      let unique = ensureUnique()
+      unique.layoutPriority = newValue
+      unique.assigned.insert(.layoutPriority)
+    }
   }
 }
 
@@ -380,8 +500,9 @@ public struct StyledView: PrimitiveView, ViewLowerable {
     line: UInt = #line,
     column: UInt = #column
   ) {
-    if let existing = content as? StyledView {
-      self.stylePatch = existing.stylePatch.merged(with: patch)
+    if var existing = content as? StyledView {
+      existing.stylePatch.formMerge(with: patch)
+      self.stylePatch = existing.stylePatch
       self.provenance = existing.provenance
       self.wrapped = existing.wrapped
     } else {
@@ -397,17 +518,21 @@ public struct StyledView: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let effective = overlayPatch.map { stylePatch.merged(with: $0) } ?? stylePatch
-    if effective.assigned.contains(.disabled) && effective.disabled && session.environment.isEnabled
-    {
-      let previousEnv = session.environment
-      var scopedEnv = previousEnv
-      scopedEnv.values.isEnabled = false
-      session.environment = scopedEnv
-      defer { session.environment = previousEnv }
-      return scopedEnv.withActive {
-        session.lowerView(wrapped, path: path, overlayPatch: effective)
+    let scopedPatch = session.wrapStylePatchCallbacks(stylePatch, with: session.environmentLayer)
+    let effective = overlayPatch.map { scopedPatch.merged(with: $0) } ?? scopedPatch
+    if effective.assigned.contains(.disabled) && effective.disabled {
+      var scopedEnv = session.environment
+      if scopedEnv.rawIsEnabled {
+        scopedEnv.isEnabled = false
       }
+      return session.withScopedEnvironment(
+        scopedEnv,
+        shadowedKeys: [.isEnabled],
+        apply: { $0.isEnabled = false },
+        body: { session in
+          session.lowerView(wrapped, path: path, overlayPatch: effective)
+        }
+      )
     }
     return session.lowerView(wrapped, path: path, overlayPatch: effective)
   }

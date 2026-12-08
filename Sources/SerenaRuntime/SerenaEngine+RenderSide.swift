@@ -55,6 +55,7 @@ public final class RenderPipeline {
   private var installedAtlasRevision: UInt64 = 0
   private var installedOutlineCount: Int = 0
   internal var gpuSpringsActive: Bool = false
+  internal let liveWakeRegistry = LiveWakeRegistry()
   private let traceLaunch: String
   private let traceHz: Double
 
@@ -463,6 +464,7 @@ extension RenderPipeline {
       payloadsByID[id] = payload
       reconcileScrollState(for: id, spec: payload.scrollSpec)
     }
+    syncLiveWakeBindingsIfNeeded()
   }
 
   private func rebuildExitingOrder(previousOrder: [NodeID], previousExiting: [NodeID]) {
@@ -509,6 +511,9 @@ extension RenderPipeline {
       payloadsByID.removeValue(forKey: id)
       removeScrollState(for: id)
       lastPresentedByID.removeValue(forKey: id)
+    }
+    if !stalePayloads.isEmpty {
+      syncLiveWakeBindingsIfNeeded()
     }
   }
 }

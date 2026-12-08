@@ -39,7 +39,6 @@ public final class ScrollPosition {
   public private(set) var commandRevision: UInt64 = 0
   public private(set) var targetEdge: ScrollEdge?
 
-  @ObservationIgnored internal var tokenID: UInt64 = 0
   @ObservationIgnored internal var lastKnownContentSize = SIMD2<Double>.zero
   @ObservationIgnored internal var lastKnownContainerSize = SIMD2<Double>.zero
   @ObservationIgnored internal var attachedScrollNodeID: NodeID?
@@ -50,7 +49,6 @@ public final class ScrollPosition {
 
   public init(offset: SIMD2<Double> = .zero) {
     self.offset = Self.sanitize(offset)
-    self.tokenID = ScrollPositionTokenStore.register(self)
   }
 
   public func scrollTo(y: Double, animated: Bool = false) {
@@ -158,25 +156,6 @@ public final class ScrollPosition {
   }
 }
 
-@AppActor
-internal enum ScrollPositionTokenStore {
-  private struct WeakPos { weak var value: ScrollPosition? }
-  private static var nextToken: UInt64 = 1
-  private static var positions: [UInt64: WeakPos] = [:]
-
-  internal static func register(_ pos: ScrollPosition) -> UInt64 {
-    let id = nextToken
-    nextToken &+= 1
-    positions[id] = WeakPos(value: pos)
-    if positions.count > 256 { positions = positions.filter { $0.value.value != nil } }
-    return id
-  }
-
-  internal static func position(forToken t: UInt64) -> ScrollPosition? {
-    t == 0 ? nil : positions[t]?.value
-  }
-}
-
 // MARK: - ScrollViewProxy & ScrollViewReader
 
 @AppActor
@@ -249,22 +228,29 @@ public struct ScrollViewReader<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let token = path.nodeID.rawValue
-    let bucket = ScrollHostStore.bucket(for: session.cache)
-    let reg = ScrollProxyRegistry.obtain(for: token, in: bucket)
-    let prevEnv = session.environment
-    var env = prevEnv
-    env.values[ScrollReaderTokenKey.self] = token
-    session.environment = env
-    defer { session.environment = prevEnv }
+    let bucket = session.scrollHost
+    let reg =
+      session.isCommit
+      ? ScrollProxyRegistry.obtain(for: token, in: bucket)
+      : (bucket.proxyRegistries[token] ?? ScrollProxyRegistry())
+    var env = session.environment
+    env[ScrollProxyRegistryKey.self] = reg
+    let keyID = EnvironmentKeyID.custom(ObjectIdentifier(ScrollProxyRegistryKey.self))
     var nodes = ScrollProxyRegistry.withActive(reg, in: bucket) {
-      env.withActive {
-        session.lowerView(
-          contentBuilder(ScrollViewProxy(registry: reg)),
-          path: path.child(tag: 0x31, value: 1),
-          overlayPatch: overlayPatch
-        )
-      }
+      session.withScopedEnvironment(
+        env,
+        shadowedKeys: [keyID],
+        apply: { $0[ScrollProxyRegistryKey.self] = reg },
+        body: { session in
+          session.lowerView(
+            contentBuilder(ScrollViewProxy(registry: reg)),
+            path: path.child(tag: 0x31, value: 1),
+            overlayPatch: overlayPatch
+          )
+        }
+      )
     }
+    guard session.isCommit else { return nodes }
     guard !nodes.isEmpty else {
       bucket.proxyRegistries.removeValue(forKey: token)
       return nodes
@@ -292,16 +278,11 @@ package struct ScrollIndicatorsVisibilityKey: EnvironmentKey {
 package struct ScrollTargetBehaviorKey: EnvironmentKey {
   package static let defaultValue = ScrollSnapBehavior.none
 }
-internal struct ScrollReaderTokenKey: EnvironmentKey {
-  internal static let defaultValue: UInt64 = 0
+internal struct ScrollProxyRegistryKey: EnvironmentKey {
+  internal static let defaultValue: ScrollProxyRegistry? = nil
 }
-internal struct ScrollPositionToken: Sendable, Equatable {
-  internal var id: UInt64
-  internal var revision: UInt64
-  internal static let none = Self(id: 0, revision: 0)
-}
-internal struct ScrollPositionTokenKey: EnvironmentKey {
-  internal static let defaultValue = ScrollPositionToken.none
+internal struct ScrollPositionKey: EnvironmentKey {
+  internal static let defaultValue: ScrollPosition? = nil
 }
 
 extension EnvironmentValues {
@@ -374,7 +355,7 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let np = session.resolvePath(path, key: merged.id)
     let id = np.nodeID
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     let savedChain = bucket.observerChainStack
     let hasOuterObserver = !savedChain.isEmpty
     bucket.observerChainStack = []
@@ -405,16 +386,15 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
         session: session
       )
     }
-    if !hasOuterObserver {
+    if session.isCommit && !hasOuterObserver {
       ScrollRuntimeCoordinator.pruneObservers(in: bucket, for: id, keeping: [])
     }
-    let token = session.environment.values[ScrollPositionTokenKey.self].id
-    let pos = position ?? ScrollPositionTokenStore.position(forToken: token)
+    let pos = position ?? session.environment[ScrollPositionKey.self]
     var node = session.makeContainerNode(
       path: np, patch: merged, provenance: provenance, children: kids
     )
-    let ind = indicators ?? session.environment.values.scrollIndicatorsVisibility
-    let snap = snapBehavior ?? session.environment.values.scrollTargetBehavior
+    let ind = indicators ?? session.environment.scrollIndicatorsVisibility
+    let snap = snapBehavior ?? session.environment.scrollTargetBehavior
     ScrollLayoutHelpers.configure(&node, (pos, true, ind, snap, true, true), session: session)
     return [node]
   }
@@ -437,21 +417,33 @@ package struct ScrollModifierView<Content: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let prevEnv = session.environment
-    var env = prevEnv
+    var env = session.environment
+    let shadowedKey: EnvironmentKeyID
+    let applyOverride: @AppActor (inout EnvironmentValues) -> Void
     switch kind {
-    case .indicators(let v): env.values.scrollIndicatorsVisibility = v
-    case .snapBehavior(let b): env.values.scrollTargetBehavior = b
+    case .indicators(let v):
+      env.scrollIndicatorsVisibility = v
+      shadowedKey = .custom(ObjectIdentifier(ScrollIndicatorsVisibilityKey.self))
+      applyOverride = { $0.scrollIndicatorsVisibility = v }
+    case .snapBehavior(let b):
+      env.scrollTargetBehavior = b
+      shadowedKey = .custom(ObjectIdentifier(ScrollTargetBehaviorKey.self))
+      applyOverride = { $0.scrollTargetBehavior = b }
     case .position(let p):
-      let rev = p.commandRevision
+      _ = p.commandRevision
       _ = p.offset
-      env.values[ScrollPositionTokenKey.self] = ScrollPositionToken(id: p.tokenID, revision: rev)
+      env[ScrollPositionKey.self] = p
+      shadowedKey = .custom(ObjectIdentifier(ScrollPositionKey.self))
+      applyOverride = { $0[ScrollPositionKey.self] = p }
     }
-    session.environment = env
-    defer { session.environment = prevEnv }
-    var nodes = env.withActive {
-      session.lowerView(content, path: path, overlayPatch: overlayPatch)
-    }
+    var nodes = session.withScopedEnvironment(
+      env,
+      shadowedKeys: [shadowedKey],
+      apply: applyOverride,
+      body: { session in
+        session.lowerView(content, path: path, overlayPatch: overlayPatch)
+      }
+    )
     if let i = nodes.firstIndex(where: { $0.descriptor.scrollEnabled }) {
       let cfg: ScrollLayoutHelpers.NodeConfig =
         switch kind {
@@ -479,7 +471,10 @@ package struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable 
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    guard session.isCommit else {
+      return session.lowerView(content, path: path, overlayPatch: overlayPatch)
+    }
+    let bucket = session.scrollHost
     let isOutermost = bucket.observerChainStack.isEmpty
     if isOutermost { bucket.observerChainStack.append([]) }
     var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
@@ -489,12 +484,14 @@ package struct ScrollGeometryChangeModifierView<Content: View, Value: Equatable 
       bucket.observerChainStack[bucket.observerChainStack.count - 1].append(obsPath)
     }
     let (tf, act) = (transform, action)
+    let layer = session.environmentLayer
     let targetID = ScrollLayoutHelpers.attachObserver(obsPath, to: &nodes, session: session) {
-      let next = tf($0)
-      if let prev = $1 as? Value {
-        return prev == next ? (next, nil) : (next, { act(prev, next) })
+      geometry, previous in
+      let next = layer.withCurrent { tf(geometry) }
+      if let prev = previous as? Value {
+        return prev == next ? (next, nil) : (next, { layer.withCurrent { act(prev, next) } })
       }
-      return (next, { act(next, next) })
+      return (next, { layer.withCurrent { act(next, next) } })
     }
     if isOutermost {
       let active = Set(bucket.observerChainStack.popLast() ?? [])

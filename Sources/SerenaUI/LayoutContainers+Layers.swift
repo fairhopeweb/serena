@@ -255,7 +255,7 @@ package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable 
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
-    let safe = EnvironmentValues.sanitizeInsets(session.environment.values.safeAreaInsets)
+    let safe = EnvironmentValues.sanitizeInsets(session.environment.safeAreaInsets)
     let added = EdgeInsets(
       top: safe.top + extraInsets.top,
       right: safe.right + extraInsets.right,

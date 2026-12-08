@@ -49,11 +49,6 @@ internal final class StylePatchStorage {
   internal var onDecrement: (@AppActor () -> Void)?
   internal var layoutPriority: Float?
 
-  internal var hasExtraFields: Bool {
-    layoutPriority != nil || onPointer != nil || onKeyDown != nil || onIncrement != nil
-      || onDecrement != nil
-  }
-
   /// Creates an independent shallow clone of all fields for Copy-on-Write mutation.
   internal func copy() -> StylePatchStorage {
     let clone = StylePatchStorage()
@@ -94,16 +89,12 @@ internal final class StylePatchStorage {
     return clone
   }
 
-  /// Applies every explicitly assigned field and extra handler from `overlay` onto `self`.
+  /// Applies every explicitly assigned field from `overlay` onto `self`.
   internal func merge(from overlay: StylePatchStorage) {
+    guard self !== overlay else { return }
     mergeLayout(from: overlay)
     mergeVisual(from: overlay)
     mergeSemanticsAndActions(from: overlay)
-    if let onPointer = overlay.onPointer { self.onPointer = onPointer }
-    if let onKeyDown = overlay.onKeyDown { self.onKeyDown = onKeyDown }
-    if let onIncrement = overlay.onIncrement { self.onIncrement = onIncrement }
-    if let onDecrement = overlay.onDecrement { self.onDecrement = onDecrement }
-    if let priority = overlay.layoutPriority { layoutPriority = priority }
     assigned.formUnion(overlay.assigned)
   }
 
@@ -139,6 +130,7 @@ internal final class StylePatchStorage {
       gridColumns = o.gridColumns
       gridRows = o.gridRows
     }
+    if f.contains(.layoutPriority) { layoutPriority = o.layoutPriority }
   }
 
   private func mergeVisual(from o: StylePatchStorage) {
@@ -197,6 +189,10 @@ internal final class StylePatchStorage {
     if f.contains(.onPress) { onPress = o.onPress }
     if f.contains(.onHover) { onHover = o.onHover }
     if f.contains(.onTextChange) { onTextChange = o.onTextChange }
+    if f.contains(.onPointer) { onPointer = o.onPointer }
+    if f.contains(.onKeyDown) { onKeyDown = o.onKeyDown }
+    if f.contains(.onIncrement) { onIncrement = o.onIncrement }
+    if f.contains(.onDecrement) { onDecrement = o.onDecrement }
   }
 }
 
@@ -237,6 +233,7 @@ extension StylePatchStorage {
       f.insert(.gridSpan)
     }
     if !gridColumns.isEmpty || !gridRows.isEmpty { f.insert(.gridTemplate) }
+    if layoutPriority != nil { f.insert(.layoutPriority) }
   }
 
   private func inferVisualFields(into f: inout StylePatchFields) {
@@ -290,5 +287,9 @@ extension StylePatchStorage {
     if onPress != nil { f.insert(.onPress) }
     if onHover != nil { f.insert(.onHover) }
     if onTextChange != nil { f.insert(.onTextChange) }
+    if onPointer != nil { f.insert(.onPointer) }
+    if onKeyDown != nil { f.insert(.onKeyDown) }
+    if onIncrement != nil { f.insert(.onIncrement) }
+    if onDecrement != nil { f.insert(.onDecrement) }
   }
 }

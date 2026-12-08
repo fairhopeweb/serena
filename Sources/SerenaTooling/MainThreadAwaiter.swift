@@ -1,3 +1,6 @@
+internal import SerenaRuntime
+private import Synchronization
+
 #if os(Windows)
   private import WinSDK
 #elseif canImport(Darwin)
@@ -10,15 +13,38 @@
   private import Android
 #endif
 
-/// Synchronous OS thread bridge for executing async work on detached background tasks without
-/// entering `@MainActor` or `swift_task_asyncMainDrainQueue()`.
+/// One-shot synchronous OS thread latch for running startup and teardown async work off Thread 0
+/// without entering `@MainActor` or `swift_task_asyncMainDrainQueue()`.
 ///
-/// Built directly on heap-allocated POSIX `pthread_mutex_t`/`pthread_cond_t` and Windows
-/// `SRWLOCK`/`CONDITION_VARIABLE` primitives behind a `@safe` interface so OS Thread 0 can drive
-/// native desktop event loops synchronously while hopping to `@AppActor`, `@RenderActor`, and
-/// `ServiceGroup` tasks.
+/// Built on heap-allocated POSIX `pthread_mutex_t`/`pthread_cond_t` and Windows
+/// `SRWLOCK`/`CONDITION_VARIABLE` primitives behind a `@safe` interface. Reserved strictly for
+/// synchronous CLI startup, headless runner bridging, and live-session startup/teardown handoffs.
 @safe
-public enum MainThreadAwaiter {
+package enum MainThreadAwaiter {
+  private struct MetricsState: Sendable {
+    var totalCount: Int = 0
+    var perThread: [UInt64: Int] = [:]
+  }
+
+  private static let metrics = Mutex(MetricsState())
+
+  /// Cumulative number of `wait` and `waitThrowing` invocations in this process.
+  package static var invocationCount: Int {
+    metrics.withLock { $0.totalCount }
+  }
+
+  /// Cumulative number of `wait` and `waitThrowing` invocations made on a specific OS thread ID.
+  package static func invocationCount(onThread threadID: UInt64) -> Int {
+    metrics.withLock { $0.perThread[threadID] ?? 0 }
+  }
+
+  private static func recordInvocation() {
+    let tid = DedicatedThreadExecutor.currentThreadNumericID()
+    metrics.withLock { state in
+      state.totalCount += 1
+      state.perThread[tid, default: 0] += 1
+    }
+  }
   @safe
   private final class ResultBox<Value: Sendable>: @unchecked Sendable {
     #if os(Windows)
@@ -110,9 +136,10 @@ public enum MainThreadAwaiter {
 
   /// Runs `operation` on a detached background task and blocks the calling OS thread until it
   /// completes, returning its result without scheduling work on `@MainActor`.
-  public static func wait<T: Sendable>(
+  package static func wait<T: Sendable>(
     _ operation: @escaping @Sendable () async -> T
   ) -> T {
+    recordInvocation()
     let box = ResultBox<T>()
     Task.detached(priority: .userInitiated) {
       let result = await operation()
@@ -123,9 +150,10 @@ public enum MainThreadAwaiter {
 
   /// Runs a throwing `operation` on a detached background task and blocks the calling OS thread
   /// until it completes, returning its value or rethrowing its error without touching `@MainActor`.
-  public static func waitThrowing<T: Sendable>(
+  package static func waitThrowing<T: Sendable>(
     _ operation: @escaping @Sendable () async throws -> T
   ) throws -> T {
+    recordInvocation()
     let box = ResultBox<Result<T, any Error>>()
     Task.detached(priority: .userInitiated) {
       do {

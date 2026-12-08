@@ -4,9 +4,9 @@ import Serena
 /// and surgical SE-0506 `ObservedSubtree` boundaries.
 struct WorkspaceView: View {
   let model: WorkspaceModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     HStack(alignment: .stretch, spacing: 0) {
       ObservedSubtree(id: "workspace-sidebar") {
         WorkspaceSidebarPane(model: model, theme: theme)

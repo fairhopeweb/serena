@@ -130,9 +130,9 @@ final class PrimitivesSceneModel {
 /// Phase 11 SwiftUI-grade primitives showcase laid out in a cohesive 800x600 dashboard grid.
 struct PrimitivesShowcaseView: View {
   @Bindable var model: PrimitivesSceneModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     GridView(
       columns: [.fr(1.0), .fr(1.0)],
       rows: [.auto, .fr(1.0)],

@@ -27,6 +27,7 @@ public struct LiveWindowConfig: Sendable {
   public var traceLaunch: String
   public var traceHz: Double
   public var enableAccessibility: Bool
+  public var maxDurationSeconds: Double?
 
   public init(
     title: String = "Serena",
@@ -45,7 +46,8 @@ public struct LiveWindowConfig: Sendable {
     maxFrames: Int? = nil,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
-    enableAccessibility: Bool = true
+    enableAccessibility: Bool = true,
+    maxDurationSeconds: Double? = nil
   ) {
     self.title = title
     self.width = max(width, 1)
@@ -64,6 +66,11 @@ public struct LiveWindowConfig: Sendable {
     self.traceLaunch = traceLaunch
     self.traceHz = (traceHz.isFinite && traceHz > 0.0) ? traceHz : 120.0
     self.enableAccessibility = enableAccessibility
+    if let duration = maxDurationSeconds, duration.isFinite, duration > 0.0 {
+      self.maxDurationSeconds = duration
+    } else {
+      self.maxDurationSeconds = nil
+    }
   }
 }
 
@@ -102,6 +109,7 @@ public final class LiveWindowController: Sendable {
   private struct State: Sendable {
     var stopRequested: Bool = false
     var wakeHandle: (any WindowWakeHandle)?
+    var onStop: (@Sendable () -> Void)?
   }
 
   private let state = Mutex(State())
@@ -115,10 +123,12 @@ public final class LiveWindowController: Sendable {
 
   /// Requests graceful exit of the live window loop and immediately wakes OS Thread 0.
   public func requestStop() {
-    let wakeHandle: (any WindowWakeHandle)? = state.withLock { current in
+    let (wakeHandle, onStop): ((any WindowWakeHandle)?, (@Sendable () -> Void)?) = state.withLock {
+      current in
       current.stopRequested = true
-      return current.wakeHandle
+      return (current.wakeHandle, current.onStop)
     }
+    onStop?()
     wakeHandle?.wake()
   }
 
@@ -128,71 +138,30 @@ public final class LiveWindowController: Sendable {
     wakeHandle?.wake()
   }
 
-  internal func attachWakeHandle(_ handle: any WindowWakeHandle) {
+  internal func attachWakeHandle(
+    _ handle: any WindowWakeHandle,
+    onStop: (@Sendable () -> Void)? = nil
+  ) {
     let alreadyStopped: Bool = state.withLock { current in
       current.wakeHandle = handle
+      current.onStop = onStop
       return current.stopRequested
     }
     if alreadyStopped {
+      onStop?()
       handle.wake()
     }
   }
 
   internal func detachWakeHandle() {
-    state.withLock { $0.wakeHandle = nil }
+    state.withLock { current in
+      current.wakeHandle = nil
+      current.onStop = nil
+    }
   }
 }
 
 // MARK: - Internal Live Session Coordination Primitives
-
-internal final class LiveRedrawFlag: Sendable {
-  private let pending = Mutex(false)
-
-  internal func markNeeded() {
-    pending.withLock { $0 = true }
-  }
-
-  internal func consume() -> Bool {
-    pending.withLock { flag in
-      let value = flag
-      flag = false
-      return value
-    }
-  }
-}
-
-internal final class LiveErrorBox: Sendable {
-  private struct State: Sendable {
-    var error: (any Error)?
-    var teardownStarted: Bool = false
-  }
-
-  private let storage = Mutex(State())
-
-  internal func markTeardownStarted() {
-    storage.withLock { $0.teardownStarted = true }
-  }
-
-  internal func storeCallbackError(_ error: any Error) {
-    if error is CancellationError {
-      return
-    }
-    storage.withLock { current in
-      guard !current.teardownStarted, current.error == nil else {
-        return
-      }
-      current.error = error
-    }
-  }
-
-  internal func take() -> (any Error)? {
-    storage.withLock { current in
-      let existing = current.error
-      current.error = nil
-      return existing
-    }
-  }
-}
 
 /// Thin `InspectorTarget` decorator forwarding mutating inspector RPCs into a live window wakeup
 /// and ensuring `capture.png` reads a fresh framebuffer even when presenting to a hardware surface.
@@ -247,25 +216,10 @@ internal final class WakeForwardingInspectorTarget: InspectorTarget, Sendable {
   }
 }
 
-/// `ServiceLifecycle.Service` translating `ServiceGroup` graceful shutdown signals (`SIGINT` /
-/// `SIGTERM`) into `LiveWindowController.requestStop()` so OS Thread 0 exits cleanly.
-internal final class LiveShutdownBridgeService: Service, Sendable {
-  private let controller: LiveWindowController
-
-  internal init(controller: LiveWindowController) {
-    self.controller = controller
-  }
-
-  internal func run() async throws {
-    try? await gracefulShutdown()
-    controller.requestStop()
-  }
-}
-
-internal struct LiveLoopReadiness: Sendable {
+internal struct LiveAppReadiness: Sendable {
   let needsCommit: Bool
+  let hasUnobservedCommit: Bool
   let needsPresent: Bool
-  let hasActiveAnimations: Bool
   let isCloseRequested: Bool
 }
 
@@ -282,15 +236,14 @@ internal struct LiveBatchOutcome: Sendable {
   static let empty = Self(closeRequested: false, surfaceResized: false, needsPresent: false)
 }
 
-internal struct LivePresentOutcome: Sendable {
-  let status: SurfaceFrameStatus
-  let committedSemanticTree: SemanticTree?
-}
-
-/// Type-erased `@AppActor` host bridge decoupling the non-generic `@MainActor` (OS Thread 0)
-/// event pump from `Root: View` conformances under Swift 6.4 `InferIsolatedConformances`.
+/// Type-erased `@AppActor` host bridge decoupling the non-generic OS Thread 0 event pump and
+/// `@RenderActor` presentation pacer from `Root: View` conformances under Swift 6.4
+/// `InferIsolatedConformances`.
 internal protocol LiveAppHostDriver: Sendable {
   nonisolated var inspectorTarget: (any InspectorTarget)? { get }
+  nonisolated var renderPipeline: RenderPipeline { get }
+  nonisolated func recordFrameStats(_ stats: FrameStats)
+  nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double]
   func isUsingHardwareGPU() async -> Bool
   func attachWindowSurface(
     _ descriptor: NativeSurfaceDescriptor,
@@ -298,20 +251,19 @@ internal protocol LiveAppHostDriver: Sendable {
     height: Int,
     presentMode: SurfacePresentMode
   ) async throws
-  func resizeWindowSurface(width: Int, height: Int) async throws
   func detachWindowSurface() async
   func clearWake() async
-  func queryReadiness() async -> LiveLoopReadiness
+  func queryAppReadiness() async -> LiveAppReadiness
   func queryShellControls() async -> LiveShellControls
   func dispatchBatch(
     _ events: [HostEvent],
     elapsedSeconds: @escaping @Sendable () -> Double
   ) async throws -> LiveBatchOutcome
   func dispatchAccessibilityActions(_ actions: [AccessKitIncomingAction]) async -> Int
-  func presentFrame(
-    at timestamp: Double,
-    collectSemanticTree: Bool
-  ) async throws -> LivePresentOutcome
+  func commitScene(at timestamp: Double, collectSemanticTree: Bool) async -> SemanticTree?
+  func consumeUnobservedSemanticTree(collectSemanticTree: Bool) async -> SemanticTree?
+  func consumePendingPresent() async -> Bool
+  func syncVirtualScrollIfNeeded() async
   func applyHotTokens(loader: TokenPatchLoader, baseTheme: Theme) async throws -> Bool
   func renderOffscreenSnapshotIfSurfaceAttached(at timestamp: Double) async throws
   func hasUnobservedCommit() async -> Bool
@@ -324,7 +276,9 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   private let surfaceAttachedCheck: (@AppActor () async -> Bool)?
   private var lastObservedCommitID: UInt64 = 0
   private var pendingSwapchainPresentFromSnapshot: Bool = false
+  private nonisolated let virtualScrollThresholds = Mutex<[NodeID: Double]>([:])
   internal nonisolated let inspectorTarget: (any InspectorTarget)?
+  internal nonisolated let renderPipeline: RenderPipeline
 
   internal init(
     host: SerenaAppHost<Root>,
@@ -335,6 +289,15 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
     self.adapter = adapter
     self.surfaceAttachedCheck = surfaceAttachedCheck
     self.inspectorTarget = adapter
+    self.renderPipeline = host.pipeline
+  }
+
+  internal nonisolated func recordFrameStats(_ stats: FrameStats) {
+    adapter?.recordFrameStats(stats)
+  }
+
+  internal nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double] {
+    virtualScrollThresholds.withLock { $0 }
   }
 
   @AppActor
@@ -355,11 +318,6 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   }
 
   @AppActor
-  internal func resizeWindowSurface(width: Int, height: Int) async throws {
-    try await host.resizeWindowSurface(width: width, height: height)
-  }
-
-  @AppActor
   internal func detachWindowSurface() async {
     await host.detachWindowSurface()
   }
@@ -367,24 +325,21 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   @AppActor
   internal func clearWake() async {
     host.setOnWakeNeeded(nil)
+    await renderPipeline.setLiveWakeHandler(nil)
   }
 
   @AppActor
-  internal func queryReadiness() async -> LiveLoopReadiness {
-    let needsCommit = host.needsCommit || (host.session.commitCount != lastObservedCommitID)
-    let needsPresent = host.needsPresent || pendingSwapchainPresentFromSnapshot
-    let closeRequested = host.isCloseRequested
-    let animating = await host.hasActiveAnimations
-    return LiveLoopReadiness(
-      needsCommit: needsCommit,
-      needsPresent: needsPresent,
-      hasActiveAnimations: animating,
-      isCloseRequested: closeRequested
+  internal func queryAppReadiness() -> LiveAppReadiness {
+    LiveAppReadiness(
+      needsCommit: host.needsCommit,
+      hasUnobservedCommit: host.session.commitCount != lastObservedCommitID,
+      needsPresent: host.needsPresent || pendingSwapchainPresentFromSnapshot,
+      isCloseRequested: host.isCloseRequested
     )
   }
 
   @AppActor
-  internal func queryShellControls() async -> LiveShellControls {
+  internal func queryShellControls() -> LiveShellControls {
     LiveShellControls(
       activeTextInputRect: host.activeTextInputRect,
       activeCursorStyle: host.activeCursorStyle
@@ -430,21 +385,38 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   }
 
   @AppActor
-  internal func presentFrame(
+  internal func commitScene(
     at timestamp: Double,
     collectSemanticTree: Bool
-  ) async throws -> LivePresentOutcome {
-    let didCommit = host.needsCommit
-    pendingSwapchainPresentFromSnapshot = false
-    let (stats, status) = try await host.presentCurrentFrame(at: timestamp, recordTrace: false)
-    adapter?.recordFrameStats(stats)
-    let commitChanged = didCommit || (stats.commitID != lastObservedCommitID)
-    if commitChanged && stats.commitID > 0 {
-      lastObservedCommitID = stats.commitID
+  ) async -> SemanticTree? {
+    let commitID = await host.commit(at: timestamp)
+    publishVirtualScrollThresholds()
+    let changed = commitID > 0 && commitID != lastObservedCommitID
+    if commitID > 0 {
+      lastObservedCommitID = commitID
     }
-    let committedTree =
-      (collectSemanticTree && commitChanged && stats.commitID > 0) ? host.semanticTree : nil
-    return LivePresentOutcome(status: status, committedSemanticTree: committedTree)
+    return (collectSemanticTree && changed) ? host.semanticTree : nil
+  }
+
+  @AppActor
+  internal func consumeUnobservedSemanticTree(collectSemanticTree: Bool) -> SemanticTree? {
+    let commitID = host.session.commitCount
+    guard commitID > 0 && commitID != lastObservedCommitID else { return nil }
+    lastObservedCommitID = commitID
+    publishVirtualScrollThresholds()
+    return collectSemanticTree ? host.semanticTree : nil
+  }
+
+  @AppActor
+  internal func consumePendingPresent() -> Bool {
+    let pending = host.consumeNeedsPresent() || pendingSwapchainPresentFromSnapshot
+    pendingSwapchainPresentFromSnapshot = false
+    return pending
+  }
+
+  @AppActor
+  internal func syncVirtualScrollIfNeeded() async {
+    await host.syncVirtualScrollOffsetsIfNeeded()
   }
 
   @AppActor
@@ -475,67 +447,10 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   internal func hasUnobservedCommit() async -> Bool {
     host.session.commitCount != lastObservedCommitID || pendingSwapchainPresentFromSnapshot
   }
-}
 
-extension LiveWindowSession {
-  /// Coalesces consecutive incremental `.scroll` events with matching `position`, `modifiers`,
-  /// `phase`, and `isPrecise` when their summed `delta` remains finite, keeping the latest
-  /// `timestamp` and preserving exact ordering across panes, phases, and non-scroll events.
-  internal static func coalesceScrollEvents(_ events: [HostEvent]) -> [HostEvent] {
-    guard events.count > 1 else { return events }
-    var coalesced: [HostEvent] = []
-    coalesced.reserveCapacity(events.count)
-    for event in events {
-      if case .scroll(let next) = event,
-        case .scroll(let previous)? = coalesced.last,
-        Self.canCoalesceScroll(previous, with: next),
-        let mergedDelta = Self.finiteScrollDeltaSum(previous.delta, next.delta)
-      {
-        let merged = ScrollEvent(
-          position: next.position,
-          delta: mergedDelta,
-          phase: next.phase,
-          momentumPhase: next.momentumPhase,
-          isPrecise: next.isPrecise,
-          hasNativePhases: next.hasNativePhases,
-          modifiers: next.modifiers,
-          timestamp: next.timestamp
-        )
-        coalesced[coalesced.count - 1] = .scroll(merged)
-      } else {
-        coalesced.append(event)
-      }
-    }
-    return coalesced
-  }
-
-  private static func canCoalesceScroll(_ previous: ScrollEvent, with next: ScrollEvent) -> Bool {
-    let isIncremental: Bool
-    switch previous.phase {
-    case .changed, .discrete:
-      isIncremental = true
-    case .momentum:
-      isIncremental = previous.momentumPhase == .changed
-    case .mayBegin, .began, .ended, .cancelled:
-      isIncremental = false
-    }
-    return isIncremental
-      && previous.position == next.position
-      && previous.modifiers == next.modifiers
-      && previous.phase == next.phase
-      && previous.momentumPhase == next.momentumPhase
-      && previous.isPrecise == next.isPrecise
-      && previous.hasNativePhases == next.hasNativePhases
-  }
-
-  private static func finiteScrollDeltaSum(
-    _ lhs: SIMD2<Float>,
-    _ rhs: SIMD2<Float>
-  ) -> SIMD2<Float>? {
-    guard lhs.x.isFinite, lhs.y.isFinite, rhs.x.isFinite, rhs.y.isFinite else { return nil }
-    let sumX = lhs.x + rhs.x
-    let sumY = lhs.y + rhs.y
-    guard sumX.isFinite, sumY.isFinite else { return nil }
-    return SIMD2(sumX, sumY)
+  @AppActor
+  private func publishVirtualScrollThresholds() {
+    let next = host.virtualScrollSyncThresholds
+    virtualScrollThresholds.withLock { $0 = next }
   }
 }

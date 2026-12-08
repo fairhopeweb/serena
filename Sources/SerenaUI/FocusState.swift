@@ -1,7 +1,7 @@
 private import Observation
 private import SerenaA11y
 package import SerenaCore
-internal import SerenaRuntime
+package import SerenaRuntime
 
 @AppActor
 @Observable
@@ -38,46 +38,41 @@ private struct WeakDirtyTrackerRef {
 ///
 /// Backed by an internal `@Observable` box so reading `wrappedValue` inside an `ObservedSubtree`
 /// invalidates only the observing subtree when focus changes.
+@AppActor
 package final class FocusBindingStore<Value: Hashable & Sendable> {
-  private let initialValue: Value
-  private let unfocusedValue: Value
+  private nonisolated let initialValue: Value
+  private nonisolated let unfocusedValue: Value
 
-  @AppActor
   private var box: ObservableFocusBox<Value>?
-  @AppActor
   private var programmaticVersion: UInt64
-  @AppActor
   private var syncedProgrammaticVersion: UInt64 = 0
-  @AppActor
   private var trackers: [WeakDirtyTrackerRef] = []
 
-  package init(initialValue: Value, unfocusedValue: Value) {
+  package nonisolated init(initialValue: Value, unfocusedValue: Value) {
     self.initialValue = initialValue
     self.unfocusedValue = unfocusedValue
     self.programmaticVersion = (initialValue != unfocusedValue) ? 1 : 0
   }
 
-  package convenience init() where Value == Bool {
+  package nonisolated convenience init() where Value == Bool {
     self.init(initialValue: false, unfocusedValue: false)
   }
 
-  package convenience init<Wrapped: Hashable & Sendable>() where Value == Wrapped? {
+  package nonisolated convenience init<Wrapped: Hashable & Sendable>() where Value == Wrapped? {
     self.init(initialValue: nil, unfocusedValue: nil)
   }
 
   /// Binding projection usable with `.focused(_:equals:)` or `.focused(_:)`.
-  package var binding: FocusState<Value>.Binding {
+  package nonisolated var binding: FocusState<Value>.Binding {
     FocusState<Value>.Binding(store: self)
   }
 
   /// Live focus value tracked via SE-0506 `Observation` on `@AppActor`.
-  @AppActor
   package var value: Value {
     get { ensureBox().value }
     set { setProgrammatically(newValue) }
   }
 
-  @AppActor
   internal func ensureBox() -> ObservableFocusBox<Value> {
     if let box {
       return box
@@ -87,7 +82,6 @@ package final class FocusBindingStore<Value: Hashable & Sendable> {
     return created
   }
 
-  @AppActor
   internal func setProgrammatically(_ newValue: Value) {
     let targetBox = ensureBox()
     guard targetBox.value != newValue else {
@@ -98,7 +92,6 @@ package final class FocusBindingStore<Value: Hashable & Sendable> {
     notifyTrackers()
   }
 
-  @AppActor
   internal func setFromHost(_ newValue: Value) {
     let targetBox = ensureBox()
     if targetBox.value != newValue {
@@ -107,12 +100,10 @@ package final class FocusBindingStore<Value: Hashable & Sendable> {
     syncedProgrammaticVersion = programmaticVersion
   }
 
-  @AppActor
   internal func currentValueUntracked() -> Value {
     box?.value ?? initialValue
   }
 
-  @AppActor
   private func notifyTrackers() {
     trackers.removeAll { $0.tracker == nil }
     for ref in trackers {
@@ -122,22 +113,18 @@ package final class FocusBindingStore<Value: Hashable & Sendable> {
 }
 
 extension FocusBindingStore: AnyFocusBindingStore {
-  @AppActor
   internal var storeID: ObjectIdentifier {
     ObjectIdentifier(self)
   }
 
-  @AppActor
   internal var hasPendingProgrammaticWrite: Bool {
     programmaticVersion != syncedProgrammaticVersion
   }
 
-  @AppActor
   internal func markProgrammaticWriteSynced() {
     syncedProgrammaticVersion = programmaticVersion
   }
 
-  @AppActor
   internal func attachDirtyTracker(_ tracker: SubtreeDirtyTracker) {
     trackers.removeAll { $0.tracker == nil }
     if !trackers.contains(where: { $0.tracker === tracker }) {
@@ -145,53 +132,127 @@ extension FocusBindingStore: AnyFocusBindingStore {
     }
   }
 
-  @AppActor
   internal func syncUnfocusedFromHost() {
     setFromHost(unfocusedValue)
   }
 }
 
-/// Property wrapper binding declarative view focus directly to `SerenaAppHost`'s
-/// `FocusStateMachine`.
-@propertyWrapper
-public struct FocusState<Value: Hashable & Sendable> {
-  /// Lightweight projection passed to `.focused(_:equals:)` and `.focused(_:)`.
-  public struct Binding {
-    package let store: FocusBindingStore<Value>
+@AppActor
+internal final class FocusStateHandle<Value: Hashable & Sendable> {
+  internal nonisolated let fallbackStore: FocusBindingStore<Value>
+  internal nonisolated let isExternallyHoisted: Bool
+  internal var boundStore: FocusBindingStore<Value>?
+
+  internal nonisolated init(
+    fallbackStore: FocusBindingStore<Value>,
+    isExternallyHoisted: Bool = false
+  ) {
+    self.fallbackStore = fallbackStore
+    self.isExternallyHoisted = isExternallyHoisted
   }
 
-  package let store: FocusBindingStore<Value>
+  internal var activeStore: FocusBindingStore<Value> {
+    boundStore ?? fallbackStore
+  }
+}
+
+/// Property wrapper binding declarative view focus directly to `SerenaAppHost`'s
+/// `FocusStateMachine`, backed by `StructuralPath`-keyed `ViewStateStore` so value-type composite
+/// views preserve focus across parent rebuilds.
+@propertyWrapper
+public struct FocusState<Value: Hashable & Sendable>: Sendable {
+  /// Lightweight projection passed to `.focused(_:equals:)` and `.focused(_:)`.
+  public struct Binding: Sendable {
+    private let handle: FocusStateHandle<Value>
+
+    internal init(handle: FocusStateHandle<Value>) {
+      self.handle = handle
+    }
+
+    package init(store: FocusBindingStore<Value>) {
+      self.handle = FocusStateHandle(fallbackStore: store, isExternallyHoisted: true)
+    }
+
+    @AppActor
+    package var store: FocusBindingStore<Value> {
+      handle.activeStore
+    }
+  }
+
+  private let handle: FocusStateHandle<Value>
+
+  @AppActor
+  package var store: FocusBindingStore<Value> {
+    handle.activeStore
+  }
 
   public init() where Value == Bool {
-    self.store = FocusBindingStore(initialValue: false, unfocusedValue: false)
+    self.handle = FocusStateHandle(
+      fallbackStore: FocusBindingStore(initialValue: false, unfocusedValue: false)
+    )
   }
 
   public init<Wrapped: Hashable & Sendable>() where Value == Wrapped? {
-    self.store = FocusBindingStore(initialValue: nil, unfocusedValue: nil)
+    self.handle = FocusStateHandle(
+      fallbackStore: FocusBindingStore(initialValue: nil, unfocusedValue: nil)
+    )
   }
 
   public init(wrappedValue: Value) where Value == Bool {
-    self.store = FocusBindingStore(initialValue: wrappedValue, unfocusedValue: false)
+    self.handle = FocusStateHandle(
+      fallbackStore: FocusBindingStore(initialValue: wrappedValue, unfocusedValue: false)
+    )
   }
 
   public init<Wrapped: Hashable & Sendable>(wrappedValue: Value) where Value == Wrapped? {
-    self.store = FocusBindingStore(initialValue: wrappedValue, unfocusedValue: nil)
+    self.handle = FocusStateHandle(
+      fallbackStore: FocusBindingStore(initialValue: wrappedValue, unfocusedValue: nil)
+    )
   }
 
   package init(store: FocusBindingStore<Value>) {
-    self.store = store
+    self.handle = FocusStateHandle(fallbackStore: store, isExternallyHoisted: true)
   }
 
   /// Reads or mutates the focused value on `@AppActor`.
   @AppActor
   public var wrappedValue: Value {
-    get { store.value }
-    nonmutating set { store.setProgrammatically(newValue) }
+    get { handle.activeStore.value }
+    nonmutating set { handle.activeStore.setProgrammatically(newValue) }
   }
 
   /// Projection (`$focus`) for binding views via `.focused(...)`.
   public var projectedValue: Binding {
-    Binding(store: store)
+    Binding(handle: handle)
+  }
+}
+
+extension FocusState: ViewStateBindableProperty {
+  @AppActor
+  internal func bindState(in store: ViewStateStore, path: StructuralPath, slot: Int) {
+    guard !handle.isExternallyHoisted else { return }
+    if let existing = store.existingEntry(
+      as: FocusBindingStore<Value>.self,
+      at: path,
+      slot: slot
+    ) {
+      handle.boundStore = existing
+      return
+    }
+    store.storeEntry(handle.fallbackStore, at: path, slot: slot)
+    handle.boundStore = handle.fallbackStore
+  }
+
+  @AppActor
+  internal func bindStateReadOnly(in store: ViewStateStore, path: StructuralPath, slot: Int) {
+    guard !handle.isExternallyHoisted else { return }
+    if let existing = store.existingEntry(
+      as: FocusBindingStore<Value>.self,
+      at: path,
+      slot: slot
+    ) {
+      handle.boundStore = existing
+    }
   }
 }
 

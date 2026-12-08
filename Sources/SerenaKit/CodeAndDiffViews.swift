@@ -21,6 +21,7 @@ public struct CodeView: View {
   public let onScroll: (@AppActor (Float) -> Void)?
   public let onSelectLine: (@AppActor (Int) -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     _ source: String,
@@ -97,7 +98,7 @@ public struct CodeView: View {
   }
 
   public var body: some View {
-    codeContainer(theme: UIEnvironment.current.theme)
+    codeContainer(theme: theme)
   }
 
   @AppActor

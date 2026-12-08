@@ -7,7 +7,7 @@ import Serena
 enum StudioPanes {
   @AppActor
   static func sidebar(model: StudioModel) -> StyledView {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = model.resolvedTheme(from: Environment(\.theme).wrappedValue)
     let git = model.gitSnapshot
     let loopback = model.loopbackStatus
     let healthVariant: BadgeVariant = loopback.statusCode == 200 ? .success : .warning
@@ -88,7 +88,7 @@ enum StudioPanes {
 
   @AppActor
   static func workspace(model: StudioModel) -> StyledView {
-    let theme = model.resolvedTheme(from: UIEnvironment.current.theme)
+    let theme = model.resolvedTheme(from: Environment(\.theme).wrappedValue)
     return VStack(alignment: .stretch, spacing: theme.spacing.sm) {
       Self.workspaceToolbar(model: model, theme: theme)
       Self.activePaneContent(model: model, theme: theme)

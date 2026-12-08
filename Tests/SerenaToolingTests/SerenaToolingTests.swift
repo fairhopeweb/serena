@@ -32,9 +32,9 @@ private final class ToolingDemoModel {
 
 private struct ToolingDemoView: View {
   let model: ToolingDemoModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     VStack(alignment: .start, spacing: theme.spacing.md) {
       Text(model.isOn ? "Power On (\(model.pressCount))" : "Power Off (\(model.pressCount))")
         .font(theme.typography.headline)
@@ -60,8 +60,9 @@ private struct ToolingDemoView: View {
 }
 
 private struct SecondarySceneView: View {
+  @Environment(\.theme) private var theme
+
   var body: some View {
-    let theme = UIEnvironment.current.theme
     VStack(spacing: theme.spacing.sm) {
       Text("Secondary Scene")
         .font(theme.typography.title)

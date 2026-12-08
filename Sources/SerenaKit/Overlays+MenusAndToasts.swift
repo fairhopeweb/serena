@@ -101,6 +101,8 @@ public struct DropdownMenu: View {
   public let onHoverItem: (@AppActor (String?) -> Void)?
   public let onDismiss: (@AppActor () -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewportSize
 
   public init(
     items: [MenuItem],
@@ -147,13 +149,11 @@ public struct DropdownMenu: View {
 
   public var body: some View {
     if isOpen {
-      let env = UIEnvironment.current
-      let theme = env.theme
       let panel = menuPanel(theme: theme)
       if let anchor {
         let resolvedViewport =
           viewport
-          ?? LayoutRect(x: 0, y: 0, width: env.viewportSize.x, height: env.viewportSize.y)
+          ?? LayoutRect(x: 0, y: 0, width: viewportSize.x, height: viewportSize.y)
         let resolved = AnchorGeometry.resolve(
           anchor: anchor,
           contentSize: SIMD2(width, estimatedHeight),
@@ -355,6 +355,7 @@ public struct ToastStack: View {
   public let margin: Float
   public let onDismiss: (@AppActor (String) -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     items: [ToastItem],
@@ -379,7 +380,6 @@ public struct ToastStack: View {
   public var body: some View {
     let visible = Array(items.prefix(maxVisible))
     if !visible.isEmpty {
-      let theme = UIEnvironment.current.theme
       let stack = VStack(alignment: .stretch, spacing: theme.spacing.sm) {
         ForEach(visible) { item in
           toastCard(item: item, theme: theme)

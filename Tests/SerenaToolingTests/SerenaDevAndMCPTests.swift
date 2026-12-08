@@ -48,7 +48,7 @@ private struct MCPTestCounterView: View {
   let model: MCPTestCounterModel
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     VStack(spacing: theme.spacing.md) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)

@@ -139,23 +139,25 @@ struct LiveWindowA11yRegressionTests {
     let (model, driver, wrapped, redrawFlag, wakeSpy) = await Self.makeCapturePNGHarness()
     var a11yAdapter = AccessKitAdapter()
 
-    let initial = try await driver.presentFrame(at: 0.0, collectSemanticTree: true)
-    let initialTree = try #require(initial.committedSemanticTree)
+    let initialTree = try #require(await driver.commitScene(at: 0.0, collectSemanticTree: true))
     #expect(a11yAdapter.submit(initialTree) != nil)
-    #expect(!(await driver.queryReadiness().needsCommit))
+    let initialReadiness = await driver.queryAppReadiness()
+    #expect(!initialReadiness.needsCommit && !initialReadiness.hasUnobservedCommit)
 
-    // Mutate @Observable state, then let capture.png flush commitAndRender before presentFrame.
+    // Mutate @Observable state, then let capture.png flush commitAndRender before worker runs.
     await { @AppActor in model.count = 42 }()
     _ = try await wrapped.handle(method: "capture.png", params: nil)
     #expect(redrawFlag.consume())
     #expect(wakeSpy.wakeCount == 1)
-    #expect(await driver.queryReadiness().needsCommit)
+    #expect(await driver.queryAppReadiness().hasUnobservedCommit)
 
-    let next = try await driver.presentFrame(at: 0.016, collectSemanticTree: true)
-    let updatedTree = try #require(next.committedSemanticTree)
+    let updatedTree = try #require(
+      await driver.consumeUnobservedSemanticTree(collectSemanticTree: true)
+    )
     #expect(a11yAdapter.submit(updatedTree) != nil)
     #expect(a11yAdapter.stats.updatesEmitted == 2)
-    #expect(!(await driver.queryReadiness().needsCommit))
+    let afterReadiness = await driver.queryAppReadiness()
+    #expect(!afterReadiness.needsCommit && !afterReadiness.hasUnobservedCommit)
 
     // Steady-state capture.png with no unobserved commit must not spuriously wake or redraw.
     _ = try await wrapped.handle(method: "capture.png", params: nil)

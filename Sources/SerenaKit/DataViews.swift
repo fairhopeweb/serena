@@ -85,6 +85,7 @@ public struct VirtualizedTable<Cell: View>: View {
   public let onScroll: (@AppActor (Float) -> Void)?
   public let provenance: SourceProvenance
   internal let cellBuilder: @AppActor (Int, TableColumn) -> Cell
+  @Environment(\.theme) private var theme
 
   public init(
     columns: [TableColumn],
@@ -160,7 +161,7 @@ public struct VirtualizedTable<Cell: View>: View {
       line: line,
       column: column
     ) { row, col in
-      let theme = UIEnvironment.current.theme
+      let theme = EnvironmentValues.current.theme
       Text(cellText(row, col))
         .font(theme.typography.callout)
         .foregroundColor(theme.palette.foreground)
@@ -173,7 +174,6 @@ public struct VirtualizedTable<Cell: View>: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "table"
     let cols = columns
     let builder = cellBuilder

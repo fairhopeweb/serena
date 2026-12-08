@@ -4,7 +4,7 @@ public import SerenaMotion
 internal import SerenaRuntime
 public import SerenaText
 
-/// High-level semantic appearance mode for `Theme` and `UIEnvironment`.
+/// High-level semantic appearance mode for `Theme` and `EnvironmentValues`.
 @frozen
 public enum ColorScheme: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case light = 0
@@ -484,57 +484,5 @@ public struct Theme: Sendable, Equatable, Hashable {
     case .dark:
       return .dark
     }
-  }
-}
-
-/// Immutable environment values propagated during `@AppActor` view evaluation and lowering.
-public struct UIEnvironment: Sendable, Equatable {
-  public var values: EnvironmentValues
-
-  /// Current active environment during `@AppActor` view evaluation.
-  @AppActor
-  public internal(set) static var current = UIEnvironment()
-
-  public init(
-    theme: Theme = .light,
-    colorScheme: ColorScheme? = nil,
-    reducedMotion: Bool = false,
-    viewportSize: SIMD2<Float> = SIMD2(800, 600)
-  ) {
-    self.values = EnvironmentValues(
-      theme: theme,
-      colorScheme: colorScheme,
-      reducedMotion: reducedMotion,
-      viewportSize: viewportSize
-    )
-  }
-
-  public var theme: Theme {
-    get { values.theme }
-    set { values.theme = newValue }
-  }
-
-  public var colorScheme: ColorScheme {
-    get { values.colorScheme }
-    set { values.colorScheme = newValue }
-  }
-
-  public var reducedMotion: Bool {
-    get { values.reducedMotion }
-    set { values.reducedMotion = newValue }
-  }
-
-  public var viewportSize: SIMD2<Float> {
-    get { values.viewportSize }
-    set { values.viewportSize = EnvironmentValues.sanitizeViewport(newValue) }
-  }
-
-  /// Executes `body` on `@AppActor` with `self` installed as `UIEnvironment.current`.
-  @AppActor
-  internal func withActive<T>(_ body: () throws -> T) rethrows -> T {
-    let previous = Self.current
-    Self.current = self
-    defer { Self.current = previous }
-    return try body()
   }
 }

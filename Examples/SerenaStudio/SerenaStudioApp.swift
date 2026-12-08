@@ -55,7 +55,7 @@ struct SerenaStudioApp: ParsableCommand {
     let (gitSnapshot, loopbackStatus): (StudioGitSnapshot, StudioLoopbackStatus)
     if shouldProbeLive {
       let targetRepo = repoPath ?? "."
-      (gitSnapshot, loopbackStatus) = MainThreadAwaiter.wait {
+      (gitSnapshot, loopbackStatus) = SerenaAppRunner.runStartupStep {
         await SerenaLogging.withComponent("studio") { _ in
           let git = await StudioGitService.loadSnapshot(repoPath: targetRepo)
           let probe = await StudioLoopbackService.runSelfProbe(snapshot: git)

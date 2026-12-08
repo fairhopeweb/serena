@@ -76,9 +76,9 @@ private final class ChromeDemoModel {
 
 private struct ChromeDemoView: View {
   let model: ChromeDemoModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     ZStack(alignment: .stretch, justify: .start) {
       VStack(alignment: .stretch, spacing: 10) {
         HStack(alignment: .center, spacing: 8) {

@@ -82,7 +82,7 @@ extension SerenaAppHost {
 
   /// Synchronizes live 120 Hz `ScrollPhysics` offsets back into mounted `VirtualList` models
   /// whenever coasting crosses the row-window threshold or settles at rest.
-  internal func syncVirtualScrollOffsetsIfNeeded() async {
+  package func syncVirtualScrollOffsetsIfNeeded() async {
     var virtualNodeIDs: [NodeID] = []
     for (nodeID, record) in actionsByNodeID where record.onVirtualScroll != nil {
       virtualNodeIDs.append(nodeID)
@@ -111,6 +111,16 @@ extension SerenaAppHost {
       await session.pipeline.markVirtualScrollSynced(nodeID: entry.nodeID, offset: targetY)
       virtualScroll(Float(delta))
     }
+  }
+
+  /// Row-window sync thresholds (`max(rowHeight, 16.0)`) for currently mounted `VirtualList`
+  /// containers so `@RenderActor` matches `syncVirtualScrollOffsetsIfNeeded()` exactly.
+  package var virtualScrollSyncThresholds: [NodeID: Double] {
+    var thresholds: [NodeID: Double] = [:]
+    for (nodeID, record) in actionsByNodeID where record.onVirtualScroll != nil {
+      thresholds[nodeID] = max(record.virtualScrollRowHeight, 16.0)
+    }
+    return thresholds
   }
 
   /// Immediately synchronizes a single `VirtualList` scroll offset for headless/offscreen runs.
@@ -256,11 +266,11 @@ extension SerenaAppHost {
     for scroll: ScrollEvent,
     at timestamp: Double
   ) async -> NodeID? {
-    let bucket = ScrollHostStore.existingBucket(for: subtreeCache)
+    let bucket = subtreeCache.scrollHost
     switch scroll.phase {
     case .mayBegin, .began, .discrete:
-      let previousMomentum = bucket?.activeMomentumScrollNodeID
-      bucket?.activeMomentumScrollNodeID = nil
+      let previousMomentum = bucket.activeMomentumScrollNodeID
+      bucket.activeMomentumScrollNodeID = nil
       var hitID = await findScrollableNodeID(at: scroll.position)
       if scroll.phase == .mayBegin, hitID == nil, let previousMomentum,
         isScrollableAndInteractive(previousMomentum)
@@ -276,7 +286,7 @@ extension SerenaAppHost {
       activeScrollGestureNodeID = scroll.phase == .discrete ? nil : hitID
       return hitID
     case .ended, .cancelled:
-      let previousMomentum = bucket?.activeMomentumScrollNodeID
+      let previousMomentum = bucket.activeMomentumScrollNodeID
       let target = await resolveActiveOrHitScrollTarget(
         at: scroll.position, clearCapture: true, timestamp: timestamp
       )
@@ -284,14 +294,14 @@ extension SerenaAppHost {
         await cancelActiveMomentumScroll(nodeID: previousMomentum, at: timestamp)
       }
       if scroll.phase == .ended && scroll.hasNativePhases, let target {
-        ScrollHostStore.bucket(for: subtreeCache).activeMomentumScrollNodeID = target
+        bucket.activeMomentumScrollNodeID = target
       } else {
-        bucket?.activeMomentumScrollNodeID = nil
+        bucket.activeMomentumScrollNodeID = nil
       }
       return target
     case .changed:
-      let previousMomentum = bucket?.activeMomentumScrollNodeID
-      bucket?.activeMomentumScrollNodeID = nil
+      let previousMomentum = bucket.activeMomentumScrollNodeID
+      bucket.activeMomentumScrollNodeID = nil
       let target = await resolveActiveOrHitScrollTarget(
         at: scroll.position, clearCapture: false, timestamp: timestamp
       )
@@ -306,11 +316,11 @@ extension SerenaAppHost {
         )
       }
       let target: NodeID?
-      if let momID = bucket?.activeMomentumScrollNodeID {
+      if let momID = bucket.activeMomentumScrollNodeID {
         if isScrollableAndInteractive(momID) {
           target = momID
         } else {
-          bucket?.activeMomentumScrollNodeID = nil
+          bucket.activeMomentumScrollNodeID = nil
           await cancelActiveMomentumScroll(nodeID: momID, at: timestamp)
           target = await resolveActiveOrHitScrollTarget(
             at: scroll.position, clearCapture: false, timestamp: timestamp
@@ -322,9 +332,9 @@ extension SerenaAppHost {
         )
       }
       if scroll.momentumPhase == .ended || scroll.momentumPhase == .cancelled {
-        bucket?.activeMomentumScrollNodeID = nil
+        bucket.activeMomentumScrollNodeID = nil
       } else if let target {
-        ScrollHostStore.bucket(for: subtreeCache).activeMomentumScrollNodeID = target
+        bucket.activeMomentumScrollNodeID = target
       }
       return target
     }

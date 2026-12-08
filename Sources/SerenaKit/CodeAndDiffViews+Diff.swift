@@ -78,6 +78,7 @@ public struct SplitDiffView: View {
   public let keyPrefix: String?
   public let onScroll: (@AppActor (Float) -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     lines: [DiffLine],
@@ -150,7 +151,6 @@ public struct SplitDiffView: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let syntax = SyntaxPalette.forTheme(theme)
     let prefix = keyPrefix ?? "diff"
     let monoStyle = TextStyle(

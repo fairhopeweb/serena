@@ -5,12 +5,11 @@ internal import SerenaMotion
 public import SerenaRuntime
 private import SerenaText
 
-// MARK: - Per-Host Bucket Store & Runtime Coordinator
+// MARK: - Per-Host Scroll State & Runtime Coordinator
 
 @AppActor
 internal final class ScrollHostBucket {
-  internal weak var cache: SubtreeCacheStore?
-  internal let hostID: ObjectIdentifier
+  internal var hostID: ObjectIdentifier { ObjectIdentifier(self) }
   internal var proxyRegistries: [UInt64: ScrollProxyRegistry] = [:]
   internal var proxyStack: [ScrollProxyRegistry] = []
   internal var scrollRegistrations: [NodeID: ScrollRuntimeCoordinator.Registration] = [:]
@@ -21,37 +20,7 @@ internal final class ScrollHostBucket {
   internal var observerChainStack: [[StructuralPath]] = []
   internal var activeMomentumScrollNodeID: NodeID?
 
-  internal init(cache: SubtreeCacheStore) {
-    self.cache = cache
-    self.hostID = ObjectIdentifier(cache)
-  }
-}
-
-@AppActor
-internal enum ScrollHostStore {
-  private static var buckets: [ObjectIdentifier: ScrollHostBucket] = [:]
-
-  internal static func sweepDead() { buckets = buckets.filter { $0.value.cache != nil } }
-
-  internal static func bucket(for cache: SubtreeCacheStore) -> ScrollHostBucket {
-    let key = ObjectIdentifier(cache)
-    if let existing = buckets[key], existing.cache === cache {
-      if buckets.count > 4 { Self.sweepDead() }
-      return existing
-    }
-    Self.sweepDead()
-    let created = ScrollHostBucket(cache: cache)
-    buckets[key] = created
-    return created
-  }
-
-  internal static func existingBucket(for cache: SubtreeCacheStore) -> ScrollHostBucket? {
-    Self.sweepDead()
-    guard let existing = buckets[ObjectIdentifier(cache)], existing.cache === cache else {
-      return nil
-    }
-    return existing
-  }
+  internal init() {}
 }
 
 @AppActor
@@ -187,9 +156,8 @@ internal enum ScrollLayoutHelpers {
   )
 
   internal static func activeProxyRegistry(in session: LoweringSession) -> ScrollProxyRegistry? {
-    let bucket = ScrollHostStore.bucket(for: session.cache)
-    let token = session.environment.values[ScrollReaderTokenKey.self]
-    return bucket.proxyStack.last ?? (token == 0 ? nil : bucket.proxyRegistries[token])
+    let bucket = session.scrollHost
+    return bucket.proxyStack.last ?? session.environment[ScrollProxyRegistryKey.self]
   }
 
   internal static func configure(
@@ -198,7 +166,7 @@ internal enum ScrollLayoutHelpers {
     session: LoweringSession
   ) {
     let id = node.descriptor.id
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     let existingReg = bucket.scrollRegistrations[id]
     let already = existingReg?.handledIndicators == true
     let activeProxy = cfg.handled ? Self.activeProxyRegistry(in: session) : nil
@@ -213,24 +181,26 @@ internal enum ScrollLayoutHelpers {
     if let pos = effectivePos {
       Self.collectKeys(node.children, &keys)
       _ = pos.commandRevision
-      if needMetrics {
+      if session.isCommit && needMetrics {
         pos.lastKnownContentSize = SIMD2(Double(content.x), Double(content.y))
         pos.lastKnownContainerSize = SIMD2(Double(view.x), Double(view.y))
       }
     }
-    ScrollRuntimeCoordinator.registerContainer(
-      in: bucket,
-      id: id,
-      axis: node.descriptor.scrollAxisLock,
-      cfg: cfg,
-      internalPos: internalPos,
-      keys: keys
-    )
-    if let reg = activeProxy, let pos = effectivePos {
-      reg.registerResolver(key: id) { [weak pos] keyID, anchor, animated in
-        guard let pos, let key = keyID.base as? String, keys[key] != nil else { return false }
-        pos.scrollTo(id: key, anchor: anchor, animated: animated)
-        return true
+    if session.isCommit {
+      ScrollRuntimeCoordinator.registerContainer(
+        in: bucket,
+        id: id,
+        axis: node.descriptor.scrollAxisLock,
+        cfg: cfg,
+        internalPos: internalPos,
+        keys: keys
+      )
+      if let reg = activeProxy, let pos = effectivePos {
+        reg.registerResolver(key: id) { [weak pos] keyID, anchor, animated in
+          guard let pos, let key = keyID.base as? String, keys[key] != nil else { return false }
+          pos.scrollTo(id: key, anchor: anchor, animated: animated)
+          return true
+        }
       }
     }
     if let ind = cfg.ind, cfg.handled || !already {
@@ -238,7 +208,9 @@ internal enum ScrollLayoutHelpers {
       let off = effectivePos?.offset ?? bucket.scrollRegistrations[id]?.position?.offset ?? .zero
       Self.appendIndicator(&node, ind, (view, content, off), cfg.handled ? 1 : 2, session)
     }
-    Self.attachCleanup(&node, id, session)
+    if session.isCommit {
+      Self.attachCleanup(&node, id, session)
+    }
   }
 
   @discardableResult
@@ -253,7 +225,7 @@ internal enum ScrollLayoutHelpers {
       return nil
     }
     let id = nodes[i].descriptor.id
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     let wasMounted = session.previousLayoutRect(for: id) != nil
     let (_, est) = Self.metrics(nodes[i], session)
     ScrollRuntimeCoordinator.registerObserver(in: bucket, path: obsPath, eval: eval, for: id)
@@ -430,13 +402,13 @@ internal enum ScrollLayoutHelpers {
     _ id: NodeID,
     _ session: LoweringSession
   ) {
-    let bucket = ScrollHostStore.bucket(for: session.cache)
-    let token = session.environment.values[ScrollReaderTokenKey.self]
+    let bucket = session.scrollHost
+    let registry = session.environment[ScrollProxyRegistryKey.self]
     var spec = node.lifecycle ?? NodeLifecycleSpec()
-    spec.onDisappearHandlers.append { [weak bucket] in
+    spec.onDisappearHandlers.append { [weak bucket, weak registry] in
       guard let bucket else { return }
       ScrollRuntimeCoordinator.unregister(in: bucket, id: id)
-      if token != 0 { bucket.proxyRegistries[token]?.unregisterResolver(key: id) }
+      registry?.unregisterResolver(key: id)
     }
     node.lifecycle = spec
   }
@@ -457,9 +429,8 @@ extension SerenaAppHost {
   ) async {
     guard let id = keyToNodeID[key] else { return }
     await session.setScrollOffset(for: id, offset: offset, animated: animated)
-    guard let bucket = ScrollHostStore.existingBucket(for: subtreeCache),
-      let g = await session.scrollGeometry(for: id)
-    else { return }
+    let bucket = subtreeCache.scrollHost
+    guard let g = await session.scrollGeometry(for: id) else { return }
     if var reg = bucket.scrollRegistrations[id] {
       reg.lastSyncedGeometry = g
       bucket.scrollRegistrations[id] = reg
@@ -469,7 +440,7 @@ extension SerenaAppHost {
   }
 
   public func syncScrollState() async {
-    guard let bucket = ScrollHostStore.existingBucket(for: subtreeCache) else { return }
+    let bucket = subtreeCache.scrollHost
     for id in Array(bucket.scrollRegistrations.keys) {
       guard let initReg = bucket.scrollRegistrations[id],
         var g = await session.scrollGeometry(for: id)
@@ -519,7 +490,7 @@ extension SerenaAppHost {
     guard let id = keyToNodeID[key], let g = await session.scrollGeometry(for: id) else {
       return nil
     }
-    let reg = ScrollHostStore.existingBucket(for: subtreeCache)?.scrollRegistrations[id]
+    let reg = subtreeCache.scrollHost.scrollRegistrations[id]
     let (behavior, axis) = (reg?.snapBehavior ?? .none, reg?.axisLock ?? .vertical)
     let cur = SIMD2(Double(g.contentOffset.x), Double(g.contentOffset.y))
     let proj = projectedOffset ?? cur

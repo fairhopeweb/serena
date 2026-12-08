@@ -71,7 +71,7 @@ public struct Section<Header: View, Content: View, Footer: View>: PrimitiveView,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let scrollerID = session.currentScrollContainerID
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
     let isNested =
       scrollerID.map { StickySectionCursor.enterSection(in: $0, bucket: bucket) } ?? false
     defer {
@@ -179,16 +179,32 @@ public struct Section<Header: View, Content: View, Footer: View>: PrimitiveView,
 public final class ListController {
   public let index: VariableHeightIndex
   public private(set) var scrollOffset: Double
+  @ObservationIgnored private var _viewportExtent: Double
+  @ObservationIgnored private var _overscan: Int
+
   public var viewportExtent: Double {
-    didSet {
-      let safe = viewportExtent.isFinite ? max(0.0, viewportExtent) : 0.0
-      if viewportExtent != safe { viewportExtent = safe }
+    get {
+      access(keyPath: \.viewportExtent)
+      return _viewportExtent
+    }
+    set {
+      let safe = newValue.isFinite ? max(0.0, newValue) : 0.0
+      withMutation(keyPath: \.viewportExtent) {
+        _viewportExtent = safe
+      }
     }
   }
+
   public var overscan: Int {
-    didSet {
-      let safe = max(0, overscan)
-      if overscan != safe { overscan = safe }
+    get {
+      access(keyPath: \.overscan)
+      return _overscan
+    }
+    set {
+      let safe = max(0, newValue)
+      withMutation(keyPath: \.overscan) {
+        _overscan = safe
+      }
     }
   }
   public private(set) var materializedRange: Range<Int>
@@ -209,8 +225,8 @@ public final class ListController {
     let maxOff = max(0.0, idx.totalContentExtent - safeView)
     let safeOff = initialScrollOffset.isFinite ? min(max(initialScrollOffset, 0.0), maxOff) : 0.0
     self.index = idx
-    self.viewportExtent = safeView
-    self.overscan = safeOver
+    self._viewportExtent = safeView
+    self._overscan = safeOver
     self.scrollOffset = safeOff
     self.materializedRange = idx.visibleRange(
       viewportOffset: safeOff,
@@ -409,13 +425,14 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     var base = LazyStackHelpers.basePatch(isHorizontal: false, count: count)
     base.role = .list
     if selectionBridge != nil { base.focusable = true }
-    var patch = overlayPatch.map { base.merged(with: $0) } ?? base
+    var patch = base
+    if let overlayPatch { patch.formMerge(with: overlayPatch) }
     let nodePath = session.resolvePath(path, key: patch.id)
     let listID = nodePath.nodeID
     let spec = (count, estimatedRowHeight, Double(spacing), 4, false)
     let active = LazyStackHelpers.prepare(controller, listID, spec, patch.layout.height, session)
     let boundPos = LazyStackHelpers.connect(listID, active, false, sections, idResolver, session)
-    let bucket = ScrollHostStore.bucket(for: session.cache)
+    let bucket = session.scrollHost
 
     var children = lowerRows(
       active,

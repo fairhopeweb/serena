@@ -78,10 +78,10 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
     base.focusable = !effectiveDisabled
     base.onPress = effectiveDisabled ? nil : action
 
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
+    if let overlayPatch { base.formMerge(with: overlayPatch) }
+    let nodePath = session.resolvePath(path, key: base.id)
     let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
-    var finalPatch = merged
+    var finalPatch = base
     if isFocused && !finalPatch.assigned.contains(.border) {
       finalPatch.visual.borderColor = theme.palette.focusRing
       finalPatch.visual.borderWidth = 2
@@ -92,7 +92,7 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable {
     if inferredLabel != nil {
       var textPatch = StylePatch()
       textPatch.textColor =
-        merged.textColor
+        finalPatch.textColor
         ?? (effectiveDisabled ? theme.palette.foregroundSubtle : theme.palette.foregroundOnAccent)
       textPatch.assigned.insert(.textColor)
       labelOverlay = textPatch
@@ -174,7 +174,8 @@ public struct Toggle: PrimitiveView, ViewLowerable {
       base.onPress = { callback(nextState) }
     }
 
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    if let overlayPatch { base.formMerge(with: overlayPatch) }
+    let merged = base
     let nodePath = session.resolvePath(path, key: merged.id)
     let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
 
@@ -280,39 +281,78 @@ public struct Toggle: PrimitiveView, ViewLowerable {
 @AppActor
 @Observable
 public final class TextFieldController {
-  public var edit: TextEdit
+  @ObservationIgnored private var _edit: TextEdit
 
-  public init(text: String = "") {
-    self.edit = TextEdit(text: text)
-  }
+  public init(text: String = "") { self._edit = TextEdit(text: text) }
+  public init(edit: TextEdit) { self._edit = edit }
 
-  public init(edit: TextEdit) {
-    self.edit = edit
+  public var edit: TextEdit {
+    get {
+      access(keyPath: \.edit)
+      return _edit
+    }
+    set { commitEdit(newValue) }
   }
 
   public var text: String {
-    edit.text
+    access(keyPath: \.text)
+    return _edit.text
   }
 
   public var selection: TextSelection {
-    edit.selection
+    access(keyPath: \.selection)
+    return _edit.selection
+  }
+
+  public var selections: [TextSelection] {
+    access(keyPath: \.selection)
+    return _edit.selections
   }
 
   public var canUndo: Bool {
-    edit.canUndo
+    access(keyPath: \.canUndo)
+    return _edit.canUndo
   }
 
   public var canRedo: Bool {
-    edit.canRedo
+    access(keyPath: \.canRedo)
+    return _edit.canRedo
   }
 
   public func apply(_ command: EditCommand, timestamp: Duration? = nil) {
-    edit.apply(command, timestamp: timestamp)
+    var updated = _edit
+    updated.apply(command, timestamp: timestamp)
+    commitEdit(updated)
   }
 
   public func setText(_ newText: String, timestamp: Duration? = nil) {
-    edit.apply(.selectAll, timestamp: timestamp)
-    edit.apply(.insertText(newText), timestamp: timestamp)
+    var updated = _edit
+    updated.apply(.selectAll, timestamp: timestamp)
+    updated.apply(.insertText(newText), timestamp: timestamp)
+    commitEdit(updated)
+  }
+
+  private func commitEdit(_ newValue: TextEdit) {
+    let previous = _edit
+    guard newValue != previous else { return }
+    let textChanged = newValue.text != previous.text
+    let selectionChanged = newValue.selectionSet != previous.selectionSet
+    let undoChanged = newValue.canUndo != previous.canUndo
+    let redoChanged = newValue.canRedo != previous.canRedo
+
+    if textChanged { _$observationRegistrar.willSet(self, keyPath: \.text) }
+    if selectionChanged { _$observationRegistrar.willSet(self, keyPath: \.selection) }
+    if undoChanged { _$observationRegistrar.willSet(self, keyPath: \.canUndo) }
+    if redoChanged { _$observationRegistrar.willSet(self, keyPath: \.canRedo) }
+    _$observationRegistrar.willSet(self, keyPath: \.edit)
+
+    _edit = newValue
+
+    _$observationRegistrar.didSet(self, keyPath: \.edit)
+    if redoChanged { _$observationRegistrar.didSet(self, keyPath: \.canRedo) }
+    if undoChanged { _$observationRegistrar.didSet(self, keyPath: \.canUndo) }
+    if selectionChanged { _$observationRegistrar.didSet(self, keyPath: \.selection) }
+    if textChanged { _$observationRegistrar.didSet(self, keyPath: \.text) }
   }
 }
 
@@ -376,19 +416,18 @@ public struct TextField: PrimitiveView, ViewLowerable {
       : isDisabled
     let effectiveDisabled = explicitDisabled || !session.environment.isEnabled
 
-    let base = makeBasePatch(theme: theme, disabled: effectiveDisabled)
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
+    var finalPatch = makeBasePatch(theme: theme, disabled: effectiveDisabled)
+    if let overlayPatch { finalPatch.formMerge(with: overlayPatch) }
+    let nodePath = session.resolvePath(path, key: finalPatch.id)
     let nodeID = nodePath.nodeID
     let isFocused = session.focusedNodeID == SemanticNodeID(nodeID.rawValue)
 
     let (currentText, selectionRange, binding) = resolveEditState(
       nodeID: nodeID,
-      extraOnChange: merged.onTextChange,
+      extraOnChange: finalPatch.onTextChange,
       session: &session
     )
 
-    var finalPatch = merged
     finalPatch.value = currentText
     finalPatch.textSelection = selectionRange
     if !finalPatch.assigned.contains(.border) {

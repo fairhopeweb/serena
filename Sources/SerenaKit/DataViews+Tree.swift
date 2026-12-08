@@ -70,6 +70,7 @@ public struct TreeView: View {
   public let onSelect: (@AppActor (String) -> Void)?
   public let onScroll: (@AppActor (Float) -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     roots: [TreeNode],
@@ -153,7 +154,6 @@ public struct TreeView: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "tree"
     let rows = Self.flatten(roots, expandedIDs: expandedIDs, maxDepth: maxDepth)
 

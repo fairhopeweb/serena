@@ -4,28 +4,42 @@ internal import SerenaGPU
 public import SerenaHost
 public import SerenaInspector
 internal import SerenaLayout
+internal import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
 
-/// Interactive desktop window loop hosting `LiveWindowHost` on OS Thread 0 (`@MainActor`),
-/// reactive view/layout commits on `@AppActor`, WebGPU presentation on `@RenderActor`, and
-/// concurrent `ServiceGroup` lifecycle management (`LiveShutdownBridgeService`, optional
+/// Dedicated-thread shell pump actor running `LiveWindowSession.runShellPumpLoop` off `@MainActor`
+/// and off Swift's cooperative pool for async `LiveWindowSession.run(...)` callers.
+private actor ShellPumpThread {
+  nonisolated let executor: DedicatedThreadExecutor
+
+  init() {
+    self.executor = DedicatedThreadExecutor(name: "serena.shell.pump")
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  func runPump(
+    context: LiveWindowSession.LoopContext,
+    initialShellSync: LiveWindowSession.ShellSyncState
+  ) -> LiveWindowSession.ShellSyncState {
+    var shellSync = initialShellSync
+    LiveWindowSession.runShellPumpLoop(context: context, shellSync: &shellSync)
+    return shellSync
+  }
+}
+
+/// Interactive desktop window loop coordinating OS Thread 0 event pumping (`LiveWindowHost`),
+/// reactive view/layout commits (`@AppActor`), independent swapchain presentation (`@RenderActor`),
+/// and concurrent `ServiceGroup` lifecycle management (`LiveShutdownBridgeService`, optional
 /// `InspectorServer`, and optional `HotTokenWatcherService`).
 public enum LiveWindowSession {
   public typealias WindowFactory = @MainActor (WindowConfig) throws -> any LiveWindowHost
   public typealias ReadyCallback = @Sendable (LiveWindowController, String?) async throws -> Void
 
-  internal struct LoopCounters {
-    var framesPresented: Int = 0
-    var idleWaits: Int = 0
-    var eventsDispatched: Int = 0
-    var a11yUpdatesSubmitted = 0
-    var a11yActionsDispatched = 0
-    var reconfigureRetryCount: Int = 0
-    var pendingReconfigureRetry: Bool = false
-  }
-
-  internal struct ShellSyncState {
+  internal struct ShellSyncState: Sendable {
     var isTextInputActive: Bool = false
     var lastTextInputRect: LayoutRect?
     var lastCursorStyle: CursorStyle = .default
@@ -37,20 +51,33 @@ public enum LiveWindowSession {
     let groupTask: Task<Void, any Error>
   }
 
+  internal struct SessionCallbacks: Sendable {
+    let onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
+    let onReady: ReadyCallback?
+    let onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
+
+    var hasExternalCallbacks: Bool {
+      onReady != nil || onInspectorReady != nil || onServiceGroupReady != nil
+    }
+  }
+
   internal struct LoopContext: Sendable {
     let window: any LiveWindowHost
     let driver: any LiveAppHostDriver
     let config: LiveWindowConfig
     let usedHardwareSurface: Bool
     let controller: LiveWindowController
+    let shellControls: ShellControlStore
+    let appChannel: AppWorkChannel
+    let renderChannel: RenderSignalChannel
     let redrawFlag: LiveRedrawFlag
     let a11yBridge: LiveAccessibilityBridge?
     let elapsedSeconds: @Sendable () -> Double
     let logger: Logger
   }
 
-  /// Opens a live desktop window on OS Thread 0, runs the zero-CPU idle + smooth animation loop,
-  /// and tears down services, GPU swapchain surface, and OS window in strict reverse order.
+  /// Opens a live desktop window, runs the decoupled three-lane event loop without blocking
+  /// `@MainActor`, and tears down services, swapchain surface, and window in strict reverse order.
   @UIActor
   public static func run<Root: View>(
     config: LiveWindowConfig = LiveWindowConfig(),
@@ -64,16 +91,10 @@ public enum LiveWindowSession {
     makeRoot: @escaping @UIActor () -> Root
   ) async throws -> LiveWindowStats {
     try await Self.runWithHooks(
-      config: config,
-      knobs: knobs,
-      controller: controller,
-      logger: logger,
-      windowFactory: windowFactory,
-      accessKitDriver: accessKitDriver,
-      onInspectorReady: onInspectorReady,
-      onReady: onReady,
-      onServiceGroupReady: nil,
-      makeRoot: makeRoot
+      config: config, knobs: knobs, controller: controller, logger: logger,
+      windowFactory: windowFactory, accessKitDriver: accessKitDriver,
+      onInspectorReady: onInspectorReady, onReady: onReady,
+      onServiceGroupReady: nil, makeRoot: makeRoot
     )
   }
 
@@ -93,34 +114,36 @@ public enum LiveWindowSession {
     let resolvedLogger = Self.resolveWindowLogger(explicit: logger)
     let window = try await openWindowOnMainActor(config: config, windowFactory: windowFactory)
     let initialState = window.windowState
-    let safeLogicalW = Self.sanitizeDimension(initialState.width, fallback: config.width)
-    let safeLogicalH = Self.sanitizeDimension(initialState.height, fallback: config.height)
-    let wakeHandle = window.wakeHandle
-    controller.attachWakeHandle(wakeHandle)
-    let driver = await Self.startAppHostDriver(
-      width: safeLogicalW,
-      height: safeLogicalH,
-      scale: initialState.scaleFactor,
-      config: config,
-      knobs: knobs,
-      clipboard: window.clipboard,
-      wakeHandle: wakeHandle,
-      makeRoot: makeRoot
+    let appChannel = AppWorkChannel()
+    let renderChannel = RenderSignalChannel()
+    let shellControls = ShellControlStore(
+      initialWindowState: initialState, wakeHandle: window.wakeHandle
     )
-
-    // Hand off completely to `@MainActor` (OS Thread 0), releasing `@AppActor` for concurrent
-    // inspector RPCs, hot-token reloads, and reactive commits during the window lifetime.
-    return try await runMainActorSession(
-      window: window,
-      driver: driver,
-      config: config,
-      controller: controller,
-      accessKitDriver: accessKitDriver,
-      logger: resolvedLogger,
+    controller.attachWakeHandle(window.wakeHandle) {
+      appChannel.finish()
+      renderChannel.finish()
+    }
+    let driver = await Self.startAppHostDriver(
+      width: Self.sanitizeDimension(initialState.width, fallback: config.width),
+      height: Self.sanitizeDimension(initialState.height, fallback: config.height),
+      scale: initialState.scaleFactor, config: config, knobs: knobs,
+      clipboard: window.clipboard, appChannel: appChannel,
+      renderChannel: renderChannel, makeRoot: makeRoot
+    )
+    let usedSurface = await attachSurfaceOnMainActorIfSupported(
+      window: window, driver: driver, presentMode: config.presentMode, logger: resolvedLogger
+    )
+    let context = Self.makeLoopContext(
+      window: window, driver: driver, config: config, usedHardwareSurface: usedSurface,
+      controller: controller, shellControls: shellControls, appChannel: appChannel,
+      renderChannel: renderChannel, accessKitDriver: accessKitDriver, logger: resolvedLogger
+    )
+    let callbacks = SessionCallbacks(
       onInspectorReady: onInspectorReady,
       onReady: onReady,
       onServiceGroupReady: onServiceGroupReady
     )
+    return try await driveAsyncLifecycle(context: context, callbacks: callbacks)
   }
 
   internal static func resolveWindowLogger(explicit: Logger?) -> Logger {
@@ -137,24 +160,19 @@ public enum LiveWindowSession {
     config: LiveWindowConfig,
     knobs: InspectorKnobStore,
     clipboard: any ClipboardStore,
-    wakeHandle: any WindowWakeHandle,
+    appChannel: AppWorkChannel,
+    renderChannel: RenderSignalChannel,
     makeRoot: @escaping @UIActor () -> Root
   ) async -> any LiveAppHostDriver {
     let appHost = await SerenaAppHost.start(
-      root: makeRoot(),
-      width: width,
-      height: height,
-      scale: scale,
-      theme: config.theme,
-      reducedMotion: config.reducedMotion,
+      root: makeRoot(), width: width, height: height, scale: scale,
+      theme: config.theme, reducedMotion: config.reducedMotion,
       preferNativeWebGPU: config.preferNativeWebGPU,
-      traceLaunch: config.traceLaunch,
-      traceHz: config.traceHz
+      traceLaunch: config.traceLaunch, traceHz: config.traceHz
     )
     appHost.clipboard = clipboard
-    appHost.setOnWakeNeeded {
-      wakeHandle.wake()
-    }
+    appHost.setOnWakeNeeded { appChannel.signalDirty() }
+    await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
     let adapter: AppHostInspectorAdapter<Root>? =
       config.inspectorSocketPath != nil
       ? AppHostInspectorAdapter(host: appHost, knobs: knobs)
@@ -166,11 +184,8 @@ public enum LiveWindowSession {
 extension LiveWindowSession {
   internal static func makeWindowConfig(from config: LiveWindowConfig) -> WindowConfig {
     WindowConfig(
-      title: config.title,
-      width: Float(config.width),
-      height: Float(config.height),
-      scaleFactor: config.scale,
-      visible: config.visible
+      title: config.title, width: Float(config.width), height: Float(config.height),
+      scaleFactor: config.scale, visible: config.visible
     )
   }
 
@@ -180,32 +195,29 @@ extension LiveWindowSession {
     config: LiveWindowConfig,
     usedHardwareSurface: Bool,
     controller: LiveWindowController,
+    shellControls: ShellControlStore,
+    appChannel: AppWorkChannel,
+    renderChannel: RenderSignalChannel,
     accessKitDriver: AccessKitLiveDriver?,
     logger: Logger
   ) -> LoopContext {
-    let redrawFlag = LiveRedrawFlag()
+    let a11yWake = ChannelWakeHandle { appChannel.signalA11yActions() }
     let a11yBridge: LiveAccessibilityBridge? =
       config.enableAccessibility
       ? LiveAccessibilityBridge(
         driver: accessKitDriver ?? AccessKitLiveDriver(),
         ownsDriver: accessKitDriver == nil,
-        wakeHandle: window.wakeHandle
+        wakeHandle: a11yWake
       )
       : nil
     let clock = ContinuousClock()
     let startInstant = clock.now
-    let elapsedSeconds: @Sendable () -> Double = {
-      Self.elapsedSeconds(since: startInstant, clock: clock)
-    }
     return LoopContext(
-      window: window,
-      driver: driver,
-      config: config,
-      usedHardwareSurface: usedHardwareSurface,
-      controller: controller,
-      redrawFlag: redrawFlag,
-      a11yBridge: a11yBridge,
-      elapsedSeconds: elapsedSeconds,
+      window: window, driver: driver, config: config,
+      usedHardwareSurface: usedHardwareSurface, controller: controller,
+      shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
+      redrawFlag: LiveRedrawFlag(), a11yBridge: a11yBridge,
+      elapsedSeconds: { Self.elapsedSeconds(since: startInstant, clock: clock) },
       logger: logger
     )
   }
@@ -216,96 +228,50 @@ extension LiveWindowSession {
     windowFactory: WindowFactory?
   ) throws -> any LiveWindowHost {
     let windowConfig = Self.makeWindowConfig(from: config)
-    if let windowFactory {
-      return try windowFactory(windowConfig)
-    }
+    if let windowFactory { return try windowFactory(windowConfig) }
     return try SDL3WindowHost(
-      config: windowConfig,
-      visible: config.visible,
-      videoDriverOverride: config.videoDriverOverride
+      config: windowConfig, visible: config.visible, videoDriverOverride: config.videoDriverOverride
     )
   }
 
-  @MainActor
-  internal static func runMainActorSession(
-    window: any LiveWindowHost,
-    driver: any LiveAppHostDriver,
-    config: LiveWindowConfig,
-    controller: LiveWindowController,
-    accessKitDriver: AccessKitLiveDriver?,
-    logger: Logger,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?,
-    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
-  ) async throws -> LiveWindowStats {
-    let usedSurface = await attachSurfaceIfSupported(
-      window: window,
-      driver: driver,
-      presentMode: config.presentMode,
-      logger: logger
-    )
-    let callbackErrorBox = LiveErrorBox()
-    let context = Self.makeLoopContext(
-      window: window,
-      driver: driver,
-      config: config,
-      usedHardwareSurface: usedSurface,
-      controller: controller,
-      accessKitDriver: accessKitDriver,
-      logger: logger
-    )
-    return try await driveLifecycle(
-      context: context,
-      wakeHandle: window.wakeHandle,
-      callbackErrorBox: callbackErrorBox,
-      onInspectorReady: onInspectorReady,
-      onReady: onReady,
-      onServiceGroupReady: onServiceGroupReady
-    )
-  }
-
-  @MainActor
-  internal static func driveLifecycle(
+  private static func driveAsyncLifecycle(
     context: LoopContext,
-    wakeHandle: any WindowWakeHandle,
-    callbackErrorBox: LiveErrorBox,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    onReady: ReadyCallback?,
-    onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)?
+    callbacks: SessionCallbacks
   ) async throws -> LiveWindowStats {
-    var counters = LoopCounters()
     var shellSync = ShellSyncState()
     var background: BackgroundRuntime?
     var callbackTask: Task<Void, Never>?
+    let callbackErrorBox = LiveErrorBox()
+    let workerErrorBox = LiveErrorBox()
     var primaryError: (any Error)?
 
     do {
-      let closedDuringBootstrap = try await bootstrapInitialFrame(
-        context: context, counters: &counters, shellSync: &shellSync
+      let initialEvents = await MainActor.run { context.window.pollEvents() }
+      let closedDuringBootstrap = try await Self.bootstrapInitialFrame(
+        initialEvents: initialEvents, context: context
       )
-      if !closedDuringBootstrap
-        && !shouldStop(context: context, framesPresented: counters.framesPresented)
-      {
-        let hasExternalCallbacks =
-          onReady != nil || onInspectorReady != nil || onServiceGroupReady != nil
-        let runtime = try await startBackgroundServices(
+      shellSync = await Self.flushShellUpdatesOnMainActor(context: context, shellSync: shellSync)
+      if !closedDuringBootstrap && !Self.shouldStopSession(context: context) {
+        let runtime = try await Self.startBackgroundServices(
           context: context,
-          wakeHandle: wakeHandle,
-          hasExternalCallbacks: hasExternalCallbacks,
-          onServiceGroupReady: onServiceGroupReady
+          mutationWakeHandle: ChannelWakeHandle { context.appChannel.signalExternalMutation() },
+          hasExternalCallbacks: callbacks.hasExternalCallbacks,
+          onServiceGroupReady: callbacks.onServiceGroupReady
         )
         background = runtime
-        if !shouldStop(context: context, framesPresented: counters.framesPresented) {
-          callbackTask = launchReadyCallbackIfNeeded(
+        if !Self.shouldStopSession(context: context) {
+          callbackTask = Self.launchReadyCallbackIfNeeded(
             controller: context.controller,
             inspectorSocketPath: context.config.inspectorSocketPath,
             background: runtime,
-            onInspectorReady: onInspectorReady,
-            onReady: onReady,
+            onInspectorReady: callbacks.onInspectorReady,
+            onReady: callbacks.onReady,
             errorBox: callbackErrorBox
           )
-          try await withTaskCancellationHandler {
-            try await runEventLoop(context: context, counters: &counters, shellSync: &shellSync)
+          shellSync = await withTaskCancellationHandler {
+            await Self.runAsyncLanes(
+              context: context, workerErrorBox: workerErrorBox, initialShellSync: shellSync
+            )
           } onCancel: {
             context.controller.requestStop()
           }
@@ -315,82 +281,235 @@ extension LiveWindowSession {
       primaryError = error
     }
 
-    let teardownError = await performOrderedTeardown(
-      background: background,
-      callbackTask: callbackTask,
-      callbackErrorBox: callbackErrorBox,
-      driver: context.driver,
-      controller: context.controller,
-      a11yBridge: context.a11yBridge,
-      window: context.window,
-      isTextInputActive: shellSync.isTextInputActive
+    let teardownError = await Self.teardownAsyncSession(
+      context: context, background: background, callbackTask: callbackTask,
+      callbackErrorBox: callbackErrorBox, workerErrorBox: workerErrorBox, shellSync: shellSync
     )
-    if let error = primaryError ?? callbackErrorBox.take() ?? teardownError {
+    if let error = primaryError ?? workerErrorBox.take() ?? callbackErrorBox.take() ?? teardownError
+    {
       throw error
     }
-    return Self.makeStats(context: context, counters: counters)
+    return context.shellControls.makeStats(
+      usedHardwareSurface: context.usedHardwareSurface,
+      videoDriver: context.window.videoDriverName
+    )
+  }
+
+  private static func teardownAsyncSession(
+    context: LoopContext,
+    background: BackgroundRuntime?,
+    callbackTask: Task<Void, Never>?,
+    callbackErrorBox: LiveErrorBox,
+    workerErrorBox: LiveErrorBox,
+    shellSync: ShellSyncState
+  ) async -> (any Error)? {
+    context.appChannel.finish()
+    context.renderChannel.finish()
+    callbackErrorBox.markTeardownStarted()
+    workerErrorBox.markTeardownStarted()
+    callbackTask?.cancel()
+    let teardownError = await Self.stopBackgroundAndTasks(
+      background: background, callbackTask: callbackTask
+    )
+    var finalSync = shellSync
+    if context.shellControls.framesPresented > 0 {
+      finalSync = await Self.flushShellUpdatesOnMainActor(context: context, shellSync: finalSync)
+    }
+    context.a11yBridge?.teardown()
+    await Self.detachHostBeforeWindowClose(driver: context.driver, controller: context.controller)
+    let isTextInputActive = finalSync.isTextInputActive
+    await MainActor.run {
+      Self.finishWindowClose(window: context.window, isTextInputActive: isTextInputActive)
+    }
+    return teardownError
+  }
+
+  /// Whether `LiveWindowSession.run(...)` may offload blocking `waitEvents` pumping to a
+  /// dedicated non-`@MainActor` thread. Only headless/test drivers (`"mock"`, `"dummy"`,
+  /// `"offscreen"`) are offloaded; all real desktop drivers remain on `@MainActor`.
+  internal static func usesDedicatedShellPumpThread(
+    forVideoDriver videoDriverName: String
+  ) -> Bool {
+    switch videoDriverName {
+    case "mock", "dummy", "offscreen":
+      return true
+    default:
+      return false
+    }
   }
 
   @MainActor
-  private static func bootstrapInitialFrame(
+  private static func flushShellUpdatesOnMainActor(
     context: LoopContext,
-    counters: inout LoopCounters,
-    shellSync: inout ShellSyncState
+    shellSync: ShellSyncState
+  ) -> ShellSyncState {
+    var sync = shellSync
+    var rev: UInt64 = .max
+    _ = Self.applyPendingShellUpdates(
+      context: context, shellSync: &sync, lastAppliedRevision: &rev
+    )
+    return sync
+  }
+
+  private static func runAsyncLanes(
+    context: LoopContext,
+    workerErrorBox: LiveErrorBox,
+    initialShellSync: ShellSyncState
+  ) async -> ShellSyncState {
+    let workersTask = Task {
+      await Self.runWorkerGroup(context: context, workerErrorBox: workerErrorBox)
+    }
+    let finalSync: ShellSyncState
+    if Self.usesDedicatedShellPumpThread(forVideoDriver: context.window.videoDriverName) {
+      let pumpThread = ShellPumpThread()
+      defer { pumpThread.executor.stop() }
+      finalSync = await pumpThread.runPump(context: context, initialShellSync: initialShellSync)
+    } else {
+      finalSync = await Self.runMainActorAsyncPump(
+        context: context, initialShellSync: initialShellSync
+      )
+    }
+    context.appChannel.finish()
+    context.renderChannel.finish()
+    workersTask.cancel()
+    await workersTask.value
+    return finalSync
+  }
+
+  @MainActor
+  private static func runMainActorAsyncPump(
+    context: LoopContext,
+    initialShellSync: ShellSyncState
+  ) async -> ShellSyncState {
+    var shellSync = initialShellSync
+    var lastAppliedRevision: UInt64 = 0
+    var lastForwardedWindowRedraw = false
+
+    while !Task.isCancelled && !Self.shouldStopSession(context: context) {
+      let snapshot = Self.applyPendingShellUpdates(
+        context: context, shellSync: &shellSync, lastAppliedRevision: &lastAppliedRevision
+      )
+      if snapshot.isCloseRequested { break }
+      Self.forwardPendingReconfigureIfNeeded(snapshot: snapshot, context: context)
+      let events = context.window.pollEvents()
+      Self.forwardPumpedEventsAndState(
+        events: events, context: context, lastForwardedWindowRedraw: &lastForwardedWindowRedraw
+      )
+      if events.isEmpty {
+        context.shellControls.incrementIdleWaits()
+        try? await Task.sleep(for: .milliseconds(8))
+      } else {
+        await Task.yield()
+      }
+    }
+    _ = Self.applyPendingShellUpdates(
+      context: context, shellSync: &shellSync, lastAppliedRevision: &lastAppliedRevision
+    )
+    return shellSync
+  }
+
+  @MainActor
+  private static func attachSurfaceOnMainActorIfSupported(
+    window: any LiveWindowHost,
+    driver: any LiveAppHostDriver,
+    presentMode: SurfacePresentMode,
+    logger: Logger
+  ) async -> Bool {
+    guard await driver.isUsingHardwareGPU(),
+      let descriptor = Self.extractNativeSurfaceOrLog(window: window, logger: logger)
+    else { return false }
+    let ws = window.windowState
+    do {
+      try await driver.attachWindowSurface(
+        descriptor, width: max(ws.pixelWidth, 1), height: max(ws.pixelHeight, 1),
+        presentMode: presentMode
+      )
+      return true
+    } catch {
+      logger.warning("Swapchain attach failed; running offscreen", error: error)
+      return false
+    }
+  }
+}
+
+// MARK: - Shared Bootstrap & Utilities
+
+extension LiveWindowSession {
+  internal static func bootstrapInitialFrame(
+    initialEvents: [HostEvent],
+    context: LoopContext
   ) async throws -> Bool {
-    let initialEvents = context.window.pollEvents()
     var closedDuringBootstrap = false
     if !initialEvents.isEmpty {
-      counters.eventsDispatched += initialEvents.count
+      context.shellControls.addEventsDispatched(initialEvents.count)
       let outcome = try await context.driver.dispatchBatch(
-        initialEvents,
-        elapsedSeconds: context.elapsedSeconds
+        initialEvents, elapsedSeconds: context.elapsedSeconds
       )
       if outcome.surfaceResized && context.usedHardwareSurface {
-        await resizeSurfaceIfValid(context: context)
-      }
-      closedDuringBootstrap = outcome.closeRequested
-    }
-    if !closedDuringBootstrap
-      && !shouldStop(context: context, framesPresented: counters.framesPresented)
-    {
-      let ws = context.window.windowState
-      if ws.pixelWidth >= 1 && ws.pixelHeight >= 1 {
-        try await presentOneFrame(
-          context: context,
-          timestamp: context.elapsedSeconds(),
-          counters: &counters
-        )
-        if !shouldStop(context: context, framesPresented: counters.framesPresented) {
-          await Self.drainAccessibilityActions(context: context, counters: &counters)
+        let geom = context.shellControls.geometrySnapshot()
+        if !geom.hasSurfacePaused {
+          await Self.resizeSurfaceOnRenderActor(
+            pipeline: context.driver.renderPipeline,
+            width: geom.pixelWidth, height: geom.pixelHeight, logger: context.logger
+          )
         }
       }
-      await syncShellControls(
-        window: context.window,
-        driver: context.driver,
-        state: &shellSync
-      )
+      closedDuringBootstrap = outcome.closeRequested
+      if closedDuringBootstrap { context.shellControls.markCloseRequested() }
+    }
+    if !closedDuringBootstrap && !Self.shouldStopSession(context: context) {
+      try await Self.presentBootstrapFrame(context: context)
     }
     return closedDuringBootstrap
   }
 
-  internal static func sanitizeDimension(_ value: Float, fallback: Int) -> Int {
-    guard value.isFinite else {
-      return min(max(fallback, 1), 16_384)
+  private static func presentBootstrapFrame(context: LoopContext) async throws {
+    let ws = context.window.windowState
+    _ = context.shellControls.updateWindowGeometry(ws)
+    var committedTree: SemanticTree?
+    if !Self.isSurfacePaused(ws) {
+      let timestamp = context.elapsedSeconds()
+      committedTree = await context.driver.commitScene(
+        at: timestamp, collectSemanticTree: context.a11yBridge != nil
+      )
+      _ = await context.driver.consumePendingPresent()
+      let (stats, status) = try await context.driver.renderPipeline.renderAndPresentFrame(
+        at: timestamp, recordTrace: false
+      )
+      context.driver.recordFrameStats(stats)
+      context.window.present(
+        framebuffer: HostFramebuffer(
+          width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+        )
+      )
+      let record = context.shellControls.recordPresentStatus(
+        status, usedHardwareSurface: context.usedHardwareSurface,
+        maxFrames: context.config.maxFrames
+      )
+      if record.shouldRetryReconfigure && context.usedHardwareSurface {
+        let currentWS = context.window.windowState
+        if !Self.isSurfacePaused(currentWS) {
+          await Self.resizeSurfaceOnRenderActor(
+            pipeline: context.driver.renderPipeline,
+            width: currentWS.pixelWidth, height: currentWS.pixelHeight, logger: context.logger
+          )
+        }
+      }
+      if !Self.shouldStopSession(context: context), let bridge = context.a11yBridge {
+        let actions = bridge.drainPendingActions()
+        if !actions.isEmpty {
+          let dispatched = await context.driver.dispatchAccessibilityActions(actions)
+          context.shellControls.addA11yActionsDispatched(dispatched)
+        }
+      }
     }
-    let rounded = value.rounded()
-    if rounded <= 1.0 { return 1 }
-    if rounded >= 16_384.0 { return 16_384 }
-    return Int(rounded)
-  }
-
-  internal static func elapsedSeconds(
-    since start: ContinuousClock.Instant,
-    clock: ContinuousClock
-  ) -> Double {
-    let duration = start.duration(to: clock.now)
-    let components = duration.components
-    let seconds = Double(components.seconds) + Double(components.attoseconds) * 1e-18
-    return seconds.isFinite ? max(seconds, 0.0) : 0.0
+    let controls = await context.driver.queryShellControls()
+    context.shellControls.publishAppControls(
+      textInputRect: controls.activeTextInputRect,
+      cursorStyle: controls.activeCursorStyle,
+      closeRequested: false,
+      semanticTree: committedTree
+    )
   }
 
   internal static func extractNativeSurfaceOrLog(
@@ -412,35 +531,6 @@ extension LiveWindowSession {
     } catch {
       logger.warning("Native surface extraction failed; running offscreen", error: error)
       return nil
-    }
-  }
-
-  @MainActor
-  private static func attachSurfaceIfSupported(
-    window: any LiveWindowHost,
-    driver: any LiveAppHostDriver,
-    presentMode: SurfacePresentMode,
-    logger: Logger
-  ) async -> Bool {
-    guard await driver.isUsingHardwareGPU() else {
-      return false
-    }
-    guard let descriptor = Self.extractNativeSurfaceOrLog(window: window, logger: logger) else {
-      return false
-    }
-
-    let ws = window.windowState
-    do {
-      try await driver.attachWindowSurface(
-        descriptor,
-        width: max(ws.pixelWidth, 1),
-        height: max(ws.pixelHeight, 1),
-        presentMode: presentMode
-      )
-      return true
-    } catch {
-      logger.warning("Swapchain attach failed; running offscreen", error: error)
-      return false
     }
   }
 }

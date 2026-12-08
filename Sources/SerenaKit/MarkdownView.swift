@@ -12,6 +12,7 @@ public struct MarkdownView: View {
   public let keyPrefix: String?
   public let onOpenLink: (@AppActor (String) -> Void)?
   public let provenance: SourceProvenance
+  @Environment(\.theme) private var theme
 
   public init(
     _ source: String,
@@ -46,7 +47,6 @@ public struct MarkdownView: View {
   }
 
   public var body: some View {
-    let theme = UIEnvironment.current.theme
     let prefix = keyPrefix ?? "md"
     VStack(alignment: .stretch, spacing: theme.spacing.sm) {
       ForEach(0..<blocks.count, id: \.self) { index in

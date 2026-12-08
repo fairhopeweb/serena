@@ -193,8 +193,8 @@ extension LoweringSession {
     let f = overlay.assigned
     let touchesAction =
       f.contains(.onPress) || f.contains(.onHover) || f.contains(.onTextChange)
-      || f.contains(.scroll) || overlay.onPointer != nil || overlay.onKeyDown != nil
-      || overlay.onIncrement != nil || overlay.onDecrement != nil
+      || f.contains(.scroll) || f.contains(.onPointer) || f.contains(.onKeyDown)
+      || f.contains(.onIncrement) || f.contains(.onDecrement)
     if touchesAction {
       var record =
         updated.action
@@ -208,13 +208,18 @@ extension LoweringSession {
       if f.contains(.onHover) { record.onHover = overlay.onHover }
       if f.contains(.onTextChange) { record.onTextChange = overlay.onTextChange }
       if f.contains(.scroll) { record.scrollEnabled = overlay.scrollEnabled }
-      if let onPointer = overlay.onPointer { record.onPointer = onPointer }
-      if let onKeyDown = overlay.onKeyDown { record.onKeyDown = onKeyDown }
-      if let onIncrement = overlay.onIncrement { record.onIncrement = onIncrement }
-      if let onDecrement = overlay.onDecrement { record.onDecrement = onDecrement }
+      if f.contains(.onPointer) { record.onPointer = overlay.onPointer }
+      if f.contains(.onKeyDown) { record.onKeyDown = overlay.onKeyDown }
+      if f.contains(.onIncrement) { record.onIncrement = overlay.onIncrement }
+      if f.contains(.onDecrement) { record.onDecrement = overlay.onDecrement }
       record.disabled = updated.semantic.states.contains(.disabled)
       record.key = updated.descriptor.key
-      updated.action = record
+      let hasActiveBehavior =
+        record.onPress != nil || record.onHover != nil || record.onTextChange != nil
+        || record.onPointer != nil || record.onKeyDown != nil || record.onIncrement != nil
+        || record.onDecrement != nil || record.scrollEnabled || record.textFieldBinding != nil
+        || record.onVirtualScroll != nil
+      updated.action = hasActiveBehavior ? record : nil
     }
     synchronizeSupportedActions(for: &updated)
   }

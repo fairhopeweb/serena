@@ -19,9 +19,9 @@ private final class LightSwitchModel {
 
 private struct LightSwitchView: View {
   let model: LightSwitchModel
+  @Environment(\.theme) private var theme
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
     VStack(alignment: .start, spacing: theme.spacing.md) {
       Text(model.isOn ? "Lights On" : "Lights Off")
         .font(theme.typography.headline)

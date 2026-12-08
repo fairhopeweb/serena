@@ -34,7 +34,7 @@ internal struct LiveSessionView: View {
   let model: LiveSessionModel
 
   var body: some View {
-    let theme = UIEnvironment.current.theme
+    let theme = Environment(\.theme).wrappedValue
     VStack(alignment: .start, spacing: theme.spacing.md) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)
@@ -72,6 +72,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
     var waitCallCount: Int = 0
     var idleWaitCallCount: Int = 0
     var sawNegativeTimeoutWait: Bool = false
+    var lastWaitExitInstant: ContinuousClock.Instant?
     var closeCount: Int = 0
   }
 
@@ -83,15 +84,17 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
     }
   }
 
-  let videoDriverName: String = "mock"
+  let videoDriverName: String
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
   private let onBeforeClose: (@Sendable () -> Void)?
 
   init(
     config: WindowConfig = WindowConfig(),
+    videoDriverName: String = "mock",
     onBeforeClose: (@Sendable () -> Void)? = nil
   ) {
+    self.videoDriverName = videoDriverName
     self.state = Mutex(State(windowState: WindowState(config: config)))
     self.onBeforeClose = onBeforeClose
   }
@@ -109,6 +112,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   var waitCallCount: Int { state.withLock { $0.waitCallCount } }
   var idleWaitCallCount: Int { state.withLock { $0.idleWaitCallCount } }
   var sawNegativeTimeoutWait: Bool { state.withLock { $0.sawNegativeTimeoutWait } }
+  var lastWaitExitInstant: ContinuousClock.Instant? { state.withLock { $0.lastWaitExitInstant } }
   var closeCount: Int { state.withLock { $0.closeCount } }
 
   func signalWake() {
@@ -122,7 +126,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
   func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
     state.withLock { current in
       current.waitCallCount += 1
-      if timeoutMilliseconds >= LiveWindowSession.idleWaitSliceMilliseconds {
+      if timeoutMilliseconds != 0 {
         current.idleWaitCallCount += 1
       }
       if timeoutMilliseconds < 0 {
@@ -143,9 +147,12 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
         !current.windowState.isOpen || !current.queue.isEmpty || current.pendingWake
       }
       if ready {
-        return drainEventsLocked()
+        let events = drainEventsLocked()
+        state.withLock { $0.lastWaitExitInstant = clock.now }
+        return events
       }
       if let deadline, clock.now >= deadline {
+        state.withLock { $0.lastWaitExitInstant = clock.now }
         return []
       }
       #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)

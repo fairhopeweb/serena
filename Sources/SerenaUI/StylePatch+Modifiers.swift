@@ -512,6 +512,7 @@ extension View {
   ) -> StyledView {
     updatingStyle { patch in
       patch.onPointer = handler
+      patch.assigned.insert(.onPointer)
     }
   }
 
@@ -520,6 +521,7 @@ extension View {
   public func onKeyDown(_ handler: @escaping @AppActor (KeyEvent) -> Bool) -> StyledView {
     updatingStyle { patch in
       patch.onKeyDown = handler
+      patch.assigned.insert(.onKeyDown)
     }
   }
 
@@ -532,9 +534,11 @@ extension View {
     updatingStyle { patch in
       if let onIncrement {
         patch.onIncrement = onIncrement
+        patch.assigned.insert(.onIncrement)
       }
       if let onDecrement {
         patch.onDecrement = onDecrement
+        patch.assigned.insert(.onDecrement)
       }
     }
   }
