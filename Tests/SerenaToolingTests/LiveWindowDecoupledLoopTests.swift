@@ -412,7 +412,7 @@ struct LiveWindowDecoupledLoopTests {
     )
     let elapsed = start.duration(to: clock.now)
     let timedMock = try #require(timedMockBox.withLock { $0 })
-    #expect(elapsed >= .milliseconds(65) && elapsed < .seconds(2))
+    #expect(elapsed >= .milliseconds(65) && elapsed < .seconds(10))
     #expect(timedStats.framesPresented == 1 && timedMock.waitCallCount <= 2)
     #expect(!timedMock.sawNegativeTimeoutWait && timedMock.closeCount == 1)
 

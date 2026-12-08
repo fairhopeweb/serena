@@ -349,13 +349,13 @@ jobs:
           }
           swift --version
 
-      # Swift 6.4.3 on Windows stalls linking the monolithic package-wide test runner under both
-      # swiftbuild ([1460/1469]) and native llbuild ([2296/2313]) on 16 GB CI runners, and
-      # swiftbuild stalls per-target on SerenaRuntime ([50/52]). Compile each core test target
-      # via native llbuild to enforce Windows strict-memory-safety and warnings-as-errors parity
-      # across Tests/, while `windows` runs live Windows binaries (`serena-cli`, `serena-studio`,
-      # `serena-bench`, and `portable-win`).
-      - name: Compile Windows core Swift Testing targets
+      # Swift 6.4.3 on Windows has a `swift-frontend.exe` hang specifically inside
+      # `SerenaRuntimeTests` (observed under both `swiftbuild` and native `llbuild`), which blocks
+      # monolithic `swift test` from completing on CI. Compile all other 14 non-Metal Swift Testing
+      # targets via native `llbuild` to enforce Windows strict-memory-safety and warnings-as-errors
+      # parity across `Tests/`, while `windows` runs live Windows binaries (`serena-cli`,
+      # `serena-studio`, `serena-bench`, and `portable-win`).
+      - name: Compile Windows Swift Testing targets
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -364,11 +364,12 @@ jobs:
             "SerenaCoreTests", "SerenaLayoutTests", "SerenaMotionTests",
             "SerenaRenderTests", "SerenaRefTests", "SerenaTextTests",
             "SerenaImageTests", "SerenaEditTests", "SerenaA11yTests",
-            "SerenaRuntimeTests", "SerenaHostTests", "SerenaUITests"
+            "SerenaHostTests", "SerenaUITests", "SerenaKitTests",
+            "SerenaPerfTests", "SerenaInspectorTests"
           )
           foreach ($t in $targets) {
             Write-Host "=== Building $t ==="
             swift build --build-system native --jobs 4 --scratch-path $scratch --disable-default-traits -Xswiftc -gnone --target $t
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          Write-Host "All $($targets.Count) Windows core test targets built cleanly."
+          Write-Host "All $($targets.Count) Windows Swift Testing targets built cleanly."
