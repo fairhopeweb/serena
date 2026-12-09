@@ -30,6 +30,7 @@ extension SerenaAppHost {
     geometryReaderReportsByNodeID.removeAll(keepingCapacity: true)
     orderedGeometryObservers.removeAll(keepingCapacity: true)
     orderedSelectableTextNodeIDs.removeAll(keepingCapacity: true)
+    orderedWindowDragRegionNodeIDs.removeAll(keepingCapacity: true)
     gestureHost.resetForCommit()
     subtreeCache.previouslyMountedNodeIDs = []
 
@@ -117,6 +118,11 @@ extension SerenaAppHost {
       if action.isTextSelectable && !action.disabled {
         orderedSelectableTextNodeIDs.append(id)
       }
+      if action.isWindowDragRegion && !isMask && !node.semantic.states.contains(.hidden)
+        && node.descriptor.style.display != .none && !node.descriptor.visual.isVisuallyHidden
+      {
+        orderedWindowDragRegionNodeIDs.append(id)
+      }
       if !action.textLinkRanges.isEmpty && !action.disabled {
         treeHasFocusableOrModal = true
       }
@@ -171,6 +177,9 @@ extension SerenaAppHost {
     }
     if !tables.selectableTextNodeIDs.isEmpty {
       orderedSelectableTextNodeIDs.append(contentsOf: tables.selectableTextNodeIDs)
+    }
+    if !tables.windowDragRegionNodeIDs.isEmpty {
+      orderedWindowDragRegionNodeIDs.append(contentsOf: tables.windowDragRegionNodeIDs)
     }
     for entry in tables.focusRegistrations {
       focusRegistrationsByNodeID[entry.nodeID, default: []].append(

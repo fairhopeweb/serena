@@ -88,6 +88,7 @@ internal struct CachedSubtreeTables {
   let keyboardShortcuts:
     [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)]
   let selectableTextNodeIDs: [NodeID]
+  let windowDragRegionNodeIDs: [NodeID]
   let semanticSpecs: [SemanticNodeSpec]
   let hasFocusableOrModal: Bool
 
@@ -122,6 +123,7 @@ internal struct CachedSubtreeTables {
     var keyboardShortcuts:
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)] = []
     var selectableTextNodeIDs: [NodeID] = []
+    var windowDragRegionNodeIDs: [NodeID] = []
     var semanticSpecs: [SemanticNodeSpec] = []
     var hasFocusableOrModal = false
 
@@ -139,6 +141,11 @@ internal struct CachedSubtreeTables {
         actions.append((nodeID: id, action: action))
         if action.isTextSelectable && !action.disabled {
           selectableTextNodeIDs.append(id)
+        }
+        if action.isWindowDragRegion && !isMask && !node.semantic.states.contains(.hidden)
+          && node.descriptor.style.display != .none && !node.descriptor.visual.isVisuallyHidden
+        {
+          windowDragRegionNodeIDs.append(id)
         }
         if !action.textLinkRanges.isEmpty && !action.disabled {
           hasFocusableOrModal = true
@@ -182,6 +189,7 @@ internal struct CachedSubtreeTables {
         geometryChangeObservers: geometryChangeObservers, matchedEntries: matchedEntries,
         reorderContainers: reorderContainers, reorderItems: reorderItems,
         keyboardShortcuts: keyboardShortcuts, selectableTextNodeIDs: selectableTextNodeIDs,
+        windowDragRegionNodeIDs: windowDragRegionNodeIDs,
         semanticSpecs: semanticSpecs,
         hasFocusableOrModal: hasFocusableOrModal
       )

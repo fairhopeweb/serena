@@ -1,4 +1,5 @@
 public import SerenaCore
+public import SerenaLayout
 import Synchronization
 
 /// Snapshot of a host window's mutable runtime geometry, scale, focus, and lifecycle state.
@@ -13,12 +14,16 @@ public struct WindowState: Sendable, Equatable {
   public var theme: HostTheme
   public var overlaySpec: OverlaySpec?
   public var needsRedraw: Bool
+  public var safeAreaInsets: EdgeInsets
+  public var isInLiveResize: Bool
 
   public init(
     config: WindowConfig = WindowConfig(),
     overlaySpec: OverlaySpec? = nil,
     theme: HostTheme = .dark,
-    isFocused: Bool = true
+    isFocused: Bool = true,
+    safeAreaInsets: EdgeInsets = .zero,
+    isInLiveResize: Bool = false
   ) {
     self.title = config.title
     self.width = config.width
@@ -30,6 +35,8 @@ public struct WindowState: Sendable, Equatable {
     self.theme = theme
     self.overlaySpec = overlaySpec
     self.needsRedraw = true
+    self.safeAreaInsets = WindowConfig.sanitizeInsets(safeAreaInsets)
+    self.isInLiveResize = isInLiveResize
   }
 
   /// Logical viewport dimensions in points.
@@ -410,6 +417,11 @@ public final class HeadlessHost: PlatformHost, Sendable {
       windowState.needsRedraw = true
     case .closeRequested:
       windowState.hasPendingCloseRequest = true
+    case .safeAreaChange(let insets):
+      windowState.safeAreaInsets = WindowConfig.sanitizeInsets(insets)
+      windowState.needsRedraw = true
+    case .liveResizeChange(let active):
+      windowState.isInLiveResize = active
     case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }

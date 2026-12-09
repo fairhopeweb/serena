@@ -34,6 +34,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   public private(set) var lastFramePlan: GPUFramePlan
   public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
+  public internal(set) var presentsWithTransaction: Bool = false
 
   /// Convenience initializer: `preferNativeWebGPU: true` uses `.automatic`; `false` uses
   /// `.referenceOnly`.

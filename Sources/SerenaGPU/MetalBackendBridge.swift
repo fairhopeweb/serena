@@ -9,6 +9,7 @@
 
     let renderer: MetalRenderer
     let adapterInfo: WebGPUAdapterInfo
+    private var presentsWithTransaction = false
 
     init() throws(SerenaGPUError) {
       do {
@@ -220,6 +221,9 @@
           height: height,
           presentMode: Self.toMetalPresentMode(presentMode)
         )
+        if presentsWithTransaction {
+          surface.setPresentsWithTransaction(true)
+        }
         return GPUSurfaceTarget(metalSurface: surface, presentMode: presentMode)
       } catch {
         throw Self.translateError(error)
@@ -262,6 +266,17 @@
         return Self.translateSurfaceStatus(status)
       } catch {
         throw Self.translateError(error)
+      }
+    }
+
+    func setPresentsWithTransaction(_ enabled: Bool) {
+      presentsWithTransaction = enabled
+    }
+
+    func setPresentsWithTransaction(_ enabled: Bool, on storage: GPUSurfaceTarget.Storage) {
+      presentsWithTransaction = enabled
+      if case .metal(let surface) = storage {
+        surface.setPresentsWithTransaction(enabled)
       }
     }
   }

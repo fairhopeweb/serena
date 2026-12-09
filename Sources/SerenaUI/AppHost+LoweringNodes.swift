@@ -36,6 +36,7 @@ extension LoweringSession {
         || patch.onIncrement != nil || patch.onDecrement != nil || patch.scrollEnabled
         || !patch.gestures.isEmpty || patch.keyboardShortcut != nil
         || patch.draggable != nil || patch.dropDestination != nil
+        || patch.isWindowDragRegion || patch.cursorStyle != nil
     else {
       return nil
     }
@@ -43,12 +44,15 @@ extension LoweringSession {
     let extras: ActionInteractionExtras?
     if !scoped.gestures.isEmpty || scoped.keyboardShortcut != nil
       || scoped.draggable != nil || scoped.dropDestination != nil
+      || scoped.isWindowDragRegion || scoped.cursorStyle != nil
     {
       extras = ActionInteractionExtras(
         gestures: scoped.gestures,
         keyboardShortcut: scoped.keyboardShortcut,
         draggable: scoped.draggable,
-        dropDestination: scoped.dropDestination
+        dropDestination: scoped.dropDestination,
+        isWindowDragRegion: scoped.isWindowDragRegion,
+        cursorStyle: scoped.cursorStyle
       )
     } else {
       extras = nil

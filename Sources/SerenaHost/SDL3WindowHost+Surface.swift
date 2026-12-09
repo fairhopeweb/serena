@@ -1,5 +1,6 @@
 internal import CSDL3
 public import SerenaGPU
+internal import SerenaLayout
 import Synchronization
 
 extension SDL3WindowHost {
@@ -113,13 +114,12 @@ extension SDL3WindowHost {
     return .androidNativeWindow(nativeWindow)
   }
 
-  /// Attaches the macOS native `NSEvent` scroll phase/momentum monitor to a real Cocoa `NSWindow*`.
-  /// Returns `nil` for dummy/offscreen video drivers, non-macOS platforms, or null window handles.
-  internal static func installMacScrollBridgeIfSupported(
+  /// Extracts the native Cocoa `NSWindow*` handle when running on macOS with the `cocoa` video
+  /// driver, or `nil` on headless/dummy/non-macOS backends.
+  internal static func resolveCocoaWindowHandle(
     driver: SDL3Driver,
-    window: SDLWindowHandle,
-    wakeShared: SDL3WakeHandle.SharedState
-  ) -> SDL3MacScrollBridge? {
+    window: SDLWindowHandle
+  ) -> NativeSurfaceHandle? {
     #if os(macOS)
       guard driver.videoDriverName == "cocoa" else { return nil }
       let props = driver.windowProperties(for: window)
@@ -129,13 +129,86 @@ extension SDL3WindowHost {
       else {
         return nil
       }
-      return SDL3MacScrollBridge.install(nsWindow: nsWindow, wakeShared: wakeShared)
+      return nsWindow
     #else
       _ = driver
       _ = window
-      _ = wakeShared
       return nil
     #endif
+  }
+
+  /// Applies initial min/max size constraints and resizability onto a freshly created SDL window.
+  internal static func applyInitialWindowConstraints(
+    driver: SDL3Driver,
+    window: SDLWindowHandle,
+    config: WindowConfig
+  ) {
+    if config.minSize.x > 0.0 || config.minSize.y > 0.0 {
+      driver.setWindowMinimumSize(
+        for: window,
+        width: clampToInt32(config.minSize.x),
+        height: clampToInt32(config.minSize.y)
+      )
+    }
+    if let maxSize = config.maxSize, maxSize.x > 0.0 || maxSize.y > 0.0 {
+      driver.setWindowMaximumSize(
+        for: window,
+        width: clampToInt32(maxSize.x),
+        height: clampToInt32(maxSize.y)
+      )
+    }
+    driver.setWindowResizable(for: window, resizable: config.resizable)
+  }
+
+  /// Installs the live-resize `SDL_AddEventWatch` watcher on macOS Cocoa windows.
+  internal static func installLiveResizeWatcherIfSupported(
+    driver: SDL3Driver,
+    windowID: UInt32,
+    nsWindow: NativeSurfaceHandle?,
+    wakeShared: SDL3WakeHandle.SharedState
+  ) -> SDL3LiveResizeWatcher? {
+    guard let nsWindow, !nsWindow.isNull else { return nil }
+    let watcher = SDL3LiveResizeWatcher(
+      windowID: windowID,
+      queryIsInLiveResize: { SDL3MacWindowChrome.isInLiveResize(nsWindow: nsWindow) },
+      onWake: { wakeShared.wake() }
+    )
+    guard watcher.install(on: driver) else { return nil }
+    return watcher
+  }
+
+  /// Queries real safe-area insets via macOS Cocoa chrome bridge or `SDL_GetWindowSafeArea`.
+  internal static func querySafeAreaInsets(
+    driver: SDL3Driver,
+    window: SDLWindowHandle,
+    nsWindow: NativeSurfaceHandle?,
+    logicalWidth: Float,
+    logicalHeight: Float
+  ) -> EdgeInsets {
+    if let nsWindow, let cocoaInsets = SDL3MacWindowChrome.safeAreaInsets(for: nsWindow) {
+      return cocoaInsets
+    }
+    if let sdlInsets = driver.windowSafeAreaInsets(
+      for: window,
+      logicalWidth: logicalWidth,
+      logicalHeight: logicalHeight
+    ) {
+      return sdlInsets
+    }
+    return .zero
+  }
+
+  /// Attaches the macOS native `NSEvent` scroll phase/momentum monitor to a real Cocoa `NSWindow*`.
+  /// Returns `nil` for dummy/offscreen video drivers, non-macOS platforms, or null window handles.
+  internal static func installMacScrollBridgeIfSupported(
+    driver: SDL3Driver,
+    window: SDLWindowHandle,
+    wakeShared: SDL3WakeHandle.SharedState
+  ) -> SDL3MacScrollBridge? {
+    guard let nsWindow = resolveCocoaWindowHandle(driver: driver, window: window) else {
+      return nil
+    }
+    return SDL3MacScrollBridge.install(nsWindow: nsWindow, wakeShared: wakeShared)
   }
 
   /// Reinterprets an SDL3 signed `Int64` X11 window property as an unsigned `UInt64` `Window` ID,
@@ -144,8 +217,11 @@ extension SDL3WindowHost {
     guard raw != 0 else { return nil }
     return UInt64(bitPattern: raw)
   }
+}
 
-  // MARK: - Window Configuration & State Effects
+// MARK: - Window Configuration & State Effects
+
+extension SDL3WindowHost {
 
   internal static func createWindowWithFallback(
     driver: SDL3Driver,
@@ -214,6 +290,7 @@ extension SDL3WindowHost {
   internal static func buildInitialWindowState(
     driver: SDL3Driver,
     window: SDLWindowHandle,
+    nsWindow: NativeSurfaceHandle? = nil,
     config: WindowConfig,
     overlaySpec: OverlaySpec?
   ) -> WindowState {
@@ -236,11 +313,19 @@ extension SDL3WindowHost {
     let theme = SDL3EventTranslator.mapTheme(driver.systemTheme()) ?? .dark
     let flags = driver.windowFlags(for: window)
     let isFocused = (flags & UInt64(SERENA_SDL_WINDOW_INPUT_FOCUS)) != 0
+    let safeArea = querySafeAreaInsets(
+      driver: driver,
+      window: window,
+      nsWindow: nsWindow,
+      logicalWidth: effectiveConfig.width,
+      logicalHeight: effectiveConfig.height
+    )
     return WindowState(
       config: effectiveConfig,
       overlaySpec: overlaySpec,
       theme: theme,
-      isFocused: isFocused
+      isFocused: isFocused,
+      safeAreaInsets: safeArea
     )
   }
 
@@ -265,6 +350,11 @@ extension SDL3WindowHost {
       windowState.needsRedraw = true
     case .closeRequested:
       windowState.hasPendingCloseRequest = true
+    case .safeAreaChange(let insets):
+      windowState.safeAreaInsets = WindowConfig.sanitizeInsets(insets)
+      windowState.needsRedraw = true
+    case .liveResizeChange(let active):
+      windowState.isInLiveResize = active
     case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }

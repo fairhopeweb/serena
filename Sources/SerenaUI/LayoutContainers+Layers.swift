@@ -426,4 +426,78 @@ extension View {
       column: column
     )
   }
+
+  /// Marks this view's committed frame as a draggable window titlebar region.
+  public func windowDragRegion(_ active: Bool = true) -> StyledView {
+    updatingStyle { patch in
+      patch.isWindowDragRegion = active
+      patch.assigned.insert(.isWindowDragRegion)
+    }
+  }
+}
+
+/// Pure 2D rectangle clamping and disjoint subtraction for `.windowDragRegion()` cutouts.
+internal enum WindowDragRegionMath {
+  static let maxFragmentsPerRegion = 256
+
+  static func clampToViewport(_ rect: LayoutRect, viewport: SIMD2<Float>) -> LayoutRect? {
+    guard rect.x.isFinite && rect.y.isFinite && rect.width.isFinite && rect.height.isFinite,
+      viewport.x.isFinite && viewport.y.isFinite,
+      viewport.x > 0.0 && viewport.y > 0.0
+    else {
+      return nil
+    }
+    let x0 = min(max(rect.x, 0.0), viewport.x)
+    let y0 = min(max(rect.y, 0.0), viewport.y)
+    let x1 = min(max(rect.x + rect.width, 0.0), viewport.x)
+    let y1 = min(max(rect.y + rect.height, 0.0), viewport.y)
+    guard x1 > x0 && y1 > y0 else { return nil }
+    return LayoutRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+  }
+
+  static func subtract(_ cutouts: [LayoutRect], from initial: LayoutRect) -> [LayoutRect] {
+    var fragments: [LayoutRect] = [initial]
+    for cutout in cutouts {
+      guard !fragments.isEmpty else { break }
+      var next: [LayoutRect] = []
+      next.reserveCapacity(fragments.count)
+      for piece in fragments {
+        appendDifference(piece, minus: cutout, into: &next)
+        if next.count >= maxFragmentsPerRegion { break }
+      }
+      fragments = next
+    }
+    return fragments
+  }
+
+  private static func appendDifference(
+    _ target: LayoutRect,
+    minus cutout: LayoutRect,
+    into out: inout [LayoutRect]
+  ) {
+    let x0 = target.x
+    let y0 = target.y
+    let x1 = target.x + target.width
+    let y1 = target.y + target.height
+    let ix0 = max(x0, cutout.x)
+    let iy0 = max(y0, cutout.y)
+    let ix1 = min(x1, cutout.x + cutout.width)
+    let iy1 = min(y1, cutout.y + cutout.height)
+    guard ix1 > ix0 && iy1 > iy0 else {
+      out.append(target)
+      return
+    }
+    if iy0 > y0 {
+      out.append(LayoutRect(x: x0, y: y0, width: x1 - x0, height: iy0 - y0))
+    }
+    if y1 > iy1 {
+      out.append(LayoutRect(x: x0, y: iy1, width: x1 - x0, height: y1 - iy1))
+    }
+    if ix0 > x0 {
+      out.append(LayoutRect(x: x0, y: iy0, width: ix0 - x0, height: iy1 - iy0))
+    }
+    if x1 > ix1 {
+      out.append(LayoutRect(x: ix1, y: iy0, width: x1 - ix1, height: iy1 - iy0))
+    }
+  }
 }

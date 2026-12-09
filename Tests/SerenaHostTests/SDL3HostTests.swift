@@ -6,9 +6,11 @@ import Testing
 struct SDL3HostTypesTests {
   @Test("CursorStyle and SDL3HostError cover all cases with deterministic equality")
   func cursorStyleAndErrors() {
-    #expect(CursorStyle.allCases.count == 9)
+    #expect(CursorStyle.allCases.count == 15)
     #expect(CursorStyle.default.rawValue == "default")
     #expect(CursorStyle.notAllowed.rawValue == "notAllowed")
+    #expect(CursorStyle.grab.rawValue == "grab")
+    #expect(CursorStyle.neswResize.rawValue == "neswResize")
 
     let errors: [SDL3HostError] = [
       .libraryUnavailable(searchedPaths: ["/tmp/libSDL3.dylib"]),

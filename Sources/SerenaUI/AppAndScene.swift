@@ -1,5 +1,6 @@
 public import SerenaCore
 public import SerenaGPU
+public import SerenaHost
 public import SerenaRuntime
 
 /// Declarative entry point for a Serena desktop application.
@@ -108,6 +109,14 @@ package struct SceneEnvironmentContext: Sendable {
 
   package var defaultWidth: Int?
   package var defaultHeight: Int?
+  package var minSize: SIMD2<Float>? = nil
+  package var maxSize: SIMD2<Float>? = nil
+  package var windowStyle: WindowStyle? = nil
+  package var windowToolbarStyle: WindowToolbarStyle? = nil
+  package var windowResizability: WindowResizability? = nil
+  package var decorations: Bool? = nil
+  package var transparent: Bool? = nil
+  package var autoOpenOnLaunch: Bool? = nil
   private var explicitThemeBox: ThemeBox?
   package var colorScheme: ColorScheme?
   private var preferredThemeBox: ThemeBox?
@@ -115,6 +124,26 @@ package struct SceneEnvironmentContext: Sendable {
   package var presentMode: SurfacePresentMode?
   package var environmentMutations: [@Sendable (inout EnvironmentValues) -> Void]
   package var recursionDepth: Int
+
+  package var resolvedTitlebarStyle: TitlebarStyle {
+    if let style = windowStyle {
+      switch style {
+      case .hiddenTitleBar:
+        return .hiddenTitleBar
+      case .titleBar:
+        return (windowToolbarStyle == .unified || windowToolbarStyle == .unifiedCompact)
+          ? .unified : .standard
+      case .automatic:
+        break
+      }
+    }
+    return (windowToolbarStyle == .unified || windowToolbarStyle == .unifiedCompact)
+      ? .unified : .standard
+  }
+
+  package var resolvedResizable: Bool {
+    windowResizability != .contentSize
+  }
 
   package var explicitTheme: Theme? {
     get { explicitThemeBox?.value }
@@ -202,12 +231,22 @@ public struct WindowSceneDescriptor: Sendable {
   public let title: String
   public let width: Int
   public let height: Int
+  public let minSize: SIMD2<Float>?
+  public let maxSize: SIMD2<Float>?
+  public let resizable: Bool
+  public let resizability: WindowResizability
+  public let titlebarStyle: TitlebarStyle
+  public let decorations: Bool
+  public let transparent: Bool
+  public let autoOpenOnLaunch: Bool
   public let isGroup: Bool
   public let presentMode: SurfacePresentMode
   public let explicitTheme: Theme?
   public let colorScheme: ColorScheme?
   public let provenance: SourceProvenance
   public let makeRoot: @AppActor () -> AnyView
+  package let valueTypeID: ObjectIdentifier?
+  package let makeRootForValue: (@AppActor (any Sendable) -> AnyView?)?
   package let applyEnvironment: @Sendable (inout EnvironmentValues) -> Void
   package let themePreference: SceneThemePreference?
 
@@ -216,27 +255,68 @@ public struct WindowSceneDescriptor: Sendable {
     title: String,
     width: Int,
     height: Int,
+    minSize: SIMD2<Float>? = nil,
+    maxSize: SIMD2<Float>? = nil,
+    resizable: Bool = true,
+    resizability: WindowResizability = .automatic,
+    titlebarStyle: TitlebarStyle = .standard,
+    decorations: Bool = true,
+    transparent: Bool = false,
+    autoOpenOnLaunch: Bool = true,
     isGroup: Bool,
     presentMode: SurfacePresentMode = .fifo,
     explicitTheme: Theme? = nil,
     colorScheme: ColorScheme? = nil,
     themePreference: SceneThemePreference? = nil,
     provenance: SourceProvenance = SourceProvenance(),
+    valueTypeID: ObjectIdentifier? = nil,
     makeRoot: @escaping @AppActor () -> AnyView,
+    makeRootForValue: (@AppActor (any Sendable) -> AnyView?)? = nil,
     applyEnvironment: @escaping @Sendable (inout EnvironmentValues) -> Void = { _ in }
   ) {
     self.id = id
     self.title = title
     self.width = max(width, 1)
     self.height = max(height, 1)
+    self.minSize = minSize
+    self.maxSize = maxSize
+    self.resizable = resizable
+    self.resizability = resizability
+    self.titlebarStyle = titlebarStyle
+    self.decorations = decorations
+    self.transparent = transparent
+    self.autoOpenOnLaunch = autoOpenOnLaunch
     self.isGroup = isGroup
     self.presentMode = presentMode
     self.explicitTheme = explicitTheme
     self.colorScheme = colorScheme
     self.themePreference = themePreference
     self.provenance = provenance
+    self.valueTypeID = valueTypeID
     self.makeRoot = makeRoot
+    self.makeRootForValue = makeRootForValue
     self.applyEnvironment = applyEnvironment
+  }
+
+  /// Builds a portable `WindowConfig` forwarding every declared size, resizability, and chrome
+  /// constraint from this descriptor.
+  public func makeWindowConfig(visible: Bool = true) -> WindowConfig {
+    let w = Float(min(max(width, 1), 16_384))
+    let h = Float(min(max(height, 1), 16_384))
+    let defaultMin = SIMD2<Float>(min(w, 160.0), min(h, 120.0))
+    return WindowConfig(
+      title: title,
+      width: w,
+      height: h,
+      minSize: minSize ?? defaultMin,
+      maxSize: maxSize,
+      resizable: resizable,
+      transparent: transparent,
+      decorations: decorations,
+      titlebarStyle: titlebarStyle,
+      scaleFactor: 1.0,
+      visible: visible
+    )
   }
 
   /// Resolves the effective initial `Theme`, honoring whichever of `.preferredTheme` or

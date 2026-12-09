@@ -35,6 +35,38 @@ size_t serena_mac_scroll_drain(
 );
 void serena_mac_scroll_uninstall(void *monitor_handle);
 
+/*
+ * Configures macOS NSWindow titlebar chrome while preserving traffic lights,
+ * rounded corners, and native drop shadow.
+ * style: 0 = standard, 1 = unified, 2 = hiddenTitleBar.
+ */
+void serena_mac_window_apply_titlebar_style(void *ns_window, uint8_t style);
+
+/*
+ * Queries real macOS titlebar and traffic-light safe-area insets in logical
+ * window points. Writes finite non-negative floats to any non-NULL output
+ * pointers and returns 1 on success, or 0 if ns_window is NULL/unavailable.
+ */
+uint8_t serena_mac_window_get_safe_area_insets(
+    void *ns_window,
+    float *out_top,
+    float *out_leading,
+    float *out_bottom,
+    float *out_trailing
+);
+
+/*
+ * Returns 1 if the macOS NSWindow is currently inside an interactive live
+ * resize tracking loop ([win inLiveResize]), or 0 otherwise.
+ */
+uint8_t serena_mac_window_is_in_live_resize(void *ns_window);
+
+/*
+ * Test helper exercising defensive non-NSWindow rejection on the main thread.
+ * Returns 1 if all chrome helpers safely reject a plain NSObject, else 0.
+ */
+uint8_t serena_mac_window_verify_non_window_safety(void);
+
 #ifdef __cplusplus
 }
 #endif

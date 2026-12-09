@@ -92,6 +92,7 @@ public final class SerenaAppHost<Root: View> {
   internal var pendingInlineLink: PendingInlineLinkClick? = nil
   internal var lastPointerPosition: SIMD2<Float>? = nil
   internal var orderedSelectableTextNodeIDs: [NodeID] = []
+  internal var orderedWindowDragRegionNodeIDs: [NodeID] = []
   internal var inlineLinkActionsBySemanticID: [SemanticNodeID: @AppActor () -> Void] = [:]
   internal var hiddenLifecycleNodeIDs: Set<NodeID> = []
   internal var hoveredNodeIDs: Set<NodeID> = []
@@ -110,6 +111,7 @@ public final class SerenaAppHost<Root: View> {
     root: Root,
     session: AppSession,
     viewport: SIMD2<Float> = SIMD2(800, 600),
+    safeAreaInsets: EdgeInsets = .zero,
     scale: Float = 1.0,
     theme: Theme = .light,
     reducedMotion: Bool = false,
@@ -132,7 +134,8 @@ public final class SerenaAppHost<Root: View> {
       theme: theme,
       colorScheme: theme.colorScheme,
       reducedMotion: reducedMotion,
-      viewportSize: viewport
+      viewportSize: viewport,
+      safeAreaInsets: safeAreaInsets
     )
     self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
@@ -142,6 +145,7 @@ public final class SerenaAppHost<Root: View> {
     root: Root,
     width: Int = 800,
     height: Int = 600,
+    safeAreaInsets: EdgeInsets = .zero,
     scale: Float = 1.0,
     theme: Theme = .light,
     reducedMotion: Bool = false,
@@ -173,6 +177,7 @@ public final class SerenaAppHost<Root: View> {
       root: root,
       session: session,
       viewport: SIMD2(Float(max(width, 0)), Float(max(height, 0))),
+      safeAreaInsets: safeAreaInsets,
       scale: scale,
       theme: theme,
       reducedMotion: reducedMotion,
@@ -216,6 +221,11 @@ public final class SerenaAppHost<Root: View> {
     session.clearColor = theme.palette.canvas
     subtreeCache.tracker.markRootDirty()
   }
+}
+
+// MARK: - Lowering, Commit, & Rendering
+
+extension SerenaAppHost {
 
   /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
   /// or clearing pending `needsCommit` state.

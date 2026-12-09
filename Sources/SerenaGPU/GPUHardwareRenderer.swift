@@ -79,6 +79,14 @@ internal protocol GPUHardwareRenderer: AnyObject {
     variant: ActiveUberVariant,
     pinnedEnabled: Bool
   ) throws(SerenaGPUError) -> SurfaceFrameStatus
+
+  func setPresentsWithTransaction(_ enabled: Bool)
+  func setPresentsWithTransaction(_ enabled: Bool, on storage: GPUSurfaceTarget.Storage)
+}
+
+extension GPUHardwareRenderer {
+  func setPresentsWithTransaction(_: Bool) {}
+  func setPresentsWithTransaction(_: Bool, on _: GPUSurfaceTarget.Storage) {}
 }
 
 extension WebGPURenderer: GPUHardwareRenderer {

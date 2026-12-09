@@ -1,4 +1,5 @@
 public import SerenaCore
+public import SerenaHost
 private import SerenaLayout
 public import SerenaRuntime
 
@@ -242,5 +243,18 @@ extension View {
       patch.collapsed = isCollapsed
       patch.assigned.insert(.collapsed)
     }
+  }
+
+  /// Overrides the OS mouse cursor shown while hovering over this view.
+  public func cursor(_ style: CursorStyle?) -> StyledView {
+    updatingStyle { patch in
+      patch.cursorStyle = style
+      patch.assigned.insert(.cursorStyle)
+    }
+  }
+
+  /// Overrides the OS pointer cursor style shown while hovering over this view.
+  public func pointerStyle(_ style: CursorStyle?) -> StyledView {
+    cursor(style)
   }
 }

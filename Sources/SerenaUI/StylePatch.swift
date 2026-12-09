@@ -351,7 +351,9 @@ extension StylePatch {
     get { storage.baselineOffset }
     set { ensureUnique().baselineOffset = newValue }
   }
+}
 
+extension StylePatch {
   package var onPress: (@AppActor () -> Void)? {
     get { storage.onPress }
     set { ensureUnique().onPress = newValue }
@@ -440,5 +442,15 @@ extension StylePatch {
       unique.layout.layoutPriority = (newValue?.isFinite == true) ? (newValue ?? 0) : 0
       unique.assigned.insert(.layoutPriority)
     }
+  }
+
+  package var isWindowDragRegion: Bool {
+    get { storage.isWindowDragRegion }
+    set { ensureUnique().isWindowDragRegion = newValue }
+  }
+
+  package var cursorStyle: CursorStyle? {
+    get { storage.cursorStyle }
+    set { ensureUnique().cursorStyle = newValue }
   }
 }

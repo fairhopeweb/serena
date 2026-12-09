@@ -12,6 +12,12 @@ public enum CursorStyle: String, Sendable, Equatable, Hashable, CaseIterable {
   case nsResize
   case move
   case notAllowed
+  case grab
+  case grabbing
+  case colResize
+  case rowResize
+  case nwseResize
+  case neswResize
 }
 
 /// Thread-safe handle used by background actors (`@AppActor`, `@RenderActor`, inspector UDS)
@@ -72,6 +78,25 @@ public protocol LiveWindowHost: PlatformHost {
   func startTextInput()
   func stopTextInput()
   func setTextInputArea(rect: LayoutRect, cursorOffset: Int32)
+  func setMinSize(width: Float, height: Float)
+  func setMaxSize(width: Float, height: Float)
+  func setTitlebarStyle(_ style: TitlebarStyle)
+  func setDragRegions(_ regions: [LayoutRect])
+  func raise()
+  func setLiveResizeHandler(
+    _ handler: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
+  )
+}
+
+extension LiveWindowHost {
+  public func setMinSize(width _: Float, height _: Float) {}
+  public func setMaxSize(width _: Float, height _: Float) {}
+  public func setTitlebarStyle(_: TitlebarStyle) {}
+  public func setDragRegions(_: [LayoutRect]) {}
+  public func raise() {}
+  public func setLiveResizeHandler(
+    _: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
+  ) {}
 }
 
 /// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and

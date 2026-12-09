@@ -8,13 +8,13 @@ private import Synchronization
 /// pumping, decoupled `@AppActor` `SerenaAppHost<AnyView>` lanes, and shared `@RenderActor`
 /// swapchain presentation with zero polling timers and strict reverse teardown.
 internal enum DesktopWindowLoop {
-  private struct OpenedHostEntry {
+  internal struct OpenedHostEntry {
     let descriptor: WindowSceneDescriptor
     let windowID: String
     let host: any LiveWindowHost
   }
 
-  private final class SessionClock: Sendable {
+  internal final class SessionClock: Sendable {
     private let clock = ContinuousClock()
     private let startInstant: Mutex<ContinuousClock.Instant>
 
@@ -33,7 +33,7 @@ internal enum DesktopWindowLoop {
     }
   }
 
-  private struct SessionState {
+  internal struct SessionState {
     let options: DesktopLaunchOptions
     let controller: DesktopAppController
     let activeWakeProxy: ActiveWakeProxy
@@ -41,6 +41,11 @@ internal enum DesktopWindowLoop {
     let channelRegistry: DesktopChannelRegistry
     let workerErrorBox: DesktopErrorBox
     let callbackErrorBox: DesktopErrorBox
+    let catalogWindows: [WindowSceneDescriptor]
+    let openWindowQueue: DesktopOpenWindowQueue
+    let openWindowAction: OpenWindowAction
+    let windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
+    let accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?
     let elapsedSeconds: @Sendable () -> Double
   }
 
@@ -58,29 +63,28 @@ internal enum DesktopWindowLoop {
       await Self.resolveCatalogOnAppActor(makeApp: makeApp)
     }
     let descriptors = try Self.selectWindowDescriptors(from: catalog)
+    var usedIDs: Set<String> = []
     let opened = try Self.openAllHostsOnMainThread(
-      descriptors: descriptors, options: options, windowFactory: windowFactory
+      descriptors: descriptors,
+      usedIDs: &usedIDs,
+      options: options,
+      windowFactory: windowFactory
     )
 
     let sessionClock = SessionClock()
-    let session = SessionState(
+    let session = Self.makeSessionState(
+      catalog: catalog,
+      opened: opened,
       options: options,
       controller: controller,
-      activeWakeProxy: ActiveWakeProxy(),
-      statsStore: DesktopSessionStatsStore(
-        windowsOpened: opened.count,
-        videoDriver: opened[0].host.videoDriverName
-      ),
-      channelRegistry: DesktopChannelRegistry(),
-      workerErrorBox: DesktopErrorBox(),
-      callbackErrorBox: DesktopErrorBox(),
-      elapsedSeconds: { sessionClock.elapsedSeconds() }
+      windowFactory: windowFactory,
+      accessKitDriverFactory: accessKitDriverFactory,
+      sessionClock: sessionClock
     )
 
     var (activeSlots, surfaceDescriptors) = Self.prepareWindowSlots(
       opened: opened,
-      session: session,
-      accessKitDriverFactory: accessKitDriverFactory
+      session: session
     )
     sessionClock.reset()
     var callbackTask: Task<Void, Never>?
@@ -91,7 +95,7 @@ internal enum DesktopWindowLoop {
         slots: &activeSlots, surfaceDescriptors: surfaceDescriptors
       )
       Self.flushAllShellUpdates(slots: &activeSlots)
-      Self.pruneClosedSlots(slots: &activeSlots, session: session)
+      Self.pruneClosedSlots(slots: &activeSlots, usedIDs: &usedIDs, session: session)
       session.activeWakeProxy.setPrimary(activeSlots.first?.context.host.wakeHandle)
       let registry = session.channelRegistry
       session.controller.attach(wakeHandle: session.activeWakeProxy) {
@@ -105,7 +109,9 @@ internal enum DesktopWindowLoop {
           onWindowsReady: onWindowsReady,
           callbackErrorBox: session.callbackErrorBox
         )
-        Self.runMultiWindowPumpLoop(slots: &activeSlots, session: session)
+        Self.runMultiWindowPumpLoop(
+          slots: &activeSlots, usedIDs: &usedIDs, session: session
+        )
       }
     } catch {
       primaryError = error
@@ -134,34 +140,18 @@ extension DesktopWindowLoop {
 
   private static func openAllHostsOnMainThread(
     descriptors: [WindowSceneDescriptor],
+    usedIDs: inout Set<String>,
     options: DesktopLaunchOptions,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
   ) throws -> [OpenedHostEntry] {
     var opened: [OpenedHostEntry] = []
     opened.reserveCapacity(descriptors.count)
-    var usedIDs: Set<String> = []
     do {
       for descriptor in descriptors {
         let uniqueID = Self.allocateUniqueWindowID(descriptor.id, used: &usedIDs)
-        let width = Self.sanitizeDimension(Float(descriptor.width), fallback: 1280)
-        let height = Self.sanitizeDimension(Float(descriptor.height), fallback: 800)
-        let windowConfig = WindowConfig(
-          title: descriptor.title,
-          width: Float(width),
-          height: Float(height),
-          scaleFactor: 1.0,
-          visible: options.visible
+        let host = try Self.openHostForDescriptor(
+          descriptor, options: options, windowFactory: windowFactory
         )
-        let host: any LiveWindowHost
-        if let windowFactory {
-          host = try windowFactory(windowConfig)
-        } else {
-          host = try SDL3WindowHost(
-            config: windowConfig,
-            visible: options.visible,
-            videoDriverOverride: options.videoDriverOverride
-          )
-        }
         opened.append(OpenedHostEntry(descriptor: descriptor, windowID: uniqueID, host: host))
       }
       return opened
@@ -173,10 +163,76 @@ extension DesktopWindowLoop {
     }
   }
 
+  internal static func prepareSingleWindowSlot(
+    descriptor: WindowSceneDescriptor,
+    windowID: String,
+    host: any LiveWindowHost,
+    makeRootOverride: (@AppActor () -> AnyView)?,
+    session: SessionState
+  ) -> (DesktopWindowSlot, NativeSurfaceDescriptor?) {
+    let ws = host.windowState
+    let width = Self.sanitizeDimension(ws.width, fallback: descriptor.width)
+    let height = Self.sanitizeDimension(ws.height, fallback: descriptor.height)
+    let appChannel = DesktopAppWorkChannel()
+    let renderChannel = DesktopRenderSignalChannel()
+    let shellControls = DesktopShellControlStore(
+      initialWindowState: ws, wakeHandle: session.activeWakeProxy
+    )
+    let clipboard = host.clipboard
+    let preferNativeWebGPU = session.options.preferNativeWebGPU
+    let openWindowAction = session.openWindowAction
+    let safeArea = ws.safeAreaInsets
+    let (appState, isHardware) = MainThreadAwaiter.wait {
+      await Self.startWindowAppState(
+        descriptor: descriptor,
+        width: width,
+        height: height,
+        safeAreaInsets: safeArea,
+        scale: ws.scaleFactor,
+        preferNativeWebGPU: preferNativeWebGPU,
+        clipboard: clipboard,
+        openWindowAction: openWindowAction,
+        makeRootOverride: makeRootOverride,
+        appChannel: appChannel,
+        renderChannel: renderChannel
+      )
+    }
+    let surfaceDescriptor: NativeSurfaceDescriptor? =
+      isHardware ? Self.extractNativeSurfaceOrNil(window: host) : nil
+    let a11yBridge = Self.makeAccessibilityBridge(
+      enableAccessibility: session.options.enableAccessibility,
+      driverFactory: session.accessKitDriverFactory,
+      appChannel: appChannel
+    )
+    session.channelRegistry.register(
+      windowID: windowID, appChannel: appChannel, renderChannel: renderChannel
+    )
+    Self.bindLiveResizeHandler(
+      host: host,
+      shellControls: shellControls,
+      appChannel: appChannel,
+      renderChannel: renderChannel
+    )
+    let context = DesktopWindowContext(
+      windowID: windowID,
+      descriptor: descriptor,
+      host: host,
+      appState: appState,
+      shellControls: shellControls,
+      appChannel: appChannel,
+      renderChannel: renderChannel,
+      a11yBridge: a11yBridge,
+      controller: session.controller,
+      statsStore: session.statsStore,
+      options: session.options,
+      elapsedSeconds: session.elapsedSeconds
+    )
+    return (DesktopWindowSlot(context: context), surfaceDescriptor)
+  }
+
   private static func prepareWindowSlots(
     opened: [OpenedHostEntry],
-    session: SessionState,
-    accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?
+    session: SessionState
   ) -> ([DesktopWindowSlot], [NativeSurfaceDescriptor?]) {
     var slots: [DesktopWindowSlot] = []
     var surfaceDescriptors: [NativeSurfaceDescriptor?] = []
@@ -184,55 +240,15 @@ extension DesktopWindowLoop {
     surfaceDescriptors.reserveCapacity(opened.count)
 
     for entry in opened {
-      let ws = entry.host.windowState
-      let width = Self.sanitizeDimension(ws.width, fallback: entry.descriptor.width)
-      let height = Self.sanitizeDimension(ws.height, fallback: entry.descriptor.height)
-      let appChannel = DesktopAppWorkChannel()
-      let renderChannel = DesktopRenderSignalChannel()
-      let shellControls = DesktopShellControlStore(
-        initialWindowState: ws, wakeHandle: session.activeWakeProxy
-      )
-      let clipboard = entry.host.clipboard
-      let descriptor = entry.descriptor
-      let preferNativeWebGPU = session.options.preferNativeWebGPU
-      let (appState, isHardware) = MainThreadAwaiter.wait {
-        await Self.startWindowAppState(
-          descriptor: descriptor,
-          width: width,
-          height: height,
-          scale: ws.scaleFactor,
-          preferNativeWebGPU: preferNativeWebGPU,
-          clipboard: clipboard,
-          appChannel: appChannel,
-          renderChannel: renderChannel
-        )
-      }
-      let surfaceDescriptor: NativeSurfaceDescriptor? =
-        isHardware ? Self.extractNativeSurfaceOrNil(window: entry.host) : nil
-      let a11yBridge = Self.makeAccessibilityBridge(
-        enableAccessibility: session.options.enableAccessibility,
-        driverFactory: accessKitDriverFactory,
-        appChannel: appChannel
-      )
-      session.channelRegistry.register(
-        windowID: entry.windowID, appChannel: appChannel, renderChannel: renderChannel
-      )
-      let context = DesktopWindowContext(
+      let (slot, surface) = Self.prepareSingleWindowSlot(
+        descriptor: entry.descriptor,
         windowID: entry.windowID,
-        descriptor: descriptor,
         host: entry.host,
-        appState: appState,
-        shellControls: shellControls,
-        appChannel: appChannel,
-        renderChannel: renderChannel,
-        a11yBridge: a11yBridge,
-        controller: session.controller,
-        statsStore: session.statsStore,
-        options: session.options,
-        elapsedSeconds: session.elapsedSeconds
+        makeRootOverride: nil,
+        session: session
       )
-      slots.append(DesktopWindowSlot(context: context))
-      surfaceDescriptors.append(surfaceDescriptor)
+      slots.append(slot)
+      surfaceDescriptors.append(surface)
     }
     return (slots, surfaceDescriptors)
   }
@@ -283,6 +299,7 @@ extension DesktopWindowLoop {
 
   private static func pruneClosedSlots(
     slots: inout [DesktopWindowSlot],
+    usedIDs: inout Set<String>,
     session: SessionState
   ) {
     var closingIndices: [Int] = []
@@ -294,12 +311,13 @@ extension DesktopWindowLoop {
         closingIndices.append(index)
       }
     }
-    Self.closeSlots(at: closingIndices, from: &slots, session: session)
+    Self.closeSlots(at: closingIndices, from: &slots, usedIDs: &usedIDs, session: session)
   }
 
   private static func closeSlots(
     at closingIndices: [Int],
     from slots: inout [DesktopWindowSlot],
+    usedIDs: inout Set<String>,
     session: SessionState
   ) {
     guard !closingIndices.isEmpty else { return }
@@ -312,6 +330,7 @@ extension DesktopWindowLoop {
     for closing in closingSlots {
       Self.closeIndividualWindow(slot: closing, session: session)
       session.controller.clearCloseRequest(for: closing.context.windowID)
+      usedIDs.remove(closing.context.windowID)
     }
   }
 
@@ -350,9 +369,17 @@ extension DesktopWindowLoop {
 
   private static func runMultiWindowPumpLoop(
     slots: inout [DesktopWindowSlot],
+    usedIDs: inout Set<String>,
     session: SessionState
   ) {
     while !slots.isEmpty && !Self.shouldStopGlobal(session: session) {
+      if session.openWindowQueue.hasPending {
+        Self.processPendingOpenWindowRequests(
+          slots: &slots, usedIDs: &usedIDs, session: session
+        )
+        if Self.shouldStopGlobal(session: session) { break }
+      }
+
       var closingIndices: [Int] = []
       for index in slots.indices {
         let snapshot = Self.applyPendingShellUpdates(slot: &slots[index])
@@ -367,7 +394,7 @@ extension DesktopWindowLoop {
       }
 
       if !closingIndices.isEmpty {
-        Self.closeSlots(at: closingIndices, from: &slots, session: session)
+        Self.closeSlots(at: closingIndices, from: &slots, usedIDs: &usedIDs, session: session)
         if slots.isEmpty || Self.shouldStopGlobal(session: session) {
           break
         }
@@ -379,7 +406,8 @@ extension DesktopWindowLoop {
         break
       }
 
-      let hasBuffered = Self.hasBufferedEvents(in: slots)
+      let hasBuffered =
+        Self.hasBufferedEvents(in: slots) || session.openWindowQueue.hasPending
       let effectiveTimeoutMs: Int32 = hasBuffered ? 0 : timeoutMs
       if !hasBuffered {
         session.statsStore.incrementIdleWaits()
@@ -400,8 +428,9 @@ extension DesktopWindowLoop {
 // MARK: - Teardown & Shell Controls
 
 extension DesktopWindowLoop {
-  private static func closeIndividualWindow(slot: DesktopWindowSlot, session: SessionState) {
+  internal static func closeIndividualWindow(slot: DesktopWindowSlot, session: SessionState) {
     let ctx = slot.context
+    ctx.host.setLiveResizeHandler(nil)
     session.channelRegistry.unregister(windowID: ctx.windowID)
     ctx.appChannel.finish()
     ctx.renderChannel.finish()
@@ -429,6 +458,7 @@ extension DesktopWindowLoop {
   ) {
     session.callbackErrorBox.markTeardownStarted()
     session.workerErrorBox.markTeardownStarted()
+    session.openWindowQueue.close()
     session.controller.detach()
     session.activeWakeProxy.setPrimary(nil)
     session.channelRegistry.finishAll()
@@ -437,6 +467,7 @@ extension DesktopWindowLoop {
     let remaining = slots
     slots.removeAll(keepingCapacity: false)
     for slot in remaining {
+      slot.context.host.setLiveResizeHandler(nil)
       slot.context.appChannel.finish()
       slot.context.renderChannel.finish()
       slot.workersTask?.cancel()
@@ -467,7 +498,7 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func shouldStopGlobal(session: SessionState) -> Bool {
+  internal static func shouldStopGlobal(session: SessionState) -> Bool {
     if session.controller.isStopRequested {
       return true
     }

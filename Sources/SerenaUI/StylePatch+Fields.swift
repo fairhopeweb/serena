@@ -201,6 +201,8 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let truncationMode = Self(low: 0, high: 1 << 39)
   package static let minimumScaleFactor = Self(low: 0, high: 1 << 40)
   package static let baselineOffset = Self(low: 0, high: 1 << 41)
+  package static let isWindowDragRegion = Self(low: 0, high: 1 << 42)
+  package static let cursorStyle = Self(low: 0, high: 1 << 43)
 
   // MARK: - Barrier Conflict Groups
 

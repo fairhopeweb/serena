@@ -144,7 +144,11 @@ extension DesktopWindowLoop {
     from catalog: SceneCatalog
   ) throws -> [WindowSceneDescriptor] {
     if !catalog.windows.isEmpty {
-      return catalog.windows
+      let autoOpen = catalog.windows.filter { $0.autoOpenOnLaunch && $0.makeRootForValue == nil }
+      guard !autoOpen.isEmpty else {
+        throw DesktopAppError.noScenesDeclared
+      }
+      return autoOpen
     }
     if let first = catalog.namedScenes.first {
       let resolvedName = first.name.isEmpty ? "Serena" : first.name
@@ -220,6 +224,7 @@ extension DesktopWindowLoop {
       Self.applyShellControls(
         textInputRect: snapshot.activeTextInputRect,
         cursorStyle: snapshot.activeCursorStyle,
+        dragRegions: snapshot.windowDragRegions,
         to: slot.context.host,
         state: &slot.shellSync
       )
@@ -233,6 +238,7 @@ extension DesktopWindowLoop {
   private static func applyShellControls(
     textInputRect: LayoutRect?,
     cursorStyle: CursorStyle,
+    dragRegions: [LayoutRect],
     to window: any LiveWindowHost,
     state: inout DesktopShellSyncState
   ) {
@@ -253,6 +259,10 @@ extension DesktopWindowLoop {
     if cursorStyle != state.lastCursorStyle {
       window.setCursor(cursorStyle)
       state.lastCursorStyle = cursorStyle
+    }
+    if dragRegions != state.lastDragRegions {
+      window.setDragRegions(dragRegions)
+      state.lastDragRegions = dragRegions
     }
   }
 
@@ -284,6 +294,15 @@ extension DesktopWindowLoop {
       ctx.renderChannel.requestPresent()
     }
     if !events.isEmpty {
+      var latestLiveResize: Bool?
+      for event in events {
+        if case .liveResizeChange(let active) = event {
+          latestLiveResize = active
+        }
+      }
+      if let latestLiveResize {
+        ctx.renderChannel.setPresentsWithTransaction(latestLiveResize)
+      }
       ctx.appChannel.pushEvents(events)
     }
     if ws.needsRedraw && !isNowPaused {

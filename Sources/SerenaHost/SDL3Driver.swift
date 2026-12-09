@@ -151,8 +151,8 @@ internal final class SDL3Driver: Sendable {
   let videoDriverName: String
   let wakeEventType: UInt32
 
-  private let box: SDL3LibraryBox
-  private let procs: SDL3NativeProcs
+  internal let box: SDL3LibraryBox
+  internal let procs: SDL3NativeProcs
   private let isReleased = Mutex(false)
 
   private init(snapshot: SDL3SessionSnapshot) {
@@ -416,26 +416,30 @@ internal final class SDL3Driver: Sendable {
     }
   }
 
-  static func sdlCursorID(for style: CursorStyle) -> Int32 {
+  package static func sdlCursorID(for style: CursorStyle) -> Int32 {
     switch style {
     case .default:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_DEFAULT)
     case .text:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_TEXT)
-    case .pointer:
-      return Int32(SERENA_SDL_SYSTEM_CURSOR_POINTER)
     case .wait:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_WAIT)
     case .crosshair:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_CROSSHAIR)
-    case .ewResize:
+    case .nwseResize:
+      return Int32(SERENA_SDL_SYSTEM_CURSOR_NWSE_RESIZE)
+    case .neswResize:
+      return Int32(SERENA_SDL_SYSTEM_CURSOR_NESW_RESIZE)
+    case .ewResize, .colResize:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_EW_RESIZE)
-    case .nsResize:
+    case .nsResize, .rowResize:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_NS_RESIZE)
-    case .move:
+    case .move, .grabbing:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_MOVE)
     case .notAllowed:
       return Int32(SERENA_SDL_SYSTEM_CURSOR_NOT_ALLOWED)
+    case .pointer, .grab:
+      return Int32(SERENA_SDL_SYSTEM_CURSOR_POINTER)
     }
   }
 

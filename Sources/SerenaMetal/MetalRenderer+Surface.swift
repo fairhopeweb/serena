@@ -10,6 +10,7 @@ public final class MetalSurface {
   public private(set) var isConfigured = false
   public private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
   public private(set) var presentMode: MetalPresentMode = .fifo
+  public private(set) var presentsWithTransaction = false
   public var needsFreshPresent = true
 
   public init(
@@ -57,6 +58,17 @@ public final class MetalSurface {
     self.presentMode = presentMode
     self.isConfigured = true
     self.needsFreshPresent = true
+    if presentsWithTransaction {
+      MetalLayerBridge.setPresentsWithTransaction(true, on: layerHandle)
+    }
+  }
+
+  /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`) for
+  /// tear-free interactive macOS live resize.
+  public func setPresentsWithTransaction(_ enabled: Bool) {
+    guard presentsWithTransaction != enabled else { return }
+    presentsWithTransaction = enabled
+    MetalLayerBridge.setPresentsWithTransaction(enabled, on: layerHandle)
   }
 
   /// Acquires the next `CAMetalDrawable`, encodes the entire frame into a single
@@ -104,7 +116,8 @@ public final class MetalSurface {
         retainedLayerIDs: retainedLayerIDs,
         keptDraw: effectiveKeptDraw,
         variant: variant,
-        pinnedEnabled: pinnedEnabled
+        pinnedEnabled: pinnedEnabled,
+        presentsWithTransaction: presentsWithTransaction
       )
       needsFreshPresent = suboptimal
       return suboptimal ? .suboptimalPresented : .presented
@@ -128,7 +141,8 @@ extension MetalRenderer {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: MetalKeptDraw,
     variant: MetalUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    presentsWithTransaction: Bool = false
   ) throws(MetalError) {
     setLastSubmitTimings(.zero)
     let width = drawable.width
@@ -159,7 +173,10 @@ extension MetalRenderer {
         )
       },
       commitPass: { cmd, slot throws(MetalError) in
-        try cmd.presentAndCommit(drawable: drawable)
+        try cmd.presentAndCommit(
+          drawable: drawable,
+          presentsWithTransaction: presentsWithTransaction
+        )
         if validateSwapchainFrames {
           try cmd.waitUntilCompleted()
           resources.clearSlotInFlight(slot)

@@ -45,6 +45,7 @@ internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var revision: UInt64 = 0
   var activeTextInputRect: LayoutRect?
   var activeCursorStyle: CursorStyle = .default
+  var windowDragRegions: [LayoutRect] = []
   var isCloseRequested: Bool = false
   var hasSurfacePaused: Bool = false
   var pendingReconfigure: Bool = false
@@ -69,6 +70,7 @@ internal struct DesktopShellSyncState: Sendable {
   var isTextInputActive: Bool = false
   var lastTextInputRect: LayoutRect?
   var lastCursorStyle: CursorStyle = .default
+  var lastDragRegions: [LayoutRect] = []
 }
 
 /// Thread-safe O(1) per-window control store bridging OS Thread 0, `@AppActor`, and `@RenderActor`.
@@ -131,9 +133,22 @@ internal final class DesktopShellControlStore: Sendable {
     }
   }
 
+  /// Updates cached pixel geometry immediately from a modal live-resize watch callback.
+  internal func updateLiveResizeSize(logicalWidth: Float, logicalHeight: Float) {
+    storage.withLock { current in
+      let scale = current.scaleFactor
+      let pxW = WindowConfig.pixelDimension(logicalWidth, scale: scale)
+      let pxH = WindowConfig.pixelDimension(logicalHeight, scale: scale)
+      current.pixelWidth = pxW
+      current.pixelHeight = pxH
+      current.snapshot.hasSurfacePaused = pxW < 1 || pxH < 1
+    }
+  }
+
   internal func publishAppControls(
     textInputRect: LayoutRect?,
     cursorStyle: CursorStyle,
+    dragRegions: [LayoutRect] = [],
     closeRequested: Bool,
     semanticTree: SemanticTree?,
     suppressWake: Bool = false
@@ -146,6 +161,10 @@ internal final class DesktopShellControlStore: Sendable {
       }
       if current.snapshot.activeCursorStyle != cursorStyle {
         current.snapshot.activeCursorStyle = cursorStyle
+        changed = true
+      }
+      if current.snapshot.windowDragRegions != dragRegions {
+        current.snapshot.windowDragRegions = dragRegions
         changed = true
       }
       if closeRequested && !current.snapshot.isCloseRequested {
@@ -281,6 +300,10 @@ internal final class DesktopSessionStatsStore: Sendable {
     state.withLock { $0.usedHardwareSurface = true }
   }
 
+  internal func incrementWindowsOpened() {
+    state.withLock { $0.windowsOpened += 1 }
+  }
+
   internal func recordPresentedFrame(maxFrames: Int?) -> Bool {
     state.withLock { current in
       current.framesPresented += 1
@@ -407,9 +430,11 @@ internal struct DesktopRenderTrigger: DesktopCoalescingPayload {
   var liveValueChanged: Bool = false
   var pendingResize: (width: Int, height: Int)?
   var clearReconfigureRetry: Bool = false
+  var pendingPresentsWithTransaction: Bool?
 
   var isEmpty: Bool {
     !presentRequested && !liveValueChanged && pendingResize == nil && !clearReconfigureRetry
+      && pendingPresentsWithTransaction == nil
   }
 }
 
@@ -418,6 +443,9 @@ internal typealias DesktopRenderSignalChannel = DesktopCoalescingChannel<Desktop
 extension DesktopRenderSignalChannel {
   internal func requestPresent() { update { $0.presentRequested = true } }
   internal func signalLiveValueChanged() { update { $0.liveValueChanged = true } }
+  internal func setPresentsWithTransaction(_ enabled: Bool) {
+    update { $0.pendingPresentsWithTransaction = enabled }
+  }
 
   internal func requestResizeAndPresent(
     width: Int,

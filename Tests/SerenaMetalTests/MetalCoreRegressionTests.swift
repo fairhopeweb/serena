@@ -5,6 +5,10 @@ import Testing
 
 @testable import SerenaMetal
 
+#if SerenaMetal && canImport(QuartzCore)
+  import QuartzCore
+#endif
+
 @Suite("SerenaMetal Core Regressions")
 struct MetalCoreRegressionTests {
   @Test("Scissor intersection handles negative origins, offscreen rects, and Int overflow")
@@ -323,4 +327,57 @@ struct MetalCoreRegressionTests {
     Self.assertSendable(MetalOwnedBuffer.self)
     Self.assertSendable(MetalOwnedTexture.self)
   }
+}
+
+extension MetalCoreRegressionTests {
+  #if SerenaMetal && canImport(QuartzCore)
+    @Test(
+      "MetalSurface presents cleanly with CATransaction sync enabled and toggles back off",
+      .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
+    )
+    func metalSurfacePresentsWithTransactionToggle() throws {
+      let renderer = try MetalRenderer()
+      let caLayer = CAMetalLayer()
+      let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
+      let layerHandle = MetalLayerHandle(bitPattern: UInt(bitPattern: rawPtr))
+      let surface = try MetalSurface(
+        context: renderer.context,
+        layerHandle: layerHandle,
+        width: 64,
+        height: 64,
+        presentMode: .fifo
+      )
+      #expect(!surface.presentsWithTransaction)
+      #expect(!caLayer.presentsWithTransaction)
+
+      let globals = GlobalsUniform(viewport: SIMD2(64, 64))
+      let instances = [
+        GPUInstance(rect: SIMD4(0, 0, 64, 64), fill: SIMD4(0.2, 0.5, 0.8, 1.0))
+      ]
+
+      try withExtendedLifetime(caLayer) {
+        surface.setPresentsWithTransaction(true)
+        #expect(surface.presentsWithTransaction)
+        #expect(caLayer.presentsWithTransaction)
+        let statusOn = try surface.presentFrame(
+          renderer: renderer,
+          clearColor: SIMD4(0.1, 0.2, 0.3, 1.0),
+          globals: globals,
+          instances: instances.span
+        )
+        #expect(statusOn == .presented || statusOn == .suboptimalPresented)
+
+        surface.setPresentsWithTransaction(false)
+        #expect(!surface.presentsWithTransaction)
+        #expect(!caLayer.presentsWithTransaction)
+        let statusOff = try surface.presentFrame(
+          renderer: renderer,
+          clearColor: SIMD4(0.1, 0.2, 0.3, 1.0),
+          globals: globals,
+          instances: instances.span
+        )
+        #expect(statusOff == .presented || statusOff == .suboptimalPresented)
+      }
+    }
+  #endif
 }

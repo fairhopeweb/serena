@@ -70,6 +70,20 @@ internal enum MetalLayerBridge {
     #endif
   }
 
+  static func setPresentsWithTransaction(_ enabled: Bool, on layer: MetalLayerHandle) {
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard let caLayer = borrowMetalLayer(layer) else { return }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      caLayer.presentsWithTransaction = enabled
+      CATransaction.commit()
+      CATransaction.flush()
+    #else
+      _ = enabled
+      _ = layer
+    #endif
+  }
+
   static func nextDrawable(from layer: MetalLayerHandle) -> MetalOwnedDrawable? {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let caLayer = borrowMetalLayer(layer),
@@ -415,7 +429,10 @@ internal final class MetalCommandBuffer {
     #endif
   }
 
-  func presentAndCommit(drawable: MetalOwnedDrawable) throws(MetalError) {
+  func presentAndCommit(
+    drawable: MetalOwnedDrawable,
+    presentsWithTransaction: Bool = false
+  ) throws(MetalError) {
     guard !committed else {
       throw .commandBufferFailed("Metal command buffer was already committed")
     }
@@ -424,9 +441,28 @@ internal final class MetalCommandBuffer {
       guard isOpen else {
         throw .commandBufferFailed("Metal command buffer was already committed")
       }
-      commandBuffer.present(drawable.drawable.raw)
-      commandBuffer.commit()
+      if presentsWithTransaction {
+        commandBuffer.commit()
+        commandBuffer.waitUntilScheduled()
+        guard commandBuffer.status != .error else {
+          throw .commandBufferFailed(
+            Self.errorMessage(
+              for: commandBuffer, fallback: "Metal command buffer execution failed"
+            )
+          )
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        drawable.drawable.raw.present()
+        CATransaction.commit()
+        CATransaction.flush()
+      } else {
+        commandBuffer.present(drawable.drawable.raw)
+        commandBuffer.commit()
+      }
     #else
+      _ = drawable
+      _ = presentsWithTransaction
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }

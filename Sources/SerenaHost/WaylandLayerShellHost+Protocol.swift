@@ -262,6 +262,11 @@ extension WaylandLayerShellHost {
       state.windowState.needsRedraw = true
     case .closeRequested:
       state.windowState.hasPendingCloseRequest = true
+    case .safeAreaChange(let insets):
+      state.windowState.safeAreaInsets = WindowConfig.sanitizeInsets(insets)
+      state.windowState.needsRedraw = true
+    case .liveResizeChange(let active):
+      state.windowState.isInLiveResize = active
     case .pointer, .key, .scroll, .ime, .fileDrop, .magnify:
       break
     }

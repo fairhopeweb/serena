@@ -1,6 +1,7 @@
 #include "include/cserena_mac_scroll.h"
 
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -402,5 +403,124 @@ void serena_mac_scroll_uninstall(void *monitor_handle) {
     pthread_mutex_unlock(&state->mutex);
 
     serena_release_handle(monitor_handle);
+  }
+}
+
+static float serena_sanitize_inset(double value) {
+  if (!isfinite(value) || value <= 0.0) {
+    return 0.0f;
+  }
+  return (float)value;
+}
+
+static NSWindow *serena_checked_ns_window(void *ns_window) {
+  if (!ns_window || ![NSThread isMainThread]) {
+    return nil;
+  }
+  id obj = SERENA_BRIDGE(ns_window);
+  return [obj isKindOfClass:[NSWindow class]] ? (NSWindow *)obj : nil;
+}
+
+void serena_mac_window_apply_titlebar_style(void *ns_window, uint8_t style) {
+  if (!ns_window) { return; }
+  @autoreleasepool {
+    NSWindow *win = serena_checked_ns_window(ns_window);
+    if (!win) { return; }
+    NSWindowStyleMask mask = [win styleMask];
+    if (style == 0u) {
+      mask &= ~NSWindowStyleMaskFullSizeContentView;
+      [win setStyleMask:mask];
+      [win setTitlebarAppearsTransparent:NO];
+      [win setTitleVisibility:NSWindowTitleVisible];
+      if (@available(macOS 11.0, *)) { [win setToolbarStyle:NSWindowToolbarStyleAutomatic]; }
+    } else if (style == 1u) {
+      mask |= NSWindowStyleMaskFullSizeContentView;
+      [win setStyleMask:mask];
+      [win setTitlebarAppearsTransparent:YES];
+      [win setTitleVisibility:NSWindowTitleHidden];
+      if (@available(macOS 11.0, *)) { [win setToolbarStyle:NSWindowToolbarStyleUnified]; }
+    } else if (style == 2u) {
+      mask |= NSWindowStyleMaskFullSizeContentView;
+      [win setStyleMask:mask];
+      [win setTitlebarAppearsTransparent:YES];
+      [win setTitleVisibility:NSWindowTitleHidden];
+      if (@available(macOS 11.0, *)) { [win setToolbarStyle:NSWindowToolbarStyleAutomatic]; }
+    }
+  }
+}
+
+uint8_t serena_mac_window_get_safe_area_insets(
+    void *ns_window,
+    float *out_top,
+    float *out_leading,
+    float *out_bottom,
+    float *out_trailing
+) {
+  if (out_top) *out_top = 0.0f;
+  if (out_leading) *out_leading = 0.0f;
+  if (out_bottom) *out_bottom = 0.0f;
+  if (out_trailing) *out_trailing = 0.0f;
+  if (!ns_window) { return 0u; }
+  @autoreleasepool {
+    NSWindow *win = serena_checked_ns_window(ns_window);
+    if (!win) { return 0u; }
+    if (([win styleMask] & NSWindowStyleMaskFullSizeContentView) == 0) {
+      return 1u;
+    }
+    NSRect frame = [win frame];
+    NSRect contentLayout = [win contentLayoutRect];
+    double topInset = (double)(frame.size.height - NSMaxY(contentLayout));
+    if (topInset <= 0.0) {
+      topInset = (double)(frame.size.height - contentLayout.size.height);
+    }
+    double bottomInset = (double)contentLayout.origin.y;
+    double leadingInset = 0.0;
+    double trailingInset = 0.0;
+
+    const NSWindowButton buttons[3] = {
+      NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton
+    };
+    for (size_t i = 0u; i < 3u; ++i) {
+      NSButton *btn = [win standardWindowButton:buttons[i]];
+      if (!btn || [btn isHidden] || [btn window] != win) { continue; }
+      NSRect btnRect = [btn convertRect:[btn bounds] toView:nil];
+      if (btnRect.size.width <= 0.0 || btnRect.size.height <= 0.0) { continue; }
+      double btnBottom = (double)(frame.size.height - NSMinY(btnRect));
+      if (btnBottom > topInset) { topInset = btnBottom; }
+      if (NSMinX(btnRect) > frame.size.width * 0.5) {
+        double rightSpan = (double)(frame.size.width - NSMinX(btnRect));
+        if (rightSpan > trailingInset) { trailingInset = rightSpan; }
+      } else {
+        double leftSpan = (double)NSMaxX(btnRect);
+        if (leftSpan > leadingInset) { leadingInset = leftSpan; }
+      }
+    }
+    if (out_top) *out_top = serena_sanitize_inset(topInset);
+    if (out_leading) *out_leading = serena_sanitize_inset(leadingInset);
+    if (out_bottom) *out_bottom = serena_sanitize_inset(bottomInset);
+    if (out_trailing) *out_trailing = serena_sanitize_inset(trailingInset);
+    return 1u;
+  }
+}
+
+uint8_t serena_mac_window_is_in_live_resize(void *ns_window) {
+  if (!ns_window) { return 0u; }
+  @autoreleasepool {
+    NSWindow *win = serena_checked_ns_window(ns_window);
+    return (win && [win inLiveResize]) ? 1u : 0u;
+  }
+}
+
+uint8_t serena_mac_window_verify_non_window_safety(void) {
+  @autoreleasepool {
+    NSObject *obj = [[NSObject alloc] init];
+    void *raw = SERENA_TO_VOID(obj);
+    serena_mac_window_apply_titlebar_style(raw, 1u);
+    float t = -1.0f, l = -1.0f, b = -1.0f, r = -1.0f;
+    uint8_t safeOk = serena_mac_window_get_safe_area_insets(raw, &t, &l, &b, &r);
+    uint8_t live = serena_mac_window_is_in_live_resize(raw);
+    serena_drop_local(obj);
+    return (safeOk == 0u && live == 0u && t == 0.0f && l == 0.0f && b == 0.0f && r == 0.0f)
+        ? 1u : 0u;
   }
 }

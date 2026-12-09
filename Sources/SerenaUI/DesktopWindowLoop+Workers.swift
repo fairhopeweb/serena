@@ -153,6 +153,7 @@ extension DesktopWindowLoop {
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
+      dragRegions: controls.windowDragRegions,
       closeRequested: readiness.isCloseRequested,
       semanticTree: committedTree
     )
@@ -191,18 +192,24 @@ extension DesktopWindowLoop {
   }
 
   @RenderActor
-  private static func drainRenderPresentationBurst(
+  internal static func drainRenderPresentationBurst(
     initialTrigger: DesktopRenderTrigger?,
     pipeline: RenderPipeline,
-    context: DesktopWindowContext
+    context: DesktopWindowContext,
+    presentOverride: (@RenderActor () throws -> DesktopPresentRecordOutcome)? = nil
   ) async throws {
     let clock = ContinuousClock()
     let targetInterval = Duration.milliseconds(Int(Self.offscreenAnimationPaceMilliseconds))
     var pendingTrigger = initialTrigger
+    var retryingReconfigure = false
     while !Task.isCancelled && !Self.shouldStopWindow(context) {
       let frameStart = clock.now
+      var shouldPresentThisPass = false
       if let trigger = pendingTrigger ?? context.renderChannel.drainPending() {
         pendingTrigger = nil
+        if let liveResize = trigger.pendingPresentsWithTransaction {
+          pipeline.setPresentsWithTransaction(liveResize)
+        }
         if trigger.clearReconfigureRetry {
           context.shellControls.resetReconfigureRetries()
         }
@@ -213,14 +220,24 @@ extension DesktopWindowLoop {
             pipeline: pipeline, width: size.width, height: size.height
           )
         }
+        shouldPresentThisPass =
+          trigger.presentRequested || trigger.liveValueChanged || trigger.pendingResize != nil
       }
+      if !shouldPresentThisPass && !retryingReconfigure && !pipeline.hasActiveAnimations {
+        if context.renderChannel.hasPendingWork { continue }
+        return
+      }
+      retryingReconfigure = false
 
       let ws = context.host.windowState
       if !ws.isOpen || Self.isSurfacePaused(ws) { return }
 
-      let outcome = try Self.presentSingleRenderFrame(
-        pipeline: pipeline, ws: ws, context: context
-      )
+      let outcome: DesktopPresentRecordOutcome
+      if let presentOverride {
+        outcome = try presentOverride()
+      } else {
+        outcome = try Self.presentSingleRenderFrame(pipeline: pipeline, ws: ws, context: context)
+      }
       if outcome.hitMaxFrames {
         context.controller.requestStop()
         return
@@ -231,6 +248,7 @@ extension DesktopWindowLoop {
         context.appChannel.signalVirtualScrollSync()
       }
       if outcome.shouldRetryReconfigure {
+        retryingReconfigure = true
         let delay = Self.reconfigureRetryDelayMilliseconds(retryCount: outcome.retryCount)
         try? await Task.sleep(for: .milliseconds(Int(delay)))
         continue

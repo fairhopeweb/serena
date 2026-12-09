@@ -78,6 +78,8 @@ internal final class StylePatchStorage {
   internal var draggable: DraggableSpec?
   internal var dropDestination: DropDestinationSpec?
   internal var layoutPriority: Float?
+  internal var isWindowDragRegion = false
+  internal var cursorStyle: CursorStyle?
 
   /// Creates an independent shallow clone of all fields for Copy-on-Write mutation.
   internal func copy() -> StylePatchStorage {
@@ -146,6 +148,8 @@ internal final class StylePatchStorage {
     clone.draggable = draggable
     clone.dropDestination = dropDestination
     clone.layoutPriority = layoutPriority
+    clone.isWindowDragRegion = isWindowDragRegion
+    clone.cursorStyle = cursorStyle
     return clone
   }
 
@@ -309,6 +313,8 @@ internal final class StylePatchStorage {
     if f.contains(.keyboardShortcut) { keyboardShortcut = o.keyboardShortcut }
     if f.contains(.draggable) { draggable = o.draggable }
     if f.contains(.dropDestination) { dropDestination = o.dropDestination }
+    if f.contains(.isWindowDragRegion) { isWindowDragRegion = o.isWindowDragRegion }
+    if f.contains(.cursorStyle) { cursorStyle = o.cursorStyle }
   }
 }
 
@@ -448,5 +454,7 @@ extension StylePatchStorage {
     if keyboardShortcut != nil { f.insert(.keyboardShortcut) }
     if draggable != nil { f.insert(.draggable) }
     if dropDestination != nil { f.insert(.dropDestination) }
+    if isWindowDragRegion { f.insert(.isWindowDragRegion) }
+    if cursorStyle != nil { f.insert(.cursorStyle) }
   }
 }

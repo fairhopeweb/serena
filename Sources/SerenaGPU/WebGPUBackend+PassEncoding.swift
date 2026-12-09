@@ -8,6 +8,22 @@ private struct PassSegment {
 }
 
 extension SerenaGPUBackend {
+  /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`)
+  /// on the underlying hardware renderer during macOS live resize.
+  public mutating func setPresentsWithTransaction(_ enabled: Bool) {
+    presentsWithTransaction = enabled
+    hardwareRenderer?.setPresentsWithTransaction(enabled)
+  }
+
+  /// Toggles transaction-synchronized presentation on both the renderer and an attached surface.
+  public mutating func setPresentsWithTransaction(
+    _ enabled: Bool,
+    on surface: borrowing GPUSurfaceTarget
+  ) {
+    presentsWithTransaction = enabled
+    hardwareRenderer?.setPresentsWithTransaction(enabled, on: surface.storage)
+  }
+
   /// Number of currently registered RGBA8 image atlas pages.
   public var imageCount: Int { referenceBackend.imageCount }
 

@@ -157,6 +157,20 @@ extension RenderPipeline {
   /// Whether the underlying `SerenaGPUBackend` is executing on a real `wgpu-native` GPU device.
   public var isUsingHardwareGPU: Bool { backend.isUsingHardwareGPU }
 
+  /// Whether CoreAnimation transaction-synchronized presentation is active for live resize.
+  public var presentsWithTransaction: Bool { backend.presentsWithTransaction }
+
+  /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`) on
+  /// the attached Metal swapchain surface for tear-free macOS interactive live resize.
+  public func setPresentsWithTransaction(_ enabled: Bool) {
+    if let surface = surfaceTarget.take() {
+      backend.setPresentsWithTransaction(enabled, on: surface)
+      surfaceTarget = consume surface
+    } else {
+      backend.setPresentsWithTransaction(enabled)
+    }
+  }
+
   /// Active hardware WebGPU adapter metadata, or `nil` when running on `SerenaRef` fallback.
   public var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
 
@@ -281,6 +295,9 @@ extension RenderPipeline {
       height: height,
       presentMode: presentMode
     )
+    if backend.presentsWithTransaction {
+      backend.setPresentsWithTransaction(true, on: target)
+    }
     surfaceTarget = consume target
     backend.invalidateDamage()
   }
@@ -446,5 +463,17 @@ extension AppSession {
   /// Registers or clears the render-side `Live<T>` wake callback on `@RenderActor`.
   public func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) async {
     await pipeline.setLiveWakeHandler(handler)
+  }
+
+  /// Whether CoreAnimation transaction-synchronized presentation is currently enabled.
+  public var presentsWithTransaction: Bool {
+    get async {
+      await pipeline.presentsWithTransaction
+    }
+  }
+
+  /// Toggles transaction-synchronized presentation on `@RenderActor` for tear-free live resize.
+  public func setPresentsWithTransaction(_ enabled: Bool) async {
+    await pipeline.setPresentsWithTransaction(enabled)
   }
 }

@@ -48,6 +48,40 @@ internal typealias SDLWindowHandle = SDLHandle<SDLWindowTag>
 internal typealias SDLMetalViewHandle = SDLHandle<SDLMetalViewTag>
 internal typealias SDLCursorHandle = SDLHandle<SDLCursorTag>
 
+internal typealias SerenaSDLHitTestCallback =
+  @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafePointer<Int32>?,
+    UnsafeMutableRawPointer?
+  ) -> Int32
+
+internal typealias SerenaSDLEventFilterCallback =
+  @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafeMutablePointer<SerenaSDLEvent>?
+  ) -> Bool
+
+internal typealias SerenaSDLProcSetWindowMinimumSize =
+  @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Bool
+internal typealias SerenaSDLProcSetWindowMaximumSize =
+  @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Bool
+internal typealias SerenaSDLProcSetWindowResizable =
+  @convention(c) (UnsafeMutableRawPointer?, Bool) -> Bool
+internal typealias SerenaSDLProcGetWindowSafeArea =
+  @convention(c) (UnsafeMutableRawPointer?, UnsafeMutablePointer<SerenaSDLRect>?) -> Bool
+internal typealias SerenaSDLProcSetWindowHitTest =
+  @convention(c) (
+    UnsafeMutableRawPointer?,
+    SerenaSDLHitTestCallback?,
+    UnsafeMutableRawPointer?
+  ) -> Bool
+internal typealias SerenaSDLProcAddEventWatch =
+  @convention(c) (SerenaSDLEventFilterCallback?, UnsafeMutableRawPointer?) -> Bool
+internal typealias SerenaSDLProcRemoveEventWatch =
+  @convention(c) (SerenaSDLEventFilterCallback?, UnsafeMutableRawPointer?) -> Void
+internal typealias SerenaSDLProcRaiseWindow =
+  @convention(c) (UnsafeMutableRawPointer?) -> Bool
+
 /// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` handle (`dlopen` or
 /// `LoadLibraryW`) or a statically linked bundled `libSDL3.a` proc-table bridge.
 ///
@@ -207,6 +241,14 @@ internal struct SDL3NativeProcs: @unchecked Sendable {
   let metalCreateView: SerenaSDLProcMetalCreateView?
   let metalGetLayer: SerenaSDLProcMetalGetLayer?
   let metalDestroyView: SerenaSDLProcMetalDestroyView?
+  let setWindowMinimumSize: SerenaSDLProcSetWindowMinimumSize?
+  let setWindowMaximumSize: SerenaSDLProcSetWindowMaximumSize?
+  let setWindowResizable: SerenaSDLProcSetWindowResizable?
+  let getWindowSafeArea: SerenaSDLProcGetWindowSafeArea?
+  let setWindowHitTest: SerenaSDLProcSetWindowHitTest?
+  let addEventWatch: SerenaSDLProcAddEventWatch?
+  let removeEventWatch: SerenaSDLProcRemoveEventWatch?
+  let raiseWindow: SerenaSDLProcRaiseWindow?
 
   static func load(from box: SDL3LibraryBox) throws(SDL3HostError) -> Self {
     let core = try loadCoreProcs(from: box)
@@ -248,7 +290,15 @@ internal struct SDL3NativeProcs: @unchecked Sendable {
       destroyCursor: io.destroyCursor,
       metalCreateView: optionalSym(box, "SDL_Metal_CreateView"),
       metalGetLayer: optionalSym(box, "SDL_Metal_GetLayer"),
-      metalDestroyView: optionalSym(box, "SDL_Metal_DestroyView")
+      metalDestroyView: optionalSym(box, "SDL_Metal_DestroyView"),
+      setWindowMinimumSize: optionalSym(box, "SDL_SetWindowMinimumSize"),
+      setWindowMaximumSize: optionalSym(box, "SDL_SetWindowMaximumSize"),
+      setWindowResizable: optionalSym(box, "SDL_SetWindowResizable"),
+      getWindowSafeArea: optionalSym(box, "SDL_GetWindowSafeArea"),
+      setWindowHitTest: optionalSym(box, "SDL_SetWindowHitTest"),
+      addEventWatch: optionalSym(box, "SDL_AddEventWatch"),
+      removeEventWatch: optionalSym(box, "SDL_RemoveEventWatch"),
+      raiseWindow: optionalSym(box, "SDL_RaiseWindow")
     )
   }
 

@@ -1,6 +1,6 @@
 internal import SerenaA11y
 internal import SerenaCore
-internal import SerenaHost
+package import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime
 
@@ -65,6 +65,8 @@ package final class ActionInteractionExtras {
   package var reorderItem: ReorderItemSpec?
   internal var isTextSelectable: Bool
   internal var textLinkRanges: [TextLinkRange]
+  package var isWindowDragRegion: Bool
+  package var cursorStyle: CursorStyle?
 
   package init(
     gestures: [GestureAttachment] = [],
@@ -73,7 +75,9 @@ package final class ActionInteractionExtras {
     dropDestination: DropDestinationSpec? = nil,
     reorderItem: ReorderItemSpec? = nil,
     isTextSelectable: Bool = false,
-    textLinkRanges: [TextLinkRange] = []
+    textLinkRanges: [TextLinkRange] = [],
+    isWindowDragRegion: Bool = false,
+    cursorStyle: CursorStyle? = nil
   ) {
     self.gestures = gestures
     self.keyboardShortcut = keyboardShortcut
@@ -82,6 +86,8 @@ package final class ActionInteractionExtras {
     self.reorderItem = reorderItem
     self.isTextSelectable = isTextSelectable
     self.textLinkRanges = textLinkRanges
+    self.isWindowDragRegion = isWindowDragRegion
+    self.cursorStyle = cursorStyle
   }
 
   package func copy() -> ActionInteractionExtras {
@@ -92,7 +98,9 @@ package final class ActionInteractionExtras {
       dropDestination: dropDestination,
       reorderItem: reorderItem,
       isTextSelectable: isTextSelectable,
-      textLinkRanges: textLinkRanges
+      textLinkRanges: textLinkRanges,
+      isWindowDragRegion: isWindowDragRegion,
+      cursorStyle: cursorStyle
     )
   }
 }

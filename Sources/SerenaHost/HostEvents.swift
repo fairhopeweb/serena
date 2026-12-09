@@ -1,5 +1,15 @@
 /// Cross-platform windowing, input, IME, and overlay configuration primitives for `SerenaHost`.
 
+public import SerenaLayout
+
+/// Native desktop titlebar chrome style requested when creating or updating a window.
+@frozen
+public enum TitlebarStyle: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+  case standard = 0
+  case unified = 1
+  case hiddenTitleBar = 2
+}
+
 /// Mouse or stylus button identifier reported by pointer events.
 @frozen
 public enum PointerButton: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
@@ -291,6 +301,8 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case themeChange(HostTheme)
   case fileDrop(FileDropEvent)
   case magnify(MagnifyEvent)
+  case safeAreaChange(EdgeInsets)
+  case liveResizeChange(Bool)
 }
 
 /// Portable top-level window creation parameters.
@@ -299,9 +311,11 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
   public var width: Float
   public var height: Float
   public var minSize: SIMD2<Float>
+  public var maxSize: SIMD2<Float>?
   public var resizable: Bool
   public var transparent: Bool
   public var decorations: Bool
+  public var titlebarStyle: TitlebarStyle
   public var scaleFactor: Float
   public var visible: Bool
 
@@ -310,9 +324,11 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     width: Float = 800.0,
     height: Float = 600.0,
     minSize: SIMD2<Float> = SIMD2(160.0, 120.0),
+    maxSize: SIMD2<Float>? = nil,
     resizable: Bool = true,
     transparent: Bool = false,
     decorations: Bool = true,
+    titlebarStyle: TitlebarStyle = .standard,
     scaleFactor: Float = 1.0,
     visible: Bool = true
   ) {
@@ -320,13 +336,31 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     let safeMinW = minSize.x.isFinite ? max(minSize.x, 0.0) : 0.0
     let safeMinH = minSize.y.isFinite ? max(minSize.y, 0.0) : 0.0
     self.minSize = SIMD2(safeMinW, safeMinH)
+    if let rawMax = maxSize {
+      let safeMaxW: Float = (rawMax.x.isFinite && rawMax.x > 0.0) ? max(rawMax.x, safeMinW) : 0.0
+      let safeMaxH: Float = (rawMax.y.isFinite && rawMax.y > 0.0) ? max(rawMax.y, safeMinH) : 0.0
+      self.maxSize = (safeMaxW > 0.0 || safeMaxH > 0.0) ? SIMD2(safeMaxW, safeMaxH) : nil
+    } else {
+      self.maxSize = nil
+    }
     let safeW = width.isFinite ? max(width, 0.0) : 800.0
     let safeH = height.isFinite ? max(height, 0.0) : 600.0
-    self.width = max(safeW, safeMinW)
-    self.height = max(safeH, safeMinH)
+    var clampedW = max(safeW, safeMinW)
+    var clampedH = max(safeH, safeMinH)
+    if let resolvedMax = self.maxSize {
+      if resolvedMax.x > 0.0 {
+        clampedW = min(clampedW, resolvedMax.x)
+      }
+      if resolvedMax.y > 0.0 {
+        clampedH = min(clampedH, resolvedMax.y)
+      }
+    }
+    self.width = clampedW
+    self.height = clampedH
     self.resizable = resizable
     self.transparent = transparent
     self.decorations = decorations
+    self.titlebarStyle = titlebarStyle
     self.scaleFactor = Self.sanitizeScale(scaleFactor)
     self.visible = visible
   }
@@ -350,7 +384,16 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     (scale.isFinite && scale > 0.0) ? min(max(scale, 0.25), 16.0) : 1.0
   }
 
-  internal static func pixelDimension(_ logical: Float, scale: Float) -> Int {
+  internal static func sanitizeInsets(_ insets: EdgeInsets) -> EdgeInsets {
+    EdgeInsets(
+      top: (insets.top.isFinite && insets.top > 0.0) ? insets.top : 0.0,
+      leading: (insets.leading.isFinite && insets.leading > 0.0) ? insets.leading : 0.0,
+      bottom: (insets.bottom.isFinite && insets.bottom > 0.0) ? insets.bottom : 0.0,
+      trailing: (insets.trailing.isFinite && insets.trailing > 0.0) ? insets.trailing : 0.0
+    )
+  }
+
+  package static func pixelDimension(_ logical: Float, scale: Float) -> Int {
     let raw = Double(logical) * Double(scale)
     guard raw.isFinite && raw > 0.0 else {
       return 0
@@ -385,8 +428,8 @@ public struct OverlayAnchors: OptionSet, BitwiseCopyable, Sendable, Equatable, H
   public static let all: Self = [.top, .bottom, .left, .right]
 }
 
-/// Portable overlay surface specification modeling Wayland `wlr-layer-shell`, X11 override-redirect,
-/// Win32 `WS_EX_NOACTIVATE`, and floating HUD surfaces.
+/// Portable overlay surface specification modeling Wayland `wlr-layer-shell`, X11
+/// override-redirect, Win32 `WS_EX_NOACTIVATE`, and floating HUD surfaces.
 @frozen
 public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var layer: OverlayLayer

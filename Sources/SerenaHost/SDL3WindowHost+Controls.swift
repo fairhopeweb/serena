@@ -101,7 +101,119 @@ extension SDL3WindowHost {
     }
   }
 
-  // MARK: - Internal Routing & Event Batch Helpers
+  public func setMinSize(width: Float, height: Float) {
+    state.withLock { current in
+      guard
+        current.windowState.isOpen,
+        !current.closeRequested,
+        let driver = current.driver,
+        let window = current.window
+      else {
+        return
+      }
+      let safeW = width.isFinite ? max(width, 0.0) : 0.0
+      let safeH = height.isFinite ? max(height, 0.0) : 0.0
+      driver.setWindowMinimumSize(
+        for: window,
+        width: Self.clampToInt32(safeW),
+        height: Self.clampToInt32(safeH)
+      )
+    }
+  }
+
+  public func setMaxSize(width: Float, height: Float) {
+    state.withLock { current in
+      guard
+        current.windowState.isOpen,
+        !current.closeRequested,
+        let driver = current.driver,
+        let window = current.window
+      else {
+        return
+      }
+      let safeW = width.isFinite ? max(width, 0.0) : 0.0
+      let safeH = height.isFinite ? max(height, 0.0) : 0.0
+      driver.setWindowMaximumSize(
+        for: window,
+        width: Self.clampToInt32(safeW),
+        height: Self.clampToInt32(safeH)
+      )
+    }
+  }
+
+  public func setTitlebarStyle(_ style: TitlebarStyle) {
+    let shouldWake = state.withLock { current -> Bool in
+      guard
+        current.windowState.isOpen,
+        !current.closeRequested,
+        let driver = current.driver,
+        let window = current.window
+      else {
+        return false
+      }
+      if let nsWindow = current.nsWindow {
+        SDL3MacWindowChrome.applyTitlebarStyle(style, to: nsWindow)
+      }
+      let nextInsets = Self.querySafeAreaInsets(
+        driver: driver,
+        window: window,
+        nsWindow: current.nsWindow,
+        logicalWidth: current.windowState.width,
+        logicalHeight: current.windowState.height
+      )
+      guard nextInsets != current.windowState.safeAreaInsets else { return false }
+      current.windowState.safeAreaInsets = nextInsets
+      current.windowState.needsRedraw = true
+      current.syntheticQueue.append(.safeAreaChange(nextInsets))
+      return true
+    }
+    if shouldWake {
+      wakeShared.wake()
+    }
+  }
+
+  public func setDragRegions(_ regions: [LayoutRect]) {
+    state.withLock { current in
+      guard
+        current.windowState.isOpen,
+        !current.closeRequested,
+        let driver = current.driver,
+        let window = current.window
+      else {
+        return
+      }
+      current.hitTestRegistration.updateRegions(regions, on: window, driver: driver)
+    }
+  }
+
+  public func raise() {
+    state.withLock { current in
+      guard
+        current.windowState.isOpen,
+        !current.closeRequested,
+        let driver = current.driver,
+        let window = current.window
+      else {
+        return
+      }
+      driver.raiseWindow(window)
+    }
+  }
+
+  public func setLiveResizeHandler(
+    _ handler: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
+  ) {
+    let watcher = state.withLock { current -> SDL3LiveResizeWatcher? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
+      return current.liveResizeWatcher
+    }
+    watcher?.setLiveResizeHandler(handler)
+  }
+}
+
+// MARK: - Internal Routing & Event Batch Helpers
+
+extension SDL3WindowHost {
 
   internal func beginEventPump() -> ActiveLease? {
     state.withLock { current in
@@ -118,7 +230,9 @@ extension SDL3WindowHost {
         driver: driver,
         window: window,
         windowID: current.windowID,
-        macScrollBridge: current.macScrollBridge
+        nsWindow: current.nsWindow,
+        macScrollBridge: current.macScrollBridge,
+        liveResizeWatcher: current.liveResizeWatcher
       )
     }
   }
@@ -185,9 +299,11 @@ extension SDL3WindowHost {
       queryWindowPixelSize: { lease.driver.windowSizeInPixels(for: lease.window) }
     )
     let nativeScrollEvents = lease.macScrollBridge?.drainEvents() ?? []
+    let liveResizeEvents = lease.liveResizeWatcher?.syncAndDrainEvents() ?? []
     return state.withLock { current in
       guard current.windowState.isOpen && !current.closeRequested else { return [] }
       var output: [HostEvent] = []
+      var sawGeometryChange = false
       if !current.syntheticQueue.isEmpty {
         swap(&output, &current.syntheticQueue)
         for event in output {
@@ -200,14 +316,34 @@ extension SDL3WindowHost {
         windowState: &current.windowState,
         output: &output
       )
+      for event in liveResizeEvents {
+        Self.applyWindowEffects(of: event, to: &current.windowState)
+        output.append(event)
+      }
       for decoded in decodedEvents {
         let translated = current.translator.translate(decoded, queries: queries)
         if translated.needsRedraw {
           current.windowState.needsRedraw = true
         }
         for event in translated.events {
+          if case .resize = event { sawGeometryChange = true }
+          if case .scaleChange = event { sawGeometryChange = true }
           Self.applyWindowEffects(of: event, to: &current.windowState)
           output.append(event)
+        }
+      }
+      if sawGeometryChange {
+        let nextInsets = Self.querySafeAreaInsets(
+          driver: lease.driver,
+          window: lease.window,
+          nsWindow: lease.nsWindow,
+          logicalWidth: current.windowState.width,
+          logicalHeight: current.windowState.height
+        )
+        if nextInsets != current.windowState.safeAreaInsets {
+          let safeEvent = HostEvent.safeAreaChange(nextInsets)
+          Self.applyWindowEffects(of: safeEvent, to: &current.windowState)
+          output.append(safeEvent)
         }
       }
       Self.appendNativeScrollEvents(
@@ -244,17 +380,23 @@ extension SDL3WindowHost {
       window: current.window,
       metalView: current.metalView,
       macScrollBridge: current.macScrollBridge,
+      hitTestRegistration: current.hitTestRegistration,
+      liveResizeWatcher: current.liveResizeWatcher,
       cursors: Array(current.cachedCursors.values)
     )
     current.driver = nil
     current.window = nil
+    current.nsWindow = nil
     current.metalView = nil
     current.macScrollBridge = nil
+    current.liveResizeWatcher = nil
     current.cachedCursors.removeAll(keepingCapacity: false)
     return resources
   }
 
   internal static func performTeardown(_ resources: TeardownResources) {
+    resources.liveResizeWatcher?.uninstall(from: resources.driver)
+    resources.hitTestRegistration.uninstall(from: resources.window, driver: resources.driver)
     resources.macScrollBridge?.uninstall()
     for cursor in resources.cursors {
       resources.driver.destroyCursor(cursor)

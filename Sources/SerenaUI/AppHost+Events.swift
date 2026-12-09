@@ -72,6 +72,15 @@ extension SerenaAppHost {
       await handleMagnifyEvent(magnify, at: resolvedTime)
       onMagnify?(magnify)
       notifyWakeNeeded()
+    case .safeAreaChange(let insets):
+      let sanitized = EnvironmentValues.sanitizeInsets(insets)
+      if environment.safeAreaInsets != sanitized {
+        environment.safeAreaInsets = sanitized
+        subtreeCache.tracker.markRootDirty()
+        notifyWakeNeeded()
+      }
+    case .liveResizeChange:
+      break
     }
   }
 

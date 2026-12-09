@@ -438,6 +438,7 @@ public struct SplitPane<First: View, Second: View>: View {
     .accessibilityLabel("Resize split pane")
     .accessibilityValue("\(pct)%")
     .focusable(true)
+    .cursor(isHorizontal ? .ewResize : .nsResize)
     .id("\(prefix).handle")
     .onPointerEvent { event, _ in
       let rawExtent = state.containerExtent > 1.0 ? state.containerExtent : fallbackExtent

@@ -49,6 +49,9 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
     var closeCount: Int = 0
     var textInputActive: Bool = false
     var imeEvents: [String] = []
+    var cursorHistory: [CursorStyle] = []
+    var dragRegionsHistory: [[LayoutRect]] = []
+    var raiseCount: Int = 0
   }
 
   private struct WakeAdapter: WindowWakeHandle, Sendable {
@@ -57,6 +60,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   }
 
   let videoDriverName: String
+  let initialConfig: WindowConfig
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
   private let sharedWake: SharedMockQueueWake?
@@ -65,11 +69,17 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   init(
     config: WindowConfig,
     videoDriverName: String = "mock",
+    initialSafeAreaInsets: EdgeInsets = .zero,
     sharedWake: SharedMockQueueWake? = nil,
     onBeforeClose: (@Sendable () -> Void)? = nil
   ) {
     self.videoDriverName = videoDriverName
-    self.state = Mutex(State(windowState: WindowState(config: config)))
+    self.initialConfig = config
+    self.state = Mutex(
+      State(
+        windowState: WindowState(config: config, safeAreaInsets: initialSafeAreaInsets)
+      )
+    )
     self.sharedWake = sharedWake
     self.onBeforeClose = onBeforeClose
     if let sharedWake {
@@ -88,6 +98,10 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   var sawNegativeTimeoutWait: Bool { state.withLock { $0.sawNegativeTimeoutWait } }
   var closeCount: Int { state.withLock { $0.closeCount } }
   var imeEvents: [String] { state.withLock { $0.imeEvents } }
+  var cursorHistory: [CursorStyle] { state.withLock { $0.cursorHistory } }
+  var dragRegionsHistory: [[LayoutRect]] { state.withLock { $0.dragRegionsHistory } }
+  var latestDragRegions: [LayoutRect] { state.withLock { $0.dragRegionsHistory.last ?? [] } }
+  var raiseCount: Int { state.withLock { $0.raiseCount } }
 
   func signalWake() {
     state.withLock { $0.pendingWake = true }
@@ -163,8 +177,16 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
     throw SDL3HostError.unsupportedVideoDriver(videoDriverName)
   }
 
-  func setCursor(_: CursorStyle) {}
+  func setCursor(_ style: CursorStyle) {
+    state.withLock { $0.cursorHistory.append(style) }
+  }
   func setTitle(_ title: String) { state.withLock { $0.windowState.title = title } }
+  func setDragRegions(_ regions: [LayoutRect]) {
+    state.withLock { $0.dragRegionsHistory.append(regions) }
+  }
+  func raise() {
+    state.withLock { $0.raiseCount += 1 }
+  }
   func startTextInput() {
     state.withLock { current in
       current.textInputActive = true
@@ -207,6 +229,11 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
           current.windowState.needsRedraw = true
         case .closeRequested:
           current.windowState.hasPendingCloseRequest = true
+        case .safeAreaChange(let insets):
+          current.windowState.safeAreaInsets = insets
+          current.windowState.needsRedraw = true
+        case .liveResizeChange(let active):
+          current.windowState.isInLiveResize = active
         default:
           break
         }

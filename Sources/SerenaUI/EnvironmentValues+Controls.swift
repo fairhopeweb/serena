@@ -364,3 +364,82 @@ extension View {
     )
   }
 }
+
+// MARK: - OpenWindowAction Environment Key
+
+/// Request emitted by `OpenWindowAction` to spawn or focus a declared desktop window scene.
+public struct OpenWindowRequest: Sendable {
+  public let id: String?
+  public let valueTypeID: ObjectIdentifier?
+  public let value: (any Sendable)?
+
+  public init(
+    id: String? = nil,
+    valueTypeID: ObjectIdentifier? = nil,
+    value: (any Sendable)? = nil
+  ) {
+    self.id = id
+    self.valueTypeID = valueTypeID
+    self.value = value
+  }
+}
+
+/// Environment action dynamically opening declared `Window` and `WindowGroup` scenes at runtime,
+/// read via `@Environment(\.openWindow)`.
+public struct OpenWindowAction: Sendable, Equatable {
+  private final class Storage: Sendable {
+    let handler: @AppActor (OpenWindowRequest) -> Void
+
+    init(_ handler: @escaping @AppActor (OpenWindowRequest) -> Void) {
+      self.handler = handler
+    }
+  }
+
+  /// Default no-op `OpenWindowAction` singleton for headless and standalone hosts.
+  public static let `default` = OpenWindowAction { _ in }
+
+  private let storage: Storage
+
+  public init(handler: @escaping @AppActor (OpenWindowRequest) -> Void) {
+    self.storage = Storage(handler)
+  }
+
+  /// Opens a declared `Window` (or focuses it if already open) or spawns a new `WindowGroup`
+  /// instance matching `id`.
+  @AppActor
+  public func callAsFunction(id: String) {
+    storage.handler(OpenWindowRequest(id: id))
+  }
+
+  /// Spawns a parameterized `WindowGroup(id:for:)` instance matching `id` and `D` with `value`.
+  @AppActor
+  public func callAsFunction<D: Hashable & Sendable>(id: String, value: D) {
+    storage.handler(
+      OpenWindowRequest(id: id, valueTypeID: ObjectIdentifier(D.self), value: value)
+    )
+  }
+
+  /// Spawns a parameterized `WindowGroup(for:)` instance matching `D` with `value`.
+  @AppActor
+  public func callAsFunction<D: Hashable & Sendable>(value: D) {
+    storage.handler(
+      OpenWindowRequest(id: nil, valueTypeID: ObjectIdentifier(D.self), value: value)
+    )
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.storage === rhs.storage
+  }
+}
+
+private struct OpenWindowActionKey: EnvironmentKey {
+  static let defaultValue = OpenWindowAction.default
+}
+
+extension EnvironmentValues {
+  /// Action dynamically opening declared `Window` / `WindowGroup` scenes on OS Thread 0.
+  public var openWindow: OpenWindowAction {
+    get { self[OpenWindowActionKey.self] }
+    set { self[OpenWindowActionKey.self] = newValue }
+  }
+}

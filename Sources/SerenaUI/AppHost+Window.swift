@@ -199,6 +199,79 @@ extension SerenaAppHost {
     return session.lastLayoutRect(for: nodeID)
   }
 
+  /// Post-layout absolute rectangles (in logical window coordinates) for all currently mounted,
+  /// visible views marked with `.windowDragRegion()`, gated on active modal scope, clamped to
+  /// viewport bounds, and subtracting overlapping interactive controls.
+  public func windowDragRegions() -> [LayoutRect] {
+    guard !orderedWindowDragRegionNodeIDs.isEmpty else {
+      return []
+    }
+    let viewport = environment.viewportSize
+    var parentByID: [SemanticNodeID: SemanticNodeID] = [:]
+    var cutouts: [(semID: SemanticNodeID, rect: LayoutRect)] = []
+    semanticTree.traversePreOrder(skipHiddenSubtrees: true) { semNode, _ in
+      for child in semNode.children { parentByID[child] = semNode.id }
+      let nodeID = NodeID(semNode.id.rawValue)
+      guard Self.isInteractiveDragCutout(semNode: semNode, record: actionsByNodeID[nodeID]),
+        let rawRect = session.lastLayoutRect(for: nodeID),
+        let rect = WindowDragRegionMath.clampToViewport(rawRect, viewport: viewport)
+      else {
+        return
+      }
+      cutouts.append((semID: semNode.id, rect: rect))
+    }
+
+    var rects: [LayoutRect] = []
+    rects.reserveCapacity(orderedWindowDragRegionNodeIDs.count)
+    for nodeID in orderedWindowDragRegionNodeIDs {
+      guard cachedLiveNodeIDs.contains(nodeID),
+        actionsByNodeID[nodeID]?.isWindowDragRegion == true
+      else {
+        continue
+      }
+      let semID = SemanticNodeID(nodeID.rawValue)
+      guard semanticTree.isVisible(semID),
+        isWithinActiveModalScope(semID),
+        let rawRect = session.lastLayoutRect(for: nodeID),
+        let baseRect = WindowDragRegionMath.clampToViewport(rawRect, viewport: viewport)
+      else {
+        continue
+      }
+      var excluded: Set<SemanticNodeID> = [semID]
+      var cursor = parentByID[semID]
+      while let anc = cursor, excluded.insert(anc).inserted { cursor = parentByID[anc] }
+      let applicable = cutouts.compactMap { excluded.contains($0.semID) ? nil : $0.rect }
+      rects.append(contentsOf: WindowDragRegionMath.subtract(applicable, from: baseRect))
+    }
+    return rects
+  }
+
+  private static func isInteractiveDragCutout(
+    semNode: SemanticNode,
+    record: ActionRecord?
+  ) -> Bool {
+    if record?.isWindowDragRegion == true {
+      let hasControl =
+        record?.onPress != nil || record?.onPointer != nil || record?.multiTap != nil
+        || record?.textEditBinding != nil || record?.onIncrement != nil
+        || record?.onDecrement != nil || !(record?.gestures.isEmpty ?? true)
+      if !hasControl { return false }
+    }
+    switch semNode.role {
+    case .button, .switchControl, .checkbox, .radio, .slider, .textField,
+      .multilineTextField, .link, .tab, .menuItem:
+      return true
+    default:
+      break
+    }
+    guard let record else { return false }
+    return record.onPress != nil || record.onPointer != nil || record.multiTap != nil
+      || record.textEditBinding != nil || record.onIncrement != nil
+      || record.onDecrement != nil || record.scrollEnabled
+      || !record.gestures.isEmpty || record.draggable != nil
+      || record.isTextSelectable || !record.textLinkRanges.isEmpty
+  }
+
   /// Semantic OS cursor style for the topmost hovered interactive node under the pointer.
   public var activeCursorStyle: CursorStyle {
     for nodeID in lastHoverHitNodeIDs {
@@ -212,6 +285,9 @@ extension SerenaAppHost {
       let record = actionsByNodeID[nodeID]
       if record?.disabled == true {
         break
+      }
+      if let explicitCursor = record?.cursorStyle {
+        return explicitCursor
       }
       if record?.textEditBinding != nil || semNode.role == .textField
         || semNode.role == .multilineTextField

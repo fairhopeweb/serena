@@ -16,6 +16,7 @@ internal struct DesktopAppReadiness: Sendable {
 internal struct DesktopShellControls: Sendable {
   let activeTextInputRect: LayoutRect?
   let activeCursorStyle: CursorStyle
+  let windowDragRegions: [LayoutRect]
 }
 
 internal struct DesktopBatchOutcome: Sendable {
@@ -75,7 +76,8 @@ internal final class DesktopWindowAppState {
   internal func queryShellControls() -> DesktopShellControls {
     DesktopShellControls(
       activeTextInputRect: appHost.activeTextInputRect,
-      activeCursorStyle: appHost.activeCursorStyle
+      activeCursorStyle: appHost.activeCursorStyle,
+      windowDragRegions: appHost.windowDragRegions()
     )
   }
 
@@ -229,25 +231,34 @@ extension DesktopWindowLoop {
     descriptor: WindowSceneDescriptor,
     width: Int,
     height: Int,
+    safeAreaInsets: EdgeInsets,
     scale: Float,
     preferNativeWebGPU: Bool,
     clipboard: any ClipboardStore,
+    openWindowAction: OpenWindowAction,
+    makeRootOverride: (@AppActor () -> AnyView)? = nil,
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel
   ) async -> (DesktopWindowAppState, Bool) {
     var previewEnv = EnvironmentValues(theme: descriptor.resolvedTheme())
+    previewEnv.openWindow = openWindowAction
     descriptor.applyEnvironment(&previewEnv)
+    let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
-      root: descriptor.makeRoot(),
+      root: rootView,
       width: width,
       height: height,
+      safeAreaInsets: safeAreaInsets,
       scale: scale,
       theme: previewEnv.theme,
       reducedMotion: previewEnv.reducedMotion,
       preferNativeWebGPU: preferNativeWebGPU,
       fontResolutionPolicy: .asyncNonBlocking
     )
-    appHost.applySceneEnvironment(descriptor.applyEnvironment)
+    appHost.applySceneEnvironment { env in
+      env.openWindow = openWindowAction
+      descriptor.applyEnvironment(&env)
+    }
     appHost.clipboard = clipboard
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
@@ -278,6 +289,15 @@ extension DesktopWindowLoop {
     }
     var closedDuringBootstrap = false
     if !initialEvents.isEmpty {
+      var latestLiveResize: Bool?
+      for event in initialEvents {
+        if case .liveResizeChange(let active) = event {
+          latestLiveResize = active
+        }
+      }
+      if let latestLiveResize {
+        await context.appState.renderPipeline.setPresentsWithTransaction(latestLiveResize)
+      }
       context.statsStore.addEventsDispatched(initialEvents.count)
       let outcome = try await context.appState.dispatchBatch(
         initialEvents, elapsedSeconds: context.elapsedSeconds
@@ -350,6 +370,7 @@ extension DesktopWindowLoop {
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
+      dragRegions: controls.windowDragRegions,
       closeRequested: false,
       semanticTree: committedTree,
       suppressWake: true

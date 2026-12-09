@@ -1,3 +1,4 @@
+internal import SerenaGPU
 import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
@@ -8,7 +9,9 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let driver: SDL3Driver
     let window: SDLWindowHandle
     let windowID: UInt32
+    let nsWindow: NativeSurfaceHandle?
     let macScrollBridge: SDL3MacScrollBridge?
+    let liveResizeWatcher: SDL3LiveResizeWatcher?
   }
 
   internal struct TeardownResources: Sendable {
@@ -16,6 +19,8 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let window: SDLWindowHandle?
     let metalView: SDLMetalViewHandle?
     let macScrollBridge: SDL3MacScrollBridge?
+    let hitTestRegistration: SDL3HitTestRegistration
+    let liveResizeWatcher: SDL3LiveResizeWatcher?
     let cursors: [SDLCursorHandle]
   }
 
@@ -23,8 +28,11 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var driver: SDL3Driver?
     var window: SDLWindowHandle?
     var windowID: UInt32
+    var nsWindow: NativeSurfaceHandle?
     var metalView: SDLMetalViewHandle?
     var macScrollBridge: SDL3MacScrollBridge?
+    var hitTestRegistration = SDL3HitTestRegistration()
+    var liveResizeWatcher: SDL3LiveResizeWatcher?
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
     var windowState: WindowState
     var translator: SDL3EventTranslator
@@ -72,38 +80,28 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
       overlaySpec: overlaySpec,
       videoDriverName: driver.videoDriverName
     )
-    let window: SDLWindowHandle
-    do {
-      window = try Self.createWindowWithFallback(
-        driver: driver,
-        title: config.title,
-        width: widthInt,
-        height: heightInt,
-        flags: flags
-      )
-    } catch {
-      driver.release()
-      throw error
-    }
-
-    let windowID = driver.windowID(for: window)
-    guard windowID != 0 else {
-      let detail = driver.lastError()
-      driver.destroyWindow(window)
-      driver.release()
-      throw .windowCreationFailed("SDL_GetWindowID returned 0: \(detail)")
+    let (window, windowID) = try Self.createAndVerifyWindow(
+      driver: driver,
+      config: config,
+      width: widthInt,
+      height: heightInt,
+      flags: flags
+    )
+    Self.applyInitialWindowConstraints(driver: driver, window: window, config: config)
+    let nsWindow = Self.resolveCocoaWindowHandle(driver: driver, window: window)
+    if let nsWindow {
+      SDL3MacWindowChrome.applyTitlebarStyle(config.titlebarStyle, to: nsWindow)
     }
     let initialState = Self.buildInitialWindowState(
-      driver: driver,
-      window: window,
-      config: config,
-      overlaySpec: overlaySpec
+      driver: driver, window: window, nsWindow: nsWindow,
+      config: config, overlaySpec: overlaySpec
     )
     let wakeState = SDL3WakeHandle.SharedState(driver: driver, windowID: windowID)
     let macScrollBridge = Self.installMacScrollBridgeIfSupported(
-      driver: driver,
-      window: window,
-      wakeShared: wakeState
+      driver: driver, window: window, wakeShared: wakeState
+    )
+    let liveResizeWatcher = Self.installLiveResizeWatcherIfSupported(
+      driver: driver, windowID: windowID, nsWindow: nsWindow, wakeShared: wakeState
     )
     let translator = SDL3EventTranslator(
       activeWindowID: windowID,
@@ -113,20 +111,18 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
       wakeEventType: driver.wakeEventType,
       hasNativeMacScrollMonitor: macScrollBridge != nil
     )
-    let initialOSText = driver.getClipboardText()
 
     self.videoDriverName = driver.videoDriverName
     self.sdlVersion = driver.sdlVersion
     self.wakeShared = wakeState
-    self.sdlClipboard = SDL3Clipboard(initialOSText: initialOSText, wakeShared: wakeState)
+    self.sdlClipboard = SDL3Clipboard(
+      initialOSText: driver.getClipboardText(), wakeShared: wakeState
+    )
     self.state = Mutex(
       InternalState(
-        driver: driver,
-        window: window,
-        windowID: windowID,
-        macScrollBridge: macScrollBridge,
-        windowState: initialState,
-        translator: translator
+        driver: driver, window: window, windowID: windowID, nsWindow: nsWindow,
+        macScrollBridge: macScrollBridge, liveResizeWatcher: liveResizeWatcher,
+        windowState: initialState, translator: translator
       )
     )
     SDL3EventRouter.shared.register(windowID: windowID)
@@ -136,7 +132,36 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     close()
   }
 
-  // MARK: - Event Pumping, Blocking Wait, & Main-Thread Clipboard Sync
+  private static func createAndVerifyWindow(
+    driver: SDL3Driver,
+    config: WindowConfig,
+    width: Int32,
+    height: Int32,
+    flags: UInt64
+  ) throws(SDL3HostError) -> (SDLWindowHandle, UInt32) {
+    let window: SDLWindowHandle
+    do {
+      window = try Self.createWindowWithFallback(
+        driver: driver, title: config.title, width: width, height: height, flags: flags
+      )
+    } catch {
+      driver.release()
+      throw error
+    }
+    let windowID = driver.windowID(for: window)
+    guard windowID != 0 else {
+      let detail = driver.lastError()
+      driver.destroyWindow(window)
+      driver.release()
+      throw .windowCreationFailed("SDL_GetWindowID returned 0: \(detail)")
+    }
+    return (window, windowID)
+  }
+}
+
+// MARK: - Event Pumping, Blocking Wait, & Main-Thread Clipboard Sync
+
+extension SDL3WindowHost {
 
   public func pollEvents() -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }

@@ -356,6 +356,16 @@ package struct ActionRecord {
     set { ensureExtras().textLinkRanges = newValue }
   }
 
+  package var isWindowDragRegion: Bool {
+    get { interactionExtras?.isWindowDragRegion ?? false }
+    set { ensureExtras().isWindowDragRegion = newValue }
+  }
+
+  package var cursorStyle: CursorStyle? {
+    get { interactionExtras?.cursorStyle }
+    set { ensureExtras().cursorStyle = newValue }
+  }
+
   private mutating func ensureExtras() -> ActionInteractionExtras {
     if var existing = interactionExtras {
       if !isKnownUniquelyReferenced(&existing) {
