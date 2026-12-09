@@ -53,7 +53,7 @@ However, auditing the actual end-to-end onboarding, shipping, and agent paths re
 ## 3. Documentation & DocC Audit
 
 ### 3.1 DocC Build, Linking, & API Coverage Gaps
-- **Not built or published in CI:** `Package.swift:79-93` does not declare `apple/swift-docc-plugin`; `.github/workflows/ci.yml` runs zero DocC checks; no GitHub Pages deployment exists.
+- **Not built or published in CI:** `Package.swift:79-93` does not declare `apple/swift-docc-plugin`; `.github/workflows/ci.yml` runs zero DocC checks; no Vercel `/docs` deployment or `.spi.yml` Swift Package Index config exists.
 - **Empty umbrella symbol tree & 1 symbol link total:** `Sources/Serena/Serena.swift` contains only 13 `@_exported public import` statements (requiring combined multi-target DocC), and across all 8 `.docc` guides there is only **1** validated `\`\`Symbol\`\`` link (`# \`\`Serena\`\`` at `Serena.md:1`).
 - **Public API doc-comment coverage across 19 modules (`Sources/`):**
   - Top-level public types: **733 / 794 (92.3%)** — weakest: `SerenaLayout` (`57.1%`), `SerenaHost` (`78.9%`), `SerenaUI` (`88.4%`).
@@ -124,10 +124,11 @@ However, auditing the actual end-to-end onboarding, shipping, and agent paths re
 - **Windows:** Pure-Swift `.ico` encoder, PE resource embedding (`.ico`, `VERSIONINFO`, embedded `PerMonitorV2` manifest via `llvm-rc`/`rc.exe`), RFC 3161 timestamped Authenticode (`/tr /td SHA256`), MSIX + Inno Setup / NSIS installers, `llvm-readobj` DLL audit, arch-aware naming, and unblocking Windows `swift test` execution in CI.
 - **Exit Gate:** Signed/verified `.app`/`.dmg`/`.pkg` (macOS), `.tar.gz`/`.AppImage`/`.deb`/`.rpm` (Linux), and `.exe` with embedded icon+manifest + installer (Windows).
 
-### Phase D — Documentation, DocC Site Publishing, & Cookbook Guides (P1)
-- Configure combined multi-target DocC generation across `Serena` + 13 core modules + `SerenaTooling` + `SerenaInspector`, wire strict DocC build & link checks into `.github/workflows/ci.yml`, and deploy live DocC + `llms.txt` to GitHub Pages via `.github/workflows/docs.yml`.
+### Phase D — Documentation, DocC Hosting (Vercel `/docs` + SPI), & Cookbook Guides (P1)
+- Configure combined multi-target DocC generation across `Serena` + 13 core modules + `SerenaTooling` + `SerenaInspector`, wire strict DocC build & link checks into `.github/workflows/ci.yml`, and publish static DocC (`--transform-for-static-hosting --hosting-base-path docs`) + root `/llms.txt` / `/llms-full.txt` to **Vercel under `/docs`** (domain TBD) via `.github/workflows/docs.yml` (`swift:6.4` build + `vercel deploy --prebuilt` with `vercel.json` SPA rewrites for `/docs/documentation/:path*` and `/docs/tutorials/:path*`).
+- Add `.spi.yml` at repo root (`documentation_targets: [Serena, SerenaTooling]`) for **Swift Package Index** hosting and compatibility badges.
 - Convert prose backticks in `.docc` articles to validated ```` ``Symbol`` ```` links, add `## Topics` curation, raise doc-comment coverage (`>= 98%` public types, `>= 75%` public members), write all 8 missing newcomer & cookbook guides, and fix all 12 stale claims (including Lucide ISC attribution in `docs/building-and-packaging.md`).
-- **Exit Gate:** Zero-warning DocC build with 0 unresolved links in CI, live GitHub Pages artifact, and automated doc-CLI smoke test.
+- **Exit Gate:** Zero-warning DocC build with 0 unresolved links in CI, live Vercel `/docs` + `/llms.txt` deployment, green Swift Package Index `.spi.yml` build, and automated doc-CLI smoke test.
 
 ### Phase E — Fast Native File-Watcher Dev Loop & Mobile/Wasm Bring-Up (P2)
 - Upgrade `DevRunner` to native OS watchers (FSEvents/kqueue, inotify, `ReadDirectoryChangesW`), support slim `App` dev-mode opt-in, and either wire or retire unused `DynamicViewReloader`.
