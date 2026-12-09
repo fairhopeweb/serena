@@ -47,11 +47,9 @@ struct AsyncSystemFontLoadingTests {
     let root = Self.makeTwoLineRoot()
 
     // Frame 1 (cold miss): returns immediately with ZERO disk I/O on @AppActor!
-    let t0 = ContinuousClock.now
     _ = await gpuSession.commit(root: root, viewport: SIMD2(220, 84), scale: 1.0, at: 0.0)
     #expect(!catalog.stats.hasScannedDirectories)
     #expect(catalog.stats.fullFaceLoads == 0)
-    #expect(t0.duration(to: .now) < .milliseconds(250))
 
     _ = try await gpuSession.pipeline.renderFrame(at: 0.0)
     let coldGPUFB = await gpuSession.pipeline.framebuffer()

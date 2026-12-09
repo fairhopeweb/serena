@@ -302,16 +302,33 @@ struct Phase28BlockerRegressionTests {
       family: "JoinerEmoji", scalar: 0x1F600, pixel: RGBA8Pixel(r: 255, g: 120, b: 40, a: 255)
     )
     let emojiFace = try SFNTParser.parse(emojiBytes)
-    var system = TextSystem(fontResolutionPolicy: .bundledOnly)
-    system.registerFallbackFont(emojiFace)
-    let shaped = system.shape(
+    var pureSystem = TextSystem(fontResolutionPolicy: .bundledOnly)
+    pureSystem.setShaperBackend(PureSwiftShaperBackend())
+    pureSystem.registerFallbackFont(emojiFace)
+    let pureShaped = pureSystem.shape(
       text: "A\u{1F600}\u{FE0F}B",
       style: TextStyle(fontFamily: "Inter", fontSize: 20)
     )
-    let glyphs = shaped.runs.flatMap(\.glyphs)
-    #expect(glyphs.count == 4)
-    #expect(glyphs[1].faceID == emojiFace.faceID)
-    #expect(glyphs[2].faceID == emojiFace.faceID)
-    #expect(glyphs[0].faceID != emojiFace.faceID && glyphs[3].faceID != emojiFace.faceID)
+    let pureGlyphs = pureShaped.runs.flatMap(\.glyphs)
+    try #require(pureGlyphs.count == 4)
+    #expect(pureGlyphs[1].faceID == emojiFace.faceID)
+    #expect(pureGlyphs[2].faceID == emojiFace.faceID)
+    #expect(pureGlyphs[0].faceID != emojiFace.faceID && pureGlyphs[3].faceID != emojiFace.faceID)
+
+    // Default backend (HarfBuzz when installed) may merge VS16 into the emoji glyph,
+    // keeping every non-Latin glyph on `emojiFace` with zero `.notdef` splits.
+    var defaultSystem = TextSystem(fontResolutionPolicy: .bundledOnly)
+    defaultSystem.registerFallbackFont(emojiFace)
+    let defaultShaped = defaultSystem.shape(
+      text: "A\u{1F600}\u{FE0F}B",
+      style: TextStyle(fontFamily: "Inter", fontSize: 20)
+    )
+    let defaultGlyphs = defaultShaped.runs.flatMap(\.glyphs)
+    try #require(defaultGlyphs.count >= 3)
+    #expect(defaultGlyphs.first?.faceID != emojiFace.faceID)
+    #expect(defaultGlyphs.last?.faceID != emojiFace.faceID)
+    let middleGlyphs = defaultGlyphs.dropFirst().dropLast()
+    #expect(!middleGlyphs.isEmpty)
+    #expect(middleGlyphs.allSatisfy { $0.faceID == emojiFace.faceID })
   }
 }
