@@ -1,4 +1,5 @@
 public import SerenaCore
+internal import SerenaRuntime
 public import SerenaText
 
 /// Declarative styled segment used to construct rich multi-span `SerenaUI.Text` nodes.
@@ -198,11 +199,24 @@ extension Text {
     let hasExplicitLimit =
       lhs.hasExplicitLineLimit || rhs.hasExplicitLineLimit || inheritedMaxLines != nil
 
+    let inheritedFont = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
+    ) { $0.explicitFont }
+    let inheritedDesign = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
+    ) { $0.fontDesignOverride }
+    let inheritedWidth = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
+    ) { $0.fontWidthOverride }
+
     return Self(
       content: combinedContent,
       spans: mergedSpans,
       pendingStyleSpans: mergedPending,
       explicitStyle: baseExplicitStyle,
+      explicitFont: baseExplicitStyle == nil ? inheritedFont : nil,
+      fontDesignOverride: inheritedDesign,
+      fontWidthOverride: inheritedWidth,
       fontFamilyOverride: inheritedFontFamily,
       alignmentOverride: inheritedAlignment,
       maxLinesOverride: inheritedMaxLines,
@@ -322,5 +336,104 @@ extension Text {
       result.append(span)
     }
     return result
+  }
+}
+
+extension Text {
+  @AppActor
+  internal func resolveTextStyle(
+    environment: EnvironmentValues,
+    patch: StylePatch
+  ) -> TextStyle {
+    var style = resolveBaseTextStyle(environment: environment)
+    if let envStyle = environment.foregroundStyle {
+      style.color = envStyle.resolve(in: environment).primaryColor
+    }
+    let allowsEnvFamily =
+      explicitStyle == nil
+      && !(explicitFont?.hasExplicitCustomFamily ?? false)
+      && !(explicitFont?.hasExplicitDesign ?? false)
+      && fontDesignOverride == nil
+      && environment.font == nil
+      && !(environment.semanticFont?.hasExplicitCustomFamily ?? false)
+      && !(environment.semanticFont?.hasExplicitDesign ?? false)
+    if let envFamily = environment.fontFamily, allowsEnvFamily {
+      style.fontFamily = envFamily
+    }
+    if let envWeight = environment.fontWeight { style.weight = envWeight }
+    if let envBold = environment.isBold { style.weight = envBold ? .bold : .regular }
+    if let envItalic = environment.isItalic { style.style = envItalic ? .italic : .normal }
+    if let envUnderline = environment.isUnderlined { style.underline = envUnderline }
+    if let envStrike = environment.isStrikethrough { style.strikethrough = envStrike }
+    if let envAlign = environment.multilineTextAlignment { style.alignment = envAlign }
+    if let envLimit = environment.lineLimit { style.maxLines = envLimit }
+
+    if let fontFamilyOverride { style.fontFamily = fontFamilyOverride }
+    if let fontSizeOverride { style.fontSize = fontSizeOverride }
+    if let weightOverride { style.weight = weightOverride }
+    if let fontStyleOverride { style.style = fontStyleOverride }
+    if let foregroundStyleOverride {
+      style.color = foregroundStyleOverride.resolve(in: environment).primaryColor
+    }
+    if let alignmentOverride { style.alignment = alignmentOverride }
+    if hasExplicitLineLimit { style.maxLines = maxLinesOverride }
+    if let underlineOverride { style.underline = underlineOverride }
+    if let strikethroughOverride { style.strikethrough = strikethroughOverride }
+
+    if let patchColor = patch.textColor, foregroundStyleOverride == nil {
+      style.color = patchColor
+    }
+    if let patchSize = patch.fontSize, fontSizeOverride == nil {
+      style.fontSize = patchSize
+    }
+    return style
+  }
+
+  @AppActor
+  private func resolveBaseTextStyle(environment: EnvironmentValues) -> TextStyle {
+    let effectiveDesign = fontDesignOverride ?? environment.fontDesign
+    let effectiveWidth = fontWidthOverride ?? environment.fontWidth
+    if let explicitStyle {
+      var style = explicitStyle
+      if let fontDesignOverride {
+        style.fontFamily = fontDesignOverride.resolvedFontFamily(defaultFamily: style.fontFamily)
+      }
+      if let fontWidthOverride {
+        style.fontWidth = fontWidthOverride.widthPercentage
+      }
+      return style
+    }
+    if let explicitFont {
+      return explicitFont.resolvedTextStyle(
+        in: environment.theme,
+        designOverride: effectiveDesign,
+        widthOverride: effectiveWidth
+      )
+    }
+    if let envStyle = environment.font {
+      var style = envStyle
+      if let fontDesignOverride {
+        style.fontFamily = fontDesignOverride.resolvedFontFamily(defaultFamily: style.fontFamily)
+      }
+      if let effectiveWidth {
+        style.fontWidth = effectiveWidth.widthPercentage
+      }
+      return style
+    }
+    if let envFont = environment.semanticFont {
+      return envFont.resolvedTextStyle(
+        in: environment.theme,
+        designOverride: effectiveDesign,
+        widthOverride: effectiveWidth
+      )
+    }
+    var style = environment.theme.typography.body
+    if let effectiveDesign {
+      style.fontFamily = effectiveDesign.resolvedFontFamily(defaultFamily: style.fontFamily)
+    }
+    if let effectiveWidth {
+      style.fontWidth = effectiveWidth.widthPercentage
+    }
+    return style
   }
 }

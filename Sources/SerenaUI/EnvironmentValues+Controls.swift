@@ -15,6 +15,10 @@ extension EnvironmentDependency {
     case .tintColor: .tintColor
     case .foregroundStyle: .foregroundStyle
     case .font: .font
+    case .semanticFont: .semanticFont
+    case .fontDesign: .fontDesign
+    case .fontWidth: .fontWidth
+    case .fontFamily: .fontFamily
     case .fontWeight: .fontWeight
     case .isBold: .isBold
     case .isItalic: .isItalic
@@ -50,6 +54,10 @@ extension EnvironmentDependency {
     case .tintColor(let expected): env.rawTintColor == expected
     case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
     case .font(let expected): env.rawFont == expected.value
+    case .semanticFont(let expected): env.rawSemanticFont == expected.value
+    case .fontDesign(let expected): env.rawFontDesign == expected
+    case .fontWidth(let expected): env.rawFontWidth == expected
+    case .fontFamily(let expected): env.rawFontFamily == expected.value
     case .fontWeight(let expected): env.rawFontWeight == expected
     case .isBold(let expected): env.rawIsBold == expected
     case .isItalic(let expected): env.rawIsItalic == expected

@@ -192,6 +192,10 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let keyboardShortcut = Self(low: 0, high: 1 << 30)
   package static let draggable = Self(low: 0, high: 1 << 31)
   package static let dropDestination = Self(low: 0, high: 1 << 32)
+  package static let semanticFont = Self(low: 0, high: 1 << 33)
+  package static let fontDesign = Self(low: 0, high: 1 << 34)
+  package static let fontWidth = Self(low: 0, high: 1 << 35)
+  package static let fontFamily = Self(low: 0, high: 1 << 36)
 
   // MARK: - Barrier Conflict Groups
 
@@ -220,7 +224,8 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
     .union(effectGroup)
     .union(transformGroup)
   internal static let textEnvironmentGroup: Self = [
-    .foregroundStyle, .textFont, .fontWeight, .isBold, .isItalic,
-    .isUnderlined, .isStrikethrough, .multilineTextAlignment, .lineLimit,
+    .foregroundStyle, .textFont, .semanticFont, .fontDesign, .fontWidth, .fontFamily,
+    .fontWeight, .isBold, .isItalic, .isUnderlined, .isStrikethrough,
+    .multilineTextAlignment, .lineLimit,
   ]
 }

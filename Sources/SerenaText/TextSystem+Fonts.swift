@@ -4,9 +4,11 @@ extension TextSystem {
     for style: TextStyle,
     fonts: [any FontFace],
     userFontStartIndex: Int,
-    useBundledFonts: Bool
+    useBundledFonts: Bool,
+    resolvedAliases: [String: [UInt64]] = [:]
   ) -> any FontFace {
     let targetFamily = normalizedFamily(style.fontFamily)
+    let aliasIDs = resolvedAliases[targetFamily]
     var bestFace: any FontFace = fonts[0]
     var bestScore = Int.max
 
@@ -16,7 +18,8 @@ extension TextSystem {
         face: face,
         index: idx,
         userFontStartIndex: userFontStartIndex,
-        useBundledFonts: useBundledFonts
+        useBundledFonts: useBundledFonts,
+        aliasIDs: aliasIDs
       )
       let (weightDiff, weightBias) = weightDistance(for: face, requested: style.weight)
       let stylePenalty = face.fontStyle == style.style ? 0 : 150
@@ -139,14 +142,15 @@ extension TextSystem {
     face: any FontFace,
     index: Int,
     userFontStartIndex: Int,
-    useBundledFonts: Bool
+    useBundledFonts: Bool,
+    aliasIDs: [UInt64]?
   ) -> Int {
     let isUser = index >= userFontStartIndex
     let isEmbedded = index < 4
     let isBundled = useBundledFonts && index >= 4 && index < userFontStartIndex
     let faceFamily = face.familyName.lowercased()
 
-    if isUser && faceFamily == target { return 0 }
+    if isUser && (faceFamily == target || (aliasIDs?.contains(face.faceID) ?? false)) { return 0 }
     if target == "embeddedsans" && isEmbedded && !face.metrics.isMonospace { return 2_000 }
     if target == "embeddedmono" && isEmbedded && face.metrics.isMonospace { return 2_000 }
     if isSansAlias(target) {
@@ -170,21 +174,21 @@ extension TextSystem {
     return 16_000
   }
 
-  private static func normalizedFamily(_ raw: String) -> String {
+  internal static func normalizedFamily(_ raw: String) -> String {
     let trimmed = raw.drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace).reversed()
     return String(trimmed).lowercased()
   }
 
-  private static func isSansAlias(_ target: String) -> Bool {
+  internal static func isSansAlias(_ target: String) -> Bool {
     switch target {
-    case "", "inter", "serenasans", "sans-serif", "system-ui": return true
+    case "", "inter", "serenasans", "sans", "sans-serif", "system-ui": return true
     default: return false
     }
   }
 
-  private static func isMonoAlias(_ target: String) -> Bool {
+  internal static func isMonoAlias(_ target: String) -> Bool {
     switch target {
-    case "jetbrains mono", "jetbrainsmono", "serenamono", "monospace": return true
+    case "jetbrains mono", "jetbrainsmono", "serenamono", "mono", "monospace": return true
     default: return false
     }
   }

@@ -249,6 +249,7 @@ extension TextShaper {
     runStyle: ResolvedSpanStyle,
     face: any FontFace,
     fallbackFaces: [any FontFace],
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)? = nil,
     backend: any TextShaperBackend
   ) -> ShapedRun {
     let safeLetterSpacing = runStyle.letterSpacing.isFinite ? runStyle.letterSpacing : 0.0
@@ -265,34 +266,37 @@ extension TextShaper {
       )
     }
 
+    var dynamicFallbacks = fallbackFaces
     var glyphs: [ShapedGlyph] = []
     glyphs.reserveCapacity(scalars.count)
     var totalAdvance: Float = 0.0
     var idx = scalars.startIndex
     while idx < scalars.endIndex {
       let resolvedFace = resolveFaceForScalar(
-        scalars[idx].scalar, primary: face, fallbacks: fallbackFaces
+        scalars[idx].scalar, primary: face, fallbacks: &dynamicFallbacks,
+        weight: runStyle.weight, onMissingScalar: onMissingScalar
       )
       var subText = String()
       let baseOffset = scalars[idx].byteStart
+      subText.unicodeScalars.append(scalars[idx].scalar)
+      idx = scalars.index(after: idx)
       while idx < scalars.endIndex {
-        let candidate = resolveFaceForScalar(
-          scalars[idx].scalar, primary: face, fallbacks: fallbackFaces
-        )
-        if candidate.faceID != resolvedFace.faceID { break }
-        subText.unicodeScalars.append(scalars[idx].scalar)
+        let nextScalar = scalars[idx].scalar
+        if !shouldStayOnEmojiFallback(nextScalar, active: resolvedFace, primaryID: face.faceID) {
+          let candidate = resolveFaceForScalar(
+            nextScalar, primary: face, fallbacks: &dynamicFallbacks,
+            weight: runStyle.weight, onMissingScalar: onMissingScalar
+          )
+          if candidate.faceID != resolvedFace.faceID { break }
+        }
+        subText.unicodeScalars.append(nextScalar)
         idx = scalars.index(after: idx)
       }
       let request = ShapingRunRequest(
-        text: subText,
-        baseClusterOffset: baseOffset,
-        direction: direction,
-        fontSize: runStyle.fontSize,
-        letterSpacing: safeLetterSpacing,
-        spanIndex: runStyle.spanIndex
+        text: subText, baseClusterOffset: baseOffset, direction: direction,
+        fontSize: runStyle.fontSize, letterSpacing: safeLetterSpacing, spanIndex: runStyle.spanIndex
       )
-      let subGlyphs = backend.shapeRun(request, face: resolvedFace)
-      for g in subGlyphs {
+      for g in backend.shapeRun(request, face: resolvedFace) {
         glyphs.append(g)
         totalAdvance += g.xAdvance
       }
@@ -346,10 +350,25 @@ extension TextShaper {
     )
   }
 
+  private static func shouldStayOnEmojiFallback(
+    _ scalar: Unicode.Scalar,
+    active: any FontFace,
+    primaryID: UInt64
+  ) -> Bool {
+    guard active.faceID != primaryID,
+      UnicodeScriptClassifier.isEmojiModifierOrJoiner(scalar)
+    else {
+      return false
+    }
+    return active.hasColorGlyphs || active.glyphID(for: scalar) != 0
+  }
+
   private static func resolveFaceForScalar(
     _ scalar: Unicode.Scalar,
     primary: any FontFace,
-    fallbacks: [any FontFace]
+    fallbacks: inout [any FontFace],
+    weight: FontWeight,
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)?
   ) -> any FontFace {
     if PureSwiftShaperBackend.isWhitespaceScalar(scalar) {
       return primary
@@ -361,6 +380,16 @@ extension TextShaper {
       if candidate.glyphID(for: scalar) != 0 {
         return candidate
       }
+    }
+    if !UnicodeScriptClassifier.isIgnorableFallbackScalar(scalar),
+      let onMissingScalar,
+      let resolved = onMissingScalar(scalar, weight),
+      resolved.glyphID(for: scalar) != 0
+    {
+      if !fallbacks.contains(where: { $0.faceID == resolved.faceID }) {
+        fallbacks.insert(resolved, at: 0)
+      }
+      return resolved
     }
     return primary
   }

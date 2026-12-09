@@ -48,6 +48,62 @@ extension EnvironmentValues {
     }
   }
 
+  /// Inherited declarative `Font` applied to descendant `Text` views.
+  public var semanticFont: Font? {
+    get {
+      Self.activeRecorder?.record(.semanticFont) {
+        .semanticFont(SendableBox(storage.semanticFont))
+      }
+      return storage.semanticFont
+    }
+    set {
+      Self.activeWriteTracker?.record(.semanticFont)
+      guard storage.semanticFont != newValue else { return }
+      ensureUnique().semanticFont = newValue
+    }
+  }
+
+  /// Inherited typeface design (`.serif`, `.rounded`, `.monospaced`, `.default`) applied to
+  /// descendant `Text` views.
+  public var fontDesign: Font.Design? {
+    get {
+      Self.activeRecorder?.record(.fontDesign) { .fontDesign(storage.fontDesign) }
+      return storage.fontDesign
+    }
+    set {
+      Self.activeWriteTracker?.record(.fontDesign)
+      guard storage.fontDesign != newValue else { return }
+      ensureUnique().fontDesign = newValue
+    }
+  }
+
+  /// Inherited OpenType glyph width (`.compressed`, `.condensed`, `.standard`, `.expanded`) applied
+  /// to descendant `Text` views.
+  public var fontWidth: Font.Width? {
+    get {
+      Self.activeRecorder?.record(.fontWidth) { .fontWidth(storage.fontWidth) }
+      return storage.fontWidth
+    }
+    set {
+      Self.activeWriteTracker?.record(.fontWidth)
+      guard storage.fontWidth != newValue else { return }
+      ensureUnique().fontWidth = newValue
+    }
+  }
+
+  /// Inherited explicit font family name applied to descendant `Text` views.
+  public var fontFamily: String? {
+    get {
+      Self.activeRecorder?.record(.fontFamily) { .fontFamily(SendableBox(storage.fontFamily)) }
+      return storage.fontFamily
+    }
+    set {
+      Self.activeWriteTracker?.record(.fontFamily)
+      guard storage.fontFamily != newValue else { return }
+      ensureUnique().fontFamily = newValue
+    }
+  }
+
   /// Inherited font weight applied to descendant `Text` views.
   public var fontWeight: FontWeight? {
     get {
@@ -154,6 +210,10 @@ extension EnvironmentValues {
   internal var rawTintColor: Color? { storage.tintColor }
   internal var rawForegroundStyle: AnyShapeStyle? { storage.foregroundStyle }
   internal var rawFont: TextStyle? { storage.font }
+  internal var rawSemanticFont: Font? { storage.semanticFont }
+  internal var rawFontDesign: FontDesign? { storage.fontDesign }
+  internal var rawFontWidth: FontWidth? { storage.fontWidth }
+  internal var rawFontFamily: String? { storage.fontFamily }
   internal var rawFontWeight: FontWeight? { storage.fontWeight }
   internal var rawIsBold: Bool? { storage.isBold }
   internal var rawIsItalic: Bool? { storage.isItalic }

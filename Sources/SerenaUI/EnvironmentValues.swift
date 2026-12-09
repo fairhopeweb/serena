@@ -23,7 +23,7 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
-  case tintColor, foregroundStyle, font, fontWeight
+  case tintColor, foregroundStyle, font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
   case isBold, isItalic, isUnderlined, isStrikethrough
   case multilineTextAlignment, lineLimit
   case openURL, dismiss, submitLabel, submitAction, buttonSizing
@@ -144,6 +144,10 @@ internal enum EnvironmentDependency: Sendable {
   case tintColor(Color?)
   case foregroundStyle(SendableBox<AnyShapeStyle?>)
   case font(SendableBox<TextStyle?>)
+  case semanticFont(SendableBox<Font?>)
+  case fontDesign(FontDesign?)
+  case fontWidth(FontWidth?)
+  case fontFamily(SendableBox<String?>)
   case fontWeight(FontWeight?)
   case isBold(Bool?)
   case isItalic(Bool?)
@@ -186,6 +190,10 @@ public struct EnvironmentValues: Sendable, Equatable {
     var tintColor: Color?
     var foregroundStyle: AnyShapeStyle?
     var font: TextStyle?
+    var semanticFont: Font?
+    var fontDesign: FontDesign?
+    var fontWidth: FontWidth?
+    var fontFamily: String?
     var fontWeight: FontWeight?
     var isBold: Bool?
     var isItalic: Bool?
@@ -219,6 +227,10 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.tintColor = tintColor
       clone.foregroundStyle = foregroundStyle
       clone.font = font
+      clone.semanticFont = semanticFont
+      clone.fontDesign = fontDesign
+      clone.fontWidth = fontWidth
+      clone.fontFamily = fontFamily
       clone.fontWeight = fontWeight
       clone.isBold = isBold
       clone.isItalic = isItalic
@@ -436,6 +448,10 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.tintColor == r.tintColor,
       l.foregroundStyle == r.foregroundStyle,
       l.font == r.font,
+      l.semanticFont == r.semanticFont,
+      l.fontDesign == r.fontDesign,
+      l.fontWidth == r.fontWidth,
+      l.fontFamily == r.fontFamily,
       l.fontWeight == r.fontWeight,
       l.isBold == r.isBold,
       l.isItalic == r.isItalic,

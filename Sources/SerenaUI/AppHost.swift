@@ -69,6 +69,7 @@ public final class SerenaAppHost<Root: View> {
   internal var orderedLifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)] = []
   internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
   internal let lifecycleTaskStore = LifecycleTaskStore()
+  internal let systemFontTaskStore = SystemFontTaskStore()
   internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
   internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
   internal var lastExternalInvalidationEpoch: UInt64 = 0
@@ -94,6 +95,7 @@ public final class SerenaAppHost<Root: View> {
 
   deinit {
     lifecycleTaskStore.cancelAll()
+    systemFontTaskStore.cancelAll()
   }
 
   public init(
@@ -103,10 +105,18 @@ public final class SerenaAppHost<Root: View> {
     scale: Float = 1.0,
     theme: Theme = .light,
     reducedMotion: Bool = false,
-    clock: VirtualClock = VirtualClock()
+    clock: VirtualClock = VirtualClock(),
+    fontResolutionPolicy: FontResolutionPolicy? = nil,
+    systemFontCatalog: SystemFontCatalog? = nil
   ) {
     self.root = root
     self.session = session
+    if let systemFontCatalog {
+      session.systemFontCatalog = systemFontCatalog
+    }
+    if let fontResolutionPolicy {
+      session.fontResolutionPolicy = fontResolutionPolicy
+    }
     self.clock = clock
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
     self.environment = EnvironmentValues(
@@ -130,7 +140,9 @@ public final class SerenaAppHost<Root: View> {
     preferNativeWebGPU: Bool = false,
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     traceLaunch: String = "serena",
-    traceHz: Double = 120.0
+    traceHz: Double = 120.0,
+    fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
+    systemFontCatalog: SystemFontCatalog = .shared
   ) async -> SerenaAppHost<Root> {
     let pipeline = await RenderPipeline(
       width: width,
@@ -144,7 +156,9 @@ public final class SerenaAppHost<Root: View> {
     let session = AppSession(
       pipeline: pipeline,
       clearColor: theme.palette.canvas,
-      glyphRenderMode: glyphRenderMode
+      glyphRenderMode: glyphRenderMode,
+      fontResolutionPolicy: fontResolutionPolicy,
+      systemFontCatalog: systemFontCatalog
     )
     return SerenaAppHost(
       root: root,
@@ -283,6 +297,7 @@ public final class SerenaAppHost<Root: View> {
     reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
     reconcilePreferenceChangesAfterCommit(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
+    schedulePendingSystemFontLoads()
     return sceneCommit
   }
 

@@ -16,13 +16,22 @@ public enum FontDiscoveryError: Error, Sendable, Equatable {
   case parseFailed(SFNTError)
 }
 
-/// Bounded cross-platform directory scanner discovering `.ttf` files across macOS, Linux, BSD,
-/// Android, and Windows font directories using portable `FoundationEssentials` `FileManager`.
+/// Bounded cross-platform directory scanner discovering `.ttf`, `.otf`, `.ttc`, and `.otc` files
+/// across macOS, Linux, BSD, Android, and Windows font directories using portable
+/// `FoundationEssentials` `FileManager`.
 public enum POSIXFontDirectoryScanner {
   public static let defaultMaxDepth: Int = 4
   public static let defaultMaxEntriesVisited: Int = 4_096
   public static let defaultLimit: Int = 256
-  public static let maxFontFileBytes: Int = 64 * 1_024 * 1_024
+  public static let maxFontFileBytes: Int = 256 * 1_024 * 1_024
+
+  /// Returns `true` when `filename` ends with `.ttf`, `.otf`, `.ttc`, or `.otc` (ASCII
+  /// case-insensitive).
+  public static func isSupportedFontFilename(_ filename: String) -> Bool {
+    let lower = filename.lowercasedASCII()
+    return lower.hasSuffix(".ttf") || lower.hasSuffix(".otf")
+      || lower.hasSuffix(".ttc") || lower.hasSuffix(".otc")
+  }
 
   private enum DirectoryIdentity: Hashable {
     case fileID(dev: UInt64, ino: UInt64)
@@ -38,7 +47,11 @@ public enum POSIXFontDirectoryScanner {
   public static var standardFontDirectories: [String] {
     var dirs: [String]
     #if canImport(Darwin)
-      dirs = ["/System/Library/Fonts", "/Library/Fonts"]
+      dirs = [
+        "/System/Library/Fonts",
+        "/System/Library/Fonts/Supplemental",
+        "/Library/Fonts",
+      ]
       if let home = SerenaConfiguration.environmentVariable("HOME"), isValidPath(home) {
         dirs.append("\(home)/Library/Fonts")
       }
@@ -50,10 +63,13 @@ public enum POSIXFontDirectoryScanner {
       {
         dirs.append("\(localAppData)\\Microsoft\\Windows\\Fonts")
       }
-    #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+    #elseif os(Android) || canImport(Android)
+      dirs = ["/system/fonts", "/product/fonts", "/data/fonts"]
+    #elseif canImport(Glibc) || canImport(Musl)
       dirs = ["/usr/share/fonts", "/usr/local/share/fonts"]
       if let home = SerenaConfiguration.environmentVariable("HOME"), isValidPath(home) {
         dirs.append("\(home)/.local/share/fonts")
+        dirs.append("\(home)/.fonts")
       }
     #else
       dirs = []
@@ -66,7 +82,8 @@ public enum POSIXFontDirectoryScanner {
     !path.isEmpty && !path.utf8.contains(0)
   }
 
-  /// Scans `directories` for `.ttf` files with strict depth, entry, and result-count caps.
+  /// Scans `directories` for supported SFNT font files (`.ttf`, `.otf`, `.ttc`, `.otc`) with
+  /// strict depth, entry, and result-count caps.
   public static func scanFontFiles(
     in directories: [String],
     limit: Int = defaultLimit,
@@ -102,7 +119,7 @@ public enum POSIXFontDirectoryScanner {
         guard let kind = inspectEntry(at: child) else { continue }
         switch kind {
         case .regularFile:
-          if name.lowercasedASCII().hasSuffix(".ttf") {
+          if isSupportedFontFilename(name) {
             results.append(child)
           }
         case .directory(let id):
@@ -130,6 +147,30 @@ public enum POSIXFontDirectoryScanner {
     at path: String,
     maxBytes: Int = maxFontFileBytes
   ) throws(FontDiscoveryError) -> [UInt8] {
+    let data = try readRegularFileData(at: path, maxBytes: maxBytes, mappedIfSafe: false)
+    return Array(data)
+  }
+
+  /// Exposes a regular file's bytes as a zero-copy `Span<UInt8>` (memory-mapped when safe) for
+  /// fast metadata inspection without copying full font payloads into heap arrays.
+  @safe
+  internal static func withRegularFileSpan<R>(
+    at path: String,
+    maxBytes: Int = maxFontFileBytes,
+    _ body: (Span<UInt8>) throws(FontDiscoveryError) -> R
+  ) throws(FontDiscoveryError) -> R {
+    let data = try readRegularFileData(at: path, maxBytes: maxBytes, mappedIfSafe: true)
+    return try unsafe data.withUnsafeBytes { rawBuffer throws(FontDiscoveryError) in
+      let span = unsafe Span<UInt8>(_unsafeBytes: rawBuffer)
+      return try body(span)
+    }
+  }
+
+  private static func readRegularFileData(
+    at path: String,
+    maxBytes: Int,
+    mappedIfSafe: Bool
+  ) throws(FontDiscoveryError) -> Data {
     guard isValidPath(path) else { throw .invalidPath(path) }
     guard maxBytes > 0 else { throw .fileTooLarge(path: path, maxBytes: max(maxBytes, 0)) }
     guard FileManager.default.fileExists(atPath: path) else {
@@ -152,17 +193,21 @@ public enum POSIXFontDirectoryScanner {
 
     let data: Data
     do {
-      data = try Data(contentsOf: URL(fileURLWithPath: resolved))
+      if mappedIfSafe {
+        data = try Data(contentsOf: URL(fileURLWithPath: resolved), options: .mappedIfSafe)
+      } else {
+        data = try Data(contentsOf: URL(fileURLWithPath: resolved))
+      }
     } catch {
       throw .readFailed(path: path, errno: 5)
     }
     if data.count > maxBytes {
       throw .fileTooLarge(path: path, maxBytes: maxBytes)
     }
-    return Array(data)
+    return data
   }
 
-  private static func joinPath(_ dir: String, _ name: String) -> String {
+  internal static func joinPath(_ dir: String, _ name: String) -> String {
     if dir.hasSuffix("/") || dir.hasSuffix("\\") {
       return "\(dir)\(name)"
     }
@@ -235,7 +280,8 @@ public enum FontDiscovery {
     POSIXFontDirectoryScanner.standardFontDirectories
   }
 
-  /// Lists up to `limit` `.ttf` font files across `directories` using bounded traversal.
+  /// Lists up to `limit` SFNT font files (`.ttf`, `.otf`, `.ttc`, `.otc`) across `directories`
+  /// using bounded traversal.
   public static func listSystemFontFiles(
     in directories: [String] = POSIXFontDirectoryScanner.standardFontDirectories,
     limit: Int = POSIXFontDirectoryScanner.defaultLimit,
@@ -250,7 +296,7 @@ public enum FontDiscovery {
     )
   }
 
-  /// Discovers an on-disk `.ttf` path matching `family`.
+  /// Discovers an on-disk SFNT font path (`.ttf`, `.otf`, `.ttc`, `.otc`) matching `family`.
   ///
   /// When searching standard directories on systems with `libfontconfig`, consults Fontconfig
   /// first and falls back to bounded directory scanning by normalized family name.
@@ -266,7 +312,7 @@ public enum FontDiscovery {
     let usingStandardDirs = directories == POSIXFontDirectoryScanner.standardFontDirectories
     if usingStandardDirs,
       let fcPath = FontconfigDynamicLoader.shared.resolveFontPath(family: family),
-      fcPath.lowercasedASCII().hasSuffix(".ttf"),
+      POSIXFontDirectoryScanner.isSupportedFontFilename(fcPath),
       POSIXFontDirectoryScanner.isReadableRegularFile(at: fcPath)
     {
       return fcPath
@@ -289,13 +335,42 @@ public enum FontDiscovery {
     return prefixMatch ?? containsMatch
   }
 
-  /// Loads and parses an on-disk TrueType `.ttf` font face.
-  public static func loadFace(atPath path: String) throws(FontDiscoveryError) -> SFNTFontFace {
+  /// Loads and parses face `faceIndex` from an on-disk `.ttf`, `.otf`, `.ttc`, or `.otc` file.
+  public static func loadFace(
+    atPath path: String,
+    faceIndex: Int = 0
+  ) throws(FontDiscoveryError) -> SFNTFontFace {
     let bytes = try POSIXFontDirectoryScanner.readRegularFileBytes(at: path)
     do {
-      return try SFNTParser.parse(bytes)
+      return try SFNTParser.parseFace(bytes, index: faceIndex)
     } catch {
       throw .parseFailed(error)
+    }
+  }
+
+  /// Loads and parses every face from an on-disk `.ttf`, `.otf`, `.ttc`, or `.otc` file.
+  public static func loadCollection(
+    atPath path: String
+  ) throws(FontDiscoveryError) -> [SFNTFontFace] {
+    let bytes = try POSIXFontDirectoryScanner.readRegularFileBytes(at: path)
+    do {
+      return try SFNTParser.parseCollection(bytes)
+    } catch {
+      throw .parseFailed(error)
+    }
+  }
+
+  /// Reads lightweight SFNT/TTC face metadata headers without decoding outlines or copying the
+  /// full file payload.
+  public static func inspectMetadata(
+    atPath path: String
+  ) throws(FontDiscoveryError) -> [SFNTFontMetadata] {
+    try POSIXFontDirectoryScanner.withRegularFileSpan(at: path) { span throws(FontDiscoveryError) in
+      do throws(SFNTError) {
+        return try SFNTParser.inspectCollectionMetadata(span)
+      } catch {
+        throw .parseFailed(error)
+      }
     }
   }
 
@@ -317,7 +392,7 @@ public enum FontDiscovery {
       path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
       ?? path
     let stem: String
-    if filename.lowercasedASCII().hasSuffix(".ttf") {
+    if POSIXFontDirectoryScanner.isSupportedFontFilename(filename) {
       stem = String(filename.dropLast(4))
     } else {
       stem = filename

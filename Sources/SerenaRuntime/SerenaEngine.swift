@@ -123,13 +123,19 @@ public final class AppSession {
     glyphRenderMode: GlyphRenderMode = .atlasR8,
     textCacheBudget: TextCacheBudget = TextCacheBudget(),
     imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
-    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes
+    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes,
+    fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
+    systemFontCatalog: SystemFontCatalog = .shared
   ) {
     self.pipeline = pipeline
     self.clearColor = clearColor
     self.glyphRenderMode = glyphRenderMode
     self.layoutStore = LayoutStore(capacity: 64)
-    self.textSystem = TextSystem(cacheBudget: textCacheBudget)
+    self.textSystem = TextSystem(
+      cacheBudget: textCacheBudget,
+      fontResolutionPolicy: fontResolutionPolicy,
+      systemFontCatalog: systemFontCatalog
+    )
     self.imageAtlas = nil
     self.imageAtlasPageSize = min(max(imageAtlasPageSize, 4), Self.maxImageDimension)
     self.imageAtlasMaxBytes = max(imageAtlasMaxBytes, 64)
@@ -146,7 +152,9 @@ public final class AppSession {
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
     imageAtlasPageSize: Int = ImageAtlas.defaultPageSize,
-    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes
+    imageAtlasMaxBytes: Int = ImageAtlas.defaultMaxBytes,
+    fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
+    systemFontCatalog: SystemFontCatalog = .shared
   ) async -> AppSession {
     let pipeline = await RenderPipeline(
       width: width,
@@ -161,37 +169,10 @@ public final class AppSession {
       clearColor: clearColor,
       glyphRenderMode: glyphRenderMode,
       imageAtlasPageSize: imageAtlasPageSize,
-      imageAtlasMaxBytes: imageAtlasMaxBytes
+      imageAtlasMaxBytes: imageAtlasMaxBytes,
+      fontResolutionPolicy: fontResolutionPolicy,
+      systemFontCatalog: systemFontCatalog
     )
-  }
-
-  /// Registers an additional font face on the owned `TextSystem` and dirties retained text nodes
-  /// so the next commit re-measures text leaves against the updated font set.
-  public func registerFont(_ face: any FontFace) {
-    textSystem.registerFont(face)
-    invalidateFontDependentState()
-  }
-
-  /// Registers a fallback font face on the owned `TextSystem` and invalidates retained text state.
-  public func registerFallbackFont(_ face: any FontFace) {
-    textSystem.registerFallbackFont(face)
-    invalidateFontDependentState()
-  }
-
-  private func invalidateFontDependentState() {
-    reconcileEpoch &+= 1
-    for nodeID in previousTextByNodeID.keys {
-      if let layoutID = layoutIDByNodeID[nodeID] {
-        layoutStore.markDirty(layoutID)
-      }
-    }
-    previousTextByNodeID.removeAll(keepingCapacity: true)
-    emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
-    collectSubtreeCache.removeAll(keepingCapacity: true)
-    lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
-    lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
-    lastEmittedCollectEntries.removeAll(keepingCapacity: true)
-    lastPipelineAppliedCommitID = 0
   }
 
   /// Current two-tier Shape & Rewrap cache telemetry.

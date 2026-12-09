@@ -65,9 +65,62 @@ extension View {
 
   /// Sets the base `TextStyle` inherited by descendant `Text` views.
   public func font(_ style: TextStyle) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .textFont) { patch in
+    updatingInheritedTextStyle(conflicts: [.textFont, .semanticFont]) { patch in
       patch.textFont = style
+      patch.semanticFont = nil
       patch.assigned.insert(.textFont)
+    }
+  }
+
+  /// Sets the declarative SwiftUI-aligned `Font` inherited by descendant `Text` views.
+  public func font(_ font: Font?) -> StyledView {
+    updatingInheritedTextStyle(conflicts: [.semanticFont, .textFont]) { patch in
+      patch.semanticFont = font
+      patch.textFont = nil
+      patch.assigned.insert(.semanticFont)
+    }
+  }
+
+  private func hasExplicitInnerFaceOnStyledView() -> StyledView? {
+    guard let existing = self as? StyledView else { return nil }
+    let assigned = existing.stylePatch.assigned
+    if assigned.contains(.textFont) { return existing }
+    if assigned.contains(.semanticFont),
+      let font = existing.stylePatch.semanticFont,
+      font.hasExplicitCustomFamily || font.hasExplicitDesign
+    {
+      return existing
+    }
+    return nil
+  }
+
+  /// Sets the typeface design (`.serif`, `.rounded`, `.monospaced`, `.default`) inherited by
+  /// descendant `Text` views.
+  public func fontDesign(_ design: Font.Design?) -> StyledView {
+    if let existing = hasExplicitInnerFaceOnStyledView() { return existing }
+    return updatingInheritedTextStyle(conflicts: [.fontDesign, .fontFamily]) { patch in
+      patch.fontDesign = design
+      patch.fontFamily = nil
+      patch.assigned.insert(.fontDesign)
+    }
+  }
+
+  /// Sets the OpenType `wdth` width (`.compressed`, `.condensed`, `.standard`, `.expanded`)
+  /// inherited by descendant `Text` views.
+  public func fontWidth(_ width: Font.Width?) -> StyledView {
+    updatingInheritedTextStyle(conflicts: .fontWidth) { patch in
+      patch.fontWidth = width
+      patch.assigned.insert(.fontWidth)
+    }
+  }
+
+  /// Sets the explicit font family name inherited by descendant `Text` views.
+  public func fontFamily(_ family: String) -> StyledView {
+    if let existing = hasExplicitInnerFaceOnStyledView() { return existing }
+    return updatingInheritedTextStyle(conflicts: [.fontFamily, .fontDesign]) { patch in
+      patch.fontFamily = family
+      patch.fontDesign = nil
+      patch.assigned.insert(.fontFamily)
     }
   }
 
@@ -137,6 +190,9 @@ extension View {
   }
 
   // MARK: - Identity & Accessibility
+}
+
+extension View {
 
   /// Assigns a stable structural identity key from any `Hashable` identifier.
   public func id<ID: Hashable>(_ id: ID) -> StyledView {

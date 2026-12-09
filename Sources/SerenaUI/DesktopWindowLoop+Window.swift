@@ -3,6 +3,7 @@ internal import SerenaGPU
 internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime
+internal import SerenaText
 private import Synchronization
 
 internal struct DesktopAppReadiness: Sendable {
@@ -243,7 +244,8 @@ extension DesktopWindowLoop {
       scale: scale,
       theme: previewEnv.theme,
       reducedMotion: previewEnv.reducedMotion,
-      preferNativeWebGPU: preferNativeWebGPU
+      preferNativeWebGPU: preferNativeWebGPU,
+      fontResolutionPolicy: .asyncNonBlocking
     )
     appHost.applySceneEnvironment(descriptor.applyEnvironment)
     appHost.clipboard = clipboard

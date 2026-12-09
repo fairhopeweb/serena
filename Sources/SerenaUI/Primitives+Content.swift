@@ -24,6 +24,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   public var spans: [TextSpan]
   internal var pendingStyleSpans: [PendingStyleSpan]
   public var explicitStyle: TextStyle?
+  public var explicitFont: Font?
+  public var fontDesignOverride: Font.Design?
+  public var fontWidthOverride: Font.Width?
   public var fontFamilyOverride: String?
   public var fontSizeOverride: Float?
   public var weightOverride: FontWeight?
@@ -56,6 +59,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     spans: [TextSpan],
     pendingStyleSpans: [PendingStyleSpan],
     explicitStyle: TextStyle?,
+    explicitFont: Font? = nil,
+    fontDesignOverride: Font.Design? = nil,
+    fontWidthOverride: Font.Width? = nil,
     fontFamilyOverride: String?,
     alignmentOverride: TextAlignment?,
     maxLinesOverride: Int?,
@@ -66,6 +72,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     self.spans = spans
     self.pendingStyleSpans = pendingStyleSpans
     self.explicitStyle = explicitStyle
+    self.explicitFont = explicitFont
+    self.fontDesignOverride = fontDesignOverride
+    self.fontWidthOverride = fontWidthOverride
     self.fontFamilyOverride = fontFamilyOverride
     self.alignmentOverride = alignmentOverride
     self.maxLinesOverride = maxLinesOverride
@@ -75,15 +84,52 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
 
   public func font(_ style: TextStyle) -> Text {
     var copy = self
-    if copy.explicitStyle == nil {
+    if copy.explicitStyle == nil && copy.explicitFont == nil {
       copy.explicitStyle = style
+    }
+    return copy
+  }
+
+  /// Sets a declarative SwiftUI-aligned `Font` on this `Text` while preserving `Text` for `+`
+  /// composition and inner-wins modifier precedence.
+  public func font(_ font: Font?) -> Text {
+    var copy = self
+    if let font, copy.explicitFont == nil && copy.explicitStyle == nil {
+      copy.explicitFont = font
+    }
+    return copy
+  }
+
+  private var hasExplicitFaceSelection: Bool {
+    explicitStyle != nil
+      || fontDesignOverride != nil
+      || fontFamilyOverride != nil
+      || (explicitFont?.hasExplicitCustomFamily ?? false)
+      || (explicitFont?.hasExplicitDesign ?? false)
+  }
+
+  /// Sets an inline typeface design override (`.serif`, `.rounded`, `.monospaced`, `.default`).
+  public func fontDesign(_ design: Font.Design?) -> Text {
+    var copy = self
+    if !copy.hasExplicitFaceSelection {
+      copy.fontDesignOverride = design
+    }
+    return copy
+  }
+
+  /// Sets an inline OpenType `wdth` width override (`.compressed`, `.condensed`, `.standard`,
+  /// `.expanded`).
+  public func fontWidth(_ width: Font.Width?) -> Text {
+    var copy = self
+    if copy.fontWidthOverride == nil {
+      copy.fontWidthOverride = width
     }
     return copy
   }
 
   public func fontFamily(_ family: String) -> Text {
     var copy = self
-    if copy.fontFamilyOverride == nil {
+    if !copy.hasExplicitFaceSelection {
       copy.fontFamilyOverride = family
     }
     return copy
@@ -239,44 +285,6 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
         merged.assigned.insert(.transition)
       }
     }
-  }
-
-  @AppActor
-  internal func resolveTextStyle(
-    environment: EnvironmentValues,
-    patch: StylePatch
-  ) -> TextStyle {
-    var style = explicitStyle ?? environment.font ?? environment.theme.typography.body
-    if let envStyle = environment.foregroundStyle {
-      style.color = envStyle.resolve(in: environment).primaryColor
-    }
-    if let envWeight = environment.fontWeight { style.weight = envWeight }
-    if let envBold = environment.isBold { style.weight = envBold ? .bold : .regular }
-    if let envItalic = environment.isItalic { style.style = envItalic ? .italic : .normal }
-    if let envUnderline = environment.isUnderlined { style.underline = envUnderline }
-    if let envStrike = environment.isStrikethrough { style.strikethrough = envStrike }
-    if let envAlign = environment.multilineTextAlignment { style.alignment = envAlign }
-    if let envLimit = environment.lineLimit { style.maxLines = envLimit }
-
-    if let fontFamilyOverride { style.fontFamily = fontFamilyOverride }
-    if let fontSizeOverride { style.fontSize = fontSizeOverride }
-    if let weightOverride { style.weight = weightOverride }
-    if let fontStyleOverride { style.style = fontStyleOverride }
-    if let foregroundStyleOverride {
-      style.color = foregroundStyleOverride.resolve(in: environment).primaryColor
-    }
-    if let alignmentOverride { style.alignment = alignmentOverride }
-    if hasExplicitLineLimit { style.maxLines = maxLinesOverride }
-    if let underlineOverride { style.underline = underlineOverride }
-    if let strikethroughOverride { style.strikethrough = strikethroughOverride }
-
-    if let patchColor = patch.textColor, foregroundStyleOverride == nil {
-      style.color = patchColor
-    }
-    if let patchSize = patch.fontSize, fontSizeOverride == nil {
-      style.fontSize = patchSize
-    }
-    return style
   }
 }
 

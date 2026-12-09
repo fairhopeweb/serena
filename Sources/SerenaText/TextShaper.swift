@@ -186,6 +186,7 @@ public enum TextShaper {
     fallbackFaces: [any FontFace] = [],
     faceResolver: ((FontWeight, FontStyle) -> any FontFace)? = nil,
     fallbackResolver: ((FontWeight, FontStyle, any FontFace) -> [any FontFace])? = nil,
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)? = nil,
     backend: any TextShaperBackend = PureSwiftShaperBackend()
   ) -> ShapedParagraph {
     let baseDir = detectBaseDirection(text, requested: style.direction)
@@ -231,6 +232,7 @@ public enum TextShaper {
         runStyle: runStyle,
         face: runFace,
         fallbackFaces: runFallbacks,
+        onMissingScalar: onMissingScalar,
         backend: backend
       )
       runs.append(run)

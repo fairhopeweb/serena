@@ -50,6 +50,10 @@ internal final class StylePatchStorage {
   internal var frameAlignment: Alignment?
   internal var foregroundStyle: AnyShapeStyle?
   internal var textFont: TextStyle?
+  internal var semanticFont: Font?
+  internal var fontDesign: FontDesign?
+  internal var fontWidth: FontWidth?
+  internal var fontFamily: String?
   internal var isBold: Bool?
   internal var isItalic: Bool?
   internal var isUnderlined: Bool?
@@ -109,6 +113,10 @@ internal final class StylePatchStorage {
     clone.frameAlignment = frameAlignment
     clone.foregroundStyle = foregroundStyle
     clone.textFont = textFont
+    clone.semanticFont = semanticFont
+    clone.fontDesign = fontDesign
+    clone.fontWidth = fontWidth
+    clone.fontFamily = fontFamily
     clone.isBold = isBold
     clone.isItalic = isItalic
     clone.isUnderlined = isUnderlined
@@ -257,6 +265,10 @@ internal final class StylePatchStorage {
     if f.contains(.fontWeight) { fontWeight = o.fontWeight }
     if f.contains(.foregroundStyle) { foregroundStyle = o.foregroundStyle }
     if f.contains(.textFont) { textFont = o.textFont }
+    if f.contains(.semanticFont) { semanticFont = o.semanticFont }
+    if f.contains(.fontDesign) { fontDesign = o.fontDesign }
+    if f.contains(.fontWidth) { fontWidth = o.fontWidth }
+    if f.contains(.fontFamily) { fontFamily = o.fontFamily }
     if f.contains(.isBold) { isBold = o.isBold }
     if f.contains(.isItalic) { isItalic = o.isItalic }
     if f.contains(.isUnderlined) { isUnderlined = o.isUnderlined }
@@ -385,6 +397,10 @@ extension StylePatchStorage {
     if fontWeight != nil { f.insert(.fontWeight) }
     if foregroundStyle != nil { f.insert(.foregroundStyle) }
     if textFont != nil { f.insert(.textFont) }
+    if semanticFont != nil { f.insert(.semanticFont) }
+    if fontDesign != nil { f.insert(.fontDesign) }
+    if fontWidth != nil { f.insert(.fontWidth) }
+    if fontFamily != nil { f.insert(.fontFamily) }
     if isBold != nil { f.insert(.isBold) }
     if isItalic != nil { f.insert(.isItalic) }
     if isUnderlined != nil { f.insert(.isUnderlined) }

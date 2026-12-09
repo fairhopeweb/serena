@@ -31,6 +31,14 @@ internal enum RawFontBacking: Sendable {
   case owned([UInt8])
   case staticRodata(StaticFontBlob)
 
+  internal var byteCount: Int {
+    switch self {
+    case .none: return 0
+    case .owned(let bytes): return bytes.count
+    case .staticRodata(let blob): return blob.count
+    }
+  }
+
   var isEmpty: Bool {
     switch self {
     case .none: return true
@@ -103,6 +111,21 @@ public struct SFNTFontFace: FontFace, Sendable {
 
   public var hasRawFontData: Bool {
     !rawFontBacking.isEmpty
+  }
+
+  /// Estimated in-memory byte footprint used for bounded LRU caching in `SystemFontCatalog`.
+  public var estimatedByteSize: Int {
+    let base =
+      rawFontBacking.byteCount
+      + glyfData.count
+      + locaOffsets.count * MemoryLayout<Int>.stride
+      + advances.count * MemoryLayout<UInt16>.stride
+      + leftSideBearings.count * MemoryLayout<Int16>.stride
+      + kerningPairs.count * 12
+    let colorBytes =
+      (colorTables?.sbix?.rawBytes.count ?? 0)
+      + (colorTables?.cbdt?.cbdtBytes.count ?? 0)
+    return max(base + colorBytes, 256)
   }
 
   public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {

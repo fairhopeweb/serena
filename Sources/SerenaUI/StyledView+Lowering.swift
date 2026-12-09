@@ -126,6 +126,10 @@ extension StyledView {
     stripped.assigned.subtract(.textEnvironmentGroup)
     stripped.foregroundStyle = nil
     stripped.textFont = nil
+    stripped.semanticFont = nil
+    stripped.fontDesign = nil
+    stripped.fontWidth = nil
+    stripped.fontFamily = nil
     stripped.fontWeight = nil
     stripped.isBold = nil
     stripped.isItalic = nil
@@ -344,133 +348,5 @@ extension StyledView {
         merged.layout.flexGrow = style.flexGrow
       }
     }
-  }
-}
-
-private final class EnvironmentOverrides {
-  let disables: Bool
-  let foregroundStyle: (set: Bool, value: AnyShapeStyle?)
-  let font: (set: Bool, value: TextStyle?)
-  let fontWeight: (set: Bool, value: FontWeight?)
-  let isBold: (set: Bool, value: Bool?)
-  let isItalic: (set: Bool, value: Bool?)
-  let isUnderlined: (set: Bool, value: Bool?)
-  let isStrikethrough: (set: Bool, value: Bool?)
-  let multilineAlignment: (set: Bool, value: TextAlignment?)
-  let lineLimit: (set: Bool, value: Int?)
-  let containerCorner: ContainerCornerStyle?
-
-  init(
-    from patch: StylePatch,
-    disablesSubtree: Bool,
-    hasCornerEnv: Bool,
-    baseCorner: ContainerCornerStyle
-  ) {
-    let f = patch.assigned
-    self.disables = disablesSubtree
-    self.foregroundStyle = (f.contains(.foregroundStyle), patch.foregroundStyle)
-    self.font = (f.contains(.textFont), patch.textFont)
-    self.fontWeight = (f.contains(.fontWeight), patch.fontWeight)
-    self.isBold = (f.contains(.isBold), patch.isBold)
-    self.isItalic = (f.contains(.isItalic), patch.isItalic)
-    self.isUnderlined = (f.contains(.isUnderlined), patch.isUnderlined)
-    self.isStrikethrough = (f.contains(.isStrikethrough), patch.isStrikethrough)
-    self.multilineAlignment = (
-      f.contains(.multilineTextAlignment), patch.multilineTextAlignment
-    )
-    self.lineLimit = (f.contains(.lineLimit), patch.lineLimit)
-    if hasCornerEnv {
-      var style =
-        f.contains(.cornerRadii)
-        ? ContainerCornerStyle(signedRadii: patch.visual.cornerRadii)
-        : baseCorner
-      if f.contains(.padding) {
-        style = style.inset(by: patch.layout.padding)
-      }
-      self.containerCorner = style
-    } else {
-      self.containerCorner = nil
-    }
-  }
-
-  func apply(to env: inout EnvironmentValues, shadowed: inout [EnvironmentKeyID]?) {
-    if disables {
-      env.isEnabled = false
-      shadowed?.append(.isEnabled)
-    }
-    if foregroundStyle.set {
-      env.foregroundStyle = foregroundStyle.value
-      shadowed?.append(.foregroundStyle)
-    }
-    if font.set {
-      env.font = font.value
-      shadowed?.append(.font)
-    }
-    if fontWeight.set {
-      env.fontWeight = fontWeight.value
-      shadowed?.append(.fontWeight)
-      if !isBold.set {
-        env.isBold = nil
-        shadowed?.append(.isBold)
-      }
-    }
-    if isBold.set {
-      env.isBold = isBold.value
-      shadowed?.append(.isBold)
-      if let bold = isBold.value {
-        env.fontWeight = bold ? .bold : .regular
-        shadowed?.append(.fontWeight)
-      }
-    }
-    if isItalic.set {
-      env.isItalic = isItalic.value
-      shadowed?.append(.isItalic)
-    }
-    if isUnderlined.set {
-      env.isUnderlined = isUnderlined.value
-      shadowed?.append(.isUnderlined)
-    }
-    if isStrikethrough.set {
-      env.isStrikethrough = isStrikethrough.value
-      shadowed?.append(.isStrikethrough)
-    }
-    if multilineAlignment.set {
-      env.multilineTextAlignment = multilineAlignment.value
-      shadowed?.append(.multilineTextAlignment)
-    }
-    if lineLimit.set {
-      env.lineLimit = lineLimit.value
-      shadowed?.append(.lineLimit)
-    }
-    if let containerCorner {
-      let keys = env.setTrackingKeys(\.containerCornerStyle, to: containerCorner)
-      shadowed?.append(contentsOf: keys)
-    }
-  }
-
-  func apply(to env: inout EnvironmentValues) {
-    var unused: [EnvironmentKeyID]? = nil
-    apply(to: &env, shadowed: &unused)
-  }
-}
-
-extension StyledView {
-  fileprivate static func captureEnvironmentOverrides(
-    from patch: StylePatch,
-    disablesSubtree: Bool,
-    hasCornerEnv: Bool,
-    into env: inout EnvironmentValues,
-    shadowed: inout [EnvironmentKeyID]
-  ) -> EnvironmentOverrides {
-    let overrides = EnvironmentOverrides(
-      from: patch,
-      disablesSubtree: disablesSubtree,
-      hasCornerEnv: hasCornerEnv,
-      baseCorner: env.containerCornerStyle
-    )
-    var keys: [EnvironmentKeyID]? = shadowed
-    overrides.apply(to: &env, shadowed: &keys)
-    if let keys { shadowed = keys }
-    return overrides
   }
 }

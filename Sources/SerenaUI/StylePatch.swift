@@ -277,6 +277,26 @@ extension StylePatch {
     set { ensureUnique().textFont = newValue }
   }
 
+  package var semanticFont: Font? {
+    get { storage.semanticFont }
+    set { ensureUnique().semanticFont = newValue }
+  }
+
+  package var fontDesign: FontDesign? {
+    get { storage.fontDesign }
+    set { ensureUnique().fontDesign = newValue }
+  }
+
+  package var fontWidth: FontWidth? {
+    get { storage.fontWidth }
+    set { ensureUnique().fontWidth = newValue }
+  }
+
+  package var fontFamily: String? {
+    get { storage.fontFamily }
+    set { ensureUnique().fontFamily = newValue }
+  }
+
   package var isBold: Bool? {
     get { storage.isBold }
     set { ensureUnique().isBold = newValue }
