@@ -1,6 +1,6 @@
 # Serena Research & Architecture Spikes
 
-Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–26.
+Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–30.
 
 ## Research Index
 
@@ -19,3 +19,4 @@ Design notes, comparative analyses, and verified proofs backing Serena's archite
 | [`11-declarative-app-and-scene-entrypoint-plan.md`](11-declarative-app-and-scene-entrypoint-plan.md) | Phase 21 technical spec: declarative `@main` `App` & `Scene` (`SceneBuilder`, `Window`, `WindowGroup`, `NamedScene`), mandatory synchronous Thread-0 `main()` invariant, slim `Serena`-only `DesktopWindowLoop` vs. opt-in `SerenaTooling.ToolingApp`, and `serena init` `@main` scaffolding | **Built & Verified** (Phase 21) |
 | [`12-swiftui-api-parity-and-primitives-plan.md`](12-swiftui-api-parity-and-primitives-plan.md) | Phases 22–26 technical spec: `SerenaUI`/`SerenaKit` audit against modern SwiftUI, core value types & order-preserving `StylePatch` barriers, `Binding` controls/style protocols & declarative `List`/`ScrollPosition`, macro-free lazy `@State` + navigation/presentations, GPU transforms/gradients/masks/animations/gestures, and advanced layout/`SerenaKit` cleanup | **Built & Verified** (Phases 22–26) |
 | [`13-cross-framework-benchmark-plan.md`](13-cross-framework-benchmark-plan.md) | Reproducible cross-framework benchmark suite (**Serena** vs. **Rune** vs. **SwiftUI**) covering stateful hierarchies, streaming commits, 100k/1M variable-height lists, 1k-spring Metal GPU FPS, multi-threaded 25 ms stall resilience, cold start/RSS/binary size, and modifier-chain compile times | **Measured & Verified** (Apple M5 Pro, 5 alternating rounds) |
+| [`14-system-fonts-and-vector-symbols-plan.md`](14-system-fonts-and-vector-symbols-plan.md) | Phases 27–30 technical spec: pure-Swift `.ttc`/`.otc`, `.otf` (CFF/CFF2), variable fonts (`fvar`/`gvar`/`HVAR`), color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`), lazy `@concurrent` `SystemFontCatalog` + script fallback, optical-weight vector symbols (`SymbolIcon`/`SymbolPack`/`.imageScale`/`.symbolRenderingMode`), and curated ~220-icon ISC Lucide starter pack (~450+ SF Symbol aliases) | Planned (Phases 27–30) |
