@@ -132,7 +132,7 @@ struct Phase32SelectionAndLinksTests {
     let nodeID = try #require(host.nodeID(forKey: key))
     let origin = try #require(host.session.textContentOrigin(for: nodeID))
     let fullText = try #require(host.session.committedText(for: nodeID))
-    let range = try #require(fullText.range(of: substring))
+    let range = try #require(fullText.firstRange(of: substring))
     let lo = fullText.utf8.distance(from: fullText.startIndex, to: range.lowerBound)
     let hi = fullText.utf8.distance(from: fullText.startIndex, to: range.upperBound)
     let rect = try #require(host.session.textSelectionRects(nodeID: nodeID, range: lo..<hi).first)
