@@ -14,39 +14,47 @@ extension ShadersWGSL {
       if (kind == KIND_LAYER_END || kind > 11.5) { discard; }
       if (kind == KIND_LAYER) {
         let screen = i.pos.xy + projection.xy;
-        var p = screen - i.rect.xy;
-        let additive = i.params.x == 1.0;
-        var color: vec4<f32>;
+        let is_dst_in = i.params.x == 2.0;
+        let clamp_unit = i.params.x >= 0.5;
+        var p1 = screen;
         if (i.border.y != 0.0) {
           let q = screen - i.border.zw;
           let c = cos(i.border.y);
           let s = sin(i.border.y);
-          p = i.border.zw + vec2<f32>(c * q.x + s * q.y, c * q.y - s * q.x) - i.rect.xy;
-          let local = p - vec2<f32>(0.5);
+          p1 = i.border.zw + vec2<f32>(c * q.x + s * q.y, c * q.y - s * q.x);
+        }
+        let rel = p1 - i.rect.xy;
+        let has_scale = i.uv.z > 0.0 && i.uv.w > 0.0;
+        var color = vec4<f32>(0.0);
+        if (i.border.y != 0.0 || has_scale) {
+          let src_size = select(i.rect.zw, i.uv.zw, has_scale);
+          var src_p = rel;
+          if (has_scale) {
+            if (i.rect.z > 0.0 && i.rect.w > 0.0) {
+              let u_norm = rel / i.rect.zw;
+              let mapped = vec2<f32>(
+                select(u_norm.x, 1.0 - u_norm.x, i.uv.x < 0.0),
+                select(u_norm.y, 1.0 - u_norm.y, i.uv.y < 0.0),
+              );
+              src_p = mapped * src_size;
+            } else {
+              src_p = vec2<f32>(-2.0);
+            }
+          }
+          let local = src_p - vec2<f32>(0.5);
           let base = floor(local);
           let f = local - base;
           let t0 = vec2<i32>(base);
-          let a0 = layer_texel(t0, i.rect.zw, additive);
-          let a1 = layer_texel(t0 + vec2<i32>(1, 0), i.rect.zw, additive);
-          let b0 = layer_texel(t0 + vec2<i32>(0, 1), i.rect.zw, additive);
-          let b1 = layer_texel(t0 + vec2<i32>(1, 1), i.rect.zw, additive);
+          let a0 = layer_texel(t0, src_size, clamp_unit);
+          let a1 = layer_texel(t0 + vec2<i32>(1, 0), src_size, clamp_unit);
+          let b0 = layer_texel(t0 + vec2<i32>(0, 1), src_size, clamp_unit);
+          let b1 = layer_texel(t0 + vec2<i32>(1, 1), src_size, clamp_unit);
           color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
-        } else if (any(p < vec2<f32>(0.0)) || any(p >= i.rect.zw)) {
-          discard;
-        } else if (i.uv.z > 0.0) {
-          let local = p * i.uv.zw / i.rect.zw - vec2<f32>(0.5);
-          let hi = max(vec2<i32>(i.uv.zw) - vec2<i32>(1), vec2<i32>(0));
-          let base = floor(local);
-          let f = local - base;
-          let t0 = clamp(vec2<i32>(base), vec2<i32>(0), hi);
-          let t1 = clamp(vec2<i32>(base) + vec2<i32>(1, 1), vec2<i32>(0), hi);
-          let a0 = layer_load(t0, additive);
-          let a1 = layer_load(vec2<i32>(t1.x, t0.y), additive);
-          let b0 = layer_load(vec2<i32>(t0.x, t1.y), additive);
-          let b1 = layer_load(t1, additive);
-          color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+        } else if (any(rel < vec2<f32>(0.0)) || any(rel >= i.rect.zw)) {
+          if (!is_dst_in) { discard; }
+          color = vec4<f32>(0.0);
         } else {
-          color = layer_load(vec2<i32>(floor(p)), additive);
+          color = layer_load(vec2<i32>(floor(rel)), clamp_unit);
         }
         let mask = i.fill.a * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
         return color * mask * hole_alpha(screen, i.radii);
@@ -114,7 +122,7 @@ extension ShadersWGSL {
             let turn = (raw_a - i.uv.w) * 0.159154943;
             t = turn - floor(turn);
           } else {
-            t = 0.5 + dot(screen - center, i.uv.xy);
+            t = 0.5 + i.uv.w + dot(screen - center, i.uv.xy);
           }
           if ((lower_open && t < t0) || (upper_open && t >= t1)) {
             col = vec4<f32>(0.0);

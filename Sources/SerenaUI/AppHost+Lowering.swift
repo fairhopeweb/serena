@@ -17,13 +17,19 @@ internal struct LoweringSession {
   internal let isCommit: Bool
   internal let accessRecorder: EnvironmentAccessRecorder?
   internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
+  internal let activeSlotTransactions: [Int: AnimationTransaction]
   internal var activeTagCollector: PickerTagCollector? = nil
   internal var activeTabCollector: TabCollector? = nil
   internal var containerDepth = 0
   internal var parentStackAxis: Axis? = nil
   internal var enclosingStackAxis: Axis? = nil
   internal var activeCoordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID)] = []
+  internal var collectedCoordinateSpaces: [CoordinateSpace: NodeID] = [:]
   internal var activeScrollContainerStack: [(nodeID: NodeID, key: String?)] = []
+  internal var activeReorderContainerStack: [(containerID: NodeID, nextIndex: Int)] = []
+  internal var activeSwipeCoordinatorStack: [SwipeContainerCoordinator] = []
+  internal var claimedMatchedSourceKeys: Set<MatchedGeometryKey> = []
+  internal var maskContainerSizeHint: SIMD2<Float>? = nil
   internal var activePinnedViews: PinnedScrollableViews? = nil
   internal var visitedSubtreePaths: Set<StructuralPath> = []
   internal var visitedStatePaths: Set<StructuralPath> = []
@@ -44,7 +50,8 @@ internal struct LoweringSession {
     cache: SubtreeCacheStore,
     isCommit: Bool = true,
     accessRecorder: EnvironmentAccessRecorder? = nil,
-    layoutRectLookup: @escaping @AppActor (NodeID) -> LayoutRect? = { _ in nil }
+    layoutRectLookup: @escaping @AppActor (NodeID) -> LayoutRect? = { _ in nil },
+    activeSlotTransactions: [Int: AnimationTransaction] = [:]
   ) {
     self.environment = environment
     self.environmentLayer = EnvironmentScopeLayer(snapshot: environment)
@@ -54,6 +61,7 @@ internal struct LoweringSession {
     self.isCommit = isCommit
     self.accessRecorder = accessRecorder
     self.layoutRectLookup = layoutRectLookup
+    self.activeSlotTransactions = activeSlotTransactions
   }
 
   internal var scrollHost: ScrollHostBucket {
@@ -97,12 +105,17 @@ internal struct LoweringSession {
     return body(&self)
   }
 
+  internal var previouslyMountedNodeIDs: Set<NodeID> {
+    cache.previouslyMountedNodeIDs
+  }
+
   internal mutating func withCoordinateSpace<T>(
     _ space: CoordinateSpace,
     nodeID: NodeID,
     _ body: (inout Self) -> T
   ) -> T {
     activeCoordinateSpaces.append((space: space, nodeID: nodeID))
+    collectedCoordinateSpaces[space] = nodeID
     defer { _ = activeCoordinateSpaces.popLast() }
     return body(&self)
   }
@@ -163,10 +176,16 @@ extension LoweringSession {
         collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
         return existing.nodes
       }
-      return EnvironmentValues.$current.withValue(environment) {
+      let evaluated = EnvironmentValues.$current.withValue(environment) {
         let built = builder()
         return lowerView(built, path: slotPath.child(0), overlayPatch: nil)
       }
+      if let existing = cache.entriesByPath[slotPath],
+        let slotTx = activeSlotTransactions[existing.slotIndex]
+      {
+        return stampSlotTransaction(slotTx, onto: evaluated)
+      }
+      return evaluated
     }
 
     visitedSubtreePaths.insert(slotPath)
@@ -259,7 +278,23 @@ extension LoweringSession {
       containedPreferenceObserverKeys: preferenceKeys,
       evaluationCount: nextCount
     )
-    return loweredNodes
+    return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: loweredNodes) }
+      ?? loweredNodes
+  }
+
+  private func stampSlotTransaction(
+    _ tx: AnimationTransaction,
+    onto nodes: [LoweredNode]
+  ) -> [LoweredNode] {
+    var stamped = nodes
+    for idx in stamped.indices {
+      AnimationTransactionApplier.stamp(
+        tx,
+        reducedMotion: environment.reducedMotion,
+        onto: &stamped[idx]
+      )
+    }
+    return stamped
   }
 
   private func canReuse(_ entry: CachedSubtreeEntry) -> Bool {

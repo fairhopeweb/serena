@@ -299,12 +299,18 @@ extension StudioPanes {
 
   @AppActor
   private static func eventsTable(model: StudioModel, theme: Theme) -> StyledView {
-    let columns: [TableColumn] = [
-      TableColumn(id: "seq", title: "#", width: 62, alignment: .end, isSortable: true),
-      TableColumn(id: "sub", title: "SUB", width: 52, alignment: .center, isSortable: true),
-      TableColumn(id: "state", title: "STATE", width: 60, alignment: .center, isSortable: true),
-      TableColumn(id: "msg", title: "EVENT", width: .auto, alignment: .start),
-      TableColumn(id: "dur", title: "TIME", width: 58, alignment: .end, isSortable: true),
+    let columns: [VirtualizedTableColumn] = [
+      VirtualizedTableColumn(id: "seq", title: "#", width: 62, alignment: .end, isSortable: true),
+      VirtualizedTableColumn(
+        id: "sub", title: "SUB", width: 52, alignment: .center, isSortable: true
+      ),
+      VirtualizedTableColumn(
+        id: "state", title: "STATE", width: 60, alignment: .center, isSortable: true
+      ),
+      VirtualizedTableColumn(id: "msg", title: "EVENT", width: .auto, alignment: .start),
+      VirtualizedTableColumn(
+        id: "dur", title: "TIME", width: 58, alignment: .end, isSortable: true
+      ),
     ]
     let currentSort = model.eventSort
 
@@ -331,7 +337,7 @@ extension StudioPanes {
   @AppActor
   private static func eventCell(
     rowIndex: Int,
-    column: TableColumn,
+    column: VirtualizedTableColumn,
     sort: TableSort,
     theme: Theme
   ) -> StyledView {

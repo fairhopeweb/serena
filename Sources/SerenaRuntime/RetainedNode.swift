@@ -38,13 +38,6 @@ public struct NodeID:
   }
 }
 
-/// Optional gradient fill attached to a `NodeVisual`.
-@frozen
-public enum NodeGradient: BitwiseCopyable, Sendable, Equatable, Hashable {
-  case vertical(top: Color, bottom: Color)
-  case radial(inner: Color, outer: Color)
-}
-
 /// Visual appearance and lock-free 120 Hz `Live<T>` bindings for a retained node.
 public struct NodeVisual: Sendable, Equatable {
   public var background: Color
@@ -88,6 +81,41 @@ public struct NodeVisual: Sendable, Equatable {
   public var allowsHitTesting: Bool
   public var isVisuallyHidden: Bool
   public var contentShapeRect: Bool
+  public var scale: SIMD2<Float> {
+    didSet {
+      let x = scale.x.isFinite ? scale.x : 1.0
+      let y = scale.y.isFinite ? scale.y : 1.0
+      if scale.x != x || scale.y != y {
+        scale = SIMD2(x, y)
+      }
+    }
+  }
+  public var scaleAnchor: SIMD2<Float> {
+    didSet {
+      let x = scaleAnchor.x.isFinite ? scaleAnchor.x : 0.5
+      let y = scaleAnchor.y.isFinite ? scaleAnchor.y : 0.5
+      if scaleAnchor.x != x || scaleAnchor.y != y {
+        scaleAnchor = SIMD2(x, y)
+      }
+    }
+  }
+  public var rotationRadians: Float {
+    didSet {
+      if !rotationRadians.isFinite || rotationRadians == 0.0 {
+        rotationRadians = 0.0
+      }
+    }
+  }
+  public var rotationAnchor: SIMD2<Float> {
+    didSet {
+      let x = rotationAnchor.x.isFinite ? rotationAnchor.x : 0.5
+      let y = rotationAnchor.y.isFinite ? rotationAnchor.y : 0.5
+      if rotationAnchor.x != x || rotationAnchor.y != y {
+        rotationAnchor = SIMD2(x, y)
+      }
+    }
+  }
+  public var clipShapePrimitives: [CanvasPrimitive]
 
   public static let empty = Self()
 
@@ -116,35 +144,27 @@ public struct NodeVisual: Sendable, Equatable {
     offset: SIMD2<Float> = .zero,
     allowsHitTesting: Bool = true,
     isVisuallyHidden: Bool = false,
-    contentShapeRect: Bool = false
+    contentShapeRect: Bool = false,
+    scale: SIMD2<Float> = SIMD2(1.0, 1.0),
+    scaleAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
+    rotationRadians: Float = 0.0,
+    rotationAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
+    clipShapePrimitives: [CanvasPrimitive] = []
   ) {
     self.background = background
     self.gradient = gradient
     self.image = image
     self.borderColor = borderColor
     self.borderWidth = borderWidth.isFinite ? max(borderWidth, 0) : 0
-    self.cornerRadii = SIMD4(
-      cornerRadii.x.isFinite ? cornerRadii.x : 0,
-      cornerRadii.y.isFinite ? cornerRadii.y : 0,
-      cornerRadii.z.isFinite ? cornerRadii.z : 0,
-      cornerRadii.w.isFinite ? cornerRadii.w : 0
-    )
+    self.cornerRadii = Self.sanitizeFinite4(cornerRadii)
     self.shadowColor = shadowColor
     self.shadowSigma = shadowSigma.isFinite ? max(shadowSigma, 0) : 0
-    self.shadowOffset = SIMD2(
-      shadowOffset.x.isFinite ? shadowOffset.x : 0,
-      shadowOffset.y.isFinite ? shadowOffset.y : 0
-    )
+    self.shadowOffset = Self.sanitizeFinite2(shadowOffset, fallback: 0)
     self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 1
     self.backdropBlurSigma = backdropBlurSigma.isFinite ? max(backdropBlurSigma, 0) : 0
     self.layerBlurSigma = layerBlurSigma.isFinite ? max(layerBlurSigma, 0) : 0
     self.clipToBounds = clipToBounds
-    self.clipFade = SIMD4(
-      clipFade.x.isFinite ? max(clipFade.x, 0) : 0,
-      clipFade.y.isFinite ? max(clipFade.y, 0) : 0,
-      clipFade.z.isFinite ? max(clipFade.z, 0) : 0,
-      clipFade.w.isFinite ? max(clipFade.w, 0) : 0
-    )
+    self.clipFade = Self.sanitizeNonNegative4(clipFade)
     self.layerIsolation = layerIsolation
     self.liveBackground = liveBackground
     self.liveOpacity = liveOpacity
@@ -152,13 +172,38 @@ public struct NodeVisual: Sendable, Equatable {
     self.canvasPrimitives = canvasPrimitives
     self.zIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
     self.stickyPin = stickyPin
-    self.offset = SIMD2(
-      offset.x.isFinite ? offset.x : 0,
-      offset.y.isFinite ? offset.y : 0
-    )
+    self.offset = Self.sanitizeFinite2(offset, fallback: 0)
     self.allowsHitTesting = allowsHitTesting
     self.isVisuallyHidden = isVisuallyHidden
     self.contentShapeRect = contentShapeRect
+    self.scale = Self.sanitizeFinite2(scale, fallback: 1.0)
+    self.scaleAnchor = Self.sanitizeFinite2(scaleAnchor, fallback: 0.5)
+    self.rotationRadians =
+      (rotationRadians.isFinite && rotationRadians != 0.0) ? rotationRadians : 0.0
+    self.rotationAnchor = Self.sanitizeFinite2(rotationAnchor, fallback: 0.5)
+    self.clipShapePrimitives = clipShapePrimitives
+  }
+
+  private static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
+    SIMD2(v.x.isFinite ? v.x : fallback, v.y.isFinite ? v.y : fallback)
+  }
+
+  private static func sanitizeFinite4(_ v: SIMD4<Float>) -> SIMD4<Float> {
+    SIMD4(
+      v.x.isFinite ? v.x : 0,
+      v.y.isFinite ? v.y : 0,
+      v.z.isFinite ? v.z : 0,
+      v.w.isFinite ? v.w : 0
+    )
+  }
+
+  private static func sanitizeNonNegative4(_ v: SIMD4<Float>) -> SIMD4<Float> {
+    SIMD4(
+      v.x.isFinite ? max(v.x, 0) : 0,
+      v.y.isFinite ? max(v.y, 0) : 0,
+      v.z.isFinite ? max(v.z, 0) : 0,
+      v.w.isFinite ? max(v.w, 0) : 0
+    )
   }
 
   /// Combined finite static `offset` + `liveOffset` translation in logical points.
@@ -212,6 +257,11 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.allowsHitTesting == rhs.allowsHitTesting
       && lhs.isVisuallyHidden == rhs.isVisuallyHidden
       && lhs.contentShapeRect == rhs.contentShapeRect
+      && lhs.scale == rhs.scale
+      && lhs.scaleAnchor == rhs.scaleAnchor
+      && lhs.rotationRadians == rhs.rotationRadians
+      && lhs.rotationAnchor == rhs.rotationAnchor
+      && lhs.clipShapePrimitives == rhs.clipShapePrimitives
   }
 }
 
@@ -236,6 +286,7 @@ public struct NodeDescriptor: Sendable {
   public var gridRows: [GridTrack]
   public var provenance: SourceProvenance
   public var children: [NodeDescriptor]
+  public var maskDescriptor: [NodeDescriptor]
 
   public init(
     id: NodeID,
@@ -257,6 +308,7 @@ public struct NodeDescriptor: Sendable {
     gridRows: [GridTrack] = [],
     provenance: SourceProvenance? = nil,
     children: [NodeDescriptor] = [],
+    maskDescriptor: [NodeDescriptor] = [],
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -284,6 +336,7 @@ public struct NodeDescriptor: Sendable {
     self.provenance =
       provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
     self.children = children
+    self.maskDescriptor = maskDescriptor
   }
 }
 
@@ -297,6 +350,8 @@ public struct HitEntry: Sendable, Equatable {
   public var clipRect: LayoutRect
   public var instanceRange: Range<Int>
   public var provenance: SourceProvenance
+  public var transform: HitTransform
+  public var ancestorClips: [HitClip]
 
   public init(
     nodeID: NodeID,
@@ -306,7 +361,9 @@ public struct HitEntry: Sendable, Equatable {
     rect: LayoutRect,
     clipRect: LayoutRect,
     instanceRange: Range<Int>,
-    provenance: SourceProvenance
+    provenance: SourceProvenance,
+    transform: HitTransform = .identity,
+    ancestorClips: [HitClip] = []
   ) {
     self.nodeID = nodeID
     self.key = key
@@ -316,14 +373,47 @@ public struct HitEntry: Sendable, Equatable {
     self.clipRect = clipRect
     self.instanceRange = instanceRange
     self.provenance = provenance
+    self.transform = transform
+    self.ancestorClips = ancestorClips
   }
 
-  /// Returns `true` when `point` (in logical points) falls within both `rect` and `clipRect`.
+  /// Returns `true` when `point` (in viewport logical points) falls within this node's
+  /// inverse-transformed `rect`, `clipRect`, and every enclosing ancestor clip.
   public func contains(_ point: SIMD2<Float>) -> Bool {
     guard point.x.isFinite && point.y.isFinite else {
       return false
     }
-    return Self.rectContains(rect, point: point) && Self.rectContains(clipRect, point: point)
+    if transform.isIdentity && ancestorClips.isEmpty {
+      return Self.rectContains(rect, point: point) && Self.rectContains(clipRect, point: point)
+    }
+    for ancestor in ancestorClips {
+      let ancPoint: SIMD2<Float>
+      if ancestor.transform.isIdentity {
+        ancPoint = point
+      } else if let inv = ancestor.transform.inverse {
+        ancPoint = inv.apply(to: point)
+      } else {
+        return false
+      }
+      guard ancPoint.x.isFinite && ancPoint.y.isFinite,
+        Self.rectContains(ancestor.rect, point: ancPoint)
+      else {
+        return false
+      }
+    }
+    let localPoint: SIMD2<Float>
+    if transform.isIdentity {
+      localPoint = point
+    } else if let inv = transform.inverse {
+      localPoint = inv.apply(to: point)
+    } else {
+      return false
+    }
+    guard localPoint.x.isFinite && localPoint.y.isFinite else {
+      return false
+    }
+    return Self.rectContains(rect, point: localPoint)
+      && Self.rectContains(clipRect, point: localPoint)
   }
 
   private static func rectContains(_ r: LayoutRect, point: SIMD2<Float>) -> Bool {

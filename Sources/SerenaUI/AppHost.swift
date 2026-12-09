@@ -66,6 +66,7 @@ public final class SerenaAppHost<Root: View> {
   internal var textSelectionDragState: TextSelectionDragState = .idle
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
+  internal let gestureHost = GestureHostState()
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
 
@@ -174,7 +175,19 @@ public final class SerenaAppHost<Root: View> {
   /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
   /// or clearing pending `needsCommit` state.
   package func lowerDescriptor() -> NodeDescriptor {
-    evaluateAndLowerRoot(commitMode: false).node.descriptor
+    let pending = subtreeCache.tracker.peekPendingTransactions()
+    var descriptor = evaluateAndLowerRoot(
+      commitMode: false,
+      slotTransactions: pending.bySlot
+    ).node.descriptor
+    if let tx = AnimationTransaction.current ?? pending.root {
+      AnimationTransactionApplier.stamp(
+        tx,
+        reducedMotion: environment.reducedMotion,
+        onto: &descriptor
+      )
+    }
+    return descriptor
   }
 
   /// Synchronously evaluates `root` (reusing clean SE-0506 `ObservedSubtree` caches), computes
@@ -189,8 +202,11 @@ public final class SerenaAppHost<Root: View> {
     }
     let loweredFocus = focusState.focusedNodeID
     let loweredPressed = activePressedNodeID
-    let loweredResult = evaluateAndLowerRoot(commitMode: true)
-    let loweredRoot = loweredResult.node
+    let pendingTx = subtreeCache.tracker.consumePendingTransactions()
+    let (loweredRoot, loweredResult) = lowerForCommit(
+      pendingRoot: pendingTx.root,
+      slotTransactions: pendingTx.bySlot
+    )
 
     actionsByNodeID.removeAll(keepingCapacity: true)
     keyToNodeID.removeAll(keepingCapacity: true)
@@ -201,13 +217,15 @@ public final class SerenaAppHost<Root: View> {
     geometryReaderReportsByNodeID.removeAll(keepingCapacity: true)
     orderedGeometryObservers.removeAll(keepingCapacity: true)
     var liveNodeIDs: Set<NodeID> = []
+    var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
     collectTables(from: loweredRoot, liveNodeIDs: &liveNodeIDs)
+    collectGestureAndInteractionTables(from: loweredRoot, matchedEntries: &matchedEntries)
+    gestureHost.coordinateSpaceNodeIDs = loweredResult.coordinateSpaces
+    subtreeCache.previouslyMountedNodeIDs = liveNodeIDs
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
-    pruneStaleHoveredNodes(keeping: liveNodeIDs)
-    pruneStalePointerCapture(keeping: liveNodeIDs)
-    pruneStaleScrollState(keeping: liveNodeIDs)
-    pruneStaleTextSelectionDrag(keeping: liveNodeIDs)
+    pruneStaleHostInteractionState(keeping: liveNodeIDs)
+    gestureHost.prune(keeping: liveNodeIDs, actions: actionsByNodeID)
     tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in
       liveNodeIDs.contains(id)
         && actionsByNodeID[id]?.multiTap != nil
@@ -241,6 +259,7 @@ public final class SerenaAppHost<Root: View> {
       subtreeCache.tracker.markRootDirty()
     }
     reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcileMatchedGeometryAfterCommit(entries: matchedEntries)
     reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
     reconcilePreferenceChangesAfterCommit(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
@@ -361,7 +380,27 @@ extension SerenaAppHost {
     }
   }
 
-  private func evaluateAndLowerRoot(commitMode: Bool) -> LoweredRootResult {
+  private func lowerForCommit(
+    pendingRoot: AnimationTransaction?,
+    slotTransactions: [Int: AnimationTransaction]
+  ) -> (LoweredNode, LoweredRootResult) {
+    let activeTransaction = AnimationTransaction.current ?? pendingRoot
+    let result = evaluateAndLowerRoot(commitMode: true, slotTransactions: slotTransactions)
+    var node = result.node
+    if let activeTransaction {
+      AnimationTransactionApplier.stamp(
+        activeTransaction,
+        reducedMotion: environment.reducedMotion,
+        onto: &node.descriptor
+      )
+    }
+    return (node, result)
+  }
+
+  private func evaluateAndLowerRoot(
+    commitMode: Bool,
+    slotTransactions: [Int: AnimationTransaction] = [:]
+  ) -> LoweredRootResult {
     let sessionRef = session
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
@@ -371,7 +410,8 @@ extension SerenaAppHost {
       cache: subtreeCache,
       isCommit: commitMode,
       accessRecorder: recorder,
-      layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) }
+      layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) },
+      activeSlotTransactions: slotTransactions
     )
     let lowered: [LoweredNode]
     if commitMode {
@@ -404,7 +444,8 @@ extension SerenaAppHost {
       preferenceObservers: lowering.collectedPreferenceObservers,
       visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
       presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
-      postCommitCallbacks: lowering.collectedPostCommitCallbacks
+      postCommitCallbacks: lowering.collectedPostCommitCallbacks,
+      coordinateSpaces: lowering.collectedCoordinateSpaces
     )
   }
 
@@ -438,57 +479,12 @@ extension SerenaAppHost {
       if !node.geometryChangeObservers.isEmpty {
         orderedGeometryObservers.append((nodeID: id, observers: node.geometryChangeObservers))
       }
+      for maskNode in node.maskNodes.reversed() {
+        stack.append(maskNode)
+      }
       for child in node.children.reversed() {
         stack.append(child)
       }
-    }
-  }
-
-  private func pruneStaleHoveredNodes(keeping liveNodeIDs: Set<NodeID>) {
-    hoveredNodeIDs = hoveredNodeIDs.filter { id in
-      liveNodeIDs.contains(id) && actionsByNodeID[id]?.onHover != nil
-        && actionsByNodeID[id]?.disabled != true
-    }
-    lastHoverHitNodeIDs = lastHoverHitNodeIDs.filter { liveNodeIDs.contains($0) }
-  }
-
-  private func pruneStalePointerCapture(keeping liveNodeIDs: Set<NodeID>) {
-    guard let captured = activePointerCaptureNodeID else {
-      return
-    }
-    if !liveNodeIDs.contains(captured) || actionsByNodeID[captured]?.onPointer == nil
-      || actionsByNodeID[captured]?.disabled == true
-    {
-      activePointerCaptureNodeID = nil
-    }
-  }
-
-  private func pruneStaleScrollState(keeping liveNodeIDs: Set<NodeID>) {
-    if let captured = activeScrollGestureNodeID,
-      !liveNodeIDs.contains(captured) || actionsByNodeID[captured]?.scrollEnabled != true
-        || actionsByNodeID[captured]?.disabled == true
-    {
-      activeScrollGestureNodeID = nil
-    }
-    lastVirtualSyncTargetByNodeID = lastVirtualSyncTargetByNodeID.filter { nodeID, target in
-      guard liveNodeIDs.contains(nodeID),
-        let record = actionsByNodeID[nodeID],
-        record.onVirtualScroll != nil
-      else {
-        return false
-      }
-      return abs(record.virtualScrollBaseOffset - target) <= 1.0
-    }
-  }
-
-  private func pruneStaleTextSelectionDrag(keeping liveNodeIDs: Set<NodeID>) {
-    guard case .active(let fieldNodeID, _, _, _) = textSelectionDragState else {
-      return
-    }
-    if !liveNodeIDs.contains(fieldNodeID) || actionsByNodeID[fieldNodeID]?.textEditBinding == nil
-      || actionsByNodeID[fieldNodeID]?.disabled == true
-    {
-      textSelectionDragState = .idle
     }
   }
 

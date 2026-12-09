@@ -316,6 +316,7 @@ extension LoweringSession {
       patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
         || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
         || patch.onIncrement != nil || patch.onDecrement != nil
+        || !patch.gestures.isEmpty || patch.draggable != nil || patch.dropDestination != nil
     else { return patch }
     var wrapped = patch
     if let onPress = patch.onPress { wrapped.onPress = { layer.withCurrent { onPress() } } }
@@ -340,6 +341,15 @@ extension LoweringSession {
     }
     if let onDecrement = patch.onDecrement {
       wrapped.onDecrement = { layer.withCurrent { onDecrement() } }
+    }
+    if !patch.gestures.isEmpty {
+      wrapped.gestures = patch.gestures.map { $0.scoped(with: layer) }
+    }
+    if let draggable = patch.draggable {
+      wrapped.draggable = draggable.scoped(with: layer)
+    }
+    if let dropDestination = patch.dropDestination {
+      wrapped.dropDestination = dropDestination.scoped(with: layer)
     }
     return wrapped
   }

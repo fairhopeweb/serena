@@ -42,8 +42,20 @@ extension WebGPURenderer {
           targetID: targetID, width: texW, height: texH)
         if isFresh { freshLayerScopes.insert(scope.index) }
         var comp = allInstances[scope.beginIndex]
-        comp.rect = rect
-        comp.uv = .zero
+        if scope.isScaled, let scaleInfo = LayerPlanner.decodeLayerScale(comp) {
+          let scaled = LayerPlanner.scaledLayerRect(
+            src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
+          comp.rect = scaled.dst
+          comp.uv = SIMD4(
+            scaled.flipX ? -1.0 : 0.0,
+            scaled.flipY ? -1.0 : 0.0,
+            rect.z,
+            rect.w
+          )
+        } else {
+          comp.rect = rect
+          comp.uv = .zero
+        }
         let compIndex = allInstances.count
         allInstances.append(comp)
         compositeIndices[scope.index] = compIndex
@@ -70,15 +82,33 @@ extension WebGPURenderer {
     viewportHeight: Int,
     maxDim: Int
   ) -> SIMD4<Float> {
-    if scope.blurSigma > 0.05 || scope.isTurned {
+    if scope.blurSigma > 0.05 || scope.isTurned || scope.isScaled {
       let begin = instances[scope.beginIndex]
       let childStart = min(scope.beginIndex + 1, scope.endIndex)
       var edges = LayerPlanner.initialEdges(for: begin)
+      if scope.blurSigma <= 0.05 && plannedRect.z > 0.0 && plannedRect.w > 0.0 {
+        edges = LayerPlanner.unionEdges(
+          edges,
+          SIMD4(
+            plannedRect.x, plannedRect.y,
+            plannedRect.x + plannedRect.z, plannedRect.y + plannedRect.w)
+        )
+      }
+      var dstInSkipDepth = 0
       for idx in childStart..<scope.endIndex {
         let child = instances[idx]
-        if let kind = PinnedSpanPlanner.decodeKind(child),
-          let b = LayerPlanner.primitiveEdges(child, kind: kind)
-        {
+        guard let kind = PinnedSpanPlanner.decodeKind(child) else { continue }
+        if kind == .layer {
+          if dstInSkipDepth > 0 || child.params.x == 2.0 {
+            dstInSkipDepth += 1
+            continue
+          }
+        } else if kind == .layerEnd {
+          if dstInSkipDepth > 0 { dstInSkipDepth -= 1 }
+          continue
+        }
+        if dstInSkipDepth > 0 { continue }
+        if let b = LayerPlanner.primitiveEdges(child, kind: kind) {
           edges = LayerPlanner.unionEdges(edges, b)
         }
       }
@@ -93,8 +123,10 @@ extension WebGPURenderer {
     }
     let ox = plannedRect.x.rounded(.down)
     let oy = plannedRect.y.rounded(.down)
-    let x1 = min((plannedRect.x + plannedRect.z).rounded(.up), Float(viewportWidth))
-    let y1 = min((plannedRect.y + plannedRect.w).rounded(.up), Float(viewportHeight))
+    let rawX1 = (plannedRect.x + plannedRect.z).rounded(.up)
+    let rawY1 = (plannedRect.y + plannedRect.w).rounded(.up)
+    let x1 = scope.parentIndex == nil ? min(rawX1, Float(viewportWidth)) : rawX1
+    let y1 = scope.parentIndex == nil ? min(rawY1, Float(viewportHeight)) : rawY1
     let w = Float(clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
     let h = Float(clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
     return SIMD4(ox, oy, w, h)
@@ -353,8 +385,8 @@ extension WebGPURenderer {
       {
         try drawLayerComposite(
           pass: pass, compositeInstanceIndex: compIdx, layerTexture: layerTex,
-          projectionSlice: projectionSlice, additive: additive, frame: frame,
-          ephemeralBindGroups: &ephemeralBindGroups
+          projectionSlice: projectionSlice, additive: additive, isDstIn: scope.isDstIn,
+          frame: frame, ephemeralBindGroups: &ephemeralBindGroups
         )
       }
       return min(scope.endIndex + 1, hi)
@@ -431,6 +463,7 @@ extension WebGPURenderer {
     layerTexture: OwnedGPUTexture,
     projectionSlice: UniformSlice,
     additive: Bool,
+    isDstIn: Bool,
     frame: FrameRenderContext,
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
@@ -444,7 +477,7 @@ extension WebGPURenderer {
       projectionSlice: projectionSlice
     )
     ephemeralBindGroups.append(bg)
-    let blendMode: WebGPUBlendMode = additive ? .additive : .sourceOver
+    let blendMode: WebGPUBlendMode = isDstIn ? .dstIn : (additive ? .additive : .sourceOver)
     let pipe = try pipelines.uberPipeline(
       variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
     let instBufSize = UInt64(frame.instanceBuffer.size)

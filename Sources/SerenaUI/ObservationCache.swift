@@ -4,6 +4,7 @@ import SerenaEdit
 package import SerenaHost
 package import SerenaLayout
 package import SerenaRuntime
+import SerenaText
 import Synchronization
 
 /// Thread-safe, `Mutex`-backed compact dirty bitset and generation fence for SE-0506
@@ -19,6 +20,8 @@ internal final class SubtreeDirtyTracker: Sendable {
     var invalidationCount: UInt64 = 0
     var externalInvalidationEpoch: UInt64 = 0
     var onDirty: (@Sendable () -> Void)?
+    var pendingRootTransaction: AnimationTransaction?
+    var pendingSlotTransactions: [Int: AnimationTransaction] = [:]
   }
 
   private let state = Mutex(State())
@@ -106,6 +109,10 @@ internal final class SubtreeDirtyTracker: Sendable {
       current.rootDirty = true
       current.invalidationCount &+= 1
       current.externalInvalidationEpoch &+= 1
+      if let tx = AnimationTransaction.current {
+        current.pendingSlotTransactions[slot] = tx
+        current.pendingRootTransaction = tx
+      }
       return current.onDirty
     }
     handler?()
@@ -164,6 +171,7 @@ internal final class SubtreeDirtyTracker: Sendable {
       current.parents[slot] = nil
       current.dirtyWords[wordIndex] &= ~mask
       current.activeWords[wordIndex] &= ~mask
+      current.pendingSlotTransactions.removeValue(forKey: slot)
       current.freeSlots.append(slot)
     }
   }
@@ -176,6 +184,9 @@ internal final class SubtreeDirtyTracker: Sendable {
       }
       current.rootDirty = true
       current.externalInvalidationEpoch &+= 1
+      if let tx = AnimationTransaction.current {
+        current.pendingRootTransaction = tx
+      }
       return current.onDirty
     }
     handler?()
@@ -186,9 +197,31 @@ internal final class SubtreeDirtyTracker: Sendable {
       current.rootDirty = true
       current.invalidationCount &+= 1
       current.externalInvalidationEpoch &+= 1
+      if let tx = AnimationTransaction.current {
+        current.pendingRootTransaction = tx
+      }
       return current.onDirty
     }
     handler?()
+  }
+
+  internal func peekPendingTransactions() -> (
+    root: AnimationTransaction?,
+    bySlot: [Int: AnimationTransaction]
+  ) {
+    state.withLock { ($0.pendingRootTransaction, $0.pendingSlotTransactions) }
+  }
+
+  internal func consumePendingTransactions() -> (
+    root: AnimationTransaction?,
+    bySlot: [Int: AnimationTransaction]
+  ) {
+    state.withLock { current in
+      let result = (current.pendingRootTransaction, current.pendingSlotTransactions)
+      current.pendingRootTransaction = nil
+      current.pendingSlotTransactions.removeAll(keepingCapacity: true)
+      return result
+    }
   }
 
   internal func restoreRootDirty() {
@@ -281,11 +314,50 @@ package struct ActionRecord {
   package var onDecrement: (@AppActor () -> Void)?
   package var onContextMenu: (@AppActor () -> Void)?
   package var multiTap: MultiTapHandler?
+  package var interactionExtras: ActionInteractionExtras?
   internal var textFieldBinding: TextFieldBinding?
   internal var textContentNodeID: NodeID?
   internal var onVirtualScroll: (@AppActor (Float) -> Void)?
   internal var virtualScrollRowHeight: Double = 0.0
   internal var virtualScrollBaseOffset: Double = 0.0
+
+  package var gestures: [GestureAttachment] {
+    get { interactionExtras?.gestures ?? [] }
+    set { ensureExtras().gestures = newValue }
+  }
+
+  package var keyboardShortcut: KeyboardShortcut? {
+    get { interactionExtras?.keyboardShortcut }
+    set { ensureExtras().keyboardShortcut = newValue }
+  }
+
+  package var draggable: DraggableSpec? {
+    get { interactionExtras?.draggable }
+    set { ensureExtras().draggable = newValue }
+  }
+
+  package var dropDestination: DropDestinationSpec? {
+    get { interactionExtras?.dropDestination }
+    set { ensureExtras().dropDestination = newValue }
+  }
+
+  package var reorderItem: ReorderItemSpec? {
+    get { interactionExtras?.reorderItem }
+    set { ensureExtras().reorderItem = newValue }
+  }
+
+  private mutating func ensureExtras() -> ActionInteractionExtras {
+    if var existing = interactionExtras {
+      if !isKnownUniquelyReferenced(&existing) {
+        existing = existing.copy()
+        interactionExtras = existing
+      }
+      return existing
+    }
+    let created = ActionInteractionExtras()
+    interactionExtras = created
+    return created
+  }
 
   internal var textEditBinding: TextEditBinding? {
     get { textFieldBinding?.editBinding }
@@ -333,7 +405,36 @@ internal struct LoweredNode {
   var geometryReaderReport: GeometryReaderReport?
   var geometryChangeObservers: [GeometryChangeObserver] = []
   var selectionTag: AnyHashable?
+  var extras: LoweredNodeExtras?
   var children: [LoweredNode]
+
+  var maskNodes: [LoweredNode] {
+    get { extras?.maskNodes ?? [] }
+    set { ensureExtras().maskNodes = newValue }
+  }
+
+  var matchedGeometry: MatchedGeometrySpec? {
+    get { extras?.matchedGeometry }
+    set { ensureExtras().matchedGeometry = newValue }
+  }
+
+  var reorderContainer: ReorderContainerSpec? {
+    get { extras?.reorderContainer }
+    set { ensureExtras().reorderContainer = newValue }
+  }
+
+  private mutating func ensureExtras() -> LoweredNodeExtras {
+    if var existing = extras {
+      if !isKnownUniquelyReferenced(&existing) {
+        existing = existing.copy()
+        extras = existing
+      }
+      return existing
+    }
+    let created = LoweredNodeExtras()
+    extras = created
+    return created
+  }
 }
 
 /// Cached evaluation result for one `ObservedSubtree` boundary.
@@ -365,6 +466,16 @@ internal final class SubtreeCacheStore {
   internal var retainedPickerMenuStates: [NodeID: PickerMenuState] = [:]
   internal var previousFocusedNodeID: SemanticNodeID?
   internal var previousPressedNodeID: NodeID?
+  internal var previouslyMountedNodeIDs: Set<NodeID> = []
+  internal var matchedGeometrySourceRects: [MatchedGeometryKey: LayoutRect] = [:]
+  private var canvasTextSystem: TextSystem?
+
+  internal func measureCanvasText(_ text: String, style: TextStyle) -> SIMD2<Float> {
+    if canvasTextSystem == nil {
+      canvasTextSystem = TextSystem()
+    }
+    return canvasTextSystem?.measure(text: text, style: style, maxWidth: nil) ?? .zero
+  }
 
   internal func invalidateAll() {
     tracker.markAllDirty()

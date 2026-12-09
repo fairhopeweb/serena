@@ -141,7 +141,7 @@ private struct ShapesAndCanvasGPUView: View {
           .stroke(.white, lineWidth: 2)
           .frame(width: 44, height: 44)
           .id("shape-rrect")
-        ContinuousRoundedRectangle(cornerRadius: 12)
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
           .fill(Color(red: 0, green: 0, blue: 1, alpha: 1))
           .frame(width: 44, height: 44)
           .id("shape-squircle")
@@ -154,7 +154,7 @@ private struct ShapesAndCanvasGPUView: View {
           .frame(width: 64, height: 32)
           .id("shape-capsule")
       }
-      Canvas(width: 260, height: 110) { ctx, size in
+      Canvas { ctx, size in
         let bars: [Float] = [0.35, 0.75, 0.55, 0.9]
         for (i, h) in bars.enumerated() {
           let barH = h * (size.y - 20)
@@ -178,6 +178,7 @@ private struct ShapesAndCanvasGPUView: View {
           color: Color(red: 0.9, green: 0.02, blue: 0.8, alpha: 1)
         )
       }
+      .frame(width: 260, height: 110)
       .id("gpu-canvas")
     }
     .padding(12)
@@ -514,7 +515,7 @@ extension SerenaUIPhase11ControlsTests {
     if case .rect(_, _, _, _, _, let radii) = squircleDesc.visual.canvasPrimitives[0] {
       #expect(radii == SIMD4(repeating: -12))
     } else {
-      Issue.record("Expected .rect primitive for ContinuousRoundedRectangle")
+      Issue.record("Expected .rect primitive for continuous RoundedRectangle")
     }
 
     let fb = await host.pipeline.framebuffer()

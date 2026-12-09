@@ -6,6 +6,7 @@ internal enum WebGPUBlendMode: UInt8, Hashable, Sendable {
   case additive = 1
   case dualSourceLCD = 2
   case none = 3
+  case dstIn = 4
 }
 
 internal struct UberPipelineKey: Hashable, Sendable {
@@ -161,7 +162,9 @@ internal final class WebGPUPipelineCache {
       unsafe procs.samplerRelease(linearSampler.opaque)
     }
   }
+}
 
+extension WebGPUPipelineCache {
   /// Compiles every WGSL shader variant through real Naga inside validation error scopes.
   func validateAllWGSLShaders() throws(SerenaGPUError) -> [String] {
     var shaders: [(String, String)] = [

@@ -92,6 +92,12 @@ extension ShadersWGSL {
         lo = max(lo, i.rect.xy + i.uv.xy);
         hi = max(min(hi, i.rect.xy + vec2<f32>(-i.uv.z, i.uv.w)), lo);
       }
+      let is_dst_in_layer = kind > 7.5 && kind < 8.5 && i.params.x == 2.0;
+      if (is_dst_in_layer) {
+        let target_size = select(g.viewport, projection.zw, projection.z > 0.0);
+        lo = projection.xy;
+        hi = projection.xy + target_size;
+      }
       let p = select(lo, hi, corner > vec2<f32>(0.5));
       var screen = p;
       if (kind > 1.5 && kind < 2.5 && i.params.x != 0.0) {
@@ -101,7 +107,7 @@ extension ShadersWGSL {
         let s = sin(i.params.x);
         screen = center + vec2<f32>(c * q.x - s * q.y, s * q.x + c * q.y);
       }
-      if (kind > 7.5 && kind < 8.5 && i.border.y != 0.0) {
+      if (kind > 7.5 && kind < 8.5 && !is_dst_in_layer && i.border.y != 0.0) {
         let q = p - i.border.zw;
         let c = cos(i.border.y);
         let s = sin(i.border.y);

@@ -53,6 +53,7 @@ extension SerenaAppHost {
         }
         textSelectionDragState = .idle
         tapTrackerByNodeID.removeAll(keepingCapacity: true)
+        gestureHost.cancelAll(actions: actionsByNodeID)
         clearHoverState()
         stepFocus(.blur)
       }
@@ -66,6 +67,7 @@ extension SerenaAppHost {
       onFileDrop?(drop)
       notifyWakeNeeded()
     case .magnify(let magnify):
+      await handleMagnifyEvent(magnify, at: resolvedTime)
       onMagnify?(magnify)
       notifyWakeNeeded()
     }
@@ -259,9 +261,11 @@ extension SerenaAppHost {
 
     switch pointer.phase {
     case .down:
+      handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
       handlePointerDown(pointer, hits: activeHits)
       handlePointerCaptureDown(pointer, hits: activeHits)
     case .moved:
+      handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: false)
       _ = DragMachine.step(
         state: &dragState,
@@ -270,9 +274,11 @@ extension SerenaAppHost {
       )
       await handleTextFieldPointerMove(pointer, hits: activeHits)
     case .up:
+      handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       handlePointerUp(pointer, hits: activeHits, at: timestamp)
     case .cancelled:
+      handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       let prevPressed = activePressedNodeID
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
@@ -389,7 +395,8 @@ extension SerenaAppHost {
     markPressedSubtreeDirtyIfChanged(from: prevPressed)
     var clickedMultiTapNode: NodeID?
     effects.forEachEffect { effect in
-      guard case .clicked(let nodeID, _, let clickedButton) = effect,
+      guard !gestureHost.suppressChildPress,
+        case .clicked(let nodeID, _, let clickedButton) = effect,
         clickedButton == .primary,
         hits.contains(where: { $0.nodeID == nodeID }),
         isEffectivelyInteractive(SemanticNodeID(nodeID.rawValue)),

@@ -76,6 +76,7 @@ public enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashab
   case additive = 1
   case dualSourceLCD = 2
   case none = 3
+  case dstIn = 4
 }
 
 /// Active uber-shader specialization mode for `SerenaMetal`.
@@ -223,7 +224,9 @@ public struct MetalLayerScope: Sendable, Equatable {
   public let disposition: MetalLayerDisposition
   public let blurSigma: Float
   public let isAdditive: Bool
+  public let isDstIn: Bool
   public let isTurned: Bool
+  public let isScaled: Bool
 
   public var isCached: Bool { disposition.isCached }
 
@@ -236,7 +239,9 @@ public struct MetalLayerScope: Sendable, Equatable {
     disposition: MetalLayerDisposition,
     blurSigma: Float,
     isAdditive: Bool,
-    isTurned: Bool
+    isDstIn: Bool = false,
+    isTurned: Bool,
+    isScaled: Bool = false
   ) {
     self.index = index
     self.beginIndex = beginIndex
@@ -246,7 +251,9 @@ public struct MetalLayerScope: Sendable, Equatable {
     self.disposition = disposition
     self.blurSigma = blurSigma
     self.isAdditive = isAdditive
+    self.isDstIn = isDstIn
     self.isTurned = isTurned
+    self.isScaled = isScaled
   }
 }
 

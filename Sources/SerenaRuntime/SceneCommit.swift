@@ -45,6 +45,7 @@ public struct PresentedNodePayload: Sendable {
   public let nodeID: NodeID
   public let parentID: NodeID?
   public var childIDs: [NodeID]
+  public var maskChildIDs: [NodeID]
   public let key: String?
   public let role: String
   public let label: String?
@@ -56,6 +57,14 @@ public struct PresentedNodePayload: Sendable {
   public var resolvedImage: ResolvedNodeImage?
   /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
   public let textInstances: [GPUInstance]
+  /// Pre-emitted local glyph/decoration instances for `.text` in `visual.canvasPrimitives`.
+  public let canvasTextInstances: [Int: [GPUInstance]]
+  /// Atlas-resolved image placements for `.image` in `visual.canvasPrimitives`.
+  public var canvasResolvedImages: [Int: ResolvedNodeImage]
+  /// Pre-emitted local glyph/decoration instances for `.text` in `visual.clipShapePrimitives`.
+  public let clipShapeTextInstances: [Int: [GPUInstance]]
+  /// Atlas-resolved image placements for `.image` in `visual.clipShapePrimitives`.
+  public var clipShapeResolvedImages: [Int: ResolvedNodeImage]
   public let scrollSpec: ScrollSpec?
   public let provenance: SourceProvenance
 
@@ -63,6 +72,7 @@ public struct PresentedNodePayload: Sendable {
     nodeID: NodeID,
     parentID: NodeID?,
     childIDs: [NodeID],
+    maskChildIDs: [NodeID] = [],
     key: String?,
     role: String,
     label: String?,
@@ -71,12 +81,17 @@ public struct PresentedNodePayload: Sendable {
     visual: NodeVisual,
     resolvedImage: ResolvedNodeImage? = nil,
     textInstances: [GPUInstance],
+    canvasTextInstances: [Int: [GPUInstance]] = [:],
+    canvasResolvedImages: [Int: ResolvedNodeImage] = [:],
+    clipShapeTextInstances: [Int: [GPUInstance]] = [:],
+    clipShapeResolvedImages: [Int: ResolvedNodeImage] = [:],
     scrollSpec: ScrollSpec?,
     provenance: SourceProvenance
   ) {
     self.nodeID = nodeID
     self.parentID = parentID
     self.childIDs = childIDs
+    self.maskChildIDs = maskChildIDs
     self.key = key
     self.role = role
     self.label = label
@@ -85,6 +100,10 @@ public struct PresentedNodePayload: Sendable {
     self.visual = visual
     self.resolvedImage = resolvedImage
     self.textInstances = textInstances
+    self.canvasTextInstances = canvasTextInstances
+    self.canvasResolvedImages = canvasResolvedImages
+    self.clipShapeTextInstances = clipShapeTextInstances
+    self.clipShapeResolvedImages = clipShapeResolvedImages
     self.scrollSpec = scrollSpec
     self.provenance = provenance
   }

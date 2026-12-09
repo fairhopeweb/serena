@@ -181,6 +181,45 @@ public struct RGBA8Framebuffer: Sendable, Equatable {
     }
   }
 
+  /// Destination-in alpha mask blend (`dst = dst * clamp(alpha, 0, 1)`).
+  public mutating func blendDstIn(
+    x: Int,
+    y: Int,
+    alpha: Float,
+    srgbTarget: Bool = true
+  ) {
+    let a = alpha.isFinite ? min(max(alpha, 0.0), 1.0) : 0.0
+    let o = (y * width + x) * 4
+    if a <= 0.0 {
+      bytes[o] = 0
+      bytes[o + 1] = 0
+      bytes[o + 2] = 0
+      bytes[o + 3] = 0
+      return
+    }
+    if a >= 1.0 {
+      return
+    }
+    if srgbTarget {
+      let dst = SIMD4(
+        srgbByteToLinearTable[Int(bytes[o])],
+        srgbByteToLinearTable[Int(bytes[o + 1])],
+        srgbByteToLinearTable[Int(bytes[o + 2])],
+        Float(bytes[o + 3]) / 255.0
+      )
+      let encoded = Self.encodeSRGB(dst * a)
+      bytes[o] = encoded.r
+      bytes[o + 1] = encoded.g
+      bytes[o + 2] = encoded.b
+      bytes[o + 3] = encoded.a
+    } else {
+      bytes[o] = Self.quantize255(Float(bytes[o]) * a)
+      bytes[o + 1] = Self.quantize255(Float(bytes[o + 1]) * a)
+      bytes[o + 2] = Self.quantize255(Float(bytes[o + 2]) * a)
+      bytes[o + 3] = Self.quantize255(Float(bytes[o + 3]) * a)
+    }
+  }
+
   /// Extracts a cropped sub-rectangle clamped within `[0, width) × [0, height)`.
   public func cropped(x: Int, y: Int, width cropWidth: Int, height cropHeight: Int) -> Self {
     let x0 = min(max(x, 0), width)
@@ -320,6 +359,13 @@ public struct LinearFramebuffer: Sendable, Equatable {
     pixels[idx] = source + pixels[idx] * keep
   }
 
+  /// Destination-in alpha mask blend (`dst = dst * clamp(alpha, 0, 1)`).
+  @inlinable
+  public mutating func blendDstIn(x: Int, y: Int, alpha: Float) {
+    let a = alpha.isFinite ? min(max(alpha, 0.0), 1.0) : 0.0
+    pixels[y * width + x] *= a
+  }
+
   public func sampleBilinearUV(
     u: Float,
     v: Float,
@@ -393,7 +439,7 @@ public struct LinearFramebuffer: Sendable, Equatable {
   }
 }
 
-/// Exact pixel-diff oracle comparing two `RGBA8Framebuffer` images for differential GPU/CPU testing.
+/// Exact pixel-diff oracle comparing two `RGBA8Framebuffer` images for GPU/CPU parity testing.
 public struct PixelDiff: Sendable, Equatable {
   public let width: Int
   public let height: Int
@@ -462,7 +508,7 @@ public struct PixelDiff: Sendable, Equatable {
     )
   }
 
-  /// Generates a visual diff image: exact matches are black, mismatches amplified by `amplification`.
+  /// Generates a visual diff image: exact matches are black, mismatches scaled by `amplification`.
   public func diffImage(amplification: Int = 4) -> RGBA8Framebuffer {
     let scale = max(amplification, 1)
     var out = RGBA8Framebuffer(width: width, height: height, clear: .black)

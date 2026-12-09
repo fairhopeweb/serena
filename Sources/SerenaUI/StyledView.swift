@@ -85,9 +85,14 @@ public struct StyledView: PrimitiveView, ViewLowerable {
     let effective = overlayPatch.map { scopedPatch.merged(with: $0) } ?? scopedPatch
     let f = effective.assigned
     let wrapFrame = f.contains(.frameAlignment) && !(wrapped is EmptyView)
+    let needsCornerEnv =
+      f.contains(.cornerRadii)
+      || (f.contains(.padding) && !session.environment.storage.custom.isEmpty
+        && session.environment.containerCornerStyle.radii != .zero)
     let needsEnv =
       (f.contains(.disabled) && effective.disabled)
       || !f.isDisjoint(with: .textEnvironmentGroup)
+      || needsCornerEnv
     if !wrapFrame && !needsEnv {
       return session.lowerView(wrapped, path: path, overlayPatch: effective)
     }

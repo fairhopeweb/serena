@@ -49,7 +49,7 @@ private struct PrimitivesShapesRow: View {
         Text("Round").font(theme.typography.caption).foregroundStyle(theme.palette.foregroundMuted)
       }
       VStack(alignment: .center, spacing: 3) {
-        ContinuousRoundedRectangle(cornerRadius: 10)
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
           .fill(theme.palette.warning)
           .stroke(rim, lineWidth: 1)
           .frame(width: 44, height: 26)
@@ -98,7 +98,7 @@ struct PrimitivesCanvasCard: View {
           .foregroundStyle(palette.foregroundMuted)
       }
       .alignSelf(.stretch)
-      Canvas(height: 112) { ctx, size in
+      Canvas { ctx, size in
         Self.drawTelemetryChart(ctx: &ctx, size: size, scale: exposureScale, palette: palette)
       }
       .frame(width: .percent(1.0), height: .points(112))

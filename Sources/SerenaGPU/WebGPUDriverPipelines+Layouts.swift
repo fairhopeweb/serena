@@ -244,6 +244,19 @@ extension WebGPUPipelineCache {
           dstFactor: WGPUBlendFactor_One
         )
       )
+    case .dstIn:
+      return WGPUBlendState(
+        color: WGPUBlendComponent(
+          operation: WGPUBlendOperation_Add,
+          srcFactor: WGPUBlendFactor_Zero,
+          dstFactor: WGPUBlendFactor_SrcAlpha
+        ),
+        alpha: WGPUBlendComponent(
+          operation: WGPUBlendOperation_Add,
+          srcFactor: WGPUBlendFactor_Zero,
+          dstFactor: WGPUBlendFactor_SrcAlpha
+        )
+      )
     case .dualSourceLCD:
       return WGPUBlendState(
         color: WGPUBlendComponent(

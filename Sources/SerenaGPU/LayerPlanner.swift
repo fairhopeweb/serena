@@ -48,7 +48,7 @@ package struct LayerPlanner: ~Copyable {
     spare.reduce(0) { $0 + $1.bytes }
   }
 
-  /// Whether a layer clip can be applied via hardware scissor without isolating into an offscreen target.
+  /// Whether a layer clip can use hardware scissor without isolating into an offscreen target.
   package static func isScissorClip(_ clip: SIMD4<Float>, fade: SIMD4<UInt32>) -> Bool {
     if clip == GPUInstance.noClip { return true }
     guard fade == .zero else { return false }
@@ -153,7 +153,7 @@ package struct LayerPlanner: ~Copyable {
     guard isolate else { return }
     for idx in parsed.indices {
       let scope = parsed[idx]
-      guard !scope.hidden, scope.opacity > 0.0, let key = scope.cacheKey,
+      guard !scope.hidden, !scope.isDstIn, scope.opacity > 0.0, let key = scope.cacheKey,
         !hasIneligibleAncestor(of: scope, parsed: parsed, dispositions: dispositions)
       else {
         continue
@@ -181,7 +181,9 @@ package struct LayerPlanner: ~Copyable {
       dispositions[idx] = .cached(rect: rect, targetID: target.id, cache: keptKey)
     }
   }
+}
 
+extension LayerPlanner {
   private func hasIneligibleAncestor(
     of scope: ParsedLayerScope,
     parsed: [ParsedLayerScope],
@@ -191,6 +193,20 @@ package struct LayerPlanner: ~Copyable {
     while let p = parent {
       if parsed[p].hidden || parsed[p].opacity <= 0.0 { return true }
       if case .cached = dispositions[p] { return true }
+      parent = parsed[p].parentIndex
+    }
+    return false
+  }
+
+  private func hasTransformedAncestor(
+    of scope: ParsedLayerScope,
+    parsed: [ParsedLayerScope]
+  ) -> Bool {
+    var parent = scope.parentIndex
+    while let p = parent {
+      if parsed[p].isTurned || parsed[p].isScaled || parsed[p].blurSigma > 0.05 {
+        return true
+      }
       parent = parsed[p].parentIndex
     }
     return false
@@ -210,10 +226,12 @@ package struct LayerPlanner: ~Copyable {
       let scope = parsed[idx]
       let parentDisp = scope.parentIndex.map { dispositions[$0] }
       let parentAdditive = scope.parentIndex.map { parsed[$0].isAdditive } ?? false
+      let preserveParentBounds = hasTransformedAncestor(of: scope, parsed: parsed)
       let verdict = resolveScopeDisposition(
         scope: scope,
         parentDisp: parentDisp,
         parentAdditive: parentAdditive,
+        preserveParentBounds: preserveParentBounds,
         viewport: viewport,
         isolate: isolate,
         slotIndex: idx,
@@ -229,6 +247,7 @@ package struct LayerPlanner: ~Copyable {
     scope: ParsedLayerScope,
     parentDisp: LayerDisposition?,
     parentAdditive: Bool,
+    preserveParentBounds: Bool,
     viewport: SIMD2<Float>,
     isolate: Bool,
     slotIndex: Int,
@@ -236,22 +255,33 @@ package struct LayerPlanner: ~Copyable {
     activeCacheBytes: inout UInt64
   ) -> (disposition: LayerDisposition, target: LayerTargetDescriptor?) {
     let rect = Self.rectFromEdges(scope.edges)
-    if scope.hidden || scope.opacity <= 0.0 || rect.z <= 0.0 || rect.w <= 0.0
-      || isCoveredByParent(parentDisp)
-    {
+    if scope.hidden || isCoveredByParent(parentDisp) {
+      return (.skip, nil)
+    }
+    if !scope.isDstIn && (scope.opacity <= 0.0 || rect.z <= 0.0 || rect.w <= 0.0) {
       return (.skip, nil)
     }
     if !isolate { return (.inline, nil) }
     let wantsIsolation =
-      scope.cacheKey != nil || scope.opacity < 1.0 || scope.isAdditive || parentAdditive
+      scope.cacheKey != nil || scope.opacity < 1.0 || scope.isAdditive || scope.isDstIn
+      || scope.hasDstInChild || parentAdditive
       || scope.blurSigma > 0.05 || scope.fade.w != 0
-      || !Self.isScissorClip(scope.clip, fade: scope.fade) || scope.isTurned || scope.hasHole
+      || !Self.isScissorClip(scope.clip, fade: scope.fade) || scope.isTurned || scope.isScaled
+      || scope.hasHole
     if !wantsIsolation { return (.inline, nil) }
 
-    let bounds = clampedTargetRect(rect, viewport: viewport, hasCache: scope.cacheKey != nil)
-    let width = clampedInt(bounds.z.rounded(.up), min: 0, max: maxTargetDimension + 1)
-    let height = clampedInt(bounds.w.rounded(.up), min: 0, max: maxTargetDimension + 1)
-    guard width > 0 && height > 0 else { return (.skip, nil) }
+    let preserveUnclipped =
+      scope.cacheKey != nil || scope.isTurned || scope.isScaled || scope.blurSigma > 0.05
+      || preserveParentBounds
+    var bounds = clampedTargetRect(rect, viewport: viewport, hasCache: preserveUnclipped)
+    var width = clampedInt(bounds.z.rounded(.up), min: 0, max: maxTargetDimension + 1)
+    var height = clampedInt(bounds.w.rounded(.up), min: 0, max: maxTargetDimension + 1)
+    if width <= 0 || height <= 0 {
+      guard scope.isDstIn else { return (.skip, nil) }
+      bounds = SIMD4(0.0, 0.0, 1.0, 1.0)
+      width = 1
+      height = 1
+    }
     let bucket = Self.bucketDimensions(width: width, height: height)
     guard bucket.width <= maxTargetDimension && bucket.height <= maxTargetDimension else {
       return (.inline, nil)

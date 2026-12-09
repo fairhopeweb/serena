@@ -99,7 +99,9 @@ package struct PlannedLayerScope: Sendable, Equatable {
   package let disposition: LayerDisposition
   package let blurSigma: Float
   package let isAdditive: Bool
+  package let isDstIn: Bool
   package let isTurned: Bool
+  package let isScaled: Bool
 
   package init(
     index: Int,
@@ -110,7 +112,9 @@ package struct PlannedLayerScope: Sendable, Equatable {
     disposition: LayerDisposition,
     blurSigma: Float,
     isAdditive: Bool,
-    isTurned: Bool
+    isDstIn: Bool = false,
+    isTurned: Bool,
+    isScaled: Bool = false
   ) {
     self.index = index
     self.beginIndex = beginIndex
@@ -120,7 +124,9 @@ package struct PlannedLayerScope: Sendable, Equatable {
     self.disposition = disposition
     self.blurSigma = blurSigma
     self.isAdditive = isAdditive
+    self.isDstIn = isDstIn
     self.isTurned = isTurned
+    self.isScaled = isScaled
   }
 }
 
@@ -161,22 +167,29 @@ struct ParsedLayerScope {
   let fade: SIMD4<UInt32>
   let opacity: Float
   let isAdditive: Bool
+  let isDstIn: Bool
   let blurSigma: Float
   let isTurned: Bool
+  let isScaled: Bool
   let hasHole: Bool
+  var hasDstInChild: Bool
+  let beginInstance: GPUInstance
   let cacheKey: LayerCacheKey?
   var hidden: Bool
 }
 
 extension GPUInstance {
-  /// Encodes a `PrimitiveKind.layer` scope-begin instance compatible with `LayerPlanner` and `SerenaRef`.
+  /// Encodes a `PrimitiveKind.layer` scope-begin instance for `LayerPlanner` and `SerenaRef`.
   package static func layerBegin(
     rect: SIMD4<Float> = .zero,
     opacity: Float = 1.0,
     blurSigma: Float = 0.0,
     isAdditive: Bool = false,
+    isDstIn: Bool = false,
     rotation: Float = 0.0,
     pivot: SIMD2<Float> = .zero,
+    scale: SIMD2<Float> = SIMD2(1.0, 1.0),
+    scalePivot: SIMD2<Float> = .zero,
     clip: SIMD4<Float> = GPUInstance.noClip,
     fade: SIMD4<UInt32> = .zero,
     cutoutHole: SIMD4<Float> = .zero,
@@ -193,15 +206,24 @@ extension GPUInstance {
       )
       cacheFlag = 1.0
     } else {
-      uv = .zero
+      let sx = scale.x.isFinite ? scale.x : 1.0
+      let sy = scale.y.isFinite ? scale.y : 1.0
+      if abs(sx - 1.0) > 1e-5 || abs(sy - 1.0) > 1e-5 {
+        let px = scalePivot.x.isFinite ? scalePivot.x : 0.0
+        let py = scalePivot.y.isFinite ? scalePivot.y : 0.0
+        uv = SIMD4(px, py, sx, sy)
+      } else {
+        uv = .zero
+      }
       cacheFlag = 0.0
     }
+    let blendFlag: Float = isDstIn ? 2.0 : (isAdditive ? 1.0 : 0.0)
     return GPUInstance(
       rect: rect,
       radii: cacheKey == nil ? cutoutHole : .zero,
       fill: SIMD4(0.0, 0.0, 0.0, opacity),
       border: SIMD4(0.0, rotation, pivot.x, pivot.y),
-      params: SIMD4(isAdditive ? 1.0 : 0.0, PrimitiveKind.layer.shaderValue, blurSigma, cacheFlag),
+      params: SIMD4(blendFlag, PrimitiveKind.layer.shaderValue, blurSigma, cacheFlag),
       uv: uv,
       clip: clip,
       fade: fade

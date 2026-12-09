@@ -24,40 +24,50 @@ extension MetalShaders {
       }
       if (kind == KIND_LAYER) {
         float2 screen = i.pos.xy + projection.xy;
-        float2 p = screen - i.rect.xy;
-        bool additive = i.params.x == 1.0f;
-        float4 color;
+        bool is_dst_in = i.params.x == 2.0f;
+        bool clamp_unit = i.params.x >= 0.5f;
+        float2 p1 = screen;
         if (i.border.y != 0.0f) {
           float2 q = screen - i.border.zw;
           float c = cos(i.border.y);
           float s = sin(i.border.y);
-          p = i.border.zw + float2(c * q.x + s * q.y, c * q.y - s * q.x) - i.rect.xy;
-          float2 local = p - float2(0.5f);
+          p1 = i.border.zw + float2(c * q.x + s * q.y, c * q.y - s * q.x);
+        }
+        float2 rel = p1 - i.rect.xy;
+        bool has_scale = i.uv.z > 0.0f && i.uv.w > 0.0f;
+        float4 color = float4(0.0f);
+        if (i.border.y != 0.0f || has_scale) {
+          float2 src_size = has_scale ? i.uv.zw : i.rect.zw;
+          float2 src_p = rel;
+          if (has_scale) {
+            if (i.rect.z > 0.0f && i.rect.w > 0.0f) {
+              float2 u_norm = rel / i.rect.zw;
+              float2 mapped = float2(
+                (i.uv.x < 0.0f) ? (1.0f - u_norm.x) : u_norm.x,
+                (i.uv.y < 0.0f) ? (1.0f - u_norm.y) : u_norm.y
+              );
+              src_p = mapped * src_size;
+            } else {
+              src_p = float2(-2.0f);
+            }
+          }
+          float2 local = src_p - float2(0.5f);
           float2 base = floor(local);
           float2 f = local - base;
           int2 t0 = int2(base);
-          float4 a0 = layer_texel(image_tex, t0, i.rect.zw, additive);
-          float4 a1 = layer_texel(image_tex, t0 + int2(1, 0), i.rect.zw, additive);
-          float4 b0 = layer_texel(image_tex, t0 + int2(0, 1), i.rect.zw, additive);
-          float4 b1 = layer_texel(image_tex, t0 + int2(1, 1), i.rect.zw, additive);
+          float4 a0 = layer_texel(image_tex, t0, src_size, clamp_unit);
+          float4 a1 = layer_texel(image_tex, t0 + int2(1, 0), src_size, clamp_unit);
+          float4 b0 = layer_texel(image_tex, t0 + int2(0, 1), src_size, clamp_unit);
+          float4 b1 = layer_texel(image_tex, t0 + int2(1, 1), src_size, clamp_unit);
           color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
-        } else if (any(p < float2(0.0f)) || any(p >= i.rect.zw)) {
-          discard_fragment();
-          return float4(0.0f);
-        } else if (i.uv.z > 0.0f) {
-          float2 local = p * i.uv.zw / i.rect.zw - float2(0.5f);
-          int2 hi = max(int2(i.uv.zw) - int2(1), int2(0));
-          float2 base = floor(local);
-          float2 f = local - base;
-          int2 t0 = clamp(int2(base), int2(0), hi);
-          int2 t1 = clamp(int2(base) + int2(1, 1), int2(0), hi);
-          float4 a0 = layer_load(image_tex, t0, additive);
-          float4 a1 = layer_load(image_tex, int2(t1.x, t0.y), additive);
-          float4 b0 = layer_load(image_tex, int2(t0.x, t1.y), additive);
-          float4 b1 = layer_load(image_tex, t1, additive);
-          color = mix(mix(a0, a1, f.x), mix(b0, b1, f.x), f.y);
+        } else if (any(rel < float2(0.0f)) || any(rel >= i.rect.zw)) {
+          if (!is_dst_in) {
+            discard_fragment();
+            return float4(0.0f);
+          }
+          color = float4(0.0f);
         } else {
-          color = layer_load(image_tex, int2(floor(p)), additive);
+          color = layer_load(image_tex, int2(floor(rel)), clamp_unit);
         }
         float mask = i.fill.a * clip_alpha_stops(screen, i.clip, i.fade, g.flags.zw);
         return color * mask * hole_alpha(screen, i.radii);
@@ -129,7 +139,7 @@ extension MetalShaders {
             float turn = (raw_a - i.uv.w) * 0.159154943f;
             t = turn - floor(turn);
           } else {
-            t = 0.5f + dot(screen - center, i.uv.xy);
+            t = 0.5f + i.uv.w + dot(screen - center, i.uv.xy);
           }
           if ((lower_open && t < t0) || (upper_open && t >= t1)) {
             col = float4(0.0f);

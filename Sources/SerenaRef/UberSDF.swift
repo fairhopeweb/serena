@@ -328,7 +328,8 @@ public enum UberSDF {
       t = turn - turn.rounded(.down)
     } else {
       let q = p - center
-      t = 0.5 + q.x * i.uv.x + q.y * i.uv.y
+      let bias = i.uv.w.isFinite ? i.uv.w : 0.0
+      t = 0.5 + bias + q.x * i.uv.x + q.y * i.uv.y
     }
     if !t.isFinite || (lowerOpen && t < t0) || (upperOpen && t >= t1) {
       return .zero
@@ -337,7 +338,9 @@ public enum UberSDF {
     let u = t1 <= t0 + 1e-6 ? (t >= t0 ? 1.0 : 0.0) : clamp01((t - t0) / (t1 - t0))
     return mix4(i.fill, i.border, t: u) * cov
   }
+}
 
+extension UberSDF {
   private static func evalSegment(_ i: GPUInstance, at p: SIMD2<Float>) -> SIMD4<Float> {
     let hw = i.params.x
     guard hw.isFinite && hw > 0.0 else { return .zero }

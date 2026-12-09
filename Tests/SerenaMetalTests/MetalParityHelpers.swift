@@ -44,7 +44,9 @@ internal enum MetalParityHelpers {
         disposition: disp,
         blurSigma: s.blurSigma,
         isAdditive: s.isAdditive,
-        isTurned: s.isTurned
+        isDstIn: s.isDstIn,
+        isTurned: s.isTurned,
+        isScaled: s.isScaled
       )
     }
     return MetalLayerPlan(

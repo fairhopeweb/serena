@@ -90,14 +90,14 @@ Arrange views with `Box`, `VStack`, `HStack`, `ZStack`, `GridView`, `Spacer`, an
 
 Pair controls with `Text` (including rich `Text(spans:)` and `Text + Text` `StyledTextRun` composition) and GPU-textured `Image` (PNG, JPEG, WebP, or SVG with `.contentMode(_:)`, `.tinted(_:)`, and `.nearestSampling(_:)`).
 
-## Analytic shapes and immediate-mode Canvas
+## Analytic shapes, Path, and immediate-mode Canvas
 
-Five `Shape` primitives compile directly to GPU SDF geometry with `.fill(_:)` and `.stroke(_:lineWidth:)`: `Rectangle`, `RoundedRectangle`, `ContinuousRoundedRectangle` (Apple continuous squircle curvature), `Circle`, and `Capsule`.
+`InsettableShape` primitives compile directly to GPU SDF geometry with `.fill(_:)`, `.stroke(_:lineWidth:)`, and `.strokeBorder(_:lineWidth:)`: `Rectangle`, `RoundedRectangle(cornerRadius:style:)` (supporting `.circular` and Apple `.continuous` squircle curvature), `Circle`, `Capsule`, `Ellipse`, `ConcentricRectangle`, and Bézier `Path`.
 
-For dense charts, waveforms, or telemetry diagrams, `Canvas` invokes a draw closure with `GraphicsContext` (`fillRect`, `strokeRect`, `fillCircle`, `strokeCircle`, `fillCapsule`, `strokeLine`, `fillTriangle`) and lowers every primitive onto a single retained node with zero child layout nodes:
+For dense charts, waveforms, or telemetry diagrams, `Canvas` is sized via `.frame(...)` and invokes a draw closure with `GraphicsContext` (`fill(_:with:)`, `stroke(_:with:lineWidth:)`, `draw(_:at:anchor:)`, `draw(_:in:)`, and direct primitive helpers) lowering every primitive onto a single retained node with zero child layout nodes:
 
 ```swift
-Canvas(width: 240, height: 80) { ctx, size in
+Canvas { ctx, size in
   ctx.fillRect(.zero, size: size, color: theme.palette.surfaceSubtle, cornerRadius: 8)
   ctx.strokeLine(
     from: SIMD2(12, size.y - 16),
@@ -107,6 +107,7 @@ Canvas(width: 240, height: 80) { ctx, size in
   )
   ctx.fillCircle(center: SIMD2(size.x - 12, 16), radius: 4, color: theme.palette.accent)
 }
+.frame(width: 240, height: 80)
 ```
 
 ## ScrollView and sticky sections

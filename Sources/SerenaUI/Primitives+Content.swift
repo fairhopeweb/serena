@@ -2,8 +2,15 @@ private import SerenaA11y
 public import SerenaCore
 public import SerenaHost
 private import SerenaLayout
+internal import SerenaMotion
 internal import SerenaRuntime
 public import SerenaText
+
+@AppActor
+private final class PreviousTextContentBox {
+  var text: String
+  init(_ text: String) { self.text = text }
+}
 
 /// Deferred semantic `ShapeStyle` color override applied to a UTF-8 byte range at lowering time.
 internal struct PendingStyleSpan: Sendable, Equatable {
@@ -142,8 +149,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     var base = StylePatch()
     base.role = .text
     base.label = content
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
+    applyContentTransitionIfNeeded(in: &session, nodePath: nodePath, to: &merged)
     let resolvedStyle = resolveTextStyle(environment: session.environment, patch: merged)
     var resolvedSpans = spans
     if !pendingStyleSpans.isEmpty {
@@ -165,7 +173,76 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   }
 
   @AppActor
-  private func resolveTextStyle(
+  private func applyContentTransitionIfNeeded(
+    in session: inout LoweringSession,
+    nodePath: StructuralPath,
+    to merged: inout StylePatch
+  ) {
+    let ct = session.environment.contentTransition
+    guard ct != .identity else { return }
+    let statePath = nodePath.child(tag: 0x1A, value: 0)
+    let didChange: Bool
+    if session.isCommit {
+      session.visitedStatePaths.insert(statePath)
+      if !session.collectedStatePathsStack.isEmpty {
+        session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(
+          statePath)
+      }
+      if let box = session.cache.viewStateStore.existingEntry(
+        as: PreviousTextContentBox.self,
+        at: statePath,
+        slot: 0
+      ) {
+        didChange = (box.text != content)
+        box.text = content
+      } else {
+        session.cache.viewStateStore.storeEntry(
+          PreviousTextContentBox(content),
+          at: statePath,
+          slot: 0
+        )
+        didChange = false
+      }
+    } else if let box = session.cache.viewStateStore.existingEntry(
+      as: PreviousTextContentBox.self,
+      at: statePath,
+      slot: 0
+    ) {
+      didChange = (box.text != content)
+    } else {
+      didChange = false
+    }
+    guard didChange else { return }
+    let reduced = session.environment.reducedMotion
+    switch ct {
+    case .identity:
+      break
+    case .interpolate:
+      if merged.motion == nil {
+        merged.motion = .easeInOut(duration: reduced ? 0.14 : 0.22)
+        merged.assigned.insert(.motion)
+      }
+    case .numericText(let countsDown):
+      let curve: MotionCurve = reduced ? .easeInOut(duration: 0.14) : .spring(.snappy)
+      if merged.motion == nil {
+        merged.motion = curve
+        merged.assigned.insert(.motion)
+      }
+      if merged.transition == nil {
+        let dy: Double = reduced ? 0.0 : (countsDown ? -8.0 : 8.0)
+        merged.transition = Transition(
+          opacity: 0.0,
+          offset: SIMD2(0, dy),
+          enterCurve: curve,
+          exitCurve: curve
+        )
+        merged.assigned.insert(.transition)
+      }
+    }
+  }
+
+  @AppActor
+  internal func resolveTextStyle(
     environment: EnvironmentValues,
     patch: StylePatch
   ) -> TextStyle {

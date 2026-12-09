@@ -4,15 +4,6 @@ import SerenaLayout
 import SerenaMotion
 import SerenaRender
 
-private struct EncodeState {
-  let exitingByParent: [NodeID: [NodeID]]
-  let recordTrace: Bool
-  var activePath: Set<NodeID> = []
-  var scrollOrigins: [(id: NodeID, originY: Float)] = []
-  var hits: [HitEntry]
-  var traceNodes: [PresentedNode]
-}
-
 extension RenderPipeline {
   private static let maxEmitDepth = 256
 
@@ -38,22 +29,32 @@ extension RenderPipeline {
       allowsHitTesting: true,
       isVisuallyHidden: false
     )
+    activePathScratch.removeAll(keepingCapacity: true)
+    scrollOriginsScratch.removeAll(keepingCapacity: true)
     var state = EncodeState(
       exitingByParent: exitingByParent,
       recordTrace: recordTrace,
       hits: [],
       traceNodes: []
     )
+    swap(&state.activePath, &activePathScratch)
+    swap(&state.scrollOrigins, &scrollOriginsScratch)
     swap(&state.hits, &hits)
     swap(&state.traceNodes, &traceNodes)
+    defer {
+      state.activePath.removeAll(keepingCapacity: true)
+      state.scrollOrigins.removeAll(keepingCapacity: true)
+      swap(&state.activePath, &activePathScratch)
+      swap(&state.scrollOrigins, &scrollOriginsScratch)
+      swap(&state.hits, &hits)
+      swap(&state.traceNodes, &traceNodes)
+    }
     if let rootID = rootNodeID {
       emitNodeSubtree(nodeID: rootID, context: rootContext, depth: 0, state: &state)
     }
     for exitingRootID in exitingRoots {
       emitNodeSubtree(nodeID: exitingRootID, context: rootContext, depth: 0, state: &state)
     }
-    swap(&state.hits, &hits)
-    swap(&state.traceNodes, &traceNodes)
   }
 
   private func partitionExitingNodes() -> ([NodeID: [NodeID]], [NodeID]) {
@@ -68,12 +69,16 @@ extension RenderPipeline {
         continue
       }
       if let parentID = payload.parentID, committedNodeIDs.contains(parentID) {
-        if payloadsByID[parentID]?.childIDs.contains(id) != true {
+        let parentPayload = payloadsByID[parentID]
+        if parentPayload?.childIDs.contains(id) != true
+          && parentPayload?.maskChildIDs.contains(id) != true
+        {
           byParent[parentID, default: []].append(id)
         }
       } else if let parentID = payload.parentID,
         exitingSet.contains(parentID),
         payloadsByID[parentID]?.childIDs.contains(id) == true
+          || payloadsByID[parentID]?.maskChildIDs.contains(id) == true
       {
         continue
       } else {
@@ -83,12 +88,64 @@ extension RenderPipeline {
     return (byParent, roots)
   }
 
-  private func emitNodeSubtree(
+  internal func emitNodeSubtree(
     nodeID: NodeID,
     context: EmitContext,
     depth: Int,
     state: inout EncodeState
   ) {
+    guard
+      let rootFrame = enterEmitFrame(nodeID: nodeID, context: context, depth: depth, state: &state)
+    else {
+      return
+    }
+    emitStackScratch.removeAll(keepingCapacity: true)
+    defer { emitStackScratch.removeAll(keepingCapacity: true) }
+    emitStackScratch.append(rootFrame)
+    while !emitStackScratch.isEmpty {
+      let topIdx = emitStackScratch.count - 1
+      if emitStackScratch[topIdx].maskStage == 0 {
+        if emitStackScratch[topIdx].nextChildIndex < emitStackScratch[topIdx].childIDs.count {
+          let idx = emitStackScratch[topIdx].nextChildIndex
+          emitStackScratch[topIdx].nextChildIndex = idx + 1
+          let childID = emitStackScratch[topIdx].childIDs[idx]
+          let childCtx = emitStackScratch[topIdx].childContext
+          let nextDepth = emitStackScratch[topIdx].depth + 1
+          if let frame = enterEmitFrame(
+            nodeID: childID, context: childCtx, depth: nextDepth, state: &state
+          ) {
+            emitStackScratch.append(frame)
+          }
+          continue
+        }
+        transitionEmitFrameToMaskStage(&emitStackScratch[topIdx], state: &state)
+      } else if emitStackScratch[topIdx].nextMaskIndex
+        < emitStackScratch[topIdx].payload.maskChildIDs.count
+      {
+        let idx = emitStackScratch[topIdx].nextMaskIndex
+        emitStackScratch[topIdx].nextMaskIndex = idx + 1
+        let maskID = emitStackScratch[topIdx].payload.maskChildIDs[idx]
+        let maskCtx = emitStackScratch[topIdx].maskContext
+        let nextDepth = emitStackScratch[topIdx].depth + 1
+        if let maskCtx,
+          let frame = enterEmitFrame(
+            nodeID: maskID, context: maskCtx, depth: nextDepth, state: &state
+          )
+        {
+          emitStackScratch.append(frame)
+        }
+      } else {
+        finishEmitFrame(emitStackScratch.removeLast(), state: &state)
+      }
+    }
+  }
+
+  private func enterEmitFrame(
+    nodeID: NodeID,
+    context: EmitContext,
+    depth: Int,
+    state: inout EncodeState
+  ) -> EmitFrame? {
     guard depth < Self.maxEmitDepth,
       let payload = payloadsByID[nodeID],
       !(context.isVisuallyHidden || payload.visual.isVisuallyHidden),
@@ -97,90 +154,92 @@ extension RenderPipeline {
       ),
       state.activePath.insert(nodeID).inserted
     else {
-      return
+      return nil
     }
-    defer { state.activePath.remove(nodeID) }
-
     let ownOffset = payload.visual.combinedOffset
     let (rect, stickyDeltaY) = resolveSubtreeRect(
-      payload: payload,
-      presented: presented,
-      fromMotionScene: fromMotionScene,
-      context: context,
-      ownOffset: ownOffset,
-      scrollOrigins: state.scrollOrigins
+      payload: payload, presented: presented, fromMotionScene: fromMotionScene,
+      context: context, ownOffset: ownOffset, scrollOrigins: state.scrollOrigins
     )
     if state.recordTrace && fromMotionScene {
       var traced = presented
       traced.rect = rect
       state.traceNodes.append(traced)
     }
-
+    let transformInfo = resolveNodeTransform(
+      visual: payload.visual, presented: presented, rect: rect, context: context
+    )
     let opacity = combinedOpacity(
       for: payload.visual, presented: presented, inherited: context.inheritedOpacity
     )
     let isNodeExiting = context.inExitingSubtree || presented.phase == .exiting
     let effectiveAllowsHitTesting = context.allowsHitTesting && payload.visual.allowsHitTesting
     let canPaint = opacity > 0.001
-    guard canPaint || (!isNodeExiting && effectiveAllowsHitTesting) else {
-      return
+    guard !transformInfo.isDegenerate,
+      canPaint || (!isNodeExiting && effectiveAllowsHitTesting)
+    else {
+      state.activePath.remove(nodeID)
+      return nil
     }
-
     let hasChildren =
       !payload.childIDs.isEmpty || !(state.exitingByParent[nodeID]?.isEmpty ?? true)
     let (openedLayer, clipState, drawOpacity): (Bool, NodeClipState, Float)
     if canPaint {
       (openedLayer, clipState, drawOpacity) = emitSelfAndRecordHit(
         payload: payload, presented: presented, rect: rect, hasChildren: hasChildren,
-        context: context, opacity: opacity, isNodeExiting: isNodeExiting,
-        allowsHitTesting: effectiveAllowsHitTesting, hits: &state.hits
+        context: context, transformInfo: transformInfo, opacity: opacity,
+        isNodeExiting: isNodeExiting, allowsHitTesting: effectiveAllowsHitTesting, hits: &state.hits
       )
     } else if let hitClip = emitHitOnlySelf(
-      payload: payload, rect: rect, context: context, hits: &state.hits
+      payload: payload, rect: rect, context: context, transformInfo: transformInfo,
+      hits: &state.hits
     ) {
       (openedLayer, clipState, drawOpacity) = (false, hitClip, 0.0)
     } else {
-      return
+      state.activePath.remove(nodeID)
+      return nil
     }
-
+    let combinedOwnOffset = SIMD2(ownOffset.x, ownOffset.y + stickyDeltaY)
     let childContext = makeChildContext(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene,
-      parentContext: context, ownOffset: SIMD2(ownOffset.x, ownOffset.y + stickyDeltaY),
+      parentContext: context, transformInfo: transformInfo, ownOffset: combinedOwnOffset,
       clipState: clipState, drawOpacity: drawOpacity,
       isNodeExiting: isNodeExiting, allowsHitTesting: effectiveAllowsHitTesting
     )
     let pushedScrollOrigin = scrollStates[nodeID] != nil
     if pushedScrollOrigin { state.scrollOrigins.append((id: nodeID, originY: rect.y)) }
-    emitNodeChildren(payload: payload, childContext: childContext, depth: depth + 1, state: &state)
-    if pushedScrollOrigin {
-      state.scrollOrigins.removeLast()
-      if canPaint {
-        emitOverlayScrollBarsIfNeeded(
-          nodeID: nodeID, payload: payload, rect: rect, clipState: clipState, opacity: drawOpacity
-        )
-      }
-    }
-    if openedLayer { instanceBuffer.append(GPUInstance.layerEnd()) }
+    return EmitFrame(
+      payload: payload, rect: rect, parentContext: context, childContext: childContext,
+      transformInfo: transformInfo, ownOffset: combinedOwnOffset, clipState: clipState,
+      drawOpacity: drawOpacity, canPaint: canPaint, isNodeExiting: isNodeExiting,
+      openedLayer: openedLayer, pushedScrollOrigin: pushedScrollOrigin, depth: depth,
+      childIDs: resolvedEmitChildIDs(for: payload, state: state)
+    )
   }
 
   private func emitHitOnlySelf(
     payload: PresentedNodePayload,
     rect: LayoutRect,
     context: EmitContext,
+    transformInfo: NodeTransformInfo,
     hits: inout [HitEntry]
   ) -> NodeClipState? {
+    let baseClip = transformInfo.hasTransform ? Self.unclippedLayoutRect : context.clipPt
     if payload.visual.contentShapeRect {
       let idx = instanceBuffer.count
       recordHit(
-        payload: payload, rect: rect, clipPt: context.clipPt,
+        payload: payload, rect: rect, clipPt: baseClip,
+        transform: transformInfo.worldTransform, ancestorClips: transformInfo.ancestorClips,
         instanceRange: idx..<idx, into: &hits
       )
     }
     guard !payload.childIDs.isEmpty else {
       return nil
     }
-    let clips = payload.visual.clipToBounds || payload.scrollSpec != nil
-    let childClip = clips ? AppSession.intersectRect(context.clipPt, rect) : context.clipPt
+    let clips =
+      payload.visual.clipToBounds || payload.scrollSpec != nil
+      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
+    let childClip = clips ? AppSession.intersectRect(baseClip, rect) : baseClip
     return .hitOnly(childClipPt: childClip)
   }
 
@@ -190,6 +249,7 @@ extension RenderPipeline {
     rect: LayoutRect,
     hasChildren: Bool,
     context: EmitContext,
+    transformInfo: NodeTransformInfo,
     opacity: Float,
     isNodeExiting: Bool,
     allowsHitTesting: Bool,
@@ -221,6 +281,7 @@ extension RenderPipeline {
       presented: presented,
       hasChildren: hasChildren,
       needsClipLayer: needsClipLayer,
+      transformInfo: transformInfo,
       rectPx: rectPx,
       clipPx: clipPx,
       clipFade: clipFade,
@@ -233,6 +294,7 @@ extension RenderPipeline {
       rectPx: rectPx,
       radiiPx: radiiPx,
       openedLayer: openedLayer,
+      hasTransform: transformInfo.hasTransform,
       context: context
     )
     emitNodeVisuals(
@@ -245,20 +307,23 @@ extension RenderPipeline {
       openedLayer: openedLayer,
       opacity: drawOpacity
     )
-    // All visible non-exiting nodes with hit testing enabled emit a HitEntry for their bounds
-    // (including transparent or zero-instance nodes and explicit `contentShapeRect` targets).
     if !isNodeExiting && allowsHitTesting {
+      let hitClipPt = transformInfo.hasTransform ? Self.unclippedLayoutRect : context.clipPt
       recordHit(
         payload: payload,
         rect: rect,
-        clipPt: context.clipPt,
+        clipPt: hitClipPt,
+        transform: transformInfo.worldTransform,
+        ancestorClips: transformInfo.ancestorClips,
         instanceRange: selfStartIdx..<instanceBuffer.count,
         into: &hits
       )
     }
     return (openedLayer, clipState, drawOpacity)
   }
+}
 
+extension RenderPipeline {
   private func combinedOpacity(
     for visual: NodeVisual, presented: PresentedNode, inherited: Float
   ) -> Float {
@@ -278,6 +343,7 @@ extension RenderPipeline {
     presented: PresentedNode,
     fromMotionScene: Bool,
     parentContext: EmitContext,
+    transformInfo: NodeTransformInfo,
     ownOffset: SIMD2<Float>,
     clipState: NodeClipState,
     drawOpacity: Float,
@@ -306,7 +372,9 @@ extension RenderPipeline {
       inheritedOpacity: drawOpacity,
       inExitingSubtree: isNodeExiting,
       allowsHitTesting: allowsHitTesting,
-      isVisuallyHidden: false
+      isVisuallyHidden: false,
+      transform: transformInfo.worldTransform,
+      ancestorClips: transformInfo.ancestorClips
     )
   }
 
@@ -360,89 +428,5 @@ extension RenderPipeline {
       phase: .exiting
     )
     return (fallback, false)
-  }
-}
-
-extension RenderPipeline {
-  private func beginLayerIfNeeded(
-    payload: PresentedNodePayload,
-    presented: PresentedNode,
-    hasChildren: Bool,
-    needsClipLayer: Bool,
-    rectPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float
-  ) -> Bool {
-    let visual = payload.visual
-    let effectiveBlur = max(Float(presented.blur), 0.0)
-    let rotation = Float(presented.rotation)
-    let needsGroupOpacityLayer =
-      opacity < 0.999
-      && (hasChildren
-        || Self.hasMultipleSelfVisualLayers(payload: payload, presented: presented))
-    let needsLayer =
-      visual.layerIsolation || effectiveBlur > 0.05 || abs(rotation) > 1e-4
-      || needsGroupOpacityLayer || needsClipLayer
-    guard needsLayer else {
-      return false
-    }
-    instanceBuffer.append(
-      GPUInstance.layerBegin(
-        rect: rectPx,
-        opacity: opacity,
-        blurSigma: effectiveBlur * scale,
-        isAdditive: false,
-        rotation: rotation,
-        pivot: SIMD2(rectPx.x + rectPx.z * 0.5, rectPx.y + rectPx.w * 0.5),
-        clip: clipPx,
-        fade: clipFade
-      )
-    )
-    return true
-  }
-
-  private func recordHit(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    clipPt: LayoutRect,
-    instanceRange: Range<Int>,
-    into hits: inout [HitEntry]
-  ) {
-    hits.append(
-      HitEntry(
-        nodeID: payload.nodeID,
-        key: payload.key,
-        role: payload.role,
-        label: payload.label,
-        rect: rect,
-        clipRect: clipPt,
-        instanceRange: instanceRange,
-        provenance: payload.provenance
-      )
-    )
-  }
-
-  private func emitNodeChildren(
-    payload: PresentedNodePayload,
-    childContext: EmitContext,
-    depth: Int,
-    state: inout EncodeState
-  ) {
-    let exitingChildren = state.exitingByParent[payload.nodeID]
-    if let ordered = orderedChildIDs(for: payload, exitingChildren: exitingChildren) {
-      for childID in ordered {
-        emitNodeSubtree(nodeID: childID, context: childContext, depth: depth, state: &state)
-      }
-      return
-    }
-    for childID in payload.childIDs {
-      emitNodeSubtree(nodeID: childID, context: childContext, depth: depth, state: &state)
-    }
-    if let exitingChildren {
-      for exitingChildID in exitingChildren {
-        emitNodeSubtree(nodeID: exitingChildID, context: childContext, depth: depth, state: &state)
-      }
-    }
   }
 }

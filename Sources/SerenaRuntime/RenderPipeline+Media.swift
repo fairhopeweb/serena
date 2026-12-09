@@ -61,9 +61,14 @@ internal struct EmitContext {
   var inExitingSubtree: Bool
   var allowsHitTesting: Bool
   var isVisuallyHidden: Bool
+  var transform: HitTransform = .identity
+  var ancestorClips: [HitClip] = []
 }
 
 extension RenderPipeline {
+  internal nonisolated static let unclippedLayoutRect = LayoutRect(
+    x: -1e6, y: -1e6, width: 2e6, height: 2e6
+  )
   internal func syncImagePages(_ imagePages: [RGBA8Framebuffer]?) {
     guard let imagePages else {
       return
@@ -87,20 +92,25 @@ extension RenderPipeline {
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
     openedLayer: Bool,
+    hasTransform: Bool,
     context: EmitContext
   ) -> NodeClipState {
-    let clipPx = scaledClip(context.clipPt)
-    let clipFade = context.clipFade.packed(for: clipPx)
-    let clipsChildren = payload.visual.clipToBounds || payload.scrollSpec != nil
+    let baseClipPt = hasTransform ? Self.unclippedLayoutRect : context.clipPt
+    let baseFade = hasTransform ? ClipFadeContext.none : context.clipFade
+    let clipPx = scaledClip(baseClipPt)
+    let clipFade = baseFade.packed(for: clipPx)
+    let clipsChildren =
+      payload.visual.clipToBounds || payload.scrollSpec != nil
+      || !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
     let childClipPt =
-      clipsChildren ? AppSession.intersectRect(context.clipPt, rect) : context.clipPt
+      clipsChildren ? AppSession.intersectRect(baseClipPt, rect) : baseClipPt
     let contentClipPx = scaledClip(childClipPt)
     let childClipFade = resolveChildClipFade(
       visual: payload.visual,
       clipsChildren: clipsChildren,
       openedLayer: openedLayer,
       parentClipPx: clipPx,
-      parentClipFade: context.clipFade,
+      parentClipFade: baseFade,
       nodeRectPx: rectPx,
       nodeRadiiPx: radiiPx,
       childClipPx: contentClipPx
@@ -232,7 +242,7 @@ extension RenderPipeline {
   }
 
   private func sanitizedFadeWidthsPx(_ clipFade: SIMD4<Float>) -> SIMD4<Float> {
-    // NodeVisual.clipFade is [top, right, bottom, left]; GPUInstance.fade is [left, top, right, bottom].
+    // NodeVisual.clipFade is [top, right, bottom, left]; GPUInstance.fade is [L, T, R, B].
     SIMD4<Float>(
       AppSession.finiteNonNegative(clipFade.w) * scale,
       AppSession.finiteNonNegative(clipFade.x) * scale,
@@ -411,59 +421,6 @@ extension RenderPipeline {
           clip: clipPx,
           fade: clipFade
         )
-      )
-    }
-  }
-
-  internal func emitGradient(
-    _ gradient: NodeGradient,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float,
-    borderColor: Color,
-    borderWidthPx: Float
-  ) {
-    switch gradient {
-    case .vertical(let top, let bottom):
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: top.scaledOpacity(by: opacity).simd,
-          border: .zero,
-          params: SIMD4(0, PrimitiveKind.verticalGradient.shaderValue, 0.5, 1.0),
-          uv: bottom.scaledOpacity(by: opacity).simd,
-          clip: clipPx,
-          fade: clipFade
-        )
-      )
-    case .radial(let inner, let outer):
-      let halfW = max(rectPx.z * 0.5, 1.0)
-      let halfH = max(rectPx.w * 0.5, 1.0)
-      instanceBuffer.append(
-        GPUInstance(
-          rect: rectPx,
-          radii: radiiPx,
-          fill: inner.scaledOpacity(by: opacity).simd,
-          border: outer.scaledOpacity(by: opacity).simd,
-          params: SIMD4(0, PrimitiveKind.radialGradient.shaderValue, 0.5, 1.0),
-          uv: SIMD4(halfW, halfH, halfW, halfH),
-          clip: clipPx,
-          fade: clipFade
-        )
-      )
-    }
-    if borderWidthPx > 0 && borderColor.alpha > 0 {
-      emitBorderRect(
-        rectPx: rectPx,
-        radiiPx: radiiPx,
-        borderColor: borderColor,
-        borderWidthPx: borderWidthPx,
-        clipPx: clipPx,
-        clipFade: clipFade,
-        opacity: opacity
       )
     }
   }

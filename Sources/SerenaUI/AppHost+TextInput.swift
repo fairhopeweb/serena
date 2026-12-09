@@ -28,6 +28,7 @@ extension SerenaAppHost {
     }
 
     guard let focusedSemID = focusState.focusedNodeID else {
+      if dispatchKeyboardShortcutIfMatched(key) { return }
       if key.code == .escape {
         if dispatchEscapeToActivePresentation() { return }
         if focusState.activeScopeID != nil {
@@ -38,6 +39,7 @@ extension SerenaAppHost {
     }
 
     guard isEffectivelyInteractive(focusedSemID) else {
+      if dispatchKeyboardShortcutIfMatched(key) { return }
       if key.code == .escape {
         if dispatchEscapeToActivePresentation() { return }
         if focusState.activeScopeID != nil {
@@ -50,6 +52,10 @@ extension SerenaAppHost {
     let focusedID = NodeID(focusedSemID.rawValue)
     if let fieldBinding = actionsByNodeID[focusedID]?.textFieldBinding {
       routeTextFieldKey(key, fieldBinding: fieldBinding, nodeID: focusedID, at: timestamp)
+      return
+    }
+
+    if dispatchKeyboardShortcutIfMatched(key) {
       return
     }
 
@@ -356,7 +362,7 @@ extension SerenaAppHost {
         edit.apply(.insertText(pasted), timestamp: duration)
       }
     default:
-      break
+      _ = dispatchKeyboardShortcutIfMatched(key)
     }
   }
 

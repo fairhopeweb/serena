@@ -58,12 +58,17 @@ extension StyledView {
     let f = effective.assigned
     let disablesSubtree = f.contains(.disabled) && effective.disabled
     let hasTextEnv = !f.isDisjoint(with: .textEnvironmentGroup)
-    if disablesSubtree || hasTextEnv {
+    let hasCornerEnv =
+      f.contains(.cornerRadii)
+      || (f.contains(.padding) && !session.environment.storage.custom.isEmpty
+        && session.environment.containerCornerStyle.radii != .zero)
+    if disablesSubtree || hasTextEnv || hasCornerEnv {
       var nextEnv = session.environment
       var keys: [EnvironmentKeyID] = []
       let overrides = Self.captureEnvironmentOverrides(
         from: effective,
         disablesSubtree: disablesSubtree,
+        hasCornerEnv: hasCornerEnv,
         into: &nextEnv,
         shadowed: &keys
       )
@@ -210,6 +215,13 @@ extension StyledView {
       case .gradient(let gradient):
         resolved.visual.gradient = gradient
         resolved.assigned.insert(.gradient)
+      case .material(let tint, let blurSigma):
+        resolved.visual.background = tint
+        resolved.assigned.insert(.background)
+        if !resolved.assigned.contains(.backdropBlur) {
+          resolved.visual.backdropBlurSigma = blurSigma
+          resolved.assigned.insert(.backdropBlur)
+        }
       }
       resolved.backgroundStyle = nil
       resolved.assigned.remove(.backgroundStyle)
@@ -346,8 +358,14 @@ private final class EnvironmentOverrides {
   let isStrikethrough: (set: Bool, value: Bool?)
   let multilineAlignment: (set: Bool, value: TextAlignment?)
   let lineLimit: (set: Bool, value: Int?)
+  let containerCorner: ContainerCornerStyle?
 
-  init(from patch: StylePatch, disablesSubtree: Bool) {
+  init(
+    from patch: StylePatch,
+    disablesSubtree: Bool,
+    hasCornerEnv: Bool,
+    baseCorner: ContainerCornerStyle
+  ) {
     let f = patch.assigned
     self.disables = disablesSubtree
     self.foregroundStyle = (f.contains(.foregroundStyle), patch.foregroundStyle)
@@ -361,6 +379,18 @@ private final class EnvironmentOverrides {
       f.contains(.multilineTextAlignment), patch.multilineTextAlignment
     )
     self.lineLimit = (f.contains(.lineLimit), patch.lineLimit)
+    if hasCornerEnv {
+      var style =
+        f.contains(.cornerRadii)
+        ? ContainerCornerStyle(signedRadii: patch.visual.cornerRadii)
+        : baseCorner
+      if f.contains(.padding) {
+        style = style.inset(by: patch.layout.padding)
+      }
+      self.containerCorner = style
+    } else {
+      self.containerCorner = nil
+    }
   }
 
   func apply(to env: inout EnvironmentValues, shadowed: inout [EnvironmentKeyID]?) {
@@ -412,6 +442,10 @@ private final class EnvironmentOverrides {
       env.lineLimit = lineLimit.value
       shadowed?.append(.lineLimit)
     }
+    if let containerCorner {
+      let keys = env.setTrackingKeys(\.containerCornerStyle, to: containerCorner)
+      shadowed?.append(contentsOf: keys)
+    }
   }
 
   func apply(to env: inout EnvironmentValues) {
@@ -424,10 +458,16 @@ extension StyledView {
   fileprivate static func captureEnvironmentOverrides(
     from patch: StylePatch,
     disablesSubtree: Bool,
+    hasCornerEnv: Bool,
     into env: inout EnvironmentValues,
     shadowed: inout [EnvironmentKeyID]
   ) -> EnvironmentOverrides {
-    let overrides = EnvironmentOverrides(from: patch, disablesSubtree: disablesSubtree)
+    let overrides = EnvironmentOverrides(
+      from: patch,
+      disablesSubtree: disablesSubtree,
+      hasCornerEnv: hasCornerEnv,
+      baseCorner: env.containerCornerStyle
+    )
     var keys: [EnvironmentKeyID]? = shadowed
     overrides.apply(to: &env, shadowed: &keys)
     if let keys { shadowed = keys }

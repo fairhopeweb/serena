@@ -275,7 +275,9 @@
             disposition: disposition,
             blurSigma: scope.blurSigma,
             isAdditive: scope.isAdditive,
-            isTurned: scope.isTurned
+            isDstIn: scope.isDstIn,
+            isTurned: scope.isTurned,
+            isScaled: scope.isScaled
           )
         )
       }

@@ -64,6 +64,10 @@ internal final class StylePatchStorage {
   internal var onIncrement: (@AppActor () -> Void)?
   internal var onDecrement: (@AppActor () -> Void)?
   internal var multiTap: MultiTapHandler?
+  internal var gestures: [GestureAttachment] = []
+  internal var keyboardShortcut: KeyboardShortcut?
+  internal var draggable: DraggableSpec?
+  internal var dropDestination: DropDestinationSpec?
   internal var layoutPriority: Float?
 
   /// Creates an independent shallow clone of all fields for Copy-on-Write mutation.
@@ -119,6 +123,10 @@ internal final class StylePatchStorage {
     clone.onIncrement = onIncrement
     clone.onDecrement = onDecrement
     clone.multiTap = multiTap
+    clone.gestures = gestures
+    clone.keyboardShortcut = keyboardShortcut
+    clone.draggable = draggable
+    clone.dropDestination = dropDestination
     clone.layoutPriority = layoutPriority
     return clone
   }
@@ -202,6 +210,17 @@ internal final class StylePatchStorage {
     if f.contains(.allowsHitTesting) { visual.allowsHitTesting = o.visual.allowsHitTesting }
     if f.contains(.isVisuallyHidden) { visual.isVisuallyHidden = o.visual.isVisuallyHidden }
     if f.contains(.contentShapeRect) { visual.contentShapeRect = o.visual.contentShapeRect }
+    if f.contains(.scaleEffect) {
+      visual.scale = o.visual.scale
+      visual.scaleAnchor = o.visual.scaleAnchor
+    }
+    if f.contains(.rotationEffect) {
+      visual.rotationRadians = o.visual.rotationRadians
+      visual.rotationAnchor = o.visual.rotationAnchor
+    }
+    if f.contains(.clipShapePrimitives) {
+      visual.clipShapePrimitives = o.visual.clipShapePrimitives
+    }
   }
 
   private func mergeSemanticsAndActions(from o: StylePatchStorage) {
@@ -252,6 +271,10 @@ internal final class StylePatchStorage {
     if f.contains(.onIncrement) { onIncrement = o.onIncrement }
     if f.contains(.onDecrement) { onDecrement = o.onDecrement }
     if f.contains(.multiTap) { multiTap = o.multiTap }
+    if f.contains(.gestures) { gestures.append(contentsOf: o.gestures) }
+    if f.contains(.keyboardShortcut) { keyboardShortcut = o.keyboardShortcut }
+    if f.contains(.draggable) { draggable = o.draggable }
+    if f.contains(.dropDestination) { dropDestination = o.dropDestination }
   }
 }
 
@@ -329,6 +352,11 @@ extension StylePatchStorage {
     if visual.allowsHitTesting != d.allowsHitTesting { f.insert(.allowsHitTesting) }
     if visual.isVisuallyHidden != d.isVisuallyHidden { f.insert(.isVisuallyHidden) }
     if visual.contentShapeRect != d.contentShapeRect { f.insert(.contentShapeRect) }
+    if visual.scale != d.scale || visual.scaleAnchor != d.scaleAnchor { f.insert(.scaleEffect) }
+    if visual.rotationRadians != d.rotationRadians || visual.rotationAnchor != d.rotationAnchor {
+      f.insert(.rotationEffect)
+    }
+    if visual.clipShapePrimitives != d.clipShapePrimitives { f.insert(.clipShapePrimitives) }
   }
 
   private func inferSemanticFields(into f: inout StylePatchFields) {
@@ -371,5 +399,9 @@ extension StylePatchStorage {
     if onIncrement != nil { f.insert(.onIncrement) }
     if onDecrement != nil { f.insert(.onDecrement) }
     if multiTap != nil { f.insert(.multiTap) }
+    if !gestures.isEmpty { f.insert(.gestures) }
+    if keyboardShortcut != nil { f.insert(.keyboardShortcut) }
+    if draggable != nil { f.insert(.draggable) }
+    if dropDestination != nil { f.insert(.dropDestination) }
   }
 }

@@ -12,6 +12,8 @@ extension LoweringSession {
       patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
       || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
       || patch.onIncrement != nil || patch.onDecrement != nil || patch.focusable == true
+      || !patch.gestures.isEmpty || patch.keyboardShortcut != nil
+      || patch.draggable != nil || patch.dropDestination != nil
       || role == .button || role == .switchControl || role == .textField
       || role == .multilineTextField || role == .slider || role == .checkbox
       || role == .radio || role == .link
@@ -32,10 +34,25 @@ extension LoweringSession {
       patch.onPress != nil || patch.multiTap != nil || patch.onHover != nil
         || patch.onTextChange != nil || patch.onPointer != nil || patch.onKeyDown != nil
         || patch.onIncrement != nil || patch.onDecrement != nil || patch.scrollEnabled
+        || !patch.gestures.isEmpty || patch.keyboardShortcut != nil
+        || patch.draggable != nil || patch.dropDestination != nil
     else {
       return nil
     }
     let scoped = wrapStylePatchCallbacks(patch, with: layer)
+    let extras: ActionInteractionExtras?
+    if !scoped.gestures.isEmpty || scoped.keyboardShortcut != nil
+      || scoped.draggable != nil || scoped.dropDestination != nil
+    {
+      extras = ActionInteractionExtras(
+        gestures: scoped.gestures,
+        keyboardShortcut: scoped.keyboardShortcut,
+        draggable: scoped.draggable,
+        dropDestination: scoped.dropDestination
+      )
+    } else {
+      extras = nil
+    }
     return ActionRecord(
       nodeID: nodeID,
       key: scoped.accessibilityIdentifier ?? scoped.id,
@@ -49,6 +66,7 @@ extension LoweringSession {
       onIncrement: scoped.onIncrement,
       onDecrement: scoped.onDecrement,
       multiTap: scoped.multiTap,
+      interactionExtras: extras,
       textFieldBinding: nil,
       textContentNodeID: nil,
       onVirtualScroll: nil
@@ -211,6 +229,9 @@ extension LoweringSession {
     var stack: [LoweredNode] = [rootNode]
     while let node = stack.popLast() {
       set.insert(node.descriptor.id)
+      for maskNode in node.maskNodes {
+        stack.append(maskNode)
+      }
       for child in node.children {
         stack.append(child)
       }

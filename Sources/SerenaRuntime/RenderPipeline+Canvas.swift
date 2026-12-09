@@ -112,6 +112,8 @@ private struct CanvasEmitContext {
   let clipPx: SIMD4<Float>
   let clipFade: SIMD4<UInt32>
   let opacity: Float
+  let textInstances: [Int: [GPUInstance]]
+  let resolvedImages: [Int: ResolvedNodeImage]
 }
 
 extension RenderPipeline {
@@ -145,7 +147,26 @@ extension RenderPipeline {
     clipFade: SIMD4<UInt32>,
     opacity: Float
   ) {
-    let primitives = payload.visual.canvasPrimitives
+    emitCanvasPrimitives(
+      payload.visual.canvasPrimitives,
+      textInstances: payload.canvasTextInstances,
+      resolvedImages: payload.canvasResolvedImages,
+      rect: rect,
+      clipPx: clipPx,
+      clipFade: clipFade,
+      opacity: opacity
+    )
+  }
+
+  internal func emitCanvasPrimitives(
+    _ primitives: [CanvasPrimitive],
+    textInstances: [Int: [GPUInstance]],
+    resolvedImages: [Int: ResolvedNodeImage],
+    rect: LayoutRect,
+    clipPx: SIMD4<Float>,
+    clipFade: SIMD4<UInt32>,
+    opacity: Float
+  ) {
     guard !primitives.isEmpty,
       rect.x.isFinite && rect.y.isFinite
     else {
@@ -159,14 +180,20 @@ extension RenderPipeline {
       originPx: originPx,
       clipPx: clipPx,
       clipFade: clipFade,
-      opacity: opacity
+      opacity: opacity,
+      textInstances: textInstances,
+      resolvedImages: resolvedImages
     )
-    for primitive in primitives {
-      emitCanvasPrimitive(primitive, in: ctx)
+    for idx in primitives.indices {
+      emitCanvasPrimitive(primitives[idx], index: idx, in: ctx)
     }
   }
 
-  private func emitCanvasPrimitive(_ primitive: CanvasPrimitive, in ctx: CanvasEmitContext) {
+  private func emitCanvasPrimitive(
+    _ primitive: CanvasPrimitive,
+    index: Int,
+    in ctx: CanvasEmitContext
+  ) {
     switch primitive {
     case .rect(let origin, let size, let fill, let borderColor, let borderWidth, let cornerRadii):
       emitCanvasRect(
@@ -213,7 +240,66 @@ extension RenderPipeline {
 
     case .triangle(let p0, let p1, let p2, let fill):
       emitCanvasTriangle(p0: p0, p1: p1, p2: p2, fill: fill, in: ctx)
+
+    case .text(_, _, let origin, _):
+      emitCanvasText(index: index, origin: origin, in: ctx)
+
+    case .image(_, let imgRect):
+      emitCanvasImage(index: index, rect: imgRect, in: ctx)
     }
+  }
+
+  private func emitCanvasText(index: Int, origin: SIMD2<Float>, in ctx: CanvasEmitContext) {
+    guard origin.x.isFinite && origin.y.isFinite,
+      let templates = ctx.textInstances[index],
+      !templates.isEmpty
+    else {
+      return
+    }
+    let dx = ctx.originPx.x + origin.x * scale
+    let dy = ctx.originPx.y + origin.y * scale
+    guard dx.isFinite && dy.isFinite else {
+      return
+    }
+    let glyphKind = PrimitiveKind.glyph.shaderValue
+    for template in templates {
+      var inst = template
+      inst.rect.x += dx
+      inst.rect.y += dy
+      if inst.params.y == glyphKind && inst.radii.w > 0.0 {
+        inst.radii.x += dx
+        inst.radii.y += dy
+      }
+      if ctx.opacity < 1.0 {
+        inst.fill *= ctx.opacity
+      }
+      inst.clip = ctx.clipPx
+      inst.fade = ctx.clipFade
+      instanceBuffer.append(inst)
+    }
+  }
+
+  private func emitCanvasImage(index: Int, rect: LayoutRect, in ctx: CanvasEmitContext) {
+    guard let resolved = ctx.resolvedImages[index],
+      rect.x.isFinite && rect.y.isFinite && rect.width.isFinite && rect.height.isFinite,
+      rect.width > 0.0 && rect.height > 0.0
+    else {
+      return
+    }
+    let rectPx = SIMD4<Float>(
+      ctx.originPx.x + rect.x * scale,
+      ctx.originPx.y + rect.y * scale,
+      rect.width * scale,
+      rect.height * scale
+    )
+    emitNodeImage(
+      resolved,
+      rectPx: rectPx,
+      radiiPx: .zero,
+      clipPx: ctx.clipPx,
+      clipFade: ctx.clipFade,
+      opacity: ctx.opacity
+    )
   }
 
   private func emitCanvasRect(

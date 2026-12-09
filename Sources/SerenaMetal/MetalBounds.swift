@@ -153,6 +153,33 @@ internal enum MetalLayerBounds {
     )
   }
 
+  static func decodeLayerScale(
+    _ inst: GPUInstance
+  ) -> (pivot: SIMD2<Float>, scale: SIMD2<Float>)? {
+    guard inst.params.w == 0.0 else { return nil }
+    guard inst.uv.z != 0.0 || inst.uv.w != 0.0 else { return nil }
+    let sx: Float = (inst.uv.z.isFinite && inst.uv.z != 0.0) ? inst.uv.z : 1.0
+    let sy: Float = (inst.uv.w.isFinite && inst.uv.w != 0.0) ? inst.uv.w : 1.0
+    guard abs(sx - 1.0) > 1e-5 || abs(sy - 1.0) > 1e-5 else { return nil }
+    let px = inst.uv.x.isFinite ? inst.uv.x : 0.0
+    let py = inst.uv.y.isFinite ? inst.uv.y : 0.0
+    return (SIMD2(px, py), SIMD2(sx, sy))
+  }
+
+  static func scaledLayerRect(
+    src: SIMD4<Float>,
+    pivot: SIMD2<Float>,
+    scale: SIMD2<Float>
+  ) -> (dst: SIMD4<Float>, flipX: Bool, flipY: Bool) {
+    let x0 = pivot.x + scale.x * (src.x - pivot.x)
+    let x1 = pivot.x + scale.x * (src.x + src.z - pivot.x)
+    let y0 = pivot.y + scale.y * (src.y - pivot.y)
+    let y1 = pivot.y + scale.y * (src.y + src.w - pivot.y)
+    let loX = min(x0, x1)
+    let loY = min(y0, y1)
+    return (SIMD4<Float>(loX, loY, abs(x1 - x0), abs(y1 - y0)), scale.x < 0.0, scale.y < 0.0)
+  }
+
   static func unionEdges(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
     if a.z <= a.x || a.w <= a.y { return b }
     if b.z <= b.x || b.w <= b.y { return a }

@@ -122,6 +122,17 @@ extension LoweringSession {
     if f.contains(.contentShapeRect) {
       descriptor.visual.contentShapeRect = overlay.visual.contentShapeRect
     }
+    if f.contains(.scaleEffect) {
+      descriptor.visual.scale = overlay.visual.scale
+      descriptor.visual.scaleAnchor = overlay.visual.scaleAnchor
+    }
+    if f.contains(.rotationEffect) {
+      descriptor.visual.rotationRadians = overlay.visual.rotationRadians
+      descriptor.visual.rotationAnchor = overlay.visual.rotationAnchor
+    }
+    if f.contains(.clipShapePrimitives) {
+      descriptor.visual.clipShapePrimitives = overlay.visual.clipShapePrimitives
+    }
     if f.contains(.motion) { descriptor.motion = overlay.motion }
     if f.contains(.transition) { descriptor.transition = overlay.transition }
     if f.contains(.scroll) {
@@ -241,6 +252,8 @@ extension LoweringSession {
       f.contains(.onPress) || f.contains(.multiTap) || f.contains(.onHover)
       || f.contains(.onTextChange) || f.contains(.scroll) || f.contains(.onPointer)
       || f.contains(.onKeyDown) || f.contains(.onIncrement) || f.contains(.onDecrement)
+      || f.contains(.gestures) || f.contains(.keyboardShortcut)
+      || f.contains(.draggable) || f.contains(.dropDestination)
     if touchesAction {
       var record =
         updated.action
@@ -259,6 +272,10 @@ extension LoweringSession {
       if f.contains(.onKeyDown) { record.onKeyDown = overlay.onKeyDown }
       if f.contains(.onIncrement) { record.onIncrement = overlay.onIncrement }
       if f.contains(.onDecrement) { record.onDecrement = overlay.onDecrement }
+      if f.contains(.gestures) { record.gestures.append(contentsOf: overlay.gestures) }
+      if f.contains(.keyboardShortcut) { record.keyboardShortcut = overlay.keyboardShortcut }
+      if f.contains(.draggable) { record.draggable = overlay.draggable }
+      if f.contains(.dropDestination) { record.dropDestination = overlay.dropDestination }
       record.disabled = updated.semantic.states.contains(.disabled)
       record.key = updated.semantic.key ?? updated.descriptor.key
       let hasActiveBehavior =
@@ -266,6 +283,8 @@ extension LoweringSession {
         || record.onTextChange != nil || record.onPointer != nil || record.onKeyDown != nil
         || record.onIncrement != nil || record.onDecrement != nil || record.scrollEnabled
         || record.textFieldBinding != nil || record.onVirtualScroll != nil
+        || !record.gestures.isEmpty || record.keyboardShortcut != nil
+        || record.draggable != nil || record.dropDestination != nil || record.reorderItem != nil
       updated.action = hasActiveBehavior ? record : nil
     }
     synchronizeSupportedActions(for: &updated)
@@ -279,7 +298,10 @@ extension LoweringSession {
       || action?.onPress != nil || action?.multiTap != nil || action?.onHover != nil
       || action?.onTextChange != nil || action?.onPointer != nil || action?.onKeyDown != nil
       || action?.onIncrement != nil || action?.onDecrement != nil
-      || action?.textFieldBinding != nil || role == .button || role == .switchControl
+      || action?.textFieldBinding != nil || !(action?.gestures.isEmpty ?? true)
+      || action?.keyboardShortcut != nil || action?.draggable != nil
+      || action?.dropDestination != nil || action?.reorderItem != nil
+      || role == .button || role == .switchControl
       || role == .textField || role == .multilineTextField || role == .slider
       || role == .checkbox || role == .radio || role == .link
     guard isInteractive else {

@@ -129,7 +129,10 @@ extension RenderPipeline {
   }
 
   internal func scaledClip(_ clip: LayoutRect) -> SIMD4<Float> {
-    SIMD4(
+    if clip == Self.unclippedLayoutRect {
+      return GPUInstance.noClip
+    }
+    return SIMD4(
       clip.x * scale,
       clip.y * scale,
       (clip.x + clip.width) * scale,

@@ -49,8 +49,20 @@ extension MetalRenderer {
           targetID: targetID, width: texW, height: texH)
         if isFresh { freshLayerScopes.insert(scope.index) }
         var comp = allInstances[scope.beginIndex]
-        comp.rect = rect
-        comp.uv = .zero
+        if scope.isScaled, let scaleInfo = MetalLayerBounds.decodeLayerScale(comp) {
+          let scaled = MetalLayerBounds.scaledLayerRect(
+            src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
+          comp.rect = scaled.dst
+          comp.uv = SIMD4(
+            scaled.flipX ? -1.0 : 0.0,
+            scaled.flipY ? -1.0 : 0.0,
+            rect.z,
+            rect.w
+          )
+        } else {
+          comp.rect = rect
+          comp.uv = .zero
+        }
         let compIndex = allInstances.count
         allInstances.append(comp)
         compositeIndices[scope.index] = compIndex
@@ -79,15 +91,33 @@ extension MetalRenderer {
   ) -> SIMD4<Float> {
     let sigma =
       (scope.blurSigma.isFinite && scope.blurSigma > 0.0) ? min(scope.blurSigma, 256.0) : 0.0
-    if sigma > 0.05 || scope.isTurned {
+    if sigma > 0.05 || scope.isTurned || scope.isScaled {
       let begin = instances[scope.beginIndex]
       let childStart = min(scope.beginIndex + 1, scope.endIndex)
       var edges = MetalLayerBounds.initialEdges(for: begin)
+      if sigma <= 0.05 && plannedRect.z > 0.0 && plannedRect.w > 0.0 {
+        edges = MetalLayerBounds.unionEdges(
+          edges,
+          SIMD4(
+            plannedRect.x, plannedRect.y,
+            plannedRect.x + plannedRect.z, plannedRect.y + plannedRect.w)
+        )
+      }
+      var dstInSkipDepth = 0
       for idx in childStart..<scope.endIndex {
         let child = instances[idx]
-        if let kind = MetalPinnedPlanner.decodeKind(child),
-          let b = MetalLayerBounds.primitiveEdges(child, kind: kind)
-        {
+        guard let kind = MetalPinnedPlanner.decodeKind(child) else { continue }
+        if kind == .layer {
+          if dstInSkipDepth > 0 || child.params.x == 2.0 {
+            dstInSkipDepth += 1
+            continue
+          }
+        } else if kind == .layerEnd {
+          if dstInSkipDepth > 0 { dstInSkipDepth -= 1 }
+          continue
+        }
+        if dstInSkipDepth > 0 { continue }
+        if let b = MetalLayerBounds.primitiveEdges(child, kind: kind) {
           edges = MetalLayerBounds.unionEdges(edges, b)
         }
       }
@@ -104,8 +134,10 @@ extension MetalRenderer {
     }
     let ox = plannedRect.x.rounded(.down)
     let oy = plannedRect.y.rounded(.down)
-    let x1 = min((plannedRect.x + plannedRect.z).rounded(.up), Float(viewportWidth))
-    let y1 = min((plannedRect.y + plannedRect.w).rounded(.up), Float(viewportHeight))
+    let rawX1 = (plannedRect.x + plannedRect.z).rounded(.up)
+    let rawY1 = (plannedRect.y + plannedRect.w).rounded(.up)
+    let x1 = scope.parentIndex == nil ? min(rawX1, Float(viewportWidth)) : rawX1
+    let y1 = scope.parentIndex == nil ? min(rawY1, Float(viewportHeight)) : rawY1
     let w = Float(MetalLayerBounds.clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
     let h = Float(MetalLayerBounds.clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
     return SIMD4(ox, oy, w, h)
@@ -349,7 +381,7 @@ extension MetalRenderer {
       {
         try drawLayerComposite(
           enc: enc, compositeInstanceIndex: compIdx, layerTexture: layerTex,
-          projection: projection, additive: additive, frame: frame
+          projection: projection, additive: additive, isDstIn: scope.isDstIn, frame: frame
         )
       }
       return min(scope.endIndex + 1, hi)
@@ -415,11 +447,12 @@ extension MetalRenderer {
     layerTexture: MetalOwnedTexture,
     projection: SIMD4<Float>,
     additive: Bool,
+    isDstIn: Bool,
     frame: MetalFrameContext
   ) throws(MetalError) {
     let effectiveVariant: MetalUberVariant =
       frame.variant == .lcdDualSource ? .windfoil : frame.variant
-    let blendMode: MetalBlendMode = additive ? .additive : .sourceOver
+    let blendMode: MetalBlendMode = isDstIn ? .dstIn : (additive ? .additive : .sourceOver)
     let pipe = try context.pipelines.uberPipeline(
       variant: effectiveVariant, blendMode: blendMode, pinnedKind: nil)
     bindUberResources(

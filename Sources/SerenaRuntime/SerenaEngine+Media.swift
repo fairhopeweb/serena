@@ -5,84 +5,80 @@ import SerenaRef
 import SerenaRender
 import SerenaText
 
-internal struct SubtreeCollectContext {
-  var inheritedClip: LayoutRect
-  var inheritedOffset: SIMD2<Float>
-  var inheritedOpacity: Float
-  var hiddenByDisplayNone: Bool
-  var isVisuallyHidden: Bool
-  var allowsHitTesting: Bool
-
-  static func root(clip: LayoutRect) -> Self {
-    Self(
-      inheritedClip: clip,
-      inheritedOffset: .zero,
-      inheritedOpacity: 1.0,
-      hiddenByDisplayNone: false,
-      isVisuallyHidden: false,
-      allowsHitTesting: true
-    )
-  }
-
-  func resolve(for node: NodeDescriptor, absRect: LayoutRect) -> (
-    hitRect: LayoutRect,
-    emitHit: Bool,
-    childContext: Self
-  ) {
-    let isDisplayNone = hiddenByDisplayNone || node.style.display == .none
-    let ownOffset = node.visual.combinedOffset
-    let rawOffset = inheritedOffset + ownOffset
-    let effectiveOffset = SIMD2<Float>(
-      rawOffset.x.isFinite ? rawOffset.x : 0,
-      rawOffset.y.isFinite ? rawOffset.y : 0
-    )
-    let effectiveHidden = isVisuallyHidden || node.visual.isVisuallyHidden
-    let effectiveAllowsHit = allowsHitTesting && node.visual.allowsHitTesting
-    let baseOpacity: Float =
-      node.visual.opacity.isFinite ? min(max(node.visual.opacity, 0.0), 1.0) : 1.0
-    let liveOpacity: Float =
-      node.visual.liveOpacity.map { live in
-        let v = live.value
-        return v.isFinite ? min(max(v, 0.0), 1.0) : 1.0
-      } ?? 1.0
-    let effectiveOpacity = inheritedOpacity * min(max(baseOpacity * liveOpacity, 0.0), 1.0)
-    let hx = absRect.x + effectiveOffset.x
-    let hy = absRect.y + effectiveOffset.y
-    let hitRect = LayoutRect(
-      x: hx.isFinite ? hx : absRect.x,
-      y: hy.isFinite ? hy : absRect.y,
-      width: absRect.width,
-      height: absRect.height
-    )
-    let emitHit =
-      !isDisplayNone && !effectiveHidden && effectiveAllowsHit
-      && (effectiveOpacity > 0.001 || node.visual.contentShapeRect)
-    let childClip: LayoutRect
-    if isDisplayNone {
-      childClip = .zero
-    } else if node.visual.clipToBounds || node.scrollEnabled {
-      childClip = AppSession.intersectRect(inheritedClip, hitRect)
-    } else {
-      childClip = inheritedClip
-    }
-    let next = Self(
-      inheritedClip: childClip,
-      inheritedOffset: effectiveOffset,
-      inheritedOpacity: effectiveOpacity,
-      hiddenByDisplayNone: isDisplayNone,
-      isVisuallyHidden: effectiveHidden,
-      allowsHitTesting: effectiveAllowsHit
-    )
-    return (hitRect, emitHit, next)
-  }
-}
-
 extension AppSession {
   internal static let maxImageDimension = 8_192
+
+  internal func stageCanvasPrimitivesMedia(
+    _ primitives: [CanvasPrimitive],
+    payloadIndex: Int,
+    isClipShape: Bool,
+    scale: Float,
+    into builder: inout CommitBuilderState
+  ) -> (
+    stripped: [CanvasPrimitive],
+    texts: [Int: [GPUInstance]],
+    images: [Int: ResolvedNodeImage]
+  ) {
+    guard !primitives.isEmpty else {
+      return ([], [:], [:])
+    }
+    var stripped = primitives
+    var texts: [Int: [GPUInstance]] = [:]
+    var images: [Int: ResolvedNodeImage] = [:]
+    for idx in primitives.indices {
+      switch primitives[idx] {
+      case .text(let string, let style, let origin, let maxWidth):
+        guard !string.isEmpty, origin.x.isFinite && origin.y.isFinite else {
+          continue
+        }
+        let wrapWidth: Float?
+        if let mw = maxWidth {
+          guard mw.isFinite && mw > 0.0 else { continue }
+          wrapWidth = mw + 0.01
+        } else {
+          wrapWidth = nil
+        }
+        let emitted = textSystem.emitInstances(
+          text: string,
+          style: style,
+          origin: .zero,
+          maxWidth: wrapWidth,
+          mode: glyphRenderMode,
+          clip: GPUInstance.noClip,
+          deviceScale: scale
+        )
+        if !emitted.isEmpty {
+          texts[idx] = emitted
+        }
+      case .image(let nodeImage, let rect):
+        let target: CommitImageTarget =
+          isClipShape ? .clipShapePrimitive(index: idx) : .canvasPrimitive(index: idx)
+        if rect.x.isFinite && rect.y.isFinite && rect.width.isFinite && rect.height.isFinite,
+          rect.width > 0.0 && rect.height > 0.0,
+          let resolved = stageNodeImage(
+            nodeImage, payloadIndex: payloadIndex, target: target, into: &builder)
+        {
+          images[idx] = resolved
+        }
+        let lightweight = NodeImage(
+          key: nodeImage.key,
+          framebuffer: RGBA8Framebuffer(width: 0, height: 0),
+          contentMode: nodeImage.contentMode,
+          tint: nodeImage.tint,
+          nearest: nodeImage.nearest
+        )
+        stripped[idx] = .image(lightweight, rect: rect)
+      case .rect, .circle, .capsule, .line, .triangle:
+        break
+      }
+    }
+    return (stripped, texts, images)
+  }
 
   internal func stageNodeImage(
     _ image: NodeImage,
     payloadIndex: Int,
+    target: CommitImageTarget = .nodeBackground,
     into builder: inout CommitBuilderState
   ) -> ResolvedNodeImage? {
     guard Self.isValidImageFramebuffer(image.framebuffer) else {
@@ -110,7 +106,8 @@ extension AppSession {
     }
 
     builder.imageRecords.append(
-      CommitImageRecord(payloadIndex: payloadIndex, image: image, allocation: allocation)
+      CommitImageRecord(
+        payloadIndex: payloadIndex, target: target, image: image, allocation: allocation)
     )
     guard let allocation else {
       return nil
@@ -221,7 +218,7 @@ extension AppSession {
         standalonePages.append(record.image.framebuffer)
         standaloneKeys.append(record.image.key)
       }
-      nodes[record.payloadIndex].resolvedImage = ResolvedNodeImage(
+      let resolved = ResolvedNodeImage(
         pageIndex: standalonePageIndex,
         uvRect: SIMD4(0.0, 0.0, 1.0, 1.0),
         atlasOriginX: 0,
@@ -232,6 +229,14 @@ extension AppSession {
         tint: record.image.tint,
         nearest: record.image.nearest
       )
+      switch record.target {
+      case .nodeBackground:
+        nodes[record.payloadIndex].resolvedImage = resolved
+      case .canvasPrimitive(let primIndex):
+        nodes[record.payloadIndex].canvasResolvedImages[primIndex] = resolved
+      case .clipShapePrimitive(let primIndex):
+        nodes[record.payloadIndex].clipShapeResolvedImages[primIndex] = resolved
+      }
     }
     return (standalonePages, standaloneKeys)
   }

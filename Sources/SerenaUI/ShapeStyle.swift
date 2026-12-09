@@ -6,12 +6,12 @@ public import SerenaRuntime
 // MARK: - ShapeStyle Protocol & Concrete Resolution
 
 /// Concrete GPU-ready paint resolved from any `ShapeStyle` against `EnvironmentValues`.
-@frozen
-public enum ResolvedShapeStyle: BitwiseCopyable, Sendable, Equatable, Hashable {
+public enum ResolvedShapeStyle: Sendable, Equatable, Hashable {
   case color(Color)
   case gradient(NodeGradient)
+  case material(tint: Color, blurSigma: Float)
 
-  /// Primary representative color used by text and template-mode images.
+  /// Primary representative color used by text, strokes, and template-mode images.
   @inlinable
   internal var primaryColor: Color {
     switch self {
@@ -21,6 +21,12 @@ public enum ResolvedShapeStyle: BitwiseCopyable, Sendable, Equatable, Hashable {
       return top
     case .gradient(.radial(let inner, _)):
       return inner
+    case .gradient(.linear(let stops, _, _)),
+      .gradient(.radialStops(let stops, _, _, _)),
+      .gradient(.angular(let stops, _, _, _)):
+      return stops.first?.color ?? .clear
+    case .material(let tint, _):
+      return tint
     }
   }
 }
@@ -209,273 +215,9 @@ extension Color: PrimitiveView, ViewLowerable, PaintedLeafView {
   }
 }
 
-// MARK: - Gradient, LinearGradient, & RadialGradient
-
-/// Ordered color stops describing a multi-point gradient ramp.
-public struct Gradient: Sendable, Equatable, Hashable {
-  /// Single color stop at a normalized `0...1` position.
-  @frozen
-  public struct Stop: BitwiseCopyable, Sendable, Equatable, Hashable {
-    public var color: Color
-    public var location: Float
-
-    @inlinable
-    public init(color: Color, location: Float) {
-      self.color = color
-      self.location = location.isFinite ? min(max(location, 0), 1) : 0
-    }
-  }
-
-  public var stops: [Stop]
-
-  public init(stops: [Stop]) {
-    self.stops = stops
-  }
-
-  public init(colors: [Color]) {
-    if colors.isEmpty {
-      self.stops = []
-    } else if colors.count == 1 {
-      self.stops = [Stop(color: colors[0], location: 0)]
-    } else {
-      let denom = Float(colors.count - 1)
-      self.stops = colors.enumerated().map { idx, color in
-        Stop(color: color, location: Float(idx) / denom)
-      }
-    }
-  }
-
-  internal var endpointColors: (first: Color, last: Color) {
-    guard let first = stops.first?.color else {
-      return (.clear, .clear)
-    }
-    return (first, stops.last?.color ?? first)
-  }
-}
-
-/// Linear color gradient usable directly as both a `View` and a `ShapeStyle`.
-public struct LinearGradient: PrimitiveView, ShapeStyle, Equatable, Hashable, ViewLowerable,
-  PaintedLeafView
-{
-  public let gradient: Gradient
-  public let startPoint: UnitPoint
-  public let endPoint: UnitPoint
-  public let provenance: SourceProvenance
-
-  public init(
-    gradient: Gradient,
-    startPoint: UnitPoint,
-    endPoint: UnitPoint,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.gradient = gradient
-    self.startPoint = startPoint
-    self.endPoint = endPoint
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
-
-  public init(
-    colors: [Color],
-    startPoint: UnitPoint,
-    endPoint: UnitPoint,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.init(
-      gradient: Gradient(colors: colors),
-      startPoint: startPoint,
-      endPoint: endPoint,
-      fileID: fileID,
-      line: line,
-      column: column
-    )
-  }
-
-  public init(
-    stops: [Gradient.Stop],
-    startPoint: UnitPoint,
-    endPoint: UnitPoint,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.init(
-      gradient: Gradient(stops: stops),
-      startPoint: startPoint,
-      endPoint: endPoint,
-      fileID: fileID,
-      line: line,
-      column: column
-    )
-  }
-
-  internal var nodeGradient: NodeGradient {
-    let (first, last) = gradient.endpointColors
-    if startPoint.y > endPoint.y {
-      return .vertical(top: last, bottom: first)
-    }
-    return .vertical(top: first, bottom: last)
-  }
-
+internal enum ShapeStyleViewHelper {
   @AppActor
-  public func resolve(in environment: EnvironmentValues) -> ResolvedShapeStyle {
-    _ = environment
-    return .gradient(nodeGradient)
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    var base = ShapeStyleViewHelper.flexibleBoxPatch(overlay: overlayPatch, session: session)
-    base.visual.gradient = nodeGradient
-    base.assigned.insert(.gradient)
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
-    return [
-      session.makeLeafNode(
-        path: nodePath,
-        patch: merged,
-        text: nil,
-        provenance: provenance
-      )
-    ]
-  }
-
-  public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.gradient == rhs.gradient
-      && lhs.startPoint == rhs.startPoint
-      && lhs.endPoint == rhs.endPoint
-  }
-
-  public func hash(into hasher: inout Hasher) {
-    hasher.combine(gradient)
-    hasher.combine(startPoint)
-    hasher.combine(endPoint)
-  }
-}
-
-/// Radial color gradient usable directly as both a `View` and a `ShapeStyle`.
-public struct RadialGradient: PrimitiveView, ShapeStyle, Equatable, Hashable, ViewLowerable,
-  PaintedLeafView
-{
-  public let gradient: Gradient
-  public let center: UnitPoint
-  public let startRadius: Float
-  public let endRadius: Float
-  public let provenance: SourceProvenance
-
-  public init(
-    gradient: Gradient,
-    center: UnitPoint,
-    startRadius: Float,
-    endRadius: Float,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.gradient = gradient
-    self.center = center
-    self.startRadius = startRadius.isFinite ? max(startRadius, 0) : 0
-    self.endRadius = endRadius.isFinite ? max(endRadius, 0) : 0
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
-
-  public init(
-    colors: [Color],
-    center: UnitPoint,
-    startRadius: Float,
-    endRadius: Float,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.init(
-      gradient: Gradient(colors: colors),
-      center: center,
-      startRadius: startRadius,
-      endRadius: endRadius,
-      fileID: fileID,
-      line: line,
-      column: column
-    )
-  }
-
-  public init(
-    stops: [Gradient.Stop],
-    center: UnitPoint,
-    startRadius: Float,
-    endRadius: Float,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.init(
-      gradient: Gradient(stops: stops),
-      center: center,
-      startRadius: startRadius,
-      endRadius: endRadius,
-      fileID: fileID,
-      line: line,
-      column: column
-    )
-  }
-
-  internal var nodeGradient: NodeGradient {
-    let (inner, outer) = gradient.endpointColors
-    return .radial(inner: inner, outer: outer)
-  }
-
-  @AppActor
-  public func resolve(in environment: EnvironmentValues) -> ResolvedShapeStyle {
-    _ = environment
-    return .gradient(nodeGradient)
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    var base = ShapeStyleViewHelper.flexibleBoxPatch(overlay: overlayPatch, session: session)
-    base.visual.gradient = nodeGradient
-    base.assigned.insert(.gradient)
-    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: merged.id)
-    return [
-      session.makeLeafNode(
-        path: nodePath,
-        patch: merged,
-        text: nil,
-        provenance: provenance
-      )
-    ]
-  }
-
-  public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.gradient == rhs.gradient
-      && lhs.center == rhs.center
-      && lhs.startRadius == rhs.startRadius
-      && lhs.endRadius == rhs.endRadius
-  }
-
-  public func hash(into hasher: inout Hasher) {
-    hasher.combine(gradient)
-    hasher.combine(center)
-    hasher.combine(startRadius)
-    hasher.combine(endRadius)
-  }
-}
-
-private enum ShapeStyleViewHelper {
-  @AppActor
-  static func flexibleBoxPatch(
+  internal static func flexibleBoxPatch(
     overlay: StylePatch?,
     session: LoweringSession
   ) -> StylePatch {

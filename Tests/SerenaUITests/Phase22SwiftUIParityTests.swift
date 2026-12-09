@@ -260,26 +260,31 @@ struct Phase22SwiftUIParityTests {
     #expect(mediaHost.layoutRect(forKey: "color-fixed")?.size == SIMD2(50, 20))
     let flexRect = try #require(mediaHost.layoutRect(forKey: "color-flex"))
     #expect(flexRect.width == 200 && flexRect.height > 40)
-    #expect(
-      findDescriptor(mDesc, key: "linear-view")?.visual.gradient
-        == .vertical(top: .blue, bottom: .red)
+    let expectedLinear: NodeGradient = .linear(
+      stops: [
+        GradientStop(color: .red, location: 0),
+        GradientStop(color: .blue, location: 1),
+      ],
+      start: SIMD2(0.5, 1.0),
+      end: SIMD2(0.5, 0.0)
     )
+    let expectedRadial: NodeGradient = .radialStops(
+      stops: [
+        GradientStop(color: .yellow, location: 0),
+        GradientStop(color: .purple, location: 1),
+      ],
+      center: SIMD2(0.5, 0.5),
+      startRadius: 2,
+      endRadius: 40
+    )
+    #expect(findDescriptor(mDesc, key: "linear-view")?.visual.gradient == expectedLinear)
     #expect(
       findDescriptor(mDesc, key: "empty-linear")?.visual.gradient
-        == .vertical(top: .clear, bottom: .clear)
+        == .linear(stops: [], start: SIMD2(0.5, 0.0), end: SIMD2(0.5, 1.0))
     )
-    #expect(
-      findDescriptor(mDesc, key: "radial-view")?.visual.gradient
-        == .radial(inner: .yellow, outer: .purple)
-    )
-    #expect(
-      findDescriptor(mDesc, key: "linear-bg")?.visual.gradient
-        == .vertical(top: .blue, bottom: .red)
-    )
-    #expect(
-      findDescriptor(mDesc, key: "radial-bg")?.visual.gradient
-        == .radial(inner: .yellow, outer: .purple)
-    )
+    #expect(findDescriptor(mDesc, key: "radial-view")?.visual.gradient == expectedRadial)
+    #expect(findDescriptor(mDesc, key: "linear-bg")?.visual.gradient == expectedLinear)
+    #expect(findDescriptor(mDesc, key: "radial-bg")?.visual.gradient == expectedRadial)
   }
 
   @Test("VStack/HStack/ZStack alignment (including ZStack .bottomTrailing) & auto-orient Divider")

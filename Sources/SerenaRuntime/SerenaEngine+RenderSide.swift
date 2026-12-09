@@ -40,6 +40,11 @@ public final class RenderPipeline {
   internal var committedOrder: [NodeID] = []
   internal var exitingNodeIDs: [NodeID] = []
   internal var latestHitEntries: [HitEntry] = []
+  internal var nextHitsScratch: [HitEntry] = []
+  internal var emitStackScratch: [EmitFrame] = []
+  internal var activePathScratch: Set<NodeID> = []
+  internal var scrollOriginsScratch: [(id: NodeID, originY: Float)] = []
+  internal var gradientStopsScratch: [GradientStop] = []
   internal var instanceBuffer: UniqueArray<GPUInstance>
   internal var profilerRing = FrameProfilerRing(capacity: 120)
   internal var pendingLowerMs = 0.0
@@ -295,10 +300,12 @@ extension RenderPipeline {
     removeUnmountedNodes(exitedIDs)
     let activeScrollCount = stepScrollPhysics(dt: dt, now: safeTimestamp)
 
-    var nextHits: [HitEntry] = []
+    nextHitsScratch.removeAll(keepingCapacity: true)
     var traceNodes: [PresentedNode] = []
-    encodeSceneInstances(recordTrace: recordTrace, hits: &nextHits, traceNodes: &traceNodes)
-    latestHitEntries = nextHits
+    encodeSceneInstances(
+      recordTrace: recordTrace, hits: &nextHitsScratch, traceNodes: &traceNodes
+    )
+    swap(&latestHitEntries, &nextHitsScratch)
 
     let maxDim = backend.adapterInfo.maxTextureDimension2D
     let pixelW = SceneCommit.clampedPixelDimension(
@@ -500,9 +507,12 @@ extension RenderPipeline {
       guard retained.insert(current).inserted else {
         continue
       }
-      if let children = payloadsByID[current]?.childIDs {
-        for childID in children where !retained.contains(childID) {
+      if let payload = payloadsByID[current] {
+        for childID in payload.childIDs where !retained.contains(childID) {
           stack.append(childID)
+        }
+        for maskID in payload.maskChildIDs where !retained.contains(maskID) {
+          stack.append(maskID)
         }
       }
     }

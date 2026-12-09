@@ -119,6 +119,7 @@ internal struct LoweredRootResult {
   internal let visitedPreferenceKeys: Set<PreferenceObserverKey>
   internal let presentationEscapeHandlers: [PresentationEscapeHandler]
   internal let postCommitCallbacks: [@AppActor () -> Void]
+  internal let coordinateSpaces: [CoordinateSpace: NodeID]
 }
 
 // MARK: - LoweringSession & SerenaAppHost Integration

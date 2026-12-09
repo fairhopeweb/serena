@@ -39,6 +39,12 @@ extension MetalShaders {
         lo = max(lo, i.rect.xy + i.uv.xy);
         hi = max(min(hi, i.rect.xy + float2(-i.uv.z, i.uv.w)), lo);
       }
+      bool is_dst_in_layer = kind > 7.5f && kind < 8.5f && i.params.x == 2.0f;
+      if (is_dst_in_layer) {
+        float2 target_size = (projection.z > 0.0f) ? projection.zw : g.viewport;
+        lo = projection.xy;
+        hi = projection.xy + target_size;
+      }
       float2 p = select(lo, hi, corner > float2(0.5f));
       float2 screen = p;
       if (kind > 1.5f && kind < 2.5f && i.params.x != 0.0f) {
@@ -48,7 +54,7 @@ extension MetalShaders {
         float s = sin(i.params.x);
         screen = center + float2(c * q.x - s * q.y, s * q.x + c * q.y);
       }
-      if (kind > 7.5f && kind < 8.5f && i.border.y != 0.0f) {
+      if (kind > 7.5f && kind < 8.5f && !is_dst_in_layer && i.border.y != 0.0f) {
         float2 q = p - i.border.zw;
         float c = cos(i.border.y);
         float s = sin(i.border.y);

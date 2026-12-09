@@ -185,6 +185,13 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let accessibilityTraits = Self(low: 0, high: 1 << 23)
   package static let accessibilityIdentifier = Self(low: 0, high: 1 << 24)
   package static let multiTap = Self(low: 0, high: 1 << 25)
+  package static let scaleEffect = Self(low: 0, high: 1 << 26)
+  package static let rotationEffect = Self(low: 0, high: 1 << 27)
+  package static let clipShapePrimitives = Self(low: 0, high: 1 << 28)
+  package static let gestures = Self(low: 0, high: 1 << 29)
+  package static let keyboardShortcut = Self(low: 0, high: 1 << 30)
+  package static let draggable = Self(low: 0, high: 1 << 31)
+  package static let dropDestination = Self(low: 0, high: 1 << 32)
 
   // MARK: - Barrier Conflict Groups
 
@@ -197,17 +204,21 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
     .background, .backgroundStyle, .gradient, .liveBackground,
   ]
   internal static let borderGroup: Self = [.border, .borderLayout]
-  internal static let shapeClipGroup: Self = [.cornerRadii, .clipToBounds, .clipFade]
+  internal static let shapeClipGroup: Self = [
+    .cornerRadii, .clipToBounds, .clipFade, .clipShapePrimitives,
+  ]
   internal static let opacityGroup: Self = [.opacity, .liveOpacity]
   internal static let effectGroup: Self = [
     .shadow, .backdropBlur, .layerBlur, .opacity, .liveOpacity,
   ]
   internal static let offsetGroup: Self = [.offset, .liveOffset]
+  internal static let transformGroup: Self = [.scaleEffect, .rotationEffect]
   internal static let visualBoxGroup: Self =
     paintGroup
     .union(borderGroup)
     .union(shapeClipGroup)
     .union(effectGroup)
+    .union(transformGroup)
   internal static let textEnvironmentGroup: Self = [
     .foregroundStyle, .textFont, .fontWeight, .isBold, .isItalic,
     .isUnderlined, .isStrikethrough, .multilineTextAlignment, .lineLimit,

@@ -12,6 +12,7 @@ extension View {
       .union(.shapeClipGroup)
       .union(.effectGroup)
       .union(.offsetGroup)
+      .union(.transformGroup)
     let paintedBarrier = StyledView.isUnwrappedPaintedLeaf(self)
     return updatingStyle(barrierConflictsWith: conflicts, forceBarrier: paintedBarrier) { patch in
       patch.backgroundStyle = wrapped
@@ -24,6 +25,7 @@ extension View {
       .union(.shapeClipGroup)
       .union(.effectGroup)
       .union(.offsetGroup)
+      .union(.transformGroup)
     let paintedBarrier = StyledView.isUnwrappedPaintedLeaf(self)
     return updatingStyle(barrierConflictsWith: conflicts, forceBarrier: paintedBarrier) { patch in
       patch.visual.gradient = gradient
@@ -33,7 +35,9 @@ extension View {
 
   public func cornerRadius(_ radius: Float) -> StyledView {
     updatingStyle(
-      barrierConflictsWith: StylePatchFields([.cornerRadii]).union(.offsetGroup)
+      barrierConflictsWith: StylePatchFields([.cornerRadii])
+        .union(.offsetGroup)
+        .union(.transformGroup)
     ) { patch in
       patch.visual.cornerRadius = radius
       patch.assigned.insert(.cornerRadii)
@@ -42,7 +46,9 @@ extension View {
 
   public func cornerRadii(_ radii: SIMD4<Float>) -> StyledView {
     updatingStyle(
-      barrierConflictsWith: StylePatchFields([.cornerRadii]).union(.offsetGroup)
+      barrierConflictsWith: StylePatchFields([.cornerRadii])
+        .union(.offsetGroup)
+        .union(.transformGroup)
     ) { patch in
       patch.visual.cornerRadii = radii
       patch.assigned.insert(.cornerRadii)
@@ -197,7 +203,8 @@ extension View {
       offset.x.isFinite ? offset.x : 0,
       offset.y.isFinite ? offset.y : 0
     )
-    return updatingStyle(barrierConflictsWith: .offsetGroup) { patch in
+    let conflicts = StylePatchFields.offsetGroup.union(.transformGroup)
+    return updatingStyle(barrierConflictsWith: conflicts) { patch in
       patch.visual.offset = sanitized
       patch.assigned.insert(.offset)
     }

@@ -324,6 +324,11 @@ internal final class MetalPipelineCache: Sendable {
       case .additive:
         attachment.destinationRGBBlendFactor = .one
         attachment.destinationAlphaBlendFactor = .one
+      case .dstIn:
+        attachment.sourceRGBBlendFactor = .zero
+        attachment.sourceAlphaBlendFactor = .zero
+        attachment.destinationRGBBlendFactor = .sourceAlpha
+        attachment.destinationAlphaBlendFactor = .sourceAlpha
       case .dualSourceLCD:
         attachment.destinationRGBBlendFactor = .oneMinusSource1Color
         attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha

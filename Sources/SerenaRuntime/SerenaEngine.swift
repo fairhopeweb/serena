@@ -24,8 +24,15 @@ internal struct CachedTextSpec: Equatable {
   let spans: [TextSpan]
 }
 
+internal enum CommitImageTarget {
+  case nodeBackground
+  case canvasPrimitive(index: Int)
+  case clipShapePrimitive(index: Int)
+}
+
 internal struct CommitImageRecord {
   let payloadIndex: Int
+  let target: CommitImageTarget
   let image: NodeImage
   let allocation: ImageAtlasAllocation?
 }
@@ -56,11 +63,12 @@ public final class AppSession {
   internal var lastImageAtlasPageCount = 0
   internal var hasUploadedImageAtlas = false
   internal var lastStandaloneImageKeys: [ImageKey] = []
-  private var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
+  internal var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
+  internal var maskWrapperLayoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
   private var lastMountedNodeIDs: Set<NodeID> = []
   private var gridTemplateNodeIDs: Set<NodeID> = []
   internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
-  private var lastRects: [NodeID: LayoutRect] = [:]
+  internal var lastRects: [NodeID: LayoutRect] = [:]
   private var lastSnapshot: RuntimeNodeSnapshot?
   private var lastCommitTimestamp: Double = 0.0
   private var atlasRevision: UInt64 = 0
@@ -209,41 +217,30 @@ public final class AppSession {
     let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
     let resolvedLowerMs = lowerMs.map(FrameProfileSample.sanitizeDuration) ?? pendingLowerMs
     pendingLowerMs = 0.0
-
     let layoutStart = FrameProfilerClock.now()
     var seenNodeIDs: Set<NodeID> = []
     var preOrderNodeIDs: [NodeID] = []
     var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
     let rootLayoutID = reconcileNode(
-      root,
-      seenNodeIDs: &seenNodeIDs,
-      preOrderNodeIDs: &preOrderNodeIDs,
+      root, seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
       textByLayoutID: &textByLayoutID
     )
     updateLifecycleDiff(preOrder: preOrderNodeIDs, seen: seenNodeIDs)
     pruneRemovedNodes(keeping: seenNodeIDs)
-
     textSystem.atlas.beginFrame()
     if let rootLayoutID {
       computeCommitLayout(
-        rootLayoutID: rootLayoutID,
-        viewport: safeViewport,
-        textByLayoutID: textByLayoutID
+        rootLayoutID: rootLayoutID, viewport: safeViewport, textByLayoutID: textByLayoutID
       )
     }
     let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
-
     lastRects.removeAll(keepingCapacity: true)
     var builder = CommitBuilderState()
     var emittedNodeIDs: Set<NodeID> = []
     let viewportClip = LayoutRect(x: 0, y: 0, width: safeViewport.x, height: safeViewport.y)
     lastSnapshot = collectSubtree(
-      node: root,
-      parentID: nil,
-      context: .root(clip: viewportClip),
-      scale: safeScale,
-      emittedNodeIDs: &emittedNodeIDs,
-      into: &builder
+      node: root, parentID: nil, context: .root(clip: viewportClip), scale: safeScale,
+      emittedNodeIDs: &emittedNodeIDs, into: &builder
     )
 
     let (glyphPages, revision) = snapshotAtlasIfChanged()
@@ -322,12 +319,85 @@ extension AppSession {
     lastLifecycleDiff = CommitLifecycleDiff(mounted: mounted, unmounted: unmounted)
   }
 
+  private struct ReconcileFrame {
+    let node: NodeDescriptor
+    let layoutID: LayoutNodeID
+    let isMaskChild: Bool
+    var nextChildIndex: Int = 0
+    var nextMaskIndex: Int = 0
+    var childLayoutIDs: [LayoutNodeID] = []
+    var maskLayoutIDs: [LayoutNodeID] = []
+  }
+
   private func reconcileNode(
-    _ node: NodeDescriptor,
+    _ root: NodeDescriptor,
     seenNodeIDs: inout Set<NodeID>,
     preOrderNodeIDs: inout [NodeID],
     textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
   ) -> LayoutNodeID? {
+    guard
+      let rootFrame = enterReconcileFrame(
+        root, isMaskChild: false,
+        seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
+        textByLayoutID: &textByLayoutID
+      )
+    else {
+      return nil
+    }
+    let rootLayoutID = rootFrame.layoutID
+    var stack: [ReconcileFrame] = [rootFrame]
+    while !stack.isEmpty {
+      let topIdx = stack.count - 1
+      if stack[topIdx].nextChildIndex < stack[topIdx].node.children.count {
+        let idx = stack[topIdx].nextChildIndex
+        stack[topIdx].nextChildIndex = idx + 1
+        let child = stack[topIdx].node.children[idx]
+        if let frame = enterReconcileFrame(
+          child, isMaskChild: false,
+          seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
+          textByLayoutID: &textByLayoutID
+        ) {
+          stack.append(frame)
+        }
+      } else if stack[topIdx].nextMaskIndex < stack[topIdx].node.maskDescriptor.count {
+        let idx = stack[topIdx].nextMaskIndex
+        stack[topIdx].nextMaskIndex = idx + 1
+        let maskChild = stack[topIdx].node.maskDescriptor[idx]
+        if let frame = enterReconcileFrame(
+          maskChild, isMaskChild: true,
+          seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
+          textByLayoutID: &textByLayoutID
+        ) {
+          stack.append(frame)
+        }
+      } else {
+        var finished = stack.removeLast()
+        if let wrapperID = reconcileMaskWrapper(
+          for: finished.node.id, maskLayoutIDs: finished.maskLayoutIDs
+        ) {
+          finished.childLayoutIDs.append(wrapperID)
+        }
+        layoutStore.setChildren(finished.childLayoutIDs, for: finished.layoutID)
+        if !stack.isEmpty {
+          let parentIdx = stack.count - 1
+          if finished.isMaskChild {
+            stack[parentIdx].maskLayoutIDs.append(finished.layoutID)
+          } else {
+            stack[parentIdx].childLayoutIDs.append(finished.layoutID)
+          }
+        }
+      }
+    }
+    return rootLayoutID
+  }
+
+  private func enterReconcileFrame(
+    _ node: NodeDescriptor,
+    isMaskChild: Bool,
+    seenNodeIDs: inout Set<NodeID>,
+    preOrderNodeIDs: inout [NodeID],
+    textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
+  ) -> ReconcileFrame? {
     guard seenNodeIDs.insert(node.id).inserted else {
       return nil
     }
@@ -340,14 +410,12 @@ extension AppSession {
       layoutID = layoutStore.addNode(style: node.style)
       layoutIDByNodeID[node.id] = layoutID
     }
-
     if !node.gridColumns.isEmpty || !node.gridRows.isEmpty {
       layoutStore.setGridTemplate(columns: node.gridColumns, rows: node.gridRows, for: layoutID)
       gridTemplateNodeIDs.insert(node.id)
     } else if gridTemplateNodeIDs.remove(node.id) != nil {
       layoutStore.setGridTemplate(columns: [], rows: [], for: layoutID)
     }
-
     if let (text, textStyle) = node.text {
       let spec = CachedTextSpec(text: text, style: textStyle, spans: node.textSpans)
       if previousTextByNodeID[node.id] != spec {
@@ -358,26 +426,18 @@ extension AppSession {
     } else if previousTextByNodeID.removeValue(forKey: node.id) != nil {
       layoutStore.markDirty(layoutID)
     }
-
-    var childLayoutIDs: [LayoutNodeID] = []
-    childLayoutIDs.reserveCapacity(node.children.count)
-    for child in node.children {
-      if let childID = reconcileNode(
-        child,
-        seenNodeIDs: &seenNodeIDs,
-        preOrderNodeIDs: &preOrderNodeIDs,
-        textByLayoutID: &textByLayoutID
-      ) {
-        childLayoutIDs.append(childID)
-      }
-    }
-    layoutStore.setChildren(childLayoutIDs, for: layoutID)
-    return layoutID
+    var frame = ReconcileFrame(node: node, layoutID: layoutID, isMaskChild: isMaskChild)
+    frame.childLayoutIDs.reserveCapacity(
+      node.children.count + (node.maskDescriptor.isEmpty ? 0 : 1)
+    )
+    frame.maskLayoutIDs.reserveCapacity(node.maskDescriptor.count)
+    return frame
   }
 
   private func pruneRemovedNodes(keeping seenNodeIDs: Set<NodeID>) {
     let staleIDs = layoutIDByNodeID.keys.filter { !seenNodeIDs.contains($0) }
     for nodeID in staleIDs {
+      removeMaskWrapper(for: nodeID)
       if let layoutID = layoutIDByNodeID.removeValue(forKey: nodeID) {
         layoutStore.removeNode(layoutID)
       }
@@ -385,152 +445,5 @@ extension AppSession {
       previousTextByNodeID.removeValue(forKey: nodeID)
       lastRects.removeValue(forKey: nodeID)
     }
-  }
-
-  private func collectSubtree(
-    node: NodeDescriptor,
-    parentID: NodeID?,
-    context: SubtreeCollectContext,
-    scale: Float,
-    emittedNodeIDs: inout Set<NodeID>,
-    into builder: inout CommitBuilderState
-  ) -> RuntimeNodeSnapshot? {
-    guard emittedNodeIDs.insert(node.id).inserted else {
-      return nil
-    }
-    let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
-    let isHidden = context.hiddenByDisplayNone || node.style.display == .none
-    let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
-    lastRects[node.id] = absRect
-
-    let (hitRect, emitHit, childContext) = context.resolve(for: node, absRect: absRect)
-    var payloadIndex: Int?
-    if !isHidden {
-      payloadIndex = appendVisibleNode(
-        node: node,
-        parentID: parentID,
-        absRect: absRect,
-        hitRect: hitRect,
-        inheritedClip: context.inheritedClip,
-        emitHit: emitHit,
-        scale: scale,
-        into: &builder
-      )
-    }
-
-    var childSnapshots: [RuntimeNodeSnapshot] = []
-    var visibleChildIDs: [NodeID] = []
-    childSnapshots.reserveCapacity(node.children.count)
-    for child in node.children {
-      guard
-        let childSnap = collectSubtree(
-          node: child,
-          parentID: node.id,
-          context: childContext,
-          scale: scale,
-          emittedNodeIDs: &emittedNodeIDs,
-          into: &builder
-        )
-      else {
-        continue
-      }
-      childSnapshots.append(childSnap)
-      if !isHidden && child.style.display != .none {
-        visibleChildIDs.append(child.id)
-      }
-    }
-    if let payloadIndex {
-      builder.nodes[payloadIndex].childIDs = visibleChildIDs
-    }
-
-    return RuntimeNodeSnapshot(
-      nodeID: node.id,
-      layoutNodeID: layoutID,
-      key: node.key,
-      role: node.role,
-      label: node.label,
-      text: node.text?.0,
-      rect: absRect,
-      provenance: node.provenance,
-      scrollEnabled: node.scrollEnabled,
-      children: childSnapshots
-    )
-  }
-
-  private func appendVisibleNode(
-    node: NodeDescriptor,
-    parentID: NodeID?,
-    absRect: LayoutRect,
-    hitRect: LayoutRect,
-    inheritedClip: LayoutRect,
-    emitHit: Bool,
-    scale: Float,
-    into builder: inout CommitBuilderState
-  ) -> Int {
-    let contentInset = SIMD2<Float>(
-      Self.finiteNonNegative(node.style.padding.leading)
-        + Self.finiteNonNegative(node.style.border.leading),
-      Self.finiteNonNegative(node.style.padding.top)
-        + Self.finiteNonNegative(node.style.border.top)
-    )
-    let payloadIndex = builder.nodes.count
-    let resolvedImage = node.visual.image.flatMap { image in
-      stageNodeImage(image, payloadIndex: payloadIndex, into: &builder)
-    }
-    let textInstances = emitLocalTextInstances(for: node, rect: absRect, scale: scale)
-    let scrollSpec = makeScrollSpec(for: node, rect: absRect)
-    builder.targets.append(makeMotionTarget(for: node, rect: absRect))
-
-    var strippedVisual = node.visual
-    strippedVisual.image = nil
-    builder.nodes.append(
-      PresentedNodePayload(
-        nodeID: node.id,
-        parentID: parentID,
-        childIDs: [],
-        key: node.key,
-        role: node.role,
-        label: node.label,
-        layoutRect: absRect,
-        contentInsetOrigin: contentInset,
-        visual: strippedVisual,
-        resolvedImage: resolvedImage,
-        textInstances: textInstances,
-        scrollSpec: scrollSpec,
-        provenance: node.provenance
-      )
-    )
-    if emitHit {
-      builder.hitEntries.append(
-        HitEntry(
-          nodeID: node.id,
-          key: node.key,
-          role: node.role,
-          label: node.label,
-          rect: hitRect,
-          clipRect: inheritedClip,
-          instanceRange: 0..<0,
-          provenance: node.provenance
-        )
-      )
-    }
-    return payloadIndex
-  }
-
-  private func makeMotionTarget(for node: NodeDescriptor, rect: LayoutRect) -> SceneTargetNode {
-    let safeOpacity =
-      node.visual.opacity.isFinite ? min(max(node.visual.opacity, 0.0), 1.0) : 1.0
-    return SceneTargetNode(
-      id: node.id.motionID,
-      rect: rect,
-      opacity: Double(safeOpacity),
-      scale: 1.0,
-      rotation: 0.0,
-      cornerRadius: Double(abs(node.visual.cornerRadii.x)),
-      blur: Double(node.visual.layerBlurSigma),
-      fill: node.visual.background,
-      transition: node.transition ?? .identity,
-      layoutCurve: node.motion ?? .instant
-    )
   }
 }

@@ -367,6 +367,26 @@ extension StylePatch {
     }
   }
 
+  package var gestures: [GestureAttachment] {
+    get { storage.gestures }
+    _modify { yield &ensureUnique().gestures }
+  }
+
+  package var keyboardShortcut: KeyboardShortcut? {
+    get { storage.keyboardShortcut }
+    set { ensureUnique().keyboardShortcut = newValue }
+  }
+
+  package var draggable: DraggableSpec? {
+    get { storage.draggable }
+    set { ensureUnique().draggable = newValue }
+  }
+
+  package var dropDestination: DropDestinationSpec? {
+    get { storage.dropDestination }
+    set { ensureUnique().dropDestination = newValue }
+  }
+
   package var layoutPriority: Float? {
     get { storage.layoutPriority }
     set {
