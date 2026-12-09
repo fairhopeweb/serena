@@ -204,3 +204,12 @@ swift build --disable-default-traits --target SerenaUI
 - **[`research/README.md`](research/README.md)** — All 13 architecture specifications and empirical verification spikes.
 - **[`CHANGELOG.md`](CHANGELOG.md)** — Release history and recent additions.
 - **[`AGENTS.md`](AGENTS.md)** — Engineering invariants and agent orchestration workflow.
+
+---
+
+## License
+
+Serena is licensed under the **[Apache License, Version 2.0](LICENSE)**.
+
+Bundled fallback fonts in `Sources/CSerenaFonts/fonts/` (**Inter** and **JetBrains Mono**) are distributed under the SIL Open Font License 1.1 ([`Inter-LICENSE.txt`](Sources/CSerenaFonts/fonts/Inter-LICENSE.txt), [`JetBrainsMono-OFL.txt`](Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt)).
+
