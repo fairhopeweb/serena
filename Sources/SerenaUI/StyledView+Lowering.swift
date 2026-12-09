@@ -125,6 +125,8 @@ extension StyledView {
     var stripped = patch
     stripped.assigned.subtract(.textEnvironmentGroup)
     stripped.foregroundStyle = nil
+    stripped.secondaryForegroundStyle = nil
+    stripped.tertiaryForegroundStyle = nil
     stripped.textFont = nil
     stripped.semanticFont = nil
     stripped.fontDesign = nil

@@ -54,12 +54,17 @@ extension View {
     return updatingStyle(mutate)
   }
 
-  /// Sets the foreground `ShapeStyle` inherited by descendant `Text` and template `Image` views.
+  /// Sets the foreground `ShapeStyle` inherited by descendant `Text` and template `Image` views,
+  /// clearing any inherited multi-style secondary/tertiary overrides in inner scope.
   public func foregroundStyle<S: ShapeStyle>(_ style: S) -> StyledView {
     let wrapped = AnyShapeStyle(style)
     return updatingInheritedTextStyle(conflicts: .foregroundStyle) { patch in
       patch.foregroundStyle = wrapped
-      patch.assigned.insert(.foregroundStyle)
+      patch.secondaryForegroundStyle = nil
+      patch.tertiaryForegroundStyle = nil
+      patch.assigned.formUnion([
+        .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
+      ])
     }
   }
 

@@ -1,3 +1,48 @@
+/// Rasterization options controlling optical stroke weight and layered color substitution for
+/// vector symbols and SVG artwork.
+public struct SVGRasterOptions: Sendable, Equatable {
+  /// Multiplicative stroke-width scale factor applied before viewport scaling (sanitized `> 0`).
+  public var strokeWidthScale: Float
+  /// Optional base stroke width in SVG user units overriding inherited `stroke-width` values.
+  public var strokeWidthOverride: Float?
+  /// Straight sRGB `[r, g, b, a]` color (`0...1`) replacing `currentColor`.
+  public var currentColor: SIMD4<Float>?
+  /// Straight sRGB `[r, g, b, a]` color (`0...1`) for `data-layer="secondary"` or reduced-opacity
+  /// hierarchical elements.
+  public var secondaryColor: SIMD4<Float>?
+  /// Straight sRGB `[r, g, b, a]` color (`0...1`) for `data-layer="tertiary"` elements.
+  public var tertiaryColor: SIMD4<Float>?
+  /// When `false`, remaps non-none painted elements to `currentColor` / layer colors.
+  public var preserveMulticolor: Bool
+
+  public init(
+    strokeWidthScale: Float = 1.0,
+    strokeWidthOverride: Float? = nil,
+    currentColor: SIMD4<Float>? = nil,
+    secondaryColor: SIMD4<Float>? = nil,
+    tertiaryColor: SIMD4<Float>? = nil,
+    preserveMulticolor: Bool = true
+  ) {
+    self.strokeWidthScale =
+      (strokeWidthScale.isFinite && strokeWidthScale > 0) ? strokeWidthScale : 1.0
+    self.strokeWidthOverride = strokeWidthOverride.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
+    self.currentColor = currentColor
+    self.secondaryColor = secondaryColor
+    self.tertiaryColor = tertiaryColor
+    self.preserveMulticolor = preserveMulticolor
+  }
+
+  public static let `default` = Self()
+
+  internal var sanitizedStrokeWidthScale: Float {
+    (strokeWidthScale.isFinite && strokeWidthScale > 0) ? strokeWidthScale : 1.0
+  }
+
+  internal var sanitizedStrokeWidthOverride: Float? {
+    strokeWidthOverride.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
+  }
+}
+
 extension SVGRasterizer {
   private static let namedColors: [String: UInt32] = [
     "black": 0x0000_00FF,
@@ -37,6 +82,71 @@ extension SVGRasterizer {
     "lightgray": 0xD3D3_D3FF,
     "rebeccapurple": 0x6633_99FF,
   ]
+
+  internal static func parsePaint(_ raw: String) -> PaintSource {
+    let text = raw.trimmingASCIIWhitespace().lowercased()
+    if text.isEmpty || text == "none" { return .none }
+    if text == "currentcolor" { return .currentColor }
+    if let color = parseColor(raw) {
+      return .explicit(color)
+    }
+    return .none
+  }
+
+  internal static func resolvePaint(
+    _ paint: PaintSource,
+    layer: PaintLayer,
+    elementOpacity: Float,
+    options: SVGRasterOptions
+  ) -> (color: SVGColor, promotedOpacity: Bool)? {
+    switch paint {
+    case .none:
+      return nil
+    case .currentColor:
+      let promoted =
+        layer == .primary && options.secondaryColor != nil
+        && elementOpacity < 0.99 && elementOpacity > 0.001
+      let effectiveLayer: PaintLayer = promoted ? .secondary : layer
+      let color = layerColor(for: effectiveLayer, options: options) ?? .black
+      return (color, promoted)
+    case .explicit(let explicit):
+      guard explicit.a > 0 else { return nil }
+      if layer == .tertiary, let t = options.tertiaryColor {
+        return (svgColor(from: t), false)
+      }
+      if layer == .secondary, let s = options.secondaryColor {
+        return (svgColor(from: s), false)
+      }
+      if !options.preserveMulticolor {
+        let promoted =
+          layer == .primary && options.secondaryColor != nil
+          && elementOpacity < 0.99 && elementOpacity > 0.001
+        let effectiveLayer: PaintLayer = promoted ? .secondary : layer
+        let color = layerColor(for: effectiveLayer, options: options) ?? explicit
+        return (color, promoted)
+      }
+      return (explicit, false)
+    }
+  }
+
+  private static func layerColor(
+    for layer: PaintLayer,
+    options: SVGRasterOptions
+  ) -> SVGColor? {
+    switch layer {
+    case .primary:
+      return options.currentColor.map(svgColor(from:))
+    case .secondary:
+      return (options.secondaryColor ?? options.currentColor).map(svgColor(from:))
+    case .tertiary:
+      return (options.tertiaryColor ?? options.secondaryColor ?? options.currentColor)
+        .map(svgColor(from:))
+    }
+  }
+
+  private static func svgColor(from vec: SIMD4<Float>) -> SVGColor {
+    SVGColor(r: clamp01(vec.x), g: clamp01(vec.y), b: clamp01(vec.z), a: clamp01(vec.w))
+  }
 
   internal static func parseColor(_ raw: String) -> SVGColor? {
     let text = raw.trimmingASCIIWhitespace().lowercased()

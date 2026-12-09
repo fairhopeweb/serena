@@ -11,6 +11,7 @@ import SerenaText
 internal struct LoweringSession {
   internal var environment: EnvironmentValues
   internal var environmentLayer: EnvironmentScopeLayer
+  internal let scale: Float
   internal let focusedNodeID: SemanticNodeID?
   internal let pressedNodeID: NodeID?
   internal let cache: SubtreeCacheStore
@@ -45,6 +46,7 @@ internal struct LoweringSession {
 
   internal init(
     environment: EnvironmentValues,
+    scale: Float = 1.0,
     focusedNodeID: SemanticNodeID?,
     pressedNodeID: NodeID? = nil,
     cache: SubtreeCacheStore,
@@ -55,6 +57,7 @@ internal struct LoweringSession {
   ) {
     self.environment = environment
     self.environmentLayer = EnvironmentScopeLayer(snapshot: environment)
+    self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
     self.focusedNodeID = focusedNodeID
     self.pressedNodeID = pressedNodeID
     self.cache = cache

@@ -177,7 +177,7 @@ extension SVGRasterizer {
     }
   }
 
-  private static func sinCos(_ radians: Double) -> (Double, Double) {
+  internal static func sinCos(_ radians: Double) -> (Double, Double) {
     guard radians.isFinite else { return (0.0, 1.0) }
     let twoPi = 2.0 * Double.pi
     var x = radians.truncatingRemainder(dividingBy: twoPi)
@@ -202,8 +202,23 @@ extension SVGRasterizer {
     }
 
     let u2 = u * u
-    let s = u * (1.0 + u2 * (-1.0 / 6.0 + u2 * (1.0 / 120.0 + u2 * (-1.0 / 5_040.0))))
-    let c = 1.0 + u2 * (-0.5 + u2 * (1.0 / 24.0 + u2 * (-1.0 / 720.0 + u2 / 40_320.0)))
+    let s =
+      u
+      * (1.0
+        + u2
+        * (-1.0 / 6.0
+          + u2
+          * (1.0 / 120.0
+            + u2 * (-1.0 / 5_040.0 + u2 * (1.0 / 362_880.0 - u2 / 39_916_800.0)))))
+    let c =
+      1.0
+      + u2
+      * (-0.5
+        + u2
+        * (1.0 / 24.0
+          + u2
+          * (-1.0 / 720.0
+            + u2 * (1.0 / 40_320.0 + u2 * (-1.0 / 3_628_800.0 + u2 / 479_001_600.0)))))
     switch quadrant {
     case 0: return (s, c)
     case 1: return (c, -s)
@@ -250,6 +265,23 @@ internal struct SVGNumberScanner {
 
   func peekByte() -> UInt8? {
     index < bytes.count ? bytes[index] : nil
+  }
+
+  /// Parses a single W3C SVG arc flag (`'0'` or `'1'`) without requiring a trailing separator,
+  /// matching compact path encodings like `a2 2 0 012 2` and `a4 4 0 100-8`.
+  mutating func nextArcFlag() -> Bool? {
+    skipSeparators()
+    guard index < bytes.count else { return nil }
+    let b = bytes[index]
+    if b == 0x30 {
+      index += 1
+      return false
+    }
+    if b == 0x31 {
+      index += 1
+      return true
+    }
+    return nil
   }
 
   mutating func nextNumber() -> Float? {

@@ -196,62 +196,15 @@ public enum BuiltInIcon: String, Sendable, Equatable, Hashable, CaseIterable {
     }
   }
 
-  /// Complete self-contained 24×24 `<svg>` markup colored with `colorHex` (e.g. `"#FFFFFF"`).
+  /// Complete self-contained 24×24 `<svg>` markup colored with `colorHex` (e.g. `"#FFFFFF"`),
+  /// backed by `BuiltInSymbolPack` so SVG geometry stays single-sourced.
   public func svgMarkup(colorHex: String = "#FFFFFF") -> String {
     let c = Self.sanitizedSVGColor(colorHex)
-    let body = svgBody(color: c)
-    return "<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\">\(body)</svg>"
-  }
-
-  private func svgBody(color: String) -> String {
-    switch self {
-    case .folder, .play, .spark, .star, .grid:
-      return "<path d=\"\(svgPathData)\" fill=\"\(color)\"/>"
-    case .file, .sidebarLeft, .trash, .bell:
-      return "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-    case .check:
-      return "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2.4\"/>"
-    case .close, .plus, .minus, .chevronRight, .chevronDown, .chevronLeft:
-      return "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2.2\"/>"
-    case .gitBranch:
-      return
-        "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-        + "<circle cx=\"6\" cy=\"5\" r=\"2.5\" fill=\"\(color)\"/>"
-        + "<circle cx=\"6\" cy=\"19\" r=\"2.5\" fill=\"\(color)\"/>"
-        + "<circle cx=\"18\" cy=\"6\" r=\"2.5\" fill=\"\(color)\"/>"
-    case .warning:
-      return
-        "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-        + "<line x1=\"12\" y1=\"9\" x2=\"12\" y2=\"14\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-        + "<circle cx=\"12\" cy=\"17\" r=\"1.2\" fill=\"\(color)\"/>"
-    case .search:
-      return
-        "<circle cx=\"10.5\" cy=\"10.5\" r=\"6\" fill=\"none\" stroke=\"\(color)\""
-        + " stroke-width=\"2\"/>"
-        + "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2.2\"/>"
-    case .gear:
-      return
-        "<circle cx=\"12\" cy=\"12\" r=\"4.5\" fill=\"none\" stroke=\"\(color)\""
-        + " stroke-width=\"2\"/>"
-        + "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2.2\"/>"
-    case .info:
-      return
-        "<circle cx=\"12\" cy=\"12\" r=\"9\" fill=\"none\" stroke=\"\(color)\""
-        + " stroke-width=\"2\"/>"
-        + "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2.2\"/>"
-        + "<circle cx=\"12\" cy=\"7.5\" r=\"1.3\" fill=\"\(color)\"/>"
-    case .person:
-      return
-        "<circle cx=\"12\" cy=\"8\" r=\"4\" fill=\"none\" stroke=\"\(color)\""
-        + " stroke-width=\"2\"/>"
-        + "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-    case .list:
-      return
-        "<circle cx=\"4.5\" cy=\"6\" r=\"1.4\" fill=\"\(color)\"/>"
-        + "<circle cx=\"4.5\" cy=\"12\" r=\"1.4\" fill=\"\(color)\"/>"
-        + "<circle cx=\"4.5\" cy=\"18\" r=\"1.4\" fill=\"\(color)\"/>"
-        + "<path d=\"\(svgPathData)\" fill=\"none\" stroke=\"\(color)\" stroke-width=\"2\"/>"
-    }
+    let symbol = BuiltInSymbolPack.shared.symbol(for: self)
+    let body = SymbolIcon.replaceLiteral(symbol.svgBody, target: "currentColor", with: c)
+    return
+      "<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" stroke-linecap=\"round\""
+      + " stroke-linejoin=\"round\">\(body)</svg>"
   }
 
   /// UTF-8 encoded SVG bytes suitable for `SerenaImage.SVGRasterizer` or `ImageKey.from(bytes:)`.

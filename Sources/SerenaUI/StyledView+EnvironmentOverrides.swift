@@ -5,6 +5,8 @@ internal import SerenaText
 internal final class StyledViewEnvironmentOverrides {
   let disables: Bool
   let foregroundStyle: (set: Bool, value: AnyShapeStyle?)
+  let secondaryForegroundStyle: (set: Bool, value: AnyShapeStyle?)
+  let tertiaryForegroundStyle: (set: Bool, value: AnyShapeStyle?)
   let font: (set: Bool, value: TextStyle?)
   let semanticFont: (set: Bool, value: Font?)
   let fontDesign: (set: Bool, value: FontDesign?)
@@ -28,6 +30,12 @@ internal final class StyledViewEnvironmentOverrides {
     let f = patch.assigned
     self.disables = disablesSubtree
     self.foregroundStyle = (f.contains(.foregroundStyle), patch.foregroundStyle)
+    self.secondaryForegroundStyle = (
+      f.contains(.secondaryForegroundStyle), patch.secondaryForegroundStyle
+    )
+    self.tertiaryForegroundStyle = (
+      f.contains(.tertiaryForegroundStyle), patch.tertiaryForegroundStyle
+    )
     self.font = (f.contains(.textFont), patch.textFont)
     self.semanticFont = (f.contains(.semanticFont), patch.semanticFont)
     self.fontDesign = (f.contains(.fontDesign), patch.fontDesign)
@@ -64,6 +72,14 @@ internal final class StyledViewEnvironmentOverrides {
     if foregroundStyle.set {
       env.foregroundStyle = foregroundStyle.value
       shadowed?.append(.foregroundStyle)
+    }
+    if secondaryForegroundStyle.set {
+      env.secondaryForegroundStyle = secondaryForegroundStyle.value
+      shadowed?.append(.secondaryForegroundStyle)
+    }
+    if tertiaryForegroundStyle.set {
+      env.tertiaryForegroundStyle = tertiaryForegroundStyle.value
+      shadowed?.append(.tertiaryForegroundStyle)
     }
     applyFontOverrides(to: &env, shadowed: &shadowed)
     applyTextDecorationOverrides(to: &env, shadowed: &shadowed)

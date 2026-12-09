@@ -32,10 +32,19 @@ public enum ImageRenderingMode:
   case template = 1
 }
 
-/// GPU-textured image view backed by `SerenaImage` decoding and `SerenaRuntime` atlas packing.
+/// Backing asset source for `Image`, deferring vector symbol rasterization until lowering time so
+/// active font size, weight, `imageScale`, `symbolRenderingMode`, `symbolVariant`, `symbolCatalog`,
+/// and display `scale` resolve dynamically.
+internal enum ImageSource: Sendable, Equatable {
+  case framebuffer(key: ImageKey, framebuffer: RGBA8Framebuffer)
+  case systemSymbol(name: String, explicitSize: Float?)
+  case directSymbol(icon: SymbolIcon, explicitSize: Float?)
+}
+
+/// GPU-textured image and vector symbol view backed by `SerenaImage`, `SymbolRasterCache`, and
+/// `SerenaRuntime` atlas packing.
 public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedLeafView {
-  public let key: ImageKey
-  public let framebuffer: RGBA8Framebuffer
+  internal var source: ImageSource
   public var contentMode: ImageContentMode
   public var tint: Color?
   public var nearest: Bool
@@ -46,6 +55,28 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
   public var intrinsicDisplaySize: SIMD2<Float>?
   public var defaultAccessibilityLabel: String?
   public let provenance: SourceProvenance
+
+  /// Content-addressed `ImageKey` for raster images or a lazily rasterized fallback key for
+  /// deferred vector symbol views.
+  public var key: ImageKey {
+    switch source {
+    case .framebuffer(let key, _):
+      return key
+    case .systemSymbol, .directSymbol:
+      return defaultSymbolRaster().key
+    }
+  }
+
+  /// Backing `RGBA8Framebuffer` for raster images or a lazily rasterized fallback bitmap for
+  /// deferred vector symbol views.
+  public var framebuffer: RGBA8Framebuffer {
+    switch source {
+    case .framebuffer(_, let fb):
+      return fb
+    case .systemSymbol, .directSymbol:
+      return defaultSymbolRaster().framebuffer
+    }
+  }
 
   /// Creates an image view directly from an `RGBA8Framebuffer`, deriving a content-addressed
   /// `ImageKey` automatically when `key` is omitted.
@@ -59,14 +90,14 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     line: UInt = #line,
     column: UInt = #column
   ) {
-    self.framebuffer = framebuffer
-    self.key =
+    let resolvedKey =
       key
       ?? ImageKey.from(
         bytes: framebuffer.bytes,
         targetWidth: framebuffer.width,
         targetHeight: framebuffer.height
       )
+    self.source = .framebuffer(key: resolvedKey, framebuffer: framebuffer)
     self.contentMode = contentMode
     self.tint = tint
     self.nearest = nearest
@@ -147,72 +178,98 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     )
   }
 
-  /// Creates a crisp template-tinted vector icon view from `BuiltInIcon`.
+  /// Creates a crisp template-tinted vector icon view from `BuiltInIcon` backed by
+  /// `BuiltInSymbolPack`.
   public init(
     icon: BuiltInIcon,
-    size: Int = 24,
+    size: Float = 16,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
   ) {
-    let clampedLogical = min(max(size, 8), 512)
-    let pixelSize = IconRasterCache.supersampledPixelSize(for: Float(clampedLogical))
-    if let cached = IconRasterCache.raster(for: icon, pixelSize: pixelSize) {
-      self.init(
-        framebuffer: cached.framebuffer,
-        key: cached.key,
-        contentMode: .fit,
-        tint: nil,
-        nearest: false,
-        fileID: fileID,
-        line: line,
-        column: column
-      )
-    } else {
-      let emptyFB = RGBA8Framebuffer(width: 1, height: 1)
-      self.init(
-        framebuffer: emptyFB,
-        key: ImageKey.from(bytes: [0, 0, 0, 0], targetWidth: 1, targetHeight: 1),
-        contentMode: .fit,
-        tint: nil,
-        nearest: false,
-        fileID: fileID,
-        line: line,
-        column: column
-      )
-    }
+    let symbol = BuiltInSymbolPack.shared.symbol(for: icon)
+    self.init(
+      symbol: symbol,
+      size: Self.sanitizeLogicalSize(size, fallback: 16),
+      fileID: fileID,
+      line: line,
+      column: column
+    )
     self.renderingMode = .template
-    self.intrinsicDisplaySize = SIMD2(Float(clampedLogical), Float(clampedLogical))
-    self.defaultAccessibilityLabel = icon.accessibilityLabel
   }
 
-  /// Creates a crisp vector symbol image by mapping common SF Symbol names onto `BuiltInIcon`.
+  /// Creates a lazy HiDPI vector symbol image resolved against `@Environment(\.symbolCatalog)` at
+  /// lowering time. When `size` is `nil`, logical size adapts to active `.font` × `.imageScale`.
   public init(
     systemName: String,
-    size: Int = 24,
+    size: Float? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
   ) {
-    if let icon = BuiltInIcon(systemName: systemName) {
-      self.init(icon: icon, size: size, fileID: fileID, line: line, column: column)
-    } else {
-      let clampedLogical = min(max(size, 8), 512)
-      let emptyFB = RGBA8Framebuffer(width: 1, height: 1)
-      self.init(
-        framebuffer: emptyFB,
-        key: ImageKey.from(bytes: Array(systemName.utf8), targetWidth: 1, targetHeight: 1),
-        contentMode: .fit,
-        tint: nil,
-        nearest: false,
-        fileID: fileID,
-        line: line,
-        column: column
-      )
-      self.renderingMode = .template
-      self.intrinsicDisplaySize = SIMD2(Float(clampedLogical), Float(clampedLogical))
-      self.defaultAccessibilityLabel = systemName
+    let explicitSize = size.map { Self.sanitizeLogicalSize($0, fallback: 16) }
+    self.source = .systemSymbol(name: systemName, explicitSize: explicitSize)
+    self.contentMode = .fit
+    self.tint = nil
+    self.nearest = false
+    self.isResizable = false
+    self.explicitAspectRatio = nil
+    self.interpolationQuality = .medium
+    self.renderingMode = .template
+    self.intrinsicDisplaySize = explicitSize.map { SIMD2($0, $0) }
+    self.defaultAccessibilityLabel =
+      BuiltInSymbolPack.shared.symbol(named: systemName)?.accessibilityLabel ?? systemName
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+  }
+
+  /// Creates a lazy HiDPI vector symbol image directly from a `SymbolIcon`.
+  public init(
+    symbol: SymbolIcon,
+    size: Float? = nil,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) {
+    let explicitSize = size.map { Self.sanitizeLogicalSize($0, fallback: 16) }
+    self.source = .directSymbol(icon: symbol, explicitSize: explicitSize)
+    self.contentMode = .fit
+    self.tint = nil
+    self.nearest = false
+    self.isResizable = false
+    self.explicitAspectRatio = nil
+    self.interpolationQuality = .medium
+    self.renderingMode = symbol.isMulticolor ? .original : .template
+    self.intrinsicDisplaySize = explicitSize.map {
+      Self.aspectDisplaySize(logicalHeight: $0, viewBox: symbol.viewBox)
     }
+    self.defaultAccessibilityLabel = symbol.accessibilityLabel
+    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
+  }
+
+  /// Creates a lazy HiDPI vector image directly from raw SVG markup or inner SVG elements.
+  public init(
+    svg: String,
+    name: String = "custom-svg",
+    viewBox: SIMD4<Float> = SIMD4(0, 0, 24, 24),
+    size: Float? = nil,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) {
+    let multicolor = Self.svgLooksMulticolor(svg)
+    let icon = SymbolIcon(
+      name: name,
+      viewBox: viewBox,
+      svgBody: svg,
+      isMulticolor: multicolor
+    )
+    self.init(
+      symbol: icon,
+      size: size,
+      fileID: fileID,
+      line: line,
+      column: column
+    )
   }
 
   /// Marks this image resizable so it scales to fill explicit `.frame(...)` bounds.
@@ -243,100 +300,5 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     var copy = self
     copy.renderingMode = mode
     return copy
-  }
-
-  @AppActor
-  internal func lower(
-    in session: inout LoweringSession,
-    path: StructuralPath,
-    overlayPatch: StylePatch?
-  ) -> [LoweredNode] {
-    var base = StylePatch()
-    base.role = .image
-    if let defaultAccessibilityLabel {
-      base.label = defaultAccessibilityLabel
-    }
-
-    let valid = Self.isValidFramebuffer(framebuffer)
-    if valid {
-      let resolvedTint = resolveTint(environment: session.environment, overlay: overlayPatch)
-      base.visual.image = NodeImage(
-        key: key,
-        framebuffer: framebuffer,
-        contentMode: contentMode,
-        tint: resolvedTint,
-        nearest: nearest
-      )
-      let displaySize =
-        intrinsicDisplaySize ?? SIMD2(Float(framebuffer.width), Float(framebuffer.height))
-      let intrinsicW = displaySize.x
-      let intrinsicH = displaySize.y
-      let aspect = explicitAspectRatio ?? (intrinsicW / max(intrinsicH, 1e-6))
-      let hasExplicitWidth =
-        overlayPatch?.assigned.contains(.width) == true && overlayPatch?.layout.width != .auto
-      let hasExplicitHeight =
-        overlayPatch?.assigned.contains(.height) == true && overlayPatch?.layout.height != .auto
-      let hasFlexibleExpand =
-        overlayPatch?.assigned.contains(.flexGrow) == true
-        || overlayPatch?.layout.alignSelf == .stretch
-      if !hasExplicitWidth && !hasExplicitHeight {
-        if isResizable && hasFlexibleExpand {
-          base.layout.aspectRatio = aspect
-        } else {
-          base.layout.width = .points(intrinsicW)
-          base.layout.height = .points(intrinsicH)
-        }
-      } else if hasExplicitWidth != hasExplicitHeight {
-        base.layout.aspectRatio = aspect
-      }
-    }
-
-    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    if valid && !isResizable && merged.layout.width == .auto && merged.layout.height == .auto {
-      let displaySize =
-        intrinsicDisplaySize ?? SIMD2(Float(framebuffer.width), Float(framebuffer.height))
-      merged.layout.width = .points(displaySize.x)
-      merged.layout.height = .points(displaySize.y)
-    }
-    let nodePath = session.resolvePath(path, key: merged.id)
-    return [
-      session.makeLeafNode(
-        path: nodePath,
-        patch: merged,
-        text: nil,
-        provenance: provenance
-      )
-    ]
-  }
-
-  @AppActor
-  private func resolveTint(
-    environment: EnvironmentValues,
-    overlay: StylePatch?
-  ) -> Color? {
-    if let tint {
-      return tint
-    }
-    guard renderingMode == .template else {
-      return nil
-    }
-    if let envStyle = environment.foregroundStyle {
-      return envStyle.resolve(in: environment).primaryColor
-    }
-    if let patchColor = overlay?.textColor {
-      return patchColor
-    }
-    return environment.theme.palette.foreground
-  }
-
-  private static func isValidFramebuffer(_ fb: RGBA8Framebuffer) -> Bool {
-    let w = fb.width
-    let h = fb.height
-    guard w > 0 && h > 0 else {
-      return false
-    }
-    let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
-    let (expectedBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
-    return !pOverflow && !bOverflow && fb.bytes.count >= expectedBytes
   }
 }

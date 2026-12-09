@@ -49,6 +49,8 @@ internal final class StylePatchStorage {
   internal var expandHeight = false
   internal var frameAlignment: Alignment?
   internal var foregroundStyle: AnyShapeStyle?
+  internal var secondaryForegroundStyle: AnyShapeStyle?
+  internal var tertiaryForegroundStyle: AnyShapeStyle?
   internal var textFont: TextStyle?
   internal var semanticFont: Font?
   internal var fontDesign: FontDesign?
@@ -112,6 +114,8 @@ internal final class StylePatchStorage {
     clone.expandHeight = expandHeight
     clone.frameAlignment = frameAlignment
     clone.foregroundStyle = foregroundStyle
+    clone.secondaryForegroundStyle = secondaryForegroundStyle
+    clone.tertiaryForegroundStyle = tertiaryForegroundStyle
     clone.textFont = textFont
     clone.semanticFont = semanticFont
     clone.fontDesign = fontDesign
@@ -264,6 +268,12 @@ internal final class StylePatchStorage {
     if f.contains(.fontSize) { fontSize = o.fontSize }
     if f.contains(.fontWeight) { fontWeight = o.fontWeight }
     if f.contains(.foregroundStyle) { foregroundStyle = o.foregroundStyle }
+    if f.contains(.secondaryForegroundStyle) {
+      secondaryForegroundStyle = o.secondaryForegroundStyle
+    }
+    if f.contains(.tertiaryForegroundStyle) {
+      tertiaryForegroundStyle = o.tertiaryForegroundStyle
+    }
     if f.contains(.textFont) { textFont = o.textFont }
     if f.contains(.semanticFont) { semanticFont = o.semanticFont }
     if f.contains(.fontDesign) { fontDesign = o.fontDesign }
@@ -396,6 +406,8 @@ extension StylePatchStorage {
     if fontSize != nil { f.insert(.fontSize) }
     if fontWeight != nil { f.insert(.fontWeight) }
     if foregroundStyle != nil { f.insert(.foregroundStyle) }
+    if secondaryForegroundStyle != nil { f.insert(.secondaryForegroundStyle) }
+    if tertiaryForegroundStyle != nil { f.insert(.tertiaryForegroundStyle) }
     if textFont != nil { f.insert(.textFont) }
     if semanticFont != nil { f.insert(.semanticFont) }
     if fontDesign != nil { f.insert(.fontDesign) }

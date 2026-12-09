@@ -272,6 +272,16 @@ extension StylePatch {
     set { ensureUnique().foregroundStyle = newValue }
   }
 
+  package var secondaryForegroundStyle: AnyShapeStyle? {
+    get { storage.secondaryForegroundStyle }
+    set { ensureUnique().secondaryForegroundStyle = newValue }
+  }
+
+  package var tertiaryForegroundStyle: AnyShapeStyle? {
+    get { storage.tertiaryForegroundStyle }
+    set { ensureUnique().tertiaryForegroundStyle = newValue }
+  }
+
   package var textFont: TextStyle? {
     get { storage.textFont }
     set { ensureUnique().textFont = newValue }

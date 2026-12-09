@@ -14,6 +14,12 @@ extension EnvironmentDependency {
     case .safeAreaInsets: .safeAreaInsets
     case .tintColor: .tintColor
     case .foregroundStyle: .foregroundStyle
+    case .secondaryForegroundStyle: .secondaryForegroundStyle
+    case .tertiaryForegroundStyle: .tertiaryForegroundStyle
+    case .imageScale: .imageScale
+    case .symbolRenderingMode: .symbolRenderingMode
+    case .symbolVariant: .symbolVariant
+    case .symbolCatalog: .symbolCatalog
     case .font: .font
     case .semanticFont: .semanticFont
     case .fontDesign: .fontDesign
@@ -53,6 +59,14 @@ extension EnvironmentDependency {
     case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
     case .tintColor(let expected): env.rawTintColor == expected
     case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
+    case .secondaryForegroundStyle(let expected):
+      env.rawSecondaryForegroundStyle == expected.value
+    case .tertiaryForegroundStyle(let expected):
+      env.rawTertiaryForegroundStyle == expected.value
+    case .imageScale(let expected): env.rawImageScale == expected
+    case .symbolRenderingMode(let expected): env.rawSymbolRenderingMode == expected
+    case .symbolVariant(let expected): env.rawSymbolVariant == expected
+    case .symbolCatalog(let expected): env.rawSymbolCatalog == expected
     case .font(let expected): env.rawFont == expected.value
     case .semanticFont(let expected): env.rawSemanticFont == expected.value
     case .fontDesign(let expected): env.rawFontDesign == expected

@@ -23,7 +23,9 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
-  case tintColor, foregroundStyle, font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
+  case tintColor, foregroundStyle, secondaryForegroundStyle, tertiaryForegroundStyle
+  case imageScale, symbolRenderingMode, symbolVariant, symbolCatalog
+  case font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
   case isBold, isItalic, isUnderlined, isStrikethrough
   case multilineTextAlignment, lineLimit
   case openURL, dismiss, submitLabel, submitAction, buttonSizing
@@ -143,6 +145,12 @@ internal enum EnvironmentDependency: Sendable {
   case safeAreaInsets(EdgeInsets)
   case tintColor(Color?)
   case foregroundStyle(SendableBox<AnyShapeStyle?>)
+  case secondaryForegroundStyle(SendableBox<AnyShapeStyle?>)
+  case tertiaryForegroundStyle(SendableBox<AnyShapeStyle?>)
+  case imageScale(ImageScale)
+  case symbolRenderingMode(SymbolRenderingMode?)
+  case symbolVariant(SymbolVariant)
+  case symbolCatalog(SymbolCatalog)
   case font(SendableBox<TextStyle?>)
   case semanticFont(SendableBox<Font?>)
   case fontDesign(FontDesign?)
@@ -189,6 +197,7 @@ public struct EnvironmentValues: Sendable, Equatable {
     var safeAreaInsets = EdgeInsets.zero
     var tintColor: Color?
     var foregroundStyle: AnyShapeStyle?
+    var symbols = SymbolEnvironmentState()
     var font: TextStyle?
     var semanticFont: Font?
     var fontDesign: FontDesign?
@@ -226,6 +235,7 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.safeAreaInsets = safeAreaInsets
       clone.tintColor = tintColor
       clone.foregroundStyle = foregroundStyle
+      clone.symbols = symbols
       clone.font = font
       clone.semanticFont = semanticFont
       clone.fontDesign = fontDesign
@@ -447,6 +457,7 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.safeAreaInsets == r.safeAreaInsets,
       l.tintColor == r.tintColor,
       l.foregroundStyle == r.foregroundStyle,
+      l.symbols == r.symbols,
       l.font == r.font,
       l.semanticFont == r.semanticFont,
       l.fontDesign == r.fontDesign,

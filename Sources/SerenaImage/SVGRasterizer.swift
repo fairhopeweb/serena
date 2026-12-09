@@ -14,6 +14,30 @@ public enum SVGRasterizer {
     case evenOdd
   }
 
+  internal enum LineCap: UInt8, Sendable, Equatable {
+    case butt
+    case round
+    case square
+  }
+
+  internal enum LineJoin: UInt8, Sendable, Equatable {
+    case miter
+    case round
+    case bevel
+  }
+
+  internal enum PaintLayer: UInt8, Sendable, Equatable {
+    case primary
+    case secondary
+    case tertiary
+  }
+
+  internal enum PaintSource: Sendable, Equatable {
+    case none
+    case currentColor
+    case explicit(SVGColor)
+  }
+
   internal struct SVGColor: Sendable, Equatable {
     let r: Float
     let g: Float
@@ -56,13 +80,17 @@ public enum SVGRasterizer {
   }
 
   internal struct GraphicsState: Sendable {
-    var fill: SVGColor? = .black
-    var stroke: SVGColor?
+    var fill: PaintSource = .explicit(.black)
+    var stroke: PaintSource = .none
     var strokeWidth: Float = 1.0
+    var lineCap: LineCap = .butt
+    var lineJoin: LineJoin = .miter
+    var miterLimit: Float = 4.0
     var fillOpacity: Float = 1.0
     var strokeOpacity: Float = 1.0
     var opacity: Float = 1.0
     var fillRule: FillRule = .nonZero
+    var layer: PaintLayer = .primary
     var transform: Affine2D = .identity
   }
 
@@ -90,6 +118,15 @@ public enum SVGRasterizer {
   public static func rasterize(
     _ bytes: [UInt8],
     targetSize: (width: Int, height: Int)? = nil
+  ) throws(ImageError) -> RGBA8Framebuffer {
+    try rasterize(bytes, targetSize: targetSize, options: .default)
+  }
+
+  /// Rasterizes UTF-8 SVG markup with optical stroke-width and layered color `options`.
+  public static func rasterize(
+    _ bytes: [UInt8],
+    targetSize: (width: Int, height: Int)? = nil,
+    options: SVGRasterOptions
   ) throws(ImageError) -> RGBA8Framebuffer {
     guard !bytes.isEmpty else { throw .emptyInput }
     guard bytes.count <= maxInputBytes else {
@@ -121,6 +158,7 @@ public enum SVGRasterizer {
       tags: tags,
       startIndex: svgIdx + 1,
       rootState: rootState,
+      options: options,
       into: &linear
     )
     return encodeStraightSRGB(linear)
@@ -130,6 +168,7 @@ public enum SVGRasterizer {
     tags: [XMLTag],
     startIndex: Int,
     rootState: GraphicsState,
+    options: SVGRasterOptions,
     into linear: inout LinearFramebuffer
   ) throws(ImageError) {
     var stateStack: [GraphicsState] = [rootState]
@@ -173,6 +212,7 @@ public enum SVGRasterizer {
           tag.name,
           attributes: tag.attributes,
           state: nextState,
+          options: options,
           totalSegments: &totalSegments,
           into: &linear
         )
@@ -240,11 +280,14 @@ public enum SVGRasterizer {
       Affine2D(a: scale, b: 0, c: 0, d: scale, tx: padX - vb.0 * scale, ty: padY - vb.1 * scale)
     )
   }
+}
 
+extension SVGRasterizer {
   private static func renderElement(
     _ name: String,
     attributes: [String: String],
     state: GraphicsState,
+    options: SVGRasterOptions,
     totalSegments: inout Int,
     into target: inout LinearFramebuffer
   ) throws(ImageError) {
@@ -284,12 +327,24 @@ public enum SVGRasterizer {
       }
     }
 
-    if let fillColor = state.fill {
-      let fillAlpha = clamp01(fillColor.a * state.fillOpacity * state.opacity)
+    paintElement(subpaths: subpaths, state: state, options: options, into: &target)
+  }
+
+  private static func paintElement(
+    subpaths: [([SIMD2<Float>], Bool)],
+    state: GraphicsState,
+    options: SVGRasterOptions,
+    into target: inout LinearFramebuffer
+  ) {
+    if let resolved = resolvePaint(
+      state.fill, layer: state.layer, elementOpacity: state.opacity, options: options
+    ) {
+      let elemOpacity = resolved.promotedOpacity ? 1.0 : state.opacity
+      let fillAlpha = clamp01(resolved.color.a * state.fillOpacity * elemOpacity)
       if fillAlpha > 0 {
         rasterizeEdges(
           buildFillEdges(from: subpaths),
-          color: fillColor,
+          color: resolved.color,
           effectiveAlpha: fillAlpha,
           fillRule: state.fillRule,
           into: &target
@@ -297,13 +352,26 @@ public enum SVGRasterizer {
       }
     }
 
-    if let strokeColor = state.stroke, state.strokeWidth > 0 {
-      let strokeAlpha = clamp01(strokeColor.a * state.strokeOpacity * state.opacity)
+    if state.strokeWidth > 0,
+      let resolved = resolvePaint(
+        state.stroke, layer: state.layer, elementOpacity: state.opacity, options: options
+      )
+    {
+      let elemOpacity = resolved.promotedOpacity ? 1.0 : state.opacity
+      let strokeAlpha = clamp01(resolved.color.a * state.strokeOpacity * elemOpacity)
       if strokeAlpha > 0 {
-        let halfWidth = max(state.strokeWidth * state.transform.averageScale * 0.5, 0.25)
+        let baseStroke = options.sanitizedStrokeWidthOverride ?? state.strokeWidth
+        let effectiveStroke = baseStroke * options.sanitizedStrokeWidthScale
+        let halfWidth = max(effectiveStroke * state.transform.averageScale * 0.5, 0.25)
         rasterizeEdges(
-          buildStrokeEdges(from: subpaths, halfWidth: halfWidth),
-          color: strokeColor,
+          buildStrokeEdges(
+            from: subpaths,
+            halfWidth: halfWidth,
+            lineCap: state.lineCap,
+            lineJoin: state.lineJoin,
+            miterLimit: state.miterLimit
+          ),
+          color: resolved.color,
           effectiveAlpha: strokeAlpha,
           fillRule: .nonZero,
           into: &target
@@ -327,11 +395,12 @@ extension SVGRasterizer {
         if !k.isEmpty { attrs[k] = v }
       }
     }
-    if let fillVal = attrs["fill"] { state.fill = parseColor(fillVal) }
-    if let strokeVal = attrs["stroke"] { state.stroke = parseColor(strokeVal) }
+    if let fillVal = attrs["fill"] { state.fill = parsePaint(fillVal) }
+    if let strokeVal = attrs["stroke"] { state.stroke = parsePaint(strokeVal) }
     if let sw = attrs["stroke-width"].flatMap(parseFloat), sw.isFinite && sw >= 0 {
       state.strokeWidth = sw
     }
+    applyStrokeStyleAttributes(attrs, to: &state)
     if let fo = attrs["fill-opacity"].flatMap(parseFloat), fo.isFinite {
       state.fillOpacity = clamp01(fo)
     }
@@ -341,7 +410,7 @@ extension SVGRasterizer {
     if let op = attrs["opacity"].flatMap(parseFloat), op.isFinite {
       state.opacity *= clamp01(op)
     }
-    if let rule = attrs["fill-rule"]?.lowercased() {
+    if let rule = attrs["fill-rule"]?.trimmingASCIIWhitespace().lowercased() {
       if rule == "evenodd" {
         state.fillRule = .evenOdd
       } else if rule == "nonzero" {
@@ -350,6 +419,39 @@ extension SVGRasterizer {
     }
     if let tf = attrs["transform"] {
       state.transform = state.transform.concatenating(parseTransform(tf))
+    }
+  }
+
+  private static func applyStrokeStyleAttributes(
+    _ attrs: [String: String],
+    to state: inout GraphicsState
+  ) {
+    if let cap = attrs["stroke-linecap"]?.trimmingASCIIWhitespace().lowercased() {
+      switch cap {
+      case "butt": state.lineCap = .butt
+      case "round": state.lineCap = .round
+      case "square": state.lineCap = .square
+      default: break
+      }
+    }
+    if let join = attrs["stroke-linejoin"]?.trimmingASCIIWhitespace().lowercased() {
+      switch join {
+      case "miter": state.lineJoin = .miter
+      case "round": state.lineJoin = .round
+      case "bevel": state.lineJoin = .bevel
+      default: break
+      }
+    }
+    if let ml = attrs["stroke-miterlimit"].flatMap(parseFloat), ml.isFinite && ml >= 1.0 {
+      state.miterLimit = ml
+    }
+    if let layer = attrs["data-layer"]?.trimmingASCIIWhitespace().lowercased() {
+      switch layer {
+      case "primary": state.layer = .primary
+      case "secondary": state.layer = .secondary
+      case "tertiary": state.layer = .tertiary
+      default: break
+      }
     }
   }
 

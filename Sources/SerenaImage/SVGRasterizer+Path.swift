@@ -2,7 +2,7 @@ extension SVGRasterizer {
   private static let flatnessToleranceSq: Float = 0.0625
   private static let maxCurveDepth = 10
 
-  private struct PathCursor {
+  internal struct PathCursor {
     var subpaths: [([SIMD2<Float>], Bool)] = []
     var currentPoints: [SIMD2<Float>] = []
     var cur: SIMD2<Float> = .zero
@@ -15,6 +15,8 @@ extension SVGRasterizer {
     mutating func finishSubpath(closed: Bool) {
       if currentPoints.count >= 2 {
         subpaths.append((currentPoints, closed))
+      } else if currentPoints.count == 1 && closed {
+        subpaths.append(([currentPoints[0], currentPoints[0]], true))
       }
       currentPoints.removeAll(keepingCapacity: true)
     }
@@ -72,6 +74,9 @@ extension SVGRasterizer {
 
     case 0x43, 0x63, 0x53, 0x73:
       try stepCubicCommand(cmd: cmd, scanner: &scanner, cursor: &cursor, transform: transform)
+
+    case 0x41, 0x61:  // A / a
+      try stepArcCommand(cmd: cmd, scanner: &scanner, cursor: &cursor, transform: transform)
 
     case 0x5A, 0x7A:  // Z / z
       cursor.finishSubpath(closed: true)
@@ -230,7 +235,7 @@ extension SVGRasterizer {
     cursor.lastCmd = cmd
   }
 
-  private static func appendPoint(
+  internal static func appendPoint(
     _ p: SIMD2<Float>,
     segCount: inout Int,
     to points: inout [SIMD2<Float>]
@@ -331,7 +336,7 @@ extension SVGRasterizer {
     switch byte {
     case 0x4D, 0x6D, 0x4C, 0x6C, 0x48, 0x68, 0x56, 0x76,
       0x51, 0x71, 0x54, 0x74, 0x43, 0x63, 0x53, 0x73,
-      0x5A, 0x7A:
+      0x41, 0x61, 0x5A, 0x7A:
       return true
     default:
       return false

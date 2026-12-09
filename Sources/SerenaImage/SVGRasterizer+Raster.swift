@@ -14,33 +14,238 @@ extension SVGRasterizer {
 
   internal static func buildStrokeEdges(
     from subpaths: [([SIMD2<Float>], Bool)],
-    halfWidth: Float
+    halfWidth: Float,
+    lineCap: LineCap = .butt,
+    lineJoin: LineJoin = .miter,
+    miterLimit: Float = 4.0
   ) -> [Edge] {
+    guard halfWidth.isFinite && halfWidth > 0 else { return [] }
+    let safeMiter = (miterLimit.isFinite && miterLimit >= 1.0) ? miterLimit : 4.0
     var edges: [Edge] = []
     for (points, closed) in subpaths {
-      guard points.count >= 2 else { continue }
-      let segCount = closed ? points.count : (points.count - 1)
-      for i in 0..<segCount {
-        let a = points[i]
-        let b = points[(i + 1) % points.count]
-        let delta = b - a
-        let lenSq = delta.x * delta.x + delta.y * delta.y
-        if lenSq <= 1e-8 { continue }
-        let invLen = 1.0 / lenSq.squareRoot()
-        let normal = SIMD2<Float>(-delta.y * invLen * halfWidth, delta.x * invLen * halfWidth)
-        let q0 = a + normal
-        let q1 = b + normal
-        let q2 = b - normal
-        let q3 = a - normal
-        appendEdge(from: q0, to: q1, into: &edges)
-        appendEdge(from: q1, to: q2, into: &edges)
-        appendEdge(from: q2, to: q3, into: &edges)
-        appendEdge(from: q3, to: q0, into: &edges)
-      }
+      appendSubpathStrokeEdges(
+        points: points,
+        closed: closed,
+        halfWidth: halfWidth,
+        lineCap: lineCap,
+        lineJoin: lineJoin,
+        miterLimit: safeMiter,
+        into: &edges
+      )
     }
     return edges
   }
 
+  private static func appendSubpathStrokeEdges(
+    points rawPoints: [SIMD2<Float>],
+    closed: Bool,
+    halfWidth: Float,
+    lineCap: LineCap,
+    lineJoin: LineJoin,
+    miterLimit: Float,
+    into edges: inout [Edge]
+  ) {
+    guard let first = rawPoints.first, first.x.isFinite && first.y.isFinite else { return }
+    let pts = cleanSubpathPoints(rawPoints, closed: closed)
+    if pts.count < 2 {
+      guard let center = pts.first else { return }
+      if lineCap == .round {
+        appendDisk(center: center, radius: halfWidth, into: &edges)
+      } else if lineCap == .square {
+        appendPositiveSquare(center: center, halfSide: halfWidth, into: &edges)
+      }
+      return
+    }
+
+    let segCount = closed ? pts.count : (pts.count - 1)
+    var tangents: [SIMD2<Float>] = []
+    tangents.reserveCapacity(segCount)
+    for i in 0..<segCount {
+      let a = pts[i]
+      let b = pts[(i + 1) % pts.count]
+      let delta = b - a
+      let len = (delta.x * delta.x + delta.y * delta.y).squareRoot()
+      let tangent = len > 1e-6 ? (delta * (1.0 / len)) : SIMD2<Float>(1, 0)
+      tangents.append(tangent)
+      let extendStart = !closed && lineCap == .square && i == 0
+      let extendEnd = !closed && lineCap == .square && i == segCount - 1
+      appendSegmentQuad(
+        from: a,
+        to: b,
+        tangent: tangent,
+        halfWidth: halfWidth,
+        extendStart: extendStart,
+        extendEnd: extendEnd,
+        into: &edges
+      )
+    }
+
+    if !closed && lineCap == .round {
+      appendDisk(center: pts[0], radius: halfWidth, into: &edges)
+      appendDisk(center: pts[pts.count - 1], radius: halfWidth, into: &edges)
+    }
+
+    let joinStart = closed ? 0 : 1
+    let joinEnd = closed ? pts.count : (pts.count - 1)
+    if joinStart < joinEnd {
+      for idx in joinStart..<joinEnd {
+        let prevSeg = (idx + segCount - 1) % segCount
+        let nextSeg = idx % segCount
+        appendJoinEdges(
+          at: pts[idx],
+          tIn: tangents[prevSeg],
+          tOut: tangents[nextSeg],
+          halfWidth: halfWidth,
+          lineJoin: lineJoin,
+          miterLimit: miterLimit,
+          into: &edges
+        )
+      }
+    }
+  }
+
+  private static func cleanSubpathPoints(
+    _ rawPoints: [SIMD2<Float>],
+    closed: Bool
+  ) -> [SIMD2<Float>] {
+    var pts: [SIMD2<Float>] = []
+    pts.reserveCapacity(rawPoints.count)
+    for p in rawPoints where p.x.isFinite && p.y.isFinite {
+      if let last = pts.last {
+        let d = p - last
+        if (d.x * d.x + d.y * d.y) <= 1e-8 { continue }
+      }
+      pts.append(p)
+    }
+    if closed && pts.count >= 2 {
+      let d = pts[pts.count - 1] - pts[0]
+      if (d.x * d.x + d.y * d.y) <= 1e-8 {
+        pts.removeLast()
+      }
+    }
+    return pts
+  }
+
+  private static func appendSegmentQuad(
+    from a: SIMD2<Float>,
+    to b: SIMD2<Float>,
+    tangent t: SIMD2<Float>,
+    halfWidth: Float,
+    extendStart: Bool,
+    extendEnd: Bool,
+    into edges: inout [Edge]
+  ) {
+    let aExt = extendStart ? (a - t * halfWidth) : a
+    let bExt = extendEnd ? (b + t * halfWidth) : b
+    let normal = SIMD2<Float>(-t.y * halfWidth, t.x * halfWidth)
+    let q0 = aExt + normal
+    let q1 = bExt + normal
+    let q2 = bExt - normal
+    let q3 = aExt - normal
+    appendEdge(from: q0, to: q1, into: &edges)
+    appendEdge(from: q1, to: q2, into: &edges)
+    appendEdge(from: q2, to: q3, into: &edges)
+    appendEdge(from: q3, to: q0, into: &edges)
+  }
+
+  private static func appendJoinEdges(
+    at vertex: SIMD2<Float>,
+    tIn: SIMD2<Float>,
+    tOut: SIMD2<Float>,
+    halfWidth: Float,
+    lineJoin: LineJoin,
+    miterLimit: Float,
+    into edges: inout [Edge]
+  ) {
+    let cross = tIn.x * tOut.y - tIn.y * tOut.x
+    let dot = tIn.x * tOut.x + tIn.y * tOut.y
+    if abs(cross) < 1e-4 && dot > 0 { return }
+
+    if lineJoin == .round {
+      appendDisk(center: vertex, radius: halfWidth, into: &edges)
+      return
+    }
+    guard abs(cross) >= 1e-5 else { return }
+
+    let nIn = SIMD2<Float>(-tIn.y * halfWidth, tIn.x * halfWidth)
+    let nOut = SIMD2<Float>(-tOut.y * halfWidth, tOut.x * halfWidth)
+    let p1 = cross > 0 ? (vertex - nIn) : (vertex + nIn)
+    let p2 = cross > 0 ? (vertex - nOut) : (vertex + nOut)
+    appendPositiveTriangle(vertex, p1, p2, into: &edges)
+
+    if lineJoin == .miter {
+      let sinHalf = max((1.0 + dot) * 0.5, 0.0).squareRoot()
+      if sinHalf > 1e-4 && (1.0 / sinHalf) <= miterLimit {
+        let diff = p2 - p1
+        let s = (diff.x * tOut.y - diff.y * tOut.x) / cross
+        if s.isFinite {
+          let miterPt = p1 + tIn * s
+          appendPositiveTriangle(p1, miterPt, p2, into: &edges)
+        }
+      }
+    }
+  }
+
+  /// Emits a positive-winding (`+1` under `appendEdge`) circular disk matching segment quads.
+  private static func appendDisk(
+    center: SIMD2<Float>,
+    radius: Float,
+    into edges: inout [Edge]
+  ) {
+    guard center.x.isFinite && center.y.isFinite && radius.isFinite && radius > 0 else { return }
+    let rawSteps = (Double(radius) * 2.5).rounded(.up)
+    let steps = rawSteps.isFinite ? Int(min(max(rawSteps, 12.0), 48.0)) : 48
+    let stepAngle = -2.0 * Double.pi / Double(steps)
+    var prev = SIMD2<Float>(center.x + radius, center.y)
+    for i in 1...steps {
+      let next: SIMD2<Float>
+      if i == steps {
+        next = SIMD2<Float>(center.x + radius, center.y)
+      } else {
+        let (s, c) = sinCos(stepAngle * Double(i))
+        next = SIMD2<Float>(center.x + radius * Float(c), center.y + radius * Float(s))
+      }
+      appendEdge(from: prev, to: next, into: &edges)
+      prev = next
+    }
+  }
+
+  private static func appendPositiveSquare(
+    center: SIMD2<Float>,
+    halfSide h: Float,
+    into edges: inout [Edge]
+  ) {
+    let p0 = SIMD2<Float>(center.x - h, center.y + h)
+    let p1 = SIMD2<Float>(center.x + h, center.y + h)
+    let p2 = SIMD2<Float>(center.x + h, center.y - h)
+    let p3 = SIMD2<Float>(center.x - h, center.y - h)
+    appendEdge(from: p0, to: p1, into: &edges)
+    appendEdge(from: p1, to: p2, into: &edges)
+    appendEdge(from: p2, to: p3, into: &edges)
+    appendEdge(from: p3, to: p0, into: &edges)
+  }
+
+  private static func appendPositiveTriangle(
+    _ a: SIMD2<Float>,
+    _ b: SIMD2<Float>,
+    _ c: SIMD2<Float>,
+    into edges: inout [Edge]
+  ) {
+    let cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    guard cross.isFinite && abs(cross) > 1e-8 else { return }
+    if cross < 0 {
+      appendEdge(from: a, to: b, into: &edges)
+      appendEdge(from: b, to: c, into: &edges)
+      appendEdge(from: c, to: a, into: &edges)
+    } else {
+      appendEdge(from: a, to: c, into: &edges)
+      appendEdge(from: c, to: b, into: &edges)
+      appendEdge(from: b, to: a, into: &edges)
+    }
+  }
+}
+
+extension SVGRasterizer {
   /// 4×4 supersampled scanline rasterizer compositing into premultiplied linear `target`.
   internal static func rasterizeEdges(
     _ edges: [Edge],

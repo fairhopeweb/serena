@@ -196,6 +196,8 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let fontDesign = Self(low: 0, high: 1 << 34)
   package static let fontWidth = Self(low: 0, high: 1 << 35)
   package static let fontFamily = Self(low: 0, high: 1 << 36)
+  package static let secondaryForegroundStyle = Self(low: 0, high: 1 << 37)
+  package static let tertiaryForegroundStyle = Self(low: 0, high: 1 << 38)
 
   // MARK: - Barrier Conflict Groups
 
@@ -224,7 +226,8 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
     .union(effectGroup)
     .union(transformGroup)
   internal static let textEnvironmentGroup: Self = [
-    .foregroundStyle, .textFont, .semanticFont, .fontDesign, .fontWidth, .fontFamily,
+    .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
+    .textFont, .semanticFont, .fontDesign, .fontWidth, .fontFamily,
     .fontWeight, .isBold, .isItalic, .isUnderlined, .isStrikethrough,
     .multilineTextAlignment, .lineLimit,
   ]

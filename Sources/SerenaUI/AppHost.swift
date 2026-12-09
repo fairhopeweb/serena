@@ -462,6 +462,7 @@ extension SerenaAppHost {
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
       environment: environment,
+      scale: scale,
       focusedNodeID: focusState.focusedNodeID,
       pressedNodeID: activePressedNodeID,
       cache: subtreeCache,
