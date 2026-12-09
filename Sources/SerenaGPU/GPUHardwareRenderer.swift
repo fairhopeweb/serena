@@ -44,6 +44,21 @@ internal protocol GPUHardwareRenderer: AnyObject {
     pinnedEnabled: Bool
   ) throws(SerenaGPUError) -> RGBA8Framebuffer
 
+  func renderOffscreenGPUOnly(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool
+  ) throws(SerenaGPUError)
+
+  func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer?
+
   func createSurfaceTarget(
     descriptor: NativeSurfaceDescriptor,
     width: Int,

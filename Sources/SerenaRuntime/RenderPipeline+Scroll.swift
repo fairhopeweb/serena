@@ -377,7 +377,12 @@ extension RenderPipeline {
 
   internal func reconcileScrollState(for id: NodeID, spec: ScrollSpec?) {
     guard let spec else {
-      removeScrollState(for: id)
+      if !scrollStates.isEmpty || !scrollAnimations.isEmpty || !scrollGestures.isEmpty
+        || !scrollBars.isEmpty || !virtualScrollBaseOffsets.isEmpty
+        || !lastSyncedVirtualOffsets.isEmpty
+      {
+        removeScrollState(for: id)
+      }
       return
     }
     if !spec.scrollShowsIndicators { scrollBars.removeValue(forKey: id) }

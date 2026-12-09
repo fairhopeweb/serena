@@ -315,6 +315,7 @@ internal final class MetalResourcePool {
   var outlineTexture: MetalOwnedTexture?
   var mainLinearTarget: MetalOwnedTexture?
   var readbackTarget: MetalOwnedTexture?
+  var privateOffscreenTarget: MetalOwnedTexture?
   private var instanceBufferRing: [MetalOwnedBuffer?] = [nil, nil, nil]
   private var inFlightCommands: [MetalCommandBuffer?] = [nil, nil, nil]
   private var instanceRingSlot = 0
@@ -360,6 +361,29 @@ internal final class MetalResourcePool {
       shared: true
     )
     readbackTarget = tex
+    return tex
+  }
+
+  func ensurePrivateOffscreenTarget(
+    width: Int,
+    height: Int,
+    srgb: Bool
+  ) throws(MetalError) -> MetalOwnedTexture {
+    let format: MetalPixelFormat = srgb ? .rgba8UnormSRGB : .rgba8Unorm
+    if let existing = privateOffscreenTarget,
+      existing.width == width && existing.height == height && existing.format == format
+    {
+      return existing
+    }
+    let tex = try MetalOwnedTexture(
+      context: context,
+      width: width,
+      height: height,
+      format: format,
+      usage: [.renderTarget, .shaderRead],
+      shared: false
+    )
+    privateOffscreenTarget = tex
     return tex
   }
 

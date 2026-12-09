@@ -3,6 +3,7 @@ public import SerenaImage
 public import SerenaLayout
 import SerenaMotion
 import SerenaRef
+import SerenaRender
 public import SerenaText
 
 /// Deterministic mount/unmount node ID transitions computed on each `AppSession` commit.
@@ -22,6 +23,22 @@ internal struct CachedTextSpec: Equatable {
   let text: String
   let style: TextStyle
   let spans: [TextSpan]
+}
+
+internal struct EmittedTextCacheKey: Equatable {
+  let text: String
+  let style: TextStyle
+  let spans: [TextSpan]
+  let wrapWidthBits: UInt32
+  let scaleBits: UInt32
+  let glyphRenderMode: GlyphRenderMode
+  let registryGeneration: UInt64
+  let atlasGeneration: UInt64
+}
+
+internal struct EmittedTextCacheEntry {
+  let key: EmittedTextCacheKey
+  let instances: [GPUInstance]
 }
 
 internal enum CommitImageTarget {
@@ -50,7 +67,7 @@ internal struct CommitBuilderState {
 public final class AppSession {
   public let pipeline: RenderPipeline
   public private(set) var commitCount: UInt64 = 0
-  public private(set) var lastLifecycleDiff = CommitLifecycleDiff(mounted: [], unmounted: [])
+  public internal(set) var lastLifecycleDiff = CommitLifecycleDiff(mounted: [], unmounted: [])
   public var clearColor: Color
   public var glyphRenderMode: GlyphRenderMode
 
@@ -65,15 +82,28 @@ public final class AppSession {
   internal var lastStandaloneImageKeys: [ImageKey] = []
   internal var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
   internal var maskWrapperLayoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
-  private var lastMountedNodeIDs: Set<NodeID> = []
+  internal var directLiveNodeIDs: Set<NodeID> = []
+  internal var activeReconcileSubtreeRoots: Set<NodeID> = []
+  internal var retainedReconcileSubtrees: [NodeID: RetainedSubtreeReconcileEntry] = [:]
+  internal var ownerSubtreeByNodeID: [NodeID: NodeID] = [:]
+  internal var collectSubtreeCache: [NodeID: CollectSubtreeCacheEntry] = [:]
+  internal var lastEmittedDirectVisibleIDs: Set<NodeID> = []
+  internal var lastEmittedCachedSubtreeRoots: Set<NodeID> = []
+  internal var lastEmittedCollectEntries: [NodeID: CollectSubtreeCacheEntry] = [:]
+  internal var lastPipelineAppliedCommitID: UInt64 = 0
+  internal var reconcileEpoch: UInt64 = 0
   private var gridTemplateNodeIDs: Set<NodeID> = []
   internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
+  internal var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
+  internal var emittedTextCacheByNodeID: [NodeID: EmittedTextCacheEntry] = [:]
   internal var lastRects: [NodeID: LayoutRect] = [:]
-  private var lastSnapshot: RuntimeNodeSnapshot?
+  internal var lastCommittedRoot: NodeDescriptor?
+  internal var cachedSnapshot: RuntimeNodeSnapshot?
+  internal var lastCommitContext: LastCommitContext?
   private var lastCommitTimestamp: Double = 0.0
-  private var atlasRevision: UInt64 = 0
-  private var lastAtlasRasterizedCount = 0
-  private var lastAtlasGeneration: UInt64 = 0
+  internal var atlasRevision: UInt64 = 0
+  internal var lastAtlasRasterizedCount = 0
+  internal var lastAtlasGeneration: UInt64 = 0
   internal var pendingLowerMs = 0.0
 
   public init(
@@ -128,12 +158,19 @@ public final class AppSession {
   /// so the next commit re-measures text leaves against the updated font set.
   public func registerFont(_ face: any FontFace) {
     textSystem.registerFont(face)
+    reconcileEpoch &+= 1
     for nodeID in previousTextByNodeID.keys {
       if let layoutID = layoutIDByNodeID[nodeID] {
         layoutStore.markDirty(layoutID)
       }
     }
     previousTextByNodeID.removeAll(keepingCapacity: true)
+    emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
+    collectSubtreeCache.removeAll(keepingCapacity: true)
+    lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
+    lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
+    lastEmittedCollectEntries.removeAll(keepingCapacity: true)
+    lastPipelineAppliedCommitID = 0
   }
 
   /// Current two-tier Shape & Rewrap cache telemetry.
@@ -166,7 +203,15 @@ public final class AppSession {
 
   /// Returns the structured node tree summary from the most recent commit, with `SourceProvenance`.
   public func snapshot() -> RuntimeNodeSnapshot? {
-    lastSnapshot
+    if let existing = cachedSnapshot {
+      return existing
+    }
+    guard let root = lastCommittedRoot else {
+      return nil
+    }
+    let built = buildSnapshot(from: root)
+    cachedSnapshot = built
+    return built
   }
 
   /// Reconciles `root` in `LayoutStore`, measures text leaves via `TextSystem.measure`, constructs
@@ -181,7 +226,7 @@ public final class AppSession {
     animateInsertions: Bool? = nil,
     lowerMs: Double? = nil
   ) async -> UInt64 {
-    let sceneCommit = buildCommit(
+    let sceneCommit = buildCommitForPipeline(
       root: root,
       viewport: viewport,
       scale: scale,
@@ -191,11 +236,18 @@ public final class AppSession {
       lowerMs: lowerMs
     )
     let id = sceneCommit.commitID
-    await pipeline.apply(sceneCommit)
-    return id
+    if await pipeline.applyIfMatchingBase(sceneCommit) {
+      lastPipelineAppliedCommitID = id
+      return id
+    }
+    let fullCommit = buildFullResyncCommit()
+    let fullID = fullCommit.commitID
+    await pipeline.apply(fullCommit)
+    lastPipelineAppliedCommitID = fullID
+    return fullID
   }
 
-  /// Synchronously reconciles layout and produces a `consuming`-ready `SceneCommit` without
+  /// Synchronously reconciles layout and produces a `consuming`-ready full `SceneCommit` without
   /// sending it to `pipeline` yet.
   public func buildCommit(
     root: NodeDescriptor,
@@ -206,7 +258,58 @@ public final class AppSession {
     animateInsertions: Bool? = nil,
     lowerMs: Double? = nil
   ) -> SceneCommit {
+    lastPipelineAppliedCommitID = 0
+    return buildCommitInternal(
+      root: root,
+      viewport: viewport,
+      scale: scale,
+      at: timestamp,
+      clearColor: overrideClearColor,
+      animateInsertions: animateInsertions,
+      lowerMs: lowerMs,
+      allowIncrementalDelta: false
+    )
+  }
+
+  /// Reconciles layout and produces a `SceneCommit` eligible for O(dirty) incremental application
+  /// when transferred immediately to `pipeline.applyIfMatchingBase(_:)`.
+  package func buildCommitForPipeline(
+    root: NodeDescriptor,
+    viewport: SIMD2<Float>,
+    scale: Float = 1.0,
+    at timestamp: Double,
+    clearColor overrideClearColor: Color? = nil,
+    animateInsertions: Bool? = nil,
+    lowerMs: Double? = nil
+  ) -> SceneCommit {
+    buildCommitInternal(
+      root: root,
+      viewport: viewport,
+      scale: scale,
+      at: timestamp,
+      clearColor: overrideClearColor,
+      animateInsertions: animateInsertions,
+      lowerMs: lowerMs,
+      allowIncrementalDelta: true
+    )
+  }
+
+  package func markPipelineCommitApplied(_ commitID: UInt64) {
+    lastPipelineAppliedCommitID = commitID
+  }
+
+  private func buildCommitInternal(
+    root: NodeDescriptor,
+    viewport: SIMD2<Float>,
+    scale: Float,
+    at timestamp: Double,
+    clearColor overrideClearColor: Color?,
+    animateInsertions: Bool?,
+    lowerMs: Double?,
+    allowIncrementalDelta: Bool
+  ) -> SceneCommit {
     let isFirstCommit = commitCount == 0
+    let previousCommitID = commitCount
     commitCount &+= 1
     let commitID = commitCount
     let safeScale = SceneCommit.sanitizeScale(scale)
@@ -218,64 +321,87 @@ public final class AppSession {
     let resolvedLowerMs = lowerMs.map(FrameProfileSample.sanitizeDuration) ?? pendingLowerMs
     pendingLowerMs = 0.0
     let layoutStart = FrameProfilerClock.now()
-    var seenNodeIDs: Set<NodeID> = []
-    var preOrderNodeIDs: [NodeID] = []
-    var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
-    let rootLayoutID = reconcileNode(
-      root, seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
-      textByLayoutID: &textByLayoutID
-    )
-    updateLifecycleDiff(preOrder: preOrderNodeIDs, seen: seenNodeIDs)
-    pruneRemovedNodes(keeping: seenNodeIDs)
+    let reconcile = reconcileCommitTree(root, commitID: commitID)
     textSystem.atlas.beginFrame()
-    if let rootLayoutID {
-      computeCommitLayout(
-        rootLayoutID: rootLayoutID, viewport: safeViewport, textByLayoutID: textByLayoutID
-      )
+    if let rootLayoutID = reconcile.rootLayoutID {
+      computeCommitLayout(rootLayoutID: rootLayoutID, viewport: safeViewport)
     }
     let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
-    lastRects.removeAll(keepingCapacity: true)
-    var builder = CommitBuilderState()
-    var emittedNodeIDs: Set<NodeID> = []
-    let viewportClip = LayoutRect(x: 0, y: 0, width: safeViewport.x, height: safeViewport.y)
-    lastSnapshot = collectSubtree(
-      node: root, parentID: nil, context: .root(clip: viewportClip), scale: safeScale,
-      emittedNodeIDs: &emittedNodeIDs, into: &builder
-    )
-
-    let (glyphPages, revision) = snapshotAtlasIfChanged()
-    let imagePages = finalizeCommitImages(in: &builder)
-    let outlineSnapshot: WindfoilOutlineStore? =
-      textSystem.outlineStore.records.isEmpty ? nil : textSystem.outlineStore
-
-    return SceneCommit(
-      commitID: commitID,
+    let canDelta =
+      allowIncrementalDelta && !isFirstCommit && lastPipelineAppliedCommitID == previousCommitID
+      && !reconcile.hadDuplicateNodeIDs && !reconcile.reusedSubtreeRoots.isEmpty
+    let context = LastCommitContext(
       timestamp: safeTimestamp,
       viewport: safeViewport,
       scale: safeScale,
       clearColor: resolvedClear,
       animateInsertions: shouldAnimateInsertions,
-      targets: builder.targets,
-      nodes: builder.nodes,
-      atlasGlyphPages: glyphPages,
-      atlasRevision: revision,
-      atlasImagePages: imagePages,
-      outlineStore: outlineSnapshot,
-      hitEntries: builder.hitEntries,
       lowerMs: resolvedLowerMs,
-      layoutMs: layoutMs
+      layoutMs: layoutMs,
+      reusedSubtreeRoots: reconcile.reusedSubtreeRoots,
+      hadDuplicateNodeIDs: reconcile.hadDuplicateNodeIDs
+    )
+    lastCommittedRoot = root
+    lastCommitContext = context
+    cachedSnapshot = nil
+    return assembleSceneCommit(
+      root: root,
+      commitID: commitID,
+      previousCommitID: previousCommitID,
+      context: context,
+      skipReusedPayloads: canDelta,
+      forceFullAtlasSnapshot: false
+    )
+  }
+
+  /// Re-emits a full, self-contained `SceneCommit` from the already-reconciled `lastCommittedRoot`
+  /// with full glyph and image atlas snapshots, without re-running reconciliation or clobbering
+  /// `lastLifecycleDiff`. Used when `RenderPipeline.applyIfMatchingBase(_:)` rejects a delta.
+  package func buildFullResyncCommit() -> SceneCommit {
+    lastPipelineAppliedCommitID = 0
+    commitCount &+= 1
+    let commitID = commitCount
+    for rootID in activeReconcileSubtreeRoots {
+      retainedReconcileSubtrees[rootID]?.lastCommitID = commitID
+    }
+    guard let root = lastCommittedRoot, let context = lastCommitContext else {
+      return SceneCommit(
+        commitID: commitID,
+        timestamp: lastCommitTimestamp,
+        viewport: SIMD2(1, 1),
+        scale: 1.0,
+        clearColor: clearColor,
+        animateInsertions: false,
+        targets: [],
+        nodes: [],
+        atlasGlyphPages: [],
+        atlasRevision: atlasRevision,
+        atlasImagePages: nil,
+        outlineStore: nil,
+        hitEntries: []
+      )
+    }
+    return assembleSceneCommit(
+      root: root,
+      commitID: commitID,
+      previousCommitID: 0,
+      context: context,
+      skipReusedPayloads: false,
+      forceFullAtlasSnapshot: true
     )
   }
 }
 
 extension AppSession {
-  private func snapshotAtlasIfChanged() -> ([GlyphPage], UInt64) {
+  internal func snapshotAtlasIfChanged(forceFullSnapshot: Bool = false) -> ([GlyphPage], UInt64) {
     let currentRasterized = textSystem.atlas.rasterizedCount
     let currentGen = textSystem.atlas.generation
     guard currentRasterized > 0 else {
-      return ([], atlasRevision)
+      return ([], forceFullSnapshot ? 0 : atlasRevision)
     }
-    if currentRasterized != lastAtlasRasterizedCount || currentGen != lastAtlasGeneration {
+    if forceFullSnapshot || currentRasterized != lastAtlasRasterizedCount
+      || currentGen != lastAtlasGeneration
+    {
       atlasRevision &+= 1
       lastAtlasRasterizedCount = currentRasterized
       lastAtlasGeneration = currentGen
@@ -286,8 +412,7 @@ extension AppSession {
 
   private func computeCommitLayout(
     rootLayoutID: LayoutNodeID,
-    viewport: SIMD2<Float>,
-    textByLayoutID: [LayoutNodeID: CachedTextSpec]
+    viewport: SIMD2<Float>
   ) {
     layoutStore.computeLayout(
       root: rootLayoutID,
@@ -309,99 +434,7 @@ extension AppSession {
     }
   }
 
-  private func updateLifecycleDiff(preOrder: [NodeID], seen: Set<NodeID>) {
-    let mounted = preOrder.filter { !lastMountedNodeIDs.contains($0) }
-    let unmounted =
-      lastMountedNodeIDs
-      .filter { !seen.contains($0) }
-      .sorted { $0.rawValue < $1.rawValue }
-    lastMountedNodeIDs = seen
-    lastLifecycleDiff = CommitLifecycleDiff(mounted: mounted, unmounted: unmounted)
-  }
-
-  private struct ReconcileFrame {
-    let node: NodeDescriptor
-    let layoutID: LayoutNodeID
-    let isMaskChild: Bool
-    var nextChildIndex: Int = 0
-    var nextMaskIndex: Int = 0
-    var childLayoutIDs: [LayoutNodeID] = []
-    var maskLayoutIDs: [LayoutNodeID] = []
-  }
-
-  private func reconcileNode(
-    _ root: NodeDescriptor,
-    seenNodeIDs: inout Set<NodeID>,
-    preOrderNodeIDs: inout [NodeID],
-    textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
-  ) -> LayoutNodeID? {
-    guard
-      let rootFrame = enterReconcileFrame(
-        root, isMaskChild: false,
-        seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
-        textByLayoutID: &textByLayoutID
-      )
-    else {
-      return nil
-    }
-    let rootLayoutID = rootFrame.layoutID
-    var stack: [ReconcileFrame] = [rootFrame]
-    while !stack.isEmpty {
-      let topIdx = stack.count - 1
-      if stack[topIdx].nextChildIndex < stack[topIdx].node.children.count {
-        let idx = stack[topIdx].nextChildIndex
-        stack[topIdx].nextChildIndex = idx + 1
-        let child = stack[topIdx].node.children[idx]
-        if let frame = enterReconcileFrame(
-          child, isMaskChild: false,
-          seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
-          textByLayoutID: &textByLayoutID
-        ) {
-          stack.append(frame)
-        }
-      } else if stack[topIdx].nextMaskIndex < stack[topIdx].node.maskDescriptor.count {
-        let idx = stack[topIdx].nextMaskIndex
-        stack[topIdx].nextMaskIndex = idx + 1
-        let maskChild = stack[topIdx].node.maskDescriptor[idx]
-        if let frame = enterReconcileFrame(
-          maskChild, isMaskChild: true,
-          seenNodeIDs: &seenNodeIDs, preOrderNodeIDs: &preOrderNodeIDs,
-          textByLayoutID: &textByLayoutID
-        ) {
-          stack.append(frame)
-        }
-      } else {
-        var finished = stack.removeLast()
-        if let wrapperID = reconcileMaskWrapper(
-          for: finished.node.id, maskLayoutIDs: finished.maskLayoutIDs
-        ) {
-          finished.childLayoutIDs.append(wrapperID)
-        }
-        layoutStore.setChildren(finished.childLayoutIDs, for: finished.layoutID)
-        if !stack.isEmpty {
-          let parentIdx = stack.count - 1
-          if finished.isMaskChild {
-            stack[parentIdx].maskLayoutIDs.append(finished.layoutID)
-          } else {
-            stack[parentIdx].childLayoutIDs.append(finished.layoutID)
-          }
-        }
-      }
-    }
-    return rootLayoutID
-  }
-
-  private func enterReconcileFrame(
-    _ node: NodeDescriptor,
-    isMaskChild: Bool,
-    seenNodeIDs: inout Set<NodeID>,
-    preOrderNodeIDs: inout [NodeID],
-    textByLayoutID: inout [LayoutNodeID: CachedTextSpec]
-  ) -> ReconcileFrame? {
-    guard seenNodeIDs.insert(node.id).inserted else {
-      return nil
-    }
-    preOrderNodeIDs.append(node.id)
+  internal func reconcileSingleDescriptor(_ node: NodeDescriptor) -> LayoutNodeID {
     let layoutID: LayoutNodeID
     if let existing = layoutIDByNodeID[node.id] {
       layoutID = existing
@@ -420,30 +453,33 @@ extension AppSession {
       let spec = CachedTextSpec(text: text, style: textStyle, spans: node.textSpans)
       if previousTextByNodeID[node.id] != spec {
         previousTextByNodeID[node.id] = spec
+        textByLayoutID[layoutID] = spec
         layoutStore.markDirty(layoutID)
+      } else if textByLayoutID[layoutID] == nil {
+        textByLayoutID[layoutID] = spec
       }
-      textByLayoutID[layoutID] = spec
     } else if previousTextByNodeID.removeValue(forKey: node.id) != nil {
+      textByLayoutID.removeValue(forKey: layoutID)
       layoutStore.markDirty(layoutID)
     }
-    var frame = ReconcileFrame(node: node, layoutID: layoutID, isMaskChild: isMaskChild)
-    frame.childLayoutIDs.reserveCapacity(
-      node.children.count + (node.maskDescriptor.isEmpty ? 0 : 1)
-    )
-    frame.maskLayoutIDs.reserveCapacity(node.maskDescriptor.count)
-    return frame
+    return layoutID
   }
 
-  private func pruneRemovedNodes(keeping seenNodeIDs: Set<NodeID>) {
-    let staleIDs = layoutIDByNodeID.keys.filter { !seenNodeIDs.contains($0) }
+  internal func pruneRemovedNodes(removing staleIDs: [NodeID]) {
+    guard !staleIDs.isEmpty else { return }
     for nodeID in staleIDs {
       removeMaskWrapper(for: nodeID)
       if let layoutID = layoutIDByNodeID.removeValue(forKey: nodeID) {
+        textByLayoutID.removeValue(forKey: layoutID)
         layoutStore.removeNode(layoutID)
       }
       gridTemplateNodeIDs.remove(nodeID)
       previousTextByNodeID.removeValue(forKey: nodeID)
+      emittedTextCacheByNodeID.removeValue(forKey: nodeID)
       lastRects.removeValue(forKey: nodeID)
+      collectSubtreeCache.removeValue(forKey: nodeID)
+      retainedReconcileSubtrees.removeValue(forKey: nodeID)
+      ownerSubtreeByNodeID.removeValue(forKey: nodeID)
     }
   }
 }

@@ -237,12 +237,7 @@ extension MetalShaders {
     ) {
       float4 src = safe_read_f(source, int2(v_in.pos.xy));
       if (mode.x > 0.5f) {
-        return float4(
-          iec_srgb(src.r),
-          iec_srgb(src.g),
-          iec_srgb(src.b),
-          clamp(src.a, 0.0f, 1.0f)
-        );
+        return float4(srgb_encode(src.rgb), clamp(src.a, 0.0f, 1.0f));
       }
       return clamp(src, float4(0.0f), float4(1.0f));
     }

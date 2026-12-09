@@ -310,7 +310,11 @@ extension MetalRenderer {
     encodeSRGB: Bool
   ) throws(MetalError) {
     let blitPipe = try context.pipelines.presentBlit(format: destination.format)
-    let enc = try cmd.beginRenderPass(target: destination, loadClear: true, clearColor: .zero)
+    let fullOverwrite = width == destination.width && height == destination.height
+    let enc = try cmd.beginRenderPass(
+      target: destination, loadClear: !fullOverwrite, clearColor: .zero,
+      discardContents: fullOverwrite
+    )
     defer { enc.end() }
     encodePresentBlitBody(
       enc: enc, pipeline: blitPipe, source: source, width: width, height: height,
@@ -326,7 +330,9 @@ extension MetalRenderer {
     encodeSRGB: Bool
   ) throws(MetalError) {
     let blitPipe = try context.pipelines.presentBlit(format: format)
-    let enc = try cmd.beginDrawablePass(drawable: drawable, loadClear: true, clearColor: .zero)
+    let enc = try cmd.beginDrawablePass(
+      drawable: drawable, loadClear: false, clearColor: .zero, discardContents: true
+    )
     defer { enc.end() }
     encodePresentBlitBody(
       enc: enc, pipeline: blitPipe, source: source, width: drawable.width, height: drawable.height,

@@ -79,15 +79,35 @@ public struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
 }
 
 extension SerenaGPUBackend {
+  internal var retainedLayerTargetIDs: Set<UInt64> {
+    var ids: Set<UInt64> = []
+    for target in layerPlanner.active {
+      if let t = target { ids.insert(t.id) }
+    }
+    for target in layerPlanner.retained {
+      ids.insert(target.id)
+    }
+    return ids
+  }
+
   internal mutating func executeSoftwareReference(
+    width: Int,
+    height: Int,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     plan: GPUFramePlan,
     planEncodeMs: Double
   ) -> GPUSubmitTimings {
     let submitStart = GPUClock.now()
+    if referenceBackend.framebuffer.width != width
+      || referenceBackend.framebuffer.height != height
+    {
+      referenceBackend.framebuffer = RGBA8Framebuffer(width: width, height: height)
+    }
     referenceBackend.submit(globals: globals, instances: instances)
     currentFramebuffer = referenceBackend.framebuffer
+    hasCurrentFramebuffer = true
+    offscreenReadbackPending = false
     let submitMs = GPUClock.elapsedMs(since: submitStart)
     return GPUSubmitTimings(
       uploadMs: 0.0,

@@ -25,7 +25,18 @@ public final class SerenaAppHost<Root: View> {
   public let clock: VirtualClock
   public internal(set) var environment: EnvironmentValues
   public internal(set) var scale: Float
-  public internal(set) var semanticTree: SemanticTree
+  public internal(set) var semanticTree: SemanticTree {
+    get {
+      if semanticTreeNeedsRebuild {
+        materializeSemanticTree()
+      }
+      return storedSemanticTree
+    }
+    set {
+      storedSemanticTree = newValue
+      semanticTreeNeedsRebuild = false
+    }
+  }
   public internal(set) var isCloseRequested: Bool = false
   /// Whether render-side visual state (such as a `ScrollView` scroll offset) awaits presentation.
   public internal(set) var needsPresent: Bool = false
@@ -37,6 +48,17 @@ public final class SerenaAppHost<Root: View> {
   public var onMagnify: (@AppActor (MagnifyEvent) -> Void)?
 
   internal let subtreeCache = SubtreeCacheStore()
+  internal var storedSemanticTree: SemanticTree
+  internal var semanticTreeNeedsRebuild: Bool = false
+  internal var pendingSemanticSnapshot: PendingSemanticSnapshot?
+  internal var cachedLiveNodeIDs: Set<NodeID> = []
+  internal var previousTableTokens: [UInt64] = []
+  internal var previousTableTokenSet: Set<UInt64> = []
+  internal var previousDirectLiveNodeIDs: [NodeID] = []
+  internal var previousDirectKeys: [String] = []
+  internal var previousTablesByToken: [UInt64: CachedSubtreeTables] = [:]
+  internal var hasDuplicateTableKeys: Bool = false
+  internal var hasDuplicateLiveNodeIDs: Bool = false
   internal var actionsByNodeID: [NodeID: ActionRecord] = [:]
   internal var keyToNodeID: [String: NodeID] = [:]
   internal var focusRegistrationsByNodeID: [NodeID: [FocusBindingRegistration]] = [:]
@@ -93,7 +115,7 @@ public final class SerenaAppHost<Root: View> {
       reducedMotion: reducedMotion,
       viewportSize: viewport
     )
-    self.semanticTree = SemanticTree(rootID: SemanticNodeID(1))
+    self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
 
   /// Convenience factory spinning up `AppSession` and `@RenderActor RenderPipeline` for `root`.
@@ -194,6 +216,13 @@ public final class SerenaAppHost<Root: View> {
   /// layout and text shaping, updates `SemanticTree` + `FocusStateMachine`, and produces a linear
   /// `SceneCommit` ready to transfer to `@RenderActor`.
   package func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
+    buildSceneCommitInternal(at: timestamp, forPipeline: false)
+  }
+
+  private func buildSceneCommitInternal(
+    at timestamp: Double? = nil,
+    forPipeline: Bool
+  ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
     let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
     if externalEpoch != lastExternalInvalidationEpoch {
@@ -208,56 +237,47 @@ public final class SerenaAppHost<Root: View> {
       slotTransactions: pendingTx.bySlot
     )
 
-    actionsByNodeID.removeAll(keepingCapacity: true)
-    keyToNodeID.removeAll(keepingCapacity: true)
-    focusRegistrationsByNodeID.removeAll(keepingCapacity: true)
-    orderedFocusRegistrations.removeAll(keepingCapacity: true)
-    lifecycleByNodeID.removeAll(keepingCapacity: true)
-    orderedLifecycles.removeAll(keepingCapacity: true)
-    geometryReaderReportsByNodeID.removeAll(keepingCapacity: true)
-    orderedGeometryObservers.removeAll(keepingCapacity: true)
-    var liveNodeIDs: Set<NodeID> = []
     var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
-    collectTables(from: loweredRoot, liveNodeIDs: &liveNodeIDs)
-    collectGestureAndInteractionTables(from: loweredRoot, matchedEntries: &matchedEntries)
+    let tableSummary = collectCommitTables(
+      from: loweredRoot, matchedEntries: &matchedEntries
+    )
+    let liveNodeIDs = cachedLiveNodeIDs
     gestureHost.coordinateSpaceNodeIDs = loweredResult.coordinateSpaces
     subtreeCache.previouslyMountedNodeIDs = liveNodeIDs
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
     pruneStaleHostInteractionState(keeping: liveNodeIDs)
     gestureHost.prune(keeping: liveNodeIDs, actions: actionsByNodeID)
-    tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in
-      liveNodeIDs.contains(id)
-        && actionsByNodeID[id]?.multiTap != nil
-        && actionsByNodeID[id]?.disabled != true
+    if !tapTrackerByNodeID.isEmpty {
+      tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in
+        liveNodeIDs.contains(id)
+          && actionsByNodeID[id]?.multiTap != nil
+          && actionsByNodeID[id]?.disabled != true
+      }
     }
 
-    let sceneCommit = session.buildCommit(
-      root: loweredRoot.descriptor,
-      viewport: environment.viewportSize,
-      scale: scale,
-      at: resolvedTime,
-      clearColor: environment.theme.palette.canvas
-    )
-
-    let builtTree = buildSemanticTree(from: loweredRoot)
-    _ = FocusStateMachine.step(
-      state: &focusState,
-      sequence: &focusSequence,
-      event: .treeUpdated(builtTree)
-    )
-    reconcileFocusBindingsAfterCommit()
-    var syncedTree = builtTree
-    syncedTree.focusedID = focusState.focusedNodeID
-    semanticTree = syncedTree
-    subtreeCache.previousFocusedNodeID = loweredFocus
-    subtreeCache.previousPressedNodeID = loweredPressed
-
-    if focusState.focusedNodeID != loweredFocus {
-      clearTextSelectionDragIfFocusLost()
-      cancelActiveIMEIfNeeded(for: loweredFocus)
-      subtreeCache.tracker.markRootDirty()
+    let sceneCommit: SceneCommit
+    if forPipeline {
+      sceneCommit = session.buildCommitForPipeline(
+        root: loweredRoot.descriptor,
+        viewport: environment.viewportSize,
+        scale: scale,
+        at: resolvedTime,
+        clearColor: environment.theme.palette.canvas
+      )
+    } else {
+      sceneCommit = session.buildCommit(
+        root: loweredRoot.descriptor,
+        viewport: environment.viewportSize,
+        scale: scale,
+        at: resolvedTime,
+        clearColor: environment.theme.palette.canvas
+      )
     }
+
+    reconcileSemanticAndFocusAfterCommit(
+      tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed
+    )
     reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
     reconcileMatchedGeometryAfterCommit(entries: matchedEntries)
     reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
@@ -269,23 +289,37 @@ public final class SerenaAppHost<Root: View> {
   /// Evaluates `root`, builds a linear `SceneCommit`, and applies it on `@RenderActor`.
   @discardableResult
   public func commit(at timestamp: Double? = nil) async -> UInt64 {
-    let sceneCommit = buildSceneCommit(at: timestamp)
+    let resolvedTime = resolveTimestamp(timestamp)
+    let sceneCommit = buildSceneCommitInternal(at: resolvedTime, forPipeline: true)
     let commitID = sceneCommit.commitID
-    await session.pipeline.apply(sceneCommit)
+    if await session.pipeline.applyIfMatchingBase(sceneCommit) {
+      session.markPipelineCommitApplied(commitID)
+      await applyPendingProgrammaticScrollPositions()
+      return commitID
+    }
+    let fullCommit = session.buildFullResyncCommit()
+    let fullID = fullCommit.commitID
+    await session.pipeline.apply(fullCommit)
+    session.markPipelineCommitApplied(fullID)
     await applyPendingProgrammaticScrollPositions()
-    return commitID
+    return fullID
   }
 
   /// Evaluates `root`, commits the scene linearly to `@RenderActor`, and renders one frame.
   @discardableResult
   public func commitAndRender(
     at timestamp: Double? = nil,
-    recordTrace: Bool = false
+    recordTrace: Bool = false,
+    readback: Bool = true
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
     _ = await commit(at: resolvedTime)
     needsPresent = false
-    return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
+    return try await session.pipeline.renderFrame(
+      at: resolvedTime,
+      recordTrace: recordTrace,
+      readback: readback
+    )
   }
 
   /// Steps presentation animations, springs, and scroll physics on `@RenderActor` without running
@@ -293,14 +327,22 @@ public final class SerenaAppHost<Root: View> {
   @discardableResult
   public func renderFrame(
     at timestamp: Double,
-    recordTrace: Bool = false
+    recordTrace: Bool = false,
+    readback: Bool = true
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
     needsPresent = false
-    return try await session.pipeline.renderFrame(at: resolvedTime, recordTrace: recordTrace)
+    return try await session.pipeline.renderFrame(
+      at: resolvedTime,
+      recordTrace: recordTrace,
+      readback: readback
+    )
   }
+}
 
-  // MARK: - Inspection & Agent APIs
+// MARK: - Inspection & Agent APIs
+
+extension SerenaAppHost {
 
   public func semanticTreeJSON(
     includeProvenance: Bool = true,
@@ -447,85 +489,5 @@ extension SerenaAppHost {
       postCommitCallbacks: lowering.collectedPostCommitCallbacks,
       coordinateSpaces: lowering.collectedCoordinateSpaces
     )
-  }
-
-  private func collectTables(from rootNode: LoweredNode, liveNodeIDs: inout Set<NodeID>) {
-    var stack: [LoweredNode] = [rootNode]
-    while let node = stack.popLast() {
-      let id = node.descriptor.id
-      liveNodeIDs.insert(id)
-      if let action = node.action {
-        actionsByNodeID[id] = action
-      }
-      if let key = node.descriptor.key {
-        keyToNodeID[key] = id
-      }
-      if let semKey = node.semantic.key {
-        keyToNodeID[semKey] = id
-      }
-      if !node.focusRegistrations.isEmpty {
-        focusRegistrationsByNodeID[id, default: []].append(contentsOf: node.focusRegistrations)
-        for reg in node.focusRegistrations {
-          orderedFocusRegistrations.append((nodeID: id, registration: reg))
-        }
-      }
-      if let lifecycle = node.lifecycle {
-        lifecycleByNodeID[id] = lifecycle
-        orderedLifecycles.append((nodeID: id, spec: lifecycle))
-      }
-      if let report = node.geometryReaderReport {
-        geometryReaderReportsByNodeID[id] = report
-      }
-      if !node.geometryChangeObservers.isEmpty {
-        orderedGeometryObservers.append((nodeID: id, observers: node.geometryChangeObservers))
-      }
-      for maskNode in node.maskNodes.reversed() {
-        stack.append(maskNode)
-      }
-      for child in node.children.reversed() {
-        stack.append(child)
-      }
-    }
-  }
-
-  private func buildSemanticTree(from rootNode: LoweredNode) -> SemanticTree {
-    var map: [SemanticNodeID: SemanticNode] = [:]
-    collectSemanticNodes(rootNode, into: &map)
-    return SemanticTree(
-      rootID: rootNode.semantic.id,
-      focusedID: focusState.focusedNodeID,
-      nodes: map
-    )
-  }
-
-  private func collectSemanticNodes(
-    _ rootNode: LoweredNode,
-    into map: inout [SemanticNodeID: SemanticNode]
-  ) {
-    var stack: [LoweredNode] = [rootNode]
-    while let node = stack.popLast() {
-      let spec = node.semantic
-      let bounds = session.lastLayoutRect(for: node.descriptor.id) ?? .zero
-      map[spec.id] = SemanticNode(
-        id: spec.id,
-        key: spec.key,
-        role: spec.role,
-        label: spec.label,
-        value: spec.value,
-        description: spec.description,
-        bounds: bounds,
-        states: spec.states,
-        supportedActions: spec.supportedActions,
-        liveRegion: spec.liveRegion,
-        setIndex: spec.setIndex,
-        setSize: spec.setSize,
-        textSelection: spec.textSelection,
-        provenance: spec.provenance,
-        children: spec.childIDs
-      )
-      for child in node.children.reversed() {
-        stack.append(child)
-      }
-    }
   }
 }

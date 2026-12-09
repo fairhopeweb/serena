@@ -267,26 +267,69 @@ public struct NodeVisual: Sendable, Equatable {
 
 /// Declarative input node tree committed by `@AppActor` into `AppSession`.
 public struct NodeDescriptor: Sendable {
-  public var id: NodeID
-  public var key: String?
-  public var role: String
-  public var label: String?
-  public var style: CompactStyle
-  public var visual: NodeVisual
-  public var text: (String, TextStyle)?
-  public var textSpans: [TextSpan]
-  public var motion: MotionCurve?
-  public var transition: Transition?
-  public var scrollEnabled: Bool
-  public var scrollAxisLock: ScrollAxisLock
-  public var scrollShowsIndicators: Bool
-  public var scrollContentSizeOverride: SIMD2<Double>?
-  public var virtualScrollBaseOffset: Double
-  public var gridColumns: [GridTrack]
-  public var gridRows: [GridTrack]
-  public var provenance: SourceProvenance
-  public var children: [NodeDescriptor]
-  public var maskDescriptor: [NodeDescriptor]
+  public var id: NodeID {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var key: String? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var role: String {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var label: String? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var style: CompactStyle {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var visual: NodeVisual {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var text: (String, TextStyle)? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var textSpans: [TextSpan] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var motion: MotionCurve? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var transition: Transition? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var scrollEnabled: Bool {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var scrollAxisLock: ScrollAxisLock {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var scrollShowsIndicators: Bool {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var scrollContentSizeOverride: SIMD2<Double>? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var virtualScrollBaseOffset: Double {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var gridColumns: [GridTrack] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var gridRows: [GridTrack] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var provenance: SourceProvenance {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var children: [NodeDescriptor] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var maskDescriptor: [NodeDescriptor] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  /// Non-zero monotonic token stamped on untouched cached subtree roots; automatically resets to
+  /// `0` if any descriptor property is mutated after stamping.
+  public var cacheToken: UInt64
 
   public init(
     id: NodeID,
@@ -309,6 +352,7 @@ public struct NodeDescriptor: Sendable {
     provenance: SourceProvenance? = nil,
     children: [NodeDescriptor] = [],
     maskDescriptor: [NodeDescriptor] = [],
+    cacheToken: UInt64 = 0,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -337,177 +381,6 @@ public struct NodeDescriptor: Sendable {
       provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
     self.children = children
     self.maskDescriptor = maskDescriptor
-  }
-}
-
-/// Paint-order hit-test entry in logical viewport points.
-public struct HitEntry: Sendable, Equatable {
-  public var nodeID: NodeID
-  public var key: String?
-  public var role: String
-  public var label: String?
-  public var rect: LayoutRect
-  public var clipRect: LayoutRect
-  public var instanceRange: Range<Int>
-  public var provenance: SourceProvenance
-  public var transform: HitTransform
-  public var ancestorClips: [HitClip]
-
-  public init(
-    nodeID: NodeID,
-    key: String? = nil,
-    role: String = "view",
-    label: String? = nil,
-    rect: LayoutRect,
-    clipRect: LayoutRect,
-    instanceRange: Range<Int>,
-    provenance: SourceProvenance,
-    transform: HitTransform = .identity,
-    ancestorClips: [HitClip] = []
-  ) {
-    self.nodeID = nodeID
-    self.key = key
-    self.role = role
-    self.label = label
-    self.rect = rect
-    self.clipRect = clipRect
-    self.instanceRange = instanceRange
-    self.provenance = provenance
-    self.transform = transform
-    self.ancestorClips = ancestorClips
-  }
-
-  /// Returns `true` when `point` (in viewport logical points) falls within this node's
-  /// inverse-transformed `rect`, `clipRect`, and every enclosing ancestor clip.
-  public func contains(_ point: SIMD2<Float>) -> Bool {
-    guard point.x.isFinite && point.y.isFinite else {
-      return false
-    }
-    if transform.isIdentity && ancestorClips.isEmpty {
-      return Self.rectContains(rect, point: point) && Self.rectContains(clipRect, point: point)
-    }
-    for ancestor in ancestorClips {
-      let ancPoint: SIMD2<Float>
-      if ancestor.transform.isIdentity {
-        ancPoint = point
-      } else if let inv = ancestor.transform.inverse {
-        ancPoint = inv.apply(to: point)
-      } else {
-        return false
-      }
-      guard ancPoint.x.isFinite && ancPoint.y.isFinite,
-        Self.rectContains(ancestor.rect, point: ancPoint)
-      else {
-        return false
-      }
-    }
-    let localPoint: SIMD2<Float>
-    if transform.isIdentity {
-      localPoint = point
-    } else if let inv = transform.inverse {
-      localPoint = inv.apply(to: point)
-    } else {
-      return false
-    }
-    guard localPoint.x.isFinite && localPoint.y.isFinite else {
-      return false
-    }
-    return Self.rectContains(rect, point: localPoint)
-      && Self.rectContains(clipRect, point: localPoint)
-  }
-
-  private static func rectContains(_ r: LayoutRect, point: SIMD2<Float>) -> Bool {
-    guard r.width > 0 && r.height > 0 else {
-      return false
-    }
-    return point.x >= r.x && point.x < (r.x + r.width)
-      && point.y >= r.y && point.y < (r.y + r.height)
-  }
-}
-
-/// Single hit entry inside a top-to-bottom `PickResult` stack.
-public struct PickHit: Sendable, Equatable {
-  public let nodeID: NodeID
-  public let key: String?
-  public let role: String
-  public let label: String?
-  public let provenance: SourceProvenance
-  public let instanceIndices: Range<Int>
-  public let rect: LayoutRect
-
-  public init(
-    nodeID: NodeID,
-    key: String?,
-    role: String,
-    label: String?,
-    provenance: SourceProvenance,
-    instanceIndices: Range<Int>,
-    rect: LayoutRect
-  ) {
-    self.nodeID = nodeID
-    self.key = key
-    self.role = role
-    self.label = label
-    self.provenance = provenance
-    self.instanceIndices = instanceIndices
-    self.rect = rect
-  }
-}
-
-/// Ordered top-to-bottom pixel-to-provenance hit stack at a logical `(x, y)` point.
-public struct PickResult: Sendable, Equatable {
-  public let point: SIMD2<Float>
-  /// Frontmost (last-painted) hit first.
-  public let hits: [PickHit]
-
-  public init(point: SIMD2<Float>, hits: [PickHit]) {
-    self.point = point
-    self.hits = hits
-  }
-
-  public var isEmpty: Bool { hits.isEmpty }
-  public var topHit: PickHit? { hits.first }
-  public var nodeID: NodeID? { hits.first?.nodeID }
-  public var key: String? { hits.first?.key }
-  public var provenance: SourceProvenance? { hits.first?.provenance }
-  public var instanceIndices: Range<Int>? { hits.first?.instanceIndices }
-  public var rect: LayoutRect? { hits.first?.rect }
-}
-
-/// Structured `@AppActor` node summary with resolved layout rect and `SourceProvenance`.
-public struct RuntimeNodeSnapshot: Sendable, Equatable {
-  public let nodeID: NodeID
-  public let layoutNodeID: LayoutNodeID
-  public let key: String?
-  public let role: String
-  public let label: String?
-  public let text: String?
-  public let rect: LayoutRect
-  public let provenance: SourceProvenance
-  public let scrollEnabled: Bool
-  public let children: [RuntimeNodeSnapshot]
-
-  public init(
-    nodeID: NodeID,
-    layoutNodeID: LayoutNodeID,
-    key: String?,
-    role: String,
-    label: String?,
-    text: String?,
-    rect: LayoutRect,
-    provenance: SourceProvenance,
-    scrollEnabled: Bool,
-    children: [RuntimeNodeSnapshot]
-  ) {
-    self.nodeID = nodeID
-    self.layoutNodeID = layoutNodeID
-    self.key = key
-    self.role = role
-    self.label = label
-    self.text = text
-    self.rect = rect
-    self.provenance = provenance
-    self.scrollEnabled = scrollEnabled
-    self.children = children
+    self.cacheToken = cacheToken
   }
 }

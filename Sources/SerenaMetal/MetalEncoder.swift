@@ -307,7 +307,8 @@ internal final class MetalCommandBuffer {
   func beginRenderPass(
     target: MetalOwnedTexture,
     loadClear: Bool,
-    clearColor: SIMD4<Float> = .zero
+    clearColor: SIMD4<Float> = .zero,
+    discardContents: Bool = false
   ) throws(MetalError) -> MetalRenderEncoder {
     guard !committed else {
       throw .commandBufferFailed("Metal command buffer was already committed")
@@ -317,6 +318,7 @@ internal final class MetalCommandBuffer {
         for: target.texture.raw,
         loadClear: loadClear,
         clearColor: clearColor,
+        discardContents: discardContents,
         errorMessage: "Failed to begin Metal render pass"
       )
     #else
@@ -327,7 +329,8 @@ internal final class MetalCommandBuffer {
   func beginDrawablePass(
     drawable: MetalOwnedDrawable,
     loadClear: Bool,
-    clearColor: SIMD4<Float> = .zero
+    clearColor: SIMD4<Float> = .zero,
+    discardContents: Bool = false
   ) throws(MetalError) -> MetalRenderEncoder {
     guard !committed else {
       throw .commandBufferFailed("Metal command buffer was already committed")
@@ -337,6 +340,7 @@ internal final class MetalCommandBuffer {
         for: drawable.drawable.raw.texture,
         loadClear: loadClear,
         clearColor: clearColor,
+        discardContents: discardContents,
         errorMessage: "Failed to begin Metal drawable render pass"
       )
     #else
@@ -454,6 +458,7 @@ internal final class MetalCommandBuffer {
       for texture: any MTLTexture,
       loadClear: Bool,
       clearColor: SIMD4<Float>,
+      discardContents: Bool,
       errorMessage: String
     ) throws(MetalError) -> MetalRenderEncoder {
       guard isOpen else {
@@ -465,7 +470,7 @@ internal final class MetalCommandBuffer {
         throw .commandBufferFailed(errorMessage)
       }
       attachment.texture = texture
-      attachment.loadAction = loadClear ? .clear : .load
+      attachment.loadAction = discardContents ? .dontCare : (loadClear ? .clear : .load)
       attachment.storeAction = .store
       attachment.clearColor = MTLClearColor(
         red: Double(c.x),

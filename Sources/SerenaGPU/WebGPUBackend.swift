@@ -17,7 +17,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal let hardwareRenderer: (any GPUHardwareRenderer)?
   internal var referenceBackend: SerenaRefBackend
   internal var currentFramebuffer: RGBA8Framebuffer
-  private var layerPlanner: LayerPlanner
+  internal var layerPlanner: LayerPlanner
   internal var damagePlanner: DamagePlanner
   private var stagingPool: StagingPool
   internal var variantState: ShaderVariantMachine.State
@@ -27,6 +27,10 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal var hasActiveSprings: Bool
   private var hasPackedOutlineTexels: Bool
   private var lastSplitTime: SIMD2<Float>
+  internal var offscreenReadbackPending: Bool
+  internal var hasCurrentFramebuffer: Bool
+  internal var lastViewportWidth: Int
+  internal var lastViewportHeight: Int
 
   public private(set) var lastFramePlan: GPUFramePlan
   public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
@@ -103,11 +107,17 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     renderer: (any GPUHardwareRenderer)?,
     pinnedPipelinesEnabled: Bool
   ) {
+    let safeW = max(width, 0)
+    let safeH = max(height, 0)
     self.executionMode = executionMode
     self.hardwareRenderer = renderer
     self.adapterInfo = renderer?.adapterInfo ?? .softwareReference
-    self.referenceBackend = SerenaRefBackend(width: width, height: height, clearColor: clearColor)
-    self.currentFramebuffer = RGBA8Framebuffer(width: width, height: height)
+    self.referenceBackend = SerenaRefBackend(
+      width: renderer == nil ? safeW : 0,
+      height: renderer == nil ? safeH : 0,
+      clearColor: clearColor
+    )
+    self.currentFramebuffer = RGBA8Framebuffer(width: 0, height: 0)
     self.layerPlanner = LayerPlanner(maxTargetDimension: adapterInfo.maxTextureDimension2D)
     self.damagePlanner = DamagePlanner()
     self.stagingPool = StagingPool()
@@ -118,6 +128,10 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     self.hasActiveSprings = false
     self.hasPackedOutlineTexels = false
     self.lastSplitTime = .zero
+    self.offscreenReadbackPending = false
+    self.hasCurrentFramebuffer = false
+    self.lastViewportWidth = safeW
+    self.lastViewportHeight = safeH
     self.lastFramePlan = .empty
     self.lastSubmitTimings = .zero
   }
@@ -134,7 +148,18 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   /// Current rendered RGBA8 framebuffer (populated via GPU readback or `SerenaRef` fallback).
   public var framebuffer: RGBA8Framebuffer {
-    isUsingHardwareGPU ? currentFramebuffer : referenceBackend.framebuffer
+    guard isUsingHardwareGPU else {
+      return referenceBackend.framebuffer
+    }
+    if offscreenReadbackPending, let renderer = hardwareRenderer,
+      let readback = try? renderer.readbackLastOffscreenTarget()
+    {
+      return readback
+    }
+    if hasCurrentFramebuffer {
+      return currentFramebuffer
+    }
+    return RGBA8Framebuffer(width: lastViewportWidth, height: lastViewportHeight)
   }
 
   public var clearColor: SIMD4<Float> {
@@ -270,10 +295,27 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
 extension SerenaGPUBackend {
   /// Submits one frame: steps `ShaderVariantMachine`, plans layers & damage, stages uploads,
-  /// encodes `GPUFramePlan`, and executes real GPU rendering (or deterministic CPU fallback).
+  /// encodes `GPUFramePlan`, and executes real GPU rendering with RGBA8 readback (or CPU fallback).
   public mutating func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
+  ) throws(SerenaGPUError) {
+    try submitInternal(globals: globals, instances: instances, readback: true)
+  }
+
+  /// Submits one frame to the GPU-resident offscreen target and waits for GPU completion,
+  /// skipping CPU RGBA8 readback allocation and copy (reads back lazily if `.framebuffer` is read).
+  public mutating func submitWithoutReadback(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>
+  ) throws(SerenaGPUError) {
+    try submitInternal(globals: globals, instances: instances, readback: false)
+  }
+
+  private mutating func submitInternal(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    readback: Bool
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
     let planStart = GPUClock.now()
@@ -281,35 +323,53 @@ extension SerenaGPUBackend {
       globals: globals, instances: instances)
     let planEncodeMs = GPUClock.elapsedMs(since: planStart)
 
-    if skipped || zeroArea {
-      lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped)
+    if zeroArea {
+      currentFramebuffer = RGBA8Framebuffer(width: vpWidth, height: vpHeight)
+      hasCurrentFramebuffer = true
+      offscreenReadbackPending = false
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: false)
+      stagingPool.retire(completedFence: frameCounter)
+      return
+    }
+    if skipped {
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
       stagingPool.retire(completedFence: frameCounter)
       return
     }
     let needsCPUOracle = referenceBackend.outlineEvaluator != nil && !hasPackedOutlineTexels
     if let renderer = hardwareRenderer, !needsCPUOracle {
       do {
-        currentFramebuffer = try renderer.renderOffscreen(
-          width: vpWidth,
-          height: vpHeight,
-          clearColor: referenceBackend.clearColor,
-          globals: globals,
-          instances: instances,
-          layerPlan: plan.layerPlan,
-          retainedLayerIDs: retainedLayerTargetIDs,
-          keptDraw: plan.keptDraw,
-          variant: variantState.activeVariant,
-          pinnedEnabled: pinnedPipelinesEnabled
-        )
+        if readback {
+          currentFramebuffer = try renderer.renderOffscreen(
+            width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
+            globals: globals, instances: instances, layerPlan: plan.layerPlan,
+            retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
+            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled
+          )
+          hasCurrentFramebuffer = true
+          offscreenReadbackPending = false
+        } else {
+          try renderer.renderOffscreenGPUOnly(
+            width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
+            globals: globals, instances: instances, layerPlan: plan.layerPlan,
+            retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
+            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled
+          )
+          hasCurrentFramebuffer = false
+          offscreenReadbackPending = true
+        }
         lastSubmitTimings = renderer.lastSubmitTimings
       } catch {
         damagePlanner.invalidate()
         renderer.invalidateRetainedState()
+        offscreenReadbackPending = false
         stagingPool.retire(completedFence: frameCounter)
         throw error
       }
     } else {
       lastSubmitTimings = executeSoftwareReference(
+        width: vpWidth,
+        height: vpHeight,
         globals: globals,
         instances: instances,
         plan: plan,
@@ -383,17 +443,6 @@ extension SerenaGPUBackend {
       throw error
     }
   }
-
-  private var retainedLayerTargetIDs: Set<UInt64> {
-    var ids: Set<UInt64> = []
-    for target in layerPlanner.active {
-      if let t = target { ids.insert(t.id) }
-    }
-    for target in layerPlanner.retained {
-      ids.insert(target.id)
-    }
-    return ids
-  }
 }
 
 extension SerenaGPUBackend {
@@ -411,13 +460,13 @@ extension SerenaGPUBackend {
     let maxDim = adapterInfo.maxTextureDimension2D
     let vpWidth = clampedInt(globals.viewport.x.rounded(.down), min: 0, max: maxDim)
     let vpHeight = clampedInt(globals.viewport.y.rounded(.down), min: 0, max: maxDim)
-    if referenceBackend.framebuffer.width != vpWidth
-      || referenceBackend.framebuffer.height != vpHeight
+    lastViewportWidth = vpWidth
+    lastViewportHeight = vpHeight
+    if !isUsingHardwareGPU,
+      referenceBackend.framebuffer.width != vpWidth
+        || referenceBackend.framebuffer.height != vpHeight
     {
       referenceBackend.framebuffer = RGBA8Framebuffer(width: vpWidth, height: vpHeight)
-    }
-    if currentFramebuffer.width != vpWidth || currentFramebuffer.height != vpHeight {
-      currentFramebuffer = RGBA8Framebuffer(width: vpWidth, height: vpHeight)
     }
 
     let splitTimeChanged = frameCounter > 1 && globals.splitTime != lastSplitTime

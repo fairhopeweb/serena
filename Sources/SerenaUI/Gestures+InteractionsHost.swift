@@ -10,55 +10,6 @@ internal import SerenaRuntime
 #endif
 
 extension SerenaAppHost {
-  internal func collectGestureAndInteractionTables(
-    from rootNode: LoweredNode,
-    matchedEntries: inout [(nodeID: NodeID, spec: MatchedGeometrySpec)]
-  ) {
-    gestureHost.resetForCommit()
-    var stack: [LoweredNode] = [rootNode]
-    while let node = stack.popLast() {
-      let id = node.descriptor.id
-      if let matched = node.matchedGeometry {
-        matchedEntries.append((nodeID: id, spec: matched))
-      }
-      if let reorderContainer = node.reorderContainer {
-        gestureHost.reorderContainersByID[reorderContainer.containerID] = reorderContainer
-      }
-      if let action = node.action {
-        if let reorderItem = action.reorderItem {
-          gestureHost.reorderItemsByContainerID[reorderItem.containerID, default: []].append(
-            (nodeID: id, index: reorderItem.index)
-          )
-        }
-        if !action.disabled, let shortcut = action.keyboardShortcut {
-          if let handler = action.onPress ?? Self.firstDescendantPressAction(in: node) {
-            gestureHost.orderedKeyboardShortcuts.append((nodeID: id, shortcut: shortcut))
-            gestureHost.shortcutActionByNodeID[id] = handler
-          }
-        }
-      }
-      for maskNode in node.maskNodes.reversed() {
-        stack.append(maskNode)
-      }
-      for child in node.children.reversed() {
-        stack.append(child)
-      }
-    }
-  }
-
-  private static func firstDescendantPressAction(in root: LoweredNode) -> (@AppActor () -> Void)? {
-    var stack = Array(root.children.reversed())
-    while let node = stack.popLast() {
-      if let onPress = node.action?.onPress, node.action?.disabled != true {
-        return onPress
-      }
-      for child in node.children.reversed() {
-        stack.append(child)
-      }
-    }
-    return nil
-  }
-
   // MARK: - Keyboard Shortcut Dispatch
 
   internal func dispatchKeyboardShortcutIfMatched(_ key: KeyEvent) -> Bool {

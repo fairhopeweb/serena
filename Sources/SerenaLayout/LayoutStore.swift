@@ -249,7 +249,7 @@ public struct LayoutStore: ~Copyable, Sendable {
     slots[idx].gridTemplateIndex = Self.noIndex
     slots[idx].layout = .zero
     slots[idx].finalCache.valid = false
-    slots[idx].measureCache.valid = false
+    slots[idx].measureCache.invalidate()
     explanations[idx] = .empty
     freeSlots.append(id.rawValue)
     liveNodeCount -= 1
@@ -267,7 +267,7 @@ public struct LayoutStore: ~Copyable, Sendable {
       }
       slots[idx].dirty = true
       slots[idx].finalCache.valid = false
-      slots[idx].measureCache.valid = false
+      slots[idx].measureCache.invalidate()
       current = slots[idx].parent
       steps += 1
     }
@@ -280,7 +280,9 @@ public struct LayoutStore: ~Copyable, Sendable {
     }
     return slots[idx].dirty
   }
+}
 
+extension LayoutStore {
   /// Computes layout for the tree rooted at `root` within `(availableWidth, availableHeight)`.
   public mutating func computeLayout(
     root: LayoutNodeID,

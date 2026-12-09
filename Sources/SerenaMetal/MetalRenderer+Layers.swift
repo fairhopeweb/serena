@@ -423,7 +423,7 @@ extension MetalRenderer {
     let spanPlan = MetalPinnedPlanner.plan(
       instances: frame.instances,
       range: range,
-      pinnedAvailable: frame.pinnedEnabled && effectiveVariant == .windfoil && !additive,
+      pinnedAvailable: frame.pinnedEnabled && effectiveVariant != .lcdDualSource && !additive,
       isMainFrameTarget: isMainTarget,
       isLCDDualSource: blendMode == .dualSourceLCD
     )

@@ -125,7 +125,10 @@ extension AppSession {
     )
   }
 
-  internal func finalizeCommitImages(in builder: inout CommitBuilderState) -> [RGBA8Framebuffer]? {
+  internal func finalizeCommitImages(
+    in builder: inout CommitBuilderState,
+    forceFullSnapshot: Bool = false
+  ) -> [RGBA8Framebuffer]? {
     var atlas = imageAtlas.take()
     let hasAtlasContent: Bool
     let basePageCount: Int
@@ -172,7 +175,7 @@ extension AppSession {
     }
 
     let standaloneChanged = standaloneKeys != lastStandaloneImageKeys
-    guard atlasDirty || standaloneChanged else {
+    guard forceFullSnapshot || atlasDirty || standaloneChanged else {
       return nil
     }
     lastStandaloneImageKeys = standaloneKeys
@@ -257,9 +260,11 @@ extension AppSession {
     rect: LayoutRect,
     scale: Float
   ) -> [GPUInstance] {
-    guard let (text, textStyle) = node.text, !text.isEmpty,
-      rect.width > 0 && rect.height > 0
-    else {
+    guard let (text, textStyle) = node.text else {
+      emittedTextCacheByNodeID.removeValue(forKey: node.id)
+      return []
+    }
+    guard !text.isEmpty, rect.width > 0 && rect.height > 0 else {
       return []
     }
     let horizontalInset =
@@ -269,8 +274,25 @@ extension AppSession {
       + Self.finiteNonNegative(node.style.border.trailing)
     let contentWidth = max(0, rect.width - horizontalInset)
     let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
+    let registryGen = textSystem.registryGeneration
+    let atlasGen = textSystem.atlas.generation
+    let lookupKey = EmittedTextCacheKey(
+      text: text,
+      style: textStyle,
+      spans: node.textSpans,
+      wrapWidthBits: wrapWidth.bitPattern,
+      scaleBits: scale.bitPattern,
+      glyphRenderMode: glyphRenderMode,
+      registryGeneration: registryGen,
+      atlasGeneration: atlasGen
+    )
+    if let cached = emittedTextCacheByNodeID[node.id], cached.key == lookupKey {
+      return cached.instances
+    }
+    let startEvictions = textSystem.atlas.evictionCount
+    let emitted: [GPUInstance]
     if node.textSpans.isEmpty {
-      return textSystem.emitInstances(
+      emitted = textSystem.emitInstances(
         text: text,
         style: textStyle,
         origin: .zero,
@@ -279,17 +301,34 @@ extension AppSession {
         clip: GPUInstance.noClip,
         deviceScale: scale
       )
+    } else {
+      emitted = textSystem.emitInstances(
+        text: text,
+        spans: node.textSpans,
+        style: textStyle,
+        origin: .zero,
+        maxWidth: wrapWidth,
+        mode: glyphRenderMode,
+        clip: GPUInstance.noClip,
+        deviceScale: scale
+      )
     }
-    return textSystem.emitInstances(
-      text: text,
-      spans: node.textSpans,
-      style: textStyle,
-      origin: .zero,
-      maxWidth: wrapWidth,
-      mode: glyphRenderMode,
-      clip: GPUInstance.noClip,
-      deviceScale: scale
-    )
+    if textSystem.atlas.evictionCount == startEvictions {
+      let storedKey = EmittedTextCacheKey(
+        text: text,
+        style: textStyle,
+        spans: node.textSpans,
+        wrapWidthBits: wrapWidth.bitPattern,
+        scaleBits: scale.bitPattern,
+        glyphRenderMode: glyphRenderMode,
+        registryGeneration: textSystem.registryGeneration,
+        atlasGeneration: textSystem.atlas.generation
+      )
+      emittedTextCacheByNodeID[node.id] = EmittedTextCacheEntry(key: storedKey, instances: emitted)
+    } else {
+      emittedTextCacheByNodeID.removeValue(forKey: node.id)
+    }
+    return emitted
   }
 
   internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {

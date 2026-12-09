@@ -111,7 +111,7 @@ internal final class MetalPipelineCache: Sendable {
       )
     }
     let effectivePinned =
-      (effectiveVariant == .windfoil && blendMode == .sourceOver) ? pinnedKind : nil
+      (effectiveVariant != .lcdDualSource && blendMode == .sourceOver) ? pinnedKind : nil
     let key = MetalUberPipelineKey(
       variant: effectiveVariant,
       blendMode: blendMode,

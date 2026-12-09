@@ -1,4 +1,5 @@
-/// Internal `BitwiseCopyable` arena records, cache entries, and core node dispatch for `LayoutStore`.
+/// Internal `BitwiseCopyable` arena records, cache entries, and core node dispatch for
+/// `LayoutStore`.
 
 internal enum RunMode: UInt8, BitwiseCopyable, Sendable, Equatable {
   case computeSize = 0
@@ -72,6 +73,10 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
   }
 
   internal mutating func store(input: SolveInput, result: SolveResult) {
+    guard Self.areOptionalInputsFinite(input) else {
+      valid = false
+      return
+    }
     valid = true
     knownWidth = input.knownWidth ?? .nan
     knownHeight = input.knownHeight ?? .nan
@@ -83,13 +88,76 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
     self.result = result
   }
 
+  private static func areOptionalInputsFinite(_ input: SolveInput) -> Bool {
+    isOptionalFinite(input.knownWidth)
+      && isOptionalFinite(input.knownHeight)
+      && isOptionalFinite(input.availableWidth)
+      && isOptionalFinite(input.availableHeight)
+      && isOptionalFinite(input.parentInnerWidth)
+      && isOptionalFinite(input.parentInnerHeight)
+  }
+
+  private static func isOptionalFinite(_ value: Float?) -> Bool {
+    guard let value else { return true }
+    return value.isFinite
+  }
+
   private static func matchOptional(_ cached: Float, _ incoming: Float?) -> Bool {
     switch incoming {
     case .none:
       return cached.isNaN
     case .some(let value):
-      return !cached.isNaN && cached == value
+      return value.isFinite && !cached.isNaN && cached == value
     }
+  }
+}
+
+/// Fixed 4-slot inline cache ring preventing multi-probe Flex/Grid `computeSize` thrashing
+/// with zero heap allocations and full `BitwiseCopyable` layout.
+internal struct MeasureCacheRing: BitwiseCopyable, Sendable {
+  internal var entries: InlineArray<4, CacheEntry>
+  internal var nextSlot: UInt8
+
+  internal static var empty: Self {
+    Self(entries: InlineArray(repeating: .empty), nextSlot: 0)
+  }
+
+  internal func lookup(_ input: SolveInput) -> SolveResult? {
+    if entries[0].matches(input) { return entries[0].result }
+    if entries[1].matches(input) { return entries[1].result }
+    if entries[2].matches(input) { return entries[2].result }
+    if entries[3].matches(input) { return entries[3].result }
+    return nil
+  }
+
+  internal mutating func store(input: SolveInput, result: SolveResult) {
+    if !entries[0].valid || entries[0].matches(input) {
+      entries[0].store(input: input, result: result)
+      return
+    }
+    if !entries[1].valid || entries[1].matches(input) {
+      entries[1].store(input: input, result: result)
+      return
+    }
+    if !entries[2].valid || entries[2].matches(input) {
+      entries[2].store(input: input, result: result)
+      return
+    }
+    if !entries[3].valid || entries[3].matches(input) {
+      entries[3].store(input: input, result: result)
+      return
+    }
+    let slot = Int(nextSlot & 3)
+    entries[slot].store(input: input, result: result)
+    nextSlot &+= 1
+  }
+
+  internal mutating func invalidate() {
+    entries[0].valid = false
+    entries[1].valid = false
+    entries[2].valid = false
+    entries[3].valid = false
+    nextSlot = 0
   }
 }
 
@@ -115,7 +183,7 @@ internal struct RetainedSlot: BitwiseCopyable, Sendable {
   internal var gridTemplateIndex: UInt32
   internal var layout: LayoutRect
   internal var finalCache: CacheEntry
-  internal var measureCache: CacheEntry
+  internal var measureCache: MeasureCacheRing
 
   internal static func make(style: CompactStyle) -> RetainedSlot {
     RetainedSlot(
@@ -159,9 +227,9 @@ extension LayoutStore {
     }
 
     if input.runMode == .computeSize {
-      if slots[nodeIdx].measureCache.matches(input) {
+      if let cached = slots[nodeIdx].measureCache.lookup(input) {
         lastCacheHitCount += 1
-        return slots[nodeIdx].measureCache.result
+        return cached
       }
       if !slots[nodeIdx].dirty && slots[nodeIdx].finalCache.matches(input) {
         lastCacheHitCount += 1
@@ -212,7 +280,7 @@ extension LayoutStore {
     slots[nodeIdx].layout = .zero
     slots[nodeIdx].dirty = false
     slots[nodeIdx].finalCache.valid = false
-    slots[nodeIdx].measureCache.valid = false
+    slots[nodeIdx].measureCache.invalidate()
     explanations[nodeIdx] = ExplanationRecord(
       valid: true,
       display: .none,

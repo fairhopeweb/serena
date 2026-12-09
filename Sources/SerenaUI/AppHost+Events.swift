@@ -204,6 +204,9 @@ extension SerenaAppHost {
   }
 
   internal func stepFocus(_ event: FocusEvent) {
+    if semanticTreeNeedsRebuild {
+      materializeSemanticTree()
+    }
     let priorFocus = focusState.focusedNodeID
     _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
     semanticTree.focusedID = focusState.focusedNodeID

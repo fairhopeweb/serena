@@ -112,15 +112,14 @@ package struct DamagePlanner: ~Copyable {
       return .whole(reason: prevHazard)
     }
 
-    let currentCopy = copySpan(instances)
     let dirty = collectDirtyRects(
       previous: previousInstances,
-      current: currentCopy,
+      current: instances,
       width: width,
       height: height
     )
     let coalesced = Self.coalesce(rects: dirty, viewportWidth: width, viewportHeight: height)
-    previousInstances = currentCopy
+    Self.copySpan(instances, into: &previousInstances)
     previousViewport = viewport
     previousClearColor = clearColor
     previousGlobalsFlags = globalsFlags
@@ -138,7 +137,10 @@ package struct DamagePlanner: ~Copyable {
   ) -> [PixelRect] {
     guard viewportWidth > 0 && viewportHeight > 0 else { return [] }
     var merged: [PixelRect] = []
-    for raw in rects {
+    merged.reserveCapacity(min(rects.count, 32))
+    var totalBounds = PixelRect(x0: 0, y0: 0, x1: 0, y1: 0)
+    for rawIdx in rects.indices {
+      let raw = rects[rawIdx]
       guard !raw.isEmpty else { continue }
       var candidate = PixelRect(
         x0: max(raw.x0 - bleedPadding, 0),
@@ -147,6 +149,7 @@ package struct DamagePlanner: ~Copyable {
         y1: min(raw.y1 + bleedPadding, viewportHeight)
       )
       guard !candidate.isEmpty else { continue }
+      totalBounds = unionRect(totalBounds, candidate)
       var idx = 0
       while idx < merged.count {
         if areNear(merged[idx], candidate) {
@@ -157,6 +160,20 @@ package struct DamagePlanner: ~Copyable {
         }
       }
       merged.append(candidate)
+      if merged.count > 32 {
+        for remIdx in (rawIdx + 1)..<rects.count {
+          let rem = rects[remIdx]
+          guard !rem.isEmpty else { continue }
+          let c = PixelRect(
+            x0: max(rem.x0 - bleedPadding, 0),
+            y0: max(rem.y0 - bleedPadding, 0),
+            x1: min(rem.x1 + bleedPadding, viewportWidth),
+            y1: min(rem.y1 + bleedPadding, viewportHeight)
+          )
+          totalBounds = unionRect(totalBounds, c)
+        }
+        return totalBounds.isEmpty ? [] : [totalBounds]
+      }
     }
     while merged.count > maxRects {
       mergeClosestPair(in: &merged)
@@ -175,8 +192,7 @@ package struct DamagePlanner: ~Copyable {
     guard !rects.isEmpty && instances.count > 0 else {
       return rects.map { _ in [] }
     }
-    let copied = copySpanStatic(instances)
-    let units = buildUnits(from: copied, width: width, height: height)
+    let units = buildUnits(from: instances, width: width, height: height)
     return rects.map { dirty in
       var runs: [Range<Int>] = []
       for (unitRange, bounds) in units {
@@ -258,7 +274,7 @@ package struct DamagePlanner: ~Copyable {
     instances: Span<GPUInstance>,
     hazard: WholeFrameReason?
   ) {
-    previousInstances = Self.copySpanStatic(instances)
+    Self.copySpan(instances, into: &previousInstances)
     previousViewport = viewport
     previousClearColor = clearColor
     previousGlobalsFlags = globalsFlags
@@ -269,22 +285,17 @@ package struct DamagePlanner: ~Copyable {
 }
 
 extension DamagePlanner {
-  private func copySpan(_ instances: Span<GPUInstance>) -> [GPUInstance] {
-    Self.copySpanStatic(instances)
-  }
-
-  private static func copySpanStatic(_ instances: Span<GPUInstance>) -> [GPUInstance] {
-    var out: [GPUInstance] = []
-    out.reserveCapacity(instances.count)
+  private static func copySpan(_ instances: Span<GPUInstance>, into target: inout [GPUInstance]) {
+    target.removeAll(keepingCapacity: true)
+    target.reserveCapacity(instances.count)
     for idx in 0..<instances.count {
-      out.append(instances[idx])
+      target.append(instances[idx])
     }
-    return out
   }
 
   private func collectDirtyRects(
     previous: [GPUInstance],
-    current: [GPUInstance],
+    current: Span<GPUInstance>,
     width: Int,
     height: Int
   ) -> [PixelRect] {
@@ -294,7 +305,7 @@ extension DamagePlanner {
       let same = idx < previous.count && idx < current.count && previous[idx] == current[idx]
       if same { continue }
       if idx < previous.count {
-        let b = Self.patchedBounds(in: previous, at: idx, width: width, height: height)
+        let b = Self.patchedBounds(in: previous.span, at: idx, width: width, height: height)
         if !b.isEmpty { dirty.append(b) }
       }
       if idx < current.count {
@@ -306,11 +317,12 @@ extension DamagePlanner {
   }
 
   private static func buildUnits(
-    from instances: [GPUInstance],
+    from instances: Span<GPUInstance>,
     width: Int,
     height: Int
   ) -> [(Range<Int>, PixelRect)] {
     var units: [(Range<Int>, PixelRect)] = []
+    units.reserveCapacity(instances.count)
     var idx = 0
     while idx < instances.count {
       let start = idx
@@ -331,7 +343,7 @@ extension DamagePlanner {
   }
 
   private static func patchedBounds(
-    in instances: [GPUInstance],
+    in instances: Span<GPUInstance>,
     at index: Int,
     width: Int,
     height: Int

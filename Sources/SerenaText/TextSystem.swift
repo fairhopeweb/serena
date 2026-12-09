@@ -76,10 +76,10 @@ public struct TextCacheBudget: BitwiseCopyable, Sendable, Equatable {
 
   @inlinable
   public init(
-    maxShapeEntries: Int = 512,
-    maxShapeBytes: Int = 4 * 1_024 * 1_024,
-    maxLayoutEntries: Int = 1_024,
-    maxLayoutBytes: Int = 8 * 1_024 * 1_024
+    maxShapeEntries: Int = 4_096,
+    maxShapeBytes: Int = 16 * 1_024 * 1_024,
+    maxLayoutEntries: Int = 8_192,
+    maxLayoutBytes: Int = 32 * 1_024 * 1_024
   ) {
     self.maxShapeEntries = max(maxShapeEntries, 1)
     self.maxShapeBytes = max(maxShapeBytes, 256)
@@ -114,12 +114,6 @@ struct CachedOutlineRecord: Sendable {
   let bounds: OutlineBounds
 }
 
-private struct TimedEntry<Value: Sendable>: Sendable {
-  var value: Value
-  var byteSize: Int
-  var lastTick: UInt64
-}
-
 /// Serena text engine with two-tier Shape & Rewrap cache, font registry, Windfoil outline compiler,
 /// R8 glyph atlas, `LeafMeasure`-compatible measurement, and 128-byte `GPUInstance` emission.
 public struct TextSystem: ~Copyable, Sendable {
@@ -132,14 +126,20 @@ public struct TextSystem: ~Copyable, Sendable {
   public private(set) var registryGeneration: UInt64 = 0
   public private(set) var stats: TextCacheStats = TextCacheStats()
 
+  private struct FontResolveKey: Hashable, Sendable {
+    let family: String
+    let weight: FontWeight
+    let style: FontStyle
+  }
+
   private var fonts: [any FontFace]
   private let userFontStartIndex: Int
   private var fallbackFonts: [any FontFace] = []
   private var facesByID: [UInt64: any FontFace] = [:]
-  private var shapeCache: [ShapeCacheKey: TimedEntry<ShapedParagraph>] = [:]
-  private var layoutCache: [WrapCacheKey: TimedEntry<TextLayout>] = [:]
+  private var resolvedFontsCache: [FontResolveKey: any FontFace] = [:]
+  private var shapeCache = TextLRUCache<ShapeCacheKey, ShapedParagraph>()
+  private var layoutCache = TextLRUCache<WrapCacheKey, TextLayout>()
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
-  private var accessTick: UInt64 = 0
 
   /// Returns `HarfBuzzShaperBackend` when `libharfbuzz` is available on the host, or
   /// `PureSwiftShaperBackend` otherwise.
@@ -222,6 +222,7 @@ public struct TextSystem: ~Copyable, Sendable {
   }
 
   private mutating func invalidateTextCaches() {
+    resolvedFontsCache.removeAll(keepingCapacity: true)
     shapeCache.removeAll(keepingCapacity: true)
     layoutCache.removeAll(keepingCapacity: true)
     stats.shapeEntries = 0
@@ -230,13 +231,23 @@ public struct TextSystem: ~Copyable, Sendable {
     stats.layoutBytes = 0
   }
 
+  private mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
+    let key = FontResolveKey(family: style.fontFamily, weight: style.weight, style: style.style)
+    if let cached = resolvedFontsCache[key] {
+      return cached
+    }
+    let resolved = resolveFont(for: style)
+    resolvedFontsCache[key] = resolved
+    return resolved
+  }
+
   /// Shapes or retrieves the cached tier-1 `ShapedParagraph` for `(text, spans, style)`.
   public mutating func shape(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle()
   ) -> ShapedParagraph {
-    let face = resolveFont(for: style)
+    let face = resolveFontCached(for: style)
     let key = ShapeCacheKey(
       text: text,
       spans: spans,
@@ -257,7 +268,7 @@ public struct TextSystem: ~Copyable, Sendable {
     style: TextStyle = TextStyle(),
     maxWidth: Float? = nil
   ) -> TextLayout {
-    let face = resolveFont(for: style)
+    let face = resolveFontCached(for: style)
     let shapeKey = ShapeCacheKey(
       text: text,
       spans: spans,
@@ -267,13 +278,10 @@ public struct TextSystem: ~Copyable, Sendable {
       shaperBackendName: shaperBackend.backendName
     )
     let wrapKey = WrapCacheKey(shapeKey: shapeKey, maxWidth: maxWidth, style: style)
-    accessTick &+= 1
 
-    if var existing = layoutCache[wrapKey] {
-      existing.lastTick = accessTick
-      layoutCache[wrapKey] = existing
+    if let existing = layoutCache.get(wrapKey) {
       stats.layoutHits += 1
-      return existing.value
+      return existing
     }
 
     stats.layoutMisses += 1
@@ -307,12 +315,9 @@ extension TextSystem {
     style: TextStyle,
     face: any FontFace
   ) -> ShapedParagraph {
-    accessTick &+= 1
-    if var existing = shapeCache[key] {
-      existing.lastTick = accessTick
-      shapeCache[key] = existing
+    if let existing = shapeCache.get(key) {
       stats.shapeHits += 1
-      return existing.value
+      return existing
     }
 
     stats.shapeMisses += 1
@@ -353,68 +358,28 @@ extension TextSystem {
   }
 
   private mutating func insertShape(_ shaped: ShapedParagraph, forKey key: ShapeCacheKey) {
-    let bytes = shaped.estimatedByteSize
-    if let old = shapeCache.removeValue(forKey: key) {
-      stats.shapeBytes -= old.byteSize
-    }
-    shapeCache[key] = TimedEntry(value: shaped, byteSize: bytes, lastTick: accessTick)
-    stats.shapeBytes += bytes
+    let evicted = shapeCache.insert(
+      shaped,
+      forKey: key,
+      byteSize: shaped.estimatedByteSize,
+      maxEntries: cacheBudget.maxShapeEntries,
+      maxBytes: cacheBudget.maxShapeBytes
+    )
     stats.shapeEntries = shapeCache.count
-    evictShapesIfNeeded(preserving: key)
+    stats.shapeBytes = shapeCache.totalBytes
+    stats.evictions += evicted
   }
 
   private mutating func insertLayout(_ layout: TextLayout, forKey key: WrapCacheKey) {
-    let bytes = layout.estimatedByteSize
-    if let old = layoutCache.removeValue(forKey: key) {
-      stats.layoutBytes -= old.byteSize
-    }
-    layoutCache[key] = TimedEntry(value: layout, byteSize: bytes, lastTick: accessTick)
-    stats.layoutBytes += bytes
+    let evicted = layoutCache.insert(
+      layout,
+      forKey: key,
+      byteSize: layout.estimatedByteSize,
+      maxEntries: cacheBudget.maxLayoutEntries,
+      maxBytes: cacheBudget.maxLayoutBytes
+    )
     stats.layoutEntries = layoutCache.count
-    evictLayoutsIfNeeded(preserving: key)
-  }
-
-  private mutating func evictShapesIfNeeded(preserving keep: ShapeCacheKey) {
-    while shapeCache.count > 1
-      && (shapeCache.count > cacheBudget.maxShapeEntries
-        || stats.shapeBytes > cacheBudget.maxShapeBytes)
-    {
-      var victimKey: ShapeCacheKey?
-      var oldestTick = UInt64.max
-      for (k, entry) in shapeCache where k != keep {
-        if entry.lastTick < oldestTick {
-          oldestTick = entry.lastTick
-          victimKey = k
-        }
-      }
-      guard let victim = victimKey, let removed = shapeCache.removeValue(forKey: victim) else {
-        break
-      }
-      stats.shapeBytes -= removed.byteSize
-      stats.shapeEntries = shapeCache.count
-      stats.evictions += 1
-    }
-  }
-
-  private mutating func evictLayoutsIfNeeded(preserving keep: WrapCacheKey) {
-    while layoutCache.count > 1
-      && (layoutCache.count > cacheBudget.maxLayoutEntries
-        || stats.layoutBytes > cacheBudget.maxLayoutBytes)
-    {
-      var victimKey: WrapCacheKey?
-      var oldestTick = UInt64.max
-      for (k, entry) in layoutCache where k != keep {
-        if entry.lastTick < oldestTick {
-          oldestTick = entry.lastTick
-          victimKey = k
-        }
-      }
-      guard let victim = victimKey, let removed = layoutCache.removeValue(forKey: victim) else {
-        break
-      }
-      stats.layoutBytes -= removed.byteSize
-      stats.layoutEntries = layoutCache.count
-      stats.evictions += 1
-    }
+    stats.layoutBytes = layoutCache.totalBytes
+    stats.evictions += evicted
   }
 }

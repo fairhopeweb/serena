@@ -150,8 +150,17 @@ public struct AnimationStore: ~Copyable, Sendable {
     value: Double,
     at timestamp: Double? = nil
   ) {
+    _ = setReturningTrackIndex(node: node, property: property, value: value, at: timestamp)
+  }
+
+  internal mutating func setReturningTrackIndex(
+    node: MotionNodeID,
+    property: MotionProperty,
+    value: Double,
+    at timestamp: Double? = nil
+  ) -> Int32 {
     guard value.isFinite else {
-      return
+      return trackIndex[TrackKey(node: node, property: property)] ?? -1
     }
     if let timestamp, timestamp.isFinite {
       time = max(time, timestamp)
@@ -165,6 +174,7 @@ public struct AnimationStore: ~Copyable, Sendable {
     hasPending[idx] = 0
     pending[idx] = .empty
     deactivate(trackIndex: idx)
+    return Int32(idx)
   }
 
   /// Animates `(node, property)` toward `target` with velocity-preserving retargeting.

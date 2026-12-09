@@ -3,7 +3,7 @@ public import SerenaRender
 
 internal struct MetalFrameContext {
   let globals: GlobalsUniform
-  let instances: [GPUInstance]
+  var instances: [GPUInstance]
   let instanceBuffer: MetalOwnedBuffer
   let instanceSlot: Int
   let variant: MetalUberVariant
@@ -34,6 +34,8 @@ public final class MetalRenderer {
   private var hasRetainedMainTarget = false
   private var retainedWidth = 0
   private var retainedHeight = 0
+  private var lastOffscreenTarget: MetalOwnedTexture?
+  private var scratchInstances: [GPUInstance] = []
 
   public init(context: MetalContext) throws(MetalError) {
     self.context = context
@@ -184,6 +186,7 @@ extension MetalRenderer {
   ) throws(MetalError) -> RGBA8Framebuffer {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
+      lastOffscreenTarget = nil
       return RGBA8Framebuffer(width: width, height: height)
     }
 
@@ -197,6 +200,7 @@ extension MetalRenderer {
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
       readbackTarget: readbackTarget, encodeSRGB: encodeSRGB
     )
+    lastOffscreenTarget = readbackTarget
 
     let readbackStart = MetalClock.now()
     let framebuffer: RGBA8Framebuffer
@@ -204,6 +208,7 @@ extension MetalRenderer {
       framebuffer = try readbackTarget.readbackRGBA8()
     } catch {
       invalidateRetainedState()
+      lastOffscreenTarget = nil
       lastSubmitTimings = .zero
       throw error
     }
@@ -222,6 +227,63 @@ extension MetalRenderer {
       wasSkipped: false
     )
     return framebuffer
+  }
+
+  /// Renders one frame on a single `MetalCommandBuffer` into the GPU-resident offscreen target
+  /// and waits for GPU completion, skipping the CPU `RGBA8Framebuffer` readback copy.
+  public func renderOffscreenGPUOnly(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: MetalLayerPlan = .empty,
+    retainedLayerIDs: Set<UInt64> = [],
+    keptDraw: MetalKeptDraw = .whole,
+    variant: MetalUberVariant = .windfoil,
+    pinnedEnabled: Bool = true
+  ) throws(MetalError) {
+    lastSubmitTimings = .zero
+    guard try validateOffscreenViewport(width: width, height: height) else {
+      lastOffscreenTarget = nil
+      return
+    }
+
+    let frameStart = MetalClock.now()
+    resetFrameCounters()
+    let encodeSRGB = globals.flags.x <= 0.5
+    let offscreenTarget = try resources.ensurePrivateOffscreenTarget(
+      width: width, height: height, srgb: encodeSRGB
+    )
+    let stageTimings = try runOffscreenCommandBuffer(
+      width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
+      instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
+      keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
+      readbackTarget: offscreenTarget, encodeSRGB: !offscreenTarget.format.isSRGB && encodeSRGB
+    )
+    lastOffscreenTarget = offscreenTarget
+    let frameEnd = MetalClock.now()
+
+    lastSubmitTimings = MetalSubmitTimings(
+      uploadMs: stageTimings.uploadMs,
+      encodeMs: stageTimings.encodeMs,
+      submitMs: stageTimings.submitMs,
+      readbackMs: 0.0,
+      totalGpuMs: MetalClock.elapsedMs(since: frameStart, to: frameEnd),
+      commandBufferCount: activeCommandBufferCount,
+      drawCallCount: activeDrawCallCount,
+      layerPassCount: activeLayerPassCount,
+      instanceCount: instances.count,
+      wasSkipped: false
+    )
+  }
+
+  /// Reads back the most recently rendered offscreen target on demand, if one is resident.
+  public func readbackLastOffscreenTarget() throws(MetalError) -> RGBA8Framebuffer? {
+    guard let target = lastOffscreenTarget else {
+      return nil
+    }
+    return try target.readbackRGBA8()
   }
 
   private func validateOffscreenViewport(width: Int, height: Int) throws(MetalError) -> Bool {
@@ -268,11 +330,14 @@ extension MetalRenderer {
       )
     } catch {
       invalidateRetainedState()
+      lastOffscreenTarget = nil
       lastSubmitTimings = .zero
       throw error
     }
   }
+}
 
+extension MetalRenderer {
   internal func encodeFrameToMainTarget(
     width: Int,
     height: Int,
@@ -294,10 +359,16 @@ extension MetalRenderer {
       retainedWidth = width
       retainedHeight = height
     }
-    let frame = try buildFrameContext(
+    var frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
       instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled
     )
+    defer {
+      var recycled = frame.instances
+      frame.instances = []
+      recycled.removeAll(keepingCapacity: true)
+      scratchInstances = recycled
+    }
     let uploadEnd = MetalClock.now()
 
     var slotCommitted = false
@@ -309,7 +380,8 @@ extension MetalRenderer {
     let cmd = try MetalCommandBuffer(context: context)
     try renderAllIsolatedLayers(cmd: cmd, frame: frame, originalCount: instances.count)
     if keptDraw.isPartialDamage && hasRetainedMainTarget && !layerPlan.hasBlurOrEffect,
-      case .partial(let rects) = keptDraw
+      case .partial(let rects) = keptDraw,
+      Self.shouldUsePartialMainPass(rects: rects, width: width, height: height)
     {
       try encodePartialMainPass(
         cmd: cmd, target: mainTarget, rects: rects, frame: frame, originalCount: instances.count
@@ -352,6 +424,8 @@ extension MetalRenderer {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
     var allInstances: [GPUInstance] = []
+    swap(&allInstances, &scratchInstances)
+    allInstances.removeAll(keepingCapacity: true)
     allInstances.reserveCapacity(instances.count + layerPlan.scopes.count)
     for idx in 0..<instances.count {
       allInstances.append(instances[idx])
@@ -422,6 +496,21 @@ extension MetalRenderer {
         )
       }
     }
+  }
+
+  private static func shouldUsePartialMainPass(
+    rects: [PixelRect],
+    width: Int,
+    height: Int
+  ) -> Bool {
+    if rects.isEmpty { return true }
+    let viewportArea = width * height
+    guard viewportArea > 0 else { return false }
+    var dirtyArea = 0
+    for rect in rects {
+      dirtyArea += rect.width * rect.height
+    }
+    return dirtyArea * 10 < viewportArea * 6
   }
 
   private func pruneLayerTargets(layerPlan: MetalLayerPlan, retainedLayerIDs: Set<UInt64>) {

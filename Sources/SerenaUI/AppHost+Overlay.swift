@@ -157,8 +157,10 @@ extension LoweringSession {
     if f.contains(.fontWeight), let weight = overlay.fontWeight { style.weight = weight }
     descriptor.text = (text, style)
   }
+}
 
-  private static func applySemanticOverlay(
+extension LoweringSession {
+  internal static func applySemanticOverlay(
     _ overlay: StylePatch,
     to updated: inout LoweredNode
   ) {
@@ -210,7 +212,8 @@ extension LoweringSession {
     if f.contains(.id) {
       updated.descriptor.key = overlay.id
       if updated.semantic.key == nil { updated.semantic.key = overlay.id }
-      updated.action?.key = updated.semantic.key
+      let resolvedSemanticKey = updated.semantic.key
+      updated.action?.key = resolvedSemanticKey
     }
     if f.contains(.accessibilityIdentifier) {
       updated.semantic.key = overlay.accessibilityIdentifier

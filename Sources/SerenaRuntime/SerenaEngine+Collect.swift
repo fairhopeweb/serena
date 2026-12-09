@@ -2,6 +2,7 @@ import SerenaCore
 import SerenaLayout
 import SerenaMotion
 import SerenaRender
+import SerenaText
 
 internal struct SubtreeCollectContext {
   var inheritedClip: LayoutRect
@@ -254,138 +255,113 @@ extension AppSession {
     )
   }
 
-  private struct CollectFrame {
-    let node: NodeDescriptor
-    let layoutID: LayoutNodeID
-    let absRect: LayoutRect
-    let isHidden: Bool
-    let isMaskChild: Bool
-    let payloadIndex: Int?
-    let childContext: SubtreeCollectContext
-    var nextChildIndex: Int = 0
-    var nextMaskIndex: Int = 0
-    var childSnapshots: [RuntimeNodeSnapshot] = []
-    var visibleChildIDs: [NodeID] = []
-    var visibleMaskChildIDs: [NodeID] = []
-  }
-
   internal func collectSubtree(
     node root: NodeDescriptor,
     parentID: NodeID?,
     context: SubtreeCollectContext,
     scale: Float,
+    reusedSubtreeRoots: Set<NodeID>,
+    hadDuplicateNodeIDs: Bool,
+    skipReusedPayloads: Bool,
     emittedNodeIDs: inout Set<NodeID>,
     into builder: inout CommitBuilderState
-  ) -> RuntimeNodeSnapshot? {
+  ) -> CollectOutcome {
+    let allowCache = !hadDuplicateNodeIDs
+    var hitSubtreeRoots: Set<NodeID> = []
+    var recordedSubtreeEntries: [NodeID: CollectSubtreeCacheEntry] = [:]
+    var directVisibleIDs: Set<NodeID> = []
+    let rootVisibleID: NodeID? =
+      (context.hiddenByDisplayNone || root.style.display == .none) ? nil : root.id
+
+    if allowCache,
+      tryAppendCachedCollectSubtree(
+        node: root, parentID: parentID, context: context, isMaskChild: false,
+        scale: scale, reusedSubtreeRoots: reusedSubtreeRoots,
+        skipReusedPayloads: skipReusedPayloads, hitSubtreeRoots: &hitSubtreeRoots,
+        into: &builder
+      ) != nil
+    {
+      return finalizeCollectVisibility(
+        rootVisibleID: rootVisibleID, skipReusedPayloads: skipReusedPayloads,
+        hitSubtreeRoots: hitSubtreeRoots, recordedSubtreeEntries: recordedSubtreeEntries,
+        directVisibleIDs: directVisibleIDs
+      )
+    }
+    var recordingRootIndex: Int?
     guard
       let rootFrame = enterCollectFrame(
         node: root, parentID: parentID, context: context, isMaskChild: false,
-        scale: scale, emittedNodeIDs: &emittedNodeIDs, into: &builder
+        scale: scale, allowCache: allowCache, recordingRootIndex: &recordingRootIndex,
+        stackCount: 0, emittedNodeIDs: &emittedNodeIDs,
+        directVisibleIDs: &directVisibleIDs, into: &builder
       )
     else {
-      return nil
+      return finalizeCollectVisibility(
+        rootVisibleID: nil, skipReusedPayloads: skipReusedPayloads,
+        hitSubtreeRoots: hitSubtreeRoots, recordedSubtreeEntries: recordedSubtreeEntries,
+        directVisibleIDs: directVisibleIDs
+      )
     }
     var stack: [CollectFrame] = [rootFrame]
-    var rootSnapshot: RuntimeNodeSnapshot?
+    drainCollectStack(
+      &stack, scale: scale, allowCache: allowCache, reusedSubtreeRoots: reusedSubtreeRoots,
+      skipReusedPayloads: skipReusedPayloads, recordingRootIndex: &recordingRootIndex,
+      hitSubtreeRoots: &hitSubtreeRoots, recordedSubtreeEntries: &recordedSubtreeEntries,
+      emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs, into: &builder
+    )
+    return finalizeCollectVisibility(
+      rootVisibleID: rootVisibleID, skipReusedPayloads: skipReusedPayloads,
+      hitSubtreeRoots: hitSubtreeRoots, recordedSubtreeEntries: recordedSubtreeEntries,
+      directVisibleIDs: directVisibleIDs
+    )
+  }
+
+  private func drainCollectStack(
+    _ stack: inout [CollectFrame],
+    scale: Float,
+    allowCache: Bool,
+    reusedSubtreeRoots: Set<NodeID>,
+    skipReusedPayloads: Bool,
+    recordingRootIndex: inout Int?,
+    hitSubtreeRoots: inout Set<NodeID>,
+    recordedSubtreeEntries: inout [NodeID: CollectSubtreeCacheEntry],
+    emittedNodeIDs: inout Set<NodeID>,
+    directVisibleIDs: inout Set<NodeID>,
+    into builder: inout CommitBuilderState
+  ) {
     while !stack.isEmpty {
       let topIdx = stack.count - 1
       if stack[topIdx].nextChildIndex < stack[topIdx].node.children.count {
         let idx = stack[topIdx].nextChildIndex
         stack[topIdx].nextChildIndex = idx + 1
-        let child = stack[topIdx].node.children[idx]
-        if let frame = enterCollectFrame(
-          node: child, parentID: stack[topIdx].node.id,
-          context: stack[topIdx].childContext, isMaskChild: false,
-          scale: scale, emittedNodeIDs: &emittedNodeIDs, into: &builder
-        ) {
-          stack.append(frame)
-        }
+        stepCollectChild(
+          stack[topIdx].node.children[idx], isMaskChild: false, parentIdx: topIdx,
+          context: stack[topIdx].childContext, scale: scale, allowCache: allowCache,
+          reusedSubtreeRoots: reusedSubtreeRoots, skipReusedPayloads: skipReusedPayloads,
+          recordingRootIndex: &recordingRootIndex, hitSubtreeRoots: &hitSubtreeRoots,
+          emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs,
+          into: &builder, stack: &stack
+        )
       } else if stack[topIdx].nextMaskIndex < stack[topIdx].node.maskDescriptor.count {
         let idx = stack[topIdx].nextMaskIndex
         stack[topIdx].nextMaskIndex = idx + 1
-        let maskChild = stack[topIdx].node.maskDescriptor[idx]
         var maskContext = stack[topIdx].childContext
         maskContext.allowsHitTesting = false
         maskContext.inheritedOpacity = 1.0
-        if let frame = enterCollectFrame(
-          node: maskChild, parentID: stack[topIdx].node.id,
-          context: maskContext, isMaskChild: true,
-          scale: scale, emittedNodeIDs: &emittedNodeIDs, into: &builder
-        ) {
-          stack.append(frame)
-        }
+        stepCollectChild(
+          stack[topIdx].node.maskDescriptor[idx], isMaskChild: true, parentIdx: topIdx,
+          context: maskContext, scale: scale, allowCache: allowCache,
+          reusedSubtreeRoots: reusedSubtreeRoots, skipReusedPayloads: skipReusedPayloads,
+          recordingRootIndex: &recordingRootIndex, hitSubtreeRoots: &hitSubtreeRoots,
+          emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs,
+          into: &builder, stack: &stack
+        )
       } else {
-        let snap = finishCollectFrame(stack.removeLast(), into: &builder, stack: &stack)
-        if stack.isEmpty { rootSnapshot = snap }
+        finishCollectFrame(
+          stack.removeLast(), recordingRootIndex: &recordingRootIndex,
+          recordedSubtreeEntries: &recordedSubtreeEntries, into: &builder, stack: &stack
+        )
       }
     }
-    return rootSnapshot
-  }
-
-  private func enterCollectFrame(
-    node: NodeDescriptor,
-    parentID: NodeID?,
-    context: SubtreeCollectContext,
-    isMaskChild: Bool,
-    scale: Float,
-    emittedNodeIDs: inout Set<NodeID>,
-    into builder: inout CommitBuilderState
-  ) -> CollectFrame? {
-    guard emittedNodeIDs.insert(node.id).inserted else {
-      return nil
-    }
-    let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
-    let isHidden = context.hiddenByDisplayNone || node.style.display == .none
-    let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
-    lastRects[node.id] = absRect
-    let resolved = context.resolve(for: node, absRect: absRect)
-    var payloadIndex: Int?
-    if !isHidden {
-      payloadIndex = appendVisibleNode(
-        node: node, parentID: parentID, absRect: absRect,
-        hitRect: resolved.hitRect, hitClip: resolved.hitClip,
-        hitTransform: resolved.hitTransform, hitAncestorClips: resolved.hitAncestorClips,
-        emitHit: resolved.emitHit, scale: scale, into: &builder
-      )
-    }
-    var frame = CollectFrame(
-      node: node, layoutID: layoutID, absRect: absRect, isHidden: isHidden,
-      isMaskChild: isMaskChild, payloadIndex: payloadIndex, childContext: resolved.childContext
-    )
-    frame.childSnapshots.reserveCapacity(node.children.count)
-    return frame
-  }
-
-  private func finishCollectFrame(
-    _ finished: CollectFrame,
-    into builder: inout CommitBuilderState,
-    stack: inout [CollectFrame]
-  ) -> RuntimeNodeSnapshot {
-    if let payloadIndex = finished.payloadIndex {
-      builder.nodes[payloadIndex].childIDs = finished.visibleChildIDs
-      builder.nodes[payloadIndex].maskChildIDs = finished.visibleMaskChildIDs
-    }
-    let snap = RuntimeNodeSnapshot(
-      nodeID: finished.node.id, layoutNodeID: finished.layoutID,
-      key: finished.node.key, role: finished.node.role, label: finished.node.label,
-      text: finished.node.text?.0, rect: finished.absRect,
-      provenance: finished.node.provenance, scrollEnabled: finished.node.scrollEnabled,
-      children: finished.childSnapshots
-    )
-    if !stack.isEmpty {
-      let parentIdx = stack.count - 1
-      let selfVisible = !stack[parentIdx].isHidden && finished.node.style.display != .none
-      if finished.isMaskChild {
-        if selfVisible {
-          stack[parentIdx].visibleMaskChildIDs.append(finished.node.id)
-        }
-      } else {
-        stack[parentIdx].childSnapshots.append(snap)
-        if selfVisible {
-          stack[parentIdx].visibleChildIDs.append(finished.node.id)
-        }
-      }
-    }
-    return snap
   }
 }

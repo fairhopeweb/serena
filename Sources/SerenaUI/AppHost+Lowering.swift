@@ -258,28 +258,14 @@ extension LoweringSession {
     _ = activeSubtreeSlotStack.popLast()
     environmentLayer = previousLayer
 
-    var contained: Set<NodeID> = []
-    for node in loweredNodes { Self.collectNodeIDs(node, into: &contained) }
-    for overlay in subtreeOverlays { Self.collectNodeIDs(overlay.node, into: &contained) }
-    let nextCount = previousCount + 1
-    cache.totalSubtreeEvaluations += 1
-    if let debugID { cache.evaluationCountByDebugID[debugID] = nextCount }
-    cache.entriesByPath[slotPath] = CachedSubtreeEntry(
-      slotIndex: slotIndex,
-      debugID: debugID,
-      environmentDependencies: dependencies,
-      liveEnvironment: subtreeLayer,
-      nodes: loweredNodes,
-      childPaths: childPaths,
-      containedStatePaths: statePaths,
-      containedNodeIDs: contained,
-      preferences: subtreePreferences,
-      presentationOverlays: subtreeOverlays,
-      containedPreferenceObserverKeys: preferenceKeys,
-      evaluationCount: nextCount
+    let stampedNodes = cache.storeEvaluatedSubtree(
+      slotPath: slotPath, slotIndex: slotIndex, debugID: debugID, previousCount: previousCount,
+      dependencies: dependencies, subtreeLayer: subtreeLayer, loweredNodes: loweredNodes,
+      childPaths: childPaths, statePaths: statePaths, subtreePreferences: subtreePreferences,
+      subtreeOverlays: subtreeOverlays, preferenceKeys: preferenceKeys
     )
-    return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: loweredNodes) }
-      ?? loweredNodes
+    return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: stampedNodes) }
+      ?? stampedNodes
   }
 
   private func stampSlotTransaction(

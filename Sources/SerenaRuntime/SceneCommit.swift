@@ -130,6 +130,9 @@ public struct SceneCommit: ~Copyable, Sendable {
   public let hitEntries: [HitEntry]
   public let lowerMs: Double
   public let layoutMs: Double
+  internal let incrementalBaseCommitID: UInt64?
+  internal let incrementalRootNodeID: NodeID?
+  internal let removedNodeIDs: [NodeID]
 
   public init(
     commitID: UInt64,
@@ -163,6 +166,49 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.hitEntries = hitEntries
     self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
     self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
+    self.incrementalBaseCommitID = nil
+    self.incrementalRootNodeID = nil
+    self.removedNodeIDs = []
+  }
+
+  internal init(
+    commitID: UInt64,
+    timestamp: Double,
+    viewport: SIMD2<Float>,
+    scale: Float,
+    clearColor: Color,
+    animateInsertions: Bool,
+    targets: [SceneTargetNode],
+    nodes: [PresentedNodePayload],
+    atlasGlyphPages: [GlyphPage],
+    atlasRevision: UInt64,
+    atlasImagePages: [RGBA8Framebuffer]?,
+    outlineStore: WindfoilOutlineStore?,
+    hitEntries: [HitEntry],
+    lowerMs: Double,
+    layoutMs: Double,
+    incrementalBaseCommitID: UInt64?,
+    incrementalRootNodeID: NodeID?,
+    removedNodeIDs: [NodeID]
+  ) {
+    self.commitID = commitID
+    self.timestamp = Self.sanitizeTimestamp(timestamp)
+    self.viewport = Self.sanitizeViewport(viewport)
+    self.scale = Self.sanitizeScale(scale)
+    self.clearColor = clearColor
+    self.animateInsertions = animateInsertions
+    self.targets = targets
+    self.nodes = nodes
+    self.atlasGlyphPages = atlasGlyphPages
+    self.atlasRevision = atlasRevision
+    self.atlasImagePages = atlasImagePages
+    self.outlineStore = outlineStore
+    self.hitEntries = hitEntries
+    self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
+    self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
+    self.incrementalBaseCommitID = incrementalBaseCommitID
+    self.incrementalRootNodeID = incrementalRootNodeID
+    self.removedNodeIDs = removedNodeIDs
   }
 
   internal static func sanitizeViewport(_ viewport: SIMD2<Float>) -> SIMD2<Float> {

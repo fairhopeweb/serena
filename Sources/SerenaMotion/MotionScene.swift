@@ -164,9 +164,28 @@ public struct PresentedNode: BitwiseCopyable, Sendable, Equatable {
 }
 
 @usableFromInline
+internal struct SceneTrackSlots: BitwiseCopyable, Sendable {
+  var x: Int32
+  var y: Int32
+  var right: Int32
+  var bottom: Int32
+  var opacity: Int32
+  var scale: Int32
+  var rotation: Int32
+  var cornerRadius: Int32
+  var blur: Int32
+  var fillR: Int32
+  var fillG: Int32
+  var fillB: Int32
+  var fillA: Int32
+  var presence: Int32
+}
+
+@usableFromInline
 internal struct SceneNodeRecord: BitwiseCopyable, Sendable {
   var id: MotionNodeID
   var target: SceneTargetNode
+  var tracks: SceneTrackSlots
   var phase: PresencePhase
   var alive: UInt8
   var seenEpoch: UInt64
@@ -243,6 +262,32 @@ public struct MotionScene: ~Copyable, Sendable {
     }
 
     scheduleMissingExits(epoch: epoch, at: time)
+    reconcileSettledPresence()
+  }
+
+  /// Incrementally reconciles only `updatedTargets` and explicitly `removedIDs` at `time`,
+  /// skipping untouched mounted subtrees in O(updated + removed) time.
+  public mutating func commitDelta(
+    updatedTargets: [SceneTargetNode],
+    removedIDs: [MotionNodeID],
+    at time: Double,
+    animateInsertions: Bool = true
+  ) {
+    guard time.isFinite else {
+      return
+    }
+    commitEpoch &+= 1
+    let epoch = commitEpoch
+
+    for target in updatedTargets {
+      if let rawSlot = slotByID[target.id] {
+        updateExisting(slot: Int(rawSlot), target: target, at: time, epoch: epoch)
+      } else {
+        mountNew(target: target, at: time, animateInsertion: animateInsertions, epoch: epoch)
+      }
+    }
+
+    scheduleRemovedExits(removedIDs: removedIDs, epoch: epoch, at: time)
     reconcileSettledPresence()
   }
 

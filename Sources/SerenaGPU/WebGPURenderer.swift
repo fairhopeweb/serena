@@ -35,6 +35,7 @@ internal final class WebGPURenderer {
   private var hasRetainedMainTarget: Bool = false
   private var retainedWidth: Int = 0
   private var retainedHeight: Int = 0
+  private var hasValidOffscreenTarget: Bool = false
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
     self.context = context
@@ -53,6 +54,7 @@ internal final class WebGPURenderer {
 
   func invalidateRetainedState() {
     hasRetainedMainTarget = false
+    hasValidOffscreenTarget = false
     renderedLayerTargetIDs.removeAll(keepingCapacity: true)
   }
 
@@ -86,9 +88,76 @@ internal final class WebGPURenderer {
     variant: ActiveUberVariant,
     pinnedEnabled: Bool
   ) throws(SerenaGPUError) -> RGBA8Framebuffer {
+    try executeOffscreen(
+      width: width, height: height, clearColor: clearColor, globals: globals, instances: instances,
+      layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw,
+      variant: variant, pinnedEnabled: pinnedEnabled, readback: true
+    ) ?? RGBA8Framebuffer(width: max(width, 0), height: max(height, 0))
+  }
+
+  /// Renders one frame on the GPU into the offscreen target and waits for GPU completion,
+  /// skipping CPU RGBA8 readback.
+  func renderOffscreenGPUOnly(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool
+  ) throws(SerenaGPUError) {
+    _ = try executeOffscreen(
+      width: width, height: height, clearColor: clearColor, globals: globals, instances: instances,
+      layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw,
+      variant: variant, pinnedEnabled: pinnedEnabled, readback: false
+    )
+  }
+
+  /// Lazily copies and reads back the most recently rendered offscreen target, if resident.
+  func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer? {
+    guard hasValidOffscreenTarget, let readbackTex = resources.readbackTarget else {
+      return nil
+    }
+    let width = readbackTex.width
+    let height = readbackTex.height
+    let (_, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
+      width: width, height: height)
+    guard let encoder = createCommandEncoder(label: "serena.cmd.lazyReadback") else {
+      throw .deviceError("wgpuDeviceCreateCommandEncoder returned null")
+    }
+    defer {
+      withExtendedLifetime(context.libraryBox) {
+        unsafe context.procs.commandEncoderRelease(encoder.opaque)
+      }
+    }
+    encodeCopyTextureToBuffer(
+      encoder: encoder, texture: readbackTex.texture, buffer: readbackBuf.buffer,
+      width: width, height: height, bytesPerRow: paddedRow
+    )
+    try submitEncoder(encoder)
+    return try readbackFramebuffer(width: width, height: height)
+  }
+
+  private func executeOffscreen(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: LayerFramePlan,
+    retainedLayerIDs: Set<UInt64>,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
+    pinnedEnabled: Bool,
+    readback: Bool
+  ) throws(SerenaGPUError) -> RGBA8Framebuffer? {
     lastSubmitTimings = .zero
+    hasValidOffscreenTarget = false
     guard width > 0 && height > 0 else {
-      return RGBA8Framebuffer(width: max(width, 0), height: max(height, 0))
+      return nil
     }
 
     let frameStart = GPUClock.now()
@@ -115,19 +184,24 @@ internal final class WebGPURenderer {
     ) { encoder, bindGroups throws(SerenaGPUError) in
       try encodeOffscreenReadbackPass(
         encoder: encoder, width: width, height: height, encodeSRGB: globals.flags.x <= 0.5,
-        ephemeralBindGroups: &bindGroups
+        copyToReadbackBuffer: readback, ephemeralBindGroups: &bindGroups
       )
     }
 
     let validateStart = GPUClock.now()
+    if !readback {
+      context.poll(wait: true)
+    }
     scopePopped = true
     try checkValidationAndUncaptured(label: "WebGPU render validation error")
+    hasValidOffscreenTarget = true
+
     let readbackStart = GPUClock.now()
-    let framebuffer = try readbackFramebuffer(width: width, height: height)
+    let framebuffer = readback ? try readbackFramebuffer(width: width, height: height) : nil
     let frameEnd = GPUClock.now()
 
     let validationMs = GPUClock.elapsedMs(since: validateStart, to: readbackStart)
-    let readbackMs = GPUClock.elapsedMs(since: readbackStart, to: frameEnd)
+    let readbackMs = readback ? GPUClock.elapsedMs(since: readbackStart, to: frameEnd) : 0.0
     lastSubmitTimings = GPUSubmitTimings(
       uploadMs: stageTimings.uploadMs,
       encodeMs: stageTimings.encodeMs,
@@ -240,6 +314,7 @@ internal final class WebGPURenderer {
     width: Int,
     height: Int,
     encodeSRGB: Bool,
+    copyToReadbackBuffer: Bool,
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
     let (readbackTex, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
@@ -250,10 +325,12 @@ internal final class WebGPURenderer {
       width: width, height: height, encodeSRGB: encodeSRGB,
       ephemeralBindGroups: &ephemeralBindGroups
     )
-    encodeCopyTextureToBuffer(
-      encoder: encoder, texture: readbackTex.texture, buffer: readbackBuf.buffer,
-      width: width, height: height, bytesPerRow: paddedRow
-    )
+    if copyToReadbackBuffer {
+      encodeCopyTextureToBuffer(
+        encoder: encoder, texture: readbackTex.texture, buffer: readbackBuf.buffer,
+        width: width, height: height, bytesPerRow: paddedRow
+      )
+    }
   }
 
   private func readbackFramebuffer(

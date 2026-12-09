@@ -38,8 +38,10 @@ public final class RenderPipeline {
   internal var rootNodeID: NodeID?
   internal var committedNodeIDs: Set<NodeID> = []
   internal var committedOrder: [NodeID] = []
+  internal var committedOrderValid: Bool = true
   internal var exitingNodeIDs: [NodeID] = []
   internal var latestHitEntries: [HitEntry] = []
+  internal var hitEntriesNeedRebuild: Bool = false
   internal var nextHitsScratch: [HitEntry] = []
   internal var emitStackScratch: [EmitFrame] = []
   internal var activePathScratch: Set<NodeID> = []
@@ -50,12 +52,12 @@ public final class RenderPipeline {
   internal var pendingLowerMs = 0.0
   internal var pendingLayoutMs = 0.0
 
-  private var latestCommitID: UInt64 = 0
+  internal var latestCommitID: UInt64 = 0
   private var frameCounter: UInt64 = 0
   internal var lastTimestamp: Double?
   internal var viewport: SIMD2<Float>
   internal var scale: Float = 1.0
-  private var clearColor: Color
+  internal var clearColor: Color
   private var installedGlyphPages: [GlyphPage] = []
   private var installedAtlasRevision: UInt64 = 0
   private var installedOutlineCount: Int = 0
@@ -100,7 +102,10 @@ public final class RenderPipeline {
   public var lastCommitID: UInt64 { latestCommitID }
   public var renderedFrameCount: UInt64 { frameCounter }
   public var trace: MotionTrace { motionTrace }
-  public var hitEntries: [HitEntry] { latestHitEntries }
+  public var hitEntries: [HitEntry] {
+    rebuildCommittedHitEntriesIfNeeded()
+    return latestHitEntries
+  }
   public var mountedMotionNodeCount: Int { motionScene.mountedCount }
   public var exitingMotionNodeCount: Int { motionScene.exitingCount }
   public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
@@ -140,6 +145,9 @@ public final class RenderPipeline {
   /// glyph atlas resources, and retained node payloads on the dedicated render thread.
   @discardableResult
   public func apply(_ commit: consuming SceneCommit) -> UInt64 {
+    if let baseID = commit.incrementalBaseCommitID, baseID == latestCommitID {
+      return applyIncrementalCommit(commit)
+    }
     let safeViewport = SceneCommit.sanitizeViewport(commit.viewport)
     let safeScale = SceneCommit.sanitizeScale(commit.scale)
     let safeTimestamp = SceneCommit.sanitizeTimestamp(
@@ -159,21 +167,18 @@ public final class RenderPipeline {
       imagePages: commit.atlasImagePages,
       outlineStore: commit.outlineStore
     )
+    syncMotionTraceHeaderIfNeeded()
 
-    if motionTrace.frameCount == 0 {
-      motionTrace = MotionTrace(
-        launch: traceLaunch,
-        width: Double(viewport.x),
-        height: Double(viewport.y),
-        hz: traceHz,
-        scale: Double(scale)
-      )
-    }
-
-    snapshotMountedNodesBeforeCommit()
-    let previousOrder = committedOrder
+    let previousOrder: [NodeID] =
+      committedOrderValid
+      ? committedOrder
+      : Array(committedNodeIDs).sorted { $0.rawValue < $1.rawValue }
     let previousExiting = exitingNodeIDs
     updateCommittedPayloads(commit.nodes)
+    committedOrderValid = true
+    snapshotRemovedAndActiveNodesBeforeCommit(
+      previousOrder: previousOrder, previousExiting: previousExiting
+    )
 
     motionScene.commit(
       targets: commit.targets,
@@ -183,15 +188,20 @@ public final class RenderPipeline {
     _ = motionScene.drainExitedNodes()
     rebuildExitingOrder(previousOrder: previousOrder, previousExiting: previousExiting)
     latestHitEntries = commit.hitEntries
+    hitEntriesNeedRebuild = false
     return DedicatedThreadExecutor.currentThreadNumericID()
   }
 
   /// Advances `MotionScene` and `ScrollPhysics` to `timestamp`, samples lock-free `Live<T>`
   /// bindings, encodes `UniqueArray<GPUInstance>`, submits `Span<GPUInstance>` to
   /// `SerenaGPUBackend`, updates presented hit-test entries, and returns `FrameStats`.
+  ///
+  /// Pass `readback: false` to execute GPU work into the GPU-resident offscreen target without
+  /// copying pixels back to CPU memory on every frame.
   public func renderFrame(
     at timestamp: Double,
-    recordTrace: Bool = false
+    recordTrace: Bool = false,
+    readback: Bool = true
   ) throws(SerenaGPUError) -> FrameStats {
     let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
     let hadSurface = surfaceTarget != nil
@@ -204,13 +214,14 @@ public final class RenderPipeline {
       }
     }
     try Self.submitInstances(
-      backend: &backend, globals: prepared.globals, instances: instanceBuffer
+      backend: &backend, globals: prepared.globals, instances: instanceBuffer, readback: readback
     )
     return finishRenderFrame(prepared, recordTrace: recordTrace)
   }
 
   /// Performs top-to-bottom pixel-to-provenance picking at `point` (in logical points).
   public func pick(at point: SIMD2<Float>) -> PickResult {
+    rebuildCommittedHitEntriesIfNeeded()
     guard point.x.isFinite && point.y.isFinite else {
       return PickResult(point: point, hits: [])
     }
@@ -306,6 +317,7 @@ extension RenderPipeline {
       recordTrace: recordTrace, hits: &nextHitsScratch, traceNodes: &traceNodes
     )
     swap(&latestHitEntries, &nextHitsScratch)
+    hitEntriesNeedRebuild = false
 
     let maxDim = backend.adapterInfo.maxTextureDimension2D
     let pixelW = SceneCommit.clampedPixelDimension(
@@ -354,9 +366,14 @@ extension RenderPipeline {
   private static func submitInstances(
     backend: inout SerenaGPUBackend,
     globals: GlobalsUniform,
-    instances: borrowing UniqueArray<GPUInstance>
+    instances: borrowing UniqueArray<GPUInstance>,
+    readback: Bool
   ) throws(SerenaGPUError) {
-    try backend.submit(globals: globals, instances: instances.span)
+    if readback {
+      try backend.submit(globals: globals, instances: instances.span)
+    } else {
+      try backend.submitWithoutReadback(globals: globals, instances: instances.span)
+    }
   }
 
   private func advanceTimestamp(to timestamp: Double) -> Double {
@@ -395,7 +412,7 @@ extension RenderPipeline {
     )
   }
 
-  private func syncBackendResources(
+  internal func syncBackendResources(
     clearColor: Color,
     glyphPages: [GlyphPage],
     atlasRevision: UInt64,
@@ -416,8 +433,23 @@ extension RenderPipeline {
     }
   }
 
+  internal func syncMotionTraceHeaderIfNeeded() {
+    if motionTrace.frameCount == 0 {
+      motionTrace = MotionTrace(
+        launch: traceLaunch,
+        width: Double(viewport.x),
+        height: Double(viewport.y),
+        hz: traceHz,
+        scale: Double(scale)
+      )
+    }
+  }
+
   private func syncGlyphPages(_ glyphPages: [GlyphPage], atlasRevision: UInt64) {
     if atlasRevision != 0 && atlasRevision == installedAtlasRevision {
+      return
+    }
+    if atlasRevision != 0 && glyphPages.isEmpty {
       return
     }
     if atlasRevision == 0 && glyphPages == installedGlyphPages {
@@ -442,88 +474,5 @@ extension RenderPipeline {
       }
     }
     installedAtlasRevision = atlasRevision
-  }
-
-  private func snapshotMountedNodesBeforeCommit() {
-    for id in committedOrder {
-      if let presented = motionScene.presentedNode(id: id.motionID) {
-        lastPresentedByID[id] = presented
-      }
-    }
-    for id in exitingNodeIDs {
-      if let presented = motionScene.presentedNode(id: id.motionID) {
-        lastPresentedByID[id] = presented
-      }
-    }
-  }
-
-  private func updateCommittedPayloads(_ nodes: [PresentedNodePayload]) {
-    rootNodeID = nodes.first?.nodeID
-    committedOrder = []
-    committedOrder.reserveCapacity(nodes.count)
-    committedNodeIDs = []
-    committedNodeIDs.reserveCapacity(nodes.count)
-
-    for payload in nodes {
-      let id = payload.nodeID
-      committedOrder.append(id)
-      committedNodeIDs.insert(id)
-      payloadsByID[id] = payload
-      reconcileScrollState(for: id, spec: payload.scrollSpec)
-    }
-    syncLiveWakeBindingsIfNeeded()
-  }
-
-  private func rebuildExitingOrder(previousOrder: [NodeID], previousExiting: [NodeID]) {
-    var nextExiting: [NodeID] = []
-    var seen: Set<NodeID> = []
-    for candidate in previousOrder + previousExiting {
-      guard !committedNodeIDs.contains(candidate),
-        seen.insert(candidate).inserted,
-        motionScene.phase(of: candidate.motionID) == .exiting,
-        payloadsByID[candidate] != nil
-      else {
-        continue
-      }
-      nextExiting.append(candidate)
-    }
-    exitingNodeIDs = nextExiting
-    pruneUnreachablePayloads()
-  }
-
-  private func removeUnmountedNodes(_ exited: [MotionNodeID]) {
-    guard !exited.isEmpty else {
-      return
-    }
-    let removedSet = Set(exited.map { NodeID($0.rawValue) })
-    exitingNodeIDs.removeAll { removedSet.contains($0) }
-    pruneUnreachablePayloads()
-  }
-
-  private func pruneUnreachablePayloads() {
-    var retained = committedNodeIDs
-    var stack = exitingNodeIDs
-    while let current = stack.popLast() {
-      guard retained.insert(current).inserted else {
-        continue
-      }
-      if let payload = payloadsByID[current] {
-        for childID in payload.childIDs where !retained.contains(childID) {
-          stack.append(childID)
-        }
-        for maskID in payload.maskChildIDs where !retained.contains(maskID) {
-          stack.append(maskID)
-        }
-      }
-    }
-    let stalePayloads = payloadsByID.keys.filter { !retained.contains($0) }
-    for id in stalePayloads {
-      payloadsByID.removeValue(forKey: id)
-      removeScrollState(for: id)
-      lastPresentedByID.removeValue(forKey: id)
-    }
-    if !stalePayloads.isEmpty {
-      syncLiveWakeBindingsIfNeeded()
-    }
   }
 }

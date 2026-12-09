@@ -394,65 +394,6 @@ internal struct SemanticNodeSpec {
   var childIDs: [SemanticNodeID]
 }
 
-/// Combined descriptor, semantic specification, and interactive actions for one lowered node.
-internal struct LoweredNode {
-  var descriptor: NodeDescriptor
-  var semantic: SemanticNodeSpec
-  var action: ActionRecord?
-  var explicitlyUnfocusable = false
-  var focusRegistrations: [FocusBindingRegistration] = []
-  var lifecycle: NodeLifecycleSpec?
-  var geometryReaderReport: GeometryReaderReport?
-  var geometryChangeObservers: [GeometryChangeObserver] = []
-  var selectionTag: AnyHashable?
-  var extras: LoweredNodeExtras?
-  var children: [LoweredNode]
-
-  var maskNodes: [LoweredNode] {
-    get { extras?.maskNodes ?? [] }
-    set { ensureExtras().maskNodes = newValue }
-  }
-
-  var matchedGeometry: MatchedGeometrySpec? {
-    get { extras?.matchedGeometry }
-    set { ensureExtras().matchedGeometry = newValue }
-  }
-
-  var reorderContainer: ReorderContainerSpec? {
-    get { extras?.reorderContainer }
-    set { ensureExtras().reorderContainer = newValue }
-  }
-
-  internal mutating func ensureExtras() -> LoweredNodeExtras {
-    if var existing = extras {
-      if !isKnownUniquelyReferenced(&existing) {
-        existing = existing.copy()
-        extras = existing
-      }
-      return existing
-    }
-    let created = LoweredNodeExtras()
-    extras = created
-    return created
-  }
-}
-
-/// Cached evaluation result for one `ObservedSubtree` boundary.
-internal struct CachedSubtreeEntry {
-  var slotIndex: Int
-  var debugID: String?
-  var environmentDependencies: [EnvironmentDependency]
-  var liveEnvironment: EnvironmentScopeLayer
-  var nodes: [LoweredNode]
-  var childPaths: [StructuralPath]
-  var containedStatePaths: [StructuralPath]
-  var containedNodeIDs: Set<NodeID>
-  var preferences: PreferenceValues
-  var presentationOverlays: [PresentationOverlayEntry]
-  var containedPreferenceObserverKeys: [PreferenceObserverKey]
-  var evaluationCount: Int
-}
-
 /// Persistent SE-0506 `Observation` subtree cache owned by `SerenaAppHost`.
 @AppActor
 internal final class SubtreeCacheStore {
@@ -460,6 +401,8 @@ internal final class SubtreeCacheStore {
   internal let viewStateStore = ViewStateStore()
   internal let scrollHost = ScrollHostBucket()
   internal var entriesByPath: [StructuralPath: CachedSubtreeEntry] = [:]
+  internal var tablesByToken: [UInt64: CachedSubtreeTables] = [:]
+  internal var nextSubtreeCacheToken: UInt64 = 1
   internal var evaluationCountByDebugID: [String: Int] = [:]
   internal var totalSubtreeEvaluations: Int = 0
   internal var retainedTextEdits: [NodeID: TextEdit] = [:]
@@ -496,12 +439,14 @@ internal final class SubtreeCacheStore {
     let stalePaths = entriesByPath.keys.filter { !visitedPaths.contains($0) }
     for path in stalePaths {
       if let removed = entriesByPath.removeValue(forKey: path) {
+        releaseSubtreeTokens(removed.subtreeTokens)
         tracker.retireSlot(removed.slotIndex)
       }
     }
   }
 
   internal func pruneRetainedTextEdits(keeping liveNodeIDs: Set<NodeID>) {
+    guard !retainedTextEdits.isEmpty else { return }
     let stale = retainedTextEdits.keys.filter { !liveNodeIDs.contains($0) }
     for id in stale {
       retainedTextEdits.removeValue(forKey: id)
@@ -523,6 +468,7 @@ internal final class SubtreeCacheStore {
   }
 
   internal func pruneRetainedPickerMenuStates(keeping liveNodeIDs: Set<NodeID>) {
+    guard !retainedPickerMenuStates.isEmpty else { return }
     let stale = retainedPickerMenuStates.keys.filter { !liveNodeIDs.contains($0) }
     for id in stale {
       retainedPickerMenuStates.removeValue(forKey: id)
