@@ -57,12 +57,13 @@ extension StyledView {
     let effective = state.pendingOverlay.map { scopedPatch.merged(with: $0) } ?? scopedPatch
     let f = effective.assigned
     let disablesSubtree = f.contains(.disabled) && effective.disabled
+    let hasFocusEffectEnv = f.contains(.focusEffectDisabled)
     let hasTextEnv = !f.isDisjoint(with: .textEnvironmentGroup)
     let hasCornerEnv =
       f.contains(.cornerRadii)
       || (f.contains(.padding) && !session.environment.storage.custom.isEmpty
         && session.environment.containerCornerStyle.radii != .zero)
-    if disablesSubtree || hasTextEnv || hasCornerEnv {
+    if disablesSubtree || hasFocusEffectEnv || hasTextEnv || hasCornerEnv {
       var nextEnv = session.environment
       var keys: [EnvironmentKeyID] = []
       let overrides = Self.captureEnvironmentOverrides(

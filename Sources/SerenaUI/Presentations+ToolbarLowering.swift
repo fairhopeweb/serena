@@ -237,7 +237,7 @@ package struct ToolbarModifierView<Base: View>: PrimitiveView, ViewLowerable {
     }
     let trailing = entries.filter {
       $0.placement == .automatic || $0.placement == .primaryAction
-        || $0.placement == .confirmationAction
+        || $0.placement == .confirmationAction || $0.placement == .destructiveAction
     }
     var nodes: [LoweredNode] = []
     nodes.append(contentsOf: lowerEntries(leading, path: path.child(0), in: &session))

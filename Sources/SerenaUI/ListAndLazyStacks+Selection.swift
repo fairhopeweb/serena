@@ -17,12 +17,16 @@ internal struct ListSelectionBridge {
     _ rowIndex: Int,
     _ listNodeID: NodeID,
     _ bucket: ScrollHostBucket,
+    _ listStyle: ListStyle,
     _ theme: Theme
   ) {
     if isSelected(rowIndex) {
       node.semantic.states.insert(.selected)
       if node.descriptor.visual.background == .clear {
         node.descriptor.visual.background = theme.palette.selection
+      }
+      if listStyle == .sidebar && node.descriptor.visual.cornerRadii == .zero {
+        node.descriptor.visual.cornerRadius = theme.radii.md
       }
     }
     let handler = handleRowPointer
@@ -225,6 +229,7 @@ extension List {
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
     overscan: Int = 4,
+    autoMeasureRowHeights: Bool = false,
     selection: Binding<Int?>,
     onActivate: (@AppActor (Int) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
@@ -246,7 +251,8 @@ extension List {
         sectionHeaderBuilder: sectionHeader,
         idResolver: nil,
         rowKeyProvider: nil,
-        selectionBridge: bridge
+        selectionBridge: bridge,
+        autoMeasureRowHeights: autoMeasureRowHeights
       )
     )
   }
@@ -259,6 +265,7 @@ extension List {
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
     overscan: Int = 4,
+    autoMeasureRowHeights: Bool = false,
     selection: Binding<Set<Int>>,
     onActivate: (@AppActor (Int) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
@@ -280,7 +287,8 @@ extension List {
         sectionHeaderBuilder: sectionHeader,
         idResolver: nil,
         rowKeyProvider: nil,
-        selectionBridge: bridge
+        selectionBridge: bridge,
+        autoMeasureRowHeights: autoMeasureRowHeights
       )
     )
   }
@@ -293,11 +301,15 @@ extension List {
     selection: Binding<Set<ID>>? = nil,
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (ID) -> Void)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
     let m = selection.map(SelectionMode.multi)
-    self.init(data, id, controller, m, (estimatedRowHeight, spacing), onActivate, rowContent)
+    self.init(
+      data, id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
+      onActivate, rowContent
+    )
   }
 
   @AppActor
@@ -308,11 +320,15 @@ extension List {
     selection: Binding<ID?>,
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (ID) -> Void)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
     let m = SelectionMode.single(selection)
-    self.init(data, id, controller, m, (estimatedRowHeight, spacing), onActivate, rowContent)
+    self.init(
+      data, id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
+      onActivate, rowContent
+    )
   }
 
   @AppActor
@@ -322,11 +338,15 @@ extension List {
     selection: Binding<Set<Data.Element.ID>>? = nil,
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (Data.Element.ID) -> Void)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) where Data.Element: Identifiable {
     let m = selection.map(SelectionMode.multi)
-    self.init(data, \.id, controller, m, (estimatedRowHeight, spacing), onActivate, rowContent)
+    self.init(
+      data, \.id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
+      onActivate, rowContent
+    )
   }
 
   @AppActor
@@ -336,11 +356,15 @@ extension List {
     selection: Binding<Data.Element.ID?>,
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
+    autoMeasureRowHeights: Bool = false,
     onActivate: (@AppActor (Data.Element.ID) -> Void)? = nil,
     @ViewBuilder rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) where Data.Element: Identifiable {
     let m = SelectionMode.single(selection)
-    self.init(data, \.id, controller, m, (estimatedRowHeight, spacing), onActivate, rowContent)
+    self.init(
+      data, \.id, controller, m, (estimatedRowHeight, spacing, autoMeasureRowHeights),
+      onActivate, rowContent
+    )
   }
 
   @AppActor
@@ -349,7 +373,7 @@ extension List {
     _ id: KeyPath<Data.Element, ID>,
     _ controller: ListController?,
     _ mode: SelectionMode<ID>?,
-    _ metrics: (rowH: Double, spacing: Float),
+    _ metrics: (rowH: Double, spacing: Float, autoMeasure: Bool),
     _ onActivate: (@AppActor (ID) -> Void)?,
     _ rowContent: @escaping @AppActor (Data.Element) -> RowContent
   ) {
@@ -371,7 +395,8 @@ extension List {
         sectionHeaderBuilder: nil,
         idResolver: LazyStackHelpers.makeCollectionIDResolver(data: data, id: id),
         rowKeyProvider: { AnyHashable(idAt($0)) },
-        selectionBridge: bridge
+        selectionBridge: bridge,
+        autoMeasureRowHeights: metrics.autoMeasure
       )
     )
   }

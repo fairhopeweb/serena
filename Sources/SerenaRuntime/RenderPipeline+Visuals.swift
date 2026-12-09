@@ -12,7 +12,8 @@ extension RenderPipeline {
     radiiPx: SIMD4<Float>,
     clipState: NodeClipState,
     openedLayer: Bool,
-    opacity: Float
+    opacity: Float,
+    deferFocusRing: Bool = false
   ) {
     let visual = payload.visual
     let clipPx = clipState.clipPx
@@ -56,6 +57,69 @@ extension RenderPipeline {
       payload: payload, rect: rect, rectPx: rectPx,
       clipPx: clipState.contentClipPx, clipFade: clipState.contentFade, opacity: opacity
     )
+    if !deferFocusRing {
+      emitNodeFocusRingIfNeeded(
+        visual: visual, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: clipPx, clipFade: selfFade, opacity: opacity
+      )
+    }
+  }
+
+  internal func emitNodeFocusRingIfNeeded(
+    visual: NodeVisual,
+    rectPx: SIMD4<Float>,
+    radiiPx: SIMD4<Float>,
+    clipPx: SIMD4<Float>,
+    clipFade: SIMD4<UInt32>,
+    opacity: Float
+  ) {
+    guard rectPx.z > 0 && rectPx.w > 0,
+      visual.focusRingColor.alpha > 0,
+      visual.focusRingWidth > 0
+    else {
+      return
+    }
+    let ringWidthPx = max(visual.focusRingWidth, 0) * scale
+    let outsetPx = max(visual.focusRingOutset, 0) * scale
+    let ringColor = visual.focusRingColor.scaledOpacity(by: opacity)
+    guard ringWidthPx > 0 && ringColor.alpha > 0 else { return }
+    let inflatedRect = SIMD4<Float>(
+      rectPx.x - outsetPx,
+      rectPx.y - outsetPx,
+      rectPx.z + outsetPx * 2.0,
+      rectPx.w + outsetPx * 2.0
+    )
+    let inflatedRadii = Self.inflateFocusRingRadii(radiiPx, by: outsetPx)
+    emitBorderRect(
+      rectPx: inflatedRect,
+      radiiPx: inflatedRadii,
+      borderColor: ringColor,
+      borderWidthPx: ringWidthPx,
+      clipPx: clipPx,
+      clipFade: clipFade,
+      opacity: opacity
+    )
+  }
+
+  private static func inflateFocusRingRadii(
+    _ radiiPx: SIMD4<Float>,
+    by outsetPx: Float
+  ) -> SIMD4<Float> {
+    guard outsetPx > 0 else { return radiiPx }
+    return SIMD4<Float>(
+      inflateFocusRingRadius(radiiPx.x, by: outsetPx),
+      inflateFocusRingRadius(radiiPx.y, by: outsetPx),
+      inflateFocusRingRadius(radiiPx.z, by: outsetPx),
+      inflateFocusRingRadius(radiiPx.w, by: outsetPx)
+    )
+  }
+
+  private static func inflateFocusRingRadius(_ radius: Float, by outsetPx: Float) -> Float {
+    guard radius.isFinite else { return outsetPx }
+    if radius < 0 {
+      return -((-radius) + outsetPx)
+    }
+    return radius + outsetPx
   }
 
   private func emitNodeSelectionHighlights(

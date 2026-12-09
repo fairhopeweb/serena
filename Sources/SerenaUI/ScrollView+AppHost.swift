@@ -395,4 +395,56 @@ extension SerenaAppHost {
       return offsets.isEmpty ? .none : .viewAligned(itemOffsets: offsets)
     }
   }
+
+  internal func reconcileAutoMeasuredListRows(liveNodeIDs: Set<NodeID>) {
+    let bucket = subtreeCache.scrollHost
+    if !autoMeasureRetriesByNodeID.isEmpty {
+      for staleID in autoMeasureRetriesByNodeID.keys
+      where !liveNodeIDs.contains(staleID) || bucket.autoMeasureLists[staleID] == nil {
+        autoMeasureRetriesByNodeID.removeValue(forKey: staleID)
+        autoMeasureLastOffsetByNodeID.removeValue(forKey: staleID)
+      }
+    }
+    guard !bucket.autoMeasureLists.isEmpty else { return }
+    for listID in Array(bucket.autoMeasureLists.keys) {
+      guard liveNodeIDs.contains(listID), let entry = bucket.autoMeasureLists[listID] else {
+        bucket.autoMeasureLists.removeValue(forKey: listID)
+        autoMeasureRetriesByNodeID.removeValue(forKey: listID)
+        autoMeasureLastOffsetByNodeID.removeValue(forKey: listID)
+        continue
+      }
+      let currentOffset = entry.controller.scrollOffset
+      if let prevOffset = autoMeasureLastOffsetByNodeID[listID],
+        abs(currentOffset - prevOffset) > 0.5
+      {
+        autoMeasureRetriesByNodeID[listID] = 0
+      }
+      autoMeasureLastOffsetByNodeID[listID] = currentOffset
+
+      let retries = autoMeasureRetriesByNodeID[listID] ?? 0
+      guard retries < 3 else { continue }
+
+      var anyChanged = false
+      for item in entry.rows {
+        guard let rect = session.lastLayoutRect(for: item.nodeID),
+          rect.height.isFinite, rect.height > 0
+        else { continue }
+        let measuredH = Double(rect.height)
+        let currentH = entry.controller.index.height(at: item.index)
+        if abs(measuredH - currentH) > 0.5 {
+          let delta = entry.controller.reportMeasuredHeight(at: item.index, height: measuredH)
+          if abs(delta) > 0.5 { anyChanged = true }
+        }
+      }
+      if anyChanged {
+        let nextRetries = retries + 1
+        autoMeasureRetriesByNodeID[listID] = nextRetries
+        if nextRetries < 3 {
+          subtreeCache.markSubtreesContainingForGeometryRetry(listID)
+        }
+      } else {
+        autoMeasureRetriesByNodeID[listID] = 0
+      }
+    }
+  }
 }

@@ -53,6 +53,8 @@ let package = Package(
     .executable(name: "serena-showcase", targets: ["SerenaShowcase"]),
     .executable(name: "serena-agent-workspace", targets: ["SerenaAgentWorkspace"]),
     .executable(name: "serena-studio", targets: ["SerenaStudio"]),
+    .executable(name: "serena-mail", targets: ["SerenaMail"]),
+    .executable(name: "serena-settings", targets: ["SerenaSettings"]),
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   traits: [
@@ -540,6 +542,18 @@ let package = Package(
         .product(name: "SystemPackage", package: "swift-system"),
       ],
       path: "Examples/SerenaStudio",
+      swiftSettings: coreSwiftSettings
+    ),
+    .executableTarget(
+      name: "SerenaMail",
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
+      path: "Examples/SerenaMail",
+      swiftSettings: coreSwiftSettings
+    ),
+    .executableTarget(
+      name: "SerenaSettings",
+      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
+      path: "Examples/SerenaSettings",
       swiftSettings: coreSwiftSettings
     ),
     .executableTarget(

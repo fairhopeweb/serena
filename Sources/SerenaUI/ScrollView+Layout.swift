@@ -17,6 +17,8 @@ internal final class ScrollHostBucket {
   internal var activeScrollAxes: [NodeID: ScrollAxisLock] = [:]
   internal var retainedControllers: [NodeID: ListController] = [:]
   internal var selectionCursors: [NodeID: (cursor: Int?, anchor: Int?)] = [:]
+  internal var autoMeasureLists:
+    [NodeID: (controller: ListController, rows: [(nodeID: NodeID, index: Int)])] = [:]
   internal var observerChainStack: [[StructuralPath]] = []
   internal var activeMomentumScrollNodeID: NodeID?
 

@@ -184,7 +184,13 @@ public struct RadioGroup<Value: Hashable & Sendable>: View {
   public var body: some View {
     let disabled = !isEnabled
     let gap = spacing ?? (axis == .vertical ? theme.spacing.sm : theme.spacing.md)
-    let diameter: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
+    let diameter: Float =
+      switch controlSize {
+      case .mini: 14
+      case .small: 16
+      case .regular: 18
+      case .large: 22
+      }
     let current = selection.wrappedValue
     let opts = options
     let sel = selection

@@ -52,7 +52,7 @@ internal struct LifecycleOnChangeSpec {
   ) {
     self.key = key
     self.evaluate = { previous in
-      if let typedPrevious = previous as? V {
+      if let previous, let typedPrevious = previous as? V {
         return typedPrevious == value ? (value, nil) : (value, { action(typedPrevious, value) })
       }
       return initial ? (value, { action(value, value) }) : (value, nil)

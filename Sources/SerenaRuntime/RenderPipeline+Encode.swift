@@ -135,7 +135,8 @@ extension RenderPipeline {
           emitStackScratch.append(frame)
         }
       } else {
-        finishEmitFrame(emitStackScratch.removeLast(), state: &state)
+        let finished = emitStackScratch.removeLast()
+        emitDeferredFocusRingAndFinish(finished, state: &state)
       }
     }
   }
@@ -257,51 +258,29 @@ extension RenderPipeline {
     let clipPx = scaledClip(context.clipPt)
     let clipFade = context.clipFade.packed(for: clipPx)
     emitBackdropBlurIfNeeded(
-      visual: payload.visual,
-      rectPx: rectPx,
-      radiiPx: radiiPx,
-      clipPx: clipPx,
-      clipFade: clipFade,
-      opacity: opacity
+      visual: payload.visual, rectPx: rectPx, radiiPx: radiiPx,
+      clipPx: clipPx, clipFade: clipFade, opacity: opacity
     )
     let needsClipLayer = needsNestedClipLayer(
-      payload: payload,
-      rect: rect,
-      rectPx: rectPx,
-      radiiPx: radiiPx,
-      parentClipPx: clipPx,
-      context: context
+      payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+      parentClipPx: clipPx, context: context
     )
     let openedLayer = beginLayerIfNeeded(
-      payload: payload,
-      presented: presented,
-      hasChildren: hasChildren,
-      needsClipLayer: needsClipLayer,
-      transformInfo: transformInfo,
-      rectPx: rectPx,
-      clipPx: clipPx,
-      clipFade: clipFade,
-      opacity: opacity
+      payload: payload, presented: presented, hasChildren: hasChildren,
+      needsClipLayer: needsClipLayer, transformInfo: transformInfo,
+      rectPx: rectPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity
     )
     let drawOpacity: Float = openedLayer ? 1.0 : opacity
     let clipState = resolveNodeClipState(
-      payload: payload,
-      rect: rect,
-      rectPx: rectPx,
-      radiiPx: radiiPx,
-      openedLayer: openedLayer,
-      hasTransform: transformInfo.hasTransform,
-      context: context
+      payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+      openedLayer: openedLayer, hasTransform: transformInfo.hasTransform, context: context
     )
+    let hasMasks =
+      !payload.visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
     emitNodeVisuals(
-      payload: payload,
-      presented: presented,
-      rect: rect,
-      rectPx: rectPx,
-      radiiPx: radiiPx,
-      clipState: clipState,
-      openedLayer: openedLayer,
-      opacity: drawOpacity
+      payload: payload, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+      clipState: clipState, openedLayer: openedLayer, opacity: drawOpacity,
+      deferFocusRing: hasChildren || hasMasks
     )
     if !isNodeExiting && allowsHitTesting {
       let hitClipPt = transformInfo.hasTransform ? Self.unclippedLayoutRect : context.clipPt
@@ -320,6 +299,61 @@ extension RenderPipeline {
 }
 
 extension RenderPipeline {
+  private func emitDeferredFocusRingAndFinish(_ frame: EmitFrame, state: inout EncodeState) {
+    let visual = frame.payload.visual
+    let hasMasks = !visual.clipShapePrimitives.isEmpty || !frame.payload.maskChildIDs.isEmpty
+    let hasChildren = !frame.childIDs.isEmpty
+    guard frame.canPaint, hasChildren || hasMasks,
+      visual.focusRingColor.alpha > 0, visual.focusRingWidth > 0
+    else {
+      finishEmitFrame(frame, state: &state)
+      return
+    }
+    let rectPx = scaledRect(frame.rect)
+    let resolved = resolvePresented(for: frame.payload, inExitingSubtree: frame.isNodeExiting)?.0
+    let radiiPx: SIMD4<Float> =
+      if let presented = resolved {
+        resolvedRadiiPx(visual: visual, presented: presented)
+      } else {
+        visual.cornerRadii * scale
+      }
+    if hasMasks && !frame.transformInfo.hasTransform {
+      finishEmitFrame(frame, state: &state)
+      let parentClipPx = scaledClip(frame.parentContext.clipPt)
+      let parentFade = frame.parentContext.clipFade.packed(for: parentClipPx)
+      let ringOpacity: Float =
+        if let presented = resolved {
+          combinedOpacity(
+            for: visual, presented: presented, inherited: frame.parentContext.inheritedOpacity
+          )
+        } else {
+          frame.parentContext.inheritedOpacity * visual.opacity
+        }
+      emitNodeFocusRingIfNeeded(
+        visual: visual, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: parentClipPx, clipFade: parentFade, opacity: ringOpacity
+      )
+    } else if frame.openedMaskLayer {
+      instanceBuffer.append(GPUInstance.layerEnd())
+      let selfFade: SIMD4<UInt32> = frame.openedLayer ? .zero : frame.clipState.clipFade
+      emitNodeFocusRingIfNeeded(
+        visual: visual, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: frame.clipState.clipPx, clipFade: selfFade, opacity: frame.drawOpacity
+      )
+      if frame.openedLayer {
+        instanceBuffer.append(GPUInstance.layerEnd())
+      }
+      state.activePath.remove(frame.payload.nodeID)
+    } else {
+      let selfFade: SIMD4<UInt32> = frame.openedLayer ? .zero : frame.clipState.clipFade
+      emitNodeFocusRingIfNeeded(
+        visual: visual, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: frame.clipState.clipPx, clipFade: selfFade, opacity: frame.drawOpacity
+      )
+      finishEmitFrame(frame, state: &state)
+    }
+  }
+
   private func buildEmitFrame(
     payload: PresentedNodePayload,
     presented: PresentedNode,

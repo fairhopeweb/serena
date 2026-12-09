@@ -211,6 +211,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     let idResolver: (@AppActor (AnyHashable) -> Int?)?
     let rowKeyProvider: (@AppActor (Int) -> AnyHashable)?
     let selectionBridge: ListSelectionBridge?
+    let autoMeasureRowHeights: Bool
   }
 
   internal enum Storage {
@@ -251,6 +252,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     estimatedRowHeight: Double = 44.0,
     spacing: Float = 0,
     overscan: Int = 4,
+    autoMeasureRowHeights: Bool = false,
     scrollOffset: Double? = nil,
     onScroll: (@AppActor (Float) -> Void)? = nil,
     sectionHeader: (@AppActor (ListSectionDescriptor) -> any View)? = nil,
@@ -271,7 +273,8 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
         sectionHeaderBuilder: sectionHeader,
         idResolver: nil,
         rowKeyProvider: nil,
-        selectionBridge: nil
+        selectionBridge: nil,
+        autoMeasureRowHeights: autoMeasureRowHeights
       )
     )
   }
@@ -364,7 +367,12 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     let scrollOffset = controller.scrollOffset
     let lo = min(max(0, controller.materializedRange.lowerBound), spec.count)
     let hi = min(max(lo, controller.materializedRange.upperBound), spec.count)
-    return (lo..<hi).map { idx in
+    let listStyle = session.environment.listStyle
+    var measuredRows: [(nodeID: NodeID, index: Int)] = []
+    if spec.autoMeasureRowHeights && session.isCommit {
+      measuredRows.reserveCapacity(hi - lo)
+    }
+    let nodes = (lo..<hi).map { idx -> LoweredNode in
       let basePath = nodePath.child(tag: 0x22, value: UInt64(bitPattern: Int64(idx)))
       let rowPath: StructuralPath =
         if let key = spec.rowKeyProvider?(idx) { basePath.child(id: key) } else { basePath }
@@ -373,13 +381,28 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       }
       let top = Float(controller.index.offset(of: idx) - scrollOffset)
       let insets = PositionInsets(top: top, right: 0, left: 0)
-      let sz: (Dimension?, Dimension?) = (nil, .points(Float(controller.index.height(at: idx))))
+      let sz: (Dimension?, Dimension?) =
+        spec.autoMeasureRowHeights
+        ? (nil, nil)
+        : (nil, .points(Float(controller.index.height(at: idx))))
       let meta = (idx, controller.count, SemanticRole.listItem)
       var rowNode = LazyStackHelpers.position(lowered, insets, sz, meta, rowPath, session)
       spec.selectionBridge?.decorateRowNode(
-        &rowNode, idx, listID, bucket, session.environment.theme)
+        &rowNode, idx, listID, bucket, listStyle, session.environment.theme
+      )
+      if spec.autoMeasureRowHeights && session.isCommit {
+        measuredRows.append((nodeID: rowNode.descriptor.id, index: idx))
+      }
       return rowNode
     }
+    if session.isCommit {
+      if spec.autoMeasureRowHeights {
+        bucket.autoMeasureLists[listID] = (controller: controller, rows: measuredRows)
+      } else {
+        bucket.autoMeasureLists.removeValue(forKey: listID)
+      }
+    }
+    return nodes
   }
 
   @AppActor

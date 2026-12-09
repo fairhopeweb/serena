@@ -137,6 +137,8 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let isInForm = session.environment.isInForm
+    let controlSize = session.environment.controlSize
     let effectiveMotion =
       overlayPatch?.assigned.contains(.motion) == true
       ? (overlayPatch?.motion ?? defaultMotion) : defaultMotion
@@ -147,6 +149,9 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     base.layout.alignItems = .center
     base.layout.columnGap = theme.spacing.sm
     base.layout.rowGap = theme.spacing.sm
+    if isInForm {
+      base.layout.alignSelf = .stretch
+    }
     base.motion = effectiveMotion
     base.role = .switchControl
     base.label = inferredLabel
@@ -160,27 +165,31 @@ public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
     let nodePath = session.resolvePath(path, key: base.id)
     let isFocused = session.focusedNodeID == SemanticNodeID(nodePath.nodeID.rawValue)
     let trackNode = makeTrackNode(
-      isOn: currentOn,
-      parentPath: nodePath,
-      parentKey: base.id,
-      theme: theme,
-      motion: effectiveMotion,
-      isFocused: isFocused,
-      session: &session
+      isOn: currentOn, isInForm: isInForm, controlSize: controlSize,
+      parentPath: nodePath, parentKey: base.id, theme: theme,
+      motion: effectiveMotion, isFocused: isFocused, session: &session
     )
-    var children = [trackNode]
-    appendLabelChildren(
-      to: &children,
-      parentPath: nodePath,
-      fgColor: disabled ? theme.palette.foregroundSubtle : theme.palette.foreground,
-      session: &session
-    )
+    let fg = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+    var children: [LoweredNode] = []
+    if isInForm && Label.self != EmptyView.self {
+      appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
+      var spacerPatch = StylePatch(role: .generic)
+      spacerPatch.layout.flexGrow = 1
+      spacerPatch.layout.flexShrink = 1
+      children.append(
+        session.makeLeafNode(
+          path: nodePath.child(tag: 0x1F, value: 0), patch: spacerPatch,
+          text: nil, provenance: provenance
+        )
+      )
+      children.append(trackNode)
+    } else {
+      children.append(trackNode)
+      appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
+    }
     return [
       session.makeContainerNode(
-        path: nodePath,
-        patch: base,
-        provenance: provenance,
-        children: children
+        path: nodePath, patch: base, provenance: provenance, children: children
       )
     ]
   }
@@ -197,7 +206,13 @@ extension Toggle {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let controlSize = session.environment.controlSize
-    let s: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
+    let s: Float =
+      switch controlSize {
+      case .mini: 14
+      case .small: 16
+      case .regular: 18
+      case .large: 22
+      }
     let fillColor: Color =
       currentOn
       ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
@@ -243,24 +258,14 @@ extension Toggle {
     boxPatch.visual.canvasPrimitives = prims
     var children = [
       session.makeLeafNode(
-        path: nodePath.child(0),
-        patch: boxPatch,
-        text: nil,
-        provenance: provenance
+        path: nodePath.child(0), patch: boxPatch, text: nil, provenance: provenance
       )
     ]
-    appendLabelChildren(
-      to: &children,
-      parentPath: nodePath,
-      fgColor: disabled ? theme.palette.foregroundSubtle : theme.palette.foreground,
-      session: &session
-    )
+    let fg = disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+    appendLabelChildren(to: &children, parentPath: nodePath, fgColor: fg, session: &session)
     return [
       session.makeContainerNode(
-        path: nodePath,
-        patch: base,
-        provenance: provenance,
-        children: children
+        path: nodePath, patch: base, provenance: provenance, children: children
       )
     ]
   }
@@ -338,9 +343,27 @@ extension Toggle {
     children.append(contentsOf: lowered)
   }
 
+  private static func switchMetrics(
+    isInForm: Bool,
+    controlSize: ControlSize
+  ) -> (trackW: Float, trackH: Float, knobSize: Float, inset: Float) {
+    switch controlSize {
+    case .mini:
+      return (32, 18, 14, 2)
+    case .small:
+      return (38, 22, 18, 2)
+    case .regular:
+      return isInForm ? (38, 22, 18, 2) : (44, 26, 20, 3)
+    case .large:
+      return (52, 30, 24, 3)
+    }
+  }
+
   @AppActor
   fileprivate func makeTrackNode(
     isOn currentOn: Bool,
+    isInForm: Bool,
+    controlSize: ControlSize,
     parentPath: StructuralPath,
     parentKey: String?,
     theme: Theme,
@@ -352,15 +375,17 @@ extension Toggle {
     let knobKey = parentKey.map { "\($0).knob" }
     let trackPath = session.resolvePath(parentPath.child(0), key: trackKey)
     let knobPath = session.resolvePath(trackPath.child(0), key: knobKey)
+    let m = Self.switchMetrics(isInForm: isInForm, controlSize: controlSize)
+    let knobLeft = currentOn ? (m.trackW - m.inset - m.knobSize) : m.inset
 
     var knobPatch = StylePatch()
     knobPatch.id = knobKey
     knobPatch.layout.position = .absolute
-    knobPatch.layout.insets = PositionInsets(top: 3, left: currentOn ? 25 : 3)
-    knobPatch.layout.width = .points(24)
-    knobPatch.layout.height = .points(24)
+    knobPatch.layout.insets = PositionInsets(top: m.inset, left: knobLeft)
+    knobPatch.layout.width = .points(m.knobSize)
+    knobPatch.layout.height = .points(m.knobSize)
     knobPatch.visual.background = theme.palette.controlThumb
-    knobPatch.visual.cornerRadius = 12
+    knobPatch.visual.cornerRadius = m.knobSize * 0.5
     knobPatch.visual.shadowColor = theme.elevation.sm.color
     knobPatch.visual.shadowSigma = theme.elevation.sm.sigma
     knobPatch.visual.shadowOffset = theme.elevation.sm.offset
@@ -376,11 +401,12 @@ extension Toggle {
     var trackPatch = StylePatch()
     trackPatch.id = trackKey
     trackPatch.layout.display = .flex
-    trackPatch.layout.width = .points(52)
-    trackPatch.layout.height = .points(30)
+    trackPatch.layout.width = .points(m.trackW)
+    trackPatch.layout.height = .points(m.trackH)
+    trackPatch.layout.flexShrink = 0
     trackPatch.visual.background =
       currentOn ? theme.palette.controlTrackActive : theme.palette.controlTrack
-    trackPatch.visual.cornerRadius = 15
+    trackPatch.visual.cornerRadius = m.trackH * 0.5
     if isFocused {
       trackPatch.visual.borderColor = theme.palette.focusRing
       trackPatch.visual.borderWidth = 2

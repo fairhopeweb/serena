@@ -73,6 +73,8 @@ public final class SerenaAppHost<Root: View> {
   internal let defaultFontResolutionPolicy: FontResolutionPolicy
   internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
   internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
+  internal var autoMeasureRetriesByNodeID: [NodeID: Int] = [:]
+  internal var autoMeasureLastOffsetByNodeID: [NodeID: Double] = [:]
   internal var lastExternalInvalidationEpoch: UInt64 = 0
   internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
     []
@@ -86,6 +88,9 @@ public final class SerenaAppHost<Root: View> {
   internal var dragSequence = AttemptSequence()
   internal var activePointerCaptureNodeID: NodeID?
   internal var activeScrollGestureNodeID: NodeID?
+  internal var activeSwipeScrollNodeID: NodeID?
+  internal var activeSwipePointerCandidates: [NodeID] = []
+  internal var activeSwipePointerOwnerID: NodeID?
   internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
   internal var textSelectionDragState: TextSelectionDragState = .idle
   internal var readOnlyTextSelection: ReadOnlyTextSelectionState? = nil
@@ -260,6 +265,7 @@ extension SerenaAppHost {
     let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
     if externalEpoch != lastExternalInvalidationEpoch {
       geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
+      autoMeasureRetriesByNodeID.removeAll(keepingCapacity: true)
       lastExternalInvalidationEpoch = externalEpoch
     }
     let loweredFocus = focusState.focusedNodeID
@@ -313,6 +319,7 @@ extension SerenaAppHost {
       tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed
     )
     reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcileAutoMeasuredListRows(liveNodeIDs: liveNodeIDs)
     reconcileMatchedGeometryAfterCommit(entries: matchedEntries)
     reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
     reconcilePreferenceChangesAfterCommit(from: loweredResult)

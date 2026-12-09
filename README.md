@@ -7,6 +7,11 @@ Serena brings a familiar SwiftUI-style declarative API (`@main App`, `@State`, `
 Every Serena app also runs headlessly out of the box: render pixel-exact PNGs, export semantic accessibility trees, record videos, or drive live windows over JSON-RPC and MCP.
 
 <p align="center">
+  <img src="docs/assets/mail-mimestream.png" alt="Serena Mail — Mimestream-grade 3-pane macOS Mail client with unified titlebar, search tokens, resizable split panes, selectable text, and glyph-accurate inline links" width="54%">
+  <img src="docs/assets/settings-macos.png" alt="Serena Settings — macOS System Settings replica with continuous-squircle icon badges, inset grouped Form cards, visual Appearance selector, accent swatches, ticked Slider, Stepper, and portal Picker" width="44%">
+</p>
+
+<p align="center">
   <img src="docs/assets/studio-diff-review.png" alt="Serena Studio — syntax-highlighted split diff, file tree, tabs, and workspace health in dark mode" width="100%">
 </p>
 
@@ -113,10 +118,10 @@ Reproduce locally:
 
 | Area | Highlights |
 | --- | --- |
-| **App, Scenes, & State** | `@main App`, `SceneBuilder`, `Window`, `WindowGroup`, `NamedScene`, lazy `@State` (zero macros), `@Binding`, `@Bindable`, `@Environment` (key-path & type-keyed `@Observable`), `@FocusState`, `@Namespace`, `ObservedSubtree`, `PreferenceKey`, `ViewModifier`, `.task(id:)`, `.onChange(of:)` |
-| **Layout & Virtualization** | Pure-Swift Flexbox, CSS Grid (`GridView`), `VStack`/`HStack`/`ZStack`, `Grid`/`GridRow`, `ViewThatFits`, custom `Layout`/`AnyLayout`, `GeometryReader`, `ScrollView` with value `ScrollPosition`, `@ViewBuilder List` + 1M-row `O(log N)` Fenwick-tree `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`/`LazyHGrid`, sticky `Section` headers |
-| **Controls & Chrome** | `Button`, `Toggle`, `TextField`, `TextEditor` (`Binding<String>`, `Binding<AttributedString>`, `TextFieldController`), `SecureField`, `Picker` + `.tag(_:)`, `Slider` (with `Live<Float>`), `Stepper`, `Label`, `Link`, `ProgressView`, style protocols via `@Environment`, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, `Table` |
-| **Presentations & Interaction** | Auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, `.searchable`, `.toolbar`, composable `Gesture` (`Tap`, `LongPress`, `Drag`, `Magnify`, `Rotate`), `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, `.swipeActions` |
+| **App, Scenes, & State** | `@main App`, `SceneBuilder`, `Window`, `WindowGroup` (incl. parameterized `for:`), `NamedScene`, `.windowStyle`/`.windowToolbarStyle`/`.windowMinSize`/`.windowDragRegion()`, `@Environment(\.openWindow)` runtime secondary windows, lazy `@State` (zero macros), `@Binding`, `@Bindable`, `@Environment` (key-path, `safeAreaInsets`, & type-keyed `@Observable`), `@FocusState`, `@Namespace`, `ObservedSubtree`, `PreferenceKey`, `ViewModifier`, `.task(id:)`, `.onChange(of:)` |
+| **Layout & Virtualization** | Pure-Swift Taffy-grade Flexbox & CSS Grid (`GridView`, `minmax()`, `fit-content()`, `repeat(auto-fill)`), text baselines (`.firstTextBaseline`/`.lastTextBaseline`), `LayoutDirection` RTL mirroring, true `.fixedSize`/`.layoutPriority`, `VStack`/`HStack`/`ZStack`, `Grid`/`GridRow`, `ViewThatFits`, single-pass custom `Layout`/`AnyLayout`, `GeometryReader`, `.safeAreaInset`/`.containerRelativeFrame`/`.contentMargins`, `ScrollView` with `ScrollPosition`, `@ViewBuilder List` (`.listStyle(.sidebar/.inset/.insetGrouped/.plain)` + `.listRowSeparator*`) & 1M-row auto-measured Fenwick-tree `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`/`LazyHGrid`, sticky `Section` headers |
+| **Controls & Chrome** | `Button`, `Toggle`, `TextField`, `TextEditor` (`Binding<String>`, `Binding<AttributedString>`, `TextFieldController`), `SecureField`, portal-routed `Picker(.menu)` + `.tag(_:)`, generic ticked `Slider` (with `Live<Float>`), `Stepper`, `LabeledContent`, `Label`, `Link` + glyph-accurate inline `StyledTextRun` links & `.textSelection(.enabled)`, `ProgressView`, Form-adaptive controls (`FormStyle` & `ControlSize`), global outset keyboard focus rings, `.cursor(_:)`, style protocols via `@Environment`, `NavigationStack`, resizable point-constrained `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, `Table` |
+| **Presentations & Interaction** | Auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, tokenized `.searchable(text:tokens:)`, `.toolbar`, composable `Gesture` (`Tap`, `LongPress`, `Drag`, `Magnify`, `Rotate`), `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, trackpad & pointer `.swipeActions` |
 | **Graphics, Text, & Motion** | 128-byte SDF uber-shader, `SerenaMetal` (MSL) + `wgpu-native` (Vulkan/D3D12) + `SerenaRef` CPU oracle (`maxChannelDelta <= 1`), multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, `Material`/`.glassEffect`, Bézier `Path` + `Canvas`, `AsyncImage`, `TimelineView`, pure-Swift `.ttf`/`.otf` (CFF/CFF2)/`.ttc`/`.otc` + variable fonts (`fvar`/`gvar`/`HVAR`) + color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`) + lazy `@concurrent` `SystemFontCatalog` + bundled Inter & JetBrains Mono, optical-weight vector symbol engine + curated ISC Lucide starter pack (325 symbols, 565 SF Symbol & Lucide aliases) + pluggable `SymbolPack`, `withAnimation` & 120 Hz `MotionScene` |
 | **Developer Kit (`SerenaKit`)** | `CodeView` (syntax tokenizer), `SplitDiffView`, streaming `MarkdownView`, `VirtualizedTable`, `TreeView`, `Tabs`, `SplitPane`, `Accordion`, `ToastStack`, `DropdownMenu`, `Card`, `Badge`, `IconGlyphView` |
 | **Tooling, Packaging, & MCP** | `serena init`, `serena dev` (hot reload), `serena package` (macOS `.app`/`.dmg` + `.icns`/`codesign`, Linux `.tar.gz`/`.AppImage`, Windows `portable-win`), `serena mcp` (stdio Model Context Protocol server), `ToolingApp`, `HeadlessSession`, `SerenaInspector` UDS/TCP JSON-RPC |
@@ -166,10 +171,14 @@ swift build
 SERENA_REQUIRE_GPU=1 swift test
 
 # Launch live desktop sample apps
+swift run serena-mail --window
+swift run serena-settings --window
 swift run serena-studio --window --live-git
 swift run serena-showcase --window --inspector-sock /tmp/serena.sock
 
 # Headless agent capture (works on macOS, Linux, and CI without a display)
+swift run serena-mail --scene inbox-dark --theme dark --size 1280x800 --snap /tmp/mail.png --settle
+swift run serena-settings --scene appearance-light --theme light --size 980x720 --snap /tmp/settings.png --settle
 swift run serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
 swift run serena-showcase --scene primitives --snap /tmp/showcase.png --settle
 
@@ -206,7 +215,7 @@ swift build --disable-default-traits --target SerenaUI
 - **[`Sources/Serena/Serena.docc/TypographyAndSymbols.md`](Sources/Serena/Serena.docc/TypographyAndSymbols.md)** — Pure-Swift OpenType/variable fonts, color emoji, lazy system font discovery, optical-weight vector symbols, and `SymbolPack` guide.
 - **[`docs/building-and-packaging.md`](docs/building-and-packaging.md)** — SwiftPM traits, cross-platform compilation, and standalone app distribution (`swift package serena`).
 - **[`research/13-cross-framework-benchmark-plan.md`](research/13-cross-framework-benchmark-plan.md)** — Serena vs. Rune vs. SwiftUI benchmark methodology, raw data, and analysis.
-- **[`research/README.md`](research/README.md)** — All 14 architecture specifications and empirical verification spikes.
+- **[`research/README.md`](research/README.md)** — All 18 architecture specifications and empirical verification spikes.
 - **[`CHANGELOG.md`](CHANGELOG.md)** — Release history and recent additions.
 - **[`AGENTS.md`](AGENTS.md)** — Engineering invariants and agent orchestration workflow.
 

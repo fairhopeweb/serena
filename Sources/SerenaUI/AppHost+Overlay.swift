@@ -28,9 +28,13 @@ extension LoweringSession {
     Self.applyTextOverlay(overlay, to: &updated.descriptor)
     Self.applySemanticOverlay(overlay, to: &updated)
     Self.applyActionOverlay(overlay, to: &updated)
+    if overlay.assigned.contains(.focusEffectDisabled) {
+      updated.focusEffectDisabledOverride = overlay.focusEffectDisabled
+    }
     if !environment.isEnabled {
       Self.enforceEnvironmentDisabled(on: &updated)
     }
+    applyDefaultFocusRing(to: &updated)
     return [updated]
   }
 
@@ -257,6 +261,7 @@ extension LoweringSession {
       || f.contains(.onKeyDown) || f.contains(.onIncrement) || f.contains(.onDecrement)
       || f.contains(.gestures) || f.contains(.keyboardShortcut)
       || f.contains(.draggable) || f.contains(.dropDestination)
+      || f.contains(.isWindowDragRegion) || f.contains(.cursorStyle)
     if touchesAction {
       var record =
         updated.action
@@ -279,6 +284,8 @@ extension LoweringSession {
       if f.contains(.keyboardShortcut) { record.keyboardShortcut = overlay.keyboardShortcut }
       if f.contains(.draggable) { record.draggable = overlay.draggable }
       if f.contains(.dropDestination) { record.dropDestination = overlay.dropDestination }
+      if f.contains(.isWindowDragRegion) { record.isWindowDragRegion = overlay.isWindowDragRegion }
+      if f.contains(.cursorStyle) { record.cursorStyle = overlay.cursorStyle }
       record.disabled = updated.semantic.states.contains(.disabled)
       record.key = updated.semantic.key ?? updated.descriptor.key
       let hasActiveBehavior =
@@ -288,6 +295,7 @@ extension LoweringSession {
         || record.textFieldBinding != nil || record.onVirtualScroll != nil
         || !record.gestures.isEmpty || record.keyboardShortcut != nil
         || record.draggable != nil || record.dropDestination != nil || record.reorderItem != nil
+        || record.isWindowDragRegion || record.cursorStyle != nil
       updated.action = hasActiveBehavior ? record : nil
     }
     synchronizeSupportedActions(for: &updated)

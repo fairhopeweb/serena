@@ -194,6 +194,24 @@ extension SerenaAppHost {
     {
       activeScrollGestureNodeID = nil
     }
+    if let captured = activeSwipeScrollNodeID,
+      !liveNodeIDs.contains(captured) || actionsByNodeID[captured]?.onScrollSwipe == nil
+        || actionsByNodeID[captured]?.disabled == true
+    {
+      activeSwipeScrollNodeID = nil
+    }
+    if let owner = activeSwipePointerOwnerID,
+      !liveNodeIDs.contains(owner) || actionsByNodeID[owner]?.onSwipePointer == nil
+        || actionsByNodeID[owner]?.disabled == true
+    {
+      activeSwipePointerOwnerID = nil
+    }
+    if !activeSwipePointerCandidates.isEmpty {
+      activeSwipePointerCandidates = activeSwipePointerCandidates.filter { id in
+        liveNodeIDs.contains(id) && actionsByNodeID[id]?.onSwipePointer != nil
+          && actionsByNodeID[id]?.disabled != true
+      }
+    }
     lastVirtualSyncTargetByNodeID = lastVirtualSyncTargetByNodeID.filter { nodeID, target in
       guard liveNodeIDs.contains(nodeID),
         let record = actionsByNodeID[nodeID],

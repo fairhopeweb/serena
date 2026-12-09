@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 package import SerenaHost
-internal import SerenaLayout
+package import SerenaLayout
 internal import SerenaRuntime
 
 // MARK: - Scoped & Fallback Recognizers
@@ -67,6 +67,8 @@ package final class ActionInteractionExtras {
   internal var textLinkRanges: [TextLinkRange]
   package var isWindowDragRegion: Bool
   package var cursorStyle: CursorStyle?
+  internal var onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)?
+  internal var onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)?
 
   package init(
     gestures: [GestureAttachment] = [],
@@ -77,7 +79,9 @@ package final class ActionInteractionExtras {
     isTextSelectable: Bool = false,
     textLinkRanges: [TextLinkRange] = [],
     isWindowDragRegion: Bool = false,
-    cursorStyle: CursorStyle? = nil
+    cursorStyle: CursorStyle? = nil,
+    onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)? = nil,
+    onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)? = nil
   ) {
     self.gestures = gestures
     self.keyboardShortcut = keyboardShortcut
@@ -88,6 +92,8 @@ package final class ActionInteractionExtras {
     self.textLinkRanges = textLinkRanges
     self.isWindowDragRegion = isWindowDragRegion
     self.cursorStyle = cursorStyle
+    self.onScrollSwipe = onScrollSwipe
+    self.onSwipePointer = onSwipePointer
   }
 
   package func copy() -> ActionInteractionExtras {
@@ -100,7 +106,9 @@ package final class ActionInteractionExtras {
       isTextSelectable: isTextSelectable,
       textLinkRanges: textLinkRanges,
       isWindowDragRegion: isWindowDragRegion,
-      cursorStyle: cursorStyle
+      cursorStyle: cursorStyle,
+      onScrollSwipe: onScrollSwipe,
+      onSwipePointer: onSwipePointer
     )
   }
 }
@@ -114,6 +122,7 @@ internal final class LoweredNodeExtras {
   var gridRow: CollectedGridRow?
   var gridCell: GridCellMetadata?
   var alignmentGuides: AlignmentGuideSpec?
+  var listRowStyle: ListRowStyleSpec?
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
@@ -124,6 +133,7 @@ internal final class LoweredNodeExtras {
     clone.gridRow = gridRow
     clone.gridCell = gridCell
     clone.alignmentGuides = alignmentGuides
+    clone.listRowStyle = listRowStyle
     return clone
   }
 }

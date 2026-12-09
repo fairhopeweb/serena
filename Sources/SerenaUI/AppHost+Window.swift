@@ -339,6 +339,10 @@ extension SerenaAppHost {
     if isZeroDeltaIgnorable {
       return
     }
+    if await handleSwipeScrollIfNeeded(scroll) {
+      needsPresent = true
+      return
+    }
     guard let targetNodeID = await resolveScrollTarget(for: scroll, at: timestamp),
       let record = actionsByNodeID[targetNodeID],
       record.scrollEnabled

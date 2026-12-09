@@ -453,4 +453,9 @@ extension StylePatch {
     get { storage.cursorStyle }
     set { ensureUnique().cursorStyle = newValue }
   }
+
+  package var focusEffectDisabled: Bool {
+    get { storage.focusEffectDisabled }
+    set { ensureUnique().focusEffectDisabled = newValue }
+  }
 }

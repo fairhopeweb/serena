@@ -474,6 +474,7 @@ extension LazyStackHelpers {
       if let bucket {
         bucket.retainedControllers.removeValue(forKey: id)
         bucket.selectionCursors.removeValue(forKey: id)
+        bucket.autoMeasureLists.removeValue(forKey: id)
         ScrollRuntimeCoordinator.unregister(in: bucket, id: id)
       }
       registry?.unregisterResolver(key: id)

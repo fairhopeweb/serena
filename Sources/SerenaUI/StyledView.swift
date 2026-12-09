@@ -91,6 +91,7 @@ public struct StyledView: PrimitiveView, ViewLowerable {
         && session.environment.containerCornerStyle.radii != .zero)
     let needsEnv =
       (f.contains(.disabled) && effective.disabled)
+      || f.contains(.focusEffectDisabled)
       || !f.isDisjoint(with: .textEnvironmentGroup)
       || needsCornerEnv
     if !wrapFrame && !needsEnv {

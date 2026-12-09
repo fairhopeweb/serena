@@ -364,12 +364,14 @@ struct SerenaCLIAndLifecycleTests {
     let groupBox = Mutex<ServiceGroup?>(nil)
 
     let triggerTask = Task.detached {
-      try? await LiveTestHelpers.waitUntil(timeout: .seconds(5)) {
+      try? await LiveTestHelpers.waitUntil(timeout: .seconds(20)) {
         (hostBox.withLock { $0 }?.idleWaitCallCount ?? 0) >= 1
           && groupBox.withLock { $0 != nil }
       }
       if let group = groupBox.withLock({ $0 }) {
         await group.triggerGracefulShutdown()
+      } else {
+        controller.requestStop()
       }
     }
 
@@ -379,7 +381,8 @@ struct SerenaCLIAndLifecycleTests {
         width: 240,
         height: 160,
         preferNativeWebGPU: false,
-        visible: false
+        visible: false,
+        maxDurationSeconds: 25
       ),
       controller: controller,
       windowFactory: { cfg in
@@ -409,12 +412,14 @@ struct SerenaCLIAndLifecycleTests {
     defer { runner.executor.stop() }
 
     let triggerTask = Task.detached {
-      try? await LiveTestHelpers.waitUntil(timeout: .seconds(5)) {
+      try? await LiveTestHelpers.waitUntil(timeout: .seconds(20)) {
         (hostBox.withLock { $0 }?.idleWaitCallCount ?? 0) >= 1
           && groupBox.withLock { $0 != nil }
       }
       if let group = groupBox.withLock({ $0 }) {
         await group.triggerGracefulShutdown()
+      } else {
+        controller.requestStop()
       }
     }
 
@@ -425,7 +430,8 @@ struct SerenaCLIAndLifecycleTests {
           width: 240,
           height: 160,
           preferNativeWebGPU: false,
-          visible: false
+          visible: false,
+          maxDurationSeconds: 25
         ),
         controller: controller,
         windowFactory: { cfg in

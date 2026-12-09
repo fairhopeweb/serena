@@ -10,9 +10,10 @@ public typealias SerenaTheme = Theme
 /// Semantic sizing tier for controls and chrome read via `@Environment(\.controlSize)`.
 @frozen
 public enum ControlSize: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
-  case small = 0
-  case regular = 1
-  case large = 2
+  case mini = 0
+  case small = 1
+  case regular = 2
+  case large = 3
 }
 
 /// Extensible typed key for values propagated through `EnvironmentValues` during lowering.

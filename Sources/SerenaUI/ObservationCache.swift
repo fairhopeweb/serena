@@ -366,6 +366,16 @@ package struct ActionRecord {
     set { ensureExtras().cursorStyle = newValue }
   }
 
+  internal var onScrollSwipe: (@AppActor (ScrollEvent, LayoutRect) -> Bool)? {
+    get { interactionExtras?.onScrollSwipe }
+    set { ensureExtras().onScrollSwipe = newValue }
+  }
+
+  internal var onSwipePointer: (@AppActor (PointerEvent, LayoutRect) -> Bool)? {
+    get { interactionExtras?.onSwipePointer }
+    set { ensureExtras().onSwipePointer = newValue }
+  }
+
   private mutating func ensureExtras() -> ActionInteractionExtras {
     if var existing = interactionExtras {
       if !isKnownUniquelyReferenced(&existing) {

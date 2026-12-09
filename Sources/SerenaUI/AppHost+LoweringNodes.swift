@@ -180,6 +180,26 @@ extension LoweringSession {
     if !node.semantic.supportedActions.contains(.blur) {
       node.semantic.supportedActions.append(.blur)
     }
+    applyDefaultFocusRing(to: &node)
+  }
+
+  internal func applyDefaultFocusRing(to node: inout LoweredNode) {
+    let isDisabled = node.semantic.states.contains(.disabled)
+    let isFocusable = node.semantic.states.contains(.focusable)
+    let isFocused = focusedNodeID == node.semantic.id
+    let effectDisabled = node.focusEffectDisabledOverride ?? environment.isFocusEffectDisabled
+    if isFocusable && !isDisabled && isFocused && !effectDisabled {
+      if node.descriptor.visual.focusRingColor.alpha <= 0
+        || node.descriptor.visual.focusRingWidth <= 0
+      {
+        node.descriptor.visual.focusRingColor = environment.theme.palette.focusRing
+        node.descriptor.visual.focusRingWidth = 2.5
+        node.descriptor.visual.focusRingOutset = 2.0
+      }
+    } else if effectDisabled || isDisabled || !isFocused || !isFocusable {
+      node.descriptor.visual.focusRingColor = .clear
+      node.descriptor.visual.focusRingWidth = 0
+    }
   }
 
   internal static func resolveSemantics(

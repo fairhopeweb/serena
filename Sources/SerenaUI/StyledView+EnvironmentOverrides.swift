@@ -4,6 +4,7 @@ internal import SerenaText
 
 internal final class StyledViewEnvironmentOverrides {
   let disables: Bool
+  let focusEffectDisabled: (set: Bool, value: Bool)
   let foregroundStyle: (set: Bool, value: AnyShapeStyle?)
   let secondaryForegroundStyle: (set: Bool, value: AnyShapeStyle?)
   let tertiaryForegroundStyle: (set: Bool, value: AnyShapeStyle?)
@@ -32,6 +33,7 @@ internal final class StyledViewEnvironmentOverrides {
   ) {
     let f = patch.assigned
     self.disables = disablesSubtree
+    self.focusEffectDisabled = (f.contains(.focusEffectDisabled), patch.focusEffectDisabled)
     self.foregroundStyle = (f.contains(.foregroundStyle), patch.foregroundStyle)
     self.secondaryForegroundStyle = (
       f.contains(.secondaryForegroundStyle), patch.secondaryForegroundStyle
@@ -74,6 +76,10 @@ internal final class StyledViewEnvironmentOverrides {
     if disables {
       env.isEnabled = false
       shadowed?.append(.isEnabled)
+    }
+    if focusEffectDisabled.set {
+      let keys = env.setTrackingKeys(\.isFocusEffectDisabled, to: focusEffectDisabled.value)
+      shadowed?.append(contentsOf: keys)
     }
     if foregroundStyle.set {
       env.foregroundStyle = foregroundStyle.value

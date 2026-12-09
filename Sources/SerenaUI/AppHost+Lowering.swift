@@ -484,11 +484,15 @@ extension LoweringSession {
       semantic: semantic,
       action: actionRecord,
       explicitlyUnfocusable: explicitlyUnfocusable,
+      focusEffectDisabledOverride: effectivePatch.assigned.contains(.focusEffectDisabled)
+        ? effectivePatch.focusEffectDisabled
+        : nil,
       children: children
     )
     if let priority = effectivePatch.layoutPriority, priority.isFinite {
       node.layoutPriority = Double(priority)
     }
+    applyDefaultFocusRing(to: &node)
     return node
   }
 

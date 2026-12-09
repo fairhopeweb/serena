@@ -80,6 +80,7 @@ internal final class StylePatchStorage {
   internal var layoutPriority: Float?
   internal var isWindowDragRegion = false
   internal var cursorStyle: CursorStyle?
+  internal var focusEffectDisabled = false
 
   /// Creates an independent shallow clone of all fields for Copy-on-Write mutation.
   internal func copy() -> StylePatchStorage {
@@ -150,6 +151,7 @@ internal final class StylePatchStorage {
     clone.layoutPriority = layoutPriority
     clone.isWindowDragRegion = isWindowDragRegion
     clone.cursorStyle = cursorStyle
+    clone.focusEffectDisabled = focusEffectDisabled
     return clone
   }
 
@@ -315,6 +317,7 @@ internal final class StylePatchStorage {
     if f.contains(.dropDestination) { dropDestination = o.dropDestination }
     if f.contains(.isWindowDragRegion) { isWindowDragRegion = o.isWindowDragRegion }
     if f.contains(.cursorStyle) { cursorStyle = o.cursorStyle }
+    if f.contains(.focusEffectDisabled) { focusEffectDisabled = o.focusEffectDisabled }
   }
 }
 
@@ -456,5 +459,6 @@ extension StylePatchStorage {
     if dropDestination != nil { f.insert(.dropDestination) }
     if isWindowDragRegion { f.insert(.isWindowDragRegion) }
     if cursorStyle != nil { f.insert(.cursorStyle) }
+    if focusEffectDisabled { f.insert(.focusEffectDisabled) }
   }
 }

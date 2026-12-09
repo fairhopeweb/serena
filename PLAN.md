@@ -425,5 +425,19 @@ Detailed technical specification lives in [`research/14-system-fonts-and-vector-
 - **Phase 29 — Vector Symbol Engine:** Optical weight stroke scaling and multi-layer tinting in `SVGRasterizer`, `SymbolIcon` / `SymbolPack` / `@Environment(\.symbolCatalog)`, `.imageScale`, `.symbolRenderingMode`, `.symbolVariant`, multi-style `.foregroundStyle`, `Image(svg:)`, and lazy HiDPI-aware `Image(systemName:)` atlas caching.
 - **Phase 30 — Curated Lucide Starter Pack & Showcase:** Reproducible ISC-licensed 325-symbol Lucide `1.89.0` starter pack (44.82 KB compact vector data, 565 SF Symbol & Lucide name aliases), 100% icon rasterization test gate, Typography & Symbols showcase scene, and DocC/`README.md` updates.
 
+---
+
+### Phases 31–34 — Layout Engine Spec Parity, Desktop Window Chrome, & Flagship Reference Replicas (`SerenaLayout`, `SerenaText`, `SerenaHost`, `SerenaMetal`, `SerenaRuntime`, `SerenaUI`, `Examples/`)
+
+**Status:** Built & Verified.
+
+Detailed technical specification lives in [`research/15-layout-engine-and-desktop-app-fidelity-audit.md`](research/15-layout-engine-and-desktop-app-fidelity-audit.md):
+
+- **Phase 31 — `SerenaLayout` Spec Parity & Cache Hardening:** `AvailableSpace`, 9-slot second-chance `MeasureCacheRing`, text baselines (`firstBaseline`/`lastBaseline`), complete Flexbox (`flexBasis`, `alignContent`, reverse directions, `margin: auto`, `min-width: auto`, CSS Sizing 4 two-way `aspectRatio`), CSS Grid (`justifyItems`/`justifySelf`, `minmax()`, `fit-content()`, `repeat(auto-fill/auto-fit)`, explicit line placement), and full `LayoutDirection` RTL mirroring.
+- **Phase 32 — SwiftUI Layout Protocol Integration, Selection, & Links:** True unconstrained `.fixedSize`, two-pass `.layoutPriority(_:)`, union-of-children `ZStack`, `ViewDimensions` + `.alignmentGuide` + real `.firstTextBaseline`/`.lastTextBaseline`, zero-retry single-pass `CustomLayout`/`ViewThatFits`/`DeclarativeGrid` inside `LayoutStore`, U+2026 `…` `.truncationMode`, `.minimumScaleFactor`, `.baselineOffset`, `.safeAreaInset`/`.ignoresSafeArea`/`.containerRelativeFrame`/`.contentMargins`, read-only `.textSelection(.enabled)` across paragraphs, and glyph-accurate inline clickable links (`StyledTextRun` / `LinkAttribute`).
+- **Phase 33 — Unified Desktop Window Chrome, Cursors, & Tear-Free Live Resize:** `TitlebarStyle` (`.standard`/`.unified`/`.hiddenTitleBar`), `.windowStyle`/`.windowToolbarStyle`/`.windowMinSize`/`.windowMaxSize`/`.windowAutoOpen`, macOS traffic-light `safeAreaInsets`, `.windowDragRegion()` (`SDL_SetWindowHitTest`), `@Environment(\.openWindow)` runtime secondary windows, `.cursor(_:)` / `.pointerStyle(_:)` with extended resize/grab cursors, and macOS `SDL_AddEventWatch` + `CAMetalLayer.presentsWithTransaction` tear-free live resize.
+- **Phase 34 — Flagship Desktop Controls & Reference Replicas (`serena-mail` & `serena-settings`):** Point-constrained draggable `NavigationSplitView` (`showsHeaderBar: false`, 1 pt dividers with 8 pt hit slop + `.colResize`), portal-routed `Picker(.menu)` with typeahead and outside-click dismiss, `LabeledContent`, `FormStyle`, `ListStyle` (`.sidebar`/`.inset`/`.insetGrouped`/`.plain`), `.listRowSeparator*`/`.listRowInsets`/`.listRowBackground`, Form-adaptive `Toggle`/`Slider`/`Stepper`/`Picker`, global outset focus rings across all focusable controls, auto-measured variable-height `List`, trackpad `.swipeActions`, tokenized `.searchable(text:tokens:)`, animated `DisclosureGroup`, and verified Mimestream-grade `Examples/SerenaMail/` (`serena-mail`) + macOS System Settings `Examples/SerenaSettings/` (`serena-settings`) reference apps.
+
+
 
 

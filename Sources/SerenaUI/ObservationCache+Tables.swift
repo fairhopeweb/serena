@@ -17,6 +17,9 @@ internal struct LoweredNode {
   var explicitlyUnfocusable = false {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
   }
+  var focusEffectDisabledOverride: Bool? = nil {
+    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
+  }
   var focusRegistrations: [FocusBindingRegistration] = [] {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
   }
@@ -53,6 +56,11 @@ internal struct LoweredNode {
   var reorderContainer: ReorderContainerSpec? {
     get { extras?.reorderContainer }
     set { ensureExtras().reorderContainer = newValue }
+  }
+
+  var listRowStyle: ListRowStyleSpec? {
+    get { extras?.listRowStyle }
+    set { ensureExtras().listRowStyle = newValue }
   }
 
   internal mutating func ensureExtras() -> LoweredNodeExtras {

@@ -5,93 +5,6 @@ internal import SerenaLayout
 private import SerenaMotion
 internal import SerenaRuntime
 
-// MARK: - Declarative List Selection Bridge
-
-internal struct DeclarativeListSelectionBridge {
-  let isSelected: @AppActor (AnyHashable?, String?) -> Bool
-  let handlePointer: @AppActor (PointerEvent, AnyHashable?, String?) -> Void
-
-  @AppActor
-  internal static func single<Selection: Hashable & Sendable>(
-    _ binding: Binding<Selection?>
-  ) -> Self {
-    let resolve: (AnyHashable?, String?) -> Selection? = { tag, key in
-      if let typed = tag?.base as? Selection { return typed }
-      if Selection.self == String.self, let key { return key as? Selection }
-      return nil
-    }
-    return Self(
-      isSelected: { tag, key in
-        guard let candidate = resolve(tag, key) else { return false }
-        return binding.wrappedValue == candidate
-      },
-      handlePointer: { event, tag, key in
-        guard event.phase == .down, (event.button ?? .primary) == .primary,
-          let candidate = resolve(tag, key)
-        else { return }
-        binding.wrappedValue = candidate
-      }
-    )
-  }
-
-  @AppActor
-  internal static func multi<Selection: Hashable & Sendable>(
-    _ binding: Binding<Set<Selection>>
-  ) -> Self {
-    let resolve: (AnyHashable?, String?) -> Selection? = { tag, key in
-      if let typed = tag?.base as? Selection { return typed }
-      if Selection.self == String.self, let key { return key as? Selection }
-      return nil
-    }
-    return Self(
-      isSelected: { tag, key in
-        guard let candidate = resolve(tag, key) else { return false }
-        return binding.wrappedValue.contains(candidate)
-      },
-      handlePointer: { event, tag, key in
-        guard event.phase == .down, (event.button ?? .primary) == .primary,
-          let candidate = resolve(tag, key)
-        else { return }
-        let isCmd =
-          (event.modifiers.contains(.meta) || event.modifiers.contains(.control))
-          && !event.modifiers.contains(.alt)
-        if isCmd {
-          var next = binding.wrappedValue
-          if next.contains(candidate) { next.remove(candidate) } else { next.insert(candidate) }
-          binding.wrappedValue = next
-        } else {
-          binding.wrappedValue = [candidate]
-        }
-      }
-    )
-  }
-
-  @AppActor
-  internal func decorateRow(_ node: inout LoweredNode, theme: Theme) {
-    let tag = node.selectionTag
-    let key = node.descriptor.key
-    guard tag != nil || key != nil else { return }
-    if isSelected(tag, key) {
-      node.semantic.states.insert(.selected)
-      if node.descriptor.visual.background == .clear {
-        node.descriptor.visual.background = theme.palette.selection
-      }
-    }
-    let handler = handlePointer
-    let d = node.descriptor
-    let dis = node.semantic.states.contains(.disabled)
-    var rec =
-      node.action
-      ?? ActionRecord(nodeID: d.id, key: d.key, disabled: dis, scrollEnabled: d.scrollEnabled)
-    let prev = rec.onPointer
-    rec.onPointer = { event, target in
-      handler(event, tag, key)
-      prev?(event, target)
-    }
-    node.action = rec
-  }
-}
-
 // MARK: - Declarative List & Lazy Container Lowering
 
 @AppActor
@@ -103,22 +16,12 @@ internal enum DeclarativeListHelpers {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let listStyle = session.environment.listStyle
     let effectiveAxis = session.environment[ScrollGestureAxisLockKey.self] ?? .vertical
-    var base = StylePatch(
-      layout: CompactStyle(display: .flex, direction: .column),
-      visual: NodeVisual(clipToBounds: true),
-      scrollEnabled: true,
-      scrollAxisLock: effectiveAxis,
-      role: .list
+    var merged = buildDeclarativeListPatch(
+      listStyle: listStyle, effectiveAxis: effectiveAxis, hasSelection: selection != nil,
+      overlayPatch: overlayPatch, session: session
     )
-    if selection != nil { base.focusable = true }
-    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let edgeConfig = session.environment[ScrollEdgeEffectConfigKey.self]
-    if edgeConfig.hasExplicitOverride {
-      merged.visual.clipFade = edgeConfig.resolvedClipFade(over: merged.visual.clipFade)
-      merged.assigned.insert(.clipFade)
-    }
-    session.environment[ContentMarginsEnvironmentKey.self].applyContentPadding(to: &merged)
     let np = session.resolvePath(path, key: merged.id)
     let id = np.nodeID
     let bucket = session.scrollHost
@@ -145,8 +48,10 @@ internal enum DeclarativeListHelpers {
         }
       }
     }
+    var selectableRows: [DeclarativeSelectableRow] = []
     var kids = styleDeclarativeListRows(
-      rawKids, selection: selection, containerPath: np, session: session
+      rawKids, selection: selection, listID: id, bucket: bucket,
+      listStyle: listStyle, containerPath: np, selectableRows: &selectableRows, session: &session
     )
     ScrollLayoutHelpers.preventScrollAxisShrink(in: &kids, axisLock: effectiveAxis)
     if effectiveAxis != .horizontal {
@@ -157,9 +62,71 @@ internal enum DeclarativeListHelpers {
     if session.isCommit && !hasOuterObserver {
       ScrollRuntimeCoordinator.pruneObservers(in: bucket, for: id, keeping: [])
     }
+    return [
+      finishDeclarativeListNode(
+        path: np, patch: &merged, children: kids, selection: selection,
+        selectableRows: selectableRows, bucket: bucket, session: session
+      )
+    ]
+  }
+
+  private static func buildDeclarativeListPatch(
+    listStyle: ListStyle,
+    effectiveAxis: ScrollAxisLock,
+    hasSelection: Bool,
+    overlayPatch: StylePatch?,
+    session: LoweringSession
+  ) -> StylePatch {
+    var base = StylePatch(
+      layout: CompactStyle(display: .flex, direction: .column),
+      visual: NodeVisual(clipToBounds: true),
+      scrollEnabled: true,
+      scrollAxisLock: effectiveAxis,
+      role: .list
+    )
+    applyListContainerStyle(listStyle, theme: session.environment.theme, to: &base)
+    if hasSelection { base.focusable = true }
+    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let edgeConfig = session.environment[ScrollEdgeEffectConfigKey.self]
+    if edgeConfig.hasExplicitOverride {
+      merged.visual.clipFade = edgeConfig.resolvedClipFade(over: merged.visual.clipFade)
+      merged.assigned.insert(.clipFade)
+    }
+    session.environment[ContentMarginsEnvironmentKey.self].applyContentPadding(to: &merged)
+    return merged
+  }
+
+  private static func finishDeclarativeListNode(
+    path np: StructuralPath,
+    patch merged: inout StylePatch,
+    children kids: [LoweredNode],
+    selection: DeclarativeListSelectionBridge?,
+    selectableRows: [DeclarativeSelectableRow],
+    bucket: ScrollHostBucket,
+    session: LoweringSession
+  ) -> LoweredNode {
+    let id = np.nodeID
+    if let selection, !selectableRows.isEmpty {
+      let prevKeyDown = merged.onKeyDown
+      let capturedRows = selectableRows
+      merged.onKeyDown = { [weak bucket] event in
+        if let bucket, selection.handleKeyDown(event, capturedRows, id, bucket) {
+          return true
+        }
+        return prevKeyDown?(event) ?? false
+      }
+      merged.assigned.insert(.onKeyDown)
+    }
     var node = session.makeContainerNode(
       path: np, patch: merged, provenance: SourceProvenance(), children: kids
     )
+    if selection != nil {
+      var lc = node.lifecycle ?? NodeLifecycleSpec()
+      lc.onDisappearHandlers.append { [weak bucket] in
+        bucket?.selectionCursors.removeValue(forKey: id)
+      }
+      node.lifecycle = lc
+    }
     let cfg = ScrollLayoutHelpers.NodeConfig(
       position: session.environment[ScrollPositionBindingKey.self],
       updatePosition: true,
@@ -169,14 +136,43 @@ internal enum DeclarativeListHelpers {
       handled: true
     )
     ScrollLayoutHelpers.configure(&node, cfg, session: session)
-    return [node]
+    return node
+  }
+
+  private static func applyListContainerStyle(
+    _ style: ListStyle,
+    theme: Theme,
+    to patch: inout StylePatch
+  ) {
+    switch style {
+    case .automatic, .plain:
+      break
+    case .inset:
+      patch.layout.padding = EdgeInsets(
+        top: theme.spacing.xs, leading: theme.spacing.sm,
+        bottom: theme.spacing.xs, trailing: theme.spacing.sm
+      )
+    case .insetGrouped:
+      patch.layout.padding = EdgeInsets(
+        top: theme.spacing.sm, leading: theme.spacing.md,
+        bottom: theme.spacing.sm, trailing: theme.spacing.md
+      )
+      patch.visual.background = theme.palette.canvas
+    case .sidebar:
+      patch.layout.padding = EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+      patch.layout.rowGap = 2
+    }
   }
 
   private static func styleDeclarativeListRows(
     _ rawKids: [LoweredNode],
     selection: DeclarativeListSelectionBridge?,
+    listID: NodeID,
+    bucket: ScrollHostBucket,
+    listStyle: ListStyle,
     containerPath: StructuralPath,
-    session: LoweringSession
+    selectableRows: inout [DeclarativeSelectableRow],
+    session: inout LoweringSession
   ) -> [LoweredNode] {
     let theme = session.environment.theme
     let isRow: (LoweredNode) -> Bool = { n in
@@ -185,64 +181,116 @@ internal enum DeclarativeListHelpers {
         && n.semantic.role != .separator
     }
     let rowTotal = rawKids.reduce(0) { $0 + (isRow($1) ? 1 : 0) }
+    let selectableIndexByRaw = Self.collectSelectableRows(
+      from: rawKids, isRow: isRow, selection: selection, into: &selectableRows
+    )
+    let defaultDivVisible = listStyle != .sidebar
+    let defaultDivColor = theme.palette.border.scaledOpacity(by: 0.4)
     var result: [LoweredNode] = []
     result.reserveCapacity(rawKids.count * 2)
     var rowIndex = 0
-    var previousWasRow = false
+    var previousRow: LoweredNode?
 
-    for raw in rawKids {
+    for (rawIdx, raw) in rawKids.enumerated() {
       var child = raw
       if isRow(child) {
-        if previousWasRow {
-          result.append(makeRowDivider(path: containerPath, index: rowIndex, session: session))
-        }
-        if child.descriptor.style.alignSelf == nil {
-          child.descriptor.style.alignSelf = .stretch
-        }
-        if child.descriptor.style.padding == .zero {
-          child.descriptor.style.padding = EdgeInsets(
-            top: theme.spacing.xs,
-            leading: theme.spacing.sm,
-            bottom: theme.spacing.xs,
-            trailing: theme.spacing.sm
+        if let prev = previousRow,
+          ListRowChromeHelpers.shouldShowSeparator(
+            between: prev, and: child, defaultVisible: defaultDivVisible
+          )
+        {
+          let divPath = containerPath.child(tag: 0x29, value: UInt64(bitPattern: Int64(rowIndex)))
+          result.append(
+            ListRowChromeHelpers.makeSeparatorNode(
+              between: prev, and: child, defaultColor: defaultDivColor,
+              path: divPath, session: session
+            )
           )
         }
-        if child.semantic.role == .generic || child.semantic.role == .group
-          || child.semantic.role == .text
-        {
-          child.semantic.role = .listItem
-          child.descriptor.role = SemanticRole.listItem.jsonName
-        }
-        child.semantic.setIndex = rowIndex
-        child.semantic.setSize = rowTotal
-        selection?.decorateRow(&child, theme: theme)
+        applyRowLayoutAndRole(
+          &child, rowIndex: rowIndex, rowTotal: rowTotal, listStyle: listStyle, theme: theme
+        )
+        selection?.decorateRow(
+          &child, selectableIndex: selectableIndexByRaw[rawIdx],
+          allSelectableRows: selectableRows, listID: listID, bucket: bucket,
+          listStyle: listStyle, theme: theme
+        )
+        let decorated = ListRowChromeHelpers.applyRowBackgroundIfNeeded(
+          child,
+          path: containerPath.child(tag: 0x2A, value: UInt64(bitPattern: Int64(rowIndex))),
+          in: &session
+        )
         rowIndex += 1
-        previousWasRow = true
+        previousRow = decorated
+        result.append(decorated)
       } else {
         if child.semantic.role == .heading && child.descriptor.style.alignSelf == nil {
           child.descriptor.style.alignSelf = .stretch
         }
-        previousWasRow = false
+        previousRow = nil
+        result.append(child)
       }
-      result.append(child)
     }
     return result
   }
 
-  private static func makeRowDivider(
-    path: StructuralPath,
-    index: Int,
-    session: LoweringSession
-  ) -> LoweredNode {
-    var patch = StylePatch(role: .separator)
-    patch.layout.height = .points(1)
-    patch.layout.alignSelf = .stretch
-    patch.layout.flexShrink = 0
-    patch.visual.background = session.environment.theme.palette.border.scaledOpacity(by: 0.4)
-    let divPath = path.child(tag: 0x29, value: UInt64(bitPattern: Int64(index)))
-    return session.makeLeafNode(
-      path: divPath, patch: patch, text: nil, provenance: SourceProvenance()
-    )
+  private static func collectSelectableRows(
+    from rawKids: [LoweredNode],
+    isRow: (LoweredNode) -> Bool,
+    selection: DeclarativeListSelectionBridge?,
+    into selectableRows: inout [DeclarativeSelectableRow]
+  ) -> [Int: Int] {
+    var indexByRaw: [Int: Int] = [:]
+    guard let selection else { return indexByRaw }
+    for (idx, child) in rawKids.enumerated() where isRow(child) {
+      if !child.semantic.states.contains(.disabled),
+        selection.matchesSelectable(child.selectionTag, child.descriptor.key)
+      {
+        indexByRaw[idx] = selectableRows.count
+        selectableRows.append(
+          DeclarativeSelectableRow(tag: child.selectionTag, key: child.descriptor.key)
+        )
+      }
+    }
+    return indexByRaw
+  }
+
+  private static func applyRowLayoutAndRole(
+    _ child: inout LoweredNode,
+    rowIndex: Int,
+    rowTotal: Int,
+    listStyle: ListStyle,
+    theme: Theme
+  ) {
+    if child.descriptor.style.alignSelf == nil {
+      child.descriptor.style.alignSelf = .stretch
+    }
+    if let rowStyle = child.listRowStyle, rowStyle.hasExplicitRowInsets,
+      let customInsets = rowStyle.rowInsets
+    {
+      child.descriptor.style.padding = customInsets
+    } else if child.descriptor.style.padding == .zero {
+      child.descriptor.style.padding =
+        listStyle == .sidebar
+        ? EdgeInsets(top: 6, leading: 10, bottom: 6, trailing: 10)
+        : EdgeInsets(
+          top: theme.spacing.xs,
+          leading: theme.spacing.sm,
+          bottom: theme.spacing.xs,
+          trailing: theme.spacing.sm
+        )
+    }
+    if listStyle == .insetGrouped && child.descriptor.visual.background == .clear {
+      child.descriptor.visual.background = theme.palette.surface
+    }
+    if child.semantic.role == .generic || child.semantic.role == .group
+      || child.semantic.role == .text
+    {
+      child.semantic.role = .listItem
+      child.descriptor.role = SemanticRole.listItem.jsonName
+    }
+    child.semantic.setIndex = rowIndex
+    child.semantic.setSize = rowTotal
   }
 
   internal static func lowerDeclarativeLinearStack<Content: View>(

@@ -41,6 +41,8 @@ extension SerenaAppHost {
         _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
         markPressedSubtreeDirtyIfChanged(from: prevPressed)
         activePointerCaptureNodeID = nil
+        activeSwipeScrollNodeID = nil
+        cancelActiveSwipePointers()
         let scrollBucket = subtreeCache.scrollHost
         let previousMomentum = scrollBucket.activeMomentumScrollNodeID
         scrollBucket.activeMomentumScrollNodeID = nil
@@ -292,10 +294,14 @@ extension SerenaAppHost {
     switch pointer.phase {
     case .down:
       handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
+      handleSwipePointerDown(pointer, hits: activeHits)
       handlePointerDown(pointer, hits: activeHits)
       handlePointerCaptureDown(pointer, hits: activeHits)
     case .moved:
       handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
+      if handleSwipePointerMove(pointer, hits: result.hits) {
+        break
+      }
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: false)
       _ = DragMachine.step(
         state: &dragState,
@@ -306,10 +312,14 @@ extension SerenaAppHost {
       await handleReadOnlySelectionPointerMove(pointer, hits: activeHits)
     case .up:
       handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
+      let swiped = handleSwipePointerEnd(pointer, hits: result.hits)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
-      handlePointerUp(pointer, hits: activeHits, at: timestamp)
+      if !swiped {
+        handlePointerUp(pointer, hits: activeHits, at: timestamp)
+      }
     case .cancelled:
       handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
+      _ = handleSwipePointerEnd(pointer, hits: result.hits)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
       let prevPressed = activePressedNodeID
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)

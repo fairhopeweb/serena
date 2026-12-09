@@ -118,6 +118,23 @@ public struct NodeVisual: Sendable, Equatable {
   public var clipShapePrimitives: [CanvasPrimitive]
   public var selectionHighlightRects: [LayoutRect]
   public var selectionHighlightColor: Color
+  public var focusRingColor: Color
+  public var focusRingWidth: Float {
+    didSet {
+      let safe = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
+      if focusRingWidth != safe {
+        focusRingWidth = safe
+      }
+    }
+  }
+  public var focusRingOutset: Float {
+    didSet {
+      let safe = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
+      if focusRingOutset != safe {
+        focusRingOutset = safe
+      }
+    }
+  }
 
   public static let empty = Self()
 
@@ -153,7 +170,10 @@ public struct NodeVisual: Sendable, Equatable {
     rotationAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
     clipShapePrimitives: [CanvasPrimitive] = [],
     selectionHighlightRects: [LayoutRect] = [],
-    selectionHighlightColor: Color = .clear
+    selectionHighlightColor: Color = .clear,
+    focusRingColor: Color = .clear,
+    focusRingWidth: Float = 0,
+    focusRingOutset: Float = 2.0
   ) {
     self.background = background
     self.gradient = gradient
@@ -188,6 +208,9 @@ public struct NodeVisual: Sendable, Equatable {
     self.clipShapePrimitives = clipShapePrimitives
     self.selectionHighlightRects = selectionHighlightRects
     self.selectionHighlightColor = selectionHighlightColor
+    self.focusRingColor = focusRingColor
+    self.focusRingWidth = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
+    self.focusRingOutset = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
   }
 
   private static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
@@ -270,6 +293,9 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.clipShapePrimitives == rhs.clipShapePrimitives
       && lhs.selectionHighlightRects == rhs.selectionHighlightRects
       && lhs.selectionHighlightColor == rhs.selectionHighlightColor
+      && lhs.focusRingColor == rhs.focusRingColor
+      && lhs.focusRingWidth == rhs.focusRingWidth
+      && lhs.focusRingOutset == rhs.focusRingOutset
   }
 }
 

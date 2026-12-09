@@ -162,7 +162,13 @@ public struct ProgressView<Label: View>: View {
 
   @AppActor
   private func linearDeterminateBody(frac: Float, label: AnyView?) -> some View {
-    let h: Float = controlSize == .small ? 4 : (controlSize == .large ? 8 : 6)
+    let h: Float =
+      switch controlSize {
+      case .mini: 3
+      case .small: 4
+      case .regular: 6
+      case .large: 8
+      }
     let activeColor = theme.palette.accent
     return VStack(alignment: .leading, spacing: theme.spacing.xs) {
       if let label { label }
@@ -185,7 +191,13 @@ public struct ProgressView<Label: View>: View {
 
   @AppActor
   private func circularDeterminateBody(frac: Float, label: AnyView?) -> some View {
-    let d: Float = controlSize == .small ? 20 : (controlSize == .large ? 36 : 26)
+    let d: Float =
+      switch controlSize {
+      case .mini: 16
+      case .small: 20
+      case .regular: 26
+      case .large: 36
+      }
     let prims = Self.determinateRingPrimitives(
       diameter: d,
       fraction: frac,
@@ -271,7 +283,13 @@ private struct IndeterminateCircularBody: View {
 
   @AppActor
   var body: some View {
-    let d: Float = controlSize == .small ? 18 : (controlSize == .large ? 28 : 22)
+    let d: Float =
+      switch controlSize {
+      case .mini: 14
+      case .small: 18
+      case .regular: 22
+      case .large: 28
+      }
     let phase = explicitPhase ?? 0.0
     let prims = ProgressView<EmptyView>.spinnerPrimitives(
       diameter: d,
@@ -312,7 +330,13 @@ private struct IndeterminateLinearBody: View {
 
   @AppActor
   var body: some View {
-    let h: Float = controlSize == .small ? 4 : (controlSize == .large ? 8 : 6)
+    let h: Float =
+      switch controlSize {
+      case .mini: 3
+      case .small: 4
+      case .regular: 6
+      case .large: 8
+      }
     let liveOffset = slideOffset
     let liveAlpha = pulseOpacity
     let shouldAnimate = explicitPhase == nil && !reducedMotion

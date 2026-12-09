@@ -24,6 +24,7 @@ public struct Slider<Label: View, ValueLabel: View>: View {
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.controlSize) private var controlSize
+  @Environment(\.isInForm) private var isInForm
 
   public init<V: BinaryFloatingPoint & Sendable>(
     value: Binding<V>,
@@ -108,17 +109,87 @@ public struct Slider<Label: View, ValueLabel: View>: View {
     let current = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: step)
     let frac = ControlMath.fraction(for: current, in: bounds)
     liveProgress?.set(frac)
-    let trackH: Float = controlSize == .small ? 18 : (controlSize == .large ? 28 : 24)
-    let barH: Float = controlSize == .large ? 5 : 4
+    let trackH: Float =
+      switch controlSize {
+      case .mini: 16
+      case .small: 18
+      case .regular: 24
+      case .large: 28
+      }
+    let barH: Float =
+      switch controlSize {
+      case .mini: 3
+      case .small, .regular: 4
+      case .large: 5
+      }
     let thumbD = trackH * 0.72
     let activeColor = disabled ? theme.palette.foregroundSubtle : theme.palette.accent
+    let horizontalFormRow = isInForm && Label.self != EmptyView.self
 
-    return VStack(alignment: .leading, spacing: theme.spacing.xs) {
-      if Label.self != EmptyView.self {
-        labelView
-          .font(theme.typography.callout)
-          .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+    let content: AnyView
+    if horizontalFormRow {
+      let trackSection = trackWithOptionalValueLabels(
+        trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor
+      )
+      .frame(width: 180)
+      .flexShrink(0)
+      .updatingStyle { patch in
+        if !disabled { attachPointerInteraction(binding: binding, to: &patch) }
       }
+      content = AnyView(
+        HStack(alignment: .center, spacing: theme.spacing.sm) {
+          labelView
+            .foregroundStyle(disabled ? theme.palette.foregroundSubtle : theme.palette.foreground)
+          Spacer()
+          trackSection
+        }
+        .alignSelf(.stretch)
+      )
+    } else {
+      content = AnyView(
+        VStack(alignment: .leading, spacing: theme.spacing.xs) {
+          if Label.self != EmptyView.self {
+            labelView
+              .font(theme.typography.callout)
+              .foregroundStyle(
+                disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
+              )
+          }
+          trackWithOptionalValueLabels(
+            trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor
+          )
+        }
+        .frame(minWidth: 160)
+      )
+    }
+
+    return
+      content
+      .controlSemantics(
+        role: .slider,
+        label: inferredLabel,
+        value: ControlMath.formatNumber(current),
+        disabled: disabled,
+        focusable: !disabled
+      )
+      .updatingStyle { patch in
+        guard !disabled else { return }
+        if !horizontalFormRow {
+          attachPointerInteraction(binding: binding, to: &patch)
+        }
+        attachKeyboardInteractions(binding: binding, to: &patch)
+      }
+  }
+
+  @AppActor
+  private func trackWithOptionalValueLabels(
+    trackH: Float,
+    barH: Float,
+    thumbD: Float,
+    frac: Float,
+    activeColor: Color
+  ) -> some View {
+    Group {
       if ValueLabel.self != EmptyView.self {
         HStack(alignment: .center, spacing: theme.spacing.sm) {
           minimumValueLabel.font(theme.typography.caption)
@@ -132,17 +203,6 @@ public struct Slider<Label: View, ValueLabel: View>: View {
       } else {
         trackBody(trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor)
       }
-    }
-    .frame(minWidth: 160)
-    .controlSemantics(
-      role: .slider,
-      label: inferredLabel,
-      value: ControlMath.formatNumber(current),
-      disabled: disabled,
-      focusable: !disabled
-    )
-    .updatingStyle { patch in
-      if !disabled { attachInteractions(binding: binding, to: &patch) }
     }
   }
 
@@ -219,13 +279,11 @@ public struct Slider<Label: View, ValueLabel: View>: View {
   }
 
   @AppActor
-  private func attachInteractions(binding: Binding<Double>, to patch: inout StylePatch) {
+  private func attachPointerInteraction(binding: Binding<Double>, to patch: inout StylePatch) {
     let range = bounds
     let stepVal = step
     let live = liveProgress
     let editing = onEditingChanged
-    let delta = stepVal ?? ((range.upperBound - range.lowerBound) * 0.05)
-
     let publish: @AppActor (Double) -> Void = { raw in
       let next = ControlMath.clampAndSnap(raw, in: range, step: stepVal)
       binding.wrappedValue = next
@@ -254,6 +312,19 @@ public struct Slider<Label: View, ValueLabel: View>: View {
       case .entered, .exited:
         break
       }
+    }
+  }
+
+  @AppActor
+  private func attachKeyboardInteractions(binding: Binding<Double>, to patch: inout StylePatch) {
+    let range = bounds
+    let stepVal = step
+    let live = liveProgress
+    let delta = stepVal ?? ((range.upperBound - range.lowerBound) * 0.05)
+    let publish: @AppActor (Double) -> Void = { raw in
+      let next = ControlMath.clampAndSnap(raw, in: range, step: stepVal)
+      binding.wrappedValue = next
+      live?.set(ControlMath.fraction(for: next, in: range))
     }
     patch.onIncrement = {
       publish(ControlMath.clampAndSnap(binding.wrappedValue, in: range, step: stepVal) + delta)
@@ -296,7 +367,13 @@ public struct Checkbox: View {
   public var body: some View {
     let disabled = isDisabled || !isEnabled
     let checked = isOn.wrappedValue
-    let s: Float = controlSize == .small ? 16 : (controlSize == .large ? 22 : 18)
+    let s: Float =
+      switch controlSize {
+      case .mini: 14
+      case .small: 16
+      case .regular: 18
+      case .large: 22
+      }
     let fillColor: Color =
       checked
       ? (disabled ? theme.palette.foregroundSubtle : theme.palette.accent)
@@ -336,209 +413,5 @@ public struct Checkbox: View {
       focusable: !disabled,
       onPress: pressAction
     )
-  }
-}
-
-// MARK: - Stepper
-
-/// Increment/decrement control generic over `Label` and any `Strideable` value (as well as
-/// callback-driven `onIncrement`/`onDecrement` initializers).
-public struct Stepper<Label: View>: View {
-  private typealias StepEvaluation = (
-    formatted: String?,
-    canDec: Bool,
-    canInc: Bool,
-    inc: @AppActor () -> Void,
-    dec: @AppActor () -> Void
-  )
-
-  public let labelView: Label
-  private let inferredTitle: String?
-  private let evaluator: @AppActor (Bool) -> StepEvaluation
-  @Environment(\.theme) private var theme
-  @Environment(\.isEnabled) private var isEnabled
-
-  public init<V: Strideable & Sendable>(
-    _ title: String,
-    value: Binding<V>,
-    in bounds: ClosedRange<V>,
-    step: V.Stride = 1
-  ) where Label == Text, V.Stride: Sendable {
-    self.inferredTitle = title
-    self.labelView = Text(title)
-    self.evaluator = Self.makeStrideableEvaluator(value: value, bounds: bounds, step: step)
-  }
-
-  public init<V: Strideable & Sendable>(
-    value: Binding<V>,
-    in bounds: ClosedRange<V>,
-    step: V.Stride = 1,
-    @ViewBuilder label: () -> Label
-  ) where V.Stride: Sendable {
-    let built = label()
-    self.inferredTitle = (built as? Text)?.content
-    self.labelView = built
-    self.evaluator = Self.makeStrideableEvaluator(value: value, bounds: bounds, step: step)
-  }
-
-  public init(
-    onIncrement: (@AppActor () -> Void)?,
-    onDecrement: (@AppActor () -> Void)?,
-    @ViewBuilder label: () -> Label
-  ) {
-    let built = label()
-    self.inferredTitle = (built as? Text)?.content
-    self.labelView = built
-    self.evaluator = { disabled in
-      (
-        formatted: nil,
-        canDec: !disabled && onDecrement != nil,
-        canInc: !disabled && onIncrement != nil,
-        inc: { @AppActor in onIncrement?() },
-        dec: { @AppActor in onDecrement?() }
-      )
-    }
-  }
-
-  public init(
-    _ title: String,
-    onIncrement: (@AppActor () -> Void)?,
-    onDecrement: (@AppActor () -> Void)?
-  ) where Label == Text {
-    self.init(onIncrement: onIncrement, onDecrement: onDecrement) { Text(title) }
-  }
-
-  @AppActor
-  public var body: some View {
-    let disabled = !isEnabled
-    let state = evaluator(disabled)
-    return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      labelView.foregroundStyle(
-        disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
-      )
-      if let formatted = state.formatted {
-        Text(formatted)
-          .font(theme.typography.callout)
-          .foregroundStyle(
-            disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted
-          )
-      }
-      stepButton("-", enabled: state.canDec, theme: theme, action: state.dec)
-      stepButton("+", enabled: state.canInc, theme: theme, action: state.inc)
-    }
-    .controlSemantics(
-      role: .group,
-      label: inferredTitle,
-      value: state.formatted,
-      disabled: disabled,
-      focusable: !disabled
-    )
-    .updatingStyle { patch in
-      guard !disabled else { return }
-      patch.onIncrement = state.inc
-      patch.onDecrement = state.dec
-      patch.onKeyDown = { key in
-        switch key.code {
-        case .arrowUp: state.inc()
-        case .arrowDown: state.dec()
-        default: return false
-        }
-        return true
-      }
-    }
-  }
-
-  @AppActor
-  private func stepButton(
-    _ symbol: String,
-    enabled: Bool,
-    theme: Theme,
-    action: @escaping @AppActor () -> Void
-  ) -> some View {
-    Button(symbol, action: action)
-      .buttonStyle(.plain)
-      .disabled(!enabled)
-      .padding(0)
-      .frame(width: 28, height: 28)
-      .background(enabled ? theme.palette.surfaceInteractive : theme.palette.surfaceSubtle)
-      .foregroundStyle(enabled ? theme.palette.foreground : theme.palette.foregroundSubtle)
-      .border(theme.palette.border, width: 1)
-      .cornerRadius(theme.radii.sm)
-  }
-
-  private static func makeStrideableEvaluator<V: Strideable & Sendable>(
-    value: Binding<V>,
-    bounds: ClosedRange<V>,
-    step: V.Stride
-  ) -> @AppActor (Bool) -> StepEvaluation where V.Stride: Sendable {
-    if let dBinding = value as? Binding<Double>, let dBounds = bounds as? ClosedRange<Double>,
-      let dStep = step as? Double
-    {
-      let safeBounds = ControlMath.sanitizeBounds(dBounds)
-      let safeStep = ControlMath.sanitizeStep(dStep) ?? 1.0
-      return makeFloatingEvaluator(binding: dBinding, bounds: safeBounds, step: safeStep)
-    }
-    if let fBinding = value as? Binding<Float>, let fBounds = bounds as? ClosedRange<Float>,
-      let fStep = step as? Float
-    {
-      let safeBounds = ControlMath.sanitizeBounds(
-        Double(fBounds.lowerBound)...Double(fBounds.upperBound)
-      )
-      let safeStep = ControlMath.sanitizeStep(Double(fStep)) ?? 1.0
-      let proxy = Binding<Double>(
-        get: { Double(fBinding.wrappedValue) },
-        set: { fBinding.wrappedValue = Float($0) }
-      )
-      return makeFloatingEvaluator(binding: proxy, bounds: safeBounds, step: safeStep)
-    }
-    let safeStep: V.Stride = step > 0 ? step : 1
-    return { disabled in
-      let cur = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
-      let inc: @AppActor () -> Void = {
-        let v = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
-        if v.distance(to: bounds.upperBound) <= safeStep {
-          value.wrappedValue = bounds.upperBound
-        } else {
-          value.wrappedValue = v.advanced(by: safeStep)
-        }
-      }
-      let dec: @AppActor () -> Void = {
-        let v = min(max(value.wrappedValue, bounds.lowerBound), bounds.upperBound)
-        if bounds.lowerBound.distance(to: v) <= safeStep {
-          value.wrappedValue = bounds.lowerBound
-        } else {
-          value.wrappedValue = v.advanced(by: -safeStep)
-        }
-      }
-      return (
-        formatted: String(describing: cur),
-        canDec: !disabled && cur > bounds.lowerBound,
-        canInc: !disabled && cur < bounds.upperBound,
-        inc: inc,
-        dec: dec
-      )
-    }
-  }
-
-  private static func makeFloatingEvaluator(
-    binding: Binding<Double>,
-    bounds: ClosedRange<Double>,
-    step: Double
-  ) -> @AppActor (Bool) -> StepEvaluation {
-    return { disabled in
-      let cur = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: nil)
-      let eps = max(step * 1e-6, 1e-9)
-      let adjust: @AppActor (Double) -> Void = { delta in
-        let v = ControlMath.clampAndSnap(binding.wrappedValue, in: bounds, step: nil)
-        binding.wrappedValue = ControlMath.clampAndSnap(v + delta, in: bounds, step: nil)
-      }
-      return (
-        formatted: ControlMath.formatNumber(cur),
-        canDec: !disabled && cur > bounds.lowerBound + eps,
-        canInc: !disabled && cur < bounds.upperBound - eps,
-        inc: { adjust(step) },
-        dec: { adjust(-step) }
-      )
-    }
   }
 }

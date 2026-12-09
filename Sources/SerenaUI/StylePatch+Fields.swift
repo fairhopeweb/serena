@@ -203,6 +203,7 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let baselineOffset = Self(low: 0, high: 1 << 41)
   package static let isWindowDragRegion = Self(low: 0, high: 1 << 42)
   package static let cursorStyle = Self(low: 0, high: 1 << 43)
+  package static let focusEffectDisabled = Self(low: 0, high: 1 << 44)
 
   // MARK: - Barrier Conflict Groups
 

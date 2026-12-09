@@ -2,6 +2,7 @@ private import SerenaA11y
 public import SerenaCore
 private import SerenaHost
 private import SerenaLayout
+private import SerenaMotion
 public import SerenaRuntime
 private import SerenaText
 
@@ -81,6 +82,7 @@ internal enum FormSectionLayout {
     theme: Theme,
     in session: inout LoweringSession
   ) -> LoweredNode {
+    let formStyle = session.environment.formStyle
     var cardNodes = session.withContainerDepth { s in
       s.withParentStackAxis(.vertical) { inner in
         inner.lowerView(content, path: p.child(tag: 0x31, value: 1), overlayPatch: nil)
@@ -90,28 +92,34 @@ internal enum FormSectionLayout {
       &cardNodes,
       path: p,
       theme: theme,
-      session: session
+      formStyle: formStyle,
+      session: &session
     )
+    let isColumns = formStyle == .columns
     var cardPatch = StylePatch(
       layout: CompactStyle(
         display: .flex,
         direction: .column,
         alignItems: .stretch,
-        padding: EdgeInsets(
-          top: theme.spacing.sm,
-          leading: theme.spacing.md,
-          bottom: theme.spacing.sm,
-          trailing: theme.spacing.md
-        ),
-        border: .all(1),
+        padding: isColumns
+          ? EdgeInsets(top: theme.spacing.xs, leading: 0, bottom: theme.spacing.xs, trailing: 0)
+          : EdgeInsets(
+            top: theme.spacing.sm,
+            leading: theme.spacing.md,
+            bottom: theme.spacing.sm,
+            trailing: theme.spacing.md
+          ),
+        border: isColumns ? .zero : .all(1),
         rowGap: theme.spacing.sm
       ),
-      visual: NodeVisual(
-        background: theme.palette.surface,
-        borderColor: theme.palette.border,
-        borderWidth: 1,
-        cornerRadii: SIMD4(repeating: theme.radii.md)
-      ),
+      visual: isColumns
+        ? NodeVisual(background: .clear)
+        : NodeVisual(
+          background: theme.palette.surface,
+          borderColor: theme.palette.border,
+          borderWidth: 1,
+          cornerRadii: SIMD4(repeating: theme.radii.md)
+        ),
       role: .group
     )
     cardPatch.layout.alignSelf = .stretch
@@ -127,30 +135,43 @@ internal enum FormSectionLayout {
     _ rows: inout [LoweredNode],
     path: StructuralPath,
     theme: Theme,
-    session: LoweringSession
+    formStyle: FormStyle,
+    session: inout LoweringSession
   ) -> [LoweredNode] {
     var result: [LoweredNode] = []
     result.reserveCapacity(rows.count * 2)
+    let defaultDivVisible = formStyle != .columns
+    let defaultColor = theme.palette.border.scaledOpacity(by: 0.5)
+    var previousRow: LoweredNode?
     for (idx, var row) in rows.enumerated() {
-      if idx > 0 {
-        var divPatch = StylePatch(role: .separator)
-        divPatch.layout.height = .points(1)
-        divPatch.layout.alignSelf = .stretch
-        divPatch.layout.flexShrink = 0
-        divPatch.visual.background = theme.palette.border.scaledOpacity(by: 0.5)
+      if let prev = previousRow,
+        ListRowChromeHelpers.shouldShowSeparator(
+          between: prev, and: row, defaultVisible: defaultDivVisible
+        )
+      {
         result.append(
-          session.makeLeafNode(
+          ListRowChromeHelpers.makeSeparatorNode(
+            between: prev,
+            and: row,
+            defaultColor: defaultColor,
             path: path.child(tag: 0x31, value: UInt64(100 + idx)),
-            patch: divPatch,
-            text: nil,
-            provenance: SourceProvenance()
+            session: session
           )
         )
       }
       if row.descriptor.style.alignSelf == nil {
         row.descriptor.style.alignSelf = .stretch
       }
-      result.append(row)
+      if let rowStyle = row.listRowStyle, rowStyle.hasExplicitRowInsets,
+        let customInsets = rowStyle.rowInsets
+      {
+        row.descriptor.style.padding = customInsets
+      }
+      let decorated = ListRowChromeHelpers.applyRowBackgroundIfNeeded(
+        row, path: path.child(tag: 0x31, value: UInt64(300 + idx)), in: &session
+      )
+      previousRow = decorated
+      result.append(decorated)
     }
     return result
   }
@@ -245,8 +266,10 @@ public struct DisclosureGroup<Label: View, Content: View>: View {
 
     VStack(alignment: .leading, spacing: theme.spacing.xs) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
-        Image(icon: expanded ? .chevronDown : .chevronRight, size: 12)
+        Image(icon: .chevronRight, size: 12)
           .foregroundStyle(iconColor)
+          .rotationEffect(.degrees(expanded ? 90 : 0))
+          .motion(.spring(.snappy))
         labelView
           .foregroundStyle(fg)
         Spacer()
@@ -281,6 +304,8 @@ public struct DisclosureGroup<Label: View, Content: View>: View {
         }
         .padding(top: 2, leading: theme.spacing.lg, bottom: 2, trailing: 0)
         .alignSelf(.stretch)
+        .motion(.spring(.snappy))
+        .transition(.opacity)
       }
     }
     .alignSelf(.stretch)

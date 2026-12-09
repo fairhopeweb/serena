@@ -257,4 +257,12 @@ extension View {
   public func pointerStyle(_ style: CursorStyle?) -> StyledView {
     cursor(style)
   }
+
+  /// Suppresses or re-enables the default outset keyboard focus ring on this view and its subtree.
+  public func focusEffectDisabled(_ disabled: Bool = true) -> StyledView {
+    updatingStyle { patch in
+      patch.focusEffectDisabled = disabled
+      patch.assigned.insert(.focusEffectDisabled)
+    }
+  }
 }

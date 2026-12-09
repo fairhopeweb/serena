@@ -1,6 +1,6 @@
 # 15 — Layout Engine & Veteran macOS/iOS Desktop App Fidelity Audit
 
-**Status:** Research & Roadmap  
+**Status:** Built & Verified (Phases 31–34)  
 **Baseline Audited:** Serena `ba6e9e0` (`SerenaLayout`, `SerenaUI`, `SerenaHost`, `SerenaMetal`, `SerenaKit`) vs. `../rune/crates/rune-taffy/` (Taffy 0.15)  
 **Target Bar:** Pixel-perfect recreations of flagship veteran desktop apps — **Mimestream Mail** (3-pane mail client), **macOS System Settings** (sidebar + inset grouped forms + search + popovers), and **Linear / Xcode**.
 
@@ -133,3 +133,15 @@ However, **building a genuinely pixel-perfect Mimestream or macOS System Setting
 - Migrate `Picker(.menu)` onto `collectedPresentationOverlays` (`AnchorGeometry.resolve`, backdrop dismiss, keyboard typeahead); add `LabeledContent`, `FormStyle`, `ListStyle` (`.sidebar`/`.inset`/`.insetGrouped`/`.plain`), `.listRowSeparator`/`.listRowInsets`, and `isInForm`-adaptive `Toggle`/`Slider`/`Stepper`/`Picker`.
 - Add global outset focus-ring rendering for every `.focusable` control in `RenderPipeline`, wire automatic post-layout `reportMeasuredHeight` for variable-height virtualized `List`, add keyboard nav to declarative `List`, two-finger trackpad scroll to `.swipeActions`, search tokens to `.searchable`, smooth `DisclosureGroup` height/chevron transitions, and fix `.destructiveAction` in standalone `.toolbar`.
 - **Exit Gate:** Two reference apps in `Examples/` — a 3-pane **Mimestream-grade Mail client** and a **macOS System Settings replica** — passing pixel inspector verification, full-keyboard Tab audit, 120 Hz scroll/resize traces, and macOS + Linux CI green.
+
+---
+
+## 7. Implementation Verification Summary (Phases 31–34)
+
+- **Phase 31 (`SerenaLayout` Spec & Cache Hardening):** Shipped `AvailableSpace`, 9-slot second-chance `MeasureCacheRing` with definite-known sibling cache preservation, `firstBaseline`/`lastBaseline`, full Flexbox (`flexBasis`, `alignContent`, reverse/wrap-reverse, `margin: auto`, `min-width: auto`, CSS Sizing 4 two-way `aspectRatio`), CSS Grid (`justifyItems`/`justifySelf`, `minmax()`, `fit-content()`, `repeat(auto-fill/auto-fit)`, explicit lines), and full `LayoutDirection` RTL mirroring.
+- **Phase 32 (`SerenaUI` Layout Semantics, Selection, & Links):** Shipped true unconstrained `.fixedSize`, two-pass `.layoutPriority(_:)`, union-of-children `ZStack`, `ViewDimensions`/`.alignmentGuide`/real `.firstTextBaseline` & `.lastTextBaseline`, zero-retry single-pass `CustomLayout`/`ViewThatFits`/`DeclarativeGrid` measurement inside `LayoutStore`, `.truncationMode` with U+2026 `…`, `.minimumScaleFactor`, `.baselineOffset`, `.safeAreaInset`/`.ignoresSafeArea`/`.containerRelativeFrame`/`.contentMargins`, read-only `.textSelection(.enabled)`, and glyph-accurate inline `StyledTextRun` / `LinkAttribute` links.
+- **Phase 33 (Desktop Windowing, Unified Chrome, Cursors, & Tear-Free Live Resize):** Shipped `TitlebarStyle` (`.standard`, `.unified`, `.hiddenTitleBar`), `.windowStyle`/`.windowToolbarStyle`/`.windowMinSize`/`.windowMaxSize`/`.windowAutoOpen`, traffic-light `EnvironmentValues.safeAreaInsets`, `.windowDragRegion()` (`SDL_SetWindowHitTest`), `@Environment(\.openWindow)` runtime secondary windows, `.cursor(_:)` / `.pointerStyle(_:)` with extended resize/grab cursors, and macOS `SDL_AddEventWatch` + `CAMetalLayer.presentsWithTransaction` tear-free live resize.
+- **Phase 34 (Flagship Desktop Controls & Reference Replicas):** Shipped point-constrained draggable `NavigationSplitView` (`showsHeaderBar: false`, 1 pt dividers with 8 pt hit slop and `.colResize`), portal-routed `Picker(.menu)` with backdrop dismiss and keyboard typeahead, `LabeledContent`, `FormStyle`, `ListStyle` (`.sidebar`/`.inset`/`.insetGrouped`/`.plain`), `.listRowSeparator*`/`.listRowInsets`/`.listRowBackground`, Form-adaptive `Toggle`/`Slider`/`Stepper`/`Picker`, global outset focus rings (`RenderPipeline`), auto-measured virtualized `List`, two-finger trackpad `.swipeActions`, tokenized `.searchable(text:tokens:)`, smooth `DisclosureGroup` transitions, and the two verified flagship reference apps:
+  - `Examples/SerenaMail/` (`serena-mail`) — [`docs/assets/mail-mimestream.png`](../docs/assets/mail-mimestream.png) (`1280×800`)
+  - `Examples/SerenaSettings/` (`serena-settings`) — [`docs/assets/settings-macos.png`](../docs/assets/settings-macos.png) (`980×720`)
+

@@ -1,8 +1,9 @@
 private import Observation
 private import SerenaA11y
 public import SerenaCore
-private import SerenaHost
+internal import SerenaHost
 internal import SerenaLayout
+private import SerenaMotion
 internal import SerenaRuntime
 
 /// Horizontal edge on which `.swipeActions(edge:allowsFullSwipe:content:)` reveals action buttons.
@@ -17,8 +18,10 @@ public enum HorizontalEdge: UInt8, BitwiseCopyable, Sendable, Equatable, Hashabl
 internal final class SwipeRowState {
   var offsetX: Float = 0
   var isRevealed: Bool = false
+  var isTracking: Bool = false
   var dragStartX: Float?
   var dragOriginOffset: Float = 0
+  @ObservationIgnored var isTrackpadSwiping: Bool = false
 }
 
 @AppActor
@@ -165,14 +168,17 @@ public struct SwipeActionsView<Content: View, Actions: View>: PrimitiveView, Vie
       path: nodePath.child(tag: 0x19, value: 4),
       session: &session
     )
-    return [
-      session.makeContainerNode(
-        path: nodePath,
-        patch: merged,
-        provenance: provenance,
-        children: [actionLayer, fgWrapper]
-      )
-    ]
+    var outer = session.makeContainerNode(
+      path: nodePath,
+      patch: merged,
+      provenance: provenance,
+      children: [actionLayer, fgWrapper]
+    )
+    if fgNodes.count == 1 {
+      if outer.selectionTag == nil { outer.selectionTag = fgNodes[0].selectionTag }
+      if outer.listRowStyle == nil { outer.listRowStyle = fgNodes[0].listRowStyle }
+    }
+    return [outer]
   }
 
   @AppActor
@@ -193,25 +199,47 @@ public struct SwipeActionsView<Content: View, Actions: View>: PrimitiveView, Vie
     patch.layout.direction = .column
     patch.layout.alignItems = .stretch
     patch.visual.offset = SIMD2(currentOffset, 0)
-    patch.onPointer = { event, rect in
-      Self.handleSwipePointer(
-        event,
-        rect: rect,
-        edge: swipeEdge,
-        allowsFullSwipe: fullSwipeAllowed,
-        revealWidth: revealWidth,
-        state: rowState,
-        coordinator: coordinator,
-        primaryAction: primaryAction
-      )
+    patch.visual.contentShapeRect = true
+    if !rowState.isTracking {
+      patch.motion = .spring(.snappy)
+      patch.assigned.insert(.motion)
     }
-    patch.assigned.formUnion([.offset, .onPointer])
-    return session.makeContainerNode(
+    patch.assigned.formUnion([.offset, .contentShapeRect])
+    var node = session.makeContainerNode(
       path: path,
       patch: patch,
       provenance: provenance,
       children: children
     )
+    let envLayer = session.environmentLayer
+    var record =
+      node.action
+      ?? ActionRecord(
+        nodeID: node.descriptor.id,
+        key: node.descriptor.key,
+        disabled: node.semantic.states.contains(.disabled),
+        scrollEnabled: node.descriptor.scrollEnabled
+      )
+    record.onSwipePointer = { event, rect in
+      envLayer.withCurrent {
+        Self.handleSwipePointer(
+          event, rect: rect, edge: swipeEdge, allowsFullSwipe: fullSwipeAllowed,
+          revealWidth: revealWidth, state: rowState, coordinator: coordinator,
+          primaryAction: primaryAction
+        )
+      }
+    }
+    record.onScrollSwipe = { event, rect in
+      envLayer.withCurrent {
+        Self.handleSwipeScroll(
+          event, rect: rect, edge: swipeEdge, allowsFullSwipe: fullSwipeAllowed,
+          revealWidth: revealWidth, state: rowState, coordinator: coordinator,
+          primaryAction: primaryAction
+        )
+      }
+    }
+    node.action = record
+    return node
   }
 
   @AppActor
@@ -244,7 +272,9 @@ public struct SwipeActionsView<Content: View, Actions: View>: PrimitiveView, Vie
     }
     return created
   }
+}
 
+extension SwipeActionsView {
   @AppActor
   private static func handleSwipePointer(
     _ event: PointerEvent,
@@ -255,43 +285,154 @@ public struct SwipeActionsView<Content: View, Actions: View>: PrimitiveView, Vie
     state: SwipeRowState,
     coordinator: SwipeContainerCoordinator?,
     primaryAction: (@AppActor () -> Void)?
-  ) {
+  ) -> Bool {
+    guard event.position.x.isFinite else { return false }
     let dir: Float = edge == .trailing ? -1.0 : 1.0
     switch event.phase {
     case .down:
       state.dragStartX = event.position.x
       state.dragOriginOffset = state.offsetX
+      return false
     case .moved:
-      guard let startX = state.dragStartX else { return }
-      let raw = state.dragOriginOffset + (event.position.x - startX)
+      guard let startX = state.dragStartX else { return false }
+      let dx = event.position.x - startX
+      guard dx.isFinite else { return false }
+      if !state.isTracking {
+        let wantsDirection = state.isRevealed || abs(state.offsetX) > 0.5 || (dx * dir > 0)
+        guard abs(dx) >= 4.0 && wantsDirection else { return false }
+        state.isTracking = true
+      }
+      let raw = state.dragOriginOffset + dx
       let directed = raw * dir
       let maxTravel = max(rect.width * 0.85, revealWidth * 2.0)
       let clamped = min(max(directed, 0), maxTravel)
       state.offsetX = clamped * dir
+      return true
     case .up:
-      guard let startX = state.dragStartX else { return }
+      guard let startX = state.dragStartX else { return false }
+      let wasTracking = state.isTracking
       state.dragStartX = nil
+      state.isTracking = false
+      guard wasTracking else { return false }
       let finalDirected = (state.dragOriginOffset + (event.position.x - startX)) * dir
-      let fullThreshold = max(rect.width * 0.55, 140.0)
-      if allowsFullSwipe && finalDirected >= fullThreshold, let primaryAction {
-        state.offsetX = 0
-        state.isRevealed = false
-        coordinator?.closeIfOpen(state)
-        primaryAction()
-      } else if finalDirected >= 44.0 {
-        state.offsetX = revealWidth * dir
-        state.isRevealed = true
-        coordinator?.claimOpen(state)
-      } else {
-        state.offsetX = 0
-        state.isRevealed = false
-        coordinator?.closeIfOpen(state)
-      }
+      Self.snapSwipe(
+        finalDirected: finalDirected, rect: rect, dir: dir,
+        allowsFullSwipe: allowsFullSwipe, revealWidth: revealWidth,
+        state: state, coordinator: coordinator, primaryAction: primaryAction
+      )
+      return true
     case .cancelled:
+      let wasTracking = state.isTracking
       state.dragStartX = nil
-      state.offsetX = state.isRevealed ? (revealWidth * dir) : 0
+      state.isTracking = false
+      if wasTracking {
+        state.offsetX = state.isRevealed ? (revealWidth * dir) : 0
+      }
+      return wasTracking
     case .entered, .exited:
-      break
+      return false
+    }
+  }
+
+  @AppActor
+  private static func handleSwipeScroll(
+    _ scroll: ScrollEvent,
+    rect: LayoutRect,
+    edge: HorizontalEdge,
+    allowsFullSwipe: Bool,
+    revealWidth: Float,
+    state: SwipeRowState,
+    coordinator: SwipeContainerCoordinator?,
+    primaryAction: (@AppActor () -> Void)?
+  ) -> Bool {
+    guard scroll.delta.x.isFinite && scroll.delta.y.isFinite && scroll.position.x.isFinite else {
+      return false
+    }
+    let dir: Float = edge == .trailing ? -1.0 : 1.0
+    let maxTravel = max(rect.width * 0.85, revealWidth * 2.0)
+    let matchesEdge =
+      state.isTrackpadSwiping || state.isRevealed || abs(state.offsetX) > 0.5
+      || ((-scroll.delta.x) * dir > 0)
+    switch scroll.phase {
+    case .began, .mayBegin:
+      guard matchesEdge && (abs(scroll.delta.x) > abs(scroll.delta.y) || state.isRevealed) else {
+        return false
+      }
+      state.isTrackpadSwiping = true
+      state.isTracking = true
+      if abs(scroll.delta.x) > 0 {
+        let directed = (state.offsetX - scroll.delta.x) * dir
+        state.offsetX = min(max(directed, 0), maxTravel) * dir
+      }
+      return true
+    case .changed:
+      guard matchesEdge && (state.isTrackpadSwiping || abs(scroll.delta.x) > abs(scroll.delta.y))
+      else {
+        return false
+      }
+      state.isTrackpadSwiping = true
+      state.isTracking = true
+      let directed = (state.offsetX - scroll.delta.x) * dir
+      state.offsetX = min(max(directed, 0), maxTravel) * dir
+      return true
+    case .discrete:
+      guard matchesEdge && abs(scroll.delta.x) > abs(scroll.delta.y) else { return false }
+      state.isTrackpadSwiping = false
+      state.isTracking = false
+      let finalDirected = (state.offsetX - scroll.delta.x) * dir
+      Self.snapSwipe(
+        finalDirected: finalDirected, rect: rect, dir: dir,
+        allowsFullSwipe: allowsFullSwipe, revealWidth: revealWidth,
+        state: state, coordinator: coordinator, primaryAction: primaryAction
+      )
+      return true
+    case .ended:
+      guard state.isTrackpadSwiping else { return false }
+      state.isTrackpadSwiping = false
+      state.isTracking = false
+      let finalDirected = (state.offsetX - scroll.delta.x) * dir
+      Self.snapSwipe(
+        finalDirected: finalDirected, rect: rect, dir: dir,
+        allowsFullSwipe: allowsFullSwipe, revealWidth: revealWidth,
+        state: state, coordinator: coordinator, primaryAction: primaryAction
+      )
+      return true
+    case .cancelled:
+      guard state.isTrackpadSwiping else { return false }
+      state.isTrackpadSwiping = false
+      state.isTracking = false
+      state.offsetX = state.isRevealed ? (revealWidth * dir) : 0
+      return true
+    case .momentum:
+      return state.isTrackpadSwiping
+    }
+  }
+
+  @AppActor
+  private static func snapSwipe(
+    finalDirected: Float,
+    rect: LayoutRect,
+    dir: Float,
+    allowsFullSwipe: Bool,
+    revealWidth: Float,
+    state: SwipeRowState,
+    coordinator: SwipeContainerCoordinator?,
+    primaryAction: (@AppActor () -> Void)?
+  ) {
+    let fullThreshold = max(rect.width * 0.55, 140.0)
+    if allowsFullSwipe && finalDirected >= fullThreshold, let primaryAction {
+      state.offsetX = 0
+      state.isRevealed = false
+      coordinator?.closeIfOpen(state)
+      primaryAction()
+    } else if finalDirected >= 44.0 {
+      state.offsetX = revealWidth * dir
+      state.isRevealed = true
+      coordinator?.claimOpen(state)
+    } else {
+      state.offsetX = 0
+      state.isRevealed = false
+      coordinator?.closeIfOpen(state)
     }
   }
 
@@ -324,7 +465,7 @@ extension View {
     column: UInt = #column,
     @ViewBuilder content: () -> Content
   ) -> SwipeActionsView<Self, Content> {
-    SwipeActionsView(
+    return SwipeActionsView(
       content: self,
       edge: edge,
       allowsFullSwipe: allowsFullSwipe,
