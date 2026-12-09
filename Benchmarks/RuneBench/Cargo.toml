@@ -1,0 +1,38 @@
+[workspace]
+
+[package]
+name = "rune-fw-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "rune-fw-bench"
+path = "src/main.rs"
+
+[features]
+default = ["metal-backend"]
+metal-backend = ["rune/metal-backend"]
+
+[dependencies]
+libc = "0.2"
+procwatch = { path = "../../../rune/crates/procwatch" }
+rune = { path = "../../../rune/crates/rune", default-features = false, features = ["embedded-fonts", "metal-backend"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 16
+lto = false
+debug = false
+incremental = false
+
+[patch.crates-io]
+wgpu-hal = { path = "../../../rune/vendor/wgpu-hal" }
+naga = { path = "../../../rune/vendor/naga" }
+winit = { path = "../../../rune/vendor/winit" }
+sctk-adwaita = { path = "../../../rune/vendor/sctk-adwaita" }
+parley_engine = { path = "../../../rune/vendor/parley_engine" }
+accesskit_windows = { path = "../../../rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "../../../rune/vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "../../../rune/vendor/accesskit_unix" }
+accesskit_macos = { path = "../../../rune/vendor/accesskit_macos" }
