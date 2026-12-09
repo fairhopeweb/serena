@@ -68,9 +68,14 @@ struct SerenaLayoutEdgeCaseTests {
         return .zero
       }
       let unwrapped: Float = 500
-      let width = max(1, availW ?? unwrapped)
+      let width: Float =
+        switch availW {
+        case .definite(let w): max(1, w)
+        case .minContent: 20
+        case .maxContent: unwrapped
+        }
       let lines = (unwrapped / width).rounded(.up)
-      return SIMD2(min(unwrapped, width), max(1, lines) * 20)
+      return LeafMeasurement(size: SIMD2(min(unwrapped, width), max(1, lines) * 20))
     }
     store.computeLayout(root: grid, availableWidth: 310, availableHeight: 400, measureLeaf: measure)
 
@@ -95,9 +100,9 @@ struct SerenaLayoutEdgeCaseTests {
       guard id == dynamicText else {
         return .zero
       }
-      let width = max(1, availW ?? textLength)
+      let width = max(1, availW.definiteValue ?? textLength)
       let lines = (textLength / width).rounded(.up)
-      return SIMD2(min(textLength, width), max(1, lines) * 20)
+      return LeafMeasurement(size: SIMD2(min(textLength, width), max(1, lines) * 20))
     }
 
     // At 200pt wide, 200pt text is 1 line (20pt).
@@ -203,6 +208,7 @@ struct SerenaLayoutEdgeCaseTests {
     let cell1 = store.addNode(
       style: CompactStyle(
         alignSelf: .end,
+        justifySelf: .end,
         margin: EdgeInsets(top: 0, leading: 0, bottom: 4, trailing: 10),
         width: .points(40),
         height: .points(20)

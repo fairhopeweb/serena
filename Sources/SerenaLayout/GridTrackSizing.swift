@@ -1,342 +1,346 @@
-/// CSS Grid track sizing (`points`, `auto`, `fr`), spanning deficit distribution, and offset math.
+/// CSS Grid track maximization, iterative `fr` freeze distribution, and LTR/RTL offset math.
 
 extension LayoutStore {
-  internal mutating func resolveGridColumns(
-    itemBase: Int,
-    itemCount: Int,
-    metrics: GridMetrics,
-    box: ResolvedBox,
-    measureLeaf: LeafMeasure
+  internal mutating func maximizeNonFrTracks(
+    trackBase: Int,
+    trackCount: Int,
+    gap: Float,
+    availableSpace: Float?,
+    forceMinMode: Bool
   ) {
-    for i in 0..<itemCount {
-      let item = gridItemsScratch[itemBase + i]
-      guard item.colSpan == 1 else {
-        continue
-      }
-      if case .auto = gridTracksScratch[metrics.colBase + item.colStart].track {
-        let outerW = measureGridItemWidth(
-          itemIndex: itemBase + i, box: box, measureLeaf: measureLeaf)
-        gridTracksScratch[metrics.colBase + item.colStart].size = max(
-          gridTracksScratch[metrics.colBase + item.colStart].size,
-          outerW
-        )
-      }
+    for t in 0..<trackCount {
+      let state = gridTracksScratch[trackBase + t]
+      gridTracksScratch[trackBase + t].size = state.collapsed ? 0 : state.baseSize
     }
+    guard !forceMinMode else { return }
 
-    for i in 0..<itemCount {
-      let item = gridItemsScratch[itemBase + i]
-      guard item.colSpan > 1 else {
-        continue
-      }
-      let autoCount = countAutoTracks(
-        trackBase: metrics.colBase,
-        start: item.colStart,
-        span: item.colSpan
+    if let availableSpace {
+      maximizeConstrainedTracks(
+        trackBase: trackBase, trackCount: trackCount, gap: gap, availableSpace: availableSpace
       )
-      guard autoCount > 0 else {
-        continue
-      }
-      let outerW = measureGridItemWidth(itemIndex: itemBase + i, box: box, measureLeaf: measureLeaf)
-      let currentW = spannedSize(
-        trackBase: metrics.colBase,
-        start: item.colStart,
-        span: item.colSpan,
-        gap: metrics.colGap
-      )
-      if outerW > currentW {
-        let share = (outerW - currentW) / Float(autoCount)
-        for c in item.colStart..<(item.colStart + item.colSpan) {
-          if case .auto = gridTracksScratch[metrics.colBase + c].track {
-            gridTracksScratch[metrics.colBase + c].size += share
-          }
+    } else {
+      for t in 0..<trackCount {
+        let idx = trackBase + t
+        let state = gridTracksScratch[idx]
+        guard !state.collapsed && Self.trackFrWeight(state.track) == nil else { continue }
+        if state.growthLimit.isFinite {
+          gridTracksScratch[idx].size = max(state.baseSize, state.growthLimit)
         }
       }
     }
-
-    let targetW = box.definiteW.map { max(0, $0 - box.insetH) }
-    distributeFrTracks(
-      trackBase: metrics.colBase,
-      trackCount: metrics.colCount,
-      gap: metrics.colGap,
-      availableSpace: targetW,
-      isColumn: true,
-      alignItems: metrics.alignItems,
-      itemBase: itemBase,
-      itemCount: itemCount,
-      box: box,
-      measureLeaf: measureLeaf
-    )
   }
 
-  internal mutating func resolveGridRows(
-    itemBase: Int,
-    itemCount: Int,
-    metrics: GridMetrics,
-    box: ResolvedBox,
-    measureLeaf: LeafMeasure
+  private mutating func maximizeConstrainedTracks(
+    trackBase: Int,
+    trackCount: Int,
+    gap: Float,
+    availableSpace: Float
   ) {
-    for i in 0..<itemCount {
-      let item = gridItemsScratch[itemBase + i]
-      guard item.rowSpan == 1 else {
-        continue
-      }
-      if case .auto = gridTracksScratch[metrics.rowBase + item.rowStart].track {
-        let outerH = measureGridItemHeight(
-          itemIndex: itemBase + i,
-          cellW: item.resolvedCellW,
-          alignItems: metrics.alignItems,
-          box: box,
-          measureLeaf: measureLeaf
-        )
-        gridTracksScratch[metrics.rowBase + item.rowStart].size = max(
-          gridTracksScratch[metrics.rowBase + item.rowStart].size,
-          outerH
-        )
+    var used = activeGapTotal(trackBase: trackBase, count: trackCount, gap: gap)
+    var growableCount = 0
+    for t in 0..<trackCount {
+      let state = gridTracksScratch[trackBase + t]
+      guard !state.collapsed else { continue }
+      used += state.baseSize
+      if Self.trackFrWeight(state.track) == nil
+        && state.growthLimit.isFinite
+        && state.growthLimit > state.baseSize + 1e-4
+      {
+        growableCount += 1
       }
     }
-
-    for i in 0..<itemCount {
-      let item = gridItemsScratch[itemBase + i]
-      guard item.rowSpan > 1 else {
-        continue
-      }
-      let autoCount = countAutoTracks(
-        trackBase: metrics.rowBase,
-        start: item.rowStart,
-        span: item.rowSpan
-      )
-      guard autoCount > 0 else {
-        continue
-      }
-      let outerH = measureGridItemHeight(
-        itemIndex: itemBase + i,
-        cellW: item.resolvedCellW,
-        alignItems: metrics.alignItems,
-        box: box,
-        measureLeaf: measureLeaf
-      )
-      let currentH = spannedSize(
-        trackBase: metrics.rowBase,
-        start: item.rowStart,
-        span: item.rowSpan,
-        gap: metrics.rowGap
-      )
-      if outerH > currentH {
-        let share = (outerH - currentH) / Float(autoCount)
-        for r in item.rowStart..<(item.rowStart + item.rowSpan) {
-          if case .auto = gridTracksScratch[metrics.rowBase + r].track {
-            gridTracksScratch[metrics.rowBase + r].size += share
-          }
+    var free = max(0, availableSpace - used)
+    var iter = 0
+    while growableCount > 0 && free > 1e-4 && iter <= trackCount {
+      iter += 1
+      let share = free / Float(growableCount)
+      var consumed: Float = 0
+      var nextGrowable = 0
+      for t in 0..<trackCount {
+        let idx = trackBase + t
+        let state = gridTracksScratch[idx]
+        guard !state.collapsed && Self.trackFrWeight(state.track) == nil else { continue }
+        guard state.growthLimit.isFinite && state.growthLimit > state.size + 1e-4 else { continue }
+        let add = min(state.growthLimit - state.size, share)
+        gridTracksScratch[idx].size += add
+        consumed += add
+        if gridTracksScratch[idx].growthLimit > gridTracksScratch[idx].size + 1e-4 {
+          nextGrowable += 1
         }
       }
+      if consumed <= 1e-5 { break }
+      free = max(0, free - consumed)
+      growableCount = nextGrowable
     }
-
-    let targetH = box.definiteH.map { max(0, $0 - box.insetV) }
-    distributeFrTracks(
-      trackBase: metrics.rowBase,
-      trackCount: metrics.rowCount,
-      gap: metrics.rowGap,
-      availableSpace: targetH,
-      isColumn: false,
-      alignItems: metrics.alignItems,
-      itemBase: itemBase,
-      itemCount: itemCount,
-      box: box,
-      measureLeaf: measureLeaf
-    )
   }
 
-  private mutating func distributeFrTracks(
+  internal mutating func distributeFrTracks(
     trackBase: Int,
     trackCount: Int,
     gap: Float,
     availableSpace: Float?,
     isColumn: Bool,
-    alignItems: AlignItems,
+    metrics: GridMetrics,
     itemBase: Int,
     itemCount: Int,
-    box: ResolvedBox,
-    measureLeaf: LeafMeasure
+    box: borrowing ResolvedBox,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver?
   ) {
-    var sumFr: Float = 0
-    var nonFrUsed: Float = 0
+    var frCount = 0
     for t in 0..<trackCount {
-      let state = gridTracksScratch[trackBase + t]
-      if case .fr(let weight) = state.track {
-        sumFr += LayoutSanitize.finiteNonNegative(weight)
-      } else {
-        nonFrUsed += state.size
+      let idx = trackBase + t
+      gridTracksScratch[idx].frFrozen = false
+      if !gridTracksScratch[idx].collapsed
+        && Self.trackFrWeight(gridTracksScratch[idx].track) != nil
+      {
+        frCount += 1
       }
     }
-    guard sumFr > 0 else {
-      return
-    }
+    guard frCount > 0 else { return }
 
-    let frUnit: Float
     if let availableSpace {
-      let totalGaps = gap * Float(max(0, trackCount - 1))
-      let freeSpace = max(0, availableSpace - totalGaps - nonFrUsed)
-      frUnit = freeSpace / max(1.0, sumFr)
+      distributeConstrainedFrTracks(
+        trackBase: trackBase, trackCount: trackCount, gap: gap, availableSpace: availableSpace
+      )
     } else {
-      var inferredUnit: Float = 0
-      for i in 0..<itemCount {
-        let item = gridItemsScratch[itemBase + i]
-        let span = isColumn ? item.colSpan : item.rowSpan
-        let start = isColumn ? item.colStart : item.rowStart
-        var spanFr: Float = 0
-        var spanNonFr: Float = gap * Float(max(0, span - 1))
-        for t in start..<(start + span) {
-          let state = gridTracksScratch[trackBase + t]
-          if case .fr(let weight) = state.track {
-            spanFr += LayoutSanitize.finiteNonNegative(weight)
-          } else {
-            spanNonFr += state.size
-          }
+      distributeUnconstrainedFrTracks(
+        trackBase: trackBase, trackCount: trackCount, gap: gap, isColumn: isColumn,
+        metrics: metrics, itemBase: itemBase, itemCount: itemCount,
+        box: box, measureLeaf: measureLeaf, customContainer: customContainer
+      )
+    }
+  }
+
+  private mutating func distributeConstrainedFrTracks(
+    trackBase: Int,
+    trackCount: Int,
+    gap: Float,
+    availableSpace: Float
+  ) {
+    let totalGaps = activeGapTotal(trackBase: trackBase, count: trackCount, gap: gap)
+    var guardIter = 0
+    while guardIter <= trackCount {
+      guardIter += 1
+      var usedFixed = totalGaps
+      var sumFr: Float = 0
+      for t in 0..<trackCount {
+        let state = gridTracksScratch[trackBase + t]
+        guard !state.collapsed else { continue }
+        if let w = Self.trackFrWeight(state.track), !state.frFrozen {
+          sumFr += w
+        } else {
+          usedFixed += state.size
         }
-        guard spanFr > 0 else {
+      }
+      guard sumFr > 0 else { break }
+      let free = max(0, availableSpace - usedFixed)
+      let frUnit = free / max(1.0, sumFr)
+      var frozeAny = false
+      for t in 0..<trackCount {
+        let idx = trackBase + t
+        let state = gridTracksScratch[idx]
+        guard !state.collapsed && !state.frFrozen, let w = Self.trackFrWeight(state.track) else {
           continue
         }
-        let needed: Float =
-          isColumn
-          ? measureGridItemWidth(itemIndex: itemBase + i, box: box, measureLeaf: measureLeaf)
-          : measureGridItemHeight(
-            itemIndex: itemBase + i,
-            cellW: item.resolvedCellW,
-            alignItems: alignItems,
-            box: box,
-            measureLeaf: measureLeaf
-          )
-        let frNeeded = max(0, needed - spanNonFr)
-        inferredUnit = max(inferredUnit, frNeeded / spanFr)
+        if w * frUnit < state.baseSize - 1e-4 {
+          gridTracksScratch[idx].size = state.baseSize
+          gridTracksScratch[idx].frFrozen = true
+          frozeAny = true
+        }
       }
-      frUnit = inferredUnit
+      if !frozeAny {
+        for t in 0..<trackCount {
+          let idx = trackBase + t
+          let state = gridTracksScratch[idx]
+          guard !state.collapsed && !state.frFrozen, let w = Self.trackFrWeight(state.track) else {
+            continue
+          }
+          gridTracksScratch[idx].size = max(state.baseSize, w * frUnit)
+        }
+        break
+      }
     }
+  }
 
+  private mutating func distributeUnconstrainedFrTracks(
+    trackBase: Int,
+    trackCount: Int,
+    gap: Float,
+    isColumn: Bool,
+    metrics: GridMetrics,
+    itemBase: Int,
+    itemCount: Int,
+    box: borrowing ResolvedBox,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver?
+  ) {
+    var inferredUnit: Float = 0
     for t in 0..<trackCount {
-      if case .fr(let weight) = gridTracksScratch[trackBase + t].track {
-        gridTracksScratch[trackBase + t].size = LayoutSanitize.finiteNonNegative(weight) * frUnit
+      let state = gridTracksScratch[trackBase + t]
+      if !state.collapsed, let w = Self.trackFrWeight(state.track), w > 0 {
+        inferredUnit = max(inferredUnit, state.baseSize / w)
+      }
+    }
+    for i in 0..<itemCount {
+      let item = gridItemsScratch[itemBase + i]
+      let span = isColumn ? item.colSpan : item.rowSpan
+      let start = isColumn ? item.colStart : item.rowStart
+      var spanFr: Float = 0
+      var spanNonFr = activeSpanGapTotal(trackBase: trackBase, start: start, span: span, gap: gap)
+      for t in start..<(start + span) {
+        let state = gridTracksScratch[trackBase + t]
+        guard !state.collapsed else { continue }
+        if let w = Self.trackFrWeight(state.track) {
+          spanFr += w
+        } else {
+          spanNonFr += state.size
+        }
+      }
+      guard spanFr > 0 else { continue }
+      let needed: Float
+      if isColumn {
+        let mode: AvailableSpace = box.availInnerW.isMinContent ? .minContent : .maxContent
+        needed = measureGridItemWidth(
+          itemIndex: itemBase + i, availMode: mode,
+          box: box, measureLeaf: measureLeaf, customContainer: customContainer
+        )
+      } else {
+        needed =
+          measureGridItemHeight(
+            itemIndex: itemBase + i, cellW: item.resolvedCellW, metrics: metrics,
+            box: box, measureLeaf: measureLeaf, customContainer: customContainer
+          ).outerH
+      }
+      inferredUnit = max(inferredUnit, max(0, needed - spanNonFr) / spanFr)
+    }
+    for t in 0..<trackCount {
+      let idx = trackBase + t
+      let state = gridTracksScratch[idx]
+      if !state.collapsed, let w = Self.trackFrWeight(state.track) {
+        gridTracksScratch[idx].size = max(state.baseSize, w * inferredUnit)
       }
     }
   }
 
-  private mutating func measureGridItemWidth(
-    itemIndex: Int,
-    box: ResolvedBox,
-    measureLeaf: LeafMeasure
-  ) -> Float {
-    let childIdx = gridItemsScratch[itemIndex].slotIndex
-    let childStyle = slots[childIdx].style
-    let mH = LayoutSanitize.finiteEdges(childStyle.margin).horizontal
-    let input = SolveInput(
-      knownWidth: nil,
-      knownHeight: nil,
-      availableWidth: box.availInnerW.map { max(0, $0 - mH) },
-      availableHeight: box.availInnerH,
-      parentInnerWidth: box.availInnerW,
-      parentInnerHeight: box.availInnerH,
-      runMode: .computeSize,
-      isRoot: false
-    )
-    let result = solveNode(childIdx, input: input, measureLeaf: measureLeaf)
-    if result.leafMeasured {
-      gridItemsScratch[itemIndex].leafMeasured = true
-      gridItemsScratch[itemIndex].intrinsicW = result.intrinsicSize.x
-      gridItemsScratch[itemIndex].intrinsicH = result.intrinsicSize.y
+  internal static func trackFrWeight(_ track: GridTrack) -> Float? {
+    switch track {
+    case .fr(let w):
+      return LayoutSanitize.finiteNonNegative(w)
+    case .minmax(_, .fr(let w)):
+      return LayoutSanitize.finiteNonNegative(w)
+    default:
+      return nil
     }
-    return result.size.x + mH
   }
 
-  private mutating func measureGridItemHeight(
-    itemIndex: Int,
-    cellW: Float,
-    alignItems: AlignItems,
-    box: ResolvedBox,
-    measureLeaf: LeafMeasure
-  ) -> Float {
-    let childIdx = gridItemsScratch[itemIndex].slotIndex
-    let childStyle = slots[childIdx].style
-    let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-    let mH = margin.horizontal
-    let mV = margin.vertical
-    let availW = max(0, cellW - mH)
-    let align = childStyle.alignSelf ?? alignItems
-    let styleW = childStyle.width.resolve(against: cellW)
-    let styleH = childStyle.height.resolve(against: box.availInnerH)
-    let hasAspectRatio = Self.validAspectRatio(childStyle) != nil
-
-    let knownW: Float?
-    if let styleW {
-      knownW =
-        ResolvedBox.clampAxis(
-          styleW,
-          minVal: childStyle.minWidth.resolve(against: cellW),
-          maxVal: childStyle.maxWidth.resolve(against: cellW)
-        ).0
-    } else if align == .stretch && !(hasAspectRatio && styleH != nil) {
-      knownW =
-        ResolvedBox.clampAxis(
-          availW,
-          minVal: childStyle.minWidth.resolve(against: cellW),
-          maxVal: childStyle.maxWidth.resolve(against: cellW)
-        ).0
-    } else {
-      knownW = nil
+  internal static func trackHasIntrinsicMin(_ track: GridTrack) -> Bool {
+    switch track {
+    case .auto, .minContent, .maxContent, .fitContent:
+      return true
+    case .minmax(let minT, _):
+      switch minT {
+      case .auto, .minContent, .maxContent: return true
+      case .points, .percent: return false
+      }
+    case .points, .percent, .fr:
+      return false
     }
-
-    let input = SolveInput(
-      knownWidth: knownW,
-      knownHeight: nil,
-      availableWidth: availW,
-      availableHeight: box.availInnerH.map { max(0, $0 - mV) },
-      parentInnerWidth: cellW,
-      parentInnerHeight: box.availInnerH,
-      runMode: .computeSize,
-      isRoot: false
-    )
-    let result = solveNode(childIdx, input: input, measureLeaf: measureLeaf)
-    if result.leafMeasured {
-      gridItemsScratch[itemIndex].leafMeasured = true
-      gridItemsScratch[itemIndex].intrinsicW = result.intrinsicSize.x
-      gridItemsScratch[itemIndex].intrinsicH = result.intrinsicSize.y
-    }
-    return result.size.y + mV
   }
 
-  internal func countAutoTracks(trackBase: Int, start: Int, span: Int) -> Int {
-    var count = 0
+  internal static func trackNeedsRowMeasurement(_ track: GridTrack) -> Bool {
+    if case .points = track { return false }
+    return true
+  }
+
+  internal func spannedBaseSize(trackBase: Int, start: Int, span: Int, gap: Float) -> Float {
+    var total: Float = 0
+    var active = 0
     for i in start..<(start + span) {
-      if case .auto = gridTracksScratch[trackBase + i].track {
-        count += 1
+      let state = gridTracksScratch[trackBase + i]
+      if !state.collapsed {
+        total += state.baseSize
+        active += 1
       }
     }
-    return count
+    if active > 1 { total += gap * Float(active - 1) }
+    return total
   }
 
   internal func spannedSize(trackBase: Int, start: Int, span: Int, gap: Float) -> Float {
     var total: Float = 0
+    var active = 0
     for i in start..<(start + span) {
-      total += gridTracksScratch[trackBase + i].size
+      let state = gridTracksScratch[trackBase + i]
+      if !state.collapsed {
+        total += state.size
+        active += 1
+      }
     }
-    if span > 1 {
-      total += gap * Float(span - 1)
-    }
+    if active > 1 { total += gap * Float(active - 1) }
     return total
   }
 
-  internal mutating func computeTrackOffsets(
+  internal func activeGapTotal(trackBase: Int, count: Int, gap: Float) -> Float {
+    var active = 0
+    for i in 0..<count where !gridTracksScratch[trackBase + i].collapsed {
+      active += 1
+    }
+    return active > 1 ? gap * Float(active - 1) : 0
+  }
+
+  private func activeSpanGapTotal(trackBase: Int, start: Int, span: Int, gap: Float) -> Float {
+    var active = 0
+    for i in start..<(start + span) where !gridTracksScratch[trackBase + i].collapsed {
+      active += 1
+    }
+    return active > 1 ? gap * Float(active - 1) : 0
+  }
+
+  internal func totalTracksSpan(trackBase: Int, count: Int, gap: Float) -> Float {
+    spannedSize(trackBase: trackBase, start: 0, span: count, gap: gap)
+  }
+
+  internal mutating func computeTrackOffsetsLTR(
     trackBase: Int,
     count: Int,
     startOffset: Float,
     gap: Float
   ) -> Float {
     var cursor = startOffset
+    var placedAny = false
     for i in 0..<count {
-      gridTracksScratch[trackBase + i].offset = cursor
-      cursor += gridTracksScratch[trackBase + i].size
-      if i + 1 < count {
-        cursor += gap
+      let idx = trackBase + i
+      if gridTracksScratch[idx].collapsed {
+        gridTracksScratch[idx].offset = cursor
+        continue
       }
+      if placedAny { cursor += gap }
+      gridTracksScratch[idx].offset = cursor
+      cursor += gridTracksScratch[idx].size
+      placedAny = true
     }
     return cursor - startOffset
+  }
+
+  internal mutating func computeTrackOffsetsRTL(
+    trackBase: Int,
+    count: Int,
+    startRightEdge: Float,
+    gap: Float
+  ) {
+    var cursor = startRightEdge
+    var placedAny = false
+    for i in 0..<count {
+      let idx = trackBase + i
+      if gridTracksScratch[idx].collapsed {
+        gridTracksScratch[idx].offset = cursor
+        continue
+      }
+      if placedAny { cursor -= gap }
+      cursor -= gridTracksScratch[idx].size
+      gridTracksScratch[idx].offset = cursor
+      placedAny = true
+    }
   }
 }

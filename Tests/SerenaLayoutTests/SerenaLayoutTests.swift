@@ -384,11 +384,15 @@ struct SerenaLayoutTests {
       }
       let unwrappedWidth: Float = 540
       let lineHeight: Float = 20
-      guard let width = availW, width > 0 else {
-        return SIMD2(unwrappedWidth, lineHeight)
+      switch availW {
+      case .definite(let width) where width > 0:
+        let lines = (unwrappedWidth / width).rounded(.up)
+        return LeafMeasurement(size: SIMD2(min(unwrappedWidth, width), max(1, lines) * lineHeight))
+      case .minContent:
+        return LeafMeasurement(size: SIMD2(60, (unwrappedWidth / 60).rounded(.up) * lineHeight))
+      default:
+        return LeafMeasurement(size: SIMD2(unwrappedWidth, lineHeight))
       }
-      let lines = (unwrappedWidth / width).rounded(.up)
-      return SIMD2(min(unwrappedWidth, width), max(1, lines) * lineHeight)
     }
 
     store.computeLayout(
@@ -427,14 +431,14 @@ struct SerenaLayoutTests {
     let measure: LeafMeasure = { id, availW, _ in
       if id == cleanLeaf {
         cleanLeafMeasures += 1
-        return SIMD2(availW ?? 100, 30)
+        return LeafMeasurement(size: SIMD2(availW.definiteValue ?? 100, 30))
       }
       return .zero
     }
 
     // Pass 1: cold solve computes entire tree.
     store.computeLayout(root: root, availableWidth: 300, availableHeight: 300, measureLeaf: measure)
-    #expect(store.lastCacheHitCount == 0)
+    #expect(store.lastComputedNodeCount == store.liveNodeCount)
     #expect(cleanLeafMeasures > 0)
     expectRect(store.layout(of: siblingLeaf), x: 100, y: 0, w: 200, h: 40)
     let measuresAfterPass1 = cleanLeafMeasures

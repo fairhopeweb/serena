@@ -1,379 +1,381 @@
-/// Flexbox main-axis freeze distribution, cross-axis sizing, and final line positioning.
+/// Flexbox RTL/reverse/baseline-aware final line positioning and baseline propagation.
 
 extension LayoutStore {
-  internal mutating func resolveFlexLinesMainSizes(
-    lineBase: Int,
-    lineCount: Int,
-    itemBase: Int,
-    axis: FlexAxisContext
-  ) {
-    for l in 0..<lineCount {
-      let line = flexLinesScratch[lineBase + l]
-      let gaps = axis.mainGap * Float(max(0, line.itemCount - 1))
-      var sumHypothetical = gaps
-      for i in 0..<line.itemCount {
-        let item = flexItemsScratch[itemBase + line.itemOffset + i]
-        sumHypothetical += item.hypotheticalMain + item.marginMain
-      }
-
-      let lineAvailMain: Float
-      if let defMain = axis.definiteInnerMain {
-        lineAvailMain = defMain
-      } else if lineCount > 1, let availMain = axis.availInnerMain {
-        lineAvailMain = availMain
-      } else if let availMain = axis.availInnerMain, sumHypothetical > availMain {
-        let (clampedAvail, _) = ResolvedBox.clampAxis(
-          availMain,
-          minVal: axis.minInnerMain,
-          maxVal: axis.maxInnerMain
-        )
-        lineAvailMain = clampedAvail
-      } else {
-        let (clampedSum, _) = ResolvedBox.clampAxis(
-          sumHypothetical,
-          minVal: axis.minInnerMain,
-          maxVal: axis.maxInnerMain
-        )
-        lineAvailMain = clampedSum
-      }
-
-      resolveSingleFlexLine(
-        itemStart: itemBase + line.itemOffset,
-        count: line.itemCount,
-        availableMain: lineAvailMain,
-        gaps: gaps,
-        sumHypothetical: sumHypothetical
-      )
-
-      var usedMain = gaps
-      for i in 0..<line.itemCount {
-        let item = flexItemsScratch[itemBase + line.itemOffset + i]
-        usedMain += item.targetMain + item.marginMain
-      }
-      flexLinesScratch[lineBase + l].usedMain = usedMain
-    }
-  }
-
-  private mutating func resolveSingleFlexLine(
-    itemStart: Int,
-    count: Int,
-    availableMain: Float,
-    gaps: Float,
-    sumHypothetical: Float
-  ) {
-    let isGrowing = sumHypothetical < availableMain
-    let exactFit = abs(availableMain - sumHypothetical) < 1e-4
-
-    var unfrozenCount = 0
-    for i in 0..<count {
-      let idx = itemStart + i
-      let item = flexItemsScratch[idx]
-      let inflexible =
-        exactFit
-        || (isGrowing && item.flexGrow <= 0)
-        || (!isGrowing && item.flexShrink <= 0)
-        || (isGrowing && item.flexBaseSize > item.hypotheticalMain)
-        || (!isGrowing && item.flexBaseSize < item.hypotheticalMain)
-      flexItemsScratch[idx].frozen = inflexible
-      flexItemsScratch[idx].targetMain = item.hypotheticalMain
-      if !inflexible {
-        unfrozenCount += 1
-      }
-    }
-
-    var initialFreeSpace = availableMain - gaps
-    for i in 0..<count {
-      let item = flexItemsScratch[itemStart + i]
-      let basis = item.frozen ? item.targetMain : item.flexBaseSize
-      initialFreeSpace -= (basis + item.marginMain)
-    }
-
-    var iterations = 0
-    while unfrozenCount > 0 && iterations <= count {
-      iterations += 1
-      let stepFrozen = runFlexFreezeStep(
-        itemStart: itemStart,
-        count: count,
-        availableMain: availableMain,
-        gaps: gaps,
-        initialFreeSpace: initialFreeSpace,
-        isGrowing: isGrowing
-      )
-      if stepFrozen <= 0 {
-        break
-      }
-      unfrozenCount -= stepFrozen
-    }
-
-    for i in 0..<count {
-      let idx = itemStart + i
-      let item = flexItemsScratch[idx]
-      flexItemsScratch[idx].flexDelta = item.targetMain - item.hypotheticalMain
-    }
-  }
-
-  private mutating func runFlexFreezeStep(
-    itemStart: Int,
-    count: Int,
-    availableMain: Float,
-    gaps: Float,
-    initialFreeSpace: Float,
-    isGrowing: Bool
-  ) -> Int {
-    var remainingFree = availableMain - gaps
-    var sumFlex: Float = 0
-    var sumScaledShrink: Float = 0
-
-    for i in 0..<count {
-      let item = flexItemsScratch[itemStart + i]
-      if item.frozen {
-        remainingFree -= (item.targetMain + item.marginMain)
-      } else {
-        remainingFree -= (item.flexBaseSize + item.marginMain)
-        sumFlex += isGrowing ? item.flexGrow : item.flexShrink
-        sumScaledShrink += item.flexShrink * item.flexBaseSize
-      }
-    }
-
-    if sumFlex < 1.0 && sumFlex > 0 {
-      let scaledInitial = initialFreeSpace * sumFlex
-      if abs(scaledInitial) < abs(remainingFree) {
-        remainingFree = scaledInitial
-      }
-    }
-
-    var totalViolation: Float = 0
-    for i in 0..<count {
-      let idx = itemStart + i
-      guard !flexItemsScratch[idx].frozen else {
-        continue
-      }
-      let item = flexItemsScratch[idx]
-      var rawTarget = item.flexBaseSize
-      if isGrowing && remainingFree > 0 && sumFlex > 0 {
-        rawTarget += remainingFree * (item.flexGrow / sumFlex)
-      } else if !isGrowing && remainingFree < 0 && sumScaledShrink > 0 {
-        rawTarget += remainingFree * ((item.flexShrink * item.flexBaseSize) / sumScaledShrink)
-      }
-      let minM: Float? = item.minMain.isNaN ? nil : item.minMain
-      let maxM: Float? = item.maxMain.isNaN ? nil : item.maxMain
-      let (clamped, _) = ResolvedBox.clampAxis(rawTarget, minVal: minM, maxVal: maxM)
-      let violation = clamped - rawTarget
-      flexItemsScratch[idx].targetMain = clamped
-      flexItemsScratch[idx].lastViolation = violation
-      totalViolation += violation
-    }
-
-    if abs(totalViolation) < 1e-4 {
-      for i in 0..<count where !flexItemsScratch[itemStart + i].frozen {
-        flexItemsScratch[itemStart + i].frozen = true
-      }
-      return 0
-    }
-
-    var newlyFrozen = 0
-    for i in 0..<count {
-      let idx = itemStart + i
-      guard !flexItemsScratch[idx].frozen else {
-        continue
-      }
-      let item = flexItemsScratch[idx]
-      let hitMin = totalViolation > 0 && item.lastViolation > 1e-4
-      let hitMax = totalViolation < 0 && item.lastViolation < -1e-4
-      if hitMin || hitMax {
-        flexItemsScratch[idx].frozen = true
-        if hitMax || !item.minMain.isNaN {
-          flexItemsScratch[idx].clampedByMinMax = true
-        }
-        newlyFrozen += 1
-      }
-    }
-    if newlyFrozen == 0 {
-      for i in 0..<count where !flexItemsScratch[itemStart + i].frozen {
-        flexItemsScratch[itemStart + i].frozen = true
-      }
-    }
-    return newlyFrozen
-  }
-
-  internal mutating func resolveFlexLinesCrossSizes(
-    lineBase: Int,
-    lineCount: Int,
-    itemBase: Int,
-    axis: FlexAxisContext,
-    measureLeaf: LeafMeasure
-  ) {
-    let parentW = axis.isRow ? axis.definiteInnerMain : axis.definiteInnerCross
-    let parentH = axis.isRow ? axis.definiteInnerCross : axis.definiteInnerMain
-
-    for l in 0..<lineCount {
-      let line = flexLinesScratch[lineBase + l]
-      var maxLineCross: Float = 0
-
-      for i in 0..<line.itemCount {
-        let idx = itemBase + line.itemOffset + i
-        let item = flexItemsScratch[idx]
-        let childStyle = slots[item.slotIndex].style
-        let minC: Float? = item.minCross.isNaN ? nil : item.minCross
-        let maxC: Float? = item.maxCross.isNaN ? nil : item.maxCross
-
-        let rawCross: Float
-        if !item.styleCross.isNaN {
-          rawCross = item.styleCross
-        } else if let ratio = Self.validAspectRatio(childStyle) {
-          rawCross = axis.isRow ? (item.targetMain / ratio) : (item.targetMain * ratio)
-        } else {
-          let probeAvailCross = axis.availInnerCross.map { max(0, $0 - item.marginCross) }
-          let probeInput = SolveInput(
-            knownWidth: axis.isRow ? item.targetMain : nil,
-            knownHeight: axis.isRow ? nil : item.targetMain,
-            availableWidth: axis.isRow ? item.targetMain : probeAvailCross,
-            availableHeight: axis.isRow ? probeAvailCross : item.targetMain,
-            parentInnerWidth: parentW,
-            parentInnerHeight: parentH,
-            runMode: .computeSize,
-            isRoot: false
-          )
-          let measured = solveNode(item.slotIndex, input: probeInput, measureLeaf: measureLeaf)
-          rawCross = axis.isRow ? measured.size.y : measured.size.x
-          if measured.leafMeasured {
-            flexItemsScratch[idx].leafMeasured = true
-            flexItemsScratch[idx].intrinsicW = measured.intrinsicSize.x
-            flexItemsScratch[idx].intrinsicH = measured.intrinsicSize.y
-          }
-        }
-
-        let (clampedCross, didClamp) = ResolvedBox.clampAxis(rawCross, minVal: minC, maxVal: maxC)
-        flexItemsScratch[idx].hypotheticalCross = clampedCross
-        flexItemsScratch[idx].targetCross = clampedCross
-        if didClamp {
-          flexItemsScratch[idx].clampedByMinMax = true
-        }
-        maxLineCross = max(maxLineCross, clampedCross + item.marginCross)
-      }
-
-      let lineCross =
-        (axis.wrap == .noWrap && lineCount == 1 && axis.definiteInnerCross != nil)
-        ? (axis.definiteInnerCross ?? maxLineCross)
-        : maxLineCross
-      flexLinesScratch[lineBase + l].crossSize = lineCross
-      stretchFlexLineItems(lineBase: lineBase + l, itemBase: itemBase)
-    }
-  }
-
-  internal mutating func stretchFlexLineItems(lineBase: Int, itemBase: Int) {
-    let line = flexLinesScratch[lineBase]
-    for i in 0..<line.itemCount {
-      let idx = itemBase + line.itemOffset + i
-      let item = flexItemsScratch[idx]
-      let childStyle = slots[item.slotIndex].style
-      if item.effectiveAlign == .stretch
-        && item.styleCross.isNaN
-        && Self.validAspectRatio(childStyle) == nil
-      {
-        let minC: Float? = item.minCross.isNaN ? nil : item.minCross
-        let maxC: Float? = item.maxCross.isNaN ? nil : item.maxCross
-        let (stretched, didClamp) = ResolvedBox.clampAxis(
-          max(0, line.crossSize - item.marginCross),
-          minVal: minC,
-          maxVal: maxC
-        )
-        flexItemsScratch[idx].targetCross = stretched
-        flexItemsScratch[idx].stretchedCross = true
-        if didClamp {
-          flexItemsScratch[idx].clampedByMinMax = true
-        }
-      }
-    }
-  }
-
   internal mutating func positionFlexLines(
     lineBase: Int,
     lineCount: Int,
     itemBase: Int,
-    axis: FlexAxisContext,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>,
     finalInnerMain: Float,
-    finalInnerW: Float,
-    finalInnerH: Float,
-    measureLeaf: LeafMeasure
-  ) {
+    crossLeading: Float,
+    crossBetween: Float,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver?
+  ) -> (first: Float?, last: Float?) {
     let parentDefW = axis.isRow ? axis.definiteInnerMain : axis.definiteInnerCross
     let parentDefH = axis.isRow ? axis.definiteInnerCross : axis.definiteInnerMain
-    var crossCursor = axis.insetCrossStart
+    let finalInnerW = max(0, finalSize.x - axis.insetH)
+    let finalInnerH = max(0, finalSize.y - axis.insetV)
+    var crossCursor = crossLeading
+    var firstB: Float? = nil
+    var lastB: Float? = nil
+    var minY: Float = Float.greatestFiniteMagnitude
+    var maxY: Float = -Float.greatestFiniteMagnitude
 
     for l in 0..<lineCount {
-      let line = flexLinesScratch[lineBase + l]
-      let freeMain = finalInnerMain - line.usedMain
-      let (leading, between) = Self.justifySpacing(
-        mode: axis.justifyContent,
-        freeMain: freeMain,
-        baseGap: axis.mainGap,
-        count: line.itemCount
+      let lineStep = prepareFlexLinePlacement(
+        lineIdx: lineBase + l, itemBase: itemBase, axis: axis,
+        finalSize: finalSize, finalInnerMain: finalInnerMain, crossCursor: crossCursor
       )
-      var mainCursor = axis.insetMainStart + leading
+      var mainCursor = lineStep.leading
 
-      for i in 0..<line.itemCount {
-        let item = flexItemsScratch[itemBase + line.itemOffset + i]
-        let crossOffset = Self.alignOffset(
-          mode: item.effectiveAlign,
-          lineCross: line.crossSize,
-          itemCross: item.targetCross,
-          marginStart: item.marginCrossStart,
-          marginEnd: item.marginCrossEnd
+      for i in 0..<lineStep.itemCount {
+        let idx = itemBase + lineStep.itemOffset + i
+        let step = prepareFlexItemPlacement(
+          idx: idx, lineIdx: lineBase + l, mainCursor: mainCursor,
+          autoShare: lineStep.autoShare, between: lineStep.between,
+          linePhysicalStart: lineStep.linePhysicalStart, axis: axis, finalSize: finalSize
         )
-
-        let mainPos = mainCursor + item.marginMainStart
-        let crossPos = crossCursor + crossOffset
-        let itemX = axis.isRow ? mainPos : crossPos
-        let itemY = axis.isRow ? crossPos : mainPos
-        let itemW = axis.isRow ? item.targetMain : item.targetCross
-        let itemH = axis.isRow ? item.targetCross : item.targetMain
-
         let childInput = SolveInput(
-          knownWidth: itemW,
-          knownHeight: itemH,
-          availableWidth: finalInnerW,
-          availableHeight: finalInnerH,
+          knownWidth: step.w,
+          knownHeight: step.h,
+          availableWidth: .definite(finalInnerW),
+          availableHeight: .definite(finalInnerH),
           parentInnerWidth: parentDefW,
           parentInnerHeight: parentDefH,
           runMode: .performLayout,
           isRoot: false
         )
-        let childResult = solveNode(item.slotIndex, input: childInput, measureLeaf: measureLeaf)
-        let rect = LayoutRect(
-          x: itemX,
-          y: itemY,
-          width: childResult.size.x,
-          height: childResult.size.y
+        let childResult = solveNode(
+          step.slotIndex, input: childInput, measureLeaf: measureLeaf,
+          customContainer: customContainer
         )
-        slots[item.slotIndex].layout = rect
+        finishFlexItemPlacement(
+          idx: idx, slotIdx: step.slotIndex, x: step.x, y: step.y,
+          childResult: childResult, isRow: axis.isRow, lineCount: lineCount,
+          firstB: &firstB, lastB: &lastB, minY: &minY, maxY: &maxY
+        )
+        mainCursor = step.nextMainCursor
+      }
+      crossCursor += lineStep.crossSize + crossBetween
+    }
 
-        resetParentExplanation(item.slotIndex, selfResult: childResult, rect: rect)
-        explanations[item.slotIndex].flexDelta = item.flexDelta
-        explanations[item.slotIndex].clampedByMinMax =
-          explanations[item.slotIndex].clampedByMinMax || item.clampedByMinMax
-        explanations[item.slotIndex].flags.insert(.flexItem)
-        if axis.isRow {
-          explanations[item.slotIndex].flags.insert(.flexRowItem)
+    return (firstB, lastB)
+  }
+
+  private func prepareFlexLinePlacement(
+    lineIdx: Int,
+    itemBase: Int,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>,
+    finalInnerMain: Float,
+    crossCursor: Float
+  ) -> (
+    itemOffset: Int, itemCount: Int, crossSize: Float,
+    leading: Float, between: Float, autoShare: Float, linePhysicalStart: Float
+  ) {
+    let line = flexLinesScratch[lineIdx]
+    let freeMain = finalInnerMain - line.usedMain
+    let (leading, between, autoShare) = computeMainSpacing(
+      itemBase: itemBase, line: line, freeMain: freeMain, axis: axis
+    )
+    let linePhysicalStart = Self.linePhysicalCrossOrigin(
+      lineCrossStart: crossCursor,
+      lineCrossSize: line.crossSize,
+      axis: axis,
+      finalSize: finalSize
+    )
+    return (
+      line.itemOffset, line.itemCount, line.crossSize,
+      leading, between, autoShare, linePhysicalStart
+    )
+  }
+
+  private func prepareFlexItemPlacement(
+    idx: Int,
+    lineIdx: Int,
+    mainCursor: Float,
+    autoShare: Float,
+    between: Float,
+    linePhysicalStart: Float,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>
+  ) -> (slotIndex: Int, x: Float, y: Float, w: Float, h: Float, nextMainCursor: Float) {
+    let item = flexItemsScratch[idx]
+    let line = flexLinesScratch[lineIdx]
+    let mStart = item.marginMainStart + (item.autoMainStart ? autoShare : 0)
+    let mEnd = item.marginMainEnd + (item.autoMainEnd ? autoShare : 0)
+    let itemW = axis.isRow ? item.targetMain : item.targetCross
+    let itemH = axis.isRow ? item.targetCross : item.targetMain
+    let (itemX, itemY) = Self.computePhysicalItemOrigin(
+      mainPos: mainCursor + mStart,
+      linePhysicalStart: linePhysicalStart,
+      line: line,
+      item: item,
+      itemW: itemW,
+      itemH: itemH,
+      axis: axis,
+      finalSize: finalSize
+    )
+    let nextCursor = mainCursor + mStart + item.targetMain + mEnd + between
+    return (item.slotIndex, itemX, itemY, itemW, itemH, nextCursor)
+  }
+
+  private mutating func finishFlexItemPlacement(
+    idx: Int,
+    slotIdx: Int,
+    x: Float,
+    y: Float,
+    childResult: SolveResult,
+    isRow: Bool,
+    lineCount: Int,
+    firstB: inout Float?,
+    lastB: inout Float?,
+    minY: inout Float,
+    maxY: inout Float
+  ) {
+    let resolvedFirst: Float
+    if childResult.firstBaseline != nil {
+      resolvedFirst = childResult.rawFirstBaseline
+      flexItemsScratch[idx].firstBaseline = resolvedFirst
+    } else if flexItemsScratch[idx].firstBaseline.isFinite {
+      resolvedFirst = flexItemsScratch[idx].firstBaseline
+      slots[slotIdx].rawFirstBaseline = resolvedFirst
+    } else {
+      resolvedFirst = .nan
+    }
+    let resolvedLast: Float
+    if childResult.lastBaseline != nil {
+      resolvedLast = childResult.rawLastBaseline
+      flexItemsScratch[idx].lastBaseline = resolvedLast
+    } else if flexItemsScratch[idx].lastBaseline.isFinite {
+      resolvedLast = flexItemsScratch[idx].lastBaseline
+      slots[slotIdx].rawLastBaseline = resolvedLast
+    } else {
+      resolvedLast = .nan
+    }
+    if resolvedFirst.isFinite {
+      let candidate = y + resolvedFirst
+      if candidate < minY {
+        minY = candidate
+        firstB = candidate
+      }
+    }
+    if resolvedLast.isFinite {
+      let candidate = y + resolvedLast
+      if candidate > maxY {
+        maxY = candidate
+        lastB = candidate
+      }
+    }
+
+    let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
+    slots[slotIdx].layout = rect
+
+    let item = flexItemsScratch[idx]
+    resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
+    explanations[slotIdx].flexDelta = item.flexDelta
+    explanations[slotIdx].clampedByMinMax =
+      explanations[slotIdx].clampedByMinMax || item.clampedByMinMax
+    explanations[slotIdx].flags.insert(.flexItem)
+    if isRow { explanations[slotIdx].flags.insert(.flexRowItem) }
+    if item.stretchedCross { explanations[slotIdx].flags.insert(.stretchedCrossAxis) }
+    if item.leafMeasured {
+      explanations[slotIdx].flags.insert(.leafMeasured)
+      if !childResult.leafMeasured {
+        explanations[slotIdx].intrinsicWidth = item.intrinsicW
+        explanations[slotIdx].intrinsicHeight = item.intrinsicH
+      }
+    }
+    if lineCount > 1 {
+      explanations[slotIdx].flags.insert(.wrappedFlexLine)
+      explanations[slotIdx].flexLineIndex = item.lineIndex
+    }
+  }
+}
+
+extension LayoutStore {
+  internal func computeFlexProbeBaselines(
+    lineBase: Int,
+    lineCount: Int,
+    itemBase: Int,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>,
+    finalInnerMain: Float,
+    crossLeading: Float,
+    crossBetween: Float
+  ) -> (first: Float?, last: Float?) {
+    guard lineCount > 0 else { return (nil, nil) }
+    var hasAnyBaseline = false
+    for l in 0..<lineCount {
+      let line = flexLinesScratch[lineBase + l]
+      for i in 0..<line.itemCount {
+        let item = flexItemsScratch[itemBase + line.itemOffset + i]
+        if item.firstBaseline.isFinite || item.lastBaseline.isFinite {
+          hasAnyBaseline = true
+          break
         }
-        if item.stretchedCross {
-          explanations[item.slotIndex].flags.insert(.stretchedCrossAxis)
-        }
-        if item.leafMeasured {
-          explanations[item.slotIndex].flags.insert(.leafMeasured)
-          if !childResult.leafMeasured {
-            explanations[item.slotIndex].intrinsicWidth = item.intrinsicW
-            explanations[item.slotIndex].intrinsicHeight = item.intrinsicH
+      }
+      if hasAnyBaseline { break }
+    }
+    guard hasAnyBaseline else { return (nil, nil) }
+
+    var firstB: Float? = nil
+    var lastB: Float? = nil
+    var minY: Float = Float.greatestFiniteMagnitude
+    var maxY: Float = -Float.greatestFiniteMagnitude
+    var crossCursor = crossLeading
+
+    for l in 0..<lineCount {
+      let line = flexLinesScratch[lineBase + l]
+      let freeMain = finalInnerMain - line.usedMain
+      let (leading, between, autoShare) = computeMainSpacing(
+        itemBase: itemBase, line: line, freeMain: freeMain, axis: axis
+      )
+      var mainCursor = leading
+      let linePhysicalStart = Self.linePhysicalCrossOrigin(
+        lineCrossStart: crossCursor, lineCrossSize: line.crossSize,
+        axis: axis, finalSize: finalSize
+      )
+
+      for i in 0..<line.itemCount {
+        let item = flexItemsScratch[itemBase + line.itemOffset + i]
+        let mStart = item.marginMainStart + (item.autoMainStart ? autoShare : 0)
+        let mEnd = item.marginMainEnd + (item.autoMainEnd ? autoShare : 0)
+        let itemW = axis.isRow ? item.targetMain : item.targetCross
+        let itemH = axis.isRow ? item.targetCross : item.targetMain
+        let (_, itemY) = Self.computePhysicalItemOrigin(
+          mainPos: mainCursor + mStart, linePhysicalStart: linePhysicalStart,
+          line: line, item: item, itemW: itemW, itemH: itemH,
+          axis: axis, finalSize: finalSize
+        )
+        if item.firstBaseline.isFinite {
+          let candidateFirst = itemY + item.firstBaseline
+          if candidateFirst < minY {
+            minY = candidateFirst
+            firstB = candidateFirst
           }
         }
-        if lineCount > 1 {
-          explanations[item.slotIndex].flags.insert(.wrappedFlexLine)
-          explanations[item.slotIndex].flexLineIndex = item.lineIndex
+        if item.lastBaseline.isFinite {
+          let candidateLast = itemY + item.lastBaseline
+          if candidateLast > maxY {
+            maxY = candidateLast
+            lastB = candidateLast
+          }
         }
-
-        mainCursor += item.marginMainStart + item.targetMain + item.marginMainEnd + between
+        mainCursor += mStart + item.targetMain + mEnd + between
       }
-      crossCursor += line.crossSize + axis.crossGap
+      crossCursor += line.crossSize + crossBetween
+    }
+    return (firstB, lastB)
+  }
+
+  private func computeMainSpacing(
+    itemBase: Int,
+    line: FlexLine,
+    freeMain: Float,
+    axis: borrowing FlexAxisContext
+  ) -> (leading: Float, between: Float, autoShare: Float) {
+    var autoCount = 0
+    for i in 0..<line.itemCount {
+      let item = flexItemsScratch[itemBase + line.itemOffset + i]
+      if item.autoMainStart { autoCount += 1 }
+      if item.autoMainEnd { autoCount += 1 }
+    }
+    if autoCount > 0 && freeMain > 0 {
+      return (0, axis.mainGap, freeMain / Float(autoCount))
+    }
+    let (leading, between) = Self.justifySpacing(
+      mode: axis.justifyContent, freeMain: freeMain, baseGap: axis.mainGap, count: line.itemCount
+    )
+    return (leading, between, 0)
+  }
+
+  private static func linePhysicalCrossOrigin(
+    lineCrossStart: Float,
+    lineCrossSize: Float,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>
+  ) -> Float {
+    if axis.isRow {
+      return axis.crossReversed
+        ? ((finalSize.y - axis.insetBottom) - lineCrossStart - lineCrossSize)
+        : (axis.insetTop + lineCrossStart)
+    }
+    return axis.crossReversed
+      ? ((finalSize.x - axis.insetRight) - lineCrossStart - lineCrossSize)
+      : (axis.insetLeft + lineCrossStart)
+  }
+
+  private static func computePhysicalItemOrigin(
+    mainPos: Float,
+    linePhysicalStart: Float,
+    line: FlexLine,
+    item: FlexItem,
+    itemW: Float,
+    itemH: Float,
+    axis: borrowing FlexAxisContext,
+    finalSize: SIMD2<Float>
+  ) -> (Float, Float) {
+    let crossOffset = Self.resolveItemCrossOffset(item: item, line: line, isRow: axis.isRow)
+    let isRowBaseline =
+      axis.isRow
+      && !(item.autoCrossStart || item.autoCrossEnd)
+      && (item.effectiveAlign == .firstBaseline || item.effectiveAlign == .lastBaseline)
+
+    let physicalMain: Float
+    if axis.isRow {
+      physicalMain =
+        axis.mainReversed
+        ? ((finalSize.x - axis.insetRight) - mainPos - itemW)
+        : (axis.insetLeft + mainPos)
+    } else {
+      physicalMain =
+        axis.mainReversed
+        ? ((finalSize.y - axis.insetBottom) - mainPos - itemH)
+        : (axis.insetTop + mainPos)
+    }
+
+    let physicalCross: Float
+    if axis.crossReversed && !isRowBaseline {
+      physicalCross = linePhysicalStart + line.crossSize - crossOffset - item.targetCross
+    } else {
+      physicalCross = linePhysicalStart + crossOffset
+    }
+    return axis.isRow ? (physicalMain, physicalCross) : (physicalCross, physicalMain)
+  }
+
+  private static func resolveItemCrossOffset(
+    item: FlexItem,
+    line: FlexLine,
+    isRow: Bool
+  ) -> Float {
+    if item.autoCrossStart && item.autoCrossEnd {
+      return max(0, (line.crossSize - item.targetCross) * 0.5)
+    }
+    if item.autoCrossStart {
+      return max(0, line.crossSize - item.targetCross - item.marginCrossEnd)
+    }
+    if item.autoCrossEnd {
+      return item.marginCrossStart
+    }
+    if isRow && item.effectiveAlign == .firstBaseline {
+      let b = item.firstBaseline.isFinite ? item.firstBaseline : item.targetCross
+      return line.firstMaxAscent - b
+    }
+    if isRow && item.effectiveAlign == .lastBaseline {
+      let b = item.lastBaseline.isFinite ? item.lastBaseline : item.targetCross
+      return (line.crossSize - line.lastMaxDescent) - b
+    }
+    switch item.effectiveAlign {
+    case .start, .stretch, .firstBaseline:
+      return item.marginCrossStart
+    case .center:
+      return item.marginCrossStart
+        + (line.crossSize - item.targetCross - item.marginCrossStart - item.marginCrossEnd) * 0.5
+    case .end, .lastBaseline:
+      return line.crossSize - item.targetCross - item.marginCrossEnd
     }
   }
 
@@ -408,23 +410,6 @@ extension LayoutStore {
         return (extra, baseGap + extra)
       }
       return (freeMain * 0.5, baseGap)
-    }
-  }
-
-  private static func alignOffset(
-    mode: AlignItems,
-    lineCross: Float,
-    itemCross: Float,
-    marginStart: Float,
-    marginEnd: Float
-  ) -> Float {
-    switch mode {
-    case .start, .stretch:
-      return marginStart
-    case .center:
-      return marginStart + (lineCross - itemCross - marginStart - marginEnd) * 0.5
-    case .end:
-      return lineCross - itemCross - marginEnd
     }
   }
 }

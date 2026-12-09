@@ -424,15 +424,22 @@ extension AppSession {
       guard let spec = textByLayoutID[layoutID] else {
         return .zero
       }
-      if spec.spans.isEmpty {
-        return textSystem.measure(text: spec.text, style: spec.style, maxWidth: availableWidth)
-      }
-      return textSystem.measure(
-        text: spec.text,
-        style: spec.style,
-        maxWidth: availableWidth,
-        spans: spec.spans
-      )
+      let maxWidth: Float? =
+        switch availableWidth {
+        case .definite(let width): width
+        case .minContent: 0
+        case .maxContent: nil
+        }
+      let size =
+        spec.spans.isEmpty
+        ? textSystem.measure(text: spec.text, style: spec.style, maxWidth: maxWidth)
+        : textSystem.measure(
+          text: spec.text,
+          style: spec.style,
+          maxWidth: maxWidth,
+          spans: spec.spans
+        )
+      return LeafMeasurement(size: size)
     }
   }
 

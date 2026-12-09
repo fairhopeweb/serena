@@ -1,310 +1,46 @@
-/// Shared box-sizing, leaf measurement, Block layout, and Absolute positioning helpers.
-
-internal struct ResolvedBox: BitwiseCopyable, Sendable {
-  internal var insetLeft: Float
-  internal var insetRight: Float
-  internal var insetTop: Float
-  internal var insetBottom: Float
-  internal var insetH: Float
-  internal var insetV: Float
-  internal var minW: Float?
-  internal var maxW: Float?
-  internal var minH: Float?
-  internal var maxH: Float?
-  internal var styleW: Float?
-  internal var styleH: Float?
-  internal var rawDefiniteW: Float?
-  internal var rawDefiniteH: Float?
-  internal var definiteW: Float?
-  internal var definiteH: Float?
-  internal var availInnerW: Float?
-  internal var availInnerH: Float?
-  internal var clampedByMinMax: Bool
-  internal var aspectRatioApplied: Bool
-
-  internal func clampWidth(_ value: Float) -> (Float, Bool) {
-    Self.clampAxis(value, minVal: minW, maxVal: maxW)
-  }
-
-  internal func clampHeight(_ value: Float) -> (Float, Bool) {
-    Self.clampAxis(value, minVal: minH, maxVal: maxH)
-  }
-
-  internal static func clampAxis(
-    _ value: Float,
-    minVal: Float?,
-    maxVal: Float?
-  ) -> (Float, Bool) {
-    let nonNegative = LayoutSanitize.finiteNonNegative(value)
-    var out = nonNegative
-    if let maxVal, maxVal.isFinite {
-      out = min(out, max(0, maxVal))
-    }
-    if let minVal, minVal.isFinite {
-      out = max(out, max(0, minVal))
-    }
-    return (out, abs(out - nonNegative) > 1e-4)
-  }
-}
+/// Block layout and RTL/auto-margin-aware Absolute positioning solvers for `LayoutStore`.
 
 extension LayoutStore {
-  internal static func validAspectRatio(_ style: CompactStyle) -> Float? {
-    guard let ratio = style.aspectRatio, ratio.isFinite, ratio > 0 else {
-      return nil
-    }
-    return ratio
-  }
-
-  internal static func resolveBox(
-    style: CompactStyle,
-    input: SolveInput,
-    isContainer: Bool
-  ) -> ResolvedBox {
-    let padding = LayoutSanitize.finiteEdgesNonNegative(style.padding)
-    let border = LayoutSanitize.finiteEdgesNonNegative(style.border)
-    let insetLeft = padding.leading + border.leading
-    let insetRight = padding.trailing + border.trailing
-    let insetTop = padding.top + border.top
-    let insetBottom = padding.bottom + border.bottom
-    let insetH = insetLeft + insetRight
-    let insetV = insetTop + insetBottom
-
-    let minW = style.minWidth.resolve(against: input.parentInnerWidth)
-    let maxW = style.maxWidth.resolve(against: input.parentInnerWidth)
-    let minH = style.minHeight.resolve(against: input.parentInnerHeight)
-    let maxH = style.maxHeight.resolve(against: input.parentInnerHeight)
-    let styleW = style.width.resolve(against: input.parentInnerWidth)
-    let styleH = style.height.resolve(against: input.parentInnerHeight)
-
-    var rawW = input.knownWidth ?? styleW
-    var rawH = input.knownHeight ?? styleH
-    if rawW == nil && input.isRoot && isContainer, let availW = input.availableWidth {
-      rawW = availW
-    }
-
-    var clamped = false
-    var aspectApplied = false
-    var defW: Float? = nil
-    var defH: Float? = nil
-
-    if let w = rawW {
-      let (cw, didClamp) = ResolvedBox.clampAxis(w, minVal: minW, maxVal: maxW)
-      defW = cw
-      clamped = clamped || didClamp
-    }
-    if let h = rawH {
-      let (ch, didClamp) = ResolvedBox.clampAxis(h, minVal: minH, maxVal: maxH)
-      defH = ch
-      clamped = clamped || didClamp
-    }
-
-    if let ratio = validAspectRatio(style) {
-      if let w = defW, defH == nil {
-        let derived = w / ratio
-        rawH = derived
-        let (ch, didClamp) = ResolvedBox.clampAxis(derived, minVal: minH, maxVal: maxH)
-        defH = ch
-        clamped = clamped || didClamp
-        aspectApplied = true
-      } else if let h = defH, defW == nil {
-        let derived = h * ratio
-        rawW = derived
-        let (cw, didClamp) = ResolvedBox.clampAxis(derived, minVal: minW, maxVal: maxW)
-        defW = cw
-        clamped = clamped || didClamp
-        aspectApplied = true
-      }
-    }
-
-    let availInnerW = computeAvailableInner(
-      definite: defW,
-      available: input.availableWidth,
-      minVal: minW,
-      maxVal: maxW,
-      inset: insetH
-    )
-    let availInnerH = computeAvailableInner(
-      definite: defH,
-      available: input.availableHeight,
-      minVal: minH,
-      maxVal: maxH,
-      inset: insetV
-    )
-
-    return ResolvedBox(
-      insetLeft: insetLeft,
-      insetRight: insetRight,
-      insetTop: insetTop,
-      insetBottom: insetBottom,
-      insetH: insetH,
-      insetV: insetV,
-      minW: minW,
-      maxW: maxW,
-      minH: minH,
-      maxH: maxH,
-      styleW: styleW,
-      styleH: styleH,
-      rawDefiniteW: rawW,
-      rawDefiniteH: rawH,
-      definiteW: defW,
-      definiteH: defH,
-      availInnerW: availInnerW,
-      availInnerH: availInnerH,
-      clampedByMinMax: clamped,
-      aspectRatioApplied: aspectApplied
-    )
-  }
-
-  private static func computeAvailableInner(
-    definite: Float?,
-    available: Float?,
-    minVal: Float?,
-    maxVal: Float?,
-    inset: Float
-  ) -> Float? {
-    if let definite {
-      return max(0, definite - inset)
-    }
-    if var bound = available {
-      if let maxVal {
-        bound = min(bound, maxVal)
-      }
-      if let minVal {
-        bound = max(bound, minVal)
-      }
-      return max(0, bound - inset)
-    }
-    if let maxVal {
-      return max(0, maxVal - inset)
-    }
-    return nil
-  }
-
-  internal func solveLeaf(
-    _ nodeIdx: Int,
-    input: SolveInput,
-    measureLeaf: LeafMeasure
-  ) -> SolveResult {
-    let style = slots[nodeIdx].style
-    let box = Self.resolveBox(style: style, input: input, isContainer: false)
-
-    if let w = box.definiteW, let h = box.definiteH {
-      let intrinsic = SIMD2(box.rawDefiniteW ?? w, box.rawDefiniteH ?? h)
-      return SolveResult(
-        size: SIMD2(w, h),
-        intrinsicSize: intrinsic,
-        clampedByMinMax: box.clampedByMinMax,
-        aspectRatioApplied: box.aspectRatioApplied,
-        leafMeasured: false
-      )
-    }
-
-    let nodeID = LayoutNodeID(rawValue: UInt32(nodeIdx))
-    let measured = measureLeaf(nodeID, box.availInnerW, box.availInnerH)
-    let intrinsicW = LayoutSanitize.finiteNonNegative(measured.x) + box.insetH
-    let intrinsicH = LayoutSanitize.finiteNonNegative(measured.y) + box.insetV
-
-    var rawW = box.definiteW ?? intrinsicW
-    var rawH = box.definiteH ?? intrinsicH
-    var aspectApplied = box.aspectRatioApplied
-
-    if let ratio = Self.validAspectRatio(style), box.definiteW == nil && box.definiteH == nil {
-      if rawW > 0 && rawH == 0 {
-        rawH = rawW / ratio
-        aspectApplied = true
-      } else if rawH > 0 && rawW == 0 {
-        rawW = rawH * ratio
-        aspectApplied = true
-      }
-    }
-
-    let (finalW, wClamped) = box.clampWidth(rawW)
-    let (finalH, hClamped) = box.clampHeight(rawH)
-    let reportedIntrinsic = SIMD2(
-      box.definiteW == nil ? rawW : intrinsicW,
-      box.definiteH == nil ? rawH : intrinsicH
-    )
-    return SolveResult(
-      size: SIMD2(finalW, finalH),
-      intrinsicSize: reportedIntrinsic,
-      clampedByMinMax: box.clampedByMinMax || wClamped || hClamped,
-      aspectRatioApplied: aspectApplied,
-      leafMeasured: true
-    )
-  }
-
   internal mutating func solveBlock(
     _ nodeIdx: Int,
-    input: SolveInput,
-    measureLeaf: LeafMeasure
+    input: borrowing SolveInput,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver? = nil
   ) -> SolveResult {
-    let style = slots[nodeIdx].style
-    let box = Self.resolveBox(style: style, input: input, isContainer: true)
+    let box = Self.resolveBox(style: slots[nodeIdx].style, input: input, isContainer: true)
     let childStart = Int(slots[nodeIdx].childStart)
     let childCount = Int(slots[nodeIdx].childCount)
+    let isRTL = slots[nodeIdx].style.layoutDirection.isRTL
 
     let parentInnerW = box.definiteW.map { max(0, $0 - box.insetH) }
     let parentInnerH = box.definiteH.map { max(0, $0 - box.insetV) }
     var cursorY = box.insetTop
     var maxChildW: Float = 0
+    var firstBaseline: Float? = nil
+    var lastBaseline: Float? = nil
+    var needsHorizontalPass = isRTL
 
     for offset in 0..<childCount {
       let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
-        continue
-      }
-      let childStyle = slots[childIdx].style
-      if childStyle.display == .none {
-        if input.runMode == .performLayout {
-          collapseDisplayNone(childIdx)
-        }
-        continue
-      }
-      if childStyle.position == .absolute {
-        continue
-      }
-
-      let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-      let mH = margin.horizontal
-      let mV = margin.vertical
-      var childKnownW: Float? = nil
-      if childStyle.width == .auto, let availInnerW = box.availInnerW {
-        let minCW = childStyle.minWidth.resolve(against: parentInnerW)
-        let maxCW = childStyle.maxWidth.resolve(against: parentInnerW)
-        let (stretchedW, _) = ResolvedBox.clampAxis(
-          max(0, availInnerW - mH),
-          minVal: minCW,
-          maxVal: maxCW
+      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)),
+        let prepared = prepareBlockChild(
+          childIdx: childIdx, box: box, parentInnerW: parentInnerW, parentInnerH: parentInnerH,
+          runMode: input.runMode, isRTL: isRTL
         )
-        childKnownW = stretchedW
-      }
+      else { continue }
 
-      let childInput = SolveInput(
-        knownWidth: childKnownW,
-        knownHeight: nil,
-        availableWidth: box.availInnerW.map { max(0, $0 - mH) },
-        availableHeight: box.availInnerH.map { max(0, $0 - mV) },
-        parentInnerWidth: parentInnerW,
-        parentInnerHeight: parentInnerH,
-        runMode: input.runMode,
-        isRoot: false
+      if prepared.hasAutoH { needsHorizontalPass = true }
+      let childResult = solveNode(
+        childIdx, input: prepared.childInput, measureLeaf: measureLeaf,
+        customContainer: customContainer
       )
-      let childResult = solveNode(childIdx, input: childInput, measureLeaf: measureLeaf)
-
-      if input.runMode == .performLayout {
-        let rect = LayoutRect(
-          x: box.insetLeft + margin.leading,
-          y: cursorY + margin.top,
-          width: childResult.size.x,
-          height: childResult.size.y
-        )
-        slots[childIdx].layout = rect
-        resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-        explanations[childIdx].flags.insert(.blockItem)
-      }
-
-      cursorY += margin.top + childResult.size.y + margin.bottom
-      maxChildW = max(maxChildW, margin.leading + childResult.size.x + margin.trailing)
+      recordBlockChildLayout(
+        childIdx: childIdx, childY: cursorY + prepared.mTop, mLeft: prepared.mLeft,
+        insetLeft: box.insetLeft, runMode: input.runMode, childResult: childResult,
+        firstBaseline: &firstBaseline, lastBaseline: &lastBaseline
+      )
+      cursorY += prepared.mTop + childResult.size.y + prepared.mBottom
+      maxChildW = max(maxChildW, prepared.mLeft + childResult.size.x + prepared.mRight)
     }
 
     let contentW = maxChildW + box.insetH
@@ -314,11 +50,14 @@ extension LayoutStore {
     let finalSize = SIMD2(finalW, finalH)
 
     if input.runMode == .performLayout {
+      if needsHorizontalPass {
+        alignBlockChildrenHorizontally(
+          childStart: childStart, childCount: childCount, box: box, finalW: finalW, isRTL: isRTL
+        )
+      }
       positionAbsoluteChildren(
-        parentIdx: nodeIdx,
-        parentStyle: style,
-        parentSize: finalSize,
-        measureLeaf: measureLeaf
+        parentIdx: nodeIdx, parentSize: finalSize,
+        measureLeaf: measureLeaf, customContainer: customContainer
       )
     }
 
@@ -327,130 +66,303 @@ extension LayoutStore {
       intrinsicSize: SIMD2(contentW, contentH),
       clampedByMinMax: box.clampedByMinMax || wClamped || hClamped,
       aspectRatioApplied: box.aspectRatioApplied,
-      leafMeasured: false
+      leafMeasured: false,
+      firstBaseline: firstBaseline,
+      lastBaseline: lastBaseline
     )
   }
 
+  private mutating func recordBlockChildLayout(
+    childIdx: Int,
+    childY: Float,
+    mLeft: Float,
+    insetLeft: Float,
+    runMode: RunMode,
+    childResult: SolveResult,
+    firstBaseline: inout Float?,
+    lastBaseline: inout Float?
+  ) {
+    if firstBaseline == nil, let cb = childResult.firstBaseline {
+      firstBaseline = childY + cb
+    }
+    if let cb = childResult.lastBaseline {
+      lastBaseline = childY + cb
+    }
+    if runMode == .performLayout {
+      let rect = LayoutRect(
+        x: insetLeft + mLeft,
+        y: childY,
+        width: childResult.size.x,
+        height: childResult.size.y
+      )
+      slots[childIdx].layout = rect
+      resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+      explanations[childIdx].flags.insert(.blockItem)
+    }
+  }
+
+  private mutating func prepareBlockChild(
+    childIdx: Int,
+    box: borrowing ResolvedBox,
+    parentInnerW: Float?,
+    parentInnerH: Float?,
+    runMode: RunMode,
+    isRTL: Bool
+  ) -> (
+    childInput: SolveInput, mLeft: Float, mRight: Float, mTop: Float, mBottom: Float,
+    hasAutoH: Bool
+  )? {
+    let cs = slots[childIdx].style
+    if cs.display == .none {
+      if runMode == .performLayout { collapseDisplayNone(childIdx) }
+      return nil
+    }
+    if cs.position == .absolute { return nil }
+
+    let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
+    let mH = pm.left + pm.right
+    let mV = pm.top + pm.bottom
+    var childKnownW: Float? = nil
+    if cs.width == .auto, let availInnerW = box.availInnerW.definiteValue {
+      let minCW = cs.minWidth.resolve(against: parentInnerW)
+      let maxCW = cs.maxWidth.resolve(against: parentInnerW)
+      childKnownW =
+        ResolvedBox.clampAxis(
+          max(0, availInnerW - mH), minVal: minCW, maxVal: maxCW
+        ).0
+    }
+    let childInput = SolveInput(
+      knownWidth: childKnownW,
+      knownHeight: nil,
+      availableWidth: box.availInnerW.subtracting(mH),
+      availableHeight: box.availInnerH.subtracting(mV),
+      parentInnerWidth: parentInnerW,
+      parentInnerHeight: parentInnerH,
+      runMode: runMode,
+      isRoot: false
+    )
+    return (childInput, pm.left, pm.right, pm.top, pm.bottom, pm.autoLeft || pm.autoRight)
+  }
+
+  private mutating func alignBlockChildrenHorizontally(
+    childStart: Int,
+    childCount: Int,
+    box: borrowing ResolvedBox,
+    finalW: Float,
+    isRTL: Bool
+  ) {
+    let innerW = max(0, finalW - box.insetH)
+    for offset in 0..<childCount {
+      let childRaw = childArena[childStart + offset]
+      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = slots[childIdx].style
+      guard cs.display != .none && cs.position != .absolute else { continue }
+      let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
+      let childW = slots[childIdx].layout.width
+      let freeX = max(0, innerW - childW - pm.left - pm.right)
+      let x: Float
+      if pm.autoLeft && pm.autoRight {
+        x = box.insetLeft + pm.left + freeX * 0.5
+      } else if pm.autoLeft {
+        x = box.insetLeft + pm.left + freeX
+      } else if pm.autoRight {
+        x = box.insetLeft + pm.left
+      } else if isRTL {
+        x = finalW - box.insetRight - pm.right - childW
+      } else {
+        x = box.insetLeft + pm.left
+      }
+      slots[childIdx].layout.x = x
+      explanations[childIdx].finalRect.x = x
+    }
+  }
+}
+
+extension LayoutStore {
   /// Positions `position == .absolute` children relative to the parent's padding box.
   internal mutating func positionAbsoluteChildren(
     parentIdx: Int,
-    parentStyle: CompactStyle,
     parentSize: SIMD2<Float>,
-    measureLeaf: LeafMeasure
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver? = nil
   ) {
-    let parentBorder = LayoutSanitize.finiteEdgesNonNegative(parentStyle.border)
-    let parentPadding = LayoutSanitize.finiteEdgesNonNegative(parentStyle.padding)
-    let cbX = parentBorder.leading
-    let cbY = parentBorder.top
-    let cbW = max(0, parentSize.x - parentBorder.horizontal)
-    let cbH = max(0, parentSize.y - parentBorder.vertical)
-    let staticX = parentBorder.leading + parentPadding.leading
+    let parentBorder = LayoutSanitize.finiteEdgesNonNegative(slots[parentIdx].style.border)
+    let parentPadding = LayoutSanitize.finiteEdgesNonNegative(slots[parentIdx].style.padding)
+    let isRTL = slots[parentIdx].style.layoutDirection.isRTL
+    let cbOrigin = SIMD2(isRTL ? parentBorder.trailing : parentBorder.leading, parentBorder.top)
+    let cbSize = SIMD2(
+      max(0, parentSize.x - parentBorder.horizontal),
+      max(0, parentSize.y - parentBorder.vertical)
+    )
+    let padLeft = isRTL ? parentPadding.trailing : parentPadding.leading
+    let padRight = isRTL ? parentPadding.leading : parentPadding.trailing
     let staticY = parentBorder.top + parentPadding.top
 
     let childStart = Int(slots[parentIdx].childStart)
     let childCount = Int(slots[parentIdx].childCount)
-
     for offset in 0..<childCount {
       let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
-        continue
-      }
-      let childStyle = slots[childIdx].style
-      guard childStyle.display != .none && childStyle.position == .absolute else {
-        continue
-      }
-
-      let left = childStyle.insets.left
-      let right = childStyle.insets.right
-      let top = childStyle.insets.top
-      let bottom = childStyle.insets.bottom
-      let margin = LayoutSanitize.finiteEdges(childStyle.margin)
-      let mL = margin.leading
-      let mR = margin.trailing
-      let mT = margin.top
-      let mB = margin.bottom
-
-      let minW = childStyle.minWidth.resolve(against: cbW)
-      let maxW = childStyle.maxWidth.resolve(against: cbW)
-      let minH = childStyle.minHeight.resolve(against: cbH)
-      let maxH = childStyle.maxHeight.resolve(against: cbH)
-      let styleW = childStyle.width.resolve(against: cbW)
-      let styleH = childStyle.height.resolve(against: cbH)
-
-      var knownW: Float? = nil
-      var clampedAbs = false
-      if let styleW {
-        let (cw, didClamp) = ResolvedBox.clampAxis(styleW, minVal: minW, maxVal: maxW)
-        knownW = cw
-        clampedAbs = clampedAbs || didClamp
-      } else if let left, let right {
-        let stretched = max(0, cbW - left - right - mL - mR)
-        let (cw, didClamp) = ResolvedBox.clampAxis(stretched, minVal: minW, maxVal: maxW)
-        knownW = cw
-        clampedAbs = clampedAbs || didClamp
-      }
-
-      var knownH: Float? = nil
-      if let styleH {
-        let (ch, didClamp) = ResolvedBox.clampAxis(styleH, minVal: minH, maxVal: maxH)
-        knownH = ch
-        clampedAbs = clampedAbs || didClamp
-      } else if let top, let bottom {
-        let stretched = max(0, cbH - top - bottom - mT - mB)
-        let (ch, didClamp) = ResolvedBox.clampAxis(stretched, minVal: minH, maxVal: maxH)
-        knownH = ch
-        clampedAbs = clampedAbs || didClamp
-      }
-
-      let availW = max(0, cbW - (left ?? 0) - (right ?? 0) - mL - mR)
-      let availH = max(0, cbH - (top ?? 0) - (bottom ?? 0) - mT - mB)
-      let childInput = SolveInput(
-        knownWidth: knownW,
-        knownHeight: knownH,
-        availableWidth: availW,
-        availableHeight: availH,
-        parentInnerWidth: cbW,
-        parentInnerHeight: cbH,
-        runMode: .performLayout,
-        isRoot: false
+      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let display = slots[childIdx].style.display
+      guard display != .none && slots[childIdx].style.position == .absolute else { continue }
+      positionSingleAbsoluteChild(
+        childIdx: childIdx,
+        cbOrigin: cbOrigin,
+        cbSize: cbSize,
+        padLeft: padLeft,
+        padRight: padRight,
+        staticY: staticY,
+        isRTL: isRTL,
+        measureLeaf: measureLeaf,
+        customContainer: customContainer
       )
-      let childResult = solveNode(childIdx, input: childInput, measureLeaf: measureLeaf)
-
-      let x: Float
-      if let left {
-        x = cbX + left + mL
-      } else if let right {
-        x = cbX + cbW - right - mR - childResult.size.x
-      } else {
-        x = staticX + mL
-      }
-
-      let y: Float
-      if let top {
-        y = cbY + top + mT
-      } else if let bottom {
-        y = cbY + cbH - bottom - mB - childResult.size.y
-      } else {
-        y = staticY + mT
-      }
-
-      let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
-      slots[childIdx].layout = rect
-      resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-      explanations[childIdx].clampedByMinMax = explanations[childIdx].clampedByMinMax || clampedAbs
-      explanations[childIdx].flags.insert(.absolutePositioned)
-      if top != nil {
-        explanations[childIdx].flags.insert(.insetTop)
-      }
-      if right != nil {
-        explanations[childIdx].flags.insert(.insetRight)
-      }
-      if bottom != nil {
-        explanations[childIdx].flags.insert(.insetBottom)
-      }
-      if left != nil {
-        explanations[childIdx].flags.insert(.insetLeft)
-      }
     }
+  }
+
+  private mutating func positionSingleAbsoluteChild(
+    childIdx: Int,
+    cbOrigin: SIMD2<Float>,
+    cbSize: SIMD2<Float>,
+    padLeft: Float,
+    padRight: Float,
+    staticY: Float,
+    isRTL: Bool,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver?
+  ) {
+    let setup = prepareAbsoluteChildInput(childIdx: childIdx, cbSize: cbSize, isRTL: isRTL)
+    let childResult = solveNode(
+      childIdx, input: setup.input, measureLeaf: measureLeaf, customContainer: customContainer
+    )
+    let cs = slots[childIdx].style
+    let physLeft = isRTL ? cs.insets.right : cs.insets.left
+    let physRight = isRTL ? cs.insets.left : cs.insets.right
+    let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
+
+    let x = Self.resolveAbsoluteAxis(
+      startInset: physLeft,
+      endInset: physRight,
+      cbStart: cbOrigin.x,
+      cbLength: cbSize.x,
+      childLength: childResult.size.x,
+      marginStart: pm.left,
+      marginEnd: pm.right,
+      autoStart: pm.autoLeft,
+      autoEnd: pm.autoRight,
+      staticPos: isRTL
+        ? (cbOrigin.x + cbSize.x - padRight - pm.right - childResult.size.x)
+        : (cbOrigin.x + padLeft + pm.left),
+      preferEndOverConstrained: isRTL
+    )
+    let y = Self.resolveAbsoluteAxis(
+      startInset: cs.insets.top,
+      endInset: cs.insets.bottom,
+      cbStart: cbOrigin.y,
+      cbLength: cbSize.y,
+      childLength: childResult.size.y,
+      marginStart: pm.top,
+      marginEnd: pm.bottom,
+      autoStart: cs.autoMargins.contains(.top),
+      autoEnd: cs.autoMargins.contains(.bottom),
+      staticPos: staticY + pm.top,
+      preferEndOverConstrained: false
+    )
+
+    let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
+    slots[childIdx].layout = rect
+    resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+    explanations[childIdx].clampedByMinMax =
+      explanations[childIdx].clampedByMinMax || setup.clampedAbs
+    explanations[childIdx].flags.insert(.absolutePositioned)
+    if cs.insets.top != nil { explanations[childIdx].flags.insert(.insetTop) }
+    if cs.insets.right != nil { explanations[childIdx].flags.insert(.insetRight) }
+    if cs.insets.bottom != nil { explanations[childIdx].flags.insert(.insetBottom) }
+    if cs.insets.left != nil { explanations[childIdx].flags.insert(.insetLeft) }
+  }
+
+  private func prepareAbsoluteChildInput(
+    childIdx: Int,
+    cbSize: SIMD2<Float>,
+    isRTL: Bool
+  ) -> (input: SolveInput, clampedAbs: Bool) {
+    let cs = slots[childIdx].style
+    let physLeft = isRTL ? cs.insets.right : cs.insets.left
+    let physRight = isRTL ? cs.insets.left : cs.insets.right
+    let top = cs.insets.top
+    let bottom = cs.insets.bottom
+    let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
+
+    let minW = cs.minWidth.resolve(against: cbSize.x)
+    let maxW = cs.maxWidth.resolve(against: cbSize.x)
+    let minH = cs.minHeight.resolve(against: cbSize.y)
+    let maxH = cs.maxHeight.resolve(against: cbSize.y)
+    let styleW = cs.width.resolve(against: cbSize.x)
+    let styleH = cs.height.resolve(against: cbSize.y)
+
+    var knownW: Float? = nil
+    var clampedAbs = false
+    if let styleW {
+      let (cw, didClamp) = ResolvedBox.clampAxis(styleW, minVal: minW, maxVal: maxW)
+      knownW = cw
+      clampedAbs = clampedAbs || didClamp
+    } else if let physLeft, let physRight {
+      let stretched = max(0, cbSize.x - physLeft - physRight - pm.left - pm.right)
+      let (cw, didClamp) = ResolvedBox.clampAxis(stretched, minVal: minW, maxVal: maxW)
+      knownW = cw
+      clampedAbs = clampedAbs || didClamp
+    }
+
+    var knownH: Float? = nil
+    if let styleH {
+      let (ch, didClamp) = ResolvedBox.clampAxis(styleH, minVal: minH, maxVal: maxH)
+      knownH = ch
+      clampedAbs = clampedAbs || didClamp
+    } else if let top, let bottom {
+      let stretched = max(0, cbSize.y - top - bottom - pm.top - pm.bottom)
+      let (ch, didClamp) = ResolvedBox.clampAxis(stretched, minVal: minH, maxVal: maxH)
+      knownH = ch
+      clampedAbs = clampedAbs || didClamp
+    }
+
+    let availW = max(0, cbSize.x - (physLeft ?? 0) - (physRight ?? 0) - pm.left - pm.right)
+    let availH = max(0, cbSize.y - (top ?? 0) - (bottom ?? 0) - pm.top - pm.bottom)
+    let input = SolveInput(
+      knownWidth: knownW,
+      knownHeight: knownH,
+      availableWidth: .definite(availW),
+      availableHeight: .definite(availH),
+      parentInnerWidth: cbSize.x,
+      parentInnerHeight: cbSize.y,
+      runMode: .performLayout,
+      isRoot: false
+    )
+    return (input, clampedAbs)
+  }
+
+  private static func resolveAbsoluteAxis(
+    startInset: Float?,
+    endInset: Float?,
+    cbStart: Float,
+    cbLength: Float,
+    childLength: Float,
+    marginStart: Float,
+    marginEnd: Float,
+    autoStart: Bool,
+    autoEnd: Bool,
+    staticPos: Float,
+    preferEndOverConstrained: Bool
+  ) -> Float {
+    if let startInset, let endInset {
+      let free = max(0, cbLength - startInset - endInset - childLength - marginStart - marginEnd)
+      if autoStart && autoEnd { return cbStart + startInset + marginStart + free * 0.5 }
+      if autoStart { return cbStart + cbLength - endInset - marginEnd - childLength }
+      if autoEnd { return cbStart + startInset + marginStart }
+      return preferEndOverConstrained
+        ? (cbStart + cbLength - endInset - marginEnd - childLength)
+        : (cbStart + startInset + marginStart)
+    }
+    if let startInset { return cbStart + startInset + marginStart }
+    if let endInset { return cbStart + cbLength - endInset - marginEnd - childLength }
+    return staticPos
   }
 }

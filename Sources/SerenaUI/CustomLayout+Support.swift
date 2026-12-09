@@ -281,12 +281,19 @@ internal enum SubtreeLayoutMeasurer {
       availableHeight: resolvedH ?? .infinity
     ) { layoutID, availW, _ in
       guard let entry = textEntries[layoutID] else { return .zero }
-      return cache.measureLayoutText(
+      let maxWidth: Float? =
+        switch availW {
+        case .definite(let width): width
+        case .minContent: 0
+        case .maxContent: nil
+        }
+      let size = cache.measureLayoutText(
         entry.text,
         style: entry.style,
-        maxWidth: availW,
+        maxWidth: maxWidth,
         spans: entry.spans
       )
+      return LeafMeasurement(size: size)
     }
 
     let rect = store.layout(of: targetID)

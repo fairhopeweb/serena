@@ -1,202 +1,58 @@
-/// Internal `BitwiseCopyable` arena records, cache entries, and core node dispatch for
+/// Internal `BitwiseCopyable` arena records, slot storage, and core node dispatch for
 /// `LayoutStore`.
-
-internal enum RunMode: UInt8, BitwiseCopyable, Sendable, Equatable {
-  case computeSize = 0
-  case performLayout = 1
-}
-
-internal struct SolveInput: BitwiseCopyable, Sendable {
-  internal var knownWidth: Float?
-  internal var knownHeight: Float?
-  internal var availableWidth: Float?
-  internal var availableHeight: Float?
-  internal var parentInnerWidth: Float?
-  internal var parentInnerHeight: Float?
-  internal var runMode: RunMode
-  internal var isRoot: Bool
-}
-
-internal struct SolveResult: BitwiseCopyable, Sendable {
-  internal var size: SIMD2<Float>
-  internal var intrinsicSize: SIMD2<Float>
-  internal var clampedByMinMax: Bool
-  internal var aspectRatioApplied: Bool
-  internal var leafMeasured: Bool
-
-  internal static var zero: SolveResult {
-    SolveResult(
-      size: .zero,
-      intrinsicSize: .zero,
-      clampedByMinMax: false,
-      aspectRatioApplied: false,
-      leafMeasured: false
-    )
-  }
-}
-
-internal struct CacheEntry: BitwiseCopyable, Sendable {
-  internal var valid: Bool
-  internal var knownWidth: Float
-  internal var knownHeight: Float
-  internal var availableWidth: Float
-  internal var availableHeight: Float
-  internal var parentInnerWidth: Float
-  internal var parentInnerHeight: Float
-  internal var isRoot: Bool
-  internal var result: SolveResult
-
-  internal static var empty: CacheEntry {
-    CacheEntry(
-      valid: false,
-      knownWidth: .nan,
-      knownHeight: .nan,
-      availableWidth: .nan,
-      availableHeight: .nan,
-      parentInnerWidth: .nan,
-      parentInnerHeight: .nan,
-      isRoot: false,
-      result: .zero
-    )
-  }
-
-  internal func matches(_ input: SolveInput) -> Bool {
-    guard valid && isRoot == input.isRoot else {
-      return false
-    }
-    return Self.matchOptional(knownWidth, input.knownWidth)
-      && Self.matchOptional(knownHeight, input.knownHeight)
-      && Self.matchOptional(availableWidth, input.availableWidth)
-      && Self.matchOptional(availableHeight, input.availableHeight)
-      && Self.matchOptional(parentInnerWidth, input.parentInnerWidth)
-      && Self.matchOptional(parentInnerHeight, input.parentInnerHeight)
-  }
-
-  internal mutating func store(input: SolveInput, result: SolveResult) {
-    guard Self.areOptionalInputsFinite(input) else {
-      valid = false
-      return
-    }
-    valid = true
-    knownWidth = input.knownWidth ?? .nan
-    knownHeight = input.knownHeight ?? .nan
-    availableWidth = input.availableWidth ?? .nan
-    availableHeight = input.availableHeight ?? .nan
-    parentInnerWidth = input.parentInnerWidth ?? .nan
-    parentInnerHeight = input.parentInnerHeight ?? .nan
-    isRoot = input.isRoot
-    self.result = result
-  }
-
-  private static func areOptionalInputsFinite(_ input: SolveInput) -> Bool {
-    isOptionalFinite(input.knownWidth)
-      && isOptionalFinite(input.knownHeight)
-      && isOptionalFinite(input.availableWidth)
-      && isOptionalFinite(input.availableHeight)
-      && isOptionalFinite(input.parentInnerWidth)
-      && isOptionalFinite(input.parentInnerHeight)
-  }
-
-  private static func isOptionalFinite(_ value: Float?) -> Bool {
-    guard let value else { return true }
-    return value.isFinite
-  }
-
-  private static func matchOptional(_ cached: Float, _ incoming: Float?) -> Bool {
-    switch incoming {
-    case .none:
-      return cached.isNaN
-    case .some(let value):
-      return value.isFinite && !cached.isNaN && cached == value
-    }
-  }
-}
-
-/// Fixed 4-slot inline cache ring preventing multi-probe Flex/Grid `computeSize` thrashing
-/// with zero heap allocations and full `BitwiseCopyable` layout.
-internal struct MeasureCacheRing: BitwiseCopyable, Sendable {
-  internal var entries: InlineArray<4, CacheEntry>
-  internal var nextSlot: UInt8
-
-  internal static var empty: Self {
-    Self(entries: InlineArray(repeating: .empty), nextSlot: 0)
-  }
-
-  internal func lookup(_ input: SolveInput) -> SolveResult? {
-    if entries[0].matches(input) { return entries[0].result }
-    if entries[1].matches(input) { return entries[1].result }
-    if entries[2].matches(input) { return entries[2].result }
-    if entries[3].matches(input) { return entries[3].result }
-    return nil
-  }
-
-  internal mutating func store(input: SolveInput, result: SolveResult) {
-    if !entries[0].valid || entries[0].matches(input) {
-      entries[0].store(input: input, result: result)
-      return
-    }
-    if !entries[1].valid || entries[1].matches(input) {
-      entries[1].store(input: input, result: result)
-      return
-    }
-    if !entries[2].valid || entries[2].matches(input) {
-      entries[2].store(input: input, result: result)
-      return
-    }
-    if !entries[3].valid || entries[3].matches(input) {
-      entries[3].store(input: input, result: result)
-      return
-    }
-    let slot = Int(nextSlot & 3)
-    entries[slot].store(input: input, result: result)
-    nextSlot &+= 1
-  }
-
-  internal mutating func invalidate() {
-    entries[0].valid = false
-    entries[1].valid = false
-    entries[2].valid = false
-    entries[3].valid = false
-    nextSlot = 0
-  }
-}
 
 internal struct GridTemplateEntry: BitwiseCopyable, Sendable {
   internal var colStart: UInt32
   internal var colCount: UInt32
   internal var rowStart: UInt32
   internal var rowCount: UInt32
+  internal var autoRepeatMode: GridAutoRepeatMode
+  internal var autoRepeatMin: Float
+  internal var autoRepeatMax: GridTrackMax
   internal var alive: Bool
 
   internal static var empty: GridTemplateEntry {
-    GridTemplateEntry(colStart: 0, colCount: 0, rowStart: 0, rowCount: 0, alive: false)
+    GridTemplateEntry(
+      colStart: 0,
+      colCount: 0,
+      rowStart: 0,
+      rowCount: 0,
+      autoRepeatMode: .none,
+      autoRepeatMin: 0,
+      autoRepeatMax: .fr(1),
+      alive: false
+    )
   }
 }
 
 internal struct RetainedSlot: BitwiseCopyable, Sendable {
   internal var alive: Bool
   internal var dirty: Bool
+  internal var styleFlags: StyleCacheFlags
   internal var parent: UInt32
   internal var style: CompactStyle
   internal var childStart: UInt32
   internal var childCount: UInt32
   internal var gridTemplateIndex: UInt32
   internal var layout: LayoutRect
+  internal var rawFirstBaseline: Float
+  internal var rawLastBaseline: Float
   internal var finalCache: CacheEntry
-  internal var measureCache: MeasureCacheRing
 
   internal static func make(style: CompactStyle) -> RetainedSlot {
     RetainedSlot(
       alive: true,
       dirty: true,
+      styleFlags: StyleCacheFlags.compute(for: style),
       parent: LayoutStore.noIndex,
       style: style,
       childStart: 0,
       childCount: 0,
       gridTemplateIndex: LayoutStore.noIndex,
       layout: .zero,
-      finalCache: .empty,
-      measureCache: .empty
+      rawFirstBaseline: .nan,
+      rawLastBaseline: .nan,
+      finalCache: .empty
     )
   }
 }
@@ -212,65 +68,94 @@ extension LayoutStore {
 
   internal mutating func solveNode(
     _ nodeIdx: Int,
-    input: SolveInput,
-    measureLeaf: LeafMeasure
+    input: borrowing SolveInput,
+    measureLeaf: LeafMeasure,
+    customContainer: CustomContainerSolver? = nil
   ) -> SolveResult {
     guard solveDepth < Self.maxSolveDepth else {
       return .zero
     }
-    let style = slots[nodeIdx].style
-    if style.display == .none {
-      if input.runMode == .performLayout {
-        collapseDisplayNone(nodeIdx)
-      }
-      return .zero
-    }
-
-    if input.runMode == .computeSize {
-      if let cached = slots[nodeIdx].measureCache.lookup(input) {
-        lastCacheHitCount += 1
-        return cached
-      }
-      if !slots[nodeIdx].dirty && slots[nodeIdx].finalCache.matches(input) {
-        lastCacheHitCount += 1
-        return slots[nodeIdx].finalCache.result
-      }
-    } else if !slots[nodeIdx].dirty && slots[nodeIdx].finalCache.matches(input) {
-      lastCacheHitCount += 1
-      return slots[nodeIdx].finalCache.result
-    }
-
-    if input.runMode == .performLayout {
-      lastComputedNodeCount += 1
+    let header = checkNodeEntry(nodeIdx, input: input)
+    if header.hit {
+      return header.cached
     }
 
     solveDepth += 1
     let result: SolveResult
-    let isLeaf = slots[nodeIdx].childCount == 0 && style.display != .grid
-    if isLeaf {
+    if header.display == .custom {
+      result = solveCustomContainer(
+        nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
+    } else if header.isLeaf {
       result = solveLeaf(nodeIdx, input: input, measureLeaf: measureLeaf)
     } else {
-      switch style.display {
+      switch header.display {
       case .flex:
-        result = solveFlex(nodeIdx, input: input, measureLeaf: measureLeaf)
+        result = solveFlex(
+          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
       case .grid:
-        result = solveGrid(nodeIdx, input: input, measureLeaf: measureLeaf)
+        result = solveGrid(
+          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
       case .block:
-        result = solveBlock(nodeIdx, input: input, measureLeaf: measureLeaf)
-      case .none:
+        result = solveBlock(
+          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
+      case .none, .custom:
         result = .zero
       }
     }
     solveDepth -= 1
 
+    storeSolvedNode(nodeIdx, display: header.display, input: input, result: result)
+    return result
+  }
+
+  private mutating func checkNodeEntry(
+    _ nodeIdx: Int,
+    input: borrowing SolveInput
+  ) -> (hit: Bool, isLeaf: Bool, display: DisplayMode, cached: SolveResult) {
+    let display = slots[nodeIdx].style.display
+    if display == .none {
+      if input.runMode == .performLayout {
+        collapseDisplayNone(nodeIdx)
+      }
+      return (true, false, .none, .zero)
+    }
+    let flags = slots[nodeIdx].styleFlags
+    if input.runMode == .computeSize {
+      if let cached = measureCaches[nodeIdx].lookup(input, styleFlags: flags) {
+        lastCacheHitCount += 1
+        return (true, false, display, cached)
+      }
+      if !slots[nodeIdx].dirty, slots[nodeIdx].finalCache.matches(input, styleFlags: flags) {
+        lastCacheHitCount += 1
+        return (true, false, display, slots[nodeIdx].finalCache.result)
+      }
+    } else if !slots[nodeIdx].dirty, slots[nodeIdx].finalCache.matches(input, styleFlags: flags) {
+      lastCacheHitCount += 1
+      return (true, false, display, slots[nodeIdx].finalCache.result)
+    }
+    if input.runMode == .performLayout {
+      lastComputedNodeCount += 1
+    }
+    let isLeaf = slots[nodeIdx].childCount == 0 && display != .grid && display != .custom
+    return (false, isLeaf, display, .zero)
+  }
+
+  private mutating func storeSolvedNode(
+    _ nodeIdx: Int,
+    display: DisplayMode,
+    input: borrowing SolveInput,
+    result: SolveResult
+  ) {
     if input.runMode == .performLayout {
       slots[nodeIdx].dirty = false
+      slots[nodeIdx].rawFirstBaseline = result.rawFirstBaseline
+      slots[nodeIdx].rawLastBaseline = result.rawLastBaseline
       slots[nodeIdx].finalCache.store(input: input, result: result)
-      recordNodeExplanation(nodeIdx, style: style, input: input, result: result)
+      recordNodeExplanation(nodeIdx, display: display, input: input, result: result)
     } else {
-      slots[nodeIdx].measureCache.store(input: input, result: result)
+      let flags = slots[nodeIdx].styleFlags
+      measureCaches[nodeIdx].store(input: input, styleFlags: flags, result: result)
     }
-    return result
   }
 
   internal mutating func collapseDisplayNone(_ nodeIdx: Int, depth: Int = 0) {
@@ -278,9 +163,11 @@ extension LayoutStore {
       return
     }
     slots[nodeIdx].layout = .zero
+    slots[nodeIdx].rawFirstBaseline = .nan
+    slots[nodeIdx].rawLastBaseline = .nan
     slots[nodeIdx].dirty = false
     slots[nodeIdx].finalCache.valid = false
-    slots[nodeIdx].measureCache.invalidate()
+    measureCaches[nodeIdx].invalidate()
     explanations[nodeIdx] = ExplanationRecord(
       valid: true,
       display: .none,
@@ -327,8 +214,8 @@ extension LayoutStore {
 
   internal mutating func recordNodeExplanation(
     _ nodeIdx: Int,
-    style: CompactStyle,
-    input: SolveInput,
+    display: DisplayMode,
+    input: borrowing SolveInput,
     result: SolveResult
   ) {
     var flags: ExplanationFlags = []
@@ -340,9 +227,9 @@ extension LayoutStore {
     }
     explanations[nodeIdx] = ExplanationRecord(
       valid: true,
-      display: style.display,
-      availableWidth: input.availableWidth ?? .nan,
-      availableHeight: input.availableHeight ?? .nan,
+      display: display,
+      availableWidth: input.availableWidth.definiteValue ?? .nan,
+      availableHeight: input.availableHeight.definiteValue ?? .nan,
       intrinsicWidth: result.intrinsicSize.x,
       intrinsicHeight: result.intrinsicSize.y,
       clampedByMinMax: result.clampedByMinMax,
@@ -408,7 +295,10 @@ extension LayoutStore {
 
   internal mutating func appendGridTracks(
     columns: [GridTrack],
-    rows: [GridTrack]
+    rows: [GridTrack],
+    autoRepeatMode: GridAutoRepeatMode = .none,
+    autoRepeatMin: Float = 0,
+    autoRepeatMax: GridTrackMax = .fr(1)
   ) -> GridTemplateEntry {
     let colStart = UInt32(gridTrackArena.count)
     for track in columns {
@@ -423,6 +313,9 @@ extension LayoutStore {
       colCount: UInt32(columns.count),
       rowStart: rowStart,
       rowCount: UInt32(rows.count),
+      autoRepeatMode: autoRepeatMode,
+      autoRepeatMin: autoRepeatMin,
+      autoRepeatMax: autoRepeatMax,
       alive: true
     )
   }

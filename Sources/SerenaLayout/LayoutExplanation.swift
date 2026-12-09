@@ -197,6 +197,8 @@ internal struct ExplanationRecord: BitwiseCopyable, Sendable, Equatable {
       return "\(prefix)grid container"
     case .block:
       return "\(prefix)block container"
+    case .custom:
+      return "\(prefix)custom container"
     case .none:
       return "display: none collapsed to zero"
     }

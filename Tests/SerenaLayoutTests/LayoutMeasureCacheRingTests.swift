@@ -54,7 +54,7 @@ struct LayoutMeasureCacheRingTests {
 
     // Initial full solve computes every node.
     store.computeLayout(root: root, availableWidth: 1_440, availableHeight: 900) { id, _, _ in
-      leafWidths[id].map { SIMD2($0, 16) } ?? .zero
+      leafWidths[id].map { LeafMeasurement(size: SIMD2($0, 16)) } ?? .zero
     }
     let totalNodes = store.liveNodeCount
     #expect(totalNodes == 1 + 10 * (1 + 20 * 5))
@@ -68,7 +68,7 @@ struct LayoutMeasureCacheRingTests {
     leafWidths[dirtyLeaf] = 24
     store.markDirty(dirtyLeaf)
     store.computeLayout(root: root, availableWidth: 1_440, availableHeight: 900) { id, _, _ in
-      leafWidths[id].map { SIMD2($0, 16) } ?? .zero
+      leafWidths[id].map { LeafMeasurement(size: SIMD2($0, 16)) } ?? .zero
     }
 
     // Only root + group 0 (<= 103 nodes) should be recomputed; 9 sibling groups (~909 nodes) hit!
@@ -76,7 +76,7 @@ struct LayoutMeasureCacheRingTests {
     #expect(store.lastCacheHitCount >= 20)
     #expect(store.layout(of: dirtyLeaf).width == 24)
 
-    // Invalidating style on a clean group must cleanly clear its 4-slot measureCache and recompute.
+    // Invalidating style on a clean group must cleanly clear its measureCache and recompute.
     let targetGroup = groupIDs[5]
     let widthBefore = store.layout(of: targetGroup).width
     store.setStyle(
@@ -88,7 +88,7 @@ struct LayoutMeasureCacheRingTests {
       for: targetGroup
     )
     store.computeLayout(root: root, availableWidth: 1_440, availableHeight: 900) { id, _, _ in
-      leafWidths[id].map { SIMD2($0, 16) } ?? .zero
+      leafWidths[id].map { LeafMeasurement(size: SIMD2($0, 16)) } ?? .zero
     }
     #expect(store.lastComputedNodeCount <= 110)
     #expect(store.layout(of: targetGroup).width == widthBefore + 12)

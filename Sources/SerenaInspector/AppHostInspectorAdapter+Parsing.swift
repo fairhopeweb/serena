@@ -174,6 +174,7 @@ internal enum InspectorAdapterCodec {
     case .grid: return "grid"
     case .block: return "block"
     case .none: return "none"
+    case .custom: return "custom"
     }
   }
 

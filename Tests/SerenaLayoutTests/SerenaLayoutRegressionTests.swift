@@ -154,12 +154,14 @@ struct SerenaLayoutRegressionTests {
     // Scaled shrink weights: A = 300, B = 100 (total 400); initial free space from bases = 160 - 400 = -240.
     // Raw targets: A = 300 - 240*(300/400) = 120, B = 100 - 240*(100/400) = 40!
     // (If flexBase had been pre-clamped to 180, A would get ~103 and B ~57 instead!)
-    let a = store.addNode(style: CompactStyle(maxWidth: .points(180), flexShrink: 1))
+    let a = store.addNode(
+      style: CompactStyle(minWidth: .points(0), maxWidth: .points(180), flexShrink: 1)
+    )
     let b = store.addNode(style: CompactStyle(width: .points(100), flexShrink: 1))
     store.setChildren([a, b], for: row)
 
     let measure: LeafMeasure = { id, _, _ in
-      id == a ? SIMD2(300, 20) : .zero
+      id == a ? LeafMeasurement(size: SIMD2(300, 20)) : .zero
     }
     store.computeLayout(root: row, availableWidth: 160, availableHeight: 40, measureLeaf: measure)
 
@@ -248,9 +250,11 @@ struct SerenaLayoutRegressionTests {
     expectRect(store.layout(of: grid), x: 0, y: 0, w: 160, h: 30)
     expectRect(store.layout(of: spanner), x: 0, y: 0, w: 160, h: 30)
 
-    // 7b. Grid with `alignItems: .start` must NOT force cellW as knownW when measuring height.
+    // 7b. Grid with `justifyItems: .start` must NOT force cellW as knownW when measuring height.
     let alignGrid = store.addNode(
-      style: CompactStyle(display: .grid, alignItems: .start, width: .points(300))
+      style: CompactStyle(
+        display: .grid, alignItems: .start, justifyItems: .start, width: .points(300)
+      )
     )
     store.setGridTemplate(columns: [.points(300)], rows: [.auto], for: alignGrid)
     let aspectLeaf = store.addNode(style: CompactStyle(height: .points(40), aspectRatio: 2.0))
@@ -295,7 +299,7 @@ struct SerenaLayoutRegressionTests {
     store.setChildren([leaf, absNode], for: root)
 
     let badMeasure: LeafMeasure = { _, _, _ in
-      SIMD2(.nan, .infinity)
+      LeafMeasurement(size: SIMD2(.nan, .infinity))
     }
     store.computeLayout(
       root: root, availableWidth: 200, availableHeight: 100, measureLeaf: badMeasure)
@@ -337,7 +341,7 @@ struct SerenaLayoutRegressionTests {
     let measure: LeafMeasure = { id, _, _ in
       if id == leaf {
         probes += 1
-        return SIMD2(120, 30)
+        return LeafMeasurement(size: SIMD2(120, 30))
       }
       return .zero
     }

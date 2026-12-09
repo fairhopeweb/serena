@@ -326,7 +326,7 @@ public struct VirtualizedTable<Cell: View>: View {
 
   private static func justify(for alignment: AlignItems) -> JustifyContent {
     switch alignment {
-    case .start, .stretch: return .start
+    case .start, .stretch, .firstBaseline, .lastBaseline: return .start
     case .center: return .center
     case .end: return .end
     }
