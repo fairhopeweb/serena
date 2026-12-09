@@ -4,6 +4,26 @@ All notable changes to Serena are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Declarative `@main` `App` & `Scene` entry points (Phase 21):** `App`, `Scene`, `SceneBuilder`, `Window`, `WindowGroup`, `NamedScene`, synchronous Thread-0 `DesktopAppLauncher` / multi-window `DesktopWindowLoop` inside slim `Serena`, opt-in `SerenaTooling.ToolingApp` with `ArgumentParser` options, and `@main <Name>App.swift` scaffolding.
+- **Modern SwiftUI API parity & primitives (Phases 22–26):**
+  - Core value types (`HorizontalAlignment`, `VerticalAlignment`, `Alignment`, `UnitPoint`, `Axis.Set`, `Edge.Set`, RTL `EdgeInsets`, `CoordinateSpace`, `GeometryProxy.frame(in:)`), `Color: View & ShapeStyle` with 13 sRGB hues, semantic `ShapeStyle`, order-preserving `StyledView` layer barriers, auto-orienting `Divider()`, unified text & accessibility modifiers, and `Image(systemName:)` / `BuiltInIcon`.
+  - All 10 `Binding`-backed controls (`Button`, `Toggle`, `TextField`, `TextEditor` incl. `Binding<AttributedString>`, `SecureField`, declarative `Picker` + `.tag(_:)`, generic `Slider`/`Stepper`, `Label`, `Link` + `\.openURL`, self-animating `ProgressView`), all 6 `@Environment` style protocols, value-type `ScrollPosition`, and declarative `@ViewBuilder` `List` / `LazyVStack` / `LazyHStack` / `LazyVGrid` / `LazyHGrid`.
+  - Zero-macro `@autoclosure` lazy `@State`, type-keyed `@Environment(Model.self)` + `\.dismiss`, bottom-up `PreferenceKey`, `ViewModifier`, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, declarative `Table`, and portal-routed auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, `.searchable`, and `.toolbar`.
+  - Multi-stop angled `LinearGradient`, custom-center `RadialGradient`, and `AngularGradient`; 2D `.scaleEffect`/`.rotationEffect` with inverse-transform hit-testing; `.dstIn` offscreen `.clipShape`/`.mask` (`maxChannelDelta == 1` across Metal, WebGPU, and `SerenaRef`); unified `RoundedRectangle(style:)`, `Ellipse`, `InsettableShape`, `ConcentricRectangle`, Bézier `Path` tessellation, `.frame`-sized `Canvas`, `Material`/`.glassEffect`; two-actor `@TaskLocal` `withAnimation`, `.animation(_:value:)`, `AnyTransition`, `@Namespace`/`.matchedGeometryEffect`; composable `Gesture`, `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, and `.swipeActions`.
+  - `Grid`/`GridRow`, `ViewThatFits`, custom `Layout`/`AnyLayout`, `TimelineView`, `AsyncImage` (backed by `SerenaImage.ImageCache`), and `Binding`-based `SerenaKit` `Tabs`, `SplitPane`, and `Accordion`.
+- **Engine hot-path optimizations & cross-framework benchmarks (Doc 13):**
+  - 4-slot `InlineArray<4, CacheEntry>` `MeasureCacheRing` in `SerenaLayout` (**58×–60× faster** 5,000-node stateful commits), GPU-only offscreen Metal submission (`renderOffscreenGPUOnly`), `O(1)` `TextLRUCache` + per-node emitted glyph cache, `SceneTrackSlots` single-lookup `MotionScene`, and sound `O(1)` `ObservedSubtree` commit reuse.
+  - Reproducible standalone cross-framework benchmark suite (`Benchmarks/run.sh`) comparing Serena, Rune (`879c62974`), and SwiftUI on macOS (`research/13-cross-framework-benchmark-plan.md`).
+
+### Changed & Removed
+
+- **Pure-Swift `SerenaMetal` & modern Swift 6.4 ecosystem consolidation (Phases 16–20):** Replaced `CSerenaMetal` Objective-C wrapper with direct pure-Swift `import Metal`; deleted `SerenaMacros*` and removed `swift-syntax` from the package graph; adopted `FoundationEssentials`, `SystemPackage`, `_NIOFileSystem`, `NIOPipeBootstrap`, `NIOHTTP1`, `swift-configuration`, `swift-argument-parser`, `swift-log`, `ServiceLifecycle`, SE-0386 `package` visibility, cumulative `AllocationGate`, and RFC 1951 dynamic Huffman DEFLATE + full 5-filter PNG decoding.
+- **Pre-1.0 surface deduplication:** Retired `VirtualList` (migrated to `List`), `StackAlignment` (unified into `Alignment`), `View.fill(_:)` (reserved for `Shape`), `ContinuousRoundedRectangle` (unified into `RoundedRectangle(style: .continuous)`), `SerenaKit.ProgressBar` (migrated to `ProgressView`), and overlapping manual `SerenaKit` `Popover`/`Tooltip`/`ModalDialog`/`ContextMenu` views (superseded by auto-anchored `SerenaUI` presentation modifiers).
+
 ## [0.2.0]
 
 ### Added

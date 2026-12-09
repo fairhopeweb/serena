@@ -1,62 +1,66 @@
 # Serena Architecture
 
-This document records Serena's implemented architecture across **Phases 0–8**. See [`PLAN.md`](PLAN.md) for phase history and [`research/`](research/) for design notes and proofs.
+This document describes Serena's implemented architecture (`SerenaCore` through `SerenaTooling`). See [`PLAN.md`](PLAN.md) for phase history and [`research/`](research/) for design notes, proofs, and cross-framework benchmarks.
 
 ## 1. Module Dependency Graph
 
-Every C/C++ boundary lives inside a tiny, zero-link-dependency header-only leaf target (`CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) kept strictly `internal` to its owning Swift module. Zero legacy Apple frameworks are imported anywhere in `Sources/` or `Examples/`.
+Apps depending on the slim `Serena` umbrella pull only the pure-Swift UI/runtime stack (zero `SwiftNIO`, zero `ServiceLifecycle`, zero `ArgumentParser`, zero `swift-syntax`). Tooling, CLI capture, live JSON-RPC inspection, and MCP live in opt-in `SerenaTooling` / `SerenaInspector`. Every C/C++ boundary lives inside a tiny leaf target kept strictly internal to its owning Swift module.
 
 ```text
-  Executables: serena-studio · serena-showcase · serena-agent-workspace · serena-bench
+  Executables: serena-studio · serena-showcase · serena-agent-workspace · serena-cli · serena-bench
                                        │
-                                       ▼
-                        Serena (umbrella re-export)
-          ┌───────────────┬────────────┼────────────┬──────────────┐
-          ▼               ▼            ▼            ▼              ▼
-    SerenaTooling   SerenaInspector SerenaKit  SerenaPerf    SerenaMacros
-    (Headless +     (SwiftNIO UDS/  (Components (CSerenaAlloc (@SerenaKnob,
-     LiveWindow +    TCP JSON-RPC   + Code/Diff  0-alloc gate  @SerenaScene,
-     Subprocess)     ServiceGroup)  + Markdown)  + Runner)     #shaderABI)
-          │               │            │
-          └───────┬───────┴────────────┘
-                  ▼
-              SerenaUI (flat StylePatch @ViewBuilder DSL, SE-0506 ObservedSubtree,
-                        Theme, VirtualList, SerenaAppHost, OS clipboard/IME/cursors)
-         ┌────────┼────────┬──────────┬──────────┐
-         ▼        ▼        ▼          ▼          ▼
-    SerenaHost SerenaA11y SerenaEdit SerenaImage SerenaRuntime
-    (CSDL3 +   (CAccessKit (Multi-    (PNG/JPEG/  (@AppActor AppSession +
-     SDL3/     + live      caret,     WebP/SVG,   @RenderActor RenderPipeline,
-     Wayland   accesskit-c marks,     Mipmaps,    POSIX/Win32 DedicatedThread,
-     layer)    + Focus)    IME, HTML) ImageAtlas) swapchain surface bridge)
-                                                    │
-                 ┌──────────────┬────────────┬──────┴───────┐
-                 ▼              ▼            ▼              ▼
-            SerenaGPU      SerenaText   SerenaMotion   SerenaLayout
-            (CWebGPU +     (CSerenaFonts (SoA Springs, (UniqueArray
-             wgpu-native,  Inter/JBMono, MotionScene,  Flex §9.7/Grid/
-             WGSL, Layers, Fontconfig,   ScrollPhysics Block/Absolute
-             StagingPool)  HarfBuzz)     MotionTrace)  + Explanations)
-                 │              │
-                 ▼              │
-            SerenaRef ◄─────────┘ (64x32 tiled CPU uber-SDF oracle, PNG codec, PixelDiff)
-                 │
-                 ▼
-            SerenaRender (128B BitwiseCopyable GPUInstance, 32B GlobalsUniform, RenderBackend)
-                 │
-                 ▼
-            SerenaCore (Color, 128-bit Atomic<WordPair> Live<T>, StateMachine, VirtualClock, Provenance)
+          ┌────────────────────────────┴────────────────────────────┐
+          ▼                                                         ▼
+  Serena (slim umbrella)                                    Opt-in Tooling & Perf
+  re-exports SerenaCore..SerenaKit                   SerenaTooling · SerenaInspector · SerenaPerf
+          │                                          (ToolingApp, CLI, ServiceLifecycle, SwiftNIO
+          ▼                                           UDS/TCP JSON-RPC, MCP, Subprocess, CSerenaAlloc)
+      SerenaKit (CodeView, SplitDiffView, MarkdownView, VirtualizedTable, TreeView,
+          │      Tabs, SplitPane, Accordion, ToastStack, DropdownMenu, Card, Badge, IconGlyphView)
+          ▼
+      SerenaUI (@main App/Scene, DesktopWindowLoop, flat StylePatch + order barriers,
+          │     lazy @State, @Environment, ObservedSubtree, NavigationStack/SplitView/TabView/Table,
+          │     auto-anchored presentations, Path/Canvas/Material/Glass, withAnimation, Gestures,
+          │     Grid/ViewThatFits/Layout/TimelineView/AsyncImage, 1M-row variable-height List)
+          ├──────────┬──────────┬──────────┬──────────┐
+          ▼          ▼          ▼          ▼          ▼
+     SerenaHost  SerenaA11y SerenaEdit SerenaImage SerenaRuntime
+     (CSDL3 +    (CAccessKit (Multi-    (PNG/JPEG/  (@AppActor AppSession +
+      SDL3 +      + live      caret,     WebP/SVG,   @RenderActor RenderPipeline,
+      EventRouter accesskit-c marks,     Mipmaps,    DedicatedThreadExecutor,
+      + Wayland)  + Focus)    IME, HTML) ImageAtlas) incremental SceneCommit, HitTransform)
+                                                      │
+                   ┌──────────────┬────────────┬──────┴───────┬──────────────┐
+                   ▼              ▼            ▼              ▼              ▼
+              SerenaGPU      SerenaMetal  SerenaText     SerenaMotion   SerenaLayout
+              (CWebGPU +     (Pure-Swift  (CSerenaFonts   (SoA Springs,  (UniqueArray Flex/Grid/
+               wgpu-native,   Metal +      Inter/JBMono,   MotionScene,   Block/Absolute, 4-slot
+               WGSL, Layers,  CAMetalLayer O(1) LRU cache, ScrollPhysics, InlineArray MeasureCache,
+               StagingPool)   18 MSL pipes Fontconfig,     SceneTrackSlots Fenwick VariableHeightIndex)
+                              zero Obj-C)  HarfBuzz)       MotionTrace)
+                   │              │            │
+                   └──────┬───────┴────────────┘
+                          ▼
+                     SerenaRef (64×32 tiled CPU uber-SDF oracle, PNG/DEFLATE codec, PixelDiff)
+                          │
+                          ▼
+                     SerenaRender (128B BitwiseCopyable GPUInstance, 32B GlobalsUniform, RenderBackend)
+                          │
+                          ▼
+                     SerenaCore (16B Color, 128-bit Atomic<WordPair> Live<T>, StateMachine,
+                                 VirtualClock, SerenaConfiguration, SerenaLogging, Provenance)
 ```
 
-## 2. Threading & Concurrency Model
+## 2. Three-Lane Concurrency Model
 
-- **OS Thread 0 (`SDL3WindowHost` / `LiveWindowSession`)**: Pumps OS window events in bounded idle slices with `@MainActor` yielding (`0` commits and `0` GPU submissions when idle; `< 1 ms` wake via thread-safe `SDL3WakeHandle`).
-- **`@AppActor` (`SerenaAppHost`, `AppSession`)**: Owns `@Observable` models, SE-0506 `ObservedSubtree` dirty bitset, pure-Swift `LayoutStore`, `TextSystem`, `SemanticTree` + `FocusStateMachine`, and `SerenaInspector` RPC adapters. Transfers commits linearly via `consuming SceneCommit: ~Copyable`.
-- **`@RenderActor` (`RenderPipeline` on `DedicatedThreadExecutor`)**: Dedicated OS worker thread (`pthread` on Darwin/Linux Glibc/Linux Musl/Android; `CreateThread`/`SRWLOCK`/`CONDITION_VARIABLE` on Windows) sampling `MotionScene`, `ScrollPhysics`, and lock-free `Live<T>`, encoding `UniqueArray<GPUInstance>`, and submitting to real `wgpu-native` Metal/Vulkan hardware or `SerenaRef` fallback.
-- **Background `@concurrent` tasks & `ServiceGroup`**: `SerenaImage.ImageCache.decodeAsync`, `SerenaInspector.InspectorServer` (`NIOPosix`), `HotTokenWatcherService`, and `Subprocess` 1.0 (`ffmpeg` video capture & live `git` queries).
+- **OS Thread 0 (`SDL3WindowHost` / `DesktopWindowLoop` / `LiveWindowSession`)**: Owns platform windowing and `SDL3EventRouter` synchronously from `App.main()` with zero idle polling (`SDL_WaitEventTimeout(-1)` woken in `< 1 ms` via `SDL3WakeHandle`). Streams `[HostEvent]` batches asynchronously to `@AppActor` and reads cursor/IME/close state lock-free from a `Mutex<ShellControlSnapshot>`.
+- **`@AppActor` (`SerenaAppHost`, `AppSession`)**: Owns `@Observable` models, lazy `@State`, scoped 8-byte CoW `EnvironmentValues`, SE-0506 `ObservedSubtree` dirty tracking with `O(1)` clean-subtree commit reuse, `SerenaLayout.LayoutStore` (`InlineArray<4, CacheEntry>` `MeasureCacheRing`), `TextSystem` (`O(1)` `TextLRUCache` + per-node emitted glyph cache), and lazy `SemanticTree` + `FocusStateMachine`. Transfers full or incremental commits linearly via `consuming SceneCommit: ~Copyable`.
+- **`@RenderActor` (`RenderPipeline` on `DedicatedThreadExecutor`)**: Runs on a dedicated POSIX/Win32 OS thread (`pthread` on Darwin/Linux/Android; `CreateThread`/`SRWLOCK`/`CONDITION_VARIABLE` on Windows). Samples `MotionScene` (direct `SceneTrackSlots` indices), `ScrollPhysics`, and lock-free `Live<T>` atomics at 120 Hz, encodes into persistent `UniqueArray<GPUInstance>` scratch buffers with zero steady-frame heap allocations, and submits to `SerenaMetal` (Apple), `wgpu-native` (Vulkan/D3D12), or `SerenaRef` (CPU oracle).
+- **Background `@concurrent` tasks & `ServiceLifecycle`**: `ImageCache.decodeAsync`, `AsyncImage`, `InspectorServer` (`NIOPosix` + `ServiceGroup`), `HotTokenWatcherService`, `StudioLoopbackService` (`NIOHTTP1`), and `Subprocess` 1.0 (`ffmpeg` video capture & live `git` queries).
 
-## 3. Verification Invariants
+## 3. Architectural Invariants
 
-1. **Strict Swift 6.4+ safety**: Every target builds in both debug and `-c release` WMO with `.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, Swift 6 mode, and all 6 upcoming features (`ExistentialAny`, `InternalImportsByDefault`, `MemberImportVisibility`, `InferIsolatedConformances`, `NonisolatedNonsendingByDefault`, `ImmutableWeakCaptures`).
-2. **Hardware differential parity**: `SERENA_REQUIRE_GPU=1` compiles all WGSL variants via real Naga and asserts Real GPU vs. `SerenaRef` pixel parity (`maxChannelDelta <= 2` / `<= 3`) on both macOS Metal and Ubuntu Linux Vulkan (Lavapipe).
-3. **Zero steady-frame heap allocations**: `SerenaPerf` enforces `blocksDelta <= 0 && bytesDelta <= 0` across 120 steady 120 Hz frames (250 nodes + `StagingPool` upload).
+1. **Zero legacy Apple UI frameworks & portable `FoundationEssentials`**: Zero `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare `Foundation` imports in `Sources/` or `Examples/`. Native Swift `import Metal` / `import QuartzCore` live strictly inside `Sources/SerenaMetal/` behind `#if canImport(...)`; `FoundationEssentials` is always guarded via `#if canImport(FoundationEssentials) ... #else ... #endif` (verified by CI's import policy guard and local `aarch64-swift-linux-musl` static-SDK builds).
+2. **Strict Swift 6.4+ memory safety**: Every target builds in Debug and Release WMO with `.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, Swift 6 mode, and all six upcoming features (`ExistentialAny`, `InternalImportsByDefault`, `MemberImportVisibility`, `InferIsolatedConformances`, `NonisolatedNonsendingByDefault`, `ImmutableWeakCaptures`).
+3. **Hardware differential parity**: `SERENA_REQUIRE_GPU=1` verifies Real GPU (`SerenaMetal` & `wgpu-native` Metal/Vulkan Lavapipe) vs. `SerenaRef` pixel parity (`maxChannelDelta <= 1` / `<= 2`) across rounded rects, squircles, Windfoil glyphs, shadows, backdrop blurs, multi-stop linear/radial/angular gradients, simultaneous scale+rotate layers, and `.dstIn` alpha masks.
+4. **Zero steady-frame heap allocations**: `SerenaPerf`'s `AllocationGate` enforces both net (`blocksDelta == 0`, `bytesDelta == 0`) and cumulative (`cumulativeAllocations == 0`) zero allocations over 120 steady 120 Hz frames on macOS and Linux CI.

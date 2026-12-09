@@ -159,7 +159,7 @@ struct PrimitivesShowcaseView: View {
         "\(scheme) • \(model.renderMode) • \(model.layerCount)L"
       }
     return HStack(alignment: .center, spacing: 8) {
-      Text("SERENA PHASE 11")
+      Text("SERENA UI")
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.accent)
@@ -199,7 +199,7 @@ struct PrimitivesShowcaseView: View {
       RadioOption(value: "Ultra", label: "Ultra"),
     ]
     return VStack(alignment: .leading, spacing: 7) {
-      Label("Controls & Inputs", badge: "P11")
+      Label("Controls & Inputs", badge: "UI")
       Picker("Pipeline", selection: $model.renderMode, options: modeOptions)
         .pickerStyle(.segmented)
       Slider(value: $model.exposure, in: 0...100, step: 1) {
