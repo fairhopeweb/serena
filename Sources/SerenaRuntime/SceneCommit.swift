@@ -39,6 +39,32 @@ public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
   }
 }
 
+/// Render-thread text transition glyph partitions for `.numericText()` and `.interpolate`.
+public struct NumericTextTransitionPayload: Sendable {
+  public let generation: UInt64
+  public let mode: TextContentTransitionMode
+  public let lineHeightPx: Float
+  public var staticInstances: [GPUInstance]
+  public var outgoingInstances: [GPUInstance]
+  public var incomingInstances: [GPUInstance]
+
+  public init(
+    generation: UInt64,
+    mode: TextContentTransitionMode,
+    lineHeightPx: Float,
+    staticInstances: [GPUInstance],
+    outgoingInstances: [GPUInstance],
+    incomingInstances: [GPUInstance]
+  ) {
+    self.generation = generation
+    self.mode = mode
+    self.lineHeightPx = lineHeightPx.isFinite ? max(lineHeightPx, 1.0) : 16.0
+    self.staticInstances = staticInstances
+    self.outgoingInstances = outgoingInstances
+    self.incomingInstances = incomingInstances
+  }
+}
+
 /// Render-side retained payload for a committed node, carrying visuals, pre-emitted local text
 /// quads, live 120 Hz bindings, scroll specification, hierarchy links, and source provenance.
 public struct PresentedNodePayload: Sendable {
@@ -57,6 +83,10 @@ public struct PresentedNodePayload: Sendable {
   public var resolvedImage: ResolvedNodeImage?
   /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
   public var textInstances: [GPUInstance]
+  /// Optional per-digit / crossfade text transition payload for `@RenderActor`.
+  public var textTransition: NumericTextTransitionPayload?
+  /// Text content transition mode (`none`, `interpolate`, `numericTextUp`, `numericTextDown`).
+  public let textContentTransition: TextContentTransitionMode
   /// Pre-emitted local glyph/decoration instances for `.text` in `visual.canvasPrimitives`.
   public var canvasTextInstances: [Int: [GPUInstance]]
   /// Atlas-resolved image placements for `.image` in `visual.canvasPrimitives`.
@@ -81,6 +111,8 @@ public struct PresentedNodePayload: Sendable {
     visual: NodeVisual,
     resolvedImage: ResolvedNodeImage? = nil,
     textInstances: [GPUInstance],
+    textTransition: NumericTextTransitionPayload? = nil,
+    textContentTransition: TextContentTransitionMode = .none,
     canvasTextInstances: [Int: [GPUInstance]] = [:],
     canvasResolvedImages: [Int: ResolvedNodeImage] = [:],
     clipShapeTextInstances: [Int: [GPUInstance]] = [:],
@@ -100,6 +132,8 @@ public struct PresentedNodePayload: Sendable {
     self.visual = visual
     self.resolvedImage = resolvedImage
     self.textInstances = textInstances
+    self.textTransition = textTransition
+    self.textContentTransition = textContentTransition
     self.canvasTextInstances = canvasTextInstances
     self.canvasResolvedImages = canvasResolvedImages
     self.clipShapeTextInstances = clipShapeTextInstances
@@ -130,6 +164,9 @@ public struct SceneCommit: ~Copyable, Sendable {
   public let hitEntries: [HitEntry]
   public let lowerMs: Double
   public let layoutMs: Double
+  public let commitExitAnimation: MotionAnimationSpec?
+  public let commitCompletionTokens: [UInt64]
+  public let loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])]
   internal let incrementalBaseCommitID: UInt64?
   internal let incrementalRootNodeID: NodeID?
   internal let removedNodeIDs: [NodeID]
@@ -149,7 +186,10 @@ public struct SceneCommit: ~Copyable, Sendable {
     outlineStore: WindfoilOutlineStore? = nil,
     hitEntries: [HitEntry] = [],
     lowerMs: Double = 0.0,
-    layoutMs: Double = 0.0
+    layoutMs: Double = 0.0,
+    commitExitAnimation: MotionAnimationSpec? = nil,
+    commitCompletionTokens: [UInt64] = [],
+    loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])] = []
   ) {
     self.commitID = commitID
     self.timestamp = Self.sanitizeTimestamp(timestamp)
@@ -166,6 +206,9 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.hitEntries = hitEntries
     self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
     self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
+    self.commitExitAnimation = commitExitAnimation
+    self.commitCompletionTokens = commitCompletionTokens
+    self.loopAttachments = loopAttachments
     self.incrementalBaseCommitID = nil
     self.incrementalRootNodeID = nil
     self.removedNodeIDs = []
@@ -187,6 +230,9 @@ public struct SceneCommit: ~Copyable, Sendable {
     hitEntries: [HitEntry],
     lowerMs: Double,
     layoutMs: Double,
+    commitExitAnimation: MotionAnimationSpec?,
+    commitCompletionTokens: [UInt64],
+    loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])],
     incrementalBaseCommitID: UInt64?,
     incrementalRootNodeID: NodeID?,
     removedNodeIDs: [NodeID]
@@ -206,6 +252,9 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.hitEntries = hitEntries
     self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
     self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
+    self.commitExitAnimation = commitExitAnimation
+    self.commitCompletionTokens = commitCompletionTokens
+    self.loopAttachments = loopAttachments
     self.incrementalBaseCommitID = incrementalBaseCommitID
     self.incrementalRootNodeID = incrementalRootNodeID
     self.removedNodeIDs = removedNodeIDs

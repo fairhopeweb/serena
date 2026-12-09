@@ -64,10 +64,11 @@ extension SerenaAppHost {
     }
   }
 
-  /// Whether `MotionScene`, `ScrollPhysics`, or GPU springs still require continuous pacing.
+  /// Whether `MotionScene`, `ScrollPhysics`, or `KeyframeAnimator` still require continuous pacing.
   public var hasActiveAnimations: Bool {
     get async {
-      await session.hasActiveAnimations
+      if hasActiveKeyframeAnimators { return true }
+      return await session.hasActiveAnimations
     }
   }
 
@@ -86,6 +87,7 @@ extension SerenaAppHost {
     recordTrace: Bool = false
   ) async throws -> (stats: FrameStats, status: SurfaceFrameStatus) {
     let resolvedTime = resolveTimestamp(timestamp)
+    await stepActiveKeyframesIfNeeded(at: resolvedTime)
     if needsCommit {
       _ = await commit(at: resolvedTime)
     }
@@ -94,6 +96,7 @@ extension SerenaAppHost {
       at: resolvedTime,
       recordTrace: recordTrace
     )
+    await drainMotionCompletions()
     await syncVirtualScrollOffsetsIfNeeded()
     let hasBoundScrollPositions = subtreeCache.scrollHost.scrollRegistrations.values.contains {
       !$0.isIndexedList && $0.positionBinding != nil

@@ -15,6 +15,8 @@ internal struct LastCommitContext {
   let layoutMs: Double
   let reusedSubtreeRoots: Set<NodeID>
   let hadDuplicateNodeIDs: Bool
+  let commitExitAnimation: MotionAnimationSpec?
+  let commitCompletionTokens: [UInt64]
 }
 
 internal struct CollectFrame {
@@ -57,6 +59,7 @@ extension AppSession {
     var emittedNodeIDs: Set<NodeID> = []
     hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
     let startEvictions = textSystem.atlas.evictionCount
+    let savedTextTransitions = previousTextTransitionByNodeID
     var collect = collectSubtree(
       node: root,
       parentID: nil,
@@ -69,26 +72,10 @@ extension AppSession {
       into: &builder
     )
     if textSystem.atlas.evictionCount != startEvictions {
-      // Mid-frame R8GlyphAtlas eviction invalidated cached/skipped text nodes referencing the
-      // victim page. Clear text/collect caches and re-collect the full visible tree once.
-      emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
-      collectSubtreeCache.removeAll(keepingCapacity: true)
-      lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
-      lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
-      lastEmittedCollectEntries.removeAll(keepingCapacity: true)
-      builder = CommitBuilderState()
-      emittedNodeIDs.removeAll(keepingCapacity: true)
-      hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
-      collect = collectSubtree(
-        node: root,
-        parentID: nil,
-        context: .root(clip: viewportClip),
-        scale: context.scale,
-        reusedSubtreeRoots: [],
-        hadDuplicateNodeIDs: context.hadDuplicateNodeIDs,
-        skipReusedPayloads: false,
-        emittedNodeIDs: &emittedNodeIDs,
-        into: &builder
+      collect = retryCollectAfterAtlasEviction(
+        root: root, viewportClip: viewportClip, context: context,
+        savedTextTransitions: savedTextTransitions,
+        emittedNodeIDs: &emittedNodeIDs, into: &builder
       )
     }
 
@@ -116,9 +103,42 @@ extension AppSession {
       hitEntries: builder.hitEntries,
       lowerMs: context.lowerMs,
       layoutMs: context.layoutMs,
+      commitExitAnimation: context.commitExitAnimation,
+      commitCompletionTokens: context.commitCompletionTokens,
+      loopAttachments: builder.loopAttachments,
       incrementalBaseCommitID: collect.skippedAnySubtree ? previousCommitID : nil,
       incrementalRootNodeID: collect.skippedAnySubtree ? collect.rootVisibleID : nil,
       removedNodeIDs: collect.skippedAnySubtree ? collect.removedVisibleNodeIDs : []
+    )
+  }
+
+  private func retryCollectAfterAtlasEviction(
+    root: NodeDescriptor,
+    viewportClip: LayoutRect,
+    context: LastCommitContext,
+    savedTextTransitions: [NodeID: PreviousTextTransitionState],
+    emittedNodeIDs: inout Set<NodeID>,
+    into builder: inout CommitBuilderState
+  ) -> CollectOutcome {
+    previousTextTransitionByNodeID = savedTextTransitions
+    emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
+    collectSubtreeCache.removeAll(keepingCapacity: true)
+    lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
+    lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
+    lastEmittedCollectEntries.removeAll(keepingCapacity: true)
+    builder = CommitBuilderState()
+    emittedNodeIDs.removeAll(keepingCapacity: true)
+    hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
+    return collectSubtree(
+      node: root,
+      parentID: nil,
+      context: .root(clip: viewportClip),
+      scale: context.scale,
+      reusedSubtreeRoots: [],
+      hadDuplicateNodeIDs: context.hadDuplicateNodeIDs,
+      skipReusedPayloads: false,
+      emittedNodeIDs: &emittedNodeIDs,
+      into: &builder
     )
   }
 }
@@ -310,7 +330,10 @@ extension AppSession {
         absRect: absRect, context: context, scale: scale
       )
       : nil
-    let resolved = context.resolve(for: node, absRect: absRect, isHiddenByCustom: isHiddenByCustom)
+    let resolved = context.resolve(
+      for: node, absRect: absRect, isHiddenByCustom: isHiddenByCustom,
+      overrideOffset: resolvedMatchedFollowerOffsets[node.id]
+    )
     var payloadIndex: Int?
     if !isHidden {
       directVisibleIDs.insert(node.id)
@@ -333,7 +356,9 @@ extension AppSession {
       recordKey: recordKey
     )
     frame.hasLiveOffsetOrOpacity =
-      (node.visual.liveOffset != nil || node.visual.liveOpacity != nil)
+      (node.visual.liveOffset != nil || node.visual.liveOpacity != nil
+        || !node.loopSpecs.isEmpty || node.textContentTransition != .none
+        || resolvedMatchedFollowerOffsets[node.id] != nil)
     return frame
   }
 
@@ -401,7 +426,8 @@ extension AppSession {
       glyphAtlasGeneration: textSystem.atlas.generation,
       reconcileEpoch: reconcileEpoch,
       selectionHighlightEpoch: selectionHighlightEpoch,
-      hiddenCustomEpoch: hiddenCustomEpoch
+      hiddenCustomEpoch: hiddenCustomEpoch,
+      matchedGeometryEpoch: matchedGeometryEpoch
     )
     let sliceNodes = Array(builder.nodes[finished.nodesStart...])
     let entry = CollectSubtreeCacheEntry(

@@ -120,6 +120,8 @@ internal struct LoweredRootResult {
   internal let presentationEscapeHandlers: [PresentationEscapeHandler]
   internal let postCommitCallbacks: [@AppActor () -> Void]
   internal let coordinateSpaces: [CoordinateSpace: NodeID]
+  internal let animationCompletions: [(token: UInt64, callback: @AppActor () -> Void)]
+  internal let activeKeyframes: [any KeyframeDriverHandle]
 }
 
 // MARK: - LoweringSession & SerenaAppHost Integration

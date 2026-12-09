@@ -57,7 +57,7 @@ struct MotionTraceJSONLTests {
       id: 42,
       rect: LayoutRect(x: -0.0, y: 12.3456, width: .infinity, height: 48.0),
       opacity: 0.75,
-      scale: 1.0,
+      scale: SIMD2(1.0, 1.0),
       rotation: .nan,
       blur: -0.0,
       phase: .entering

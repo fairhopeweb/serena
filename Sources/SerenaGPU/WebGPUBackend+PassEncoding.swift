@@ -119,11 +119,6 @@ extension SerenaGPUBackend {
     var groups = [
       GPUBindGroupDescriptor(groupIndex: 0, label: "uber.base", bindingCount: baseBindings)
     ]
-    if hasActiveSprings {
-      groups.append(
-        GPUBindGroupDescriptor(groupIndex: 1, label: "uber.springs", bindingCount: 2)
-      )
-    }
     if layerPlan.hasIsolatedLayers {
       groups.append(
         GPUBindGroupDescriptor(groupIndex: 0, label: "layer.composite", bindingCount: baseBindings)

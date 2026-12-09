@@ -150,7 +150,7 @@ extension AppSession {
     return allocation
   }
 
-  private func stageColorGlyphInAtlas(
+  internal func stageColorGlyphInAtlas(
     _ placement: ColorGlyphQuadPlacement
   ) -> (image: NodeImage, allocation: ImageAtlasAllocation?, instance: GPUInstance)? {
     let fb = placement.bitmap.framebuffer
@@ -188,7 +188,7 @@ extension AppSession {
     return (nodeImage, allocation, inst)
   }
 
-  private func recordStagedColorGlyphs(
+  internal func recordStagedColorGlyphs(
     instances: [GPUInstance],
     staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)],
     payloadIndex: Int,
@@ -377,6 +377,18 @@ extension AppSession {
         list[instIndex].uv = fullTexelUV
         nodes[record.payloadIndex].clipShapeTextInstances[primIndex] = list
       }
+    case .textTransitionStaticColorGlyph(let idx):
+      Self.patchTransitionGlyph(
+        &nodes[record.payloadIndex].textTransition, list: \.staticInstances,
+        index: idx, page: standalonePageIndex, uv: fullTexelUV)
+    case .textTransitionOutgoingColorGlyph(let idx):
+      Self.patchTransitionGlyph(
+        &nodes[record.payloadIndex].textTransition, list: \.outgoingInstances,
+        index: idx, page: standalonePageIndex, uv: fullTexelUV)
+    case .textTransitionIncomingColorGlyph(let idx):
+      Self.patchTransitionGlyph(
+        &nodes[record.payloadIndex].textTransition, list: \.incomingInstances,
+        index: idx, page: standalonePageIndex, uv: fullTexelUV)
     }
   }
 

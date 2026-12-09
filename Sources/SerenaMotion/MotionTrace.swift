@@ -69,9 +69,27 @@ public struct MotionTrace: Sendable {
       appendSample(at: time, node: node.id, property: .width, value: Double(node.rect.width))
       appendSample(at: time, node: node.id, property: .height, value: Double(node.rect.height))
       appendSample(at: time, node: node.id, property: .opacity, value: node.opacity)
-      appendSample(at: time, node: node.id, property: .scale, value: node.scale)
+      appendSample(at: time, node: node.id, property: .scale, value: node.scale.x)
+      appendSample(at: time, node: node.id, property: .scaleY, value: node.scale.y)
       appendSample(at: time, node: node.id, property: .rotation, value: node.rotation)
+      appendSample(at: time, node: node.id, property: .offsetX, value: node.offset.x)
+      appendSample(at: time, node: node.id, property: .offsetY, value: node.offset.y)
+      appendSample(at: time, node: node.id, property: .cornerRadius, value: abs(node.cornerRadii.x))
+      appendSample(
+        at: time, node: node.id, property: .cornerRadiusTR, value: abs(node.cornerRadii.y)
+      )
+      appendSample(
+        at: time, node: node.id, property: .cornerRadiusBR, value: abs(node.cornerRadii.z)
+      )
+      appendSample(
+        at: time, node: node.id, property: .cornerRadiusBL, value: abs(node.cornerRadii.w)
+      )
+      appendSample(at: time, node: node.id, property: .borderWidth, value: node.borderWidth)
+      appendSample(at: time, node: node.id, property: .shadowSigma, value: node.shadowSigma)
+      appendSample(at: time, node: node.id, property: .shadowOffsetX, value: node.shadowOffset.x)
+      appendSample(at: time, node: node.id, property: .shadowOffsetY, value: node.shadowOffset.y)
       appendSample(at: time, node: node.id, property: .blur, value: node.blur)
+      appendSample(at: time, node: node.id, property: .backdropBlur, value: node.backdropBlur)
     }
   }
 
@@ -183,7 +201,7 @@ public struct MotionTrace: Sendable {
           w: Self.sanitizeNumber(Double(node.rect.width)),
           h: Self.sanitizeNumber(Double(node.rect.height)),
           o: Self.sanitizeNumber(node.opacity),
-          s: Self.sanitizeNumber(node.scale),
+          s: Self.sanitizeNumber(node.scale.x),
           r: Self.sanitizeNumber(node.rotation),
           b: Self.sanitizeNumber(node.blur),
           p: node.phase.traceLabel

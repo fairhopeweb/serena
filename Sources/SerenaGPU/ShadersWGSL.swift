@@ -317,7 +317,7 @@ package enum ShadersWGSL {
     """#
 }
 
-/// Composes Classic, Windfoil, LCD dual-source, kind-pinned, and GPU-spring WGSL uber variants.
+/// Composes Classic, Windfoil, LCD dual-source, and kind-pinned WGSL uber variants.
 package enum ShaderComposer {
   /// Primitive kinds that receive dedicated fragment-pinned pipelines in the frame pass.
   package static let pinnedKinds: [PrimitiveKind] = [.rect, .shadow, .glyph]
@@ -366,11 +366,6 @@ package enum ShaderComposer {
       target: ShadersWGSL.pinnedKindOffDecl,
       replacement: replacement
     )
-  }
-
-  /// Appends GPU-spring vertex evaluation (`vs_springs`) to a composed uber shader.
-  package static func withSpringsWGSL(_ base: String = classicWGSL()) -> String {
-    "\(base)\n\(ShadersWGSL.springsWGSL)"
   }
 
   /// Composes the backdrop composite shader prepended with shared `clipWGSL` math.

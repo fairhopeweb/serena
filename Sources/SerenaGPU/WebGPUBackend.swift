@@ -10,7 +10,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   package static let globalsBufferID: UInt64 = 1
   package static let instanceBufferID: UInt64 = 2
-  package static let springNodesBufferID: UInt64 = 3
 
   public let executionMode: GPUExecutionMode
   public let adapterInfo: WebGPUAdapterInfo
@@ -24,7 +23,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal var variantSequence: AttemptSequence
   private var frameCounter: UInt64
   internal var pinnedPipelinesEnabled: Bool
-  internal var hasActiveSprings: Bool
   private var hasPackedOutlineTexels: Bool
   private var lastSplitTime: SIMD2<Float>
   internal var offscreenReadbackPending: Bool
@@ -126,7 +124,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     self.variantSequence = AttemptSequence()
     self.frameCounter = 0
     self.pinnedPipelinesEnabled = pinnedPipelinesEnabled
-    self.hasActiveSprings = false
     self.hasPackedOutlineTexels = false
     self.lastSplitTime = .zero
     self.offscreenReadbackPending = false
@@ -280,11 +277,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
       }
     }
     return referenceBackend.registerGlyphPage(page)
-  }
-
-  /// Configures whether GPU spring storage buffers (`@group(1)`) are bound for submitted frames.
-  public mutating func setSpringsActive(_ active: Bool) {
-    hasActiveSprings = active
   }
 
   /// Invalidates retained partial-damage state so the next frame redraws whole.
@@ -472,7 +464,7 @@ extension SerenaGPUBackend {
 
     let splitTimeChanged = frameCounter > 1 && globals.splitTime != lastSplitTime
     lastSplitTime = globals.splitTime
-    if frameCounter > 1 && (hasActiveSprings || splitTimeChanged) {
+    if frameCounter > 1 && splitTimeChanged {
       damagePlanner.invalidate()
     }
 
@@ -486,8 +478,7 @@ extension SerenaGPUBackend {
       instances: instances
     )
     let zeroArea = vpWidth == 0 || vpHeight == 0
-    let skipped =
-      !zeroArea && keptDraw.isNoOpSkip && frameCounter > 1 && !hasActiveSprings && !splitTimeChanged
+    let skipped = !zeroArea && keptDraw.isNoOpSkip && frameCounter > 1 && !splitTimeChanged
 
     let (stagedCopies, stagedBytes) = stageFrameData(
       globals: globals, instances: instances, skipInstances: skipped || zeroArea

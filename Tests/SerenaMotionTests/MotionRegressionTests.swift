@@ -123,7 +123,7 @@ struct MotionRegressionTests {
     _ = reduced.tick(at: 0.1)
     let mid = reduced.presentedNode(id: id)
     #expect((mid?.opacity ?? 1.0) > 0.1 && (mid?.opacity ?? 1.0) < 0.9)
-    #expect(mid?.scale == 1.0)
+    #expect(mid?.scale == SIMD2(1.0, 1.0))
     #expect(mid?.rect == rect1)
   }
 

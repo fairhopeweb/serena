@@ -31,7 +31,8 @@ internal enum InspectorAdapterCodec {
         "phase": .string(phase),
         "rect": encodeRect(presented.rect),
         "opacity": .double(presented.opacity),
-        "scale": .double(presented.scale),
+        "scale": .double(presented.scale.x),
+        "scaleY": .double(presented.scale.y),
         "rotation": .double(presented.rotation),
         "blur": .double(presented.blur),
       ])

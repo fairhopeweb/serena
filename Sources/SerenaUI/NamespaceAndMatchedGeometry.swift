@@ -1,6 +1,7 @@
 private import SerenaA11y
 internal import SerenaCore
 internal import SerenaLayout
+public import SerenaMotion
 internal import SerenaRuntime
 private import Synchronization
 
@@ -118,6 +119,7 @@ internal struct MatchedGeometrySpec: Sendable, Equatable {
   let isSource: Bool
   let properties: MatchedGeometryProperties
   let anchor: UnitPoint
+  let travelMode: MatchedGeometryTravelMode
 }
 
 /// View modifier synchronizing geometry (and shared `MotionNodeID` for hero swaps) across views
@@ -156,6 +158,7 @@ public struct MatchedGeometryView<Content: View>: PrimitiveView, ViewLowerable {
     var nodes = session.lowerView(content, path: targetPath, overlayPatch: effectiveOverlay)
     guard !nodes.isEmpty else { return nodes }
     nodes[0].matchedGeometry = spec
+    nodes[0].descriptor.travelMode = spec.travelMode
 
     if !spec.isSource,
       let sourceRect = session.cache.matchedGeometrySourceRects[spec.key]
@@ -191,14 +194,16 @@ extension View {
     in namespace: Namespace.ID,
     properties: MatchedGeometryProperties = .frame,
     anchor: UnitPoint = .center,
-    isSource: Bool = true
+    isSource: Bool = true,
+    travel: MatchedGeometryTravelMode = .local
   ) -> MatchedGeometryView<Self> {
     let key = MatchedGeometryKey(namespace: namespace, id: AnySendableHashable(id))
     let spec = MatchedGeometrySpec(
       key: key,
       isSource: isSource,
       properties: properties,
-      anchor: anchor
+      anchor: anchor,
+      travelMode: travel
     )
     return MatchedGeometryView(content: self, spec: spec)
   }
@@ -207,44 +212,62 @@ extension View {
 // MARK: - Host Matched-Geometry Reconciliation
 
 extension SerenaAppHost {
+  internal func buildMatchedGeometryFollowerLinks(
+    from entries: [(nodeID: NodeID, spec: MatchedGeometrySpec)]
+  ) -> [NodeID: MatchedGeometryFollowerLink] {
+    guard !entries.isEmpty else { return [:] }
+    var sourceByKey: [MatchedGeometryKey: NodeID] = [:]
+    for entry in entries where entry.spec.isSource {
+      if sourceByKey[entry.spec.key] == nil {
+        sourceByKey[entry.spec.key] = entry.nodeID
+      }
+    }
+    guard !sourceByKey.isEmpty else { return [:] }
+    var links: [NodeID: MatchedGeometryFollowerLink] = [:]
+    for entry in entries where !entry.spec.isSource {
+      guard let sourceID = sourceByKey[entry.spec.key], sourceID != entry.nodeID else {
+        continue
+      }
+      links[entry.nodeID] = MatchedGeometryFollowerLink(
+        sourceNodeID: sourceID,
+        matchesPosition: entry.spec.properties.contains(.position),
+        matchesSize: entry.spec.properties.contains(.size),
+        anchor: SIMD2(entry.spec.anchor.x, entry.spec.anchor.y),
+        travelMode: entry.spec.travelMode
+      )
+    }
+    return links
+  }
+
   internal func reconcileMatchedGeometryAfterCommit(
-    entries: [(nodeID: NodeID, spec: MatchedGeometrySpec)]
+    entries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
+    resolvedSameCommitLinks: [NodeID: MatchedGeometryFollowerLink]
   ) {
     var nextSources: [MatchedGeometryKey: LayoutRect] = [:]
-    var followers: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
+    var unresolvedFollowers: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
     for entry in entries {
       if entry.spec.isSource {
         if let rect = session.lastLayoutRect(for: entry.nodeID) {
           nextSources[entry.spec.key] = rect
         }
-      } else {
-        followers.append(entry)
+      } else if resolvedSameCommitLinks[entry.nodeID] == nil {
+        unresolvedFollowers.append(entry)
       }
     }
 
     var needsRetry = false
-    for follower in followers {
+    for follower in unresolvedFollowers {
       guard let newSource = nextSources[follower.spec.key] else { continue }
       let prevSource = subtreeCache.matchedGeometrySourceRects[follower.spec.key]
       if prevSource != newSource {
         needsRetry = true
         break
       }
-      if follower.spec.properties.contains(.position),
-        let ownRect = session.lastLayoutRect(for: follower.nodeID),
-        ownRect.width > 0 || ownRect.height > 0
-      {
-        let retries = geometryReaderRetriesByNodeID[follower.nodeID, default: 0]
-        if retries == 0 {
-          geometryReaderRetriesByNodeID[follower.nodeID] = 1
-          needsRetry = true
-        }
-      }
     }
 
     subtreeCache.matchedGeometrySourceRects = nextSources
     if needsRetry {
-      for follower in followers {
+      for follower in unresolvedFollowers {
         subtreeCache.markSubtreesContainingForGeometryRetry(follower.nodeID)
       }
       subtreeCache.tracker.markRootDirty()

@@ -19,7 +19,7 @@ extension RenderPipeline {
     let clipPx = clipState.clipPx
     let selfFade: SIMD4<UInt32> = openedLayer ? .zero : clipState.clipFade
     emitNodeShadowIfNeeded(
-      visual: visual, rectPx: rectPx, radiiPx: radiiPx,
+      presented: presented, rectPx: rectPx, radiiPx: radiiPx,
       clipPx: clipPx, clipFade: selfFade, opacity: opacity
     )
     let hasImage = payload.resolvedImage != nil
@@ -40,8 +40,8 @@ extension RenderPipeline {
       clipFade: clipState.contentFade, opacity: opacity
     )
     if deferBorder {
-      let borderWidthPx = max(visual.borderWidth, 0) * scale
-      let borderColor = visual.borderColor.scaledOpacity(by: opacity)
+      let borderWidthPx = max(Float(presented.borderWidth), 0) * scale
+      let borderColor = presented.borderColor.scaledOpacity(by: opacity)
       if rectPx.z > 0 && rectPx.w > 0 && borderWidthPx > 0 && borderColor.alpha > 0 {
         emitBorderRect(
           rectPx: rectPx, radiiPx: radiiPx, borderColor: borderColor,
@@ -54,7 +54,7 @@ extension RenderPipeline {
       clipPx: clipState.contentClipPx, clipFade: clipState.contentFade, opacity: opacity
     )
     emitNodeText(
-      payload: payload, rect: rect, rectPx: rectPx,
+      payload: payload, presented: presented, rect: rect, rectPx: rectPx,
       clipPx: clipState.contentClipPx, clipFade: clipState.contentFade, opacity: opacity
     )
     if !deferFocusRing {
@@ -167,30 +167,36 @@ extension RenderPipeline {
   }
 
   private func emitNodeShadowIfNeeded(
-    visual: NodeVisual,
+    presented: PresentedNode,
     rectPx: SIMD4<Float>,
     radiiPx: SIMD4<Float>,
     clipPx: SIMD4<Float>,
     clipFade: SIMD4<UInt32>,
     opacity: Float
   ) {
-    guard rectPx.z > 0 && rectPx.w > 0 && visual.shadowColor.alpha > 0,
-      visual.shadowSigma > 0 || visual.shadowOffset != .zero
+    let shadowColor = presented.shadowColor
+    let shadowSigma = Float(max(presented.shadowSigma, 0.0))
+    let shadowOffset = SIMD2<Float>(
+      presented.shadowOffset.x.isFinite ? Float(presented.shadowOffset.x) : 0.0,
+      presented.shadowOffset.y.isFinite ? Float(presented.shadowOffset.y) : 0.0
+    )
+    guard rectPx.z > 0 && rectPx.w > 0 && shadowColor.alpha > 0,
+      shadowSigma > 0 || shadowOffset != .zero
     else {
       return
     }
     let shadowRect = SIMD4<Float>(
-      rectPx.x + visual.shadowOffset.x * scale,
-      rectPx.y + visual.shadowOffset.y * scale,
+      rectPx.x + shadowOffset.x * scale,
+      rectPx.y + shadowOffset.y * scale,
       rectPx.z,
       rectPx.w
     )
-    let sigma = max(visual.shadowSigma * scale, 0.01)
+    let sigma = max(shadowSigma * scale, 0.01)
     instanceBuffer.append(
       GPUInstance(
         rect: shadowRect,
         radii: radiiPx,
-        fill: visual.shadowColor.scaledOpacity(by: opacity).simd,
+        fill: shadowColor.scaledOpacity(by: opacity).simd,
         border: .zero,
         params: SIMD4(0, PrimitiveKind.shadow.shaderValue, sigma, 1.0),
         uv: .zero,
@@ -201,12 +207,14 @@ extension RenderPipeline {
   }
 
   internal func resolvedRadiiPx(visual: NodeVisual, presented: PresentedNode) -> SIMD4<Float> {
-    if visual.hasUniformCornerRadii {
-      let magnitude = Float(max(presented.cornerRadius, 0.0)) * scale
-      let signed = visual.cornerRadii.x < 0 ? -magnitude : magnitude
-      return SIMD4(repeating: signed)
-    }
-    return visual.cornerRadii * scale
+    _ = visual
+    let r = presented.cornerRadii
+    return SIMD4<Float>(
+      r.x.isFinite ? Float(r.x) * scale : 0.0,
+      r.y.isFinite ? Float(r.y) * scale : 0.0,
+      r.z.isFinite ? Float(r.z) * scale : 0.0,
+      r.w.isFinite ? Float(r.w) * scale : 0.0
+    )
   }
 
   internal func scaledRect(_ rect: LayoutRect) -> SIMD4<Float> {

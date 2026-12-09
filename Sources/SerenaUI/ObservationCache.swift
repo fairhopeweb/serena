@@ -22,6 +22,7 @@ internal final class SubtreeDirtyTracker: Sendable {
     var onDirty: (@Sendable () -> Void)?
     var pendingRootTransaction: AnimationTransaction?
     var pendingSlotTransactions: [Int: AnimationTransaction] = [:]
+    var pendingCompletionBoxes: [AnimationCompletionBox] = []
   }
 
   private let state = Mutex(State())
@@ -112,6 +113,10 @@ internal final class SubtreeDirtyTracker: Sendable {
       if let tx = AnimationTransaction.current {
         current.pendingSlotTransactions[slot] = tx
         current.pendingRootTransaction = tx
+        if let box = tx.completionBox {
+          box.markAttached()
+          current.pendingCompletionBoxes.append(box)
+        }
       }
       return current.onDirty
     }
@@ -186,7 +191,26 @@ internal final class SubtreeDirtyTracker: Sendable {
       current.externalInvalidationEpoch &+= 1
       if let tx = AnimationTransaction.current {
         current.pendingRootTransaction = tx
+        if let box = tx.completionBox {
+          box.markAttached()
+          current.pendingCompletionBoxes.append(box)
+        }
       }
+      return current.onDirty
+    }
+    handler?()
+  }
+
+  internal func markSlotDirtyUnchecked(_ slot: Int) {
+    let handler: (@Sendable () -> Void)? = state.withLock { current in
+      guard slot >= 0 && slot < current.generations.count else {
+        return nil
+      }
+      guard Self.isActive(slot, in: current.activeWords) else {
+        return nil
+      }
+      Self.propagateDirty(from: slot, in: &current)
+      current.invalidationCount &+= 1
       return current.onDirty
     }
     handler?()
@@ -199,6 +223,10 @@ internal final class SubtreeDirtyTracker: Sendable {
       current.externalInvalidationEpoch &+= 1
       if let tx = AnimationTransaction.current {
         current.pendingRootTransaction = tx
+        if let box = tx.completionBox {
+          box.markAttached()
+          current.pendingCompletionBoxes.append(box)
+        }
       }
       return current.onDirty
     }
@@ -214,12 +242,18 @@ internal final class SubtreeDirtyTracker: Sendable {
 
   internal func consumePendingTransactions() -> (
     root: AnimationTransaction?,
-    bySlot: [Int: AnimationTransaction]
+    bySlot: [Int: AnimationTransaction],
+    completions: [AnimationCompletionBox]
   ) {
     state.withLock { current in
-      let result = (current.pendingRootTransaction, current.pendingSlotTransactions)
+      let result = (
+        current.pendingRootTransaction,
+        current.pendingSlotTransactions,
+        current.pendingCompletionBoxes
+      )
       current.pendingRootTransaction = nil
       current.pendingSlotTransactions.removeAll(keepingCapacity: true)
+      current.pendingCompletionBoxes.removeAll(keepingCapacity: true)
       return result
     }
   }

@@ -3,11 +3,12 @@ internal import SerenaCore
 internal import SerenaLayout
 public import SerenaMotion
 internal import SerenaRuntime
+private import Synchronization
 
 // MARK: - Animation
 
-/// Declarative animation specification bridging SwiftUI timing presets onto
-/// `SerenaMotion.MotionCurve`.
+/// Declarative animation specification bridging SwiftUI timing, delay, repeat, velocity, and blend
+/// controls onto `SerenaMotion.MotionAnimationSpec`.
 public struct Animation: Sendable, Equatable, Hashable {
   public var curve: MotionCurve
   public var delaySeconds: Double
@@ -15,6 +16,8 @@ public struct Animation: Sendable, Equatable, Hashable {
   public var repeatCountValue: Int?
   public var isRepeatingForever: Bool
   public var autoreverses: Bool
+  public var initialVelocityValue: Double?
+  public var blendMode: MotionBlend
 
   public init(
     curve: MotionCurve,
@@ -22,7 +25,9 @@ public struct Animation: Sendable, Equatable, Hashable {
     speed: Double = 1.0,
     repeatCount: Int? = nil,
     repeatForever: Bool = false,
-    autoreverses: Bool = true
+    autoreverses: Bool = true,
+    initialVelocity: Double? = nil,
+    blend: MotionBlend = .merge
   ) {
     self.curve = curve
     self.delaySeconds = delay.isFinite ? max(delay, 0.0) : 0.0
@@ -30,6 +35,8 @@ public struct Animation: Sendable, Equatable, Hashable {
     self.repeatCountValue = repeatCount.map { max($0, 1) }
     self.isRepeatingForever = repeatForever
     self.autoreverses = autoreverses
+    self.initialVelocityValue = initialVelocity.flatMap { $0.isFinite ? $0 : nil }
+    self.blendMode = blend
   }
 
   /// Default fluid spring animation.
@@ -129,6 +136,25 @@ public struct Animation: Sendable, Equatable, Hashable {
     return copy
   }
 
+  /// Injects an explicit initial release velocity (points/sec or units/sec) for gesture handoff.
+  public func initialVelocity(_ velocity: Double) -> Self {
+    var copy = self
+    copy.initialVelocityValue = velocity.isFinite ? velocity : nil
+    return copy
+  }
+
+  /// Configures retargeting blend behavior (`.merge`, `.additive`, or `.proportional`).
+  public func blend(_ blend: MotionBlend) -> Self {
+    var copy = self
+    copy.blendMode = blend
+    return copy
+  }
+
+  /// Applies staggered delay computed by `stagger` for item `index` of `count`.
+  public func staggered(by stagger: Stagger, index: Int, count: Int) -> Self {
+    delay(stagger.delay(for: index, count: count))
+  }
+
   /// Resolved `SerenaMotion.MotionCurve` incorporating `speedFactor`.
   public var motionCurve: MotionCurve {
     let invSpeed = 1.0 / max(speedFactor, 1e-4)
@@ -146,7 +172,21 @@ public struct Animation: Sendable, Equatable, Hashable {
     }
   }
 
-  /// Resolves the effective curve honoring `reducedMotion` (instant/short fade).
+  /// Resolved `SerenaMotion.MotionAnimationSpec` capturing curve, delay, repeat, velocity, and
+  /// blend controls.
+  public var motionSpec: MotionAnimationSpec {
+    MotionAnimationSpec(
+      curve: motionCurve,
+      delay: delaySeconds,
+      repeatCount: repeatCountValue,
+      repeatForever: isRepeatingForever,
+      autoreverses: autoreverses,
+      initialVelocity: initialVelocityValue,
+      blend: blendMode
+    )
+  }
+
+  /// Resolves the effective `MotionCurve` honoring `reducedMotion`.
   internal func resolvedMotionCurve(reducedMotion: Bool) -> MotionCurve {
     let effective = motionCurve
     guard reducedMotion else { return effective }
@@ -154,12 +194,76 @@ public struct Animation: Sendable, Equatable, Hashable {
     return .easeInOut(duration: min(max(effective.logicalDuration, 0.05), 0.18))
   }
 
+  /// Resolves the effective `MotionAnimationSpec` honoring `reducedMotion` and completion tagging.
+  internal func resolvedMotionSpec(
+    reducedMotion: Bool,
+    completionToken: UInt64 = 0,
+    completionCriteria: AnimationCompletionCriteria = .logicallyComplete
+  ) -> MotionAnimationSpec {
+    if reducedMotion {
+      return MotionAnimationSpec(
+        curve: resolvedMotionCurve(reducedMotion: true),
+        delay: 0.0,
+        repeatCount: nil,
+        repeatForever: false,
+        autoreverses: false,
+        initialVelocity: nil,
+        blend: .merge,
+        completionToken: completionToken,
+        completionCriteria: completionCriteria
+      )
+    }
+    return MotionAnimationSpec(
+      curve: motionCurve,
+      delay: delaySeconds,
+      repeatCount: repeatCountValue,
+      repeatForever: isRepeatingForever,
+      autoreverses: autoreverses,
+      initialVelocity: initialVelocityValue,
+      blend: blendMode,
+      completionToken: completionToken,
+      completionCriteria: completionCriteria
+    )
+  }
+
   private static func sanitizeDuration(_ value: Double) -> Double {
     value.isFinite ? max(value, 0.0) : 0.35
   }
 }
 
-// MARK: - AnimationTransaction & withAnimation
+// MARK: - Animation Completion Token & Transaction
+
+internal enum AnimationCompletionCounter {
+  private static let nextToken = Mutex<UInt64>(1)
+
+  internal static func allocate() -> UInt64 {
+    nextToken.withLock { current in
+      let allocated = current
+      current &+= 1
+      if current == 0 { current = 1 }
+      return allocated
+    }
+  }
+}
+
+internal final class AnimationCompletionBox: Sendable {
+  internal let token: UInt64
+  internal let callback: @AppActor () -> Void
+  private let attached = Atomic<Bool>(false)
+
+  internal init(token: UInt64, callback: @escaping @AppActor () -> Void) {
+    self.token = token
+    self.callback = callback
+  }
+
+  internal func markAttached() {
+    attached.store(true, ordering: .releasing)
+  }
+
+  internal var wasAttached: Bool {
+    attached.load(ordering: .acquiring)
+  }
+}
 
 /// Active two-actor animation transaction bridged from `@AppActor` mutations onto `SceneCommit`.
 public struct AnimationTransaction: Sendable, Equatable {
@@ -167,10 +271,41 @@ public struct AnimationTransaction: Sendable, Equatable {
 
   public var animation: Animation?
   public var disablesAnimations: Bool
+  public var completionCriteria: AnimationCompletionCriteria
+  internal var completionBox: AnimationCompletionBox?
 
-  public init(animation: Animation? = nil, disablesAnimations: Bool = false) {
+  public init(
+    animation: Animation? = nil,
+    disablesAnimations: Bool = false,
+    completionCriteria: AnimationCompletionCriteria = .logicallyComplete
+  ) {
     self.animation = animation
     self.disablesAnimations = disablesAnimations
+    self.completionCriteria = completionCriteria
+    self.completionBox = nil
+  }
+
+  internal init(
+    animation: Animation?,
+    disablesAnimations: Bool,
+    completionCriteria: AnimationCompletionCriteria,
+    completionBox: AnimationCompletionBox?
+  ) {
+    self.animation = animation
+    self.disablesAnimations = disablesAnimations
+    self.completionCriteria = completionCriteria
+    self.completionBox = completionBox
+  }
+
+  internal var completionToken: UInt64 {
+    completionBox?.token ?? 0
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.animation == rhs.animation
+      && lhs.disablesAnimations == rhs.disablesAnimations
+      && lhs.completionCriteria == rhs.completionCriteria
+      && lhs.completionToken == rhs.completionToken
   }
 
   internal func resolvedCurve(reducedMotion: Bool) -> MotionCurve {
@@ -178,11 +313,26 @@ public struct AnimationTransaction: Sendable, Equatable {
     guard let animation else { return .instant }
     return animation.resolvedMotionCurve(reducedMotion: reducedMotion)
   }
+
+  internal func resolvedSpec(reducedMotion: Bool) -> MotionAnimationSpec {
+    guard !disablesAnimations, let animation else {
+      return MotionAnimationSpec(
+        curve: .instant,
+        completionToken: completionToken,
+        completionCriteria: completionCriteria
+      )
+    }
+    return animation.resolvedMotionSpec(
+      reducedMotion: reducedMotion,
+      completionToken: completionToken,
+      completionCriteria: completionCriteria
+    )
+  }
 }
 
 /// Executes `body` inside an active `@TaskLocal` `AnimationTransaction` so tracked state mutations
-/// capture `animation`'s `MotionCurve` on the affected `SerenaAppHost` for 120 Hz `@RenderActor`
-/// retargeting.
+/// capture `animation`'s `MotionAnimationSpec` on the affected `SerenaAppHost` for 120 Hz
+/// `@RenderActor` retargeting.
 public func withAnimation<Result>(
   _ animation: Animation? = .default,
   _ body: () throws -> Result
@@ -191,6 +341,33 @@ public func withAnimation<Result>(
   return try AnimationTransaction.$current.withValue(tx) {
     try body()
   }
+}
+
+/// Executes `body` inside an active `AnimationTransaction` and invokes `completion` on `@AppActor`
+/// once all animations started by the commit satisfy `completionCriteria` (or immediately when no
+/// tracked animations were produced).
+@AppActor
+public func withAnimation<Result>(
+  _ animation: Animation? = .default,
+  completionCriteria: AnimationCompletionCriteria = .logicallyComplete,
+  _ body: () throws -> Result,
+  completion: @escaping @AppActor () -> Void
+) rethrows -> Result {
+  let token = AnimationCompletionCounter.allocate()
+  let box = AnimationCompletionBox(token: token, callback: completion)
+  let tx = AnimationTransaction(
+    animation: animation,
+    disablesAnimations: animation == nil,
+    completionCriteria: completionCriteria,
+    completionBox: box
+  )
+  let result = try AnimationTransaction.$current.withValue(tx) {
+    try body()
+  }
+  if !box.wasAttached {
+    completion()
+  }
+  return result
 }
 
 // MARK: - .animation(_:value:)
@@ -225,10 +402,10 @@ public struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
     let didChange = evaluateValueChange(in: &session, statePath: statePath)
     var nodes = session.lowerView(content, path: path.child(0), overlayPatch: overlayPatch)
     guard didChange else { return nodes }
-    let curve: MotionCurve =
-      animation?.resolvedMotionCurve(reducedMotion: session.environment.reducedMotion) ?? .instant
+    let spec: MotionAnimationSpec =
+      animation?.resolvedMotionSpec(reducedMotion: session.environment.reducedMotion) ?? .instant
     for idx in nodes.indices {
-      Self.stampMotionCurve(curve, overrideExisting: animation == nil, onto: &nodes[idx])
+      Self.stampMotionSpec(spec, overrideExisting: animation == nil, onto: &nodes[idx])
     }
     return nodes
   }
@@ -269,25 +446,31 @@ public struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
     return false
   }
 
-  internal static func stampMotionCurve(
-    _ curve: MotionCurve,
+  internal static func stampMotionSpec(
+    _ spec: MotionAnimationSpec,
     overrideExisting: Bool,
     onto node: inout LoweredNode
   ) {
-    if overrideExisting || node.descriptor.motion == nil {
-      node.descriptor.motion = curve
+    if overrideExisting || node.descriptor.motionSpec == nil {
+      node.descriptor.motionSpec = spec
+    } else if spec.completionToken != 0, var existing = node.descriptor.motionSpec,
+      existing.completionToken == 0
+    {
+      existing.completionToken = spec.completionToken
+      existing.completionCriteria = spec.completionCriteria
+      node.descriptor.motionSpec = existing
     }
     if var trans = node.descriptor.transition {
-      if overrideExisting || trans.enterCurve == .spring(.snappy) {
-        trans.enterCurve = curve
+      if overrideExisting || !trans.enter.hasExplicitCurve {
+        trans.enter.curve = spec.curve
       }
-      if overrideExisting || trans.exitCurve == .spring(.snappy) {
-        trans.exitCurve = curve
+      if overrideExisting || !trans.exit.hasExplicitCurve {
+        trans.exit.curve = spec.curve
       }
       node.descriptor.transition = trans
     }
     for idx in node.children.indices {
-      stampMotionCurve(curve, overrideExisting: overrideExisting, onto: &node.children[idx])
+      stampMotionSpec(spec, overrideExisting: overrideExisting, onto: &node.children[idx])
       node.descriptor.children[idx] = node.children[idx].descriptor
     }
   }
@@ -311,9 +494,9 @@ internal enum AnimationTransactionApplier {
     reducedMotion: Bool,
     onto descriptor: inout NodeDescriptor
   ) {
-    let curve = tx.resolvedCurve(reducedMotion: reducedMotion)
+    let spec = tx.resolvedSpec(reducedMotion: reducedMotion)
     let overrideAll = tx.disablesAnimations
-    stampRecursive(curve, overrideExisting: overrideAll, onto: &descriptor)
+    stampRecursive(spec, overrideExisting: overrideAll, onto: &descriptor)
   }
 
   internal static func stamp(
@@ -321,53 +504,38 @@ internal enum AnimationTransactionApplier {
     reducedMotion: Bool,
     onto node: inout LoweredNode
   ) {
-    let curve = tx.resolvedCurve(reducedMotion: reducedMotion)
+    let spec = tx.resolvedSpec(reducedMotion: reducedMotion)
     let overrideAll = tx.disablesAnimations
-    stampLoweredRecursive(curve, overrideExisting: overrideAll, onto: &node)
-  }
-
-  private static func stampLoweredRecursive(
-    _ curve: MotionCurve,
-    overrideExisting: Bool,
-    onto node: inout LoweredNode
-  ) {
-    if overrideExisting || node.descriptor.motion == nil {
-      node.descriptor.motion = curve
-    }
-    if var trans = node.descriptor.transition {
-      if overrideExisting || trans.enterCurve == .spring(.snappy) {
-        trans.enterCurve = curve
-      }
-      if overrideExisting || trans.exitCurve == .spring(.snappy) {
-        trans.exitCurve = curve
-      }
-      node.descriptor.transition = trans
-    }
-    for idx in node.children.indices {
-      stampLoweredRecursive(curve, overrideExisting: overrideExisting, onto: &node.children[idx])
-      node.descriptor.children[idx] = node.children[idx].descriptor
-    }
+    ValueAnimationView<EmptyView, Int>.stampMotionSpec(
+      spec, overrideExisting: overrideAll, onto: &node
+    )
   }
 
   private static func stampRecursive(
-    _ curve: MotionCurve,
+    _ spec: MotionAnimationSpec,
     overrideExisting: Bool,
     onto descriptor: inout NodeDescriptor
   ) {
-    if overrideExisting || descriptor.motion == nil {
-      descriptor.motion = curve
+    if overrideExisting || descriptor.motionSpec == nil {
+      descriptor.motionSpec = spec
+    } else if spec.completionToken != 0, var existing = descriptor.motionSpec,
+      existing.completionToken == 0
+    {
+      existing.completionToken = spec.completionToken
+      existing.completionCriteria = spec.completionCriteria
+      descriptor.motionSpec = existing
     }
     if var trans = descriptor.transition {
-      if overrideExisting || trans.enterCurve == .spring(.snappy) {
-        trans.enterCurve = curve
+      if overrideExisting || !trans.enter.hasExplicitCurve {
+        trans.enter.curve = spec.curve
       }
-      if overrideExisting || trans.exitCurve == .spring(.snappy) {
-        trans.exitCurve = curve
+      if overrideExisting || !trans.exit.hasExplicitCurve {
+        trans.exit.curve = spec.curve
       }
       descriptor.transition = trans
     }
     for idx in descriptor.children.indices {
-      stampRecursive(curve, overrideExisting: overrideExisting, onto: &descriptor.children[idx])
+      stampRecursive(spec, overrideExisting: overrideExisting, onto: &descriptor.children[idx])
     }
   }
 }

@@ -4,11 +4,32 @@ import SerenaLayout
 import SerenaMotion
 import SerenaRender
 
+internal struct DeferredAncestorTransform {
+  let rect: LayoutRect
+  let scale: SIMD2<Float>
+  let scalePivotPt: SIMD2<Float>
+  let rotation: Float
+  let rotationPivotPt: SIMD2<Float>
+}
+
+internal struct DeferredScreenTravelEntry {
+  let nodeID: NodeID
+  let inheritedOffset: SIMD2<Float>
+  let ancestorExitDelta: SIMD2<Float>
+  let inheritedOpacity: Float
+  let inEnteringSubtree: Bool
+  let inExitingSubtree: Bool
+  let allowsHitTesting: Bool
+  let transform: HitTransform
+  let ancestorVisualTransforms: [DeferredAncestorTransform]
+}
+
 internal struct EncodeState {
   let exitingByParent: [NodeID: [NodeID]]
   let recordTrace: Bool
   var activePath: Set<NodeID> = []
   var scrollOrigins: [(id: NodeID, originY: Float)] = []
+  var deferredScreenTravel: [DeferredScreenTravelEntry] = []
   var hits: [HitEntry]
   var traceNodes: [PresentedNode]
 }
@@ -53,17 +74,22 @@ extension RenderPipeline {
     rect: LayoutRect,
     context: EmitContext
   ) -> NodeTransformInfo {
-    let presentedScale = Float(presented.scale)
-    let safePresentedScale = presentedScale.isFinite ? presentedScale : 1.0
-    let sx = visual.scale.x * safePresentedScale
-    let sy = visual.scale.y * safePresentedScale
+    let sx = Float(presented.scale.x)
+    let sy = Float(presented.scale.y)
     let scale = SIMD2<Float>(sx.isFinite ? sx : 1.0, sy.isFinite ? sy : 1.0)
     let isDegenerate = abs(scale.x) <= 1e-5 || abs(scale.y) <= 1e-5
-    let rawRot = visual.rotationRadians + Float(presented.rotation)
+    let rawRot = Float(presented.rotation)
     let rotation: Float = (rawRot.isFinite && rawRot != 0.0) ? rawRot : 0.0
+    let anchor: SIMD2<Float> =
+      presented.hasTransitionScaleAnchor
+      ? SIMD2(
+        Float(presented.transitionScaleAnchor.x),
+        Float(presented.transitionScaleAnchor.y)
+      )
+      : visual.scaleAnchor
     let scalePivotPt = SIMD2<Float>(
-      rect.x + visual.scaleAnchor.x * rect.width,
-      rect.y + visual.scaleAnchor.y * rect.height
+      rect.x + anchor.x * rect.width,
+      rect.y + anchor.y * rect.height
     )
     let rotationPivotPt = SIMD2<Float>(
       rect.x + visual.rotationAnchor.x * rect.width,

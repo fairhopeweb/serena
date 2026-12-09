@@ -58,11 +58,13 @@ internal struct EmitContext {
   var clipPt: LayoutRect
   var clipFade: ClipFadeContext
   var inheritedOpacity: Float
+  var inEnteringSubtree: Bool = false
   var inExitingSubtree: Bool
   var allowsHitTesting: Bool
   var isVisuallyHidden: Bool
   var transform: HitTransform = .identity
   var ancestorClips: [HitClip] = []
+  var isDeferredScreenTravel: Bool = false
 }
 
 extension RenderPipeline {
@@ -390,8 +392,8 @@ extension RenderPipeline {
     guard rectPx.z > 0 && rectPx.w > 0 else {
       return
     }
-    let borderWidthPx = deferBorder ? 0.0 : (max(visual.borderWidth, 0) * scale)
-    let borderColor = deferBorder ? Color.clear : visual.borderColor.scaledOpacity(by: opacity)
+    let borderWidthPx = deferBorder ? 0.0 : (max(Float(presented.borderWidth), 0) * scale)
+    let borderColor = deferBorder ? Color.clear : presented.borderColor.scaledOpacity(by: opacity)
 
     if let gradient = visual.gradient {
       emitGradient(
@@ -446,37 +448,5 @@ extension RenderPipeline {
         fade: clipFade
       )
     )
-  }
-
-  internal func emitNodeText(
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    rectPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float
-  ) {
-    guard !payload.textInstances.isEmpty && rectPx.z > 0 && rectPx.w > 0 else {
-      return
-    }
-    let dx = (rect.x + payload.contentInsetOrigin.x) * scale
-    let dy = (rect.y + payload.contentInsetOrigin.y) * scale
-    let glyphKind = PrimitiveKind.glyph.shaderValue
-
-    for template in payload.textInstances {
-      var inst = template
-      inst.rect.x += dx
-      inst.rect.y += dy
-      if inst.params.y == glyphKind && inst.radii.w > 0 {
-        inst.radii.x += dx
-        inst.radii.y += dy
-      }
-      if opacity < 1.0 {
-        inst.fill *= opacity
-      }
-      inst.clip = clipPx
-      inst.fade = clipFade
-      instanceBuffer.append(inst)
-    }
   }
 }

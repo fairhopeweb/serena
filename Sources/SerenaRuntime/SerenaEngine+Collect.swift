@@ -29,7 +29,12 @@ internal struct SubtreeCollectContext {
     )
   }
 
-  func resolve(for node: NodeDescriptor, absRect: LayoutRect, isHiddenByCustom: Bool) -> (
+  func resolve(
+    for node: NodeDescriptor,
+    absRect: LayoutRect,
+    isHiddenByCustom: Bool,
+    overrideOffset: SIMD2<Float>? = nil
+  ) -> (
     hitRect: LayoutRect,
     hitClip: LayoutRect,
     hitTransform: HitTransform,
@@ -38,7 +43,17 @@ internal struct SubtreeCollectContext {
     childContext: Self
   ) {
     let isDisplayNone = hiddenByDisplayNone || isHiddenByCustom || node.style.display == .none
-    let rawOffset = inheritedOffset + node.visual.combinedOffset
+    let ownOffset: SIMD2<Float>
+    if let overrideOffset {
+      let live = node.visual.liveOffset?.value ?? .zero
+      ownOffset = SIMD2(
+        (overrideOffset.x.isFinite ? overrideOffset.x : 0) + (live.x.isFinite ? live.x : 0),
+        (overrideOffset.y.isFinite ? overrideOffset.y : 0) + (live.y.isFinite ? live.y : 0)
+      )
+    } else {
+      ownOffset = node.visual.combinedOffset
+    }
+    let rawOffset = inheritedOffset + ownOffset
     let effectiveOffset = SIMD2<Float>(
       rawOffset.x.isFinite ? rawOffset.x : 0,
       rawOffset.y.isFinite ? rawOffset.y : 0
@@ -164,11 +179,20 @@ extension AppSession {
     into builder: inout CommitBuilderState
   ) -> Int {
     let payloadIndex = builder.nodes.count
-    let payload = buildPresentedPayload(
-      node: node, parentID: parentID, absRect: absRect,
+    let effectiveOffset = resolvedMatchedFollowerOffsets[node.id] ?? node.visual.offset
+    let (payload, textTransitionGen) = buildPresentedPayload(
+      node: node, parentID: parentID, absRect: absRect, effectiveOffset: effectiveOffset,
       payloadIndex: payloadIndex, scale: scale, into: &builder
     )
-    builder.targets.append(makeMotionTarget(for: node, rect: absRect))
+    builder.targets.append(
+      makeMotionTarget(
+        for: node, rect: absRect, effectiveOffset: effectiveOffset,
+        textTransitionGen: textTransitionGen
+      )
+    )
+    if !node.loopSpecs.isEmpty {
+      builder.loopAttachments.append((nodeID: node.id.motionID, specs: node.loopSpecs))
+    }
     builder.nodes.append(payload)
     if emitHit {
       builder.hitEntries.append(
@@ -193,10 +217,11 @@ extension AppSession {
     node: NodeDescriptor,
     parentID: NodeID?,
     absRect: LayoutRect,
+    effectiveOffset: SIMD2<Float>,
     payloadIndex: Int,
     scale: Float,
     into builder: inout CommitBuilderState
-  ) -> PresentedNodePayload {
+  ) -> (payload: PresentedNodePayload, textTransitionGen: UInt64) {
     let isRTL = node.style.layoutDirection.isRTL
     let contentInsetX =
       isRTL
@@ -221,6 +246,7 @@ extension AppSession {
       payloadIndex: payloadIndex, isClipShape: true, scale: scale, into: &builder
     )
     var strippedVisual = node.visual
+    strippedVisual.offset = effectiveOffset
     strippedVisual.image = nil
     strippedVisual.gradient = strippedVisual.gradient?.normalizedForRender()
     strippedVisual.canvasPrimitives = canvasMedia.stripped
@@ -232,7 +258,14 @@ extension AppSession {
         strippedVisual.selectionHighlightColor = hl.color
       }
     }
-    return PresentedNodePayload(
+    let textInsts = emitLocalTextInstances(
+      for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex, into: &builder
+    )
+    let (textTransition, textGen) = resolveTextContentTransition(
+      for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex,
+      newInstances: textInsts, into: &builder
+    )
+    let payload = PresentedNodePayload(
       nodeID: node.id,
       parentID: parentID,
       childIDs: [],
@@ -244,9 +277,9 @@ extension AppSession {
       contentInsetOrigin: contentInset,
       visual: strippedVisual,
       resolvedImage: resolvedImage,
-      textInstances: emitLocalTextInstances(
-        for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex, into: &builder
-      ),
+      textInstances: textInsts,
+      textTransition: textTransition,
+      textContentTransition: node.textContentTransition,
       canvasTextInstances: canvasMedia.texts,
       canvasResolvedImages: canvasMedia.images,
       clipShapeTextInstances: clipMedia.texts,
@@ -254,22 +287,41 @@ extension AppSession {
       scrollSpec: makeScrollSpec(for: node, rect: absRect),
       provenance: node.provenance
     )
+    return (payload, textGen)
   }
 
-  private func makeMotionTarget(for node: NodeDescriptor, rect: LayoutRect) -> SceneTargetNode {
-    let safeOpacity =
-      node.visual.opacity.isFinite ? min(max(node.visual.opacity, 0.0), 1.0) : 1.0
+  private func makeMotionTarget(
+    for node: NodeDescriptor,
+    rect: LayoutRect,
+    effectiveOffset: SIMD2<Float>,
+    textTransitionGen: UInt64
+  ) -> SceneTargetNode {
+    let visual = node.visual
+    let safeOpacity = visual.opacity.isFinite ? min(max(visual.opacity, 0.0), 1.0) : 1.0
+    let radii = visual.cornerRadii
+    let fgColor: Color =
+      node.textContentTransition == .interpolate ? (node.text?.1.color ?? .clear) : .clear
     return SceneTargetNode(
       id: node.id.motionID,
       rect: rect,
       opacity: Double(safeOpacity),
-      scale: 1.0,
-      rotation: 0.0,
-      cornerRadius: Double(abs(node.visual.cornerRadii.x)),
-      blur: Double(node.visual.layerBlurSigma),
-      fill: node.visual.background,
+      scale: SIMD2(Double(visual.scale.x), Double(visual.scale.y)),
+      rotation: Double(visual.rotationRadians),
+      offset: SIMD2(Double(effectiveOffset.x), Double(effectiveOffset.y)),
+      cornerRadii: SIMD4(Double(radii.x), Double(radii.y), Double(radii.z), Double(radii.w)),
+      blur: Double(visual.layerBlurSigma),
+      backdropBlur: Double(visual.backdropBlurSigma),
+      fill: visual.background,
+      borderColor: visual.borderColor,
+      borderWidth: Double(visual.borderWidth),
+      shadowColor: visual.shadowColor,
+      shadowSigma: Double(visual.shadowSigma),
+      shadowOffset: SIMD2(Double(visual.shadowOffset.x), Double(visual.shadowOffset.y)),
+      foregroundColor: fgColor,
+      contentTransitionGeneration: textTransitionGen,
+      travelMode: node.travelMode,
       transition: node.transition ?? .identity,
-      layoutCurve: node.motion ?? .instant
+      animation: node.motionSpec ?? .instant
     )
   }
 

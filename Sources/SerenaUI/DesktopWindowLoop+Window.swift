@@ -33,14 +33,20 @@ internal final class DesktopWindowAppState {
   internal nonisolated let renderPipeline: RenderPipeline
   private var lastObservedCommitID: UInt64 = 0
   private nonisolated let virtualScrollThresholds = Mutex<[NodeID: Double]>([:])
+  private nonisolated let activeKeyframesFlag = Mutex<Bool>(false)
 
   internal init(appHost: SerenaAppHost<AnyView>) {
     self.appHost = appHost
     self.renderPipeline = appHost.pipeline
+    self.activeKeyframesFlag.withLock { $0 = appHost.hasActiveKeyframeAnimators }
   }
 
   internal nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double] {
     virtualScrollThresholds.withLock { $0 }
+  }
+
+  internal nonisolated func hasActiveKeyframesSnapshot() -> Bool {
+    activeKeyframesFlag.withLock { $0 }
   }
 
   internal func isUsingHardwareGPU() async -> Bool {
@@ -144,9 +150,21 @@ internal final class DesktopWindowAppState {
     await appHost.syncVirtualScrollOffsetsIfNeeded()
   }
 
+  internal func drainMotionCompletions() async {
+    await appHost.drainMotionCompletions()
+  }
+
+  internal func stepActiveKeyframesIfNeeded(at timestamp: Double) async -> Bool {
+    let advanced = await appHost.stepActiveKeyframesIfNeeded(at: timestamp)
+    publishVirtualScrollThresholds()
+    return advanced
+  }
+
   private func publishVirtualScrollThresholds() {
     let next = appHost.virtualScrollSyncThresholds
     virtualScrollThresholds.withLock { $0 = next }
+    let hasKeyframes = appHost.hasActiveKeyframeAnimators
+    activeKeyframesFlag.withLock { $0 = hasKeyframes }
   }
 }
 

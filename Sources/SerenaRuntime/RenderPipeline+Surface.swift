@@ -1,7 +1,7 @@
 public import SerenaCore
 public import SerenaGPU
 import SerenaLayout
-import SerenaMotion
+public import SerenaMotion
 import SerenaRender
 private import Synchronization
 
@@ -174,11 +174,11 @@ extension RenderPipeline {
   /// Active hardware WebGPU adapter metadata, or `nil` when running on `SerenaRef` fallback.
   public var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
 
-  /// Whether `MotionScene`, any active `ScrollPhysics`, or GPU spring tracks still require
-  /// continuous frame pacing, allowing live window loops to park idle once animations settle.
+  /// Whether `MotionScene` or any active `ScrollPhysics` still require continuous frame pacing,
+  /// allowing live window loops to park idle once animations settle.
   public var hasActiveAnimations: Bool {
-    if gpuSpringsActive || motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
-      || !scrollAnimations.isEmpty || hasActiveScrollBars
+    if motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
+      || motionScene.hasActiveLoops || !scrollAnimations.isEmpty || hasActiveScrollBars
     {
       return true
     }
@@ -425,6 +425,11 @@ extension AppSession {
     get async {
       await pipeline.hasActiveAnimations
     }
+  }
+
+  /// Drains completed `MotionCompletionEvent`s emitted by `@RenderActor`.
+  public func drainMotionCompletions() async -> [MotionCompletionEvent] {
+    await pipeline.drainMotionCompletions()
   }
 
   /// Creates and configures a live `GPUSurfaceTarget` on `@RenderActor`.

@@ -1,7 +1,7 @@
 public import SerenaCore
 public import SerenaImage
 public import SerenaLayout
-import SerenaMotion
+public import SerenaMotion
 import SerenaRef
 import SerenaRender
 public import SerenaText
@@ -56,6 +56,9 @@ internal enum CommitImageTarget {
   case textColorGlyph(instanceIndex: Int)
   case canvasTextColorGlyph(primitiveIndex: Int, instanceIndex: Int)
   case clipShapeTextColorGlyph(primitiveIndex: Int, instanceIndex: Int)
+  case textTransitionStaticColorGlyph(instanceIndex: Int)
+  case textTransitionOutgoingColorGlyph(instanceIndex: Int)
+  case textTransitionIncomingColorGlyph(instanceIndex: Int)
 }
 
 internal struct CommitImageRecord {
@@ -70,6 +73,7 @@ internal struct CommitBuilderState {
   var nodes: [PresentedNodePayload] = []
   var hitEntries: [HitEntry] = []
   var imageRecords: [CommitImageRecord] = []
+  var loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])] = []
 }
 
 /// `@AppActor`-isolated application session owning retained layout (`LayoutStore`), text shaping
@@ -77,7 +81,7 @@ internal struct CommitBuilderState {
 @AppActor
 public final class AppSession {
   public let pipeline: RenderPipeline
-  public private(set) var commitCount: UInt64 = 0
+  public internal(set) var commitCount: UInt64 = 0
   public internal(set) var lastLifecycleDiff = CommitLifecycleDiff(mounted: [], unmounted: [])
   public var clearColor: Color
   public var glyphRenderMode: GlyphRenderMode
@@ -115,13 +119,17 @@ public final class AppSession {
   internal var reconcileEpoch: UInt64 = 0
   private var gridTemplateNodeIDs: Set<NodeID> = []
   internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
+  internal var previousTextTransitionByNodeID: [NodeID: PreviousTextTransitionState] = [:]
+  internal var resolvedMatchedFollowerOffsets: [NodeID: SIMD2<Float>] = [:]
+  internal var matchedFollowerOriginalSizes: [NodeID: (width: Dimension, height: Dimension)] = [:]
+  internal var matchedGeometryEpoch: UInt64 = 0
   internal var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
   internal var emittedTextCacheByNodeID: [NodeID: EmittedTextCacheEntry] = [:]
   internal var lastRects: [NodeID: LayoutRect] = [:]
   internal var lastCommittedRoot: NodeDescriptor?
   internal var cachedSnapshot: RuntimeNodeSnapshot?
   internal var lastCommitContext: LastCommitContext?
-  private var lastCommitTimestamp: Double = 0.0
+  internal var lastCommitTimestamp: Double = 0.0
   internal var atlasRevision: UInt64 = 0
   internal var lastAtlasRasterizedCount = 0
   internal var lastAtlasGeneration: UInt64 = 0
@@ -236,7 +244,10 @@ public final class AppSession {
     at timestamp: Double,
     clearColor overrideClearColor: Color? = nil,
     animateInsertions: Bool? = nil,
-    lowerMs: Double? = nil
+    lowerMs: Double? = nil,
+    commitExitAnimation: MotionAnimationSpec? = nil,
+    commitCompletionTokens: [UInt64] = [],
+    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink] = [:]
   ) async -> UInt64 {
     let sceneCommit = buildCommitForPipeline(
       root: root,
@@ -245,7 +256,10 @@ public final class AppSession {
       at: timestamp,
       clearColor: overrideClearColor,
       animateInsertions: animateInsertions,
-      lowerMs: lowerMs
+      lowerMs: lowerMs,
+      commitExitAnimation: commitExitAnimation,
+      commitCompletionTokens: commitCompletionTokens,
+      matchedGeometryLinks: matchedGeometryLinks
     )
     let id = sceneCommit.commitID
     if await pipeline.applyIfMatchingBase(sceneCommit) {
@@ -257,150 +271,6 @@ public final class AppSession {
     await pipeline.apply(fullCommit)
     lastPipelineAppliedCommitID = fullID
     return fullID
-  }
-
-  /// Synchronously reconciles layout and produces a `consuming`-ready full `SceneCommit` without
-  /// sending it to `pipeline` yet.
-  public func buildCommit(
-    root: NodeDescriptor,
-    viewport: SIMD2<Float>,
-    scale: Float = 1.0,
-    at timestamp: Double,
-    clearColor overrideClearColor: Color? = nil,
-    animateInsertions: Bool? = nil,
-    lowerMs: Double? = nil
-  ) -> SceneCommit {
-    lastPipelineAppliedCommitID = 0
-    return buildCommitInternal(
-      root: root,
-      viewport: viewport,
-      scale: scale,
-      at: timestamp,
-      clearColor: overrideClearColor,
-      animateInsertions: animateInsertions,
-      lowerMs: lowerMs,
-      allowIncrementalDelta: false
-    )
-  }
-
-  /// Reconciles layout and produces a `SceneCommit` eligible for O(dirty) incremental application
-  /// when transferred immediately to `pipeline.applyIfMatchingBase(_:)`.
-  package func buildCommitForPipeline(
-    root: NodeDescriptor,
-    viewport: SIMD2<Float>,
-    scale: Float = 1.0,
-    at timestamp: Double,
-    clearColor overrideClearColor: Color? = nil,
-    animateInsertions: Bool? = nil,
-    lowerMs: Double? = nil
-  ) -> SceneCommit {
-    buildCommitInternal(
-      root: root,
-      viewport: viewport,
-      scale: scale,
-      at: timestamp,
-      clearColor: overrideClearColor,
-      animateInsertions: animateInsertions,
-      lowerMs: lowerMs,
-      allowIncrementalDelta: true
-    )
-  }
-
-  package func markPipelineCommitApplied(_ commitID: UInt64) {
-    lastPipelineAppliedCommitID = commitID
-  }
-
-  private func buildCommitInternal(
-    root: NodeDescriptor,
-    viewport: SIMD2<Float>,
-    scale: Float,
-    at timestamp: Double,
-    clearColor overrideClearColor: Color?,
-    animateInsertions: Bool?,
-    lowerMs: Double?,
-    allowIncrementalDelta: Bool
-  ) -> SceneCommit {
-    let isFirstCommit = commitCount == 0
-    let previousCommitID = commitCount
-    commitCount &+= 1
-    let commitID = commitCount
-    let safeScale = SceneCommit.sanitizeScale(scale)
-    let safeViewport = SceneCommit.sanitizeViewport(viewport)
-    let safeTimestamp = SceneCommit.sanitizeTimestamp(timestamp, fallback: lastCommitTimestamp)
-    lastCommitTimestamp = safeTimestamp
-    let resolvedClear = overrideClearColor ?? clearColor
-    let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
-    let resolvedLowerMs = lowerMs.map(FrameProfileSample.sanitizeDuration) ?? pendingLowerMs
-    pendingLowerMs = 0.0
-    let layoutStart = FrameProfilerClock.now()
-    let reconcile = reconcileCommitTree(root, commitID: commitID)
-    textSystem.atlas.beginFrame()
-    if let rootLayoutID = reconcile.rootLayoutID {
-      computeCommitLayout(rootLayoutID: rootLayoutID, viewport: safeViewport)
-    }
-    let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
-    let canDelta =
-      allowIncrementalDelta && !isFirstCommit && lastPipelineAppliedCommitID == previousCommitID
-      && !reconcile.hadDuplicateNodeIDs && !reconcile.reusedSubtreeRoots.isEmpty
-    let context = LastCommitContext(
-      timestamp: safeTimestamp,
-      viewport: safeViewport,
-      scale: safeScale,
-      clearColor: resolvedClear,
-      animateInsertions: shouldAnimateInsertions,
-      lowerMs: resolvedLowerMs,
-      layoutMs: layoutMs,
-      reusedSubtreeRoots: reconcile.reusedSubtreeRoots,
-      hadDuplicateNodeIDs: reconcile.hadDuplicateNodeIDs
-    )
-    lastCommittedRoot = root
-    lastCommitContext = context
-    cachedSnapshot = nil
-    return assembleSceneCommit(
-      root: root,
-      commitID: commitID,
-      previousCommitID: previousCommitID,
-      context: context,
-      skipReusedPayloads: canDelta,
-      forceFullAtlasSnapshot: false
-    )
-  }
-
-  /// Re-emits a full, self-contained `SceneCommit` from the already-reconciled `lastCommittedRoot`
-  /// with full glyph and image atlas snapshots, without re-running reconciliation or clobbering
-  /// `lastLifecycleDiff`. Used when `RenderPipeline.applyIfMatchingBase(_:)` rejects a delta.
-  package func buildFullResyncCommit() -> SceneCommit {
-    lastPipelineAppliedCommitID = 0
-    commitCount &+= 1
-    let commitID = commitCount
-    for rootID in activeReconcileSubtreeRoots {
-      retainedReconcileSubtrees[rootID]?.lastCommitID = commitID
-    }
-    guard let root = lastCommittedRoot, let context = lastCommitContext else {
-      return SceneCommit(
-        commitID: commitID,
-        timestamp: lastCommitTimestamp,
-        viewport: SIMD2(1, 1),
-        scale: 1.0,
-        clearColor: clearColor,
-        animateInsertions: false,
-        targets: [],
-        nodes: [],
-        atlasGlyphPages: [],
-        atlasRevision: atlasRevision,
-        atlasImagePages: nil,
-        outlineStore: nil,
-        hitEntries: []
-      )
-    }
-    return assembleSceneCommit(
-      root: root,
-      commitID: commitID,
-      previousCommitID: 0,
-      context: context,
-      skipReusedPayloads: false,
-      forceFullAtlasSnapshot: true
-    )
   }
 }
 
@@ -422,7 +292,7 @@ extension AppSession {
     return ([], atlasRevision)
   }
 
-  private func computeCommitLayout(
+  internal func computeCommitLayout(
     rootLayoutID: LayoutNodeID,
     viewport: SIMD2<Float>
   ) {
@@ -522,6 +392,9 @@ extension AppSession {
       readOnlySelectionHighlights.removeValue(forKey: nodeID)
       gridTemplateNodeIDs.remove(nodeID)
       previousTextByNodeID.removeValue(forKey: nodeID)
+      previousTextTransitionByNodeID.removeValue(forKey: nodeID)
+      matchedFollowerOriginalSizes.removeValue(forKey: nodeID)
+      resolvedMatchedFollowerOffsets.removeValue(forKey: nodeID)
       emittedTextCacheByNodeID.removeValue(forKey: nodeID)
       lastRects.removeValue(forKey: nodeID)
       collectSubtreeCache.removeValue(forKey: nodeID)

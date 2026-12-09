@@ -71,7 +71,16 @@ extension RenderPipeline {
       updatedTargets: commit.targets,
       removedIDs: removedMotionIDs,
       at: safeTimestamp,
-      animateInsertions: commit.animateInsertions
+      animateInsertions: commit.animateInsertions,
+      exitAnimation: commit.commitExitAnimation,
+      completionTokens: commit.commitCompletionTokens
+    )
+    reconcileLoopAttachments(
+      commit.loopAttachments,
+      isIncremental: true,
+      updatedNodeIDs: commit.nodes.map(\.nodeID),
+      removedNodeIDs: removedIDs,
+      at: safeTimestamp
     )
     _ = motionScene.drainExitedNodes()
 
@@ -322,6 +331,9 @@ extension RenderPipeline {
     guard !exited.isEmpty else {
       return
     }
+    for mid in exited {
+      activeLoopNodeIDs.remove(mid)
+    }
     let removedSet = Set(exited.map { NodeID($0.rawValue) })
     exitingNodeIDs.removeAll { removedSet.contains($0) }
     pruneUnreachablePayloads()
@@ -351,6 +363,7 @@ extension RenderPipeline {
       payloadsByID.removeValue(forKey: id)
       removeScrollState(for: id)
       lastPresentedByID.removeValue(forKey: id)
+      activeLoopNodeIDs.remove(id.motionID)
     }
     if !stalePayloads.isEmpty {
       syncLiveWakeBindingsIfNeeded()

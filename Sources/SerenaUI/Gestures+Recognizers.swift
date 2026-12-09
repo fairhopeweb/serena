@@ -1,6 +1,7 @@
 internal import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
+internal import SerenaMotion
 internal import SerenaRuntime
 
 #if canImport(Darwin)
@@ -261,6 +262,7 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
   private var lastGlobal: SIMD2<Float> = .zero
   private var lastTime: Double = 0
   private var velocity: SIMD2<Float> = .zero
+  private var velocityTracker = VelocityTracker()
   internal private(set) var isTerminal = false
   internal private(set) var hasRecognized = false
 
@@ -287,6 +289,11 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
       lastGlobal = event.position
       lastTime = event.timestamp
       velocity = .zero
+      velocityTracker.reset()
+      velocityTracker.addSample(
+        position: SIMD2(Double(event.position.x), Double(event.position.y)),
+        at: event.timestamp
+      )
       if minimumDistanceSq <= 0 {
         hasRecognized = true
         return .changed(makeValue(event: event, rect: rect, spaceOrigin: spaceOrigin))
@@ -294,9 +301,12 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
       return .none
     case .moved:
       guard tracking else { return .none }
-      let dt = max(event.timestamp - lastTime, 1.0 / 120.0)
-      let delta = event.position - lastGlobal
-      velocity = SIMD2(delta.x / Float(dt), delta.y / Float(dt))
+      velocityTracker.addSample(
+        position: SIMD2(Double(event.position.x), Double(event.position.y)),
+        at: event.timestamp
+      )
+      let trackedVel = velocityTracker.velocity(at: event.timestamp)
+      velocity = SIMD2(Float(trackedVel.x), Float(trackedVel.y))
       lastGlobal = event.position
       lastTime = event.timestamp
       if !hasRecognized {
@@ -311,6 +321,12 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
       guard tracking else { return .none }
       tracking = false
       isTerminal = true
+      velocityTracker.addSample(
+        position: SIMD2(Double(event.position.x), Double(event.position.y)),
+        at: event.timestamp
+      )
+      let trackedVel = velocityTracker.velocity(at: event.timestamp)
+      velocity = SIMD2(Float(trackedVel.x), Float(trackedVel.y))
       let travel = event.position - startGlobal
       if hasRecognized || (travel.x * travel.x + travel.y * travel.y) >= minimumDistanceSq {
         hasRecognized = true
@@ -320,6 +336,7 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
     case .cancelled:
       tracking = false
       isTerminal = true
+      velocityTracker.reset()
       return .cancelled
     case .entered, .exited:
       return .none
@@ -342,11 +359,15 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
     }
     let startLoc = startGlobal - origin
     let loc = event.position - origin
-    let predicted = loc + velocity * 0.15
+    let predicted = SIMD2<Float>(
+      Float(DecayCurve.fast.project(from: Double(loc.x), velocity: Double(velocity.x))),
+      Float(DecayCurve.fast.project(from: Double(loc.y), velocity: Double(velocity.y)))
+    )
     return DragGesture.Value(
       time: event.timestamp,
       location: loc,
       startLocation: startLoc,
+      velocity: velocity,
       predictedEndLocation: predicted
     )
   }
@@ -354,6 +375,7 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
   internal func reset() {
     tracking = false
     velocity = .zero
+    velocityTracker.reset()
     isTerminal = false
     hasRecognized = false
   }
@@ -368,6 +390,7 @@ internal final class DragGestureRecognizer: AnyGestureRecognizer {
     lastGlobal = prev.lastGlobal
     lastTime = prev.lastTime
     velocity = prev.velocity
+    velocityTracker = prev.velocityTracker
     hasRecognized = prev.hasRecognized
   }
 }

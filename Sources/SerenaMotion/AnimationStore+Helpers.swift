@@ -33,6 +33,26 @@ extension AnimationStore {
     )
   }
 
+  /// Animates `node`'s layout frame using a full `MotionAnimationSpec`.
+  public mutating func animateRect(
+    node: MotionNodeID,
+    to rect: LayoutRect,
+    spec: MotionAnimationSpec,
+    at timestamp: Double? = nil
+  ) {
+    guard rect.x.isFinite && rect.y.isFinite && rect.width.isFinite && rect.height.isFinite else {
+      return
+    }
+    let left = Double(rect.x)
+    let top = Double(rect.y)
+    let right = Double(rect.x + rect.width)
+    let bottom = Double(rect.y + rect.height)
+    _ = animate(node: node, property: .x, to: left, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .y, to: top, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .right, to: right, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .bottom, to: bottom, spec: spec, at: timestamp)
+  }
+
   /// Animates `node`'s layout frame with separate horizontal and vertical edge curves.
   public mutating func animateRect(
     node: MotionNodeID,
@@ -113,14 +133,27 @@ extension AnimationStore {
     delay: Double = 0.0,
     at timestamp: Double? = nil
   ) {
-    let lab = OKLab(color)
-    animate(node: node, property: .fillR, to: lab.l, curve: curve, delay: delay, at: timestamp)
-    animate(node: node, property: .fillG, to: lab.a, curve: curve, delay: delay, at: timestamp)
-    animate(node: node, property: .fillB, to: lab.b, curve: curve, delay: delay, at: timestamp)
-    animate(node: node, property: .fillA, to: lab.alpha, curve: curve, delay: delay, at: timestamp)
+    let spec = MotionAnimationSpec(curve: curve, delay: delay)
+    animateColor(node: node, to: color, spec: spec, at: timestamp)
   }
 
-  /// Reads `node`'s current premultiplied linear `Color` decoded from its premultiplied `OKLab` lanes.
+  /// Animates `node`'s fill color in premultiplied `OKLab` space using a full
+  /// `MotionAnimationSpec`.
+  public mutating func animateColor(
+    node: MotionNodeID,
+    to color: Color,
+    spec: MotionAnimationSpec,
+    at timestamp: Double? = nil
+  ) {
+    let lab = OKLab(color)
+    _ = animate(node: node, property: .fillR, to: lab.l, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .fillG, to: lab.a, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .fillB, to: lab.b, spec: spec, at: timestamp)
+    _ = animate(node: node, property: .fillA, to: lab.alpha, spec: spec, at: timestamp)
+  }
+
+  /// Reads `node`'s current premultiplied linear `Color` decoded from its premultiplied `OKLab`
+  /// lanes.
   public func color(node: MotionNodeID) -> Color? {
     guard let l = value(node: node, property: .fillR),
       let a = value(node: node, property: .fillG),

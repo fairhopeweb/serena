@@ -235,6 +235,7 @@ internal struct CachedSubtreeEntry {
   var preferences: PreferenceValues
   var presentationOverlays: [PresentationOverlayEntry]
   var containedPreferenceObserverKeys: [PreferenceObserverKey]
+  var activeKeyframes: [any KeyframeDriverHandle]
   var evaluationCount: Int
 }
 
@@ -283,7 +284,8 @@ extension SubtreeCacheStore {
     statePaths: [StructuralPath],
     subtreePreferences: PreferenceValues,
     subtreeOverlays: [PresentationOverlayEntry],
-    preferenceKeys: [PreferenceObserverKey]
+    preferenceKeys: [PreferenceObserverKey],
+    activeKeyframes: [any KeyframeDriverHandle]
   ) -> [LoweredNode] {
     var contained: Set<NodeID> = []
     for node in loweredNodes { LoweringSession.collectNodeIDs(node, into: &contained) }
@@ -310,6 +312,7 @@ extension SubtreeCacheStore {
       preferences: subtreePreferences,
       presentationOverlays: subtreeOverlays,
       containedPreferenceObserverKeys: preferenceKeys,
+      activeKeyframes: activeKeyframes,
       evaluationCount: nextCount
     )
     return stampedNodes

@@ -46,6 +46,8 @@ public final class RenderPipeline {
   internal var emitStackScratch: [EmitFrame] = []
   internal var activePathScratch: Set<NodeID> = []
   internal var scrollOriginsScratch: [(id: NodeID, originY: Float)] = []
+  internal var deferredScreenTravelScratch: [DeferredScreenTravelEntry] = []
+  internal var activeLoopNodeIDs: Set<MotionNodeID> = []
   internal var gradientStopsScratch: [GradientStop] = []
   internal var instanceBuffer: UniqueArray<GPUInstance>
   internal var profilerRing = FrameProfilerRing(capacity: 120)
@@ -61,7 +63,6 @@ public final class RenderPipeline {
   private var installedGlyphPages: [GlyphPage] = []
   private var installedAtlasRevision: UInt64 = 0
   private var installedOutlineCount: Int = 0
-  internal var gpuSpringsActive: Bool = false
   internal let liveWakeRegistry = LiveWakeRegistry()
   private let traceLaunch: String
   private let traceHz: Double
@@ -108,16 +109,11 @@ public final class RenderPipeline {
   }
   public var mountedMotionNodeCount: Int { motionScene.mountedCount }
   public var exitingMotionNodeCount: Int { motionScene.exitingCount }
+  public var hasPendingMotionCompletions: Bool { motionScene.completionEventCount > 0 }
   public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
   public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
   public var glyphPageCount: Int { backend.glyphPageCount }
   public var imageCount: Int { backend.imageCount }
-
-  /// Configures whether GPU-side spring buffers are active (enabling per-frame `splitTime`).
-  public func setGPUSpringsActive(_ active: Bool) {
-    gpuSpringsActive = active
-    backend.setSpringsActive(active)
-  }
 
   public func presentedNode(for nodeID: NodeID) -> PresentedNode? {
     motionScene.presentedNode(id: nodeID.motionID)
@@ -125,6 +121,11 @@ public final class RenderPipeline {
 
   public func presencePhase(for nodeID: NodeID) -> PresencePhase? {
     motionScene.phase(of: nodeID.motionID)
+  }
+
+  /// Drains accumulated `MotionCompletionEvent`s emitted by `MotionScene` since the last call.
+  public func drainMotionCompletions() -> [MotionCompletionEvent] {
+    motionScene.drainCompletionEvents()
   }
 
   public func scrollOffset(for nodeID: NodeID) -> SIMD2<Double>? {
@@ -183,7 +184,16 @@ public final class RenderPipeline {
     motionScene.commit(
       targets: commit.targets,
       at: safeTimestamp,
-      animateInsertions: commit.animateInsertions
+      animateInsertions: commit.animateInsertions,
+      exitAnimation: commit.commitExitAnimation,
+      completionTokens: commit.commitCompletionTokens
+    )
+    reconcileLoopAttachments(
+      commit.loopAttachments,
+      isIncremental: false,
+      updatedNodeIDs: [],
+      removedNodeIDs: [],
+      at: safeTimestamp
     )
     _ = motionScene.drainExitedNodes()
     rebuildExitingOrder(previousOrder: previousOrder, previousExiting: previousExiting)
@@ -327,11 +337,7 @@ extension RenderPipeline {
       Float(min(Double(viewport.y) * Double(scale), Double(maxDim))), maxDimension: maxDim
     )
     let pixelViewport = SIMD2<Float>(Float(pixelW), Float(pixelH))
-    let splitTime: SIMD2<Float> =
-      (gpuSpringsActive && safeTimestamp >= 0.0 && safeTimestamp < 16_777_216.0)
-      ? GPUSpringTrack.splitTime(safeTimestamp)
-      : .zero
-    let globals = GlobalsUniform(viewport: pixelViewport, splitTime: splitTime)
+    let globals = GlobalsUniform(viewport: pixelViewport, splitTime: .zero)
     let sceneEncodeMs = FrameProfilerClock.elapsedMs(since: frameStart)
     return PreparedRenderFrame(
       frameStart: frameStart,
@@ -398,7 +404,10 @@ extension RenderPipeline {
     case .whole:
       damageRectCount = 1
     }
-    let activeMotion = max(motionScene.store.activeTrackCount, motionScene.exitingCount)
+    let activeMotion = max(
+      max(motionScene.store.activeTrackCount, motionScene.exitingCount),
+      motionScene.hasActiveLoops ? 1 : 0
+    )
     return FrameStats(
       frameIndex: frameCounter,
       timestamp: timestamp,

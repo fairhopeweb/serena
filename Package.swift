@@ -190,7 +190,6 @@ let package = Package(
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledWGPU"])
         ),
         "SerenaCore",
-        "SerenaMotion",
         "SerenaRender",
         "SerenaRef",
         .product(name: "Logging", package: "swift-log"),

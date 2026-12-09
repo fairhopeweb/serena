@@ -20,86 +20,91 @@ public enum PresencePhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
   }
 }
 
-/// Composable enter/exit transition describing the absent (`presence == 0`) appearance of a node.
-///
-/// Presence progress `p` in `[0, 1]` blends each channel toward identity (`opacity: 1`, `scale: 1`,
-/// `offset: .zero`, `blur: 0`). Under reduced motion, only `opacity` fades.
-@frozen
-public struct Transition: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var opacity: Double
-  public var scale: Double
-  public var offset: SIMD2<Double>
-  public var blur: Double
-  public var enterCurve: MotionCurve
-  public var exitCurve: MotionCurve
-
-  public static let identity = Self(opacity: 1.0, scale: 1.0, offset: .zero, blur: 0.0)
-  public static let fade = Self(opacity: 0.0)
-
-  @inlinable
-  public init(
-    opacity: Double = 0.0,
-    scale: Double = 1.0,
-    offset: SIMD2<Double> = .zero,
-    blur: Double = 0.0,
-    enterCurve: MotionCurve = .spring(.snappy),
-    exitCurve: MotionCurve = .spring(.snappy)
-  ) {
-    self.opacity = opacity.isFinite ? min(max(opacity, 0.0), 1.0) : 0.0
-    self.scale = scale.isFinite ? scale : 1.0
-    self.offset = SIMD2(offset.x.isFinite ? offset.x : 0.0, offset.y.isFinite ? offset.y : 0.0)
-    self.blur = blur.isFinite ? max(blur, 0.0) : 0.0
-    self.enterCurve = enterCurve
-    self.exitCurve = exitCurve
-  }
-
-  @inlinable
-  public static func scale(_ scale: Double, opacity: Double = 0.0) -> Self {
-    Self(opacity: opacity, scale: scale)
-  }
-
-  @inlinable
-  public static func offset(_ offset: SIMD2<Double>, opacity: Double = 0.0) -> Self {
-    Self(opacity: opacity, offset: offset)
-  }
-
-  @inlinable
-  public static func blur(_ radius: Double, opacity: Double = 0.0) -> Self {
-    Self(opacity: opacity, blur: radius)
-  }
-
-  @inlinable
-  public func combined(with other: Self) -> Self {
-    Self(
-      opacity: opacity * other.opacity,
-      scale: scale * other.scale,
-      offset: offset + other.offset,
-      blur: blur + other.blur,
-      enterCurve: other.enterCurve,
-      exitCurve: other.exitCurve
-    )
-  }
-
-  @inlinable
-  internal var isVisualIdentity: Bool {
-    opacity == 1.0 && scale == 1.0 && offset == .zero && blur == 0.0
-  }
-}
-
 /// Target state committed by the app/layout layer for one keyed node in `MotionScene`.
 @frozen
 public struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
   public var id: MotionNodeID
   public var rect: LayoutRect
   public var opacity: Double
-  public var scale: Double
+  public var scale: SIMD2<Double>
   public var rotation: Double
-  public var cornerRadius: Double
+  public var offset: SIMD2<Double>
+  /// Per-corner radii `[tl, tr, br, bl]` (negative selects continuous squircle).
+  public var cornerRadii: SIMD4<Double>
   public var blur: Double
+  public var backdropBlur: Double
   public var fill: Color
+  public var borderColor: Color
+  public var borderWidth: Double
+  public var shadowColor: Color
+  public var shadowSigma: Double
+  public var shadowOffset: SIMD2<Double>
+  public var foregroundColor: Color
+  public var contentTransitionGeneration: UInt64
+  public var travelMode: MatchedGeometryTravelMode
   public var transition: Transition
-  public var layoutCurve: MotionCurve
+  public var animation: MotionAnimationSpec
 
+  @inlinable
+  public init(
+    id: MotionNodeID,
+    rect: LayoutRect,
+    opacity: Double = 1.0,
+    scale: SIMD2<Double> = SIMD2(1.0, 1.0),
+    rotation: Double = 0.0,
+    offset: SIMD2<Double> = .zero,
+    cornerRadii: SIMD4<Double> = .zero,
+    blur: Double = 0.0,
+    backdropBlur: Double = 0.0,
+    fill: Color = .clear,
+    borderColor: Color = .clear,
+    borderWidth: Double = 0.0,
+    shadowColor: Color = .clear,
+    shadowSigma: Double = 0.0,
+    shadowOffset: SIMD2<Double> = .zero,
+    foregroundColor: Color = .clear,
+    contentTransitionGeneration: UInt64 = 0,
+    travelMode: MatchedGeometryTravelMode = .local,
+    transition: Transition = .fade,
+    animation: MotionAnimationSpec = .spring(.snappy)
+  ) {
+    self.id = id
+    self.rect = rect
+    self.opacity = opacity.isFinite ? min(max(opacity, 0.0), 1.0) : 1.0
+    self.scale = SIMD2(
+      scale.x.isFinite ? scale.x : 1.0,
+      scale.y.isFinite ? scale.y : 1.0
+    )
+    self.rotation = rotation.isFinite ? rotation : 0.0
+    self.offset = SIMD2(
+      offset.x.isFinite ? offset.x : 0.0,
+      offset.y.isFinite ? offset.y : 0.0
+    )
+    self.cornerRadii = SIMD4(
+      cornerRadii.x.isFinite ? cornerRadii.x : 0.0,
+      cornerRadii.y.isFinite ? cornerRadii.y : 0.0,
+      cornerRadii.z.isFinite ? cornerRadii.z : 0.0,
+      cornerRadii.w.isFinite ? cornerRadii.w : 0.0
+    )
+    self.blur = (blur.isFinite && blur > 0.0) ? blur : 0.0
+    self.backdropBlur = (backdropBlur.isFinite && backdropBlur > 0.0) ? backdropBlur : 0.0
+    self.fill = fill
+    self.borderColor = borderColor
+    self.borderWidth = (borderWidth.isFinite && borderWidth > 0.0) ? borderWidth : 0.0
+    self.shadowColor = shadowColor
+    self.shadowSigma = (shadowSigma.isFinite && shadowSigma > 0.0) ? shadowSigma : 0.0
+    self.shadowOffset = SIMD2(
+      shadowOffset.x.isFinite ? shadowOffset.x : 0.0,
+      shadowOffset.y.isFinite ? shadowOffset.y : 0.0
+    )
+    self.foregroundColor = foregroundColor
+    self.contentTransitionGeneration = contentTransitionGeneration
+    self.travelMode = travelMode
+    self.transition = transition
+    self.animation = animation
+  }
+
+  /// Convenience uniform-corner-radius initializer.
   @inlinable
   public init(
     id: MotionNodeID,
@@ -107,22 +112,62 @@ public struct SceneTargetNode: BitwiseCopyable, Sendable, Equatable {
     opacity: Double = 1.0,
     scale: Double = 1.0,
     rotation: Double = 0.0,
-    cornerRadius: Double = 0.0,
+    cornerRadius: Double,
     blur: Double = 0.0,
     fill: Color = .clear,
     transition: Transition = .fade,
     layoutCurve: MotionCurve = .spring(.snappy)
   ) {
-    self.id = id
-    self.rect = rect
-    self.opacity = opacity
-    self.scale = scale
-    self.rotation = rotation
-    self.cornerRadius = cornerRadius
-    self.blur = blur
-    self.fill = fill
-    self.transition = transition
-    self.layoutCurve = layoutCurve
+    self.init(
+      id: id,
+      rect: rect,
+      opacity: opacity,
+      scale: SIMD2(scale, scale),
+      rotation: rotation,
+      cornerRadii: SIMD4(repeating: cornerRadius),
+      blur: blur,
+      fill: fill,
+      transition: transition,
+      animation: MotionAnimationSpec(curve: layoutCurve)
+    )
+  }
+
+  /// Convenience curve-only initializer.
+  @inlinable
+  public init(
+    id: MotionNodeID,
+    rect: LayoutRect,
+    opacity: Double = 1.0,
+    scale: Double = 1.0,
+    rotation: Double = 0.0,
+    blur: Double = 0.0,
+    fill: Color = .clear,
+    transition: Transition = .fade,
+    layoutCurve: MotionCurve
+  ) {
+    self.init(
+      id: id,
+      rect: rect,
+      opacity: opacity,
+      scale: SIMD2(scale, scale),
+      rotation: rotation,
+      cornerRadii: .zero,
+      blur: blur,
+      fill: fill,
+      transition: transition,
+      animation: MotionAnimationSpec(curve: layoutCurve)
+    )
+  }
+
+  @inlinable
+  public var cornerRadius: Double {
+    abs(cornerRadii.x)
+  }
+
+  @inlinable
+  public var layoutCurve: MotionCurve {
+    get { animation.curve }
+    set { animation.curve = newValue }
   }
 }
 
@@ -132,11 +177,28 @@ public struct PresentedNode: BitwiseCopyable, Sendable, Equatable {
   public var id: MotionNodeID
   public var rect: LayoutRect
   public var opacity: Double
-  public var scale: Double
+  public var scale: SIMD2<Double>
   public var rotation: Double
-  public var cornerRadius: Double
+  public var offset: SIMD2<Double>
+  /// Signed per-corner radii `[tl, tr, br, bl]` (negative selects continuous squircle).
+  public var cornerRadii: SIMD4<Double>
   public var blur: Double
+  public var backdropBlur: Double
   public var fill: Color
+  public var borderColor: Color
+  public var borderWidth: Double
+  public var shadowColor: Color
+  public var shadowSigma: Double
+  public var shadowOffset: SIMD2<Double>
+  public var foregroundColor: Color
+  public var contentTransitionProgress: Double
+  public var transitionOffset: SIMD2<Double>
+  public var transitionScaleAnchor: SIMD2<Double>
+  public var hasTransitionScaleAnchor: Bool
+  public var revealEdge: TransitionRevealEdge
+  public var revealProgress: Double
+  public var revealFeather: Double
+  public var isScreenSpaceTraveling: Bool
   public var phase: PresencePhase
 
   @inlinable
@@ -144,11 +206,27 @@ public struct PresentedNode: BitwiseCopyable, Sendable, Equatable {
     id: MotionNodeID,
     rect: LayoutRect,
     opacity: Double,
-    scale: Double,
-    rotation: Double,
-    cornerRadius: Double = 0.0,
-    blur: Double,
+    scale: SIMD2<Double> = SIMD2(1.0, 1.0),
+    rotation: Double = 0.0,
+    offset: SIMD2<Double> = .zero,
+    cornerRadii: SIMD4<Double> = .zero,
+    blur: Double = 0.0,
+    backdropBlur: Double = 0.0,
     fill: Color = .clear,
+    borderColor: Color = .clear,
+    borderWidth: Double = 0.0,
+    shadowColor: Color = .clear,
+    shadowSigma: Double = 0.0,
+    shadowOffset: SIMD2<Double> = .zero,
+    foregroundColor: Color = .clear,
+    contentTransitionProgress: Double = 1.0,
+    transitionOffset: SIMD2<Double> = .zero,
+    transitionScaleAnchor: SIMD2<Double> = SIMD2(0.5, 0.5),
+    hasTransitionScaleAnchor: Bool = false,
+    revealEdge: TransitionRevealEdge = .none,
+    revealProgress: Double = 1.0,
+    revealFeather: Double = 0.0,
+    isScreenSpaceTraveling: Bool = false,
     phase: PresencePhase
   ) {
     self.id = id
@@ -156,29 +234,83 @@ public struct PresentedNode: BitwiseCopyable, Sendable, Equatable {
     self.opacity = opacity
     self.scale = scale
     self.rotation = rotation
-    self.cornerRadius = cornerRadius
+    self.offset = offset
+    self.cornerRadii = cornerRadii
     self.blur = blur
+    self.backdropBlur = backdropBlur
     self.fill = fill
+    self.borderColor = borderColor
+    self.borderWidth = borderWidth
+    self.shadowColor = shadowColor
+    self.shadowSigma = shadowSigma
+    self.shadowOffset = shadowOffset
+    self.foregroundColor = foregroundColor
+    self.contentTransitionProgress = contentTransitionProgress
+    self.transitionOffset = transitionOffset
+    self.transitionScaleAnchor = transitionScaleAnchor
+    self.hasTransitionScaleAnchor = hasTransitionScaleAnchor
+    self.revealEdge = revealEdge
+    self.revealProgress = revealProgress
+    self.revealFeather = revealFeather
+    self.isScreenSpaceTraveling = isScreenSpaceTraveling
     self.phase = phase
+  }
+
+  /// Magnitude of the top-left corner radius.
+  @inlinable
+  public var cornerRadius: Double {
+    abs(cornerRadii.x)
   }
 }
 
 @usableFromInline
 internal struct SceneTrackSlots: BitwiseCopyable, Sendable {
-  var x: Int32
-  var y: Int32
-  var right: Int32
-  var bottom: Int32
-  var opacity: Int32
-  var scale: Int32
-  var rotation: Int32
-  var cornerRadius: Int32
-  var blur: Int32
-  var fillR: Int32
-  var fillG: Int32
-  var fillB: Int32
-  var fillA: Int32
-  var presence: Int32
+  var x: Int32 = -1
+  var y: Int32 = -1
+  var right: Int32 = -1
+  var bottom: Int32 = -1
+  var opacity: Int32 = -1
+  var scale: Int32 = -1
+  var rotation: Int32 = -1
+  var cornerRadius: Int32 = -1
+  var blur: Int32 = -1
+  var fillR: Int32 = -1
+  var fillG: Int32 = -1
+  var fillB: Int32 = -1
+  var fillA: Int32 = -1
+  var presence: Int32 = -1
+
+  static let unallocated = Self()
+}
+
+@usableFromInline
+internal struct ExtendedTrackSlots: BitwiseCopyable, Sendable {
+  var scaleY: Int32 = -1
+  var offsetX: Int32 = -1
+  var offsetY: Int32 = -1
+  var cornerRadiusTR: Int32 = -1
+  var cornerRadiusBR: Int32 = -1
+  var cornerRadiusBL: Int32 = -1
+  var borderR: Int32 = -1
+  var borderG: Int32 = -1
+  var borderB: Int32 = -1
+  var borderA: Int32 = -1
+  var borderWidth: Int32 = -1
+  var shadowR: Int32 = -1
+  var shadowG: Int32 = -1
+  var shadowB: Int32 = -1
+  var shadowA: Int32 = -1
+  var shadowSigma: Int32 = -1
+  var shadowOffsetX: Int32 = -1
+  var shadowOffsetY: Int32 = -1
+  var backdropBlur: Int32 = -1
+  var contentTransition: Int32 = -1
+  var foregroundR: Int32 = -1
+  var foregroundG: Int32 = -1
+  var foregroundB: Int32 = -1
+  var foregroundA: Int32 = -1
+
+  static let unallocated = Self()
 }
 
 @usableFromInline
@@ -188,14 +320,19 @@ internal struct SceneNodeRecord: BitwiseCopyable, Sendable {
   var tracks: SceneTrackSlots
   var phase: PresencePhase
   var alive: UInt8
+  var hasCoreTracks: UInt8
+  var hasExtendedTracks: UInt8
+  var hasLoops: UInt8
+  var useExitEndpoint: UInt8
+  var cornerSquircleMask: UInt8
   var seenEpoch: UInt64
 }
 
 /// Retained motion scene reconciling target node commits against an owned `AnimationStore`.
 ///
-/// Handles presence lifecycles (keeping exiting nodes mounted until their exit settles, reviving
-/// interrupted exits with exact velocity continuity), layout-by-edge animation, and reduced-motion
-/// fade fallback.
+/// Allocates `AnimationStore` tracks lazily (zero tracks for static nodes), handles asymmetric
+/// enter/exit transitions, evaluates render-thread `LoopTrack`s, delivers completion events, and
+/// preserves exact C¹ continuity across mid-flight retargets and exit revivals.
 public struct MotionScene: ~Copyable, Sendable {
   public internal(set) var store: AnimationStore
   public var reducedMotion: Bool
@@ -206,6 +343,8 @@ public struct MotionScene: ~Copyable, Sendable {
   internal var pendingUnmounts: UniqueArray<Int32>
   internal var exitedBuffer: UniqueArray<MotionNodeID>
   internal var slotByID: [MotionNodeID: Int32] = [:]
+  internal var extendedTracks: [MotionNodeID: ExtendedTrackSlots] = [:]
+  internal var loopTracks: [MotionNodeID: [LoopTrack]] = [:]
   internal var commitEpoch: UInt64 = 0
   internal var liveCount: Int = 0
   internal var activeExitCount: Int = 0
@@ -216,7 +355,7 @@ public struct MotionScene: ~Copyable, Sendable {
     reducedFadeDuration: Double = 0.18
   ) {
     let cap = max(capacity, 8)
-    self.store = AnimationStore(capacity: cap * 8)
+    self.store = AnimationStore(capacity: max(cap, 16))
     self.reducedMotion = reducedMotion
     self.reducedFadeDuration = reducedFadeDuration.isFinite ? max(reducedFadeDuration, 0.01) : 0.18
     self.records = UniqueArray(capacity: cap)
@@ -226,30 +365,31 @@ public struct MotionScene: ~Copyable, Sendable {
   }
 
   /// Number of currently mounted nodes (including `.exiting` nodes still finishing their exit).
-  public var mountedCount: Int {
-    liveCount
-  }
+  public var mountedCount: Int { liveCount }
 
   /// Number of currently presented nodes (matches `mountedCount`).
-  public var presentedCount: Int {
-    liveCount
-  }
+  public var presentedCount: Int { liveCount }
 
   /// Number of nodes currently in `.exiting` phase.
-  public var exitingCount: Int {
-    activeExitCount
-  }
+  public var exitingCount: Int { activeExitCount }
 
-  /// Reconciles committed target nodes at `time`, animating layout-by-edge changes, entering new
-  /// nodes, reviving interrupted exits, and transitioning removed nodes into `.exiting`.
+  /// Whether any render-thread `LoopTrack` is actively modulating mounted nodes.
+  public var hasActiveLoops: Bool { !loopTracks.isEmpty && !reducedMotion }
+
+  /// Number of completion events awaiting drain.
+  public var completionEventCount: Int { store.completionEventCount }
+
+  /// Reconciles committed target nodes at `time`, animating changes lazily, entering new nodes,
+  /// reviving interrupted exits, and transitioning removed nodes into `.exiting`.
   public mutating func commit(
     targets: [SceneTargetNode],
     at time: Double,
-    animateInsertions: Bool = true
+    animateInsertions: Bool = true,
+    exitAnimation: MotionAnimationSpec? = nil,
+    completionTokens: [UInt64] = []
   ) {
-    guard time.isFinite else {
-      return
-    }
+    guard time.isFinite else { return }
+    let preCompletionCount = store.completionEventCount
     commitEpoch &+= 1
     let epoch = commitEpoch
 
@@ -261,8 +401,9 @@ public struct MotionScene: ~Copyable, Sendable {
       }
     }
 
-    scheduleMissingExits(epoch: epoch, at: time)
+    scheduleMissingExits(epoch: epoch, at: time, exitAnimation: exitAnimation)
     reconcileSettledPresence()
+    finalizeCommitCompletions(tokens: completionTokens, preCount: preCompletionCount)
   }
 
   /// Incrementally reconciles only `updatedTargets` and explicitly `removedIDs` at `time`,
@@ -271,11 +412,12 @@ public struct MotionScene: ~Copyable, Sendable {
     updatedTargets: [SceneTargetNode],
     removedIDs: [MotionNodeID],
     at time: Double,
-    animateInsertions: Bool = true
+    animateInsertions: Bool = true,
+    exitAnimation: MotionAnimationSpec? = nil,
+    completionTokens: [UInt64] = []
   ) {
-    guard time.isFinite else {
-      return
-    }
+    guard time.isFinite else { return }
+    let preCompletionCount = store.completionEventCount
     commitEpoch &+= 1
     let epoch = commitEpoch
 
@@ -287,35 +429,62 @@ public struct MotionScene: ~Copyable, Sendable {
       }
     }
 
-    scheduleRemovedExits(removedIDs: removedIDs, epoch: epoch, at: time)
+    scheduleRemovedExits(
+      removedIDs: removedIDs, epoch: epoch, at: time, exitAnimation: exitAnimation
+    )
     reconcileSettledPresence()
+    finalizeCommitCompletions(tokens: completionTokens, preCount: preCompletionCount)
+  }
+
+  /// Installs or clears render-thread `LoopSpec`s for a mounted node.
+  public mutating func setLoops(
+    _ specs: [LoopSpec],
+    for id: MotionNodeID,
+    at time: Double
+  ) {
+    guard let rawSlot = slotByID[id] else { return }
+    let slot = Int(rawSlot)
+    guard records[slot].alive != 0 else { return }
+    if specs.isEmpty {
+      loopTracks.removeValue(forKey: id)
+      records[slot].hasLoops = 0
+      return
+    }
+    let existing = loopTracks[id]
+    if let existing, existing.count == specs.count {
+      var allSame = true
+      for i in specs.indices where existing[i].spec != specs[i] {
+        allSame = false
+        break
+      }
+      if allSame { return }
+    }
+    let start = time.isFinite ? time : store.time
+    loopTracks[id] = specs.map { LoopTrack(id: id, spec: $0, startTime: start) }
+    records[slot].hasLoops = 1
   }
 
   /// Advances animations to `time`, transitions settled entrances to `.present`, and unmounts
-  /// settled exits. Returns `true` while any animation or exit remains active.
+  /// settled exits. Returns `true` while any animation, exit, or active loop remains active.
   @discardableResult
   public mutating func tick(at time: Double) -> Bool {
     guard time.isFinite else {
-      return store.activeTrackCount > 0 || activeExitCount > 0
+      return store.activeTrackCount > 0 || activeExitCount > 0 || hasActiveLoops
     }
     _ = store.tick(at: time)
     reconcileSettledPresence()
-    return store.activeTrackCount > 0 || activeExitCount > 0
+    return store.activeTrackCount > 0 || activeExitCount > 0 || hasActiveLoops
   }
 
   /// Current phase of a mounted node, or `nil` if unmounted.
   public func phase(of id: MotionNodeID) -> PresencePhase? {
-    guard let slot = slotByID[id] else {
-      return nil
-    }
+    guard let slot = slotByID[id] else { return nil }
     return records[Int(slot)].phase
   }
 
   /// Resolves the presented state of a single mounted node.
   public func presentedNode(id: MotionNodeID) -> PresentedNode? {
-    guard let slot = slotByID[id] else {
-      return nil
-    }
+    guard let slot = slotByID[id] else { return nil }
     return resolvePresented(slot: Int(slot))
   }
 
@@ -342,9 +511,7 @@ public struct MotionScene: ~Copyable, Sendable {
 
   /// Drains node IDs that finished exiting and were unmounted since the last call.
   public mutating func drainExitedNodes() -> [MotionNodeID] {
-    guard !exitedBuffer.isEmpty else {
-      return []
-    }
+    guard !exitedBuffer.isEmpty else { return [] }
     var result: [MotionNodeID] = []
     result.reserveCapacity(exitedBuffer.count)
     for i in 0..<exitedBuffer.count {
@@ -352,5 +519,10 @@ public struct MotionScene: ~Copyable, Sendable {
     }
     exitedBuffer.removeAll()
     return result
+  }
+
+  /// Drains accumulated `MotionCompletionEvent`s since the last call.
+  public mutating func drainCompletionEvents() -> [MotionCompletionEvent] {
+    store.drainCompletionEvents()
   }
 }

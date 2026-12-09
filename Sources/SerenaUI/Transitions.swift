@@ -6,66 +6,69 @@ internal import SerenaRuntime
 // MARK: - AnyTransition & ContentTransition
 
 /// Composable enter/exit view transition bridging SwiftUI transition semantics onto
-/// `SerenaMotion.Transition`.
+/// `SerenaMotion.Transition` with independent `enter` and `exit` `TransitionEndpoint`s.
 public struct AnyTransition: Sendable, Equatable {
   internal struct Endpoint: Sendable, Equatable {
     var opacity: Double = 1.0
-    var scale: Double = 1.0
+    var scale: SIMD2<Double> = SIMD2(1.0, 1.0)
+    var scaleAnchor: UnitPoint = .center
     var offset: SIMD2<Double> = .zero
-    var moveEdge: Edge? = nil
+    var offsetFraction: SIMD2<Double> = .zero
     var blur: Double = 0.0
-    var anchor: UnitPoint = .center
+    var revealEdge: TransitionRevealEdge = .none
+    var revealFeather: Double = 0.0
     var curve: MotionCurve? = nil
 
     var isVisualIdentity: Bool {
-      opacity == 1.0 && scale == 1.0 && offset == .zero && moveEdge == nil && blur == 0.0
+      opacity == 1.0
+        && scale == SIMD2(1.0, 1.0)
+        && offset == .zero
+        && offsetFraction == .zero
+        && blur == 0.0
+        && revealEdge == .none
+    }
+
+    var hasNonIdentityScale: Bool {
+      abs(scale.x - 1.0) > 1e-6 || abs(scale.y - 1.0) > 1e-6
     }
 
     func combined(with other: Self) -> Self {
-      Self(
+      let nextAnchor =
+        other.hasNonIdentityScale
+        ? other.scaleAnchor
+        : (hasNonIdentityScale ? scaleAnchor : other.scaleAnchor)
+      let nextReveal = other.revealEdge != .none ? other.revealEdge : revealEdge
+      let nextFeather = other.revealEdge != .none ? other.revealFeather : revealFeather
+      return Self(
         opacity: opacity * other.opacity,
-        scale: scale * other.scale,
+        scale: SIMD2(scale.x * other.scale.x, scale.y * other.scale.y),
+        scaleAnchor: nextAnchor,
         offset: offset + other.offset,
-        moveEdge: other.moveEdge ?? moveEdge,
+        offsetFraction: offsetFraction + other.offsetFraction,
         blur: blur + other.blur,
-        anchor: other.anchor == .center ? anchor : other.anchor,
+        revealEdge: nextReveal,
+        revealFeather: nextFeather,
         curve: other.curve ?? curve
       )
     }
 
-    func resolved(
-      referenceSize: SIMD2<Float>,
-      exitCurve: MotionCurve?,
-      reducedMotion: Bool
-    ) -> Transition {
-      var totalOffset = offset
-      if let edge = moveEdge {
-        let dx = Double(max(referenceSize.x, 120))
-        let dy = Double(max(referenceSize.y, 120))
-        switch edge {
-        case .leading: totalOffset.x -= dx
-        case .trailing: totalOffset.x += dx
-        case .top: totalOffset.y -= dy
-        case .bottom: totalOffset.y += dy
-        }
-      }
-      let baseEnter = curve ?? .spring(.snappy)
-      let baseExit = exitCurve ?? baseEnter
-      let enter =
-        reducedMotion && !baseEnter.isInstant
-        ? MotionCurve.easeInOut(duration: min(max(baseEnter.logicalDuration, 0.05), 0.18))
-        : baseEnter
-      let exit =
-        reducedMotion && !baseExit.isInstant
-        ? MotionCurve.easeInOut(duration: min(max(baseExit.logicalDuration, 0.05), 0.18))
-        : baseExit
-      return Transition(
+    func toMotionEndpoint(reducedMotion: Bool) -> TransitionEndpoint {
+      let baseCurve = curve ?? .spring(.snappy)
+      let resolvedCurve =
+        reducedMotion && !baseCurve.isInstant
+        ? MotionCurve.easeInOut(duration: min(max(baseCurve.logicalDuration, 0.05), 0.18))
+        : baseCurve
+      return TransitionEndpoint(
         opacity: opacity,
         scale: scale,
-        offset: totalOffset,
+        scaleAnchor: SIMD2(Double(scaleAnchor.x), Double(scaleAnchor.y)),
+        offset: offset,
+        offsetFraction: offsetFraction,
         blur: blur,
-        enterCurve: enter,
-        exitCurve: exit
+        revealEdge: revealEdge,
+        revealFeather: revealFeather,
+        curve: resolvedCurve,
+        hasExplicitCurve: curve != nil
       )
     }
   }
@@ -87,12 +90,28 @@ public struct AnyTransition: Sendable, Equatable {
 
   public static func scale(scale: Double = 0.01, anchor: UnitPoint = .center) -> Self {
     let safeScale = scale.isFinite ? max(scale, 0.001) : 0.01
-    let ep = Endpoint(scale: safeScale, anchor: anchor)
+    let ep = Endpoint(scale: SIMD2(safeScale, safeScale), scaleAnchor: anchor)
     return Self(insertion: ep, removal: ep)
   }
 
+  public static func scale(x: Double, y: Double, anchor: UnitPoint = .center) -> Self {
+    let sx = x.isFinite ? max(x, 0.001) : 0.01
+    let sy = y.isFinite ? max(y, 0.001) : 0.01
+    let ep = Endpoint(scale: SIMD2(sx, sy), scaleAnchor: anchor)
+    return Self(insertion: ep, removal: ep)
+  }
+
+  /// Slides the view by its exact laid-out width or height toward `edge` (resolved on
+  /// `@RenderActor` from the node's real laid-out `rect`).
   public static func move(edge: Edge) -> Self {
-    let ep = Endpoint(moveEdge: edge)
+    let frac: SIMD2<Double>
+    switch edge {
+    case .leading: frac = SIMD2(-1.0, 0.0)
+    case .trailing: frac = SIMD2(1.0, 0.0)
+    case .top: frac = SIMD2(0.0, -1.0)
+    case .bottom: frac = SIMD2(0.0, 1.0)
+    }
+    let ep = Endpoint(offsetFraction: frac)
     return Self(insertion: ep, removal: ep)
   }
 
@@ -110,6 +129,35 @@ public struct AnyTransition: Sendable, Equatable {
 
   public static func offset(_ offset: SIMD2<Float>) -> Self {
     self.offset(x: offset.x, y: offset.y)
+  }
+
+  /// Gaussian blur transition fading blur radius between `radius` and `0`.
+  public static func blur(radius: Double = 12.0) -> Self {
+    let safe = radius.isFinite ? max(radius, 0.0) : 12.0
+    let ep = Endpoint(blur: safe)
+    return Self(insertion: ep, removal: ep)
+  }
+
+  /// Soft Gaussian blur + opacity dissolve replacement transition.
+  public static let blurReplace = Self.blurReplace(radius: 12.0)
+
+  /// Soft Gaussian blur + opacity dissolve replacement transition with explicit `radius`.
+  public static func blurReplace(radius: Double) -> Self {
+    Self.blur(radius: radius).combined(with: .opacity)
+  }
+
+  /// Directional feathered wipe reveal transition clipped on `@RenderActor`.
+  public static func reveal(edge: Edge, feather: Double = 16.0) -> Self {
+    let revealEdge: TransitionRevealEdge
+    switch edge {
+    case .leading: revealEdge = .leading
+    case .trailing: revealEdge = .trailing
+    case .top: revealEdge = .top
+    case .bottom: revealEdge = .bottom
+    }
+    let safeFeather = feather.isFinite ? max(feather, 0.0) : 16.0
+    let ep = Endpoint(revealEdge: revealEdge, revealFeather: safeFeather)
+    return Self(insertion: ep, removal: ep)
   }
 
   public func combined(with other: Self) -> Self {
@@ -131,27 +179,17 @@ public struct AnyTransition: Sendable, Equatable {
     return copy
   }
 
-  /// Underlying `SerenaMotion.Transition` for insertion using default reference sizing.
-  public var insertionTransition: Transition {
-    insertion.resolved(
-      referenceSize: SIMD2(240, 240),
-      exitCurve: removal.curve,
-      reducedMotion: false
-    )
-  }
-
-  /// Underlying `SerenaMotion.Transition` for removal using default reference sizing.
-  public var removalTransition: Transition {
-    removal.resolved(
-      referenceSize: SIMD2(240, 240),
-      exitCurve: removal.curve,
-      reducedMotion: false
+  /// Underlying `SerenaMotion.Transition` carrying both `enter` and `exit` endpoints.
+  public var motionTransition: Transition {
+    Transition(
+      enter: insertion.toMotionEndpoint(reducedMotion: false),
+      exit: removal.toMotionEndpoint(reducedMotion: false)
     )
   }
 }
 
-/// View wrapper applying `AnyTransition` (including asymmetric insertion/removal transitions)
-/// onto its lowered node descriptors.
+/// View wrapper applying `AnyTransition` onto its lowered node descriptors, always emitting both
+/// `enter` and `exit` endpoints on the very first commit.
 public struct TransitionView<Content: View>: PrimitiveView, ViewLowerable {
   public let content: Content
   public let transition: AnyTransition
@@ -168,42 +206,13 @@ public struct TransitionView<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
-    let viewport = session.environment.viewportSize
     let reduced = session.environment.reducedMotion
+    let resolved = Transition(
+      enter: transition.insertion.toMotionEndpoint(reducedMotion: reduced),
+      exit: transition.removal.toMotionEndpoint(reducedMotion: reduced)
+    )
     for idx in nodes.indices {
-      let nodeID = nodes[idx].descriptor.id
-      let alreadyMounted = session.previouslyMountedNodeIDs.contains(nodeID)
-      let prevRect = session.previousLayoutRect(for: nodeID)
-      let refSize = prevRect.map { SIMD2($0.width, $0.height) } ?? viewport
-      let resolved: Transition
-      if !alreadyMounted && transition.insertion.isVisualIdentity
-        && !transition.removal.isVisualIdentity
-      {
-        var r = transition.removal.resolved(
-          referenceSize: refSize,
-          exitCurve: transition.removal.curve,
-          reducedMotion: reduced
-        )
-        r.enterCurve = .instant
-        resolved = r
-      } else if alreadyMounted && transition.insertion != transition.removal {
-        resolved = transition.removal.resolved(
-          referenceSize: refSize,
-          exitCurve: transition.removal.curve,
-          reducedMotion: reduced
-        )
-      } else {
-        resolved = transition.insertion.resolved(
-          referenceSize: refSize,
-          exitCurve: transition.removal.curve,
-          reducedMotion: reduced
-        )
-      }
       nodes[idx].descriptor.transition = resolved
-      let anchor = alreadyMounted ? transition.removal.anchor : transition.insertion.anchor
-      if anchor != .center {
-        nodes[idx].descriptor.visual.scaleAnchor = SIMD2(anchor.x, anchor.y)
-      }
     }
     return nodes
   }

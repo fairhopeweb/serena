@@ -280,7 +280,7 @@ struct ColorEmojiPipelineTests {
 }
 
 /// Self-contained binary `COLR` v0 and `sbix` emoji font fixtures for `SerenaRuntimeTests`.
-private enum ColorEmojiFixture {
+internal enum ColorEmojiFixture {
   static func u16(_ v: UInt16, _ o: inout [UInt8]) {
     o.append(UInt8(v >> 8))
     o.append(UInt8(v & 0xFF))

@@ -15,7 +15,11 @@ public import SerenaText
 @AppActor
 private final class PreviousTextContentBox {
   var text: String
-  init(_ text: String) { self.text = text }
+  var color: Color?
+  init(_ text: String, color: Color? = nil) {
+    self.text = text
+    self.color = color
+  }
 }
 
 /// Deferred semantic `ShapeStyle` color override applied to a UTF-8 byte range at lowering time.
@@ -243,8 +247,10 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     base.label = content
     var merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
-    applyContentTransitionIfNeeded(in: &session, nodePath: nodePath, to: &merged)
     let resolvedStyle = resolveTextStyle(environment: session.environment, patch: merged)
+    applyContentTransitionIfNeeded(
+      in: &session, nodePath: nodePath, color: resolvedStyle.color, to: &merged
+    )
     var resolvedSpans = spans
     if !pendingStyleSpans.isEmpty {
       resolvedSpans.reserveCapacity(spans.count + pendingStyleSpans.count)
@@ -302,69 +308,52 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   private func applyContentTransitionIfNeeded(
     in session: inout LoweringSession,
     nodePath: StructuralPath,
+    color: Color,
     to merged: inout StylePatch
   ) {
     let ct = session.environment.contentTransition
     guard ct != .identity else { return }
+    switch ct {
+    case .identity: break
+    case .interpolate: merged.textContentTransition = .interpolate
+    case .numericText(let down):
+      merged.textContentTransition = down ? .numericTextDown : .numericTextUp
+    }
+    merged.assigned.insert(.textContentTransition)
     let statePath = nodePath.child(tag: 0x1A, value: 0)
+    let existing = session.cache.viewStateStore.existingEntry(
+      as: PreviousTextContentBox.self, at: statePath, slot: 0
+    )
     let didChange: Bool
     if session.isCommit {
       session.visitedStatePaths.insert(statePath)
       if !session.collectedStatePathsStack.isEmpty {
         session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(
-          statePath)
+          statePath
+        )
       }
-      if let box = session.cache.viewStateStore.existingEntry(
-        as: PreviousTextContentBox.self,
-        at: statePath,
-        slot: 0
-      ) {
-        didChange = (box.text != content)
+      if let box = existing {
+        didChange = (box.text != content) || (ct == .interpolate && box.color != color)
         box.text = content
+        box.color = color
       } else {
         session.cache.viewStateStore.storeEntry(
-          PreviousTextContentBox(content),
-          at: statePath,
-          slot: 0
+          PreviousTextContentBox(content, color: color), at: statePath, slot: 0
         )
         didChange = false
       }
-    } else if let box = session.cache.viewStateStore.existingEntry(
-      as: PreviousTextContentBox.self,
-      at: statePath,
-      slot: 0
-    ) {
-      didChange = (box.text != content)
+    } else if let box = existing {
+      didChange = (box.text != content) || (ct == .interpolate && box.color != color)
     } else {
       didChange = false
     }
-    guard didChange else { return }
+    guard didChange, merged.motionSpec == nil else { return }
     let reduced = session.environment.reducedMotion
-    switch ct {
-    case .identity:
-      break
-    case .interpolate:
-      if merged.motion == nil {
-        merged.motion = .easeInOut(duration: reduced ? 0.14 : 0.22)
-        merged.assigned.insert(.motion)
-      }
-    case .numericText(let countsDown):
-      let curve: MotionCurve = reduced ? .easeInOut(duration: 0.14) : .spring(.snappy)
-      if merged.motion == nil {
-        merged.motion = curve
-        merged.assigned.insert(.motion)
-      }
-      if merged.transition == nil {
-        let dy: Double = reduced ? 0.0 : (countsDown ? -8.0 : 8.0)
-        merged.transition = Transition(
-          opacity: 0.0,
-          offset: SIMD2(0, dy),
-          enterCurve: curve,
-          exitCurve: curve
-        )
-        merged.assigned.insert(.transition)
-      }
-    }
+    merged.motion =
+      ct == .interpolate
+      ? .easeInOut(duration: reduced ? 0.14 : 0.22)
+      : (reduced ? .easeInOut(duration: 0.14) : .spring(.snappy))
+    merged.assigned.insert(.motion)
   }
 }
 

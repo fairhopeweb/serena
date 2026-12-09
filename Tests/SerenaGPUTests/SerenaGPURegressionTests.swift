@@ -1,6 +1,5 @@
 import SerenaCore
 import SerenaGPU
-import SerenaMotion
 import SerenaRef
 import SerenaRender
 import Testing
@@ -96,11 +95,10 @@ struct SerenaGPURegressionTests {
     }
   }
 
-  // MARK: - Blocker 3: Active Springs & Outline Invalidation
+  // MARK: - Blocker 3: splitTime & Outline Invalidation
 
-  @Test(
-    "Blocker 3: SerenaGPUBackend forces redraw for active springs, splitTime, and outline changes")
-  func backendActiveSpringsAndOutlineInvalidation() throws {
+  @Test("Blocker 3: SerenaGPUBackend forces redraw for splitTime and outline changes")
+  func backendSplitTimeAndOutlineInvalidation() throws {
     let globals1 = GlobalsUniform(viewport: SIMD2(64, 64), splitTime: SIMD2(1.0, 0.0))
     let globals2 = GlobalsUniform(viewport: SIMD2(64, 64), splitTime: SIMD2(1.0, 0.016))
     let scene = [GPUInstance.roundedRect(rect: SIMD4(8, 8, 24, 24), fill: .white)]
@@ -108,14 +106,7 @@ struct SerenaGPURegressionTests {
     var gpu = SerenaGPUBackend(width: 64, height: 64, clearColor: .zero, preferNativeWebGPU: false)
     try gpu.submit(globals: globals1, instances: scene.span)
 
-    // Active GPU springs disable no-op skip even when instances and splitTime are unchanged.
-    gpu.setSpringsActive(true)
-    try gpu.submit(globals: globals1, instances: scene.span)
-    #expect(!gpu.lastFramePlan.skippedRedraw)
-    #expect(!gpu.lastFramePlan.drawCalls.isEmpty)
-
-    // Changing splitTime with springs disabled still triggers redraw.
-    gpu.setSpringsActive(false)
+    // Changing splitTime triggers redraw.
     try gpu.submit(globals: globals2, instances: scene.span)
     #expect(!gpu.lastFramePlan.skippedRedraw)
 
@@ -264,7 +255,7 @@ struct SerenaGPUBoundaryRegressionTests {
 
   // MARK: - Blocker 7: Boundary-Input Trap Guards
 
-  @Test("Blocker 7: PinnedSpanPlanner, GPUSprings, and float clamping handle extreme inputs safely")
+  @Test("Blocker 7: PinnedSpanPlanner and float clamping handle extreme inputs safely")
   func boundaryInputGuards() {
     let rect = GPUInstance.roundedRect(rect: SIMD4(0, 0, 10, 10), fill: .white)
     let tri = GPUInstance(
@@ -287,22 +278,6 @@ struct SerenaGPUBoundaryRegressionTests {
           PinnedDrawRun(start: 0, end: 10, pipeline: .pinned(.rect)),
           PinnedDrawRun(start: 10, end: 30, pipeline: .generalUber),
         ]))
-
-    // GPUSprings boundary timestamps and rest tracks never trap.
-    let active = GPUSpringTrack(spring: .snappy, startTime: 5.0, from: 0, target: 100)
-    #expect(active.sample(at: .nan).value == 100.0)
-    #expect(active.sample(at: .infinity).value == 100.0)
-    #expect(active.sample(at: -.infinity).value == 0.0)
-    #expect(active.sample(at: 20_000_000.0).value == 100.0)
-    #expect(active.sampleSIMD(at: SIMD2(.nan, 0)).x == 100.0)
-    #expect(active.sampleSIMD(at: SIMD2(.infinity, 0)).x == 100.0)
-    #expect(GPUSpringTrack.springExp(.nan) == 0.0)
-
-    let restFuture = GPUSpringTrack(spring: .snappy, startTime: 10.0, from: 50, target: 50)
-    #expect(restFuture.kind == 0)
-    #expect(!restFuture.isAnimating(at: 5.0))
-    let restNode = GPUSpringNode(x: restFuture, y: .constant(0), opacity: .constant(1))
-    #expect(!restNode.isAnimating(at: 5.0))
 
     // Huge finite coordinates must not trap DamagePlanner or LayerPlanner float->Int conversions.
     var dmg = DamagePlanner()

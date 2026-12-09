@@ -109,6 +109,19 @@ extension DesktopWindowLoop {
       }
     }
 
+    if batch.motionCompletionsPending {
+      await context.appState.drainMotionCompletions()
+    }
+
+    if batch.keyframeStepNeeded {
+      let geom = context.shellControls.geometrySnapshot()
+      if !geom.hasSurfacePaused {
+        if await context.appState.stepActiveKeyframesIfNeeded(at: context.elapsedSeconds()) {
+          shouldPresent = true
+        }
+      }
+    }
+
     return await Self.commitAndPublishAppState(
       shouldPresent: shouldPresent, surfaceResized: surfaceResized, context: context
     )
@@ -144,7 +157,7 @@ extension DesktopWindowLoop {
         )
         shouldPresent = true
       }
-      if context.appState.consumePendingPresent() {
+      if context.appState.consumePendingPresent() || context.appState.hasActiveKeyframesSnapshot() {
         shouldPresent = true
       }
     }
@@ -174,7 +187,8 @@ extension DesktopWindowLoop {
   @RenderActor
   private static func runRenderActorWorker(context: DesktopWindowContext) async throws {
     let pipeline = context.appState.renderPipeline
-    if pipeline.hasActiveAnimations || context.renderChannel.hasPendingWork {
+    let hasMotion = pipeline.hasActiveAnimations || context.appState.hasActiveKeyframesSnapshot()
+    if hasMotion || context.renderChannel.hasPendingWork {
       try await Self.drainRenderPresentationBurst(
         initialTrigger: context.renderChannel.drainPending(),
         pipeline: pipeline,
@@ -204,26 +218,12 @@ extension DesktopWindowLoop {
     var retryingReconfigure = false
     while !Task.isCancelled && !Self.shouldStopWindow(context) {
       let frameStart = clock.now
-      var shouldPresentThisPass = false
-      if let trigger = pendingTrigger ?? context.renderChannel.drainPending() {
-        pendingTrigger = nil
-        if let liveResize = trigger.pendingPresentsWithTransaction {
-          pipeline.setPresentsWithTransaction(liveResize)
-        }
-        if trigger.clearReconfigureRetry {
-          context.shellControls.resetReconfigureRetries()
-        }
-        if let size = trigger.pendingResize, context.usedHardwareSurface,
-          size.width >= 1 && size.height >= 1
-        {
-          Self.resizeSurfaceOnRenderActor(
-            pipeline: pipeline, width: size.width, height: size.height
-          )
-        }
-        shouldPresentThisPass =
-          trigger.presentRequested || trigger.liveValueChanged || trigger.pendingResize != nil
-      }
-      if !shouldPresentThisPass && !retryingReconfigure && !pipeline.hasActiveAnimations {
+      let shouldPresentThisPass = Self.applyPendingRenderTrigger(
+        pendingTrigger: &pendingTrigger, pipeline: pipeline, context: context
+      )
+      let hasActiveWork =
+        pipeline.hasActiveAnimations || context.appState.hasActiveKeyframesSnapshot()
+      if !shouldPresentThisPass && !retryingReconfigure && !hasActiveWork {
         if context.renderChannel.hasPendingWork { continue }
         return
       }
@@ -240,13 +240,10 @@ extension DesktopWindowLoop {
       }
       if outcome.hitMaxFrames {
         context.controller.requestStop()
+        context.appChannel.finish()
         return
       }
-      if pipeline.hasPendingVirtualScrollSync(
-        thresholds: context.appState.virtualScrollThresholdSnapshot()
-      ) {
-        context.appChannel.signalVirtualScrollSync()
-      }
+      Self.signalAppFollowUpWorkIfNeeded(pipeline: pipeline, context: context)
       if outcome.shouldRetryReconfigure {
         retryingReconfigure = true
         let delay = Self.reconfigureRetryDelayMilliseconds(retryCount: outcome.retryCount)
@@ -254,17 +251,71 @@ extension DesktopWindowLoop {
         continue
       }
       if context.renderChannel.hasPendingWork { continue }
-      if !pipeline.hasActiveAnimations { return }
-      let mode = context.descriptor.presentMode
-      if context.usedHardwareSurface && (mode == .fifo || mode == .fifoRelaxed) {
-        await Task.yield()
+      if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() { return }
+      await Self.paceNextAnimationFrame(
+        frameStart: frameStart, targetInterval: targetInterval, clock: clock, context: context
+      )
+    }
+  }
+
+  @RenderActor
+  private static func applyPendingRenderTrigger(
+    pendingTrigger: inout DesktopRenderTrigger?,
+    pipeline: RenderPipeline,
+    context: DesktopWindowContext
+  ) -> Bool {
+    guard let trigger = pendingTrigger ?? context.renderChannel.drainPending() else {
+      return false
+    }
+    pendingTrigger = nil
+    if let liveResize = trigger.pendingPresentsWithTransaction {
+      pipeline.setPresentsWithTransaction(liveResize)
+    }
+    if trigger.clearReconfigureRetry {
+      context.shellControls.resetReconfigureRetries()
+    }
+    if let size = trigger.pendingResize, context.usedHardwareSurface,
+      size.width >= 1 && size.height >= 1
+    {
+      Self.resizeSurfaceOnRenderActor(pipeline: pipeline, width: size.width, height: size.height)
+    }
+    return trigger.presentRequested || trigger.liveValueChanged || trigger.pendingResize != nil
+  }
+
+  @RenderActor
+  private static func signalAppFollowUpWorkIfNeeded(
+    pipeline: RenderPipeline,
+    context: DesktopWindowContext
+  ) {
+    if pipeline.hasPendingVirtualScrollSync(
+      thresholds: context.appState.virtualScrollThresholdSnapshot()
+    ) {
+      context.appChannel.signalVirtualScrollSync()
+    }
+    if pipeline.hasPendingMotionCompletions {
+      context.appChannel.signalMotionCompletions()
+    }
+    if context.appState.hasActiveKeyframesSnapshot() {
+      context.appChannel.signalKeyframeStep()
+    }
+  }
+
+  @RenderActor
+  private static func paceNextAnimationFrame(
+    frameStart: ContinuousClock.Instant,
+    targetInterval: Duration,
+    clock: ContinuousClock,
+    context: DesktopWindowContext
+  ) async {
+    let mode = context.descriptor.presentMode
+    if context.usedHardwareSurface && (mode == .fifo || mode == .fifoRelaxed) {
+      await Task.yield()
+    } else {
+      let elapsed = frameStart.duration(to: clock.now)
+      if elapsed < targetInterval {
+        try? await Task.sleep(for: targetInterval - elapsed)
       } else {
-        let elapsed = frameStart.duration(to: clock.now)
-        if elapsed < targetInterval {
-          try? await Task.sleep(for: targetInterval - elapsed)
-        } else {
-          await Task.yield()
-        }
+        await Task.yield()
       }
     }
   }

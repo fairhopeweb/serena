@@ -173,7 +173,6 @@ extension WebGPUPipelineCache {
       ("backdropBlur", ShadersWGSL.backdropBlurWGSL),
       ("backdropComposite", ShaderComposer.backdropCompositeWGSL()),
       ("layerBlur", ShadersWGSL.layerBlurWGSL),
-      ("windfoilSprings", ShaderComposer.withSpringsWGSL(ShaderComposer.windfoilWGSL())),
       ("blit", ShadersWGSL.blitWGSL),
       ("presentBlit", ShadersWGSL.presentBlitWGSL),
       ("clear", ShadersWGSL.clearWGSL),

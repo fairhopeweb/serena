@@ -27,6 +27,7 @@ internal struct TrackSegment: BitwiseCopyable, Sendable, Equatable {
   var kind: SegmentKind
   var startTime: Double
   var endTime: Double
+  var logicalEndTime: Double
   var c0: Double
   var c1: Double
   var c2: Double
@@ -41,6 +42,7 @@ internal struct TrackSegment: BitwiseCopyable, Sendable, Equatable {
     kind: .rest,
     startTime: 0.0,
     endTime: -.infinity,
+    logicalEndTime: -.infinity,
     c0: 0.0,
     c1: 0.0,
     c2: 0.0,
@@ -126,6 +128,7 @@ internal struct TrackSegment: BitwiseCopyable, Sendable, Equatable {
       kind: .tween,
       startTime: startTime,
       endTime: startTime + duration,
+      logicalEndTime: startTime + duration,
       c0: a,
       c1: duration,
       c2: invDuration,
@@ -159,6 +162,7 @@ internal struct TrackSegment: BitwiseCopyable, Sendable, Equatable {
       kind: .decay,
       startTime: startTime,
       endTime: startTime + settle,
+      logicalEndTime: startTime + settle,
       c0: a,
       c1: decay.rate,
       c2: 0.0,
@@ -232,10 +236,17 @@ extension TrackSegment {
     let c3 = -w * b
     let settle = settleCritical(
       a: a, b: b, c2: c2, c3: c3, omega: w, posEps: posEps, velEps: velEps)
+    let logPos = max(posEps * 25.0, abs(a) * 0.015)
+    let logVel = max(velEps * 25.0, abs(a) * 0.15)
+    let logSettle = min(
+      settle,
+      settleCritical(a: a, b: b, c2: c2, c3: c3, omega: w, posEps: logPos, velEps: logVel)
+    )
     return Self(
       kind: .springCritical,
       startTime: startTime,
       endTime: startTime + settle,
+      logicalEndTime: startTime + logSettle,
       c0: a,
       c1: b,
       c2: c2,
@@ -266,10 +277,17 @@ extension TrackSegment {
     let tv = ampVel > velEps ? log(ampVel / velEps) / sigma : 0.0
     let rawSettle = max(tp, tv)
     let settle = rawSettle.isFinite ? min(max(rawSettle, 0.0), maxSettleSeconds) : maxSettleSeconds
+    let logPos = max(posEps * 25.0, abs(a) * 0.015)
+    let logVel = max(velEps * 25.0, abs(a) * 0.15)
+    let ltp = ampPos > logPos ? log(ampPos / logPos) / sigma : 0.0
+    let ltv = ampVel > logVel ? log(ampVel / logVel) / sigma : 0.0
+    let rawLog = max(ltp, ltv)
+    let logSettle = rawLog.isFinite ? min(max(rawLog, 0.0), settle) : settle
     return Self(
       kind: .springUnderdamped,
       startTime: startTime,
       endTime: startTime + settle,
+      logicalEndTime: startTime + logSettle,
       c0: a,
       c1: b,
       c2: c2,
@@ -295,10 +313,17 @@ extension TrackSegment {
     let c1 = (v0 - r2 * a) / (r1 - r2)
     let c2 = a - c1
     let settle = settleOverdamped(c1: c1, c2: c2, r1: r1, r2: r2, posEps: posEps, velEps: velEps)
+    let logPos = max(posEps * 25.0, abs(a) * 0.015)
+    let logVel = max(velEps * 25.0, abs(a) * 0.15)
+    let logSettle = min(
+      settle,
+      settleOverdamped(c1: c1, c2: c2, r1: r1, r2: r2, posEps: logPos, velEps: logVel)
+    )
     return Self(
       kind: .springOverdamped,
       startTime: startTime,
       endTime: startTime + settle,
+      logicalEndTime: startTime + logSettle,
       c0: c1,
       c1: c2,
       c2: r1,
@@ -378,12 +403,36 @@ extension TrackSegment {
 }
 
 @usableFromInline
-internal struct PendingAnimation: BitwiseCopyable, Sendable {
-  var startTime: Double
-  var target: Double
-  var curve: MotionCurve
-  /// `NaN` means inherit instantaneous track velocity when the delayed segment starts.
-  var initialVelocity: Double
+internal struct TrackMeta: BitwiseCopyable, Sendable {
+  var origin: Double
+  var finalTarget: Double
+  var logicalEndTime: Double
+  var completionToken: UInt64
+  var completionCriteria: AnimationCompletionCriteria
+  var logicalEmitted: UInt8
+  var remainingRepeats: Int32
+  var autoreverses: UInt8
+  var isReversedLeg: UInt8
+  var hasAdditive: UInt8
+  var repeatCurve: MotionCurve
 
-  static let empty = Self(startTime: .infinity, target: 0.0, curve: .instant, initialVelocity: .nan)
+  static let empty = Self(
+    origin: 0.0,
+    finalTarget: 0.0,
+    logicalEndTime: -.infinity,
+    completionToken: 0,
+    completionCriteria: .logicallyComplete,
+    logicalEmitted: 0,
+    remainingRepeats: 0,
+    autoreverses: 0,
+    isReversedLeg: 0,
+    hasAdditive: 0,
+    repeatCurve: .instant
+  )
+}
+
+@usableFromInline
+internal struct CompletionCounter: BitwiseCopyable, Sendable {
+  var activeCount: Int32
+  var anyInterrupted: UInt8
 }

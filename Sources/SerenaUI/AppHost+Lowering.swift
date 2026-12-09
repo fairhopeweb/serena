@@ -19,6 +19,7 @@ internal struct LoweringSession {
   internal let accessRecorder: EnvironmentAccessRecorder?
   internal let layoutRectLookup: @AppActor (NodeID) -> LayoutRect?
   internal let activeSlotTransactions: [Int: AnimationTransaction]
+  internal let currentTime: Double
   internal var activeTagCollector: PickerTagCollector? = nil
   internal var activeTabCollector: TabCollector? = nil
   internal var containerDepth = 0
@@ -44,6 +45,8 @@ internal struct LoweringSession {
   internal var collectedPreferenceKeysStack: [[PreferenceObserverKey]] = []
   internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
   internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
+  internal var collectedAnimationCompletions: [(token: UInt64, callback: @AppActor () -> Void)] = []
+  internal var collectedActiveKeyframes: [any KeyframeDriverHandle] = []
 
   internal init(
     environment: EnvironmentValues,
@@ -54,7 +57,8 @@ internal struct LoweringSession {
     isCommit: Bool = true,
     accessRecorder: EnvironmentAccessRecorder? = nil,
     layoutRectLookup: @escaping @AppActor (NodeID) -> LayoutRect? = { _ in nil },
-    activeSlotTransactions: [Int: AnimationTransaction] = [:]
+    activeSlotTransactions: [Int: AnimationTransaction] = [:],
+    currentTime: Double = 0.0
   ) {
     self.environment = environment
     self.environmentLayer = EnvironmentScopeLayer(snapshot: environment)
@@ -66,6 +70,7 @@ internal struct LoweringSession {
     self.accessRecorder = accessRecorder
     self.layoutRectLookup = layoutRectLookup
     self.activeSlotTransactions = activeSlotTransactions
+    self.currentTime = currentTime.isFinite ? currentTime : 0.0
   }
 
   internal var scrollHost: ScrollHostBucket {
@@ -234,6 +239,7 @@ extension LoweringSession {
     collectedPreferenceKeysStack.append([])
     let outerPreferences = collectedPreferences
     let outerOverlays = collectedPresentationOverlays
+    let keyframeStart = collectedActiveKeyframes.count
     collectedPreferences = PreferenceValues()
     collectedPresentationOverlays = []
     accessRecorder?.pushSubtree()
@@ -249,6 +255,7 @@ extension LoweringSession {
 
     let subtreePreferences = collectedPreferences
     let subtreeOverlays = collectedPresentationOverlays
+    let subtreeKeyframes = Array(collectedActiveKeyframes[keyframeStart...])
     collectedPreferences = outerPreferences
     collectedPreferences.merge(subtreePreferences)
     collectedPresentationOverlays = outerOverlays + subtreeOverlays
@@ -266,7 +273,8 @@ extension LoweringSession {
       slotPath: slotPath, slotIndex: slotIndex, debugID: debugID, previousCount: previousCount,
       dependencies: dependencies, subtreeLayer: subtreeLayer, loweredNodes: loweredNodes,
       childPaths: childPaths, statePaths: statePaths, subtreePreferences: subtreePreferences,
-      subtreeOverlays: subtreeOverlays, preferenceKeys: preferenceKeys
+      subtreeOverlays: subtreeOverlays, preferenceKeys: preferenceKeys,
+      activeKeyframes: subtreeKeyframes
     )
     return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: stampedNodes) }
       ?? stampedNodes
@@ -326,6 +334,9 @@ extension LoweringSession {
     for prefKey in entry.containedPreferenceObserverKeys {
       visitedPreferenceObserverKeys.insert(prefKey)
     }
+    for driver in entry.activeKeyframes where driver.isActive {
+      collectedActiveKeyframes.append(driver)
+    }
     guard !entry.childPaths.isEmpty else { return }
     var stack = entry.childPaths
     while let childPath = stack.popLast() {
@@ -334,6 +345,9 @@ extension LoweringSession {
         recordRetainedStatePaths(childEntry.containedStatePaths)
         for prefKey in childEntry.containedPreferenceObserverKeys {
           visitedPreferenceObserverKeys.insert(prefKey)
+        }
+        for driver in childEntry.activeKeyframes where driver.isActive {
+          collectedActiveKeyframes.append(driver)
         }
         if !childEntry.childPaths.isEmpty {
           stack.append(contentsOf: childEntry.childPaths)
@@ -504,40 +518,5 @@ extension LoweringSession {
       return traitRole
     }
     return patch.role ?? .generic
-  }
-
-  private static func makeDescriptor(
-    nodeID: NodeID,
-    role: SemanticRole,
-    patch: StylePatch,
-    layoutDirection: LayoutDirection,
-    text: (String, TextStyle)?,
-    textSpans: [TextSpan],
-    customLayout: CustomLayoutBox?,
-    provenance: SourceProvenance,
-    children: [LoweredNode]
-  ) -> NodeDescriptor {
-    var style = patch.layout
-    style.layoutDirection = layoutDirection
-    if patch.collapsed { style.display = .none }
-    return NodeDescriptor(
-      id: nodeID,
-      key: patch.id ?? patch.accessibilityIdentifier,
-      role: role.jsonName,
-      label: patch.label,
-      style: style,
-      visual: patch.visual,
-      text: text,
-      textSpans: textSpans,
-      motion: patch.motion,
-      transition: patch.transition,
-      scrollEnabled: patch.scrollEnabled,
-      scrollAxisLock: patch.scrollAxisLock,
-      gridColumns: patch.gridColumns,
-      gridRows: patch.gridRows,
-      customLayout: customLayout,
-      provenance: provenance,
-      children: children.map(\.descriptor)
-    )
   }
 }

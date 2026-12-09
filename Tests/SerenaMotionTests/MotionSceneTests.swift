@@ -24,7 +24,8 @@ struct MotionSceneTests {
     #expect(scene.phase(of: modalID) == .entering)
     let startPresented = scene.presentedNode(id: modalID)
     #expect(abs((startPresented?.opacity ?? -1.0) - 0.0) < 1e-6)
-    #expect(abs((startPresented?.scale ?? -1.0) - 0.9) < 1e-6)
+    #expect(abs((startPresented?.scale.x ?? -1.0) - 0.9) < 1e-6)
+    #expect(abs((startPresented?.scale.y ?? -1.0) - 0.9) < 1e-6)
     #expect(abs((startPresented?.rect.y ?? 0.0) - 66.0) < 1e-4)
     #expect(abs((startPresented?.blur ?? -1.0) - 4.0) < 1e-6)
 
@@ -83,7 +84,7 @@ struct MotionSceneTests {
     #expect(fadeActive)
     let mid = scene.presentedNode(id: id)
     #expect((mid?.opacity ?? 0.0) > 0.1 && (mid?.opacity ?? 1.0) < 0.9)
-    #expect(mid?.scale == 1.0)
+    #expect(mid?.scale == SIMD2(1.0, 1.0))
     #expect(mid?.rect == r1)
     #expect(mid?.blur == 0.0)
 
@@ -186,7 +187,7 @@ struct MotionSceneTests {
         id: nodeID,
         rect: LayoutRect(x: x, y: 0, width: 100, height: 40),
         opacity: 1,
-        scale: 1,
+        scale: SIMD2(1, 1),
         rotation: 0,
         blur: 0,
         phase: .present

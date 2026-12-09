@@ -404,11 +404,13 @@ internal struct DesktopAppWorkBatch: DesktopCoalescingPayload {
   var dirtyObserved: Bool = false
   var a11yActionsPending: Bool = false
   var virtualScrollSyncNeeded: Bool = false
+  var motionCompletionsPending: Bool = false
+  var keyframeStepNeeded: Bool = false
   var windowUnpaused: Bool = false
 
   var isEmpty: Bool {
     events.isEmpty && !dirtyObserved && !a11yActionsPending && !virtualScrollSyncNeeded
-      && !windowUnpaused
+      && !motionCompletionsPending && !keyframeStepNeeded && !windowUnpaused
   }
 }
 
@@ -422,6 +424,8 @@ extension DesktopAppWorkChannel {
   internal func signalDirty() { update { $0.dirtyObserved = true } }
   internal func signalA11yActions() { update { $0.a11yActionsPending = true } }
   internal func signalVirtualScrollSync() { update { $0.virtualScrollSyncNeeded = true } }
+  internal func signalMotionCompletions() { update { $0.motionCompletionsPending = true } }
+  internal func signalKeyframeStep() { update { $0.keyframeStepNeeded = true } }
   internal func signalWindowUnpaused() { update { $0.windowUnpaused = true } }
 }
 

@@ -1,10 +1,9 @@
 import SerenaCore
 import SerenaGPU
-import SerenaMotion
 import SerenaRender
 import Testing
 
-@Suite("SerenaGPU Shaders, Variant State Machine & Analytic Springs")
+@Suite("SerenaGPU Shaders & Variant State Machine")
 struct SerenaGPUTests {
   // MARK: - Shader ABI & Composition
 
@@ -18,10 +17,6 @@ struct SerenaGPUTests {
     #expect(MemoryLayout<GPUInstance>.stride == 128)
     #expect(MemoryLayout<GlobalsUniform>.size == 32)
     #expect(MemoryLayout<GlobalsUniform>.stride == 32)
-    #expect(MemoryLayout<GPUSpringTrack>.size == 48)
-    #expect(MemoryLayout<GPUSpringTrack>.stride == 48)
-    #expect(MemoryLayout<GPUSpringNode>.size == 144)
-    #expect(MemoryLayout<GPUSpringNode>.stride == 144)
   }
 
   @Test("ShaderABICheck.verify validates GPUInstance, GlobalsUniform, and reports mismatches")
@@ -98,10 +93,6 @@ struct SerenaGPUTests {
     }
     #expect(ShaderComposer.pinnedKindWGSL(for: .triangle) == nil)
     #expect(ShaderComposer.pinnedKindWGSL(for: .layer) == nil)
-
-    let withSprings = ShaderComposer.withSpringsWGSL()
-    #expect(withSprings.contains("fn vs_springs("))
-    #expect(withSprings.contains("g.split_time"))
 
     let backdrop = ShaderComposer.backdropCompositeWGSL()
     #expect(backdrop.contains("fn sd_rounded("))
@@ -251,104 +242,5 @@ struct SerenaGPUTests {
       instances: grouped.span, range: 0..<grouped.count, isLCDDualSource: true
     )
     #expect(lcdPlan == .singleUber(0..<grouped.count))
-  }
-
-  // MARK: - Analytic GPU Springs
-
-  @Test("GPUSpringTrack matches SerenaMotion.Spring across all 3 damping regimes and large uptime")
-  func gpuSpringTrackDampingRegimeParity() {
-    let cases: [(name: String, bounce: Double, expectedKind: UInt32, tolerance: Double)] = [
-      ("underdamped", 0.35, 1, 1e-3),
-      ("critical", 0.0, 2, 1e-3),
-      ("overdamped", -0.45, 3, 2e-3),
-      ("near-critical-overdamped", -0.05, 3, 5e-3),
-    ]
-    let startTime = 86_400.125  // 24 hours of uptime tests splitTime precision!
-
-    for item in cases {
-      let spring = Spring(duration: 0.42, bounce: item.bounce)
-      let track = GPUSpringTrack(
-        spring: spring,
-        startTime: startTime,
-        from: -120.0,
-        target: 80.0,
-        initialVelocity: 340.0,
-        epsilon: 0.001
-      )
-      #expect(track.kind == item.expectedKind, "Regime \(item.name) kind mismatch")
-      #expect(track.duration > 0.0)
-      #expect(track.settleAt > startTime)
-
-      // Compare CPU `Spring.sample` vs GPU `GPUSpringTrack.sample` across the active curve.
-      for step in 0...24 {
-        let elapsed = Double(step) * 0.035
-        let t = startTime + elapsed
-        let gpu = track.sample(at: t)
-        let cpu = spring.sample(from: -120.0, to: 80.0, initialVelocity: 340.0, elapsed: elapsed)
-        if elapsed < Double(track.duration) - 1e-3 {
-          #expect(
-            abs(gpu.value - cpu.value) <= item.tolerance,
-            "\(item.name) value drift at elapsed \(elapsed): gpu=\(gpu.value) cpu=\(cpu.value)"
-          )
-          #expect(
-            abs(gpu.velocity - cpu.velocity) <= item.tolerance * 25.0,
-            "\(item.name) velocity drift at elapsed \(elapsed): gpu=\(gpu.velocity) cpu=\(cpu.velocity)"
-          )
-        }
-      }
-
-      // Past settleAt, GPU track clamps exactly to target with zero velocity, and CPU is within tail eps.
-      let settled = track.sample(at: track.settleAt + 0.05)
-      #expect(settled.value == 80.0)
-      #expect(settled.velocity == 0.0)
-      let cpuTail = spring.sample(
-        from: -120.0, to: 80.0, initialVelocity: 340.0, elapsed: Double(track.duration) + 0.01
-      )
-      #expect(abs(cpuTail.value - 80.0) <= 0.002)
-      #expect(abs(cpuTail.velocity) <= 0.02)
-    }
-
-    let constant = GPUSpringTrack.constant(42.0)
-    #expect(constant.kind == 0)
-    #expect(constant.settleAt == 0.0)
-    #expect(constant.sample(at: 10.0).value == 42.0)
-  }
-
-  @Test("GPUSpringNode translates geometry and scales only color-bearing fields per PrimitiveKind")
-  func gpuSpringNodeApplySemantics() {
-    let node = GPUSpringNode(
-      x: .constant(15.0),
-      y: .constant(-8.0),
-      opacity: .constant(0.5)
-    )
-    #expect(!node.isAnimating(at: 0.0))
-
-    // Rect scales fill, border, and params.w (border_over opacity).
-    var rect = GPUInstance.roundedRect(
-      rect: SIMD4(10, 20, 100, 50),
-      radius: 8,
-      fill: Color(red: 1, green: 0, blue: 0, alpha: 1),
-      border: Color(red: 0, green: 1, blue: 0, alpha: 1),
-      borderWidth: 2
-    )
-    node.apply(to: &rect, at: 1.0)
-    #expect(rect.rect == SIMD4(25, 12, 100, 50))
-    #expect(rect.fill == SIMD4(0.5, 0, 0, 0.5))
-    #expect(rect.border == SIMD4(0, 0.5, 0, 0.5))
-    #expect(rect.params.w == 0.5)
-
-    // Outline glyph shifts pen `radii.xy` and preserves non-color outline metadata in `border`!
-    var outlineGlyph = GPUInstance(
-      rect: SIMD4(40, 60, 16, 20),
-      radii: SIMD4(42, 76, 0.02, 2.0),
-      fill: SIMD4(1, 1, 1, 1),
-      border: SIMD4(7, 0, 0.25, 0),
-      params: SIMD4(0, PrimitiveKind.glyph.shaderValue, 0, 1.0)
-    )
-    node.apply(to: &outlineGlyph, at: 1.0)
-    #expect(outlineGlyph.rect.x == 55 && outlineGlyph.rect.y == 52)
-    #expect(outlineGlyph.radii.x == 57 && outlineGlyph.radii.y == 68)
-    #expect(outlineGlyph.border == SIMD4(7, 0, 0.25, 0))
-    #expect(outlineGlyph.fill == SIMD4(0.5, 0.5, 0.5, 0.5))
   }
 }

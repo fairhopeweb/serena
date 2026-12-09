@@ -111,6 +111,7 @@ public struct DragGesture: Gesture, Sendable, Equatable, Hashable {
     public var location: SIMD2<Float>
     public var startLocation: SIMD2<Float>
     public var translation: SIMD2<Float>
+    public var velocity: SIMD2<Float>
     public var predictedEndLocation: SIMD2<Float>
     public var predictedEndTranslation: SIMD2<Float>
 
@@ -118,12 +119,17 @@ public struct DragGesture: Gesture, Sendable, Equatable, Hashable {
       time: Double,
       location: SIMD2<Float>,
       startLocation: SIMD2<Float>,
+      velocity: SIMD2<Float> = .zero,
       predictedEndLocation: SIMD2<Float>? = nil
     ) {
       self.time = time.isFinite ? time : 0.0
       self.location = location
       self.startLocation = startLocation
       self.translation = location - startLocation
+      self.velocity = SIMD2(
+        velocity.x.isFinite ? velocity.x : 0.0,
+        velocity.y.isFinite ? velocity.y : 0.0
+      )
       let predicted = predictedEndLocation ?? location
       self.predictedEndLocation = predicted
       self.predictedEndTranslation = predicted - startLocation

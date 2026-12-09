@@ -2,6 +2,7 @@ internal import SerenaA11y
 package import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
+internal import SerenaMotion
 internal import SerenaRuntime
 
 // MARK: - Sheet Presentation Modifier
@@ -147,7 +148,7 @@ package struct SheetModifierView<
       }
     )
 
-    let backdrop = PresentationPortalHelpers.makeBackdropNode(
+    var backdrop = PresentationPortalHelpers.makeBackdropNode(
       path: path.child(tag: 0x51, value: 2),
       key: "\(prefix).backdrop",
       color: theme.palette.scrim,
@@ -155,6 +156,11 @@ package struct SheetModifierView<
       onDismiss: dismiss,
       provenance: provenance,
       in: session
+    )
+    let fadeCurve: MotionCurve =
+      session.environment.reducedMotion ? .easeInOut(duration: 0.14) : .easeOut(duration: 0.22)
+    backdrop.descriptor.transition = Transition(
+      opacity: 0.0, enterCurve: fadeCurve, exitCurve: fadeCurve
     )
     let card = makeSheetCard(
       path: path.child(tag: 0x51, value: 4),
@@ -212,10 +218,19 @@ package struct SheetModifierView<
     patch.focusable = false
     patch.onPointer = { _, _ in }
     patch.onPress = {}
+    let reduced = session.environment.reducedMotion
+    let sheetCurve: MotionCurve =
+      reduced ? .easeInOut(duration: 0.14) : .spring(Spring(duration: 0.28, bounce: 0.0))
+    patch.transition = Transition(
+      opacity: 0.0,
+      offset: reduced ? .zero : SIMD2(0.0, 16.0),
+      enterCurve: sheetCurve,
+      exitCurve: sheetCurve
+    )
     patch.assigned.formUnion([
       .display, .direction, .alignItems, .padding, .borderLayout, .minWidth, .maxWidth,
       .maxHeight, .flexShrink, .background, .border, .cornerRadii, .shadow, .layerIsolation,
-      .id, .focusable, .onPointer, .onPress,
+      .id, .focusable, .onPointer, .onPress, .transition,
     ])
     return session.makeContainerNode(
       path: path,

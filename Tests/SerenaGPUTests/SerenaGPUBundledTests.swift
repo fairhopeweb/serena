@@ -111,7 +111,7 @@ struct SerenaGPUBundledTests {
     let validatedWGSL = try wgpu.validateAllWGSLShaders()
     let requiredShaders = [
       "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
-      "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
+      "backdropBlur", "backdropComposite", "layerBlur",
       "blit", "presentBlit", "clear", "clearColor",
     ]
     for shader in requiredShaders {

@@ -135,7 +135,7 @@ extension RenderPipeline {
     }
     let fill = visual.liveBackground?.value ?? presented.fill
     let hasBackground = visual.gradient != nil || fill.alpha > 0.0
-    let hasBorder = visual.borderWidth > 0.0 && visual.borderColor.alpha > 0.0
+    let hasBorder = presented.borderWidth > 0.0 && presented.borderColor.alpha > 0.0
     let hasText = !payload.textInstances.isEmpty
     return hasBackground || hasBorder || hasText
   }

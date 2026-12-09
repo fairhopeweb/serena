@@ -122,14 +122,29 @@ extension StylePatch {
     _modify { yield &ensureUnique().gridRows }
   }
 
+  package var motionSpec: MotionAnimationSpec? {
+    get { storage.motionSpec }
+    set { ensureUnique().motionSpec = newValue }
+  }
+
   package var motion: MotionCurve? {
-    get { storage.motion }
-    set { ensureUnique().motion = newValue }
+    get { storage.motionSpec?.curve }
+    set { ensureUnique().motionSpec = newValue.map { MotionAnimationSpec(curve: $0) } }
   }
 
   package var transition: Transition? {
     get { storage.transition }
     set { ensureUnique().transition = newValue }
+  }
+
+  package var loopSpecs: [LoopSpec] {
+    get { storage.loopSpecs }
+    _modify { yield &ensureUnique().loopSpecs }
+  }
+
+  package var textContentTransition: TextContentTransitionMode {
+    get { storage.textContentTransition }
+    set { ensureUnique().textContentTransition = newValue }
   }
 
   package var scrollEnabled: Bool {

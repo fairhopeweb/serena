@@ -19,8 +19,10 @@ internal final class StylePatchStorage {
   internal var visual = NodeVisual.empty
   internal var gridColumns: [GridTrack] = []
   internal var gridRows: [GridTrack] = []
-  internal var motion: MotionCurve?
+  internal var motionSpec: MotionAnimationSpec?
   internal var transition: Transition?
+  internal var loopSpecs: [LoopSpec] = []
+  internal var textContentTransition: TextContentTransitionMode = .none
   internal var scrollEnabled = false
   internal var scrollAxisLock: ScrollAxisLock = .none
   internal var id: String?
@@ -90,8 +92,10 @@ internal final class StylePatchStorage {
     clone.visual = visual
     clone.gridColumns = gridColumns
     clone.gridRows = gridRows
-    clone.motion = motion
+    clone.motionSpec = motionSpec
     clone.transition = transition
+    clone.loopSpecs = loopSpecs
+    clone.textContentTransition = textContentTransition
     clone.scrollEnabled = scrollEnabled
     clone.scrollAxisLock = scrollAxisLock
     clone.id = id
@@ -252,8 +256,10 @@ internal final class StylePatchStorage {
 
   private func mergeSemanticsAndActions(from o: StylePatchStorage) {
     let f = o.assigned
-    if f.contains(.motion) { motion = o.motion }
+    if f.contains(.motion) { motionSpec = o.motionSpec }
     if f.contains(.transition) { transition = o.transition }
+    if f.contains(.loopSpecs) { loopSpecs.append(contentsOf: o.loopSpecs) }
+    if f.contains(.textContentTransition) { textContentTransition = o.textContentTransition }
     if f.contains(.scroll) {
       scrollEnabled = o.scrollEnabled
       scrollAxisLock = o.scrollAxisLock
@@ -405,8 +411,10 @@ extension StylePatchStorage {
   }
 
   private func inferSemanticFields(into f: inout StylePatchFields) {
-    if motion != nil { f.insert(.motion) }
+    if motionSpec != nil { f.insert(.motion) }
     if transition != nil { f.insert(.transition) }
+    if !loopSpecs.isEmpty { f.insert(.loopSpecs) }
+    if textContentTransition != .none { f.insert(.textContentTransition) }
     if scrollEnabled || scrollAxisLock != .none { f.insert(.scroll) }
     if id != nil { f.insert(.id) }
     if role != nil { f.insert(.role) }

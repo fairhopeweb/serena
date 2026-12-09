@@ -90,7 +90,6 @@ package enum ShaderABIValidator {
     var failures: [String] = []
     validateGPUInstanceLayout(into: &failures)
     validateGlobalsUniformLayout(into: &failures)
-    validateSpringLayouts(into: &failures)
     validateWGSLVertexLocations(into: &failures)
     validateWGSLKindConstants(into: &failures)
     validateComposerAnchors(into: &failures)
@@ -143,41 +142,6 @@ package enum ShaderABIValidator {
       into: &failures)
   }
 
-  private static func validateSpringLayouts(into failures: inout [String]) {
-    check(MemoryLayout<GPUSpringTrack>.size == 48, "GPUSpringTrack size != 48", into: &failures)
-    check(MemoryLayout<GPUSpringTrack>.stride == 48, "GPUSpringTrack stride != 48", into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.abcd) == 0, "GPUSpringTrack.abcd != 0",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.rates) == 16, "GPUSpringTrack.rates != 16",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.target) == 24, "GPUSpringTrack.target != 24",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.kind) == 28, "GPUSpringTrack.kind != 28",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.start) == 32, "GPUSpringTrack.start != 32",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.duration) == 40, "GPUSpringTrack.duration != 40",
-      into: &failures)
-    check(
-      MemoryLayout<GPUSpringTrack>.offset(of: \.pad) == 44, "GPUSpringTrack.pad != 44",
-      into: &failures)
-    check(MemoryLayout<GPUSpringNode>.size == 144, "GPUSpringNode size != 144", into: &failures)
-    check(MemoryLayout<GPUSpringNode>.stride == 144, "GPUSpringNode stride != 144", into: &failures)
-    check(
-      MemoryLayout<GPUSpringNode>.offset(of: \.x) == 0, "GPUSpringNode.x != 0", into: &failures)
-    check(
-      MemoryLayout<GPUSpringNode>.offset(of: \.y) == 48, "GPUSpringNode.y != 48", into: &failures)
-    check(
-      MemoryLayout<GPUSpringNode>.offset(of: \.opacity) == 96, "GPUSpringNode.opacity != 96",
-      into: &failures)
-  }
-
   private static func validateWGSLVertexLocations(into failures: inout [String]) {
     let expectedDecls: [(Int, String)] = [
       (0, "@location(0) rect: vec4<f32>,"),
@@ -202,19 +166,6 @@ package enum ShaderABIValidator {
     for field in globalsExpected {
       let count = ShaderComposer.countOccurrences(of: field, in: ShadersWGSL.uberBaseWGSL)
       check(count == 1, "uberBaseWGSL Globals missing \(field)", into: &failures)
-    }
-    let springTrackExpected = [
-      "abcd: vec4<f32>,",
-      "rates: vec2<f32>,",
-      "goal: f32,",
-      "kind: u32,",
-      "start: vec2<f32>,",
-      "duration: f32,",
-      "pad: f32,",
-    ]
-    for field in springTrackExpected {
-      let count = ShaderComposer.countOccurrences(of: field, in: ShadersWGSL.springsWGSL)
-      check(count == 1, "springsWGSL SpringTrack missing \(field)", into: &failures)
     }
   }
 

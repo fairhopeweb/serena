@@ -41,6 +41,7 @@ internal struct CollectSubtreeCacheKey: Equatable {
   let reconcileEpoch: UInt64
   let selectionHighlightEpoch: UInt64
   let hiddenCustomEpoch: UInt64
+  let matchedGeometryEpoch: UInt64
 }
 
 internal struct CollectSubtreeCacheEntry {
@@ -100,7 +101,8 @@ extension AppSession {
       glyphAtlasGeneration: textSystem.atlas.generation,
       reconcileEpoch: reconcileEpoch,
       selectionHighlightEpoch: selectionHighlightEpoch,
-      hiddenCustomEpoch: hiddenCustomEpoch
+      hiddenCustomEpoch: hiddenCustomEpoch,
+      matchedGeometryEpoch: matchedGeometryEpoch
     )
   }
 

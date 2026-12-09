@@ -104,6 +104,8 @@ public final class SerenaAppHost<Root: View> {
   internal var lastHoverHitNodeIDs: [NodeID] = []
   internal var lastHoverHits: [PickHit] = []
   internal let gestureHost = GestureHostState()
+  internal var pendingAnimationCompletions: [UInt64: @AppActor () -> Void] = [:]
+  internal var activeKeyframeDrivers: [any KeyframeDriverHandle] = []
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
 
@@ -262,26 +264,63 @@ extension SerenaAppHost {
     forPipeline: Bool
   ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
-    let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
-    if externalEpoch != lastExternalInvalidationEpoch {
-      geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
-      autoMeasureRetriesByNodeID.removeAll(keepingCapacity: true)
-      lastExternalInvalidationEpoch = externalEpoch
-    }
+    resetExternalRetriesIfNeeded()
     let loweredFocus = focusState.focusedNodeID
     let loweredPressed = activePressedNodeID
     let pendingTx = subtreeCache.tracker.consumePendingTransactions()
+    let activeTransaction = AnimationTransaction.current ?? pendingTx.root
     let (loweredRoot, loweredResult) = lowerForCommit(
-      pendingRoot: pendingTx.root,
-      slotTransactions: pendingTx.bySlot
+      activeTransaction: activeTransaction,
+      slotTransactions: pendingTx.bySlot,
+      at: resolvedTime
     )
 
-    var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
-    let tableSummary = collectCommitTables(
-      from: loweredRoot, matchedEntries: &matchedEntries
+    activeKeyframeDrivers = loweredResult.activeKeyframes
+    let commitTokens = registerCommitCompletions(
+      txBoxes: pendingTx.completions,
+      activeTransaction: activeTransaction,
+      loweredCompletions: loweredResult.animationCompletions
     )
+    let commitExitAnim = resolveCommitExitAnimation(activeTransaction: activeTransaction)
+    var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
+    let tableSummary = collectCommitTables(from: loweredRoot, matchedEntries: &matchedEntries)
+    let matchedFollowerLinks = buildMatchedGeometryFollowerLinks(from: matchedEntries)
     let liveNodeIDs = cachedLiveNodeIDs
     gestureHost.coordinateSpaceNodeIDs = loweredResult.coordinateSpaces
+    pruneHostStateForCommit(liveNodeIDs: liveNodeIDs)
+
+    let sceneCommit = buildSessionSceneCommit(
+      root: loweredRoot.descriptor,
+      at: resolvedTime,
+      forPipeline: forPipeline,
+      commitExitAnimation: commitExitAnim,
+      commitCompletionTokens: commitTokens,
+      matchedGeometryLinks: matchedFollowerLinks
+    )
+    reconcileSemanticAndFocusAfterCommit(
+      tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed
+    )
+    reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcileAutoMeasuredListRows(liveNodeIDs: liveNodeIDs)
+    reconcileMatchedGeometryAfterCommit(
+      entries: matchedEntries, resolvedSameCommitLinks: matchedFollowerLinks
+    )
+    reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcilePreferenceChangesAfterCommit(from: loweredResult)
+    reconcilePresentationsAfterCommit(from: loweredResult)
+    schedulePendingSystemFontLoads()
+    return sceneCommit
+  }
+
+  private func resetExternalRetriesIfNeeded() {
+    let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
+    guard externalEpoch != lastExternalInvalidationEpoch else { return }
+    geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
+    autoMeasureRetriesByNodeID.removeAll(keepingCapacity: true)
+    lastExternalInvalidationEpoch = externalEpoch
+  }
+
+  private func pruneHostStateForCommit(liveNodeIDs: Set<NodeID>) {
     subtreeCache.previouslyMountedNodeIDs = liveNodeIDs
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
@@ -295,37 +334,38 @@ extension SerenaAppHost {
           && actionsByNodeID[id]?.disabled != true
       }
     }
+  }
 
-    let sceneCommit: SceneCommit
+  private func buildSessionSceneCommit(
+    root: NodeDescriptor,
+    at timestamp: Double,
+    forPipeline: Bool,
+    commitExitAnimation: MotionAnimationSpec?,
+    commitCompletionTokens: [UInt64],
+    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink]
+  ) -> SceneCommit {
     if forPipeline {
-      sceneCommit = session.buildCommitForPipeline(
-        root: loweredRoot.descriptor,
+      return session.buildCommitForPipeline(
+        root: root,
         viewport: environment.viewportSize,
         scale: scale,
-        at: resolvedTime,
-        clearColor: environment.theme.palette.canvas
-      )
-    } else {
-      sceneCommit = session.buildCommit(
-        root: loweredRoot.descriptor,
-        viewport: environment.viewportSize,
-        scale: scale,
-        at: resolvedTime,
-        clearColor: environment.theme.palette.canvas
+        at: timestamp,
+        clearColor: environment.theme.palette.canvas,
+        commitExitAnimation: commitExitAnimation,
+        commitCompletionTokens: commitCompletionTokens,
+        matchedGeometryLinks: matchedGeometryLinks
       )
     }
-
-    reconcileSemanticAndFocusAfterCommit(
-      tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed
+    return session.buildCommit(
+      root: root,
+      viewport: environment.viewportSize,
+      scale: scale,
+      at: timestamp,
+      clearColor: environment.theme.palette.canvas,
+      commitExitAnimation: commitExitAnimation,
+      commitCompletionTokens: commitCompletionTokens,
+      matchedGeometryLinks: matchedGeometryLinks
     )
-    reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
-    reconcileAutoMeasuredListRows(liveNodeIDs: liveNodeIDs)
-    reconcileMatchedGeometryAfterCommit(entries: matchedEntries)
-    reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
-    reconcilePreferenceChangesAfterCommit(from: loweredResult)
-    reconcilePresentationsAfterCommit(from: loweredResult)
-    schedulePendingSystemFontLoads()
-    return sceneCommit
   }
 
   /// Evaluates `root`, builds a linear `SceneCommit`, and applies it on `@RenderActor`.
@@ -337,6 +377,7 @@ extension SerenaAppHost {
     if await session.pipeline.applyIfMatchingBase(sceneCommit) {
       session.markPipelineCommitApplied(commitID)
       await applyPendingProgrammaticScrollPositions()
+      await drainMotionCompletions()
       return commitID
     }
     let fullCommit = session.buildFullResyncCommit()
@@ -344,6 +385,7 @@ extension SerenaAppHost {
     await session.pipeline.apply(fullCommit)
     session.markPipelineCommitApplied(fullID)
     await applyPendingProgrammaticScrollPositions()
+    await drainMotionCompletions()
     return fullID
   }
 
@@ -357,11 +399,13 @@ extension SerenaAppHost {
     let resolvedTime = resolveTimestamp(timestamp)
     _ = await commit(at: resolvedTime)
     needsPresent = false
-    return try await session.pipeline.renderFrame(
+    let stats = try await session.pipeline.renderFrame(
       at: resolvedTime,
       recordTrace: recordTrace,
       readback: readback
     )
+    await drainMotionCompletions()
+    return stats
   }
 
   /// Steps presentation animations, springs, and scroll physics on `@RenderActor` without running
@@ -373,12 +417,15 @@ extension SerenaAppHost {
     readback: Bool = true
   ) async throws -> FrameStats {
     let resolvedTime = resolveTimestamp(timestamp)
+    await stepActiveKeyframesIfNeeded(at: resolvedTime)
     needsPresent = false
-    return try await session.pipeline.renderFrame(
+    let stats = try await session.pipeline.renderFrame(
       at: resolvedTime,
       recordTrace: recordTrace,
       readback: readback
     )
+    await drainMotionCompletions()
+    return stats
   }
 }
 
@@ -462,75 +509,5 @@ extension SerenaAppHost {
     default:
       return nil
     }
-  }
-
-  private func lowerForCommit(
-    pendingRoot: AnimationTransaction?,
-    slotTransactions: [Int: AnimationTransaction]
-  ) -> (LoweredNode, LoweredRootResult) {
-    let activeTransaction = AnimationTransaction.current ?? pendingRoot
-    let result = evaluateAndLowerRoot(commitMode: true, slotTransactions: slotTransactions)
-    var node = result.node
-    if let activeTransaction {
-      AnimationTransactionApplier.stamp(
-        activeTransaction,
-        reducedMotion: environment.reducedMotion,
-        onto: &node.descriptor
-      )
-    }
-    return (node, result)
-  }
-
-  private func evaluateAndLowerRoot(
-    commitMode: Bool,
-    slotTransactions: [Int: AnimationTransaction] = [:]
-  ) -> LoweredRootResult {
-    let sessionRef = session
-    let recorder = commitMode ? EnvironmentAccessRecorder() : nil
-    var lowering = LoweringSession(
-      environment: environment,
-      scale: scale,
-      focusedNodeID: focusState.focusedNodeID,
-      pressedNodeID: activePressedNodeID,
-      cache: subtreeCache,
-      isCommit: commitMode,
-      accessRecorder: recorder,
-      layoutRectLookup: { sessionRef.lastLayoutRect(for: $0) },
-      activeSlotTransactions: slotTransactions
-    )
-    let lowered: [LoweredNode]
-    if commitMode {
-      subtreeCache.tracker.clearRootDirty()
-      let tracker = subtreeCache.tracker
-      lowered = EnvironmentValues.$current.withValue(environment) {
-        EnvironmentValues.$activeRecorder.withValue(recorder) {
-          withObservationTracking(options: .didSet) {
-            lowering.lowerView(root, path: .root, overlayPatch: nil)
-          } onChange: { [weak tracker] _ in
-            tracker?.markRootDirty()
-          }
-        }
-      }
-      subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
-      subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths) { entry in
-        PresentationPortalHelpers.enqueuePrunedDismissIfNeeded(entry, into: &lowering)
-      }
-    } else {
-      lowered = EnvironmentValues.$current.withValue(environment) {
-        EnvironmentValues.$activeRecorder.withValue(nil) {
-          lowering.lowerView(root, path: .root, overlayPatch: nil)
-        }
-      }
-    }
-
-    let rootNode = wrapRootWithPresentations(lowered, lowering: &lowering)
-    return LoweredRootResult(
-      node: rootNode,
-      preferenceObservers: lowering.collectedPreferenceObservers,
-      visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
-      presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
-      postCommitCallbacks: lowering.collectedPostCommitCallbacks,
-      coordinateSpaces: lowering.collectedCoordinateSpaces
-    )
   }
 }

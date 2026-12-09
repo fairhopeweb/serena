@@ -1,6 +1,7 @@
 private import SerenaA11y
 private import SerenaCore
 private import SerenaLayout
+internal import SerenaMotion
 internal import SerenaRuntime
 private import SerenaText
 
@@ -207,7 +208,20 @@ extension NavigationStack {
           nodePath: nodePath,
           in: &s
         )
-        return (headerNodes: headerNodes, contentNodes: contentNodes, preferences: prefs)
+        var transitionedContent = contentNodes
+        let reduced = s.environment.reducedMotion
+        let curve: MotionCurve =
+          reduced ? .easeInOut(duration: 0.14) : .spring(Spring(duration: 0.24, bounce: 0.0))
+        let dx: Double = reduced ? 0.0 : (depth == 0 ? -12.0 : 12.0)
+        let navTransition = Transition(
+          enter: TransitionEndpoint(opacity: 0.0, offset: SIMD2(dx, 0.0), curve: curve),
+          exit: TransitionEndpoint(opacity: 0.0, offset: SIMD2(dx, 0.0), curve: curve)
+        )
+        for idx in transitionedContent.indices
+        where transitionedContent[idx].descriptor.transition == nil {
+          transitionedContent[idx].descriptor.transition = navTransition
+        }
+        return (headerNodes: headerNodes, contentNodes: transitionedContent, preferences: prefs)
       }
     )
   }

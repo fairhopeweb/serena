@@ -116,7 +116,7 @@ struct SerenaGPUHardwareTests {
     } else {
       let requiredNames = [
         "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
-        "backdropBlur", "backdropComposite", "layerBlur", "windfoilSprings",
+        "backdropBlur", "backdropComposite", "layerBlur",
         "blit", "presentBlit", "clear", "clearColor",
       ]
       for name in requiredNames {

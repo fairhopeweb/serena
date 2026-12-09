@@ -31,6 +31,7 @@ extension RenderPipeline {
     )
     activePathScratch.removeAll(keepingCapacity: true)
     scrollOriginsScratch.removeAll(keepingCapacity: true)
+    deferredScreenTravelScratch.removeAll(keepingCapacity: true)
     var state = EncodeState(
       exitingByParent: exitingByParent,
       recordTrace: recordTrace,
@@ -39,13 +40,16 @@ extension RenderPipeline {
     )
     swap(&state.activePath, &activePathScratch)
     swap(&state.scrollOrigins, &scrollOriginsScratch)
+    swap(&state.deferredScreenTravel, &deferredScreenTravelScratch)
     swap(&state.hits, &hits)
     swap(&state.traceNodes, &traceNodes)
     defer {
       state.activePath.removeAll(keepingCapacity: true)
       state.scrollOrigins.removeAll(keepingCapacity: true)
+      state.deferredScreenTravel.removeAll(keepingCapacity: true)
       swap(&state.activePath, &activePathScratch)
       swap(&state.scrollOrigins, &scrollOriginsScratch)
+      swap(&state.deferredScreenTravel, &deferredScreenTravelScratch)
       swap(&state.hits, &hits)
       swap(&state.traceNodes, &traceNodes)
     }
@@ -54,6 +58,9 @@ extension RenderPipeline {
     }
     for exitingRootID in exitingRoots {
       emitNodeSubtree(nodeID: exitingRootID, context: rootContext, depth: 0, state: &state)
+    }
+    if !state.deferredScreenTravel.isEmpty {
+      emitDeferredScreenTravelNodes(rootClip: rootContext.clipPt, state: &state)
     }
   }
 
@@ -157,10 +164,17 @@ extension RenderPipeline {
     else {
       return nil
     }
-    let ownOffset = payload.visual.combinedOffset
+    if presented.isScreenSpaceTraveling && !context.isDeferredScreenTravel {
+      enqueueDeferredScreenTravel(nodeID: nodeID, context: context, state: &state)
+      return nil
+    }
+    let ownOffset = Self.resolvedOwnOffset(visual: payload.visual, presented: presented)
     let (rect, stickyDeltaY) = resolveSubtreeRect(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene,
       context: context, ownOffset: ownOffset, scrollOrigins: state.scrollOrigins
+    )
+    let effectiveContext = applyRevealClipIfNeeded(
+      presented: presented, rect: rect, context: context
     )
     if state.recordTrace && fromMotionScene {
       var traced = presented
@@ -168,19 +182,50 @@ extension RenderPipeline {
       state.traceNodes.append(traced)
     }
     let transformInfo = resolveNodeTransform(
-      visual: payload.visual, presented: presented, rect: rect, context: context
+      visual: payload.visual, presented: presented, rect: rect, context: effectiveContext
     )
     let opacity = combinedOpacity(
-      for: payload.visual, presented: presented, inherited: context.inheritedOpacity
+      for: payload.visual, presented: presented, inherited: effectiveContext.inheritedOpacity
     )
-    let isNodeExiting = context.inExitingSubtree || presented.phase == .exiting
-    let effectiveAllowsHitTesting = context.allowsHitTesting && payload.visual.allowsHitTesting
+    let isNodeExiting = effectiveContext.inExitingSubtree || presented.phase == .exiting
+    let effectiveAllowsHitTesting =
+      effectiveContext.allowsHitTesting && payload.visual.allowsHitTesting
     let canPaint = opacity > 0.001
+    let isEnteringInteractive =
+      !isNodeExiting && (presented.phase == .entering || effectiveContext.inEnteringSubtree)
+      && payload.visual.opacity > 0.001 && effectiveAllowsHitTesting
     guard !transformInfo.isDegenerate,
       canPaint || (!isNodeExiting && effectiveAllowsHitTesting)
     else {
       return nil
     }
+    return emitAndBuildFrame(
+      nodeID: nodeID, payload: payload, presented: presented, fromMotionScene: fromMotionScene,
+      rect: rect, stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: effectiveContext,
+      transformInfo: transformInfo, opacity: opacity, canPaint: canPaint,
+      isNodeExiting: isNodeExiting, allowsHitTesting: effectiveAllowsHitTesting,
+      isEnteringInteractive: isEnteringInteractive, depth: depth, state: &state
+    )
+  }
+
+  private func emitAndBuildFrame(
+    nodeID: NodeID,
+    payload: PresentedNodePayload,
+    presented: PresentedNode,
+    fromMotionScene: Bool,
+    rect: LayoutRect,
+    stickyDeltaY: Float,
+    ownOffset: SIMD2<Float>,
+    context: EmitContext,
+    transformInfo: NodeTransformInfo,
+    opacity: Float,
+    canPaint: Bool,
+    isNodeExiting: Bool,
+    allowsHitTesting: Bool,
+    isEnteringInteractive: Bool,
+    depth: Int,
+    state: inout EncodeState
+  ) -> EmitFrame? {
     let hasExitingChildren =
       !state.exitingByParent.isEmpty && !(state.exitingByParent[nodeID]?.isEmpty ?? true)
     let hasChildren = !payload.childIDs.isEmpty || hasExitingChildren
@@ -190,11 +235,11 @@ extension RenderPipeline {
       (openedLayer, clipState, drawOpacity) = emitSelfAndRecordHit(
         payload: payload, presented: presented, rect: rect, hasChildren: hasChildren,
         context: context, transformInfo: transformInfo, opacity: opacity,
-        isNodeExiting: isNodeExiting, allowsHitTesting: effectiveAllowsHitTesting, hits: &state.hits
+        isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting, hits: &state.hits
       )
     } else if let hitClip = emitHitOnlySelf(
       payload: payload, rect: rect, context: context, transformInfo: transformInfo,
-      hits: &state.hits
+      isEnteringInteractive: isEnteringInteractive, hits: &state.hits
     ) {
       (openedLayer, clipState, drawOpacity) = (false, hitClip, 0.0)
     } else {
@@ -209,7 +254,7 @@ extension RenderPipeline {
       stickyDeltaY: stickyDeltaY, ownOffset: ownOffset, context: context,
       transformInfo: transformInfo, clipState: clipState, drawOpacity: drawOpacity,
       canPaint: canPaint, isNodeExiting: isNodeExiting,
-      allowsHitTesting: effectiveAllowsHitTesting, openedLayer: openedLayer,
+      allowsHitTesting: allowsHitTesting, openedLayer: openedLayer,
       isScrollContainer: isScrollContainer, depth: depth, state: &state
     )
   }
@@ -219,10 +264,11 @@ extension RenderPipeline {
     rect: LayoutRect,
     context: EmitContext,
     transformInfo: NodeTransformInfo,
+    isEnteringInteractive: Bool,
     hits: inout [HitEntry]
   ) -> NodeClipState? {
     let baseClip = transformInfo.hasTransform ? Self.unclippedLayoutRect : context.clipPt
-    if payload.visual.contentShapeRect {
+    if payload.visual.contentShapeRect || isEnteringInteractive {
       let idx = instanceBuffer.count
       recordHit(
         payload: payload, rect: rect, clipPt: baseClip,
@@ -258,7 +304,7 @@ extension RenderPipeline {
     let clipPx = scaledClip(context.clipPt)
     let clipFade = context.clipFade.packed(for: clipPx)
     emitBackdropBlurIfNeeded(
-      visual: payload.visual, rectPx: rectPx, radiiPx: radiiPx,
+      presented: presented, rectPx: rectPx, radiiPx: radiiPx,
       clipPx: clipPx, clipFade: clipFade, opacity: opacity
     )
     let needsClipLayer = needsNestedClipLayer(
@@ -422,12 +468,20 @@ extension RenderPipeline {
       (presented.phase == .exiting && fromMotionScene)
       ? SIMD2(presented.rect.x - payload.layoutRect.x, presented.rect.y - payload.layoutRect.y)
       : parentContext.ancestorExitDelta
+    let enteringTransDelta: SIMD2<Float> =
+      (presented.phase == .entering && fromMotionScene)
+      ? SIMD2(
+        presented.transitionOffset.x.isFinite ? Float(presented.transitionOffset.x) : 0.0,
+        presented.transitionOffset.y.isFinite ? Float(presented.transitionOffset.y) : 0.0
+      )
+      : .zero
     let scrollOffset =
       scrollStates[payload.nodeID].map { state -> SIMD2<Float> in
         let baseY = virtualScrollBaseOffsets[payload.nodeID] ?? 0.0
         return SIMD2(Float(state.offset.x), Float(state.offset.y - baseY))
       } ?? .zero
-    let rawInheritedOffset = parentContext.inheritedOffset + ownOffset - scrollOffset
+    let rawInheritedOffset =
+      parentContext.inheritedOffset + ownOffset + enteringTransDelta - scrollOffset
     let nextInheritedOffset = SIMD2<Float>(
       rawInheritedOffset.x.isFinite ? rawInheritedOffset.x : 0.0,
       rawInheritedOffset.y.isFinite ? rawInheritedOffset.y : 0.0
@@ -438,65 +492,13 @@ extension RenderPipeline {
       clipPt: clipState.childClipPt,
       clipFade: clipState.childClipFade,
       inheritedOpacity: drawOpacity,
+      inEnteringSubtree: !isNodeExiting
+        && (parentContext.inEnteringSubtree || presented.phase == .entering),
       inExitingSubtree: isNodeExiting,
       allowsHitTesting: allowsHitTesting,
       isVisuallyHidden: false,
       transform: transformInfo.worldTransform,
       ancestorClips: transformInfo.ancestorClips
     )
-  }
-
-  private func emitBackdropBlurIfNeeded(
-    visual: NodeVisual,
-    rectPx: SIMD4<Float>,
-    radiiPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float
-  ) {
-    guard visual.backdropBlurSigma > 0.05 && rectPx.z > 0 && rectPx.w > 0 else {
-      return
-    }
-    instanceBuffer.append(
-      GPUInstance.backdropBlur(
-        rect: rectPx,
-        radii: radiiPx,
-        sigma: visual.backdropBlurSigma * scale,
-        opacity: opacity,
-        clip: clipPx,
-        fade: clipFade
-      )
-    )
-  }
-
-  private func resolvePresented(
-    for payload: PresentedNodePayload,
-    inExitingSubtree: Bool
-  ) -> (PresentedNode, Bool)? {
-    if let live = motionScene.presentedNode(id: payload.nodeID.motionID) {
-      if !exitingNodeIDs.isEmpty || !scrollStates.isEmpty {
-        lastPresentedByID[payload.nodeID] = live
-      }
-      return (live, true)
-    }
-    guard inExitingSubtree else {
-      return nil
-    }
-    if var cached = lastPresentedByID[payload.nodeID] {
-      cached.phase = .exiting
-      return (cached, false)
-    }
-    let fallback = PresentedNode(
-      id: payload.nodeID.motionID,
-      rect: payload.layoutRect,
-      opacity: Double(payload.visual.opacity),
-      scale: 1.0,
-      rotation: 0.0,
-      cornerRadius: Double(abs(payload.visual.cornerRadii.x)),
-      blur: Double(payload.visual.layerBlurSigma),
-      fill: payload.visual.background,
-      phase: .exiting
-    )
-    return (fallback, false)
   }
 }

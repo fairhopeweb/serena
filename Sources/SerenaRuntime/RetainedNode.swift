@@ -318,6 +318,40 @@ public final class CustomLayoutBox: @unchecked Sendable {
   }
 }
 
+/// Policy for animating in-place `Text` content updates on `@RenderActor`.
+@frozen
+public enum TextContentTransitionMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case none = 0
+  case interpolate = 1
+  case numericTextUp = 2
+  case numericTextDown = 3
+}
+
+/// Same-commit geometry synchronization link from a follower node to its source node.
+@frozen
+public struct MatchedGeometryFollowerLink: BitwiseCopyable, Sendable, Equatable {
+  public let sourceNodeID: NodeID
+  public let matchesPosition: Bool
+  public let matchesSize: Bool
+  public let anchor: SIMD2<Float>
+  public let travelMode: MatchedGeometryTravelMode
+
+  @inlinable
+  public init(
+    sourceNodeID: NodeID,
+    matchesPosition: Bool,
+    matchesSize: Bool,
+    anchor: SIMD2<Float>,
+    travelMode: MatchedGeometryTravelMode = .local
+  ) {
+    self.sourceNodeID = sourceNodeID
+    self.matchesPosition = matchesPosition
+    self.matchesSize = matchesSize
+    self.anchor = anchor
+    self.travelMode = travelMode
+  }
+}
+
 /// Declarative input node tree committed by `@AppActor` into `AppSession`.
 public struct NodeDescriptor: Sendable {
   public var id: NodeID {
@@ -344,10 +378,23 @@ public struct NodeDescriptor: Sendable {
   public var textSpans: [TextSpan] {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
-  public var motion: MotionCurve? {
+  public var motionSpec: MotionAnimationSpec? {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
+  public var motion: MotionCurve? {
+    get { motionSpec?.curve }
+    set { motionSpec = newValue.map { MotionAnimationSpec(curve: $0) } }
+  }
   public var transition: Transition? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var loopSpecs: [LoopSpec] {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var textContentTransition: TextContentTransitionMode {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
+  public var travelMode: MatchedGeometryTravelMode {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
   public var scrollEnabled: Bool {
@@ -397,7 +444,11 @@ public struct NodeDescriptor: Sendable {
     text: (String, TextStyle)? = nil,
     textSpans: [TextSpan] = [],
     motion: MotionCurve? = nil,
+    motionSpec: MotionAnimationSpec? = nil,
     transition: Transition? = nil,
+    loopSpecs: [LoopSpec] = [],
+    textContentTransition: TextContentTransitionMode = .none,
+    travelMode: MatchedGeometryTravelMode = .local,
     scrollEnabled: Bool = false,
     scrollAxisLock: ScrollAxisLock = .none,
     scrollShowsIndicators: Bool = true,
@@ -422,8 +473,11 @@ public struct NodeDescriptor: Sendable {
     self.visual = visual
     self.text = text
     self.textSpans = textSpans
-    self.motion = motion
+    self.motionSpec = motionSpec ?? motion.map { MotionAnimationSpec(curve: $0) }
     self.transition = transition
+    self.loopSpecs = loopSpecs
+    self.textContentTransition = textContentTransition
+    self.travelMode = travelMode
     self.scrollEnabled = scrollEnabled
     self.scrollAxisLock = scrollAxisLock
     self.scrollShowsIndicators = scrollShowsIndicators

@@ -163,12 +163,6 @@ struct SerenaRuntimeSurfaceTests {
     #expect(await pipeline.hasActiveAnimations)
     _ = try await pipeline.renderAndPresentFrame(at: t + 0.40)
     #expect(await pipeline.hasActiveAnimations == false)
-
-    // GPU spring flag also reports active animations while enabled.
-    await pipeline.setGPUSpringsActive(true)
-    #expect(await pipeline.hasActiveAnimations)
-    await pipeline.setGPUSpringsActive(false)
-    #expect(await pipeline.hasActiveAnimations == false)
   }
 
   @Test("hasActiveAnimations tracks scroll fling momentum and overscroll bounce to settle")

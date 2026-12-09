@@ -1,9 +1,47 @@
 internal import SerenaA11y
 internal import SerenaCore
-private import SerenaLayout
+internal import SerenaLayout
 internal import SerenaRuntime
+internal import SerenaText
 
 extension LoweringSession {
+  internal static func makeDescriptor(
+    nodeID: NodeID,
+    role: SemanticRole,
+    patch: StylePatch,
+    layoutDirection: LayoutDirection,
+    text: (String, TextStyle)?,
+    textSpans: [TextSpan],
+    customLayout: CustomLayoutBox?,
+    provenance: SourceProvenance,
+    children: [LoweredNode]
+  ) -> NodeDescriptor {
+    var style = patch.layout
+    style.layoutDirection = layoutDirection
+    if patch.collapsed { style.display = .none }
+    return NodeDescriptor(
+      id: nodeID,
+      key: patch.id ?? patch.accessibilityIdentifier,
+      role: role.jsonName,
+      label: patch.label,
+      style: style,
+      visual: patch.visual,
+      text: text,
+      textSpans: textSpans,
+      motionSpec: patch.motionSpec,
+      transition: patch.transition,
+      loopSpecs: patch.loopSpecs,
+      textContentTransition: patch.textContentTransition,
+      scrollEnabled: patch.scrollEnabled,
+      scrollAxisLock: patch.scrollAxisLock,
+      gridColumns: patch.gridColumns,
+      gridRows: patch.gridRows,
+      customLayout: customLayout,
+      provenance: provenance,
+      children: children.map(\.descriptor)
+    )
+  }
+
   internal func applyEnvironmentDisabled(
     to patch: StylePatch,
     role: SemanticRole

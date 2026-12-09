@@ -65,7 +65,10 @@ struct Phase25AnimationAndGesturesTests {
 
     model.numericValue = 2
     let numericDesc = try #require(findAnimNode(host.lowerDescriptor(), key: "numeric-text"))
-    #expect(numericDesc.motion == .spring(.snappy) && numericDesc.transition != nil)
+    #expect(
+      numericDesc.motion == .spring(.snappy)
+        && numericDesc.textContentTransition == .numericTextUp
+    )
 
     let reducedHost = await SerenaAppHost.start(
       root: Phase25ValueAnimationView(model: model),
@@ -85,18 +88,20 @@ struct Phase25AnimationAndGesturesTests {
   @Test("AnyTransition presets, combined, asymmetric, and @Namespace matchedGeometryEffect")
   @AppActor
   func transitionsAndMatchedGeometry() async throws {
-    let slide = AnyTransition.slide
-    #expect(slide.insertionTransition.offset.x < 0 && slide.removalTransition.offset.x > 0)
+    let slide = AnyTransition.slide.motionTransition
+    #expect(slide.enter.offsetFraction.x < 0 && slide.exit.offsetFraction.x > 0)
 
     let combo = AnyTransition.opacity
       .combined(with: .scale(scale: 0.5))
       .combined(with: .offset(x: 12, y: -6))
-    #expect(combo.insertionTransition.opacity == 0.0)
-    #expect(abs(combo.insertionTransition.scale - 0.5) < 1e-6)
-    #expect(combo.insertionTransition.offset == SIMD2(12, -6))
+      .motionTransition
+    #expect(combo.enter.opacity == 0.0)
+    #expect(abs(combo.enter.scale.x - 0.5) < 1e-6 && abs(combo.enter.scale.y - 0.5) < 1e-6)
+    #expect(combo.enter.offset == SIMD2(12, -6))
 
     let asym = AnyTransition.asymmetric(insertion: .move(edge: .top), removal: .opacity)
-    #expect(asym.insertionTransition.offset.y < 0 && asym.removalTransition.opacity == 0.0)
+      .motionTransition
+    #expect(asym.enter.offsetFraction.y < 0 && asym.exit.opacity == 0.0)
 
     let model = Phase25AnimModel()
     let host = await SerenaAppHost.start(

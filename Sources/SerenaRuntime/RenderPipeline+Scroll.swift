@@ -190,15 +190,6 @@ extension RenderPipeline {
     ownOffset: SIMD2<Float>
   ) -> LayoutRect {
     var rect = presented.rect
-    let rawScale = Float(presented.scale)
-    let nodeScale = rawScale.isFinite ? max(rawScale, 0.0) : 1.0
-    if abs(nodeScale - 1.0) > 1e-4 {
-      let cx = rect.x + rect.width * 0.5
-      let cy = rect.y + rect.height * 0.5
-      let sw = max(rect.width * nodeScale, 0.0)
-      let sh = max(rect.height * nodeScale, 0.0)
-      rect = LayoutRect(x: cx - sw * 0.5, y: cy - sh * 0.5, width: sw, height: sh)
-    }
     let nextX = rect.x + inheritedOffset.x + ownOffset.x
     let nextY = rect.y + inheritedOffset.y + ownOffset.y
     rect.x = nextX.isFinite ? nextX : rect.x
