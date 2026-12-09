@@ -2,6 +2,22 @@ import SerenaCore
 public import SerenaRef
 public import SerenaRender
 
+/// Positioned color-glyph quad and decoded RGBA8 bitmap emitted inline during text emission.
+public struct ColorGlyphQuadPlacement: Sendable {
+  /// Target quad `[x, y, width, height]` in device pixels.
+  public var rect: SIMD4<Float>
+  /// Active clip rect `[x0, y0, x1, y1]` in device pixels.
+  public var clip: SIMD4<Float>
+  /// Decoded or rasterized straight-sRGB RGBA8 color-glyph bitmap.
+  public var bitmap: ColorGlyphBitmap
+
+  public init(rect: SIMD4<Float>, clip: SIMD4<Float>, bitmap: ColorGlyphBitmap) {
+    self.rect = rect
+    self.clip = clip
+    self.bitmap = bitmap
+  }
+}
+
 /// `GPUInstance` emission, Windfoil outline compilation, and `SerenaRefBackend` resource binding.
 extension TextSystem {
   /// Emits 128-byte `GPUInstance` glyph quads and underline/strikethrough rects for `layout`.
@@ -17,71 +33,94 @@ extension TextSystem {
     clip: SIMD4<Float> = GPUInstance.noClip,
     deviceScale: Float = 1.0
   ) -> [GPUInstance] {
-    guard origin.x.isFinite && origin.y.isFinite && deviceScale.isFinite && deviceScale > 0.0 else {
-      return []
-    }
-    let defaultFace = resolveFont(for: style)
-    let z = max(deviceScale, 0.25)
-    var instances: [GPUInstance] = []
-    let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
-    instances.reserveCapacity(estimatedGlyphs)
-
-    for line in layout.lines {
-      for glyph in line.glyphs {
-        guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
-          glyph.x.isFinite && glyph.baselineY.isFinite
-        else {
-          continue
-        }
-        let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
-        let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
-        let outlineRecord = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
-        let penX = origin.x + glyph.x * z
-        let baseY = origin.y + glyph.baselineY * z
-        let scale = face.metrics.scale(forFontSize: glyph.fontSize)
-        guard penX.isFinite && baseY.isFinite && scale.isFinite && scale > 0.0 else { continue }
-
-        if let rec = outlineRecord, rec.recordIndex >= 0 && !rec.bounds.isEmpty {
-          if let inst = emitGlyphInstance(
-            face: face,
-            glyph: glyph,
-            record: rec,
-            penX: penX,
-            baselineY: baseY,
-            scale: scale,
-            skew: skew,
-            deviceScale: z,
-            mode: mode,
-            outlineIndexMode: outlineIndexMode,
-            clip: clip
-          ) {
-            instances.append(inst)
-          }
-        }
-        appendDecorations(
-          for: glyph, face: face, penX: penX, baselineY: baseY,
-          deviceScale: z, clip: clip, into: &instances
-        )
-      }
-    }
-    return instances
+    emitInstances(
+      for: layout,
+      style: style,
+      origin: origin,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale,
+      colorGlyphSink: nil
+    )
   }
 
-  private func resolveGlyphFace(
-    glyph: PositionedGlyph,
-    style: TextStyle,
-    defaultFace: any FontFace
-  ) -> any FontFace {
-    if glyph.faceID != 0, let exact = fontFace(forID: glyph.faceID) {
-      return exact
-    }
-    if glyph.weight != style.weight || glyph.fontStyle != style.style {
-      var spanStyle = style
-      spanStyle.weight = glyph.weight
-      spanStyle.style = glyph.fontStyle
-      return resolveFont(for: spanStyle)
-    }
-    return defaultFace
+  /// Emits `GPUInstance` records for `layout`, routing inline color glyphs (`sbix`, `CBDT`,
+  /// `COLR`+`CPAL`) through `colorGlyphSink` in exact run order before monochrome fallback.
+  public mutating func emitInstances(
+    for layout: TextLayout,
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0,
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?
+  ) -> [GPUInstance] {
+    var unusedPlacements: [ColorGlyphQuadPlacement] = []
+    return emitInstancesInternal(
+      for: layout,
+      style: style,
+      origin: origin,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale,
+      colorGlyphSink: colorGlyphSink,
+      collectColorGlyphs: false,
+      colorGlyphsOut: &unusedPlacements
+    )
+  }
+
+  /// Emits monochrome glyph/decoration instances and collects all inline `ColorGlyphQuadPlacement`s
+  /// separately for direct `SerenaRef` inspection and staging.
+  public mutating func emitInstancesWithColorGlyphs(
+    for layout: TextLayout,
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0
+  ) -> (instances: [GPUInstance], colorGlyphs: [ColorGlyphQuadPlacement]) {
+    var colorGlyphs: [ColorGlyphQuadPlacement] = []
+    let instances = emitInstancesInternal(
+      for: layout,
+      style: style,
+      origin: origin,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale,
+      colorGlyphSink: nil,
+      collectColorGlyphs: true,
+      colorGlyphsOut: &colorGlyphs
+    )
+    return (instances, colorGlyphs)
+  }
+
+  /// Convenience helper laying out and emitting monochrome instances + collected color glyphs.
+  public mutating func emitInstancesWithColorGlyphs(
+    text: String,
+    spans: [TextSpan] = [],
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    maxWidth: Float? = nil,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0
+  ) -> (instances: [GPUInstance], colorGlyphs: [ColorGlyphQuadPlacement]) {
+    let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
+    return emitInstancesWithColorGlyphs(
+      for: laidOut,
+      style: style,
+      origin: origin,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale
+    )
   }
 
   /// Convenience helper laying out and emitting `GPUInstance` records in one call.
@@ -96,6 +135,33 @@ extension TextSystem {
     clip: SIMD4<Float> = GPUInstance.noClip,
     deviceScale: Float = 1.0
   ) -> [GPUInstance] {
+    emitInstances(
+      text: text,
+      spans: spans,
+      style: style,
+      origin: origin,
+      maxWidth: maxWidth,
+      mode: mode,
+      outlineIndexMode: outlineIndexMode,
+      clip: clip,
+      deviceScale: deviceScale,
+      colorGlyphSink: nil
+    )
+  }
+
+  /// Convenience helper laying out and emitting `GPUInstance` records with inline `colorGlyphSink`.
+  public mutating func emitInstances(
+    text: String,
+    spans: [TextSpan] = [],
+    style: TextStyle = TextStyle(),
+    origin: SIMD2<Float> = .zero,
+    maxWidth: Float? = nil,
+    mode: GlyphRenderMode = .atlasR8,
+    outlineIndexMode: OutlineIndexMode = .referenceStoreIndex,
+    clip: SIMD4<Float> = GPUInstance.noClip,
+    deviceScale: Float = 1.0,
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?
+  ) -> [GPUInstance] {
     let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
     return emitInstances(
       for: laidOut,
@@ -104,8 +170,130 @@ extension TextSystem {
       mode: mode,
       outlineIndexMode: outlineIndexMode,
       clip: clip,
-      deviceScale: deviceScale
+      deviceScale: deviceScale,
+      colorGlyphSink: colorGlyphSink
     )
+  }
+}
+
+extension TextSystem {
+  private mutating func emitInstancesInternal(
+    for layout: TextLayout,
+    style: TextStyle,
+    origin: SIMD2<Float>,
+    mode: GlyphRenderMode,
+    outlineIndexMode: OutlineIndexMode,
+    clip: SIMD4<Float>,
+    deviceScale: Float,
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?,
+    collectColorGlyphs: Bool,
+    colorGlyphsOut: inout [ColorGlyphQuadPlacement]
+  ) -> [GPUInstance] {
+    guard origin.x.isFinite && origin.y.isFinite && deviceScale.isFinite && deviceScale > 0.0 else {
+      return []
+    }
+    let defaultFace = resolveFontCached(for: style)
+    let z = max(deviceScale, 0.25)
+    var instances: [GPUInstance] = []
+    let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
+    instances.reserveCapacity(estimatedGlyphs)
+
+    for line in layout.lines {
+      for glyph in line.glyphs {
+        guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
+          glyph.x.isFinite && glyph.baselineY.isFinite
+        else {
+          continue
+        }
+        let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
+        let penX = origin.x + glyph.x * z
+        let baseY = origin.y + glyph.baselineY * z
+        guard penX.isFinite && baseY.isFinite else { continue }
+
+        var emittedColor = false
+        if face.hasColorGlyphs && (colorGlyphSink != nil || collectColorGlyphs),
+          let placement = makeColorGlyphPlacement(
+            face: face, glyph: glyph, penX: penX, baselineY: baseY, deviceScale: z, clip: clip
+          )
+        {
+          if collectColorGlyphs {
+            colorGlyphsOut.append(placement)
+            emittedColor = true
+          } else if let sink = colorGlyphSink, let inst = sink(placement) {
+            instances.append(inst)
+            emittedColor = true
+          }
+        }
+
+        if !emittedColor {
+          let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
+          let outlineRecord = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
+          let scale = face.metrics.scale(forFontSize: glyph.fontSize)
+          if scale.isFinite && scale > 0.0,
+            let rec = outlineRecord, rec.recordIndex >= 0 && !rec.bounds.isEmpty,
+            let inst = emitGlyphInstance(
+              face: face, glyph: glyph, record: rec, penX: penX, baselineY: baseY,
+              scale: scale, skew: skew, deviceScale: z, mode: mode,
+              outlineIndexMode: outlineIndexMode, clip: clip
+            )
+          {
+            instances.append(inst)
+          }
+        }
+        appendDecorations(
+          for: glyph, face: face, penX: penX, baselineY: baseY,
+          deviceScale: z, clip: clip, into: &instances
+        )
+      }
+    }
+    return instances
+  }
+
+  private func makeColorGlyphPlacement(
+    face: any FontFace,
+    glyph: PositionedGlyph,
+    penX: Float,
+    baselineY: Float,
+    deviceScale z: Float,
+    clip: SIMD4<Float>
+  ) -> ColorGlyphQuadPlacement? {
+    let pixelSize = glyph.fontSize * z
+    guard pixelSize.isFinite && pixelSize > 0.0,
+      let bitmap = face.colorGlyph(
+        for: glyph.glyphID, pixelSize: pixelSize, foregroundColor: glyph.color
+      )
+    else {
+      return nil
+    }
+    let rect = SIMD4<Float>(
+      penX + bitmap.bearingX,
+      baselineY - bitmap.bearingY,
+      bitmap.displayWidth,
+      bitmap.displayHeight
+    )
+    guard rect.x.isFinite && rect.y.isFinite && rect.z.isFinite && rect.w.isFinite,
+      rect.z > 0.0 && rect.w > 0.0
+    else {
+      return nil
+    }
+    return ColorGlyphQuadPlacement(rect: rect, clip: clip, bitmap: bitmap)
+  }
+
+  private mutating func resolveGlyphFace(
+    glyph: PositionedGlyph,
+    style: TextStyle,
+    defaultFace: any FontFace
+  ) -> any FontFace {
+    if glyph.faceID != 0, let exact = fontFace(forID: glyph.faceID) {
+      return exact
+    }
+    if glyph.weight != style.weight || glyph.fontStyle != style.style {
+      var spanStyle = style
+      spanStyle.weight = glyph.weight
+      spanStyle.style = glyph.fontStyle
+      return resolveFontCached(for: spanStyle)
+    }
+    return defaultFace
   }
 
   /// Installs current R8 glyph pages and Windfoil outline store onto a `SerenaRefBackend`.
@@ -213,9 +401,7 @@ extension TextSystem {
           )
         }
       }
-      // Glyph exceeded R8 atlas page dimensions -> fall back seamlessly to Windfoil outline!
     }
-
     return emitWindfoilOutlineInstance(
       glyph: glyph,
       record: record,

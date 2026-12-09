@@ -13,6 +13,9 @@ public enum SFNTError: Error, Sendable, Equatable {
   case invalidLocaTable
   case invalidGlyphData(glyphID: UInt32)
   case compoundRecursionLimitExceeded
+  case invalidCollectionHeader
+  case invalidFaceIndex(Int)
+  case invalidCFFData
 }
 
 /// Table record entry from the SFNT table directory.
@@ -52,6 +55,13 @@ extension Span where Element == UInt8 {
     Int16(bitPattern: try readUInt16(at: offset))
   }
 
+  func readUInt24(at offset: Int) throws(SFNTError) -> UInt32 {
+    try checkRange(offset: offset, length: 3)
+    return (UInt32(self[offset]) << 16)
+      | (UInt32(self[offset + 1]) << 8)
+      | UInt32(self[offset + 2])
+  }
+
   func readUInt32(at offset: Int) throws(SFNTError) -> UInt32 {
     try checkRange(offset: offset, length: 4)
     return (UInt32(self[offset]) << 24)
@@ -60,335 +70,100 @@ extension Span where Element == UInt8 {
       | UInt32(self[offset + 3])
   }
 
+  func readInt32(at offset: Int) throws(SFNTError) -> Int32 {
+    Int32(bitPattern: try readUInt32(at: offset))
+  }
+
+  func readFixed(at offset: Int) throws(SFNTError) -> Float {
+    Float(try readInt32(at: offset)) / 65_536.0
+  }
+
+  func readF2Dot14(at offset: Int) throws(SFNTError) -> Float {
+    Float(try readInt16(at: offset)) / 16_384.0
+  }
+
+  @safe
   func copyBytes(at offset: Int, length: Int) throws(SFNTError) -> [UInt8] {
     try checkRange(offset: offset, length: length)
-    var out: [UInt8] = []
-    out.reserveCapacity(length)
-    for idx in offset..<(offset + length) {
-      out.append(self[idx])
-    }
-    return out
-  }
-}
-
-/// Encoded Unicode character-to-glyph map extracted from an SFNT `cmap` table.
-enum SFNTCmap: Sendable, Equatable {
-  struct Format4Segment: Sendable, Equatable {
-    let startCode: UInt16
-    let endCode: UInt16
-    let idDelta: Int16
-    let idRangeOffset: UInt16
-    let rangeOffsetWordIndex: Int
-  }
-
-  struct Format12Group: Sendable, Equatable {
-    let startCharCode: UInt32
-    let endCharCode: UInt32
-    let startGlyphID: UInt32
-  }
-
-  case format4(segments: [Format4Segment], glyphIDArray: [UInt16], segCount: Int)
-  case format12(groups: [Format12Group])
-
-  func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
-    let cp = scalar.value
-    switch self {
-    case .format4(let segments, let glyphIDArray, let segCount):
-      guard cp <= 0xFFFF else { return 0 }
-      let code = UInt16(cp)
-      return lookupFormat4(
-        code: code, segments: segments, glyphIDArray: glyphIDArray, segCount: segCount
-      )
-    case .format12(let groups):
-      return lookupFormat12(code: cp, groups: groups)
-    }
-  }
-
-  private func lookupFormat4(
-    code: UInt16,
-    segments: [Format4Segment],
-    glyphIDArray: [UInt16],
-    segCount: Int
-  ) -> UInt32 {
-    var lo = 0
-    var hi = segments.count
-    while lo < hi {
-      let mid = lo + (hi - lo) / 2
-      if segments[mid].endCode < code {
-        lo = mid + 1
-      } else {
-        hi = mid
-      }
-    }
-    guard lo < segments.count else { return 0 }
-    let seg = segments[lo]
-    guard code >= seg.startCode else { return 0 }
-    if seg.idRangeOffset == 0 {
-      let mapped = Int(code) &+ Int(seg.idDelta)
-      return UInt32(UInt16(truncatingIfNeeded: mapped))
-    }
-    let wordOffset =
-      Int(seg.idRangeOffset / 2) + Int(code - seg.startCode) - (segCount - seg.rangeOffsetWordIndex)
-    guard wordOffset >= 0 && wordOffset < glyphIDArray.count else { return 0 }
-    let rawGID = glyphIDArray[wordOffset]
-    if rawGID == 0 { return 0 }
-    return UInt32(UInt16(truncatingIfNeeded: Int(rawGID) &+ Int(seg.idDelta)))
-  }
-
-  private func lookupFormat12(code: UInt32, groups: [Format12Group]) -> UInt32 {
-    var lo = 0
-    var hi = groups.count
-    while lo < hi {
-      let mid = lo + (hi - lo) / 2
-      if groups[mid].endCharCode < code {
-        lo = mid + 1
-      } else {
-        hi = mid
-      }
-    }
-    guard lo < groups.count else { return 0 }
-    let group = groups[lo]
-    guard code >= group.startCharCode else { return 0 }
-    return group.startGlyphID &+ (code - group.startCharCode)
-  }
-}
-
-/// Process-lifetime read-only font blob backed by embedded static `rodata` bytes.
-@safe
-internal struct StaticFontBlob: @unchecked Sendable {
-  private let baseAddress: UnsafePointer<UInt8>
-  let count: Int
-
-  @unsafe
-  init(baseAddress: UnsafePointer<UInt8>, count: Int) {
-    unsafe self.baseAddress = unsafe baseAddress
-    self.count = count
-  }
-
-  func withSpan<R, E: Error>(_ body: (Span<UInt8>) throws(E) -> R) throws(E) -> R {
-    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
-    let span = unsafe Span<UInt8>(_unsafeElements: buffer)
-    return try body(span)
-  }
-
-  func copyBytes() -> [UInt8] {
-    guard count > 0 else { return [] }
-    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
-    return unsafe Array(buffer)
-  }
-}
-
-/// Backing storage for raw SFNT bytes, avoiding startup heap copies for static embedded fonts.
-internal enum RawFontBacking: Sendable {
-  case none
-  case owned([UInt8])
-  case staticRodata(StaticFontBlob)
-
-  var isEmpty: Bool {
-    switch self {
-    case .none: return true
-    case .owned(let bytes): return bytes.isEmpty
-    case .staticRodata(let blob): return blob.count == 0
-    }
-  }
-
-  var materializedBytes: [UInt8]? {
-    switch self {
-    case .none: return nil
-    case .owned(let bytes): return bytes.isEmpty ? nil : bytes
-    case .staticRodata(let blob): return blob.count > 0 ? blob.copyBytes() : nil
-    }
-  }
-
-  func withSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
-    switch self {
-    case .none:
-      return nil
-    case .owned(let bytes):
-      guard !bytes.isEmpty else { return nil }
-      return body(bytes.span)
-    case .staticRodata(let blob):
-      guard blob.count > 0 else { return nil }
-      return blob.withSpan(body)
+    guard length > 0 else { return [] }
+    return withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return [] }
+      let ptr = unsafe base.advanced(by: offset).assumingMemoryBound(to: UInt8.self)
+      return unsafe Array(UnsafeBufferPointer(start: ptr, count: length))
     }
   }
 }
 
-/// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face implementing `FontFace`.
-public struct SFNTFontFace: FontFace, Sendable {
-  public let familyName: String
-  public let styleName: String
-  public let faceID: UInt64
-  public let weight: FontWeight
-  public let fontStyle: FontStyle
-  public let metrics: FontMetrics
-  public let glyphCount: Int
-
-  let cmap: SFNTCmap
-  let advances: [UInt16]
-  let leftSideBearings: [Int16]
-  let kerningPairs: [UInt32: Int16]
-  let locaOffsets: [Int]
-  let glyfData: [UInt8]
-  let rawFontBacking: RawFontBacking
-
-  public var rawFontBytes: [UInt8]? {
-    rawFontBacking.materializedBytes
-  }
-
-  public var hasRawFontData: Bool {
-    !rawFontBacking.isEmpty
-  }
-
-  public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
-    rawFontBacking.withSpan(body)
-  }
-
-  internal func attachingStaticRodata(_ blob: StaticFontBlob) -> SFNTFontFace {
-    SFNTFontFace(
-      familyName: familyName,
-      styleName: styleName,
-      faceID: faceID,
-      weight: weight,
-      fontStyle: fontStyle,
-      metrics: metrics,
-      glyphCount: glyphCount,
-      cmap: cmap,
-      advances: advances,
-      leftSideBearings: leftSideBearings,
-      kerningPairs: kerningPairs,
-      locaOffsets: locaOffsets,
-      glyfData: glyfData,
-      rawFontBacking: .staticRodata(blob)
-    )
-  }
-
-  public func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
-    let gid = cmap.glyphID(for: scalar)
-    return Int(gid) < glyphCount ? gid : 0
-  }
-
-  public func advanceWidth(for glyphID: UInt32) -> Float {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < advances.count else { return 0 }
-    return Float(advances[idx])
-  }
-
-  public func leftSideBearing(for glyphID: UInt32) -> Float {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < leftSideBearings.count else { return 0 }
-    return Float(leftSideBearings[idx])
-  }
-
-  public func kerning(left: UInt32, right: UInt32) -> Float {
-    guard left <= 0xFFFF && right <= 0xFFFF else { return 0 }
-    let key = (left << 16) | right
-    return Float(kerningPairs[key] ?? 0)
-  }
-
-  public func outline(for glyphID: UInt32) -> GlyphOutline? {
-    let idx = Int(glyphID)
-    guard idx >= 0 && idx < glyphCount else { return nil }
-    guard idx + 1 < locaOffsets.count else {
-      return GlyphOutline(
-        glyphID: glyphID, contours: [],
-        advanceWidth: advanceWidth(for: glyphID),
-        leftSideBearing: leftSideBearing(for: glyphID)
-      )
-    }
-    let decoded = try? SFNTGlyphDecoder.decodeGlyph(
-      glyphID: glyphID,
-      glyfBytes: glyfData.span,
-      locaOffsets: locaOffsets,
-      depth: 0
-    )
-    guard let contours = decoded else { return nil }
-    return GlyphOutline(
-      glyphID: glyphID,
-      contours: contours,
-      advanceWidth: advanceWidth(for: glyphID),
-      leftSideBearing: leftSideBearing(for: glyphID)
-    )
-  }
-}
-
-/// Pure-Swift binary TrueType/OpenType (`sfnt`) parser reading from `RawSpan` or `[UInt8]`.
+/// Pure-Swift binary TrueType/OpenType (`sfnt` / `ttcf`) parser reading `RawSpan` or `[UInt8]`.
 public enum SFNTParser {
-  private static let tagHead: UInt32 = 0x6865_6164
-  private static let tagMaxp: UInt32 = 0x6D61_7870
-  private static let tagHhea: UInt32 = 0x6868_6561
-  private static let tagHmtx: UInt32 = 0x686D_7478
-  private static let tagCmap: UInt32 = 0x636D_6170
-  private static let tagLoca: UInt32 = 0x6C6F_6361
-  private static let tagGlyf: UInt32 = 0x676C_7966
-  private static let tagKern: UInt32 = 0x6B65_726E
-  private static let tagName: UInt32 = 0x6E61_6D65
-  private static let tagOS2: UInt32 = 0x4F53_2F32
-  private static let tagPost: UInt32 = 0x706F_7374
+  static let tagHead: UInt32 = 0x6865_6164
+  static let tagMaxp: UInt32 = 0x6D61_7870
+  static let tagHhea: UInt32 = 0x6868_6561
+  static let tagHmtx: UInt32 = 0x686D_7478
+  static let tagCmap: UInt32 = 0x636D_6170
+  static let tagLoca: UInt32 = 0x6C6F_6361
+  static let tagGlyf: UInt32 = 0x676C_7966
+  static let tagKern: UInt32 = 0x6B65_726E
+  static let tagName: UInt32 = 0x6E61_6D65
+  static let tagOS2: UInt32 = 0x4F53_2F32
+  static let tagPost: UInt32 = 0x706F_7374
+  static let tagCFF: UInt32 = 0x4346_4620
+  static let tagCFF2: UInt32 = 0x4346_4632
+  static let tagFvar: UInt32 = 0x6676_6172
+  static let tagAvar: UInt32 = 0x6176_6172
+  static let tagGvar: UInt32 = 0x6776_6172
+  static let tagHVAR: UInt32 = 0x4856_4152
+  static let tagSbix: UInt32 = 0x7362_6978
+  static let tagCBLC: UInt32 = 0x4342_4C43
+  static let tagCBDT: UInt32 = 0x4342_4454
+  static let tagCOLR: UInt32 = 0x434F_4C52
+  static let tagCPAL: UInt32 = 0x4350_414C
 
-  /// Parses an SFNT binary font directly from a `RawSpan` without copying the full font buffer.
+  /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection directly from a `RawSpan`.
   @safe
   public static func parse(_ rawBytes: RawSpan) throws(SFNTError) -> SFNTFontFace {
-    try rawBytes.withUnsafeBytes { rawBuffer throws(SFNTError) in
-      let span = unsafe Span<UInt8>(_unsafeBytes: rawBuffer)
-      return try parse(span, rawFontBacking: .none)
-    }
+    try parseFace(rawBytes, index: 0)
   }
 
-  /// Parses an SFNT binary font from an in-memory `[UInt8]` buffer.
+  /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection from `[UInt8]`.
   public static func parse(_ bytes: [UInt8]) throws(SFNTError) -> SFNTFontFace {
-    try parse(bytes.span, rawFontBacking: bytes.isEmpty ? .none : .owned(bytes))
+    try parseFace(bytes, index: 0)
   }
 
-  /// Parses an SFNT binary font directly from a `Span<UInt8>` without copying the full font buffer.
+  /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection from `Span<UInt8>`.
   public static func parse(_ bytes: Span<UInt8>) throws(SFNTError) -> SFNTFontFace {
-    try parse(bytes, rawFontBacking: .none)
+    try parseFace(bytes, index: 0)
   }
 
-  private static func parse(
+  static func parseSingleFace(
     _ bytes: Span<UInt8>,
+    directoryOffset: Int,
+    faceIndex: Int,
     rawFontBacking: RawFontBacking
   ) throws(SFNTError) -> SFNTFontFace {
-    let reader = bytes
-    let tables = try parseDirectory(reader)
-    let head = try parseHead(reader, table: requireTable(tables, tag: tagHead, name: "head"))
-    let numGlyphs = try parseMaxp(reader, table: requireTable(tables, tag: tagMaxp, name: "maxp"))
+    let tables = try parseDirectory(bytes, directoryOffset: directoryOffset)
+    let head = try parseHead(bytes, table: requireTable(tables, tag: tagHead, name: "head"))
+    let numGlyphs = try parseMaxp(bytes, table: requireTable(tables, tag: tagMaxp, name: "maxp"))
     let hhea = try parseHhea(
-      reader, table: requireTable(tables, tag: tagHhea, name: "hhea"), numGlyphs: numGlyphs
+      bytes, table: requireTable(tables, tag: tagHhea, name: "hhea"), numGlyphs: numGlyphs
     )
     let (advances, lsbs) = try parseHmtx(
-      reader, table: requireTable(tables, tag: tagHmtx, name: "hmtx"),
+      bytes, table: requireTable(tables, tag: tagHmtx, name: "hmtx"),
       numHMetrics: hhea.numHMetrics, numGlyphs: numGlyphs
     )
-    let cmap = try parseCmap(reader, table: requireTable(tables, tag: tagCmap, name: "cmap"))
+    let cmap = try parseCmap(bytes, table: requireTable(tables, tag: tagCmap, name: "cmap"))
 
-    let locaOffsets: [Int]
-    let glyfData: [UInt8]
-    if let locaTable = tables[tagLoca], let glyfTable = tables[tagGlyf] {
-      locaOffsets = try SFNTGlyphDecoder.parseLoca(
-        reader: reader, table: locaTable, numGlyphs: numGlyphs,
-        longFormat: head.indexToLocFormat == 1, glyfLength: glyfTable.length
-      )
-      glyfData = try reader.copyBytes(at: glyfTable.offset, length: glyfTable.length)
-    } else {
-      locaOffsets = []
-      glyfData = []
-    }
+    let (locaOffsets, glyfData) = try parseTrueTypeOutlines(
+      bytes, tables: tables, indexToLocFormat: head.indexToLocFormat, numGlyphs: numGlyphs
+    )
+    let cffTable = try parseCFFOutlines(bytes, tables: tables)
+    let variations = parseVariations(bytes, tables: tables, numGlyphs: numGlyphs)
+    let colorTables = parseColorTables(bytes, tables: tables, numGlyphs: numGlyphs)
 
-    let kernPairs =
-      if let kernTable = tables[tagKern] {
-        (try? parseKern(reader, table: kernTable)) ?? [:]
-      } else {
-        [UInt32: Int16]()
-      }
-    let names =
-      if let nameTable = tables[tagName] {
-        (try? parseName(reader, table: nameTable)) ?? ("SFNTFont", "Regular")
-      } else {
-        ("SFNTFont", "Regular")
-      }
-    let os2Info = tables[tagOS2].flatMap { try? parseOS2(reader, table: $0) }
-    let postInfo = tables[tagPost].flatMap { try? parsePost(reader, table: $0) }
+    let kernPairs = tables[tagKern].flatMap { try? parseKern(bytes, table: $0) } ?? [:]
+    let names = tables[tagName].flatMap { try? parseName(bytes, table: $0) } ?? .fallback
+    let os2Info = tables[tagOS2].flatMap { try? parseOS2(bytes, table: $0) }
+    let postInfo = tables[tagPost].flatMap { try? parsePost(bytes, table: $0) }
 
     let metrics = FontMetrics(
       unitsPerEm: head.unitsPerEm,
@@ -401,40 +176,135 @@ public enum SFNTParser {
       underlineThickness: postInfo?.underlineThickness ?? 50,
       isMonospace: (postInfo?.isFixedPitch ?? false) || isMonospaceAdvances(advances)
     )
+    let baseID = hashBytes(bytes, faceIndex: faceIndex)
+    let resolvedStyle = names.resolvedStyleName
     return SFNTFontFace(
-      familyName: names.0,
-      styleName: names.1,
-      faceID: hashBytes(bytes),
-      weight: os2Info?.weight ?? inferWeight(from: names.1),
-      fontStyle: inferStyle(from: names.1),
+      familyName: names.resolvedFamilyName,
+      styleName: resolvedStyle,
+      faceID: baseID,
+      faceIndex: faceIndex,
+      weight: os2Info?.weight ?? inferWeight(from: resolvedStyle),
+      fontStyle: inferStyle(
+        from: resolvedStyle,
+        os2Selection: os2Info?.fsSelection ?? 0,
+        macStyle: head.macStyle
+      ),
       metrics: metrics,
       glyphCount: numGlyphs,
+      normalizedVariationCoords: [],
+      baseFaceID: baseID,
       cmap: cmap,
       advances: advances,
       leftSideBearings: lsbs,
       kerningPairs: kernPairs,
       locaOffsets: locaOffsets,
       glyfData: glyfData,
+      cffTable: cffTable,
+      variations: variations,
+      colorTables: colorTables,
       rawFontBacking: rawFontBacking
     )
   }
 
-  private static func parseDirectory(_ r: SFNTReader) throws(SFNTError) -> [UInt32: SFNTTableRecord]
-  {
-    try r.checkRange(offset: 0, length: 12)
-    let sfntVersion = try r.readUInt32(at: 0)
-    let validVersion =
-      sfntVersion == 0x0001_0000 || sfntVersion == 0x7472_7565 || sfntVersion == 0x4F54_544F
-      || sfntVersion == 0x7479_7031
-    guard validVersion else { throw SFNTError.invalidSignature(sfntVersion) }
-    let numTables = Int(try r.readUInt16(at: 4))
+  private static func parseTrueTypeOutlines(
+    _ r: SFNTReader,
+    tables: [UInt32: SFNTTableRecord],
+    indexToLocFormat: Int16,
+    numGlyphs: Int
+  ) throws(SFNTError) -> ([Int], [UInt8]) {
+    guard let locaTable = tables[tagLoca], let glyfTable = tables[tagGlyf] else {
+      return ([], [])
+    }
+    guard indexToLocFormat == 0 || indexToLocFormat == 1 else {
+      throw SFNTError.invalidIndexToLocFormat(indexToLocFormat)
+    }
+    let loca = try SFNTGlyphDecoder.parseLoca(
+      reader: r, table: locaTable, numGlyphs: numGlyphs,
+      longFormat: indexToLocFormat == 1, glyfLength: glyfTable.length
+    )
+    let glyf = try r.copyBytes(at: glyfTable.offset, length: glyfTable.length)
+    return (loca, glyf)
+  }
+
+  private static func parseCFFOutlines(
+    _ r: SFNTReader,
+    tables: [UInt32: SFNTTableRecord]
+  ) throws(SFNTError) -> SFNTCFFTable? {
+    if let cff2 = tables[tagCFF2] {
+      return try SFNTCFFTable.parse(r, table: cff2, isCFF2: true)
+    }
+    if let cff = tables[tagCFF] {
+      return try SFNTCFFTable.parse(r, table: cff, isCFF2: false)
+    }
+    return nil
+  }
+
+  private static func parseVariations(
+    _ r: SFNTReader,
+    tables: [UInt32: SFNTTableRecord],
+    numGlyphs: Int
+  ) -> SFNTVariationTables? {
+    guard let fvarTable = tables[tagFvar],
+      let fvar = SFNTVariationTables.parseFvar(r, table: fvarTable)
+    else {
+      return nil
+    }
+    let avarMaps =
+      tables[tagAvar].map {
+        SFNTVariationTables.parseAvar(r, table: $0, axisCount: fvar.axes.count)
+      } ?? []
+    let hvar = tables[tagHVAR].flatMap { SFNTHVarTable.parse(r, table: $0) }
+    let gvar = tables[tagGvar].flatMap {
+      SFNTGVarTable.parse(r, table: $0, expectedGlyphCount: numGlyphs)
+    }
+    return SFNTVariationTables(
+      axes: fvar.axes,
+      namedInstances: fvar.instances,
+      avarMaps: avarMaps,
+      hvar: hvar,
+      gvar: gvar
+    )
+  }
+
+  private static func parseColorTables(
+    _ r: SFNTReader,
+    tables: [UInt32: SFNTTableRecord],
+    numGlyphs: Int
+  ) -> SFNTColorTables? {
+    let sbix = tables[tagSbix].flatMap {
+      SFNTSbixTable.parse(r, table: $0, glyphCount: numGlyphs)
+    }
+    let cbdt: SFNTCBDTTable? =
+      if let cblcRec = tables[tagCBLC], let cbdtRec = tables[tagCBDT] {
+        SFNTCBDTTable.parse(r, cblcTable: cblcRec, cbdtTable: cbdtRec)
+      } else {
+        nil
+      }
+    let colr: SFNTCOLRTable? =
+      if let colrRec = tables[tagCOLR], let cpalRec = tables[tagCPAL] {
+        SFNTCOLRTable.parse(r, colrTable: colrRec, cpalTable: cpalRec)
+      } else {
+        nil
+      }
+    let container = SFNTColorTables(sbix: sbix, cbdt: cbdt, colr: colr)
+    return container.hasAny ? container : nil
+  }
+
+  static func parseDirectory(
+    _ r: SFNTReader,
+    directoryOffset: Int = 0
+  ) throws(SFNTError) -> [UInt32: SFNTTableRecord] {
+    try r.checkRange(offset: directoryOffset, length: 12)
+    let sfntVersion = try r.readUInt32(at: directoryOffset)
+    guard isValidSFNTVersion(sfntVersion) else { throw SFNTError.invalidSignature(sfntVersion) }
+    let numTables = Int(try r.readUInt16(at: directoryOffset + 4))
     guard numTables > 0 else { throw SFNTError.truncatedData }
-    try r.checkRange(offset: 12, length: numTables * 16)
+    try r.checkRange(offset: directoryOffset + 12, length: numTables * 16)
 
     var tables: [UInt32: SFNTTableRecord] = [:]
     tables.reserveCapacity(numTables)
     for i in 0..<numTables {
-      let base = 12 + i * 16
+      let base = directoryOffset + 12 + i * 16
       let tag = try r.readUInt32(at: base)
       let rawOffset = try r.readUInt32(at: base + 8)
       let rawLength = try r.readUInt32(at: base + 12)
@@ -452,7 +322,7 @@ public enum SFNTParser {
     return tables
   }
 
-  private static func requireTable(
+  static func requireTable(
     _ tables: [UInt32: SFNTTableRecord],
     tag: UInt32,
     name: String
@@ -461,20 +331,18 @@ public enum SFNTParser {
     return record
   }
 
-  private static func parseHead(
+  static func parseHead(
     _ r: SFNTReader,
     table: SFNTTableRecord
-  ) throws(SFNTError) -> (unitsPerEm: UInt16, indexToLocFormat: Int16) {
+  ) throws(SFNTError) -> (unitsPerEm: UInt16, indexToLocFormat: Int16, macStyle: UInt16) {
     guard table.length >= 54 else { throw SFNTError.invalidTableBounds("head") }
     let magic = try r.readUInt32(at: table.offset + 12)
     guard magic == 0x5F0F_3CF5 else { throw SFNTError.invalidHeadMagic(magic) }
     let upem = try r.readUInt16(at: table.offset + 18)
     guard upem >= 16 && upem <= 16_384 else { throw SFNTError.invalidUnitsPerEm(upem) }
+    let macStyle = try r.readUInt16(at: table.offset + 44)
     let locFormat = try r.readInt16(at: table.offset + 50)
-    guard locFormat == 0 || locFormat == 1 else {
-      throw SFNTError.invalidIndexToLocFormat(locFormat)
-    }
-    return (upem, locFormat)
+    return (upem, locFormat, macStyle)
   }
 
   private static func parseMaxp(_ r: SFNTReader, table: SFNTTableRecord) throws(SFNTError) -> Int {

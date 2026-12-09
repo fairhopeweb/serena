@@ -228,7 +228,9 @@ extension AppSession {
       contentInsetOrigin: contentInset,
       visual: strippedVisual,
       resolvedImage: resolvedImage,
-      textInstances: emitLocalTextInstances(for: node, rect: absRect, scale: scale),
+      textInstances: emitLocalTextInstances(
+        for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex, into: &builder
+      ),
       canvasTextInstances: canvasMedia.texts,
       canvasResolvedImages: canvasMedia.images,
       clipShapeTextInstances: clipMedia.texts,

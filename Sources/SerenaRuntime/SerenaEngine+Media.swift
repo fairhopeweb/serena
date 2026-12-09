@@ -1,4 +1,5 @@
 import SerenaCore
+import SerenaGPU
 import SerenaImage
 import SerenaLayout
 import SerenaRef
@@ -7,6 +8,7 @@ import SerenaText
 
 extension AppSession {
   internal static let maxImageDimension = 8_192
+  private static let colorGlyphImageDomainHi: UInt64 = 0x434F_4C52_474C_5950
 
   internal func stageCanvasPrimitivesMedia(
     _ primitives: [CanvasPrimitive],
@@ -28,26 +30,11 @@ extension AppSession {
     for idx in primitives.indices {
       switch primitives[idx] {
       case .text(let string, let style, let origin, let maxWidth):
-        guard !string.isEmpty, origin.x.isFinite && origin.y.isFinite else {
-          continue
-        }
-        let wrapWidth: Float?
-        if let mw = maxWidth {
-          guard mw.isFinite && mw > 0.0 else { continue }
-          wrapWidth = mw + 0.01
-        } else {
-          wrapWidth = nil
-        }
-        let emitted = textSystem.emitInstances(
-          text: string,
-          style: style,
-          origin: .zero,
-          maxWidth: wrapWidth,
-          mode: glyphRenderMode,
-          clip: GPUInstance.noClip,
-          deviceScale: scale
-        )
-        if !emitted.isEmpty {
+        if let emitted = stageCanvasTextPrimitive(
+          string: string, style: style, origin: origin, maxWidth: maxWidth,
+          primitiveIndex: idx, payloadIndex: payloadIndex,
+          isClipShape: isClipShape, scale: scale, into: &builder
+        ) {
           texts[idx] = emitted
         }
       case .image(let nodeImage, let rect):
@@ -75,6 +62,43 @@ extension AppSession {
     return (stripped, texts, images)
   }
 
+  private func stageCanvasTextPrimitive(
+    string: String, style: TextStyle, origin: SIMD2<Float>, maxWidth: Float?,
+    primitiveIndex: Int, payloadIndex: Int, isClipShape: Bool, scale: Float,
+    into builder: inout CommitBuilderState
+  ) -> [GPUInstance]? {
+    guard !string.isEmpty, origin.x.isFinite && origin.y.isFinite else { return nil }
+    let wrapWidth: Float?
+    if let mw = maxWidth {
+      guard mw.isFinite && mw > 0.0 else { return nil }
+      wrapWidth = mw + 0.01
+    } else {
+      wrapWidth = nil
+    }
+    var staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)] = []
+    let emitted = textSystem.emitInstances(
+      text: string, style: style, origin: .zero, maxWidth: wrapWidth,
+      mode: glyphRenderMode, clip: GPUInstance.noClip, deviceScale: scale,
+      colorGlyphSink: { placement in
+        guard let item = self.stageColorGlyphInAtlas(placement) else { return nil }
+        staged.append((item.image, item.allocation))
+        return item.instance
+      }
+    )
+    if !staged.isEmpty {
+      _ = recordStagedColorGlyphs(
+        instances: emitted, staged: staged, payloadIndex: payloadIndex,
+        makeTarget: { instIdx in
+          isClipShape
+            ? .clipShapeTextColorGlyph(primitiveIndex: primitiveIndex, instanceIndex: instIdx)
+            : .canvasTextColorGlyph(primitiveIndex: primitiveIndex, instanceIndex: instIdx)
+        },
+        into: &builder
+      )
+    }
+    return emitted.isEmpty ? nil : emitted
+  }
+
   internal func stageNodeImage(
     _ image: NodeImage,
     payloadIndex: Int,
@@ -84,27 +108,7 @@ extension AppSession {
     guard Self.isValidImageFramebuffer(image.framebuffer) else {
       return nil
     }
-    let w = image.framebuffer.width
-    let h = image.framebuffer.height
-    let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
-    let (imageBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
-    let fitsAtlas =
-      !pOverflow && !bOverflow && imageBytes <= imageAtlasMaxBytes
-      && w + 2 <= imageAtlasPageSize && h + 2 <= imageAtlasPageSize
-
-    var allocation: ImageAtlasAllocation?
-    if fitsAtlas {
-      var atlas =
-        imageAtlas.take()
-        ?? ImageAtlas(
-          pageWidth: imageAtlasPageSize,
-          pageHeight: imageAtlasPageSize,
-          maxBytes: imageAtlasMaxBytes
-        )
-      allocation = atlas.insert(key: image.key, framebuffer: image.framebuffer)
-      imageAtlas = consume atlas
-    }
-
+    let allocation = allocateInImageAtlas(image)
     builder.imageRecords.append(
       CommitImageRecord(
         payloadIndex: payloadIndex, target: target, image: image, allocation: allocation)
@@ -125,6 +129,102 @@ extension AppSession {
     )
   }
 
+  private func allocateInImageAtlas(_ image: NodeImage) -> ImageAtlasAllocation? {
+    let w = image.framebuffer.width
+    let h = image.framebuffer.height
+    let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
+    let (imageBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
+    let fitsAtlas =
+      !pOverflow && !bOverflow && imageBytes <= imageAtlasMaxBytes
+      && w + 2 <= imageAtlasPageSize && h + 2 <= imageAtlasPageSize
+    guard fitsAtlas else { return nil }
+    var atlas =
+      imageAtlas.take()
+      ?? ImageAtlas(
+        pageWidth: imageAtlasPageSize,
+        pageHeight: imageAtlasPageSize,
+        maxBytes: imageAtlasMaxBytes
+      )
+    let allocation = atlas.insert(key: image.key, framebuffer: image.framebuffer)
+    imageAtlas = consume atlas
+    return allocation
+  }
+
+  private func stageColorGlyphInAtlas(
+    _ placement: ColorGlyphQuadPlacement
+  ) -> (image: NodeImage, allocation: ImageAtlasAllocation?, instance: GPUInstance)? {
+    let fb = placement.bitmap.framebuffer
+    guard Self.isValidImageFramebuffer(fb) else { return nil }
+    let key = ImageKey(
+      lo: placement.bitmap.cacheKey,
+      hi: Self.colorGlyphImageDomainHi,
+      targetWidth: fb.width,
+      targetHeight: fb.height
+    )
+    let nodeImage = NodeImage(
+      key: key,
+      framebuffer: fb,
+      contentMode: .stretch,
+      tint: nil,
+      nearest: false
+    )
+    let allocation = allocateInImageAtlas(nodeImage)
+    let pageIndex = allocation?.pageIndex ?? 0
+    let uv =
+      allocation.map {
+        SIMD4<Float>(Float($0.x), Float($0.y), Float($0.width), Float($0.height))
+      } ?? SIMD4<Float>(0.0, 0.0, Float(fb.width), Float(fb.height))
+    let inst = GPUInstance.image(
+      rect: placement.rect,
+      uv: uv,
+      pageIndex: pageIndex,
+      radii: .zero,
+      opacity: 1.0,
+      tint: nil,
+      nearest: false,
+      premultiplied: false,
+      clip: placement.clip
+    )
+    return (nodeImage, allocation, inst)
+  }
+
+  private func recordStagedColorGlyphs(
+    instances: [GPUInstance],
+    staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)],
+    payloadIndex: Int,
+    makeTarget: (Int) -> CommitImageTarget,
+    into builder: inout CommitBuilderState
+  ) -> [CachedColorGlyph] {
+    let imageKind = PrimitiveKind.image.shaderValue
+    var cached: [CachedColorGlyph] = []
+    cached.reserveCapacity(staged.count)
+    var stagedIdx = 0
+    for instIdx in instances.indices where instances[instIdx].params.y == imageKind {
+      guard stagedIdx < staged.count else { break }
+      let item = staged[stagedIdx]
+      stagedIdx += 1
+      builder.imageRecords.append(
+        CommitImageRecord(
+          payloadIndex: payloadIndex,
+          target: makeTarget(instIdx),
+          image: item.image,
+          allocation: item.allocation
+        )
+      )
+      cached.append(CachedColorGlyph(instanceIndex: instIdx, image: item.image))
+    }
+    return cached
+  }
+
+  private func currentImageAtlasState() -> (generation: UInt64, evictionCount: Int) {
+    guard let atlas = imageAtlas.take() else { return (0, 0) }
+    let state = (atlas.generation, atlas.evictionCount)
+    imageAtlas = consume atlas
+    return state
+  }
+}
+
+extension AppSession {
   internal func finalizeCommitImages(
     in builder: inout CommitBuilderState,
     forceFullSnapshot: Bool = false
@@ -193,25 +293,9 @@ extension AppSession {
     var standaloneIndexByKey: [ImageKey: Int] = [:]
 
     for record in records {
-      let isLiveInAtlas: Bool
-      if let expected = record.allocation, var unwrapped = atlas.take() {
-        if let live = unwrapped.lookup(key: record.image.key) {
-          isLiveInAtlas =
-            live.pageIndex == expected.pageIndex
-            && live.x == expected.x
-            && live.y == expected.y
-            && live.generation == expected.generation
-        } else {
-          isLiveInAtlas = false
-        }
-        atlas = consume unwrapped
-      } else {
-        isLiveInAtlas = false
-      }
-      if isLiveInAtlas {
+      if isRecordLiveInAtlas(record, atlas: &atlas) {
         continue
       }
-
       let standalonePageIndex: Int
       if let existing = standaloneIndexByKey[record.image.key] {
         standalonePageIndex = existing
@@ -221,27 +305,79 @@ extension AppSession {
         standalonePages.append(record.image.framebuffer)
         standaloneKeys.append(record.image.key)
       }
-      let resolved = ResolvedNodeImage(
-        pageIndex: standalonePageIndex,
-        uvRect: SIMD4(0.0, 0.0, 1.0, 1.0),
-        atlasOriginX: 0,
-        atlasOriginY: 0,
-        imageWidth: record.image.framebuffer.width,
-        imageHeight: record.image.framebuffer.height,
-        contentMode: record.image.contentMode,
-        tint: record.image.tint,
-        nearest: record.image.nearest
+      patchStandaloneTarget(
+        record, standalonePageIndex: standalonePageIndex, nodes: &nodes
       )
-      switch record.target {
-      case .nodeBackground:
-        nodes[record.payloadIndex].resolvedImage = resolved
-      case .canvasPrimitive(let primIndex):
-        nodes[record.payloadIndex].canvasResolvedImages[primIndex] = resolved
-      case .clipShapePrimitive(let primIndex):
-        nodes[record.payloadIndex].clipShapeResolvedImages[primIndex] = resolved
-      }
     }
     return (standalonePages, standaloneKeys)
+  }
+
+  private func isRecordLiveInAtlas(
+    _ record: CommitImageRecord,
+    atlas: inout ImageAtlas?
+  ) -> Bool {
+    guard let expected = record.allocation, var unwrapped = atlas.take() else { return false }
+    let isLive: Bool
+    if let live = unwrapped.lookup(key: record.image.key) {
+      isLive =
+        live.pageIndex == expected.pageIndex
+        && live.x == expected.x
+        && live.y == expected.y
+        && live.generation == expected.generation
+    } else {
+      isLive = false
+    }
+    atlas = consume unwrapped
+    return isLive
+  }
+
+  private func patchStandaloneTarget(
+    _ record: CommitImageRecord,
+    standalonePageIndex: Int,
+    nodes: inout [PresentedNodePayload]
+  ) {
+    let fb = record.image.framebuffer
+    let fullTexelUV = SIMD4<Float>(0.0, 0.0, Float(fb.width), Float(fb.height))
+    let resolved = ResolvedNodeImage(
+      pageIndex: standalonePageIndex,
+      uvRect: SIMD4(0.0, 0.0, 1.0, 1.0),
+      atlasOriginX: 0,
+      atlasOriginY: 0,
+      imageWidth: fb.width,
+      imageHeight: fb.height,
+      contentMode: record.image.contentMode,
+      tint: record.image.tint,
+      nearest: record.image.nearest
+    )
+    switch record.target {
+    case .nodeBackground:
+      nodes[record.payloadIndex].resolvedImage = resolved
+    case .canvasPrimitive(let primIndex):
+      nodes[record.payloadIndex].canvasResolvedImages[primIndex] = resolved
+    case .clipShapePrimitive(let primIndex):
+      nodes[record.payloadIndex].clipShapeResolvedImages[primIndex] = resolved
+    case .textColorGlyph(let instIndex):
+      if instIndex < nodes[record.payloadIndex].textInstances.count {
+        nodes[record.payloadIndex].textInstances[instIndex].params.x = Float(standalonePageIndex)
+        nodes[record.payloadIndex].textInstances[instIndex].uv = fullTexelUV
+      }
+    case .canvasTextColorGlyph(let primIndex, let instIndex):
+      if var list = nodes[record.payloadIndex].canvasTextInstances[primIndex],
+        instIndex < list.count
+      {
+        list[instIndex].params.x = Float(standalonePageIndex)
+        list[instIndex].uv = fullTexelUV
+        nodes[record.payloadIndex].canvasTextInstances[primIndex] = list
+      }
+    case .clipShapeTextColorGlyph(let primIndex, let instIndex):
+      if var list = nodes[record.payloadIndex].clipShapeTextInstances[primIndex],
+        instIndex < list.count
+      {
+        list[instIndex].params.x = Float(standalonePageIndex)
+        list[instIndex].uv = fullTexelUV
+        nodes[record.payloadIndex].clipShapeTextInstances[primIndex] = list
+      }
+    }
   }
 
   private static func isValidImageFramebuffer(_ fb: RGBA8Framebuffer) -> Bool {
@@ -258,7 +394,9 @@ extension AppSession {
   internal func emitLocalTextInstances(
     for node: NodeDescriptor,
     rect: LayoutRect,
-    scale: Float
+    scale: Float,
+    payloadIndex: Int,
+    into builder: inout CommitBuilderState
   ) -> [GPUInstance] {
     guard let (text, textStyle) = node.text else {
       emittedTextCacheByNodeID.removeValue(forKey: node.id)
@@ -274,61 +412,107 @@ extension AppSession {
       + Self.finiteNonNegative(node.style.border.trailing)
     let contentWidth = max(0, rect.width - horizontalInset)
     let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
-    let registryGen = textSystem.registryGeneration
-    let atlasGen = textSystem.atlas.generation
-    let lookupKey = EmittedTextCacheKey(
-      text: text,
-      style: textStyle,
-      spans: node.textSpans,
-      wrapWidthBits: wrapWidth.bitPattern,
-      scaleBits: scale.bitPattern,
-      glyphRenderMode: glyphRenderMode,
-      registryGeneration: registryGen,
-      atlasGeneration: atlasGen
+    let imgStateStart = currentImageAtlasState()
+    let lookupKey = makeEmittedTextCacheKey(
+      text: text, style: textStyle, spans: node.textSpans,
+      wrapWidth: wrapWidth, scale: scale, imgState: imgStateStart
     )
     if let cached = emittedTextCacheByNodeID[node.id], cached.key == lookupKey {
-      return cached.instances
+      return rebindCachedTextInstances(cached, payloadIndex: payloadIndex, into: &builder)
     }
     let startEvictions = textSystem.atlas.evictionCount
-    let emitted: [GPUInstance]
-    if node.textSpans.isEmpty {
-      emitted = textSystem.emitInstances(
-        text: text,
-        style: textStyle,
-        origin: .zero,
-        maxWidth: wrapWidth,
-        mode: glyphRenderMode,
-        clip: GPUInstance.noClip,
-        deviceScale: scale
+    var staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)] = []
+    let emitted = textSystem.emitInstances(
+      text: text,
+      spans: node.textSpans,
+      style: textStyle,
+      origin: .zero,
+      maxWidth: wrapWidth,
+      mode: glyphRenderMode,
+      clip: GPUInstance.noClip,
+      deviceScale: scale,
+      colorGlyphSink: { placement in
+        guard let item = self.stageColorGlyphInAtlas(placement) else { return nil }
+        staged.append((item.image, item.allocation))
+        return item.instance
+      }
+    )
+    let cachedColorGlyphs =
+      staged.isEmpty
+      ? []
+      : recordStagedColorGlyphs(
+        instances: emitted,
+        staged: staged,
+        payloadIndex: payloadIndex,
+        makeTarget: { .textColorGlyph(instanceIndex: $0) },
+        into: &builder
       )
-    } else {
-      emitted = textSystem.emitInstances(
-        text: text,
-        spans: node.textSpans,
-        style: textStyle,
-        origin: .zero,
-        maxWidth: wrapWidth,
-        mode: glyphRenderMode,
-        clip: GPUInstance.noClip,
-        deviceScale: scale
+    let imgStateEnd = currentImageAtlasState()
+    if textSystem.atlas.evictionCount == startEvictions
+      && imgStateEnd.evictionCount == imgStateStart.evictionCount
+    {
+      let storedKey = makeEmittedTextCacheKey(
+        text: text, style: textStyle, spans: node.textSpans,
+        wrapWidth: wrapWidth, scale: scale, imgState: imgStateEnd
       )
-    }
-    if textSystem.atlas.evictionCount == startEvictions {
-      let storedKey = EmittedTextCacheKey(
-        text: text,
-        style: textStyle,
-        spans: node.textSpans,
-        wrapWidthBits: wrapWidth.bitPattern,
-        scaleBits: scale.bitPattern,
-        glyphRenderMode: glyphRenderMode,
-        registryGeneration: textSystem.registryGeneration,
-        atlasGeneration: textSystem.atlas.generation
+      emittedTextCacheByNodeID[node.id] = EmittedTextCacheEntry(
+        key: storedKey, instances: emitted, colorGlyphs: cachedColorGlyphs
       )
-      emittedTextCacheByNodeID[node.id] = EmittedTextCacheEntry(key: storedKey, instances: emitted)
     } else {
       emittedTextCacheByNodeID.removeValue(forKey: node.id)
     }
     return emitted
+  }
+
+  private func makeEmittedTextCacheKey(
+    text: String,
+    style: TextStyle,
+    spans: [TextSpan],
+    wrapWidth: Float,
+    scale: Float,
+    imgState: (generation: UInt64, evictionCount: Int)
+  ) -> EmittedTextCacheKey {
+    EmittedTextCacheKey(
+      text: text,
+      style: style,
+      spans: spans,
+      wrapWidthBits: wrapWidth.bitPattern,
+      scaleBits: scale.bitPattern,
+      glyphRenderMode: glyphRenderMode,
+      registryGeneration: textSystem.registryGeneration,
+      atlasGeneration: textSystem.atlas.generation,
+      imageAtlasGeneration: imgState.generation,
+      imageAtlasEvictionCount: imgState.evictionCount
+    )
+  }
+
+  private func rebindCachedTextInstances(
+    _ cached: EmittedTextCacheEntry,
+    payloadIndex: Int,
+    into builder: inout CommitBuilderState
+  ) -> [GPUInstance] {
+    guard !cached.colorGlyphs.isEmpty else {
+      return cached.instances
+    }
+    var out = cached.instances
+    for cg in cached.colorGlyphs {
+      let alloc = allocateInImageAtlas(cg.image)
+      if let alloc, cg.instanceIndex < out.count {
+        out[cg.instanceIndex].params.x = Float(alloc.pageIndex)
+        out[cg.instanceIndex].uv = SIMD4<Float>(
+          Float(alloc.x), Float(alloc.y), Float(alloc.width), Float(alloc.height)
+        )
+      }
+      builder.imageRecords.append(
+        CommitImageRecord(
+          payloadIndex: payloadIndex,
+          target: .textColorGlyph(instanceIndex: cg.instanceIndex),
+          image: cg.image,
+          allocation: alloc
+        )
+      )
+    }
+    return out
   }
 
   internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {

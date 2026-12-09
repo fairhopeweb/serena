@@ -18,8 +18,7 @@ extension TextSystem {
         userFontStartIndex: userFontStartIndex,
         useBundledFonts: useBundledFonts
       )
-      let weightDiff = abs(Int(face.weight.rawValue) - Int(style.weight.rawValue))
-      let weightBias = (style.weight < .semiBold && face.weight >= .semiBold) ? 1 : 0
+      let (weightDiff, weightBias) = weightDistance(for: face, requested: style.weight)
       let stylePenalty = face.fontStyle == style.style ? 0 : 150
       let score = familyPenalty + weightDiff + weightBias + stylePenalty
       if score <= bestScore {
@@ -27,7 +26,61 @@ extension TextSystem {
         bestFace = face
       }
     }
-    return bestFace
+    return instantiateIfVariable(bestFace, for: style)
+  }
+
+  private static func weightDistance(
+    for face: any FontFace,
+    requested: FontWeight
+  ) -> (diff: Int, bias: Int) {
+    if let sfnt = face as? SFNTFontFace,
+      let wghtAxis = sfnt.variationAxes.first(where: { $0.tag == .weight })
+    {
+      let req = Float(requested.rawValue)
+      let lo = min(wghtAxis.minValue, wghtAxis.maxValue)
+      let hi = max(wghtAxis.minValue, wghtAxis.maxValue)
+      if req >= lo && req <= hi {
+        return (0, 0)
+      }
+      let dist = req < lo ? Int((lo - req).rounded()) : Int((req - hi).rounded())
+      return (dist, 0)
+    }
+    let weightDiff = abs(Int(face.weight.rawValue) - Int(requested.rawValue))
+    let weightBias = (requested < .semiBold && face.weight >= .semiBold) ? 1 : 0
+    return (weightDiff, weightBias)
+  }
+
+  private static func instantiateIfVariable(
+    _ face: any FontFace,
+    for style: TextStyle
+  ) -> any FontFace {
+    guard let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty else {
+      return face
+    }
+    var coords: [FontVariationCoord] = []
+    coords.reserveCapacity(sfnt.variationAxes.count + style.variationCoords.count)
+    for axis in sfnt.variationAxes {
+      switch axis.tag {
+      case .weight:
+        coords.append(FontVariationCoord(tag: .weight, value: Float(style.weight.rawValue)))
+      case .width:
+        if style.fontWidth.isFinite {
+          coords.append(FontVariationCoord(tag: .width, value: style.fontWidth))
+        }
+      case .opticalSize:
+        if style.fontSize.isFinite && style.fontSize > 0.0 {
+          coords.append(FontVariationCoord(tag: .opticalSize, value: style.fontSize))
+        }
+      case .italic:
+        coords.append(
+          FontVariationCoord(tag: .italic, value: style.style == .italic ? 1.0 : 0.0)
+        )
+      default:
+        break
+      }
+    }
+    coords.append(contentsOf: style.variationCoords)
+    return sfnt.instantiated(coords: coords)
   }
 
   static func fallbackChain(

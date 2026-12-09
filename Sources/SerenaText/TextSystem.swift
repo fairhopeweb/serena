@@ -12,6 +12,8 @@ public struct ShapeCacheKey: Sendable, Equatable, Hashable {
   public var fontSizeBits: UInt32
   public var weight: FontWeight
   public var style: FontStyle
+  public var fontWidthBits: UInt32
+  public var variationCoords: [FontVariationCoord]
   public var letterSpacingBits: UInt32
   public var direction: BaseDirection
   public var color: Color
@@ -35,6 +37,8 @@ public struct ShapeCacheKey: Sendable, Equatable, Hashable {
     self.fontSizeBits = style.fontSize.bitPattern
     self.weight = style.weight
     self.style = style.style
+    self.fontWidthBits = style.fontWidth.bitPattern
+    self.variationCoords = style.variationCoords
     self.letterSpacingBits = style.letterSpacing.bitPattern
     self.direction = style.direction
     self.color = style.color
@@ -130,10 +134,14 @@ public struct TextSystem: ~Copyable, Sendable {
     let family: String
     let weight: FontWeight
     let style: FontStyle
+    let fontWidthBits: UInt32
+    let opszBits: UInt32
+    let variationCoords: [FontVariationCoord]
   }
 
   private var fonts: [any FontFace]
   private let userFontStartIndex: Int
+  private var hasVariableFonts = false
   private var fallbackFonts: [any FontFace] = []
   private var facesByID: [UInt64: any FontFace] = [:]
   private var resolvedFontsCache: [FontResolveKey: any FontFace] = [:]
@@ -186,6 +194,9 @@ public struct TextSystem: ~Copyable, Sendable {
   public mutating func registerFont(_ face: any FontFace) {
     fonts.append(face)
     facesByID[face.faceID] = face
+    if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
+      hasVariableFonts = true
+    }
     registryGeneration &+= 1
     invalidateTextCaches()
   }
@@ -195,6 +206,9 @@ public struct TextSystem: ~Copyable, Sendable {
   public mutating func registerFallbackFont(_ face: any FontFace) {
     fallbackFonts.append(face)
     facesByID[face.faceID] = face
+    if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
+      hasVariableFonts = true
+    }
     registryGeneration &+= 1
     invalidateTextCaches()
   }
@@ -231,13 +245,25 @@ public struct TextSystem: ~Copyable, Sendable {
     stats.layoutBytes = 0
   }
 
-  private mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
-    let key = FontResolveKey(family: style.fontFamily, weight: style.weight, style: style.style)
+  internal mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
+    let opszBits: UInt32 =
+      hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
+    let key = FontResolveKey(
+      family: style.fontFamily,
+      weight: style.weight,
+      style: style.style,
+      fontWidthBits: style.fontWidth.bitPattern,
+      opszBits: opszBits,
+      variationCoords: style.variationCoords
+    )
     if let cached = resolvedFontsCache[key] {
       return cached
     }
     let resolved = resolveFont(for: style)
     resolvedFontsCache[key] = resolved
+    if facesByID[resolved.faceID] == nil {
+      facesByID[resolved.faceID] = resolved
+    }
     return resolved
   }
 
@@ -325,6 +351,7 @@ extension TextSystem {
     let snapshotFallbacks = fallbackFonts
     let userStart = userFontStartIndex
     let bundled = useBundledFonts
+    var instantiatedFaces: [any FontFace] = []
     let shaped = TextShaper.shape(
       text: text,
       spans: spans,
@@ -334,12 +361,14 @@ extension TextSystem {
         var spanStyle = style
         spanStyle.weight = weight
         spanStyle.style = fontStyle
-        return Self.resolveFont(
+        let resolved = Self.resolveFont(
           for: spanStyle,
           fonts: snapshotFonts,
           userFontStartIndex: userStart,
           useBundledFonts: bundled
         )
+        instantiatedFaces.append(resolved)
+        return resolved
       },
       fallbackResolver: { weight, _, runFace in
         Self.fallbackChain(
@@ -353,6 +382,9 @@ extension TextSystem {
       },
       backend: shaperBackend
     )
+    for resolved in instantiatedFaces where facesByID[resolved.faceID] == nil {
+      facesByID[resolved.faceID] = resolved
+    }
     insertShape(shaped, forKey: key)
     return shaped
   }

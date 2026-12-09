@@ -1,3 +1,84 @@
+/// Encoded Unicode character-to-glyph map extracted from an SFNT `cmap` table.
+enum SFNTCmap: Sendable, Equatable {
+  struct Format4Segment: Sendable, Equatable {
+    let startCode: UInt16
+    let endCode: UInt16
+    let idDelta: Int16
+    let idRangeOffset: UInt16
+    let rangeOffsetWordIndex: Int
+  }
+
+  struct Format12Group: Sendable, Equatable {
+    let startCharCode: UInt32
+    let endCharCode: UInt32
+    let startGlyphID: UInt32
+  }
+
+  case format4(segments: [Format4Segment], glyphIDArray: [UInt16], segCount: Int)
+  case format12(groups: [Format12Group])
+
+  func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
+    let cp = scalar.value
+    switch self {
+    case .format4(let segments, let glyphIDArray, let segCount):
+      guard cp <= 0xFFFF else { return 0 }
+      return lookupFormat4(
+        code: UInt16(cp), segments: segments, glyphIDArray: glyphIDArray, segCount: segCount
+      )
+    case .format12(let groups):
+      return lookupFormat12(code: cp, groups: groups)
+    }
+  }
+
+  private func lookupFormat4(
+    code: UInt16,
+    segments: [Format4Segment],
+    glyphIDArray: [UInt16],
+    segCount: Int
+  ) -> UInt32 {
+    var lo = 0
+    var hi = segments.count
+    while lo < hi {
+      let mid = lo + (hi - lo) / 2
+      if segments[mid].endCode < code {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    guard lo < segments.count else { return 0 }
+    let seg = segments[lo]
+    guard code >= seg.startCode else { return 0 }
+    if seg.idRangeOffset == 0 {
+      let mapped = Int(code) &+ Int(seg.idDelta)
+      return UInt32(UInt16(truncatingIfNeeded: mapped))
+    }
+    let wordOffset =
+      Int(seg.idRangeOffset / 2) + Int(code - seg.startCode) - (segCount - seg.rangeOffsetWordIndex)
+    guard wordOffset >= 0 && wordOffset < glyphIDArray.count else { return 0 }
+    let rawGID = glyphIDArray[wordOffset]
+    if rawGID == 0 { return 0 }
+    return UInt32(UInt16(truncatingIfNeeded: Int(rawGID) &+ Int(seg.idDelta)))
+  }
+
+  private func lookupFormat12(code: UInt32, groups: [Format12Group]) -> UInt32 {
+    var lo = 0
+    var hi = groups.count
+    while lo < hi {
+      let mid = lo + (hi - lo) / 2
+      if groups[mid].endCharCode < code {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    guard lo < groups.count else { return 0 }
+    let group = groups[lo]
+    guard code >= group.startCharCode else { return 0 }
+    return group.startGlyphID &+ (code - group.startCharCode)
+  }
+}
+
 /// SFNT `cmap` (format 4 & 12), `kern` (format 0), `name`, and metadata helpers.
 extension SFNTParser {
   static func parseCmap(
@@ -149,50 +230,79 @@ extension SFNTParser {
     }
     return pairs
   }
+}
+
+extension SFNTParser {
+  struct SFNTNameInfo: Sendable {
+    let familyName: String
+    let styleName: String
+    let typographicFamilyName: String?
+    let typographicStyleName: String?
+    let postScriptName: String?
+
+    static let fallback = Self(
+      familyName: "SFNTFont",
+      styleName: "Regular",
+      typographicFamilyName: nil,
+      typographicStyleName: nil,
+      postScriptName: nil
+    )
+
+    var resolvedFamilyName: String { typographicFamilyName ?? familyName }
+    var resolvedStyleName: String { typographicStyleName ?? styleName }
+  }
 
   static func parseName(
     _ r: SFNTReader,
     table: SFNTTableRecord
-  ) throws(SFNTError) -> (String, String) {
-    guard table.length >= 6 else { return ("SFNTFont", "Regular") }
+  ) throws(SFNTError) -> SFNTNameInfo {
+    guard table.length >= 6 else { return .fallback }
     let count = Int(try r.readUInt16(at: table.offset + 2))
     let stringOffset = Int(try r.readUInt16(at: table.offset + 4))
     let storageStart = table.offset + stringOffset
-    guard storageStart <= table.end else { return ("SFNTFont", "Regular") }
+    guard storageStart <= table.end else { return .fallback }
 
-    var family: String?
-    var familyScore = 0
-    var subfamily: String?
-    var subfamilyScore = 0
+    var bestByID: [UInt16: (value: String, score: Int)] = [:]
     for i in 0..<count {
       let rec = table.offset + 6 + i * 12
       guard rec + 12 <= table.end else { break }
       let platformID = try r.readUInt16(at: rec)
       let languageID = try r.readUInt16(at: rec + 4)
       let nameID = try r.readUInt16(at: rec + 6)
-      guard nameID == 1 || nameID == 2 else { continue }
+      guard nameID == 1 || nameID == 2 || nameID == 6 || nameID == 16 || nameID == 17 else {
+        continue
+      }
       let len = Int(try r.readUInt16(at: rec + 8))
       let off = Int(try r.readUInt16(at: rec + 10))
-      guard storageStart + off + len <= table.end else { continue }
+      guard len > 0 && storageStart + off + len <= table.end else { continue }
       let decoded = try decodeNameString(
         r, offset: storageStart + off, length: len, platformID: platformID
       )
       guard !decoded.isEmpty else { continue }
       let score = nameRecordScore(platformID: platformID, languageID: languageID)
-      if nameID == 1 && score >= familyScore {
-        family = decoded
-        familyScore = score
-      } else if nameID == 2 && score >= subfamilyScore {
-        subfamily = decoded
-        subfamilyScore = score
+      if let existing = bestByID[nameID], existing.score > score {
+        continue
       }
+      bestByID[nameID] = (decoded, score)
     }
-    return (family ?? "SFNTFont", subfamily ?? "Regular")
+    let rawFamily = bestByID[1]?.value
+    let rawStyle = bestByID[2]?.value
+    let typoFamily = bestByID[16]?.value
+    let typoStyle = bestByID[17]?.value
+    let psName = bestByID[6]?.value
+    return SFNTNameInfo(
+      familyName: rawFamily ?? typoFamily ?? "SFNTFont",
+      styleName: rawStyle ?? typoStyle ?? "Regular",
+      typographicFamilyName: typoFamily,
+      typographicStyleName: typoStyle,
+      postScriptName: psName
+    )
   }
 
   private static func nameRecordScore(platformID: UInt16, languageID: UInt16) -> Int {
-    if platformID == 3 && languageID == 0x0409 { return 4 }
-    if platformID == 0 { return 3 }
+    if platformID == 3 && languageID == 0x0409 { return 5 }
+    if platformID == 0 { return 4 }
+    if platformID == 1 && languageID == 0 { return 3 }
     if platformID == 3 { return 2 }
     return 1
   }
@@ -201,6 +311,7 @@ extension SFNTParser {
     let weight: FontWeight?
     let xHeight: Float
     let capHeight: Float
+    let fsSelection: UInt16
   }
 
   struct SFNTPostInfo: Sendable {
@@ -218,6 +329,8 @@ extension SFNTParser {
     let rawWeight = try r.readUInt16(at: table.offset + 4)
     let weight: FontWeight? =
       (rawWeight >= 100 && rawWeight <= 900) ? FontWeight(rawValue: rawWeight) : nil
+    let fsSelection: UInt16 =
+      table.length >= 64 ? (try r.readUInt16(at: table.offset + 62)) : 0
     var xHeight: Float = 0
     var capHeight: Float = 0
     if version >= 2 && table.length >= 90 {
@@ -226,7 +339,9 @@ extension SFNTParser {
       if sx > 0 { xHeight = Float(sx) }
       if sc > 0 { capHeight = Float(sc) }
     }
-    return SFNTOS2Info(weight: weight, xHeight: xHeight, capHeight: capHeight)
+    return SFNTOS2Info(
+      weight: weight, xHeight: xHeight, capHeight: capHeight, fsSelection: fsSelection
+    )
   }
 
   static func parsePost(
@@ -286,10 +401,16 @@ extension SFNTParser {
     return .regular
   }
 
-  static func inferStyle(from styleName: String) -> FontStyle {
+  static func inferStyle(
+    from styleName: String,
+    os2Selection: UInt16 = 0,
+    macStyle: UInt16 = 0
+  ) -> FontStyle {
     let lower = styleName.lowercased()
+    if lower.contains("oblique") || lower.contains("slant") { return .oblique }
     if lower.contains("italic") { return .italic }
-    if lower.contains("oblique") { return .oblique }
+    if (os2Selection & 0x0200) != 0 { return .oblique }
+    if (os2Selection & 0x0001) != 0 || (macStyle & 0x0002) != 0 { return .italic }
     return .normal
   }
 
@@ -303,7 +424,7 @@ extension SFNTParser {
     return String(decoding: bytes, as: UTF8.self)
   }
 
-  static func hashBytes(_ bytes: Span<UInt8>) -> UInt64 {
+  static func hashBytes(_ bytes: Span<UInt8>, faceIndex: Int = 0) -> UInt64 {
     var hash: UInt64 = 0xCBF2_9CE4_8422_2325
     let stride = max(bytes.count / 256, 1)
     var idx = 0
@@ -313,6 +434,10 @@ extension SFNTParser {
       idx += stride
     }
     hash ^= UInt64(bytes.count)
+    if faceIndex > 0 {
+      hash ^= UInt64(faceIndex) &* 0x9E37_79B9_7F4A_7C15
+      hash &*= 0x0000_0100_0000_01B3
+    }
     return hash == 0 ? 1 : hash
   }
 }

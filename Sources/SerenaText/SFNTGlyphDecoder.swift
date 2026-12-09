@@ -38,7 +38,9 @@ enum SFNTGlyphDecoder {
     glyphID: UInt32,
     glyfBytes: Span<UInt8>,
     locaOffsets: [Int],
-    depth: Int
+    depth: Int,
+    gvar: SFNTGVarTable? = nil,
+    normalizedCoords: [Float] = []
   ) throws(SFNTError) -> [[QuadraticSegment]] {
     var budget = maxCompoundComponents
     return try decodeGlyphBounded(
@@ -46,8 +48,52 @@ enum SFNTGlyphDecoder {
       glyfBytes: glyfBytes,
       locaOffsets: locaOffsets,
       depth: depth,
+      gvar: gvar,
+      normalizedCoords: normalizedCoords,
       remainingComponents: &budget
     )
+  }
+
+  static func glyphPointCount(
+    glyphID: UInt32,
+    glyfBytes: Span<UInt8>,
+    locaOffsets: [Int]
+  ) -> Int {
+    let idx = Int(glyphID)
+    guard idx >= 0 && idx + 1 < locaOffsets.count else { return -1 }
+    let start = locaOffsets[idx]
+    let end = locaOffsets[idx + 1]
+    if start == end { return 0 }
+    guard end - start >= 10 && end <= glyfBytes.count,
+      let contourCount = try? glyfBytes.readInt16(at: start)
+    else {
+      return -1
+    }
+    if contourCount == 0 { return 0 }
+    if contourCount > 0 {
+      let lastEndOff = start + 10 + (Int(contourCount) - 1) * 2
+      guard lastEndOff + 2 <= end, let lastPt = try? glyfBytes.readUInt16(at: lastEndOff) else {
+        return -1
+      }
+      return Int(lastPt) + 1
+    }
+    var pos = start + 10
+    var count = 0
+    while pos + 4 <= end && count < maxCompoundComponents {
+      guard let flags = try? glyfBytes.readUInt16(at: pos) else { return -1 }
+      pos += 4
+      pos += (flags & 0x0001) != 0 ? 4 : 2
+      if (flags & 0x0008) != 0 {
+        pos += 2
+      } else if (flags & 0x0040) != 0 {
+        pos += 4
+      } else if (flags & 0x0080) != 0 {
+        pos += 8
+      }
+      count += 1
+      if (flags & 0x0020) == 0 { break }
+    }
+    return count
   }
 
   static func decodeGlyphBounded(
@@ -55,6 +101,8 @@ enum SFNTGlyphDecoder {
     glyfBytes: Span<UInt8>,
     locaOffsets: [Int],
     depth: Int,
+    gvar: SFNTGVarTable?,
+    normalizedCoords: [Float],
     remainingComponents: inout Int
   ) throws(SFNTError) -> [[QuadraticSegment]] {
     guard depth <= maxCompoundDepth else { throw SFNTError.compoundRecursionLimitExceeded }
@@ -72,12 +120,14 @@ enum SFNTGlyphDecoder {
     let contourCount = try reader.readInt16(at: start)
     if contourCount >= 0 {
       return try decodeSimpleGlyph(
-        reader: reader, start: start, end: end, contourCount: Int(contourCount), glyphID: glyphID
+        reader: reader, start: start, end: end, contourCount: Int(contourCount),
+        glyphID: glyphID, gvar: gvar, normalizedCoords: normalizedCoords
       )
     }
     return try decodeCompoundGlyph(
       reader: reader, glyfBytes: glyfBytes, locaOffsets: locaOffsets,
       start: start, end: end, glyphID: glyphID, depth: depth,
+      gvar: gvar, normalizedCoords: normalizedCoords,
       remainingComponents: &remainingComponents
     )
   }
@@ -87,7 +137,9 @@ enum SFNTGlyphDecoder {
     start: Int,
     end: Int,
     contourCount: Int,
-    glyphID: UInt32
+    glyphID: UInt32,
+    gvar: SFNTGVarTable?,
+    normalizedCoords: [Float]
   ) throws(SFNTError) -> [[QuadraticSegment]] {
     if contourCount == 0 { return [] }
     var pos = start + 10
@@ -112,14 +164,19 @@ enum SFNTGlyphDecoder {
     let flags = try decodeSimpleFlags(
       reader: reader, pos: &pos, end: end, pointCount: pointCount, glyphID: glyphID
     )
-    let xs = try decodeCoordinates(
+    var xs = try decodeCoordinates(
       reader: reader, pos: &pos, end: end, flags: flags,
       shortMask: 0x02, sameOrPositiveMask: 0x10, glyphID: glyphID
     )
-    let ys = try decodeCoordinates(
+    var ys = try decodeCoordinates(
       reader: reader, pos: &pos, end: end, flags: flags,
       shortMask: 0x04, sameOrPositiveMask: 0x20, glyphID: glyphID
     )
+    if let gvar, !normalizedCoords.isEmpty {
+      gvar.applySimpleGlyphDeltas(
+        glyphID: glyphID, xs: &xs, ys: &ys, endPts: endPts, normalizedCoords: normalizedCoords
+      )
+    }
 
     var contours: [[QuadraticSegment]] = []
     contours.reserveCapacity(contourCount)
@@ -271,10 +328,13 @@ extension SFNTGlyphDecoder {
     end: Int,
     glyphID: UInt32,
     depth: Int,
+    gvar: SFNTGVarTable?,
+    normalizedCoords: [Float],
     remainingComponents: inout Int
   ) throws(SFNTError) -> [[QuadraticSegment]] {
     var pos = start + 10
-    var combined: [[QuadraticSegment]] = []
+    var components:
+      [(gid: UInt32, m00: Float, m01: Float, m10: Float, m11: Float, dx: Float, dy: Float)] = []
     var hasMore = true
 
     while hasMore {
@@ -294,21 +354,47 @@ extension SFNTGlyphDecoder {
       let scaleOffset = (flags & 0x0800) != 0 && (flags & 0x1000) == 0
       let dx = scaleOffset ? (m00 * rawDX + m10 * rawDY) : rawDX
       let dy = scaleOffset ? (m01 * rawDX + m11 * rawDY) : rawDY
+      components.append((compGID, m00, m01, m10, m11, dx, dy))
+      hasMore = (flags & 0x0020) != 0
+    }
+
+    let compDeltas = gvar?.compoundComponentDeltas(
+      glyphID: glyphID, componentCount: components.count, normalizedCoords: normalizedCoords
+    )
+    var combined: [[QuadraticSegment]] = []
+    for (idx, comp) in components.enumerated() {
+      let delta: SIMD2<Float> =
+        if let compDeltas, idx < compDeltas.count {
+          compDeltas[idx]
+        } else {
+          .zero
+        }
       let childContours = try decodeGlyphBounded(
-        glyphID: compGID, glyfBytes: glyfBytes, locaOffsets: locaOffsets,
-        depth: depth + 1, remainingComponents: &remainingComponents
+        glyphID: comp.gid, glyfBytes: glyfBytes, locaOffsets: locaOffsets,
+        depth: depth + 1, gvar: gvar, normalizedCoords: normalizedCoords,
+        remainingComponents: &remainingComponents
       )
+      let finalDX = comp.dx + delta.x
+      let finalDY = comp.dy + delta.y
       for contour in childContours {
         let transformed = contour.map { seg in
           QuadraticSegment(
-            p0: transformPoint(seg.p0, m00: m00, m01: m01, m10: m10, m11: m11, dx: dx, dy: dy),
-            p1: transformPoint(seg.p1, m00: m00, m01: m01, m10: m10, m11: m11, dx: dx, dy: dy),
-            p2: transformPoint(seg.p2, m00: m00, m01: m01, m10: m10, m11: m11, dx: dx, dy: dy)
+            p0: transformPoint(
+              seg.p0, m00: comp.m00, m01: comp.m01, m10: comp.m10, m11: comp.m11,
+              dx: finalDX, dy: finalDY
+            ),
+            p1: transformPoint(
+              seg.p1, m00: comp.m00, m01: comp.m01, m10: comp.m10, m11: comp.m11,
+              dx: finalDX, dy: finalDY
+            ),
+            p2: transformPoint(
+              seg.p2, m00: comp.m00, m01: comp.m01, m10: comp.m10, m11: comp.m11,
+              dx: finalDX, dy: finalDY
+            )
           )
         }
         combined.append(transformed)
       }
-      hasMore = (flags & 0x0020) != 0
     }
     return combined
   }

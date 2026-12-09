@@ -76,6 +76,83 @@ public enum OutlineIndexMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hasha
   case packedTexelOffset = 1
 }
 
+/// Four-character OpenType variation axis tag (such as `"wght"`, `"wdth"`, `"opsz"`).
+@frozen
+public struct FontVariationAxisTag: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var rawValue: UInt32
+
+  @inlinable
+  public init(rawValue: UInt32) {
+    self.rawValue = rawValue
+  }
+
+  public init(_ fourCC: String) {
+    var bytes: [UInt8] = [0x20, 0x20, 0x20, 0x20]
+    var idx = 0
+    for b in fourCC.utf8 {
+      guard idx < 4 else { break }
+      bytes[idx] = b
+      idx += 1
+    }
+    self.rawValue =
+      (UInt32(bytes[0]) << 24)
+      | (UInt32(bytes[1]) << 16)
+      | (UInt32(bytes[2]) << 8)
+      | UInt32(bytes[3])
+  }
+
+  public var stringValue: String {
+    let bytes: [UInt8] = [
+      UInt8((rawValue >> 24) & 0xFF),
+      UInt8((rawValue >> 16) & 0xFF),
+      UInt8((rawValue >> 8) & 0xFF),
+      UInt8(rawValue & 0xFF),
+    ]
+    return String(decoding: bytes, as: UTF8.self)
+  }
+
+  @inlinable public static var weight: Self { Self(rawValue: 0x7767_6874) }
+  @inlinable public static var width: Self { Self(rawValue: 0x7764_7468) }
+  @inlinable public static var opticalSize: Self { Self(rawValue: 0x6F70_737A) }
+  @inlinable public static var italic: Self { Self(rawValue: 0x6974_616C) }
+  @inlinable public static var slant: Self { Self(rawValue: 0x736C_6E74) }
+}
+
+/// Design-space variation axis declared in a variable font's `fvar` table.
+@frozen
+public struct FontVariationAxis: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var tag: FontVariationAxisTag
+  public var minValue: Float
+  public var defaultValue: Float
+  public var maxValue: Float
+
+  @inlinable
+  public init(
+    tag: FontVariationAxisTag,
+    minValue: Float,
+    defaultValue: Float,
+    maxValue: Float
+  ) {
+    self.tag = tag
+    self.minValue = minValue
+    self.defaultValue = defaultValue
+    self.maxValue = maxValue
+  }
+}
+
+/// User-space design coordinate targeting a single OpenType variation axis.
+@frozen
+public struct FontVariationCoord: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var tag: FontVariationAxisTag
+  public var value: Float
+
+  @inlinable
+  public init(tag: FontVariationAxisTag, value: Float) {
+    self.tag = tag
+    self.value = value
+  }
+}
+
 /// Paragraph-level typography and layout styling.
 public struct TextStyle: Sendable, Equatable, Hashable {
   public var fontFamily: String
@@ -91,6 +168,8 @@ public struct TextStyle: Sendable, Equatable, Hashable {
   public var underline: Bool
   public var strikethrough: Bool
   public var useKnuthPlass: Bool
+  public var fontWidth: Float
+  public var variationCoords: [FontVariationCoord]
 
   public init(
     fontFamily: String = "SerenaSans",
@@ -105,7 +184,9 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     maxLines: Int? = nil,
     underline: Bool = false,
     strikethrough: Bool = false,
-    useKnuthPlass: Bool = false
+    useKnuthPlass: Bool = false,
+    fontWidth: Float = 100.0,
+    variationCoords: [FontVariationCoord] = []
   ) {
     self.fontFamily = fontFamily
     self.fontSize = fontSize
@@ -120,6 +201,8 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     self.underline = underline
     self.strikethrough = strikethrough
     self.useKnuthPlass = useKnuthPlass
+    self.fontWidth = fontWidth
+    self.variationCoords = variationCoords
   }
 }
 
@@ -322,18 +405,33 @@ public protocol FontFace: Sendable {
   var glyphCount: Int { get }
   var rawFontBytes: [UInt8]? { get }
   var hasRawFontData: Bool { get }
+  var hasColorGlyphs: Bool { get }
 
   func glyphID(for scalar: Unicode.Scalar) -> UInt32
   func advanceWidth(for glyphID: UInt32) -> Float
   func leftSideBearing(for glyphID: UInt32) -> Float
   func kerning(left: UInt32, right: UInt32) -> Float
   func outline(for glyphID: UInt32) -> GlyphOutline?
+  func colorGlyph(
+    for glyphID: UInt32,
+    pixelSize: Float,
+    foregroundColor: Color
+  ) -> ColorGlyphBitmap?
   func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R?
 }
 
 extension FontFace {
   public var rawFontBytes: [UInt8]? { nil }
   public var hasRawFontData: Bool { rawFontBytes.map { !$0.isEmpty } ?? false }
+  public var hasColorGlyphs: Bool { false }
+
+  public func colorGlyph(
+    for glyphID: UInt32,
+    pixelSize: Float,
+    foregroundColor: Color
+  ) -> ColorGlyphBitmap? {
+    nil
+  }
 
   public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
     guard let bytes = rawFontBytes, !bytes.isEmpty else { return nil }

@@ -56,13 +56,13 @@ public struct PresentedNodePayload: Sendable {
   /// Atlas-resolved image placement for `visual.image`, if packed during commit.
   public var resolvedImage: ResolvedNodeImage?
   /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
-  public let textInstances: [GPUInstance]
+  public var textInstances: [GPUInstance]
   /// Pre-emitted local glyph/decoration instances for `.text` in `visual.canvasPrimitives`.
-  public let canvasTextInstances: [Int: [GPUInstance]]
+  public var canvasTextInstances: [Int: [GPUInstance]]
   /// Atlas-resolved image placements for `.image` in `visual.canvasPrimitives`.
   public var canvasResolvedImages: [Int: ResolvedNodeImage]
   /// Pre-emitted local glyph/decoration instances for `.text` in `visual.clipShapePrimitives`.
-  public let clipShapeTextInstances: [Int: [GPUInstance]]
+  public var clipShapeTextInstances: [Int: [GPUInstance]]
   /// Atlas-resolved image placements for `.image` in `visual.clipShapePrimitives`.
   public var clipShapeResolvedImages: [Int: ResolvedNodeImage]
   public let scrollSpec: ScrollSpec?

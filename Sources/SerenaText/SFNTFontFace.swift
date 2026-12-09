@@ -1,0 +1,265 @@
+public import SerenaCore
+
+/// Process-lifetime read-only font blob backed by embedded static `rodata` bytes.
+@safe
+internal struct StaticFontBlob: @unchecked Sendable {
+  private let baseAddress: UnsafePointer<UInt8>
+  let count: Int
+
+  @unsafe
+  init(baseAddress: UnsafePointer<UInt8>, count: Int) {
+    unsafe self.baseAddress = unsafe baseAddress
+    self.count = count
+  }
+
+  func withSpan<R, E: Error>(_ body: (Span<UInt8>) throws(E) -> R) throws(E) -> R {
+    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
+    let span = unsafe Span<UInt8>(_unsafeElements: buffer)
+    return try body(span)
+  }
+
+  func copyBytes() -> [UInt8] {
+    guard count > 0 else { return [] }
+    let buffer = unsafe UnsafeBufferPointer<UInt8>(start: baseAddress, count: count)
+    return unsafe Array(buffer)
+  }
+}
+
+/// Backing storage for raw SFNT bytes, avoiding startup heap copies for static embedded fonts.
+internal enum RawFontBacking: Sendable {
+  case none
+  case owned([UInt8])
+  case staticRodata(StaticFontBlob)
+
+  var isEmpty: Bool {
+    switch self {
+    case .none: return true
+    case .owned(let bytes): return bytes.isEmpty
+    case .staticRodata(let blob): return blob.count == 0
+    }
+  }
+
+  var materializedBytes: [UInt8]? {
+    switch self {
+    case .none: return nil
+    case .owned(let bytes): return bytes.isEmpty ? nil : bytes
+    case .staticRodata(let blob): return blob.count > 0 ? blob.copyBytes() : nil
+    }
+  }
+
+  func withSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+    switch self {
+    case .none:
+      return nil
+    case .owned(let bytes):
+      guard !bytes.isEmpty else { return nil }
+      return body(bytes.span)
+    case .staticRodata(let blob):
+      guard blob.count > 0 else { return nil }
+      return blob.withSpan(body)
+    }
+  }
+}
+
+/// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face implementing `FontFace`.
+public struct SFNTFontFace: FontFace, Sendable {
+  public let familyName: String
+  public let styleName: String
+  public let faceID: UInt64
+  public let faceIndex: Int
+  public let weight: FontWeight
+  public let fontStyle: FontStyle
+  public let metrics: FontMetrics
+  public let glyphCount: Int
+  public let normalizedVariationCoords: [Float]
+
+  let baseFaceID: UInt64
+  let cmap: SFNTCmap
+  let advances: [UInt16]
+  let leftSideBearings: [Int16]
+  let kerningPairs: [UInt32: Int16]
+  let locaOffsets: [Int]
+  let glyfData: [UInt8]
+  let cffTable: SFNTCFFTable?
+  let variations: SFNTVariationTables?
+  let colorTables: SFNTColorTables?
+  let rawFontBacking: RawFontBacking
+
+  public var variationAxes: [FontVariationAxis] {
+    variations?.axes ?? []
+  }
+
+  internal var hasActiveVariations: Bool {
+    normalizedVariationCoords.contains { $0 != 0.0 }
+  }
+
+  public var hasColorGlyphs: Bool {
+    colorTables?.hasAny ?? false
+  }
+
+  public var rawFontBytes: [UInt8]? {
+    rawFontBacking.materializedBytes
+  }
+
+  public var hasRawFontData: Bool {
+    !rawFontBacking.isEmpty
+  }
+
+  public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+    rawFontBacking.withSpan(body)
+  }
+
+  /// Instantiates a variable font face at user-space variation coordinates, reusing parsed tables.
+  public func instantiated(coords: [FontVariationCoord]) -> SFNTFontFace {
+    guard let variations, !variations.axes.isEmpty else { return self }
+    let (norm, resolvedWeight) = variations.normalize(coords: coords)
+    let (instID, isDefault) = SFNTVariationTables.instanceFaceID(
+      baseFaceID: baseFaceID, normalizedCoords: norm
+    )
+    let effectiveNorm = isDefault ? [] : norm
+    return SFNTFontFace(
+      familyName: familyName,
+      styleName: styleName,
+      faceID: instID,
+      faceIndex: faceIndex,
+      weight: resolvedWeight ?? weight,
+      fontStyle: fontStyle,
+      metrics: metrics,
+      glyphCount: glyphCount,
+      normalizedVariationCoords: effectiveNorm,
+      baseFaceID: baseFaceID,
+      cmap: cmap,
+      advances: advances,
+      leftSideBearings: leftSideBearings,
+      kerningPairs: kerningPairs,
+      locaOffsets: locaOffsets,
+      glyfData: glyfData,
+      cffTable: cffTable,
+      variations: variations,
+      colorTables: colorTables,
+      rawFontBacking: rawFontBacking
+    )
+  }
+
+  internal func attachingStaticRodata(_ blob: StaticFontBlob) -> SFNTFontFace {
+    SFNTFontFace(
+      familyName: familyName,
+      styleName: styleName,
+      faceID: faceID,
+      faceIndex: faceIndex,
+      weight: weight,
+      fontStyle: fontStyle,
+      metrics: metrics,
+      glyphCount: glyphCount,
+      normalizedVariationCoords: normalizedVariationCoords,
+      baseFaceID: baseFaceID,
+      cmap: cmap,
+      advances: advances,
+      leftSideBearings: leftSideBearings,
+      kerningPairs: kerningPairs,
+      locaOffsets: locaOffsets,
+      glyfData: glyfData,
+      cffTable: cffTable,
+      variations: variations,
+      colorTables: colorTables,
+      rawFontBacking: .staticRodata(blob)
+    )
+  }
+
+  public func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
+    let gid = cmap.glyphID(for: scalar)
+    return Int(gid) < glyphCount ? gid : 0
+  }
+
+  public func advanceWidth(for glyphID: UInt32) -> Float {
+    let idx = Int(glyphID)
+    guard idx >= 0 && idx < advances.count else { return 0 }
+    var adv = Float(advances[idx])
+    if hasActiveVariations, let variations {
+      if let hvar = variations.hvar {
+        adv += hvar.advanceDelta(for: glyphID, normalizedCoords: normalizedVariationCoords)
+      } else if let gvar = variations.gvar, idx + 1 < locaOffsets.count {
+        let ptCount = SFNTGlyphDecoder.glyphPointCount(
+          glyphID: glyphID, glyfBytes: glyfData.span, locaOffsets: locaOffsets
+        )
+        if ptCount >= 0 {
+          adv += gvar.phantomAdvanceDelta(
+            glyphID: glyphID, pointCount: ptCount, normalizedCoords: normalizedVariationCoords
+          )
+        }
+      }
+    }
+    return adv.isFinite ? max(adv, 0.0) : 0.0
+  }
+
+  public func leftSideBearing(for glyphID: UInt32) -> Float {
+    let idx = Int(glyphID)
+    guard idx >= 0 && idx < leftSideBearings.count else { return 0 }
+    return Float(leftSideBearings[idx])
+  }
+
+  public func kerning(left: UInt32, right: UInt32) -> Float {
+    guard left <= 0xFFFF && right <= 0xFFFF else { return 0 }
+    let key = (left << 16) | right
+    return Float(kerningPairs[key] ?? 0)
+  }
+
+  public func outline(for glyphID: UInt32) -> GlyphOutline? {
+    let idx = Int(glyphID)
+    guard idx >= 0 && idx < glyphCount else { return nil }
+    if let cff = cffTable {
+      guard
+        let contours = cff.decodeGlyph(
+          glyphID: glyphID, normalizedCoords: normalizedVariationCoords
+        )
+      else {
+        return nil
+      }
+      return GlyphOutline(
+        glyphID: glyphID,
+        contours: contours,
+        advanceWidth: advanceWidth(for: glyphID),
+        leftSideBearing: leftSideBearing(for: glyphID)
+      )
+    }
+    guard idx + 1 < locaOffsets.count else {
+      return GlyphOutline(
+        glyphID: glyphID, contours: [],
+        advanceWidth: advanceWidth(for: glyphID),
+        leftSideBearing: leftSideBearing(for: glyphID)
+      )
+    }
+    let activeGVar = hasActiveVariations ? variations?.gvar : nil
+    let decoded = try? SFNTGlyphDecoder.decodeGlyph(
+      glyphID: glyphID,
+      glyfBytes: glyfData.span,
+      locaOffsets: locaOffsets,
+      depth: 0,
+      gvar: activeGVar,
+      normalizedCoords: normalizedVariationCoords
+    )
+    guard let contours = decoded else { return nil }
+    return GlyphOutline(
+      glyphID: glyphID,
+      contours: contours,
+      advanceWidth: advanceWidth(for: glyphID),
+      leftSideBearing: leftSideBearing(for: glyphID)
+    )
+  }
+
+  public func colorGlyph(
+    for glyphID: UInt32,
+    pixelSize: Float,
+    foregroundColor: Color
+  ) -> ColorGlyphBitmap? {
+    guard let colorTables else { return nil }
+    return colorTables.colorGlyph(
+      for: glyphID,
+      pixelSize: pixelSize,
+      foregroundColor: foregroundColor,
+      faceID: faceID,
+      unitsPerEm: metrics.unitsPerEm,
+      outlineProvider: { gid in self.outline(for: gid) }
+    )
+  }
+}

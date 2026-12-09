@@ -34,17 +34,28 @@ internal struct EmittedTextCacheKey: Equatable {
   let glyphRenderMode: GlyphRenderMode
   let registryGeneration: UInt64
   let atlasGeneration: UInt64
+  let imageAtlasGeneration: UInt64
+  let imageAtlasEvictionCount: Int
+}
+
+internal struct CachedColorGlyph {
+  let instanceIndex: Int
+  let image: NodeImage
 }
 
 internal struct EmittedTextCacheEntry {
   let key: EmittedTextCacheKey
   let instances: [GPUInstance]
+  let colorGlyphs: [CachedColorGlyph]
 }
 
 internal enum CommitImageTarget {
   case nodeBackground
   case canvasPrimitive(index: Int)
   case clipShapePrimitive(index: Int)
+  case textColorGlyph(instanceIndex: Int)
+  case canvasTextColorGlyph(primitiveIndex: Int, instanceIndex: Int)
+  case clipShapeTextColorGlyph(primitiveIndex: Int, instanceIndex: Int)
 }
 
 internal struct CommitImageRecord {
@@ -158,6 +169,16 @@ public final class AppSession {
   /// so the next commit re-measures text leaves against the updated font set.
   public func registerFont(_ face: any FontFace) {
     textSystem.registerFont(face)
+    invalidateFontDependentState()
+  }
+
+  /// Registers a fallback font face on the owned `TextSystem` and invalidates retained text state.
+  public func registerFallbackFont(_ face: any FontFace) {
+    textSystem.registerFallbackFont(face)
+    invalidateFontDependentState()
+  }
+
+  private func invalidateFontDependentState() {
     reconcileEpoch &+= 1
     for nodeID in previousTextByNodeID.keys {
       if let layoutID = layoutIDByNodeID[nodeID] {
