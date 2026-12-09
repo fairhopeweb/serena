@@ -241,57 +241,6 @@ public struct Badge: View {
   }
 }
 
-/// Deterministic progress bar clamping `value` cleanly into `0...1`.
-public struct ProgressBar: View {
-  public let value: Float
-  public let height: Float
-  public let tint: Color?
-  public let accessibilityLabel: String
-  public let provenance: SourceProvenance
-  @Environment(\.theme) private var theme
-
-  public init(
-    value: Float,
-    height: Float = 6,
-    tint: Color? = nil,
-    label: String = "Progress",
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.value = value.isFinite ? min(max(value, 0.0), 1.0) : 0.0
-    self.height = height.isFinite ? max(height, 2.0) : 6.0
-    self.tint = tint
-    self.accessibilityLabel = label
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
-
-  /// Progress clamped to `0...1`.
-  public var clampedValue: Float {
-    value
-  }
-
-  public var body: some View {
-    let fillColor = tint ?? theme.palette.accent
-    let pct = Int((value * 100.0).rounded())
-
-    HStack(alignment: .center, spacing: 0) {
-      Box()
-        .frame(width: .percent(value), height: .percent(1.0))
-        .background(fillColor)
-        .cornerRadius(theme.radii.pill)
-        .motion(theme.motion.standard)
-    }
-    .frame(width: .percent(1.0), height: .points(height))
-    .background(theme.palette.controlTrack)
-    .cornerRadius(theme.radii.pill)
-    .clipToBounds(true)
-    .role(.slider)
-    .accessibilityLabel(accessibilityLabel)
-    .accessibilityValue("\(pct)%")
-  }
-}
-
 /// Elevated themed surface container for grouping content with consistent radius, border, and
 /// shadow.
 public struct Card<Content: View>: View {

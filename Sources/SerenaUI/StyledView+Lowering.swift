@@ -183,14 +183,14 @@ extension StyledView {
           isRoot: frame.isRoot
         )
       }
-      lowered = [
-        session.makeContainerNode(
-          path: frame.nodePath,
-          patch: merged,
-          provenance: frame.provenance,
-          children: lowered
-        )
-      ]
+      var container = session.makeContainerNode(
+        path: frame.nodePath,
+        patch: merged,
+        provenance: frame.provenance,
+        children: lowered
+      )
+      Self.propagateSingleChildExtras(into: &container)
+      lowered = [container]
     }
     return lowered
   }

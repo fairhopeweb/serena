@@ -57,7 +57,7 @@ The slim `Serena` umbrella product re-exports the 13 core UI framework modules (
 
 ## Write a declarative App entry point
 
-Create `Sources/HelloSerena/HelloSerenaApp.swift` using an `@AppActor` `@Observable` model, a declarative `View`, and a `@main` `App` conforming type. `App` provides a synchronous OS Thread-0 `main()` entry point automatically:
+Create `Sources/HelloSerena/HelloSerenaApp.swift` using lazy `@State`, an `@AppActor` `@Observable` model, a declarative `View`, and a `@main` `App` conforming type. `App` provides a synchronous OS Thread-0 `main()` entry point automatically:
 
 ```swift
 import Observation
@@ -71,21 +71,24 @@ final class CounterModel {
 
 struct CounterView: View {
   @Environment(\.theme) var theme
-  let model: CounterModel
+  @State private var model = CounterModel()
 
   var body: some View {
     VStack(alignment: .center, spacing: theme.spacing.md, justify: .center) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)
         .foregroundStyle(.primary)
+      ProgressView(value: min(Double(max(model.count, 0)), 10.0), total: 10.0)
+        .frame(width: 220)
       Button("Increment") {
         model.count += 1
       }
+      .buttonStyle(.borderedProminent)
       .id("increment-button")
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(theme.spacing.lg)
-    .background(theme.palette.canvas)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(.regularMaterial)
   }
 }
 
@@ -93,7 +96,7 @@ struct CounterView: View {
 struct HelloSerenaApp: App {
   var body: some Scene {
     Window("Hello Serena", width: 800, height: 600) {
-      CounterView(model: CounterModel())
+      CounterView()
     }
   }
 }
@@ -114,10 +117,10 @@ struct HelloSerenaApp: ToolingApp {
 
   var body: some Scene {
     Window("Hello Serena", width: 800, height: 600) {
-      CounterView(model: CounterModel())
+      CounterView()
     }
     NamedScene("dark-preview", description: "Dark theme preview") {
-      CounterView(model: CounterModel())
+      CounterView()
     }
     .preferredColorScheme(.dark)
   }

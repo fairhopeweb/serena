@@ -74,20 +74,23 @@ final class CounterModel {
 
 struct CounterView: View {
   @Environment(\.theme) var theme
-  let model: CounterModel
+  @State private var model = CounterModel()
 
   var body: some View {
     VStack(alignment: .center, spacing: theme.spacing.md, justify: .center) {
       Text("Count: \(model.count)")
         .font(theme.typography.headline)
         .foregroundStyle(.primary)
+      ProgressView(value: min(Double(max(model.count, 0)), 10.0), total: 10.0)
+        .frame(width: 220)
       Button("Increment") {
         model.count += 1
       }
+      .buttonStyle(.borderedProminent)
     }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(theme.spacing.lg)
-    .background(theme.palette.canvas)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(.regularMaterial)
   }
 }
 
@@ -95,7 +98,7 @@ struct CounterView: View {
 struct HelloSerenaApp: App {
   var body: some Scene {
     Window("Hello Serena", width: 800, height: 600) {
-      CounterView(model: CounterModel())
+      CounterView()
     }
   }
 }
@@ -115,10 +118,10 @@ struct HelloSerenaApp: ToolingApp {
 
   var body: some Scene {
     Window("Hello Serena", width: 800, height: 600) {
-      CounterView(model: CounterModel())
+      CounterView()
     }
     NamedScene("dark-preview", description: "Dark semantic theme preview") {
-      CounterView(model: CounterModel())
+      CounterView()
     }
     .preferredColorScheme(.dark)
   }

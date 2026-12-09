@@ -26,31 +26,29 @@ public struct TabItem: Identifiable, Sendable, Equatable, Hashable {
   }
 }
 
-/// Horizontal tab strip with `.tabList` / `.tab` semantics, active indicator pill, and `onSelect`.
+/// Horizontal tab strip with `.tabList` / `.tab` semantics, active indicator pill, and `Binding`
+/// selection supporting pointer press and Left/Right arrow navigation.
 public struct Tabs: View {
   public let items: [TabItem]
-  public let selectedID: String
+  public let selection: Binding<String>
   public let keyPrefix: String?
   public let accessibilityLabel: String
-  public let onSelect: @AppActor (String) -> Void
   public let provenance: SourceProvenance
   @Environment(\.theme) private var theme
 
   public init(
     items: [TabItem],
-    selectedID: String,
+    selection: Binding<String>,
     keyPrefix: String? = nil,
     label: String = "Tabs",
     fileID: StaticString = #fileID,
     line: UInt = #line,
-    column: UInt = #column,
-    onSelect: @escaping @AppActor (String) -> Void
+    column: UInt = #column
   ) {
     self.items = items
-    self.selectedID = selectedID
+    self.selection = selection
     self.keyPrefix = keyPrefix
     self.accessibilityLabel = label
-    self.onSelect = onSelect
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
   }
 
@@ -69,9 +67,34 @@ public struct Tabs: View {
     .accessibilityLabel(accessibilityLabel)
   }
 
+  /// Returns the next enabled `TabItem.id` moving by `step` (`+1` right, `-1` left) with
+  /// wraparound.
+  public static func nextSelectableID(
+    in items: [TabItem],
+    from currentID: String,
+    step: Int
+  ) -> String? {
+    guard !items.isEmpty else { return nil }
+    let delta = step >= 0 ? 1 : -1
+    let currentIndex = items.firstIndex { $0.id == currentID }
+    let start: Int
+    if let currentIndex {
+      start = currentIndex
+    } else {
+      start = delta > 0 ? -1 : items.count
+    }
+    for offset in 1...items.count {
+      let candidate = ((start + offset * delta) % items.count + items.count) % items.count
+      if !items[candidate].isDisabled {
+        return items[candidate].id
+      }
+    }
+    return nil
+  }
+
   @AppActor
   private func tabButton(item: TabItem, theme: Theme, prefix: String) -> StyledView {
-    let isSelected = item.id == selectedID
+    let isSelected = item.id == selection.wrappedValue
     let textColor: Color =
       if item.isDisabled {
         theme.palette.foregroundSubtle
@@ -82,7 +105,8 @@ public struct Tabs: View {
       }
     let pillFill: Color = isSelected ? theme.palette.surfaceElevated : .clear
     let indicatorFill: Color = isSelected ? theme.palette.accent : .clear
-    let selectAction = onSelect
+    let selectionBinding = selection
+    let tabItems = items
     let itemID = item.id
 
     let base = VStack(alignment: .center, spacing: 3) {
@@ -115,9 +139,31 @@ public struct Tabs: View {
     if item.isDisabled {
       return base
     }
-    return base.onPress {
-      selectAction(itemID)
-    }
+    return
+      base
+      .onPress {
+        selectionBinding.wrappedValue = itemID
+      }
+      .onKeyDown { key in
+        guard key.isDown else { return false }
+        let delta: Int
+        switch key.code {
+        case .arrowRight: delta = 1
+        case .arrowLeft: delta = -1
+        default: return false
+        }
+        guard
+          let nextID = Self.nextSelectableID(
+            in: tabItems,
+            from: selectionBinding.wrappedValue,
+            step: delta
+          )
+        else {
+          return false
+        }
+        selectionBinding.wrappedValue = nextID
+        return true
+      }
   }
 }
 
@@ -166,7 +212,7 @@ public struct SplitPaneDragController: Sendable, Equatable {
         button: event.button ?? .primary
       )
     case .moved:
-      machineEvent = .pointerMove(position: event.position, threshold: 1.0)
+      machineEvent = .pointerMove(position: event.position, threshold: DragMachine.defaultThreshold)
     case .up:
       machineEvent = .pointerUp(position: event.position, button: event.button ?? .primary)
     case .cancelled:
@@ -266,29 +312,35 @@ public enum SplitPaneGeometry {
   }
 }
 
-/// Two-pane resizable container respecting a clamped `ratio` (`minRatio...maxRatio`) with drag
-/// handle.
+@AppActor
+private final class SplitPaneInteractionState {
+  var controller = SplitPaneDragController()
+  var containerExtent: Float = 0
+}
+
+/// Two-pane resizable container respecting a clamped `Binding<Float>` ratio (`minRatio...maxRatio`)
+/// with live pointer dragging via `SplitPaneDragController`, press cycling, and arrow-key resizing.
 public struct SplitPane<First: View, Second: View>: View {
   public let orientation: SplitOrientation
-  public let ratio: Float
+  public let ratio: Binding<Float>
   public let minRatio: Float
   public let maxRatio: Float
   public let dividerThickness: Float
   public let keyPrefix: String?
-  public let onRatioChange: (@AppActor (Float) -> Void)?
   public let provenance: SourceProvenance
   public let first: First
   public let second: Second
+  @State private var interaction = SplitPaneInteractionState()
   @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewportSize
 
   public init(
     orientation: SplitOrientation = .horizontal,
-    ratio: Float = 0.5,
+    ratio: Binding<Float>,
     minRatio: Float = 0.15,
     maxRatio: Float = 0.85,
     dividerThickness: Float = 6,
     keyPrefix: String? = nil,
-    onRatioChange: (@AppActor (Float) -> Void)? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -296,29 +348,31 @@ public struct SplitPane<First: View, Second: View>: View {
     @ViewBuilder second: () -> Second
   ) {
     self.orientation = orientation
+    self.ratio = ratio
     self.minRatio = minRatio
     self.maxRatio = maxRatio
-    self.ratio = SplitPaneGeometry.clampRatio(ratio, min: minRatio, max: maxRatio)
     self.dividerThickness = dividerThickness.isFinite ? max(dividerThickness, 2) : 6
     self.keyPrefix = keyPrefix
-    self.onRatioChange = onRatioChange
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.first = first()
     self.second = second()
   }
 
   /// Clamped split ratio in `[minRatio, maxRatio]`.
+  @AppActor
   public var clampedRatio: Float {
-    ratio
+    SplitPaneGeometry.clampRatio(ratio.wrappedValue, min: minRatio, max: maxRatio)
   }
 
   public var body: some View {
     let prefix = keyPrefix ?? "split"
-    let firstWeight = ratio
-    let secondWeight = max(1.0 - ratio, 0.05)
+    let current = clampedRatio
+    let firstWeight = current
+    let secondWeight = max(1.0 - current, 0.05)
     let isHorizontal = orientation == .horizontal
     let paneW: Dimension = isHorizontal ? .points(0) : .percent(1.0)
     let paneH: Dimension = isHorizontal ? .percent(1.0) : .points(0)
+    let state = interaction
 
     Box {
       Box { first }
@@ -327,7 +381,7 @@ public struct SplitPane<First: View, Second: View>: View {
         .flexShrink(1)
         .clipToBounds(true)
         .id("\(prefix).first")
-      dragHandle(theme: theme, prefix: prefix)
+      dragHandle(theme: theme, prefix: prefix, currentRatio: current, state: state)
       Box { second }
         .frame(width: paneW, height: paneH)
         .flexGrow(secondWeight)
@@ -343,16 +397,32 @@ public struct SplitPane<First: View, Second: View>: View {
     .frame(width: .percent(1.0), height: .percent(1.0))
     .role(.group)
     .accessibilityLabel("Split Pane")
+    .onGeometryChange(
+      for: Float.self,
+      of: { proxy in isHorizontal ? proxy.size.x : proxy.size.y },
+      action: { _, extent in state.containerExtent = extent }
+    )
   }
 
   @AppActor
-  private func dragHandle(theme: Theme, prefix: String) -> StyledView {
+  private func dragHandle(
+    theme: Theme,
+    prefix: String,
+    currentRatio: Float,
+    state: SplitPaneInteractionState
+  ) -> StyledView {
     let isHorizontal = orientation == .horizontal
     let gripWidth: Float = isHorizontal ? 2 : 28
     let gripHeight: Float = isHorizontal ? 28 : 2
-    let pct = Int((ratio * 100.0).rounded())
+    let pct = Int((currentRatio * 100.0).rounded())
+    let ratioBinding = ratio
+    let splitOrientation = orientation
+    let lo = minRatio
+    let hi = maxRatio
+    let thickness = dividerThickness
+    let fallbackExtent: Float = isHorizontal ? viewportSize.x : viewportSize.y
 
-    let handle = VStack(alignment: .center, spacing: 0, justify: .center) {
+    return VStack(alignment: .center, spacing: 0, justify: .center) {
       Box()
         .frame(width: gripWidth, height: gripHeight)
         .background(theme.palette.borderStrong)
@@ -367,22 +437,66 @@ public struct SplitPane<First: View, Second: View>: View {
     .role(.separator)
     .accessibilityLabel("Resize split pane")
     .accessibilityValue("\(pct)%")
-    .focusable(onRatioChange != nil)
+    .focusable(true)
     .id("\(prefix).handle")
-
-    guard let onRatioChange else {
-      return handle
+    .onPointerEvent { event, _ in
+      let rawExtent = state.containerExtent > 1.0 ? state.containerExtent : fallbackExtent
+      let availableExtent = max(rawExtent - thickness, 1.0)
+      if let updated = state.controller.handlePointer(
+        event,
+        currentRatio: ratioBinding.wrappedValue,
+        containerExtent: availableExtent,
+        orientation: splitOrientation,
+        minRatio: lo,
+        maxRatio: hi
+      ) {
+        ratioBinding.wrappedValue = updated
+      }
     }
-    let current = ratio
-    let lo = minRatio
-    let hi = maxRatio
-    return handle.onPress {
+    .onPress {
+      let current = SplitPaneGeometry.clampRatio(ratioBinding.wrappedValue, min: lo, max: hi)
       let midpoint = SplitPaneGeometry.clampRatio(0.5, min: lo, max: hi)
-      let next =
+      ratioBinding.wrappedValue =
         abs(current - midpoint) < 0.02
         ? SplitPaneGeometry.clampRatio(current + 0.1, min: lo, max: hi)
         : midpoint
-      onRatioChange(next)
     }
+    .onKeyDown { key in
+      Self.handleDividerKey(key, orientation: splitOrientation, ratio: ratioBinding, lo: lo, hi: hi)
+    }
+    .onSemanticAdjust(
+      onIncrement: { Self.stepRatio(by: 0.05, ratio: ratioBinding, lo: lo, hi: hi) },
+      onDecrement: { Self.stepRatio(by: -0.05, ratio: ratioBinding, lo: lo, hi: hi) }
+    )
+  }
+
+  @AppActor
+  private static func handleDividerKey(
+    _ key: KeyEvent,
+    orientation: SplitOrientation,
+    ratio: Binding<Float>,
+    lo: Float,
+    hi: Float
+  ) -> Bool {
+    guard key.isDown else { return false }
+    let delta: Float
+    switch (orientation, key.code) {
+    case (.horizontal, .arrowLeft), (.vertical, .arrowUp): delta = -0.05
+    case (.horizontal, .arrowRight), (.vertical, .arrowDown): delta = 0.05
+    default: return false
+    }
+    Self.stepRatio(by: delta, ratio: ratio, lo: lo, hi: hi)
+    return true
+  }
+
+  @AppActor
+  private static func stepRatio(
+    by delta: Float,
+    ratio: Binding<Float>,
+    lo: Float,
+    hi: Float
+  ) {
+    let current = SplitPaneGeometry.clampRatio(ratio.wrappedValue, min: lo, max: hi)
+    ratio.wrappedValue = SplitPaneGeometry.clampRatio(current + delta, min: lo, max: hi)
   }
 }

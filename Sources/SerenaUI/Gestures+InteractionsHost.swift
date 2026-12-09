@@ -221,7 +221,7 @@ extension SerenaAppHost {
       }
     }
     if destination != sourceIndex && destination != sourceIndex + 1 {
-      container.onMove(IndexSet(integer: sourceIndex), destination)
+      container.onMove([sourceIndex], destination)
     }
   }
 

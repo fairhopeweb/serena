@@ -36,8 +36,8 @@ Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` thr
 | `SerenaA11y` | `SemanticTree`, RFC 8259 JSON encoding, `FocusStateMachine`, and live `AccessKitLiveDriver` |
 | `SerenaEdit` | UTF-8 grapheme-safe multi-caret `TextEdit`, inline marks and atomic pills, undo/redo `EditHistory`, IME composition, and HTML clipboard codec |
 | `SerenaHost` | `PlatformHost`, `HeadlessHost`, `SDL3WindowHost`, shared `SDL3EventRouter`, Wayland `wlr-layer-shell` overlay host, OS clipboard, and interaction state machines |
-| `SerenaUI` | `@ViewBuilder` DSL, 8-byte Copy-on-Write `StylePatch`, `ObservedSubtree`, `Binding`/`@Bindable`, `EnvironmentValues`, `@FocusState`, controls, `Shape`/`Canvas`, `ScrollView`, 1M-row `List`, and `Theme` |
-| `SerenaKit` | Brand-free desktop UI components: overlays, menus, dialogs, toasts, tabs, split panes, accordions, virtualized tables, tree views, syntax-highlighted code and diff views, Markdown, and SVG icons |
+| `SerenaUI` | SwiftUI-aligned `@ViewBuilder` DSL, order-preserving `StylePatch` barriers, `ObservedSubtree`, lazy `@State`/`Binding`/`@Bindable`/`@Environment`/`@FocusState`, `PreferenceKey`, `ViewModifier`, controls & style protocols, `NavigationStack`/`NavigationSplitView`/`TabView`/`Table`, auto-anchored presentations/toolbars/search, `Material`/`.glassEffect`, `Shape`/`Path`/`Canvas`, `withAnimation`/`Gesture`, `Grid`/`ViewThatFits`/`Layout`/`TimelineView`/`AsyncImage`, `ScrollView`, 1M-row `List`, and `Theme` |
+| `SerenaKit` | Additive desktop and developer components: `Binding`-based `Tabs`/`SplitPane`/`Accordion`, `DropdownMenu`, `ToastStack`, `Card`, `Badge`, `Scrollbar`/`ScrollFade`, `VirtualizedTable`, `TreeView`, syntax-highlighted `CodeView` and `SplitDiffView`, streaming `MarkdownView`, and SVG `IconGlyphView` |
 
 ### Internal rendering backends
 

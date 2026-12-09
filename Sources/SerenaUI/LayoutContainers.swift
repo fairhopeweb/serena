@@ -58,13 +58,16 @@ public struct Group<Content: View>: PrimitiveView, ViewLowerable {
 internal final class GeometryReaderReport {
   let reportedRect: LayoutRect
   let coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)]
+  let checkedAxes: Axis.Set?
 
   init(
     reportedRect: LayoutRect,
-    coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)]
+    coordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID, reportedOrigin: SIMD2<Float>?)],
+    checkedAxes: Axis.Set? = nil
   ) {
     self.reportedRect = reportedRect
     self.coordinateSpaces = coordinateSpaces
+    self.checkedAxes = checkedAxes
   }
 }
 
@@ -241,7 +244,7 @@ extension SerenaAppHost {
     }
     for (nodeID, report) in geometryReaderReportsByNodeID {
       let actualRect = GeometryProxy(frame: session.lastLayoutRect(for: nodeID) ?? .zero).frame
-      var matches = Self.rectsApproximatelyEqual(actualRect, report.reportedRect)
+      var matches = Self.matchesReport(actualRect, report)
       if matches {
         for entry in report.coordinateSpaces {
           let actualSpace = session.lastLayoutRect(for: entry.nodeID)
@@ -311,12 +314,18 @@ extension SerenaAppHost {
     }
   }
 
-  private static func rectsApproximatelyEqual(_ lhs: LayoutRect, _ rhs: LayoutRect) -> Bool {
+  private static func matchesReport(_ actual: LayoutRect, _ report: GeometryReaderReport) -> Bool {
+    let rhs = report.reportedRect
     let epsilon: Float = 1e-3
-    return abs(lhs.x - rhs.x) <= epsilon
-      && abs(lhs.y - rhs.y) <= epsilon
-      && abs(lhs.width - rhs.width) <= epsilon
-      && abs(lhs.height - rhs.height) <= epsilon
+    if let checkedAxes = report.checkedAxes {
+      let wOK = !checkedAxes.contains(.horizontal) || abs(actual.width - rhs.width) <= epsilon
+      let hOK = !checkedAxes.contains(.vertical) || abs(actual.height - rhs.height) <= epsilon
+      return wOK && hOK
+    }
+    return abs(actual.x - rhs.x) <= epsilon
+      && abs(actual.y - rhs.y) <= epsilon
+      && abs(actual.width - rhs.width) <= epsilon
+      && abs(actual.height - rhs.height) <= epsilon
   }
 
   private static func optionalPointsApproximatelyEqual(

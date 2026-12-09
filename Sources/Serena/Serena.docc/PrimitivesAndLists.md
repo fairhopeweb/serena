@@ -1,28 +1,33 @@
 # Primitives, lists, and SerenaKit
 
-Build declarative interfaces with Serena's `@ViewBuilder` DSL, reactive bindings, analytic shapes, 120 Hz scroll surfaces, 1,000,000-row variable-height lists, and `SerenaKit` components.
+Build declarative interfaces with Serena's SwiftUI-aligned `@ViewBuilder` DSL, order-preserving `StylePatch` barriers, reactive bindings, navigation and auto-anchored presentations, GPU materials, gestures, advanced layout primitives, 1,000,000-row variable-height lists, and `SerenaKit` developer components.
 
-## Declarative DSL and flat StylePatch lowering
+## Declarative DSL, value types, and order-preserving StylePatch barriers
 
-Views conform to `View` (or `PrimitiveView` for built-in leaves) and compose children with `@ViewBuilder` (`TupleView`, `OptionalView`, `ConditionalView`, `ArrayView`, `ForEach`, `EmptyView`). View modifiers write into a single 8-byte Copy-on-Write `StylePatch` rather than wrapping deeply nested generic modifier types, keeping lowering flat and compile times predictable.
+Views conform to `View` (or `PrimitiveView` for built-in leaves) and compose children with `@ViewBuilder` (`TupleView`, `OptionalView`, `ConditionalView`, `ArrayView`, `ForEach`, `EmptyView`, `AnyView`) and reusable `ViewModifier` types via `.modifier(_:)`.
 
-Core modifier families include:
+View modifiers write into a flat 8-byte Copy-on-Write `StylePatch` rather than wrapping deeply nested generic modifier types, keeping compile times predictable while automatically emitting order-preserving layer barriers whenever modifier order matters (for example, `.padding().background(.regularMaterial).padding().border(...)`).
 
-- **Layout**: `.frame(...)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.alignSelf(_:)`, `.position(...)`, `.aspectRatio(_:)`, `.gridSpan(columns:rows:)`, `.fixedSize(...)`, `.layoutPriority(_:)`, `.safeAreaPadding(...)`.
-- **Visuals and layers**: `.background(_:)`, `.foregroundStyle(_:)`, `.gradient(_:)`, `.cornerRadius(_:)`, `.cornerRadii(_:)`, `.squircleRadius(_:)`, `.border(_:width:)`, `.shadow(color:radius:x:y:)`, `.elevation(_:)`, `.backdropBlur(_:)`, `.blur(radius:)`, `.opacity(_:)`, `.offset(x:y:)`, `.clipToBounds(_:)`, `.clipFade(...)`, `.layerIsolation(_:)`, `.zIndex(_:)`.
-- **Motion and live bindings**: `.motion(_:)`, `.transition(_:)`, `.liveOffset(_:)`, `.liveColor(_:)`, `.liveOpacity(_:)`.
-- **Semantics and events**: `.id(_:)`, `.accessibilityLabel(_:)`, `.accessibilityValue(_:)`, `.accessibilityHint(_:)`, `.accessibilityAddTraits(_:)`, `.accessibilityHidden(_:)`, `.allowsHitTesting(_:)`, `.contentShape(_:)`, `.disabled(_:)`, `.focusable(_:)`, `.modal(_:)`, `.hidden()`, `.liveRegion(_:)`, `.onTapGesture(count:perform:)`, `.onPress(_:)`, `.onHover(_:)`, `.onPointerEvent(_:)`, `.onKeyDown(_:)`.
+Core value types and modifier families include:
+
+- **Alignment, geometry, and style values**: `HorizontalAlignment`, `VerticalAlignment`, `Alignment`, `UnitPoint`, `Axis.Set`, `Edge.Set`, RTL-aware `EdgeInsets`, `CoordinateSpace`, `Color` (16-byte `BitwiseCopyable` `View & ShapeStyle`), semantic `ShapeStyle` tokens (`.primary`, `.secondary`, `.tertiary`, `.tint`, `.background`), and `LinearGradient` / `RadialGradient` / `AngularGradient`.
+- **Layout**: `.frame(width:height:alignment:)`, `.frame(minWidth:idealWidth:maxWidth:minHeight:idealHeight:maxHeight:alignment:)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.alignSelf(_:)`, `.position(...)`, `.aspectRatio(_:contentMode:)`, `.gridSpan(columns:rows:)`, `.fixedSize(...)`, `.layoutPriority(_:)`, `.safeAreaPadding(...)`.
+- **Visuals, transforms, clips, and glass**: `.background(_:)`, `.foregroundStyle(_:)`, `.tint(_:)`, `.cornerRadius(_:)`, `.cornerRadii(_:)`, `.squircleRadius(_:)`, `.border(_:width:)`, `.shadow(color:radius:x:y:)`, `.elevation(_:)`, `.scaleEffect(_:anchor:)`, `.rotationEffect(_:anchor:)`, `.clipShape(_:style:)`, `.mask(alignment:_:)`, `.clipToBounds(_:)`, `.clipFade(...)`, `.backdropBlur(_:)`, `.blur(radius:)`, `.opacity(_:)`, `.offset(x:y:)`, `Material` (`.ultraThinMaterial`, `.regularMaterial`, `.thickMaterial`), `.glassEffect(_:in:)`, `GlassEffectContainer`, `.layerIsolation(_:)`, `.zIndex(_:)`.
+- **Motion, animations, and live bindings**: `withAnimation(_:_:)`, `.animation(_:value:)`, `.transition(_:)` with composable `AnyTransition` (`.opacity`, `.scale`, `.slide`, `.move(edge:)`, `.combined(with:)`), `.contentTransition(.numericText())`, `@Namespace` + `.matchedGeometryEffect(id:in:)`, `.motion(_:)`, `.liveOffset(_:)`, `.liveColor(_:)`, `.liveOpacity(_:)`.
+- **Gestures, interactions, and semantics**: Composable `Gesture` protocol (`TapGesture`, `LongPressGesture`, `DragGesture`, `MagnifyGesture`, `RotateGesture`) via `.gesture(_:)`, `.simultaneousGesture(_:)`, `.highPriorityGesture(_:)`, `.onTapGesture(count:perform:)`, `.keyboardShortcut(_:modifiers:)`, `.draggable` / `.dropDestination`, `.reorderContainer` / `.reorderable`, `.swipeActionsContainer` / `.swipeActions`, `.id(_:)`, `.accessibilityLabel(_:)`, `.accessibilityValue(_:)`, `.accessibilityHint(_:)`, `.accessibilityAddTraits(_:)`, `.accessibilityHidden(_:)`, `.allowsHitTesting(_:)`, `.contentShape(_:)`, `.disabled(_:)`, `.focusable(_:)`, `.hidden()`, `.liveRegion(_:)`, `.onPress(_:)`, `.onHover(_:)`, `.onPointerEvent(_:)`, `.onKeyDown(_:)`.
 
 Wrap expensive subtrees in `ObservedSubtree` to scope SE-0506 `Observation` tracking per branch so mutations outside a subtree skip lowering and reuse cached `LoweredNode` outputs.
 
-## State, bindings, environment, focus, and lifecycle
+## State, bindings, environment, preferences, focus, and lifecycle
 
-Serena pairs cross-platform `Observation` (`@Observable`) with SwiftUI-compatible reactive wrappers isolated to `@AppActor`:
+Serena pairs cross-platform `Observation` (`@Observable`) with macro-free reactive wrappers isolated to `@AppActor`:
 
+- **Lazy `@State`**: `@State` stores view-local state keyed by `StructuralPath` using `@autoclosure` lazy initialization so reference models and initializers execute once per mounted view identity and persist across parent rebuilds.
 - **`Binding<Value>` and `@Bindable`**: `Binding` supports `@dynamicMemberLookup` key-path projection (`$binding.childField`) and `Binding.constant(_:)`. `@Bindable` projects any `ReferenceWritableKeyPath` on an `@AppActor @Observable` class into two-way `Binding` values via `$model.property`.
-- **`EnvironmentValues` and `@Environment`**: Read active `theme`, `colorScheme`, `isEnabled`, `reducedMotion`, `controlSize`, `viewportSize`, `safeAreaInsets`, or custom `EnvironmentKey` values with `@Environment(\.keyPath)`. Override subtree values with `.environment(\.keyPath, value)` or `.preferredTheme(_:)`.
+- **`EnvironmentValues` and `@Environment`**: Read key-path environment values (`theme`, `colorScheme`, `isEnabled`, `reducedMotion`, `controlSize`, `viewportSize`, `safeAreaInsets`, `dismiss`, `openURL`, `asyncImageLoader`, `imageCache`, or custom `EnvironmentKey`s) via `@Environment(\.keyPath)`, and inject or read `@Observable` objects by type via `.environment(model)` and `@Environment(Model.self)`. Override subtree values with `.environment(\.keyPath, value)`, `.preferredColorScheme(_:)`, or `.preferredTheme(_:)`.
+- **`PreferenceKey`**: Propagate structured data upward from descendant views via `.preference(key:value:)` and react to changes via `.onPreferenceChange(_:perform:)`.
 - **`@FocusState`**: Bind a `Bool` or optional `Hashable & Sendable` focus field directly to `SerenaAppHost`'s `FocusStateMachine` using `.focused(_:)` or `.focused(_:equals:)`.
-- **Lifecycle modifiers**: Attach `.onAppear(_:)`, `.onDisappear(_:)`, `.task(priority:_:)`, and `.task(id:priority:_:)` to any view. Structured tasks start on mount, cancel and restart automatically when `id` changes, and cancel cleanly on unmount or host teardown.
+- **Lifecycle modifiers**: Attach `.onAppear(_:)`, `.onDisappear(_:)`, `.onChange(of:initial:_:)`, `.task(priority:_:)`, and `.task(id:priority:_:)` to any view. Structured tasks start on mount, cancel and restart automatically when `id` changes, and cancel cleanly on unmount or host teardown.
 
 ```swift
 import Observation
@@ -39,7 +44,7 @@ struct SearchBar: View {
   enum Field: Hashable, Sendable { case query }
 
   @Environment(\.theme) var theme
-  @Bindable var model: SearchModel
+  @State private var model = SearchModel()
   @FocusState var focusedField: Field?
 
   var body: some View {
@@ -51,6 +56,7 @@ struct SearchBar: View {
         model.query = ""
         focusedField = .query
       }
+      .buttonStyle(.bordered)
     }
     .onAppear { focusedField = .query }
     .task(id: model.query) {
@@ -60,35 +66,45 @@ struct SearchBar: View {
 }
 ```
 
-## Layout containers and layering
+## Layout containers, custom Layout, Grid, ViewThatFits, and media
 
-Arrange views with `Box`, `VStack`, `HStack`, `ZStack`, `GridView`, `Spacer`, and `Divider`. Additional structural primitives handle grouping, measurement, and layered composition:
+Arrange views with `VStack`, `HStack`, `ZStack`, `Box`, CSS `GridView`, `Spacer`, `Divider`, `Group`, `GeometryReader`, `.onGeometryChange`, `.background(alignment:content:)`, and `.overlay(alignment:content:)`, plus advanced declarative layout and live media primitives:
 
-- **`Group`**: Groups children transparently without emitting an extra layout container node.
-- **`GeometryReader` and `.onGeometryChange`**: Supplies the node's committed geometry through `GeometryProxy` (`size`, `safeAreaInsets`, and `frame(in: CoordinateSpace)`) and schedules a follow-up commit whenever measured bounds change.
-- **`.background(alignment:content:)` and `.overlay(alignment:content:)`**: Attach behind-content or above-content layers aligned with `Alignment` (`topLeading`, `center`, `bottomTrailing`, and related edges).
+- **2D declarative `Grid` and `GridRow`**: Align columns uniformly across rows with `.gridColumnAlignment(_:)`, span multiple columns with `.gridCellColumns(_:)`, opt decorative cells out of sizing with `.gridCellUnsizedAxes(_:)`, and span full-width non-`GridRow` elements such as `Divider` automatically.
+- **`ViewThatFits`**: Measure candidate views in declaration order along specified `Axis.Set` bounds and render the first candidate that fits (falling back to the last candidate when none fits).
+- **Custom `Layout` protocol and `AnyLayout`**: Implement `sizeThatFits(proposal:subviews:cache:)` and `placeSubviews(in:proposal:subviews:cache:)` over `LayoutSubviews` (`ProposedViewSize`, `.layoutPriority(_:)`), or swap dynamically between layouts with `AnyLayout` (`VStackLayout`, `HStackLayout`, `ZStackLayout`).
+- **`TimelineView`**: Re-evaluate content on structured `.task(id:)` schedules (`TimelineView(.animation)`, `.periodic(from:by:)`, `.everyMinute`, `.explicit(_:)`), automatically adapting cadence when `@Environment(\.reducedMotion)` is enabled.
+- **`AsyncImage`**: Load and decode remote, `file://`, or `data:` images off-actor through `@Environment(\.asyncImageLoader)` and `@Environment(\.imageCache)` (`SerenaImage.ImageCache`), exposing `AsyncImagePhase` (`.empty`, `.success(Image)`, `.failure(Error)`) with in-flight request coalescing and structured cancellation.
 
-## Interactive controls
+## Navigation, structural containers, and auto-anchored presentations
 
-`SerenaUI` provides keyboard-accessible, theme-aware controls wired to `SemanticTree` actions and `FocusStateMachine`:
+Compose multi-pane desktop applications and modal workflows declaratively in `SerenaUI`:
+
+- **Navigation and tabular views**: `NavigationStack` (`NavigationPath`, `NavigationLink`, `.navigationDestination(for:)`, `.navigationTitle(_:)`, `.navigationSubtitle(_:)`), 2- and 3-column `NavigationSplitView` (`NavigationSplitViewVisibility`), `TabView` (`Tab`, `.tabViewStyle`), and declarative `Table` (`TableColumn`, `KeyPathComparator`, `SortOrder`, single/multi-row selection, and 1M-row virtualization).
+- **Structural containers**: `Form`, `Section`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, and declarative `Menu`.
+- **Auto-anchored presentations and chrome**: Attach `.sheet(isPresented:onDismiss:content:)` / `.sheet(item:)`, `.popover(isPresented:attachmentAnchor:arrowEdge:content:)` / `.popover(item:)`, `.alert(_:isPresented:actions:message:)`, `.confirmationDialog(_:isPresented:actions:message:)`, `.inspector(isPresented:content:)` (`.inspectorColumnWidth`), `.contextMenu`, `.help(_:)`, `.searchable(text:prompt:)`, and `.toolbar { ToolbarItem / ToolbarSpacer }`. Popovers, tooltips, and context menus read committed layout bounds and resolve collision-aware viewport flips and shifts automatically through `AnchorGeometry`, while sheets, popovers, and inspectors wire `@Environment(\.dismiss)` automatically.
+
+## Interactive controls and style protocols
+
+`SerenaUI` provides keyboard-accessible, theme-aware controls using two-way `Binding` values and `@Environment` style protocols (`ButtonStyle`, `ToggleStyle`, `TextFieldStyle`, `PickerStyle`, `LabelStyle`, `ProgressViewStyle`):
 
 | Control | Capabilities |
 | --- | --- |
-| `Button` | Push button with pointer press, focus ring, disabled styling, and semantic `.press` action |
-| `Toggle` | Spring-animated binary switch with `.switchControl` role |
-| `TextField` | Single-line input backed by `TextFieldController` and `SerenaEdit` (selection, clipboard, IME, undo/redo) |
-| `TextEditor` | Multi-line editing surface backed by `SerenaEdit` multi-caret buffer, line wrapping, and selection |
-| `SecureField` | Masked single-line password input backed by `TextFieldController` |
-| `Slider` | Continuous or stepped horizontal slider (`Double` or `Float` `Binding`) with optional lock-free `Live<Float>` output |
+| `Button` | Push button honoring `.buttonStyle(_:)` (`.automatic`, `.plain`, `.bordered`, `.borderedProminent`, `.borderless`, `.link`, custom `ButtonStyle`) |
+| `Toggle` | Binary switch honoring `.toggleStyle(_:)` (`.automatic`, `.switch`, `.checkbox`, `.button`, custom `ToggleStyle`) |
+| `TextField` | Single-line `Binding<String>` or `TextFieldController` input honoring `.textFieldStyle(_:)` (`.plain`, `.roundedBorder`), `.submitLabel`, `.onSubmit`, IME, and undo/redo |
+| `TextEditor` | Multi-line `Binding<String>` or `TextFieldController` editing surface backed by `SerenaEdit` |
+| `SecureField` | Masked single-line `Binding<String>` or `TextFieldController` password input |
+| `Slider` | Continuous or stepped horizontal slider (`Double`/`Float` `Binding`) with optional lock-free `Live<Float>` output |
 | `Checkbox` | Toggleable checkbox with checked/unchecked semantic states |
 | `RadioGroup` | Mutually exclusive `RadioOption` selection group with vertical or horizontal `ControlAxis` |
-| `Picker` | Single-value selection control supporting `PickerStyle` variants |
+| `Picker` | Single-value `Binding` selection control honoring `.pickerStyle(_:)` (`.automatic`, `.menu`, `.segmented`, `.inline`, `.radioGroup`) |
 | `Stepper` | Bounded increment/decrement numeric stepper with keyboard and semantic adjust actions |
-| `Link` | Focusable hyperlink control invoking a URL handler on press |
-| `Label` | Leading icon view paired with a styled text label (`LabelBadgeView` badge support) |
-| `ProgressView` | Determinate or indeterminate linear progress indicator |
+| `Link` | Focusable hyperlink control invoking `@Environment(\.openURL)` or a custom URL handler |
+| `Label` | Leading icon view paired with a styled text label honoring `.labelStyle(_:)` (`.titleAndIcon`, `.titleOnly`, `.iconOnly`) |
+| `ProgressView` | Determinate or self-animating indeterminate indicator honoring `.progressViewStyle(_:)` (`.automatic`, `.linear`, `.circular`) |
 
-Pair controls with `Text` (including rich `Text(spans:)` and `Text + Text` `StyledTextRun` composition) and GPU-textured `Image` (PNG, JPEG, WebP, or SVG with `.contentMode(_:)`, `.tinted(_:)`, and `.nearestSampling(_:)`).
+Pair controls with `Text` (supporting rich `Text(spans:)`, `AttributedString`, and `Text + Text` composition) and GPU-textured `Image` (PNG, JPEG, WebP, SVG, or `BuiltInIcon`, with `.resizable()`, `.interpolation(_:)`, `.renderingMode(_:)`, and `.aspectRatio(contentMode:)`).
 
 ## Analytic shapes, Path, and immediate-mode Canvas
 
@@ -154,10 +170,10 @@ List(
 }
 ```
 
-## SerenaKit components
+## SerenaKit developer and desktop components
 
-`SerenaKit` builds a brand-free desktop component suite on top of `SerenaUI` and semantic `Theme` tokens:
+`SerenaKit` provides Serena's additive brand-free developer and desktop component kit on top of `SerenaUI` and semantic `Theme` tokens:
 
-- **Overlays and menus**: `AnchorGeometry` and `AnchorPlacement`, `Popover`, `Tooltip`, `DropdownMenu`, `ContextMenu`, `ModalDialog`, and `ToastStack` (`ToastItem`, `ToastSeverity`, `ToastPosition`).
-- **Navigation and chrome**: `Tabs` (`TabItem`), `SplitPane` (`SplitOrientation`, `SplitPaneDragController`), `Accordion` (`AccordionItem`), `Scrollbar`, `ScrollFade`, `Badge` (`BadgeVariant`), `ProgressBar`, and `Card`.
+- **Menus and notifications**: `DropdownMenu` (`MenuItem`, `MenuNavigation`) positioned with `SerenaUI.AnchorGeometry`, and spring-animated `ToastStack` (`ToastItem`, `ToastSeverity`, `ToastPosition`).
+- **Navigation and chrome**: `Binding`-based `Tabs` (`TabItem`, pointer + Left/Right arrow navigation), `SplitPane` (`SplitOrientation`, `Binding<Float>` live pointer dragging via `SplitPaneDragController`, arrow-key resizing), `Accordion` (`AccordionItem`, `Binding<Set<String>>` disclosure sections), `Scrollbar`, `ScrollFade`, `Badge` (`BadgeVariant`), and `Card`.
 - **Data and developer views**: `VirtualizedTable` (`VirtualizedTableColumn`, `TableSort`, `SortDirection`), `TreeView` (`TreeNode`, `FlattenedTreeRow`), `CodeTokenizer` (`CodeLanguage`, `SyntaxPalette`), `CodeView`, `SplitDiffView` (`DiffMode`, `DiffLine`, `SplitDiffRow`), streaming `MarkdownView` (`MarkdownParser`), and crisp SVG `IconGlyphView` (`BuiltInIcon`).

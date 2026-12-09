@@ -9,8 +9,6 @@ enum StudioPanes {
   static func sidebar(model: StudioModel) -> StyledView {
     let theme = model.resolvedTheme(from: Environment(\.theme).wrappedValue)
     let git = model.gitSnapshot
-    let loopback = model.loopbackStatus
-    let healthVariant: BadgeVariant = loopback.statusCode == 200 ? .success : .warning
 
     return VStack(alignment: .leading, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
@@ -43,51 +41,57 @@ enum StudioPanes {
 
       Spacer()
 
-      Card(padding: 10, elevated: false) {
-        VStack(alignment: .leading, spacing: theme.spacing.xs) {
-          HStack(alignment: .center, spacing: theme.spacing.xs) {
-            IconGlyphView(.gitBranch, size: 18, label: "Git Branch")
-            Text("Workspace Health")
-              .lineLimit(1)
-              .font(theme.typography.callout)
-              .fontWeight(.semiBold)
-              .foregroundStyle(theme.palette.foreground)
-              .id("studio-health-title")
-            Spacer()
-            Badge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
-              .id("studio-health-badge")
-          }
-          .alignSelf(.stretch)
-          ProgressBar(
-            value: model.verificationProgress,
-            height: 6,
-            tint: theme.palette.success,
-            label: "Verification Readiness"
-          )
-          .id("studio-health-progress")
-          Text("\(git.repoName)  +\(git.totalAddedLines) -\(git.totalRemovedLines)")
-            .lineLimit(1)
-            .font(theme.typography.caption)
-            .foregroundStyle(theme.palette.foregroundMuted)
-            .id("studio-git-stats")
-          Text(
-            "NIO \(loopback.statusCode)  \(loopback.formattedLatency)"
-              + "  \(git.recentCommits.count) logs"
-          )
-          .lineLimit(1)
-          .font(theme.typography.caption)
-          .foregroundStyle(theme.palette.foregroundSubtle)
-          .id("studio-loopback-stats")
-        }
-      }
-      .alignSelf(.stretch)
-      .id("studio-health-card")
+      Self.healthCard(model: model, theme: theme)
     }
     .padding(10)
     .frame(width: .percent(1.0), height: .percent(1.0))
     .background(theme.palette.surfaceSubtle)
     .id("studio-sidebar-pane")
     .accessibilityLabel("Studio Explorer Sidebar")
+  }
+
+  @AppActor
+  private static func healthCard(model: StudioModel, theme: Theme) -> StyledView {
+    let git = model.gitSnapshot
+    let loopback = model.loopbackStatus
+    let healthVariant: BadgeVariant = loopback.statusCode == 200 ? .success : .warning
+
+    return Card(padding: 10, elevated: false) {
+      VStack(alignment: .leading, spacing: theme.spacing.xs) {
+        HStack(alignment: .center, spacing: theme.spacing.xs) {
+          IconGlyphView(.gitBranch, size: 18, label: "Git Branch")
+          Text("Workspace Health")
+            .lineLimit(1)
+            .font(theme.typography.callout)
+            .fontWeight(.semiBold)
+            .foregroundStyle(theme.palette.foreground)
+            .id("studio-health-title")
+          Spacer()
+          Badge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
+            .id("studio-health-badge")
+        }
+        .alignSelf(.stretch)
+        ProgressView(value: model.verificationProgress)
+          .alignSelf(.stretch)
+          .accessibilityLabel("Verification Readiness")
+          .id("studio-health-progress")
+        Text("\(git.repoName)  +\(git.totalAddedLines) -\(git.totalRemovedLines)")
+          .lineLimit(1)
+          .font(theme.typography.caption)
+          .foregroundStyle(theme.palette.foregroundMuted)
+          .id("studio-git-stats")
+        Text(
+          "NIO \(loopback.statusCode)  \(loopback.formattedLatency)"
+            + "  \(git.recentCommits.count) logs"
+        )
+        .lineLimit(1)
+        .font(theme.typography.caption)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .id("studio-loopback-stats")
+      }
+    }
+    .alignSelf(.stretch)
+    .id("studio-health-card")
   }
 
   @AppActor

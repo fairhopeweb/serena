@@ -94,12 +94,18 @@ internal final class LoweredNodeExtras {
   var maskNodes: [LoweredNode] = []
   var matchedGeometry: MatchedGeometrySpec?
   var reorderContainer: ReorderContainerSpec?
+  var layoutPriority: Double?
+  var gridRow: CollectedGridRow?
+  var gridCell: GridCellMetadata?
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
     clone.maskNodes = maskNodes
     clone.matchedGeometry = matchedGeometry
     clone.reorderContainer = reorderContainer
+    clone.layoutPriority = layoutPriority
+    clone.gridRow = gridRow
+    clone.gridCell = gridCell
     return clone
   }
 }

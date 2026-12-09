@@ -1,13 +1,28 @@
 import Serena
 
 /// Top-level `SerenaStudio` multi-pane workbench combining `SerenaKit` components,
-/// surgical SE-0506 `ObservedSubtree` boundaries, `ModalDialog` palette, and `ToastStack`.
+/// surgical SE-0506 `ObservedSubtree` boundaries, `.sheet` command palette, and `ToastStack`.
 struct StudioView: View {
   let model: StudioModel
   @Environment(\.theme) private var envTheme
 
   var body: some View {
     let resolvedTheme = model.resolvedTheme(from: envTheme)
+    let splitRatioBinding = Binding<Float>(
+      get: { model.sidebarRatio },
+      set: { next in model.updateSidebarRatio(next) }
+    )
+    let isPalettePresented = Binding<Bool>(
+      get: { model.isCommandPaletteOpen },
+      set: { isOpen in
+        if isOpen {
+          model.openCommandPalette()
+        } else {
+          model.closeCommandPalette()
+        }
+      }
+    )
+
     ZStack(alignment: .topLeading) {
       VStack(alignment: .leading, spacing: 0) {
         ObservedSubtree(id: "studio-header") {
@@ -17,12 +32,11 @@ struct StudioView: View {
         Divider()
         SplitPane(
           orientation: .horizontal,
-          ratio: model.sidebarRatio,
+          ratio: splitRatioBinding,
           minRatio: 0.30,
           maxRatio: 0.44,
           dividerThickness: 6,
-          keyPrefix: "studio-split",
-          onRatioChange: { next in model.updateSidebarRatio(next) }
+          keyPrefix: "studio-split"
         ) {
           ObservedSubtree(id: "studio-sidebar") {
             StudioPanes.sidebar(model: model)
@@ -56,15 +70,14 @@ struct StudioView: View {
         )
         .id("studio-toast-stack")
       }
-
-      ObservedSubtree(id: "studio-modal") {
-        Self.commandPaletteModal(model: model)
-      }
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
     .background(resolvedTheme.palette.canvas)
     .id("studio-root")
     .accessibilityLabel("SerenaStudio")
+    .sheet(isPresented: isPalettePresented) {
+      Self.commandPaletteSheet(model: model)
+    }
     .preferredTheme(resolvedTheme)
   }
 }
@@ -77,6 +90,14 @@ extension StudioView {
     let tabItems: [TabItem] = StudioTab.allCases.map { tab in
       TabItem(id: tab.rawValue, title: tab.title)
     }
+    let tabSelection = Binding<String>(
+      get: { model.activeTab.rawValue },
+      set: { tabID in
+        if let tab = StudioTab(rawValue: tabID) {
+          model.selectTab(tab)
+        }
+      }
+    )
 
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: 6) {
@@ -97,14 +118,10 @@ extension StudioView {
 
       Tabs(
         items: tabItems,
-        selectedID: model.activeTab.rawValue,
+        selection: tabSelection,
         keyPrefix: "studio-tabs",
         label: "Studio Workspace Tabs"
-      ) { tabID in
-        if let tab = StudioTab(rawValue: tabID) {
-          model.selectTab(tab)
-        }
-      }
+      )
       .flexShrink(0)
       .id("studio-header-tabs")
 
@@ -218,16 +235,26 @@ extension StudioView {
   }
 
   @AppActor
-  private static func commandPaletteModal(model: StudioModel) -> StyledView {
+  private static func commandPaletteSheet(model: StudioModel) -> StyledView {
     let theme = Environment(\.theme).wrappedValue
-    return ModalDialog(
-      isPresented: model.isCommandPaletteOpen,
-      title: "Command Palette",
-      subtitle: "Quick actions, panes, and probes",
-      width: 460,
-      keyPrefix: "studio-cmd",
-      onDismiss: { model.closeCommandPalette() }
-    ) {
+    return VStack(alignment: .leading, spacing: theme.spacing.md) {
+      HStack(alignment: .center, spacing: theme.spacing.sm) {
+        VStack(alignment: .leading, spacing: theme.spacing.xxs) {
+          Text("Command Palette")
+            .font(theme.typography.title)
+            .role(.heading)
+          Text("Quick actions, panes, and probes")
+            .font(theme.typography.callout)
+            .foregroundStyle(theme.palette.foregroundMuted)
+        }
+        .flexGrow(1)
+        Button("Close") { model.closeCommandPalette() }
+          .buttonStyle(.bordered)
+          .accessibilityLabel("Close dialog")
+          .id("studio-cmd.close")
+      }
+      .alignSelf(.stretch)
+      Divider()
       VStack(alignment: .leading, spacing: theme.spacing.sm) {
         TextField(
           "Filter commands",
@@ -251,27 +278,28 @@ extension StudioView {
         )
         .id("studio-cmd-dropdown")
       }
-    } footer: {
-      Text("Esc to dismiss")
-        .lineLimit(1)
-        .font(theme.typography.caption)
-        .foregroundStyle(theme.palette.foregroundSubtle)
-      Spacer()
-      Button("Close") { model.closeCommandPalette() }
-        .padding(horizontal: theme.spacing.md, vertical: 6)
-        .background(theme.palette.surfaceInteractive)
-        .foregroundStyle(theme.palette.foreground)
-        .cornerRadius(theme.radii.sm)
-        .id("studio-cmd-cancel")
-      Button("Run Toggle") {
-        model.toggleDiffMode()
-        model.closeCommandPalette()
+      .alignSelf(.stretch)
+      Divider()
+      HStack(alignment: .center, spacing: theme.spacing.sm, justify: .end) {
+        Text("Esc to dismiss")
+          .lineLimit(1)
+          .font(theme.typography.caption)
+          .foregroundStyle(theme.palette.foregroundSubtle)
+        Spacer()
+        Button("Close") { model.closeCommandPalette() }
+          .buttonStyle(.bordered)
+          .id("studio-cmd-cancel")
+        Button("Run Toggle") {
+          model.toggleDiffMode()
+          model.closeCommandPalette()
+        }
+        .buttonStyle(.borderedProminent)
+        .id("studio-cmd-run")
       }
-      .padding(horizontal: theme.spacing.md, vertical: 6)
-      .cornerRadius(theme.radii.sm)
-      .id("studio-cmd-run")
+      .alignSelf(.stretch)
     }
-    .id("studio-command-modal")
+    .frame(width: 440)
+    .id("studio-command-sheet")
   }
 
   @AppActor

@@ -486,13 +486,17 @@ extension LoweringSession {
     let explicitlyUnfocusable =
       effectivePatch.assigned.contains(.focusable) && effectivePatch.focusable == false
 
-    return LoweredNode(
+    var node = LoweredNode(
       descriptor: descriptor,
       semantic: semantic,
       action: actionRecord,
       explicitlyUnfocusable: explicitlyUnfocusable,
       children: children
     )
+    if let priority = effectivePatch.layoutPriority, priority.isFinite {
+      node.layoutPriority = Double(priority)
+    }
+    return node
   }
 
   private static func resolveRole(for patch: StylePatch) -> SemanticRole {

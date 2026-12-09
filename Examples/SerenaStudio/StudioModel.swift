@@ -269,7 +269,7 @@ final class StudioModel {
     StudioFixtures.markdownChunks.prefix(markdownChunkCount).joined(separator: "\n")
   }
 
-  /// Verification readiness ratio shown in the sidebar status `Card` `ProgressBar`.
+  /// Verification readiness ratio shown in the sidebar status `Card` `ProgressView`.
   var verificationProgress: Float {
     loopbackStatus.statusCode == 200 ? 0.94 : 0.62
   }

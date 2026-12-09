@@ -33,7 +33,7 @@ public enum ImageRenderingMode:
 }
 
 /// GPU-textured image view backed by `SerenaImage` decoding and `SerenaRuntime` atlas packing.
-public struct Image: PrimitiveView, Equatable, ViewLowerable, PaintedLeafView {
+public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedLeafView {
   public let key: ImageKey
   public let framebuffer: RGBA8Framebuffer
   public var contentMode: ImageContentMode

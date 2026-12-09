@@ -423,7 +423,7 @@ internal struct LoweredNode {
     set { ensureExtras().reorderContainer = newValue }
   }
 
-  private mutating func ensureExtras() -> LoweredNodeExtras {
+  internal mutating func ensureExtras() -> LoweredNodeExtras {
     if var existing = extras {
       if !isKnownUniquelyReferenced(&existing) {
         existing = existing.copy()
@@ -468,13 +468,10 @@ internal final class SubtreeCacheStore {
   internal var previousPressedNodeID: NodeID?
   internal var previouslyMountedNodeIDs: Set<NodeID> = []
   internal var matchedGeometrySourceRects: [MatchedGeometryKey: LayoutRect] = [:]
-  private var canvasTextSystem: TextSystem?
+  internal var canvasTextSystem: TextSystem?
 
   internal func measureCanvasText(_ text: String, style: TextStyle) -> SIMD2<Float> {
-    if canvasTextSystem == nil {
-      canvasTextSystem = TextSystem()
-    }
-    return canvasTextSystem?.measure(text: text, style: style, maxWidth: nil) ?? .zero
+    measureLayoutText(text, style: style, maxWidth: nil)
   }
 
   internal func invalidateAll() {

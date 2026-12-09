@@ -125,7 +125,7 @@ struct SerenaStudioApp: ToolingApp {
     NamedScene(
       "modal-command",
       description:
-        "Centered ModalDialog command palette overlay with keyboard actions and active toasts"
+        "Centered sheet command palette overlay with keyboard actions and active toasts"
     ) {
       StudioView(
         model: StudioModel.preset(

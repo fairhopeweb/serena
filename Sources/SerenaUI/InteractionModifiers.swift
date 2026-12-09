@@ -4,12 +4,6 @@ internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime
 
-#if canImport(FoundationEssentials)
-  public import FoundationEssentials
-#else
-  public import Foundation
-#endif
-
 // MARK: - Keyboard Shortcuts
 
 /// Key equivalent identifying a logical keyboard key for `.keyboardShortcut(_:modifiers:)`.
@@ -217,7 +211,7 @@ package final class DropDestinationSpec {
 
 internal struct ReorderContainerSpec {
   let containerID: NodeID
-  let onMove: @AppActor (IndexSet, Int) -> Void
+  let onMove: @AppActor ([Int], Int) -> Void
 }
 
 package struct ReorderItemSpec {
@@ -229,12 +223,12 @@ package struct ReorderItemSpec {
 /// Container enabling drag-to-reorder across descendant views marked with `.reorderable(id:)`.
 public struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable {
   public let content: Content
-  public let onMove: @AppActor (IndexSet, Int) -> Void
+  public let onMove: @AppActor ([Int], Int) -> Void
   public let provenance: SourceProvenance
 
   public init(
     content: Content,
-    onMove: @escaping @AppActor (IndexSet, Int) -> Void,
+    onMove: @escaping @AppActor ([Int], Int) -> Void,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
@@ -254,7 +248,7 @@ public struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable 
     let containerID = containerPath.nodeID
     let layer = session.environmentLayer
     let moveCallback = onMove
-    let wrappedMove: @AppActor (IndexSet, Int) -> Void = { source, dest in
+    let wrappedMove: @AppActor ([Int], Int) -> Void = { source, dest in
       layer.withCurrent { moveCallback(source, dest) }
     }
     session.activeReorderContainerStack.append((containerID: containerID, nextIndex: 0))
@@ -361,7 +355,7 @@ extension View {
 
   /// Wraps a stack or list container to support drag-to-reorder across `.reorderable(id:)` items.
   public func reorderContainer(
-    onMove: @escaping @AppActor (_ source: IndexSet, _ destination: Int) -> Void,
+    onMove: @escaping @AppActor (_ source: [Int], _ destination: Int) -> Void,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column

@@ -26,42 +26,39 @@ public struct AccordionItem: Identifiable, Sendable, Equatable, Hashable {
   }
 }
 
-/// Collapsible disclosure sections with spring enter/exit transitions.
+/// Collapsible disclosure sections with spring enter/exit transitions and `Binding` expansion
+/// state.
 public struct Accordion<Content: View>: View {
   public let items: [AccordionItem]
-  public let expandedIDs: Set<String>
+  public let expandedIDs: Binding<Set<String>>
   public let keyPrefix: String?
-  public let onToggle: @AppActor (String) -> Void
   public let provenance: SourceProvenance
   internal let contentBuilder: @AppActor (AccordionItem) -> Content
   @Environment(\.theme) private var theme
 
   public init(
     items: [AccordionItem],
-    expandedIDs: Set<String>,
+    expandedIDs: Binding<Set<String>>,
     keyPrefix: String? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    onToggle: @escaping @AppActor (String) -> Void,
     @ViewBuilder content: @escaping @AppActor (AccordionItem) -> Content
   ) {
     self.items = items
     self.expandedIDs = expandedIDs
     self.keyPrefix = keyPrefix
-    self.onToggle = onToggle
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.contentBuilder = content
   }
 
   public init(
     items: [AccordionItem],
-    expandedIDs: Set<String>,
+    expandedIDs: Binding<Set<String>>,
     keyPrefix: String? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
-    column: UInt = #column,
-    onToggle: @escaping @AppActor (String) -> Void
+    column: UInt = #column
   ) where Content == StyledView {
     self.init(
       items: items,
@@ -69,8 +66,7 @@ public struct Accordion<Content: View>: View {
       keyPrefix: keyPrefix,
       fileID: fileID,
       line: line,
-      column: column,
-      onToggle: onToggle
+      column: column
     ) { item in
       let theme = EnvironmentValues.current.theme
       Text(item.bodyText)
@@ -94,8 +90,8 @@ public struct Accordion<Content: View>: View {
 
   @AppActor
   private func sectionView(item: AccordionItem, theme: Theme, prefix: String) -> some View {
-    let isExpanded = expandedIDs.contains(item.id)
-    let toggleAction = onToggle
+    let isExpanded = expandedIDs.wrappedValue.contains(item.id)
+    let expandedBinding = expandedIDs
     let itemID = item.id
     let revealTransition = Transition(
       opacity: 0.0,
@@ -133,7 +129,13 @@ public struct Accordion<Content: View>: View {
       .checked(isExpanded)
       .focusable(true)
       .onPress {
-        toggleAction(itemID)
+        var next = expandedBinding.wrappedValue
+        if next.contains(itemID) {
+          next.remove(itemID)
+        } else {
+          next.insert(itemID)
+        }
+        expandedBinding.wrappedValue = next
       }
       .id("\(prefix).header.\(item.id)")
 

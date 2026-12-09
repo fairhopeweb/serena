@@ -11,49 +11,48 @@ import Testing
 
 @AppActor
 @Observable
-private final class ModalDemoModel {
-  var isModalOpen = true
+private final class SheetDemoModel {
+  var isSheetOpen = true
   var backgroundClicks = 0
   var confirmClicks = 0
   var dismissCount = 0
 }
 
-private struct ModalDemoView: View {
-  let model: ModalDemoModel
+private struct SheetDemoView: View {
+  @Bindable var model: SheetDemoModel
 
   var body: some View {
-    ZStack(alignment: .topLeading) {
-      VStack(alignment: .leading, spacing: 12) {
-        Button("Background Action") {
-          model.backgroundClicks += 1
-        }
-        .id("bg-button")
+    let handleDismiss: @AppActor () -> Void = {
+      model.dismissCount += 1
+    }
+    VStack(alignment: .leading, spacing: 12) {
+      Button("Background Action") {
+        model.backgroundClicks += 1
       }
-      .padding(24)
-      .frame(width: .percent(1.0), height: .percent(1.0))
-
-      ModalDialog(
-        isPresented: model.isModalOpen,
-        title: "Confirm Deployment",
-        subtitle: "Promote build #42 to production?",
-        width: 320,
-        keyPrefix: "deploy-modal",
-        onDismiss: {
-          model.dismissCount += 1
-          model.isModalOpen = false
-        }
-      ) {
+      .id("bg-button")
+    }
+    .padding(24)
+    .frame(width: .percent(1.0), height: .percent(1.0))
+    .id("deploy-host")
+    .sheet(isPresented: $model.isSheetOpen, onDismiss: handleDismiss) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Confirm Deployment")
+          .role(.heading)
         Text("All checks passed on macOS and Linux.")
           .id("modal-body-text")
-      } footer: {
-        Button("Confirm") {
-          model.confirmClicks += 1
+        HStack(alignment: .center, spacing: 8) {
+          Button("Close") {
+            model.isSheetOpen = false
+          }
+          .id("deploy-modal.close")
+          Button("Confirm") {
+            model.confirmClicks += 1
+          }
+          .id("modal-confirm-btn")
         }
-        .id("modal-confirm-btn")
       }
-      .id("deploy-modal")
+      .frame(width: 320)
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
   }
 }
 
@@ -66,111 +65,32 @@ private final class ChromeDemoModel {
   var selectedMenuItem: String?
   var hoveredMenuItem: String?
   var menuDismissed = false
+  var isPopoverPresented = true
   var toasts = [
     ToastItem(id: "t1", title: "Build Passed", message: "0 warnings", severity: .success),
     ToastItem(id: "t2", title: "Heads Up", message: "Cache warmed", severity: .warning),
     ToastItem(id: "t3", title: "Alert", message: "Retry queued", severity: .error),
   ]
-  var hoverState: HoverDelayMachine.State = .idle
 }
 
 private struct ChromeDemoView: View {
-  let model: ChromeDemoModel
+  @Bindable var model: ChromeDemoModel
   @Environment(\.theme) private var theme
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       VStack(alignment: .leading, spacing: 10) {
-        HStack(alignment: .center, spacing: 8) {
-          Tabs(
-            items: [
-              TabItem(id: "overview", title: "Overview", badge: "3"),
-              TabItem(id: "diff", title: "Diff"),
-              TabItem(id: "locked", title: "Locked", isDisabled: true),
-            ],
-            selectedID: model.selectedTab,
-            keyPrefix: "demo-tabs"
-          ) { nextID in
-            model.selectedTab = nextID
-          }
-          .id("demo-tabs")
-          Spacer()
-          IconGlyphView(.spark, size: 22).id("spark-icon")
-          Badge("Ready", variant: .success).id("ready-badge")
-        }
-        .alignSelf(.stretch)
-
+        headerRow
         SplitPane(
           orientation: .horizontal,
-          ratio: model.splitRatio,
+          ratio: $model.splitRatio,
           minRatio: 0.2,
           maxRatio: 0.8,
-          keyPrefix: "demo-split",
-          onRatioChange: { updated in
-            model.splitRatio = updated
-          }
+          keyPrefix: "demo-split"
         ) {
-          Card(title: "Details", subtitle: "Status") {
-            VStack(alignment: .leading, spacing: 8) {
-              ProgressBar(value: 0.72, label: "Sync Progress").id("sync-progress")
-              Accordion(
-                items: [
-                  AccordionItem(id: "sec-1", title: "Section One", bodyText: "First body"),
-                  AccordionItem(id: "sec-2", title: "Section Two", bodyText: "Second body"),
-                ],
-                expandedIDs: model.expandedAccordion,
-                keyPrefix: "demo-acc"
-              ) { toggled in
-                if model.expandedAccordion.contains(toggled) {
-                  model.expandedAccordion.remove(toggled)
-                } else {
-                  model.expandedAccordion.insert(toggled)
-                }
-              }
-              .alignSelf(.stretch)
-            }
-          }
+          leftPane
         } second: {
-          HStack(alignment: .top, spacing: 8) {
-            ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true) {
-              VStack(alignment: .leading, spacing: 6) {
-                DropdownMenu(
-                  items: [
-                    MenuItem(id: "open", title: "Open", shortcut: "Cmd+O") {
-                      model.selectedMenuItem = "open"
-                    },
-                    MenuItem(id: "disabled", title: "Unavailable", isDisabled: true) {
-                      model.selectedMenuItem = "disabled"
-                    },
-                    .separator(id: "s1"),
-                    MenuItem(id: "delete", title: "Delete", isDestructive: true) {
-                      model.selectedMenuItem = "delete"
-                    },
-                  ],
-                  highlightedItemID: model.hoveredMenuItem,
-                  keyPrefix: "demo-menu",
-                  onHoverItem: { hovered in
-                    model.hoveredMenuItem = hovered
-                  },
-                  onDismiss: {
-                    model.menuDismissed = true
-                  }
-                )
-                .id("demo-menu")
-              }
-              .padding(8)
-            }
-            .alignSelf(.stretch)
-            .flexGrow(1)
-            Scrollbar(
-              progress: 0.5,
-              thumbRatio: 0.3,
-              orientation: .vertical,
-              trackLength: 160,
-              isActive: true
-            )
-            .id("demo-scrollbar")
-          }
+          rightPane
         }
         .alignSelf(.stretch)
         .frame(height: 240)
@@ -179,25 +99,6 @@ private struct ChromeDemoView: View {
       .padding(12)
       .frame(width: .percent(1.0), height: .percent(1.0))
       .background(theme.palette.canvas)
-
-      Popover(
-        isPresented: true,
-        anchor: LayoutRect(x: 40, y: 36, width: 80, height: 24),
-        contentSize: SIMD2(160, 48),
-        placement: .bottomStart,
-        label: "Info Popover"
-      ) {
-        Text("Anchored panel")
-      }
-      .id("demo-popover")
-
-      Tooltip(
-        "Run live preview",
-        hoverState: model.hoverState,
-        targetNodeID: NodeID(99),
-        anchorRect: LayoutRect(x: 240, y: 120, width: 60, height: 24)
-      )
-      .id("demo-tooltip")
 
       ToastStack(
         items: model.toasts,
@@ -210,87 +111,138 @@ private struct ChromeDemoView: View {
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
   }
+
+  @AppActor
+  private var headerRow: some View {
+    HStack(alignment: .center, spacing: 8) {
+      Tabs(
+        items: [
+          TabItem(id: "overview", title: "Overview", badge: "3"),
+          TabItem(id: "diff", title: "Diff"),
+          TabItem(id: "locked", title: "Locked", isDisabled: true),
+        ],
+        selection: $model.selectedTab,
+        keyPrefix: "demo-tabs"
+      )
+      .id("demo-tabs")
+      Spacer()
+      Button("Info") {
+        model.isPopoverPresented.toggle()
+      }
+      .id("popover-trigger")
+      .help("Run live preview")
+      .popover(isPresented: $model.isPopoverPresented, arrowEdge: .bottom) {
+        Text("Anchored panel")
+          .id("demo-popover-text")
+      }
+      IconGlyphView(.spark, size: 22).id("spark-icon")
+      Badge("Ready", variant: .success).id("ready-badge")
+    }
+    .alignSelf(.stretch)
+  }
+
+  @AppActor
+  private var leftPane: some View {
+    Card(title: "Details", subtitle: "Status") {
+      VStack(alignment: .leading, spacing: 8) {
+        ProgressView(value: 0.72)
+          .accessibilityLabel("Sync Progress")
+          .id("sync-progress")
+        Accordion(
+          items: [
+            AccordionItem(id: "sec-1", title: "Section One", bodyText: "First body"),
+            AccordionItem(id: "sec-2", title: "Section Two", bodyText: "Second body"),
+          ],
+          expandedIDs: $model.expandedAccordion,
+          keyPrefix: "demo-acc"
+        )
+        .alignSelf(.stretch)
+      }
+    }
+  }
+
+  @AppActor
+  private var rightPane: some View {
+    HStack(alignment: .top, spacing: 8) {
+      ScrollFade(orientation: .vertical, showStartFade: true, showEndFade: true) {
+        VStack(alignment: .leading, spacing: 6) {
+          DropdownMenu(
+            items: [
+              MenuItem(id: "open", title: "Open", shortcut: "Cmd+O") {
+                model.selectedMenuItem = "open"
+              },
+              MenuItem(id: "disabled", title: "Unavailable", isDisabled: true) {
+                model.selectedMenuItem = "disabled"
+              },
+              .separator(id: "s1"),
+              MenuItem(id: "delete", title: "Delete", isDestructive: true) {
+                model.selectedMenuItem = "delete"
+              },
+            ],
+            highlightedItemID: model.hoveredMenuItem,
+            keyPrefix: "demo-menu",
+            onHoverItem: { hovered in
+              model.hoveredMenuItem = hovered
+            },
+            onDismiss: {
+              model.menuDismissed = true
+            }
+          )
+          .id("demo-menu")
+        }
+        .padding(8)
+      }
+      .alignSelf(.stretch)
+      .flexGrow(1)
+      Scrollbar(
+        progress: 0.5,
+        thumbRatio: 0.3,
+        orientation: .vertical,
+        trackLength: 160,
+        isActive: true
+      )
+      .id("demo-scrollbar")
+    }
+  }
 }
 
 @Suite("SerenaKit Overlays, AnchorGeometry, Navigation & Chrome")
 struct SerenaKitTests {
   @Test("AnchorGeometry.resolve flips on edge collisions and shifts within viewport bounds")
   func anchorGeometryFlipAndShift() {
-    let viewport = LayoutRect(x: 0, y: 0, width: 400, height: 300)
+    let vp = LayoutRect(x: 0, y: 0, width: 400, height: 300)
     let size = SIMD2<Float>(120, 80)
+    func resolve(_ anchor: LayoutRect, _ placement: AnchorPlacement) -> ResolvedAnchorRect {
+      AnchorGeometry.resolve(
+        anchor: anchor,
+        contentSize: size,
+        viewport: vp,
+        placement: placement,
+        offset: 6,
+        margin: 8
+      )
+    }
 
-    // Bottom collision flips to top.
-    let bottomAnchor = LayoutRect(x: 100, y: 250, width: 80, height: 30)
-    let flippedTop = AnchorGeometry.resolve(
-      anchor: bottomAnchor,
-      contentSize: size,
-      viewport: viewport,
-      placement: .bottomStart,
-      offset: 6,
-      margin: 8
-    )
-    #expect(flippedTop.resolvedEdge == .top)
-    #expect(flippedTop.didFlip == true)
-    #expect(flippedTop.didShift == false)
+    let flippedTop = resolve(LayoutRect(x: 100, y: 250, width: 80, height: 30), .bottomStart)
+    #expect(flippedTop.resolvedEdge == .top && flippedTop.didFlip && !flippedTop.didShift)
     #expect(abs(flippedTop.rect.y - 164) < 0.01)
 
-    // Top collision flips to bottom.
-    let topAnchor = LayoutRect(x: 100, y: 20, width: 80, height: 24)
-    let flippedBottom = AnchorGeometry.resolve(
-      anchor: topAnchor,
-      contentSize: size,
-      viewport: viewport,
-      placement: .topCenter,
-      offset: 6,
-      margin: 8
-    )
-    #expect(flippedBottom.resolvedEdge == .bottom)
-    #expect(flippedBottom.didFlip == true)
+    let flippedBottom = resolve(LayoutRect(x: 100, y: 20, width: 80, height: 24), .topCenter)
+    #expect(flippedBottom.resolvedEdge == .bottom && flippedBottom.didFlip)
     #expect(abs(flippedBottom.rect.y - 50) < 0.01)
 
-    // Trailing collision flips to leading.
-    let rightAnchor = LayoutRect(x: 340, y: 100, width: 40, height: 30)
-    let flippedLeading = AnchorGeometry.resolve(
-      anchor: rightAnchor,
-      contentSize: size,
-      viewport: viewport,
-      placement: .trailingStart,
-      offset: 6,
-      margin: 8
-    )
-    #expect(flippedLeading.resolvedEdge == .leading)
-    #expect(flippedLeading.didFlip == true)
+    let flippedLeading = resolve(LayoutRect(x: 340, y: 100, width: 40, height: 30), .trailingStart)
+    #expect(flippedLeading.resolvedEdge == .leading && flippedLeading.didFlip)
     #expect(abs(flippedLeading.rect.x - 214) < 0.01)
 
-    // Leading collision flips to trailing.
-    let leftAnchor = LayoutRect(x: 20, y: 100, width: 40, height: 30)
-    let flippedTrailing = AnchorGeometry.resolve(
-      anchor: leftAnchor,
-      contentSize: size,
-      viewport: viewport,
-      placement: .leadingStart,
-      offset: 6,
-      margin: 8
-    )
-    #expect(flippedTrailing.resolvedEdge == .trailing)
-    #expect(flippedTrailing.didFlip == true)
+    let flippedTrailing = resolve(LayoutRect(x: 20, y: 100, width: 40, height: 30), .leadingStart)
+    #expect(flippedTrailing.resolvedEdge == .trailing && flippedTrailing.didFlip)
     #expect(abs(flippedTrailing.rect.x - 66) < 0.01)
 
-    // Cross-axis right overflow shifts inside viewport without flipping.
-    let nearRight = LayoutRect(x: 330, y: 40, width: 50, height: 24)
-    let shifted = AnchorGeometry.resolve(
-      anchor: nearRight,
-      contentSize: size,
-      viewport: viewport,
-      placement: .bottomStart,
-      offset: 6,
-      margin: 8
-    )
-    #expect(shifted.resolvedEdge == .bottom)
-    #expect(shifted.didFlip == false)
-    #expect(shifted.didShift == true)
+    let shifted = resolve(LayoutRect(x: 330, y: 40, width: 50, height: 24), .bottomStart)
+    #expect(shifted.resolvedEdge == .bottom && !shifted.didFlip && shifted.didShift)
     #expect(abs(shifted.rect.x - 272) < 0.01)
-    #expect(shifted.rect.x + shifted.rect.width <= viewport.width - 8 + 0.01)
+    #expect(shifted.rect.x + shifted.rect.width <= vp.width - 8 + 0.01)
   }
 
   @Test("AnchorGeometry.resolve safely sanitizes zero, negative, and non-finite inputs")
@@ -322,13 +274,12 @@ struct SerenaKitTests {
     #expect(zeroVP.rect.x == 0 && zeroVP.rect.y == 0)
   }
 
-  @Test(
-    "ModalDialog traps Tab focus inside modal, blocks background clicks, and dismisses on backdrop")
+  @Test(".sheet traps Tab focus inside modal, blocks background clicks, and dismisses on backdrop")
   @AppActor
-  func modalDialogFocusTrappingAndDismiss() async throws {
-    let model = ModalDemoModel()
+  func sheetFocusTrappingAndDismiss() async throws {
+    let model = SheetDemoModel()
     let host = await SerenaAppHost.start(
-      root: ModalDemoView(model: model),
+      root: SheetDemoView(model: model),
       width: 520,
       height: 360
     )
@@ -338,7 +289,7 @@ struct SerenaKitTests {
     let meta = try PNGCodec.validate(png)
     #expect(meta.width == 520 && meta.height == 360)
 
-    let modalNode = try #require(host.semanticTree.node(forKey: "deploy-modal"))
+    let modalNode = try #require(host.semanticTree.node(forKey: "deploy-host.sheet"))
     #expect(modalNode.role == .dialog)
     #expect(modalNode.states.contains(.modal))
 
@@ -350,7 +301,6 @@ struct SerenaKitTests {
       SemanticNodeID(confirmID.rawValue),
     ]
 
-    // Repeated Tab presses must cycle strictly within modal controls, never focusing bg-button.
     for step in 0..<5 {
       let t = 0.05 + Double(step) * 0.02
       try await host.dispatch(.key(KeyEvent(code: .tab, timestamp: t)), at: t)
@@ -359,42 +309,33 @@ struct SerenaKitTests {
       #expect(focused != SemanticNodeID(bgID.rawValue))
     }
 
-    // Semantic press on background button must be blocked by active modal trap.
-    let bgInvoked = await host.invokeSemanticAction(.press, on: "bg-button")
-    #expect(bgInvoked == false)
+    #expect(await host.invokeSemanticAction(.press, on: "bg-button") == false)
     #expect(model.backgroundClicks == 0)
 
-    // Clicking inside the modal Confirm button works normally.
-    let confirmInvoked = await host.invokeSemanticAction(.press, on: "modal-confirm-btn")
-    #expect(confirmInvoked == true)
+    #expect(await host.invokeSemanticAction(.press, on: "modal-confirm-btn") == true)
     #expect(model.confirmClicks == 1)
 
-    // Clicking the backdrop outside the centered card dismisses the modal.
-    let backdropClick = SIMD2<Float>(12, 12)
-    try await host.dispatch(
-      .pointer(
-        PointerEvent(position: backdropClick, button: .primary, phase: .down, timestamp: 0.3)),
-      at: 0.3
+    let backdrop = PointerEvent(
+      position: SIMD2(12, 12), button: .primary, phase: .down, timestamp: 0.3
     )
-    try await host.dispatch(
-      .pointer(
-        PointerEvent(position: backdropClick, button: .primary, phase: .up, timestamp: 0.31)),
-      at: 0.31
+    let backdropUp = PointerEvent(
+      position: SIMD2(12, 12), button: .primary, phase: .up, timestamp: 0.31
     )
-    #expect(model.dismissCount == 1)
-    #expect(model.isModalOpen == false)
-
-    // After dismissal, background button is reachable again.
+    try await host.dispatch(.pointer(backdrop), at: 0.3)
+    try await host.dispatch(.pointer(backdropUp), at: 0.31)
     _ = try await host.commitAndRender(at: 0.35)
-    let bgInvokedAfter = await host.invokeSemanticAction(.press, on: "bg-button")
-    #expect(bgInvokedAfter == true)
+    #expect(model.dismissCount == 1)
+    #expect(model.isSheetOpen == false)
+
+    #expect(await host.invokeSemanticAction(.press, on: "bg-button") == true)
     #expect(model.backgroundClicks == 1)
   }
 
-  @Test("Tabs, SplitPane, and Accordion render and update state cleanly")
+  @Test("Binding-based Tabs, SplitPane drag/keys, and Accordion update state cleanly")
   @AppActor
   func tabsSplitPaneAndAccordionInteraction() async throws {
     let model = ChromeDemoModel()
+    model.isPopoverPresented = false
     let host = await SerenaAppHost.start(
       root: ChromeDemoView(model: model),
       width: 680,
@@ -415,39 +356,62 @@ struct SerenaKitTests {
     #expect(model.selectedTab == "diff")
     #expect(await host.invokeSemanticAction(.press, on: "demo-tabs.tab.locked") == false)
 
+    #expect(await host.invokeSemanticAction(.focus, on: "demo-tabs.tab.diff") == true)
+    try await host.dispatch(.key(KeyEvent(code: .arrowRight, timestamp: 0.02)), at: 0.02)
+    #expect(model.selectedTab == "overview")
+    try await host.dispatch(.key(KeyEvent(code: .arrowLeft, timestamp: 0.03)), at: 0.03)
+    #expect(model.selectedTab == "diff")
+
     let firstRect = try #require(host.layoutRect(forKey: "demo-split.first"))
     let secondRect = try #require(host.layoutRect(forKey: "demo-split.second"))
     #expect(firstRect.width > 100 && secondRect.width > firstRect.width)
 
-    var dragCtrl = SplitPaneDragController()
-    _ = dragCtrl.handlePointer(
-      PointerEvent(position: SIMD2(200, 100), button: .primary, phase: .down),
-      currentRatio: 0.35,
-      containerExtent: 500,
-      orientation: .horizontal
-    )
-    let draggedRatio = dragCtrl.handlePointer(
-      PointerEvent(position: SIMD2(350, 100), button: .primary, phase: .moved),
-      currentRatio: 0.35,
-      containerExtent: 500,
-      orientation: .horizontal,
-      minRatio: 0.2,
-      maxRatio: 0.8
-    )
-    #expect(abs((draggedRatio ?? 0) - 0.65) < 0.01)
+    let handleRect = try #require(host.layoutRect(forKey: "demo-split.handle"))
+    let beforeDragRatio = model.splitRatio
+    try await Self.dragHorizontally(host, from: handleRect, deltaX: 120)
+    #expect(model.splitRatio > beforeDragRatio + 0.12)
 
     #expect(await host.invokeSemanticAction(.press, on: "demo-acc.header.sec-2") == true)
     #expect(model.expandedAccordion.contains("sec-2"))
+    #expect(await host.invokeSemanticAction(.press, on: "demo-acc.header.sec-2") == true)
+    #expect(!model.expandedAccordion.contains("sec-2"))
 
-    _ = try await host.commitAndRender(at: 0.05)
+    _ = try await host.commitAndRender(at: 0.08)
     let afterPNG = try await host.capturePNG()
     _ = try PNGCodec.validate(afterPNG)
     #expect(afterPNG != initialPNG)
   }
 
-  @Test("DropdownMenu, Tooltip via HoverDelayMachine, Scrollbar, and ToastStack interact cleanly")
   @AppActor
-  func dropdownMenuTooltipScrollbarAndToastStack() async throws {
+  private static func dragHorizontally<V: View>(
+    _ host: SerenaAppHost<V>,
+    from rect: LayoutRect,
+    deltaX: Float,
+    startTime: Double = 0.04
+  ) async throws {
+    let start = SIMD2(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
+    let end = SIMD2(start.x + deltaX, start.y)
+    try await host.dispatch(
+      .pointer(PointerEvent(position: start, button: .primary, phase: .down, timestamp: startTime)),
+      at: startTime
+    )
+    try await host.dispatch(
+      .pointer(
+        PointerEvent(position: end, button: .primary, phase: .moved, timestamp: startTime + 0.01)
+      ),
+      at: startTime + 0.01
+    )
+    try await host.dispatch(
+      .pointer(
+        PointerEvent(position: end, button: .primary, phase: .up, timestamp: startTime + 0.02)
+      ),
+      at: startTime + 0.02
+    )
+  }
+
+  @Test("DropdownMenu, auto-anchored .popover/.help, Scrollbar, and ToastStack interact cleanly")
+  @AppActor
+  func dropdownMenuPopoverHelpScrollbarAndToastStack() async throws {
     let model = ChromeDemoModel()
     let host = await SerenaAppHost.start(
       root: ChromeDemoView(model: model),
@@ -457,6 +421,15 @@ struct SerenaKitTests {
     )
 
     _ = try await host.commitAndRender(at: 0.0)
+    // Auto-anchored .popover renders inside viewport bounds.
+    let popoverNode = try #require(host.semanticTree.node(forKey: "popover-trigger.popover"))
+    #expect(popoverNode.role == .dialog)
+    #expect(popoverNode.bounds.width > 0 && popoverNode.bounds.height > 0)
+    // Dismiss popover via Escape before interacting with background controls.
+    try await host.dispatch(.key(KeyEvent(code: .escape, timestamp: 0.02)), at: 0.02)
+    #expect(model.isPopoverPresented == false)
+    _ = try await host.commitAndRender(at: 0.04)
+
     let menuNode = try #require(host.semanticTree.node(forKey: "demo-menu"))
     #expect(menuNode.role == .menu)
     let disabledItem = try #require(host.semanticTree.node(forKey: "demo-menu.item.disabled"))
@@ -476,32 +449,21 @@ struct SerenaKitTests {
     #expect(MenuNavigation.nextSelectableID(in: navItems, from: "a", step: 1) == "c")
     #expect(MenuNavigation.nextSelectableID(in: navItems, from: "c", step: -1) == "a")
 
-    var hoverSeq = AttemptSequence()
-    let enterEffects = HoverDelayMachine.step(
-      state: &model.hoverState,
-      sequence: &hoverSeq,
-      event: .enter(nodeID: NodeID(99), now: 1.0, delay: 0.25)
+    // Hovering trigger surfaces .help tooltip cleanly with accessibilityHint.
+    let triggerNode = try #require(host.semanticTree.node(forKey: "popover-trigger"))
+    #expect(triggerNode.description == "Run live preview")
+    let triggerCenter = SIMD2(
+      triggerNode.bounds.x + triggerNode.bounds.width * 0.5,
+      triggerNode.bounds.y + triggerNode.bounds.height * 0.5
     )
-    var scheduledAttempt: Attempt?
-    enterEffects.forEachEffect { effect in
-      if case .scheduleTimer(let attempt, _) = effect {
-        scheduledAttempt = attempt
-      }
-    }
-    let hiddenTooltip = try #require(host.semanticTree.node(forKey: "demo-tooltip"))
-    #expect(hiddenTooltip.states.contains(.hidden))
-    #expect(hiddenTooltip.bounds == .zero)
-    let attempt = try #require(scheduledAttempt)
-    _ = HoverDelayMachine.step(
-      state: &model.hoverState,
-      sequence: &hoverSeq,
-      event: .due(attempt: attempt, now: 1.3)
+    try await host.dispatch(
+      .pointer(PointerEvent(position: triggerCenter, phase: .moved, timestamp: 0.1)),
+      at: 0.1
     )
-    _ = try await host.commitAndRender(at: 1.3)
-    let visibleTooltip = try #require(host.semanticTree.node(forKey: "demo-tooltip"))
-    #expect(!visibleTooltip.states.contains(.hidden))
-    #expect(visibleTooltip.label == "Run live preview")
-    #expect(visibleTooltip.bounds.width > 0 && visibleTooltip.bounds.height > 0)
+    _ = try await host.commitAndRender(at: 0.12)
+    let tooltipNode = try #require(host.semanticTree.node(forKey: "popover-trigger.help"))
+    #expect(tooltipNode.label == "Run live preview")
+    #expect(tooltipNode.bounds.width > 0 && tooltipNode.bounds.height > 0)
 
     #expect(await host.invokeSemanticAction(.press, on: "toast.dismiss.t1") == true)
     #expect(model.toasts.count == 2)
@@ -541,5 +503,43 @@ struct SerenaKitTests {
     )
     let tintedFB = try glyphView.rasterizedFramebuffer(pixelSize: 24, theme: .dark)
     #expect(tintedFB.width == 24 && tintedFB.height == 24)
+  }
+
+  @Test("SplitPane drag threshold matches DragMachine.defaultThreshold (4.0) without click jump")
+  @AppActor
+  func splitPaneDragThresholdAlignment() async throws {
+    var ctrl = SplitPaneDragController()
+    let wobbleSeq = [
+      PointerEvent(position: SIMD2(200, 100), button: .primary, phase: .down),
+      PointerEvent(position: SIMD2(202.5, 100), button: .primary, phase: .moved),
+      PointerEvent(position: SIMD2(202.5, 100), button: .primary, phase: .up),
+    ]
+    for event in wobbleSeq {
+      let next = ctrl.handlePointer(
+        event, currentRatio: 0.35, containerExtent: 500, orientation: .horizontal
+      )
+      #expect(next == nil)
+    }
+
+    let model = ChromeDemoModel()
+    model.isPopoverPresented = false
+    model.splitRatio = 0.35
+    let host = await SerenaAppHost.start(
+      root: ChromeDemoView(model: model), width: 680, height: 440, theme: .dark
+    )
+    _ = try await host.commitAndRender(at: 0.0)
+    let handleRect = try #require(host.layoutRect(forKey: "demo-split.handle"))
+
+    try await Self.dragHorizontally(host, from: handleRect, deltaX: 2.5, startTime: 0.02)
+    #expect(abs(model.splitRatio - 0.50) < 0.001)
+
+    model.splitRatio = 0.30
+    _ = try await host.commitAndRender(at: 0.1)
+    let movedHandleRect = try #require(host.layoutRect(forKey: "demo-split.handle"))
+    try await Self.dragHorizontally(host, from: movedHandleRect, deltaX: 20.0, startTime: 0.12)
+    #expect(model.splitRatio > 0.31 && model.splitRatio < 0.45)
+
+    #expect(await host.invokeSemanticAction(.press, on: "demo-split.handle") == true)
+    #expect(abs(model.splitRatio - 0.50) < 0.001)
   }
 }

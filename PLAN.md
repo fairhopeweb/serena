@@ -402,13 +402,15 @@ Detailed audit findings, verified late-2026 ecosystem baselines (`apple`, `swift
 
 ### Phases 22–26 — Modern SwiftUI API Parity & Primitives (`SerenaCore`, `SerenaLayout`, `SerenaRender`, `SerenaRef`, `SerenaGPU`, `SerenaMetal`, `SerenaRuntime`, `SerenaMotion`, `SerenaUI`, `SerenaKit`, `SerenaPerf`, `Examples/`)
 
+**Status:** Built & Verified.
+
 Detailed technical specification lives in [`research/12-swiftui-api-parity-and-primitives-plan.md`](research/12-swiftui-api-parity-and-primitives-plan.md):
 
 - **Phase 22 — Value Types, `StylePatch` Order Barriers, & Core Modifiers:** `HorizontalAlignment`, `VerticalAlignment`, `Alignment`, `UnitPoint`, `Axis.Set`, `Edge.Set`, RTL `EdgeInsets`, `GeometryProxy.frame(in:)`, `Color: View & ShapeStyle` + semantic `ShapeStyle` tokens (preserving 16-byte `SerenaCore.Color`), order-preserving `StyledView` layer barriers, stack/modifier alignment (`.background`, `.foregroundStyle`, `.frame(alignment:)`, `.padding`, `.accessibility*`), and aligned `Image` modifiers.
 - **Phase 23 — `Binding` Controls, Style Protocols, & Declarative `List` / `ScrollPosition`:** All 10 interactive controls with `Binding` and `@Environment` style protocols (`ButtonStyle`, `ToggleStyle`, `TextFieldStyle`, `PickerStyle`, `LabelStyle`, `ProgressViewStyle`), value-type `ScrollPosition`, `@ViewBuilder` `List` / lazy stacks / `LazyHGrid`, and migrating `SerenaKit`/`SerenaPerf`/`Examples` off `VirtualList`.
 - **Phase 24 — Data Flow, Navigation, & Auto-Anchored Presentations:** Zero-macro `@autoclosure` lazy `@State`, type-keyed `@Environment(Model.self)` + `\.dismiss` / `\.openURL`, `PreferenceKey`, `ViewModifier`, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, `Table`, and auto-anchored `.sheet`/`.popover`/`.alert`/`.confirmationDialog`/`.inspector`/`.contextMenu`/`.help`/`.searchable`/`.toolbar`.
 - **Phase 25 — GPU Transforms/Gradients/Masks, `Canvas`/`Path`, Animation, & Gestures:** WGSL/`SerenaMetal`/`SerenaRef` parity for multi-stop angled/angular gradients, 2D affine transforms (`.scaleEffect`/`.rotationEffect` + inverse hit-testing), stencil/offscreen `.clipShape`/`.mask`, `Material`/`.glassEffect`, `Path` tessellation + `Canvas` `GraphicsContext`, two-actor `withAnimation`/`.animation(_:value:)`/`AnyTransition`/`@Namespace`, and composable `Gesture`/`.keyboardShortcut`/`.draggable`/`.reorderable`/`.swipeActions`.
-- **Phase 26 — Advanced Layout & `SerenaKit` Modernization:** `Grid`/`GridRow`, `ViewThatFits`, `Layout`/`AnyLayout`, `TimelineView`, `AsyncImage`, deduplicated `SerenaKit` overlays/chrome, `Binding`-based `Tabs`/`SplitPane`/`Accordion`, and updated `Examples/` + DocC guides.
+- **Phase 26 — Advanced Layout & `SerenaKit` Modernization:** `Grid`/`GridRow`, `ViewThatFits`, `Layout`/`AnyLayout`, `TimelineView`, `AsyncImage`, deduplicated `SerenaKit` overlays/chrome, `Binding`-based `Tabs`/`SplitPane`/`Accordion`, updated `Examples/` + `ProjectScaffolder` + DocC guides, and `import Serena` exit-gate proof suite.
 
 
 
