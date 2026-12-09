@@ -87,6 +87,7 @@ internal struct CachedSubtreeTables {
   let reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)]
   let keyboardShortcuts:
     [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)]
+  let selectableTextNodeIDs: [NodeID]
   let semanticSpecs: [SemanticNodeSpec]
   let hasFocusableOrModal: Bool
 
@@ -120,6 +121,7 @@ internal struct CachedSubtreeTables {
     var reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)] = []
     var keyboardShortcuts:
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)] = []
+    var selectableTextNodeIDs: [NodeID] = []
     var semanticSpecs: [SemanticNodeSpec] = []
     var hasFocusableOrModal = false
 
@@ -135,6 +137,12 @@ internal struct CachedSubtreeTables {
       }
       if let action = node.action {
         actions.append((nodeID: id, action: action))
+        if action.isTextSelectable && !action.disabled {
+          selectableTextNodeIDs.append(id)
+        }
+        if !action.textLinkRanges.isEmpty && !action.disabled {
+          hasFocusableOrModal = true
+        }
         if let reorderItem = action.reorderItem {
           reorderItems.append(
             (containerID: reorderItem.containerID, nodeID: id, index: reorderItem.index)
@@ -173,7 +181,8 @@ internal struct CachedSubtreeTables {
         geometryReaderReports: geometryReaderReports,
         geometryChangeObservers: geometryChangeObservers, matchedEntries: matchedEntries,
         reorderContainers: reorderContainers, reorderItems: reorderItems,
-        keyboardShortcuts: keyboardShortcuts, semanticSpecs: semanticSpecs,
+        keyboardShortcuts: keyboardShortcuts, selectableTextNodeIDs: selectableTextNodeIDs,
+        semanticSpecs: semanticSpecs,
         hasFocusableOrModal: hasFocusableOrModal
       )
     }

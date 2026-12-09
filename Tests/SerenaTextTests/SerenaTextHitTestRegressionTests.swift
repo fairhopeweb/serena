@@ -173,7 +173,7 @@ struct SerenaTextHitTestRegressionTests {
   }
 
   @Test("Blocker 3: Multi-glyph combining cluster before ellipsis keeps ellipsis strictly past end")
-  func ellipsisAfterMultiGlyphCombiningCluster() {
+  func ellipsisAfterMultiGlyphCombiningCluster() throws {
     var system = TextSystem(shaperBackend: HarfBuzzShaperBackend())
     // "q\u{0301}" has no precomposed code point, keeping a multi-glyph cluster in HarfBuzz.
     let text = "q\u{0301}q\u{0301} tail words overflow"
@@ -181,12 +181,11 @@ struct SerenaTextHitTestRegressionTests {
     let layout = system.layout(text: text, style: style, maxWidth: 48)
     #expect(layout.wasTruncated && layout.lines.count == 1)
     let line = layout.lines[0]
-    let ellipsisDots = line.glyphs.suffix(3)
-    #expect(ellipsisDots.count == 3)
-    #expect(ellipsisDots.allSatisfy { $0.byteLength == 0 })
-    for dot in ellipsisDots {
-      #expect(dot.cluster >= line.byteRange.upperBound)
-    }
+    let ellipsisGID = system.resolveFont(for: style).glyphID(for: "\u{2026}")
+    let ellipsisGlyph = try #require(line.glyphs.last)
+    #expect(ellipsisGlyph.glyphID == ellipsisGID)
+    #expect(ellipsisGlyph.byteLength == 0)
+    #expect(ellipsisGlyph.cluster >= line.byteRange.upperBound)
     let endHit = layout.hitTest(point: SIMD2(line.width + 10.0, line.lineHeight * 0.5))
     #expect(endHit == line.byteRange.upperBound)
   }

@@ -6,6 +6,12 @@ internal import SerenaMotion
 internal import SerenaRuntime
 public import SerenaText
 
+#if canImport(FoundationEssentials)
+  private import FoundationEssentials
+#else
+  private import Foundation
+#endif
+
 @AppActor
 private final class PreviousTextContentBox {
   var text: String
@@ -23,6 +29,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   public var content: String
   public var spans: [TextSpan]
   internal var pendingStyleSpans: [PendingStyleSpan]
+  public var linkRanges: [TextLinkRange]
   public var explicitStyle: TextStyle?
   public var explicitFont: Font?
   public var fontDesignOverride: Font.Design?
@@ -35,6 +42,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
   public var alignmentOverride: TextAlignment?
   public var maxLinesOverride: Int?
   internal var hasExplicitLineLimit: Bool
+  public var truncationModeOverride: TruncationMode?
+  public var minimumScaleFactorOverride: Float?
+  public var baselineOffsetOverride: Float?
   public var underlineOverride: Bool?
   public var strikethroughOverride: Bool?
   public let provenance: SourceProvenance
@@ -49,6 +59,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     self.content = content
     self.spans = []
     self.pendingStyleSpans = []
+    self.linkRanges = []
     self.explicitStyle = style
     self.hasExplicitLineLimit = false
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
@@ -58,6 +69,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     content: String,
     spans: [TextSpan],
     pendingStyleSpans: [PendingStyleSpan],
+    linkRanges: [TextLinkRange] = [],
     explicitStyle: TextStyle?,
     explicitFont: Font? = nil,
     fontDesignOverride: Font.Design? = nil,
@@ -66,11 +78,15 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     alignmentOverride: TextAlignment?,
     maxLinesOverride: Int?,
     hasExplicitLineLimit: Bool,
+    truncationModeOverride: TruncationMode? = nil,
+    minimumScaleFactorOverride: Float? = nil,
+    baselineOffsetOverride: Float? = nil,
     provenance: SourceProvenance
   ) {
     self.content = content
     self.spans = spans
     self.pendingStyleSpans = pendingStyleSpans
+    self.linkRanges = linkRanges
     self.explicitStyle = explicitStyle
     self.explicitFont = explicitFont
     self.fontDesignOverride = fontDesignOverride
@@ -79,6 +95,9 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     self.alignmentOverride = alignmentOverride
     self.maxLinesOverride = maxLinesOverride
     self.hasExplicitLineLimit = hasExplicitLineLimit
+    self.truncationModeOverride = truncationModeOverride
+    self.minimumScaleFactorOverride = minimumScaleFactorOverride
+    self.baselineOffsetOverride = baselineOffsetOverride
     self.provenance = provenance
   }
 
@@ -170,6 +189,33 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
     return copy
   }
 
+  /// Sets the ellipsis truncation mode (`.head`, `.middle`, `.tail`) while preserving `Text`.
+  public func truncationMode(_ mode: TruncationMode) -> Text {
+    var copy = self
+    if copy.truncationModeOverride == nil {
+      copy.truncationModeOverride = mode
+    }
+    return copy
+  }
+
+  /// Sets the minimum font scale factor (`0.05...1.0`) while preserving `Text`.
+  public func minimumScaleFactor(_ factor: Float) -> Text {
+    var copy = self
+    if copy.minimumScaleFactorOverride == nil {
+      copy.minimumScaleFactorOverride = TextStyle.sanitizeMinimumScaleFactor(factor)
+    }
+    return copy
+  }
+
+  /// Sets the vertical baseline offset in logical points while preserving `Text`.
+  public func baselineOffset(_ offset: Float) -> Text {
+    var copy = self
+    if copy.baselineOffsetOverride == nil {
+      copy.baselineOffsetOverride = offset.isFinite ? offset : 0.0
+    }
+    return copy
+  }
+
   public func underline(_ enabled: Bool = true) -> Text {
     var copy = self
     if copy.underlineOverride == nil {
@@ -207,15 +253,49 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
         resolvedSpans.append(TextSpan(range: pending.range, color: color))
       }
     }
-    return [
-      session.makeLeafNode(
-        path: nodePath,
-        patch: merged,
-        text: (content, resolvedStyle),
-        textSpans: resolvedSpans,
-        provenance: provenance
-      )
-    ]
+    var node = session.makeLeafNode(
+      path: nodePath,
+      patch: merged,
+      text: (content, resolvedStyle),
+      textSpans: resolvedSpans,
+      provenance: provenance
+    )
+    let isSelectable = session.environment.textSelectionEnabled && !content.isEmpty
+    let hasLinks = !linkRanges.isEmpty
+    if isSelectable || hasLinks {
+      let layer = session.environmentLayer
+      let envOpenURL = session.environment.openURL
+      var record =
+        node.action
+        ?? ActionRecord(
+          nodeID: nodePath.nodeID,
+          key: node.descriptor.key,
+          disabled: node.semantic.states.contains(.disabled),
+          scrollEnabled: false
+        )
+      if isSelectable {
+        record.isTextSelectable = true
+      }
+      if hasLinks {
+        record.textLinkRanges = linkRanges.map { link in
+          let handler: @AppActor (String) -> Void
+          if let custom = link.onOpen {
+            handler = { urlStr in layer.withCurrent { custom(urlStr) } }
+          } else {
+            handler = { urlStr in
+              layer.withCurrent {
+                if let safe = SerenaURLSanitizer.sanitize(urlStr), let parsed = URL(string: safe) {
+                  envOpenURL(parsed)
+                }
+              }
+            }
+          }
+          return TextLinkRange(range: link.range, url: link.url, onOpen: handler)
+        }
+      }
+      node.action = record
+    }
+    return [node]
   }
 
   @AppActor

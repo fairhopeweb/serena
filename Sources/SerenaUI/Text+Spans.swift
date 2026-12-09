@@ -1,6 +1,28 @@
 public import SerenaCore
+private import SerenaLayout
 internal import SerenaRuntime
 public import SerenaText
+
+/// Glyph-accurate inline hyperlink range attached to a lowered `SerenaUI.Text` node.
+public struct TextLinkRange: Sendable, Equatable {
+  public var range: Range<Int>
+  public var url: String
+  public var onOpen: (@AppActor (String) -> Void)?
+
+  public init(
+    range: Range<Int>,
+    url: String,
+    onOpen: (@AppActor (String) -> Void)? = nil
+  ) {
+    self.range = range
+    self.url = url
+    self.onOpen = onOpen
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.range == rhs.range && lhs.url == rhs.url && ((lhs.onOpen == nil) == (rhs.onOpen == nil))
+  }
+}
 
 /// Declarative styled segment used to construct rich multi-span `SerenaUI.Text` nodes.
 public struct StyledTextRun: Sendable, Equatable, Hashable {
@@ -12,6 +34,7 @@ public struct StyledTextRun: Sendable, Equatable, Hashable {
   public var underline: Bool
   public var strikethrough: Bool
   public var letterSpacing: Float?
+  public var link: String?
 
   public init(
     _ text: String,
@@ -21,7 +44,8 @@ public struct StyledTextRun: Sendable, Equatable, Hashable {
     italic: Bool = false,
     underline: Bool = false,
     strikethrough: Bool = false,
-    letterSpacing: Float? = nil
+    letterSpacing: Float? = nil,
+    link: String? = nil
   ) {
     self.text = text
     self.color = color
@@ -31,6 +55,7 @@ public struct StyledTextRun: Sendable, Equatable, Hashable {
     self.underline = underline
     self.strikethrough = strikethrough
     self.letterSpacing = letterSpacing.flatMap { $0.isFinite ? $0 : nil }
+    self.link = link
   }
 
   public init(
@@ -41,7 +66,8 @@ public struct StyledTextRun: Sendable, Equatable, Hashable {
     italic: Bool = false,
     underline: Bool = false,
     strikethrough: Bool = false,
-    letterSpacing: Float? = nil
+    letterSpacing: Float? = nil,
+    link: String? = nil
   ) {
     self.init(
       text,
@@ -51,7 +77,8 @@ public struct StyledTextRun: Sendable, Equatable, Hashable {
       italic: italic,
       underline: underline,
       strikethrough: strikethrough,
-      letterSpacing: letterSpacing
+      letterSpacing: letterSpacing,
+      link: link
     )
   }
 
@@ -84,16 +111,18 @@ extension Text {
   }
 
   /// Creates a rich `Text` node by concatenating styled runs into one string with exact UTF-8
-  /// byte-range `TextSpan`s.
+  /// byte-range `TextSpan`s and optional glyph-accurate inline `TextLinkRange`s.
   public init(
     styledRuns: [StyledTextRun],
     style: TextStyle? = nil,
+    onOpenLink: (@AppActor (String) -> Void)? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
   ) {
     var combined = ""
     var builtSpans: [TextSpan] = []
+    var builtLinks: [TextLinkRange] = []
     builtSpans.reserveCapacity(styledRuns.count)
     var byteOffset = 0
 
@@ -103,6 +132,9 @@ extension Text {
       combined.append(run.text)
       let range = byteOffset..<(byteOffset + byteLength)
       byteOffset += byteLength
+      if let rawLink = run.link, let safeURL = SerenaURLSanitizer.sanitize(rawLink) {
+        builtLinks.append(TextLinkRange(range: range, url: safeURL, onOpen: onOpenLink))
+      }
       if run.hasStyleOverrides {
         builtSpans.append(
           TextSpan(
@@ -121,6 +153,16 @@ extension Text {
 
     self.init(combined, style: style, fileID: fileID, line: line, column: column)
     self.spans = builtSpans
+    self.linkRanges = builtLinks
+  }
+
+  /// Attaches an explicit handler invoked when any inline link inside this `Text` is clicked.
+  public func onOpenLink(_ action: @escaping @AppActor (String) -> Void) -> Text {
+    var copy = self
+    for idx in copy.linkRanges.indices {
+      copy.linkRanges[idx].onOpen = action
+    }
+    return copy
   }
 
   /// Sets bold or regular weight while preserving the `Text` type for `+` concatenation.
@@ -181,48 +223,82 @@ extension Text {
       pending: &mergedPending
     )
 
-    let inheritedFontFamily = Self.selectNonEmpty(
-      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { text in
-      text.fontFamilyOverride ?? (baseExplicitStyle == nil ? text.explicitStyle?.fontFamily : nil)
+    let pick: ((Text) -> String?) -> String? = {
+      Self.selectNonEmpty(lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: $0)
+    }
+    let inheritedFontFamily = pick {
+      $0.fontFamilyOverride ?? (baseExplicitStyle == nil ? $0.explicitStyle?.fontFamily : nil)
     }
     let inheritedAlignment = Self.selectNonEmpty(
       lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { text in
-      text.alignmentOverride ?? (baseExplicitStyle == nil ? text.explicitStyle?.alignment : nil)
-    }
+    ) { $0.alignmentOverride ?? (baseExplicitStyle == nil ? $0.explicitStyle?.alignment : nil) }
     let inheritedMaxLines = Self.selectNonEmpty(
       lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { text in
-      text.maxLinesOverride ?? (baseExplicitStyle == nil ? text.explicitStyle?.maxLines : nil)
-    }
+    ) { $0.maxLinesOverride ?? (baseExplicitStyle == nil ? $0.explicitStyle?.maxLines : nil) }
     let hasExplicitLimit =
       lhs.hasExplicitLineLimit || rhs.hasExplicitLineLimit || inheritedMaxLines != nil
-
     let inheritedFont = Self.selectNonEmpty(
-      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { $0.explicitFont }
-    let inheritedDesign = Self.selectNonEmpty(
-      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { $0.fontDesignOverride }
-    let inheritedWidth = Self.selectNonEmpty(
-      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes
-    ) { $0.fontWidthOverride }
-
-    return Self(
-      content: combinedContent,
-      spans: mergedSpans,
-      pendingStyleSpans: mergedPending,
-      explicitStyle: baseExplicitStyle,
-      explicitFont: baseExplicitStyle == nil ? inheritedFont : nil,
-      fontDesignOverride: inheritedDesign,
-      fontWidthOverride: inheritedWidth,
-      fontFamilyOverride: inheritedFontFamily,
-      alignmentOverride: inheritedAlignment,
-      maxLinesOverride: inheritedMaxLines,
-      hasExplicitLineLimit: hasExplicitLimit,
-      provenance: lhs.provenance
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: \.explicitFont
     )
+    let inheritedDesign = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: \.fontDesignOverride
+    )
+    let inheritedWidth = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: \.fontWidthOverride
+    )
+    let inheritedTruncation = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: \.truncationModeOverride
+    )
+    let inheritedScale = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes,
+      extract: \.minimumScaleFactorOverride
+    )
+    let inheritedBaselineOffset = Self.selectNonEmpty(
+      lhs: lhs, lhsBytes: lhsBytes, rhs: rhs, rhsBytes: rhsBytes, extract: \.baselineOffsetOverride
+    )
+    let mergedLinks = Self.mergeLinkRanges(
+      lhs: lhs.linkRanges, lhsBytes: lhsBytes, rhs: rhs.linkRanges, rhsBytes: rhsBytes
+    )
+    return Self(
+      content: combinedContent, spans: mergedSpans, pendingStyleSpans: mergedPending,
+      linkRanges: mergedLinks, explicitStyle: baseExplicitStyle,
+      explicitFont: baseExplicitStyle == nil ? inheritedFont : nil,
+      fontDesignOverride: inheritedDesign, fontWidthOverride: inheritedWidth,
+      fontFamilyOverride: inheritedFontFamily, alignmentOverride: inheritedAlignment,
+      maxLinesOverride: inheritedMaxLines, hasExplicitLineLimit: hasExplicitLimit,
+      truncationModeOverride: inheritedTruncation, minimumScaleFactorOverride: inheritedScale,
+      baselineOffsetOverride: inheritedBaselineOffset, provenance: lhs.provenance
+    )
+  }
+
+  private static func mergeLinkRanges(
+    lhs: [TextLinkRange],
+    lhsBytes: Int,
+    rhs: [TextLinkRange],
+    rhsBytes: Int
+  ) -> [TextLinkRange] {
+    guard !lhs.isEmpty || !rhs.isEmpty else { return [] }
+    var merged: [TextLinkRange] = []
+    merged.reserveCapacity(lhs.count + rhs.count)
+    for link in lhs {
+      let lo = min(max(link.range.lowerBound, 0), lhsBytes)
+      let hi = min(max(link.range.upperBound, lo), lhsBytes)
+      if lo < hi {
+        merged.append(TextLinkRange(range: lo..<hi, url: link.url, onOpen: link.onOpen))
+      }
+    }
+    for link in rhs {
+      let lo = min(max(link.range.lowerBound, 0), rhsBytes)
+      let hi = min(max(link.range.upperBound, lo), rhsBytes)
+      if lo < hi {
+        merged.append(
+          TextLinkRange(
+            range: (lo + lhsBytes)..<(hi + lhsBytes), url: link.url, onOpen: link.onOpen
+          )
+        )
+      }
+    }
+    return merged
   }
 
   private static func resolveExplicitStyleMerge(
@@ -367,6 +443,12 @@ extension Text {
     if let envStrike = environment.isStrikethrough { style.strikethrough = envStrike }
     if let envAlign = environment.multilineTextAlignment { style.alignment = envAlign }
     if let envLimit = environment.lineLimit { style.maxLines = envLimit }
+    if let envTrunc = environment.truncationMode { style.truncationMode = envTrunc }
+    if let envMinScale = environment.minimumScaleFactor { style.minimumScaleFactor = envMinScale }
+    if let envBaseline = environment.baselineOffset { style.baselineOffset = envBaseline }
+    if environment.layoutDirection == .rightToLeft && style.direction == .auto {
+      style.direction = .rtl
+    }
 
     if let fontFamilyOverride { style.fontFamily = fontFamilyOverride }
     if let fontSizeOverride { style.fontSize = fontSizeOverride }
@@ -377,6 +459,9 @@ extension Text {
     }
     if let alignmentOverride { style.alignment = alignmentOverride }
     if hasExplicitLineLimit { style.maxLines = maxLinesOverride }
+    if let truncationModeOverride { style.truncationMode = truncationModeOverride }
+    if let minimumScaleFactorOverride { style.minimumScaleFactor = minimumScaleFactorOverride }
+    if let baselineOffsetOverride { style.baselineOffset = baselineOffsetOverride }
     if let underlineOverride { style.underline = underlineOverride }
     if let strikethroughOverride { style.strikethrough = strikethroughOverride }
 

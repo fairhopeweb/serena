@@ -172,8 +172,10 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
       isPressed: isPressed
     )
     let bodyView = style.makeBody(configuration: config)
-    let children = session.withContainerDepth { session in
-      session.lowerView(bodyView, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.withTextSelectionDisabled { session in
+      session.withContainerDepth { session in
+        session.lowerView(bodyView, path: nodePath.child(0), overlayPatch: nil)
+      }
     }
     return [
       session.makeContainerNode(
@@ -281,21 +283,46 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
       var textPatch = StylePatch()
       textPatch.textColor = resolvedFG
       textPatch.assigned.insert(.textColor)
-      return session.withContainerDepth { session in
-        session.lowerView(labelView, path: nodePath.child(0), overlayPatch: textPatch)
+      return session.withTextSelectionDisabled { session in
+        session.withContainerDepth { session in
+          session.lowerView(labelView, path: nodePath.child(0), overlayPatch: textPatch)
+        }
       }
     }
     var scopedEnv = session.environment
     scopedEnv.foregroundStyle = AnyShapeStyle(resolvedFG)
+    scopedEnv.textSelectionEnabled = false
     return session.withScopedEnvironment(
       scopedEnv,
-      shadowedKeys: [.foregroundStyle],
-      apply: { $0.foregroundStyle = AnyShapeStyle(resolvedFG) },
+      shadowedKeys: [.foregroundStyle, .textSelectionEnabled],
+      apply: {
+        $0.foregroundStyle = AnyShapeStyle(resolvedFG)
+        $0.textSelectionEnabled = false
+      },
       body: { session in
         session.withContainerDepth { session in
           session.lowerView(labelView, path: nodePath.child(0), overlayPatch: nil)
         }
       }
+    )
+  }
+}
+
+extension LoweringSession {
+  @AppActor
+  internal mutating func withTextSelectionDisabled<R>(
+    _ body: (inout LoweringSession) -> R
+  ) -> R {
+    guard environment.textSelectionEnabled else {
+      return body(&self)
+    }
+    var scopedEnv = environment
+    scopedEnv.textSelectionEnabled = false
+    return withScopedEnvironment(
+      scopedEnv,
+      shadowedKeys: [.textSelectionEnabled],
+      apply: { $0.textSelectionEnabled = false },
+      body: body
     )
   }
 }

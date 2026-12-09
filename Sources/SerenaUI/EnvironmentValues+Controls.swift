@@ -12,6 +12,8 @@ extension EnvironmentDependency {
     case .controlSize: .controlSize
     case .viewportSize: .viewportSize
     case .safeAreaInsets: .safeAreaInsets
+    case .layoutDirection: .layoutDirection
+    case .textSelectionEnabled: .textSelectionEnabled
     case .tintColor: .tintColor
     case .foregroundStyle: .foregroundStyle
     case .secondaryForegroundStyle: .secondaryForegroundStyle
@@ -32,6 +34,9 @@ extension EnvironmentDependency {
     case .isStrikethrough: .isStrikethrough
     case .multilineTextAlignment: .multilineTextAlignment
     case .lineLimit: .lineLimit
+    case .truncationMode: .truncationMode
+    case .minimumScaleFactor: .minimumScaleFactor
+    case .baselineOffset: .baselineOffset
     case .openURL: .openURL
     case .dismiss: .dismiss
     case .submitLabel: .submitLabel
@@ -57,6 +62,8 @@ extension EnvironmentDependency {
     case .controlSize(let expected): env.rawControlSize == expected
     case .viewportSize(let expected): env.rawViewportSize == expected
     case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
+    case .layoutDirection(let expected): env.rawLayoutDirection == expected
+    case .textSelectionEnabled(let expected): env.rawTextSelectionEnabled == expected
     case .tintColor(let expected): env.rawTintColor == expected
     case .foregroundStyle(let expected): env.rawForegroundStyle == expected.value
     case .secondaryForegroundStyle(let expected):
@@ -79,6 +86,9 @@ extension EnvironmentDependency {
     case .isStrikethrough(let expected): env.rawIsStrikethrough == expected
     case .multilineTextAlignment(let expected): env.rawMultilineTextAlignment == expected
     case .lineLimit(let expected): env.rawLineLimit == expected
+    case .truncationMode(let expected): env.rawTruncationMode == expected
+    case .minimumScaleFactor(let expected): env.rawMinimumScaleFactor == expected
+    case .baselineOffset(let expected): env.rawBaselineOffset == expected
     case .openURL(let expected): env.rawOpenURL == expected
     case .dismiss(let expected): env.rawDismiss == expected
     case .submitLabel(let expected): env.rawSubmitLabel == expected

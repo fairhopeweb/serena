@@ -47,6 +47,40 @@ extension TextLayout {
     case punctuation
   }
 
+  /// Returns the UTF-8 byte start offset of the glyph cluster strictly containing `point`, or `nil`
+  /// when `point` falls outside every line or glyph box (used for glyph-accurate inline link hits).
+  public func characterByteOffset(
+    at point: SIMD2<Float>,
+    defaultLineHeight: Float = 16.0
+  ) -> Int? {
+    guard point.x.isFinite && point.y.isFinite, !lines.isEmpty else {
+      return nil
+    }
+    let safeDefaultH =
+      (defaultLineHeight.isFinite && defaultLineHeight > 0.0) ? defaultLineHeight : 16.0
+    var topY: Float = 0.0
+    var matchedLine: TextLine?
+    for line in lines {
+      let lineH = Self.sanitizedLineHeight(line.lineHeight, fallback: safeDefaultH)
+      if point.y >= topY && point.y < topY + lineH {
+        matchedLine = line
+        break
+      }
+      topY += lineH
+    }
+    guard let line = matchedLine else {
+      return nil
+    }
+    let cells = Self.buildClusterCells(for: line)
+    for cell in cells {
+      guard cell.maxX > cell.minX else { continue }
+      if point.x >= cell.minX && point.x < cell.maxX {
+        return clampByteOffset(cell.byteStart)
+      }
+    }
+    return nil
+  }
+
   /// Maps local `(x, y)` in text-layout coordinates to the closest valid UTF-8 cluster byte offset
   /// in `0...utf8ByteCount`.
   public func hitTest(point: SIMD2<Float>, defaultLineHeight: Float = 16.0) -> Int {

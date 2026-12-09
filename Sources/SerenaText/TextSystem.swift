@@ -53,6 +53,8 @@ public struct WrapCacheKey: Sendable, Equatable, Hashable {
   public var maxWidthBits: UInt32?
   public var alignment: TextAlignment
   public var maxLines: Int?
+  public var truncationMode: TruncationMode
+  public var minimumScaleFactorBits: UInt32
   public var lineHeightMultipleBits: UInt32
   public var useKnuthPlass: Bool
 
@@ -65,6 +67,9 @@ public struct WrapCacheKey: Sendable, Equatable, Hashable {
     }
     self.alignment = style.alignment
     self.maxLines = style.maxLines
+    self.truncationMode = style.truncationMode
+    self.minimumScaleFactorBits =
+      TextStyle.sanitizeMinimumScaleFactor(style.minimumScaleFactor).bitPattern
     self.lineHeightMultipleBits = style.lineHeightMultiple.bitPattern
     self.useKnuthPlass = style.useKnuthPlass
   }
@@ -369,9 +374,16 @@ public struct TextSystem: ~Copyable, Sendable {
     let wrapped = TextLayoutEngine.wrap(
       shaped: shapeResult.shaped, style: style, maxWidth: maxWidth, face: face
     )
+    let resolved = resolveMinimumScaleFactorIfNeeded(
+      initial: wrapped,
+      text: text,
+      spans: spans,
+      style: style,
+      maxWidth: maxWidth
+    )
     let finalWrapKey = WrapCacheKey(shapeKey: shapeResult.key, maxWidth: maxWidth, style: style)
-    insertLayout(wrapped, forKey: finalWrapKey)
-    return wrapped
+    insertLayout(resolved, forKey: finalWrapKey)
+    return resolved
   }
 
   /// Measures intrinsic `(width, height)` for `text`, directly pluggable into
@@ -385,10 +397,22 @@ public struct TextSystem: ~Copyable, Sendable {
     let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
     return SIMD2(laidOut.width, laidOut.height)
   }
+
+  /// Measures intrinsic `(size, firstBaseline, lastBaseline)` for `text`, returning real
+  /// typographic baselines for `SerenaLayout` baseline alignment.
+  public mutating func measureWithBaselines(
+    text: String,
+    spans: [TextSpan] = [],
+    style: TextStyle = TextStyle(),
+    maxWidth: Float? = nil
+  ) -> (size: SIMD2<Float>, firstBaseline: Float?, lastBaseline: Float?) {
+    let laidOut = layout(text: text, spans: spans, style: style, maxWidth: maxWidth)
+    return (SIMD2(laidOut.width, laidOut.height), laidOut.firstBaseline, laidOut.lastBaseline)
+  }
 }
 
 extension TextSystem {
-  private mutating func lookupOrShape(
+  internal mutating func lookupOrShape(
     key: ShapeCacheKey,
     text: String,
     spans: [TextSpan],

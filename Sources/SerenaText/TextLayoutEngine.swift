@@ -22,7 +22,7 @@ enum TextLayoutEngine {
     var fallbackByteOffset: Int
   }
 
-  private struct HardParagraph {
+  internal struct HardParagraph {
     var items: [StyledItem]
     var startByteOffset: Int
   }
@@ -69,10 +69,12 @@ enum TextLayoutEngine {
 
     var wasTruncated = false
     if let limit = style.maxLines, rawLines.count > limit {
-      rawLines = Array(rawLines.prefix(limit))
       wasTruncated = true
-      Self.applyEllipsis(
-        to: &rawLines[limit - 1],
+      rawLines = Self.truncateRawLines(
+        rawLines: rawLines,
+        flatItems: flat,
+        paragraphs: paragraphs,
+        limit: limit,
         maxWidth: constrainedWidth,
         style: style,
         face: face

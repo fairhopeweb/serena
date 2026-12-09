@@ -74,14 +74,23 @@ struct SerenaKitPhase9RegressionTests {
 
     let singleRect = try #require(host.layoutRect(forKey: "md-click.p.0"))
     #expect(singleRect.width > 40 && singleRect.height > 10)
+    let linkNodes = host.semanticTree.nodes(withRole: .link)
+    let singleLink = try #require(linkNodes.first { $0.value == "https://single.dev" })
+    #expect(singleLink.bounds.width > 40 && singleLink.bounds.width < singleRect.width)
+    // Clicking empty margin past the link text does not trigger the link.
     try await Phase9RegressionHelpers.click(
       host,
-      at: Phase9RegressionHelpers.center(of: singleRect),
+      at: SIMD2(singleRect.x + singleRect.width - 10, singleRect.y + singleRect.height * 0.5),
+      at: 0.05
+    )
+    #expect(opened.isEmpty)
+    try await Phase9RegressionHelpers.click(
+      host,
+      at: Phase9RegressionHelpers.center(of: singleLink.bounds),
       at: 0.1
     )
     #expect(opened == ["https://single.dev"])
 
-    let linkNodes = host.semanticTree.nodes(withRole: .link)
     let firstLink = try #require(linkNodes.first { $0.value == "https://first.dev" })
     let secondLink = try #require(linkNodes.first { $0.value == "https://second.dev" })
     #expect(firstLink.bounds.width > 40 && firstLink.bounds.height > 10)
@@ -102,8 +111,9 @@ struct SerenaKitPhase9RegressionTests {
     let headingNode = try #require(host.semanticTree.node(forKey: "md-click.h1.2"))
     #expect(headingNode.role == .heading)
     let headingLink = try #require(linkNodes.first { $0.value == "https://heading.dev" })
-    #expect(abs(headingLink.bounds.width - headingNode.bounds.width) < 1.0)
-    #expect(abs(headingLink.bounds.height - headingNode.bounds.height) < 1.0)
+    #expect(headingLink.bounds.width > 40 && headingLink.bounds.width < headingNode.bounds.width)
+    #expect(
+      headingLink.bounds.height > 10 && headingLink.bounds.height <= headingNode.bounds.height)
 
     try await Phase9RegressionHelpers.click(
       host,
@@ -161,7 +171,7 @@ struct SerenaKitPhase9RegressionTests {
 
     try await Phase9RegressionHelpers.click(
       host,
-      at: Phase9RegressionHelpers.center(of: paraLink.bounds),
+      at: SIMD2(paraLink.bounds.x + 24, paraLink.bounds.y + paraLink.bounds.height * 0.5),
       at: 0.1
     )
     #expect(opened == ["https://serena.dev"])

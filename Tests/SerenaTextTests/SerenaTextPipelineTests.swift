@@ -173,10 +173,10 @@ struct SerenaTextPipelineTests {
     #expect(elided.wasTruncated)
     #expect(elided.lines[1].wasTruncated)
 
-    // Last 3 glyphs on truncated line are "." (ellipsis) and line fits within maxWidth.
-    let dotGID = system.resolveFont(for: style).glyphID(for: ".")
-    let tailGIDs = elided.lines[1].glyphs.suffix(3).map(\.glyphID)
-    #expect(tailGIDs == [dotGID, dotGID, dotGID])
+    // Last glyph on truncated line is U+2026 "…" and line fits within maxWidth.
+    let ellipsisGID = system.resolveFont(for: style).glyphID(for: "\u{2026}")
+    #expect(ellipsisGID != 0)
+    #expect(elided.lines[1].glyphs.last?.glyphID == ellipsisGID)
     #expect(elided.lines[1].width <= 160.1)
 
     // LeafMeasure-style closure signature: (UInt32, Float?, Float?) -> SIMD2<Float>.

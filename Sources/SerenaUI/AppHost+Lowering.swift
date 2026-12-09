@@ -24,6 +24,7 @@ internal struct LoweringSession {
   internal var containerDepth = 0
   internal var parentStackAxis: Axis? = nil
   internal var enclosingStackAxis: Axis? = nil
+  internal var consumedSafeAreaInsets = EdgeInsets.zero
   internal var activeCoordinateSpaces: [(space: CoordinateSpace, nodeID: NodeID)] = []
   internal var collectedCoordinateSpaces: [CoordinateSpace: NodeID] = [:]
   internal var activeScrollContainerStack: [(nodeID: NodeID, key: String?)] = []
@@ -430,6 +431,7 @@ extension LoweringSession {
     patch: StylePatch,
     text: (String, TextStyle)? = nil,
     textSpans: [TextSpan] = [],
+    customLayout: CustomLayoutBox? = nil,
     provenance: SourceProvenance,
     children: [LoweredNode]
   ) -> LoweredNode {
@@ -439,8 +441,10 @@ extension LoweringSession {
       nodeID: nodeID,
       role: role,
       patch: patch,
+      layoutDirection: environment.layoutDirection,
       text: text,
       textSpans: textSpans,
+      customLayout: customLayout,
       provenance: provenance,
       children: children
     )
@@ -502,12 +506,15 @@ extension LoweringSession {
     nodeID: NodeID,
     role: SemanticRole,
     patch: StylePatch,
+    layoutDirection: LayoutDirection,
     text: (String, TextStyle)?,
     textSpans: [TextSpan],
+    customLayout: CustomLayoutBox?,
     provenance: SourceProvenance,
     children: [LoweredNode]
   ) -> NodeDescriptor {
     var style = patch.layout
+    style.layoutDirection = layoutDirection
     if patch.collapsed { style.display = .none }
     return NodeDescriptor(
       id: nodeID,
@@ -524,6 +531,7 @@ extension LoweringSession {
       scrollAxisLock: patch.scrollAxisLock,
       gridColumns: patch.gridColumns,
       gridRows: patch.gridRows,
+      customLayout: customLayout,
       provenance: provenance,
       children: children.map(\.descriptor)
     )

@@ -116,6 +116,8 @@ public struct NodeVisual: Sendable, Equatable {
     }
   }
   public var clipShapePrimitives: [CanvasPrimitive]
+  public var selectionHighlightRects: [LayoutRect]
+  public var selectionHighlightColor: Color
 
   public static let empty = Self()
 
@@ -149,7 +151,9 @@ public struct NodeVisual: Sendable, Equatable {
     scaleAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
     rotationRadians: Float = 0.0,
     rotationAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
-    clipShapePrimitives: [CanvasPrimitive] = []
+    clipShapePrimitives: [CanvasPrimitive] = [],
+    selectionHighlightRects: [LayoutRect] = [],
+    selectionHighlightColor: Color = .clear
   ) {
     self.background = background
     self.gradient = gradient
@@ -182,6 +186,8 @@ public struct NodeVisual: Sendable, Equatable {
       (rotationRadians.isFinite && rotationRadians != 0.0) ? rotationRadians : 0.0
     self.rotationAnchor = Self.sanitizeFinite2(rotationAnchor, fallback: 0.5)
     self.clipShapePrimitives = clipShapePrimitives
+    self.selectionHighlightRects = selectionHighlightRects
+    self.selectionHighlightColor = selectionHighlightColor
   }
 
   private static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
@@ -262,6 +268,27 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.rotationRadians == rhs.rotationRadians
       && lhs.rotationAnchor == rhs.rotationAnchor
       && lhs.clipShapePrimitives == rhs.clipShapePrimitives
+      && lhs.selectionHighlightRects == rhs.selectionHighlightRects
+      && lhs.selectionHighlightColor == rhs.selectionHighlightColor
+  }
+}
+
+/// `@AppActor` custom container layout solver invoked during `AppSession` layout passes for nodes
+/// configured with `DisplayMode.custom`.
+public typealias CustomLayoutSolver =
+  @AppActor (NodeID, AvailableSpace, AvailableSpace, inout CustomLayoutDriver) -> LeafMeasurement
+
+/// Lightweight reference box attaching a `CustomLayoutSolver` to a `NodeDescriptor`.
+///
+/// When `cacheKey` is non-zero and matches the previously reconciled `CustomLayoutBox.cacheKey`,
+/// `AppSession` preserves `LayoutStore` caches across steady frames.
+public final class CustomLayoutBox: @unchecked Sendable {
+  public let cacheKey: UInt64
+  public let solver: CustomLayoutSolver
+
+  public init(cacheKey: UInt64 = 0, solver: @escaping CustomLayoutSolver) {
+    self.cacheKey = cacheKey
+    self.solver = solver
   }
 }
 
@@ -318,6 +345,9 @@ public struct NodeDescriptor: Sendable {
   public var gridRows: [GridTrack] {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
+  public var customLayout: CustomLayoutBox? {
+    didSet { if cacheToken != 0 { cacheToken = 0 } }
+  }
   public var provenance: SourceProvenance {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
@@ -349,6 +379,7 @@ public struct NodeDescriptor: Sendable {
     virtualScrollBaseOffset: Double = 0.0,
     gridColumns: [GridTrack] = [],
     gridRows: [GridTrack] = [],
+    customLayout: CustomLayoutBox? = nil,
     provenance: SourceProvenance? = nil,
     children: [NodeDescriptor] = [],
     maskDescriptor: [NodeDescriptor] = [],
@@ -377,6 +408,7 @@ public struct NodeDescriptor: Sendable {
       virtualScrollBaseOffset.isFinite ? max(virtualScrollBaseOffset, 0.0) : 0.0
     self.gridColumns = gridColumns
     self.gridRows = gridRows
+    self.customLayout = customLayout
     self.provenance =
       provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
     self.children = children

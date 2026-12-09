@@ -125,18 +125,16 @@ struct Phase26AdvancedLayoutAndMediaTests {
     #expect(tinyHost.layoutRect(forKey: "vtf-compact") != nil)
     #expect(tinyTracker.appearedKeys == ["vtf-compact"])
 
-    // Parent-constrained container (150px in 800px viewport) converges via GeometryReaderReport.
+    // Parent-constrained container (150px in 800px viewport) converges immediately on Frame 0.
     let parentHost = await SerenaAppHost.start(
       root: Phase26ViewThatFitsParentConstrainedView(parentWidth: 150),
       width: 800,
       height: 600
     )
     _ = await parentHost.commit(at: 0.0)
-    #expect(parentHost.needsCommit == true)
-    _ = await parentHost.commit(at: 0.016)
+    #expect(parentHost.needsCommit == false)
     #expect(parentHost.layoutRect(forKey: "parent-compact") != nil)
     #expect(parentHost.layoutRect(forKey: "parent-wide") == nil)
-    #expect(parentHost.needsCommit == false)
   }
 
   @Test("ViewThatFits honors axes (.horizontal vs .vertical) and handles empty content")

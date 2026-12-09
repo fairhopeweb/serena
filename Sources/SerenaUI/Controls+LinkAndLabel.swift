@@ -120,6 +120,7 @@ public struct Link<Label: View>: View {
 
     return
       labelView
+      .textSelection(.disabled)
       .underline(inferredTitle != nil)
       .foregroundStyle(enabled ? theme.palette.accent : theme.palette.foregroundSubtle)
       .controlSemantics(

@@ -460,12 +460,19 @@ internal enum ScrollLayoutHelpers {
     let horiz = node.descriptor.scrollAxisLock == .horizontal
     let (vExt, cExt) = horiz ? (geom.view.x, geom.content.x) : (geom.view.y, geom.content.y)
     guard vExt > 12, visibility == .visible || cExt > vExt + 0.5 else { return }
-    let track = max(1, vExt - 8)
+    let indMargins = session.environment[ContentMarginsEnvironmentKey.self]
+    let leadMargin =
+      indMargins.hasIndicators
+      ? (horiz ? indMargins.indicators.leading : indMargins.indicators.top) : 0
+    let trailMargin =
+      indMargins.hasIndicators
+      ? (horiz ? indMargins.indicators.trailing : indMargins.indicators.bottom) : 0
+    let track = max(1, vExt - 8 - leadMargin - trailMargin)
     let len = min(track, max(24, track * (cExt > vExt ? vExt / cExt : 1)))
     let maxS = max(0, cExt - vExt)
     let off = horiz ? geom.offset.x : geom.offset.y
     let frac = maxS > 0 ? Float(min(max(off / Double(maxS), 0.0), 1.0)) : 0
-    let pos = 4 + (track - len) * frac
+    let pos = 4 + leadMargin + (track - len) * frac
     let pin: StickyPinSpec? =
       horiz
       ? nil

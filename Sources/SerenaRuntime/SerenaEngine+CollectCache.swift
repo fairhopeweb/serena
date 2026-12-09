@@ -22,6 +22,7 @@ internal struct CollectFrame {
   let layoutID: LayoutNodeID
   let absRect: LayoutRect
   let isHidden: Bool
+  let isHiddenByCustom: Bool
   let isMaskChild: Bool
   let payloadIndex: Int?
   let childContext: SubtreeCollectContext
@@ -37,6 +38,7 @@ internal struct CollectFrame {
   var nextMaskIndex: Int = 0
   var visibleChildIDs: [NodeID] = []
   var visibleMaskChildIDs: [NodeID] = []
+  var recordedHiddenCustomNodeIDs: [NodeID] = []
 }
 
 extension AppSession {
@@ -53,6 +55,7 @@ extension AppSession {
     )
     var builder = CommitBuilderState()
     var emittedNodeIDs: Set<NodeID> = []
+    hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
     let startEvictions = textSystem.atlas.evictionCount
     var collect = collectSubtree(
       node: root,
@@ -75,6 +78,7 @@ extension AppSession {
       lastEmittedCollectEntries.removeAll(keepingCapacity: true)
       builder = CommitBuilderState()
       emittedNodeIDs.removeAll(keepingCapacity: true)
+      hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
       collect = collectSubtree(
         node: root,
         parentID: nil,
@@ -160,10 +164,13 @@ extension AppSession {
       stackCount: stack.count, emittedNodeIDs: &emittedNodeIDs,
       directVisibleIDs: &directVisibleIDs, into: &builder
     ) {
-      if let recIdx = recordingRootIndex, !frame.isRecordingRoot,
-        frame.hasLiveOffsetOrOpacity
-      {
-        stack[recIdx].hasLiveOffsetOrOpacity = true
+      if let recIdx = recordingRootIndex, !frame.isRecordingRoot {
+        if frame.hasLiveOffsetOrOpacity {
+          stack[recIdx].hasLiveOffsetOrOpacity = true
+        }
+        if frame.isHiddenByCustom {
+          stack[recIdx].recordedHiddenCustomNodeIDs.append(frame.node.id)
+        }
       }
       stack.append(frame)
     }
@@ -235,6 +242,11 @@ extension AppSession {
       return nil
     }
     let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
+    let isHiddenByCustom =
+      context.hiddenByCustomContainer || allHiddenCustomDirectNodeIDs.contains(node.id)
+    guard !isHiddenByCustom else {
+      return nil
+    }
     let isHidden = context.hiddenByDisplayNone || node.style.display == .none
     let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
     let key = makeCollectCacheKey(
@@ -245,6 +257,10 @@ extension AppSession {
       return nil
     }
     hitSubtreeRoots.insert(node.id)
+    for hiddenID in cached.hiddenCustomNodeIDs {
+      hiddenCustomNodeIDs.insert(hiddenID)
+      lastRects.removeValue(forKey: hiddenID)
+    }
     if !skipReusedPayloads {
       builder.targets.append(contentsOf: cached.targets)
       builder.nodes.append(contentsOf: cached.nodes)
@@ -270,10 +286,18 @@ extension AppSession {
       return nil
     }
     let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
-    let isHidden = context.hiddenByDisplayNone || node.style.display == .none
+    let isHiddenByCustom =
+      context.hiddenByCustomContainer || allHiddenCustomDirectNodeIDs.contains(node.id)
+    let isHidden = isHiddenByCustom || context.hiddenByDisplayNone || node.style.display == .none
     let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
-    lastRects[node.id] = absRect
-    let isRecordingRoot = allowCache && recordingRootIndex == nil && node.cacheToken != 0
+    if isHiddenByCustom {
+      hiddenCustomNodeIDs.insert(node.id)
+      lastRects.removeValue(forKey: node.id)
+    } else {
+      lastRects[node.id] = absRect
+    }
+    let isRecordingRoot =
+      !isHiddenByCustom && allowCache && recordingRootIndex == nil && node.cacheToken != 0
     let targetsStart = builder.targets.count
     let nodesStart = builder.nodes.count
     let hitsStart = builder.hitEntries.count
@@ -286,7 +310,7 @@ extension AppSession {
         absRect: absRect, context: context, scale: scale
       )
       : nil
-    let resolved = context.resolve(for: node, absRect: absRect)
+    let resolved = context.resolve(for: node, absRect: absRect, isHiddenByCustom: isHiddenByCustom)
     var payloadIndex: Int?
     if !isHidden {
       directVisibleIDs.insert(node.id)
@@ -302,6 +326,7 @@ extension AppSession {
     }
     var frame = CollectFrame(
       node: node, layoutID: layoutID, absRect: absRect, isHidden: isHidden,
+      isHiddenByCustom: isHiddenByCustom,
       isMaskChild: isMaskChild, payloadIndex: payloadIndex, childContext: resolved.childContext,
       isRecordingRoot: isRecordingRoot, targetsStart: targetsStart, nodesStart: nodesStart,
       hitsStart: hitsStart, imagesStart: imagesStart, startAtlasEvictions: startAtlasEvictions,
@@ -331,7 +356,7 @@ extension AppSession {
     }
     if !stack.isEmpty {
       let parentIdx = stack.count - 1
-      let selfVisible = !stack[parentIdx].isHidden && finished.node.style.display != .none
+      let selfVisible = !stack[parentIdx].isHidden && !finished.isHidden
       if finished.isMaskChild {
         if selfVisible {
           stack[parentIdx].visibleMaskChildIDs.append(finished.node.id)
@@ -365,6 +390,7 @@ extension AppSession {
       inheritedOffsetBits: baseKey.inheritedOffsetBits,
       inheritedOpacityBits: baseKey.inheritedOpacityBits,
       hiddenByDisplayNone: baseKey.hiddenByDisplayNone,
+      hiddenByCustomContainer: baseKey.hiddenByCustomContainer,
       isVisuallyHidden: baseKey.isVisuallyHidden,
       allowsHitTesting: baseKey.allowsHitTesting,
       transform: baseKey.transform,
@@ -373,13 +399,16 @@ extension AppSession {
       glyphRenderMode: baseKey.glyphRenderMode,
       textRegistryGeneration: textSystem.registryGeneration,
       glyphAtlasGeneration: textSystem.atlas.generation,
-      reconcileEpoch: reconcileEpoch
+      reconcileEpoch: reconcileEpoch,
+      selectionHighlightEpoch: selectionHighlightEpoch,
+      hiddenCustomEpoch: hiddenCustomEpoch
     )
     let sliceNodes = Array(builder.nodes[finished.nodesStart...])
     let entry = CollectSubtreeCacheEntry(
       key: storedKey,
       rootVisible: finished.node.style.display != .none,
       visibleNodeIDs: sliceNodes.map(\.nodeID),
+      hiddenCustomNodeIDs: finished.recordedHiddenCustomNodeIDs,
       targets: Array(builder.targets[finished.targetsStart...]),
       nodes: sliceNodes,
       hitEntries: Array(builder.hitEntries[finished.hitsStart...])

@@ -39,6 +39,12 @@ public enum StrikethroughAttribute: AttributedStringKey {
   public static let name = "Serena.strikethrough"
 }
 
+/// Hyperlink destination attribute key for `FoundationEssentials.AttributedString`.
+public enum LinkAttribute: AttributedStringKey {
+  public typealias Value = URL
+  public static let name = "Serena.link"
+}
+
 /// Cross-platform `AttributeScope` exposing Serena's rich text attributes on both Darwin and
 /// Linux `FoundationEssentials` with zero Apple-only attribute scope dependencies.
 public struct SerenaTextAttributes: AttributeScope {
@@ -47,6 +53,7 @@ public struct SerenaTextAttributes: AttributeScope {
   public let italic: ItalicAttribute
   public let underline: UnderlineAttribute
   public let strikethrough: StrikethroughAttribute
+  public let link: LinkAttribute
 }
 
 extension AttributeDynamicLookup {
@@ -69,8 +76,18 @@ public enum SerenaAttributedTextCodec {
   public static func extractPlainTextAndSpans(
     from attributed: AttributedString
   ) -> (text: String, spans: [TextSpan]) {
+    let extracted = extractPlainTextSpansAndLinks(from: attributed)
+    return (extracted.text, extracted.spans)
+  }
+
+  /// Extracts plain UTF-8 text, UTF-8 byte-range `TextSpan`s, and sanitized inline `TextLinkRange`s
+  /// from `attributed`.
+  public static func extractPlainTextSpansAndLinks(
+    from attributed: AttributedString
+  ) -> (text: String, spans: [TextSpan], links: [TextLinkRange]) {
     var plain = ""
     var spans: [TextSpan] = []
+    var links: [TextLinkRange] = []
     var byteOffset = 0
 
     for run in attributed.runs {
@@ -86,9 +103,19 @@ public enum SerenaAttributedTextCodec {
       let italic = run[ItalicAttribute.self]
       let underline = run[UnderlineAttribute.self]
       let strikethrough = run[StrikethroughAttribute.self]
+      let rawLinkURL =
+        run[LinkAttribute.self] ?? run[AttributeScopes.FoundationAttributes.LinkAttribute.self]
+      let safeLink = rawLinkURL.flatMap {
+        SerenaURLSanitizer.sanitize($0.absoluteString)
+      }
+      if let safeLink {
+        links.append(TextLinkRange(range: byteRange, url: safeLink))
+      }
+      let effectiveUnderline = underline ?? (safeLink != nil ? true : nil)
 
       let hasOverrides =
-        color != nil || weight != nil || italic != nil || underline != nil || strikethrough != nil
+        color != nil || weight != nil || italic != nil || effectiveUnderline != nil
+        || strikethrough != nil
       if hasOverrides {
         spans.append(
           TextSpan(
@@ -96,13 +123,13 @@ public enum SerenaAttributedTextCodec {
             color: color,
             weight: weight,
             style: italic.map { $0 ? .italic : .normal },
-            underline: underline,
+            underline: effectiveUnderline,
             strikethrough: strikethrough
           )
         )
       }
     }
-    return (plain, spans)
+    return (plain, spans, links)
   }
 
   /// Applies a plain-text edit from `oldAttributed` to `newText` by replacing only the minimal
@@ -177,7 +204,7 @@ public enum SerenaAttributedTextCodec {
 
 extension Text {
   /// Creates a rich `Text` view from a portable `FoundationEssentials.AttributedString` styled
-  /// with `SerenaTextAttributes`.
+  /// with `SerenaTextAttributes` (including glyph-accurate inline `LinkAttribute` ranges).
   public init(
     _ attributedContent: AttributedString,
     style: TextStyle? = nil,
@@ -185,7 +212,11 @@ extension Text {
     line: UInt = #line,
     column: UInt = #column
   ) {
-    let (plain, spans) = SerenaAttributedTextCodec.extractPlainTextAndSpans(from: attributedContent)
-    self.init(plain, spans: spans, style: style, fileID: fileID, line: line, column: column)
+    let extracted = SerenaAttributedTextCodec.extractPlainTextSpansAndLinks(from: attributedContent)
+    self.init(
+      extracted.text, spans: extracted.spans, style: style,
+      fileID: fileID, line: line, column: column
+    )
+    self.linkRanges = extracted.links
   }
 }

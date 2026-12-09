@@ -7,20 +7,34 @@ public import SerenaRuntime
 
 @AppActor
 internal final class LayoutSubviewStorage {
-  internal let nodes: [LoweredNode]
+  internal let index: Int
+  internal let scope: CustomDriverScope
   internal let priority: Double
-  internal let cache: SubtreeCacheStore
-  internal var placedFrame: LayoutRect?
+  internal let flexHorizontal: Bool
+  internal let flexVertical: Bool
+  internal let alignmentGuides: AlignmentGuideSpec?
+  internal var wasPlaced: Bool = false
 
-  internal init(nodes: [LoweredNode], priority: Double, cache: SubtreeCacheStore) {
-    self.nodes = nodes
+  internal init(
+    index: Int,
+    scope: CustomDriverScope,
+    priority: Double,
+    flexHorizontal: Bool,
+    flexVertical: Bool,
+    alignmentGuides: AlignmentGuideSpec?
+  ) {
+    self.index = index
+    self.scope = scope
     self.priority = priority
-    self.cache = cache
+    self.flexHorizontal = flexHorizontal
+    self.flexVertical = flexVertical
+    self.alignmentGuides = alignmentGuides
   }
 }
 
 /// Proxy representing one child view inside a custom `Layout` pass, supporting arbitrary
-/// `sizeThatFits(_:)` probes and explicit `place(at:anchor:proposal:)` frame assignment.
+/// `sizeThatFits(_:)`, `dimensions(in:)`, and `place(at:anchor:proposal:)` directly against the
+/// live `SerenaLayout.LayoutStore`.
 public struct LayoutSubview {
   private let storage: LayoutSubviewStorage
 
@@ -35,23 +49,35 @@ public struct LayoutSubview {
     storage.priority
   }
 
-  /// Measures the subview's size under `proposal` using `SerenaLayout` and `SerenaText`.
+  /// Measures the subview's size under `proposal` using the live `LayoutStore`.
   @AppActor
   public func sizeThatFits(_ proposal: ProposedViewSize) -> SIMD2<Float> {
-    SubtreeLayoutMeasurer.measure(
-      nodes: storage.nodes,
+    let dims = dimensions(in: proposal)
+    return SIMD2(dims.width, dims.height)
+  }
+
+  /// Returns the subview's resolved `ViewDimensions` (including real typographic baselines and
+  /// explicit `.alignmentGuide` overrides) for `proposal`.
+  @AppActor
+  public func dimensions(in proposal: ProposedViewSize) -> ViewDimensions {
+    let measured = storage.scope.measureChild(
+      at: storage.index,
       proposal: proposal,
-      cache: storage.cache
+      flexHorizontal: storage.flexHorizontal,
+      flexVertical: storage.flexVertical
+    )
+    if let guides = storage.alignmentGuides {
+      return guides.dimensions(from: measured)
+    }
+    return ViewDimensions(
+      width: measured.size.x,
+      height: measured.size.y,
+      firstBaseline: measured.firstBaseline,
+      lastBaseline: measured.lastBaseline
     )
   }
 
-  /// Returns the subview's resolved `(width, height)` dimensions for `proposal`.
-  @AppActor
-  public func dimensions(in proposal: ProposedViewSize) -> SIMD2<Float> {
-    sizeThatFits(proposal)
-  }
-
-  /// Assigns the subview's placed frame relative to the layout container's coordinate space.
+  /// Places the subview directly onto the live `LayoutStore` inside the container's content box.
   @AppActor
   public func place(
     at position: SIMD2<Float>,
@@ -65,7 +91,14 @@ public struct LayoutSubview {
     let safeH = size.y.isFinite ? max(size.y, 0) : 0
     let topLeftX = safeX - safeW * anchor.x
     let topLeftY = safeY - safeH * anchor.y
-    storage.placedFrame = LayoutRect(x: topLeftX, y: topLeftY, width: safeW, height: safeH)
+    storage.wasPlaced = true
+    storage.scope.placeChild(
+      at: storage.index,
+      x: topLeftX,
+      y: topLeftY,
+      width: safeW,
+      height: safeH
+    )
   }
 }
 
@@ -75,7 +108,7 @@ public typealias LayoutSubviews = [LayoutSubview]
 // MARK: - Layout Protocol
 
 /// Custom declarative layout container protocol supporting cached measurement and explicit
-/// subview coordinate placement.
+/// subview coordinate placement directly inside `LayoutStore` on Frame 0.
 public protocol Layout: Sendable {
   associatedtype Cache = Void
 
@@ -127,20 +160,21 @@ extension Layout {
   }
 }
 
-// MARK: - LayoutView
+// MARK: - LayoutView (Frame-0 DisplayMode.custom)
 
 @AppActor
 private final class LayoutCacheBox<Cache> {
-  var cache: Cache
-  let layoutTypeID: ObjectIdentifier
+  var cache: Cache?
+  var layoutTypeID: ObjectIdentifier
+  var needsUpdate: Bool = false
 
-  init(cache: Cache, layoutTypeID: ObjectIdentifier) {
-    self.cache = cache
+  init(layoutTypeID: ObjectIdentifier) {
     self.layoutTypeID = layoutTypeID
   }
 }
 
-/// Concrete `View` container executing a custom `Layout` value over its `@ViewBuilder` children.
+/// Concrete `View` container executing a custom `Layout` value directly inside `LayoutStore` on
+/// Frame 0 with zero retry commits and zero ephemeral store allocations.
 public struct LayoutView<L: Layout, Content: View>: PrimitiveView, ViewLowerable {
   public let layout: L
   public let content: Content
@@ -165,308 +199,208 @@ public struct LayoutView<L: Layout, Content: View>: PrimitiveView, ViewLowerable
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var base = StylePatch()
-    base.layout.display = .flex
-    base.layout.direction = .column
+    base.layout.display = .custom
     base.role = .group
-    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
+    let isRoot = session.containerDepth == 0
+    let hasExplicitW = merged.layout.width != .auto
+    let hasExplicitH = merged.layout.height != .auto
 
-    let storages = lowerSubviewStorages(nodePath: nodePath, session: &session)
-    let subviews: LayoutSubviews = storages.map { LayoutSubview(storage: $0) }
-    let insets = Self.contentInsets(of: merged.layout)
-    let resolved = Self.resolveProposal(
-      merged: merged,
-      nodeID: nodePath.nodeID,
-      insetH: insets.horizontal,
-      insetV: insets.vertical,
-      session: session
-    )
-    let (fittedSize, placements) = executeLayout(
-      subviews: subviews,
-      storages: storages,
-      resolved: resolved,
-      insetLeft: insets.left,
-      insetTop: insets.top,
+    let scope = CustomDriverScope()
+    let (childNodes, storages) = lowerDirectSubviews(
       nodePath: nodePath,
+      scope: scope,
       session: &session
     )
+    let subviews: LayoutSubviews = storages.map { LayoutSubview(storage: $0) }
+    let cacheBox = acquireCacheBox(nodePath: nodePath, session: &session)
 
-    let contentW = resolved.explicitW ?? fittedSize.x
-    let contentH = resolved.explicitH ?? fittedSize.y
-    if !merged.assigned.contains(.width) && !resolved.stretchesW {
-      merged.layout.width = .points(contentW + insets.horizontal)
-    }
-    if !merged.assigned.contains(.height) && !resolved.stretchesH {
-      merged.layout.height = .points(contentH + insets.vertical)
+    let activeLayout = layout
+    let customBox = CustomLayoutBox(cacheKey: 0) { _, availW, availH, driver in
+      Self.solveCustom(
+        layout: activeLayout,
+        cacheBox: cacheBox,
+        scope: scope,
+        subviews: subviews,
+        storages: storages,
+        isRoot: isRoot,
+        hasExplicitW: hasExplicitW,
+        hasExplicitH: hasExplicitH,
+        availW: availW,
+        availH: availH,
+        driver: &driver
+      )
     }
 
-    let placedChildren = Self.buildPlacedChildren(
-      storages: storages,
-      placements: placements,
-      nodePath: nodePath,
-      provenance: provenance,
-      session: session
-    )
-    var node = session.makeContainerNode(
-      path: nodePath,
-      patch: merged,
-      provenance: provenance,
-      children: placedChildren
-    )
-    if let report = resolved.geometryReport {
-      node.geometryReaderReport = report
-    }
-    return [node]
+    return [
+      session.makeContainerNode(
+        path: nodePath,
+        patch: merged,
+        customLayout: customBox,
+        provenance: provenance,
+        children: childNodes
+      )
+    ]
   }
 }
 
 extension LayoutView {
   @AppActor
-  private func lowerSubviewStorages(
+  private func lowerDirectSubviews(
     nodePath: StructuralPath,
+    scope: CustomDriverScope,
     session: inout LoweringSession
-  ) -> [LayoutSubviewStorage] {
+  ) -> (nodes: [LoweredNode], storages: [LayoutSubviewStorage]) {
     let candidates = ViewCandidateExtractor.extract(from: content, basePath: nodePath.child(0))
+    var nodes: [LoweredNode] = []
     var storages: [LayoutSubviewStorage] = []
+    nodes.reserveCapacity(candidates.count)
     storages.reserveCapacity(candidates.count)
-    session.withParentStackAxis(nil) { session in
-      session.withContainerDepth { session in
-        for candidate in candidates {
-          let lowered = candidate.lower(&session, nil)
+
+    session.withParentStackAxis(nil) { s in
+      s.withContainerDepth { s in
+        for (idx, candidate) in candidates.enumerated() {
+          let lowered = candidate.lower(&s, nil)
           guard !lowered.isEmpty else { continue }
-          let priority = lowered.count == 1 ? lowered[0].layoutPriority : 0
+          let childNode: LoweredNode
+          if lowered.count == 1 {
+            childNode = lowered[0]
+          } else {
+            var gp = StylePatch()
+            gp.layout.display = .flex
+            gp.layout.direction = .column
+            gp.role = .group
+            childNode = s.makeContainerNode(
+              path: nodePath.child(tag: 0x27, value: UInt64(idx)),
+              patch: gp,
+              provenance: provenance,
+              children: lowered
+            )
+          }
+          let storageIndex = nodes.count
+          nodes.append(childNode)
           storages.append(
-            LayoutSubviewStorage(nodes: lowered, priority: priority, cache: session.cache)
+            LayoutSubviewStorage(
+              index: storageIndex,
+              scope: scope,
+              priority: childNode.layoutPriority,
+              flexHorizontal: LayoutFlexibility.isHorizontallyFlexible(childNode),
+              flexVertical: LayoutFlexibility.isVerticallyFlexible(childNode),
+              alignmentGuides: childNode.alignmentGuides
+            )
           )
         }
       }
     }
-    return storages
-  }
-
-  private struct ResolvedProposal {
-    let proposal: ProposedViewSize
-    let explicitW: Float?
-    let explicitH: Float?
-    let stretchesW: Bool
-    let stretchesH: Bool
-    let geometryReport: GeometryReaderReport?
+    return (nodes, storages)
   }
 
   @AppActor
-  private func executeLayout(
-    subviews: LayoutSubviews,
-    storages: [LayoutSubviewStorage],
-    resolved: ResolvedProposal,
-    insetLeft: Float,
-    insetTop: Float,
+  private func acquireCacheBox(
     nodePath: StructuralPath,
     session: inout LoweringSession
-  ) -> (fittedSize: SIMD2<Float>, placements: [LayoutRect]) {
-    var (layoutCache, retainedBox) = acquireCache(
-      subviews: subviews,
-      nodePath: nodePath,
-      session: &session
-    )
-    let rawFitted = layout.sizeThatFits(
-      proposal: resolved.proposal,
-      subviews: subviews,
-      cache: &layoutCache
-    )
-    let fittedW = rawFitted.x.isFinite ? max(rawFitted.x, 0) : 0
-    let fittedH = rawFitted.y.isFinite ? max(rawFitted.y, 0) : 0
-    let boundsW =
-      resolved.explicitW
-      ?? (resolved.stretchesW ? (resolved.proposal.width ?? fittedW) : fittedW)
-    let boundsH =
-      resolved.explicitH
-      ?? (resolved.stretchesH ? (resolved.proposal.height ?? fittedH) : fittedH)
-    let bounds = LayoutRect(x: insetLeft, y: insetTop, width: boundsW, height: boundsH)
-
-    layout.placeSubviews(
-      in: bounds,
-      proposal: ProposedViewSize(width: boundsW, height: boundsH),
-      subviews: subviews,
-      cache: &layoutCache
-    )
-    retainedBox?.cache = layoutCache
-
-    let placements: [LayoutRect] = storages.map { storage in
-      if let placed = storage.placedFrame { return placed }
-      let ideal = SubtreeLayoutMeasurer.measure(
-        nodes: storage.nodes,
-        proposal: .unspecified,
-        cache: storage.cache
-      )
-      return LayoutRect(x: insetLeft, y: insetTop, width: ideal.x, height: ideal.y)
-    }
-    return (SIMD2(fittedW, fittedH), placements)
-  }
-
-  @AppActor
-  private func acquireCache(
-    subviews: LayoutSubviews,
-    nodePath: StructuralPath,
-    session: inout LoweringSession
-  ) -> (L.Cache, LayoutCacheBox<L.Cache>?) {
-    let cachePath = nodePath.child(tag: 0x26, value: 0)
+  ) -> LayoutCacheBox<L.Cache> {
+    let statePath = nodePath.child(tag: 0x26, value: 0)
     let typeID = ObjectIdentifier(L.self)
     if session.isCommit {
-      session.visitedStatePaths.insert(cachePath)
+      session.visitedStatePaths.insert(statePath)
       if !session.collectedStatePathsStack.isEmpty {
         session.collectedStatePathsStack[session.collectedStatePathsStack.count - 1].append(
-          cachePath
+          statePath
         )
       }
       if let existing = session.cache.viewStateStore.existingEntry(
         as: LayoutCacheBox<L.Cache>.self,
-        at: cachePath,
+        at: statePath,
         slot: 0
-      ), existing.layoutTypeID == typeID {
-        layout.updateCache(&existing.cache, subviews: subviews)
-        return (existing.cache, existing)
+      ) {
+        if existing.layoutTypeID == typeID && existing.cache != nil {
+          existing.needsUpdate = true
+        } else {
+          existing.layoutTypeID = typeID
+          existing.cache = nil
+          existing.needsUpdate = false
+        }
+        return existing
       }
-      let initial = layout.makeCache(subviews: subviews)
-      let created = LayoutCacheBox(cache: initial, layoutTypeID: typeID)
-      session.cache.viewStateStore.storeEntry(created, at: cachePath, slot: 0)
-      return (initial, created)
+      let created = LayoutCacheBox<L.Cache>(layoutTypeID: typeID)
+      session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
+      return created
     }
-    if let existing = session.cache.viewStateStore.existingEntry(
-      as: LayoutCacheBox<L.Cache>.self,
-      at: cachePath,
-      slot: 0
-    ), existing.layoutTypeID == typeID {
-      var copy = existing.cache
-      layout.updateCache(&copy, subviews: subviews)
-      return (copy, nil)
-    }
-    return (layout.makeCache(subviews: subviews), nil)
-  }
-
-  private static func contentInsets(
-    of style: CompactStyle
-  ) -> (left: Float, top: Float, horizontal: Float, vertical: Float) {
-    let pL = style.padding.leading.isFinite ? max(style.padding.leading, 0) : 0
-    let pR = style.padding.trailing.isFinite ? max(style.padding.trailing, 0) : 0
-    let pT = style.padding.top.isFinite ? max(style.padding.top, 0) : 0
-    let pB = style.padding.bottom.isFinite ? max(style.padding.bottom, 0) : 0
-    let bL = style.border.leading.isFinite ? max(style.border.leading, 0) : 0
-    let bR = style.border.trailing.isFinite ? max(style.border.trailing, 0) : 0
-    let bT = style.border.top.isFinite ? max(style.border.top, 0) : 0
-    let bB = style.border.bottom.isFinite ? max(style.border.bottom, 0) : 0
-    return (pL, pT, pL + pR + bL + bR, pT + pB + bT + bB)
-  }
-
-  private static func classifyDimension(
-    _ dimension: Dimension,
-    inset: Float
-  ) -> (explicit: Float?, isPercent: Bool) {
-    switch dimension {
-    case .points(let pts) where pts.isFinite:
-      (max(0, max(0, pts) - inset), false)
-    case .percent:
-      (nil, true)
-    default:
-      (nil, false)
-    }
+    return LayoutCacheBox<L.Cache>(layoutTypeID: typeID)
   }
 
   @AppActor
-  private static func resolveProposal(
-    merged: StylePatch,
-    nodeID: NodeID,
-    insetH: Float,
-    insetV: Float,
-    session: LoweringSession
-  ) -> ResolvedProposal {
-    let viewport = session.environment.viewportSize
-    let prevRect = session.previousLayoutRect(for: nodeID)
-    let (explicitW, isPercentW) = classifyDimension(merged.layout.width, inset: insetH)
-    let (explicitH, isPercentH) = classifyDimension(merged.layout.height, inset: insetV)
-
-    let isRowParent = session.parentStackAxis == .horizontal
-    let stretchesW: Bool =
-      explicitW == nil
-      && (isPercentW
-        || (isRowParent ? merged.layout.flexGrow > 0 : merged.layout.alignSelf == .stretch))
-    let stretchesH: Bool =
-      explicitH == nil
-      && (isPercentH
-        || (isRowParent ? merged.layout.alignSelf == .stretch : merged.layout.flexGrow > 0))
-
-    let outerW =
-      explicitW.map { $0 + insetH }
-      ?? prevRect?.width
-      ?? merged.layout.width.resolve(against: viewport.x)
-      ?? viewport.x
-    let outerH =
-      explicitH.map { $0 + insetV }
-      ?? prevRect?.height
-      ?? merged.layout.height.resolve(against: viewport.y)
-      ?? viewport.y
-    let availW = explicitW ?? max(0, outerW - insetH)
-    let availH = explicitH ?? max(0, outerH - insetV)
-
-    var reportAxes: Axis.Set = []
-    if stretchesW { reportAxes.insert(.horizontal) }
-    if stretchesH { reportAxes.insert(.vertical) }
-    let report: GeometryReaderReport? =
-      reportAxes.isEmpty
-      ? nil
-      : GeometryReaderReport(
-        reportedRect: LayoutRect(x: 0, y: 0, width: max(0, outerW), height: max(0, outerH)),
-        coordinateSpaces: [],
-        checkedAxes: reportAxes
-      )
-    return ResolvedProposal(
-      proposal: ProposedViewSize(width: availW, height: availH),
-      explicitW: explicitW,
-      explicitH: explicitH,
-      stretchesW: stretchesW,
-      stretchesH: stretchesH,
-      geometryReport: report
-    )
-  }
-
-  @AppActor
-  private static func buildPlacedChildren(
+  private static func solveCustom(
+    layout: L,
+    cacheBox: LayoutCacheBox<L.Cache>,
+    scope: CustomDriverScope,
+    subviews: LayoutSubviews,
     storages: [LayoutSubviewStorage],
-    placements: [LayoutRect],
-    nodePath: StructuralPath,
-    provenance: SourceProvenance,
-    session: LoweringSession
-  ) -> [LoweredNode] {
-    var result: [LoweredNode] = []
-    result.reserveCapacity(storages.count)
-    for (idx, storage) in storages.enumerated() {
-      let frame = placements[idx]
-      if storage.nodes.count == 1 && storage.nodes[0].descriptor.style.margin == .zero {
-        var child = storage.nodes[0]
-        child.descriptor.style.position = .absolute
-        child.descriptor.style.insets = PositionInsets(top: frame.y, left: frame.x)
-        child.descriptor.style.width = .points(frame.width)
-        child.descriptor.style.height = .points(frame.height)
-        result.append(child)
-      } else {
-        var wrapPatch = StylePatch()
-        wrapPatch.layout.display = .flex
-        wrapPatch.layout.direction = .column
-        wrapPatch.layout.alignItems = .stretch
-        wrapPatch.layout.position = .absolute
-        wrapPatch.layout.insets = PositionInsets(top: frame.y, left: frame.x)
-        wrapPatch.layout.width = .points(frame.width)
-        wrapPatch.layout.height = .points(frame.height)
-        wrapPatch.role = .generic
-        result.append(
-          session.makeContainerNode(
-            path: nodePath.child(tag: 0x27, value: UInt64(idx)),
-            patch: wrapPatch,
-            provenance: provenance,
-            children: storage.nodes
-          )
-        )
+    isRoot: Bool,
+    hasExplicitW: Bool,
+    hasExplicitH: Bool,
+    availW: AvailableSpace,
+    availH: AvailableSpace,
+    driver: inout CustomLayoutDriver
+  ) -> LeafMeasurement {
+    let proposedW: Float? =
+      switch availW {
+      case .definite(let w): w
+      case .minContent: 0
+      case .maxContent: nil
       }
+    let proposedH: Float? =
+      switch availH {
+      case .definite(let h): h
+      case .minContent: 0
+      case .maxContent: nil
+      }
+    let proposal = ProposedViewSize(width: proposedW, height: proposedH)
+
+    return scope.withDriver(&driver) {
+      var cache: L.Cache
+      if var existing = cacheBox.cache {
+        if cacheBox.needsUpdate {
+          layout.updateCache(&existing, subviews: subviews)
+          cacheBox.needsUpdate = false
+        }
+        cache = existing
+      } else {
+        cache = layout.makeCache(subviews: subviews)
+        cacheBox.needsUpdate = false
+      }
+
+      let rawFitted = layout.sizeThatFits(proposal: proposal, subviews: subviews, cache: &cache)
+      let fittedW = rawFitted.x.isFinite ? max(rawFitted.x, 0) : 0
+      let fittedH = rawFitted.y.isFinite ? max(rawFitted.y, 0) : 0
+
+      if scope.isPerformingLayout {
+        let boundsW = (isRoot && !hasExplicitW) ? fittedW : (availW.definiteValue ?? fittedW)
+        let boundsH = (isRoot && !hasExplicitH) ? fittedH : (availH.definiteValue ?? fittedH)
+        for s in storages { s.wasPlaced = false }
+        let bounds = LayoutRect(x: 0, y: 0, width: boundsW, height: boundsH)
+        layout.placeSubviews(
+          in: bounds,
+          proposal: ProposedViewSize(width: boundsW, height: boundsH),
+          subviews: subviews,
+          cache: &cache
+        )
+        for (idx, storage) in storages.enumerated() where !storage.wasPlaced {
+          let ideal = subviews[idx].sizeThatFits(.unspecified)
+          scope.placeChild(
+            at: idx,
+            x: (boundsW - ideal.x) * 0.5,
+            y: (boundsH - ideal.y) * 0.5,
+            width: ideal.x,
+            height: ideal.y
+          )
+        }
+      }
+
+      cacheBox.cache = cache
+      return LeafMeasurement(size: SIMD2(fittedW, fittedH))
     }
-    return result
   }
 }

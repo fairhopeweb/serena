@@ -218,9 +218,25 @@ extension SerenaAppHost {
       {
         return .text
       }
-      if semNode.role == .button || semNode.role == .switchControl || semNode.role == .link
-        || record?.onPress != nil
+      if semNode.role == .button || semNode.role == .switchControl
+        || (semNode.role == .link && (record?.textLinkRanges.isEmpty ?? true))
+        || (record?.onPress != nil && semNode.isFocusable)
       {
+        return .pointer
+      }
+      if let record, !record.textLinkRanges.isEmpty {
+        if let pointerPos = lastPointerPosition,
+          inlineLink(at: pointerPos, in: nodeID, hits: lastHoverHits) != nil
+        {
+          return .pointer
+        }
+        if record.isTextSelectable {
+          return .text
+        }
+      } else if record?.isTextSelectable == true {
+        return .text
+      }
+      if record?.onPress != nil {
         return .pointer
       }
       if semNode.isModalScope {

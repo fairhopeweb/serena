@@ -19,6 +19,9 @@ internal final class StyledViewEnvironmentOverrides {
   let isStrikethrough: (set: Bool, value: Bool?)
   let multilineAlignment: (set: Bool, value: TextAlignment?)
   let lineLimit: (set: Bool, value: Int?)
+  let truncationMode: (set: Bool, value: TruncationMode?)
+  let minimumScaleFactor: (set: Bool, value: Float?)
+  let baselineOffset: (set: Bool, value: Float?)
   let containerCorner: ContainerCornerStyle?
 
   init(
@@ -50,6 +53,9 @@ internal final class StyledViewEnvironmentOverrides {
       f.contains(.multilineTextAlignment), patch.multilineTextAlignment
     )
     self.lineLimit = (f.contains(.lineLimit), patch.lineLimit)
+    self.truncationMode = (f.contains(.truncationMode), patch.truncationMode)
+    self.minimumScaleFactor = (f.contains(.minimumScaleFactor), patch.minimumScaleFactor)
+    self.baselineOffset = (f.contains(.baselineOffset), patch.baselineOffset)
     if hasCornerEnv {
       var style =
         f.contains(.cornerRadii)
@@ -192,6 +198,18 @@ internal final class StyledViewEnvironmentOverrides {
     if lineLimit.set {
       env.lineLimit = lineLimit.value
       shadowed?.append(.lineLimit)
+    }
+    if truncationMode.set {
+      env.truncationMode = truncationMode.value
+      shadowed?.append(.truncationMode)
+    }
+    if minimumScaleFactor.set {
+      env.minimumScaleFactor = minimumScaleFactor.value
+      shadowed?.append(.minimumScaleFactor)
+    }
+    if baselineOffset.set {
+      env.baselineOffset = baselineOffset.value
+      shadowed?.append(.baselineOffset)
     }
   }
 

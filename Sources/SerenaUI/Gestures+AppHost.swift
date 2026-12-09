@@ -63,19 +63,25 @@ package final class ActionInteractionExtras {
   package var draggable: DraggableSpec?
   package var dropDestination: DropDestinationSpec?
   package var reorderItem: ReorderItemSpec?
+  internal var isTextSelectable: Bool
+  internal var textLinkRanges: [TextLinkRange]
 
   package init(
     gestures: [GestureAttachment] = [],
     keyboardShortcut: KeyboardShortcut? = nil,
     draggable: DraggableSpec? = nil,
     dropDestination: DropDestinationSpec? = nil,
-    reorderItem: ReorderItemSpec? = nil
+    reorderItem: ReorderItemSpec? = nil,
+    isTextSelectable: Bool = false,
+    textLinkRanges: [TextLinkRange] = []
   ) {
     self.gestures = gestures
     self.keyboardShortcut = keyboardShortcut
     self.draggable = draggable
     self.dropDestination = dropDestination
     self.reorderItem = reorderItem
+    self.isTextSelectable = isTextSelectable
+    self.textLinkRanges = textLinkRanges
   }
 
   package func copy() -> ActionInteractionExtras {
@@ -84,7 +90,9 @@ package final class ActionInteractionExtras {
       keyboardShortcut: keyboardShortcut,
       draggable: draggable,
       dropDestination: dropDestination,
-      reorderItem: reorderItem
+      reorderItem: reorderItem,
+      isTextSelectable: isTextSelectable,
+      textLinkRanges: textLinkRanges
     )
   }
 }
@@ -97,6 +105,7 @@ internal final class LoweredNodeExtras {
   var layoutPriority: Double?
   var gridRow: CollectedGridRow?
   var gridCell: GridCellMetadata?
+  var alignmentGuides: AlignmentGuideSpec?
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
@@ -106,6 +115,7 @@ internal final class LoweredNodeExtras {
     clone.layoutPriority = layoutPriority
     clone.gridRow = gridRow
     clone.gridCell = gridCell
+    clone.alignmentGuides = alignmentGuides
     return clone
   }
 }

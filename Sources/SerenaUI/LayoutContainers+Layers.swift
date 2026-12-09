@@ -263,7 +263,15 @@ package struct SafeAreaPaddingView<Content: View>: PrimitiveView, ViewLowerable 
       bottom: safe.bottom + extraInsets.bottom,
       trailing: safe.trailing + extraInsets.trailing
     )
+    let prevConsumed = session.consumedSafeAreaInsets
+    session.consumedSafeAreaInsets = EdgeInsets(
+      top: prevConsumed.top + safe.top,
+      leading: prevConsumed.leading + safe.leading,
+      bottom: prevConsumed.bottom + safe.bottom,
+      trailing: prevConsumed.trailing + safe.trailing
+    )
     let nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
+    session.consumedSafeAreaInsets = prevConsumed
     if nodes.count == 1 {
       var updated = nodes[0]
       let current = updated.descriptor.style.padding
@@ -355,51 +363,34 @@ extension View {
     return clipToBounds(true)
   }
 
-  /// Prevents unwanted flex compression along the specified axes.
+  /// Fixes this view at its ideal size along the specified axes using a Frame-0
+  /// `DisplayMode.custom` ideal-size probe without mutating flex shrinkage along non-fixed axes.
   public func fixedSize(
     horizontal: Bool = true,
-    vertical: Bool = true
-  ) -> StyledView {
-    updatingStyle { patch in
-      if horizontal || vertical {
-        patch.layout.flexShrink = 0
-        patch.assigned.insert(.flexShrink)
-      }
-      if horizontal {
-        patch.layout.maxWidth = .auto
-        patch.assigned.insert(.maxWidth)
-      }
-      if vertical {
-        patch.layout.maxHeight = .auto
-        patch.assigned.insert(.maxHeight)
-      }
+    vertical: Bool = true,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) -> some View {
+    FixedSizeView(
+      horizontal: horizontal,
+      vertical: vertical,
+      fileID: fileID,
+      line: line,
+      column: column
+    ) {
+      self
     }
   }
 
-  /// Maps layout priority onto `StylePatch` priority metadata and flex growth/shrink resistance.
+  /// Sets SwiftUI layout priority directly on `CompactStyle.layoutPriority` for two-pass priority
+  /// allocation in `HStack`/`VStack` without stretching via `flexGrow`.
   public func layoutPriority(_ value: Float) -> StyledView {
     let safePriority = value.isFinite ? value : 0
     return updatingStyle { patch in
       patch.layoutPriority = safePriority
-      if safePriority > 0 {
-        if !patch.assigned.contains(.flexGrow) {
-          patch.layout.flexGrow = safePriority
-          patch.assigned.insert(.flexGrow)
-        }
-        if !patch.assigned.contains(.flexShrink) {
-          patch.layout.flexShrink = max(0, 1.0 / (1.0 + safePriority))
-          patch.assigned.insert(.flexShrink)
-        }
-      } else if safePriority < 0 {
-        if !patch.assigned.contains(.flexGrow) {
-          patch.layout.flexGrow = 0
-          patch.assigned.insert(.flexGrow)
-        }
-        if !patch.assigned.contains(.flexShrink) {
-          patch.layout.flexShrink = 1.0 + abs(safePriority)
-          patch.assigned.insert(.flexShrink)
-        }
-      }
+      patch.layout.layoutPriority = safePriority
+      patch.assigned.insert(.layoutPriority)
     }
   }
 

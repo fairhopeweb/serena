@@ -200,110 +200,86 @@ extension ForEach: ViewCandidateContainer {
   }
 }
 
-// MARK: - Lightweight Subtree Layout Measurer
+// MARK: - Scoped Live CustomLayoutDriver Bridge & Flexibility Helpers
 
-/// Pure-Swift ephemeral `LayoutStore` + `TextSystem` measurement pass for lowered view subtrees.
+/// Isolated `@safe` lexical bridge forwarding synchronous `LayoutSubview` probes and placements
+/// onto the active live `SerenaLayout.CustomLayoutDriver` without heap-allocating ephemeral stores.
 @AppActor
-internal enum SubtreeLayoutMeasurer {
+@safe
+internal final class CustomDriverScope {
   internal static let infinityProbe: Float = 1_000_000
+  private var driverPtr: UnsafeMutablePointer<CustomLayoutDriver>?
 
-  private struct TextMeasureEntry {
-    let text: String
-    let style: TextStyle
-    let spans: [TextSpan]
+  @safe
+  internal func withDriver<R>(_ driver: inout CustomLayoutDriver, body: () -> R) -> R {
+    withUnsafeMutablePointer(to: &driver) { ptr in
+      let previous = unsafe driverPtr
+      unsafe driverPtr = ptr
+      defer { unsafe driverPtr = previous }
+      return body()
+    }
   }
 
-  /// Measures `nodes` under `proposal` using a temporary `SerenaLayout.LayoutStore` and the host's
-  /// retained `TextSystem` cache.
-  internal static func measure(
-    nodes: [LoweredNode],
+  @safe
+  internal var isPerformingLayout: Bool {
+    unsafe driverPtr?.pointee.isPerformingLayout ?? false
+  }
+
+  @safe
+  internal var layoutDirection: LayoutDirection {
+    unsafe driverPtr?.pointee.layoutDirection ?? .leftToRight
+  }
+
+  @safe
+  internal func measureChild(
+    at index: Int,
     proposal: ProposedViewSize,
-    cache: SubtreeCacheStore
-  ) -> SIMD2<Float> {
-    guard !nodes.isEmpty else { return .zero }
-
-    let resolvedW = resolveProposedAxis(proposal.width)
-    let resolvedH = resolveProposedAxis(proposal.height)
-
-    var store = LayoutStore(capacity: max(8, countNodes(nodes) + 2))
-    var textEntries: [LayoutNodeID: TextMeasureEntry] = [:]
-
-    var wrapperStyle = CompactStyle(
-      display: .flex,
-      direction: .column,
-      alignItems: .start,
-      justifyContent: .start
+    flexHorizontal: Bool,
+    flexVertical: Bool
+  ) -> LeafMeasurement {
+    guard let ptr = unsafe driverPtr, let childID = unsafe ptr.pointee.childID(at: index) else {
+      return .zero
+    }
+    let resolvedW = Self.resolveProposedAxis(proposal.width)
+    let resolvedH = Self.resolveProposedAxis(proposal.height)
+    let availW: AvailableSpace = resolvedW.map { .definite($0) } ?? .maxContent
+    let availH: AvailableSpace = resolvedH.map { .definite($0) } ?? .maxContent
+    let knownW: Float? = flexHorizontal ? resolvedW : nil
+    let knownH: Float? = flexVertical ? resolvedH : nil
+    return unsafe ptr.pointee.measureChild(
+      childID,
+      availableWidth: availW,
+      availableHeight: availH,
+      knownWidth: knownW,
+      knownHeight: knownH
     )
-    if let resolvedW {
-      wrapperStyle.width = .points(resolvedW)
-    }
-    if let resolvedH {
-      wrapperStyle.height = .points(resolvedH)
-    }
-    let wrapperID = store.addNode(style: wrapperStyle)
-
-    let targetID: LayoutNodeID
-    if nodes.count == 1 {
-      targetID = insertSubtree(
-        nodes[0].descriptor,
-        isDirectRoot: true,
-        into: &store,
-        textEntries: &textEntries
-      )
-    } else {
-      let groupStyle = CompactStyle(
-        display: .flex,
-        direction: .column,
-        alignItems: .start,
-        justifyContent: .start,
-        flexShrink: 0
-      )
-      targetID = store.addNode(style: groupStyle)
-      var childIDs: [LayoutNodeID] = []
-      childIDs.reserveCapacity(nodes.count)
-      for node in nodes {
-        childIDs.append(
-          insertSubtree(
-            node.descriptor,
-            isDirectRoot: false,
-            into: &store,
-            textEntries: &textEntries
-          )
-        )
-      }
-      store.setChildren(childIDs, for: targetID)
-    }
-    store.setChildren([targetID], for: wrapperID)
-
-    store.computeLayout(
-      root: wrapperID,
-      availableWidth: resolvedW ?? .infinity,
-      availableHeight: resolvedH ?? .infinity
-    ) { layoutID, availW, _ in
-      guard let entry = textEntries[layoutID] else { return .zero }
-      let maxWidth: Float? =
-        switch availW {
-        case .definite(let width): width
-        case .minContent: 0
-        case .maxContent: nil
-        }
-      let size = cache.measureLayoutText(
-        entry.text,
-        style: entry.style,
-        maxWidth: maxWidth,
-        spans: entry.spans
-      )
-      return LeafMeasurement(size: size)
-    }
-
-    let rect = store.layout(of: targetID)
-    let w = rect.width.isFinite ? max(rect.width, 0) : 0
-    let h = rect.height.isFinite ? max(rect.height, 0) : 0
-    return SIMD2(w, h)
   }
 
-  /// Returns `true` when `node` requests flexible horizontal expansion (e.g. `Color`, `Divider`,
-  /// `Spacer`, or `.frame(maxWidth: .infinity)`).
+  @safe
+  internal func placeChild(
+    at index: Int,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float
+  ) {
+    guard let ptr = unsafe driverPtr, let childID = unsafe ptr.pointee.childID(at: index) else {
+      return
+    }
+    unsafe ptr.pointee.placeChild(childID, x: x, y: y, width: width, height: height)
+  }
+
+  private static func resolveProposedAxis(_ value: Float?) -> Float? {
+    guard let value, !value.isNaN else { return nil }
+    if !value.isFinite {
+      return value > 0 ? infinityProbe : 0
+    }
+    return max(0, value)
+  }
+}
+
+/// Static flexibility predicates used by `LayoutSubview` and `DeclarativeGrid` solvers.
+internal enum LayoutFlexibility {
   internal static func isHorizontallyFlexible(_ node: LoweredNode) -> Bool {
     let style = node.descriptor.style
     if case .points = style.width { return false }
@@ -312,8 +288,6 @@ internal enum SubtreeLayoutMeasurer {
     return isPureSpacer(node.descriptor)
   }
 
-  /// Returns `true` when `node` requests flexible vertical expansion (e.g. `Color`, `Spacer`,
-  /// or `.frame(maxHeight: .infinity)`).
   internal static func isVerticallyFlexible(_ node: LoweredNode) -> Bool {
     let style = node.descriptor.style
     if case .points = style.height { return false }
@@ -321,16 +295,7 @@ internal enum SubtreeLayoutMeasurer {
     return style.flexGrow > 0
   }
 
-  private static func resolveProposedAxis(_ value: Float?) -> Float? {
-    guard let value else { return nil }
-    if value.isNaN { return nil }
-    if !value.isFinite {
-      return value > 0 ? infinityProbe : 0
-    }
-    return max(0, value)
-  }
-
-  private static func isPureSpacer(_ descriptor: NodeDescriptor) -> Bool {
+  internal static func isPureSpacer(_ descriptor: NodeDescriptor) -> Bool {
     let style = descriptor.style
     return style.flexGrow > 0
       && style.alignSelf == nil
@@ -339,60 +304,6 @@ internal enum SubtreeLayoutMeasurer {
       && descriptor.children.isEmpty
       && descriptor.text == nil
       && descriptor.visual.image == nil
-  }
-
-  private static func insertSubtree(
-    _ descriptor: NodeDescriptor,
-    isDirectRoot: Bool,
-    into store: inout LayoutStore,
-    textEntries: inout [LayoutNodeID: TextMeasureEntry]
-  ) -> LayoutNodeID {
-    var style = descriptor.style
-    if isDirectRoot {
-      style.position = .relative
-      style.flexShrink = 0
-      if isPureSpacer(descriptor) {
-        style.alignSelf = .stretch
-      }
-    }
-    let id = store.addNode(style: style)
-    if !descriptor.gridColumns.isEmpty || !descriptor.gridRows.isEmpty {
-      store.setGridTemplate(
-        columns: descriptor.gridColumns,
-        rows: descriptor.gridRows,
-        for: id
-      )
-    }
-    if let (text, textStyle) = descriptor.text {
-      textEntries[id] = TextMeasureEntry(
-        text: text,
-        style: textStyle,
-        spans: descriptor.textSpans
-      )
-    }
-    if !descriptor.children.isEmpty {
-      var childIDs: [LayoutNodeID] = []
-      childIDs.reserveCapacity(descriptor.children.count)
-      for child in descriptor.children {
-        childIDs.append(
-          insertSubtree(child, isDirectRoot: false, into: &store, textEntries: &textEntries)
-        )
-      }
-      store.setChildren(childIDs, for: id)
-    }
-    return id
-  }
-
-  private static func countNodes(_ nodes: [LoweredNode]) -> Int {
-    var total = 0
-    var stack = nodes.map(\.descriptor)
-    while let desc = stack.popLast() {
-      total += 1
-      for child in desc.children {
-        stack.append(child)
-      }
-    }
-    return total
   }
 }
 
@@ -417,6 +328,11 @@ extension LoweredNode {
     get { extras?.gridCell }
     set { ensureExtras().gridCell = newValue }
   }
+
+  internal var alignmentGuides: AlignmentGuideSpec? {
+    get { extras?.alignmentGuides }
+    set { ensureExtras().alignmentGuides = newValue }
+  }
 }
 
 extension SubtreeCacheStore {
@@ -439,14 +355,21 @@ extension SubtreeCacheStore {
 }
 
 extension StyledView {
+  @AppActor
   internal static func propagateSingleChildExtras(into container: inout LoweredNode) {
     guard container.children.count == 1 else { return }
     if let cellMeta = container.children[0].gridCell {
       container.gridCell = container.gridCell.map { $0.merged(with: cellMeta) } ?? cellMeta
       container.children[0].gridCell = nil
     }
+    if let childGuides = container.children[0].alignmentGuides {
+      container.alignmentGuides =
+        container.alignmentGuides.map { $0.merged(with: childGuides) } ?? childGuides
+      container.children[0].alignmentGuides = nil
+    }
     if !container.hasExplicitLayoutPriority && container.children[0].hasExplicitLayoutPriority {
       container.layoutPriority = container.children[0].layoutPriority
+      container.descriptor.style.layoutPriority = Float(container.children[0].layoutPriority)
     }
   }
 }

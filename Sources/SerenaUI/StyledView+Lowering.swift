@@ -139,6 +139,9 @@ extension StyledView {
     stripped.isStrikethrough = nil
     stripped.multilineTextAlignment = nil
     stripped.lineLimit = nil
+    stripped.truncationMode = nil
+    stripped.minimumScaleFactor = nil
+    stripped.baselineOffset = nil
     return stripped.assigned.isEmpty ? nil : stripped
   }
 
@@ -161,7 +164,9 @@ extension StyledView {
     }
     return finalPatch
   }
+}
 
+extension StyledView {
   @AppActor
   internal static func wrapBarrierFrames(
     _ frames: [BarrierFrame],

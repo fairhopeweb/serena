@@ -346,6 +346,16 @@ package struct ActionRecord {
     set { ensureExtras().reorderItem = newValue }
   }
 
+  internal var isTextSelectable: Bool {
+    get { interactionExtras?.isTextSelectable ?? false }
+    set { ensureExtras().isTextSelectable = newValue }
+  }
+
+  internal var textLinkRanges: [TextLinkRange] {
+    get { interactionExtras?.textLinkRanges ?? [] }
+    set { ensureExtras().textLinkRanges = newValue }
+  }
+
   private mutating func ensureExtras() -> ActionInteractionExtras {
     if var existing = interactionExtras {
       if !isKnownUniquelyReferenced(&existing) {

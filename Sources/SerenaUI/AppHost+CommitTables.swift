@@ -29,6 +29,7 @@ extension SerenaAppHost {
     orderedLifecycles.removeAll(keepingCapacity: true)
     geometryReaderReportsByNodeID.removeAll(keepingCapacity: true)
     orderedGeometryObservers.removeAll(keepingCapacity: true)
+    orderedSelectableTextNodeIDs.removeAll(keepingCapacity: true)
     gestureHost.resetForCommit()
     subtreeCache.previouslyMountedNodeIDs = []
 
@@ -113,6 +114,12 @@ extension SerenaAppHost {
     }
     if let action = node.action {
       actionsByNodeID[id] = action
+      if action.isTextSelectable && !action.disabled {
+        orderedSelectableTextNodeIDs.append(id)
+      }
+      if !action.textLinkRanges.isEmpty && !action.disabled {
+        treeHasFocusableOrModal = true
+      }
       if let reorderItem = action.reorderItem {
         gestureHost.reorderItemsByContainerID[reorderItem.containerID, default: []].append(
           (nodeID: id, index: reorderItem.index)
@@ -161,6 +168,9 @@ extension SerenaAppHost {
   ) {
     for entry in tables.actions {
       actionsByNodeID[entry.nodeID] = entry.action
+    }
+    if !tables.selectableTextNodeIDs.isEmpty {
+      orderedSelectableTextNodeIDs.append(contentsOf: tables.selectableTextNodeIDs)
     }
     for entry in tables.focusRegistrations {
       focusRegistrationsByNodeID[entry.nodeID, default: []].append(
@@ -397,15 +407,16 @@ extension SerenaAppHost {
   }
 
   internal func buildSemanticTree(from snapshot: PendingSemanticSnapshot) -> SemanticTree {
+    inlineLinkActionsBySemanticID.removeAll(keepingCapacity: true)
     var map: [SemanticNodeID: SemanticNode] = [:]
     map.reserveCapacity(cachedLiveNodeIDs.count)
     for spec in snapshot.directSpecs {
-      map[spec.id] = makeSemanticNode(from: spec)
+      appendSemanticNode(from: spec, into: &map)
     }
     for token in snapshot.cachedSubtreeTokens {
       if let tables = previousTablesByToken[token] ?? subtreeCache.tablesByToken[token] {
         for spec in tables.semanticSpecs {
-          map[spec.id] = makeSemanticNode(from: spec)
+          appendSemanticNode(from: spec, into: &map)
         }
       }
     }
@@ -416,9 +427,54 @@ extension SerenaAppHost {
     )
   }
 
-  private func makeSemanticNode(from spec: SemanticNodeSpec) -> SemanticNode {
-    let bounds = session.lastLayoutRect(for: NodeID(spec.id.rawValue)) ?? .zero
-    return SemanticNode(
+  private func appendSemanticNode(
+    from spec: SemanticNodeSpec,
+    into map: inout [SemanticNodeID: SemanticNode]
+  ) {
+    let nodeID = NodeID(spec.id.rawValue)
+    guard !session.isCustomChildHidden(nodeID) else {
+      return
+    }
+    let bounds = session.lastLayoutRect(for: nodeID) ?? .zero
+    let states = spec.states
+    var childIDs = spec.childIDs.filter { !session.isCustomChildHidden(NodeID($0.rawValue)) }
+    if spec.role != .link,
+      spec.role != .link,
+      let record = actionsByNodeID[nodeID],
+      !record.disabled,
+      !record.textLinkRanges.isEmpty
+    {
+      let text = session.committedText(for: nodeID) ?? ""
+      let origin = session.textContentOrigin(for: nodeID) ?? SIMD2(bounds.x, bounds.y)
+      for (idx, link) in record.textLinkRanges.enumerated() {
+        let linkSemID = Self.inlineLinkSemanticID(parent: nodeID, index: idx)
+        let rects = session.textSelectionRects(nodeID: nodeID, range: link.range)
+        let linkBounds = Self.unionGlyphRects(rects, origin: origin, fallback: bounds)
+        let linkLabel = Self.utf8Slice(of: text, range: link.range)
+        map[linkSemID] = SemanticNode(
+          id: linkSemID,
+          key: nil,
+          role: .link,
+          label: linkLabel.isEmpty ? link.url : linkLabel,
+          value: link.url,
+          description: nil,
+          bounds: linkBounds,
+          states: [.focusable],
+          supportedActions: [.press, .focus, .blur],
+          liveRegion: .off,
+          setIndex: nil,
+          setSize: nil,
+          textSelection: nil,
+          provenance: spec.provenance,
+          children: []
+        )
+        let url = link.url
+        let onOpen = link.onOpen
+        inlineLinkActionsBySemanticID[linkSemID] = { onOpen?(url) }
+        childIDs.append(linkSemID)
+      }
+    }
+    map[spec.id] = SemanticNode(
       id: spec.id,
       key: spec.key,
       role: spec.role,
@@ -426,14 +482,35 @@ extension SerenaAppHost {
       value: spec.value,
       description: spec.description,
       bounds: bounds,
-      states: spec.states,
+      states: states,
       supportedActions: spec.supportedActions,
       liveRegion: spec.liveRegion,
       setIndex: spec.setIndex,
       setSize: spec.setSize,
       textSelection: spec.textSelection,
       provenance: spec.provenance,
-      children: spec.childIDs
+      children: childIDs
     )
+  }
+
+  private static func unionGlyphRects(
+    _ rects: [LayoutRect],
+    origin: SIMD2<Float>,
+    fallback: LayoutRect
+  ) -> LayoutRect {
+    guard let first = rects.first else { return fallback }
+    var minX = origin.x + first.x
+    var minY = origin.y + first.y
+    var maxX = minX + first.width
+    var maxY = minY + first.height
+    for rect in rects.dropFirst() {
+      let rx = origin.x + rect.x
+      let ry = origin.y + rect.y
+      minX = min(minX, rx)
+      minY = min(minY, ry)
+      maxX = max(maxX, rx + rect.width)
+      maxY = max(maxY, ry + rect.height)
+    }
+    return LayoutRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
   }
 }

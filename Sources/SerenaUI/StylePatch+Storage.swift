@@ -62,6 +62,9 @@ internal final class StylePatchStorage {
   internal var isStrikethrough: Bool?
   internal var multilineTextAlignment: TextAlignment?
   internal var lineLimit: Int?
+  internal var truncationMode: TruncationMode?
+  internal var minimumScaleFactor: Float?
+  internal var baselineOffset: Float?
   internal var onPress: (@AppActor () -> Void)?
   internal var onHover: (@AppActor (Bool) -> Void)?
   internal var onTextChange: (@AppActor (String) -> Void)?
@@ -127,6 +130,9 @@ internal final class StylePatchStorage {
     clone.isStrikethrough = isStrikethrough
     clone.multilineTextAlignment = multilineTextAlignment
     clone.lineLimit = lineLimit
+    clone.truncationMode = truncationMode
+    clone.minimumScaleFactor = minimumScaleFactor
+    clone.baselineOffset = baselineOffset
     clone.onPress = onPress
     clone.onHover = onHover
     clone.onTextChange = onTextChange
@@ -188,7 +194,10 @@ internal final class StylePatchStorage {
       gridColumns = o.gridColumns
       gridRows = o.gridRows
     }
-    if f.contains(.layoutPriority) { layoutPriority = o.layoutPriority }
+    if f.contains(.layoutPriority) {
+      layoutPriority = o.layoutPriority
+      layout.layoutPriority = o.layout.layoutPriority
+    }
   }
 
   private func mergeVisual(from o: StylePatchStorage) {
@@ -285,6 +294,9 @@ internal final class StylePatchStorage {
     if f.contains(.isStrikethrough) { isStrikethrough = o.isStrikethrough }
     if f.contains(.multilineTextAlignment) { multilineTextAlignment = o.multilineTextAlignment }
     if f.contains(.lineLimit) { lineLimit = o.lineLimit }
+    if f.contains(.truncationMode) { truncationMode = o.truncationMode }
+    if f.contains(.minimumScaleFactor) { minimumScaleFactor = o.minimumScaleFactor }
+    if f.contains(.baselineOffset) { baselineOffset = o.baselineOffset }
     if f.contains(.onPress) { onPress = o.onPress }
     if f.contains(.onHover) { onHover = o.onHover }
     if f.contains(.onTextChange) { onTextChange = o.onTextChange }
@@ -341,7 +353,9 @@ extension StylePatchStorage {
       f.insert(.gridSpan)
     }
     if !gridColumns.isEmpty || !gridRows.isEmpty { f.insert(.gridTemplate) }
-    if layoutPriority != nil { f.insert(.layoutPriority) }
+    if layoutPriority != nil || layout.layoutPriority != d.layoutPriority {
+      f.insert(.layoutPriority)
+    }
   }
 
   private func inferVisualFields(into f: inout StylePatchFields) {
@@ -419,6 +433,9 @@ extension StylePatchStorage {
     if isStrikethrough != nil { f.insert(.isStrikethrough) }
     if multilineTextAlignment != nil { f.insert(.multilineTextAlignment) }
     if lineLimit != nil { f.insert(.lineLimit) }
+    if truncationMode != nil { f.insert(.truncationMode) }
+    if minimumScaleFactor != nil { f.insert(.minimumScaleFactor) }
+    if baselineOffset != nil { f.insert(.baselineOffset) }
     if onPress != nil { f.insert(.onPress) }
     if onHover != nil { f.insert(.onHover) }
     if onTextChange != nil { f.insert(.onTextChange) }

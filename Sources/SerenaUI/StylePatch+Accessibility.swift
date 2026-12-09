@@ -194,6 +194,32 @@ extension View {
     }
   }
 
+  /// Sets the truncation mode (`.head`, `.middle`, `.tail`) inherited by descendant `Text` views.
+  public func truncationMode(_ mode: TruncationMode) -> StyledView {
+    updatingInheritedTextStyle(conflicts: .truncationMode) { patch in
+      patch.truncationMode = mode
+      patch.assigned.insert(.truncationMode)
+    }
+  }
+
+  /// Sets the minimum font scale factor (`0.05...1.0`) inherited by descendant `Text` views.
+  public func minimumScaleFactor(_ factor: Float) -> StyledView {
+    let safe = TextStyle.sanitizeMinimumScaleFactor(factor)
+    return updatingInheritedTextStyle(conflicts: .minimumScaleFactor) { patch in
+      patch.minimumScaleFactor = safe
+      patch.assigned.insert(.minimumScaleFactor)
+    }
+  }
+
+  /// Sets the vertical baseline offset in logical points inherited by descendant `Text` views.
+  public func baselineOffset(_ offset: Float) -> StyledView {
+    let safe = offset.isFinite ? offset : 0.0
+    return updatingInheritedTextStyle(conflicts: .baselineOffset) { patch in
+      patch.baselineOffset = safe
+      patch.assigned.insert(.baselineOffset)
+    }
+  }
+
   // MARK: - Identity & Accessibility
 }
 

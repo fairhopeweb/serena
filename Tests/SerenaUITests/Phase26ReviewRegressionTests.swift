@@ -316,7 +316,7 @@ struct Phase26ReviewRegressionTests {
     let vtfRect2 = try #require(vtfHost.layoutRect(forKey: "pct-vtf"))
     #expect(abs(vtfRect2.width - 200) < 0.5)
 
-    // 2. ViewThatFits with .percent(1.0) inside a narrower 150px parent converges to compact.
+    // 2. ViewThatFits with .percent(1.0) inside a narrower 150px parent converges on Frame 0.
     let narrowModel = PercentRebuildModel()
     let narrowHost = await SerenaAppHost.start(
       root: PercentViewThatFitsHost(model: narrowModel, parentWidth: 150, fraction: 1.0),
@@ -324,8 +324,6 @@ struct Phase26ReviewRegressionTests {
       height: 300
     )
     _ = await narrowHost.commit(at: 0.0)
-    #expect(narrowHost.needsCommit == true)
-    _ = await narrowHost.commit(at: 0.016)
     #expect(narrowHost.needsCommit == false)
     #expect(narrowHost.layoutRect(forKey: "pct-compact") != nil)
 

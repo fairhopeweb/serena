@@ -337,6 +337,21 @@ extension StylePatch {
     set { ensureUnique().lineLimit = newValue }
   }
 
+  package var truncationMode: TruncationMode? {
+    get { storage.truncationMode }
+    set { ensureUnique().truncationMode = newValue }
+  }
+
+  package var minimumScaleFactor: Float? {
+    get { storage.minimumScaleFactor }
+    set { ensureUnique().minimumScaleFactor = newValue }
+  }
+
+  package var baselineOffset: Float? {
+    get { storage.baselineOffset }
+    set { ensureUnique().baselineOffset = newValue }
+  }
+
   package var onPress: (@AppActor () -> Void)? {
     get { storage.onPress }
     set { ensureUnique().onPress = newValue }
@@ -422,6 +437,7 @@ extension StylePatch {
     set {
       let unique = ensureUnique()
       unique.layoutPriority = newValue
+      unique.layout.layoutPriority = (newValue?.isFinite == true) ? (newValue ?? 0) : 0
       unique.assigned.insert(.layoutPriority)
     }
   }

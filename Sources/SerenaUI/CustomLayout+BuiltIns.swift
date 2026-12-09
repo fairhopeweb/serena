@@ -329,13 +329,31 @@ public struct HStackLayout: Layout, Equatable {
       proposal: ProposedViewSize(width: bounds.width, height: bounds.height),
       subviews: subviews
     )
+    if alignment == .firstTextBaseline || alignment == .lastTextBaseline {
+      let dims = subviews.enumerated().map { idx, subview in
+        subview.dimensions(in: ProposedViewSize(width: solved.sizes[idx].x, height: bounds.height))
+      }
+      let maxAscent = dims.reduce(Float(0)) { acc, d in max(acc, d[alignment]) }
+      var x = bounds.x
+      for (idx, subview) in subviews.enumerated() {
+        let itemSize = solved.sizes[idx]
+        let y = bounds.y + (maxAscent - dims[idx][alignment])
+        subview.place(
+          at: SIMD2(x, y),
+          anchor: .topLeading,
+          proposal: ProposedViewSize(width: itemSize.x, height: bounds.height)
+        )
+        x += itemSize.x + gap
+      }
+      return
+    }
     let (yPos, anchor): (Float, UnitPoint) =
       switch alignment {
       case .top, .firstTextBaseline:
         (bounds.y, .topLeading)
       case .center:
         (bounds.y + bounds.height * 0.5, .leading)
-      case .bottom:
+      case .bottom, .lastTextBaseline:
         (bounds.y + bounds.height, .bottomLeading)
       }
     var x = bounds.x

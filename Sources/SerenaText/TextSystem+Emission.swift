@@ -194,6 +194,7 @@ extension TextSystem {
     }
     let defaultFace = resolveFontCached(for: style)
     let z = max(deviceScale, 0.25)
+    let baselineOffset = style.baselineOffset.isFinite ? style.baselineOffset : 0.0
     var instances: [GPUInstance] = []
     let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
     instances.reserveCapacity(estimatedGlyphs)
@@ -207,7 +208,7 @@ extension TextSystem {
         }
         let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
         let penX = origin.x + glyph.x * z
-        let baseY = origin.y + glyph.baselineY * z
+        let baseY = origin.y + (glyph.baselineY - baselineOffset) * z
         guard penX.isFinite && baseY.isFinite else { continue }
 
         var emittedColor = false

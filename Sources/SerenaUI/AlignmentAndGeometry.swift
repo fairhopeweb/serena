@@ -42,13 +42,16 @@ public enum VerticalAlignment:
   case center = 1
   case bottom = 2
   case firstTextBaseline = 3
+  case lastTextBaseline = 4
 
   @inlinable
   internal var alignItems: AlignItems {
     switch self {
-    case .top, .firstTextBaseline: .start
+    case .top: .start
     case .center: .center
     case .bottom: .end
+    case .firstTextBaseline: .firstBaseline
+    case .lastTextBaseline: .lastBaseline
     }
   }
 
@@ -57,7 +60,7 @@ public enum VerticalAlignment:
     switch self {
     case .top, .firstTextBaseline: .start
     case .center: .center
-    case .bottom: .end
+    case .bottom, .lastTextBaseline: .end
     }
   }
 }
@@ -95,6 +98,76 @@ public struct Alignment: BitwiseCopyable, Sendable, Equatable, Hashable {
     horizontal: .trailing,
     vertical: .firstTextBaseline
   )
+  public static let leadingLastTextBaseline = Self(
+    horizontal: .leading,
+    vertical: .lastTextBaseline
+  )
+  public static let centerLastTextBaseline = Self(
+    horizontal: .center,
+    vertical: .lastTextBaseline
+  )
+  public static let trailingLastTextBaseline = Self(
+    horizontal: .trailing,
+    vertical: .lastTextBaseline
+  )
+}
+
+/// Resolved size, typographic baselines, and explicit alignment guide coordinates for a view.
+public struct ViewDimensions: Sendable, Equatable {
+  public let width: Float
+  public let height: Float
+  public let firstBaseline: Float?
+  public let lastBaseline: Float?
+  internal let explicitHorizontal: [HorizontalAlignment: Float]
+  internal let explicitVertical: [VerticalAlignment: Float]
+
+  public init(
+    width: Float,
+    height: Float,
+    firstBaseline: Float? = nil,
+    lastBaseline: Float? = nil,
+    explicitHorizontal: [HorizontalAlignment: Float] = [:],
+    explicitVertical: [VerticalAlignment: Float] = [:]
+  ) {
+    self.width = width.isFinite ? max(width, 0) : 0
+    self.height = height.isFinite ? max(height, 0) : 0
+    self.firstBaseline = firstBaseline.flatMap { $0.isFinite ? $0 : nil }
+    self.lastBaseline = lastBaseline.flatMap { $0.isFinite ? $0 : nil }
+    self.explicitHorizontal = explicitHorizontal
+    self.explicitVertical = explicitVertical
+  }
+
+  public subscript(_ guide: HorizontalAlignment) -> Float {
+    if let explicit = explicitHorizontal[guide] {
+      return explicit
+    }
+    switch guide {
+    case .leading: return 0
+    case .center: return width * 0.5
+    case .trailing: return width
+    }
+  }
+
+  public subscript(_ guide: VerticalAlignment) -> Float {
+    if let explicit = explicitVertical[guide] {
+      return explicit
+    }
+    switch guide {
+    case .top: return 0
+    case .center: return height * 0.5
+    case .bottom: return height
+    case .firstTextBaseline: return firstBaseline ?? height
+    case .lastTextBaseline: return lastBaseline ?? firstBaseline ?? height
+    }
+  }
+
+  public subscript(explicit guide: HorizontalAlignment) -> Float? {
+    explicitHorizontal[guide]
+  }
+
+  public subscript(explicit guide: VerticalAlignment) -> Float? {
+    explicitVertical[guide]
+  }
 }
 
 // MARK: - UnitPoint, Axis, & Edge

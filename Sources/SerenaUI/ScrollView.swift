@@ -200,6 +200,7 @@ public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
       merged.visual.clipFade = edgeConfig.resolvedClipFade(over: merged.visual.clipFade)
       merged.assigned.insert(.clipFade)
     }
+    session.environment[ContentMarginsEnvironmentKey.self].applyContentPadding(to: &merged)
     let np = session.resolvePath(path, key: merged.id)
     let id = np.nodeID
     let bucket = session.scrollHost
@@ -437,17 +438,21 @@ extension LoweringSession {
       || environment[ScrollGestureAxisLockKey.self] != nil
       || environment[ScrollEdgeEffectConfigKey.self].hasExplicitOverride
       || environment.scrollTargetBehavior != .free
+      || environment[ContentMarginsEnvironmentKey.self].hasContent
+      || environment[ContentMarginsEnvironmentKey.self].hasIndicators
     guard hasOverrides else { return body(&self) }
     var childEnv = environment
     childEnv[ScrollPositionBindingKey.self] = nil
     childEnv[ScrollGestureAxisLockKey.self] = nil
     childEnv[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()
     childEnv.scrollTargetBehavior = .free
+    childEnv[ContentMarginsEnvironmentKey.self] = ContentMarginsState()
     let keys: [EnvironmentKeyID] = [
       .custom(ObjectIdentifier(ScrollPositionBindingKey.self)),
       .custom(ObjectIdentifier(ScrollGestureAxisLockKey.self)),
       .custom(ObjectIdentifier(ScrollEdgeEffectConfigKey.self)),
       .custom(ObjectIdentifier(ScrollTargetBehaviorKey.self)),
+      .custom(ObjectIdentifier(ContentMarginsEnvironmentKey.self)),
     ]
     return withScopedEnvironment(
       childEnv,
@@ -457,6 +462,7 @@ extension LoweringSession {
         env[ScrollGestureAxisLockKey.self] = nil
         env[ScrollEdgeEffectConfigKey.self] = ScrollEdgeEffectConfig()
         env.scrollTargetBehavior = .free
+        env[ContentMarginsEnvironmentKey.self] = ContentMarginsState()
       },
       body: body
     )

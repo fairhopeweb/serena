@@ -9,6 +9,7 @@ internal struct RetainedSubtreeReconcileEntry {
   let rootNodeID: NodeID
   let rootLayoutID: LayoutNodeID
   let subtreeNodeIDs: [NodeID]
+  let unkeyedCustomLayoutIDs: [LayoutNodeID]
   var lastCommitID: UInt64
   let reconcileEpoch: UInt64
 }
@@ -28,6 +29,7 @@ internal struct CollectSubtreeCacheKey: Equatable {
   let inheritedOffsetBits: SIMD2<UInt32>
   let inheritedOpacityBits: UInt32
   let hiddenByDisplayNone: Bool
+  let hiddenByCustomContainer: Bool
   let isVisuallyHidden: Bool
   let allowsHitTesting: Bool
   let transform: HitTransform
@@ -37,12 +39,15 @@ internal struct CollectSubtreeCacheKey: Equatable {
   let textRegistryGeneration: UInt64
   let glyphAtlasGeneration: UInt64
   let reconcileEpoch: UInt64
+  let selectionHighlightEpoch: UInt64
+  let hiddenCustomEpoch: UInt64
 }
 
 internal struct CollectSubtreeCacheEntry {
   let key: CollectSubtreeCacheKey
   let rootVisible: Bool
   let visibleNodeIDs: [NodeID]
+  let hiddenCustomNodeIDs: [NodeID]
   let targets: [SceneTargetNode]
   let nodes: [PresentedNodePayload]
   let hitEntries: [HitEntry]
@@ -84,6 +89,7 @@ extension AppSession {
       ),
       inheritedOpacityBits: context.inheritedOpacity.bitPattern,
       hiddenByDisplayNone: context.hiddenByDisplayNone,
+      hiddenByCustomContainer: context.hiddenByCustomContainer,
       isVisuallyHidden: context.isVisuallyHidden,
       allowsHitTesting: context.allowsHitTesting,
       transform: context.transform,
@@ -92,7 +98,9 @@ extension AppSession {
       glyphRenderMode: glyphRenderMode,
       textRegistryGeneration: textSystem.registryGeneration,
       glyphAtlasGeneration: textSystem.atlas.generation,
-      reconcileEpoch: reconcileEpoch
+      reconcileEpoch: reconcileEpoch,
+      selectionHighlightEpoch: selectionHighlightEpoch,
+      hiddenCustomEpoch: hiddenCustomEpoch
     )
   }
 
@@ -106,6 +114,7 @@ extension AppSession {
     var childLayoutIDs: [LayoutNodeID] = []
     var maskLayoutIDs: [LayoutNodeID] = []
     var recordedNodeIDs: [NodeID] = []
+    var recordedUnkeyedCustomLayoutIDs: [LayoutNodeID] = []
     var recordingCacheable: Bool = true
   }
 
@@ -258,6 +267,9 @@ extension AppSession {
     ) {
       if let recIdx = recordingRootIndex, !frame.isRecordingRoot {
         stack[recIdx].recordedNodeIDs.append(child.id)
+        if child.customLayout?.cacheKey == 0 {
+          stack[recIdx].recordedUnkeyedCustomLayoutIDs.append(frame.layoutID)
+        }
       }
       stack.append(frame)
     } else if let recIdx = recordingRootIndex {
@@ -285,6 +297,9 @@ extension AppSession {
       return nil
     }
     retainedReconcileSubtrees[node.id]?.lastCommitID = commitID
+    for layoutID in cached.unkeyedCustomLayoutIDs {
+      layoutStore.markDirty(layoutID)
+    }
     return cached.rootLayoutID
   }
 
@@ -313,6 +328,9 @@ extension AppSession {
     if isRecordingRoot {
       recordingRootIndex = stackCount
       frame.recordedNodeIDs.append(node.id)
+      if node.customLayout?.cacheKey == 0 {
+        frame.recordedUnkeyedCustomLayoutIDs.append(layoutID)
+      }
     }
     frame.childLayoutIDs.reserveCapacity(
       node.children.count + (node.maskDescriptor.isEmpty ? 0 : 1)
@@ -344,6 +362,7 @@ extension AppSession {
             rootNodeID: finished.node.id,
             rootLayoutID: finished.layoutID,
             subtreeNodeIDs: finished.recordedNodeIDs,
+            unkeyedCustomLayoutIDs: finished.recordedUnkeyedCustomLayoutIDs,
             lastCommitID: commitID,
             reconcileEpoch: reconcileEpoch
           )

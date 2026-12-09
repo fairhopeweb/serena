@@ -23,11 +23,12 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
+  case layoutDirection, textSelectionEnabled
   case tintColor, foregroundStyle, secondaryForegroundStyle, tertiaryForegroundStyle
   case imageScale, symbolRenderingMode, symbolVariant, symbolCatalog
   case font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
   case isBold, isItalic, isUnderlined, isStrikethrough
-  case multilineTextAlignment, lineLimit
+  case multilineTextAlignment, lineLimit, truncationMode, minimumScaleFactor, baselineOffset
   case openURL, dismiss, submitLabel, submitAction, buttonSizing
   case buttonStyle, toggleStyle, textFieldStyle, pickerStyle, labelStyle, progressViewStyle
   case object(ObjectIdentifier)
@@ -143,6 +144,8 @@ internal enum EnvironmentDependency: Sendable {
   case controlSize(ControlSize)
   case viewportSize(SIMD2<Float>)
   case safeAreaInsets(EdgeInsets)
+  case layoutDirection(LayoutDirection)
+  case textSelectionEnabled(Bool)
   case tintColor(Color?)
   case foregroundStyle(SendableBox<AnyShapeStyle?>)
   case secondaryForegroundStyle(SendableBox<AnyShapeStyle?>)
@@ -163,6 +166,9 @@ internal enum EnvironmentDependency: Sendable {
   case isStrikethrough(Bool?)
   case multilineTextAlignment(TextAlignment?)
   case lineLimit(Int?)
+  case truncationMode(TruncationMode?)
+  case minimumScaleFactor(Float?)
+  case baselineOffset(Float?)
   case openURL(OpenURLAction)
   case dismiss(DismissAction)
   case submitLabel(SubmitLabel)
@@ -195,6 +201,8 @@ public struct EnvironmentValues: Sendable, Equatable {
     var controlSize: ControlSize = .regular
     var viewportSize = SIMD2<Float>(800, 600)
     var safeAreaInsets = EdgeInsets.zero
+    var layoutDirection: LayoutDirection = .leftToRight
+    var textSelectionEnabled = false
     var tintColor: Color?
     var foregroundStyle: AnyShapeStyle?
     var symbols = SymbolEnvironmentState()
@@ -210,6 +218,9 @@ public struct EnvironmentValues: Sendable, Equatable {
     var isStrikethrough: Bool?
     var multilineTextAlignment: TextAlignment?
     var lineLimit: Int?
+    var truncationMode: TruncationMode?
+    var minimumScaleFactor: Float?
+    var baselineOffset: Float?
     var openURL: OpenURLAction = .default
     var dismiss: DismissAction = .default
     var submitLabel: SubmitLabel = .return
@@ -233,6 +244,8 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.controlSize = controlSize
       clone.viewportSize = viewportSize
       clone.safeAreaInsets = safeAreaInsets
+      clone.layoutDirection = layoutDirection
+      clone.textSelectionEnabled = textSelectionEnabled
       clone.tintColor = tintColor
       clone.foregroundStyle = foregroundStyle
       clone.symbols = symbols
@@ -248,6 +261,9 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.isStrikethrough = isStrikethrough
       clone.multilineTextAlignment = multilineTextAlignment
       clone.lineLimit = lineLimit
+      clone.truncationMode = truncationMode
+      clone.minimumScaleFactor = minimumScaleFactor
+      clone.baselineOffset = baselineOffset
       clone.openURL = openURL
       clone.dismiss = dismiss
       clone.submitLabel = submitLabel
@@ -455,6 +471,8 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.controlSize == r.controlSize,
       l.viewportSize == r.viewportSize,
       l.safeAreaInsets == r.safeAreaInsets,
+      l.layoutDirection == r.layoutDirection,
+      l.textSelectionEnabled == r.textSelectionEnabled,
       l.tintColor == r.tintColor,
       l.foregroundStyle == r.foregroundStyle,
       l.symbols == r.symbols,
@@ -470,6 +488,9 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.isStrikethrough == r.isStrikethrough,
       l.multilineTextAlignment == r.multilineTextAlignment,
       l.lineLimit == r.lineLimit,
+      l.truncationMode == r.truncationMode,
+      l.minimumScaleFactor == r.minimumScaleFactor,
+      l.baselineOffset == r.baselineOffset,
       l.openURL == r.openURL,
       l.dismiss == r.dismiss,
       l.submitLabel == r.submitLabel,

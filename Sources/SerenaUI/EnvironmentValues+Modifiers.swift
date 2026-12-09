@@ -1,6 +1,6 @@
 public import Observation
 public import SerenaCore
-internal import SerenaLayout
+public import SerenaLayout
 internal import SerenaRuntime
 public import SerenaText
 
@@ -197,6 +197,77 @@ extension EnvironmentValues {
     }
   }
 
+  /// Active layout direction (`.leftToRight` or `.rightToLeft`) propagated to all layout nodes.
+  public var layoutDirection: LayoutDirection {
+    get {
+      Self.activeRecorder?.record(.layoutDirection) { .layoutDirection(storage.layoutDirection) }
+      return storage.layoutDirection
+    }
+    set {
+      Self.activeWriteTracker?.record(.layoutDirection)
+      guard storage.layoutDirection != newValue else { return }
+      ensureUnique().layoutDirection = newValue
+    }
+  }
+
+  /// Whether read-only `Text` views in this subtree permit pointer selection and clipboard copy.
+  public var textSelectionEnabled: Bool {
+    get {
+      Self.activeRecorder?.record(.textSelectionEnabled) {
+        .textSelectionEnabled(storage.textSelectionEnabled)
+      }
+      return storage.textSelectionEnabled
+    }
+    set {
+      Self.activeWriteTracker?.record(.textSelectionEnabled)
+      guard storage.textSelectionEnabled != newValue else { return }
+      ensureUnique().textSelectionEnabled = newValue
+    }
+  }
+
+  /// Inherited ellipsis truncation mode applied to descendant `Text` views.
+  public var truncationMode: TruncationMode? {
+    get {
+      Self.activeRecorder?.record(.truncationMode) { .truncationMode(storage.truncationMode) }
+      return storage.truncationMode
+    }
+    set {
+      Self.activeWriteTracker?.record(.truncationMode)
+      guard storage.truncationMode != newValue else { return }
+      ensureUnique().truncationMode = newValue
+    }
+  }
+
+  /// Inherited minimum font scale factor applied to descendant `Text` views.
+  public var minimumScaleFactor: Float? {
+    get {
+      Self.activeRecorder?.record(.minimumScaleFactor) {
+        .minimumScaleFactor(storage.minimumScaleFactor)
+      }
+      return storage.minimumScaleFactor
+    }
+    set {
+      Self.activeWriteTracker?.record(.minimumScaleFactor)
+      let safe = newValue.map(TextStyle.sanitizeMinimumScaleFactor)
+      guard storage.minimumScaleFactor != safe else { return }
+      ensureUnique().minimumScaleFactor = safe
+    }
+  }
+
+  /// Inherited vertical baseline offset in logical points applied to descendant `Text` views.
+  public var baselineOffset: Float? {
+    get {
+      Self.activeRecorder?.record(.baselineOffset) { .baselineOffset(storage.baselineOffset) }
+      return storage.baselineOffset
+    }
+    set {
+      Self.activeWriteTracker?.record(.baselineOffset)
+      let safe = newValue.flatMap { $0.isFinite ? $0 : nil }
+      guard storage.baselineOffset != safe else { return }
+      ensureUnique().baselineOffset = safe
+    }
+  }
+
   internal var rawTheme: Theme { storage.themeBox.value }
   internal var rawThemeBox: ThemeBox { storage.themeBox }
   internal var rawColorScheme: ColorScheme {
@@ -207,6 +278,8 @@ extension EnvironmentValues {
   internal var rawControlSize: ControlSize { storage.controlSize }
   internal var rawViewportSize: SIMD2<Float> { storage.viewportSize }
   internal var rawSafeAreaInsets: EdgeInsets { storage.safeAreaInsets }
+  internal var rawLayoutDirection: LayoutDirection { storage.layoutDirection }
+  internal var rawTextSelectionEnabled: Bool { storage.textSelectionEnabled }
   internal var rawTintColor: Color? { storage.tintColor }
   internal var rawForegroundStyle: AnyShapeStyle? { storage.foregroundStyle }
   internal var rawFont: TextStyle? { storage.font }
@@ -221,6 +294,9 @@ extension EnvironmentValues {
   internal var rawIsStrikethrough: Bool? { storage.isStrikethrough }
   internal var rawMultilineTextAlignment: TextAlignment? { storage.multilineTextAlignment }
   internal var rawLineLimit: Int? { storage.lineLimit }
+  internal var rawTruncationMode: TruncationMode? { storage.truncationMode }
+  internal var rawMinimumScaleFactor: Float? { storage.minimumScaleFactor }
+  internal var rawBaselineOffset: Float? { storage.baselineOffset }
 
   internal func rawCustomEntry(for id: ObjectIdentifier) -> AnyEnvironmentEntry? {
     storage.custom[id]

@@ -100,6 +100,7 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
+    let isRoot = session.containerDepth == 0
     let previousAxis = session.parentStackAxis
     let previousEnclosing = session.enclosingStackAxis
     session.parentStackAxis = .vertical
@@ -109,6 +110,29 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     session.containerDepth -= 1
     session.parentStackAxis = previousAxis
     session.enclosingStackAxis = previousEnclosing
+    let hasMatchingGuide = children.contains {
+      $0.alignmentGuides?.hasHorizontal(alignment) == true
+    }
+    if hasMatchingGuide {
+      var customPatch = merged
+      customPatch.layout.display = .custom
+      let solver = StackCustomSolvers.makeGuidedVStackSolver(
+        alignment: alignment,
+        spacing: resolvedSpacing,
+        childGuides: children.map(\.alignmentGuides),
+        isRoot: isRoot,
+        hasDefiniteH: customPatch.layout.height != .auto
+      )
+      return [
+        session.makeContainerNode(
+          path: nodePath,
+          patch: customPatch,
+          customLayout: solver,
+          provenance: provenance,
+          children: children
+        )
+      ]
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -161,6 +185,7 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
+    let isRoot = session.containerDepth == 0
     let previousAxis = session.parentStackAxis
     let previousEnclosing = session.enclosingStackAxis
     session.parentStackAxis = .horizontal
@@ -170,6 +195,27 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     session.containerDepth -= 1
     session.parentStackAxis = previousAxis
     session.enclosingStackAxis = previousEnclosing
+    let hasMatchingGuide = children.contains { $0.alignmentGuides?.hasVertical(alignment) == true }
+    if hasMatchingGuide {
+      var customPatch = merged
+      customPatch.layout.display = .custom
+      let solver = StackCustomSolvers.makeGuidedHStackSolver(
+        alignment: alignment,
+        spacing: resolvedSpacing,
+        childGuides: children.map(\.alignmentGuides),
+        isRoot: isRoot,
+        hasDefiniteH: customPatch.layout.height != .auto
+      )
+      return [
+        session.makeContainerNode(
+          path: nodePath,
+          patch: customPatch,
+          customLayout: solver,
+          provenance: provenance,
+          children: children
+        )
+      ]
+    }
     return [
       session.makeContainerNode(
         path: nodePath,
@@ -181,7 +227,8 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
   }
 }
 
-/// Depth-layering container aligning and painting subsequent children over the first base child.
+/// Depth-layering container sizing itself to the bounding union of all children and aligning every
+/// child in 2D (including baselines, `.alignmentGuide`, and RTL) on Frame 0.
 public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
   public let alignment: Alignment
   public let provenance: SourceProvenance
@@ -206,52 +253,33 @@ public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     var base = StylePatch()
-    base.layout.display = .flex
-    base.layout.direction = .column
-    base.layout.alignItems = alignment.horizontal.alignItems
-    base.layout.justifyContent = alignment.vertical.justifyContent
+    base.layout.display = .custom
     base.role = .group
     let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
+    let isRoot = session.containerDepth == 0
     let previousAxis = session.parentStackAxis
     let previousEnclosing = session.enclosingStackAxis
     session.parentStackAxis = nil
     session.enclosingStackAxis = nil
     session.containerDepth += 1
-    var children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
+    let children = session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
     session.containerDepth -= 1
     session.parentStackAxis = previousAxis
     session.enclosingStackAxis = previousEnclosing
-    if children.count > 1 {
-      let pad = merged.layout.padding
-      let layerInsets = PositionInsets(
-        top: (pad.top.isFinite && pad.top > 0) ? pad.top : 0,
-        right: (pad.trailing.isFinite && pad.trailing > 0) ? pad.trailing : 0,
-        bottom: (pad.bottom.isFinite && pad.bottom > 0) ? pad.bottom : 0,
-        left: (pad.leading.isFinite && pad.leading > 0) ? pad.leading : 0
-      )
-      for idx in 1..<children.count {
-        if children[idx].descriptor.style.position != .absolute {
-          let childZ = children[idx].descriptor.visual.zIndex
-          var layer = BackgroundLayerView<EmptyView, EmptyView>.makeAbsoluteLayerNode(
-            children: [children[idx]],
-            alignment: alignment,
-            insets: layerInsets,
-            path: nodePath.child(tag: 0x12, value: UInt64(idx)),
-            provenance: provenance,
-            session: &session
-          )
-          if childZ != 0 {
-            layer.descriptor.visual.zIndex = childZ
-          }
-          children[idx] = layer
-        }
-      }
-    }
+
+    let solver = StackCustomSolvers.makeZStackSolver(
+      alignment: alignment,
+      childGuides: children.map(\.alignmentGuides),
+      isRoot: isRoot,
+      hasDefiniteH: merged.layout.height != .auto,
+      containerStyle: merged.layout
+    )
     return [
       session.makeContainerNode(
         path: nodePath,
         patch: merged,
+        customLayout: solver,
         provenance: provenance,
         children: children
       )

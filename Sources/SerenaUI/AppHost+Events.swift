@@ -52,6 +52,8 @@ extension SerenaAppHost {
           await cancelActiveMomentumScroll(nodeID: previousMomentum, at: resolvedTime)
         }
         textSelectionDragState = .idle
+        pendingInlineLink = nil
+        readOnlyTextSelection?.isDragging = false
         tapTrackerByNodeID.removeAll(keepingCapacity: true)
         gestureHost.cancelAll(actions: actionsByNodeID)
         clearHoverState()
@@ -134,9 +136,20 @@ extension SerenaAppHost {
   ) -> Bool {
     switch action {
     case .press, .select:
+      if let inlineAction = inlineLinkActionsBySemanticID[semanticID] {
+        inlineAction()
+        notifyWakeNeeded()
+        return true
+      }
       guard let record = actionsByNodeID[nodeID], !record.disabled else { return false }
       if let onPress = record.onPress {
         onPress()
+        notifyWakeNeeded()
+        return true
+      }
+      if record.textLinkRanges.count == 1 {
+        let link = record.textLinkRanges[0]
+        link.onOpen?(link.url)
         notifyWakeNeeded()
         return true
       }
@@ -258,6 +271,11 @@ extension SerenaAppHost {
   }
 
   private func handlePointer(_ pointer: PointerEvent, at timestamp: Double) async {
+    if pointer.phase == .exited || pointer.phase == .cancelled {
+      lastPointerPosition = nil
+    } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
+      lastPointerPosition = pointer.position
+    }
     let result = await session.pipeline.pick(at: pointer.position)
     let activeHits = effectiveHits(from: result.hits)
     updateHoverState(for: pointer.phase, hits: activeHits)
@@ -276,6 +294,7 @@ extension SerenaAppHost {
         event: .pointerMove(position: pointer.position)
       )
       await handleTextFieldPointerMove(pointer, hits: activeHits)
+      await handleReadOnlySelectionPointerMove(pointer, hits: activeHits)
     case .up:
       handleGesturesPointer(pointer, hits: activeHits, at: timestamp)
       forwardCapturedPointer(pointer, hits: result.hits, releaseAfter: true)
@@ -287,6 +306,8 @@ extension SerenaAppHost {
       _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
       markPressedSubtreeDirtyIfChanged(from: prevPressed)
       textSelectionDragState = .idle
+      pendingInlineLink = nil
+      readOnlyTextSelection?.isDragging = false
     case .entered, .exited:
       break
     }
@@ -363,8 +384,16 @@ extension SerenaAppHost {
     }
 
     let button = pointer.button ?? .primary
+    let isInteractiveControl = pressTarget.map { isInteractiveControlPressTarget($0) } ?? false
     if let textEditTarget, button == .primary {
+      clearReadOnlyTextSelection()
+      pendingInlineLink = nil
       handleTextFieldPointerDown(pointer, fieldNodeID: textEditTarget, hits: hits)
+    } else if isInteractiveControl, button == .primary {
+      clearReadOnlyTextSelection()
+      pendingInlineLink = nil
+    } else if button == .primary {
+      handleReadOnlyAndLinkPointerDown(pointer, hits: hits)
     }
     if let pressTarget {
       let prevPressed = activePressedNodeID
@@ -389,6 +418,7 @@ extension SerenaAppHost {
     if button == .primary {
       textSelectionDragState = .idle
     }
+    handleReadOnlyAndLinkPointerUp(pointer, hits: hits)
     let prevPressed = activePressedNodeID
     let effects = DragMachine.step(
       state: &dragState,
@@ -443,6 +473,7 @@ extension SerenaAppHost {
       clearHoverState()
       return
     }
+    lastHoverHits = hits
     lastHoverHitNodeIDs = hits.map(\.nodeID)
     let nextHovered = Set(
       hits.map(\.nodeID).filter { id in
@@ -464,5 +495,18 @@ extension SerenaAppHost {
     }
     hoveredNodeIDs.removeAll(keepingCapacity: true)
     lastHoverHitNodeIDs.removeAll(keepingCapacity: true)
+    lastHoverHits.removeAll(keepingCapacity: true)
+    lastPointerPosition = nil
+  }
+
+  private func isInteractiveControlPressTarget(_ nodeID: NodeID) -> Bool {
+    guard let record = actionsByNodeID[nodeID], !record.disabled else { return false }
+    if record.multiTap != nil { return true }
+    guard record.onPress != nil else { return false }
+    guard let semNode = semanticTree.node(for: SemanticNodeID(nodeID.rawValue)) else {
+      return false
+    }
+    return semNode.isFocusable || semNode.role == .button || semNode.role == .switchControl
+      || semNode.role == .link || semNode.role == .menuItem || semNode.role == .tab
   }
 }

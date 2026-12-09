@@ -330,8 +330,10 @@ extension Toggle {
     var labelPatch = StylePatch()
     labelPatch.textColor = fgColor
     labelPatch.assigned.insert(.textColor)
-    let lowered = session.withContainerDepth { session in
-      session.lowerView(labelView, path: parentPath.child(1), overlayPatch: labelPatch)
+    let lowered = session.withTextSelectionDisabled { session in
+      session.withContainerDepth { session in
+        session.lowerView(labelView, path: parentPath.child(1), overlayPatch: labelPatch)
+      }
     }
     children.append(contentsOf: lowered)
   }

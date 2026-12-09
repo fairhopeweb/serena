@@ -312,6 +312,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     if spec.selectionBridge != nil { base.focusable = true }
     var patch = base
     if let overlayPatch { patch.formMerge(with: overlayPatch) }
+    session.environment[ContentMarginsEnvironmentKey.self].applyContentPadding(to: &patch)
     let nodePath = session.resolvePath(path, key: patch.id)
     let listID = nodePath.nodeID
     let effectiveOverscan = spec.onScroll != nil ? max(spec.overscan, 8) : spec.overscan

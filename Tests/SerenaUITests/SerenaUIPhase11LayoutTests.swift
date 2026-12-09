@@ -127,11 +127,11 @@ private struct LayoutModifiersView: View {
 
       HStack(spacing: 0) {
         Box()
-          .frame(height: 24)
+          .frame(width: 220, height: 24)
           .layoutPriority(2)
           .id("prio-high")
         Box()
-          .frame(height: 24)
+          .frame(width: 220, height: 24)
           .layoutPriority(1)
           .id("prio-low")
       }
@@ -313,8 +313,8 @@ struct SerenaUIPhase11LayoutTests {
 
     let prioHigh = try #require(host.layoutRect(forKey: "prio-high"))
     let prioLow = try #require(host.layoutRect(forKey: "prio-low"))
-    #expect(abs(prioHigh.width - 200) < 0.5)
-    #expect(abs(prioLow.width - 100) < 0.5)
+    #expect(abs(prioHigh.width - 220) < 0.5)
+    #expect(abs(prioLow.width - 80) < 0.5)
 
     let safeBox = try #require(host.layoutRect(forKey: "safe-box"))
     let safeInner = try #require(host.layoutRect(forKey: "safe-inner"))

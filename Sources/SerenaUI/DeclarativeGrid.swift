@@ -168,12 +168,9 @@ public struct Grid<Content: View>: PrimitiveView, ViewLowerable {
     let hSpacing = horizontalSpacing ?? 8
     let vSpacing = verticalSpacing ?? 8
     var base = StylePatch()
-    base.layout.display = .grid
-    base.layout.alignItems = .stretch
-    base.layout.columnGap = hSpacing
-    base.layout.rowGap = vSpacing
+    base.layout.display = .custom
     base.role = .group
-    var merged = overlayPatch.map { base.merged(with: $0) } ?? base
+    let merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
 
     let rawEntries = session.withParentStackAxis(.vertical) { session in
@@ -192,7 +189,7 @@ public struct Grid<Content: View>: PrimitiveView, ViewLowerable {
       ]
     }
 
-    let solved = GridLayoutBuilder.build(
+    let built = GridLayoutBuilder.build(
       rawEntries: rawEntries,
       alignment: alignment,
       hSpacing: hSpacing,
@@ -202,15 +199,13 @@ public struct Grid<Content: View>: PrimitiveView, ViewLowerable {
       provenance: provenance,
       session: session
     )
-    merged.gridColumns = solved.columns
-    merged.gridRows = solved.rows
-    merged.assigned.formUnion([.display, .alignItems, .columnGap, .rowGap, .gridTemplate])
     return [
       session.makeContainerNode(
         path: nodePath,
         patch: merged,
+        customLayout: built.solver,
         provenance: provenance,
-        children: solved.gridItems
+        children: built.children
       )
     ]
   }

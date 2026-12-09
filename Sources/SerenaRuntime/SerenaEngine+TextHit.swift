@@ -1,8 +1,120 @@
+public import SerenaCore
 public import SerenaLayout
 import SerenaText
 
-/// `@AppActor` interactive text hit-testing, caret geometry, and word/line selection helpers.
+/// `@AppActor` interactive text hit-testing, caret geometry, selection highlights, and custom
+/// layout container helpers.
 extension AppSession {
+  /// Returns the computed first text baseline of `nodeID` relative to its border-box top, if any.
+  public func firstBaseline(for nodeID: NodeID) -> Float? {
+    guard let layoutID = layoutIDByNodeID[nodeID] else { return nil }
+    return layoutStore.firstBaseline(of: layoutID)
+  }
+
+  /// Returns the computed last text baseline of `nodeID` relative to its border-box top, if any.
+  public func lastBaseline(for nodeID: NodeID) -> Float? {
+    guard let layoutID = layoutIDByNodeID[nodeID] else { return nil }
+    return layoutStore.lastBaseline(of: layoutID)
+  }
+
+  /// Marks `childLayoutID` as hidden (unplaced) by `containerID` during the active
+  /// `DisplayMode.custom` `.performLayout` pass so unchosen candidates emit zero pixels and hits.
+  public static func markCustomChildHidden(
+    _ childLayoutID: LayoutNodeID,
+    in containerID: NodeID
+  ) {
+    guard let session = activeLayoutSession,
+      let childNodeID = session.nodeIDByLayoutID[childLayoutID]
+    else {
+      return
+    }
+    session.hiddenCustomChildNodeIDsByContainer[containerID, default: []].insert(childNodeID)
+  }
+
+  /// Returns `true` when `nodeID` (or an ancestor) was hidden by an enclosing `DisplayMode.custom`
+  /// container such as `ViewThatFits` during the latest commit.
+  public func isCustomChildHidden(_ nodeID: NodeID) -> Bool {
+    hiddenCustomNodeIDs.contains(nodeID)
+  }
+
+  /// Replaces the active read-only text selection highlights rendered behind text on committed
+  /// `NodeID`s, returning `true` if the highlight map changed.
+  @discardableResult
+  public func setReadOnlySelectionHighlights(
+    _ highlights: [NodeID: (range: Range<Int>, color: Color)]
+  ) -> Bool {
+    if readOnlySelectionHighlights.count == highlights.count {
+      var identical = true
+      for (id, entry) in highlights {
+        guard let prev = readOnlySelectionHighlights[id],
+          prev.range == entry.range && prev.color == entry.color
+        else {
+          identical = false
+          break
+        }
+      }
+      if identical { return false }
+    }
+    readOnlySelectionHighlights = highlights
+    selectionHighlightEpoch &+= 1
+    return true
+  }
+
+  /// Clears all active read-only text selection highlights, returning `true` if any were present.
+  @discardableResult
+  public func clearReadOnlySelectionHighlights() -> Bool {
+    guard !readOnlySelectionHighlights.isEmpty else { return false }
+    readOnlySelectionHighlights.removeAll(keepingCapacity: true)
+    selectionHighlightEpoch &+= 1
+    return true
+  }
+
+  internal func reconcileCustomLayout(
+    _ nextBox: CustomLayoutBox?,
+    nodeID: NodeID,
+    layoutID: LayoutNodeID
+  ) {
+    if let nextBox {
+      let prev = customLayoutByLayoutID[layoutID]
+      customLayoutByLayoutID[layoutID] = nextBox
+      let unchanged = prev != nil && nextBox.cacheKey != 0 && prev?.cacheKey == nextBox.cacheKey
+      if !unchanged {
+        layoutStore.markDirty(layoutID)
+      }
+    } else if customLayoutByLayoutID.removeValue(forKey: layoutID) != nil {
+      hiddenCustomChildNodeIDsByContainer.removeValue(forKey: nodeID)
+      layoutStore.markDirty(layoutID)
+    }
+  }
+
+  internal func rebuildAllHiddenCustomNodeIDs() {
+    if hiddenCustomChildNodeIDsByContainer.isEmpty {
+      if !allHiddenCustomDirectNodeIDs.isEmpty {
+        allHiddenCustomDirectNodeIDs.removeAll(keepingCapacity: true)
+        hiddenCustomEpoch &+= 1
+      }
+      return
+    }
+    scratchHiddenCustomNodeIDs.removeAll(keepingCapacity: true)
+    for hiddenSet in hiddenCustomChildNodeIDsByContainer.values {
+      for id in hiddenSet {
+        scratchHiddenCustomNodeIDs.insert(id)
+      }
+    }
+    if scratchHiddenCustomNodeIDs != allHiddenCustomDirectNodeIDs {
+      swap(&allHiddenCustomDirectNodeIDs, &scratchHiddenCustomNodeIDs)
+      hiddenCustomEpoch &+= 1
+    }
+  }
+
+  /// Maps `localPoint` (in `nodeID`'s inner text-content coordinates) to the UTF-8 byte start
+  /// offset of the exact glyph cluster containing `localPoint`, or `nil` when outside all glyphs.
+  public func hitTestTextCharacter(nodeID: NodeID, localPoint: SIMD2<Float>) -> Int? {
+    guard let (_, laidOut, defaultLineHeight) = resolvedTextLayout(for: nodeID) else {
+      return nil
+    }
+    return laidOut.characterByteOffset(at: localPoint, defaultLineHeight: defaultLineHeight)
+  }
   /// Returns the committed text string retained for `nodeID`, or `nil` when `nodeID` is not a
   /// committed text node.
   public func committedText(for nodeID: NodeID) -> String? {
@@ -19,9 +131,13 @@ extension AppSession {
     else {
       return SIMD2(rect.x, rect.y)
     }
+    let isRTL = style.layoutDirection.isRTL
     let insetX =
-      Self.finiteNonNegative(style.padding.leading)
-      + Self.finiteNonNegative(style.border.leading)
+      isRTL
+      ? (Self.finiteNonNegative(style.padding.trailing)
+        + Self.finiteNonNegative(style.border.trailing))
+      : (Self.finiteNonNegative(style.padding.leading)
+        + Self.finiteNonNegative(style.border.leading))
     let insetY =
       Self.finiteNonNegative(style.padding.top) + Self.finiteNonNegative(style.border.top)
     return SIMD2(rect.x + insetX, rect.y + insetY)

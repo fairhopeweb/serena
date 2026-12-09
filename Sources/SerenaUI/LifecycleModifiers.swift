@@ -406,13 +406,14 @@ extension SerenaAppHost {
   }
 
   internal func reconcileLifecycleAfterCommit(liveNodeIDs: Set<NodeID>) {
-    _ = liveNodeIDs
-    let diff = session.lastLifecycleDiff
-    let mountedSet = Set(diff.mounted)
+    let (effectiveMounted, effectiveUnmounted, currentlyHidden) = resolveEffectiveLifecycleDiff(
+      liveNodeIDs: liveNodeIDs
+    )
+    let mountedSet = Set(effectiveMounted)
 
     // Phase 1: Pure bookkeeping (zero user callbacks invoked while host state updates).
     var disappearCallbacks: [@AppActor () -> Void] = []
-    for nodeID in diff.unmounted {
+    for nodeID in effectiveUnmounted {
       lifecycleTaskStore.removeAll(for: nodeID)
       if let handlers = disappearHandlersByNodeID.removeValue(forKey: nodeID) {
         disappearCallbacks.append(contentsOf: handlers)
@@ -421,13 +422,14 @@ extension SerenaAppHost {
 
     var nextDisappearHandlers: [NodeID: [@AppActor () -> Void]] = [:]
     nextDisappearHandlers.reserveCapacity(orderedLifecycles.count)
-    for entry in orderedLifecycles where !entry.spec.onDisappearHandlers.isEmpty {
+    for entry in orderedLifecycles
+    where !entry.spec.onDisappearHandlers.isEmpty && !currentlyHidden.contains(entry.nodeID) {
       nextDisappearHandlers[entry.nodeID] = entry.spec.onDisappearHandlers
     }
     disappearHandlersByNodeID = nextDisappearHandlers
 
     var appearCallbacks: [@AppActor () -> Void] = []
-    for nodeID in diff.mounted {
+    for nodeID in effectiveMounted {
       guard let spec = lifecycleByNodeID[nodeID] else { continue }
       appearCallbacks.append(contentsOf: spec.onAppearHandlers)
       for taskSpec in spec.tasks {
@@ -435,12 +437,16 @@ extension SerenaAppHost {
       }
     }
 
-    for entry in orderedLifecycles where !mountedSet.contains(entry.nodeID) {
+    for entry in orderedLifecycles
+    where !mountedSet.contains(entry.nodeID) && !currentlyHidden.contains(entry.nodeID) {
       reconcileMountedTasks(for: entry.nodeID, specs: entry.spec.tasks)
     }
 
     let staleTaskNodeIDs = lifecycleTaskStore.trackedTaskNodeIDs()
-      .filter { !mountedSet.contains($0) && (lifecycleByNodeID[$0]?.tasks.isEmpty ?? true) }
+      .filter {
+        !mountedSet.contains($0)
+          && (currentlyHidden.contains($0) || (lifecycleByNodeID[$0]?.tasks.isEmpty ?? true))
+      }
       .sorted { $0.rawValue < $1.rawValue }
     for activeID in staleTaskNodeIDs {
       lifecycleTaskStore.removeAndCancelTasks(for: activeID)

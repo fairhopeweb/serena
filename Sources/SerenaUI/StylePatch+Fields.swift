@@ -198,6 +198,9 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let fontFamily = Self(low: 0, high: 1 << 36)
   package static let secondaryForegroundStyle = Self(low: 0, high: 1 << 37)
   package static let tertiaryForegroundStyle = Self(low: 0, high: 1 << 38)
+  package static let truncationMode = Self(low: 0, high: 1 << 39)
+  package static let minimumScaleFactor = Self(low: 0, high: 1 << 40)
+  package static let baselineOffset = Self(low: 0, high: 1 << 41)
 
   // MARK: - Barrier Conflict Groups
 
@@ -229,6 +232,7 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
     .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
     .textFont, .semanticFont, .fontDesign, .fontWidth, .fontFamily,
     .fontWeight, .isBold, .isItalic, .isUnderlined, .isStrikethrough,
-    .multilineTextAlignment, .lineLimit,
+    .multilineTextAlignment, .lineLimit, .truncationMode,
+    .minimumScaleFactor, .baselineOffset,
   ]
 }

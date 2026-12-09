@@ -194,46 +194,20 @@ public struct MarkdownView: View {
       theme: theme
     )
 
-    let richText = Text(styledRuns: runs, style: baseStyle)
-    if sanitizedLinks.isEmpty {
-      return richText.updatingStyle { _ in }
-    }
-    if allowInlineLinkRole && sanitizedLinks.count == 1 {
+    let richText = Text(styledRuns: runs, style: baseStyle, onOpenLink: onOpenLink)
+    if allowInlineLinkRole && sanitizedLinks.count == 1 && runs.count == 1 {
       let link = sanitizedLinks[0]
       let linked =
         richText
         .role(.link)
         .accessibilityLabel(link.label)
         .accessibilityValue(link.url)
-      if let onOpenLink {
-        return linked.focusable(true).onPress {
-          onOpenLink(link.url)
-        }
+      if onOpenLink != nil {
+        return linked.focusable(true)
       }
       return linked
     }
-    if sanitizedLinks.count == 1 {
-      let link = sanitizedLinks[0]
-      return ZStack(alignment: .topLeading) {
-        richText
-        linkOverlayBox(link)
-          .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0, left: 0))
-      }
-      .updatingStyle { _ in }
-    }
-    return ZStack(alignment: .topLeading) {
-      richText
-      HStack(alignment: .center, spacing: 0) {
-        ForEach(0..<sanitizedLinks.count, id: \.self) { linkIndex in
-          linkOverlayBox(sanitizedLinks[linkIndex])
-            .frame(width: .points(0), height: .percent(1.0))
-            .flexGrow(1)
-            .flexShrink(1)
-        }
-      }
-      .position(.absolute, insets: PositionInsets(top: 0, right: 0, bottom: 0, left: 0))
-    }
-    .updatingStyle { _ in }
+    return richText.updatingStyle { _ in }
   }
 }
 
@@ -277,7 +251,8 @@ extension MarkdownView {
             StyledTextRun(
               text: displayLabel,
               color: theme.palette.accent,
-              underline: true
+              underline: true,
+              link: safeURL
             )
           )
           sanitizedLinks.append((label: displayLabel, url: safeURL))
@@ -287,20 +262,6 @@ extension MarkdownView {
       }
     }
     return (runs, sanitizedLinks)
-  }
-
-  @AppActor
-  private func linkOverlayBox(_ link: (label: String, url: String)) -> StyledView {
-    let base = Box()
-      .role(.link)
-      .accessibilityLabel(link.label)
-      .accessibilityValue(link.url)
-    if let onOpenLink {
-      return base.focusable(true).onPress {
-        onOpenLink(link.url)
-      }
-    }
-    return base
   }
 
   private func headingStyle(level: Int, theme: Theme) -> TextStyle {

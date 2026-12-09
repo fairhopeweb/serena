@@ -153,6 +153,14 @@ public struct FontVariationCoord: BitwiseCopyable, Sendable, Equatable, Hashable
   }
 }
 
+/// Strategy used when truncating text that exceeds its line or width limit.
+@frozen
+public enum TruncationMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+  case head = 0
+  case middle = 1
+  case tail = 2
+}
+
 /// Paragraph-level typography and layout styling.
 public struct TextStyle: Sendable, Equatable, Hashable {
   public var fontFamily: String
@@ -165,6 +173,9 @@ public struct TextStyle: Sendable, Equatable, Hashable {
   public var alignment: TextAlignment
   public var direction: BaseDirection
   public var maxLines: Int?
+  public var truncationMode: TruncationMode
+  public var minimumScaleFactor: Float
+  public var baselineOffset: Float
   public var underline: Bool
   public var strikethrough: Bool
   public var useKnuthPlass: Bool
@@ -182,6 +193,9 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     alignment: TextAlignment = .leading,
     direction: BaseDirection = .auto,
     maxLines: Int? = nil,
+    truncationMode: TruncationMode = .tail,
+    minimumScaleFactor: Float = 1.0,
+    baselineOffset: Float = 0.0,
     underline: Bool = false,
     strikethrough: Bool = false,
     useKnuthPlass: Bool = false,
@@ -198,11 +212,23 @@ public struct TextStyle: Sendable, Equatable, Hashable {
     self.alignment = alignment
     self.direction = direction
     self.maxLines = maxLines
+    self.truncationMode = truncationMode
+    self.minimumScaleFactor = Self.sanitizeMinimumScaleFactor(minimumScaleFactor)
+    self.baselineOffset = baselineOffset.isFinite ? baselineOffset : 0.0
     self.underline = underline
     self.strikethrough = strikethrough
     self.useKnuthPlass = useKnuthPlass
     self.fontWidth = fontWidth
     self.variationCoords = variationCoords
+  }
+
+  /// Sanitizes a minimum scale factor into `[0.05, 1.0]` (defaulting non-finite or `<= 0`
+  /// to `1.0`).
+  public static func sanitizeMinimumScaleFactor(_ value: Float) -> Float {
+    guard value.isFinite && value > 0.0 else {
+      return 1.0
+    }
+    return min(max(value, 0.05), 1.0)
   }
 }
 

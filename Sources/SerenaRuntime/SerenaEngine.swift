@@ -92,6 +92,16 @@ public final class AppSession {
   internal var hasUploadedImageAtlas = false
   internal var lastStandaloneImageKeys: [ImageKey] = []
   internal var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
+  internal var nodeIDByLayoutID: [LayoutNodeID: NodeID] = [:]
+  internal var customLayoutByLayoutID: [LayoutNodeID: CustomLayoutBox] = [:]
+  internal var hiddenCustomChildNodeIDsByContainer: [NodeID: Set<NodeID>] = [:]
+  internal var allHiddenCustomDirectNodeIDs: Set<NodeID> = []
+  internal var scratchHiddenCustomNodeIDs: Set<NodeID> = []
+  internal var hiddenCustomEpoch: UInt64 = 0
+  public internal(set) var hiddenCustomNodeIDs: Set<NodeID> = []
+  internal var readOnlySelectionHighlights: [NodeID: (range: Range<Int>, color: Color)] = [:]
+  internal var selectionHighlightEpoch: UInt64 = 0
+  internal static var activeLayoutSession: AppSession?
   internal var maskWrapperLayoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
   internal var directLiveNodeIDs: Set<NodeID> = []
   internal var activeReconcileSubtreeRoots: Set<NodeID> = []
@@ -416,31 +426,52 @@ extension AppSession {
     rootLayoutID: LayoutNodeID,
     viewport: SIMD2<Float>
   ) {
+    let previousActive = Self.activeLayoutSession
+    Self.activeLayoutSession = self
+    defer { Self.activeLayoutSession = previousActive }
+
+    let hasCustomContainers = !customLayoutByLayoutID.isEmpty
     layoutStore.computeLayout(
       root: rootLayoutID,
       availableWidth: viewport.x,
-      availableHeight: viewport.y
-    ) { layoutID, availableWidth, _ in
-      guard let spec = textByLayoutID[layoutID] else {
-        return .zero
-      }
-      let maxWidth: Float? =
-        switch availableWidth {
-        case .definite(let width): width
-        case .minContent: 0
-        case .maxContent: nil
+      availableHeight: viewport.y,
+      measureLeaf: { layoutID, availableWidth, _ in
+        guard let spec = textByLayoutID[layoutID] else {
+          return .zero
         }
-      let size =
-        spec.spans.isEmpty
-        ? textSystem.measure(text: spec.text, style: spec.style, maxWidth: maxWidth)
-        : textSystem.measure(
+        let maxWidth: Float? =
+          switch availableWidth {
+          case .definite(let width): width
+          case .minContent: 0
+          case .maxContent: nil
+          }
+        let measured = textSystem.measureWithBaselines(
           text: spec.text,
+          spans: spec.spans,
           style: spec.style,
-          maxWidth: maxWidth,
-          spans: spec.spans
+          maxWidth: maxWidth
         )
-      return LeafMeasurement(size: size)
-    }
+        return LeafMeasurement(
+          size: measured.size,
+          firstBaseline: measured.firstBaseline,
+          lastBaseline: measured.lastBaseline
+        )
+      },
+      customContainer: hasCustomContainers
+        ? { layoutID, availW, availH, driver in
+          guard let box = self.customLayoutByLayoutID[layoutID],
+            let nodeID = self.nodeIDByLayoutID[layoutID]
+          else {
+            return .zero
+          }
+          if driver.isPerformingLayout {
+            self.hiddenCustomChildNodeIDsByContainer[nodeID]?.removeAll(keepingCapacity: true)
+          }
+          return box.solver(nodeID, availW, availH, &driver)
+        }
+        : nil
+    )
+    rebuildAllHiddenCustomNodeIDs()
   }
 
   internal func reconcileSingleDescriptor(_ node: NodeDescriptor) -> LayoutNodeID {
@@ -451,7 +482,9 @@ extension AppSession {
     } else {
       layoutID = layoutStore.addNode(style: node.style)
       layoutIDByNodeID[node.id] = layoutID
+      nodeIDByLayoutID[layoutID] = node.id
     }
+    reconcileCustomLayout(node.customLayout, nodeID: node.id, layoutID: layoutID)
     if !node.gridColumns.isEmpty || !node.gridRows.isEmpty {
       layoutStore.setGridTemplate(columns: node.gridColumns, rows: node.gridRows, for: layoutID)
       gridTemplateNodeIDs.insert(node.id)
@@ -479,9 +512,14 @@ extension AppSession {
     for nodeID in staleIDs {
       removeMaskWrapper(for: nodeID)
       if let layoutID = layoutIDByNodeID.removeValue(forKey: nodeID) {
+        nodeIDByLayoutID.removeValue(forKey: layoutID)
+        customLayoutByLayoutID.removeValue(forKey: layoutID)
         textByLayoutID.removeValue(forKey: layoutID)
         layoutStore.removeNode(layoutID)
       }
+      hiddenCustomChildNodeIDsByContainer.removeValue(forKey: nodeID)
+      hiddenCustomNodeIDs.remove(nodeID)
+      readOnlySelectionHighlights.removeValue(forKey: nodeID)
       gridTemplateNodeIDs.remove(nodeID)
       previousTextByNodeID.removeValue(forKey: nodeID)
       emittedTextCacheByNodeID.removeValue(forKey: nodeID)
@@ -489,6 +527,13 @@ extension AppSession {
       collectSubtreeCache.removeValue(forKey: nodeID)
       retainedReconcileSubtrees.removeValue(forKey: nodeID)
       ownerSubtreeByNodeID.removeValue(forKey: nodeID)
+    }
+    if !hiddenCustomChildNodeIDsByContainer.isEmpty {
+      let staleSet = Set(staleIDs)
+      for containerID in Array(hiddenCustomChildNodeIDsByContainer.keys) {
+        hiddenCustomChildNodeIDsByContainer[containerID]?.subtract(staleSet)
+      }
+      rebuildAllHiddenCustomNodeIDs()
     }
   }
 }

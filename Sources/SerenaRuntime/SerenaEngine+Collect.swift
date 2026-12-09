@@ -9,6 +9,7 @@ internal struct SubtreeCollectContext {
   var inheritedOffset: SIMD2<Float>
   var inheritedOpacity: Float
   var hiddenByDisplayNone: Bool
+  var hiddenByCustomContainer: Bool = false
   var isVisuallyHidden: Bool
   var allowsHitTesting: Bool
   var transform: HitTransform = .identity
@@ -20,6 +21,7 @@ internal struct SubtreeCollectContext {
       inheritedOffset: .zero,
       inheritedOpacity: 1.0,
       hiddenByDisplayNone: false,
+      hiddenByCustomContainer: false,
       isVisuallyHidden: false,
       allowsHitTesting: true,
       transform: .identity,
@@ -27,7 +29,7 @@ internal struct SubtreeCollectContext {
     )
   }
 
-  func resolve(for node: NodeDescriptor, absRect: LayoutRect) -> (
+  func resolve(for node: NodeDescriptor, absRect: LayoutRect, isHiddenByCustom: Bool) -> (
     hitRect: LayoutRect,
     hitClip: LayoutRect,
     hitTransform: HitTransform,
@@ -35,7 +37,7 @@ internal struct SubtreeCollectContext {
     emitHit: Bool,
     childContext: Self
   ) {
-    let isDisplayNone = hiddenByDisplayNone || node.style.display == .none
+    let isDisplayNone = hiddenByDisplayNone || isHiddenByCustom || node.style.display == .none
     let rawOffset = inheritedOffset + node.visual.combinedOffset
     let effectiveOffset = SIMD2<Float>(
       rawOffset.x.isFinite ? rawOffset.x : 0,
@@ -75,6 +77,7 @@ internal struct SubtreeCollectContext {
       inheritedOffset: effectiveOffset,
       inheritedOpacity: effectiveOpacity,
       hiddenByDisplayNone: isDisplayNone || isDegenerateScale,
+      hiddenByCustomContainer: hiddenByCustomContainer || isHiddenByCustom,
       isVisuallyHidden: effectiveHidden,
       allowsHitTesting: effectiveAllowsHit,
       transform: nodeTransform,
@@ -194,9 +197,15 @@ extension AppSession {
     scale: Float,
     into builder: inout CommitBuilderState
   ) -> PresentedNodePayload {
+    let isRTL = node.style.layoutDirection.isRTL
+    let contentInsetX =
+      isRTL
+      ? (Self.finiteNonNegative(node.style.padding.trailing)
+        + Self.finiteNonNegative(node.style.border.trailing))
+      : (Self.finiteNonNegative(node.style.padding.leading)
+        + Self.finiteNonNegative(node.style.border.leading))
     let contentInset = SIMD2<Float>(
-      Self.finiteNonNegative(node.style.padding.leading)
-        + Self.finiteNonNegative(node.style.border.leading),
+      contentInsetX,
       Self.finiteNonNegative(node.style.padding.top)
         + Self.finiteNonNegative(node.style.border.top)
     )
@@ -216,6 +225,13 @@ extension AppSession {
     strippedVisual.gradient = strippedVisual.gradient?.normalizedForRender()
     strippedVisual.canvasPrimitives = canvasMedia.stripped
     strippedVisual.clipShapePrimitives = clipMedia.stripped
+    if let hl = readOnlySelectionHighlights[node.id], node.text != nil {
+      let rects = textSelectionRects(nodeID: node.id, range: hl.range)
+      if !rects.isEmpty {
+        strippedVisual.selectionHighlightRects = rects
+        strippedVisual.selectionHighlightColor = hl.color
+      }
+    }
     return PresentedNodePayload(
       nodeID: node.id,
       parentID: parentID,

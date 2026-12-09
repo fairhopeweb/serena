@@ -88,8 +88,15 @@ public final class SerenaAppHost<Root: View> {
   internal var activeScrollGestureNodeID: NodeID?
   internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
   internal var textSelectionDragState: TextSelectionDragState = .idle
+  internal var readOnlyTextSelection: ReadOnlyTextSelectionState? = nil
+  internal var pendingInlineLink: PendingInlineLinkClick? = nil
+  internal var lastPointerPosition: SIMD2<Float>? = nil
+  internal var orderedSelectableTextNodeIDs: [NodeID] = []
+  internal var inlineLinkActionsBySemanticID: [SemanticNodeID: @AppActor () -> Void] = [:]
+  internal var hiddenLifecycleNodeIDs: Set<NodeID> = []
   internal var hoveredNodeIDs: Set<NodeID> = []
   internal var lastHoverHitNodeIDs: [NodeID] = []
+  internal var lastHoverHits: [PickHit] = []
   internal let gestureHost = GestureHostState()
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
@@ -263,6 +270,7 @@ public final class SerenaAppHost<Root: View> {
     subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
     pruneStaleHostInteractionState(keeping: liveNodeIDs)
+    pruneReadOnlySelection(keeping: liveNodeIDs)
     gestureHost.prune(keeping: liveNodeIDs, actions: actionsByNodeID)
     if !tapTrackerByNodeID.isEmpty {
       tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in

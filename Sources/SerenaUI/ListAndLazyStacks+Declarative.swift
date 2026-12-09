@@ -118,6 +118,7 @@ internal enum DeclarativeListHelpers {
       merged.visual.clipFade = edgeConfig.resolvedClipFade(over: merged.visual.clipFade)
       merged.assigned.insert(.clipFade)
     }
+    session.environment[ContentMarginsEnvironmentKey.self].applyContentPadding(to: &merged)
     let np = session.resolvePath(path, key: merged.id)
     let id = np.nodeID
     let bucket = session.scrollHost

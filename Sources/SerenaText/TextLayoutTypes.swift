@@ -97,6 +97,12 @@ public struct TextLayout: Sendable, Equatable {
   public var utf8ByteCount: Int
   public var estimatedByteSize: Int
 
+  /// Distance from the top of the text layout box to the first line's typographic baseline, if any.
+  public var firstBaseline: Float? { lines.first?.baselineY }
+
+  /// Distance from the top of the text layout box to the last line's typographic baseline, if any.
+  public var lastBaseline: Float? { lines.last?.baselineY }
+
   public init(
     lines: [TextLine],
     width: Float,

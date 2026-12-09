@@ -28,6 +28,7 @@ extension SerenaAppHost {
     }
 
     guard let focusedSemID = focusState.focusedNodeID else {
+      if handleReadOnlySelectionKey(key) { return }
       if dispatchKeyboardShortcutIfMatched(key) { return }
       if key.code == .escape {
         if dispatchEscapeToActivePresentation() { return }
@@ -39,6 +40,7 @@ extension SerenaAppHost {
     }
 
     guard isEffectivelyInteractive(focusedSemID) else {
+      if handleReadOnlySelectionKey(key) { return }
       if dispatchKeyboardShortcutIfMatched(key) { return }
       if key.code == .escape {
         if dispatchEscapeToActivePresentation() { return }
@@ -55,6 +57,10 @@ extension SerenaAppHost {
       return
     }
 
+    if handleReadOnlySelectionKey(key) {
+      return
+    }
+
     if dispatchKeyboardShortcutIfMatched(key) {
       return
     }
@@ -62,8 +68,14 @@ extension SerenaAppHost {
     switch key.code {
     case .enter, .space:
       guard !key.isRepeat else { return }
-      if let record = actionsByNodeID[focusedID], !record.disabled {
-        record.onPress?()
+      if let inlineAction = inlineLinkActionsBySemanticID[focusedSemID] {
+        inlineAction()
+      } else if let record = actionsByNodeID[focusedID], !record.disabled {
+        if let onPress = record.onPress {
+          onPress()
+        } else if record.textLinkRanges.count == 1, let link = record.textLinkRanges.first {
+          link.onOpen?(link.url)
+        }
       }
     case .arrowUp:
       stepFocus(.move(.up))
