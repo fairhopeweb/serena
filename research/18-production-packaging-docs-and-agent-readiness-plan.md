@@ -12,7 +12,7 @@ Serena already ships far more real packaging and agent infrastructure than most 
 
 However, auditing the actual end-to-end onboarding, shipping, and agent paths revealed **five critical Day-1 blockers** that must be resolved before calling Serena production-ready:
 
-1. **Every `serena init` project fails `swift package resolve` out of the box:** `git tag -l` is empty (zero semver tags exist), yet `ProjectScaffolder.swift:89, 131`, `GettingStarted.md:41`, and `docs/building-and-packaging.md:44, 198, 212, 236` all hardcode `from: "0.2.0"` (contradicting `README.md:143`'s `branch: "main"`).
+1. **Inconsistent SwiftPM dependency pinning across `serena init` and docs:** `ProjectScaffolder.swift:89, 131`, `GettingStarted.md:41`, and `docs/building-and-packaging.md:44, 198, 212, 236` reference `from: "0.2.0"` while `README.md:143` uses `branch: "main"`. While the repository remains private ahead of public launch, all templates and guides should standardize on `branch: "main"` (or local path during development), deferring the first public semver git tag until launch day.
 2. **Multimodal coding agents cannot see screenshots over MCP:** `serena_capture_png` (`MCPBridge.swift:361-364`) wraps base64 PNG data inside an MCP `type: "text"` JSON string instead of a native MCP `type: "image"` (`mimeType: "image/png"`) block, blinding vision models and burning context tokens.
 3. **Zero agent-discovery artifacts (`llms.txt`, `SKILL.md`, starter `AGENTS.md`/`.mcp.json`/tests):** Pointing an agent at Serena or a `serena init` project gives it no skill guide, no `llms.txt`, no zero-config `.mcp.json` discovery (because `DevRunner` writes PID-stamped `/tmp/serena-dev-<pid>.sock`), and no starter `Swift Testing` suite.
 4. **Packaging correctness & distribution format gaps:** `DynamicDependencyAudit.swift:52-70` allowlists forbidden `lib_FoundationICU`/`libdispatch` on Linux and false-fails on `swiftly` `/home/` paths; macOS `--format dmg` never staples the enclosed `.app` before `hdiutil create`; Windows ignores `options.iconPath` completely (zero `.ico`/PE resource embedding) and omits RFC 3161 signing timestamps; Linux lacks `.deb`/`.rpm`/Flatpak/AppStream; `Package.swift:17-29` uses host-evaluated `#if os(...)` forks that break cross-compilation; and `Bundle.module` asset loading inside packaged `.app`/AppDir bundles is untested with real SwiftPM resources.
@@ -26,7 +26,7 @@ However, auditing the actual end-to-end onboarding, shipping, and agent paths re
 
 | Area | Current State (`file:line`) | Impact |
 | --- | --- | --- |
-| Zero semver tags | `git tag -l` is empty while `ProjectScaffolder.swift:89, 131` & docs hardcode `from: "0.2.0"` | Fresh `serena init` projects fail `swift package resolve`. |
+| Inconsistent SwiftPM pinning (`0.2.0` vs. `branch: "main"`) | `ProjectScaffolder.swift:89, 131` & docs hardcode `from: "0.2.0"` while `README.md:143` uses `branch: "main"` | Fresh `serena init` projects fail `swift package resolve` until standardized on `branch: "main"` pre-launch (deferring public semver tags until repo goes public). |
 | No declarative app manifest | `PackageOptions.swift:115-136` is CLI-flag-only (zero `serena.json` support) | Bundle ID, icons, URL schemes, entitlements, and metadata cannot be version-controlled cleanly. |
 | Host-evaluated `#if os(...)` in `Package.swift` | `Package.swift:17-29, 326-336` switches `defaultTraits` & `CSerenaMacScroll` on host OS | Cross-compiling macOS -> Linux (`--swift-sdk`) evaluates macOS traits and includes Objective-C `serena_mac_scroll.m`. |
 | No `--traits` / build flag passthrough | `AppPackager.swift:326-355, 390-400`, `DevRunner+Loop.swift:216-223` | Cannot package or `dev` with `--disable-default-traits` or explicit traits. |
@@ -60,7 +60,7 @@ However, auditing the actual end-to-end onboarding, shipping, and agent paths re
   - All public members (types + inits/methods/properties/modifiers): **2,102 / 5,693 (36.9%)** — weakest consumer modules: `SerenaKit` (`22.7%`), `SerenaRef` (`26.2%`), `SerenaMetal` (`28.8%`), `SerenaText` (`32.2%`), `SerenaUI` (`33.1%`), `SerenaInspector` (`33.1%`), `SerenaTooling` (`43.2%`).
 
 ### 3.2 Twelve Verified Stale / Contradictory Claims to Fix
-1. `GettingStarted.md:41`, `docs/building-and-packaging.md:44, 198, 212, 236`, `ProjectScaffolder.swift:38, 89, 131`: cite nonexistent tag `from: "0.2.0"` vs. `README.md:143` (`branch: "main"`).
+1. `GettingStarted.md:41`, `docs/building-and-packaging.md:44, 198, 212, 236`, `ProjectScaffolder.swift:38, 89, 131`: reference `from: "0.2.0"` instead of `branch: "main"` (`README.md:143`); standardize on `branch: "main"` while the repo is private.
 2. `docs/building-and-packaging.md:364`: documents `serena version`, which fails (`SerenaCLI.swift:14-19` only has `--version`).
 3. `AgentInspectionAndMCP.md:123`: claims `serena dev` runs `@c` `DynamicViewReloader` hot-swapping (`DevRunner+Loop.swift:296-308` does cold rebuild+restart).
 4. `AgentInspectionAndMCP.md:124`: claims `serena dev` exports `SERENA_INSPECTOR_SOCK` for external MCP agents (only set on the child app process, `DevRunner+Loop.swift:198-202`).
@@ -105,11 +105,11 @@ However, auditing the actual end-to-end onboarding, shipping, and agent paths re
 
 ## 5. Prioritized Production-Readiness Roadmap
 
-### Phase A — Release Readiness, `serena.json` Manifest, & Packaging Correctness (P0)
-- Remove host-evaluated `#if os(...)` forks in `Package.swift:17-29`; tag real semver release (`v0.2.0` / `v0.3.0`) on `main` and align all templates/docs/CLI metadata.
+### Phase A — Pre-Launch Readiness, `serena.json` Manifest, & Packaging Correctness (P0)
+- Remove host-evaluated `#if os(...)` forks in `Package.swift:17-29`; standardize `ProjectScaffolder`, `GettingStarted.md`, `docs/building-and-packaging.md`, and `README.md` on `branch: "main"` while the repo is private (deferring the first public semver tag until public launch).
 - Add declarative `serena.json` app manifest; forward `--traits` in `AppPackager`/`DevRunner`; staple `.app` before macOS DMG creation; tighten Linux `DynamicDependencyAudit` (remove `lib_FoundationICU`/`libdispatch` from allowlist, fix `swiftly` `/home/` false positive, warn/handle missing `patchelf`); add `SerenaUI` bundled resource helper (`Image(filePath:)` / bundle loader) + real SwiftPM `Bundle.module` test inside packaged `.app`/AppDir/`portable-win`.
-- Fix `SerenaPlugin` global-flag routing and workspace-local `.serena/` dev socket path; add GitHub Release workflow publishing prebuilt `serena` CLI binaries + Homebrew formula.
-- **Exit Gate:** Fresh `/tmp/` `serena init` resolves against the real tag and passes `swift build`/`swift test`/`swift package serena`; real `Bundle.module` asset loads inside packaged `.app` and relocated Linux AppDir; `ldd` audit rejects injected `lib_FoundationICU`.
+- Fix `SerenaPlugin` global-flag routing and workspace-local `.serena/` dev socket path; add a release packaging workflow ready to publish prebuilt `serena` CLI binaries + Homebrew formula when going public.
+- **Exit Gate:** Fresh `/tmp/` `serena init` resolves cleanly against `branch: "main"` (or `--serena-path`) and passes `swift build`/`swift test`/`swift package serena`; real `Bundle.module` asset loads inside packaged `.app` and relocated Linux AppDir; `ldd` audit rejects injected `lib_FoundationICU`.
 
 ### Phase B — Coding-Agent Superpowers: MCP v2, Auto-Discovery, `SKILL.md`, & `llms.txt` (P0)
 - Switch `serena_capture_png` to native MCP `type: "image"` (`image/png`); add bounded reconnect-with-backoff in `ReconnectingMCPInspectorTransport`; add `.serena/dev-session.json` auto-discovery and `--inspector-tcp` loopback transport.
