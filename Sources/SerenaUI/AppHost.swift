@@ -70,6 +70,7 @@ public final class SerenaAppHost<Root: View> {
   internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
   internal let lifecycleTaskStore = LifecycleTaskStore()
   internal let systemFontTaskStore = SystemFontTaskStore()
+  internal let defaultFontResolutionPolicy: FontResolutionPolicy
   internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
   internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
   internal var lastExternalInvalidationEpoch: UInt64 = 0
@@ -117,6 +118,7 @@ public final class SerenaAppHost<Root: View> {
     if let fontResolutionPolicy {
       session.fontResolutionPolicy = fontResolutionPolicy
     }
+    self.defaultFontResolutionPolicy = session.fontResolutionPolicy
     self.clock = clock
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
     self.environment = EnvironmentValues(

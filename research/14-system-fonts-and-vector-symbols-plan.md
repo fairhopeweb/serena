@@ -1,6 +1,6 @@
 # 14 — Cross-Platform System Fonts, Color Emoji, & Vector Symbols Plan (Phases 27–30)
 
-**Status:** Planned  
+**Status:** Built & Verified  
 **Scope:** `SerenaText`, `SerenaImage`, `SerenaRuntime`, `SerenaUI`, `SerenaSymbols` (starter pack), `Examples/`, `Sources/Serena/Serena.docc/`, `Tests/`  
 **Goal:** Bring Serena's typography and vector iconography to full cross-platform parity with Rune (`../rune/crates/rune-text/`) and SwiftUI ergonomics — supporting any installed OS font (`.ttf`, `.otf` CFF/CFF2, `.ttc`/`.otc` collections, variable fonts, CJK scripts, and color emoji) with non-blocking lazy loading, plus SF-Symbols-grade optical-weight vector symbols backed by a curated ISC-licensed Lucide starter pack and pluggable `SymbolPack` architecture — in pure Swift 6.4+ with zero legacy Apple frameworks and zero `GPUInstance` ABI changes.
 
@@ -54,7 +54,7 @@
    - The curated starter symbol pack (~220 Lucide ISC 24×24 icons) stores compact path/shape fragments (`~30–45 KB` total, `< 0.4%` of Release binary size) with zero runtime network or filesystem I/O.
 5. **Licensing Hygiene:**
    - Every icon in the curated starter pack uses **Lucide**'s ISC-licensed artwork (100% compatible with Serena's Apache-2.0 license), with verbatim ISC license & attribution checked in at `Sources/SerenaUI/Symbols/LUCIDE-LICENSE.txt` (or `Sources/SerenaSymbols/LUCIDE-LICENSE.txt`) and noted in `README.md`.
-   - A reproducible build-time script (`Scripts/generate_starter_symbols.py`) pins the exact Lucide version/tag, verifies every icon through `SVGRasterizer`, and generates the compact Swift data tables cleanly under the 550-line file cap.
+   - A reproducible build-time script (`scripts/generate_starter_symbols.py`) pins the exact Lucide version/tag, verifies every icon through `SVGRasterizer`, and generates the compact Swift data tables cleanly under the 550-line file cap.
 
 ---
 
@@ -192,11 +192,11 @@
 
 ### Phase 30 — Curated Lucide Starter Pack (~220 Symbols, ~450+ SF Symbol Aliases), Visual Showcase, & Documentation
 
-**Target Modules:** `Scripts/generate_starter_symbols.py`, `Sources/SerenaUI/Symbols/` (or `Sources/SerenaSymbols/` re-exported by `SerenaUI` & `Serena`), `Examples/SerenaShowcase/`, `Sources/Serena/Serena.docc/`, `README.md`, `research/README.md`, `PLAN.md`, `Tests/`
+**Target Modules:** `scripts/generate_starter_symbols.py`, `Sources/SerenaUI/Symbols/` (or `Sources/SerenaSymbols/` re-exported by `SerenaUI` & `Serena`), `Examples/SerenaShowcase/`, `Sources/Serena/Serena.docc/`, `README.md`, `research/README.md`, `PLAN.md`, `Tests/`
 
 #### Deliverables
 1. **Reproducible Curated Lucide Starter Pack (`~220` ISC-Licensed 24×24 Symbols):**
-   - Add `Scripts/generate_starter_symbols.py` targeting a pinned official Lucide release tag (`lucide-icons/lucide`, ISC License):
+   - Add `scripts/generate_starter_symbols.py` targeting a pinned official Lucide release tag (`lucide-icons/lucide`, ISC License):
      - Selects ~220 high-frequency desktop/app UI icons across all 12 categories:
        1. *Navigation & Arrows (~28):* chevrons, arrows, corner arrows, refresh/rotate, undo/redo, external-link, home, compass, menu, sidebar-left/right, panel-bottom, maximize/minimize, move.
        2. *Actions & Editing (~28):* plus, minus, x, check, copy, clipboard, scissors, pencil, trash-2, archive, download, upload, share, save, filter, sliders-horizontal, search, zoom-in/out, pin, bookmark, flag, tag, link, unlink, paperclip.

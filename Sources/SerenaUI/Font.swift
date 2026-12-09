@@ -283,3 +283,16 @@ public struct Font: Sendable, Equatable, Hashable {
     (value.isFinite && value > 0.0) ? value : 14.0
   }
 }
+
+private struct FontResolutionPolicyKey: EnvironmentKey {
+  static let defaultValue: FontResolutionPolicy? = nil
+}
+
+extension EnvironmentValues {
+  /// Optional host-level `FontResolutionPolicy` override applied by `SerenaAppHost` when set on a
+  /// `Window`, `WindowGroup`, or `NamedScene`.
+  public var fontResolutionPolicy: FontResolutionPolicy? {
+    get { self[FontResolutionPolicyKey.self] }
+    set { self[FontResolutionPolicyKey.self] = newValue }
+  }
+}

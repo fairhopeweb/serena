@@ -24,6 +24,10 @@ extension SerenaAppHost {
     guard updated != previous else { return }
     environment = updated
     session.clearColor = updated.theme.palette.canvas
+    if updated.fontResolutionPolicy != previous.fontResolutionPolicy {
+      session.fontResolutionPolicy =
+        updated.fontResolutionPolicy ?? defaultFontResolutionPolicy
+    }
     subtreeCache.tracker.markRootDirty()
   }
 

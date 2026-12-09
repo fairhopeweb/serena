@@ -30,8 +30,8 @@ Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` thr
 | `SerenaLayout` | Pure-Swift Flexbox, CSS Grid, Block, and Absolute `LayoutStore`, `LayoutExplanation`, `VariableHeightIndex`, `StickySectionMath`, and `ScrollSnapPlanner` |
 | `SerenaRender` | 128-byte `BitwiseCopyable` `GPUInstance`, 32-byte `GlobalsUniform`, 14 `PrimitiveKind` values, and `RenderBackend` |
 | `SerenaGPU` | Hardware renderer dispatch (`SerenaGPUBackend`, `SERENA_GPU_BACKEND`), `wgpu-native` driver, WGSL shader suite, `LayerPlanner`, `DamagePlanner`, and `StagingPool` |
-| `SerenaText` | Pure-Swift `SFNTParser`, bundled Inter v4.1 and JetBrains Mono v2.304 fonts (`BundledFonts`), Windfoil `OutlineCompiler`, `R8GlyphAtlas`, BiDi, Knuth-Plass justification, and `HarfBuzzShaperBackend` |
-| `SerenaImage` | Pure-Swift PNG, JPEG, WebP (VP8L), and SVG decoders, linear `MipmapChain`, shelf `ImageAtlas`, and `@concurrent` `ImageCache` |
+| `SerenaText` | Pure-Swift `SFNTParser` (`.ttf`, `.otf` CFF/CFF2, `.ttc`/`.otc`, variable `fvar`/`avar`/`gvar`/`HVAR`, color emoji `sbix`/`CBDT`/`COLR`+`CPAL`), lazy `@concurrent` `SystemFontCatalog` + script fallback, bundled Inter v4.1 and JetBrains Mono v2.304 fonts (`BundledFonts`), Windfoil `OutlineCompiler`, `R8GlyphAtlas`, BiDi, Knuth-Plass justification, and `HarfBuzzShaperBackend` |
+| `SerenaImage` | Pure-Swift PNG, JPEG, WebP (VP8L), and optical-stroke/multi-layer `SVGRasterizer` decoders, linear `MipmapChain`, shelf `ImageAtlas`, and `@concurrent` `ImageCache` |
 | `SerenaRuntime` | `@AppActor` `AppSession`, `@RenderActor` `RenderPipeline` on `DedicatedThreadExecutor`, linear `~Copyable` `SceneCommit`, and `FrameProfilerRing` |
 | `SerenaA11y` | `SemanticTree`, RFC 8259 JSON encoding, `FocusStateMachine`, and live `AccessKitLiveDriver` |
 | `SerenaEdit` | UTF-8 grapheme-safe multi-caret `TextEdit`, inline marks and atomic pills, undo/redo `EditHistory`, IME composition, and HTML clipboard codec |
@@ -64,6 +64,7 @@ Importing `Serena` re-exports the 13 core UI framework modules (`SerenaCore` thr
 ### Building user interfaces
 
 - <doc:PrimitivesAndLists>
+- <doc:TypographyAndSymbols>
 
 ### Rendering and backends
 

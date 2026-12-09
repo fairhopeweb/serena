@@ -416,14 +416,14 @@ Detailed technical specification lives in [`research/12-swiftui-api-parity-and-p
 
 ### Phases 27–30 — Cross-Platform System Fonts, Color Emoji, & Vector Symbols (`SerenaText`, `SerenaImage`, `SerenaRuntime`, `SerenaUI`, `Examples/`)
 
-**Status:** Planned.
+**Status:** Built & Verified.
 
 Detailed technical specification lives in [`research/14-system-fonts-and-vector-symbols-plan.md`](research/14-system-fonts-and-vector-symbols-plan.md):
 
 - **Phase 27 — Pure-Swift OpenType/SFNT Engine:** `.ttc`/`.otc` font collections + fast metadata header scanner, PostScript `.otf` CFF/CFF2 charstring outlines into Windfoil/R8, variable fonts (`fvar`/`avar`/`gvar`/`HVAR`), and color emoji (`sbix`, `CBDT`/`CBLC`, `COLR` v0/v1 + `CPAL`) staged via existing `SerenaRef.PNGCodec` and `ImageAtlas` with zero `GPUInstance` ABI changes.
 - **Phase 28 — Lazy `SystemFontCatalog` & Script/Emoji Fallback:** Cross-platform OS font indexing (`.ttf`/`.otf`/`.ttc`/`.otc` without `CoreText`), `@concurrent` non-blocking font loading + frame invalidation, automatic Unicode script & CJK/emoji fallback chains, and SwiftUI-aligned `Font.Design` / `Font.Width` / `Font.custom(...)`.
 - **Phase 29 — Vector Symbol Engine:** Optical weight stroke scaling and multi-layer tinting in `SVGRasterizer`, `SymbolIcon` / `SymbolPack` / `@Environment(\.symbolCatalog)`, `.imageScale`, `.symbolRenderingMode`, `.symbolVariant`, multi-style `.foregroundStyle`, `Image(svg:)`, and lazy HiDPI-aware `Image(systemName:)` atlas caching.
-- **Phase 30 — Curated Lucide Starter Pack & Showcase:** Reproducible ISC-licensed ~220-symbol Lucide starter pack (~30–45 KB compact vector data, ~450+ SF Symbol & Lucide name aliases), 100% icon rasterization test gate, Typography & Symbols showcase scene, and DocC/`README.md` updates.
+- **Phase 30 — Curated Lucide Starter Pack & Showcase:** Reproducible ISC-licensed 325-symbol Lucide `1.89.0` starter pack (44.82 KB compact vector data, 565 SF Symbol & Lucide name aliases), 100% icon rasterization test gate, Typography & Symbols showcase scene, and DocC/`README.md` updates.
 
 
 

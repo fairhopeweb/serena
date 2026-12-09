@@ -145,8 +145,8 @@ extension Phase29VectorSymbolsTests {
     let nonEqA = SymbolCatalog(packs: [NonEquatablePack(packID: "same", tag: 1)])
     let nonEqB = SymbolCatalog(packs: [NonEquatablePack(packID: "same", tag: 2)])
     #expect(nonEqA != nonEqB)
-    // Shared reference packs (BuiltInSymbolPack.shared) stay O(1) equal across catalogs.
-    #expect(SymbolCatalog.default == SymbolCatalog(packs: [BuiltInSymbolPack.shared]))
+    // Shared reference packs stay O(1) equal across catalogs.
+    #expect(SymbolCatalog.default == SymbolCatalog(packs: [SerenaStarterSymbolPack.shared]))
 
     let model = DynamicCatalogModel(
       catalog: SymbolCatalog(packs: [EquatableDynamicPack(packID: "com.test.dyn", variant: 0)])
@@ -190,10 +190,10 @@ extension Phase29VectorSymbolsTests {
 
   @Test("Blocker 5 & Cleanup 3: Cache releases evicted payloads, skips oversized, and keys scale")
   func rasterCachePayloadReleaseOversizedAndStrokeScaleKey() throws {
-    let star = try #require(BuiltInSymbolPack.shared.symbol(named: "star"))
-    let gear = try #require(BuiltInSymbolPack.shared.symbol(named: "gear"))
-    let bell = try #require(BuiltInSymbolPack.shared.symbol(named: "bell"))
-    let plus = try #require(BuiltInSymbolPack.shared.symbol(named: "plus"))
+    let star = try #require(SerenaStarterSymbolPack.shared.symbol(named: "star"))
+    let gear = try #require(SerenaStarterSymbolPack.shared.symbol(named: "gear"))
+    let bell = try #require(SerenaStarterSymbolPack.shared.symbol(named: "bell"))
+    let plus = try #require(SerenaStarterSymbolPack.shared.symbol(named: "plus"))
 
     // 24x24 RGBA8 = 2304B; maxBytes = 5000 fits 2 entries. Oversized 64x64 (16384B) must not evict.
     let cache = SymbolRasterCache(maxEntries: 10, maxBytes: 5_000)

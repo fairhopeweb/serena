@@ -16,6 +16,10 @@ Every Serena app also runs headlessly out of the box: render pixel-exact PNGs, e
 </p>
 
 <p align="center">
+  <img src="docs/assets/showcase-typography-symbols.png" alt="Serena Typography & Vector Symbols — variable fonts, color emoji, optical-weight symbols, rendering modes, and curated Lucide starter pack" width="100%">
+</p>
+
+<p align="center">
   <img src="docs/assets/workspace-agent.png" alt="Serena Agent Workspace — diff review and 50,000-row streaming tool log" width="100%">
 </p>
 
@@ -113,7 +117,7 @@ Reproduce locally:
 | **Layout & Virtualization** | Pure-Swift Flexbox, CSS Grid (`GridView`), `VStack`/`HStack`/`ZStack`, `Grid`/`GridRow`, `ViewThatFits`, custom `Layout`/`AnyLayout`, `GeometryReader`, `ScrollView` with value `ScrollPosition`, `@ViewBuilder List` + 1M-row `O(log N)` Fenwick-tree `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`/`LazyHGrid`, sticky `Section` headers |
 | **Controls & Chrome** | `Button`, `Toggle`, `TextField`, `TextEditor` (`Binding<String>`, `Binding<AttributedString>`, `TextFieldController`), `SecureField`, `Picker` + `.tag(_:)`, `Slider` (with `Live<Float>`), `Stepper`, `Label`, `Link`, `ProgressView`, style protocols via `@Environment`, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, `Table` |
 | **Presentations & Interaction** | Auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, `.searchable`, `.toolbar`, composable `Gesture` (`Tap`, `LongPress`, `Drag`, `Magnify`, `Rotate`), `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, `.swipeActions` |
-| **Graphics, Text, & Motion** | 128-byte SDF uber-shader, `SerenaMetal` (MSL) + `wgpu-native` (Vulkan/D3D12) + `SerenaRef` CPU oracle (`maxChannelDelta <= 1`), multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, `Material`/`.glassEffect`, Bézier `Path` + `Canvas`, `AsyncImage`, `TimelineView`, bundled Inter & JetBrains Mono with Windfoil GPU outlines, `withAnimation` & 120 Hz `MotionScene` |
+| **Graphics, Text, & Motion** | 128-byte SDF uber-shader, `SerenaMetal` (MSL) + `wgpu-native` (Vulkan/D3D12) + `SerenaRef` CPU oracle (`maxChannelDelta <= 1`), multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, `Material`/`.glassEffect`, Bézier `Path` + `Canvas`, `AsyncImage`, `TimelineView`, pure-Swift `.ttf`/`.otf` (CFF/CFF2)/`.ttc`/`.otc` + variable fonts (`fvar`/`gvar`/`HVAR`) + color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`) + lazy `@concurrent` `SystemFontCatalog` + bundled Inter & JetBrains Mono, optical-weight vector symbol engine + curated ISC Lucide starter pack (325 symbols, 565 SF Symbol & Lucide aliases) + pluggable `SymbolPack`, `withAnimation` & 120 Hz `MotionScene` |
 | **Developer Kit (`SerenaKit`)** | `CodeView` (syntax tokenizer), `SplitDiffView`, streaming `MarkdownView`, `VirtualizedTable`, `TreeView`, `Tabs`, `SplitPane`, `Accordion`, `ToastStack`, `DropdownMenu`, `Card`, `Badge`, `IconGlyphView` |
 | **Tooling, Packaging, & MCP** | `serena init`, `serena dev` (hot reload), `serena package` (macOS `.app`/`.dmg` + `.icns`/`codesign`, Linux `.tar.gz`/`.AppImage`, Windows `portable-win`), `serena mcp` (stdio Model Context Protocol server), `ToolingApp`, `HeadlessSession`, `SerenaInspector` UDS/TCP JSON-RPC |
 
@@ -199,9 +203,10 @@ swift build --disable-default-traits --target SerenaUI
 - **[`ARCHITECTURE.md`](ARCHITECTURE.md)** — Module dependency graph, C-ABI leaf boundaries, three-lane threading model, and strict safety invariants.
 - **[`Sources/Serena/Serena.docc/GettingStarted.md`](Sources/Serena/Serena.docc/GettingStarted.md)** — Tutorial covering `import Serena` `@main App`, `ToolingApp`, and live inspection.
 - **[`Sources/Serena/Serena.docc/PrimitivesAndLists.md`](Sources/Serena/Serena.docc/PrimitivesAndLists.md)** — Complete UI primitives, state, navigation, gestures, and `SerenaKit` reference.
+- **[`Sources/Serena/Serena.docc/TypographyAndSymbols.md`](Sources/Serena/Serena.docc/TypographyAndSymbols.md)** — Pure-Swift OpenType/variable fonts, color emoji, lazy system font discovery, optical-weight vector symbols, and `SymbolPack` guide.
 - **[`docs/building-and-packaging.md`](docs/building-and-packaging.md)** — SwiftPM traits, cross-platform compilation, and standalone app distribution (`swift package serena`).
 - **[`research/13-cross-framework-benchmark-plan.md`](research/13-cross-framework-benchmark-plan.md)** — Serena vs. Rune vs. SwiftUI benchmark methodology, raw data, and analysis.
-- **[`research/README.md`](research/README.md)** — All 13 architecture specifications and empirical verification spikes.
+- **[`research/README.md`](research/README.md)** — All 14 architecture specifications and empirical verification spikes.
 - **[`CHANGELOG.md`](CHANGELOG.md)** — Release history and recent additions.
 - **[`AGENTS.md`](AGENTS.md)** — Engineering invariants and agent orchestration workflow.
 
@@ -212,4 +217,6 @@ swift build --disable-default-traits --target SerenaUI
 Serena is licensed under the **[Apache License, Version 2.0](LICENSE)**.
 
 Bundled fallback fonts in `Sources/CSerenaFonts/fonts/` (**Inter** and **JetBrains Mono**) are distributed under the SIL Open Font License 1.1 ([`Inter-LICENSE.txt`](Sources/CSerenaFonts/fonts/Inter-LICENSE.txt), [`JetBrainsMono-OFL.txt`](Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt)).
+
+Curated starter vector symbols in `SerenaStarterSymbolPack` are derived from **Lucide** (`1.89.0`) under the ISC License ([`docs/licenses/LUCIDE-LICENSE.txt`](docs/licenses/LUCIDE-LICENSE.txt)).
 

@@ -40,6 +40,15 @@ struct SerenaShowcaseApp: ToolingApp {
     ) {
       PrimitivesShowcaseView(model: PrimitivesSceneModel())
     }
+    NamedScene(
+      "typography-symbols",
+      description:
+        "System fonts, variable weights, color emoji, and curated Lucide vector symbols"
+    ) {
+      TypographySymbolsScene()
+    }
+    .defaultSize(width: 1280, height: 800)
+    .environment(\.fontResolutionPolicy, .synchronous)
   }
 
   func formatSummary(for result: AppRunResult) -> String? {

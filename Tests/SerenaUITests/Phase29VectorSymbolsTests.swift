@@ -358,10 +358,10 @@ extension Phase29VectorSymbolsTests {
   @Test("SymbolRasterCache enforces bounded maxEntries and maxBytes LRU eviction and shares mono")
   func symbolRasterCacheLRUEvictionAndSharing() throws {
     let cache = SymbolRasterCache(maxEntries: 3, maxBytes: 1_000_000)
-    let star = try #require(BuiltInSymbolPack.shared.symbol(named: "star"))
-    let gear = try #require(BuiltInSymbolPack.shared.symbol(named: "gear"))
-    let bell = try #require(BuiltInSymbolPack.shared.symbol(named: "bell"))
-    let plus = try #require(BuiltInSymbolPack.shared.symbol(named: "plus"))
+    let star = try #require(SerenaStarterSymbolPack.shared.symbol(named: "star"))
+    let gear = try #require(SerenaStarterSymbolPack.shared.symbol(named: "gear"))
+    let bell = try #require(SerenaStarterSymbolPack.shared.symbol(named: "bell"))
+    let plus = try #require(SerenaStarterSymbolPack.shared.symbol(named: "plus"))
 
     // Monochrome shares the exact white raster across different foreground colors.
     let starRed = try #require(

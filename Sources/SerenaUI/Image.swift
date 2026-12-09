@@ -179,7 +179,7 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
   }
 
   /// Creates a crisp template-tinted vector icon view from `BuiltInIcon` backed by
-  /// `BuiltInSymbolPack`.
+  /// `SerenaStarterSymbolPack`.
   public init(
     icon: BuiltInIcon,
     size: Float = 16,
@@ -187,7 +187,7 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     line: UInt = #line,
     column: UInt = #column
   ) {
-    let symbol = BuiltInSymbolPack.shared.symbol(for: icon)
+    let symbol = SerenaStarterSymbolPack.shared.symbol(for: icon)
     self.init(
       symbol: symbol,
       size: Self.sanitizeLogicalSize(size, fallback: 16),
@@ -218,7 +218,7 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     self.renderingMode = .template
     self.intrinsicDisplaySize = explicitSize.map { SIMD2($0, $0) }
     self.defaultAccessibilityLabel =
-      BuiltInSymbolPack.shared.symbol(named: systemName)?.accessibilityLabel ?? systemName
+      SerenaStarterSymbolPack.shared.symbol(named: systemName)?.accessibilityLabel ?? systemName
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
   }
 
