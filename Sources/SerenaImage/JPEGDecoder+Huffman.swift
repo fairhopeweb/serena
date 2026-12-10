@@ -188,6 +188,22 @@ extension JPEGDecoder {
       }
       throw .corruptData("Missing JPEG restart marker")
     }
+    mutating func advanceToNextMarker() -> Int {
+      bitBuffer = 0
+      bitCount = 0
+      hitMarker = false
+      while offset < bytes.count {
+        if bytes[offset] == 0xFF {
+          if offset + 1 < bytes.count && bytes[offset + 1] == 0x00 {
+            offset += 2
+            continue
+          }
+          return offset
+        }
+        offset += 1
+      }
+      return offset
+    }
   }
 
   internal static func parseDQT(

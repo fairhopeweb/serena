@@ -1,9 +1,14 @@
 public import SerenaRef
 
-/// Pure-Swift RFC 9649 WebP lossless (`VP8L`) decoder.
+/// Pure-Swift RFC 9649 WebP lossless (`VP8L`) and RFC 6386 lossy (`VP8` + `VP8X`/`ALPH`) decoder.
 public enum WebPDecoder {
   private static let maxRecursionDepth = 4
   private static let maxHuffmanGroups = 4_096
+
+  private enum WebPPayload {
+    case vp8l(Range<Int>)
+    case vp8(vp8: Range<Int>, alpha: Range<Int>?)
+  }
 
   /// RFC 9649 Section 3.4.2.2 2D backward-reference distance lookup table (`yi = b >> 4`,
   /// `xi = 8 - (b & 0xF)`).
@@ -25,9 +30,21 @@ public enum WebPDecoder {
     0x7E, 0x61, 0x6F, 0x50, 0x71, 0x7F, 0x60, 0x70,
   ]
 
-  /// Decodes a lossless WebP (`VP8L`, including `VP8X` container) into an `RGBA8Framebuffer`.
+  /// Decodes a lossless (`VP8L`) or lossy (`VP8` + optional `VP8X`/`ALPH`) WebP into an
+  /// `RGBA8Framebuffer`.
   public static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
-    let payloadRange = try locateVP8LChunk(bytes)
+    switch try locatePayloadChunk(bytes) {
+    case .vp8(let vp8Range, let alphaRange):
+      return try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange)
+    case .vp8l(let payloadRange):
+      return try decodeVP8L(bytes, payloadRange: payloadRange)
+    }
+  }
+
+  private static func decodeVP8L(
+    _ bytes: [UInt8],
+    payloadRange: Range<Int>
+  ) throws(ImageError) -> RGBA8Framebuffer {
     guard payloadRange.count >= 5 else {
       throw .invalidHeader("VP8L chunk too short")
     }
@@ -77,7 +94,7 @@ public enum WebPDecoder {
     return argbPixelsToFramebuffer(pixels, width: width, height: height)
   }
 
-  private static func locateVP8LChunk(_ bytes: [UInt8]) throws(ImageError) -> Range<Int> {
+  private static func locatePayloadChunk(_ bytes: [UInt8]) throws(ImageError) -> WebPPayload {
     guard bytes.count >= 12 else {
       throw .invalidHeader("WebP input shorter than RIFF header")
     }
@@ -97,6 +114,7 @@ public enum WebPDecoder {
 
     var offset = 12
     var sawVP8XAnimation = false
+    var alphaRange: Range<Int>?
     while offset + 8 <= riffEnd {
       let chunkSize = readUInt32LE(bytes, at: offset + 4)
       let payloadStart = offset + 8
@@ -109,13 +127,13 @@ public enum WebPDecoder {
       let f2 = bytes[offset + 2]
       let f3 = bytes[offset + 3]
 
-      if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x4C {
-        return payloadStart..<payloadEnd
-      }
-      if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x20 {
-        throw .unsupportedFeature("Lossy VP8 not supported")
-      }
-      if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x58 {
+      if f0 == 0x41 && f1 == 0x4C && f2 == 0x50 && f3 == 0x48 {
+        alphaRange = payloadStart..<payloadEnd
+      } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x4C {
+        return .vp8l(payloadStart..<payloadEnd)
+      } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x20 {
+        return .vp8(vp8: payloadStart..<payloadEnd, alpha: alphaRange)
+      } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x58 {
         guard chunkSize >= 10 else {
           throw .invalidHeader("Truncated VP8X chunk")
         }
@@ -133,7 +151,7 @@ public enum WebPDecoder {
     if sawVP8XAnimation {
       throw .unsupportedFeature("Animated WebP not supported")
     }
-    throw .invalidHeader("Missing VP8L chunk in WebP container")
+    throw .invalidHeader("Missing VP8 or VP8L chunk in WebP container")
   }
 
   internal static func decodeImageStream(

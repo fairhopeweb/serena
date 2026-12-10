@@ -3,6 +3,7 @@
 @_exported public import SerenaEdit
 @_exported public import SerenaGPU
 @_exported public import SerenaHost
+@_exported public import SerenaI18n
 @_exported public import SerenaImage
 @_exported public import SerenaKit
 @_exported public import SerenaLayout

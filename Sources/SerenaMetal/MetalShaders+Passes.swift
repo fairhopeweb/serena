@@ -239,6 +239,14 @@ extension MetalShaders {
       if (mode.x > 0.5f) {
         return float4(srgb_encode(src.rgb), clamp(src.a, 0.0f, 1.0f));
       }
+      if (mode.y > 0.5f) {
+        float3 rgb = float3(
+          isfinite(src.x) ? src.x : 0.0f,
+          isfinite(src.y) ? src.y : 0.0f,
+          isfinite(src.z) ? src.z : 0.0f
+        );
+        return float4(rgb, clamp(src.a, 0.0f, 1.0f));
+      }
       return clamp(src, float4(0.0f), float4(1.0f));
     }
     """#

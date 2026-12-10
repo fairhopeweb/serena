@@ -1,6 +1,7 @@
 public import SerenaRef
 
-/// Pure-Swift ISO/IEC 10918-1 baseline sequential DCT (`SOF0`) JPEG decoder.
+/// Pure-Swift ISO/IEC 10918-1 baseline sequential (`SOF0`) and progressive (`SOF2`) DCT JPEG
+/// decoder.
 public enum JPEGDecoder {
   internal struct ComponentSpec: Sendable {
     let id: UInt8
@@ -15,6 +16,7 @@ public enum JPEGDecoder {
     let components: [ComponentSpec]
     let maxH: Int
     let maxV: Int
+    let isProgressive: Bool
   }
 
   internal struct ScanComponent: Sendable {
@@ -23,7 +25,8 @@ public enum JPEGDecoder {
     let acTableID: Int
   }
 
-  /// Decodes a baseline sequential DCT JPEG byte stream into an opaque `RGBA8Framebuffer`.
+  /// Decodes a baseline (`SOF0`) or progressive (`SOF2`) DCT JPEG byte stream into an opaque
+  /// `RGBA8Framebuffer`.
   public static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     guard bytes.count >= 4 else {
       throw .invalidHeader("JPEG input too short")
@@ -36,6 +39,7 @@ public enum JPEGDecoder {
     var dcTables = [HuffmanTable?](repeating: nil, count: 4)
     var acTables = [HuffmanTable?](repeating: nil, count: 4)
     var frame: FrameHeader?
+    var progressiveState: ProgressiveState?
     var restartInterval = 0
     var offset = 2
 
@@ -43,20 +47,27 @@ public enum JPEGDecoder {
       let marker = try readNextMarker(bytes, offset: &offset)
       switch marker {
       case 0xD9:
+        if let activeFrame = frame, let state = progressiveState, state.scanCount > 0 {
+          return try reconstructProgressive(
+            frame: activeFrame,
+            state: state,
+            quantTables: quantTables
+          )
+        }
         throw .corruptData("JPEG reached EOI before SOS scan")
       case 0x01, 0xD0...0xD7:
         continue
       case 0xDB:
         let payload = try readSegmentPayload(bytes, offset: &offset)
         try parseDQT(bytes, range: payload, into: &quantTables)
-      case 0xC0:
+      case 0xC0, 0xC2:
         guard frame == nil else {
-          throw .invalidHeader("Duplicate JPEG SOF0 marker")
+          throw .invalidHeader("Duplicate JPEG SOF marker")
         }
         let payload = try readSegmentPayload(bytes, offset: &offset)
-        frame = try parseSOF0(bytes, range: payload)
-      case 0xC1, 0xC2, 0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF:
-        throw .unsupportedFeature("Non-baseline JPEG frame marker 0x\(String(marker, radix: 16))")
+        frame = try parseSOF(bytes, range: payload, isProgressive: marker == 0xC2)
+      case 0xC1, 0xC3, 0xC5...0xC7, 0xC9...0xCB, 0xCD...0xCF:
+        throw .unsupportedFeature("Unsupported JPEG frame marker 0x\(String(marker, radix: 16))")
       case 0xCC:
         throw .unsupportedFeature("Arithmetic-coded JPEG is not supported")
       case 0xC4:
@@ -70,32 +81,65 @@ public enum JPEGDecoder {
         restartInterval = Int(readUInt16BE(bytes, at: payload.lowerBound))
       case 0xDA:
         guard let activeFrame = frame else {
-          throw .invalidHeader("JPEG SOS appeared before SOF0")
+          throw .invalidHeader("JPEG SOS appeared before SOF")
         }
         let payload = try readSegmentPayload(bytes, offset: &offset)
-        let scanComponents = try parseSOS(
-          bytes,
-          range: payload,
-          frame: activeFrame,
-          quantTables: quantTables,
-          dcTables: dcTables,
-          acTables: acTables
-        )
-        return try decodeBaselineScan(
+        if let decoded = try handleSOSSegment(
           bytes: bytes,
-          scanOffset: offset,
+          payload: payload,
+          offset: &offset,
           frame: activeFrame,
-          scanComponents: scanComponents,
           quantTables: quantTables,
           dcTables: dcTables,
           acTables: acTables,
-          restartInterval: restartInterval
-        )
+          restartInterval: restartInterval,
+          progressiveState: &progressiveState
+        ) {
+          return decoded
+        }
       default:
         _ = try readSegmentPayload(bytes, offset: &offset)
       }
     }
-    throw .corruptData("Missing JPEG SOS marker")
+    throw .corruptData("Missing JPEG SOS or EOI marker")
+  }
+
+  private static func handleSOSSegment(
+    bytes: [UInt8],
+    payload: Range<Int>,
+    offset: inout Int,
+    frame: FrameHeader,
+    quantTables: [[Int]?],
+    dcTables: [HuffmanTable?],
+    acTables: [HuffmanTable?],
+    restartInterval: Int,
+    progressiveState: inout ProgressiveState?
+  ) throws(ImageError) -> RGBA8Framebuffer? {
+    if frame.isProgressive {
+      if progressiveState == nil {
+        progressiveState = try ProgressiveState(frame: frame)
+      }
+      let scan = try parseProgressiveSOS(
+        bytes, range: payload, frame: frame, dcTables: dcTables, acTables: acTables
+      )
+      if var state = progressiveState {
+        offset = try decodeProgressiveScan(
+          bytes: bytes, scanOffset: offset, frame: frame, scan: scan,
+          dcTables: dcTables, acTables: acTables, restartInterval: restartInterval, state: &state
+        )
+        progressiveState = state
+      }
+      return nil
+    }
+    let scanComponents = try parseSOS(
+      bytes, range: payload, frame: frame,
+      quantTables: quantTables, dcTables: dcTables, acTables: acTables
+    )
+    return try decodeBaselineScan(
+      bytes: bytes, scanOffset: offset, frame: frame, scanComponents: scanComponents,
+      quantTables: quantTables, dcTables: dcTables, acTables: acTables,
+      restartInterval: restartInterval
+    )
   }
 
   private static func readNextMarker(
@@ -139,12 +183,13 @@ public enum JPEGDecoder {
     return start..<end
   }
 
-  private static func parseSOF0(
+  private static func parseSOF(
     _ bytes: [UInt8],
-    range: Range<Int>
+    range: Range<Int>,
+    isProgressive: Bool
   ) throws(ImageError) -> FrameHeader {
     guard range.count >= 6 else {
-      throw .invalidHeader("Truncated JPEG SOF0 header")
+      throw .invalidHeader("Truncated JPEG SOF header")
     }
     let base = range.lowerBound
     let precision = bytes[base]
@@ -201,7 +246,8 @@ public enum JPEGDecoder {
       height: height,
       components: components,
       maxH: maxH,
-      maxV: maxV
+      maxV: maxV,
+      isProgressive: isProgressive
     )
   }
 

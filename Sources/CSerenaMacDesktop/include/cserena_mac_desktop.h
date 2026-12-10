@@ -461,6 +461,54 @@ uint8_t serena_mac_keychain_get(
 uint8_t serena_mac_keychain_delete(const char *service, const char *account);
 void serena_mac_keychain_free_bytes(uint8_t *bytes, size_t len);
 
+/* MARK: - HDR / EDR CAMetalLayer Color Space & Screen Headroom */
+
+enum {
+  SERENA_MAC_COLOR_SPACE_SRGB = 0u,
+  SERENA_MAC_COLOR_SPACE_DISPLAY_P3 = 1u,
+  SERENA_MAC_COLOR_SPACE_EXTENDED_LINEAR_SRGB = 2u
+};
+
+enum {
+  SERENA_MAC_EDR_METADATA_NONE = 0u,
+  SERENA_MAC_EDR_METADATA_HDR10 = 1u,
+  SERENA_MAC_EDR_METADATA_HLG = 2u
+};
+
+uint8_t serena_mac_metal_configure_color_space(
+    void *ca_metal_layer,
+    uint8_t color_space,
+    uint8_t enable_edr,
+    uint8_t edr_metadata
+);
+
+uint8_t serena_mac_metal_layer_color_space(void *ca_metal_layer);
+
+uint8_t serena_mac_screen_edr_headroom(float *out_current, float *out_potential);
+
+/* MARK: - Native Spellcheck (NSSpellChecker) */
+
+typedef struct SerenaMacSpellRange {
+  size_t byte_offset;
+  size_t byte_length;
+} SerenaMacSpellRange;
+
+size_t serena_mac_spell_check_utf8(
+    const char *utf8_text,
+    size_t utf8_len,
+    const char *language,
+    SerenaMacSpellRange *out_ranges,
+    size_t max_ranges
+);
+
+size_t serena_mac_spell_guesses_utf8(
+    const char *utf8_word,
+    size_t utf8_len,
+    const char *language,
+    char *out_buf,
+    size_t out_buf_cap
+);
+
 #ifdef __cplusplus
 }
 #endif

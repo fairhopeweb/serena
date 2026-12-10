@@ -11,8 +11,28 @@ public final class MetalSurface {
   public private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
   public private(set) var presentMode: MetalPresentMode = .fifo
   public private(set) var transparent = false
+  public private(set) var colorSpace: SurfaceColorSpace = .srgb
+  public private(set) var enableEDR = false
+  public private(set) var edrMetadata: EDRMetadataMode = .none
   public private(set) var presentsWithTransaction = false
   public var needsFreshPresent = true
+
+  /// Queries the active display's Extended Dynamic Range headroom (`current >= 1.0`,
+  /// `potential >= current`, main-thread-safe with `1.0` fallback).
+  public static func queryEDRHeadroom() -> EDRHeadroomInfo {
+    MetalLayerBridge.queryEDRHeadroom()
+  }
+
+  /// Effective color space applied to the host `CAMetalLayer` (promoted to `.extendedLinearSRGB`
+  /// whenever `enableEDR` is active so the layer matches the linear extended blit output).
+  public var effectiveColorSpace: SurfaceColorSpace {
+    enableEDR ? .extendedLinearSRGB : colorSpace
+  }
+
+  /// Reads the underlying `CAMetalLayer.colorspace` classification when running on macOS Metal.
+  internal var layerColorSpace: SurfaceColorSpace? {
+    MetalLayerBridge.layerColorSpace(layerHandle)
+  }
 
   /// Reads the underlying `CAMetalLayer.isOpaque` property when running on Apple Metal.
   public var isLayerOpaque: Bool? {
@@ -25,7 +45,10 @@ public final class MetalSurface {
     width: Int,
     height: Int,
     presentMode: MetalPresentMode = .fifo,
-    transparent: Bool = false
+    transparent: Bool = false,
+    colorSpace: SurfaceColorSpace = .srgb,
+    enableEDR: Bool = false,
+    edrMetadata: EDRMetadataMode = .none
   ) throws(MetalError) {
     guard !layerHandle.isNull else {
       throw .surfaceError("Cannot create MetalSurface from a null CAMetalLayer handle")
@@ -33,12 +56,18 @@ public final class MetalSurface {
     self.context = context
     self.layerHandle = layerHandle
     self.transparent = transparent
+    self.colorSpace = colorSpace
+    self.enableEDR = enableEDR
+    self.edrMetadata = edrMetadata
     if width != 0 || height != 0 {
       try configure(
         width: width,
         height: height,
         presentMode: presentMode,
-        transparent: transparent
+        transparent: transparent,
+        colorSpace: colorSpace,
+        enableEDR: enableEDR,
+        edrMetadata: edrMetadata
       )
     } else {
       self.presentMode = presentMode
@@ -50,20 +79,37 @@ public final class MetalSurface {
     try configure(
       width: configuration.width,
       height: configuration.height,
+      pixelFormat: configuration.pixelFormat,
       presentMode: configuration.presentMode,
-      transparent: configuration.transparent
+      transparent: configuration.transparent,
+      colorSpace: configuration.colorSpace,
+      enableEDR: configuration.enableEDR,
+      edrMetadata: configuration.edrMetadata
     )
   }
 
-  /// Configures the host `CAMetalLayer` for `BGRA8Unorm` rendering, alpha compositing, and
-  /// presentation sync mode.
+  /// Configures the host `CAMetalLayer` for pixel format, color space, EDR headroom/metadata,
+  /// alpha compositing, and presentation sync mode.
   public func configure(
     width: Int,
     height: Int,
+    pixelFormat: MetalPixelFormat = .bgra8Unorm,
     presentMode: MetalPresentMode,
-    transparent: Bool? = nil
+    transparent: Bool? = nil,
+    colorSpace: SurfaceColorSpace? = nil,
+    enableEDR: Bool? = nil,
+    edrMetadata: EDRMetadataMode? = nil
   ) throws(MetalError) {
     let resolvedTransparent = transparent ?? self.transparent
+    let resolvedColorSpace = colorSpace ?? self.colorSpace
+    let resolvedEnableEDR = enableEDR ?? self.enableEDR
+    let resolvedMetadata = edrMetadata ?? self.edrMetadata
+    let resolvedEffectiveColorSpace: SurfaceColorSpace =
+      resolvedEnableEDR ? .extendedLinearSRGB : resolvedColorSpace
+    let effectiveFormat: MetalPixelFormat =
+      (resolvedEnableEDR || resolvedEffectiveColorSpace == .extendedLinearSRGB)
+      ? .rgba16Float
+      : pixelFormat
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard width >= 1 && height >= 1 && width <= maxDim && height <= maxDim else {
       throw .surfaceError(
@@ -75,15 +121,21 @@ public final class MetalSurface {
       layer: layerHandle,
       width: width,
       height: height,
-      pixelFormat: .bgra8Unorm,
+      pixelFormat: effectiveFormat,
       presentMode: presentMode,
-      transparent: resolvedTransparent
+      transparent: resolvedTransparent,
+      colorSpace: resolvedEffectiveColorSpace,
+      enableEDR: resolvedEnableEDR,
+      edrMetadata: resolvedMetadata
     )
     self.width = width
     self.height = height
-    self.pixelFormat = .bgra8Unorm
+    self.pixelFormat = effectiveFormat
     self.presentMode = presentMode
     self.transparent = resolvedTransparent
+    self.colorSpace = resolvedColorSpace
+    self.enableEDR = resolvedEnableEDR
+    self.edrMetadata = resolvedMetadata
     self.isConfigured = true
     self.needsFreshPresent = true
     if presentsWithTransaction {
@@ -165,10 +217,12 @@ public final class MetalSurface {
     let suboptimal = drawable.width != width || drawable.height != height
     let effectiveKeptDraw: MetalKeptDraw = (needsFreshPresent || suboptimal) ? .whole : keptDraw
     let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
+    let linearExtended = effectiveColorSpace == .extendedLinearSRGB
     do {
       try renderer.renderToDrawable(
         drawable: drawable,
         format: pixelFormat,
+        linearExtended: linearExtended,
         clearColor: effectiveClear,
         globals: globals,
         instances: instances,
@@ -192,9 +246,90 @@ public final class MetalSurface {
 }
 
 extension MetalRenderer {
+  /// Renders one offscreen frame through `presentBlit(format: .rgba16Float)` and returns the
+  /// linear RGBA Float32 samples (preserving EDR luminance values `> 1.0`).
+  public func renderOffscreenRGBA16Float(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    layerPlan: MetalLayerPlan = .empty,
+    retainedLayerIDs: Set<UInt64> = [],
+    keptDraw: MetalKeptDraw = .whole,
+    variant: MetalUberVariant = .windfoil,
+    pinnedEnabled: Bool = true,
+    effectPayloads: [GPUEffectPayload] = [],
+    linearExtended: Bool = true
+  ) throws(MetalError) -> [SIMD4<Float>] {
+    setLastSubmitTimings(.zero)
+    let maxDim = context.adapterInfo.maxTextureDimension2D
+    guard width > 0 && height > 0 && width <= maxDim && height <= maxDim else {
+      throw .invalidViewport(width: Float(width), height: Float(height))
+    }
+    let frameStart = MetalClock.now()
+    resetFrameCounters()
+    let target = try MetalOwnedTexture(
+      context: context,
+      width: width,
+      height: height,
+      format: .rgba16Float,
+      usage: [.renderTarget, .shaderRead],
+      shared: true
+    )
+    let encodeSRGB = !linearExtended && (globals.flags.x <= 0.5)
+    let stageTimings = try encodeFrameToMainTarget(
+      width: width,
+      height: height,
+      clearColor: Self.sanitizeColor(clearColor),
+      globals: globals,
+      instances: instances,
+      layerPlan: layerPlan,
+      retainedLayerIDs: retainedLayerIDs,
+      keptDraw: keptDraw,
+      variant: variant,
+      pinnedEnabled: pinnedEnabled,
+      effectPayloads: effectPayloads,
+      postMainPass: { cmd, mainTarget throws(MetalError) in
+        try encodePresentBlitPass(
+          cmd: cmd,
+          source: mainTarget,
+          destination: target,
+          width: width,
+          height: height,
+          encodeSRGB: encodeSRGB,
+          linearExtended: linearExtended
+        )
+      },
+      commitPass: { cmd, slot throws(MetalError) in
+        try cmd.commitAndWait()
+        resources.clearSlotInFlight(slot)
+      }
+    )
+    let readbackStart = MetalClock.now()
+    let pixels = try target.readbackRGBA16Float()
+    let frameEnd = MetalClock.now()
+    setLastSubmitTimings(
+      MetalSubmitTimings(
+        uploadMs: stageTimings.uploadMs,
+        encodeMs: stageTimings.encodeMs,
+        submitMs: stageTimings.submitMs,
+        readbackMs: MetalClock.elapsedMs(since: readbackStart, to: frameEnd),
+        totalGpuMs: MetalClock.elapsedMs(since: frameStart, to: frameEnd),
+        commandBufferCount: activeCommandBufferCount,
+        drawCallCount: activeDrawCallCount,
+        layerPassCount: activeLayerPassCount,
+        instanceCount: instances.count,
+        wasSkipped: false
+      )
+    )
+    return pixels
+  }
+
   internal func renderToDrawable(
     drawable: MetalOwnedDrawable,
     format: MetalPixelFormat,
+    linearExtended: Bool = false,
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
@@ -213,7 +348,7 @@ extension MetalRenderer {
 
     let frameStart = MetalClock.now()
     resetFrameCounters()
-    let encodeSRGB = !format.isSRGB && (globals.flags.x <= 0.5)
+    let encodeSRGB = !linearExtended && !format.isSRGB && (globals.flags.x <= 0.5)
     let stageTimings = try encodeFrameToMainTarget(
       width: width,
       height: height,
@@ -232,7 +367,8 @@ extension MetalRenderer {
           source: mainTarget,
           drawable: drawable,
           format: format,
-          encodeSRGB: encodeSRGB
+          encodeSRGB: encodeSRGB,
+          linearExtended: linearExtended
         )
       },
       commitPass: { cmd, slot throws(MetalError) in

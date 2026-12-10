@@ -260,7 +260,7 @@ extension JPEGDecoder {
     }
   }
 
-  private static func copyBlockToMCUPlane(
+  internal static func copyBlockToMCUPlane(
     block: [UInt8],
     plane: inout [UInt8],
     planeStride: Int,
@@ -276,7 +276,7 @@ extension JPEGDecoder {
     }
   }
 
-  private static func writeMCUToFramebuffer(
+  internal static func writeMCUToFramebuffer(
     mcuPlanes: [[UInt8]],
     frame: FrameHeader,
     originX: Int,

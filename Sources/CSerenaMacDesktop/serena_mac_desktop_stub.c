@@ -452,3 +452,50 @@ void serena_mac_keychain_free_bytes(uint8_t *bytes, size_t len) {
     p[i] = 0u;
   }
 }
+
+/* MARK: - HDR / EDR & Spellcheck Stubs */
+
+uint8_t serena_mac_metal_configure_color_space(
+    void *ca_metal_layer,
+    uint8_t color_space,
+    uint8_t enable_edr,
+    uint8_t edr_metadata
+) {
+  (void)ca_metal_layer; (void)color_space; (void)enable_edr; (void)edr_metadata;
+  return 0u;
+}
+
+uint8_t serena_mac_metal_layer_color_space(void *ca_metal_layer) {
+  (void)ca_metal_layer;
+  return 0xFFu;
+}
+
+uint8_t serena_mac_screen_edr_headroom(float *out_current, float *out_potential) {
+  if (out_current) *out_current = 1.0f;
+  if (out_potential) *out_potential = 1.0f;
+  return 0u;
+}
+
+size_t serena_mac_spell_check_utf8(
+    const char *utf8_text,
+    size_t utf8_len,
+    const char *language,
+    SerenaMacSpellRange *out_ranges,
+    size_t max_ranges
+) {
+  (void)utf8_text; (void)utf8_len; (void)language;
+  (void)out_ranges; (void)max_ranges;
+  return 0u;
+}
+
+size_t serena_mac_spell_guesses_utf8(
+    const char *utf8_word,
+    size_t utf8_len,
+    const char *language,
+    char *out_buf,
+    size_t out_buf_cap
+) {
+  (void)utf8_word; (void)utf8_len; (void)language;
+  (void)out_buf; (void)out_buf_cap;
+  return 0u;
+}

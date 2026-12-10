@@ -3,6 +3,10 @@
   internal import QuartzCore
 #endif
 
+#if os(macOS) && canImport(CSerenaMacDesktop)
+  internal import CSerenaMacDesktop
+#endif
+
 /// `@safe` wrapper isolating an immutable `CAMetalDrawable` reference.
 @safe
 internal struct MetalDrawableRef: @unchecked Sendable {
@@ -43,7 +47,10 @@ internal enum MetalLayerBridge {
     height: Int,
     pixelFormat: MetalPixelFormat,
     presentMode: MetalPresentMode,
-    transparent: Bool = false
+    transparent: Bool = false,
+    colorSpace: SurfaceColorSpace = .srgb,
+    enableEDR: Bool = false,
+    edrMetadata: EDRMetadataMode = .none
   ) throws(MetalError) {
     guard isSupportedDrawableFormat(pixelFormat) else {
       throw .surfaceError("Unsupported CAMetalLayer pixel format: \(pixelFormat)")
@@ -70,9 +77,46 @@ internal enum MetalLayerBridge {
         caLayer.displaySyncEnabled = presentMode.displaySyncEnabled
       #endif
       CATransaction.commit()
+      #if os(macOS) && canImport(CSerenaMacDesktop)
+        if let rawPtr = unsafe layer.rawPointer {
+          let applied = unsafe serena_mac_metal_configure_color_space(
+            rawPtr,
+            colorSpace.rawValue,
+            enableEDR ? 1 : 0,
+            edrMetadata.rawValue
+          )
+          if applied == 0 {
+            throw .surfaceError("Failed to configure CAMetalLayer color space or EDR metadata")
+          }
+        }
+      #else
+        _ = (colorSpace, enableEDR, edrMetadata)
+      #endif
     #else
-      _ = transparent
+      _ = (transparent, colorSpace, enableEDR, edrMetadata)
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+    #endif
+  }
+
+  static func layerColorSpace(_ layer: MetalLayerHandle) -> SurfaceColorSpace? {
+    #if os(macOS) && canImport(CSerenaMacDesktop)
+      guard let rawPtr = unsafe layer.rawPointer else { return nil }
+      let raw = unsafe serena_mac_metal_layer_color_space(rawPtr)
+      return SurfaceColorSpace(rawValue: raw)
+    #else
+      _ = layer
+      return nil
+    #endif
+  }
+
+  static func queryEDRHeadroom() -> EDRHeadroomInfo {
+    #if os(macOS) && canImport(CSerenaMacDesktop)
+      var current: Float = 1.0
+      var potential: Float = 1.0
+      _ = unsafe serena_mac_screen_edr_headroom(&current, &potential)
+      return EDRHeadroomInfo(current: current, potential: potential)
+    #else
+      return EDRHeadroomInfo(current: 1.0, potential: 1.0)
     #endif
   }
 

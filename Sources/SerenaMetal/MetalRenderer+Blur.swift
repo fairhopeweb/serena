@@ -307,7 +307,8 @@ extension MetalRenderer {
     destination: MetalOwnedTexture,
     width: Int,
     height: Int,
-    encodeSRGB: Bool
+    encodeSRGB: Bool,
+    linearExtended: Bool = false
   ) throws(MetalError) {
     let blitPipe = try context.pipelines.presentBlit(format: destination.format)
     let fullOverwrite = width == destination.width && height == destination.height
@@ -318,7 +319,8 @@ extension MetalRenderer {
     defer { enc.end() }
     encodePresentBlitBody(
       enc: enc, pipeline: blitPipe, source: source, width: width, height: height,
-      targetWidth: destination.width, targetHeight: destination.height, encodeSRGB: encodeSRGB
+      targetWidth: destination.width, targetHeight: destination.height,
+      encodeSRGB: encodeSRGB, linearExtended: linearExtended
     )
   }
 
@@ -327,7 +329,8 @@ extension MetalRenderer {
     source: MetalOwnedTexture,
     drawable: MetalOwnedDrawable,
     format: MetalPixelFormat,
-    encodeSRGB: Bool
+    encodeSRGB: Bool,
+    linearExtended: Bool = false
   ) throws(MetalError) {
     let blitPipe = try context.pipelines.presentBlit(format: format)
     let enc = try cmd.beginDrawablePass(
@@ -336,7 +339,8 @@ extension MetalRenderer {
     defer { enc.end() }
     encodePresentBlitBody(
       enc: enc, pipeline: blitPipe, source: source, width: drawable.width, height: drawable.height,
-      targetWidth: drawable.width, targetHeight: drawable.height, encodeSRGB: encodeSRGB
+      targetWidth: drawable.width, targetHeight: drawable.height,
+      encodeSRGB: encodeSRGB, linearExtended: linearExtended
     )
   }
 
@@ -348,7 +352,8 @@ extension MetalRenderer {
     height: Int,
     targetWidth: Int,
     targetHeight: Int,
-    encodeSRGB: Bool
+    encodeSRGB: Bool,
+    linearExtended: Bool
   ) {
     enc.setPipeline(pipeline)
     enc.setViewport(width: width, height: height)
@@ -357,7 +362,10 @@ extension MetalRenderer {
       targetWidth: targetWidth, targetHeight: targetHeight
     )
     enc.setFragmentTexture(source, index: 0)
-    enc.setFragmentBytes(SIMD4<Float>(encodeSRGB ? 1.0 : 0.0, 0.0, 0.0, 0.0), index: 0)
+    enc.setFragmentBytes(
+      SIMD4<Float>(encodeSRGB ? 1.0 : 0.0, linearExtended ? 1.0 : 0.0, 0.0, 0.0),
+      index: 0
+    )
     enc.draw(primitive: .triangle, vertexCount: 3)
     activeDrawCallCount &+= 1
   }

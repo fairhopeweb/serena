@@ -414,9 +414,9 @@ struct SerenaKitDeveloperViewsTests {
     #expect(model.openedLinkURL == "https://serena.dev")
 
     #expect(CodeLanguage.fromInfoString("rs") == .rust)
-    #expect(CodeLanguage.fromInfoString("tsx") == .typescript)
+    #expect(CodeLanguage.fromInfoString("tsx") == .tsx)
     #expect(CodeLanguage.fromInfoString("bash") == .shell)
-    #expect(CodeLanguage.fromInfoString("jsonc") == .json)
+    #expect(CodeLanguage.fromInfoString("jsonc") == .jsonc)
     #expect(CodeLanguage.fromInfoString("unknown") == .plain)
     #expect(MarkdownParser.sanitizeURL("https://serena.dev/docs") == "https://serena.dev/docs")
     #expect(MarkdownParser.sanitizeURL("javascript:alert(1)") == nil)

@@ -83,7 +83,7 @@ struct SerenaImageCodecTests {
     #expect(PixelDiff.compare(src, decoded).maxChannelDelta <= 6)
   }
 
-  @Test("JPEGDecoder rejects progressive, truncated, and corrupt JPEG streams cleanly")
+  @Test("JPEGDecoder rejects truncated, arithmetic-coded, and corrupt JPEG streams cleanly")
   func jpegErrorHandling() {
     var tiny = RGBA8Framebuffer(
       width: 8,
@@ -100,10 +100,12 @@ struct SerenaImageCodecTests {
       }
     }
 
-    // Progressive SOF2 marker rejected with unsupportedFeature.
-    let progressive: [UInt8] = [0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x0B, 8, 0, 8, 0, 8, 1, 1, 0x11, 0]
+    // Truncated progressive SOF2 header without SOS scans is rejected cleanly.
+    let truncatedProgressive: [UInt8] = [
+      0xFF, 0xD8, 0xFF, 0xC2, 0x00, 0x0B, 8, 0, 8, 0, 8, 1, 1, 0x11, 0,
+    ]
     #expect(throws: ImageError.self) {
-      _ = try JPEGDecoder.decode(progressive)
+      _ = try JPEGDecoder.decode(truncatedProgressive)
     }
 
     // Arithmetic coding DAC marker rejected cleanly.
@@ -198,16 +200,16 @@ struct SerenaImageCodecTests {
     #expect(decoded == src)
   }
 
-  @Test("WebPDecoder rejects lossy VP8 and corrupt/truncated streams cleanly")
+  @Test("WebPDecoder rejects truncated VP8 and corrupt/truncated VP8L streams cleanly")
   func webpErrorHandling() {
-    // Lossy VP8 chunk must throw .unsupportedFeature("Lossy VP8 not supported").
-    var lossy: [UInt8] = Array("RIFF".utf8)
-    TestWebPEncoder.appendUInt32LE(16, to: &lossy)
-    lossy.append(contentsOf: Array("WEBPVP8 ".utf8))
-    TestWebPEncoder.appendUInt32LE(4, to: &lossy)
-    lossy.append(contentsOf: [0, 0, 0, 0])
-    #expect(throws: ImageError.unsupportedFeature("Lossy VP8 not supported")) {
-      _ = try WebPDecoder.decode(lossy)
+    // Truncated 4-byte VP8 chunk must throw cleanly.
+    var shortVP8: [UInt8] = Array("RIFF".utf8)
+    TestWebPEncoder.appendUInt32LE(16, to: &shortVP8)
+    shortVP8.append(contentsOf: Array("WEBPVP8 ".utf8))
+    TestWebPEncoder.appendUInt32LE(4, to: &shortVP8)
+    shortVP8.append(contentsOf: [0, 0, 0, 0])
+    #expect(throws: ImageError.self) {
+      _ = try WebPDecoder.decode(shortVP8)
     }
 
     // Valid lossless stream truncated at multiple points must throw cleanly.

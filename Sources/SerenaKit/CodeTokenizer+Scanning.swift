@@ -1,24 +1,137 @@
+private import SerenaCore
+
 extension CodeTokenizer {
-  internal static func scanNextToken(
+  internal static func scanLine(
+    bytes: [UInt8],
+    language: CodeLanguage,
+    grammar: LanguageGrammar,
+    state: inout LineLexState,
+    stepBudget: StepBudget,
+    hitBudget: inout Bool
+  ) -> [SyntaxToken] {
+    switch grammar.specialMode {
+    case .markdown:
+      return Self.scanMarkdownLine(
+        bytes: bytes, state: &state, stepBudget: stepBudget, hitBudget: &hitBudget
+      )
+    case .markup:
+      return Self.scanMarkupLine(
+        bytes: bytes, state: &state, stepBudget: stepBudget, hitBudget: &hitBudget
+      )
+    case .diff:
+      return Self.scanDiffLine(bytes: bytes)
+    case .csv:
+      return Self.scanCSVLine(bytes: bytes, stepBudget: stepBudget, hitBudget: &hitBudget)
+    case .regex:
+      return Self.scanRegexLine(bytes: bytes, stepBudget: stepBudget, hitBudget: &hitBudget)
+    case .css:
+      return Self.scanCSSLine(
+        bytes: bytes, grammar: grammar, state: &state, stepBudget: stepBudget,
+        hitBudget: &hitBudget
+      )
+    case .yaml, .toml, .ini:
+      return Self.scanConfigLine(
+        bytes: bytes, grammar: grammar, state: &state, stepBudget: stepBudget,
+        hitBudget: &hitBudget
+      )
+    case .dockerfile, .makefile, .standard:
+      return Self.scanStandardLine(
+        bytes: bytes, grammar: grammar, state: &state, stepBudget: stepBudget,
+        hitBudget: &hitBudget
+      )
+    }
+  }
+
+  internal static func scanStandardLine(
+    bytes: [UInt8],
+    grammar: LanguageGrammar,
+    state: inout LineLexState,
+    stepBudget: StepBudget,
+    hitBudget: inout Bool
+  ) -> [SyntaxToken] {
+    var tokens: [SyntaxToken] = []
+    var pendingPlain: Range<Int>?
+    var idx = 0
+    var steps = 0
+
+    while idx < bytes.count {
+      if steps >= stepBudget.maxSteps {
+        hitBudget = true
+        Self.recordToken(
+          kind: .plain, start: idx, end: bytes.count, bytes: bytes,
+          pendingPlain: &pendingPlain, into: &tokens
+        )
+        break
+      }
+      steps += 1
+
+      if state.mode == .blockComment {
+        let nextIdx = Self.continueBlockComment(
+          bytes: bytes, from: idx, style: grammar.blockComment, state: &state
+        )
+        let bounded = min(max(nextIdx, idx + 1), bytes.count)
+        Self.recordToken(
+          kind: .comment, start: idx, end: bounded, bytes: bytes,
+          pendingPlain: &pendingPlain, into: &tokens
+        )
+        idx = bounded
+        continue
+      }
+
+      if state.mode == .multilineString {
+        let nextIdx = Self.continueMultilineString(
+          bytes: bytes, from: idx, strings: grammar.strings, state: &state
+        )
+        let bounded = min(max(nextIdx, idx + 1), bytes.count)
+        Self.recordToken(
+          kind: .string, start: idx, end: bounded, bytes: bytes,
+          pendingPlain: &pendingPlain, into: &tokens
+        )
+        idx = bounded
+        continue
+      }
+
+      let (kind, nextIdx) = Self.scanNextStandardToken(
+        bytes: bytes, from: idx, grammar: grammar, state: &state
+      )
+      let bounded = min(max(nextIdx, idx + 1), bytes.count)
+      Self.recordToken(
+        kind: kind, start: idx, end: bounded, bytes: bytes,
+        pendingPlain: &pendingPlain, into: &tokens
+      )
+      idx = bounded
+    }
+    Self.flushPlain(&pendingPlain, bytes: bytes, into: &tokens)
+    return tokens
+  }
+
+  private static func scanNextStandardToken(
     bytes: [UInt8],
     from idx: Int,
-    language: CodeLanguage
+    grammar: LanguageGrammar,
+    state: inout LineLexState
   ) -> (SyntaxTokenKind, Int) {
     let b = bytes[idx]
-
     if Self.isASCIIWhitespace(b) {
       var end = idx + 1
       while end < bytes.count && Self.isASCIIWhitespace(bytes[end]) { end += 1 }
       return (.plain, end)
     }
-    if let commentEnd = Self.scanComment(bytes: bytes, from: idx, language: language) {
-      return (.comment, commentEnd)
+    if let end = Self.scanBlockCommentStart(
+      bytes: bytes, from: idx, style: grammar.blockComment, state: &state)
+    {
+      return (.comment, end)
     }
-    if let attrEnd = Self.scanAttribute(bytes: bytes, from: idx, language: language) {
-      return (.attribute, attrEnd)
+    if Self.startsLineComment(bytes: bytes, at: idx, style: grammar.lineComment) {
+      return (.comment, bytes.count)
     }
-    if let stringEnd = Self.scanString(bytes: bytes, from: idx, language: language) {
-      return (.string, stringEnd)
+    if let end = Self.scanAttribute(bytes: bytes, from: idx, flags: grammar.attributes) {
+      return (.attribute, end)
+    }
+    if let end = Self.scanStringStart(
+      bytes: bytes, from: idx, strings: grammar.strings, state: &state)
+    {
+      return (.string, end)
     }
     if Self.isDigit(b) {
       return (.number, Self.scanNumber(bytes: bytes, from: idx))
@@ -26,7 +139,10 @@ extension CodeTokenizer {
     if Self.isIdentStart(b) {
       let end = Self.scanIdentifier(bytes: bytes, from: idx)
       let word = String(decoding: bytes[idx..<end], as: UTF8.self)
-      return (Self.classifyWord(word, language: language), end)
+      if grammar.specialMode == .makefile && end < bytes.count && bytes[end] == 0x3A {
+        return (.attribute, end)
+      }
+      return (Self.classifyWord(word, grammar: grammar), end)
     }
     if Self.isPunctuation(b) {
       return (.punctuation, idx + 1)
@@ -34,161 +150,45 @@ extension CodeTokenizer {
     if Self.isOperatorByte(b) {
       var end = idx + 1
       while end < bytes.count && Self.isOperatorByte(bytes[end])
-        && !Self.startsSlashComment(bytes: bytes, at: end, language: language)
+        && !Self.startsAnyComment(bytes: bytes, at: end, grammar: grammar)
       {
         end += 1
       }
       return (.operator, end)
     }
-
-    var end = idx + 1
+    var end = Self.advanceUTF8Scalar(bytes: bytes, from: idx)
     while end < bytes.count && bytes[end] >= 0x80 {
-      end += 1
+      end = Self.advanceUTF8Scalar(bytes: bytes, from: end)
     }
     return (.plain, end)
   }
 
-  internal static func tokenizeMarkdownLine(_ bytes: [UInt8]) -> [SyntaxToken] {
-    var tokens: [SyntaxToken] = []
-    var pendingPlain: Range<Int>?
-    var idx = 0
-    while idx < bytes.count && Self.isASCIIWhitespace(bytes[idx]) { idx += 1 }
-    if idx > 0 {
-      Self.recordToken(
-        kind: .plain,
-        start: 0,
-        end: idx,
-        bytes: bytes,
-        pendingPlain: &pendingPlain,
-        into: &tokens
-      )
+  /// Advances past one UTF-8 scalar starting at `idx`, skipping continuation bytes (`0x80...0xBF`).
+  internal static func advanceUTF8Scalar(bytes: [UInt8], from idx: Int) -> Int {
+    var end = idx + 1
+    while end < bytes.count && (bytes[end] & 0xC0) == 0x80 {
+      end += 1
     }
-    if idx < bytes.count && bytes[idx] == 0x23 {
-      Self.recordToken(
-        kind: .keyword,
-        start: idx,
-        end: bytes.count,
-        bytes: bytes,
-        pendingPlain: &pendingPlain,
-        into: &tokens
-      )
-      return tokens
-    }
-    if idx < bytes.count && bytes[idx] == 0x3E {
-      Self.recordToken(
-        kind: .comment,
-        start: idx,
-        end: bytes.count,
-        bytes: bytes,
-        pendingPlain: &pendingPlain,
-        into: &tokens
-      )
-      return tokens
-    }
-    while idx < bytes.count {
-      if bytes[idx] == 0x60 {
-        var end = idx + 1
-        while end < bytes.count && bytes[end] != 0x60 { end += 1 }
-        if end < bytes.count { end += 1 }
-        Self.recordToken(
-          kind: .string,
-          start: idx,
-          end: end,
-          bytes: bytes,
-          pendingPlain: &pendingPlain,
-          into: &tokens
-        )
-        idx = end
-      } else {
-        var end = idx + 1
-        while end < bytes.count && bytes[end] != 0x60 { end += 1 }
-        Self.recordToken(
-          kind: .plain,
-          start: idx,
-          end: end,
-          bytes: bytes,
-          pendingPlain: &pendingPlain,
-          into: &tokens
-        )
-        idx = end
-      }
-    }
-    Self.flushPlain(&pendingPlain, bytes: bytes, into: &tokens)
-    return tokens
-  }
-
-  private static func startsSlashComment(
-    bytes: [UInt8],
-    at idx: Int,
-    language: CodeLanguage
-  ) -> Bool {
-    guard language == .swift || language == .rust || language == .typescript else {
-      return false
-    }
-    guard idx + 1 < bytes.count && bytes[idx] == 0x2F else { return false }
-    return bytes[idx + 1] == 0x2F || bytes[idx + 1] == 0x2A
-  }
-
-  private static func scanComment(
-    bytes: [UInt8],
-    from idx: Int,
-    language: CodeLanguage
-  ) -> Int? {
-    let b = bytes[idx]
-    if (language == .swift || language == .rust || language == .typescript)
-      && b == 0x2F && idx + 1 < bytes.count
-    {
-      if bytes[idx + 1] == 0x2F {
-        return bytes.count
-      }
-      if bytes[idx + 1] == 0x2A {
-        var cursor = idx + 2
-        while cursor + 1 < bytes.count {
-          if bytes[cursor] == 0x2A && bytes[cursor + 1] == 0x2F {
-            return cursor + 2
-          }
-          cursor += 1
-        }
-        return bytes.count
-      }
-    }
-    if language == .shell && b == 0x23 {
-      return bytes.count
-    }
-    return nil
+    return end
   }
 
   private static func scanAttribute(
     bytes: [UInt8],
     from idx: Int,
-    language: CodeLanguage
+    flags: AttributeStyleFlags
   ) -> Int? {
     let b = bytes[idx]
-    if (language == .swift || language == .typescript) && b == 0x40 {
+    if (flags.contains(.atIdent) && b == 0x40) || (flags.contains(.hashDirective) && b == 0x23) {
       let next = idx + 1
       if next < bytes.count && Self.isIdentStart(bytes[next]) {
         return Self.scanIdentifier(bytes: bytes, from: next)
       }
-      return nil
     }
-    if language == .rust && b == 0x23 {
-      var cursor = idx + 1
-      if cursor < bytes.count && bytes[cursor] == 0x21 { cursor += 1 }
-      guard cursor < bytes.count && bytes[cursor] == 0x5B else { return nil }
-      var depth = 0
-      while cursor < bytes.count {
-        if bytes[cursor] == 0x5B { depth += 1 }
-        if bytes[cursor] == 0x5D {
-          depth -= 1
-          cursor += 1
-          if depth <= 0 { return cursor }
-          continue
-        }
-        cursor += 1
-      }
-      return bytes.count
+    if flags.contains(.rustAttr) && b == 0x23 {
+      return Self.scanRustAttribute(bytes: bytes, from: idx)
     }
-    if language == .rust && b == 0x27 && idx + 1 < bytes.count && Self.isIdentStart(bytes[idx + 1])
+    if flags.contains(.rustLifetime) && b == 0x27 && idx + 1 < bytes.count
+      && Self.isIdentStart(bytes[idx + 1])
     {
       let identEnd = Self.scanIdentifier(bytes: bytes, from: idx + 1)
       if identEnd < bytes.count && bytes[identEnd] == 0x27 && identEnd == idx + 2 {
@@ -196,162 +196,116 @@ extension CodeTokenizer {
       }
       return identEnd
     }
-    if language == .shell && b == 0x24 && idx + 1 < bytes.count {
-      if bytes[idx + 1] == 0x7B {
+    if flags.contains(.dollarVar) && b == 0x24 && idx + 1 < bytes.count {
+      let next = bytes[idx + 1]
+      if next == 0x7B || next == 0x28 {
+        let close: UInt8 = next == 0x7B ? 0x7D : 0x29
         var cursor = idx + 2
-        while cursor < bytes.count && bytes[cursor] != 0x7D { cursor += 1 }
+        while cursor < bytes.count && bytes[cursor] != close { cursor += 1 }
         return cursor < bytes.count ? cursor + 1 : bytes.count
       }
-      if Self.isIdentStart(bytes[idx + 1]) {
+      if Self.isIdentStart(next) {
         return Self.scanIdentifier(bytes: bytes, from: idx + 1)
       }
+    }
+    if flags.contains(.colonAtom) && b == 0x3A && idx + 1 < bytes.count
+      && Self.isIdentStart(bytes[idx + 1])
+    {
+      return Self.scanIdentifier(bytes: bytes, from: idx + 1)
     }
     return nil
   }
 
-  private static func scanString(
-    bytes: [UInt8],
-    from idx: Int,
-    language: CodeLanguage
-  ) -> Int? {
-    let quote = bytes[idx]
-    let isSupportedQuote: Bool
-    switch quote {
-    case 0x22:
-      isSupportedQuote = true
-    case 0x27:
-      isSupportedQuote = language == .typescript || language == .shell || language == .rust
-    case 0x60:
-      isSupportedQuote = language == .typescript
-    default:
-      isSupportedQuote = false
-    }
-    guard isSupportedQuote else { return nil }
-
+  private static func scanRustAttribute(bytes: [UInt8], from idx: Int) -> Int? {
     var cursor = idx + 1
+    if cursor < bytes.count && bytes[cursor] == 0x21 { cursor += 1 }
+    guard cursor < bytes.count && bytes[cursor] == 0x5B else { return nil }
+    var depth = 0
     while cursor < bytes.count {
-      let c = bytes[cursor]
-      if c == 0x5C && cursor + 1 < bytes.count && !(language == .shell && quote == 0x27) {
-        cursor += 2
+      if bytes[cursor] == 0x5B { depth += 1 }
+      if bytes[cursor] == 0x5D {
+        depth -= 1
+        cursor += 1
+        if depth <= 0 { return cursor }
         continue
-      }
-      if c == quote {
-        return cursor + 1
       }
       cursor += 1
     }
     return bytes.count
   }
 
-  private static func scanNumber(bytes: [UInt8], from idx: Int) -> Int {
+  internal static func scanNumber(bytes: [UInt8], from idx: Int) -> Int {
     var end = idx + 1
     if bytes[idx] == 0x30 && end < bytes.count {
-      let prefix = bytes[end]
-      if prefix == 0x78 || prefix == 0x58 || prefix == 0x62 || prefix == 0x42
-        || prefix == 0x6F || prefix == 0x4F
-      {
+      let p = bytes[end]
+      if p == 0x78 || p == 0x58 || p == 0x62 || p == 0x42 || p == 0x6F || p == 0x4F {
         end += 1
-        while end < bytes.count && (Self.isHexDigit(bytes[end]) || bytes[end] == 0x5F) {
-          end += 1
-        }
+        while end < bytes.count && (Self.isHexDigit(bytes[end]) || bytes[end] == 0x5F) { end += 1 }
         return end
       }
     }
-    while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) {
-      end += 1
-    }
+    while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) { end += 1 }
     if end + 1 < bytes.count && bytes[end] == 0x2E && Self.isDigit(bytes[end + 1]) {
       end += 1
-      while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) {
-        end += 1
-      }
+      while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) { end += 1 }
     }
     if end < bytes.count && (bytes[end] == 0x65 || bytes[end] == 0x45) {
-      var expCursor = end + 1
-      if expCursor < bytes.count && (bytes[expCursor] == 0x2B || bytes[expCursor] == 0x2D) {
-        expCursor += 1
-      }
-      if expCursor < bytes.count && Self.isDigit(bytes[expCursor]) {
-        end = expCursor + 1
-        while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) {
-          end += 1
-        }
+      var exp = end + 1
+      if exp < bytes.count && (bytes[exp] == 0x2B || bytes[exp] == 0x2D) { exp += 1 }
+      if exp < bytes.count && Self.isDigit(bytes[exp]) {
+        end = exp + 1
+        while end < bytes.count && (Self.isDigit(bytes[end]) || bytes[end] == 0x5F) { end += 1 }
       }
     }
     return end
   }
 
-  private static func classifyWord(_ word: String, language: CodeLanguage) -> SyntaxTokenKind {
-    switch language {
-    case .swift:
-      if Self.swiftKeywords.contains(word) { return .keyword }
-      return Self.isPascalCaseType(word) ? .type : .plain
-    case .rust:
-      if Self.rustKeywords.contains(word) { return .keyword }
-      if Self.rustBuiltinTypes.contains(word) || Self.isPascalCaseType(word) { return .type }
-      return .plain
-    case .typescript:
-      if Self.tsKeywords.contains(word) { return .keyword }
-      return Self.isPascalCaseType(word) ? .type : .plain
-    case .json:
-      return Self.jsonKeywords.contains(word) ? .keyword : .plain
-    case .shell:
-      return Self.shellKeywords.contains(word) ? .keyword : .plain
-    case .markdown, .plain:
-      return .plain
+  internal static func classifyWord(_ word: String, grammar: LanguageGrammar) -> SyntaxTokenKind {
+    let probe = grammar.caseInsensitiveKeywords ? word.lowercasedASCII() : word
+    if grammar.keywords.contains(probe) { return .keyword }
+    if grammar.builtinTypes.contains(probe) || grammar.builtinTypes.contains(word) { return .type }
+    if grammar.pascalCaseIsType, let first = word.utf8.first, first >= 0x41 && first <= 0x5A {
+      return .type
     }
+    return .plain
   }
 
-  private static func isPascalCaseType(_ word: String) -> Bool {
-    guard let first = word.utf8.first, first >= 0x41 && first <= 0x5A else {
-      return false
-    }
-    return true
-  }
-}
-
-extension CodeTokenizer {
-  private static func scanIdentifier(bytes: [UInt8], from idx: Int) -> Int {
+  internal static func scanIdentifier(bytes: [UInt8], from idx: Int) -> Int {
     var end = idx + 1
     while end < bytes.count && Self.isIdentContinue(bytes[end]) { end += 1 }
     return end
   }
 
-  private static func isASCIIWhitespace(_ b: UInt8) -> Bool {
+  internal static func isASCIIWhitespace(_ b: UInt8) -> Bool {
     b == 0x20 || b == 0x09 || b == 0x0D
   }
 
-  private static func isDigit(_ b: UInt8) -> Bool {
-    b >= 0x30 && b <= 0x39
-  }
+  internal static func isDigit(_ b: UInt8) -> Bool { b >= 0x30 && b <= 0x39 }
 
-  private static func isHexDigit(_ b: UInt8) -> Bool {
+  internal static func isHexDigit(_ b: UInt8) -> Bool {
     Self.isDigit(b) || (b >= 0x41 && b <= 0x46) || (b >= 0x61 && b <= 0x66)
   }
 
-  private static func isIdentStart(_ b: UInt8) -> Bool {
+  internal static func isIdentStart(_ b: UInt8) -> Bool {
     (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x5F
   }
 
-  private static func isIdentContinue(_ b: UInt8) -> Bool {
+  internal static func isIdentContinue(_ b: UInt8) -> Bool {
     Self.isIdentStart(b) || Self.isDigit(b)
   }
 
-  private static func isPunctuation(_ b: UInt8) -> Bool {
+  internal static func isPunctuation(_ b: UInt8) -> Bool {
     switch b {
-    case 0x28, 0x29, 0x2C, 0x2E, 0x3A, 0x3B, 0x5B, 0x5D, 0x7B, 0x7D:
-      return true
-    default:
-      return false
+    case 0x28, 0x29, 0x2C, 0x2E, 0x3A, 0x3B, 0x5B, 0x5D, 0x7B, 0x7D: return true
+    default: return false
     }
   }
 
-  private static func isOperatorByte(_ b: UInt8) -> Bool {
+  internal static func isOperatorByte(_ b: UInt8) -> Bool {
     switch b {
     case 0x21, 0x25, 0x26, 0x2A, 0x2B, 0x2D, 0x2F, 0x3C, 0x3D, 0x3E, 0x3F, 0x5E, 0x7C, 0x7E:
       return true
-    default:
-      return false
+    default: return false
     }
   }
 }

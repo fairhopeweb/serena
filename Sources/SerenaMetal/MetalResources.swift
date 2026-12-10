@@ -247,6 +247,75 @@ internal final class MetalOwnedTexture: Sendable {
     #endif
   }
 
+  func readbackRGBA16Float() throws(MetalError) -> [SIMD4<Float>] {
+    guard format == .rgba16Float else {
+      throw .readbackFailed("RGBA16Float readback requires rgba16Float target, got \(format)")
+    }
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+      guard texture.raw.storageMode == .shared else {
+        throw .readbackFailed("RGBA16Float readback requires shared MTLTexture")
+      }
+      let (rowBytes, rowOv) = width.multipliedReportingOverflow(by: 8)
+      let (pixelCount, pixOv) = width.multipliedReportingOverflow(by: height)
+      let (halfCount, halfOv) = pixelCount.multipliedReportingOverflow(by: 4)
+      guard !rowOv && !pixOv && !halfOv && pixelCount > 0 else {
+        throw .readbackFailed("MTLTexture RGBA16Float readback size overflow")
+      }
+      var rawHalves = [UInt16](repeating: 0, count: halfCount)
+      let region = MTLRegion(
+        origin: MTLOrigin(x: 0, y: 0, z: 0),
+        size: MTLSize(width: width, height: height, depth: 1)
+      )
+      rawHalves.withUnsafeMutableBytes { raw in
+        guard let base = raw.baseAddress else { return }
+        unsafe texture.raw.getBytes(
+          base,
+          bytesPerRow: rowBytes,
+          from: region,
+          mipmapLevel: 0
+        )
+      }
+      var pixels: [SIMD4<Float>] = []
+      pixels.reserveCapacity(pixelCount)
+      for i in 0..<pixelCount {
+        let b = i * 4
+        pixels.append(
+          SIMD4(
+            Self.decodeHalf(rawHalves[b]),
+            Self.decodeHalf(rawHalves[b + 1]),
+            Self.decodeHalf(rawHalves[b + 2]),
+            Self.decodeHalf(rawHalves[b + 3])
+          )
+        )
+      }
+      return pixels
+    #else
+      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+    #endif
+  }
+
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    private static func decodeHalf(_ bits: UInt16) -> Float {
+      let sign = UInt32(bits & 0x8000) << 16
+      let exp = Int((bits >> 10) & 0x1F)
+      let frac = UInt32(bits & 0x03FF)
+      if exp == 0 {
+        if frac == 0 { return Float(bitPattern: sign) }
+        var mantissa = frac
+        var e = 127 - 14
+        while (mantissa & 0x0400) == 0 {
+          mantissa <<= 1
+          e -= 1
+        }
+        return Float(bitPattern: sign | (UInt32(e) << 23) | ((mantissa & 0x03FF) << 13))
+      }
+      if exp == 31 {
+        return Float(bitPattern: sign | 0x7F80_0000 | (frac << 13))
+      }
+      return Float(bitPattern: sign | (UInt32(exp + 112) << 23) | (frac << 13))
+    }
+  #endif
+
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     private func readbackPrivateRGBA8(
       into out: inout [UInt8],

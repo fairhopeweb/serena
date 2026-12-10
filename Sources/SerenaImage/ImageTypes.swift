@@ -5,8 +5,36 @@ public enum ImageFormat: String, Sendable, Equatable, Hashable {
   case png
   case jpeg
   case webp
+  case gif
   case svg
   case unknown
+}
+
+/// One decoded frame inside an `AnimatedImage` sequence.
+public struct AnimatedImageFrame: Sendable, Equatable {
+  public let image: RGBA8Framebuffer
+  public let durationMs: Int
+
+  public init(image: RGBA8Framebuffer, durationMs: Int) {
+    self.image = image
+    self.durationMs = max(durationMs, 0)
+  }
+}
+
+/// Multi-frame decoded animated image (GIF89a, APNG, or 1-frame static fallback).
+public struct AnimatedImage: Sendable, Equatable {
+  public let width: Int
+  public let height: Int
+  public let frames: [AnimatedImageFrame]
+  /// `0` denotes infinite looping; positive values denote a finite repeat count.
+  public let loopCount: Int
+
+  public init(width: Int, height: Int, frames: [AnimatedImageFrame], loopCount: Int = 0) {
+    self.width = width
+    self.height = height
+    self.frames = frames
+    self.loopCount = max(loopCount, 0)
+  }
 }
 
 /// Content-addressed image identity combining a 128-bit FNV-1a digest of encoded bytes
@@ -81,30 +109,76 @@ public enum ImageDecoder {
     {
       return .webp
     }
+    if bytes.count >= 6
+      && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38
+      && (bytes[4] == 0x37 || bytes[4] == 0x39) && bytes[5] == 0x61
+    {
+      return .gif
+    }
     if looksLikeSVG(bytes) {
       return .svg
     }
     return .unknown
   }
 
-  /// Decodes PNG, baseline JPEG, lossless WebP (VP8L), or vector SVG into an `RGBA8Framebuffer`.
+  /// Decodes PNG/APNG (first frame), baseline/progressive JPEG, lossless/lossy WebP, GIF (first
+  /// frame), or vector SVG into an `RGBA8Framebuffer`. When `targetColorSpace` is non-nil and an
+  /// embedded ICC/cHRM/gAMA color profile is present, converts pixels into `targetColorSpace`.
   public static func decode(
     _ bytes: [UInt8],
-    targetSize: (width: Int, height: Int)? = nil
+    targetSize: (width: Int, height: Int)? = nil,
+    targetColorSpace: ColorSpaceProfile? = nil
   ) throws(ImageError) -> RGBA8Framebuffer {
     guard !bytes.isEmpty else { throw .emptyInput }
     if let size = targetSize {
       try validateDimensions(width: size.width, height: size.height)
     }
+    let decoded: RGBA8Framebuffer
     switch detectFormat(bytes) {
     case .png:
-      return try decodePNG(bytes)
+      decoded = try decodePNG(bytes)
     case .jpeg:
-      return try JPEGDecoder.decode(bytes)
+      decoded = try JPEGDecoder.decode(bytes)
     case .webp:
-      return try WebPDecoder.decode(bytes)
+      decoded = try WebPDecoder.decode(bytes)
+    case .gif:
+      decoded = try GIFDecoder.decode(bytes)
     case .svg:
-      return try SVGRasterizer.rasterize(bytes, targetSize: targetSize)
+      decoded = try SVGRasterizer.rasterize(bytes, targetSize: targetSize)
+    case .unknown:
+      throw .unsupportedFormat
+    }
+    if let target = targetColorSpace,
+      let embedded = try? ICCProfileParser.extract(from: bytes)
+    {
+      return ColorGamutConverter.convert(decoded, from: embedded, to: target)
+    }
+    return decoded
+  }
+
+  /// Decodes animated GIF89a, APNG, or wraps any supported static image format into a 1-frame
+  /// `AnimatedImage`.
+  public static func decodeAnimated(
+    _ bytes: [UInt8],
+    targetSize: (width: Int, height: Int)? = nil
+  ) throws(ImageError) -> AnimatedImage {
+    guard !bytes.isEmpty else { throw .emptyInput }
+    if let size = targetSize {
+      try validateDimensions(width: size.width, height: size.height)
+    }
+    switch detectFormat(bytes) {
+    case .gif:
+      return try GIFDecoder.decodeAnimated(bytes)
+    case .png:
+      return try APNGDecoder.decodeAnimated(bytes)
+    case .jpeg, .webp, .svg:
+      let fb = try decode(bytes, targetSize: targetSize)
+      return AnimatedImage(
+        width: fb.width,
+        height: fb.height,
+        frames: [AnimatedImageFrame(image: fb, durationMs: 0)],
+        loopCount: 1
+      )
     case .unknown:
       throw .unsupportedFormat
     }
