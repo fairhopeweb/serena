@@ -1,7 +1,7 @@
 # 17 — Comprehensive Gap Audit: Serena (`ba6e9e0`) vs. Rune (`879c62974`)
 
-**Status:** Research & Roadmap  
-**Baselines Audited:** Serena `ba6e9e0` (Swift 6.4+, ~166k LOC across 28 targets) vs. `../rune` `879c62974` (Rust, ~1.59M LOC across 30 crates)  
+**Status:** Built & Verified (Phases 38–41)  
+**Baselines Audited:** Serena `ba6e9e0` (baseline audit) -> Phases 38–41 closure vs. `../rune` `879c62974` (Rust, ~1.59M LOC across 30 crates)  
 **Goal:** Produce an honest, empirical crate-by-crate comparison proving where Serena already leads Rune, cataloging every real capability gap where Rune is ahead (ranked P0–P2), root-causing our remaining Doc 13 benchmark gaps (`B1_5k` 4× RAM & `B6` 2.1× cold Metal launch), and laying out a pragmatic gap-closure plan without porting non-goals.
 
 ---
@@ -133,3 +133,26 @@ In `Benchmarks/results/latest.json`, Serena's `B2` baseline (17 realized rows) i
 - **`rune-psychoscript` (embedded JS/TS VM):** Serena's core thesis is pure Swift 6.4+ safety and ergonomics; do not maintain a custom JS engine unless a concrete sandboxed plugin use case requires it.
 - **`rune-light` (2D radiance-cascades GI):** Impressive showcase tech, but far lower real-app ROI than OS dialogs, HarfBuzz bundling, font smoothing, and the 4× memory reduction (physical `LiquidGlass` refraction in Doc 16 captures the highest-value visual win).
 - **`rune-register` (`linkme` linker magic):** Explicit Swift registration (`SceneRegistry`) avoids cross-platform linker fragility.
+
+---
+
+## 6. Post-Closure Summary & Empirical Results (Phases 38–41)
+
+All four gap-closure phases from Section 5 have been implemented, independently audited (**Blockers: 0** across Phases 38–41), verified across macOS (`SERENA_REQUIRE_GPU=1`) and Linux `aarch64-swift-linux-musl` cross-compilation, and landed cleanly while preserving zero legacy Apple imports in Swift `Sources/`/`Examples/`, `.strictMemorySafety()`, `-warnings-as-errors`, and `0` steady-frame heap allocations:
+
+- **Phase 38 (Phase A — Memory Overhaul, Cold Metal Startup, `CommitKind.remount`, `procwatch`, & `blamePixel`):**
+  - Added 8-byte CoW `Cold<T>` boxing shrinking `NodeVisual` to **65 B** (`<= 80 B`) and `NodeDescriptor` to **240 B**, lazy `LayoutStore.explanations` (0 allocation until requested), 2-slot inline + lazy-overflow `MeasureCache` (`112 B`), `SharedGlyphInstances` deduplication, dense `PayloadTable`, `ProcessMetrics` (`physFootprintBytes`/`peakFootprintBytes`/`secureZero`), and `MemoryRegistry` (`unaccountedBytes()` leak gauge).
+  - Added persistent atomic `MTLBinaryArchive` caching (`MetalBinaryArchiveCache` with Apple Silicon incremental fresh-archive rebuild) + `.metallib` loader (`MetalLibraryLoader` + `scripts/compile-metallib.sh`), virtual-scroll `CommitKind.remount` preserving offscreen focused `TextField` state, and deterministic `TiledRasterizer.blamePixel(x:y:)`.
+  - **Empirical Release measurements (`serena-fw-bench`, Apple Silicon macOS):**
+    - `B1_5k` (25,051 live nodes) `phys_footprint`: **`490.0 MiB` -> `195.95 MiB`** (**-60.0% / -294 MiB**, 2.5× lower).
+    - `B3_1m` (1,000,000 variable-height rows) jump p50: **`0.993 ms` -> `0.691 ms`** (**-30.4% faster**) at `86.5 MiB` RSS.
+    - `B6` (cold Metal first frame, 64 cards @ 2×) warm `MTLBinaryArchive`: **`40.1 ms` -> `36.9 ms`** (runtime MSL compilation without Xcode MetalToolchain; precompiled `.metallib` supported via `scripts/compile-metallib.sh`).
+- **Phase 39 (Phase B — Native OS Shell Leaves & Guaranteed Complex-Script Typography):**
+  - Added native file open/save/folder dialogs (`.fileImporter`/`.fileExporter`), native application menu bar & OS context menus (`.commands` / `CommandMenu`), file & text drag-out, actionable OS notifications with inline reply (with safe unbundled-CLI guard), window frame autosave & native fullscreen, scheme-safe `openURL`/`openPath`/`revealInFileManager`, and OS Keychain (`SecureCredentialStore`).
+  - Added `hb_font_set_variations` variable-font HarfBuzz shaping, a pure-Swift OpenType `GSUB` + `GPOS` + `GDEF` shaping engine with UAX #9 Arabic contextual joining (`isol`/`init`/`medi`/`fina` + Lam-Alef) and UAX #29 grapheme/word/script segmentation (removing dependency on `libharfbuzz` for ligatures, GPOS kerning, marks, and Arabic on stock macOS/Windows), and CoreGraphics-matched `FontSmoothingMode` stem darkening + 5-tap FIR `LCDSubpixelFilter`.
+- **Phase 40 (Phase C — Rich Image Codecs, HDR/EDR Metal, Security, Spellcheck, 56-Language Highlighter, Widgets, & `SerenaI18n`):**
+  - Added progressive JPEG (`SOF2`), lossy WebP (`VP8` + `VP8X`/`ALPH`), animated GIF & APNG (`AnimatedImage`), ICC v2/v4 + Display P3/BT.2020 gamut conversion, and HDR/EDR `CAMetalLayer` (`.rgba16Float`, `kCGColorSpaceExtendedLinearSRGB`, `CAEDRMetadata`, EDR headroom queries).
+  - Added zeroized `SecretString` + `InputBudget`, cross-platform `SpellChecker` (`NSSpellChecker` / `libhunspell` / Damerau-Levenshtein), a 56-case incremental line-state `CodeTokenizer` with `StepBudget`, pure-Swift developer widgets (`DatePicker`, `TimeField`, `ColorPicker`, `Combobox`, `NumberField`, `RangeSlider`, `ShortcutRecorder`, `LineChart`/`BarChart`/`AreaChart`/`Sparkline`, `ZoomPanView`, `DockWorkspace`), and zero-alloc CLDR `SerenaI18n` (`@Environment(\.i18n)`).
+- **Phase 41 (Phase D — Diagnostics, Visual DevTools, Streaming `SerenaMermaid`, `SerenaMedia`, & Mobile/Web Hosts):**
+  - Added `ProductionDiagnosticsRecorder` (64-bucket `RollingFrameHistogram`, bounded Codable incident ring, `onIdle` hooks, `0` steady-state allocs) + `PerfHUDOverlay` in `SerenaPerf`, and visual `KnobsHUDOverlay` (`⌃⌥⌘K`, search, presets, undo/redo, element picker) in `SerenaInspector`.
+  - Added pure-Swift streaming `SerenaMermaid` supporting 10 diagram types integrated directly into `MarkdownView` (` ```mermaid ` blocks), `SerenaMedia` (WAV/AIFF, macOS `AVFoundation` C leaf, zero-alloc 16-band `AudioSpectrumAnalyzer` -> `LiveBars`, `MediaPlayer`, `AudioRecorder`, `DuplexVoiceSession`, `ThumbnailGenerator`, `VideoPlayerView`), and portable `MobileHostAdapter` (`iOS`/`Android`) + `WebHostAdapter` (`Wasm32`).

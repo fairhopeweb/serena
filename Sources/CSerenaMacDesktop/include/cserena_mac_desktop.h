@@ -509,6 +509,38 @@ size_t serena_mac_spell_guesses_utf8(
     size_t out_buf_cap
 );
 
+/* MARK: - Hardware Media Probe, Video Frame Extraction, & Audio PCM Decode (AVFoundation) */
+
+typedef struct SerenaMacMediaInfo {
+  double duration_seconds;
+  uint32_t video_width, video_height;
+  float video_fps;
+  uint8_t has_video, has_audio;
+} SerenaMacMediaInfo;
+
+typedef struct SerenaMacVideoFrame {
+  uint32_t width, height;
+  double timestamp_seconds;
+  uint8_t *rgba_bytes;
+  size_t byte_len;
+} SerenaMacVideoFrame;
+
+typedef struct SerenaMacAudioBuffer {
+  uint32_t sample_rate, channels;
+  float *samples;
+  size_t sample_count;
+} SerenaMacAudioBuffer;
+
+uint8_t serena_mac_media_is_available(void);
+uint8_t serena_mac_media_probe_file(const char *path, SerenaMacMediaInfo *out_info);
+uint8_t serena_mac_media_extract_video_frame_rgba(
+    const char *path, double time_seconds, uint32_t max_w, uint32_t max_h,
+    SerenaMacVideoFrame *out_frame);
+void serena_mac_media_free_video_frame(SerenaMacVideoFrame *frame);
+uint8_t serena_mac_media_decode_audio_pcm(
+    const char *path, uint32_t target_rate, uint32_t target_ch, SerenaMacAudioBuffer *out_buf);
+void serena_mac_media_free_audio_buffer(SerenaMacAudioBuffer *buf);
+
 #ifdef __cplusplus
 }
 #endif

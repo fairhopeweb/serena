@@ -1,6 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaLayout
+private import SerenaMermaid
 internal import SerenaRuntime
 private import SerenaText
 public import SerenaUI
@@ -85,6 +86,13 @@ public struct MarkdownView: View {
         .id("\(prefix).p.\(index)")
 
     case .codeBlock(let language, let code):
+      if language?.trimmingASCIIWhitespace().lowercasedASCII() == "mermaid" {
+        let diagram = MermaidParser.parse(code)
+        if !diagram.isEmpty {
+          return MermaidDiagramView(diagram: diagram)
+            .id("\(prefix).mermaid.\(index)")
+        }
+      }
       let lang = CodeLanguage.fromInfoString(language)
       return CodeView(
         code,

@@ -499,3 +499,37 @@ size_t serena_mac_spell_guesses_utf8(
   (void)out_buf; (void)out_buf_cap;
   return 0u;
 }
+
+/* MARK: - Hardware Media Stubs */
+
+uint8_t serena_mac_media_is_available(void) { return 0u; }
+
+uint8_t serena_mac_media_probe_file(const char *path, SerenaMacMediaInfo *out_info) {
+  (void)path;
+  if (out_info) memset(out_info, 0, sizeof(*out_info));
+  return 0u;
+}
+
+uint8_t serena_mac_media_extract_video_frame_rgba(
+    const char *path, double time_seconds, uint32_t max_width, uint32_t max_height,
+    SerenaMacVideoFrame *out_frame) {
+  (void)path; (void)time_seconds; (void)max_width; (void)max_height;
+  if (out_frame) memset(out_frame, 0, sizeof(*out_frame));
+  return 0u;
+}
+
+void serena_mac_media_free_video_frame(SerenaMacVideoFrame *frame) {
+  if (frame) memset(frame, 0, sizeof(*frame));
+}
+
+uint8_t serena_mac_media_decode_audio_pcm(
+    const char *path, uint32_t target_sample_rate, uint32_t target_channels,
+    SerenaMacAudioBuffer *out_buf) {
+  (void)path; (void)target_sample_rate; (void)target_channels;
+  if (out_buf) memset(out_buf, 0, sizeof(*out_buf));
+  return 0u;
+}
+
+void serena_mac_media_free_audio_buffer(SerenaMacAudioBuffer *buf) {
+  if (buf) memset(buf, 0, sizeof(*buf));
+}

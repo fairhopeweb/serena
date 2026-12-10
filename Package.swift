@@ -28,6 +28,7 @@ let cSerenaMacDesktopObjCSources: [String] = [
   "serena_mac_shell.m",
   "serena_mac_dialogs_menus.m",
   "serena_mac_hdr_spell.m",
+  "serena_mac_media.m",
 ]
 
 #if os(macOS)
@@ -75,6 +76,8 @@ let package = Package(
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
     .library(name: "SerenaKit", targets: ["SerenaKit"]),
     .library(name: "SerenaI18n", targets: ["SerenaI18n"]),
+    .library(name: "SerenaMedia", targets: ["SerenaMedia"]),
+    .library(name: "SerenaMermaid", targets: ["SerenaMermaid"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
@@ -378,8 +381,10 @@ let package = Package(
       publicHeadersPath: "include",
       linkerSettings: [
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
+        .linkedFramework("AVFoundation", .when(platforms: [.macOS])),
         .linkedFramework("Carbon", .when(platforms: [.macOS])),
         .linkedFramework("CoreGraphics", .when(platforms: [.macOS])),
+        .linkedFramework("CoreMedia", .when(platforms: [.macOS])),
         .linkedFramework("CoreVideo", .when(platforms: [.macOS])),
         .linkedFramework("Foundation", .when(platforms: [.macOS])),
         .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
@@ -442,10 +447,30 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
+      name: "SerenaMermaid",
+      dependencies: ["SerenaCore", "SerenaUI"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaMedia",
+      dependencies: [
+        "SerenaCore",
+        "SerenaRef",
+        "SerenaImage",
+        "SerenaUI",
+        .target(
+          name: "CSerenaMacDesktop",
+          condition: .when(platforms: [.macOS])
+        ),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
       name: "SerenaKit",
       dependencies: [
         "SerenaCore",
         "SerenaI18n",
+        "SerenaMermaid",
         "SerenaLayout",
         "SerenaMotion",
         "SerenaRender",
@@ -539,6 +564,8 @@ let package = Package(
       dependencies: [
         "SerenaCore",
         "SerenaI18n",
+        "SerenaMedia",
+        "SerenaMermaid",
         "SerenaMotion",
         "SerenaLayout",
         "SerenaRender",
@@ -668,6 +695,10 @@ let package = Package(
       ["SerenaHost", "CSDL3", "SerenaGPU", "SerenaRuntime", "SerenaLayout", "SerenaCore"]
     ),
     serenaTestTarget("SerenaI18nTests", ["SerenaI18n", "SerenaCore", "SerenaUI"]),
+    serenaTestTarget("SerenaMermaidTests", ["SerenaMermaid", "SerenaCore", "SerenaUI"]),
+    serenaTestTarget(
+      "SerenaMediaTests", ["SerenaMedia", "SerenaCore", "SerenaRef", "SerenaImage", "SerenaUI"]
+    ),
     serenaTestTarget(
       "SerenaUITests",
       [
