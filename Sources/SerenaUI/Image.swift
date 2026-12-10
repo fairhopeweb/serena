@@ -302,3 +302,163 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
     return copy
   }
 }
+
+// MARK: - Local File & Bundled Resource Image Initializers
+
+/// Decoded image loaded from a local filesystem path paired with its content-addressed `ImageKey`.
+public struct CachedFileImage: Sendable, Equatable {
+  public let key: ImageKey
+  public let framebuffer: RGBA8Framebuffer
+
+  public init(key: ImageKey, framebuffer: RGBA8Framebuffer) {
+    self.key = key
+    self.framebuffer = framebuffer
+  }
+}
+
+/// Resolved bundle resource pairing its filesystem path with its inferred display scale factor.
+public struct ResolvedBundleResource: Sendable, Equatable, Hashable {
+  public let path: String
+  public let scale: Float
+
+  public init(path: String, scale: Float = 1.0) {
+    self.path = path
+    self.scale = scale
+  }
+}
+
+extension Image {
+  private static let emptyFallbackFramebuffer = RGBA8Framebuffer(width: 0, height: 0)
+  private static let emptyFallbackKey = ImageKey(lo: 0, hi: 0, targetWidth: 0, targetHeight: 0)
+
+  /// Loads an image (PNG, JPEG, WebP, GIF, or SVG) from a local filesystem path through the
+  /// bounded thread-safe `ImageFileCache`.
+  ///
+  /// Missing, non-regular, NUL-containing, oversized (> 32 MiB by default), or corrupt files
+  /// degrade safely to an empty fallback image without crashing.
+  public init(
+    filePath: String,
+    targetSize: (width: Int, height: Int)? = nil,
+    contentMode: ImageContentMode = .fit,
+    tint: Color? = nil,
+    nearest: Bool = false,
+    scale: Float = 1.0,
+    cache: ImageFileCache = .shared,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) {
+    if let cached = cache.load(filePath: filePath, targetSize: targetSize) {
+      self.init(
+        framebuffer: cached.framebuffer,
+        key: cached.key,
+        contentMode: contentMode,
+        tint: tint,
+        nearest: nearest,
+        fileID: fileID,
+        line: line,
+        column: column
+      )
+      let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
+      if safeScale != 1.0 {
+        let displayW = Float(cached.framebuffer.width) / safeScale
+        let displayH = Float(cached.framebuffer.height) / safeScale
+        if displayW.isFinite && displayW > 0 && displayH.isFinite && displayH > 0 {
+          self.intrinsicDisplaySize = SIMD2(displayW, displayH)
+        }
+      }
+      return
+    }
+    self.init(
+      framebuffer: Self.emptyFallbackFramebuffer,
+      key: Self.emptyFallbackKey,
+      contentMode: contentMode,
+      tint: tint,
+      nearest: nearest,
+      fileID: fileID,
+      line: line,
+      column: column
+    )
+  }
+
+  /// Loads a named image resource from a cross-platform `ResourceBundleRef`, probing supported
+  /// image extensions (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`) and preferring `@2x`
+  /// HiDPI variants when present.
+  public init(
+    named name: String,
+    in bundle: ResourceBundleRef,
+    subdirectory: String? = nil,
+    targetSize: (width: Int, height: Int)? = nil,
+    contentMode: ImageContentMode = .fit,
+    tint: Color? = nil,
+    nearest: Bool = false,
+    preferHiDPI: Bool = true,
+    cache: ImageFileCache = .shared,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) {
+    if let resolved = BundleLocator.resolveResource(
+      named: name,
+      inBundleDirectory: bundle.directoryPath,
+      subdirectory: subdirectory,
+      preferHiDPI: preferHiDPI
+    ) {
+      self.init(
+        filePath: resolved.path,
+        targetSize: targetSize,
+        contentMode: contentMode,
+        tint: tint,
+        nearest: nearest,
+        scale: resolved.scale,
+        cache: cache,
+        fileID: fileID,
+        line: line,
+        column: column
+      )
+      return
+    }
+    self.init(
+      framebuffer: Self.emptyFallbackFramebuffer,
+      key: Self.emptyFallbackKey,
+      contentMode: contentMode,
+      tint: tint,
+      nearest: nearest,
+      fileID: fileID,
+      line: line,
+      column: column
+    )
+  }
+
+  /// Loads a named image resource from a bundle or resource directory path, supporting direct
+  /// directories, SwiftPM `.bundle`/`.resources`, packaged macOS `.app`, and Linux AppDir layouts.
+  public init(
+    named name: String,
+    in directory: String,
+    subdirectory: String? = nil,
+    targetSize: (width: Int, height: Int)? = nil,
+    contentMode: ImageContentMode = .fit,
+    tint: Color? = nil,
+    nearest: Bool = false,
+    preferHiDPI: Bool = true,
+    cache: ImageFileCache = .shared,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column
+  ) {
+    self.init(
+      named: name,
+      in: ResourceBundleRef.directory(directory),
+      subdirectory: subdirectory,
+      targetSize: targetSize,
+      contentMode: contentMode,
+      tint: tint,
+      nearest: nearest,
+      preferHiDPI: preferHiDPI,
+      cache: cache,
+      fileID: fileID,
+      line: line,
+      column: column
+    )
+  }
+}

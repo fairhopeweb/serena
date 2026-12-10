@@ -35,7 +35,10 @@ public struct InitCLIOptions: ParsableArguments, Sendable {
 
   @Option(
     name: .customLong("serena-version"),
-    help: ArgumentHelp("Serena dependency floor (default: 0.2.0).", valueName: "semver")
+    help: ArgumentHelp(
+      "Pin Serena dependency to a semver floor (default: branch 'main').",
+      valueName: "semver"
+    )
   )
   public var serenaVersion: String?
 
@@ -86,7 +89,7 @@ public struct InitCLIOptions: ParsableArguments, Sendable {
     } else {
       resolvedTemplate = .counter
     }
-    let resolvedVersion = try Self.nonEmpty(serenaVersion, flag: "--serena-version") ?? "0.2.0"
+    let resolvedVersion = try Self.nonEmpty(serenaVersion, flag: "--serena-version")
     let resolvedSerenaPath = try Self.nonEmpty(serenaPath, flag: "--serena-path")
 
     let options = InitOptions(
@@ -119,7 +122,7 @@ public struct InitOptions: Sendable, Equatable {
   public var name: String
   public var outputDirectory: String
   public var template: InitTemplate
-  public var serenaVersion: String
+  public var serenaVersion: String?
   public var serenaPath: String?
   public var overwrite: Bool
   public var showHelp: Bool
@@ -128,7 +131,7 @@ public struct InitOptions: Sendable, Equatable {
     name: String,
     outputDirectory: String? = nil,
     template: InitTemplate = .counter,
-    serenaVersion: String = "0.2.0",
+    serenaVersion: String? = nil,
     serenaPath: String? = nil,
     overwrite: Bool = false,
     showHelp: Bool = false
@@ -156,11 +159,13 @@ public struct InitOptions: Sendable, Equatable {
     return try parsed.toInitOptions()
   }
 
-  /// Validates project identifier, destination directory, Serena version, and optional local path.
+  /// Validates project identifier, destination directory, optional Serena version, and local path.
   public func validate() throws(PackageError) {
     try Self.validatePackageName(name)
     try PackageOptions.validateFilePath(outputDirectory, field: "output directory")
-    try PackageOptions.validateVersion(serenaVersion, field: "serena version")
+    if let serenaVersion {
+      try PackageOptions.validateVersion(serenaVersion, field: "serena version")
+    }
     if let serenaPath {
       try PackageOptions.validateFilePath(serenaPath, field: "serena path")
     }
@@ -280,6 +285,7 @@ public struct ScaffoldResult: Sendable, Equatable {
 public struct ProjectScaffolder: Sendable {
   public static let defaultSerenaRepositoryURL: String =
     "https://github.com/vercel-labs/serena.git"
+  public static let defaultSerenaBranch: String = "main"
 
   public init() {}
 

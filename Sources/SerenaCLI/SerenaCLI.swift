@@ -16,6 +16,7 @@ struct SerenaRootCommand: AsyncParsableCommand {
       InitCommand.self,
       DevCommand.self,
       MCPCommand.self,
+      VersionCommand.self,
     ],
     defaultSubcommand: PackageCommand.self
   )
@@ -101,6 +102,9 @@ struct PackageCommand: AsyncParsableCommand {
     let signLabel = result.signed ? "signed" : "unsigned"
     let verifyLabel = result.verified ? "verified" : "skipped"
     print("  Checks:   audit=\(auditLabel), sign=\(signLabel), verify=\(verifyLabel)")
+    for warning in result.warnings {
+      print("  Warning:  \(warning)")
+    }
   }
 
   private static func formatByteSize(_ bytes: Int64) -> String {
@@ -266,5 +270,21 @@ struct MCPCommand: AsyncParsableCommand {
         throw ExitCode.failure
       }
     }
+  }
+}
+
+/// Prints the installed `serena` CLI version string.
+struct VersionCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "version",
+    abstract: "Print the serena CLI version."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  mutating func run() async throws {
+    _ = try SerenaRootCommand.configureLogging(global: global)
+    print(SerenaCLIInfo.version)
   }
 }

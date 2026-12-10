@@ -324,7 +324,7 @@ struct AppPackagerEndToEndTests {
     )
     let result = try await AppPackager.package(options)
     #expect(result.format == .portableWin)
-    #expect(result.artifactPath == "\(outDir)/DemoWin-windows-x86_64")
+    #expect(result.artifactPath == "\(outDir)/DemoWin-windows-\(AppPackager.windowsArchLabel)")
     #expect(result.binarySizeBytes == 4)
     #expect(result.copiedResourceBundles == ["SampleAssets.bundle"])
     #expect(!result.signed)

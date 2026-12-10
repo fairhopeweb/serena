@@ -22,6 +22,15 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
   public var prebuiltBinaryPath: String?
 
   @Option(
+    name: .customLong("manifest"),
+    help: ArgumentHelp(
+      "Path to serena.json app manifest (default: auto-discover <package-path>/serena.json).",
+      valueName: "path"
+    )
+  )
+  public var manifestPath: String?
+
+  @Option(
     name: .customLong("format"),
     help: ArgumentHelp(
       "Distribution format: single-binary | app | dmg | tarball | appimage | portable-win.",
@@ -47,15 +56,37 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
 
   @Flag(
     name: .customLong("static-swift-stdlib"),
+    inversion: .prefixedNo,
+    exclusivity: .chooseLast,
     help: "Pass --static-swift-stdlib on Linux release builds."
   )
-  public var staticSwiftStdlib: Bool = false
+  public var staticSwiftStdlib: Bool?
 
   @Flag(
     name: .customLong("gui-subsystem"),
+    inversion: .prefixedNo,
+    exclusivity: .chooseLast,
     help: "Link Windows /SUBSYSTEM:WINDOWS without console window."
   )
-  public var guiSubsystem: Bool = false
+  public var guiSubsystem: Bool?
+
+  @Option(
+    name: .customLong("traits"),
+    parsing: .singleValue,
+    help: ArgumentHelp(
+      "Comma-separated SwiftPM package traits to enable (repeatable).",
+      valueName: "list"
+    )
+  )
+  public var traits: [String] = []
+
+  @Flag(
+    name: .customLong("disable-default-traits"),
+    inversion: .prefixedNo,
+    exclusivity: .chooseLast,
+    help: "Pass --disable-default-traits to SwiftPM release builds."
+  )
+  public var disableDefaultTraits: Bool?
 
   @Option(
     name: .customLong("bundle-id"),
@@ -132,7 +163,8 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
 
   public init() {}
 
-  /// Validates and converts these parsed flags into a `PackageOptions` value.
+  /// Validates and converts these parsed flags into a `PackageOptions` value, merging `serena.json`
+  /// when `--manifest` is supplied or `<package-path>/serena.json` exists.
   public func toPackageOptions() throws(PackageError) -> PackageOptions {
     var options = PackageOptions()
     options.product = try Self.nonEmpty(product, flag: "--product")
@@ -149,19 +181,32 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
       options.packagePath = rawPackagePath
     }
     options.prebuiltBinaryPath = try Self.nonEmpty(prebuiltBinaryPath, flag: "--binary")
+    options.manifestPath = try Self.nonEmpty(manifestPath, flag: "--manifest")
     options.bundleIdentifier = try Self.nonEmpty(bundleIdentifier, flag: "--bundle-id")
     options.displayName = try Self.nonEmpty(displayName, flag: "--display-name")
     if let rawVersion = try Self.nonEmpty(version, flag: "--version") {
       options.version = rawVersion
+      options.explicitOverrides.insert(.version)
     }
     if let rawBuild = try Self.nonEmpty(buildNumber, flag: "--build") {
       options.buildNumber = rawBuild
+      options.explicitOverrides.insert(.buildNumber)
     }
     options.iconPath = try Self.nonEmpty(iconPath, flag: "--icon")
     options.strip = strip
     options.universal = universal
-    options.staticSwiftStdlib = staticSwiftStdlib
-    options.guiSubsystem = guiSubsystem
+    if let staticSwiftStdlib {
+      options.staticSwiftStdlib = staticSwiftStdlib
+    }
+    if let guiSubsystem {
+      options.guiSubsystem = guiSubsystem
+    }
+    if !traits.isEmpty {
+      options.traits = try PackageOptions.parseTraitsList(traits)
+    }
+    if let disableDefaultTraits {
+      options.disableDefaultTraits = disableDefaultTraits
+    }
     if let rawSign = try Self.nonEmpty(sign, flag: "--sign") {
       options.sign = PackageOptions.parseSignMode(rawSign)
     }
@@ -169,6 +214,8 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
     options.notarizeProfile = try Self.nonEmpty(notarizeProfile, flag: "--notarize-profile")
     options.verify = verify
     options.dryRun = dryRun
+    try options.validate()
+    options = try options.resolvingManifest()
     try options.validate()
     return options
   }
@@ -218,11 +265,17 @@ extension PackageOptions {
     if let prebuiltBinaryPath {
       try Self.validateFilePath(prebuiltBinaryPath, field: "prebuilt binary")
     }
+    if let manifestPath {
+      try Self.validateFilePath(manifestPath, field: "manifest")
+    }
     if let iconPath {
       try Self.validateFilePath(iconPath, field: "icon")
     }
     if let entitlementsPath {
       try Self.validateFilePath(entitlementsPath, field: "entitlements")
+    }
+    for trait in traits {
+      try Self.validateTraitName(trait)
     }
     if let notarizeProfile {
       try Self.validateSafeToken(notarizeProfile, field: "notarize profile")
@@ -230,6 +283,72 @@ extension PackageOptions {
     if case .identity(let identity) = sign {
       try Self.validateSafeToken(identity, field: "signing identity")
     }
+  }
+
+  /// Parses one or more comma-separated `--traits` option values into a deduplicated list.
+  public static func parseTraitsList(_ rawValues: [String]) throws(PackageError) -> [String] {
+    var result: [String] = []
+    var seen: Set<String> = []
+    for raw in rawValues {
+      guard !raw.isEmpty else {
+        throw .emptyValue(flag: "--traits")
+      }
+      for piece in raw.split(separator: ",", omittingEmptySubsequences: false) {
+        let trait = String(piece).trimmingASCIIWhitespace()
+        guard !trait.isEmpty else {
+          throw .invalidConfiguration("Empty trait name in --traits '\(raw)'")
+        }
+        try Self.validateTraitName(trait)
+        if seen.insert(trait).inserted {
+          result.append(trait)
+        }
+      }
+    }
+    return result
+  }
+
+  /// Validates a SwiftPM trait identifier against empty values, leading `-`, and unsafe characters.
+  public static func validateTraitName(_ name: String) throws(PackageError) {
+    let trimmed = name.trimmingASCIIWhitespace()
+    guard !trimmed.isEmpty, trimmed == name else {
+      throw .unsafeIdentifier(
+        field: "trait name",
+        value: name,
+        reason: "must not be empty or contain surrounding whitespace"
+      )
+    }
+    if name.hasPrefix("-") {
+      throw .unsafeIdentifier(field: "trait name", value: name, reason: "must not begin with '-'")
+    }
+    for byte in name.utf8 {
+      let isAlphaNum =
+        (byte >= 0x30 && byte <= 0x39)
+        || (byte >= 0x41 && byte <= 0x5A)
+        || (byte >= 0x61 && byte <= 0x7A)
+      let isAllowed = isAlphaNum || byte == 0x5F || byte == 0x2D || byte == 0x2E
+      guard isAllowed else {
+        throw .unsafeIdentifier(
+          field: "trait name",
+          value: name,
+          reason: "contains disallowed characters (expected ASCII letters, digits, '_', '-', '.')"
+        )
+      }
+    }
+  }
+
+  /// Formats SwiftPM `--disable-default-traits` and `--traits` CLI arguments for `swift build`.
+  internal static func swiftBuildTraitArguments(
+    traits: [String],
+    disableDefaultTraits: Bool
+  ) -> [String] {
+    var args: [String] = []
+    if disableDefaultTraits {
+      args.append("--disable-default-traits")
+    }
+    if !traits.isEmpty {
+      args.append(contentsOf: ["--traits", traits.joined(separator: ",")])
+    }
+    return args
   }
 
   /// Validates a bundle, display, or product name against empty strings, surrounding whitespace,

@@ -13,6 +13,7 @@ public struct PackageResult: Sendable, Equatable {
   public let signed: Bool
   public let verified: Bool
   public let dryRunPlan: [String]
+  public let warnings: [String]
 
   public init(
     productName: String,
@@ -24,7 +25,8 @@ public struct PackageResult: Sendable, Equatable {
     auditReport: DynamicDependencyAuditReport? = nil,
     signed: Bool = false,
     verified: Bool = false,
-    dryRunPlan: [String] = []
+    dryRunPlan: [String] = [],
+    warnings: [String] = []
   ) {
     self.productName = productName
     self.format = format
@@ -36,6 +38,7 @@ public struct PackageResult: Sendable, Equatable {
     self.signed = signed
     self.verified = verified
     self.dryRunPlan = dryRunPlan
+    self.warnings = warnings
   }
 }
 
@@ -60,19 +63,21 @@ public struct AppPackager: Sendable {
     _ options: PackageOptions
   ) async throws(PackageError) -> PackageResult {
     try options.validate()
-    let context = try await Self.resolveContext(for: options)
+    let effectiveOptions = try options.resolvingManifest()
+    try effectiveOptions.validate()
+    let context = try await Self.resolveContext(for: effectiveOptions)
 
-    if options.dryRun {
+    if effectiveOptions.dryRun {
       let plan = Self.buildDryRunPlan(for: context)
       return PackageResult(
         productName: context.productName,
-        format: options.format,
+        format: effectiveOptions.format,
         artifactPath: context.artifactPath,
         dryRunPlan: plan
       )
     }
 
-    try Self.validateHostCompatibility(for: options)
+    try Self.validateHostCompatibility(for: effectiveOptions)
     let acquired = try await Self.acquireBinary(for: context)
     defer {
       for tempPath in acquired.cleanupPaths {
@@ -163,14 +168,6 @@ extension AppPackager {
     #endif
   }
 
-  internal static var hostArchLabel: String {
-    #if arch(arm64)
-      return "aarch64"
-    #else
-      return "x86_64"
-    #endif
-  }
-
   internal static func resolveContext(
     for options: PackageOptions
   ) async throws(PackageError) -> ResolvedPackageContext {
@@ -224,35 +221,6 @@ extension AppPackager {
     let detected = executables[0]
     try PackageOptions.validateSafeName(detected, field: "product name")
     return detected
-  }
-
-  private static func resolveArtifactPath(
-    format: PackageFormat,
-    outputDirectory: String,
-    productName: String,
-    displayName: String
-  ) -> String {
-    let filename: String
-    switch format {
-    case .singleBinary:
-      #if os(Windows)
-        filename =
-          productName.lowercased().hasSuffix(".exe") ? productName : "\(productName).exe"
-      #else
-        filename = productName
-      #endif
-    case .app:
-      filename = "\(displayName).app"
-    case .dmg:
-      filename = "\(displayName).dmg"
-    case .tarball:
-      filename = "\(displayName)-linux-\(Self.hostArchLabel).tar.gz"
-    case .appImage:
-      filename = "\(displayName)-\(Self.hostArchLabel).AppImage"
-    case .portableWin:
-      filename = "\(displayName)-windows-x86_64"
-    }
-    return PackageFileSystem.joinPath(outputDirectory, filename)
   }
 
   private static func validateHostCompatibility(
@@ -319,18 +287,22 @@ extension AppPackager {
     return try await Self.buildSingleArchBinary(context: context)
   }
 
-  private static func buildSingleArchBinary(
-    context: ResolvedPackageContext
-  ) async throws(PackageError) -> AcquiredBinary {
+  internal static func releaseBuildArguments(
+    for context: ResolvedPackageContext,
+    triple: String? = nil
+  ) -> (buildArgs: [String], showPathArgs: [String]) {
     let options = context.options
+    let traitArgs = PackageOptions.swiftBuildTraitArguments(
+      traits: options.traits,
+      disableDefaultTraits: options.disableDefaultTraits
+    )
+
     var buildArgs = [
       "build",
       "--package-path",
       options.packagePath,
       "-c",
       "release",
-      "--product",
-      context.productName,
     ]
     var showPathArgs = [
       "build",
@@ -339,20 +311,37 @@ extension AppPackager {
       "-c",
       "release",
     ]
-    #if os(Linux)
-      if options.staticSwiftStdlib {
-        buildArgs.append("--static-swift-stdlib")
-        showPathArgs.append("--static-swift-stdlib")
-      }
-    #elseif os(Windows)
-      if options.guiSubsystem {
-        buildArgs.append(contentsOf: [
-          "-Xlinker", "/SUBSYSTEM:WINDOWS",
-          "-Xlinker", "/ENTRY:mainCRTStartup",
-        ])
-      }
-    #endif
+    if let triple {
+      buildArgs.append(contentsOf: ["--triple", triple])
+      showPathArgs.append(contentsOf: ["--triple", triple])
+    }
+    buildArgs.append(contentsOf: traitArgs)
+    showPathArgs.append(contentsOf: traitArgs)
+    buildArgs.append(contentsOf: ["--product", context.productName])
+
+    if triple == nil {
+      #if os(Linux)
+        if options.staticSwiftStdlib {
+          buildArgs.append("--static-swift-stdlib")
+          showPathArgs.append("--static-swift-stdlib")
+        }
+      #elseif os(Windows)
+        if options.guiSubsystem {
+          buildArgs.append(contentsOf: [
+            "-Xlinker", "/SUBSYSTEM:WINDOWS",
+            "-Xlinker", "/ENTRY:mainCRTStartup",
+          ])
+        }
+      #endif
+    }
     showPathArgs.append("--show-bin-path")
+    return (buildArgs, showPathArgs)
+  }
+
+  private static func buildSingleArchBinary(
+    context: ResolvedPackageContext
+  ) async throws(PackageError) -> AcquiredBinary {
+    let (buildArgs, showPathArgs) = Self.releaseBuildArguments(for: context)
 
     _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
     let binPathOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
@@ -387,29 +376,9 @@ extension AppPackager {
     var primaryBinDir = ""
 
     for triple in triples {
-      let buildArgs = [
-        "build",
-        "--package-path",
-        options.packagePath,
-        "-c",
-        "release",
-        "--triple",
-        triple,
-        "--product",
-        context.productName,
-      ]
+      let (buildArgs, showPathArgs) = Self.releaseBuildArguments(for: context, triple: triple)
       _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
 
-      let showPathArgs = [
-        "build",
-        "--package-path",
-        options.packagePath,
-        "-c",
-        "release",
-        "--triple",
-        triple,
-        "--show-bin-path",
-      ]
       let binOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
       let binDir = binOut.stdout.trimmingASCIIWhitespace()
       if primaryBinDir.isEmpty {

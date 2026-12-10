@@ -3,6 +3,12 @@ private import SerenaInspector
 private import SystemPackage
 private import _NIOFileSystem
 
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 /// `ArgumentParser` option group for `serena dev`.
 public struct DevCLIOptions: ParsableArguments, Sendable {
   @Option(
@@ -33,7 +39,7 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
   @Option(
     name: .customLong("inspector-sock"),
     help: ArgumentHelp(
-      "Unix socket path (default: <tmp>/serena-dev-<pid>.sock).",
+      "Unix socket path (default: <package-path>/.serena/dev.sock).",
       valueName: "path"
     )
   )
@@ -47,6 +53,22 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
     )
   )
   public var pollIntervalMs: String?
+
+  @Option(
+    name: .customLong("traits"),
+    parsing: .singleValue,
+    help: ArgumentHelp(
+      "Comma-separated SwiftPM package traits to enable (repeatable).",
+      valueName: "list"
+    )
+  )
+  public var traits: [String] = []
+
+  @Flag(
+    name: .customLong("disable-default-traits"),
+    help: "Pass --disable-default-traits to SwiftPM debug builds."
+  )
+  public var disableDefaultTraits: Bool = false
 
   @Flag(
     name: .customLong("once"),
@@ -70,35 +92,45 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
 
   /// Validates and converts these parsed flags into a `DevOptions` value.
   public func toDevOptions() throws(PackageError) -> DevOptions {
-    var options = DevOptions()
-    options.product = try Self.nonEmpty(product, flag: "--product")
-    if let rawPackage = try Self.nonEmpty(packagePath, flag: "--package-path") {
-      options.packagePath = rawPackage
-    }
+    let resolvedProduct = try Self.nonEmpty(product, flag: "--product")
+    let resolvedPackage = try Self.nonEmpty(packagePath, flag: "--package-path") ?? "."
+    var resolvedWatch = ["Sources"]
     if !watchPaths.isEmpty {
-      var validatedWatch: [String] = []
-      validatedWatch.reserveCapacity(watchPaths.count)
+      resolvedWatch = []
+      resolvedWatch.reserveCapacity(watchPaths.count)
       for path in watchPaths {
         guard !path.isEmpty else {
           throw .emptyValue(flag: "--watch")
         }
-        validatedWatch.append(path)
+        resolvedWatch.append(path)
       }
-      options.watchPaths = validatedWatch
     }
-    options.tokensPath = try Self.nonEmpty(tokensPath, flag: "--tokens")
-    if let rawSocket = try Self.nonEmpty(inspectorSocketPath, flag: "--inspector-sock") {
-      options.inspectorSocketPath = rawSocket
-    }
+    let resolvedTokens = try Self.nonEmpty(tokensPath, flag: "--tokens")
+    let resolvedSocket = try Self.nonEmpty(inspectorSocketPath, flag: "--inspector-sock")
+    let resolvedPoll: Int
     if let rawPoll = try Self.nonEmpty(pollIntervalMs, flag: "--poll-ms") {
       guard let parsed = Int(rawPoll) else {
         throw .invalidConfiguration("Invalid --poll-ms '\(rawPoll)'; expected an integer")
       }
-      options.pollIntervalMs = DevOptions.clampPollInterval(parsed)
+      resolvedPoll = DevOptions.clampPollInterval(parsed)
+    } else {
+      resolvedPoll = DevOptions.defaultPollIntervalMs
     }
-    options.passThroughArguments = passThroughArguments
-    options.once = once
-    options.dryRun = dryRun
+    let resolvedTraits = traits.isEmpty ? [] : try PackageOptions.parseTraitsList(traits)
+
+    let options = DevOptions(
+      product: resolvedProduct,
+      packagePath: resolvedPackage,
+      watchPaths: resolvedWatch,
+      tokensPath: resolvedTokens,
+      inspectorSocketPath: resolvedSocket,
+      pollIntervalMs: resolvedPoll,
+      traits: resolvedTraits,
+      disableDefaultTraits: disableDefaultTraits,
+      passThroughArguments: passThroughArguments,
+      once: once,
+      dryRun: dryRun
+    )
     try options.validate()
     return options
   }
@@ -120,6 +152,7 @@ public struct DevOptions: Sendable, Equatable {
   public static let minPollIntervalMs: Int = 50
   public static let maxPollIntervalMs: Int = 5_000
   public static let defaultPollIntervalMs: Int = 250
+  public static let maxUnixSocketPathBytes: Int = 100
 
   public var product: String?
   public var packagePath: String
@@ -127,6 +160,8 @@ public struct DevOptions: Sendable, Equatable {
   public var tokensPath: String?
   public var inspectorSocketPath: String
   public var pollIntervalMs: Int
+  public var traits: [String]
+  public var disableDefaultTraits: Bool
   public var passThroughArguments: [String]
   public var once: Bool
   public var dryRun: Bool
@@ -139,6 +174,8 @@ public struct DevOptions: Sendable, Equatable {
     tokensPath: String? = nil,
     inspectorSocketPath: String? = nil,
     pollIntervalMs: Int = defaultPollIntervalMs,
+    traits: [String] = [],
+    disableDefaultTraits: Bool = false,
     passThroughArguments: [String] = [],
     once: Bool = false,
     dryRun: Bool = false,
@@ -148,20 +185,61 @@ public struct DevOptions: Sendable, Equatable {
     self.packagePath = packagePath
     self.watchPaths = watchPaths.isEmpty ? ["Sources"] : watchPaths
     self.tokensPath = tokensPath
-    self.inspectorSocketPath = inspectorSocketPath ?? Self.defaultInspectorSocketPath()
+    self.inspectorSocketPath =
+      inspectorSocketPath ?? Self.defaultInspectorSocketPath(forPackagePath: packagePath)
     self.pollIntervalMs = Self.clampPollInterval(pollIntervalMs)
+    self.traits = traits
+    self.disableDefaultTraits = disableDefaultTraits
     self.passThroughArguments = passThroughArguments
     self.once = once
     self.dryRun = dryRun
     self.showHelp = showHelp
   }
 
-  /// Returns a process-unique Unix domain socket path for the live dev inspector.
-  public static func defaultInspectorSocketPath() -> String {
-    PackageFileSystem.joinPath(
-      POSIXFileIO.temporaryDirectory,
-      "serena-dev-\(POSIXFileIO.currentProcessID()).sock"
+  /// Returns a workspace-local `<packagePath>/.serena/dev.sock` path (staying inside SwiftPM's
+  /// package sandbox), falling back to `/tmp/serena-dev-<hash>.sock` whenever the Unix socket
+  /// path would exceed 100 UTF-8 bytes.
+  public static func defaultInspectorSocketPath(
+    forPackagePath packagePath: String = "."
+  ) -> String {
+    let normalizedRoot = Self.normalizedPackagePath(packagePath)
+    let candidate = PackageFileSystem.joinPath(
+      PackageFileSystem.joinPath(normalizedRoot, ".serena"),
+      "dev.sock"
     )
+    if candidate.utf8.count <= Self.maxUnixSocketPathBytes {
+      return candidate
+    }
+    let hash = Self.fnv1a64Hex(normalizedRoot)
+    #if os(Windows)
+      return PackageFileSystem.joinPath(
+        POSIXFileIO.temporaryDirectory,
+        "serena-dev-\(hash).sock"
+      )
+    #else
+      return "/tmp/serena-dev-\(hash).sock"
+    #endif
+  }
+
+  internal static func normalizedPackagePath(_ packagePath: String) -> String {
+    let path = URL(fileURLWithPath: packagePath).standardizedFileURL.path
+    if path.count > 1 && path.hasSuffix("/") {
+      return String(path.dropLast())
+    }
+    return path
+  }
+
+  private static func fnv1a64Hex(_ input: String) -> String {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in input.utf8 {
+      hash ^= UInt64(byte)
+      hash &*= 0x0000_0100_0000_01b3
+    }
+    let hex = String(hash, radix: 16, uppercase: false)
+    if hex.count >= 16 {
+      return hex
+    }
+    return String(repeating: "0", count: 16 - hex.count) + hex
   }
 
   /// Clamps `milliseconds` into `50...5000`.
@@ -183,7 +261,7 @@ public struct DevOptions: Sendable, Equatable {
     return try parsed.toDevOptions()
   }
 
-  /// Validates configured identifiers, paths, and poll interval.
+  /// Validates configured identifiers, paths, traits, and poll interval.
   public func validate() throws(PackageError) {
     if let product {
       try PackageOptions.validateSafeName(product, field: "product name")
@@ -197,6 +275,9 @@ public struct DevOptions: Sendable, Equatable {
     }
     if let tokensPath {
       try PackageOptions.validateFilePath(tokensPath, field: "tokens")
+    }
+    for trait in traits {
+      try PackageOptions.validateTraitName(trait)
     }
     try PackageOptions.validateFilePath(inspectorSocketPath, field: "inspector socket")
   }
@@ -226,6 +307,7 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
   public static let ignoredDirectories: Set<String> = [
     ".build",
     ".git",
+    ".serena",
     ".serena-dist",
     ".swiftpm",
   ]

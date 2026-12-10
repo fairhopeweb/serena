@@ -1,3 +1,4 @@
+private import Logging
 private import SerenaCore
 
 extension AppPackager {
@@ -219,7 +220,8 @@ extension AppPackager {
       embeddedLibraries: staged.bundledRuntimeLibs,
       auditReport: auditReport,
       signed: false,
-      verified: verified
+      verified: verified,
+      warnings: staged.warnings
     )
   }
 
@@ -230,6 +232,7 @@ extension AppPackager {
     let binarySizeBytes: Int64
     let copiedBundles: [String]
     let bundledRuntimeLibs: [String]
+    let warnings: [String]
   }
 
   private static func stageLinuxAppDirContents(
@@ -264,12 +267,38 @@ extension AppPackager {
       }
     #endif
 
-    let bundledLibs = try await Self.bundleLinuxSwiftRuntimeIfNeeded(
+    let (bundledLibs, runtimeWarnings) = try await Self.bundleLinuxSwiftRuntimeIfNeeded(
       stagedBinary: stagedBinary,
       usrLib: usrLib,
       staticSwiftStdlib: options.staticSwiftStdlib
     )
 
+    let appRunPath = try Self.writeLinuxAppDirMetadata(
+      appDir: appDir,
+      usrApps: usrApps,
+      usrIcons: usrIcons,
+      context: context
+    )
+
+    let copiedBundles = try Self.copyResourceBundles(resourceBundles, into: usrBin)
+    return StagedLinuxAppDir(
+      appRunPath: appRunPath,
+      binaryPath: stagedBinary,
+      usrLibPath: usrLib,
+      binarySizeBytes: PackageFileSystem.fileSize(at: stagedBinary),
+      copiedBundles: copiedBundles,
+      bundledRuntimeLibs: bundledLibs,
+      warnings: runtimeWarnings
+    )
+  }
+
+  private static func writeLinuxAppDirMetadata(
+    appDir: String,
+    usrApps: String,
+    usrIcons: String,
+    context: ResolvedPackageContext
+  ) throws(PackageError) -> String {
+    let options = context.options
     let appRunPath = PackageFileSystem.joinPath(appDir, "AppRun")
     let appRunScript = PackageArtifacts.renderAppRun(executableName: context.productName)
     try PackageFileSystem.writeUTF8(appRunScript, to: appRunPath)
@@ -280,7 +309,8 @@ extension AppPackager {
       displayName: context.displayName,
       executableName: context.productName,
       iconName: context.bundleIdentifier,
-      bundleIdentifier: context.bundleIdentifier
+      bundleIdentifier: options.manifest?.startupWMClass ?? context.bundleIdentifier,
+      categories: options.manifest?.desktopCategories ?? ["Utility"]
     )
     try PackageFileSystem.writeUTF8(
       desktopContent,
@@ -302,31 +332,22 @@ extension AppPackager {
       pngBytes,
       to: PackageFileSystem.joinPath(usrIcons, iconFileName)
     )
-
-    let copiedBundles = try Self.copyResourceBundles(resourceBundles, into: usrBin)
-    return StagedLinuxAppDir(
-      appRunPath: appRunPath,
-      binaryPath: stagedBinary,
-      usrLibPath: usrLib,
-      binarySizeBytes: PackageFileSystem.fileSize(at: stagedBinary),
-      copiedBundles: copiedBundles,
-      bundledRuntimeLibs: bundledLibs
-    )
+    return appRunPath
   }
 
   private static func bundleLinuxSwiftRuntimeIfNeeded(
     stagedBinary: String,
     usrLib: String,
     staticSwiftStdlib: Bool
-  ) async throws(PackageError) -> [String] {
+  ) async throws(PackageError) -> (copied: [String], warnings: [String]) {
     #if os(Linux)
-      guard !staticSwiftStdlib else { return [] }
+      guard !staticSwiftStdlib else { return ([], []) }
       let lddOut = try await PackageCommandRunner.runAllowingFailure(
         "ldd", arguments: [stagedBinary])
       let runtimeLibs = DynamicDependencyAudit.extractLinuxSwiftRuntimeLibraries(
         fromLddOutput: lddOut.stdout
       )
-      guard !runtimeLibs.isEmpty else { return [] }
+      guard !runtimeLibs.isEmpty else { return ([], []) }
       var copied: [String] = []
       for lib in runtimeLibs where PackageFileSystem.isRegularFile(at: lib.resolvedPath) {
         let dest = PackageFileSystem.joinPath(usrLib, lib.soname)
@@ -337,15 +358,27 @@ extension AppPackager {
         )
         copied.append(lib.soname)
       }
-      if !copied.isEmpty, await PackageCommandRunner.isAvailable("patchelf") {
-        _ = try await PackageCommandRunner.run(
-          "patchelf",
-          arguments: ["--set-rpath", "$ORIGIN/../lib", stagedBinary]
-        )
+      var warnings: [String] = []
+      if !copied.isEmpty {
+        if await PackageCommandRunner.isAvailable("patchelf") {
+          _ = try await PackageCommandRunner.run(
+            "patchelf",
+            arguments: ["--set-rpath", "$ORIGIN/../lib", stagedBinary]
+          )
+        } else {
+          let warning =
+            "patchelf not found on PATH; skipped setting $ORIGIN/../lib RPATH for "
+            + "\(copied.count) bundled Swift runtime libraries (launch via AppRun)"
+          Logger.current.warning(
+            "patchelf unavailable while bundling Linux Swift runtime libraries",
+            metadata: ["binary": "\(stagedBinary)", "bundled_count": "\(copied.count)"]
+          )
+          warnings.append(warning)
+        }
       }
-      return copied
+      return (copied, warnings)
     #else
-      return []
+      return ([], [])
     #endif
   }
 

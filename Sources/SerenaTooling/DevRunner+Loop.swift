@@ -35,11 +35,17 @@ public struct DevRunner: Sendable {
     let launchArgs = Self.childLaunchArguments(options: options, resolvedTokensPath: resolvedTokens)
     let argText = launchArgs.joined(separator: " ")
     let watchList = options.watchPaths.joined(separator: ", ")
+    let (buildArgs, _) = Self.debugBuildArguments(
+      packagePath: options.packagePath,
+      productName: productLabel,
+      traits: options.traits,
+      disableDefaultTraits: options.disableDefaultTraits
+    )
+    let sessionPath = Self.devSessionFilePath(forPackagePath: options.packagePath)
 
     var steps: [String] = [
       "Resolve executable product: \(productLabel)",
-      "Build debug product: swift build --package-path \(options.packagePath)"
-        + " --product \(productLabel)",
+      "Build debug product: swift \(buildArgs.joined(separator: " "))",
       "Launch child process: <bin>/\(productLabel) \(argText)",
     ]
     if options.once {
@@ -50,7 +56,10 @@ public struct DevRunner: Sendable {
           + "(live JSON tokens hot-reload in place; .swift edits rebuild and restart via SIGTERM)"
       )
     }
-    steps.append("Remove inspector socket '\(options.inspectorSocketPath)' on exit")
+    steps.append(
+      "Remove inspector socket '\(options.inspectorSocketPath)' and session file "
+        + "'\(sessionPath)' on exit"
+    )
     return steps
   }
 
@@ -147,15 +156,28 @@ extension DevRunner {
         resolvedTokensPath: resolvedTokens
       )
 
+      let socketParent = PackageFileSystem.parentDirectory(of: options.inspectorSocketPath)
+      try PackageFileSystem.createDirectory(at: socketParent)
       PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
+
+      let session = DevSessionMetadata(
+        socketPath: options.inspectorSocketPath,
+        product: productName,
+        packagePath: DevOptions.normalizedPackagePath(options.packagePath),
+        pid: POSIXFileIO.currentProcessID()
+      )
+      _ = try Self.writeDevSession(session, inPackagePath: options.packagePath)
       defer {
         PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
+        Self.removeDevSession(inPackagePath: options.packagePath)
       }
 
       logger.info("Inspector socket configured")
       let binaryPath = try await Self.buildDebugProduct(
         packagePath: options.packagePath,
-        productName: productName
+        productName: productName,
+        traits: options.traits,
+        disableDefaultTraits: options.disableDefaultTraits
       )
 
       if options.once {
@@ -211,16 +233,18 @@ extension DevRunner {
 
   private static func buildDebugProduct(
     packagePath: String,
-    productName: String
+    productName: String,
+    traits: [String],
+    disableDefaultTraits: Bool
   ) async throws(PackageError) -> String {
-    _ = try await PackageCommandRunner.run(
-      "swift",
-      arguments: ["build", "--package-path", packagePath, "--product", productName]
+    let (buildArgs, showPathArgs) = Self.debugBuildArguments(
+      packagePath: packagePath,
+      productName: productName,
+      traits: traits,
+      disableDefaultTraits: disableDefaultTraits
     )
-    let binOut = try await PackageCommandRunner.run(
-      "swift",
-      arguments: ["build", "--package-path", packagePath, "--show-bin-path"]
-    )
+    _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
+    let binOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
     let binDir = binOut.stdout.trimmingASCIIWhitespace()
     #if os(Windows)
       let execName =
@@ -296,10 +320,9 @@ extension DevRunner {
       case .restartRequested(let nextSnapshot):
         snapshot = nextSnapshot
         let rebuilt = await Self.rebuildWaitingForSuccess(
-          packagePath: options.packagePath,
+          options: options,
           productName: productName,
           watchRoots: watchRoots,
-          pollIntervalMs: options.pollIntervalMs,
           snapshot: &snapshot
         )
         guard let nextBinary = rebuilt else {
@@ -312,16 +335,20 @@ extension DevRunner {
   }
 
   private static func rebuildWaitingForSuccess(
-    packagePath: String,
+    options: DevOptions,
     productName: String,
     watchRoots: [String],
-    pollIntervalMs: Int,
     snapshot: inout SourceTreeSnapshot
   ) async -> String? {
     while !Task.isCancelled {
       Logger.current.info("Rebuilding product", metadata: ["product": "\(productName)"])
       do {
-        return try await Self.buildDebugProduct(packagePath: packagePath, productName: productName)
+        return try await Self.buildDebugProduct(
+          packagePath: options.packagePath,
+          productName: productName,
+          traits: options.traits,
+          disableDefaultTraits: options.disableDefaultTraits
+        )
       } catch {
         if Task.isCancelled {
           return nil
@@ -334,8 +361,8 @@ extension DevRunner {
         guard
           let updated = await Self.waitForSwiftEdit(
             roots: watchRoots,
-            baseDirectory: packagePath,
-            pollIntervalMs: pollIntervalMs,
+            baseDirectory: options.packagePath,
+            pollIntervalMs: options.pollIntervalMs,
             baseline: snapshot
           )
         else {

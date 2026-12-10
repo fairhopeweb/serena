@@ -45,11 +45,22 @@ extension AppPackager {
       verify: options.verify
     )
 
-    if !createDMG {
-      return try await Self.finalizeMacOSApp(
+    if let profile = options.notarizeProfile {
+      try await Self.notarizeMacOSApp(
         appBundlePath: appBundlePath,
-        context: context,
-        staged: staged,
+        outputDirectory: options.outputDirectory,
+        profile: profile
+      )
+    }
+
+    if !createDMG {
+      return PackageResult(
+        productName: context.productName,
+        format: .app,
+        artifactPath: appBundlePath,
+        binarySizeBytes: staged.binarySizeBytes,
+        copiedResourceBundles: staged.copiedBundles,
+        embeddedLibraries: staged.embeddedNames,
         auditReport: auditReport,
         signed: signed,
         verified: verified
@@ -93,34 +104,6 @@ extension AppPackager {
     return (appPath, stageDir)
   }
 
-  private static func finalizeMacOSApp(
-    appBundlePath: String,
-    context: ResolvedPackageContext,
-    staged: StagedMacOSBundle,
-    auditReport: DynamicDependencyAuditReport?,
-    signed: Bool,
-    verified: Bool
-  ) async throws(PackageError) -> PackageResult {
-    if let profile = context.options.notarizeProfile {
-      try await Self.notarizeMacOSApp(
-        appBundlePath: appBundlePath,
-        outputDirectory: context.options.outputDirectory,
-        profile: profile
-      )
-    }
-    return PackageResult(
-      productName: context.productName,
-      format: .app,
-      artifactPath: appBundlePath,
-      binarySizeBytes: staged.binarySizeBytes,
-      copiedResourceBundles: staged.copiedBundles,
-      embeddedLibraries: staged.embeddedNames,
-      auditReport: auditReport,
-      signed: signed,
-      verified: verified
-    )
-  }
-
   private static func stageMacOSAppLayout(
     appBundlePath: String,
     context: ResolvedPackageContext,
@@ -155,7 +138,8 @@ extension AppPackager {
       displayName: context.displayName,
       version: options.version,
       buildNumber: options.buildNumber,
-      iconFileName: "AppIcon"
+      iconFileName: "AppIcon",
+      minimumSystemVersion: options.manifest?.minimumOSVersion ?? "27.0"
     )
     try PackageFileSystem.writeUTF8(
       infoPlist,

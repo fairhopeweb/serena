@@ -8,9 +8,14 @@ extension ProjectScaffolder {
       let rawIdentity = PackageFileSystem.lastPathComponent(of: localPath)
       let sanitized = Self.sanitizePackageIdentity(rawIdentity)
       packageIdentity = Self.escapeSwiftStringLiteral(sanitized)
+    } else if let version = options.serenaVersion {
+      let url = Self.defaultSerenaRepositoryURL
+      dependencyLine = ".package(url: \"\(url)\", from: \"\(version)\"),"
+      packageIdentity = "serena"
     } else {
-      dependencyLine =
-        ".package(url: \"\(Self.defaultSerenaRepositoryURL)\", from: \"\(options.serenaVersion)\"),"
+      let url = Self.defaultSerenaRepositoryURL
+      let branch = Self.defaultSerenaBranch
+      dependencyLine = ".package(url: \"\(url)\", branch: \"\(branch)\"),"
       packageIdentity = "serena"
     }
 
@@ -293,6 +298,7 @@ extension ProjectScaffolder {
   internal static func renderGitIgnore() -> String {
     """
     .build/
+    .serena/
     .serena-dist/
     .swiftpm/
     *.sock

@@ -392,12 +392,11 @@ struct PackageIconAndAuditTests {
       \t/lib64/ld-linux-x86-64.so.2 (0x00007f05)
       \tlibswiftCore.so => /usr/lib/swift/linux/libswiftCore.so (0x00007f06)
       \tlibBlocksRuntime.so => /usr/lib/swift/linux/libBlocksRuntime.so (0x00007f07)
-      \tlibdispatch.so => /usr/lib/swift/linux/libdispatch.so (0x00007f08)
       \tlibFoundationEssentials.so => /usr/lib/swift/linux/libFoundationEssentials.so (0x00007f09)
       """
     let cleanReport = DynamicDependencyAudit.parseLddOutput(cleanLdd)
     #expect(cleanReport.isPure)
-    #expect(cleanReport.systemDependencies.count == 10)
+    #expect(cleanReport.systemDependencies.count == 9)
 
     let staticReport = DynamicDependencyAudit.parseLddOutput("\tstatically linked\n")
     #expect(staticReport.isPure)
@@ -408,11 +407,13 @@ struct PackageIconAndAuditTests {
       \tlibwgpu_native.so => /home/runner/work/serena/.build/release/libwgpu_native.so (0x00007f03)
       \tlibwayland-client.so.0 => /lib/x86_64-linux-gnu/libwayland-client.so.0 (0x00007f04)
       \tlibX11.so.6 => /lib/x86_64-linux-gnu/libX11.so.6 (0x00007f05)
+      \tlibdispatch.so => /usr/lib/swift/linux/libdispatch.so (0x00007f06)
+      \tlib_FoundationICU.so => /usr/lib/swift/linux/lib_FoundationICU.so (0x00007f07)
       \tlibmissing.so => not found
       """
     let leakyReport = DynamicDependencyAudit.parseLddOutput(leakyLdd)
     #expect(!leakyReport.isPure)
-    #expect(leakyReport.externalDependencies.count == 5)
+    #expect(leakyReport.externalDependencies.count == 7)
   }
 
   @Test("SwiftPM dump-package JSON parsing detects executable products and target fallback")

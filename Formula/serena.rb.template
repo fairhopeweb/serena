@@ -1,0 +1,32 @@
+class Serena < Formula
+  desc "Developer CLI for building, inspecting, and packaging Swift 6.4+ Serena desktop apps"
+  homepage "https://github.com/vercel-labs/serena"
+  version "{{VERSION}}"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/vercel-labs/serena/releases/download/{{TAG}}/serena-{{VERSION}}-macos-arm64.tar.gz"
+      sha256 "{{MACOS_ARM64_SHA256}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/vercel-labs/serena/releases/download/{{TAG}}/serena-{{VERSION}}-linux-arm64.tar.gz"
+      sha256 "{{LINUX_ARM64_SHA256}}"
+    end
+    on_intel do
+      url "https://github.com/vercel-labs/serena/releases/download/{{TAG}}/serena-{{VERSION}}-linux-x86_64.tar.gz"
+      sha256 "{{LINUX_X86_64_SHA256}}"
+    end
+  end
+
+  def install
+    bin.install "serena"
+  end
+
+  test do
+    assert_match "serena ", shell_output("#{bin}/serena version")
+  end
+end

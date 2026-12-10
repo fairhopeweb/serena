@@ -1,0 +1,284 @@
+name: Release CLI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (for example v0.2.0)"
+        required: true
+        default: "v0.2.0"
+      publish_release:
+        description: "Publish GitHub Release (leave false for dry-run artifact staging)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - name: Compute and validate tag and semver version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            PUBLISH="true"
+          else
+            TAG="$INPUT_TAG"
+            PUBLISH="$INPUT_PUBLISH"
+          fi
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$'; then
+            echo "ERROR: Invalid release tag '${TAG}'" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "publish=${PUBLISH}" >> "$GITHUB_OUTPUT"
+
+  build-macos-arm64:
+    name: Build macOS (arm64)
+    needs: resolve-version
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Select Xcode 27 toolchain
+        run: |
+          set -euo pipefail
+          if [ -d "/Applications/Xcode_27.2.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+          swift --version
+
+      - name: Build release serena-cli (arm64)
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          swift build -c release --disable-default-traits --product serena-cli
+          BIN_DIR="$(swift build -c release --disable-default-traits --show-bin-path)"
+          mkdir -p dist/stage
+          cp "${BIN_DIR}/serena-cli" dist/stage/serena
+          strip -x dist/stage/serena
+          codesign --force --sign - dist/stage/serena
+          ./dist/stage/serena version
+          ARCHIVE="serena-${VERSION}-macos-arm64.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "dist/${ARCHIVE}" -C dist/stage serena
+          shasum -a 256 "dist/${ARCHIVE}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/serena-*.tar.gz
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (${{ matrix.arch }})
+    needs: resolve-version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Verify Swift toolchain
+        run: swift --version
+
+      - name: Build release serena-cli (${{ matrix.arch }})
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          swift build -c release --disable-default-traits --static-swift-stdlib --product serena-cli
+          BIN_DIR="$(swift build -c release --disable-default-traits --static-swift-stdlib --show-bin-path)"
+          mkdir -p dist/stage
+          cp "${BIN_DIR}/serena-cli" dist/stage/serena
+          strip --strip-unneeded dist/stage/serena
+          ./dist/stage/serena version
+          ARCHIVE="serena-${VERSION}-linux-${ARCH}.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C dist/stage serena
+          sha256sum "dist/${ARCHIVE}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist/serena-*.tar.gz
+          if-no-files-found: error
+
+  build-windows-x86_64:
+    name: Build Windows (x86_64)
+    needs: resolve-version
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Visual Studio developer environment
+        uses: compnerd/gha-setup-vsdevenv@v7
+
+      - name: Install Swift 6.4.3
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+
+      - name: Ensure swift.exe on PATH and verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command swift -ErrorAction SilentlyContinue)) {
+            $candidates = @(
+              "$env:LOCALAPPDATA\Programs\Swift\Toolchains",
+              "C:\Program Files\Swift\Toolchains",
+              "C:\Library\Developer\Toolchains"
+            )
+            foreach ($root in $candidates) {
+              if (Test-Path $root) {
+                $exe = Get-ChildItem -Path $root -Filter swift.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($exe) {
+                  $dir = $exe.Directory.FullName
+                  Write-Output $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                  $env:PATH = "$dir;$env:PATH"
+                  break
+                }
+              }
+            }
+          }
+          swift --version
+
+      - name: Build release serena-cli (windows-x86_64)
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          swift build -c release --disable-default-traits --jobs 2 --product serena-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rawBinDir = (swift build -c release --disable-default-traits --show-bin-path | Select-Object -Last 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawBinDir)) {
+            throw "Failed to resolve swift build --show-bin-path"
+          }
+          $binDir = $rawBinDir.Trim()
+          New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
+          Copy-Item -Force (Join-Path $binDir "serena-cli.exe") dist\stage\serena.exe
+          & dist\stage\serena.exe version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = "serena-$($env:VERSION)-windows-x86_64.zip"
+          Compress-Archive -Path dist\stage\* -DestinationPath "dist\$archive" -Force
+          Get-FileHash -Algorithm SHA256 "dist\$archive"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x86_64
+          path: dist/serena-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Checksums, Homebrew Formula, & Release
+    needs:
+      - resolve-version
+      - build-macos-arm64
+      - build-linux
+      - build-windows-x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and render Formula/serena.rb
+        env:
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum serena-*.tar.gz serena-*.zip | tee SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+          MACOS_ARM64_SHA256="$(sha256sum "serena-${VERSION}-macos-arm64.tar.gz" | awk '{print $1}')"
+          LINUX_X86_64_SHA256="$(sha256sum "serena-${VERSION}-linux-x86_64.tar.gz" | awk '{print $1}')"
+          LINUX_ARM64_SHA256="$(sha256sum "serena-${VERSION}-linux-arm64.tar.gz" | awk '{print $1}')"
+
+          for digest in "$MACOS_ARM64_SHA256" "$LINUX_X86_64_SHA256" "$LINUX_ARM64_SHA256"; do
+            if ! printf '%s' "$digest" | grep -Eq '^[0-9a-f]{64}$'; then
+              echo "ERROR: Invalid SHA256 digest '${digest}'" >&2
+              exit 1
+            fi
+          done
+
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p Formula
+          sed \
+            -e "s|{{TAG}}|${TAG}|g" \
+            -e "s|{{VERSION}}|${VERSION}|g" \
+            -e "s|{{MACOS_ARM64_SHA256}}|${MACOS_ARM64_SHA256}|g" \
+            -e "s|{{LINUX_X86_64_SHA256}}|${LINUX_X86_64_SHA256}|g" \
+            -e "s|{{LINUX_ARM64_SHA256}}|${LINUX_ARM64_SHA256}|g" \
+            Formula/serena.rb.template > Formula/serena.rb
+
+          if grep -q '{{' Formula/serena.rb; then
+            echo "ERROR: Unrendered template placeholder left in Formula/serena.rb" >&2
+            exit 1
+          fi
+
+          cp Formula/serena.rb release-assets/serena.rb
+          cat Formula/serena.rb
+
+      - name: Upload checksums and rendered Homebrew formula
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle
+          path: release-assets/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: needs.resolve-version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Serena ${TAG}" \
+              --generate-notes
+          fi

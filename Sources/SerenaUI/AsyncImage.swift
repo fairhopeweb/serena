@@ -66,7 +66,12 @@ public struct AsyncImageLoader: Sendable, Equatable {
     }
   }
 
-  /// Default loader handling `file://` URLs off-actor and inline `data:` base64/UTF-8 URIs.
+  /// Default loader supporting local `file://` URLs (read off-actor) and inline `data:`
+  /// base64/UTF-8 URIs.
+  ///
+  /// Remote schemes such as `http://` and `https://` throw
+  /// ``AsyncImageError/unsupportedURLScheme(_:)`` by default; inject a custom ``AsyncImageLoader``
+  /// via `@Environment(\.asyncImageLoader)` to fetch network images.
   public static let `default` = AsyncImageLoader { url in
     try await Self.loadDefault(url: url)
   }

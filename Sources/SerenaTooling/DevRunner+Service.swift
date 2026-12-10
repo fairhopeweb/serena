@@ -3,6 +3,12 @@ internal import ServiceLifecycle
 internal import Subprocess
 internal import Synchronization
 
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 #if canImport(Darwin)
   private import Darwin
 #elseif canImport(Glibc)
@@ -14,6 +20,117 @@ internal import Synchronization
 #elseif os(Windows)
   private import WinSDK
 #endif
+
+/// Workspace-local `.serena/dev-session.json` descriptor written by `DevRunner` while active.
+public struct DevSessionMetadata: Codable, Sendable, Equatable {
+  public let socketPath: String
+  public let product: String
+  public let packagePath: String
+  public let pid: Int32
+  public let startedAtUnixSeconds: Int64
+
+  public init(
+    socketPath: String,
+    product: String,
+    packagePath: String,
+    pid: Int32,
+    startedAtUnixSeconds: Int64? = nil
+  ) {
+    self.socketPath = socketPath
+    self.product = product
+    self.packagePath = packagePath
+    self.pid = pid
+    self.startedAtUnixSeconds = startedAtUnixSeconds ?? Int64(Date().timeIntervalSince1970)
+  }
+}
+
+extension DevRunner {
+  /// Returns `<packagePath>/.serena`, the workspace-local state directory used by `serena dev`.
+  public static func serenaStateDirectory(forPackagePath packagePath: String) -> String {
+    PackageFileSystem.joinPath(packagePath, ".serena")
+  }
+
+  /// Returns `<packagePath>/.serena/dev-session.json`.
+  public static func devSessionFilePath(forPackagePath packagePath: String) -> String {
+    PackageFileSystem.joinPath(
+      Self.serenaStateDirectory(forPackagePath: packagePath),
+      "dev-session.json"
+    )
+  }
+
+  /// Writes `session` atomically to `<packagePath>/.serena/dev-session.json`, creating `.serena/`
+  /// when needed, and returns the written file path.
+  @discardableResult
+  public static func writeDevSession(
+    _ session: DevSessionMetadata,
+    inPackagePath packagePath: String
+  ) throws(PackageError) -> String {
+    let stateDir = Self.serenaStateDirectory(forPackagePath: packagePath)
+    try PackageFileSystem.createDirectory(at: stateDir)
+    let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let data: Data
+    do {
+      data = try encoder.encode(session)
+    } catch {
+      throw .fileOperationFailed(
+        operation: "encode-dev-session",
+        path: sessionPath,
+        reason: String(describing: error)
+      )
+    }
+    var bytes = Array(data)
+    bytes.append(0x0A)
+    try PackageFileSystem.writeBytes(bytes, to: sessionPath)
+    return sessionPath
+  }
+
+  /// Reads `<packagePath>/.serena/dev-session.json` if present; returns `nil` when absent.
+  public static func readDevSession(
+    inPackagePath packagePath: String
+  ) throws(PackageError) -> DevSessionMetadata? {
+    let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
+    guard PackageFileSystem.isRegularFile(at: sessionPath) else {
+      return nil
+    }
+    let bytes = try PackageFileSystem.readBytes(at: sessionPath)
+    do {
+      return try JSONDecoder().decode(DevSessionMetadata.self, from: Data(bytes))
+    } catch {
+      throw .manifestParseFailed(reason: "invalid dev-session.json: \(error)")
+    }
+  }
+
+  /// Removes `<packagePath>/.serena/dev-session.json` if it exists.
+  public static func removeDevSession(inPackagePath packagePath: String) {
+    let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
+    if PackageFileSystem.isRegularFile(at: sessionPath) {
+      try? PackageFileSystem.removeItemIfExists(at: sessionPath)
+    }
+  }
+
+  /// Builds the `swift build` and `--show-bin-path` argument arrays for `serena dev`.
+  internal static func debugBuildArguments(
+    packagePath: String,
+    productName: String,
+    traits: [String],
+    disableDefaultTraits: Bool
+  ) -> (buildArgs: [String], showPathArgs: [String]) {
+    let traitArgs = PackageOptions.swiftBuildTraitArguments(
+      traits: traits,
+      disableDefaultTraits: disableDefaultTraits
+    )
+    var buildArgs = ["build", "--package-path", packagePath]
+    buildArgs.append(contentsOf: traitArgs)
+    buildArgs.append(contentsOf: ["--product", productName])
+
+    var showPathArgs = ["build", "--package-path", packagePath]
+    showPathArgs.append(contentsOf: traitArgs)
+    showPathArgs.append("--show-bin-path")
+    return (buildArgs, showPathArgs)
+  }
+}
 
 /// `ServiceLifecycle.Service` driving the `serena dev` incremental build, launch, and hot-reload
 /// loop with cooperative graceful shutdown cancellation.

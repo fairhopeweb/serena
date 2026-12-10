@@ -40,26 +40,13 @@ extension AppPackager {
       signed = true
     }
 
-    var verified = false
-    if options.verify {
-      guard
-        PackageFileSystem.isRegularFile(at: stagedExe)
-          && PackageFileSystem.isRegularFile(at: manifestPath)
-      else {
-        throw .verificationFailed(
-          reason: "Windows portable bundle missing executable or sidecar manifest"
-        )
-      }
-      #if os(Windows)
-        if signed {
-          _ = try await PackageCommandRunner.run(
-            "signtool.exe",
-            arguments: ["verify", "/pa", stagedExe]
-          )
-        }
-      #endif
-      verified = true
-    }
+    let (auditReport, verified) = try await Self.verifyWindowsPortable(
+      stagedExe: stagedExe,
+      manifestPath: manifestPath,
+      bundledDLLs: bundledDLLs,
+      signed: signed,
+      verify: options.verify
+    )
 
     #if os(Windows)
       await Self.createWindowsPortableZipIfAvailable(
@@ -75,10 +62,49 @@ extension AppPackager {
       binarySizeBytes: PackageFileSystem.fileSize(at: stagedExe),
       copiedResourceBundles: copiedBundles,
       embeddedLibraries: bundledDLLs,
-      auditReport: nil,
+      auditReport: auditReport,
       signed: signed,
       verified: verified
     )
+  }
+
+  private static func verifyWindowsPortable(
+    stagedExe: String,
+    manifestPath: String,
+    bundledDLLs: [String],
+    signed: Bool,
+    verify: Bool
+  ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
+    guard verify else {
+      return (nil, false)
+    }
+    guard
+      PackageFileSystem.isRegularFile(at: stagedExe)
+        && PackageFileSystem.isRegularFile(at: manifestPath)
+    else {
+      throw .verificationFailed(
+        reason: "Windows portable bundle missing executable or sidecar manifest"
+      )
+    }
+    var auditReport: DynamicDependencyAuditReport?
+    #if os(Windows)
+      if let report = try await Self.runWindowsCOFFAudit(
+        binaryPath: stagedExe,
+        bundledLibraries: bundledDLLs
+      ) {
+        guard report.isPure else {
+          throw .auditFailed(violations: report.externalDependencies)
+        }
+        auditReport = report
+      }
+      if signed {
+        _ = try await PackageCommandRunner.run(
+          "signtool.exe",
+          arguments: ["verify", "/pa", stagedExe]
+        )
+      }
+    #endif
+    return (auditReport, true)
   }
 
   private static func bundleWindowsSwiftRuntimeDLLs(
@@ -102,6 +128,7 @@ extension AppPackager {
       for dir in candidates where PackageFileSystem.isDirectory(at: dir) {
         let entries = (try? PackageFileSystem.contentsOfDirectory(at: dir)) ?? []
         for name in entries where name.lowercased().hasSuffix(".dll") {
+          guard !DynamicDependencyAudit.isWindowsForbiddenDLL(name) else { continue }
           guard seen.insert(name.lowercased()).inserted else { continue }
           let src = PackageFileSystem.joinPath(dir, name)
           guard PackageFileSystem.isRegularFile(at: src) else { continue }
@@ -121,6 +148,33 @@ extension AppPackager {
   }
 
   #if os(Windows)
+    internal static func runWindowsCOFFAudit(
+      binaryPath: String,
+      bundledLibraries: [String]
+    ) async throws(PackageError) -> DynamicDependencyAuditReport? {
+      if await PackageCommandRunner.isAvailable("llvm-readobj") {
+        let output = try await PackageCommandRunner.run(
+          "llvm-readobj",
+          arguments: ["--coff-imports", binaryPath]
+        )
+        return DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+          output.stdout,
+          bundledLibraries: bundledLibraries
+        )
+      }
+      if await PackageCommandRunner.isAvailable("dumpbin") {
+        let output = try await PackageCommandRunner.run(
+          "dumpbin",
+          arguments: ["/dependents", binaryPath]
+        )
+        return DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+          output.stdout,
+          bundledLibraries: bundledLibraries
+        )
+      }
+      return nil
+    }
+
     private static func createWindowsPortableZipIfAvailable(
       stageDir: String,
       outputDirectory: String
