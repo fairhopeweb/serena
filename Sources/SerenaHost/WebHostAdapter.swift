@@ -1,3 +1,4 @@
+public import SerenaCore
 public import SerenaGPU
 public import SerenaLayout
 import Synchronization
@@ -114,6 +115,8 @@ public final class WebHostAdapter: LiveWindowHost, @unchecked Sendable {
   internal struct InternalState: Sendable {
     var metrics: WebCanvasMetrics
     var windowState: WindowState
+    var scenePhaseState = ScenePhaseMachine.State()
+    var scenePhaseSequence = AttemptSequence()
     var eventQueue: [HostEvent] = []
     var wakeSignaled: Bool = false
     var wakeCount: UInt64 = 0
@@ -462,19 +465,15 @@ extension WebHostAdapter {
       }
       state.windowState.needsRedraw = true
     case .visibilityChange(let visible):
-      state.windowState.isVisible = visible
-      if !visible && state.windowState.isFocused {
-        state.windowState.isFocused = false
-        state.eventQueue.append(.focusChange(false))
-      } else if visible {
-        state.windowState.needsRedraw = true
-      }
+      Self.handleWebVisibilityChange(visible, in: &state)
     case .focus:
       state.windowState.isFocused = true
       state.eventQueue.append(.focusChange(true))
+      Self.stepWebScenePhase(.focusChanged(true), in: &state)
     case .blur:
       state.windowState.isFocused = false
       state.eventQueue.append(.focusChange(false))
+      Self.stepWebScenePhase(.focusChanged(false), in: &state)
     case .clipboardPaste(let text) where state.isTextInputActive && !text.isEmpty:
       state.eventQueue.append(.ime(.commit(text)))
     case .colorSchemeChange(let theme):

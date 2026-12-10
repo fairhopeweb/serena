@@ -1,3 +1,4 @@
+import SerenaCore
 import Synchronization
 import Testing
 
@@ -67,7 +68,10 @@ struct SDL3Phase12RegressionTests {
     #expect(translator.translate(.windowFocusLost(windowID: 99)).events.isEmpty)
     #expect(translator.isDropBatchActive == true)
 
-    #expect(translator.translate(.windowFocusLost(windowID: 3)).events == [.focusChange(false)])
+    #expect(
+      translator.translate(.windowFocusLost(windowID: 3)).events
+        == [.focusChange(false), .scenePhaseChange(.inactive)]
+    )
     #expect(translator.isDropBatchActive == false)
     #expect(translator.translate(.dropComplete(windowID: 3)).events.isEmpty)
     let standalone = translator.translate(.dropFile(windowID: 3, path: "/fresh", x: 10.0, y: 20.0))

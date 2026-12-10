@@ -24,6 +24,7 @@ internal struct DesktopBatchOutcome: Sendable {
   let closeRequested: Bool
   let surfaceResized: Bool
   let needsPresent: Bool
+  let scenePhaseChanged: Bool
 }
 
 /// `@AppActor`-isolated per-window host driver keeping commit tracking and virtual-scroll
@@ -67,6 +68,7 @@ internal final class DesktopWindowAppState {
   }
 
   internal func clearWakeAndDetachSurface() async {
+    appHost.flushAppStorage()
     appHost.setOnWakeNeeded(nil)
     await renderPipeline.setLiveWakeHandler(nil)
     await appHost.detachWindowSurface()
@@ -102,6 +104,7 @@ internal final class DesktopWindowAppState {
     let coalesced = DesktopWindowLoop.coalesceScrollEvents(events)
     var closeRequested = false
     var surfaceResized = false
+    var scenePhaseChanged = false
     for event in coalesced {
       try await appHost.dispatch(event, at: elapsedSeconds())
       switch event {
@@ -109,6 +112,8 @@ internal final class DesktopWindowAppState {
         closeRequested = true
       case .resize, .scaleChange:
         surfaceResized = true
+      case .scenePhaseChange:
+        scenePhaseChanged = true
       default:
         break
       }
@@ -116,7 +121,8 @@ internal final class DesktopWindowAppState {
     return DesktopBatchOutcome(
       closeRequested: closeRequested || appHost.isCloseRequested,
       surfaceResized: surfaceResized,
-      needsPresent: appHost.needsPresent
+      needsPresent: appHost.needsPresent,
+      scenePhaseChanged: scenePhaseChanged
     )
   }
 
@@ -294,7 +300,8 @@ extension DesktopWindowLoop {
       reducedMotion: previewEnv.reducedMotion,
       preferNativeWebGPU: preferNativeWebGPU,
       fontResolutionPolicy: .asyncNonBlocking,
-      transparent: descriptor.transparent
+      transparent: descriptor.transparent,
+      appStorageProvider: shellServices?.appStorageProvider
     )
     appHost.applySceneEnvironment { env in
       env.openWindow = openWindowAction

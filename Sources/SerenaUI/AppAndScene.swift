@@ -14,11 +14,18 @@ public protocol App: SendableMetatype {
 
   init()
 
+  /// Optional explicit application metadata overriding packaged `serena-metadata.json` and
+  /// workspace `serena.json` discovery. Defaults to `nil`.
+  var metadata: AppMetadata? { get }
+
   @SceneBuilder
   var body: Body { get }
 }
 
 extension App {
+  /// Default `nil` metadata delegating startup discovery to `AppMetadata.resolveDefault()`.
+  public var metadata: AppMetadata? { nil }
+
   /// Synchronous OS Thread-0 entry point launching this application's declared scenes.
   public nonisolated static func main() throws {
     let makeApp: @AppActor () -> Self = { Self() }
@@ -429,19 +436,22 @@ public struct SceneCatalog: Sendable {
   public var menuBarExtras: [MenuBarExtraDescriptor]
   public var commandMenus: [CommandMenu]
   public var isDaemonMode: Bool
+  public var appMetadata: AppMetadata?
 
   public init(
     windows: [WindowSceneDescriptor] = [],
     namedScenes: [NamedSceneDescriptor] = [],
     menuBarExtras: [MenuBarExtraDescriptor] = [],
     commandMenus: [CommandMenu] = [],
-    isDaemonMode: Bool = false
+    isDaemonMode: Bool = false,
+    appMetadata: AppMetadata? = nil
   ) {
     self.windows = windows
     self.namedScenes = namedScenes
     self.menuBarExtras = menuBarExtras
     self.commandMenus = commandMenus
     self.isDaemonMode = isDaemonMode
+    self.appMetadata = appMetadata
   }
 
   public var isEmpty: Bool {
@@ -459,7 +469,9 @@ public struct SceneCatalog: Sendable {
 public enum AppSceneCatalog {
   @AppActor
   public static func resolve<A: App>(_ app: A) -> SceneCatalog {
-    resolve(scene: app.body)
+    var catalog = resolve(scene: app.body)
+    catalog.appMetadata = app.metadata
+    return catalog
   }
 
   @AppActor

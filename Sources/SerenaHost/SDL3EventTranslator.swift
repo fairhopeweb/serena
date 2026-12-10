@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 /// Pure query callbacks injected into `SDL3EventTranslator` for SDL3 events that require
 /// follow-up window or OS state inspection (display scale, system theme, logical/pixel size).
 internal struct SDL3WindowEventQueries: Sendable {
@@ -65,6 +67,8 @@ internal struct SDL3EventTranslator: Sendable {
   internal var pendingDropText: String?
   internal var pendingDropPosition: SIMD2<Float>
   internal var hasPendingDropPosition: Bool
+  internal var scenePhaseState: ScenePhaseMachine.State
+  internal var scenePhaseSequence: AttemptSequence
 
   init(
     activeWindowID: UInt32 = 0,
@@ -74,7 +78,9 @@ internal struct SDL3EventTranslator: Sendable {
     wakeEventType: UInt32 = 0,
     scrollLinePixels: Float = Self.defaultScrollLinePixels,
     preciseScrollPixels: Float = Self.defaultPreciseScrollPixels,
-    hasNativeMacScrollMonitor: Bool = false
+    hasNativeMacScrollMonitor: Bool = false,
+    initialFocused: Bool = true,
+    initialVisible: Bool = true
   ) {
     self.activeWindowID = activeWindowID
     self.logicalWidth = logicalWidth.isFinite ? max(logicalWidth, 0.0) : 0.0
@@ -100,6 +106,11 @@ internal struct SDL3EventTranslator: Sendable {
     self.pendingDropText = nil
     self.pendingDropPosition = .zero
     self.hasPendingDropPosition = false
+    self.scenePhaseState = ScenePhaseMachine.State(
+      focused: initialFocused,
+      visible: initialVisible
+    )
+    self.scenePhaseSequence = AttemptSequence()
   }
 
   mutating func setTextInputActive(_ active: Bool) {
@@ -146,6 +157,10 @@ internal struct SDL3EventTranslator: Sendable {
         needsRedraw: false,
         wasWakeEvent: false
       )
+    case .appWillEnterBackground:
+      return translateScenePhaseSignal(.appBackgroundedChanged(true), needsRedraw: false)
+    case .appDidEnterForeground:
+      return translateScenePhaseSignal(.appBackgroundedChanged(false), needsRedraw: true)
     case .systemThemeChanged:
       return translateSystemTheme(queries: queries)
     case .clipboardUpdate, .ignored:
@@ -157,6 +172,9 @@ internal struct SDL3EventTranslator: Sendable {
       .windowDisplayScaleChanged,
       .windowFocusGained,
       .windowFocusLost,
+      .windowMinimized,
+      .windowHidden,
+      .windowOccluded,
       .windowExposed,
       .windowRestored,
       .windowShown,
@@ -267,33 +285,29 @@ internal struct SDL3EventTranslator: Sendable {
       return translateDisplayScaleChanged(windowID: windowID, queries: queries)
     case .windowFocusGained(let windowID):
       guard matchesWindow(windowID) else { return .empty }
-      return SDL3TranslationResult(
-        events: [.focusChange(true)],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
+      var events: [HostEvent] = [.focusChange(true)]
+      appendScenePhaseTransition(.focusChanged(true), to: &events)
+      return SDL3TranslationResult(events: events, needsRedraw: false, wasWakeEvent: false)
     case .windowFocusLost(let windowID):
+      return translateWindowFocusLost(windowID: windowID)
+    case .windowMinimized(let windowID):
       guard matchesWindow(windowID) else { return .empty }
-      let cancelScroll = clearTouchFingersIfActive(timestampNS: 0)
-      pressedModifiers = []
-      lastPreciseWheelTimestampNS = 0
-      suppressedTextScancodes.removeAll(keepingCapacity: true)
-      resetDropBatch()
-      var events: [HostEvent] = []
-      if let cancelScroll {
-        events.append(.scroll(cancelScroll))
-      }
-      events.append(.focusChange(false))
-      return SDL3TranslationResult(
-        events: events,
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
-    case .windowExposed(let windowID),
-      .windowRestored(let windowID),
-      .windowShown(let windowID):
+      return translateScenePhaseSignal(.minimizedChanged(true), needsRedraw: false)
+    case .windowHidden(let windowID):
       guard matchesWindow(windowID) else { return .empty }
-      return SDL3TranslationResult(events: [], needsRedraw: true, wasWakeEvent: false)
+      return translateScenePhaseSignal(.visibilityChanged(false), needsRedraw: false)
+    case .windowOccluded(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return translateScenePhaseSignal(.occludedChanged(true), needsRedraw: false)
+    case .windowExposed(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return translateScenePhaseSignal(.occludedChanged(false), needsRedraw: true)
+    case .windowRestored(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return translateScenePhaseSignal(.minimizedChanged(false), needsRedraw: true)
+    case .windowShown(let windowID):
+      guard matchesWindow(windowID) else { return .empty }
+      return translateScenePhaseSignal(.visibilityChanged(true), needsRedraw: true)
     case .windowMouseEnter(let windowID, let ts):
       return translateMouseCrossing(windowID: windowID, phase: .entered, timestampNS: ts)
     case .windowMouseLeave(let windowID, let ts):
@@ -443,5 +457,46 @@ extension SDL3EventTranslator {
       needsRedraw: true,
       wasWakeEvent: false
     )
+  }
+
+  private mutating func translateWindowFocusLost(windowID: UInt32) -> SDL3TranslationResult {
+    guard matchesWindow(windowID) else { return .empty }
+    let cancelScroll = clearTouchFingersIfActive(timestampNS: 0)
+    pressedModifiers = []
+    lastPreciseWheelTimestampNS = 0
+    suppressedTextScancodes.removeAll(keepingCapacity: true)
+    resetDropBatch()
+    var events: [HostEvent] = []
+    if let cancelScroll {
+      events.append(.scroll(cancelScroll))
+    }
+    events.append(.focusChange(false))
+    appendScenePhaseTransition(.focusChanged(false), to: &events)
+    return SDL3TranslationResult(events: events, needsRedraw: false, wasWakeEvent: false)
+  }
+
+  private mutating func appendScenePhaseTransition(
+    _ signal: ScenePhaseMachine.Event,
+    to events: inout [HostEvent]
+  ) {
+    let effects = ScenePhaseMachine.step(
+      state: &scenePhaseState,
+      sequence: &scenePhaseSequence,
+      event: signal
+    )
+    effects.forEachEffect { effect in
+      if case .phaseChanged(_, let to) = effect {
+        events.append(.scenePhaseChange(to))
+      }
+    }
+  }
+
+  private mutating func translateScenePhaseSignal(
+    _ signal: ScenePhaseMachine.Event,
+    needsRedraw: Bool
+  ) -> SDL3TranslationResult {
+    var events: [HostEvent] = []
+    appendScenePhaseTransition(signal, to: &events)
+    return SDL3TranslationResult(events: events, needsRedraw: needsRedraw, wasWakeEvent: false)
   }
 }

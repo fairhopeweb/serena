@@ -269,7 +269,11 @@ struct Phase41MobileAndWebHostTests {
       .visibilityChange(isVisible: false), .colorSchemeChange(.highContrastDark),
     ])
     let visEvents = host.pollEvents()
-    #expect(visEvents == [.focusChange(false), .themeChange(.highContrastDark)])
+    #expect(
+      visEvents == [
+        .focusChange(false), .scenePhaseChange(.background), .themeChange(.highContrastDark),
+      ]
+    )
 
     // Cursor CSS mapping.
     host.setCursor(.pointer)

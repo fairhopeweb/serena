@@ -1,3 +1,4 @@
+import SerenaCore
 import Testing
 
 @testable import SerenaHost
@@ -32,7 +33,8 @@ struct SDL3EventTranslatorTests {
       translator.translateSynthetic(.windowFocusGained(windowID: 1)).events == [.focusChange(true)]
     )
     #expect(
-      translator.translateSynthetic(.windowFocusLost(windowID: 1)).events == [.focusChange(false)]
+      translator.translateSynthetic(.windowFocusLost(windowID: 1)).events
+        == [.focusChange(false), .scenePhaseChange(.inactive)]
     )
   }
 

@@ -1,4 +1,5 @@
 import CSDL3
+import SerenaCore
 import Testing
 
 @testable import SerenaHost
@@ -251,6 +252,7 @@ extension SDL3TouchFingerTests {
           )
         ),
         .focusChange(false),
+        .scenePhaseChange(.inactive),
       ]
     )
     #expect(translator.activeTouchFingers.isEmpty)

@@ -181,6 +181,7 @@ extension AppPackager {
       icnsBytes,
       to: PackageFileSystem.joinPath(resourcesDir, "AppIcon.icns")
     )
+    try Self.writeSerenaMetadata(for: context, toDirectory: resourcesDir)
     try await Self.compileAssetCatalogIfRequested(
       assetCatalogPath: options.assetCatalogPath,
       minimumSystemVersion: minOS,

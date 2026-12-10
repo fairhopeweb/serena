@@ -66,50 +66,26 @@ extension SDL3EventCodec {
       return unsafe raw
     }
     switch event {
-    case .quit(let ts):
-      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_QUIT), timestamp: ts)
-    case .systemThemeChanged:
-      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED))
-    case .clipboardUpdate:
-      unsafe raw.common = makeCommon(UInt32(SERENA_SDL_EVENT_CLIPBOARD_UPDATE))
+    case .quit, .appWillEnterBackground, .appDidEnterForeground, .systemThemeChanged,
+      .clipboardUpdate, .ignored:
+      unsafe raw.common = encodeCommonScalar(event)
     case .mouseMotion(let wid, let x, let y, let ts):
       unsafe raw.motion = encodeMotion(windowID: wid, x: x, y: y, timestamp: ts)
     case .mouseButton(let wid, let btn, let down, let clicks, let x, let y, let ts):
       unsafe raw.button = encodeButton(
-        windowID: wid,
-        button: btn,
-        down: down,
-        clicks: clicks,
-        x: x,
-        y: y,
-        timestamp: ts
+        windowID: wid, button: btn, down: down, clicks: clicks, x: x, y: y, timestamp: ts
       )
     case .mouseWheel(let wid, let x, let y, let flipped, let mx, let my, let ts):
       unsafe raw.wheel = encodeWheel(
-        windowID: wid,
-        x: x,
-        y: y,
-        flipped: flipped,
-        mouseX: mx,
-        mouseY: my,
-        timestamp: ts
+        windowID: wid, x: x, y: y, flipped: flipped, mouseX: mx, mouseY: my, timestamp: ts
       )
     case .finger(let wid, let touchID, let fingerID, let phase, let ts):
       unsafe raw.tfinger = encodeFinger(
-        windowID: wid,
-        touchID: touchID,
-        fingerID: fingerID,
-        phase: phase,
-        timestamp: ts
+        windowID: wid, touchID: touchID, fingerID: fingerID, phase: phase, timestamp: ts
       )
     case .key(let wid, let scancode, let key, let mod, let down, let repeatKey, let ts):
       unsafe raw.key = encodeKey(
-        windowID: wid,
-        scancode: scancode,
-        key: key,
-        mod: mod,
-        down: down,
-        repeatKey: repeatKey,
+        windowID: wid, scancode: scancode, key: key, mod: mod, down: down, repeatKey: repeatKey,
         timestamp: ts
       )
     case .dropBegin(let wid):
@@ -120,22 +96,33 @@ extension SDL3EventCodec {
       unsafe raw.drop = unsafe makeDrop(UInt32(SERENA_SDL_EVENT_DROP_COMPLETE), wid, 0.0, 0.0)
     case .user(let type, let wid, let code):
       unsafe raw.user = unsafe SerenaSDLUserEvent(
-        type: type,
-        reserved: 0,
-        timestamp: 0,
-        windowID: wid,
-        code: code,
-        data1: nil,
-        data2: nil
+        type: type, reserved: 0, timestamp: 0, windowID: wid, code: code, data1: nil, data2: nil
       )
-    case .ignored(let type):
-      unsafe raw.common = makeCommon(type)
     case .textInput, .textEditing, .dropFile, .dropText:
       return nil
     default:
       return nil
     }
     return unsafe raw
+  }
+
+  private static func encodeCommonScalar(_ event: SDL3DecodedEvent) -> SerenaSDLCommonEvent {
+    switch event {
+    case .quit(let ts):
+      return makeCommon(UInt32(SERENA_SDL_EVENT_QUIT), timestamp: ts)
+    case .appWillEnterBackground:
+      return makeCommon(Self.sdlEventWillEnterBackground)
+    case .appDidEnterForeground:
+      return makeCommon(Self.sdlEventDidEnterForeground)
+    case .systemThemeChanged:
+      return makeCommon(UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED))
+    case .clipboardUpdate:
+      return makeCommon(UInt32(SERENA_SDL_EVENT_CLIPBOARD_UPDATE))
+    case .ignored(let type):
+      return makeCommon(type)
+    default:
+      return makeCommon(0)
+    }
   }
 
   private static func makeCommon(_ type: UInt32, timestamp: UInt64 = 0) -> SerenaSDLCommonEvent {
@@ -158,6 +145,12 @@ extension SDL3EventCodec {
       return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_FOCUS_GAINED), wid, 0, 0, 0)
     case .windowFocusLost(let wid):
       return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_FOCUS_LOST), wid, 0, 0, 0)
+    case .windowMinimized(let wid):
+      return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_MINIMIZED), wid, 0, 0, 0)
+    case .windowHidden(let wid):
+      return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_HIDDEN), wid, 0, 0, 0)
+    case .windowOccluded(let wid):
+      return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_OCCLUDED), wid, 0, 0, 0)
     case .windowExposed(let wid):
       return makeWindow(UInt32(SERENA_SDL_EVENT_WINDOW_EXPOSED), wid, 0, 0, 0)
     case .windowRestored(let wid):

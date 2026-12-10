@@ -12,6 +12,8 @@ internal enum SDL3FingerPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 /// next `SDL_PollEvent` / `SDL_PumpEvents` call can invalidate SDL's event string arena).
 internal enum SDL3DecodedEvent: Sendable, Equatable {
   case quit(timestampNS: UInt64 = 0)
+  case appWillEnterBackground
+  case appDidEnterForeground
   case systemThemeChanged
   case clipboardUpdate
   case windowCloseRequested(windowID: UInt32 = 1)
@@ -21,6 +23,9 @@ internal enum SDL3DecodedEvent: Sendable, Equatable {
   case windowDisplayScaleChanged(windowID: UInt32 = 1)
   case windowFocusGained(windowID: UInt32 = 1)
   case windowFocusLost(windowID: UInt32 = 1)
+  case windowMinimized(windowID: UInt32 = 1)
+  case windowHidden(windowID: UInt32 = 1)
+  case windowOccluded(windowID: UInt32 = 1)
   case windowExposed(windowID: UInt32 = 1)
   case windowRestored(windowID: UInt32 = 1)
   case windowShown(windowID: UInt32 = 1)
@@ -77,12 +82,19 @@ internal typealias SDL3SyntheticEvent = SDL3DecodedEvent
 /// `@safe` leaf isolating all `unsafe` `SerenaSDLEvent` C-union field reads and writes.
 @safe
 internal enum SDL3EventCodec {
+  internal static let sdlEventWillEnterBackground: UInt32 = 0x103
+  internal static let sdlEventDidEnterForeground: UInt32 = 0x106
+
   @unsafe
   static func decode(_ raw: SerenaSDLEvent) -> SDL3DecodedEvent {
     let eventType = unsafe raw.type
     switch eventType {
     case UInt32(SERENA_SDL_EVENT_QUIT):
       return .quit(timestampNS: unsafe raw.common.timestamp)
+    case Self.sdlEventWillEnterBackground:
+      return .appWillEnterBackground
+    case Self.sdlEventDidEnterForeground:
+      return .appDidEnterForeground
     case UInt32(SERENA_SDL_EVENT_SYSTEM_THEME_CHANGED):
       return .systemThemeChanged
     case UInt32(SERENA_SDL_EVENT_CLIPBOARD_UPDATE):
@@ -94,6 +106,9 @@ internal enum SDL3EventCodec {
       UInt32(SERENA_SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED),
       UInt32(SERENA_SDL_EVENT_WINDOW_FOCUS_GAINED),
       UInt32(SERENA_SDL_EVENT_WINDOW_FOCUS_LOST),
+      UInt32(SERENA_SDL_EVENT_WINDOW_MINIMIZED),
+      UInt32(SERENA_SDL_EVENT_WINDOW_HIDDEN),
+      UInt32(SERENA_SDL_EVENT_WINDOW_OCCLUDED),
       UInt32(SERENA_SDL_EVENT_WINDOW_EXPOSED),
       UInt32(SERENA_SDL_EVENT_WINDOW_RESTORED),
       UInt32(SERENA_SDL_EVENT_WINDOW_SHOWN),
@@ -223,6 +238,12 @@ internal enum SDL3EventCodec {
       return .windowFocusGained(windowID: w.windowID)
     case UInt32(SERENA_SDL_EVENT_WINDOW_FOCUS_LOST):
       return .windowFocusLost(windowID: w.windowID)
+    case UInt32(SERENA_SDL_EVENT_WINDOW_MINIMIZED):
+      return .windowMinimized(windowID: w.windowID)
+    case UInt32(SERENA_SDL_EVENT_WINDOW_HIDDEN):
+      return .windowHidden(windowID: w.windowID)
+    case UInt32(SERENA_SDL_EVENT_WINDOW_OCCLUDED):
+      return .windowOccluded(windowID: w.windowID)
     case UInt32(SERENA_SDL_EVENT_WINDOW_EXPOSED):
       return .windowExposed(windowID: w.windowID)
     case UInt32(SERENA_SDL_EVENT_WINDOW_RESTORED):

@@ -12,7 +12,6 @@ on:
       - "vercel.json"
       - ".spi.yml"
       - "scripts/build-docs.sh"
-      - "scripts/verify-docs.py"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
@@ -24,7 +23,6 @@ on:
       - "vercel.json"
       - ".spi.yml"
       - "scripts/build-docs.sh"
-      - "scripts/verify-docs.py"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -48,11 +46,10 @@ jobs:
       - name: Verify toolchain
         run: |
           swift --version
-          python3 --version
           command -v docc
 
-      - name: Run documentation integrity checks
-        run: python3 scripts/verify-docs.py
+      - name: Run pure-Swift documentation & link verification tests
+        run: swift test --disable-default-traits --filter Phase45DocsVerificationTests
 
       - name: Build combined static DocC site and llms.txt bundle
         run: |

@@ -1,6 +1,12 @@
 private import Logging
 private import SerenaCore
 
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 extension AppPackager {
   internal static func packageForFormat(
     context: ResolvedPackageContext,
@@ -293,6 +299,8 @@ extension AppPackager {
       iconsRoot: iconsRoot,
       context: context
     )
+    let productShareDir = PackageFileSystem.joinPath(appDir, "usr/share/\(context.productName)")
+    try Self.writeSerenaMetadata(for: context, toDirectory: productShareDir)
 
     let copiedBundles = try Self.copyResourceBundles(resourceBundles, into: usrBin)
     return StagedLinuxAppDir(
@@ -434,6 +442,38 @@ extension AppPackager {
 }
 
 extension AppPackager {
+  internal static func writeSerenaMetadata(
+    for context: ResolvedPackageContext,
+    toDirectory directory: String
+  ) throws(PackageError) {
+    try PackageFileSystem.createDirectory(at: directory)
+    var schemes: [String] = []
+    var seenSchemes: Set<String> = []
+    for entry in context.options.manifest?.urlSchemes ?? [] {
+      for scheme in entry.schemes where !scheme.isEmpty && seenSchemes.insert(scheme).inserted {
+        schemes.append(scheme)
+      }
+    }
+    let metadata = AppMetadata(
+      identifier: context.bundleIdentifier,
+      displayName: context.displayName,
+      version: context.options.version,
+      build: context.options.buildNumber,
+      urlSchemes: schemes,
+      bundleResourceRoot: nil
+    )
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    let bytes: [UInt8]
+    do {
+      bytes = Array(try encoder.encode(metadata))
+    } catch {
+      throw .manifestParseFailed(reason: "Failed to encode serena-metadata.json: \(error)")
+    }
+    let dest = PackageFileSystem.joinPath(directory, AppMetadata.metadataFilename)
+    try PackageFileSystem.writeBytes(bytes, to: dest)
+  }
+
   internal static func stripBinaryForHost(at path: String) async throws(PackageError) {
     #if os(macOS)
       _ = try await PackageCommandRunner.run("strip", arguments: ["-x", path])

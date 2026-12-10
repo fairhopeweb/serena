@@ -1,3 +1,4 @@
+public import SerenaCore
 public import SerenaGPU
 public import SerenaLayout
 import Synchronization
@@ -125,6 +126,8 @@ public final class MobileHostAdapter: LiveWindowHost, @unchecked Sendable {
   internal struct InternalState: Sendable {
     var windowState: WindowState
     var lifecyclePhase: MobileLifecyclePhase = .foregroundActive
+    var scenePhaseState = ScenePhaseMachine.State()
+    var scenePhaseSequence = AttemptSequence()
     var rawSafeArea: SafeAreaInsets
     var keyboardHeightPt: Float = 0.0
     var surfaceHandle: NativeSurfaceHandle
@@ -293,6 +296,7 @@ public final class MobileHostAdapter: LiveWindowHost, @unchecked Sendable {
         current.eventQueue.append(.focusChange(isActive))
       }
       current.windowState.isVisible = phase == .foregroundActive || phase == .foregroundInactive
+      Self.stepMobileScenePhase(for: phase, in: &current)
       if phase == .background || phase == .terminated {
         if let primaryID = current.primaryTouchID {
           let pos = current.activeTouches[primaryID] ?? .zero
@@ -522,26 +526,5 @@ extension MobileHostAdapter {
   private static func distance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
     let d = a - b
     return (d.x * d.x + d.y * d.y).squareRoot()
-  }
-
-  private static func applySyntheticEffects(_ event: HostEvent, to ws: inout WindowState) {
-    switch event {
-    case .resize(let w, let h) where w.isFinite && h.isFinite && w >= 0.0 && h >= 0.0:
-      ws.width = w
-      ws.height = h
-      ws.needsRedraw = true
-    case .scaleChange(let s) where s.isFinite && s > 0.0:
-      ws.scaleFactor = WindowConfig.sanitizeScale(s)
-      ws.needsRedraw = true
-    case .focusChange(let f): ws.isFocused = f
-    case .themeChange(let t):
-      ws.theme = t
-      ws.needsRedraw = true
-    case .safeAreaChange(let i):
-      ws.safeAreaInsets = WindowConfig.sanitizeInsets(i)
-      ws.needsRedraw = true
-    case .closeRequested: ws.hasPendingCloseRequest = true
-    default: break
-    }
   }
 }

@@ -87,6 +87,11 @@ internal struct LoweringSession {
     let previousLayer = environmentLayer
     environment = scopedEnv
     environmentLayer = EnvironmentScopeLayer(parent: previousLayer, apply: apply)
+    if shadowedKeys.contains(EnvironmentValues.appStorageProviderKeyID),
+      let scopedProvider = scopedEnv.rawAppStorageProviderIfSet
+    {
+      cache.registerAppStorageProvider(scopedProvider)
+    }
     accessRecorder?.pushShadowedKeys(shadowedKeys)
     defer {
       accessRecorder?.popShadowedKeys(shadowedKeys)

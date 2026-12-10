@@ -34,6 +34,7 @@ public final class HeadlessSession<Root: View> {
     preferNativeWebGPU: Bool = false,
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
+    appStorageProvider: (any AppStorageProvider)? = nil,
     applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
     root: () -> Root
   ) async throws {
@@ -55,7 +56,8 @@ public final class HeadlessSession<Root: View> {
       clock: clock,
       preferNativeWebGPU: preferNativeWebGPU,
       traceLaunch: traceLaunch,
-      traceHz: traceHz
+      traceHz: traceHz,
+      appStorageProvider: appStorageProvider ?? MemoryAppStorageProvider()
     )
     if let applyEnvironment {
       createdHost.applySceneEnvironment(applyEnvironment)

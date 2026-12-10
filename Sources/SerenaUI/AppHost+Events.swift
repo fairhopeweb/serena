@@ -37,29 +37,7 @@ extension SerenaAppHost {
       }
     case .focusChange(let isWindowFocused):
       if !isWindowFocused {
-        let prevPressed = activePressedNodeID
-        _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
-        markPressedSubtreeDirtyIfChanged(from: prevPressed)
-        activePointerCaptureNodeID = nil
-        activeSwipeScrollNodeID = nil
-        cancelActiveSwipePointers()
-        let scrollBucket = subtreeCache.scrollHost
-        let previousMomentum = scrollBucket.activeMomentumScrollNodeID
-        scrollBucket.activeMomentumScrollNodeID = nil
-        if let activeScroll = activeScrollGestureNodeID {
-          activeScrollGestureNodeID = nil
-          await cancelCapturedScrollGesture(nodeID: activeScroll, at: resolvedTime)
-        }
-        if let previousMomentum {
-          await cancelActiveMomentumScroll(nodeID: previousMomentum, at: resolvedTime)
-        }
-        textSelectionDragState = .idle
-        pendingInlineLink = nil
-        readOnlyTextSelection?.isDragging = false
-        tapTrackerByNodeID.removeAll(keepingCapacity: true)
-        gestureHost.cancelAll(actions: actionsByNodeID)
-        clearHoverState()
-        stepFocus(.blur)
+        await handleWindowFocusLost(at: resolvedTime)
       }
       notifyWakeNeeded()
     case .closeRequested:
@@ -83,7 +61,35 @@ extension SerenaAppHost {
       }
     case .liveResizeChange:
       break
+    case .scenePhaseChange(let phase):
+      handleScenePhaseChange(phase)
     }
+  }
+
+  private func handleWindowFocusLost(at resolvedTime: Double) async {
+    let prevPressed = activePressedNodeID
+    _ = DragMachine.step(state: &dragState, sequence: &dragSequence, event: .cancel)
+    markPressedSubtreeDirtyIfChanged(from: prevPressed)
+    activePointerCaptureNodeID = nil
+    activeSwipeScrollNodeID = nil
+    cancelActiveSwipePointers()
+    let scrollBucket = subtreeCache.scrollHost
+    let previousMomentum = scrollBucket.activeMomentumScrollNodeID
+    scrollBucket.activeMomentumScrollNodeID = nil
+    if let activeScroll = activeScrollGestureNodeID {
+      activeScrollGestureNodeID = nil
+      await cancelCapturedScrollGesture(nodeID: activeScroll, at: resolvedTime)
+    }
+    if let previousMomentum {
+      await cancelActiveMomentumScroll(nodeID: previousMomentum, at: resolvedTime)
+    }
+    textSelectionDragState = .idle
+    pendingInlineLink = nil
+    readOnlyTextSelection?.isDragging = false
+    tapTrackerByNodeID.removeAll(keepingCapacity: true)
+    gestureHost.cancelAll(actions: actionsByNodeID)
+    clearHoverState()
+    stepFocus(.blur)
   }
 
   /// Triggers an accessibility/agent `SemanticAction` on the node matching stable author `key`.

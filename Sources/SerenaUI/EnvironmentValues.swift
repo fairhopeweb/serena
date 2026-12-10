@@ -24,7 +24,7 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
-  case layoutDirection, textSelectionEnabled
+  case scenePhase, deviceClass, layoutDirection, textSelectionEnabled
   case tintColor, foregroundStyle, secondaryForegroundStyle, tertiaryForegroundStyle
   case imageScale, symbolRenderingMode, symbolVariant, symbolCatalog
   case font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
@@ -145,6 +145,8 @@ internal enum EnvironmentDependency: Sendable {
   case controlSize(ControlSize)
   case viewportSize(SIMD2<Float>)
   case safeAreaInsets(EdgeInsets)
+  case scenePhase(ScenePhase)
+  case deviceClass(DeviceClass)
   case layoutDirection(LayoutDirection)
   case textSelectionEnabled(Bool)
   case tintColor(Color?)
@@ -202,6 +204,8 @@ public struct EnvironmentValues: Sendable, Equatable {
     var controlSize: ControlSize = .regular
     var viewportSize = SIMD2<Float>(800, 600)
     var safeAreaInsets = EdgeInsets.zero
+    var scenePhase: ScenePhase = .active
+    var deviceClass: DeviceClass = .currentDefault
     var layoutDirection: LayoutDirection = .leftToRight
     var textSelectionEnabled = false
     var tintColor: Color?
@@ -245,6 +249,8 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.controlSize = controlSize
       clone.viewportSize = viewportSize
       clone.safeAreaInsets = safeAreaInsets
+      clone.scenePhase = scenePhase
+      clone.deviceClass = deviceClass
       clone.layoutDirection = layoutDirection
       clone.textSelectionEnabled = textSelectionEnabled
       clone.tintColor = tintColor
@@ -472,6 +478,8 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.controlSize == r.controlSize,
       l.viewportSize == r.viewportSize,
       l.safeAreaInsets == r.safeAreaInsets,
+      l.scenePhase == r.scenePhase,
+      l.deviceClass == r.deviceClass,
       l.layoutDirection == r.layoutDirection,
       l.textSelectionEnabled == r.textSelectionEnabled,
       l.tintColor == r.tintColor,
@@ -516,7 +524,9 @@ public struct EnvironmentValues: Sendable, Equatable {
     }
     return true
   }
+}
 
+extension EnvironmentValues {
   internal static func sanitizeViewport(_ size: SIMD2<Float>) -> SIMD2<Float> {
     SIMD2(Self.sanitizeNonNegative(size.x), Self.sanitizeNonNegative(size.y))
   }

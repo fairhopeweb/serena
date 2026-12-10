@@ -24,6 +24,7 @@ extension AppPackager {
       bundleIdentifier: context.bundleIdentifier
     )
     try PackageFileSystem.writeUTF8(manifestXML, to: manifestPath)
+    try Self.writeSerenaMetadata(for: context, toDirectory: context.artifactPath)
 
     let rcWarnings = try await Self.stageWindowsIconAndResourceScript(
       context: context,

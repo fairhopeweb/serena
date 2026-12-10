@@ -82,6 +82,22 @@ public enum SerenaLogging: Sendable {
     return try await withLogger(mergingMetadata: merged, operation)
   }
 
+  /// Emits a structured warning via `swift-log` tagged with `"serena.component": component`.
+  public static func logWarning(
+    component: String,
+    _ message: String,
+    metadata: [String: String] = [:]
+  ) {
+    var logMeta: Logger.Metadata = [:]
+    logMeta.reserveCapacity(metadata.count)
+    for (key, value) in metadata {
+      logMeta[key] = .string(value)
+    }
+    Self.withComponent(component, metadata: logMeta) { logger in
+      logger.warning("\(message)")
+    }
+  }
+
   private static func prefixedLabel(_ label: String, prefix: String?) -> String {
     guard let prefix else { return label }
     if label.isEmpty {

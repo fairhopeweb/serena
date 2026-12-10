@@ -512,6 +512,7 @@ internal final class SubtreeCacheStore {
   internal var previousPressedNodeID: NodeID?
   internal var previouslyMountedNodeIDs: Set<NodeID> = []
   internal var matchedGeometrySourceRects: [MatchedGeometryKey: LayoutRect] = [:]
+  internal var scopedAppStorageProviders: [ObjectIdentifier: WeakAppStorageProviderBox] = [:]
   internal var canvasTextSystem: TextSystem?
 
   internal func measureCanvasText(_ text: String, style: TextStyle) -> SIMD2<Float> {

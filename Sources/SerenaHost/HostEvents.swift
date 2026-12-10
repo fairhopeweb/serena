@@ -1,5 +1,6 @@
 /// Cross-platform windowing, input, IME, and overlay configuration primitives for `SerenaHost`.
 
+public import SerenaCore
 public import SerenaLayout
 
 /// Native desktop titlebar chrome style requested when creating or updating a window.
@@ -303,6 +304,7 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case magnify(MagnifyEvent)
   case safeAreaChange(EdgeInsets)
   case liveResizeChange(Bool)
+  case scenePhaseChange(ScenePhase)
 }
 
 /// Portable top-level window creation parameters.

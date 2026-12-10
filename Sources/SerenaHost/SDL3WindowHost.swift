@@ -117,7 +117,9 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
       logicalHeight: initialState.height,
       scaleFactor: initialState.scaleFactor,
       wakeEventType: driver.wakeEventType,
-      hasNativeMacScrollMonitor: macScrollBridge != nil
+      hasNativeMacScrollMonitor: macScrollBridge != nil,
+      initialFocused: initialState.isFocused,
+      initialVisible: initialState.isVisible
     )
 
     self.videoDriverName = driver.videoDriverName

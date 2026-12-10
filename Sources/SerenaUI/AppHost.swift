@@ -112,6 +112,7 @@ public final class SerenaAppHost<Root: View> {
   internal var activeKeyframeDrivers: [any KeyframeDriverHandle] = []
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
+  internal var pendingBackgroundStorageFlush: Bool = false
 
   deinit {
     lifecycleTaskStore.cancelAll()
@@ -129,7 +130,8 @@ public final class SerenaAppHost<Root: View> {
     clock: VirtualClock = VirtualClock(),
     fontResolutionPolicy: FontResolutionPolicy? = nil,
     systemFontCatalog: SystemFontCatalog? = nil,
-    transparent: Bool = false
+    transparent: Bool = false,
+    appStorageProvider: (any AppStorageProvider)? = nil
   ) {
     self.root = root
     self.session = session
@@ -146,13 +148,15 @@ public final class SerenaAppHost<Root: View> {
     self.defaultFontResolutionPolicy = session.fontResolutionPolicy
     self.clock = clock
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
-    self.environment = EnvironmentValues(
+    var env = EnvironmentValues(
       theme: theme,
       colorScheme: theme.colorScheme,
       reducedMotion: reducedMotion,
       viewportSize: viewport,
       safeAreaInsets: safeAreaInsets
     )
+    env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
+    self.environment = env
     self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
 
@@ -172,7 +176,8 @@ public final class SerenaAppHost<Root: View> {
     traceHz: Double = 120.0,
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared,
-    transparent: Bool = false
+    transparent: Bool = false,
+    appStorageProvider: (any AppStorageProvider)? = nil
   ) async -> SerenaAppHost<Root> {
     let initialClear = transparent ? Color.clear : theme.palette.canvas
     let pipeline = await RenderPipeline(
@@ -200,7 +205,8 @@ public final class SerenaAppHost<Root: View> {
       theme: theme,
       reducedMotion: reducedMotion,
       clock: clock,
-      transparent: transparent
+      transparent: transparent,
+      appStorageProvider: appStorageProvider
     )
   }
 
@@ -335,7 +341,7 @@ extension SerenaAppHost {
     reconcileMatchedGeometryAfterCommit(
       entries: matchedEntries, resolvedSameCommitLinks: matchedFollowerLinks
     )
-    reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
+    reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
     reconcilePreferenceChangesAfterCommit(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
     schedulePendingSystemFontLoads()

@@ -67,6 +67,17 @@ AIR_OUT="$OUT_DIR/serena_unified.air"
 METALLIB_OUT="$OUT_DIR/serena_unified.metallib"
 SIDECAR_OUT="$METALLIB_OUT.sha"
 
+sha256_file() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    echo "Neither shasum nor sha256sum found in PATH" >&2
+    exit 1
+  fi
+}
+
 if [[ -n "$INPUT_MSL" ]]; then
   if [[ ! -f "$INPUT_MSL" ]]; then
     echo "Input MSL file not found: $INPUT_MSL" >&2
@@ -74,75 +85,81 @@ if [[ -n "$INPUT_MSL" ]]; then
   fi
   cp "$INPUT_MSL" "$MSL_OUT"
 else
-  python3 - "$ROOT_DIR" "$MSL_OUT" <<'PYEOF'
-import hashlib
-import os
-import re
-import sys
+  swift - "$ROOT_DIR" "$MSL_OUT" <<'SWIFTEOF'
+import Foundation
 
-root_dir = sys.argv[1]
-out_path = sys.argv[2]
+let rootDir = CommandLine.arguments[1]
+let outPath = CommandLine.arguments[2]
 
-segments = [
-    ("Sources/SerenaMetal/MetalShaders.swift", "headerAndTypesMSL"),
-    ("Sources/SerenaMetal/MetalShaders.swift", "clipMSL"),
-    ("Sources/SerenaMetal/MetalShaders+Outline.swift", "outlineMSL"),
-    ("Sources/SerenaMetal/MetalShaders+Uber.swift", "uberVertexAndMathMSL"),
-    ("Sources/SerenaMetal/MetalShaders+UberFragment.swift", "uberFragmentBodyMSL"),
-    ("Sources/SerenaMetal/MetalShaders+UberFragment.swift", "uberFragmentEntriesMSL"),
-    ("Sources/SerenaMetal/MetalShaders+Passes.swift", "passesMSL"),
-    ("Sources/SerenaMetal/MetalShaders+Effects.swift", "effectsCoreMSL"),
-    ("Sources/SerenaMetal/MetalShaders+Effects.swift", "effectsGlassAndEntryMSL"),
+let segments: [(String, String)] = [
+  ("Sources/SerenaMetal/MetalShaders.swift", "headerAndTypesMSL"),
+  ("Sources/SerenaMetal/MetalShaders.swift", "clipMSL"),
+  ("Sources/SerenaMetal/MetalShaders+Outline.swift", "outlineMSL"),
+  ("Sources/SerenaMetal/MetalShaders+Uber.swift", "uberVertexAndMathMSL"),
+  ("Sources/SerenaMetal/MetalShaders+UberFragment.swift", "uberFragmentBodyMSL"),
+  ("Sources/SerenaMetal/MetalShaders+UberFragment.swift", "uberFragmentEntriesMSL"),
+  ("Sources/SerenaMetal/MetalShaders+Passes.swift", "passesMSL"),
+  ("Sources/SerenaMetal/MetalShaders+Effects.swift", "effectsCoreMSL"),
+  ("Sources/SerenaMetal/MetalShaders+Effects.swift", "effectsGlassAndEntryMSL"),
 ]
 
-def extract_raw_multiline(filepath: str, var_name: str) -> str:
-    with open(filepath, "r", encoding="utf-8") as fh:
-        text = fh.read()
-    pattern = re.compile(
-        r"(?:private\s+)?static\s+let\s+"
-        + re.escape(var_name)
-        + r"\s*=\s*#\"\"\"\n(.*?)\n([ \t]*)\"\"\"#",
-        re.DOTALL,
-    )
-    match = pattern.search(text)
-    if not match:
-        raise RuntimeError(f"Failed to locate raw multiline string {var_name} in {filepath}")
-    body, indent = match.group(1), match.group(2)
-    out_lines = []
-    for line in body.split("\n"):
-        if line == "" or line.strip() == "":
-            out_lines.append("")
-        elif line.startswith(indent):
-            out_lines.append(line[len(indent):])
-        else:
-            out_lines.append(line)
-    return "\n".join(out_lines)
+func extractRawMultiline(filePath: String, varName: String) throws -> String {
+  let text = try String(contentsOfFile: filePath, encoding: .utf8)
+  let decls = ["private static let \(varName) = #\"\"\"\n", "static let \(varName) = #\"\"\"\n"]
+  var startIdx: String.Index?
+  for marker in decls {
+    if let range = text.range(of: marker) {
+      startIdx = range.upperBound
+      break
+    }
+  }
+  guard let bodyStart = startIdx else {
+    fputs("Failed to locate raw multiline string \(varName) in \(filePath)\n", stderr)
+    exit(1)
+  }
+  guard let closeRange = text.range(of: "\"\"\"#", range: bodyStart..<text.endIndex) else {
+    fputs("Failed to locate closing delimiter for \(varName) in \(filePath)\n", stderr)
+    exit(1)
+  }
+  var lineStart = closeRange.lowerBound
+  while lineStart > bodyStart && text[text.index(before: lineStart)] != "\n" {
+    lineStart = text.index(before: lineStart)
+  }
+  let indent = String(text[lineStart..<closeRange.lowerBound])
+  let bodyEnd = lineStart > bodyStart ? text.index(before: lineStart) : lineStart
+  let body = String(text[bodyStart..<bodyEnd])
+  let stripped = body.split(separator: "\n", omittingEmptySubsequences: false).map { raw -> String in
+    let line = String(raw)
+    if line.trimmingCharacters(in: .whitespaces).isEmpty { return "" }
+    if !indent.isEmpty && line.hasPrefix(indent) { return String(line.dropFirst(indent.count)) }
+    return line
+  }
+  return stripped.joined(separator: "\n")
+}
 
-parts = [extract_raw_multiline(os.path.join(root_dir, rel), name) for rel, name in segments]
-unified = "\n".join(parts)
-
-with open(out_path, "wb") as out_fh:
-    out_fh.write(unified.encode("utf-8"))
-PYEOF
+let parts = try segments.map { rel, name in
+  try extractRawMultiline(filePath: "\(rootDir)/\(rel)", varName: name)
+}
+let unified = parts.joined(separator: "\n")
+try Data(unified.utf8).write(to: URL(fileURLWithPath: outPath), options: .atomic)
+SWIFTEOF
 fi
 
-read -r FNV1A64 MSL_SHA256 < <(
-  python3 - "$MSL_OUT" <<'PYEOF'
-import hashlib
-import sys
+FNV1A64="$(
+  swift - "$MSL_OUT" <<'SWIFTEOF'
+import Foundation
 
-with open(sys.argv[1], "rb") as fh:
-    data = fh.read()
-
-h = 14695981039346656037
-mask = (1 << 64) - 1
-for b in data:
-    h ^= b
-    h = (h * 1099511628211) & mask
-
-print(f"{h:016x} {hashlib.sha256(data).hexdigest()}")
-PYEOF
-)
+let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
+var hash: UInt64 = 14_695_981_039_346_656_037
+for byte in data {
+  hash ^= UInt64(byte)
+  hash &*= 1_099_511_628_211
+}
+let hex = String(hash, radix: 16, uppercase: false)
+print(String(repeating: "0", count: max(0, 16 - hex.count)) + hex)
+SWIFTEOF
+)"
+MSL_SHA256="$(sha256_file "$MSL_OUT")"
 
 if [[ "$EMIT_MSL_ONLY" -eq 1 ]]; then
   cat > "$MSL_OUT.sha" <<EOF
@@ -180,13 +197,7 @@ fi
 "$METALLIB_BIN" "$AIR_OUT" -o "$METALLIB_OUT"
 rm -f "$AIR_OUT"
 
-METALLIB_SHA256="$(
-  python3 - "$METALLIB_OUT" <<'PYEOF'
-import hashlib, sys
-with open(sys.argv[1], "rb") as fh:
-    print(hashlib.sha256(fh.read()).hexdigest())
-PYEOF
-)"
+METALLIB_SHA256="$(sha256_file "$METALLIB_OUT")"
 
 cat > "$SIDECAR_OUT" <<EOF
 fnv1a64=$FNV1A64

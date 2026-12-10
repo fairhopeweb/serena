@@ -80,6 +80,7 @@ extension DesktopWindowLoop {
     if Task.isCancelled || Self.shouldStopWindow(context) { return true }
     var shouldPresent = false
     var surfaceResized = false
+    var scenePhaseChanged = false
 
     if !batch.events.isEmpty {
       context.statsStore.addEventsDispatched(batch.events.count)
@@ -93,6 +94,7 @@ extension DesktopWindowLoop {
       }
       surfaceResized = outcome.surfaceResized
       shouldPresent = shouldPresent || outcome.needsPresent
+      scenePhaseChanged = outcome.scenePhaseChanged
     }
 
     if let bridge = context.a11yBridge {
@@ -123,7 +125,10 @@ extension DesktopWindowLoop {
     }
 
     return await Self.commitAndPublishAppState(
-      shouldPresent: shouldPresent, surfaceResized: surfaceResized, context: context
+      shouldPresent: shouldPresent,
+      surfaceResized: surfaceResized,
+      scenePhaseChanged: scenePhaseChanged,
+      context: context
     )
   }
 
@@ -131,6 +136,7 @@ extension DesktopWindowLoop {
   private static func commitAndPublishAppState(
     shouldPresent initialPresent: Bool,
     surfaceResized: Bool,
+    scenePhaseChanged: Bool,
     context: DesktopWindowContext
   ) async -> Bool {
     let readiness = context.appState.queryReadiness()
@@ -160,6 +166,10 @@ extension DesktopWindowLoop {
       if context.appState.consumePendingPresent() || context.appState.hasActiveKeyframesSnapshot() {
         shouldPresent = true
       }
+    } else if scenePhaseChanged && readiness.needsCommit {
+      _ = await context.appState.commitScene(
+        at: context.elapsedSeconds(), collectSemanticTree: false
+      )
     }
 
     let controls = context.appState.queryShellControls(for: context.descriptor)

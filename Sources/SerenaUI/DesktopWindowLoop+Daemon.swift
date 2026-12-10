@@ -219,7 +219,10 @@ internal final class DesktopDaemonRuntime: Sendable {
     #endif
     self.menuBarExtras = catalog.menuBarExtras
     self.shellServices = DesktopShellServicesRuntime(
-      commandMenus: catalog.commandMenus, useLiveOSDrivers: useLiveOS
+      commandMenus: catalog.commandMenus,
+      useLiveOSDrivers: useLiveOS,
+      explicitMetadata: options.appMetadata ?? catalog.appMetadata,
+      explicitStorageProvider: options.appStorageProvider
     )
     let trayDriver = options.trayDriverFactory?() ?? SystemTrayDriverFactory.makeDefault()
     let shortcutDriver =

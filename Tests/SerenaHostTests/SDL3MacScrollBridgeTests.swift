@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaGPU
 import Testing
 
@@ -397,7 +398,7 @@ extension SDL3MacScrollBridgeTests {
 
     // Focus loss and mouse leave emit only their own events with zero spurious scroll cancel.
     let focusLost = translator.translateSynthetic(.windowFocusLost(windowID: 1))
-    #expect(focusLost.events == [.focusChange(false)])
+    #expect(focusLost.events == [.focusChange(false), .scenePhaseChange(.inactive)])
     let mouseLeave = translator.translateSynthetic(
       .windowMouseLeave(windowID: 1, timestampNS: 270_000_000)
     )

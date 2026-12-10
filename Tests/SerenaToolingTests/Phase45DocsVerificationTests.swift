@@ -148,10 +148,16 @@ struct Phase45DocsVerificationTests {
       #expect(issues.isEmpty, "Workflow run: issues in \(rel): \(issues)")
     }
 
+    let ciWorkflow = try POSIXFileIO.readUTF8(
+      at: PackageFileSystem.joinPath(root, ".github/workflows/ci.yml")
+    )
+    #expect(!ciWorkflow.lowercased().contains("python"))
+
     let docsWorkflow = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(root, ".github/workflows/docs.yml")
     )
-    #expect(docsWorkflow.contains("scripts/verify-docs.py"))
+    #expect(!docsWorkflow.lowercased().contains("python"))
+    #expect(docsWorkflow.contains("Phase45DocsVerificationTests"))
     #expect(docsWorkflow.contains("scripts/build-docs.sh"))
     #expect(docsWorkflow.contains("vercel@41"))
     #expect(docsWorkflow.contains("vercel deploy --prebuilt"))
@@ -318,41 +324,37 @@ struct Phase45DocsVerificationTests {
     #expect(report.frameCount >= 1)
   }
 
-  @Test("scripts/verify-docs.py passes on repository and rejects broken fixtures")
-  func verifyDocsPythonScriptPassesAndDetectsBreakage() async throws {
-    guard await PackageCommandRunner.isAvailable("python3") else {
-      return
-    }
+  @Test("All relative Markdown links across repository docs resolve on disk")
+  func markdownRelativeLinksAcrossRepositoryAreValid() throws {
     let root = Self.repoRootDirectory()
-    let scriptPath = PackageFileSystem.joinPath(root, "scripts/verify-docs.py")
-    let result = try await PackageCommandRunner.run(
-      "python3",
-      arguments: [scriptPath, "--root", root]
-    )
-    #expect(result.stdout.contains("Documentation verification passed"))
-
-    let fixtureRoot = "/tmp/serena-p45b-verify-\(Int(Date().timeIntervalSince1970))"
-    let wfDir = PackageFileSystem.joinPath(fixtureRoot, ".github/workflows")
-    try PackageFileSystem.createDirectory(at: wfDir)
-    defer { try? PackageFileSystem.removeItemIfExists(at: fixtureRoot) }
-
-    try PackageFileSystem.writeUTF8(
-      "# Broken\nSee [missing](does-not-exist.md), Size2D, and from: \"0.2.0\"\n",
-      to: PackageFileSystem.joinPath(fixtureRoot, "README.md")
-    )
-    try PackageFileSystem.writeUTF8(
-      "name: CI\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n",
-      to: PackageFileSystem.joinPath(wfDir, "ci.yml")
-    )
-    do {
-      _ = try await PackageCommandRunner.run(
-        "python3",
-        arguments: [scriptPath, "--root", fixtureRoot]
-      )
-      Issue.record("Expected scripts/verify-docs.py to fail on broken fixture")
-    } catch let error {
-      #expect(error.description.contains("failed"))
+    var files = ["README.md", "CHANGELOG.md", "PLAN.md", "llms.txt", "llms-full.txt"]
+      .map { PackageFileSystem.joinPath(root, $0) }
+      .filter { PackageFileSystem.isRegularFile(at: $0) }
+    for dir in ["docs", "research", "Sources/Serena/Serena.docc", ".agents/skills/serena"] {
+      let fullDir = PackageFileSystem.joinPath(root, dir)
+      if PackageFileSystem.isDirectory(at: fullDir) {
+        files.append(contentsOf: Self.collectMarkdownFiles(in: fullDir))
+      }
     }
+    #expect(files.count >= 40)
+
+    var broken: [String] = []
+    for filePath in files.sorted() {
+      let content = try POSIXFileIO.readUTF8(at: filePath)
+      let parentURL = URL(fileURLWithPath: filePath).deletingLastPathComponent()
+      for rawTarget in Self.extractRelativeMarkdownLinks(from: content) {
+        let resolved = URL(fileURLWithPath: rawTarget, relativeTo: parentURL).standardizedFileURL
+          .path
+        if !FileManager.default.fileExists(atPath: resolved) {
+          broken.append("\(filePath): \(rawTarget)")
+        }
+      }
+    }
+    #expect(broken.isEmpty, "Broken relative Markdown links: \(broken)")
+
+    let sample =
+      "See [missing](does-not-exist.md), [web](https://example.com), `[code](ignored.md)`"
+    #expect(Self.extractRelativeMarkdownLinks(from: sample) == ["does-not-exist.md"])
   }
 }
 
@@ -470,5 +472,65 @@ extension Phase45DocsVerificationTests {
     }
     finalizeRun()
     return issues
+  }
+
+  private static func collectMarkdownFiles(in directory: String) -> [String] {
+    var collected: [String] = []
+    guard let entries = try? PackageFileSystem.contentsOfDirectory(at: directory) else {
+      return collected
+    }
+    for entry in entries.sorted() {
+      let child = PackageFileSystem.joinPath(directory, entry)
+      if PackageFileSystem.isDirectory(at: child) {
+        collected.append(contentsOf: collectMarkdownFiles(in: child))
+      } else if entry.hasSuffix(".md") {
+        collected.append(child)
+      }
+    }
+    return collected
+  }
+
+  private static func extractRelativeMarkdownLinks(from markdown: String) -> [String] {
+    var results: [String] = []
+    var inFence = false
+    for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+      let line = String(rawLine)
+      let trimmed = line.trimmingASCIIWhitespace()
+      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
+        inFence.toggle()
+        continue
+      }
+      if inFence { continue }
+      let chars = Array(line)
+      var idx = 0
+      var inCode = false
+      while idx < chars.count {
+        if chars[idx] == "`" {
+          inCode.toggle()
+          idx += 1
+          continue
+        }
+        if !inCode && chars[idx] == "]" && idx + 1 < chars.count && chars[idx + 1] == "(" {
+          var end = idx + 2
+          while end < chars.count && chars[end] != ")" { end += 1 }
+          if end < chars.count {
+            let raw = String(chars[(idx + 2)..<end]).trimmingASCIIWhitespace()
+            let clean = raw.split(separator: " ", maxSplits: 1).first.map(String.init) ?? raw
+            let pathOnly = clean.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+            if !pathOnly.isEmpty && !pathOnly.hasPrefix("http://")
+              && !pathOnly.hasPrefix("https://") && !pathOnly.hasPrefix("mailto:")
+              && !pathOnly.hasPrefix("doc:") && !pathOnly.hasPrefix("serena://")
+              && !pathOnly.hasPrefix("/")
+            {
+              results.append(pathOnly)
+            }
+          }
+          idx = end + 1
+        } else {
+          idx += 1
+        }
+      }
+    }
+    return results
   }
 }

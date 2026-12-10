@@ -1,4 +1,5 @@
 package import SerenaA11y
+package import SerenaCore
 package import SerenaHost
 internal import SerenaRuntime
 private import Synchronization
@@ -134,6 +135,8 @@ package struct DesktopLaunchOptions: Sendable {
   package var shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)?
   package var displayLinkPacer: DisplayLinkPacer?
   package var onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)?
+  package var appMetadata: AppMetadata?
+  package var appStorageProvider: (any AppStorageProvider)?
 
   package init(
     preferNativeWebGPU: Bool = true,
@@ -145,7 +148,9 @@ package struct DesktopLaunchOptions: Sendable {
     trayDriverFactory: (@Sendable () -> any SystemTrayDriver)? = nil,
     shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)? = nil,
     displayLinkPacer: DisplayLinkPacer? = nil,
-    onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)? = nil
+    onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)? = nil,
+    appMetadata: AppMetadata? = nil,
+    appStorageProvider: (any AppStorageProvider)? = nil
   ) {
     self.preferNativeWebGPU = preferNativeWebGPU
     self.visible = visible
@@ -157,6 +162,8 @@ package struct DesktopLaunchOptions: Sendable {
     self.shortcutDriverFactory = shortcutDriverFactory
     self.displayLinkPacer = displayLinkPacer
     self.onShortcutCenterReady = onShortcutCenterReady
+    self.appMetadata = appMetadata
+    self.appStorageProvider = appStorageProvider
   }
 }
 

@@ -10,7 +10,8 @@ internal enum SDL3EventRouteTarget: Sendable, Equatable {
 extension SDL3DecodedEvent {
   internal var routeTarget: SDL3EventRouteTarget {
     switch self {
-    case .quit, .systemThemeChanged, .clipboardUpdate:
+    case .quit, .appWillEnterBackground, .appDidEnterForeground, .systemThemeChanged,
+      .clipboardUpdate:
       return .broadcast
     case .ignored:
       return .ignore
@@ -23,6 +24,9 @@ extension SDL3DecodedEvent {
       .windowDisplayScaleChanged(let wid),
       .windowFocusGained(let wid),
       .windowFocusLost(let wid),
+      .windowMinimized(let wid),
+      .windowHidden(let wid),
+      .windowOccluded(let wid),
       .windowExposed(let wid),
       .windowRestored(let wid),
       .windowShown(let wid),

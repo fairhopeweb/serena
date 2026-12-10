@@ -94,7 +94,7 @@ HStack(spacing: 12) {
 
 - **325 canonical symbols** (290 curated Lucide `1.89.0` 24x24 stroke icons across navigation, editing, files/code/git, alerts/security, media, typography/layout, communication, time/weather, charts/commerce, hardware, and window chrome, plus 35 explicit `.fill` and dual-layer palette-emblem variants) stored in **44.82 KB** of compact SVG fragments.
 - **565 SF Symbol and Lucide name aliases** (`"magnifyingglass"`, `"gearshape"`, `"arrow.triangle.branch"`, `"doc.text"`, `"slider.horizontal.3"`, `"waveform.path.ecg"`, `"bell.badge"`, `"person.2"`, `"sun.max"`, and Lucide kebab-case names).
-- **Licensing and reproducibility**: Distributed under the ISC License (verbatim notice in `docs/licenses/LUCIDE-LICENSE.txt`, including the MIT attribution for Feather-derived icons) and reproducibly generated via `scripts/generate_starter_symbols.py`.
+- **Licensing and reproducibility**: Distributed under the ISC License (verbatim notice in `docs/licenses/LUCIDE-LICENSE.txt`, including the MIT attribution for Feather-derived icons) and embedded directly as verified Swift data tables (`Sources/SerenaUI/StarterSymbolPack*.swift`).
 
 ### Extending or overriding with custom symbol packs
 

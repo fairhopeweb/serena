@@ -12,6 +12,8 @@ extension EnvironmentDependency {
     case .controlSize: .controlSize
     case .viewportSize: .viewportSize
     case .safeAreaInsets: .safeAreaInsets
+    case .scenePhase: .scenePhase
+    case .deviceClass: .deviceClass
     case .layoutDirection: .layoutDirection
     case .textSelectionEnabled: .textSelectionEnabled
     case .tintColor: .tintColor
@@ -62,6 +64,8 @@ extension EnvironmentDependency {
     case .controlSize(let expected): env.rawControlSize == expected
     case .viewportSize(let expected): env.rawViewportSize == expected
     case .safeAreaInsets(let expected): env.rawSafeAreaInsets == expected
+    case .scenePhase(let expected): env.rawScenePhase == expected
+    case .deviceClass(let expected): env.rawDeviceClass == expected
     case .layoutDirection(let expected): env.rawLayoutDirection == expected
     case .textSelectionEnabled(let expected): env.rawTextSelectionEnabled == expected
     case .tintColor(let expected): env.rawTintColor == expected

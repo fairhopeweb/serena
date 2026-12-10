@@ -1,3 +1,4 @@
+internal import SerenaCore
 internal import SerenaHost
 
 /// Session-scoped native desktop shell services injected into `DesktopWindowLoop` scenes.
@@ -7,10 +8,26 @@ internal final class DesktopShellServicesRuntime: Sendable {
   let notifications: OSNotificationCenter
   let desktopServices: OSDesktopServices
   let credentialStore: any SecureCredentialStore
+  let appMetadata: AppMetadata
+  let appStorageProvider: any AppStorageProvider
   let commandMenus: [CommandMenu]
 
-  init(commandMenus: [CommandMenu], useLiveOSDrivers: Bool) {
+  init(
+    commandMenus: [CommandMenu],
+    useLiveOSDrivers: Bool,
+    explicitMetadata: AppMetadata? = nil,
+    explicitStorageProvider: (any AppStorageProvider)? = nil
+  ) {
     self.commandMenus = commandMenus
+    let resolvedMetadata = AppMetadata.resolveDefault(explicit: explicitMetadata)
+    self.appMetadata = resolvedMetadata
+    if let explicitStorageProvider {
+      self.appStorageProvider = explicitStorageProvider
+    } else if useLiveOSDrivers {
+      self.appStorageProvider = FileAppStorageProvider(metadata: resolvedMetadata)
+    } else {
+      self.appStorageProvider = MemoryAppStorageProvider()
+    }
     if useLiveOSDrivers {
       self.fileDialogs = FileDialogCenter()
       self.nativeMenus = NativeMenuCenter()
@@ -39,6 +56,8 @@ internal final class DesktopShellServicesRuntime: Sendable {
     env.notifications = notifications
     env.desktopServices = desktopServices
     env.credentialStore = credentialStore
+    env.appMetadata = appMetadata
+    env.appStorageProvider = appStorageProvider
   }
 
   func pollEvents() {
@@ -47,6 +66,7 @@ internal final class DesktopShellServicesRuntime: Sendable {
   }
 
   func shutdown() {
+    try? appStorageProvider.flush()
     nativeMenus.shutdown()
     notifications.shutdown()
   }
