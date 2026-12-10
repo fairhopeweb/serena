@@ -63,6 +63,8 @@ extension SerenaAppHost {
       break
     case .scenePhaseChange(let phase):
       handleScenePhaseChange(phase)
+    case .openURL(let urlString):
+      _ = dispatchOpenURL(urlString)
     }
   }
 

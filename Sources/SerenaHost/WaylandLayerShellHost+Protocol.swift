@@ -286,7 +286,7 @@ extension WaylandLayerShellHost {
       state.windowState.needsRedraw = true
     case .liveResizeChange(let active):
       state.windowState.isInLiveResize = active
-    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange:
+    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange, .openURL:
       break
     }
   }

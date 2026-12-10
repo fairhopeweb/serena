@@ -237,17 +237,18 @@ public enum CommandMenusBuilder {
 
 // MARK: - Desktop Shell Environment Keys (Zero Growth to EnvironmentValues / EnvironmentDependency)
 
-/// Pointer-identity wrapper pairing an `OSDesktopServices` instance with a cached `OpenURLAction`
-/// so default `@Environment(\.openURL)` reads incur zero allocations and preserve memoization.
+/// Pointer-identity wrapper pairing an `OSDesktopServices` instance with cached `OpenURLAction`
+/// and `RevealFileAction` closures so default environment reads incur zero steady-frame allocations
+/// and preserve `ObservedSubtree` memoization equality.
 internal final class DesktopServicesEntry: Sendable, Equatable {
   internal let services: OSDesktopServices
   internal let defaultOpenURL: OpenURLAction
+  internal let defaultRevealFile: RevealFileAction
 
   internal init(services: OSDesktopServices) {
     self.services = services
-    self.defaultOpenURL = OpenURLAction { url in
-      services.openURLDetached(url.absoluteString)
-    }
+    self.defaultOpenURL = OpenURLAction.makeDefault(services: services)
+    self.defaultRevealFile = RevealFileAction.makeDefault(services: services)
   }
 
   internal static func == (lhs: DesktopServicesEntry, rhs: DesktopServicesEntry) -> Bool {

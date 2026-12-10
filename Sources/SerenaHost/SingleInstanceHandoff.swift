@@ -1,0 +1,291 @@
+private import SerenaCore
+private import Synchronization
+
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#endif
+
+/// Cross-platform single-instance URI handoff server and client using POSIX Unix domain sockets
+/// on macOS/Linux and Windows named pipes (`\\.\pipe\serena-handoff-<hash>`) on Windows.
+@safe
+public enum SingleInstanceHandoff {
+  /// Upper bound on POSIX Unix domain socket paths for cross-platform `sun_path` safety.
+  public static let maxSocketPathBytes: Int = 100
+
+  /// Maximum number of URIs accepted or forwarded per handoff connection.
+  public static let maxForwardedURLs: Int = 64
+
+  /// Maximum payload size read per connection (`64 * (4096 + 1)` bytes).
+  internal static let maxPayloadBytes: Int =
+    maxForwardedURLs * (OpenURLValidator.maxURLByteCount + 1)
+
+  /// Deterministic 64-bit FNV-1a hash of `text` used to derive bounded socket/pipe names.
+  public static func fnv1a64(_ text: String) -> UInt64 {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in text.utf8 {
+      hash ^= UInt64(byte)
+      hash &*= 0x0000_0100_0000_01b3
+    }
+    return hash
+  }
+
+  /// Formats a 64-bit hash as 16 lowercase hexadecimal characters.
+  internal static func hex16(_ value: UInt64) -> String {
+    let digits: [UInt8] = Array("0123456789abcdef".utf8)
+    var out = [UInt8](repeating: 0, count: 16)
+    var v = value
+    for idx in stride(from: 15, through: 0, by: -1) {
+      out[idx] = digits[Int(v & 0xF)]
+      v >>= 4
+    }
+    return String(decoding: out, as: UTF8.self)
+  }
+
+  /// Computes a deterministic bounded IPC path (`<= 100` UTF-8 bytes on POSIX, named pipe on
+  /// Windows) for `identifier` inside `directory` (or the OS runtime/temp directory, falling back
+  /// to a per-UID `0o700` directory under `/tmp`).
+  public static func socketPath(
+    forIdentifier identifier: String,
+    directory: String? = nil
+  ) -> String {
+    let key = identifier.trimmingASCIIWhitespace().isEmpty ? "serena.app" : identifier
+    let tag = hex16(fnv1a64(key))
+    #if os(Windows)
+      _ = directory
+      return "\\\\.\\pipe\\serena-handoff-\(tag)"
+    #else
+      let filename = "s-\(tag).sock"
+      let uidFallback = "\(uidScopedTmpDirectory())/\(filename)"
+      if let baseDir = resolveBaseDirectory(explicit: directory) {
+        let candidate = "\(baseDir)/\(filename)"
+        if candidate.utf8.count <= maxSocketPathBytes {
+          return candidate
+        }
+      }
+      return uidFallback
+    #endif
+  }
+
+  /// Attempts to connect to an already-running primary instance and forward `urls` with a bounded
+  /// cumulative timeout, returning `true` only when the primary acknowledges receipt (`OK\n`).
+  @discardableResult
+  public static func tryForwardURLs(
+    _ urls: [String],
+    identifier: String,
+    directory: String? = nil,
+    allowedSchemes: [String] = [],
+    allowHTTP: Bool = false,
+    timeoutMilliseconds: Int32 = 250
+  ) -> Bool {
+    let sanitized = sanitizeURLList(urls, allowedSchemes: allowedSchemes, allowHTTP: allowHTTP)
+    guard !sanitized.isEmpty else { return false }
+    let payload = encodePayload(sanitized)
+    let path = socketPath(forIdentifier: identifier, directory: directory)
+    let clampedTimeout = max(timeoutMilliseconds, 10)
+    #if canImport(Darwin) || os(Linux)
+      return tryForwardPOSIX(payload: payload, path: path, timeoutMs: clampedTimeout)
+    #elseif os(Windows)
+      return tryForwardWindows(payload: payload, pipeName: path, timeoutMs: clampedTimeout)
+    #else
+      _ = (payload, path, clampedTimeout)
+      return false
+    #endif
+  }
+
+  /// Starts a background single-instance handoff server bound to `socketPath(forIdentifier:)`.
+  ///
+  /// Recovers stale POSIX sockets only after confirming `lstat` reports an owner-matched
+  /// `S_IFSOCK` (never following symlinks) and non-blocking `connect()` returns `ECONNREFUSED`;
+  /// never steals an actively listening server.
+  public static func startServer(
+    identifier: String,
+    directory: String? = nil,
+    allowedSchemes: [String] = [],
+    allowHTTP: Bool = false,
+    onURLs: @escaping @Sendable ([String]) -> Void,
+    wake: @escaping @Sendable () -> Void
+  ) -> SingleInstanceHandoffServer? {
+    let path = socketPath(forIdentifier: identifier, directory: directory)
+    #if canImport(Darwin) || os(Linux)
+      return SingleInstancePOSIXCore.start(
+        path: path,
+        allowedSchemes: allowedSchemes,
+        allowHTTP: allowHTTP,
+        onURLs: onURLs,
+        wake: wake
+      ).map { SingleInstanceHandoffServer(socketPath: path, posixCore: $0) }
+    #elseif os(Windows)
+      return SingleInstanceWindowsCore.start(
+        pipeName: path,
+        allowedSchemes: allowedSchemes,
+        allowHTTP: allowHTTP,
+        onURLs: onURLs,
+        wake: wake
+      ).map { SingleInstanceHandoffServer(socketPath: path, windowsCore: $0) }
+    #else
+      _ = (path, allowedSchemes, allowHTTP, onURLs, wake)
+      return nil
+    #endif
+  }
+
+  internal static func sanitizeURLList(
+    _ urls: [String],
+    allowedSchemes: [String],
+    allowHTTP: Bool
+  ) -> [String] {
+    var result: [String] = []
+    result.reserveCapacity(min(urls.count, maxForwardedURLs))
+    for url in urls {
+      guard result.count < maxForwardedURLs else { break }
+      if let valid = OpenURLValidator.validate(
+        url, allowedSchemes: allowedSchemes, allowHTTP: allowHTTP
+      ) {
+        result.append(valid)
+      }
+    }
+    return result
+  }
+
+  internal static func encodePayload(_ urls: [String]) -> [UInt8] {
+    var bytes: [UInt8] = []
+    for url in urls {
+      bytes.append(contentsOf: url.utf8)
+      bytes.append(0x0A)
+    }
+    return bytes
+  }
+
+  internal static func parseForwardedPayload(
+    _ bytes: [UInt8],
+    allowedSchemes: [String],
+    allowHTTP: Bool
+  ) -> [String] {
+    var results: [String] = []
+    var start = 0
+    for idx in bytes.indices where bytes[idx] == 0x0A {
+      if results.count >= maxForwardedURLs { break }
+      appendValidatedLine(
+        bytes, start: start, end: idx, allowedSchemes: allowedSchemes,
+        allowHTTP: allowHTTP, into: &results
+      )
+      start = idx + 1
+    }
+    if start < bytes.count && results.count < maxForwardedURLs {
+      appendValidatedLine(
+        bytes, start: start, end: bytes.count, allowedSchemes: allowedSchemes,
+        allowHTTP: allowHTTP, into: &results
+      )
+    }
+    return results
+  }
+
+  internal static func remainingMilliseconds(until deadline: ContinuousClock.Instant) -> Int32 {
+    let remaining = deadline - ContinuousClock.now
+    let c = remaining.components
+    let ms = c.seconds * 1_000 + c.attoseconds / 1_000_000_000_000_000
+    if ms <= 0 { return 0 }
+    return ms >= Int64(Int32.max) ? Int32.max : Int32(ms)
+  }
+
+  private static func appendValidatedLine(
+    _ bytes: [UInt8],
+    start: Int,
+    end rawEnd: Int,
+    allowedSchemes: [String],
+    allowHTTP: Bool,
+    into results: inout [String]
+  ) {
+    var end = rawEnd
+    if end > start && bytes[end - 1] == 0x0D { end -= 1 }
+    guard end > start else { return }
+    let line = String(decoding: bytes[start..<end], as: UTF8.self)
+    if let valid = OpenURLValidator.validate(
+      line, allowedSchemes: allowedSchemes, allowHTTP: allowHTTP
+    ) {
+      results.append(valid)
+    }
+  }
+
+  #if canImport(Darwin) || os(Linux)
+    internal static func uidScopedTmpDirectory() -> String {
+      "/tmp/s-\(getuid())"
+    }
+
+    internal static func parentDirectory(of path: String) -> String {
+      guard let slash = path.lastIndex(of: "/") else { return "." }
+      if slash == path.startIndex { return "/" }
+      return String(path[..<slash])
+    }
+
+    private static func resolveBaseDirectory(explicit: String?) -> String? {
+      if let explicit {
+        let trimmed = trimTrailingSlashes(explicit.trimmingASCIIWhitespace())
+        if !trimmed.isEmpty && !trimmed.utf8.contains(0) {
+          return trimmed
+        }
+      }
+      if let xdg = SerenaConfiguration.environmentVariable("XDG_RUNTIME_DIR") {
+        let trimmed = trimTrailingSlashes(xdg.trimmingASCIIWhitespace())
+        if !trimmed.isEmpty { return trimmed }
+      }
+      if let tmp = SerenaConfiguration.environmentVariable("TMPDIR") {
+        let trimmed = trimTrailingSlashes(tmp.trimmingASCIIWhitespace())
+        if !trimmed.isEmpty { return trimmed }
+      }
+      return nil
+    }
+
+    private static func trimTrailingSlashes(_ path: String) -> String {
+      var out = path
+      while out.count > 1 && out.hasSuffix("/") {
+        out.removeLast()
+      }
+      return out
+    }
+  #endif
+}
+
+/// Active single-instance URI handoff server handle supporting idempotent `stop()` and automatic
+/// teardown on `deinit` with zero leaked descriptors or lingering socket files.
+@safe
+public final class SingleInstanceHandoffServer: Sendable {
+  public let socketPath: String
+
+  #if canImport(Darwin) || os(Linux)
+    private let posixCore: SingleInstancePOSIXCore
+
+    internal init(socketPath: String, posixCore: SingleInstancePOSIXCore) {
+      self.socketPath = socketPath
+      self.posixCore = posixCore
+    }
+
+    public var isRunning: Bool { posixCore.isRunning }
+    internal var hasOpenDescriptors: Bool { posixCore.hasOpenDescriptors }
+
+    public func stop() { posixCore.stop() }
+  #elseif os(Windows)
+    private let windowsCore: SingleInstanceWindowsCore
+
+    internal init(socketPath: String, windowsCore: SingleInstanceWindowsCore) {
+      self.socketPath = socketPath
+      self.windowsCore = windowsCore
+    }
+
+    public var isRunning: Bool { windowsCore.isRunning }
+    internal var hasOpenDescriptors: Bool { windowsCore.hasOpenDescriptors }
+
+    public func stop() { windowsCore.stop() }
+  #else
+    public var isRunning: Bool { false }
+    internal var hasOpenDescriptors: Bool { false }
+    public func stop() {}
+  #endif
+
+  deinit {
+    stop()
+  }
+}

@@ -44,6 +44,7 @@ internal struct LoweringSession {
   internal var visitedPreferenceObserverKeys: Set<PreferenceObserverKey> = []
   internal var collectedPreferenceKeysStack: [[PreferenceObserverKey]] = []
   internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
+  internal var collectedOpenURLHandlers: [CollectedOpenURLHandler] = []
   internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
   internal var collectedAnimationCompletions: [(token: UInt64, callback: @AppActor () -> Void)] = []
   internal var collectedActiveKeyframes: [any KeyframeDriverHandle] = []
@@ -188,6 +189,7 @@ extension LoweringSession {
       if let existing = cache.entriesByPath[slotPath], canReuse(existing) {
         collectedPreferences.merge(existing.preferences)
         collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
+        collectedOpenURLHandlers.append(contentsOf: existing.openURLHandlers)
         return existing.nodes
       }
       let evaluated = EnvironmentValues.$current.withValue(environment) {
@@ -211,6 +213,7 @@ extension LoweringSession {
       accessRecorder?.replay(existing.environmentDependencies)
       collectedPreferences.merge(existing.preferences)
       collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
+      collectedOpenURLHandlers.append(contentsOf: existing.openURLHandlers)
       markVisitedTransitively(startingAt: existing)
       return existing.nodes
     }
@@ -244,9 +247,11 @@ extension LoweringSession {
     collectedPreferenceKeysStack.append([])
     let outerPreferences = collectedPreferences
     let outerOverlays = collectedPresentationOverlays
+    let outerOpenURLs = collectedOpenURLHandlers
     let keyframeStart = collectedActiveKeyframes.count
     collectedPreferences = PreferenceValues()
     collectedPresentationOverlays = []
+    collectedOpenURLHandlers = []
     accessRecorder?.pushSubtree()
 
     let loweredNodes = EnvironmentValues.$current.withValue(environment) {
@@ -260,10 +265,12 @@ extension LoweringSession {
 
     let subtreePreferences = collectedPreferences
     let subtreeOverlays = collectedPresentationOverlays
+    let subtreeOpenURLs = collectedOpenURLHandlers
     let subtreeKeyframes = Array(collectedActiveKeyframes[keyframeStart...])
     collectedPreferences = outerPreferences
     collectedPreferences.merge(subtreePreferences)
     collectedPresentationOverlays = outerOverlays + subtreeOverlays
+    collectedOpenURLHandlers = outerOpenURLs + subtreeOpenURLs
     let dependencies = accessRecorder?.popSubtree() ?? []
     let childPaths = collectedChildPathsStack.popLast() ?? []
     let statePaths = collectedStatePathsStack.popLast() ?? []
@@ -278,8 +285,8 @@ extension LoweringSession {
       slotPath: slotPath, slotIndex: slotIndex, debugID: debugID, previousCount: previousCount,
       dependencies: dependencies, subtreeLayer: subtreeLayer, loweredNodes: loweredNodes,
       childPaths: childPaths, statePaths: statePaths, subtreePreferences: subtreePreferences,
-      subtreeOverlays: subtreeOverlays, preferenceKeys: preferenceKeys,
-      activeKeyframes: subtreeKeyframes
+      subtreeOverlays: subtreeOverlays, subtreeOpenURLs: subtreeOpenURLs,
+      preferenceKeys: preferenceKeys, activeKeyframes: subtreeKeyframes
     )
     return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: stampedNodes) }
       ?? stampedNodes

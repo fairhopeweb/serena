@@ -206,7 +206,8 @@ internal final class DesktopDaemonRuntime: Sendable {
     catalog: SceneCatalog,
     activeWakeProxy: ActiveWakeProxy,
     options: DesktopLaunchOptions,
-    hasCustomWindowFactory: Bool = false
+    hasCustomWindowFactory: Bool = false,
+    existingShellServices: DesktopShellServicesRuntime? = nil
   ) {
     self.isDaemonMode = catalog.runsAsDaemon
     let useLiveOS =
@@ -218,12 +219,14 @@ internal final class DesktopDaemonRuntime: Sendable {
       self.useMacCocoaRunLoop = false
     #endif
     self.menuBarExtras = catalog.menuBarExtras
-    self.shellServices = DesktopShellServicesRuntime(
-      commandMenus: catalog.commandMenus,
-      useLiveOSDrivers: useLiveOS,
-      explicitMetadata: options.appMetadata ?? catalog.appMetadata,
-      explicitStorageProvider: options.appStorageProvider
-    )
+    self.shellServices =
+      existingShellServices
+      ?? DesktopShellServicesRuntime(
+        commandMenus: catalog.commandMenus,
+        useLiveOSDrivers: useLiveOS,
+        explicitMetadata: options.appMetadata ?? catalog.appMetadata,
+        explicitStorageProvider: options.appStorageProvider
+      )
     let trayDriver = options.trayDriverFactory?() ?? SystemTrayDriverFactory.makeDefault()
     let shortcutDriver =
       options.shortcutDriverFactory?() ?? GlobalShortcutDriverFactory.makeDefault()
@@ -355,7 +358,7 @@ extension DesktopWindowLoop {
     }
   }
 
-  /// Drains tray clicks, global shortcuts, and `PanelController` commands on OS Thread 0.
+  /// Drains tray clicks, global shortcuts, deep links, and `PanelController` commands on Thread 0.
   internal static func pumpDaemonSources(
     slots: inout [DesktopWindowSlot],
     usedIDs: inout Set<String>,
@@ -365,6 +368,18 @@ extension DesktopWindowLoop {
     _ = daemon.trayCenter.pollEvents()
     _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds())
     daemon.shellServices.pollEvents()
+    if !slots.isEmpty {
+      let incomingURLs = daemon.shellServices.drainPendingOpenURLs()
+      if !incomingURLs.isEmpty {
+        let targetIndex =
+          slots.firstIndex(where: { $0.context.host.windowState.isFocused })
+          ?? slots.firstIndex(where: {
+            $0.context.host.windowState.isOpen && !$0.context.descriptor.isOverlayPanel
+          })
+          ?? 0
+        slots[targetIndex].context.appChannel.pushEvents(incomingURLs.map { .openURL($0) })
+      }
+    }
     Self.processPendingPanelRequests(slots: &slots, usedIDs: &usedIDs, session: session)
     if session.openWindowQueue.hasPending {
       Self.processPendingOpenWindowRequests(slots: &slots, usedIDs: &usedIDs, session: session)

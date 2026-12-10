@@ -7,6 +7,12 @@ public import SerenaRef
 public import SerenaRuntime
 public import SerenaUI
 
+#if canImport(FoundationEssentials)
+  public import FoundationEssentials
+#else
+  public import Foundation
+#endif
+
 /// Deterministic `@AppActor` verification and `Swift Testing` harness driving `SerenaAppHost`
 /// with a `VirtualClock` across both `@AppActor` and `@RenderActor`.
 @AppActor
@@ -97,6 +103,27 @@ public final class HeadlessSession<Root: View> {
   public func setTheme(_ theme: Theme) async throws {
     host.setTheme(theme)
     _ = try await host.commitAndRender(at: clock.now.seconds, recordTrace: false)
+  }
+
+  /// Dispatches an incoming deep-link URL string through `HostEvent.openURL`, settles any
+  /// resulting UI mutations into a rendered frame, and returns the `OpenURLAction.Result`.
+  @discardableResult
+  public func openURL(_ urlString: String) async throws -> OpenURLAction.Result {
+    try await flushIfNeeded()
+    let now = clock.now.seconds
+    try await host.dispatch(.openURL(urlString), at: now)
+    let result = host.lastOpenURLResult ?? .systemAction
+    if host.needsCommit {
+      _ = try await host.commitAndRender(at: now, recordTrace: false)
+    }
+    return result
+  }
+
+  /// Dispatches an incoming deep-link `URL` through `HostEvent.openURL`, settles any resulting
+  /// UI mutations into a rendered frame, and returns the `OpenURLAction.Result`.
+  @discardableResult
+  public func openURL(_ url: URL) async throws -> OpenURLAction.Result {
+    try await openURL(url.absoluteString)
   }
 
   /// Invokes semantic `.press` on the node identified by `id` and commits any resulting update.

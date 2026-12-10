@@ -305,6 +305,7 @@ public enum HostEvent: Sendable, Equatable, Hashable {
   case safeAreaChange(EdgeInsets)
   case liveResizeChange(Bool)
   case scenePhaseChange(ScenePhase)
+  case openURL(String)
 }
 
 /// Portable top-level window creation parameters.

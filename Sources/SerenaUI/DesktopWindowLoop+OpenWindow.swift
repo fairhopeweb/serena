@@ -76,9 +76,10 @@ extension DesktopWindowLoop {
     controller: DesktopAppController,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
     accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?,
-    sessionClock: SessionClock
+    sessionClock: SessionClock,
+    activeWakeProxy: ActiveWakeProxy = ActiveWakeProxy(),
+    shellServices: DesktopShellServicesRuntime? = nil
   ) -> SessionState {
-    let activeWakeProxy = ActiveWakeProxy()
     let openWindowQueue = DesktopOpenWindowQueue(wakeHandle: activeWakeProxy)
     let openWindowAction = OpenWindowAction { request in
       openWindowQueue.enqueue(PendingOpenWindowRequest(from: request))
@@ -87,7 +88,8 @@ extension DesktopWindowLoop {
       catalog: catalog,
       activeWakeProxy: activeWakeProxy,
       options: options,
-      hasCustomWindowFactory: windowFactory != nil
+      hasCustomWindowFactory: windowFactory != nil,
+      existingShellServices: shellServices
     )
     for entry in opened where entry.descriptor.isOverlayPanel {
       daemon.panelQueue.setVisibility(entry.descriptor.initiallyVisible, for: entry.descriptor.id)

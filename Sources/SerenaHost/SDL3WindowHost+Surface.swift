@@ -363,7 +363,7 @@ extension SDL3WindowHost {
       windowState.needsRedraw = true
     case .liveResizeChange(let active):
       windowState.isInLiveResize = active
-    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange:
+    case .pointer, .key, .scroll, .ime, .fileDrop, .magnify, .scenePhaseChange, .openURL:
       break
     }
   }

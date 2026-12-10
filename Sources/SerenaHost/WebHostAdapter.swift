@@ -535,6 +535,7 @@ extension WebHostAdapter {
       state.windowState.theme = t
       state.windowState.needsRedraw = true
     case .closeRequested: state.windowState.hasPendingCloseRequest = true
+    case .openURL: break
     default: break
     }
   }

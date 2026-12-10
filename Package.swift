@@ -29,17 +29,23 @@ let cSerenaMacDesktopObjCSources: [String] = [
   "serena_mac_dialogs_menus.m",
   "serena_mac_hdr_spell.m",
   "serena_mac_media.m",
+  "serena_mac_open_url.m",
+]
+
+let cSerenaMacDesktopStubSources: [String] = [
+  "serena_mac_desktop_stub.c",
+  "serena_mac_open_url_stub.c",
 ]
 
 #if os(macOS)
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll.m"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll_stub.c"]
   let cSerenaMacDesktopSources: [String] = cSerenaMacDesktopObjCSources
-  let cSerenaMacDesktopExclude: [String] = ["serena_mac_desktop_stub.c"]
+  let cSerenaMacDesktopExclude: [String] = cSerenaMacDesktopStubSources
 #else
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll_stub.c"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll.m"]
-  let cSerenaMacDesktopSources: [String] = ["serena_mac_desktop_stub.c"]
+  let cSerenaMacDesktopSources: [String] = cSerenaMacDesktopStubSources
   let cSerenaMacDesktopExclude: [String] = cSerenaMacDesktopObjCSources
 #endif
 

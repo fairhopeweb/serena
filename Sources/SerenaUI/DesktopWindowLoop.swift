@@ -67,23 +67,36 @@ internal enum DesktopWindowLoop {
     let rawDescriptors = try Self.selectWindowDescriptors(from: catalog)
     let descriptors = Self.applyDevOverrides(devOverrides, to: rawDescriptors)
     let effectiveCatalog = Self.applyDevThemeOverride(devOverrides, to: catalog)
-    var usedIDs: Set<String> = []
-    let opened = try Self.openAllHostsOnMainThread(
-      descriptors: descriptors,
-      usedIDs: &usedIDs,
-      options: options,
-      windowFactory: windowFactory
+    let activeWakeProxy = ActiveWakeProxy()
+    let shellServices = DesktopShellServicesRuntime(
+      commandMenus: effectiveCatalog.commandMenus,
+      useLiveOSDrivers: options.videoDriverOverride == nil && windowFactory == nil
+        && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil,
+      explicitMetadata: options.appMetadata ?? effectiveCatalog.appMetadata,
+      explicitStorageProvider: options.appStorageProvider
     )
+    if let handedOff = shellServices.tryHandoffOrInstallOpenURLIngress(wake: {
+      activeWakeProxy.wake()
+    }) {
+      return handedOff
+    }
+    var usedIDs: Set<String> = []
+    let opened: [OpenedHostEntry]
+    do {
+      opened = try Self.openAllHostsOnMainThread(
+        descriptors: descriptors, usedIDs: &usedIDs,
+        options: options, windowFactory: windowFactory
+      )
+    } catch {
+      shellServices.shutdown()
+      throw error
+    }
 
     let sessionClock = SessionClock()
     let session = Self.makeSessionState(
-      catalog: effectiveCatalog,
-      opened: opened,
-      options: options,
-      controller: controller,
-      windowFactory: windowFactory,
-      accessKitDriverFactory: accessKitDriverFactory,
-      sessionClock: sessionClock
+      catalog: effectiveCatalog, opened: opened, options: options, controller: controller,
+      windowFactory: windowFactory, accessKitDriverFactory: accessKitDriverFactory,
+      sessionClock: sessionClock, activeWakeProxy: activeWakeProxy, shellServices: shellServices
     )
 
     var (activeSlots, surfaceDescriptors) = Self.prepareWindowSlots(
@@ -438,6 +451,7 @@ extension DesktopWindowLoop {
       let hasBuffered =
         Self.hasBufferedEvents(in: slots) || session.openWindowQueue.hasPending
         || session.daemon.panelQueue.hasPending
+        || session.daemon.shellServices.hasPendingOpenURLs
       let effectiveTimeoutMs: Int32 = hasBuffered ? 0 : timeoutMs
       if !hasBuffered {
         session.statsStore.incrementIdleWaits()

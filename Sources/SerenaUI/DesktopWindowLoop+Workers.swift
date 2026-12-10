@@ -92,6 +92,9 @@ extension DesktopWindowLoop {
         context.shellControls.markCloseRequested()
         return true
       }
+      if outcome.bringToFrontRequested {
+        context.shellControls.requestBringToFront()
+      }
       surfaceResized = outcome.surfaceResized
       shouldPresent = shouldPresent || outcome.needsPresent
       scenePhaseChanged = outcome.scenePhaseChanged

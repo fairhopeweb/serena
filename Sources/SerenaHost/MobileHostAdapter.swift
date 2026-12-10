@@ -364,6 +364,16 @@ extension MobileHostAdapter {
     }
   }
 
+  /// Delivers an incoming mobile deep-link URI as `HostEvent.openURL` when valid.
+  @discardableResult
+  public func receiveOpenURL(_ urlString: String, allowedSchemes: [String] = []) -> Bool {
+    guard let safe = OpenURLValidator.validate(urlString, allowedSchemes: allowedSchemes) else {
+      return false
+    }
+    enqueueSynthetic(.openURL(safe))
+    return true
+  }
+
   public func extractNativeSurface() throws -> NativeSurfaceDescriptor {
     let snap = lock.withLock { (isOpen: $0.windowState.isOpen, handle: $0.surfaceHandle) }
     guard snap.isOpen else { throw SDL3HostError.alreadyClosed }

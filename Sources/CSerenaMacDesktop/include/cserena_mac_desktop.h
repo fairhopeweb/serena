@@ -544,5 +544,6 @@ void serena_mac_media_free_audio_buffer(SerenaMacAudioBuffer *buf);
 #ifdef __cplusplus
 }
 #endif
+#include "cserena_mac_open_url.h"
 
 #endif /* SERENA_CSERENA_MAC_DESKTOP_H_ */

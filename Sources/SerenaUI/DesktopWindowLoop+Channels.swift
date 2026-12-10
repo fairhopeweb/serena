@@ -51,6 +51,7 @@ internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var hasSurfacePaused: Bool = false
   var pendingReconfigure: Bool = false
   var reconfigureRetryCount: Int = 0
+  var bringToFrontGeneration: UInt64 = 0
 }
 
 internal struct DesktopShellWindowGeometry: Sendable {
@@ -73,6 +74,7 @@ internal struct DesktopShellSyncState: Sendable {
   var lastCursorStyle: CursorStyle = .default
   var lastDragRegions: [LayoutRect] = []
   var lastRequestedContentSize: SIMD2<Float>?
+  var lastBringToFrontGeneration: UInt64 = 0
 }
 
 /// Thread-safe O(1) per-window control store bridging OS Thread 0, `@AppActor`, and `@RenderActor`.
@@ -200,6 +202,16 @@ internal final class DesktopShellControlStore: Sendable {
       return !suppressWake
     }
     if shouldWake {
+      wakeHandle.wake()
+    }
+  }
+
+  internal func requestBringToFront(suppressWake: Bool = false) {
+    storage.withLock { current in
+      current.snapshot.bringToFrontGeneration &+= 1
+      current.snapshot.revision &+= 1
+    }
+    if !suppressWake {
       wakeHandle.wake()
     }
   }

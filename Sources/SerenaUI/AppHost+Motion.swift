@@ -84,6 +84,7 @@ extension SerenaAppHost {
       preferenceObservers: lowering.collectedPreferenceObservers,
       visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
       presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
+      openURLHandlers: lowering.collectedOpenURLHandlers,
       postCommitCallbacks: lowering.collectedPostCommitCallbacks,
       coordinateSpaces: lowering.collectedCoordinateSpaces,
       animationCompletions: lowering.collectedAnimationCompletions,

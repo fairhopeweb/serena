@@ -239,6 +239,13 @@ extension DesktopWindowLoop {
       {
         Self.applyContentSizingIfNeeded(desiredSize, slot: &slot)
       }
+      if snapshot.bringToFrontGeneration != slot.shellSync.lastBringToFrontGeneration {
+        slot.shellSync.lastBringToFrontGeneration = snapshot.bringToFrontGeneration
+        slot.context.host.raise()
+        if slot.context.host.videoDriverName == "cocoa" {
+          MacOpenURLBridge.bringAppToFront()
+        }
+      }
       if let tree = pendingTree {
         _ = slot.context.a11yBridge?.submit(tree)
       }

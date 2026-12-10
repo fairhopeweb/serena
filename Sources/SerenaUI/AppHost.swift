@@ -49,6 +49,10 @@ public final class SerenaAppHost<Root: View> {
   public var onFileDrop: (@AppActor (FileDropEvent) -> Void)?
   /// Optional callback invoked when pinch-to-zoom magnification events are dispatched to this host.
   public var onMagnify: (@AppActor (MagnifyEvent) -> Void)?
+  /// Optional callback invoked when a deep link returns `.handled` and requests foreground focus.
+  public var onBringToFrontRequested: (@AppActor () -> Void)?
+  /// Outcome of the most recently dispatched incoming deep link on this host.
+  public internal(set) var lastOpenURLResult: OpenURLAction.Result?
 
   internal let subtreeCache = SubtreeCacheStore()
   internal var storedSemanticTree: SemanticTree
@@ -85,6 +89,8 @@ public final class SerenaAppHost<Root: View> {
   internal var geometryChangeValuesByNodeID: [NodeID: [any Sendable]] = [:]
   internal var preferenceValuesByKey: [PreferenceObserverKey: AnyPreferenceValue] = [:]
   internal var activePresentationEscapeHandlers: [PresentationEscapeHandler] = []
+  internal var activeOpenURLHandlers: [CollectedOpenURLHandler] = []
+  internal var pendingBringToFront: Bool = false
   internal var tapTrackerByNodeID: [NodeID: (count: Int, lastTimestamp: Double)] = [:]
   internal var focusState = FocusMachineState()
   internal var focusSequence = AttemptSequence()
@@ -344,6 +350,7 @@ extension SerenaAppHost {
     reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
     reconcilePreferenceChangesAfterCommit(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
+    reconcileOpenURLHandlersAfterCommit(from: loweredResult)
     schedulePendingSystemFontLoads()
     if forPipeline {
       resyncRoot = loweredRoot

@@ -1,39 +1,4 @@
-#if canImport(FoundationEssentials)
-  public import FoundationEssentials
-#else
-  public import Foundation
-#endif
-
-// MARK: - OpenURLAction, SubmitLabel, ButtonRole, & ButtonSizing
-
-/// Environment action opening a destination `URL`, injected via `@Environment(\.openURL)`.
-public struct OpenURLAction: Sendable, Equatable {
-  private final class Storage: Sendable {
-    let handler: @UIActor (URL) -> Void
-
-    init(_ handler: @escaping @UIActor (URL) -> Void) {
-      self.handler = handler
-    }
-  }
-
-  /// Default no-op `OpenURLAction` singleton so headless and test hosts never spawn OS handlers.
-  public static let `default` = OpenURLAction { _ in }
-
-  private let storage: Storage
-
-  public init(handler: @escaping @UIActor (URL) -> Void) {
-    self.storage = Storage(handler)
-  }
-
-  @UIActor
-  public func callAsFunction(_ url: URL) {
-    storage.handler(url)
-  }
-
-  public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.storage === rhs.storage
-  }
-}
+// MARK: - SubmitLabel, ButtonRole, & ButtonSizing
 
 /// Semantic Return-key label for text input controls propagated via `@Environment(\.submitLabel)`.
 @frozen

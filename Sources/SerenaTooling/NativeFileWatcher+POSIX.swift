@@ -24,19 +24,12 @@
 
     func makePOSIXWakePipe() -> Bool {
       var fds: [Int32] = [-1, -1]
-      #if os(Linux)
-        let rc = fds.withUnsafeMutableBufferPointer { buf in
-          unsafe pipe2(buf.baseAddress, O_NONBLOCK | O_CLOEXEC)
-        }
-        guard rc == 0 else { return false }
-      #else
-        let rc = fds.withUnsafeMutableBufferPointer { buf in unsafe pipe(buf.baseAddress) }
-        guard rc == 0 else { return false }
-        for fd in fds {
-          _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
-          _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        }
-      #endif
+      let rc = fds.withUnsafeMutableBufferPointer { buf in unsafe pipe(buf.baseAddress) }
+      guard rc == 0 else { return false }
+      for fd in fds {
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+      }
       wakeReadFD = fds[0]
       control.withLock { $0.wakeWriteFD = fds[1] }
       return true

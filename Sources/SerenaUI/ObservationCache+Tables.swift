@@ -438,6 +438,7 @@ internal struct CachedSubtreeEntry {
   var containedNodeIDs: Set<NodeID>
   var preferences: PreferenceValues
   var presentationOverlays: [PresentationOverlayEntry]
+  var openURLHandlers: [CollectedOpenURLHandler]
   var containedPreferenceObserverKeys: [PreferenceObserverKey]
   var activeKeyframes: [any KeyframeDriverHandle]
   var evaluationCount: Int
@@ -488,6 +489,7 @@ extension SubtreeCacheStore {
     statePaths: [StructuralPath],
     subtreePreferences: PreferenceValues,
     subtreeOverlays: [PresentationOverlayEntry],
+    subtreeOpenURLs: [CollectedOpenURLHandler],
     preferenceKeys: [PreferenceObserverKey],
     activeKeyframes: [any KeyframeDriverHandle]
   ) -> [LoweredNode] {
@@ -520,6 +522,7 @@ extension SubtreeCacheStore {
       containedNodeIDs: contained,
       preferences: subtreePreferences,
       presentationOverlays: subtreeOverlays,
+      openURLHandlers: subtreeOpenURLs,
       containedPreferenceObserverKeys: preferenceKeys,
       activeKeyframes: activeKeyframes,
       evaluationCount: nextCount

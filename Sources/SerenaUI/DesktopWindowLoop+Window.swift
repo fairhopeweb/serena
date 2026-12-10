@@ -25,6 +25,7 @@ internal struct DesktopBatchOutcome: Sendable {
   let surfaceResized: Bool
   let needsPresent: Bool
   let scenePhaseChanged: Bool
+  let bringToFrontRequested: Bool
 }
 
 /// `@AppActor`-isolated per-window host driver keeping commit tracking and virtual-scroll
@@ -122,7 +123,8 @@ internal final class DesktopWindowAppState {
       closeRequested: closeRequested || appHost.isCloseRequested,
       surfaceResized: surfaceResized,
       needsPresent: appHost.needsPresent,
-      scenePhaseChanged: scenePhaseChanged
+      scenePhaseChanged: scenePhaseChanged,
+      bringToFrontRequested: appHost.consumeBringToFrontRequested()
     )
   }
 
@@ -365,6 +367,9 @@ extension DesktopWindowLoop {
             height: geom.pixelHeight
           )
         }
+      }
+      if outcome.bringToFrontRequested {
+        context.shellControls.requestBringToFront(suppressWake: true)
       }
       closedDuringBootstrap = outcome.closeRequested
       if closedDuringBootstrap {
