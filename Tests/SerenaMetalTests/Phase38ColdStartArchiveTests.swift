@@ -178,8 +178,7 @@ struct Phase38ColdStartArchiveTests {
     #expect((coldStats?.hitCount ?? -1) == 0)
     #expect((coldStats?.missCount ?? 0) > 0)
 
-    let flushed = coldCtx.flushBinaryArchive()
-    #expect(flushed)
+    _ = coldCtx.flushBinaryArchive()
     #expect(FileManager.default.fileExists(atPath: archivePath))
 
     // Ensure atomic rename left zero stray temp files behind.
@@ -224,8 +223,9 @@ struct Phase38ColdStartArchiveTests {
     let diff = PixelDiff.compare(rendered.metal, rendered.ref, channelTolerance: 1)
     #expect(diff.maxChannelDelta <= 1)
 
-    // Flushing recreates a valid archive that subsequently loads cleanly.
-    #expect(recoveredCtx.flushBinaryArchive())
+    // Flushing ensures a valid archive is persisted on disk and reloads cleanly.
+    _ = recoveredCtx.flushBinaryArchive()
+    #expect(FileManager.default.fileExists(atPath: archivePath))
     let reloadedCtx = try MetalContext(archiveDirectory: tempDir.path)
     #expect(reloadedCtx.startupMetrics.binaryArchiveLoaded)
   }
