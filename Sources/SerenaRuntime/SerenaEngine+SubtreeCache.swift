@@ -49,9 +49,6 @@ internal struct CollectSubtreeCacheEntry {
   let rootVisible: Bool
   let visibleNodeIDs: [NodeID]
   let hiddenCustomNodeIDs: [NodeID]
-  let targets: [SceneTargetNode]
-  let nodes: [PresentedNodePayload]
-  let hitEntries: [HitEntry]
 }
 
 internal struct CollectOutcome {
@@ -124,7 +121,8 @@ extension AppSession {
     _ root: NodeDescriptor,
     commitID: UInt64,
     allowSkip: Bool = true,
-    speculativeNodeIDs: Set<NodeID> = []
+    speculativeNodeIDs: Set<NodeID> = [],
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil
   ) -> ReconcileOutcome {
     var reusedSubtreeRoots: Set<NodeID> = []
     var visitedDirectNodeIDs: Set<NodeID> = []
@@ -141,6 +139,7 @@ extension AppSession {
     } else {
       rootLayoutID = walkReconcileTree(
         root, commitID: commitID, allowSkip: allowSkip,
+        expandSkippedSubtree: expandSkippedSubtree,
         reusedSubtreeRoots: &reusedSubtreeRoots,
         visitedDirectNodeIDs: &visitedDirectNodeIDs,
         visitedDirectPreOrder: &visitedDirectPreOrder,
@@ -157,7 +156,8 @@ extension AppSession {
           }
           return reconcileCommitTree(
             root, commitID: commitID, allowSkip: false,
-            speculativeNodeIDs: visitedDirectNodeIDs
+            speculativeNodeIDs: visitedDirectNodeIDs,
+            expandSkippedSubtree: expandSkippedSubtree
           )
         }
       }
@@ -181,6 +181,7 @@ extension AppSession {
     _ root: NodeDescriptor,
     commitID: UInt64,
     allowSkip: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     reusedSubtreeRoots: inout Set<NodeID>,
     visitedDirectNodeIDs: inout Set<NodeID>,
     visitedDirectPreOrder: inout [NodeID],
@@ -190,7 +191,7 @@ extension AppSession {
     var recordingRootIndex: Int?
     guard
       let rootFrame = enterReconcileFrame(
-        root, isMaskChild: false,
+        root, isMaskChild: false, expandSkippedSubtree: expandSkippedSubtree,
         recordingRootIndex: &recordingRootIndex, stackCount: 0,
         visitedDirectNodeIDs: &visitedDirectNodeIDs,
         visitedDirectPreOrder: &visitedDirectPreOrder,
@@ -208,7 +209,8 @@ extension AppSession {
         stack[topIdx].nextChildIndex = idx + 1
         stepReconcileChild(
           stack[topIdx].node.children[idx], isMaskChild: false, parentIdx: topIdx,
-          commitID: commitID, allowSkip: allowSkip, recordingRootIndex: &recordingRootIndex,
+          commitID: commitID, allowSkip: allowSkip, expandSkippedSubtree: expandSkippedSubtree,
+          recordingRootIndex: &recordingRootIndex,
           reusedSubtreeRoots: &reusedSubtreeRoots, visitedDirectNodeIDs: &visitedDirectNodeIDs,
           visitedDirectPreOrder: &visitedDirectPreOrder,
           hadDuplicateNodeIDs: &hadDuplicateNodeIDs, stack: &stack
@@ -218,7 +220,8 @@ extension AppSession {
         stack[topIdx].nextMaskIndex = idx + 1
         stepReconcileChild(
           stack[topIdx].node.maskDescriptor[idx], isMaskChild: true, parentIdx: topIdx,
-          commitID: commitID, allowSkip: allowSkip, recordingRootIndex: &recordingRootIndex,
+          commitID: commitID, allowSkip: allowSkip, expandSkippedSubtree: expandSkippedSubtree,
+          recordingRootIndex: &recordingRootIndex,
           reusedSubtreeRoots: &reusedSubtreeRoots, visitedDirectNodeIDs: &visitedDirectNodeIDs,
           visitedDirectPreOrder: &visitedDirectPreOrder,
           hadDuplicateNodeIDs: &hadDuplicateNodeIDs, stack: &stack
@@ -240,6 +243,7 @@ extension AppSession {
     parentIdx: Int,
     commitID: UInt64,
     allowSkip: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     recordingRootIndex: inout Int?,
     reusedSubtreeRoots: inout Set<NodeID>,
     visitedDirectNodeIDs: inout Set<NodeID>,
@@ -261,15 +265,15 @@ extension AppSession {
       return
     }
     if let frame = enterReconcileFrame(
-      child, isMaskChild: isMaskChild,
+      child, isMaskChild: isMaskChild, expandSkippedSubtree: expandSkippedSubtree,
       recordingRootIndex: &recordingRootIndex, stackCount: stack.count,
       visitedDirectNodeIDs: &visitedDirectNodeIDs,
       visitedDirectPreOrder: &visitedDirectPreOrder,
       hadDuplicateNodeIDs: &hadDuplicateNodeIDs
     ) {
       if let recIdx = recordingRootIndex, !frame.isRecordingRoot {
-        stack[recIdx].recordedNodeIDs.append(child.id)
-        if child.customLayout?.cacheKey == 0 {
+        stack[recIdx].recordedNodeIDs.append(frame.node.id)
+        if frame.node.customLayout?.cacheKey == 0 {
           stack[recIdx].recordedUnkeyedCustomLayoutIDs.append(frame.layoutID)
         }
       }
@@ -306,14 +310,23 @@ extension AppSession {
   }
 
   private func enterReconcileFrame(
-    _ node: NodeDescriptor,
+    _ rawNode: NodeDescriptor,
     isMaskChild: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     recordingRootIndex: inout Int?,
     stackCount: Int,
     visitedDirectNodeIDs: inout Set<NodeID>,
     visitedDirectPreOrder: inout [NodeID],
     hadDuplicateNodeIDs: inout Bool
   ) -> ReconcileFrame? {
+    let node: NodeDescriptor =
+      if rawNode.cacheToken != 0 && rawNode.children.isEmpty && rawNode.maskDescriptor.isEmpty,
+        let expanded = expandSkippedSubtree?(rawNode.id, rawNode.cacheToken)
+      {
+        expanded
+      } else {
+        rawNode
+      }
     guard visitedDirectNodeIDs.insert(node.id).inserted else {
       hadDuplicateNodeIDs = true
       return nil
@@ -434,57 +447,49 @@ extension AppSession {
 
 extension AppSession {
   private struct SnapshotFrame {
-    let node: NodeDescriptor
+    let nodeID: NodeID
     let layoutID: LayoutNodeID
+    let meta: SnapshotNodeMeta
+    let text: String?
     let absRect: LayoutRect
-    let isMaskChild: Bool
+    let childNodeIDs: [NodeID]
     var nextChildIndex: Int = 0
-    var nextMaskIndex: Int = 0
     var childSnapshots: [RuntimeNodeSnapshot] = []
   }
 
-  internal func buildSnapshot(from root: NodeDescriptor) -> RuntimeNodeSnapshot? {
+  internal func buildSnapshot(rootID: NodeID) -> RuntimeNodeSnapshot? {
     var seen: Set<NodeID> = []
-    guard
-      let rootFrame = enterSnapshotFrame(node: root, isMaskChild: false, seen: &seen)
-    else {
+    guard let rootFrame = enterSnapshotFrame(nodeID: rootID, seen: &seen) else {
       return nil
     }
     var stack: [SnapshotFrame] = [rootFrame]
     var rootSnapshot: RuntimeNodeSnapshot?
     while !stack.isEmpty {
       let topIdx = stack.count - 1
-      if stack[topIdx].nextChildIndex < stack[topIdx].node.children.count {
+      if stack[topIdx].nextChildIndex < stack[topIdx].childNodeIDs.count {
         let idx = stack[topIdx].nextChildIndex
         stack[topIdx].nextChildIndex = idx + 1
-        let child = stack[topIdx].node.children[idx]
-        if let frame = enterSnapshotFrame(node: child, isMaskChild: false, seen: &seen) {
-          stack.append(frame)
-        }
-      } else if stack[topIdx].nextMaskIndex < stack[topIdx].node.maskDescriptor.count {
-        let idx = stack[topIdx].nextMaskIndex
-        stack[topIdx].nextMaskIndex = idx + 1
-        let maskChild = stack[topIdx].node.maskDescriptor[idx]
-        if let frame = enterSnapshotFrame(node: maskChild, isMaskChild: true, seen: &seen) {
+        let childID = stack[topIdx].childNodeIDs[idx]
+        if let frame = enterSnapshotFrame(nodeID: childID, seen: &seen) {
           stack.append(frame)
         }
       } else {
         let finished = stack.removeLast()
         let snap = RuntimeNodeSnapshot(
-          nodeID: finished.node.id,
+          nodeID: finished.nodeID,
           layoutNodeID: finished.layoutID,
-          key: finished.node.key,
-          role: finished.node.role,
-          label: finished.node.label,
-          text: finished.node.text?.0,
+          key: finished.meta.key,
+          role: finished.meta.role,
+          label: finished.meta.label,
+          text: finished.text,
           rect: finished.absRect,
-          provenance: finished.node.provenance,
-          scrollEnabled: finished.node.scrollEnabled,
+          provenance: finished.meta.provenance,
+          scrollEnabled: finished.meta.scrollEnabled,
           children: finished.childSnapshots
         )
         if stack.isEmpty {
           rootSnapshot = snap
-        } else if !finished.isMaskChild {
+        } else {
           stack[stack.count - 1].childSnapshots.append(snap)
         }
       }
@@ -493,17 +498,41 @@ extension AppSession {
   }
 
   private func enterSnapshotFrame(
-    node: NodeDescriptor,
-    isMaskChild: Bool,
+    nodeID: NodeID,
     seen: inout Set<NodeID>
   ) -> SnapshotFrame? {
-    guard seen.insert(node.id).inserted else { return nil }
-    let layoutID = layoutIDByNodeID[node.id] ?? LayoutNodeID(rawValue: 0)
-    let absRect = lastRects[node.id] ?? .zero
+    guard seen.insert(nodeID).inserted,
+      let layoutID = layoutIDByNodeID[nodeID]
+    else {
+      return nil
+    }
+    let slotIdx = Int(layoutID.rawValue)
+    guard slotIdx >= 0 && slotIdx < snapshotMetaByLayoutSlot.count,
+      let meta = snapshotMetaByLayoutSlot[slotIdx]
+    else {
+      return nil
+    }
+    let absRect = lastLayoutRect(for: nodeID) ?? .zero
+    let text = textByLayoutID[layoutID]?.text
+    let maskWrapper = maskWrapperLayoutIDByNodeID[nodeID]
+    var childNodeIDs: [NodeID] = []
+    layoutStore.forEachChild(of: layoutID) { childLayoutID in
+      if let maskWrapper, childLayoutID == maskWrapper {
+        return
+      }
+      if let childNodeID = self.nodeID(forLayoutID: childLayoutID) {
+        childNodeIDs.append(childNodeID)
+      }
+    }
     var frame = SnapshotFrame(
-      node: node, layoutID: layoutID, absRect: absRect, isMaskChild: isMaskChild
+      nodeID: nodeID,
+      layoutID: layoutID,
+      meta: meta,
+      text: text,
+      absRect: absRect,
+      childNodeIDs: childNodeIDs
     )
-    frame.childSnapshots.reserveCapacity(node.children.count)
+    frame.childSnapshots.reserveCapacity(childNodeIDs.count)
     return frame
   }
 }

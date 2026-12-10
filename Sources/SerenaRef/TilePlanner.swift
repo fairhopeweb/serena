@@ -361,7 +361,7 @@ extension TilePlanner {
         begin: begin, clip: clip, additive: additive, isDstIn: isDstIn, bounds: layerBounds))
   }
 
-  private static func prerenderLayer(
+  internal static func prerenderLayer(
     begin: GPUInstance,
     children: [GPUInstance],
     parentOrigin: SIMD2<Float>,

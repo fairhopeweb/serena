@@ -135,7 +135,9 @@ public struct CustomLayoutDriver: ~Copyable {
       width: childResult.size.x,
       height: childResult.size.y
     )
-    store.slots[childIdx].layout = rect
+    if !store.replayingExplanation {
+      store.slots[childIdx].layout = rect
+    }
     store.resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
   }
 
@@ -245,7 +247,9 @@ extension LayoutStore {
       if cs.display == .none {
         collapseDisplayNone(childIdx)
       } else if cs.position != .absolute {
-        slots[childIdx].layout = .zero
+        if !replayingExplanation {
+          slots[childIdx].layout = .zero
+        }
       }
     }
   }

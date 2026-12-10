@@ -285,7 +285,7 @@ internal enum LayoutFlexibility {
     if case .points = style.width { return false }
     if case .percent = style.width { return true }
     if style.alignSelf == .stretch { return true }
-    return isPureSpacer(node.descriptor)
+    return isPureSpacer(node)
   }
 
   internal static func isVerticallyFlexible(_ node: LoweredNode) -> Bool {
@@ -295,13 +295,14 @@ internal enum LayoutFlexibility {
     return style.flexGrow > 0
   }
 
-  internal static func isPureSpacer(_ descriptor: NodeDescriptor) -> Bool {
+  internal static func isPureSpacer(_ node: LoweredNode) -> Bool {
+    let descriptor = node.descriptor
     let style = descriptor.style
     return style.flexGrow > 0
       && style.alignSelf == nil
       && style.width == .auto
       && style.height == .auto
-      && descriptor.children.isEmpty
+      && node.children.isEmpty
       && descriptor.text == nil
       && descriptor.visual.image == nil
   }

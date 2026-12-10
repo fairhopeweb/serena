@@ -259,7 +259,9 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     case .binding(let textBinding):
       let external = textBinding.wrappedValue
       let statePath = nodePath.child(tag: 0x2A, value: 0)
-      let controller = session.retainTextFieldController(at: statePath, externalText: external)
+      let controller = session.retainTextFieldController(
+        at: statePath, externalText: external, nodeID: nodePath.nodeID
+      )
       let current = controller.edit
       let combinedChange: @AppActor (String) -> Void = { updated in
         textBinding.wrappedValue = updated

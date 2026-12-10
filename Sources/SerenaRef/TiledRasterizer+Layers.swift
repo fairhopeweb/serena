@@ -218,9 +218,8 @@ extension TiledRasterizer {
       x0: x0, y0: y0, x1: min(x0 + tileWidth, width), y1: min(y0 + tileHeight, height))
   }
 
-  static func samplePrerenderedLayer(
+  static func samplePrerenderedLayerRaw(
     _ layer: PrerenderedLayer,
-    clip: ClipEvaluator,
     at p: SIMD2<Float>
   ) -> SIMD4<Float> {
     guard layer.buffer.width > 0 && layer.buffer.height > 0 else { return .zero }
@@ -235,7 +234,6 @@ extension TiledRasterizer {
     }
     let rel = SIMD2(p1.x - layer.dstRect.x, p1.y - layer.dstRect.y)
     let clampUnit = layer.additive || layer.isDstIn
-    let sampled: SIMD4<Float>
     if angle != 0.0 || layer.hasScale {
       let srcP: SIMD2<Float>
       if layer.hasScale {
@@ -254,17 +252,24 @@ extension TiledRasterizer {
       } else {
         srcP = rel
       }
-      sampled = layer.buffer.sampleBilinearPixel(
+      return layer.buffer.sampleBilinearPixel(
         x: srcP.x - 0.5,
         y: srcP.y - 0.5,
         clampToEdge: false,
         saturateUnit: clampUnit
       )
-    } else {
-      let lx = UberSDF.clampedInt(rel.x.rounded(.down), min: -1, max: layer.buffer.width)
-      let ly = UberSDF.clampedInt(rel.y.rounded(.down), min: -1, max: layer.buffer.height)
-      sampled = layer.buffer.zeroExtendedPixel(x: lx, y: ly, saturateUnit: clampUnit)
     }
+    let lx = UberSDF.clampedInt(rel.x.rounded(.down), min: -1, max: layer.buffer.width)
+    let ly = UberSDF.clampedInt(rel.y.rounded(.down), min: -1, max: layer.buffer.height)
+    return layer.buffer.zeroExtendedPixel(x: lx, y: ly, saturateUnit: clampUnit)
+  }
+
+  static func samplePrerenderedLayer(
+    _ layer: PrerenderedLayer,
+    clip: ClipEvaluator,
+    at p: SIMD2<Float>
+  ) -> SIMD4<Float> {
+    let sampled = samplePrerenderedLayerRaw(layer, at: p)
     if sampled == .zero { return .zero }
     let mask =
       UberSDF.clamp01(layer.begin.fill.w) * clip.alpha(at: p)

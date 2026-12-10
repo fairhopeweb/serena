@@ -115,6 +115,9 @@ internal struct SubtreeCollectContext {
     visual: NodeVisual,
     rect: LayoutRect
   ) -> (transform: HitTransform, isDegenerate: Bool) {
+    guard visual.hasColdState else {
+      return (.identity, false)
+    }
     let scale = visual.scale
     let isDegenerate = abs(scale.x) <= 1e-5 || abs(scale.y) <= 1e-5
     let scalePivot = SIMD2<Float>(
@@ -194,23 +197,67 @@ extension AppSession {
       builder.loopAttachments.append((nodeID: node.id.motionID, specs: node.loopSpecs))
     }
     builder.nodes.append(payload)
-    if emitHit {
-      builder.hitEntries.append(
-        HitEntry(
-          nodeID: node.id,
-          key: node.key,
-          role: node.role,
-          label: node.label,
-          rect: hitRect,
-          clipRect: hitClip,
-          instanceRange: 0..<0,
-          provenance: node.provenance,
-          transform: hitTransform,
-          ancestorClips: hitAncestorClips
-        )
-      )
-    }
+    _ = (hitRect, hitClip, hitTransform, hitAncestorClips, emitHit)
     return payloadIndex
+  }
+
+  private struct StagedPayloadMedia {
+    let resolvedImage: ResolvedNodeImage?
+    let canvasTexts: [Int: [GPUInstance]]
+    let canvasImages: [Int: ResolvedNodeImage]
+    let clipTexts: [Int: [GPUInstance]]
+    let clipImages: [Int: ResolvedNodeImage]
+    let strippedVisual: NodeVisual
+  }
+
+  private func stagePayloadVisualAndMedia(
+    node: NodeDescriptor,
+    effectiveOffset: SIMD2<Float>,
+    payloadIndex: Int,
+    scale: Float,
+    into builder: inout CommitBuilderState
+  ) -> StagedPayloadMedia {
+    let resolvedImage = node.visual.image.flatMap { image in
+      stageNodeImage(image, payloadIndex: payloadIndex, target: .nodeBackground, into: &builder)
+    }
+    let hasCold = node.visual.hasColdState
+    let canvas =
+      hasCold
+      ? stageCanvasPrimitivesMedia(
+        node.visual.canvasPrimitives,
+        payloadIndex: payloadIndex, isClipShape: false, scale: scale, into: &builder
+      )
+      : (stripped: [], texts: [:], images: [:])
+    let clip =
+      hasCold
+      ? stageCanvasPrimitivesMedia(
+        node.visual.clipShapePrimitives,
+        payloadIndex: payloadIndex, isClipShape: true, scale: scale, into: &builder
+      )
+      : (stripped: [], texts: [:], images: [:])
+    var visual = node.visual
+    if hasCold || effectiveOffset != .zero {
+      visual.offset = effectiveOffset
+      visual.image = nil
+      visual.gradient = visual.gradient?.normalizedForRender()
+      visual.canvasPrimitives = canvas.stripped
+      visual.clipShapePrimitives = clip.stripped
+    }
+    if let hl = readOnlySelectionHighlights[node.id], node.text != nil {
+      let rects = textSelectionRects(nodeID: node.id, range: hl.range)
+      if !rects.isEmpty {
+        visual.selectionHighlightRects = rects
+        visual.selectionHighlightColor = hl.color
+      }
+    }
+    return StagedPayloadMedia(
+      resolvedImage: resolvedImage,
+      canvasTexts: canvas.texts,
+      canvasImages: canvas.images,
+      clipTexts: clip.texts,
+      clipImages: clip.images,
+      strippedVisual: visual
+    )
   }
 
   private func buildPresentedPayload(
@@ -234,37 +281,23 @@ extension AppSession {
       Self.finiteNonNegative(node.style.padding.top)
         + Self.finiteNonNegative(node.style.border.top)
     )
-    let resolvedImage = node.visual.image.flatMap { image in
-      stageNodeImage(image, payloadIndex: payloadIndex, target: .nodeBackground, into: &builder)
-    }
-    let canvasMedia = stageCanvasPrimitivesMedia(
-      node.visual.canvasPrimitives,
-      payloadIndex: payloadIndex, isClipShape: false, scale: scale, into: &builder
+    let media = stagePayloadVisualAndMedia(
+      node: node,
+      effectiveOffset: effectiveOffset,
+      payloadIndex: payloadIndex,
+      scale: scale,
+      into: &builder
     )
-    let clipMedia = stageCanvasPrimitivesMedia(
-      node.visual.clipShapePrimitives,
-      payloadIndex: payloadIndex, isClipShape: true, scale: scale, into: &builder
-    )
-    var strippedVisual = node.visual
-    strippedVisual.offset = effectiveOffset
-    strippedVisual.image = nil
-    strippedVisual.gradient = strippedVisual.gradient?.normalizedForRender()
-    strippedVisual.canvasPrimitives = canvasMedia.stripped
-    strippedVisual.clipShapePrimitives = clipMedia.stripped
-    if let hl = readOnlySelectionHighlights[node.id], node.text != nil {
-      let rects = textSelectionRects(nodeID: node.id, range: hl.range)
-      if !rects.isEmpty {
-        strippedVisual.selectionHighlightRects = rects
-        strippedVisual.selectionHighlightColor = hl.color
-      }
-    }
     let textInsts = emitLocalTextInstances(
       for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex, into: &builder
     )
-    let (textTransition, textGen) = resolveTextContentTransition(
-      for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex,
-      newInstances: textInsts, into: &builder
-    )
+    let (textTransition, textGen) =
+      node.textContentTransition == .none && previousTextTransitionByNodeID[node.id] == nil
+      ? (nil, UInt64(0))
+      : resolveTextContentTransition(
+        for: node, rect: absRect, scale: scale, payloadIndex: payloadIndex,
+        newInstances: textInsts.instances, into: &builder
+      )
     let payload = PresentedNodePayload(
       nodeID: node.id,
       parentID: parentID,
@@ -275,15 +308,15 @@ extension AppSession {
       label: node.label,
       layoutRect: absRect,
       contentInsetOrigin: contentInset,
-      visual: strippedVisual,
-      resolvedImage: resolvedImage,
-      textInstances: textInsts,
+      visual: media.strippedVisual,
+      resolvedImage: media.resolvedImage,
+      sharedTextInstances: textInsts,
       textTransition: textTransition,
       textContentTransition: node.textContentTransition,
-      canvasTextInstances: canvasMedia.texts,
-      canvasResolvedImages: canvasMedia.images,
-      clipShapeTextInstances: clipMedia.texts,
-      clipShapeResolvedImages: clipMedia.images,
+      canvasTextInstances: media.canvasTexts,
+      canvasResolvedImages: media.canvasImages,
+      clipShapeTextInstances: media.clipTexts,
+      clipShapeResolvedImages: media.clipImages,
       scrollSpec: makeScrollSpec(for: node, rect: absRect),
       provenance: node.provenance
     )
@@ -333,6 +366,7 @@ extension AppSession {
     reusedSubtreeRoots: Set<NodeID>,
     hadDuplicateNodeIDs: Bool,
     skipReusedPayloads: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil,
     emittedNodeIDs: inout Set<NodeID>,
     into builder: inout CommitBuilderState
   ) -> CollectOutcome {
@@ -347,8 +381,7 @@ extension AppSession {
       tryAppendCachedCollectSubtree(
         node: root, parentID: parentID, context: context, isMaskChild: false,
         scale: scale, reusedSubtreeRoots: reusedSubtreeRoots,
-        skipReusedPayloads: skipReusedPayloads, hitSubtreeRoots: &hitSubtreeRoots,
-        into: &builder
+        skipReusedPayloads: skipReusedPayloads, hitSubtreeRoots: &hitSubtreeRoots
       ) != nil
     {
       return finalizeCollectVisibility(
@@ -361,7 +394,8 @@ extension AppSession {
     guard
       let rootFrame = enterCollectFrame(
         node: root, parentID: parentID, context: context, isMaskChild: false,
-        scale: scale, allowCache: allowCache, recordingRootIndex: &recordingRootIndex,
+        scale: scale, allowCache: allowCache, expandSkippedSubtree: expandSkippedSubtree,
+        recordingRootIndex: &recordingRootIndex,
         stackCount: 0, emittedNodeIDs: &emittedNodeIDs,
         directVisibleIDs: &directVisibleIDs, into: &builder
       )
@@ -375,7 +409,8 @@ extension AppSession {
     var stack: [CollectFrame] = [rootFrame]
     drainCollectStack(
       &stack, scale: scale, allowCache: allowCache, reusedSubtreeRoots: reusedSubtreeRoots,
-      skipReusedPayloads: skipReusedPayloads, recordingRootIndex: &recordingRootIndex,
+      skipReusedPayloads: skipReusedPayloads, expandSkippedSubtree: expandSkippedSubtree,
+      recordingRootIndex: &recordingRootIndex,
       hitSubtreeRoots: &hitSubtreeRoots, recordedSubtreeEntries: &recordedSubtreeEntries,
       emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs, into: &builder
     )
@@ -392,6 +427,7 @@ extension AppSession {
     allowCache: Bool,
     reusedSubtreeRoots: Set<NodeID>,
     skipReusedPayloads: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     recordingRootIndex: inout Int?,
     hitSubtreeRoots: inout Set<NodeID>,
     recordedSubtreeEntries: inout [NodeID: CollectSubtreeCacheEntry],
@@ -408,6 +444,7 @@ extension AppSession {
           stack[topIdx].node.children[idx], isMaskChild: false, parentIdx: topIdx,
           context: stack[topIdx].childContext, scale: scale, allowCache: allowCache,
           reusedSubtreeRoots: reusedSubtreeRoots, skipReusedPayloads: skipReusedPayloads,
+          expandSkippedSubtree: expandSkippedSubtree,
           recordingRootIndex: &recordingRootIndex, hitSubtreeRoots: &hitSubtreeRoots,
           emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs,
           into: &builder, stack: &stack
@@ -422,6 +459,7 @@ extension AppSession {
           stack[topIdx].node.maskDescriptor[idx], isMaskChild: true, parentIdx: topIdx,
           context: maskContext, scale: scale, allowCache: allowCache,
           reusedSubtreeRoots: reusedSubtreeRoots, skipReusedPayloads: skipReusedPayloads,
+          expandSkippedSubtree: expandSkippedSubtree,
           recordingRootIndex: &recordingRootIndex, hitSubtreeRoots: &hitSubtreeRoots,
           emittedNodeIDs: &emittedNodeIDs, directVisibleIDs: &directVisibleIDs,
           into: &builder, stack: &stack

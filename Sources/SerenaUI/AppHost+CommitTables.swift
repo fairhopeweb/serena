@@ -39,7 +39,7 @@ extension SerenaAppHost {
     var directSemanticSpecs: [SemanticNodeSpec] = []
     var currentTokens: [UInt64] = []
     var currentTokenSet: Set<UInt64> = []
-    var currentTablesByToken: [UInt64: CachedSubtreeTables] = [:]
+    var currentTablesByToken: [UInt64: PreviousSubtreeTableSummary] = [:]
     var treeHasFocusableOrModal = false
 
     var stack: [(node: LoweredNode, isMask: Bool)] = [(rootNode, false)]
@@ -49,7 +49,7 @@ extension SerenaAppHost {
       if !current.isMask && token != 0, let tables = subtreeCache.tablesByToken[token] {
         if currentTokenSet.insert(token).inserted {
           currentTokens.append(token)
-          currentTablesByToken[token] = tables
+          currentTablesByToken[token] = tables.summary
         } else {
           hasDuplicateLiveNodeIDs = true
           hasDuplicateTableKeys = true
@@ -225,7 +225,7 @@ extension SerenaAppHost {
     directKeys: [(key: String, nodeID: NodeID)],
     currentTokens: [UInt64],
     currentTokenSet: Set<UInt64>,
-    currentTablesByToken: [UInt64: CachedSubtreeTables]
+    currentTablesByToken: [UInt64: PreviousSubtreeTableSummary]
   ) {
     reconcileLiveIDs(
       directLiveNodeIDs: directLiveNodeIDs,
@@ -250,7 +250,7 @@ extension SerenaAppHost {
     directLiveNodeIDs: [NodeID],
     currentTokens: [UInt64],
     currentTokenSet: Set<UInt64>,
-    currentTablesByToken: [UInt64: CachedSubtreeTables]
+    currentTablesByToken: [UInt64: PreviousSubtreeTableSummary]
   ) {
     if !hasDuplicateLiveNodeIDs {
       for id in previousDirectLiveNodeIDs {
@@ -303,7 +303,7 @@ extension SerenaAppHost {
     directKeys: [(key: String, nodeID: NodeID)],
     currentTokens: [UInt64],
     currentTokenSet: Set<UInt64>,
-    currentTablesByToken: [UInt64: CachedSubtreeTables]
+    currentTablesByToken: [UInt64: PreviousSubtreeTableSummary]
   ) {
     if !hasDuplicateTableKeys {
       for key in previousDirectKeys {
@@ -369,13 +369,18 @@ extension SerenaAppHost {
   internal func reconcileSemanticAndFocusAfterCommit(
     tableSummary: CommitTableSummary,
     loweredFocus: SemanticNodeID?,
-    loweredPressed: NodeID?
+    loweredPressed: NodeID?,
+    liveNodeIDs: Set<NodeID>,
+    preCommitFocus: PreCommitFocusSnapshot? = nil,
+    protectedPathWasVisited: Bool = false
   ) {
+    let priorOffscreen = offscreenFocus
     let needsEagerFocusReconcile =
       tableSummary.hasFocusableOrModal
       || !orderedFocusRegistrations.isEmpty
       || !previousFocusStoresByID.isEmpty
       || focusState.focusedNodeID != nil
+      || offscreenFocus != nil
       || !focusState.modalStack.isEmpty
       || !focusState.dismissedModalScopes.isEmpty
     if needsEagerFocusReconcile {
@@ -385,13 +390,31 @@ extension SerenaAppHost {
         sequence: &focusSequence,
         event: .treeUpdated(builtTree)
       )
-      reconcileFocusBindingsAfterCommit()
+      let preservedOffscreen = preserveOffscreenFocusAfterCommit(
+        snapshot: preCommitFocus,
+        builtTree: builtTree,
+        liveNodeIDs: liveNodeIDs,
+        protectedPathWasVisited: protectedPathWasVisited
+      )
+      reconcileFocusBindingsAfterCommit(
+        preservedStoreIDs: preservedOffscreen ? (offscreenFocus?.storeIDs ?? []) : []
+      )
+      if let preCommitFocus, offscreenFocus == nil,
+        builtTree.node(for: preCommitFocus.nodeID) == nil
+      {
+        pruneOffscreenFocusResources(
+          snapshot: preCommitFocus,
+          liveNodeIDs: liveNodeIDs,
+          protectedPathWasVisited: protectedPathWasVisited
+        )
+      }
       var syncedTree = builtTree
       syncedTree.focusedID = focusState.focusedNodeID
       storedSemanticTree = syncedTree
       pendingSemanticSnapshot = nil
       semanticTreeNeedsRebuild = false
     } else {
+      offscreenFocus = nil
       focusState.tree = nil
       pendingSemanticSnapshot = tableSummary.semanticSnapshot
       semanticTreeNeedsRebuild = true
@@ -400,7 +423,7 @@ extension SerenaAppHost {
     subtreeCache.previousPressedNodeID = loweredPressed
     if focusState.focusedNodeID != loweredFocus {
       clearTextSelectionDragIfFocusLost()
-      cancelActiveIMEIfNeeded(for: loweredFocus)
+      cancelActiveIMEIfNeeded(for: loweredFocus, offscreenFallback: priorOffscreen)
       subtreeCache.tracker.markRootDirty()
     }
   }
@@ -423,8 +446,8 @@ extension SerenaAppHost {
       appendSemanticNode(from: spec, into: &map)
     }
     for token in snapshot.cachedSubtreeTokens {
-      if let tables = previousTablesByToken[token] ?? subtreeCache.tablesByToken[token] {
-        for spec in tables.semanticSpecs {
+      if let tables = subtreeCache.tablesByToken[token] {
+        tables.forEachNonMaskSemanticSpec { spec in
           appendSemanticNode(from: spec, into: &map)
         }
       }

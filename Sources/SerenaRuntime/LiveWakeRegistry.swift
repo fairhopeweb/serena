@@ -48,7 +48,7 @@ internal final class LiveWakeRegistry: Sendable {
 
   internal func setHandler(
     _ handler: (@Sendable () -> Void)?,
-    payloads: Dictionary<NodeID, PresentedNodePayload>.Values
+    payloads: [PresentedNodePayload]
   ) {
     clearAll()
     guard let handler else { return }
@@ -85,7 +85,7 @@ internal final class LiveWakeRegistry: Sendable {
     for entry in drained.5 { entry.live?.removeWakeObserver(entry.token) }
   }
 
-  internal func sync(payloads: Dictionary<NodeID, PresentedNodePayload>.Values) {
+  internal func sync(payloads: [PresentedNodePayload]) {
     guard hasHandlerFlag.load(ordering: .acquiring) else { return }
     var activeColors: [ObjectIdentifier: Live<Color>] = [:]
     var activeFloats: [ObjectIdentifier: Live<Float>] = [:]
@@ -95,6 +95,7 @@ internal final class LiveWakeRegistry: Sendable {
     var activeBars: [ObjectIdentifier: LiveBars] = [:]
     for payload in payloads {
       let v = payload.visual
+      guard v.hasColdState else { continue }
       if let liveColor = v.liveBackground { activeColors[ObjectIdentifier(liveColor)] = liveColor }
       if let liveOpacity = v.liveOpacity {
         activeFloats[ObjectIdentifier(liveOpacity)] = liveOpacity

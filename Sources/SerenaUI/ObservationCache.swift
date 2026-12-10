@@ -17,6 +17,8 @@ internal final class SubtreeDirtyTracker: Sendable {
     var parents: [Int?] = []
     var freeSlots: [Int] = []
     var rootDirty = true
+    var hasScrollDirty = false
+    var hasNonScrollDirty = true
     var invalidationCount: UInt64 = 0
     var externalInvalidationEpoch: UInt64 = 0
     var onDirty: (@Sendable () -> Void)?
@@ -99,6 +101,7 @@ internal final class SubtreeDirtyTracker: Sendable {
   }
 
   internal func markDirty(slot: Int, expectedGeneration: UInt64) {
+    let isScrollOnly = ScrollDirtyScope.isActive
     let handler: (@Sendable () -> Void)? = state.withLock { current in
       guard slot >= 0 && slot < current.generations.count,
         current.generations[slot] == expectedGeneration,
@@ -108,6 +111,11 @@ internal final class SubtreeDirtyTracker: Sendable {
       }
       Self.propagateDirty(from: slot, in: &current)
       current.rootDirty = true
+      if isScrollOnly {
+        current.hasScrollDirty = true
+      } else {
+        current.hasNonScrollDirty = true
+      }
       current.invalidationCount &+= 1
       current.externalInvalidationEpoch &+= 1
       if let tx = AnimationTransaction.current {
@@ -132,6 +140,7 @@ internal final class SubtreeDirtyTracker: Sendable {
       }
       Self.propagateDirty(from: slot, in: &current)
       current.rootDirty = true
+      current.hasNonScrollDirty = true
     }
   }
 
@@ -145,6 +154,7 @@ internal final class SubtreeDirtyTracker: Sendable {
         }
       }
       current.rootDirty = true
+      current.hasNonScrollDirty = true
       return current.onDirty
     }
     handler?()
@@ -188,6 +198,7 @@ internal final class SubtreeDirtyTracker: Sendable {
         current.dirtyWords[idx] = current.activeWords[idx]
       }
       current.rootDirty = true
+      current.hasNonScrollDirty = true
       current.externalInvalidationEpoch &+= 1
       if let tx = AnimationTransaction.current {
         current.pendingRootTransaction = tx
@@ -210,6 +221,7 @@ internal final class SubtreeDirtyTracker: Sendable {
         return nil
       }
       Self.propagateDirty(from: slot, in: &current)
+      current.hasNonScrollDirty = true
       current.invalidationCount &+= 1
       return current.onDirty
     }
@@ -217,8 +229,14 @@ internal final class SubtreeDirtyTracker: Sendable {
   }
 
   internal func markRootDirty() {
+    let isScrollOnly = ScrollDirtyScope.isActive
     let handler: (@Sendable () -> Void)? = state.withLock { current in
       current.rootDirty = true
+      if isScrollOnly {
+        current.hasScrollDirty = true
+      } else {
+        current.hasNonScrollDirty = true
+      }
       current.invalidationCount &+= 1
       current.externalInvalidationEpoch &+= 1
       if let tx = AnimationTransaction.current {
@@ -231,6 +249,19 @@ internal final class SubtreeDirtyTracker: Sendable {
       return current.onDirty
     }
     handler?()
+  }
+
+  /// Consumes dirty-source flags for the upcoming commit, reporting whether any scroll-offset
+  /// update occurred (`hadScrollDirty`) and whether all invalidations came strictly from scroll
+  /// offsets (`isScrollOnly` -> `CommitKind.remount`).
+  internal func consumeScrollDirtyFlags() -> (isScrollOnly: Bool, hadScrollDirty: Bool) {
+    state.withLock { current in
+      let hadScroll = current.hasScrollDirty
+      let isScrollOnly = hadScroll && !current.hasNonScrollDirty
+      current.hasScrollDirty = false
+      current.hasNonScrollDirty = false
+      return (isScrollOnly, hadScroll)
+    }
   }
 
   internal func peekPendingTransactions() -> (
@@ -261,6 +292,7 @@ internal final class SubtreeDirtyTracker: Sendable {
   internal func restoreRootDirty() {
     state.withLock { current in
       current.rootDirty = true
+      current.hasNonScrollDirty = true
     }
   }
 
@@ -411,12 +443,16 @@ package struct ActionRecord {
   }
 
   private mutating func ensureExtras() -> ActionInteractionExtras {
-    if var existing = interactionExtras {
-      if !isKnownUniquelyReferenced(&existing) {
-        existing = existing.copy()
-        interactionExtras = existing
-      }
-      return existing
+    if interactionExtras == nil {
+      let created = ActionInteractionExtras()
+      interactionExtras = created
+      return created
+    }
+    if !isKnownUniquelyReferenced(&interactionExtras), let current = interactionExtras {
+      interactionExtras = current.copy()
+    }
+    if let resolved = interactionExtras {
+      return resolved
     }
     let created = ActionInteractionExtras()
     interactionExtras = created
@@ -470,6 +506,7 @@ internal final class SubtreeCacheStore {
   internal var evaluationCountByDebugID: [String: Int] = [:]
   internal var totalSubtreeEvaluations: Int = 0
   internal var retainedTextEdits: [NodeID: TextEdit] = [:]
+  internal var textFieldStatePathsByNodeID: [NodeID: StructuralPath] = [:]
   internal var retainedPickerMenuStates: [NodeID: PickerMenuState] = [:]
   internal var previousFocusedNodeID: SemanticNodeID?
   internal var previousPressedNodeID: NodeID?
@@ -497,45 +534,5 @@ internal final class SubtreeCacheStore {
       entry.containedNodeIDs.contains(nodeID) ? entry.slotIndex : nil
     }
     tracker.markForGeometryRetry(slots: slots)
-  }
-
-  internal func pruneUnvisited(keeping visitedPaths: Set<StructuralPath>) {
-    let stalePaths = entriesByPath.keys.filter { !visitedPaths.contains($0) }
-    for path in stalePaths {
-      if let removed = entriesByPath.removeValue(forKey: path) {
-        releaseSubtreeTokens(removed.subtreeTokens)
-        tracker.retireSlot(removed.slotIndex)
-      }
-    }
-  }
-
-  internal func pruneRetainedTextEdits(keeping liveNodeIDs: Set<NodeID>) {
-    guard !retainedTextEdits.isEmpty else { return }
-    let stale = retainedTextEdits.keys.filter { !liveNodeIDs.contains($0) }
-    for id in stale {
-      retainedTextEdits.removeValue(forKey: id)
-    }
-  }
-
-  internal func retainedPickerMenuState(
-    for nodeID: NodeID,
-    createIfMissing: Bool = true
-  ) -> PickerMenuState {
-    if let existing = retainedPickerMenuStates[nodeID] {
-      return existing
-    }
-    let created = PickerMenuState()
-    if createIfMissing {
-      retainedPickerMenuStates[nodeID] = created
-    }
-    return created
-  }
-
-  internal func pruneRetainedPickerMenuStates(keeping liveNodeIDs: Set<NodeID>) {
-    guard !retainedPickerMenuStates.isEmpty else { return }
-    let stale = retainedPickerMenuStates.keys.filter { !liveNodeIDs.contains($0) }
-    for id in stale {
-      retainedPickerMenuStates.removeValue(forKey: id)
-    }
   }
 }

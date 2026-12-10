@@ -1,3 +1,6 @@
+#if defined(__APPLE__) && !defined(__STDC_WANT_LIB_EXT1__)
+#define __STDC_WANT_LIB_EXT1__ 1
+#endif
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
@@ -5,6 +8,7 @@
 #include "include/cserenaalloc.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -78,6 +82,76 @@ static bool serena_parse_statm_resident_pages(
   *out_pages = pages;
   return true;
 }
+
+static bool serena_parse_status_kb_field(
+    const char *buf,
+    size_t len,
+    const char *key,
+    size_t key_len,
+    uint64_t *out_bytes) {
+  size_t i = 0;
+  while (i < len) {
+    size_t line_start = i;
+    while (i < len && buf[i] != '\n') {
+      i++;
+    }
+    size_t line_end = i;
+    if (i < len && buf[i] == '\n') {
+      i++;
+    }
+    size_t line_len = line_end - line_start;
+    if (line_len > key_len && memcmp(buf + line_start, key, key_len) == 0) {
+      size_t p = line_start + key_len;
+      while (p < line_end && (buf[p] == ' ' || buf[p] == '\t')) {
+        p++;
+      }
+      size_t num_start = p;
+      uint64_t kb = 0;
+      while (p < line_end && buf[p] >= '0' && buf[p] <= '9') {
+        uint64_t digit = (uint64_t)(buf[p] - '0');
+        if (kb > (UINT64_MAX - digit) / 10ull) {
+          *out_bytes = UINT64_MAX;
+          return true;
+        }
+        kb = kb * 10ull + digit;
+        p++;
+      }
+      if (p > num_start) {
+        *out_bytes = (kb > UINT64_MAX / 1024ull) ? UINT64_MAX : (kb * 1024ull);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+static size_t serena_read_proc_self_status(char *buf, size_t cap) {
+  if (buf == NULL || cap < 2) {
+    return 0;
+  }
+  int flags = O_RDONLY;
+#ifdef O_CLOEXEC
+  flags |= O_CLOEXEC;
+#endif
+  int fd = open("/proc/self/status", flags);
+  if (fd < 0) {
+    return 0;
+  }
+  size_t total = 0;
+  while (total < cap - 1) {
+    ssize_t n = read(fd, buf + total, cap - 1 - total);
+    if (n > 0) {
+      total += (size_t)n;
+    } else if (n == 0) {
+      break;
+    } else if (errno != EINTR) {
+      break;
+    }
+  }
+  close(fd);
+  buf[total] = '\0';
+  return total;
+}
 #endif
 
 uint64_t serena_read_process_rss_bytes(void) {
@@ -138,6 +212,124 @@ uint64_t serena_read_process_rss_bytes(void) {
   return 0;
 #else
   return 0;
+#endif
+}
+
+uint64_t serena_read_process_phys_footprint_bytes(void) {
+#if defined(__APPLE__)
+  task_vm_info_data_t vm_info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  kern_return_t kr = task_info(
+      mach_task_self(),
+      TASK_VM_INFO,
+      (task_info_t)&vm_info,
+      &count);
+  if (kr == KERN_SUCCESS && vm_info.phys_footprint > 0) {
+    return (uint64_t)vm_info.phys_footprint;
+  }
+  return serena_read_process_rss_bytes();
+#elif defined(__linux__)
+  char buf[8192];
+  size_t n = serena_read_proc_self_status(buf, sizeof(buf));
+  if (n > 0) {
+    uint64_t bytes = 0;
+    if (serena_parse_status_kb_field(buf, n, "VmRSS:", 6, &bytes) && bytes > 0) {
+      return bytes;
+    }
+    if (serena_parse_status_kb_field(buf, n, "RssAnon:", 8, &bytes) && bytes > 0) {
+      return bytes;
+    }
+  }
+  return serena_read_process_rss_bytes();
+#elif defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS_EX pmcex;
+  pmcex.cb = (DWORD)sizeof(pmcex);
+  if (GetProcessMemoryInfo(
+          GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmcex, (DWORD)sizeof(pmcex))) {
+    if (pmcex.PrivateUsage > 0) {
+      return (uint64_t)pmcex.PrivateUsage;
+    }
+    return (uint64_t)pmcex.WorkingSetSize;
+  }
+  return serena_read_process_rss_bytes();
+#else
+  return 0;
+#endif
+}
+
+uint64_t serena_read_process_peak_footprint_bytes(void) {
+#if defined(__APPLE__)
+  task_vm_info_data_t vm_info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  kern_return_t kr = task_info(
+      mach_task_self(),
+      TASK_VM_INFO,
+      (task_info_t)&vm_info,
+      &count);
+  if (kr == KERN_SUCCESS && vm_info.ledger_phys_footprint_peak > 0) {
+    return (uint64_t)vm_info.ledger_phys_footprint_peak;
+  }
+  struct mach_task_basic_info basic_info;
+  mach_msg_type_number_t basic_count = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(
+          mach_task_self(),
+          MACH_TASK_BASIC_INFO,
+          (task_info_t)&basic_info,
+          &basic_count) == KERN_SUCCESS
+      && basic_info.resident_size_max > 0) {
+    return (uint64_t)basic_info.resident_size_max;
+  }
+  return serena_read_process_phys_footprint_bytes();
+#elif defined(__linux__)
+  char buf[8192];
+  size_t n = serena_read_proc_self_status(buf, sizeof(buf));
+  if (n > 0) {
+    uint64_t bytes = 0;
+    if (serena_parse_status_kb_field(buf, n, "VmHWM:", 6, &bytes) && bytes > 0) {
+      return bytes;
+    }
+  }
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage) == 0 && usage.ru_maxrss > 0) {
+    uint64_t kb = (uint64_t)usage.ru_maxrss;
+    return (kb > UINT64_MAX / 1024ull) ? UINT64_MAX : (kb * 1024ull);
+  }
+  return serena_read_process_rss_bytes();
+#elif defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc;
+  pmc.cb = (DWORD)sizeof(pmc);
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, (DWORD)sizeof(pmc))) {
+    return (uint64_t)pmc.PeakWorkingSetSize;
+  }
+  return serena_read_process_phys_footprint_bytes();
+#else
+  return 0;
+#endif
+}
+
+#if !defined(_WIN32) && !defined(__linux__)
+static void serena_volatile_zero_bytes(void *ptr, size_t len) {
+  volatile unsigned char *p = (volatile unsigned char *)ptr;
+  while (len-- > 0) {
+    *p++ = 0;
+  }
+}
+#endif
+
+void serena_secure_zero_bytes(void *ptr, size_t len) {
+  if (ptr == NULL || len == 0) {
+    return;
+  }
+#if defined(_WIN32)
+  SecureZeroMemory(ptr, len);
+#elif defined(__APPLE__)
+  if (memset_s(ptr, len, 0, len) != 0) {
+    serena_volatile_zero_bytes(ptr, len);
+  }
+#elif defined(__linux__)
+  explicit_bzero(ptr, len);
+#else
+  serena_volatile_zero_bytes(ptr, len);
 #endif
 }
 

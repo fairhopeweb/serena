@@ -5,6 +5,7 @@ public import SerenaMotion
 import SerenaRef
 import SerenaRender
 public import SerenaText
+import Synchronization
 
 /// Deterministic mount/unmount node ID transitions computed on each `AppSession` commit.
 public struct CommitLifecycleDiff: Sendable, Equatable {
@@ -19,16 +20,47 @@ public struct CommitLifecycleDiff: Sendable, Equatable {
   }
 }
 
+internal final class SharedTextStyle: Sendable, Equatable, Hashable {
+  let value: TextStyle
+
+  init(_ value: TextStyle) {
+    self.value = value
+  }
+
+  static func == (lhs: SharedTextStyle, rhs: SharedTextStyle) -> Bool {
+    lhs === rhs || lhs.value == rhs.value
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(value)
+  }
+}
+
 internal struct CachedTextSpec: Equatable {
   let text: String
-  let style: TextStyle
+  let sharedStyle: SharedTextStyle
   let spans: [TextSpan]
+
+  var style: TextStyle { sharedStyle.value }
+}
+
+internal struct SharedTextPoolKey: Hashable {
+  let text: String
+  let style: SharedTextStyle
+  let wrapWidthBits: UInt32
+  let scaleBits: UInt32
+  let glyphRenderMode: GlyphRenderMode
+}
+
+internal struct SnapshotNodeMeta {
+  let key: String?
+  let role: String
+  let label: String?
+  let provenance: SourceProvenance
+  let scrollEnabled: Bool
 }
 
 internal struct EmittedTextCacheKey: Equatable {
-  let text: String
-  let style: TextStyle
-  let spans: [TextSpan]
   let wrapWidthBits: UInt32
   let scaleBits: UInt32
   let glyphRenderMode: GlyphRenderMode
@@ -45,7 +77,7 @@ internal struct CachedColorGlyph {
 
 internal struct EmittedTextCacheEntry {
   let key: EmittedTextCacheKey
-  let instances: [GPUInstance]
+  let sharedInstances: SharedGlyphInstances
   let colorGlyphs: [CachedColorGlyph]
 }
 
@@ -82,6 +114,7 @@ internal struct CommitBuilderState {
 public final class AppSession {
   public let pipeline: RenderPipeline
   public internal(set) var commitCount: UInt64 = 0
+  public internal(set) var lastCommitKind: CommitKind = .full
   public internal(set) var lastLifecycleDiff = CommitLifecycleDiff(mounted: [], unmounted: [])
   public var clearColor: Color
   public var glyphRenderMode: GlyphRenderMode
@@ -96,7 +129,7 @@ public final class AppSession {
   internal var hasUploadedImageAtlas = false
   internal var lastStandaloneImageKeys: [ImageKey] = []
   internal var layoutIDByNodeID: [NodeID: LayoutNodeID] = [:]
-  internal var nodeIDByLayoutID: [LayoutNodeID: NodeID] = [:]
+  internal var nodeIDByLayoutSlot: [NodeID?] = []
   internal var customLayoutByLayoutID: [LayoutNodeID: CustomLayoutBox] = [:]
   internal var hiddenCustomChildNodeIDsByContainer: [NodeID: Set<NodeID>] = [:]
   internal var allHiddenCustomDirectNodeIDs: Set<NodeID> = []
@@ -114,19 +147,22 @@ public final class AppSession {
   internal var collectSubtreeCache: [NodeID: CollectSubtreeCacheEntry] = [:]
   internal var lastEmittedDirectVisibleIDs: Set<NodeID> = []
   internal var lastEmittedCachedSubtreeRoots: Set<NodeID> = []
-  internal var lastEmittedCollectEntries: [NodeID: CollectSubtreeCacheEntry] = [:]
+  internal var lastEmittedSubtreeVisibleIDs: [NodeID: [NodeID]] = [:]
   internal var lastPipelineAppliedCommitID: UInt64 = 0
   internal var reconcileEpoch: UInt64 = 0
   private var gridTemplateNodeIDs: Set<NodeID> = []
-  internal var previousTextByNodeID: [NodeID: CachedTextSpec] = [:]
   internal var previousTextTransitionByNodeID: [NodeID: PreviousTextTransitionState] = [:]
   internal var resolvedMatchedFollowerOffsets: [NodeID: SIMD2<Float>] = [:]
   internal var matchedFollowerOriginalSizes: [NodeID: (width: Dimension, height: Dimension)] = [:]
   internal var matchedGeometryEpoch: UInt64 = 0
   internal var textByLayoutID: [LayoutNodeID: CachedTextSpec] = [:]
+  internal var internedTextStyles: [TextStyle: SharedTextStyle] = [:]
   internal var emittedTextCacheByNodeID: [NodeID: EmittedTextCacheEntry] = [:]
-  internal var lastRects: [NodeID: LayoutRect] = [:]
-  internal var lastCommittedRoot: NodeDescriptor?
+  internal var sharedTextPool: [SharedTextPoolKey: SharedGlyphInstances] = [:]
+  internal var sharedTextPoolAtlasGen: UInt64 = 0
+  internal var sharedTextPoolRegistryGen: UInt64 = 0
+  internal var snapshotMetaByLayoutSlot: [SnapshotNodeMeta?] = []
+  internal var lastRootMeta: (id: NodeID, role: String, style: CompactStyle)?
   internal var cachedSnapshot: RuntimeNodeSnapshot?
   internal var lastCommitContext: LastCommitContext?
   internal var lastCommitTimestamp: Double = 0.0
@@ -134,6 +170,24 @@ public final class AppSession {
   internal var lastAtlasRasterizedCount = 0
   internal var lastAtlasGeneration: UInt64 = 0
   internal var pendingLowerMs = 0.0
+
+  internal struct ReportedGauges: Sendable {
+    var retainedTrees: UInt64 = 0
+    var glyphAtlas: UInt64 = 0
+    var imageAtlas: UInt64 = 0
+  }
+  internal nonisolated let reportedGauges = Mutex(ReportedGauges())
+
+  deinit {
+    let prev = reportedGauges.withLock { current -> ReportedGauges in
+      let old = current
+      current = ReportedGauges()
+      return old
+    }
+    MemoryRegistry.shared.subtract(.retainedTrees, bytes: prev.retainedTrees)
+    MemoryRegistry.shared.subtract(.glyphAtlas, bytes: prev.glyphAtlas)
+    MemoryRegistry.shared.subtract(.imageAtlas, bytes: prev.imageAtlas)
+  }
 
   public init(
     pipeline: RenderPipeline,
@@ -208,6 +262,23 @@ public final class AppSession {
     layoutIDByNodeID[nodeID]
   }
 
+  /// Returns whether `nodeID` with `token` is already retained and eligible to skip full
+  /// descriptor child materialization during commit.
+  package func canReuseSubtree(nodeID: NodeID, token: UInt64) -> Bool {
+    guard token != 0,
+      commitCount > 0,
+      lastPipelineAppliedCommitID == commitCount,
+      activeReconcileSubtreeRoots.contains(nodeID),
+      let cached = retainedReconcileSubtrees[nodeID],
+      cached.token == token,
+      cached.lastCommitID == commitCount,
+      cached.reconcileEpoch == reconcileEpoch
+    else {
+      return false
+    }
+    return true
+  }
+
   /// Returns a structured `LayoutExplanation` describing why `nodeID` received its rect.
   public func explainLayout(for nodeID: NodeID) -> LayoutExplanation? {
     guard let layoutID = layoutIDByNodeID[nodeID] else {
@@ -218,7 +289,49 @@ public final class AppSession {
 
   /// Returns the most recently committed absolute layout rect for `nodeID` in logical points.
   public func lastLayoutRect(for nodeID: NodeID) -> LayoutRect? {
-    lastRects[nodeID]
+    guard let layoutID = layoutIDByNodeID[nodeID], !hiddenCustomNodeIDs.contains(nodeID) else {
+      return nil
+    }
+    if layoutStore.style(of: layoutID)?.display == DisplayMode.none {
+      return .zero
+    }
+    let local = layoutStore.layout(of: layoutID)
+    if local == .zero {
+      return .zero
+    }
+    return layoutStore.absoluteLayout(of: layoutID)
+  }
+
+  internal func nodeID(forLayoutID layoutID: LayoutNodeID) -> NodeID? {
+    let idx = Int(layoutID.rawValue)
+    guard idx >= 0 && idx < nodeIDByLayoutSlot.count else { return nil }
+    return nodeIDByLayoutSlot[idx]
+  }
+
+  internal func setLayoutSlotMeta(
+    layoutID: LayoutNodeID,
+    nodeID: NodeID,
+    meta: SnapshotNodeMeta
+  ) {
+    let idx = Int(layoutID.rawValue)
+    if idx >= nodeIDByLayoutSlot.count {
+      let growTo = idx + 1
+      let addCount = growTo - nodeIDByLayoutSlot.count
+      nodeIDByLayoutSlot.append(contentsOf: repeatElement(nil, count: addCount))
+      snapshotMetaByLayoutSlot.append(
+        contentsOf: repeatElement(nil, count: growTo - snapshotMetaByLayoutSlot.count)
+      )
+    }
+    nodeIDByLayoutSlot[idx] = nodeID
+    snapshotMetaByLayoutSlot[idx] = meta
+  }
+
+  internal func clearLayoutSlotMeta(layoutID: LayoutNodeID) {
+    let idx = Int(layoutID.rawValue)
+    if idx >= 0 && idx < nodeIDByLayoutSlot.count {
+      nodeIDByLayoutSlot[idx] = nil
+      snapshotMetaByLayoutSlot[idx] = nil
+    }
   }
 
   /// Returns the structured node tree summary from the most recent commit, with `SourceProvenance`.
@@ -226,10 +339,10 @@ public final class AppSession {
     if let existing = cachedSnapshot {
       return existing
     }
-    guard let root = lastCommittedRoot else {
+    guard let rootMeta = lastRootMeta else {
       return nil
     }
-    let built = buildSnapshot(from: root)
+    let built = buildSnapshot(rootID: rootMeta.id)
     cachedSnapshot = built
     return built
   }
@@ -266,7 +379,7 @@ public final class AppSession {
       lastPipelineAppliedCommitID = id
       return id
     }
-    let fullCommit = buildFullResyncCommit()
+    let fullCommit = buildFullResyncCommit(root: root)
     let fullID = fullCommit.commitID
     await pipeline.apply(fullCommit)
     lastPipelineAppliedCommitID = fullID
@@ -330,7 +443,7 @@ extension AppSession {
       customContainer: hasCustomContainers
         ? { layoutID, availW, availH, driver in
           guard let box = self.customLayoutByLayoutID[layoutID],
-            let nodeID = self.nodeIDByLayoutID[layoutID]
+            let nodeID = self.nodeID(forLayoutID: layoutID)
           else {
             return .zero
           }
@@ -344,6 +457,18 @@ extension AppSession {
     rebuildAllHiddenCustomNodeIDs()
   }
 
+  internal func internTextStyle(_ style: TextStyle) -> SharedTextStyle {
+    if let existing = internedTextStyles[style] {
+      return existing
+    }
+    if internedTextStyles.count >= 512 {
+      internedTextStyles.removeAll(keepingCapacity: true)
+    }
+    let created = SharedTextStyle(style)
+    internedTextStyles[style] = created
+    return created
+  }
+
   internal func reconcileSingleDescriptor(_ node: NodeDescriptor) -> LayoutNodeID {
     let layoutID: LayoutNodeID
     if let existing = layoutIDByNodeID[node.id] {
@@ -352,8 +477,18 @@ extension AppSession {
     } else {
       layoutID = layoutStore.addNode(style: node.style)
       layoutIDByNodeID[node.id] = layoutID
-      nodeIDByLayoutID[layoutID] = node.id
     }
+    setLayoutSlotMeta(
+      layoutID: layoutID,
+      nodeID: node.id,
+      meta: SnapshotNodeMeta(
+        key: node.key,
+        role: node.role,
+        label: node.label,
+        provenance: node.provenance,
+        scrollEnabled: node.scrollEnabled
+      )
+    )
     reconcileCustomLayout(node.customLayout, nodeID: node.id, layoutID: layoutID)
     if !node.gridColumns.isEmpty || !node.gridRows.isEmpty {
       layoutStore.setGridTemplate(columns: node.gridColumns, rows: node.gridRows, for: layoutID)
@@ -362,16 +497,16 @@ extension AppSession {
       layoutStore.setGridTemplate(columns: [], rows: [], for: layoutID)
     }
     if let (text, textStyle) = node.text {
-      let spec = CachedTextSpec(text: text, style: textStyle, spans: node.textSpans)
-      if previousTextByNodeID[node.id] != spec {
-        previousTextByNodeID[node.id] = spec
+      let spec = CachedTextSpec(
+        text: text, sharedStyle: internTextStyle(textStyle), spans: node.textSpans
+      )
+      if textByLayoutID[layoutID] != spec {
         textByLayoutID[layoutID] = spec
+        emittedTextCacheByNodeID.removeValue(forKey: node.id)
         layoutStore.markDirty(layoutID)
-      } else if textByLayoutID[layoutID] == nil {
-        textByLayoutID[layoutID] = spec
       }
-    } else if previousTextByNodeID.removeValue(forKey: node.id) != nil {
-      textByLayoutID.removeValue(forKey: layoutID)
+    } else if textByLayoutID.removeValue(forKey: layoutID) != nil {
+      emittedTextCacheByNodeID.removeValue(forKey: node.id)
       layoutStore.markDirty(layoutID)
     }
     return layoutID
@@ -382,7 +517,7 @@ extension AppSession {
     for nodeID in staleIDs {
       removeMaskWrapper(for: nodeID)
       if let layoutID = layoutIDByNodeID.removeValue(forKey: nodeID) {
-        nodeIDByLayoutID.removeValue(forKey: layoutID)
+        clearLayoutSlotMeta(layoutID: layoutID)
         customLayoutByLayoutID.removeValue(forKey: layoutID)
         textByLayoutID.removeValue(forKey: layoutID)
         layoutStore.removeNode(layoutID)
@@ -391,12 +526,10 @@ extension AppSession {
       hiddenCustomNodeIDs.remove(nodeID)
       readOnlySelectionHighlights.removeValue(forKey: nodeID)
       gridTemplateNodeIDs.remove(nodeID)
-      previousTextByNodeID.removeValue(forKey: nodeID)
       previousTextTransitionByNodeID.removeValue(forKey: nodeID)
       matchedFollowerOriginalSizes.removeValue(forKey: nodeID)
       resolvedMatchedFollowerOffsets.removeValue(forKey: nodeID)
       emittedTextCacheByNodeID.removeValue(forKey: nodeID)
-      lastRects.removeValue(forKey: nodeID)
       collectSubtreeCache.removeValue(forKey: nodeID)
       retainedReconcileSubtrees.removeValue(forKey: nodeID)
       ownerSubtreeByNodeID.removeValue(forKey: nodeID)
@@ -408,45 +541,5 @@ extension AppSession {
       }
       rebuildAllHiddenCustomNodeIDs()
     }
-  }
-
-  /// Measures the natural layout content size of the most recently committed root tree along any
-  /// unconstrained axes (`fitWidth` / `fitHeight`), restoring the viewport-constrained layout
-  /// immediately afterward so retained rects remain untouched.
-  public func measureNaturalContentSize(
-    fitWidth: Bool,
-    fitHeight: Bool,
-    constrainedTo viewport: SIMD2<Float>
-  ) -> SIMD2<Float>? {
-    guard fitWidth || fitHeight,
-      let root = lastCommittedRoot,
-      let rootLayoutID = layoutIDByNodeID[root.id]
-    else {
-      return nil
-    }
-    let safeW = viewport.x.isFinite ? max(viewport.x, 0.0) : 0.0
-    let safeH = viewport.y.isFinite ? max(viewport.y, 0.0) : 0.0
-    let needsTempStyle =
-      root.role == "window"
-      && ((fitWidth && root.style.width != .auto) || (fitHeight && root.style.height != .auto))
-    if needsTempStyle {
-      var relaxed = root.style
-      if fitWidth { relaxed.width = .auto }
-      if fitHeight { relaxed.height = .auto }
-      layoutStore.setStyle(relaxed, for: rootLayoutID)
-    }
-    let probeViewport = SIMD2<Float>(
-      fitWidth ? .infinity : safeW,
-      fitHeight ? .infinity : safeH
-    )
-    computeCommitLayout(rootLayoutID: rootLayoutID, viewport: probeViewport)
-    let measured = layoutStore.layout(of: rootLayoutID)
-    if needsTempStyle {
-      layoutStore.setStyle(root.style, for: rootLayoutID)
-    }
-    computeCommitLayout(rootLayoutID: rootLayoutID, viewport: SIMD2(safeW, safeH))
-    let outW = measured.width.isFinite ? max(measured.width, 0.0) : safeW
-    let outH = measured.height.isFinite ? max(measured.height, 0.0) : safeH
-    return SIMD2(fitWidth ? outW : safeW, fitHeight ? outH : safeH)
   }
 }

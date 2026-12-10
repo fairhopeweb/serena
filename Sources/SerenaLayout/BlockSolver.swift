@@ -95,9 +95,13 @@ extension LayoutStore {
         width: childResult.size.x,
         height: childResult.size.y
       )
-      slots[childIdx].layout = rect
-      resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-      explanations[childIdx].flags.insert(.blockItem)
+      if !replayingExplanation {
+        slots[childIdx].layout = rect
+      }
+      if recordExplanations {
+        resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+        explanations[childIdx].flags.insert(.blockItem)
+      }
     }
   }
 
@@ -158,7 +162,8 @@ extension LayoutStore {
       let cs = slots[childIdx].style
       guard cs.display != .none && cs.position != .absolute else { continue }
       let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
-      let childW = slots[childIdx].layout.width
+      let childW =
+        replayingExplanation ? explanations[childIdx].finalRect.width : slots[childIdx].layout.width
       let freeX = max(0, innerW - childW - pm.left - pm.right)
       let x: Float
       if pm.autoLeft && pm.autoRight {
@@ -172,8 +177,12 @@ extension LayoutStore {
       } else {
         x = box.insetLeft + pm.left
       }
-      slots[childIdx].layout.x = x
-      explanations[childIdx].finalRect.x = x
+      if !replayingExplanation {
+        slots[childIdx].layout.x = x
+      }
+      if recordExplanations {
+        explanations[childIdx].finalRect.x = x
+      }
     }
   }
 }
@@ -269,15 +278,19 @@ extension LayoutStore {
     )
 
     let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
-    slots[childIdx].layout = rect
-    resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-    explanations[childIdx].clampedByMinMax =
-      explanations[childIdx].clampedByMinMax || setup.clampedAbs
-    explanations[childIdx].flags.insert(.absolutePositioned)
-    if cs.insets.top != nil { explanations[childIdx].flags.insert(.insetTop) }
-    if cs.insets.right != nil { explanations[childIdx].flags.insert(.insetRight) }
-    if cs.insets.bottom != nil { explanations[childIdx].flags.insert(.insetBottom) }
-    if cs.insets.left != nil { explanations[childIdx].flags.insert(.insetLeft) }
+    if !replayingExplanation {
+      slots[childIdx].layout = rect
+    }
+    if recordExplanations {
+      resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+      explanations[childIdx].clampedByMinMax =
+        explanations[childIdx].clampedByMinMax || setup.clampedAbs
+      explanations[childIdx].flags.insert(.absolutePositioned)
+      if cs.insets.top != nil { explanations[childIdx].flags.insert(.insetTop) }
+      if cs.insets.right != nil { explanations[childIdx].flags.insert(.insetRight) }
+      if cs.insets.bottom != nil { explanations[childIdx].flags.insert(.insetBottom) }
+      if cs.insets.left != nil { explanations[childIdx].flags.insert(.insetLeft) }
+    }
   }
 
   private func prepareAbsoluteChildInput(

@@ -45,6 +45,12 @@ internal final class MetalPipelineCache: Sendable {
     var outlineSubpixel = false
     var blurMode: UInt32 = 0
     var blurAdditive = false
+
+    var archiveKey: String {
+      let pin = pinnedKind.map { String($0.rawValue) } ?? "none"
+      return "\(vertexFn)|\(fragmentFn)|\(pixelFormat.rawValue)|\(blendMode.rawValue)"
+        + "|\(pin)|\(useOutlineTex)|\(outlineSubpixel)|\(blurMode)|\(blurAdditive)"
+    }
   }
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -52,21 +58,28 @@ internal final class MetalPipelineCache: Sendable {
     private let library: any MTLLibrary
   #endif
   private let supportsDualSource: Bool
+  private let binaryArchive: MetalBinaryArchiveCache?
   internal let state = Mutex<State>(State())
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     init(
       device: any MTLDevice,
       library: any MTLLibrary,
-      supportsDualSource: Bool
+      supportsDualSource: Bool,
+      binaryArchive: MetalBinaryArchiveCache? = nil
     ) {
       self.device = device
       self.library = library
       self.supportsDualSource = supportsDualSource
+      self.binaryArchive = binaryArchive
     }
   #else
-    init(supportsDualSource: Bool) {
+    init(
+      supportsDualSource: Bool,
+      binaryArchive: MetalBinaryArchiveCache? = nil
+    ) {
       self.supportsDualSource = supportsDualSource
+      self.binaryArchive = binaryArchive
     }
   #endif
 
@@ -302,8 +315,17 @@ internal final class MetalPipelineCache: Sendable {
       attachment.writeMask = .all
       Self.configureBlend(on: attachment, mode: spec.blendMode)
 
+      let archiveKey = spec.archiveKey
+      if let cachedState = binaryArchive?.tryMakePipelineFromArchive(
+        device: device, key: archiveKey, descriptor: descriptor
+      ) {
+        return MetalRenderPipeline(cachedState)
+      }
+
+      descriptor.binaryArchives = nil
       do {
         let pipelineState = try device.makeRenderPipelineState(descriptor: descriptor)
+        binaryArchive?.recordMissedPipeline(key: archiveKey, descriptor: descriptor)
         return MetalRenderPipeline(pipelineState)
       } catch {
         throw .pipelineCreationFailed(name: spec.name, message: String(describing: error))
@@ -312,9 +334,11 @@ internal final class MetalPipelineCache: Sendable {
       throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+}
 
+extension MetalPipelineCache {
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-    private static func setFunctionConstant<T: BitwiseCopyable>(
+    internal static func setFunctionConstant<T: BitwiseCopyable>(
       _ values: MTLFunctionConstantValues,
       _ value: T,
       type: MTLDataType,
@@ -358,9 +382,7 @@ internal final class MetalPipelineCache: Sendable {
       }
     }
   #endif
-}
 
-extension MetalPipelineCache {
   func customEffectPipeline(
     shaderID: UInt32,
     mslFunction: String

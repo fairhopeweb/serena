@@ -5,6 +5,12 @@ import Synchronization
   internal import Metal
 #endif
 
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 /// Immutable, `Sendable` wrapper around a compiled `MTLRenderPipelineState`.
 internal struct MetalRenderPipeline: Sendable, Equatable {
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -127,22 +133,73 @@ internal final class MetalLibraryCache: Sendable {
       shaderName: String = "unifiedMSL",
       precomputedHash: UInt64? = nil
     ) throws(MetalError) -> any MTLLibrary {
+      try libraryWithCacheStatus(
+        device: device,
+        source: source,
+        shaderName: shaderName,
+        precomputedHash: precomputedHash
+      ).library
+    }
+
+    func libraryWithCacheStatus(
+      device: any MTLDevice,
+      source: String,
+      shaderName: String = "unifiedMSL",
+      precomputedHash: UInt64? = nil
+    ) throws(MetalError) -> (library: any MTLLibrary, fromCache: Bool) {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
         precomputedHash: precomputedHash
       )
       if let cached = lookup(key) {
-        return cached
+        return (cached, true)
       }
+      let compiled = try Self.compileMSL(device: device, source: source, shaderName: shaderName)
+      let outcome = insertOrReuseWithHit(key: key, compiled: compiled)
+      return (outcome.library, outcome.hitExisting)
+    }
+
+    func lookupCached(
+      device: any MTLDevice,
+      source: String,
+      precomputedHash: UInt64? = nil
+    ) -> (any MTLLibrary)? {
+      let key = MetalLibraryCacheKey(
+        registryID: device.registryID,
+        source: source,
+        precomputedHash: precomputedHash
+      )
+      return lookup(key)
+    }
+
+    func insertCached(
+      device: any MTLDevice,
+      source: String,
+      precomputedHash: UInt64? = nil,
+      library: any MTLLibrary
+    ) -> any MTLLibrary {
+      let key = MetalLibraryCacheKey(
+        registryID: device.registryID,
+        source: source,
+        precomputedHash: precomputedHash
+      )
+      return insertOrReuseWithHit(key: key, compiled: library).library
+    }
+
+    static func compileMSL(
+      device: any MTLDevice,
+      source: String,
+      shaderName: String
+    ) throws(MetalError) -> any MTLLibrary {
       let options = MTLCompileOptions()
-      let compiled: any MTLLibrary
+      options.mathMode = .fast
+      options.optimizationLevel = .default
       do {
-        compiled = try device.makeLibrary(source: source, options: options)
+        return try device.makeLibrary(source: source, options: options)
       } catch {
         throw .shaderCompilationFailed(shader: shaderName, message: String(describing: error))
       }
-      return insertOrReuse(key: key, compiled: compiled)
     }
 
     private func lookup(_ key: MetalLibraryCacheKey) -> (any MTLLibrary)? {
@@ -153,29 +210,30 @@ internal final class MetalLibraryCache: Sendable {
       }
     }
 
-    private func insertOrReuse(
+    private func insertOrReuseWithHit(
       key: MetalLibraryCacheKey,
       compiled: any MTLLibrary
-    ) -> any MTLLibrary {
-      let outcome: (winner: any MTLLibrary, released: (any MTLLibrary)?) = state.withLock { s in
-        if let existing = s.entries[key] {
-          s.hitCount &+= 1
-          return (existing, compiled)
-        }
-        var evicted: (any MTLLibrary)?
-        while s.entries.count >= capacity, !s.insertionOrder.isEmpty {
-          let oldest = s.insertionOrder.removeFirst()
-          if let removed = s.entries.removeValue(forKey: oldest) {
-            evicted = removed
+    ) -> (library: any MTLLibrary, hitExisting: Bool) {
+      let outcome: (winner: any MTLLibrary, hit: Bool, released: (any MTLLibrary)?) =
+        state.withLock { s in
+          if let existing = s.entries[key] {
+            s.hitCount &+= 1
+            return (existing, true, compiled)
           }
+          var evicted: (any MTLLibrary)?
+          while s.entries.count >= capacity, !s.insertionOrder.isEmpty {
+            let oldest = s.insertionOrder.removeFirst()
+            if let removed = s.entries.removeValue(forKey: oldest) {
+              evicted = removed
+            }
+          }
+          s.entries[key] = compiled
+          s.insertionOrder.append(key)
+          s.missCount &+= 1
+          return (compiled, false, evicted)
         }
-        s.entries[key] = compiled
-        s.insertionOrder.append(key)
-        s.missCount &+= 1
-        return (compiled, evicted)
-      }
       _ = outcome.released
-      return outcome.winner
+      return (outcome.winner, outcome.hit)
     }
   #endif
 }
@@ -194,12 +252,18 @@ public final class MetalContext: Sendable {
     #endif
   }
 
-  private static let unifiedMSLHash: UInt64 = MetalLibraryCacheKey.fnv1a64(
+  internal static let unifiedMSLHash: UInt64 = MetalLibraryCacheKey.fnv1a64(
     MetalShaders.unifiedMSLSource
+  )
+  internal static let unifiedMSLHashHex: String = MetalBinaryArchiveCache.formatHex64(
+    unifiedMSLHash
   )
 
   /// Capabilities and identity of the active Metal GPU adapter.
   public let adapterInfo: MetalAdapterInfo
+
+  /// Cold-start shader library and `MTLBinaryArchive` load telemetry for this context.
+  public let startupMetrics: MetalStartupMetrics
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     internal let device: any MTLDevice
@@ -208,6 +272,7 @@ public final class MetalContext: Sendable {
   #endif
 
   internal let linearSampler: MetalSampler
+  internal let binaryArchive: MetalBinaryArchiveCache?
   internal let pipelines: MetalPipelineCache
 
   internal var libraryIdentity: UInt {
@@ -218,9 +283,26 @@ public final class MetalContext: Sendable {
     #endif
   }
 
-  /// Initializes a native Apple Metal device, retrieves or compiles the unified MSL library
-  /// from the bounded process cache, and prepares the pipeline cache.
-  public init() throws(MetalError) {
+  /// Initializes a native Apple Metal device, retrieves or loads the unified shader library
+  /// (precompiled `.metallib` when valid, bounded process cache, or runtime MSL fallback), opens
+  /// the persistent `MTLBinaryArchive`, and prepares the on-demand pipeline cache.
+  public convenience init() throws(MetalError) {
+    try self.init(
+      archiveDirectory: nil,
+      metallibPath: nil,
+      disableBinaryArchive: false,
+      bypassProcessLibraryCache: false
+    )
+  }
+
+  /// Package initializer enabling isolated cache directories and `.metallib` paths for parallel
+  /// testing without mutating process-wide environment variables.
+  package init(
+    archiveDirectory: String? = nil,
+    metallibPath: String? = nil,
+    disableBinaryArchive: Bool = false,
+    bypassProcessLibraryCache: Bool = false
+  ) throws(MetalError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let device = MTLCreateSystemDefaultDevice() else {
         throw .unavailable("No Metal device available")
@@ -228,6 +310,7 @@ public final class MetalContext: Sendable {
       guard let commandQueue = device.makeCommandQueue() else {
         throw .unavailable("Failed to create MTLCommandQueue")
       }
+      let env = ProcessInfo.processInfo.environment
       let maxTex =
         (device.supportsFamily(.apple3) || device.supportsFamily(.metal3)) ? 16_384 : 8_192
       let info = MetalAdapterInfo(
@@ -238,31 +321,66 @@ public final class MetalContext: Sendable {
         supportsTimestampQueries: device.supportsCounterSampling(.atStageBoundary),
         registryID: device.registryID
       )
-      let lib = try MetalLibraryCache.shared.library(
+
+      let cacheDir = MetalBinaryArchiveCache.resolveCacheDirectory(
+        override: archiveDirectory, environment: env
+      )
+      let loadedLib = try MetalLibraryLoader.resolveUnifiedLibrary(
         device: device,
         source: MetalShaders.unifiedMSLSource,
-        shaderName: "unifiedMSL",
-        precomputedHash: Self.unifiedMSLHash
+        mslHash: Self.unifiedMSLHash,
+        mslHashHex: Self.unifiedMSLHashHex,
+        metallibPath: metallibPath,
+        environment: env,
+        cacheDirectory: cacheDir,
+        bypassProcessCache: bypassProcessLibraryCache
+      )
+      let archiveCache = MetalBinaryArchiveCache(
+        device: device,
+        mslHash: Self.unifiedMSLHash,
+        archiveDirectory: archiveDirectory,
+        disableBinaryArchive: disableBinaryArchive,
+        environment: env
       )
       let sampler = try Self.createLinearSampler(device: device)
 
       self.adapterInfo = info
+      self.startupMetrics = MetalStartupMetrics(
+        librarySource: loadedLib.source,
+        binaryArchiveLoaded: archiveCache.loadedFromDisk,
+        binaryArchivePath: archiveCache.archivePath,
+        libraryLoadMs: loadedLib.loadMs,
+        archiveLoadMs: archiveCache.loadDurationMs
+      )
       self.device = device
       self.commandQueue = commandQueue
-      self.library = lib
+      self.library = loadedLib.library
       self.linearSampler = sampler
+      self.binaryArchive = archiveCache
       self.pipelines = MetalPipelineCache(
         device: device,
-        library: lib,
-        supportsDualSource: info.supportsDualSourceBlending
+        library: loadedLib.library,
+        supportsDualSource: info.supportsDualSourceBlending,
+        binaryArchive: archiveCache
       )
     #else
+      _ = archiveDirectory
+      _ = metallibPath
+      _ = disableBinaryArchive
+      _ = bypassProcessLibraryCache
       throw .unavailable("SerenaMetal is unavailable in this build configuration")
     #endif
   }
 
   deinit {
+    binaryArchive?.flushPendingSync()
     pipelines.releaseAll()
+  }
+
+  /// Synchronously persists any newly compiled pipelines queued for the on-disk binary archive.
+  @discardableResult
+  package func flushBinaryArchive() -> Bool {
+    binaryArchive?.flushPendingSync() ?? false
   }
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU, returning

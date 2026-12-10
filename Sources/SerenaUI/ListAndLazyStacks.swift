@@ -98,8 +98,13 @@ public final class ListController {
   public func updateScrollOffset(_ newOffset: Double) -> Bool {
     let clamped = clampOffset(newOffset)
     let shouldRecompute = needsWindowCommit(forScrollOffset: clamped)
-    scrollOffset = clamped
-    if shouldRecompute { recomputeMaterializedRange() }
+    if clamped == scrollOffset && !shouldRecompute {
+      return false
+    }
+    ScrollDirtyScope.$isActive.withValue(true) {
+      scrollOffset = clamped
+      if shouldRecompute { recomputeMaterializedRange() }
+    }
     return shouldRecompute
   }
 
@@ -372,19 +377,25 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
     if spec.autoMeasureRowHeights && session.isCommit {
       measuredRows.reserveCapacity(hi - lo)
     }
-    let nodes = (lo..<hi).map { idx -> LoweredNode in
+    var runningOffset = lo < hi ? controller.index.offset(of: lo) : 0.0
+    let rowSpacing = controller.index.spacing
+    var nodes: [LoweredNode] = []
+    nodes.reserveCapacity(hi - lo)
+    for idx in lo..<hi {
       let basePath = nodePath.child(tag: 0x22, value: UInt64(bitPattern: Int64(idx)))
       let rowPath: StructuralPath =
         if let key = spec.rowKeyProvider?(idx) { basePath.child(id: key) } else { basePath }
       let lowered = session.withContainerDepth {
         $0.lowerView(spec.rowBuilder(idx), path: rowPath, overlayPatch: nil)
       }
-      let top = Float(controller.index.offset(of: idx) - scrollOffset)
+      let rowHeight = controller.index.height(at: idx)
+      let top = Float(runningOffset - scrollOffset)
+      runningOffset += rowHeight + rowSpacing
       let insets = PositionInsets(top: top, right: 0, left: 0)
       let sz: (Dimension?, Dimension?) =
         spec.autoMeasureRowHeights
         ? (nil, nil)
-        : (nil, .points(Float(controller.index.height(at: idx))))
+        : (nil, .points(Float(rowHeight)))
       let meta = (idx, controller.count, SemanticRole.listItem)
       var rowNode = LazyStackHelpers.position(lowered, insets, sz, meta, rowPath, session)
       spec.selectionBridge?.decorateRowNode(
@@ -393,7 +404,7 @@ public struct List<RowContent: View>: PrimitiveView, ViewLowerable {
       if spec.autoMeasureRowHeights && session.isCommit {
         measuredRows.append((nodeID: rowNode.descriptor.id, index: idx))
       }
-      return rowNode
+      nodes.append(rowNode)
     }
     if session.isCommit {
       if spec.autoMeasureRowHeights {

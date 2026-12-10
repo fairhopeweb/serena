@@ -4,6 +4,36 @@ public import SerenaMotion
 public import SerenaRef
 public import SerenaRender
 
+/// Classification of a `SceneCommit` produced by `AppSession` and applied by `RenderPipeline`.
+@frozen
+public enum CommitKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case full = 0
+  case delta = 1
+  case remount = 2
+}
+
+/// Immutable shared reference backing emitted text `GPUInstance` arrays so `AppSession` caches
+/// and `@RenderActor` `RenderPipeline` share a single backing buffer with zero deep array copies.
+public final class SharedGlyphInstances: Sendable {
+  public static let empty = SharedGlyphInstances([])
+
+  public let instances: [GPUInstance]
+
+  public init(_ instances: [GPUInstance]) {
+    if instances.capacity > instances.count * 2 && instances.count > 0 {
+      var compact: [GPUInstance] = []
+      compact.reserveCapacity(instances.count)
+      compact.append(contentsOf: instances)
+      self.instances = compact
+    } else {
+      self.instances = instances
+    }
+  }
+
+  public var count: Int { instances.count }
+  public var isEmpty: Bool { instances.isEmpty }
+}
+
 /// Scrollable viewport and content extents committed from `@AppActor` to `@RenderActor`.
 @frozen
 public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
@@ -65,13 +95,30 @@ public struct NumericTextTransitionPayload: Sendable {
   }
 }
 
-/// Render-side retained payload for a committed node, carrying visuals, pre-emitted local text
-/// quads, live 120 Hz bindings, scroll specification, hierarchy links, and source provenance.
+/// Cold payload fields boxed via `Cold<PresentedNodePayloadCold>` so static nodes avoid paying
+/// inline storage for mask children, images, canvas dictionaries, transitions, or scroll specs.
+internal struct PresentedNodePayloadCold: Sendable {
+  internal var maskChildIDs: [NodeID] = []
+  internal var resolvedImage: ResolvedNodeImage? = nil
+  internal var textTransition: NumericTextTransitionPayload? = nil
+  internal var textContentTransition: TextContentTransitionMode = .none
+  internal var canvasTextInstances: [Int: [GPUInstance]] = [:]
+  internal var canvasResolvedImages: [Int: ResolvedNodeImage] = [:]
+  internal var clipShapeTextInstances: [Int: [GPUInstance]] = [:]
+  internal var clipShapeResolvedImages: [Int: ResolvedNodeImage] = [:]
+  internal var scrollSpec: ScrollSpec? = nil
+
+  internal static let empty = PresentedNodePayloadCold()
+}
+
+/// Render-side retained payload for a committed node, carrying visuals, shared pre-emitted local
+/// text quads, live 120 Hz bindings, scroll specification, hierarchy links, and source provenance.
 public struct PresentedNodePayload: Sendable {
+  private static let noParentSentinel: UInt64 = .max
+
   public let nodeID: NodeID
-  public let parentID: NodeID?
+  internal let rawParentID: UInt64
   public var childIDs: [NodeID]
-  public var maskChildIDs: [NodeID]
   public let key: String?
   public let role: String
   public let label: String?
@@ -79,24 +126,85 @@ public struct PresentedNodePayload: Sendable {
   /// Padding + border offset (in logical points) from the node's border box to its text origin.
   public let contentInsetOrigin: SIMD2<Float>
   public let visual: NodeVisual
-  /// Atlas-resolved image placement for `visual.image`, if packed during commit.
-  public var resolvedImage: ResolvedNodeImage?
-  /// Text glyph and decoration instances emitted relative to `(0, 0)` in device pixels.
-  public var textInstances: [GPUInstance]
-  /// Optional per-digit / crossfade text transition payload for `@RenderActor`.
-  public var textTransition: NumericTextTransitionPayload?
-  /// Text content transition mode (`none`, `interpolate`, `numericTextUp`, `numericTextDown`).
-  public let textContentTransition: TextContentTransitionMode
-  /// Pre-emitted local glyph/decoration instances for `.text` in `visual.canvasPrimitives`.
-  public var canvasTextInstances: [Int: [GPUInstance]]
-  /// Atlas-resolved image placements for `.image` in `visual.canvasPrimitives`.
-  public var canvasResolvedImages: [Int: ResolvedNodeImage]
-  /// Pre-emitted local glyph/decoration instances for `.text` in `visual.clipShapePrimitives`.
-  public var clipShapeTextInstances: [Int: [GPUInstance]]
-  /// Atlas-resolved image placements for `.image` in `visual.clipShapePrimitives`.
-  public var clipShapeResolvedImages: [Int: ResolvedNodeImage]
-  public let scrollSpec: ScrollSpec?
+  /// Shared immutable glyph/decoration buffer emitted relative to `(0, 0)` in device pixels.
+  public var sharedTextInstances: SharedGlyphInstances
   public let provenance: SourceProvenance
+  internal var cold: Cold<PresentedNodePayloadCold>
+
+  public var parentID: NodeID? {
+    rawParentID == Self.noParentSentinel ? nil : NodeID(rawParentID)
+  }
+
+  public var textInstances: [GPUInstance] {
+    get { sharedTextInstances.instances }
+    set {
+      sharedTextInstances = newValue.isEmpty ? .empty : SharedGlyphInstances(newValue)
+    }
+  }
+
+  public var maskChildIDs: [NodeID] {
+    get { cold.value?.maskChildIDs ?? [] }
+    set {
+      if !cold.isAllocated && newValue.isEmpty { return }
+      cold.mutate(default: .empty) { $0.maskChildIDs = newValue }
+    }
+  }
+
+  public var resolvedImage: ResolvedNodeImage? {
+    get { cold.value?.resolvedImage }
+    set {
+      if !cold.isAllocated && newValue == nil { return }
+      cold.mutate(default: .empty) { $0.resolvedImage = newValue }
+    }
+  }
+
+  public var textTransition: NumericTextTransitionPayload? {
+    get { cold.value?.textTransition }
+    set {
+      if !cold.isAllocated && newValue == nil { return }
+      cold.mutate(default: .empty) { $0.textTransition = newValue }
+    }
+  }
+
+  public var textContentTransition: TextContentTransitionMode {
+    cold.value?.textContentTransition ?? .none
+  }
+
+  public var canvasTextInstances: [Int: [GPUInstance]] {
+    get { cold.value?.canvasTextInstances ?? [:] }
+    set {
+      if !cold.isAllocated && newValue.isEmpty { return }
+      cold.mutate(default: .empty) { $0.canvasTextInstances = newValue }
+    }
+  }
+
+  public var canvasResolvedImages: [Int: ResolvedNodeImage] {
+    get { cold.value?.canvasResolvedImages ?? [:] }
+    set {
+      if !cold.isAllocated && newValue.isEmpty { return }
+      cold.mutate(default: .empty) { $0.canvasResolvedImages = newValue }
+    }
+  }
+
+  public var clipShapeTextInstances: [Int: [GPUInstance]] {
+    get { cold.value?.clipShapeTextInstances ?? [:] }
+    set {
+      if !cold.isAllocated && newValue.isEmpty { return }
+      cold.mutate(default: .empty) { $0.clipShapeTextInstances = newValue }
+    }
+  }
+
+  public var clipShapeResolvedImages: [Int: ResolvedNodeImage] {
+    get { cold.value?.clipShapeResolvedImages ?? [:] }
+    set {
+      if !cold.isAllocated && newValue.isEmpty { return }
+      cold.mutate(default: .empty) { $0.clipShapeResolvedImages = newValue }
+    }
+  }
+
+  public var scrollSpec: ScrollSpec? {
+    cold.value?.scrollSpec
+  }
 
   public init(
     nodeID: NodeID,
@@ -120,26 +228,85 @@ public struct PresentedNodePayload: Sendable {
     scrollSpec: ScrollSpec?,
     provenance: SourceProvenance
   ) {
+    self.init(
+      nodeID: nodeID,
+      parentID: parentID,
+      childIDs: childIDs,
+      maskChildIDs: maskChildIDs,
+      key: key,
+      role: role,
+      label: label,
+      layoutRect: layoutRect,
+      contentInsetOrigin: contentInsetOrigin,
+      visual: visual,
+      resolvedImage: resolvedImage,
+      sharedTextInstances: textInstances.isEmpty ? .empty : SharedGlyphInstances(textInstances),
+      textTransition: textTransition,
+      textContentTransition: textContentTransition,
+      canvasTextInstances: canvasTextInstances,
+      canvasResolvedImages: canvasResolvedImages,
+      clipShapeTextInstances: clipShapeTextInstances,
+      clipShapeResolvedImages: clipShapeResolvedImages,
+      scrollSpec: scrollSpec,
+      provenance: provenance
+    )
+  }
+
+  public init(
+    nodeID: NodeID,
+    parentID: NodeID?,
+    childIDs: [NodeID],
+    maskChildIDs: [NodeID] = [],
+    key: String?,
+    role: String,
+    label: String?,
+    layoutRect: LayoutRect,
+    contentInsetOrigin: SIMD2<Float>,
+    visual: NodeVisual,
+    resolvedImage: ResolvedNodeImage? = nil,
+    sharedTextInstances: SharedGlyphInstances,
+    textTransition: NumericTextTransitionPayload? = nil,
+    textContentTransition: TextContentTransitionMode = .none,
+    canvasTextInstances: [Int: [GPUInstance]] = [:],
+    canvasResolvedImages: [Int: ResolvedNodeImage] = [:],
+    clipShapeTextInstances: [Int: [GPUInstance]] = [:],
+    clipShapeResolvedImages: [Int: ResolvedNodeImage] = [:],
+    scrollSpec: ScrollSpec?,
+    provenance: SourceProvenance
+  ) {
     self.nodeID = nodeID
-    self.parentID = parentID
+    self.rawParentID = parentID?.rawValue ?? Self.noParentSentinel
     self.childIDs = childIDs
-    self.maskChildIDs = maskChildIDs
     self.key = key
     self.role = role
     self.label = label
     self.layoutRect = layoutRect
     self.contentInsetOrigin = contentInsetOrigin
     self.visual = visual
-    self.resolvedImage = resolvedImage
-    self.textInstances = textInstances
-    self.textTransition = textTransition
-    self.textContentTransition = textContentTransition
-    self.canvasTextInstances = canvasTextInstances
-    self.canvasResolvedImages = canvasResolvedImages
-    self.clipShapeTextInstances = clipShapeTextInstances
-    self.clipShapeResolvedImages = clipShapeResolvedImages
-    self.scrollSpec = scrollSpec
+    self.sharedTextInstances = sharedTextInstances
     self.provenance = provenance
+
+    let needsCold =
+      !maskChildIDs.isEmpty || resolvedImage != nil || textTransition != nil
+      || textContentTransition != .none || !canvasTextInstances.isEmpty
+      || !canvasResolvedImages.isEmpty || !clipShapeTextInstances.isEmpty
+      || !clipShapeResolvedImages.isEmpty || scrollSpec != nil
+    self.cold =
+      needsCold
+      ? Cold(
+        PresentedNodePayloadCold(
+          maskChildIDs: maskChildIDs,
+          resolvedImage: resolvedImage,
+          textTransition: textTransition,
+          textContentTransition: textContentTransition,
+          canvasTextInstances: canvasTextInstances,
+          canvasResolvedImages: canvasResolvedImages,
+          clipShapeTextInstances: clipShapeTextInstances,
+          clipShapeResolvedImages: clipShapeResolvedImages,
+          scrollSpec: scrollSpec
+        )
+      )
+      : Cold()
   }
 }
 
@@ -147,16 +314,17 @@ public struct PresentedNodePayload: Sendable {
 /// `@RenderActor`.
 ///
 /// Carries layout targets, retained node payloads, glyph atlas and Windfoil outline snapshots,
-/// image atlas snapshots, and paint-order hit entries.
+/// image atlas snapshots, commit kind, and paint-order hit entries.
 public struct SceneCommit: ~Copyable, Sendable {
   public let commitID: UInt64
+  public let kind: CommitKind
   public let timestamp: Double
   public let viewport: SIMD2<Float>
   public let scale: Float
   public let clearColor: Color
   public let animateInsertions: Bool
-  public let targets: [SceneTargetNode]
-  public let nodes: [PresentedNodePayload]
+  public internal(set) var targets: [SceneTargetNode]
+  public internal(set) var nodes: [PresentedNodePayload]
   public let atlasGlyphPages: [GlyphPage]
   public let atlasRevision: UInt64
   public let atlasImagePages: [RGBA8Framebuffer]?
@@ -173,6 +341,7 @@ public struct SceneCommit: ~Copyable, Sendable {
 
   public init(
     commitID: UInt64,
+    kind: CommitKind = .full,
     timestamp: Double,
     viewport: SIMD2<Float>,
     scale: Float = 1.0,
@@ -192,6 +361,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])] = []
   ) {
     self.commitID = commitID
+    self.kind = kind
     self.timestamp = Self.sanitizeTimestamp(timestamp)
     self.viewport = Self.sanitizeViewport(viewport)
     self.scale = Self.sanitizeScale(scale)
@@ -216,6 +386,7 @@ public struct SceneCommit: ~Copyable, Sendable {
 
   internal init(
     commitID: UInt64,
+    kind: CommitKind,
     timestamp: Double,
     viewport: SIMD2<Float>,
     scale: Float,
@@ -238,6 +409,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     removedNodeIDs: [NodeID]
   ) {
     self.commitID = commitID
+    self.kind = kind
     self.timestamp = Self.sanitizeTimestamp(timestamp)
     self.viewport = Self.sanitizeViewport(viewport)
     self.scale = Self.sanitizeScale(scale)

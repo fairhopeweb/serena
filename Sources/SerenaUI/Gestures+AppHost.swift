@@ -113,8 +113,14 @@ package final class ActionInteractionExtras {
   }
 }
 
-/// Heap-allocated optional lowering extensions keeping `LoweredNode` compact on Debug stacks.
+/// Heap-allocated optional lowering extensions keeping `LoweredNode` compact.
 internal final class LoweredNodeExtras {
+  var action: ActionRecord?
+  var focusRegistrations: [FocusBindingRegistration] = []
+  var lifecycle: NodeLifecycleSpec?
+  var geometryReaderReport: GeometryReaderReport?
+  var geometryChangeObservers: [GeometryChangeObserver] = []
+  var selectionTag: AnyHashable?
   var maskNodes: [LoweredNode] = []
   var matchedGeometry: MatchedGeometrySpec?
   var reorderContainer: ReorderContainerSpec?
@@ -126,6 +132,12 @@ internal final class LoweredNodeExtras {
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
+    clone.action = action
+    clone.focusRegistrations = focusRegistrations
+    clone.lifecycle = lifecycle
+    clone.geometryReaderReport = geometryReaderReport
+    clone.geometryChangeObservers = geometryChangeObservers
+    clone.selectionTag = selectionTag
     clone.maskNodes = maskNodes
     clone.matchedGeometry = matchedGeometry
     clone.reorderContainer = reorderContainer

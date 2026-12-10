@@ -138,7 +138,9 @@ extension SerenaAppHost {
       }
       lastVirtualSyncTargetByNodeID[entry.nodeID] = targetY
       await session.pipeline.markVirtualScrollSynced(nodeID: entry.nodeID, offset: targetY)
-      virtualScroll(Float(delta))
+      ScrollDirtyScope.$isActive.withValue(true) {
+        virtualScroll(Float(delta))
+      }
       if subtreeCache.scrollHost.scrollRegistrations[entry.nodeID]?.positionBinding != nil {
         await syncUserScrollPosition(for: entry.nodeID)
       }
@@ -174,7 +176,9 @@ extension SerenaAppHost {
     }
     lastVirtualSyncTargetByNodeID[nodeID] = targetY
     await session.pipeline.markVirtualScrollSynced(nodeID: nodeID, offset: targetY)
-    virtualScroll(Float(delta))
+    ScrollDirtyScope.$isActive.withValue(true) {
+      virtualScroll(Float(delta))
+    }
     if subtreeCache.scrollHost.scrollRegistrations[nodeID]?.positionBinding != nil {
       await syncUserScrollPosition(for: nodeID)
     }

@@ -8,17 +8,21 @@ extension SerenaAppHost {
   internal func lowerForCommit(
     activeTransaction: AnimationTransaction?,
     slotTransactions: [Int: AnimationTransaction],
-    at timestamp: Double
+    at timestamp: Double,
+    protectedStatePath: StructuralPath? = nil
   ) -> (LoweredNode, LoweredRootResult) {
     let result = evaluateAndLowerRoot(
-      commitMode: true, slotTransactions: slotTransactions, currentTime: timestamp
+      commitMode: true,
+      slotTransactions: slotTransactions,
+      currentTime: timestamp,
+      protectedStatePath: protectedStatePath
     )
     var node = result.node
     if let activeTransaction {
       AnimationTransactionApplier.stamp(
         activeTransaction,
         reducedMotion: environment.reducedMotion,
-        onto: &node.descriptor
+        onto: &node
       )
     }
     return (node, result)
@@ -27,14 +31,15 @@ extension SerenaAppHost {
   internal func evaluateAndLowerRoot(
     commitMode: Bool,
     slotTransactions: [Int: AnimationTransaction] = [:],
-    currentTime: Double? = nil
+    currentTime: Double? = nil,
+    protectedStatePath: StructuralPath? = nil
   ) -> LoweredRootResult {
     let sessionRef = session
     let recorder = commitMode ? EnvironmentAccessRecorder() : nil
     var lowering = LoweringSession(
       environment: environment,
       scale: scale,
-      focusedNodeID: focusState.focusedNodeID,
+      focusedNodeID: effectiveFocusedNodeID,
       pressedNodeID: activePressedNodeID,
       cache: subtreeCache,
       isCommit: commitMode,
@@ -44,6 +49,7 @@ extension SerenaAppHost {
       currentTime: currentTime ?? lastTimestamp
     )
     let lowered: [LoweredNode]
+    var protectedPathWasVisited = false
     if commitMode {
       subtreeCache.tracker.clearRootDirty()
       let tracker = subtreeCache.tracker
@@ -57,6 +63,10 @@ extension SerenaAppHost {
         }
       }
       subtreeCache.pruneUnvisited(keeping: lowering.visitedSubtreePaths)
+      if let protectedStatePath {
+        protectedPathWasVisited = lowering.visitedStatePaths.contains(protectedStatePath)
+        lowering.visitedStatePaths.insert(protectedStatePath)
+      }
       subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths) { entry in
         PresentationPortalHelpers.enqueuePrunedDismissIfNeeded(entry, into: &lowering)
       }
@@ -77,7 +87,8 @@ extension SerenaAppHost {
       postCommitCallbacks: lowering.collectedPostCommitCallbacks,
       coordinateSpaces: lowering.collectedCoordinateSpaces,
       animationCompletions: lowering.collectedAnimationCompletions,
-      activeKeyframes: lowering.collectedActiveKeyframes
+      activeKeyframes: lowering.collectedActiveKeyframes,
+      protectedPathWasVisited: protectedPathWasVisited
     )
   }
 

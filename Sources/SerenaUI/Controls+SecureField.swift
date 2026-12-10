@@ -242,7 +242,8 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
       let statePath = nodePath.child(tag: 0x2A, value: 0)
       let controller = session.retainTextFieldController(
         at: statePath,
-        externalText: textBinding.wrappedValue
+        externalText: textBinding.wrappedValue,
+        nodeID: nodePath.nodeID
       )
       let current = controller.edit
       let combined: @AppActor (String) -> Void = { updated in

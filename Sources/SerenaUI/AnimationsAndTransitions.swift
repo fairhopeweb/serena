@@ -471,7 +471,6 @@ public struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
     }
     for idx in node.children.indices {
       stampMotionSpec(spec, overrideExisting: overrideExisting, onto: &node.children[idx])
-      node.descriptor.children[idx] = node.children[idx].descriptor
     }
   }
 }

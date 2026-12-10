@@ -284,6 +284,9 @@ extension RenderPipeline {
     committedOrder.reserveCapacity(nodes.count)
     committedNodeIDs.removeAll(keepingCapacity: true)
     committedNodeIDs.reserveCapacity(nodes.count)
+    if payloadsByID.capacity < nodes.count {
+      payloadsByID.reserveCapacity(nodes.count)
+    }
 
     for payload in nodes {
       let id = payload.nodeID

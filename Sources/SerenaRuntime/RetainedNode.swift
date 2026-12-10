@@ -39,107 +39,22 @@ public struct NodeID:
 }
 
 /// Visual appearance and lock-free 120 Hz `Live<T>` bindings for a retained node.
+///
+/// Hot fields (`background`, `borderColor`, `cornerRadii`, `borderWidth`, `opacity`, and packed
+/// `VisualFlags`) live inline alongside an 8-byte `Cold<NodeVisualCold>` box (`size <= 80` bytes),
+/// incurring zero heap allocation for standard visual nodes.
 public struct NodeVisual: Sendable, Equatable {
   public var background: Color
-  public var gradient: NodeGradient?
-  public var image: NodeImage?
   public var borderColor: Color
-  public var borderWidth: Float
-  /// Corner radii `[topLeft, topRight, bottomRight, bottomLeft]` (negative selects squircle).
-  public var cornerRadii: SIMD4<Float>
-  public var shadowColor: Color
-  public var shadowSigma: Float
-  public var shadowOffset: SIMD2<Float>
-  public var opacity: Float
-  public var backdropBlurSigma: Float
-  public var layerBlurSigma: Float
-  public var clipToBounds: Bool
-  /// Soft-edge clip fade widths `[top, right, bottom, left]` in logical points.
-  public var clipFade: SIMD4<Float>
-  public var layerIsolation: Bool
-  public var liveBackground: Live<Color>? = nil
-  public var liveOpacity: Live<Float>? = nil
-  public var liveOffset: Live<SIMD2<Float>>? = nil
-  public var liveScale: Live<SIMD2<Float>>? = nil
-  public var liveRotation: Live<Float>? = nil
-  public var liveCornerRadii: Live<SIMD4<Float>>? = nil
-  public var liveBlur: Live<Float>? = nil
-  public var effectSpec: NodeEffectSpec? = nil
-  public var canvasPrimitives: [CanvasPrimitive]
-  public var zIndex: Float {
-    didSet {
-      if !zIndex.isFinite || zIndex == 0.0 {
-        zIndex = 0.0
-      }
-    }
+  internal var rawCornerRadii: PackedFloat4
+  public var borderWidth: Float {
+    didSet { borderWidth = Self.sanitizeNonNegative(borderWidth) }
   }
-  public var stickyPin: StickyPinSpec?
-  public var offset: SIMD2<Float> {
-    didSet {
-      let x = offset.x.isFinite ? offset.x : 0
-      let y = offset.y.isFinite ? offset.y : 0
-      if offset.x != x || offset.y != y {
-        offset = SIMD2(x, y)
-      }
-    }
+  public var opacity: Float {
+    didSet { opacity = Self.sanitizeOpacity(opacity) }
   }
-  public var allowsHitTesting: Bool
-  public var isVisuallyHidden: Bool
-  public var contentShapeRect: Bool
-  public var scale: SIMD2<Float> {
-    didSet {
-      let x = scale.x.isFinite ? scale.x : 1.0
-      let y = scale.y.isFinite ? scale.y : 1.0
-      if scale.x != x || scale.y != y {
-        scale = SIMD2(x, y)
-      }
-    }
-  }
-  public var scaleAnchor: SIMD2<Float> {
-    didSet {
-      let x = scaleAnchor.x.isFinite ? scaleAnchor.x : 0.5
-      let y = scaleAnchor.y.isFinite ? scaleAnchor.y : 0.5
-      if scaleAnchor.x != x || scaleAnchor.y != y {
-        scaleAnchor = SIMD2(x, y)
-      }
-    }
-  }
-  public var rotationRadians: Float {
-    didSet {
-      if !rotationRadians.isFinite || rotationRadians == 0.0 {
-        rotationRadians = 0.0
-      }
-    }
-  }
-  public var rotationAnchor: SIMD2<Float> {
-    didSet {
-      let x = rotationAnchor.x.isFinite ? rotationAnchor.x : 0.5
-      let y = rotationAnchor.y.isFinite ? rotationAnchor.y : 0.5
-      if rotationAnchor.x != x || rotationAnchor.y != y {
-        rotationAnchor = SIMD2(x, y)
-      }
-    }
-  }
-  public var clipShapePrimitives: [CanvasPrimitive]
-  public var selectionHighlightRects: [LayoutRect] = []
-  public var selectionHighlightColor: Color = .clear
-  public var focusRingColor: Color = .clear
-  public var focusRingWidth: Float = 0 {
-    didSet {
-      let safe = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
-      if focusRingWidth != safe {
-        focusRingWidth = safe
-      }
-    }
-  }
-  public var focusRingOutset: Float = 2.0 {
-    didSet {
-      let safe = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
-      if focusRingOutset != safe {
-        focusRingOutset = safe
-      }
-    }
-  }
+  internal var cold: Cold<NodeVisualCold>
+  internal var flags: VisualFlags
 
   public static let empty = Self()
 
@@ -186,76 +101,122 @@ public struct NodeVisual: Sendable, Equatable {
     focusRingOutset: Float = 2.0
   ) {
     self.background = background
-    self.gradient = gradient
-    self.image = image
     self.borderColor = borderColor
-    self.borderWidth = borderWidth.isFinite ? max(borderWidth, 0) : 0
-    self.cornerRadii = Self.sanitizeFinite4(cornerRadii)
-    self.shadowColor = shadowColor
-    self.shadowSigma = shadowSigma.isFinite ? max(shadowSigma, 0) : 0
-    self.shadowOffset = Self.sanitizeFinite2(shadowOffset, fallback: 0)
-    self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 1
-    self.backdropBlurSigma = backdropBlurSigma.isFinite ? max(backdropBlurSigma, 0) : 0
-    self.layerBlurSigma = layerBlurSigma.isFinite ? max(layerBlurSigma, 0) : 0
-    self.clipToBounds = clipToBounds
-    self.clipFade = Self.sanitizeNonNegative4(clipFade)
-    self.layerIsolation = layerIsolation
-    self.canvasPrimitives = canvasPrimitives
-    self.zIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
-    self.stickyPin = stickyPin
-    self.offset = Self.sanitizeFinite2(offset, fallback: 0)
-    self.allowsHitTesting = allowsHitTesting
-    self.isVisuallyHidden = isVisuallyHidden
-    self.contentShapeRect = contentShapeRect
-    self.scale = Self.sanitizeFinite2(scale, fallback: 1.0)
-    self.scaleAnchor = Self.sanitizeFinite2(scaleAnchor, fallback: 0.5)
-    self.rotationRadians =
-      (rotationRadians.isFinite && rotationRadians != 0.0) ? rotationRadians : 0.0
-    self.rotationAnchor = Self.sanitizeFinite2(rotationAnchor, fallback: 0.5)
-    self.clipShapePrimitives = clipShapePrimitives
-    assignLiveAndFocusBindings(
-      background: liveBackground, opacity: liveOpacity, offset: liveOffset, scale: liveScale,
-      rotation: liveRotation, cornerRadii: liveCornerRadii, blur: liveBlur, effect: effectSpec,
-      selectionRects: selectionHighlightRects, selectionColor: selectionHighlightColor,
-      focusColor: focusRingColor, focusWidth: focusRingWidth, focusOutset: focusRingOutset
+    self.rawCornerRadii = PackedFloat4(Self.sanitizeFinite4(cornerRadii))
+    self.borderWidth = Self.sanitizeNonNegative(borderWidth)
+    self.opacity = Self.sanitizeOpacity(opacity)
+    let packedFlags = Self.packFlags(
+      clipToBounds: clipToBounds, layerIsolation: layerIsolation,
+      allowsHitTesting: allowsHitTesting, isVisuallyHidden: isVisuallyHidden,
+      contentShapeRect: contentShapeRect
+    )
+    self.flags = packedFlags
+    self.cold = Self.makeColdBox(
+      gradient: gradient, image: image, shadowColor: shadowColor, shadowSigma: shadowSigma,
+      shadowOffset: shadowOffset, backdropBlurSigma: backdropBlurSigma,
+      layerBlurSigma: layerBlurSigma, clipFade: clipFade, liveBackground: liveBackground,
+      liveOpacity: liveOpacity, liveOffset: liveOffset, liveScale: liveScale,
+      liveRotation: liveRotation, liveCornerRadii: liveCornerRadii, liveBlur: liveBlur,
+      effectSpec: effectSpec, canvasPrimitives: canvasPrimitives, zIndex: zIndex,
+      stickyPin: stickyPin, offset: offset, scale: scale, scaleAnchor: scaleAnchor,
+      rotationRadians: rotationRadians, rotationAnchor: rotationAnchor,
+      clipShapePrimitives: clipShapePrimitives, selectionHighlightRects: selectionHighlightRects,
+      selectionHighlightColor: selectionHighlightColor, focusRingColor: focusRingColor,
+      focusRingWidth: focusRingWidth, focusRingOutset: focusRingOutset
     )
   }
 
-  private mutating func assignLiveAndFocusBindings(
-    background: Live<Color>?,
-    opacity: Live<Float>?,
-    offset: Live<SIMD2<Float>>?,
-    scale: Live<SIMD2<Float>>?,
-    rotation: Live<Float>?,
-    cornerRadii: Live<SIMD4<Float>>?,
-    blur: Live<Float>?,
-    effect: NodeEffectSpec?,
-    selectionRects: [LayoutRect],
-    selectionColor: Color,
-    focusColor: Color,
-    focusWidth: Float,
-    focusOutset: Float
-  ) {
-    self.liveBackground = background
-    self.liveOpacity = opacity
-    self.liveOffset = offset
-    self.liveScale = scale
-    self.liveRotation = rotation
-    self.liveCornerRadii = cornerRadii
-    self.liveBlur = blur
-    self.effectSpec = effect
-    self.selectionHighlightRects = selectionRects
-    self.selectionHighlightColor = selectionColor
-    self.focusRingColor = focusColor
-    self.focusRingWidth = focusWidth.isFinite ? max(focusWidth, 0) : 0
-    self.focusRingOutset = focusOutset.isFinite ? max(focusOutset, 0) : 0
+  private static func packFlags(
+    clipToBounds: Bool,
+    layerIsolation: Bool,
+    allowsHitTesting: Bool,
+    isVisuallyHidden: Bool,
+    contentShapeRect: Bool
+  ) -> VisualFlags {
+    var packed: VisualFlags = []
+    if clipToBounds { packed.insert(.clipToBounds) }
+    if layerIsolation { packed.insert(.layerIsolation) }
+    if allowsHitTesting { packed.insert(.allowsHitTesting) }
+    if isVisuallyHidden { packed.insert(.isVisuallyHidden) }
+    if contentShapeRect { packed.insert(.contentShapeRect) }
+    return packed
   }
 
-  private static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
+  private static func makeColdBox(
+    gradient: NodeGradient?,
+    image: NodeImage?,
+    shadowColor: Color,
+    shadowSigma: Float,
+    shadowOffset: SIMD2<Float>,
+    backdropBlurSigma: Float,
+    layerBlurSigma: Float,
+    clipFade: SIMD4<Float>,
+    liveBackground: Live<Color>?,
+    liveOpacity: Live<Float>?,
+    liveOffset: Live<SIMD2<Float>>?,
+    liveScale: Live<SIMD2<Float>>?,
+    liveRotation: Live<Float>?,
+    liveCornerRadii: Live<SIMD4<Float>>?,
+    liveBlur: Live<Float>?,
+    effectSpec: NodeEffectSpec?,
+    canvasPrimitives: [CanvasPrimitive],
+    zIndex: Float,
+    stickyPin: StickyPinSpec?,
+    offset: SIMD2<Float>,
+    scale: SIMD2<Float>,
+    scaleAnchor: SIMD2<Float>,
+    rotationRadians: Float,
+    rotationAnchor: SIMD2<Float>,
+    clipShapePrimitives: [CanvasPrimitive],
+    selectionHighlightRects: [LayoutRect],
+    selectionHighlightColor: Color,
+    focusRingColor: Color,
+    focusRingWidth: Float,
+    focusRingOutset: Float
+  ) -> Cold<NodeVisualCold> {
+    let safeShadowSigma = shadowSigma.isFinite ? max(shadowSigma, 0) : 0
+    let safeShadowOffset = Self.sanitizeFinite2(shadowOffset, fallback: 0)
+    let safeBackdropBlur = backdropBlurSigma.isFinite ? max(backdropBlurSigma, 0) : 0
+    let safeLayerBlur = layerBlurSigma.isFinite ? max(layerBlurSigma, 0) : 0
+    let safeClipFade = Self.sanitizeNonNegative4(clipFade)
+    let safeZIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
+    let safeOffset = Self.sanitizeFinite2(offset, fallback: 0)
+    let safeScale = Self.sanitizeFinite2(scale, fallback: 1.0)
+    let safeScaleAnchor = Self.sanitizeFinite2(scaleAnchor, fallback: 0.5)
+    let safeRotation = (rotationRadians.isFinite && rotationRadians != 0.0) ? rotationRadians : 0.0
+    let safeRotationAnchor = Self.sanitizeFinite2(rotationAnchor, fallback: 0.5)
+    let safeFocusWidth = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
+    let safeFocusOutset = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
+
+    let candidate = NodeVisualCold(
+      gradient: gradient, image: image, shadowColor: shadowColor, shadowSigma: safeShadowSigma,
+      shadowOffset: safeShadowOffset, backdropBlurSigma: safeBackdropBlur,
+      layerBlurSigma: safeLayerBlur, clipFade: safeClipFade, liveBackground: liveBackground,
+      liveOpacity: liveOpacity, liveOffset: liveOffset, liveScale: liveScale,
+      liveRotation: liveRotation, liveCornerRadii: liveCornerRadii, liveBlur: liveBlur,
+      effectSpec: effectSpec, canvasPrimitives: canvasPrimitives, zIndex: safeZIndex,
+      stickyPin: stickyPin, offset: safeOffset, scale: safeScale, scaleAnchor: safeScaleAnchor,
+      rotationRadians: safeRotation, rotationAnchor: safeRotationAnchor,
+      clipShapePrimitives: clipShapePrimitives, selectionHighlightRects: selectionHighlightRects,
+      selectionHighlightColor: selectionHighlightColor, focusRingColor: focusRingColor,
+      focusRingWidth: safeFocusWidth, focusRingOutset: safeFocusOutset
+    )
+    return candidate.isDefault ? Cold() : Cold(candidate)
+  }
+
+  internal static func sanitizeNonNegative(_ v: Float) -> Float {
+    (v.isFinite && v > 0) ? v : 0
+  }
+
+  internal static func sanitizeOpacity(_ v: Float) -> Float {
+    v.isFinite ? min(max(v, 0), 1) : 1
+  }
+
+  internal static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
     SIMD2(v.x.isFinite ? v.x : fallback, v.y.isFinite ? v.y : fallback)
   }
 
-  private static func sanitizeFinite4(_ v: SIMD4<Float>) -> SIMD4<Float> {
+  internal static func sanitizeFinite4(_ v: SIMD4<Float>) -> SIMD4<Float> {
     SIMD4(
       v.x.isFinite ? v.x : 0,
       v.y.isFinite ? v.y : 0,
@@ -264,20 +225,21 @@ public struct NodeVisual: Sendable, Equatable {
     )
   }
 
-  private static func sanitizeNonNegative4(_ v: SIMD4<Float>) -> SIMD4<Float> {
+  internal static func sanitizeNonNegative4(_ v: SIMD4<Float>) -> SIMD4<Float> {
     SIMD4(
-      v.x.isFinite ? max(v.x, 0) : 0,
-      v.y.isFinite ? max(v.y, 0) : 0,
-      v.z.isFinite ? max(v.z, 0) : 0,
-      v.w.isFinite ? max(v.w, 0) : 0
+      Self.sanitizeNonNegative(v.x),
+      Self.sanitizeNonNegative(v.y),
+      Self.sanitizeNonNegative(v.z),
+      Self.sanitizeNonNegative(v.w)
     )
   }
 
   /// Combined finite static `offset` + `liveOffset` translation in logical points.
   internal var combinedOffset: SIMD2<Float> {
-    let sx = offset.x.isFinite ? offset.x : 0
-    let sy = offset.y.isFinite ? offset.y : 0
-    let live = liveOffset?.value ?? .zero
+    guard let c = cold.value else { return .zero }
+    let sx = c.offset.x.isFinite ? c.offset.x : 0
+    let sy = c.offset.y.isFinite ? c.offset.y : 0
+    let live = c.liveOffset?.value ?? .zero
     let lx = live.x.isFinite ? live.x : 0
     let ly = live.y.isFinite ? live.y : 0
     let ox = sx + lx
@@ -287,58 +249,28 @@ public struct NodeVisual: Sendable, Equatable {
 
   /// Convenience accessor for uniform corner radii.
   public var cornerRadius: Float {
-    get { cornerRadii.x }
-    set { cornerRadii = SIMD4(repeating: newValue.isFinite ? newValue : 0) }
+    get { rawCornerRadii.x }
+    set { rawCornerRadii = PackedFloat4(SIMD4(repeating: newValue.isFinite ? newValue : 0)) }
   }
 
   /// Whether all four corner radii are equal.
   public var hasUniformCornerRadii: Bool {
-    cornerRadii.x == cornerRadii.y
-      && cornerRadii.y == cornerRadii.z
-      && cornerRadii.z == cornerRadii.w
+    rawCornerRadii.x == rawCornerRadii.y
+      && rawCornerRadii.y == rawCornerRadii.z
+      && rawCornerRadii.z == rawCornerRadii.w
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.background == rhs.background
-      && lhs.gradient == rhs.gradient
-      && lhs.image == rhs.image
-      && lhs.borderColor == rhs.borderColor
-      && lhs.borderWidth == rhs.borderWidth
-      && lhs.cornerRadii == rhs.cornerRadii
-      && lhs.shadowColor == rhs.shadowColor
-      && lhs.shadowSigma == rhs.shadowSigma
-      && lhs.shadowOffset == rhs.shadowOffset
-      && lhs.opacity == rhs.opacity
-      && lhs.backdropBlurSigma == rhs.backdropBlurSigma
-      && lhs.layerBlurSigma == rhs.layerBlurSigma
-      && lhs.clipToBounds == rhs.clipToBounds
-      && lhs.clipFade == rhs.clipFade
-      && lhs.layerIsolation == rhs.layerIsolation
-      && lhs.liveBackground === rhs.liveBackground
-      && lhs.liveOpacity === rhs.liveOpacity
-      && lhs.liveOffset === rhs.liveOffset
-      && lhs.liveScale === rhs.liveScale
-      && lhs.liveRotation === rhs.liveRotation
-      && lhs.liveCornerRadii === rhs.liveCornerRadii
-      && lhs.liveBlur === rhs.liveBlur
-      && lhs.effectSpec == rhs.effectSpec
-      && lhs.canvasPrimitives == rhs.canvasPrimitives
-      && lhs.zIndex == rhs.zIndex
-      && lhs.stickyPin == rhs.stickyPin
-      && lhs.offset == rhs.offset
-      && lhs.allowsHitTesting == rhs.allowsHitTesting
-      && lhs.isVisuallyHidden == rhs.isVisuallyHidden
-      && lhs.contentShapeRect == rhs.contentShapeRect
-      && lhs.scale == rhs.scale
-      && lhs.scaleAnchor == rhs.scaleAnchor
-      && lhs.rotationRadians == rhs.rotationRadians
-      && lhs.rotationAnchor == rhs.rotationAnchor
-      && lhs.clipShapePrimitives == rhs.clipShapePrimitives
-      && lhs.selectionHighlightRects == rhs.selectionHighlightRects
-      && lhs.selectionHighlightColor == rhs.selectionHighlightColor
-      && lhs.focusRingColor == rhs.focusRingColor
-      && lhs.focusRingWidth == rhs.focusRingWidth
-      && lhs.focusRingOutset == rhs.focusRingOutset
+    guard lhs.background == rhs.background,
+      lhs.borderColor == rhs.borderColor,
+      lhs.borderWidth == rhs.borderWidth,
+      lhs.rawCornerRadii == rhs.rawCornerRadii,
+      lhs.opacity == rhs.opacity,
+      lhs.flags == rhs.flags
+    else {
+      return false
+    }
+    return NodeVisualCold.areEqual(lhs.cold, rhs.cold)
   }
 }
 
@@ -396,17 +328,11 @@ public struct MatchedGeometryFollowerLink: BitwiseCopyable, Sendable, Equatable 
 }
 
 /// Declarative input node tree committed by `@AppActor` into `AppSession`.
+///
+/// Hot fields (`id`, `style`, `visual`, `children`, `cacheToken`) live inline alongside an 8-byte
+/// `Cold<NodeDescriptorCold>` box (`size <= 240` bytes).
 public struct NodeDescriptor: Sendable {
   public var id: NodeID {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var key: String? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var role: String {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var label: String? {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
   public var style: CompactStyle {
@@ -415,67 +341,13 @@ public struct NodeDescriptor: Sendable {
   public var visual: NodeVisual {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
-  public var text: (String, TextStyle)? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var textSpans: [TextSpan] {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var motionSpec: MotionAnimationSpec? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var motion: MotionCurve? {
-    get { motionSpec?.curve }
-    set { motionSpec = newValue.map { MotionAnimationSpec(curve: $0) } }
-  }
-  public var transition: Transition? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var loopSpecs: [LoopSpec] {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var textContentTransition: TextContentTransitionMode {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var travelMode: MatchedGeometryTravelMode {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var scrollEnabled: Bool {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var scrollAxisLock: ScrollAxisLock {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var scrollShowsIndicators: Bool {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var scrollContentSizeOverride: SIMD2<Double>? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var virtualScrollBaseOffset: Double {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var gridColumns: [GridTrack] {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var gridRows: [GridTrack] {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var customLayout: CustomLayoutBox? {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var provenance: SourceProvenance {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
   public var children: [NodeDescriptor] {
-    didSet { if cacheToken != 0 { cacheToken = 0 } }
-  }
-  public var maskDescriptor: [NodeDescriptor] {
     didSet { if cacheToken != 0 { cacheToken = 0 } }
   }
   /// Non-zero monotonic token stamped on untouched cached subtree roots; automatically resets to
   /// `0` if any descriptor property is mutated after stamping.
   public var cacheToken: UInt64
+  internal var cold: Cold<NodeDescriptorCold>
 
   public init(
     id: NodeID,
@@ -509,33 +381,87 @@ public struct NodeDescriptor: Sendable {
     column: UInt = #column
   ) {
     self.id = id
-    self.key = key
-    self.role = role
-    self.label = label
     self.style = style
     self.visual = visual
-    self.text = text
-    self.textSpans = textSpans
-    self.motionSpec = motionSpec ?? motion.map { MotionAnimationSpec(curve: $0) }
-    self.transition = transition
-    self.loopSpecs = loopSpecs
-    self.textContentTransition = textContentTransition
-    self.travelMode = travelMode
-    self.scrollEnabled = scrollEnabled
-    self.scrollAxisLock = scrollAxisLock
-    self.scrollShowsIndicators = scrollShowsIndicators
-    self.scrollContentSizeOverride = scrollContentSizeOverride.map {
+    self.children = children
+    self.cacheToken = cacheToken
+    let resolvedProvenance =
+      provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
+    self.cold = Self.makeColdBox(
+      key: key, role: role, label: label, text: text, textSpans: textSpans,
+      motionSpec: motionSpec ?? motion.map { MotionAnimationSpec(curve: $0) },
+      transition: transition, loopSpecs: loopSpecs, textContentTransition: textContentTransition,
+      travelMode: travelMode, scrollEnabled: scrollEnabled, scrollAxisLock: scrollAxisLock,
+      scrollShowsIndicators: scrollShowsIndicators,
+      scrollContentSizeOverride: scrollContentSizeOverride,
+      virtualScrollBaseOffset: virtualScrollBaseOffset, gridColumns: gridColumns,
+      gridRows: gridRows, customLayout: customLayout, provenance: resolvedProvenance,
+      maskDescriptor: maskDescriptor
+    )
+  }
+
+  private static func makeColdBox(
+    key: String?,
+    role: String,
+    label: String?,
+    text: (String, TextStyle)?,
+    textSpans: [TextSpan],
+    motionSpec: MotionAnimationSpec?,
+    transition: Transition?,
+    loopSpecs: [LoopSpec],
+    textContentTransition: TextContentTransitionMode,
+    travelMode: MatchedGeometryTravelMode,
+    scrollEnabled: Bool,
+    scrollAxisLock: ScrollAxisLock,
+    scrollShowsIndicators: Bool,
+    scrollContentSizeOverride: SIMD2<Double>?,
+    virtualScrollBaseOffset: Double,
+    gridColumns: [GridTrack],
+    gridRows: [GridTrack],
+    customLayout: CustomLayoutBox?,
+    provenance: SourceProvenance,
+    maskDescriptor: [NodeDescriptor]
+  ) -> Cold<NodeDescriptorCold> {
+    let safeContentOverride = scrollContentSizeOverride.map {
       SIMD2($0.x.isFinite ? max($0.x, 0.0) : 0.0, $0.y.isFinite ? max($0.y, 0.0) : 0.0)
     }
-    self.virtualScrollBaseOffset =
+    let safeVirtualOffset =
       virtualScrollBaseOffset.isFinite ? max(virtualScrollBaseOffset, 0.0) : 0.0
-    self.gridColumns = gridColumns
-    self.gridRows = gridRows
-    self.customLayout = customLayout
-    self.provenance =
-      provenance ?? SourceProvenance(fileID: fileID, line: line, column: column)
-    self.children = children
-    self.maskDescriptor = maskDescriptor
-    self.cacheToken = cacheToken
+    let textBox: Cold<NodeDescriptorText> =
+      (text != nil || !textSpans.isEmpty)
+      ? Cold(NodeDescriptorText(text: text, textSpans: textSpans))
+      : Cold()
+    let needsExtras =
+      motionSpec != nil || transition != nil || !loopSpecs.isEmpty
+      || textContentTransition != .none || travelMode != .local || scrollEnabled
+      || scrollAxisLock != .none || !scrollShowsIndicators || safeContentOverride != nil
+      || safeVirtualOffset != 0.0 || !gridColumns.isEmpty || !gridRows.isEmpty
+      || customLayout != nil || !maskDescriptor.isEmpty
+    let extrasBox: Cold<NodeDescriptorExtras> =
+      needsExtras
+      ? Cold(
+        NodeDescriptorExtras(
+          motionSpec: motionSpec, transition: transition, loopSpecs: loopSpecs,
+          textContentTransition: textContentTransition, travelMode: travelMode,
+          scrollEnabled: scrollEnabled, scrollAxisLock: scrollAxisLock,
+          scrollShowsIndicators: scrollShowsIndicators,
+          scrollContentSizeOverride: safeContentOverride,
+          virtualScrollBaseOffset: safeVirtualOffset, gridColumns: gridColumns,
+          gridRows: gridRows, customLayout: customLayout, maskDescriptor: maskDescriptor
+        )
+      )
+      : Cold()
+    let needsCold =
+      key != nil || role != NodeDescriptorCold.defaultRole || label != nil
+      || provenance != NodeDescriptorCold.defaultProvenance
+      || textBox.isAllocated || extrasBox.isAllocated
+    return needsCold
+      ? Cold(
+        NodeDescriptorCold(
+          key: key, role: role, label: label, provenance: provenance,
+          textBox: textBox, extrasBox: extrasBox
+        )
+      )
+      : Cold()
   }
 }

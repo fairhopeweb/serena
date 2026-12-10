@@ -109,12 +109,12 @@ extension LayoutStore {
     let slotIdx = gridItemsScratch[idx].slotIndex
     if childResult.firstBaseline != nil {
       gridItemsScratch[idx].firstBaseline = childResult.rawFirstBaseline
-    } else if gridItemsScratch[idx].firstBaseline.isFinite {
+    } else if gridItemsScratch[idx].firstBaseline.isFinite && !replayingExplanation {
       slots[slotIdx].rawFirstBaseline = gridItemsScratch[idx].firstBaseline
     }
     if childResult.lastBaseline != nil {
       gridItemsScratch[idx].lastBaseline = childResult.rawLastBaseline
-    } else if gridItemsScratch[idx].lastBaseline.isFinite {
+    } else if gridItemsScratch[idx].lastBaseline.isFinite && !replayingExplanation {
       slots[slotIdx].rawLastBaseline = gridItemsScratch[idx].lastBaseline
     }
     gridItemsScratch[idx].measuredH = childResult.size.y
@@ -157,18 +157,22 @@ extension LayoutStore {
       x: cellX + offsetX, y: cellY + offsetY,
       width: childResult.size.x, height: childResult.size.y
     )
-    slots[slotIdx].layout = rect
-    resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
-    explanations[slotIdx].flags.insert(.gridItem)
-    explanations[slotIdx].gridColStart = UInt16(clamping: item.colStart)
-    explanations[slotIdx].gridColSpan = UInt16(clamping: item.colSpan)
-    explanations[slotIdx].gridRowStart = UInt16(clamping: item.rowStart)
-    explanations[slotIdx].gridRowSpan = UInt16(clamping: item.rowSpan)
-    if item.leafMeasured {
-      explanations[slotIdx].flags.insert(.leafMeasured)
-      if !childResult.leafMeasured {
-        explanations[slotIdx].intrinsicWidth = item.intrinsicW
-        explanations[slotIdx].intrinsicHeight = item.intrinsicH
+    if !replayingExplanation {
+      slots[slotIdx].layout = rect
+    }
+    if recordExplanations {
+      resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
+      explanations[slotIdx].flags.insert(.gridItem)
+      explanations[slotIdx].gridColStart = UInt16(clamping: item.colStart)
+      explanations[slotIdx].gridColSpan = UInt16(clamping: item.colSpan)
+      explanations[slotIdx].gridRowStart = UInt16(clamping: item.rowStart)
+      explanations[slotIdx].gridRowSpan = UInt16(clamping: item.rowSpan)
+      if item.leafMeasured {
+        explanations[slotIdx].flags.insert(.leafMeasured)
+        if !childResult.leafMeasured {
+          explanations[slotIdx].intrinsicWidth = item.intrinsicW
+          explanations[slotIdx].intrinsicHeight = item.intrinsicH
+        }
       }
     }
   }

@@ -35,7 +35,9 @@ extension SerenaAppHost {
           reg.lastAppliedSnapshot = current
           bucket.scrollRegistrations[id] = reg
           if current != before {
-            binding.wrappedValue = current
+            ScrollDirtyScope.$isActive.withValue(true) {
+              binding.wrappedValue = current
+            }
           }
           if var refreshed = bucket.scrollRegistrations[id] {
             refreshed.lastAppliedSnapshot = binding.wrappedValue
@@ -359,7 +361,9 @@ extension SerenaAppHost {
       fresh.lastAppliedRevision = updated.commandRevision
       fresh.lastAppliedSnapshot = updated
       bucket.scrollRegistrations[id] = fresh
-      binding.wrappedValue = updated
+      ScrollDirtyScope.$isActive.withValue(true) {
+        binding.wrappedValue = updated
+      }
       if var afterWrite = bucket.scrollRegistrations[id] {
         afterWrite.lastAppliedSnapshot = binding.wrappedValue
         bucket.scrollRegistrations[id] = afterWrite

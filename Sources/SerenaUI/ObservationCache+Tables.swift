@@ -3,38 +3,29 @@ import SerenaCore
 import SerenaLayout
 import SerenaRuntime
 
-/// Combined descriptor, semantic specification, and interactive actions for one lowered node.
+/// Combined descriptor, semantic specification, and interactive metadata for one lowered node.
+///
+/// Rare interactive/lifecycle/layout fields live behind `LoweredNodeExtras?` (`8` bytes inline),
+/// and `descriptor.children` stays empty until materialized at commit time so nested subtrees
+/// retain only a single `NodeDescriptor` per logical node.
 internal struct LoweredNode {
+  private static let flagExplicitlyUnfocusable: UInt8 = 1 << 0
+  private static let flagFocusEffectSet: UInt8 = 1 << 1
+  private static let flagFocusEffectDisabled: UInt8 = 1 << 2
+
   var descriptor: NodeDescriptor {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
   }
   var semantic: SemanticNodeSpec {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
   }
-  var action: ActionRecord? {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var explicitlyUnfocusable = false {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var focusEffectDisabledOverride: Bool? = nil {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var focusRegistrations: [FocusBindingRegistration] = [] {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var lifecycle: NodeLifecycleSpec? {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var geometryReaderReport: GeometryReaderReport? {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var geometryChangeObservers: [GeometryChangeObserver] = [] {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
-  }
-  var selectionTag: AnyHashable?
+  private var _extras: LoweredNodeExtras?
   var extras: LoweredNodeExtras? {
-    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
+    get { _extras }
+    set {
+      if subtreeCacheID != 0 { subtreeCacheID = 0 }
+      _extras = newValue
+    }
   }
   var children: [LoweredNode] {
     didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
@@ -42,47 +33,203 @@ internal struct LoweredNode {
   /// Non-zero monotonic token stamped on untouched `ObservedSubtree` root nodes; automatically
   /// resets to `0` if any field on this `LoweredNode` is mutated after stamping.
   var subtreeCacheID: UInt64 = 0
+  private var packedFlags: UInt8 = 0 {
+    didSet { if subtreeCacheID != 0 { subtreeCacheID = 0 } }
+  }
+
+  init(
+    descriptor: NodeDescriptor,
+    semantic: SemanticNodeSpec,
+    action: ActionRecord? = nil,
+    explicitlyUnfocusable: Bool = false,
+    focusEffectDisabledOverride: Bool? = nil,
+    children: [LoweredNode] = []
+  ) {
+    self.descriptor = descriptor
+    self.semantic = semantic
+    self.children = children
+    var flags: UInt8 = 0
+    if explicitlyUnfocusable { flags |= Self.flagExplicitlyUnfocusable }
+    if let override = focusEffectDisabledOverride {
+      flags |= Self.flagFocusEffectSet
+      if override { flags |= Self.flagFocusEffectDisabled }
+    }
+    self.packedFlags = flags
+    if let action {
+      let ext = LoweredNodeExtras()
+      ext.action = action
+      self._extras = ext
+    } else {
+      self._extras = nil
+    }
+  }
+
+  var explicitlyUnfocusable: Bool {
+    get { (packedFlags & Self.flagExplicitlyUnfocusable) != 0 }
+    set {
+      if newValue {
+        packedFlags |= Self.flagExplicitlyUnfocusable
+      } else {
+        packedFlags &= ~Self.flagExplicitlyUnfocusable
+      }
+    }
+  }
+
+  var focusEffectDisabledOverride: Bool? {
+    get {
+      guard (packedFlags & Self.flagFocusEffectSet) != 0 else { return nil }
+      return (packedFlags & Self.flagFocusEffectDisabled) != 0
+    }
+    set {
+      if let value = newValue {
+        packedFlags |= Self.flagFocusEffectSet
+        if value {
+          packedFlags |= Self.flagFocusEffectDisabled
+        } else {
+          packedFlags &= ~Self.flagFocusEffectDisabled
+        }
+      } else {
+        packedFlags &= ~(Self.flagFocusEffectSet | Self.flagFocusEffectDisabled)
+      }
+    }
+  }
+
+  var action: ActionRecord? {
+    get { extras?.action }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().action = newValue
+    }
+  }
+
+  var focusRegistrations: [FocusBindingRegistration] {
+    get { extras?.focusRegistrations ?? [] }
+    set {
+      if extras == nil && newValue.isEmpty { return }
+      ensureExtras().focusRegistrations = newValue
+    }
+  }
+
+  var lifecycle: NodeLifecycleSpec? {
+    get { extras?.lifecycle }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().lifecycle = newValue
+    }
+  }
+
+  var geometryReaderReport: GeometryReaderReport? {
+    get { extras?.geometryReaderReport }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().geometryReaderReport = newValue
+    }
+  }
+
+  var geometryChangeObservers: [GeometryChangeObserver] {
+    get { extras?.geometryChangeObservers ?? [] }
+    set {
+      if extras == nil && newValue.isEmpty { return }
+      ensureExtras().geometryChangeObservers = newValue
+    }
+  }
+
+  var selectionTag: AnyHashable? {
+    get { extras?.selectionTag }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().selectionTag = newValue
+    }
+  }
 
   var maskNodes: [LoweredNode] {
     get { extras?.maskNodes ?? [] }
-    set { ensureExtras().maskNodes = newValue }
+    set {
+      if extras == nil && newValue.isEmpty { return }
+      ensureExtras().maskNodes = newValue
+    }
   }
 
   var matchedGeometry: MatchedGeometrySpec? {
     get { extras?.matchedGeometry }
-    set { ensureExtras().matchedGeometry = newValue }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().matchedGeometry = newValue
+    }
   }
 
   var reorderContainer: ReorderContainerSpec? {
     get { extras?.reorderContainer }
-    set { ensureExtras().reorderContainer = newValue }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().reorderContainer = newValue
+    }
   }
 
   var listRowStyle: ListRowStyleSpec? {
     get { extras?.listRowStyle }
-    set { ensureExtras().listRowStyle = newValue }
+    set {
+      if extras == nil && newValue == nil { return }
+      ensureExtras().listRowStyle = newValue
+    }
   }
 
   internal mutating func ensureExtras() -> LoweredNodeExtras {
     if subtreeCacheID != 0 {
       subtreeCacheID = 0
     }
-    if var existing = extras {
-      if !isKnownUniquelyReferenced(&existing) {
-        existing = existing.copy()
-        extras = existing
-      }
-      return existing
+    if _extras == nil {
+      let created = LoweredNodeExtras()
+      _extras = created
+      return created
+    }
+    if !isKnownUniquelyReferenced(&_extras), let current = _extras {
+      _extras = current.copy()
+    }
+    if let resolved = _extras {
+      return resolved
     }
     let created = LoweredNodeExtras()
-    extras = created
+    _extras = created
     return created
+  }
+
+  /// Materializes the recursive `NodeDescriptor` tree for `AppSession`, skipping child expansion
+  /// on untouched cached subtrees already retained in `AppSession` (`canSkipSubtree`).
+  internal func materializeDescriptor(
+    canSkipSubtree: ((NodeID, UInt64) -> Bool)? = nil
+  ) -> NodeDescriptor {
+    var result = descriptor
+    let token = descriptor.cacheToken
+    if let canSkipSubtree, token != 0, canSkipSubtree(result.id, token) {
+      return result
+    }
+    if !children.isEmpty {
+      result.children = children.map { $0.materializeDescriptor(canSkipSubtree: canSkipSubtree) }
+    }
+    if let masks = extras?.maskNodes, !masks.isEmpty {
+      result.maskDescriptor = masks.map { $0.materializeDescriptor(canSkipSubtree: nil) }
+    }
+    if token != 0 {
+      result.cacheToken = token
+    }
+    return result
   }
 }
 
-/// Precomputed host lookup tables and semantic node specifications for one untouched
-/// `ObservedSubtree` root `LoweredNode`, enabling O(1) commit-table reuse across cache hits.
-internal struct CachedSubtreeTables {
+/// Lightweight previous-commit token summary retained only to diff unmounted node IDs and keys
+/// without pinning full `CachedSubtreeTables` or `LoweredNode` subtrees after cache eviction.
+internal struct PreviousSubtreeTableSummary {
+  let liveNodeIDs: [NodeID]
+  let keys: [(key: String, nodeID: NodeID)]
+}
+
+/// Precomputed host lookup tables for one untouched `ObservedSubtree` root `LoweredNode`,
+/// sharing `rootNode` directly with `CachedSubtreeEntry` instead of duplicating `SemanticNodeSpec`
+/// arrays.
+@AppActor
+internal final class CachedSubtreeTables {
+  let rootNode: LoweredNode
   let liveNodeIDs: [NodeID]
   let actions: [(nodeID: NodeID, action: ActionRecord)]
   let keys: [(key: String, nodeID: NodeID)]
@@ -97,23 +244,62 @@ internal struct CachedSubtreeTables {
     [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)]
   let selectableTextNodeIDs: [NodeID]
   let windowDragRegionNodeIDs: [NodeID]
-  let semanticSpecs: [SemanticNodeSpec]
   let hasFocusableOrModal: Bool
 
-  @AppActor
-  static func build(from rootNode: LoweredNode) -> Self {
+  init(
+    rootNode: LoweredNode,
+    liveNodeIDs: [NodeID],
+    actions: [(nodeID: NodeID, action: ActionRecord)],
+    keys: [(key: String, nodeID: NodeID)],
+    focusRegistrations: [(nodeID: NodeID, registrations: [FocusBindingRegistration])],
+    lifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)],
+    geometryReaderReports: [(nodeID: NodeID, report: GeometryReaderReport)],
+    geometryChangeObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])],
+    matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
+    reorderContainers: [(containerID: NodeID, spec: ReorderContainerSpec)],
+    reorderItems: [(containerID: NodeID, nodeID: NodeID, index: Int)],
+    keyboardShortcuts:
+      [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)],
+    selectableTextNodeIDs: [NodeID],
+    windowDragRegionNodeIDs: [NodeID],
+    hasFocusableOrModal: Bool
+  ) {
+    self.rootNode = rootNode
+    self.liveNodeIDs = liveNodeIDs
+    self.actions = actions
+    self.keys = keys
+    self.focusRegistrations = focusRegistrations
+    self.lifecycles = lifecycles
+    self.geometryReaderReports = geometryReaderReports
+    self.geometryChangeObservers = geometryChangeObservers
+    self.matchedEntries = matchedEntries
+    self.reorderContainers = reorderContainers
+    self.reorderItems = reorderItems
+    self.keyboardShortcuts = keyboardShortcuts
+    self.selectableTextNodeIDs = selectableTextNodeIDs
+    self.windowDragRegionNodeIDs = windowDragRegionNodeIDs
+    self.hasFocusableOrModal = hasFocusableOrModal
+  }
+
+  var summary: PreviousSubtreeTableSummary {
+    PreviousSubtreeTableSummary(liveNodeIDs: liveNodeIDs, keys: keys)
+  }
+
+  static func build(from rootNode: LoweredNode) -> CachedSubtreeTables {
     var acc = Builder()
     var stack: [(node: LoweredNode, isMask: Bool)] = [(rootNode, false)]
     while let current = stack.popLast() {
       acc.append(node: current.node, isMask: current.isMask)
-      for maskNode in current.node.maskNodes.reversed() {
-        stack.append((maskNode, true))
+      if let masks = current.node.extras?.maskNodes, !masks.isEmpty {
+        for maskNode in masks.reversed() {
+          stack.append((maskNode, true))
+        }
       }
       for child in current.node.children.reversed() {
         stack.append((child, current.isMask))
       }
     }
-    return acc.finish()
+    return acc.finish(rootNode: rootNode)
   }
 
   @AppActor
@@ -132,7 +318,6 @@ internal struct CachedSubtreeTables {
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)] = []
     var selectableTextNodeIDs: [NodeID] = []
     var windowDragRegionNodeIDs: [NodeID] = []
-    var semanticSpecs: [SemanticNodeSpec] = []
     var hasFocusableOrModal = false
 
     mutating func append(node: LoweredNode, isMask: Bool) {
@@ -140,12 +325,24 @@ internal struct CachedSubtreeTables {
       liveNodeIDs.append(id)
       if !isMask {
         let sem = node.semantic
-        semanticSpecs.append(sem)
         if sem.states.contains(.focusable) || sem.states.contains(.modal) {
           hasFocusableOrModal = true
         }
       }
-      if let action = node.action {
+      if let ext = node.extras {
+        appendExtras(ext, node: node, id: id, isMask: isMask)
+      }
+      if let key = node.descriptor.key { keys.append((key: key, nodeID: id)) }
+      if let semKey = node.semantic.key { keys.append((key: semKey, nodeID: id)) }
+    }
+
+    private mutating func appendExtras(
+      _ ext: LoweredNodeExtras,
+      node: LoweredNode,
+      id: NodeID,
+      isMask: Bool
+    ) {
+      if let action = ext.action {
         actions.append((nodeID: id, action: action))
         if action.isTextSelectable && !action.disabled {
           selectableTextNodeIDs.append(id)
@@ -169,28 +366,27 @@ internal struct CachedSubtreeTables {
           keyboardShortcuts.append((nodeID: id, shortcut: shortcut, handler: handler))
         }
       }
-      if let key = node.descriptor.key { keys.append((key: key, nodeID: id)) }
-      if let semKey = node.semantic.key { keys.append((key: semKey, nodeID: id)) }
-      if !node.focusRegistrations.isEmpty {
-        focusRegistrations.append((nodeID: id, registrations: node.focusRegistrations))
+      if !ext.focusRegistrations.isEmpty {
+        focusRegistrations.append((nodeID: id, registrations: ext.focusRegistrations))
       }
-      if let lifecycle = node.lifecycle { lifecycles.append((nodeID: id, spec: lifecycle)) }
-      if let report = node.geometryReaderReport {
+      if let lifecycle = ext.lifecycle { lifecycles.append((nodeID: id, spec: lifecycle)) }
+      if let report = ext.geometryReaderReport {
         geometryReaderReports.append((nodeID: id, report: report))
       }
-      if !node.geometryChangeObservers.isEmpty {
-        geometryChangeObservers.append((nodeID: id, observers: node.geometryChangeObservers))
+      if !ext.geometryChangeObservers.isEmpty {
+        geometryChangeObservers.append((nodeID: id, observers: ext.geometryChangeObservers))
       }
-      if let matched = node.matchedGeometry { matchedEntries.append((nodeID: id, spec: matched)) }
-      if let reorderContainer = node.reorderContainer {
+      if let matched = ext.matchedGeometry { matchedEntries.append((nodeID: id, spec: matched)) }
+      if let reorderContainer = ext.reorderContainer {
         reorderContainers.append(
           (containerID: reorderContainer.containerID, spec: reorderContainer)
         )
       }
     }
 
-    func finish() -> CachedSubtreeTables {
+    func finish(rootNode: LoweredNode) -> CachedSubtreeTables {
       CachedSubtreeTables(
+        rootNode: rootNode,
         liveNodeIDs: liveNodeIDs, actions: actions, keys: keys,
         focusRegistrations: focusRegistrations, lifecycles: lifecycles,
         geometryReaderReports: geometryReaderReports,
@@ -198,13 +394,11 @@ internal struct CachedSubtreeTables {
         reorderContainers: reorderContainers, reorderItems: reorderItems,
         keyboardShortcuts: keyboardShortcuts, selectableTextNodeIDs: selectableTextNodeIDs,
         windowDragRegionNodeIDs: windowDragRegionNodeIDs,
-        semanticSpecs: semanticSpecs,
         hasFocusableOrModal: hasFocusableOrModal
       )
     }
   }
 
-  @AppActor
   internal static func firstDescendantPressAction(
     in root: LoweredNode
   ) -> (@AppActor () -> Void)? {
@@ -218,6 +412,16 @@ internal struct CachedSubtreeTables {
       }
     }
     return nil
+  }
+
+  internal func forEachNonMaskSemanticSpec(_ body: (SemanticNodeSpec) -> Void) {
+    var stack: [LoweredNode] = [rootNode]
+    while let current = stack.popLast() {
+      body(current.semantic)
+      for child in current.children.reversed() {
+        stack.append(child)
+      }
+    }
   }
 }
 
@@ -257,9 +461,9 @@ extension SubtreeCacheStore {
     tokens.reserveCapacity(nodes.count)
     for idx in stamped.indices {
       let token = allocateSubtreeCacheToken()
-      let tables = CachedSubtreeTables.build(from: stamped[idx])
       stamped[idx].descriptor.cacheToken = token
       stamped[idx].subtreeCacheID = token
+      let tables = CachedSubtreeTables.build(from: stamped[idx])
       tablesByToken[token] = tables
       tokens.append(token)
     }
@@ -287,15 +491,20 @@ extension SubtreeCacheStore {
     preferenceKeys: [PreferenceObserverKey],
     activeKeyframes: [any KeyframeDriverHandle]
   ) -> [LoweredNode] {
-    var contained: Set<NodeID> = []
-    for node in loweredNodes { LoweringSession.collectNodeIDs(node, into: &contained) }
-    for overlay in subtreeOverlays {
-      LoweringSession.collectNodeIDs(overlay.node, into: &contained)
-    }
     if let previousEntry = entriesByPath[slotPath] {
       releaseSubtreeTokens(previousEntry.subtreeTokens)
     }
     let (stampedNodes, subtreeTokens) = stampAndCacheSubtreeNodes(loweredNodes)
+    var contained: Set<NodeID> = []
+    for token in subtreeTokens {
+      if let ids = tablesByToken[token]?.liveNodeIDs {
+        contained.reserveCapacity(contained.count + ids.count)
+        for id in ids { contained.insert(id) }
+      }
+    }
+    for overlay in subtreeOverlays {
+      LoweringSession.collectNodeIDs(overlay.node, into: &contained)
+    }
     let nextCount = previousCount + 1
     totalSubtreeEvaluations += 1
     if let debugID { evaluationCountByDebugID[debugID] = nextCount }

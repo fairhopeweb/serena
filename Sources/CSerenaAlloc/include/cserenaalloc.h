@@ -2,6 +2,7 @@
 #define SERENA_CALLOC_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct SerenaHeapStats {
@@ -14,6 +15,9 @@ typedef struct SerenaHeapStats {
 
 SerenaHeapStats serena_read_heap_stats(void);
 uint64_t serena_read_process_rss_bytes(void);
+uint64_t serena_read_process_phys_footprint_bytes(void);
+uint64_t serena_read_process_peak_footprint_bytes(void);
+void serena_secure_zero_bytes(void *ptr, size_t len);
 void serena_black_box_u64(uint64_t value);
 
 bool serena_alloc_has_cumulative_counter(void);

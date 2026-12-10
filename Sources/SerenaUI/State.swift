@@ -194,6 +194,14 @@ internal final class ViewStateStore {
     slotsByPath[path, default: [:]][slot] = entry
   }
 
+  internal func containsPath(_ path: StructuralPath) -> Bool {
+    slotsByPath[path] != nil
+  }
+
+  internal func removePath(_ path: StructuralPath) {
+    slotsByPath.removeValue(forKey: path)
+  }
+
   internal func pruneUnvisited(
     keeping visitedPaths: Set<StructuralPath>,
     onPrune: (@AppActor (AnyObject) -> Void)? = nil

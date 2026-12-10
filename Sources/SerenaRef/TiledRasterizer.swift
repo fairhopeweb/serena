@@ -72,21 +72,10 @@ public enum TiledRasterizer {
     var target = RGBA8StripTarget(framebuffer: framebuffer, stripOriginY: 0, srgbTarget: srgbTarget)
 
     for phase in plan.phases {
-      for tileRow in 0..<phase.tileRows {
-        for tileCol in 0..<phase.tileCols {
-          let opIndices = phase.tileOps[tileRow * phase.tileCols + tileCol]
-          if opIndices.isEmpty { continue }
-          let rect = tileBounds(
-            col: tileCol, row: tileRow, width: target.framebuffer.width,
-            height: target.framebuffer.height
-          )
-          rasterizeTile(
-            into: &target, origin: .zero, tileRect: rect, opIndices: opIndices,
-            phaseOps: phase.ops, layers: plan.prerenderedLayers, backdrops: backdrops,
-            effectBackdrops: effectBackdrops, globals: globals, resources: resolvedResources
-          )
-        }
-      }
+      rasterizePhaseIntoTarget(
+        &target, phase: phase, layers: plan.prerenderedLayers, backdrops: backdrops,
+        effectBackdrops: effectBackdrops, globals: globals, resources: resolvedResources
+      )
       if let capture = phase.backdropAfter {
         switch capture {
         case .blur(let blurInst):
@@ -100,6 +89,76 @@ public enum TiledRasterizer {
       }
     }
     framebuffer = target.framebuffer
+  }
+
+  internal static func captureFrameBackdrops(
+    width: Int,
+    height: Int,
+    clearColor: SIMD4<Float>,
+    globals: GlobalsUniform,
+    instances: [GPUInstance],
+    resources: AtlasResources
+  ) -> (backdrops: [PreparedBackdrop], effectBackdrops: [PreparedEffectBackdrop]) {
+    let srgbTarget = globals.flags.x <= 0.5
+    let plan = TilePlanner.buildPlan(
+      width: width, height: height, origin: .zero,
+      globals: globals, instances: instances, resources: resources
+    )
+    guard let lastCapturePhase = plan.phases.lastIndex(where: { $0.backdropAfter != nil }) else {
+      return ([], [])
+    }
+
+    var framebuffer = RGBA8Framebuffer(width: width, height: height)
+    framebuffer.clear(linear: clearColor, srgbEncode: srgbTarget)
+    var backdrops: [PreparedBackdrop] = []
+    var effectBackdrops: [PreparedEffectBackdrop] = []
+    var target = RGBA8StripTarget(framebuffer: framebuffer, stripOriginY: 0, srgbTarget: srgbTarget)
+
+    for phaseIndex in 0...lastCapturePhase {
+      let phase = plan.phases[phaseIndex]
+      rasterizePhaseIntoTarget(
+        &target, phase: phase, layers: plan.prerenderedLayers, backdrops: backdrops,
+        effectBackdrops: effectBackdrops, globals: globals, resources: resources
+      )
+      if let capture = phase.backdropAfter {
+        switch capture {
+        case .blur(let blurInst):
+          backdrops.append(
+            captureBackdrop(from: target.framebuffer, instance: blurInst, srgbDecode: srgbTarget))
+        case .effect(let payload):
+          effectBackdrops.append(
+            captureEffectBackdrop(
+              from: target.framebuffer, payload: payload, srgbDecode: srgbTarget))
+        }
+      }
+    }
+    return (backdrops, effectBackdrops)
+  }
+
+  private static func rasterizePhaseIntoTarget(
+    _ target: inout RGBA8StripTarget,
+    phase: RasterPhase,
+    layers: [PrerenderedLayer],
+    backdrops: [PreparedBackdrop],
+    effectBackdrops: [PreparedEffectBackdrop],
+    globals: GlobalsUniform,
+    resources: AtlasResources
+  ) {
+    for tileRow in 0..<phase.tileRows {
+      for tileCol in 0..<phase.tileCols {
+        let opIndices = phase.tileOps[tileRow * phase.tileCols + tileCol]
+        if opIndices.isEmpty { continue }
+        let rect = tileBounds(
+          col: tileCol, row: tileRow, width: target.framebuffer.width,
+          height: target.framebuffer.height
+        )
+        rasterizeTile(
+          into: &target, origin: .zero, tileRect: rect, opIndices: opIndices,
+          phaseOps: phase.ops, layers: layers, backdrops: backdrops,
+          effectBackdrops: effectBackdrops, globals: globals, resources: resources
+        )
+      }
+    }
   }
 
   /// Parallel tiled CPU rasterizer dispatching disjoint 32-pixel tile rows concurrently via

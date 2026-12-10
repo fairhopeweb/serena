@@ -18,20 +18,15 @@ extension AppSession {
 
   internal func invalidateFontDependentState() {
     reconcileEpoch &+= 1
-    for nodeID in previousTextByNodeID.keys {
-      if let layoutID = layoutIDByNodeID[nodeID] {
-        layoutStore.markDirty(layoutID)
-      }
-    }
     for layoutID in textByLayoutID.keys {
       layoutStore.markDirty(layoutID)
     }
-    previousTextByNodeID.removeAll(keepingCapacity: true)
     emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
+    sharedTextPool.removeAll(keepingCapacity: true)
     collectSubtreeCache.removeAll(keepingCapacity: true)
     lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
     lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
-    lastEmittedCollectEntries.removeAll(keepingCapacity: true)
+    lastEmittedSubtreeVisibleIDs.removeAll(keepingCapacity: true)
     lastPipelineAppliedCommitID = 0
   }
 

@@ -171,26 +171,30 @@ extension LayoutStore {
     }
 
     let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
-    slots[slotIdx].layout = rect
-
-    let item = flexItemsScratch[idx]
-    resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
-    explanations[slotIdx].flexDelta = item.flexDelta
-    explanations[slotIdx].clampedByMinMax =
-      explanations[slotIdx].clampedByMinMax || item.clampedByMinMax
-    explanations[slotIdx].flags.insert(.flexItem)
-    if isRow { explanations[slotIdx].flags.insert(.flexRowItem) }
-    if item.stretchedCross { explanations[slotIdx].flags.insert(.stretchedCrossAxis) }
-    if item.leafMeasured {
-      explanations[slotIdx].flags.insert(.leafMeasured)
-      if !childResult.leafMeasured {
-        explanations[slotIdx].intrinsicWidth = item.intrinsicW
-        explanations[slotIdx].intrinsicHeight = item.intrinsicH
-      }
+    if !replayingExplanation {
+      slots[slotIdx].layout = rect
     }
-    if lineCount > 1 {
-      explanations[slotIdx].flags.insert(.wrappedFlexLine)
-      explanations[slotIdx].flexLineIndex = item.lineIndex
+
+    if recordExplanations {
+      let item = flexItemsScratch[idx]
+      resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
+      explanations[slotIdx].flexDelta = item.flexDelta
+      explanations[slotIdx].clampedByMinMax =
+        explanations[slotIdx].clampedByMinMax || item.clampedByMinMax
+      explanations[slotIdx].flags.insert(.flexItem)
+      if isRow { explanations[slotIdx].flags.insert(.flexRowItem) }
+      if item.stretchedCross { explanations[slotIdx].flags.insert(.stretchedCrossAxis) }
+      if item.leafMeasured {
+        explanations[slotIdx].flags.insert(.leafMeasured)
+        if !childResult.leafMeasured {
+          explanations[slotIdx].intrinsicWidth = item.intrinsicW
+          explanations[slotIdx].intrinsicHeight = item.intrinsicH
+        }
+      }
+      if lineCount > 1 {
+        explanations[slotIdx].flags.insert(.wrappedFlexLine)
+        explanations[slotIdx].flexLineIndex = item.lineIndex
+      }
     }
   }
 }

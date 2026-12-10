@@ -38,7 +38,7 @@ extension LoweringSession {
       gridRows: patch.gridRows,
       customLayout: customLayout,
       provenance: provenance,
-      children: children.map(\.descriptor)
+      children: []
     )
   }
 

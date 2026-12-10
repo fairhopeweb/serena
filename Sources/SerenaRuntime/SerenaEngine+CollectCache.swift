@@ -29,9 +29,7 @@ internal struct CollectFrame {
   let payloadIndex: Int?
   let childContext: SubtreeCollectContext
   let isRecordingRoot: Bool
-  let targetsStart: Int
   let nodesStart: Int
-  let hitsStart: Int
   let imagesStart: Int
   let startAtlasEvictions: Int
   let recordKey: CollectSubtreeCacheKey?
@@ -50,12 +48,19 @@ extension AppSession {
     previousCommitID: UInt64,
     context: LastCommitContext,
     skipReusedPayloads: Bool,
-    forceFullAtlasSnapshot: Bool
+    isScrollRemount: Bool,
+    forceFullAtlasSnapshot: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil
   ) -> SceneCommit {
     let viewportClip = LayoutRect(
       x: 0, y: 0, width: context.viewport.x, height: context.viewport.y
     )
     var builder = CommitBuilderState()
+    if !skipReusedPayloads {
+      let estimated = layoutStore.liveNodeCount
+      builder.targets.reserveCapacity(estimated)
+      builder.nodes.reserveCapacity(estimated)
+    }
     var emittedNodeIDs: Set<NodeID> = []
     hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
     let startEvictions = textSystem.atlas.evictionCount
@@ -68,6 +73,7 @@ extension AppSession {
       reusedSubtreeRoots: context.reusedSubtreeRoots,
       hadDuplicateNodeIDs: context.hadDuplicateNodeIDs,
       skipReusedPayloads: skipReusedPayloads,
+      expandSkippedSubtree: expandSkippedSubtree,
       emittedNodeIDs: &emittedNodeIDs,
       into: &builder
     )
@@ -75,10 +81,31 @@ extension AppSession {
       collect = retryCollectAfterAtlasEviction(
         root: root, viewportClip: viewportClip, context: context,
         savedTextTransitions: savedTextTransitions,
+        expandSkippedSubtree: expandSkippedSubtree,
         emittedNodeIDs: &emittedNodeIDs, into: &builder
       )
     }
 
+    return finalizeSceneCommit(
+      commitID: commitID,
+      previousCommitID: previousCommitID,
+      context: context,
+      collect: collect,
+      isScrollRemount: isScrollRemount,
+      forceFullAtlasSnapshot: forceFullAtlasSnapshot,
+      builder: &builder
+    )
+  }
+
+  private func finalizeSceneCommit(
+    commitID: UInt64,
+    previousCommitID: UInt64,
+    context: LastCommitContext,
+    collect: CollectOutcome,
+    isScrollRemount: Bool,
+    forceFullAtlasSnapshot: Bool,
+    builder: inout CommitBuilderState
+  ) -> SceneCommit {
     let (glyphPages, revision) = snapshotAtlasIfChanged(
       forceFullSnapshot: forceFullAtlasSnapshot
     )
@@ -87,8 +114,19 @@ extension AppSession {
     )
     let outlineSnapshot: WindfoilOutlineStore? =
       textSystem.outlineStore.records.isEmpty ? nil : textSystem.outlineStore
+    let commitKind: CommitKind =
+      if isScrollRemount && !forceFullAtlasSnapshot {
+        .remount
+      } else if collect.skippedAnySubtree {
+        .delta
+      } else {
+        .full
+      }
+    lastCommitKind = commitKind
+    reportMemoryGauges()
     return SceneCommit(
       commitID: commitID,
+      kind: commitKind,
       timestamp: context.timestamp,
       viewport: context.viewport,
       scale: context.scale,
@@ -117,15 +155,17 @@ extension AppSession {
     viewportClip: LayoutRect,
     context: LastCommitContext,
     savedTextTransitions: [NodeID: PreviousTextTransitionState],
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     emittedNodeIDs: inout Set<NodeID>,
     into builder: inout CommitBuilderState
   ) -> CollectOutcome {
     previousTextTransitionByNodeID = savedTextTransitions
     emittedTextCacheByNodeID.removeAll(keepingCapacity: true)
+    sharedTextPool.removeAll(keepingCapacity: true)
     collectSubtreeCache.removeAll(keepingCapacity: true)
     lastEmittedDirectVisibleIDs.removeAll(keepingCapacity: true)
     lastEmittedCachedSubtreeRoots.removeAll(keepingCapacity: true)
-    lastEmittedCollectEntries.removeAll(keepingCapacity: true)
+    lastEmittedSubtreeVisibleIDs.removeAll(keepingCapacity: true)
     builder = CommitBuilderState()
     emittedNodeIDs.removeAll(keepingCapacity: true)
     hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
@@ -137,6 +177,7 @@ extension AppSession {
       reusedSubtreeRoots: [],
       hadDuplicateNodeIDs: context.hadDuplicateNodeIDs,
       skipReusedPayloads: false,
+      expandSkippedSubtree: expandSkippedSubtree,
       emittedNodeIDs: &emittedNodeIDs,
       into: &builder
     )
@@ -153,6 +194,7 @@ extension AppSession {
     allowCache: Bool,
     reusedSubtreeRoots: Set<NodeID>,
     skipReusedPayloads: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     recordingRootIndex: inout Int?,
     hitSubtreeRoots: inout Set<NodeID>,
     emittedNodeIDs: inout Set<NodeID>,
@@ -165,8 +207,7 @@ extension AppSession {
       let rootVisible = tryAppendCachedCollectSubtree(
         node: child, parentID: parentID, context: context, isMaskChild: isMaskChild,
         scale: scale, reusedSubtreeRoots: reusedSubtreeRoots,
-        skipReusedPayloads: skipReusedPayloads, hitSubtreeRoots: &hitSubtreeRoots,
-        into: &builder
+        skipReusedPayloads: skipReusedPayloads, hitSubtreeRoots: &hitSubtreeRoots
       )
     {
       if !stack[parentIdx].isHidden && rootVisible {
@@ -180,7 +221,8 @@ extension AppSession {
     }
     if let frame = enterCollectFrame(
       node: child, parentID: parentID, context: context, isMaskChild: isMaskChild,
-      scale: scale, allowCache: allowCache, recordingRootIndex: &recordingRootIndex,
+      scale: scale, allowCache: allowCache, expandSkippedSubtree: expandSkippedSubtree,
+      recordingRootIndex: &recordingRootIndex,
       stackCount: stack.count, emittedNodeIDs: &emittedNodeIDs,
       directVisibleIDs: &directVisibleIDs, into: &builder
     ) {
@@ -207,8 +249,8 @@ extension AppSession {
     if skipReusedPayloads && !hitSubtreeRoots.isEmpty {
       var prevNonReused = lastEmittedDirectVisibleIDs
       for oldRoot in lastEmittedCachedSubtreeRoots where !hitSubtreeRoots.contains(oldRoot) {
-        if let oldEntry = lastEmittedCollectEntries[oldRoot] {
-          for id in oldEntry.visibleNodeIDs {
+        if let oldIDs = lastEmittedSubtreeVisibleIDs[oldRoot] {
+          for id in oldIDs {
             prevNonReused.insert(id)
           }
         }
@@ -219,23 +261,25 @@ extension AppSession {
     }
     var nextDirect = directVisibleIDs
     var nextRoots = hitSubtreeRoots
-    var nextEntries: [NodeID: CollectSubtreeCacheEntry] = [:]
-    nextEntries.reserveCapacity(hitSubtreeRoots.count + recordedSubtreeEntries.count)
+    var nextVisibleIDs: [NodeID: [NodeID]] = [:]
+    nextVisibleIDs.reserveCapacity(hitSubtreeRoots.count + recordedSubtreeEntries.count)
     for rootID in hitSubtreeRoots {
-      if let entry = collectSubtreeCache[rootID] ?? lastEmittedCollectEntries[rootID] {
-        nextEntries[rootID] = entry
+      if let ids = collectSubtreeCache[rootID]?.visibleNodeIDs
+        ?? lastEmittedSubtreeVisibleIDs[rootID]
+      {
+        nextVisibleIDs[rootID] = ids
       }
     }
     for (rootID, entry) in recordedSubtreeEntries {
       nextRoots.insert(rootID)
-      nextEntries[rootID] = entry
+      nextVisibleIDs[rootID] = entry.visibleNodeIDs
       for id in entry.visibleNodeIDs {
         nextDirect.remove(id)
       }
     }
     lastEmittedDirectVisibleIDs = nextDirect
     lastEmittedCachedSubtreeRoots = nextRoots
-    lastEmittedCollectEntries = nextEntries
+    lastEmittedSubtreeVisibleIDs = nextVisibleIDs
     return CollectOutcome(
       skippedAnySubtree: skipReusedPayloads && !hitSubtreeRoots.isEmpty,
       rootVisibleID: rootVisibleID,
@@ -251,12 +295,12 @@ extension AppSession {
     scale: Float,
     reusedSubtreeRoots: Set<NodeID>,
     skipReusedPayloads: Bool,
-    hitSubtreeRoots: inout Set<NodeID>,
-    into builder: inout CommitBuilderState
+    hitSubtreeRoots: inout Set<NodeID>
   ) -> Bool? {
-    guard node.cacheToken != 0,
+    guard skipReusedPayloads,
+      node.cacheToken != 0,
       reusedSubtreeRoots.contains(node.id),
-      !skipReusedPayloads || lastEmittedCachedSubtreeRoots.contains(node.id),
+      lastEmittedCachedSubtreeRoots.contains(node.id),
       let cached = collectSubtreeCache[node.id]
     else {
       return nil
@@ -279,29 +323,32 @@ extension AppSession {
     hitSubtreeRoots.insert(node.id)
     for hiddenID in cached.hiddenCustomNodeIDs {
       hiddenCustomNodeIDs.insert(hiddenID)
-      lastRects.removeValue(forKey: hiddenID)
-    }
-    if !skipReusedPayloads {
-      builder.targets.append(contentsOf: cached.targets)
-      builder.nodes.append(contentsOf: cached.nodes)
-      builder.hitEntries.append(contentsOf: cached.hitEntries)
     }
     return cached.rootVisible
   }
 
   internal func enterCollectFrame(
-    node: NodeDescriptor,
+    node rawNode: NodeDescriptor,
     parentID: NodeID?,
     context: SubtreeCollectContext,
     isMaskChild: Bool,
     scale: Float,
     allowCache: Bool,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?,
     recordingRootIndex: inout Int?,
     stackCount: Int,
     emittedNodeIDs: inout Set<NodeID>,
     directVisibleIDs: inout Set<NodeID>,
     into builder: inout CommitBuilderState
   ) -> CollectFrame? {
+    let node: NodeDescriptor =
+      if rawNode.cacheToken != 0 && rawNode.children.isEmpty && rawNode.maskDescriptor.isEmpty,
+        let expanded = expandSkippedSubtree?(rawNode.id, rawNode.cacheToken)
+      {
+        expanded
+      } else {
+        rawNode
+      }
     guard emittedNodeIDs.insert(node.id).inserted else {
       return nil
     }
@@ -312,15 +359,10 @@ extension AppSession {
     let absRect = isHidden ? LayoutRect.zero : layoutStore.absoluteLayout(of: layoutID)
     if isHiddenByCustom {
       hiddenCustomNodeIDs.insert(node.id)
-      lastRects.removeValue(forKey: node.id)
-    } else {
-      lastRects[node.id] = absRect
     }
     let isRecordingRoot =
       !isHiddenByCustom && allowCache && recordingRootIndex == nil && node.cacheToken != 0
-    let targetsStart = builder.targets.count
     let nodesStart = builder.nodes.count
-    let hitsStart = builder.hitEntries.count
     let imagesStart = builder.imageRecords.count
     let startAtlasEvictions = textSystem.atlas.evictionCount
     let recordKey: CollectSubtreeCacheKey? =
@@ -351,15 +393,12 @@ extension AppSession {
       node: node, layoutID: layoutID, absRect: absRect, isHidden: isHidden,
       isHiddenByCustom: isHiddenByCustom,
       isMaskChild: isMaskChild, payloadIndex: payloadIndex, childContext: resolved.childContext,
-      isRecordingRoot: isRecordingRoot, targetsStart: targetsStart, nodesStart: nodesStart,
-      hitsStart: hitsStart, imagesStart: imagesStart, startAtlasEvictions: startAtlasEvictions,
+      isRecordingRoot: isRecordingRoot, nodesStart: nodesStart,
+      imagesStart: imagesStart, startAtlasEvictions: startAtlasEvictions,
       recordKey: recordKey
     )
     frame.hasLiveOffsetOrOpacity =
-      (node.visual.liveOffset != nil || node.visual.liveOpacity != nil
-        || node.visual.liveScale != nil || node.visual.liveRotation != nil
-        || node.visual.liveCornerRadii != nil || node.visual.liveBlur != nil
-        || node.visual.effectSpec != nil
+      (node.visual.hasLiveOrEffectBindings
         || !node.loopSpecs.isEmpty || node.textContentTransition != .none
         || resolvedMatchedFollowerOffsets[node.id] != nil)
     return frame
@@ -432,15 +471,16 @@ extension AppSession {
       hiddenCustomEpoch: hiddenCustomEpoch,
       matchedGeometryEpoch: matchedGeometryEpoch
     )
-    let sliceNodes = Array(builder.nodes[finished.nodesStart...])
+    var visibleIDs: [NodeID] = []
+    visibleIDs.reserveCapacity(builder.nodes.count - finished.nodesStart)
+    for idx in finished.nodesStart..<builder.nodes.count {
+      visibleIDs.append(builder.nodes[idx].nodeID)
+    }
     let entry = CollectSubtreeCacheEntry(
       key: storedKey,
       rootVisible: finished.node.style.display != .none,
-      visibleNodeIDs: sliceNodes.map(\.nodeID),
-      hiddenCustomNodeIDs: finished.recordedHiddenCustomNodeIDs,
-      targets: Array(builder.targets[finished.targetsStart...]),
-      nodes: sliceNodes,
-      hitEntries: Array(builder.hitEntries[finished.hitsStart...])
+      visibleNodeIDs: visibleIDs,
+      hiddenCustomNodeIDs: finished.recordedHiddenCustomNodeIDs
     )
     collectSubtreeCache[finished.node.id] = entry
     recordedSubtreeEntries[finished.node.id] = entry

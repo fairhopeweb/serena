@@ -16,7 +16,8 @@ extension AppSession {
     lowerMs: Double? = nil,
     commitExitAnimation: MotionAnimationSpec? = nil,
     commitCompletionTokens: [UInt64] = [],
-    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink] = [:]
+    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink] = [:],
+    isScrollRemount: Bool = false
   ) -> SceneCommit {
     lastPipelineAppliedCommitID = 0
     return buildCommitInternal(
@@ -30,7 +31,8 @@ extension AppSession {
       commitExitAnimation: commitExitAnimation,
       commitCompletionTokens: commitCompletionTokens,
       matchedGeometryLinks: matchedGeometryLinks,
-      allowIncrementalDelta: false
+      allowIncrementalDelta: false,
+      isScrollRemount: isScrollRemount
     )
   }
 
@@ -46,7 +48,9 @@ extension AppSession {
     lowerMs: Double? = nil,
     commitExitAnimation: MotionAnimationSpec? = nil,
     commitCompletionTokens: [UInt64] = [],
-    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink] = [:]
+    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink] = [:],
+    isScrollRemount: Bool = false,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil
   ) -> SceneCommit {
     buildCommitInternal(
       root: root,
@@ -59,7 +63,9 @@ extension AppSession {
       commitExitAnimation: commitExitAnimation,
       commitCompletionTokens: commitCompletionTokens,
       matchedGeometryLinks: matchedGeometryLinks,
-      allowIncrementalDelta: true
+      allowIncrementalDelta: true,
+      isScrollRemount: isScrollRemount,
+      expandSkippedSubtree: expandSkippedSubtree
     )
   }
 
@@ -78,7 +84,9 @@ extension AppSession {
     commitExitAnimation: MotionAnimationSpec?,
     commitCompletionTokens: [UInt64],
     matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink],
-    allowIncrementalDelta: Bool
+    allowIncrementalDelta: Bool,
+    isScrollRemount: Bool = false,
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)? = nil
   ) -> SceneCommit {
     let isFirstCommit = commitCount == 0
     let previousCommitID = commitCount
@@ -92,31 +100,19 @@ extension AppSession {
     let shouldAnimateInsertions = animateInsertions ?? !isFirstCommit
     let resolvedLowerMs = lowerMs.map(FrameProfileSample.sanitizeDuration) ?? pendingLowerMs
     pendingLowerMs = 0.0
-    let layoutStart = FrameProfilerClock.now()
-    let reconcile = reconcileCommitTree(root, commitID: commitID)
-    textSystem.atlas.beginFrame()
-    let prevMatchedEpoch = matchedGeometryEpoch
-    if let rootLayoutID = reconcile.rootLayoutID {
-      computeCommitLayout(rootLayoutID: rootLayoutID, viewport: safeViewport)
-      resolveMatchedGeometryFollowers(
-        rootLayoutID: rootLayoutID,
-        viewport: safeViewport,
-        links: matchedGeometryLinks,
-        reusedSubtreeRoots: reconcile.reusedSubtreeRoots
-      )
-    } else {
-      if !resolvedMatchedFollowerOffsets.isEmpty || !matchedFollowerOriginalSizes.isEmpty {
-        resolvedMatchedFollowerOffsets.removeAll(keepingCapacity: true)
-        matchedFollowerOriginalSizes.removeAll(keepingCapacity: true)
-        matchedGeometryEpoch &+= 1
-      }
-    }
-    let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
-    let matchedChanged = matchedGeometryEpoch != prevMatchedEpoch
+    let (reconcile, layoutMs, matchedChanged) = runReconcileAndLayoutPass(
+      root: root,
+      commitID: commitID,
+      viewport: safeViewport,
+      matchedGeometryLinks: matchedGeometryLinks,
+      expandSkippedSubtree: expandSkippedSubtree
+    )
     let canDelta =
       allowIncrementalDelta && !isFirstCommit && lastPipelineAppliedCommitID == previousCommitID
       && !reconcile.hadDuplicateNodeIDs && !reconcile.reusedSubtreeRoots.isEmpty
       && matchedGeometryLinks.isEmpty && !matchedChanged
+    let effectiveScrollRemount =
+      isScrollRemount && !isFirstCommit && matchedGeometryLinks.isEmpty && !matchedChanged
     let context = LastCommitContext(
       timestamp: safeTimestamp,
       viewport: safeViewport,
@@ -130,7 +126,7 @@ extension AppSession {
       commitExitAnimation: commitExitAnimation,
       commitCompletionTokens: commitCompletionTokens
     )
-    lastCommittedRoot = root
+    lastRootMeta = (id: root.id, role: root.role, style: root.style)
     lastCommitContext = context
     cachedSnapshot = nil
     return assembleSceneCommit(
@@ -139,23 +135,57 @@ extension AppSession {
       previousCommitID: previousCommitID,
       context: context,
       skipReusedPayloads: canDelta,
-      forceFullAtlasSnapshot: false
+      isScrollRemount: effectiveScrollRemount,
+      forceFullAtlasSnapshot: false,
+      expandSkippedSubtree: expandSkippedSubtree
     )
   }
 
-  /// Re-emits a full, self-contained `SceneCommit` from the already-reconciled `lastCommittedRoot`
-  /// with full glyph and image atlas snapshots, without re-running reconciliation or clobbering
-  /// `lastLifecycleDiff`. Used when `RenderPipeline.applyIfMatchingBase(_:)` rejects a delta.
-  package func buildFullResyncCommit() -> SceneCommit {
+  private func runReconcileAndLayoutPass(
+    root: NodeDescriptor,
+    commitID: UInt64,
+    viewport: SIMD2<Float>,
+    matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink],
+    expandSkippedSubtree: ((NodeID, UInt64) -> NodeDescriptor?)?
+  ) -> (reconcile: ReconcileOutcome, layoutMs: Double, matchedChanged: Bool) {
+    let layoutStart = FrameProfilerClock.now()
+    let reconcile = reconcileCommitTree(
+      root, commitID: commitID, expandSkippedSubtree: expandSkippedSubtree
+    )
+    textSystem.atlas.beginFrame()
+    let prevMatchedEpoch = matchedGeometryEpoch
+    if let rootLayoutID = reconcile.rootLayoutID {
+      computeCommitLayout(rootLayoutID: rootLayoutID, viewport: viewport)
+      resolveMatchedGeometryFollowers(
+        rootLayoutID: rootLayoutID,
+        viewport: viewport,
+        links: matchedGeometryLinks,
+        reusedSubtreeRoots: reconcile.reusedSubtreeRoots
+      )
+    } else if !resolvedMatchedFollowerOffsets.isEmpty || !matchedFollowerOriginalSizes.isEmpty {
+      resolvedMatchedFollowerOffsets.removeAll(keepingCapacity: true)
+      matchedFollowerOriginalSizes.removeAll(keepingCapacity: true)
+      matchedGeometryEpoch &+= 1
+    }
+    let layoutMs = FrameProfilerClock.elapsedMs(since: layoutStart)
+    return (reconcile, layoutMs, matchedGeometryEpoch != prevMatchedEpoch)
+  }
+
+  /// Re-emits a full, self-contained `SceneCommit` from `root` with full glyph and image atlas
+  /// snapshots, without re-running reconciliation or clobbering `lastLifecycleDiff`. Used when
+  /// `RenderPipeline.applyIfMatchingBase(_:)` rejects an incremental delta.
+  package func buildFullResyncCommit(root: NodeDescriptor) -> SceneCommit {
     lastPipelineAppliedCommitID = 0
     commitCount &+= 1
     let commitID = commitCount
     for rootID in activeReconcileSubtreeRoots {
       retainedReconcileSubtrees[rootID]?.lastCommitID = commitID
     }
-    guard let root = lastCommittedRoot, let context = lastCommitContext else {
+    guard let context = lastCommitContext else {
+      lastCommitKind = .full
       return SceneCommit(
         commitID: commitID,
+        kind: .full,
         timestamp: lastCommitTimestamp,
         viewport: SIMD2(1, 1),
         scale: 1.0,
@@ -176,6 +206,7 @@ extension AppSession {
       previousCommitID: 0,
       context: context,
       skipReusedPayloads: false,
+      isScrollRemount: false,
       forceFullAtlasSnapshot: true
     )
   }

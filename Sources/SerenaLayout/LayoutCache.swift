@@ -45,13 +45,16 @@ internal struct SolveInput: BitwiseCopyable, Sendable {
   internal var isRoot: Bool
 }
 
+/// 4-byte aligned solve outcome (`28` bytes) avoiding 8-byte SIMD padding overhead inside caches.
 internal struct SolveResult: BitwiseCopyable, Sendable {
   private static let flagClamped: UInt8 = 1 << 0
   private static let flagAspectRatio: UInt8 = 1 << 1
   private static let flagLeafMeasured: UInt8 = 1 << 2
 
-  internal var size: SIMD2<Float>
-  internal var intrinsicSize: SIMD2<Float>
+  internal var sizeX: Float
+  internal var sizeY: Float
+  internal var intrinsicWidth: Float
+  internal var intrinsicHeight: Float
   internal var rawFirstBaseline: Float
   internal var rawLastBaseline: Float
   internal var flags: UInt8
@@ -65,8 +68,10 @@ internal struct SolveResult: BitwiseCopyable, Sendable {
     firstBaseline: Float? = nil,
     lastBaseline: Float? = nil
   ) {
-    self.size = size
-    self.intrinsicSize = intrinsicSize
+    self.sizeX = size.x
+    self.sizeY = size.y
+    self.intrinsicWidth = intrinsicSize.x
+    self.intrinsicHeight = intrinsicSize.y
     self.rawFirstBaseline = (firstBaseline?.isFinite == true) ? (firstBaseline ?? .nan) : .nan
     self.rawLastBaseline = (lastBaseline?.isFinite == true) ? (lastBaseline ?? .nan) : .nan
     var bits: UInt8 = 0
@@ -74,6 +79,40 @@ internal struct SolveResult: BitwiseCopyable, Sendable {
     if aspectRatioApplied { bits |= Self.flagAspectRatio }
     if leafMeasured { bits |= Self.flagLeafMeasured }
     self.flags = bits
+  }
+
+  internal init(
+    sizeX: Float,
+    sizeY: Float,
+    intrinsicWidth: Float,
+    intrinsicHeight: Float,
+    rawFirstBaseline: Float,
+    rawLastBaseline: Float,
+    flags: UInt8
+  ) {
+    self.sizeX = sizeX
+    self.sizeY = sizeY
+    self.intrinsicWidth = intrinsicWidth
+    self.intrinsicHeight = intrinsicHeight
+    self.rawFirstBaseline = rawFirstBaseline
+    self.rawLastBaseline = rawLastBaseline
+    self.flags = flags
+  }
+
+  internal var size: SIMD2<Float> {
+    get { SIMD2(sizeX, sizeY) }
+    set {
+      sizeX = newValue.x
+      sizeY = newValue.y
+    }
+  }
+
+  internal var intrinsicSize: SIMD2<Float> {
+    get { SIMD2(intrinsicWidth, intrinsicHeight) }
+    set {
+      intrinsicWidth = newValue.x
+      intrinsicHeight = newValue.y
+    }
   }
 
   internal var clampedByMinMax: Bool {
@@ -107,6 +146,7 @@ internal struct SolveResult: BitwiseCopyable, Sendable {
   }
 }
 
+/// Compact 52-byte (`align == 4`) cached solve entry packing `meta` and `resultFlags` together.
 internal struct CacheEntry: BitwiseCopyable, Sendable {
   private static let bitValid: UInt8 = 1 << 0
   private static let bitIsRoot: UInt8 = 1 << 1
@@ -123,8 +163,14 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
   internal var availableHeight: Float
   internal var parentInnerWidth: Float
   internal var parentInnerHeight: Float
-  internal var result: SolveResult
+  internal var resultSizeX: Float
+  internal var resultSizeY: Float
+  internal var resultIntrinsicW: Float
+  internal var resultIntrinsicH: Float
+  internal var resultFirstBaseline: Float
+  internal var resultLastBaseline: Float
   internal var meta: UInt8
+  internal var resultFlags: UInt8
 
   internal var valid: Bool {
     get { (meta & Self.bitValid) != 0 }
@@ -137,6 +183,18 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
     }
   }
 
+  internal var result: SolveResult {
+    SolveResult(
+      sizeX: resultSizeX,
+      sizeY: resultSizeY,
+      intrinsicWidth: resultIntrinsicW,
+      intrinsicHeight: resultIntrinsicH,
+      rawFirstBaseline: resultFirstBaseline,
+      rawLastBaseline: resultLastBaseline,
+      flags: resultFlags
+    )
+  }
+
   internal static var empty: CacheEntry {
     CacheEntry(
       knownWidth: .nan,
@@ -145,8 +203,29 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
       availableHeight: .nan,
       parentInnerWidth: .nan,
       parentInnerHeight: .nan,
-      result: .zero,
-      meta: 0
+      resultSizeX: 0,
+      resultSizeY: 0,
+      resultIntrinsicW: 0,
+      resultIntrinsicH: 0,
+      resultFirstBaseline: .nan,
+      resultLastBaseline: .nan,
+      meta: 0,
+      resultFlags: 0
+    )
+  }
+
+  internal func reconstructedInput(runMode: RunMode) -> SolveInput {
+    let wTag = (meta >> Self.availWShift) & Self.tagMask
+    let hTag = (meta >> Self.availHShift) & Self.tagMask
+    return SolveInput(
+      knownWidth: knownWidth.isNaN ? nil : knownWidth,
+      knownHeight: knownHeight.isNaN ? nil : knownHeight,
+      availableWidth: Self.decodeAvailable(tag: wTag, value: availableWidth),
+      availableHeight: Self.decodeAvailable(tag: hTag, value: availableHeight),
+      parentInnerWidth: parentInnerWidth.isNaN ? nil : parentInnerWidth,
+      parentInnerHeight: parentInnerHeight.isNaN ? nil : parentInnerHeight,
+      runMode: runMode,
+      isRoot: (meta & Self.bitIsRoot) != 0
     )
   }
 
@@ -210,7 +289,13 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
     availableHeight = hVal
     parentInnerWidth = input.parentInnerWidth ?? .nan
     parentInnerHeight = input.parentInnerHeight ?? .nan
-    self.result = result
+    resultSizeX = result.sizeX
+    resultSizeY = result.sizeY
+    resultIntrinsicW = result.intrinsicWidth
+    resultIntrinsicH = result.intrinsicHeight
+    resultFirstBaseline = result.rawFirstBaseline
+    resultLastBaseline = result.rawLastBaseline
+    resultFlags = result.flags
     meta =
       Self.bitValid
       | (input.isRoot ? Self.bitIsRoot : 0)
@@ -226,6 +311,17 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
       return (tagMinContent, .nan)
     case .maxContent:
       return (tagMaxContent, .nan)
+    }
+  }
+
+  private static func decodeAvailable(tag: UInt8, value: Float) -> AvailableSpace {
+    switch tag {
+    case tagMinContent:
+      return .minContent
+    case tagMaxContent:
+      return .maxContent
+    default:
+      return value.isFinite ? .definite(max(0, value)) : .maxContent
     }
   }
 
@@ -279,20 +375,36 @@ internal struct CacheEntry: BitwiseCopyable, Sendable {
   }
 }
 
-/// 9-slot Second-Chance Clock Cache backed by Swift 6.4 `InlineArray<9, CacheEntry>` with zero
-/// heap allocations and full `BitwiseCopyable` layout.
+/// Overflow storage holding slots `2..<9` of a node's 9-slot Second-Chance Clock Cache, allocated
+/// lazily only when a node receives more than 2 distinct `computeSize` probes.
+internal struct MeasureCacheOverflow: BitwiseCopyable, Sendable {
+  internal static let slotCount = 7
+
+  internal var entries: InlineArray<7, CacheEntry>
+
+  internal static var empty: Self {
+    Self(entries: InlineArray(repeating: .empty))
+  }
+}
+
+/// Compact 2-tier 9-slot Second-Chance Clock Cache storing the first 2 probe slots inline
+/// (`112` bytes) and spilling slots `2..<9` into a lazy `MeasureCacheOverflow` arena only when
+/// needed.
 internal struct MeasureCache: BitwiseCopyable, Sendable {
+  internal static let inlineCapacity = 2
   internal static let capacity = 9
   private static let fullMask: UInt16 = (UInt16(1) << 9) &- 1
 
-  internal var entries: InlineArray<9, CacheEntry>
+  internal var inlineEntries: InlineArray<2, CacheEntry>
+  internal var overflowIndex: UInt32
   internal var validMask: UInt16
   internal var referencedMask: UInt16
   internal var clockHand: UInt8
 
   internal static var empty: Self {
     Self(
-      entries: InlineArray(repeating: .empty),
+      inlineEntries: InlineArray(repeating: .empty),
+      overflowIndex: LayoutStore.noIndex,
       validMask: 0,
       referencedMask: 0,
       clockHand: 0
@@ -301,16 +413,30 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
 
   internal mutating func lookup(
     _ input: borrowing SolveInput,
-    styleFlags: StyleCacheFlags
+    styleFlags: StyleCacheFlags,
+    overflows: borrowing UniqueArray<MeasureCacheOverflow>
   ) -> SolveResult? {
     var mask = validMask
     guard mask != 0 else { return nil }
     while mask != 0 {
       let i = mask.trailingZeroBitCount
       mask &= mask &- 1
-      if entries[i].matches(input, styleFlags: styleFlags) {
+      let matched: Bool
+      let result: SolveResult
+      if i < Self.inlineCapacity {
+        matched = inlineEntries[i].matches(input, styleFlags: styleFlags)
+        result = inlineEntries[i].result
+      } else if overflowIndex != LayoutStore.noIndex {
+        let entry = overflows[Int(overflowIndex)].entries[i - Self.inlineCapacity]
+        matched = entry.matches(input, styleFlags: styleFlags)
+        result = entry.result
+      } else {
+        matched = false
+        result = .zero
+      }
+      if matched {
         referencedMask |= UInt16(1) << i
-        return entries[i].result
+        return result
       }
     }
     return nil
@@ -319,7 +445,9 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
   internal mutating func store(
     input: borrowing SolveInput,
     styleFlags: StyleCacheFlags,
-    result: SolveResult
+    result: SolveResult,
+    overflows: inout UniqueArray<MeasureCacheOverflow>,
+    freeOverflows: inout UniqueArray<UInt32>
   ) {
     guard CacheEntry.areInputsCacheable(input) else {
       return
@@ -328,8 +456,11 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
     while mask != 0 {
       let i = mask.trailingZeroBitCount
       mask &= mask &- 1
-      if entries[i].matches(input, styleFlags: styleFlags) {
-        entries[i].store(input: input, result: result)
+      if matchesEntry(at: i, input: input, styleFlags: styleFlags, overflows: overflows) {
+        writeEntry(
+          at: i, input: input, result: result,
+          overflows: &overflows, freeOverflows: &freeOverflows
+        )
         referencedMask |= UInt16(1) << i
         return
       }
@@ -337,7 +468,10 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
     if validMask != Self.fullMask {
       let slot = (~validMask & Self.fullMask).trailingZeroBitCount
       let bit = UInt16(1) << slot
-      entries[slot].store(input: input, result: result)
+      writeEntry(
+        at: slot, input: input, result: result,
+        overflows: &overflows, freeOverflows: &freeOverflows
+      )
       validMask |= bit
       referencedMask &= ~bit
       return
@@ -346,7 +480,10 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
     for _ in 0..<(Self.capacity * 2) {
       let bit = UInt16(1) << hand
       if (referencedMask & bit) == 0 {
-        entries[hand].store(input: input, result: result)
+        writeEntry(
+          at: hand, input: input, result: result,
+          overflows: &overflows, freeOverflows: &freeOverflows
+        )
         clockHand = UInt8((hand + 1) % Self.capacity)
         return
       }
@@ -354,7 +491,10 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
       hand = (hand + 1) % Self.capacity
     }
     let bit = UInt16(1) << hand
-    entries[hand].store(input: input, result: result)
+    writeEntry(
+      at: hand, input: input, result: result,
+      overflows: &overflows, freeOverflows: &freeOverflows
+    )
     referencedMask &= ~bit
     clockHand = UInt8((hand + 1) % Self.capacity)
   }
@@ -363,5 +503,47 @@ internal struct MeasureCache: BitwiseCopyable, Sendable {
     validMask = 0
     referencedMask = 0
     clockHand = 0
+  }
+
+  private func matchesEntry(
+    at index: Int,
+    input: borrowing SolveInput,
+    styleFlags: StyleCacheFlags,
+    overflows: borrowing UniqueArray<MeasureCacheOverflow>
+  ) -> Bool {
+    if index < Self.inlineCapacity {
+      return inlineEntries[index].matches(input, styleFlags: styleFlags)
+    }
+    guard overflowIndex != LayoutStore.noIndex else { return false }
+    return overflows[Int(overflowIndex)].entries[index - Self.inlineCapacity].matches(
+      input, styleFlags: styleFlags
+    )
+  }
+
+  private mutating func writeEntry(
+    at index: Int,
+    input: borrowing SolveInput,
+    result: SolveResult,
+    overflows: inout UniqueArray<MeasureCacheOverflow>,
+    freeOverflows: inout UniqueArray<UInt32>
+  ) {
+    if index < Self.inlineCapacity {
+      inlineEntries[index].store(input: input, result: result)
+      return
+    }
+    let ovIdx: Int
+    if overflowIndex != LayoutStore.noIndex {
+      ovIdx = Int(overflowIndex)
+    } else if let reused = freeOverflows.popLast() {
+      overflowIndex = reused
+      ovIdx = Int(reused)
+      overflows[ovIdx] = .empty
+    } else {
+      let next = UInt32(overflows.count)
+      overflows.append(.empty)
+      overflowIndex = next
+      ovIdx = Int(next)
+    }
+    overflows[ovIdx].entries[index - Self.inlineCapacity].store(input: input, result: result)
   }
 }

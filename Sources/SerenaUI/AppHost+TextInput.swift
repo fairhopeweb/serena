@@ -4,10 +4,17 @@ import SerenaHost
 import SerenaRuntime
 
 extension SerenaAppHost {
-  internal func cancelActiveIMEIfNeeded(for semanticID: SemanticNodeID?) {
+  internal func cancelActiveIMEIfNeeded(
+    for semanticID: SemanticNodeID?,
+    offscreenFallback: OffscreenFocusRecord? = nil
+  ) {
     guard let semanticID else { return }
     let nodeID = NodeID(semanticID.rawValue)
-    guard let binding = actionsByNodeID[nodeID]?.textEditBinding else { return }
+    let fallback = offscreenFallback ?? offscreenFocus
+    let binding =
+      actionsByNodeID[nodeID]?.textEditBinding
+      ?? (fallback?.nodeID == semanticID ? fallback?.action?.textEditBinding : nil)
+    guard let binding else { return }
     mutateTextEdit(binding: binding, nodeID: nodeID, notifyOnChange: false) { edit in
       if edit.isComposing {
         _ = edit.cancelComposition()
@@ -28,26 +35,15 @@ extension SerenaAppHost {
     }
 
     guard let focusedSemID = focusState.focusedNodeID else {
-      if handleReadOnlySelectionKey(key) { return }
-      if dispatchKeyboardShortcutIfMatched(key) { return }
-      if key.code == .escape {
-        if dispatchEscapeToActivePresentation() { return }
-        if focusState.activeScopeID != nil {
-          stepFocus(.exitModal)
-        }
-      }
+      handleFallbackKeyWithoutFocusedControl(key)
       return
     }
 
     guard isEffectivelyInteractive(focusedSemID) else {
-      if handleReadOnlySelectionKey(key) { return }
-      if dispatchKeyboardShortcutIfMatched(key) { return }
-      if key.code == .escape {
-        if dispatchEscapeToActivePresentation() { return }
-        if focusState.activeScopeID != nil {
-          stepFocus(.exitModal)
-        }
+      if routeOffscreenFocusedKeyIfNeeded(key, focusedSemID: focusedSemID, at: timestamp) {
+        return
       }
+      handleFallbackKeyWithoutFocusedControl(key)
       return
     }
 
@@ -93,6 +89,17 @@ extension SerenaAppHost {
     }
   }
 
+  private func handleFallbackKeyWithoutFocusedControl(_ key: KeyEvent) {
+    if handleReadOnlySelectionKey(key) { return }
+    if dispatchKeyboardShortcutIfMatched(key) { return }
+    if key.code == .escape {
+      if dispatchEscapeToActivePresentation() { return }
+      if focusState.activeScopeID != nil {
+        stepFocus(.exitModal)
+      }
+    }
+  }
+
   private func dispatchKeyDownToFocusedAncestors(_ key: KeyEvent) -> Bool {
     guard let focusedSemID = focusState.focusedNodeID,
       isEffectivelyInteractive(focusedSemID)
@@ -124,9 +131,11 @@ extension SerenaAppHost {
   }
 
   internal func handleIME(_ ime: IMEHostEvent, at timestamp: Double) {
-    guard let focusedSemID = focusState.focusedNodeID,
-      isEffectivelyInteractive(focusedSemID)
-    else {
+    guard let focusedSemID = focusState.focusedNodeID else {
+      return
+    }
+    guard isEffectivelyInteractive(focusedSemID) else {
+      _ = routeOffscreenFocusedIMEIfNeeded(ime, focusedSemID: focusedSemID, at: timestamp)
       return
     }
     let nodeID = NodeID(focusedSemID.rawValue)
@@ -166,7 +175,7 @@ extension SerenaAppHost {
     }
   }
 
-  private func routeTextFieldKey(
+  internal func routeTextFieldKey(
     _ key: KeyEvent,
     fieldBinding: TextFieldBinding,
     nodeID: NodeID,

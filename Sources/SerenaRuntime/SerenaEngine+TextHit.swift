@@ -24,7 +24,7 @@ extension AppSession {
     in containerID: NodeID
   ) {
     guard let session = activeLayoutSession,
-      let childNodeID = session.nodeIDByLayoutID[childLayoutID]
+      let childNodeID = session.nodeID(forLayoutID: childLayoutID)
     else {
       return
     }
@@ -118,7 +118,12 @@ extension AppSession {
   /// Returns the committed text string retained for `nodeID`, or `nil` when `nodeID` is not a
   /// committed text node.
   public func committedText(for nodeID: NodeID) -> String? {
-    previousTextByNodeID[nodeID]?.text
+    retainedTextSpec(for: nodeID)?.text
+  }
+
+  internal func retainedTextSpec(for nodeID: NodeID) -> CachedTextSpec? {
+    guard let layoutID = layoutIDByNodeID[nodeID] else { return nil }
+    return textByLayoutID[layoutID]
   }
 
   /// Returns the absolute top-left origin of `nodeID`'s inner text content box in logical points
@@ -193,7 +198,7 @@ extension AppSession {
   /// Returns the UTF-8 byte range of the word at `byteOffset` in `nodeID`'s retained text, or
   /// `nil` when `nodeID` is not a committed text node.
   public func textWordRange(nodeID: NodeID, byteOffset: Int) -> Range<Int>? {
-    guard let spec = previousTextByNodeID[nodeID] else {
+    guard let spec = retainedTextSpec(for: nodeID) else {
       return nil
     }
     return TextLayout.wordRange(atByteOffset: byteOffset, in: spec.text)
@@ -202,7 +207,7 @@ extension AppSession {
   private func resolvedTextLayout(
     for nodeID: NodeID
   ) -> (spec: CachedTextSpec, layout: TextLayout, defaultLineHeight: Float)? {
-    guard let spec = previousTextByNodeID[nodeID] else {
+    guard let spec = retainedTextSpec(for: nodeID) else {
       return nil
     }
     let rect = lastLayoutRect(for: nodeID) ?? .zero

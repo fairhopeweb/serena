@@ -301,7 +301,6 @@ public struct MaskLayerView<Content: View, Mask: View>: PrimitiveView, ViewLower
       provenance: provenance,
       children: fgChildren
     )
-    node.descriptor.maskDescriptor = [alignedMask.descriptor]
     node.maskNodes = [alignedMask]
     return [node]
   }

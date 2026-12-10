@@ -368,7 +368,8 @@ extension LoweringSession {
 
   internal mutating func retainTextFieldController(
     at statePath: StructuralPath,
-    externalText: String
+    externalText: String,
+    nodeID: NodeID? = nil
   ) -> TextFieldController {
     if !isCommit {
       if let existing = cache.viewStateStore.existingEntry(
@@ -381,6 +382,9 @@ extension LoweringSession {
       return TextFieldController(text: externalText)
     }
     visitedStatePaths.insert(statePath)
+    if let nodeID {
+      cache.textFieldStatePathsByNodeID[nodeID] = statePath
+    }
     if !collectedStatePathsStack.isEmpty {
       collectedStatePathsStack[collectedStatePathsStack.count - 1].append(statePath)
     }

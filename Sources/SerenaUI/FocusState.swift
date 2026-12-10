@@ -395,7 +395,9 @@ extension View {
 }
 
 extension SerenaAppHost {
-  internal func reconcileFocusBindingsAfterCommit() {
+  internal func reconcileFocusBindingsAfterCommit(
+    preservedStoreIDs: Set<ObjectIdentifier> = []
+  ) {
     var liveStoresByID: [ObjectIdentifier: any AnyFocusBindingStore] = [:]
     var processedPending: Set<ObjectIdentifier> = []
     for entry in orderedFocusRegistrations {
@@ -411,9 +413,20 @@ extension SerenaAppHost {
       applyPendingProgrammaticFocus(for: storeID)
       store.markProgrammaticWriteSynced()
     }
-    syncFocusStoresFromHostFocus()
+    if let existingOffscreen = offscreenFocus,
+      focusState.focusedNodeID != existingOffscreen.nodeID
+    {
+      offscreenFocus = nil
+    }
+    let effectivePreserved: Set<ObjectIdentifier> =
+      offscreenFocus != nil ? preservedStoreIDs : []
+    syncFocusStoresFromHostFocus(preservedStoreIDs: effectivePreserved)
 
     for (priorID, priorStore) in previousFocusStoresByID where liveStoresByID[priorID] == nil {
+      if effectivePreserved.contains(priorID) {
+        liveStoresByID[priorID] = priorStore
+        continue
+      }
       priorStore.syncUnfocusedFromHost()
       priorStore.markProgrammaticWriteSynced()
     }
@@ -431,24 +444,34 @@ extension SerenaAppHost {
       )
       return
     }
-    if let focused = focusState.focusedNodeID,
-      let regs = focusRegistrationsByNodeID[NodeID(focused.rawValue)],
-      regs.contains(where: { $0.storeID == storeID })
-    {
-      _ = FocusStateMachine.step(
-        state: &focusState,
-        sequence: &focusSequence,
-        event: .blur
-      )
+    if let focused = focusState.focusedNodeID {
+      let matchesMounted =
+        focusRegistrationsByNodeID[NodeID(focused.rawValue)]?.contains(
+          where: { $0.storeID == storeID }
+        ) ?? false
+      let matchesOffscreen =
+        offscreenFocus?.nodeID == focused && offscreenFocus?.storeIDs.contains(storeID) == true
+      if matchesMounted || matchesOffscreen {
+        _ = FocusStateMachine.step(
+          state: &focusState,
+          sequence: &focusSequence,
+          event: .blur
+        )
+      }
     }
   }
 
-  internal func syncFocusStoresFromHostFocus() {
+  internal func syncFocusStoresFromHostFocus(
+    preservedStoreIDs: Set<ObjectIdentifier> = []
+  ) {
     let focusedNodeID = focusState.focusedNodeID.map { NodeID($0.rawValue) }
     var syncedStores: Set<ObjectIdentifier> = []
     for entry in orderedFocusRegistrations {
       let storeID = entry.registration.storeID
       guard syncedStores.insert(storeID).inserted else {
+        continue
+      }
+      if preservedStoreIDs.contains(storeID) {
         continue
       }
       if let focusedNodeID,
@@ -459,6 +482,12 @@ extension SerenaAppHost {
       } else {
         entry.registration.store.syncUnfocusedFromHost()
       }
+    }
+    for (storeID, store) in previousFocusStoresByID where !syncedStores.contains(storeID) {
+      if preservedStoreIDs.contains(storeID) {
+        continue
+      }
+      store.syncUnfocusedFromHost()
     }
   }
 }

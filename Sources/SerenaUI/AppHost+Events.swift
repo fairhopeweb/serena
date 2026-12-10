@@ -228,6 +228,8 @@ extension SerenaAppHost {
   }
 
   internal func stepFocus(_ event: FocusEvent) {
+    let savedOffscreen = offscreenFocus
+    clearOffscreenFocusState()
     if semanticTreeNeedsRebuild {
       materializeSemanticTree()
     }
@@ -237,7 +239,7 @@ extension SerenaAppHost {
     if focusState.focusedNodeID != priorFocus {
       syncFocusStoresFromHostFocus()
       clearTextSelectionDragIfFocusLost()
-      cancelActiveIMEIfNeeded(for: priorFocus)
+      cancelActiveIMEIfNeeded(for: priorFocus, offscreenFallback: savedOffscreen)
       subtreeCache.tracker.markRootDirty()
     }
   }

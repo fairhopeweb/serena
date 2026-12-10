@@ -122,6 +122,7 @@ internal struct LoweredRootResult {
   internal let coordinateSpaces: [CoordinateSpace: NodeID]
   internal let animationCompletions: [(token: UInt64, callback: @AppActor () -> Void)]
   internal let activeKeyframes: [any KeyframeDriverHandle]
+  internal let protectedPathWasVisited: Bool
 }
 
 // MARK: - LoweringSession & SerenaAppHost Integration

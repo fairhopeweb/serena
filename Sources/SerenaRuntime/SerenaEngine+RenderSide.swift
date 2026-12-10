@@ -33,7 +33,7 @@ public final class RenderPipeline {
   internal var backend: SerenaGPUBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var motionTrace: MotionTrace
-  internal var payloadsByID: [NodeID: PresentedNodePayload] = [:]
+  internal var payloadsByID = PayloadTable()
   internal var lastPresentedByID: [NodeID: PresentedNode] = [:]
   internal var rootNodeID: NodeID?
   internal var committedNodeIDs: Set<NodeID> = []
@@ -184,19 +184,27 @@ public final class RenderPipeline {
       ? committedOrder
       : Array(committedNodeIDs).sorted { $0.rawValue < $1.rawValue }
     let previousExiting = exitingNodeIDs
-    updateCommittedPayloads(commit.nodes)
+    do {
+      let incomingNodes = commit.nodes
+      commit.nodes = []
+      updateCommittedPayloads(incomingNodes)
+    }
     committedOrderValid = true
     snapshotRemovedAndActiveNodesBeforeCommit(
       previousOrder: previousOrder, previousExiting: previousExiting
     )
 
-    motionScene.commit(
-      targets: commit.targets,
-      at: safeTimestamp,
-      animateInsertions: commit.animateInsertions,
-      exitAnimation: commit.commitExitAnimation,
-      completionTokens: commit.commitCompletionTokens
-    )
+    do {
+      let incomingTargets = commit.targets
+      commit.targets = []
+      motionScene.commit(
+        targets: incomingTargets,
+        at: safeTimestamp,
+        animateInsertions: commit.animateInsertions,
+        exitAnimation: commit.commitExitAnimation,
+        completionTokens: commit.commitCompletionTokens
+      )
+    }
     reconcileLoopAttachments(
       commit.loopAttachments,
       isIncremental: false,
@@ -206,8 +214,13 @@ public final class RenderPipeline {
     )
     _ = motionScene.drainExitedNodes()
     rebuildExitingOrder(previousOrder: previousOrder, previousExiting: previousExiting)
-    latestHitEntries = commit.hitEntries
-    hitEntriesNeedRebuild = false
+    if commit.hitEntries.isEmpty && !committedOrder.isEmpty {
+      latestHitEntries.removeAll(keepingCapacity: true)
+      hitEntriesNeedRebuild = true
+    } else {
+      latestHitEntries = commit.hitEntries
+      hitEntriesNeedRebuild = false
+    }
     return DedicatedThreadExecutor.currentThreadNumericID()
   }
 

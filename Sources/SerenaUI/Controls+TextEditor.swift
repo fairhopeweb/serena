@@ -232,7 +232,8 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       let statePath = nodePath.child(tag: 0x2A, value: 0)
       let controller = session.retainTextFieldController(
         at: statePath,
-        externalText: textBinding.wrappedValue
+        externalText: textBinding.wrappedValue,
+        nodeID: nodePath.nodeID
       )
       let current = controller.edit
       let combined: @AppActor (String) -> Void = { updated in
@@ -250,7 +251,9 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         from: attrBinding.wrappedValue
       )
       let statePath = nodePath.child(tag: 0x2A, value: 0)
-      let controller = session.retainTextFieldController(at: statePath, externalText: plain)
+      let controller = session.retainTextFieldController(
+        at: statePath, externalText: plain, nodeID: nodePath.nodeID
+      )
       let current = controller.edit
       let combined: @AppActor (String) -> Void = { updated in
         attrBinding.wrappedValue = SerenaAttributedTextCodec.applyPlainTextEdit(

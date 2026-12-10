@@ -1,24 +1,15 @@
 /// Compact, `BitwiseCopyable` style record stored directly inside `LayoutStore`'s flat arena.
 ///
-/// Field layout groups byte-sized enums, 16-bit grid indices/spans, and 4-byte floats/dimensions
-/// to minimize struct padding while keeping the hot layout solvers zero-ARC.
+/// Packs all byte-sized enums, optional alignments, dimension tags, and `aspectRatio` presence
+/// into two 32-bit bitfields alongside 4-byte-aligned floats and `EdgeInsets` (`132` bytes total)
+/// for zero-ARC, cache-dense layout solving.
 
 @frozen
 public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
-  public var display: DisplayMode
-  public var direction: FlexDirection
-  public var wrap: FlexWrap
-  public var alignItems: AlignItems
-  public var alignSelf: AlignItems?
-  public var alignContent: AlignContent
-  public var justifyContent: JustifyContent
-  public var justifyItems: AlignItems
-  public var justifySelf: AlignItems?
-  public var position: PositionType
-  public var autoMargins: AutoMarginEdges
-  public var overflowX: OverflowMode
-  public var overflowY: OverflowMode
-  public var layoutDirection: LayoutDirection
+  @usableFromInline
+  internal var packedEnums0: UInt32
+  @usableFromInline
+  internal var packedEnums1: UInt32
   public var gridColumnSpan: UInt16
   public var gridRowSpan: UInt16
   public var gridColumnStart: Int16
@@ -32,24 +23,22 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
   public var flexGrow: Float
   public var flexShrink: Float
   public var layoutPriority: Float
-  public var aspectRatio: Float?
-  public var width: Dimension
-  public var height: Dimension
-  public var minWidth: Dimension
-  public var minHeight: Dimension
-  public var maxWidth: Dimension
-  public var maxHeight: Dimension
-  public var flexBasis: Dimension
-
-  /// Main-axis gap convenience accessor.
-  @inlinable
-  public var gap: Float {
-    get { direction.isRow ? columnGap : rowGap }
-    set {
-      rowGap = newValue
-      columnGap = newValue
-    }
-  }
+  @usableFromInline
+  internal var rawAspectRatio: Float
+  @usableFromInline
+  internal var rawWidth: Float
+  @usableFromInline
+  internal var rawHeight: Float
+  @usableFromInline
+  internal var rawMinWidth: Float
+  @usableFromInline
+  internal var rawMinHeight: Float
+  @usableFromInline
+  internal var rawMaxWidth: Float
+  @usableFromInline
+  internal var rawMaxHeight: Float
+  @usableFromInline
+  internal var rawFlexBasis: Float
 
   @inlinable
   public init(
@@ -90,20 +79,25 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
     gridColumnStart: Int16 = 0,
     gridRowStart: Int16 = 0
   ) {
-    self.display = display
-    self.direction = direction
-    self.wrap = wrap
-    self.alignItems = alignItems
-    self.alignSelf = alignSelf
-    self.alignContent = alignContent
-    self.justifyContent = justifyContent
-    self.justifyItems = justifyItems
-    self.justifySelf = justifySelf
-    self.position = position
-    self.autoMargins = autoMargins
-    self.overflowX = overflowX
-    self.overflowY = overflowY
-    self.layoutDirection = layoutDirection
+    let (wTag, wVal) = Self.encodeDimension(width)
+    let (hTag, hVal) = Self.encodeDimension(height)
+    let (minWTag, minWVal) = Self.encodeDimension(minWidth)
+    let (minHTag, minHVal) = Self.encodeDimension(minHeight)
+    let (maxWTag, maxWVal) = Self.encodeDimension(maxWidth)
+    let (maxHTag, maxHVal) = Self.encodeDimension(maxHeight)
+    let (fbTag, fbVal) = Self.encodeDimension(flexBasis)
+
+    self.packedEnums0 = Self.packEnums0(
+      display: display, direction: direction, wrap: wrap, alignItems: alignItems,
+      alignSelf: alignSelf, alignContent: alignContent, justifyContent: justifyContent,
+      justifyItems: justifyItems, justifySelf: justifySelf, position: position,
+      autoMargins: autoMargins, overflowX: overflowX
+    )
+    self.packedEnums1 = Self.packEnums1(
+      overflowY: overflowY, layoutDirection: layoutDirection,
+      wTag: wTag, hTag: hTag, minWTag: minWTag, minHTag: minHTag,
+      maxWTag: maxWTag, maxHTag: maxHTag, fbTag: fbTag, hasAspectRatio: aspectRatio != nil
+    )
     self.gridColumnSpan = max(1, gridColumnSpan)
     self.gridRowSpan = max(1, gridRowSpan)
     self.gridColumnStart = gridColumnStart
@@ -117,14 +111,60 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
     self.flexGrow = flexGrow
     self.flexShrink = flexShrink
     self.layoutPriority = layoutPriority.isFinite ? layoutPriority : 0
-    self.aspectRatio = aspectRatio
-    self.width = width
-    self.height = height
-    self.minWidth = minWidth
-    self.minHeight = minHeight
-    self.maxWidth = maxWidth
-    self.maxHeight = maxHeight
-    self.flexBasis = flexBasis
+    self.rawAspectRatio = aspectRatio ?? 0
+    (self.rawWidth, self.rawHeight) = (wVal, hVal)
+    (self.rawMinWidth, self.rawMinHeight) = (minWVal, minHVal)
+    (self.rawMaxWidth, self.rawMaxHeight) = (maxWVal, maxHVal)
+    self.rawFlexBasis = fbVal
+  }
+
+  @inlinable
+  internal static func packEnums1(
+    overflowY: OverflowMode,
+    layoutDirection: LayoutDirection,
+    wTag: UInt32,
+    hTag: UInt32,
+    minWTag: UInt32,
+    minHTag: UInt32,
+    maxWTag: UInt32,
+    maxHTag: UInt32,
+    fbTag: UInt32,
+    hasAspectRatio: Bool
+  ) -> UInt32 {
+    (UInt32(overflowY.rawValue) & 0x3)
+      | ((UInt32(layoutDirection.rawValue) & 0x1) << 2)
+      | (wTag << 3) | (hTag << 5) | (minWTag << 7) | (minHTag << 9)
+      | (maxWTag << 11) | (maxHTag << 13) | (fbTag << 15)
+      | ((hasAspectRatio ? UInt32(1) : UInt32(0)) << 17)
+  }
+
+  @inlinable
+  internal static func packEnums0(
+    display: DisplayMode,
+    direction: FlexDirection,
+    wrap: FlexWrap,
+    alignItems: AlignItems,
+    alignSelf: AlignItems?,
+    alignContent: AlignContent,
+    justifyContent: JustifyContent,
+    justifyItems: AlignItems,
+    justifySelf: AlignItems?,
+    position: PositionType,
+    autoMargins: AutoMarginEdges,
+    overflowX: OverflowMode
+  ) -> UInt32 {
+    (UInt32(display.rawValue) & 0x7)
+      | ((UInt32(direction.rawValue) & 0x3) << 3)
+      | ((UInt32(wrap.rawValue) & 0x3) << 5)
+      | ((UInt32(alignItems.rawValue) & 0x7) << 7)
+      | ((UInt32(alignSelf?.rawValue ?? 7) & 0x7) << 10)
+      | ((UInt32(alignContent.rawValue) & 0x7) << 13)
+      | ((UInt32(justifyContent.rawValue) & 0x7) << 16)
+      | ((UInt32(justifyItems.rawValue) & 0x7) << 19)
+      | ((UInt32(justifySelf?.rawValue ?? 7) & 0x7) << 22)
+      | ((UInt32(position.rawValue) & 0x1) << 25)
+      | ((UInt32(autoMargins.rawValue) & 0xF) << 26)
+      | ((UInt32(overflowX.rawValue) & 0x3) << 30)
   }
 
   /// Convenience initializer accepting `Float` `width`/`height` (mapping non-finite values to
@@ -169,6 +209,251 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
       flexGrow: flexGrow,
       flexShrink: flexShrink
     )
+  }
+
+  @inlinable
+  public static func == (lhs: CompactStyle, rhs: CompactStyle) -> Bool {
+    lhs.packedEnums0 == rhs.packedEnums0
+      && lhs.packedEnums1 == rhs.packedEnums1
+      && lhs.gridColumnSpan == rhs.gridColumnSpan
+      && lhs.gridRowSpan == rhs.gridRowSpan
+      && lhs.gridColumnStart == rhs.gridColumnStart
+      && lhs.gridRowStart == rhs.gridRowStart
+      && lhs.padding == rhs.padding
+      && lhs.margin == rhs.margin
+      && lhs.border == rhs.border
+      && lhs.insets == rhs.insets
+      && lhs.rowGap == rhs.rowGap
+      && lhs.columnGap == rhs.columnGap
+      && lhs.flexGrow == rhs.flexGrow
+      && lhs.flexShrink == rhs.flexShrink
+      && lhs.layoutPriority == rhs.layoutPriority
+      && lhs.rawAspectRatio == rhs.rawAspectRatio
+      && lhs.rawWidth == rhs.rawWidth
+      && lhs.rawHeight == rhs.rawHeight
+      && lhs.rawMinWidth == rhs.rawMinWidth
+      && lhs.rawMinHeight == rhs.rawMinHeight
+      && lhs.rawMaxWidth == rhs.rawMaxWidth
+      && lhs.rawMaxHeight == rhs.rawMaxHeight
+      && lhs.rawFlexBasis == rhs.rawFlexBasis
+  }
+}
+
+extension CompactStyle {
+  @inlinable
+  @inline(__always)
+  internal static func encodeDimension(_ dim: Dimension) -> (tag: UInt32, value: Float) {
+    switch dim {
+    case .auto: (0, 0)
+    case .points(let v): (1, v)
+    case .percent(let v): (2, v)
+    }
+  }
+
+  @inlinable
+  @inline(__always)
+  internal static func decodeDimension(tag: UInt32, value: Float) -> Dimension {
+    switch tag {
+    case 1: .points(value)
+    case 2: .percent(value)
+    default: .auto
+    }
+  }
+
+  @inlinable
+  @inline(__always)
+  internal mutating func setField0(_ value: UInt32, mask: UInt32, shift: UInt32) {
+    packedEnums0 = (packedEnums0 & ~(mask << shift)) | ((value & mask) << shift)
+  }
+
+  @inlinable
+  @inline(__always)
+  internal mutating func setField1(_ value: UInt32, mask: UInt32, shift: UInt32) {
+    packedEnums1 = (packedEnums1 & ~(mask << shift)) | ((value & mask) << shift)
+  }
+
+  @inlinable
+  public var display: DisplayMode {
+    get { DisplayMode(rawValue: UInt8(packedEnums0 & 0x7)) ?? .flex }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 0) }
+  }
+
+  @inlinable
+  public var direction: FlexDirection {
+    get { FlexDirection(rawValue: UInt8((packedEnums0 >> 3) & 0x3)) ?? .column }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 3) }
+  }
+
+  @inlinable
+  public var wrap: FlexWrap {
+    get { FlexWrap(rawValue: UInt8((packedEnums0 >> 5) & 0x3)) ?? .noWrap }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 5) }
+  }
+
+  @inlinable
+  public var alignItems: AlignItems {
+    get { AlignItems(rawValue: UInt8((packedEnums0 >> 7) & 0x7)) ?? .stretch }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 7) }
+  }
+
+  @inlinable
+  public var alignSelf: AlignItems? {
+    get {
+      let raw = UInt8((packedEnums0 >> 10) & 0x7)
+      return raw == 7 ? nil : AlignItems(rawValue: raw)
+    }
+    set { setField0(UInt32(newValue?.rawValue ?? 7), mask: 0x7, shift: 10) }
+  }
+
+  @inlinable
+  public var alignContent: AlignContent {
+    get { AlignContent(rawValue: UInt8((packedEnums0 >> 13) & 0x7)) ?? .start }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 13) }
+  }
+
+  @inlinable
+  public var justifyContent: JustifyContent {
+    get { JustifyContent(rawValue: UInt8((packedEnums0 >> 16) & 0x7)) ?? .start }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 16) }
+  }
+
+  @inlinable
+  public var justifyItems: AlignItems {
+    get { AlignItems(rawValue: UInt8((packedEnums0 >> 19) & 0x7)) ?? .stretch }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 19) }
+  }
+
+  @inlinable
+  public var justifySelf: AlignItems? {
+    get {
+      let raw = UInt8((packedEnums0 >> 22) & 0x7)
+      return raw == 7 ? nil : AlignItems(rawValue: raw)
+    }
+    set { setField0(UInt32(newValue?.rawValue ?? 7), mask: 0x7, shift: 22) }
+  }
+
+  @inlinable
+  public var position: PositionType {
+    get { PositionType(rawValue: UInt8((packedEnums0 >> 25) & 0x1)) ?? .relative }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x1, shift: 25) }
+  }
+
+  @inlinable
+  public var autoMargins: AutoMarginEdges {
+    get { AutoMarginEdges(rawValue: UInt8((packedEnums0 >> 26) & 0xF)) }
+    set { setField0(UInt32(newValue.rawValue), mask: 0xF, shift: 26) }
+  }
+
+  @inlinable
+  public var overflowX: OverflowMode {
+    get { OverflowMode(rawValue: UInt8((packedEnums0 >> 30) & 0x3)) ?? .visible }
+    set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 30) }
+  }
+
+  @inlinable
+  public var overflowY: OverflowMode {
+    get { OverflowMode(rawValue: UInt8(packedEnums1 & 0x3)) ?? .visible }
+    set { setField1(UInt32(newValue.rawValue), mask: 0x3, shift: 0) }
+  }
+
+  @inlinable
+  public var layoutDirection: LayoutDirection {
+    get { LayoutDirection(rawValue: UInt8((packedEnums1 >> 2) & 0x1)) ?? .leftToRight }
+    set { setField1(UInt32(newValue.rawValue), mask: 0x1, shift: 2) }
+  }
+
+  @inlinable
+  public var aspectRatio: Float? {
+    get { ((packedEnums1 >> 17) & 0x1) != 0 ? rawAspectRatio : nil }
+    set {
+      if let v = newValue {
+        setField1(1, mask: 0x1, shift: 17)
+        rawAspectRatio = v
+      } else {
+        setField1(0, mask: 0x1, shift: 17)
+        rawAspectRatio = 0
+      }
+    }
+  }
+
+  @inlinable
+  public var width: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 3) & 0x3, value: rawWidth) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 3)
+      rawWidth = v
+    }
+  }
+
+  @inlinable
+  public var height: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 5) & 0x3, value: rawHeight) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 5)
+      rawHeight = v
+    }
+  }
+
+  @inlinable
+  public var minWidth: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 7) & 0x3, value: rawMinWidth) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 7)
+      rawMinWidth = v
+    }
+  }
+
+  @inlinable
+  public var minHeight: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 9) & 0x3, value: rawMinHeight) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 9)
+      rawMinHeight = v
+    }
+  }
+
+  @inlinable
+  public var maxWidth: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 11) & 0x3, value: rawMaxWidth) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 11)
+      rawMaxWidth = v
+    }
+  }
+
+  @inlinable
+  public var maxHeight: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 13) & 0x3, value: rawMaxHeight) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 13)
+      rawMaxHeight = v
+    }
+  }
+
+  @inlinable
+  public var flexBasis: Dimension {
+    get { Self.decodeDimension(tag: (packedEnums1 >> 15) & 0x3, value: rawFlexBasis) }
+    set {
+      let (tag, v) = Self.encodeDimension(newValue)
+      setField1(tag, mask: 0x3, shift: 15)
+      rawFlexBasis = v
+    }
+  }
+
+  /// Main-axis gap convenience accessor.
+  @inlinable
+  public var gap: Float {
+    get { direction.isRow ? columnGap : rowGap }
+    set {
+      rowGap = newValue
+      columnGap = newValue
+    }
   }
 }
 

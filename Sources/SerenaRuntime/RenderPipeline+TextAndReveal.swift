@@ -120,9 +120,10 @@ extension RenderPipeline {
       return
     }
 
-    guard !payload.textInstances.isEmpty else { return }
+    let shared = payload.sharedTextInstances
+    guard !shared.isEmpty else { return }
     emitShiftedTextInstances(
-      payload.textInstances, dx: dx, dy: dy, clipPx: clipPx, clipFade: clipFade,
+      shared.instances, dx: dx, dy: dy, clipPx: clipPx, clipFade: clipFade,
       opacity: opacity, tintColor: tintColor
     )
   }

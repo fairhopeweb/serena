@@ -129,7 +129,7 @@ extension AppSession {
     )
   }
 
-  private func allocateInImageAtlas(_ image: NodeImage) -> ImageAtlasAllocation? {
+  internal func allocateInImageAtlas(_ image: NodeImage) -> ImageAtlasAllocation? {
     let w = image.framebuffer.width
     let h = image.framebuffer.height
     let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
@@ -216,7 +216,14 @@ extension AppSession {
     return cached
   }
 
-  private func currentImageAtlasState() -> (generation: UInt64, evictionCount: Int) {
+  internal func currentImageAtlasBytes() -> UInt64 {
+    guard let atlas = imageAtlas.take() else { return 0 }
+    let bytes = UInt64(max(atlas.pageBytesUsed, 0))
+    imageAtlas = consume atlas
+    return bytes
+  }
+
+  internal func currentImageAtlasState() -> (generation: UInt64, evictionCount: Int) {
     guard let atlas = imageAtlas.take() else { return (0, 0) }
     let state = (atlas.generation, atlas.evictionCount)
     imageAtlas = consume atlas
@@ -401,130 +408,6 @@ extension AppSession {
     let (pixels, pOverflow) = w.multipliedReportingOverflow(by: h)
     let (expectedBytes, bOverflow) = pixels.multipliedReportingOverflow(by: 4)
     return !pOverflow && !bOverflow && fb.bytes.count >= expectedBytes
-  }
-
-  internal func emitLocalTextInstances(
-    for node: NodeDescriptor,
-    rect: LayoutRect,
-    scale: Float,
-    payloadIndex: Int,
-    into builder: inout CommitBuilderState
-  ) -> [GPUInstance] {
-    guard let (text, textStyle) = node.text else {
-      emittedTextCacheByNodeID.removeValue(forKey: node.id)
-      return []
-    }
-    guard !text.isEmpty, rect.width > 0 && rect.height > 0 else {
-      return []
-    }
-    let horizontalInset =
-      Self.finiteNonNegative(node.style.padding.leading)
-      + Self.finiteNonNegative(node.style.padding.trailing)
-      + Self.finiteNonNegative(node.style.border.leading)
-      + Self.finiteNonNegative(node.style.border.trailing)
-    let contentWidth = max(0, rect.width - horizontalInset)
-    let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
-    let imgStateStart = currentImageAtlasState()
-    let lookupKey = makeEmittedTextCacheKey(
-      text: text, style: textStyle, spans: node.textSpans,
-      wrapWidth: wrapWidth, scale: scale, imgState: imgStateStart
-    )
-    if let cached = emittedTextCacheByNodeID[node.id], cached.key == lookupKey {
-      return rebindCachedTextInstances(cached, payloadIndex: payloadIndex, into: &builder)
-    }
-    let startEvictions = textSystem.atlas.evictionCount
-    var staged: [(image: NodeImage, allocation: ImageAtlasAllocation?)] = []
-    let emitted = textSystem.emitInstances(
-      text: text,
-      spans: node.textSpans,
-      style: textStyle,
-      origin: .zero,
-      maxWidth: wrapWidth,
-      mode: glyphRenderMode,
-      clip: GPUInstance.noClip,
-      deviceScale: scale,
-      colorGlyphSink: { placement in
-        guard let item = self.stageColorGlyphInAtlas(placement) else { return nil }
-        staged.append((item.image, item.allocation))
-        return item.instance
-      }
-    )
-    let cachedColorGlyphs =
-      staged.isEmpty
-      ? []
-      : recordStagedColorGlyphs(
-        instances: emitted,
-        staged: staged,
-        payloadIndex: payloadIndex,
-        makeTarget: { .textColorGlyph(instanceIndex: $0) },
-        into: &builder
-      )
-    let imgStateEnd = currentImageAtlasState()
-    if textSystem.atlas.evictionCount == startEvictions
-      && imgStateEnd.evictionCount == imgStateStart.evictionCount
-    {
-      let storedKey = makeEmittedTextCacheKey(
-        text: text, style: textStyle, spans: node.textSpans,
-        wrapWidth: wrapWidth, scale: scale, imgState: imgStateEnd
-      )
-      emittedTextCacheByNodeID[node.id] = EmittedTextCacheEntry(
-        key: storedKey, instances: emitted, colorGlyphs: cachedColorGlyphs
-      )
-    } else {
-      emittedTextCacheByNodeID.removeValue(forKey: node.id)
-    }
-    return emitted
-  }
-
-  private func makeEmittedTextCacheKey(
-    text: String,
-    style: TextStyle,
-    spans: [TextSpan],
-    wrapWidth: Float,
-    scale: Float,
-    imgState: (generation: UInt64, evictionCount: Int)
-  ) -> EmittedTextCacheKey {
-    EmittedTextCacheKey(
-      text: text,
-      style: style,
-      spans: spans,
-      wrapWidthBits: wrapWidth.bitPattern,
-      scaleBits: scale.bitPattern,
-      glyphRenderMode: glyphRenderMode,
-      registryGeneration: textSystem.registryGeneration,
-      atlasGeneration: textSystem.atlas.generation,
-      imageAtlasGeneration: imgState.generation,
-      imageAtlasEvictionCount: imgState.evictionCount
-    )
-  }
-
-  private func rebindCachedTextInstances(
-    _ cached: EmittedTextCacheEntry,
-    payloadIndex: Int,
-    into builder: inout CommitBuilderState
-  ) -> [GPUInstance] {
-    guard !cached.colorGlyphs.isEmpty else {
-      return cached.instances
-    }
-    var out = cached.instances
-    for cg in cached.colorGlyphs {
-      let alloc = allocateInImageAtlas(cg.image)
-      if let alloc, cg.instanceIndex < out.count {
-        out[cg.instanceIndex].params.x = Float(alloc.pageIndex)
-        out[cg.instanceIndex].uv = SIMD4<Float>(
-          Float(alloc.x), Float(alloc.y), Float(alloc.width), Float(alloc.height)
-        )
-      }
-      builder.imageRecords.append(
-        CommitImageRecord(
-          payloadIndex: payloadIndex,
-          target: .textColorGlyph(instanceIndex: cg.instanceIndex),
-          image: cg.image,
-          allocation: alloc
-        )
-      )
-    }
-    return out
   }
 
   internal nonisolated static func finiteNonNegative(_ value: Float) -> Float {

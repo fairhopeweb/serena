@@ -363,7 +363,6 @@ internal enum ScrollLayoutHelpers {
         || (preventsRow && style.direction == .row && style.width == .auto)
       if matchesAxis {
         Self.preventScrollAxisShrink(in: &nodes[i].children, axisLock: axisLock)
-        nodes[i].descriptor.children = nodes[i].children.map(\.descriptor)
       }
     }
   }
@@ -499,7 +498,6 @@ internal enum ScrollLayoutHelpers {
     let pr = SourceProvenance()
     let thumb = session.makeLeafNode(path: p, patch: patch, text: nil, provenance: pr)
     node.children.append(thumb)
-    node.descriptor.children.append(thumb.descriptor)
     node.semantic.childIDs.append(thumb.semantic.id)
   }
 
