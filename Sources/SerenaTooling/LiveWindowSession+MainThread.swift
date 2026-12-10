@@ -26,6 +26,8 @@ extension LiveWindowSession {
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
     onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil,
+    makeSceneController: (@UIActor @Sendable (SerenaAppHost<Root>) -> InspectorSceneController)? =
+      nil,
     makeRoot: @escaping @UIActor () -> Root
   ) throws -> LiveWindowStats {
     let resolvedLogger = Self.resolveWindowLogger(explicit: logger)
@@ -42,7 +44,7 @@ extension LiveWindowSession {
     let (driver, isHardwareGPU) = Self.startDriverOnMainThread(
       window: window, config: config, knobs: knobs,
       appChannel: appChannel, renderChannel: renderChannel,
-      logger: resolvedLogger, makeRoot: makeRoot
+      logger: resolvedLogger, makeSceneController: makeSceneController, makeRoot: makeRoot
     )
     let surfaceDescriptor: NativeSurfaceDescriptor? =
       isHardwareGPU ? Self.extractNativeSurfaceOrLog(window: window, logger: resolvedLogger) : nil
@@ -111,6 +113,8 @@ extension LiveWindowSession {
     appChannel: AppWorkChannel,
     renderChannel: RenderSignalChannel,
     logger: Logger,
+    makeSceneController: (@UIActor @Sendable (SerenaAppHost<Root>) -> InspectorSceneController)? =
+      nil,
     makeRoot: @escaping @UIActor () -> Root
   ) -> (any LiveAppHostDriver, Bool) {
     let ws = window.windowState
@@ -122,7 +126,7 @@ extension LiveWindowSession {
         let started = await Self.startAppHostDriver(
           width: width, height: height, scale: ws.scaleFactor, config: config, knobs: knobs,
           clipboard: clipboard, appChannel: appChannel, renderChannel: renderChannel,
-          makeRoot: makeRoot
+          makeSceneController: makeSceneController, makeRoot: makeRoot
         )
         return (started, await started.isUsingHardwareGPU())
       }

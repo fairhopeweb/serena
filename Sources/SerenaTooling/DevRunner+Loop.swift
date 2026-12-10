@@ -1,5 +1,6 @@
 public import Logging
 private import SerenaCore
+private import SerenaInspector
 internal import ServiceLifecycle
 private import Subprocess
 
@@ -73,6 +74,13 @@ public struct DevRunner: Sendable {
       args.append("--window")
     }
     args.append(contentsOf: ["--inspector-sock", options.inspectorSocketPath])
+    if let tcpPort = options.inspectorTCPPort {
+      let endpoint = InspectorServer.formatLoopbackEndpoint(
+        host: options.inspectorTCPHost ?? "127.0.0.1",
+        port: tcpPort
+      )
+      args.append(contentsOf: ["--inspector-tcp", endpoint])
+    }
     if let resolvedTokensPath {
       args.append(contentsOf: ["--hot-tokens", resolvedTokensPath])
     }
@@ -160,24 +168,33 @@ extension DevRunner {
       try PackageFileSystem.createDirectory(at: socketParent)
       PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
 
+      let normalizedPackage = DevOptions.normalizedPackagePath(options.packagePath)
       let session = DevSessionMetadata(
         socketPath: options.inspectorSocketPath,
         product: productName,
-        packagePath: DevOptions.normalizedPackagePath(options.packagePath),
-        pid: POSIXFileIO.currentProcessID()
+        packagePath: normalizedPackage,
+        pid: POSIXFileIO.currentProcessID(),
+        tcpHost: options.inspectorTCPHost,
+        tcpPort: options.inspectorTCPPort,
+        appName: productName,
+        status: "building",
+        lastBuildStatus: "building"
       )
       _ = try Self.writeDevSession(session, inPackagePath: options.packagePath)
+      Self.appendDevLogLine(
+        "Starting dev session for \(productName) (sock=\(options.inspectorSocketPath))",
+        source: "dev",
+        inPackagePath: options.packagePath
+      )
       defer {
         PackageFileSystem.removeSocketIfPresent(at: options.inspectorSocketPath)
         Self.removeDevSession(inPackagePath: options.packagePath)
       }
 
       logger.info("Inspector socket configured")
-      let binaryPath = try await Self.buildDebugProduct(
-        packagePath: options.packagePath,
-        productName: productName,
-        traits: options.traits,
-        disableDefaultTraits: options.disableDefaultTraits
+      let binaryPath = try await Self.buildInitialProduct(
+        options: options,
+        productName: productName
       )
 
       if options.once {
@@ -185,7 +202,9 @@ extension DevRunner {
           binaryPath: binaryPath,
           arguments: launchArgs,
           workingDirectory: options.packagePath,
-          inspectorSocketPath: options.inspectorSocketPath
+          inspectorSocketPath: options.inspectorSocketPath,
+          inspectorTCPHost: options.inspectorTCPHost,
+          inspectorTCPPort: options.inspectorTCPPort
         )
       }
       return try await Self.watchAndRestartLoop(
@@ -217,59 +236,23 @@ extension DevRunner {
     return roots
   }
 
-  private static func childEnvironment(inspectorSocketPath: String) -> Environment {
-    Environment.inherit.updating([
-      Environment.Key(stringLiteral: "SERENA_INSPECTOR_SOCK"): inspectorSocketPath
-    ])
-  }
-
-  private static func makeGracefulPlatformOptions() -> PlatformOptions {
-    var platform = PlatformOptions()
-    platform.teardownSequence = [
-      .gracefulShutDown(allowedDurationToNextStep: .seconds(3))
-    ]
-    return platform
-  }
-
-  private static func buildDebugProduct(
-    packagePath: String,
-    productName: String,
-    traits: [String],
-    disableDefaultTraits: Bool
-  ) async throws(PackageError) -> String {
-    let (buildArgs, showPathArgs) = Self.debugBuildArguments(
-      packagePath: packagePath,
-      productName: productName,
-      traits: traits,
-      disableDefaultTraits: disableDefaultTraits
-    )
-    _ = try await PackageCommandRunner.run("swift", arguments: buildArgs)
-    let binOut = try await PackageCommandRunner.run("swift", arguments: showPathArgs)
-    let binDir = binOut.stdout.trimmingASCIIWhitespace()
-    #if os(Windows)
-      let execName =
-        productName.lowercased().hasSuffix(".exe") ? productName : "\(productName).exe"
-    #else
-      let execName = productName
-    #endif
-    let binaryPath = PackageFileSystem.joinPath(binDir, execName)
-    guard PackageFileSystem.isRegularFile(at: binaryPath) else {
-      throw .binaryNotFound(path: binaryPath)
-    }
-    return binaryPath
-  }
-
   private static func runSingleLaunch(
     binaryPath: String,
     arguments: [String],
     workingDirectory: String,
-    inspectorSocketPath: String
+    inspectorSocketPath: String,
+    inspectorTCPHost: String?,
+    inspectorTCPPort: Int?
   ) async throws(PackageError) -> Int32 {
     do {
       let result = try await Subprocess.run(
         .path(FilePath(binaryPath)),
         arguments: Arguments(arguments),
-        environment: Self.childEnvironment(inspectorSocketPath: inspectorSocketPath),
+        environment: Self.childEnvironment(
+          inspectorSocketPath: inspectorSocketPath,
+          inspectorTCPHost: inspectorTCPHost,
+          inspectorTCPPort: inspectorTCPPort
+        ),
         workingDirectory: FilePath(workingDirectory),
         platformOptions: Self.makeGracefulPlatformOptions(),
         input: .none,
@@ -308,6 +291,8 @@ extension DevRunner {
         arguments: launchArgs,
         workingDirectory: options.packagePath,
         inspectorSocketPath: options.inspectorSocketPath,
+        inspectorTCPHost: options.inspectorTCPHost,
+        inspectorTCPPort: options.inspectorTCPPort,
         watchRoots: watchRoots,
         pollIntervalMs: options.pollIntervalMs,
         baseline: snapshot
@@ -341,18 +326,37 @@ extension DevRunner {
     snapshot: inout SourceTreeSnapshot
   ) async -> String? {
     while !Task.isCancelled {
+      Self.updateSessionState(
+        inPackagePath: options.packagePath, status: "rebuilding", lastBuildStatus: "building"
+      )
+      Self.appendDevLogLine(
+        "Rebuilding \(productName)", source: "build", inPackagePath: options.packagePath
+      )
       Logger.current.info("Rebuilding product", metadata: ["product": "\(productName)"])
       do {
-        return try await Self.buildDebugProduct(
+        let built = try await Self.buildDebugProduct(
           packagePath: options.packagePath,
           productName: productName,
           traits: options.traits,
           disableDefaultTraits: options.disableDefaultTraits
         )
+        Self.updateSessionState(
+          inPackagePath: options.packagePath, status: "running", lastBuildStatus: "succeeded"
+        )
+        Self.appendDevLogLine(
+          "Rebuild succeeded: \(built)", source: "build", inPackagePath: options.packagePath
+        )
+        return built
       } catch {
         if Task.isCancelled {
           return nil
         }
+        Self.updateSessionState(
+          inPackagePath: options.packagePath, status: "build_failed", lastBuildStatus: "failed"
+        )
+        Self.appendDevLogLine(
+          "Rebuild failed: \(error)", source: "build", inPackagePath: options.packagePath
+        )
         Logger.current.error(
           "Build failed; waiting for next Swift edit",
           error: error,
@@ -381,6 +385,8 @@ extension DevRunner {
     arguments: [String],
     workingDirectory: String,
     inspectorSocketPath: String,
+    inspectorTCPHost: String?,
+    inspectorTCPPort: Int?,
     watchRoots: [String],
     pollIntervalMs: Int,
     baseline: SourceTreeSnapshot
@@ -389,7 +395,11 @@ extension DevRunner {
       let result = try await Subprocess.run(
         .path(FilePath(binaryPath)),
         arguments: Arguments(arguments),
-        environment: Self.childEnvironment(inspectorSocketPath: inspectorSocketPath),
+        environment: Self.childEnvironment(
+          inspectorSocketPath: inspectorSocketPath,
+          inspectorTCPHost: inspectorTCPHost,
+          inspectorTCPPort: inspectorTCPPort
+        ),
         workingDirectory: FilePath(workingDirectory),
         platformOptions: Self.makeGracefulPlatformOptions(),
         input: .none,
@@ -436,7 +446,7 @@ extension DevRunner {
     } else {
       let firstEvent = await withTaskGroup(of: MonitorEvent.self) { group in
         group.addTask {
-          await Self.forwardChildOutput(execution)
+          await Self.forwardChildOutput(execution, packagePath: baseDirectory)
           return Task.isCancelled ? .cancelled : .childPipesClosed
         }
         group.addTask {
@@ -470,13 +480,15 @@ extension DevRunner {
   }
 
   private static func forwardChildOutput(
-    _ execution: Execution<NoInput, SequenceOutput, SequenceOutput>
+    _ execution: Execution<NoInput, SequenceOutput, SequenceOutput>,
+    packagePath: String
   ) async {
     await withTaskGroup(of: Void.self) { group in
       group.addTask {
         do {
           for try await chunk in execution.standardOutput {
             DevStreamIO.writeStdout(chunk)
+            Self.appendDevLogBytes(DevStreamIO.copyBytes(chunk), inPackagePath: packagePath)
           }
         } catch {}
       }
@@ -484,6 +496,7 @@ extension DevRunner {
         do {
           for try await chunk in execution.standardError {
             DevStreamIO.writeStderr(chunk)
+            Self.appendDevLogBytes(DevStreamIO.copyBytes(chunk), inPackagePath: packagePath)
           }
         } catch {}
       }
@@ -521,16 +534,5 @@ extension DevRunner {
       }
     }
     return nil
-  }
-
-  private static func exitCode(from status: TerminationStatus) -> Int32 {
-    switch status {
-    case .exited(let code):
-      return Int32(truncatingIfNeeded: code)
-    #if !os(Windows)
-      case .signaled(let signal):
-        return 128 + Int32(truncatingIfNeeded: signal)
-    #endif
-    }
   }
 }

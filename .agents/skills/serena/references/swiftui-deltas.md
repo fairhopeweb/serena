@@ -1,0 +1,130 @@
+# SwiftUI-to-Serena Parity & Deltas
+
+Serena uses a SwiftUI-aligned declarative DSL, but its threading, modifier representation, state storage, font/image loading, and desktop daemon primitives are designed for portable Swift 6.4+ GPU rendering. Use this cheat sheet to avoid SwiftUI habits that do not match Serena.
+
+## 1. Concurrency: `@AppActor` Instead of `@MainActor`
+
+| Concern | SwiftUI | Serena |
+| --- | --- | --- |
+| View models & state | `@MainActor @Observable` | `@AppActor @Observable` (`@UIActor` is an alias for `@AppActor`) |
+| OS window events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `LiveWindowSession`) |
+| Animations & GPU submit | Coupled to main thread / CoreAnimation | Dedicated OS thread `@RenderActor` (`DedicatedThreadExecutor`) |
+| Thread handoff | Implicit main-thread sync | Linear ownership transfer via `consuming SceneCommit: ~Copyable` |
+| Background decoding/IO | `Task.detached` / GCD | `@concurrent` async functions and `ServiceLifecycle` `ServiceGroup` |
+
+Never import `Dispatch` or annotate Serena views/models with `@MainActor`.
+
+## 2. Modifiers: Flat CoW `StylePatch` with Order Barriers
+
+SwiftUI nests each modifier in a generic `ModifiedContent<Content, Modifier>`, which causes exponential Swift type-checker blowups on long chains.
+
+Serena flattens commutative modifiers into a single 8-byte Copy-on-Write `StylePatch`, keeping 100-modifier chains fast to type-check. When modifier order affects visual output — such as `.padding(12).background(c1).padding(8).border(c2, width: 1)` or `.background(...).cornerRadius(...).shadow(...)` — Serena inserts an automatic order-preserving layer barrier so visual semantics match SwiftUI.
+
+## 3. Zero-Macro Lazy `@State` & Scoped `ObservedSubtree`
+
+- `@State` requires **zero `swift-syntax` macro plugins**. Its initializer accepts `@autoclosure @escaping @AppActor () -> Value` and binds lazily to a `StructuralPath` slot in `ViewStateStore`.
+  ```swift
+  struct CounterView: View {
+    @State private var model = CounterModel()
+    var body: some View { Text("\(model.count)") }
+  }
+  ```
+- Use `@Bindable var model: MyModel` when passing an `@Observable` model into child views that need `$model.property` bindings.
+- Wrap expensive or frequently invalidated subtrees in `ObservedSubtree { ... }` to isolate SE-0506 `Observation` tracking per branch so mutations elsewhere skip lowering.
+
+## 4. `@Environment`: Key Paths & Type-Keyed `@Observable`
+
+Serena supports both standard key-path reads and type-keyed `@Observable` injection:
+
+```swift
+// Inject on an ancestor view or scene:
+RootView()
+  .environment(appStore)
+  .environment(\.fontResolutionPolicy, .asyncNonBlocking)
+
+// Read inside descendants:
+@Environment(AppStore.self) private var store
+@Environment(\.theme) private var theme
+@Environment(\.safeAreaInsets) private var safeArea
+@Environment(\.displayRefreshHz) private var refreshHz
+@Environment(\.openWindow) private var openWindow
+@Environment(\.panelController) private var panelController
+@Environment(\.togglePanel) private var togglePanel
+@Environment(\.globalShortcuts) private var globalShortcuts
+@Environment(\.i18n) private var i18n
+```
+
+## 5. 120 Hz Zero-Commit `Live<T>` & `LiveBars`
+
+Continuous 120 Hz animations (audio meters, scrubbers, live cursor tracking) should not trigger `@AppActor` view diffing or layout commits.
+
+- **`Live<Value>`**: Lock-free 128-bit `Atomic<WordPair>` slot (`Float`, `SIMD2<Float>`, `SIMD4<Float>`, `Color`) that rejects `NaN`, clamps infinities, and normalizes `-0.0`.
+  - Bind directly to `@RenderActor` via `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`, or pass `liveProgress:` into `Slider`.
+- **`LiveBars` & `LiveWaveformView`**: 16-band lock-free bar levels updated at 120 Hz (e.g., from `SerenaMedia.AudioRecorder` / `MediaPlayer` FFT) and rendered directly in the GPU shader with zero `@AppActor` commits.
+
+## 6. Fonts, `FontResolutionPolicy`, & Vector Symbols
+
+- Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304**.
+- Control OS system font discovery via `@Environment(\.fontResolutionPolicy)`:
+  - `.bundledOnly` — Never scans OS font directories (default for `SerenaAppHost` and `HeadlessSession` tests).
+  - `.synchronous` — Resolves system fonts/emoji synchronously on first miss (recommended for headless `--snap` scenes).
+  - `.asyncNonBlocking` — `O(1)` cache hit with `@concurrent` background loading and zero UI hitch (default for live `DesktopWindowLoop`).
+- `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 icons + 565 SF Symbol/Lucide aliases). Supports `.font(...)`, `.imageScale(_:)`, `.symbolRenderingMode(.monochrome|.hierarchical|.palette|.multicolor)`, `.symbolVariant(_:)`, and custom `.symbolPack(_:)`.
+
+## 7. `AsyncImageLoader` & Bundled Assets (`ResourceBundleRef`)
+
+- **`AsyncImageLoader.default`** intentionally supports only `file://` URLs and `data:` URIs. Loading `http://` or `https://` throws `AsyncImageError.unsupportedURLScheme` unless you inject a custom loader:
+  ```swift
+  ContentView()
+    .environment(\.asyncImageLoader, AsyncImageLoader { url in
+      try await myHTTPClient.fetchBytes(url)
+    })
+  ```
+- **Bundled images (`ResourceBundleRef`):** Avoid `Foundation.Bundle` in public UI APIs. Wrap SwiftPM resources via `ResourceBundleRef(resourceURL: Bundle.module.resourceURL)` or `ResourceBundleRef.locate(named:in:)`, then render with `Image(named: "logo", in: bundle)` (probes `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg` and `@2x`/`@3x` automatically) or `Image(filePath: path)`.
+
+## 8. Desktop Overlays, Menu Bar Extras, & Global Hotkeys
+
+For Spotlight/Raycast-style command palettes or floating HUD daemons:
+
+```swift
+OverlayPanel(
+  "Command Palette",
+  id: "palette",
+  width: 640,
+  height: 420,
+  overlaySpec: .commandPalette,
+  behindWindowMaterial: .hudWindow,
+  contentSizing: .fitHeight,
+  initiallyVisible: false,
+  transparent: true
+) {
+  PaletteView()
+}
+.behindWindowMaterial(.hudWindow, cornerRadius: 16)
+
+MenuBarExtra(
+  "Palette",
+  id: "palette-tray",
+  systemImage: "magnifyingglass",
+  tooltip: "Open Palette (Cmd+Space)",
+  menuItems: [
+    SystemTrayMenuItem(id: "open", title: "Open Palette"),
+    .separator(id: "sep"),
+    SystemTrayMenuItem(id: "quit", title: "Quit"),
+  ],
+  panelID: "palette"
+)
+.daemonMode(true)
+```
+
+Inside `PaletteView`, read `@Environment(\.globalShortcuts)` (`GlobalShortcutCenter`) and `@Environment(\.togglePanel)` (`TogglePanelAction`) to register global hotkeys (`GlobalShortcut(key: .space, modifiers: [.meta])`) on `.onAppear`.
+
+## 9. `App` vs. `ToolingApp`
+
+| Capability | `@main struct MyApp: App` (`--slim`) | `@main struct MyApp: ToolingApp` (default) |
+| --- | --- | --- |
+| Executable dependencies | `Serena` only | `Serena` + `SerenaTooling` |
+| Live GPU window | Yes | Yes |
+| Built-in `--snap`/`--tree`/`--script`/`--strip` | No (use `HeadlessSession` in `Tests/`) | Yes |
+| `serena dev` hot tokens & live inspector socket | No | Yes |
+| `NamedScene` + `--scene` / `--list-scenes` | No | Yes |

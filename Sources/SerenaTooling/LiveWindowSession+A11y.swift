@@ -204,9 +204,9 @@ extension LiveWindowSession {
     onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil
   ) async throws -> BackgroundRuntime {
     var services: [any Service] = []
-    var inspectorServer: InspectorServer?
+    var inspectorServers: [InspectorServer] = []
 
-    if let socketPath = context.config.inspectorSocketPath,
+    if context.config.hasInspector,
       let baseTarget = context.driver.inspectorTarget
     {
       let driver = context.driver
@@ -222,14 +222,27 @@ extension LiveWindowSession {
           await driver.hasUnobservedCommit()
         }
       )
-      let server = InspectorServer(
-        transport: .unixDomainSocket(path: socketPath),
-        target: wrappedTarget,
-        logger: context.logger
-      )
-      inspectorServer = server
-      services.append(server)
+      if let socketPath = context.config.inspectorSocketPath {
+        let udsServer = InspectorServer(
+          transport: .unixDomainSocket(path: socketPath),
+          target: wrappedTarget,
+          logger: context.logger
+        )
+        inspectorServers.append(udsServer)
+        services.append(udsServer)
+      }
+      if let tcpPort = context.config.inspectorTCPPort {
+        let tcpHost = context.config.inspectorTCPHost ?? "127.0.0.1"
+        let tcpServer = InspectorServer(
+          transport: .loopbackTCP(host: tcpHost, port: tcpPort),
+          target: wrappedTarget,
+          logger: context.logger
+        )
+        inspectorServers.append(tcpServer)
+        services.append(tcpServer)
+      }
     }
+    let inspectorServer = inspectorServers.first
 
     if let hotTokensPath = context.config.hotTokensPath {
       let loader = TokenPatchLoader(path: hotTokensPath)
@@ -252,9 +265,11 @@ extension LiveWindowSession {
       ServiceGroup(services: services, gracefulShutdownSignals: shutdownSignals)
     }
     let groupTask = spawnServiceGroupTask(serviceGroup, logger: context.logger)
-    if let inspectorServer {
+    if !inspectorServers.isEmpty {
       do {
-        _ = try await inspectorServer.waitUntilListening()
+        for server in inspectorServers {
+          _ = try await server.waitUntilListening()
+        }
       } catch {
         await serviceGroup.triggerGracefulShutdown()
         _ = try? await groupTask.value

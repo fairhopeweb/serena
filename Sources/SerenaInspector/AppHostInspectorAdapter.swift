@@ -14,14 +14,19 @@ public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
 
   public let host: SerenaAppHost<Root>
   public nonisolated let knobs: InspectorKnobStore
+  public let sceneController: InspectorSceneController?
+  internal var activeThemeOverrides: InspectorThemeOverrides?
   private nonisolated let latestFrameStats: Mutex<FrameStats?>
 
   public init(
     host: SerenaAppHost<Root>,
-    knobs: InspectorKnobStore = InspectorKnobStore()
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    sceneController: InspectorSceneController? = nil
   ) {
     self.host = host
     self.knobs = knobs
+    self.sceneController = sceneController
+    self.activeThemeOverrides = nil
     self.latestFrameStats = Mutex(nil)
   }
 
@@ -71,6 +76,25 @@ public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
       return await handleTraceExport()
     case "perf.metrics":
       return try await handlePerfMetrics(try InspectorAdapterCodec.objectParams(params))
+    case "a11y.audit":
+      return try handleA11yAudit(try InspectorAdapterCodec.objectParams(params))
+    case "layout.overlay":
+      return try await handleLayoutOverlay(try InspectorAdapterCodec.objectParams(params))
+    case "pixel.diff":
+      return try await handlePixelDiff(try InspectorAdapterCodec.objectParams(params))
+    case "capture.strip":
+      return try await handleCaptureStrip(try InspectorAdapterCodec.objectParams(params))
+    case "tokens.patch":
+      return try await handleTokensPatch(try InspectorAdapterCodec.objectParams(params))
+    case "theme.set":
+      return try await handleThemeSet(try InspectorAdapterCodec.objectParams(params))
+    case "window.resize":
+      return try await handleWindowResize(try InspectorAdapterCodec.objectParams(params))
+    case "scene.list":
+      _ = try InspectorAdapterCodec.objectParams(params)
+      return handleSceneList()
+    case "scene.switch":
+      return try await handleSceneSwitch(try InspectorAdapterCodec.objectParams(params))
     default:
       throw JSONRPCError.makeMethodNotFound(method)
     }

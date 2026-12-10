@@ -1,4 +1,5 @@
 private import Logging
+private import SerenaInspector
 internal import ServiceLifecycle
 internal import Subprocess
 internal import Synchronization
@@ -23,24 +24,104 @@ internal import Synchronization
 
 /// Workspace-local `.serena/dev-session.json` descriptor written by `DevRunner` while active.
 public struct DevSessionMetadata: Codable, Sendable, Equatable {
-  public let socketPath: String
-  public let product: String
-  public let packagePath: String
-  public let pid: Int32
-  public let startedAtUnixSeconds: Int64
+  public var socketPath: String
+  public var tcpHost: String?
+  public var tcpPort: Int?
+  public var product: String
+  public var appName: String
+  public var packagePath: String
+  public var pid: Int32
+  public var status: String
+  public var lastBuildStatus: String
+  public var logPath: String
+  public var startedAtUnixSeconds: Int64
+  public var updatedAt: Int64
 
   public init(
     socketPath: String,
     product: String,
     packagePath: String,
     pid: Int32,
-    startedAtUnixSeconds: Int64? = nil
+    startedAtUnixSeconds: Int64? = nil,
+    tcpHost: String? = nil,
+    tcpPort: Int? = nil,
+    appName: String? = nil,
+    status: String = "starting",
+    lastBuildStatus: String = "pending",
+    logPath: String? = nil,
+    updatedAt: Int64? = nil
   ) {
+    let started = startedAtUnixSeconds ?? Int64(Date().timeIntervalSince1970)
     self.socketPath = socketPath
+    self.tcpHost = tcpHost
+    self.tcpPort = tcpPort
     self.product = product
+    self.appName = appName ?? product
     self.packagePath = packagePath
     self.pid = pid
-    self.startedAtUnixSeconds = startedAtUnixSeconds ?? Int64(Date().timeIntervalSince1970)
+    self.status = status
+    self.lastBuildStatus = lastBuildStatus
+    self.logPath = logPath ?? DevRunner.devLogFilePath(forPackagePath: packagePath)
+    self.startedAtUnixSeconds = started
+    self.updatedAt = updatedAt ?? started
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    let socket = try container.decodeIfPresent(String.self, forKey: .socketPath) ?? ""
+    let tcpHost = try container.decodeIfPresent(String.self, forKey: .tcpHost)
+    let tcpPort = try container.decodeIfPresent(Int.self, forKey: .tcpPort)
+    let product = try container.decodeIfPresent(String.self, forKey: .product) ?? ""
+    let appName = try container.decodeIfPresent(String.self, forKey: .appName) ?? product
+    let packagePath = try container.decodeIfPresent(String.self, forKey: .packagePath) ?? "."
+    let pid = try container.decodeIfPresent(Int32.self, forKey: .pid) ?? 0
+    let started =
+      try container.decodeIfPresent(Int64.self, forKey: .startedAtUnixSeconds)
+      ?? Int64(Date().timeIntervalSince1970)
+    let updated = try container.decodeIfPresent(Int64.self, forKey: .updatedAt) ?? started
+    let status = try container.decodeIfPresent(String.self, forKey: .status) ?? "running"
+    let lastBuild =
+      try container.decodeIfPresent(String.self, forKey: .lastBuildStatus) ?? "unknown"
+    let logPath =
+      try container.decodeIfPresent(String.self, forKey: .logPath)
+      ?? DevRunner.devLogFilePath(forPackagePath: packagePath)
+
+    self.socketPath = socket
+    self.tcpHost = tcpHost
+    self.tcpPort = tcpPort
+    self.product = product
+    self.appName = appName
+    self.packagePath = packagePath
+    self.pid = pid
+    self.status = status
+    self.lastBuildStatus = lastBuild
+    self.logPath = logPath
+    self.startedAtUnixSeconds = started
+    self.updatedAt = updated
+  }
+}
+
+extension DevOptions {
+  /// Validates configured identifiers, paths, traits, loopback TCP endpoint, and poll interval.
+  public func validate() throws(PackageError) {
+    if let product { try PackageOptions.validateSafeName(product, field: "product name") }
+    try PackageOptions.validateFilePath(packagePath, field: "package")
+    guard !watchPaths.isEmpty else {
+      throw .invalidConfiguration("At least one --watch path is required")
+    }
+    for path in watchPaths { try PackageOptions.validateFilePath(path, field: "watch") }
+    if let tokensPath { try PackageOptions.validateFilePath(tokensPath, field: "tokens") }
+    for trait in traits { try PackageOptions.validateTraitName(trait) }
+    try PackageOptions.validateFilePath(inspectorSocketPath, field: "inspector socket")
+    if let tcpHost = inspectorTCPHost, !InspectorServer.isLoopbackHost(tcpHost) {
+      throw .invalidConfiguration(
+        "Non-loopback --inspector-tcp host '\(tcpHost)' is rejected; use 127.0.0.1, localhost, "
+          + "or ::1"
+      )
+    }
+    if let tcpPort = inspectorTCPPort, tcpPort < 0 || tcpPort > 65_535 {
+      throw .invalidConfiguration("Invalid --inspector-tcp port '\(tcpPort)'; expected 0...65535")
+    }
   }
 }
 
@@ -86,15 +167,39 @@ extension DevRunner {
     return sessionPath
   }
 
-  /// Reads `<packagePath>/.serena/dev-session.json` if present; returns `nil` when absent.
+  /// Maximum permitted byte size for `.serena/dev-session.json` (1 MiB).
+  public static let maxDevSessionBytes: Int = 1_048_576
+
+  /// Reads `<packagePath>/.serena/dev-session.json` safely via a bounded non-blocking fd read,
+  /// rejecting symlinks, FIFOs, and oversized files; returns `nil` when absent.
   public static func readDevSession(
     inPackagePath packagePath: String
   ) throws(PackageError) -> DevSessionMetadata? {
     let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
-    guard PackageFileSystem.isRegularFile(at: sessionPath) else {
+    let bytes: [UInt8]
+    do {
+      bytes = try BoundedFileReader.readAll(
+        at: sessionPath,
+        maxBytes: Self.maxDevSessionBytes,
+        noFollow: true
+      )
+    } catch BoundedFileReadError.notFound {
       return nil
+    } catch BoundedFileReadError.notRegularFile {
+      throw .invalidPath(
+        field: "dev-session",
+        path: sessionPath,
+        reason: "dev-session.json must be a regular file (symlinks and FIFOs are rejected)"
+      )
+    } catch BoundedFileReadError.fileTooLarge(let limit) {
+      throw .manifestParseFailed(reason: "dev-session.json exceeds \(limit) byte limit")
+    } catch {
+      throw .fileOperationFailed(
+        operation: "read",
+        path: sessionPath,
+        reason: error.description
+      )
     }
-    let bytes = try PackageFileSystem.readBytes(at: sessionPath)
     do {
       return try JSONDecoder().decode(DevSessionMetadata.self, from: Data(bytes))
     } catch {
@@ -129,6 +234,43 @@ extension DevRunner {
     showPathArgs.append(contentsOf: traitArgs)
     showPathArgs.append("--show-bin-path")
     return (buildArgs, showPathArgs)
+  }
+
+  internal static func childEnvironment(
+    inspectorSocketPath: String,
+    inspectorTCPHost: String?,
+    inspectorTCPPort: Int?
+  ) -> Environment {
+    var updates: [Environment.Key: String?] = [
+      Environment.Key(stringLiteral: "SERENA_INSPECTOR_SOCK"): inspectorSocketPath
+    ]
+    if let tcpPort = inspectorTCPPort {
+      let endpoint = InspectorServer.formatLoopbackEndpoint(
+        host: inspectorTCPHost ?? "127.0.0.1",
+        port: tcpPort
+      )
+      updates[Environment.Key(stringLiteral: "SERENA_INSPECTOR_TCP")] = endpoint
+    }
+    return Environment.inherit.updating(updates)
+  }
+
+  internal static func makeGracefulPlatformOptions() -> PlatformOptions {
+    var platform = PlatformOptions()
+    platform.teardownSequence = [
+      .gracefulShutDown(allowedDurationToNextStep: .seconds(3))
+    ]
+    return platform
+  }
+
+  internal static func exitCode(from status: TerminationStatus) -> Int32 {
+    switch status {
+    case .exited(let code):
+      return Int32(truncatingIfNeeded: code)
+    #if !os(Windows)
+      case .signaled(let signal):
+        return 128 + Int32(truncatingIfNeeded: signal)
+    #endif
+    }
   }
 }
 
@@ -165,6 +307,15 @@ internal final class DevRunnerService: Service, Sendable {
 /// Cross-platform zero-copy child stdout/stderr passthrough writer for `DevRunner`.
 @safe
 internal enum DevStreamIO {
+  internal static func copyBytes(_ chunk: SubprocessOutputSequence.Buffer) -> [UInt8] {
+    let span = chunk.bytes
+    let count = span.byteCount
+    guard count > 0 else { return [] }
+    return span.withUnsafeBytes { raw in
+      unsafe Array(raw)
+    }
+  }
+
   internal static func writeStdout(_ chunk: SubprocessOutputSequence.Buffer) {
     let span = chunk.bytes
     #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)

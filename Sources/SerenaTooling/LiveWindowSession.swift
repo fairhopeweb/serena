@@ -110,6 +110,8 @@ public enum LiveWindowSession {
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
     onReady: ReadyCallback? = nil,
     onServiceGroupReady: (@Sendable (ServiceGroup) -> Void)? = nil,
+    makeSceneController: (@UIActor @Sendable (SerenaAppHost<Root>) -> InspectorSceneController)? =
+      nil,
     makeRoot: @escaping @UIActor () -> Root
   ) async throws -> LiveWindowStats {
     let resolvedLogger = Self.resolveWindowLogger(explicit: logger)
@@ -118,8 +120,7 @@ public enum LiveWindowSession {
     let appChannel = AppWorkChannel()
     let renderChannel = RenderSignalChannel()
     let shellControls = ShellControlStore(
-      initialWindowState: initialState, wakeHandle: window.wakeHandle
-    )
+      initialWindowState: initialState, wakeHandle: window.wakeHandle)
     controller.attachWakeHandle(window.wakeHandle) {
       appChannel.finish()
       renderChannel.finish()
@@ -127,22 +128,17 @@ public enum LiveWindowSession {
     let driver = await Self.startAppHostDriver(
       width: Self.sanitizeDimension(initialState.width, fallback: config.width),
       height: Self.sanitizeDimension(initialState.height, fallback: config.height),
-      scale: initialState.scaleFactor, config: config, knobs: knobs,
-      clipboard: window.clipboard, appChannel: appChannel,
-      renderChannel: renderChannel, makeRoot: makeRoot
-    )
+      scale: initialState.scaleFactor, config: config, knobs: knobs, clipboard: window.clipboard,
+      appChannel: appChannel, renderChannel: renderChannel,
+      makeSceneController: makeSceneController, makeRoot: makeRoot)
     let usedSurface = await attachSurfaceOnMainActorIfSupported(
-      window: window, driver: driver, presentMode: config.presentMode, logger: resolvedLogger
-    )
+      window: window, driver: driver, presentMode: config.presentMode, logger: resolvedLogger)
     let context = Self.makeLoopContext(
       window: window, driver: driver, config: config, usedHardwareSurface: usedSurface,
       controller: controller, shellControls: shellControls, appChannel: appChannel,
-      renderChannel: renderChannel, accessKitDriver: accessKitDriver, logger: resolvedLogger
-    )
+      renderChannel: renderChannel, accessKitDriver: accessKitDriver, logger: resolvedLogger)
     let callbacks = SessionCallbacks(
-      onInspectorReady: onInspectorReady,
-      onReady: onReady,
-      onServiceGroupReady: onServiceGroupReady
+      onInspectorReady: onInspectorReady, onReady: onReady, onServiceGroupReady: onServiceGroupReady
     )
     return try await driveAsyncLifecycle(context: context, callbacks: callbacks)
   }
@@ -163,6 +159,8 @@ public enum LiveWindowSession {
     clipboard: any ClipboardStore,
     appChannel: AppWorkChannel,
     renderChannel: RenderSignalChannel,
+    makeSceneController: (@UIActor @Sendable (SerenaAppHost<Root>) -> InspectorSceneController)? =
+      nil,
     makeRoot: @escaping @UIActor () -> Root
   ) async -> any LiveAppHostDriver {
     var resolvedTheme = config.theme
@@ -186,8 +184,9 @@ public enum LiveWindowSession {
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await Self.setLiveWakeHandler(on: appHost) { renderChannel.signalLiveValueChanged() }
     let adapter: AppHostInspectorAdapter<Root>? =
-      config.inspectorSocketPath != nil
-      ? AppHostInspectorAdapter(host: appHost, knobs: knobs)
+      config.hasInspector
+      ? AppHostInspectorAdapter(
+        host: appHost, knobs: knobs, sceneController: makeSceneController?(appHost))
       : nil
     return LiveAppHostDriverBox(host: appHost, adapter: adapter)
   }

@@ -232,11 +232,12 @@ struct DevCommand: AsyncParsableCommand {
   }
 }
 
-/// Bridges a live Serena inspector Unix domain socket over stdio Model Context Protocol (MCP).
+/// Bridges a live Serena inspector over stdio Model Context Protocol (MCP) using workspace
+/// `.serena/dev-session.json` auto-discovery, Unix domain sockets, or loopback TCP.
 struct MCPCommand: AsyncParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "mcp",
-    abstract: "Bridge a live Serena inspector UDS socket over stdio MCP."
+    abstract: "Bridge a live Serena inspector over stdio MCP (auto-discovery, UDS, or TCP)."
   )
 
   @OptionGroup
@@ -264,7 +265,7 @@ struct MCPCommand: AsyncParsableCommand {
 
     try await SerenaLogging.withComponent("mcp") { logger in
       do {
-        try await MCPServerBridge.runStdio(socketPath: mcpOptions.socketPath)
+        try await MCPServerBridge.runStdio(options: mcpOptions)
       } catch {
         logger.error("serena mcp failed", error: error)
         throw ExitCode.failure

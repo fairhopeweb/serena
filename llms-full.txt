@@ -1,0 +1,346 @@
+# Serena — Full Coding-Agent Reference
+
+Serena is a native, GPU-rendered, multi-threaded cross-platform UI framework written in Swift 6.4+ for macOS, Linux, and Windows. It exposes a SwiftUI-aligned declarative DSL backed by a pure-Swift layout engine, 128-byte SDF GPU uber-shader, Windfoil vector typography, and built-in deterministic headless + MCP inspection.
+
+---
+
+## 1. Non-Negotiable Engineering Invariants
+
+1. **Swift 6.4+ strict safety:** Every target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate any C FFI or pointer code behind small leaf types marked `@safe`.
+2. **Zero legacy Apple UI imports:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in `Sources/` or `Examples/`.
+3. **Guarded `FoundationEssentials`:** When foundation types are required, write:
+   ```swift
+   #if canImport(FoundationEssentials)
+     internal import FoundationEssentials
+   #else
+     internal import Foundation
+   #endif
+   ```
+4. **Two-actor discipline:** Isolate `@Observable` models, view state, and `HeadlessSession` tests to `@AppActor` (aliased `@UIActor`), never `@MainActor`. `@RenderActor` executes on a dedicated OS thread (`DedicatedThreadExecutor`) and receives linear ownership via `consuming SceneCommit: ~Copyable`.
+5. **Testing & formatting:** Use `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Format and lint with `swift format lint --strict`.
+6. **Pre-1.0 dependency pinning:** Pin SwiftPM dependencies to `branch: "main"` (or local `--serena-path` during development, or `--serena-version` when targeting a tagged release).
+7. **Deterministic agent hooks:** Attach stable `.id("kebab-case-id")` and `.accessibilityLabel(...)` modifiers to interactive controls and key containers so `HeadlessSession` and MCP tools can address them reliably.
+
+---
+
+## 2. Products & Module Map
+
+### Umbrella & Core Libraries
+- **`Serena`** (slim umbrella; zero `swift-nio`, `ServiceLifecycle`, `Subprocess`, or `ArgumentParser` dependencies) re-exports 16 modules:
+  - `SerenaCore` — linear sRGB `Color`, 128-bit atomic `Live<T>` / `LiveUniforms` / `LiveBars`, `StateMachine` with `Attempt` fencing, `VirtualClock`, `SourceProvenance`.
+  - `SerenaMotion` — SoA `UniqueArray` `AnimationStore`, `MotionScene`, analytic `Spring`, `ScrollPhysics`, `MotionTrace`.
+  - `SerenaLayout` — Flexbox, CSS Grid, Block, Absolute `LayoutStore`, `LayoutExplanation`, `VariableHeightIndex`.
+  - `SerenaRender` — 128-byte `@frozen BitwiseCopyable` `GPUInstance`, 32-byte `GlobalsUniform`, `RenderBackend`.
+  - `SerenaGPU` — `SerenaGPUBackend` dispatch (`SERENA_GPU_BACKEND=auto|metal|wgpu|ref`), `wgpu-native` driver, `LayerPlanner`, `DamagePlanner`.
+  - `SerenaText` — pure-Swift SFNT/OpenType/CFF2/variable fonts, color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`), bundled SIL OFL Inter v4.1 & JetBrains Mono v2.304, Windfoil `OutlineCompiler`, `SystemFontCatalog`, `FontResolutionPolicy`.
+  - `SerenaImage` — pure-Swift PNG/APNG, JPEG, WebP, GIF, SVG decoders, `ImageAtlas`, `@concurrent ImageCache`.
+  - `SerenaRuntime` — `@AppActor AppSession`, `@RenderActor RenderPipeline`, `SceneCommit: ~Copyable`, `FrameProfilerRing`.
+  - `SerenaA11y` — `SemanticTree`, RFC 8259 JSON export, `FocusStateMachine`, `AccessKitLiveDriver`.
+  - `SerenaEdit` — UTF-8 grapheme-safe multi-caret `TextEdit`, IME composition, `EditHistory`, HTML clipboard.
+  - `SerenaHost` — `PlatformHost`, `HeadlessHost`, `SDL3WindowHost`, `GlobalShortcutCenter`, native OS file dialogs, menus, drag-out, notifications, Keychain.
+  - `SerenaI18n` — zero-alloc CLDR plural/number/date formatting and localization (`@Environment(\.i18n)`).
+  - `SerenaMedia` — WAV/AIFF & platform audio/video capture/playback, 16-band FFT feeding `LiveBars`, `MediaPlayer`, `AudioRecorder`, `VideoPlayerView`.
+  - `SerenaMermaid` — streaming 10-diagram Mermaid renderer usable standalone or inside `MarkdownView`.
+  - `SerenaUI` — `@ViewBuilder` DSL, flat CoW `StylePatch`, lazy `@State`, `@Binding`, `@Bindable`, `@Environment`, `@FocusState`, `@Namespace`, `ObservedSubtree`, controls, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `List`, `Table`, `OverlayPanel`, `MenuBarExtra`, `SerenaStarterSymbolPack`.
+  - `SerenaKit` — `Tabs`, `SplitPane`, `Accordion`, `CodeView`, `SplitDiffView`, `MarkdownView`, `VirtualizedTable`, `TreeView`, `Charts`, `ColorPicker`, `DatePicker`, `ToastStack`, `Card`, `Badge`, `DockWorkspace`.
+- **Standalone core layer products:** `SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMedia`, `SerenaMermaid`.
+- **Internal render backends:** `SerenaMetal` (Apple native Metal + `CAMetalLayer`, enabled by `SerenaMetal` trait) and `SerenaRef` (64×32 tiled CPU SDF oracle, `PNGCodec`, `PixelDiff`).
+- **Opt-in developer/agent libraries:** `SerenaInspector` (`SwiftNIO` + `ServiceLifecycle` UDS/TCP JSON-RPC server), `SerenaTooling` (`ToolingApp`, `HeadlessSession`, `SerenaAppRunner`, `DevRunner`, `MCPServerBridge`, `AppPackager`, `ProjectScaffolder`), `SerenaPerf` (`AllocationGate`).
+- **CLI & Plugin:** `serena-cli` (`serena`) and `SerenaPlugin` (`swift package serena`).
+
+---
+
+## 3. Minimal Copy-Pasteable Apps
+
+### `Package.swift` (ToolingApp default; omit `SerenaTooling` from executable for `--slim`)
+
+```swift
+// swift-tools-version: 6.4
+
+import PackageDescription
+
+let strictSettings: [SwiftSetting] = [
+  .treatAllWarnings(as: .error),
+  .strictMemorySafety(),
+]
+
+let package = Package(
+  name: "MyApp",
+  platforms: [
+    .macOS("27.0"),
+    .iOS("27.0"),
+  ],
+  dependencies: [
+    .package(url: "https://github.com/vercel-labs/serena.git", branch: "main")
+  ],
+  targets: [
+    .executableTarget(
+      name: "MyApp",
+      dependencies: [
+        .product(name: "Serena", package: "serena"),
+        // Omit SerenaTooling here for slim App executables; keep it in testTarget.
+        .product(name: "SerenaTooling", package: "serena"),
+      ],
+      swiftSettings: strictSettings
+    ),
+    .testTarget(
+      name: "MyAppTests",
+      dependencies: [
+        .target(name: "MyApp"),
+        .product(name: "Serena", package: "serena"),
+        .product(name: "SerenaTooling", package: "serena"),
+      ],
+      swiftSettings: strictSettings
+    ),
+  ]
+)
+```
+
+### Option A — Slim `@main App` (`Serena` only)
+
+```swift
+import Observation
+import Serena
+
+@AppActor
+@Observable
+final class CounterModel {
+  var count: Int = 0
+  func increment() { count += 1 }
+}
+
+struct CounterView: View {
+  @Environment(\.theme) private var theme
+  @State private var model = CounterModel()
+
+  var body: some View {
+    VStack(alignment: .center, spacing: theme.spacing.md) {
+      Image(systemName: "sparkles", size: 24)
+        .foregroundStyle(theme.palette.accent)
+      Text("Count: \(model.count)")
+        .font(theme.typography.title)
+        .foregroundStyle(.primary)
+        .id("counter-value")
+      Button("Increment") { model.increment() }
+        .buttonStyle(.borderedProminent)
+        .id("increment-button")
+    }
+    .padding(theme.spacing.xl)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(theme.palette.canvas)
+    .id("counter-root")
+  }
+}
+
+@main
+struct MyApp: App {
+  var body: some Scene {
+    Window("MyApp", width: 800, height: 600) {
+      CounterView()
+    }
+  }
+}
+```
+
+### Option B — Full `ToolingApp` (`Serena` + `SerenaTooling`)
+
+Adds built-in CLI flags (`--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--settle`, `--size`, `--scale`, `--theme`, `--scene`, `--list-scenes`, `--hot-tokens`, `--inspector-sock`, `--window`, `--headless`) with zero `main()` boilerplate:
+
+```swift
+import Serena
+import SerenaTooling
+
+@main
+struct MyApp: ToolingApp {
+  static let executableName = "MyApp"
+  static let abstract = "Cross-platform Serena desktop application."
+
+  var body: some Scene {
+    Window("MyApp", width: 800, height: 600) {
+      CounterView()
+    }
+    NamedScene("dark", description: "Dark theme verification scene") {
+      CounterView()
+    }
+    .preferredColorScheme(.dark)
+  }
+}
+```
+
+---
+
+## 4. State, Layout, Media, & Scene Rules
+
+- **`@AppActor` + `@Observable`:** Always annotate observable view models with `@AppActor @Observable`. Read them via `@State`, `@Bindable`, or `@Environment(Model.self)` (injected via `.environment(model)`).
+- **Zero-macro lazy `@State`:** `@State private var model = MyModel()` captures an `@autoclosure @AppActor` initializer keyed by `StructuralPath`; it initializes once per mounted identity and resets cleanly on unmount.
+- **`ObservedSubtree`:** Wrap heavy branches in `ObservedSubtree { ... }` to isolate SE-0506 observation tracking so unrelated state changes reuse cached lowered nodes.
+- **Flat `StylePatch` with order barriers:** Commutative modifiers coalesce into one 8-byte CoW `StylePatch`; order-sensitive transitions (e.g. `.padding(12).background(c1).padding(8).border(c2, width: 1)`) insert automatic layer barriers without nested generic types.
+- **120 Hz zero-commit `Live<T>` & `LiveBars`:** Publish continuous values from any thread via `Live<Float>`, `Live<SIMD2<Float>>`, `Live<SIMD4<Float>>`, `Live<Color>`, or 16-band `LiveBars` (rendered by `LiveWaveformView`) without triggering `@AppActor` layout or commits. Bind with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
+- **Fonts & Symbols:**
+  - `FontResolutionPolicy`: `.bundledOnly` (deterministic CI/tests), `.synchronous` (headless snaps), `.asyncNonBlocking` (live windows, zero UI hitch).
+  - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 stroke/filled symbols + 565 SF Symbol & Lucide aliases, e.g. `"magnifyingglass"`, `"gearshape"`, `"doc.text"`, `"envelope"`, `"star.fill"`, `"paintpalette"`, `"bell"`, `"terminal"`, `"sun.max"`, `"moon.stars"`).
+- **Bundled & Async Images:**
+  - Local SwiftPM resources: wrap `Bundle.module.resourceURL` in `ResourceBundleRef(resourceURL:)` or `ResourceBundleRef.locate(named:in:)` and pass to `Image(named:in:)` (or load direct paths via `Image(filePath:)`).
+  - `AsyncImage`: `AsyncImageLoader.default` supports `file://` and `data:` URIs only; HTTP/HTTPS throws `AsyncImageError.unsupportedURLScheme` unless you inject a custom `AsyncImageLoader` via `.environment(\.asyncImageLoader, ...)`.
+- **Floating HUD / Daemon Apps:** Pair `OverlayPanel(..., overlaySpec: .commandPalette, behindWindowMaterial: .hudWindow, contentSizing: .fitHeight, initiallyVisible: false, transparent: true)` with `MenuBarExtra(..., panelID: "...").daemonMode(true)` and `@Environment(\.globalShortcuts)` (`GlobalShortcutCenter`) + `@Environment(\.togglePanel)`.
+
+---
+
+## 5. `HeadlessSession` Swift Testing Recipe
+
+```swift
+import Serena
+import SerenaTooling
+import Testing
+@testable import MyApp
+
+@Suite("MyApp Visual & Accessibility Verification")
+struct MyAppTests {
+  @Test("Renders, handles interaction, updates pixels, and exposes semantic IDs")
+  @AppActor
+  func rendersAndUpdates() async throws {
+    let session = try await HeadlessSession(width: 800, height: 600, theme: .light) {
+      CounterView()
+    }
+    _ = try await session.settle()
+
+    let png = try await session.snapPNG()
+    #expect(Array(png.prefix(8)) == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+
+    let before = try await session.framebuffer()
+    let pressed = try await session.press(id: "increment-button")
+    #expect(pressed)
+    _ = try await session.settle()
+
+    let after = try await session.framebuffer()
+    let diff = PixelDiff.compare(before, after)
+    #expect(diff.mismatchedPixels > 0)
+
+    let tree = try await session.treeJSON(includeProvenance: true, includeBounds: true)
+    #expect(tree.contains("\"counter-root\""))
+    #expect(tree.contains("\"increment-button\""))
+    #expect(tree.contains("Count: 1"))
+
+    let layout = try await session.explainLayout(key: "increment-button")
+    #expect(layout != nil)
+  }
+}
+```
+
+Run tests locally (set `SERENA_REQUIRE_GPU=1` to fail if no hardware/Lavapipe GPU adapter exists):
+
+```zsh
+swift test
+SERENA_REQUIRE_GPU=1 swift test
+```
+
+---
+
+## 6. `serena.json` Declarative Manifest Schema
+
+`serena package` auto-discovers `<package-path>/serena.json` (or loads `--manifest <path>`). Strict parsing rejects unknown keys; CLI flags always override manifest fields.
+
+```json
+{
+  "name": "MyApp",
+  "product": "MyApp",
+  "displayName": "My App",
+  "bundleId": "com.example.myapp",
+  "version": "0.1.0",
+  "build": "1",
+  "icon": "Assets/icon.svg",
+  "minimumOSVersion": "27.0",
+  "category": "public.app-category.productivity",
+  "lsUIElement": false,
+  "desktopCategories": ["Utility"],
+  "startupWMClass": "MyApp",
+  "guiSubsystem": true
+}
+```
+
+Additional supported keys: `$schema`, `urlSchemes` (`[{name, schemes, role}]`), `documentTypes` (`[{name, role, extensions, contentTypes, mimeTypes, iconFile}]`), `privacyDescriptions` (`{"NSCameraUsageDescription": "..."}`), `sparkle` (`{feedURL, publicEDKey}`), `entitlements`, `infoPlistMerge`, `traits`, `disableDefaultTraits`, `staticSwiftStdlib`, `windowsPublisher`, `copyright`.
+
+---
+
+## 7. CLI & MCP v2 Visual Verification Loop
+
+### CLI Commands
+
+```zsh
+# Scaffold (templates: counter | workspace | settings | three-pane | spotlight-hud)
+serena init MyApp --template workspace
+serena init MySlimApp --template counter --slim
+
+# Live dev loop (watches Sources/ + tokens.json, writes .serena/dev-session.json)
+serena dev
+
+# Stdio MCP v2 server (auto-discovers .serena/dev-session.json, or --inspector-sock / --tcp)
+serena mcp
+
+# Headless one-shot capture from any ToolingApp executable
+swift run MyApp --snap /tmp/app.png --tree /tmp/tree.json --settle
+
+# Version
+serena version
+```
+
+### Zero-Config `.mcp.json`
+
+```json
+{
+  "mcpServers": {
+    "serena": {
+      "command": "serena",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+### MCP v2 Tools (23 Tools)
+
+| Category | Tools |
+| --- | --- |
+| Connectivity & Dev Loop | `serena_ping`, `serena_dev_status`, `serena_dev_logs` |
+| Visual Capture & Diff | `serena_capture_png` (native MCP `type: "image"`), `serena_layout_overlay`, `serena_capture_strip`, `serena_pixel_diff` |
+| Semantic, Layout & A11y | `serena_tree_dump`, `serena_a11y_audit`, `serena_layout_explain`, `serena_pick_pixel` |
+| Synthetic Interaction | `serena_action_invoke`, `serena_input_dispatch` |
+| Live Theme, Knobs & Scenes | `serena_tokens_patch`, `serena_theme_set`, `serena_window_resize`, `serena_knob_list`, `serena_knob_set`, `serena_scene_list`, `serena_scene_switch` |
+| Motion & Performance | `serena_motion_inspect`, `serena_trace_export`, `serena_perf_metrics` |
+
+### Autonomous Verification Loop
+1. Start `serena dev` (or launch a `ToolingApp` with `--window --inspector-sock <path>` or `--inspector-tcp`).
+2. Call `serena_ping` and `serena_dev_status` (or read MCP resources `serena://tree`, `serena://tokens`, `serena://dev/session`, `serena://docs/llms` and prompts `visual-qa-review`, `a11y-audit-fix`, `motion-hitch-check`).
+3. Call `serena_capture_png` and inspect the returned PNG image directly; call `serena_layout_overlay` to verify bounds and `.id(...)` labels.
+4. Run `serena_a11y_audit` to catch unlabeled controls, duplicate `.id(...)` keys, or `< 24 px` hit targets.
+5. Exercise flows via `serena_action_invoke` / `serena_input_dispatch`, inspect animations via `serena_capture_strip` + `serena_motion_inspect`, and verify visual deltas with `serena_pixel_diff` or live theme tweaks with `serena_tokens_patch` / `serena_theme_set`.
+
+---
+
+## 8. Packaging & Distribution Commands
+
+```zsh
+# Preview resolved packaging plan without writing files
+serena package --dry-run
+
+# Default host artifact (macOS .app, Linux .tar.gz, Windows portable-win)
+serena package
+
+# Via SwiftPM command plugin inside a package directory
+swift package --allow-writing-to-package-directory serena
+
+# macOS universal signed & notarized DMG (staples .app before DMG creation)
+serena package --format dmg --universal \
+  --sign "Developer ID Application: Acme Inc (TEAMID)" \
+  --notarize-profile acme-notary
+
+# Linux AppImage or static-stdlib tarball
+serena package --format appimage
+serena package --format tarball --static-swift-stdlib
+
+# Windows HiDPI portable bundle without console window
+serena package --format portable-win --gui-subsystem
+
+# Custom SwiftPM trait selection
+serena package --disable-default-traits --traits BundledWGPU,BundledSDL3,BundledAccessKit
+```

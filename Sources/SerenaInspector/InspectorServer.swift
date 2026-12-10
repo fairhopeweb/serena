@@ -184,7 +184,26 @@ public final class InspectorServer: Service, Sendable {
 }
 
 extension InspectorServer {
-  internal static func isLoopbackHost(_ host: String) -> Bool {
+  /// Normalizes a bracketed IPv6 loopback host such as `[::1]` into `::1`.
+  public static func normalizeLoopbackHost(_ host: String) -> String {
+    if host.hasPrefix("[") && host.hasSuffix("]") && host.count >= 2 {
+      return String(host.dropFirst().dropLast())
+    }
+    return host
+  }
+
+  /// Formats a loopback `(host, port)` pair for CLI flags and env vars (`[::1]:port` for IPv6).
+  public static func formatLoopbackEndpoint(host: String, port: Int) -> String {
+    let normalized = Self.normalizeLoopbackHost(host)
+    if normalized.contains(":") {
+      return "[\(normalized)]:\(port)"
+    }
+    return "\(normalized):\(port)"
+  }
+
+  /// Returns `true` when `host` resolves strictly to a local loopback address (`127.x.y.z`,
+  /// `localhost`, or IPv6 `::1`).
+  public static func isLoopbackHost(_ host: String) -> Bool {
     let lower = host.lowercased()
     if lower == "localhost" || lower == "::1" || lower == "[::1]" || lower == "0:0:0:0:0:0:0:1" {
       return true
@@ -280,7 +299,7 @@ extension InspectorServer {
       )
     case .loopbackTCP(let host, let port):
       return try await bootstrap.bind(
-        host: host,
+        host: Self.normalizeLoopbackHost(host),
         port: port,
         childChannelInitializer: childInitializer
       )

@@ -273,7 +273,7 @@ struct Phase42RuntimeAndWorkflowTests {
     )
     #expect(
       packageSwift.contains(
-        ".package(url: \"https://github.com/vercel-labs/serena.git\", branch: \"main\"),"
+        ".package(url: \"https://github.com/vercel-labs/serena.git\", branch: \"main\")"
       )
     )
     #expect(!packageSwift.contains("from: \"0.2.0\""))

@@ -70,6 +70,8 @@ public struct CLIArgs: Sendable, Equatable {
   public var scene: String?
   public var listScenes: Bool
   public var inspectorSocketPath: String?
+  public var inspectorTCPHost: String?
+  public var inspectorTCPPort: Int?
   public var hotTokensPath: String?
   public var forceWindow: Bool
   public var forceHeadless: Bool
@@ -100,6 +102,8 @@ public struct CLIArgs: Sendable, Equatable {
     scene: String? = nil,
     listScenes: Bool = false,
     inspectorSocketPath: String? = nil,
+    inspectorTCPHost: String? = nil,
+    inspectorTCPPort: Int? = nil,
     hotTokensPath: String? = nil,
     forceWindow: Bool = false,
     forceHeadless: Bool = false,
@@ -129,6 +133,8 @@ public struct CLIArgs: Sendable, Equatable {
     self.scene = scene
     self.listScenes = listScenes
     self.inspectorSocketPath = inspectorSocketPath
+    self.inspectorTCPHost = inspectorTCPHost
+    self.inspectorTCPPort = inspectorTCPPort
     self.hotTokensPath = hotTokensPath
     self.forceWindow = forceWindow
     self.forceHeadless = forceHeadless
@@ -181,7 +187,7 @@ public struct CLIArgs: Sendable, Equatable {
   public func shouldRunLiveWindow(isHeadlessEnvSet: Bool) -> Bool {
     forceWindow
       || (!forceHeadless && !hasHeadlessOutputFlags && inspectorSocketPath == nil
-        && !isHeadlessEnvSet)
+        && inspectorTCPPort == nil && !isHeadlessEnvSet)
   }
 
   /// Parses `CommandLine.arguments`, dropping the leading executable name automatically.

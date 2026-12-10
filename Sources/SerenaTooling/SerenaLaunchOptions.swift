@@ -2,6 +2,7 @@ public import ArgumentParser
 private import Logging
 private import SerenaCore
 private import SerenaGPU
+private import SerenaInspector
 private import SerenaUI
 
 /// Reusable `ArgumentParser` option group declaring all Serena application launch flags.
@@ -113,6 +114,15 @@ public struct SerenaLaunchOptions: ParsableArguments, Sendable {
     help: ArgumentHelp("Serve live JSON-RPC 2.0 inspector on Unix socket PATH.", valueName: "path")
   )
   public var inspectorSocketPath: String?
+
+  @Option(
+    name: .customLong("inspector-tcp"),
+    help: ArgumentHelp(
+      "Serve live JSON-RPC 2.0 inspector on loopback TCP (PORT or loopback host:PORT).",
+      valueName: "endpoint"
+    )
+  )
+  public var inspectorTCPPort: String?
 
   @Option(
     name: .customLong("hot-tokens"),
@@ -230,6 +240,15 @@ extension SerenaLaunchOptions {
     if let rawMode = try Self.nonEmpty(presentMode, flag: "--present-mode") {
       result.presentMode = try Self.parsePresentMode(rawMode)
       result.hasExplicitPresentMode = true
+    }
+    if let rawTCP = try Self.nonEmpty(inspectorTCPPort, flag: "--inspector-tcp") {
+      do {
+        let (host, port) = try InspectorTransport.parseLoopbackTCP(rawTCP, allowZeroPort: true)
+        result.inspectorTCPHost = host
+        result.inspectorTCPPort = port
+      } catch {
+        throw .invalidArgument("Invalid --inspector-tcp '\(rawTCP)': \(error)")
+      }
     }
     if let rawLogLevel = try Self.nonEmpty(logLevel, flag: "--log-level") {
       guard let parsed = SerenaLogging.parseLogLevel(rawLogLevel) else {

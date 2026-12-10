@@ -4,25 +4,42 @@ extension ProjectScaffolder {
     let packageIdentity: String
     if let localPath = options.serenaPath {
       let escapedPath = Self.escapeSwiftStringLiteral(localPath)
-      dependencyLine = ".package(path: \"\(escapedPath)\"),"
+      dependencyLine = ".package(path: \"\(escapedPath)\")"
       let rawIdentity = PackageFileSystem.lastPathComponent(of: localPath)
       let sanitized = Self.sanitizePackageIdentity(rawIdentity)
       packageIdentity = Self.escapeSwiftStringLiteral(sanitized)
     } else if let version = options.serenaVersion {
       let url = Self.defaultSerenaRepositoryURL
-      dependencyLine = ".package(url: \"\(url)\", from: \"\(version)\"),"
+      dependencyLine = ".package(url: \"\(url)\", from: \"\(version)\")"
       packageIdentity = "serena"
     } else {
       let url = Self.defaultSerenaRepositoryURL
       let branch = Self.defaultSerenaBranch
-      dependencyLine = ".package(url: \"\(url)\", branch: \"\(branch)\"),"
+      dependencyLine = ".package(url: \"\(url)\", branch: \"\(branch)\")"
       packageIdentity = "serena"
+    }
+
+    let execDeps: String
+    if options.slim {
+      execDeps = """
+                .product(name: "Serena", package: "\(packageIdentity)")
+        """
+    } else {
+      execDeps = """
+                .product(name: "Serena", package: "\(packageIdentity)"),
+                .product(name: "SerenaTooling", package: "\(packageIdentity)"),
+        """
     }
 
     return """
       // swift-tools-version: 6.4
 
       import PackageDescription
+
+      let strictSwiftSettings: [SwiftSetting] = [
+        .treatAllWarnings(as: .error),
+        .strictMemorySafety(),
+      ]
 
       let package = Package(
         name: "\(options.name)",
@@ -37,9 +54,18 @@ extension ProjectScaffolder {
           .executableTarget(
             name: "\(options.name)",
             dependencies: [
+      \(execDeps)
+            ],
+            swiftSettings: strictSwiftSettings
+          ),
+          .testTarget(
+            name: "\(options.name)Tests",
+            dependencies: [
+              .target(name: "\(options.name)"),
               .product(name: "Serena", package: "\(packageIdentity)"),
               .product(name: "SerenaTooling", package: "\(packageIdentity)"),
-            ]
+            ],
+            swiftSettings: strictSwiftSettings
           ),
         ]
       )
@@ -49,27 +75,41 @@ extension ProjectScaffolder {
   internal static func renderAppSource(_ options: InitOptions) -> String {
     switch options.template {
     case .counter:
-      return Self.renderCounterTemplate(name: options.name)
+      return Self.renderCounterTemplate(options)
     case .workspace:
-      return Self.renderWorkspaceModelSection(name: options.name) + "\n"
-        + Self.renderWorkspaceViewSection(name: options.name) + "\n"
-        + Self.renderWorkspaceEntrypointSection(name: options.name)
+      return Self.renderWorkspaceTemplate(options)
+    case .settings:
+      return Self.renderSettingsTemplate(options)
+    case .threePane:
+      return Self.renderThreePaneTemplate(options)
+    case .spotlightHUD:
+      return Self.renderSpotlightHUDTemplate(options)
     }
   }
 
-  private static func renderCounterTemplate(name: String) -> String {
-    """
-    import Observation
-    import Serena
-    import SerenaTooling
+  private static func renderCounterTemplate(_ options: InitOptions) -> String {
+    let imports = Self.renderAppImports(slim: options.slim)
+    let entry = Self.renderWindowEntrypoint(
+      options: options,
+      abstract: "Interactive Serena counter application.",
+      width: 800,
+      height: 600,
+      rootView: "CounterView()"
+    )
+    return imports + "\n" + Self.renderCounterModelAndView(name: options.name) + "\n" + entry
+  }
 
+  private static func renderCounterModelAndView(name: String) -> String {
+    """
     @AppActor
     @Observable
     final class CounterModel {
       var count: Int = 0
+      var stepSize: Double = 1.0
+      var useDarkTheme: Bool = false
 
-      func increment() { count += 1 }
-      func decrement() { count -= 1 }
+      func increment() { count += Int(stepSize) }
+      func decrement() { count -= Int(stepSize) }
       func reset() { count = 0 }
     }
 
@@ -78,20 +118,33 @@ extension ProjectScaffolder {
       @State private var model = CounterModel()
 
       var body: some View {
-        VStack(alignment: .center, spacing: theme.spacing.lg) {
-          Text("\(name)")
-            .font(theme.typography.headline)
-            .foregroundStyle(.primary)
-            .accessibilityAddTraits(.isHeader)
-            .id("app-title")
+        let activeTheme: Theme = model.useDarkTheme ? .dark : theme
+
+        VStack(alignment: .center, spacing: activeTheme.spacing.lg) {
+          HStack(alignment: .center, spacing: activeTheme.spacing.sm) {
+            Image(systemName: model.useDarkTheme ? "moon.stars" : "sun.max", size: 22)
+              .foregroundStyle(activeTheme.palette.accent)
+            Text("\(name)")
+              .font(activeTheme.typography.headline)
+              .foregroundStyle(.primary)
+              .accessibilityAddTraits(.isHeader)
+              .id("app-title")
+          }
           Text("Count: \\(model.count)")
-            .font(theme.typography.title)
-            .foregroundStyle(theme.palette.accent)
+            .font(activeTheme.typography.title)
+            .foregroundStyle(activeTheme.palette.accent)
             .id("counter-value")
           ProgressView(value: min(Double(max(model.count, 0)), 10.0), total: 10.0)
-            .frame(width: 220)
+            .frame(width: 240)
             .id("counter-progress")
-          HStack(alignment: .center, spacing: theme.spacing.sm) {
+          Slider(value: $model.stepSize, in: 1...5, step: 1) {
+            Text("Step: \\(Int(model.stepSize))")
+          }
+          .frame(width: 240)
+          .id("step-slider")
+          Toggle("Dark Mode", isOn: $model.useDarkTheme)
+            .id("theme-toggle")
+          HStack(alignment: .center, spacing: activeTheme.spacing.sm) {
             Button("Decrement") { model.decrement() }
               .buttonStyle(.bordered)
               .id("decrement-button")
@@ -103,34 +156,32 @@ extension ProjectScaffolder {
               .id("increment-button")
           }
         }
-        .padding(theme.spacing.xl)
+        .padding(activeTheme.spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.regularMaterial)
+        .preferredTheme(activeTheme)
         .id("counter-root")
         .accessibilityLabel("\(name)")
-      }
-    }
-
-    @main
-    struct \(name)App: ToolingApp {
-      static let executableName = "\(name)"
-      static let abstract = "Interactive Serena counter application."
-
-      var body: some Scene {
-        Window("\(name)", width: 800, height: 600) {
-          CounterView()
-        }
       }
     }
     """ + "\n"
   }
 
+  private static func renderWorkspaceTemplate(_ options: InitOptions) -> String {
+    let imports = Self.renderAppImports(slim: options.slim)
+    let entry = Self.renderWindowEntrypoint(
+      options: options,
+      abstract: "SerenaKit split-pane developer workspace.",
+      width: 1280,
+      height: 800,
+      rootView: "WorkspaceView()"
+    )
+    return imports + "\n" + Self.renderWorkspaceModelSection(name: options.name) + "\n"
+      + Self.renderWorkspaceViewSection(name: options.name) + "\n" + entry
+  }
+
   private static func renderWorkspaceModelSection(name: String) -> String {
     """
-    import Observation
-    import Serena
-    import SerenaTooling
-
     struct WorkspaceFile: Identifiable, Sendable, Equatable {
       let name: String
       let tag: String
@@ -142,9 +193,15 @@ extension ProjectScaffolder {
     @AppActor
     @Observable
     final class WorkspaceModel {
+      var activeTabID: String = "editor"
       var selectedFileID: String? = "App.swift"
-      var splitRatio: Float = 0.30
+      var splitRatio: Float = 0.28
       var useDarkTheme: Bool = true
+
+      let tabs: [TabItem] = [
+        TabItem(id: "editor", title: "Editor"),
+        TabItem(id: "tokens", title: "Tokens"),
+      ]
 
       let files: [WorkspaceFile] = [
         WorkspaceFile(
@@ -176,9 +233,14 @@ extension ProjectScaffolder {
   }
 
   private static func renderWorkspaceViewSection(name: String) -> String {
+    Self.renderWorkspaceHeaderSection(name: name) + "\n"
+      + Self.renderWorkspaceSplitSection(name: name)
+  }
+
+  private static func renderWorkspaceHeaderSection(name: String) -> String {
     """
     struct WorkspaceView: View {
-      @Bindable var model: WorkspaceModel
+      @State private var model = WorkspaceModel()
 
       var body: some View {
         let theme: Theme = model.useDarkTheme ? .dark : .light
@@ -186,12 +248,21 @@ extension ProjectScaffolder {
 
         VStack(alignment: .leading, spacing: 0) {
           HStack(alignment: .center, spacing: theme.spacing.sm) {
+            Image(systemName: "chevron.left.forwardslash.chevron.right", size: 16)
+              .foregroundStyle(theme.palette.accent)
             Text("\(name)")
               .font(theme.typography.title)
               .foregroundStyle(.primary)
               .accessibilityAddTraits(.isHeader)
               .id("workspace-title")
             Badge(file.tag, variant: .accent).id("workspace-file-badge")
+            Tabs(
+              items: model.tabs,
+              selection: $model.activeTabID,
+              keyPrefix: "workspace-tabs",
+              label: "Workspace Tabs"
+            )
+            .id("workspace-tabs")
             Spacer()
             Button(model.useDarkTheme ? "Light Theme" : "Dark Theme") { model.toggleTheme() }
               .buttonStyle(.bordered)
@@ -201,6 +272,11 @@ extension ProjectScaffolder {
           .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
           .background(theme.palette.surface)
           Divider()
+    """
+  }
+
+  private static func renderWorkspaceSplitSection(name: String) -> String {
+    """
           SplitPane(
             orientation: .horizontal,
             ratio: $model.splitRatio,
@@ -219,10 +295,14 @@ extension ProjectScaffolder {
                 estimatedRowHeight: 36,
                 spacing: 4
               ) { item in
-                Text(item.name)
-                  .foregroundStyle(.primary)
-                  .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-                  .id("file-row-\\(item.id)")
+                HStack(alignment: .center, spacing: theme.spacing.xs) {
+                  Image(systemName: "doc.text", size: 14)
+                    .foregroundStyle(theme.palette.foregroundMuted)
+                  Text(item.name)
+                    .foregroundStyle(.primary)
+                }
+                .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
+                .id("file-row-\\(item.id)")
               }
               .alignSelf(.stretch)
               .flexGrow(1)
@@ -232,9 +312,18 @@ extension ProjectScaffolder {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.palette.surfaceSubtle)
           } second: {
-            Card(title: file.name, subtitle: "Live SerenaKit code preview") {
-              CodeView(file.source, language: .swift, showLineNumbers: true)
-                .id("workspace-code-view")
+            Card(
+              title: model.activeTabID == "editor" ? file.name : "Theme Tokens",
+              subtitle: model.activeTabID == "editor"
+                ? "Live SerenaKit code preview"
+                : "Active semantic palette"
+            ) {
+              CodeView(
+                model.activeTabID == "editor" ? file.source : model.files[1].source,
+                language: model.activeTabID == "editor" ? .swift : .json,
+                showLineNumbers: true
+              )
+              .id("workspace-code-view")
             }
             .padding(theme.spacing.md)
             .id("workspace-preview-card")
@@ -252,90 +341,9 @@ extension ProjectScaffolder {
     }
     """ + "\n"
   }
-
-  private static func renderWorkspaceEntrypointSection(name: String) -> String {
-    """
-    @main
-    struct \(name)App: ToolingApp {
-      static let executableName = "\(name)"
-      static let abstract = "SerenaKit split-pane developer workspace."
-
-      var body: some Scene {
-        Window("\(name)", width: 1280, height: 800) {
-          WorkspaceView(model: WorkspaceModel())
-        }
-      }
-    }
-    """ + "\n"
-  }
 }
 
 extension ProjectScaffolder {
-  internal static func renderStarterTokensJSON() -> String {
-    """
-    {
-      "colorScheme": "dark",
-      "palette": {
-        "background": "#0f172a",
-        "surface": "#1e293b",
-        "text": "#f8fafc",
-        "accent": "#38bdf8"
-      },
-      "radii": {
-        "sm": 6,
-        "md": 10,
-        "lg": 14
-      },
-      "spacing": {
-        "sm": 8,
-        "md": 14,
-        "lg": 20
-      }
-    }
-    """ + "\n"
-  }
-
-  internal static func renderGitIgnore() -> String {
-    """
-    .build/
-    .serena/
-    .serena-dist/
-    .swiftpm/
-    *.sock
-    """ + "\n"
-  }
-
-  internal static func renderReadme(_ options: InitOptions) -> String {
-    """
-    # \(options.name)
-
-    A cross-platform GPU-rendered Serena desktop application built with Swift 6.4+.
-
-    ## Run
-
-    ```zsh
-    swift run
-    ```
-
-    ## Live Development Loop
-
-    Start hot-reload development watching `Sources/` and `tokens.json` with a live inspector socket:
-
-    ```zsh
-    swift package serena dev
-    ```
-
-    Edits to `tokens.json` hot-reload live without restarting the running app. Edits to `.swift`
-    files trigger an incremental rebuild and graceful restart.
-
-    ## Package Standalone App
-
-    ```zsh
-    swift package serena
-    ```
-    """ + "\n"
-  }
-
   internal static func sanitizePackageIdentity(_ raw: String) -> String {
     var cleaned = ""
     cleaned.reserveCapacity(raw.utf8.count)

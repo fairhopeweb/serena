@@ -83,7 +83,7 @@ struct SerenaInitAndDevTests {
       serenaPath: "/tmp/local-serena"
     )
     let counterResult = try ProjectScaffolder.scaffold(counterOpts)
-    #expect(counterResult.writtenFiles.count == 6)
+    #expect(counterResult.writtenFiles.count == 11)
 
     let manifest = try POSIXFileIO.readUTF8(at: "\(counterDir)/Package.swift")
     #expect(manifest.contains("// swift-tools-version: 6.4"))
@@ -277,14 +277,22 @@ struct SerenaInitAndDevTests {
 
 @Suite("MCP Bridge Options & Live UDS End-to-End")
 struct SerenaMCPBridgeTests {
-  @Test("MCPOptions parses --inspector-sock, SERENA_INSPECTOR_SOCK env fallback, and --help")
+  @Test("MCPOptions parses --inspector-sock, --tcp, env fallback, auto-discovery, and --help")
   func mcpOptionsParsing() throws {
     let explicit = try MCPOptions.parse(
       ["--inspector-sock", "/tmp/live.sock"],
       environment: { _ in nil }
     )
     #expect(explicit.socketPath == "/tmp/live.sock")
+    #expect(!explicit.autoDiscover)
     #expect(!explicit.showHelp)
+
+    let explicitTCP = try MCPOptions.parse(
+      ["--tcp", "127.0.0.1:9222"],
+      environment: { _ in nil }
+    )
+    #expect(explicitTCP.endpoint == .loopbackTCP(host: "127.0.0.1", port: 9222))
+    #expect(!explicitTCP.autoDiscover)
 
     let fromEnv = try MCPOptions.parse(
       [],
@@ -295,8 +303,12 @@ struct SerenaMCPBridgeTests {
     let help = try MCPOptions.parse(["--help"], environment: { _ in nil })
     #expect(help.showHelp)
 
+    let autoEmpty = try MCPOptions.parse([], environment: { _ in nil })
+    #expect(autoEmpty.autoDiscover)
+    #expect(!autoEmpty.showHelp)
+
     #expect(throws: PackageError.self) {
-      _ = try MCPOptions.parse([], environment: { _ in nil })
+      _ = try MCPOptions.parse(["--tcp", "0.0.0.0:9222"], environment: { _ in nil })
     }
   }
 
@@ -338,6 +350,8 @@ struct SerenaMCPBridgeTests {
     let initResp = try JSONRPCResponse.parse(#require(initRaw))
     #expect(initResp.result?["protocolVersion"]?.stringValue == "2025-03-26")
     #expect(initResp.result?["capabilities"]?["tools"]?.objectValue != nil)
+    #expect(initResp.result?["capabilities"]?["resources"]?.objectValue != nil)
+    #expect(initResp.result?["capabilities"]?["prompts"]?.objectValue != nil)
     #expect(initResp.result?["serverInfo"]?["name"]?.stringValue == "serena-mcp")
     #expect(initResp.result?["serverInfo"]?["version"]?.stringValue == "0.2.0")
 
@@ -361,11 +375,16 @@ struct SerenaMCPBridgeTests {
     let listResp = try JSONRPCResponse.parse(#require(listRaw))
     let tools = try #require(listResp.result?["tools"]?.arrayValue)
     let names = Set(tools.compactMap { $0["name"]?.stringValue })
+    #expect(names.count == 23)
     #expect(
       names == [
-        "serena_tree_dump", "serena_capture_png", "serena_action_invoke",
+        "serena_ping", "serena_tree_dump", "serena_capture_png", "serena_action_invoke",
         "serena_input_dispatch", "serena_knob_list", "serena_knob_set",
         "serena_layout_explain", "serena_pick_pixel", "serena_perf_metrics",
+        "serena_motion_inspect", "serena_trace_export", "serena_a11y_audit",
+        "serena_pixel_diff", "serena_layout_overlay", "serena_capture_strip",
+        "serena_tokens_patch", "serena_theme_set", "serena_window_resize",
+        "serena_scene_list", "serena_scene_switch", "serena_dev_status", "serena_dev_logs",
       ]
     )
   }
@@ -416,6 +435,20 @@ struct SerenaMCPBridgeTests {
     let invokeText = try #require(invokeResp.result?["content"]?[0]?["text"]?.stringValue)
     #expect(try JSONValue.parse(invokeText)["invoked"]?.boolValue == true)
     #expect(await Self.readCount(model) == 1)
+
+    let capReq = JSONRPCRequest(
+      id: .int(70),
+      method: "tools/call",
+      params: .object(["name": .string("serena_capture_png"), "arguments": .object([:])])
+    ).encode()
+    let capResp = try JSONRPCResponse.parse(
+      #require(await MCPServerBridge.handleLine(capReq, client: transport))
+    )
+    #expect(capResp.result?["content"]?[0]?["type"]?.stringValue == "image")
+    #expect(capResp.result?["content"]?[0]?["mimeType"]?.stringValue == "image/png")
+    #expect(capResp.result?["content"]?[1]?["type"]?.stringValue == "text")
+    let capMetaText = try #require(capResp.result?["content"]?[1]?["text"]?.stringValue)
+    #expect(!capMetaText.contains("iVBORw0KGgo"))
   }
 
   private static func verifyProtocolErrors(

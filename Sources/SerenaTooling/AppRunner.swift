@@ -110,6 +110,7 @@ public struct AppRunResult: Sendable, Equatable {
 public enum SerenaAppRunner {
   internal struct PreparedLaunch<Root: View>: Sendable {
     let selected: AppSceneEntry<Root>
+    let allScenes: [AppSceneEntry<Root>]
     let args: CLIArgs
     let effectiveWidth: Int
     let effectiveHeight: Int
@@ -302,6 +303,7 @@ extension SerenaAppRunner {
     return .ready(
       PreparedLaunch(
         selected: selected,
+        allScenes: scenes,
         args: args,
         effectiveWidth: effectiveWidth,
         effectiveHeight: effectiveHeight,
@@ -351,6 +353,8 @@ extension SerenaAppRunner {
       theme: plan.effectiveTheme,
       baseTheme: plan.baseTheme,
       inspectorSocketPath: plan.args.inspectorSocketPath,
+      inspectorTCPHost: plan.args.inspectorTCPHost,
+      inspectorTCPPort: plan.args.inspectorTCPPort,
       hotTokensPath: plan.args.hotTokensPath,
       traceLaunch: plan.selected.name,
       traceHz: plan.args.fps,
@@ -383,11 +387,14 @@ extension SerenaAppRunner {
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
   ) async throws -> AppRunResult {
     let windowConfig = Self.makeLiveWindowConfig(plan: plan, executableName: executableName)
-    let liveStats = try await LiveWindowSession.run(
+    let liveStats = try await LiveWindowSession.runWithHooks(
       config: windowConfig,
       knobs: knobs,
       logger: logger,
       onInspectorReady: onInspectorReady,
+      makeSceneController: { host in
+        Self.makeSceneController(host: host, plan: plan)
+      },
       makeRoot: plan.selected.makeRoot
     )
     return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
@@ -419,8 +426,13 @@ extension SerenaAppRunner {
     let traceFrameCount = traceSummary.frameCount
     let traceHasHitch: Bool? = args.tracePath != nil ? traceSummary.hasHitch : nil
 
-    if let socketPath = args.inspectorSocketPath {
-      let adapter = AppHostInspectorAdapter(host: session.host, knobs: knobs)
+    if args.inspectorSocketPath != nil || args.inspectorTCPPort != nil {
+      let sceneController = Self.makeSceneController(host: session.host, plan: plan)
+      let adapter = AppHostInspectorAdapter(
+        host: session.host,
+        knobs: knobs,
+        sceneController: sceneController
+      )
       let watcher = plan.tokenLoader.map { loader in
         Self.makeTokenWatcher(
           loader: loader,
@@ -431,7 +443,9 @@ extension SerenaAppRunner {
       }
       try await Self.serveInspector(
         target: adapter,
-        socketPath: socketPath,
+        socketPath: args.inspectorSocketPath,
+        tcpHost: args.inspectorTCPHost,
+        tcpPort: args.inspectorTCPPort,
         watcher: watcher,
         logger: logger,
         onInspectorReady: onInspectorReady

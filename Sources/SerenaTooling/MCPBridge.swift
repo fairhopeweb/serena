@@ -1,85 +1,11 @@
-public import ArgumentParser
 public import Logging
 private import SerenaCore
 private import SerenaInspector
 public import ServiceLifecycle
 
-/// `ArgumentParser` option group for `serena mcp`.
-public struct MCPCLIOptions: ParsableArguments, Sendable {
-  @Option(
-    name: .customLong("inspector-sock"),
-    help: ArgumentHelp(
-      "Unix domain socket of the live Serena inspector (defaults to SERENA_INSPECTOR_SOCK).",
-      valueName: "path"
-    )
-  )
-  public var inspectorSocketPath: String?
-
-  public init() {}
-
-  /// Resolves the socket path (flag or `SERENA_INSPECTOR_SOCK` via `SerenaConfiguration`) and
-  /// validates it into `MCPOptions`.
-  public func toMCPOptions(
-    environment: (@Sendable (String) -> String?)? = nil
-  ) throws(PackageError) -> MCPOptions {
-    if let explicit = inspectorSocketPath {
-      guard !explicit.isEmpty else {
-        throw .emptyValue(flag: "--inspector-sock")
-      }
-      try PackageOptions.validateFilePath(explicit, field: "inspector socket")
-      return MCPOptions(socketPath: explicit, showHelp: false)
-    }
-    let fromEnv: String?
-    if let environment {
-      fromEnv = environment("SERENA_INSPECTOR_SOCK")
-    } else {
-      fromEnv = SerenaConfiguration.string(forKey: "serena.inspector.sock")
-    }
-    guard let resolved = fromEnv, !resolved.isEmpty else {
-      throw .invalidConfiguration(
-        "Missing inspector socket path; pass --inspector-sock <path> or set SERENA_INSPECTOR_SOCK"
-      )
-    }
-    try PackageOptions.validateFilePath(resolved, field: "inspector socket")
-    return MCPOptions(socketPath: resolved, showHelp: false)
-  }
-}
-
-/// Configuration for `serena mcp` stdio Model Context Protocol server bridge.
-public struct MCPOptions: Sendable, Equatable {
-  public var socketPath: String
-  public var showHelp: Bool
-
-  public init(socketPath: String = "", showHelp: Bool = false) {
-    self.socketPath = socketPath
-    self.showHelp = showHelp
-  }
-
-  /// Parses CLI arguments via `MCPCLIOptions` (`ArgumentParser`) with `SERENA_INSPECTOR_SOCK`
-  /// fallback through `SerenaConfiguration`.
-  public static func parse(
-    _ arguments: [String],
-    environment: (@Sendable (String) -> String?)? = nil
-  ) throws(PackageError) -> MCPOptions {
-    let parsed: MCPCLIOptions
-    do {
-      parsed = try MCPCLIOptions.parse(arguments)
-    } catch {
-      if error is CleanExit || MCPCLIOptions.exitCode(for: error).isSuccess {
-        let fallback =
-          environment?("SERENA_INSPECTOR_SOCK")
-          ?? SerenaConfiguration.string(forKey: "serena.inspector.sock")
-          ?? ""
-        return MCPOptions(socketPath: fallback, showHelp: true)
-      }
-      throw ArgumentParserErrorMapper.packageError(from: error, type: MCPCLIOptions.self)
-    }
-    return try parsed.toMCPOptions(environment: environment)
-  }
-}
-
 /// Pure-Swift JSON-RPC 2.0 Model Context Protocol (MCP) stdio bridge conforming to
-/// `ServiceLifecycle.Service` and forwarding tool calls to `SerenaInspector`.
+/// `ServiceLifecycle.Service`, supporting native multimodal PNG image responses, all 23 annotated
+/// tools, `resources/*`, `prompts/*`, workspace auto-discovery, and backoff reconnects.
 public struct MCPServerBridge: Service, Sendable {
   public static let protocolVersion: String = "2025-03-26"
   public static let serverName: String = "serena-mcp"
@@ -94,24 +20,36 @@ public struct MCPServerBridge: Service, Sendable {
   }
 
   private let socketPath: String?
+  private let workspacePath: String
   private let transport: any MCPInspectorTransport
   private let stdioDriver: StdioDriver
   private let configuredLogger: Logger?
 
   public init(socketPath: String, logger: Logger? = nil) {
     self.socketPath = socketPath
+    self.workspacePath = MCPDiscovery.currentWorkspacePath()
     self.transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
+    self.stdioDriver = .live
+    self.configuredLogger = logger
+  }
+
+  public init(options: MCPOptions, logger: Logger? = nil) {
+    self.socketPath = options.socketPath.isEmpty ? nil : options.socketPath
+    self.workspacePath = options.workspacePath
+    self.transport = ReconnectingMCPInspectorTransport(options: options)
     self.stdioDriver = .live
     self.configuredLogger = logger
   }
 
   internal init(
     transport: any MCPInspectorTransport,
+    workspacePath: String = MCPDiscovery.currentWorkspacePath(),
     makeLineStream: @escaping @Sendable () -> AsyncThrowingStream<String, any Error>,
     writeLine: @escaping @Sendable (String) throws(PackageError) -> Void = { _ in },
     logger: Logger? = nil
   ) {
     self.socketPath = nil
+    self.workspacePath = workspacePath
     self.transport = transport
     self.stdioDriver = .custom(makeLineStream: makeLineStream, writeLine: writeLine)
     self.configuredLogger = logger
@@ -121,7 +59,8 @@ public struct MCPServerBridge: Service, Sendable {
   /// response line, or `nil` for blank lines and notifications.
   public static func handleLine(
     _ line: String,
-    client: any MCPInspectorTransport
+    client: any MCPInspectorTransport,
+    workspacePath: String? = nil
   ) async -> String? {
     let trimmed = line.trimmingASCIIWhitespace()
     if trimmed.isEmpty {
@@ -140,6 +79,7 @@ public struct MCPServerBridge: Service, Sendable {
       return nil
     }
 
+    let resolvedWorkspace = workspacePath ?? MCPDiscovery.currentWorkspacePath()
     switch request.method {
     case "initialize":
       return Self.handleInitialize(id: id, params: request.params)
@@ -148,7 +88,25 @@ public struct MCPServerBridge: Service, Sendable {
     case "tools/list":
       return Self.handleToolsList(id: id, params: request.params)
     case "tools/call":
-      return await Self.handleToolsCall(id: id, params: request.params, client: client)
+      return await Self.handleToolsCall(
+        id: id,
+        params: request.params,
+        client: client,
+        workspacePath: resolvedWorkspace
+      )
+    case "resources/list":
+      return MCPResourcesAndPrompts.handleResourcesList(id: id, params: request.params)
+    case "resources/read":
+      return await MCPResourcesAndPrompts.handleResourcesRead(
+        id: id,
+        params: request.params,
+        client: client,
+        workspacePath: resolvedWorkspace
+      )
+    case "prompts/list":
+      return MCPResourcesAndPrompts.handlePromptsList(id: id, params: request.params)
+    case "prompts/get":
+      return MCPResourcesAndPrompts.handlePromptsGet(id: id, params: request.params)
     default:
       return JSONRPCResponse.failure(
         id: id,
@@ -163,7 +121,10 @@ public struct MCPServerBridge: Service, Sendable {
     if let socketPath {
       try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
     }
-    let metadata: Logger.Metadata = socketPath.map { ["inspector_socket": "\($0)"] } ?? [:]
+    var metadata: Logger.Metadata = ["workspace": "\(workspacePath)"]
+    if let socketPath {
+      metadata["inspector_socket"] = "\(socketPath)"
+    }
     if var explicit = configuredLogger {
       explicit[metadataKey: "serena.component"] = "mcp"
       for (key, value) in metadata {
@@ -185,7 +146,19 @@ public struct MCPServerBridge: Service, Sendable {
     logger: Logger? = nil
   ) async throws(PackageError) {
     try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
-    let bridge = MCPServerBridge(socketPath: socketPath, logger: logger)
+    let options = MCPOptions(socketPath: socketPath, autoDiscover: false)
+    try await Self.runStdio(options: options, logger: logger)
+  }
+
+  /// Runs `MCPServerBridge` configured by `MCPOptions` inside `ServiceGroup`.
+  public static func runStdio(
+    options: MCPOptions,
+    logger: Logger? = nil
+  ) async throws(PackageError) {
+    if !options.socketPath.isEmpty {
+      try PackageOptions.validateFilePath(options.socketPath, field: "inspector socket")
+    }
+    let bridge = MCPServerBridge(options: options, logger: logger)
     let runGroup: @Sendable () async throws(PackageError) -> Void = {
       let serviceGroup = ServiceGroup(
         services: [bridge],
@@ -206,7 +179,13 @@ public struct MCPServerBridge: Service, Sendable {
       }
     }
 
-    let metadata: Logger.Metadata = ["inspector_socket": "\(socketPath)"]
+    var metadata: Logger.Metadata = ["workspace": "\(options.workspacePath)"]
+    if !options.socketPath.isEmpty {
+      metadata["inspector_socket"] = "\(options.socketPath)"
+    }
+    if let port = options.tcpPort {
+      metadata["inspector_tcp"] = "\(options.tcpHost ?? "127.0.0.1"):\(port)"
+    }
     if var explicit = logger {
       explicit[metadataKey: "serena.component"] = "mcp"
       for (key, value) in metadata {
@@ -222,16 +201,19 @@ public struct MCPServerBridge: Service, Sendable {
       }
     }
   }
+}
 
+extension MCPServerBridge {
   private func executeBridgeLoop(logger: Logger) async throws {
     logger.debug("Starting Serena MCP stdio bridge")
+    let workspace = workspacePath
     var caughtError: (any Error)?
     do {
       try await cancelWhenGracefulShutdown {
         switch stdioDriver {
         case .live:
           try await MCPStdioSession.run { line in
-            await Self.handleLine(line, client: transport)
+            await Self.handleLine(line, client: transport, workspacePath: workspace)
           }
         case .custom(let makeLineStream, let writeLine):
           let lines = makeLineStream()
@@ -239,7 +221,11 @@ public struct MCPServerBridge: Service, Sendable {
             if Task.isCancelled {
               break
             }
-            if let responseLine = await Self.handleLine(line, client: transport) {
+            if let responseLine = await Self.handleLine(
+              line,
+              client: transport,
+              workspacePath: workspace
+            ) {
               try writeLine(responseLine)
             }
           }
@@ -275,7 +261,11 @@ public struct MCPServerBridge: Service, Sendable {
     }
     let payload: JSONValue = .object([
       "protocolVersion": .string(Self.protocolVersion),
-      "capabilities": .object(["tools": .object([:])]),
+      "capabilities": .object([
+        "tools": .object([:]),
+        "resources": .object([:]),
+        "prompts": .object([:]),
+      ]),
       "serverInfo": .object([
         "name": .string(Self.serverName),
         "version": .string(Self.serverVersion),
@@ -300,7 +290,8 @@ public struct MCPServerBridge: Service, Sendable {
   private static func handleToolsCall(
     id: JSONRPCID,
     params: JSONValue?,
-    client: any MCPInspectorTransport
+    client: any MCPInspectorTransport,
+    workspacePath: String
   ) async -> String {
     guard let dict = params?.objectValue else {
       return JSONRPCResponse.failure(
@@ -314,6 +305,29 @@ public struct MCPServerBridge: Service, Sendable {
         error: .makeInvalidParams("tools/call requires non-empty string 'name'")
       ).encode()
     }
+
+    let argDict: [String: JSONValue]
+    if let rawArgs = dict["arguments"], !rawArgs.isNull {
+      guard case .object(let obj) = rawArgs else {
+        return JSONRPCResponse.failure(
+          id: id,
+          error: .makeInvalidParams("tools/call 'arguments' must be a JSON object")
+        ).encode()
+      }
+      argDict = obj
+    } else {
+      argDict = [:]
+    }
+
+    if MCPToolCatalog.isLocalDevTool(toolName) {
+      return Self.handleLocalDevTool(
+        id: id,
+        toolName: toolName,
+        args: argDict,
+        workspacePath: workspacePath
+      )
+    }
+
     guard let inspectorMethod = MCPToolCatalog.inspectorMethod(for: toolName) else {
       return JSONRPCResponse.failure(
         id: id,
@@ -321,22 +335,9 @@ public struct MCPServerBridge: Service, Sendable {
       ).encode()
     }
 
-    let rpcParams: JSONValue
-    if let rawArgs = dict["arguments"], !rawArgs.isNull {
-      guard case .object = rawArgs else {
-        return JSONRPCResponse.failure(
-          id: id,
-          error: .makeInvalidParams("tools/call 'arguments' must be a JSON object")
-        ).encode()
-      }
-      rpcParams = rawArgs
-    } else {
-      rpcParams = .object([:])
-    }
-
     do {
-      let rpcResult = try await client.call(method: inspectorMethod, params: rpcParams)
-      return Self.toolContentResponse(id: id, text: rpcResult.encode(), isError: false)
+      let rpcResult = try await client.call(method: inspectorMethod, params: .object(argDict))
+      return Self.formatToolSuccess(id: id, toolName: toolName, rpcResult: rpcResult)
     } catch let rpcError as JSONRPCError {
       Logger.current.debug(
         "MCP tool call returned JSON-RPC error",
@@ -353,6 +354,67 @@ public struct MCPServerBridge: Service, Sendable {
       let errorPayload: JSONValue = .object(["error": .string(String(describing: error))])
       return Self.toolContentResponse(id: id, text: errorPayload.encode(), isError: true)
     }
+  }
+
+  private static func handleLocalDevTool(
+    id: JSONRPCID,
+    toolName: String,
+    args: [String: JSONValue],
+    workspacePath: String
+  ) -> String {
+    do {
+      let result: JSONValue
+      switch toolName {
+      case "serena_dev_status":
+        result = try MCPDiscovery.handleDevStatus(args: args, defaultWorkspace: workspacePath)
+      case "serena_dev_logs":
+        result = try MCPDiscovery.handleDevLogs(args: args, defaultWorkspace: workspacePath)
+      default:
+        return JSONRPCResponse.failure(
+          id: id,
+          error: .makeInvalidParams("Unknown MCP tool '\(toolName)'")
+        ).encode()
+      }
+      return Self.toolContentResponse(id: id, text: result.encode(), isError: false)
+    } catch let rpcError as JSONRPCError {
+      return Self.toolContentResponse(id: id, text: rpcError.toJSON().encode(), isError: true)
+    } catch {
+      let payload: JSONValue = .object(["error": .string(String(describing: error))])
+      return Self.toolContentResponse(id: id, text: payload.encode(), isError: true)
+    }
+  }
+
+  private static func formatToolSuccess(
+    id: JSONRPCID,
+    toolName: String,
+    rpcResult: JSONValue
+  ) -> String {
+    guard let imageKey = MCPToolCatalog.multimodalImageKey(for: toolName),
+      case .object(var metadata) = rpcResult
+    else {
+      return Self.toolContentResponse(id: id, text: rpcResult.encode(), isError: false)
+    }
+    let base64Image = metadata.removeValue(forKey: imageKey)?.stringValue
+    var blocks: [JSONValue] = []
+    if let base64Image, !base64Image.isEmpty {
+      blocks.append(
+        .object([
+          "type": .string("image"),
+          "data": .string(base64Image),
+          "mimeType": .string("image/png"),
+        ])
+      )
+    }
+    blocks.append(
+      .object([
+        "type": .string("text"),
+        "text": .string(JSONValue.object(metadata).encode()),
+      ])
+    )
+    return JSONRPCResponse.success(
+      id: id,
+      result: .object(["content": .array(blocks)])
+    ).encode()
   }
 
   private static func toolContentResponse(id: JSONRPCID, text: String, isError: Bool) -> String {

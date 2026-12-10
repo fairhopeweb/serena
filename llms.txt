@@ -1,0 +1,75 @@
+# Serena
+
+> Native, GPU-rendered, multi-threaded cross-platform UI framework written in Swift 6.4+ for macOS, Linux, and Windows, with zero legacy Apple UI frameworks and built-in headless/MCP coding-agent verification.
+
+## Core Invariants
+
+- Swift 6.4+ with `.strictMemorySafety()`, `.treatAllWarnings(as: .error)`, and `swift format lint --strict`.
+- Zero legacy Apple UI imports in `Sources/` or `Examples/`: never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`.
+- Guard `FoundationEssentials` as `#if canImport(FoundationEssentials) internal import FoundationEssentials #else internal import Foundation #endif`.
+- Three-lane execution: OS Thread 0 owns platform events (`SDL3`), `@AppActor` owns `@Observable` state/layout/text, `@RenderActor` (`DedicatedThreadExecutor`) owns 120 Hz motion/`Live<T>`/GPU submission via `consuming SceneCommit: ~Copyable`.
+- Testing uses `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively; pre-1.0 SwiftPM dependencies pin `branch: "main"` (or `--serena-path` / `--serena-version`).
+
+## Library Products & Module Map
+
+- `Serena`: Slim umbrella re-exporting all 16 core UI modules with zero `swift-nio` or CLI dependencies:
+  - `SerenaCore`: Linear sRGB `Color`, lock-free 128-bit `Live<T>`/`LiveBars`, `StateMachine` with `Attempt` fencing, `VirtualClock`, `SourceProvenance`.
+  - `SerenaMotion`: SoA `UniqueArray` `AnimationStore`, `MotionScene`, analytic `Spring`, `ScrollPhysics`, `MotionTrace`.
+  - `SerenaLayout`: Pure-Swift Flexbox, CSS Grid, Block, Absolute `LayoutStore`, `LayoutExplanation`, `VariableHeightIndex`.
+  - `SerenaRender`: 128-byte `BitwiseCopyable` `GPUInstance`, 32-byte `GlobalsUniform`, `RenderBackend`.
+  - `SerenaGPU`: Backend dispatch (`SerenaMetal` on Apple, `wgpu-native` on Linux/Windows, `SerenaRef` CPU oracle), `LayerPlanner`, `DamagePlanner`.
+  - `SerenaText`: Pure-Swift SFNT/OpenType/variable fonts, color emoji, bundled Inter & JetBrains Mono, Windfoil GPU outlines, `SystemFontCatalog`, `FontResolutionPolicy`.
+  - `SerenaImage`: Pure-Swift PNG/APNG, JPEG, WebP, GIF, and SVG decoders, `ImageAtlas`, `ImageCache`.
+  - `SerenaRuntime`: `@AppActor` `AppSession`, `@RenderActor` `RenderPipeline`, linear `~Copyable` `SceneCommit`, `FrameProfilerRing`.
+  - `SerenaA11y`: `SemanticTree`, RFC 8259 JSON export, `FocusStateMachine`, `AccessKitLiveDriver`.
+  - `SerenaEdit`: Grapheme-safe multi-caret `TextEdit`, IME composition, undo/redo, HTML clipboard.
+  - `SerenaHost`: `PlatformHost`, `HeadlessHost`, `SDL3WindowHost`, `GlobalShortcutCenter`, native OS shell dialogs/menus/notifications.
+  - `SerenaI18n`: Zero-alloc CLDR localization, plural/number/date formatting (`@Environment(\.i18n)`).
+  - `SerenaMedia`: WAV/AIFF & platform media capture/playback, 16-band FFT -> `LiveBars`, `MediaPlayer`, `AudioRecorder`, `VideoPlayerView`.
+  - `SerenaMermaid`: Streaming 10-diagram Mermaid renderer integrated with `MarkdownView`.
+  - `SerenaUI`: `@ViewBuilder` DSL, flat CoW `StylePatch` with order barriers, lazy `@State`, `@Environment`, controls, `NavigationSplitView`, `List`, `Form`, `OverlayPanel`, `MenuBarExtra`, `SerenaStarterSymbolPack`.
+  - `SerenaKit`: `Tabs`, `SplitPane`, `Accordion`, `CodeView`, `SplitDiffView`, `MarkdownView`, `VirtualizedTable`, `TreeView`, `Charts`, `ToastStack`, `Card`, `Badge`.
+- Direct layer libraries: `SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMedia`, `SerenaMermaid`.
+- Opt-in agent/tooling/perf libraries: `SerenaInspector` (`SwiftNIO` UDS/TCP JSON-RPC), `SerenaTooling` (`ToolingApp`, `HeadlessSession`, `DevRunner`, `MCPServerBridge`, `AppPackager`, `ProjectScaffolder`), `SerenaPerf` (`AllocationGate`).
+- Executables & plugin: `serena-cli` (`serena`), `SerenaPlugin` (`swift package serena`).
+
+## Key SwiftUI Deltas
+
+- Use `@AppActor` (aliased `@UIActor`), never `@MainActor`, on `@Observable` models and view helpers.
+- Modifiers flatten into 8-byte CoW `StylePatch` with automatic order-preserving layer barriers.
+- `@State` is macro-free and lazy (`@autoclosure @AppActor`), keyed by `StructuralPath`; `@Environment` supports both `\.keyPath` and `@Environment(Model.self)`.
+- Use `Live<T>` / `LiveBars` / `LiveWaveformView` for 120 Hz zero-commit updates off `@AppActor`.
+- `AsyncImageLoader.default` supports `file://` and `data:`; inject a custom `@Environment(\.asyncImageLoader)` for HTTP/HTTPS.
+- Use `Image(systemName:)` (backed by `SerenaStarterSymbolPack`, Lucide 1.89.0 ISC) and `ResourceBundleRef` / `Image(named:in:)` for bundled assets.
+
+## CLI Workflow
+
+- `serena init <Name> --template counter|workspace|settings|three-pane|spotlight-hud [--slim]`: Scaffold an agent-ready Swift 6.4+ project (`Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `Tests/`).
+- `serena dev`: Watch `Sources/` and `tokens.json`, rebuild/restart on Swift edits, hot-reload tokens, and expose `.serena/dev-session.json` + inspector socket.
+- `serena mcp`: Stdio Model Context Protocol v2 server bridging live apps and `serena dev` sessions.
+- `serena package` (default subcommand): Build, strip, audit, sign, and package `.app`/`.dmg`, `.tar.gz`/`.AppImage`, or `portable-win` using `serena.json`.
+- `serena version`: Print the installed CLI version.
+
+## MCP v2 Tool Index
+
+- Connectivity & Diagnostics: `serena_ping`, `serena_perf_metrics`, `serena_motion_inspect`, `serena_trace_export`, `serena_dev_status`, `serena_dev_logs`.
+- Visual & Semantic Inspection: `serena_tree_dump`, `serena_capture_png`, `serena_layout_overlay`, `serena_capture_strip`, `serena_pixel_diff`, `serena_a11y_audit`, `serena_layout_explain`, `serena_pick_pixel`.
+- Interaction & Live Controls: `serena_action_invoke`, `serena_input_dispatch`, `serena_knob_list`, `serena_knob_set`, `serena_tokens_patch`, `serena_theme_set`, `serena_window_resize`, `serena_scene_list`, `serena_scene_switch`.
+
+## Documentation
+
+- [Complete Agent Reference](llms-full.txt): Self-contained API, testing, `serena.json`, MCP, and packaging guide.
+- [Installable Agent Skill](.agents/skills/serena/SKILL.md): Coding-agent workflow, SwiftUI delta cheat sheet, and visual verification loop.
+- [README](README.md): Overview, benchmarks, feature matrix, and quick start.
+- [Architecture](ARCHITECTURE.md): Module graph, C-ABI leaf boundaries, and three-lane runtime design.
+- [Development Plan](PLAN.md): Phase roadmap and verification gates.
+- [Agent Engineering Guidelines](AGENTS.md): Toolchain, safety, and hygiene invariants.
+- [DocC Overview](Sources/Serena/Serena.docc/Serena.md): Framework overview and module summary.
+- [Getting Started](Sources/Serena/Serena.docc/GettingStarted.md): Creating and running Serena apps.
+- [Architecture Guide](Sources/Serena/Serena.docc/Architecture.md): Two-actor runtime, 128B SDF shader, and Windfoil text.
+- [Primitives & Lists](Sources/Serena/Serena.docc/PrimitivesAndLists.md): DSL, state, controls, layout, and `SerenaKit`.
+- [Typography & Symbols](Sources/Serena/Serena.docc/TypographyAndSymbols.md): OpenType, `FontResolutionPolicy`, and `SerenaStarterSymbolPack`.
+- [Metal & GPU Backends](Sources/Serena/Serena.docc/MetalAndGPUBackends.md): `SerenaMetal`, `wgpu-native`, and `SerenaRef`.
+- [Agent Inspection & MCP](Sources/Serena/Serena.docc/AgentInspectionAndMCP.md): Headless CLI flags, JSON-RPC, and MCP bridge.
+- [Packaging & Distribution](Sources/Serena/Serena.docc/PackagingAndDistribution.md): SwiftPM traits and cross-platform packaging.
+- [Building & Packaging Reference](docs/building-and-packaging.md): Full distribution, signing, and CI packaging manual.

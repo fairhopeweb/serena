@@ -500,7 +500,14 @@ struct DeclarativeToolingAppTests {
     defer { try? PackageFileSystem.removeItemIfExists(at: root) }
 
     for template in InitTemplate.allCases {
-      let name = template == .counter ? "LaunchCounter" : "LaunchWorkspace"
+      let name: String
+      switch template {
+      case .counter: name = "LaunchCounter"
+      case .workspace: name = "LaunchWorkspace"
+      case .settings: name = "LaunchSettings"
+      case .threePane: name = "LaunchThreePane"
+      case .spotlightHUD: name = "LaunchSpotlightHUD"
+      }
       let dir = PackageFileSystem.joinPath(root, name)
       let result = try ProjectScaffolder.scaffold(
         InitOptions(name: name, outputDirectory: dir, template: template)
@@ -516,7 +523,12 @@ struct DeclarativeToolingAppTests {
       #expect(source.contains("@main"))
       #expect(source.contains("struct \(name)App: ToolingApp"))
       #expect(source.contains("static let executableName = \"\(name)\""))
-      #expect(source.contains("Window(\"\(name)\""))
+      if template == .spotlightHUD {
+        #expect(source.contains("OverlayPanel("))
+        #expect(source.contains("MenuBarExtra("))
+      } else {
+        #expect(source.contains("Window(\"\(name)\""))
+      }
       #expect(!source.contains("static func main("))
     }
   }

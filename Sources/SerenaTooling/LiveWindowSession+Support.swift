@@ -21,6 +21,8 @@ public struct LiveWindowConfig: Sendable {
   public var reducedMotion: Bool
   public var preferNativeWebGPU: Bool
   public var inspectorSocketPath: String?
+  public var inspectorTCPHost: String?
+  public var inspectorTCPPort: Int?
   public var hotTokensPath: String?
   public var videoDriverOverride: String?
   public var visible: Bool
@@ -42,6 +44,8 @@ public struct LiveWindowConfig: Sendable {
     reducedMotion: Bool = false,
     preferNativeWebGPU: Bool = true,
     inspectorSocketPath: String? = nil,
+    inspectorTCPHost: String? = nil,
+    inspectorTCPPort: Int? = nil,
     hotTokensPath: String? = nil,
     videoDriverOverride: String? = nil,
     visible: Bool = true,
@@ -62,6 +66,8 @@ public struct LiveWindowConfig: Sendable {
     self.reducedMotion = reducedMotion
     self.preferNativeWebGPU = preferNativeWebGPU
     self.inspectorSocketPath = inspectorSocketPath
+    self.inspectorTCPHost = inspectorTCPHost
+    self.inspectorTCPPort = inspectorTCPPort
     self.hotTokensPath = hotTokensPath
     self.videoDriverOverride = videoDriverOverride
     self.visible = visible
@@ -75,6 +81,10 @@ public struct LiveWindowConfig: Sendable {
       self.maxDurationSeconds = nil
     }
     self.applyEnvironment = applyEnvironment
+  }
+
+  internal var hasInspector: Bool {
+    inspectorSocketPath != nil || inspectorTCPPort != nil
   }
 }
 
@@ -191,7 +201,8 @@ internal final class WakeForwardingInspectorTarget: InspectorTarget, Sendable {
   }
 
   internal func handle(method: String, params: JSONValue?) async throws -> JSONValue {
-    if method == "capture.png" {
+    switch method {
+    case "capture.png", "layout.overlay", "pixel.diff", "capture.strip":
       do {
         try await prepareCapturePNG()
         let result = try await wrapped.handle(method: method, params: params)
@@ -207,10 +218,13 @@ internal final class WakeForwardingInspectorTarget: InspectorTarget, Sendable {
         }
         throw error
       }
+    default:
+      break
     }
     let result = try await wrapped.handle(method: method, params: params)
     switch method {
-    case "action.invoke", "input.dispatch", "knob.set":
+    case "action.invoke", "input.dispatch", "knob.set", "tokens.patch", "theme.set",
+      "window.resize", "scene.switch":
       redrawFlag.markNeeded()
       wakeHandle.wake()
     default:

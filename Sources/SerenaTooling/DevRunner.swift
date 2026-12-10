@@ -46,6 +46,15 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
   public var inspectorSocketPath: String?
 
   @Option(
+    name: .customLong("inspector-tcp"),
+    help: ArgumentHelp(
+      "Optional loopback TCP endpoint (PORT or loopback host:PORT) for live inspector RPCs.",
+      valueName: "endpoint"
+    )
+  )
+  public var inspectorTCPPort: String?
+
+  @Option(
     name: .customLong("poll-ms"),
     help: ArgumentHelp(
       "Source scan interval in ms, clamped 50...5000 (default: 250).",
@@ -107,6 +116,20 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
     }
     let resolvedTokens = try Self.nonEmpty(tokensPath, flag: "--tokens")
     let resolvedSocket = try Self.nonEmpty(inspectorSocketPath, flag: "--inspector-sock")
+    let resolvedTCPHost: String?
+    let resolvedTCPPort: Int?
+    if let rawTCP = try Self.nonEmpty(inspectorTCPPort, flag: "--inspector-tcp") {
+      do {
+        let (host, port) = try InspectorTransport.parseLoopbackTCP(rawTCP, allowZeroPort: true)
+        resolvedTCPHost = host
+        resolvedTCPPort = port
+      } catch {
+        throw .invalidConfiguration("Invalid --inspector-tcp '\(rawTCP)': \(error)")
+      }
+    } else {
+      resolvedTCPHost = nil
+      resolvedTCPPort = nil
+    }
     let resolvedPoll: Int
     if let rawPoll = try Self.nonEmpty(pollIntervalMs, flag: "--poll-ms") {
       guard let parsed = Int(rawPoll) else {
@@ -124,6 +147,8 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       watchPaths: resolvedWatch,
       tokensPath: resolvedTokens,
       inspectorSocketPath: resolvedSocket,
+      inspectorTCPHost: resolvedTCPHost,
+      inspectorTCPPort: resolvedTCPPort,
       pollIntervalMs: resolvedPoll,
       traits: resolvedTraits,
       disableDefaultTraits: disableDefaultTraits,
@@ -159,6 +184,8 @@ public struct DevOptions: Sendable, Equatable {
   public var watchPaths: [String]
   public var tokensPath: String?
   public var inspectorSocketPath: String
+  public var inspectorTCPHost: String?
+  public var inspectorTCPPort: Int?
   public var pollIntervalMs: Int
   public var traits: [String]
   public var disableDefaultTraits: Bool
@@ -173,6 +200,8 @@ public struct DevOptions: Sendable, Equatable {
     watchPaths: [String] = ["Sources"],
     tokensPath: String? = nil,
     inspectorSocketPath: String? = nil,
+    inspectorTCPHost: String? = nil,
+    inspectorTCPPort: Int? = nil,
     pollIntervalMs: Int = defaultPollIntervalMs,
     traits: [String] = [],
     disableDefaultTraits: Bool = false,
@@ -187,6 +216,8 @@ public struct DevOptions: Sendable, Equatable {
     self.tokensPath = tokensPath
     self.inspectorSocketPath =
       inspectorSocketPath ?? Self.defaultInspectorSocketPath(forPackagePath: packagePath)
+    self.inspectorTCPHost = inspectorTCPHost
+    self.inspectorTCPPort = inspectorTCPPort
     self.pollIntervalMs = Self.clampPollInterval(pollIntervalMs)
     self.traits = traits
     self.disableDefaultTraits = disableDefaultTraits
@@ -259,27 +290,6 @@ public struct DevOptions: Sendable, Equatable {
       throw ArgumentParserErrorMapper.packageError(from: error, type: DevCLIOptions.self)
     }
     return try parsed.toDevOptions()
-  }
-
-  /// Validates configured identifiers, paths, traits, and poll interval.
-  public func validate() throws(PackageError) {
-    if let product {
-      try PackageOptions.validateSafeName(product, field: "product name")
-    }
-    try PackageOptions.validateFilePath(packagePath, field: "package")
-    guard !watchPaths.isEmpty else {
-      throw .invalidConfiguration("At least one --watch path is required")
-    }
-    for path in watchPaths {
-      try PackageOptions.validateFilePath(path, field: "watch")
-    }
-    if let tokensPath {
-      try PackageOptions.validateFilePath(tokensPath, field: "tokens")
-    }
-    for trait in traits {
-      try PackageOptions.validateTraitName(trait)
-    }
-    try PackageOptions.validateFilePath(inspectorSocketPath, field: "inspector socket")
   }
 }
 

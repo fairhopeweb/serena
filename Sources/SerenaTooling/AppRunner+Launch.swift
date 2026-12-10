@@ -236,7 +236,7 @@ extension SerenaAppRunner {
       let shouldOpenLiveWindow = plan.args.forceWindow || (wantsLiveWindow && canOpenWindow)
       if shouldOpenLiveWindow {
         let windowConfig = Self.makeLiveWindowConfig(plan: plan, executableName: appName)
-        let liveStats = try LiveWindowSession.runOnMainThread(
+        let liveStats = try LiveWindowSession.runOnMainThreadWithHooks(
           config: windowConfig,
           knobs: knobStore,
           controller: controller,
@@ -244,6 +244,9 @@ extension SerenaAppRunner {
           windowFactory: windowFactory,
           onInspectorReady: onInspectorReady,
           onReady: onReady,
+          makeSceneController: { host in
+            Self.makeSceneController(host: host, plan: plan)
+          },
           makeRoot: plan.selected.makeRoot
         )
         return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
@@ -262,7 +265,68 @@ extension SerenaAppRunner {
   }
 }
 
+@UIActor
+private final class RunnerSceneSwitcher<Root: View> {
+  private let host: SerenaAppHost<Root>
+  private let scenes: [AppSceneEntry<Root>]
+  private let args: CLIArgs
+  private var activeName: String
+
+  init(
+    host: SerenaAppHost<Root>,
+    scenes: [AppSceneEntry<Root>],
+    activeName: String,
+    args: CLIArgs
+  ) {
+    self.host = host
+    self.scenes = scenes
+    self.activeName = activeName
+    self.args = args
+  }
+
+  func listScenes() -> [InspectorSceneSummary] {
+    scenes.map { entry in
+      InspectorSceneSummary(
+        id: entry.name,
+        title: entry.defaultTitle ?? entry.name,
+        description: entry.description,
+        isActive: entry.name == activeName
+      )
+    }
+  }
+
+  func switchScene(id: String) -> Bool {
+    guard let entry = scenes.first(where: { $0.name == id }) else { return false }
+    activeName = entry.name
+    if !args.hasExplicitTheme, let theme = entry.defaultTheme {
+      host.setTheme(theme)
+    }
+    if let applyEnv = entry.applyEnvironment {
+      host.applySceneEnvironment(applyEnv)
+    }
+    host.root = entry.makeRoot()
+    return true
+  }
+}
+
 extension SerenaAppRunner {
+  @UIActor
+  internal static func makeSceneController<Root: View>(
+    host: SerenaAppHost<Root>,
+    plan: PreparedLaunch<Root>
+  ) -> InspectorSceneController {
+    let switcher = RunnerSceneSwitcher(
+      host: host,
+      scenes: plan.allScenes,
+      activeName: plan.selected.name,
+      args: plan.args
+    )
+    return InspectorSceneController(
+      listScenes: { switcher.listScenes() },
+      switchScene: { id in switcher.switchScene(id: id) }
+    )
+  }
+
   @UIActor
   internal static func makeTokenWatcher<Root: View>(
     loader: TokenPatchLoader,
@@ -354,18 +418,35 @@ extension SerenaAppRunner {
   @concurrent
   internal static func serveInspector(
     target: any InspectorTarget,
-    socketPath: String,
+    socketPath: String?,
+    tcpHost: String? = nil,
+    tcpPort: Int? = nil,
     watcher: HotTokenWatcherService?,
     logger: Logger,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
   ) async throws {
     try await withLogger(logger) { activeLogger in
-      let server = InspectorServer(
-        transport: .unixDomainSocket(path: socketPath),
-        target: target,
-        logger: activeLogger
-      )
-      var services: [any Service] = [server]
+      var servers: [InspectorServer] = []
+      if let socketPath {
+        servers.append(
+          InspectorServer(
+            transport: .unixDomainSocket(path: socketPath),
+            target: target,
+            logger: activeLogger
+          )
+        )
+      }
+      if let tcpPort {
+        servers.append(
+          InspectorServer(
+            transport: .loopbackTCP(host: tcpHost ?? "127.0.0.1", port: tcpPort),
+            target: target,
+            logger: activeLogger
+          )
+        )
+      }
+      guard let primaryServer = servers.first else { return }
+      var services: [any Service] = servers
       if let watcher {
         services.append(watcher)
       }
@@ -386,8 +467,10 @@ extension SerenaAppRunner {
         }
         var callbackError: (any Error)?
         do {
-          _ = try await server.waitUntilListening()
-          try await onInspectorReady(server, serviceGroup)
+          for server in servers {
+            _ = try await server.waitUntilListening()
+          }
+          try await onInspectorReady(primaryServer, serviceGroup)
         } catch {
           callbackError = error
         }

@@ -1,6 +1,6 @@
 public import SerenaInspector
 
-/// Abstract inspector RPC transport used by `MCPServerBridge` for UDS connections and unit tests.
+/// Abstract inspector RPC transport used by `MCPServerBridge` for UDS/TCP connections and tests.
 public protocol MCPInspectorTransport: Sendable {
   func call(method: String, params: JSONValue?) async throws -> JSONValue
   func close() async
@@ -27,11 +27,17 @@ public struct LiveMCPInspectorTransport: MCPInspectorTransport {
   }
 }
 
-/// Lazily connecting, auto-reconnecting Unix-domain-socket transport for `serena mcp`.
+/// Lazily connecting, auto-reconnecting inspector transport for `serena mcp` supporting Unix Domain
+/// Sockets, loopback TCP, dynamic `.serena/dev-session.json` re-resolution, and bounded exponential
+/// retry backoff across `serena dev` cold restarts.
 ///
 /// Preserves healthy connections across task cancellations, deduplicates concurrent reconnects,
 /// and rejects new calls once closed.
 public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
+  public static let defaultMaxReconnectAttempts: Int = 6
+  public static let defaultInitialBackoff: Duration = .milliseconds(50)
+  public static let defaultMaxBackoff: Duration = .milliseconds(800)
+
   internal typealias Connector = @Sendable () async throws -> InspectorClient
   private typealias ConnectWaiter = CheckedContinuation<InspectorClient, any Error>
 
@@ -43,6 +49,9 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
   }
 
   private let connector: Connector
+  private let maxReconnectAttempts: Int
+  private let initialBackoff: Duration
+  private let maxBackoff: Duration
   private var activeClient: InspectorClient?
   private var activeConnectGeneration: UInt64?
   private var connectAttempts: [UInt64: ConnectAttempt] = [:]
@@ -50,14 +59,77 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
   private var nextConnectWaiterID: UInt64 = 1
   private var isClosed = false
 
-  public init(socketPath: String) {
+  public init(
+    socketPath: String,
+    maxReconnectAttempts: Int = defaultMaxReconnectAttempts,
+    initialBackoff: Duration = defaultInitialBackoff,
+    maxBackoff: Duration = defaultMaxBackoff
+  ) {
+    self.init(
+      transport: .unixDomainSocket(path: socketPath),
+      maxReconnectAttempts: maxReconnectAttempts,
+      initialBackoff: initialBackoff,
+      maxBackoff: maxBackoff
+    )
+  }
+
+  public init(
+    transport: InspectorTransport,
+    maxReconnectAttempts: Int = defaultMaxReconnectAttempts,
+    initialBackoff: Duration = defaultInitialBackoff,
+    maxBackoff: Duration = defaultMaxBackoff
+  ) {
+    self.init(
+      endpointResolver: { transport },
+      maxReconnectAttempts: maxReconnectAttempts,
+      initialBackoff: initialBackoff,
+      maxBackoff: maxBackoff
+    )
+  }
+
+  public init(
+    options: MCPOptions,
+    maxReconnectAttempts: Int = defaultMaxReconnectAttempts,
+    initialBackoff: Duration = defaultInitialBackoff,
+    maxBackoff: Duration = defaultMaxBackoff
+  ) {
+    self.init(
+      endpointResolver: { try MCPDiscovery.resolveLiveTransport(for: options) },
+      maxReconnectAttempts: maxReconnectAttempts,
+      initialBackoff: initialBackoff,
+      maxBackoff: maxBackoff
+    )
+  }
+
+  public init(
+    endpointResolver: @escaping @Sendable () throws -> InspectorTransport,
+    maxReconnectAttempts: Int = defaultMaxReconnectAttempts,
+    initialBackoff: Duration = defaultInitialBackoff,
+    maxBackoff: Duration = defaultMaxBackoff
+  ) {
+    let clampedAttempts = max(maxReconnectAttempts, 1)
+    let safeInitial = max(initialBackoff, .zero)
+    let safeMax = max(maxBackoff, safeInitial)
+    self.maxReconnectAttempts = clampedAttempts
+    self.initialBackoff = safeInitial
+    self.maxBackoff = safeMax
     self.connector = {
-      try await InspectorClient.connect(to: .unixDomainSocket(path: socketPath))
+      let endpoint = try endpointResolver()
+      return try await InspectorClient.connect(to: endpoint)
     }
   }
 
-  internal init(connector: @escaping Connector) {
+  internal init(
+    connector: @escaping Connector,
+    maxReconnectAttempts: Int = 1,
+    initialBackoff: Duration = defaultInitialBackoff,
+    maxBackoff: Duration = defaultMaxBackoff
+  ) {
+    let safeInitial = max(initialBackoff, .zero)
     self.connector = connector
+    self.maxReconnectAttempts = max(maxReconnectAttempts, 1)
+    self.initialBackoff = safeInitial
+    self.maxBackoff = max(maxBackoff, safeInitial)
   }
 
   internal var inFlightConnectWaiterCount: Int {
@@ -121,7 +193,9 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
     activeClient = nil
     await client.close()
   }
+}
 
+extension ReconnectingMCPInspectorTransport {
   private func acquireConnectedClient() async throws -> InspectorClient {
     try Task.checkCancellation()
     guard !isClosed else {
@@ -148,6 +222,9 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
       connectAttempts[generation] = ConnectAttempt(activeWaiterIDs: [waiterID])
     }
 
+    let attempts = maxReconnectAttempts
+    let initial = initialBackoff
+    let cap = maxBackoff
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         guard var attempt = connectAttempts[generation],
@@ -173,7 +250,10 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
           attempt.task = Self.makeConnectTask(
             transport: self,
             generation: generation,
-            connector: connector
+            connector: connector,
+            maxReconnectAttempts: attempts,
+            initialBackoff: initial,
+            maxBackoff: cap
           )
         }
         connectAttempts[generation] = attempt
@@ -263,16 +343,52 @@ public actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
   private nonisolated static func makeConnectTask(
     transport: ReconnectingMCPInspectorTransport,
     generation: UInt64,
-    connector: @escaping Connector
+    connector: @escaping Connector,
+    maxReconnectAttempts: Int,
+    initialBackoff: Duration,
+    maxBackoff: Duration
   ) -> Task<Void, Never> {
     Task {
-      do {
-        try Task.checkCancellation()
-        let client = try await connector()
-        await transport.finishConnect(generation: generation, result: .success(client))
-      } catch {
-        await transport.finishConnect(generation: generation, result: .failure(error))
+      let attempts = max(maxReconnectAttempts, 1)
+      var delay = initialBackoff
+      var lastError: any Error = InspectorClientError.connectionClosed
+      for attempt in 1...attempts {
+        do {
+          try Task.checkCancellation()
+          let client = try await connector()
+          await transport.finishConnect(generation: generation, result: .success(client))
+          return
+        } catch is CancellationError {
+          await transport.finishConnect(
+            generation: generation,
+            result: .failure(CancellationError())
+          )
+          return
+        } catch {
+          lastError = error
+          if attempt < attempts {
+            if delay > .zero {
+              do {
+                try await Task.sleep(for: delay)
+              } catch {
+                await transport.finishConnect(
+                  generation: generation,
+                  result: .failure(CancellationError())
+                )
+                return
+              }
+            } else if Task.isCancelled {
+              await transport.finishConnect(
+                generation: generation,
+                result: .failure(CancellationError())
+              )
+              return
+            }
+            delay = delay < maxBackoff ? min(delay + delay, maxBackoff) : maxBackoff
+          }
+        }
       }
+      await transport.finishConnect(generation: generation, result: .failure(lastError))
     }
   }
 }

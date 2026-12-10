@@ -2,6 +2,119 @@ public import NIOCore
 public import NIOPosix
 private import Synchronization
 
+/// Typed parse errors for loopback-only TCP endpoint strings (`PORT`, `127.0.0.1:PORT`,
+/// `localhost:PORT`, `[::1]:PORT`).
+public enum LoopbackTCPParseError: Error, Sendable, Equatable, CustomStringConvertible {
+  case empty
+  case invalidFormat(String)
+  case nonLoopbackHost(String)
+  case invalidPort(String, minPort: Int)
+
+  public var description: String {
+    switch self {
+    case .empty:
+      return "TCP endpoint value must not be empty"
+    case .invalidFormat(let raw):
+      return
+        "Invalid TCP endpoint '\(raw)'; expected PORT, 127.0.0.1:PORT, localhost:PORT, "
+        + "or [::1]:PORT"
+    case .nonLoopbackHost(let host):
+      return
+        "Non-loopback TCP host '\(host)' is rejected; only 127.0.0.1, localhost, or ::1 allowed"
+    case .invalidPort(let raw, let minPort):
+      return "Invalid TCP port '\(raw)'; expected integer digits in \(minPort)...65535"
+    }
+  }
+}
+
+extension InspectorTransport {
+  /// Parses and validates a loopback-only TCP endpoint (`PORT`, `127.0.0.1:PORT`, `localhost:PORT`,
+  /// or `[::1]:PORT`), requiring strict ASCII digits for the port and rejecting non-loopback hosts.
+  public static func parseLoopbackTCP(
+    _ raw: String,
+    allowZeroPort: Bool
+  ) throws(LoopbackTCPParseError) -> (host: String, port: Int) {
+    let minPort = allowZeroPort ? 0 : 1
+    let trimmed = Self.trimASCIIWhitespace(raw)
+    guard !trimmed.isEmpty else {
+      throw .empty
+    }
+    let withoutScheme =
+      trimmed.lowercased().hasPrefix("tcp://")
+      ? String(trimmed.dropFirst("tcp://".count))
+      : trimmed
+    guard !withoutScheme.isEmpty else {
+      throw .invalidFormat(raw)
+    }
+
+    if !withoutScheme.contains(":") {
+      let port = try Self.parseStrictASCIIDigitPort(withoutScheme, minPort: minPort)
+      return ("127.0.0.1", port)
+    }
+
+    let host: String
+    let portText: String
+    if withoutScheme.hasPrefix("[") {
+      guard let closeBracket = withoutScheme.firstIndex(of: "]") else {
+        throw .invalidFormat(raw)
+      }
+      let hostStart = withoutScheme.index(after: withoutScheme.startIndex)
+      let innerHost = String(withoutScheme[hostStart..<closeBracket])
+      let afterBracket = withoutScheme.index(after: closeBracket)
+      guard afterBracket < withoutScheme.endIndex, withoutScheme[afterBracket] == ":" else {
+        throw .invalidFormat(raw)
+      }
+      host = innerHost
+      portText = String(withoutScheme[withoutScheme.index(after: afterBracket)...])
+    } else {
+      let parts = withoutScheme.split(separator: ":", omittingEmptySubsequences: false)
+      guard parts.count == 2 else {
+        throw .invalidFormat(raw)
+      }
+      host = String(parts[0])
+      portText = String(parts[1])
+    }
+
+    guard !host.isEmpty else {
+      throw .invalidFormat(raw)
+    }
+    guard InspectorServer.isLoopbackHost(host) else {
+      throw .nonLoopbackHost(host)
+    }
+    let port = try Self.parseStrictASCIIDigitPort(portText, minPort: minPort)
+    return (InspectorServer.normalizeLoopbackHost(host), port)
+  }
+
+  private static func parseStrictASCIIDigitPort(
+    _ text: String,
+    minPort: Int
+  ) throws(LoopbackTCPParseError) -> Int {
+    guard !text.isEmpty, text.utf8.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }),
+      let port = Int(text),
+      port >= minPort && port <= 65_535
+    else {
+      throw .invalidPort(text, minPort: minPort)
+    }
+    return port
+  }
+
+  private static func trimASCIIWhitespace(_ text: String) -> String {
+    var start = text.startIndex
+    var end = text.endIndex
+    while start < end && Self.isASCIIWS(text[start]) {
+      start = text.index(after: start)
+    }
+    while end > start && Self.isASCIIWS(text[text.index(before: end)]) {
+      end = text.index(before: end)
+    }
+    return String(text[start..<end])
+  }
+
+  private static func isASCIIWS(_ ch: Character) -> Bool {
+    ch == " " || ch == "\t" || ch == "\r" || ch == "\n"
+  }
+}
+
 /// Errors thrown by `InspectorClient` on transport closure or protocol violations.
 public enum InspectorClientError: Error, Sendable, Equatable {
   case connectionClosed
@@ -114,8 +227,11 @@ public final class InspectorClient: Sendable {
         channelInitializer: initializer
       )
     case .loopbackTCP(let host, let port):
+      guard InspectorServer.isLoopbackHost(host) else {
+        throw InspectorServerError.nonLoopbackHostRejected(host: host)
+      }
       asyncChannel = try await bootstrap.connect(
-        host: host,
+        host: InspectorServer.normalizeLoopbackHost(host),
         port: port,
         channelInitializer: initializer
       )
