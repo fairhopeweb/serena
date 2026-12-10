@@ -9,10 +9,7 @@ extension AppPackager {
     try PackageFileSystem.removeItemIfExists(at: context.artifactPath)
     try PackageFileSystem.createDirectory(at: context.artifactPath)
 
-    let execFileName =
-      context.productName.lowercased().hasSuffix(".exe")
-      ? context.productName
-      : "\(context.productName).exe"
+    let execFileName = Self.windowsExecutableFileName(for: context.productName)
     let stagedExe = PackageFileSystem.joinPath(context.artifactPath, execFileName)
     try PackageFileSystem.copyRegularFileFollowingSymlinks(
       from: binaryPath,
@@ -28,15 +25,23 @@ extension AppPackager {
     )
     try PackageFileSystem.writeUTF8(manifestXML, to: manifestPath)
 
+    let rcWarnings = try await Self.stageWindowsIconAndResourceScript(
+      context: context,
+      execFileName: execFileName,
+      destinationDir: context.artifactPath
+    )
+
     let copiedBundles = try Self.copyResourceBundles(resourceBundles, into: context.artifactPath)
     let bundledDLLs = try Self.bundleWindowsSwiftRuntimeDLLs(into: context.artifactPath)
 
     var signed = false
     if case .identity(let cert) = options.sign {
-      _ = try await PackageCommandRunner.run(
-        "signtool.exe",
-        arguments: ["sign", "/fd", "SHA256", "/n", cert, stagedExe]
+      let signArgs = try Self.windowsSignArguments(
+        certificate: cert,
+        timestampURL: options.timestampURL,
+        targetPath: stagedExe
       )
+      _ = try await PackageCommandRunner.run("signtool.exe", arguments: signArgs)
       signed = true
     }
 
@@ -64,11 +69,12 @@ extension AppPackager {
       embeddedLibraries: bundledDLLs,
       auditReport: auditReport,
       signed: signed,
-      verified: verified
+      verified: verified,
+      warnings: rcWarnings
     )
   }
 
-  private static func verifyWindowsPortable(
+  internal static func verifyWindowsPortable(
     stagedExe: String,
     manifestPath: String,
     bundledDLLs: [String],
@@ -107,7 +113,7 @@ extension AppPackager {
     return (auditReport, true)
   }
 
-  private static func bundleWindowsSwiftRuntimeDLLs(
+  internal static func bundleWindowsSwiftRuntimeDLLs(
     into destinationDir: String
   ) throws(PackageError) -> [String] {
     #if os(Windows)

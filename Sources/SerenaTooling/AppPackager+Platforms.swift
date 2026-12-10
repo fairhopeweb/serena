@@ -10,43 +10,53 @@ extension AppPackager {
     switch context.options.format {
     case .singleBinary:
       return try await Self.packageSingleBinary(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
       )
     case .app:
       return try await Self.packageMacOSBundle(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles,
-        createDMG: false
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles, createDMG: false
       )
     case .dmg:
       return try await Self.packageMacOSBundle(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles,
-        createDMG: true
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles, createDMG: true
+      )
+    case .pkg:
+      return try await Self.packageMacOSPKG(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
       )
     case .tarball:
       return try await Self.packageLinuxAppDir(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles,
-        asAppImage: false
+        context: context, binaryPath: binaryPath,
+        resourceBundles: resourceBundles, asAppImage: false
       )
     case .appImage:
       return try await Self.packageLinuxAppDir(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles,
-        asAppImage: true
+        context: context, binaryPath: binaryPath,
+        resourceBundles: resourceBundles, asAppImage: true
+      )
+    case .deb:
+      return try await Self.packageLinuxDeb(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
+      )
+    case .rpm:
+      return try await Self.packageLinuxRPM(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
+      )
+    case .flatpak:
+      return try await Self.packageLinuxFlatpak(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
       )
     case .portableWin:
       return try await Self.packageWindowsPortable(
-        context: context,
-        binaryPath: binaryPath,
-        resourceBundles: resourceBundles
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
+      )
+    case .msix:
+      return try await Self.packageWindowsMSIX(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
+      )
+    case .installerWin:
+      return try await Self.packageWindowsInstaller(
+        context: context, binaryPath: binaryPath, resourceBundles: resourceBundles
       )
     }
   }
@@ -109,10 +119,12 @@ extension AppPackager {
       return false
     #elseif os(Windows)
       if case .identity(let cert) = options.sign {
-        _ = try await PackageCommandRunner.run(
-          "signtool.exe",
-          arguments: ["sign", "/fd", "SHA256", "/n", cert, binaryPath]
+        let signArgs = try Self.windowsSignArguments(
+          certificate: cert,
+          timestampURL: options.timestampURL,
+          targetPath: binaryPath
         )
+        _ = try await PackageCommandRunner.run("signtool.exe", arguments: signArgs)
         return true
       }
       return false
@@ -245,11 +257,11 @@ extension AppPackager {
     let usrBin = PackageFileSystem.joinPath(appDir, "usr/bin")
     let usrLib = PackageFileSystem.joinPath(appDir, "usr/lib")
     let usrApps = PackageFileSystem.joinPath(appDir, "usr/share/applications")
-    let usrIcons = PackageFileSystem.joinPath(appDir, "usr/share/icons/hicolor/256x256/apps")
-    try PackageFileSystem.createDirectory(at: usrBin)
-    try PackageFileSystem.createDirectory(at: usrLib)
-    try PackageFileSystem.createDirectory(at: usrApps)
-    try PackageFileSystem.createDirectory(at: usrIcons)
+    let usrMetainfo = PackageFileSystem.joinPath(appDir, "usr/share/metainfo")
+    let iconsRoot = PackageFileSystem.joinPath(appDir, "usr/share/icons/hicolor")
+    for dir in [usrBin, usrLib, usrApps, usrMetainfo, iconsRoot] {
+      try PackageFileSystem.createDirectory(at: dir)
+    }
 
     let stagedBinary = PackageFileSystem.joinPath(usrBin, context.productName)
     try PackageFileSystem.copyRegularFileFollowingSymlinks(
@@ -270,13 +282,15 @@ extension AppPackager {
     let (bundledLibs, runtimeWarnings) = try await Self.bundleLinuxSwiftRuntimeIfNeeded(
       stagedBinary: stagedBinary,
       usrLib: usrLib,
-      staticSwiftStdlib: options.staticSwiftStdlib
+      staticSwiftStdlib: options.staticSwiftStdlib,
+      rpath: Self.linuxRuntimeRPath(for: options.format, productName: context.productName)
     )
 
     let appRunPath = try Self.writeLinuxAppDirMetadata(
       appDir: appDir,
       usrApps: usrApps,
-      usrIcons: usrIcons,
+      usrMetainfo: usrMetainfo,
+      iconsRoot: iconsRoot,
       context: context
     )
 
@@ -295,7 +309,8 @@ extension AppPackager {
   private static func writeLinuxAppDirMetadata(
     appDir: String,
     usrApps: String,
-    usrIcons: String,
+    usrMetainfo: String,
+    iconsRoot: String,
     context: ResolvedPackageContext
   ) throws(PackageError) -> String {
     let options = context.options
@@ -304,41 +319,47 @@ extension AppPackager {
     try PackageFileSystem.writeUTF8(appRunScript, to: appRunPath)
     try PackageFileSystem.setPermissions(0o755, at: appRunPath)
 
+    try Self.writeDesktopAndMetainfo(
+      appsDir: usrApps,
+      metainfoDir: usrMetainfo,
+      context: context
+    )
     let desktopFileName = "\(context.bundleIdentifier).desktop"
-    let desktopContent = PackageArtifacts.renderDesktopEntry(
-      displayName: context.displayName,
-      executableName: context.productName,
-      iconName: context.bundleIdentifier,
-      bundleIdentifier: options.manifest?.startupWMClass ?? context.bundleIdentifier,
-      categories: options.manifest?.desktopCategories ?? ["Utility"]
-    )
-    try PackageFileSystem.writeUTF8(
-      desktopContent,
-      to: PackageFileSystem.joinPath(appDir, desktopFileName)
-    )
-    try PackageFileSystem.writeUTF8(
-      desktopContent,
-      to: PackageFileSystem.joinPath(usrApps, desktopFileName)
+    let desktopSource = PackageFileSystem.joinPath(usrApps, desktopFileName)
+    try PackageFileSystem.copyRegularFileFollowingSymlinks(
+      from: desktopSource,
+      to: PackageFileSystem.joinPath(appDir, desktopFileName),
+      overwrite: true
     )
 
+    let pyramid = try PackageIconSynthesizer.loadOrSynthesizeFreeDesktopPyramid(
+      iconPath: options.iconPath
+    )
+    try Self.stageHicolorIconPyramid(
+      pyramid,
+      bundleIdentifier: context.bundleIdentifier,
+      iconsRoot: iconsRoot
+    )
+    let png256: [UInt8]
+    if let existing256 = pyramid.pngBySize[256] {
+      png256 = existing256
+    } else {
+      png256 = try PackageIconSynthesizer.loadOrSynthesizeFreeDesktopPNG(
+        iconPath: options.iconPath,
+        size: 256
+      )
+    }
     let iconFileName = "\(context.bundleIdentifier).png"
-    let pngBytes = try PackageIconSynthesizer.loadOrSynthesizeFreeDesktopPNG(
-      iconPath: options.iconPath,
-      size: 256
-    )
-    try PackageFileSystem.writeBytes(pngBytes, to: PackageFileSystem.joinPath(appDir, iconFileName))
-    try PackageFileSystem.writeBytes(pngBytes, to: PackageFileSystem.joinPath(appDir, ".DirIcon"))
-    try PackageFileSystem.writeBytes(
-      pngBytes,
-      to: PackageFileSystem.joinPath(usrIcons, iconFileName)
-    )
+    try PackageFileSystem.writeBytes(png256, to: PackageFileSystem.joinPath(appDir, iconFileName))
+    try PackageFileSystem.writeBytes(png256, to: PackageFileSystem.joinPath(appDir, ".DirIcon"))
     return appRunPath
   }
 
-  private static func bundleLinuxSwiftRuntimeIfNeeded(
+  internal static func bundleLinuxSwiftRuntimeIfNeeded(
     stagedBinary: String,
     usrLib: String,
-    staticSwiftStdlib: Bool
+    staticSwiftStdlib: Bool,
+    rpath: String = "$ORIGIN/../lib"
   ) async throws(PackageError) -> (copied: [String], warnings: [String]) {
     #if os(Linux)
       guard !staticSwiftStdlib else { return ([], []) }
@@ -363,11 +384,11 @@ extension AppPackager {
         if await PackageCommandRunner.isAvailable("patchelf") {
           _ = try await PackageCommandRunner.run(
             "patchelf",
-            arguments: ["--set-rpath", "$ORIGIN/../lib", stagedBinary]
+            arguments: ["--set-rpath", rpath, stagedBinary]
           )
         } else {
           let warning =
-            "patchelf not found on PATH; skipped setting $ORIGIN/../lib RPATH for "
+            "patchelf not found on PATH; skipped setting \(rpath) RPATH for "
             + "\(copied.count) bundled Swift runtime libraries (launch via AppRun)"
           Logger.current.warning(
             "patchelf unavailable while bundling Linux Swift runtime libraries",

@@ -254,7 +254,7 @@ public enum PackageIconSynthesizer {
 }
 
 extension PackageIconSynthesizer {
-  private static func validateEncodedInputBytes(
+  internal static func validateEncodedInputBytes(
     _ bytes: [UInt8],
     sourcePath: String
   ) throws(PackageError) {
@@ -269,7 +269,7 @@ extension PackageIconSynthesizer {
     }
   }
 
-  private static func readBoundedIconFile(at path: String) throws(PackageError) -> [UInt8] {
+  internal static func readBoundedIconFile(at path: String) throws(PackageError) -> [UInt8] {
     let size = PackageFileSystem.fileSize(at: path)
     guard size <= Int64(Self.maxIconInputBytes) else {
       throw .invalidIcon(
@@ -280,7 +280,7 @@ extension PackageIconSynthesizer {
     return try PackageFileSystem.readBytes(at: path)
   }
 
-  private static func hasICNSMagic(_ bytes: [UInt8]) -> Bool {
+  internal static func hasICNSMagic(_ bytes: [UInt8]) -> Bool {
     bytes.count >= 4
       && bytes[0] == Self.icnsMagic[0]
       && bytes[1] == Self.icnsMagic[1]
@@ -288,7 +288,7 @@ extension PackageIconSynthesizer {
       && bytes[3] == Self.icnsMagic[3]
   }
 
-  private static func decodeImageBytes(
+  internal static func decodeImageBytes(
     _ bytes: [UInt8],
     targetSize: Int,
     sourcePath: String
@@ -300,7 +300,7 @@ extension PackageIconSynthesizer {
     }
   }
 
-  private static func decodeLargestPNGFromICNS(
+  internal static func decodeLargestPNGFromICNS(
     _ bytes: [UInt8],
     sourcePath: String
   ) throws(PackageError) -> RGBA8Framebuffer {

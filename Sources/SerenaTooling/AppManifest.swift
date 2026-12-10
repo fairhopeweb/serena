@@ -78,6 +78,13 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
   public var sparkle: SparkleConfig?
   public var entitlements: String?
   public var infoPlistMerge: String?
+  public var assetCatalog: String?
+  public var masProfile: String?
+  public var installerSign: String?
+  public var timestampURL: String?
+  public var summary: String?
+  public var license: String?
+  public var homepage: String?
   public var desktopCategories: [String]?
   public var startupWMClass: String?
   public var traits: [String]?
@@ -104,6 +111,13 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
     sparkle: SparkleConfig? = nil,
     entitlements: String? = nil,
     infoPlistMerge: String? = nil,
+    assetCatalog: String? = nil,
+    masProfile: String? = nil,
+    installerSign: String? = nil,
+    timestampURL: String? = nil,
+    summary: String? = nil,
+    license: String? = nil,
+    homepage: String? = nil,
     desktopCategories: [String]? = nil,
     startupWMClass: String? = nil,
     traits: [String]? = nil,
@@ -129,6 +143,13 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
     self.sparkle = sparkle
     self.entitlements = entitlements
     self.infoPlistMerge = infoPlistMerge
+    self.assetCatalog = assetCatalog
+    self.masProfile = masProfile
+    self.installerSign = installerSign
+    self.timestampURL = timestampURL
+    self.summary = summary
+    self.license = license
+    self.homepage = homepage
     self.desktopCategories = desktopCategories
     self.startupWMClass = startupWMClass
     self.traits = traits
@@ -231,6 +252,13 @@ extension SerenaAppManifest {
     "sparkle",
     "entitlements",
     "infoPlistMerge",
+    "assetCatalog",
+    "masProfile",
+    "installerSign",
+    "timestampURL",
+    "summary",
+    "license",
+    "homepage",
     "desktopCategories",
     "startupWMClass",
     "traits",
@@ -311,6 +339,27 @@ extension SerenaAppManifest {
     if let infoPlistMerge = manifest.infoPlistMerge {
       try PackageOptions.validateFilePath(infoPlistMerge, field: "manifest infoPlistMerge")
     }
+    if let assetCatalog = manifest.assetCatalog {
+      try PackageOptions.validateFilePath(assetCatalog, field: "manifest assetCatalog")
+    }
+    if let masProfile = manifest.masProfile {
+      try PackageOptions.validateFilePath(masProfile, field: "manifest masProfile")
+    }
+    if let installerSign = manifest.installerSign {
+      try PackageOptions.validateSafeToken(installerSign, field: "manifest installerSign")
+    }
+    if let timestampURL = manifest.timestampURL {
+      try PackageOptions.validateHTTPURL(timestampURL, field: "manifest timestampURL")
+    }
+    if let summary = manifest.summary {
+      try Self.validateSingleLineText(summary, field: "summary")
+    }
+    if let license = manifest.license {
+      try Self.validateSingleLineText(license, field: "license")
+    }
+    if let homepage = manifest.homepage {
+      try PackageOptions.validateHTTPURL(homepage, field: "manifest homepage")
+    }
     if let traits = manifest.traits {
       for trait in traits {
         try PackageOptions.validateTraitName(trait)
@@ -341,7 +390,7 @@ extension SerenaAppManifest {
 
   private static func validateNestedEntries(_ manifest: SerenaAppManifest) throws(PackageError) {
     if let sparkle = manifest.sparkle {
-      try Self.validateSingleLineText(sparkle.feedURL, field: "sparkle.feedURL")
+      try PackageOptions.validateHTTPURL(sparkle.feedURL, field: "sparkle.feedURL")
       try Self.validateSingleLineText(sparkle.publicEDKey, field: "sparkle.publicEDKey")
     }
     if let urlSchemes = manifest.urlSchemes {

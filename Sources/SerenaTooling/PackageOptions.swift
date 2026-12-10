@@ -5,9 +5,15 @@ public enum PackageFormat: String, Sendable, Equatable, CaseIterable, Expressibl
   case singleBinary = "single-binary"
   case app = "app"
   case dmg = "dmg"
+  case pkg = "pkg"
   case tarball = "tarball"
   case appImage = "appimage"
+  case deb = "deb"
+  case rpm = "rpm"
+  case flatpak = "flatpak"
   case portableWin = "portable-win"
+  case msix = "msix"
+  case installerWin = "installer-win"
 
   public init?(argument: String) {
     self.init(rawValue: argument.lowercased())
@@ -122,12 +128,14 @@ internal struct PackageOptionOverrides: OptionSet, Sendable, Equatable {
   internal static let guiSubsystem = Self(rawValue: 1 << 3)
   internal static let traits = Self(rawValue: 1 << 4)
   internal static let disableDefaultTraits = Self(rawValue: 1 << 5)
+  internal static let timestampURL = Self(rawValue: 1 << 6)
 }
 
 /// Complete configuration for `serena package` and `AppPackager.package(_:)`.
 public struct PackageOptions: Sendable, Equatable {
   public static let defaultVersion: String = "0.1.0"
   public static let defaultBuildNumber: String = "1"
+  public static let defaultTimestampURL: String = "http://timestamp.digicert.com"
 
   public var product: String?
   public var format: PackageFormat
@@ -149,6 +157,16 @@ public struct PackageOptions: Sendable, Equatable {
     }
   }
   public var iconPath: String?
+  public var infoPlistPath: String?
+  public var assetCatalogPath: String?
+  public var masProfilePath: String?
+  public var installerSignIdentity: String?
+  public var timestampURL: String {
+    didSet {
+      if !suppressMutationTracking { explicitOverrides.insert(.timestampURL) }
+    }
+  }
+  public var sparkleFeedURL: String?
   public var strip: Bool
   public var universal: Bool
   public var staticSwiftStdlib: Bool {
@@ -195,6 +213,12 @@ public struct PackageOptions: Sendable, Equatable {
     version: String? = nil,
     buildNumber: String? = nil,
     iconPath: String? = nil,
+    infoPlistPath: String? = nil,
+    assetCatalogPath: String? = nil,
+    masProfilePath: String? = nil,
+    installerSignIdentity: String? = nil,
+    timestampURL: String? = nil,
+    sparkleFeedURL: String? = nil,
     strip: Bool = true,
     universal: Bool = false,
     staticSwiftStdlib: Bool? = nil,
@@ -211,6 +235,7 @@ public struct PackageOptions: Sendable, Equatable {
     var overrides: PackageOptionOverrides = []
     if version != nil { overrides.insert(.version) }
     if buildNumber != nil { overrides.insert(.buildNumber) }
+    if timestampURL != nil { overrides.insert(.timestampURL) }
     if staticSwiftStdlib != nil { overrides.insert(.staticSwiftStdlib) }
     if guiSubsystem != nil { overrides.insert(.guiSubsystem) }
     if traits != nil { overrides.insert(.traits) }
@@ -228,6 +253,12 @@ public struct PackageOptions: Sendable, Equatable {
     self.version = version ?? Self.defaultVersion
     self.buildNumber = buildNumber ?? Self.defaultBuildNumber
     self.iconPath = iconPath
+    self.infoPlistPath = infoPlistPath
+    self.assetCatalogPath = assetCatalogPath
+    self.masProfilePath = masProfilePath
+    self.installerSignIdentity = installerSignIdentity
+    self.timestampURL = timestampURL ?? Self.defaultTimestampURL
+    self.sparkleFeedURL = sparkleFeedURL
     self.strip = strip
     self.universal = universal
     self.staticSwiftStdlib = staticSwiftStdlib ?? false
@@ -258,6 +289,12 @@ public struct PackageOptions: Sendable, Equatable {
       && lhs.version == rhs.version
       && lhs.buildNumber == rhs.buildNumber
       && lhs.iconPath == rhs.iconPath
+      && lhs.infoPlistPath == rhs.infoPlistPath
+      && lhs.assetCatalogPath == rhs.assetCatalogPath
+      && lhs.masProfilePath == rhs.masProfilePath
+      && lhs.installerSignIdentity == rhs.installerSignIdentity
+      && lhs.timestampURL == rhs.timestampURL
+      && lhs.sparkleFeedURL == rhs.sparkleFeedURL
       && lhs.strip == rhs.strip
       && lhs.universal == rhs.universal
       && lhs.staticSwiftStdlib == rhs.staticSwiftStdlib
@@ -271,7 +308,9 @@ public struct PackageOptions: Sendable, Equatable {
       && lhs.dryRun == rhs.dryRun
       && lhs.showHelp == rhs.showHelp
   }
+}
 
+extension PackageOptions {
   /// Applies values from `manifest` for any option not explicitly overridden on the CLI or init.
   public func applying(
     manifest: SerenaAppManifest,
@@ -285,56 +324,30 @@ public struct PackageOptions: Sendable, Equatable {
         baseDirectory: baseDirectory
       )
     }
+    if let assetCatalog = resolvedManifest.assetCatalog {
+      resolvedManifest.assetCatalog = SerenaAppManifest.resolveRelativePath(
+        assetCatalog,
+        baseDirectory: baseDirectory
+      )
+    }
+    if let masProfile = resolvedManifest.masProfile {
+      resolvedManifest.masProfile = SerenaAppManifest.resolveRelativePath(
+        masProfile,
+        baseDirectory: baseDirectory
+      )
+    }
 
     var merged = self
     merged.suppressMutationTracking = true
     merged.manifest = resolvedManifest
     merged.manifestApplied = true
 
-    if merged.product == nil, let manifestProduct = resolvedManifest.product {
-      merged.product = manifestProduct
-    }
-    if merged.displayName == nil {
-      merged.displayName = resolvedManifest.displayName ?? resolvedManifest.name
-    }
-    if merged.bundleIdentifier == nil, let bundleId = resolvedManifest.bundleId {
-      merged.bundleIdentifier = bundleId
-    }
-    if !merged.explicitOverrides.contains(.version),
-      let manifestVersion = resolvedManifest.version
-    {
-      merged.version = manifestVersion
-    }
-    if !merged.explicitOverrides.contains(.buildNumber),
-      let manifestBuild = resolvedManifest.build
-    {
-      merged.buildNumber = manifestBuild
-    }
-    if merged.iconPath == nil, let icon = resolvedManifest.icon {
-      merged.iconPath = SerenaAppManifest.resolveRelativePath(icon, baseDirectory: baseDirectory)
-    }
-    if merged.entitlementsPath == nil, let entitlements = resolvedManifest.entitlements {
-      merged.entitlementsPath = SerenaAppManifest.resolveRelativePath(
-        entitlements,
-        baseDirectory: baseDirectory
-      )
-    }
-    if !merged.explicitOverrides.contains(.staticSwiftStdlib),
-      let staticStdlib = resolvedManifest.staticSwiftStdlib
-    {
-      merged.staticSwiftStdlib = staticStdlib
-    }
-    if !merged.explicitOverrides.contains(.guiSubsystem), let gui = resolvedManifest.guiSubsystem {
-      merged.guiSubsystem = gui
-    }
-    if !merged.explicitOverrides.contains(.traits), let manifestTraits = resolvedManifest.traits {
-      merged.traits = manifestTraits
-    }
-    if !merged.explicitOverrides.contains(.disableDefaultTraits),
-      let disableDefaults = resolvedManifest.disableDefaultTraits
-    {
-      merged.disableDefaultTraits = disableDefaults
-    }
+    Self.applyManifestIdentityFields(from: resolvedManifest, to: &merged)
+    Self.applyManifestPathsAndBuildFields(
+      from: resolvedManifest,
+      baseDirectory: baseDirectory,
+      to: &merged
+    )
     merged.suppressMutationTracking = false
     return merged
   }
@@ -356,9 +369,79 @@ public struct PackageOptions: Sendable, Equatable {
     if let discovered = try SerenaAppManifest.discover(in: packagePath) {
       var updated = self
       updated.manifestPath = discovered.path
-      let baseDir = PackageFileSystem.parentDirectory(of: discovered.path)
-      return try updated.applying(manifest: discovered.manifest, baseDirectory: baseDir)
+      return try updated.applying(manifest: discovered.manifest, baseDirectory: packagePath)
     }
     return self
+  }
+
+  private static func applyManifestIdentityFields(
+    from manifest: SerenaAppManifest,
+    to merged: inout PackageOptions
+  ) {
+    if merged.product == nil, let manifestProduct = manifest.product {
+      merged.product = manifestProduct
+    }
+    if merged.displayName == nil {
+      merged.displayName = manifest.displayName ?? manifest.name
+    }
+    if merged.bundleIdentifier == nil, let bundleId = manifest.bundleId {
+      merged.bundleIdentifier = bundleId
+    }
+    if !merged.explicitOverrides.contains(.version), let manifestVersion = manifest.version {
+      merged.version = manifestVersion
+    }
+    if !merged.explicitOverrides.contains(.buildNumber), let manifestBuild = manifest.build {
+      merged.buildNumber = manifestBuild
+    }
+    if merged.installerSignIdentity == nil, let installerSign = manifest.installerSign {
+      merged.installerSignIdentity = installerSign
+    }
+    if !merged.explicitOverrides.contains(.timestampURL), let tsURL = manifest.timestampURL {
+      merged.timestampURL = tsURL
+    }
+    if merged.sparkleFeedURL == nil, let sparkleFeed = manifest.sparkle?.feedURL {
+      merged.sparkleFeedURL = sparkleFeed
+    }
+  }
+
+  private static func applyManifestPathsAndBuildFields(
+    from manifest: SerenaAppManifest,
+    baseDirectory: String,
+    to merged: inout PackageOptions
+  ) {
+    if merged.iconPath == nil, let icon = manifest.icon {
+      merged.iconPath = SerenaAppManifest.resolveRelativePath(icon, baseDirectory: baseDirectory)
+    }
+    if merged.infoPlistPath == nil, let infoPlistMerge = manifest.infoPlistMerge {
+      merged.infoPlistPath = infoPlistMerge
+    }
+    if merged.assetCatalogPath == nil, let assetCatalog = manifest.assetCatalog {
+      merged.assetCatalogPath = assetCatalog
+    }
+    if merged.masProfilePath == nil, let masProfile = manifest.masProfile {
+      merged.masProfilePath = masProfile
+    }
+    if merged.entitlementsPath == nil, let entitlements = manifest.entitlements {
+      merged.entitlementsPath = SerenaAppManifest.resolveRelativePath(
+        entitlements,
+        baseDirectory: baseDirectory
+      )
+    }
+    if !merged.explicitOverrides.contains(.staticSwiftStdlib),
+      let staticStdlib = manifest.staticSwiftStdlib
+    {
+      merged.staticSwiftStdlib = staticStdlib
+    }
+    if !merged.explicitOverrides.contains(.guiSubsystem), let gui = manifest.guiSubsystem {
+      merged.guiSubsystem = gui
+    }
+    if !merged.explicitOverrides.contains(.traits), let manifestTraits = manifest.traits {
+      merged.traits = manifestTraits
+    }
+    if !merged.explicitOverrides.contains(.disableDefaultTraits),
+      let disableDefaults = manifest.disableDefaultTraits
+    {
+      merged.disableDefaultTraits = disableDefaults
+    }
   }
 }

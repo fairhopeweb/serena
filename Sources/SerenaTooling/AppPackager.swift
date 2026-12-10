@@ -182,7 +182,9 @@ extension AppPackager {
       format: options.format,
       outputDirectory: options.outputDirectory,
       productName: productName,
-      displayName: displayName
+      displayName: displayName,
+      version: options.version,
+      buildNumber: options.buildNumber
     )
     return ResolvedPackageContext(
       options: options,
@@ -226,6 +228,13 @@ extension AppPackager {
   private static func validateHostCompatibility(
     for options: PackageOptions
   ) throws(PackageError) {
+    let isMacFormat = options.format == .app || options.format == .dmg || options.format == .pkg
+    let isLinuxFormat =
+      options.format == .tarball || options.format == .appImage || options.format == .deb
+      || options.format == .rpm || options.format == .flatpak
+    let isWindowsFormat =
+      options.format == .portableWin || options.format == .msix || options.format == .installerWin
+
     #if !os(macOS)
       if options.universal {
         throw .invalidConfiguration("--universal is only supported on macOS hosts")
@@ -233,35 +242,44 @@ extension AppPackager {
       if options.notarizeProfile != nil {
         throw .invalidConfiguration("--notarize-profile is only supported on macOS hosts")
       }
-      if options.format == .app || options.format == .dmg {
+      if isMacFormat {
         throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
       }
     #endif
 
     #if !os(Linux)
-      if (options.format == .tarball || options.format == .appImage)
-        && options.prebuiltBinaryPath == nil
-      {
+      if isLinuxFormat && options.prebuiltBinaryPath == nil {
         throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
       }
     #endif
 
     #if !os(Windows)
-      if options.format == .portableWin && options.prebuiltBinaryPath == nil {
-        throw .unsupportedFormatForHost(format: .portableWin, host: Self.hostName)
+      if isWindowsFormat && options.prebuiltBinaryPath == nil {
+        throw .unsupportedFormatForHost(format: options.format, host: Self.hostName)
       }
     #endif
 
     if options.notarizeProfile != nil {
-      guard options.format == .app || options.format == .dmg else {
+      guard isMacFormat else {
         throw .invalidConfiguration(
-          "--notarize-profile is only supported for 'app' and 'dmg' formats"
+          "--notarize-profile is only supported for 'app', 'dmg', and 'pkg' formats"
         )
       }
-      guard case .identity = options.sign else {
-        throw .invalidConfiguration(
-          "--notarize-profile requires a Developer ID signing identity via --sign <identity>"
-        )
+      if options.format == .pkg {
+        let hasAppIdentity: Bool
+        if case .identity = options.sign { hasAppIdentity = true } else { hasAppIdentity = false }
+        guard options.installerSignIdentity != nil && hasAppIdentity else {
+          throw .invalidConfiguration(
+            "--notarize-profile for 'pkg' requires both --sign <Developer ID Application> "
+              + "and --installer-sign <Developer ID Installer>"
+          )
+        }
+      } else {
+        guard case .identity = options.sign else {
+          throw .invalidConfiguration(
+            "--notarize-profile requires a Developer ID signing identity via --sign <identity>"
+          )
+        }
       }
     }
   }

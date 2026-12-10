@@ -13,8 +13,10 @@ struct SerenaPlugin: CommandPlugin {
 
   private static let valueFlags: Set<String> = [
     "--product", "--format", "--output", "--package-path", "--binary", "--manifest",
-    "--bundle-id", "--display-name", "--version", "--build", "--icon", "--traits",
-    "--sign", "--entitlements", "--notarize-profile", "--log-level",
+    "--bundle-id", "--display-name", "--version", "--build", "--icon", "--info-plist",
+    "--asset-catalog", "--mas-profile", "--installer-sign", "--timestamp-url",
+    "--sparkle-feed-url", "--traits", "--sign", "--entitlements", "--notarize-profile",
+    "--log-level",
   ]
 
   private static let knownBoolFlags: Set<String> = [
@@ -28,6 +30,21 @@ struct SerenaPlugin: CommandPlugin {
     "--gui-subsystem", "--no-gui-subsystem",
     "--disable-default-traits", "--no-disable-default-traits",
   ]
+
+  private static let knownFormats: Set<String> = [
+    "single-binary", "app", "dmg", "pkg", "tarball", "appimage", "deb", "rpm",
+    "flatpak", "portable-win", "msix", "installer-win",
+  ]
+
+  private static var hostSupportedFormats: Set<String> {
+    #if os(macOS)
+      return ["single-binary", "app", "dmg", "pkg"]
+    #elseif os(Windows)
+      return ["single-binary", "portable-win", "msix", "installer-win"]
+    #else
+      return ["single-binary", "tarball", "appimage", "deb", "rpm", "flatpak"]
+    #endif
+  }
 
   private static let manifestDirectBuildKeys: Set<String> = [
     "traits", "disableDefaultTraits", "staticSwiftStdlib", "guiSubsystem", "product",
@@ -248,54 +265,99 @@ extension SerenaPlugin {
 
   private static func scanPackageFlags(_ arguments: [String]) -> ParsedFlags {
     var flags = ParsedFlags()
+    var hasCrossOSFormat = false
     var index = 0
     while index < arguments.count {
       let token = arguments[index]
       index += 1
       let (flag, inlineValue) = Self.splitFlag(token)
-      switch flag {
-      case "--help", "-h":
-        flags.hasHelp = true
-      case "--dry-run":
-        flags.hasDryRun = true
-      case "--package-path":
-        flags.hasPackagePath = true
-        _ = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      case "--binary":
-        flags.hasBinary = true
-        _ = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      case "--manifest":
-        flags.hasManifest = true
-        flags.needsDirectBuild = true
-        _ = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      case "--traits":
-        flags.needsDirectBuild = true
-        _ = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      case "--product":
-        flags.explicitProduct = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      default:
-        if Self.directBuildBoolFlags.contains(flag) {
-          flags.needsDirectBuild = true
-        } else if Self.valueFlags.contains(flag) {
-          _ = Self.consumeValue(
-            flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-          )
-        } else if !Self.knownBoolFlags.contains(flag) {
-          flags.hasUnknownFlag = true
-        }
-      }
+      Self.processPackageToken(
+        flag: flag,
+        inlineValue: inlineValue,
+        arguments: arguments,
+        index: &index,
+        hasCrossOSFormat: &hasCrossOSFormat,
+        flags: &flags
+      )
+    }
+    if hasCrossOSFormat && !flags.hasBinary {
+      flags.needsDirectBuild = true
     }
     return flags
+  }
+
+  private static func processPackageToken(
+    flag: String,
+    inlineValue: String?,
+    arguments: [String],
+    index: inout Int,
+    hasCrossOSFormat: inout Bool,
+    flags: inout ParsedFlags
+  ) {
+    switch flag {
+    case "--help", "-h":
+      if inlineValue != nil { flags.hasMalformedFlag = true } else { flags.hasHelp = true }
+    case "--dry-run":
+      if inlineValue != nil { flags.hasMalformedFlag = true } else { flags.hasDryRun = true }
+    case "--package-path":
+      flags.hasPackagePath = true
+      _ = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      )
+    case "--binary":
+      flags.hasBinary = true
+      _ = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      )
+    case "--manifest":
+      flags.hasManifest = true
+      flags.needsDirectBuild = true
+      _ = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      )
+    case "--traits":
+      flags.needsDirectBuild = true
+      _ = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      )
+    case "--product":
+      flags.explicitProduct = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      )
+    case "--format":
+      if let raw = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      ) {
+        let lowered = raw.lowercased()
+        if !Self.knownFormats.contains(lowered) {
+          flags.hasMalformedFlag = true
+        } else if !Self.hostSupportedFormats.contains(lowered) {
+          hasCrossOSFormat = true
+        }
+      }
+    case "--timestamp-url", "--sparkle-feed-url":
+      if let raw = Self.consumeValue(
+        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+      ), !Self.isValidHTTPURL(raw) {
+        flags.hasMalformedFlag = true
+      }
+    default:
+      if Self.directBuildBoolFlags.contains(flag) {
+        if inlineValue != nil {
+          flags.hasMalformedFlag = true
+        } else {
+          flags.needsDirectBuild = true
+        }
+      } else if Self.valueFlags.contains(flag) {
+        _ = Self.consumeValue(
+          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
+        )
+      } else if Self.knownBoolFlags.contains(flag) {
+        if inlineValue != nil { flags.hasMalformedFlag = true }
+      } else {
+        flags.hasUnknownFlag = true
+      }
+    }
   }
 
   private static func consumeValue(
@@ -306,7 +368,9 @@ extension SerenaPlugin {
     flags: inout ParsedFlags
   ) -> String? {
     if let inlineValue {
-      if inlineValue.isEmpty {
+      if inlineValue.isEmpty
+        || (inlineValue.hasPrefix("-") && !(flag == "--sign" && inlineValue == "-"))
+      {
         flags.hasMalformedFlag = true
         return nil
       }
@@ -323,6 +387,28 @@ extension SerenaPlugin {
     }
     index += 1
     return next
+  }
+
+  private static func isValidHTTPURL(_ value: String) -> Bool {
+    guard !value.isEmpty else { return false }
+    for byte in value.utf8 {
+      if byte <= 0x20 || byte == 0x7F || byte == 0x22 || byte == 0x27 || byte == 0x3C
+        || byte == 0x3E
+      {
+        return false
+      }
+    }
+    let lowered = value.lowercased()
+    let rest: Substring
+    if lowered.hasPrefix("https://") {
+      rest = value.dropFirst(8)
+    } else if lowered.hasPrefix("http://") {
+      rest = value.dropFirst(7)
+    } else {
+      return false
+    }
+    let host = rest.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+    return !host.isEmpty && !host.hasPrefix(":")
   }
 
   private static func splitFlag(_ token: String) -> (flag: String, inlineValue: String?) {

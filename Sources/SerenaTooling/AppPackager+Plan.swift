@@ -19,14 +19,15 @@ extension AppPackager {
     format: PackageFormat,
     outputDirectory: String,
     productName: String,
-    displayName: String
+    displayName: String,
+    version: String = PackageOptions.defaultVersion,
+    buildNumber: String = PackageOptions.defaultBuildNumber
   ) -> String {
     let filename: String
     switch format {
     case .singleBinary:
       #if os(Windows)
-        filename =
-          productName.lowercased().hasSuffix(".exe") ? productName : "\(productName).exe"
+        filename = Self.windowsExecutableFileName(for: productName)
       #else
         filename = productName
       #endif
@@ -34,12 +35,29 @@ extension AppPackager {
       filename = "\(displayName).app"
     case .dmg:
       filename = "\(displayName).dmg"
+    case .pkg:
+      filename = "\(displayName).pkg"
     case .tarball:
       filename = "\(displayName)-linux-\(Self.hostArchLabel).tar.gz"
     case .appImage:
       filename = "\(displayName)-\(Self.hostArchLabel).AppImage"
+    case .deb:
+      let debName = PackageArtifacts.sanitizeDebianPackageName(productName)
+      let debVer = PackageArtifacts.sanitizeDebianVersion(version)
+      filename = "\(debName)_\(debVer)_\(Self.debianArchLabel).deb"
+    case .rpm:
+      let rpmName = PackageArtifacts.sanitizeRPMName(productName)
+      let rpmVer = PackageArtifacts.sanitizeRPMVersion(version)
+      let rpmRel = PackageArtifacts.sanitizeRPMVersion(buildNumber)
+      filename = "\(rpmName)-\(rpmVer)-\(rpmRel).\(Self.rpmArchLabel).rpm"
+    case .flatpak:
+      filename = "\(productName)-flatpak"
     case .portableWin:
       filename = "\(displayName)-windows-\(Self.windowsArchLabel)"
+    case .msix:
+      filename = "\(productName)-msix"
+    case .installerWin:
+      filename = "\(productName)-windows-installer"
     }
     return PackageFileSystem.joinPath(outputDirectory, filename)
   }
@@ -90,78 +108,188 @@ extension AppPackager {
   }
 
   private static func formatSpecificDryRunSteps(for context: ResolvedPackageContext) -> [String] {
+    switch context.options.format {
+    case .singleBinary:
+      return Self.singleBinaryDryRunSteps(for: context)
+    case .app, .dmg, .pkg:
+      return Self.macOSDryRunSteps(for: context)
+    case .tarball, .appImage, .deb, .rpm, .flatpak:
+      return Self.linuxDryRunSteps(for: context)
+    case .portableWin, .msix, .installerWin:
+      return Self.windowsDryRunSteps(for: context)
+    }
+  }
+
+  private static func singleBinaryDryRunSteps(for context: ResolvedPackageContext) -> [String] {
+    let options = context.options
+    var steps: [String] = ["Stage single executable to '\(context.artifactPath)'"]
+    if options.strip {
+      steps.append("Strip non-global symbols from executable")
+    }
+    if options.sign != .none {
+      steps.append("Sign executable (\(Self.describeSignMode(options.sign)))")
+    }
+    if options.verify {
+      steps.append("Audit dynamic linkage purity and verify signature")
+    }
+    return steps
+  }
+
+  private static func macOSDryRunSteps(for context: ResolvedPackageContext) -> [String] {
+    let options = context.options
+    var steps: [String] = [
+      "Stage macOS bundle '\(context.displayName).app' "
+        + "(Info.plist, PkgInfo, AppIcon.icns, Contents/MacOS/\(context.productName))"
+    ]
+    if let mergePath = options.infoPlistPath {
+      steps.append("Merge custom Info.plist overrides from '\(mergePath)'")
+    }
+    if let catalog = options.assetCatalogPath {
+      steps.append(
+        "Compile asset catalog '\(catalog)' into Contents/Resources/Assets.car via actool"
+      )
+    }
+    if let masProfile = options.masProfilePath {
+      steps.append(
+        "Embed Mac App Store provisioning profile '\(masProfile)' and verify app-sandbox"
+      )
+    }
+    if options.strip {
+      steps.append("Strip Mach-O binary via strip -x")
+    }
+    steps.append("Audit otool -L and embed any non-OS dylibs into Contents/Frameworks/")
+    if options.universal {
+      steps.append("Verify arm64 + x86_64 slices across binary and embedded dylibs via lipo -info")
+    }
+    if options.sign != .none {
+      steps.append("Code-sign bundle inside-out (\(Self.describeSignMode(options.sign)))")
+    }
+    if options.verify {
+      steps.append("Verify otool -L purity and codesign --verify --deep --strict")
+    }
+    steps.append(contentsOf: Self.macOSDistributionDryRunSteps(for: context))
+    return steps
+  }
+
+  private static func macOSDistributionDryRunSteps(
+    for context: ResolvedPackageContext
+  ) -> [String] {
     let options = context.options
     var steps: [String] = []
-
-    switch options.format {
-    case .singleBinary:
-      steps.append("Stage single executable to '\(context.artifactPath)'")
-      if options.strip {
-        steps.append("Strip non-global symbols from executable")
-      }
-      if options.sign != .none {
-        steps.append("Sign executable (\(Self.describeSignMode(options.sign)))")
-      }
-      if options.verify {
-        steps.append("Audit dynamic linkage purity and verify signature")
-      }
-    case .app, .dmg:
-      steps.append(
-        "Stage macOS bundle '\(context.displayName).app' "
-          + "(Info.plist, PkgInfo, AppIcon.icns, Contents/MacOS/\(context.productName))"
-      )
-      if options.strip {
-        steps.append("Strip Mach-O binary via strip -x")
-      }
-      steps.append("Audit otool -L and embed any non-OS dylibs into Contents/Frameworks/")
-      if options.sign != .none {
-        steps.append("Code-sign bundle inside-out (\(Self.describeSignMode(options.sign)))")
-      }
-      if options.verify {
-        steps.append("Verify otool -L purity and codesign --verify --deep --strict")
-      }
+    if options.format == .app || options.format == .dmg {
       if let profile = options.notarizeProfile {
         steps.append(
           "Notarize '\(context.displayName).app' via Apple notarytool (profile '\(profile)') "
             + "and staple ticket to bundle"
         )
       }
-      if options.format == .dmg {
-        steps.append("Create compressed UDZO disk image '\(context.artifactPath)' via hdiutil")
-        if let profile = options.notarizeProfile {
-          steps.append(
-            "Notarize '\(context.artifactPath)' via Apple notarytool (profile '\(profile)') "
-              + "and staple ticket to DMG"
-          )
-        }
+    }
+    if options.format == .dmg {
+      steps.append(
+        "Stage .VolumeIcon.icns + /Applications symlink and create compressed UDZO disk image "
+          + "'\(context.artifactPath)' via hdiutil"
+      )
+      if let profile = options.notarizeProfile {
+        steps.append(
+          "Notarize '\(context.artifactPath)' via Apple notarytool (profile '\(profile)') "
+            + "and staple ticket to DMG"
+        )
       }
+    } else if options.format == .pkg {
+      steps.append(
+        "Build non-relocatable component package via pkgbuild (--component-plist)"
+      )
+      let signNote = options.installerSignIdentity.map { " signed with '\($0)'" } ?? ""
+      steps.append("Wrap product archive '\(context.artifactPath)' via productbuild\(signNote)")
+      if let profile = options.notarizeProfile {
+        steps.append(
+          "Notarize '\(context.artifactPath)' via Apple notarytool (profile '\(profile)') "
+            + "and staple ticket to PKG"
+        )
+      }
+    }
+    return steps
+  }
+
+  private static func linuxDryRunSteps(for context: ResolvedPackageContext) -> [String] {
+    let options = context.options
+    var steps: [String] = []
+    switch options.format {
     case .tarball, .appImage:
       steps.append(
-        "Stage Linux AppDir '\(context.displayName).AppDir' "
-          + "(AppRun, \(context.bundleIdentifier).desktop, 256x256 PNG icon)"
+        "Stage Linux AppDir '\(context.displayName).AppDir' (AppRun, "
+          + "\(context.bundleIdentifier).desktop, AppStream metainfo, hicolor 16..512 icons)"
       )
-      if options.strip {
-        steps.append("Strip ELF binary via strip --strip-unneeded")
-      }
-      if options.verify {
-        steps.append("Audit dynamic dependencies via ldd")
-      }
-      if options.format == .tarball {
-        steps.append("Archive AppDir into '\(context.artifactPath)' via tar -czf")
-      } else {
-        steps.append("Build AppImage '\(context.artifactPath)' via appimagetool")
-      }
+    case .deb:
+      steps.append(
+        "Stage Linux /usr tree (binary, .desktop, AppStream metainfo, hicolor 16..512 icons)"
+      )
+    case .rpm:
+      steps.append(
+        "Stage RPM SOURCES tree and render '\(context.productName).spec' "
+          + "(binary, .desktop, AppStream metainfo, hicolor 16..512 icons)"
+      )
+    case .flatpak:
+      steps.append(
+        "Stage Flatpak bundle directory '\(context.artifactPath)' (\(context.bundleIdentifier)"
+          + ".json, .desktop, AppStream metainfo, hicolor 16..512 icons)"
+      )
+    default:
+      break
+    }
+    if options.strip {
+      steps.append("Strip ELF binary via strip --strip-unneeded")
+    }
+    if options.verify {
+      steps.append("Audit dynamic dependencies via ldd")
+    }
+    switch options.format {
+    case .tarball:
+      steps.append("Archive AppDir into '\(context.artifactPath)' via tar -czf")
+    case .appImage:
+      steps.append("Build AppImage '\(context.artifactPath)' via appimagetool")
+    case .deb:
+      steps.append(
+        "Encode pure-Swift Debian archive '\(context.artifactPath)' "
+          + "(debian-binary, control.tar.gz, data.tar.gz)"
+      )
+    case .rpm:
+      steps.append("Build RPM package '\(context.artifactPath)' via rpmbuild -bb")
+    default:
+      break
+    }
+    return steps
+  }
+
+  private static func windowsDryRunSteps(for context: ResolvedPackageContext) -> [String] {
+    let options = context.options
+    var steps: [String] = []
+    switch options.format {
     case .portableWin:
       steps.append(
         "Stage Windows portable directory '\(context.artifactPath)' "
-          + "with PerMonitorV2 HiDPI manifest"
+          + "with PerMonitorV2 HiDPI manifest, multi-size .ico, and .rc script"
       )
-      if case .identity(let cert) = options.sign {
-        steps.append("Authenticode-sign executable via signtool.exe (\(cert))")
-      }
-      if options.verify {
-        steps.append("Verify staged executable, COFF DLL imports, and sidecar HiDPI manifest")
-      }
+    case .msix:
+      steps.append(
+        "Stage Windows MSIX directory '\(context.artifactPath)' (AppxManifest.xml, Assets/ logos, "
+          + "HiDPI manifest) and pack via makeappx.exe when available"
+      )
+    case .installerWin:
+      steps.append(
+        "Stage Windows installer directory '\(context.artifactPath)' (.iss, .nsi, multi-size .ico, "
+          + ".rc, HiDPI manifest) and invoke iscc/makensis when available"
+      )
+    default:
+      break
+    }
+    if case .identity(let cert) = options.sign {
+      steps.append(
+        "Authenticode-sign executable via signtool.exe (\(cert), RFC 3161 \(options.timestampURL))"
+      )
+    }
+    if options.verify {
+      steps.append("Verify staged executable, COFF DLL imports, and sidecar HiDPI manifest")
     }
     return steps
   }

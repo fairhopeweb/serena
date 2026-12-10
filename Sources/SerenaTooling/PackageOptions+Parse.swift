@@ -33,7 +33,8 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
   @Option(
     name: .customLong("format"),
     help: ArgumentHelp(
-      "Distribution format: single-binary | app | dmg | tarball | appimage | portable-win.",
+      "Distribution format: single-binary | app | dmg | pkg | tarball | appimage | deb | rpm | "
+        + "flatpak | portable-win | msix | installer-win.",
       valueName: "format"
     )
   )
@@ -114,9 +115,63 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
 
   @Option(
     name: .customLong("icon"),
-    help: ArgumentHelp("Icon source (.icns, .png, .jpg, .webp, or .svg).", valueName: "path")
+    help: ArgumentHelp(
+      "Icon source (.icns, .ico, .png, .jpg, .webp, or .svg).",
+      valueName: "path"
+    )
   )
   public var iconPath: String?
+
+  @Option(
+    name: .customLong("info-plist"),
+    help: ArgumentHelp(
+      "XML plist file whose top-level keys merge into generated macOS Info.plist.",
+      valueName: "path"
+    )
+  )
+  public var infoPlistPath: String?
+
+  @Option(
+    name: .customLong("asset-catalog"),
+    help: ArgumentHelp(
+      "Optional .xcassets catalog compiled into Assets.car via actool.",
+      valueName: "path"
+    )
+  )
+  public var assetCatalogPath: String?
+
+  @Option(
+    name: .customLong("mas-profile"),
+    help: ArgumentHelp(
+      "Mac App Store .provisionprofile embedded into Contents/embedded.provisionprofile.",
+      valueName: "path"
+    )
+  )
+  public var masProfilePath: String?
+
+  @Option(
+    name: .customLong("installer-sign"),
+    help: ArgumentHelp(
+      "macOS Developer ID Installer signing identity for .pkg packages.",
+      valueName: "identity"
+    )
+  )
+  public var installerSignIdentity: String?
+
+  @Option(
+    name: .customLong("timestamp-url"),
+    help: ArgumentHelp(
+      "RFC 3161 Authenticode timestamp server URL for Windows signing.",
+      valueName: "url"
+    )
+  )
+  public var timestampURL: String?
+
+  @Option(
+    name: .customLong("sparkle-feed-url"),
+    help: ArgumentHelp("Sparkle auto-update appcast feed URL (http/https).", valueName: "url")
+  )
+  public var sparkleFeedURL: String?
 
   @Flag(
     name: .customLong("strip"),
@@ -167,57 +222,83 @@ public struct PackageCLIOptions: ParsableArguments, Sendable {
   /// when `--manifest` is supplied or `<package-path>/serena.json` exists.
   public func toPackageOptions() throws(PackageError) -> PackageOptions {
     var options = PackageOptions()
-    options.product = try Self.nonEmpty(product, flag: "--product")
-    if let rawFormat = try Self.nonEmpty(format, flag: "--format") {
+    try Self.applyCoreFlags(from: self, to: &options)
+    try Self.applyDistributionFlags(from: self, to: &options)
+    try options.validate()
+    options = try options.resolvingManifest()
+    try options.validate()
+    return options
+  }
+
+  private static func applyCoreFlags(
+    from cli: PackageCLIOptions,
+    to options: inout PackageOptions
+  ) throws(PackageError) {
+    options.product = try Self.nonEmpty(cli.product, flag: "--product")
+    if let rawFormat = try Self.nonEmpty(cli.format, flag: "--format") {
       guard let parsed = PackageFormat(rawValue: rawFormat.lowercased()) else {
         throw .invalidFormat(rawFormat)
       }
       options.format = parsed
     }
-    if let rawOutput = try Self.nonEmpty(outputDirectory, flag: "--output") {
+    if let rawOutput = try Self.nonEmpty(cli.outputDirectory, flag: "--output") {
       options.outputDirectory = rawOutput
     }
-    if let rawPackagePath = try Self.nonEmpty(packagePath, flag: "--package-path") {
+    if let rawPackagePath = try Self.nonEmpty(cli.packagePath, flag: "--package-path") {
       options.packagePath = rawPackagePath
     }
-    options.prebuiltBinaryPath = try Self.nonEmpty(prebuiltBinaryPath, flag: "--binary")
-    options.manifestPath = try Self.nonEmpty(manifestPath, flag: "--manifest")
-    options.bundleIdentifier = try Self.nonEmpty(bundleIdentifier, flag: "--bundle-id")
-    options.displayName = try Self.nonEmpty(displayName, flag: "--display-name")
-    if let rawVersion = try Self.nonEmpty(version, flag: "--version") {
+    options.prebuiltBinaryPath = try Self.nonEmpty(cli.prebuiltBinaryPath, flag: "--binary")
+    options.manifestPath = try Self.nonEmpty(cli.manifestPath, flag: "--manifest")
+    options.bundleIdentifier = try Self.nonEmpty(cli.bundleIdentifier, flag: "--bundle-id")
+    options.displayName = try Self.nonEmpty(cli.displayName, flag: "--display-name")
+    if let rawVersion = try Self.nonEmpty(cli.version, flag: "--version") {
       options.version = rawVersion
       options.explicitOverrides.insert(.version)
     }
-    if let rawBuild = try Self.nonEmpty(buildNumber, flag: "--build") {
+    if let rawBuild = try Self.nonEmpty(cli.buildNumber, flag: "--build") {
       options.buildNumber = rawBuild
       options.explicitOverrides.insert(.buildNumber)
     }
-    options.iconPath = try Self.nonEmpty(iconPath, flag: "--icon")
-    options.strip = strip
-    options.universal = universal
-    if let staticSwiftStdlib {
+    options.iconPath = try Self.nonEmpty(cli.iconPath, flag: "--icon")
+    options.strip = cli.strip
+    options.universal = cli.universal
+    if let staticSwiftStdlib = cli.staticSwiftStdlib {
       options.staticSwiftStdlib = staticSwiftStdlib
     }
-    if let guiSubsystem {
+    if let guiSubsystem = cli.guiSubsystem {
       options.guiSubsystem = guiSubsystem
     }
-    if !traits.isEmpty {
-      options.traits = try PackageOptions.parseTraitsList(traits)
+    if !cli.traits.isEmpty {
+      options.traits = try PackageOptions.parseTraitsList(cli.traits)
     }
-    if let disableDefaultTraits {
+    if let disableDefaultTraits = cli.disableDefaultTraits {
       options.disableDefaultTraits = disableDefaultTraits
     }
-    if let rawSign = try Self.nonEmpty(sign, flag: "--sign") {
+  }
+
+  private static func applyDistributionFlags(
+    from cli: PackageCLIOptions,
+    to options: inout PackageOptions
+  ) throws(PackageError) {
+    options.infoPlistPath = try Self.nonEmpty(cli.infoPlistPath, flag: "--info-plist")
+    options.assetCatalogPath = try Self.nonEmpty(cli.assetCatalogPath, flag: "--asset-catalog")
+    options.masProfilePath = try Self.nonEmpty(cli.masProfilePath, flag: "--mas-profile")
+    options.installerSignIdentity = try Self.nonEmpty(
+      cli.installerSignIdentity,
+      flag: "--installer-sign"
+    )
+    if let rawTimestampURL = try Self.nonEmpty(cli.timestampURL, flag: "--timestamp-url") {
+      options.timestampURL = rawTimestampURL
+      options.explicitOverrides.insert(.timestampURL)
+    }
+    options.sparkleFeedURL = try Self.nonEmpty(cli.sparkleFeedURL, flag: "--sparkle-feed-url")
+    if let rawSign = try Self.nonEmpty(cli.sign, flag: "--sign") {
       options.sign = PackageOptions.parseSignMode(rawSign)
     }
-    options.entitlementsPath = try Self.nonEmpty(entitlementsPath, flag: "--entitlements")
-    options.notarizeProfile = try Self.nonEmpty(notarizeProfile, flag: "--notarize-profile")
-    options.verify = verify
-    options.dryRun = dryRun
-    try options.validate()
-    options = try options.resolvingManifest()
-    try options.validate()
-    return options
+    options.entitlementsPath = try Self.nonEmpty(cli.entitlementsPath, flag: "--entitlements")
+    options.notarizeProfile = try Self.nonEmpty(cli.notarizeProfile, flag: "--notarize-profile")
+    options.verify = cli.verify
+    options.dryRun = cli.dryRun
   }
 
   private static func nonEmpty(
@@ -247,44 +328,6 @@ extension PackageOptions {
     return try parsed.toPackageOptions()
   }
 
-  /// Validates all configured names, bundle identifiers, versions, and filesystem paths.
-  public func validate() throws(PackageError) {
-    if let product {
-      try Self.validateSafeName(product, field: "product name")
-    }
-    if let displayName {
-      try Self.validateSafeName(displayName, field: "display name")
-    }
-    if let bundleIdentifier {
-      try Self.validateBundleIdentifier(bundleIdentifier)
-    }
-    try Self.validateVersion(version, field: "version")
-    try Self.validateVersion(buildNumber, field: "build number")
-    try Self.validateFilePath(outputDirectory, field: "output directory")
-    try Self.validateFilePath(packagePath, field: "package")
-    if let prebuiltBinaryPath {
-      try Self.validateFilePath(prebuiltBinaryPath, field: "prebuilt binary")
-    }
-    if let manifestPath {
-      try Self.validateFilePath(manifestPath, field: "manifest")
-    }
-    if let iconPath {
-      try Self.validateFilePath(iconPath, field: "icon")
-    }
-    if let entitlementsPath {
-      try Self.validateFilePath(entitlementsPath, field: "entitlements")
-    }
-    for trait in traits {
-      try Self.validateTraitName(trait)
-    }
-    if let notarizeProfile {
-      try Self.validateSafeToken(notarizeProfile, field: "notarize profile")
-    }
-    if case .identity(let identity) = sign {
-      try Self.validateSafeToken(identity, field: "signing identity")
-    }
-  }
-
   /// Parses one or more comma-separated `--traits` option values into a deduplicated list.
   public static func parseTraitsList(_ rawValues: [String]) throws(PackageError) -> [String] {
     var result: [String] = []
@@ -307,35 +350,6 @@ extension PackageOptions {
     return result
   }
 
-  /// Validates a SwiftPM trait identifier against empty values, leading `-`, and unsafe characters.
-  public static func validateTraitName(_ name: String) throws(PackageError) {
-    let trimmed = name.trimmingASCIIWhitespace()
-    guard !trimmed.isEmpty, trimmed == name else {
-      throw .unsafeIdentifier(
-        field: "trait name",
-        value: name,
-        reason: "must not be empty or contain surrounding whitespace"
-      )
-    }
-    if name.hasPrefix("-") {
-      throw .unsafeIdentifier(field: "trait name", value: name, reason: "must not begin with '-'")
-    }
-    for byte in name.utf8 {
-      let isAlphaNum =
-        (byte >= 0x30 && byte <= 0x39)
-        || (byte >= 0x41 && byte <= 0x5A)
-        || (byte >= 0x61 && byte <= 0x7A)
-      let isAllowed = isAlphaNum || byte == 0x5F || byte == 0x2D || byte == 0x2E
-      guard isAllowed else {
-        throw .unsafeIdentifier(
-          field: "trait name",
-          value: name,
-          reason: "contains disallowed characters (expected ASCII letters, digits, '_', '-', '.')"
-        )
-      }
-    }
-  }
-
   /// Formats SwiftPM `--disable-default-traits` and `--traits` CLI arguments for `swift build`.
   internal static func swiftBuildTraitArguments(
     traits: [String],
@@ -351,130 +365,6 @@ extension PackageOptions {
     return args
   }
 
-  /// Validates a bundle, display, or product name against empty strings, surrounding whitespace,
-  /// and path traversal.
-  public static func validateSafeName(
-    _ value: String,
-    field: String
-  ) throws(PackageError) {
-    let trimmed = value.trimmingASCIIWhitespace()
-    guard !trimmed.isEmpty else {
-      throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
-    }
-    guard trimmed == value else {
-      throw .unsafeIdentifier(
-        field: field,
-        value: value,
-        reason: "must not have leading or trailing whitespace"
-      )
-    }
-    if trimmed == "." || trimmed == ".." || Self.containsDoubleDot(trimmed) {
-      throw .unsafeIdentifier(
-        field: field,
-        value: value,
-        reason: "must not contain path traversal segments"
-      )
-    }
-    if trimmed.hasPrefix(".") || trimmed.hasPrefix("-") {
-      throw .unsafeIdentifier(
-        field: field,
-        value: value,
-        reason: "must not begin with '.' or '-'"
-      )
-    }
-    for byte in value.utf8 {
-      if byte == 0 || byte == 0x2F || byte == 0x5C || byte < 0x20 || byte == 0x7F {
-        throw .unsafeIdentifier(
-          field: field,
-          value: value,
-          reason: "must not contain path separators, NUL bytes, or control characters"
-        )
-      }
-    }
-  }
-
-  /// Validates a reverse-DNS bundle or desktop identifier.
-  public static func validateBundleIdentifier(_ value: String) throws(PackageError) {
-    guard !value.isEmpty else {
-      throw .unsafeIdentifier(field: "bundle identifier", value: value, reason: "must not be empty")
-    }
-    if value.hasPrefix(".") || value.hasSuffix(".") || value.hasPrefix("-")
-      || Self.containsDoubleDot(value)
-    {
-      throw .unsafeIdentifier(
-        field: "bundle identifier",
-        value: value,
-        reason: "must be a valid reverse-DNS identifier without leading/trailing dots or '..'"
-      )
-    }
-    for byte in value.utf8 {
-      let isAlphaNum =
-        (byte >= 0x30 && byte <= 0x39)
-        || (byte >= 0x41 && byte <= 0x5A)
-        || (byte >= 0x61 && byte <= 0x7A)
-      let isPunct = byte == 0x2E || byte == 0x2D || byte == 0x5F
-      guard isAlphaNum || isPunct else {
-        throw .unsafeIdentifier(
-          field: "bundle identifier",
-          value: value,
-          reason: "contains disallowed characters (expected ASCII letters, digits, '.', '-', '_')"
-        )
-      }
-    }
-  }
-
-  /// Validates a marketing version or build number string.
-  public static func validateVersion(_ value: String, field: String) throws(PackageError) {
-    guard !value.isEmpty else {
-      throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
-    }
-    if value.hasPrefix("-") || value.hasPrefix(".") || Self.containsDoubleDot(value) {
-      throw .unsafeIdentifier(
-        field: field,
-        value: value,
-        reason: "must not begin with '-' or '.' or contain '..'"
-      )
-    }
-    for byte in value.utf8 {
-      let isAlphaNum =
-        (byte >= 0x30 && byte <= 0x39)
-        || (byte >= 0x41 && byte <= 0x5A)
-        || (byte >= 0x61 && byte <= 0x7A)
-      let isAllowed = isAlphaNum || byte == 0x2E || byte == 0x2D || byte == 0x2B
-      guard isAllowed else {
-        throw .unsafeIdentifier(
-          field: field,
-          value: value,
-          reason: "contains disallowed characters (expected ASCII letters, digits, '.', '-', '+')"
-        )
-      }
-    }
-  }
-
-  /// Validates a filesystem path against empty strings, leading '-', and control characters.
-  public static func validateFilePath(_ path: String, field: String) throws(PackageError) {
-    let trimmed = path.trimmingASCIIWhitespace()
-    guard !trimmed.isEmpty else {
-      throw .invalidPath(field: field, path: path, reason: "must not be empty")
-    }
-    if path.hasPrefix("-") || trimmed.hasPrefix("-") {
-      throw .invalidPath(
-        field: field,
-        path: path,
-        reason: "must not begin with '-' (use './-...' for a literal leading-dash path)"
-      )
-    }
-    for byte in path.utf8 {
-      if byte < 0x20 || byte == 0x7F {
-        throw .invalidPath(
-          field: field,
-          path: path,
-          reason: "must not contain NUL bytes or control characters"
-        )
-      }
-    }
-  }
-
   internal static func parseSignMode(_ raw: String) -> CodeSignMode {
     let lowered = raw.lowercased()
     if lowered == "none" {
@@ -484,40 +374,5 @@ extension PackageOptions {
       return .adHoc
     }
     return .identity(raw)
-  }
-
-  private static func validateSafeToken(_ value: String, field: String) throws(PackageError) {
-    let trimmed = value.trimmingASCIIWhitespace()
-    guard !trimmed.isEmpty else {
-      throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
-    }
-    guard trimmed == value else {
-      throw .unsafeIdentifier(
-        field: field,
-        value: value,
-        reason: "must not have leading or trailing whitespace"
-      )
-    }
-    if trimmed.hasPrefix("-") {
-      throw .unsafeIdentifier(field: field, value: value, reason: "must not begin with '-'")
-    }
-    for byte in value.utf8 {
-      if byte < 0x20 || byte == 0x7F {
-        throw .unsafeIdentifier(
-          field: field,
-          value: value,
-          reason: "must not contain NUL bytes or control characters"
-        )
-      }
-    }
-  }
-
-  private static func containsDoubleDot(_ text: String) -> Bool {
-    let bytes = Array(text.utf8)
-    guard bytes.count >= 2 else { return false }
-    for i in 0..<(bytes.count - 1) where bytes[i] == 0x2E && bytes[i + 1] == 0x2E {
-      return true
-    }
-    return false
   }
 }

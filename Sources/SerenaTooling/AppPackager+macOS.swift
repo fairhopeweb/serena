@@ -42,7 +42,7 @@ extension AppPackager {
       appBundlePath: appBundlePath,
       staged: staged,
       signed: signed,
-      verify: options.verify
+      options: options
     )
 
     if let profile = options.notarizeProfile {
@@ -53,32 +53,21 @@ extension AppPackager {
       )
     }
 
-    if !createDMG {
-      return PackageResult(
-        productName: context.productName,
-        format: .app,
-        artifactPath: appBundlePath,
-        binarySizeBytes: staged.binarySizeBytes,
-        copiedResourceBundles: staged.copiedBundles,
-        embeddedLibraries: staged.embeddedNames,
-        auditReport: auditReport,
-        signed: signed,
-        verified: verified
+    if createDMG {
+      guard let dmgStageDir else {
+        throw .invalidConfiguration("Missing DMG staging directory")
+      }
+      try await Self.buildMacOSDMG(
+        appBundlePath: appBundlePath,
+        stageDir: dmgStageDir,
+        dmgPath: context.artifactPath,
+        context: context
       )
     }
-
-    guard let dmgStageDir else {
-      throw .invalidConfiguration("Missing DMG staging directory")
-    }
-    try await Self.buildMacOSDMG(
-      stageDir: dmgStageDir,
-      dmgPath: context.artifactPath,
-      context: context
-    )
     return PackageResult(
       productName: context.productName,
-      format: .dmg,
-      artifactPath: context.artifactPath,
+      format: createDMG ? .dmg : .app,
+      artifactPath: createDMG ? context.artifactPath : appBundlePath,
       binarySizeBytes: staged.binarySizeBytes,
       copiedResourceBundles: staged.copiedBundles,
       embeddedLibraries: staged.embeddedNames,
@@ -104,7 +93,7 @@ extension AppPackager {
     return (appPath, stageDir)
   }
 
-  private static func stageMacOSAppLayout(
+  internal static func stageMacOSAppLayout(
     appBundlePath: String,
     context: ResolvedPackageContext,
     binaryPath: String,
@@ -132,28 +121,11 @@ extension AppPackager {
       _ = try await PackageCommandRunner.run("strip", arguments: ["-x", stagedBinary])
     }
 
-    let infoPlist = PackageArtifacts.renderInfoPlist(
-      executable: context.productName,
-      bundleIdentifier: context.bundleIdentifier,
-      displayName: context.displayName,
-      version: options.version,
-      buildNumber: options.buildNumber,
-      iconFileName: "AppIcon",
-      minimumSystemVersion: options.manifest?.minimumOSVersion ?? "27.0"
-    )
-    try PackageFileSystem.writeUTF8(
-      infoPlist,
-      to: PackageFileSystem.joinPath(contentsDir, "Info.plist")
-    )
-    try PackageFileSystem.writeBytes(
-      PackageArtifacts.pkgInfoBytes,
-      to: PackageFileSystem.joinPath(contentsDir, "PkgInfo")
-    )
-
-    let icnsBytes = try PackageIconSynthesizer.loadOrSynthesizeICNS(iconPath: options.iconPath)
-    try PackageFileSystem.writeBytes(
-      icnsBytes,
-      to: PackageFileSystem.joinPath(resourcesDir, "AppIcon.icns")
+    try await Self.writeMacOSBundleMetadata(
+      appBundlePath: appBundlePath,
+      contentsDir: contentsDir,
+      resourcesDir: resourcesDir,
+      context: context
     )
 
     let copiedBundles = try Self.copyResourceBundles(resourceBundles, into: resourcesDir)
@@ -170,6 +142,53 @@ extension AppPackager {
       embeddedNames: embeddedNames,
       embeddedDylibPaths: embeddedPaths
     )
+  }
+
+  private static func writeMacOSBundleMetadata(
+    appBundlePath: String,
+    contentsDir: String,
+    resourcesDir: String,
+    context: ResolvedPackageContext
+  ) async throws(PackageError) {
+    let options = context.options
+    let minOS = options.manifest?.minimumOSVersion ?? "27.0"
+    var infoPlist = PackageArtifacts.renderInfoPlist(
+      executable: context.productName,
+      bundleIdentifier: context.bundleIdentifier,
+      displayName: context.displayName,
+      version: options.version,
+      buildNumber: options.buildNumber,
+      iconFileName: "AppIcon",
+      minimumSystemVersion: minOS,
+      manifest: options.manifest,
+      sparkleFeedURL: options.sparkleFeedURL
+    )
+    if let mergePath = options.infoPlistPath {
+      let mergeBytes = try PackageFileSystem.readBytes(at: mergePath)
+      guard let mergeXML = String(validating: mergeBytes, as: UTF8.self) else {
+        throw .manifestParseFailed(reason: "--info-plist at '\(mergePath)' is not valid UTF-8")
+      }
+      infoPlist = try PackageArtifacts.mergeInfoPlist(infoPlist, withOverrideXML: mergeXML)
+    }
+    let infoPlistPath = PackageFileSystem.joinPath(contentsDir, "Info.plist")
+    try PackageFileSystem.writeUTF8(infoPlist, to: infoPlistPath)
+    try PackageFileSystem.writeBytes(
+      PackageArtifacts.pkgInfoBytes,
+      to: PackageFileSystem.joinPath(contentsDir, "PkgInfo")
+    )
+    let icnsBytes = try PackageIconSynthesizer.loadOrSynthesizeICNS(iconPath: options.iconPath)
+    try PackageFileSystem.writeBytes(
+      icnsBytes,
+      to: PackageFileSystem.joinPath(resourcesDir, "AppIcon.icns")
+    )
+    try await Self.compileAssetCatalogIfRequested(
+      assetCatalogPath: options.assetCatalogPath,
+      minimumSystemVersion: minOS,
+      resourcesDir: resourcesDir,
+      infoPlistPath: infoPlistPath,
+      outputDirectory: options.outputDirectory
+    )
+    try Self.embedMASProfileAndValidateSandbox(appBundlePath: appBundlePath, options: options)
   }
 
   /// Recursively embeds direct and transitive external non-OS dylibs into `Contents/Frameworks/`
@@ -240,7 +259,7 @@ extension AppPackager {
 }
 
 extension AppPackager {
-  private static func signMacOSBundle(
+  internal static func signMacOSBundle(
     appBundlePath: String,
     staged: StagedMacOSBundle,
     options: PackageOptions
@@ -317,13 +336,13 @@ extension AppPackager {
     }
   }
 
-  private static func verifyMacOSBundle(
+  internal static func verifyMacOSBundle(
     appBundlePath: String,
     staged: StagedMacOSBundle,
     signed: Bool,
-    verify: Bool
+    options: PackageOptions
   ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
-    guard verify else {
+    guard options.verify else {
       return (nil, false)
     }
     let finalReport = try await Self.runOtoolAudit(binaryPath: staged.binaryPath)
@@ -336,6 +355,9 @@ extension AppPackager {
         throw .auditFailed(violations: dylibReport.externalDependencies)
       }
     }
+    if options.universal {
+      try await Self.verifyUniversalMacOSBinaries(staged: staged)
+    }
     if signed {
       _ = try await PackageCommandRunner.run(
         "codesign",
@@ -345,7 +367,7 @@ extension AppPackager {
     return (finalReport, true)
   }
 
-  private static func notarizeMacOSApp(
+  internal static func notarizeMacOSApp(
     appBundlePath: String,
     outputDirectory: String,
     profile: String
@@ -370,12 +392,14 @@ extension AppPackager {
   }
 
   private static func buildMacOSDMG(
+    appBundlePath: String,
     stageDir: String,
     dmgPath: String,
     context: ResolvedPackageContext
   ) async throws(PackageError) {
     let appsLink = PackageFileSystem.joinPath(stageDir, "Applications")
     try PackageFileSystem.createSymbolicLink(at: appsLink, destination: "/Applications")
+    try await Self.stageDMGVolumeIcon(appBundlePath: appBundlePath, stageDir: stageDir)
     try PackageFileSystem.removeItemIfExists(at: dmgPath)
 
     _ = try await PackageCommandRunner.run(
