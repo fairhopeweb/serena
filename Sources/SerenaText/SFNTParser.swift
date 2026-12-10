@@ -118,6 +118,9 @@ public enum SFNTParser {
   static let tagCBDT: UInt32 = 0x4342_4454
   static let tagCOLR: UInt32 = 0x434F_4C52
   static let tagCPAL: UInt32 = 0x4350_414C
+  static let tagGDEF: UInt32 = 0x4744_4546
+  static let tagGSUB: UInt32 = 0x4753_5542
+  static let tagGPOS: UInt32 = 0x4750_4F53
 
   /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection directly from a `RawSpan`.
   @safe
@@ -159,6 +162,9 @@ public enum SFNTParser {
     let cffTable = try parseCFFOutlines(bytes, tables: tables)
     let variations = parseVariations(bytes, tables: tables, numGlyphs: numGlyphs)
     let colorTables = parseColorTables(bytes, tables: tables, numGlyphs: numGlyphs)
+    let openTypeLayoutBox = makeOpenTypeLayoutBox(
+      bytes, tables: tables, rawFontBacking: rawFontBacking
+    )
 
     let kernPairs = tables[tagKern].flatMap { try? parseKern(bytes, table: $0) } ?? [:]
     let names = tables[tagName].flatMap { try? parseName(bytes, table: $0) } ?? .fallback
@@ -192,6 +198,7 @@ public enum SFNTParser {
       metrics: metrics,
       glyphCount: numGlyphs,
       normalizedVariationCoords: [],
+      activeVariationCoords: [],
       baseFaceID: baseID,
       cmap: cmap,
       advances: advances,
@@ -202,8 +209,27 @@ public enum SFNTParser {
       cffTable: cffTable,
       variations: variations,
       colorTables: colorTables,
+      openTypeLayoutBox: openTypeLayoutBox,
       rawFontBacking: rawFontBacking
     )
+  }
+
+  private static func makeOpenTypeLayoutBox(
+    _ r: SFNTReader,
+    tables: [UInt32: SFNTTableRecord],
+    rawFontBacking: RawFontBacking
+  ) -> LazyOpenTypeLayoutBox? {
+    let gdef = tables[tagGDEF]
+    let gsub = tables[tagGSUB]
+    let gpos = tables[tagGPOS]
+    guard gsub != nil || gpos != nil else { return nil }
+    if !rawFontBacking.isEmpty {
+      return LazyOpenTypeLayoutBox(gdef: gdef, gsub: gsub, gpos: gpos)
+    }
+    let gdefBytes = gdef.flatMap { try? r.copyBytes(at: $0.offset, length: $0.length) }
+    let gsubBytes = gsub.flatMap { try? r.copyBytes(at: $0.offset, length: $0.length) }
+    let gposBytes = gpos.flatMap { try? r.copyBytes(at: $0.offset, length: $0.length) }
+    return LazyOpenTypeLayoutBox(gdefBytes: gdefBytes, gsubBytes: gsubBytes, gposBytes: gposBytes)
   }
 
   private static func parseTrueTypeOutlines(

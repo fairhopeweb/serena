@@ -166,6 +166,7 @@ extension DesktopWindowLoop {
     let togglePanelAction = session.daemon.togglePanelAction
     let globalShortcuts = session.daemon.shortcutCenter
     let displayRefreshHz = session.daemon.displayLinkPacer.maximumRefreshHz
+    let shellServices = session.daemon.shellServices
     let safeArea = ws.safeAreaInsets
     let (appState, isHardware) = MainThreadAwaiter.wait {
       await Self.startWindowAppState(
@@ -181,6 +182,7 @@ extension DesktopWindowLoop {
         togglePanelAction: togglePanelAction,
         globalShortcuts: globalShortcuts,
         displayRefreshHz: displayRefreshHz,
+        shellServices: shellServices,
         makeRootOverride: makeRootOverride,
         appChannel: appChannel,
         renderChannel: renderChannel

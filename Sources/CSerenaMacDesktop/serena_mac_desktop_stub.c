@@ -223,3 +223,232 @@ uint8_t serena_mac_displaylink_query_env(SerenaMacDisplayEnvInfo *out_info) {
 void serena_mac_displaylink_destroy(void *link_handle) {
   (void)link_handle;
 }
+
+/* MARK: - File Dialogs Stubs */
+
+uint8_t serena_mac_file_dialog_open(
+    const SerenaMacFileDialogOptions *options,
+    SerenaMacFileDialogResult *out_result
+) {
+  (void)options;
+  if (out_result) {
+    memset(out_result, 0, sizeof(*out_result));
+    out_result->error_code = SERENA_MAC_DIALOG_INVALID_ARGS;
+  }
+  return 0u;
+}
+
+uint8_t serena_mac_file_dialog_save(
+    const SerenaMacFileDialogOptions *options,
+    SerenaMacFileDialogResult *out_result
+) {
+  (void)options;
+  if (out_result) {
+    memset(out_result, 0, sizeof(*out_result));
+    out_result->error_code = SERENA_MAC_DIALOG_INVALID_ARGS;
+  }
+  return 0u;
+}
+
+void serena_mac_file_dialog_free_result(SerenaMacFileDialogResult *result) {
+  if (!result) return;
+  memset(result, 0, sizeof(*result));
+}
+
+/* MARK: - Native Menu Bar & Context Menu Stubs */
+
+void *serena_mac_menu_create(SerenaMacDesktopWakeFn wake_fn, void *wake_context) {
+  (void)wake_fn; (void)wake_context;
+  return NULL;
+}
+
+uint8_t serena_mac_menu_set_main_menu(
+    void *menu_handle,
+    const SerenaMacMenuNode *nodes,
+    size_t count
+) {
+  (void)menu_handle; (void)nodes; (void)count;
+  return 0u;
+}
+
+uint8_t serena_mac_menu_popup_context(
+    void *menu_handle,
+    void *ns_window,
+    float x,
+    float y,
+    const SerenaMacMenuNode *nodes,
+    size_t count
+) {
+  (void)menu_handle; (void)ns_window; (void)x; (void)y; (void)nodes; (void)count;
+  return 0u;
+}
+
+uint8_t serena_mac_menu_perform_item(void *menu_handle, const char *item_id) {
+  (void)menu_handle; (void)item_id;
+  return 0u;
+}
+
+uint8_t serena_mac_menu_simulate_item(void *menu_handle, const char *item_id) {
+  (void)menu_handle; (void)item_id;
+  return 0u;
+}
+
+size_t serena_mac_menu_drain(
+    void *menu_handle,
+    SerenaMacMenuEvent *out_events,
+    size_t max_events
+) {
+  (void)menu_handle; (void)out_events; (void)max_events;
+  return 0u;
+}
+
+void serena_mac_menu_destroy(void *menu_handle) {
+  (void)menu_handle;
+}
+
+/* MARK: - Drag-Out Stubs */
+
+uint8_t serena_mac_drag_out_files(
+    void *ns_window,
+    float x,
+    float y,
+    const char *const *paths,
+    size_t count
+) {
+  (void)ns_window; (void)x; (void)y; (void)paths; (void)count;
+  return 0u;
+}
+
+uint8_t serena_mac_drag_out_text(
+    void *ns_window,
+    float x,
+    float y,
+    const char *utf8_text
+) {
+  (void)ns_window; (void)x; (void)y; (void)utf8_text;
+  return 0u;
+}
+
+/* MARK: - OS Notifications Stubs */
+
+void *serena_mac_notify_create(SerenaMacDesktopWakeFn wake_fn, void *wake_context) {
+  (void)wake_fn; (void)wake_context;
+  return NULL;
+}
+
+uint8_t serena_mac_notify_is_bundled(void) {
+  return 0u;
+}
+
+uint8_t serena_mac_notify_post(
+    void *notify_handle,
+    const SerenaMacNotificationSpec *spec
+) {
+  (void)notify_handle; (void)spec;
+  return SERENA_MAC_NOTIFY_UNBUNDLED;
+}
+
+uint8_t serena_mac_notify_simulate_response(
+    void *notify_handle,
+    const char *notification_id,
+    const char *action_id,
+    const char *user_text
+) {
+  (void)notify_handle; (void)notification_id; (void)action_id; (void)user_text;
+  return 0u;
+}
+
+size_t serena_mac_notify_register_category_for_test(
+    void *notify_handle,
+    const SerenaMacNotificationSpec *spec
+) {
+  (void)notify_handle; (void)spec;
+  return 0u;
+}
+
+size_t serena_mac_notify_drain(
+    void *notify_handle,
+    SerenaMacNotificationResponse *out_responses,
+    size_t max_responses
+) {
+  (void)notify_handle; (void)out_responses; (void)max_responses;
+  return 0u;
+}
+
+void serena_mac_notify_destroy(void *notify_handle) {
+  (void)notify_handle;
+}
+
+/* MARK: - Window Autosave, Fullscreen, & Workspace Launch Stubs */
+
+uint8_t serena_mac_window_set_frame_autosave_name(void *ns_window, const char *name) {
+  (void)ns_window; (void)name;
+  return 0u;
+}
+
+uint8_t serena_mac_window_toggle_fullscreen(void *ns_window) {
+  (void)ns_window;
+  return 0u;
+}
+
+uint8_t serena_mac_window_is_fullscreen(void *ns_window) {
+  (void)ns_window;
+  return 0u;
+}
+
+uint8_t serena_mac_workspace_validate_external_url(const char *url) {
+  (void)url;
+  return 0u;
+}
+
+uint8_t serena_mac_workspace_open_url(const char *url) {
+  (void)url;
+  return 0u;
+}
+
+uint8_t serena_mac_workspace_open_path(const char *path) {
+  (void)path;
+  return 0u;
+}
+
+uint8_t serena_mac_workspace_reveal_path(const char *path) {
+  (void)path;
+  return 0u;
+}
+
+/* MARK: - Keychain Stubs */
+
+uint8_t serena_mac_keychain_set(
+    const char *service,
+    const char *account,
+    const uint8_t *secret_bytes,
+    size_t secret_len
+) {
+  (void)service; (void)account; (void)secret_bytes; (void)secret_len;
+  return SERENA_MAC_KEYCHAIN_ERROR;
+}
+
+uint8_t serena_mac_keychain_get(
+    const char *service,
+    const char *account,
+    uint8_t **out_bytes,
+    size_t *out_len
+) {
+  (void)service; (void)account;
+  if (out_bytes) *out_bytes = NULL;
+  if (out_len) *out_len = 0u;
+  return SERENA_MAC_KEYCHAIN_ERROR;
+}
+
+uint8_t serena_mac_keychain_delete(const char *service, const char *account) {
+  (void)service; (void)account;
+  return SERENA_MAC_KEYCHAIN_ERROR;
+}
+
+void serena_mac_keychain_free_bytes(uint8_t *bytes, size_t len) {
+  if (!bytes) return;
+  volatile uint8_t *p = (volatile uint8_t *)bytes;
+  for (size_t i = 0u; i < len; ++i) {
+    p[i] = 0u;
+  }
+}

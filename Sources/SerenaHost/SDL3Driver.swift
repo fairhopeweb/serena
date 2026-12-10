@@ -287,6 +287,21 @@ internal final class SDL3Driver: Sendable {
     }
   }
 
+  /// `SDL_WINDOW_FULLSCREEN` flag bit (`0x1` in SDL 3.0+).
+  static let sdlWindowFullscreenFlag: UInt64 = 0x0000_0000_0000_0001
+
+  @discardableResult
+  func setWindowFullscreen(_ fullscreen: Bool, for window: SDLWindowHandle) -> Bool {
+    guard let fn = unsafe procs.setWindowFullscreen else { return false }
+    return withExtendedLifetime(box) {
+      unsafe fn(window.pointer, fullscreen)
+    }
+  }
+
+  func isWindowFullscreen(for window: SDLWindowHandle) -> Bool {
+    (windowFlags(for: window) & Self.sdlWindowFullscreenFlag) != 0
+  }
+
   func windowProperties(for window: SDLWindowHandle) -> UInt32 {
     withExtendedLifetime(box) {
       unsafe procs.getWindowProperties(window.pointer)

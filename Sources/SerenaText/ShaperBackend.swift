@@ -30,8 +30,8 @@ public protocol TextShaperBackend: Sendable {
   func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph]
 }
 
-/// Default zero-dependency pure-Swift shaper using `FontFace` cmap, horizontal advances, and
-/// pairwise `kern` adjustments.
+/// Default zero-dependency pure-Swift shaper supporting full OpenType `GSUB`/`GPOS`/`GDEF`
+/// complex-script shaping (with an O(n) fast path for simple vector/non-OpenType faces).
 public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
   public var backendName: String { "PureSwift" }
 
@@ -39,6 +39,9 @@ public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
 
   public func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
+    if let sfnt = face as? SFNTFontFace, let tables = sfnt.openTypeLayout {
+      return OpenTypeShaper.shapeRun(request, face: face, tables: tables)
+    }
     let scale = face.metrics.scale(forFontSize: request.fontSize)
     let safeLetterSpacing = request.letterSpacing.isFinite ? request.letterSpacing : 0.0
     var glyphs: [ShapedGlyph] = []
@@ -96,6 +99,9 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   /// `true` when the underlying `HarfBuzzDynamicLoader` resolved `libharfbuzz` symbols.
   public var isHarfBuzzActive: Bool { loader.isAvailable }
 
+  /// `true` when `libharfbuzz` resolved `hb_font_set_variations` for variable-font shaping.
+  public var supportsVariations: Bool { loader.supportsVariations }
+
   public var backendName: String {
     loader.isAvailable ? "HarfBuzz" : "PureSwift"
   }
@@ -111,17 +117,19 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   /// Returns `true` when `hb_shape` will be invoked for `face` instead of the pure-Swift fallback.
   public func canShape(face: any FontFace) -> Bool {
     if let sfnt = face as? SFNTFontFace, sfnt.hasActiveVariations {
-      return false
+      return loader.supportsVariations && face.hasRawFontData
     }
     return loader.isAvailable && face.hasRawFontData
   }
 
   public func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
-    if let sfnt = face as? SFNTFontFace, sfnt.hasActiveVariations {
+    let sfnt = face as? SFNTFontFace
+    let variations = sfnt?.harfBuzzVariations ?? []
+    if !variations.isEmpty && !loader.supportsVariations {
       return fallback.shapeRun(request, face: face)
     }
-    let faceIndex = UInt32(max((face as? SFNTFontFace)?.faceIndex ?? 0, 0))
+    let faceIndex = UInt32(max(sfnt?.faceIndex ?? 0, 0))
     guard loader.isAvailable,
       face.hasRawFontData,
       let hbGlyphs = face.withRawFontSpan({ span in
@@ -130,7 +138,8 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
           fontSpan: span,
           faceIndex: faceIndex,
           direction: request.direction,
-          cacheKey: face.faceID
+          cacheKey: face.faceID,
+          variations: variations
         )
       }) ?? nil
     else {

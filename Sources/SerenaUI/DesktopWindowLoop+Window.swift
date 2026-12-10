@@ -270,6 +270,7 @@ extension DesktopWindowLoop {
     globalShortcuts: GlobalShortcutCenter = GlobalShortcutCenter(
       driver: MockGlobalShortcutDriver()),
     displayRefreshHz: Double = 60.0,
+    shellServices: DesktopShellServicesRuntime? = nil,
     makeRootOverride: (@AppActor () -> AnyView)? = nil,
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel
@@ -280,6 +281,7 @@ extension DesktopWindowLoop {
     previewEnv.togglePanel = togglePanelAction
     previewEnv.globalShortcuts = globalShortcuts
     previewEnv.displayRefreshHz = displayRefreshHz
+    shellServices?.apply(to: &previewEnv)
     descriptor.applyEnvironment(&previewEnv)
     let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
@@ -300,6 +302,7 @@ extension DesktopWindowLoop {
       env.togglePanel = togglePanelAction
       env.globalShortcuts = globalShortcuts
       env.displayRefreshHz = displayRefreshHz
+      shellServices?.apply(to: &env)
       descriptor.applyEnvironment(&env)
     }
     appHost.clipboard = clipboard

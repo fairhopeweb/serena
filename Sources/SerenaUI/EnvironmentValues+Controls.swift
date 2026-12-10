@@ -116,10 +116,14 @@ extension EnvironmentDependency {
 
 extension EnvironmentValues {
   /// Action used by `Link` and custom controls to open external URLs.
+  /// Delegates to `@Environment(\.desktopServices).openURL` when no custom handler is set.
   public var openURL: OpenURLAction {
     get {
       Self.activeRecorder?.record(.openURL) { .openURL(storage.openURL) }
-      return storage.openURL
+      if storage.openURL != .default {
+        return storage.openURL
+      }
+      return desktopServicesEntry.defaultOpenURL
     }
     set {
       Self.activeWriteTracker?.record(.openURL)

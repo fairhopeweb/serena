@@ -86,6 +86,7 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
       overlaySpec: context.overlaySpec,
       contentSizing: context.contentSizing ?? .none,
       initiallyVisible: context.initiallyVisible ?? true,
+      frameAutosaveName: context.frameAutosaveName,
       makeRoot: { AnyView(builder()) },
       applyEnvironment: context.makeApplyEnvironment()
     )
@@ -229,6 +230,7 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
       overlaySpec: context.overlaySpec,
       contentSizing: context.contentSizing ?? .none,
       initiallyVisible: context.initiallyVisible ?? true,
+      frameAutosaveName: context.frameAutosaveName,
       valueTypeID: valueTypeID,
       makeRoot: { builder.map { AnyView($0()) } ?? AnyView(EmptyView()) },
       makeRootForValue: parameterizedContent,

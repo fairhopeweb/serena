@@ -1,4 +1,4 @@
-internal import SerenaRuntime
+public import SerenaRuntime
 
 // MARK: - PreferenceKey
 

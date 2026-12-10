@@ -136,14 +136,21 @@ extension DesktopWindowLoop {
       if !effectiveVisible {
         host.setVisible(false)
       }
+      if let autosave = descriptor.frameAutosaveName, !autosave.isEmpty {
+        host.setFrameAutosaveName(autosave)
+      }
       return host
     }
-    return try SDL3WindowHost(
+    let sdlHost = try SDL3WindowHost(
       config: windowConfig,
       visible: effectiveVisible,
       overlaySpec: descriptor.overlaySpec,
       videoDriverOverride: options.videoDriverOverride
     )
+    if let autosave = descriptor.frameAutosaveName, !autosave.isEmpty {
+      sdlHost.setFrameAutosaveName(autosave)
+    }
+    return sdlHost
   }
 
   /// Resolves the declared `WindowSceneDescriptor` matching an `@Environment(\.openWindow)` call.

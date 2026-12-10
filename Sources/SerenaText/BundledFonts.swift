@@ -102,16 +102,15 @@ public enum BundledFonts {
     if let existing = cache.withLock({ get($0) }) {
       return existing
     }
-    var parsed: SFNTFontFace
+    let rodata = EmbeddedFontBlobReader.staticRodata(for: kind)
+    let backing: RawFontBacking = rodata.map { .staticRodata($0) } ?? .none
+    let parsed: SFNTFontFace
     do {
       parsed = try EmbeddedFontBlobReader.withFontSpan(for: kind) { span throws(SFNTError) in
-        try SFNTParser.parse(span)
+        try SFNTParser.parseFace(span, index: 0, rawFontBacking: backing)
       }
     } catch {
       preconditionFailure("Bundled font '\(kind)' failed SFNT parsing: \(error)")
-    }
-    if let rodata = EmbeddedFontBlobReader.staticRodata(for: kind) {
-      parsed = parsed.attachingStaticRodata(rodata)
     }
     return cache.withLock { state in
       if let existing = get(state) {

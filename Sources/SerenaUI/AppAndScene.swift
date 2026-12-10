@@ -123,6 +123,7 @@ package struct SceneEnvironmentContext: Sendable {
   package var contentSizing: ContentSizing? = nil
   package var initiallyVisible: Bool? = nil
   package var daemonMode: Bool? = nil
+  package var frameAutosaveName: String? = nil
   private var explicitThemeBox: ThemeBox?
   package var colorScheme: ColorScheme?
   private var preferredThemeBox: ThemeBox?
@@ -254,6 +255,7 @@ public struct WindowSceneDescriptor: Sendable {
   public let contentSizing: ContentSizing
   public let initiallyVisible: Bool
   public let isOverlayPanel: Bool
+  public let frameAutosaveName: String?
   public let makeRoot: @AppActor () -> AnyView
   package let valueTypeID: ObjectIdentifier?
   package let makeRootForValue: (@AppActor (any Sendable) -> AnyView?)?
@@ -283,6 +285,7 @@ public struct WindowSceneDescriptor: Sendable {
     contentSizing: ContentSizing = .none,
     initiallyVisible: Bool = true,
     isOverlayPanel: Bool = false,
+    frameAutosaveName: String? = nil,
     valueTypeID: ObjectIdentifier? = nil,
     makeRoot: @escaping @AppActor () -> AnyView,
     makeRootForValue: (@AppActor (any Sendable) -> AnyView?)? = nil,
@@ -310,6 +313,7 @@ public struct WindowSceneDescriptor: Sendable {
     self.contentSizing = contentSizing
     self.initiallyVisible = initiallyVisible
     self.isOverlayPanel = isOverlayPanel
+    self.frameAutosaveName = frameAutosaveName
     self.valueTypeID = valueTypeID
     self.makeRoot = makeRoot
     self.makeRootForValue = makeRootForValue
@@ -423,22 +427,26 @@ public struct SceneCatalog: Sendable {
   public var windows: [WindowSceneDescriptor]
   public var namedScenes: [NamedSceneDescriptor]
   public var menuBarExtras: [MenuBarExtraDescriptor]
+  public var commandMenus: [CommandMenu]
   public var isDaemonMode: Bool
 
   public init(
     windows: [WindowSceneDescriptor] = [],
     namedScenes: [NamedSceneDescriptor] = [],
     menuBarExtras: [MenuBarExtraDescriptor] = [],
+    commandMenus: [CommandMenu] = [],
     isDaemonMode: Bool = false
   ) {
     self.windows = windows
     self.namedScenes = namedScenes
     self.menuBarExtras = menuBarExtras
+    self.commandMenus = commandMenus
     self.isDaemonMode = isDaemonMode
   }
 
   public var isEmpty: Bool {
-    windows.isEmpty && namedScenes.isEmpty && menuBarExtras.isEmpty && !isDaemonMode
+    windows.isEmpty && namedScenes.isEmpty && menuBarExtras.isEmpty && commandMenus.isEmpty
+      && !isDaemonMode
   }
 
   /// Whether this app stays alive in zero-CPU windowless daemon mode when all windows close/hide.
@@ -483,64 +491,5 @@ public enum AppSceneCatalog {
     var nextContext = context
     nextContext.recursionDepth += 1
     collect(scene.body, into: &catalog, context: nextContext)
-  }
-}
-
-// MARK: - Structural Scenes
-
-/// Structural empty scene producing zero windows or named scenes.
-@frozen
-public struct EmptyScene: PrimitiveScene, Sendable, Equatable, SceneLowerable {
-  @inlinable
-  public init() {}
-
-  @AppActor
-  package func collectScenes(into _: inout SceneCatalog, context _: SceneEnvironmentContext) {}
-}
-
-/// Variadic parameter-pack scene container collecting each child scene in declaration order.
-public struct TupleScene<each Child: Scene>: PrimitiveScene, SceneLowerable {
-  public var children: (repeat each Child)
-
-  public init(_ children: repeat each Child) {
-    self.children = (repeat each children)
-  }
-
-  @AppActor
-  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
-    for child in repeat each children {
-      AppSceneCatalog.collect(child, into: &catalog, context: context)
-    }
-  }
-}
-
-/// Structural scene wrapper for `if` statements without an `else` branch.
-public struct OptionalScene<Content: Scene>: PrimitiveScene, SceneLowerable {
-  public let content: Content?
-
-  public init(_ content: Content?) {
-    self.content = content
-  }
-
-  @AppActor
-  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
-    guard let content else { return }
-    AppSceneCatalog.collect(content, into: &catalog, context: context)
-  }
-}
-
-/// Structural scene wrapper for `if / else` and `switch` conditional branches.
-public enum ConditionalScene<First: Scene, Second: Scene>: PrimitiveScene, SceneLowerable {
-  case first(First)
-  case second(Second)
-
-  @AppActor
-  package func collectScenes(into catalog: inout SceneCatalog, context: SceneEnvironmentContext) {
-    switch self {
-    case .first(let scene):
-      AppSceneCatalog.collect(scene, into: &catalog, context: context)
-    case .second(let scene):
-      AppSceneCatalog.collect(scene, into: &catalog, context: context)
-    }
   }
 }

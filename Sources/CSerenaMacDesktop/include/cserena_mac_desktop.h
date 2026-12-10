@@ -251,6 +251,216 @@ uint8_t serena_mac_displaylink_query_env(SerenaMacDisplayEnvInfo *out_info);
 
 void serena_mac_displaylink_destroy(void *link_handle);
 
+/* MARK: - Native File Open / Save Dialogs (NSOpenPanel / NSSavePanel) */
+
+enum {
+  SERENA_MAC_DIALOG_OK = 0u,
+  SERENA_MAC_DIALOG_NOT_MAIN_THREAD = 1u,
+  SERENA_MAC_DIALOG_INVALID_ARGS = 2u,
+  SERENA_MAC_DIALOG_OOM = 3u
+};
+
+typedef struct SerenaMacFileDialogOptions {
+  const char *title;
+  const char *message;
+  const char *prompt;
+  const char *default_directory;
+  const char *default_filename;
+  const char *const *allowed_extensions;
+  size_t allowed_extension_count;
+  uint8_t can_choose_files;
+  uint8_t can_choose_directories;
+  uint8_t allows_multiple_selection;
+} SerenaMacFileDialogOptions;
+
+typedef struct SerenaMacFileDialogResult {
+  uint8_t accepted;
+  uint8_t error_code;
+  char *paths_nul_sep;
+  size_t paths_byte_len;
+  size_t path_count;
+} SerenaMacFileDialogResult;
+
+uint8_t serena_mac_file_dialog_open(
+    const SerenaMacFileDialogOptions *options,
+    SerenaMacFileDialogResult *out_result
+);
+
+uint8_t serena_mac_file_dialog_save(
+    const SerenaMacFileDialogOptions *options,
+    SerenaMacFileDialogResult *out_result
+);
+
+void serena_mac_file_dialog_free_result(SerenaMacFileDialogResult *result);
+
+/* MARK: - Native Application Menu Bar & OS Context Menus (NSMenu) */
+
+enum {
+  SERENA_MAC_MENU_MOD_SHIFT = 1u << 0,
+  SERENA_MAC_MENU_MOD_CONTROL = 1u << 1,
+  SERENA_MAC_MENU_MOD_OPTION = 1u << 2,
+  SERENA_MAC_MENU_MOD_COMMAND = 1u << 3
+};
+
+typedef struct SerenaMacMenuNode {
+  const char *id;
+  const char *title;
+  const char *key_equivalent;
+  uint32_t modifier_mask;
+  uint8_t is_separator;
+  uint8_t is_enabled;
+  uint8_t is_checked;
+  int32_t parent_index; /* -1 for top-level entries */
+} SerenaMacMenuNode;
+
+typedef struct SerenaMacMenuEvent {
+  char item_id[128];
+} SerenaMacMenuEvent;
+
+void *serena_mac_menu_create(SerenaMacDesktopWakeFn wake_fn, void *wake_context);
+
+uint8_t serena_mac_menu_set_main_menu(
+    void *menu_handle,
+    const SerenaMacMenuNode *nodes,
+    size_t count
+);
+
+uint8_t serena_mac_menu_popup_context(
+    void *menu_handle,
+    void *ns_window,
+    float x,
+    float y,
+    const SerenaMacMenuNode *nodes,
+    size_t count
+);
+
+uint8_t serena_mac_menu_perform_item(void *menu_handle, const char *item_id);
+uint8_t serena_mac_menu_simulate_item(void *menu_handle, const char *item_id);
+
+size_t serena_mac_menu_drain(
+    void *menu_handle,
+    SerenaMacMenuEvent *out_events,
+    size_t max_events
+);
+
+void serena_mac_menu_destroy(void *menu_handle);
+
+/* MARK: - OS File & Text Drag-Out (NSDraggingSession) */
+
+uint8_t serena_mac_drag_out_files(
+    void *ns_window,
+    float x,
+    float y,
+    const char *const *paths,
+    size_t count
+);
+
+uint8_t serena_mac_drag_out_text(
+    void *ns_window,
+    float x,
+    float y,
+    const char *utf8_text
+);
+
+/* MARK: - OS Notifications with Actions & Inline Reply (UNUserNotificationCenter) */
+
+enum {
+  SERENA_MAC_NOTIFY_OK = 0u,
+  SERENA_MAC_NOTIFY_UNBUNDLED = 1u,
+  SERENA_MAC_NOTIFY_INVALID_ARGS = 2u,
+  SERENA_MAC_NOTIFY_FAILED = 3u
+};
+
+typedef struct SerenaMacNotificationAction {
+  const char *id;
+  const char *title;
+  uint8_t is_text_input;
+  const char *text_input_button_title;
+  const char *text_input_placeholder;
+} SerenaMacNotificationAction;
+
+typedef struct SerenaMacNotificationSpec {
+  const char *id;
+  const char *title;
+  const char *subtitle;
+  const char *body;
+  const char *category_id;
+  const SerenaMacNotificationAction *actions;
+  size_t action_count;
+} SerenaMacNotificationSpec;
+
+typedef struct SerenaMacNotificationResponse {
+  char notification_id[128];
+  char action_id[128];
+  char user_text[512];
+  uint8_t has_user_text;
+} SerenaMacNotificationResponse;
+
+void *serena_mac_notify_create(SerenaMacDesktopWakeFn wake_fn, void *wake_context);
+uint8_t serena_mac_notify_is_bundled(void);
+
+uint8_t serena_mac_notify_post(
+    void *notify_handle,
+    const SerenaMacNotificationSpec *spec
+);
+
+uint8_t serena_mac_notify_simulate_response(
+    void *notify_handle,
+    const char *notification_id,
+    const char *action_id,
+    const char *user_text
+);
+
+size_t serena_mac_notify_register_category_for_test(
+    void *notify_handle,
+    const SerenaMacNotificationSpec *spec
+);
+
+size_t serena_mac_notify_drain(
+    void *notify_handle,
+    SerenaMacNotificationResponse *out_responses,
+    size_t max_responses
+);
+
+void serena_mac_notify_destroy(void *notify_handle);
+
+/* MARK: - Window Frame Autosave, Native Fullscreen, & Workspace Launch */
+
+uint8_t serena_mac_window_set_frame_autosave_name(void *ns_window, const char *name);
+uint8_t serena_mac_window_toggle_fullscreen(void *ns_window);
+uint8_t serena_mac_window_is_fullscreen(void *ns_window);
+uint8_t serena_mac_workspace_validate_external_url(const char *url);
+uint8_t serena_mac_workspace_open_url(const char *url);
+uint8_t serena_mac_workspace_open_path(const char *path);
+uint8_t serena_mac_workspace_reveal_path(const char *path);
+
+/* MARK: - OS Keychain (Security.framework Generic Password CRUD) */
+
+enum {
+  SERENA_MAC_KEYCHAIN_OK = 0u,
+  SERENA_MAC_KEYCHAIN_NOT_FOUND = 1u,
+  SERENA_MAC_KEYCHAIN_INVALID_ARGS = 2u,
+  SERENA_MAC_KEYCHAIN_AUTH_FAILED = 3u,
+  SERENA_MAC_KEYCHAIN_ERROR = 4u
+};
+
+uint8_t serena_mac_keychain_set(
+    const char *service,
+    const char *account,
+    const uint8_t *secret_bytes,
+    size_t secret_len
+);
+
+uint8_t serena_mac_keychain_get(
+    const char *service,
+    const char *account,
+    uint8_t **out_bytes,
+    size_t *out_len
+);
+
+uint8_t serena_mac_keychain_delete(const char *service, const char *account);
+void serena_mac_keychain_free_bytes(uint8_t *bytes, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

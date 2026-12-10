@@ -92,6 +92,9 @@ public protocol LiveWindowHost: PlatformHost {
   func setOverlaySpec(_ spec: OverlaySpec)
   func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float)
   func windowFrame() -> LayoutRect
+  func setFrameAutosaveName(_ name: String)
+  func toggleFullScreen()
+  var isFullScreen: Bool { get }
 }
 
 extension LiveWindowHost {
@@ -111,6 +114,9 @@ extension LiveWindowHost {
   public func windowFrame() -> LayoutRect {
     windowState.frame
   }
+  public func setFrameAutosaveName(_: String) {}
+  public func toggleFullScreen() {}
+  public var isFullScreen: Bool { false }
 }
 
 /// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and

@@ -195,6 +195,7 @@ internal final class DesktopDaemonRuntime: Sendable {
   let panelController: PanelController
   let togglePanelAction: TogglePanelAction
   let displayLinkPacer: DisplayLinkPacer
+  let shellServices: DesktopShellServicesRuntime
   private let accessoryApplied = Mutex(false)
 
   var idleDaemonWakeHandle: any WindowWakeHandle {
@@ -208,15 +209,18 @@ internal final class DesktopDaemonRuntime: Sendable {
     hasCustomWindowFactory: Bool = false
   ) {
     self.isDaemonMode = catalog.runsAsDaemon
+    let useLiveOS =
+      options.videoDriverOverride == nil && !hasCustomWindowFactory
+      && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
     #if os(macOS)
-      self.useMacCocoaRunLoop =
-        catalog.runsAsDaemon && options.videoDriverOverride == nil
-        && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
-        && !hasCustomWindowFactory
+      self.useMacCocoaRunLoop = catalog.runsAsDaemon && useLiveOS
     #else
       self.useMacCocoaRunLoop = false
     #endif
     self.menuBarExtras = catalog.menuBarExtras
+    self.shellServices = DesktopShellServicesRuntime(
+      commandMenus: catalog.commandMenus, useLiveOSDrivers: useLiveOS
+    )
     let trayDriver = options.trayDriverFactory?() ?? SystemTrayDriverFactory.makeDefault()
     let shortcutDriver =
       options.shortcutDriverFactory?() ?? GlobalShortcutDriverFactory.makeDefault()
@@ -283,12 +287,14 @@ internal final class DesktopDaemonRuntime: Sendable {
         accessoryApplied.withLock { $0 = true }
       }
     }
+    shellServices.installDeclaredCommands { activeWakeProxy.wake() }
     _ = shortcutCenter.pollEvents(now: 0.0)
   }
 
   func shutdown() {
     panelQueue.close()
     displayLinkPacer.stopImmediately()
+    shellServices.shutdown()
     trayCenter.shutdown()
     shortcutCenter.shutdown()
     let restoreDock = accessoryApplied.withLock { flag -> Bool in
@@ -355,6 +361,7 @@ extension DesktopWindowLoop {
     let daemon = session.daemon
     _ = daemon.trayCenter.pollEvents()
     _ = daemon.shortcutCenter.pollEvents(now: session.elapsedSeconds())
+    daemon.shellServices.pollEvents()
     Self.processPendingPanelRequests(slots: &slots, usedIDs: &usedIDs, session: session)
     if session.openWindowQueue.hasPending {
       Self.processPendingOpenWindowRequests(slots: &slots, usedIDs: &usedIDs, session: session)

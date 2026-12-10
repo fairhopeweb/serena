@@ -18,6 +18,8 @@ public struct WindowState: Sendable, Equatable {
   public var needsRedraw: Bool
   public var safeAreaInsets: EdgeInsets
   public var isInLiveResize: Bool
+  public var isFullScreen: Bool
+  public var frameAutosaveName: String?
 
   public init(
     config: WindowConfig = WindowConfig(),
@@ -26,7 +28,9 @@ public struct WindowState: Sendable, Equatable {
     isFocused: Bool = true,
     safeAreaInsets: EdgeInsets = .zero,
     isInLiveResize: Bool = false,
-    frameOrigin: SIMD2<Float> = .zero
+    frameOrigin: SIMD2<Float> = .zero,
+    isFullScreen: Bool = false,
+    frameAutosaveName: String? = nil
   ) {
     self.title = config.title
     self.width = config.width
@@ -45,6 +49,8 @@ public struct WindowState: Sendable, Equatable {
     self.needsRedraw = true
     self.safeAreaInsets = WindowConfig.sanitizeInsets(safeAreaInsets)
     self.isInLiveResize = isInLiveResize
+    self.isFullScreen = isFullScreen
+    self.frameAutosaveName = frameAutosaveName
   }
 
   /// Logical frame rectangle combining `frameOrigin` and logical `(width, height)`.
@@ -253,6 +259,33 @@ public final class HeadlessHost: PlatformHost, Sendable {
   /// Number of scripted events still awaiting future timestamps.
   public var pendingScriptEventCount: Int {
     state.withLock { $0.scriptQueue.count }
+  }
+
+  /// Current fullscreen state tracked by this headless host.
+  public var isFullScreen: Bool {
+    state.withLock { $0.windowState.isFullScreen }
+  }
+
+  /// Configured window frame autosave identifier, if any.
+  public var frameAutosaveName: String? {
+    state.withLock { $0.windowState.frameAutosaveName }
+  }
+
+  /// Records a window frame autosave identifier on this headless host.
+  public func setFrameAutosaveName(_ name: String) {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.windowState.frameAutosaveName = name.isEmpty ? nil : name
+    }
+  }
+
+  /// Toggles fullscreen state on this headless host and marks the window for redraw.
+  public func toggleFullScreen() {
+    state.withLock { current in
+      guard current.windowState.isOpen else { return }
+      current.windowState.isFullScreen.toggle()
+      current.windowState.needsRedraw = true
+    }
   }
 
   /// Schedules a single timestamped `HostScriptEvent` for deterministic virtual-clock replay.

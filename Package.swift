@@ -20,26 +20,25 @@ let coreSwiftSettings: [SwiftSetting] = [
   let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
 #endif
 
+let cSerenaMacDesktopObjCSources: [String] = [
+  "serena_mac_panel.m",
+  "serena_mac_shortcuts.m",
+  "serena_mac_tray.m",
+  "serena_mac_displaylink.m",
+  "serena_mac_shell.m",
+  "serena_mac_dialogs_menus.m",
+]
+
 #if os(macOS)
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll.m"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll_stub.c"]
-  let cSerenaMacDesktopSources: [String] = [
-    "serena_mac_panel.m",
-    "serena_mac_shortcuts.m",
-    "serena_mac_tray.m",
-    "serena_mac_displaylink.m",
-  ]
+  let cSerenaMacDesktopSources: [String] = cSerenaMacDesktopObjCSources
   let cSerenaMacDesktopExclude: [String] = ["serena_mac_desktop_stub.c"]
 #else
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll_stub.c"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll.m"]
   let cSerenaMacDesktopSources: [String] = ["serena_mac_desktop_stub.c"]
-  let cSerenaMacDesktopExclude: [String] = [
-    "serena_mac_panel.m",
-    "serena_mac_shortcuts.m",
-    "serena_mac_tray.m",
-    "serena_mac_displaylink.m",
-  ]
+  let cSerenaMacDesktopExclude: [String] = cSerenaMacDesktopObjCSources
 #endif
 
 /// Helper for standard declarative sample app executables.
@@ -373,6 +372,9 @@ let package = Package(
         .linkedFramework("CoreVideo", .when(platforms: [.macOS])),
         .linkedFramework("Foundation", .when(platforms: [.macOS])),
         .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
+        .linkedFramework("Security", .when(platforms: [.macOS])),
+        .linkedFramework("UniformTypeIdentifiers", .when(platforms: [.macOS])),
+        .linkedFramework("UserNotifications", .when(platforms: [.macOS])),
         .linkedLibrary("objc", .when(platforms: [.macOS])),
       ]
     ),
@@ -392,12 +394,17 @@ let package = Package(
           name: "CSerenaMacDesktop",
           condition: .when(platforms: [.macOS])
         ),
+        .product(name: "Subprocess", package: "swift-subprocess"),
         "SerenaCore",
         "SerenaLayout",
         "SerenaGPU",
         "SerenaRuntime",
       ],
-      swiftSettings: coreSwiftSettings
+      swiftSettings: coreSwiftSettings,
+      linkerSettings: [
+        .linkedLibrary("comdlg32", .when(platforms: [.windows])),
+        .linkedLibrary("shell32", .when(platforms: [.windows])),
+      ]
     ),
     .target(
       name: "SerenaUI",

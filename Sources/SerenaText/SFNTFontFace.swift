@@ -1,4 +1,58 @@
 public import SerenaCore
+import Synchronization
+
+/// Thread-safe lazy parser and cache for OpenType `GDEF`/`GSUB`/`GPOS` layout tables shared
+/// across variable-font instances of the same underlying `SFNTFontFace`.
+internal final class LazyOpenTypeLayoutBox: Sendable {
+  private enum Source: Sendable {
+    case records(gdef: SFNTTableRecord?, gsub: SFNTTableRecord?, gpos: SFNTTableRecord?)
+    case copied(gdef: [UInt8]?, gsub: [UInt8]?, gpos: [UInt8]?)
+  }
+
+  private struct State: Sendable {
+    var parsed: Bool = false
+    var tables: OpenTypeLayoutTables? = nil
+  }
+
+  private let source: Source
+  private let state = Mutex(State())
+
+  init(gdef: SFNTTableRecord?, gsub: SFNTTableRecord?, gpos: SFNTTableRecord?) {
+    self.source = .records(gdef: gdef, gsub: gsub, gpos: gpos)
+  }
+
+  init(gdefBytes: [UInt8]?, gsubBytes: [UInt8]?, gposBytes: [UInt8]?) {
+    self.source = .copied(gdef: gdefBytes, gsub: gsubBytes, gpos: gposBytes)
+  }
+
+  func resolve(rawFontBacking: RawFontBacking) -> OpenTypeLayoutTables? {
+    if let hit = state.withLock({ $0.parsed ? Optional($0.tables) : nil }) {
+      return hit
+    }
+    let parsed: OpenTypeLayoutTables?
+    switch source {
+    case .records(let gdef, let gsub, let gpos):
+      parsed =
+        rawFontBacking.withSpan { span in
+          OpenTypeLayoutTables.parse(
+            from: span, gdefRecord: gdef, gsubRecord: gsub, gposRecord: gpos
+          )
+        } ?? nil
+    case .copied(let gdefBytes, let gsubBytes, let gposBytes):
+      parsed = OpenTypeLayoutTables.parse(
+        gdef: gdefBytes?.span,
+        gsub: gsubBytes?.span,
+        gpos: gposBytes?.span
+      )
+    }
+    return state.withLock { st in
+      if st.parsed { return st.tables }
+      st.parsed = true
+      st.tables = parsed
+      return parsed
+    }
+  }
+}
 
 /// Process-lifetime read-only font blob backed by embedded static `rodata` bytes.
 @safe
@@ -80,6 +134,7 @@ public struct SFNTFontFace: FontFace, Sendable {
   public let metrics: FontMetrics
   public let glyphCount: Int
   public let normalizedVariationCoords: [Float]
+  internal let activeVariationCoords: [FontVariationCoord]
 
   let baseFaceID: UInt64
   let cmap: SFNTCmap
@@ -91,6 +146,7 @@ public struct SFNTFontFace: FontFace, Sendable {
   let cffTable: SFNTCFFTable?
   let variations: SFNTVariationTables?
   let colorTables: SFNTColorTables?
+  let openTypeLayoutBox: LazyOpenTypeLayoutBox?
   let rawFontBacking: RawFontBacking
 
   public var variationAxes: [FontVariationAxis] {
@@ -99,6 +155,15 @@ public struct SFNTFontFace: FontFace, Sendable {
 
   internal var hasActiveVariations: Bool {
     normalizedVariationCoords.contains { $0 != 0.0 }
+  }
+
+  internal var harfBuzzVariations: [(tag: UInt32, value: Float)] {
+    activeVariationCoords.map { (tag: $0.tag.rawValue, value: $0.value) }
+  }
+
+  /// Lazily parsed and cached OpenType `GDEF`/`GSUB`/`GPOS` layout tables, or `nil` if absent.
+  public var openTypeLayout: OpenTypeLayoutTables? {
+    openTypeLayoutBox?.resolve(rawFontBacking: rawFontBacking)
   }
 
   public var hasColorGlyphs: Bool {
@@ -140,6 +205,8 @@ public struct SFNTFontFace: FontFace, Sendable {
       baseFaceID: baseFaceID, normalizedCoords: norm
     )
     let effectiveNorm = isDefault ? [] : norm
+    let clampedUser: [FontVariationCoord] =
+      isDefault ? [] : Self.clampedUserCoords(axes: variations.axes, requested: coords)
     return SFNTFontFace(
       familyName: familyName,
       styleName: styleName,
@@ -150,6 +217,7 @@ public struct SFNTFontFace: FontFace, Sendable {
       metrics: metrics,
       glyphCount: glyphCount,
       normalizedVariationCoords: effectiveNorm,
+      activeVariationCoords: clampedUser,
       baseFaceID: baseFaceID,
       cmap: cmap,
       advances: advances,
@@ -160,6 +228,7 @@ public struct SFNTFontFace: FontFace, Sendable {
       cffTable: cffTable,
       variations: variations,
       colorTables: colorTables,
+      openTypeLayoutBox: openTypeLayoutBox,
       rawFontBacking: rawFontBacking
     )
   }
@@ -175,6 +244,7 @@ public struct SFNTFontFace: FontFace, Sendable {
       metrics: metrics,
       glyphCount: glyphCount,
       normalizedVariationCoords: normalizedVariationCoords,
+      activeVariationCoords: activeVariationCoords,
       baseFaceID: baseFaceID,
       cmap: cmap,
       advances: advances,
@@ -185,6 +255,7 @@ public struct SFNTFontFace: FontFace, Sendable {
       cffTable: cffTable,
       variations: variations,
       colorTables: colorTables,
+      openTypeLayoutBox: openTypeLayoutBox,
       rawFontBacking: .staticRodata(blob)
     )
   }
@@ -284,5 +355,17 @@ public struct SFNTFontFace: FontFace, Sendable {
       unitsPerEm: metrics.unitsPerEm,
       outlineProvider: { gid in self.outline(for: gid) }
     )
+  }
+
+  private static func clampedUserCoords(
+    axes: [FontVariationAxis],
+    requested: [FontVariationCoord]
+  ) -> [FontVariationCoord] {
+    var byTag: [FontVariationAxisTag: Float] = [:]
+    for c in requested where c.value.isFinite { byTag[c.tag] = c.value }
+    return axes.map { ax in
+      let raw = byTag[ax.tag] ?? ax.defaultValue
+      return FontVariationCoord(tag: ax.tag, value: min(max(raw, ax.minValue), ax.maxValue))
+    }
   }
 }

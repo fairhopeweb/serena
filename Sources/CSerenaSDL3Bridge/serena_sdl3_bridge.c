@@ -58,6 +58,7 @@ static const SerenaSDL3SymEntry kSerenaSDL3Symbols[] = {
   SERENA_SDL3_SYM(SDL_AddEventWatch),
   SERENA_SDL3_SYM(SDL_RemoveEventWatch),
   SERENA_SDL3_SYM(SDL_RaiseWindow),
+  SERENA_SDL3_SYM(SDL_SetWindowFullscreen),
 #if defined(__APPLE__)
   SERENA_SDL3_SYM(SDL_Metal_CreateView),
   SERENA_SDL3_SYM(SDL_Metal_GetLayer),

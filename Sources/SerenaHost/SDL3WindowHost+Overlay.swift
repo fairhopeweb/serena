@@ -1,3 +1,4 @@
+private import SerenaGPU
 public import SerenaLayout
 import Synchronization
 
@@ -162,5 +163,66 @@ extension SDL3WindowHost {
       }
       return current.windowState.frame
     }
+  }
+
+  /// Configures the macOS `NSWindow` frame autosave identifier (and records it in `windowState`).
+  public func setFrameAutosaveName(_ name: String) {
+    let nsWindow = state.withLock { current -> NativeSurfaceHandle? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
+      current.windowState.frameAutosaveName = name.isEmpty ? nil : name
+      return current.nsWindow
+    }
+    if let nsWindow {
+      _ = MacShellBridge.setWindowFrameAutosaveName(name, on: nsWindow)
+    }
+  }
+
+  /// Toggles native fullscreen via `CSerenaMacDesktop` on macOS or SDL3 fullscreen flag elsewhere.
+  public func toggleFullScreen() {
+    let macHandle = state.withLock { current -> NativeSurfaceHandle? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
+      if let nsWindow = current.nsWindow {
+        return nsWindow
+      }
+      let next = !current.windowState.isFullScreen
+      if let driver = current.driver, let window = current.window,
+        driver.setWindowFullscreen(next, for: window)
+      {
+        let queried = driver.isWindowFullscreen(for: window)
+        current.windowState.isFullScreen = queried || (driver.videoDriverName == "dummy" && next)
+      } else {
+        current.windowState.isFullScreen = next
+      }
+      return nil
+    }
+    if let macHandle {
+      _ = MacShellBridge.toggleWindowFullScreen(on: macHandle)
+      let isFS = MacShellBridge.isWindowFullScreen(macHandle)
+      state.withLock { current in
+        if current.windowState.isOpen && !current.closeRequested {
+          current.windowState.isFullScreen = isFS
+        }
+      }
+    }
+  }
+
+  /// Returns whether this window is currently in native fullscreen mode.
+  public var isFullScreen: Bool {
+    let snapshot = state.withLock { current -> (nsWindow: NativeSurfaceHandle?, fallback: Bool) in
+      guard current.windowState.isOpen, !current.closeRequested else { return (nil, false) }
+      if let nsWindow = current.nsWindow {
+        return (nsWindow, false)
+      }
+      if let driver = current.driver, let window = current.window,
+        driver.videoDriverName != "dummy"
+      {
+        return (nil, driver.isWindowFullscreen(for: window))
+      }
+      return (nil, current.windowState.isFullScreen)
+    }
+    if let nsWindow = snapshot.nsWindow {
+      return MacShellBridge.isWindowFullScreen(nsWindow)
+    }
+    return snapshot.fallback
   }
 }

@@ -256,7 +256,7 @@ struct SerenaTextPipelineTests {
 
   @Test("R8 atlas and Windfoil outline modes match pixel-for-pixel at integer pen coordinates")
   func r8AtlasMatchesWindfoilOutlineParity() {
-    var system = TextSystem()
+    var system = TextSystem(fontSmoothingMode: .none)
     let style = TextStyle(fontFamily: "SerenaMono", fontSize: 28, color: .white)
     let r8 = system.emitInstances(text: "A", style: style, origin: SIMD2(10, 10), mode: .atlasR8)
     let wf = system.emitInstances(

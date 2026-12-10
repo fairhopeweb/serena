@@ -8,6 +8,8 @@ public struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var fontSizeBits: UInt32
   public var subpixelX: UInt8
   public var skew: Int8
+  public var smoothingMode: FontSmoothingMode
+  public var isLightOnDark: Bool
 
   @inlinable
   public init(
@@ -15,13 +17,18 @@ public struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
     glyphID: UInt32,
     fontSize: Float,
     subpixelX: UInt8 = 0,
-    skew: Int8 = 0
+    skew: Int8 = 0,
+    smoothingMode: FontSmoothingMode = .none,
+    isLightOnDark: Bool = false
   ) {
+    let resolved = smoothingMode.resolved
     self.faceID = faceID
     self.glyphID = glyphID
     self.fontSizeBits = fontSize.bitPattern
     self.subpixelX = subpixelX & 3
     self.skew = skew
+    self.smoothingMode = resolved
+    self.isLightOnDark = resolved == .none ? false : isLightOnDark
   }
 }
 
@@ -192,6 +199,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
   public let pageWidth: Int
   public let pageHeight: Int
   public let byteBudget: Int
+  public var smoothingMode: FontSmoothingMode
 
   public private(set) var currentFrame: UInt64 = 1
   public private(set) var generation: UInt64 = 1
@@ -204,13 +212,35 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
   public init(
     pageWidth: Int = R8GlyphAtlas.defaultPageSize,
     pageHeight: Int = R8GlyphAtlas.defaultPageSize,
-    byteBudget: Int = R8GlyphAtlas.defaultByteBudget
+    byteBudget: Int = R8GlyphAtlas.defaultByteBudget,
+    smoothingMode: FontSmoothingMode = .platformDefault
   ) {
     precondition(pageWidth >= 16 && pageHeight >= 16, "Atlas page dimensions must be >= 16")
     self.pageWidth = pageWidth
     self.pageHeight = pageHeight
     self.byteBudget = max(byteBudget, pageWidth * pageHeight)
+    self.smoothingMode = smoothingMode
     self.pages = [AtlasPageSlot(width: pageWidth, height: pageHeight, generation: 1, frame: 1)]
+  }
+
+  /// Builds a `GlyphCacheKey` tagged with this atlas's active `smoothingMode`.
+  public func makeCacheKey(
+    faceID: UInt64,
+    glyphID: UInt32,
+    fontSize: Float,
+    subpixelX: UInt8 = 0,
+    skew: Int8 = 0,
+    isLightOnDark: Bool = false
+  ) -> GlyphCacheKey {
+    GlyphCacheKey(
+      faceID: faceID,
+      glyphID: glyphID,
+      fontSize: fontSize,
+      subpixelX: subpixelX,
+      skew: skew,
+      smoothingMode: smoothingMode,
+      isLightOnDark: isLightOnDark
+    )
   }
 
   public var pageCount: Int { pages.count }
@@ -275,47 +305,30 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
     }
 
     let subpx = Float(key.subpixelX) * 0.25
-    let scaledSpanX = (bounds.maxX - bounds.minX) * scale
-    let scaledSpanY = (bounds.maxY - bounds.minY) * scale
-    guard scaledSpanX.isFinite && scaledSpanY.isFinite,
-      scaledSpanX + 4.0 <= Float(pageWidth),
-      scaledSpanY + 4.0 <= Float(pageHeight)
-    else {
+    guard let px = computeRasterBounds(bounds: bounds, scale: scale, subpixelX: subpx) else {
       return .empty
     }
-
-    let fMinX = (bounds.minX * scale + subpx).rounded(.down) - 1.0
-    let fMaxX = (bounds.maxX * scale + subpx).rounded(.up) + 1.0
-    let fMinY = (bounds.minY * scale).rounded(.down) - 1.0
-    let fMaxY = (bounds.maxY * scale).rounded(.up) + 1.0
-    guard fMinX.isFinite && fMaxX.isFinite && fMinY.isFinite && fMaxY.isFinite,
-      abs(fMinX) < 1e7 && abs(fMaxX) < 1e7 && abs(fMinY) < 1e7 && abs(fMaxY) < 1e7
-    else {
-      return .empty
-    }
-
-    let minPxX = Int(fMinX)
-    let maxPxX = Int(fMaxX)
-    let minPxY = Int(fMinY)
-    let maxPxY = Int(fMaxY)
-    let width = maxPxX - minPxX
-    let height = maxPxY - minPxY
-    guard width > 0 && height > 0 && width + 2 <= pageWidth && height + 2 <= pageHeight else {
-      return .empty
-    }
-
-    let mask = Self.rasterizeWindfoilMask(
+    var mask = Self.rasterizeWindfoilMask(
       outlineStore: outlineStore,
       recordIndex: recordIndex,
       scale: scale,
-      minPxX: minPxX,
-      maxPxY: maxPxY,
+      minPxX: px.minX,
+      maxPxY: px.maxY,
       subpixelX: subpx,
-      width: width,
-      height: height
+      width: px.width,
+      height: px.height
     )
-    let (pageIdx, slotX, slotY) = allocateSlot(width: width, height: height)
-    pages[pageIdx].blit(mask: mask, width: width, height: height, atX: slotX, atY: slotY)
+    if key.smoothingMode.resolved != .none {
+      mask = FontSmoothingFilter.apply(
+        alpha: mask,
+        width: px.width,
+        height: px.height,
+        mode: key.smoothingMode,
+        isLightOnDark: key.isLightOnDark
+      )
+    }
+    let (pageIdx, slotX, slotY) = allocateSlot(width: px.width, height: px.height)
+    pages[pageIdx].blit(mask: mask, width: px.width, height: px.height, atX: slotX, atY: slotY)
     pages[pageIdx].lastUsedFrame = currentFrame
     rasterizedCount += 1
 
@@ -324,14 +337,46 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
       pageGeneration: pages[pageIdx].generation,
       x: slotX,
       y: slotY,
-      width: width,
-      height: height,
-      bearingX: minPxX,
-      bearingY: maxPxY,
+      width: px.width,
+      height: px.height,
+      bearingX: px.minX,
+      bearingY: px.maxY,
       isEmpty: false
     )
     entries[key] = entry
     return entry
+  }
+
+  private func computeRasterBounds(
+    bounds: OutlineBounds,
+    scale: Float,
+    subpixelX subpx: Float
+  ) -> (minX: Int, maxY: Int, width: Int, height: Int)? {
+    let scaledSpanX = (bounds.maxX - bounds.minX) * scale
+    let scaledSpanY = (bounds.maxY - bounds.minY) * scale
+    guard scaledSpanX.isFinite && scaledSpanY.isFinite,
+      scaledSpanX + 4.0 <= Float(pageWidth),
+      scaledSpanY + 4.0 <= Float(pageHeight)
+    else {
+      return nil
+    }
+    let fMinX = (bounds.minX * scale + subpx).rounded(.down) - 1.0
+    let fMaxX = (bounds.maxX * scale + subpx).rounded(.up) + 1.0
+    let fMinY = (bounds.minY * scale).rounded(.down) - 1.0
+    let fMaxY = (bounds.maxY * scale).rounded(.up) + 1.0
+    guard fMinX.isFinite && fMaxX.isFinite && fMinY.isFinite && fMaxY.isFinite,
+      abs(fMinX) < 1e7 && abs(fMaxX) < 1e7 && abs(fMinY) < 1e7 && abs(fMaxY) < 1e7
+    else {
+      return nil
+    }
+    let minPxX = Int(fMinX)
+    let maxPxY = Int(fMaxY)
+    let width = Int(fMaxX) - minPxX
+    let height = maxPxY - Int(fMinY)
+    guard width > 0 && height > 0 && width + 2 <= pageWidth && height + 2 <= pageHeight else {
+      return nil
+    }
+    return (minPxX, maxPxY, width, height)
   }
 
   /// Evaluates exact Windfoil coverage for every texel center, producing identical masks to GPU.

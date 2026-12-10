@@ -369,12 +369,17 @@ extension TextSystem {
         let fracX = penX - snappedX
         let subpx = UInt8(min(max((fracX * 4.0).rounded(.down), 0.0), 3.0))
         let skewDeg = Int8(min(max((skew * 57.3).rounded(), -60.0), 60.0))
+        let fill = glyph.color.simd
+        let luminance = 0.2126 * fill.x + 0.7152 * fill.y + 0.0722 * fill.z
+        let isLightOnDark = luminance > 0.5
         let atlasKey = GlyphCacheKey(
           faceID: face.faceID,
           glyphID: glyph.glyphID,
           fontSize: fontSizePx,
           subpixelX: subpx,
-          skew: skewDeg
+          skew: skewDeg,
+          smoothingMode: fontSmoothingMode,
+          isLightOnDark: isLightOnDark
         )
         let entry = atlas.rasterizeAndCache(
           key: atlasKey,

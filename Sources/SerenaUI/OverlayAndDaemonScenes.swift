@@ -141,6 +141,7 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
       contentSizing: context.contentSizing ?? contentSizing,
       initiallyVisible: context.initiallyVisible ?? initiallyVisible,
       isOverlayPanel: true,
+      frameAutosaveName: context.frameAutosaveName,
       makeRoot: { AnyView(builder()) },
       applyEnvironment: context.makeApplyEnvironment()
     )

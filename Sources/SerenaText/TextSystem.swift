@@ -158,6 +158,11 @@ public struct TextSystem: ~Copyable, Sendable {
       }
     }
   }
+  public var fontSmoothingMode: FontSmoothingMode {
+    didSet {
+      atlas.smoothingMode = fontSmoothingMode
+    }
+  }
   public internal(set) var pendingSystemFontRequests: [SystemFontLoadRequest] = []
 
   private struct FontResolveKey: Hashable, Sendable {
@@ -201,7 +206,8 @@ public struct TextSystem: ~Copyable, Sendable {
     shaperBackend: any TextShaperBackend = Self.defaultShaperBackend(),
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared,
-    preferredLocale: String? = nil
+    preferredLocale: String? = nil,
+    fontSmoothingMode: FontSmoothingMode = .platformDefault
   ) {
     self.useBundledFonts = useBundledFonts
     self.cacheBudget = cacheBudget
@@ -209,10 +215,12 @@ public struct TextSystem: ~Copyable, Sendable {
     self.fontResolutionPolicy = fontResolutionPolicy
     self.systemFontCatalog = systemFontCatalog
     self.preferredLocale = preferredLocale
+    self.fontSmoothingMode = fontSmoothingMode
     self.atlas = R8GlyphAtlas(
       pageWidth: atlasPageSize,
       pageHeight: atlasPageSize,
-      byteBudget: atlasByteBudget
+      byteBudget: atlasByteBudget,
+      smoothingMode: fontSmoothingMode
     )
     self.outlineStore = WindfoilOutlineStore()
     self.packedOutlineStore = WindfoilPackedStore()

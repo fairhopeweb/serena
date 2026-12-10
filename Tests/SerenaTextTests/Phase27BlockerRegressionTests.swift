@@ -154,7 +154,7 @@ struct Phase27BlockerRegressionTests {
   // MARK: - Cleanups 1 & 2: gvar Phantom Point 0 Shift & HarfBuzzShaperBackend.canShape
 
   @Test(
-    "Cleanups 1 & 2: gvar phantom point 0 shifts outline X and HarfBuzz canShape rejects active var"
+    "Cleanups 1 & 2: gvar phantom point 0 shifts X and HarfBuzz canShape tracks variation support"
   )
   func gvarPhantomOriginShiftAndHarfBuzzCanShape() throws {
     let varBytes = BlockerFixtures.buildPhantomOriginShiftVarTTF()
@@ -167,6 +167,10 @@ struct Phase27BlockerRegressionTests {
     #expect(abs(outInst.bounds.minX - 50) < 0.5)
 
     let hb = HarfBuzzShaperBackend()
-    #expect(hb.canShape(face: inst) == false)
+    #expect(hb.canShape(face: inst) == hb.supportsVariations)
+    let unavailableHB = HarfBuzzShaperBackend(
+      loader: HarfBuzzDynamicLoader(candidatePaths: ["/nonexistent/libharfbuzz.so.999"])
+    )
+    #expect(unavailableHB.canShape(face: inst) == false)
   }
 }
