@@ -63,7 +63,10 @@ internal enum DesktopWindowLoop {
     let catalog = MainThreadAwaiter.wait {
       await Self.resolveCatalogOnAppActor(makeApp: makeApp)
     }
-    let descriptors = try Self.selectWindowDescriptors(from: catalog)
+    let devOverrides = SlimAppDevOverrides.resolve()
+    let rawDescriptors = try Self.selectWindowDescriptors(from: catalog)
+    let descriptors = Self.applyDevOverrides(devOverrides, to: rawDescriptors)
+    let effectiveCatalog = Self.applyDevThemeOverride(devOverrides, to: catalog)
     var usedIDs: Set<String> = []
     let opened = try Self.openAllHostsOnMainThread(
       descriptors: descriptors,
@@ -74,7 +77,7 @@ internal enum DesktopWindowLoop {
 
     let sessionClock = SessionClock()
     let session = Self.makeSessionState(
-      catalog: catalog,
+      catalog: effectiveCatalog,
       opened: opened,
       options: options,
       controller: controller,
@@ -117,6 +120,28 @@ extension DesktopWindowLoop {
     makeApp: @escaping @AppActor () -> A
   ) -> SceneCatalog {
     AppSceneCatalog.resolve(makeApp())
+  }
+
+  internal static func applyDevOverrides(
+    _ overrides: SlimAppDevOverrides,
+    to descriptors: [WindowSceneDescriptor]
+  ) -> [WindowSceneDescriptor] {
+    guard !overrides.isEmpty, !descriptors.isEmpty else { return descriptors }
+    let secondary = SlimAppDevOverrides(colorScheme: overrides.colorScheme)
+    return descriptors.enumerated().map { index, descriptor in
+      index == 0 ? descriptor.applying(overrides) : descriptor.applying(secondary)
+    }
+  }
+
+  private static func applyDevThemeOverride(
+    _ overrides: SlimAppDevOverrides,
+    to catalog: SceneCatalog
+  ) -> SceneCatalog {
+    guard let scheme = overrides.colorScheme else { return catalog }
+    var updated = catalog
+    let themeOnly = SlimAppDevOverrides(colorScheme: scheme)
+    updated.windows = catalog.windows.map { $0.applying(themeOnly) }
+    return updated
   }
 
   private static func openAllHostsOnMainThread(

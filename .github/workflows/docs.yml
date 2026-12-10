@@ -1,0 +1,114 @@
+name: Docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "docs/**"
+      - "llms.txt"
+      - "llms-full.txt"
+      - ".agents/skills/serena/**"
+      - "vercel.json"
+      - ".spi.yml"
+      - "scripts/build-docs.sh"
+      - "scripts/verify-docs.py"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "docs/**"
+      - "llms.txt"
+      - "llms-full.txt"
+      - ".agents/skills/serena/**"
+      - "vercel.json"
+      - ".spi.yml"
+      - "scripts/build-docs.sh"
+      - "scripts/verify-docs.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    name: Verify Docs & Build Combined DocC (Swift 6.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Verify toolchain
+        run: |
+          swift --version
+          python3 --version
+          command -v docc
+
+      - name: Run documentation integrity checks
+        run: python3 scripts/verify-docs.py
+
+      - name: Build combined static DocC site and llms.txt bundle
+        run: |
+          bash scripts/build-docs.sh \
+            --out-dir .serena-docs-site \
+            --scratch-path /tmp/serena-docc-build \
+            --strict \
+            --vercel-prebuilt
+
+      - name: Verify generated static site outputs
+        run: |
+          test -f .serena-docs-site/llms.txt
+          test -f .serena-docs-site/llms-full.txt
+          test -f .serena-docs-site/docs/index.html
+          test -f .serena-docs-site/docs/documentation/serena/index.html
+          test -f .vercel/output/config.json
+          test -f .vercel/output/static/docs/index.html
+          test -f .vercel/output/static/llms.txt
+
+      - name: Upload built documentation bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: serena-docs-site
+          path: |
+            .serena-docs-site
+            .vercel/output
+          include-hidden-files: true
+          if-no-files-found: error
+
+  deploy-vercel:
+    name: Deploy /docs & /llms.txt to Vercel
+    needs: build-and-verify
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download built documentation bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: serena-docs-site
+          path: .
+
+      - name: Deploy prebuilt DocC site to Vercel
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${VERCEL_TOKEN:-}" ] || [ -z "${VERCEL_ORG_ID:-}" ] || [ -z "${VERCEL_PROJECT_ID:-}" ]; then
+            echo "Skipping Vercel deploy: VERCEL_TOKEN, VERCEL_ORG_ID, or VERCEL_PROJECT_ID is not configured."
+            exit 0
+          fi
+          npm install --global vercel@41
+          vercel deploy --prebuilt --prod --token "${VERCEL_TOKEN}"

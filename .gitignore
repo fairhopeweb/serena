@@ -1,6 +1,8 @@
 .build/
 .swiftpm/
 .serena-deps/
+.serena-docs-site/
+.vercel/
 .DS_Store
 *.xcodeproj/
 *.xcworkspace/

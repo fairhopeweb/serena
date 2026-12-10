@@ -11,15 +11,21 @@ This walkthrough creates a Swift 6.4 executable package, adds Serena as a depend
 - **Swift 6.4 or later** (`swift --version` reporting `6.4.x`), installed via `swiftly` or an official Swift toolchain.
 - **macOS 27.0+**: Uses Apple Metal (`SerenaMetal`) plus statically linked `SDL3` and `accesskit-c`. No Homebrew packages or setup scripts are needed.
 - **Linux (`x86_64` or `aarch64`)**: Uses statically linked `wgpu-native` (Vulkan), `SDL3`, and `accesskit-c`. Desktop sessions load `libvulkan.so.1` and Wayland or X11 client libraries at runtime (`dlopen`). Headless CI containers need only `libvulkan1` and `mesa-vulkan-drivers` (Lavapipe software Vulkan).
-- **Windows (`x86_64`)**: Uses statically linked `wgpu-native` (D3D12/Vulkan), `SDL3`, and `accesskit-c` linked against standard Windows SDK libraries.
+- **Windows (`x86_64`, plus `arm64` packaging)**: Uses statically linked `wgpu-native` (D3D12/Vulkan), `SDL3`, and `accesskit-c` on `x86_64` linked against standard Windows SDK libraries, with architecture-aware packaging for both `x86_64` and `arm64`.
 
 ### 1. Initialize the package
 
-Create a starter Serena package with `serena init` (which generates `Sources/HelloSerena/HelloSerenaApp.swift` and `tokens.json`) or initialize an empty SwiftPM executable package manually:
+Create a starter Serena package with `serena init` (or `swift run serena-cli init` inside a Serena checkout, or `swift package --allow-writing-to-package-directory serena init` inside an existing package). Five templates are built in (`counter`, `workspace`, `settings`, `three-pane`, and `spotlight-hud`), generating `Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `.swift-format`, source files, and a `Swift Testing` suite:
 
 ```bash
-# Starter template with ToolingApp and tokens.json
-serena init --name HelloSerena --template counter
+# Starter template with ToolingApp, serena.json, tokens.json, .mcp.json, and Tests/
+serena init HelloSerena --template counter
+
+# Inside a Serena checkout (Package.swift defines the serena-cli product)
+swift run serena-cli init HelloSerena --template workspace
+
+# Slim Serena-only executable target (keeps SerenaTooling in Tests/ only)
+serena init HelloSlimApp --template counter --slim
 
 # Or create an executable package manually
 mkdir HelloSerena && cd HelloSerena
@@ -28,7 +34,7 @@ swift package init --type executable --name HelloSerena
 
 ### 2. Configure `Package.swift`
 
-For a shipping desktop application with zero server or CLI dependencies, depend solely on the slim `Serena` product:
+For a shipping desktop application with zero server or CLI dependencies, depend solely on the slim `Serena` product. While Serena is pre-launch, pin dependencies to `branch: "main"` (public semver tags will be cut at public launch):
 
 ```swift
 // swift-tools-version: 6.4
@@ -41,7 +47,7 @@ let package = Package(
     .iOS("27.0"),
   ],
   dependencies: [
-    .package(url: "https://github.com/vercel-labs/serena.git", from: "0.2.0")
+    .package(url: "https://github.com/vercel-labs/serena.git", branch: "main")
   ],
   targets: [
     .executableTarget(
@@ -56,7 +62,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains ship the required `Synchronization`, `Observation`, `Span`, and `UniqueArray` standard library APIs directly without OS-version floors, so this manifest builds unmodified on macOS, Linux, and Windows.
 
-Serena exports the slim `Serena` core UI umbrella (re-exporting the 13 core UI modules `SerenaCore` through `SerenaKit` with zero `swift-nio`, `swift-service-lifecycle`, `swift-subprocess`, or `swift-argument-parser` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`), opt-in developer/agent/benchmark libraries (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
+Serena exports the slim `Serena` core UI umbrella (re-exporting all 16 core UI modules `SerenaCore` through `SerenaKit`, including `SerenaI18n`, `SerenaMedia`, and `SerenaMermaid`, with zero `swift-nio`, `swift-service-lifecycle`, or `swift-argument-parser` dependencies), granular core libraries (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMedia`, `SerenaMermaid`), opt-in developer/agent/benchmark libraries (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`), the SwiftPM command plugin (`SerenaPlugin`, verb `serena`), and executables (`serena-cli`, `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-mail`, `serena-settings`, `serena-launcher`, `serena-voice-hud`, `serena-bench`). `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits.
 
 ### 3. Write `Sources/HelloSerena/HelloSerenaApp.swift`
 
@@ -195,7 +201,7 @@ In a downstream `Package.swift`:
 dependencies: [
   .package(
     url: "https://github.com/vercel-labs/serena.git",
-    from: "0.2.0",
+    branch: "main",
     traits: ["SerenaMetal", "BundledWGPU", "BundledSDL3", "BundledAccessKit"]
   )
 ]
@@ -209,7 +215,7 @@ Disable all default traits to prune `serena-deps` and `serena-wgpu-deps` complet
 dependencies: [
   .package(
     url: "https://github.com/vercel-labs/serena.git",
-    from: "0.2.0",
+    branch: "main",
     traits: []
   )
 ]
@@ -233,7 +239,7 @@ When cross-compiling to a different operating system with SwiftPM's `--swift-sdk
 dependencies: [
   .package(
     url: "https://github.com/vercel-labs/serena.git",
-    from: "0.2.0",
+    branch: "main",
     traits: []
   )
 ]
@@ -304,7 +310,7 @@ On Linux:
 ldd .build/release/HelloSerena
 ```
 
-Expected entries are standard system libraries (`libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `libgcc_s.so.1`, plus `libswift*.so` and `libFoundationEssentials.so` when built without `--static-swift-stdlib`). No `NEEDED` entries should appear for `libFoundationICU.so`, `libwgpu_native.so`, `libSDL3.so`, `libaccesskit.so`, `libvulkan.so.1`, `libwayland-client.so`, or `libX11.so`: `wgpu-native` and `SDL3` open Vulkan, Wayland, X11, and `xkbcommon` via `dlopen` at runtime.
+Expected entries are standard system libraries (`libc.so.6`, `libm.so.6`, `libdl.so.2`, `libpthread.so.0`, `libgcc_s.so.1`, plus `libswift*.so`, `libBlocksRuntime.so`, and `libFoundationEssentials.so` when built without `--static-swift-stdlib`). `DynamicDependencyAudit` strictly rejects `lib_FoundationICU`, `libFoundationInternationalization`, `libFoundation.so`, `libdispatch`, `libwgpu_native`, `libSDL3`, `libaccesskit`, `libvulkan`, `libwayland-client`, `libX11`, and build-machine paths (while accepting `swiftly`-managed Swift runtime libraries under `/.local/share/swiftly/`, `/.swiftly/`, or `$SWIFTLY_HOME_DIR`). `wgpu-native` and `SDL3` open Vulkan, Wayland, X11, and `xkbcommon` via `dlopen` at runtime.
 
 ### Portable `FoundationEssentials` and `SerenaMetal` import policy
 
@@ -335,7 +341,7 @@ Executable size depends on which Serena products your target imports and whether
 | Full flagship `serena-studio` (macOS `arm64`, `SerenaMetal`) | 19 MB | 11 MB | Links `Serena`, `SerenaTooling`, `SerenaInspector` (`SwiftNIO`), `Subprocess`, static `SDL3`, `accesskit-c`, and fonts |
 | `serena-bench` (macOS `arm64`, `SerenaMetal`) | 22 MB | 14 MB | Links `SerenaPerf`, `Serena`, static `SDL3`, `accesskit-c`, and fonts |
 
-Because the slim `Serena` umbrella excludes `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-nio`, `swift-service-lifecycle`, `swift-subprocess`, or `swift-argument-parser` dependencies. Add `SerenaTooling` or `SerenaInspector` only to targets that embed `ToolingApp`, `SerenaAppRunner`, or the live JSON-RPC inspector.
+Because the slim `Serena` umbrella excludes `SerenaInspector`, `SerenaTooling`, and `SerenaPerf`, targets depending only on `Serena` (or narrower products such as `SerenaUI` and `SerenaKit`) build with zero `swift-nio`, `swift-service-lifecycle`, `swift-syntax`, or `swift-argument-parser` dependencies. Add `SerenaTooling` or `SerenaInspector` only to targets that embed `ToolingApp`, `SerenaAppRunner`, or the live JSON-RPC inspector.
 
 ## Packaging for end users (`swift package serena`)
 
@@ -399,37 +405,71 @@ swift package --disable-sandbox serena \
   --product HelloSerena --format portable-win --gui-subsystem
 ```
 
-### Direct `serena` CLI alternative
+### Direct `serena` and `serena-cli` invocation
 
-Inside the Serena repository checkout or when using a preinstalled `serena` binary on `PATH`, you can invoke the `serena` executable directly with the same subcommands and flags:
+Inside the Serena repository checkout, invoke the `serena-cli` executable product via `swift run serena-cli`. When a prebuilt release binary (named `serena`) is installed on `PATH`, invoke `serena` directly with the same subcommands (`package`, `init`, `dev`, `mcp`, `version`):
 
 ```bash
+swift run serena-cli version
 swift run serena-cli package --product serena-studio --format app --bundle-id dev.serena.studio
+serena version
 serena package --product HelloSerena --format tarball --static-swift-stdlib
 ```
+
+### Declarative `serena.json` manifest
+
+`serena package` auto-discovers `<package-path>/serena.json` (or loads `--manifest <path>`). Strict JSON parsing rejects unknown keys, and CLI flags always override manifest fields:
+
+```json
+{
+  "name": "HelloSerena",
+  "product": "HelloSerena",
+  "displayName": "Hello Serena",
+  "bundleId": "com.acme.helloserena",
+  "version": "0.1.0",
+  "build": "1",
+  "icon": "Assets/icon.svg",
+  "minimumOSVersion": "27.0",
+  "category": "public.app-category.productivity",
+  "desktopCategories": ["Utility"],
+  "startupWMClass": "HelloSerena",
+  "guiSubsystem": true
+}
+```
+
+Supported optional manifest keys also include `lsUIElement`, `urlSchemes`, `documentTypes`, `privacyDescriptions`, `sparkle` (`feedURL`, `publicEDKey`), `entitlements`, `infoPlistMerge`, `assetCatalog`, `masProfile`, `installerSign`, `timestampURL`, `summary`, `license`, `homepage`, `traits`, `disableDefaultTraits`, `staticSwiftStdlib`, `windowsPublisher`, and `copyright`.
 
 ### CLI flag reference
 
 | Flag | Values / syntax | Default | Description |
 | --- | --- | --- | --- |
 | `--product` | `<name>` | Auto-detected when the package defines a single executable product | Executable product to build and package |
-| `--format` | `single-binary`, `app`, `dmg`, `tarball`, `appimage`, `portable-win` | Platform default (`app` on macOS, `tarball` on Linux, `portable-win` on Windows) | Output package format |
+| `--format` | `single-binary`, `app`, `dmg`, `pkg`, `tarball`, `appimage`, `deb`, `rpm`, `flatpak`, `portable-win`, `msix`, `installer-win` | Platform default (`app` on macOS, `tarball` on Linux, `portable-win` on Windows) | Output package format (12 total formats) |
 | `--output` | `<dir>` | `.serena-dist/` | Destination directory for packaged artifacts |
 | `--package-path` | `<dir>` | Current working directory | Path to the SwiftPM package root containing `Package.swift` |
+| `--manifest` | `<path>` | Auto-discovered `<package-path>/serena.json` | Explicit path to a `serena.json` manifest |
 | `--binary` | `<path>` | Built via `swift build -c release` | Reuse an existing compiled executable instead of invoking SwiftPM |
-| `--bundle-id` | `<reverse-dns>` | Derived from product name | Bundle identifier (`CFBundleIdentifier` on macOS, `.desktop` ID on Linux) |
-| `--display-name` | `<name>` | Product name | User-visible application name in Finder, Dock, desktop menus, and `.dmg` volume |
-| `--version` | `<semver>` (or no other arguments) | `0.1.0` | With no other arguments, prints the CLI version; `--version <semver>` sets `CFBundleShortVersionString` / manifest version when packaging |
+| `--traits` | `<list>` | Default package traits | Comma-separated SwiftPM traits to enable (repeatable) |
+| `--disable-default-traits` | Boolean flag | Off | Pass `--disable-default-traits` to SwiftPM release builds |
+| `--bundle-id` | `<reverse-dns>` | Derived from product name | Bundle identifier (`CFBundleIdentifier` on macOS, `.desktop` / AppStream ID on Linux) |
+| `--display-name` | `<name>` | Product name | User-visible application name in Finder, Dock, desktop menus, and installers |
+| `--version` | `<semver>` | `0.1.0` | Sets `CFBundleShortVersionString` / package version (use `serena version` or `serena --version` for CLI version) |
 | `--build` | `<number>` | `1` | Build number (`CFBundleVersion`) |
-| `--icon` | `<path>` | Built-in procedural icon | Source icon (`.icns`, `.png`, `.jpg`, `.webp`, or `.svg`); raster and SVG inputs are converted in pure Swift via `SerenaImage` |
+| `--icon` | `<path>` | Built-in procedural icon | Source icon (`.icns`, `.ico`, `.png`, `.jpg`, `.webp`, or `.svg`); converted in pure Swift via `SerenaImage` |
+| `--info-plist` | `<path.plist>` | None | macOS XML plist whose top-level keys merge into generated `Info.plist` |
+| `--asset-catalog` | `<path.xcassets>` | None | Optional macOS `.xcassets` catalog compiled into `Assets.car` via `actool` |
+| `--mas-profile` | `<path>` | None | Mac App Store `.provisionprofile` embedded into `Contents/embedded.provisionprofile` (requires sandboxed `--entitlements`) |
+| `--installer-sign` | `<identity>` | None | macOS Developer ID Installer signing identity for `--format pkg` |
+| `--sparkle-feed-url` | `<url>` | None | Sparkle auto-update appcast feed URL (`http`/`https`) |
+| `--timestamp-url` | `<url>` | `http://timestamp.digicert.com` | RFC 3161 Authenticode timestamp server URL for Windows `signtool.exe` |
 | `--strip` / `--no-strip` | Boolean flag | `--strip` | Strip debug and local symbols from the packaged executable |
-| `--universal` | Boolean flag | Off | macOS only: build `arm64-apple-macosx` and `x86_64-apple-macosx` slices and merge with `lipo -create` |
+| `--universal` | Boolean flag | Off | macOS only: build `arm64-apple-macosx` and `x86_64-apple-macosx` slices, merge with `lipo -create`, and verify dual-arch slices on main binary and embedded dylibs |
 | `--static-swift-stdlib` | Boolean flag | Off | Linux only: pass `--static-swift-stdlib` to `swift build -c release` |
 | `--gui-subsystem` | Boolean flag | Off | Windows only: link with `/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup` to suppress the console window |
 | `--sign` | `<identity\|-\|none>` | `-` (ad-hoc) on macOS, `none` elsewhere | Code-signing identity (`-` for macOS ad-hoc, Developer ID string, Windows Authenticode cert, or `none`) |
-| `--entitlements` | `<path.plist>` | Minimal generated `<dict/>` plist for Developer ID; none for ad-hoc | macOS entitlements plist passed to `codesign`: defaults to a minimal generated Hardened Runtime entitlements plist (`<dict/>`) for Developer ID signing, or applies the user-supplied entitlements plist for both Developer ID and ad-hoc signing when provided |
-| `--notarize-profile` | `<keychain-profile>` | None | macOS `notarytool` keychain profile that submits and staples `.app` and `.dmg` artifacts |
-| `--verify` / `--no-verify` | Boolean flag | `--verify` | Run the dynamic dependency purity audit (`otool -L` / `ldd`), bundle structure checks, and `codesign --verify --deep --strict` on signed macOS bundles (does not execute the packaged GUI app automatically) |
+| `--entitlements` | `<path.plist>` | Minimal generated `<dict/>` plist for Developer ID; none for ad-hoc | macOS entitlements plist passed to `codesign` |
+| `--notarize-profile` | `<keychain-profile>` | None | macOS `notarytool` keychain profile that submits and staples `.app`, `.dmg`, and `.pkg` artifacts |
+| `--verify` / `--no-verify` | Boolean flag | `--verify` | Run dynamic dependency purity audit (`otool -L` / `ldd` / `llvm-readobj --coff-imports`), bundle structure checks, and signature verification |
 | `--dry-run` | Boolean flag | Off | Print the resolved packaging plan and external commands without writing output |
 | `-h`, `--help` | Boolean flag | Off | Print CLI usage and packaging flags and exit |
 
@@ -498,7 +538,8 @@ swift package --disable-sandbox serena --product HelloSerena --format app --univ
 
   When `--notarize-profile acme-notary` is passed, `serena package` zips the signed bundle via `ditto -c -k --keepParent`, submits it with `xcrun notarytool submit --keychain-profile acme-notary --wait`, and attaches the ticket with `xcrun stapler staple`.
 
-- **Disk images (`--format dmg`)**: Stages `HelloSerena.app` alongside a `/Applications` symlink, builds a compressed read-only `UDZO` disk image via `hdiutil create -volname "Hello Serena" -srcfolder <stage> -ov -format UDZO`, and signs and notarizes the `.dmg` when `--sign` and `--notarize-profile` are specified.
+- **Disk images (`--format dmg`)**: When `--notarize-profile` is specified, `serena package` notarizes and staples the inner `HelloSerena.app` before running `hdiutil create` so offline Gatekeeper checks succeed after dragging the app out of the disk image. It then stages `HelloSerena.app` alongside a `/Applications` symlink, creates a compressed read-only `UDZO` image via `hdiutil create`, and signs and notarizes the `.dmg` itself.
+- **Installer packages (`--format pkg`) and Mac App Store**: Produces a macOS component/product `.pkg` installer via `productbuild` (signed with `--installer-sign`), and supports `--mas-profile` + sandboxed `--entitlements` (`com.apple.security.app-sandbox`), `--info-plist` merging, `--asset-catalog` (`actool` -> `Assets.car`), and `--sparkle-feed-url`.
 
 ### Linux
 
@@ -513,16 +554,16 @@ swift package --disable-sandbox serena \
 
 `serena-deps` compiles Linux static archives (`libSDL3.a`, `libaccesskit.a`, and `libwgpu_native.a`) against an Ubuntu 22.04 glibc baseline so binaries link and run across Ubuntu 22.04+, Debian 12+, Fedora, and Arch. End-user machines need standard OS system libraries (`libc`, `libm`, `libdl`, `libpthread`) and desktop Vulkan + Wayland or X11 drivers, which are loaded dynamically at runtime.
 
-#### Relocatable `.tar.gz` and `AppImage`
+#### Relocatable `.tar.gz`, `AppImage`, `.deb`, `.rpm`, and `Flatpak`
 
-When building with the dynamic Swift standard library (default when `--static-swift-stdlib` is omitted), `serena package` bundles the required Swift toolchain runtime libraries (`libswiftCore.so`, `libswift_Concurrency.so`, `libswiftSynchronization.so`, `libFoundationEssentials.so`, `libBlocksRuntime.so`, `libdispatch.so`) alongside the stripped executable and sets ELF `RUNPATH` to `'$ORIGIN/../lib'`. Moving the extracted tarball or `AppImage` anywhere on the filesystem preserves library lookup.
+When building with the dynamic Swift standard library (default when `--static-swift-stdlib` is omitted), `serena package` bundles only pure-Swift toolchain runtime libraries (`libswift*.so`, `libBlocksRuntime.so`, and `libFoundationEssentials.so`) alongside the stripped executable and sets ELF `RUNPATH` to `$ORIGIN/../lib` (or `$ORIGIN/../lib/<Product>` for `.deb`/`.rpm`/`.flatpak`). Moving the extracted tarball or `AppImage` anywhere on the filesystem preserves library lookup.
 
-`serena package --format appimage` stages a FreeDesktop-compliant `AppDir`:
+`serena package` supports five Linux distribution formats with a full FreeDesktop `hicolor` icon pyramid (`16x16` through `512x512` PNGs plus optional `scalable/apps/*.svg`), `.desktop` entries with `StartupWMClass`, and AppStream `.metainfo.xml` metadata:
 
 ```text
 HelloSerena.AppDir/
 ├── AppRun                                    # exec "$HERE/usr/bin/HelloSerena" "$@"
-├── com.acme.helloserena.desktop              # FreeDesktop entry (Name, Exec, Icon, Categories)
+├── com.acme.helloserena.desktop              # FreeDesktop entry (Name, Exec, Icon, Categories, StartupWMClass)
 ├── com.acme.helloserena.png                  # 256x256 PNG synthesized via SerenaImage
 └── usr/
     ├── bin/
@@ -530,24 +571,32 @@ HelloSerena.AppDir/
     ├── lib/                                  # Swift runtime .so files (empty if --static-swift-stdlib)
     └── share/
         ├── applications/com.acme.helloserena.desktop
-        └── icons/hicolor/256x256/apps/com.acme.helloserena.png
+        ├── metainfo/com.acme.helloserena.metainfo.xml
+        └── icons/hicolor/{16..512,scalable}/apps/com.acme.helloserena.{png,svg}
 ```
 
-- `--format tarball` always produces `<Name>-linux-<arch>.tar.gz` with no external packaging tools required.
+- `--format tarball` produces `<Name>-linux-<arch>.tar.gz` with no external packaging tools required.
 - `--format appimage` invokes `appimagetool` (when present on `PATH`) to build `<Name>-<arch>.AppImage`.
-- With `--verify` enabled, `serena package` runs `ldd` on `usr/bin/<Product>` to reject build-machine absolute paths (such as `/home/`, `.build/`, or `/usr/local/`) and verify zero hard `NEEDED` entries on `libwgpu_native.so`, `libSDL3.so`, `libaccesskit.so`, `libwayland-client.so`, or `libX11.so`.
+- `--format deb` encodes a spec-compliant Debian `.deb` binary package (`debian-binary`, `control.tar.gz`, `data.tar.gz`) in pure Swift with zero `dpkg-deb` requirement.
+- `--format rpm` encodes a pure-Swift `.rpm` package archive containing binary, `.desktop`, `.metainfo.xml`, and icons.
+- `--format flatpak` generates a Flatpak manifest (`<bundle-id>.json`), staged `/app` tree, `.desktop`, and AppStream `.metainfo.xml`.
+- With `--verify` enabled, `serena package` runs `ldd` through `DynamicDependencyAudit` to reject build-machine paths and strictly forbid `lib_FoundationICU`, `libFoundationInternationalization`, `libFoundation.so`, `libdispatch`, `libwgpu_native`, `libSDL3`, `libaccesskit`, `libvulkan`, `libwayland-client`, and `libX11`, while allowing `swiftly`-managed Swift runtime libraries.
 
 ### Windows
 
-`swift build -c release` statically links `wgpu_native.lib`, `SDL3-static.lib`, and `accesskit.lib` directly into the `.exe`. `serena package --format portable-win` stages the self-contained `<App>-windows-x86_64/` directory (copying Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` on Windows hosts when available and producing a `.zip` archive on Windows hosts):
+`swift build -c release` statically links `wgpu_native.lib`, `SDL3-static.lib`, and `accesskit.lib` directly into the `.exe` on `x86_64` (and `serena package` uses architecture-aware naming for both `x86_64` and `arm64`). `serena package --format portable-win` stages a self-contained `<App>-windows-<arch>/` directory (copying non-forbidden Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` and producing a `.zip` archive on Windows hosts):
 
 ```text
 HelloSerena-windows-x86_64/
 ├── HelloSerena.exe
 ├── HelloSerena.exe.manifest      # PerMonitorV2 HiDPI + UTF-8 code page + longPathAware
-├── swiftCore.dll                 # plus Swift runtime DLLs from %SDKROOT%\..\Runtimes\ (Windows hosts, when available)
+├── HelloSerena.ico               # Pure-Swift multi-resolution .ico synthesized from --icon
+├── HelloSerena.rc                # Windows VERSIONINFO + icon PE resource script (.res via llvm-rc/rc.exe)
+├── swiftCore.dll                 # plus Swift runtime DLLs from %SDKROOT%\..\Runtimes\ (Windows hosts)
 └── *.resources/                  # SwiftPM target resource bundles, if any
 ```
+
+Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, scaled `Assets/` PNG logos, executable, and DLLs, invoking `makeappx.exe pack` on Windows) and `--format installer-win` (generates Inno Setup `.iss` / NSIS `.nsi` installer scripts and runs `iscc.exe` / `makensis.exe` when available).
 
 #### Application manifest (`PerMonitorV2`, UTF-8, `longPathAware`)
 
@@ -573,11 +622,12 @@ HelloSerena-windows-x86_64/
 </assembly>
 ```
 
-#### GUI subsystem, Swift runtime DLLs, and Authenticode signing
+#### Icons, PE resources, GUI subsystem, DLL audit, and RFC 3161 signing
 
+- **Pure-Swift `.ico` and `.rc` / `.res` generation**: `PackageIconSynthesizer` encodes a multi-resolution `<Product>.ico` from `.ico`, `.png`, `.jpg`, `.webp`, or `.svg`, writes `<Product>.rc` (`VERSIONINFO` + icon resource), and compiles `<Product>.res` via `llvm-rc` or `rc.exe` on Windows when available.
 - **Suppress the console window (`--gui-subsystem`)**: Passes `-Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup` so launching `HelloSerena.exe` from Explorer opens only the desktop window without a `cmd.exe` console.
-- **Swift runtime DLLs and `.zip` archive**: On Windows hosts, copies available Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` next to `HelloSerena.exe` so end-user machines do not need a Swift toolchain installed, and packages the staged `<App>-windows-x86_64/` directory into a `.zip` archive.
-- **Authenticode signing**: Pass `--sign <cert-subject-or-thumbprint>` to sign `HelloSerena.exe` via `signtool.exe`.
+- **Swift runtime DLLs and COFF import audit**: On Windows hosts, copies Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` next to `HelloSerena.exe`, audits imports via `llvm-readobj --coff-imports` (or `dumpbin /dependents`) through `DynamicDependencyAudit`, and packages `<App>-windows-<arch>/` into a `.zip` archive.
+- **RFC 3161 timestamped Authenticode signing**: Pass `--sign <cert-subject>` (and optional `--timestamp-url <url>`, defaulting to `http://timestamp.digicert.com`) to sign via `signtool.exe sign /fd SHA256 /tr <url> /td SHA256 /n <cert>` and verify with `signtool.exe verify /pa`.
 
 ## Runtime environment variables and troubleshooting
 
@@ -694,9 +744,9 @@ Presence of `com.apple.quarantine` confirms Gatekeeper is blocking an unnotarize
 
 - For server or non-desktop targets that do not need windowing or `wgpu-native`, declare `traits: []` on the `serena` dependency so SwiftPM skips desktop binary downloads completely.
 
-## Third-party static library and font licensing
+## Third-party static library, font, and icon licensing
 
-Every prebuilt static library and embedded font shipped with Serena uses a permissive license compatible with static linking in both commercial and open-source standalone executables. None of the bundled components carry GPL or LGPL relinking requirements.
+Every prebuilt static library, embedded font, and vector symbol pack shipped with Serena uses a permissive license compatible with static linking in both commercial and open-source standalone executables. None of the bundled components carry GPL or LGPL relinking requirements.
 
 | Component | Version | License | Upstream repository | Source in Serena |
 | --- | --- | --- | --- | --- |
@@ -705,13 +755,14 @@ Every prebuilt static library and embedded font shipped with Serena uses a permi
 | `accesskit-c` | `0.23.2` | Apache-2.0 OR MIT | `https://github.com/AccessKit/accesskit-c` | `swift-cloud/serena-deps` (`BundledAccessKit`) |
 | Inter | `v4.1` | SIL OFL 1.1 | `https://github.com/rsms/inter` | `CSerenaFonts` (C23 `#embed`) |
 | JetBrains Mono | `v2.304` | SIL OFL 1.1 | `https://github.com/JetBrains/JetBrainsMono` | `CSerenaFonts` (C23 `#embed`) |
+| Lucide | `1.89.0` | ISC (Feather-derived icons MIT) | `https://github.com/lucide-icons/lucide` | `SerenaStarterSymbolPack` (`docs/licenses/LUCIDE-LICENSE.txt`) |
 
 ### Ready-to-include attribution notice
 
-Include the following notice (together with the full SIL Open Font License 1.1 text from `Sources/CSerenaFonts/fonts/Inter-LICENSE.txt` and `Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt`, as required by OFL Condition 2) in your application's `THIRD_PARTY_LICENSES.txt` or About screen:
+Include the following notice (together with the full SIL Open Font License 1.1 text from `Sources/CSerenaFonts/fonts/Inter-LICENSE.txt` and `Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt`, as required by OFL Condition 2, and the verbatim Lucide ISC/MIT notice from `docs/licenses/LUCIDE-LICENSE.txt`) in your application's `THIRD_PARTY_LICENSES.txt` or About screen:
 
 ```text
-Third-Party Software and Font Notices
+Third-Party Software, Font, and Icon Notices
 
 This application embeds or statically links the following open-source components:
 
@@ -734,4 +785,9 @@ This application embeds or statically links the following open-source components
 5. JetBrains Mono Font Software (v2.304)
    Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
    Licensed under the SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL).
+
+6. Lucide Icons (1.89.0)
+   Copyright (c) 2026 Lucide Icons and Contributors (https://github.com/lucide-icons/lucide)
+   Licensed under the ISC License (portions derived from Feather Icons, Copyright (c) 2013-present
+   Cole Bemis, licensed under the MIT License). Verbatim notice: docs/licenses/LUCIDE-LICENSE.txt.
 ```

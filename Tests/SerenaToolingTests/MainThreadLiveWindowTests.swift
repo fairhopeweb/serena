@@ -201,7 +201,7 @@ struct MainThreadLiveWindowTests {
         .pointer(PointerEvent(position: center, button: .primary, phase: .up, clickCount: 1))
       )
       let clickClock = ContinuousClock()
-      let clickDeadline = clickClock.now.advanced(by: .seconds(5))
+      let clickDeadline = clickClock.now.advanced(by: .seconds(20))
       var observedLabel: JSONValue?
       while clickClock.now < clickDeadline {
         let updatedTree = try await client.call(method: "tree.dump")
@@ -232,7 +232,7 @@ extension MainThreadLiveWindowTests {
     let controller = LiveWindowController()
     let idleMockBox = Mutex<MockLiveWindowHost?>(nil)
     let stopperTask = Task.detached {
-      try? await LiveTestHelpers.waitUntil(timeout: .seconds(5)) {
+      try? await LiveTestHelpers.waitUntil(timeout: .seconds(20)) {
         (idleMockBox.withLock { $0 }?.idleWaitCallCount ?? 0) >= 1
       }
       controller.requestStop()

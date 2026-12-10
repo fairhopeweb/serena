@@ -9,6 +9,12 @@ private import _NIOFileSystem
   internal import Foundation
 #endif
 
+/// Filesystem watch backend used by `serena dev` and `DevRunner`.
+public enum DevWatchMode: String, Sendable, Equatable, CaseIterable {
+  case native
+  case poll
+}
+
 /// `ArgumentParser` option group for `serena dev`.
 public struct DevCLIOptions: ParsableArguments, Sendable {
   @Option(
@@ -55,9 +61,18 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
   public var inspectorTCPPort: String?
 
   @Option(
+    name: .customLong("watch-mode"),
+    help: ArgumentHelp(
+      "Watch backend: 'native' (OS kernel watcher, default) or 'poll'.",
+      valueName: "mode"
+    )
+  )
+  public var watchMode: String?
+
+  @Option(
     name: .customLong("poll-ms"),
     help: ArgumentHelp(
-      "Source scan interval in ms, clamped 50...5000 (default: 250).",
+      "Source scan interval in ms for poll/fallback mode, clamped 50...5000 (default: 250).",
       valueName: "ms"
     )
   )
@@ -130,6 +145,17 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       resolvedTCPHost = nil
       resolvedTCPPort = nil
     }
+    let resolvedWatchMode: DevWatchMode
+    if let rawMode = try Self.nonEmpty(watchMode, flag: "--watch-mode") {
+      guard let parsed = DevWatchMode(rawValue: rawMode.lowercased()) else {
+        throw .invalidConfiguration(
+          "Invalid --watch-mode '\(rawMode)'; expected 'native' or 'poll'"
+        )
+      }
+      resolvedWatchMode = parsed
+    } else {
+      resolvedWatchMode = .native
+    }
     let resolvedPoll: Int
     if let rawPoll = try Self.nonEmpty(pollIntervalMs, flag: "--poll-ms") {
       guard let parsed = Int(rawPoll) else {
@@ -149,6 +175,7 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       inspectorSocketPath: resolvedSocket,
       inspectorTCPHost: resolvedTCPHost,
       inspectorTCPPort: resolvedTCPPort,
+      watchMode: resolvedWatchMode,
       pollIntervalMs: resolvedPoll,
       traits: resolvedTraits,
       disableDefaultTraits: disableDefaultTraits,
@@ -186,6 +213,7 @@ public struct DevOptions: Sendable, Equatable {
   public var inspectorSocketPath: String
   public var inspectorTCPHost: String?
   public var inspectorTCPPort: Int?
+  public var watchMode: DevWatchMode
   public var pollIntervalMs: Int
   public var traits: [String]
   public var disableDefaultTraits: Bool
@@ -202,6 +230,7 @@ public struct DevOptions: Sendable, Equatable {
     inspectorSocketPath: String? = nil,
     inspectorTCPHost: String? = nil,
     inspectorTCPPort: Int? = nil,
+    watchMode: DevWatchMode = .native,
     pollIntervalMs: Int = defaultPollIntervalMs,
     traits: [String] = [],
     disableDefaultTraits: Bool = false,
@@ -218,6 +247,7 @@ public struct DevOptions: Sendable, Equatable {
       inspectorSocketPath ?? Self.defaultInspectorSocketPath(forPackagePath: packagePath)
     self.inspectorTCPHost = inspectorTCPHost
     self.inspectorTCPPort = inspectorTCPPort
+    self.watchMode = watchMode
     self.pollIntervalMs = Self.clampPollInterval(pollIntervalMs)
     self.traits = traits
     self.disableDefaultTraits = disableDefaultTraits
@@ -368,7 +398,7 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
     var tokenChanged = false
     var changedSwiftFiles: [String] = []
     for path in allPaths.sorted() {
-      guard previous.entries[path] != current.entries[path] else {
+      guard !Self.statsMatch(previous.entries[path], current.entries[path]) else {
         continue
       }
       let lowered = path.lowercased()
@@ -379,6 +409,20 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
       }
     }
     return SourceChangeSet(tokenFileChanged: tokenChanged, swiftFilesChanged: changedSwiftFiles)
+  }
+
+  private static func statsMatch(_ lhs: POSIXFileStat?, _ rhs: POSIXFileStat?) -> Bool {
+    switch (lhs, rhs) {
+    case (let a?, let b?):
+      return a.size == b.size
+        && a.modificationTime.isFinite
+        && b.modificationTime.isFinite
+        && abs(a.modificationTime - b.modificationTime) <= 1e-6
+    case (nil, nil):
+      return true
+    default:
+      return false
+    }
   }
 
   private static func resolveRootPath(_ root: String, baseDirectory: String) -> String {
@@ -490,40 +534,5 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
         into: &entries
       )
     }
-  }
-}
-
-extension AppPackager {
-  /// Detects the sole executable product in `packagePath` via `swift package dump-package`.
-  public static func detectSingleExecutableProduct(
-    in packagePath: String
-  ) async throws(PackageError) -> String {
-    let dump = try await PackageCommandRunner.run(
-      "swift",
-      arguments: ["package", "--package-path", packagePath, "dump-package"]
-    )
-    let executables = try Self.parseExecutableProducts(fromDumpPackageJSON: dump.stdout)
-    if executables.isEmpty {
-      throw .noExecutableProduct(packagePath: packagePath)
-    }
-    if executables.count > 1 {
-      throw .ambiguousExecutableProducts(products: executables)
-    }
-    let detected = executables[0]
-    try PackageOptions.validateSafeName(detected, field: "product name")
-    return detected
-  }
-}
-
-extension PackageFileSystem {
-  /// Returns high-resolution modification time and byte size for `path`, or `nil` if unavailable.
-  internal static func fileModificationSnapshot(at path: String) -> POSIXFileStat? {
-    POSIXFileIO.fileStat(at: path)
-  }
-
-  /// Removes a stale Unix domain socket file at `path` without touching regular files or dirs.
-  internal static func removeSocketIfPresent(at path: String) {
-    guard POSIXFileIO.isValidPath(path) else { return }
-    POSIXSocketSupport.unlinkIfSocket(path: path)
   }
 }

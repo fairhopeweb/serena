@@ -270,7 +270,7 @@ public struct LineLexState: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Nesting depth for nested block comments (`/* */`, `{- -}`, `(* *)`, `#= =#`), raw-string
   /// `#` delimiter count (Rust), or `=` count (Lua long brackets).
   public var nestingDepth: UInt16
-  /// Opening delimiter byte (`"`, `'`, `` ` ``, `[`, `~`, etc.) for multiline strings/fences.
+  /// Opening delimiter byte (`"`, `'`, backtick, `[`, `~`, etc.) for multiline strings/fences.
   public var delimiter: UInt8
   /// Compact `CodeLanguage` tag for embedded Markdown fenced code blocks.
   public var subLanguageTag: UInt8

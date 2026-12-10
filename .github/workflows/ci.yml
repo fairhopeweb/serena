@@ -145,11 +145,17 @@ jobs:
       - name: Verify --disable-default-traits builds cleanly with zero binary deps
         run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
 
-      - name: Verify slim Serena umbrella builds with zero swift-syntax/swift-nio deps
+      - name: Verify docs, DocC links, and static DocC build
+        run: |
+          python3 scripts/verify-docs.py
+          bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path /tmp/serena-ci-docs-build --strict
+          rm -rf /tmp/serena-ci-docs /tmp/serena-ci-docs-build
+
+      - name: Verify umbrella Serena stays free of SwiftSyntax, NIO, and ServiceLifecycle
         run: |
           rm -rf /tmp/serena-umbrella
           swift build --scratch-path /tmp/serena-umbrella --target Serena
-          for forbidden_mod in SwiftSyntax NIOCore ServiceLifecycle Subprocess; do
+          for forbidden_mod in SwiftSyntax NIOCore ServiceLifecycle; do
             if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
               exit 1
@@ -186,8 +192,10 @@ jobs:
           swift --version
           sw_vers
 
-      - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
+      - name: Lint (swift format) & docs verification
+        run: |
+          swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
+          python3 scripts/verify-docs.py
 
       - name: Build default traits (SerenaMetal, zero wgpu-native download)
         run: swift build

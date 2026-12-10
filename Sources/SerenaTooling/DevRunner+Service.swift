@@ -272,6 +272,168 @@ extension DevRunner {
     #endif
     }
   }
+
+  /// Watches `roots` using either `NativeFileWatcher` (`.native`) or timed scanning (`.poll`),
+  /// classifying `tokens.json` updates in place and returning the snapshot on `.swift` edits.
+  internal static func waitForSwiftEdit(
+    roots: [String],
+    baseDirectory: String,
+    watchMode: DevWatchMode = .native,
+    pollIntervalMs: Int = DevOptions.defaultPollIntervalMs,
+    debounceMs: Int = NativeFileWatcher.defaultDebounceMs,
+    baseline: SourceTreeSnapshot,
+    onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)? = nil
+  ) async -> SourceTreeSnapshot? {
+    switch watchMode {
+    case .native:
+      return await Self.waitForSwiftEditNative(
+        roots: roots,
+        baseDirectory: baseDirectory,
+        pollIntervalMs: pollIntervalMs,
+        debounceMs: debounceMs,
+        baseline: baseline,
+        onTokensChanged: onTokensChanged
+      )
+    case .poll:
+      return await Self.waitForSwiftEditPolling(
+        roots: roots,
+        baseDirectory: baseDirectory,
+        pollIntervalMs: pollIntervalMs,
+        baseline: baseline,
+        onTokensChanged: onTokensChanged
+      )
+    }
+  }
+
+  private static func waitForSwiftEditNative(
+    roots: [String],
+    baseDirectory: String,
+    pollIntervalMs: Int,
+    debounceMs: Int,
+    baseline: SourceTreeSnapshot,
+    onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)?
+  ) async -> SourceTreeSnapshot? {
+    var current = baseline
+    let watcher = NativeFileWatcher(
+      roots: roots,
+      baseDirectory: baseDirectory,
+      debounceMs: debounceMs,
+      fallbackPollIntervalMs: pollIntervalMs
+    )
+    defer { watcher.stop() }
+
+    if let immediate = await Self.scanAndClassifyChanges(
+      roots: roots,
+      baseDirectory: baseDirectory,
+      current: &current,
+      onTokensChanged: onTokensChanged
+    ) {
+      return immediate
+    }
+
+    return await withTaskCancellationHandler {
+      for await _ in watcher.events {
+        if Task.isCancelled { return nil }
+        if let updated = await Self.scanAndClassifyChanges(
+          roots: roots,
+          baseDirectory: baseDirectory,
+          current: &current,
+          onTokensChanged: onTokensChanged
+        ) {
+          return updated
+        }
+      }
+      return nil
+    } onCancel: {
+      watcher.requestStop()
+    }
+  }
+
+  private static func waitForSwiftEditPolling(
+    roots: [String],
+    baseDirectory: String,
+    pollIntervalMs: Int,
+    baseline: SourceTreeSnapshot,
+    onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)?
+  ) async -> SourceTreeSnapshot? {
+    var current = baseline
+    while !Task.isCancelled {
+      do {
+        try await Task.sleep(for: .milliseconds(pollIntervalMs))
+      } catch {
+        return nil
+      }
+      if let updated = await Self.scanAndClassifyChanges(
+        roots: roots,
+        baseDirectory: baseDirectory,
+        current: &current,
+        onTokensChanged: onTokensChanged
+      ) {
+        return updated
+      }
+    }
+    return nil
+  }
+
+  private static func scanAndClassifyChanges(
+    roots: [String],
+    baseDirectory: String,
+    current: inout SourceTreeSnapshot,
+    onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)?
+  ) async -> SourceTreeSnapshot? {
+    guard !Task.isCancelled else { return nil }
+    let scanned = await SourceTreeSnapshot.captureAsync(roots: roots, baseDirectory: baseDirectory)
+    guard !Task.isCancelled else { return nil }
+    let delta = SourceTreeSnapshot.diff(from: current, to: scanned)
+    if delta.requiresRebuild {
+      Logger.current.info(
+        "Detected Swift file edits; restarting",
+        metadata: ["changed_files": "\(delta.swiftFilesChanged.count)"]
+      )
+      return scanned
+    }
+    if delta.tokenFileChanged {
+      current = scanned
+      onTokensChanged?(scanned)
+      Logger.current.info("Theme tokens updated; hot-reloading in place")
+    }
+    return nil
+  }
+}
+
+extension AppPackager {
+  /// Detects the sole executable product in `packagePath` via `swift package dump-package`.
+  public static func detectSingleExecutableProduct(
+    in packagePath: String
+  ) async throws(PackageError) -> String {
+    let dump = try await PackageCommandRunner.run(
+      "swift",
+      arguments: ["package", "--package-path", packagePath, "dump-package"]
+    )
+    let executables = try Self.parseExecutableProducts(fromDumpPackageJSON: dump.stdout)
+    if executables.isEmpty {
+      throw .noExecutableProduct(packagePath: packagePath)
+    }
+    if executables.count > 1 {
+      throw .ambiguousExecutableProducts(products: executables)
+    }
+    let detected = executables[0]
+    try PackageOptions.validateSafeName(detected, field: "product name")
+    return detected
+  }
+}
+
+extension PackageFileSystem {
+  /// Returns high-resolution modification time and byte size for `path`, or `nil` if unavailable.
+  internal static func fileModificationSnapshot(at path: String) -> POSIXFileStat? {
+    POSIXFileIO.fileStat(at: path)
+  }
+
+  /// Removes a stale Unix domain socket file at `path` without touching regular files or dirs.
+  internal static func removeSocketIfPresent(at path: String) {
+    guard POSIXFileIO.isValidPath(path) else { return }
+    POSIXSocketSupport.unlinkIfSocket(path: path)
+  }
 }
 
 /// `ServiceLifecycle.Service` driving the `serena dev` incremental build, launch, and hot-reload

@@ -51,6 +51,11 @@ public struct DevRunner: Sendable {
     ]
     if options.once {
       steps.append("Run single launch cycle (--once) and propagate child exit code")
+    } else if options.watchMode == .native {
+      steps.append(
+        "Watch [\(watchList)] via native OS watcher (fallback poll \(options.pollIntervalMs)ms; "
+          + "live JSON tokens hot-reload in place; .swift edits rebuild and restart via SIGTERM)"
+      )
     } else {
       steps.append(
         "Watch [\(watchList)] every \(options.pollIntervalMs)ms "
@@ -294,6 +299,7 @@ extension DevRunner {
         inspectorTCPHost: options.inspectorTCPHost,
         inspectorTCPPort: options.inspectorTCPPort,
         watchRoots: watchRoots,
+        watchMode: options.watchMode,
         pollIntervalMs: options.pollIntervalMs,
         baseline: snapshot
       )
@@ -366,6 +372,7 @@ extension DevRunner {
           let updated = await Self.waitForSwiftEdit(
             roots: watchRoots,
             baseDirectory: options.packagePath,
+            watchMode: options.watchMode,
             pollIntervalMs: options.pollIntervalMs,
             baseline: snapshot
           )
@@ -388,6 +395,7 @@ extension DevRunner {
     inspectorTCPHost: String?,
     inspectorTCPPort: Int?,
     watchRoots: [String],
+    watchMode: DevWatchMode,
     pollIntervalMs: Int,
     baseline: SourceTreeSnapshot
   ) async throws(PackageError) -> CycleOutcome {
@@ -410,6 +418,7 @@ extension DevRunner {
           execution: execution,
           watchRoots: watchRoots,
           baseDirectory: workingDirectory,
+          watchMode: watchMode,
           pollIntervalMs: pollIntervalMs,
           baseline: baseline
         )
@@ -437,6 +446,7 @@ extension DevRunner {
     execution: Execution<NoInput, SequenceOutput, SequenceOutput>,
     watchRoots: [String],
     baseDirectory: String,
+    watchMode: DevWatchMode,
     pollIntervalMs: Int,
     baseline: SourceTreeSnapshot
   ) async -> MonitorEvent {
@@ -454,6 +464,7 @@ extension DevRunner {
             let next = await Self.waitForSwiftEdit(
               roots: watchRoots,
               baseDirectory: baseDirectory,
+              watchMode: watchMode,
               pollIntervalMs: pollIntervalMs,
               baseline: baseline
             )
@@ -501,38 +512,5 @@ extension DevRunner {
         } catch {}
       }
     }
-  }
-
-  private static func waitForSwiftEdit(
-    roots: [String],
-    baseDirectory: String,
-    pollIntervalMs: Int,
-    baseline: SourceTreeSnapshot
-  ) async -> SourceTreeSnapshot? {
-    var current = baseline
-    while !Task.isCancelled {
-      do {
-        try await Task.sleep(for: .milliseconds(pollIntervalMs))
-      } catch {
-        return nil
-      }
-      let scanned = await SourceTreeSnapshot.captureAsync(
-        roots: roots,
-        baseDirectory: baseDirectory
-      )
-      let delta = SourceTreeSnapshot.diff(from: current, to: scanned)
-      if delta.requiresRebuild {
-        Logger.current.info(
-          "Detected Swift file edits; restarting",
-          metadata: ["changed_files": "\(delta.swiftFilesChanged.count)"]
-        )
-        return scanned
-      }
-      if delta.tokenFileChanged {
-        current = scanned
-        Logger.current.info("Theme tokens updated; hot-reloading in place")
-      }
-    }
-    return nil
   }
 }

@@ -129,7 +129,7 @@ Reproduce locally:
 | **Presentations & Interaction** | Auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, tokenized `.searchable(text:tokens:)`, `.toolbar`, composable `Gesture` (`Tap`, `LongPress`, `Drag`, `Magnify`, `Rotate`), `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, trackpad & pointer `.swipeActions` |
 | **Graphics, Text, & Motion** | 128-byte SDF uber-shader + 256-byte `GPUEffectPayload` across `SerenaMetal` (MSL + persistent `MTLBinaryArchive` + HDR/EDR `.rgba16Float`), `wgpu-native` (Vulkan/D3D12), and `SerenaRef` (`blamePixel` CPU oracle), physical `LiquidGlass` (Snell refraction, Fresnel rim, Cauchy dispersion, pointer specular, `GlassEffectContainer` `smin` smooth-union), `MeshGradient`, `.glowEffect`/`.pulseEffect`/`.shimmerEffect`/`.grainEffect`, custom `.shaderEffect`/`.layerEffect`, multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, Bézier `Path` + `Canvas`, `AsyncImage` (PNG/APNG, baseline & progressive JPEG, lossless & lossy VP8 WebP, animated GIF, SVG, ICC/Display P3 gamut), 120 Hz `DisplayLinkPacer` & `TimelineView`, zero-commit `Live<T>`/`LiveUniforms`/`LiveBars`/`LiveWaveformView`, pure-Swift `.ttf`/`.otf`/`.ttc`/`.otc` + variable fonts + OpenType `GSUB`/`GPOS`/Arabic shaping + CoreGraphics-matched `FontSmoothingMode` + color emoji + `SystemFontCatalog`, optical-weight vector symbols + Lucide starter pack + monochrome SMIL `AnimatedSymbolView`, full-channel `MotionScene` (`withAnimation` completions, `PhaseAnimator`, `KeyframeAnimator`, `VelocityTracker`, per-digit `.contentTransition(.numericText())`) |
 | **OS Shell, Media, i18n, & Kit** | Native file open/save/folder dialogs (`.fileImporter`/`.fileExporter`), native menu bar & OS context menus (`.commands`/`CommandMenu`), file/text drag-out, actionable OS notifications, Keychain (`SecureCredentialStore`), OS spellcheck, zeroized `SecretString`, zero-alloc CLDR `SerenaI18n` (`@Environment(\.i18n)`), `SerenaMedia` (WAV/AIFF, `AVFoundation` C leaf, 16-band FFT -> `LiveBars`, `MediaPlayer`, `AudioRecorder`, `VideoPlayerView`), streaming 10-diagram `SerenaMermaid` in `MarkdownView`, 56-language incremental `CodeView`, `SplitDiffView`, `DatePicker`, `TimeField`, `ColorPicker`, `Combobox`, `NumberField`, `RangeSlider`, `ShortcutRecorder`, `Charts`, `ZoomPanView`, `DockWorkspace`, `VirtualizedTable`, `TreeView`, `Tabs`, `SplitPane`, `Accordion`, `ToastStack`, portable `MobileHostAdapter` (`iOS`/`Android`) & `WebHostAdapter` (`Wasm32`) |
-| **Tooling, Diagnostics, & MCP** | `serena init`, `serena dev` (hot reload), `serena package` (macOS `.app`/`.dmg` + `.icns`/`codesign`, Linux `.tar.gz`/`.AppImage`, Windows `portable-win`), `serena mcp` (stdio Model Context Protocol server), `ToolingApp`, `HeadlessSession`, `SerenaInspector` UDS/TCP JSON-RPC, visual `KnobsHUDOverlay` (`⌃⌥⌘K`), `ProductionDiagnosticsRecorder` & `PerfHUDOverlay` |
+| **Tooling, Diagnostics, & MCP** | `serena init` (5 archetypes + `--slim`, `serena.json`, `.mcp.json`, `AGENTS.md`, starter `Swift Testing` suite), `serena dev` (`< 50 ms` native `kqueue`/`inotify`/`FindFirstChangeNotificationW` watcher + hot tokens), `serena package` (12 formats: macOS `.app`/`.dmg`/`.pkg`/MAS/Sparkle, Linux pure-Swift `.deb`/`.rpm`/Flatpak/AppStream/`.tar.gz`/`.AppImage`, Windows pure-Swift `.ico`/`.rc`/`.msix`/Inno/NSIS/`portable-win`), `serena mcp` (multimodal `type: "image"` MCP v2 with 23 annotated tools, `resources/*`, `prompts/*`, `.serena/dev-session.json` auto-discovery, backoff reconnect), `llms.txt`, `.agents/skills/serena/SKILL.md`, `ToolingApp`, `HeadlessSession`, `SerenaInspector` UDS/TCP JSON-RPC, visual `KnobsHUDOverlay` (`⌃⌥⌘K`), `ProductionDiagnosticsRecorder` & `PerfHUDOverlay` |
 
 ---
 
@@ -209,22 +209,22 @@ swift build --disable-default-traits --target SerenaUI
 
 | Platform | Default GPU Backend | Windowing & A11y | Packaging Output |
 | --- | --- | --- | --- |
-| **macOS (arm64 / x86_64)** | `SerenaMetal` (native Swift Metal) | Bundled static `SDL3` + `accesskit-c` | Signed `.app` / `.dmg` with Retina `.icns` |
-| **Linux (x86_64 / arm64)** | `BundledWGPU` (`wgpu-native` Vulkan) | Bundled static `SDL3` (Wayland/X11) + `accesskit-c` | Portable `.tar.gz` / `AppDir` / `.AppImage` |
-| **Windows (x86_64 / arm64)** | `BundledWGPU` (`wgpu-native` D3D12/Vulkan) | Bundled static `SDL3` (Win32) + `accesskit-c` | PerMonitorV2 `portable-win` bundle |
+| **macOS (arm64 / x86_64)** | `SerenaMetal` (native Swift Metal) | Bundled static `SDL3` + `accesskit-c` | Signed `.app` / `.dmg` / `.pkg` / MAS with Retina `.icns` |
+| **Linux (x86_64 / arm64)** | `BundledWGPU` (`wgpu-native` Vulkan) | Bundled static `SDL3` (Wayland/X11) + `accesskit-c` | Pure-Swift `.deb` / `.rpm` / Flatpak / `.tar.gz` / `.AppImage` |
+| **Windows (x86_64; arm64 packaging)** | `BundledWGPU` (`wgpu-native` D3D12/Vulkan) | Bundled static `SDL3` (Win32) + `accesskit-c` | Pure-Swift `.ico` / `portable-win` / `.msix` / Inno & NSIS installers |
 | **Headless / Pure Swift** | `SerenaRef` CPU SDF rasterizer (`traits: []`) | `HeadlessHost` | Zero binary artifacts downloaded |
 
 ---
 
 ## Architecture & Documentation
 
+- **[`llms.txt`](llms.txt)** & **[`llms-full.txt`](llms-full.txt)** — Token-efficient documentation maps for coding agents, paired with the installable **[`.agents/skills/serena/SKILL.md`](.agents/skills/serena/SKILL.md)** skill.
 - **[`ARCHITECTURE.md`](ARCHITECTURE.md)** — Module dependency graph, C-ABI leaf boundaries, three-lane threading model, and strict safety invariants.
-- **[`Sources/Serena/Serena.docc/GettingStarted.md`](Sources/Serena/Serena.docc/GettingStarted.md)** — Tutorial covering `import Serena` `@main App`, `ToolingApp`, and live inspection.
-- **[`Sources/Serena/Serena.docc/PrimitivesAndLists.md`](Sources/Serena/Serena.docc/PrimitivesAndLists.md)** — Complete UI primitives, state, navigation, gestures, and `SerenaKit` reference.
-- **[`Sources/Serena/Serena.docc/TypographyAndSymbols.md`](Sources/Serena/Serena.docc/TypographyAndSymbols.md)** — Pure-Swift OpenType/variable fonts, color emoji, lazy system font discovery, optical-weight vector symbols, and `SymbolPack` guide.
-- **[`docs/building-and-packaging.md`](docs/building-and-packaging.md)** — SwiftPM traits, cross-platform compilation, and standalone app distribution (`swift package serena`).
+- **[`Sources/Serena/Serena.docc/GettingStarted.md`](Sources/Serena/Serena.docc/GettingStarted.md)** & **[`ComingFromSwiftUI.md`](Sources/Serena/Serena.docc/ComingFromSwiftUI.md)** — Onboarding tutorial, `@main App` vs. `ToolingApp`, and SwiftUI parity cheat sheet.
+- **[`Sources/Serena/Serena.docc/Serena.md`](Sources/Serena/Serena.docc/Serena.md)** — Combined DocC documentation catalog curating all 15 guides (`LayoutAndStyling`, `StateAndConcurrency`, `AnimationsAndGestures`, `GraphicsMaterialsAndEffects`, `TestingAndVerification`, `AssetsFontsAndSymbols`, `TroubleshootingAndPerformance`, `PrimitivesAndLists`, `TypographyAndSymbols`, `MetalAndGPUBackends`, `AgentInspectionAndMCP`, `PackagingAndDistribution`).
+- **[`docs/building-and-packaging.md`](docs/building-and-packaging.md)** — SwiftPM traits, `serena.json` app manifest, cross-platform compilation, and standalone app distribution (`swift package serena`).
 - **[`research/13-cross-framework-benchmark-plan.md`](research/13-cross-framework-benchmark-plan.md)** — Serena vs. Rune vs. SwiftUI benchmark methodology, raw data, and analysis.
-- **[`research/README.md`](research/README.md)** — All 18 architecture specifications and empirical verification spikes.
+- **[`research/README.md`](research/README.md)** — All 21 architecture specifications and empirical verification spikes.
 - **[`CHANGELOG.md`](CHANGELOG.md)** — Release history and recent additions.
 - **[`AGENTS.md`](AGENTS.md)** — Engineering invariants and agent orchestration workflow.
 

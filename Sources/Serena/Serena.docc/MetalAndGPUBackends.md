@@ -4,7 +4,7 @@ Execute 128-byte SDF draw batches across native Apple Metal (`SerenaMetal`), Web
 
 ## Backend selection
 
-`SerenaGPU` routes every `RenderBackend` submission through `SerenaGPUBackend`, selecting a backend from `GPUBackendPreference` (configured via `SERENA_GPU_BACKEND`) and `GPUExecutionMode`:
+`SerenaGPU` routes every ``RenderBackend`` submission through ``SerenaGPUBackend``, selecting a backend from `GPUBackendPreference` (configured via `SERENA_GPU_BACKEND`) and `GPUExecutionMode`:
 
 | `SERENA_GPU_BACKEND` value | Selected backend | Behavior |
 | --- | --- | --- |
@@ -31,30 +31,27 @@ SERENA_GPU_BACKEND=ref swift run serena-showcase --snap /tmp/ref.png --settle
 
 On macOS 27.0+ and iOS 27.0+, the `SerenaMetal` trait is enabled by default while `BundledWGPU` is disabled, reducing default macOS `serena-wgpu-deps` binary downloads to `0 bytes`.
 
-`SerenaMetal` is an internal Apple-platform target enabled by the `SerenaMetal` trait and linked automatically by `SerenaGPU`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) live directly inside `SerenaMetal` behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`, implementing `MetalContext`, `MetalRenderer`, `MetalSurface`, `MetalPipelineCache`, and `MetalResourcePool` in pure Swift without importing `AppKit`, `UIKit`, `CoreGraphics`, `CoreAnimation`, or `ObjectiveC`.
+`SerenaMetal` is an internal Apple-platform target enabled by the `SerenaMetal` trait and linked automatically by `SerenaGPU`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) live directly inside `SerenaMetal` behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`, implementing `MetalContext`, `MetalRenderer`, `MetalSurface`, `MetalPipelineCache`, `MetalBinaryArchiveCache`, and `MetalResourcePool` in pure Swift without importing `AppKit`, `UIKit`, `CoreGraphics`, `CoreAnimation`, or `ObjectiveC`.
 
 Key architectural characteristics of `SerenaMetal`:
 
-- **Unified MSL library with 18 specialized pipelines**: `MetalShaders.unifiedMSLSource` compiles directly on Metal once per `(registryID, sourceHash)` without a WGSL-to-MSL runtime translation step. `MetalPipelineCache` specializes 18 `MTLRenderPipelineState` objects using Metal function constants:
-  - Uber SDF (7): `uber.classic.sourceOver`, `uber.windfoil.sourceOver`, `uber.windfoil.additive`, `uber.lcdDualSource` (when dual-source blending is supported), and pinned fast-path pipelines `uber.pinned.rect`, `uber.pinned.shadow`, and `uber.pinned.glyph`.
-  - Backdrop blur (3): `backdropBlur.down`, `backdropBlur.up`, and `backdropComposite`.
-  - Layer blur (4): `layerBlur.normal`, `layerBlur.additive`, `layerBlur.areaPrefilter`, and `layerBlur.downsample`.
-  - Frame clear and presentation (4): `clearColor`, plus IEC 61966-2-1 `presentBlit` across `rgba8Unorm`, `bgra8Unorm`, and `bgra8UnormSRGB`.
-- **Unified-memory `MTLStorageModeShared` buffers and readback**: `MetalResourcePool` maintains a fenced triple-buffered `MTLStorageModeShared` instance ring (`instanceBufferRing` paired with `inFlightCommands`) and a shared `RGBA8Unorm` readback target. CPU writes go directly into shared GPU memory with zero staging copy, and offscreen PNG captures read back directly from unified memory after a single command buffer completes.
-- **Linear targets and live `CAMetalLayer` presentation**: Main and isolated layer targets render in linear `RGBA16Float`, glyph atlases use `R8Unorm`, image pages use `RGBA8Unorm_sRGB`, and Windfoil outlines pack into `RGBA32Uint`. `MetalSurface` binds directly to the window's `CAMetalLayer` with tear-free resize handling (`METAL_VIEW_RESIZED`) and `fifo`, `mailbox`, or `immediate` present modes (`MetalPresentMode`).
-- **Differential parity against `SerenaRef`**: Hardware differential tests verify `maxChannelDelta <= 1` across SDF shapes, glyphs, Windfoil outlines, LCD text, images, `.clipFade`, isolated layers, and blur (threshold `<= 2` for blur, measured `1`).
+- **Unified MSL library, persistent `MTLBinaryArchive`, and `.metallib` precompilation**: `MetalShaders.unifiedMSLSource` compiles directly on Metal once per `(device.name, osVersion, mslHash)` without WGSL-to-MSL runtime translation. `MetalBinaryArchiveCache` persists compiled pipeline states on disk via `MTLBinaryArchive` so subsequent cold launches avoid shader recompilation, and `scripts/compile-metallib.sh` can precompile `.metallib` archives for zero runtime MSL compilation.
+- **18 specialized pipelines**: `MetalPipelineCache` specializes `MTLRenderPipelineState` objects on demand using Metal function constants across uber SDF (`classic.sourceOver`, `windfoil.sourceOver`, `windfoil.additive`, `lcdDualSource`, and pinned `rect`/`shadow`/`glyph` fast paths), backdrop blur (`down`, `up`, `composite`), layer blur (`normal`, `additive`, `areaPrefilter`, `downsample`), and frame clear/present blit (including IEC 61966-2-1 sRGB and Display P3 / HDR presentation).
+- **Unified-memory `MTLStorageModeShared` buffers and readback**: `MetalResourcePool` maintains a fenced triple-buffered `MTLStorageModeShared` instance ring and a shared readback target. CPU writes go directly into shared GPU memory with zero staging copy, and offscreen PNG captures read back directly from unified memory after a single command buffer completes.
+- **Linear targets, Display P3, and HDR/EDR swapchains**: Main and isolated layer targets render in linear `RGBA16Float`, glyph atlases use `R8Unorm`, image pages use `RGBA8Unorm_sRGB` (with ICC and Display P3 gamut conversion in `SerenaImage`), and Windfoil outlines pack into `RGBA32Uint`. `MetalSurface` binds directly to the window's `CAMetalLayer` with transparent swapchains, HDR/EDR headroom metadata, tear-free resize handling, and `fifo`, `mailbox`, or `immediate` present modes.
+- **Differential parity against `SerenaRef`**: Hardware differential tests verify `maxChannelDelta <= 1` across SDF shapes, glyphs, Windfoil outlines, LCD text, images, `.clipFade`, isolated layers, effects, and blur (threshold `<= 2` for blur, measured `1`).
 
 ## WebGPU backend (`wgpu-native`)
 
 On Linux (`x86_64`, `aarch64`) and Windows (`x86_64`), the `BundledWGPU` trait statically links prebuilt `wgpu-native v29.0.1.1` (`CWGPUNativeBin` from `swift-cloud/serena-wgpu-deps`) behind `CWebGPU` and `CSerenaWGPUBridge`.
 
-`SerenaGPU` validates and executes the full WGSL shader suite (`ShadersWGSL`), manages shader specialization through `ShaderVariantMachine`, batches GPU spring evaluation (48-byte and 144-byte records), plans isolated `RGBA16Float` layer passes (`LayerPlanner`) and scissor damage (`DamagePlanner`), uploads through `StagingPool`, presents swapchain frames via `WebGPUSurface`, and samples hardware GPU timing via WebGPU `TimestampQuery` when supported by the adapter.
+`SerenaGPU` validates and executes the full WGSL shader suite, manages shader specialization, plans isolated `RGBA16Float` layer passes and scissor damage, uploads through staging rings, presents swapchain frames via `WebGPUSurface`, and samples hardware GPU timing via WebGPU `TimestampQuery` when supported by the adapter.
 
 On Linux CI without a physical GPU, installing `libvulkan1` and `mesa-vulkan-drivers` runs the full Vulkan WebGPU pipeline on Mesa Lavapipe with `SERENA_REQUIRE_GPU=1` and differential parity `maxChannelDelta <= 2` (`<= 3` for blur).
 
 ## Pure-Swift CPU oracle (`SerenaRef`)
 
-`SerenaRef` implements the exact 128-byte `GPUInstance` uber-SDF math, Windfoil outline evaluation, isolated layer compositing, and dual-filter blur on a 64x32 tiled CPU rasterizer, paired with a pure-Swift `PNGCodec` (`DeflateCodec`) and `PixelDiff` comparator.
+`SerenaRef` implements the exact 128-byte ``GPUInstance`` uber-SDF math, Windfoil outline evaluation, expressive effects, isolated layer compositing, and dual-filter blur on a 64x32 tiled CPU rasterizer (``/SerenaTooling/TiledRasterizer``), paired with pixel provenance inspection (`TiledRasterizer.blamePixel(...)`), a pure-Swift ``/SerenaTooling/PNGCodec``, and ``/SerenaTooling/PixelDiff``.
 
 `SerenaRef` serves two roles: it provides deterministic software rendering on platforms built with `traits: []` (headless servers, Android, Wasm32, or `--disable-default-traits`), and it acts as the bit-accurate ground-truth oracle for hardware Metal and WebGPU differential pixel tests.
 
@@ -73,3 +70,5 @@ Measured via `swift run -c release serena-bench --gpu-profile --samples 30` on a
 | `variable_list_1m_gpu_scroll` p50 (readback) | `0.693 ms` (`0.228 ms`) | `2.029 ms` (`1.655 ms`) | `2.9x` faster |
 | Command buffers per frame | `1.0` | `1.0` | Identical |
 | Default macOS `serena-wgpu-deps` download | `0 bytes` | `21.0 MiB` | `-21.0 MiB` |
+
+See <doc:TroubleshootingAndPerformance> for profiling tools, `AllocationGate`, and driver diagnostics.
