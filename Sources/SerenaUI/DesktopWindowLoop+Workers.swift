@@ -162,11 +162,12 @@ extension DesktopWindowLoop {
       }
     }
 
-    let controls = context.appState.queryShellControls()
+    let controls = context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
+      desiredContentSize: controls.desiredContentSize,
       closeRequested: readiness.isCloseRequested,
       semanticTree: committedTree
     )
@@ -183,7 +184,9 @@ extension DesktopWindowLoop {
     }
     return false
   }
+}
 
+extension DesktopWindowLoop {
   @RenderActor
   private static func runRenderActorWorker(context: DesktopWindowContext) async throws {
     let pipeline = context.appState.renderPipeline
@@ -213,7 +216,6 @@ extension DesktopWindowLoop {
     presentOverride: (@RenderActor () throws -> DesktopPresentRecordOutcome)? = nil
   ) async throws {
     let clock = ContinuousClock()
-    let targetInterval = Duration.milliseconds(Int(Self.offscreenAnimationPaceMilliseconds))
     var pendingTrigger = initialTrigger
     var retryingReconfigure = false
     while !Task.isCancelled && !Self.shouldStopWindow(context) {
@@ -223,7 +225,10 @@ extension DesktopWindowLoop {
       )
       let hasActiveWork =
         pipeline.hasActiveAnimations || context.appState.hasActiveKeyframesSnapshot()
+      let nowSec = context.elapsedSeconds()
+      context.displayLinkPacer.setDemand(hasActiveWork ? .interactive : .none, now: nowSec)
       if !shouldPresentThisPass && !retryingReconfigure && !hasActiveWork {
+        context.displayLinkPacer.pollCoasting(now: nowSec)
         if context.renderChannel.hasPendingWork { continue }
         return
       }
@@ -251,7 +256,12 @@ extension DesktopWindowLoop {
         continue
       }
       if context.renderChannel.hasPendingWork { continue }
-      if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() { return }
+      if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() {
+        context.displayLinkPacer.setDemand(.none, now: context.elapsedSeconds())
+        return
+      }
+      let pacedSeconds = max(context.displayLinkPacer.effectiveFrameIntervalSeconds, 0.001)
+      let targetInterval = Duration.nanoseconds(Int64((pacedSeconds * 1_000_000_000.0).rounded()))
       await Self.paceNextAnimationFrame(
         frameStart: frameStart, targetInterval: targetInterval, clock: clock, context: context
       )
@@ -326,11 +336,12 @@ extension DesktopWindowLoop {
     ws: WindowState,
     context: DesktopWindowContext
   ) throws -> DesktopPresentRecordOutcome {
-    let timestamp = context.elapsedSeconds()
-    let (_, status) = try pipeline.renderAndPresentFrame(at: timestamp, recordTrace: false)
+    let now = context.elapsedSeconds()
+    let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: now)
+    let (_, status) = try pipeline.renderAndPresentFrame(at: scanoutTimestamp, recordTrace: false)
     context.host.present(
       framebuffer: HostFramebuffer(
-        width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+        width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: scanoutTimestamp
       )
     )
     return context.shellControls.recordPresentStatus(

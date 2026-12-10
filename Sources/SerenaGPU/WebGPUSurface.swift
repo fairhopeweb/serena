@@ -1,5 +1,5 @@
 internal import CWebGPU
-public import SerenaRender
+internal import SerenaRender
 
 #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
   internal import SerenaMetal
@@ -54,6 +54,38 @@ public enum SurfacePresentMode: UInt8, BitwiseCopyable, Sendable, Equatable, Has
   case mailbox = 3
 }
 
+/// Portable swapchain alpha compositing mode negotiated with the OS compositor.
+@frozen
+public enum SurfaceCompositeAlphaMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  case auto = 0
+  case opaque = 1
+  case preMultiplied = 2
+  case postMultiplied = 3
+  case inherit = 4
+}
+
+/// Complete swapchain configuration applied when creating or reconfiguring a `GPUSurfaceTarget`.
+@frozen
+public struct SurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var width: Int
+  public var height: Int
+  public var presentMode: SurfacePresentMode
+  public var transparent: Bool
+
+  @inlinable
+  public init(
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode = .fifo,
+    transparent: Bool = false
+  ) {
+    self.width = width
+    self.height = height
+    self.presentMode = presentMode
+    self.transparent = transparent
+  }
+}
+
 /// Result of attempting to render and present one frame onto a live `GPUSurfaceTarget`.
 @frozen
 public enum SurfaceFrameStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -71,6 +103,7 @@ internal final class OwnedWebGPUSurface {
   var configuredFormat: WGPUTextureFormat
   var configuredAlphaMode: WGPUCompositeAlphaMode
   var configuredPresentMode: WGPUPresentMode
+  var transparent: Bool
   var width: Int
   var height: Int
   var isConfigured: Bool
@@ -89,6 +122,7 @@ internal final class OwnedWebGPUSurface {
     self.configuredFormat = WGPUTextureFormat_BGRA8UnormSrgb
     self.configuredAlphaMode = WGPUCompositeAlphaMode_Auto
     self.configuredPresentMode = WGPUPresentMode_Fifo
+    self.transparent = false
     self.width = 0
     self.height = 0
     self.isConfigured = false
@@ -118,10 +152,11 @@ internal final class OwnedWebGPUSurface {
   func configure(
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode
+    presentMode: SurfacePresentMode,
+    transparent: Bool = false
   ) throws(SerenaGPUError) {
     try Self.validateDimensions(width: width, height: height, maxDim: context.maxTextureDimension2D)
-    let chosen = chooseCapabilities(requestedPresentMode: presentMode)
+    let chosen = chooseCapabilities(requestedPresentMode: presentMode, transparent: transparent)
     context.pushValidationScope()
     withExtendedLifetime(context.libraryBox) {
       var config = unsafe WGPUSurfaceConfiguration(
@@ -144,6 +179,7 @@ internal final class OwnedWebGPUSurface {
     self.configuredFormat = chosen.format
     self.configuredAlphaMode = chosen.alphaMode
     self.configuredPresentMode = chosen.presentMode
+    self.transparent = transparent
     self.width = width
     self.height = height
     self.isConfigured = true
@@ -241,9 +277,10 @@ internal final class OwnedWebGPUSurface {
         unsafe context.procs.textureViewRelease(view.opaque)
       }
     }
+    let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
     try renderer.renderToTextureView(
       destinationView: view, destinationFormat: configuredFormat, width: width, height: height,
-      clearColor: clearColor, globals: globals, instances: instances, layerPlan: layerPlan,
+      clearColor: effectiveClear, globals: globals, instances: instances, layerPlan: layerPlan,
       retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw, variant: variant,
       pinnedEnabled: pinnedEnabled
     )
@@ -255,9 +292,109 @@ internal final class OwnedWebGPUSurface {
     }
     return suboptimal ? .suboptimalPresented : .presented
   }
+}
+
+extension OwnedWebGPUSurface {
+  /// Sanitizes `clearColor` for transparent premultiplied swapchains, matching `MetalSurface`.
+  package static func effectiveClearColor(
+    _ clearColor: SIMD4<Float>,
+    transparent: Bool
+  ) -> SIMD4<Float> {
+    let sx = clearColor.x.isFinite ? clearColor.x : 0.0
+    let sy = clearColor.y.isFinite ? clearColor.y : 0.0
+    let sz = clearColor.z.isFinite ? clearColor.z : 0.0
+    let sw = clearColor.w.isFinite ? clearColor.w : 0.0
+    guard transparent else { return SIMD4(sx, sy, sz, sw) }
+    let alpha = min(max(sw, 0.0), 1.0)
+    if alpha <= 0.0 { return .zero }
+    return SIMD4(
+      min(max(sx, 0.0), alpha), min(max(sy, 0.0), alpha), min(max(sz, 0.0), alpha), alpha)
+  }
+
+  /// Pure capability selector choosing format, alpha compositing mode, and present mode.
+  internal static func chooseSurfaceFormatAndMode(
+    formats: [WGPUTextureFormat],
+    alphaModes: [WGPUCompositeAlphaMode],
+    presentModes: [WGPUPresentMode],
+    requestedPresentMode: SurfacePresentMode,
+    transparent: Bool
+  ) -> (
+    format: WGPUTextureFormat,
+    alphaMode: WGPUCompositeAlphaMode,
+    presentMode: WGPUPresentMode
+  ) {
+    var format = WGPUTextureFormat_BGRA8UnormSrgb
+    if !formats.isEmpty {
+      if let srgb = formats.first(where: {
+        $0 == WGPUTextureFormat_BGRA8UnormSrgb || $0 == WGPUTextureFormat_RGBA8UnormSrgb
+      }) {
+        format = srgb
+      } else {
+        format = formats[0]
+      }
+    }
+    let wanted = Self.toWGPUPresentMode(requestedPresentMode)
+    let mode: WGPUPresentMode = presentModes.contains(wanted) ? wanted : WGPUPresentMode_Fifo
+    let alpha = Self.chooseAlphaMode(from: alphaModes, transparent: transparent)
+    return (format, alpha, mode)
+  }
+
+  internal static func chooseAlphaMode(
+    from alphaModes: [WGPUCompositeAlphaMode],
+    transparent: Bool
+  ) -> WGPUCompositeAlphaMode {
+    if transparent {
+      if alphaModes.contains(WGPUCompositeAlphaMode_Premultiplied) {
+        return WGPUCompositeAlphaMode_Premultiplied
+      }
+      if alphaModes.contains(WGPUCompositeAlphaMode_Unpremultiplied) {
+        return WGPUCompositeAlphaMode_Unpremultiplied
+      }
+      return WGPUCompositeAlphaMode_Auto
+    }
+    if alphaModes.contains(WGPUCompositeAlphaMode_Opaque) {
+      return WGPUCompositeAlphaMode_Opaque
+    }
+    return alphaModes.first ?? WGPUCompositeAlphaMode_Auto
+  }
+
+  /// Portable `CWebGPU`-free alpha compositing selection helper used by unit tests and surface
+  /// capability negotiation.
+  package static func choosePortableAlphaMode(
+    from available: [SurfaceCompositeAlphaMode],
+    transparent: Bool
+  ) -> SurfaceCompositeAlphaMode {
+    let wgpuModes = available.map(Self.toWGPUAlphaMode)
+    let selected = chooseAlphaMode(from: wgpuModes, transparent: transparent)
+    return Self.fromWGPUAlphaMode(selected)
+  }
+
+  internal static func toWGPUAlphaMode(_ mode: SurfaceCompositeAlphaMode) -> WGPUCompositeAlphaMode
+  {
+    switch mode {
+    case .auto: return WGPUCompositeAlphaMode_Auto
+    case .opaque: return WGPUCompositeAlphaMode_Opaque
+    case .preMultiplied: return WGPUCompositeAlphaMode_Premultiplied
+    case .postMultiplied: return WGPUCompositeAlphaMode_Unpremultiplied
+    case .inherit: return WGPUCompositeAlphaMode_Inherit
+    }
+  }
+
+  internal static func fromWGPUAlphaMode(
+    _ mode: WGPUCompositeAlphaMode
+  ) -> SurfaceCompositeAlphaMode {
+    switch mode {
+    case WGPUCompositeAlphaMode_Opaque: return .opaque
+    case WGPUCompositeAlphaMode_Premultiplied: return .preMultiplied
+    case WGPUCompositeAlphaMode_Unpremultiplied: return .postMultiplied
+    case WGPUCompositeAlphaMode_Inherit: return .inherit
+    default: return .auto
+    }
+  }
 
   private func chooseCapabilities(
-    requestedPresentMode: SurfacePresentMode
+    requestedPresentMode: SurfacePresentMode,
+    transparent: Bool
   ) -> (
     format: WGPUTextureFormat, alphaMode: WGPUCompositeAlphaMode, presentMode: WGPUPresentMode
   ) {
@@ -272,31 +409,33 @@ internal final class OwnedWebGPUSurface {
         )
       }
       defer { unsafe context.procs.surfaceCapabilitiesFreeMembers(caps) }
-      var format = WGPUTextureFormat_BGRA8UnormSrgb
-      let fmtCount = unsafe caps.formatCount
-      if let fmtPtr = unsafe caps.formats, fmtCount > 0 {
-        let fmts = unsafe UnsafeBufferPointer(start: fmtPtr, count: fmtCount)
-        if let srgb = unsafe fmts.first(where: {
-          $0 == WGPUTextureFormat_BGRA8UnormSrgb || $0 == WGPUTextureFormat_RGBA8UnormSrgb
-        }) {
-          format = srgb
-        } else {
-          format = unsafe fmts[0]
-        }
+      let formats: [WGPUTextureFormat]
+      if let fmtPtr = unsafe caps.formats, unsafe caps.formatCount > 0 {
+        formats = unsafe Array(UnsafeBufferPointer(start: fmtPtr, count: caps.formatCount))
+      } else {
+        formats = []
       }
-      let wanted = Self.toWGPUPresentMode(requestedPresentMode)
-      var mode = WGPUPresentMode_Fifo
-      let modeCount = unsafe caps.presentModeCount
-      if let modePtr = unsafe caps.presentModes, modeCount > 0 {
-        let modes = unsafe UnsafeBufferPointer(start: modePtr, count: modeCount)
-        if unsafe modes.contains(wanted) { mode = wanted }
+      let presentModes: [WGPUPresentMode]
+      if let modePtr = unsafe caps.presentModes, unsafe caps.presentModeCount > 0 {
+        presentModes = unsafe Array(
+          UnsafeBufferPointer(start: modePtr, count: caps.presentModeCount)
+        )
+      } else {
+        presentModes = []
       }
-      var alpha = WGPUCompositeAlphaMode_Auto
-      let alphaCount = unsafe caps.alphaModeCount
-      if let alphaPtr = unsafe caps.alphaModes, alphaCount > 0 {
-        alpha = unsafe alphaPtr[0]
+      let alphaModes: [WGPUCompositeAlphaMode]
+      if let alphaPtr = unsafe caps.alphaModes, unsafe caps.alphaModeCount > 0 {
+        alphaModes = unsafe Array(UnsafeBufferPointer(start: alphaPtr, count: caps.alphaModeCount))
+      } else {
+        alphaModes = []
       }
-      return (format, alpha, mode)
+      return Self.chooseSurfaceFormatAndMode(
+        formats: formats,
+        alphaModes: alphaModes,
+        presentModes: presentModes,
+        requestedPresentMode: requestedPresentMode,
+        transparent: transparent
+      )
     }
   }
 
@@ -396,148 +535,5 @@ internal final class OwnedWebGPUSurface {
       else { return nil }
       return unsafe SurfaceHandle(raw)
     }
-  }
-}
-
-/// Owned, `~Copyable` live swapchain presentation target (`CWebGPU`-free public surface hook for
-/// `SerenaHost`, dispatching seamlessly to either WebGPU or native Apple Metal).
-public struct GPUSurfaceTarget: ~Copyable {
-  internal enum Storage {
-    case webgpu(OwnedWebGPUSurface)
-    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-      case metal(MetalSurface)
-    #endif
-
-    var width: Int {
-      switch self {
-      case .webgpu(let owned):
-        return owned.width
-      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-        case .metal(let surface):
-          return surface.width
-      #endif
-      }
-    }
-
-    var height: Int {
-      switch self {
-      case .webgpu(let owned):
-        return owned.height
-      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-        case .metal(let surface):
-          return surface.height
-      #endif
-      }
-    }
-
-    var isConfigured: Bool {
-      switch self {
-      case .webgpu(let owned):
-        return owned.isConfigured
-      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-        case .metal(let surface):
-          return surface.isConfigured
-      #endif
-      }
-    }
-
-    var needsFreshPresent: Bool {
-      get {
-        switch self {
-        case .webgpu(let owned):
-          return owned.needsFreshPresent
-        #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-          case .metal(let surface):
-            return surface.needsFreshPresent
-        #endif
-        }
-      }
-      nonmutating set {
-        switch self {
-        case .webgpu(let owned):
-          owned.needsFreshPresent = newValue
-        #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-          case .metal(let surface):
-            surface.needsFreshPresent = newValue
-        #endif
-        }
-      }
-    }
-
-    func configure(
-      width: Int,
-      height: Int,
-      presentMode: SurfacePresentMode
-    ) throws(SerenaGPUError) {
-      switch self {
-      case .webgpu(let owned):
-        try owned.configure(width: width, height: height, presentMode: presentMode)
-      #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-        case .metal(let surface):
-          do {
-            try surface.configure(
-              width: width,
-              height: height,
-              presentMode: MetalHardwareRenderer.toMetalPresentMode(presentMode)
-            )
-          } catch {
-            throw MetalHardwareRenderer.translateError(error)
-          }
-      #endif
-      }
-    }
-  }
-
-  internal let storage: Storage
-  package private(set) var presentMode: SurfacePresentMode
-
-  internal init(
-    context: WebGPUContext,
-    descriptor: NativeSurfaceDescriptor,
-    width: Int,
-    height: Int,
-    presentMode: SurfacePresentMode = .fifo
-  ) throws(SerenaGPUError) {
-    let surface = try OwnedWebGPUSurface(context: context, descriptor: descriptor)
-    if width != 0 || height != 0 {
-      try surface.configure(width: width, height: height, presentMode: presentMode)
-    }
-    self.storage = .webgpu(surface)
-    self.presentMode = presentMode
-  }
-
-  #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-    internal init(
-      metalSurface: MetalSurface,
-      presentMode: SurfacePresentMode = .fifo
-    ) {
-      self.storage = .metal(metalSurface)
-      self.presentMode = presentMode
-    }
-  #endif
-
-  public var width: Int { storage.width }
-  public var height: Int { storage.height }
-  public var isConfigured: Bool { storage.isConfigured }
-
-  public mutating func configure(
-    width: Int,
-    height: Int,
-    presentMode: SurfacePresentMode = .fifo
-  ) throws(SerenaGPUError) {
-    try storage.configure(width: width, height: height, presentMode: presentMode)
-    self.presentMode = presentMode
-  }
-
-  public mutating func resize(width: Int, height: Int) throws(SerenaGPUError) {
-    try storage.configure(width: width, height: height, presentMode: presentMode)
-  }
-
-  public mutating func renderAndPresent(
-    using backend: inout SerenaGPUBackend,
-    globals: GlobalsUniform,
-    instances: Span<GPUInstance>
-  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try backend.presentToSurface(storage, globals: globals, instances: instances)
   }
 }

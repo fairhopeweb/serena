@@ -83,13 +83,23 @@ extension DesktopWindowLoop {
     let openWindowAction = OpenWindowAction { request in
       openWindowQueue.enqueue(PendingOpenWindowRequest(from: request))
     }
+    let daemon = DesktopDaemonRuntime(
+      catalog: catalog,
+      activeWakeProxy: activeWakeProxy,
+      options: options,
+      hasCustomWindowFactory: windowFactory != nil
+    )
+    for entry in opened where entry.descriptor.isOverlayPanel {
+      daemon.panelQueue.setVisibility(entry.descriptor.initiallyVisible, for: entry.descriptor.id)
+    }
+    let primaryDriver = opened.first?.host.videoDriverName ?? "daemon"
     return SessionState(
       options: options,
       controller: controller,
       activeWakeProxy: activeWakeProxy,
       statsStore: DesktopSessionStatsStore(
         windowsOpened: opened.count,
-        videoDriver: opened[0].host.videoDriverName
+        videoDriver: primaryDriver
       ),
       channelRegistry: DesktopChannelRegistry(),
       workerErrorBox: DesktopErrorBox(),
@@ -97,6 +107,7 @@ extension DesktopWindowLoop {
       catalogWindows: catalog.windows,
       openWindowQueue: openWindowQueue,
       openWindowAction: openWindowAction,
+      daemon: daemon,
       windowFactory: windowFactory,
       accessKitDriverFactory: accessKitDriverFactory,
       elapsedSeconds: { sessionClock.elapsedSeconds() }
@@ -104,19 +115,33 @@ extension DesktopWindowLoop {
   }
 
   /// Opens a single OS window host on Thread 0 forwarding all declared size, resizability,
-  /// decoration, transparency, and titlebar chrome constraints from `descriptor`.
+  /// decoration, transparency, overlay panel, and titlebar chrome constraints from `descriptor`.
   internal static func openHostForDescriptor(
     _ descriptor: WindowSceneDescriptor,
     options: DesktopLaunchOptions,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
   ) throws -> any LiveWindowHost {
-    let windowConfig = descriptor.makeWindowConfig(visible: options.visible)
+    let effectiveVisible = options.visible && descriptor.initiallyVisible
+    let windowConfig = descriptor.makeWindowConfig(visible: effectiveVisible)
     if let windowFactory {
-      return try windowFactory(windowConfig)
+      let host = try windowFactory(windowConfig)
+      if let overlaySpec = descriptor.overlaySpec {
+        host.setOverlaySpec(overlaySpec)
+        if overlaySpec.behindWindowMaterial != .none {
+          host.setBehindWindowMaterial(
+            overlaySpec.behindWindowMaterial, cornerRadius: overlaySpec.cornerRadius
+          )
+        }
+      }
+      if !effectiveVisible {
+        host.setVisible(false)
+      }
+      return host
     }
     return try SDL3WindowHost(
       config: windowConfig,
-      visible: options.visible,
+      visible: effectiveVisible,
+      overlaySpec: descriptor.overlaySpec,
       videoDriverOverride: options.videoDriverOverride
     )
   }
@@ -253,6 +278,9 @@ extension DesktopWindowLoop {
     slots.append(slot)
     if slots.count == 1 {
       session.activeWakeProxy.setPrimary(slots.first?.context.host.wakeHandle)
+    }
+    if descriptor.isOverlayPanel {
+      session.daemon.panelQueue.setVisibility(descriptor.initiallyVisible, for: descriptor.id)
     }
   }
 

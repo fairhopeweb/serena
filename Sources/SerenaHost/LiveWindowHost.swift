@@ -86,6 +86,12 @@ public protocol LiveWindowHost: PlatformHost {
   func setLiveResizeHandler(
     _ handler: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   )
+  func setFrame(_ frame: LayoutRect)
+  func setVisible(_ visible: Bool)
+  func setInputRegions(_ regions: [LayoutRect])
+  func setOverlaySpec(_ spec: OverlaySpec)
+  func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float)
+  func windowFrame() -> LayoutRect
 }
 
 extension LiveWindowHost {
@@ -97,6 +103,14 @@ extension LiveWindowHost {
   public func setLiveResizeHandler(
     _: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   ) {}
+  public func setFrame(_: LayoutRect) {}
+  public func setVisible(_: Bool) {}
+  public func setInputRegions(_: [LayoutRect]) {}
+  public func setOverlaySpec(_: OverlaySpec) {}
+  public func setBehindWindowMaterial(_: BehindWindowMaterial, cornerRadius _: Float) {}
+  public func windowFrame() -> LayoutRect {
+    windowState.frame
+  }
 }
 
 /// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and

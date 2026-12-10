@@ -117,6 +117,12 @@ package struct SceneEnvironmentContext: Sendable {
   package var decorations: Bool? = nil
   package var transparent: Bool? = nil
   package var autoOpenOnLaunch: Bool? = nil
+  package var overlaySpec: OverlaySpec? = nil
+  package var behindWindowMaterial: BehindWindowMaterial? = nil
+  package var behindWindowCornerRadius: Float? = nil
+  package var contentSizing: ContentSizing? = nil
+  package var initiallyVisible: Bool? = nil
+  package var daemonMode: Bool? = nil
   private var explicitThemeBox: ThemeBox?
   package var colorScheme: ColorScheme?
   private var preferredThemeBox: ThemeBox?
@@ -244,6 +250,10 @@ public struct WindowSceneDescriptor: Sendable {
   public let explicitTheme: Theme?
   public let colorScheme: ColorScheme?
   public let provenance: SourceProvenance
+  public let overlaySpec: OverlaySpec?
+  public let contentSizing: ContentSizing
+  public let initiallyVisible: Bool
+  public let isOverlayPanel: Bool
   public let makeRoot: @AppActor () -> AnyView
   package let valueTypeID: ObjectIdentifier?
   package let makeRootForValue: (@AppActor (any Sendable) -> AnyView?)?
@@ -269,6 +279,10 @@ public struct WindowSceneDescriptor: Sendable {
     colorScheme: ColorScheme? = nil,
     themePreference: SceneThemePreference? = nil,
     provenance: SourceProvenance = SourceProvenance(),
+    overlaySpec: OverlaySpec? = nil,
+    contentSizing: ContentSizing = .none,
+    initiallyVisible: Bool = true,
+    isOverlayPanel: Bool = false,
     valueTypeID: ObjectIdentifier? = nil,
     makeRoot: @escaping @AppActor () -> AnyView,
     makeRootForValue: (@AppActor (any Sendable) -> AnyView?)? = nil,
@@ -292,6 +306,10 @@ public struct WindowSceneDescriptor: Sendable {
     self.colorScheme = colorScheme
     self.themePreference = themePreference
     self.provenance = provenance
+    self.overlaySpec = overlaySpec
+    self.contentSizing = contentSizing
+    self.initiallyVisible = initiallyVisible
+    self.isOverlayPanel = isOverlayPanel
     self.valueTypeID = valueTypeID
     self.makeRoot = makeRoot
     self.makeRootForValue = makeRootForValue
@@ -315,7 +333,7 @@ public struct WindowSceneDescriptor: Sendable {
       decorations: decorations,
       titlebarStyle: titlebarStyle,
       scaleFactor: 1.0,
-      visible: visible
+      visible: visible && initiallyVisible
     )
   }
 
@@ -399,20 +417,34 @@ public struct NamedSceneDescriptor: Sendable {
   }
 }
 
-/// Flattened catalog of windows and named scenes extracted from a declarative `App`.
+/// Flattened catalog of windows, overlay panels, menu bar extras, and named scenes extracted from
+/// a declarative `App`.
 public struct SceneCatalog: Sendable {
   public var windows: [WindowSceneDescriptor]
   public var namedScenes: [NamedSceneDescriptor]
+  public var menuBarExtras: [MenuBarExtraDescriptor]
+  public var isDaemonMode: Bool
 
   public init(
     windows: [WindowSceneDescriptor] = [],
-    namedScenes: [NamedSceneDescriptor] = []
+    namedScenes: [NamedSceneDescriptor] = [],
+    menuBarExtras: [MenuBarExtraDescriptor] = [],
+    isDaemonMode: Bool = false
   ) {
     self.windows = windows
     self.namedScenes = namedScenes
+    self.menuBarExtras = menuBarExtras
+    self.isDaemonMode = isDaemonMode
   }
 
-  public var isEmpty: Bool { windows.isEmpty && namedScenes.isEmpty }
+  public var isEmpty: Bool {
+    windows.isEmpty && namedScenes.isEmpty && menuBarExtras.isEmpty && !isDaemonMode
+  }
+
+  /// Whether this app stays alive in zero-CPU windowless daemon mode when all windows close/hide.
+  public var runsAsDaemon: Bool {
+    isDaemonMode || !menuBarExtras.isEmpty
+  }
 }
 
 /// Static scene-graph resolver converting an `App` or `Scene` declaration into a `SceneCatalog`.

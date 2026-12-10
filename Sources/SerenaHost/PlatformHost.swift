@@ -7,8 +7,10 @@ public struct WindowState: Sendable, Equatable {
   public var title: String
   public var width: Float
   public var height: Float
+  public var frameOrigin: SIMD2<Float>
   public var scaleFactor: Float
   public var isFocused: Bool
+  public var isVisible: Bool
   public var isOpen: Bool
   public var hasPendingCloseRequest: Bool
   public var theme: HostTheme
@@ -23,13 +25,19 @@ public struct WindowState: Sendable, Equatable {
     theme: HostTheme = .dark,
     isFocused: Bool = true,
     safeAreaInsets: EdgeInsets = .zero,
-    isInLiveResize: Bool = false
+    isInLiveResize: Bool = false,
+    frameOrigin: SIMD2<Float> = .zero
   ) {
     self.title = config.title
     self.width = config.width
     self.height = config.height
+    self.frameOrigin = SIMD2(
+      frameOrigin.x.isFinite ? frameOrigin.x : 0.0,
+      frameOrigin.y.isFinite ? frameOrigin.y : 0.0
+    )
     self.scaleFactor = config.scaleFactor
     self.isFocused = isFocused
+    self.isVisible = config.visible
     self.isOpen = true
     self.hasPendingCloseRequest = false
     self.theme = theme
@@ -37,6 +45,11 @@ public struct WindowState: Sendable, Equatable {
     self.needsRedraw = true
     self.safeAreaInsets = WindowConfig.sanitizeInsets(safeAreaInsets)
     self.isInLiveResize = isInLiveResize
+  }
+
+  /// Logical frame rectangle combining `frameOrigin` and logical `(width, height)`.
+  public var frame: LayoutRect {
+    LayoutRect(x: frameOrigin.x, y: frameOrigin.y, width: width, height: height)
   }
 
   /// Logical viewport dimensions in points.

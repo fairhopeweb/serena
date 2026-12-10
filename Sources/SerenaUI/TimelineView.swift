@@ -122,42 +122,48 @@ public struct AnimationTimelineSchedule:
     self.paused = paused
   }
 
-  public func entries(
-    from startDate: Date,
-    mode: TimelineScheduleMode
-  ) -> PeriodicDateSequence {
-    guard !paused else {
-      return PeriodicDateSequence(first: nil, interval: 1.0)
-    }
-    let step = effectiveInterval(for: mode)
-    return PeriodicDateSequence(first: startDate, interval: step)
+  public func entries(from startDate: Date, mode: TimelineScheduleMode) -> PeriodicDateSequence {
+    entries(
+      from: startDate, mode: mode, displayRefreshHz: EnvironmentValues.current.displayRefreshHz)
   }
 
-  internal func effectiveInterval(for mode: TimelineScheduleMode) -> Double {
-    let base = minimumInterval ?? (1.0 / 60.0)
-    switch mode {
-    case .normal:
-      return max(base, 0.001)
-    case .lowFrequency:
-      return max(base, 1.0)
-    }
+  /// Produces periodic animation timestamps honoring the active display refresh rate (e.g. 120 Hz).
+  public func entries(
+    from startDate: Date,
+    mode: TimelineScheduleMode,
+    displayRefreshHz: Double
+  ) -> PeriodicDateSequence {
+    guard !paused else { return PeriodicDateSequence(first: nil, interval: 1.0) }
+    return PeriodicDateSequence(
+      first: startDate, interval: effectiveInterval(for: mode, displayRefreshHz: displayRefreshHz)
+    )
+  }
+
+  internal func effectiveInterval(
+    for mode: TimelineScheduleMode,
+    displayRefreshHz: Double = 60.0
+  ) -> Double {
+    let safeHz =
+      (displayRefreshHz.isFinite && displayRefreshHz >= 1.0 && displayRefreshHz <= 480.0)
+      ? displayRefreshHz : 60.0
+    let base = minimumInterval ?? (1.0 / safeHz)
+    return mode == .lowFrequency ? max(base, 1.0) : max(base, 0.001)
   }
 
   internal var isTimelinePaused: Bool { paused }
 
   internal func timelineCadence(mode: TimelineScheduleMode) -> TimelineViewCadence {
-    let step = effectiveInterval(for: mode)
+    let step = effectiveInterval(
+      for: mode, displayRefreshHz: EnvironmentValues.current.displayRefreshHz)
     if step >= 60.0 { return .minutes }
-    if step >= 1.0 { return .seconds }
-    return .live
+    return step >= 1.0 ? .seconds : .live
   }
 
   internal func timelineTaskKey(reducedMotion: Bool) -> AnyEquatableTaskID {
     AnyEquatableTaskID(
       AnimationScheduleKey(
-        minimumInterval: minimumInterval,
-        paused: paused,
-        reducedMotion: reducedMotion
+        minimumInterval: minimumInterval, paused: paused,
+        reducedMotion: reducedMotion, displayRefreshHz: EnvironmentValues.current.displayRefreshHz
       )
     )
   }
@@ -167,6 +173,7 @@ private struct AnimationScheduleKey: Equatable, Sendable {
   let minimumInterval: Double?
   let paused: Bool
   let reducedMotion: Bool
+  let displayRefreshHz: Double
 }
 
 extension TimelineSchedule where Self == AnimationTimelineSchedule {
@@ -399,6 +406,7 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
   internal let contentBuilder: @AppActor (TimelineViewDefaultContext) -> Content
   @State private var driverState = TimelineDriverState()
   @Environment(\.reducedMotion) private var reducedMotion
+  @Environment(\.displayRefreshHz) private var displayRefreshHz
 
   public init(
     _ schedule: Schedule,
@@ -416,6 +424,7 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
     let current = driverState.currentDate
     let mountDate = driverState.mountDate
     let capturedSchedule = schedule
+    let capturedHz = displayRefreshHz
     let stateBinding = $driverState
 
     Box {
@@ -426,6 +435,7 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
         schedule: capturedSchedule,
         startDate: mountDate,
         mode: mode,
+        displayRefreshHz: capturedHz,
         state: stateBinding
       )
     }
@@ -457,13 +467,18 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
     schedule: Schedule,
     startDate: Date,
     mode: TimelineScheduleMode,
+    displayRefreshHz: Double,
     state: Binding<TimelineDriverState>
   ) async {
     if let meta = schedule as? any TimelineScheduleMetadataProviding, meta.isTimelinePaused {
       return
     }
     let effectiveStart = max(startDate, Date.now)
-    var iterator = schedule.entries(from: effectiveStart, mode: mode).makeIterator()
+    var scopedEnv = EnvironmentValues.current
+    scopedEnv.displayRefreshHz = displayRefreshHz
+    var iterator = EnvironmentValues.$current.withValue(scopedEnv) {
+      schedule.entries(from: effectiveStart, mode: mode).makeIterator()
+    }
     var lastYieldedEntry: Date?
     var latestPastEntry: Date?
     var nonFutureSteps = 0

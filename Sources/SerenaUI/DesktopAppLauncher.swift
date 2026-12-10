@@ -130,6 +130,10 @@ package struct DesktopLaunchOptions: Sendable {
   package var enableAccessibility: Bool
   package var maxFrames: Int?
   package var maxDurationSeconds: Double?
+  package var trayDriverFactory: (@Sendable () -> any SystemTrayDriver)?
+  package var shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)?
+  package var displayLinkPacer: DisplayLinkPacer?
+  package var onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)?
 
   package init(
     preferNativeWebGPU: Bool = true,
@@ -137,7 +141,11 @@ package struct DesktopLaunchOptions: Sendable {
     videoDriverOverride: String? = nil,
     enableAccessibility: Bool = true,
     maxFrames: Int? = nil,
-    maxDurationSeconds: Double? = nil
+    maxDurationSeconds: Double? = nil,
+    trayDriverFactory: (@Sendable () -> any SystemTrayDriver)? = nil,
+    shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)? = nil,
+    displayLinkPacer: DisplayLinkPacer? = nil,
+    onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)? = nil
   ) {
     self.preferNativeWebGPU = preferNativeWebGPU
     self.visible = visible
@@ -145,6 +153,10 @@ package struct DesktopLaunchOptions: Sendable {
     self.enableAccessibility = enableAccessibility
     self.maxFrames = maxFrames
     self.maxDurationSeconds = maxDurationSeconds
+    self.trayDriverFactory = trayDriverFactory
+    self.shortcutDriverFactory = shortcutDriverFactory
+    self.displayLinkPacer = displayLinkPacer
+    self.onShortcutCenterReady = onShortcutCenterReady
   }
 }
 

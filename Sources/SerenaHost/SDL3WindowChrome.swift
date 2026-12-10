@@ -508,4 +508,30 @@ extension SDL3Driver {
       _ = unsafe fn(window.pointer)
     }
   }
+
+  @discardableResult
+  func setWindowSize(for window: SDLWindowHandle, width: Int32, height: Int32) -> Bool {
+    guard let fn = unsafe procs.setWindowSize else { return false }
+    return withExtendedLifetime(box) {
+      unsafe fn(window.pointer, max(width, 1), max(height, 1))
+    }
+  }
+
+  @discardableResult
+  func setWindowPosition(for window: SDLWindowHandle, x: Int32, y: Int32) -> Bool {
+    guard let fn = unsafe procs.setWindowPosition else { return false }
+    return withExtendedLifetime(box) {
+      unsafe fn(window.pointer, x, y)
+    }
+  }
+
+  func windowPosition(for window: SDLWindowHandle) -> (x: Int32, y: Int32)? {
+    guard let fn = unsafe procs.getWindowPosition else { return nil }
+    return withExtendedLifetime(box) {
+      var x: Int32 = 0
+      var y: Int32 = 0
+      guard unsafe fn(window.pointer, &x, &y) else { return nil }
+      return (x, y)
+    }
+  }
 }

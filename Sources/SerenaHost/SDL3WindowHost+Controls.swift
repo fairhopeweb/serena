@@ -380,6 +380,7 @@ extension SDL3WindowHost {
       window: current.window,
       metalView: current.metalView,
       macScrollBridge: current.macScrollBridge,
+      macInputRegionMonitorBits: current.macInputRegionMonitorBits,
       hitTestRegistration: current.hitTestRegistration,
       liveResizeWatcher: current.liveResizeWatcher,
       cursors: Array(current.cachedCursors.values)
@@ -389,6 +390,7 @@ extension SDL3WindowHost {
     current.nsWindow = nil
     current.metalView = nil
     current.macScrollBridge = nil
+    current.macInputRegionMonitorBits = 0
     current.liveResizeWatcher = nil
     current.cachedCursors.removeAll(keepingCapacity: false)
     return resources
@@ -398,6 +400,7 @@ extension SDL3WindowHost {
     resources.liveResizeWatcher?.uninstall(from: resources.driver)
     resources.hitTestRegistration.uninstall(from: resources.window, driver: resources.driver)
     resources.macScrollBridge?.uninstall()
+    MacPanelBridge.destroyInputRegions(monitorBits: resources.macInputRegionMonitorBits)
     for cursor in resources.cursors {
       resources.driver.destroyCursor(cursor)
     }

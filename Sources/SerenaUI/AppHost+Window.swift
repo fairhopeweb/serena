@@ -23,7 +23,7 @@ extension SerenaAppHost {
     updated.viewportSize = savedViewport
     guard updated != previous else { return }
     environment = updated
-    session.clearColor = updated.theme.palette.canvas
+    session.clearColor = isTransparent ? .clear : updated.theme.palette.canvas
     if updated.fontResolutionPolicy != previous.fontResolutionPolicy {
       session.fontResolutionPolicy =
         updated.fontResolutionPolicy ?? defaultFontResolutionPolicy
@@ -36,13 +36,15 @@ extension SerenaAppHost {
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode = .fifo
+    presentMode: SurfacePresentMode = .fifo,
+    transparent: Bool = false
   ) async throws {
     try await session.attachSurface(
       descriptor,
       width: width,
       height: height,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: transparent
     )
   }
 

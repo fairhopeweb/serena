@@ -46,6 +46,7 @@ internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var activeTextInputRect: LayoutRect?
   var activeCursorStyle: CursorStyle = .default
   var windowDragRegions: [LayoutRect] = []
+  var desiredContentSize: SIMD2<Float>?
   var isCloseRequested: Bool = false
   var hasSurfacePaused: Bool = false
   var pendingReconfigure: Bool = false
@@ -71,6 +72,7 @@ internal struct DesktopShellSyncState: Sendable {
   var lastTextInputRect: LayoutRect?
   var lastCursorStyle: CursorStyle = .default
   var lastDragRegions: [LayoutRect] = []
+  var lastRequestedContentSize: SIMD2<Float>?
 }
 
 /// Thread-safe O(1) per-window control store bridging OS Thread 0, `@AppActor`, and `@RenderActor`.
@@ -149,6 +151,7 @@ internal final class DesktopShellControlStore: Sendable {
     textInputRect: LayoutRect?,
     cursorStyle: CursorStyle,
     dragRegions: [LayoutRect] = [],
+    desiredContentSize: SIMD2<Float>? = nil,
     closeRequested: Bool,
     semanticTree: SemanticTree?,
     suppressWake: Bool = false
@@ -165,6 +168,10 @@ internal final class DesktopShellControlStore: Sendable {
       }
       if current.snapshot.windowDragRegions != dragRegions {
         current.snapshot.windowDragRegions = dragRegions
+        changed = true
+      }
+      if current.snapshot.desiredContentSize != desiredContentSize {
+        current.snapshot.desiredContentSize = desiredContentSize
         changed = true
       }
       if closeRequested && !current.snapshot.isCloseRequested {

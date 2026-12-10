@@ -202,7 +202,8 @@
       descriptor: NativeSurfaceDescriptor,
       width: Int,
       height: Int,
-      presentMode: SurfacePresentMode
+      presentMode: SurfacePresentMode,
+      transparent: Bool
     ) throws(SerenaGPUError) -> GPUSurfaceTarget {
       guard case .metalLayer(let handle) = descriptor else {
         throw .surfaceError(
@@ -219,7 +220,8 @@
           layerHandle: metalHandle,
           width: width,
           height: height,
-          presentMode: Self.toMetalPresentMode(presentMode)
+          presentMode: Self.toMetalPresentMode(presentMode),
+          transparent: transparent
         )
         if presentsWithTransaction {
           surface.setPresentsWithTransaction(true)

@@ -23,9 +23,23 @@ let coreSwiftSettings: [SwiftSetting] = [
 #if os(macOS)
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll.m"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll_stub.c"]
+  let cSerenaMacDesktopSources: [String] = [
+    "serena_mac_panel.m",
+    "serena_mac_shortcuts.m",
+    "serena_mac_tray.m",
+    "serena_mac_displaylink.m",
+  ]
+  let cSerenaMacDesktopExclude: [String] = ["serena_mac_desktop_stub.c"]
 #else
   let cSerenaMacScrollSources: [String] = ["serena_mac_scroll_stub.c"]
   let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll.m"]
+  let cSerenaMacDesktopSources: [String] = ["serena_mac_desktop_stub.c"]
+  let cSerenaMacDesktopExclude: [String] = [
+    "serena_mac_panel.m",
+    "serena_mac_shortcuts.m",
+    "serena_mac_tray.m",
+    "serena_mac_displaylink.m",
+  ]
 #endif
 
 let package = Package(
@@ -336,6 +350,21 @@ let package = Package(
       ]
     ),
     .target(
+      name: "CSerenaMacDesktop",
+      exclude: cSerenaMacDesktopExclude,
+      sources: cSerenaMacDesktopSources,
+      publicHeadersPath: "include",
+      linkerSettings: [
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
+        .linkedFramework("Carbon", .when(platforms: [.macOS])),
+        .linkedFramework("CoreGraphics", .when(platforms: [.macOS])),
+        .linkedFramework("CoreVideo", .when(platforms: [.macOS])),
+        .linkedFramework("Foundation", .when(platforms: [.macOS])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
+        .linkedLibrary("objc", .when(platforms: [.macOS])),
+      ]
+    ),
+    .target(
       name: "SerenaHost",
       dependencies: [
         "CSDL3",
@@ -345,6 +374,10 @@ let package = Package(
         ),
         .target(
           name: "CSerenaMacScroll",
+          condition: .when(platforms: [.macOS])
+        ),
+        .target(
+          name: "CSerenaMacDesktop",
           condition: .when(platforms: [.macOS])
         ),
         "SerenaCore",

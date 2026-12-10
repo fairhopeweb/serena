@@ -1,4 +1,5 @@
 internal import SerenaCore
+public import SerenaLayout
 import Synchronization
 
 // MARK: - Compositor Configure, Spec Updates, & PlatformHost Conformance
@@ -60,6 +61,24 @@ extension WaylandLayerShellHost {
       }
       current.surfaceCommitCount &+= 1
     }
+  }
+
+  /// Returns X11 override-redirect fallback metadata corresponding to the current `OverlaySpec`
+  /// when running on a session lacking `zwlr_layer_shell_v1`.
+  public func x11OverrideRedirectFallback(
+    inputRegions: InputRegionRects = InputRegionRects()
+  ) -> X11OverrideRedirectFallbackSpec {
+    let spec = state.withLock { $0.overlaySpec }
+    return X11OverrideRedirectFallbackSpec(from: spec, inputRegions: inputRegions)
+  }
+
+  /// Updates the Wayland `wl_region` input mask for regional click-through on live surfaces.
+  public func setInputRegions(_ regions: [LayoutRect]) {
+    let sanitized = InputRegionRects(regions)
+    let (conn, passThrough) = state.withLock { current in
+      (current.liveConnection, current.overlaySpec.passThroughPointer)
+    }
+    conn?.updateInputRegions(sanitized, passThroughPointer: passThrough)
   }
 
   public func pollEvents() -> [HostEvent] {

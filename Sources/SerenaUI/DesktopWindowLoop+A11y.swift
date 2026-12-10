@@ -145,10 +145,16 @@ extension DesktopWindowLoop {
   ) throws -> [WindowSceneDescriptor] {
     if !catalog.windows.isEmpty {
       let autoOpen = catalog.windows.filter { $0.autoOpenOnLaunch && $0.makeRootForValue == nil }
-      guard !autoOpen.isEmpty else {
-        throw DesktopAppError.noScenesDeclared
+      if !autoOpen.isEmpty {
+        return autoOpen
       }
-      return autoOpen
+      if catalog.runsAsDaemon {
+        return []
+      }
+      throw DesktopAppError.noScenesDeclared
+    }
+    if catalog.runsAsDaemon {
+      return []
     }
     if let first = catalog.namedScenes.first {
       let resolvedName = first.name.isEmpty ? "Serena" : first.name
@@ -228,11 +234,50 @@ extension DesktopWindowLoop {
         to: slot.context.host,
         state: &slot.shellSync
       )
+      if let desiredSize = snapshot.desiredContentSize,
+        slot.context.descriptor.contentSizing != .none
+      {
+        Self.applyContentSizingIfNeeded(desiredSize, slot: &slot)
+      }
       if let tree = pendingTree {
         _ = slot.context.a11yBridge?.submit(tree)
       }
     }
     return snapshot
+  }
+
+  private static func applyContentSizingIfNeeded(
+    _ desiredSize: SIMD2<Float>,
+    slot: inout DesktopWindowSlot
+  ) {
+    if let lastRequested = slot.shellSync.lastRequestedContentSize,
+      abs(desiredSize.x - lastRequested.x) <= 0.5 && abs(desiredSize.y - lastRequested.y) <= 0.5
+    {
+      return
+    }
+    let ctx = slot.context
+    let ws = ctx.host.windowState
+    slot.shellSync.lastRequestedContentSize = desiredSize
+    guard abs(desiredSize.x - ws.width) > 0.5 || abs(desiredSize.y - ws.height) > 0.5 else {
+      return
+    }
+    let currentFrame = ctx.host.windowFrame()
+    let nextFrame = LayoutRect(
+      x: currentFrame.x,
+      y: currentFrame.y,
+      width: desiredSize.x,
+      height: desiredSize.y
+    )
+    ctx.host.setFrame(nextFrame)
+    let updatedWS = ctx.host.windowState
+    _ = ctx.shellControls.updateWindowGeometry(updatedWS)
+    if !Self.isSurfacePaused(updatedWS) {
+      ctx.renderChannel.requestResizeAndPresent(
+        width: updatedWS.pixelWidth,
+        height: updatedWS.pixelHeight,
+        clearReconfigureRetry: true
+      )
+    }
   }
 
   private static func applyShellControls(

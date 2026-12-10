@@ -25,6 +25,7 @@ public final class SerenaAppHost<Root: View> {
   public let clock: VirtualClock
   public internal(set) var environment: EnvironmentValues
   public internal(set) var scale: Float
+  public var isTransparent: Bool = false
   public internal(set) var semanticTree: SemanticTree {
     get {
       if semanticTreeNeedsRebuild {
@@ -124,10 +125,15 @@ public final class SerenaAppHost<Root: View> {
     reducedMotion: Bool = false,
     clock: VirtualClock = VirtualClock(),
     fontResolutionPolicy: FontResolutionPolicy? = nil,
-    systemFontCatalog: SystemFontCatalog? = nil
+    systemFontCatalog: SystemFontCatalog? = nil,
+    transparent: Bool = false
   ) {
     self.root = root
     self.session = session
+    self.isTransparent = transparent
+    if transparent {
+      session.clearColor = .clear
+    }
     if let systemFontCatalog {
       session.systemFontCatalog = systemFontCatalog
     }
@@ -162,12 +168,14 @@ public final class SerenaAppHost<Root: View> {
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
-    systemFontCatalog: SystemFontCatalog = .shared
+    systemFontCatalog: SystemFontCatalog = .shared,
+    transparent: Bool = false
   ) async -> SerenaAppHost<Root> {
+    let initialClear = transparent ? Color.clear : theme.palette.canvas
     let pipeline = await RenderPipeline(
       width: width,
       height: height,
-      clearColor: theme.palette.canvas,
+      clearColor: initialClear,
       preferNativeWebGPU: preferNativeWebGPU,
       reducedMotion: reducedMotion,
       traceLaunch: traceLaunch,
@@ -175,7 +183,7 @@ public final class SerenaAppHost<Root: View> {
     )
     let session = AppSession(
       pipeline: pipeline,
-      clearColor: theme.palette.canvas,
+      clearColor: initialClear,
       glyphRenderMode: glyphRenderMode,
       fontResolutionPolicy: fontResolutionPolicy,
       systemFontCatalog: systemFontCatalog
@@ -188,7 +196,8 @@ public final class SerenaAppHost<Root: View> {
       scale: scale,
       theme: theme,
       reducedMotion: reducedMotion,
-      clock: clock
+      clock: clock,
+      transparent: transparent
     )
   }
 
@@ -225,7 +234,7 @@ public final class SerenaAppHost<Root: View> {
   /// `\.colorScheme` re-evaluate cleanly.
   public func setTheme(_ theme: Theme) {
     environment.theme = theme
-    session.clearColor = theme.palette.canvas
+    session.clearColor = isTransparent ? .clear : theme.palette.canvas
     subtreeCache.tracker.markRootDirty()
   }
 }
@@ -344,13 +353,14 @@ extension SerenaAppHost {
     commitCompletionTokens: [UInt64],
     matchedGeometryLinks: [NodeID: MatchedGeometryFollowerLink]
   ) -> SceneCommit {
+    let effectiveClearColor = isTransparent ? Color.clear : environment.theme.palette.canvas
     if forPipeline {
       return session.buildCommitForPipeline(
         root: root,
         viewport: environment.viewportSize,
         scale: scale,
         at: timestamp,
-        clearColor: environment.theme.palette.canvas,
+        clearColor: effectiveClearColor,
         commitExitAnimation: commitExitAnimation,
         commitCompletionTokens: commitCompletionTokens,
         matchedGeometryLinks: matchedGeometryLinks
@@ -361,7 +371,7 @@ extension SerenaAppHost {
       viewport: environment.viewportSize,
       scale: scale,
       at: timestamp,
-      clearColor: environment.theme.palette.canvas,
+      clearColor: effectiveClearColor,
       commitExitAnimation: commitExitAnimation,
       commitCompletionTokens: commitCompletionTokens,
       matchedGeometryLinks: matchedGeometryLinks

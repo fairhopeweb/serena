@@ -429,7 +429,7 @@ public struct OverlayAnchors: OptionSet, BitwiseCopyable, Sendable, Equatable, H
 }
 
 /// Portable overlay surface specification modeling Wayland `wlr-layer-shell`, X11
-/// override-redirect, Win32 `WS_EX_NOACTIVATE`, and floating HUD surfaces.
+/// override-redirect, macOS `NSPanel`, Win32 `WS_EX_NOACTIVATE`, and floating HUD surfaces.
 @frozen
 public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var layer: OverlayLayer
@@ -438,6 +438,9 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
   public var nonActivating: Bool
   public var passThroughPointer: Bool
   public var cornerRadius: Float
+  public var behindWindowMaterial: BehindWindowMaterial
+  public var windowLevel: OverlayWindowLevel
+  public var canBecomeKey: Bool
 
   @inlinable
   public init(
@@ -446,7 +449,10 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     exclusiveZone: Int32 = 0,
     nonActivating: Bool = true,
     passThroughPointer: Bool = false,
-    cornerRadius: Float = 0.0
+    cornerRadius: Float = 0.0,
+    behindWindowMaterial: BehindWindowMaterial = .none,
+    windowLevel: OverlayWindowLevel = .overlay,
+    canBecomeKey: Bool = false
   ) {
     self.layer = layer
     self.anchors = anchors
@@ -454,6 +460,9 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     self.nonActivating = nonActivating
     self.passThroughPointer = passThroughPointer
     self.cornerRadius = cornerRadius.isFinite ? max(cornerRadius, 0.0) : 0.0
+    self.behindWindowMaterial = behindWindowMaterial
+    self.windowLevel = windowLevel
+    self.canBecomeKey = canBecomeKey
   }
 
   /// Non-activating click-through HUD pinned in the top-most overlay plane.
@@ -463,6 +472,22 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     exclusiveZone: 0,
     nonActivating: true,
     passThroughPointer: true,
-    cornerRadius: 12.0
+    cornerRadius: 12.0,
+    behindWindowMaterial: .hudWindow,
+    windowLevel: .overlay,
+    canBecomeKey: false
+  )
+
+  /// Non-activating translucent floating command palette that accepts keyboard input on demand.
+  public static let commandPalette = Self(
+    layer: .overlay,
+    anchors: [],
+    exclusiveZone: 0,
+    nonActivating: true,
+    passThroughPointer: false,
+    cornerRadius: 14.0,
+    behindWindowMaterial: .hudWindow,
+    windowLevel: .floating,
+    canBecomeKey: true
   )
 }

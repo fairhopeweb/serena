@@ -256,7 +256,12 @@ public final class WaylandLayerShellHost: PlatformHost, Sendable {
       guard probed.supportsLayerShell else {
         throw .layerShellUnsupported
       }
-      liveConnection = try WaylandLiveConnection.connect(probeResult: probed)
+      liveConnection = try WaylandLiveConnection.connect(
+        probeResult: probed,
+        surfaceConfig: surfaceConfig,
+        width: UInt32(max(Int(config.width.rounded()), 0)),
+        height: UInt32(max(Int(config.height.rounded()), 0))
+      )
       resolvedProbe = probed
 
     case .simulated:

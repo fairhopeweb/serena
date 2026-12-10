@@ -238,7 +238,8 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode = .fifo
+    presentMode: SurfacePresentMode = .fifo,
+    transparent: Bool = false
   ) throws(SerenaGPUError) -> GPUSurfaceTarget {
     guard let renderer = hardwareRenderer else {
       throw .hardwareUnavailable("Real GPU device is required to create a GPUSurfaceTarget")
@@ -247,7 +248,8 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
       descriptor: descriptor,
       width: width,
       height: height,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: transparent
     )
   }
 

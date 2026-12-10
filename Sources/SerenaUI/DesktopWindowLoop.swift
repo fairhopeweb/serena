@@ -44,6 +44,7 @@ internal enum DesktopWindowLoop {
     let catalogWindows: [WindowSceneDescriptor]
     let openWindowQueue: DesktopOpenWindowQueue
     let openWindowAction: OpenWindowAction
+    let daemon: DesktopDaemonRuntime
     let windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
     let accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)?
     let elapsedSeconds: @Sendable () -> Double
@@ -88,34 +89,14 @@ internal enum DesktopWindowLoop {
     )
     sessionClock.reset()
     var callbackTask: Task<Void, Never>?
-    var primaryError: (any Error)?
-
-    do {
-      try Self.bootstrapAllSlots(
-        slots: &activeSlots, surfaceDescriptors: surfaceDescriptors
-      )
-      Self.flushAllShellUpdates(slots: &activeSlots)
-      Self.pruneClosedSlots(slots: &activeSlots, usedIDs: &usedIDs, session: session)
-      session.activeWakeProxy.setPrimary(activeSlots.first?.context.host.wakeHandle)
-      let registry = session.channelRegistry
-      session.controller.attach(wakeHandle: session.activeWakeProxy) {
-        registry.finishAll()
-      }
-      if !Self.shouldStopGlobal(session: session) && !activeSlots.isEmpty {
-        Self.startWorkerTasks(slots: &activeSlots, workerErrorBox: session.workerErrorBox)
-        callbackTask = Self.launchReadyCallbackIfNeeded(
-          slots: activeSlots,
-          controller: session.controller,
-          onWindowsReady: onWindowsReady,
-          callbackErrorBox: session.callbackErrorBox
-        )
-        Self.runMultiWindowPumpLoop(
-          slots: &activeSlots, usedIDs: &usedIDs, session: session
-        )
-      }
-    } catch {
-      primaryError = error
-    }
+    let primaryError = Self.executeActiveSession(
+      slots: &activeSlots,
+      surfaceDescriptors: surfaceDescriptors,
+      usedIDs: &usedIDs,
+      session: session,
+      onWindowsReady: onWindowsReady,
+      callbackTask: &callbackTask
+    )
 
     Self.teardownRemainingWindows(
       slots: &activeSlots, callbackTask: callbackTask, session: session
@@ -181,6 +162,10 @@ extension DesktopWindowLoop {
     let clipboard = host.clipboard
     let preferNativeWebGPU = session.options.preferNativeWebGPU
     let openWindowAction = session.openWindowAction
+    let panelController = session.daemon.panelController
+    let togglePanelAction = session.daemon.togglePanelAction
+    let globalShortcuts = session.daemon.shortcutCenter
+    let displayRefreshHz = session.daemon.displayLinkPacer.maximumRefreshHz
     let safeArea = ws.safeAreaInsets
     let (appState, isHardware) = MainThreadAwaiter.wait {
       await Self.startWindowAppState(
@@ -192,6 +177,10 @@ extension DesktopWindowLoop {
         preferNativeWebGPU: preferNativeWebGPU,
         clipboard: clipboard,
         openWindowAction: openWindowAction,
+        panelController: panelController,
+        togglePanelAction: togglePanelAction,
+        globalShortcuts: globalShortcuts,
+        displayRefreshHz: displayRefreshHz,
         makeRootOverride: makeRootOverride,
         appChannel: appChannel,
         renderChannel: renderChannel
@@ -225,6 +214,7 @@ extension DesktopWindowLoop {
       controller: session.controller,
       statsStore: session.statsStore,
       options: session.options,
+      displayLinkPacer: session.daemon.displayLinkPacer,
       elapsedSeconds: session.elapsedSeconds
     )
     return (DesktopWindowSlot(context: context), surfaceDescriptor)
@@ -269,7 +259,7 @@ extension DesktopWindowLoop {
     )
   }
 
-  private static func bootstrapAllSlots(
+  internal static func bootstrapAllSlots(
     slots: inout [DesktopWindowSlot],
     surfaceDescriptors: [NativeSurfaceDescriptor?]
   ) throws {
@@ -297,7 +287,7 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func pruneClosedSlots(
+  internal static func pruneClosedSlots(
     slots: inout [DesktopWindowSlot],
     usedIDs: inout Set<String>,
     session: SessionState
@@ -326,7 +316,10 @@ extension DesktopWindowLoop {
     for index in closingIndices.reversed() {
       closingSlots.append(slots.remove(at: index))
     }
-    session.activeWakeProxy.setPrimary(slots.first?.context.host.wakeHandle)
+    session.activeWakeProxy.setPrimary(
+      slots.first?.context.host.wakeHandle
+        ?? (session.daemon.isDaemonMode ? session.daemon.idleDaemonWakeHandle : nil)
+    )
     for closing in closingSlots {
       Self.closeIndividualWindow(slot: closing, session: session)
       session.controller.clearCloseRequest(for: closing.context.windowID)
@@ -334,7 +327,7 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func startWorkerTasks(
+  internal static func startWorkerTasks(
     slots: inout [DesktopWindowSlot],
     workerErrorBox: DesktopErrorBox
   ) {
@@ -349,7 +342,7 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func launchReadyCallbackIfNeeded(
+  internal static func launchReadyCallbackIfNeeded(
     slots: [DesktopWindowSlot],
     controller: DesktopAppController,
     onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)?,
@@ -367,18 +360,16 @@ extension DesktopWindowLoop {
     }
   }
 
-  private static func runMultiWindowPumpLoop(
+  internal static func runMultiWindowPumpLoop(
     slots: inout [DesktopWindowSlot],
     usedIDs: inout Set<String>,
     session: SessionState
   ) {
-    while !slots.isEmpty && !Self.shouldStopGlobal(session: session) {
-      if session.openWindowQueue.hasPending {
-        Self.processPendingOpenWindowRequests(
-          slots: &slots, usedIDs: &usedIDs, session: session
-        )
-        if Self.shouldStopGlobal(session: session) { break }
-      }
+    while (!slots.isEmpty || session.daemon.isDaemonMode)
+      && !Self.shouldStopGlobal(session: session)
+    {
+      Self.pumpDaemonSources(slots: &slots, usedIDs: &usedIDs, session: session)
+      if Self.shouldStopGlobal(session: session) { break }
 
       var closingIndices: [Int] = []
       for index in slots.indices {
@@ -395,7 +386,9 @@ extension DesktopWindowLoop {
 
       if !closingIndices.isEmpty {
         Self.closeSlots(at: closingIndices, from: &slots, usedIDs: &usedIDs, session: session)
-        if slots.isEmpty || Self.shouldStopGlobal(session: session) {
+        if (slots.isEmpty && !session.daemon.isDaemonMode)
+          || Self.shouldStopGlobal(session: session)
+        {
           break
         }
         continue
@@ -406,8 +399,18 @@ extension DesktopWindowLoop {
         break
       }
 
+      if slots.isEmpty {
+        let hasPending = session.openWindowQueue.hasPending || session.daemon.panelQueue.hasPending
+        if !hasPending {
+          session.statsStore.incrementIdleWaits()
+          session.daemon.waitDaemonIdle(timeoutMilliseconds: timeoutMs)
+        }
+        continue
+      }
+
       let hasBuffered =
         Self.hasBufferedEvents(in: slots) || session.openWindowQueue.hasPending
+        || session.daemon.panelQueue.hasPending
       let effectiveTimeoutMs: Int32 = hasBuffered ? 0 : timeoutMs
       if !hasBuffered {
         session.statsStore.incrementIdleWaits()
@@ -430,6 +433,9 @@ extension DesktopWindowLoop {
 extension DesktopWindowLoop {
   internal static func closeIndividualWindow(slot: DesktopWindowSlot, session: SessionState) {
     let ctx = slot.context
+    if ctx.descriptor.isOverlayPanel {
+      session.daemon.panelQueue.setVisibility(false, for: ctx.descriptor.id)
+    }
     ctx.host.setLiveResizeHandler(nil)
     session.channelRegistry.unregister(windowID: ctx.windowID)
     ctx.appChannel.finish()
@@ -459,6 +465,7 @@ extension DesktopWindowLoop {
     session.callbackErrorBox.markTeardownStarted()
     session.workerErrorBox.markTeardownStarted()
     session.openWindowQueue.close()
+    session.daemon.shutdown()
     session.controller.detach()
     session.activeWakeProxy.setPrimary(nil)
     session.channelRegistry.finishAll()
@@ -496,33 +503,5 @@ extension DesktopWindowLoop {
       }
       slot.context.host.close()
     }
-  }
-
-  internal static func shouldStopGlobal(session: SessionState) -> Bool {
-    if session.controller.isStopRequested {
-      return true
-    }
-    if let maxFrames = session.options.maxFrames,
-      session.statsStore.framesPresented >= maxFrames
-    {
-      return true
-    }
-    if let maxDuration = session.options.maxDurationSeconds,
-      session.elapsedSeconds() >= maxDuration
-    {
-      return true
-    }
-    return false
-  }
-
-  private static func resolveWaitTimeout(session: SessionState) -> Int32? {
-    guard let maxDuration = session.options.maxDurationSeconds else { return -1 }
-    let remaining = maxDuration - session.elapsedSeconds()
-    guard remaining > 0 else { return nil }
-    let rawMillis = (remaining * 1000.0).rounded(.up)
-    if !rawMillis.isFinite || rawMillis >= Double(Int32.max) {
-      return Int32.max
-    }
-    return Int32(max(rawMillis, 1.0))
   }
 }

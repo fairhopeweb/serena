@@ -276,7 +276,8 @@ extension RenderPipeline {
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode = .fifo
+    presentMode: SurfacePresentMode = .fifo,
+    transparent: Bool = false
   ) throws(SerenaGPUError) {
     guard surfaceTarget == nil else {
       throw .surfaceError(
@@ -293,7 +294,8 @@ extension RenderPipeline {
       descriptor: descriptor,
       width: width,
       height: height,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: transparent
     )
     if backend.presentsWithTransaction {
       backend.setPresentsWithTransaction(true, on: target)
@@ -437,13 +439,15 @@ extension AppSession {
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode = .fifo
+    presentMode: SurfacePresentMode = .fifo,
+    transparent: Bool = false
   ) async throws(SerenaGPUError) {
     try await pipeline.attachSurface(
       descriptor,
       width: width,
       height: height,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: transparent
     )
   }
 

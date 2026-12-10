@@ -19,6 +19,7 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let window: SDLWindowHandle?
     let metalView: SDLMetalViewHandle?
     let macScrollBridge: SDL3MacScrollBridge?
+    let macInputRegionMonitorBits: UInt
     let hitTestRegistration: SDL3HitTestRegistration
     let liveResizeWatcher: SDL3LiveResizeWatcher?
     let cursors: [SDLCursorHandle]
@@ -31,6 +32,8 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var nsWindow: NativeSurfaceHandle?
     var metalView: SDLMetalViewHandle?
     var macScrollBridge: SDL3MacScrollBridge?
+    var macInputRegionMonitorBits: UInt = 0
+    var inputRegions = InputRegionRects()
     var hitTestRegistration = SDL3HitTestRegistration()
     var liveResizeWatcher: SDL3LiveResizeWatcher?
     var cachedCursors: [CursorStyle: SDLCursorHandle] = [:]
@@ -91,10 +94,15 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let nsWindow = Self.resolveCocoaWindowHandle(driver: driver, window: window)
     if let nsWindow {
       SDL3MacWindowChrome.applyTitlebarStyle(config.titlebarStyle, to: nsWindow)
+      if let overlaySpec {
+        _ = MacPanelBridge.configureOverlay(overlaySpec, on: nsWindow)
+      }
     }
+    var effectiveConfig = config
+    effectiveConfig.visible = effectiveVisible
     let initialState = Self.buildInitialWindowState(
       driver: driver, window: window, nsWindow: nsWindow,
-      config: config, overlaySpec: overlaySpec
+      config: effectiveConfig, overlaySpec: overlaySpec
     )
     let wakeState = SDL3WakeHandle.SharedState(driver: driver, windowID: windowID)
     let macScrollBridge = Self.installMacScrollBridgeIfSupported(

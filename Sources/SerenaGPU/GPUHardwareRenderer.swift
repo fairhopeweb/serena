@@ -63,7 +63,8 @@ internal protocol GPUHardwareRenderer: AnyObject {
     descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode
+    presentMode: SurfacePresentMode,
+    transparent: Bool
   ) throws(SerenaGPUError) -> GPUSurfaceTarget
 
   func acceptsSurface(_ storage: GPUSurfaceTarget.Storage) -> Bool
@@ -148,14 +149,16 @@ extension WebGPURenderer: GPUHardwareRenderer {
     descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode
+    presentMode: SurfacePresentMode,
+    transparent: Bool
   ) throws(SerenaGPUError) -> GPUSurfaceTarget {
     try GPUSurfaceTarget(
       context: context,
       descriptor: descriptor,
       width: width,
       height: height,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: transparent
     )
   }
 

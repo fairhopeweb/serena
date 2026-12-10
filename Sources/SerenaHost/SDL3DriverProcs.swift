@@ -81,6 +81,14 @@ internal typealias SerenaSDLProcRemoveEventWatch =
   @convention(c) (SerenaSDLEventFilterCallback?, UnsafeMutableRawPointer?) -> Void
 internal typealias SerenaSDLProcRaiseWindow =
   @convention(c) (UnsafeMutableRawPointer?) -> Bool
+internal typealias SerenaSDLProcSetWindowSize =
+  @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Bool
+internal typealias SerenaSDLProcSetWindowPosition =
+  @convention(c) (UnsafeMutableRawPointer?, Int32, Int32) -> Bool
+internal typealias SerenaSDLProcGetWindowPosition =
+  @convention(c) (
+    UnsafeMutableRawPointer?, UnsafeMutablePointer<Int32>?, UnsafeMutablePointer<Int32>?
+  ) -> Bool
 
 /// `@safe` ref-counted leaf owning either a dynamically opened `libSDL3` handle (`dlopen` or
 /// `LoadLibraryW`) or a statically linked bundled `libSDL3.a` proc-table bridge.
@@ -249,6 +257,9 @@ internal struct SDL3NativeProcs: @unchecked Sendable {
   let addEventWatch: SerenaSDLProcAddEventWatch?
   let removeEventWatch: SerenaSDLProcRemoveEventWatch?
   let raiseWindow: SerenaSDLProcRaiseWindow?
+  let setWindowSize: SerenaSDLProcSetWindowSize?
+  let setWindowPosition: SerenaSDLProcSetWindowPosition?
+  let getWindowPosition: SerenaSDLProcGetWindowPosition?
 
   static func load(from box: SDL3LibraryBox) throws(SDL3HostError) -> Self {
     let core = try loadCoreProcs(from: box)
@@ -298,7 +309,10 @@ internal struct SDL3NativeProcs: @unchecked Sendable {
       setWindowHitTest: optionalSym(box, "SDL_SetWindowHitTest"),
       addEventWatch: optionalSym(box, "SDL_AddEventWatch"),
       removeEventWatch: optionalSym(box, "SDL_RemoveEventWatch"),
-      raiseWindow: optionalSym(box, "SDL_RaiseWindow")
+      raiseWindow: optionalSym(box, "SDL_RaiseWindow"),
+      setWindowSize: optionalSym(box, "SDL_SetWindowSize"),
+      setWindowPosition: optionalSym(box, "SDL_SetWindowPosition"),
+      getWindowPosition: optionalSym(box, "SDL_GetWindowPosition")
     )
   }
 

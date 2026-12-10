@@ -17,6 +17,7 @@ internal struct DesktopShellControls: Sendable {
   let activeTextInputRect: LayoutRect?
   let activeCursorStyle: CursorStyle
   let windowDragRegions: [LayoutRect]
+  let desiredContentSize: SIMD2<Float>?
 }
 
 internal struct DesktopBatchOutcome: Sendable {
@@ -57,10 +58,11 @@ internal final class DesktopWindowAppState {
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
-    presentMode: SurfacePresentMode
+    presentMode: SurfacePresentMode,
+    transparent: Bool = false
   ) async throws {
     try await appHost.attachWindowSurface(
-      descriptor, width: width, height: height, presentMode: presentMode
+      descriptor, width: width, height: height, presentMode: presentMode, transparent: transparent
     )
   }
 
@@ -79,11 +81,17 @@ internal final class DesktopWindowAppState {
     )
   }
 
-  internal func queryShellControls() -> DesktopShellControls {
-    DesktopShellControls(
+  internal func queryShellControls(for descriptor: WindowSceneDescriptor) -> DesktopShellControls {
+    let desired = appHost.measureDesiredContentSize(
+      for: descriptor.contentSizing,
+      minSize: descriptor.minSize,
+      maxSize: descriptor.maxSize
+    )
+    return DesktopShellControls(
       activeTextInputRect: appHost.activeTextInputRect,
       activeCursorStyle: appHost.activeCursorStyle,
-      windowDragRegions: appHost.windowDragRegions()
+      windowDragRegions: appHost.windowDragRegions(),
+      desiredContentSize: desired
     )
   }
 
@@ -182,6 +190,7 @@ internal final class DesktopWindowContext: Sendable {
   let controller: DesktopAppController
   let statsStore: DesktopSessionStatsStore
   let options: DesktopLaunchOptions
+  let displayLinkPacer: DisplayLinkPacer
   let elapsedSeconds: @Sendable () -> Double
   private let hardwareSurfaceFlag = Mutex(false)
 
@@ -197,6 +206,7 @@ internal final class DesktopWindowContext: Sendable {
     controller: DesktopAppController,
     statsStore: DesktopSessionStatsStore,
     options: DesktopLaunchOptions,
+    displayLinkPacer: DisplayLinkPacer = DisplayLinkPacer(useNativeDisplayLink: false),
     elapsedSeconds: @escaping @Sendable () -> Double
   ) {
     self.windowID = windowID
@@ -210,6 +220,7 @@ internal final class DesktopWindowContext: Sendable {
     self.controller = controller
     self.statsStore = statsStore
     self.options = options
+    self.displayLinkPacer = displayLinkPacer
     self.elapsedSeconds = elapsedSeconds
   }
 
@@ -254,12 +265,21 @@ extension DesktopWindowLoop {
     preferNativeWebGPU: Bool,
     clipboard: any ClipboardStore,
     openWindowAction: OpenWindowAction,
+    panelController: PanelController = .default,
+    togglePanelAction: TogglePanelAction = .default,
+    globalShortcuts: GlobalShortcutCenter = GlobalShortcutCenter(
+      driver: MockGlobalShortcutDriver()),
+    displayRefreshHz: Double = 60.0,
     makeRootOverride: (@AppActor () -> AnyView)? = nil,
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel
   ) async -> (DesktopWindowAppState, Bool) {
     var previewEnv = EnvironmentValues(theme: descriptor.resolvedTheme())
     previewEnv.openWindow = openWindowAction
+    previewEnv.panelController = panelController
+    previewEnv.togglePanel = togglePanelAction
+    previewEnv.globalShortcuts = globalShortcuts
+    previewEnv.displayRefreshHz = displayRefreshHz
     descriptor.applyEnvironment(&previewEnv)
     let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
@@ -271,10 +291,15 @@ extension DesktopWindowLoop {
       theme: previewEnv.theme,
       reducedMotion: previewEnv.reducedMotion,
       preferNativeWebGPU: preferNativeWebGPU,
-      fontResolutionPolicy: .asyncNonBlocking
+      fontResolutionPolicy: .asyncNonBlocking,
+      transparent: descriptor.transparent
     )
     appHost.applySceneEnvironment { env in
       env.openWindow = openWindowAction
+      env.panelController = panelController
+      env.togglePanel = togglePanelAction
+      env.globalShortcuts = globalShortcuts
+      env.displayRefreshHz = displayRefreshHz
       descriptor.applyEnvironment(&env)
     }
     appHost.clipboard = clipboard
@@ -298,7 +323,8 @@ extension DesktopWindowLoop {
           surfaceDescriptor,
           width: max(ws.pixelWidth, 1),
           height: max(ws.pixelHeight, 1),
-          presentMode: context.descriptor.presentMode
+          presentMode: context.descriptor.presentMode,
+          transparent: context.descriptor.transparent
         )
         context.markHardwareSurfaceAttached()
       } catch {
@@ -346,16 +372,17 @@ extension DesktopWindowLoop {
     var committedTree: SemanticTree?
     if !Self.isSurfacePaused(ws) {
       let timestamp = context.elapsedSeconds()
+      let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
       committedTree = await context.appState.commitScene(
         at: timestamp, collectSemanticTree: context.a11yBridge != nil
       )
       _ = await context.appState.consumePendingPresent()
       let (_, status) = try await context.appState.renderPipeline.renderAndPresentFrame(
-        at: timestamp, recordTrace: false
+        at: scanoutTimestamp, recordTrace: false
       )
       context.host.present(
         framebuffer: HostFramebuffer(
-          width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: timestamp
+          width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: scanoutTimestamp
         )
       )
       let record = context.shellControls.recordPresentStatus(
@@ -384,11 +411,12 @@ extension DesktopWindowLoop {
         }
       }
     }
-    let controls = await context.appState.queryShellControls()
+    let controls = await context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
+      desiredContentSize: controls.desiredContentSize,
       closeRequested: false,
       semanticTree: committedTree,
       suppressWake: true

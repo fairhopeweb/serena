@@ -10,34 +10,60 @@ public final class MetalSurface {
   public private(set) var isConfigured = false
   public private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
   public private(set) var presentMode: MetalPresentMode = .fifo
+  public private(set) var transparent = false
   public private(set) var presentsWithTransaction = false
   public var needsFreshPresent = true
+
+  /// Reads the underlying `CAMetalLayer.isOpaque` property when running on Apple Metal.
+  public var isLayerOpaque: Bool? {
+    MetalLayerBridge.isLayerOpaque(layerHandle)
+  }
 
   public init(
     context: MetalContext,
     layerHandle: MetalLayerHandle,
     width: Int,
     height: Int,
-    presentMode: MetalPresentMode = .fifo
+    presentMode: MetalPresentMode = .fifo,
+    transparent: Bool = false
   ) throws(MetalError) {
     guard !layerHandle.isNull else {
       throw .surfaceError("Cannot create MetalSurface from a null CAMetalLayer handle")
     }
     self.context = context
     self.layerHandle = layerHandle
+    self.transparent = transparent
     if width != 0 || height != 0 {
-      try configure(width: width, height: height, presentMode: presentMode)
+      try configure(
+        width: width,
+        height: height,
+        presentMode: presentMode,
+        transparent: transparent
+      )
     } else {
       self.presentMode = presentMode
     }
   }
 
-  /// Configures the host `CAMetalLayer` for `BGRA8Unorm` rendering and presentation sync mode.
+  /// Applies a complete `MetalSurfaceConfiguration` to the host `CAMetalLayer`.
+  public func configure(_ configuration: MetalSurfaceConfiguration) throws(MetalError) {
+    try configure(
+      width: configuration.width,
+      height: configuration.height,
+      presentMode: configuration.presentMode,
+      transparent: configuration.transparent
+    )
+  }
+
+  /// Configures the host `CAMetalLayer` for `BGRA8Unorm` rendering, alpha compositing, and
+  /// presentation sync mode.
   public func configure(
     width: Int,
     height: Int,
-    presentMode: MetalPresentMode
+    presentMode: MetalPresentMode,
+    transparent: Bool? = nil
   ) throws(MetalError) {
+    let resolvedTransparent = transparent ?? self.transparent
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard width >= 1 && height >= 1 && width <= maxDim && height <= maxDim else {
       throw .surfaceError(
@@ -50,16 +76,28 @@ public final class MetalSurface {
       width: width,
       height: height,
       pixelFormat: .bgra8Unorm,
-      presentMode: presentMode
+      presentMode: presentMode,
+      transparent: resolvedTransparent
     )
     self.width = width
     self.height = height
     self.pixelFormat = .bgra8Unorm
     self.presentMode = presentMode
+    self.transparent = resolvedTransparent
     self.isConfigured = true
     self.needsFreshPresent = true
     if presentsWithTransaction {
       MetalLayerBridge.setPresentsWithTransaction(true, on: layerHandle)
+    }
+  }
+
+  /// Updates `CAMetalLayer.isOpaque` live inside a disabled-action `CATransaction`.
+  public func setTransparent(_ enabled: Bool) {
+    guard transparent != enabled else { return }
+    transparent = enabled
+    needsFreshPresent = true
+    if isConfigured {
+      MetalLayerBridge.setTransparent(enabled, on: layerHandle)
     }
   }
 
@@ -69,6 +107,26 @@ public final class MetalSurface {
     guard presentsWithTransaction != enabled else { return }
     presentsWithTransaction = enabled
     MetalLayerBridge.setPresentsWithTransaction(enabled, on: layerHandle)
+  }
+
+  /// Sanitizes `clearColor` for transparent premultiplied swapchains, guaranteeing alpha `0.0`
+  /// clears to exact `(0, 0, 0, 0)` and RGB channels never exceed premultiplied alpha.
+  internal static func effectiveClearColor(
+    _ clearColor: SIMD4<Float>,
+    transparent: Bool
+  ) -> SIMD4<Float> {
+    let sanitized = MetalRenderer.sanitizeColor(clearColor)
+    guard transparent else { return sanitized }
+    let alpha = min(max(sanitized.w, 0.0), 1.0)
+    if alpha <= 0.0 {
+      return .zero
+    }
+    return SIMD4(
+      min(max(sanitized.x, 0.0), alpha),
+      min(max(sanitized.y, 0.0), alpha),
+      min(max(sanitized.z, 0.0), alpha),
+      alpha
+    )
   }
 
   /// Acquires the next `CAMetalDrawable`, encodes the entire frame into a single
@@ -105,11 +163,12 @@ public final class MetalSurface {
 
     let suboptimal = drawable.width != width || drawable.height != height
     let effectiveKeptDraw: MetalKeptDraw = (needsFreshPresent || suboptimal) ? .whole : keptDraw
+    let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
     do {
       try renderer.renderToDrawable(
         drawable: drawable,
         format: pixelFormat,
-        clearColor: clearColor,
+        clearColor: effectiveClear,
         globals: globals,
         instances: instances,
         layerPlan: layerPlan,

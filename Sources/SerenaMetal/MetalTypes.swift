@@ -101,6 +101,31 @@ public enum MetalPresentMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hasha
   }
 }
 
+/// Complete swapchain configuration applied to a `MetalSurface` / `CAMetalLayer`.
+@frozen
+public struct MetalSurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
+  public var width: Int
+  public var height: Int
+  public var pixelFormat: MetalPixelFormat
+  public var presentMode: MetalPresentMode
+  public var transparent: Bool
+
+  @inlinable
+  public init(
+    width: Int,
+    height: Int,
+    pixelFormat: MetalPixelFormat = .bgra8Unorm,
+    presentMode: MetalPresentMode = .fifo,
+    transparent: Bool = false
+  ) {
+    self.width = width
+    self.height = height
+    self.pixelFormat = pixelFormat
+    self.presentMode = presentMode
+    self.transparent = transparent
+  }
+}
+
 /// Outcome of presenting one frame onto a live `CAMetalLayer` surface.
 @frozen
 public enum MetalSurfaceStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {

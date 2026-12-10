@@ -274,8 +274,16 @@ extension SDL3WindowHost {
     if !config.decorations {
       flags |= UInt64(SERENA_SDL_WINDOW_BORDERLESS)
     }
-    if let overlaySpec, overlaySpec.layer == .overlay || overlaySpec.layer == .top {
-      flags |= UInt64(SERENA_SDL_WINDOW_ALWAYS_ON_TOP)
+    if config.transparent {
+      flags |= UInt64(SERENA_SDL_WINDOW_TRANSPARENT)
+    }
+    if let overlaySpec {
+      if overlaySpec.layer == .overlay || overlaySpec.layer == .top {
+        flags |= UInt64(SERENA_SDL_WINDOW_ALWAYS_ON_TOP)
+      }
+      if overlaySpec.nonActivating {
+        flags |= UInt64(SERENA_SDL_WINDOW_UTILITY | SERENA_SDL_WINDOW_NOT_FOCUSABLE)
+      }
     }
     if !isHeadlessDriver {
       if videoDriverName == "cocoa" {
