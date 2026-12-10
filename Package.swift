@@ -1,5 +1,6 @@
 // swift-tools-version: 6.4
 
+import CompilerPluginSupport
 import PackageDescription
 
 /// Shared Swift 6.4+ compiler settings enforced across every Serena module.
@@ -84,6 +85,7 @@ let package = Package(
     .library(name: "SerenaI18n", targets: ["SerenaI18n"]),
     .library(name: "SerenaMedia", targets: ["SerenaMedia"]),
     .library(name: "SerenaMermaid", targets: ["SerenaMermaid"]),
+    .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
     .library(name: "SerenaPerf", targets: ["SerenaPerf"]),
@@ -131,6 +133,7 @@ let package = Package(
       traits: ["JSON", "Logging", "CommandLineArguments"]
     ),
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
+    .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
     .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
@@ -588,6 +591,25 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
 
+    // MARK: - Opt-in macro library (isolated from slim `Serena` umbrella)
+
+    .macro(
+      name: "SerenaMacrosPlugin",
+      dependencies: [
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaMacros",
+      dependencies: ["SerenaMacrosPlugin", "SerenaUI"],
+      swiftSettings: coreSwiftSettings
+    ),
+
     // MARK: - CLI, Command Plugin, & Sample Apps
 
     .executableTarget(
@@ -747,6 +769,17 @@ let package = Package(
     ),
     serenaTestTarget(
       "SerenaMetalTests", ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]
+    ),
+    serenaTestTarget(
+      "SerenaMacrosTests",
+      [
+        "SerenaMacros", "SerenaMacrosPlugin", "SerenaUI", "SerenaCore",
+        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
+        .product(name: "SwiftParser", package: "swift-syntax"),
+        .product(name: "SwiftSyntax", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
+        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+      ]
     ),
     serenaTestTarget("SerenaSpikeTests", ["Serena"]),
   ],

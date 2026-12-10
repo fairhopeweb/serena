@@ -150,11 +150,11 @@ jobs:
           bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path /tmp/serena-ci-docs-build --strict
           rm -rf /tmp/serena-ci-docs /tmp/serena-ci-docs-build
 
-      - name: Verify umbrella Serena stays free of SwiftSyntax, NIO, and ServiceLifecycle
+      - name: Verify umbrella Serena stays free of SwiftSyntax, Macros, NIO, and ServiceLifecycle
         run: |
           rm -rf /tmp/serena-umbrella
           swift build --scratch-path /tmp/serena-umbrella --target Serena
-          for forbidden_mod in SwiftSyntax NIOCore ServiceLifecycle; do
+          for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle; do
             if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
               exit 1
