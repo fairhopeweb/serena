@@ -234,6 +234,11 @@ internal final class StylePatchStorage {
     if f.contains(.liveBackground) { visual.liveBackground = o.visual.liveBackground }
     if f.contains(.liveOpacity) { visual.liveOpacity = o.visual.liveOpacity }
     if f.contains(.liveOffset) { visual.liveOffset = o.visual.liveOffset }
+    if f.contains(.liveScale) { visual.liveScale = o.visual.liveScale }
+    if f.contains(.liveRotation) { visual.liveRotation = o.visual.liveRotation }
+    if f.contains(.liveCornerRadii) { visual.liveCornerRadii = o.visual.liveCornerRadii }
+    if f.contains(.liveBlur) { visual.liveBlur = o.visual.liveBlur }
+    if f.contains(.effectSpec) { visual.effectSpec = o.visual.effectSpec }
     if f.contains(.zIndex) { visual.zIndex = o.visual.zIndex }
     if f.contains(.stickyPin) { visual.stickyPin = o.visual.stickyPin }
     if f.contains(.canvasPrimitives) { visual.canvasPrimitives = o.visual.canvasPrimitives }
@@ -396,6 +401,11 @@ extension StylePatchStorage {
     if visual.liveBackground != nil { f.insert(.liveBackground) }
     if visual.liveOpacity != nil { f.insert(.liveOpacity) }
     if visual.liveOffset != nil { f.insert(.liveOffset) }
+    if visual.liveScale != nil { f.insert(.liveScale) }
+    if visual.liveRotation != nil { f.insert(.liveRotation) }
+    if visual.liveCornerRadii != nil { f.insert(.liveCornerRadii) }
+    if visual.liveBlur != nil { f.insert(.liveBlur) }
+    if visual.effectSpec != nil { f.insert(.effectSpec) }
     if visual.zIndex != d.zIndex { f.insert(.zIndex) }
     if visual.stickyPin != d.stickyPin { f.insert(.stickyPin) }
     if visual.canvasPrimitives != d.canvasPrimitives { f.insert(.canvasPrimitives) }

@@ -1,154 +1,8 @@
-public import SerenaCore
+import SerenaCore
 public import SerenaGPU
 import SerenaLayout
 public import SerenaMotion
 import SerenaRender
-private import Synchronization
-
-/// Thread-safe registry tracking active `Live<T>` wake observers bound to mounted nodes in
-/// `RenderPipeline`. Retains only weak references and invokes `Live` registration methods
-/// strictly outside its internal mutex.
-internal final class LiveWakeRegistry: Sendable {
-  private struct WeakBinding<Value: LiveValue>: Sendable {
-    weak var live: Live<Value>?
-    let token: LiveWakeToken
-  }
-
-  private struct State: Sendable {
-    var handler: (@Sendable () -> Void)?
-    var colors: [ObjectIdentifier: WeakBinding<Color>] = [:]
-    var floats: [ObjectIdentifier: WeakBinding<Float>] = [:]
-    var vec2s: [ObjectIdentifier: WeakBinding<SIMD2<Float>>] = [:]
-  }
-
-  private let hasHandlerFlag = Atomic<Bool>(false)
-  private let state = Mutex(State())
-
-  internal var hasHandler: Bool {
-    hasHandlerFlag.load(ordering: .relaxed)
-  }
-
-  deinit {
-    clearAll()
-  }
-
-  internal func setHandler(
-    _ handler: (@Sendable () -> Void)?,
-    payloads: Dictionary<NodeID, PresentedNodePayload>.Values
-  ) {
-    clearAll()
-    guard let handler else { return }
-    state.withLock { current in
-      current.handler = handler
-    }
-    hasHandlerFlag.store(true, ordering: .releasing)
-    sync(payloads: payloads)
-  }
-
-  internal func clearAll() {
-    hasHandlerFlag.store(false, ordering: .releasing)
-    let (oldColors, oldFloats, oldVec2s) = state.withLock {
-      current -> ([WeakBinding<Color>], [WeakBinding<Float>], [WeakBinding<SIMD2<Float>>]) in
-      current.handler = nil
-      let colors = Array(current.colors.values)
-      let floats = Array(current.floats.values)
-      let vec2s = Array(current.vec2s.values)
-      current.colors.removeAll(keepingCapacity: false)
-      current.floats.removeAll(keepingCapacity: false)
-      current.vec2s.removeAll(keepingCapacity: false)
-      return (colors, floats, vec2s)
-    }
-    for entry in oldColors { entry.live?.removeWakeObserver(entry.token) }
-    for entry in oldFloats { entry.live?.removeWakeObserver(entry.token) }
-    for entry in oldVec2s { entry.live?.removeWakeObserver(entry.token) }
-  }
-
-  internal func sync(payloads: Dictionary<NodeID, PresentedNodePayload>.Values) {
-    guard hasHandlerFlag.load(ordering: .acquiring) else { return }
-    var activeColors: [ObjectIdentifier: Live<Color>] = [:]
-    var activeFloats: [ObjectIdentifier: Live<Float>] = [:]
-    var activeVec2s: [ObjectIdentifier: Live<SIMD2<Float>>] = [:]
-    for payload in payloads {
-      if let liveColor = payload.visual.liveBackground {
-        activeColors[ObjectIdentifier(liveColor)] = liveColor
-      }
-      if let liveFloat = payload.visual.liveOpacity {
-        activeFloats[ObjectIdentifier(liveFloat)] = liveFloat
-      }
-      if let liveVec2 = payload.visual.liveOffset {
-        activeVec2s[ObjectIdentifier(liveVec2)] = liveVec2
-      }
-    }
-    let handler: (@Sendable () -> Void)? = state.withLock { current in
-      guard let activeHandler = current.handler else { return nil }
-      if activeColors.isEmpty && activeFloats.isEmpty && activeVec2s.isEmpty
-        && current.colors.isEmpty && current.floats.isEmpty && current.vec2s.isEmpty
-      {
-        return nil
-      }
-      return activeHandler
-    }
-    guard let handler else { return }
-
-    syncKind(active: activeColors, handler: handler, keyPath: \.colors)
-    syncKind(active: activeFloats, handler: handler, keyPath: \.floats)
-    syncKind(active: activeVec2s, handler: handler, keyPath: \.vec2s)
-  }
-
-  private func syncKind<Value: LiveValue>(
-    active: [ObjectIdentifier: Live<Value>],
-    handler: @escaping @Sendable () -> Void,
-    keyPath: WritableKeyPath<State, [ObjectIdentifier: WeakBinding<Value>]>
-  ) {
-    let (toRemove, toAdd) = state.withLock { current -> ([WeakBinding<Value>], [Live<Value>]) in
-      guard current.handler != nil else { return ([], []) }
-      var removeList: [WeakBinding<Value>] = []
-      let existingKeys = Array(current[keyPath: keyPath].keys)
-      for id in existingKeys where active[id] == nil {
-        if let old = current[keyPath: keyPath].removeValue(forKey: id) {
-          removeList.append(old)
-        }
-      }
-      var addList: [Live<Value>] = []
-      for (id, live) in active where current[keyPath: keyPath][id]?.live !== live {
-        if let stale = current[keyPath: keyPath].removeValue(forKey: id) {
-          removeList.append(stale)
-        }
-        addList.append(live)
-      }
-      return (removeList, addList)
-    }
-
-    for old in toRemove {
-      old.live?.removeWakeObserver(old.token)
-    }
-    guard !toAdd.isEmpty else { return }
-
-    var added: [(ObjectIdentifier, WeakBinding<Value>)] = []
-    added.reserveCapacity(toAdd.count)
-    for live in toAdd {
-      let token = live.addWakeObserver(handler)
-      added.append((ObjectIdentifier(live), WeakBinding(live: live, token: token)))
-    }
-
-    let orphaned = state.withLock { current -> [WeakBinding<Value>] in
-      guard current.handler != nil else {
-        return added.map(\.1)
-      }
-      var replaced: [WeakBinding<Value>] = []
-      for (id, binding) in added {
-        if let existing = current[keyPath: keyPath][id] {
-          replaced.append(existing)
-        }
-        current[keyPath: keyPath][id] = binding
-      }
-      return replaced
-    }
-    for orphan in orphaned {
-      orphan.live?.removeWakeObserver(orphan.token)
-    }
-  }
-}
 
 extension RenderPipeline {
   /// Whether a live OS swapchain surface is currently attached to this pipeline.
@@ -179,6 +33,7 @@ extension RenderPipeline {
   public var hasActiveAnimations: Bool {
     if motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
       || motionScene.hasActiveLoops || !scrollAnimations.isEmpty || hasActiveScrollBars
+      || hasAnimatedEffects
     {
       return true
     }
@@ -349,7 +204,8 @@ extension RenderPipeline {
         surface: &surface,
         backend: &backend,
         globals: prepared.globals,
-        instances: instanceBuffer
+        instances: instanceBuffer,
+        effectPayloads: effectPayloadsScratch
       )
       if status == .needsReconfigure {
         status = try retryPresentAfterReconfigure(
@@ -386,7 +242,8 @@ extension RenderPipeline {
       surface: &surface,
       backend: &backend,
       globals: globals,
-      instances: instanceBuffer
+      instances: instanceBuffer,
+      effectPayloads: effectPayloadsScratch
     )
   }
 
@@ -394,9 +251,12 @@ extension RenderPipeline {
     surface: inout GPUSurfaceTarget,
     backend: inout SerenaGPUBackend,
     globals: GlobalsUniform,
-    instances: borrowing UniqueArray<GPUInstance>
+    instances: borrowing UniqueArray<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try surface.renderAndPresent(using: &backend, globals: globals, instances: instances.span)
+    try surface.renderAndPresent(
+      using: &backend, globals: globals, instances: instances.span, effectPayloads: effectPayloads
+    )
   }
 }
 

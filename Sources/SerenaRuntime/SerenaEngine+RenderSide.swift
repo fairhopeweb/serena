@@ -3,7 +3,7 @@ public import SerenaGPU
 import SerenaLayout
 public import SerenaMotion
 public import SerenaRef
-import SerenaRender
+public import SerenaRender
 
 internal struct PreparedRenderFrame {
   let frameStart: ContinuousClock.Instant
@@ -49,6 +49,10 @@ public final class RenderPipeline {
   internal var deferredScreenTravelScratch: [DeferredScreenTravelEntry] = []
   internal var activeLoopNodeIDs: Set<MotionNodeID> = []
   internal var gradientStopsScratch: [GradientStop] = []
+  internal var effectPayloadsScratch: [GPUEffectPayload] = []
+  internal var pendingGlassByContainerScratch: [NodeID: PendingGlassPairSlot] = [:]
+  internal var activePointerPositionPt: SIMD2<Float>? = nil
+  internal var hasAnimatedEffects: Bool = false
   internal var instanceBuffer: UniqueArray<GPUInstance>
   internal var profilerRing = FrameProfilerRing(capacity: 120)
   internal var pendingLowerMs = 0.0
@@ -114,6 +118,11 @@ public final class RenderPipeline {
   public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
   public var glyphPageCount: Int { backend.glyphPageCount }
   public var imageCount: Int { backend.imageCount }
+
+  public var effectRegistry: EffectRegistry? {
+    get { backend.effectRegistry }
+    set { backend.effectRegistry = newValue }
+  }
 
   public func presentedNode(for nodeID: NodeID) -> PresentedNode? {
     motionScene.presentedNode(id: nodeID.motionID)
@@ -224,7 +233,8 @@ public final class RenderPipeline {
       }
     }
     try Self.submitInstances(
-      backend: &backend, globals: prepared.globals, instances: instanceBuffer, readback: readback
+      backend: &backend, globals: prepared.globals, instances: instanceBuffer,
+      effectPayloads: effectPayloadsScratch, readback: readback
     )
     return finishRenderFrame(prepared, recordTrace: recordTrace)
   }
@@ -373,12 +383,16 @@ extension RenderPipeline {
     backend: inout SerenaGPUBackend,
     globals: GlobalsUniform,
     instances: borrowing UniqueArray<GPUInstance>,
+    effectPayloads: [GPUEffectPayload],
     readback: Bool
   ) throws(SerenaGPUError) {
     if readback {
-      try backend.submit(globals: globals, instances: instances.span)
+      try backend.submit(
+        globals: globals, instances: instances.span, effectPayloads: effectPayloads)
     } else {
-      try backend.submitWithoutReadback(globals: globals, instances: instances.span)
+      try backend.submitWithoutReadback(
+        globals: globals, instances: instances.span, effectPayloads: effectPayloads
+      )
     }
   }
 

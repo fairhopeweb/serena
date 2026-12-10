@@ -13,6 +13,7 @@ extension RenderPipeline {
     clipState: NodeClipState,
     openedLayer: Bool,
     opacity: Float,
+    context: EmitContext,
     deferFocusRing: Bool = false
   ) {
     let visual = payload.visual
@@ -22,6 +23,13 @@ extension RenderPipeline {
       presented: presented, rectPx: rectPx, radiiPx: radiiPx,
       clipPx: clipPx, clipFade: selfFade, opacity: opacity
     )
+    if visual.effectSpec?.phase != .backdrop && visual.effectSpec?.kind != .liquidGlass {
+      emitNodeEffectIfNeeded(
+        visual: visual, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: clipPx, clipFade: selfFade, opacity: opacity,
+        context: context, beforeBackground: true
+      )
+    }
     let hasImage = payload.resolvedImage != nil
     let hasCanvas = !visual.canvasPrimitives.isEmpty
     let deferBorder = hasImage || hasCanvas
@@ -39,6 +47,13 @@ extension RenderPipeline {
       payload: payload, rect: rect, clipPx: clipState.contentClipPx,
       clipFade: clipState.contentFade, opacity: opacity
     )
+    if visual.effectSpec?.phase != .backdrop && visual.effectSpec?.kind != .liquidGlass {
+      emitNodeEffectIfNeeded(
+        visual: visual, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: clipPx, clipFade: selfFade, opacity: opacity,
+        context: context, beforeBackground: false
+      )
+    }
     if deferBorder {
       let borderWidthPx = max(Float(presented.borderWidth), 0) * scale
       let borderColor = presented.borderColor.scaledOpacity(by: opacity)
@@ -207,7 +222,14 @@ extension RenderPipeline {
   }
 
   internal func resolvedRadiiPx(visual: NodeVisual, presented: PresentedNode) -> SIMD4<Float> {
-    _ = visual
+    if let liveRadii = visual.liveCornerRadii?.value {
+      return SIMD4<Float>(
+        liveRadii.x.isFinite ? liveRadii.x * scale : 0.0,
+        liveRadii.y.isFinite ? liveRadii.y * scale : 0.0,
+        liveRadii.z.isFinite ? liveRadii.z * scale : 0.0,
+        liveRadii.w.isFinite ? liveRadii.w * scale : 0.0
+      )
+    }
     let r = presented.cornerRadii
     return SIMD4<Float>(
       r.x.isFinite ? Float(r.x) * scale : 0.0,

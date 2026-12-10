@@ -57,9 +57,14 @@ public struct NodeVisual: Sendable, Equatable {
   /// Soft-edge clip fade widths `[top, right, bottom, left]` in logical points.
   public var clipFade: SIMD4<Float>
   public var layerIsolation: Bool
-  public var liveBackground: Live<Color>?
-  public var liveOpacity: Live<Float>?
-  public var liveOffset: Live<SIMD2<Float>>?
+  public var liveBackground: Live<Color>? = nil
+  public var liveOpacity: Live<Float>? = nil
+  public var liveOffset: Live<SIMD2<Float>>? = nil
+  public var liveScale: Live<SIMD2<Float>>? = nil
+  public var liveRotation: Live<Float>? = nil
+  public var liveCornerRadii: Live<SIMD4<Float>>? = nil
+  public var liveBlur: Live<Float>? = nil
+  public var effectSpec: NodeEffectSpec? = nil
   public var canvasPrimitives: [CanvasPrimitive]
   public var zIndex: Float {
     didSet {
@@ -116,10 +121,10 @@ public struct NodeVisual: Sendable, Equatable {
     }
   }
   public var clipShapePrimitives: [CanvasPrimitive]
-  public var selectionHighlightRects: [LayoutRect]
-  public var selectionHighlightColor: Color
-  public var focusRingColor: Color
-  public var focusRingWidth: Float {
+  public var selectionHighlightRects: [LayoutRect] = []
+  public var selectionHighlightColor: Color = .clear
+  public var focusRingColor: Color = .clear
+  public var focusRingWidth: Float = 0 {
     didSet {
       let safe = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
       if focusRingWidth != safe {
@@ -127,7 +132,7 @@ public struct NodeVisual: Sendable, Equatable {
       }
     }
   }
-  public var focusRingOutset: Float {
+  public var focusRingOutset: Float = 2.0 {
     didSet {
       let safe = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
       if focusRingOutset != safe {
@@ -157,6 +162,11 @@ public struct NodeVisual: Sendable, Equatable {
     liveBackground: Live<Color>? = nil,
     liveOpacity: Live<Float>? = nil,
     liveOffset: Live<SIMD2<Float>>? = nil,
+    liveScale: Live<SIMD2<Float>>? = nil,
+    liveRotation: Live<Float>? = nil,
+    liveCornerRadii: Live<SIMD4<Float>>? = nil,
+    liveBlur: Live<Float>? = nil,
+    effectSpec: NodeEffectSpec? = nil,
     canvasPrimitives: [CanvasPrimitive] = [],
     zIndex: Float = 0.0,
     stickyPin: StickyPinSpec? = nil,
@@ -190,9 +200,6 @@ public struct NodeVisual: Sendable, Equatable {
     self.clipToBounds = clipToBounds
     self.clipFade = Self.sanitizeNonNegative4(clipFade)
     self.layerIsolation = layerIsolation
-    self.liveBackground = liveBackground
-    self.liveOpacity = liveOpacity
-    self.liveOffset = liveOffset
     self.canvasPrimitives = canvasPrimitives
     self.zIndex = (zIndex.isFinite && zIndex != 0.0) ? zIndex : 0.0
     self.stickyPin = stickyPin
@@ -206,11 +213,42 @@ public struct NodeVisual: Sendable, Equatable {
       (rotationRadians.isFinite && rotationRadians != 0.0) ? rotationRadians : 0.0
     self.rotationAnchor = Self.sanitizeFinite2(rotationAnchor, fallback: 0.5)
     self.clipShapePrimitives = clipShapePrimitives
-    self.selectionHighlightRects = selectionHighlightRects
-    self.selectionHighlightColor = selectionHighlightColor
-    self.focusRingColor = focusRingColor
-    self.focusRingWidth = focusRingWidth.isFinite ? max(focusRingWidth, 0) : 0
-    self.focusRingOutset = focusRingOutset.isFinite ? max(focusRingOutset, 0) : 0
+    assignLiveAndFocusBindings(
+      background: liveBackground, opacity: liveOpacity, offset: liveOffset, scale: liveScale,
+      rotation: liveRotation, cornerRadii: liveCornerRadii, blur: liveBlur, effect: effectSpec,
+      selectionRects: selectionHighlightRects, selectionColor: selectionHighlightColor,
+      focusColor: focusRingColor, focusWidth: focusRingWidth, focusOutset: focusRingOutset
+    )
+  }
+
+  private mutating func assignLiveAndFocusBindings(
+    background: Live<Color>?,
+    opacity: Live<Float>?,
+    offset: Live<SIMD2<Float>>?,
+    scale: Live<SIMD2<Float>>?,
+    rotation: Live<Float>?,
+    cornerRadii: Live<SIMD4<Float>>?,
+    blur: Live<Float>?,
+    effect: NodeEffectSpec?,
+    selectionRects: [LayoutRect],
+    selectionColor: Color,
+    focusColor: Color,
+    focusWidth: Float,
+    focusOutset: Float
+  ) {
+    self.liveBackground = background
+    self.liveOpacity = opacity
+    self.liveOffset = offset
+    self.liveScale = scale
+    self.liveRotation = rotation
+    self.liveCornerRadii = cornerRadii
+    self.liveBlur = blur
+    self.effectSpec = effect
+    self.selectionHighlightRects = selectionRects
+    self.selectionHighlightColor = selectionColor
+    self.focusRingColor = focusColor
+    self.focusRingWidth = focusWidth.isFinite ? max(focusWidth, 0) : 0
+    self.focusRingOutset = focusOutset.isFinite ? max(focusOutset, 0) : 0
   }
 
   private static func sanitizeFinite2(_ v: SIMD2<Float>, fallback: Float) -> SIMD2<Float> {
@@ -279,6 +317,11 @@ public struct NodeVisual: Sendable, Equatable {
       && lhs.liveBackground === rhs.liveBackground
       && lhs.liveOpacity === rhs.liveOpacity
       && lhs.liveOffset === rhs.liveOffset
+      && lhs.liveScale === rhs.liveScale
+      && lhs.liveRotation === rhs.liveRotation
+      && lhs.liveCornerRadii === rhs.liveCornerRadii
+      && lhs.liveBlur === rhs.liveBlur
+      && lhs.effectSpec == rhs.effectSpec
       && lhs.canvasPrimitives == rhs.canvasPrimitives
       && lhs.zIndex == rhs.zIndex
       && lhs.stickyPin == rhs.stickyPin

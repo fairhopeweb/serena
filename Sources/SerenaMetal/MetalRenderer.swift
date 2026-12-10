@@ -4,6 +4,7 @@ public import SerenaRender
 internal struct MetalFrameContext {
   let globals: GlobalsUniform
   var instances: [GPUInstance]
+  let effectPayloads: [GPUEffectPayload]
   let instanceBuffer: MetalOwnedBuffer
   let instanceSlot: Int
   let variant: MetalUberVariant
@@ -24,6 +25,8 @@ public final class MetalRenderer {
   public let context: MetalContext
   internal let resources: MetalResourcePool
   public var validateSwapchainFrames = false
+  public var effectRegistry: EffectRegistry?
+  package var failedCustomEffectKeys: Set<UInt64> = []
   public private(set) var lastSubmitTimings: MetalSubmitTimings = .zero
 
   internal var activeDrawCallCount = 0
@@ -182,7 +185,8 @@ extension MetalRenderer {
     retainedLayerIDs: Set<UInt64> = [],
     keptDraw: MetalKeptDraw = .whole,
     variant: MetalUberVariant = .windfoil,
-    pinnedEnabled: Bool = true
+    pinnedEnabled: Bool = true,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(MetalError) -> RGBA8Framebuffer {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
@@ -198,7 +202,7 @@ extension MetalRenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      readbackTarget: readbackTarget, encodeSRGB: encodeSRGB
+      effectPayloads: effectPayloads, readbackTarget: readbackTarget, encodeSRGB: encodeSRGB
     )
     lastOffscreenTarget = readbackTarget
 
@@ -241,7 +245,8 @@ extension MetalRenderer {
     retainedLayerIDs: Set<UInt64> = [],
     keptDraw: MetalKeptDraw = .whole,
     variant: MetalUberVariant = .windfoil,
-    pinnedEnabled: Bool = true
+    pinnedEnabled: Bool = true,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(MetalError) {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
@@ -259,7 +264,8 @@ extension MetalRenderer {
       width: width, height: height, clearColor: Self.sanitizeColor(clearColor), globals: globals,
       instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
-      readbackTarget: offscreenTarget, encodeSRGB: !offscreenTarget.format.isSRGB && encodeSRGB
+      effectPayloads: effectPayloads, readbackTarget: offscreenTarget,
+      encodeSRGB: !offscreenTarget.format.isSRGB && encodeSRGB
     )
     lastOffscreenTarget = offscreenTarget
     let frameEnd = MetalClock.now()
@@ -309,6 +315,7 @@ extension MetalRenderer {
     keptDraw: MetalKeptDraw,
     variant: MetalUberVariant,
     pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload],
     readbackTarget: MetalOwnedTexture,
     encodeSRGB: Bool
   ) throws(MetalError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
@@ -317,6 +324,7 @@ extension MetalRenderer {
         width: width, height: height, clearColor: clearColor, globals: globals,
         instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
         keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
+        effectPayloads: effectPayloads,
         postMainPass: { cmd, mainTarget throws(MetalError) in
           try encodePresentBlitPass(
             cmd: cmd, source: mainTarget, destination: readbackTarget,
@@ -349,6 +357,7 @@ extension MetalRenderer {
     keptDraw: MetalKeptDraw,
     variant: MetalUberVariant,
     pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload] = [],
     postMainPass: (MetalCommandBuffer, MetalOwnedTexture) throws(MetalError) -> Void,
     commitPass: (MetalCommandBuffer, Int) throws(MetalError) -> Void
   ) throws(MetalError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
@@ -361,7 +370,8 @@ extension MetalRenderer {
     }
     var frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
-      instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled
+      instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled,
+      effectPayloads: effectPayloads
     )
     defer {
       var recycled = frame.instances
@@ -419,7 +429,8 @@ extension MetalRenderer {
     instances: Span<GPUInstance>,
     layerPlan: MetalLayerPlan,
     variant: MetalUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload]
   ) throws(MetalError) -> MetalFrameContext {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
@@ -440,6 +451,7 @@ extension MetalRenderer {
     return MetalFrameContext(
       globals: gpuGlobals,
       instances: allInstances,
+      effectPayloads: effectPayloads,
       instanceBuffer: instBuf,
       instanceSlot: instSlot,
       variant: variant,

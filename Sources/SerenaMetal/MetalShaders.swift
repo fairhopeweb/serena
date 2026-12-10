@@ -12,6 +12,7 @@ public enum MetalShaders {
     uberVertexAndMathMSL,
     uberFragmentMSL,
     passesMSL,
+    effectsMSL,
   ].joined(separator: "\n")
 
   static let headerAndTypesMSL = #"""

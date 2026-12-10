@@ -65,6 +65,7 @@ internal struct EmitContext {
   var transform: HitTransform = .identity
   var ancestorClips: [HitClip] = []
   var isDeferredScreenTravel: Bool = false
+  var layerScopeID: UInt64 = 0
 }
 
 extension RenderPipeline {
@@ -409,6 +410,9 @@ extension RenderPipeline {
       return
     }
 
+    if visual.effectSpec?.kind == .liquidGlass {
+      return
+    }
     let baseFill = visual.liveBackground?.value ?? presented.fill
     let fillColor = baseFill.scaledOpacity(by: opacity)
     if fillColor.alpha > 0 || (borderWidthPx > 0 && borderColor.alpha > 0) {

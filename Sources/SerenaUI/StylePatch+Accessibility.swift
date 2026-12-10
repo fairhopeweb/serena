@@ -455,4 +455,32 @@ extension View {
       patch.assigned.insert(.liveOpacity)
     }
   }
+
+  public func liveScale(_ live: Live<SIMD2<Float>>) -> StyledView {
+    updatingStyle(barrierConflictsWith: .transformGroup) { patch in
+      patch.visual.liveScale = live
+      patch.assigned.insert(.liveScale)
+    }
+  }
+
+  public func liveRotation(_ live: Live<Float>) -> StyledView {
+    updatingStyle(barrierConflictsWith: .transformGroup) { patch in
+      patch.visual.liveRotation = live
+      patch.assigned.insert(.liveRotation)
+    }
+  }
+
+  public func liveCornerRadii(_ live: Live<SIMD4<Float>>) -> StyledView {
+    updatingStyle(barrierConflictsWith: .shapeClipGroup) { patch in
+      patch.visual.liveCornerRadii = live
+      patch.assigned.insert(.liveCornerRadii)
+    }
+  }
+
+  public func liveBlur(_ live: Live<Float>) -> StyledView {
+    updatingStyle(barrierConflictsWith: .effectGroup) { patch in
+      patch.visual.liveBlur = live
+      patch.assigned.insert(.liveBlur)
+    }
+  }
 }

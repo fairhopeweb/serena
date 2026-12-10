@@ -203,7 +203,7 @@ extension WebGPURenderer {
     activeDrawCallCount &+= 1
   }
 
-  private func runDualFilterPyramid(
+  func runDualFilterPyramid(
     encoder: CommandEncoderHandle,
     regionTex: OwnedGPUTexture,
     sigma: Float,
@@ -274,7 +274,7 @@ extension WebGPURenderer {
     return coarse
   }
 
-  private func copyTextureRegion(
+  func copyTextureRegion(
     encoder: CommandEncoderHandle,
     src: TextureHandle,
     srcX: Int,
@@ -375,7 +375,7 @@ extension WebGPURenderer {
 // MARK: - Bind Group Helpers
 
 extension WebGPURenderer {
-  private func bufferBGEntry(binding: UInt32, slice: UniformSlice) -> WGPUBindGroupEntry {
+  func bufferBGEntry(binding: UInt32, slice: UniformSlice) -> WGPUBindGroupEntry {
     unsafe WGPUBindGroupEntry(
       nextInChain: nil,
       binding: binding,
@@ -387,7 +387,7 @@ extension WebGPURenderer {
     )
   }
 
-  private func textureBGEntry(binding: UInt32, view: TextureViewHandle) -> WGPUBindGroupEntry {
+  func textureBGEntry(binding: UInt32, view: TextureViewHandle) -> WGPUBindGroupEntry {
     unsafe WGPUBindGroupEntry(
       nextInChain: nil,
       binding: binding,
@@ -399,7 +399,7 @@ extension WebGPURenderer {
     )
   }
 
-  private func samplerBGEntry(binding: UInt32, sampler: SamplerHandle) -> WGPUBindGroupEntry {
+  func samplerBGEntry(binding: UInt32, sampler: SamplerHandle) -> WGPUBindGroupEntry {
     unsafe WGPUBindGroupEntry(
       nextInChain: nil,
       binding: binding,
@@ -411,7 +411,7 @@ extension WebGPURenderer {
     )
   }
 
-  private func createBindGroup(
+  func createBindGroup(
     label: String,
     layout: BindGroupLayoutHandle,
     entries: [WGPUBindGroupEntry]

@@ -269,7 +269,7 @@ public final class MetalContext: Sendable {
   /// the validated pipeline names.
   public func validateAllShaders() throws(MetalError) -> [String] {
     var validated: [String] = []
-    validated.reserveCapacity(18)
+    validated.reserveCapacity(19)
 
     _ = try pipelines.uberPipeline(variant: .classic, blendMode: .sourceOver)
     validated.append("uber.classic.sourceOver")
@@ -308,6 +308,9 @@ public final class MetalContext: Sendable {
 
     _ = try pipelines.clearColor()
     validated.append("clearColor")
+
+    _ = try pipelines.effectPipeline()
+    validated.append("effect")
 
     for format in [MetalPixelFormat.rgba8Unorm, .bgra8Unorm, .bgra8UnormSRGB] {
       _ = try pipelines.presentBlit(format: format)

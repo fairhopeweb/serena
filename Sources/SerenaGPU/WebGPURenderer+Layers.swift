@@ -232,23 +232,14 @@ extension WebGPURenderer {
         cursor = scope.disposition == .inline ? (cursor + 1) : min(scope.endIndex + 1, hi)
         continue
       }
-      if PinnedSpanPlanner.decodeKind(frame.instances[cursor]) == .backdropBlur {
-        if segmentStart < cursor || needClear {
-          try runTargetSubPass(
-            encoder: encoder, target: target, targetSize: targetSize, scissor: scissor,
-            subRange: segmentStart..<cursor, clear: needClear, clearColor: clearColor,
-            projSlice: projSlice, additive: additive, isMainTarget: isMainTarget,
-            frame: frame, ephemeralBindGroups: &ephemeralBindGroups
-          )
-          needClear = false
-        }
-        try encodeBackdropBlurAndComposite(
-          encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
-          scissor: scissor, backdropIndex: cursor, projectionSlice: projSlice, frame: frame,
-          ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
-        )
+      if try handleBackdropSplitAt(
+        cursor: cursor, segmentStart: &segmentStart, needClear: &needClear,
+        encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
+        scissor: scissor, clearColor: clearColor, projValue: projValue, projSlice: projSlice,
+        additive: additive, isMainTarget: isMainTarget, frame: frame,
+        ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
+      ) {
         cursor += 1
-        segmentStart = cursor
         continue
       }
       cursor += 1
@@ -257,13 +248,13 @@ extension WebGPURenderer {
       try runTargetSubPass(
         encoder: encoder, target: target, targetSize: targetSize, scissor: scissor,
         subRange: segmentStart..<hi, clear: needClear, clearColor: clearColor,
-        projSlice: projSlice, additive: additive, isMainTarget: isMainTarget,
-        frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+        projValue: projValue, projSlice: projSlice, additive: additive,
+        isMainTarget: isMainTarget, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
       )
     }
   }
 
-  private func runTargetSubPass(
+  func runTargetSubPass(
     encoder: CommandEncoderHandle,
     target: OwnedGPUTexture,
     targetSize: SIMD2<Float>,
@@ -271,6 +262,7 @@ extension WebGPURenderer {
     subRange: Range<Int>,
     clear: Bool,
     clearColor: SIMD4<Float>,
+    projValue: SIMD4<Float>,
     projSlice: UniformSlice,
     additive: Bool,
     isMainTarget: Bool,
@@ -294,8 +286,9 @@ extension WebGPURenderer {
       pass: pass, rect: scissor, targetWidth: target.width, targetHeight: target.height)
     if !subRange.isEmpty {
       try drawRangeInsideActivePass(
-        pass: pass, range: subRange, projectionSlice: projSlice, additive: additive,
-        isMainTarget: isMainTarget, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+        pass: pass, range: subRange, projection: projValue, projectionSlice: projSlice,
+        additive: additive, isMainTarget: isMainTarget, frame: frame,
+        ephemeralBindGroups: &ephemeralBindGroups
       )
     }
   }
@@ -303,6 +296,7 @@ extension WebGPURenderer {
   func drawRangeInsideActivePass(
     pass: RenderPassEncoderHandle,
     range: Range<Int>,
+    projection: SIMD4<Float> = .zero,
     projectionSlice: UniformSlice,
     additive: Bool,
     isMainTarget: Bool,
@@ -345,8 +339,17 @@ extension WebGPURenderer {
       }
       let inst = frame.instances[cursor]
       let kind = PinnedSpanPlanner.decodeKind(inst)
-      if kind == .layerEnd || kind == .backdropBlur || kind == .effect {
+      if kind == .layerEnd || kind == .backdropBlur {
         try flushRun(upTo: cursor)
+        cursor += 1
+        continue
+      }
+      if kind == .effect {
+        try flushRun(upTo: cursor)
+        try drawInlineEffectIfNeeded(
+          pass: pass, cursor: cursor, projection: projection,
+          frame: frame, ephemeralBindGroups: &ephemeralBindGroups
+        )
         cursor += 1
         continue
       }

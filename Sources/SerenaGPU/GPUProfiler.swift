@@ -95,6 +95,7 @@ extension SerenaGPUBackend {
     height: Int,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = [],
     plan: GPUFramePlan,
     planEncodeMs: Double
   ) -> GPUSubmitTimings {
@@ -104,7 +105,9 @@ extension SerenaGPUBackend {
     {
       referenceBackend.framebuffer = RGBA8Framebuffer(width: width, height: height)
     }
-    referenceBackend.submit(globals: globals, instances: instances)
+    referenceBackend.submit(
+      globals: globals, instances: instances, effectPayloads: effectPayloads
+    )
     currentFramebuffer = referenceBackend.framebuffer
     hasCurrentFramebuffer = true
     offscreenReadbackPending = false

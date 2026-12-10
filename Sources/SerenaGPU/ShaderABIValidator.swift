@@ -90,6 +90,7 @@ package enum ShaderABIValidator {
     var failures: [String] = []
     validateGPUInstanceLayout(into: &failures)
     validateGlobalsUniformLayout(into: &failures)
+    validateEffectPayloadLayout(into: &failures)
     validateWGSLVertexLocations(into: &failures)
     validateWGSLKindConstants(into: &failures)
     validateComposerAnchors(into: &failures)
@@ -140,6 +141,76 @@ package enum ShaderABIValidator {
     check(
       MemoryLayout<GlobalsUniform>.offset(of: \.flags) == 16, "GlobalsUniform.flags != 16",
       into: &failures)
+  }
+
+  private static func validateEffectPayloadLayout(into failures: inout [String]) {
+    check(
+      MemoryLayout<GPUEffectPayload>.size == 256, "GPUEffectPayload size != 256", into: &failures)
+    check(
+      MemoryLayout<GPUEffectPayload>.stride == 256, "GPUEffectPayload stride != 256",
+      into: &failures)
+    check(
+      MemoryLayout<GPUEffectPayload>.alignment == 16, "GPUEffectPayload align != 16",
+      into: &failures)
+    let offsets: [(String, Int?, Int)] = [
+      ("rect", MemoryLayout<GPUEffectPayload>.offset(of: \.rect), 0),
+      ("radii", MemoryLayout<GPUEffectPayload>.offset(of: \.radii), 16),
+      ("clip", MemoryLayout<GPUEffectPayload>.offset(of: \.clip), 32),
+      ("header", MemoryLayout<GPUEffectPayload>.offset(of: \.header), 48),
+      ("timing", MemoryLayout<GPUEffectPayload>.offset(of: \.timing), 64),
+      ("params", MemoryLayout<GPUEffectPayload>.offset(of: \.params), 80),
+      ("color0", MemoryLayout<GPUEffectPayload>.offset(of: \.color0), 96),
+      ("color1", MemoryLayout<GPUEffectPayload>.offset(of: \.color1), 112),
+      ("color2", MemoryLayout<GPUEffectPayload>.offset(of: \.color2), 128),
+      ("color3", MemoryLayout<GPUEffectPayload>.offset(of: \.color3), 144),
+      ("siblingRect", MemoryLayout<GPUEffectPayload>.offset(of: \.siblingRect), 160),
+      ("siblingRadii", MemoryLayout<GPUEffectPayload>.offset(of: \.siblingRadii), 176),
+      ("bars0", MemoryLayout<GPUEffectPayload>.offset(of: \.bars0), 192),
+      ("bars1", MemoryLayout<GPUEffectPayload>.offset(of: \.bars1), 208),
+      ("bars2", MemoryLayout<GPUEffectPayload>.offset(of: \.bars2), 224),
+      ("bars3", MemoryLayout<GPUEffectPayload>.offset(of: \.bars3), 240),
+    ]
+    for (name, actual, expected) in offsets {
+      check(actual == expected, "GPUEffectPayload.\(name) != \(expected)", into: &failures)
+    }
+    check(
+      MemoryLayout<EffectPassUniform>.size == 80, "EffectPassUniform size != 80", into: &failures)
+    check(
+      MemoryLayout<EffectPassUniform>.stride == 80, "EffectPassUniform stride != 80",
+      into: &failures)
+    check(
+      MemoryLayout<EffectPassUniform>.alignment == 16, "EffectPassUniform alignment != 16",
+      into: &failures)
+    let passOffsets: [(String, Int?, Int)] = [
+      ("viewportTime", MemoryLayout<EffectPassUniform>.offset(of: \.viewportTime), 0),
+      ("flags", MemoryLayout<EffectPassUniform>.offset(of: \.flags), 16),
+      ("projection", MemoryLayout<EffectPassUniform>.offset(of: \.projection), 32),
+      ("backdropPlace", MemoryLayout<EffectPassUniform>.offset(of: \.backdropPlace), 48),
+      ("fade", MemoryLayout<EffectPassUniform>.offset(of: \.fade), 64),
+    ]
+    for (name, actual, expected) in passOffsets {
+      check(actual == expected, "EffectPassUniform.\(name) != \(expected)", into: &failures)
+    }
+    let passWGSLFields = [
+      "  viewport_time: vec4<f32>,", "  flags: vec4<f32>,", "  projection: vec4<f32>,",
+      "  backdrop_place: vec4<f32>,", "  fade: vec4<u32>,",
+    ]
+    for field in passWGSLFields {
+      let count = ShaderComposer.countOccurrences(of: field, in: ShadersWGSL.effectBodyWGSL)
+      check(count == 1, "effectBodyWGSL EffectPassUniform missing \(field)", into: &failures)
+    }
+    let wgslFields = [
+      "  rect: vec4<f32>,", "  radii: vec4<f32>,", "  clip: vec4<f32>,", "  header: vec4<u32>,",
+      "  timing: vec4<f32>,", "  params: vec4<f32>,", "  color0: vec4<f32>,",
+      "  color1: vec4<f32>,", "  color2: vec4<f32>,", "  color3: vec4<f32>,",
+      "  sibling_rect: vec4<f32>,", "  sibling_radii: vec4<f32>,",
+      "  bars0: vec4<f32>,", "  bars1: vec4<f32>,", "  bars2: vec4<f32>,",
+      "  bars3: vec4<f32>,",
+    ]
+    for field in wgslFields {
+      let count = ShaderComposer.countOccurrences(of: field, in: ShadersWGSL.effectBodyWGSL)
+      check(count == 1, "effectBodyWGSL EffectPayload missing \(field)", into: &failures)
+    }
   }
 
   private static func validateWGSLVertexLocations(into failures: inout [String]) {

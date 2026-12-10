@@ -1,4 +1,5 @@
 import SerenaCore
+import Synchronization
 import Testing
 
 @Suite("SerenaCore")
@@ -105,15 +106,15 @@ struct SerenaCoreTests {
   func virtualClockDeterminism() async throws {
     let clock = VirtualClock()
     let start = clock.now
-    let order = LiveText("")
+    let order = Mutex("")
 
     let t1 = Task {
       try await clock.sleep(until: start.advanced(by: .milliseconds(200)))
-      order.set(order.value + "B")
+      order.withLock { $0.append("B") }
     }
     let t2 = Task {
       try await clock.sleep(until: start.advanced(by: .milliseconds(100)))
-      order.set(order.value + "A")
+      order.withLock { $0.append("A") }
     }
 
     await clock.waitForWaiters(count: 2)
@@ -121,11 +122,11 @@ struct SerenaCoreTests {
 
     clock.advance(by: .milliseconds(100))
     try await t2.value
-    #expect(order.value == "A")
+    #expect(order.withLock { $0 } == "A")
 
     clock.advance(by: .milliseconds(100))
     try await t1.value
-    #expect(order.value == "AB")
+    #expect(order.withLock { $0 } == "AB")
     #expect(clock.now.seconds == 0.2)
   }
 

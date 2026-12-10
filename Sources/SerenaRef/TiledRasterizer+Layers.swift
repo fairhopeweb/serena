@@ -118,6 +118,35 @@ extension TiledRasterizer {
     }
   }
 
+  static func rasterizeEffectOp<Target: TileTarget>(
+    payload: GPUEffectPayload,
+    backdrop: PreparedEffectBackdrop?,
+    registry: EffectRegistry?,
+    clip: ClipEvaluator,
+    region: PixelRect,
+    tileRect: PixelRect,
+    origin: SIMD2<Float>,
+    target: inout Target,
+    stack: inout [LocalScratch]
+  ) {
+    for y in region.y0..<region.y1 {
+      let wy = Float(y) + 0.5 + origin.y
+      for x in region.x0..<region.x1 {
+        let p = SIMD2(Float(x) + 0.5 + origin.x, wy)
+        let clipCov = clip.alpha(at: p)
+        if clipCov <= 0.0 { continue }
+        let out = EffectEvaluator.evaluate(
+          payload: payload, at: p, backdrop: backdrop, registry: registry
+        )
+        if out != .zero {
+          emitPixel(
+            x: x, y: y, color: out * clipCov, tileRect: tileRect, target: &target, stack: &stack
+          )
+        }
+      }
+    }
+  }
+
   static func closeNormalScratch<Target: TileTarget>(
     _ top: LocalScratch,
     region: PixelRect,
@@ -325,6 +354,54 @@ extension TiledRasterizer {
     )
     return sampled * cov
   }
+  static func captureEffectBackdrop(
+    from framebuffer: RGBA8Framebuffer,
+    payload: GPUEffectPayload,
+    srgbDecode: Bool
+  ) -> PreparedEffectBackdrop {
+    let cap = payload.backdropCaptureRegion(
+      targetOrigin: .zero, targetWidth: framebuffer.width, targetHeight: framebuffer.height
+    )
+    var region = LinearFramebuffer(width: cap.width, height: cap.height)
+    for y in 0..<cap.height {
+      for x in 0..<cap.width {
+        region.setPixel(
+          x: x, y: y,
+          framebuffer.linearPixel(x: cap.x0 + x, y: cap.y0 + y, srgbDecode: srgbDecode)
+        )
+      }
+    }
+    let blurred = cap.blurSigma > 0.05 ? region.dualFilterBlurCoarse(sigma: cap.blurSigma) : region
+    return PreparedEffectBackdrop(
+      origin: SIMD2(Float(cap.x0), Float(cap.y0)),
+      size: SIMD2(Float(cap.width), Float(cap.height)),
+      backdrop: region,
+      blurred: blurred
+    )
+  }
+
+  static func captureEffectBackdropFromLinear(
+    _ target: LinearFramebuffer,
+    origin: SIMD2<Float>,
+    payload: GPUEffectPayload
+  ) -> PreparedEffectBackdrop {
+    let cap = payload.backdropCaptureRegion(
+      targetOrigin: origin, targetWidth: target.width, targetHeight: target.height
+    )
+    var region = LinearFramebuffer(width: cap.width, height: cap.height)
+    for y in 0..<cap.height {
+      for x in 0..<cap.width {
+        region.setPixel(x: x, y: y, target.pixel(x: cap.x0 + x, y: cap.y0 + y))
+      }
+    }
+    let blurred = cap.blurSigma > 0.05 ? region.dualFilterBlurCoarse(sigma: cap.blurSigma) : region
+    return PreparedEffectBackdrop(
+      origin: SIMD2(origin.x + Float(cap.x0), origin.y + Float(cap.y0)),
+      size: SIMD2(Float(cap.width), Float(cap.height)),
+      backdrop: region,
+      blurred: blurred
+    )
+  }
 }
 
 /// Pure-Swift CPU reference `RenderBackend` implementing Serena's 128-byte uber-quad ABI.
@@ -337,6 +414,7 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
   public var glyphPages: [GlyphPage]
   public var outlineStore: WindfoilOutlineStore?
   public var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
+  public var effectRegistry: EffectRegistry?
 
   public init(width: Int, height: Int, clearColor: SIMD4<Float> = .zero) {
     self.framebuffer = RGBA8Framebuffer(width: width, height: height)
@@ -345,6 +423,7 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     self.glyphPages = []
     self.outlineStore = nil
     self.outlineEvaluator = nil
+    self.effectRegistry = nil
   }
 
   public var imageCount: Int { atlasImages.count }
@@ -392,6 +471,14 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
   }
 
   public mutating func submit(globals: GlobalsUniform, instances: Span<GPUInstance>) throws(Never) {
+    submit(globals: globals, instances: instances, effectPayloads: [])
+  }
+
+  public mutating func submit(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) {
     var copied: [GPUInstance] = []
     copied.reserveCapacity(instances.count)
     for idx in 0..<instances.count {
@@ -399,7 +486,8 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     }
     let resources = AtlasResources(
       images: atlasImages, glyphPages: glyphPages,
-      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator
+      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator,
+      effectPayloads: effectPayloads, effectRegistry: effectRegistry
     )
     TiledRasterizer.render(
       into: &framebuffer, clearColor: clearColor,
@@ -407,10 +495,15 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     )
   }
 
-  public mutating func submitParallel(globals: GlobalsUniform, instances: [GPUInstance]) async {
+  public mutating func submitParallel(
+    globals: GlobalsUniform,
+    instances: [GPUInstance],
+    effectPayloads: [GPUEffectPayload] = []
+  ) async {
     let resources = AtlasResources(
       images: atlasImages, glyphPages: glyphPages,
-      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator
+      outlineStore: outlineStore, outlineEvaluator: outlineEvaluator,
+      effectPayloads: effectPayloads, effectRegistry: effectRegistry
     )
     framebuffer = await TiledRasterizer.renderParallel(
       width: framebuffer.width, height: framebuffer.height,

@@ -343,7 +343,7 @@ extension WebGPUPipelineCache {
     )
   }
 
-  private static func uniformEntry(
+  static func uniformEntry(
     binding: UInt32,
     visibility: WGPUShaderStage
   ) -> WGPUBindGroupLayoutEntry {
@@ -352,7 +352,7 @@ extension WebGPUPipelineCache {
     return unsafe e
   }
 
-  private static func texture2DEntry(
+  static func texture2DEntry(
     binding: UInt32,
     sampleType: WGPUTextureSampleType
   ) -> WGPUBindGroupLayoutEntry {
@@ -362,13 +362,13 @@ extension WebGPUPipelineCache {
     return unsafe e
   }
 
-  private static func samplerEntry(binding: UInt32) -> WGPUBindGroupLayoutEntry {
+  static func samplerEntry(binding: UInt32) -> WGPUBindGroupLayoutEntry {
     var e = unsafe emptyLayoutEntry(binding: binding, visibility: WGPUShaderStage_Fragment)
     unsafe e.sampler.type = WGPUSamplerBindingType_Filtering
     return unsafe e
   }
 
-  private static func createBGL(
+  static func createBGL(
     context: WebGPUContext,
     label: String,
     entries: [WGPUBindGroupLayoutEntry]

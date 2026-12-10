@@ -140,7 +140,8 @@ public final class MetalSurface {
     retainedLayerIDs: Set<UInt64> = [],
     keptDraw: MetalKeptDraw = .whole,
     variant: MetalUberVariant = .windfoil,
-    pinnedEnabled: Bool = true
+    pinnedEnabled: Bool = true,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(MetalError) -> MetalSurfaceStatus {
     guard isConfigured && width > 0 && height > 0 else {
       needsFreshPresent = true
@@ -176,6 +177,7 @@ public final class MetalSurface {
         keptDraw: effectiveKeptDraw,
         variant: variant,
         pinnedEnabled: pinnedEnabled,
+        effectPayloads: effectPayloads,
         presentsWithTransaction: presentsWithTransaction
       )
       needsFreshPresent = suboptimal
@@ -201,6 +203,7 @@ extension MetalRenderer {
     keptDraw: MetalKeptDraw,
     variant: MetalUberVariant,
     pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload] = [],
     presentsWithTransaction: Bool = false
   ) throws(MetalError) {
     setLastSubmitTimings(.zero)
@@ -222,6 +225,7 @@ extension MetalRenderer {
       keptDraw: keptDraw,
       variant: variant,
       pinnedEnabled: pinnedEnabled,
+      effectPayloads: effectPayloads,
       postMainPass: { cmd, mainTarget throws(MetalError) in
         try encodePresentBlitPass(
           cmd: cmd,

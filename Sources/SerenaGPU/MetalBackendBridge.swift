@@ -26,6 +26,15 @@
       set { renderer.validateSwapchainFrames = newValue }
     }
 
+    var effectRegistry: EffectRegistry? {
+      get { renderer.effectRegistry }
+      set { renderer.effectRegistry = newValue }
+    }
+
+    var failedCustomEffectCount: Int {
+      renderer.failedCustomEffectKeys.count
+    }
+
     var lastSubmitTimings: GPUSubmitTimings {
       Self.translateTimings(renderer.lastSubmitTimings)
     }
@@ -140,7 +149,8 @@
       retainedLayerIDs: Set<UInt64>,
       keptDraw: KeptDraw,
       variant: ActiveUberVariant,
-      pinnedEnabled: Bool
+      pinnedEnabled: Bool,
+      effectPayloads: [GPUEffectPayload]
     ) throws(SerenaGPUError) -> RGBA8Framebuffer {
       do {
         return try renderer.renderOffscreen(
@@ -153,7 +163,8 @@
           retainedLayerIDs: retainedLayerIDs,
           keptDraw: Self.translateKeptDraw(keptDraw),
           variant: Self.translateVariant(variant),
-          pinnedEnabled: pinnedEnabled
+          pinnedEnabled: pinnedEnabled,
+          effectPayloads: effectPayloads
         )
       } catch {
         throw Self.translateError(error)
@@ -170,7 +181,8 @@
       retainedLayerIDs: Set<UInt64>,
       keptDraw: KeptDraw,
       variant: ActiveUberVariant,
-      pinnedEnabled: Bool
+      pinnedEnabled: Bool,
+      effectPayloads: [GPUEffectPayload]
     ) throws(SerenaGPUError) {
       do {
         try renderer.renderOffscreenGPUOnly(
@@ -183,7 +195,8 @@
           retainedLayerIDs: retainedLayerIDs,
           keptDraw: Self.translateKeptDraw(keptDraw),
           variant: Self.translateVariant(variant),
-          pinnedEnabled: pinnedEnabled
+          pinnedEnabled: pinnedEnabled,
+          effectPayloads: effectPayloads
         )
       } catch {
         throw Self.translateError(error)
@@ -248,7 +261,8 @@
       retainedLayerIDs: Set<UInt64>,
       keptDraw: KeptDraw,
       variant: ActiveUberVariant,
-      pinnedEnabled: Bool
+      pinnedEnabled: Bool,
+      effectPayloads: [GPUEffectPayload]
     ) throws(SerenaGPUError) -> SurfaceFrameStatus {
       guard case .metal(let surface) = storage, surface.context === renderer.context else {
         throw .surfaceError("GPUSurfaceTarget does not match the active Metal backend")
@@ -263,7 +277,8 @@
           retainedLayerIDs: retainedLayerIDs,
           keptDraw: Self.translateKeptDraw(keptDraw),
           variant: Self.translateVariant(variant),
-          pinnedEnabled: pinnedEnabled
+          pinnedEnabled: pinnedEnabled,
+          effectPayloads: effectPayloads
         )
         return Self.translateSurfaceStatus(status)
       } catch {

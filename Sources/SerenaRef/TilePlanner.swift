@@ -44,6 +44,11 @@ struct PreparedBackdrop: Sendable {
   let instance: GPUInstance
 }
 
+enum PhaseBackdropCapture: Sendable {
+  case blur(GPUInstance)
+  case effect(GPUEffectPayload)
+}
+
 enum TileOp: Sendable {
   case primitive(instance: GPUInstance, kind: PrimitiveKind, clip: ClipEvaluator, bounds: PixelRect)
   case openLocalLayer(
@@ -52,6 +57,8 @@ enum TileOp: Sendable {
     begin: GPUInstance, clip: ClipEvaluator, additive: Bool, isDstIn: Bool, bounds: PixelRect)
   case compositeLayer(layerIndex: Int, clip: ClipEvaluator, bounds: PixelRect)
   case compositeBackdrop(blurIndex: Int, clip: ClipEvaluator, bounds: PixelRect)
+  case compositeEffect(
+    payload: GPUEffectPayload, backdropIndex: Int?, clip: ClipEvaluator, bounds: PixelRect)
 
   var bounds: PixelRect {
     switch self {
@@ -60,6 +67,7 @@ enum TileOp: Sendable {
     case .closeLocalLayer(_, _, _, _, let b): return b
     case .compositeLayer(_, _, let b): return b
     case .compositeBackdrop(_, _, let b): return b
+    case .compositeEffect(_, _, _, let b): return b
     }
   }
 }
@@ -69,7 +77,7 @@ struct RasterPhase: Sendable {
   let tileRows: Int
   let tileOps: [[Int]]
   let ops: [TileOp]
-  let backdropAfter: GPUInstance?
+  let backdropAfter: PhaseBackdropCapture?
 }
 
 struct FramePlan: Sendable {
@@ -92,12 +100,7 @@ enum TilePlanner {
     var currentOps: [TileOp] = []
     var prerendered: [PrerenderedLayer] = []
     var backdropCount = 0
-
-    func flushPhase(backdropAfter: GPUInstance?) {
-      phases.append(
-        binPhase(width: width, height: height, ops: currentOps, backdropAfter: backdropAfter))
-      currentOps.removeAll(keepingCapacity: true)
-    }
+    var effectBackdropCount = 0
 
     var idx = 0
     while idx < instances.count {
@@ -107,6 +110,10 @@ enum TilePlanner {
       case .layer:
         let endIdx = matchingLayerEnd(in: instances, startingAt: idx)
         let children = Array(instances[(idx + 1)..<endIdx])
+        if canInlineLayer(inst, children: children) {
+          idx += 1
+          continue
+        }
         planLayerOp(
           begin: inst, children: children, origin: origin, viewportRect: viewportRect,
           fadeStops: fadeStops, globals: globals, resources: resources,
@@ -115,18 +122,22 @@ enum TilePlanner {
         idx = endIdx + 1
 
       case .backdropBlur:
-        let bounds = computeBounds(
-          for: inst, kind: .backdropBlur, origin: origin, viewportRect: viewportRect)
-        if !bounds.isEmpty && inst.fill.w > 0.0 {
-          flushPhase(backdropAfter: inst)
-          let id = backdropCount
-          backdropCount += 1
-          let clip = ClipEvaluator(clip: inst.clip, fade: inst.fade, fadeStops: fadeStops)
-          currentOps.append(.compositeBackdrop(blurIndex: id, clip: clip, bounds: bounds))
-        }
+        planBackdropBlurOp(
+          inst: inst, width: width, height: height, origin: origin, viewportRect: viewportRect,
+          fadeStops: fadeStops, backdropCount: &backdropCount,
+          phases: &phases, currentOps: &currentOps
+        )
         idx += 1
 
-      case .layerEnd, .effect:
+      case .effect:
+        planEffectOp(
+          inst: inst, width: width, height: height, origin: origin, viewportRect: viewportRect,
+          fadeStops: fadeStops, resources: resources, effectBackdropCount: &effectBackdropCount,
+          phases: &phases, currentOps: &currentOps
+        )
+        idx += 1
+
+      case .layerEnd:
         idx += 1
 
       default:
@@ -141,12 +152,96 @@ enum TilePlanner {
     }
 
     if !currentOps.isEmpty || phases.isEmpty {
-      flushPhase(backdropAfter: nil)
+      phases.append(binPhase(width: width, height: height, ops: currentOps, backdropAfter: nil))
     }
     return FramePlan(phases: phases, prerenderedLayers: prerendered)
   }
+}
 
-  private static func planLayerOp(
+extension TilePlanner {
+  private static func planBackdropBlurOp(
+    inst: GPUInstance,
+    width: Int,
+    height: Int,
+    origin: SIMD2<Float>,
+    viewportRect: PixelRect,
+    fadeStops: SIMD2<Float>,
+    backdropCount: inout Int,
+    phases: inout [RasterPhase],
+    currentOps: inout [TileOp]
+  ) {
+    let bounds = computeBounds(
+      for: inst, kind: .backdropBlur, origin: origin, viewportRect: viewportRect)
+    guard !bounds.isEmpty && inst.fill.w > 0.0 else { return }
+    phases.append(
+      binPhase(width: width, height: height, ops: currentOps, backdropAfter: .blur(inst))
+    )
+    currentOps.removeAll(keepingCapacity: true)
+    let id = backdropCount
+    backdropCount += 1
+    let clip = ClipEvaluator(clip: inst.clip, fade: inst.fade, fadeStops: fadeStops)
+    currentOps.append(.compositeBackdrop(blurIndex: id, clip: clip, bounds: bounds))
+  }
+
+  private static func planEffectOp(
+    inst: GPUInstance,
+    width: Int,
+    height: Int,
+    origin: SIMD2<Float>,
+    viewportRect: PixelRect,
+    fadeStops: SIMD2<Float>,
+    resources: AtlasResources,
+    effectBackdropCount: inout Int,
+    phases: inout [RasterPhase],
+    currentOps: inout [TileOp]
+  ) {
+    guard let payload = decodeEffectPayload(inst, in: resources.effectPayloads) else { return }
+    let bounds = computeEffectBounds(
+      payload: payload, instance: inst, origin: origin, viewportRect: viewportRect
+    )
+    guard !bounds.isEmpty && payload.timing.w > 0.0 else { return }
+    let clip = ClipEvaluator(clip: payload.clip, fade: inst.fade, fadeStops: fadeStops)
+    if payload.needsBackdrop {
+      phases.append(
+        binPhase(width: width, height: height, ops: currentOps, backdropAfter: .effect(payload))
+      )
+      currentOps.removeAll(keepingCapacity: true)
+      let id = effectBackdropCount
+      effectBackdropCount += 1
+      currentOps.append(
+        .compositeEffect(payload: payload, backdropIndex: id, clip: clip, bounds: bounds))
+    } else {
+      currentOps.append(
+        .compositeEffect(payload: payload, backdropIndex: nil, clip: clip, bounds: bounds))
+    }
+  }
+
+  private static func isScissorAlignedClip(_ clip: SIMD4<Float>, fade: SIMD4<UInt32>) -> Bool {
+    if clip == GPUInstance.noClip { return true }
+    guard fade == .zero else { return false }
+    return abs(clip.x - clip.x.rounded()) < 1e-3
+      && abs(clip.y - clip.y.rounded()) < 1e-3
+      && abs(clip.z - clip.z.rounded()) < 1e-3
+      && abs(clip.w - clip.w.rounded()) < 1e-3
+  }
+
+  internal static func canInlineLayer(_ begin: GPUInstance, children: [GPUInstance]) -> Bool {
+    guard !isDstInLayer(begin),
+      begin.fill.w >= 0.999,
+      begin.params.x == 0.0,
+      begin.params.z <= 0.05,
+      !(begin.border.y.isFinite && begin.border.y != 0.0),
+      decodeLayerScale(begin) == nil,
+      begin.fade == .zero,
+      begin.radii.w <= 0.0,
+      isScissorAlignedClip(begin.clip, fade: begin.fade)
+    else {
+      return false
+    }
+    return !children.contains { decodeKind($0) == .layer && isDstInLayer($0) }
+  }
+
+  internal static func planLayerOp(
     begin: GPUInstance,
     children: [GPUInstance],
     origin: SIMD2<Float>,
@@ -165,7 +260,17 @@ enum TilePlanner {
     let hasAngle = begin.border.y.isFinite && begin.border.y != 0.0
     let needsPrerender =
       begin.params.z > 0.05 || hasAngle || hasScale
-      || children.contains { decodeKind($0) == .backdropBlur }
+      || children.contains { child in
+        let childKind = decodeKind(child)
+        if childKind == .backdropBlur { return true }
+        if childKind == .effect,
+          let payload = decodeEffectPayload(child, in: resources.effectPayloads),
+          payload.needsBackdrop
+        {
+          return true
+        }
+        return false
+      }
     if needsPrerender {
       let (layerObj, destBounds) = prerenderLayer(
         begin: begin, children: children, parentOrigin: origin,
@@ -224,7 +329,22 @@ enum TilePlanner {
           into: &ops, prerendered: &prerendered
         )
         idx = endIdx + 1
-      } else if kind == .layerEnd || kind == .effect || kind == .backdropBlur {
+      } else if kind == .effect {
+        if let payload = decodeEffectPayload(inst, in: resources.effectPayloads),
+          !payload.needsBackdrop, payload.timing.w > 0.0
+        {
+          let b = computeEffectBounds(
+            payload: payload, instance: inst, origin: origin, viewportRect: layerBounds
+          )
+          let clipped = b.intersected(with: layerBounds)
+          if !clipped.isEmpty {
+            let c = ClipEvaluator(clip: payload.clip, fade: inst.fade, fadeStops: fadeStops)
+            ops.append(
+              .compositeEffect(payload: payload, backdropIndex: nil, clip: c, bounds: clipped))
+          }
+        }
+        idx += 1
+      } else if kind == .layerEnd || kind == .backdropBlur {
         idx += 1
       } else {
         let b = computeBounds(for: inst, kind: kind, origin: origin, viewportRect: layerBounds)
@@ -317,11 +437,11 @@ enum TilePlanner {
     return (obj, destRect)
   }
 
-  private static func binPhase(
+  internal static func binPhase(
     width: Int,
     height: Int,
     ops: [TileOp],
-    backdropAfter: GPUInstance?
+    backdropAfter: PhaseBackdropCapture?
   ) -> RasterPhase {
     let tw = TiledRasterizer.tileWidth
     let th = TiledRasterizer.tileHeight

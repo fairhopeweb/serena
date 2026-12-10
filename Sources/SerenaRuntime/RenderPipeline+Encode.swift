@@ -13,6 +13,9 @@ extension RenderPipeline {
     traceNodes: inout [PresentedNode]
   ) {
     instanceBuffer.removeAll()
+    effectPayloadsScratch.removeAll(keepingCapacity: true)
+    pendingGlassByContainerScratch.removeAll(keepingCapacity: true)
+    hasAnimatedEffects = false
     hits.reserveCapacity(committedNodeIDs.count + exitingNodeIDs.count)
     if recordTrace {
       traceNodes.reserveCapacity(committedNodeIDs.count + exitingNodeIDs.count)
@@ -258,7 +261,9 @@ extension RenderPipeline {
       isScrollContainer: isScrollContainer, depth: depth, state: &state
     )
   }
+}
 
+extension RenderPipeline {
   private func emitHitOnlySelf(
     payload: PresentedNodePayload,
     rect: LayoutRect,
@@ -303,10 +308,18 @@ extension RenderPipeline {
     let selfStartIdx = instanceBuffer.count
     let clipPx = scaledClip(context.clipPt)
     let clipFade = context.clipFade.packed(for: clipPx)
-    emitBackdropBlurIfNeeded(
-      presented: presented, rectPx: rectPx, radiiPx: radiiPx,
-      clipPx: clipPx, clipFade: clipFade, opacity: opacity
-    )
+    if let eff = payload.visual.effectSpec, eff.kind == .liquidGlass || eff.phase == .backdrop {
+      emitNodeEffectIfNeeded(
+        visual: payload.visual, presented: presented, rect: rect, rectPx: rectPx,
+        radiiPx: radiiPx, clipPx: clipPx, clipFade: clipFade, opacity: opacity,
+        context: context, beforeBackground: true
+      )
+    } else {
+      emitBackdropBlurIfNeeded(
+        presented: presented, rectPx: rectPx, radiiPx: radiiPx,
+        clipPx: clipPx, clipFade: clipFade, opacity: opacity
+      )
+    }
     let needsClipLayer = needsNestedClipLayer(
       payload: payload, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
       parentClipPx: clipPx, context: context
@@ -326,7 +339,7 @@ extension RenderPipeline {
     emitNodeVisuals(
       payload: payload, presented: presented, rect: rect, rectPx: rectPx, radiiPx: radiiPx,
       clipState: clipState, openedLayer: openedLayer, opacity: drawOpacity,
-      deferFocusRing: hasChildren || hasMasks
+      context: context, deferFocusRing: hasChildren || hasMasks
     )
     if !isNodeExiting && allowsHitTesting {
       let hitClipPt = transformInfo.hasTransform ? Self.unclippedLayoutRect : context.clipPt
@@ -422,10 +435,17 @@ extension RenderPipeline {
     let nodeID = payload.nodeID
     state.activePath.insert(nodeID)
     let combinedOwnOffset = SIMD2(ownOffset.x, ownOffset.y + stickyDeltaY)
+    let nextLayerScopeID: UInt64
+    if openedLayer {
+      state.nextLayerScopeID &+= 1
+      nextLayerScopeID = state.nextLayerScopeID
+    } else {
+      nextLayerScopeID = context.layerScopeID
+    }
     let childContext = makeChildContext(
       payload: payload, presented: presented, fromMotionScene: fromMotionScene,
       parentContext: context, transformInfo: transformInfo, ownOffset: combinedOwnOffset,
-      clipState: clipState, drawOpacity: drawOpacity,
+      clipState: clipState, drawOpacity: drawOpacity, layerScopeID: nextLayerScopeID,
       isNodeExiting: isNodeExiting, allowsHitTesting: allowsHitTesting
     )
     if isScrollContainer { state.scrollOrigins.append((id: nodeID, originY: rect.y)) }
@@ -461,6 +481,7 @@ extension RenderPipeline {
     ownOffset: SIMD2<Float>,
     clipState: NodeClipState,
     drawOpacity: Float,
+    layerScopeID: UInt64,
     isNodeExiting: Bool,
     allowsHitTesting: Bool
   ) -> EmitContext {
@@ -498,7 +519,8 @@ extension RenderPipeline {
       allowsHitTesting: allowsHitTesting,
       isVisuallyHidden: false,
       transform: transformInfo.worldTransform,
-      ancestorClips: transformInfo.ancestorClips
+      ancestorClips: transformInfo.ancestorClips,
+      layerScopeID: layerScopeID
     )
   }
 }

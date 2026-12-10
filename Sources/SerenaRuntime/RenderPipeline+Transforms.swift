@@ -32,6 +32,7 @@ internal struct EncodeState {
   var deferredScreenTravel: [DeferredScreenTravelEntry] = []
   var hits: [HitEntry]
   var traceNodes: [PresentedNode]
+  var nextLayerScopeID: UInt64 = 0
 }
 
 internal struct NodeTransformInfo {
@@ -74,11 +75,15 @@ extension RenderPipeline {
     rect: LayoutRect,
     context: EmitContext
   ) -> NodeTransformInfo {
-    let sx = Float(presented.scale.x)
-    let sy = Float(presented.scale.y)
+    let liveScale = visual.liveScale?.value ?? SIMD2(1.0, 1.0)
+    let lsx = liveScale.x.isFinite ? liveScale.x : 1.0
+    let lsy = liveScale.y.isFinite ? liveScale.y : 1.0
+    let sx = Float(presented.scale.x) * lsx
+    let sy = Float(presented.scale.y) * lsy
     let scale = SIMD2<Float>(sx.isFinite ? sx : 1.0, sy.isFinite ? sy : 1.0)
     let isDegenerate = abs(scale.x) <= 1e-5 || abs(scale.y) <= 1e-5
-    let rawRot = Float(presented.rotation)
+    let liveRot = visual.liveRotation?.value ?? 0.0
+    let rawRot = Float(presented.rotation) + (liveRot.isFinite ? liveRot : 0.0)
     let rotation: Float = (rawRot.isFinite && rawRot != 0.0) ? rawRot : 0.0
     let anchor: SIMD2<Float> =
       presented.hasTransitionScaleAnchor
@@ -129,7 +134,12 @@ extension RenderPipeline {
     opacity: Float
   ) -> Bool {
     let visual = payload.visual
-    let effectiveBlur = max(Float(presented.blur), 0.0)
+    let effectiveBlur: Float =
+      if let liveBlur = visual.liveBlur?.value {
+        liveBlur.isFinite ? max(liveBlur, 0.0) : 0.0
+      } else {
+        max(Float(presented.blur), 0.0)
+      }
     let hasMask = !visual.clipShapePrimitives.isEmpty || !payload.maskChildIDs.isEmpty
     let needsGroupOpacityLayer =
       opacity < 0.999

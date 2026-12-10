@@ -171,17 +171,23 @@ public struct AtlasResources: Sendable {
   public var glyphPages: [GlyphPage]
   public var outlineStore: WindfoilOutlineStore?
   public var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
+  public var effectPayloads: [GPUEffectPayload]
+  public var effectRegistry: EffectRegistry?
 
   public init(
     images: [RGBA8Framebuffer] = [],
     glyphPages: [GlyphPage] = [],
     outlineStore: WindfoilOutlineStore? = nil,
-    outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)? = nil
+    outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)? = nil,
+    effectPayloads: [GPUEffectPayload] = [],
+    effectRegistry: EffectRegistry? = nil
   ) {
     self.images = images
     self.glyphPages = glyphPages
     self.outlineStore = outlineStore
     self.outlineEvaluator = outlineEvaluator
+    self.effectPayloads = effectPayloads
+    self.effectRegistry = effectRegistry
   }
 }
 

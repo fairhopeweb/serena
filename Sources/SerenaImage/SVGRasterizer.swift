@@ -86,6 +86,8 @@ public enum SVGRasterizer {
     var lineCap: LineCap = .butt
     var lineJoin: LineJoin = .miter
     var miterLimit: Float = 4.0
+    var strokeDashArray: [Float] = []
+    var strokeDashOffset: Float = 0.0
     var fillOpacity: Float = 1.0
     var strokeOpacity: Float = 1.0
     var opacity: Float = 1.0
@@ -102,9 +104,9 @@ public enum SVGRasterizer {
     let dir: Int
   }
 
-  internal struct XMLTag {
+  internal struct XMLTag: Sendable, Equatable {
     let name: String
-    let attributes: [String: String]
+    var attributes: [String: String]
     let isClosing: Bool
     let isSelfClosing: Bool
   }
@@ -137,6 +139,17 @@ public enum SVGRasterizer {
     }
 
     let tags = try scanTags(bytes)
+    return try rasterizeTags(tags, targetSize: targetSize, options: options)
+  }
+
+  internal static func rasterizeTags(
+    _ tags: [XMLTag],
+    targetSize: (width: Int, height: Int)?,
+    options: SVGRasterOptions
+  ) throws(ImageError) -> RGBA8Framebuffer {
+    if let size = targetSize {
+      try ImageDecoder.validateDimensions(width: size.width, height: size.height)
+    }
     guard let svgIdx = tags.firstIndex(where: { !$0.isClosing && $0.name == "svg" }) else {
       throw .invalidHeader("Missing <svg> root element")
     }
@@ -362,10 +375,21 @@ extension SVGRasterizer {
       if strokeAlpha > 0 {
         let baseStroke = options.sanitizedStrokeWidthOverride ?? state.strokeWidth
         let effectiveStroke = baseStroke * options.sanitizedStrokeWidthScale
-        let halfWidth = max(effectiveStroke * state.transform.averageScale * 0.5, 0.25)
+        let avgScale = state.transform.averageScale
+        let halfWidth = max(effectiveStroke * avgScale * 0.5, 0.25)
+        let strokeSubpaths: [([SIMD2<Float>], Bool)] =
+          if !state.strokeDashArray.isEmpty && avgScale > 1e-4 {
+            dashSubpaths(
+              subpaths,
+              dashArray: state.strokeDashArray.map { $0 * avgScale },
+              dashOffset: state.strokeDashOffset * avgScale
+            )
+          } else {
+            subpaths
+          }
         rasterizeEdges(
           buildStrokeEdges(
-            from: subpaths,
+            from: strokeSubpaths,
             halfWidth: halfWidth,
             lineCap: state.lineCap,
             lineJoin: state.lineJoin,
@@ -444,6 +468,12 @@ extension SVGRasterizer {
     }
     if let ml = attrs["stroke-miterlimit"].flatMap(parseFloat), ml.isFinite && ml >= 1.0 {
       state.miterLimit = ml
+    }
+    if let dashRaw = attrs["stroke-dasharray"] {
+      state.strokeDashArray = parseDashArray(dashRaw)
+    }
+    if let dashOff = attrs["stroke-dashoffset"].flatMap(parseFloat), dashOff.isFinite {
+      state.strokeDashOffset = dashOff
     }
     if let layer = attrs["data-layer"]?.trimmingASCIIWhitespace().lowercased() {
       switch layer {

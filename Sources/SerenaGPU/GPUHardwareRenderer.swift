@@ -9,6 +9,8 @@ import SerenaRender
 internal protocol GPUHardwareRenderer: AnyObject {
   var adapterInfo: WebGPUAdapterInfo { get }
   var validateSwapchainFrames: Bool { get set }
+  var effectRegistry: EffectRegistry? { get set }
+  var failedCustomEffectCount: Int { get }
   var lastSubmitTimings: GPUSubmitTimings { get }
 
   func validateAllWGSLShaders() throws(SerenaGPUError) -> [String]
@@ -41,7 +43,8 @@ internal protocol GPUHardwareRenderer: AnyObject {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError) -> RGBA8Framebuffer
 
   func renderOffscreenGPUOnly(
@@ -54,7 +57,8 @@ internal protocol GPUHardwareRenderer: AnyObject {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError)
 
   func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer?
@@ -78,7 +82,8 @@ internal protocol GPUHardwareRenderer: AnyObject {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError) -> SurfaceFrameStatus
 
   func setPresentsWithTransaction(_ enabled: Bool)
@@ -178,7 +183,8 @@ extension WebGPURenderer: GPUHardwareRenderer {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard case .webgpu(let owned) = storage, owned.context === context else {
       throw .surfaceError("GPUSurfaceTarget does not match the active WebGPU backend")
@@ -192,7 +198,8 @@ extension WebGPURenderer: GPUHardwareRenderer {
       retainedLayerIDs: retainedLayerIDs,
       keptDraw: keptDraw,
       variant: variant,
-      pinnedEnabled: pinnedEnabled
+      pinnedEnabled: pinnedEnabled,
+      effectPayloads: effectPayloads
     )
   }
 }

@@ -42,6 +42,16 @@ let coreSwiftSettings: [SwiftSetting] = [
   ]
 #endif
 
+/// Helper for standard declarative sample app executables.
+func exampleAppTarget(_ name: String) -> Target {
+  .executableTarget(
+    name: name,
+    dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
+    path: "Examples/\(name)",
+    swiftSettings: coreSwiftSettings
+  )
+}
+
 let package = Package(
   name: "Serena",
   // Darwin minimum OS floors for Swift 6.4 stdlib Synchronization, Observation (SE-0506), Span,
@@ -69,6 +79,8 @@ let package = Package(
     .executable(name: "serena-studio", targets: ["SerenaStudio"]),
     .executable(name: "serena-mail", targets: ["SerenaMail"]),
     .executable(name: "serena-settings", targets: ["SerenaSettings"]),
+    .executable(name: "serena-launcher", targets: ["SerenaLauncher"]),
+    .executable(name: "serena-voice-hud", targets: ["SerenaVoiceHUD"]),
     .executable(name: "serena-bench", targets: ["SerenaBench"]),
   ],
   traits: [
@@ -76,7 +88,7 @@ let package = Package(
     .trait(
       name: "SerenaMetal",
       description:
-        "Enables the native Apple Metal GPU backend on macOS/iOS with zero wgpu-native/Naga overhead."
+        "Enables the native Apple Metal GPU backend on macOS/iOS without wgpu-native/Naga."
     ),
     .trait(
       name: "BundledWGPU",
@@ -546,18 +558,8 @@ let package = Package(
       dependencies: ["serena-cli"],
       path: "Plugins/SerenaPlugin"
     ),
-    .executableTarget(
-      name: "SerenaShowcase",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
-      path: "Examples/SerenaShowcase",
-      swiftSettings: coreSwiftSettings
-    ),
-    .executableTarget(
-      name: "SerenaAgentWorkspace",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
-      path: "Examples/SerenaAgentWorkspace",
-      swiftSettings: coreSwiftSettings
-    ),
+    exampleAppTarget("SerenaShowcase"),
+    exampleAppTarget("SerenaAgentWorkspace"),
     .executableTarget(
       name: "SerenaStudio",
       dependencies: [
@@ -576,18 +578,10 @@ let package = Package(
       path: "Examples/SerenaStudio",
       swiftSettings: coreSwiftSettings
     ),
-    .executableTarget(
-      name: "SerenaMail",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
-      path: "Examples/SerenaMail",
-      swiftSettings: coreSwiftSettings
-    ),
-    .executableTarget(
-      name: "SerenaSettings",
-      dependencies: ["Serena", "SerenaTooling", "SerenaInspector"],
-      path: "Examples/SerenaSettings",
-      swiftSettings: coreSwiftSettings
-    ),
+    exampleAppTarget("SerenaMail"),
+    exampleAppTarget("SerenaSettings"),
+    exampleAppTarget("SerenaLauncher"),
+    exampleAppTarget("SerenaVoiceHUD"),
     .executableTarget(
       name: "SerenaBench",
       dependencies: [

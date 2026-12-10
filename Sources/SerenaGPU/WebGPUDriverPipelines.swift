@@ -31,6 +31,7 @@ internal final class WebGPUPipelineCache {
   let layerBlurBGL: BindGroupLayoutHandle
   let presentBlitBGL: BindGroupLayoutHandle
   let clearColorBGL: BindGroupLayoutHandle
+  let effectBGL: BindGroupLayoutHandle
 
   // Pipeline layouts
   let uberClassicLayout: PipelineLayoutHandle
@@ -40,6 +41,7 @@ internal final class WebGPUPipelineCache {
   let layerBlurLayout: PipelineLayoutHandle
   let presentBlitLayout: PipelineLayoutHandle
   let clearColorLayout: PipelineLayoutHandle
+  let effectLayout: PipelineLayoutHandle
 
   // Cached modules and pipelines
   private var shaderModules: [String: ShaderModuleHandle] = [:]
@@ -50,6 +52,8 @@ internal final class WebGPUPipelineCache {
   private var layerBlurPipelines: [Bool: RenderPipelineHandle] = [:]
   private var presentBlitPipelines: [UInt32: RenderPipelineHandle] = [:]
   private var clearColorPipeline: RenderPipelineHandle?
+  private var effectPipeline: RenderPipelineHandle?
+  private var customEffectPipelines: [String: RenderPipelineHandle] = [:]
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
     var sampler: SamplerHandle?
@@ -58,54 +62,55 @@ internal final class WebGPUPipelineCache {
     var committed = false
     defer {
       if !committed {
-        let procs = context.procs
-        withExtendedLifetime(context.libraryBox) {
-          for pl in pls.reversed() { unsafe procs.pipelineLayoutRelease(pl.opaque) }
-          for bgl in bgls.reversed() { unsafe procs.bindGroupLayoutRelease(bgl.opaque) }
-          if let s = sampler { unsafe procs.samplerRelease(s.opaque) }
-        }
+        Self.releaseHandles(context: context, sampler: sampler, bgls: bgls, pls: pls)
       }
     }
 
     let createdSampler = try Self.createLinearSampler(context: context)
     sampler = createdSampler
 
-    let classicBGL = try Self.createUberBGL(context: context, includeOutlines: false)
-    bgls.append(classicBGL)
-    let windfoilBGL = try Self.createUberBGL(context: context, includeOutlines: true)
-    bgls.append(windfoilBGL)
-    let blurBGL = try Self.createBackdropBlurBGL(context: context)
-    bgls.append(blurBGL)
-    let compBGL = try Self.createBackdropCompositeBGL(context: context)
-    bgls.append(compBGL)
-    let layerBGL = try Self.createLayerBlurBGL(context: context)
-    bgls.append(layerBGL)
-    let presentBGL = try Self.createPresentBlitBGL(context: context)
-    bgls.append(presentBGL)
-    let clearBGL = try Self.createClearColorBGL(context: context)
-    bgls.append(clearBGL)
+    func trackBGL(_ h: BindGroupLayoutHandle) -> BindGroupLayoutHandle {
+      bgls.append(h)
+      return h
+    }
+    func trackPL(_ h: PipelineLayoutHandle) -> PipelineLayoutHandle {
+      pls.append(h)
+      return h
+    }
 
-    let classicPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.uber.classic", layouts: [classicBGL])
-    pls.append(classicPL)
-    let windfoilPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.uber.windfoil", layouts: [windfoilBGL])
-    pls.append(windfoilPL)
-    let blurPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.backdrop.blur", layouts: [blurBGL])
-    pls.append(blurPL)
-    let compPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.backdrop.composite", layouts: [classicBGL, compBGL])
-    pls.append(compPL)
-    let layerPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.layer.blur", layouts: [layerBGL])
-    pls.append(layerPL)
-    let presentPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.present.blit", layouts: [presentBGL])
-    pls.append(presentPL)
-    let clearPL = try Self.createPipelineLayout(
-      context: context, label: "serena.pl.clear.color", layouts: [clearBGL])
-    pls.append(clearPL)
+    let classicBGL = trackBGL(try Self.createUberBGL(context: context, includeOutlines: false))
+    let windfoilBGL = trackBGL(try Self.createUberBGL(context: context, includeOutlines: true))
+    let blurBGL = trackBGL(try Self.createBackdropBlurBGL(context: context))
+    let compBGL = trackBGL(try Self.createBackdropCompositeBGL(context: context))
+    let layerBGL = trackBGL(try Self.createLayerBlurBGL(context: context))
+    let presentBGL = trackBGL(try Self.createPresentBlitBGL(context: context))
+    let clearBGL = trackBGL(try Self.createClearColorBGL(context: context))
+    let effBGL = trackBGL(try Self.createEffectBGL(context: context))
+
+    let classicPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.uber.classic", layouts: [classicBGL]))
+    let windfoilPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.uber.windfoil", layouts: [windfoilBGL]))
+    let blurPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.backdrop.blur", layouts: [blurBGL]))
+    let compPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.backdrop.composite", layouts: [classicBGL, compBGL]))
+    let layerPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.layer.blur", layouts: [layerBGL]))
+    let presentPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.present.blit", layouts: [presentBGL]))
+    let clearPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.clear.color", layouts: [clearBGL]))
+    let effPL = trackPL(
+      try Self.createPipelineLayout(
+        context: context, label: "serena.pl.effect", layouts: [effBGL]))
 
     self.context = context
     self.linearSampler = createdSampler
@@ -116,6 +121,7 @@ internal final class WebGPUPipelineCache {
     self.layerBlurBGL = layerBGL
     self.presentBlitBGL = presentBGL
     self.clearColorBGL = clearBGL
+    self.effectBGL = effBGL
     self.uberClassicLayout = classicPL
     self.uberWindfoilLayout = windfoilPL
     self.backdropBlurLayout = blurPL
@@ -123,7 +129,22 @@ internal final class WebGPUPipelineCache {
     self.layerBlurLayout = layerPL
     self.presentBlitLayout = presentPL
     self.clearColorLayout = clearPL
+    self.effectLayout = effPL
     committed = true
+  }
+
+  private static func releaseHandles(
+    context: WebGPUContext,
+    sampler: SamplerHandle?,
+    bgls: [BindGroupLayoutHandle],
+    pls: [PipelineLayoutHandle]
+  ) {
+    let procs = context.procs
+    withExtendedLifetime(context.libraryBox) {
+      for pl in pls.reversed() { unsafe procs.pipelineLayoutRelease(pl.opaque) }
+      for bgl in bgls.reversed() { unsafe procs.bindGroupLayoutRelease(bgl.opaque) }
+      if let s = sampler { unsafe procs.samplerRelease(s.opaque) }
+    }
   }
 
   deinit {
@@ -142,9 +163,14 @@ internal final class WebGPUPipelineCache {
         unsafe procs.renderPipelineRelease(pipeline.opaque)
       }
       if let p = clearColorPipeline { unsafe procs.renderPipelineRelease(p.opaque) }
+      if let p = effectPipeline { unsafe procs.renderPipelineRelease(p.opaque) }
+      for pipeline in customEffectPipelines.values {
+        unsafe procs.renderPipelineRelease(pipeline.opaque)
+      }
       for mod in shaderModules.values {
         unsafe procs.shaderModuleRelease(mod.opaque)
       }
+      unsafe procs.pipelineLayoutRelease(effectLayout.opaque)
       unsafe procs.pipelineLayoutRelease(clearColorLayout.opaque)
       unsafe procs.pipelineLayoutRelease(presentBlitLayout.opaque)
       unsafe procs.pipelineLayoutRelease(layerBlurLayout.opaque)
@@ -152,6 +178,7 @@ internal final class WebGPUPipelineCache {
       unsafe procs.pipelineLayoutRelease(backdropBlurLayout.opaque)
       unsafe procs.pipelineLayoutRelease(uberWindfoilLayout.opaque)
       unsafe procs.pipelineLayoutRelease(uberClassicLayout.opaque)
+      unsafe procs.bindGroupLayoutRelease(effectBGL.opaque)
       unsafe procs.bindGroupLayoutRelease(clearColorBGL.opaque)
       unsafe procs.bindGroupLayoutRelease(presentBlitBGL.opaque)
       unsafe procs.bindGroupLayoutRelease(layerBlurBGL.opaque)
@@ -177,6 +204,7 @@ extension WebGPUPipelineCache {
       ("presentBlit", ShadersWGSL.presentBlitWGSL),
       ("clear", ShadersWGSL.clearWGSL),
       ("clearColor", ShadersWGSL.clearColorWGSL),
+      ("effect", ShaderComposer.effectWGSL()),
     ]
     for kind in ShaderComposer.pinnedKinds {
       if let pinned = ShaderComposer.pinnedKindWGSL(for: kind) {
@@ -341,6 +369,43 @@ extension WebGPUPipelineCache {
       blendMode: .none
     )
     clearColorPipeline = pipe
+    return pipe
+  }
+
+  func effect() throws(SerenaGPUError) -> RenderPipelineHandle {
+    if let existing = effectPipeline { return existing }
+    let mod = try shaderModule(key: "effect", wgsl: ShaderComposer.effectWGSL())
+    let pipe = try buildFullscreenPipeline(
+      label: "serena.pipe.effect",
+      layout: effectLayout,
+      module: mod,
+      fragmentEntry: "fs",
+      constants: [],
+      targetFormat: WGPUTextureFormat_RGBA16Float,
+      blendMode: .sourceOver
+    )
+    effectPipeline = pipe
+    return pipe
+  }
+
+  func customEffect(
+    shaderID: UInt32,
+    wgslBody: String
+  ) throws(SerenaGPUError) -> RenderPipelineHandle {
+    let key = "customEffect.\(shaderID):\(wgslBody)"
+    if let existing = customEffectPipelines[key] { return existing }
+    let wgsl = ShadersWGSL.customEffectWGSL(body: wgslBody)
+    let mod = try shaderModule(key: key, wgsl: wgsl)
+    let pipe = try buildFullscreenPipeline(
+      label: "serena.pipe.customEffect.\(shaderID)",
+      layout: effectLayout,
+      module: mod,
+      fragmentEntry: "fs",
+      constants: [],
+      targetFormat: WGPUTextureFormat_RGBA16Float,
+      blendMode: .sourceOver
+    )
+    customEffectPipelines[key] = pipe
     return pipe
   }
 

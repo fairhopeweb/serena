@@ -111,6 +111,13 @@ extension LoweringSession {
     }
     if f.contains(.liveOpacity) { descriptor.visual.liveOpacity = overlay.visual.liveOpacity }
     if f.contains(.liveOffset) { descriptor.visual.liveOffset = overlay.visual.liveOffset }
+    if f.contains(.liveScale) { descriptor.visual.liveScale = overlay.visual.liveScale }
+    if f.contains(.liveRotation) { descriptor.visual.liveRotation = overlay.visual.liveRotation }
+    if f.contains(.liveCornerRadii) {
+      descriptor.visual.liveCornerRadii = overlay.visual.liveCornerRadii
+    }
+    if f.contains(.liveBlur) { descriptor.visual.liveBlur = overlay.visual.liveBlur }
+    if f.contains(.effectSpec) { descriptor.visual.effectSpec = overlay.visual.effectSpec }
     if f.contains(.zIndex) { descriptor.visual.zIndex = overlay.visual.zIndex }
     if f.contains(.stickyPin) { descriptor.visual.stickyPin = overlay.visual.stickyPin }
     if f.contains(.canvasPrimitives) {

@@ -1,6 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaLayout
+private import SerenaRender
 internal import SerenaRuntime
 
 // MARK: - Material
@@ -133,10 +134,19 @@ private struct GlassContainerSpacingKey: EnvironmentKey {
   static let defaultValue: Float? = nil
 }
 
+private struct GlassContainerIDKey: EnvironmentKey {
+  static let defaultValue: NodeID? = nil
+}
+
 extension EnvironmentValues {
   internal var glassContainerSpacing: Float? {
     get { self[GlassContainerSpacingKey.self] }
     set { self[GlassContainerSpacingKey.self] = newValue }
+  }
+
+  internal var glassContainerID: NodeID? {
+    get { self[GlassContainerIDKey.self] }
+    set { self[GlassContainerIDKey.self] = newValue }
   }
 }
 
@@ -178,11 +188,16 @@ public struct GlassEffectContainer<Content: View>: PrimitiveView, ViewLowerable 
     let nodePath = session.resolvePath(path, key: merged.id)
     var scopedEnv = session.environment
     let gapValue = spacing
-    let shadowed = scopedEnv.setTrackingKeys(\.glassContainerSpacing, to: gapValue)
+    let containerID = nodePath.nodeID
+    var shadowed = scopedEnv.setTrackingKeys(\.glassContainerSpacing, to: gapValue)
+    shadowed.append(contentsOf: scopedEnv.setTrackingKeys(\.glassContainerID, to: containerID))
     let children = session.withScopedEnvironment(
       scopedEnv,
       shadowedKeys: shadowed,
-      apply: { $0.glassContainerSpacing = gapValue },
+      apply: {
+        $0.glassContainerSpacing = gapValue
+        $0.glassContainerID = containerID
+      },
       body: { session in
         session.withContainerDepth { session in
           session.lowerView(content, path: nodePath.child(0), overlayPatch: nil)
@@ -232,7 +247,13 @@ public struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView, V
       return session.lowerView(content, path: path, overlayPatch: overlayPatch)
     }
     let isDark = session.environment.colorScheme == .dark
-    let base = makeGlassPatch(isDark: isDark)
+    let containerID = session.environment.glassContainerID
+    let containerSpacing = session.environment.glassContainerSpacing ?? 0.0
+    let base = makeGlassPatch(
+      isDark: isDark,
+      containerID: containerID,
+      containerSpacing: containerSpacing
+    )
     var merged = overlayPatch.map { base.merged(with: $0) } ?? base
     let nodePath = session.resolvePath(path, key: merged.id)
     let resolvedSize = ShapeLayoutHelper.resolveSize(
@@ -259,14 +280,20 @@ public struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView, V
     return [node]
   }
 
-  private func makeGlassPatch(isDark: Bool) -> StylePatch {
+  private func makeGlassPatch(
+    isDark: Bool,
+    containerID: NodeID?,
+    containerSpacing: Float
+  ) -> StylePatch {
     var base = StylePatch()
     base.layout.display = .flex
     base.layout.direction = .column
     base.layout.alignItems = .stretch
     base.role = .group
-    base.visual.backdropBlurSigma = glass.variant == .clear ? 10.0 : 18.0
-    base.visual.background = resolvedBackground(isDark: isDark)
+    let blurSigma: Float = glass.variant == .clear ? 10.0 : 18.0
+    let bg = resolvedBackground(isDark: isDark)
+    base.visual.backdropBlurSigma = blurSigma
+    base.visual.background = bg
     base.visual.borderColor =
       isDark
       ? .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.30 : 0.22)
@@ -277,6 +304,32 @@ public struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView, V
     base.visual.shadowSigma = 8.0
     base.visual.shadowOffset = SIMD2(0, 2)
     base.visual.clipToBounds = true
+    let glassStyle: GlassVisualStyle =
+      if glass.variant == .clear {
+        .clear
+      } else if glass.tintColor != nil {
+        .tinted
+      } else {
+        .regular
+      }
+    let rimColor: Color =
+      isDark
+      ? .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 0.95 : 0.72)
+      : .srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: glass.isInteractive ? 1.0 : 0.85)
+    base.visual.effectSpec = NodeEffectSpec(
+      kind: .liquidGlass,
+      phase: .backdrop,
+      style: glassStyle.rawValue,
+      intensity: 1.0,
+      radius: blurSigma,
+      param0: 14.0,
+      color0: bg,
+      color1: rimColor,
+      glassContainerID: containerID,
+      glassContainerSpacing: containerSpacing,
+      isInteractiveGlass: glass.isInteractive,
+      animated: false
+    )
     return base
   }
 

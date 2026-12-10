@@ -287,6 +287,7 @@ extension SerenaAppHost {
     } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
       lastPointerPosition = pointer.position
     }
+    await session.pipeline.setPointerPosition(lastPointerPosition)
     let result = await session.pipeline.pick(at: pointer.position)
     let activeHits = effectiveHits(from: result.hits)
     updateHoverState(for: pointer.phase, hits: activeHits)

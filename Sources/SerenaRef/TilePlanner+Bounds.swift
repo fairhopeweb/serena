@@ -93,7 +93,7 @@ extension TilePlanner {
           maxY = max(maxY, wb.w)
         }
         idx = endIdx + 1
-      } else if kind == .layerEnd || kind == .effect {
+      } else if kind == .layerEnd {
         idx += 1
       } else {
         if let wb = worldBounds(for: child, kind: kind),
@@ -254,14 +254,44 @@ extension TilePlanner {
       guard validRect(i.rect) else { return nil }
       return SIMD4(
         i.rect.x - 1.0, i.rect.y - 1.0, i.rect.x + i.rect.z + 1.0, i.rect.y + i.rect.w + 1.0)
+    case .effect:
+      guard validRect(i.rect) else { return nil }
+      return SIMD4(
+        i.rect.x - 1.0, i.rect.y - 1.0, i.rect.x + i.rect.z + 1.0, i.rect.y + i.rect.w + 1.0)
     case .rect, .verticalGradient, .dashedBorder, .radialGradient:
       guard validRect(i.rect) else { return nil }
       let soft = i.params.z.isFinite ? min(max(i.params.z, 0.0), 512.0) : 0.0
       let g = 1.0 + soft * 2.0
       return SIMD4(i.rect.x - g, i.rect.y - g, i.rect.x + i.rect.z + g, i.rect.y + i.rect.w + g)
-    case .layer, .layerEnd, .effect:
+    case .layer, .layerEnd:
       return nil
     }
+  }
+
+  static func decodeEffectPayload(
+    _ instance: GPUInstance,
+    in payloads: [GPUEffectPayload]
+  ) -> GPUEffectPayload? {
+    let raw = Double(instance.params.x)
+    guard raw.isFinite && raw >= -0.5 && raw < Double(payloads.count) else { return nil }
+    let idx = Int(raw.rounded())
+    guard idx >= 0 && idx < payloads.count else { return nil }
+    return payloads[idx]
+  }
+
+  static func computeEffectBounds(
+    payload: GPUEffectPayload,
+    instance: GPUInstance,
+    origin: SIMD2<Float>,
+    viewportRect: PixelRect
+  ) -> PixelRect {
+    let db = payload.drawBounds
+    guard db.z > 0.0 && db.w > 0.0 else {
+      return PixelRect(x0: 0, y0: 0, x1: 0, y1: 0)
+    }
+    let world = SIMD4(db.x, db.y, db.x + db.z, db.y + db.w)
+    let clip = payload.clip.z > payload.clip.x ? payload.clip : instance.clip
+    return clipAndConvert(world: world, clip: clip, origin: origin, viewport: viewportRect)
   }
 
   private static func validRect(_ rect: SIMD4<Float>) -> Bool {

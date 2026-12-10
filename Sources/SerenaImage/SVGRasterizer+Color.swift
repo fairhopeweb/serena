@@ -1,6 +1,6 @@
 /// Rasterization options controlling optical stroke weight and layered color substitution for
 /// vector symbols and SVG artwork.
-public struct SVGRasterOptions: Sendable, Equatable {
+public struct SVGRasterOptions: Sendable, Equatable, Hashable {
   /// Multiplicative stroke-width scale factor applied before viewport scaling (sanitized `> 0`).
   public var strokeWidthScale: Float
   /// Optional base stroke width in SVG user units overriding inherited `stroke-width` values.

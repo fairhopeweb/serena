@@ -105,11 +105,85 @@ extension SerenaGPUBackend {
     against reference: inout SerenaRefBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = [],
     channelTolerance: UInt8 = 0
   ) throws(SerenaGPUError) -> PixelDiff {
-    try submit(globals: globals, instances: instances)
-    reference.submit(globals: globals, instances: instances)
+    try submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
+    reference.submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
     return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
+  }
+
+  internal mutating func presentToSurface(
+    _ storage: GPUSurfaceTarget.Storage,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = []
+  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
+    lastSubmitTimings = .zero
+    guard let renderer = hardwareRenderer else {
+      throw .hardwareUnavailable("Real GPU device is required for surface presentation")
+    }
+    guard renderer.acceptsSurface(storage) else {
+      throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
+    }
+    guard storage.isConfigured && storage.width > 0 && storage.height > 0 else {
+      storage.needsFreshPresent = true
+      damagePlanner.invalidate()
+      renderer.invalidateRetainedState()
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
+      return .needsReconfigure
+    }
+    var surfaceGlobals = globals
+    surfaceGlobals.viewport = SIMD2(Float(storage.width), Float(storage.height))
+    if storage.needsFreshPresent { damagePlanner.invalidate() }
+    let (_, _, zeroArea, skipped, plan) = try prepareFrame(
+      globals: surfaceGlobals, instances: instances)
+    defer { stagingPool.retire(completedFence: frameCounter) }
+    if zeroArea || (skipped && !storage.needsFreshPresent) {
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped && !zeroArea)
+      return .presented
+    }
+    do {
+      let status = try renderer.presentSurface(
+        storage,
+        clearColor: referenceBackend.clearColor,
+        globals: surfaceGlobals,
+        instances: instances,
+        layerPlan: plan.layerPlan,
+        retainedLayerIDs: retainedLayerTargetIDs,
+        keptDraw: plan.keptDraw,
+        variant: variantState.activeVariant,
+        pinnedEnabled: pinnedPipelinesEnabled,
+        effectPayloads: effectPayloads
+      )
+      applySurfacePresentStatus(status, storage: storage, renderer: renderer)
+      return status
+    } catch {
+      storage.needsFreshPresent = true
+      damagePlanner.invalidate()
+      renderer.invalidateRetainedState()
+      throw error
+    }
+  }
+
+  private mutating func applySurfacePresentStatus(
+    _ status: SurfaceFrameStatus,
+    storage: GPUSurfaceTarget.Storage,
+    renderer: any GPUHardwareRenderer
+  ) {
+    switch status {
+    case .presented:
+      storage.needsFreshPresent = false
+      lastSubmitTimings = renderer.lastSubmitTimings
+    case .suboptimalPresented:
+      storage.needsFreshPresent = true
+      lastSubmitTimings = renderer.lastSubmitTimings
+    case .skippedOccluded, .needsReconfigure:
+      storage.needsFreshPresent = true
+      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
+      damagePlanner.invalidate()
+      renderer.invalidateRetainedState()
+    }
   }
 }
 

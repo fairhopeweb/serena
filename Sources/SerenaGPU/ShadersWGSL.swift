@@ -373,6 +373,11 @@ package enum ShaderComposer {
     "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.backdropCompositeWGSL)"
   }
 
+  /// Composes the built-in `PrimitiveKind.effect` shader prepended with shared `clipWGSL` math.
+  package static func effectWGSL() -> String {
+    "\(ShadersWGSL.clipWGSL)\n\(ShadersWGSL.effectBodyWGSL)\n\(ShadersWGSL.effectEntryWGSL)"
+  }
+
   static func countOccurrences(of needle: String, in haystack: String) -> Int {
     guard !needle.isEmpty else { return 0 }
     var count = 0

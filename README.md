@@ -7,6 +7,11 @@ Serena brings a familiar SwiftUI-style declarative API (`@main App`, `@State`, `
 Every Serena app also runs headlessly out of the box: render pixel-exact PNGs, export semantic accessibility trees, record videos, or drive live windows over JSON-RPC and MCP.
 
 <p align="center">
+  <img src="docs/assets/launcher-raycast.png" alt="Serena Launcher — Raycast-class floating Liquid Glass command palette with MeshGradient refraction, instant calculator banner, springy matchedGeometryEffect selection pill, and Actions popover" width="51%">
+  <img src="docs/assets/voice-hud-hex.png" alt="Serena Voice HUD — Hex-class 120 Hz floating voice-to-text pill HUD with GlassEffectContainer smin smooth-union Liquid Glass, zero-commit 16-bar LiveWaveformView, aura mic orb, and live transcript chip" width="47%">
+</p>
+
+<p align="center">
   <img src="docs/assets/mail-mimestream.png" alt="Serena Mail — Mimestream-grade 3-pane macOS Mail client with unified titlebar, search tokens, resizable split panes, selectable text, and glyph-accurate inline links" width="54%">
   <img src="docs/assets/settings-macos.png" alt="Serena Settings — macOS System Settings replica with continuous-squircle icon badges, inset grouped Form cards, visual Appearance selector, accent swatches, ticked Slider, Stepper, and portal Picker" width="44%">
 </p>
@@ -118,11 +123,11 @@ Reproduce locally:
 
 | Area | Highlights |
 | --- | --- |
-| **App, Scenes, & State** | `@main App`, `SceneBuilder`, `Window`, `WindowGroup` (incl. parameterized `for:`), `NamedScene`, `.windowStyle`/`.windowToolbarStyle`/`.windowMinSize`/`.windowDragRegion()`, `@Environment(\.openWindow)` runtime secondary windows, lazy `@State` (zero macros), `@Binding`, `@Bindable`, `@Environment` (key-path, `safeAreaInsets`, & type-keyed `@Observable`), `@FocusState`, `@Namespace`, `ObservedSubtree`, `PreferenceKey`, `ViewModifier`, `.task(id:)`, `.onChange(of:)` |
+| **App, Scenes, & State** | `@main App`, `SceneBuilder`, `Window`, `WindowGroup` (incl. parameterized `for:`), `OverlayPanel` (non-activating translucent floating panels, behind-window materials, `ContentSizing`), `MenuBarExtra` + `.daemonMode(true)`, `GlobalShortcutCenter` (chord hotkeys + hold-to-talk), `NamedScene`, `.windowStyle`/`.windowToolbarStyle`/`.windowMinSize`/`.windowDragRegion()`, `@Environment(\.openWindow)` & `\.panelController`, lazy `@State` (zero macros), `@Binding`, `@Bindable`, `@Environment` (key-path, `safeAreaInsets`, `displayRefreshHz`, & type-keyed `@Observable`), `@FocusState`, `@Namespace`, `ObservedSubtree`, `PreferenceKey`, `ViewModifier`, `.task(id:)`, `.onChange(of:)` |
 | **Layout & Virtualization** | Pure-Swift Taffy-grade Flexbox & CSS Grid (`GridView`, `minmax()`, `fit-content()`, `repeat(auto-fill)`), text baselines (`.firstTextBaseline`/`.lastTextBaseline`), `LayoutDirection` RTL mirroring, true `.fixedSize`/`.layoutPriority`, `VStack`/`HStack`/`ZStack`, `Grid`/`GridRow`, `ViewThatFits`, single-pass custom `Layout`/`AnyLayout`, `GeometryReader`, `.safeAreaInset`/`.containerRelativeFrame`/`.contentMargins`, `ScrollView` with `ScrollPosition`, `@ViewBuilder List` (`.listStyle(.sidebar/.inset/.insetGrouped/.plain)` + `.listRowSeparator*`) & 1M-row auto-measured Fenwick-tree `List`, `LazyVStack`/`LazyHStack`/`LazyVGrid`/`LazyHGrid`, sticky `Section` headers |
 | **Controls & Chrome** | `Button`, `Toggle`, `TextField`, `TextEditor` (`Binding<String>`, `Binding<AttributedString>`, `TextFieldController`), `SecureField`, portal-routed `Picker(.menu)` + `.tag(_:)`, generic ticked `Slider` (with `Live<Float>`), `Stepper`, `LabeledContent`, `Label`, `Link` + glyph-accurate inline `StyledTextRun` links & `.textSelection(.enabled)`, `ProgressView`, Form-adaptive controls (`FormStyle` & `ControlSize`), global outset keyboard focus rings, `.cursor(_:)`, style protocols via `@Environment`, `NavigationStack`, resizable point-constrained `NavigationSplitView`, `TabView`, `Form`, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, `Menu`, `Table` |
 | **Presentations & Interaction** | Auto-anchored `.sheet`, `.popover`, `.alert`, `.confirmationDialog`, `.inspector`, `.contextMenu`, `.help`, tokenized `.searchable(text:tokens:)`, `.toolbar`, composable `Gesture` (`Tap`, `LongPress`, `Drag`, `Magnify`, `Rotate`), `.keyboardShortcut`, `.draggable`/`.dropDestination`, `.reorderContainer`, trackpad & pointer `.swipeActions` |
-| **Graphics, Text, & Motion** | 128-byte SDF uber-shader, `SerenaMetal` (MSL) + `wgpu-native` (Vulkan/D3D12) + `SerenaRef` CPU oracle (`maxChannelDelta <= 1`), multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, `Material`/`.glassEffect`, Bézier `Path` + `Canvas`, `AsyncImage`, `TimelineView`, pure-Swift `.ttf`/`.otf` (CFF/CFF2)/`.ttc`/`.otc` + variable fonts (`fvar`/`gvar`/`HVAR`) + color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`) + lazy `@concurrent` `SystemFontCatalog` + bundled Inter & JetBrains Mono, optical-weight vector symbol engine + curated ISC Lucide starter pack (325 symbols, 565 SF Symbol & Lucide aliases) + pluggable `SymbolPack`, `withAnimation` & 120 Hz `MotionScene` |
+| **Graphics, Text, & Motion** | 128-byte SDF uber-shader + 256-byte `GPUEffectPayload` across `SerenaMetal` (MSL), `wgpu-native` (Vulkan/D3D12), and `SerenaRef` CPU oracle, physical `LiquidGlass` (Snell refraction, Fresnel rim, Cauchy dispersion, pointer specular, `GlassEffectContainer` `smin` smooth-union), `MeshGradient`, `.glowEffect`/`.pulseEffect`/`.shimmerEffect`/`.grainEffect`, custom `.shaderEffect`/`.layerEffect`, multi-stop linear/radial/angular gradients, 2D transforms with inverse hit-testing, `.clipShape`/`.mask`, Bézier `Path` + `Canvas`, `AsyncImage`, 120 Hz `DisplayLinkPacer` & `TimelineView`, zero-commit `Live<T>`/`LiveUniforms`/`LiveBars`/`LiveWaveformView`, pure-Swift `.ttf`/`.otf`/`.ttc`/`.otc` + variable fonts + color emoji + `SystemFontCatalog`, optical-weight vector symbols + Lucide starter pack + monochrome SMIL `AnimatedSymbolView`, full-channel `MotionScene` (`withAnimation` completions, `PhaseAnimator`, `KeyframeAnimator`, `VelocityTracker`, per-digit `.contentTransition(.numericText())`) |
 | **Developer Kit (`SerenaKit`)** | `CodeView` (syntax tokenizer), `SplitDiffView`, streaming `MarkdownView`, `VirtualizedTable`, `TreeView`, `Tabs`, `SplitPane`, `Accordion`, `ToastStack`, `DropdownMenu`, `Card`, `Badge`, `IconGlyphView` |
 | **Tooling, Packaging, & MCP** | `serena init`, `serena dev` (hot reload), `serena package` (macOS `.app`/`.dmg` + `.icns`/`codesign`, Linux `.tar.gz`/`.AppImage`, Windows `portable-win`), `serena mcp` (stdio Model Context Protocol server), `ToolingApp`, `HeadlessSession`, `SerenaInspector` UDS/TCP JSON-RPC |
 
@@ -171,12 +176,16 @@ swift build
 SERENA_REQUIRE_GPU=1 swift test
 
 # Launch live desktop sample apps
+swift run serena-launcher --window
+swift run serena-voice-hud --window
 swift run serena-mail --window
 swift run serena-settings --window
 swift run serena-studio --window --live-git
 swift run serena-showcase --window --inspector-sock /tmp/serena.sock
 
 # Headless agent capture (works on macOS, Linux, and CI without a display)
+swift run serena-launcher --scene palette-dark --theme dark --size 1080x700 --snap /tmp/launcher.png --settle
+swift run serena-voice-hud --scene recording-dark --theme dark --size 960x540 --snap /tmp/voice-hud.png --settle
 swift run serena-mail --scene inbox-dark --theme dark --size 1280x800 --snap /tmp/mail.png --settle
 swift run serena-settings --scene appearance-light --theme light --size 980x720 --snap /tmp/settings.png --settle
 swift run serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle

@@ -240,7 +240,8 @@ extension MetalRenderer {
         cursor = scope.disposition == .inline ? (cursor + 1) : min(scope.endIndex + 1, hi)
         continue
       }
-      if MetalPinnedPlanner.decodeKind(frame.instances[cursor]) == .backdropBlur {
+      let cursorKind = MetalPinnedPlanner.decodeKind(frame.instances[cursor])
+      if cursorKind == .backdropBlur {
         if segmentStart < cursor || needClear {
           try runTargetSubPass(
             cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
@@ -252,6 +253,27 @@ extension MetalRenderer {
         try encodeBackdropBlurAndComposite(
           cmd: cmd, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
           scissor: scissor, backdropIndex: cursor, projection: projection, frame: frame
+        )
+        cursor += 1
+        segmentStart = cursor
+        continue
+      }
+      if cursorKind == .effect,
+        let payload = decodeEffectPayload(at: cursor, frame: frame),
+        payload.needsBackdrop
+      {
+        if segmentStart < cursor || needClear {
+          try runTargetSubPass(
+            cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
+            subRange: segmentStart..<cursor, clear: needClear, clearColor: clearColor,
+            projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
+          )
+          needClear = false
+        }
+        try encodeEffectWithBackdrop(
+          cmd: cmd, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
+          scissor: scissor, effectIndex: cursor, payload: payload,
+          projection: projection, frame: frame
         )
         cursor += 1
         segmentStart = cursor
@@ -341,8 +363,20 @@ extension MetalRenderer {
       }
       let inst = frame.instances[cursor]
       let kind = MetalPinnedPlanner.decodeKind(inst)
-      if kind == .layer || kind == .layerEnd || kind == .backdropBlur || kind == .effect {
+      if kind == .layer || kind == .layerEnd || kind == .backdropBlur {
         try flushRun(upTo: cursor)
+        cursor += 1
+        continue
+      }
+      if kind == .effect {
+        try flushRun(upTo: cursor)
+        if let payload = decodeEffectPayload(at: cursor, frame: frame), !payload.needsBackdrop {
+          try drawEffectInActivePass(
+            enc: enc, effectIndex: cursor, payload: payload,
+            backdrop: resources.dummyImageTexture, blurred: resources.dummyImageTexture,
+            backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0), projection: projection, frame: frame
+          )
+        }
         cursor += 1
         continue
       }

@@ -52,17 +52,23 @@ public enum TiledRasterizer {
     clearColor: SIMD4<Float> = .zero,
     globals: GlobalsUniform,
     instances: [GPUInstance],
-    resources: AtlasResources = AtlasResources()
+    resources: AtlasResources = AtlasResources(),
+    effectPayloads: [GPUEffectPayload] = []
   ) {
     let srgbTarget = globals.flags.x <= 0.5
     framebuffer.clear(linear: clearColor, srgbEncode: srgbTarget)
     guard framebuffer.width > 0 && framebuffer.height > 0 && !instances.isEmpty else { return }
 
+    var resolvedResources = resources
+    if !effectPayloads.isEmpty {
+      resolvedResources.effectPayloads = effectPayloads
+    }
     let plan = TilePlanner.buildPlan(
       width: framebuffer.width, height: framebuffer.height, origin: .zero,
-      globals: globals, instances: instances, resources: resources
+      globals: globals, instances: instances, resources: resolvedResources
     )
     var backdrops: [PreparedBackdrop] = []
+    var effectBackdrops: [PreparedEffectBackdrop] = []
     var target = RGBA8StripTarget(framebuffer: framebuffer, stripOriginY: 0, srgbTarget: srgbTarget)
 
     for phase in plan.phases {
@@ -77,13 +83,20 @@ public enum TiledRasterizer {
           rasterizeTile(
             into: &target, origin: .zero, tileRect: rect, opIndices: opIndices,
             phaseOps: phase.ops, layers: plan.prerenderedLayers, backdrops: backdrops,
-            globals: globals, resources: resources
+            effectBackdrops: effectBackdrops, globals: globals, resources: resolvedResources
           )
         }
       }
-      if let blurInst = phase.backdropAfter {
-        backdrops.append(
-          captureBackdrop(from: target.framebuffer, instance: blurInst, srgbDecode: srgbTarget))
+      if let capture = phase.backdropAfter {
+        switch capture {
+        case .blur(let blurInst):
+          backdrops.append(
+            captureBackdrop(from: target.framebuffer, instance: blurInst, srgbDecode: srgbTarget))
+        case .effect(let payload):
+          effectBackdrops.append(
+            captureEffectBackdrop(
+              from: target.framebuffer, payload: payload, srgbDecode: srgbTarget))
+        }
       }
     }
     framebuffer = target.framebuffer
@@ -97,22 +110,30 @@ public enum TiledRasterizer {
     clearColor: SIMD4<Float> = .zero,
     globals: GlobalsUniform,
     instances: [GPUInstance],
-    resources: AtlasResources = AtlasResources()
+    resources: AtlasResources = AtlasResources(),
+    effectPayloads: [GPUEffectPayload] = []
   ) async -> RGBA8Framebuffer {
     let srgbTarget = globals.flags.x <= 0.5
     var framebuffer = RGBA8Framebuffer(width: width, height: height)
     framebuffer.clear(linear: clearColor, srgbEncode: srgbTarget)
     guard width > 0 && height > 0 && !instances.isEmpty else { return framebuffer }
 
+    var resolvedResources = resources
+    if !effectPayloads.isEmpty {
+      resolvedResources.effectPayloads = effectPayloads
+    }
+    let finalResources = resolvedResources
     let plan = TilePlanner.buildPlan(
       width: width, height: height, origin: .zero,
-      globals: globals, instances: instances, resources: resources
+      globals: globals, instances: instances, resources: finalResources
     )
     var backdrops: [PreparedBackdrop] = []
+    var effectBackdrops: [PreparedEffectBackdrop] = []
     let rowByteStride = width * 4
 
     for phase in plan.phases {
       let currentBackdrops = backdrops
+      let currentEffectBackdrops = effectBackdrops
       let snapshotBytes = framebuffer.bytes
       let strips: [(Int, [UInt8])] = await withTaskGroup(of: (Int, [UInt8]).self) { group in
         for tileRow in 0..<phase.tileRows {
@@ -123,8 +144,8 @@ public enum TiledRasterizer {
             await renderStrip(
               tileRow: tileRow, y0: y0, stripHeight: y1 - y0, width: width,
               initialBytes: initialStrip, phase: phase, layers: plan.prerenderedLayers,
-              backdrops: currentBackdrops, globals: globals, resources: resources,
-              srgbTarget: srgbTarget
+              backdrops: currentBackdrops, effectBackdrops: currentEffectBackdrops,
+              globals: globals, resources: finalResources, srgbTarget: srgbTarget
             )
           }
         }
@@ -139,9 +160,15 @@ public enum TiledRasterizer {
         let start = tileRow * tileHeight * rowByteStride
         framebuffer.bytes.replaceSubrange(start..<(start + stripBytes.count), with: stripBytes)
       }
-      if let blurInst = phase.backdropAfter {
-        backdrops.append(
-          captureBackdrop(from: framebuffer, instance: blurInst, srgbDecode: srgbTarget))
+      if let capture = phase.backdropAfter {
+        switch capture {
+        case .blur(let blurInst):
+          backdrops.append(
+            captureBackdrop(from: framebuffer, instance: blurInst, srgbDecode: srgbTarget))
+        case .effect(let payload):
+          effectBackdrops.append(
+            captureEffectBackdrop(from: framebuffer, payload: payload, srgbDecode: srgbTarget))
+        }
       }
     }
     return framebuffer
@@ -157,6 +184,7 @@ public enum TiledRasterizer {
     phase: RasterPhase,
     layers: [PrerenderedLayer],
     backdrops: [PreparedBackdrop],
+    effectBackdrops: [PreparedEffectBackdrop],
     globals: GlobalsUniform,
     resources: AtlasResources,
     srgbTarget: Bool
@@ -175,7 +203,7 @@ public enum TiledRasterizer {
       rasterizeTile(
         into: &target, origin: .zero, tileRect: tileRect, opIndices: opIndices,
         phaseOps: phase.ops, layers: layers, backdrops: backdrops,
-        globals: globals, resources: resources
+        effectBackdrops: effectBackdrops, globals: globals, resources: resources
       )
     }
     return (tileRow, target.framebuffer.bytes)
@@ -200,6 +228,7 @@ public enum TiledRasterizer {
       globals: globals, instances: instances, resources: resources
     )
     var backdrops: [PreparedBackdrop] = []
+    var effectBackdrops: [PreparedEffectBackdrop] = []
 
     for phase in plan.phases {
       for tileRow in 0..<phase.tileRows {
@@ -210,13 +239,20 @@ public enum TiledRasterizer {
           rasterizeTile(
             into: &target, origin: origin, tileRect: rect, opIndices: opIndices,
             phaseOps: phase.ops, layers: plan.prerenderedLayers, backdrops: backdrops,
-            globals: globals, resources: resources
+            effectBackdrops: effectBackdrops, globals: globals, resources: resources
           )
         }
       }
-      if let blurInst = phase.backdropAfter {
-        backdrops.append(
-          captureBackdropFromLinear(target.framebuffer, origin: origin, instance: blurInst))
+      if let capture = phase.backdropAfter {
+        switch capture {
+        case .blur(let blurInst):
+          backdrops.append(
+            captureBackdropFromLinear(target.framebuffer, origin: origin, instance: blurInst))
+        case .effect(let payload):
+          effectBackdrops.append(
+            captureEffectBackdropFromLinear(
+              target.framebuffer, origin: origin, payload: payload))
+        }
       }
     }
     return target.framebuffer
@@ -232,6 +268,7 @@ public enum TiledRasterizer {
     phaseOps: [TileOp],
     layers: [PrerenderedLayer],
     backdrops: [PreparedBackdrop],
+    effectBackdrops: [PreparedEffectBackdrop],
     globals: GlobalsUniform,
     resources: AtlasResources
   ) {
@@ -274,6 +311,15 @@ public enum TiledRasterizer {
       case .compositeBackdrop(let blurID, let clip, let bounds):
         rasterizeBackdropOp(
           backdrop: backdrops[blurID], clip: clip, region: bounds.intersected(with: tileRect),
+          tileRect: tileRect, origin: origin, target: &target, stack: &stack
+        )
+      case .compositeEffect(let payload, let backdropID, let clip, let bounds):
+        let effBackdrop = backdropID.flatMap {
+          $0 < effectBackdrops.count ? effectBackdrops[$0] : nil
+        }
+        rasterizeEffectOp(
+          payload: payload, backdrop: effBackdrop, registry: resources.effectRegistry,
+          clip: clip, region: bounds.intersected(with: tileRect),
           tileRect: tileRect, origin: origin, target: &target, stack: &stack
         )
       }

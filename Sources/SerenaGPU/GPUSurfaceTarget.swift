@@ -193,8 +193,11 @@ public struct GPUSurfaceTarget: ~Copyable {
   public mutating func renderAndPresent(
     using backend: inout SerenaGPUBackend,
     globals: GlobalsUniform,
-    instances: Span<GPUInstance>
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try backend.presentToSurface(storage, globals: globals, instances: instances)
+    try backend.presentToSurface(
+      storage, globals: globals, instances: instances, effectPayloads: effectPayloads
+    )
   }
 }

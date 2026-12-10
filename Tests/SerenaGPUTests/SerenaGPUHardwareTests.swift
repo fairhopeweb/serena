@@ -103,7 +103,7 @@ struct SerenaGPUHardwareTests {
         "uber.pinned.rect", "uber.pinned.shadow", "uber.pinned.glyph",
         "backdropBlur.down", "backdropBlur.up", "backdropComposite",
         "layerBlur.normal", "layerBlur.additive", "layerBlur.areaPrefilter",
-        "layerBlur.downsample", "clearColor",
+        "layerBlur.downsample", "clearColor", "effect",
         "presentBlit.rgba8Unorm", "presentBlit.bgra8Unorm", "presentBlit.bgra8UnormSRGB",
       ]
       for name in requiredMetalPipelines {
@@ -111,13 +111,13 @@ struct SerenaGPUHardwareTests {
       }
       if gpu.adapterInfo.supportsDualSourceBlending {
         #expect(validated.contains("uber.lcdDualSource"))
-        #expect(validated.count == 18)
+        #expect(validated.count == 19)
       }
     } else {
       let requiredNames = [
         "classic", "windfoil", "pinned.rect", "pinned.shadow", "pinned.glyph",
         "backdropBlur", "backdropComposite", "layerBlur",
-        "blit", "presentBlit", "clear", "clearColor",
+        "blit", "presentBlit", "clear", "clearColor", "effect",
       ]
       for name in requiredNames {
         #expect(validated.contains(name), "Missing Naga validation for \(name)")

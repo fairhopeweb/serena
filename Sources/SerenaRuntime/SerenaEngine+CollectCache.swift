@@ -357,6 +357,9 @@ extension AppSession {
     )
     frame.hasLiveOffsetOrOpacity =
       (node.visual.liveOffset != nil || node.visual.liveOpacity != nil
+        || node.visual.liveScale != nil || node.visual.liveRotation != nil
+        || node.visual.liveCornerRadii != nil || node.visual.liveBlur != nil
+        || node.visual.effectSpec != nil
         || !node.loopSpecs.isEmpty || node.textContentTransition != .none
         || resolvedMatchedFollowerOffsets[node.id] != nil)
     return frame

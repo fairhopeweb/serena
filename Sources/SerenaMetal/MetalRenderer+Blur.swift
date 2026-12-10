@@ -123,7 +123,7 @@ extension MetalRenderer {
     )
   }
 
-  private func runDualFilterPyramid(
+  internal func runDualFilterPyramid(
     cmd: MetalCommandBuffer,
     regionTex: MetalOwnedTexture,
     sigma: Float

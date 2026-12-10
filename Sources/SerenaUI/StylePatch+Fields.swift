@@ -206,6 +206,11 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   package static let focusEffectDisabled = Self(low: 0, high: 1 << 44)
   package static let loopSpecs = Self(low: 0, high: 1 << 45)
   package static let textContentTransition = Self(low: 0, high: 1 << 46)
+  package static let liveScale = Self(low: 0, high: 1 << 47)
+  package static let liveRotation = Self(low: 0, high: 1 << 48)
+  package static let liveCornerRadii = Self(low: 0, high: 1 << 49)
+  package static let liveBlur = Self(low: 0, high: 1 << 50)
+  package static let effectSpec = Self(low: 0, high: 1 << 51)
 
   // MARK: - Barrier Conflict Groups
 
@@ -219,14 +224,16 @@ package struct StylePatchFields: SetAlgebra, BitwiseCopyable, Sendable, Equatabl
   ]
   internal static let borderGroup: Self = [.border, .borderLayout]
   internal static let shapeClipGroup: Self = [
-    .cornerRadii, .clipToBounds, .clipFade, .clipShapePrimitives,
+    .cornerRadii, .liveCornerRadii, .clipToBounds, .clipFade, .clipShapePrimitives,
   ]
   internal static let opacityGroup: Self = [.opacity, .liveOpacity]
   internal static let effectGroup: Self = [
-    .shadow, .backdropBlur, .layerBlur, .opacity, .liveOpacity,
+    .shadow, .backdropBlur, .layerBlur, .liveBlur, .opacity, .liveOpacity, .effectSpec,
   ]
   internal static let offsetGroup: Self = [.offset, .liveOffset]
-  internal static let transformGroup: Self = [.scaleEffect, .rotationEffect]
+  internal static let transformGroup: Self = [
+    .scaleEffect, .rotationEffect, .liveScale, .liveRotation,
+  ]
   internal static let visualBoxGroup: Self =
     paintGroup
     .union(borderGroup)

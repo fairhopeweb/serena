@@ -69,7 +69,7 @@ struct MetalCoreRegressionTests {
     }
     #expect(counts.count == 8)
     for count in counts {
-      #expect(count == 18)
+      #expect(count == 19)
     }
   }
 

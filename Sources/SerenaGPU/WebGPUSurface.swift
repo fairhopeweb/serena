@@ -242,7 +242,8 @@ internal final class OwnedWebGPUSurface {
     retainedLayerIDs: Set<UInt64>,
     keptDraw: KeptDraw,
     variant: ActiveUberVariant,
-    pinnedEnabled: Bool
+    pinnedEnabled: Bool,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard isConfigured && width > 0 && height > 0 else {
       return .needsReconfigure
@@ -282,7 +283,7 @@ internal final class OwnedWebGPUSurface {
       destinationView: view, destinationFormat: configuredFormat, width: width, height: height,
       clearColor: effectiveClear, globals: globals, instances: instances, layerPlan: layerPlan,
       retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw, variant: variant,
-      pinnedEnabled: pinnedEnabled
+      pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads
     )
     let presentStatus = withExtendedLifetime(context.libraryBox) {
       unsafe context.procs.surfacePresent(surface.opaque)

@@ -18,10 +18,10 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal var currentFramebuffer: RGBA8Framebuffer
   internal var layerPlanner: LayerPlanner
   internal var damagePlanner: DamagePlanner
-  private var stagingPool: StagingPool
+  internal var stagingPool: StagingPool
   internal var variantState: ShaderVariantMachine.State
   internal var variantSequence: AttemptSequence
-  private var frameCounter: UInt64
+  internal var frameCounter: UInt64
   internal var pinnedPipelinesEnabled: Bool
   private var hasPackedOutlineTexels: Bool
   private var lastSplitTime: SIMD2<Float>
@@ -31,7 +31,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal var lastViewportHeight: Int
 
   public private(set) var lastFramePlan: GPUFramePlan
-  public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
+  public internal(set) var lastSubmitTimings: GPUSubmitTimings = .zero
   public internal(set) var presentsWithTransaction: Bool = false
 
   /// Convenience initializer: `preferNativeWebGPU: true` uses `.automatic`; `false` uses
@@ -167,6 +167,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   package var shaderVariantState: ShaderVariantMachine.State { variantState }
   package var stagingStats: StagingStats { stagingPool.stats }
+  package var failedCustomEffectCount: Int { hardwareRenderer?.failedCustomEffectCount ?? 0 }
 
   /// When `true`, live swapchain frames push/pop a blocking validation scope (default `false` for
   /// non-blocking 120 Hz presentation; uncaptured device errors are always recorded).
@@ -191,6 +192,18 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     get { referenceBackend.outlineEvaluator }
     set {
       referenceBackend.outlineEvaluator = newValue
+      damagePlanner.invalidate()
+      hardwareRenderer?.invalidateRetainedState()
+    }
+  }
+
+  /// Optional custom `EffectRegistry` override used for `EffectKind.custom` shader lookups
+  /// (falls back to `EffectRegistry.shared` when `nil`).
+  public var effectRegistry: EffectRegistry? {
+    get { referenceBackend.effectRegistry }
+    set {
+      referenceBackend.effectRegistry = newValue
+      hardwareRenderer?.effectRegistry = newValue
       damagePlanner.invalidate()
       hardwareRenderer?.invalidateRetainedState()
     }
@@ -295,21 +308,36 @@ extension SerenaGPUBackend {
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
-    try submitInternal(globals: globals, instances: instances, readback: true)
+    try submitInternal(globals: globals, instances: instances, effectPayloads: [], readback: true)
+  }
+
+  /// Submits one frame with optional `GPUEffectPayload` slots for `PrimitiveKind.effect`.
+  public mutating func submit(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError) {
+    try submitInternal(
+      globals: globals, instances: instances, effectPayloads: effectPayloads, readback: true
+    )
   }
 
   /// Submits one frame to the GPU-resident offscreen target and waits for GPU completion,
   /// skipping CPU RGBA8 readback allocation and copy (reads back lazily if `.framebuffer` is read).
   public mutating func submitWithoutReadback(
     globals: GlobalsUniform,
-    instances: Span<GPUInstance>
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) {
-    try submitInternal(globals: globals, instances: instances, readback: false)
+    try submitInternal(
+      globals: globals, instances: instances, effectPayloads: effectPayloads, readback: false
+    )
   }
 
   private mutating func submitInternal(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload],
     readback: Bool
   ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
@@ -339,7 +367,8 @@ extension SerenaGPUBackend {
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
             retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
-            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled
+            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
+            effectPayloads: effectPayloads
           )
           hasCurrentFramebuffer = true
           offscreenReadbackPending = false
@@ -348,7 +377,8 @@ extension SerenaGPUBackend {
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
             retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
-            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled
+            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
+            effectPayloads: effectPayloads
           )
           hasCurrentFramebuffer = false
           offscreenReadbackPending = true
@@ -367,81 +397,17 @@ extension SerenaGPUBackend {
         height: vpHeight,
         globals: globals,
         instances: instances,
+        effectPayloads: effectPayloads,
         plan: plan,
         planEncodeMs: planEncodeMs
       )
     }
     stagingPool.retire(completedFence: frameCounter)
   }
-
-  internal mutating func presentToSurface(
-    _ storage: GPUSurfaceTarget.Storage,
-    globals: GlobalsUniform,
-    instances: Span<GPUInstance>
-  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    lastSubmitTimings = .zero
-    guard let renderer = hardwareRenderer else {
-      throw .hardwareUnavailable("Real GPU device is required for surface presentation")
-    }
-    guard renderer.acceptsSurface(storage) else {
-      throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
-    }
-    guard storage.isConfigured && storage.width > 0 && storage.height > 0 else {
-      storage.needsFreshPresent = true
-      damagePlanner.invalidate()
-      renderer.invalidateRetainedState()
-      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
-      return .needsReconfigure
-    }
-    var surfaceGlobals = globals
-    surfaceGlobals.viewport = SIMD2(Float(storage.width), Float(storage.height))
-    if storage.needsFreshPresent {
-      damagePlanner.invalidate()
-    }
-    let (_, _, zeroArea, skipped, plan) = try prepareFrame(
-      globals: surfaceGlobals, instances: instances)
-    defer { stagingPool.retire(completedFence: frameCounter) }
-    if zeroArea || (skipped && !storage.needsFreshPresent) {
-      lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped && !zeroArea)
-      return .presented
-    }
-    do {
-      let status = try renderer.presentSurface(
-        storage,
-        clearColor: referenceBackend.clearColor,
-        globals: surfaceGlobals,
-        instances: instances,
-        layerPlan: plan.layerPlan,
-        retainedLayerIDs: retainedLayerTargetIDs,
-        keptDraw: plan.keptDraw,
-        variant: variantState.activeVariant,
-        pinnedEnabled: pinnedPipelinesEnabled
-      )
-      switch status {
-      case .presented:
-        storage.needsFreshPresent = false
-        lastSubmitTimings = renderer.lastSubmitTimings
-      case .suboptimalPresented:
-        storage.needsFreshPresent = true
-        lastSubmitTimings = renderer.lastSubmitTimings
-      case .skippedOccluded, .needsReconfigure:
-        storage.needsFreshPresent = true
-        lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
-        damagePlanner.invalidate()
-        renderer.invalidateRetainedState()
-      }
-      return status
-    } catch {
-      storage.needsFreshPresent = true
-      damagePlanner.invalidate()
-      renderer.invalidateRetainedState()
-      throw error
-    }
-  }
 }
 
 extension SerenaGPUBackend {
-  private mutating func prepareFrame(
+  internal mutating func prepareFrame(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> (Int, Int, Bool, Bool, GPUFramePlan) {
