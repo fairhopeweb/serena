@@ -88,6 +88,7 @@ struct AccessKitLiveDriverTests {
       (.row, 6),
       (.cell, 2),
       (.genericContainer, 14),
+      (.webView, 132),
     ]
     #expect(expected.count == AccessKitRoleCode.allCases.count)
     for (role, discriminant) in expected {

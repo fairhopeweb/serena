@@ -244,6 +244,17 @@ internal struct LiveAppReadiness: Sendable {
 internal struct LiveShellControls: Sendable {
   let activeTextInputRect: LayoutRect?
   let activeCursorStyle: CursorStyle
+  let nativeSurfacePlacements: [NativeSurfacePlacement]
+
+  init(
+    activeTextInputRect: LayoutRect?,
+    activeCursorStyle: CursorStyle,
+    nativeSurfacePlacements: [NativeSurfacePlacement] = []
+  ) {
+    self.activeTextInputRect = activeTextInputRect
+    self.activeCursorStyle = activeCursorStyle
+    self.nativeSurfacePlacements = nativeSurfacePlacements
+  }
 }
 
 internal struct LiveBatchOutcome: Sendable {
@@ -264,11 +275,9 @@ internal protocol LiveAppHostDriver: Sendable {
   nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double]
   func isUsingHardwareGPU() async -> Bool
   func attachWindowSurface(
-    _ descriptor: NativeSurfaceDescriptor,
-    width: Int,
-    height: Int,
-    presentMode: SurfacePresentMode
+    _ descriptor: NativeSurfaceDescriptor, width: Int, height: Int, presentMode: SurfacePresentMode
   ) async throws
+  func setNativeSurfaceParentWindow(_ handle: NativeSurfaceHandle?) async
   func detachWindowSurface() async
   func clearWake() async
   func queryAppReadiness() async -> LiveAppReadiness
@@ -325,14 +334,16 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
 
   @AppActor
   internal func attachWindowSurface(
-    _ descriptor: NativeSurfaceDescriptor,
-    width: Int,
-    height: Int,
-    presentMode: SurfacePresentMode
+    _ descriptor: NativeSurfaceDescriptor, width: Int, height: Int, presentMode: SurfacePresentMode
   ) async throws {
     try await host.attachWindowSurface(
       descriptor, width: width, height: height, presentMode: presentMode
     )
+  }
+
+  @AppActor
+  internal func setNativeSurfaceParentWindow(_ handle: NativeSurfaceHandle?) async {
+    host.nativeSurfaceParentWindow = handle
   }
 
   @AppActor
@@ -342,6 +353,7 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
 
   @AppActor
   internal func clearWake() async {
+    host.teardownNativeSurfaces()
     host.setOnWakeNeeded(nil)
     await renderPipeline.setLiveWakeHandler(nil)
   }
@@ -360,7 +372,8 @@ internal final class LiveAppHostDriverBox<Root: View>: LiveAppHostDriver {
   internal func queryShellControls() -> LiveShellControls {
     LiveShellControls(
       activeTextInputRect: host.activeTextInputRect,
-      activeCursorStyle: host.activeCursorStyle
+      activeCursorStyle: host.activeCursorStyle,
+      nativeSurfacePlacements: host.nativeSurfacePlacements
     )
   }
 

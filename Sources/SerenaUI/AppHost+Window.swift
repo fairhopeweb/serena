@@ -106,6 +106,7 @@ extension SerenaAppHost {
     if hasBoundScrollPositions {
       await syncScrollState()
     }
+    await refreshNativeSurfaceScrollPlacementsIfNeeded()
     return outcome
   }
 
@@ -391,6 +392,9 @@ extension SerenaAppHost {
     if changed && subtreeCache.scrollHost.scrollRegistrations[targetNodeID]?.positionBinding != nil
     {
       await syncUserScrollPosition(for: targetNodeID)
+    }
+    if changed {
+      await refreshNativeSurfaceScrollPlacementsIfNeeded()
     }
   }
 

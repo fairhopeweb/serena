@@ -244,6 +244,7 @@ internal final class CachedSubtreeTables {
     [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)]
   let selectableTextNodeIDs: [NodeID]
   let windowDragRegionNodeIDs: [NodeID]
+  let nativeSurfaces: [NativeSurfaceMountEntry]
   let hasFocusableOrModal: Bool
 
   init(
@@ -262,6 +263,7 @@ internal final class CachedSubtreeTables {
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)],
     selectableTextNodeIDs: [NodeID],
     windowDragRegionNodeIDs: [NodeID],
+    nativeSurfaces: [NativeSurfaceMountEntry],
     hasFocusableOrModal: Bool
   ) {
     self.rootNode = rootNode
@@ -278,6 +280,7 @@ internal final class CachedSubtreeTables {
     self.keyboardShortcuts = keyboardShortcuts
     self.selectableTextNodeIDs = selectableTextNodeIDs
     self.windowDragRegionNodeIDs = windowDragRegionNodeIDs
+    self.nativeSurfaces = nativeSurfaces
     self.hasFocusableOrModal = hasFocusableOrModal
   }
 
@@ -318,6 +321,7 @@ internal final class CachedSubtreeTables {
       [(nodeID: NodeID, shortcut: KeyboardShortcut, handler: @AppActor () -> Void)] = []
     var selectableTextNodeIDs: [NodeID] = []
     var windowDragRegionNodeIDs: [NodeID] = []
+    var nativeSurfaces: [NativeSurfaceMountEntry] = []
     var hasFocusableOrModal = false
 
     mutating func append(node: LoweredNode, isMask: Bool) {
@@ -382,6 +386,9 @@ internal final class CachedSubtreeTables {
           (containerID: reorderContainer.containerID, spec: reorderContainer)
         )
       }
+      if let nativeSurface = ext.nativeSurface, !isMask {
+        nativeSurfaces.append(nativeSurface)
+      }
     }
 
     func finish(rootNode: LoweredNode) -> CachedSubtreeTables {
@@ -394,7 +401,7 @@ internal final class CachedSubtreeTables {
         reorderContainers: reorderContainers, reorderItems: reorderItems,
         keyboardShortcuts: keyboardShortcuts, selectableTextNodeIDs: selectableTextNodeIDs,
         windowDragRegionNodeIDs: windowDragRegionNodeIDs,
-        hasFocusableOrModal: hasFocusableOrModal
+        nativeSurfaces: nativeSurfaces, hasFocusableOrModal: hasFocusableOrModal
       )
     }
   }

@@ -481,9 +481,7 @@ uint8_t serena_mac_metal_configure_color_space(
     uint8_t enable_edr,
     uint8_t edr_metadata
 );
-
 uint8_t serena_mac_metal_layer_color_space(void *ca_metal_layer);
-
 uint8_t serena_mac_screen_edr_headroom(float *out_current, float *out_potential);
 
 /* MARK: - Native Spellcheck (NSSpellChecker) */
@@ -545,5 +543,5 @@ void serena_mac_media_free_audio_buffer(SerenaMacAudioBuffer *buf);
 }
 #endif
 #include "cserena_mac_open_url.h"
-
+#include "cserena_mac_webview.h"
 #endif /* SERENA_CSERENA_MAC_DESKTOP_H_ */

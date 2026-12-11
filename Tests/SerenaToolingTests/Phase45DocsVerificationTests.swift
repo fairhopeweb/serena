@@ -215,7 +215,7 @@ struct Phase45DocsVerificationTests {
     }
 
     let rootDoc = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(doccDir, "Serena.md"))
-    guard let topicsRange = rootDoc.range(of: "## Topics") else {
+    guard let topicsRange = rootDoc.firstRange(of: "## Topics") else {
       Issue.record("Serena.md is missing '## Topics'")
       return
     }

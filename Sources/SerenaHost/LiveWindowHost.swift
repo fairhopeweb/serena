@@ -95,6 +95,8 @@ public protocol LiveWindowHost: PlatformHost {
   func setFrameAutosaveName(_ name: String)
   func toggleFullScreen()
   var isFullScreen: Bool { get }
+  /// Platform-native window handle (`NSWindow*` on macOS, `HWND` on Windows) for child surfaces.
+  var nativeWindowHandle: NativeSurfaceHandle? { get }
 }
 
 extension LiveWindowHost {
@@ -117,6 +119,7 @@ extension LiveWindowHost {
   public func setFrameAutosaveName(_: String) {}
   public func toggleFullScreen() {}
   public var isFullScreen: Bool { false }
+  public var nativeWindowHandle: NativeSurfaceHandle? { nil }
 }
 
 /// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and

@@ -31,11 +31,13 @@ let cSerenaMacDesktopObjCSources: [String] = [
   "serena_mac_hdr_spell.m",
   "serena_mac_media.m",
   "serena_mac_open_url.m",
+  "serena_mac_webview.m",
 ]
 
 let cSerenaMacDesktopStubSources: [String] = [
   "serena_mac_desktop_stub.c",
   "serena_mac_open_url_stub.c",
+  "serena_mac_webview_stub.c",
 ]
 
 #if os(macOS)
@@ -400,6 +402,7 @@ let package = Package(
         .linkedFramework("Security", .when(platforms: [.macOS])),
         .linkedFramework("UniformTypeIdentifiers", .when(platforms: [.macOS])),
         .linkedFramework("UserNotifications", .when(platforms: [.macOS])),
+        .linkedFramework("WebKit", .when(platforms: [.macOS])),
         .linkedLibrary("objc", .when(platforms: [.macOS])),
       ]
     ),

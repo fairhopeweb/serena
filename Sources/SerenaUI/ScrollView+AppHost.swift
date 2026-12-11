@@ -51,6 +51,7 @@ extension SerenaAppHost {
       }
     }
     ScrollRuntimeCoordinator.evaluateObservers(in: bucket, for: id, geometry: g)
+    await refreshNativeSurfaceScrollPlacementsIfNeeded()
   }
 
   public func syncScrollState() async {

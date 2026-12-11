@@ -1,6 +1,7 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
+internal import SerenaGPU
 package import SerenaHost
 package import SerenaLayout
 package import SerenaRuntime
@@ -514,6 +515,9 @@ internal final class SubtreeCacheStore {
   internal var matchedGeometrySourceRects: [MatchedGeometryKey: LayoutRect] = [:]
   internal var scopedAppStorageProviders: [ObjectIdentifier: WeakAppStorageProviderBox] = [:]
   internal var canvasTextSystem: TextSystem?
+  internal var nativeSurfaceSnapshots: [NativeSurfaceID: NodeImage] = [:]
+  internal weak var nativeSurfaceReconciler: NativeSurfaceReconciler?
+  internal var nativeSurfaceParentWindow: NativeSurfaceHandle?
 
   internal func measureCanvasText(_ text: String, style: TextStyle) -> SIMD2<Float> {
     measureLayoutText(text, style: style, maxWidth: nil)

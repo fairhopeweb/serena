@@ -181,6 +181,7 @@ extension DesktopWindowLoop {
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
+      nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: readiness.isCloseRequested,
       semanticTree: committedTree
     )

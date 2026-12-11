@@ -1,7 +1,7 @@
 # 19 — App Glue, Lifecycle Environment, Scoped Native Surfaces, & Opt-In `@Entry` Macro Plan
 
-**Status:** Research & Roadmap  
-**Baseline Audited:** Serena (`SerenaUI`, `SerenaHost`, `SerenaCore`, `SerenaTooling`, `CSerenaMacScroll`, `Package.swift`)  
+**Status:** Built & Verified (Phases 46–49)  
+**Baseline Audited:** Serena (`SerenaUI`, `SerenaHost`, `SerenaCore`, `SerenaA11y`, `SerenaTooling`, `CSerenaMacDesktop`, `SerenaMacros`, `Package.swift`)  
 **Scope:** `@AppStorage`, deep links (`.onOpenURL`) + outbound `openURL` / `revealFile` + `AppMetadata`, `@Environment(\.scenePhase)` & `deviceClass`, scoped `NativeSurfaceView` / `WebView`, and opt-in `SerenaMacros` (`@Entry`)  
 **Goal:** Close the highest-leverage everyday app-integration gaps identified in our cross-framework audit against SwiftCrossUI without compromising Serena's pure-Swift 6.4+ memory safety, zero-legacy-Apple-import policy, or macro-free default `import Serena` compile times.
 
@@ -183,7 +183,17 @@ One of Serena's key advantages is that `import Serena` compiles without `swift-s
 - Implement `@Entry` for `EnvironmentValues` and `AppStorageValues` gated behind an opt-in product/trait so default `import Serena` stays 100% `swift-syntax`-free.
 - **Exit Gate:** Macro expansion & diagnostic tests pass in Swift Testing; CI verifies `swift build --product Serena` does not compile `SerenaMacrosPlugin` or `swift-syntax`.
 
-### Phase D — Scoped `NativeSurfaceView` & Cross-Platform `WebView` (P1)
-- **Targets:** `SerenaHost`, `SerenaUI`, `CSerenaMacWebView` (thin macOS leaf), dynamic Linux WebKitGTK bridge, Win32 WebView2 leaf
-- Implement `NativeSurfacePlacement` publication in `SerenaAppHost` / `DesktopWindowLoop`, scroll clipping, overlay occlusion snapshot fallback, `WebView`, `NativeSurfaceRepresentable`, and `HeadlessWebViewDriver`.
-- **Exit Gate:** Live macOS `WKWebView` demo inside a `NavigationSplitView` + `ScrollView` with a Serena `.sheet` cleanly occluding it; headless `WebView` semantic/visual tests green on macOS and Linux CI.
+### Phase D — Scoped `NativeSurfaceView` & Cross-Platform `WebView` (P1) — **Built & Verified (Phase 49)**
+- **Targets:** `SerenaA11y`, `CSerenaMacDesktop`, `SerenaHost`, `SerenaUI`, `SerenaTooling`
+- Shipped `SemanticRole.webArea` (`ACCESSKIT_ROLE_WEB_VIEW = 132`), `NativeSurfaceDriver` / `WebViewDriver` (`EmbeddedSurfaceHandle`, `NativeSurfacePlacement`, `WebViewHostValidator`), macOS `WKWebView` leaf (`serena_mac_webview.m` with `CATransaction` clipping, weak-proxy `WKScriptMessageHandler`, and live RGBA8 snapshot capture), dynamic `dlopen` `LinuxWebKitGTKDriver`, dynamic `LoadLibraryW` `Win32WebViewDriver`, deterministic `HeadlessWebViewDriver`, `NativeSurfaceView` / `NativeSurfaceRepresentable` / `WebView` with `ScrollView` clipping & `.sheet`/`.popover` overlay occlusion snapshot compositing, and `NativeSurfaceReconciler` in `DesktopWindowLoop` / `LiveWindowSession` / `HeadlessSession`.
+
+---
+
+## 8. Closure Summary (Phases 46–49)
+
+All four roadmap phases of Doc 19 are built, independently reviewed (`Blockers: 0`), and verified across macOS (`SerenaMetal`), Linux `aarch64-swift-linux-musl` cross-compilation, slim `Serena` umbrella purity (`0` `SwiftSyntax` / `SerenaMacros*` modules), and Release WMO `0`-alloc gates:
+
+- **Phase 46 (Doc 19A, `2c7c8fc`):** `AppMetadata` + `CoreBoundedFileIO`, pure-Swift `AppStorageProvider` (`MemoryAppStorageProvider` + atomic `FileAppStorageProvider` with 8 MiB pre-validation & `MoveFileExW`/POSIX `rename`), `@AppStorage` with per-key `@Observable` cells, `ScenePhaseMachine`, `DeviceClass`, and `serena-metadata.json` packaging.
+- **Phase 47 (Doc 19B, `ae2df09`):** macOS `kAEGetURL` Apple Event ingress leaf, `HostEvent.openURL`, `OpenURLValidator`, UID-scoped POSIX/Windows `SingleInstanceHandoff`, `OpenURLAction.Result`, `@Environment(\.revealFile)`, `View.onOpenURL(perform:)`, and `HeadlessSession.openURL`.
+- **Phase 48 (Doc 19C, `7b044a1`):** Opt-in `SerenaMacros` + `SerenaMacrosPlugin` (`@Entry()` / `@Entry(_ key:)` for `EnvironmentValues` & `AppStorageValues`, `-default-isolation MainActor`-clean `private nonisolated struct` peer keys, Unicode scalar escaping, SE-0451 raw-identifier guards, and 28 pure Swift Testing tests).
+- **Phase 49 (Doc 19D):** Scoped `NativeSurfaceView`, `NativeSurfaceRepresentable`, cross-platform `WebView` (`WKWebView` / dynamic WebKitGTK / dynamic WebView2 / `HeadlessWebViewDriver`), scroll clipping, overlay occlusion + RGBA8 snapshot compositing, and live/headless reconciliation.

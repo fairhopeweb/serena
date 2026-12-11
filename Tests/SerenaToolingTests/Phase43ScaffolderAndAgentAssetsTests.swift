@@ -339,7 +339,7 @@ extension Phase43ScaffolderAndAgentAssetsTests {
     #expect(pkgSwift.contains("branch: \"main\""))
     #expect(pkgSwift.contains("name: \"\(name)Tests\""))
 
-    if let testRange = pkgSwift.range(of: ".testTarget(") {
+    if let testRange = pkgSwift.firstRange(of: ".testTarget(") {
       let execSection = String(pkgSwift[..<testRange.lowerBound])
       let testSection = String(pkgSwift[testRange.lowerBound...])
       #expect(execSection.contains(".product(name: \"Serena\""))
@@ -452,15 +452,15 @@ extension Phase43ScaffolderAndAgentAssetsTests {
   private static func extractSymbolNames(from source: String) -> [String] {
     var names: [String] = []
     for line in source.split(separator: "\n").map(String.init) {
-      if let range = line.range(of: "Image(systemName:") {
+      if let range = line.firstRange(of: "Image(systemName:") {
         let tail = String(line[range.upperBound...])
         names.append(contentsOf: Self.extractQuotedStrings(in: tail))
-      } else if let range = line.range(of: "symbolName:") {
+      } else if let range = line.firstRange(of: "symbolName:") {
         let tail = String(line[range.upperBound...])
         if let first = Self.extractQuotedStrings(in: tail).first {
           names.append(first)
         }
-      } else if let range = line.range(of: "systemImage:") {
+      } else if let range = line.firstRange(of: "systemImage:") {
         let tail = String(line[range.upperBound...])
         if let first = Self.extractQuotedStrings(in: tail).first {
           names.append(first)

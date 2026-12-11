@@ -67,8 +67,10 @@ extension SerenaAppHost {
         protectedPathWasVisited = lowering.visitedStatePaths.contains(protectedStatePath)
         lowering.visitedStatePaths.insert(protectedStatePath)
       }
+      let reconciler = subtreeCache.nativeSurfaceReconciler
       subtreeCache.viewStateStore.pruneUnvisited(keeping: lowering.visitedStatePaths) { entry in
         PresentationPortalHelpers.enqueuePrunedDismissIfNeeded(entry, into: &lowering)
+        NativeSurfaceLifecycleHelpers.dismantlePrunedEntryIfNeeded(entry, reconciler: reconciler)
       }
     } else {
       lowered = EnvironmentValues.$current.withValue(environment) {
@@ -83,6 +85,7 @@ extension SerenaAppHost {
       node: rootNode,
       preferenceObservers: lowering.collectedPreferenceObservers,
       visitedPreferenceKeys: lowering.visitedPreferenceObserverKeys,
+      presentationOverlays: lowering.collectedPresentationOverlays,
       presentationEscapeHandlers: lowering.collectedPresentationOverlays.map(\.escapeHandler),
       openURLHandlers: lowering.collectedOpenURLHandlers,
       postCommitCallbacks: lowering.collectedPostCommitCallbacks,

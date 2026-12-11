@@ -129,6 +129,7 @@ internal final class LoweredNodeExtras {
   var gridCell: GridCellMetadata?
   var alignmentGuides: AlignmentGuideSpec?
   var listRowStyle: ListRowStyleSpec?
+  var nativeSurface: NativeSurfaceMountEntry?
 
   func copy() -> LoweredNodeExtras {
     let clone = LoweredNodeExtras()
@@ -146,6 +147,7 @@ internal final class LoweredNodeExtras {
     clone.gridCell = gridCell
     clone.alignmentGuides = alignmentGuides
     clone.listRowStyle = listRowStyle
+    clone.nativeSurface = nativeSurface
     return clone
   }
 }

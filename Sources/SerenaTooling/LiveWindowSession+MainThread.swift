@@ -37,21 +37,21 @@ extension LiveWindowSession {
     let shellControls = ShellControlStore(
       initialWindowState: window.windowState, wakeHandle: window.wakeHandle
     )
+    let nativeSurfaceReconciler = NativeSurfaceReconciler(wakeHandle: window.wakeHandle)
     controller.attachWakeHandle(window.wakeHandle) {
       appChannel.finish()
       renderChannel.finish()
     }
     let (driver, isHardwareGPU) = Self.startDriverOnMainThread(
       window: window, config: config, knobs: knobs,
+      nativeSurfaceReconciler: nativeSurfaceReconciler,
       appChannel: appChannel, renderChannel: renderChannel,
       logger: resolvedLogger, makeSceneController: makeSceneController, makeRoot: makeRoot
     )
     let surfaceDescriptor: NativeSurfaceDescriptor? =
       isHardwareGPU ? Self.extractNativeSurfaceOrLog(window: window, logger: resolvedLogger) : nil
     let callbacks = SessionCallbacks(
-      onInspectorReady: onInspectorReady,
-      onReady: onReady,
-      onServiceGroupReady: onServiceGroupReady
+      onInspectorReady: onInspectorReady, onReady: onReady, onServiceGroupReady: onServiceGroupReady
     )
     let callbackErrorBox = LiveErrorBox()
     let workerErrorBox = LiveErrorBox()
@@ -65,8 +65,9 @@ extension LiveWindowSession {
         window: window, driver: driver, surfaceDescriptor: surfaceDescriptor,
         config: config, controller: controller, shellControls: shellControls,
         appChannel: appChannel, renderChannel: renderChannel,
-        accessKitDriver: accessKitDriver, logger: resolvedLogger,
-        callbacks: callbacks, callbackErrorBox: callbackErrorBox, workerErrorBox: workerErrorBox
+        accessKitDriver: accessKitDriver, nativeSurfaceReconciler: nativeSurfaceReconciler,
+        logger: resolvedLogger, callbacks: callbacks,
+        callbackErrorBox: callbackErrorBox, workerErrorBox: workerErrorBox
       )
       startup = launched
       _ = Self.applyPendingShellUpdates(
@@ -110,6 +111,7 @@ extension LiveWindowSession {
     window: any LiveWindowHost,
     config: LiveWindowConfig,
     knobs: InspectorKnobStore,
+    nativeSurfaceReconciler: NativeSurfaceReconciler,
     appChannel: AppWorkChannel,
     renderChannel: RenderSignalChannel,
     logger: Logger,
@@ -125,7 +127,9 @@ extension LiveWindowSession {
       await withLogger(logger) { _ in
         let started = await Self.startAppHostDriver(
           width: width, height: height, scale: ws.scaleFactor, config: config, knobs: knobs,
-          clipboard: clipboard, appChannel: appChannel, renderChannel: renderChannel,
+          clipboard: clipboard, nativeSurfaceReconciler: nativeSurfaceReconciler,
+          parentWindow: window.nativeWindowHandle,
+          appChannel: appChannel, renderChannel: renderChannel,
           makeSceneController: makeSceneController, makeRoot: makeRoot
         )
         return (started, await started.isUsingHardwareGPU())
@@ -143,6 +147,7 @@ extension LiveWindowSession {
     appChannel: AppWorkChannel,
     renderChannel: RenderSignalChannel,
     accessKitDriver: AccessKitLiveDriver?,
+    nativeSurfaceReconciler: NativeSurfaceReconciler,
     logger: Logger,
     callbacks: SessionCallbacks,
     callbackErrorBox: LiveErrorBox,
@@ -153,6 +158,12 @@ extension LiveWindowSession {
     let surfaceHeight = max(ws.pixelHeight, 1)
     let initialEvents = window.pollEvents()
     return try MainThreadAwaiter.waitThrowing {
+      if let resolvedParent =
+        window.nativeWindowHandle
+        ?? NativeSurfaceReconciler.resolveParentWindowHandle(from: surfaceDescriptor)
+      {
+        await driver.setNativeSurfaceParentWindow(resolvedParent)
+      }
       var usedSurface = false
       if let descriptor = surfaceDescriptor {
         do {
@@ -167,7 +178,8 @@ extension LiveWindowSession {
       let context = Self.makeLoopContext(
         window: window, driver: driver, config: config, usedHardwareSurface: usedSurface,
         controller: controller, shellControls: shellControls, appChannel: appChannel,
-        renderChannel: renderChannel, accessKitDriver: accessKitDriver, logger: logger
+        renderChannel: renderChannel, accessKitDriver: accessKitDriver,
+        nativeSurfaceReconciler: nativeSurfaceReconciler, logger: logger
       )
       do {
         return try await Self.startupMainThreadWorkers(
@@ -260,6 +272,7 @@ extension LiveWindowSession {
     MainThreadAwaiter.wait {
       await Self.detachHostBeforeWindowClose(driver: driver, controller: controller)
     }
+    startup?.context.nativeSurfaceReconciler.destroyAll()
     Self.finishWindowClose(window: window, isTextInputActive: shellSync.isTextInputActive)
     return teardownError
   }
@@ -386,6 +399,7 @@ extension LiveWindowSession {
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
+      nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: readiness.isCloseRequested,
       semanticTree: committedTree
     )

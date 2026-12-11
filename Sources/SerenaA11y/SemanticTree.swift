@@ -64,6 +64,7 @@ public enum SemanticRole: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable,
   case row = 24
   case cell = 25
   case generic = 26
+  case webArea = 27
 
   /// Deterministic canonical role name used in JSON tree dumps and agent diagnostics.
   public var jsonName: String {
@@ -95,6 +96,7 @@ public enum SemanticRole: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable,
     case .row: return "row"
     case .cell: return "cell"
     case .generic: return "generic"
+    case .webArea: return "web-area"
     }
   }
 }

@@ -2,6 +2,7 @@ internal import SerenaA11y
 internal import SerenaGPU
 internal import SerenaHost
 internal import SerenaLayout
+internal import SerenaUI
 private import Synchronization
 
 /// Compact shell-control state read in O(1) on OS Thread 0 without actor hops or task spawns.
@@ -9,6 +10,7 @@ internal struct ShellControlSnapshot: Sendable, Equatable {
   var revision: UInt64 = 0
   var activeTextInputRect: LayoutRect?
   var activeCursorStyle: CursorStyle = .default
+  var nativeSurfacePlacements: [NativeSurfacePlacement] = []
   var isCloseRequested: Bool = false
   var hasSurfacePaused: Bool = false
   var pendingReconfigure: Bool = false
@@ -94,6 +96,7 @@ internal final class ShellControlStore: Sendable {
   internal func publishAppControls(
     textInputRect: LayoutRect?,
     cursorStyle: CursorStyle,
+    nativeSurfacePlacements: [NativeSurfacePlacement] = [],
     closeRequested: Bool,
     semanticTree: SemanticTree?
   ) {
@@ -105,6 +108,10 @@ internal final class ShellControlStore: Sendable {
       }
       if current.snapshot.activeCursorStyle != cursorStyle {
         current.snapshot.activeCursorStyle = cursorStyle
+        changed = true
+      }
+      if current.snapshot.nativeSurfacePlacements != nativeSurfacePlacements {
+        current.snapshot.nativeSurfacePlacements = nativeSurfacePlacements
         changed = true
       }
       if closeRequested && !current.snapshot.isCloseRequested {
@@ -482,16 +489,19 @@ extension LiveWindowSession {
     lastAppliedRevision: inout UInt64
   ) -> ShellControlSnapshot {
     let (snapshot, pendingTree) = context.shellControls.takeShellUpdate()
-    if snapshot.revision != lastAppliedRevision || pendingTree != nil {
+    let hasPendingNativeCommands = context.nativeSurfaceReconciler.hasPendingCommands
+    if snapshot.revision != lastAppliedRevision || pendingTree != nil || hasPendingNativeCommands {
       lastAppliedRevision = snapshot.revision
       Self.applyShellControls(
         LiveShellControls(
           activeTextInputRect: snapshot.activeTextInputRect,
-          activeCursorStyle: snapshot.activeCursorStyle
+          activeCursorStyle: snapshot.activeCursorStyle,
+          nativeSurfacePlacements: snapshot.nativeSurfacePlacements
         ),
         to: context.window,
         state: &shellSync
       )
+      context.nativeSurfaceReconciler.reconcile(snapshot.nativeSurfacePlacements)
       Self.submitAccessibilityTreeIfNeeded(
         pendingTree, bridge: context.a11yBridge, shellControls: context.shellControls
       )

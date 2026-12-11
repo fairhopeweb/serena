@@ -119,6 +119,7 @@ public final class SerenaAppHost<Root: View> {
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
   internal var pendingBackgroundStorageFlush: Bool = false
+  internal let nativeSurfaceState = NativeSurfaceHostState()
 
   deinit {
     lifecycleTaskStore.cancelAll()
@@ -137,20 +138,15 @@ public final class SerenaAppHost<Root: View> {
     fontResolutionPolicy: FontResolutionPolicy? = nil,
     systemFontCatalog: SystemFontCatalog? = nil,
     transparent: Bool = false,
-    appStorageProvider: (any AppStorageProvider)? = nil
+    appStorageProvider: (any AppStorageProvider)? = nil,
+    webViewDriver: (any WebViewDriver)? = nil
   ) {
     self.root = root
     self.session = session
     self.isTransparent = transparent
-    if transparent {
-      session.clearColor = .clear
-    }
-    if let systemFontCatalog {
-      session.systemFontCatalog = systemFontCatalog
-    }
-    if let fontResolutionPolicy {
-      session.fontResolutionPolicy = fontResolutionPolicy
-    }
+    if transparent { session.clearColor = .clear }
+    if let systemFontCatalog { session.systemFontCatalog = systemFontCatalog }
+    if let fontResolutionPolicy { session.fontResolutionPolicy = fontResolutionPolicy }
     self.defaultFontResolutionPolicy = session.fontResolutionPolicy
     self.clock = clock
     self.scale = (scale.isFinite && scale > 0) ? scale : 1.0
@@ -162,6 +158,7 @@ public final class SerenaAppHost<Root: View> {
       safeAreaInsets: safeAreaInsets
     )
     env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
+    env.webViewDriver = webViewDriver ?? HeadlessWebViewDriver()
     self.environment = env
     self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
@@ -183,7 +180,8 @@ public final class SerenaAppHost<Root: View> {
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared,
     transparent: Bool = false,
-    appStorageProvider: (any AppStorageProvider)? = nil
+    appStorageProvider: (any AppStorageProvider)? = nil,
+    webViewDriver: (any WebViewDriver)? = nil
   ) async -> SerenaAppHost<Root> {
     let initialClear = transparent ? Color.clear : theme.palette.canvas
     let pipeline = await RenderPipeline(
@@ -212,7 +210,8 @@ public final class SerenaAppHost<Root: View> {
       reducedMotion: reducedMotion,
       clock: clock,
       transparent: transparent,
-      appStorageProvider: appStorageProvider
+      appStorageProvider: appStorageProvider,
+      webViewDriver: webViewDriver
     )
   }
 
@@ -284,7 +283,7 @@ extension SerenaAppHost {
     return buildSceneCommitInternal(at: timestamp, forPipeline: false, resyncRoot: &unusedRoot)
   }
 
-  private func buildSceneCommitInternal(
+  internal func buildSceneCommitInternal(
     at timestamp: Double? = nil,
     forPipeline: Bool,
     resyncRoot: inout LoweredNode?
@@ -351,6 +350,9 @@ extension SerenaAppHost {
     reconcilePreferenceChangesAfterCommit(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
+    reconcileNativeSurfacesAfterCommit(
+      rootNode: loweredRoot, overlays: loweredResult.presentationOverlays
+    )
     schedulePendingSystemFontLoads()
     if forPipeline {
       resyncRoot = loweredRoot
@@ -443,9 +445,8 @@ extension SerenaAppHost {
     if await session.pipeline.applyIfMatchingBase(sceneCommit) {
       session.markPipelineCommitApplied(commitID)
       await applyPendingProgrammaticScrollPositions()
-      if !pendingAnimationCompletions.isEmpty {
-        await drainMotionCompletions()
-      }
+      await finalizeNativeSurfacesAfterCommit(at: resolvedTime)
+      if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
       return commitID
     }
     let fullRoot =
@@ -457,9 +458,8 @@ extension SerenaAppHost {
     await session.pipeline.apply(fullCommit)
     session.markPipelineCommitApplied(fullID)
     await applyPendingProgrammaticScrollPositions()
-    if !pendingAnimationCompletions.isEmpty {
-      await drainMotionCompletions()
-    }
+    await finalizeNativeSurfacesAfterCommit(at: resolvedTime)
+    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
     return fullID
   }
 
@@ -478,9 +478,7 @@ extension SerenaAppHost {
       recordTrace: recordTrace,
       readback: readback
     )
-    if !pendingAnimationCompletions.isEmpty {
-      await drainMotionCompletions()
-    }
+    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
     return stats
   }
 
@@ -500,9 +498,8 @@ extension SerenaAppHost {
       recordTrace: recordTrace,
       readback: readback
     )
-    if !pendingAnimationCompletions.isEmpty {
-      await drainMotionCompletions()
-    }
+    await refreshNativeSurfaceScrollPlacementsIfNeeded()
+    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
     return stats
   }
 }

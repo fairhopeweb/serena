@@ -1,4 +1,4 @@
-internal import SerenaGPU
+public import SerenaGPU
 import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
@@ -172,6 +172,12 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
 // MARK: - Event Pumping, Blocking Wait, & Main-Thread Clipboard Sync
 
 extension SDL3WindowHost {
+  public var nativeWindowHandle: NativeSurfaceHandle? {
+    state.withLock { current in
+      guard let handle = current.nsWindow, !handle.isNull else { return nil }
+      return handle
+    }
+  }
 
   public func pollEvents() -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }

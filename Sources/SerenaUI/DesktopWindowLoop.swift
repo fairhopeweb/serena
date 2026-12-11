@@ -197,6 +197,7 @@ extension DesktopWindowLoop {
     let shellControls = DesktopShellControlStore(
       initialWindowState: ws, wakeHandle: session.activeWakeProxy
     )
+    let nativeSurfaceReconciler = NativeSurfaceReconciler(wakeHandle: session.activeWakeProxy)
     let clipboard = host.clipboard
     let preferNativeWebGPU = session.options.preferNativeWebGPU
     let openWindowAction = session.openWindowAction
@@ -208,22 +209,14 @@ extension DesktopWindowLoop {
     let safeArea = ws.safeAreaInsets
     let (appState, isHardware) = MainThreadAwaiter.wait {
       await Self.startWindowAppState(
-        descriptor: descriptor,
-        width: width,
-        height: height,
-        safeAreaInsets: safeArea,
-        scale: ws.scaleFactor,
-        preferNativeWebGPU: preferNativeWebGPU,
-        clipboard: clipboard,
-        openWindowAction: openWindowAction,
-        panelController: panelController,
-        togglePanelAction: togglePanelAction,
-        globalShortcuts: globalShortcuts,
-        displayRefreshHz: displayRefreshHz,
-        shellServices: shellServices,
-        makeRootOverride: makeRootOverride,
-        appChannel: appChannel,
-        renderChannel: renderChannel
+        descriptor: descriptor, width: width, height: height, safeAreaInsets: safeArea,
+        scale: ws.scaleFactor, preferNativeWebGPU: preferNativeWebGPU, clipboard: clipboard,
+        openWindowAction: openWindowAction, panelController: panelController,
+        togglePanelAction: togglePanelAction, globalShortcuts: globalShortcuts,
+        displayRefreshHz: displayRefreshHz, shellServices: shellServices,
+        nativeSurfaceReconciler: nativeSurfaceReconciler,
+        parentWindow: host.nativeWindowHandle, makeRootOverride: makeRootOverride,
+        appChannel: appChannel, renderChannel: renderChannel
       )
     }
     let surfaceDescriptor: NativeSurfaceDescriptor? =
@@ -237,25 +230,14 @@ extension DesktopWindowLoop {
       windowID: windowID, appChannel: appChannel, renderChannel: renderChannel
     )
     Self.bindLiveResizeHandler(
-      host: host,
-      shellControls: shellControls,
-      appChannel: appChannel,
-      renderChannel: renderChannel
+      host: host, shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel
     )
     let context = DesktopWindowContext(
-      windowID: windowID,
-      descriptor: descriptor,
-      host: host,
-      appState: appState,
-      shellControls: shellControls,
-      appChannel: appChannel,
-      renderChannel: renderChannel,
-      a11yBridge: a11yBridge,
-      controller: session.controller,
-      statsStore: session.statsStore,
-      options: session.options,
-      displayLinkPacer: session.daemon.displayLinkPacer,
-      elapsedSeconds: session.elapsedSeconds
+      windowID: windowID, descriptor: descriptor, host: host, appState: appState,
+      shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
+      a11yBridge: a11yBridge, nativeSurfaceReconciler: nativeSurfaceReconciler,
+      controller: session.controller, statsStore: session.statsStore, options: session.options,
+      displayLinkPacer: session.daemon.displayLinkPacer, elapsedSeconds: session.elapsedSeconds
     )
     return (DesktopWindowSlot(context: context), surfaceDescriptor)
   }
@@ -491,6 +473,7 @@ extension DesktopWindowLoop {
       }
       await appState.clearWakeAndDetachSurface()
     }
+    ctx.nativeSurfaceReconciler.destroyAll()
     ctx.a11yBridge?.teardown()
     if slot.shellSync.isTextInputActive {
       ctx.host.stopTextInput()
@@ -536,6 +519,7 @@ extension DesktopWindowLoop {
     }
 
     for slot in remaining.reversed() {
+      slot.context.nativeSurfaceReconciler.destroyAll()
       slot.context.a11yBridge?.teardown()
     }
     for slot in remaining.reversed() {

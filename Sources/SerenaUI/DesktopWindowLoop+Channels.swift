@@ -47,6 +47,7 @@ internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var activeCursorStyle: CursorStyle = .default
   var windowDragRegions: [LayoutRect] = []
   var desiredContentSize: SIMD2<Float>?
+  var nativeSurfacePlacements: [NativeSurfacePlacement] = []
   var isCloseRequested: Bool = false
   var hasSurfacePaused: Bool = false
   var pendingReconfigure: Bool = false
@@ -154,6 +155,7 @@ internal final class DesktopShellControlStore: Sendable {
     cursorStyle: CursorStyle,
     dragRegions: [LayoutRect] = [],
     desiredContentSize: SIMD2<Float>? = nil,
+    nativeSurfacePlacements: [NativeSurfacePlacement] = [],
     closeRequested: Bool,
     semanticTree: SemanticTree?,
     suppressWake: Bool = false
@@ -176,6 +178,10 @@ internal final class DesktopShellControlStore: Sendable {
         current.snapshot.desiredContentSize = desiredContentSize
         changed = true
       }
+      if current.snapshot.nativeSurfacePlacements != nativeSurfacePlacements {
+        current.snapshot.nativeSurfacePlacements = nativeSurfacePlacements
+        changed = true
+      }
       if closeRequested && !current.snapshot.isCloseRequested {
         current.snapshot.isCloseRequested = true
         changed = true
@@ -184,14 +190,10 @@ internal final class DesktopShellControlStore: Sendable {
         current.pendingSemanticTree = tree
         changed = true
       }
-      if changed {
-        current.snapshot.revision &+= 1
-      }
+      if changed { current.snapshot.revision &+= 1 }
       return changed && !suppressWake
     }
-    if shouldWake {
-      wakeHandle.wake()
-    }
+    if shouldWake { wakeHandle.wake() }
   }
 
   internal func markCloseRequested(suppressWake: Bool = false) {

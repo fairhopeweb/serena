@@ -48,6 +48,7 @@ public enum LiveWindowSession {
     let renderChannel: RenderSignalChannel
     let redrawFlag: LiveRedrawFlag
     let a11yBridge: LiveAccessibilityBridge?
+    let nativeSurfaceReconciler: NativeSurfaceReconciler
     let elapsedSeconds: @Sendable () -> Double
     let logger: Logger
   }
@@ -121,6 +122,7 @@ public enum LiveWindowSession {
     let renderChannel = RenderSignalChannel()
     let shellControls = ShellControlStore(
       initialWindowState: initialState, wakeHandle: window.wakeHandle)
+    let nativeSurfaceReconciler = NativeSurfaceReconciler(wakeHandle: window.wakeHandle)
     controller.attachWakeHandle(window.wakeHandle) {
       appChannel.finish()
       renderChannel.finish()
@@ -129,6 +131,7 @@ public enum LiveWindowSession {
       width: Self.sanitizeDimension(initialState.width, fallback: config.width),
       height: Self.sanitizeDimension(initialState.height, fallback: config.height),
       scale: initialState.scaleFactor, config: config, knobs: knobs, clipboard: window.clipboard,
+      nativeSurfaceReconciler: nativeSurfaceReconciler, parentWindow: window.nativeWindowHandle,
       appChannel: appChannel, renderChannel: renderChannel,
       makeSceneController: makeSceneController, makeRoot: makeRoot)
     let usedSurface = await attachSurfaceOnMainActorIfSupported(
@@ -136,7 +139,8 @@ public enum LiveWindowSession {
     let context = Self.makeLoopContext(
       window: window, driver: driver, config: config, usedHardwareSurface: usedSurface,
       controller: controller, shellControls: shellControls, appChannel: appChannel,
-      renderChannel: renderChannel, accessKitDriver: accessKitDriver, logger: resolvedLogger)
+      renderChannel: renderChannel, accessKitDriver: accessKitDriver,
+      nativeSurfaceReconciler: nativeSurfaceReconciler, logger: resolvedLogger)
     let callbacks = SessionCallbacks(
       onInspectorReady: onInspectorReady, onReady: onReady, onServiceGroupReady: onServiceGroupReady
     )
@@ -151,14 +155,10 @@ public enum LiveWindowSession {
 
   @UIActor
   internal static func startAppHostDriver<Root: View>(
-    width: Int,
-    height: Int,
-    scale: Float,
-    config: LiveWindowConfig,
-    knobs: InspectorKnobStore,
-    clipboard: any ClipboardStore,
-    appChannel: AppWorkChannel,
-    renderChannel: RenderSignalChannel,
+    width: Int, height: Int, scale: Float, config: LiveWindowConfig, knobs: InspectorKnobStore,
+    clipboard: any ClipboardStore, nativeSurfaceReconciler: NativeSurfaceReconciler? = nil,
+    parentWindow: NativeSurfaceHandle? = nil,
+    appChannel: AppWorkChannel, renderChannel: RenderSignalChannel,
     makeSceneController: (@UIActor @Sendable (SerenaAppHost<Root>) -> InspectorSceneController)? =
       nil,
     makeRoot: @escaping @UIActor () -> Root
@@ -177,6 +177,7 @@ public enum LiveWindowSession {
       preferNativeWebGPU: config.preferNativeWebGPU,
       traceLaunch: config.traceLaunch, traceHz: config.traceHz
     )
+    appHost.attachNativeSurfaceReconciler(nativeSurfaceReconciler, parentWindow: parentWindow)
     if let applyEnvironment = config.applyEnvironment {
       appHost.applySceneEnvironment(applyEnvironment)
     }
@@ -201,35 +202,28 @@ extension LiveWindowSession {
   }
 
   internal static func makeLoopContext(
-    window: any LiveWindowHost,
-    driver: any LiveAppHostDriver,
-    config: LiveWindowConfig,
-    usedHardwareSurface: Bool,
-    controller: LiveWindowController,
-    shellControls: ShellControlStore,
-    appChannel: AppWorkChannel,
-    renderChannel: RenderSignalChannel,
+    window: any LiveWindowHost, driver: any LiveAppHostDriver, config: LiveWindowConfig,
+    usedHardwareSurface: Bool, controller: LiveWindowController, shellControls: ShellControlStore,
+    appChannel: AppWorkChannel, renderChannel: RenderSignalChannel,
     accessKitDriver: AccessKitLiveDriver?,
-    logger: Logger
+    nativeSurfaceReconciler: NativeSurfaceReconciler = NativeSurfaceReconciler(), logger: Logger
   ) -> LoopContext {
     let a11yWake = ChannelWakeHandle { appChannel.signalA11yActions() }
     let a11yBridge: LiveAccessibilityBridge? =
       config.enableAccessibility
       ? LiveAccessibilityBridge(
         driver: accessKitDriver ?? AccessKitLiveDriver(),
-        ownsDriver: accessKitDriver == nil,
-        wakeHandle: a11yWake
+        ownsDriver: accessKitDriver == nil, wakeHandle: a11yWake
       )
       : nil
     let clock = ContinuousClock()
     let startInstant = clock.now
     return LoopContext(
-      window: window, driver: driver, config: config,
-      usedHardwareSurface: usedHardwareSurface, controller: controller,
-      shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
-      redrawFlag: LiveRedrawFlag(), a11yBridge: a11yBridge,
-      elapsedSeconds: { Self.elapsedSeconds(since: startInstant, clock: clock) },
-      logger: logger
+      window: window, driver: driver, config: config, usedHardwareSurface: usedHardwareSurface,
+      controller: controller, shellControls: shellControls, appChannel: appChannel,
+      renderChannel: renderChannel, redrawFlag: LiveRedrawFlag(), a11yBridge: a11yBridge,
+      nativeSurfaceReconciler: nativeSurfaceReconciler,
+      elapsedSeconds: { Self.elapsedSeconds(since: startInstant, clock: clock) }, logger: logger
     )
   }
 
@@ -330,6 +324,7 @@ extension LiveWindowSession {
     await Self.detachHostBeforeWindowClose(driver: context.driver, controller: context.controller)
     let isTextInputActive = finalSync.isTextInputActive
     await MainActor.run {
+      context.nativeSurfaceReconciler.destroyAll()
       Self.finishWindowClose(window: context.window, isTextInputActive: isTextInputActive)
     }
     return teardownError
@@ -429,6 +424,10 @@ extension LiveWindowSession {
     guard await driver.isUsingHardwareGPU(),
       let descriptor = Self.extractNativeSurfaceOrLog(window: window, logger: logger)
     else { return false }
+    let resolvedParent =
+      window.nativeWindowHandle
+      ?? NativeSurfaceReconciler.resolveParentWindowHandle(from: descriptor)
+    if let resolvedParent { await driver.setNativeSurfaceParentWindow(resolvedParent) }
     let ws = window.windowState
     do {
       try await driver.attachWindowSurface(
@@ -518,6 +517,7 @@ extension LiveWindowSession {
     context.shellControls.publishAppControls(
       textInputRect: controls.activeTextInputRect,
       cursorStyle: controls.activeCursorStyle,
+      nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: false,
       semanticTree: committedTree
     )

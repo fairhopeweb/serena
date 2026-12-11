@@ -117,6 +117,7 @@ internal struct LoweredRootResult {
   internal let node: LoweredNode
   internal let preferenceObservers: [CollectedPreferenceObserver]
   internal let visitedPreferenceKeys: Set<PreferenceObserverKey>
+  internal let presentationOverlays: [PresentationOverlayEntry]
   internal let presentationEscapeHandlers: [PresentationEscapeHandler]
   internal let openURLHandlers: [CollectedOpenURLHandler]
   internal let postCommitCallbacks: [@AppActor () -> Void]

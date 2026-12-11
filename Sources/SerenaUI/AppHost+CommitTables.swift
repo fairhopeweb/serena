@@ -31,6 +31,7 @@ extension SerenaAppHost {
     orderedGeometryObservers.removeAll(keepingCapacity: true)
     orderedSelectableTextNodeIDs.removeAll(keepingCapacity: true)
     orderedWindowDragRegionNodeIDs.removeAll(keepingCapacity: true)
+    nativeSurfaceState.resetForCommit()
     gestureHost.resetForCommit()
     subtreeCache.previouslyMountedNodeIDs = []
 
@@ -166,6 +167,9 @@ extension SerenaAppHost {
     if let reorderContainer = node.reorderContainer {
       gestureHost.reorderContainersByID[reorderContainer.containerID] = reorderContainer
     }
+    if let nativeSurface = node.nativeSurface, !isMask {
+      nativeSurfaceState.mountedSurfaces.append(nativeSurface)
+    }
   }
 
   private func applyCachedSubtreeTables(
@@ -182,9 +186,7 @@ extension SerenaAppHost {
       orderedWindowDragRegionNodeIDs.append(contentsOf: tables.windowDragRegionNodeIDs)
     }
     for entry in tables.focusRegistrations {
-      focusRegistrationsByNodeID[entry.nodeID, default: []].append(
-        contentsOf: entry.registrations
-      )
+      focusRegistrationsByNodeID[entry.nodeID, default: []].append(contentsOf: entry.registrations)
       for reg in entry.registrations {
         orderedFocusRegistrations.append((nodeID: entry.nodeID, registration: reg))
       }
@@ -199,9 +201,7 @@ extension SerenaAppHost {
     if !tables.geometryChangeObservers.isEmpty {
       orderedGeometryObservers.append(contentsOf: tables.geometryChangeObservers)
     }
-    if !tables.matchedEntries.isEmpty {
-      matchedEntries.append(contentsOf: tables.matchedEntries)
-    }
+    if !tables.matchedEntries.isEmpty { matchedEntries.append(contentsOf: tables.matchedEntries) }
     for entry in tables.reorderContainers {
       gestureHost.reorderContainersByID[entry.containerID] = entry.spec
     }
@@ -211,10 +211,11 @@ extension SerenaAppHost {
       )
     }
     for entry in tables.keyboardShortcuts {
-      gestureHost.orderedKeyboardShortcuts.append(
-        (nodeID: entry.nodeID, shortcut: entry.shortcut)
-      )
+      gestureHost.orderedKeyboardShortcuts.append((nodeID: entry.nodeID, shortcut: entry.shortcut))
       gestureHost.shortcutActionByNodeID[entry.nodeID] = entry.handler
+    }
+    if !tables.nativeSurfaces.isEmpty {
+      nativeSurfaceState.mountedSurfaces.append(contentsOf: tables.nativeSurfaces)
     }
   }
 }
@@ -471,7 +472,6 @@ extension SerenaAppHost {
     let states = spec.states
     var childIDs = spec.childIDs.filter { !session.isCustomChildHidden(NodeID($0.rawValue)) }
     if spec.role != .link,
-      spec.role != .link,
       let record = actionsByNodeID[nodeID],
       !record.disabled,
       !record.textLinkRanges.isEmpty

@@ -225,7 +225,10 @@ extension DesktopWindowLoop {
     slot: inout DesktopWindowSlot
   ) -> DesktopShellControlSnapshot {
     let (snapshot, pendingTree) = slot.context.shellControls.takeShellUpdate()
-    if snapshot.revision != slot.lastAppliedRevision || pendingTree != nil {
+    let hasPendingNativeCommands = slot.context.nativeSurfaceReconciler.hasPendingCommands
+    if snapshot.revision != slot.lastAppliedRevision || pendingTree != nil
+      || hasPendingNativeCommands
+    {
       slot.lastAppliedRevision = snapshot.revision
       Self.applyShellControls(
         textInputRect: snapshot.activeTextInputRect,
@@ -234,6 +237,7 @@ extension DesktopWindowLoop {
         to: slot.context.host,
         state: &slot.shellSync
       )
+      slot.context.nativeSurfaceReconciler.reconcile(snapshot.nativeSurfacePlacements)
       if let desiredSize = snapshot.desiredContentSize,
         slot.context.descriptor.contentSizing != .none
       {

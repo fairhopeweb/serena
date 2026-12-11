@@ -18,6 +18,7 @@ internal struct DesktopShellControls: Sendable {
   let activeCursorStyle: CursorStyle
   let windowDragRegions: [LayoutRect]
   let desiredContentSize: SIMD2<Float>?
+  let nativeSurfacePlacements: [NativeSurfacePlacement]
 }
 
 internal struct DesktopBatchOutcome: Sendable {
@@ -70,9 +71,14 @@ internal final class DesktopWindowAppState {
 
   internal func clearWakeAndDetachSurface() async {
     appHost.flushAppStorage()
+    appHost.teardownNativeSurfaces()
     appHost.setOnWakeNeeded(nil)
     await renderPipeline.setLiveWakeHandler(nil)
     await appHost.detachWindowSurface()
+  }
+
+  internal func setNativeSurfaceParentWindow(_ handle: NativeSurfaceHandle?) {
+    appHost.nativeSurfaceParentWindow = handle
   }
 
   internal func queryReadiness() -> DesktopAppReadiness {
@@ -94,7 +100,8 @@ internal final class DesktopWindowAppState {
       activeTextInputRect: appHost.activeTextInputRect,
       activeCursorStyle: appHost.activeCursorStyle,
       windowDragRegions: appHost.windowDragRegions(),
-      desiredContentSize: desired
+      desiredContentSize: desired,
+      nativeSurfacePlacements: appHost.nativeSurfacePlacements
     )
   }
 
@@ -195,6 +202,7 @@ internal final class DesktopWindowContext: Sendable {
   let appChannel: DesktopAppWorkChannel
   let renderChannel: DesktopRenderSignalChannel
   let a11yBridge: DesktopAccessibilityBridge?
+  let nativeSurfaceReconciler: NativeSurfaceReconciler
   let controller: DesktopAppController
   let statsStore: DesktopSessionStatsStore
   let options: DesktopLaunchOptions
@@ -211,6 +219,7 @@ internal final class DesktopWindowContext: Sendable {
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel,
     a11yBridge: DesktopAccessibilityBridge?,
+    nativeSurfaceReconciler: NativeSurfaceReconciler = NativeSurfaceReconciler(),
     controller: DesktopAppController,
     statsStore: DesktopSessionStatsStore,
     options: DesktopLaunchOptions,
@@ -225,6 +234,7 @@ internal final class DesktopWindowContext: Sendable {
     self.appChannel = appChannel
     self.renderChannel = renderChannel
     self.a11yBridge = a11yBridge
+    self.nativeSurfaceReconciler = nativeSurfaceReconciler
     self.controller = controller
     self.statsStore = statsStore
     self.options = options
@@ -279,6 +289,8 @@ extension DesktopWindowLoop {
       driver: MockGlobalShortcutDriver()),
     displayRefreshHz: Double = 60.0,
     shellServices: DesktopShellServicesRuntime? = nil,
+    nativeSurfaceReconciler: NativeSurfaceReconciler? = nil,
+    parentWindow: NativeSurfaceHandle? = nil,
     makeRootOverride: (@AppActor () -> AnyView)? = nil,
     appChannel: DesktopAppWorkChannel,
     renderChannel: DesktopRenderSignalChannel
@@ -303,8 +315,10 @@ extension DesktopWindowLoop {
       preferNativeWebGPU: preferNativeWebGPU,
       fontResolutionPolicy: .asyncNonBlocking,
       transparent: descriptor.transparent,
-      appStorageProvider: shellServices?.appStorageProvider
+      appStorageProvider: shellServices?.appStorageProvider,
+      webViewDriver: shellServices?.webViewDriver
     )
+    appHost.attachNativeSurfaceReconciler(nativeSurfaceReconciler, parentWindow: parentWindow)
     appHost.applySceneEnvironment { env in
       env.openWindow = openWindowAction
       env.panelController = panelController
@@ -329,6 +343,12 @@ extension DesktopWindowLoop {
   ) async throws {
     let ws = context.host.windowState
     _ = context.shellControls.updateWindowGeometry(ws)
+    let resolvedParent =
+      context.host.nativeWindowHandle
+      ?? NativeSurfaceReconciler.resolveParentWindowHandle(from: surfaceDescriptor)
+    if let resolvedParent {
+      await context.appState.setNativeSurfaceParentWindow(resolvedParent)
+    }
     if let surfaceDescriptor {
       do {
         try await context.appState.attachWindowSurface(
@@ -432,6 +452,7 @@ extension DesktopWindowLoop {
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
+      nativeSurfacePlacements: controls.nativeSurfacePlacements,
       closeRequested: false,
       semanticTree: committedTree,
       suppressWake: true
