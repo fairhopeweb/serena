@@ -8,6 +8,81 @@ import Testing
   import Foundation
 #endif
 
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Musl)
+  import Musl
+#endif
+
+private final class ConditionSignalContext: Sendable {
+  let lock = OSConditionLock()
+  let ready = Mutex(false)
+}
+
+#if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+  @safe
+  private func spawnDelayedSignalThread(_ context: ConditionSignalContext) -> Bool {
+    let raw = unsafe Unmanaged.passRetained(context).toOpaque()
+    #if canImport(Darwin)
+      var tid: pthread_t?
+      let status = unsafe pthread_create(
+        &tid,
+        nil,
+        { ptr in
+          let ctx = unsafe Unmanaged<ConditionSignalContext>.fromOpaque(ptr).takeRetainedValue()
+          var req = timespec(tv_sec: 0, tv_nsec: 20_000_000)
+          _ = unsafe nanosleep(&req, nil)
+          ctx.lock.withLock {
+            ctx.ready.withLock { $0 = true }
+            ctx.lock.broadcast()
+          }
+          return nil
+        },
+        raw
+      )
+      guard status == 0, let joined = unsafe tid else {
+        unsafe Unmanaged<ConditionSignalContext>.fromOpaque(raw).release()
+        return false
+      }
+      _ = unsafe pthread_detach(joined)
+      return true
+    #else
+      let body: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = { ptr in
+        guard let ptr = unsafe ptr else { return nil }
+        let ctx = unsafe Unmanaged<ConditionSignalContext>.fromOpaque(ptr).takeRetainedValue()
+        var req = timespec(tv_sec: 0, tv_nsec: 20_000_000)
+        _ = unsafe nanosleep(&req, nil)
+        ctx.lock.withLock {
+          ctx.ready.withLock { $0 = true }
+          ctx.lock.broadcast()
+        }
+        return nil
+      }
+      #if canImport(Musl)
+        var tid: pthread_t?
+        let status = unsafe pthread_create(&tid, nil, body, raw)
+        guard status == 0, let joined = unsafe tid else {
+          unsafe Unmanaged<ConditionSignalContext>.fromOpaque(raw).release()
+          return false
+        }
+        _ = unsafe pthread_detach(joined)
+        return true
+      #else
+        var tid: pthread_t = 0
+        let status = unsafe pthread_create(&tid, nil, body, raw)
+        guard status == 0 else {
+          unsafe Unmanaged<ConditionSignalContext>.fromOpaque(raw).release()
+          return false
+        }
+        _ = pthread_detach(tid)
+        return true
+      #endif
+    #endif
+  }
+#endif
+
 @Suite("Phase B1 SerenaCore Primitives")
 struct PhaseB1CorePrimitivesTests {
   @Test("NodeID supports RawRepresentable, integer literal, Hashable, Codable, and description")
@@ -138,32 +213,43 @@ struct PhaseB1CorePrimitivesTests {
 
   @Test("OSConditionLock synchronizes cross-thread wakeups and honors timeouts")
   func osConditionLockWakeAndTimeout() async {
-    let lock = OSConditionLock()
-    let ready = Mutex(false)
+    let ctx = ConditionSignalContext()
+    let lock = ctx.lock
 
     // Timed wait with no signal returns false cleanly.
     let timedOut = lock.withLock {
       lock.wait(timeoutMilliseconds: 15) {
-        !ready.withLock { $0 }
+        !ctx.ready.withLock { $0 }
       }
     }
     #expect(!timedOut)
 
-    // Background thread signals condition variable and wakes waiter.
-    let waiter = Task.detached {
-      lock.withLock {
+    // Background OS thread signals condition variable and wakes waiter without blocking the
+    // cooperative thread pool on 4-vCPU CI hosts.
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+      #expect(spawnDelayedSignalThread(ctx))
+      let woken = lock.withLock {
         lock.wait(timeoutMilliseconds: 2_000) {
-          !ready.withLock { $0 }
+          !ctx.ready.withLock { $0 }
         }
       }
-    }
-    try? await Task.sleep(for: .milliseconds(20))
-    lock.withLock {
-      ready.withLock { $0 = true }
-      lock.broadcast()
-    }
-    let woken = await waiter.value
-    #expect(woken)
+      #expect(woken)
+    #else
+      let waiter = Task.detached {
+        lock.withLock {
+          lock.wait(timeoutMilliseconds: 2_000) {
+            !ctx.ready.withLock { $0 }
+          }
+        }
+      }
+      try? await Task.sleep(for: .milliseconds(20))
+      lock.withLock {
+        ctx.ready.withLock { $0 = true }
+        lock.broadcast()
+      }
+      let woken = await waiter.value
+      #expect(woken)
+    #endif
   }
 
   @Test("SerenaMath elementary Float and Double functions match reference identities")

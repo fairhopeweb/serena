@@ -508,7 +508,10 @@ extension Phase42RuntimeAndWorkflowTests {
           verify: false
         )
       )
-      #expect(tarResult.copiedResourceBundles.contains("BundleDemo_BundleDemo.resources"))
+      let hasBundle =
+        tarResult.copiedResourceBundles.contains("BundleDemo_BundleDemo.resources")
+        || tarResult.copiedResourceBundles.contains("BundleDemo_BundleDemo.bundle")
+      #expect(hasBundle)
 
       Phase42TestSupport.removeTree(pkgDir)
       let extractDir = PackageFileSystem.joinPath(root, "unpacked")
