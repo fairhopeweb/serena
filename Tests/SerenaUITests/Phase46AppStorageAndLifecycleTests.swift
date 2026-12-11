@@ -383,7 +383,7 @@ struct Phase46AppStorageAndLifecycleTests {
   }
 
   @Test("DesktopWindowLoop resolves App.metadata, propagates scenePhase, and flushes on close")
-  func desktopWindowLoopMetadataAndFlush() throws {
+  func desktopWindowLoopMetadataAndFlush() async throws {
     let dir = try Self.makeTempDir(tag: "desktop-loop")
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let prefsPath = "\(dir)/preferences.json"
@@ -400,30 +400,32 @@ struct Phase46AppStorageAndLifecycleTests {
       maxDurationSeconds: 5.0,
       appStorageProvider: fileProvider
     )
-    _ = try DesktopAppLauncher.run(
-      makeApp: {
-        LifecycleTestApp(
-          onMeta: { m in seenMeta.withLock { $0 = m } },
-          onPhase: { p in seenPhases.withLock { $0.append(p) } }
-        )
-      },
-      options: options,
-      controller: controller,
-      windowFactory: { config in
-        try SDL3WindowHost(config: config, visible: false, videoDriverOverride: "dummy")
-      },
-      onWindowsReady: { handles in
-        guard let handle = handles.first else { return }
-        handle.host.enqueueSynthetic(.scenePhaseChange(.background))
-        for _ in 0..<40 {
-          if !fileProvider.hasPendingWrites && seenPhases.withLock({ $0.contains(.background) }) {
-            break
+    _ = try await runOffCooperativePool(name: "test.p46.metadataFlush") {
+      try DesktopAppLauncher.run(
+        makeApp: {
+          LifecycleTestApp(
+            onMeta: { m in seenMeta.withLock { $0 = m } },
+            onPhase: { p in seenPhases.withLock { $0.append(p) } }
+          )
+        },
+        options: options,
+        controller: controller,
+        windowFactory: { config in
+          try SDL3WindowHost(config: config, visible: false, videoDriverOverride: "dummy")
+        },
+        onWindowsReady: { handles in
+          guard let handle = handles.first else { return }
+          handle.host.enqueueSynthetic(.scenePhaseChange(.background))
+          for _ in 0..<40 {
+            if !fileProvider.hasPendingWrites && seenPhases.withLock({ $0.contains(.background) }) {
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
           }
-          try? await Task.sleep(for: .milliseconds(10))
+          controller.requestStop()
         }
-        controller.requestStop()
-      }
-    )
+      )
+    }
 
     #expect(seenMeta.withLock { $0 }?.identifier == "com.acme.desktop.p46")
     #expect(seenPhases.withLock { $0.contains(.background) })

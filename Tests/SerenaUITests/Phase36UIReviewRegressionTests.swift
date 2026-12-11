@@ -97,137 +97,145 @@ private struct ClampedFitHeightApp: App {
 struct Phase36UIReviewRegressionTests {
   @Test(
     "Blocker 4: Registering a shortcut via @Environment(\\.globalShortcuts) from @AppActor works")
-  func environmentGlobalShortcutsRegistersFromAppActor() throws {
+  func environmentGlobalShortcutsRegistersFromAppActor() async throws {
     let shortcutDriver = MockGlobalShortcutDriver()
     let controller = DesktopAppController()
     let fired = Mutex(false)
 
-    _ = try DesktopAppLauncher.run(
-      makeApp: { ViewRegisteredShortcutApp { fired.withLock { $0 = true } } },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { MockSystemTrayDriver() },
-        shortcutDriverFactory: { shortcutDriver }
-      ),
-      controller: controller,
-      windowFactory: { MockDesktopWindowHost(config: $0) },
-      onWindowsReady: { _ in
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline && shortcutDriver.registeredChords.isEmpty {
-          try? await Task.sleep(for: .milliseconds(10))
+    _ = try await runOffCooperativePool(name: "test.p36.reg.shortcuts") {
+      try DesktopAppLauncher.run(
+        makeApp: { ViewRegisteredShortcutApp { fired.withLock { $0 = true } } },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { MockSystemTrayDriver() },
+          shortcutDriverFactory: { shortcutDriver }
+        ),
+        controller: controller,
+        windowFactory: { MockDesktopWindowHost(config: $0) },
+        onWindowsReady: { _ in
+          let clock = ContinuousClock()
+          let deadline = clock.now.advanced(by: .seconds(2))
+          while clock.now < deadline && shortcutDriver.registeredChords.isEmpty {
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          if let nativeID = shortcutDriver.registeredChords.keys.first {
+            shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 1.0))
+            shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 1.1))
+          }
+          let waitFired = clock.now.advanced(by: .seconds(1))
+          while clock.now < waitFired && !fired.withLock({ $0 }) {
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          controller.requestStop()
         }
-        if let nativeID = shortcutDriver.registeredChords.keys.first {
-          shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 1.0))
-          shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 1.1))
-        }
-        let waitFired = clock.now.advanced(by: .seconds(1))
-        while clock.now < waitFired && !fired.withLock({ $0 }) {
-          try? await Task.sleep(for: .milliseconds(10))
-        }
-        controller.requestStop()
-      }
-    )
+      )
+    }
     #expect(!shortcutDriver.registeredChords.isEmpty || fired.withLock { $0 })
     #expect(fired.withLock { $0 })
   }
 
   @Test(
     "Blocker 6A: MenuBarExtra-only .daemonMode() launches with 0 initial windows & quits via tray")
-  func menuBarOnlyDaemonLaunchesWithZeroWindows() throws {
+  func menuBarOnlyDaemonLaunchesWithZeroWindows() async throws {
     let trayDriver = MockSystemTrayDriver()
     let controller = DesktopAppController()
     let readyCount = Mutex<Int>(-1)
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { MenuBarOnlyDaemonApp() },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { trayDriver },
-        shortcutDriverFactory: { MockGlobalShortcutDriver() }
-      ),
-      controller: controller,
-      windowFactory: { MockDesktopWindowHost(config: $0) },
-      onWindowsReady: { handles in
-        readyCount.withLock { $0 = handles.count }
-        try? await Task.sleep(for: .milliseconds(30))
-        #expect(!controller.isStopRequested)
-        trayDriver.simulateMenuSelection(itemID: "daemon-tray", menuItemID: "quit")
-      }
-    )
+    let stats = try await runOffCooperativePool(name: "test.p36.reg.menubarDaemon") {
+      try DesktopAppLauncher.run(
+        makeApp: { MenuBarOnlyDaemonApp() },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { trayDriver },
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+        ),
+        controller: controller,
+        windowFactory: { MockDesktopWindowHost(config: $0) },
+        onWindowsReady: { handles in
+          readyCount.withLock { $0 = handles.count }
+          try? await Task.sleep(for: .milliseconds(30))
+          #expect(!controller.isStopRequested)
+          trayDriver.simulateMenuSelection(itemID: "daemon-tray", menuItemID: "quit")
+        }
+      )
+    }
     #expect(readyCount.withLock { $0 } == 0)
     #expect(stats.windowsOpened == 0)
     #expect(trayDriver.shutdownCount == 1)
   }
 
   @Test("Blocker 6B: Closing a visible OverlayPanel resets visibility so toggle/tray re-opens it")
-  func closingVisiblePanelAllowsSubsequentToggleToReopen() throws {
+  func closingVisiblePanelAllowsSubsequentToggleToReopen() async throws {
     let trayDriver = MockSystemTrayDriver()
     let controller = DesktopAppController()
     let openedCount = Mutex(0)
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { SinglePanelDaemonApp() },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { trayDriver },
-        shortcutDriverFactory: { MockGlobalShortcutDriver() }
-      ),
-      controller: controller,
-      windowFactory: { config in
-        openedCount.withLock { $0 += 1 }
-        return MockDesktopWindowHost(config: config)
-      },
-      onWindowsReady: { handles in
-        #expect(handles.count == 1)
-        // Close the visible panel completely while daemon stays alive.
-        controller.requestClose(windowID: handles[0].windowID)
-        try? await Task.sleep(for: .milliseconds(40))
-        // A single tray click (toggle) must immediately re-open the panel.
-        trayDriver.simulateClick(itemID: "palette-tray")
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline && openedCount.withLock({ $0 }) < 2 {
-          try? await Task.sleep(for: .milliseconds(10))
+    let stats = try await runOffCooperativePool(name: "test.p36.reg.panelReopen") {
+      try DesktopAppLauncher.run(
+        makeApp: { SinglePanelDaemonApp() },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { trayDriver },
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+        ),
+        controller: controller,
+        windowFactory: { config in
+          openedCount.withLock { $0 += 1 }
+          return MockDesktopWindowHost(config: config)
+        },
+        onWindowsReady: { handles in
+          #expect(handles.count == 1)
+          // Close the visible panel completely while daemon stays alive.
+          controller.requestClose(windowID: handles[0].windowID)
+          try? await Task.sleep(for: .milliseconds(40))
+          // A single tray click (toggle) must immediately re-open the panel.
+          trayDriver.simulateClick(itemID: "palette-tray")
+          let clock = ContinuousClock()
+          let deadline = clock.now.advanced(by: .seconds(2))
+          while clock.now < deadline && openedCount.withLock({ $0 }) < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          trayDriver.simulateMenuSelection(itemID: "palette-tray", menuItemID: "quit")
         }
-        trayDriver.simulateMenuSelection(itemID: "palette-tray", menuItemID: "quit")
-      }
-    )
+      )
+    }
     #expect(openedCount.withLock { $0 } == 2)
     #expect(stats.windowsOpened == 2)
   }
 
   @Test("Blocker 8: Clamped OS setFrame does not cause infinite ContentSizing resize ping-pong")
-  func contentSizingClampedHostStabilizesWithoutPingPong() throws {
+  func contentSizingClampedHostStabilizesWithoutPingPong() async throws {
     let clampedHostBox = Mutex<ClampedContentSizingMockHost?>(nil)
     let controller = DesktopAppController()
 
-    _ = try DesktopAppLauncher.run(
-      makeApp: { ClampedFitHeightApp() },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: true,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { MockSystemTrayDriver() },
-        shortcutDriverFactory: { MockGlobalShortcutDriver() }
-      ),
-      controller: controller,
-      windowFactory: { config in
-        let host = ClampedContentSizingMockHost(config: config, maxHeight: 180.0)
-        clampedHostBox.withLock { $0 = host }
-        return host
-      },
-      onWindowsReady: { _ in
-        try? await Task.sleep(for: .milliseconds(120))
-        controller.requestStop()
-      }
-    )
+    _ = try await runOffCooperativePool(name: "test.p36.reg.clamped") {
+      try DesktopAppLauncher.run(
+        makeApp: { ClampedFitHeightApp() },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: true,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { MockSystemTrayDriver() },
+          shortcutDriverFactory: { MockGlobalShortcutDriver() }
+        ),
+        controller: controller,
+        windowFactory: { config in
+          let host = ClampedContentSizingMockHost(config: config, maxHeight: 180.0)
+          clampedHostBox.withLock { $0 = host }
+          return host
+        },
+        onWindowsReady: { _ in
+          try? await Task.sleep(for: .milliseconds(120))
+          controller.requestStop()
+        }
+      )
+    }
     let setFrameCalls = clampedHostBox.withLock { $0?.setFrameCount ?? 0 }
     #expect(setFrameCalls >= 1 && setFrameCalls <= 2)
   }

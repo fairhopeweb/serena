@@ -395,50 +395,52 @@ struct Phase47OpenURLRoutingTests {
   }
 
   @Test("DesktopWindowLoop calls windowHost.raise() when HostEvent.openURL returns .handled")
-  func desktopWindowLoopRaisesWindowOnHandledDeepLink() throws {
+  func desktopWindowLoopRaisesWindowOnHandledDeepLink() async throws {
     let createdHost = Mutex<Phase47RaiseTrackingMockHost?>(nil)
     let handledURLs = Mutex<[String]>([])
     let controller = DesktopAppController()
 
-    _ = try DesktopAppLauncher.run(
-      makeApp: {
-        Phase47RaiseTestApp { url in
-          if url.absoluteString.hasPrefix("myapp://handle") {
-            handledURLs.withLock { $0.append(url.absoluteString) }
-            return .handled
+    _ = try await runOffCooperativePool(name: "test.p47.deepLinkRaise") {
+      try DesktopAppLauncher.run(
+        makeApp: {
+          Phase47RaiseTestApp { url in
+            if url.absoluteString.hasPrefix("myapp://handle") {
+              handledURLs.withLock { $0.append(url.absoluteString) }
+              return .handled
+            }
+            return .discarded
           }
-          return .discarded
-        }
-      },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        visible: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 2.0
-      ),
-      controller: controller,
-      windowFactory: { config in
-        let mock = Phase47RaiseTrackingMockHost(config: config)
-        createdHost.withLock { $0 = mock }
-        return mock
-      },
-      onWindowsReady: { handles in
-        guard let first = handles.first else {
+        },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          visible: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 2.0
+        ),
+        controller: controller,
+        windowFactory: { config in
+          let mock = Phase47RaiseTrackingMockHost(config: config)
+          createdHost.withLock { $0 = mock }
+          return mock
+        },
+        onWindowsReady: { handles in
+          guard let first = handles.first else {
+            controller.requestStop()
+            return
+          }
+          first.host.enqueueSynthetic(.openURL("myapp://discard"))
+          first.host.enqueueSynthetic(.openURL("myapp://handle/42"))
+          controller.wake()
+          let deadline = ContinuousClock.now + .milliseconds(1_500)
+          while ContinuousClock.now < deadline {
+            let raised = createdHost.withLock { $0?.raiseCount ?? 0 }
+            if raised >= 1 { break }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
           controller.requestStop()
-          return
         }
-        first.host.enqueueSynthetic(.openURL("myapp://discard"))
-        first.host.enqueueSynthetic(.openURL("myapp://handle/42"))
-        controller.wake()
-        let deadline = ContinuousClock.now + .milliseconds(1_500)
-        while ContinuousClock.now < deadline {
-          let raised = createdHost.withLock { $0?.raiseCount ?? 0 }
-          if raised >= 1 { break }
-          try? await Task.sleep(for: .milliseconds(10))
-        }
-        controller.requestStop()
-      }
-    )
+      )
+    }
 
     #expect(handledURLs.withLock { $0 } == ["myapp://handle/42"])
     #expect(createdHost.withLock { $0?.raiseCount ?? 0 } == 1)

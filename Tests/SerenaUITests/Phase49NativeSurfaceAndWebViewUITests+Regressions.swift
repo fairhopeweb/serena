@@ -184,36 +184,38 @@ private struct ParentWindowDesktopApp: App {
 
 extension Phase49NativeSurfaceAndWebViewUITests {
   @Test("Blocker 1: DesktopWindowLoop forwards host.nativeWindowHandle to WebView & Representable")
-  func desktopWindowLoopForwardsNativeWindowHandle() throws {
+  func desktopWindowLoopForwardsNativeWindowHandle() async throws {
     let expectedHandle = NativeSurfaceHandle(bitPattern: 0xDEAD_BEEF_1234)
     let webDriver = SpyWebViewDriver()
     let customDriver = MockCustomSurfaceDriver()
     let capturedCustomParent = Mutex<NativeSurfaceHandle?>(nil)
     let controller = DesktopAppController()
 
-    _ = try DesktopAppLauncher.run(
-      makeApp: {
-        ParentWindowDesktopApp(
-          webDriver: webDriver,
-          customDriver: customDriver,
-          onCustomParent: { handle in capturedCustomParent.withLock { $0 = handle } }
-        )
-      },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        visible: false,
-        enableAccessibility: false,
-        maxFrames: 1,
-        maxDurationSeconds: 2.0
-      ),
-      controller: controller,
-      windowFactory: { config in
-        MockParentWindowHost(config: config, nativeWindowHandle: expectedHandle)
-      },
-      onWindowsReady: { _ in
-        controller.requestStop()
-      }
-    )
+    _ = try await runOffCooperativePool(name: "test.p49.nativeWindowHandle") {
+      try DesktopAppLauncher.run(
+        makeApp: {
+          ParentWindowDesktopApp(
+            webDriver: webDriver,
+            customDriver: customDriver,
+            onCustomParent: { handle in capturedCustomParent.withLock { $0 = handle } }
+          )
+        },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          visible: false,
+          enableAccessibility: false,
+          maxFrames: 1,
+          maxDurationSeconds: 2.0
+        ),
+        controller: controller,
+        windowFactory: { config in
+          MockParentWindowHost(config: config, nativeWindowHandle: expectedHandle)
+        },
+        onWindowsReady: { _ in
+          controller.requestStop()
+        }
+      )
+    }
 
     #expect(webDriver.createdParentWindows == [expectedHandle])
     #expect(capturedCustomParent.withLock { $0 } == expectedHandle)

@@ -276,7 +276,7 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
   @Test(
     "OverlayPanel lowers descriptor & prewarms hidden host, then ContentSizing.fitHeight resizes"
   )
-  func overlayPanelPrewarmAndFitHeightResize() throws {
+  func overlayPanelPrewarmAndFitHeightResize() async throws {
     let modelBox = Mutex<FitHeightModel?>(nil)
     let hostsBox = Mutex<[Phase36OverlayMockHost]>([])
     let controller = DesktopAppController()
@@ -285,49 +285,51 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
       useNativeDisplayLink: false
     )
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: {
-        let m = FitHeightModel()
-        modelBox.withLock { $0 = m }
-        return FitHeightPanelApp(model: m)
-      },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { MockSystemTrayDriver() },
-        shortcutDriverFactory: { MockGlobalShortcutDriver() },
-        displayLinkPacer: pacer
-      ),
-      controller: controller,
-      windowFactory: { config in
-        let host = Phase36OverlayMockHost(config: config)
-        hostsBox.withLock { $0.append(host) }
-        return host
-      },
-      onWindowsReady: { handles in
-        let handle = handles[0]
-        let mock = handle.host as! Phase36OverlayMockHost
-        #expect(mock.initialConfig.transparent)
-        #expect(!mock.initialConfig.decorations)
-        #expect(mock.overlaySpecs.first?.behindWindowMaterial == .hudWindow)
-        #expect(mock.visibilityHistory.contains(false))
+    let stats = try await runOffCooperativePool(name: "test.p36.fitHeight") {
+      try DesktopAppLauncher.run(
+        makeApp: {
+          let m = FitHeightModel()
+          modelBox.withLock { $0 = m }
+          return FitHeightPanelApp(model: m)
+        },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { MockSystemTrayDriver() },
+          shortcutDriverFactory: { MockGlobalShortcutDriver() },
+          displayLinkPacer: pacer
+        ),
+        controller: controller,
+        windowFactory: { config in
+          let host = Phase36OverlayMockHost(config: config)
+          hostsBox.withLock { $0.append(host) }
+          return host
+        },
+        onWindowsReady: { handles in
+          let handle = handles[0]
+          let mock = handle.host as! Phase36OverlayMockHost
+          #expect(mock.initialConfig.transparent)
+          #expect(!mock.initialConfig.decorations)
+          #expect(mock.overlaySpecs.first?.behindWindowMaterial == .hudWindow)
+          #expect(mock.visibilityHistory.contains(false))
 
-        await { @AppActor in
-          modelBox.withLock { $0 }?.rowCount = 5
-        }()
+          await { @AppActor in
+            modelBox.withLock { $0 }?.rowCount = 5
+          }()
 
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline {
-          if mock.frameHistory.contains(where: { abs($0.height - 250.0) <= 1.0 }) {
-            break
+          let clock = ContinuousClock()
+          let deadline = clock.now.advanced(by: .seconds(2))
+          while clock.now < deadline {
+            if mock.frameHistory.contains(where: { abs($0.height - 250.0) <= 1.0 }) {
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
           }
-          try? await Task.sleep(for: .milliseconds(10))
+          controller.requestStop()
         }
-        controller.requestStop()
-      }
-    )
+      )
+    }
 
     let mock = hostsBox.withLock { $0.first! }
     #expect(stats.windowsOpened == 1)
@@ -343,66 +345,68 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
   @Test(
     "MenuBarExtra + daemonMode stays alive with 0 windows, summons via tray/shortcut, & quits"
   )
-  func windowlessDaemonModeTrayAndShortcutSummon() throws {
+  func windowlessDaemonModeTrayAndShortcutSummon() async throws {
     let trayDriver = MockSystemTrayDriver()
     let shortcutDriver = MockGlobalShortcutDriver()
     let hostsByTitle = Mutex<[String: Phase36OverlayMockHost]>([:])
     let controller = DesktopAppController()
     let shortcutFired = Mutex(false)
 
-    let stats = try DesktopAppLauncher.run(
-      makeApp: { DaemonMenuBarApp() },
-      options: DesktopLaunchOptions(
-        preferNativeWebGPU: false,
-        enableAccessibility: false,
-        maxDurationSeconds: 5.0,
-        trayDriverFactory: { trayDriver },
-        shortcutDriverFactory: { shortcutDriver },
-        onShortcutCenterReady: { center in
-          _ = center.register(
-            id: "summon", shortcut: GlobalShortcut(key: .space, modifiers: [.meta])
-          ) { ev in
-            if case .pressed = ev {
-              shortcutFired.withLock { $0 = true }
+    let stats = try await runOffCooperativePool(name: "test.p36.daemon") {
+      try DesktopAppLauncher.run(
+        makeApp: { DaemonMenuBarApp() },
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          enableAccessibility: false,
+          maxDurationSeconds: 5.0,
+          trayDriverFactory: { trayDriver },
+          shortcutDriverFactory: { shortcutDriver },
+          onShortcutCenterReady: { center in
+            _ = center.register(
+              id: "summon", shortcut: GlobalShortcut(key: .space, modifiers: [.meta])
+            ) { ev in
+              if case .pressed = ev {
+                shortcutFired.withLock { $0 = true }
+              }
             }
           }
-        }
-      ),
-      controller: controller,
-      windowFactory: { config in
-        let host = Phase36OverlayMockHost(config: config)
-        hostsByTitle.withLock { $0[config.title] = host }
-        return host
-      },
-      onWindowsReady: { handles in
-        #expect(handles.count == 2)
-        // Close BOTH initial windows so slots becomes completely empty (daemon stays alive!)
-        controller.requestClose(windowID: handles[0].windowID)
-        controller.requestClose(windowID: handles[1].windowID)
-        try? await Task.sleep(for: .milliseconds(40))
-        #expect(!controller.isStopRequested)
+        ),
+        controller: controller,
+        windowFactory: { config in
+          let host = Phase36OverlayMockHost(config: config)
+          hostsByTitle.withLock { $0[config.title] = host }
+          return host
+        },
+        onWindowsReady: { handles in
+          #expect(handles.count == 2)
+          // Close BOTH initial windows so slots becomes completely empty (daemon stays alive!)
+          controller.requestClose(windowID: handles[0].windowID)
+          controller.requestClose(windowID: handles[1].windowID)
+          try? await Task.sleep(for: .milliseconds(40))
+          #expect(!controller.isStopRequested)
 
-        // Fire global shortcut while daemon has 0 windows.
-        if let nativeID = shortcutDriver.registeredChords.keys.first {
-          shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 0.5))
-          shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 0.6))
-        }
-        // Click tray icon to re-summon the pre-declared OverlayPanel ("pill").
-        trayDriver.simulateClick(itemID: "tray")
-
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(2))
-        while clock.now < deadline {
-          let pillHost = hostsByTitle.withLock { $0["Quick Pill"] }
-          if shortcutFired.withLock({ $0 }) && pillHost?.windowState.isVisible == true {
-            break
+          // Fire global shortcut while daemon has 0 windows.
+          if let nativeID = shortcutDriver.registeredChords.keys.first {
+            shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 0.5))
+            shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 0.6))
           }
-          try? await Task.sleep(for: .milliseconds(10))
+          // Click tray icon to re-summon the pre-declared OverlayPanel ("pill").
+          trayDriver.simulateClick(itemID: "tray")
+
+          let clock = ContinuousClock()
+          let deadline = clock.now.advanced(by: .seconds(2))
+          while clock.now < deadline {
+            let pillHost = hostsByTitle.withLock { $0["Quick Pill"] }
+            if shortcutFired.withLock({ $0 }) && pillHost?.windowState.isVisible == true {
+              break
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+          }
+          // Explicit quit via tray menu item cleanly exits the daemon loop.
+          trayDriver.simulateMenuSelection(itemID: "tray", menuItemID: "quit")
         }
-        // Explicit quit via tray menu item cleanly exits the daemon loop.
-        trayDriver.simulateMenuSelection(itemID: "tray", menuItemID: "quit")
-      }
-    )
+      )
+    }
 
     #expect(shortcutFired.withLock { $0 })
     #expect(stats.windowsOpened >= 3)
