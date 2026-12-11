@@ -55,12 +55,14 @@ See <doc:AgentInspectionAndMCP> and <doc:PackagingAndDistribution>.
 
 ## Run the examples
 
-From the repository root, select the `Examples/` package for the seven desktop apps:
-`serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-mail`, `serena-settings`,
-`serena-launcher`, and `serena-voice-hud`. Run the benchmark from the root package.
+From the repository root, use the `Examples/` package to open the trail map (`serena-trail`),
+poster studio (`serena-press`), or visual drum sequencer (`serena-beat`). The package also
+includes `serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-mail`,
+`serena-settings`, `serena-launcher`, and `serena-voice-hud`. Run the benchmark from the root
+package.
 
 ```bash
-swift run --package-path Examples serena-showcase --window
+swift run --package-path Examples serena-trail --window
 swift run --package-path Examples serena-studio --scene diff-review --snap /tmp/studio.png --settle
 swift run -c release serena-bench --samples 7 --check-alloc
 ```

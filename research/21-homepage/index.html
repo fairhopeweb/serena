@@ -37,7 +37,27 @@
         <h2 id="examples-heading">Built with Serena</h2>
         <fieldset aria-label="Choose an example">
           <label>
-            <input type="radio" name="example" value="launcher" aria-controls="launcher" checked>
+            <input type="radio" name="example" value="press" aria-controls="press" checked>
+            Press
+          </label>
+          <label>
+            <input type="radio" name="example" value="trail" aria-controls="trail">
+            Trail
+          </label>
+          <label>
+            <input type="radio" name="example" value="beat" aria-controls="beat">
+            Beat
+          </label>
+          <label>
+            <input type="radio" name="example" value="mail" aria-controls="mail">
+            Mail
+          </label>
+          <label>
+            <input type="radio" name="example" value="voice" aria-controls="voice">
+            Voice HUD
+          </label>
+          <label>
+            <input type="radio" name="example" value="launcher" aria-controls="launcher">
             Launcher
           </label>
           <label>
@@ -51,9 +71,179 @@
         </fieldset>
       </div>
 
+      <article id="press" aria-label="Press">
+        <a class="preview" href="../../docs/assets/press-overprint.png">
+          <img src="../../docs/assets/press-overprint.png" width="1280" height="800"
+               alt="Full-size Press capture: a two-color wave poster and print controls">
+        </a>
+        <div>
+          <h3>A two-ink poster studio</h3>
+          <p>Shift one set of lines against the other to change the pattern. The print preview and
+            the composition thumbnails use the same Swift drawing code.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaPress/Poster.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>let scale = size.x / <span class="value">540</span>
+context.<span class="call">fillRect</span>(
+  .zero, size: size, color: <span class="type">Bench</span>.paper
+)
+<span class="call">lettering</span>(in: &amp;context, scale: scale)
+design.<span class="call">draw</span>(
+  in: &amp;context,
+  origin: <span class="type">SIMD2</span>(<span class="value">0, 207</span>) * scale,
+  size: <span class="type">SIMD2</span>(<span class="value">540, 365</span>) * scale
+)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-press --scene overprint --size 1280x800 --snap press.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="trail" aria-label="Trail">
+        <a class="preview" href="../../docs/assets/trail-ridge.png">
+          <img src="../../docs/assets/trail-ridge.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Trail capture: contour map, numbered stops and elevation profile">
+        </a>
+        <div>
+          <h3>One trail, three views</h3>
+          <p>Select a waypoint on the map, in the route list, or on the elevation profile.
+            All three views follow the same selection in the fictional Alder Basin.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaTrail/TrailMap.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">ForEach</span>(guide.trail.stops.indices,
+        id: \.self) { index in
+  let mark = camera.<span class="call">project</span>(
+    guide.trail.stops[index].point
+  )
+  if camera.<span class="call">contains</span>(mark) {
+    <span class="call">mapButton</span>(index, at: mark)
+  }
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-trail --scene ridge --size 1280x800 --snap trail.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="beat" aria-label="Beat">
+        <a class="preview" href="../../docs/assets/beat-groove.png">
+          <img src="../../docs/assets/beat-groove.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Beat capture: a rhythm display above six rows of drum pads">
+        </a>
+        <div>
+          <h3>A visual drum sequencer</h3>
+          <p>Toggle pads to build a 16-step pattern. Press Play to watch the playhead cross
+            the grid at the tempo you set. The demo runs without audio.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaBeat/BeatSurface.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">Button</span> {
+  model.<span class="call">edit</span> { $0.<span class="call">toggle</span>(drum, step) }
+} label: {
+  <span class="type">Box</span>().<span class="call">frame</span>(width: <span class="value">13</span>, height: <span class="value">3</span>)
+    .<span class="call">background</span>(on ? <span class="type">Ink</span>.recess
+      .scaledOpacity(by: <span class="value">0.45</span>) : <span class="type">Color</span>.clear)
+    .<span class="call">cornerRadius</span>(<span class="value">2</span>)
+}
+.<span class="call">buttonStyle</span>(.plain)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-beat --scene groove --size 1280x800 --snap beat.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="mail" aria-label="Mail">
+        <a class="preview" href="../../docs/assets/mail-mimestream.png">
+          <img src="../../docs/assets/mail-mimestream.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Mail capture: an architecture studio inbox with two attachment previews">
+        </a>
+        <div>
+          <h3>A studio inbox</h3>
+          <p>Read a thread alongside the message list. Reply in a separate window or swipe a
+            message to archive it. The mailbox uses local sample data.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaMail/MailView.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>if openWindow != .default {
+  <span class="call">openWindow</span>(
+    id: <span class="value">"composer"</span>,
+    value: model.<span class="call">makeComposeDraft</span>(
+      replyingTo: message
+    )
+  )
+} else {
+  model.<span class="call">openComposerSheet</span>(replyingTo: message)
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-mail --scene inbox-light --size 1280x800 --snap mail.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="voice" aria-label="Voice HUD">
+        <a class="preview" href="../../docs/assets/voice-hud-hex.png">
+          <img src="../../docs/assets/voice-hud-hex.png" width="960" height="540"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Voice HUD capture: transcript, waveform and recording controls over a lake">
+        </a>
+        <div>
+          <h3>A floating dictation panel</h3>
+          <p>Hex shows a sample transcript and a waveform over an illustrated landscape.
+            The renderer reads simulated speech levels directly from <code>LiveBars</code>.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaVoiceHUD/VoiceHUDView.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">LiveWaveformView</span>(
+  bars: model.audioBars,
+  color: recording ? <span class="type">Ink</span>.ivory : <span class="type">Ink</span>.muted,
+  gapRatio: <span class="value">0.52</span>
+)
+.<span class="call">frame</span>(width: recording ? <span class="value">160</span> : <span class="value">88</span>, height: <span class="value">40</span>)
+.<span class="call">flexShrink</span>(<span class="value">0</span>)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-voice-hud --scene recording-dark --size 960x540 --snap voice.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
       <article id="launcher" aria-label="Launcher">
         <a class="preview" href="../../docs/assets/launcher-raycast.png">
           <img src="../../docs/assets/launcher-raycast.png" width="1080" height="700"
+               loading="lazy" fetchpriority="low"
                alt="Full-size Launcher: translucent command palette and calculator">
         </a>
         <div>

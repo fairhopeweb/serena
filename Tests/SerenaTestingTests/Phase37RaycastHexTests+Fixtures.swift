@@ -423,7 +423,6 @@ struct VoiceHUDReplicaToolingApp: ToolingApp {
       width: 440,
       height: 168,
       overlaySpec: .floatingHUD,
-      behindWindowMaterial: .glass,
       contentSizing: .fit,
       initiallyVisible: false,
       transparent: true
@@ -431,14 +430,14 @@ struct VoiceHUDReplicaToolingApp: ToolingApp {
       VoiceHUDReplicaView(model: VoiceHUDReplicaModel())
     }
     .overlaySpec(.floatingHUD)
-    .behindWindowMaterial(.glass, cornerRadius: 28)
+    .behindWindowMaterial(.none, cornerRadius: 28)
     .contentSizing(.fit)
     .initiallyVisible(false)
 
     MenuBarExtra(
       "Voice HUD",
       id: "voice-tray",
-      systemImage: "mic.fill",
+      systemImage: "mic",
       menuItems: [
         SystemTrayMenuItem(id: "toggle-hud", title: "Toggle Voice HUD"),
         SystemTrayMenuItem(id: "quit", title: "Quit"),

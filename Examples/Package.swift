@@ -3,6 +3,9 @@
 import PackageDescription
 
 let apps = [
+  ("serena-trail", "SerenaTrail"),
+  ("serena-press", "SerenaPress"),
+  ("serena-beat", "SerenaBeat"),
   ("serena-showcase", "SerenaShowcase"),
   ("serena-agent-workspace", "SerenaAgentWorkspace"),
   ("serena-studio", "SerenaStudio"),
@@ -34,7 +37,7 @@ func appTarget(_ name: String) -> Target {
   if name == "SerenaShowcase" || name == "SerenaLauncher" {
     dependencies.append(.product(name: "SerenaMotion", package: "serena"))
   }
-  if name == "SerenaLauncher" || name == "SerenaVoiceHUD" {
+  if ["SerenaLauncher", "SerenaVoiceHUD", "SerenaTrail"].contains(name) {
     dependencies.append(.product(name: "SerenaRender", package: "serena"))
   }
   if name == "SerenaStudio" {
@@ -60,6 +63,19 @@ func appTarget(_ name: String) -> Target {
   )
 }
 
+let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD"].map { app in
+  Target.testTarget(
+    name: "\(app)Tests",
+    dependencies: [
+      .target(name: "Serena\(app)"),
+      .product(name: "Serena", package: "serena"),
+      .product(name: "SerenaTesting", package: "serena"),
+      .product(name: "SerenaRender", package: "serena"),
+    ],
+    swiftSettings: strictSettings
+  )
+}
+
 let package = Package(
   name: "SerenaExamples",
   platforms: [.macOS("27.0")],
@@ -73,7 +89,7 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", from: "1.17.0"),
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
   ],
-  targets: apps.map { appTarget($0.1) } + [
+  targets: apps.map { appTarget($0.1) } + appTests + [
     .testTarget(
       name: "SerenaConsumerTests",
       dependencies: [.product(name: "Serena", package: "serena")],

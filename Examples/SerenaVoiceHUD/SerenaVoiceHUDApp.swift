@@ -4,30 +4,37 @@ import SerenaAppTooling
 @main
 struct SerenaVoiceHUDApp: ToolingApp {
   static let executableName = "serena-voice-hud"
-  static let abstract = "Hex-class 120 Hz floating voice-to-text pill HUD built with Serena."
+  static let abstract = "Hex Voice: a floating dictation control with sample speech levels."
+
+  @AppActor
+  static var panel: OverlayPanel<VoiceHUDView> {
+    OverlayPanel(
+      "Serena Voice",
+      id: "voice-hud",
+      width: 394,
+      height: 182,
+      overlaySpec: .init(
+        anchors: [.top, .right], nonActivating: true, passThroughPointer: false,
+        cornerRadius: 28, behindWindowMaterial: .none, windowLevel: .overlay, canBecomeKey: false
+      ),
+      contentSizing: .fit,
+      initiallyVisible: false,
+      transparent: true
+    ) {
+      VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
+    }
+  }
 
   var body: some Scene {
     #if os(macOS)
-      OverlayPanel(
-        "Serena Voice",
-        id: "voice-hud",
-        width: 440,
-        height: 168,
-        overlaySpec: .floatingHUD,
-        contentSizing: .fit,
-        initiallyVisible: false,
-        transparent: true
-      ) {
-        VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
-      }
-      .behindWindowMaterial(.glass, cornerRadius: 28)
-      .preferredColorScheme(.dark)
-      .environment(\.fontResolutionPolicy, .synchronous)
+      Self.panel
+        .preferredColorScheme(.dark)
+        .environment(\.fontResolutionPolicy, .synchronous)
 
       MenuBarExtra(
         "Voice HUD",
         id: "voice-tray",
-        systemImage: "mic.fill",
+        systemImage: "mic",
         tooltip: "Serena Voice HUD — Hold Right ⌥ to Talk",
         menuItems: [
           .init(id: "toggle", title: "Toggle Voice HUD"),
@@ -41,7 +48,10 @@ struct SerenaVoiceHUDApp: ToolingApp {
       .daemonMode(true)
     #else
       Window("Serena Voice", id: "voice-hud", width: 580, height: 200) {
-        VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
+        ZStack(alignment: .center) {
+          VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
+        }
+        .frame(width: .percent(1), height: .percent(1))
       }
       .windowMinSize(width: 580, height: 200)
       .preferredColorScheme(.dark)
@@ -50,9 +60,7 @@ struct SerenaVoiceHUDApp: ToolingApp {
 
     NamedScene(
       "recording-dark",
-      description:
-        "Hex-class dark desktop backdrop with morphing Liquid Glass voice pill, 16-bar LiveBars "
-        + "waveform, glowing aura orb, rolling timer, and smooth-union live transcript chip"
+      description: "Recording with a live waveform, elapsed time and sample transcript at sunset."
     ) {
       VoiceHUDShowcaseBackdropView(model: VoiceHUDModel.preset(for: "recording-dark"))
     }
@@ -62,7 +70,7 @@ struct SerenaVoiceHUDApp: ToolingApp {
 
     NamedScene(
       "idle-pill",
-      description: "Compact floating Hex voice pill in standby idle state awaiting hold-to-talk"
+      description: "Standby with a record button."
     ) {
       VoiceHUDShowcaseBackdropView(model: VoiceHUDModel.preset(for: "idle-pill"))
     }
@@ -72,8 +80,7 @@ struct SerenaVoiceHUDApp: ToolingApp {
 
     NamedScene(
       "transcribing",
-      description:
-        "Floating Hex voice pill in transcribing state with SMIL spinner and shimmering transcript"
+      description: "Transcription preview with the completed recording duration."
     ) {
       VoiceHUDShowcaseBackdropView(model: VoiceHUDModel.preset(for: "transcribing"))
     }

@@ -90,7 +90,9 @@ h2 {
   line-height: 1.15;
 }
 fieldset { display: none; border: 0; padding: 0; min-inline-size: 0; color: var(--muted); }
+fieldset { gap: .25rem clamp(1rem, 2.3vw, 2rem); }
 label { position: relative; padding-block: .65rem; cursor: pointer; }
+p code { display: inline; }
 input {
   position: absolute;
   inset: 0;
@@ -116,6 +118,11 @@ article {
 @supports selector(:has(:checked)) {
   fieldset { display: flex; }
   article { display: none; }
+  .switcher:has([value="press"]:checked) ~ #press,
+  .switcher:has([value="trail"]:checked) ~ #trail,
+  .switcher:has([value="beat"]:checked) ~ #beat,
+  .switcher:has([value="mail"]:checked) ~ #mail,
+  .switcher:has([value="voice"]:checked) ~ #voice,
   .switcher:has([value="launcher"]:checked) ~ #launcher,
   .switcher:has([value="workspace"]:checked) ~ #workspace,
   .switcher:has([value="controls"]:checked) ~ #controls { display: grid; }

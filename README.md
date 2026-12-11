@@ -6,20 +6,33 @@ render thread. Desktop builds default to Metal on macOS and WebGPU on Linux and 
 
 Start with the [DocC guides](Sources/Serena/Serena.docc/Serena.md), the authoritative reference
 for products, APIs, and workflows. [Getting started](Sources/Serena/Serena.docc/GettingStarted.md)
-walks through creating an app. To try a sample from this checkout, run:
+walks through creating an app. To design a poster in [Press](Examples/SerenaPress), run:
 
 ```sh
-swift run --package-path Examples serena-showcase --window
+swift run --package-path Examples serena-press --window
 ```
 
+![Press poster studio with a two-ink wave print and live composition controls](docs/assets/press-overprint.png)
+
+Select a waypoint on the map in [Trail](Examples/SerenaTrail) or edit a 16-step rhythm in
+[Beat](Examples/SerenaBeat), a visual sequencer without audio. See [how to run each example](#run-from-this-repository).
+
 <p align="center">
-  <img src="docs/assets/launcher-raycast.png" alt="Launcher command palette with a calculator result and actions menu" width="51%">
-  <img src="docs/assets/voice-hud-hex.png" alt="Voice HUD with a microphone control, live waveform, and transcript" width="47%">
+  <img src="docs/assets/trail-ridge.png" alt="Trail with a contour map, route stops, and elevation profile" width="49%">
+  <img src="docs/assets/beat-groove.png" alt="Beat with six rows of drum pads and a playhead" width="49%">
 </p>
 
 <p align="center">
-  <img src="docs/assets/mail-mimestream.png" alt="Three-pane mail window with search tokens and inline links" width="54%">
-  <img src="docs/assets/settings-macos.png" alt="Settings window with an appearance selector and accent colors" width="44%">
+  <img src="docs/assets/mail-mimestream.png" alt="Mail with an architecture studio inbox and attachment previews" width="47%">
+  <img src="docs/assets/voice-hud-hex.png" alt="Hex Voice showing a sample transcript and waveform over an illustrated lake" width="51%">
+</p>
+
+<details>
+<summary>Launcher, Settings, Studio, Showcase, and Agent Workspace</summary>
+
+<p align="center">
+  <img src="docs/assets/launcher-raycast.png" alt="Launcher command palette with a calculator result and actions menu" width="52%">
+  <img src="docs/assets/settings-macos.png" alt="Settings window with an appearance selector and accent colors" width="46%">
 </p>
 
 <p align="center">
@@ -38,6 +51,8 @@ swift run --package-path Examples serena-showcase --window
 <p align="center">
   <img src="docs/assets/workspace-agent.png" alt="Agent Workspace with diff review and a streaming tool log" width="100%">
 </p>
+
+</details>
 
 ---
 
@@ -133,11 +148,14 @@ add `SerenaTesting` to your test target for `HeadlessSession` and `SerenaRender`
 
 Use Swift 6.4 or later (see `.swift-version`). On macOS, the deployment target is 27.0.
 For Linux desktop windows, provide a Vulkan driver and a Wayland or X11 session.
-Run these commands from the repository root. The seven desktop apps are in the separate
+Run these commands from the repository root. The desktop apps are in the separate
 [Examples package](Examples/Package.swift).
 
 ```sh
 # Launch live desktop sample apps
+swift run --package-path Examples serena-trail --window
+swift run --package-path Examples serena-press --window
+swift run --package-path Examples serena-beat --window
 swift run --package-path Examples serena-launcher --window
 swift run --package-path Examples serena-voice-hud --window
 swift run --package-path Examples serena-mail --window
@@ -147,9 +165,12 @@ swift run --package-path Examples serena-agent-workspace --window
 swift run --package-path Examples serena-showcase --window --inspector-sock /tmp/serena.sock
 
 # Capture settled screenshots without opening a window
+swift run --package-path Examples serena-trail --scene ridge --size 1280x800 --snap /tmp/trail.png --settle
+swift run --package-path Examples serena-press --scene overprint --size 1280x800 --snap /tmp/press.png --settle
+swift run --package-path Examples serena-beat --scene groove --size 1280x800 --snap /tmp/beat.png --settle
 swift run --package-path Examples serena-launcher --scene palette-dark --theme dark --size 1080x700 --snap /tmp/launcher.png --settle
 swift run --package-path Examples serena-voice-hud --scene recording-dark --theme dark --size 960x540 --snap /tmp/voice-hud.png --settle
-swift run --package-path Examples serena-mail --scene inbox-dark --theme dark --size 1280x800 --snap /tmp/mail.png --settle
+swift run --package-path Examples serena-mail --scene inbox-light --theme light --size 1280x800 --snap /tmp/mail.png --settle
 swift run --package-path Examples serena-settings --scene appearance-light --theme light --size 980x720 --snap /tmp/settings.png --settle
 swift run --package-path Examples serena-studio --scene diff-review --snap /tmp/studio.png --tree /tmp/studio.json --settle
 swift run --package-path Examples serena-showcase --scene primitives --snap /tmp/showcase.png --settle

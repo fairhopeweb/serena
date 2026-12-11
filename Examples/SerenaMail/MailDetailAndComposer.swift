@@ -1,471 +1,225 @@
 import Observation
 import Serena
 
-/// Right-hand message thread reader pane with baseline-aligned header, selectable body,
-/// glyph-accurate inline links, horizontal attachment cards, quoted reply disclosure, and
-/// quick-reply bar.
 struct MailDetailPane: View {
   @Bindable var model: MailModel
+  let reply: @AppActor (MailMessage) -> Void
   @Environment(\.theme) private var theme
+  @Environment(\.viewportSize) private var viewport
+
+  @AppActor private var margin: Float { viewport.x < 1100 ? 22 : 42 }
 
   var body: some View {
-    if let message = model.activeMessage {
-      VStack(alignment: .leading, spacing: 0) {
-        threadHeader(message)
-        Divider()
+    VStack(alignment: .leading, spacing: 0) {
+      if let message = model.activeMessage {
+        actions(message).flexShrink(0)
         ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 16) {
-            senderMetadataCard(message)
-            selectableBody(message)
-            if !message.attachments.isEmpty {
-              attachmentsStrip(message.attachments)
+          VStack(alignment: .leading, spacing: 26) {
+            Text(message.subject)
+              .font(.system(size: viewport.x < 1100 ? 26 : 32, weight: .semiBold))
+              .foregroundStyle(theme.palette.foreground)
+              .fillCrossAxis()
+              .id("mail-detail-header")
+              .accessibilityRole(.heading)
+            sender(message)
+            letter(message)
+            if message.hasAttachments {
+              MailAttachments(attachments: message.attachments)
             }
-            quotedReplyDisclosure(message)
+            quotedMessage(message)
           }
-          .padding(horizontal: 22, vertical: 18)
+          .padding(horizontal: margin, vertical: 24)
+          .frame(maxWidth: 790)
           .fillCrossAxis()
         }
         .frame(minHeight: 0)
         .flexGrow(1)
         .flexShrink(1)
         .fillCrossAxis()
-
-        if let banner = model.statusBanner {
-          statusStrip(banner)
-        }
-        Divider()
-        quickReplyBar(message)
+        .id("mail-thread-\(message.id)")
+        .accessibilityLabel(message.subject)
+      } else {
+        ContentUnavailableView("No message selected", systemImage: "envelope.open")
+          .flexGrow(1).fillCrossAxis()
       }
-      .frame(height: .percent(1.0), minHeight: .points(0))
-      .fillCrossAxis()
-      .flexGrow(1)
-      .flexShrink(1)
-      .background(theme.palette.canvas)
-      .id("mail-detail-pane")
-    } else {
-      ContentUnavailableView(
-        "No Message Selected",
-        systemImage: "envelope.open",
-        description: Text("Choose a thread from the message list to read or reply.")
-      )
-      .frame(width: .percent(1.0), height: .percent(1.0))
-    }
-  }
-
-  @AppActor
-  private func threadHeader(_ message: MailMessage) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(message.subject)
-          .font(.system(size: 18, weight: .bold))
-          .foregroundStyle(theme.palette.foreground)
-          .lineLimit(2)
-          .flexShrink(1)
-        ForEach(message.labels) { label in
-          HStack(alignment: .center, spacing: 4) {
-            Circle().fill(label.dotColor).frame(width: 6, height: 6)
-            Text(label.title)
-              .font(.system(size: 11, weight: .semiBold))
-              .foregroundStyle(theme.palette.foreground)
+      if let banner = model.statusBanner {
+        HStack(alignment: .center, spacing: 8) {
+          Text(banner).font(.system(size: 13, weight: .medium))
+            .foregroundStyle(theme.palette.accent).lineLimit(1).flexShrink(1)
+          Spacer()
+          MailIconButton(id: "mail-status-dismiss", label: "Dismiss", symbol: "x") {
+            model.statusBanner = nil
           }
-          .padding(horizontal: 8, vertical: 2.5)
-          .background(label.dotColor.scaledOpacity(by: 0.18))
-          .border(label.dotColor.scaledOpacity(by: 0.35), width: 1)
-          .cornerRadius(theme.radii.pill)
-          .fixedSize(horizontal: true, vertical: false)
         }
-        Spacer(minLength: 6)
-        Text("\(message.threadCount) messages")
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(theme.palette.foregroundSubtle)
-          .padding(horizontal: 8, vertical: 2.5)
-          .background(theme.palette.surfaceSubtle)
-          .border(theme.palette.border, width: 1)
-          .cornerRadius(theme.radii.pill)
-          .layoutPriority(1)
-          .fixedSize(horizontal: true, vertical: false)
+        .padding(horizontal: margin, vertical: 4)
+        .background(theme.palette.selection)
+        .fillCrossAxis()
       }
-      .fillCrossAxis()
+      if let message = model.activeMessage {
+        if message.savedDraft != nil {
+          Button("Continue writing") { reply(message) }
+            .buttonStyle(.borderedProminent)
+            .id("mail-edit-draft")
+            .accessibilityLabel("Continue writing")
+            .padding(horizontal: margin, vertical: 24)
+        } else {
+          quickReply(message).id("mail-reply-\(message.id)").flexShrink(0)
+        }
+      }
     }
-    .padding(horizontal: 22, vertical: 14)
-    .background(theme.palette.surface.scaledOpacity(by: 0.7))
+    .frame(height: .percent(1), minHeight: .points(0))
     .fillCrossAxis()
-    .id("mail-detail-header")
+    .flexGrow(1)
+    .flexShrink(1)
+    .id("mail-detail-pane")
+    .accessibilityLabel("Conversation")
+    .onChange(of: model.activeMessage?.id) { _, _ in model.quotedExpanded = false }
   }
 
   @AppActor
-  private func senderMetadataCard(_ message: MailMessage) -> some View {
-    HStack(alignment: .center, spacing: 12) {
-      ZStack(alignment: .center) {
-        Circle()
-          .fill(message.avatarColor)
-          .frame(width: 36, height: 36)
-        Text(message.senderInitials)
-          .font(.system(size: 13, weight: .bold))
-          .foregroundStyle(Color.white)
+  private func actions(_ message: MailMessage) -> some View {
+    HStack(alignment: .center, spacing: 6) {
+      Circle().fill(message.label.dotColor).frame(width: 8, height: 8)
+      Text(message.label.title).font(.system(size: 13, weight: .medium))
+        .foregroundStyle(theme.palette.foregroundMuted)
+      Spacer()
+      MailIconButton(
+        id: "mail-toolbar-star", label: message.isStarred ? "Remove star" : "Star",
+        symbol: message.isStarred ? "star.fill" : "star",
+        tint: message.isStarred ? theme.palette.warning : nil
+      ) {
+        model.toggleStar(id: message.id)
       }
-      .frame(width: 36, height: 36)
-      .flexShrink(0)
+      MailIconButton(
+        id: "mail-toolbar-read", label: message.isUnread ? "Mark read" : "Mark unread",
+        symbol: message.isUnread ? "envelope.open" : "envelope"
+      ) {
+        model.toggleRead(id: message.id)
+      }
+      MailIconButton(id: "mail-toolbar-archive", label: "Archive", symbol: "archivebox") {
+        model.archiveMessage(id: message.id)
+      }
+      MailIconButton(id: "mail-toolbar-trash", label: "Delete", symbol: "trash") {
+        model.trashMessage(id: message.id)
+      }
+      Box().frame(width: 1, height: 18).background(theme.palette.border)
+      MailIconButton(
+        id: "mail-toolbar-reply", label: message.savedDraft == nil ? "Reply" : "Edit draft",
+        symbol: message.savedDraft == nil ? "arrow.turn.up.left" : "square.and.pencil"
+      ) {
+        reply(message)
+      }
+    }
+    .padding(horizontal: margin, vertical: 0)
+    .frame(height: 66)
+    .fillCrossAxis()
+    .windowDragRegion()
+  }
 
+  @AppActor
+  private func sender(_ message: MailMessage) -> some View {
+    HStack(alignment: .center, spacing: 12) {
+      MailAvatar(initials: message.senderInitials, color: message.avatarColor, size: 42)
       VStack(alignment: .leading, spacing: 2) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(message.senderName)
-            .font(.system(size: 13.5, weight: .semiBold))
+        HStack(alignment: .center, spacing: 8) {
+          Text(message.senderName).font(.system(size: 15, weight: .semiBold))
             .foregroundStyle(theme.palette.foreground)
-          Text("<\(message.senderEmail)>")
-            .font(.system(size: 12, weight: .regular))
-            .foregroundStyle(theme.palette.foregroundSubtle)
-            .lineLimit(1)
+          if viewport.x >= 1150 {
+            Text(message.senderEmail).font(.system(size: 12))
+              .foregroundStyle(theme.palette.foregroundSubtle)
+              .lineLimit(1).flexShrink(1)
+          }
         }
-        Text("To: \(message.recipients)")
-          .font(.system(size: 11.5, weight: .regular))
-          .foregroundStyle(theme.palette.foregroundMuted)
-          .lineLimit(1)
+        Text("To \(message.recipients)").font(.system(size: 12.5))
+          .foregroundStyle(theme.palette.foregroundSubtle).lineLimit(1)
       }
       .flexShrink(1)
-
-      Spacer(minLength: 8)
-
-      Text(message.fullTimestamp)
-        .font(.system(size: 11.5, weight: .regular))
+      .help(message.senderEmail)
+      Spacer()
+      Text(message.fullTimestamp).font(.system(size: 12.5))
         .foregroundStyle(theme.palette.foregroundSubtle)
-        .layoutPriority(1)
         .fixedSize(horizontal: true, vertical: false)
     }
-    .padding(12)
-    .background(theme.palette.surface)
-    .border(theme.palette.border.scaledOpacity(by: 0.8), width: 1)
-    .cornerRadius(theme.radii.md)
     .fillCrossAxis()
   }
 
   @AppActor
-  private func selectableBody(_ message: MailMessage) -> some View {
-    let bodyStyle = TextStyle(
-      fontFamily: "SerenaSans",
-      fontSize: 13.5,
-      weight: .regular,
-      color: theme.palette.foreground,
-      lineHeightMultiple: 1.48
-    )
-    let linkColor = theme.palette.accent
-    let runs: [StyledTextRun] = [
-      StyledTextRun(text: message.linkedParagraphPrefix),
-      StyledTextRun(
-        text: message.linkedLabel,
-        color: linkColor,
-        underline: true,
-        link: message.linkedURL
-      ),
-      StyledTextRun(text: message.linkedParagraphMiddle),
-      StyledTextRun(
-        text: message.secondLinkLabel,
-        color: linkColor,
-        underline: true,
-        link: message.secondLinkURL
-      ),
-      StyledTextRun(text: message.linkedParagraphSuffix),
-    ]
-    return VStack(alignment: .leading, spacing: 12) {
-      Text(message.leadParagraph)
-        .font(bodyStyle)
-        .fillCrossAxis()
-        .id("mail-body-p1")
-
-      Text(
-        styledRuns: runs,
-        style: bodyStyle,
-        onOpenLink: { url in model.recordOpenedLink(url) }
-      )
-      .fillCrossAxis()
-      .id("mail-body-links")
-
-      Text(message.closingParagraph)
-        .font(bodyStyle)
-        .fillCrossAxis()
-        .id("mail-body-p3")
+  private func letter(_ message: MailMessage) -> some View {
+    let style = TextStyle(
+      fontFamily: "SerenaSans", fontSize: 15.5, weight: .regular,
+      color: theme.palette.foreground, lineHeightMultiple: 1.34)
+    let runs = message.paragraph.split(separator: "*", omittingEmptySubsequences: false)
+      .enumerated().map { index, part in
+        if index.isMultiple(of: 2) { return StyledTextRun(text: String(part)) }
+        let slug = part.split(separator: " ").joined(separator: "-")
+        return StyledTextRun(
+          text: String(part), color: theme.palette.accent, underline: true,
+          link: "https://example.com/\(slug)")
+      }
+    return VStack(alignment: .leading, spacing: 14) {
+      Text(message.outgoingTo != nil ? "Hi \(message.replyTo.firstName)," : "Hi Ellis,")
+        .font(style)
+      Text(message.lead).font(style).fillCrossAxis().id("mail-body-p1")
+      Text(styledRuns: runs, style: style, onOpenLink: { model.recordOpenedLink($0) })
+        .fillCrossAxis().id("mail-body-links")
+        .accessibilityLabel(runs.map(\.text).joined())
+      if !message.closing.isEmpty {
+        Text(message.closing).font(style).fillCrossAxis().id("mail-body-p3")
+      }
+      Text(message.firstName).font(style)
     }
     .textSelection(.enabled)
     .fillCrossAxis()
   }
 
   @AppActor
-  private func attachmentsStrip(_ attachments: [MailAttachment]) -> some View {
+  private func quotedMessage(_ message: MailMessage) -> some View {
     VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .center, spacing: 6) {
-        Image(systemName: "paperclip", size: 12)
-          .foregroundStyle(theme.palette.foregroundMuted)
-        Text("\(attachments.count) Attachments")
-          .font(.system(size: 11.5, weight: .semiBold))
-          .foregroundStyle(theme.palette.foregroundMuted)
-      }
-      HStack(alignment: .center, spacing: 10) {
-        ForEach(attachments) { att in
-          Button {
-            model.statusBanner = "Previewed \(att.filename) (\(att.sizeLabel))"
-          } label: {
-            HStack(alignment: .center, spacing: 10) {
-              ZStack(alignment: .center) {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .fill(att.accentColor.scaledOpacity(by: 0.16))
-                  .frame(width: 34, height: 34)
-                Image(systemName: att.symbolName, size: 16)
-                  .foregroundStyle(att.accentColor)
-              }
-              .frame(width: 34, height: 34)
-              .flexShrink(0)
-
-              VStack(alignment: .leading, spacing: 2) {
-                Text(att.filename)
-                  .font(.system(size: 12.5, weight: .semiBold))
-                  .foregroundStyle(theme.palette.foreground)
-                  .lineLimit(1)
-                HStack(alignment: .center, spacing: 6) {
-                  Text(att.kindLabel)
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(theme.palette.foregroundSubtle)
-                  Text(att.sizeLabel)
-                    .font(.system(size: 10.5, weight: .semiBold))
-                    .foregroundStyle(theme.palette.foregroundMuted)
-                    .padding(horizontal: 6, vertical: 1)
-                    .background(theme.palette.surfaceSubtle)
-                    .cornerRadius(theme.radii.pill)
-                }
-              }
-            }
-            .padding(horizontal: 12, vertical: 9)
-            .background(theme.palette.surface)
-            .border(theme.palette.border, width: 1)
-            .cornerRadius(theme.radii.md)
-          }
-          .buttonStyle(.plain)
-          .cursor(.pointer)
-          .id("mail-attachment-\(att.id)")
-        }
-        Spacer()
-      }
-      .fillCrossAxis()
-    }
-    .fillCrossAxis()
-  }
-
-  @AppActor
-  private func quotedReplyDisclosure(_ message: MailMessage) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      DisclosureGroup("Show quoted message", isExpanded: $model.quotedExpanded) {
-        HStack(alignment: .top, spacing: 10) {
-          Box()
-            .frame(width: 3)
-            .background(theme.palette.accent.scaledOpacity(by: 0.6))
-            .cornerRadius(2)
-            .fillCrossAxis()
-          VStack(alignment: .leading, spacing: 4) {
-            Text("\(message.quotedSender) · \(message.quotedTimestamp)")
-              .font(.system(size: 11.5, weight: .semiBold))
-              .foregroundStyle(theme.palette.foregroundMuted)
-            Text(message.quotedBody)
-              .font(.system(size: 12.5, weight: .regular))
-              .foregroundStyle(theme.palette.foregroundMuted)
-          }
-          .flexGrow(1)
-        }
-        .padding(10)
-        .background(theme.palette.surfaceSubtle)
-        .cornerRadius(theme.radii.sm)
-        .fillCrossAxis()
-      }
-      .id("mail-quoted-disclosure")
-    }
-    .padding(horizontal: 10, vertical: 6)
-    .background(theme.palette.surface.scaledOpacity(by: 0.6))
-    .border(theme.palette.border.scaledOpacity(by: 0.7), width: 1)
-    .cornerRadius(theme.radii.md)
-    .fillCrossAxis()
-  }
-
-  @AppActor
-  private func statusStrip(_ text: String) -> some View {
-    HStack(alignment: .center, spacing: 8) {
-      Image(systemName: "checkmark.circle.fill", size: 13)
-        .foregroundStyle(theme.palette.success)
-      Text(text)
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(theme.palette.foreground)
-      Spacer()
-      Button("Dismiss") { model.statusBanner = nil }
-        .buttonStyle(.plain)
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(theme.palette.accent)
-    }
-    .padding(horizontal: 16, vertical: 7)
-    .background(theme.palette.accentSubtle)
-    .fillCrossAxis()
-  }
-
-  @AppActor
-  private func quickReplyBar(_ message: MailMessage) -> some View {
-    HStack(alignment: .center, spacing: 10) {
-      TextField("Reply to \(message.senderName)…", text: $model.quickReplyText)
-        .frame(minHeight: 34)
-        .flexGrow(1)
-        .id("mail-quick-reply-field")
       Button {
-        model.sendQuickReply()
+        model.quotedExpanded.toggle()
       } label: {
-        HStack(alignment: .center, spacing: 5) {
-          Image(systemName: "paperplane", size: 12)
-          Text("Send")
+        HStack(alignment: .center, spacing: 8) {
+          Image(systemName: model.quotedExpanded ? "chevron-down" : "chevron-right", size: 13)
+          Text("Earlier message").font(.system(size: 13, weight: .medium))
+          Text(message.quotedTimestamp).font(.system(size: 12))
         }
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .frame(height: 30)
       }
-      .buttonStyle(.borderedProminent)
-      .flexShrink(0)
-      .id("mail-quick-reply-send")
-    }
-    .padding(horizontal: 18, vertical: 12)
-    .background(theme.palette.surface)
-    .fillCrossAxis()
-  }
-}
-
-// MARK: - Composer Sheet & Secondary Window
-
-/// Modal composer sheet used in single-window and headless runs.
-struct MailComposerSheetView: View {
-  @Bindable var model: MailModel
-  @Environment(\.theme) private var theme
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .center, spacing: 8) {
-        Text("New Message")
-          .font(.system(size: 15, weight: .bold))
-          .foregroundStyle(theme.palette.foreground)
-        Spacer()
-        Button("Cancel") { model.isComposerSheetOpen = false }
-          .buttonStyle(.bordered)
-          .id("mail-composer-cancel")
-        Button("Send") { model.sendComposerDraft() }
-          .buttonStyle(.borderedProminent)
-          .id("mail-composer-send")
+      .buttonStyle(.plain)
+      .id("mail-quoted-disclosure")
+      .accessibilityLabel(model.quotedExpanded ? "Hide quoted message" : "Show quoted message")
+      if model.quotedExpanded {
+        Text(message.quotedBody)
+          .font(.system(size: 14)).foregroundStyle(theme.palette.foregroundMuted)
+          .textSelection(.enabled).fillCrossAxis().id("mail-quoted-body")
       }
-      .fillCrossAxis()
-      Divider()
-      composerFieldRow(label: "To", text: $model.composerTo, id: "mail-composer-to")
-      composerFieldRow(label: "Cc", text: $model.composerCc, id: "mail-composer-cc")
-      composerFieldRow(label: "Subject", text: $model.composerSubject, id: "mail-composer-subject")
-      TextEditor(text: $model.composerBody, placeholder: "Write your message…", minHeight: 160)
-        .fillCrossAxis()
-        .id("mail-composer-body")
-    }
-    .padding(16)
-    .frame(width: 520)
-    .id("mail-composer-sheet")
-  }
-
-  @AppActor
-  private func composerFieldRow(label: String, text: Binding<String>, id: String) -> some View {
-    HStack(alignment: .center, spacing: 8) {
-      Text(label)
-        .font(.system(size: 12, weight: .semiBold))
-        .foregroundStyle(theme.palette.foregroundMuted)
-        .frame(width: 56, alignment: .trailing)
-      TextField(label, text: text)
-        .flexGrow(1)
-        .id(id)
     }
     .fillCrossAxis()
   }
-}
-
-/// Parameterized secondary desktop window opened via `@Environment(\.openWindow)(id: "composer")`.
-struct MailComposerWindowView: View {
-  let draft: ComposeDraft
-  @State private var editedDraft: ComposeDraft?
-  @State private var sent = false
-  @Environment(\.theme) private var theme
 
   @AppActor
-  private var current: ComposeDraft { editedDraft ?? draft }
-
-  @AppActor
-  private var toBinding: Binding<String> {
-    Binding(
-      get: { current.to },
-      set: { next in
-        var copy = current
-        copy.to = next
-        editedDraft = copy
+  private func quickReply(_ message: MailMessage) -> some View {
+    let binding = model.replyText(for: message.id)
+    return HStack(alignment: .center, spacing: 10) {
+      HStack(alignment: .center, spacing: 10) {
+        Image(systemName: "arrow.turn.up.left", size: 16)
+          .foregroundStyle(theme.palette.foregroundSubtle)
+        TextField("Reply to \(message.replyTo.firstName)…", text: binding)
+          .textFieldStyle(.plain)
+          .frame(minWidth: 72, minHeight: 34)
+          .flexGrow(1).flexShrink(1)
+          .id("mail-quick-reply-field")
+          .accessibilityLabel("Reply to \(message.replyTo.name)")
+        MailSendButton(id: "mail-quick-reply-send") { model.sendQuickReply(to: message.id) }
       }
-    )
-  }
-
-  @AppActor
-  private var ccBinding: Binding<String> {
-    Binding(
-      get: { current.cc },
-      set: { next in
-        var copy = current
-        copy.cc = next
-        editedDraft = copy
-      }
-    )
-  }
-
-  @AppActor
-  private var subjectBinding: Binding<String> {
-    Binding(
-      get: { current.subject },
-      set: { next in
-        var copy = current
-        copy.subject = next
-        editedDraft = copy
-      }
-    )
-  }
-
-  @AppActor
-  private var bodyBinding: Binding<String> {
-    Binding(
-      get: { current.body },
-      set: { next in
-        var copy = current
-        copy.body = next
-        editedDraft = copy
-      }
-    )
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .center, spacing: 8) {
-        Text(current.subject.isEmpty ? "New Message" : current.subject)
-          .font(.system(size: 14, weight: .semiBold))
-          .foregroundStyle(theme.palette.foreground)
-          .lineLimit(1)
-          .windowDragRegion()
-        Spacer()
-        Button(sent ? "Sent" : "Send") { sent = true }
-          .buttonStyle(.borderedProminent)
-          .id("mail-window-send")
-      }
-      .padding(horizontal: 16, vertical: 10)
-      .background(theme.palette.surface)
-      Divider()
-      VStack(alignment: .leading, spacing: 10) {
-        TextField("To", text: toBinding).id("mail-window-to")
-        TextField("Cc", text: ccBinding).id("mail-window-cc")
-        TextField("Subject", text: subjectBinding).id("mail-window-subject")
-        TextEditor(text: bodyBinding, placeholder: "Write your message…", minHeight: 220)
-          .flexGrow(1)
-          .fillCrossAxis()
-          .id("mail-window-body")
-      }
-      .padding(16)
+      .padding(top: 10, leading: 16, bottom: 10, trailing: 10)
+      .background(theme.palette.surfaceInteractive)
+      .cornerRadius(12)
       .flexGrow(1)
-      .fillCrossAxis()
+      .flexShrink(1)
     }
-    .frame(width: .percent(1.0), height: .percent(1.0))
-    .background(theme.palette.canvas)
-    .id("mail-composer-window")
+    .padding(top: 12, leading: margin, bottom: 24, trailing: margin)
+    .fillCrossAxis()
   }
 }

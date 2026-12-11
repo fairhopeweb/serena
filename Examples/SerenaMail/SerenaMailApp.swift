@@ -4,16 +4,16 @@ import SerenaAppTooling
 @main
 struct SerenaMailApp: ToolingApp {
   static let executableName = "serena-mail"
-  static let abstract = "Mimestream-grade 3-pane macOS Mail reference app built with Serena."
+  static let abstract = "Three-pane mail for the Fieldwork architecture studio."
 
   var body: some Scene {
     Window("Serena Mail", id: "main", width: 1280, height: 800) {
-      MailView(model: MailModel.preset(for: "inbox-dark"))
+      MailView(model: MailModel.preset(for: "inbox-light"))
     }
     .windowStyle(.hiddenTitleBar)
     .windowToolbarStyle(.unified)
     .windowMinSize(width: 960, height: 600)
-    .preferredColorScheme(.dark)
+    .preferredColorScheme(.light)
     .environment(\.fontResolutionPolicy, .synchronous)
 
     WindowGroup("Compose Message", id: "composer", for: ComposeDraft.self) { draft in
@@ -23,13 +23,13 @@ struct SerenaMailApp: ToolingApp {
     .defaultSize(width: 560, height: 480)
     .windowStyle(.hiddenTitleBar)
     .windowToolbarStyle(.unified)
-    .preferredColorScheme(.dark)
+    .preferredColorScheme(.light)
     .environment(\.fontResolutionPolicy, .synchronous)
 
     NamedScene(
       "inbox-dark",
       description:
-        "3-pane Mimestream-grade dark inbox with search tokens, rich thread, and inline links"
+        "Fieldwork inbox and the Orchard House correspondence in dark mode"
     ) {
       MailView(model: MailModel.preset(for: "inbox-dark"))
     }
@@ -39,7 +39,7 @@ struct SerenaMailApp: ToolingApp {
 
     NamedScene(
       "inbox-light",
-      description: "3-pane Mimestream-grade light inbox with clean macOS surface hierarchy"
+      description: "Fieldwork inbox and the Orchard House correspondence in light mode"
     ) {
       MailView(model: MailModel.preset(for: "inbox-light"))
     }

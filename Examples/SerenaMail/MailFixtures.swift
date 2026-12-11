@@ -1,384 +1,137 @@
 import Serena
 
-/// Curated desktop-grade inbox thread fixtures for `serena-mail`.
 enum MailFixtures {
+  static let draft = ComposeDraft(
+    id: "draft-orchard",
+    to: "mira.bell@example.com",
+    cc: "kit.park@example.com",
+    subject: "Orchard House walkthrough",
+    body: "Hi Mira,\n\nThursday at four works for us. I’ll bring the green tile so we "
+      + "can hold it up against the brick in that afternoon light.\n\nSee you there,\nEllis"
+  )
+
   static func allMessages() -> [MailMessage] {
-    [
-      metalResizeMessage(),
-      squircleTokensMessage(),
-      linuxMuslMessage(),
-      layoutCacheMessage(),
-      a11yAuditMessage(),
-      packagingDryRunMessage(),
-      swiftForumsMessage(),
-      launchDraftMessage(),
-    ]
+    [orchard, kiln, lunch, library, linen, opening, stairs, proofs, sent, draftMessage, archive]
   }
 
-  private static func metalResizeMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-1",
-      senderName: "Elena Rostova",
-      senderEmail: "elena@example.com",
-      senderInitials: "ER",
-      avatarColor: .srgb(red: 0.24, green: 0.54, blue: 0.98),
-      recipients: "Avery Park, Core Rendering Team",
-      subject: "SerenaMetal 120 Hz Live Resize Sign-Off",
-      preview:
-        "Attached the Architecture RFC and Metal frame trace. Zero tear across corner drags.",
-      timestamp: "10:42 AM",
-      fullTimestamp: "Today at 10:42 AM",
-      isUnread: true,
-      isStarred: true,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.engineering, .releases],
-      threadCount: 3,
-      leadParagraph:
-        "Hey Avery — we just wrapped the 120 Hz live-resize soak on macOS 27.2 with "
-        + "presentsWithTransaction enabled on CAMetalLayer and SDL_AddEventWatch keeping layout "
-        + "synchronized during modal corner drags.",
-      linkedParagraphPrefix: "You can inspect the full solver breakdown in ",
-      linkedLabel: "Architecture RFC #15",
-      linkedURL: "https://serena.dev/rfcs/15-desktop-fidelity",
-      linkedParagraphMiddle: " and compare the frame timings inside ",
-      secondLinkLabel: "Metal Frame Trace Report",
-      secondLinkURL: "https://serena.dev/traces/metal-live-resize",
-      linkedParagraphSuffix: " before we cut the v0.3 milestone tag tonight.",
-      closingParagraph:
-        "Both portal-routed Picker(.menu) overlays and global outset focus rings passed the full "
-        + "Tab traversal audit with zero clipped popups and zero steady-frame allocations.",
-      attachments: [
-        MailAttachment(
-          id: "att-rfc",
-          filename: "Architecture-RFC.pdf",
-          sizeLabel: "2.4 MB",
-          kindLabel: "PDF Document",
-          symbolName: "doc.text",
-          accentColor: .srgb(red: 0.92, green: 0.34, blue: 0.32)
-        ),
-        MailAttachment(
-          id: "att-trace",
-          filename: "Metal-Frame-Trace.png",
-          sizeLabel: "1.8 MB",
-          kindLabel: "PNG Capture",
-          symbolName: "photo",
-          accentColor: .srgb(red: 0.25, green: 0.58, blue: 0.98)
-        ),
-      ],
-      quotedSender: "Avery Park <avery@example.com>",
-      quotedTimestamp: "Today at 9:15 AM",
-      quotedBody:
-        "Can we confirm zero-retry frame-0 convergence on CustomLayout and ViewThatFits before "
-        + "merging the flagship replicas?"
-    )
-  }
+  private static let orchard = MailMessage(
+    id: "msg-1", senderName: "Mira Bell", avatarColor: mailColor(0xA9573D),
+    recipients: "me, Kit Park", subject: "Orchard House, west garden", timestamp: "10:42 AM",
+    isStarred: true, isTeamMember: true, label: .projects,
+    lead: "The pear tree can stay. We moved the garden wall back by two courses of brick, "
+      + "just enough to clear the roots and make room for a bench under the branches.",
+    paragraph: "I’ve marked the change on the *west elevation* and added a few *site photos* "
+      + "from yesterday. The light reaches the kitchen table just after four.",
+    closing: "Could you come Thursday? I’d love to see it together before we set the stone.",
+    attachments: [
+      MailAttachment(filename: "Elevation.pdf", sizeLabel: "2.4 MB", artwork: .elevation),
+      MailAttachment(filename: "Garden.jpg", sizeLabel: "1.8 MB", artwork: .garden),
+    ],
+    quotedTimestamp: "Yesterday, 3:15 PM",
+    quotedBody: "How close does the new wall come to the pear tree? It was the first thing "
+      + "the family showed us when we visited. I’d hate to lose it."
+  )
 
-  private static func squircleTokensMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-2",
-      senderName: "Marcus Vance",
-      senderEmail: "marcus@example.com",
-      senderInitials: "MV",
-      avatarColor: .srgb(red: 0.58, green: 0.40, blue: 0.96),
-      recipients: "Avery Park, Design Systems",
-      subject: "Continuous squircle icon badges & OKLab contrast tokens",
-      preview:
-        "Updated the System Settings 20x20 badge palette and verified APCA readability in Light.",
-      timestamp: "9:18 AM",
-      fullTimestamp: "Today at 9:18 AM",
-      isUnread: true,
-      isStarred: false,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.design],
-      threadCount: 2,
-      leadParagraph:
-        "Finished dialing in continuous squircle geometry (cornerRadius: 5, style: .continuous) "
-        + "across the System Settings sidebar badges and light-mode card borders.",
-      linkedParagraphPrefix: "Compare the contrast tables in ",
-      linkedLabel: "OKLab Contrast Spec",
-      linkedURL: "https://serena.dev/design/oklab-tokens",
-      linkedParagraphMiddle: " and review the optical stroke curves in ",
-      secondLinkLabel: "Symbol Metrics Guide",
-      secondLinkURL: "https://serena.dev/design/symbol-metrics",
-      linkedParagraphSuffix: ".",
-      closingParagraph:
-        "All 11 sidebar categories hit >= 4.5:1 foreground contrast with crisp 1pt inset dividers.",
-      attachments: [
-        MailAttachment(
-          id: "att-tokens",
-          filename: "OKLab-Palette-Audit.pdf",
-          sizeLabel: "890 KB",
-          kindLabel: "PDF Spec",
-          symbolName: "doc.text",
-          accentColor: .srgb(red: 0.68, green: 0.42, blue: 0.96)
-        )
-      ],
-      quotedSender: "Elena Rostova <elena@example.com>",
-      quotedTimestamp: "Yesterday at 6:40 PM",
-      quotedBody: "Let's keep the sidebar badge icons at 11pt crisp white stroke inside 20x20."
-    )
-  }
+  private static let kiln = MailMessage(
+    id: "msg-2", senderName: "Jonas Lee", avatarColor: mailColor(0x466E86),
+    subject: "Glaze tests from the kiln", timestamp: "9:26 AM", isUnread: true,
+    label: .materials,
+    lead: "The green came out darker than the first batch. In daylight it’s almost olive.",
+    paragraph: "I set aside the *speckled tile* and the *satin green* so you can try both on site.",
+    closing: "I can drop them off at the studio after lunch.",
+    quotedTimestamp: "Tuesday, 11:00 AM", quotedBody: "Could we borrow a pair of fired samples?"
+  )
 
-  private static func linuxMuslMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-3",
-      senderName: "Kenji Takahashi",
-      senderEmail: "kenji@example.com",
-      senderInitials: "KT",
-      avatarColor: .srgb(red: 0.18, green: 0.72, blue: 0.54),
-      recipients: "Avery Park, Release Engineering",
-      subject: "Linux swift:6.4 musl static cross-compile & Lavapipe CI green",
-      preview:
-        "Every target compiles cleanly with -strict-memory-safety and zero musl warnings.",
-      timestamp: "8:05 AM",
-      fullTimestamp: "Today at 8:05 AM",
-      isUnread: true,
-      isStarred: false,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.engineering, .vercel],
-      threadCount: 4,
-      leadParagraph:
-        "Verified the aarch64-swift-linux-musl cross-compile matrix alongside Vulkan Lavapipe "
-        + "headless GPU runs. Differential pixel parity against SerenaRef holds at delta <= 1.",
-      linkedParagraphPrefix: "Build logs are archived at ",
-      linkedLabel: "CI Workflow Run #1428",
-      linkedURL: "https://serena.dev/ci/runs/1428",
-      linkedParagraphMiddle: " alongside the binary size diff in ",
-      secondLinkLabel: "Musl Size Report",
-      secondLinkURL: "https://serena.dev/ci/musl-size",
-      linkedParagraphSuffix: ".",
-      closingParagraph:
-        "Ready to land the flagship reference apps and publish the updated screenshots.",
-      attachments: [
-        MailAttachment(
-          id: "att-ci",
-          filename: "Lavapipe-Parity-Log.txt",
-          sizeLabel: "142 KB",
-          kindLabel: "CI Artifact",
-          symbolName: "doc.text",
-          accentColor: .srgb(red: 0.20, green: 0.74, blue: 0.55)
-        )
-      ],
-      quotedSender: "Avery Park <avery@example.com>",
-      quotedTimestamp: "Yesterday at 5:12 PM",
-      quotedBody: "Please double-check FoundationEssentials guards on Linux musl."
-    )
-  }
+  private static let lunch = MailMessage(
+    id: "msg-3", senderName: "Kit Park", avatarColor: mailColor(0x677654),
+    recipients: "Studio", subject: "Friday lunch on the roof", timestamp: "8:51 AM",
+    isUnread: true, isTeamMember: true, label: .studio,
+    lead: "I booked the long table for twelve. If it rains, we’re moving into the model shop.",
+    paragraph: "Please check the *lunch list* and add anything I missed to the *market order*.",
+    closing: "No need to bring bread. I went a bit overboard at the bakery.",
+    quotedTimestamp: "Yesterday, 5:12 PM", quotedBody: "Are we still on for Friday?"
+  )
 
-  private static func layoutCacheMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-4",
-      senderName: "Sophia Lindqvist",
-      senderEmail: "sophia@example.com",
-      senderInitials: "SL",
-      avatarColor: .srgb(red: 0.94, green: 0.45, blue: 0.28),
-      recipients: "Avery Park, Layout Guild",
-      subject: "Taffy 0.15 parity suite & 9-slot MeasureCacheRing benchmarks",
-      preview:
-        "Clean siblings stay 100% cache-hot on 1pt parent resizes, cutting steady layout by 4.2x.",
-      timestamp: "Yesterday",
-      fullTimestamp: "Yesterday at 4:27 PM",
-      isUnread: true,
-      isStarred: true,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.engineering],
-      threadCount: 2,
-      leadParagraph:
-        "Ported aspect_tests, fit_content_tests, and grid_tests into SerenaLayoutTests. The 9-slot "
-        + "second-chance cache preserves sibling entries whenever known dimensions are definite.",
-      linkedParagraphPrefix: "Full flamegraphs are posted in ",
-      linkedLabel: "Layout Benchmark Deck",
-      linkedURL: "https://serena.dev/perf/layout-cache",
-      linkedParagraphMiddle: " and tracked under ",
-      secondLinkLabel: "Phase 31 Closure",
-      secondLinkURL: "https://serena.dev/milestones/phase-31",
-      linkedParagraphSuffix: ".",
-      closingParagraph:
-        "Text baseline alignment (firstTextBaseline / lastTextBaseline) is verified across runs.",
-      attachments: [
-        MailAttachment(
-          id: "att-bench",
-          filename: "Layout-Cache-Profile.png",
-          sizeLabel: "940 KB",
-          kindLabel: "PNG Chart",
-          symbolName: "photo",
-          accentColor: .srgb(red: 0.94, green: 0.52, blue: 0.24)
-        )
-      ],
-      quotedSender: "Kenji Takahashi <kenji@example.com>",
-      quotedTimestamp: "Yesterday at 2:00 PM",
-      quotedBody: "Does RTL mirroring cover CSS Grid auto-placement as well?"
-    )
-  }
-}
+  private static let library = MailMessage(
+    id: "msg-4", senderName: "Ada Moss", avatarColor: mailColor(0x826887),
+    subject: "A reading room for Eastbank", timestamp: "Yesterday", isStarred: true,
+    label: .projects,
+    lead:
+      "We’re hoping to open the library doors to the river again, starting with the old stacks.",
+    paragraph: "Here’s the *library brief* and a link to the *community survey*. Most of the "
+      + "children drew window seats.",
+    closing: "Would you be interested in a visit next week?",
+    attachments: [
+      MailAttachment(filename: "Eastbank.pdf", sizeLabel: "880 KB", artwork: .document)
+    ],
+    quotedTimestamp: "Monday, 4:02 PM", quotedBody: "What plans do you have for the river side?"
+  )
 
-extension MailFixtures {
-  private static func a11yAuditMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-5",
-      senderName: "Devon Brooks",
-      senderEmail: "devon@example.com",
-      senderInitials: "DB",
-      avatarColor: .srgb(red: 0.26, green: 0.68, blue: 0.88),
-      recipients: "Avery Park",
-      subject: "Accessibility & VoiceOver tree audit for NavigationSplitView",
-      preview:
-        "Split dividers, disclosure chevrons, and portal menus expose clean AccessKit roles.",
-      timestamp: "Yesterday",
-      fullTimestamp: "Yesterday at 1:14 PM",
-      isUnread: false,
-      isStarred: false,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.design, .releases],
-      threadCount: 1,
-      leadParagraph:
-        "Ran the full Tab / Shift+Tab / Arrow key audit across SerenaMail and SerenaSettings. "
-        + "Outset focus rings stay crisp over dark cards and light grouped forms alike.",
-      linkedParagraphPrefix: "Review the checklist at ",
-      linkedLabel: "A11y Audit Matrix",
-      linkedURL: "https://serena.dev/a11y/phase-34",
-      linkedParagraphMiddle: " and sample JSON tree in ",
-      secondLinkLabel: "Semantic Tree Dump",
-      secondLinkURL: "https://serena.dev/a11y/tree-dump",
-      linkedParagraphSuffix: ".",
-      closingParagraph: "No blockers remaining from the accessibility review.",
-      attachments: [
-        MailAttachment(
-          id: "att-a11y",
-          filename: "A11y-Tree-Audit.pdf",
-          sizeLabel: "512 KB",
-          kindLabel: "PDF Report",
-          symbolName: "doc.text",
-          accentColor: .srgb(red: 0.26, green: 0.68, blue: 0.88)
-        )
-      ],
-      quotedSender: "Avery Park <avery@example.com>",
-      quotedTimestamp: "Yesterday at 11:02 AM",
-      quotedBody: "Let's make sure DisclosureGroup and Picker(.menu) both participate in Tab."
-    )
-  }
+  private static let linen = MailMessage(
+    id: "msg-5", senderName: "Sol Neves", avatarColor: mailColor(0x91714C),
+    subject: "Natural linen, sample lengths", timestamp: "Yesterday", isUnread: true,
+    label: .materials,
+    lead: "Two metres of each weave are on their way. We tucked a strip of the selvedge in too.",
+    paragraph: "The *care notes* and *shrinkage chart* are worth sharing with the upholsterer.",
+    quotedTimestamp: "Monday, 3:30 PM", quotedBody: "We’d like enough to hang in a full window."
+  )
 
-  private static func packagingDryRunMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-6",
-      senderName: "Priya Nair",
-      senderEmail: "priya@example.com",
-      senderInitials: "PN",
-      avatarColor: .srgb(red: 0.88, green: 0.36, blue: 0.62),
-      recipients: "Avery Park, Swift Team",
-      subject: "Packaging serena-mail.app & notarized DMG dry run",
-      preview:
-        "Zero AppKit/SwiftUI links in otool -L audit; Retina .icns synthesized in pure Swift.",
-      timestamp: "Mon",
-      fullTimestamp: "Monday at 3:50 PM",
-      isUnread: false,
-      isStarred: false,
-      isTeamMember: true,
-      mailbox: .inbox,
-      labels: [.vercel, .releases],
-      threadCount: 2,
-      leadParagraph:
-        "Completed the standalone bundle dry run via swift package serena --product serena-mail. "
-        + "The stripped arm64 Release bundle launches in under 42 ms cold.",
-      linkedParagraphPrefix: "Inspect the bundle manifest at ",
-      linkedLabel: "Packaging Report",
-      linkedURL: "https://serena.dev/packaging/v03",
-      linkedParagraphMiddle: " and symbol audit in ",
-      secondLinkLabel: "otool Purity Check",
-      secondLinkURL: "https://serena.dev/packaging/otool",
-      linkedParagraphSuffix: ".",
-      closingParagraph: "DMG layout and Linux AppImage artifacts are both ready to ship.",
-      attachments: [
-        MailAttachment(
-          id: "att-pkg",
-          filename: "Bundle-Purity-Audit.pdf",
-          sizeLabel: "620 KB",
-          kindLabel: "PDF Audit",
-          symbolName: "doc.text",
-          accentColor: .srgb(red: 0.88, green: 0.36, blue: 0.62)
-        )
-      ],
-      quotedSender: "Priya Nair <priya@example.com>",
-      quotedTimestamp: "Monday at 11:30 AM",
-      quotedBody: "Starting the arm64 DMG synthesis pass now."
-    )
-  }
+  private static let opening = MailMessage(
+    id: "msg-6", senderName: "Noa Ortiz", avatarColor: mailColor(0x43766F),
+    subject: "Opening night at the foundry", timestamp: "Monday", label: .events,
+    lead: "The show is up! We left one of the furnaces in the gallery exactly where we found it.",
+    paragraph: "The *invitation* has the details. Follow the *footpath* north from the station.",
+    closing: "Come early if you can. There’s a tour at six.",
+    quotedTimestamp: "Friday, 9:42 AM", quotedBody: "Is the south door open during the show?"
+  )
 
-  private static func swiftForumsMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-7",
-      senderName: "Swift Forums Digest",
-      senderEmail: "digest@example.com",
-      senderInitials: "SF",
-      avatarColor: .srgb(red: 0.94, green: 0.42, blue: 0.22),
-      recipients: "Avery Park",
-      subject: "SE-0527 UniqueArray & Span performance notes in Swift 6.4",
-      preview:
-        "Weekly summary covering noncopyable arenas, inline arrays, and strict memory safety.",
-      timestamp: "Sun",
-      fullTimestamp: "Sunday at 6:00 PM",
-      isUnread: false,
-      isStarred: false,
-      isTeamMember: false,
-      mailbox: .inbox,
-      labels: [.engineering],
-      threadCount: 1,
-      leadParagraph:
-        "Highlights from this week's Swift Evolution discussions on zero-ARC containers.",
-      linkedParagraphPrefix: "Read the full thread on ",
-      linkedLabel: "Swift Forums",
-      linkedURL: "https://forums.swift.org/c/evolution",
-      linkedParagraphMiddle: " and check ",
-      secondLinkLabel: "Swift 6.4 Release Notes",
-      secondLinkURL: "https://swift.org/blog",
-      linkedParagraphSuffix: ".",
-      closingParagraph: "No attachments included in digest summaries.",
-      attachments: [],
-      quotedSender: "Swift Evolution Bot",
-      quotedTimestamp: "Last week",
-      quotedBody: "Previous weekly digest archived."
-    )
-  }
+  private static let stairs = MailMessage(
+    id: "msg-7", senderName: "Leo Wade", avatarColor: mailColor(0x64728D),
+    subject: "Oak stair, handrail detail", timestamp: "Monday", isTeamMember: true,
+    label: .projects,
+    lead: "I tried the round profile in solid oak. It feels better in the hand than the oval.",
+    paragraph: "I put the *section* and *cost sheet* in the project folder.",
+    attachments: [MailAttachment(filename: "Oak.pdf", sizeLabel: "1.2 MB", artwork: .document)],
+    quotedTimestamp: "Friday, 8:18 AM", quotedBody: "Let’s try both before we order the timber."
+  )
 
-  private static func launchDraftMessage() -> MailMessage {
-    MailMessage(
-      id: "msg-8",
-      senderName: "Avery Park",
-      senderEmail: "avery@example.com",
-      senderInitials: "AB",
-      avatarColor: .srgb(red: 0.30, green: 0.52, blue: 0.95),
-      recipients: "team@example.com",
-      subject: "Draft: Serena v0.3 Desktop Fidelity Launch Post",
-      preview:
-        "Walkthrough showcasing Mimestream Mail and System Settings on native Metal & Vulkan.",
-      timestamp: "Draft",
-      fullTimestamp: "Saved 15 minutes ago",
-      isUnread: false,
-      isStarred: false,
-      isTeamMember: true,
-      mailbox: .drafts,
-      labels: [.releases, .vercel],
-      threadCount: 1,
-      leadParagraph:
-        "Serena now ships full Taffy-grade Flexbox/Grid parity, native unified titlebars, "
-        + "tear-free Metal live resize, and desktop Form/List controls.",
-      linkedParagraphPrefix: "Preview the blog staging URL at ",
-      linkedLabel: "Staging Draft",
-      linkedURL: "https://serena.dev/blog/desktop-fidelity",
-      linkedParagraphMiddle: " and review assets in ",
-      secondLinkLabel: "Screenshot Gallery",
-      secondLinkURL: "https://serena.dev/gallery",
-      linkedParagraphSuffix: ".",
-      closingParagraph: "Ready for final copy edit.",
-      attachments: [],
-      quotedSender: "Avery Park",
-      quotedTimestamp: "Yesterday",
-      quotedBody: "Outline notes for Phases 31-34."
-    )
-  }
+  private static let proofs = MailMessage(
+    id: "msg-8", senderName: "June May", avatarColor: mailColor(0xA8656B),
+    subject: "Proofs for the winter journal", timestamp: "Friday", label: .studio,
+    lead: "Have a look at the way the fold cuts across the courtyard on page twelve.",
+    paragraph: "You’ll find the *proofs* and *printer’s marks* in the shared folder.",
+    quotedTimestamp: "Thursday, 2:04 PM", quotedBody: "Can you try that photo across the spread?"
+  )
+
+  private static let sent = MailMessage(
+    id: "msg-9", senderName: "Ellis Reed", avatarColor: mailColor(0x316760),
+    recipients: "Kit Park",
+    outgoingTo: MailRecipient(name: "Kit Park", email: "kit.park@example.com"),
+    subject: "Thursday site visit", timestamp: "8:30 AM",
+    isTeamMember: true, mailbox: .sent, label: .studio,
+    lead: "I’ll meet you by the gate. I’ve got the keys and the long tape.",
+    paragraph: "Can you bring a copy of the *plan* and the *survey*?",
+    quotedTimestamp: "Yesterday, 2:45 PM", quotedBody: "How does four o’clock sound?"
+  )
+
+  private static let draftMessage = MailMessage(
+    id: "msg-10", senderName: "Ellis Reed", avatarColor: mailColor(0x316760),
+    recipients: "Mira Bell", outgoingTo: MailRecipient(name: "Mira Bell", email: draft.to),
+    savedDraft: draft,
+    subject: draft.subject, timestamp: "8:14 AM", isTeamMember: true,
+    mailbox: .drafts, label: .projects,
+    lead: "Thursday at four works for us. I’ll bring the green tile so we can "
+      + "hold it up against the brick in that afternoon light.",
+    paragraph: "See you there,", quotedTimestamp: "Yesterday, 6:15 PM",
+    quotedBody: "I should have the drawings in the morning. Are you free Thursday?"
+  )
+
+  private static let archive = MailMessage(
+    id: "msg-11", senderName: "Eli Stone", avatarColor: mailColor(0x695D87),
+    subject: "Courtyard planting schedule", timestamp: "May 12", mailbox: .archive,
+    label: .projects,
+    lead: "All the ferns have arrived, and the nursery found us a single white magnolia.",
+    paragraph: "Here’s the *schedule* and the updated *plant list*.",
+    quotedTimestamp: "May 9", quotedBody: "Any news from the nursery?"
+  )
 }

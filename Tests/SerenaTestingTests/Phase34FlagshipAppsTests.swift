@@ -455,6 +455,9 @@ struct Phase34FlagshipAppsTests {
       .deletingLastPathComponent()
       .deletingLastPathComponent()
     let expectations: [(path: String, width: Int, height: Int)] = [
+      ("docs/assets/press-overprint.png", 1280, 800),
+      ("docs/assets/trail-ridge.png", 1280, 800),
+      ("docs/assets/beat-groove.png", 1280, 800),
       ("docs/assets/mail-mimestream.png", 1280, 800),
       ("docs/assets/settings-macos.png", 980, 720),
     ]

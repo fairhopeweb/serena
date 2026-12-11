@@ -33,7 +33,7 @@ struct Phase37RaycastHexTests {
       in: root.appendingPathComponent("Examples/SerenaVoiceHUD")
     )
     #expect(launcherSymbols.count >= 10)
-    #expect(voiceSymbols.count >= 4)
+    #expect(voiceSymbols.isSuperset(of: ["mic", "check"]))
 
     let pack = SerenaStarterSymbolPack.shared
     for symbol in launcherSymbols.union(voiceSymbols).sorted() {
@@ -63,9 +63,9 @@ struct Phase37RaycastHexTests {
     #expect(voiceCatalog.windows[0].initiallyVisible == false)
     #expect(voiceCatalog.windows[0].transparent == true)
     #expect(voiceCatalog.windows[0].contentSizing == .fit)
-    #expect(voiceCatalog.windows[0].overlaySpec?.behindWindowMaterial == .glass)
+    #expect(voiceCatalog.windows[0].overlaySpec?.behindWindowMaterial == .some(.none))
     #expect(voiceCatalog.menuBarExtras.count == 1)
-    #expect(voiceCatalog.menuBarExtras[0].symbolName == "mic.fill")
+    #expect(voiceCatalog.menuBarExtras[0].symbolName == "mic")
     #expect(voiceCatalog.isDaemonMode == true)
     #expect(voiceCatalog.runsAsDaemon == true)
     #expect(
@@ -305,12 +305,11 @@ extension Phase37RaycastHexTests {
       .deletingLastPathComponent()
   }
 
-  /// Extracts every literal string passed to `Image(systemName: "...")` or `symbolName: "..."`
-  /// across all Swift source files in `directory` using portable `FoundationEssentials` APIs.
+  /// Collect symbol literals from image views, catalog entries, and menu bar extras.
   private static func extractSymbolLiterals(in directory: URL) throws -> Set<String> {
     let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
     var found: Set<String> = []
-    let prefixes = ["Image(systemName: \"", "symbolName: \""]
+    let prefixes = ["Image(systemName: \"", "symbolName: \"", "systemImage: \""]
     for name in names where name.hasSuffix(".swift") {
       let fileURL = directory.appendingPathComponent(name)
       let source = try String(contentsOf: fileURL, encoding: .utf8)
