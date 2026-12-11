@@ -2,7 +2,7 @@ private import SerenaCore
 
 /// Font resolution, family-alias matching, and per-run fallback construction for `TextSystem`.
 extension TextSystem {
-  internal mutating func cacheTransientFaceIfNeeded(_ face: any FontFace) {
+  internal mutating func cacheTransientFaceIfNeeded(_ face: SFNTFontFace) {
     guard !registeredFaceIDs.contains(face.faceID) else { return }
     facesByID[face.faceID] = face
     let maxEntries = cacheBudget.maxResolvedFontEntries
@@ -25,7 +25,7 @@ extension TextSystem {
     }
   }
 
-  internal mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
+  internal mutating func resolveFontCached(for style: TextStyle) -> SFNTFontFace {
     let opszBits: UInt32 =
       hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
     let key = FontResolveKey(
@@ -65,14 +65,13 @@ extension TextSystem {
 
   static func resolveFont(
     for style: TextStyle,
-    fonts: [any FontFace],
+    fonts: [SFNTFontFace],
     userFontStartIndex: Int,
-    useBundledFonts: Bool,
     resolvedAliases: [String: [UInt64]] = [:]
-  ) -> any FontFace {
+  ) -> SFNTFontFace {
     let targetFamily = normalizedFamily(style.fontFamily)
     let aliasIDs = resolvedAliases[targetFamily]
-    var bestFace: any FontFace = fonts[0]
+    var bestFace = fonts[0]
     var bestScore = Int.max
 
     for (idx, face) in fonts.enumerated() {
@@ -81,7 +80,6 @@ extension TextSystem {
         face: face,
         index: idx,
         userFontStartIndex: userFontStartIndex,
-        useBundledFonts: useBundledFonts,
         aliasIDs: aliasIDs
       )
       let (weightDiff, weightBias) = weightDistance(for: face, requested: style.weight)
@@ -96,12 +94,10 @@ extension TextSystem {
   }
 
   private static func weightDistance(
-    for face: any FontFace,
+    for face: SFNTFontFace,
     requested: FontWeight
   ) -> (diff: Int, bias: Int) {
-    if let sfnt = face as? SFNTFontFace,
-      let wghtAxis = sfnt.variationAxes.first(where: { $0.tag == .weight })
-    {
+    if let wghtAxis = face.variationAxes.first(where: { $0.tag == .weight }) {
       let req = Float(requested.rawValue)
       let lo = min(wghtAxis.minValue, wghtAxis.maxValue)
       let hi = max(wghtAxis.minValue, wghtAxis.maxValue)
@@ -117,15 +113,15 @@ extension TextSystem {
   }
 
   private static func instantiateIfVariable(
-    _ face: any FontFace,
+    _ face: SFNTFontFace,
     for style: TextStyle
-  ) -> any FontFace {
-    guard let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty else {
+  ) -> SFNTFontFace {
+    guard !face.variationAxes.isEmpty else {
       return face
     }
     var coords: [FontVariationCoord] = []
-    coords.reserveCapacity(sfnt.variationAxes.count + style.variationCoords.count)
-    for axis in sfnt.variationAxes {
+    coords.reserveCapacity(face.variationAxes.count + style.variationCoords.count)
+    for axis in face.variationAxes {
       switch axis.tag {
       case .weight:
         coords.append(FontVariationCoord(tag: .weight, value: Float(style.weight.rawValue)))
@@ -146,20 +142,19 @@ extension TextSystem {
       }
     }
     coords.append(contentsOf: style.variationCoords)
-    return sfnt.instantiated(coords: coords)
+    return face.instantiated(coords: coords)
   }
 
   static func fallbackChain(
     weight: FontWeight,
-    primary: any FontFace,
-    fallbackFonts: [any FontFace],
-    fonts: [any FontFace],
-    userFontStartIndex: Int,
-    useBundledFonts: Bool
-  ) -> [any FontFace] {
-    var chain: [any FontFace] = []
+    primary: SFNTFontFace,
+    fallbackFonts: [SFNTFontFace],
+    fonts: [SFNTFontFace],
+    userFontStartIndex: Int
+  ) -> [SFNTFontFace] {
+    var chain: [SFNTFontFace] = []
     var seen: Set<UInt64> = [primary.faceID]
-    func appendUnique(_ candidate: any FontFace) {
+    func appendUnique(_ candidate: SFNTFontFace) {
       if seen.insert(candidate.faceID).inserted {
         chain.append(candidate)
       }
@@ -174,66 +169,41 @@ extension TextSystem {
       }
     }
     let wantBold = weight >= .semiBold
-    if useBundledFonts {
-      let complementaryMono = !primary.metrics.isMonospace
-      if complementaryMono {
-        appendUnique(wantBold ? BundledFonts.jetBrainsMonoBold : BundledFonts.jetBrainsMonoRegular)
-        appendUnique(wantBold ? BundledFonts.interBold : BundledFonts.interRegular)
-      } else {
-        appendUnique(wantBold ? BundledFonts.interBold : BundledFonts.interRegular)
-        appendUnique(wantBold ? BundledFonts.jetBrainsMonoBold : BundledFonts.jetBrainsMonoRegular)
-      }
-      for bundled in BundledFonts.allFaces {
-        appendUnique(bundled)
-      }
-    }
-    if primary.metrics.isMonospace {
-      appendUnique(wantBold ? EmbeddedVectorFont.monoBold : EmbeddedVectorFont.monoRegular)
-      appendUnique(wantBold ? EmbeddedVectorFont.sansBold : EmbeddedVectorFont.sansRegular)
+    let complementaryMono = !primary.metrics.isMonospace
+    if complementaryMono {
+      appendUnique(wantBold ? BundledFonts.jetBrainsMonoBold : BundledFonts.jetBrainsMonoRegular)
+      appendUnique(wantBold ? BundledFonts.interBold : BundledFonts.interRegular)
     } else {
-      appendUnique(wantBold ? EmbeddedVectorFont.sansBold : EmbeddedVectorFont.sansRegular)
-      appendUnique(wantBold ? EmbeddedVectorFont.monoBold : EmbeddedVectorFont.monoRegular)
+      appendUnique(wantBold ? BundledFonts.interBold : BundledFonts.interRegular)
+      appendUnique(wantBold ? BundledFonts.jetBrainsMonoBold : BundledFonts.jetBrainsMonoRegular)
     }
-    for embedded in fonts.prefix(4) {
-      appendUnique(embedded)
+    for bundled in BundledFonts.allFaces {
+      appendUnique(bundled)
     }
     return chain
   }
 
   private static func familyMatchPenalty(
     target: String,
-    face: any FontFace,
+    face: SFNTFontFace,
     index: Int,
     userFontStartIndex: Int,
-    useBundledFonts: Bool,
     aliasIDs: [UInt64]?
   ) -> Int {
     let isUser = index >= userFontStartIndex
-    let isEmbedded = index < 4
-    let isBundled = useBundledFonts && index >= 4 && index < userFontStartIndex
+    let isBundled = index < userFontStartIndex
     let faceFamily = face.familyName.lowercased()
 
     if isUser && (faceFamily == target || (aliasIDs?.contains(face.faceID) ?? false)) { return 0 }
-    if target == "embeddedsans" && isEmbedded && !face.metrics.isMonospace { return 2_000 }
-    if target == "embeddedmono" && isEmbedded && face.metrics.isMonospace { return 2_000 }
     if isSansAlias(target) {
-      if useBundledFonts && isBundled && faceFamily == "inter" { return 2_000 }
-      if !useBundledFonts && isEmbedded && !face.metrics.isMonospace { return 2_000 }
-      if isEmbedded && !face.metrics.isMonospace { return 8_000 }
-      return 16_000
+      return (isBundled && faceFamily == "inter") ? 2_000 : 16_000
     }
     if isMonoAlias(target) {
-      if useBundledFonts && isBundled && faceFamily == "jetbrains mono" { return 2_000 }
-      if !useBundledFonts && isEmbedded && face.metrics.isMonospace { return 2_000 }
-      if isEmbedded && face.metrics.isMonospace { return 8_000 }
-      return 16_000
+      return (isBundled && faceFamily == "jetbrains mono") ? 2_000 : 16_000
     }
     if faceFamily == target { return 2_000 }
-    if target.contains("mono") && face.metrics.isMonospace {
-      return isBundled ? 6_000 : 8_000
-    }
-    if useBundledFonts && isBundled && faceFamily == "inter" { return 12_000 }
-    if isEmbedded && !face.metrics.isMonospace { return 14_000 }
+    if target.contains("mono") && face.metrics.isMonospace { return 6_000 }
+    if isBundled && faceFamily == "inter" { return 12_000 }
     return 16_000
   }
 

@@ -1,4 +1,5 @@
 import ArgumentParser
+import SerenaBench
 import SerenaCore
 import SerenaPerf
 import Testing

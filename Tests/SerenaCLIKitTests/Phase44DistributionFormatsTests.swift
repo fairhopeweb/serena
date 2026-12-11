@@ -114,13 +114,6 @@ struct Phase44OptionsAndMacTests {
     for needle in ["pkgbuild", "productbuild", "actool", "app-sandbox"] {
       #expect(dryPkg.dryRunPlan.contains { $0.contains(needle) })
     }
-    let pluginFlags = SerenaPluginRouting.scanPackageFlags([
-      "--info-plist", "extra.plist", "--asset-catalog", "Assets.xcassets",
-      "--mas-profile", "mas.provisionprofile", "--installer-sign", "Dev ID",
-      "--timestamp-url", "https://ts.example.com",
-      "--sparkle-feed-url", "https://feed.example.com/appcast.xml",
-    ])
-    #expect(!pluginFlags.hasUnknownFlag && !pluginFlags.hasMalformedFlag)
   }
 
   @Test("Strict URL, path, and token validation rejects unsafe Phase 44 flags")

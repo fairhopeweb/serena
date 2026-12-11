@@ -389,7 +389,9 @@ extension Phase43ScaffolderAndAgentAssetsTests {
     case .counter:
       requiredMarkers = ["Slider(", "Toggle(", "ProgressView(", "Button("]
     case .workspace:
-      requiredMarkers = ["SplitPane(", "Tabs(", "CodeView(", "List(", "Card(", "Badge("]
+      requiredMarkers = [
+        "NavigationSplitView(", "List(", "workspace-source-preview", "theme.typography.mono",
+      ]
     case .settings:
       requiredMarkers = [
         "NavigationSplitView(", ".listStyle(.sidebar)", "Form {", ".formStyle(.grouped)",

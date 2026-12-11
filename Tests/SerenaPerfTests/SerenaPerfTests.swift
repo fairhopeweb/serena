@@ -1,3 +1,4 @@
+import SerenaBench
 import Testing
 
 @testable import SerenaPerf

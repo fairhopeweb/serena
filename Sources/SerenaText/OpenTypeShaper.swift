@@ -15,11 +15,11 @@ public enum OpenTypeShaper {
   /// Shapes a uniform-face text run using parsed OpenType `GDEF`, `GSUB`, and `GPOS` tables.
   public static func shapeRun(
     _ request: ShapingRunRequest,
-    face: any FontFace,
+    face: SFNTFontFace,
     tables: OpenTypeLayoutTables
   ) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
-    let scriptRuns = UnicodeSegmentation.splitScriptRuns(in: request.text)
+    let scriptRuns = UnicodeScript.splitScriptRuns(in: request.text)
     if scriptRuns.count <= 1 {
       let script = scriptRuns.first?.script ?? .latin
       return shapeScriptSlice(
@@ -66,7 +66,7 @@ public enum OpenTypeShaper {
     fontSize: Float,
     letterSpacing: Float,
     spanIndex: Int,
-    face: any FontFace,
+    face: SFNTFontFace,
     tables: OpenTypeLayoutTables
   ) -> [ShapedGlyph] {
     let (scalars, initialBuffer) = buildInitialBuffer(text: text, face: face)
@@ -123,7 +123,7 @@ public enum OpenTypeShaper {
 
   private static func buildInitialBuffer(
     text: String,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> (scalars: [Unicode.Scalar], buffer: [BufferGlyph]) {
     var scalars: [Unicode.Scalar] = []
     scalars.reserveCapacity(text.unicodeScalars.count)
@@ -157,7 +157,7 @@ public enum OpenTypeShaper {
     fontSize: Float,
     letterSpacing: Float,
     spanIndex: Int,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> [ShapedGlyph] {
     let scale = face.metrics.scale(forFontSize: fontSize)
     let safeLS = letterSpacing.isFinite ? letterSpacing : 0.0

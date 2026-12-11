@@ -81,7 +81,7 @@ struct SubtreeCacheAndTextCacheTests {
     #expect(session.emittedTextCacheByNodeID[2]?.key.scaleBits == Float(2.0).bitPattern)
 
     // registerFont invalidates emittedTextCacheByNodeID cleanly.
-    session.registerFont(EmbeddedVectorFont.monoBold)
+    session.registerFont(BundledFonts.jetBrainsMonoBold)
     #expect(session.emittedTextCacheByNodeID.isEmpty)
 
     // Unmounting node 2 prunes its emitted text cache entry.

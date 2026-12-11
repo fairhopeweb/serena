@@ -114,67 +114,33 @@ struct TextSystemCacheBoundsTests {
     return builder.build()
   }
 
-  private struct ColorAndOutlineFace: FontFace {
-    let faceID: UInt64 = 0x5E4E_C010_0001
-    let familyName: String = "ColorMixFace"
-    let styleName: String = "Regular"
-    let weight: FontWeight = .regular
-    let fontStyle: FontStyle = .normal
-    let glyphCount: Int = 28
-    let metrics = FontMetrics(
-      unitsPerEm: 1_000, ascender: 800, descender: -200, lineGap: 0,
-      xHeight: 500, capHeight: 700, underlinePosition: -100, underlineThickness: 50
-    )
-    var hasColorGlyphs: Bool { true }
-
-    func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
-      if scalar == "!" { return 1 }
-      if scalar.value >= 0x41 && scalar.value <= 0x5A { return scalar.value - 0x41 + 2 }
-      return 0
+  private static func buildColorAndOutlineFace() throws -> SFNTFontFace {
+    var b = SFNTTestBuilder()
+    b.familyName = "ColorMixFace"
+    let box = SFNTColorTestHelper.rectPts(0, 0, 400, 600)
+    var glyphs: [SFNTTestBuilder.GlyphEntry] = [
+      .init(scalar: nil, advanceWidth: 500, lsb: 0, spec: .empty),
+      .init(scalar: 0x21, advanceWidth: 500, lsb: 0, spec: .simple(contours: box)),
+    ]
+    for code in UInt32(0x41)...UInt32(0x5A) {
+      glyphs.append(.init(scalar: code, advanceWidth: 500, lsb: 0, spec: .simple(contours: box)))
     }
+    b.glyphs = glyphs
 
-    func advanceWidth(for glyphID: UInt32) -> Float { glyphID == 0 ? 0 : 500 }
-    func leftSideBearing(for glyphID: UInt32) -> Float { 0 }
-    func kerning(left: UInt32, right: UInt32) -> Float { 0 }
-
-    func outline(for glyphID: UInt32) -> GlyphOutline? {
-      guard glyphID >= 2 else { return nil }
-      let p0 = SIMD2<Float>(0, 0)
-      let p1 = SIMD2<Float>(400, 0)
-      let p2 = SIMD2<Float>(400, 600)
-      let p3 = SIMD2<Float>(0, 600)
-      let segs: [QuadraticSegment] = [
-        QuadraticSegment(p0: p0, p1: (p0 + p1) * 0.5, p2: p1),
-        QuadraticSegment(p0: p1, p1: (p1 + p2) * 0.5, p2: p2),
-        QuadraticSegment(p0: p2, p1: (p2 + p3) * 0.5, p2: p3),
-        QuadraticSegment(p0: p3, p1: (p3 + p0) * 0.5, p2: p0),
-      ]
-      return GlyphOutline(
-        glyphID: glyphID,
-        contours: [segs],
-        advanceWidth: 500,
-        leftSideBearing: 0,
-        bounds: OutlineBounds(minX: 0, minY: 0, maxX: 400, maxY: 600)
-      )
-    }
-
-    func colorGlyph(
-      for glyphID: UInt32,
-      pixelSize: Float,
-      foregroundColor: Color
-    ) -> ColorGlyphBitmap? {
-      guard glyphID == 1 else { return nil }
-      return ColorGlyphBitmap(
-        framebuffer: RGBA8Framebuffer(
-          width: 2, height: 2, bytes: [UInt8](repeating: 255, count: 16)
-        ),
-        bearingX: 0,
-        bearingY: pixelSize * 0.8,
-        displayWidth: pixelSize * 0.6,
-        displayHeight: pixelSize * 0.8,
-        cacheKey: 1
-      )
-    }
+    let cpal = SFNTColorTestHelper.buildCPAL(colorsBGRA: [(255, 255, 255, 255)])
+    var colr: [UInt8] = []
+    SFNTFormatTestFixtures.appendU16(0, to: &colr)
+    SFNTFormatTestFixtures.appendU16(1, to: &colr)
+    SFNTFormatTestFixtures.appendU32(14, to: &colr)
+    SFNTFormatTestFixtures.appendU32(20, to: &colr)
+    SFNTFormatTestFixtures.appendU16(1, to: &colr)
+    SFNTFormatTestFixtures.appendU16(1, to: &colr)
+    SFNTFormatTestFixtures.appendU16(0, to: &colr)
+    SFNTFormatTestFixtures.appendU16(1, to: &colr)
+    SFNTFormatTestFixtures.appendU16(1, to: &colr)
+    SFNTFormatTestFixtures.appendU16(0, to: &colr)
+    b.extraTables = [("COLR", colr), ("CPAL", cpal)]
+    return try SFNTParser.parse(b.build())
   }
 
   @Test("Sweeping 500 variable-font sizes and axis coords bounds resolvedFontsCache and facesByID")
@@ -182,7 +148,7 @@ struct TextSystemCacheBoundsTests {
     let baseFace = try SFNTParser.parse(Self.buildVariableFont())
     let fallbackFace = try SFNTParser.parse(Self.buildVariableFont(family: "BoundFallback"))
     let budget = TextCacheBudget(maxResolvedFontEntries: 64)
-    var system = TextSystem(useBundledFonts: false, cacheBudget: budget)
+    var system = TextSystem(cacheBudget: budget)
     system.registerFont(baseFace)
     system.registerFallbackFont(fallbackFace)
 
@@ -231,7 +197,7 @@ struct TextSystemCacheBoundsTests {
   func compiledOutlinesResetAndBumpGeneration() throws {
     let baseFace = try SFNTParser.parse(Self.buildVariableFont())
     let budget = TextCacheBudget(maxCompiledOutlines: 8)
-    var system = TextSystem(useBundledFonts: false, cacheBudget: budget)
+    var system = TextSystem(cacheBudget: budget)
     system.registerFont(baseFace)
 
     #expect(system.outlineStoreGeneration == 0)
@@ -281,10 +247,10 @@ struct TextSystemCacheBoundsTests {
   }
 
   @Test("Single layout exceeding maxCompiledOutlines resets once and invokes colorGlyphSink once")
-  func singleLayoutOverflowAndSingleColorSinkInvocation() {
+  func singleLayoutOverflowAndSingleColorSinkInvocation() throws {
     let budget = TextCacheBudget(maxCompiledOutlines: 6)
-    var system = TextSystem(useBundledFonts: false, cacheBudget: budget)
-    system.registerFont(ColorAndOutlineFace())
+    var system = TextSystem(cacheBudget: budget)
+    system.registerFont(try Self.buildColorAndOutlineFace())
 
     let style = TextStyle(fontFamily: "ColorMixFace", fontSize: 20)
     // Prime 4 entries so the upcoming single layout triggers a mid-layout reset.
@@ -329,7 +295,7 @@ struct TextSystemCacheBoundsTests {
   func transientFaceEvictionInvalidatesShapeAndLayoutCaches() throws {
     let varFace = try SFNTParser.parse(Self.buildVariableFontWithHVAR())
     let budget = TextCacheBudget(maxResolvedFontEntries: 8)
-    var system = TextSystem(useBundledFonts: false, cacheBudget: budget)
+    var system = TextSystem(cacheBudget: budget)
     system.registerFont(varFace)
 
     let regStyle = TextStyle(fontFamily: "BoundVarHVAR", fontSize: 20, weight: .regular)

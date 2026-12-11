@@ -1,5 +1,4 @@
-private import SerenaCore
-private import Synchronization
+public import SerenaCore
 
 #if canImport(Darwin)
   private import Darwin
@@ -8,6 +7,98 @@ private import Synchronization
 #elseif canImport(Musl)
   private import Musl
 #endif
+
+/// Pure lifecycle state machine governing single-instance handoff server startup, shutdown,
+/// re-entrant self-stop from worker callbacks, and concurrent teardown waiters.
+public enum SingleInstanceServerMachine: StateMachine {
+  /// Thread responsible for closing descriptors, unlinking the socket, and completing teardown.
+  public enum TeardownOwner: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+    case caller
+    case worker
+  }
+
+  /// Explicit server lifecycle phase.
+  public enum State: BitwiseCopyable, Sendable, Equatable, Hashable {
+    case starting
+    case running
+    case stopping(TeardownOwner)
+    case stopped
+  }
+
+  /// Lifecycle transition input consumed by `SingleInstanceServerMachine.step`.
+  public enum Event: Sendable, Equatable, Hashable {
+    case started
+    case startFailed
+    case stopRequested(fromWorker: Bool)
+    case workerExited
+    case teardownCompleted
+  }
+
+  /// Ordered side effect emitted by a lifecycle transition.
+  public enum Effect: Sendable, Equatable, Hashable {
+    case wakeWorker
+    case joinAndTeardown
+    case detachWorker
+    case waitForStopped
+    case closeResources
+    case broadcastStopped
+  }
+
+  public static func step(
+    state: inout State,
+    sequence: inout AttemptSequence,
+    event: Event
+  ) -> Effects<Effect> {
+    switch (state, event) {
+    case (.starting, .started):
+      _ = sequence.next()
+      state = .running
+      return .none
+
+    case (.starting, .startFailed):
+      _ = sequence.next()
+      state = .stopped
+      return .two(.closeResources, .broadcastStopped)
+
+    case (.starting, .stopRequested(fromWorker: false)),
+      (.running, .stopRequested(fromWorker: false)):
+      _ = sequence.next()
+      state = .stopping(.caller)
+      return .two(.wakeWorker, .joinAndTeardown)
+
+    case (.starting, .stopRequested(fromWorker: true)),
+      (.running, .stopRequested(fromWorker: true)):
+      _ = sequence.next()
+      state = .stopping(.worker)
+      return .two(.wakeWorker, .detachWorker)
+
+    case (.stopping, .stopRequested(fromWorker: false)):
+      return .one(.waitForStopped)
+
+    case (.stopping, .stopRequested(fromWorker: true)):
+      return .none
+
+    case (.running, .workerExited):
+      _ = sequence.next()
+      state = .stopping(.worker)
+      return .two(.detachWorker, .closeResources)
+
+    case (.stopping(.worker), .workerExited):
+      return .one(.closeResources)
+
+    case (.stopping(.caller), .workerExited):
+      return .none
+
+    case (.stopping, .teardownCompleted):
+      _ = sequence.next()
+      state = .stopped
+      return .one(.broadcastStopped)
+
+    default:
+      return .none
+    }
+  }
+}
 
 /// Cross-platform single-instance URI handoff server and client using POSIX Unix domain sockets
 /// on macOS/Linux and Windows named pipes (`\\.\pipe\serena-handoff-<hash>`) on Windows.

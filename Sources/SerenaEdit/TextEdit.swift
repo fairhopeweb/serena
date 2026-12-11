@@ -2,8 +2,7 @@ public import SerenaCore
 public import SerenaText
 
 /// Pure-Swift rich-text editing model supporting multi-caret selection, inline marks, atomic
-/// `.pill` objects, bounded coalescing undo/redo, explicit `IMEStateMachine` composition, and
-/// safe HTML/plain-text serialization.
+/// `.pill` objects, bounded coalescing undo/redo, and explicit `IMEStateMachine` composition.
 public struct TextEdit: Sendable, Equatable {
   public internal(set) var text: String
   public internal(set) var selectionSet: SelectionSet

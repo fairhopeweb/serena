@@ -5,7 +5,7 @@ import Testing
 
 @testable import SerenaHost
 
-@Suite("Phase 36 Independent Review Blocker Regressions (Host, C Bridges, Wayland, Win32)")
+@Suite("Phase 36 Independent Review Blocker Regressions")
 struct Phase36ReviewRegressionTests {
   @Test("Blocker 4: Modifier-only registration activates driver without registering any chord")
   func modifierOnlyRegistrationActivatesDriverWithoutChord() {
@@ -36,51 +36,6 @@ struct Phase36ReviewRegressionTests {
     center.shutdown()
   }
 
-  @Test("Blocker 5: Wayland WLInterfaceC/WLMessageC ABI layout & wl_region encoding invariants")
-  func waylandABIAndRegionEncodingInvariants() {
-    #expect(MemoryLayout<WLArgument>.size == 8)
-    let ptrSize = MemoryLayout<UInt>.size
-    #expect(MemoryLayout<WLMessageC>.size == 3 * ptrSize)
-    if ptrSize == 8 {
-      let nameOff = unsafe MemoryLayout<WLInterfaceC>.offset(of: \.name)
-      let versionOff = MemoryLayout<WLInterfaceC>.offset(of: \.version)
-      let methodCountOff = MemoryLayout<WLInterfaceC>.offset(of: \.methodCount)
-      let methodsOff = unsafe MemoryLayout<WLInterfaceC>.offset(of: \.methods)
-      let eventCountOff = MemoryLayout<WLInterfaceC>.offset(of: \.eventCount)
-      let eventsOff = unsafe MemoryLayout<WLInterfaceC>.offset(of: \.events)
-      #expect(MemoryLayout<WLInterfaceC>.size == 40)
-      #expect(nameOff == 0)
-      #expect(versionOff == 8)
-      #expect(methodCountOff == 12)
-      #expect(methodsOff == 16)
-      #expect(eventCountOff == 24)
-      #expect(eventsOff == 32)
-    }
-
-    let table = WaylandProtocolTable.shared
-    #expect(unsafe table.wlRegistry.pointee.methodCount == 1)
-    #expect(unsafe table.wlCompositor.pointee.methodCount == 2)
-    #expect(unsafe table.wlrLayerShell.pointee.methodCount == 2)
-    #expect(unsafe table.wlrLayerSurface.pointee.methodCount == 9)
-
-    #expect(
-      WaylandRegionEncoder.encodeInputRegion(regions: InputRegionRects(), passThroughPointer: false)
-        == nil
-    )
-    #expect(
-      WaylandRegionEncoder.encodeInputRegion(regions: InputRegionRects(), passThroughPointer: true)
-        == []
-    )
-    let encoded = WaylandRegionEncoder.encodeInputRegion(
-      regions: [LayoutRect(x: 10.4, y: 20.6, width: 100.2, height: 44.1)],
-      passThroughPointer: true
-    )
-    #expect(encoded == [WaylandRegionRect(x: 10, y: 20, width: 101, height: 45)])
-
-    let fallback = X11OverrideRedirectFallbackSpec(from: .floatingHUD)
-    #expect(fallback.overrideRedirect && !fallback.acceptsInput)
-  }
-
   @Test("Blocker 7: DisplayLinkPacer automatically stops after coast window without pollCoasting")
   func displayLinkPacerAutoStopsAfterCoastWindow() async {
     let pacer = DisplayLinkPacer(
@@ -96,7 +51,10 @@ struct Phase36ReviewRegressionTests {
     pacer.setDemand(.none, now: 1.01)
     #expect(pacer.isRunning)
 
-    try? await Task.sleep(for: .milliseconds(90))
+    let deadline = ContinuousClock.now + .milliseconds(1_000)
+    while pacer.isRunning && ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(5))
+    }
     #expect(!pacer.isRunning)
     #expect(pacer.state.phase == .idle)
 
@@ -104,35 +62,6 @@ struct Phase36ReviewRegressionTests {
     try? await Task.sleep(for: .milliseconds(45))
     let laterTicks = ticks.load(ordering: .acquiring)
     #expect(laterTicks == afterStopTicks)
-  }
-
-  @Test(
-    "Blocker 9: Win32OverlayStyleFlags.merged clears stale WS_EX_TRANSPARENT & WS_EX_NOACTIVATE")
-  func win32OverlayStyleMergedClearsStaleBits() {
-    let appWindowBit: UInt32 = 0x0004_0000
-    let hudFlags = Win32OverlayStyleFlags(spec: .floatingHUD, transparentSwapchain: true)
-    let afterHUD = hudFlags.merged(into: appWindowBit)
-    #expect((afterHUD & appWindowBit) != 0)
-    #expect((afterHUD & Win32OverlayStyleFlags.wsExTransparent) != 0)
-    #expect((afterHUD & Win32OverlayStyleFlags.wsExNoActivate) != 0)
-
-    let paletteFlags = Win32OverlayStyleFlags(spec: .commandPalette, transparentSwapchain: true)
-    let afterPalette = paletteFlags.merged(into: afterHUD)
-    #expect((afterPalette & appWindowBit) != 0)
-    #expect((afterPalette & Win32OverlayStyleFlags.wsExTransparent) == 0)
-    #expect((afterPalette & Win32OverlayStyleFlags.wsExNoActivate) != 0)
-
-    var activatingSpec = OverlaySpec.commandPalette
-    activatingSpec.nonActivating = false
-    let activatingFlags = Win32OverlayStyleFlags(spec: activatingSpec, transparentSwapchain: false)
-    let afterActivating = activatingFlags.merged(into: afterPalette)
-    #expect((afterActivating & appWindowBit) != 0)
-    #expect((afterActivating & Win32OverlayStyleFlags.wsExNoActivate) == 0)
-    #expect((afterActivating & Win32OverlayStyleFlags.wsExLayered) == 0)
-
-    let hk = Win32HotKeySpec(key: .space, modifiers: [.meta, .shift])
-    #expect(hk?.virtualKey == 0x20)
-    #expect(((hk?.modifiers ?? 0) & Win32HotKeySpec.modWin) != 0)
   }
 
   #if os(macOS)
@@ -163,8 +92,7 @@ struct Phase36ReviewRegressionTests {
 
       let reader = Task.detached {
         var lastTick: UInt64 = 0
-        readerStarted.store(true, ordering: .releasing)
-        repeat {
+        let inspectSnapshot = {
           if let snap = bridge.readSnapshot(), snap.tickCount > 0 {
             readCount.add(1, ordering: .relaxed)
             if snap.tickCount < lastTick {
@@ -177,7 +105,12 @@ struct Phase36ReviewRegressionTests {
               tornCount.add(1, ordering: .relaxed)
             }
           }
+        }
+        readerStarted.store(true, ordering: .releasing)
+        repeat {
+          inspectSnapshot()
         } while !done.load(ordering: .acquiring)
+        inspectSnapshot()
       }
 
       await writer.value

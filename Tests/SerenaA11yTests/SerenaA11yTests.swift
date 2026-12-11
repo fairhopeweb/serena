@@ -158,17 +158,12 @@ struct SemanticTreeJSONTests {
     #expect(!stripped.contains("\"provenance\""))
     #expect(!stripped.contains("\"bounds\""))
 
-    // Auto-captured #fileID:#line provenance from call site + diff JSON encoding.
+    // Auto-captured #fileID:#line provenance from call site.
     let autoLine = #line + 1
     let autoNode = SemanticNode(id: 9, role: .button, label: "Auto")
     let autoTree = SemanticTree(rootID: 9, nodeList: [autoNode])
     let autoJSON = SemanticTreeJSON.encode(autoTree, includeProvenance: true, includeBounds: false)
     #expect(autoJSON.contains("SerenaA11yTests.swift:\(autoLine):"))
-
-    let diff = SemanticTreeDiff.diff(from: tree1, to: autoTree)
-    let diffJSON = SemanticTreeJSON.encodeDiff(diff, includeProvenance: false, includeBounds: false)
-    #expect(diffJSON.contains("\"rootChanged\":true"))
-    #expect(diffJSON.contains("\"removed\":[1,2]"))
   }
 
   @Test("RFC 8259 string escaping covers all control characters < 0x20, quotes, and slashes")

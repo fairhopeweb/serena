@@ -21,7 +21,7 @@ public struct AnimatedImageFrame: Sendable, Equatable {
   }
 }
 
-/// Multi-frame decoded animated image (GIF89a, APNG, or 1-frame static fallback).
+/// Multi-frame decoded animated image (GIF89a or 1-frame static fallback).
 public struct AnimatedImage: Sendable, Equatable {
   public let width: Int
   public let height: Int
@@ -121,7 +121,7 @@ public enum ImageDecoder {
     return .unknown
   }
 
-  /// Decodes PNG/APNG (first frame), baseline/progressive JPEG, lossless/lossy WebP, GIF (first
+  /// Decodes PNG, baseline/progressive JPEG, lossless/lossy WebP, GIF (first
   /// frame), or vector SVG into an `RGBA8Framebuffer`. When `targetColorSpace` is non-nil and an
   /// embedded ICC/cHRM/gAMA color profile is present, converts pixels into `targetColorSpace`.
   public static func decode(
@@ -156,7 +156,7 @@ public enum ImageDecoder {
     return decoded
   }
 
-  /// Decodes animated GIF89a, APNG, or wraps any supported static image format into a 1-frame
+  /// Decodes animated GIF89a, or wraps any supported static image format into a 1-frame
   /// `AnimatedImage`.
   public static func decodeAnimated(
     _ bytes: [UInt8],
@@ -169,9 +169,7 @@ public enum ImageDecoder {
     switch detectFormat(bytes) {
     case .gif:
       return try GIFDecoder.decodeAnimated(bytes)
-    case .png:
-      return try APNGDecoder.decodeAnimated(bytes)
-    case .jpeg, .webp, .svg:
+    case .png, .jpeg, .webp, .svg:
       let fb = try decode(bytes, targetSize: targetSize)
       return AnimatedImage(
         width: fb.width,

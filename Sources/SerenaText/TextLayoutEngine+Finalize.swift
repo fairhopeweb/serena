@@ -5,7 +5,7 @@ extension TextLayoutEngine {
     baseDirection: TextDirection,
     style: TextStyle,
     maxWidth: Float?,
-    face: any FontFace,
+    face: SFNTFontFace,
     wasTruncated: Bool,
     utf8ByteCount: Int
   ) -> TextLayout {
@@ -44,7 +44,7 @@ extension TextLayoutEngine {
     baseDirection: TextDirection,
     style: TextStyle,
     maxWidth: Float?,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> TextLine {
     let orderedItems = Self.reorderLineVisually(raw.items, baseDirection: baseDirection)
     let maxFontSize = orderedItems.map(\.fontSize).max() ?? style.fontSize

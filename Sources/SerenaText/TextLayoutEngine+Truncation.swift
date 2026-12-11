@@ -13,7 +13,7 @@ extension TextLayoutEngine {
     limit: Int,
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> [RawLine] {
     guard limit > 0, rawLines.count > limit else { return rawLines }
     switch style.truncationMode {
@@ -67,7 +67,7 @@ extension TextLayoutEngine {
     limit: Int,
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> [RawLine] {
     if limit == 1 {
       let nonBreak = flatItems.filter { !$0.glyph.isLineBreak }
@@ -144,7 +144,7 @@ extension TextLayoutEngine {
     template: StyledItem?,
     cluster: Int,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> (items: [StyledItem], width: Float) {
     let fontSize = template?.fontSize ?? style.fontSize
     let color = template?.color ?? style.color
@@ -197,7 +197,7 @@ extension TextLayoutEngine {
     to line: inout RawLine,
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) {
     let lineStart = line.items.map(\.glyph.cluster).min() ?? line.fallbackByteOffset
     line.fallbackByteOffset = lineStart
@@ -238,7 +238,7 @@ extension TextLayoutEngine {
     to line: inout RawLine,
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) {
     let lineStart = line.items.map(\.glyph.cluster).min() ?? line.fallbackByteOffset
     line.wasTruncated = true
@@ -290,7 +290,7 @@ extension TextLayoutEngine {
     to line: inout RawLine,
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) {
     let lineStart = line.items.map(\.glyph.cluster).min() ?? line.fallbackByteOffset
     line.fallbackByteOffset = lineStart
@@ -347,7 +347,7 @@ extension TextLayoutEngine {
     tailItems: [StyledItem],
     maxWidth: Float?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) {
     let lineStart = headItems.map(\.glyph.cluster).min() ?? line.fallbackByteOffset
     line.fallbackByteOffset = lineStart
@@ -407,7 +407,7 @@ extension TextLayoutEngine {
     lineStart: Int,
     template: StyledItem?,
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> [StyledItem] {
     var leftKept = rawLeft
     var rightKept = rawRight

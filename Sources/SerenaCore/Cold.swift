@@ -83,15 +83,12 @@ public struct Cold<Value> {
     default defaultValue: @autoclosure () -> Value,
     _ body: (inout Value) -> R
   ) -> R {
-    if !isKnownUniquelyReferenced(&storage) {
-      storage = Storage(storage?.value ?? defaultValue())
-    }
-    if let box = storage {
+    if isKnownUniquelyReferenced(&storage), let box = storage {
       return body(&box.value)
     }
-    let created = Storage(defaultValue())
-    storage = created
-    return body(&created.value)
+    let box = Storage(storage?.value ?? defaultValue())
+    storage = box
+    return body(&box.value)
   }
 
   /// Mutates the boxed value via copy-on-write only if already allocated; returns `nil` without

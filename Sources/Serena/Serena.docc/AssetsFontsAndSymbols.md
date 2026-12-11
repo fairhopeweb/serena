@@ -4,7 +4,7 @@ Load local and SwiftPM-bundled images reliably across `.app`, Linux AppDir, and 
 
 ## Local and SwiftPM-bundled images
 
-``Image`` loads PNG/APNG, baseline/progressive JPEG, lossy/lossless WebP, animated GIF, and vector SVG assets without requiring `Foundation.Bundle` in public UI signatures:
+``Image`` loads PNG, baseline/progressive JPEG, lossy/lossless WebP, animated GIF, and vector SVG assets without requiring `Foundation.Bundle` in public UI signatures:
 
 - **Direct filesystem paths**: Use `Image(filePath: "/path/to/photo.webp")` for user-selected or runtime-generated files.
 - **SwiftPM target resources via ``ResourceBundleRef``**: Declare `.resources([.process("Resources")])` or `.copy("Assets")` in `Package.swift`, then pass `Bundle.module.resourceURL` into ``ResourceBundleRef`` (or locate a named bundle via ``BundleLocator``):
@@ -72,7 +72,7 @@ HStack(spacing: 12) {
 
 ## Zero-allocation localization with SerenaI18n
 
-`SerenaI18n` provides pure-Swift CLDR localization, plural rules, number/date/relative-time formatting, and automatic RTL `layoutDirection` synchronization through ``LocaleID``, ``MessageCatalog``, and ``I18nContext`` (`@Environment(\.i18n)`):
+`SerenaI18n` (opt-in library) provides pure-Swift CLDR localization, plural rules, number/date/relative-time formatting, and automatic RTL `layoutDirection` synchronization through `LocaleID`, `MessageCatalog`, and `I18nContext` (`@Environment(\.i18n)`):
 
 ```swift
 let catalog = MessageCatalog(

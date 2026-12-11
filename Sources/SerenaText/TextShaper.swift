@@ -182,11 +182,11 @@ public enum TextShaper {
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle,
-    face: any FontFace,
-    fallbackFaces: [any FontFace] = [],
-    faceResolver: ((FontWeight, FontStyle) -> any FontFace)? = nil,
-    fallbackResolver: ((FontWeight, FontStyle, any FontFace) -> [any FontFace])? = nil,
-    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)? = nil,
+    face: SFNTFontFace,
+    fallbackFaces: [SFNTFontFace] = [],
+    faceResolver: ((FontWeight, FontStyle) -> SFNTFontFace)? = nil,
+    fallbackResolver: ((FontWeight, FontStyle, SFNTFontFace) -> [SFNTFontFace])? = nil,
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? = nil,
     backend: any TextShaperBackend = PureSwiftShaperBackend()
   ) -> ShapedParagraph {
     let baseDir = detectBaseDirection(text, requested: style.direction)

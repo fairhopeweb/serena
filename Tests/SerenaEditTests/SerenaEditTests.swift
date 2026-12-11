@@ -294,7 +294,7 @@ struct SerenaEditTests {
     #expect(edit.marks == [InlineMark(range: 4..<10, kind: .pill(id: "u1", label: "@alice"))])
 
     // Verify projected TextSpans shape cleanly through SerenaText.TextShaper.
-    let face = EmbeddedVectorFont()
+    let face = BundledFonts.interRegular
     let shaped = TextShaper.shape(
       text: edit.text,
       spans: edit.textSpans(),

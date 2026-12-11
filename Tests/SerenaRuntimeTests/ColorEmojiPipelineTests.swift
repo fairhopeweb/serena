@@ -96,7 +96,7 @@ struct ColorEmojiPipelineTests {
       width: 180, height: 120, clearColor: .black, preferNativeWebGPU: false,
       imageAtlasPageSize: tinyPage, imageAtlasMaxBytes: tinyBudget
     )
-    for f: any FontFace in [sbixFace, colrFace] {
+    for f in [sbixFace, colrFace] {
       gpuSession.registerFallbackFont(f)
       refSession.registerFallbackFont(f)
     }
@@ -257,7 +257,7 @@ struct ColorEmojiPipelineTests {
     root: NodeDescriptor,
     width: Int,
     height: Int,
-    fonts: [any FontFace]
+    fonts: [SFNTFontFace]
   ) async throws -> (gpu: RGBA8Framebuffer, ref: RGBA8Framebuffer) {
     let gpuSession = await AppSession.start(
       width: width, height: height, clearColor: .black, preferNativeWebGPU: true

@@ -1,4 +1,5 @@
 import Serena
+import SerenaCode
 
 /// Curated repository file content (source + diff hunks) rendered in `SerenaStudio`.
 struct StudioFileDocument: Identifiable, Sendable, Equatable {
@@ -24,9 +25,9 @@ enum StudioFixtures {
   private static let kitFiles: [StudioFileDocument] = [
     StudioFileDocument(
       id: "split-diff",
-      path: "Sources/SerenaKit/CodeAndDiffViews+Diff.swift",
+      path: "Sources/SerenaCode/CodeAndDiffViews+Diff.swift",
       displayName: "DiffViews.swift",
-      folder: "SerenaKit",
+      folder: "SerenaCode",
       language: .swift,
       statusBadge: "M",
       addedLines: 42,
@@ -172,9 +173,9 @@ enum StudioFixtures {
     ),
     StudioFileDocument(
       id: "markdown-view",
-      path: "Sources/SerenaKit/MarkdownView.swift",
+      path: "Sources/SerenaMarkdown/MarkdownView.swift",
       displayName: "MarkdownView.swift",
-      folder: "SerenaKit",
+      folder: "SerenaMarkdown",
       language: .swift,
       statusBadge: "M",
       addedLines: 28,
@@ -459,20 +460,26 @@ extension StudioFixtures {
   /// Streaming Markdown runbook sections rendered progressively in `MarkdownView`.
   static let markdownChunks: [String] = [
     """
-    # SerenaStudio Phase 8 Runbook
+    # SerenaStudio Architecture Runbook
 
-    Powered by `SerenaKit`, `Inter v4.1`, and `JetBrains Mono` under Swift 6.4 strict safety.
+    Powered by `SerenaCode`, `SerenaMarkdown`, `Inter v4.1`, and `JetBrains Mono` under Swift 6.4.
 
     > Zero legacy Apple frameworks: pure NIOPosix loopback HTTP and Subprocess 1.0 Git.
 
     ## Architecture Guarantees
 
     - Surgical SE-0506 `ObservedSubtree` boundaries isolate each workbench pane
-    - `VirtualizedTable` streams 50,000 events with O(1) realized rows
+    - Virtualized `List` streams 50,000 events with O(1) realized rows
     1. Run `serena-studio --live-git` to probe local Git and loopback HTTP/1.1
     2. Tune live knobs `studio.sidebarRatio` and `studio.fontSize` via [Docs](https://serena.dev)
 
     ---
+
+    ```mermaid
+    flowchart LR
+      App[AppActor] --> Commit[SceneCommit]
+      Commit --> GPU[RenderActor]
+    ```
 
     ```swift
     let git = await StudioGitService.load()

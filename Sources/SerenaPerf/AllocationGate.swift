@@ -225,7 +225,7 @@ public enum AllocationGate {
     )
   }
 
-  internal static func saturatingDelta(after: UInt64, before: UInt64) -> Int64 {
+  package static func saturatingDelta(after: UInt64, before: UInt64) -> Int64 {
     if after >= before {
       let diff = after - before
       return diff > UInt64(Int64.max) ? Int64.max : Int64(diff)

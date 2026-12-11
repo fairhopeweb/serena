@@ -239,43 +239,12 @@ struct Phase39OpenTypeShapingTests {
     #expect(!missingHB.canShape(face: boldFace))
   }
 
-  // MARK: - Unicode UAX #29 Segmentation & Multi-Script Splitting
+  // MARK: - Unicode UAX #24 Multi-Script Splitting
 
-  @Test(
-    "UnicodeSegmentation preserves ZWJ emoji, flags, combining marks, Hangul, CRLF, and script runs"
-  )
-  func unicodeGraphemeWordAndScriptSegmentation() {
-    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: family) == [0..<family.utf8.count])
-
-    let astronaut = "\u{1F469}\u{1F3FD}\u{200D}\u{1F680}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: astronaut) == [0..<astronaut.utf8.count])
-
-    let flags = "\u{1F1FA}\u{1F1F8}\u{1F1EC}\u{1F1E7}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: flags) == [0..<8, 8..<16])
-
-    let accented = "e\u{0301}a\u{0308}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: accented) == [0..<3, 3..<6])
-
-    let crlf = "a\r\nb"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: crlf) == [0..<1, 1..<3, 3..<4])
-
-    let hangulJamo = "\u{1100}\u{1161}\u{11A8}"
-    #expect(
-      UnicodeSegmentation.graphemeClusterRanges(in: hangulJamo) == [0..<hangulJamo.utf8.count]
-    )
-
-    let sentence = "don't stop 3.14!"
-    let words = UnicodeSegmentation.wordRanges(in: sentence).map { range -> String in
-      let u = sentence.utf8
-      let s = u.index(u.startIndex, offsetBy: range.lowerBound)
-      let e = u.index(u.startIndex, offsetBy: range.upperBound)
-      return String(sentence[s..<e])
-    }
-    #expect(words == ["don't", " ", "stop", " ", "3.14", "!"])
-
+  @Test("UnicodeScript.splitScriptRuns segments multi-script strings cleanly")
+  func unicodeMultiScriptRunSplitting() {
     let multiScript = "Hello \u{0645}\u{0631}\u{062D}\u{0628}\u{0627} 123 \u{65E5}\u{672C}\u{8A9E}"
-    let runs = UnicodeSegmentation.splitScriptRuns(in: multiScript)
+    let runs = UnicodeScript.splitScriptRuns(in: multiScript)
     #expect(runs.map(\.script) == [.latin, .arabic, .han])
     #expect(runs.first?.byteRange.lowerBound == 0)
     #expect(runs.last?.byteRange.upperBound == multiScript.utf8.count)
@@ -408,31 +377,18 @@ extension Phase39OpenTypeShapingTests {
     #expect(markPreserved.map(\.glyphID) == [1, 4])
   }
 
-  @Test(
-    "B14 & Cleanups: UAX #29 GB11 double-ZWJ splits, U+061C transparent, and Tatweel script run")
-  func gb11DoubleZWJAndScriptCleanups() {
-    let doubleZWJ = "\u{1F469}\u{200D}\u{200D}\u{1F4BB}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: doubleZWJ).count == 2)
-
-    let zwjExtendZWJ = "\u{1F469}\u{200D}\u{0301}\u{200D}\u{1F4BB}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: zwjExtendZWJ).count == 2)
-
-    let skinToneZWJ = "\u{1F469}\u{1F3FD}\u{200D}\u{1F680}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: skinToneZWJ).count == 1)
-
-    let family3 = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
-    #expect(UnicodeSegmentation.graphemeClusterRanges(in: family3).count == 1)
-
-    // Cleanup 1: U+061C (Arabic Letter Mark) is transparent to Arabic joining.
+  @Test("U+061C Arabic joining transparency and Tatweel UAX #24 script inheritance")
+  func arabicTransparencyAndTatweelScriptInheritance() {
+    // U+061C (Arabic Letter Mark) is transparent to Arabic joining.
     #expect(ArabicShaping.joiningType(of: "\u{061C}") == .transparent)
     let withALM = Array("\u{0628}\u{061C}\u{0628}".unicodeScalars)
     #expect(ArabicShaping.computeJoiningForms(for: withALM) == [.initial, .none, .final])
 
-    // Cleanup 3: Tatweel U+0640 is .common and U+064B...U+0655 are .inherited per UAX #24.
-    #expect(UnicodeSegmentation.script(of: "\u{0640}") == .common)
-    #expect(UnicodeSegmentation.script(of: "\u{064E}") == .inherited)
+    // Tatweel U+0640 is .common and U+064B...U+0655 are .inherited per UAX #24.
+    #expect(UnicodeScript.of("\u{0640}") == .common)
+    #expect(UnicodeScript.of("\u{064E}") == .inherited)
     let syriacTatweel = "\u{0710}\u{0640}\u{0712}"
-    let syriacRuns = UnicodeSegmentation.splitScriptRuns(in: syriacTatweel)
+    let syriacRuns = UnicodeScript.splitScriptRuns(in: syriacTatweel)
     #expect(syriacRuns.count == 1 && syriacRuns[0].script == .syriac)
   }
 }

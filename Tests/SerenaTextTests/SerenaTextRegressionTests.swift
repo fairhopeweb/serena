@@ -133,13 +133,14 @@ struct SerenaTextRegressionTests {
       advanceWidth: 500
     )
     #expect(OutlineCompiler.compile(badOutline).isEmpty)
-    if let good = EmbeddedVectorFont.sansRegular.outline(for: 10) {
+    let inter = BundledFonts.interRegular
+    if let good = inter.outline(for: inter.glyphID(for: "A")) {
       #expect(OutlineCompiler.compile(good, skew: .nan).isEmpty)
       #expect(OutlineCompiler.compile(good, skew: .infinity).isEmpty)
     }
 
     var packed = WindfoilPackedStore()
-    if let good = EmbeddedVectorFont.sansRegular.outline(for: 34) {
+    if let good = inter.outline(for: inter.glyphID(for: "O")) {
       let offset = packed.append(OutlineCompiler.compile(good))
       #expect(
         packed.coverage(recordOffset: offset, local: SIMD2(.nan, 0), scale: 1, hw: 0.5, hx: 0.5)

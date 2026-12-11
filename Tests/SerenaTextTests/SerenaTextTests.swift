@@ -101,48 +101,13 @@ struct SerenaTextTests {
     #expect(cyclicFace.outline(for: 1) == nil)
   }
 
-  // MARK: - Embedded Vector Font & Windfoil Outline Compiler
-
-  @Test("EmbeddedVectorFont covers all printable ASCII + .notdef in proportional & monospace modes")
-  func embeddedVectorFontCoverage() throws {
-    let sans = EmbeddedVectorFont.sansRegular
-    let mono = EmbeddedVectorFont.monoRegular
-
-    #expect(sans.metrics.unitsPerEm == 1_000)
-    #expect(sans.metrics.ascender == 800 && sans.metrics.descender == -200)
-    #expect(!sans.metrics.isMonospace && mono.metrics.isMonospace)
-
-    // .notdef outline has non-empty closed contours.
-    let notdef = try #require(sans.outline(for: 0))
-    #expect(!notdef.isEmpty && notdef.contours.count == 2)
-
-    // Every printable ASCII scalar maps to a distinct glyph ID and has valid outlines.
-    for code in UInt32(0x20)...UInt32(0x7E) {
-      let scalar = try #require(Unicode.Scalar(code))
-      let gid = sans.glyphID(for: scalar)
-      #expect(gid == code - 0x20 + 1)
-      let outline = try #require(sans.outline(for: gid))
-      if code == 0x20 {
-        #expect(outline.isEmpty)
-      } else {
-        #expect(!outline.isEmpty)
-        #expect(outline.bounds.width > 0 && outline.bounds.height > 0)
-      }
-      #expect(mono.advanceWidth(for: gid) == 600.0)
-    }
-
-    // Proportional font distinguishes narrow ('i') vs wide ('W') and supports kerning ('A','V').
-    let advI = sans.advanceWidth(for: sans.glyphID(for: "i"))
-    let advW = sans.advanceWidth(for: sans.glyphID(for: "W"))
-    #expect(advI < advW)
-    #expect(sans.kerning(left: sans.glyphID(for: "A"), right: sans.glyphID(for: "V")) < 0)
-  }
+  // MARK: - Windfoil Outline Compiler
 
   @Test(
     "OutlineCompiler produces xy-monotone banded records with Windfoil parity and real SerenaRef pixels"
   )
   func outlineCompilerAndSerenaRefWindfoilRender() throws {
-    let font = EmbeddedVectorFont.sansRegular
+    let font = BundledFonts.interRegular
     var store = WindfoilOutlineStore()
     var packed = WindfoilPackedStore()
 
@@ -197,7 +162,7 @@ struct SerenaTextTests {
 
   @Test("Windfoil outline renders non-zero interior, open hole, and AA edges via SerenaRefBackend")
   func windfoilOutlineSerenaRefRender() throws {
-    let font = EmbeddedVectorFont.sansRegular
+    let font = BundledFonts.interRegular
     var store = WindfoilOutlineStore()
     let outlineO = try #require(font.outline(for: font.glyphID(for: "O")))
     let compiledO = OutlineCompiler.compileAndRegister(outlineO, into: &store)
@@ -221,7 +186,9 @@ struct SerenaTextTests {
     let globals = GlobalsUniform(viewport: SIMD2(64, 64))
     backend.submit(globals: globals, instances: [inst].span)
 
-    let centerPixel = backend.framebuffer.pixel(x: 29, y: 34)
+    let centerX = Int((penX + (b.minX + b.maxX) * 0.5 * scale).rounded())
+    let centerY = Int((baseY - (b.minY + b.maxY) * 0.5 * scale).rounded())
+    let centerPixel = backend.framebuffer.pixel(x: centerX, y: centerY)
     #expect(centerPixel.r < 10)
     var solidPixels = 0
     var aaEdgePixels = 0
@@ -239,7 +206,7 @@ struct SerenaTextTests {
 
   @Test("R8GlyphAtlas shelf packing, dirty rects, deduplication, parity, and LRU budget eviction")
   func r8GlyphAtlasPackingAndEviction() throws {
-    let font = EmbeddedVectorFont.sansRegular
+    let font = BundledFonts.interRegular
     var store = WindfoilOutlineStore()
     // Small 64x64 pages with a 2-page budget (8,192 bytes) to exercise multi-page + LRU eviction.
     var atlas = R8GlyphAtlas(pageWidth: 64, pageHeight: 64, byteBudget: 2 * 64 * 64)

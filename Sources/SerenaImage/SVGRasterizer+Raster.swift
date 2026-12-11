@@ -324,7 +324,7 @@ extension SVGRasterizer {
   }
 
   /// Converts premultiplied linear `LinearFramebuffer` into straight sRGB `RGBA8Framebuffer`,
-  /// matching the PNG/JPEG/WebP convention so downstream `MipmapChain` never double-premultiplies.
+  /// matching the PNG/JPEG/WebP convention so downstream consumers never double-premultiply.
   internal static func encodeStraightSRGB(_ linear: LinearFramebuffer) -> RGBA8Framebuffer {
     var out = [UInt8](repeating: 0, count: linear.width * linear.height * 4)
     for i in 0..<linear.pixels.count {

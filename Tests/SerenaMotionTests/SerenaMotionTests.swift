@@ -31,21 +31,36 @@ struct SerenaMotionTests {
 
   @Test("Retargeting preserves exact instantaneous position and velocity without pops")
   func retargetContinuity() {
-    var track = ScalarTrack(spring: .snappy, value: 0.0, at: 0.0)
-    track.retarget(to: 100.0, at: 0.0)
-
-    let before = track.sample(at: 0.08)
+    let spring = Spring.snappy
+    let before = spring.sample(from: 0.0, to: 100.0, initialVelocity: 0.0, elapsed: 0.08)
     #expect(before.value > 10.0)
     #expect(before.velocity > 100.0)
 
-    track.retarget(to: 20.0, at: 0.08)
-    let immediatelyAfter = track.sample(at: 0.08)
+    let immediatelyAfter = spring.sample(
+      from: before.value,
+      to: 20.0,
+      initialVelocity: before.velocity,
+      elapsed: 0.0
+    )
     #expect(abs(immediatelyAfter.value - before.value) < 1e-9)
     #expect(abs(immediatelyAfter.velocity - before.velocity) < 1e-9)
 
-    let tinyStep = track.sample(at: 0.082)
+    let tinyStep = spring.sample(
+      from: before.value,
+      to: 20.0,
+      initialVelocity: before.velocity,
+      elapsed: 0.002
+    )
     #expect(tinyStep.value > before.value)
-    #expect(track.isSettled(at: 3.0))
+
+    let settled = spring.sample(
+      from: before.value,
+      to: 20.0,
+      initialVelocity: before.velocity,
+      elapsed: 3.0
+    )
+    #expect(abs(settled.value - 20.0) < 1e-3)
+    #expect(abs(settled.velocity) < 1e-2)
   }
 
   // MARK: - Curves, Decay, Rubber-Band, OKLab

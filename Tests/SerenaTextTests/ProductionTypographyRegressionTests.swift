@@ -141,7 +141,7 @@ struct ProductionTypographyRegressionTests {
 
   @Test("Blocker 6: registerFallbackFont bumps registryGeneration and invalidates ShapeCacheKey")
   func registryGenerationAndCacheKeyInvalidation() throws {
-    var system = TextSystem(useBundledFonts: false)
+    var system = TextSystem()
     let faceA = try makeSingleGlyphFace(family: "PrimaryA", scalar: 0x41)
     let faceB = try makeSingleGlyphFace(family: "FallbackB", scalar: 0x42)
     system.registerFont(faceA)
@@ -151,7 +151,7 @@ struct ProductionTypographyRegressionTests {
     let style = TextStyle(fontFamily: "PrimaryA", fontSize: 20)
     let before = system.layout(text: "AB", style: style)
     #expect(system.stats.shapeEntries == 1 && system.stats.layoutEntries == 1)
-    #expect(before.lines[0].glyphs[1].faceID == EmbeddedVectorFont.sansRegular.faceID)
+    #expect(before.lines[0].glyphs[1].faceID == BundledFonts.jetBrainsMonoRegular.faceID)
 
     system.registerFallbackFont(faceB)
     #expect(system.registryGeneration == genAfterPrimary + 1)

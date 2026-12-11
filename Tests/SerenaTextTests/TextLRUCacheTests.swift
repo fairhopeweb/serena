@@ -81,7 +81,7 @@ struct TextLRUCacheTests {
 
     // Registering a font bumps registryGeneration and invalidates cached entries cleanly.
     let genBefore = system.registryGeneration
-    system.registerFont(EmbeddedVectorFont.monoBold)
+    system.registerFont(BundledFonts.jetBrainsMonoBold)
     #expect(system.registryGeneration == genBefore + 1)
     #expect(system.stats.shapeEntries == 0)
     #expect(system.stats.layoutEntries == 0)

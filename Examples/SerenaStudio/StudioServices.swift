@@ -58,7 +58,7 @@ struct StudioGitSnapshot: Sendable, Equatable {
       changes: [
         StudioGitChange(
           id: "split-diff",
-          path: "Sources/SerenaKit/CodeAndDiffViews+Diff.swift",
+          path: "Sources/SerenaCode/CodeAndDiffViews+Diff.swift",
           displayName: "DiffViews.swift",
           statusCode: "M",
           addedLines: 42,
@@ -66,7 +66,7 @@ struct StudioGitSnapshot: Sendable, Equatable {
         ),
         StudioGitChange(
           id: "markdown-view",
-          path: "Sources/SerenaKit/MarkdownView.swift",
+          path: "Sources/SerenaMarkdown/MarkdownView.swift",
           displayName: "MarkdownView.swift",
           statusCode: "M",
           addedLines: 28,
@@ -99,7 +99,9 @@ struct StudioGitSnapshot: Sendable, Equatable {
       ],
       recentCommits: [
         StudioGitCommit(id: "c1", hash: "8a4f21c", summary: "Phase 8: SerenaStudio workbench"),
-        StudioGitCommit(id: "c2", hash: "7c19e04", summary: "SerenaKit: SplitDiffView & Markdown"),
+        StudioGitCommit(
+          id: "c2", hash: "7c19e04", summary: "SerenaCode: SplitDiffView & Tokenizer"
+        ),
         StudioGitCommit(id: "c3", hash: "6b03d8a", summary: "SerenaGPU: SDF uber-shader batching"),
         StudioGitCommit(id: "c4", hash: "5e92a11", summary: "SerenaText: Inter & JetBrains Mono"),
         StudioGitCommit(id: "c5", hash: "4d78c30", summary: "SerenaInspector: JSON-RPC 2.0 UDS"),

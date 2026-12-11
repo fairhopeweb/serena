@@ -141,20 +141,100 @@ struct Phase47OpenURLAndHandoffTests {
     #expect(bounded.utf8.count <= SingleInstanceHandoff.maxSocketPathBytes)
   }
 
-  @Test("HostEvent.openURL flows cleanly through HeadlessHost, MobileHostAdapter, & WebHostAdapter")
+  @Test("HostEvent.openURL flows cleanly through HeadlessHost")
   func hostEventOpenURLFlowAcrossHosts() {
     let headless = HeadlessHost()
     headless.enqueueSynthetic(.openURL("myapp://headless/1"))
     #expect(headless.pollEvents() == [.openURL("myapp://headless/1")])
+  }
 
-    let mobile = MobileHostAdapter(platform: .iOS)
-    #expect(mobile.receiveOpenURL("myapp://mobile/2", allowedSchemes: ["myapp"]))
-    #expect(!mobile.receiveOpenURL("javascript:alert(1)", allowedSchemes: ["myapp"]))
-    #expect(mobile.pollEvents() == [.openURL("myapp://mobile/2")])
+  @Test("SingleInstanceServerMachine enforces explicit lifecycle and teardown ownership")
+  func singleInstanceServerMachineTransitions() {
+    // Caller-owned stop with concurrent waiter and idempotent post-stop calls.
+    var state = SingleInstanceServerMachine.State.starting
+    var seq = AttemptSequence()
+    #expect(
+      SingleInstanceServerMachine.step(state: &state, sequence: &seq, event: .started) == .none
+    )
+    #expect(state == .running)
 
-    let web = WebHostAdapter()
-    web.enqueueSynthetic(.openURL("https://serena.dev/web"))
-    #expect(web.pollEvents() == [.openURL("https://serena.dev/web")])
+    let firstStop = SingleInstanceServerMachine.step(
+      state: &state, sequence: &seq, event: .stopRequested(fromWorker: false)
+    )
+    #expect(firstStop == .two(.wakeWorker, .joinAndTeardown))
+    #expect(state == .stopping(.caller))
+
+    let concurrentWaiter = SingleInstanceServerMachine.step(
+      state: &state, sequence: &seq, event: .stopRequested(fromWorker: false)
+    )
+    #expect(concurrentWaiter == .one(.waitForStopped))
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &state, sequence: &seq, event: .stopRequested(fromWorker: true)
+      ) == .none
+    )
+    #expect(
+      SingleInstanceServerMachine.step(state: &state, sequence: &seq, event: .workerExited) == .none
+    )
+    #expect(
+      SingleInstanceServerMachine.step(state: &state, sequence: &seq, event: .teardownCompleted)
+        == .one(.broadcastStopped)
+    )
+    #expect(state == .stopped)
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &state, sequence: &seq, event: .stopRequested(fromWorker: false)
+      ) == .none
+    )
+
+    // Worker self-stop detaches once, blocks external waiters, and closes on worker exit.
+    var selfState = SingleInstanceServerMachine.State.starting
+    var selfSeq = AttemptSequence()
+    _ = SingleInstanceServerMachine.step(state: &selfState, sequence: &selfSeq, event: .started)
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &selfState, sequence: &selfSeq, event: .stopRequested(fromWorker: true)
+      ) == .two(.wakeWorker, .detachWorker)
+    )
+    #expect(selfState == .stopping(.worker))
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &selfState, sequence: &selfSeq, event: .stopRequested(fromWorker: true)
+      ) == .none
+    )
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &selfState, sequence: &selfSeq, event: .stopRequested(fromWorker: false)
+      ) == .one(.waitForStopped)
+    )
+    #expect(
+      SingleInstanceServerMachine.step(state: &selfState, sequence: &selfSeq, event: .workerExited)
+        == .one(.closeResources)
+    )
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &selfState, sequence: &selfSeq, event: .teardownCompleted
+      ) == .one(.broadcastStopped)
+    )
+    #expect(selfState == .stopped)
+
+    // Start failure and unexpected worker exit clean up deterministically.
+    var failState = SingleInstanceServerMachine.State.starting
+    var failSeq = AttemptSequence()
+    #expect(
+      SingleInstanceServerMachine.step(state: &failState, sequence: &failSeq, event: .startFailed)
+        == .two(.closeResources, .broadcastStopped)
+    )
+    #expect(failState == .stopped)
+
+    var unexpectedState = SingleInstanceServerMachine.State.running
+    var unexpectedSeq = AttemptSequence()
+    #expect(
+      SingleInstanceServerMachine.step(
+        state: &unexpectedState, sequence: &unexpectedSeq, event: .workerExited
+      ) == .two(.detachWorker, .closeResources)
+    )
+    #expect(unexpectedState == .stopping(.worker))
   }
 
   #if canImport(Darwin) || os(Linux) || os(Windows)
@@ -396,6 +476,61 @@ struct Phase47OpenURLAndHandoffTests {
       }
       let afterFDs = Self.openFDCount()
       #expect(afterFDs <= baselineFDs + 16)
+    }
+
+    @Test("Re-entrant stop() inside onURLs racing concurrent external stop() never deadlocks")
+    func posixReentrantSelfStopRacingExternalStop() async throws {
+      let dir = try Self.makeShortTempDir(tag: "race")
+      defer { try? FileManager.default.removeItem(atPath: dir) }
+
+      let baselineFDs = Self.openFDCount()
+      for round in 0..<16 {
+        let id = "com.serena.p47.race.\(round)"
+        let serverBox = Mutex<SingleInstanceHandoffServer?>(nil)
+        let enteredCallback = Atomic<Bool>(false)
+        let seen = Mutex<[String]>([])
+        let started = SingleInstanceHandoff.startServer(
+          identifier: id,
+          directory: dir,
+          allowedSchemes: ["myapp"],
+          onURLs: { urls in
+            seen.withLock { $0.append(contentsOf: urls) }
+            enteredCallback.store(true, ordering: .releasing)
+            let active = serverBox.withLock { $0 }
+            active?.stop()
+          },
+          wake: {}
+        )
+        let server = try #require(started)
+        serverBox.withLock { $0 = server }
+
+        let externalStopper = Task.detached {
+          while !enteredCallback.load(ordering: .acquiring) {
+            await Task.yield()
+          }
+          server.stop()
+        }
+
+        let forwarded = SingleInstanceHandoff.tryForwardURLs(
+          ["myapp://race/\(round)"],
+          identifier: id,
+          directory: dir,
+          allowedSchemes: ["myapp"]
+        )
+        if !forwarded {
+          enteredCallback.store(true, ordering: .releasing)
+        }
+        #expect(forwarded)
+
+        await externalStopper.value
+        server.stop()
+        serverBox.withLock { $0 = nil }
+        #expect(seen.withLock { $0 } == ["myapp://race/\(round)"])
+        #expect(!server.isRunning)
+        #expect(!server.hasOpenDescriptors)
+        #expect(!FileManager.default.fileExists(atPath: server.socketPath))
+      }
+      #expect(Self.openFDCount() <= baselineFDs + 16)
     }
   #endif
 }

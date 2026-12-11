@@ -160,7 +160,7 @@ struct SFNTColorGlyphTests {
     let bmCycle = face.colorGlyph(for: 3, pixelSize: 32, foregroundColor: .white)
     #expect(bmCycle == nil)
 
-    var system = TextSystem(useBundledFonts: false)
+    var system = TextSystem()
     system.registerFont(face)
     let style = TextStyle(fontFamily: "TestCOLRv1", fontSize: 24, color: .white)
     let res = system.emitInstancesWithColorGlyphs(text: "AB", style: style)

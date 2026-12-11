@@ -30,7 +30,7 @@ extension SystemFontCatalog {
 
   internal static func rankFallbackCandidates(
     from records: [IndexedFaceRecord],
-    script: FontScript,
+    script: UnicodeScript,
     locale: String?,
     weight: FontWeight
   ) -> [IndexedFaceRecord] {
@@ -85,7 +85,7 @@ extension SystemFontCatalog {
 
   private static func scriptAffinityPenalty(
     record: IndexedFaceRecord,
-    script: FontScript,
+    script: UnicodeScript,
     cjkTokens: [String]
   ) -> Int {
     let name = record.normalizedTypographicFamily ?? record.normalizedFamily
@@ -96,7 +96,7 @@ extension SystemFontCatalog {
       if name.contains("emoji") || pathLower.contains("emoji") { return 200 }
       if name.contains("symbol") { return 400 }
       return 4_000
-    case .han, .hiraganaKatakana, .hangul:
+    case .han, .hiragana, .katakana, .hangul:
       let localePenalty = localeAffinityPenalty(meta: record.metadata, tokens: cjkTokens)
       if localePenalty < 1_000 { return localePenalty }
       if name.contains("cjk") || name.contains("hiragino") || name.contains("pingfang")
@@ -118,7 +118,7 @@ extension SystemFontCatalog {
         ? 0 : 4_000
     case .symbols:
       return (name.contains("symbol") || name.contains("math")) ? 0 : 3_000
-    case .latin, .cyrillic, .greek, .other:
+    default:
       return record.metadata.hasOutlines && !record.metadata.hasColorTables ? 500 : 4_000
     }
   }

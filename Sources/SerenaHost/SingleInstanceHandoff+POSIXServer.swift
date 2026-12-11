@@ -1,5 +1,5 @@
 #if canImport(Darwin) || os(Linux)
-  private import Synchronization
+  private import SerenaCore
 
   #if canImport(Darwin)
     private import Darwin
@@ -12,11 +12,8 @@
   @safe
   internal final class SingleInstancePOSIXCore: @unchecked Sendable {
     private struct Control: Sendable {
-      var stopped: Bool = false
-      var running: Bool = true
-      var workerFinished: Bool = false
-      var joinClaimed: Bool = false
-      var selfStopped: Bool = false
+      var lifecycle: SingleInstanceServerMachine.State = .starting
+      var sequence = AttemptSequence()
       var workerThreadID: UInt64 = 0
       var listenFD: Int32
       var wakeReadFD: Int32
@@ -29,10 +26,8 @@
     private let allowHTTP: Bool
     private let onURLs: @Sendable ([String]) -> Void
     private let wake: @Sendable () -> Void
-    private let control: Mutex<Control>
-    private let teardownMutex: UnsafeMutablePointer<pthread_mutex_t>
-    private let teardownCond: UnsafeMutablePointer<pthread_cond_t>
-    private var teardownComplete: Bool = false
+    private let gate = OSConditionLock()
+    private var control: Control
     #if canImport(Darwin) || canImport(Musl)
       private var workerThread: pthread_t?
     #else
@@ -40,10 +35,14 @@
       private var hasWorkerThread: Bool = false
     #endif
 
-    internal var isRunning: Bool { control.withLock { $0.running && !$0.stopped } }
+    internal var isRunning: Bool {
+      gate.withLock { control.lifecycle == .running }
+    }
 
     internal var hasOpenDescriptors: Bool {
-      control.withLock { $0.listenFD >= 0 || $0.wakeReadFD >= 0 || $0.wakeWriteFD >= 0 }
+      gate.withLock {
+        control.listenFD >= 0 || control.wakeReadFD >= 0 || control.wakeWriteFD >= 0
+      }
     }
 
     private init(
@@ -61,24 +60,7 @@
       self.allowHTTP = allowHTTP
       self.onURLs = onURLs
       self.wake = wake
-      self.control = Mutex(
-        Control(listenFD: listenFD, wakeReadFD: wakeReadFD, wakeWriteFD: wakeWriteFD)
-      )
-      let m = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
-      let c = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
-      unsafe m.initialize(to: pthread_mutex_t())
-      unsafe c.initialize(to: pthread_cond_t())
-      _ = unsafe pthread_mutex_init(m, nil)
-      _ = unsafe pthread_cond_init(c, nil)
-      unsafe self.teardownMutex = m
-      unsafe self.teardownCond = c
-    }
-
-    deinit {
-      _ = unsafe pthread_cond_destroy(teardownCond)
-      _ = unsafe pthread_mutex_destroy(teardownMutex)
-      unsafe teardownCond.deallocate()
-      unsafe teardownMutex.deallocate()
+      self.control = Control(listenFD: listenFD, wakeReadFD: wakeReadFD, wakeWriteFD: wakeWriteFD)
     }
 
     internal static func start(
@@ -118,60 +100,78 @@
         onURLs: onURLs,
         wake: wake
       )
-      guard core.spawnThread() else {
-        core.closeResourcesAndUnlink()
-        core.signalTeardownComplete()
+      guard core.spawnAndStart() else {
         return nil
       }
       return core
     }
 
     internal func stop() {
-      enum StopAction {
-        case joinAndClose
-        case selfDetach
-        case waitUntilClosed
-        case alreadyOnWorker
-      }
       let caller = Self.currentThreadID()
-      let action = control.withLock { state -> StopAction in
-        state.stopped = true
-        state.running = false
-        if state.wakeWriteFD >= 0 && !state.workerFinished {
-          var byte: UInt8 = 1
-          _ = withUnsafePointer(to: &byte) { ptr in
-            unsafe write(state.wakeWriteFD, ptr, 1)
+      var shouldJoinAndTeardown = false
+      var shouldDetach = false
+
+      gate.withLock {
+        let fromWorker = control.workerThreadID != 0 && control.workerThreadID == caller
+        let effects = stepLifecycleLocked(.stopRequested(fromWorker: fromWorker))
+        var shouldWait = false
+        effects.forEachEffect { effect in
+          switch effect {
+          case .wakeWorker:
+            writeWakeByteLocked()
+          case .joinAndTeardown:
+            shouldJoinAndTeardown = true
+          case .detachWorker:
+            shouldDetach = true
+          case .waitForStopped:
+            shouldWait = true
+          case .closeResources, .broadcastStopped:
+            break
           }
         }
-        if state.workerThreadID != 0 && state.workerThreadID == caller {
-          state.selfStopped = true
-          if !state.joinClaimed {
-            state.joinClaimed = true
-            return .selfDetach
-          }
-          return .alreadyOnWorker
+        if shouldWait {
+          gate.wait { self.control.lifecycle != .stopped }
         }
-        if !state.joinClaimed {
-          state.joinClaimed = true
-          return .joinAndClose
-        }
-        return .waitUntilClosed
       }
-      switch action {
-      case .joinAndClose:
+
+      if shouldDetach {
+        detachWorkerHandle()
+      } else if shouldJoinAndTeardown {
         joinWorkerHandle()
         closeResourcesAndUnlink()
-        signalTeardownComplete()
-      case .selfDetach:
-        detachWorkerHandle()
-      case .waitUntilClosed:
-        waitForTeardownComplete()
-      case .alreadyOnWorker:
-        break
+        completeTeardown()
       }
     }
 
-    private func spawnThread() -> Bool {
+    private func spawnAndStart() -> Bool {
+      var shouldClose = false
+      var shouldBroadcast = false
+      let started = gate.withLock { () -> Bool in
+        if spawnThreadLocked() {
+          _ = stepLifecycleLocked(.started)
+          return true
+        }
+        let effects = stepLifecycleLocked(.startFailed)
+        effects.forEachEffect { effect in
+          switch effect {
+          case .closeResources:
+            shouldClose = true
+          case .broadcastStopped:
+            shouldBroadcast = true
+          case .wakeWorker, .joinAndTeardown, .detachWorker, .waitForStopped:
+            break
+          }
+        }
+        return false
+      }
+      if !started {
+        if shouldClose { closeResourcesAndUnlink() }
+        if shouldBroadcast { gate.withLock { gate.broadcast() } }
+      }
+      return started
+    }
+
+    private func spawnThreadLocked() -> Bool {
       let rawCore = unsafe Unmanaged.passRetained(self).toOpaque()
       #if canImport(Darwin)
         var created: pthread_t?
@@ -231,15 +231,17 @@
     }
 
     private func runLoop() {
-      control.withLock { $0.workerThreadID = Self.currentThreadID() }
-      let (listenFD, wakeReadFD) = control.withLock { ($0.listenFD, $0.wakeReadFD) }
+      let (listenFD, wakeReadFD) = gate.withLock { () -> (Int32, Int32) in
+        control.workerThreadID = Self.currentThreadID()
+        return (control.listenFD, control.wakeReadFD)
+      }
       var pfds: [pollfd] = [
         pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0),
         pollfd(fd: wakeReadFD, events: Int16(POLLIN), revents: 0),
       ]
       let wakeBreakMask = Int16(POLLIN | POLLHUP | POLLERR | POLLNVAL)
       let listenErrMask = Int16(POLLERR | POLLNVAL)
-      while !control.withLock({ $0.stopped }) {
+      while isRunning {
         pfds[0].revents = 0
         pfds[1].revents = 0
         let rc = pfds.withUnsafeMutableBufferPointer { buf in
@@ -251,7 +253,7 @@
         }
         if (pfds[1].revents & wakeBreakMask) != 0
           || (pfds[0].revents & listenErrMask) != 0
-          || control.withLock({ $0.stopped })
+          || !isRunning
         {
           break
         }
@@ -259,21 +261,32 @@
           acceptPendingClients(listenFD: listenFD, wakeReadFD: wakeReadFD)
         }
       }
-      let shouldSelfClose = control.withLock { state -> Bool in
-        state.running = false
-        state.workerFinished = true
-        return state.selfStopped
+      var shouldDetach = false
+      var shouldTeardown = false
+      gate.withLock {
+        let effects = stepLifecycleLocked(.workerExited)
+        effects.forEachEffect { effect in
+          switch effect {
+          case .detachWorker:
+            shouldDetach = true
+          case .closeResources:
+            shouldTeardown = true
+          case .wakeWorker, .joinAndTeardown, .waitForStopped, .broadcastStopped:
+            break
+          }
+        }
       }
-      if shouldSelfClose {
+      if shouldDetach { detachWorkerHandle() }
+      if shouldTeardown {
         closeResourcesAndUnlink()
-        signalTeardownComplete()
+        completeTeardown()
       }
     }
   }
 
   extension SingleInstancePOSIXCore {
     private func acceptPendingClients(listenFD: Int32, wakeReadFD: Int32) {
-      while !control.withLock({ $0.stopped }) {
+      while isRunning {
         let clientFD = accept(listenFD, nil, nil)
         if clientFD < 0 {
           if errno == EINTR { continue }
@@ -285,7 +298,7 @@
           continue
         }
         let deadline = ContinuousClock.now + .milliseconds(500)
-        let isStopped: () -> Bool = { self.control.withLock { $0.stopped } }
+        let isStopped: () -> Bool = { !self.isRunning }
         let (bytes, completedEOF) = SingleInstanceHandoff.readBoundedPOSIX(
           fd: clientFD,
           maxBytes: SingleInstanceHandoff.maxPayloadBytes,
@@ -315,60 +328,92 @@
       }
     }
 
+    private func writeWakeByteLocked() {
+      guard control.wakeWriteFD >= 0 else { return }
+      var byte: UInt8 = 1
+      _ = withUnsafePointer(to: &byte) { ptr in
+        unsafe write(control.wakeWriteFD, ptr, 1)
+      }
+    }
+
     private func joinWorkerHandle() {
       #if canImport(Darwin) || canImport(Musl)
-        if let thread = unsafe workerThread {
-          unsafe workerThread = nil
+        gate.lock()
+        let thread = unsafe workerThread
+        unsafe workerThread = nil
+        gate.unlock()
+        if let thread = unsafe thread {
           _ = unsafe pthread_join(thread, nil)
         }
       #else
-        if hasWorkerThread {
+        let thread: pthread_t? = gate.withLock {
+          guard hasWorkerThread else { return nil }
           hasWorkerThread = false
-          _ = pthread_join(workerThread, nil)
+          return workerThread
+        }
+        if let thread {
+          _ = pthread_join(thread, nil)
         }
       #endif
     }
 
     private func detachWorkerHandle() {
       #if canImport(Darwin) || canImport(Musl)
-        if let thread = unsafe workerThread {
-          unsafe workerThread = nil
+        gate.lock()
+        let thread = unsafe workerThread
+        unsafe workerThread = nil
+        gate.unlock()
+        if let thread = unsafe thread {
           _ = unsafe pthread_detach(thread)
         }
       #else
-        if hasWorkerThread {
+        let thread: pthread_t? = gate.withLock {
+          guard hasWorkerThread else { return nil }
           hasWorkerThread = false
-          _ = pthread_detach(workerThread)
+          return workerThread
+        }
+        if let thread {
+          _ = pthread_detach(thread)
         }
       #endif
     }
 
-    private func signalTeardownComplete() {
-      _ = unsafe pthread_mutex_lock(teardownMutex)
-      teardownComplete = true
-      _ = unsafe pthread_cond_broadcast(teardownCond)
-      _ = unsafe pthread_mutex_unlock(teardownMutex)
+    private func stepLifecycleLocked(
+      _ event: SingleInstanceServerMachine.Event
+    ) -> Effects<SingleInstanceServerMachine.Effect> {
+      var lifecycle = control.lifecycle
+      var sequence = control.sequence
+      let effects = SingleInstanceServerMachine.step(
+        state: &lifecycle,
+        sequence: &sequence,
+        event: event
+      )
+      control.lifecycle = lifecycle
+      control.sequence = sequence
+      return effects
     }
 
-    private func waitForTeardownComplete() {
-      _ = unsafe pthread_mutex_lock(teardownMutex)
-      while !teardownComplete {
-        _ = unsafe pthread_cond_wait(teardownCond, teardownMutex)
+    private func completeTeardown() {
+      gate.withLock {
+        let effects = stepLifecycleLocked(.teardownCompleted)
+        effects.forEachEffect { effect in
+          if effect == .broadcastStopped {
+            gate.broadcast()
+          }
+        }
       }
-      _ = unsafe pthread_mutex_unlock(teardownMutex)
     }
 
     private func closeResourcesAndUnlink() {
-      let taken = control.withLock { state -> (Int32, Int32, Int32, Bool) in
-        let l = state.listenFD
-        let r = state.wakeReadFD
-        let w = state.wakeWriteFD
-        let shouldUnlink = !state.unlinked
-        state.listenFD = -1
-        state.wakeReadFD = -1
-        state.wakeWriteFD = -1
-        state.unlinked = true
-        state.running = false
+      let taken = gate.withLock { () -> (Int32, Int32, Int32, Bool) in
+        let l = control.listenFD
+        let r = control.wakeReadFD
+        let w = control.wakeWriteFD
+        let shouldUnlink = !control.unlinked
+        control.listenFD = -1
+        control.wakeReadFD = -1
+        control.wakeWriteFD = -1
+        control.unlinked = true
         return (l, r, w, shouldUnlink)
       }
       if taken.0 >= 0 { _ = close(taken.0) }

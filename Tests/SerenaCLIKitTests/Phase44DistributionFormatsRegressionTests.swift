@@ -393,35 +393,4 @@ struct Phase44LinuxWindowsPluginRegressions {
       _ = try AppPackager.windowsSignArguments(certificate: "Acme", targetPath: "bad\u{07}.exe")
     }
   }
-
-  @Test("B12: SerenaPluginRouting rejects malformed Phase 44 flags and routes cross-OS formats")
-  func pluginRoutingPhase44ValidationAndCrossOSFormat() {
-    let malformedInputs: [[String]] = [
-      ["--info-plist=-evil.plist"],
-      ["--installer-sign=-bad"],
-      ["--timestamp-url", "javascript:alert(1)"],
-      ["--sparkle-feed-url", "file:///etc/passwd"],
-      ["--format", "bogus"],
-      ["--strip=invalid"],
-      ["--dry-run=true"],
-    ]
-    for args in malformedInputs {
-      #expect(SerenaPluginRouting.scanPackageFlags(args).hasMalformedFlag, "args: \(args)")
-    }
-
-    #if os(macOS)
-      let crossOSFormat = "deb"
-    #else
-      let crossOSFormat = "app"
-    #endif
-    let crossNoBin = SerenaPluginRouting.scanPackageFlags(["--format", crossOSFormat])
-    #expect(crossNoBin.needsDirectBuild && !crossNoBin.hasMalformedFlag)
-    #expect(!crossNoBin.hasUnknownFlag)
-
-    let crossWithBin = SerenaPluginRouting.scanPackageFlags([
-      "--format", crossOSFormat, "--binary", "bin/app",
-    ])
-    #expect(crossWithBin.hasBinary && !crossWithBin.hasMalformedFlag)
-    #expect(!crossWithBin.hasUnknownFlag)
-  }
 }

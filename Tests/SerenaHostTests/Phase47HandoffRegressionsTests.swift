@@ -47,6 +47,12 @@ struct Phase47HandoffRegressionsTests {
         let fd = socket(AF_UNIX, Int32(SOCK_STREAM), 0)
       #endif
       guard fd >= 0 else { return -1 }
+      #if canImport(Darwin)
+        var one: Int32 = 1
+        _ = withUnsafePointer(to: &one) { ptr in
+          unsafe setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, ptr, socklen_t(MemoryLayout<Int32>.size))
+        }
+      #endif
       var addr = sockaddr_un()
       addr.sun_family = sa_family_t(AF_UNIX)
       #if canImport(Darwin)
@@ -188,8 +194,17 @@ struct Phase47HandoffRegressionsTests {
       let trickleStart = ContinuousClock.now
       let trickleTask = Task.detached {
         var byte: UInt8 = 0x61
+        #if canImport(Darwin)
+          let sendFlags: Int32 = 0
+        #else
+          let sendFlags = Int32(MSG_NOSIGNAL)
+        #endif
         for _ in 0..<10 {
-          _ = withUnsafePointer(to: &byte) { ptr in unsafe write(trickleFD, ptr, 1) }
+          if Task.isCancelled { break }
+          let sent = withUnsafePointer(to: &byte) { ptr in
+            unsafe send(trickleFD, ptr, 1, sendFlags)
+          }
+          if sent <= 0 { break }
           try? await Task.sleep(for: .milliseconds(80))
         }
       }
@@ -202,6 +217,7 @@ struct Phase47HandoffRegressionsTests {
       )
       let elapsedAfterForward = ContinuousClock.now - trickleStart
       trickleTask.cancel()
+      await trickleTask.value
       _ = close(trickleFD)
       #expect(forwarded)
       #expect(elapsedAfterForward < .milliseconds(1_500))

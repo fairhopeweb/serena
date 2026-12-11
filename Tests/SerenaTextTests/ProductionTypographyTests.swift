@@ -1,8 +1,9 @@
 import SerenaCore
 import SerenaRef
 import SerenaRender
-import SerenaText
 import Testing
+
+@testable import SerenaText
 
 #if canImport(Darwin)
   private import Darwin
@@ -133,12 +134,9 @@ struct ProductionTypographyTests {
 
   // MARK: - Default Family Mapping & TextSpan.weight Resolution
 
-  @Test(
-    "TextSystem maps generic/default families and weights cleanly with EmbeddedVectorFont preserved"
-  )
+  @Test("TextSystem maps generic/default families and weights cleanly to bundled SFNT faces")
   func familyAliasesAndWeightResolution() {
     let system = TextSystem()
-    #expect(system.useBundledFonts == true)
 
     // Default/sans generic aliases -> Inter Regular (< semiBold) vs Inter Bold (>= semiBold).
     for family in ["", "Inter", "SerenaSans", "sans-serif", "system-ui"] {
@@ -159,20 +157,6 @@ struct ProductionTypographyTests {
       #expect(reg.faceID == BundledFonts.jetBrainsMonoRegular.faceID)
       #expect(bold.faceID == BundledFonts.jetBrainsMonoBold.faceID)
     }
-
-    // Explicit EmbeddedSans / EmbeddedMono remain directly selectable.
-    let embSans = system.resolveFont(for: TextStyle(fontFamily: "EmbeddedSans", weight: .regular))
-    let embMono = system.resolveFont(for: TextStyle(fontFamily: "EmbeddedMono", weight: .bold))
-    #expect(embSans.faceID == EmbeddedVectorFont.sansRegular.faceID)
-    #expect(embMono.faceID == EmbeddedVectorFont.monoBold.faceID)
-
-    // Backwards-compatible opt-out uses EmbeddedVectorFont exclusively.
-    let embeddedOnly = TextSystem(useBundledFonts: false)
-    #expect(embeddedOnly.useBundledFonts == false)
-    let fallbackSans = embeddedOnly.resolveFont(for: TextStyle(fontFamily: "SerenaSans"))
-    let fallbackMono = embeddedOnly.resolveFont(for: TextStyle(fontFamily: "monospace"))
-    #expect(fallbackSans.faceID == EmbeddedVectorFont.sansRegular.faceID)
-    #expect(fallbackMono.faceID == EmbeddedVectorFont.monoRegular.faceID)
   }
 
   @Test("TextSpan.weight == .bold resolves bold face metrics & outlines inside a regular paragraph")
@@ -255,8 +239,8 @@ struct ProductionTypographyTests {
     )
     #expect(mixedInsts.count == 5)  // 5 non-space glyphs including fallback '─'
 
-    // 2. Explicit custom primary -> registered fallback -> ultimate EmbeddedVectorFont chain!
-    var customSystem = TextSystem(useBundledFonts: false)
+    // 2. Explicit custom primary -> registered fallback -> bundled SFNT fallback chain.
+    var customSystem = TextSystem()
     let faceA = try makeSingleGlyphFace(family: "OnlyA", scalar: 0x41, advance: 600)
     let faceB = try makeSingleGlyphFace(family: "OnlyB", scalar: 0x42, advance: 750)
     customSystem.registerFont(faceA)
@@ -268,7 +252,7 @@ struct ProductionTypographyTests {
     #expect(chainGlyphs.count == 3)
     #expect(chainGlyphs[0].faceID == faceA.faceID)  // 'A' from primary
     #expect(chainGlyphs[1].faceID == faceB.faceID)  // 'B' from registered fallback
-    #expect(chainGlyphs[2].faceID == EmbeddedVectorFont.sansRegular.faceID)  // 'C' from embedded
+    #expect(chainGlyphs[2].faceID == BundledFonts.jetBrainsMonoRegular.faceID)  // 'C' from bundled
     #expect(customSystem.fontFace(forID: faceB.faceID)?.familyName == "OnlyB")
 
     let chainInsts = customSystem.emitInstances(
@@ -362,6 +346,37 @@ extension ProductionTypographyTests {
     _ = FontconfigDynamicLoader.shared.resolveFontPath(family: "sans-serif")
   }
 
+  @Test("defaultShaperBackend selects PureSwift deterministically and honors SERENA_SHAPER opt-in")
+  func defaultShaperBackendDeterministicAndOptIn() {
+    // Unset, empty, or non-harfbuzz values always select PureSwift regardless of host libraries.
+    #expect(TextSystem.defaultShaperBackend(environmentShaper: nil) is PureSwiftShaperBackend)
+    #expect(TextSystem.defaultShaperBackend(environmentShaper: "") is PureSwiftShaperBackend)
+    #expect(
+      TextSystem.defaultShaperBackend(environmentShaper: "pureswift") is PureSwiftShaperBackend
+    )
+    #expect(TextSystem.defaultShaperBackend(environmentShaper: "other") is PureSwiftShaperBackend)
+
+    // Explicit SERENA_SHAPER=harfbuzz opts into HarfBuzzShaperBackend (case-insensitive, trimmed).
+    #expect(
+      TextSystem.defaultShaperBackend(environmentShaper: "harfbuzz") is HarfBuzzShaperBackend
+    )
+    #expect(
+      TextSystem.defaultShaperBackend(environmentShaper: "  HarfBuzz \n") is HarfBuzzShaperBackend
+    )
+
+    // Explicit initializer parameter overrides default selection cleanly.
+    let explicitHB = TextSystem(shaperBackend: HarfBuzzShaperBackend())
+    #expect(explicitHB.shaperBackend is HarfBuzzShaperBackend)
+    let explicitPure = TextSystem(shaperBackend: PureSwiftShaperBackend())
+    #expect(explicitPure.shaperBackend is PureSwiftShaperBackend)
+
+    // Process default matches SERENA_SHAPER policy (PureSwift when unset).
+    if SerenaConfiguration.environmentVariable("SERENA_SHAPER") == nil {
+      #expect(TextSystem.defaultShaperBackend() is PureSwiftShaperBackend)
+      #expect(TextSystem().shaperBackend is PureSwiftShaperBackend)
+    }
+  }
+
   @Test("HarfBuzzShaperBackend falls back seamlessly when unavailable and shapes real SFNT safely")
   func harfBuzzShaperBackendFallbackAndIntegration() {
     let missingLoader = HarfBuzzDynamicLoader(candidatePaths: ["/nonexistent/libharfbuzz.so.999"])
@@ -370,7 +385,6 @@ extension ProductionTypographyTests {
 
     #expect(!fallbackHB.isHarfBuzzActive)
     #expect(!fallbackHB.canShape(face: BundledFonts.interRegular))
-    #expect(!fallbackHB.canShape(face: EmbeddedVectorFont.sansRegular))
 
     let req = ShapingRunRequest(text: "AVATAR 123", baseClusterOffset: 4, fontSize: 20)
     let pureGlyphs = pureSwift.shapeRun(req, face: BundledFonts.interRegular)
@@ -378,12 +392,7 @@ extension ProductionTypographyTests {
     #expect(hbFallbackGlyphs == pureGlyphs)
     #expect(hbFallbackGlyphs.allSatisfy { $0.faceID == BundledFonts.interRegular.faceID })
 
-    // Default HarfBuzzShaperBackend safely handles both SFNT bytes and EmbeddedVectorFont.
     let systemHB = HarfBuzzShaperBackend()
-    #expect(!systemHB.canShape(face: EmbeddedVectorFont.sansRegular))
-    let embeddedGlyphs = systemHB.shapeRun(req, face: EmbeddedVectorFont.sansRegular)
-    #expect(embeddedGlyphs.count == 10)
-
     var system = TextSystem(shaperBackend: systemHB)
     let ltr = system.shape(text: "Hello Serena", style: TextStyle(fontSize: 18))
     #expect(ltr.runs.count == 1 && !ltr.runs[0].glyphs.isEmpty)

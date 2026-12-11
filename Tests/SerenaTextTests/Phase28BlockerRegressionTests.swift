@@ -281,7 +281,7 @@ struct Phase28BlockerRegressionTests {
     for offset in 0..<(cap + 400) {
       let cp = UInt32(0xE000 + offset)
       if let scalar = Unicode.Scalar(cp) {
-        #expect(catalog.resolveAndLoadFallback(forScalar: scalar, script: .other) == nil)
+        #expect(catalog.resolveAndLoadFallback(forScalar: scalar, script: .common) == nil)
       }
     }
     #expect(catalog.stats.negativeMissCount <= cap)

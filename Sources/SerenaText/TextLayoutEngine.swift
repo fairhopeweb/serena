@@ -38,7 +38,7 @@ enum TextLayoutEngine {
     shaped: ShapedParagraph,
     style: TextStyle,
     maxWidth: Float?,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> TextLayout {
     let flat = Self.flattenRuns(shaped.runs)
     let utf8ByteCount = shaped.text.utf8.count

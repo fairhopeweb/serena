@@ -6,13 +6,13 @@ public import SerenaText
 extension AppSession {
   /// Registers an additional font face on the owned `TextSystem` and dirties retained text nodes
   /// so the next commit re-measures text leaves against the updated font set.
-  public func registerFont(_ face: any FontFace) {
+  public func registerFont(_ face: SFNTFontFace) {
     textSystem.registerFont(face)
     invalidateFontDependentState()
   }
 
   /// Registers a fallback font face on the owned `TextSystem` and invalidates retained text state.
-  public func registerFallbackFont(_ face: any FontFace) {
+  public func registerFallbackFont(_ face: SFNTFontFace) {
     textSystem.registerFallbackFont(face)
     invalidateFontDependentState()
   }

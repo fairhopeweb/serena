@@ -48,16 +48,6 @@ struct SemanticTreeJSONFoundationTests {
     let tree: DecodedNode?
   }
 
-  private struct DecodedDiffPayload: Decodable {
-    let rootChanged: Bool
-    let newRootID: UInt64
-    let focusChanged: Bool
-    let newFocusedID: UInt64?
-    let added: [DecodedNode]
-    let updated: [DecodedNode]
-    let removed: [UInt64]
-  }
-
   @Test("SemanticTreeJSON.encode round-trips through JSONDecoder with control chars and slashes")
   func encodeRoundTripWithEscapingAndSanitization() throws {
     let specialLabel = "Save/Export \"A\"\\B\n\t\r\u{0000}\u{0008}\u{000C}\u{001F}"
@@ -110,36 +100,23 @@ struct SemanticTreeJSONFoundationTests {
     #expect(decodedChild.provenance == "Module/Path/View.swift:12:4")
   }
 
-  @Test("SemanticTreeJSON.encodeDiff round-trips through JSONDecoder cleanly")
-  func encodeDiffRoundTrip() throws {
-    let prov = SourceProvenance(fileID: "App/Diff.swift", line: 7, column: 2)
-    let treeA = SemanticTree(
-      rootID: 1,
-      focusedID: 2,
-      nodeList: [
-        SemanticNode(id: 1, role: .window, provenance: prov, children: [2]),
-        SemanticNode(id: 2, role: .button, label: "A", provenance: prov),
-      ]
+  @Test("SemanticTreeJSON formats UTF-8 scalars and fractional floats accurately")
+  func utf8AndFloatFormattingEdgeCases() throws {
+    let node = SemanticNode(
+      id: 1,
+      role: .text,
+      label: "日本語 🚀 café",
+      bounds: LayoutRect(x: 1.005, y: 1.05, width: -1.025, height: 1.5)
     )
-    let treeB = SemanticTree(
-      rootID: 1,
-      focusedID: 3,
-      nodeList: [
-        SemanticNode(id: 1, role: .window, provenance: prov, children: [3]),
-        SemanticNode(id: 3, role: .button, label: "B\u{000B}C", provenance: prov),
-      ]
-    )
-    let diff = SemanticTreeDiff.diff(from: treeA, to: treeB)
-    let json = SemanticTreeJSON.encodeDiff(diff, includeProvenance: true, includeBounds: false)
-    let decoded = try JSONDecoder().decode(DecodedDiffPayload.self, from: Data(json.utf8))
-    #expect(!decoded.rootChanged)
-    #expect(decoded.newRootID == 1)
-    #expect(decoded.focusChanged)
-    #expect(decoded.newFocusedID == 3)
-    #expect(decoded.added.map(\.id) == [3])
-    #expect(decoded.added.first?.label == "B\u{000B}C")
-    #expect(decoded.updated.map(\.id) == [1])
-    #expect(decoded.updated.first?.childIDs == [3])
-    #expect(decoded.removed == [2])
+    let tree = SemanticTree(rootID: 1, nodeList: [node])
+    let json = SemanticTreeJSON.encode(tree, includeProvenance: false, includeBounds: true)
+    #expect(json.contains("\"x\":1.005"))
+    #expect(json.contains("\"y\":1.05"))
+    #expect(json.contains("\"width\":-1.025"))
+    #expect(json.contains("\"height\":1.5"))
+
+    let decoded = try JSONDecoder().decode(DecodedTreePayload.self, from: Data(json.utf8))
+    #expect(decoded.tree?.label == "日本語 🚀 café")
+    #expect(decoded.tree?.bounds == DecodedBounds(x: 1.005, y: 1.05, width: -1.025, height: 1.5))
   }
 }

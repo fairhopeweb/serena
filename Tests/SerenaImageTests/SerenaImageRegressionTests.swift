@@ -272,7 +272,7 @@ struct SerenaImagePipelineRegressionTests {
       _ = try SVGRasterizer.rasterize(Array("<svg viewBox=\"0 0 10 -5\"/>".utf8))
     }
 
-    // Straight-sRGB output from SVGRasterizer composes cleanly with MipmapChain without darkening.
+    // Straight-sRGB output from SVGRasterizer preserves full RGB channels at semi-transparent alpha.
     let semiWhite = Array(
       """
       <svg viewBox="0 0 4 4">
@@ -281,11 +281,8 @@ struct SerenaImagePipelineRegressionTests {
       """.utf8
     )
     let decoded = try ImageDecoder.decode(semiWhite, targetSize: (4, 4))
-    let mip = MipmapChain(source: decoded)
-    let lvl0 = mip.levels[0].pixel(x: 0, y: 0)
-    let lvl1 = mip.levels[1].pixel(x: 0, y: 0)
-    #expect(lvl0.r == 255 && lvl0.g == 255 && lvl0.b == 255 && lvl0.a >= 127 && lvl0.a <= 128)
-    #expect(lvl1.r == 255 && lvl1.g == 255 && lvl1.b == 255 && lvl1.a >= 127 && lvl1.a <= 128)
+    let px = decoded.pixel(x: 0, y: 0)
+    #expect(px.r == 255 && px.g == 255 && px.b == 255 && px.a >= 127 && px.a <= 128)
   }
 
   @Test(
@@ -335,27 +332,8 @@ struct SerenaImagePipelineRegressionTests {
     #expect(cache.stats.decodeCount == 1)
   }
 
-  @Test(
-    "MipmapChain edge dimensions and ImageAtlas duplicate insert, remove reclamation, and eviction")
-  func mipmapEdgesAndAtlasReclamation() {
-    // 0x0, 1x1, 1x7, and 3x5 edge sizes.
-    let zero = MipmapChain(source: RGBA8Framebuffer(width: 0, height: 0))
-    #expect(zero.levelCount == 1)
-    #expect(zero.level(forDisplaySize: (0, 0)).width == 0)
-
-    let one = MipmapChain(source: RGBA8Framebuffer(width: 1, height: 1, clear: .white))
-    #expect(one.levelCount == 1)
-    #expect(one.level(forDisplaySize: (1, 1)).pixel(x: 0, y: 0) == .white)
-
-    let strip = MipmapChain(source: RGBA8Framebuffer(width: 1, height: 7, clear: .white))
-    #expect(strip.levels.map(\.width) == [1, 1, 1])
-    #expect(strip.levels.map(\.height) == [7, 3, 1])
-    #expect(strip.level(forDisplaySize: (0, 0)).height == 1)
-
-    let rect = MipmapChain(source: RGBA8Framebuffer(width: 3, height: 5, clear: .white))
-    #expect(rect.levels.map(\.width) == [3, 1, 1])
-    #expect(rect.levels.map(\.height) == [5, 2, 1])
-
+  @Test("ImageAtlas duplicate insert, remove reclamation, and eviction")
+  func atlasReclamation() {
     // ImageAtlas duplicate-key idempotence and remove(key:) page reclamation.
     var atlas = ImageAtlas(pageWidth: 16, pageHeight: 16, maxBytes: 1_024)
     let tile = RGBA8Framebuffer(width: 6, height: 6, clear: RGBA8Pixel(r: 10, g: 20, b: 30, a: 255))

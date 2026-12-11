@@ -1,421 +1,184 @@
 import Foundation
 import PackagePlugin
 
-/// SwiftPM command plugin exposing
-/// `swift package serena [init|dev|mcp|version|package] [options]`.
+/// SwiftPM command plugin forwarding `swift package serena [init|dev|mcp|version|package]`
+/// directly to `serena-cli`.
 @main
 struct SerenaPlugin: CommandPlugin {
-  private static let globalValueFlags: Set<String> = ["--log-level"]
-
   private static let passthroughSubcommands: Set<String> = [
     "init", "dev", "mcp", "version", "help", "--help", "-h",
   ]
-
-  private static let valueFlags: Set<String> = [
-    "--product", "--format", "--output", "--package-path", "--binary", "--manifest",
-    "--bundle-id", "--display-name", "--version", "--build", "--icon", "--info-plist",
-    "--asset-catalog", "--mas-profile", "--installer-sign", "--timestamp-url",
-    "--sparkle-feed-url", "--traits", "--sign", "--entitlements", "--notarize-profile",
-    "--log-level",
+  private static let directForwardFlags: Set<String> = [
+    "--help", "-h", "--dry-run", "--binary", "--package-path", "--manifest", "--traits",
+    "--universal", "--static-swift-stdlib", "--no-static-swift-stdlib", "--gui-subsystem",
+    "--no-gui-subsystem", "--disable-default-traits", "--no-disable-default-traits",
   ]
-
-  private static let knownBoolFlags: Set<String> = [
-    "--help", "-h", "--dry-run", "--strip", "--no-strip", "--universal",
-    "--static-swift-stdlib", "--no-static-swift-stdlib", "--gui-subsystem", "--no-gui-subsystem",
-    "--disable-default-traits", "--no-disable-default-traits", "--verify", "--no-verify",
-  ]
-
-  private static let directBuildBoolFlags: Set<String> = [
-    "--universal", "--static-swift-stdlib", "--no-static-swift-stdlib",
-    "--gui-subsystem", "--no-gui-subsystem",
-    "--disable-default-traits", "--no-disable-default-traits",
-  ]
-
-  private static let knownFormats: Set<String> = [
-    "single-binary", "app", "dmg", "pkg", "tarball", "appimage", "deb", "rpm",
-    "flatpak", "portable-win", "msix", "installer-win",
-  ]
-
-  private static var hostSupportedFormats: Set<String> {
-    #if os(macOS)
-      return ["single-binary", "app", "dmg", "pkg"]
-    #elseif os(Windows)
-      return ["single-binary", "portable-win", "msix", "installer-win"]
-    #else
-      return ["single-binary", "tarball", "appimage", "deb", "rpm", "flatpak"]
-    #endif
-  }
-
   private static let manifestDirectBuildKeys: Set<String> = [
-    "traits", "disableDefaultTraits", "staticSwiftStdlib", "guiSubsystem", "product",
+    "product", "traits", "disableDefaultTraits", "staticSwiftStdlib", "guiSubsystem",
   ]
 
-  private enum PluginRoute {
-    case passthroughTopLevel
-    case package(arguments: [String])
-  }
-
-  private struct ParsedFlags {
-    var explicitProduct: String?
-    var hasPackagePath = false
-    var hasManifest = false
-    var hasHelp = false
-    var hasDryRun = false
-    var hasBinary = false
-    var needsDirectBuild = false
-    var hasUnknownFlag = false
-    var hasMalformedFlag = false
+  private enum ProductFlag: Equatable {
+    case absent
+    case valid(String)
+    case malformed
   }
 
   func performCommand(context: PluginContext, arguments: [String]) async throws {
-    let tool = try Self.resolveSerenaTool(in: context)
+    let tool = try context.tool(named: "serena-cli")
     let workDir = context.package.directoryURL
-
-    let packageArgs: [String]
-    switch Self.classifyRoute(arguments) {
-    case .passthroughTopLevel:
+    guard let packageArgs = Self.packageArguments(from: arguments) else {
       try Self.runTool(tool, arguments: arguments, in: workDir)
       return
-    case .package(let args):
-      packageArgs = args
     }
 
-    let flags = Self.scanPackageFlags(packageArgs)
-    if flags.hasHelp || flags.hasUnknownFlag || flags.hasMalformedFlag {
-      try Self.runTool(tool, arguments: ["package"] + packageArgs, in: workDir)
-      return
-    }
+    let hasPackagePath = packageArgs.contains { Self.flagName($0) == "--package-path" }
+    let hasHelp = packageArgs.contains { $0 == "--help" || $0 == "-h" }
+    let productFlag = Self.parseProductFlag(in: packageArgs)
+    let autoManifestDirect =
+      !hasPackagePath
+      && Self.manifestRequiresDirectBuild(at: workDir.appendingPathComponent("serena.json"))
+    let forwardDirectly =
+      hasHelp || productFlag == .malformed || autoManifestDirect
+      || packageArgs.contains { Self.directForwardFlags.contains(Self.flagName($0)) }
 
-    let pkgDir = workDir.path
-    let autoManifestURL = workDir.appendingPathComponent("serena.json")
-    let hasAutoManifest =
-      !flags.hasPackagePath && FileManager.default.fileExists(atPath: autoManifestURL.path)
-    let manifestNeedsDirect =
-      hasAutoManifest && Self.manifestRequiresDirectBuild(at: autoManifestURL)
-    let hasAnyManifest = flags.hasManifest || hasAutoManifest
-
-    let executableProducts = context.package.products(ofType: ExecutableProduct.self)
-    let singleProduct = executableProducts.count == 1 ? executableProducts[0].name : nil
-
-    if flags.hasDryRun || flags.hasBinary || flags.needsDirectBuild || flags.hasPackagePath
-      || manifestNeedsDirect
-    {
+    if forwardDirectly {
       var forwarded = ["package"]
-      if !flags.hasPackagePath {
-        forwarded.append(contentsOf: ["--package-path", pkgDir])
-      }
-      if flags.explicitProduct == nil && !flags.hasBinary && !flags.hasPackagePath
-        && !hasAnyManifest,
-        let singleProduct
-      {
-        forwarded.append(contentsOf: ["--product", singleProduct])
+      if !hasHelp && !hasPackagePath {
+        forwarded.append(contentsOf: ["--package-path", workDir.path])
       }
       forwarded.append(contentsOf: packageArgs)
       try Self.runTool(tool, arguments: forwarded, in: workDir)
       return
     }
 
-    try buildAndPackage(
-      tool: tool,
-      context: context,
-      flags: flags,
-      executableProducts: executableProducts,
-      packageArgs: packageArgs
-    )
+    let explicit: String? = if case .valid(let name) = productFlag { name } else { nil }
+    try buildAndPackage(tool: tool, context: context, explicit: explicit, args: packageArgs)
   }
 
   private func buildAndPackage(
     tool: PluginContext.Tool,
     context: PluginContext,
-    flags: ParsedFlags,
-    executableProducts: [ExecutableProduct],
-    packageArgs: [String]
+    explicit: String?,
+    args: [String]
   ) throws {
+    let executables = context.package.products(ofType: ExecutableProduct.self)
     guard
-      let productName = Self.resolveTargetProduct(
-        explicitProduct: flags.explicitProduct,
-        executableProducts: executableProducts,
-        packageName: context.package.displayName
+      let productName = Self.resolveProduct(
+        explicit: explicit, executables: executables, packageName: context.package.displayName
       )
-    else {
-      return
-    }
+    else { return }
 
     let buildResult = try packageManager.build(
-      .product(productName),
-      parameters: .init(configuration: .release)
+      .product(productName), parameters: .init(configuration: .release)
     )
     guard buildResult.succeeded else {
       Diagnostics.error("Release build failed for '\(productName)':\n\(buildResult.logText)")
       return
     }
 
-    guard let artifact = Self.findExecutableArtifact(named: productName, in: buildResult) else {
-      Diagnostics.error(
-        "SwiftPM release build produced no executable artifact for '\(productName)'."
-      )
+    let built = buildResult.builtArtifacts.filter { $0.kind == .executable }
+    guard
+      let artifact = built.first(where: {
+        $0.url.lastPathComponent == productName || $0.url.lastPathComponent == "\(productName).exe"
+      }) ?? built.first
+    else {
+      Diagnostics.error("No executable artifact built for '\(productName)'.")
       return
     }
 
     let workDir = context.package.directoryURL
-    var forwarded = ["package"]
-    if flags.explicitProduct == nil {
-      forwarded.append(contentsOf: ["--product", productName])
-    }
-    if !flags.hasPackagePath {
-      forwarded.append(contentsOf: ["--package-path", workDir.path])
-    }
-    forwarded.append(contentsOf: ["--binary", artifact.url.path])
-    forwarded.append(contentsOf: packageArgs)
+    var forwarded = ["package", "--package-path", workDir.path, "--binary", artifact.url.path]
+    if explicit == nil { forwarded.append(contentsOf: ["--product", productName]) }
+    forwarded.append(contentsOf: args)
     try Self.runTool(tool, arguments: forwarded, in: workDir)
   }
-}
 
-extension SerenaPlugin {
-  private static func classifyRoute(_ arguments: [String]) -> PluginRoute {
+  /// Returns `nil` for top-level passthrough commands, or the argument slice for `package`.
+  private static func packageArguments(from arguments: [String]) -> [String]? {
     var index = 0
     while index < arguments.count {
       let token = arguments[index]
-      let (flag, inlineValue) = Self.splitFlag(token)
-      if Self.globalValueFlags.contains(flag) {
-        if let inlineValue {
-          guard !inlineValue.isEmpty else { return .passthroughTopLevel }
-          index += 1
-          continue
+      if token == "--log-level" {
+        guard index + 1 < arguments.count && !arguments[index + 1].hasPrefix("-") else {
+          return nil
         }
-        if index + 1 < arguments.count && !arguments[index + 1].hasPrefix("-") {
-          index += 2
-          continue
-        }
-        return .passthroughTopLevel
+        index += 2
+        continue
+      }
+      if token.hasPrefix("--log-level=") {
+        guard token.count > "--log-level=".count else { return nil }
+        index += 1
+        continue
       }
       break
     }
 
-    guard index < arguments.count else {
-      return .package(arguments: arguments)
-    }
-
+    guard index < arguments.count else { return arguments }
     let command = arguments[index]
-    if Self.passthroughSubcommands.contains(command) {
-      return .passthroughTopLevel
-    }
-    if command == "--version" {
-      return index == arguments.count - 1 ? .passthroughTopLevel : .package(arguments: arguments)
-    }
+    if Self.passthroughSubcommands.contains(command) { return nil }
+    if command == "--version" { return index == arguments.count - 1 ? nil : arguments }
     if command == "package" {
-      let prefix = Array(arguments[..<index])
-      let suffix = Array(arguments[(index + 1)...])
-      return .package(arguments: prefix + suffix)
+      return Array(arguments[..<index]) + Array(arguments[(index + 1)...])
     }
-    return command.hasPrefix("-") ? .package(arguments: arguments) : .passthroughTopLevel
+    return command.hasPrefix("-") ? arguments : nil
   }
 
   private static func manifestRequiresDirectBuild(at manifestURL: URL) -> Bool {
+    guard FileManager.default.fileExists(atPath: manifestURL.path) else { return false }
     guard
       let data = try? Data(contentsOf: manifestURL),
-      let json = try? JSONSerialization.jsonObject(with: data),
-      let object = json as? [String: Any]
-    else {
-      return true
+      let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    else { return true }
+    return Self.manifestDirectBuildKeys.contains { key in
+      if let value = object[key], !(value is NSNull) { return true }
+      return false
     }
-    for key in Self.manifestDirectBuildKeys {
-      if let value = object[key], !(value is NSNull) {
-        return true
+  }
+
+  private static func parseProductFlag(in arguments: [String]) -> ProductFlag {
+    var resolved: String?
+    var idx = 0
+    while idx < arguments.count {
+      let token = arguments[idx]
+      if token == "--product" {
+        guard idx + 1 < arguments.count else { return .malformed }
+        let value = arguments[idx + 1]
+        guard !value.isEmpty && !value.hasPrefix("-") else { return .malformed }
+        resolved = value
+        idx += 2
+        continue
       }
+      if token.hasPrefix("--product=") {
+        let value = String(token.dropFirst("--product=".count))
+        guard !value.isEmpty && !value.hasPrefix("-") else { return .malformed }
+        resolved = value
+      }
+      idx += 1
     }
-    return false
+    return resolved.map(ProductFlag.valid) ?? .absent
   }
 
-  private static func resolveSerenaTool(in context: PluginContext) throws -> PluginContext.Tool {
-    try context.tool(named: "serena-cli")
-  }
-
-  private static func resolveTargetProduct(
-    explicitProduct: String?,
-    executableProducts: [ExecutableProduct],
+  private static func resolveProduct(
+    explicit: String?,
+    executables: [ExecutableProduct],
     packageName: String
   ) -> String? {
-    if let explicitProduct {
-      return explicitProduct
-    }
-    if executableProducts.count == 1 {
-      return executableProducts[0].name
-    }
-    if executableProducts.isEmpty {
+    if let explicit { return explicit }
+    if executables.count == 1 { return executables[0].name }
+    if executables.isEmpty {
       Diagnostics.error(
         "No executable product found in package '\(packageName)'. Pass --product <name>."
       )
       return nil
     }
-    let list = executableProducts.map(\.name).joined(separator: ", ")
-    Diagnostics.error("Multiple executable products found (\(list)). Pass --product <name>.")
+    let names = executables.map(\.name).joined(separator: ", ")
+    Diagnostics.error("Multiple executable products found (\(names)). Pass --product <name>.")
     return nil
   }
 
-  private static func findExecutableArtifact(
-    named productName: String,
-    in buildResult: PackageManager.BuildResult
-  ) -> PackageManager.BuildResult.BuiltArtifact? {
-    let executables = buildResult.builtArtifacts.filter { $0.kind == .executable }
-    return executables.first { $0.url.lastPathComponent == productName }
-      ?? executables.first { $0.url.lastPathComponent == "\(productName).exe" }
-      ?? executables.first
-  }
-
-  private static func scanPackageFlags(_ arguments: [String]) -> ParsedFlags {
-    var flags = ParsedFlags()
-    var hasCrossOSFormat = false
-    var index = 0
-    while index < arguments.count {
-      let token = arguments[index]
-      index += 1
-      let (flag, inlineValue) = Self.splitFlag(token)
-      Self.processPackageToken(
-        flag: flag,
-        inlineValue: inlineValue,
-        arguments: arguments,
-        index: &index,
-        hasCrossOSFormat: &hasCrossOSFormat,
-        flags: &flags
-      )
-    }
-    if hasCrossOSFormat && !flags.hasBinary {
-      flags.needsDirectBuild = true
-    }
-    return flags
-  }
-
-  private static func processPackageToken(
-    flag: String,
-    inlineValue: String?,
-    arguments: [String],
-    index: inout Int,
-    hasCrossOSFormat: inout Bool,
-    flags: inout ParsedFlags
-  ) {
-    switch flag {
-    case "--help", "-h":
-      if inlineValue != nil { flags.hasMalformedFlag = true } else { flags.hasHelp = true }
-    case "--dry-run":
-      if inlineValue != nil { flags.hasMalformedFlag = true } else { flags.hasDryRun = true }
-    case "--package-path":
-      flags.hasPackagePath = true
-      _ = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      )
-    case "--binary":
-      flags.hasBinary = true
-      _ = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      )
-    case "--manifest":
-      flags.hasManifest = true
-      flags.needsDirectBuild = true
-      _ = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      )
-    case "--traits":
-      flags.needsDirectBuild = true
-      _ = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      )
-    case "--product":
-      flags.explicitProduct = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      )
-    case "--format":
-      if let raw = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      ) {
-        let lowered = raw.lowercased()
-        if !Self.knownFormats.contains(lowered) {
-          flags.hasMalformedFlag = true
-        } else if !Self.hostSupportedFormats.contains(lowered) {
-          hasCrossOSFormat = true
-        }
-      }
-    case "--timestamp-url", "--sparkle-feed-url":
-      if let raw = Self.consumeValue(
-        flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-      ), !Self.isValidHTTPURL(raw) {
-        flags.hasMalformedFlag = true
-      }
-    default:
-      if Self.directBuildBoolFlags.contains(flag) {
-        if inlineValue != nil {
-          flags.hasMalformedFlag = true
-        } else {
-          flags.needsDirectBuild = true
-        }
-      } else if Self.valueFlags.contains(flag) {
-        _ = Self.consumeValue(
-          flag: flag, inlineValue: inlineValue, arguments: arguments, index: &index, flags: &flags
-        )
-      } else if Self.knownBoolFlags.contains(flag) {
-        if inlineValue != nil { flags.hasMalformedFlag = true }
-      } else {
-        flags.hasUnknownFlag = true
-      }
-    }
-  }
-
-  private static func consumeValue(
-    flag: String,
-    inlineValue: String?,
-    arguments: [String],
-    index: inout Int,
-    flags: inout ParsedFlags
-  ) -> String? {
-    if let inlineValue {
-      if inlineValue.isEmpty
-        || (inlineValue.hasPrefix("-") && !(flag == "--sign" && inlineValue == "-"))
-      {
-        flags.hasMalformedFlag = true
-        return nil
-      }
-      return inlineValue
-    }
-    guard index < arguments.count else {
-      flags.hasMalformedFlag = true
-      return nil
-    }
-    let next = arguments[index]
-    if next.isEmpty || (next.hasPrefix("-") && !(flag == "--sign" && next == "-")) {
-      flags.hasMalformedFlag = true
-      return nil
-    }
-    index += 1
-    return next
-  }
-
-  private static func isValidHTTPURL(_ value: String) -> Bool {
-    guard !value.isEmpty else { return false }
-    for byte in value.utf8 {
-      if byte <= 0x20 || byte == 0x7F || byte == 0x22 || byte == 0x27 || byte == 0x3C
-        || byte == 0x3E
-      {
-        return false
-      }
-    }
-    let lowered = value.lowercased()
-    let rest: Substring
-    if lowered.hasPrefix("https://") {
-      rest = value.dropFirst(8)
-    } else if lowered.hasPrefix("http://") {
-      rest = value.dropFirst(7)
-    } else {
-      return false
-    }
-    let host = rest.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
-    return !host.isEmpty && !host.hasPrefix(":")
-  }
-
-  private static func splitFlag(_ token: String) -> (flag: String, inlineValue: String?) {
-    guard token.hasPrefix("--"), let eq = token.firstIndex(of: "=") else {
-      return (token, nil)
-    }
-    return (String(token[..<eq]), String(token[token.index(after: eq)...]))
+  private static func flagName(_ token: String) -> String {
+    guard token.hasPrefix("--"), let eq = token.firstIndex(of: "=") else { return token }
+    return String(token[..<eq])
   }
 
   private static func runTool(

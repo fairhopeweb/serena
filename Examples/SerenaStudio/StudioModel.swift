@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaCode
 import SerenaInspector
 
 /// Live-tunable Studio layout & editor parameters registered directly with `InspectorKnobStore`.
@@ -55,7 +56,7 @@ enum StudioTab: String, Sendable, Equatable, CaseIterable {
   }
 }
 
-/// Deterministic structured telemetry event rendered in the 50,000-row `VirtualizedTable`.
+/// Deterministic structured telemetry event rendered in the 50,000-row virtualized event list.
 struct StudioEventEntry: Sendable, Equatable {
   let sequence: Int
   let subsystem: String
@@ -83,10 +84,10 @@ final class StudioModel {
   var sidebarRatioOverride: Float?
   var isCommandPaletteOpen: Bool
   var highlightedCommandID: String?
-  var toasts: [ToastItem]
+  var toasts: [StudioToastItem]
   var eventScrollOffset: Double
   var selectedEventRow: Int?
-  var eventSort: TableSort
+  var eventSort: StudioTableSort
   var codeScrollOffset: Double
   var diffScrollOffset: Double
   var markdownChunkCount: Int
@@ -108,7 +109,7 @@ final class StudioModel {
     selectedFileID: String = StudioFixtures.defaultFileID,
     diffMode: DiffMode = .split,
     isCommandPaletteOpen: Bool = false,
-    toasts: [ToastItem] = [],
+    toasts: [StudioToastItem] = [],
     eventScrollOffset: Double = 0.0,
     markdownChunkCount: Int = 1,
     frameBudget: Float = 0.26,
@@ -126,7 +127,7 @@ final class StudioModel {
     self.toasts = toasts
     self.eventScrollOffset = max(0.0, eventScrollOffset)
     self.selectedEventRow = 4
-    self.eventSort = TableSort(columnID: "seq", direction: .descending)
+    self.eventSort = StudioTableSort(columnID: "seq", direction: .descending)
     self.codeScrollOffset = 0.0
     self.diffScrollOffset = 0.0
     self.markdownChunkCount = max(1, min(markdownChunkCount, StudioFixtures.markdownChunks.count))
@@ -180,7 +181,7 @@ final class StudioModel {
         diffMode: .unified,
         isCommandPaletteOpen: true,
         toasts: [
-          ToastItem(
+          StudioToastItem(
             id: "toast-loopback",
             title: "NIO Loopback Healthy",
             message: "GET /health 200 OK in \(loopbackStatus.formattedLatency)",
@@ -208,14 +209,18 @@ final class StudioModel {
     }
   }
 
+  private static func clampSidebarRatio(_ value: Float) -> Float {
+    value.isFinite ? min(max(value, 0.30), 0.44) : 0.325
+  }
+
   /// Active sidebar split ratio combining live `InspectorKnobStore` and interactive drag state.
   var sidebarRatio: Float {
     if let override = sidebarRatioOverride {
-      return SplitPaneGeometry.clampRatio(override, min: 0.30, max: 0.44)
+      return Self.clampSidebarRatio(override)
     }
     let raw =
       knobStore.floatValue(for: StudioKnobs.sidebarRatioID) ?? Double(defaultKnobs.sidebarRatio)
-    return SplitPaneGeometry.clampRatio(Float(raw), min: 0.30, max: 0.44)
+    return Self.clampSidebarRatio(Float(raw))
   }
 
   /// Active monospace editor font size read live from `InspectorKnobStore`.
@@ -229,37 +234,34 @@ final class StudioModel {
     StudioFixtures.files.first(where: { $0.id == selectedFileID }) ?? StudioFixtures.fallbackFile
   }
 
-  /// Hierarchical `TreeNode` explorer roots combining SerenaKit, Runtime/GPU, and Studio files.
-  var explorerRoots: [TreeNode] {
+  /// Hierarchical explorer roots combining `SerenaCode`, `SerenaMarkdown`, GPU, and Studio files.
+  var explorerRoots: [StudioExplorerItem] {
     [
-      TreeNode(
+      StudioExplorerItem(
         id: "folder-kit",
-        label: "SerenaKit",
+        label: "Code & Markdown",
         badge: "2",
         children: [
-          TreeNode(id: "split-diff", label: "DiffViews.swift", badge: "M"),
-          TreeNode(id: "markdown-view", label: "MarkdownView.swift", badge: "M"),
-        ],
-        isExpanded: true
+          StudioExplorerItem(id: "split-diff", label: "DiffViews.swift", badge: "M"),
+          StudioExplorerItem(id: "markdown-view", label: "MarkdownView.swift", badge: "M"),
+        ]
       ),
-      TreeNode(
+      StudioExplorerItem(
         id: "folder-core",
         label: "GPU & Inspector",
         badge: "2",
         children: [
-          TreeNode(id: "gpu-renderer", label: "GPURenderer.swift", badge: "M"),
-          TreeNode(id: "inspector-server", label: "Inspector.swift", badge: "M"),
-        ],
-        isExpanded: true
+          StudioExplorerItem(id: "gpu-renderer", label: "GPURenderer.swift", badge: "M"),
+          StudioExplorerItem(id: "inspector-server", label: "Inspector.swift", badge: "M"),
+        ]
       ),
-      TreeNode(
+      StudioExplorerItem(
         id: "folder-examples",
         label: "SerenaStudio",
         badge: "1",
         children: [
-          TreeNode(id: "studio-services", label: "StudioServices.swift", badge: "A")
-        ],
-        isExpanded: true
+          StudioExplorerItem(id: "studio-services", label: "StudioServices.swift", badge: "A")
+        ]
       ),
     ]
   }
@@ -363,7 +365,7 @@ extension StudioModel {
   }
 
   func updateSidebarRatio(_ next: Float) {
-    let clamped = SplitPaneGeometry.clampRatio(next, min: 0.30, max: 0.44)
+    let clamped = Self.clampSidebarRatio(next)
     sidebarRatioOverride = clamped
     _ = try? knobStore.set(id: "studio.sidebarRatio", value: .float(Double(clamped)))
   }
@@ -419,9 +421,9 @@ extension StudioModel {
 
   func toggleEventSort(columnID: String) {
     if eventSort.columnID == columnID {
-      eventSort = TableSort(columnID: columnID, direction: eventSort.direction.toggled)
+      eventSort = StudioTableSort(columnID: columnID, direction: eventSort.direction.toggled)
     } else {
-      eventSort = TableSort(columnID: columnID, direction: .ascending)
+      eventSort = StudioTableSort(columnID: columnID, direction: .ascending)
     }
   }
 
@@ -443,10 +445,12 @@ extension StudioModel {
     diffScrollOffset = min(max(diffScrollOffset + Double(deltaY), 0.0), maxOffset)
   }
 
-  func pushToast(title: String, message: String, severity: ToastSeverity) {
+  func pushToast(title: String, message: String, severity: StudioToastSeverity) {
     let id = "studio-toast-\(nextToastNumber)"
     nextToastNumber += 1
-    toasts.insert(ToastItem(id: id, title: title, message: message, severity: severity), at: 0)
+    toasts.insert(
+      StudioToastItem(id: id, title: title, message: message, severity: severity), at: 0
+    )
     if toasts.count > 3 {
       toasts = Array(toasts.prefix(3))
     }
@@ -457,7 +461,7 @@ extension StudioModel {
   }
 
   /// Deterministic O(1) event entry for any row in `0..<50_000`.
-  nonisolated static func eventEntry(at rowIndex: Int, sort: TableSort) -> StudioEventEntry {
+  nonisolated static func eventEntry(at rowIndex: Int, sort: StudioTableSort) -> StudioEventEntry {
     let clamped = min(max(rowIndex, 0), Self.totalEventRows - 1)
     let sequence =
       sort.direction == .descending ? (Self.totalEventRows - clamped) : (clamped + 1)

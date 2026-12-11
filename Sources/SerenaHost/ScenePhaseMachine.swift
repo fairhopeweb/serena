@@ -1,5 +1,4 @@
 public import SerenaCore
-private import Synchronization
 
 /// Explicit state machine coalescing OS focus, visibility, occlusion, minimization, and
 /// application foreground/background signals into exact edge-triggered `ScenePhase` transitions.
@@ -119,95 +118,5 @@ public enum ScenePhaseMachine: StateMachine {
       return .two(.phaseChanged(from: previous, to: next), .flushStorage)
     }
     return .one(.phaseChanged(from: previous, to: next))
-  }
-}
-
-// MARK: - Host Adapter Lifecycle Integration
-
-extension MobileHostAdapter {
-  /// Current derived `ScenePhase` tracked via `ScenePhaseMachine`.
-  public var scenePhase: ScenePhase { lock.withLock { $0.scenePhaseState.currentPhase } }
-
-  internal static func stepMobileScenePhase(
-    for phase: MobileLifecyclePhase,
-    in state: inout InternalState
-  ) {
-    let target: ScenePhase
-    switch phase {
-    case .foregroundActive: target = .active
-    case .foregroundInactive: target = .inactive
-    case .background, .terminated: target = .background
-    }
-    let effects = ScenePhaseMachine.step(
-      state: &state.scenePhaseState,
-      sequence: &state.scenePhaseSequence,
-      event: .explicitPhase(target)
-    )
-    effects.forEachEffect { effect in
-      if case .phaseChanged(_, let to) = effect {
-        state.eventQueue.append(.scenePhaseChange(to))
-      }
-    }
-  }
-  internal static func applySyntheticEffects(_ event: HostEvent, to ws: inout WindowState) {
-    switch event {
-    case .resize(let w, let h) where w.isFinite && h.isFinite && w >= 0.0 && h >= 0.0:
-      ws.width = w
-      ws.height = h
-      ws.needsRedraw = true
-    case .scaleChange(let s) where s.isFinite && s > 0.0:
-      ws.scaleFactor = WindowConfig.sanitizeScale(s)
-      ws.needsRedraw = true
-    case .focusChange(let f):
-      ws.isFocused = f
-    case .themeChange(let t):
-      ws.theme = t
-      ws.needsRedraw = true
-    case .safeAreaChange(let i):
-      ws.safeAreaInsets = WindowConfig.sanitizeInsets(i)
-      ws.needsRedraw = true
-    case .closeRequested:
-      ws.hasPendingCloseRequest = true
-    default:
-      break
-    }
-  }
-}
-
-extension WebHostAdapter {
-  /// Current derived `ScenePhase` tracked via `ScenePhaseMachine`.
-  public var scenePhase: ScenePhase { lock.withLock { $0.scenePhaseState.currentPhase } }
-
-  internal static func handleWebVisibilityChange(
-    _ visible: Bool,
-    in state: inout InternalState
-  ) {
-    state.windowState.isVisible = visible
-    if !visible && state.windowState.isFocused {
-      state.windowState.isFocused = false
-      state.eventQueue.append(.focusChange(false))
-    } else if visible {
-      state.windowState.needsRedraw = true
-    }
-    Self.stepWebScenePhase(.visibilityChanged(visible), in: &state)
-    if !visible {
-      Self.stepWebScenePhase(.focusChanged(false), in: &state)
-    }
-  }
-
-  internal static func stepWebScenePhase(
-    _ event: ScenePhaseMachine.Event,
-    in state: inout InternalState
-  ) {
-    let effects = ScenePhaseMachine.step(
-      state: &state.scenePhaseState,
-      sequence: &state.scenePhaseSequence,
-      event: event
-    )
-    effects.forEachEffect { effect in
-      if case .phaseChanged(_, let to) = effect {
-        state.eventQueue.append(.scenePhaseChange(to))
-      }
-    }
   }
 }

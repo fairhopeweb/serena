@@ -123,8 +123,8 @@ internal enum RawFontBacking: Sendable {
   }
 }
 
-/// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face implementing `FontFace`.
-public struct SFNTFontFace: FontFace, Sendable {
+/// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face.
+public struct SFNTFontFace: Sendable {
   public let familyName: String
   public let styleName: String
   public let faceID: UInt64

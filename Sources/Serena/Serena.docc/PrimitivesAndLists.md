@@ -1,6 +1,6 @@
-# Primitives, lists, and SerenaKit
+# Primitives, lists, and domain views
 
-Build declarative interfaces with Serena's SwiftUI-aligned ``ViewBuilder`` DSL, order-preserving `StylePatch` barriers, reactive bindings, navigation and auto-anchored presentations, GPU materials, gestures, advanced layout primitives, 1,000,000-row variable-height lists, and `SerenaKit` developer components.
+Build declarative interfaces with Serena's SwiftUI-aligned ``ViewBuilder`` DSL, order-preserving `StylePatch` barriers, reactive bindings, navigation and auto-anchored presentations, GPU materials, gestures, advanced layout primitives, 1,000,000-row variable-height lists, and opt-in `SerenaCode`, `SerenaMarkdown`, and `SerenaMermaid` views.
 
 ## Declarative DSL, value types, and order-preserving StylePatch barriers
 
@@ -94,14 +94,17 @@ Compose multi-pane desktop applications and modal workflows declaratively in `Se
 | --- | --- |
 | `Button` | Push button honoring `.buttonStyle(_:)` (`.automatic`, `.plain`, `.bordered`, `.borderedProminent`, `.borderless`, `.link`, custom `ButtonStyle`) |
 | `Toggle` | Binary switch honoring `.toggleStyle(_:)` (`.automatic`, `.switch`, `.checkbox`, `.button`, custom `ToggleStyle`) |
-| `TextField` | Single-line `Binding<String>` or `TextFieldController` input honoring `.textFieldStyle(_:)` (`.plain`, `.roundedBorder`), `.submitLabel`, `.onSubmit`, OS spellcheck, IME, and undo/redo |
+| `TextField` | Single-line `Binding<String>` or `TextFieldController` input honoring `.textFieldStyle(_:)` (`.plain`, `.roundedBorder`), `.submitLabel`, `.onSubmit`, IME, and undo/redo |
 | `TextEditor` | Multi-line `Binding<String>` or `TextFieldController` editing surface backed by ``TextEdit`` |
-| `SecureField` | Masked single-line password input backed by zeroizing ``SecretString`` storage |
+| `SecureField` | Masked single-line password input |
 | `Slider` | Continuous or stepped horizontal slider (`Double`/`Float` ``Binding``) with optional lock-free ``Live`` output |
 | `Checkbox` | Toggleable checkbox with checked/unchecked semantic states |
 | `RadioGroup` | Mutually exclusive selection group with vertical or horizontal axis |
 | `Picker` | Single-value ``Binding`` selection control honoring `.pickerStyle(_:)` (`.automatic`, `.menu`, `.segmented`, `.inline`, `.radioGroup`) |
 | `Stepper` | Bounded increment/decrement numeric stepper with keyboard and semantic adjust actions |
+| `ColorPicker` | Perceptual OKLCH color picker (``OKLCHColor``) with swatches, lightness/chroma/hue/opacity sliders, and hex readout |
+| `DatePicker` | Pure-Swift proleptic Gregorian calendar month-grid picker (``CalendarDate``) with range bounds and keyboard navigation |
+| `TimeField` | Wall-clock time editor (``ClockTime``) supporting 12h/24h display, optional seconds, steppers, and AM/PM toggle |
 | `Link` | Focusable hyperlink control invoking `@Environment(\.openURL)` or a custom URL handler |
 | `Label` | Leading icon view paired with a styled text label honoring `.labelStyle(_:)` (`.titleAndIcon`, `.titleOnly`, `.iconOnly`) |
 | `ProgressView` | Determinate or self-animating indeterminate indicator honoring `.progressViewStyle(_:)` (`.automatic`, `.linear`, `.circular`) |
@@ -110,8 +113,8 @@ Pair controls with `Text` (supporting rich `Text(spans:)`, `AttributedString`, a
 
 - Optical-weight vector symbols via `Image(systemName:)` resolved against ``SymbolPack`` and ``SerenaStarterSymbolPack`` (plus SMIL-animated ``AnimatedSymbolView``).
 - Local filesystem assets via `Image(filePath:)` and SwiftPM bundle assets via `Image(named:in:)` paired with ``ResourceBundleRef``.
-- Inline vector SVG via `Image(svg:name:viewBox:size:)` and built-in icons.
-- Decoded PNG/APNG, baseline/progressive JPEG, lossy/lossless WebP, and animated GIF images with `.resizable()`, `.interpolation(_:)`, `.renderingMode(_:)`, and `.aspectRatio(contentMode:)`.
+- Inline vector SVG via `Image(svg:name:viewBox:size:)`.
+- Decoded PNG, baseline/progressive JPEG, lossy/lossless WebP, and GIF images with `.resizable()`, `.interpolation(_:)`, `.renderingMode(_:)`, and `.aspectRatio(contentMode:)`.
 
 See <doc:AssetsFontsAndSymbols> for bundle packaging, custom fonts, and `SymbolPack` authoring.
 
@@ -177,10 +180,12 @@ List(
 }
 ```
 
-## SerenaKit developer and desktop components
+## Opt-in domain views and macros
 
-`SerenaKit` provides Serena's additive brand-free desktop component library on top of `SerenaUI` and semantic ``Theme`` tokens:
+Specialized developer, document, localization, and macro packages stay opt-in so default `import Serena` targets remain lean:
 
-- **Menus, notifications, and workspace chrome**: ``DropdownMenu``, spring-animated ``ToastStack``, ``Tabs``, ``SplitPane``, ``Accordion``, ``DockWorkspace``, ``ZoomPanView``, `Scrollbar`, `ScrollFade`, ``Badge``, and ``Card``.
-- **Charts and data pickers**: ``LineChart``, ``AreaChart``, ``BarChart``, ``Sparkline``, perceptual OKLCH ``ColorPicker``, ``DatePicker``, ``TimeField``, ``RangeSlider``, ``ShortcutRecorder``, searchable ``Combobox``, and ``NumberField``.
-- **Data, code, diff, and Mermaid-enabled markdown**: ``VirtualizedTable``, ``TreeView``, 56-language incremental syntax-highlighted ``CodeView`` and ``SplitDiffView``, and streaming ``MarkdownView`` with embedded 10-diagram ``MermaidDiagramView`` rendering from `SerenaMermaid`.
+- **`SerenaCode`**: 56-language incremental syntax-highlighted `CodeView`, unified/side-by-side `SplitDiffView`, and `CodeTokenizer` (`IncrementalSyntaxDocument`, `StepBudget`).
+- **`SerenaMarkdown`**: Streaming linear-time `MarkdownParser` and `MarkdownView` with a pluggable `codeBlockRenderer` parameter and `EnvironmentValues.markdownCodeBlockRenderer` modifier (`.markdownCodeBlockRenderer(_:)`) so callers can render fenced code blocks with `SerenaCode.CodeView`, `SerenaMermaid.MermaidDiagramView`, or custom views with zero hard dependency.
+- **`SerenaMermaid`**: Streaming 10-diagram `MermaidParser` and theme-aware `MermaidDiagramView`.
+- **`SerenaI18n`**: Zero-allocation CLDR localization (`LocaleID`, `MessageCatalog`, `I18nContext`).
+- **`Macros/` (`SerenaMacros`)**: Isolated SwiftPM sub-package providing `@Entry` for custom `EnvironmentValues` and `FocusValues` without adding `swift-syntax` to the root package dependency graph.

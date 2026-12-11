@@ -4,9 +4,6 @@ internal import SerenaRuntime
 internal import SerenaText
 private import Synchronization
 
-/// Semantic alias for `SerenaUI.Theme` matching `EnvironmentValues.theme`.
-public typealias SerenaTheme = Theme
-
 /// Semantic sizing tier for controls and chrome read via `@Environment(\.controlSize)`.
 @frozen
 public enum ControlSize: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {

@@ -285,7 +285,7 @@ struct SFNTVariableFontTests {
   func textSystemAutomaticVariableInstantiation() throws {
     let bytes = buildVariableTTF(includeAvar: false, includeHVAR: true)
     let varFace = try SFNTParser.parse(bytes)
-    var system = TextSystem(useBundledFonts: false)
+    var system = TextSystem()
     system.registerFont(varFace)
 
     let regStyle = TextStyle(fontFamily: "SerenaVar", fontSize: 20, weight: .regular)

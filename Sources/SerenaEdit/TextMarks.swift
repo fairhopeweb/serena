@@ -26,7 +26,7 @@ public enum InlineMarkKind: Sendable, Equatable, Hashable {
     isPill
   }
 
-  /// Canonical nesting order for normalization and HTML serialization.
+  /// Canonical nesting order for mark normalization.
   public var sortOrder: UInt8 {
     switch self {
     case .link:

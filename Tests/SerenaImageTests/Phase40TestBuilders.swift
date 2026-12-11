@@ -1,7 +1,7 @@
 import SerenaImage
 import SerenaRender
 
-/// Synthetic binary builders for Phase 40 WebP, GIF89a, APNG, and ICC v2/v4 tests.
+/// Synthetic binary builders for Phase 40 WebP, GIF89a, and ICC v2/v4 tests.
 internal enum Phase40TestBuilders {
   static func makeVP8XWebP(
     width: Int,
@@ -107,34 +107,6 @@ internal enum Phase40TestBuilders {
     out.append(UInt8(lzwBytes.count))
     out.append(contentsOf: lzwBytes)
     out.append(0)
-  }
-
-  static func makeMultiFrameAPNG() -> [UInt8] {
-    var out = PNGCodec.signature
-    out.append(contentsOf: makePNGChunk("IHDR", [0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0]))
-    out.append(contentsOf: makePNGChunk("acTL", [0, 0, 0, 3, 0, 0, 0, 2]))
-    out.append(contentsOf: makeFCTL(seq: 0, w: 2, h: 2, x: 0, y: 0, dispose: 0, blend: 0))
-    let f0Raw: [UInt8] = [0, 200, 0, 0, 255, 200, 0, 0, 255, 0, 200, 0, 0, 255, 200, 0, 0, 255]
-    out.append(contentsOf: makePNGChunk("IDAT", zlibStored(f0Raw)))
-    out.append(contentsOf: makeFCTL(seq: 1, w: 1, h: 1, x: 1, y: 1, dispose: 2, blend: 1))
-    out.append(contentsOf: makePNGChunk("fdAT", [0, 0, 0, 2] + zlibStored([0, 0, 200, 0, 128])))
-    out.append(contentsOf: makeFCTL(seq: 3, w: 1, h: 1, x: 0, y: 0, dispose: 1, blend: 0))
-    out.append(contentsOf: makePNGChunk("fdAT", [0, 0, 0, 4] + zlibStored([0, 0, 0, 255, 255])))
-    out.append(contentsOf: makePNGChunk("IEND", []))
-    return out
-  }
-
-  private static func makeFCTL(
-    seq: UInt32, w: UInt32, h: UInt32, x: UInt32, y: UInt32, dispose: UInt8, blend: UInt8
-  ) -> [UInt8] {
-    var d: [UInt8] = []
-    appendUInt32BE(seq, to: &d)
-    appendUInt32BE(w, to: &d)
-    appendUInt32BE(h, to: &d)
-    appendUInt32BE(x, to: &d)
-    appendUInt32BE(y, to: &d)
-    d.append(contentsOf: [0, 5, 0, 100, dispose, blend])
-    return makePNGChunk("fcTL", d)
   }
 
   static func makeDisplayP3ICCProfile() -> [UInt8] {

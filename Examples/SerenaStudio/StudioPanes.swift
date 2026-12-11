@@ -1,9 +1,12 @@
 import Serena
+import SerenaCode
+import SerenaMarkdown
 
 /// Builder helpers for `SerenaStudio`'s explorer sidebar and multi-tab main workspace panes.
 ///
 /// Returning flat `StyledView` trees keeps lowering stack depth shallow under Debug builds while
-/// preserving every `SerenaKit` component and surgical `ObservedSubtree` boundary.
+/// preserving surgical `ObservedSubtree` boundaries and opt-in `SerenaCode` / `SerenaMarkdown`
+/// / `SerenaMermaid` panes.
 enum StudioPanes {
   @AppActor
   static func sidebar(model: StudioModel) -> StyledView {
@@ -12,7 +15,8 @@ enum StudioPanes {
 
     return VStack(alignment: .leading, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
-        IconGlyphView(.folder, size: 18, label: "Repository Explorer")
+        Image(systemName: "folder", size: 16)
+          .foregroundStyle(theme.palette.accent)
         Text("EXPLORER")
           .lineLimit(1)
           .font(theme.typography.caption)
@@ -20,22 +24,15 @@ enum StudioPanes {
           .foregroundStyle(theme.palette.foregroundMuted)
           .id("studio-sidebar-heading")
         Spacer()
-        Badge("\(git.changes.count)", variant: .neutral)
+        StudioBadge("\(git.changes.count)", variant: .neutral)
           .id("studio-sidebar-change-count")
       }
       .alignSelf(.stretch)
       .padding(horizontal: theme.spacing.xs)
 
-      TreeView(
-        roots: model.explorerRoots,
-        expandedIDs: model.expandedTreeIDs,
-        selectedID: model.selectedFileID,
-        indentWidth: 10,
-        rowHeight: 28,
-        keyPrefix: "studio-tree",
-        onToggle: { id in model.toggleTreeFolder(id: id) },
-        onSelect: { id in model.selectTreeNode(id: id) }
-      )
+      OutlineGroup(model.explorerRoots, children: \.children) { item in
+        Self.explorerRow(item: item, model: model, theme: theme)
+      }
       .alignSelf(.stretch)
       .id("studio-explorer-tree")
 
@@ -51,15 +48,45 @@ enum StudioPanes {
   }
 
   @AppActor
+  private static func explorerRow(
+    item: StudioExplorerItem,
+    model: StudioModel,
+    theme: Theme
+  ) -> StyledView {
+    let isSelected = model.selectedFileID == item.id
+    let isFolder = item.children != nil
+    let iconName = isFolder ? "folder" : "doc.text"
+    return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      Image(systemName: iconName, size: 13)
+        .foregroundStyle(isSelected ? theme.palette.accent : theme.palette.foregroundMuted)
+      Text(item.label)
+        .lineLimit(1)
+        .font(theme.typography.caption)
+        .fontWeight(isSelected || isFolder ? .semiBold : .regular)
+        .foregroundStyle(isSelected ? theme.palette.accent : theme.palette.foreground)
+        .flexGrow(1)
+      if let badge = item.badge {
+        StudioBadge(badge, variant: isSelected ? .accent : .neutral)
+      }
+    }
+    .padding(horizontal: 6, vertical: 4)
+    .background(isSelected ? theme.palette.accentSubtle : .clear)
+    .cornerRadius(theme.radii.sm)
+    .onPress { model.selectTreeNode(id: item.id) }
+    .id("studio-tree.row.\(item.id)")
+  }
+
+  @AppActor
   private static func healthCard(model: StudioModel, theme: Theme) -> StyledView {
     let git = model.gitSnapshot
     let loopback = model.loopbackStatus
-    let healthVariant: BadgeVariant = loopback.statusCode == 200 ? .success : .warning
+    let healthVariant: StudioBadgeVariant = loopback.statusCode == 200 ? .success : .warning
 
-    return Card(padding: 10, elevated: false) {
+    return StudioCard(padding: 10) {
       VStack(alignment: .leading, spacing: theme.spacing.xs) {
         HStack(alignment: .center, spacing: theme.spacing.xs) {
-          IconGlyphView(.gitBranch, size: 18, label: "Git Branch")
+          Image(systemName: "arrow.triangle.branch", size: 15)
+            .foregroundStyle(theme.palette.accent)
           Text("Workspace Health")
             .lineLimit(1)
             .font(theme.typography.callout)
@@ -67,7 +94,7 @@ enum StudioPanes {
             .foregroundStyle(theme.palette.foreground)
             .id("studio-health-title")
           Spacer()
-          Badge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
+          StudioBadge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
             .id("studio-health-badge")
         }
         .alignSelf(.stretch)
@@ -117,7 +144,8 @@ extension StudioPanes {
   private static func workspaceToolbar(model: StudioModel, theme: Theme) -> StyledView {
     let file = model.selectedFile
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      IconGlyphView(Self.toolbarIcon(for: model.activeTab), size: 18, label: model.activeTab.title)
+      Image(systemName: Self.toolbarSymbol(for: model.activeTab), size: 16)
+        .foregroundStyle(theme.palette.accent)
         .flexShrink(0)
       Text(Self.toolbarTitle(tab: model.activeTab, file: file))
         .lineLimit(1)
@@ -125,7 +153,7 @@ extension StudioPanes {
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
         .flexShrink(1)
-        .role(.heading)
+        .accessibilityAddTraits(.isHeader)
         .id("studio-workspace-title")
       Spacer()
       Self.toolbarActions(model: model, file: file, theme: theme)
@@ -135,19 +163,19 @@ extension StudioPanes {
     .id("studio-workspace-toolbar")
   }
 
-  private static func toolbarIcon(for tab: StudioTab) -> BuiltInIcon {
+  private static func toolbarSymbol(for tab: StudioTab) -> String {
     switch tab {
-    case .diff: return .gitBranch
-    case .code: return .file
-    case .docs: return .spark
-    case .events: return .play
+    case .diff: return "arrow.triangle.branch"
+    case .code: return "doc.text"
+    case .docs: return "sparkles"
+    case .events: return "play"
     }
   }
 
   private static func toolbarTitle(tab: StudioTab, file: StudioFileDocument) -> String {
     switch tab {
     case .diff, .code: return "\(file.folder) / \(file.displayName)"
-    case .docs: return "Phase 8 Architecture & Runbook"
+    case .docs: return "Architecture & Runbook"
     case .events: return "50,000-Row CI / GPU / NIO Events"
     }
   }
@@ -175,20 +203,20 @@ extension StudioPanes {
           theme: theme,
           id: "studio-diff-unified"
         )
-        Badge("+\(file.addedLines) -\(file.removedLines)", variant: .success)
+        StudioBadge("+\(file.addedLines) -\(file.removedLines)", variant: .success)
           .flexShrink(0)
           .id("studio-diff-badge")
       }
       .flexShrink(0)
     case .code:
       return HStack(alignment: .center, spacing: theme.spacing.xs) {
-        Badge("Swift", variant: .accent)
-        Badge("\(Self.formatTenths(model.editorFontSize))pt", variant: .neutral)
+        StudioBadge("Swift", variant: .accent)
+        StudioBadge("\(Self.formatTenths(model.editorFontSize))pt", variant: .neutral)
       }
       .updatingStyle { _ in }
     case .docs:
       return HStack(alignment: .center, spacing: theme.spacing.xs) {
-        Badge("MarkdownParser", variant: .accent)
+        StudioBadge("MarkdownParser", variant: .accent)
         Button(model.markdownChunkCount > 1 ? "Reset" : "Stream +") {
           model.appendMarkdownChunk()
         }
@@ -285,7 +313,8 @@ extension StudioPanes {
         MarkdownView(
           model.activeMarkdownDocument,
           keyPrefix: "studio-md",
-          onOpenLink: { url in model.handleMarkdownLink(url) }
+          onOpenLink: { url in model.handleMarkdownLink(url) },
+          codeBlockRenderer: StudioMarkdownBlocks.renderer
         )
         .padding(theme.spacing.md)
       }
@@ -303,87 +332,137 @@ extension StudioPanes {
 
   @AppActor
   private static func eventsTable(model: StudioModel, theme: Theme) -> StyledView {
-    let columns: [VirtualizedTableColumn] = [
-      VirtualizedTableColumn(id: "seq", title: "#", width: 62, alignment: .end, isSortable: true),
-      VirtualizedTableColumn(
-        id: "sub", title: "SUB", width: 52, alignment: .center, isSortable: true
-      ),
-      VirtualizedTableColumn(
-        id: "state", title: "STATE", width: 60, alignment: .center, isSortable: true
-      ),
-      VirtualizedTableColumn(id: "msg", title: "EVENT", width: .auto, alignment: .start),
-      VirtualizedTableColumn(
-        id: "dur", title: "TIME", width: 58, alignment: .end, isSortable: true
-      ),
-    ]
     let currentSort = model.eventSort
+    let bodyHeight = StudioModel.eventViewportHeight - StudioModel.eventHeaderHeight - 1
 
-    return VirtualizedTable(
-      columns: columns,
-      rowCount: StudioModel.totalEventRows,
-      rowHeight: StudioModel.eventRowHeight,
-      headerHeight: StudioModel.eventHeaderHeight,
-      viewportHeight: StudioModel.eventViewportHeight,
-      scrollOffset: model.eventScrollOffset,
-      overscan: 6,
-      sort: currentSort,
-      selectedRowIndex: model.selectedEventRow,
-      keyPrefix: "studio-events",
-      onSort: { columnID in model.toggleEventSort(columnID: columnID) },
-      onSelectRow: { row in model.selectedEventRow = row },
-      onScroll: { deltaY in model.scrollEvents(by: deltaY) }
-    ) { rowIndex, column in
-      Self.eventCell(rowIndex: rowIndex, column: column, sort: currentSort, theme: theme)
+    return VStack(alignment: .leading, spacing: 0) {
+      Self.eventsHeaderRow(model: model, sort: currentSort, theme: theme)
+      Divider()
+      List(
+        count: StudioModel.totalEventRows,
+        estimatedRowHeight: Double(StudioModel.eventRowHeight),
+        overscan: 6,
+        scrollOffset: model.eventScrollOffset,
+        onScroll: { deltaY in model.scrollEvents(by: deltaY) }
+      ) { rowIndex in
+        Self.eventRow(rowIndex: rowIndex, model: model, sort: currentSort, theme: theme)
+      }
+      .frame(width: .percent(1.0), height: .points(bodyHeight))
     }
+    .background(theme.palette.surface)
+    .border(theme.palette.border, width: 1)
+    .cornerRadius(theme.radii.md)
+    .clipToBounds(true)
     .id("studio-events-table")
   }
 
   @AppActor
-  private static func eventCell(
+  private static func eventsHeaderRow(
+    model: StudioModel,
+    sort: StudioTableSort,
+    theme: Theme
+  ) -> StyledView {
+    let arrow: (String) -> String = { col in
+      guard sort.columnID == col else { return "" }
+      return sort.direction == .ascending ? " ^" : " v"
+    }
+    return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      Button("#\(arrow("seq"))") { model.toggleEventSort(columnID: "seq") }
+        .font(theme.typography.caption)
+        .fontWeight(.bold)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .frame(width: 62, alignment: .trailing)
+        .id("studio-events.col.seq")
+      Button("SUB\(arrow("sub"))") { model.toggleEventSort(columnID: "sub") }
+        .font(theme.typography.caption)
+        .fontWeight(.bold)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .frame(width: 52, alignment: .center)
+        .id("studio-events.col.sub")
+      Button("STATE\(arrow("state"))") { model.toggleEventSort(columnID: "state") }
+        .font(theme.typography.caption)
+        .fontWeight(.bold)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .frame(width: 60, alignment: .center)
+        .id("studio-events.col.state")
+      Text("EVENT")
+        .lineLimit(1)
+        .font(theme.typography.caption)
+        .fontWeight(.bold)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .flexGrow(1)
+      Button("TIME\(arrow("dur"))") { model.toggleEventSort(columnID: "dur") }
+        .font(theme.typography.caption)
+        .fontWeight(.bold)
+        .foregroundStyle(theme.palette.foregroundMuted)
+        .frame(width: 58, alignment: .trailing)
+        .id("studio-events.col.dur")
+    }
+    .padding(horizontal: theme.spacing.sm)
+    .frame(width: .percent(1.0), height: .points(StudioModel.eventHeaderHeight))
+    .background(theme.palette.surfaceSubtle)
+    .id("studio-events.header")
+  }
+
+  @AppActor
+  private static func eventRow(
     rowIndex: Int,
-    column: VirtualizedTableColumn,
-    sort: TableSort,
+    model: StudioModel,
+    sort: StudioTableSort,
     theme: Theme
   ) -> StyledView {
     let entry = StudioModel.eventEntry(at: rowIndex, sort: sort)
-    switch column.id {
-    case "seq":
-      return Text("#\(entry.sequence)")
+    let isSelected = model.selectedEventRow == rowIndex
+    let stateColor =
+      entry.state == "PASS" || entry.state == "200"
+      ? theme.palette.success
+      : theme.palette.warning
+    let rowBG: Color =
+      if isSelected {
+        theme.palette.accentSubtle
+      } else if rowIndex % 2 == 1 {
+        theme.palette.surfaceSubtle
+      } else {
+        .clear
+      }
+
+    return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      Text("#\(entry.sequence)")
         .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
         .foregroundStyle(theme.palette.foregroundMuted)
-    case "sub":
-      return Text(entry.subsystem)
+        .frame(width: 62, alignment: .trailing)
+      Text(entry.subsystem)
         .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.bold)
         .foregroundStyle(theme.palette.accent)
-        .updatingStyle { _ in }
-    case "state":
-      let stateColor =
-        entry.state == "PASS" || entry.state == "200"
-        ? theme.palette.success
-        : theme.palette.warning
-      return Text(entry.state)
+        .frame(width: 52, alignment: .center)
+      Text(entry.state)
         .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
         .foregroundStyle(stateColor)
-        .updatingStyle { _ in }
-    case "dur":
-      return Text(entry.duration)
-        .lineLimit(1)
-        .font(theme.typography.mono)
-        .fontSize(11)
-        .foregroundStyle(theme.palette.foregroundSubtle)
-    default:
-      return Text(entry.message)
+        .frame(width: 60, alignment: .center)
+      Text(entry.message)
         .lineLimit(1)
         .font(theme.typography.callout)
         .fontSize(12)
         .foregroundStyle(theme.palette.foreground)
+        .flexGrow(1)
+      Text(entry.duration)
+        .lineLimit(1)
+        .font(theme.typography.mono)
+        .fontSize(11)
+        .foregroundStyle(theme.palette.foregroundSubtle)
+        .frame(width: 58, alignment: .trailing)
     }
+    .padding(horizontal: theme.spacing.sm)
+    .frame(width: .percent(1.0), height: .points(StudioModel.eventRowHeight))
+    .background(rowBG)
+    .onPress { model.selectedEventRow = rowIndex }
+    .id("studio-events.row.\(rowIndex)")
   }
 
   private static func formatTenths(_ value: Float) -> String {

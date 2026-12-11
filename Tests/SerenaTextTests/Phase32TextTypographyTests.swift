@@ -72,9 +72,29 @@ struct Phase32TextTypographyTests {
 
   @Test("Fallback to ASCII '...' when font lacks U+2026 and UTF-8 cluster boundaries stay intact")
   func asciiFallbackAndClusterSafety() throws {
-    var system = TextSystem(useBundledFonts: false)
+    var builder = SFNTTestBuilder()
+    builder.familyName = "NoEllipsisFace"
+    let box = SFNTColorTestHelper.rectPts(50, 0, 550, 700)
+    var glyphs: [SFNTTestBuilder.GlyphEntry] = [
+      .init(scalar: nil, advanceWidth: 600, lsb: 0, spec: .empty)
+    ]
+    for code in UInt32(0x20)...UInt32(0x7E) {
+      glyphs.append(
+        .init(
+          scalar: code,
+          advanceWidth: 600,
+          lsb: 0,
+          spec: code == 0x20 ? .empty : .simple(contours: box)
+        )
+      )
+    }
+    builder.glyphs = glyphs
+    let noEllipsisFace = try SFNTParser.parse(builder.build())
+
+    var system = TextSystem()
+    system.registerFont(noEllipsisFace)
     let style = TextStyle(
-      fontFamily: "SerenaMono",
+      fontFamily: "NoEllipsisFace",
       fontSize: 16,
       maxLines: 1,
       truncationMode: .tail

@@ -154,40 +154,4 @@ struct Phase46ScenePhaseMachineTests {
     #expect(SDL3DecodedEvent.windowHidden(windowID: 7).routeTarget == .window(7))
     #expect(SDL3DecodedEvent.windowOccluded(windowID: 7).routeTarget == .window(7))
   }
-
-  @Test("MobileHostAdapter and WebHostAdapter emit coalesced HostEvent.scenePhaseChange edges")
-  func mobileAndWebAdapterScenePhases() {
-    let mobile = MobileHostAdapter(platform: .iOS)
-    #expect(mobile.scenePhase == .active)
-
-    mobile.transitionLifecycle(to: .foregroundInactive)
-    #expect(mobile.scenePhase == .inactive)
-    mobile.transitionLifecycle(to: .background)
-    #expect(mobile.scenePhase == .background)
-    // Terminated remains .background -> must not emit duplicate scenePhaseChange(.background).
-    mobile.transitionLifecycle(to: .terminated)
-    let mobileEvents = mobile.pollEvents()
-    let mobilePhases = mobileEvents.compactMap { event -> ScenePhase? in
-      if case .scenePhaseChange(let phase) = event { return phase }
-      return nil
-    }
-    #expect(mobilePhases == [.inactive, .background])
-
-    let web = WebHostAdapter()
-    #expect(web.scenePhase == .active)
-    web.deliverDOMEvent(.visibilityChange(isVisible: false))
-    #expect(web.scenePhase == .background)
-    web.deliverDOMEvent(.visibilityChange(isVisible: true))
-    #expect(web.scenePhase == .inactive)
-    web.deliverDOMEvent(.focus)
-    #expect(web.scenePhase == .active)
-    web.deliverDOMEvent(.blur)
-    #expect(web.scenePhase == .inactive)
-
-    let webPhases = web.pollEvents().compactMap { event -> ScenePhase? in
-      if case .scenePhaseChange(let phase) = event { return phase }
-      return nil
-    }
-    #expect(webPhases == [.background, .inactive, .active, .inactive])
-  }
 }

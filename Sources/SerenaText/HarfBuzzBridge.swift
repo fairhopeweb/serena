@@ -312,7 +312,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
   /// Shapes UTF-8 `text` directly against a non-escaping SFNT `Span<UInt8>` via cached
   /// `hb_face_t` / `hb_font_t` handles, or returns `nil` when HarfBuzz is unavailable.
   ///
-  /// Passing a stable `cacheKey` (such as `FontFace.faceID`) enables O(1) cache lookups without
+  /// Passing a stable `cacheKey` (such as `SFNTFontFace.faceID`) enables O(1) cache lookups without
   /// hashing the full font binary on steady-state shaping calls.
   public func shape(
     text: String,

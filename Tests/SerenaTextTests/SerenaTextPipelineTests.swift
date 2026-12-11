@@ -40,7 +40,7 @@ struct SerenaTextPipelineTests {
     // ShapedRun preserves logical order; per-line visual RTL reversal runs during layout wrapping!
     let hebrew = "\u{05D0}\u{05D1}\u{05D2}"
     let shapedRTL = TextShaper.shape(
-      text: hebrew, style: TextStyle(fontSize: 16), face: EmbeddedVectorFont.sansRegular
+      text: hebrew, style: TextStyle(fontSize: 16), face: BundledFonts.interRegular
     )
     #expect(shapedRTL.baseDirection == .rtl)
     #expect(shapedRTL.runs.count == 1)
@@ -55,7 +55,7 @@ struct SerenaTextPipelineTests {
     // Embedded strong LTR Latin inside an RTL paragraph stays LTR within its own run.
     let mixed = "\u{05D0} ABC"
     let shapedMixed = TextShaper.shape(
-      text: mixed, style: TextStyle(fontSize: 16), face: EmbeddedVectorFont.sansRegular
+      text: mixed, style: TextStyle(fontSize: 16), face: BundledFonts.interRegular
     )
     #expect(shapedMixed.baseDirection == .rtl)
     #expect(shapedMixed.runs.count == 2)

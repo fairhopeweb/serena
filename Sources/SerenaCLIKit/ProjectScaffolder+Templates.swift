@@ -171,7 +171,7 @@ extension ProjectScaffolder {
     let imports = Self.renderAppImports(slim: options.slim)
     let entry = Self.renderWindowEntrypoint(
       options: options,
-      abstract: "SerenaKit split-pane developer workspace.",
+      abstract: "Serena split-pane developer workspace.",
       width: 1280,
       height: 800,
       rootView: "WorkspaceView()"
@@ -195,12 +195,11 @@ extension ProjectScaffolder {
     final class WorkspaceModel {
       var activeTabID: String = "editor"
       var selectedFileID: String? = "App.swift"
-      var splitRatio: Float = 0.28
       var useDarkTheme: Bool = true
 
-      let tabs: [TabItem] = [
-        TabItem(id: "editor", title: "Editor"),
-        TabItem(id: "tokens", title: "Tokens"),
+      let tabs: [(id: String, title: String)] = [
+        ("editor", "Editor"),
+        ("tokens", "Tokens"),
       ]
 
       let files: [WorkspaceFile] = [
@@ -255,13 +254,27 @@ extension ProjectScaffolder {
               .foregroundStyle(.primary)
               .accessibilityAddTraits(.isHeader)
               .id("workspace-title")
-            Badge(file.tag, variant: .accent).id("workspace-file-badge")
-            Tabs(
-              items: model.tabs,
-              selection: $model.activeTabID,
-              keyPrefix: "workspace-tabs",
-              label: "Workspace Tabs"
-            )
+            Text(file.tag)
+              .font(theme.typography.caption)
+              .fontWeight(.semiBold)
+              .foregroundStyle(theme.palette.accent)
+              .padding(horizontal: 8, vertical: 2)
+              .background(theme.palette.accentSubtle)
+              .cornerRadius(theme.radii.pill)
+              .id("workspace-file-badge")
+            HStack(alignment: .center, spacing: 4) {
+              ForEach(model.tabs, id: \\.id) { tab in
+                let isSelected = model.activeTabID == tab.id
+                Button(tab.title) { model.activeTabID = tab.id }
+                  .padding(horizontal: 10, vertical: 4)
+                  .background(isSelected ? theme.palette.accent : theme.palette.surfaceSubtle)
+                  .foregroundStyle(
+                    isSelected ? theme.palette.foregroundOnAccent : theme.palette.foreground
+                  )
+                  .cornerRadius(theme.radii.sm)
+                  .id("workspace-tabs.\\(tab.id)")
+              }
+            }
             .id("workspace-tabs")
             Spacer()
             Button(model.useDarkTheme ? "Light Theme" : "Dark Theme") { model.toggleTheme() }
@@ -277,13 +290,7 @@ extension ProjectScaffolder {
 
   private static func renderWorkspaceSplitSection(name: String) -> String {
     """
-          SplitPane(
-            orientation: .horizontal,
-            ratio: $model.splitRatio,
-            minRatio: 0.22,
-            maxRatio: 0.45,
-            keyPrefix: "workspace-split"
-          ) {
+          NavigationSplitView(sidebarWidth: 260, showsHeaderBar: false) {
             VStack(alignment: .leading, spacing: theme.spacing.sm) {
               Text("Files")
                 .font(theme.typography.caption)
@@ -311,20 +318,32 @@ extension ProjectScaffolder {
             .padding(theme.spacing.md)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.palette.surfaceSubtle)
-          } second: {
-            Card(
-              title: model.activeTabID == "editor" ? file.name : "Theme Tokens",
-              subtitle: model.activeTabID == "editor"
-                ? "Live SerenaKit code preview"
-                : "Active semantic palette"
-            ) {
-              CodeView(
-                model.activeTabID == "editor" ? file.source : model.files[1].source,
-                language: model.activeTabID == "editor" ? .swift : .json,
-                showLineNumbers: true
+          } detail: {
+            VStack(alignment: .leading, spacing: theme.spacing.sm) {
+              Text(model.activeTabID == "editor" ? file.name : "Theme Tokens")
+                .font(theme.typography.headline)
+                .foregroundStyle(.primary)
+              Text(
+                model.activeTabID == "editor"
+                  ? "Live Serena monospace source preview"
+                  : "Active semantic palette"
               )
-              .id("workspace-code-view")
+              .font(theme.typography.caption)
+              .foregroundStyle(.secondary)
+              Text(model.activeTabID == "editor" ? file.source : model.files[1].source)
+                .font(theme.typography.mono)
+                .foregroundStyle(theme.palette.foreground)
+                .padding(theme.spacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.palette.surfaceSubtle)
+                .border(theme.palette.border, width: 1)
+                .cornerRadius(theme.radii.md)
+                .id("workspace-source-preview")
             }
+            .padding(theme.spacing.md)
+            .background(theme.palette.surface)
+            .border(theme.palette.border, width: 1)
+            .cornerRadius(theme.radii.md)
             .padding(theme.spacing.md)
             .id("workspace-preview-card")
           }

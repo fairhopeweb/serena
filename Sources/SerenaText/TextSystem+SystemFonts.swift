@@ -14,13 +14,13 @@ public enum FontResolutionPolicy: UInt8, BitwiseCopyable, Sendable, Equatable, H
 /// `FontResolutionPolicy.asyncNonBlocking`.
 public enum SystemFontLoadRequest: Sendable, Equatable, Hashable {
   case family(name: String, weight: FontWeight, style: FontStyle)
-  case scriptFallback(scalar: UInt32, script: FontScript, locale: String?, weight: FontWeight)
+  case scriptFallback(scalar: UInt32, script: UnicodeScript, locale: String?, weight: FontWeight)
 }
 
 internal struct NormalizedSystemFontKey: Hashable, Sendable {
   enum Kind: Hashable, Sendable {
     case family(String, FontWeight, FontStyle)
-    case scriptFallback(UInt32, FontScript, String, FontWeight)
+    case scriptFallback(UInt32, UnicodeScript, String, FontWeight)
   }
 
   let kind: Kind
@@ -41,7 +41,7 @@ internal struct NormalizedSystemFontKey: Hashable, Sendable {
 }
 
 internal struct InFlightScriptKey: Hashable, Sendable {
-  let script: FontScript
+  let script: UnicodeScript
   let locale: String
   let weight: FontWeight
 }
@@ -69,7 +69,7 @@ extension TextSystem {
     weight: FontWeight,
     context: MissingScalarContext,
     outcome: inout MissingScalarOutcome
-  ) -> (any FontFace)? {
+  ) -> SFNTFontFace? {
     let script = UnicodeScriptClassifier.classify(scalar)
     let req = SystemFontLoadRequest.scriptFallback(
       scalar: scalar.value, script: script, locale: context.locale, weight: weight
@@ -202,7 +202,7 @@ extension TextSystem {
     guard fontResolutionPolicy != .bundledOnly else { return }
     let trimmed = Self.trimmedFamily(style.fontFamily)
     let target = trimmed.lowercased()
-    guard !Self.isBundledDefaultFamily(target, useBundledFonts: useBundledFonts) else { return }
+    guard !Self.isBundledDefaultFamily(target) else { return }
     guard !hasRegisteredFamilyMatch(target: target, weight: style.weight, style: style.style) else {
       return
     }
@@ -378,14 +378,12 @@ extension TextSystem {
   }
 
   private func faceMatchesWeightAndStyle(
-    _ face: any FontFace,
+    _ face: SFNTFontFace,
     weight: FontWeight,
     style: FontStyle
   ) -> Bool {
     guard face.fontStyle == style else { return false }
-    if let sfnt = face as? SFNTFontFace,
-      let wghtAxis = sfnt.variationAxes.first(where: { $0.tag == .weight })
-    {
+    if let wghtAxis = face.variationAxes.first(where: { $0.tag == .weight }) {
       let req = Float(weight.rawValue)
       let lo = min(wghtAxis.minValue, wghtAxis.maxValue)
       let hi = max(wghtAxis.minValue, wghtAxis.maxValue)
@@ -399,11 +397,8 @@ extension TextSystem {
     return String(trimmed)
   }
 
-  internal static func isBundledDefaultFamily(_ target: String, useBundledFonts: Bool) -> Bool {
-    if target.isEmpty || target == "embeddedsans" || target == "embeddedmono" {
-      return true
-    }
-    guard useBundledFonts else { return false }
+  internal static func isBundledDefaultFamily(_ target: String) -> Bool {
+    if target.isEmpty { return true }
     return isSansAlias(target) || isMonoAlias(target)
   }
 }

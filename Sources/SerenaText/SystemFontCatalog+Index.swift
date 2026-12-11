@@ -132,7 +132,7 @@ extension SystemFontCatalog {
 
   internal func resolveFallbackViaFastPath(
     scalar: Unicode.Scalar,
-    script: FontScript,
+    script: UnicodeScript,
     locale: String?,
     weight: FontWeight,
     scalarKey: FallbackScalarKey,

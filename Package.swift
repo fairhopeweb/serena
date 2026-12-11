@@ -1,6 +1,5 @@
 // swift-tools-version: 6.4
 
-import CompilerPluginSupport
 import PackageDescription
 
 /// Shared Swift 6.4+ compiler settings enforced across every Serena module.
@@ -53,11 +52,11 @@ let package = Package(
     .library(name: "SerenaRender", targets: ["SerenaRender"]),
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
     .library(name: "SerenaDesktop", targets: ["SerenaDesktop"]),
-    .library(name: "SerenaKit", targets: ["SerenaKit"]),
+    .library(name: "SerenaCode", targets: ["SerenaCode"]),
+    .library(name: "SerenaMarkdown", targets: ["SerenaMarkdown"]),
     .library(name: "SerenaI18n", targets: ["SerenaI18n"]),
     .library(name: "SerenaMermaid", targets: ["SerenaMermaid"]),
     .library(name: "SerenaWebView", targets: ["SerenaWebView"]),
-    .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaTesting", targets: ["SerenaTesting"]),
     .library(name: "SerenaAppTooling", targets: ["SerenaAppTooling"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
@@ -106,7 +105,6 @@ let package = Package(
       traits: ["JSON", "Logging", "CommandLineArguments"]
     ),
     .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.0"),
-    .package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0"),
     .package(url: "https://github.com/swift-cloud/serena-wgpu-deps.git", from: "0.1.1"),
     .package(url: "https://github.com/swift-cloud/serena-deps.git", from: "0.1.2"),
   ],
@@ -477,20 +475,25 @@ let package = Package(
       swiftSettings: coreSwiftSettings
     ),
     .target(
-      name: "SerenaKit",
+      name: "SerenaCode",
       dependencies: [
         "SerenaCore",
-        "SerenaMermaid",
         "SerenaLayout",
-        "SerenaMotion",
         "SerenaRender",
         "SerenaText",
-        "SerenaImage",
         "SerenaRuntime",
-        "SerenaA11y",
-        "SerenaEdit",
-        "SerenaHostSPI",
-        "SerenaHost",
+        "SerenaUI",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaMarkdown",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaRender",
+        "SerenaText",
+        "SerenaRuntime",
         "SerenaUI",
       ],
       swiftSettings: coreSwiftSettings
@@ -585,14 +588,7 @@ let package = Package(
       dependencies: [
         "CSerenaAlloc",
         "SerenaCore",
-        "SerenaLayout",
-        "SerenaMotion",
         "SerenaRender",
-        "SerenaGPU",
-        "SerenaText",
-        "SerenaImage",
-        "SerenaRuntime",
-        "SerenaUI",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "Logging", package: "swift-log"),
       ],
@@ -605,8 +601,6 @@ let package = Package(
       name: "Serena",
       dependencies: [
         "SerenaCore",
-        "SerenaI18n",
-        "SerenaMermaid",
         "SerenaMotion",
         "SerenaLayout",
         "SerenaRender",
@@ -620,27 +614,7 @@ let package = Package(
         "SerenaHost",
         "SerenaUI",
         "SerenaDesktop",
-        "SerenaKit",
       ],
-      swiftSettings: coreSwiftSettings
-    ),
-
-    // MARK: - Opt-in macro library (isolated from slim `Serena` umbrella)
-
-    .macro(
-      name: "SerenaMacrosPlugin",
-      dependencies: [
-        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
-        .product(name: "SwiftSyntax", package: "swift-syntax"),
-        .product(name: "SwiftSyntaxBuilder", package: "swift-syntax"),
-        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-        .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
-      ],
-      swiftSettings: coreSwiftSettings
-    ),
-    .target(
-      name: "SerenaMacros",
-      dependencies: ["SerenaMacrosPlugin", "SerenaUI"],
       swiftSettings: coreSwiftSettings
     ),
 
@@ -679,6 +653,9 @@ let package = Package(
       name: "SerenaStudio",
       dependencies: [
         "Serena",
+        "SerenaCode",
+        "SerenaMarkdown",
+        "SerenaMermaid",
         "SerenaAppTooling",
         "SerenaInspector",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
@@ -738,7 +715,7 @@ let package = Package(
     serenaTestTarget(
       "SerenaPerfTests",
       [
-        "SerenaPerf", "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender",
+        "SerenaBench", "SerenaPerf", "SerenaCore", "SerenaMotion", "SerenaLayout", "SerenaRender",
         "SerenaGPU", "SerenaRuntime", "SerenaUI",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
       ]
@@ -788,11 +765,17 @@ let package = Package(
       ]
     ),
     serenaTestTarget(
-      "SerenaKitTests",
+      "SerenaCodeTests",
       [
-        "SerenaKit", "SerenaI18n", "SerenaUI", "SerenaImage", "SerenaHostSPI", "SerenaHost",
-        "SerenaA11y", "SerenaEdit", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaRef",
-        "SerenaCore",
+        "SerenaCode", "SerenaUI", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaRef",
+        "SerenaText", "SerenaLayout", "SerenaCore",
+      ]
+    ),
+    serenaTestTarget(
+      "SerenaMarkdownTests",
+      [
+        "SerenaMarkdown", "SerenaMermaid", "SerenaCode", "SerenaUI", "SerenaRuntime", "SerenaGPU",
+        "SerenaRender", "SerenaRef", "SerenaText", "SerenaLayout", "SerenaCore",
       ]
     ),
     serenaTestTarget(
@@ -834,17 +817,6 @@ let package = Package(
     ),
     serenaTestTarget(
       "SerenaMetalTests", ["SerenaMetal", "SerenaGPU", "SerenaRef", "SerenaRender", "SerenaCore"]
-    ),
-    serenaTestTarget(
-      "SerenaMacrosTests",
-      [
-        "SerenaMacros", "SerenaMacrosPlugin", "SerenaUI", "SerenaCore",
-        .product(name: "SwiftDiagnostics", package: "swift-syntax"),
-        .product(name: "SwiftParser", package: "swift-syntax"),
-        .product(name: "SwiftSyntax", package: "swift-syntax"),
-        .product(name: "SwiftSyntaxMacroExpansion", package: "swift-syntax"),
-        .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-      ]
     ),
     serenaTestTarget("SerenaSpikeTests", ["Serena", "SerenaWebView"]),
   ],

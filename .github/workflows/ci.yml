@@ -27,7 +27,7 @@ jobs:
         run: swift --version
 
       - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
+        run: swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 
       - name: Install Vulkan software driver (Lavapipe ICD)
         run: |
@@ -50,14 +50,15 @@ jobs:
 
       - name: Verify static DocC build
         run: |
+          rm -rf .build/out/Products/Debug/*Tests* .build/out/Intermediates.noindex/Serena.build/Debug*/*Tests* /tmp/serena-ci-docs
           bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path .build --strict
-          rm -rf /tmp/serena-ci-docs
+          rm -rf /tmp/serena-ci-docs .build
 
       - name: Verify target purity (Serena, SerenaUI, SerenaTesting)
         run: |
           rm -rf /tmp/serena-umbrella /tmp/serena-ui-purity /tmp/serena-testing-purity
           swift build -debug-info-format none --scratch-path /tmp/serena-umbrella --target Serena
-          for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle ArgumentParser SerenaWebView; do
+          for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle ArgumentParser SerenaWebView SerenaI18n SerenaMermaid SerenaCode SerenaMarkdown SerenaKit; do
             if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
               exit 1
@@ -82,6 +83,11 @@ jobs:
             fi
           done
           rm -rf /tmp/serena-testing-purity
+
+      - name: Test isolated Macros sub-package
+        run: |
+          swift test -debug-info-format none --package-path Macros --scratch-path /tmp/serena-macros-test
+          rm -rf /tmp/serena-macros-test
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
@@ -115,7 +121,7 @@ jobs:
           sw_vers
 
       - name: Lint (swift format)
-        run: swift format lint --strict --recursive Sources Tests Examples Plugins Package.swift
+        run: swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 
       - name: Build default traits (SerenaMetal, zero wgpu-native download)
         run: swift build
@@ -130,6 +136,9 @@ jobs:
         env:
           SERENA_REQUIRE_GPU: "1"
         run: swift test --traits SerenaMetal,BundledWGPU,BundledSDL3,BundledAccessKit
+
+      - name: Test isolated Macros sub-package
+        run: swift test --package-path Macros --scratch-path /tmp/serena-macros-test
 
       - name: Release benchmark & 0-alloc steady-frame gate (cumulative + net)
         run: |

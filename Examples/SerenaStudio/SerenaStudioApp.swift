@@ -133,7 +133,7 @@ struct SerenaStudioApp: ToolingApp {
     NamedScene(
       "markdown-docs",
       description:
-        "Streaming Markdown architecture runbook rendered with SerenaKit MarkdownView"
+        "Streaming Markdown architecture runbook rendered with SerenaMarkdown and SerenaMermaid"
     ) {
       StudioView(
         model: StudioModel.preset(

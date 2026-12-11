@@ -71,7 +71,7 @@ Example request and response over the inspector socket:
 
 Expose named scenes and live-tunable parameters directly to ``/SerenaAppTooling/SerenaAppRunner`` and `SerenaInspector` using plain Swift values and ``SourceProvenance``:
 
-- **`InspectorKnobStore`**: Registers typed float, boolean, and string knobs (`registerFloat`, `registerBool`, `registerString`) with bounds and call-site ``SourceProvenance`` for live mutation via `knob.list`, `knob.set`, and `KnobsHUDOverlay`.
+- **`InspectorKnobStore`**: Registers typed float, boolean, and string knobs (`registerFloat`, `registerBool`, `registerString`) with bounds and call-site ``SourceProvenance`` for live mutation via `knob.list` and `knob.set`.
 - **``/SerenaAppTooling/AppSceneEntry`` and ``/SerenaAppTooling/SceneRegistry``**: Registers named scenes and descriptions with ``/SerenaAppTooling/SerenaAppRunner`` for `--scene`, `--list-scenes`, `scene.list`, and `scene.switch`.
 
 ```swift

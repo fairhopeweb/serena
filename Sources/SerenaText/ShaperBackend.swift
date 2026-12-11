@@ -27,19 +27,19 @@ public struct ShapingRunRequest: Sendable, Equatable {
 /// Pluggable text shaping backend (`PureSwiftShaperBackend` or `HarfBuzzShaperBackend`).
 public protocol TextShaperBackend: Sendable {
   var backendName: String { get }
-  func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph]
+  func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph]
 }
 
 /// Default zero-dependency pure-Swift shaper supporting full OpenType `GSUB`/`GPOS`/`GDEF`
-/// complex-script shaping (with an O(n) fast path for simple vector/non-OpenType faces).
+/// complex-script shaping (with an O(n) fast path for faces without OpenType layout tables).
 public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
   public var backendName: String { "PureSwift" }
 
   public init() {}
 
-  public func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph] {
+  public func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
-    if let sfnt = face as? SFNTFontFace, let tables = sfnt.openTypeLayout {
+    if let tables = face.openTypeLayout {
       return OpenTypeShaper.shapeRun(request, face: face, tables: tables)
     }
     let scale = face.metrics.scale(forFontSize: request.fontSize)
@@ -90,7 +90,7 @@ public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
 /// HarfBuzz-backed shaping backend wrapping `HarfBuzzDynamicLoader`.
 ///
 /// Automatically activates `hb_shape` whenever `libharfbuzz` is available on the host and the
-/// target `FontFace` exposes raw SFNT bytes via `rawFontBytes: [UInt8]?`. Seamlessly falls back
+/// target `SFNTFontFace` exposes raw SFNT bytes via `rawFontBytes: [UInt8]?`. Seamlessly falls back
 /// to `PureSwiftShaperBackend` when either condition is unmet.
 public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   private let loader: HarfBuzzDynamicLoader
@@ -115,21 +115,20 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   }
 
   /// Returns `true` when `hb_shape` will be invoked for `face` instead of the pure-Swift fallback.
-  public func canShape(face: any FontFace) -> Bool {
-    if let sfnt = face as? SFNTFontFace, sfnt.hasActiveVariations {
+  public func canShape(face: SFNTFontFace) -> Bool {
+    if face.hasActiveVariations {
       return loader.supportsVariations && face.hasRawFontData
     }
     return loader.isAvailable && face.hasRawFontData
   }
 
-  public func shapeRun(_ request: ShapingRunRequest, face: any FontFace) -> [ShapedGlyph] {
+  public func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
-    let sfnt = face as? SFNTFontFace
-    let variations = sfnt?.harfBuzzVariations ?? []
+    let variations = face.harfBuzzVariations
     if !variations.isEmpty && !loader.supportsVariations {
       return fallback.shapeRun(request, face: face)
     }
-    let faceIndex = UInt32(max(sfnt?.faceIndex ?? 0, 0))
+    let faceIndex = UInt32(max(face.faceIndex, 0))
     guard loader.isAvailable,
       face.hasRawFontData,
       let hbGlyphs = face.withRawFontSpan({ span in
@@ -151,7 +150,7 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   private static func convertHarfBuzzGlyphs(
     _ hbGlyphs: [HarfBuzzShapedGlyph],
     request: ShapingRunRequest,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> [ShapedGlyph] {
     guard !hbGlyphs.isEmpty else { return [] }
     // HarfBuzz outputs RTL runs in visual order (descending clusters); TextLayoutEngine performs
@@ -256,9 +255,9 @@ extension TextShaper {
     scalars: ArraySlice<ScalarEntry>,
     direction: TextDirection,
     runStyle: ResolvedSpanStyle,
-    face: any FontFace,
-    fallbackFaces: [any FontFace],
-    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)? = nil,
+    face: SFNTFontFace,
+    fallbackFaces: [SFNTFontFace],
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? = nil,
     backend: any TextShaperBackend
   ) -> ShapedRun {
     let safeLetterSpacing = runStyle.letterSpacing.isFinite ? runStyle.letterSpacing : 0.0
@@ -361,7 +360,7 @@ extension TextShaper {
 
   private static func shouldStayOnEmojiFallback(
     _ scalar: Unicode.Scalar,
-    active: any FontFace,
+    active: SFNTFontFace,
     primaryID: UInt64
   ) -> Bool {
     guard active.faceID != primaryID,
@@ -374,11 +373,11 @@ extension TextShaper {
 
   private static func resolveFaceForScalar(
     _ scalar: Unicode.Scalar,
-    primary: any FontFace,
-    fallbacks: inout [any FontFace],
+    primary: SFNTFontFace,
+    fallbacks: inout [SFNTFontFace],
     weight: FontWeight,
-    onMissingScalar: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)?
-  ) -> any FontFace {
+    onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)?
+  ) -> SFNTFontFace {
     if PureSwiftShaperBackend.isWhitespaceScalar(scalar) {
       return primary
     }

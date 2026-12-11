@@ -141,62 +141,6 @@ struct SerenaEditRegressionTests {
     #expect(edit.selections == [.caret(0), .caret(1), .caret(3)])
   }
 
-  @Test(
-    "Blocker 5: isSafeURL long schemes, numeric entity '+' rejection, and lowercasedASCII UTF-8")
-  func urlSchemeLengthEntitiesAndUTF8Lowercase() {
-    // Long custom scheme > 64 chars must NOT bypass scheme check.
-    let longCustomScheme = String(repeating: "a", count: 80) + ":alert(1)"
-    #expect(!TextEditHTML.isSafeURL(longCustomScheme))
-
-    // Long relative path > 64 chars without scheme remains allowed.
-    let longRelativePath = String(repeating: "a", count: 80) + "/docs"
-    #expect(TextEditHTML.isSafeURL(longRelativePath))
-
-    // '+' in numeric entities must NOT decode.
-    #expect(TextEditHTML.unescape("&#+65;") == "&#+65;")
-    #expect(TextEditHTML.unescape("&#x+41;") == "&#x+41;")
-    #expect(TextEditHTML.unescape("&#65;&#x42;") == "AB")
-
-    // Non-ASCII text inside tags/attributes must not suffer Latin-1 mojibake.
-    let parsed = TextEditHTML.parse("<p><a href=\"https://example.com/café\">CAFÉ</a></p>")
-    #expect(parsed.text == "CAFÉ")
-    #expect(
-      parsed.marks == [InlineMark(range: 0..<5, kind: .link(url: "https://example.com/café"))])
-  }
-
-  @Test("Blocker 6: HTML self-closing leaks, raw-element bypasses, and O(n) bare '<' parsing")
-  func htmlParserSelfClosingRawElementsAndLinearTime() {
-    // Self-closing tags must not leak active marks, pre/quote depth, or list stack.
-    let selfClosed =
-      TextEditHTML.parse("<b/><i/><pre/><blockquote/><ul/><a href=\"https://x.com\"/>plain")
-    #expect(selfClosed.text == "plain")
-    #expect(selfClosed.marks.isEmpty)
-    #expect(selfClosed.blocks == [.paragraph])
-
-    // Unquoted attribute ending in '/' must NOT be treated as self-closing.
-    let unquotedURL = TextEditHTML.parse("<a href=https://example.com/>visit</a>")
-    #expect(unquotedURL.text == "visit")
-    #expect(
-      unquotedURL.marks
-        == [InlineMark(range: 0..<5, kind: .link(url: "https://example.com/"))]
-    )
-
-    // <script/> is NOT self-closing in HTML5, and </scripted> must not terminate <script>.
-    let rawBypass =
-      TextEditHTML.parse("<script/>alert(1)</script><script>x='</scripted>';evil()</script>safe")
-    #expect(rawBypass.text == "safe")
-
-    let styleBypass = TextEditHTML.parse("<style/>body{}</style><style></styled>bad</style>ok")
-    #expect(styleBypass.text == "ok")
-
-    // 50,000 bare '<' and unclosed tags parse in linear O(n) time without quadratic blowup.
-    let bareAngles = String(repeating: "<", count: 50_000)
-    #expect(TextEditHTML.parse(bareAngles).text == bareAngles)
-
-    let unclosedTags = String(repeating: "<a ", count: 20_000)
-    #expect(TextEditHTML.parse(unclosedTags).text == unclosedTags)
-  }
-
   @Test("Blocker 7: InlineMark.normalize merges interleaved payloads and adjust keeps no-op pills")
   func inlineMarkInterleavedMergeAndZeroOpAdjust() {
     // Interleaved links with identical payloads must still merge after payload-aware sorting.

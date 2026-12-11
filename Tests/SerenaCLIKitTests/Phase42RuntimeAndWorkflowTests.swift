@@ -121,79 +121,10 @@ struct Phase42RuntimeAndWorkflowTests {
     #expect(try DevRunner.readDevSession(inPackagePath: longPath) == nil)
   }
 
-  // MARK: - 3. SerenaPlugin Global-Flag Routing, serena version & Scaffolder branch: "main"
+  // MARK: - 3. serena version & Scaffolder branch: "main"
 
-  @Test("SerenaPluginRouting scans past global --log-level flags before classifying subcommands")
-  func serenaPluginRoutingWithGlobalFlags() throws {
-    #expect(SerenaPluginRouting.classify(["--log-level", "debug", "dev"]) == .passthroughTopLevel)
-    #expect(
-      SerenaPluginRouting.classify(["--log-level=trace", "init", "MyApp"]) == .passthroughTopLevel
-    )
-    #expect(SerenaPluginRouting.classify(["--log-level", "info", "mcp"]) == .passthroughTopLevel)
-    #expect(
-      SerenaPluginRouting.classify(["--log-level", "debug", "version"]) == .passthroughTopLevel
-    )
-    #expect(SerenaPluginRouting.classify(["version"]) == .passthroughTopLevel)
-    #expect(SerenaPluginRouting.classify(["--version"]) == .passthroughTopLevel)
-    #expect(
-      SerenaPluginRouting.classify(["--log-level", "debug", "--version"]) == .passthroughTopLevel
-    )
-    #expect(
-      SerenaPluginRouting.classify(["--log-level=debug", "--help"]) == .passthroughTopLevel
-    )
-    #expect(SerenaPluginRouting.classify(["--log-level", "debug", "-h"]) == .passthroughTopLevel)
-
-    #expect(
-      SerenaPluginRouting.classify(["--log-level", "debug", "package", "--format", "app"])
-        == .package(arguments: ["--log-level", "debug", "--format", "app"])
-    )
-    #expect(
-      SerenaPluginRouting.classify(["--log-level", "debug", "--version", "1.2.3"])
-        == .package(arguments: ["--log-level", "debug", "--version", "1.2.3"])
-    )
-    #expect(SerenaPluginRouting.classify([]) == .package(arguments: []))
-    #expect(
-      SerenaPluginRouting.classify(["--log-level=debug", "--traits", "SerenaMetal"])
-        == .package(arguments: ["--log-level=debug", "--traits", "SerenaMetal"])
-    )
-
-    // Blocker 3: missing or flag-as-value --log-level routes directly to CLI error/help.
-    #expect(SerenaPluginRouting.classify(["--log-level"]) == .passthroughTopLevel)
-    #expect(SerenaPluginRouting.classify(["--log-level", "--help"]) == .passthroughTopLevel)
-    #expect(SerenaPluginRouting.classify(["--log-level", "-h"]) == .passthroughTopLevel)
-    #expect(SerenaPluginRouting.classify(["--log-level", "--version"]) == .passthroughTopLevel)
-    #expect(
-      SerenaPluginRouting.classify(["--log-level=debug", "package", "--manifest", "serena.json"])
-        == .package(arguments: ["--log-level=debug", "--manifest", "serena.json"])
-    )
-
-    // Blocker 3: direct-build & malformed-flag scanning parity.
-    let manifestFlags = SerenaPluginRouting.scanPackageFlags(["--manifest", "serena.json"])
-    #expect(manifestFlags.hasManifest)
-    #expect(manifestFlags.needsDirectBuild)
-    #expect(!manifestFlags.hasMalformedFlag)
-
-    let negFlags = SerenaPluginRouting.scanPackageFlags([
-      "--no-static-swift-stdlib", "--no-gui-subsystem", "--no-disable-default-traits",
-    ])
-    #expect(negFlags.needsDirectBuild)
-    #expect(!negFlags.hasUnknownFlag)
-    #expect(!negFlags.hasMalformedFlag)
-
-    #expect(SerenaPluginRouting.scanPackageFlags(["--product"]).hasMalformedFlag)
-    #expect(
-      SerenaPluginRouting.scanPackageFlags(["--product", "--format", "app"]).hasMalformedFlag
-    )
-    #expect(SerenaPluginRouting.scanPackageFlags(["--output="]).hasMalformedFlag)
-    #expect(!SerenaPluginRouting.scanPackageFlags(["--sign", "-"]).hasMalformedFlag)
-
-    #expect(SerenaPluginRouting.manifestRequiresDirectBuild(jsonText: "{\"traits\":[\"A\"]}"))
-    #expect(SerenaPluginRouting.manifestRequiresDirectBuild(jsonText: "{\"product\":\"app\"}"))
-    #expect(SerenaPluginRouting.manifestRequiresDirectBuild(jsonText: "{invalid json"))
-    #expect(
-      !SerenaPluginRouting.manifestRequiresDirectBuild(jsonText: "{\"displayName\":\"Demo\"}")
-    )
-
+  @Test("serena version parses global --log-level flags and prints version banner")
+  func serenaVersionWithGlobalFlags() throws {
     let parsedVersion = try TestVersionRootCLI.parseAsRoot(["--log-level", "debug", "version"])
     let versionSub = try #require(parsedVersion as? TestVersionSub)
     #expect(try versionSub.global.resolveLogLevel() == .debug)

@@ -252,7 +252,7 @@ struct DedicatedThreadExecutorTests {
       ]
     )
     await session.commit(root: textRoot, viewport: SIMD2(200, 100), at: 0.2)
-    await session.registerFont(EmbeddedVectorFont.monoBold)
+    await session.registerFont(BundledFonts.jetBrainsMonoBold)
     await session.commit(root: textRoot, viewport: SIMD2(200, 100), at: 0.3)
     #expect((await session.lastLayoutRect(for: 10)?.width ?? 0) > 20)
   }

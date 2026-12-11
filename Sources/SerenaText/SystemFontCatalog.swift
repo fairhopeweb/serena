@@ -30,14 +30,14 @@ public final class SystemFontCatalog: Sendable {
   }
 
   internal struct FallbackQueryKey: Hashable, Sendable {
-    let script: FontScript
+    let script: UnicodeScript
     let locale: String
     let weight: FontWeight
   }
 
   internal struct FallbackScalarKey: Hashable, Sendable {
     let scalar: UInt32
-    let script: FontScript
+    let script: UnicodeScript
     let locale: String
     let weight: FontWeight
   }
@@ -136,7 +136,7 @@ public final class SystemFontCatalog: Sendable {
   /// Returns an already-loaded fallback face for `(script, locale, weight)` in `O(1)` without
   /// touching the filesystem.
   public func cachedFallbackFace(
-    forScript script: FontScript,
+    forScript script: UnicodeScript,
     locale: String? = nil,
     weight: FontWeight = .regular
   ) -> SFNTFontFace? {
@@ -152,7 +152,7 @@ public final class SystemFontCatalog: Sendable {
   /// Returns an already-loaded fallback face covering `scalar` in `O(1)` without disk I/O.
   public func cachedFallbackFace(
     forScalar scalar: Unicode.Scalar,
-    script: FontScript? = nil,
+    script: UnicodeScript? = nil,
     locale: String? = nil,
     weight: FontWeight = .regular
   ) -> SFNTFontFace? {
@@ -197,7 +197,7 @@ public final class SystemFontCatalog: Sendable {
   /// absent.
   public func isKnownMissingFallback(
     forScalar scalar: Unicode.Scalar,
-    script: FontScript? = nil,
+    script: UnicodeScript? = nil,
     locale: String? = nil,
     weight: FontWeight = .regular
   ) -> Bool {
@@ -257,7 +257,7 @@ public final class SystemFontCatalog: Sendable {
   /// falling through subsequent candidates if an earlier face lacks the scalar.
   public func resolveAndLoadFallback(
     forScalar scalar: Unicode.Scalar,
-    script: FontScript? = nil,
+    script: UnicodeScript? = nil,
     locale: String? = nil,
     weight: FontWeight = .regular
   ) -> SFNTFontFace? {

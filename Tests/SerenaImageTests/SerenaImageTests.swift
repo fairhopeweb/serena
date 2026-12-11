@@ -188,55 +188,8 @@ struct SerenaImageTests {
   }
 }
 
-@Suite("SerenaImage Mipmaps, Atlas, & Async Cache")
+@Suite("SerenaImage Atlas & Async Cache")
 struct SerenaImageAtlasCacheTests {
-  @Test("MipmapChain downsamples in linear light and conserves odd-dimension & alpha energy")
-  func mipmapChainLinearLight() {
-    // 2x2 black/white checkerboard -> linear 0.5 -> ~188 sRGB (NOT 128!).
-    var checker = RGBA8Framebuffer(width: 2, height: 2)
-    checker.setPixel(x: 0, y: 0, .black)
-    checker.setPixel(x: 1, y: 0, .white)
-    checker.setPixel(x: 0, y: 1, .white)
-    checker.setPixel(x: 1, y: 1, .black)
-
-    let chain = MipmapChain(source: checker)
-    #expect(chain.levelCount == 2)
-    let mip1 = chain.levels[1]
-    #expect(mip1.width == 1 && mip1.height == 1)
-    let px = mip1.pixel(x: 0, y: 0)
-    #expect(px.r >= 187 && px.r <= 189)
-    #expect(px.g == px.r && px.b == px.r && px.a == 255)
-
-    // Premultiplied alpha averaging prevents green halo from transparent green neighbor.
-    var alphaEdge = RGBA8Framebuffer(width: 2, height: 2)
-    alphaEdge.setPixel(x: 0, y: 0, RGBA8Pixel(r: 255, g: 0, b: 0, a: 255))
-    alphaEdge.setPixel(x: 1, y: 0, RGBA8Pixel(r: 255, g: 0, b: 0, a: 255))
-    alphaEdge.setPixel(x: 0, y: 1, RGBA8Pixel(r: 0, g: 255, b: 0, a: 0))
-    alphaEdge.setPixel(x: 1, y: 1, RGBA8Pixel(r: 0, g: 255, b: 0, a: 0))
-    let alphaMip = MipmapChain(source: alphaEdge).levels[1].pixel(x: 0, y: 0)
-    #expect(alphaMip.r == 255 && alphaMip.g == 0 && alphaMip.b == 0)
-    #expect(alphaMip.a >= 127 && alphaMip.a <= 128)
-
-    // Odd-dimension 3x3 with 1/3 white pixels -> linear 1/3 -> sRGB ~156.
-    var odd = RGBA8Framebuffer(width: 3, height: 3, clear: .black)
-    odd.setPixel(x: 0, y: 0, .white)
-    odd.setPixel(x: 1, y: 1, .white)
-    odd.setPixel(x: 2, y: 2, .white)
-    let oddChain = MipmapChain(source: odd)
-    #expect(oddChain.levelCount == 2)
-    let oddPx = oddChain.levels[1].pixel(x: 0, y: 0)
-    #expect(oddPx.r >= 154 && oddPx.r <= 158)
-
-    // Optimal level selection avoids upscaling blur.
-    let large = RGBA8Framebuffer(width: 64, height: 32, clear: .white)
-    let largeChain = MipmapChain(source: large)
-    #expect(largeChain.levelCount == 7)
-    #expect(largeChain.level(forDisplaySize: (64, 32)).width == 64)
-    #expect(largeChain.level(forDisplaySize: (24, 12)).width == 32)
-    #expect(largeChain.level(forDisplaySize: (16, 8)).width == 16)
-    #expect(largeChain.level(forDisplaySize: (1, 1)).width == 1)
-  }
-
   @Test("ImageAtlas packs with 1px gutters, tracks dirty rects, and evicts LRU under byte budget")
   func imageAtlasPackingAndLRU() {
     var atlas = ImageAtlas(pageWidth: 32, pageHeight: 32, maxBytes: 1_536)

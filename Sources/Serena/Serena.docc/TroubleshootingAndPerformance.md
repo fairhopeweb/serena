@@ -1,6 +1,6 @@
 # Troubleshooting and performance profiling
 
-Measure CPU/GPU stage timings, enforce zero steady-frame allocations at 120 Hz, inspect live HUD overlays, cache Metal pipelines, and diagnose GPU, display-server, and signing issues.
+Measure CPU/GPU stage timings, enforce zero steady-frame allocations at 120 Hz, inspect live performance metrics, cache Metal pipelines, and diagnose GPU, display-server, and signing issues.
 
 ## Benchmarking with serena-bench and AllocationGate
 
@@ -17,13 +17,10 @@ SERENA_REQUIRE_GPU=1 swift run -c release serena-bench --gpu-profile --samples 3
 
 `AllocationGate` wraps `malloc_zone_statistics` on macOS and `mallinfo2` on Linux (`CSerenaAlloc`) to assert `blocksDelta <= 0 && bytesDelta <= 0` across 120 steady-state 120 Hz frames. Use it inside `Swift Testing` performance suites to catch accidental heap allocations introduced in lowering, layout, or render-thread loops.
 
-## Live profiling, diagnostics, and HUD overlays
+## Live profiling and memory telemetry
 
-Serena ships built-in instrumentation for both local profiling and production telemetry:
+Serena ships built-in instrumentation for both local profiling and runtime telemetry:
 
-- **`ProductionDiagnosticsRecorder` (`SerenaPerf`)**: Records rolling frame-time histograms (`p50`/`p95`/`p99`), hitch spikes, and memory pressure anomalies into structured JSON reports with bounded overhead.
-- **`PerfHUDOverlay` (`SerenaPerf`)**: Declarative overlay view displaying real-time FPS, target refresh rate, CPU/GPU frame times, a 60-frame sparkline, cache hit rates, and per-subsystem memory usage fed from `PerfHUDSnapshot`.
-- **`KnobsHUDOverlay` (`SerenaInspector`)**: Floating developer HUD exposing registered `InspectorKnobStore` sliders, toggles, and text inputs directly inside a running desktop window.
 - **``ProcessMetrics`` and ``MemoryRegistry`` (`SerenaCore`)**: Query OS physical footprint (`physFootprintBytes()`, `peakFootprintBytes()`, `residentBytes()`) and track accounted bytes across retained UI trees, glyph atlases, image atlases, and GPU buffers.
 - **`serena_perf_metrics` MCP tool / `perf.metrics` RPC**: Reads the 120-frame ``FrameProfileSummary`` (`p50TotalMs`, `p95TotalMs`, lower/layout/encode/upload/submit/readback stage timings, draw/layer/instance counts, backend name, timestamp-query support, and process RSS) from any running ``/SerenaAppTooling/ToolingApp``.
 

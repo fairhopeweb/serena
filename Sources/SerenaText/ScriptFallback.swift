@@ -1,120 +1,3 @@
-/// Coarse Unicode script classification driving automatic fallback font selection.
-@frozen
-public enum FontScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
-  case latin = 0
-  case cyrillic = 1
-  case greek = 2
-  case han = 3
-  case hiraganaKatakana = 4
-  case hangul = 5
-  case arabic = 6
-  case hebrew = 7
-  case devanagari = 8
-  case thai = 9
-  case emoji = 10
-  case symbols = 11
-  case other = 12
-}
-
-/// Pure-Swift Unicode scalar script classifier and emoji modifier detector.
-public enum UnicodeScriptClassifier {
-  /// Classifies `scalar` into its primary `FontScript` bucket for fallback font selection.
-  public static func classify(_ scalar: Unicode.Scalar) -> FontScript {
-    let v = scalar.value
-    if isEmojiScalar(v) { return .emoji }
-    if let script = classifyAlphabetic(v) { return script }
-    if let script = classifyCJK(v) { return script }
-    if isSymbolScalar(v) { return .symbols }
-    return .other
-  }
-
-  /// Returns `true` for emoji joiners, presentation selectors, and Fitzpatrick skin-tone modifiers
-  /// (`U+200D` ZWJ, `U+FE0F` VS16, `U+FE0E` VS15, and `U+1F3FB...U+1F3FF`).
-  public static func isEmojiModifierOrJoiner(_ scalar: Unicode.Scalar) -> Bool {
-    switch scalar.value {
-    case 0x200D, 0xFE0E, 0xFE0F, 0x1F3FB...0x1F3FF:
-      return true
-    default:
-      return false
-    }
-  }
-
-  /// Returns `true` for non-rendering control, format, or variation selector scalars that should
-  /// not trigger system fallback font lookups on `.notdef`.
-  internal static func isIgnorableFallbackScalar(_ scalar: Unicode.Scalar) -> Bool {
-    switch scalar.value {
-    case 0x0000...0x0020, 0x007F...0x00A0, 0x00AD,
-      0x200B...0x200F, 0x2028...0x202E, 0x2060...0x206F,
-      0xFE00...0xFE0F, 0xFEFF, 0xE0100...0xE01EF:
-      return true
-    default:
-      return false
-    }
-  }
-
-  private static func isEmojiScalar(_ v: UInt32) -> Bool {
-    switch v {
-    case 0x203C, 0x2049, 0x20E3, 0x231A...0x231B, 0x23E9...0x23F3, 0x23F8...0x23FA,
-      0x25AA...0x25AB, 0x25B6, 0x25C0, 0x25FB...0x25FE, 0x2600...0x27BF,
-      0x2934...0x2935, 0x2B05...0x2B07, 0x2B1B...0x2B1C, 0x2B50, 0x2B55,
-      0x3030, 0x303D, 0x3297, 0x3299, 0x1F004, 0x1F0CF, 0x1F170...0x1F251,
-      0x1F1E6...0x1F1FF, 0x1F300...0x1FAFF:
-      return true
-    default:
-      return false
-    }
-  }
-
-  private static func classifyAlphabetic(_ v: UInt32) -> FontScript? {
-    switch v {
-    case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x02AF, 0x1D00...0x1DBF,
-      0x1E00...0x1EFF, 0x2C60...0x2C7F, 0xA720...0xA7FF, 0xAB30...0xAB6F,
-      0xFB00...0xFB06:
-      return .latin
-    case 0x0370...0x03FF, 0x1F00...0x1FFF:
-      return .greek
-    case 0x0400...0x052F, 0x1C80...0x1C8F, 0x2DE0...0x2DFF, 0xA640...0xA69F:
-      return .cyrillic
-    case 0x0590...0x05FF, 0xFB1D...0xFB4F:
-      return .hebrew
-    case 0x0600...0x06FF, 0x0750...0x077F, 0x0870...0x08FF,
-      0xFB50...0xFDFF, 0xFE70...0xFEFF, 0x1EE00...0x1EEFF:
-      return .arabic
-    case 0x0900...0x097F, 0xA8E0...0xA8FF, 0x11B00...0x11B5F:
-      return .devanagari
-    case 0x0E00...0x0E7F:
-      return .thai
-    default:
-      return nil
-    }
-  }
-
-  private static func classifyCJK(_ v: UInt32) -> FontScript? {
-    switch v {
-    case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF65...0xFF9F, 0x1B000...0x1B16F:
-      return .hiraganaKatakana
-    case 0x1100...0x11FF, 0x3130...0x318F, 0xA960...0xA97F,
-      0xAC00...0xD7AF, 0xD7B0...0xD7FF, 0xFFA0...0xFFDC:
-      return .hangul
-    case 0x2E80...0x2FDF, 0x3000...0x303F, 0x31C0...0x31EF, 0x3400...0x4DBF,
-      0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F, 0x30000...0x323AF:
-      return .han
-    default:
-      return nil
-    }
-  }
-
-  private static func isSymbolScalar(_ v: UInt32) -> Bool {
-    switch v {
-    case 0x20A0...0x20CF, 0x2100...0x21FF, 0x2200...0x23FF, 0x2500...0x25FF,
-      0x27C0...0x27FF, 0x2900...0x2AFF, 0x2B00...0x2BFF, 0x1D400...0x1D7FF:
-      return true
-    default:
-      return false
-    }
-  }
-}
-
 /// Normalized CJK regional preference extracted from a BCP-47 locale tag.
 public enum CJKLocalePreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case simplifiedChinese = 0
@@ -156,7 +39,7 @@ public enum SystemFontFastPaths {
 
   /// Ordered candidate filenames for per-script missing-glyph fallback on the current OS.
   public static func scriptFallbackCandidates(
-    for script: FontScript,
+    for script: UnicodeScript,
     locale: String? = nil
   ) -> [String] {
     let cjkPref = CJKLocalePreference.resolve(from: locale)
@@ -240,7 +123,7 @@ public enum SystemFontFastPaths {
   }
 
   private static func macOSScriptCandidates(
-    for script: FontScript,
+    for script: UnicodeScript,
     cjk: CJKLocalePreference
   ) -> [String] {
     switch script {
@@ -269,7 +152,7 @@ public enum SystemFontFastPaths {
           "ヒラギノ角ゴシック W3.ttc", "STHeiti Light.ttc", "AppleSDGothicNeo.ttc",
         ]
       }
-    case .hiraganaKatakana:
+    case .hiragana, .katakana:
       return ["ヒラギノ角ゴシック W3.ttc", "AquaKana.ttc", "Hiragino Sans GB.ttc"]
     case .hangul:
       return ["AppleSDGothicNeo.ttc", "AppleGothic.ttf"]
@@ -283,7 +166,7 @@ public enum SystemFontFastPaths {
       return ["Thonburi.ttc", "Ayuthaya.ttf"]
     case .symbols:
       return ["Apple Symbols.ttf", "SFNS.ttf", "LucidaGrande.ttc", "HelveticaNeue.ttc"]
-    case .latin, .cyrillic, .greek, .other:
+    default:
       return ["SFNS.ttf", "HelveticaNeue.ttc", "Helvetica.ttc", "Arial.ttf", "LucidaGrande.ttc"]
     }
   }
@@ -304,13 +187,13 @@ public enum SystemFontFastPaths {
   }
 
   private static func linuxScriptCandidates(
-    for script: FontScript,
+    for script: UnicodeScript,
     cjk: CJKLocalePreference
   ) -> [String] {
     switch script {
     case .emoji:
       return ["NotoColorEmoji.ttf", "DejaVuSans.ttf"]
-    case .han, .hiraganaKatakana, .hangul:
+    case .han, .hiragana, .katakana, .hangul:
       let regional: String
       switch cjk {
       case .japanese: regional = "NotoSansJP-Regular.otf"
@@ -327,7 +210,7 @@ public enum SystemFontFastPaths {
       return ["NotoSansDevanagari-Regular.ttf", "DejaVuSans.ttf"]
     case .thai:
       return ["NotoSansThai-Regular.ttf", "DejaVuSans.ttf"]
-    case .symbols, .latin, .cyrillic, .greek, .other:
+    default:
       return ["DejaVuSans.ttf", "LiberationSans-Regular.ttf", "NotoSans-Regular.ttf"]
     }
   }
@@ -348,13 +231,13 @@ public enum SystemFontFastPaths {
   }
 
   private static func windowsScriptCandidates(
-    for script: FontScript,
+    for script: UnicodeScript,
     cjk: CJKLocalePreference
   ) -> [String] {
     switch script {
     case .emoji:
       return ["seguiemj.ttf", "seguisym.ttf"]
-    case .han, .hiraganaKatakana:
+    case .han, .hiragana, .katakana:
       switch cjk {
       case .japanese: return ["YuGothR.ttc", "meiryo.ttc", "msyh.ttc"]
       case .korean: return ["malgun.ttf", "msyh.ttc"]

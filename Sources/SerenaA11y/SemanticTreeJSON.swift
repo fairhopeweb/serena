@@ -1,16 +1,11 @@
 private import SerenaCore
 private import SerenaLayout
 
-#if canImport(FoundationEssentials)
-  internal import FoundationEssentials
-#else
-  internal import Foundation
-#endif
-
-/// Deterministic RFC 8259 JSON encoder for `SemanticTree` and `SemanticTreeDiff`.
+/// Deterministic, single-pass RFC 8259 JSON encoder for `SemanticTree`.
 ///
 /// Uses an iterative explicit stack for cycle-safe encoding of arbitrarily deep trees without
-/// recursion stack overflow, delegating RFC 8259 string escaping to `JSONEncoder`.
+/// recursion stack overflow, writing UTF-8 bytes directly into one pre-reserved buffer with
+/// inline RFC 8259 escaping and `NaN`/infinity/`-0.0` float sanitization.
 public enum SemanticTreeJSON {
   /// Encodes `tree` as a single deterministic RFC 8259 JSON object.
   public static func encode(
@@ -18,100 +13,41 @@ public enum SemanticTreeJSON {
     includeProvenance: Bool = true,
     includeBounds: Bool = true
   ) -> String {
-    let encoder = makeStringEncoder()
-    var out = ""
+    var out: [UInt8] = []
     out.reserveCapacity(128 + tree.nodes.count * 128)
-    out += "{\"rootID\":\(tree.rootID.rawValue),\"focusedID\":"
+    out.append(contentsOf: "{\"rootID\":".utf8)
+    appendUInt64(tree.rootID.rawValue, to: &out)
+    out.append(contentsOf: ",\"focusedID\":".utf8)
     if let focusedID = tree.focusedID {
-      out += "\(focusedID.rawValue)"
+      appendUInt64(focusedID.rawValue, to: &out)
     } else {
-      out += "null"
+      out.append(contentsOf: "null".utf8)
     }
-    out += ",\"tree\":"
+    out.append(contentsOf: ",\"tree\":".utf8)
     encodeRootIterative(
       in: tree,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
-      encoder: encoder,
       into: &out
     )
-    out += "}"
-    return out
+    out.append(0x7D)  // }
+    return String(decoding: out, as: UTF8.self)
   }
 
-  /// Encodes a minimal `SemanticTreeDiff` as deterministic RFC 8259 JSON for live streaming.
-  public static func encodeDiff(
-    _ diff: SemanticTreeDiff,
-    includeProvenance: Bool = true,
-    includeBounds: Bool = true
-  ) -> String {
-    let encoder = makeStringEncoder()
-    var out = ""
-    out.reserveCapacity(128 + (diff.added.count + diff.updated.count) * 96)
-    out += "{\"rootChanged\":\(diff.rootChanged ? "true" : "false")"
-    out += ",\"newRootID\":\(diff.newRootID.rawValue)"
-    out += ",\"focusChanged\":\(diff.focusChanged ? "true" : "false")"
-    out += ",\"newFocusedID\":"
-    out += diff.newFocusedID.map { "\($0.rawValue)" } ?? "null"
-    out += ",\"added\":["
-    appendFlatNodes(
-      diff.added,
-      focusedID: diff.newFocusedID,
-      includeProvenance: includeProvenance,
-      includeBounds: includeBounds,
-      encoder: encoder,
-      into: &out
-    )
-    out += "],\"updated\":["
-    appendFlatNodes(
-      diff.updated,
-      focusedID: diff.newFocusedID,
-      includeProvenance: includeProvenance,
-      includeBounds: includeBounds,
-      encoder: encoder,
-      into: &out
-    )
-    out += "],\"removed\":["
-    for (idx, id) in diff.removed.enumerated() {
-      if idx > 0 { out += "," }
-      out += "\(id.rawValue)"
-    }
-    out += "]}"
-    return out
-  }
-
-  /// Escapes `text` as a double-quoted RFC 8259 JSON string literal via `JSONEncoder`.
+  /// Escapes `text` as a double-quoted RFC 8259 JSON string literal.
   package static func escapeString(_ text: String) -> String {
-    escapeString(text, using: makeStringEncoder())
+    var out: [UInt8] = []
+    out.reserveCapacity(text.utf8.count + 2)
+    appendEscapedString(text, to: &out)
+    return String(decoding: out, as: UTF8.self)
   }
 
   /// Formats a finite `Float` deterministically to at most 3 fractional digits without `-0` or NaN.
   package static func formatFloat(_ value: Float) -> String {
-    guard value.isFinite else { return "0" }
-    let scaled = (Double(value) * 1_000.0).rounded()
-    if scaled == 0.0 { return "0" }
-    let limit = Double(Int64.max / 2)
-    if !scaled.isFinite || abs(scaled) >= limit {
-      return "\(value)"
-    }
-    let total = Int64(scaled)
-    let sign = total < 0 ? "-" : ""
-    let magnitude = total.magnitude
-    let whole = magnitude / 1_000
-    var frac = magnitude % 1_000
-    if frac == 0 {
-      return "\(sign)\(whole)"
-    }
-    var width = 3
-    while frac % 10 == 0 && width > 1 {
-      frac /= 10
-      width -= 1
-    }
-    var fracStr = String(frac)
-    while fracStr.count < width {
-      fracStr = "0" + fracStr
-    }
-    return "\(sign)\(whole).\(fracStr)"
+    var out: [UInt8] = []
+    out.reserveCapacity(16)
+    appendFloat(value, to: &out)
+    return String(decoding: out, as: UTF8.self)
   }
 
   private struct EncodeFrame {
@@ -120,41 +56,26 @@ public enum SemanticTreeJSON {
     var emittedChildCount: Int
   }
 
-  private static func makeStringEncoder() -> JSONEncoder {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.withoutEscapingSlashes]
-    return encoder
-  }
-
-  private static func escapeString(_ text: String, using encoder: JSONEncoder) -> String {
-    guard let data = try? encoder.encode(text) else {
-      return "\"\""
-    }
-    return String(decoding: data, as: UTF8.self)
-  }
-
   private static func encodeRootIterative(
     in tree: SemanticTree,
     includeProvenance: Bool,
     includeBounds: Bool,
-    encoder: JSONEncoder,
-    into out: inout String
+    into out: inout [UInt8]
   ) {
     guard let rootNode = tree.nodes[tree.rootID] else {
-      out += "null"
+      out.append(contentsOf: "null".utf8)
       return
     }
     var visited: Set<SemanticNodeID> = [tree.rootID]
     var stack: [EncodeFrame] = [
       EncodeFrame(node: rootNode, nextChildIndex: 0, emittedChildCount: 0)
     ]
-    out += "{"
+    out.append(0x7B)  // {
     appendNodeFields(
       rootNode,
       focusedID: tree.focusedID,
       includeProvenance: includeProvenance,
       includeBounds: includeBounds,
-      encoder: encoder,
       into: &out
     )
 
@@ -167,54 +88,26 @@ public enum SemanticTreeJSON {
         guard let childNode = tree.nodes[childID], visited.insert(childID).inserted else {
           continue
         }
-        out += stack[topIdx].emittedChildCount == 0 ? ",\"children\":[" : ","
+        if stack[topIdx].emittedChildCount == 0 {
+          out.append(contentsOf: ",\"children\":[".utf8)
+        } else {
+          out.append(0x2C)  // ,
+        }
         stack[topIdx].emittedChildCount += 1
-        out += "{"
+        out.append(0x7B)  // {
         appendNodeFields(
           childNode,
           focusedID: tree.focusedID,
           includeProvenance: includeProvenance,
           includeBounds: includeBounds,
-          encoder: encoder,
           into: &out
         )
         stack.append(EncodeFrame(node: childNode, nextChildIndex: 0, emittedChildCount: 0))
       } else {
         let finished = stack.removeLast()
-        if finished.emittedChildCount > 0 { out += "]" }
-        out += "}"
+        if finished.emittedChildCount > 0 { out.append(0x5D) }  // ]
+        out.append(0x7D)  // }
       }
-    }
-  }
-
-  private static func appendFlatNodes(
-    _ nodes: [SemanticNode],
-    focusedID: SemanticNodeID?,
-    includeProvenance: Bool,
-    includeBounds: Bool,
-    encoder: JSONEncoder,
-    into out: inout String
-  ) {
-    for (idx, node) in nodes.enumerated() {
-      if idx > 0 { out += "," }
-      out += "{"
-      appendNodeFields(
-        node,
-        focusedID: focusedID,
-        includeProvenance: includeProvenance,
-        includeBounds: includeBounds,
-        encoder: encoder,
-        into: &out
-      )
-      if !node.children.isEmpty {
-        out += ",\"childIDs\":["
-        for (childIdx, childID) in node.children.enumerated() {
-          if childIdx > 0 { out += "," }
-          out += "\(childID.rawValue)"
-        }
-        out += "]"
-      }
-      out += "}"
     }
   }
 
@@ -223,34 +116,49 @@ public enum SemanticTreeJSON {
     focusedID: SemanticNodeID?,
     includeProvenance: Bool,
     includeBounds: Bool,
-    encoder: JSONEncoder,
-    into out: inout String
+    into out: inout [UInt8]
   ) {
-    out += "\"id\":\(node.id.rawValue)"
-    out += ",\"role\":\(escapeString(node.role.jsonName, using: encoder))"
-    if let key = node.key { out += ",\"key\":\(escapeString(key, using: encoder))" }
-    if let label = node.label { out += ",\"label\":\(escapeString(label, using: encoder))" }
-    if let value = node.value { out += ",\"value\":\(escapeString(value, using: encoder))" }
+    out.append(contentsOf: "\"id\":".utf8)
+    appendUInt64(node.id.rawValue, to: &out)
+    out.append(contentsOf: ",\"role\":".utf8)
+    appendEscapedString(node.role.jsonName, to: &out)
+    if let key = node.key {
+      out.append(contentsOf: ",\"key\":".utf8)
+      appendEscapedString(key, to: &out)
+    }
+    if let label = node.label {
+      out.append(contentsOf: ",\"label\":".utf8)
+      appendEscapedString(label, to: &out)
+    }
+    if let value = node.value {
+      out.append(contentsOf: ",\"value\":".utf8)
+      appendEscapedString(value, to: &out)
+    }
     if let description = node.description {
-      out += ",\"description\":\(escapeString(description, using: encoder))"
+      out.append(contentsOf: ",\"description\":".utf8)
+      appendEscapedString(description, to: &out)
     }
     if includeBounds { appendBounds(node.bounds, into: &out) }
-    appendStatesAndActions(node, focusedID: focusedID, encoder: encoder, into: &out)
-    appendMetadata(node, includeProvenance: includeProvenance, encoder: encoder, into: &out)
+    appendStatesAndActions(node, focusedID: focusedID, into: &out)
+    appendMetadata(node, includeProvenance: includeProvenance, into: &out)
   }
 
-  private static func appendBounds(_ bounds: LayoutRect, into out: inout String) {
-    out += ",\"bounds\":{\"x\":\(formatFloat(bounds.x))"
-    out += ",\"y\":\(formatFloat(bounds.y))"
-    out += ",\"width\":\(formatFloat(bounds.width))"
-    out += ",\"height\":\(formatFloat(bounds.height))}"
+  private static func appendBounds(_ bounds: LayoutRect, into out: inout [UInt8]) {
+    out.append(contentsOf: ",\"bounds\":{\"x\":".utf8)
+    appendFloat(bounds.x, to: &out)
+    out.append(contentsOf: ",\"y\":".utf8)
+    appendFloat(bounds.y, to: &out)
+    out.append(contentsOf: ",\"width\":".utf8)
+    appendFloat(bounds.width, to: &out)
+    out.append(contentsOf: ",\"height\":".utf8)
+    appendFloat(bounds.height, to: &out)
+    out.append(0x7D)  // }
   }
 
   private static func appendStatesAndActions(
     _ node: SemanticNode,
     focusedID: SemanticNodeID?,
-    encoder: JSONEncoder,
-    into out: inout String
+    into out: inout [UInt8]
   ) {
     let effectiveStates =
       focusedID == node.id
@@ -258,40 +166,158 @@ public enum SemanticTreeJSON {
       : node.states.subtracting(.focused)
     let stateLabels = effectiveStates.labels
     if !stateLabels.isEmpty {
-      out += ",\"states\":["
+      out.append(contentsOf: ",\"states\":[".utf8)
       for (idx, stateName) in stateLabels.enumerated() {
-        if idx > 0 { out += "," }
-        out += escapeString(stateName, using: encoder)
+        if idx > 0 { out.append(0x2C) }
+        appendEscapedString(stateName, to: &out)
       }
-      out += "]"
+      out.append(0x5D)  // ]
     }
     if !node.supportedActions.isEmpty {
-      out += ",\"actions\":["
+      out.append(contentsOf: ",\"actions\":[".utf8)
       for (idx, action) in node.supportedActions.enumerated() {
-        if idx > 0 { out += "," }
-        out += escapeString(action.jsonName, using: encoder)
+        if idx > 0 { out.append(0x2C) }
+        appendEscapedString(action.jsonName, to: &out)
       }
-      out += "]"
+      out.append(0x5D)  // ]
     }
   }
 
   private static func appendMetadata(
     _ node: SemanticNode,
     includeProvenance: Bool,
-    encoder: JSONEncoder,
-    into out: inout String
+    into out: inout [UInt8]
   ) {
     if node.liveRegion != .off {
-      out += ",\"liveRegion\":\(escapeString(node.liveRegion.jsonName, using: encoder))"
+      out.append(contentsOf: ",\"liveRegion\":".utf8)
+      appendEscapedString(node.liveRegion.jsonName, to: &out)
     }
-    if let setIndex = node.setIndex { out += ",\"setIndex\":\(setIndex)" }
-    if let setSize = node.setSize { out += ",\"setSize\":\(setSize)" }
+    if let setIndex = node.setIndex {
+      out.append(contentsOf: ",\"setIndex\":".utf8)
+      appendInt(setIndex, to: &out)
+    }
+    if let setSize = node.setSize {
+      out.append(contentsOf: ",\"setSize\":".utf8)
+      appendInt(setSize, to: &out)
+    }
     if let selection = node.textSelection {
-      out += ",\"textSelection\":{\"start\":\(selection.lowerBound),"
-      out += "\"end\":\(selection.upperBound)}"
+      out.append(contentsOf: ",\"textSelection\":{\"start\":".utf8)
+      appendInt(selection.lowerBound, to: &out)
+      out.append(contentsOf: ",\"end\":".utf8)
+      appendInt(selection.upperBound, to: &out)
+      out.append(0x7D)  // }
     }
     if includeProvenance {
-      out += ",\"provenance\":\(escapeString(node.provenance.description, using: encoder))"
+      out.append(contentsOf: ",\"provenance\":".utf8)
+      appendEscapedString(node.provenance.description, to: &out)
     }
+  }
+
+  private static func appendEscapedString(_ text: String, to out: inout [UInt8]) {
+    out.append(0x22)  // "
+    for byte in text.utf8 {
+      switch byte {
+      case 0x22:  // "
+        out.append(0x5C)
+        out.append(0x22)
+      case 0x5C:  // \
+        out.append(0x5C)
+        out.append(0x5C)
+      case 0x08:  // \b
+        out.append(0x5C)
+        out.append(0x62)
+      case 0x0C:  // \f
+        out.append(0x5C)
+        out.append(0x66)
+      case 0x0A:  // \n
+        out.append(0x5C)
+        out.append(0x6E)
+      case 0x0D:  // \r
+        out.append(0x5C)
+        out.append(0x72)
+      case 0x09:  // \t
+        out.append(0x5C)
+        out.append(0x74)
+      case 0x00..<0x20:
+        out.append(0x5C)
+        out.append(0x75)
+        out.append(0x30)
+        out.append(0x30)
+        out.append(hexDigit(byte >> 4))
+        out.append(hexDigit(byte & 0x0F))
+      default:
+        out.append(byte)
+      }
+    }
+    out.append(0x22)  // "
+  }
+
+  @inline(__always)
+  private static func hexDigit(_ nibble: UInt8) -> UInt8 {
+    nibble < 10 ? (0x30 &+ nibble) : (0x61 &+ (nibble &- 10))
+  }
+
+  private static func appendUInt64(_ value: UInt64, to out: inout [UInt8]) {
+    if value == 0 {
+      out.append(0x30)
+      return
+    }
+    var digits = InlineArray<20, UInt8>(repeating: 0)
+    var count = 0
+    var remaining = value
+    while remaining > 0 {
+      digits[count] = 0x30 &+ UInt8(remaining % 10)
+      remaining /= 10
+      count += 1
+    }
+    var idx = count
+    while idx > 0 {
+      idx -= 1
+      out.append(digits[idx])
+    }
+  }
+
+  private static func appendInt(_ value: Int, to out: inout [UInt8]) {
+    if value < 0 {
+      out.append(0x2D)
+      appendUInt64(UInt64(value.magnitude), to: &out)
+    } else {
+      appendUInt64(UInt64(value), to: &out)
+    }
+  }
+
+  private static func appendFloat(_ value: Float, to out: inout [UInt8]) {
+    guard value.isFinite else {
+      out.append(0x30)
+      return
+    }
+    let scaled = (Double(value) * 1_000.0).rounded()
+    if scaled == 0.0 {
+      out.append(0x30)
+      return
+    }
+    let limit = Double(Int64.max / 2)
+    if !scaled.isFinite || abs(scaled) >= limit {
+      out.append(contentsOf: "\(value)".utf8)
+      return
+    }
+    let total = Int64(scaled)
+    if total < 0 {
+      out.append(0x2D)
+    }
+    let magnitude = total.magnitude
+    let whole = magnitude / 1_000
+    var frac = magnitude % 1_000
+    appendUInt64(whole, to: &out)
+    guard frac != 0 else { return }
+    out.append(0x2E)
+    var width = 3
+    while frac % 10 == 0 && width > 1 {
+      frac /= 10
+      width -= 1
+    }
+    if width == 3 && frac < 100 { out.append(0x30) }
+    if width >= 2 && frac < 10 { out.append(0x30) }
+    appendUInt64(frac, to: &out)
   }
 }

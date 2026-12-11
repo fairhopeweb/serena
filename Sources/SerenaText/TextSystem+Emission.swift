@@ -247,7 +247,7 @@ extension TextSystem {
   private mutating func prepareOutlinesForLayout(
     _ layout: TextLayout,
     style: TextStyle,
-    defaultFace: any FontFace
+    defaultFace: SFNTFontFace
   ) {
     let generationStart = outlineStoreGeneration
     var allowReset = true
@@ -270,7 +270,7 @@ extension TextSystem {
   }
 
   private func emitColorGlyphIfPresent(
-    face: any FontFace,
+    face: SFNTFontFace,
     glyph: PositionedGlyph,
     penX: Float,
     baselineY: Float,
@@ -300,7 +300,7 @@ extension TextSystem {
   }
 
   private func makeColorGlyphPlacement(
-    face: any FontFace,
+    face: SFNTFontFace,
     glyph: PositionedGlyph,
     penX: Float,
     baselineY: Float,
@@ -332,8 +332,8 @@ extension TextSystem {
   private mutating func resolveGlyphFace(
     glyph: PositionedGlyph,
     style: TextStyle,
-    defaultFace: any FontFace
-  ) -> any FontFace {
+    defaultFace: SFNTFontFace
+  ) -> SFNTFontFace {
     if glyph.faceID != 0, let exact = fontFace(forID: glyph.faceID) {
       return exact
     }
@@ -367,7 +367,7 @@ extension TextSystem {
   }
 
   private mutating func ensureCompiledOutline(
-    face: any FontFace,
+    face: SFNTFontFace,
     glyphID: UInt32,
     skew: Float,
     allowReset: Bool
@@ -399,7 +399,7 @@ extension TextSystem {
   }
 
   private mutating func emitGlyphInstance(
-    face: any FontFace,
+    face: SFNTFontFace,
     glyph: PositionedGlyph,
     record: CachedOutlineRecord,
     penX: Float,
@@ -505,7 +505,7 @@ extension TextSystem {
 
   private func appendDecorations(
     for glyph: PositionedGlyph,
-    face: any FontFace,
+    face: SFNTFontFace,
     penX: Float,
     baselineY: Float,
     deviceScale z: Float,

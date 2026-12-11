@@ -83,9 +83,9 @@ VStack(alignment: .leading, spacing: 6) {
 .shimmerEffect(color: .white, speed: 0.8, intensity: 0.35)
 ```
 
-## Mermaid diagrams and native media
+## Mermaid diagrams
 
-- **`SerenaMermaid` (``MermaidDiagramView`` and ``MermaidParser``)**: Parses and renders 10 Mermaid diagram types (flowcharts, sequence, state, class, ER, Gantt, pie, timeline, journey, and mindmap) incrementally during LLM streaming using theme-derived OKLab palettes. Fenced ` ```mermaid ` blocks inside ``MarkdownView`` render automatically.
+- **`SerenaMermaid` (`MermaidDiagramView` and `MermaidParser`, opt-in library)**: Parses and renders 10 Mermaid diagram types (flowcharts, sequence, state, class, ER, Gantt, pie, timeline, journey, and mindmap) incrementally during LLM streaming using theme-derived OKLab palettes. Plug `MermaidDiagramView` into `SerenaMarkdown`'s `MarkdownView` via its `codeBlockRenderer` hook or `.markdownCodeBlockRenderer(...)` modifier.
 
 ```swift
 MermaidDiagramView(

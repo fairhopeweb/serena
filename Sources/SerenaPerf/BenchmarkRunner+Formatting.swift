@@ -89,7 +89,7 @@ extension BenchmarkRunner {
     return "\(sign)\(whole).\(paddedFraction)"
   }
 
-  internal static func encodePrettyJSON<T: Encodable>(_ value: T) -> String {
+  package static func encodePrettyJSON<T: Encodable>(_ value: T) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     guard let data = try? encoder.encode(value) else {
@@ -98,7 +98,7 @@ extension BenchmarkRunner {
     return String(decoding: data, as: UTF8.self)
   }
 
-  internal static func roundJSONNumber(_ value: Double, places: Int) -> Double {
+  package static func roundJSONNumber(_ value: Double, places: Int) -> Double {
     guard value.isFinite else {
       return 0.0
     }
@@ -124,7 +124,7 @@ extension BenchmarkRunner {
     return result
   }
 
-  internal static func formatTableMetric(_ value: Double, places: Int) -> String {
+  package static func formatTableMetric(_ value: Double, places: Int) -> String {
     if value.isNaN {
       return "NaN"
     }
@@ -134,7 +134,7 @@ extension BenchmarkRunner {
     return formatDecimal(value, places: places)
   }
 
-  internal static func sanitizeTableCell(_ text: String) -> String {
+  package static func sanitizeTableCell(_ text: String) -> String {
     var out = ""
     out.reserveCapacity(text.utf8.count)
     for scalar in text.unicodeScalars {
@@ -178,7 +178,7 @@ extension BenchmarkRunner {
     ]
   }
 
-  internal static func columnWidths(headers: [String], rows: [[String]]) -> [Int] {
+  package static func columnWidths(headers: [String], rows: [[String]]) -> [Int] {
     var widths = headers.map(\.count)
     for row in rows {
       for (index, cell) in row.enumerated() where index < widths.count {
@@ -188,7 +188,7 @@ extension BenchmarkRunner {
     return widths
   }
 
-  internal static func formatRow(
+  package static func formatRow(
     _ cells: [String],
     widths: [Int],
     rightAligned: [Bool]
@@ -207,7 +207,7 @@ extension BenchmarkRunner {
     return "| " + parts.joined(separator: " | ") + " |"
   }
 
-  internal static func formatSeparator(widths: [Int], rightAligned: [Bool]) -> String {
+  package static func formatSeparator(widths: [Int], rightAligned: [Bool]) -> String {
     var parts: [String] = []
     parts.reserveCapacity(widths.count)
     for (index, width) in widths.enumerated() {

@@ -46,7 +46,7 @@ extension String {
   }
 }
 
-/// Canonical URL allowlist validator shared across `SerenaUI`, `SerenaKit`, and `SerenaEdit`.
+/// Canonical URL allowlist validator shared across `SerenaUI`, `SerenaMarkdown`, and `SerenaEdit`.
 public enum SerenaURLSanitizer {
   /// Validates and trims `raw`, permitting `https://`, `http://`, `mailto:`, optional `tel:`,
   /// and safe single-slash, relative, or fragment paths while rejecting dangerous schemes

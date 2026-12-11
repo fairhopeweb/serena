@@ -137,7 +137,6 @@ public struct TextSystem: ~Copyable, Sendable {
   public var outlineStore: WindfoilOutlineStore
   public var packedOutlineStore: WindfoilPackedStore
   public let cacheBudget: TextCacheBudget
-  public let useBundledFonts: Bool
   public private(set) var shaperBackend: any TextShaperBackend
   public internal(set) var registryGeneration: UInt64 = 0
   public internal(set) var outlineStoreGeneration: UInt64 = 0
@@ -182,11 +181,11 @@ public struct TextSystem: ~Copyable, Sendable {
     let variationCoords: [FontVariationCoord]
   }
 
-  internal var fonts: [any FontFace]
+  internal var fonts: [SFNTFontFace]
   internal let userFontStartIndex: Int
   internal var hasVariableFonts = false
-  internal var fallbackFonts: [any FontFace] = []
-  internal var facesByID: [UInt64: any FontFace] = [:]
+  internal var fallbackFonts: [SFNTFontFace] = []
+  internal var facesByID: [UInt64: SFNTFontFace] = [:]
   internal var registeredFaceIDs: Set<UInt64> = []
   internal var resolvedFamilyAliases: [String: [UInt64]] = [:]
   internal var pendingRequestKeys: Set<NormalizedSystemFontKey> = []
@@ -196,8 +195,8 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var inFlightScriptKeys: Set<InFlightScriptKey> = []
   internal var resolvedFamilyRequestKeys: Set<NormalizedSystemFontKey> = []
   internal var failedRequestKeys: Set<NormalizedSystemFontKey> = []
-  internal var resolvedFontsCache = LRUCache<FontResolveKey, any FontFace>()
-  internal var transientFacesCache = LRUCache<UInt64, any FontFace>()
+  internal var resolvedFontsCache = LRUCache<FontResolveKey, SFNTFontFace>()
+  internal var transientFacesCache = LRUCache<UInt64, SFNTFontFace>()
   private var shapeCache = LRUCache<ShapeCacheKey, ShapedParagraph>()
   private var layoutCache = LRUCache<WrapCacheKey, TextLayout>()
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
@@ -205,14 +204,28 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var resolvedFontCacheCount: Int { resolvedFontsCache.count }
   internal var compiledOutlineCount: Int { compiledOutlines.count }
 
-  /// Returns `HarfBuzzShaperBackend` when `libharfbuzz` is available on the host, or
-  /// `PureSwiftShaperBackend` otherwise.
+  /// Returns `PureSwiftShaperBackend` deterministically on all platforms unless explicitly
+  /// opted into HarfBuzz via `SERENA_SHAPER=harfbuzz`.
   public static func defaultShaperBackend() -> any TextShaperBackend {
-    HarfBuzzDynamicLoader.shared.isAvailable ? HarfBuzzShaperBackend() : PureSwiftShaperBackend()
+    defaultShaperBackend(
+      environmentShaper: SerenaConfiguration.environmentVariable("SERENA_SHAPER")
+    )
+  }
+
+  internal static func defaultShaperBackend(
+    environmentShaper: String?
+  ) -> any TextShaperBackend {
+    if let raw = environmentShaper {
+      let trimmed =
+        raw.drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace).reversed()
+      if String(trimmed).lowercased() == "harfbuzz" {
+        return HarfBuzzShaperBackend()
+      }
+    }
+    return PureSwiftShaperBackend()
   }
 
   public init(
-    useBundledFonts: Bool = true,
     cacheBudget: TextCacheBudget = TextCacheBudget(),
     atlasPageSize: Int = R8GlyphAtlas.defaultPageSize,
     atlasByteBudget: Int = R8GlyphAtlas.defaultByteBudget,
@@ -222,7 +235,6 @@ public struct TextSystem: ~Copyable, Sendable {
     preferredLocale: String? = nil,
     fontSmoothingMode: FontSmoothingMode = .platformDefault
   ) {
-    self.useBundledFonts = useBundledFonts
     self.cacheBudget = cacheBudget
     self.shaperBackend = shaperBackend
     self.fontResolutionPolicy = fontResolutionPolicy
@@ -238,15 +250,7 @@ public struct TextSystem: ~Copyable, Sendable {
     self.outlineStore = WindfoilOutlineStore()
     self.packedOutlineStore = WindfoilPackedStore()
 
-    var initialFonts: [any FontFace] = [
-      EmbeddedVectorFont.sansRegular,
-      EmbeddedVectorFont.sansBold,
-      EmbeddedVectorFont.monoRegular,
-      EmbeddedVectorFont.monoBold,
-    ]
-    if useBundledFonts {
-      initialFonts.append(contentsOf: BundledFonts.allFaces)
-    }
+    let initialFonts = BundledFonts.allFaces
     self.fonts = initialFonts
     self.userFontStartIndex = initialFonts.count
     for face in initialFonts {
@@ -255,13 +259,13 @@ public struct TextSystem: ~Copyable, Sendable {
     }
   }
 
-  /// Registers an additional font face (such as an `SFNTFontFace` parsed from `.ttf` bytes) and
-  /// invalidates cached shapes and layouts so subsequent queries resolve the new face cleanly.
-  public mutating func registerFont(_ face: any FontFace) {
+  /// Registers an additional `SFNTFontFace` and invalidates cached shapes and layouts so
+  /// subsequent queries resolve the new face cleanly.
+  public mutating func registerFont(_ face: SFNTFontFace) {
     fonts.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
-    if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
+    if !face.variationAxes.isEmpty {
       hasVariableFonts = true
     }
     resolvedFamilyRequestKeys.removeAll(keepingCapacity: true)
@@ -271,11 +275,11 @@ public struct TextSystem: ~Copyable, Sendable {
 
   /// Registers a high-priority fallback font face consulted per cluster whenever the primary face
   /// returns `.notdef` (glyph ID `0`) for a non-whitespace scalar.
-  public mutating func registerFallbackFont(_ face: any FontFace) {
+  public mutating func registerFallbackFont(_ face: SFNTFontFace) {
     fallbackFonts.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
-    if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
+    if !face.variationAxes.isEmpty {
       hasVariableFonts = true
     }
     registryGeneration &+= 1
@@ -289,18 +293,17 @@ public struct TextSystem: ~Copyable, Sendable {
     invalidateTextCaches()
   }
 
-  /// Looks up any registered primary, bundled, embedded, or fallback `FontFace` by its `faceID`.
-  public func fontFace(forID faceID: UInt64) -> (any FontFace)? {
+  /// Looks up any registered primary, bundled, or fallback `SFNTFontFace` by its `faceID`.
+  public func fontFace(forID faceID: UInt64) -> SFNTFontFace? {
     facesByID[faceID]
   }
 
   /// Resolves the best matching registered font face for `style` (newer registrations win ties).
-  public func resolveFont(for style: TextStyle) -> any FontFace {
+  public func resolveFont(for style: TextStyle) -> SFNTFontFace {
     Self.resolveFont(
       for: style,
       fonts: fonts,
       userFontStartIndex: userFontStartIndex,
-      useBundledFonts: useBundledFonts,
       resolvedAliases: resolvedFamilyAliases
     )
   }
@@ -414,7 +417,7 @@ extension TextSystem {
     text: String,
     spans: [TextSpan],
     style: TextStyle,
-    face: any FontFace
+    face: SFNTFontFace
   ) -> (shaped: ShapedParagraph, key: ShapeCacheKey) {
     if let existing = shapeCache.get(key) {
       stats.shapeHits += 1
@@ -426,17 +429,16 @@ extension TextSystem {
     let snapshotFallbacks = fallbackFonts
     let snapshotAliases = resolvedFamilyAliases
     let userStart = userFontStartIndex
-    let bundled = useBundledFonts
     let fallbackCtx = MissingScalarContext(
       policy: fontResolutionPolicy,
       catalog: systemFontCatalog,
       locale: preferredLocale,
       knownFailed: failedRequestKeys
     )
-    var instantiatedFaces: [any FontFace] = []
+    var instantiatedFaces: [SFNTFontFace] = []
     var outcome = MissingScalarOutcome()
 
-    let missingHandler: ((Unicode.Scalar, FontWeight) -> (any FontFace)?)? =
+    let missingHandler: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? =
       fallbackCtx.policy == .bundledOnly
       ? nil
       : { scalar, weight in
@@ -456,7 +458,6 @@ extension TextSystem {
           for: spanStyle,
           fonts: snapshotFonts,
           userFontStartIndex: userStart,
-          useBundledFonts: bundled,
           resolvedAliases: snapshotAliases
         )
         instantiatedFaces.append(resolved)
@@ -468,8 +469,7 @@ extension TextSystem {
           primary: runFace,
           fallbackFonts: snapshotFallbacks,
           fonts: snapshotFonts,
-          userFontStartIndex: userStart,
-          useBundledFonts: bundled
+          userFontStartIndex: userStart
         )
       },
       onMissingScalar: missingHandler,

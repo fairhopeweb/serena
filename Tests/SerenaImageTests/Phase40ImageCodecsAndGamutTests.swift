@@ -149,34 +149,6 @@ struct Phase40ImageCodecsAndGamutTests {
     #expect(custom.frames[2].image.pixel(x: 2, y: 0) == RGBA8Pixel(r: 0, g: 0, b: 255, a: 255))
   }
 
-  // MARK: - Animated PNG (APNG)
-
-  @Test("APNGDecoder decodes real ffmpeg APNG, OVER/SOURCE compositing, disposal, and static PNG")
-  func animatedPNGDecoding() throws {
-    let real = try ImageDecoder.decodeAnimated(Phase40TestFixtures.ffmpegAnimatedAPNG)
-    #expect(real.width == 4 && real.height == 4)
-    #expect(real.frames.count == 2)
-    #expect(real.loopCount == 0)
-    #expect(real.frames[0].durationMs == 100)
-    #expect(real.frames[0].image.pixel(x: 0, y: 0) == RGBA8Pixel(r: 220, g: 30, b: 40, a: 255))
-    #expect(real.frames[1].image.pixel(x: 0, y: 0) == RGBA8Pixel(r: 30, g: 180, b: 60, a: 255))
-
-    let staticFB = RGBA8Framebuffer(
-      width: 3, height: 2, clear: RGBA8Pixel(r: 10, g: 20, b: 30, a: 255)
-    )
-    let staticAnim = try APNGDecoder.decodeAnimated(PNGCodec.encode(staticFB))
-    #expect(staticAnim.frames.count == 1 && staticAnim.frames[0].image == staticFB)
-
-    let custom = try APNGDecoder.decodeAnimated(Phase40TestBuilders.makeMultiFrameAPNG())
-    #expect(custom.frames.count == 3 && custom.loopCount == 2)
-    #expect(custom.frames[0].image.pixel(x: 1, y: 1) == RGBA8Pixel(r: 200, g: 0, b: 0, a: 255))
-    let blended = custom.frames[1].image.pixel(x: 1, y: 1)
-    #expect(blended.r >= 95 && blended.r <= 105 && blended.g >= 95 && blended.g <= 105)
-    #expect(blended.a == 255)
-    #expect(custom.frames[2].image.pixel(x: 1, y: 1) == RGBA8Pixel(r: 200, g: 0, b: 0, a: 255))
-    #expect(custom.frames[2].image.pixel(x: 0, y: 0) == RGBA8Pixel(r: 0, g: 0, b: 255, a: 255))
-  }
-
   // MARK: - ICC Profile Parsing & Display P3 / BT.2020 Gamut Conversion
 
   @Test("ColorGamutConverter maps Display P3 and BT.2020 accurately and preserves extended EDR")
@@ -267,7 +239,6 @@ struct Phase40ImageCodecsAndGamutTests {
       Phase40TestFixtures.progressive10ScanJPEG,
       Phase40TestFixtures.vp8QuadrantsWebP,
       Phase40TestFixtures.ffmpegAnimatedGIF,
-      Phase40TestFixtures.ffmpegAnimatedAPNG,
       Phase40TestBuilders.makeDisplayP3ICCProfile(),
     ]
     for fixture in fixtures {
@@ -291,52 +262,13 @@ struct Phase40ImageCodecsAndGamutTests {
       _ = try? JPEGDecoder.decode([0xFF, 0xD8, 0xFF, 0xC2] + noise)
       _ = try? WebPDecoder.decode(Array("RIFF\u{48}\u{00}\u{00}\u{00}WEBPVP8 ".utf8) + noise)
       _ = try? GIFDecoder.decodeAnimated(Array("GIF89a".utf8) + noise)
-      _ = try? APNGDecoder.decodeAnimated(PNGCodec.signature + noise)
       _ = try? ICCProfileParser.parseICC(noise + noise + noise)
-    }
-
-    var badAPNG = PNGCodec.signature
-    badAPNG.append(
-      contentsOf: Phase40TestBuilders.makePNGChunk("IHDR", [0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0])
-    )
-    badAPNG.append(
-      contentsOf: Phase40TestBuilders.makePNGChunk("acTL", [0x00, 0x0F, 0x00, 0x00, 0, 0, 0, 0])
-    )
-    badAPNG.append(contentsOf: Phase40TestBuilders.makePNGChunk("IEND", []))
-    #expect(throws: ImageError.self) {
-      _ = try APNGDecoder.decodeAnimated(badAPNG)
     }
   }
 }
 
 extension Phase40ImageCodecsAndGamutTests {
   // MARK: - Independent Review Blocker Regressions
-
-  @Test("Blocker 1: APNGDecoder rejects acTL before IHDR and truncated streams missing IEND")
-  func apngRejectsMisplacedACTLAndMissingIEND() {
-    // acTL (1024 frames) before a 1000x1000 IHDR would bypass maxTotalPixels if IHDR weren't first.
-    var actlFirst = PNGCodec.signature
-    var actlData: [UInt8] = []
-    Phase40TestBuilders.appendUInt32BE(1_024, to: &actlData)
-    Phase40TestBuilders.appendUInt32BE(0, to: &actlData)
-    actlFirst.append(contentsOf: Phase40TestBuilders.makePNGChunk("acTL", actlData))
-    var bigIHDR: [UInt8] = []
-    Phase40TestBuilders.appendUInt32BE(1_000, to: &bigIHDR)
-    Phase40TestBuilders.appendUInt32BE(1_000, to: &bigIHDR)
-    bigIHDR.append(contentsOf: [8, 6, 0, 0, 0])
-    actlFirst.append(contentsOf: Phase40TestBuilders.makePNGChunk("IHDR", bigIHDR))
-    actlFirst.append(contentsOf: Phase40TestBuilders.makePNGChunk("IEND", []))
-    #expect(throws: ImageError.self) {
-      _ = try APNGDecoder.decodeAnimated(actlFirst)
-    }
-
-    // Valid APNG truncated right before its IEND chunk (12 bytes) must be rejected.
-    let validAPNG = Phase40TestBuilders.makeMultiFrameAPNG()
-    let missingIEND = Array(validAPNG.dropLast(12))
-    #expect(throws: ImageError.self) {
-      _ = try APNGDecoder.decodeAnimated(missingIEND)
-    }
-  }
 
   @Test("Blocker 2: GIFDecoder caps oversized frame descriptors and rejects minCodeSize == 1")
   func gifRejectsOversizedFrameDescriptorsAndMinCodeSize1() {
