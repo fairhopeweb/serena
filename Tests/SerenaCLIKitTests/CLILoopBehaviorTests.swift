@@ -276,68 +276,91 @@ extension CLILoopBehaviorTests {
     return client
   }
 
+  private struct BackoffProbe: Sendable {
+    enum Event: Sendable, Equatable {
+      case started(Duration)
+      case interrupted
+    }
+
+    let events = AsyncStream<Event>.makeStream()
+
+    func sleep(for delay: Duration) async {
+      // The stream never yields: only cancellation can wake this flight.
+      let gate = AsyncStream<Void>.makeStream()
+      defer { gate.continuation.finish() }
+      events.continuation.yield(.started(delay))
+      for await _ in gate.stream {}
+      if Task.isCancelled { events.continuation.yield(.interrupted) }
+    }
+  }
+
+  private static func joinBackoff(
+    on transport: isolated ReconnectingMCPInspectorTransport
+  ) -> Task<JSONValue, any Error> {
+    // Run on the transport actor through waiter registration, up to the first suspension.
+    Task.immediate { try await transport.call(method: "ping", params: nil) }
+  }
+
   @Test(
     "Closing interrupts shared retry sleep after connector and RPC failures",
-    arguments: [false, true])
+    .timeLimit(.minutes(1)), arguments: [false, true])
   func closeDuringBackoff(failedRPC: Bool) async throws {
     let client = failedRPC ? try await Self.disconnectedClient() : nil
     let connects = Mutex(0)
+    let probe = BackoffProbe()
+    var events = probe.events.stream.makeAsyncIterator()
     let transport = ReconnectingMCPInspectorTransport(
       connector: {
         connects.withLock { $0 += 1 }
         guard let client else { throw InspectorClientError.connectionClosed }
         return client
       },
-      maxReconnectAttempts: 3, initialBackoff: .seconds(5)
+      maxReconnectAttempts: 3, initialBackoff: .seconds(5), sleep: probe.sleep
     )
     let first = Task { try await transport.call(method: "ping", params: nil) }
     defer { first.cancel() }
-    let deadline = ContinuousClock.now + .seconds(2)
-    while ContinuousClock.now < deadline {
-      if case .backoff = await transport.state { break }
-      try await Task.sleep(for: .milliseconds(5))
-    }
-    guard case .backoff = await transport.state else {
+    try #require(await events.next() == .started(.seconds(5)))
+    let state = await transport.state
+    guard case .backoff = state else {
       Issue.record("Expected backoff after failure")
       await transport.close()
       return
     }
-    let peer = Task { try await transport.call(method: "ping", params: nil) }
+    let peer = await Self.joinBackoff(on: transport)
     defer { peer.cancel() }
-    while ContinuousClock.now < deadline, await transport.inFlightConnectWaiterCount != 2 {
-      try await Task.sleep(for: .milliseconds(5))
-    }
     #expect(await transport.inFlightConnectWaiterCount == 2)
-    let start = ContinuousClock.now
+    #expect(await transport.state == state)
     await transport.close()
+    try #require(await events.next() == .interrupted)
     await #expect(throws: InspectorClientError.connectionClosed) { _ = try await first.value }
     await #expect(throws: InspectorClientError.connectionClosed) { _ = try await peer.value }
-    #expect(start.duration(to: .now) < .seconds(1))
     #expect(await transport.state == .closed)
     #expect(await transport.inFlightConnectWaiterCount == 0)
     #expect(connects.withLock { $0 } == 1)
   }
 
-  @Test("Cancelling the final waiter disarms the backoff and permits a fresh flight")
+  @Test(
+    "Cancelling the final waiter disarms the backoff and permits a fresh flight",
+    .timeLimit(.minutes(1)))
   func cancelDuringBackoff() async throws {
     let connects = Mutex(0)
+    let probe = BackoffProbe()
+    var events = probe.events.stream.makeAsyncIterator()
     let transport = ReconnectingMCPInspectorTransport(
       connector: {
         connects.withLock { $0 += 1 }
         throw InspectorClientError.connectionClosed
       },
-      maxReconnectAttempts: 2, initialBackoff: .seconds(5)
+      maxReconnectAttempts: 2, initialBackoff: .seconds(5), sleep: probe.sleep
     )
     for count in 1...2 {
       let waiter = Task { try await transport.call(method: "ping", params: nil) }
       defer { waiter.cancel() }
-      let deadline = ContinuousClock.now + .seconds(2)
-      while ContinuousClock.now < deadline {
-        if case .backoff = await transport.state { break }
-        try await Task.sleep(for: .milliseconds(5))
-      }
+      try #require(await events.next() == .started(.seconds(5)))
       #expect(connects.withLock { $0 } == count)
+      #expect(await transport.inFlightConnectWaiterCount == 1)
       waiter.cancel()
+      try #require(await events.next() == .interrupted)
       await #expect(throws: CancellationError.self) { _ = try await waiter.value }
       #expect(await transport.state == .disconnected)
       #expect(await transport.inFlightConnectWaiterCount == 0)

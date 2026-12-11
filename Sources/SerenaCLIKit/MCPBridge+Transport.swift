@@ -44,6 +44,7 @@ package actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
   private typealias ConnectWaiter = CheckedContinuation<Connection, any Error>
 
   private let connector: Connector
+  private let sleep: @Sendable (Duration) async -> Void
   private let retry: MCPConnectionMachine.RetryPolicy
   private var machine = StateMachineRunner<MCPConnectionMachine>(initialState: .disconnected)
   private var activeClient: InspectorClient?
@@ -111,9 +112,11 @@ package actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
     connector: @escaping Connector,
     maxReconnectAttempts: Int = 1,
     initialBackoff: Duration = defaultInitialBackoff,
-    maxBackoff: Duration = defaultMaxBackoff
+    maxBackoff: Duration = defaultMaxBackoff,
+    sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   ) {
     self.connector = connector
+    self.sleep = sleep
     self.retry = .init(
       attempts: maxReconnectAttempts, initial: initialBackoff, maximum: maxBackoff
     )
@@ -223,11 +226,8 @@ package actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
         flight = Task { await connect(attempt) }
       case .scheduleBackoff(let timer, let delay):
         flight = Task {
-          do {
-            try await Task.sleep(for: delay)
-          } catch {
-            return
-          }
+          await sleep(delay)
+          guard !Task.isCancelled else { return }
           dispatch(machine.send(.backoffElapsed(timer)))
         }
       case .cancelConnect:

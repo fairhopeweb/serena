@@ -185,7 +185,7 @@ struct Phase33EdgeCaseRegressionTests {
   private func makeWorkerContext() async -> DesktopWindowContext {
     let descriptor = WindowSceneDescriptor(
       id: "retry", title: "Retry", width: 320, height: 200, isGroup: false,
-      makeRoot: { AnyView(Text("Retry")) }
+      makeRoot: { AnyView(Box()) }
     )
     let host = MockDesktopWindowHost(config: descriptor.makeWindowConfig(visible: false))
     let appChannel = DesktopAppWorkChannel()
@@ -223,26 +223,51 @@ struct Phase33EdgeCaseRegressionTests {
     )
   }
 
-  @Test("A failed presentation cancels the idle app worker and stops the desktop session")
-  func failedPresentationStopsIdleWorker() async {
+  @Test(
+    "A failed presentation cancels the idle app worker and stops the desktop session",
+    .timeLimit(.minutes(1))
+  )
+  @AppActor
+  func failedPresentationStopsIdleWorker() async throws {
     struct PresentationFailure: Error {}
+    enum Event { case presented, failed, stopped }
+
     let context = await makeWorkerContext()
-    _ = await context.appState.commitScene(at: 0, collectSemanticTree: false)
-    _ = await context.appState.consumePendingPresent()
-    _ = context.appChannel.drainPending()
+    let (events, signal) = AsyncStream<Event>.makeStream()
+    var iterator = events.makeAsyncIterator()
+    context.controller.attach(wakeHandle: context.host.wakeHandle) { signal.yield(.stopped) }
+    let failPresentation = Atomic(false)
+    let errors = DesktopErrorBox()
+    let workers = DesktopWindowWorkers(context: context) {
+      if failPresentation.load(ordering: .acquiring) {
+        signal.yield(.failed)
+        throw PresentationFailure()
+      }
+      signal.yield(.presented)
+      return DesktopPresentRecordOutcome(
+        hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0
+      )
+    }
+    let task = workers.start(reportingTo: errors)
+    defer {
+      task.cancel()
+      context.controller.detach()
+      signal.finish()
+    }
+
+    // Only the app worker can request the first frame. Resuming on AppActor after that
+    // request lets it finish its batch and suspend on the empty work channel.
+    try #require(await iterator.next() == .presented)
+    let readiness = context.appState.queryReadiness()
+    try #require(!readiness.needsCommit && !readiness.needsPresent)
+    try #require(!context.appChannel.hasPendingWork)
+    failPresentation.store(true, ordering: .releasing)
     context.renderChannel.requestPresent()
 
-    let errors = DesktopErrorBox()
-    let workers = DesktopWindowWorkers(context: context) { throw PresentationFailure() }
-    let task = workers.start(reportingTo: errors)
-    let watchdog = Task {
-      try await Task.sleep(for: .seconds(5))
-      Issue.record("Render failure did not release the idle app worker")
-      task.cancel()
-    }
+    try #require(await iterator.next() == .failed)
+    // The session reports stop only after the task group has joined both workers.
+    try #require(await iterator.next() == .stopped)
     await task.value
-    watchdog.cancel()
-    _ = await watchdog.result
     #expect(errors.take() is PresentationFailure)
     #expect(context.controller.isStopRequested)
   }
