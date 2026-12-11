@@ -391,7 +391,8 @@ struct Phase46AppStorageAndLifecycleTests {
     let dir = try Self.makeTempDir(tag: "desktop-loop")
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let prefsPath = "\(dir)/preferences.json"
-    let fileProvider = FileAppStorageProvider(filePath: prefsPath, debounceMs: 5_000)
+    // Keep the debounce beyond the loop deadline so only lifecycle events can flush the write.
+    let fileProvider = FileAppStorageProvider(filePath: prefsPath, debounceMs: 120_000)
     let seenMeta = Mutex<AppMetadata?>(nil)
     let seenPhases = Mutex<[ScenePhase]>([])
 
@@ -401,7 +402,7 @@ struct Phase46AppStorageAndLifecycleTests {
       visible: false,
       videoDriverOverride: "dummy",
       enableAccessibility: false,
-      maxDurationSeconds: 5.0,
+      maxDurationSeconds: 60.0,
       appStorageProvider: fileProvider
     )
     _ = try await runOffCooperativePool(name: "test.p46.metadataFlush") {
@@ -409,24 +410,23 @@ struct Phase46AppStorageAndLifecycleTests {
         makeApp: {
           LifecycleTestApp(
             onMeta: { m in seenMeta.withLock { $0 = m } },
-            onPhase: { p in seenPhases.withLock { $0.append(p) } }
+            onPhase: { phase in
+              seenPhases.withLock { $0.append(phase) }
+              if phase == .background { controller.requestStop() }
+            }
           )
         },
         options: options,
+        hooks: DesktopLoopHooks(
+          // Queue after the initial commit, before the event pump can block waiting for a wake.
+          onBeforeEventLoopStart: { handles, _ in
+            let handle = try #require(handles.first)
+            handle.host.enqueueSynthetic(.scenePhaseChange(.background))
+          }
+        ),
         controller: controller,
         windowFactory: { config in
           try SDL3WindowHost(config: config, visible: false, videoDriverOverride: "dummy")
-        },
-        onWindowsReady: { handles in
-          guard let handle = handles.first else { return }
-          handle.host.enqueueSynthetic(.scenePhaseChange(.background))
-          for _ in 0..<40 {
-            if !fileProvider.hasPendingWrites && seenPhases.withLock({ $0.contains(.background) }) {
-              break
-            }
-            try? await Task.sleep(for: .milliseconds(10))
-          }
-          controller.requestStop()
         }
       )
     }
