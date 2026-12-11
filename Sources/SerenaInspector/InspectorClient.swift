@@ -212,7 +212,7 @@ public final class InspectorClient: Sendable {
       )
     }
     if Task.isCancelled {
-      try? await asyncChannel.channel.close().get()
+      try? await asyncChannel.executeThenClose { _, _ in }
       throw CancellationError()
     }
     return InspectorClient(asyncChannel: asyncChannel)

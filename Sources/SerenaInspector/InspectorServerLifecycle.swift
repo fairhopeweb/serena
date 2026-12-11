@@ -19,6 +19,11 @@ internal final class InspectorServerLifecycle: Sendable {
       defer { waiters.removeAll() }
       return Array(waiters.values)
     }
+
+    mutating func takeClients() -> [any Channel] {
+      defer { clients.removeAll() }
+      return Array(clients.values)
+    }
   }
 
   private let state = Mutex(State())
@@ -79,13 +84,14 @@ internal final class InspectorServerLifecycle: Sendable {
   func publishBindFailure(
     _ error: any Error, attempt: Attempt, boundTransport: InspectorTransport? = nil
   ) {
-    let waiters: [Waiter] = state.withLock { current in
+    let (waiters, clients): ([Waiter], [any Channel]) = state.withLock { current in
       let effects = current.machine.send(.bindFailed(attempt: attempt))
-      guard effects == .one(.publishBindFailure(attempt)) else { return [] }
+      guard effects == .one(.publishBindFailure(attempt)) else { return ([], []) }
       Self.cleanupSocket(boundTransport)
       current.bindResult = .failure(error)
-      return current.takeWaiters()
+      return (current.takeWaiters(), current.takeClients())
     }
+    for client in clients { client.close(promise: nil) }
     for waiter in waiters { waiter.resume(throwing: error) }
   }
 
@@ -94,8 +100,7 @@ internal final class InspectorServerLifecycle: Sendable {
       let effects = current.machine.send(.shutdownRequested(attempt: attempt))
       guard effects == .one(.beginShutdown(attempt)) else { return [] }
       current.bindResult = nil
-      defer { current.clients.removeAll() }
-      return Array(current.clients.values)
+      return current.takeClients()
     }
     for client in clients { client.close(promise: nil) }
   }
@@ -111,9 +116,12 @@ internal final class InspectorServerLifecycle: Sendable {
     for waiter in waiters { waiter.resume(throwing: InspectorServerError.stoppedBeforeBind) }
   }
 
+  /// NIO can accept before `bind` resumes. Own each socket before it enters the accept queue,
+  /// even if the listener shuts down without ever consuming that queue.
   func register(_ channel: any Channel, attempt: Attempt) -> UInt64? {
     state.withLock { current in
-      guard current.machine.state == .listening(attempt) else { return nil }
+      let state = current.machine.state
+      guard state == .starting(attempt) || state == .listening(attempt) else { return nil }
       current.clients[ObjectIdentifier(channel)] = channel
       defer { current.nextClientID &+= 1 }
       return current.nextClientID

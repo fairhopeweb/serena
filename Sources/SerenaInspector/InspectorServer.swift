@@ -68,9 +68,9 @@ public final class InspectorServer: Service, Sendable {
         return
       }
 
-      let serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>
+      let serverChannel: NIOAsyncChannel<AcceptedClient, Never>
       do {
-        serverChannel = try await bindServerChannel()
+        serverChannel = try await bindServerChannel(attempt: attempt)
       } catch {
         baseLogger.error("Serena inspector failed to bind", error: error)
         lifecycle.publishBindFailure(error, attempt: attempt)
@@ -129,9 +129,16 @@ extension InspectorServer {
     }
   }
 
-  private func bindServerChannel() async throws -> NIOAsyncChannel<
-    NIOAsyncChannel<String, String>, Never
-  > {
+  /// The accept stream can drop buffered clients on cancellation. Never buffer a live async
+  /// writer: NIO finishes the `Never` writer on creation, and we await each response flush.
+  private struct AcceptedClient: Sendable {
+    let id: UInt64
+    let connection: NIOAsyncChannel<String, Never>
+  }
+
+  private func bindServerChannel(
+    attempt: Attempt
+  ) async throws -> NIOAsyncChannel<AcceptedClient, Never> {
     switch transport {
     case .unixDomainSocket(let path):
       try POSIXSocketSupport.removeStaleSocketIfSafe(at: path)
@@ -153,16 +160,23 @@ extension InspectorServer {
         .childChannelOption(.tcpOption(.tcp_nodelay), value: 1)
     }
 
-    typealias ChildChannel = NIOAsyncChannel<String, String>
-    let childInitializer: @Sendable (any Channel) -> EventLoopFuture<ChildChannel> = { channel in
+    let childInitializer: @Sendable (any Channel) -> EventLoopFuture<AcceptedClient> = {
+      [lifecycle] channel in
       channel.eventLoop.makeCompletedFuture {
-        try channel.pipeline.syncOperations.addHandler(
-          ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
-        )
-        try channel.pipeline.syncOperations.addHandler(
-          MessageToByteHandler(LineFramingEncoder())
-        )
-        return try ChildChannel(wrappingChannelSynchronously: channel)
+        do {
+          try channel.pipeline.syncOperations.addHandler(
+            ByteToMessageHandler(LineFramingDecoder(maxLineBytes: lineCap))
+          )
+          try channel.pipeline.syncOperations.addHandler(MessageToByteHandler(LineFramingEncoder()))
+          let connection = try NIOAsyncChannel<String, Never>(wrappingChannelSynchronously: channel)
+          guard let id = lifecycle.register(channel, attempt: attempt) else {
+            throw CancellationError()
+          }
+          return AcceptedClient(id: id, connection: connection)
+        } catch {
+          channel.close(promise: nil)
+          throw error
+        }
       }
     }
 
@@ -183,7 +197,7 @@ extension InspectorServer {
   }
 
   private func serveUntilShutdown(
-    serverChannel: NIOAsyncChannel<NIOAsyncChannel<String, String>, Never>,
+    serverChannel: NIOAsyncChannel<AcceptedClient, Never>,
     attempt: Attempt,
     logger: Logger
   ) async throws {
@@ -197,14 +211,11 @@ extension InspectorServer {
               group.cancelAll()
             }
             do {
-              for try await clientChannel in inbound {
+              for try await client in inbound {
                 let added = group.addTaskUnlessCancelled {
-                  await self.serveClient(clientChannel, attempt: attempt)
+                  await self.serveClient(client, attempt: attempt)
                 }
-                if !added {
-                  clientChannel.channel.close(promise: nil)
-                  break
-                }
+                if !added { break }
               }
             } catch is CancellationError {
               logger.debug("Serena inspector accept loop cancelled")
@@ -220,24 +231,15 @@ extension InspectorServer {
     }
   }
 
-  private func serveClient(
-    _ clientChannel: NIOAsyncChannel<String, String>,
-    attempt: Attempt
-  ) async {
-    let rawChannel = clientChannel.channel
-    guard !Task.isCancelled, let clientID = lifecycle.register(rawChannel, attempt: attempt) else {
-      rawChannel.close(promise: nil)
-      return
-    }
-    defer {
-      lifecycle.unregister(rawChannel, attempt: attempt)
-    }
+  private func serveClient(_ client: AcceptedClient, attempt: Attempt) async {
+    let rawChannel = client.connection.channel
+    defer { lifecycle.unregister(rawChannel, attempt: attempt) }
 
-    let clientLabel = Self.describeClient(channel: rawChannel, id: clientID)
+    let clientLabel = Self.describeClient(channel: rawChannel, id: client.id)
     await withLogger(mergingMetadata: ["client": "\(clientLabel)"]) { clientLogger in
       do {
         try await withTaskCancellationHandler {
-          try await clientChannel.executeThenClose { inbound, outbound in
+          try await client.connection.executeThenClose { inbound in
             for try await line in inbound {
               if Task.isCancelled {
                 break
@@ -251,7 +253,7 @@ extension InspectorServer {
                 break
               }
               if let response {
-                try await outbound.write(response.encode())
+                try await rawChannel.writeAndFlush(response.encode())
               }
             }
           }

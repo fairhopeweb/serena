@@ -1,4 +1,5 @@
 import NIOCore
+import NIOPosix
 import SerenaCore
 import Testing
 
@@ -53,6 +54,63 @@ struct InspectorOwnershipTests {
     #expect(lifecycle.lifecycleState == .stopping(second))
     lifecycle.finishShutdown(attempt: second, boundTransport: nil)
     #expect(lifecycle.lifecycleState == .stopped)
+  }
+
+  @Test("Immediate client close and listener cancellation need no first RPC")
+  func immediateTeardown() async throws {
+    let server = InspectorServer(transport: .loopbackTCP(), target: RequestGate())
+    for _ in 0..<32 {
+      let owner = Task { try await server.run() }
+      defer { owner.cancel() }
+      let address = try await server.waitUntilListening()
+      let client = try await InspectorClient.connect(to: .loopbackTCP(port: #require(address.port)))
+      await client.close()
+      owner.cancel()
+      try await owner.value
+      #expect(server.lifecycleState == .stopped)
+    }
+  }
+
+  @Test("Shutdown disconnects idle peers even when cancellation races accept delivery")
+  func closePendingAccepts() async throws {
+    let server = InspectorServer(transport: .loopbackTCP(), target: RequestGate())
+    let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+    for _ in 0..<16 {
+      let owner = Task { try await server.run() }
+      defer { owner.cancel() }
+      let address = try await server.waitUntilListening()
+      let peer = try await bootstrap.connect(to: address).get()
+      defer { peer.close(promise: nil) }
+      owner.cancel()
+      try await owner.value
+      let deadline = ContinuousClock.now + .seconds(3)
+      while peer.isActive && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(1))
+      }
+      try #require(!peer.isActive)
+    }
+  }
+
+  @Test("Bind failure closes sockets registered before the accept loop starts")
+  func bindFailureClosesPendingClients() async throws {
+    let server = InspectorServer(transport: .loopbackTCP(), target: RequestGate())
+    let owner = Task { try await server.run() }
+    defer { owner.cancel() }
+    let address = try await server.waitUntilListening()
+    let peer = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+      .connect(to: address).get()
+    defer { peer.close(promise: nil) }
+
+    let lifecycle = InspectorServerLifecycle()
+    let attempt = try lifecycle.start()
+    try #require(lifecycle.register(peer, attempt: attempt) != nil)
+    lifecycle.publishBindFailure(InspectorServerError.stoppedBeforeBind, attempt: attempt)
+    // Observe the close on the socket's event loop after the lifecycle's close request.
+    let active = try await peer.eventLoop.submit { peer.isActive }.get()
+    #expect(!active)
+    #expect(lifecycle.register(peer, attempt: attempt) == nil)
+    owner.cancel()
+    try await owner.value
   }
 
   @Test("Rejected run keeps a live TCP listener and existing client intact")
