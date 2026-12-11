@@ -323,10 +323,16 @@ private final class ControlledAsyncSnapshotDriver: NativeSurfaceDriver {
     var description: String { "Timed out waiting for \(expected) async snapshot requests" }
   }
 
+  private struct Waiter: Sendable {
+    let expected: Int
+    let continuation: CheckedContinuation<Void, Never>
+  }
+
   private struct State: Sendable {
     var nextRaw: UInt64 = 1
     var requests: [Entry] = []
     var totalRequests: Int = 0
+    var waiters: [Waiter] = []
   }
 
   private let state = Mutex(State())
@@ -354,21 +360,68 @@ private final class ControlledAsyncSnapshotDriver: NativeSurfaceDriver {
     let w = min(max(maxWidth, 1), 128)
     let h = min(max(maxHeight, 1), 128)
     return await withCheckedContinuation { continuation in
-      state.withLock { current in
+      let readyWaiters: [CheckedContinuation<Void, Never>] = state.withLock { current in
         current.totalRequests += 1
         current.requests.append(Entry(continuation: continuation, width: w, height: h))
+        let count = current.requests.count
+        var ready: [CheckedContinuation<Void, Never>] = []
+        current.waiters.removeAll { waiter in
+          if count >= waiter.expected {
+            ready.append(waiter.continuation)
+            return true
+          }
+          return false
+        }
+        return ready
+      }
+      for waiter in readyWaiters {
+        waiter.resume()
       }
     }
   }
 
   func destroySurface(_: EmbeddedSurfaceHandle) {}
 
+  @concurrent
   func waitForRequestCount(_ expected: Int) async throws {
-    for _ in 0..<2_000 {
-      if state.withLock({ $0.requests.count >= expected }) { return }
-      try await Task.sleep(for: .milliseconds(5))
+    if state.withLock({ $0.requests.count >= expected }) { return }
+    let reached = await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        await withCheckedContinuation { continuation in
+          let alreadyMet: Bool = self.state.withLock { current in
+            if current.requests.count >= expected {
+              return true
+            }
+            current.waiters.append(Waiter(expected: expected, continuation: continuation))
+            return false
+          }
+          if alreadyMet {
+            continuation.resume()
+          }
+        }
+        return true
+      }
+      group.addTask {
+        try? await Task.sleep(for: .seconds(60))
+        return false
+      }
+      let first = await group.next() ?? false
+      group.cancelAll()
+      if !first {
+        let stale: [CheckedContinuation<Void, Never>] = self.state.withLock { current in
+          let drained = current.waiters.map(\.continuation)
+          current.waiters.removeAll()
+          return drained
+        }
+        for waiter in stale {
+          waiter.resume()
+        }
+      }
+      return first
     }
-    throw TimeoutError(expected: expected)
+    if !reached {
+      throw TimeoutError(expected: expected)
+    }
   }
 
   func resolveRequest(at index: Int, fill: SIMD4<UInt8>) {
