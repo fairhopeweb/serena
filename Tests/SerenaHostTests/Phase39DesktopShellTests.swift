@@ -240,9 +240,9 @@ extension Phase39DesktopShellTests {
     }
   }
 
-  // MARK: - Window Frame Autosave & Fullscreen State (HeadlessHost & SDL3WindowHost)
+  // MARK: - Window Frame Autosave & Fullscreen State
 
-  @Test("HeadlessHost and dummy SDL3WindowHost track frameAutosaveName and fullscreen state")
+  @Test("HeadlessHost tracks frameAutosaveName and fullscreen state")
   func windowAutosaveAndFullscreenState() {
     let headless = HeadlessHost(config: WindowConfig(title: "Test", width: 640, height: 480))
     #expect(!headless.isFullScreen)
@@ -260,20 +260,24 @@ extension Phase39DesktopShellTests {
 
     headless.setFrameAutosaveName("")
     #expect(headless.frameAutosaveName == nil)
+  }
+}
 
-    if let sdlHost = try? SDL3WindowHost(
+extension SDL3LiveIntegrationTests {
+  @Test("Dummy SDL3WindowHost tracks frameAutosaveName and fullscreen state")
+  func dummyWindowAutosaveAndFullscreenState() throws {
+    let sdlHost = try SDL3WindowHost(
       config: WindowConfig(title: "Dummy", width: 320, height: 240, visible: false),
       visible: false,
       videoDriverOverride: "dummy"
-    ) {
-      defer { sdlHost.close() }
-      #expect(!sdlHost.isFullScreen)
-      sdlHost.setFrameAutosaveName("DummyAutosave")
-      #expect(sdlHost.windowState.frameAutosaveName == "DummyAutosave")
-      sdlHost.toggleFullScreen()
-      #expect(sdlHost.isFullScreen)
-      sdlHost.toggleFullScreen()
-      #expect(!sdlHost.isFullScreen)
-    }
+    )
+    defer { sdlHost.close() }
+    #expect(!sdlHost.isFullScreen)
+    sdlHost.setFrameAutosaveName("DummyAutosave")
+    #expect(sdlHost.windowState.frameAutosaveName == "DummyAutosave")
+    sdlHost.toggleFullScreen()
+    #expect(sdlHost.isFullScreen)
+    sdlHost.toggleFullScreen()
+    #expect(!sdlHost.isFullScreen)
   }
 }

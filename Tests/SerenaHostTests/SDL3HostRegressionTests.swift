@@ -1,3 +1,4 @@
+import Synchronization
 import Testing
 
 @testable import SerenaHost
@@ -135,6 +136,8 @@ extension SDL3LiveIntegrationTests {
     )
     _ = host.pollEvents()
 
+    // Keep teardown on the owner even if the close task runs before waitEvents enters SDL.
+    _ = try #require(host.beginEventPump())
     let clock = ContinuousClock()
     let start = clock.now
     let closeTask = Task.detached {
@@ -145,10 +148,37 @@ extension SDL3LiveIntegrationTests {
     let elapsed = clock.now - start
     await closeTask.value
 
+    #expect(host.state.withLock { $0.activeEventPumpCount } == 1)
+    host.endEventPump()
+    #expect(host.state.withLock { $0.window == nil && $0.driver == nil })
     #expect(events.isEmpty)
     #expect(elapsed < .milliseconds(500))
     #expect(host.windowState.isOpen == false)
     #expect(host.pollEvents().isEmpty)
+  }
+
+  @Test("Background close leaves native destruction to the pump owner across peer close and reopen")
+  func backgroundCloseDefersWindowTeardown() async throws {
+    let config = WindowConfig(width: 320, height: 240, visible: false)
+    let first = try SDL3WindowHost(config: config, videoDriverOverride: "dummy")
+    defer { first.close() }
+    let peer = try SDL3WindowHost(config: config, videoDriverOverride: "dummy")
+    defer { peer.close() }
+
+    // Hold a pump lease across the close request so the two sides cannot race past one another.
+    _ = try #require(first.beginEventPump())
+    await Task.detached { first.close() }.value
+    #expect(!first.windowState.isOpen)
+    #expect(first.state.withLock { $0.window != nil && $0.driver != nil })
+    first.endEventPump()
+    #expect(first.state.withLock { $0.window == nil && $0.driver == nil })
+
+    peer.setTitle("Peer")
+    #expect(peer.windowState.title == "Peer")
+    peer.close()
+    let reopened = try SDL3WindowHost(config: config, videoDriverOverride: "dummy")
+    defer { reopened.close() }
+    #expect(reopened.windowState.isOpen)
   }
 
   @Test("Concurrent wakeHandle.wake() calls racing close() never crash or trap")
@@ -167,14 +197,13 @@ extension SDL3LiveIntegrationTests {
           }
         }
       }
-      group.addTask {
-        try? await Task.sleep(for: .milliseconds(2))
-        host.close()
-      }
+      // Wait for actual wakes, then close on the video owner without joining the other producers.
+      _ = await group.next()
+      host.close()
+      group.addTask { wake.wake() }
     }
 
     #expect(host.windowState.isOpen == false)
-    wake.wake()
   }
 
   @Test("SDL3Clipboard handles off-main-thread writes/reads and main-thread OS sync safely")

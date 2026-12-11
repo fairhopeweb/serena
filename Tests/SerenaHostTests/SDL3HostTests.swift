@@ -43,15 +43,16 @@ struct SDL3HostTypesTests {
   }
 }
 
-internal enum SDL3TestEnv {
-  static let isSDL3Available: Bool = SDL3DynamicLoader.probe().isAvailable
-}
+#if BundledSDL3
+  private let runSDL3LiveTests = true
+#else
+  private let runSDL3LiveTests = SDL3DynamicLoader.probe().isAvailable
+#endif
 
-@Suite(
-  "SDL3WindowHost Live Integration",
-  .serialized,
-  .enabled(if: SDL3TestEnv.isSDL3Available)
-)
+// SDL owns a process-wide window list and event queue, even with the dummy driver.
+// MainActor keeps video calls on one thread; the suite prevents overlap across awaits.
+@Suite("SDL3WindowHost Live Integration", .serialized, .enabled(if: runSDL3LiveTests))
+@MainActor
 struct SDL3LiveIntegrationTests {
 
   @Test("Live dummy window covers dimensions, title, cursors, IME, clipboard, and surface error")

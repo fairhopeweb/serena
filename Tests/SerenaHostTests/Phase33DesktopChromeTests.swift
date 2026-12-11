@@ -264,7 +264,9 @@ struct Phase33DesktopChromeTests {
     let drained = watcher.syncAndDrainEvents()
     #expect(drained == [.liveResizeChange(true), .liveResizeChange(false)])
   }
+}
 
+extension SDL3LiveIntegrationTests {
   #if BundledSDL3
     @Test("BundledSDL3 resolves all 8 Phase 33 SDL3 symbols and exercises dummy host chrome")
     func bundledSDL3ResolvesPhase33Symbols() throws {

@@ -387,7 +387,8 @@ struct Phase46AppStorageAndLifecycleTests {
   }
 
   @Test("DesktopWindowLoop resolves App.metadata, propagates scenePhase, and flushes on close")
-  func desktopWindowLoopMetadataAndFlush() async throws {
+  @MainActor
+  func desktopWindowLoopMetadataAndFlush() throws {
     let dir = try Self.makeTempDir(tag: "desktop-loop")
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let prefsPath = "\(dir)/preferences.json"
@@ -405,31 +406,30 @@ struct Phase46AppStorageAndLifecycleTests {
       maxDurationSeconds: 60.0,
       appStorageProvider: fileProvider
     )
-    _ = try await runOffCooperativePool(name: "test.p46.metadataFlush") {
-      try DesktopAppLauncher.run(
-        makeApp: {
-          LifecycleTestApp(
-            onMeta: { m in seenMeta.withLock { $0 = m } },
-            onPhase: { phase in
-              seenPhases.withLock { $0.append(phase) }
-              if phase == .background { controller.requestStop() }
-            }
-          )
-        },
-        options: options,
-        hooks: DesktopLoopHooks(
-          // Queue after the initial commit, before the event pump can block waiting for a wake.
-          onBeforeEventLoopStart: { handles, _ in
-            let handle = try #require(handles.first)
-            handle.host.enqueueSynthetic(.scenePhaseChange(.background))
+    // SDL requires main-thread window creation and teardown even with the dummy driver.
+    try DesktopAppLauncher.run(
+      makeApp: {
+        LifecycleTestApp(
+          onMeta: { m in seenMeta.withLock { $0 = m } },
+          onPhase: { phase in
+            seenPhases.withLock { $0.append(phase) }
+            if phase == .background { controller.requestStop() }
           }
-        ),
-        controller: controller,
-        windowFactory: { config in
-          try SDL3WindowHost(config: config, visible: false, videoDriverOverride: "dummy")
+        )
+      },
+      options: options,
+      hooks: DesktopLoopHooks(
+        // Queue after the initial commit, before the event pump can block waiting for a wake.
+        onBeforeEventLoopStart: { handles, _ in
+          let handle = try #require(handles.first)
+          handle.host.enqueueSynthetic(.scenePhaseChange(.background))
         }
-      )
-    }
+      ),
+      controller: controller,
+      windowFactory: { config in
+        try SDL3WindowHost(config: config, visible: false, videoDriverOverride: "dummy")
+      }
+    )
 
     #expect(seenMeta.withLock { $0 }?.identifier == "com.acme.desktop.p46")
     #expect(seenPhases.withLock { $0.contains(.background) })

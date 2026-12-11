@@ -459,10 +459,7 @@ extension SDL3MacScrollBridgeTests {
 }
 
 extension SDL3LiveIntegrationTests {
-  @Test(
-    "Dummy video driver skips macOS scroll monitor install and null NSWindow is rejected",
-    .enabled(if: SDL3TestEnv.isSDL3Available)
-  )
+  @Test("Dummy video driver skips macOS scroll monitor install and null NSWindow is rejected")
   func dummyDriverAndNullWindowSafety() throws {
     let host = try SDL3WindowHost(
       config: WindowConfig(
@@ -484,8 +481,7 @@ extension SDL3LiveIntegrationTests {
   }
 
   #if os(macOS)
-    @Test(
-      "Concurrent scroll drain and idempotent uninstall", .enabled(if: SDL3TestEnv.isSDL3Available))
+    @Test("Concurrent scroll drain and idempotent uninstall")
     func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
       let host = try SDL3WindowHost(
         config: WindowConfig(
@@ -495,25 +491,23 @@ extension SDL3LiveIntegrationTests {
       defer { host.close() }
 
       // Off-main synthetic pointer is defensively rejected without dereferencing memory.
-      #expect(
+      let offMainBridge = await Task.detached {
         SDL3MacScrollBridge.install(
           nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
           wakeShared: host.wakeShared
-        ) == nil
-      )
+        )
+      }.value
+      #expect(offMainBridge == nil)
 
       let panelHandle = try #require(
-        await MainActor.run {
-          MacOverlayPanel.createNativePanel(
-            frame: LayoutRect(x: 0, y: 0, width: 320, height: 240),
-            spec: .floatingHUD
-          )
-        }
+        MacOverlayPanel.createNativePanel(
+          frame: LayoutRect(x: 0, y: 0, width: 320, height: 240),
+          spec: .floatingHUD
+        )
       )
+      defer { MacOverlayPanel.destroyNativePanel(panelHandle) }
       let bridge = try #require(
-        await MainActor.run {
-          SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
-        }
+        SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
       )
       #expect(bridge.drainEvents().isEmpty)
 
@@ -534,14 +528,11 @@ extension SDL3LiveIntegrationTests {
 
       // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
       do {
-        let transient = await MainActor.run {
-          SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
-        }
+        let transient = SDL3MacScrollBridge.install(
+          nsWindow: panelHandle, wakeShared: host.wakeShared
+        )
         #expect(transient != nil)
         #expect(transient?.drainEvents().isEmpty == true)
-      }
-      await MainActor.run {
-        MacOverlayPanel.destroyNativePanel(panelHandle)
       }
     }
   #endif

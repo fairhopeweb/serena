@@ -15,7 +15,9 @@ struct Phase39DesktopShellRegressionTests {
     #expect(!hostileFilter.name.contains("\u{0007}"))
     #expect(!hostileFilter.name.contains("\u{007F}"))
   }
+}
 
+extension SDL3LiveIntegrationTests {
   #if BundledSDL3
     @Test("B5: Bundled SDL3 resolves SDL_SetWindowFullscreen symbol non-nil")
     func bundledSDL3ResolvesSetWindowFullscreen() throws {
