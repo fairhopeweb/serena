@@ -75,7 +75,7 @@ internal final class WebGPUResourcePool {
       readbackTarget = created
       target = created
     }
-    let paddedRow = StagingPool.paddedRowBytes(width: width, bytesPerPixel: 4)
+    let paddedRow = TextureRowPadding.paddedRowBytes(width: width, bytesPerPixel: 4)
     let requiredBytes = paddedRow * height
     let buffer: OwnedGPUBuffer
     if let existingBuf = readbackBuffer, existingBuf.size >= requiredBytes {
@@ -210,7 +210,7 @@ extension WebGPUResourcePool {
     texture: OwnedGPUTexture,
     page: GlyphPage
   ) {
-    let paddedRow = StagingPool.paddedRowBytes(width: page.width, bytesPerPixel: 1)
+    let paddedRow = TextureRowPadding.paddedRowBytes(width: page.width, bytesPerPixel: 1)
     let uploadBytes: [UInt8]
     if paddedRow == page.width {
       uploadBytes = page.bytes
@@ -453,5 +453,42 @@ extension WebGPUResourcePool {
           context.queue.opaque, &dst, base, raw.count, &layout, &extent)
       }
     }
+  }
+}
+
+/// WebGPU 256-byte texture row alignment and readback unpadding helpers.
+package enum TextureRowPadding {
+  package static let rowAlignment = 256
+
+  /// Aligns a texture row byte width up to WebGPU's 256-byte `COPY_BYTES_PER_ROW_ALIGNMENT`.
+  package static func paddedRowBytes(width: Int, bytesPerPixel: Int) -> Int {
+    guard width > 0 && bytesPerPixel > 0 else { return 0 }
+    let (raw, overflow) = width.multipliedReportingOverflow(by: bytesPerPixel)
+    guard !overflow else { return 0 }
+    let mask = rowAlignment - 1
+    let (sum, addOverflow) = raw.addingReportingOverflow(mask)
+    guard !addOverflow else { return 0 }
+    return sum & ~mask
+  }
+
+  /// Strips trailing row padding from a 256-byte-aligned texture buffer.
+  package static func unpadRows(
+    _ data: [UInt8],
+    rowBytes: Int,
+    height: Int,
+    paddedRow: Int
+  ) -> [UInt8] {
+    guard rowBytes > 0 && height > 0 && paddedRow >= rowBytes else { return [] }
+    let (totalOut, totalOverflow) = rowBytes.multipliedReportingOverflow(by: height)
+    var out: [UInt8] = []
+    out.reserveCapacity(totalOverflow ? data.count : min(totalOut, data.count))
+    for row in 0..<height {
+      let (start, startOverflow) = row.multipliedReportingOverflow(by: paddedRow)
+      guard !startOverflow else { break }
+      let (end, endOverflow) = start.addingReportingOverflow(rowBytes)
+      guard !endOverflow && end <= data.count else { break }
+      out.append(contentsOf: data[start..<end])
+    }
+    return out
   }
 }

@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaRender
 import Synchronization
 
@@ -116,7 +117,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
       mslHash: UInt64,
       archiveDirectory: String?,
       disableBinaryArchive: Bool,
-      environment: [String: String]
+      environment: [String: String]? = nil
     ) {
       let start = MetalClock.now()
       self.device = device
@@ -447,19 +448,22 @@ extension MetalBinaryArchiveCache {
 
   internal static func isArchiveDisabled(
     explicitFlag: Bool,
-    environment: [String: String]
+    environment: [String: String]? = nil
   ) -> Bool {
     if explicitFlag { return true }
-    guard let raw = trimmedEnvValue("SERENA_DISABLE_METAL_ARCHIVE", in: environment) else {
-      return false
+    if let environment {
+      guard let raw = trimmedEnvValue("SERENA_DISABLE_METAL_ARCHIVE", in: environment) else {
+        return false
+      }
+      let lowered = raw.lowercasedASCII()
+      return lowered == "1" || lowered == "true" || lowered == "yes"
     }
-    let lowered = raw.lowercased()
-    return lowered == "1" || lowered == "true" || lowered == "yes"
+    return SerenaConfiguration.bool(forKey: "SERENA_DISABLE_METAL_ARCHIVE", default: false)
   }
 
   internal static func resolveCacheDirectory(
     override: String?,
-    environment: [String: String]
+    environment: [String: String]? = nil
   ) -> URL? {
     if let explicit = trimmedNonEmpty(override) {
       return URL(fileURLWithPath: explicit, isDirectory: true)
@@ -482,26 +486,20 @@ extension MetalBinaryArchiveCache {
       .appendingPathComponent("serena-metal-cache", isDirectory: true)
   }
 
-  internal static func trimmedEnvValue(_ key: String, in environment: [String: String]) -> String? {
-    trimmedNonEmpty(environment[key])
+  internal static func trimmedEnvValue(
+    _ key: String,
+    in environment: [String: String]? = nil
+  ) -> String? {
+    if let environment {
+      return trimmedNonEmpty(environment[key])
+    }
+    return trimmedNonEmpty(SerenaConfiguration.environmentVariable(key))
   }
 
   internal static func trimmedNonEmpty(_ value: String?) -> String? {
     guard let value else { return nil }
-    var start = value.startIndex
-    var end = value.endIndex
-    while start < end && value[start].isWhitespace {
-      start = value.index(after: start)
-    }
-    while end > start {
-      let prev = value.index(before: end)
-      if value[prev].isWhitespace {
-        end = prev
-      } else {
-        break
-      }
-    }
-    return start < end ? String(value[start..<end]) : nil
+    let trimmed = value.trimmingASCIIWhitespace()
+    return trimmed.isEmpty ? nil : trimmed
   }
 
   private static func atomicRename(from sourcePath: String, to destinationPath: String) -> Bool {

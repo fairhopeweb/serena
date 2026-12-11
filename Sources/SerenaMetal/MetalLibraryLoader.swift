@@ -34,7 +34,7 @@ internal enum MetalLibraryLoader {
 
   internal static func resolveCandidateMetallibURLs(
     explicitPath: String?,
-    environment: [String: String],
+    environment: [String: String]? = nil,
     cacheDirectory: URL?,
     mslHashHex: String
   ) -> [(url: URL, requireSidecar: Bool)] {
@@ -123,7 +123,7 @@ internal enum MetalLibraryLoader {
       mslHash: UInt64,
       mslHashHex: String,
       metallibPath: String?,
-      environment: [String: String],
+      environment: [String: String]? = nil,
       cacheDirectory: URL?,
       bypassProcessCache: Bool
     ) throws(MetalError) -> (library: any MTLLibrary, source: MetalLibrarySource, loadMs: Double) {

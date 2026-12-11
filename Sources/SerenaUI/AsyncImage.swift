@@ -208,13 +208,18 @@ private struct AsyncImageLoadState: Sendable {
 
 /// Asynchronous image view backed by `@Environment(\.asyncImageLoader)` and
 /// `@Environment(\.imageCache)` with structured `.task(id:)` cancellation and off-actor decoding.
-public struct AsyncImage<Content: View>: View {
+public struct AsyncImage<Content: View>: View, DirectStateBindable {
   public let url: URL?
   public let scale: Float
   internal let contentBuilder: @AppActor (AsyncImagePhase) -> Content
   @State private var loadState = AsyncImageLoadState()
   @Environment(\.asyncImageLoader) private var loader
   @Environment(\.imageCache) private var imageCache
+
+  @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_loadState)
+  }
 
   /// Creates an `AsyncImage` showing a default `ProgressView` placeholder until the image loads.
   public init(url: URL?, scale: Float = 1) where Content == AnyView {

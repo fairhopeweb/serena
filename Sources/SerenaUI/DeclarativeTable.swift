@@ -26,7 +26,7 @@ internal struct TableRowSlice<RowValue: Identifiable>: RandomAccessCollection {
 
 /// Declarative multi-column data table backed by `List` / `VariableHeightIndex` for O(log N)
 /// 1M-row virtualization, clickable sortable column headers, and single/multi-row selection.
-public struct Table<RowValue: Identifiable>: View {
+public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
   private static var maxAutoSortRows: Int { 100_000 }
 
   private let rowCount: Int
@@ -40,6 +40,11 @@ public struct Table<RowValue: Identifiable>: View {
   public let headerHeight: Float
   @State private var internalSortOrder: [KeyPathComparator<RowValue>] = []
   @Environment(\.theme) private var theme
+
+  @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_internalSortOrder)
+  }
 
   public init<Data: RandomAccessCollection>(
     _ rows: Data,

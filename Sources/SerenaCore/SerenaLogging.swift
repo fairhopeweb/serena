@@ -22,7 +22,7 @@ public enum SerenaLogging: Sendable {
     guard !bootstrapped.exchange(true, ordering: .acquiringAndReleasing) else { return }
     let resolvedLevel = defaultLevel ?? SerenaConfiguration.logLevel() ?? .info
     let normalizedPrefix = labelPrefix.flatMap { prefix -> String? in
-      let trimmed = trimWhitespace(prefix)
+      let trimmed = prefix.trimmingASCIIWhitespace()
       return trimmed.isEmpty ? nil : trimmed
     }
     LoggingSystem.bootstrap { label in
@@ -36,7 +36,7 @@ public enum SerenaLogging: Sendable {
   /// Parses a case-insensitive log level name (`trace`, `debug`, `info`, `notice`,
   /// `warning`/`warn`, `error`, `critical`), trimming surrounding whitespace.
   public static func parseLogLevel(_ raw: String) -> Logger.Level? {
-    let normalized = trimWhitespace(raw).lowercased()
+    let normalized = raw.trimmingASCIIWhitespace().lowercasedASCII()
     switch normalized {
     case "trace":
       return .trace
@@ -107,16 +107,5 @@ public enum SerenaLogging: Sendable {
       return label
     }
     return "\(prefix).\(label)"
-  }
-
-  private static func trimWhitespace(_ raw: String) -> String {
-    var slice = raw[...]
-    while let first = slice.first, first.isWhitespace {
-      slice.removeFirst()
-    }
-    while let last = slice.last, last.isWhitespace {
-      slice.removeLast()
-    }
-    return String(slice)
   }
 }

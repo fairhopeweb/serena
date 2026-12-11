@@ -2,110 +2,38 @@ import SerenaCore
 import SerenaGPU
 import SerenaRef
 import SerenaRender
-import Synchronization
 import Testing
 
-private final class RecordingDirectWriter: DirectStagingWriter, Sendable {
-  let writes = Atomic<Int>(0)
-  let bytes = Atomic<Int>(0)
-  let accept: Bool
-
-  init(accept: Bool) {
-    self.accept = accept
-  }
-
-  func tryWriteBuffer(bufferID: UInt64, offset: Int, bytes: RawSpan) -> Bool {
-    guard accept else { return false }
-    _ = writes.wrappingAdd(1, ordering: .relaxed)
-    _ = self.bytes.wrappingAdd(bytes.byteCount, ordering: .relaxed)
-    return true
-  }
-}
-
-@Suite("SerenaGPU Staging, Layers, Damage & End-to-End Parity")
+@Suite("SerenaGPU Row Padding, Layers, Damage & End-to-End Parity")
 struct SerenaGPUPipelineTests {
-  // MARK: - StagingPool
+  // MARK: - TextureRowPadding
 
-  @Test("StagingPool recycles mapped chunks with zero steady-frame allocations")
-  func stagingPoolZeroAllocSteadyFrame() {
-    var pool = StagingPool()
-    let instances = (0..<64).map { idx in
-      GPUInstance.roundedRect(
-        rect: SIMD4(Float(idx) * 10, 0, 8, 8),
-        fill: .white
-      )
-    }
+  @Test("TextureRowPadding aligns texture rows to 256 bytes and unpads readback buffers")
+  func textureRowPaddingAlignmentAndUnpad() {
+    #expect(TextureRowPadding.paddedRowBytes(width: 0, bytesPerPixel: 4) == 0)
+    #expect(TextureRowPadding.paddedRowBytes(width: 1, bytesPerPixel: 4) == 256)
+    #expect(TextureRowPadding.paddedRowBytes(width: 64, bytesPerPixel: 4) == 256)
+    #expect(TextureRowPadding.paddedRowBytes(width: 65, bytesPerPixel: 4) == 512)
 
-    // Warmup frame 1 allocates exactly 1 chunk (128 KiB).
-    let warmupCopy = pool.writeInstances(bufferID: 1, instances: instances.span)
-    #expect(warmupCopy?.byteCount == 64 * 128)
-    let flushed1 = pool.flush(fence: 1)
-    #expect(flushed1.count == 1)
-    #expect(pool.stats.chunkAllocations == 1)
-    #expect(pool.inFlightChunkCount == 1)
-    pool.retire(completedFence: 1)
-    #expect(pool.inFlightChunkCount == 0)
-    #expect(pool.freeChunkCount == 1)
-
-    // Steady frames 2..50 must allocate 0 new chunks and recycle every frame!
-    for frame: UInt64 in 2...50 {
-      _ = pool.writeUniform(
-        bufferID: 0, value: GlobalsUniform(viewport: SIMD2(1280, 720)))
-      _ = pool.writeInstances(bufferID: 1, instances: instances.span)
-      let copies = pool.flush(fence: frame)
-      #expect(copies.count == 2)
-      pool.retire(completedFence: frame)
-    }
-
-    #expect(pool.stats.chunkAllocations == 1)
-    #expect(pool.stats.recycledChunks == 49)
-    #expect(pool.freeChunkCount == 1)
-    #expect(pool.retainedFreeBytes == StagingPool.defaultChunkBytes)
-  }
-
-  @Test("StagingPool aligns texture rows to 256 bytes and supports unified-memory direct writes")
-  func stagingPoolRowAlignmentAndDirectPath() {
-    #expect(StagingPool.paddedRowBytes(width: 0, bytesPerPixel: 4) == 0)
-    #expect(StagingPool.paddedRowBytes(width: 1, bytesPerPixel: 4) == 256)
-    #expect(StagingPool.paddedRowBytes(width: 64, bytesPerPixel: 4) == 256)
-    #expect(StagingPool.paddedRowBytes(width: 65, bytesPerPixel: 4) == 512)
-
-    var pool = StagingPool()
     let width = 3
     let height = 2
+    let rowBytes = width * 4
+    let paddedRow = TextureRowPadding.paddedRowBytes(width: width, bytesPerPixel: 4)
+    #expect(paddedRow == TextureRowPadding.rowAlignment)
+
     let texels: [UInt8] = [
       10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 255,
       11, 21, 31, 255, 41, 51, 61, 255, 71, 81, 91, 255,
     ]
-    let copy = pool.writeTextureRect(
-      textureID: 9, x: 4, y: 8, width: width, height: height, bytesPerPixel: 4,
-      bytes: texels.span.bytes
-    )
-    #expect(copy != nil)
-    if let copy {
-      #expect(copy.sourceOffset % StagingPool.rowAlignment == 0)
-      #expect(copy.byteCount == 256 * height)
-      #expect(
-        copy.destination
-          == .textureRect(
-            id: 9, x: 4, y: 8, width: width, height: height, bytesPerRow: 256)
-      )
-      let rawStaged = pool.inspectStagedBytes(for: copy) ?? []
-      let unpadded = StagingPool.unpadRows(
-        rawStaged, rowBytes: width * 4, height: height, paddedRow: 256)
-      #expect(unpadded == texels)
+    var padded = [UInt8](repeating: 0xEE, count: paddedRow * height)
+    for row in 0..<height {
+      let src = row * rowBytes
+      let dst = row * paddedRow
+      padded.replaceSubrange(dst..<(dst + rowBytes), with: texels[src..<(src + rowBytes)])
     }
-
-    // Unified-memory direct writer bypasses staging chunk allocations completely.
-    let writer = RecordingDirectWriter(accept: true)
-    var directPool = StagingPool(directWriter: writer)
-    let directCopy = directPool.writeBuffer(
-      bufferID: 7, offset: 0, bytes: texels.span.bytes)
-    #expect(directCopy == nil)
-    #expect(directPool.stats.chunkAllocations == 0)
-    #expect(directPool.stats.directWrites == 1)
-    #expect(writer.writes.load(ordering: .relaxed) == 1)
-    #expect(writer.bytes.load(ordering: .relaxed) == texels.count)
+    let unpadded = TextureRowPadding.unpadRows(
+      padded, rowBytes: rowBytes, height: height, paddedRow: paddedRow)
+    #expect(unpadded == texels)
   }
 
   // MARK: - LayerPlanner
@@ -314,31 +242,6 @@ struct SerenaGPUPipelineTests {
 
 @Suite("SerenaGPU Backend Parity & Resource Limits")
 struct SerenaGPUBackendParityTests {
-  @Test("StagingPool enforces keepChunks, keepBytes, oversized non-retention, and trim")
-  func stagingPoolRetentionCaps() {
-    var pool = StagingPool()
-    let bigPayload = [UInt8](repeating: 0xAA, count: 1024 * 1024)
-
-    for i: UInt64 in 1...6 {
-      _ = pool.writeBuffer(bufferID: i, offset: 0, bytes: bigPayload.span.bytes)
-      _ = pool.flush(fence: i)
-    }
-    #expect(pool.stats.chunkAllocations == 6)
-    pool.retire(completedFence: 6)
-    #expect(pool.retainedFreeBytes <= StagingPool.keepBytes)
-    #expect(pool.freeChunkCount == 4)
-
-    pool.trim()
-    #expect(pool.freeChunkCount == 0)
-    #expect(pool.retainedFreeBytes == 0)
-
-    let oversized = [UInt8](repeating: 0x55, count: 5 * 1024 * 1024)
-    _ = pool.writeBuffer(bufferID: 99, offset: 0, bytes: oversized.span.bytes)
-    _ = pool.flush(fence: 7)
-    pool.retire(completedFence: 7)
-    #expect(pool.freeChunkCount == 0)
-  }
-
   @Test("LayerPlanner hides unbalanced scopes and skips children covered by cached ancestors")
   func layerPlannerUnbalancedAndCoveredScopes() {
     var planner = LayerPlanner()
@@ -395,16 +298,14 @@ struct SerenaGPUBackendParityTests {
     #expect(gpu.adapterInfo.backendKind == .softwareReference)
     #expect(gpu.shaderVariantState.activeVariant == .windfoil)
     #expect(gpu.lastFramePlan.frameIndex == 1)
-    #expect(gpu.lastFramePlan.layerPasses.count == 1)
-    #expect(!gpu.lastFramePlan.drawCalls.isEmpty)
-    #expect(gpu.lastFramePlan.stagedBytes >= 32 + scene.count * 128)
+    #expect(gpu.lastFramePlan.layerPlan.scopes.filter(\.disposition.isRender).count == 1)
+    #expect(gpu.lastFramePlan.stagedBytes == 32 + scene.count * 128)
     #expect(!gpu.lastFramePlan.skippedRedraw)
 
     try gpu.submit(globals: globals, instances: scene.span)
     #expect(gpu.lastFramePlan.skippedRedraw)
     #expect(gpu.lastFramePlan.keptDraw == .partial([]))
-    #expect(gpu.stagingStats.chunkAllocations == 1)
-    #expect(gpu.stagingStats.recycledChunks == 1)
+    #expect(gpu.lastFramePlan.stagedBytes == 32)
     #expect(gpu.verifyParity(against: &ref).maxChannelDelta == 0)
   }
 

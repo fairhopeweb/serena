@@ -222,7 +222,7 @@ extension EnvironmentValues {
 
 /// Expandable/collapsible disclosure container with an interactive chevron header and optional
 /// external `Binding<Bool>` expansion state.
-public struct DisclosureGroup<Label: View, Content: View>: View {
+public struct DisclosureGroup<Label: View, Content: View>: View, DirectStateBindable {
   public let isExpanded: Binding<Bool>?
   public let labelView: Label
   public let content: Content
@@ -230,6 +230,11 @@ public struct DisclosureGroup<Label: View, Content: View>: View {
   @State private var internalExpanded = false
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
+
+  @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_internalExpanded)
+  }
 
   public init(
     _ title: String,
@@ -323,7 +328,7 @@ public struct OutlineGroup<
   Leaf: View,
   Subgroup: View,
   Node: View
->: View {
+>: View, DirectStateBindable {
   private static var maxTreeDepth: Int { 32 }
 
   private let roots: [Data.Element]
@@ -333,6 +338,11 @@ public struct OutlineGroup<
   @State private var expandedIDs: Set<ID> = []
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
+
+  @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_expandedIDs)
+  }
 
   public init(
     _ data: Data,

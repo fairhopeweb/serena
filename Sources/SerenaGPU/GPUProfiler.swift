@@ -112,6 +112,11 @@ extension SerenaGPUBackend {
     hasCurrentFramebuffer = true
     offscreenReadbackPending = false
     let submitMs = GPUClock.elapsedMs(since: submitStart)
+    var renderedLayerCount = 0
+    for scope in plan.layerPlan.scopes where scope.disposition.isRender {
+      renderedLayerCount += 1
+    }
+    let drawCallCount = instances.isEmpty ? 0 : (1 + renderedLayerCount)
     return GPUSubmitTimings(
       uploadMs: 0.0,
       encodeMs: planEncodeMs,
@@ -119,8 +124,8 @@ extension SerenaGPUBackend {
       readbackMs: 0.0,
       totalGpuMs: planEncodeMs + submitMs,
       commandBufferCount: 0,
-      drawCallCount: plan.drawCalls.count,
-      layerPassCount: plan.layerPasses.count,
+      drawCallCount: drawCallCount,
+      layerPassCount: renderedLayerCount,
       instanceCount: instances.count,
       wasSkipped: false
     )

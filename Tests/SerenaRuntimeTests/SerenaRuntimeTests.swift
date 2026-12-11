@@ -250,7 +250,7 @@ struct SerenaRuntimeTests {
     #expect(stats.instanceCount > 4)
 
     let plan = await pipeline.lastFramePlan
-    #expect(plan.layerPasses.count == 1)
+    #expect(plan.layerPlan.scopes.filter(\.disposition.isRender).count == 1)
 
     let png = try await pipeline.capturePNG()
     let meta = try PNGCodec.validate(png)

@@ -3,6 +3,7 @@ import SerenaA11y
 import SerenaCore
 import SerenaHost
 import SerenaLayout
+import SerenaMotion
 import SerenaRuntime
 import Testing
 
@@ -175,20 +176,20 @@ private enum P23BHelpers {
     return nil
   }
 
-  static func findFirstLiveOpacity(_ node: NodeDescriptor) -> Live<Float>? {
-    if let live = node.visual.liveOpacity { return live }
+  static func findFirstLoopNode(_ node: NodeDescriptor) -> NodeDescriptor? {
+    if !node.loopSpecs.isEmpty { return node }
     for child in node.children {
-      if let found = findFirstLiveOpacity(child) { return found }
+      if let found = findFirstLoopNode(child) { return found }
     }
     return nil
   }
 
-  static func findFirstLiveOffset(_ node: NodeDescriptor) -> Live<SIMD2<Float>>? {
-    if let live = node.visual.liveOffset { return live }
+  static func collectLoopSpecs(_ node: NodeDescriptor) -> [LoopSpec] {
+    var result = node.loopSpecs
     for child in node.children {
-      if let found = findFirstLiveOffset(child) { return found }
+      result.append(contentsOf: collectLoopSpecs(child))
     }
-    return nil
+    return result
   }
 }
 
@@ -311,45 +312,62 @@ struct Phase23PickerAndProgressTests {
       Issue.record("Expected leading .circle track primitive for circular determinate ProgressView")
     }
 
-    // Indeterminate ProgressView animates Live<Float> off-@AppActor with zero view re-evaluations.
+    // Indeterminate ProgressView registers render-thread LoopSpecs with zero Task.sleep tasks
+    // and animates deterministically on @RenderActor with zero view re-evaluations.
+    #expect(host.activeLifecycleTaskCount == 0)
     let spinDesc = try #require(P23BHelpers.find(host.lowerDescriptor(), key: "pv-circ-ind"))
-    let pulseLive = try #require(P23BHelpers.findFirstLiveOpacity(spinDesc))
+    let spinLoopNode = try #require(P23BHelpers.findFirstLoopNode(spinDesc))
+    #expect(spinLoopNode.loopSpecs.contains(where: { $0.property == .opacity }))
+
+    let linIndDescBefore = try #require(P23BHelpers.find(host.lowerDescriptor(), key: "pv-lin-ind"))
+    let linLoopNode = try #require(P23BHelpers.findFirstLoopNode(linIndDescBefore))
+    #expect(linLoopNode.loopSpecs.contains(where: { $0.property == .offsetX }))
+    #expect(linLoopNode.loopSpecs.contains(where: { $0.property == .opacity }))
+
+    #expect(await host.hasActiveAnimations)
     let evalsBefore = host.subtreeEvaluationCount
-    let initialVersion = pulseLive.version
-    for _ in 0..<20 {
-      if pulseLive.version > initialVersion { break }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(pulseLive.version > initialVersion)
+    let spinOp0 = try #require(
+      await host.session.pipeline.presentedNode(for: spinLoopNode.id)
+    ).opacity
+    let linOffset0 = try #require(
+      await host.session.pipeline.presentedNode(for: linLoopNode.id)
+    ).offset.x
+    _ = try await host.renderFrame(at: 0.7)
+    let spinOpMid = try #require(
+      await host.session.pipeline.presentedNode(for: spinLoopNode.id)
+    ).opacity
+    _ = try await host.renderFrame(at: 1.0)
+    let linOffsetMid = try #require(
+      await host.session.pipeline.presentedNode(for: linLoopNode.id)
+    ).offset.x
+    #expect(abs(spinOp0 - 0.45) < 0.05 && abs(spinOpMid - 1.0) < 0.05)
+    #expect(abs(linOffset0) < 0.5 && abs(linOffsetMid - 104.0) < 1.0)
     #expect(host.subtreeEvaluationCount == evalsBefore)
 
-    // Unmounting indeterminate ProgressView cancels its pulse task cleanly.
+    // Unmounting indeterminate circular ProgressView removes its loop while keeping linear active.
     model.showSpinner = false
-    _ = try await host.commitAndRender(at: 0.1)
-    let tasksAfterUnmount = host.lifecycleTaskStore.activeTaskCount
-    // Only pv-lin-ind remains active.
-    #expect(tasksAfterUnmount == 1)
-
-    // reducedMotion resets Live values synchronously and cancels the sweep task cleanly.
-    model.reducedMotion = true
-    _ = try await host.commitAndRender(at: 0.15)
-    for _ in 0..<100 {
-      if host.activeLifecycleTaskCount == 0 { break }
-      try await Task.sleep(for: .milliseconds(2))
-    }
+    _ = try await host.commitAndRender(at: 1.1)
     #expect(host.activeLifecycleTaskCount == 0)
+    #expect(await host.hasActiveAnimations)
+
+    // reducedMotion registers zero loops and holds indeterminate indicators static at rest.
+    model.reducedMotion = true
+    _ = try await host.commitAndRender(at: 1.2)
+    #expect(host.activeLifecycleTaskCount == 0)
+    #expect(await !host.hasActiveAnimations)
     let linIndDesc = try #require(P23BHelpers.find(host.lowerDescriptor(), key: "pv-lin-ind"))
-    let linLive = try #require(P23BHelpers.findFirstLiveOpacity(linIndDesc))
-    let linOffset = try #require(P23BHelpers.findFirstLiveOffset(linIndDesc))
-    #expect(abs(linLive.value - 1.0) < 1e-4)
-    #expect(linOffset.value == .zero)
+    #expect(P23BHelpers.collectLoopSpecs(linIndDesc).isEmpty)
+    let linPresented = try #require(
+      await host.session.pipeline.presentedNode(for: linLoopNode.id)
+    )
+    #expect(abs(linPresented.opacity - 1.0) < 1e-4)
+    #expect(abs(linPresented.offset.x) < 1e-4)
   }
 
-  @Test("Releasing SerenaAppHost deallocates host and cancels indeterminate ProgressView task")
+  @Test("Releasing SerenaAppHost deallocates host cleanly with zero indeterminate polling tasks")
   @AppActor
   func indeterminateProgressViewCancelsOnHostDeinit() async throws {
     weak var weakHost: SerenaAppHost<ProgressStylesView>?
-    let capturedLive: Live<Float>
     do {
       let model = PickerAndProgressModel()
       let host = await SerenaAppHost.start(
@@ -360,22 +378,12 @@ struct Phase23PickerAndProgressTests {
       )
       weakHost = host
       _ = try await host.commitAndRender(at: 0.0)
+      #expect(host.activeLifecycleTaskCount == 0)
       let spinDesc = try #require(P23BHelpers.find(host.lowerDescriptor(), key: "pv-circ-ind"))
-      let live = try #require(P23BHelpers.findFirstLiveOpacity(spinDesc))
-      let v0 = live.version
-      for _ in 0..<25 {
-        if live.version > v0 { break }
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      #expect(live.version > v0)
-      capturedLive = live
+      #expect(!P23BHelpers.collectLoopSpecs(spinDesc).isEmpty)
+      #expect(await host.hasActiveAnimations)
     }
     #expect(weakHost == nil)
-    // Allow any in-flight sleep wakeup to observe cancellation, then verify updates cease.
-    try await Task.sleep(for: .milliseconds(25))
-    let settledVersion = capturedLive.version
-    try await Task.sleep(for: .milliseconds(50))
-    #expect(capturedLive.version == settledVersion)
   }
 
   @Test(

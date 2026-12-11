@@ -64,6 +64,7 @@ extension AppSession {
     var emittedNodeIDs: Set<NodeID> = []
     hiddenCustomNodeIDs.removeAll(keepingCapacity: true)
     let startEvictions = textSystem.atlas.evictionCount
+    let startOutlineGeneration = textSystem.outlineStoreGeneration
     let savedTextTransitions = previousTextTransitionByNodeID
     var collect = collectSubtree(
       node: root,
@@ -77,7 +78,9 @@ extension AppSession {
       emittedNodeIDs: &emittedNodeIDs,
       into: &builder
     )
-    if textSystem.atlas.evictionCount != startEvictions {
+    if textSystem.atlas.evictionCount != startEvictions
+      || textSystem.outlineStoreGeneration != startOutlineGeneration
+    {
       collect = retryCollectAfterAtlasEviction(
         root: root, viewportClip: viewportClip, context: context,
         savedTextTransitions: savedTextTransitions,
@@ -138,6 +141,7 @@ extension AppSession {
       atlasRevision: revision,
       atlasImagePages: imagePages,
       outlineStore: outlineSnapshot,
+      outlineStoreGeneration: textSystem.outlineStoreGeneration,
       hitEntries: builder.hitEntries,
       lowerMs: context.lowerMs,
       layoutMs: context.layoutMs,

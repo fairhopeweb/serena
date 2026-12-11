@@ -1,28 +1,40 @@
 public import Configuration
 public import Logging
 
-#if canImport(FoundationEssentials)
-  internal import FoundationEssentials
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#elseif canImport(WinSDK)
+  private import WinSDK
 #else
-  internal import Foundation
+  #if canImport(FoundationEssentials)
+    internal import FoundationEssentials
+  #else
+    internal import Foundation
+  #endif
 #endif
 
 /// Process-wide and task-scoped configuration access backed by `swift-configuration`.
 ///
 /// Reads from the live process environment by default (preserving exact-case lookups while
-/// supporting case-insensitive uppercase fallbacks for mixed-case Windows and lowercase POSIX
-/// environment variables), and supports task-local overrides via `withReader(_:operation:)` and
-/// `withValues(_:operation:)`.
+/// supporting case-insensitive fallbacks without copying or sorting the full environment),
+/// and supports task-local overrides via `withReader(_:operation:)` and `withValues(_:operation:)`.
 public enum SerenaConfiguration: Sendable {
   @TaskLocal
   private static var overrideReader: ConfigReader?
 
+  private static let liveProcessReader = ConfigReader(provider: LiveProcessEnvironmentProvider())
+
   /// The active `ConfigReader` for the current task.
   ///
-  /// When no task-local override is active, creates a fresh reader from the live process
-  /// environment so runtime environment changes are observed immediately.
+  /// When no task-local override is active, returns a shared reader backed by direct live process
+  /// environment lookups so runtime environment changes are observed immediately without copying
+  /// or sorting the entire process environment.
   public static var current: ConfigReader {
-    overrideReader ?? makeEnvironmentReader(environment: ProcessInfo.processInfo.environment)
+    overrideReader ?? liveProcessReader
   }
 
   /// Executes `operation` with `reader` bound as `SerenaConfiguration.current`.
@@ -105,7 +117,7 @@ public enum SerenaConfiguration: Sendable {
   /// returning `nil` if the trimmed result is empty.
   public static func trimmedString(forKey key: String) -> String? {
     guard let raw = string(forKey: key) else { return nil }
-    let trimmed = trimWhitespace(raw)
+    let trimmed = raw.trimmingASCIIWhitespace()
     return trimmed.isEmpty ? nil : trimmed
   }
 
@@ -304,19 +316,8 @@ public enum SerenaConfiguration: Sendable {
     return encodedComponents.joined(separator: "_")
   }
 
-  private static func trimWhitespace(_ raw: String) -> String {
-    var slice = raw[...]
-    while let first = slice.first, first.isWhitespace {
-      slice.removeFirst()
-    }
-    while let last = slice.last, last.isWhitespace {
-      slice.removeLast()
-    }
-    return String(slice)
-  }
-
-  private static func parseBool(_ raw: String) -> Bool? {
-    switch trimWhitespace(raw).lowercased() {
+  internal static func parseBool(_ raw: String) -> Bool? {
+    switch raw.trimmingASCIIWhitespace().lowercasedASCII() {
     case "true", "yes", "1":
       return true
     case "false", "no", "0":
@@ -324,6 +325,149 @@ public enum SerenaConfiguration: Sendable {
     default:
       return nil
     }
+  }
+}
+
+/// Leaf `@safe` C-FFI wrapper for direct O(1)-allocation process environment lookups.
+private enum ProcessEnvironmentLookup {
+  @safe
+  static func rawValue(forName name: String) -> String? {
+    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
+    #if canImport(Darwin)
+      return name.withCString { cName in
+        guard let ptr = unsafe Darwin.getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #elseif canImport(Glibc)
+      return name.withCString { cName in
+        guard let ptr = unsafe Glibc.getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #elseif canImport(Musl)
+      return name.withCString { cName in
+        guard let ptr = unsafe Musl.getenv(cName) else { return nil }
+        return unsafe String(cString: ptr)
+      }
+    #elseif canImport(WinSDK)
+      return name.withCString(encodedAs: UTF16.self) { namePtr in
+        let required = unsafe WinSDK.GetEnvironmentVariableW(namePtr, nil, 0)
+        if required == 0 {
+          return WinSDK.GetLastError() == WinSDK.DWORD(WinSDK.ERROR_ENVVAR_NOT_FOUND)
+            ? nil : ""
+        }
+        var buffer = [WinSDK.WCHAR](repeating: 0, count: Int(required))
+        let written = buffer.withUnsafeMutableBufferPointer { dst in
+          unsafe WinSDK.GetEnvironmentVariableW(namePtr, dst.baseAddress, required)
+        }
+        guard written > 0 else {
+          return WinSDK.GetLastError() == WinSDK.DWORD(WinSDK.ERROR_ENVVAR_NOT_FOUND)
+            ? nil : ""
+        }
+        let count = min(Int(written), buffer.count)
+        return String(decoding: buffer[..<count], as: UTF16.self)
+      }
+    #else
+      let env = ProcessInfo.processInfo.environment
+      if let exact = env[name] {
+        return exact
+      }
+      let target = name.lowercasedASCII()
+      for (key, value) in env where key.lowercasedASCII() == target {
+        return value
+      }
+      return nil
+    #endif
+  }
+}
+
+/// Live process environment provider that probes exact, uppercased, and lowercased variable names
+/// directly without copying or sorting the full process environment dictionary.
+private struct LiveProcessEnvironmentProvider: ConfigProvider, ConfigSnapshot {
+  let providerName: String = "SerenaLiveProcessEnvironmentProvider"
+
+  func value(forKey key: AbsoluteConfigKey, type: ConfigType) throws -> LookupResult {
+    let encoded = SerenaConfiguration.encodeEnvironmentKey(ConfigKey(key.components))
+    guard let (matchedKey, rawValue) = resolveRaw(forKey: key, encoded: encoded) else {
+      return LookupResult(encodedKey: encoded, value: nil)
+    }
+    switch type {
+    case .string:
+      return LookupResult(
+        encodedKey: matchedKey,
+        value: ConfigValue(.string(rawValue), isSecret: false)
+      )
+    case .bool:
+      let parsed = SerenaConfiguration.parseBool(rawValue).map {
+        ConfigValue(.bool($0), isSecret: false)
+      }
+      return LookupResult(encodedKey: matchedKey, value: parsed)
+    default:
+      let parsed = try EnvironmentVariablesProvider(
+        environmentVariables: [encoded: rawValue]
+      ).value(forKey: key, type: type)
+      return LookupResult(encodedKey: matchedKey, value: parsed.value)
+    }
+  }
+
+  private func resolveRaw(
+    forKey key: AbsoluteConfigKey,
+    encoded: String
+  ) -> (String, String)? {
+    if key.components.count == 1, let exact = key.components.first {
+      if let value = ProcessEnvironmentLookup.rawValue(forName: exact) {
+        return (exact, value)
+      }
+      if encoded != exact, let value = ProcessEnvironmentLookup.rawValue(forName: encoded) {
+        return (encoded, value)
+      }
+      let upper = exact.uppercased()
+      if upper != exact && upper != encoded,
+        let value = ProcessEnvironmentLookup.rawValue(forName: upper)
+      {
+        return (upper, value)
+      }
+      let lower = encoded.lowercasedASCII()
+      if lower != exact && lower != encoded && lower != upper,
+        let value = ProcessEnvironmentLookup.rawValue(forName: lower)
+      {
+        return (lower, value)
+      }
+      return nil
+    }
+    if let value = ProcessEnvironmentLookup.rawValue(forName: encoded) {
+      return (encoded, value)
+    }
+    let lower = encoded.lowercasedASCII()
+    if lower != encoded, let value = ProcessEnvironmentLookup.rawValue(forName: lower) {
+      return (lower, value)
+    }
+    return nil
+  }
+
+  func fetchValue(forKey key: AbsoluteConfigKey, type: ConfigType) async throws -> LookupResult {
+    try value(forKey: key, type: type)
+  }
+
+  func watchValue<Return: ~Copyable>(
+    forKey key: AbsoluteConfigKey,
+    type: ConfigType,
+    updatesHandler: (
+      _ updates: ConfigUpdatesAsyncSequence<Result<LookupResult, any Error>, Never>
+    ) async throws -> Return
+  ) async throws -> Return {
+    try await watchValueFromValue(forKey: key, type: type, updatesHandler: updatesHandler)
+  }
+
+  func snapshot() -> any ConfigSnapshot {
+    self
+  }
+
+  func watchSnapshot<Return: ~Copyable>(
+    updatesHandler: (
+      _ updates: ConfigUpdatesAsyncSequence<any ConfigSnapshot, Never>
+    ) async throws -> Return
+  ) async throws -> Return {
+    try await watchSnapshotFromSnapshot(updatesHandler: updatesHandler)
   }
 }
 

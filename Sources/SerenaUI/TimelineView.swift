@@ -401,12 +401,17 @@ private struct TimelineDriverState: Equatable, Sendable {
 
 /// Declarative view that re-evaluates its content according to a `TimelineSchedule` driven by a
 /// structured, cancellable `.task(id:)` timer loop.
-public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View {
+public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View, DirectStateBindable {
   public let schedule: Schedule
   internal let contentBuilder: @AppActor (TimelineViewDefaultContext) -> Content
   @State private var driverState = TimelineDriverState()
   @Environment(\.reducedMotion) private var reducedMotion
   @Environment(\.displayRefreshHz) private var displayRefreshHz
+
+  @AppActor
+  internal func bindDirectState(in binder: inout DirectStateBinder) {
+    binder.bind(_driverState)
+  }
 
   public init(
     _ schedule: Schedule,

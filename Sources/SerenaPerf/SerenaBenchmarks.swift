@@ -21,9 +21,9 @@ public enum SerenaBenchmarks {
   public static let coldFirstFrameBudgetMs = 150.0
   public static let listMaxRealizedRows = 40
 
-  /// Warms up a 250-node `AnimationStore`, `MotionScene`, `ScrollPhysics`, pre-reserved
-  /// `UniqueArray<GPUInstance>` encoder, and `StagingPool` upload ring, then executes 120
-  /// steady-state animating ticks (1 second at 120 Hz) and returns the exact net heap delta.
+  /// Warms up a 250-node `AnimationStore`, `MotionScene`, `ScrollPhysics`, and pre-reserved
+  /// `UniqueArray<GPUInstance>` encoder, then executes 120 steady-state animating ticks (1 second
+  /// at 120 Hz) and returns the exact net heap delta.
   public static func steadyFrameAllocationAudit() -> AllocationDelta {
     let nodeCount = 250
     let dt = 1.0 / 120.0
@@ -31,17 +31,12 @@ public enum SerenaBenchmarks {
     var motionScene = makeSteadyMotionScene(nodeCount: nodeCount)
     var scroll = makeSteadyScrollPhysics()
     var instances = UniqueArray<GPUInstance>(capacity: nodeCount * 4)
-    var stagingPool = StagingPool()
-    var flushedCopies: [StagedCopy] = []
-    flushedCopies.reserveCapacity(8)
     var time = 0.0
-    var frameFence: UInt64 = 0
     var checksum: UInt64 = 0
     let shadowColor = Color.srgb(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.22)
     let borderColor = Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.14)
 
     let delta = AllocationGate.measure(warmup: 4, iterations: 120) {
-      frameFence &+= 1
       time += dt
       _ = animStore.tick(at: time)
       animStore.clearSettledEvents()
@@ -58,24 +53,13 @@ public enum SerenaBenchmarks {
         into: &instances
       )
       checksum ^= foldInstances(instances.span)
-      if let staged = stagingPool.writeInstances(
-        bufferID: SerenaGPUBackend.instanceBufferID,
-        offset: 0,
-        instances: instances.span
-      ) {
-        checksum ^= UInt64(staged.byteCount)
-      }
-      stagingPool.flush(fence: frameFence, into: &flushedCopies)
-      checksum ^= UInt64(flushedCopies.count)
-      stagingPool.retire(completedFence: frameFence)
     }
 
     AllocationGate.blackBox(checksum)
     precondition(
       animStore.activeTrackCount > 0 && motionScene.store.activeTrackCount > 0
-        && scroll.isAnimating && instances.count == nodeCount * 2
-        && stagingPool.stats.chunkAllocations == 1 && stagingPool.stats.recycledChunks >= 120,
-      "Steady-frame allocation audit must keep animations, scroll, encoding, and staging active"
+        && scroll.isAnimating && instances.count == nodeCount * 2,
+      "Steady-frame allocation audit must keep animations, scroll, and encoding active"
     )
     return delta
   }

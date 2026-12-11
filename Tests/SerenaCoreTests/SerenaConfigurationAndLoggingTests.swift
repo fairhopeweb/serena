@@ -71,7 +71,7 @@ private enum SampleTypedError: Error, Equatable {
   case boom
 }
 
-@Suite("SerenaConfiguration")
+@Suite("SerenaConfiguration", .serialized)
 struct SerenaConfigurationTests {
   @Test("InMemoryProvider scoping via withValues resolves both dot and env keys")
   func inMemoryWithValuesScoping() {
@@ -372,6 +372,37 @@ struct SerenaConfigurationTests {
         throw .boom
       }
     }
+  }
+
+  @Test("Live process lookup supports case/dot normalization and yields to withValues overrides")
+  func liveLookupAndWithValuesPrecedence() {
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+      let key = "SERENA_LIVE_PRECEDENCE_TEST_FLAG"
+      defer { _ = key.withCString { unsafe unsetenv($0) } }
+      _ = key.withCString { cKey in
+        "  true  ".withCString { cVal in unsafe setenv(cKey, cVal, 1) }
+      }
+      #expect(
+        SerenaConfiguration.trimmedString(forKey: "serena.live.precedence.test.flag") == "true"
+      )
+      #expect(SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag") == true)
+      #expect(SerenaConfiguration.current.bool(forKey: "serena.live.precedence.test.flag") == true)
+
+      SerenaConfiguration.withValues([
+        "serena.live.precedence.test.flag": "false",
+        "SERENA_MIXED_CASE_KEY": "from-override",
+      ]) {
+        #expect(SerenaConfiguration.bool(forKey: key, default: true) == false)
+        #expect(
+          SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag", default: true)
+            == false
+        )
+        #expect(SerenaConfiguration.string(forKey: "serena.mixed.case.key") == "from-override")
+        #expect(SerenaConfiguration.environmentVariable("SERENA_MIXED_CASE_KEY") == "from-override")
+      }
+
+      #expect(SerenaConfiguration.bool(forKey: "serena.live.precedence.test.flag") == true)
+    #endif
   }
 }
 

@@ -337,6 +337,7 @@ public struct PerfHUDOverlay: View {
     }
   }
 
+  @AppActor
   private var fpsBadgeColor: Color {
     if snapshot.fps >= snapshot.targetHz * 0.90 {
       return theme.palette.success

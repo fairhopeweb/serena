@@ -3,13 +3,10 @@ public import SerenaRef
 public import SerenaRender
 
 /// GPU-backed `RenderBackend` orchestrating native Apple Metal or `wgpu-native` hardware
-/// rendering alongside `LayerPlanner`, `DamagePlanner`, `StagingPool`, and `ShaderVariantMachine`,
+/// rendering alongside `LayerPlanner`, `DamagePlanner`, and `ShaderVariantMachine`,
 /// with seamless deterministic fallback to `SerenaRefBackend` on GPU-less hosts.
 public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   public typealias BackendError = SerenaGPUError
-
-  package static let globalsBufferID: UInt64 = 1
-  package static let instanceBufferID: UInt64 = 2
 
   public let executionMode: GPUExecutionMode
   public let adapterInfo: WebGPUAdapterInfo
@@ -18,7 +15,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   internal var currentFramebuffer: RGBA8Framebuffer
   internal var layerPlanner: LayerPlanner
   internal var damagePlanner: DamagePlanner
-  internal var stagingPool: StagingPool
   internal var variantState: ShaderVariantMachine.State
   internal var variantSequence: AttemptSequence
   internal var frameCounter: UInt64
@@ -119,7 +115,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
     self.currentFramebuffer = RGBA8Framebuffer(width: 0, height: 0)
     self.layerPlanner = LayerPlanner(maxTargetDimension: adapterInfo.maxTextureDimension2D)
     self.damagePlanner = DamagePlanner()
-    self.stagingPool = StagingPool()
     self.variantState = .classic
     self.variantSequence = AttemptSequence()
     self.frameCounter = 0
@@ -166,7 +161,6 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   }
 
   package var shaderVariantState: ShaderVariantMachine.State { variantState }
-  package var stagingStats: StagingStats { stagingPool.stats }
   package var failedCustomEffectCount: Int { hardwareRenderer?.failedCustomEffectCount ?? 0 }
 
   /// When `true`, live swapchain frames push/pop a blocking validation scope (default `false` for
@@ -351,12 +345,10 @@ extension SerenaGPUBackend {
       hasCurrentFramebuffer = true
       offscreenReadbackPending = false
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: false)
-      stagingPool.retire(completedFence: frameCounter)
       return
     }
     if skipped {
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
-      stagingPool.retire(completedFence: frameCounter)
       return
     }
     let needsCPUOracle = referenceBackend.outlineEvaluator != nil && !hasPackedOutlineTexels
@@ -388,7 +380,6 @@ extension SerenaGPUBackend {
         damagePlanner.invalidate()
         renderer.invalidateRetainedState()
         offscreenReadbackPending = false
-        stagingPool.retire(completedFence: frameCounter)
         throw error
       }
     } else {
@@ -402,7 +393,6 @@ extension SerenaGPUBackend {
         planEncodeMs: planEncodeMs
       )
     }
-    stagingPool.retire(completedFence: frameCounter)
   }
 }
 
@@ -447,24 +437,9 @@ extension SerenaGPUBackend {
     )
     let zeroArea = vpWidth == 0 || vpHeight == 0
     let skipped = !zeroArea && keptDraw.isNoOpSkip && frameCounter > 1 && !splitTimeChanged
-
-    let (stagedCopies, stagedBytes) = stageFrameData(
-      globals: globals, instances: instances, skipInstances: skipped || zeroArea
-    )
-    let bindGroups = buildBindGroups(layerPlan: layerPlan)
-    let layerPasses = (zeroArea || skipped) ? [] : buildLayerPasses(layerPlan: layerPlan)
-    let drawCalls =
-      (zeroArea || skipped)
-      ? []
-      : buildDrawCalls(
-        instances: instances,
-        viewportWidth: vpWidth,
-        viewportHeight: vpHeight,
-        viewport: globals.viewport,
-        layerPlan: layerPlan,
-        keptDraw: keptDraw,
-        layerPasses: layerPasses
-      )
+    let stagedBytes =
+      MemoryLayout<GlobalsUniform>.stride
+      + ((skipped || zeroArea) ? 0 : instances.count * MemoryLayout<GPUInstance>.stride)
 
     let plan = GPUFramePlan(
       frameIndex: frameCounter,
@@ -472,28 +447,10 @@ extension SerenaGPUBackend {
       activeShaderVariant: variantState.activeVariant,
       layerPlan: layerPlan,
       keptDraw: keptDraw,
-      layerPasses: layerPasses,
-      drawCalls: drawCalls,
-      bindGroups: bindGroups,
-      stagedCopies: stagedCopies,
       stagedBytes: stagedBytes,
       skippedRedraw: skipped
     )
     lastFramePlan = plan
     return (vpWidth, vpHeight, zeroArea, skipped, plan)
-  }
-
-  private mutating func stageFrameData(
-    globals: GlobalsUniform,
-    instances: Span<GPUInstance>,
-    skipInstances: Bool
-  ) -> ([StagedCopy], Int) {
-    _ = stagingPool.writeUniform(bufferID: Self.globalsBufferID, offset: 0, value: globals)
-    if !skipInstances && !instances.isEmpty {
-      _ = stagingPool.writeInstances(
-        bufferID: Self.instanceBufferID, offset: 0, instances: instances)
-    }
-    let copies = stagingPool.flush(fence: frameCounter)
-    return (copies, copies.reduce(0) { $0 + $1.byteCount })
   }
 }

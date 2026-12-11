@@ -129,53 +129,18 @@ struct SerenaGPURegressionTests {
     #expect(gpu.lastFramePlan.keptDraw == .whole(reason: .invalidated))
   }
 
-  // MARK: - Blockers 4 & 5: StagingPool Zero-Fill Padding & Overflow/Negative Guards
+  // MARK: - Blockers 4 & 5: TextureRowPadding Overflow & Bounds Guards
 
-  @Test("Blockers 4 & 5: StagingPool zero-fills recycled padding and guards overflows/bad offsets")
-  func stagingPoolPaddingZeroFillAndGuards() {
-    var pool = StagingPool()
-
-    // Dirty the first chunk with 0xFF, flush, retire, and recycle it.
-    let dirty = [UInt8](repeating: 0xFF, count: 1024)
-    _ = pool.writeBuffer(bufferID: 1, offset: 0, bytes: dirty.span.bytes)
-    _ = pool.flush(fence: 1)
-    pool.retire(completedFence: 1)
-
-    // Recycled buffer write of 5 bytes (staged as 8 bytes) must zero-fill bytes [5, 6, 7].
+  @Test("Blockers 4 & 5: TextureRowPadding guards overflow and invalid bounds without trapping")
+  func textureRowPaddingOverflowAndBoundsGuards() {
     let five: [UInt8] = [1, 2, 3, 4, 5]
-    let bufCopy = pool.writeBuffer(bufferID: 2, offset: 0, bytes: five.span.bytes)
-    #expect(bufCopy?.byteCount == 8)
-    if let bufCopy, let staged = pool.inspectStagedBytes(for: bufCopy) {
-      #expect(staged == [1, 2, 3, 4, 5, 0, 0, 0])
-    } else {
-      Issue.record("Expected staged buffer copy")
-    }
-
-    // Recycled texture write (2x2 RGBA8 = 8B row, 256B padded) must zero-fill row tails.
-    let tex = [UInt8](repeating: 0x7A, count: 16)
-    let texCopy = pool.writeTextureRect(
-      textureID: 3, x: 0, y: 0, width: 2, height: 2, bytesPerPixel: 4, bytes: tex.span.bytes)
-    if let texCopy, let staged = pool.inspectStagedBytes(for: texCopy) {
-      #expect(staged.count == 512)
-      #expect(staged[8..<256].allSatisfy { $0 == 0 })
-      #expect(staged[264..<512].allSatisfy { $0 == 0 })
-    } else {
-      Issue.record("Expected staged texture copy")
-    }
-
-    // Overflow & invalid offset/origin guards must return nil/0/[] without trapping.
-    #expect(StagingPool.paddedRowBytes(width: Int.max, bytesPerPixel: 4) == 0)
-    #expect(StagingPool.unpadRows(five, rowBytes: Int.max, height: 2, paddedRow: Int.max).isEmpty)
-    #expect(pool.writeBuffer(bufferID: 1, offset: -4, bytes: five.span.bytes) == nil)
-    #expect(pool.writeBuffer(bufferID: 1, offset: 2, bytes: five.span.bytes) == nil)
+    #expect(TextureRowPadding.paddedRowBytes(width: Int.max, bytesPerPixel: 4) == 0)
+    #expect(TextureRowPadding.paddedRowBytes(width: -4, bytesPerPixel: 4) == 0)
+    #expect(TextureRowPadding.paddedRowBytes(width: 4, bytesPerPixel: 0) == 0)
     #expect(
-      pool.writeTextureRect(
-        textureID: 1, x: -1, y: 0, width: 2, height: 2, bytesPerPixel: 4, bytes: tex.span.bytes)
-        == nil)
-    #expect(
-      pool.writeTextureRect(
-        textureID: 1, x: 0, y: 0, width: Int.max, height: 2, bytesPerPixel: 4,
-        bytes: tex.span.bytes) == nil)
+      TextureRowPadding.unpadRows(five, rowBytes: Int.max, height: 2, paddedRow: Int.max).isEmpty)
+    #expect(TextureRowPadding.unpadRows(five, rowBytes: 8, height: 1, paddedRow: 4).isEmpty)
+    #expect(TextureRowPadding.unpadRows(five, rowBytes: 0, height: 1, paddedRow: 256).isEmpty)
   }
 
 }
@@ -290,7 +255,7 @@ struct SerenaGPUBoundaryRegressionTests {
   // MARK: - Blocker 8: SerenaGPUBackend Pass Encoding, Pinned Gate, Zero-Area & Resize
 
   @Test(
-    "Blocker 8: buildDrawCalls gates pinned on Windfoil, avoids double-drawing layers, and handles resize/0-area"
+    "Blocker 8: PinnedSpanPlanner and LayerPlanner gate pinned runs, splits, and resize/0-area"
   )
   func backendPassEncodingPinnedGateAndResize() throws {
     let rect = GPUInstance.roundedRect(rect: SIMD4(10, 10, 40, 40), fill: .white)
@@ -301,7 +266,14 @@ struct SerenaGPUBoundaryRegressionTests {
     let tenRects = Array(repeating: rect, count: 10)
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: tenRects.span)
     #expect(gpu.shaderVariantState.activeVariant == .classic)
-    #expect(gpu.lastFramePlan.drawCalls.allSatisfy { $0.pipeline == .generalUber })
+    let classicPlan = PinnedSpanPlanner.plan(
+      instances: tenRects.span,
+      range: 0..<tenRects.count,
+      pinnedAvailable: gpu.shaderVariantState.activeVariant == .windfoil,
+      isMainFrameTarget: true,
+      isLCDDualSource: false
+    )
+    #expect(classicPlan == .singleUber(0..<tenRects.count))
 
     // Once promoted to Windfoil, homogeneous `.rect` runs split onto `.pinned(.rect)`.
     let windfoilTrigger = [
@@ -313,9 +285,20 @@ struct SerenaGPUBoundaryRegressionTests {
       globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: windfoilTrigger.span)
     #expect(gpu.shaderVariantState.activeVariant == .windfoil)
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: tenRects.span)
-    #expect(gpu.lastFramePlan.drawCalls.contains { $0.pipeline == .pinned(.rect) })
+    let windfoilPlan = PinnedSpanPlanner.plan(
+      instances: tenRects.span,
+      range: 0..<tenRects.count,
+      pinnedAvailable: gpu.shaderVariantState.activeVariant == .windfoil,
+      isMainFrameTarget: true,
+      isLCDDualSource: false
+    )
+    if case .pinnedRuns(let runs) = windfoilPlan {
+      #expect(runs.contains { $0.pipeline == .pinned(.rect) })
+    } else {
+      Issue.record("Expected pinned runs once promoted to Windfoil")
+    }
 
-    // Isolated `.render`, `.skip`, and root `BackdropBlur` split: children must NOT double-draw in root.
+    // Isolated `.render`, `.skip`, and root `BackdropBlur` split are recorded in layerPlan.
     let layered: [GPUInstance] = [
       rect,  // 0: root before render layer
       GPUInstance.layerBegin(rect: SIMD4(10, 10, 40, 40), opacity: 0.5),  // 1: render composite
@@ -329,17 +312,19 @@ struct SerenaGPUBoundaryRegressionTests {
       rect,  // 9: root after split
     ]
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(100, 100)), instances: layered.span)
-    let rootCalls = gpu.lastFramePlan.drawCalls.filter { $0.targetID == nil }
-    let layerCalls = gpu.lastFramePlan.drawCalls.filter { $0.targetID != nil }
-    #expect(layerCalls.count == 1 && layerCalls[0].instanceRange == 2..<4)
-    #expect(rootCalls.map(\.instanceRange) == [0..<1, 1..<2, 9..<10])
+    let scopes = gpu.lastFramePlan.layerPlan.scopes
+    #expect(scopes.count == 2)
+    #expect(scopes[0].disposition.isRender)
+    #expect(scopes[0].beginIndex == 1 && scopes[0].endIndex == 4)
+    #expect(scopes[1].disposition == .skip)
+    #expect(gpu.lastFramePlan.layerPlan.splits.map(\.instanceIndex) == [8])
 
-    // Viewport resize updates framebuffer dimensions; zero-area viewport produces empty drawCalls.
+    // Viewport resize updates framebuffer dimensions; zero-area viewport skips instance staging.
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(180, 90)), instances: tenRects.span)
     #expect(gpu.framebuffer.width == 180 && gpu.framebuffer.height == 90)
     try gpu.submit(globals: GlobalsUniform(viewport: SIMD2(0, 90)), instances: tenRects.span)
     #expect(gpu.framebuffer.width == 0 && gpu.framebuffer.height == 90)
-    #expect(gpu.lastFramePlan.drawCalls.isEmpty)
-    #expect(gpu.lastFramePlan.layerPasses.isEmpty)
+    #expect(gpu.lastFramePlan.stagedBytes == 32)
+    #expect(gpu.lastSubmitTimings.drawCallCount == 0)
   }
 }

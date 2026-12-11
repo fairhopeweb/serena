@@ -17,7 +17,7 @@ private struct WebViewDriverKey: EnvironmentKey {
   static let defaultValue: any WebViewDriver = HeadlessWebViewDriver()
 }
 
-internal final class WebViewScriptMessageBox: @unchecked Sendable {
+internal final class WebViewScriptMessageBox: Sendable {
   let handler: @AppActor (WebViewScriptMessage) -> Void
 
   init(_ handler: @escaping @AppActor (WebViewScriptMessage) -> Void) {

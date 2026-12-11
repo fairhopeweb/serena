@@ -107,9 +107,20 @@ public enum OSNotificationDriverFactory {
     #elseif os(Linux)
       return LinuxOSNotificationDriver()
     #else
-      return MockOSNotificationDriver()
+      return UnsupportedOSNotificationDriver()
     #endif
   }
+}
+
+/// Honest `OSNotificationDriver` for platforms without a native notification implementation.
+public struct UnsupportedOSNotificationDriver: OSNotificationDriver, Sendable {
+  public init() {}
+  public func post(
+    _: OSNotificationSpec,
+    wake _: (@Sendable () -> Void)?
+  ) async -> OSNotificationDeliveryStatus { .unsupported }
+  public func drainResponses() -> [OSNotificationResponse] { [] }
+  public func shutdown() {}
 }
 
 /// Deterministic mock `OSNotificationDriver` for headless tests across all platforms.

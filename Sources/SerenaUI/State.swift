@@ -145,7 +145,7 @@ internal final class EnvironmentScopeLayer {
 
 // MARK: - ViewStateStore & @State
 
-/// Internal protocol implemented by `@State` and `@FocusState` property wrappers so
+/// Internal protocol implemented by `@State`, `@FocusState`, and `@Namespace` property wrappers so
 /// `LoweringSession` binds composite view state to `ViewStateStore` by `StructuralPath`.
 internal protocol ViewStateBindableProperty {
   @AppActor
@@ -153,6 +153,81 @@ internal protocol ViewStateBindableProperty {
 
   @AppActor
   func bindStateReadOnly(in store: ViewStateStore, path: StructuralPath, slot: Int)
+}
+
+/// Zero-allocation slot binder passed to built-in `DirectStateBindable` composite views.
+@AppActor
+internal struct DirectStateBinder {
+  private let store: ViewStateStore
+  private let path: StructuralPath
+  private let isCommit: Bool
+  internal private(set) var slot: Int = 0
+
+  internal init(store: ViewStateStore, path: StructuralPath, isCommit: Bool) {
+    self.store = store
+    self.path = path
+    self.isCommit = isCommit
+  }
+
+  internal mutating func bind<P: ViewStateBindableProperty>(_ property: P) {
+    if isCommit {
+      property.bindState(in: store, path: path, slot: slot)
+    } else {
+      property.bindStateReadOnly(in: store, path: path, slot: slot)
+    }
+    slot += 1
+  }
+}
+
+/// Internal fast-path protocol allowing built-in stateful `SerenaUI` composite views and modifiers
+/// to bind their state properties directly with zero `Mirror(reflecting:)` calls.
+internal protocol DirectStateBindable {
+  @AppActor
+  func bindDirectState(in binder: inout DirectStateBinder)
+}
+
+private protocol OptionalBindableTypeInspector {
+  static var wrappedTypeCouldBeBindable: Bool { get }
+}
+
+extension Optional: OptionalBindableTypeInspector {
+  fileprivate static var wrappedTypeCouldBeBindable: Bool {
+    Wrapped.self is any ViewStateBindableProperty.Type
+      || Wrapped.self == Any.self
+      || Wrapped.self == (any Sendable).self
+      || Wrapped.self == (any ViewStateBindableProperty).self
+  }
+}
+
+/// Cached per-type state-binding strategy stored on `@AppActor` keyed by `ObjectIdentifier`.
+internal enum ViewStateBindingKind: Equatable {
+  case stateless
+  case direct
+  case reflective(bindableIndices: [Int]?)
+}
+
+/// `@AppActor`-isolated per-type cache avoiding repeated `Mirror(reflecting:)` allocations for
+/// stateless composite views and built-in `DirectStateBindable` controls.
+@AppActor
+internal enum ViewStateBindingCache {
+  private static var kindsByTypeID: [ObjectIdentifier: ViewStateBindingKind] = [:]
+  private static var mirrorCountsByTypeID: [ObjectIdentifier: Int] = [:]
+
+  internal static func kind(for typeID: ObjectIdentifier) -> ViewStateBindingKind? {
+    kindsByTypeID[typeID]
+  }
+  internal static func cachedKind(for type: Any.Type) -> ViewStateBindingKind? {
+    kindsByTypeID[ObjectIdentifier(type)]
+  }
+  internal static func store(_ kind: ViewStateBindingKind, for typeID: ObjectIdentifier) {
+    kindsByTypeID[typeID] = kind
+  }
+  internal static func recordMirrorInvocation(for typeID: ObjectIdentifier) {
+    mirrorCountsByTypeID[typeID, default: 0] &+= 1
+  }
+  internal static func mirrorInvocationCount(for type: Any.Type) -> Int {
+    mirrorCountsByTypeID[ObjectIdentifier(type), default: 0]
+  }
 }
 
 @AppActor
@@ -297,22 +372,132 @@ extension State: ViewStateBindableProperty {
 extension LoweringSession {
   internal mutating func bindCompositeState<T>(of value: T, at statePath: StructuralPath) {
     guard MemoryLayout<T>.size > 0 else { return }
+    let typeID =
+      (T.self is AnyClass)
+      ? ObjectIdentifier(type(of: value))
+      : ObjectIdentifier(T.self)
+
+    if let cached = ViewStateBindingCache.kind(for: typeID) {
+      switch cached {
+      case .stateless: return
+      case .direct:
+        if let direct = value as? any DirectStateBindable {
+          bindDirectCompositeState(direct, at: statePath)
+        }
+        return
+      case .reflective(let bindableIndices):
+        bindReflectiveCompositeState(
+          of: value,
+          typeID: typeID,
+          at: statePath,
+          bindableIndices: bindableIndices
+        )
+        return
+      }
+    }
+    if let direct = value as? any DirectStateBindable {
+      ViewStateBindingCache.store(.direct, for: typeID)
+      bindDirectCompositeState(direct, at: statePath)
+      return
+    }
+    classifyAndBindCompositeState(of: value, typeID: typeID, at: statePath)
+  }
+
+  private mutating func bindDirectCompositeState(
+    _ direct: any DirectStateBindable, at statePath: StructuralPath
+  ) {
+    var binder = DirectStateBinder(store: cache.viewStateStore, path: statePath, isCommit: isCommit)
+    direct.bindDirectState(in: &binder)
+    recordVisitedStatePathIfNeeded(statePath, slotCount: binder.slot)
+  }
+
+  private mutating func classifyAndBindCompositeState<T>(
+    of value: T,
+    typeID: ObjectIdentifier,
+    at statePath: StructuralPath
+  ) {
+    ViewStateBindingCache.recordMirrorInvocation(for: typeID)
     let mirror = Mirror(reflecting: value)
     var slot = 0
+    var childIndex = 0
+    var bindableIndices: [Int] = []
+    var hasDynamicBindableSlot =
+      (mirror.displayStyle != .struct && mirror.displayStyle != .class)
+      || (value is any CustomReflectable)
+
     for child in mirror.children {
-      guard let prop = child.value as? any ViewStateBindableProperty else { continue }
-      if isCommit {
-        prop.bindState(in: cache.viewStateStore, path: statePath, slot: slot)
-      } else {
-        prop.bindStateReadOnly(in: cache.viewStateStore, path: statePath, slot: slot)
+      if let prop = child.value as? any ViewStateBindableProperty {
+        bindProperty(prop, at: statePath, slot: slot)
+        bindableIndices.append(childIndex)
+        slot += 1
+      } else if let optionalType = type(of: child.value) as? any OptionalBindableTypeInspector.Type,
+        optionalType.wrappedTypeCouldBeBindable
+      {
+        hasDynamicBindableSlot = true
       }
-      slot += 1
+      childIndex += 1
     }
-    if isCommit && slot > 0 {
-      visitedStatePaths.insert(statePath)
-      if !collectedStatePathsStack.isEmpty {
-        collectedStatePathsStack[collectedStatePathsStack.count - 1].append(statePath)
+
+    if bindableIndices.isEmpty && !hasDynamicBindableSlot {
+      ViewStateBindingCache.store(.stateless, for: typeID)
+    } else {
+      let cachedIndices: [Int]? = hasDynamicBindableSlot ? nil : bindableIndices
+      ViewStateBindingCache.store(.reflective(bindableIndices: cachedIndices), for: typeID)
+    }
+    recordVisitedStatePathIfNeeded(statePath, slotCount: slot)
+  }
+
+  private mutating func bindReflectiveCompositeState<T>(
+    of value: T,
+    typeID: ObjectIdentifier,
+    at statePath: StructuralPath,
+    bindableIndices: [Int]?
+  ) {
+    ViewStateBindingCache.recordMirrorInvocation(for: typeID)
+    let mirror = Mirror(reflecting: value)
+    var slot = 0
+    if let bindableIndices {
+      var targetCursor = 0
+      var childIndex = 0
+      for child in mirror.children {
+        guard targetCursor < bindableIndices.count else { break }
+        if childIndex == bindableIndices[targetCursor] {
+          if let prop = child.value as? any ViewStateBindableProperty {
+            bindProperty(prop, at: statePath, slot: slot)
+            slot += 1
+          }
+          targetCursor += 1
+        }
+        childIndex += 1
       }
+    } else {
+      for child in mirror.children {
+        guard let prop = child.value as? any ViewStateBindableProperty else { continue }
+        bindProperty(prop, at: statePath, slot: slot)
+        slot += 1
+      }
+    }
+    recordVisitedStatePathIfNeeded(statePath, slotCount: slot)
+  }
+
+  private func bindProperty(
+    _ prop: any ViewStateBindableProperty, at statePath: StructuralPath, slot: Int
+  ) {
+    if isCommit {
+      prop.bindState(in: cache.viewStateStore, path: statePath, slot: slot)
+    } else {
+      prop.bindStateReadOnly(in: cache.viewStateStore, path: statePath, slot: slot)
+    }
+  }
+
+  private mutating func recordVisitedStatePathIfNeeded(
+    _ statePath: StructuralPath,
+    slotCount: Int
+  ) {
+    guard isCommit && slotCount > 0 else { return }
+    visitedStatePaths.insert(statePath)
+    if !collectedStatePathsStack.isEmpty {
+      collectedStatePathsStack[collectedStatePathsStack.count - 1].append(statePath)
     }
   }
 

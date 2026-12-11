@@ -101,7 +101,7 @@ struct DedicatedThreadExecutorTests {
     #expect(borderPx.g == 0)
 
     // Container 3 must open an isolated group layer so overlapped & single child pixels match!
-    #expect(await pipeline.lastFramePlan.layerPasses.count == 1)
+    #expect(await pipeline.lastFramePlan.layerPlan.scopes.filter(\.disposition.isRender).count == 1)
     let singleChildPx = fb.pixel(x: 70, y: 30)
     let overlappedPx = fb.pixel(x: 90, y: 30)
     #expect(singleChildPx == overlappedPx)

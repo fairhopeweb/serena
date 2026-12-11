@@ -457,4 +457,52 @@ extension Phase38ColdStartArchiveTests {
     let contents = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
     #expect(contents.filter { $0.contains(".tmp-") }.isEmpty)
   }
+
+  @Test("SerenaConfiguration.withValues controls SerenaMetal settings")
+  func serenaConfigurationWithValuesControlsMetalSettings() throws {
+    SerenaConfiguration.withValues([
+      "SERENA_DISABLE_METAL_ARCHIVE": "true",
+      "SERENA_METAL_CACHE_DIR": "  /cfg/metal-cache  ",
+      "SERENA_METALLIB_PATH": "  /cfg/custom.metallib  ",
+      "XDG_CACHE_HOME": "/cfg/xdg",
+      "HOME": "/cfg/home",
+    ]) {
+      #expect(MetalBinaryArchiveCache.isArchiveDisabled(explicitFlag: false))
+      #expect(
+        MetalBinaryArchiveCache.resolveCacheDirectory(override: nil)?.path == "/cfg/metal-cache"
+      )
+      let candidates = MetalLibraryLoader.resolveCandidateMetallibURLs(
+        explicitPath: nil, cacheDirectory: nil, mslHashHex: "0123456789abcdef"
+      )
+      #expect(candidates.first?.url.path == "/cfg/custom.metallib")
+    }
+
+    SerenaConfiguration.withValues([
+      "SERENA_DISABLE_METAL_ARCHIVE": "0",
+      "XDG_CACHE_HOME": "/cfg/xdg-only",
+    ]) {
+      #expect(!MetalBinaryArchiveCache.isArchiveDisabled(explicitFlag: false))
+      #expect(
+        MetalBinaryArchiveCache.resolveCacheDirectory(override: nil)?.path
+          == "/cfg/xdg-only/serena/metal"
+      )
+    }
+
+    if MetalTestEnv.isMetalAvailableOrRequired {
+      let tempDir = try makeTempDirectory(tag: "cfg-override")
+      defer { cleanupDirectory(tempDir) }
+
+      try SerenaConfiguration.withValues(["SERENA_DISABLE_METAL_ARCHIVE": "1"]) {
+        let disabledCtx = try MetalContext()
+        #expect(disabledCtx.startupMetrics.binaryArchivePath == nil)
+        #expect(!disabledCtx.startupMetrics.binaryArchiveLoaded)
+      }
+
+      try SerenaConfiguration.withValues(["SERENA_METAL_CACHE_DIR": tempDir.path]) {
+        let customDirCtx = try MetalContext()
+        let path = try #require(customDirCtx.startupMetrics.binaryArchivePath)
+        #expect(path.hasPrefix(tempDir.path))
+      }
+    }
+  }
 }

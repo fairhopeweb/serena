@@ -351,7 +351,7 @@ internal final class WebGPURenderer {
     let (_, readbackBuf, paddedRow) = try resources.ensureReadbackResources(
       width: width, height: height)
     let raw = try context.readMappedBuffer(readbackBuf.buffer, size: paddedRow * height)
-    let pixels = StagingPool.unpadRows(
+    let pixels = TextureRowPadding.unpadRows(
       raw, rowBytes: width * 4, height: height, paddedRow: paddedRow)
     guard pixels.count == width * height * 4 else {
       throw .deviceError("Readback byte count mismatch: got \(pixels.count)")

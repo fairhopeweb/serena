@@ -75,8 +75,13 @@ public struct RelativeTimeFormatter: Sendable, Equatable {
       case "de": return "jetzt"
       case "fr": return "maintenant"
       case "es": return "ahora"
+      case "it": return "ora"
+      case "pt": return "agora"
+      case "nl": return "nu"
+      case "pl": return "teraz"
       case "ja": return "\u{4ECA}"
       case "zh": return "\u{73B0}\u{5728}"
+      case "ko": return "\u{C9C0}\u{AE08}"
       case "ru": return "\u{0441}\u{0435}\u{0439}\u{0447}\u{0430}\u{0441}"
       case "ar": return "\u{0627}\u{0644}\u{0622}\u{0646}"
       default: return "now"
@@ -96,12 +101,27 @@ public struct RelativeTimeFormatter: Sendable, Equatable {
       case ("es", -1): return "ayer"
       case ("es", 0): return "hoy"
       case ("es", 1): return "ma\u{00F1}ana"
+      case ("it", -1): return "ieri"
+      case ("it", 0): return "oggi"
+      case ("it", 1): return "domani"
+      case ("pt", -1): return "ontem"
+      case ("pt", 0): return "hoje"
+      case ("pt", 1): return "amanh\u{00E3}"
+      case ("nl", -1): return "gisteren"
+      case ("nl", 0): return "vandaag"
+      case ("nl", 1): return "morgen"
       case ("ja", -1): return "\u{6628}\u{65E5}"
       case ("ja", 0): return "\u{4ECA}\u{65E5}"
       case ("ja", 1): return "\u{660E}\u{65E5}"
       case ("zh", -1): return "\u{6628}\u{5929}"
       case ("zh", 0): return "\u{4ECA}\u{5929}"
       case ("zh", 1): return "\u{660E}\u{5929}"
+      case ("ko", -1): return "\u{C5B4}\u{C81C}"
+      case ("ko", 0): return "\u{C624}\u{B298}"
+      case ("ko", 1): return "\u{B0B4}\u{C77C}"
+      case ("ar", -1): return "\u{0623}\u{0645}\u{0633}"
+      case ("ar", 0): return "\u{0627}\u{0644}\u{064A}\u{0648}\u{0645}"
+      case ("ar", 1): return "\u{063A}\u{062F}\u{064B}\u{0627}"
       default: return nil
       }
     }
@@ -121,14 +141,24 @@ public struct RelativeTimeFormatter: Sendable, Equatable {
       return frenchUnit(unit, singular: singular)
     case "es":
       return spanishUnit(unit, singular: singular)
+    case "it":
+      return italianUnit(unit, singular: singular)
+    case "pt":
+      return portugueseUnit(unit, singular: singular)
+    case "nl":
+      return dutchUnit(unit, singular: singular)
     case "ja":
       return cjkUnit(unit, isJapanese: true)
     case "zh":
       return cjkUnit(unit, isJapanese: false)
+    case "ko":
+      return koreanUnit(unit)
     case "ru":
       return russianUnit(unit, category: category)
     case "pl":
       return polishUnit(unit, category: category)
+    case "ar":
+      return arabicUnit(unit, category: category)
     default:
       return englishUnit(unit, singular: singular)
     }
@@ -179,6 +209,83 @@ public struct RelativeTimeFormatter: Sendable, Equatable {
     case .week: return singular ? "semana" : "semanas"
     case .month: return singular ? "mes" : "meses"
     case .year: return singular ? "a\u{00F1}o" : "a\u{00F1}os"
+    }
+  }
+
+  private static func italianUnit(_ unit: RelativeTimeUnit, singular: Bool) -> String {
+    switch unit {
+    case .second: return singular ? "secondo" : "secondi"
+    case .minute: return singular ? "minuto" : "minuti"
+    case .hour: return singular ? "ora" : "ore"
+    case .day: return singular ? "giorno" : "giorni"
+    case .week: return singular ? "settimana" : "settimane"
+    case .month: return singular ? "mese" : "mesi"
+    case .year: return singular ? "anno" : "anni"
+    }
+  }
+
+  private static func portugueseUnit(_ unit: RelativeTimeUnit, singular: Bool) -> String {
+    switch unit {
+    case .second: return singular ? "segundo" : "segundos"
+    case .minute: return singular ? "minuto" : "minutos"
+    case .hour: return singular ? "hora" : "horas"
+    case .day: return singular ? "dia" : "dias"
+    case .week: return singular ? "semana" : "semanas"
+    case .month: return singular ? "m\u{00EA}s" : "meses"
+    case .year: return singular ? "ano" : "anos"
+    }
+  }
+
+  private static func dutchUnit(_ unit: RelativeTimeUnit, singular: Bool) -> String {
+    switch unit {
+    case .second: return singular ? "seconde" : "seconden"
+    case .minute: return singular ? "minuut" : "minuten"
+    case .hour: return "uur"
+    case .day: return singular ? "dag" : "dagen"
+    case .week: return singular ? "week" : "weken"
+    case .month: return singular ? "maand" : "maanden"
+    case .year: return "jaar"
+    }
+  }
+
+  private static func koreanUnit(_ unit: RelativeTimeUnit) -> String {
+    switch unit {
+    case .second: return "\u{CD08}"
+    case .minute: return "\u{BD84}"
+    case .hour: return "\u{C2DC}\u{AC04}"
+    case .day: return "\u{C77C}"
+    case .week: return "\u{C8FC}"
+    case .month: return "\u{AC1C}\u{C6D4}"
+    case .year: return "\u{B144}"
+    }
+  }
+
+  private static func arabicUnit(_ unit: RelativeTimeUnit, category: PluralCategory) -> String {
+    switch (unit, category) {
+    case (.second, .two): return "\u{062B}\u{0627}\u{0646}\u{064A}\u{062A}\u{064A}\u{0646}"
+    case (.second, .few): return "\u{062B}\u{0648}\u{0627}\u{0646}"
+    case (.second, _): return "\u{062B}\u{0627}\u{0646}\u{064A}\u{0629}"
+    case (.minute, .two): return "\u{062F}\u{0642}\u{064A}\u{0642}\u{062A}\u{064A}\u{0646}"
+    case (.minute, .few): return "\u{062F}\u{0642}\u{0627}\u{0626}\u{0642}"
+    case (.minute, _): return "\u{062F}\u{0642}\u{064A}\u{0642}\u{0629}"
+    case (.hour, .two): return "\u{0633}\u{0627}\u{0639}\u{062A}\u{064A}\u{0646}"
+    case (.hour, .few): return "\u{0633}\u{0627}\u{0639}\u{0627}\u{062A}"
+    case (.hour, _): return "\u{0633}\u{0627}\u{0639}\u{0629}"
+    case (.day, .two): return "\u{064A}\u{0648}\u{0645}\u{064A}\u{0646}"
+    case (.day, .few): return "\u{0623}\u{064A}\u{0627}\u{0645}"
+    case (.day, .many): return "\u{064A}\u{0648}\u{0645}\u{064B}\u{0627}"
+    case (.day, _): return "\u{064A}\u{0648}\u{0645}"
+    case (.week, .two): return "\u{0623}\u{0633}\u{0628}\u{0648}\u{0639}\u{064A}\u{0646}"
+    case (.week, .few): return "\u{0623}\u{0633}\u{0627}\u{0628}\u{064A}\u{0639}"
+    case (.week, .many): return "\u{0623}\u{0633}\u{0628}\u{0648}\u{0639}\u{064B}\u{0627}"
+    case (.week, _): return "\u{0623}\u{0633}\u{0628}\u{0648}\u{0639}"
+    case (.month, .two): return "\u{0634}\u{0647}\u{0631}\u{064A}\u{0646}"
+    case (.month, .few): return "\u{0623}\u{0634}\u{0647}\u{0631}"
+    case (.month, .many): return "\u{0634}\u{0647}\u{0631}\u{064B}\u{0627}"
+    case (.month, _): return "\u{0634}\u{0647}\u{0631}"
+    case (.year, .two): return "\u{0633}\u{0646}\u{062A}\u{064A}\u{0646}"
+    case (.year, .few): return "\u{0633}\u{0646}\u{0648}\u{0627}\u{062A}"
+    case (.year, _): return "\u{0633}\u{0646}\u{0629}"
     }
   }
 

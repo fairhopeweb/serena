@@ -374,6 +374,7 @@ public struct Environment<Value>: Sendable {
     self.source = .optionalObject(typeID: ObjectIdentifier(T.self))
   }
 
+  @AppActor
   public var wrappedValue: Value {
     let env = EnvironmentValues.current
     switch source {

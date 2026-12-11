@@ -309,7 +309,9 @@ struct SerenaRuntimeRegressionTests {
     _ = try await pipeline.renderFrame(at: 0.1)
     let midBlur = await pipeline.presentedNode(for: 11)?.blur ?? -1
     #expect(midBlur > 4.0 && midBlur < 6.0)
-    let passBlur = await pipeline.lastFramePlan.layerPasses.first?.blurSigma ?? -1
+    let passBlur =
+      await pipeline.lastFramePlan.layerPlan.scopes.first(where: \.disposition.isRender)?.blurSigma
+      ?? -1
     #expect(passBlur > 4.0 && passBlur < 6.0)
   }
 }

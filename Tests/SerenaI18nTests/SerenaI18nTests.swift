@@ -429,4 +429,86 @@ struct SerenaI18nFormattersAndEnvTests {
     #expect(PluralRules.select(.infinity, locale: .fr) == .other)
     #expect(PluralRules.select(-.infinity, locale: .cy) == .other)
   }
+
+  @Test("RelativeTimeFormatter localizes all 12 languages across 7 units with no English leakage")
+  func relativeTimeAllTwelveLanguagesZeroEnglishLeakage() {
+    let locales: [LocaleID] = [
+      .de, .fr, .es, .it, .pt, .nl, .ru, .pl, .ja, .zhHans, .ko, .ar,
+    ]
+    let englishOnlyNouns = [
+      "second", "seconds", "hour", "hours", "day", "days",
+      "weeks", "month", "months", "year", "years",
+    ]
+
+    for locale in locales {
+      let formatter = RelativeTimeFormatter(locale: locale, numeric: .always)
+      for unit in RelativeTimeUnit.allCases {
+        for value in [-1, -2, -3, -11, 1, 2, 3, 11] {
+          let formatted = formatter.format(value, unit: unit)
+          #expect(!formatted.isEmpty, "Empty relative time for \(locale.identifier)")
+          let tokens = formatted.split(separator: " ").map(String.init)
+          for noun in englishOnlyNouns {
+            #expect(
+              !tokens.contains(noun),
+              "English '\(noun)' leaked in \(locale.identifier) (\(value), \(unit)): \(formatted)"
+            )
+          }
+          if locale.language != "fr" {
+            #expect(
+              !tokens.contains("minute") && !tokens.contains("minutes"),
+              "English minute leaked into \(locale.identifier): \(formatted)"
+            )
+          }
+          if locale.language != "nl" {
+            #expect(
+              !tokens.contains("week"),
+              "English week leaked into \(locale.identifier): \(formatted)"
+            )
+          }
+        }
+      }
+    }
+
+    // Spot-check all 5 newly localized languages (it, pt, nl, ko, ar) + Arabic plural forms.
+    let itFmt = RelativeTimeFormatter(locale: .it, numeric: .always)
+    #expect(itFmt.format(-1, unit: .day) == "1 giorno fa")
+    #expect(itFmt.format(-3, unit: .day) == "3 giorni fa")
+    #expect(itFmt.format(2, unit: .hour) == "tra 2 ore")
+    #expect(itFmt.format(1, unit: .year) == "tra 1 anno")
+
+    let ptFmt = RelativeTimeFormatter(locale: .pt, numeric: .always)
+    #expect(ptFmt.format(-1, unit: .month) == "h\u{00E1} 1 m\u{00EA}s")
+    #expect(ptFmt.format(-3, unit: .day) == "h\u{00E1} 3 dias")
+    #expect(ptFmt.format(2, unit: .week) == "em 2 semanas")
+
+    let nlFmt = RelativeTimeFormatter(locale: .nl, numeric: .always)
+    #expect(nlFmt.format(-1, unit: .week) == "1 week geleden")
+    #expect(nlFmt.format(-3, unit: .week) == "3 weken geleden")
+    #expect(nlFmt.format(-3, unit: .day) == "3 dagen geleden")
+    #expect(nlFmt.format(5, unit: .hour) == "over 5 uur")
+    #expect(nlFmt.format(2, unit: .year) == "over 2 jaar")
+
+    let koFmt = RelativeTimeFormatter(locale: .ko, numeric: .always)
+    #expect(koFmt.format(-3, unit: .day) == "3\u{C77C} \u{C804}")
+    #expect(koFmt.format(4, unit: .hour) == "4\u{C2DC}\u{AC04} \u{D6C4}")
+    #expect(koFmt.format(-2, unit: .month) == "2\u{AC1C}\u{C6D4} \u{C804}")
+
+    let arFmt = RelativeTimeFormatter(locale: .ar, numeric: .always)
+    #expect(arFmt.format(-1, unit: .day) == "\u{0642}\u{0628}\u{0644} 1 \u{064A}\u{0648}\u{0645}")
+    #expect(
+      arFmt.format(-2, unit: .day)
+        == "\u{0642}\u{0628}\u{0644} 2 \u{064A}\u{0648}\u{0645}\u{064A}\u{0646}"
+    )
+    #expect(
+      arFmt.format(-3, unit: .day) == "\u{0642}\u{0628}\u{0644} 3 \u{0623}\u{064A}\u{0627}\u{0645}"
+    )
+    #expect(
+      arFmt.format(-11, unit: .day)
+        == "\u{0642}\u{0628}\u{0644} 11 \u{064A}\u{0648}\u{0645}\u{064B}\u{0627}"
+    )
+    #expect(
+      arFmt.format(100, unit: .day)
+        == "\u{062E}\u{0644}\u{0627}\u{0644} 100 \u{064A}\u{0648}\u{0645}"
+    )
+  }
 }

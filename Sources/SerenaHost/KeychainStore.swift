@@ -84,8 +84,39 @@ public enum SecureCredentialStoreFactory {
     #elseif os(Linux)
       return LinuxSecretStore()
     #else
-      return InMemoryCredentialStore()
+      return UnsupportedCredentialStore()
     #endif
+  }
+}
+
+/// Honest `SecureCredentialStore` for platforms without a native OS credential store.
+public struct UnsupportedCredentialStore: SecureCredentialStore, Sendable {
+  public let reason: String
+
+  public init(reason: String = "Secure credential storage is not supported on this platform") {
+    self.reason = reason
+  }
+
+  public func setSecret(
+    _: [UInt8],
+    service _: String,
+    account _: String
+  ) async throws(CredentialStoreError) {
+    throw .unavailable(reason)
+  }
+
+  public func getSecret(
+    service _: String,
+    account _: String
+  ) async throws(CredentialStoreError) -> [UInt8]? {
+    throw .unavailable(reason)
+  }
+
+  public func deleteSecret(
+    service _: String,
+    account _: String
+  ) async throws(CredentialStoreError) {
+    throw .unavailable(reason)
   }
 }
 

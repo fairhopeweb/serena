@@ -2,12 +2,6 @@ import Synchronization
 
 #if os(macOS) && canImport(CSerenaMacDesktop)
   internal import CSerenaMacDesktop
-#elseif os(Linux) && (canImport(Glibc) || canImport(Musl))
-  #if canImport(Glibc)
-    private import Glibc
-  #elseif canImport(Musl)
-    private import Musl
-  #endif
 #endif
 
 /// Single menu entry inside a cross-platform `SystemTrayItemSpec`.
@@ -97,12 +91,24 @@ public enum SystemTrayDriverFactory {
   public static func makeDefault() -> any SystemTrayDriver {
     #if os(macOS) && canImport(CSerenaMacDesktop)
       return MacSystemTrayDriver()
-    #elseif os(Linux)
-      return LinuxSystemTrayDriver()
     #else
-      return MockSystemTrayDriver()
+      return UnsupportedSystemTrayDriver()
     #endif
   }
+}
+
+/// Honest `SystemTrayDriver` for platforms without a native system-tray implementation.
+public struct UnsupportedSystemTrayDriver: SystemTrayDriver, Sendable {
+  public init() {}
+
+  public func install(spec _: SystemTrayItemSpec, wake _: (@Sendable () -> Void)?) -> Bool {
+    false
+  }
+
+  public func update(spec _: SystemTrayItemSpec) {}
+  public func drainEvents() -> [SystemTrayEvent] { [] }
+  public func remove(id _: String) {}
+  public func shutdown() {}
 }
 
 /// Deterministic mock `SystemTrayDriver` for headless tests across all platforms.
@@ -427,38 +433,6 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
     }
   }
 #endif
-
-/// Linux StatusNotifierItem (`org.kde.StatusNotifierWatcher`) environment probe and driver.
-@safe
-public final class LinuxSystemTrayDriver: SystemTrayDriver, Sendable {
-  public let hasStatusNotifierSession: Bool
-  private let specs = Mutex<[String: SystemTrayItemSpec]>([:])
-
-  public init() {
-    #if os(Linux) && (canImport(Glibc) || canImport(Musl))
-      self.hasStatusNotifierSession = unsafe getenv("DBUS_SESSION_BUS_ADDRESS") != nil
-    #else
-      self.hasStatusNotifierSession = false
-    #endif
-  }
-
-  public func install(spec: SystemTrayItemSpec, wake _: (@Sendable () -> Void)?) -> Bool {
-    guard hasStatusNotifierSession && !spec.id.isEmpty else { return false }
-    specs.withLock { $0[spec.id] = spec }
-    return true
-  }
-
-  public func update(spec: SystemTrayItemSpec) {
-    specs.withLock { current in
-      guard current[spec.id] != nil else { return }
-      current[spec.id] = spec
-    }
-  }
-
-  public func drainEvents() -> [SystemTrayEvent] { [] }
-  public func remove(id: String) { specs.withLock { _ = $0.removeValue(forKey: id) } }
-  public func shutdown() { specs.withLock { $0.removeAll(keepingCapacity: false) } }
-}
 
 /// High-level cross-platform system tray coordinator managing installed items and event callbacks.
 public final class SystemTrayCenter: Sendable {

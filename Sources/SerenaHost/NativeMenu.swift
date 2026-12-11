@@ -86,9 +86,31 @@ public enum NativeMenuDriverFactory {
     #if os(macOS) && canImport(CSerenaMacDesktop)
       return MacNativeMenuDriver()
     #else
-      return MockNativeMenuDriver()
+      return UnsupportedNativeMenuDriver()
     #endif
   }
+}
+
+/// Honest `NativeMenuDriver` for platforms without a native menu implementation.
+public struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
+  public init() {}
+
+  @discardableResult
+  public func installMainMenu(_: NativeMenuSpec, wake _: (@Sendable () -> Void)?) -> Bool {
+    false
+  }
+
+  @discardableResult
+  public func showContextMenu(
+    _: NativeMenuSpec,
+    in _: NativeSurfaceHandle,
+    at _: SIMD2<Float>
+  ) -> Bool {
+    false
+  }
+
+  public func drainEvents() -> [NativeMenuEvent] { [] }
+  public func shutdown() {}
 }
 
 /// Recorded OS context-menu presentation request captured by `MockNativeMenuDriver`.

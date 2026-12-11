@@ -41,8 +41,21 @@ public enum DragOutDriverFactory {
     #if os(macOS) && canImport(CSerenaMacDesktop)
       return MacDragOutDriver()
     #else
-      return MockDragOutDriver(defaultResult: .unsupported)
+      return UnsupportedDragOutDriver()
     #endif
+  }
+}
+
+/// Honest `DragOutDriver` for platforms without a native drag-out implementation.
+public struct UnsupportedDragOutDriver: DragOutDriver, Sendable {
+  public init() {}
+
+  public func beginDrag(
+    _: DragOutPayload,
+    in _: NativeSurfaceHandle,
+    at _: SIMD2<Float>
+  ) -> DragOutResult {
+    .unsupported
   }
 }
 

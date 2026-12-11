@@ -178,8 +178,25 @@ public enum FileDialogDriverFactory {
     #elseif os(Windows)
       return Win32FileDialogDriver()
     #else
-      return MockFileDialogDriver()
+      return UnsupportedFileDialogDriver()
     #endif
+  }
+}
+
+/// Honest `FileDialogDriver` for platforms without a native file-dialog implementation.
+public struct UnsupportedFileDialogDriver: FileDialogDriver, Sendable {
+  public let reason: String
+
+  public init(reason: String = "Native file dialogs are not supported on this platform") {
+    self.reason = reason
+  }
+
+  public func showOpenPanel(_: OpenDialogSpec) async -> FileDialogResult {
+    .unavailable(reason)
+  }
+
+  public func showSavePanel(_: SaveDialogSpec) async -> FileDialogResult {
+    .unavailable(reason)
   }
 }
 

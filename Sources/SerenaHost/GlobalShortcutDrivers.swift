@@ -2,12 +2,6 @@ import Synchronization
 
 #if os(macOS) && canImport(CSerenaMacDesktop)
   internal import CSerenaMacDesktop
-#elseif os(Linux) && (canImport(Glibc) || canImport(Musl))
-  #if canImport(Glibc)
-    private import Glibc
-  #elseif canImport(Musl)
-    private import Musl
-  #endif
 #endif
 
 /// Platform-agnostic driver interface backing `GlobalShortcutCenter`.
@@ -30,12 +24,23 @@ public enum GlobalShortcutDriverFactory {
   public static func makeDefault() -> any GlobalShortcutDriver {
     #if os(macOS) && canImport(CSerenaMacDesktop)
       return MacGlobalShortcutDriver()
-    #elseif os(Linux)
-      return LinuxGlobalShortcutDriver()
     #else
-      return MockGlobalShortcutDriver()
+      return UnsupportedGlobalShortcutDriver()
     #endif
   }
+}
+
+/// Honest `GlobalShortcutDriver` for platforms without a native global-shortcut implementation.
+public struct UnsupportedGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
+  public init() {}
+
+  public func registerChord(id _: UInt32, shortcut _: GlobalShortcut) -> Bool { false }
+  public func unregisterChord(id _: UInt32) {}
+  public func activateModifierMonitoring() {}
+  public func checkConflict(for _: GlobalShortcut) -> String? { nil }
+  public func drainNativeEvents() -> [GlobalShortcutNativeEvent] { [] }
+  public func setWakeHandler(_: (@Sendable () -> Void)?) {}
+  public func shutdown() {}
 }
 
 /// Deterministic mock `GlobalShortcutDriver` for headless tests across all platforms.
@@ -248,68 +253,3 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     }
   }
 #endif
-
-/// Linux X11 `XGrabKey` / XDG GlobalShortcuts portal availability probe and driver.
-@safe
-public final class LinuxGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
-  public struct ProbeStatus: Sendable, Equatable {
-    public let hasX11GrabSupport: Bool
-    public let hasXDGPortalSession: Bool
-
-    public init(hasX11GrabSupport: Bool, hasXDGPortalSession: Bool) {
-      self.hasX11GrabSupport = hasX11GrabSupport
-      self.hasXDGPortalSession = hasXDGPortalSession
-    }
-  }
-
-  private struct Storage: Sendable {
-    var registered: [UInt32: GlobalShortcut] = [:]
-    var wake: (@Sendable () -> Void)?
-  }
-
-  public let probeStatus: ProbeStatus
-  private let storage = Mutex(Storage())
-
-  public init() {
-    self.probeStatus = Self.probeEnvironment()
-  }
-
-  public static func probeEnvironment() -> ProbeStatus {
-    #if os(Linux) && (canImport(Glibc) || canImport(Musl))
-      let hasDBus = unsafe getenv("DBUS_SESSION_BUS_ADDRESS") != nil
-      let hasDisplay = unsafe getenv("DISPLAY") != nil
-      var hasX11 = false
-      if hasDisplay {
-        if let handle = "libX11.so.6".withCString({ unsafe dlopen($0, RTLD_NOW | RTLD_LOCAL) }) {
-          hasX11 = "XGrabKey".withCString { unsafe dlsym(handle, $0) != nil }
-          _ = unsafe dlclose(handle)
-        }
-      }
-      return ProbeStatus(hasX11GrabSupport: hasX11, hasXDGPortalSession: hasDBus)
-    #else
-      return ProbeStatus(hasX11GrabSupport: false, hasXDGPortalSession: false)
-    #endif
-  }
-
-  public func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
-    guard probeStatus.hasX11GrabSupport || probeStatus.hasXDGPortalSession else { return false }
-    storage.withLock { $0.registered[id] = shortcut }
-    return true
-  }
-
-  public func unregisterChord(id: UInt32) {
-    storage.withLock { _ = $0.registered.removeValue(forKey: id) }
-  }
-
-  public func checkConflict(for _: GlobalShortcut) -> String? { nil }
-  public func drainNativeEvents() -> [GlobalShortcutNativeEvent] { [] }
-  public func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
-    storage.withLock { $0.wake = wake }
-  }
-  public func shutdown() {
-    storage.withLock { current in
-      current.registered.removeAll(keepingCapacity: false)
-      current.wake = nil
-    }
-  }
-}

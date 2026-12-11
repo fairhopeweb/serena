@@ -283,6 +283,7 @@ extension TextSystem {
       changed = true
     }
     facesByID[face.faceID] = face
+    registeredFaceIDs.insert(face.faceID)
     if !face.variationAxes.isEmpty {
       hasVariableFonts = true
     }
@@ -310,6 +311,7 @@ extension TextSystem {
       changed = true
     }
     facesByID[face.faceID] = face
+    registeredFaceIDs.insert(face.faceID)
     if !face.variationAxes.isEmpty {
       hasVariableFonts = true
     }

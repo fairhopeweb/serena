@@ -23,6 +23,11 @@ package enum LayerDisposition: Sendable, Equatable {
   /// Composited directly from a retained `Rgba16Float` cache target without redrawing children.
   case cached(rect: SIMD4<Float>, targetID: UInt64, cache: LayerCacheKey?)
 
+  package var isRender: Bool {
+    if case .render = self { return true }
+    return false
+  }
+
   package var targetRect: SIMD4<Float> {
     switch self {
     case .render(let rect, _, _), .cached(let rect, _, _):

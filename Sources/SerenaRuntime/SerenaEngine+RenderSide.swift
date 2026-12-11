@@ -67,6 +67,7 @@ public final class RenderPipeline {
   private var installedGlyphPages: [GlyphPage] = []
   private var installedAtlasRevision: UInt64 = 0
   private var installedOutlineCount: Int = 0
+  private var installedOutlineGeneration: UInt64 = 0
   internal let liveWakeRegistry = LiveWakeRegistry()
   private let traceLaunch: String
   private let traceHz: Double
@@ -175,7 +176,8 @@ public final class RenderPipeline {
       glyphPages: commit.atlasGlyphPages,
       atlasRevision: commit.atlasRevision,
       imagePages: commit.atlasImagePages,
-      outlineStore: commit.outlineStore
+      outlineStore: commit.outlineStore,
+      outlineStoreGeneration: commit.outlineStoreGeneration
     )
     syncMotionTraceHeaderIfNeeded()
 
@@ -453,16 +455,20 @@ extension RenderPipeline {
     glyphPages: [GlyphPage],
     atlasRevision: UInt64,
     imagePages: [RGBA8Framebuffer]?,
-    outlineStore: WindfoilOutlineStore?
+    outlineStore: WindfoilOutlineStore?,
+    outlineStoreGeneration: UInt64 = 0
   ) {
     backend.clearColor = clearColor.simd
     syncGlyphPages(glyphPages, atlasRevision: atlasRevision)
     syncImagePages(imagePages)
 
     let nextOutlineCount = outlineStore?.records.count ?? 0
-    if nextOutlineCount != installedOutlineCount {
+    if outlineStoreGeneration != installedOutlineGeneration
+      || nextOutlineCount != installedOutlineCount
+    {
       backend.outlineStore = outlineStore
       installedOutlineCount = nextOutlineCount
+      installedOutlineGeneration = outlineStoreGeneration
       backend.invalidateDamage()
     } else if outlineStore != nil && backend.outlineStore == nil {
       backend.outlineStore = outlineStore

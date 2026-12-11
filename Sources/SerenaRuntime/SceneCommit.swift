@@ -329,6 +329,7 @@ public struct SceneCommit: ~Copyable, Sendable {
   public let atlasRevision: UInt64
   public let atlasImagePages: [RGBA8Framebuffer]?
   public let outlineStore: WindfoilOutlineStore?
+  public let outlineStoreGeneration: UInt64
   public let hitEntries: [HitEntry]
   public let lowerMs: Double
   public let layoutMs: Double
@@ -353,6 +354,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     atlasRevision: UInt64 = 0,
     atlasImagePages: [RGBA8Framebuffer]? = nil,
     outlineStore: WindfoilOutlineStore? = nil,
+    outlineStoreGeneration: UInt64 = 0,
     hitEntries: [HitEntry] = [],
     lowerMs: Double = 0.0,
     layoutMs: Double = 0.0,
@@ -373,6 +375,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.atlasRevision = atlasRevision
     self.atlasImagePages = atlasImagePages
     self.outlineStore = outlineStore
+    self.outlineStoreGeneration = outlineStoreGeneration
     self.hitEntries = hitEntries
     self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
     self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)
@@ -398,6 +401,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     atlasRevision: UInt64,
     atlasImagePages: [RGBA8Framebuffer]?,
     outlineStore: WindfoilOutlineStore?,
+    outlineStoreGeneration: UInt64,
     hitEntries: [HitEntry],
     lowerMs: Double,
     layoutMs: Double,
@@ -421,6 +425,7 @@ public struct SceneCommit: ~Copyable, Sendable {
     self.atlasRevision = atlasRevision
     self.atlasImagePages = atlasImagePages
     self.outlineStore = outlineStore
+    self.outlineStoreGeneration = outlineStoreGeneration
     self.hitEntries = hitEntries
     self.lowerMs = FrameProfileSample.sanitizeDuration(lowerMs)
     self.layoutMs = FrameProfileSample.sanitizeDuration(layoutMs)

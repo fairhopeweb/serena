@@ -310,7 +310,6 @@ public final class MetalContext: Sendable {
       guard let commandQueue = device.makeCommandQueue() else {
         throw .unavailable("Failed to create MTLCommandQueue")
       }
-      let env = ProcessInfo.processInfo.environment
       let maxTex =
         (device.supportsFamily(.apple3) || device.supportsFamily(.metal3)) ? 16_384 : 8_192
       let info = MetalAdapterInfo(
@@ -322,16 +321,13 @@ public final class MetalContext: Sendable {
         registryID: device.registryID
       )
 
-      let cacheDir = MetalBinaryArchiveCache.resolveCacheDirectory(
-        override: archiveDirectory, environment: env
-      )
+      let cacheDir = MetalBinaryArchiveCache.resolveCacheDirectory(override: archiveDirectory)
       let loadedLib = try MetalLibraryLoader.resolveUnifiedLibrary(
         device: device,
         source: MetalShaders.unifiedMSLSource,
         mslHash: Self.unifiedMSLHash,
         mslHashHex: Self.unifiedMSLHashHex,
         metallibPath: metallibPath,
-        environment: env,
         cacheDirectory: cacheDir,
         bypassProcessCache: bypassProcessLibraryCache
       )
@@ -339,8 +335,7 @@ public final class MetalContext: Sendable {
         device: device,
         mslHash: Self.unifiedMSLHash,
         archiveDirectory: archiveDirectory,
-        disableBinaryArchive: disableBinaryArchive,
-        environment: env
+        disableBinaryArchive: disableBinaryArchive
       )
       let sampler = try Self.createLinearSampler(device: device)
 

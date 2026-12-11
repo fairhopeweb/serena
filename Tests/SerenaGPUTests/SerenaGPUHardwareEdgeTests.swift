@@ -191,7 +191,18 @@ struct SerenaGPUHardwareEdgeTests {
     let dPinned = try gpu.submitAndVerifyParity(
       against: &ref, globals: globals, instances: pinnedScene.span, channelTolerance: 2)
     #expect(gpu.shaderVariantState.activeVariant == .windfoil)
-    #expect(gpu.lastFramePlan.drawCalls.contains { $0.pipeline == .pinned(.rect) })
+    let pinnedPlan = PinnedSpanPlanner.plan(
+      instances: pinnedScene.span,
+      range: 0..<pinnedScene.count,
+      pinnedAvailable: true,
+      isMainFrameTarget: true,
+      isLCDDualSource: false
+    )
+    if case .pinnedRuns(let runs) = pinnedPlan {
+      #expect(runs.contains { $0.pipeline == .pinned(.rect) })
+    } else {
+      Issue.record("Expected pinned runs for 10 rects + 10 Windfoil glyphs")
+    }
     #expect(dPinned.maxChannelDelta <= 2)
   }
 

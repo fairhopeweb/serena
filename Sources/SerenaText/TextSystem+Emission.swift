@@ -195,6 +195,8 @@ extension TextSystem {
     let defaultFace = resolveFontCached(for: style)
     let z = max(deviceScale, 0.25)
     let baselineOffset = style.baselineOffset.isFinite ? style.baselineOffset : 0.0
+    prepareOutlinesForLayout(layout, style: style, defaultFace: defaultFace)
+
     var instances: [GPUInstance] = []
     let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
     instances.reserveCapacity(estimatedGlyphs)
@@ -211,24 +213,17 @@ extension TextSystem {
         let baseY = origin.y + (glyph.baselineY - baselineOffset) * z
         guard penX.isFinite && baseY.isFinite else { continue }
 
-        var emittedColor = false
-        if face.hasColorGlyphs && (colorGlyphSink != nil || collectColorGlyphs),
-          let placement = makeColorGlyphPlacement(
-            face: face, glyph: glyph, penX: penX, baselineY: baseY, deviceScale: z, clip: clip
-          )
-        {
-          if collectColorGlyphs {
-            colorGlyphsOut.append(placement)
-            emittedColor = true
-          } else if let sink = colorGlyphSink, let inst = sink(placement) {
-            instances.append(inst)
-            emittedColor = true
-          }
-        }
+        let emittedColor = emitColorGlyphIfPresent(
+          face: face, glyph: glyph, penX: penX, baselineY: baseY, deviceScale: z, clip: clip,
+          colorGlyphSink: colorGlyphSink, collectColorGlyphs: collectColorGlyphs,
+          instances: &instances, colorGlyphsOut: &colorGlyphsOut
+        )
 
         if !emittedColor {
           let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
-          let outlineRecord = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
+          let outlineRecord = ensureCompiledOutline(
+            face: face, glyphID: glyph.glyphID, skew: skew, allowReset: false
+          )
           let scale = face.metrics.scale(forFontSize: glyph.fontSize)
           if scale.isFinite && scale > 0.0,
             let rec = outlineRecord, rec.recordIndex >= 0 && !rec.bounds.isEmpty,
@@ -248,6 +243,61 @@ extension TextSystem {
       }
     }
     return instances
+  }
+
+  private mutating func prepareOutlinesForLayout(
+    _ layout: TextLayout,
+    style: TextStyle,
+    defaultFace: any FontFace
+  ) {
+    let generationStart = outlineStoreGeneration
+    var allowReset = true
+    for _ in 0..<2 {
+      for line in layout.lines {
+        for glyph in line.glyphs {
+          guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
+            glyph.x.isFinite && glyph.baselineY.isFinite
+          else { continue }
+          let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
+          let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
+          _ = ensureCompiledOutline(
+            face: face, glyphID: glyph.glyphID, skew: skew, allowReset: allowReset
+          )
+          if allowReset && outlineStoreGeneration != generationStart { allowReset = false }
+        }
+      }
+      if outlineStoreGeneration == generationStart { break }
+    }
+  }
+
+  private func emitColorGlyphIfPresent(
+    face: any FontFace,
+    glyph: PositionedGlyph,
+    penX: Float,
+    baselineY: Float,
+    deviceScale z: Float,
+    clip: SIMD4<Float>,
+    colorGlyphSink: ((ColorGlyphQuadPlacement) -> GPUInstance?)?,
+    collectColorGlyphs: Bool,
+    instances: inout [GPUInstance],
+    colorGlyphsOut: inout [ColorGlyphQuadPlacement]
+  ) -> Bool {
+    guard face.hasColorGlyphs && (colorGlyphSink != nil || collectColorGlyphs),
+      let placement = makeColorGlyphPlacement(
+        face: face, glyph: glyph, penX: penX, baselineY: baselineY, deviceScale: z, clip: clip
+      )
+    else {
+      return false
+    }
+    if collectColorGlyphs {
+      colorGlyphsOut.append(placement)
+      return true
+    }
+    if let sink = colorGlyphSink, let inst = sink(placement) {
+      instances.append(inst)
+      return true
+    }
+    return false
   }
 
   private func makeColorGlyphPlacement(
@@ -326,11 +376,18 @@ extension TextSystem {
   private mutating func ensureCompiledOutline(
     face: any FontFace,
     glyphID: UInt32,
-    skew: Float
+    skew: Float,
+    allowReset: Bool
   ) -> CachedOutlineRecord? {
     let key = CachedOutlineKey(faceID: face.faceID, glyphID: glyphID, skewBits: skew.bitPattern)
     if let cached = compiledOutlines[key] {
       return cached
+    }
+    if allowReset && compiledOutlines.count >= cacheBudget.maxCompiledOutlines {
+      compiledOutlines.removeAll(keepingCapacity: true)
+      outlineStore = WindfoilOutlineStore()
+      packedOutlineStore = WindfoilPackedStore()
+      outlineStoreGeneration &+= 1
     }
     guard let outline = face.outline(for: glyphID), !outline.isEmpty else {
       let empty = CachedOutlineRecord(recordIndex: -1, packedOffset: 0, bounds: .zero)

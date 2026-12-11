@@ -1,6 +1,6 @@
 public import Observation
 package import SerenaCore
-internal import SerenaRuntime
+public import SerenaRuntime
 
 // MARK: - DismissAction
 
@@ -38,19 +38,23 @@ public struct DismissAction: Sendable, Equatable {
 
 // MARK: - Type-Keyed Observable Object Storage
 
-/// Immutable reference wrapper storing an `@Observable` class instance in `EnvironmentValues`.
+/// `@AppActor`-isolated reference wrapper storing an `@Observable` class instance in
+/// `EnvironmentValues` without `@unchecked Sendable`.
 ///
-/// `EnvironmentValues` is copied and read on `@AppActor` during lowering and callbacks; storing
-/// `instanceID` directly lets `==` and `EnvironmentDependency.matches(_:)` compare identity in O(1)
-/// across both `@AppActor`-isolated and plain `@Observable` models.
-internal final class EnvironmentObjectBox: @unchecked Sendable {
+/// Actor isolation guarantees only `@AppActor` can construct the box, dereference `object`, or
+/// release `object` on `deinit`, while `nonisolated let instanceID` lets `EnvironmentValues.==`
+/// and `EnvironmentDependency.matches(_:)` compare identity in O(1) from any context.
+@AppActor
+internal final class EnvironmentObjectBox {
   internal let object: AnyObject
-  internal let instanceID: ObjectIdentifier
+  internal nonisolated let instanceID: ObjectIdentifier
 
   internal init(_ object: AnyObject) {
     self.object = object
     self.instanceID = ObjectIdentifier(object)
   }
+
+  isolated deinit {}
 }
 
 extension EnvironmentValues {
@@ -90,7 +94,8 @@ extension EnvironmentValues {
     storage.objects[typeID]?.instanceID
   }
 
-  /// Reads or writes an `@Observable` object instance keyed by its static type `T`.
+  /// Reads or writes an `@Observable` object instance keyed by its static type `T` on `@AppActor`.
+  @AppActor
   public subscript<T: AnyObject & Observable>(objectType: T.Type) -> T? {
     get {
       objectBox(for: ObjectIdentifier(objectType))?.object as? T
@@ -152,6 +157,7 @@ package struct EnvironmentObjectScopeView<Content: View>: PrimitiveView, ViewLow
 extension View {
   /// Injects an `@Observable` object into the environment keyed by its static type `T` so
   /// descendants can read it with `@Environment(T.self)` or `@Environment(T?.self)`.
+  @AppActor
   public func environment<T: AnyObject & Observable>(
     _ object: T?,
     fileID: StaticString = #fileID,

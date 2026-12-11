@@ -32,7 +32,8 @@ extension RenderPipeline {
       glyphPages: commit.atlasGlyphPages,
       atlasRevision: commit.atlasRevision,
       imagePages: commit.atlasImagePages,
-      outlineStore: commit.outlineStore
+      outlineStore: commit.outlineStore,
+      outlineStoreGeneration: commit.outlineStoreGeneration
     )
     syncMotionTraceHeaderIfNeeded()
 

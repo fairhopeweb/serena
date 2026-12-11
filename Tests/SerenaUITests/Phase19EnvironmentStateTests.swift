@@ -53,7 +53,7 @@ private struct ScopedLifecycleLeaf: View {
   @Environment(\.scopedTag) private var tag
   let changeValue: Int
   let log: EnvEventLog
-  private var schemeTag: String { theme.colorScheme == .dark ? "dark" : "light" }
+  @AppActor private var schemeTag: String { theme.colorScheme == .dark ? "dark" : "light" }
   @AppActor private var sig: String { "\(schemeTag)|\(session?.name ?? "nil")|\(tag)" }
 
   var body: some View {

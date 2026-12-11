@@ -75,25 +75,32 @@ public struct WrapCacheKey: Sendable, Equatable, Hashable {
   }
 }
 
-/// Entry and byte capacity limits for `TextSystem`'s two-tier Shape & Rewrap cache.
+/// Entry and byte capacity limits for `TextSystem`'s shape, layout, font-resolution, and outline
+/// caches.
 @frozen
 public struct TextCacheBudget: BitwiseCopyable, Sendable, Equatable {
   public var maxShapeEntries: Int
   public var maxShapeBytes: Int
   public var maxLayoutEntries: Int
   public var maxLayoutBytes: Int
+  public var maxResolvedFontEntries: Int
+  public var maxCompiledOutlines: Int
 
   @inlinable
   public init(
     maxShapeEntries: Int = 4_096,
     maxShapeBytes: Int = 16 * 1_024 * 1_024,
     maxLayoutEntries: Int = 8_192,
-    maxLayoutBytes: Int = 32 * 1_024 * 1_024
+    maxLayoutBytes: Int = 32 * 1_024 * 1_024,
+    maxResolvedFontEntries: Int = 256,
+    maxCompiledOutlines: Int = 8_192
   ) {
     self.maxShapeEntries = max(maxShapeEntries, 1)
     self.maxShapeBytes = max(maxShapeBytes, 256)
     self.maxLayoutEntries = max(maxLayoutEntries, 1)
     self.maxLayoutBytes = max(maxLayoutBytes, 256)
+    self.maxResolvedFontEntries = max(maxResolvedFontEntries, 1)
+    self.maxCompiledOutlines = max(maxCompiledOutlines, 1)
   }
 }
 
@@ -133,6 +140,7 @@ public struct TextSystem: ~Copyable, Sendable {
   public let useBundledFonts: Bool
   public private(set) var shaperBackend: any TextShaperBackend
   public internal(set) var registryGeneration: UInt64 = 0
+  public internal(set) var outlineStoreGeneration: UInt64 = 0
   public private(set) var stats: TextCacheStats = TextCacheStats()
   public var fontResolutionPolicy: FontResolutionPolicy {
     didSet {
@@ -165,7 +173,7 @@ public struct TextSystem: ~Copyable, Sendable {
   }
   public internal(set) var pendingSystemFontRequests: [SystemFontLoadRequest] = []
 
-  private struct FontResolveKey: Hashable, Sendable {
+  internal struct FontResolveKey: Hashable, Sendable {
     let family: String
     let weight: FontWeight
     let style: FontStyle
@@ -179,6 +187,7 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var hasVariableFonts = false
   internal var fallbackFonts: [any FontFace] = []
   internal var facesByID: [UInt64: any FontFace] = [:]
+  internal var registeredFaceIDs: Set<UInt64> = []
   internal var resolvedFamilyAliases: [String: [UInt64]] = [:]
   internal var pendingRequestKeys: Set<NormalizedSystemFontKey> = []
   internal var pendingScriptKeys: Set<InFlightScriptKey> = []
@@ -187,10 +196,14 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var inFlightScriptKeys: Set<InFlightScriptKey> = []
   internal var resolvedFamilyRequestKeys: Set<NormalizedSystemFontKey> = []
   internal var failedRequestKeys: Set<NormalizedSystemFontKey> = []
-  private var resolvedFontsCache: [FontResolveKey: any FontFace] = [:]
+  internal var resolvedFontsCache = TextLRUCache<FontResolveKey, any FontFace>()
+  internal var transientFacesCache = TextLRUCache<UInt64, any FontFace>()
   private var shapeCache = TextLRUCache<ShapeCacheKey, ShapedParagraph>()
   private var layoutCache = TextLRUCache<WrapCacheKey, TextLayout>()
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
+
+  internal var resolvedFontCacheCount: Int { resolvedFontsCache.count }
+  internal var compiledOutlineCount: Int { compiledOutlines.count }
 
   /// Returns `HarfBuzzShaperBackend` when `libharfbuzz` is available on the host, or
   /// `PureSwiftShaperBackend` otherwise.
@@ -238,6 +251,7 @@ public struct TextSystem: ~Copyable, Sendable {
     self.userFontStartIndex = initialFonts.count
     for face in initialFonts {
       self.facesByID[face.faceID] = face
+      self.registeredFaceIDs.insert(face.faceID)
     }
   }
 
@@ -246,6 +260,7 @@ public struct TextSystem: ~Copyable, Sendable {
   public mutating func registerFont(_ face: any FontFace) {
     fonts.append(face)
     facesByID[face.faceID] = face
+    registeredFaceIDs.insert(face.faceID)
     if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
       hasVariableFonts = true
     }
@@ -259,6 +274,7 @@ public struct TextSystem: ~Copyable, Sendable {
   public mutating func registerFallbackFont(_ face: any FontFace) {
     fallbackFonts.append(face)
     facesByID[face.faceID] = face
+    registeredFaceIDs.insert(face.faceID)
     if let sfnt = face as? SFNTFontFace, !sfnt.variationAxes.isEmpty {
       hasVariableFonts = true
     }
@@ -289,8 +305,7 @@ public struct TextSystem: ~Copyable, Sendable {
     )
   }
 
-  internal mutating func invalidateTextCaches() {
-    resolvedFontsCache.removeAll(keepingCapacity: true)
+  internal mutating func invalidateShapeAndLayoutCaches() {
     shapeCache.removeAll(keepingCapacity: true)
     layoutCache.removeAll(keepingCapacity: true)
     stats.shapeEntries = 0
@@ -299,37 +314,11 @@ public struct TextSystem: ~Copyable, Sendable {
     stats.layoutBytes = 0
   }
 
-  internal mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
-    let opszBits: UInt32 =
-      hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
-    let key = FontResolveKey(
-      family: style.fontFamily,
-      weight: style.weight,
-      style: style.style,
-      fontWidthBits: style.fontWidth.bitPattern,
-      opszBits: opszBits,
-      variationCoords: style.variationCoords
-    )
-    if let cached = resolvedFontsCache[key] {
-      return cached
-    }
-    resolveSystemFamilyIfNeeded(for: style)
-    let resolved = resolveFont(for: style)
-    let postOpszBits: UInt32 =
-      hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
-    let finalKey = FontResolveKey(
-      family: style.fontFamily,
-      weight: style.weight,
-      style: style.style,
-      fontWidthBits: style.fontWidth.bitPattern,
-      opszBits: postOpszBits,
-      variationCoords: style.variationCoords
-    )
-    resolvedFontsCache[finalKey] = resolved
-    if facesByID[resolved.faceID] == nil {
-      facesByID[resolved.faceID] = resolved
-    }
-    return resolved
+  internal mutating func invalidateTextCaches() {
+    resolvedFontsCache.removeAll(keepingCapacity: true)
+    transientFacesCache.removeAll(keepingCapacity: true)
+    facesByID = facesByID.filter { registeredFaceIDs.contains($0.key) }
+    invalidateShapeAndLayoutCaches()
   }
 
   /// Shapes or retrieves the cached tier-1 `ShapedParagraph` for `(text, spans, style)`.
@@ -486,8 +475,8 @@ extension TextSystem {
       onMissingScalar: missingHandler,
       backend: shaperBackend
     )
-    for resolved in instantiatedFaces where facesByID[resolved.faceID] == nil {
-      facesByID[resolved.faceID] = resolved
+    for resolved in instantiatedFaces {
+      cacheTransientFaceIfNeeded(resolved)
     }
     let effectiveKey = applyMissingScalarOutcome(outcome, baseKey: key)
     insertShape(shaped, forKey: effectiveKey)

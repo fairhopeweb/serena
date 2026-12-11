@@ -39,6 +39,26 @@ internal struct TextLRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendabl
     maxEntries: Int,
     maxBytes: Int
   ) -> Int {
+    insert(
+      value,
+      forKey: key,
+      byteSize: byteSize,
+      maxEntries: maxEntries,
+      maxBytes: maxBytes,
+      onEvict: { _, _ in }
+    )
+  }
+
+  /// Inserts or updates `value` for `key` and invokes `onEvict` for each evicted `(key, value)`.
+  @discardableResult
+  internal mutating func insert(
+    _ value: Value,
+    forKey key: Key,
+    byteSize: Int,
+    maxEntries: Int,
+    maxBytes: Int,
+    onEvict: (Key, Value) -> Void
+  ) -> Int {
     let safeBytes = max(byteSize, 0)
     if let existingIdx = indexByKey[key], var node = slots[existingIdx] {
       totalBytes -= node.byteSize
@@ -66,7 +86,7 @@ internal struct TextLRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendabl
       indexByKey[key] = idx
       totalBytes += safeBytes
     }
-    return evictToBudget(maxEntries: maxEntries, maxBytes: maxBytes)
+    return evictToBudget(maxEntries: maxEntries, maxBytes: maxBytes, onEvict: onEvict)
   }
 
   /// Empties all entries while optionally preserving backing storage capacity.
@@ -79,7 +99,11 @@ internal struct TextLRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendabl
     totalBytes = 0
   }
 
-  private mutating func evictToBudget(maxEntries: Int, maxBytes: Int) -> Int {
+  private mutating func evictToBudget(
+    maxEntries: Int,
+    maxBytes: Int,
+    onEvict: (Key, Value) -> Void
+  ) -> Int {
     var evicted = 0
     while indexByKey.count > 1 && (indexByKey.count > maxEntries || totalBytes > maxBytes) {
       let victimIdx = tail
@@ -91,6 +115,7 @@ internal struct TextLRUCache<Key: Hashable & Sendable, Value: Sendable>: Sendabl
       totalBytes -= victim.byteSize
       slots[victimIdx] = nil
       freeSlots.append(victimIdx)
+      onEvict(victim.key, victim.value)
       evicted += 1
     }
     return evicted

@@ -1,5 +1,66 @@
 /// Font resolution, family-alias matching, and per-run fallback construction for `TextSystem`.
 extension TextSystem {
+  internal mutating func cacheTransientFaceIfNeeded(_ face: any FontFace) {
+    guard !registeredFaceIDs.contains(face.faceID) else { return }
+    facesByID[face.faceID] = face
+    let maxEntries = cacheBudget.maxResolvedFontEntries
+    let registered = registeredFaceIDs
+    var evictedAnyFace = false
+    transientFacesCache.insert(
+      face,
+      forKey: face.faceID,
+      byteSize: 1,
+      maxEntries: maxEntries,
+      maxBytes: Int.max
+    ) { evictedID, _ in
+      if !registered.contains(evictedID) {
+        facesByID.removeValue(forKey: evictedID)
+        evictedAnyFace = true
+      }
+    }
+    if evictedAnyFace {
+      invalidateShapeAndLayoutCaches()
+    }
+  }
+
+  internal mutating func resolveFontCached(for style: TextStyle) -> any FontFace {
+    let opszBits: UInt32 =
+      hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
+    let key = FontResolveKey(
+      family: style.fontFamily,
+      weight: style.weight,
+      style: style.style,
+      fontWidthBits: style.fontWidth.bitPattern,
+      opszBits: opszBits,
+      variationCoords: style.variationCoords
+    )
+    if let cached = resolvedFontsCache.get(key) {
+      cacheTransientFaceIfNeeded(cached)
+      return cached
+    }
+    resolveSystemFamilyIfNeeded(for: style)
+    let resolved = resolveFont(for: style)
+    let postOpszBits: UInt32 =
+      hasVariableFonts ? (style.fontSize.isFinite ? style.fontSize.bitPattern : 0) : 0
+    let finalKey = FontResolveKey(
+      family: style.fontFamily,
+      weight: style.weight,
+      style: style.style,
+      fontWidthBits: style.fontWidth.bitPattern,
+      opszBits: postOpszBits,
+      variationCoords: style.variationCoords
+    )
+    _ = resolvedFontsCache.insert(
+      resolved,
+      forKey: finalKey,
+      byteSize: 1,
+      maxEntries: cacheBudget.maxResolvedFontEntries,
+      maxBytes: Int.max
+    )
+    cacheTransientFaceIfNeeded(resolved)
+    return resolved
+  }
+
   static func resolveFont(
     for style: TextStyle,
     fonts: [any FontFace],

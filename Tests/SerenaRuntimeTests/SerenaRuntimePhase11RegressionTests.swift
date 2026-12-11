@@ -143,7 +143,7 @@ struct SerenaRuntimePhase11RegressionTests {
     let pipeline = await session.pipeline
     await session.commit(root: singleLeaf, viewport: SIMD2(80, 80), at: 0.0)
     _ = try await pipeline.renderFrame(at: 0.0)
-    #expect(await pipeline.lastFramePlan.layerPasses.isEmpty)
+    #expect(await pipeline.lastFramePlan.layerPlan.scopes.filter(\.disposition.isRender).isEmpty)
   }
 
   @Test("GPUInstance.line & .triangle reject non-finite/overflow inputs as zero-draw instances")

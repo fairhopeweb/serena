@@ -1,6 +1,7 @@
 private import SerenaA11y
 internal import SerenaCore
 private import SerenaLayout
+private import SerenaMotion
 internal import SerenaRuntime
 private import SerenaText
 
@@ -271,12 +272,40 @@ public struct ProgressView<Label: View>: View {
   }
 }
 
-// MARK: - Self-Animating Indeterminate Views (Off-@AppActor Live<T> Pulse)
+// MARK: - Self-Animating Indeterminate Views (@RenderActor LoopSpec)
+
+private struct ConditionalLoopEffectView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let spec: LoopSpec?
+
+  @AppActor
+  func lower(
+    in session: inout LoweringSession,
+    path: StructuralPath,
+    overlayPatch: StylePatch?
+  ) -> [LoweredNode] {
+    guard let spec else {
+      return session.lowerView(content, path: path, overlayPatch: overlayPatch)
+    }
+    return LoopEffectView(content: content, spec: spec).lower(
+      in: &session, path: path, overlayPatch: overlayPatch
+    )
+  }
+}
 
 private struct IndeterminateCircularBody: View {
+  private static let pulseLoop = LoopSpec(
+    property: .opacity,
+    from: 0.45,
+    to: 1.0,
+    duration: 1.4,
+    waveform: .sine,
+    autoreverses: true,
+    reducedMotionValue: 1.0
+  )
+
   let explicitPhase: Float?
   let label: AnyView?
-  @State private var pulseOpacity = Live<Float>(1.0)
   @Environment(\.theme) private var theme
   @Environment(\.controlSize) private var controlSize
   @Environment(\.reducedMotion) private var reducedMotion
@@ -296,34 +325,43 @@ private struct IndeterminateCircularBody: View {
       phase: phase,
       color: theme.palette.accent
     )
-    let live = pulseOpacity
     let shouldAnimate = explicitPhase == nil && !reducedMotion
-    if !shouldAnimate {
-      live.set(1.0)
-    }
     return HStack(alignment: .center, spacing: theme.spacing.sm) {
-      Box()
-        .frame(width: d, height: d)
-        .flexShrink(0)
-        .canvasPrimitives(prims)
-        .liveOpacity(live)
+      ConditionalLoopEffectView(
+        content: Box()
+          .frame(width: d, height: d)
+          .flexShrink(0)
+          .canvasPrimitives(prims),
+        spec: shouldAnimate ? Self.pulseLoop : nil
+      )
       if let label { label }
-    }
-    .task(id: shouldAnimate) {
-      guard shouldAnimate else {
-        live.set(1.0)
-        return
-      }
-      await IndeterminateLiveDrivers.drivePulse(live: live)
     }
   }
 }
 
 private struct IndeterminateLinearBody: View {
+  private static let sweepLoop = LoopSpec(
+    property: .offsetX,
+    from: 0.0,
+    to: 104.0,
+    duration: 2.0,
+    waveform: .sine,
+    autoreverses: true,
+    reducedMotionValue: 0.0
+  )
+
+  private static let pulseLoop = LoopSpec(
+    property: .opacity,
+    from: 0.65,
+    to: 1.0,
+    duration: 2.0,
+    waveform: .sine,
+    autoreverses: true,
+    reducedMotionValue: 1.0
+  )
+
   let explicitPhase: Float?
   let label: AnyView?
-  @State private var slideOffset = Live<SIMD2<Float>>(.zero)
-  @State private var pulseOpacity = Live<Float>(1.0)
   @Environment(\.theme) private var theme
   @Environment(\.controlSize) private var controlSize
   @Environment(\.reducedMotion) private var reducedMotion
@@ -337,13 +375,7 @@ private struct IndeterminateLinearBody: View {
       case .regular: 6
       case .large: 8
       }
-    let liveOffset = slideOffset
-    let liveAlpha = pulseOpacity
     let shouldAnimate = explicitPhase == nil && !reducedMotion
-    if !shouldAnimate {
-      liveOffset.set(.zero)
-      liveAlpha.set(1.0)
-    }
     return VStack(alignment: .leading, spacing: theme.spacing.xs) {
       if let label { label }
       Box()
@@ -352,64 +384,18 @@ private struct IndeterminateLinearBody: View {
         .cornerRadius(h * 0.5)
         .clipped()
         .overlay(alignment: .leading) {
-          Box()
-            .frame(width: .percent(0.35), height: .points(h))
-            .background(theme.palette.accent)
-            .cornerRadius(h * 0.5)
-            .liveOffset(liveOffset)
-            .liveOpacity(liveAlpha)
+          ConditionalLoopEffectView(
+            content: ConditionalLoopEffectView(
+              content: Box()
+                .frame(width: .percent(0.35), height: .points(h))
+                .background(theme.palette.accent)
+                .cornerRadius(h * 0.5),
+              spec: shouldAnimate ? Self.sweepLoop : nil
+            ),
+            spec: shouldAnimate ? Self.pulseLoop : nil
+          )
         }
     }
     .frame(minWidth: 160)
-    .task(id: shouldAnimate) {
-      guard shouldAnimate else {
-        liveOffset.set(.zero)
-        liveAlpha.set(1.0)
-        return
-      }
-      await IndeterminateLiveDrivers.driveLinearSweep(offset: liveOffset, opacity: liveAlpha)
-    }
-  }
-}
-
-private enum IndeterminateLiveDrivers {
-  /// Drives a smooth breathing `Live<Float>` pulse off `@AppActor` without triggering view commits.
-  @concurrent
-  static func drivePulse(live: Live<Float>) async {
-    let start = ContinuousClock.now
-    while !Task.isCancelled {
-      let elapsed = start.duration(to: .now)
-      let seconds =
-        Float(elapsed.components.seconds)
-        + Float(elapsed.components.attoseconds) * 1e-18
-      let wave = ControlMath.sinCos(seconds * 4.5).sin
-      let alpha = 0.45 + 0.55 * (0.5 + 0.5 * wave)
-      live.set(alpha)
-      do {
-        try await Task.sleep(for: .milliseconds(16))
-      } catch {
-        break
-      }
-    }
-  }
-
-  /// Drives a smooth horizontal sweep + pulse off `@AppActor` via lock-free `Live<T>` bindings.
-  @concurrent
-  static func driveLinearSweep(offset: Live<SIMD2<Float>>, opacity: Live<Float>) async {
-    let start = ContinuousClock.now
-    while !Task.isCancelled {
-      let elapsed = start.duration(to: .now)
-      let seconds =
-        Float(elapsed.components.seconds)
-        + Float(elapsed.components.attoseconds) * 1e-18
-      let wave = 0.5 + 0.5 * ControlMath.sinCos(seconds * 3.2).sin
-      offset.set(SIMD2(wave * 104.0, 0.0))
-      opacity.set(0.65 + 0.35 * wave)
-      do {
-        try await Task.sleep(for: .milliseconds(16))
-      } catch {
-        break
-      }
-    }
   }
 }

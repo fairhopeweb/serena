@@ -1,6 +1,5 @@
 internal import Logging
 internal import SerenaCore
-package import SerenaRef
 
 /// Execution mode selecting hardware GPU vs deterministic pure-Swift `SerenaRef` rendering.
 @frozen
@@ -78,74 +77,6 @@ public enum SerenaGPUError: Error, Sendable, Equatable {
   case surfaceError(String)
 }
 
-/// Bind group slot encoded in a `GPUFramePlan`.
-package struct GPUBindGroupDescriptor: Sendable, Equatable {
-  package let groupIndex: Int
-  package let label: String
-  package let bindingCount: Int
-
-  package init(groupIndex: Int, label: String, bindingCount: Int) {
-    self.groupIndex = groupIndex
-    self.label = label
-    self.bindingCount = bindingCount
-  }
-}
-
-/// Single instanced draw call encoded inside a `GPUFramePlan`.
-package struct GPUDrawCall: Sendable, Equatable {
-  package let pipeline: PipelineChoice
-  package let shaderVariant: ActiveUberVariant
-  package let bindGroupIndex: Int
-  package let instanceRange: Range<Int>
-  package let scissorRect: PixelRect
-  package let targetID: UInt64?
-
-  package init(
-    pipeline: PipelineChoice,
-    shaderVariant: ActiveUberVariant,
-    bindGroupIndex: Int,
-    instanceRange: Range<Int>,
-    scissorRect: PixelRect,
-    targetID: UInt64?
-  ) {
-    self.pipeline = pipeline
-    self.shaderVariant = shaderVariant
-    self.bindGroupIndex = bindGroupIndex
-    self.instanceRange = instanceRange
-    self.scissorRect = scissorRect
-    self.targetID = targetID
-  }
-}
-
-/// Isolated `Rgba16Float` layer render pass recorded in a `GPUFramePlan`.
-package struct GPULayerPass: Sendable, Equatable {
-  package let scopeIndex: Int
-  package let targetID: UInt64
-  package let rect: SIMD4<Float>
-  package let instanceRange: Range<Int>
-  package let blurSigma: Float
-  package let isAdditive: Bool
-  package let cacheKey: LayerCacheKey?
-
-  package init(
-    scopeIndex: Int,
-    targetID: UInt64,
-    rect: SIMD4<Float>,
-    instanceRange: Range<Int>,
-    blurSigma: Float,
-    isAdditive: Bool,
-    cacheKey: LayerCacheKey?
-  ) {
-    self.scopeIndex = scopeIndex
-    self.targetID = targetID
-    self.rect = rect
-    self.instanceRange = instanceRange
-    self.blurSigma = blurSigma
-    self.isAdditive = isAdditive
-    self.cacheKey = cacheKey
-  }
-}
-
 /// Complete typed execution plan produced on every `SerenaGPUBackend.submit` call.
 public struct GPUFramePlan: Sendable, Equatable {
   public let frameIndex: UInt64
@@ -153,10 +84,6 @@ public struct GPUFramePlan: Sendable, Equatable {
   package let activeShaderVariant: ActiveUberVariant
   package let layerPlan: LayerFramePlan
   package let keptDraw: KeptDraw
-  package let layerPasses: [GPULayerPass]
-  package let drawCalls: [GPUDrawCall]
-  package let bindGroups: [GPUBindGroupDescriptor]
-  package let stagedCopies: [StagedCopy]
   public let stagedBytes: Int
   public let skippedRedraw: Bool
 
@@ -166,10 +93,6 @@ public struct GPUFramePlan: Sendable, Equatable {
     activeShaderVariant: .classic,
     layerPlan: .empty,
     keptDraw: .whole(reason: .firstFrame),
-    layerPasses: [],
-    drawCalls: [],
-    bindGroups: [],
-    stagedCopies: [],
     stagedBytes: 0,
     skippedRedraw: false
   )
