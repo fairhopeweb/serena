@@ -1,11 +1,93 @@
-internal import SerenaA11y
-internal import SerenaCore
-internal import SerenaHost
+package import SerenaA11y
+package import SerenaCore
+package import SerenaHost
 internal import SerenaImage
 internal import SerenaLayout
 internal import SerenaRender
-internal import SerenaRuntime
+package import SerenaRuntime
 private import Synchronization
+
+private struct IsHeadlessSessionKey: EnvironmentKey {
+  static let defaultValue: Bool = true
+}
+
+extension EnvironmentValues {
+  /// Whether this environment belongs to a headless or non-live test session.
+  ///
+  /// Defaults to `true` so unit tests and `HeadlessSession` run without OS browser dependencies;
+  /// live desktop runs (`DesktopShellServicesRuntime(useLiveOSDrivers: true)`) set this to `false`.
+  package var isHeadlessSession: Bool {
+    get { self[IsHeadlessSessionKey.self] }
+    set { self[IsHeadlessSessionKey.self] = newValue }
+  }
+}
+
+/// Package-scoped commit context passed by `NativeSurfaceView` to sibling native surface modules
+/// (such as `SerenaWebView`) without exposing internal lowering types.
+@AppActor
+package struct ManagedNativeSurfaceCommitContext {
+  package let environment: EnvironmentValues
+  package let parentWindow: NativeSurfaceHandle?
+  package let reconciler: NativeSurfaceReconciler?
+  package let makeWakeClosure: () -> (@Sendable () -> Void)
+  package let resolveHostService: (ObjectIdentifier, () -> any Sendable) -> any Sendable
+  package var postCommitCallbacks: [@AppActor () -> Void] = []
+}
+
+/// Render and semantic metadata produced by a sibling native surface module for
+/// `NativeSurfaceView`.
+package struct ManagedNativeSurfaceRenderSpec {
+  package let surfaceID: NativeSurfaceID
+  package let semanticRole: SemanticRole
+  package let semanticLabel: String
+  package let semanticValue: String?
+  package let diagnosticTitle: String
+  package let diagnosticLabel: String
+  package let diagnosticError: String?
+  package let resolveDriverAndHandle:
+    @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?
+  package let onPollEvents: (@AppActor () -> Void)?
+  package let onDisappear: (@AppActor () -> Void)?
+
+  package init(
+    surfaceID: NativeSurfaceID,
+    semanticRole: SemanticRole,
+    semanticLabel: String,
+    semanticValue: String?,
+    diagnosticTitle: String,
+    diagnosticLabel: String,
+    diagnosticError: String?,
+    resolveDriverAndHandle:
+      @escaping @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?,
+    onPollEvents: (@AppActor () -> Void)?,
+    onDisappear: (@AppActor () -> Void)?
+  ) {
+    self.surfaceID = surfaceID
+    self.semanticRole = semanticRole
+    self.semanticLabel = semanticLabel
+    self.semanticValue = semanticValue
+    self.diagnosticTitle = diagnosticTitle
+    self.diagnosticLabel = diagnosticLabel
+    self.diagnosticError = diagnosticError
+    self.resolveDriverAndHandle = resolveDriverAndHandle
+    self.onPollEvents = onPollEvents
+    self.onDisappear = onDisappear
+  }
+}
+
+extension SubtreeCacheStore {
+  internal func resolveHostService(
+    for key: ObjectIdentifier,
+    create: () -> any Sendable
+  ) -> any Sendable {
+    if let existing = hostServices[key] {
+      return existing
+    }
+    let created = create()
+    hostServices[key] = created
+    return created
+  }
+}
 
 /// Lightweight lowering entry attached to `LoweredNodeExtras` strictly for `NativeSurfaceView`
 /// nodes so `SerenaAppHost` reconciles placements, scroll clipping, and overlay occlusion with
@@ -22,7 +104,7 @@ internal struct NativeSurfaceMountEntry {
 
 /// Protocol adopted by `ViewStateStore`-retained native surface controllers so unmounted entries
 /// dismantle cleanly on prune.
-internal protocol PrunableNativeSurfaceController: AnyObject {
+package protocol PrunableNativeSurfaceController: AnyObject {
   @AppActor
   func dismantleOnPrune(reconciler: NativeSurfaceReconciler?)
 }
@@ -43,7 +125,7 @@ internal final class NativeSurfaceIdentityBox {
   init() { self.surfaceID = NativeSurfaceID.next() }
 }
 
-internal final class NativeSurfaceFallbackTeardown: Sendable {
+package final class NativeSurfaceFallbackTeardown: Sendable {
   private struct Record: Sendable {
     var driver: (any NativeSurfaceDriver)?
     var handle: EmbeddedSurfaceHandle = .invalid
@@ -53,7 +135,9 @@ internal final class NativeSurfaceFallbackTeardown: Sendable {
 
   private let state = Mutex(Record())
 
-  func set(
+  package init() {}
+
+  package func set(
     surfaceID: NativeSurfaceID,
     driver: any NativeSurfaceDriver,
     handle: EmbeddedSurfaceHandle,
@@ -67,7 +151,7 @@ internal final class NativeSurfaceFallbackTeardown: Sendable {
     }
   }
 
-  func clear() {
+  package func clear() {
     state.withLock { current in
       current.driver = nil
       current.handle = .invalid
@@ -75,7 +159,7 @@ internal final class NativeSurfaceFallbackTeardown: Sendable {
     }
   }
 
-  func destroyIfNeeded() {
+  package func destroyIfNeeded() {
     let record = state.withLock { current -> Record in
       let copy = current
       current.driver = nil
@@ -302,5 +386,63 @@ internal enum NativeSurfaceLifecycleHelpers {
       node.lifecycle = lifecycle
     }
     return [node]
+  }
+}
+
+/// Compact per-host state backing `NativeSurfaceView` post-layout placement computation,
+/// scroll-clipping synchronization, and overlay-occlusion snapshot fallback.
+///
+/// Remains completely inert (zero allocations, zero tree walks) whenever a view tree mounts
+/// no `NativeSurfaceView` nodes.
+@AppActor
+internal final class NativeSurfaceHostState {
+  internal struct PendingSnapshotCapture {
+    let surfaceID: NativeSurfaceID
+    let nodeID: NodeID
+    let driver: any NativeSurfaceDriver
+    let handle: EmbeddedSurfaceHandle
+    let epoch: UInt64
+    let width: Int
+    let height: Int
+  }
+
+  internal var mountedSurfaces: [NativeSurfaceMountEntry] = []
+  internal var placements: [NativeSurfacePlacement] = []
+  internal var onPlacementsChanged: (@Sendable ([NativeSurfacePlacement]) -> Void)?
+  internal var lastLoweredRoot: LoweredNode?
+  internal var lastPresentationOverlays: [PresentationOverlayEntry] = []
+  internal var activeScrollAncestorIDs: [NodeID] = []
+  internal var cachedScrollOffsetsByNodeID: [NodeID: SIMD2<Float>] = [:]
+  internal var lastAppliedPlacementByID: [NativeSurfaceID: NativeSurfacePlacement] = [:]
+  internal var lastNotifiedPlacementByID: [NativeSurfaceID: NativeSurfacePlacement] = [:]
+  internal var occludedSurfaceIDs: Set<NativeSurfaceID> = []
+  internal var attemptedOcclusionSnapshotIDs: Set<NativeSurfaceID> = []
+  internal var occlusionEpochByID: [NativeSurfaceID: UInt64] = [:]
+  internal var pendingSnapshotCaptures: [PendingSnapshotCapture] = []
+  internal var pendingSnapshotCommit: Bool = false
+
+  @discardableResult
+  internal func bumpOcclusionEpoch(for id: NativeSurfaceID) -> UInt64 {
+    let next = (occlusionEpochByID[id] ?? 0) &+ 1
+    occlusionEpochByID[id] = next
+    return next
+  }
+
+  internal func resetForCommit() {
+    if !mountedSurfaces.isEmpty { mountedSurfaces.removeAll(keepingCapacity: true) }
+  }
+
+  internal func clearTracking(keepingCapacity: Bool) {
+    lastLoweredRoot = nil
+    lastPresentationOverlays.removeAll(keepingCapacity: keepingCapacity)
+    activeScrollAncestorIDs.removeAll(keepingCapacity: keepingCapacity)
+    cachedScrollOffsetsByNodeID.removeAll(keepingCapacity: keepingCapacity)
+    lastAppliedPlacementByID.removeAll(keepingCapacity: keepingCapacity)
+    lastNotifiedPlacementByID.removeAll(keepingCapacity: keepingCapacity)
+    occludedSurfaceIDs.removeAll(keepingCapacity: keepingCapacity)
+    attemptedOcclusionSnapshotIDs.removeAll(keepingCapacity: keepingCapacity)
+    occlusionEpochByID.removeAll(keepingCapacity: keepingCapacity)
+    pendingSnapshotCaptures.removeAll(keepingCapacity: keepingCapacity)
+    pendingSnapshotCommit = false
   }
 }

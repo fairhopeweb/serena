@@ -41,7 +41,6 @@ public final class HeadlessSession<Root: View> {
     traceLaunch: String = "serena",
     traceHz: Double = 120.0,
     appStorageProvider: (any AppStorageProvider)? = nil,
-    webViewDriver: (any WebViewDriver)? = nil,
     applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
     root: () -> Root
   ) async throws {
@@ -64,11 +63,11 @@ public final class HeadlessSession<Root: View> {
       preferNativeWebGPU: preferNativeWebGPU,
       traceLaunch: traceLaunch,
       traceHz: traceHz,
-      appStorageProvider: appStorageProvider ?? MemoryAppStorageProvider(),
-      webViewDriver: webViewDriver ?? HeadlessWebViewDriver()
+      appStorageProvider: appStorageProvider ?? MemoryAppStorageProvider()
     )
-    if let applyEnvironment {
-      createdHost.applySceneEnvironment(applyEnvironment)
+    createdHost.applySceneEnvironment { env in
+      env.isHeadlessSession = true
+      applyEnvironment?(&env)
     }
     self.host = createdHost
     _ = try await createdHost.commitAndRender(at: clock.now.seconds, recordTrace: false)
@@ -81,7 +80,6 @@ public final class HeadlessSession<Root: View> {
     theme: Theme = .light,
     reducedMotion: Bool = false,
     clock: VirtualClock = VirtualClock(),
-    webViewDriver: (any WebViewDriver)? = nil,
     applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)? = nil,
     root: () -> Root
   ) async throws {
@@ -92,7 +90,6 @@ public final class HeadlessSession<Root: View> {
       theme: theme,
       reducedMotion: reducedMotion,
       clock: clock,
-      webViewDriver: webViewDriver,
       applyEnvironment: applyEnvironment,
       root: root
     )
@@ -106,11 +103,6 @@ public final class HeadlessSession<Root: View> {
   /// Post-layout native surface placements published by the underlying `SerenaAppHost`.
   public var nativeSurfacePlacements: [NativeSurfacePlacement] {
     host.nativeSurfacePlacements
-  }
-
-  /// Active `WebViewDriver` configured on this headless session's environment.
-  public var webViewDriver: any WebViewDriver {
-    host.environment.webViewDriver
   }
 
   /// Updates the active theme and flushes a fresh commit + render immediately.

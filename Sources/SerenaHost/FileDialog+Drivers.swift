@@ -1,52 +1,10 @@
 private import SerenaCore
+public import SerenaHostSPI
 private import Subprocess
 
 #if os(Windows)
   internal import WinSDK
 #endif
-
-/// macOS `NSOpenPanel` / `NSSavePanel` driver executing on `MainActor` via `MacShellBridge`.
-public final class MacFileDialogDriver: FileDialogDriver, Sendable {
-  public init() {}
-
-  public func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
-    let outcome = await MainActor.run {
-      MacShellBridge.openFileDialog(
-        title: spec.title,
-        message: spec.message,
-        prompt: spec.prompt,
-        defaultDirectory: spec.defaultDirectory,
-        allowedExtensions: spec.allAllowedExtensions,
-        canChooseFiles: spec.canChooseFiles,
-        canChooseDirectories: spec.canChooseDirectories,
-        allowsMultipleSelection: spec.allowsMultipleSelection
-      )
-    }
-    return Self.mapOutcome(outcome)
-  }
-
-  public func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
-    let outcome = await MainActor.run {
-      MacShellBridge.saveFileDialog(
-        title: spec.title,
-        message: spec.message,
-        prompt: spec.prompt,
-        defaultDirectory: spec.defaultDirectory,
-        defaultFilename: spec.defaultFilename,
-        allowedExtensions: spec.allAllowedExtensions
-      )
-    }
-    return Self.mapOutcome(outcome)
-  }
-
-  private static func mapOutcome(_ outcome: MacFileDialogBridgeOutcome) -> FileDialogResult {
-    switch outcome {
-    case .selected(let paths): return .selected(paths)
-    case .cancelled: return .cancelled
-    case .failed(let detail): return .unavailable(detail)
-    }
-  }
-}
 
 /// Linux desktop file dialog driver using `Subprocess` to invoke `zenity` or `kdialog` directly
 /// with argv arrays (zero shell invocation / zero shell injection).

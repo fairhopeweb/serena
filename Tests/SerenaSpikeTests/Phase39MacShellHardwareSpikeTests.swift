@@ -13,9 +13,6 @@ struct Phase39MacShellHardwareSpikeTests {
     #expect(menus.installMainMenu(NativeMenuSpec(items: [])))
     menus.shutdown()
 
-    let drag = DragOutCenter(driver: MockDragOutDriver())
-    #expect(drag.dragText("hello", in: NativeSurfaceHandle(bitPattern: 1), at: .zero) == .started)
-
     let notifs = OSNotificationCenter(driver: MockOSNotificationDriver())
     let delivered = await notifs.post(OSNotificationSpec(id: "id", title: "Title"))
     #expect(delivered == .delivered)
@@ -86,20 +83,20 @@ struct Phase39MacShellHardwareSpikeTests {
       let outcome: (created: Bool, autosaveSet: Bool, autosaveCleared: Bool, isFS: Bool) =
         await MainActor.run {
           guard
-            let panel = MacPanelBridge.createNativePanel(
+            let panel = MacOverlayPanel.createNativePanel(
               frame: LayoutRect(x: 100, y: 100, width: 220, height: 140),
               spec: .commandPalette
             )
           else {
             return (false, false, false, true)
           }
-          defer { MacPanelBridge.destroyNativePanel(panel) }
+          defer { MacOverlayPanel.destroyNativePanel(panel) }
 
-          let autosaveSet = MacShellBridge.setWindowFrameAutosaveName(
+          let autosaveSet = MacWindowChrome.setFrameAutosaveName(
             "SerenaPhase39SpikePanel", on: panel
           )
-          let isFS = MacShellBridge.isWindowFullScreen(panel)
-          let autosaveCleared = MacShellBridge.setWindowFrameAutosaveName("", on: panel)
+          let isFS = MacWindowChrome.isFullScreen(window: panel)
+          let autosaveCleared = MacWindowChrome.setFrameAutosaveName("", on: panel)
           return (true, autosaveSet, autosaveCleared, isFS)
         }
       #expect(outcome.created)
@@ -109,14 +106,13 @@ struct Phase39MacShellHardwareSpikeTests {
 
       // Null handles are safely rejected without crashing.
       let nullHandle = NativeSurfaceHandle(bitPattern: 0)
-      #expect(!MacShellBridge.setWindowFrameAutosaveName("NullTest", on: nullHandle))
-      #expect(!MacShellBridge.toggleWindowFullScreen(on: nullHandle))
-      #expect(!MacShellBridge.isWindowFullScreen(nullHandle))
+      #expect(!MacWindowChrome.setFrameAutosaveName("NullTest", on: nullHandle))
+      #expect(!MacWindowChrome.toggleFullScreen(on: nullHandle))
+      #expect(!MacWindowChrome.isFullScreen(window: nullHandle))
     }
 
     @Test("macOS hardware proof: unbundled UNUserNotificationCenter returns unbundled safely")
     func macUnbundledNotificationGuardProof() async {
-      #expect(!MacShellBridge.isAppBundledForNotifications)
       let driver = MacOSNotificationDriver()
       defer { driver.shutdown() }
       #expect(!driver.isBundledApp)
@@ -132,51 +128,42 @@ struct Phase39MacShellHardwareSpikeTests {
       #expect(driver.drainResponses().isEmpty)
     }
 
-    @Test("macOS hardware proof: Keychain C-ABI rejects invalid/empty args without GUI prompt")
+    @Test("macOS hardware proof: Keychain rejects invalid/empty args without GUI prompt")
     func macKeychainInvalidArgsAndURLDefenseProof() async {
-      #expect(
-        MacShellBridge.keychainSet(service: "", account: "acct", secret: [1, 2, 3]) == .invalidArgs
-      )
-      #expect(
-        MacShellBridge.keychainSet(service: "svc", account: "", secret: [1, 2, 3]) == .invalidArgs
-      )
-      #expect(
-        MacShellBridge.keychainSet(service: "bad\0svc", account: "acct", secret: [1])
-          == .invalidArgs
-      )
-      let getEmpty = MacShellBridge.keychainGet(service: "", account: "acct")
-      #expect(getEmpty.status == .invalidArgs && getEmpty.bytes == nil)
-      #expect(MacShellBridge.keychainDelete(service: "", account: "") == .invalidArgs)
-
-      // High-level MacKeychainStore mirrors invalidIdentifier without invoking Security UI.
       let store = MacKeychainStore()
       await #expect(throws: CredentialStoreError.invalidIdentifier) {
         try await store.setSecret([0x41], service: "", account: "acct")
       }
       await #expect(throws: CredentialStoreError.invalidIdentifier) {
+        try await store.setSecret([0x41], service: "bad\0svc", account: "acct")
+      }
+      await #expect(throws: CredentialStoreError.invalidIdentifier) {
+        _ = try await store.getSecret(service: "", account: "acct")
+      }
+      await #expect(throws: CredentialStoreError.invalidIdentifier) {
         try await store.deleteSecret(service: "svc", account: "")
       }
 
-      // Workspace URL sanitizer defense-in-depth at C boundary.
-      #expect(!MacShellBridge.workspaceOpenURL(""))
-      #expect(!MacShellBridge.workspaceOpenURL("javascript:alert(1)"))
-      #expect(!MacShellBridge.workspaceOpenPath(""))
-      #expect(!MacShellBridge.workspaceRevealPath(""))
+      // Workspace URL sanitizer defense-in-depth.
+      #expect(!MacDesktopLauncher.openURL(""))
+      #expect(!MacDesktopLauncher.openURL("javascript:alert(1)"))
+      #expect(!MacDesktopLauncher.openPath(""))
+      #expect(!MacDesktopLauncher.revealPath(""))
     }
 
-    @Test("B2: macOS C workspace URL validator accepts UTF-8 URLs & rejects file:// & C1 controls")
+    @Test("macOS workspace URL validator accepts UTF-8 URLs & rejects file:// & C1 controls")
     func macWorkspaceURLValidatorUTF8AndC1GuardProof() {
-      #expect(MacShellBridge.validateWorkspaceExternalURL("https://example.com/日本語"))
-      #expect(MacShellBridge.validateWorkspaceExternalURL("https://example.com/Ü"))
-      #expect(MacShellBridge.validateWorkspaceExternalURL("http://example.com/path?q=1"))
-      #expect(MacShellBridge.validateWorkspaceExternalURL("mailto:team@example.com"))
+      #expect(MacDesktopLauncher.validateExternalURL("https://example.com/日本語"))
+      #expect(MacDesktopLauncher.validateExternalURL("https://example.com/Ü"))
+      #expect(MacDesktopLauncher.validateExternalURL("http://example.com/path?q=1"))
+      #expect(MacDesktopLauncher.validateExternalURL("mailto:team@example.com"))
 
-      #expect(!MacShellBridge.validateWorkspaceExternalURL("file:///etc/passwd"))
-      #expect(!MacShellBridge.validateWorkspaceExternalURL("FILE:///tmp/test"))
-      #expect(!MacShellBridge.validateWorkspaceExternalURL("https://example.com/\u{0085}"))
-      #expect(!MacShellBridge.validateWorkspaceExternalURL("https://example.com/\u{009B}31m"))
-      #expect(!MacShellBridge.validateWorkspaceExternalURL("javascript:alert(1)"))
-      #expect(!MacShellBridge.validateWorkspaceExternalURL(""))
+      #expect(!MacDesktopLauncher.validateExternalURL("file:///etc/passwd"))
+      #expect(!MacDesktopLauncher.validateExternalURL("FILE:///tmp/test"))
+      #expect(!MacDesktopLauncher.validateExternalURL("https://example.com/\u{0085}"))
+      #expect(!MacDesktopLauncher.validateExternalURL("https://example.com/\u{009B}31m"))
+      #expect(!MacDesktopLauncher.validateExternalURL("javascript:alert(1)"))
+      #expect(!MacDesktopLauncher.validateExternalURL(""))
     }
 
     @Test("B3: macOS notification categories preserve prior registrations with bounded cap 64")
@@ -282,10 +269,8 @@ struct Phase39MacShellHardwareSpikeTests {
         driver.shutdown()
       }
 
-      // Drain any main-RunLoop deferred NSMenu cleanup blocks cleanly on Thread 0.
-      await MainActor.run {
-        _ = MacPanelBridge.waitAppEvents(timeoutMilliseconds: 10)
-      }
+      // Allow main-RunLoop deferred NSMenu cleanup blocks to drain cleanly on Thread 0.
+      try? await Task.sleep(for: .milliseconds(10))
       #expect(wakeHits.withLock { $0 } > 0)
     }
   #endif

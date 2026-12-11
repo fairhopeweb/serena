@@ -1,5 +1,10 @@
 public import SerenaCore
+public import SerenaHostSPI
 import Synchronization
+
+#if os(macOS)
+  internal import SerenaMacWindow
+#endif
 
 /// Active motion/render pacing demand submitted to `DisplayLinkStateMachine`.
 @frozen
@@ -281,7 +286,7 @@ public enum DisplayLinkStateMachine: StateMachine {
 }
 
 /// Live cross-platform 120 Hz display-link pacer combining `DisplayLinkStateMachine` with macOS
-/// lock-free `CVDisplayLink` scanout timestamp prediction.
+/// `CADisplayLink` scanout timestamp prediction.
 public final class DisplayLinkPacer: Sendable {
   private struct Storage: Sendable {
     var machineState: DisplayLinkStateMachine.State
@@ -294,7 +299,7 @@ public final class DisplayLinkPacer: Sendable {
     var activeCoastAttempt: Attempt?
   }
 
-  private let bridge: MacDisplayLinkBridge?
+  private let displayLink: (any MacDisplayLinkHandle)?
   private let storage: Mutex<Storage>
 
   /// Creates a `DisplayLinkPacer`. Pass `useNativeDisplayLink: false` for deterministic tests.
@@ -306,19 +311,38 @@ public final class DisplayLinkPacer: Sendable {
   ) {
     let env =
       initialEnvironment
-      ?? (useNativeDisplayLink ? MacDisplayLinkBridge.queryEnvironment() : DisplayEnvironmentInfo())
-    let nativeBridge = useNativeDisplayLink ? MacDisplayLinkBridge(onTick: onTick) : nil
-    self.bridge = nativeBridge
+      ?? (useNativeDisplayLink ? Self.queryNativeEnvironment() : DisplayEnvironmentInfo())
+    let nativeLink: (any MacDisplayLinkHandle)?
+    #if os(macOS)
+      nativeLink = useNativeDisplayLink ? MacDisplayLink(onTick: onTick) : nil
+    #else
+      _ = onTick
+      nativeLink = nil
+    #endif
+    self.displayLink = nativeLink
     self.storage = Mutex(
       Storage(
         machineState: DisplayLinkStateMachine.State(policy: policy, environment: env),
-        simulatedMode: nativeBridge == nil || !(nativeBridge?.isAvailable ?? false)
+        simulatedMode: nativeLink == nil || !(nativeLink?.isAvailable ?? false)
       )
     )
   }
 
   deinit {
     stopImmediately()
+    displayLink?.invalidate()
+  }
+
+  /// Queries the host display refresh rate, power/thermal state, and EDR headroom.
+  public static func queryNativeEnvironment(
+    for window: NativeSurfaceHandle? = nil
+  ) -> DisplayEnvironmentInfo {
+    #if os(macOS)
+      return MacDisplayLink.queryEnvironment(for: window)
+    #else
+      _ = window
+      return DisplayEnvironmentInfo()
+    #endif
   }
 
   public var state: DisplayLinkStateMachine.State {
@@ -342,7 +366,7 @@ public final class DisplayLinkPacer: Sendable {
   }
 
   public func setOnTick(_ handler: (@Sendable () -> Void)?) {
-    bridge?.setOnTick(handler)
+    displayLink?.setOnTick(handler)
   }
 
   /// Updates active animation/render demand and applies start/stop/coast display-link effects.
@@ -363,7 +387,7 @@ public final class DisplayLinkPacer: Sendable {
     isFocused: Bool,
     now: Double
   ) {
-    let resolvedEnv = environment ?? MacDisplayLinkBridge.queryEnvironment()
+    let resolvedEnv = environment ?? Self.queryNativeEnvironment()
     let effects = storage.withLock { current in
       DisplayLinkStateMachine.step(
         state: &current.machineState,
@@ -417,7 +441,7 @@ public final class DisplayLinkPacer: Sendable {
   /// `now`) suitable for sampling `@RenderActor` animations at exact display presentation time.
   public func nextPresentationTimestamp(now rawNow: Double) -> Double {
     let now = rawNow.isFinite ? max(rawNow, 0.0) : 0.0
-    let sample = bridge?.readSnapshot()
+    let sample = displayLink?.readSnapshot()
     return storage.withLock { current in
       let frameInterval = 1.0 / max(current.machineState.effectiveFPS, 1.0)
       var predicted = now + frameInterval
@@ -452,12 +476,12 @@ public final class DisplayLinkPacer: Sendable {
       switch effect {
       case .startDisplayLink:
         cancelCoastTaskLocked()?.cancel()
-        if let bridge, bridge.start() {
+        if let displayLink, displayLink.start() {
           storage.withLock { $0.isStartedOnHardware = true }
         }
       case .stopDisplayLink:
         cancelCoastTaskLocked()?.cancel()
-        _ = bridge?.stop()
+        _ = displayLink?.stop()
         storage.withLock { $0.isStartedOnHardware = false }
       case .scheduleCoastTimeout(let attempt, let due):
         let safeNow = now.isFinite ? now : 0.0

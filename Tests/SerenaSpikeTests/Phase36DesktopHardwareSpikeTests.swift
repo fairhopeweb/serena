@@ -61,36 +61,38 @@ struct Phase36DesktopHardwareSpikeTests {
           presented: Bool
         ) = try await MainActor.run {
           guard
-            let panel = MacPanelBridge.createNativePanel(
+            let panel = MacOverlayPanel.createNativePanel(
               frame: LayoutRect(x: 120, y: 120, width: 240, height: 120),
               spec: .commandPalette
             )
           else {
             return (false, false, false, false, false)
           }
-          defer { MacPanelBridge.destroyNativePanel(panel) }
+          defer { MacOverlayPanel.destroyNativePanel(panel) }
 
-          let layer = MacPanelBridge.metalLayer(for: panel)
-          let frameOk = MacPanelBridge.setFrame(
+          let layer = MacOverlayPanel.metalLayer(for: panel)
+          let frameOk = MacOverlayPanel.setFrame(
             LayoutRect(x: 160, y: 180, width: 320, height: 160), on: panel
           )
-          let readBack = MacPanelBridge.getFrame(of: panel)
+          let readBack = MacOverlayPanel.getFrame(of: panel)
           let frameUpdated =
             frameOk && readBack != nil
             && abs((readBack?.width ?? 0) - 320) <= 1.0
             && abs((readBack?.height ?? 0) - 160) <= 1.0
 
-          let hudMat = MacPanelBridge.setBehindWindowMaterial(
+          let hudMat = MacOverlayPanel.setBehindWindowMaterial(
             .hudWindow, cornerRadius: 14, on: panel
           )
-          let hudOrderOk = MacPanelBridge.verifyPanelLayoutState(
+          let hudOrderOk = MacOverlayPanel.verifyPanelLayoutState(
             on: panel, expectBackdropBelowMetal: true, expectBecomesKeyOnlyIfNeeded: false
           )
-          let glassMat = MacPanelBridge.setBehindWindowMaterial(.glass, cornerRadius: 14, on: panel)
-          let glassOrderOk = MacPanelBridge.verifyPanelLayoutState(
+          let glassMat = MacOverlayPanel.setBehindWindowMaterial(
+            .glass, cornerRadius: 14, on: panel
+          )
+          let glassOrderOk = MacOverlayPanel.verifyPanelLayoutState(
             on: panel, expectBackdropBelowMetal: true, expectBecomesKeyOnlyIfNeeded: false
           )
-          let clearMat = MacPanelBridge.setBehindWindowMaterial(.none, cornerRadius: 0, on: panel)
+          let clearMat = MacOverlayPanel.setBehindWindowMaterial(.none, cornerRadius: 0, on: panel)
 
           var presented = false
           if let layer {
@@ -127,23 +129,26 @@ struct Phase36DesktopHardwareSpikeTests {
 
     @Test("Blocker 3 & 6: Native panel weak input monitor safety & windowless RunLoop wake")
     func macPanelDestroyBeforeMonitorAndWindowlessRunLoopWake() async {
-      let ok = await MainActor.run {
+      let result = await MainActor.run {
         guard
-          let panel = MacPanelBridge.createNativePanel(
+          let panel = MacOverlayPanel.createNativePanel(
             frame: LayoutRect(x: 80, y: 80, width: 200, height: 100),
             spec: .floatingHUD
           )
         else {
-          return false
+          return (
+            created: false, trayOk: false, preWoke: false, preElapsed: Duration.seconds(9),
+            liveWoke: false, liveElapsed: Duration.seconds(9)
+          )
         }
-        let monitor = MacPanelBridge.setInputRegions(
-          [LayoutRect(x: 10, y: 10, width: 80, height: 40)],
+        let monitor = MacOverlayPanel.setInputRegions(
+          InputRegionRects([LayoutRect(x: 10, y: 10, width: 80, height: 40)]),
           passThroughDefault: true,
-          existingMonitorBits: 0,
+          existing: nil,
           on: panel
         )
-        MacPanelBridge.destroyNativePanel(panel)
-        MacPanelBridge.destroyInputRegions(monitorBits: monitor)
+        MacOverlayPanel.destroyNativePanel(panel)
+        monitor?.invalidate()
 
         let tray = MacSystemTrayDriver()
         let trayOk = tray.install(
@@ -151,37 +156,44 @@ struct Phase36DesktopHardwareSpikeTests {
         )
         tray.shutdown()
 
-        // Drain the main RunLoop to quiescence before testing pre-wake and in-flight wake.
-        for _ in 0..<24 {
-          if !MacPanelBridge.waitAppEvents(timeoutMilliseconds: 15) { break }
+        // Drain the main RunLoop briefly before testing pre-wake and in-flight wake.
+        for _ in 0..<4 {
+          _ = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 5)
         }
         let clock = ContinuousClock()
 
         // 1. Pre-wake: calling wakeAppRunLoop() BEFORE waitAppEvents(1000) returns < 50 ms.
-        MacPanelBridge.wakeAppRunLoop()
+        MacOverlayPanel.wakeAppRunLoop()
         let preStart = clock.now
-        let preWoke = MacPanelBridge.waitAppEvents(timeoutMilliseconds: 1000)
+        let preWoke = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 1000)
         let preElapsed = preStart.duration(to: clock.now)
 
-        // Drain back to quiescence before testing in-flight background wakeup.
-        for _ in 0..<24 {
-          if !MacPanelBridge.waitAppEvents(timeoutMilliseconds: 15) { break }
+        // Drain briefly before testing in-flight background wakeup.
+        for _ in 0..<4 {
+          _ = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 5)
         }
 
         // 2. In-flight wake: background task wakes quiet waitAppEvents(1000) in < 150 ms.
         let waker = Task.detached {
           try? await Task.sleep(for: .milliseconds(25))
-          MacPanelBridge.wakeAppRunLoop()
+          MacOverlayPanel.wakeAppRunLoop()
         }
         let liveStart = clock.now
-        let liveWoke = MacPanelBridge.waitAppEvents(timeoutMilliseconds: 1000)
+        let liveWoke = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 1000)
         let liveElapsed = liveStart.duration(to: clock.now)
         waker.cancel()
 
-        return trayOk && preWoke && preElapsed < .milliseconds(50) && liveWoke
-          && liveElapsed < .milliseconds(150)
+        return (
+          created: true, trayOk: trayOk, preWoke: preWoke, preElapsed: preElapsed,
+          liveWoke: liveWoke, liveElapsed: liveElapsed
+        )
       }
-      #expect(ok)
+      #expect(result.created)
+      #expect(result.trayOk)
+      #expect(result.preWoke)
+      #expect(result.preElapsed < .milliseconds(50))
+      #expect(result.liveWoke)
+      #expect(result.liveElapsed < .milliseconds(150))
     }
   #endif
 }

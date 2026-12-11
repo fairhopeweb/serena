@@ -124,7 +124,7 @@ Every visual capture tool returns native MCP `type: "image"` (`mimeType: "image/
 | `serena_capture_png` | `capture.png` | Read-only | Capture live framebuffer as native MCP `type: "image"` PNG |
 | `serena_layout_overlay` | `layout.overlay` | Read-only | Capture PNG annotated with bounding boxes and `.id(...)` labels |
 | `serena_capture_strip` | `capture.strip` | Read-only | Capture multi-frame animation contact sheet as MCP `type: "image"` PNG |
-| `serena_pixel_diff` | `pixel.diff` | Read-only | Diff framebuffer against a baseline PNG via ``/SerenaTooling/PixelDiff`` + diff image |
+| `serena_pixel_diff` | `pixel.diff` | Read-only | Diff framebuffer against a baseline PNG via ``PixelDiff`` + diff image |
 | `serena_a11y_audit` | `a11y.audit` | Read-only | Lint unlabeled controls, duplicate `.id(...)`, `< 24 px` targets, and focus issues |
 | `serena_layout_explain` | `layout.explain` | Read-only | Explain Flexbox/Grid sizing, intrinsic size, clamps, and final rect |
 | `serena_pick_pixel` | `pick.pixel` | Read-only | Paint-order hit test at logical `(x, y)` with provenance |

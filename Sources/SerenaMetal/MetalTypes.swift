@@ -47,6 +47,12 @@ public enum SurfaceColorSpace: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
   case srgb = 0
   case displayP3 = 1
   case extendedLinearSRGB = 2
+  case extendedLinearDisplayP3 = 3
+
+  @inlinable
+  public var isExtendedLinear: Bool {
+    self == .extendedLinearSRGB || self == .extendedLinearDisplayP3
+  }
 }
 
 /// HDR / Extended Dynamic Range metadata attached to a `CAMetalLayer`.
@@ -55,22 +61,6 @@ public enum EDRMetadataMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashab
   case none = 0
   case hdr10 = 1
   case hlg = 2
-}
-
-/// Active display Extended Dynamic Range headroom (`>= 1.0`, `potential >= current`).
-@frozen
-public struct EDRHeadroomInfo: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let current: Float
-  public let potential: Float
-
-  @inlinable
-  public init(current: Float, potential: Float) {
-    let safeCurrent = (current.isFinite && current >= 1.0) ? current : 1.0
-    let safePotential =
-      (potential.isFinite && potential >= safeCurrent) ? potential : safeCurrent
-    self.current = safeCurrent
-    self.potential = safePotential
-  }
 }
 
 /// Complete swapchain configuration applied to a `MetalSurface` / `CAMetalLayer`.
@@ -86,17 +76,18 @@ public struct MetalSurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, H
   public var edrMetadata: EDRMetadataMode
 
   /// Resolved swapchain pixel format (automatically promoted to `.rgba16Float` for EDR or
-  /// `.extendedLinearSRGB` color spaces).
+  /// extended linear color spaces).
   @inlinable
   public var effectivePixelFormat: MetalPixelFormat {
-    (enableEDR || colorSpace == .extendedLinearSRGB) ? .rgba16Float : pixelFormat
+    (enableEDR || colorSpace.isExtendedLinear) ? .rgba16Float : pixelFormat
   }
 
-  /// Resolved swapchain color space (promoted to `.extendedLinearSRGB` whenever `enableEDR` is
-  /// true so the `CAMetalLayer` matches the linear extended present-blit shader output).
+  /// Resolved swapchain color space (non-extended color spaces are promoted to
+  /// `.extendedLinearSRGB` whenever `enableEDR` is true so the `CAMetalLayer` matches the
+  /// linear extended present-blit shader output).
   @inlinable
   public var effectiveColorSpace: SurfaceColorSpace {
-    enableEDR ? .extendedLinearSRGB : colorSpace
+    (enableEDR && !colorSpace.isExtendedLinear) ? .extendedLinearSRGB : colorSpace
   }
 
   @inlinable

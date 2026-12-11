@@ -72,8 +72,8 @@ In live agent sessions, invoke the `serena_capture_strip` MCP tool to inspect th
 
 ## Pixel regression testing with PixelDiff and blamePixel
 
-- **``/SerenaTooling/PixelDiff``**: Compares two `RGBA8Framebuffer` snapshots (or decoded PNGs) and reports `maxChannelDelta`, `mismatchedPixels`, `rmse`, and optional visual diff buffers. Use it to gate golden snapshots (typically `maxChannelDelta <= 1` on `SerenaMetal` and `<= 2` on Vulkan/Lavapipe) or prove an interaction produced a real visual change.
-- **`TiledRasterizer.blamePixel(...)`**: Evaluates back-to-front pixel compositing attribution at `(x, y)` on the CPU reference oracle (``/SerenaTooling/TiledRasterizer``), returning a `PixelBlameReport` listing every `GPUInstance`, `PrimitiveKind`, clip flag, effective alpha, and `provenanceID` that contributed to that pixel. Use `blamePixel` whenever a pixel diff shows an unexpected blend or clipping seam.
+- **``PixelDiff``**: Compares two ``RGBA8Framebuffer`` snapshots (or decoded PNGs) and reports `maxChannelDelta`, `mismatchedPixels`, `rmse`, and optional visual diff buffers. Use it to gate golden snapshots (typically `maxChannelDelta <= 1` on `SerenaMetal` and `<= 2` on Vulkan/Lavapipe) or prove an interaction produced a real visual change.
+- **`TiledRasterizer.blamePixel(...)`**: Evaluates back-to-front pixel compositing attribution at `(x, y)` on the CPU reference oracle (`SerenaRef.TiledRasterizer`), returning a `PixelBlameReport` listing every `GPUInstance`, `PrimitiveKind`, clip flag, effective alpha, and `provenanceID` that contributed to that pixel. Use `blamePixel` whenever a pixel diff shows an unexpected blend or clipping seam.
 
 ## Automated accessibility auditing with serena_a11y_audit
 

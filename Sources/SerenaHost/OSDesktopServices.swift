@@ -1,34 +1,15 @@
 private import SerenaCore
+public import SerenaHostSPI
 private import Subprocess
 private import Synchronization
+
+#if os(macOS)
+  internal import SerenaMacShell
+#endif
 
 #if os(Windows)
   internal import WinSDK
 #endif
-
-/// Outcome of requesting the host OS to open a URL, open a local file, or reveal a path.
-public enum DesktopLaunchResult: Sendable, Equatable, Hashable {
-  case launched
-  case rejectedUnsafeURL
-  case invalidPath
-  case unavailable(String)
-  case failed(String)
-}
-
-/// Platform-agnostic driver opening URLs, local paths, and file-manager selections.
-public protocol DesktopLauncherDriver: Sendable {
-  func openURL(_ sanitizedURL: String) async -> DesktopLaunchResult
-  func openPath(_ path: String) async -> DesktopLaunchResult
-  func revealInFileManager(_ path: String) async -> DesktopLaunchResult
-
-  /// Optional synchronous fast path used by `@Environment(\.openURL)` on drivers that do not
-  /// require spawning an async subprocess (returns `nil` when async execution is required).
-  func openURLSynchronously(_ sanitizedURL: String) -> DesktopLaunchResult?
-}
-
-extension DesktopLauncherDriver {
-  public func openURLSynchronously(_: String) -> DesktopLaunchResult? { nil }
-}
 
 /// Factory creating the default platform-appropriate `DesktopLauncherDriver`.
 public enum DesktopLauncherDriverFactory {
@@ -114,8 +95,8 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
   }
 
   public func openURLSynchronously(_ sanitizedURL: String) -> DesktopLaunchResult? {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      return MacShellBridge.workspaceOpenURL(sanitizedURL)
+    #if os(macOS)
+      return MacDesktopLauncher.openURL(sanitizedURL)
         ? .launched : .failed("NSWorkspace failed to open URL")
     #elseif os(Windows)
       return Self.win32ShellExecute(verb: "open", file: sanitizedURL, parameters: nil)
@@ -137,8 +118,8 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
   }
 
   public func openPath(_ path: String) async -> DesktopLaunchResult {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      return MacShellBridge.workspaceOpenPath(path)
+    #if os(macOS)
+      return MacDesktopLauncher.openPath(path)
         ? .launched : .failed("NSWorkspace failed to open path")
     #elseif os(Linux)
       return await Self.runLinuxXDGOpen(target: path)
@@ -151,8 +132,8 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
   }
 
   public func revealInFileManager(_ path: String) async -> DesktopLaunchResult {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      return MacShellBridge.workspaceRevealPath(path)
+    #if os(macOS)
+      return MacDesktopLauncher.revealPath(path)
         ? .launched : .failed("NSWorkspace failed to reveal path")
     #elseif os(Linux)
       let dir = Self.parentDirectory(for: path)

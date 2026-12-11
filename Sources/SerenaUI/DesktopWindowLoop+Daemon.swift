@@ -178,7 +178,7 @@ internal final class DesktopPanelQueue: Sendable {
 /// Cocoa daemon with 0 open windows.
 internal struct MacCocoaDaemonWakeHandle: WindowWakeHandle, Sendable {
   func wake() {
-    MacPanelBridge.wakeAppRunLoop()
+    DesktopAppRunLoop.wakeAppRunLoop()
   }
 }
 
@@ -251,7 +251,7 @@ internal final class DesktopDaemonRuntime: Sendable {
 
   func waitDaemonIdle(timeoutMilliseconds: Int32) {
     if useMacCocoaRunLoop {
-      _ = MacPanelBridge.waitAppEvents(timeoutMilliseconds: timeoutMilliseconds)
+      _ = DesktopAppRunLoop.waitAppEvents(timeoutMilliseconds: timeoutMilliseconds)
     } else {
       daemonWakeGate.wait(timeoutMilliseconds: timeoutMilliseconds)
     }
@@ -289,7 +289,7 @@ internal final class DesktopDaemonRuntime: Sendable {
       )
     }
     if isDaemonMode && (hasCocoaDriver || useMacCocoaRunLoop) {
-      if MacPanelBridge.setAccessoryPolicy(true) {
+      if DesktopAppRunLoop.setAccessoryPolicy(true) {
         accessoryApplied.withLock { $0 = true }
       }
     }
@@ -309,7 +309,7 @@ internal final class DesktopDaemonRuntime: Sendable {
       return old
     }
     if restoreDock {
-      _ = MacPanelBridge.setAccessoryPolicy(false)
+      _ = DesktopAppRunLoop.setAccessoryPolicy(false)
     }
   }
 }

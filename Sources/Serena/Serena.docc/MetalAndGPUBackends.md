@@ -51,7 +51,7 @@ On Linux CI without a physical GPU, installing `libvulkan1` and `mesa-vulkan-dri
 
 ## Pure-Swift CPU oracle (`SerenaRef`)
 
-`SerenaRef` implements the exact 128-byte ``GPUInstance`` uber-SDF math, Windfoil outline evaluation, expressive effects, isolated layer compositing, and dual-filter blur on a 64x32 tiled CPU rasterizer (``/SerenaTooling/TiledRasterizer``), paired with pixel provenance inspection (`TiledRasterizer.blamePixel(...)`), a pure-Swift ``/SerenaTooling/PNGCodec``, and ``/SerenaTooling/PixelDiff``.
+`SerenaRef` implements the exact 128-byte ``GPUInstance`` uber-SDF math, Windfoil outline evaluation, expressive effects, isolated layer compositing, and dual-filter blur on a 64x32 tiled CPU rasterizer (`TiledRasterizer`), paired with pixel provenance inspection (`TiledRasterizer.blamePixel(...)`), pure-Swift ``PNGCodec``, and ``PixelDiff`` in `SerenaRender`.
 
 `SerenaRef` serves two roles: it provides deterministic software rendering on platforms built with `traits: []` (headless servers, Android, Wasm32, or `--disable-default-traits`), and it acts as the bit-accurate ground-truth oracle for hardware Metal and WebGPU differential pixel tests.
 

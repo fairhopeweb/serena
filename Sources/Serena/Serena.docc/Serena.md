@@ -10,14 +10,14 @@ Serena enforces Swift 6 language mode, `.strictMemorySafety()`, and `.treatAllWa
 
 Default desktop builds resolve native rendering, windowing, accessibility, and bundled typography automatically through Swift Package Manager (SwiftPM) traits:
 
-- **macOS 27.0+ and iOS 27.0+**: Native Apple Metal (`SerenaMetal`) with persistent `MTLBinaryArchive` caching, optional precompiled `.metallib` loading, and HDR/EDR swapchains (`0 bytes` of `wgpu-native` downloaded), paired on macOS with statically linked `SDL3` (`BundledSDL3`), `accesskit-c` (`BundledAccessKit`), `CSerenaMacScroll`, and `CSerenaMacDesktop`.
+- **macOS 27.0+ and iOS 27.0+**: Native Apple Metal (`SerenaMetal`) with persistent `MTLBinaryArchive` caching, optional precompiled `.metallib` loading, and HDR/EDR swapchains (`0 bytes` of `wgpu-native` downloaded), paired on macOS with statically linked `SDL3` (`BundledSDL3`), `accesskit-c` (`BundledAccessKit`), and pure-Swift macOS leaf targets (`SerenaMacWindow`, `SerenaMacShell`, and opt-in `SerenaMacWebView`).
 - **Linux (`x86_64` and `aarch64`)**: Statically linked `wgpu-native` (Vulkan), `SDL3`, and `accesskit-c`.
 - **Windows (`x86_64`, plus `arm64` packaging)**: Statically linked `wgpu-native` (D3D12/Vulkan), `SDL3`, and `accesskit-c` on `x86_64`, with architecture-aware `.ico`/`.rc` resource scripts, RFC 3161 signing, and pure-Swift builds on `arm64`.
 - **Headless servers, Android, and Wasm32**: Pure-Swift builds with `traits: []` download `0 bytes` of desktop binary artifacts and render deterministically through `SerenaRef`.
 
 ## Consumer products and framework modules
 
-Importing `Serena` re-exports all 16 core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n`, `SerenaMedia`, and `SerenaMermaid`) with zero `swift-nio`, `swift-service-lifecycle`, or `swift-argument-parser` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMedia`, `SerenaMermaid`) let targets depend on a focused layer directly, while developer tooling, live inspection, and allocation benchmarks are opt-in library products (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`).
+Importing `Serena` re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n` and `SerenaMermaid`) with zero `swift-nio`, `swift-service-lifecycle`, or `swift-argument-parser` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMermaid`, and opt-in `SerenaWebView`) let targets depend on a focused layer directly, while developer tooling, live inspection, and allocation benchmarks are opt-in library products (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`).
 
 `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits. Serena also exports the `SerenaPlugin` SwiftPM command plugin (verb `serena`), the `serena-cli` executable, and sample/benchmark executables (`serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-mail`, `serena-settings`, `serena-launcher`, `serena-voice-hud`, `serena-bench`).
 
@@ -36,8 +36,7 @@ Importing `Serena` re-exports all 16 core UI framework modules (`SerenaCore` thr
 | `SerenaA11y` | ``SemanticTree``, RFC 8259 JSON encoding, ``FocusStateMachine``, and live AccessKit driver |
 | `SerenaEdit` | UTF-8 grapheme-safe multi-caret ``TextEdit``, ``SecretString`` zeroizing storage, OS spellcheck, inline marks, undo/redo, IME composition, and HTML clipboard |
 | `SerenaHost` | ``PlatformHost``, ``HeadlessHost``, ``SDL3WindowHost``, ``GlobalShortcutCenter``, native OS file dialogs, menus, drag-out, notifications, Keychain, and overlay windows |
-| `SerenaI18n` | Zero-allocation CLDR localization, plural rules, number/date/relative-time formatting, ``LocaleID``, ``MessageCatalog``, and ``I18nContext`` (`@Environment(\.i18n)`) |
-| `SerenaMedia` | WAV/AIFF and platform audio/video playback and microphone capture, 16-band FFT feeding ``LiveBars``, ``MediaPlayer``, ``AudioRecorder``, and ``VideoPlayerView`` |
+| `SerenaI18n` | Zero-allocation CLDR localization, plural rules, number/relative-time formatting, ``LocaleID``, ``MessageCatalog``, and ``I18nContext`` (`@Environment(\.i18n)`) |
 | `SerenaMermaid` | Streaming 10-diagram Mermaid parser (``MermaidParser``) and theme-aware renderer (``MermaidDiagramView``), integrated directly into ``MarkdownView`` |
 | `SerenaUI` | SwiftUI-aligned ``ViewBuilder`` DSL, order-preserving `StylePatch` barriers, ``ObservedSubtree``, lazy ``State``/``Binding``/``Bindable``/``Environment``/``FocusState``/``Namespace``, controls, ``NavigationStack``/``NavigationSplitView``/``TabView``/``Table``, ``OverlayPanel``/``MenuBarExtra``, ``Material``/``Glass``/``GlassEffectContainer``, ``MeshGradient``, ``InsettableShape``/``Path``/``Canvas``, ``PhaseAnimator``/``KeyframeAnimator``, ``Gesture``, ``Grid``/``ViewThatFits``/``Layout``, ``ResourceBundleRef``, ``SerenaStarterSymbolPack``, ``AnimatedSymbolView``, and ``Theme`` |
 | `SerenaKit` | Desktop and developer components: ``Tabs``, ``SplitPane``, ``Accordion``, ``DropdownMenu``, ``ToastStack``, ``Card``, ``Badge``, ``VirtualizedTable``, ``TreeView``, 56-language incremental ``CodeView`` and ``SplitDiffView``, streaming ``MarkdownView``, ``LineChart``/``AreaChart``/``BarChart``/``Sparkline``, ``ColorPicker``, ``DatePicker``, ``TimeField``, ``RangeSlider``, ``ShortcutRecorder``, ``Combobox``, ``NumberField``, ``DockWorkspace``, and ``ZoomPanView`` |
@@ -47,7 +46,7 @@ Importing `Serena` re-exports all 16 core UI framework modules (`SerenaCore` thr
 | Module | Role |
 | --- | --- |
 | `SerenaMetal` | Apple-only native Metal GPU backend with 18 specialized MSL pipelines, persistent `MTLBinaryArchive` + `.metallib` caching, HDR/EDR swapchain presentation, and unified-memory buffers |
-| `SerenaRef` | 64x32 tiled CPU uber-SDF rasterizer (``/SerenaTooling/TiledRasterizer``), pixel provenance blame, dual-filter blur, pure-Swift ``/SerenaTooling/PNGCodec``, and ``/SerenaTooling/PixelDiff`` parity oracle |
+| `SerenaRef` | 64x32 tiled CPU uber-SDF rasterizer (`TiledRasterizer`), pixel provenance blame, and dual-filter blur parity oracle (using ``PNGCodec`` and ``PixelDiff`` from `SerenaRender`) |
 
 ### Opt-in developer, agent, and benchmark products
 

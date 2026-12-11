@@ -1,6 +1,6 @@
 # Graphics, materials, and effects
 
-Draw analytic vector shapes, immediate-mode ``Canvas`` graphics, gradients, physical Liquid Glass surfaces, expressive GPU effects, Mermaid diagrams, and audio/video playback across Metal, WebGPU, and ``/SerenaTooling/TiledRasterizer``.
+Draw analytic vector shapes, immediate-mode ``Canvas`` graphics, gradients, physical Liquid Glass surfaces, expressive GPU effects, and Mermaid diagrams across Metal, WebGPU, and `SerenaRef.TiledRasterizer`.
 
 ## InsettableShape, Path, gradients, clipping, and masks
 
@@ -95,12 +95,6 @@ MermaidDiagramView(
   """,
   maxWidth: 640
 )
-```
-
-- **`SerenaMedia` (``MediaPlayer``, ``AudioRecorder``, ``VideoPlayerView``)**: Decodes WAV/AIFF and platform media streams, captures microphone input with 16-band FFT analysis feeding ``LiveBars`` / ``LiveWaveformView``, and renders synchronized video frames with an accessible transport bar via ``VideoPlayerView``.
-
-```swift
-VideoPlayerView(player: mediaPlayer, showsControls: true, maxFrameWidth: 640, maxFrameHeight: 360)
 ```
 
 ## See also

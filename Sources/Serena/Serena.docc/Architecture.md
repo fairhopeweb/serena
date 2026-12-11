@@ -71,7 +71,7 @@ Serena designs render, layout, and motion hot paths around value types and expli
 
 ## Zero legacy Apple frameworks and portable FoundationEssentials
 
-No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`. Concurrency, atomics, observation, and OS services come from the Swift 6.4 standard library, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging` in opt-in products such as `SerenaInspector` and `SerenaTooling`), and the built-in toolchain `FoundationEssentials` guarded as:
+No cross-platform Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `CoreFoundation`, `Cocoa`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`. Concurrency, atomics, observation, and OS services come from the Swift 6.4 standard library, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging` in opt-in products such as `SerenaInspector` and `SerenaTooling`), and the built-in toolchain `FoundationEssentials` guarded as:
 
 ```swift
 #if canImport(FoundationEssentials)
@@ -81,9 +81,9 @@ No Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraph
 #endif
 ```
 
-On Linux, Windows, Android, and Wasm, this guard links pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`; on Darwin it links OS `Foundation`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) are permitted strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`.
+On Linux, Windows, Android, and Wasm, this guard links pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`; on Darwin it links OS `Foundation`. Apple platform framework imports are strictly confined to four isolated pure-Swift leaf targets (`SerenaMetal`, `SerenaMacWindow`, `SerenaMacShell`, and opt-in `SerenaMacWebView`) behind `#if os(macOS)` / `#if canImport(...)` guards, with zero Apple types exposed across `public` or `package` boundaries.
 
-Every C or Objective-C integration (`CSerenaMacScroll`, `CSerenaMacDesktop`, `CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
+Every C ABI integration (`CWebGPU`, `CSDL3`, `CAccessKit`, `CSerenaFonts`, `CSerenaAlloc`) is isolated in a small internal target behind `@safe` Swift wrappers verified under `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
 
 ## See also
 

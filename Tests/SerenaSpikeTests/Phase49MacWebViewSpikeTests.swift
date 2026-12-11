@@ -1,11 +1,12 @@
 import Serena
+import SerenaWebView
 import Synchronization
 import Testing
 
 @Suite("Phase 49 — macOS WKWebView Native Surface Hardware Spike", .serialized)
 struct Phase49MacWebViewSpikeTests {
-  @Test("Umbrella Serena exports Phase 49 NativeSurfaceDriver & WebViewDriver APIs")
-  func umbrellaExportsPhase49APIs() throws {
+  @Test("Opt-in SerenaWebView exports NativeSurfaceDriver & WebViewDriver APIs")
+  func optInWebViewExportsPhase49APIs() throws {
     let headless = WebViewDriverFactory.makeHeadless()
     let handle = try headless.createSurface(parentWindow: nil)
     defer { headless.destroySurface(handle) }
@@ -115,7 +116,7 @@ struct Phase49MacWebViewSpikeTests {
       }
       let messages = try await Self.waitForScriptMessages(driver: driver, handle: handle)
       let navState = await MainActor.run { driver.navigationState(for: handle) }
-      let snap = driver.captureSnapshot(for: handle, maxWidth: 320, maxHeight: 240)
+      let snap = await driver.captureSnapshot(for: handle, maxWidth: 320, maxHeight: 240)
       await MainActor.run {
         var occluded = placement
         occluded.isOccludedByOverlay = true
@@ -131,7 +132,8 @@ struct Phase49MacWebViewSpikeTests {
       #expect(snap?.rgba.contains(where: { $0 != 0 }) == true)
       #expect(messages == [WebViewScriptMessage(name: "serenaBridge", body: "hello-native")])
       #expect(wakes.withLock { $0 } > wakesAfterNav)
-      #expect(driver.captureSnapshot(for: .invalid, maxWidth: 64, maxHeight: 64) == nil)
+      #expect(await driver.captureSnapshot(for: handle, maxWidth: 64, maxHeight: 64) == nil)
+      #expect(await driver.captureSnapshot(for: .invalid, maxWidth: 64, maxHeight: 64) == nil)
       #expect(throws: NativeSurfaceError.invalidHandle) {
         try driver.load(.url("https://example.com"), in: .invalid)
       }
@@ -228,6 +230,75 @@ struct Phase49MacWebViewSpikeTests {
       defer { driver.destroySurface(iframeHandle) }
       let subframeErr = try await Self.waitForError(driver: driver, handle: iframeHandle)
       #expect(subframeErr?.contains("Subframe") == true)
+    }
+
+    @Test(
+      "Blocker 1 & 5 regression: off-main deinit/destroy & cancelled/destroyed snapshot return nil"
+    )
+    func macWKWebViewOffMainDeinitAndSnapshotCancellationRegression() async throws {
+      // (a) Off-main-thread deinit of MacWebViewDriver + MacWebViewSurface must not resurrect self.
+      do {
+        var ephemeralDriver: MacWebViewDriver? = MacWebViewDriver()
+        let driverRef = try #require(ephemeralDriver)
+        let handle = try await MainActor.run { () throws -> EmbeddedSurfaceHandle in
+          let h = try driverRef.createWebView(
+            parentWindow: nil,
+            configuration: WebViewConfiguration(),
+            wake: nil
+          )
+          try driverRef.load(.html("<title>OffMainDeinit</title><p>ok</p>", baseURL: nil), in: h)
+          return h
+        }
+        #expect(handle.isValid)
+        // Drop the last strong reference strictly on a background cooperative thread.
+        let moved = ephemeralDriver
+        ephemeralDriver = nil
+        await Task.detached {
+          let local = moved
+          _ = local?.backendName
+        }.value
+        try await Task.sleep(for: .milliseconds(30))
+      }
+
+      // (b) Cancelling or destroying while captureSnapshot is in flight unblocks promptly with nil.
+      let driver = MacWebViewDriver()
+      let handle = try await MainActor.run { () throws -> EmbeddedSurfaceHandle in
+        let h = try driver.createWebView(
+          parentWindow: nil,
+          configuration: WebViewConfiguration(),
+          wake: nil
+        )
+        driver.updatePlacement(
+          NativeSurfacePlacement(
+            id: NativeSurfaceID.next(),
+            rect: LayoutRect(x: 0, y: 0, width: 200, height: 150)
+          ),
+          for: h
+        )
+        try driver.load(.html("<title>CancelSnap</title><p>body</p>", baseURL: nil), in: h)
+        return h
+      }
+
+      let cancelledTask = Task {
+        await driver.captureSnapshot(for: handle, maxWidth: 200, maxHeight: 150)
+      }
+      cancelledTask.cancel()
+      let cancelledResult = await cancelledTask.value
+      #expect(cancelledResult == nil)
+
+      let clock = ContinuousClock()
+      let start = clock.now
+      let inFlightTask = Task {
+        await driver.captureSnapshot(for: handle, maxWidth: 200, maxHeight: 150)
+      }
+      await Task.detached {
+        driver.destroySurface(handle)
+      }.value
+      let afterDestroy = await inFlightTask.value
+      let elapsed = start.duration(to: clock.now)
+      #expect(afterDestroy == nil)
+      #expect(elapsed < .seconds(2))
+      try await Task.sleep(for: .milliseconds(30))
     }
   #endif
 }

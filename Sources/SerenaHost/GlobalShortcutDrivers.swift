@@ -1,28 +1,14 @@
+public import SerenaHostSPI
 import Synchronization
 
-#if os(macOS) && canImport(CSerenaMacDesktop)
-  internal import CSerenaMacDesktop
+#if os(macOS)
+  internal import SerenaMacShell
 #endif
-
-/// Platform-agnostic driver interface backing `GlobalShortcutCenter`.
-public protocol GlobalShortcutDriver: Sendable {
-  func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool
-  func unregisterChord(id: UInt32)
-  func activateModifierMonitoring()
-  func checkConflict(for shortcut: GlobalShortcut) -> String?
-  func drainNativeEvents() -> [GlobalShortcutNativeEvent]
-  func setWakeHandler(_ wake: (@Sendable () -> Void)?)
-  func shutdown()
-}
-
-extension GlobalShortcutDriver {
-  public func activateModifierMonitoring() {}
-}
 
 /// Factory returning the platform-native `GlobalShortcutDriver`.
 public enum GlobalShortcutDriverFactory {
   public static func makeDefault() -> any GlobalShortcutDriver {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       return MacGlobalShortcutDriver()
     #else
       return UnsupportedGlobalShortcutDriver()
@@ -129,127 +115,3 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     }
   }
 }
-
-#if os(macOS) && canImport(CSerenaMacDesktop)
-  /// `@safe` macOS Carbon `RegisterEventHotKey` + `NSEvent` `flagsChanged` global shortcut driver.
-  @safe
-  public final class MacGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
-    private let wakeBox = MacWakeCallbackBox()
-    private let lease = NativeHandleLease()
-    private let initLock = Mutex(())
-
-    public init() {}
-
-    deinit {
-      shutdown()
-    }
-
-    private func ensureInitialized() {
-      guard !lease.hasHandle else { return }
-      initLock.withLock { _ in
-        guard !lease.hasHandle else { return }
-        let wakePtr = unsafe Unmanaged.passRetained(wakeBox).toOpaque()
-        guard let ptr = unsafe serena_mac_shortcuts_create(MacWakeCallbackBox.cWakeThunk, wakePtr)
-        else {
-          unsafe Unmanaged<MacWakeCallbackBox>.fromOpaque(wakePtr).release()
-          return
-        }
-        let installed = lease.install(
-          handleBits: UInt(bitPattern: ptr), retainedWakeBits: UInt(bitPattern: wakePtr)
-        )
-        if !installed {
-          unsafe serena_mac_shortcuts_destroy(ptr)
-          unsafe Unmanaged<MacWakeCallbackBox>.fromOpaque(wakePtr).release()
-        }
-      }
-    }
-
-    public func activateModifierMonitoring() {
-      ensureInitialized()
-    }
-
-    public func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
-      guard let keyCode = MacCarbonKeyMap.carbonKeyCode(for: shortcut.key) else { return false }
-      let mods = MacCarbonKeyMap.carbonModifiers(for: shortcut.modifiers)
-      ensureInitialized()
-      return unsafe lease.borrow { ptr in
-        unsafe serena_mac_shortcuts_register_hotkey(ptr, id, keyCode, mods) != 0
-      } ?? false
-    }
-
-    public func unregisterChord(id: UInt32) {
-      _ = unsafe lease.borrow { ptr in
-        _ = unsafe serena_mac_shortcuts_unregister_hotkey(ptr, id)
-      }
-    }
-
-    public func checkConflict(for shortcut: GlobalShortcut) -> String? {
-      guard let keyCode = MacCarbonKeyMap.carbonKeyCode(for: shortcut.key) else { return nil }
-      let mods = MacCarbonKeyMap.carbonModifiers(for: shortcut.modifiers)
-      guard serena_mac_shortcuts_check_symbolic_conflict(keyCode, mods) != 0 else { return nil }
-      return "Shortcut conflicts with an enabled macOS system symbolic hotkey"
-    }
-
-    public func drainNativeEvents() -> [GlobalShortcutNativeEvent] {
-      unsafe lease.borrow { ptr -> [GlobalShortcutNativeEvent] in
-        var buffer = [SerenaMacShortcutEvent](
-          repeating: SerenaMacShortcutEvent(
-            shortcut_id: 0, kind: 0, modifier_side: 255, is_pressed: 0, reserved: 0, timestamp: 0
-          ),
-          count: 64
-        )
-        let count = buffer.withUnsafeMutableBufferPointer { buf -> Int in
-          guard let base = buf.baseAddress else { return 0 }
-          return unsafe serena_mac_shortcuts_drain(ptr, base, buf.count)
-        }
-        guard count > 0 else { return [] }
-        var output: [GlobalShortcutNativeEvent] = []
-        output.reserveCapacity(count)
-        for idx in 0..<count {
-          let ev = buffer[idx]
-          switch Int(ev.kind) {
-          case SERENA_MAC_SHORTCUT_EVENT_CHORD_PRESSED:
-            output.append(.chordDown(nativeID: ev.shortcut_id, timestamp: ev.timestamp))
-          case SERENA_MAC_SHORTCUT_EVENT_CHORD_RELEASED:
-            output.append(.chordUp(nativeID: ev.shortcut_id, timestamp: ev.timestamp))
-          case SERENA_MAC_SHORTCUT_EVENT_MODIFIER_CHANGED:
-            if let side = ModifierKeySide(rawValue: ev.modifier_side) {
-              output.append(
-                .modifierChanged(
-                  side: side, isPressed: ev.is_pressed != 0, timestamp: ev.timestamp
-                )
-              )
-            }
-          case SERENA_MAC_SHORTCUT_EVENT_OTHER_KEY_DOWN:
-            output.append(.interveningKeyDown(timestamp: ev.timestamp))
-          default:
-            break
-          }
-        }
-        return output
-      } ?? []
-    }
-
-    public func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
-      wakeBox.setHandler(wake)
-    }
-
-    public func shutdown() {
-      wakeBox.setHandler(nil)
-      unsafe lease.close(
-        destroyHandle: { ptr in unsafe serena_mac_shortcuts_destroy(ptr) },
-        releaseWake: { wPtr in
-          unsafe Unmanaged<MacWakeCallbackBox>.fromOpaque(wPtr).release()
-        }
-      )
-    }
-
-    /// Evaluates device-specific left/right modifier flag masks directly via the C bridge.
-    package static func evaluateModifierSideDown(
-      side: ModifierKeySide,
-      rawModifierFlags: UInt64
-    ) -> Bool {
-      serena_mac_shortcuts_eval_modifier_side_down(side.rawValue, rawModifierFlags) != 0
-    }
-  }
-#endif

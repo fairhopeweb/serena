@@ -1,27 +1,22 @@
 internal import CSDL3
 package import SerenaCore
+package import SerenaHostSPI
 package import SerenaLayout
 import Synchronization
 
-#if canImport(CSerenaMacScroll)
-  internal import CSerenaMacScroll
+#if os(macOS)
+  internal import SerenaMacWindow
 #endif
 
-/// `@safe` pure-Swift wrappers around the macOS `CSerenaMacScroll` NSWindow chrome helpers.
-@safe
+/// Pure-Swift wrappers delegating macOS `NSWindow` chrome operations to `SerenaMacWindow`.
 package enum SDL3MacWindowChrome {
   /// Configures the macOS `NSWindow` titlebar style while keeping traffic lights and drop shadow.
   package static func applyTitlebarStyle(
     _ style: TitlebarStyle,
     to nsWindow: NativeSurfaceHandle
   ) {
-    #if os(macOS) && canImport(CSerenaMacScroll)
-      guard !nsWindow.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: nsWindow.bitPattern)
-      else {
-        return
-      }
-      unsafe serena_mac_window_apply_titlebar_style(raw, style.rawValue)
+    #if os(macOS)
+      MacWindowChrome.applyTitlebarStyle(style, to: nsWindow)
     #else
       _ = style
       _ = nsWindow
@@ -31,23 +26,9 @@ package enum SDL3MacWindowChrome {
   /// Reads real macOS titlebar and traffic-light safe-area insets in logical points, or `nil`
   /// when unavailable or `nsWindow` is null.
   package static func safeAreaInsets(for nsWindow: NativeSurfaceHandle) -> EdgeInsets? {
-    #if os(macOS) && canImport(CSerenaMacScroll)
-      guard !nsWindow.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: nsWindow.bitPattern)
-      else {
-        return nil
-      }
-      var top: Float = 0.0
-      var leading: Float = 0.0
-      var bottom: Float = 0.0
-      var trailing: Float = 0.0
-      let ok = unsafe serena_mac_window_get_safe_area_insets(
-        raw, &top, &leading, &bottom, &trailing
-      )
-      guard ok != 0 else { return nil }
-      return WindowConfig.sanitizeInsets(
-        EdgeInsets(top: top, leading: leading, bottom: bottom, trailing: trailing)
-      )
+    #if os(macOS)
+      guard let raw = MacWindowChrome.safeAreaInsets(for: nsWindow) else { return nil }
+      return WindowConfig.sanitizeInsets(raw)
     #else
       _ = nsWindow
       return nil
@@ -56,38 +37,27 @@ package enum SDL3MacWindowChrome {
 
   /// Returns whether `nsWindow` is currently inside a macOS interactive live-resize loop.
   package static func isInLiveResize(nsWindow: NativeSurfaceHandle) -> Bool {
-    #if os(macOS) && canImport(CSerenaMacScroll)
-      guard !nsWindow.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: nsWindow.bitPattern)
-      else {
-        return false
-      }
-      return unsafe serena_mac_window_is_in_live_resize(raw) != 0
+    #if os(macOS)
+      return MacWindowChrome.isInLiveResize(window: nsWindow)
     #else
       _ = nsWindow
       return false
     #endif
   }
 
-  #if os(macOS) && canImport(CSerenaMacScroll)
-    /// Exercises the C bridge functions with a null pointer to verify defensive null handling.
+  #if os(macOS)
+    /// Exercises chrome functions with a null handle to verify defensive null handling.
     package static func verifyNullPointerSafety() -> Bool {
-      serena_mac_window_apply_titlebar_style(nil, TitlebarStyle.unified.rawValue)
-      var top: Float = -1.0
-      var leading: Float = -1.0
-      var bottom: Float = -1.0
-      var trailing: Float = -1.0
-      let safeOk = unsafe serena_mac_window_get_safe_area_insets(
-        nil, &top, &leading, &bottom, &trailing
-      )
-      let live = serena_mac_window_is_in_live_resize(nil)
-      return safeOk == 0 && live == 0
-        && top == 0.0 && leading == 0.0 && bottom == 0.0 && trailing == 0.0
+      let nullHandle = NativeSurfaceHandle(bitPattern: 0)
+      applyTitlebarStyle(.unified, to: nullHandle)
+      let insets = safeAreaInsets(for: nullHandle)
+      let live = isInLiveResize(nsWindow: nullHandle)
+      return insets == nil && !live
     }
 
     /// Exercises defensive rejection of non-`NSWindow` ObjC objects on the main thread.
     package static func verifyNonWindowSafety() -> Bool {
-      serena_mac_window_verify_non_window_safety() != 0
+      MacWindowChrome.verifyNonWindowSafety()
     }
 
     /// Exercises main-thread guards with a non-null sentinel pointer from an off-main thread.

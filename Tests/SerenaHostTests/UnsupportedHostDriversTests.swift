@@ -125,26 +125,6 @@ struct UnsupportedHostDriversTests {
     center.shutdown()
   }
 
-  @Test("UnsupportedDragOutDriver returns .unsupported without recording state")
-  func unsupportedDragOutDriver() {
-    let driver = UnsupportedDragOutDriver()
-    let windowHandle = NativeSurfaceHandle(bitPattern: 0x2000)
-    #expect(
-      driver.beginDrag(.files(["/tmp/a.txt"]), in: windowHandle, at: SIMD2<Float>(4, 8))
-        == .unsupported
-    )
-    #expect(
-      driver.beginDrag(.text("hello"), in: windowHandle, at: SIMD2<Float>(4, 8)) == .unsupported
-    )
-
-    let center = DragOutCenter(driver: driver)
-    #expect(
-      center.dragFiles(["/tmp/a.txt"], in: windowHandle, at: SIMD2<Float>(4, 8)) == .unsupported
-    )
-    #expect(center.dragText("hello", in: windowHandle, at: SIMD2<Float>(4, 8)) == .unsupported)
-    #expect(center.dragText("", in: windowHandle, at: SIMD2<Float>(4, 8)) == .emptyPayload)
-  }
-
   @Test("UnsupportedFileDialogDriver returns .unavailable for open and save panels")
   func unsupportedFileDialogDriver() async {
     let driver = UnsupportedFileDialogDriver(reason: "Dialogs unsupported")
@@ -171,7 +151,7 @@ struct UnsupportedHostDriversTests {
   func productionFactoriesNeverReturnMocks() {
     let tray = SystemTrayDriverFactory.makeDefault()
     #expect(!(tray is MockSystemTrayDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(tray is MacSystemTrayDriver)
     #else
       #expect(tray is UnsupportedSystemTrayDriver)
@@ -179,7 +159,7 @@ struct UnsupportedHostDriversTests {
 
     let shortcuts = GlobalShortcutDriverFactory.makeDefault()
     #expect(!(shortcuts is MockGlobalShortcutDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(shortcuts is MacGlobalShortcutDriver)
     #else
       #expect(shortcuts is UnsupportedGlobalShortcutDriver)
@@ -187,7 +167,7 @@ struct UnsupportedHostDriversTests {
 
     let notifications = OSNotificationDriverFactory.makeDefault()
     #expect(!(notifications is MockOSNotificationDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(notifications is MacOSNotificationDriver)
     #elseif os(Linux)
       #expect(notifications is LinuxOSNotificationDriver)
@@ -197,7 +177,7 @@ struct UnsupportedHostDriversTests {
 
     let credentials = SecureCredentialStoreFactory.makeDefault()
     #expect(!(credentials is InMemoryCredentialStore))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(credentials is MacKeychainStore)
     #elseif os(Linux)
       #expect(credentials is LinuxSecretStore)
@@ -207,23 +187,15 @@ struct UnsupportedHostDriversTests {
 
     let menus = NativeMenuDriverFactory.makeDefault()
     #expect(!(menus is MockNativeMenuDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(menus is MacNativeMenuDriver)
     #else
       #expect(menus is UnsupportedNativeMenuDriver)
     #endif
 
-    let dragOut = DragOutDriverFactory.makeDefault()
-    #expect(!(dragOut is MockDragOutDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      #expect(dragOut is MacDragOutDriver)
-    #else
-      #expect(dragOut is UnsupportedDragOutDriver)
-    #endif
-
     let dialogs = FileDialogDriverFactory.makeDefault()
     #expect(!(dialogs is MockFileDialogDriver))
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       #expect(dialogs is MacFileDialogDriver)
     #elseif os(Linux)
       #expect(dialogs is LinuxFileDialogDriver)

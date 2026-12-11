@@ -4,45 +4,6 @@ public import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime
 
-/// Compact per-host state backing `NativeSurfaceView` post-layout placement computation,
-/// scroll-clipping synchronization, and overlay-occlusion snapshot fallback.
-///
-/// Remains completely inert (zero allocations, zero tree walks) whenever a view tree mounts
-/// no `NativeSurfaceView` nodes.
-@AppActor
-internal final class NativeSurfaceHostState {
-  internal var mountedSurfaces: [NativeSurfaceMountEntry] = []
-  internal var placements: [NativeSurfacePlacement] = []
-  internal var onPlacementsChanged: (@Sendable ([NativeSurfacePlacement]) -> Void)?
-  internal var lastLoweredRoot: LoweredNode?
-  internal var lastPresentationOverlays: [PresentationOverlayEntry] = []
-  internal var activeScrollAncestorIDs: [NodeID] = []
-  internal var cachedScrollOffsetsByNodeID: [NodeID: SIMD2<Float>] = [:]
-  internal var lastAppliedPlacementByID: [NativeSurfaceID: NativeSurfacePlacement] = [:]
-  internal var lastNotifiedPlacementByID: [NativeSurfaceID: NativeSurfacePlacement] = [:]
-  internal var occludedSurfaceIDs: Set<NativeSurfaceID> = []
-  internal var attemptedOcclusionSnapshotIDs: Set<NativeSurfaceID> = []
-  internal var pendingSnapshotCommit: Bool = false
-
-  internal func resetForCommit() {
-    if !mountedSurfaces.isEmpty {
-      mountedSurfaces.removeAll(keepingCapacity: true)
-    }
-  }
-
-  internal func clearTracking(keepingCapacity: Bool) {
-    lastLoweredRoot = nil
-    lastPresentationOverlays.removeAll(keepingCapacity: keepingCapacity)
-    activeScrollAncestorIDs.removeAll(keepingCapacity: keepingCapacity)
-    cachedScrollOffsetsByNodeID.removeAll(keepingCapacity: keepingCapacity)
-    lastAppliedPlacementByID.removeAll(keepingCapacity: keepingCapacity)
-    lastNotifiedPlacementByID.removeAll(keepingCapacity: keepingCapacity)
-    occludedSurfaceIDs.removeAll(keepingCapacity: keepingCapacity)
-    attemptedOcclusionSnapshotIDs.removeAll(keepingCapacity: keepingCapacity)
-    pendingSnapshotCommit = false
-  }
-}
-
 // MARK: - Public SerenaAppHost Native Surface API
 
 extension SerenaAppHost {
@@ -107,9 +68,7 @@ extension SerenaAppHost {
     state.lastLoweredRoot = rootNode
     state.lastPresentationOverlays = overlays
     recomputeNativeSurfacePlacements(rootNode: rootNode, overlays: overlays)
-    for entry in state.mountedSurfaces {
-      entry.onPollEvents?()
-    }
+    for entry in state.mountedSurfaces { entry.onPollEvents?() }
   }
 
   internal func finalizeNativeSurfacesAfterCommit(at resolvedTime: Double) async {
@@ -117,21 +76,19 @@ extension SerenaAppHost {
     if !state.activeScrollAncestorIDs.isEmpty {
       await refreshNativeSurfaceScrollPlacementsIfNeeded()
     }
+    await capturePendingOcclusionSnapshots()
     guard state.pendingSnapshotCommit else { return }
     state.pendingSnapshotCommit = false
     var unusedRoot: LoweredNode?
     let followUp = buildSceneCommitInternal(
-      at: resolvedTime,
-      forPipeline: true,
-      resyncRoot: &unusedRoot
+      at: resolvedTime, forPipeline: true, resyncRoot: &unusedRoot
     )
     let followUpID = followUp.commitID
     if await session.pipeline.applyIfMatchingBase(followUp) {
       session.markPipelineCommitApplied(followUpID)
     } else {
       let fullRoot =
-        unusedRoot?.materializeDescriptor(canSkipSubtree: nil)
-        ?? NodeDescriptor(id: NodeID(1))
+        unusedRoot?.materializeDescriptor(canSkipSubtree: nil) ?? NodeDescriptor(id: NodeID(1))
       let fullCommit = session.buildFullResyncCommit(root: fullRoot)
       let fullID = fullCommit.commitID
       await session.pipeline.apply(fullCommit)
@@ -140,6 +97,42 @@ extension SerenaAppHost {
     if !state.activeScrollAncestorIDs.isEmpty {
       await refreshNativeSurfaceScrollPlacementsIfNeeded()
     }
+  }
+
+  private func capturePendingOcclusionSnapshots() async {
+    let state = nativeSurfaceState
+    guard !state.pendingSnapshotCaptures.isEmpty else { return }
+    var pending: [NativeSurfaceHostState.PendingSnapshotCapture] = []
+    swap(&pending, &state.pendingSnapshotCaptures)
+    for req in pending {
+      guard isOcclusionSnapshotCurrent(req) else { continue }
+      if let snapshot = await req.driver.captureSnapshot(
+        for: req.handle, maxWidth: req.width, maxHeight: req.height
+      ),
+        isOcclusionSnapshotCurrent(req),
+        let image = NativeSurfaceLifecycleHelpers.makeSnapshotNodeImage(from: snapshot)
+      {
+        subtreeCache.nativeSurfaceSnapshots[req.surfaceID] = image
+        subtreeCache.markSubtreesContaining(req.nodeID)
+        state.pendingSnapshotCommit = true
+      }
+    }
+  }
+
+  private func isOcclusionSnapshotCurrent(
+    _ req: NativeSurfaceHostState.PendingSnapshotCapture
+  ) -> Bool {
+    let state = nativeSurfaceState
+    guard state.occludedSurfaceIDs.contains(req.surfaceID),
+      state.occlusionEpochByID[req.surfaceID] == req.epoch,
+      let mounted = state.mountedSurfaces.first(where: { $0.surfaceID == req.surfaceID }),
+      let active = mounted.resolveDriverAndHandle(),
+      active.handle == req.handle,
+      active.driver === req.driver
+    else {
+      return false
+    }
+    return true
   }
 
   /// Samples live `@RenderActor` scroll offsets strictly for scroll containers enclosing active
@@ -168,6 +161,7 @@ extension SerenaAppHost {
         rootNode: rootNode,
         overlays: state.lastPresentationOverlays
       )
+      await capturePendingOcclusionSnapshots()
       notifyWakeNeeded()
     }
   }
@@ -424,6 +418,10 @@ extension SerenaAppHost {
       let resolved = entry.resolveDriverAndHandle()
 
       if placement.isOccludedByOverlay {
+        if !state.occludedSurfaceIDs.contains(id) {
+          state.bumpOcclusionEpoch(for: id)
+        }
+        state.occludedSurfaceIDs.insert(id)
         let needsCapture = !state.attemptedOcclusionSnapshotIDs.contains(id)
         if needsCapture, let resolved, resolved.handle.isValid {
           state.attemptedOcclusionSnapshotIDs.insert(id)
@@ -431,25 +429,22 @@ extension SerenaAppHost {
             resolved.driver.updatePlacement(placement, for: resolved.handle)
             state.lastAppliedPlacementByID[id] = placement
           }
+          let epoch = state.occlusionEpochByID[id] ?? state.bumpOcclusionEpoch(for: id)
           let targetW = min(max(Int((placement.rect.width * scale).rounded()), 1), 4_096)
           let targetH = min(max(Int((placement.rect.height * scale).rounded()), 1), 4_096)
-          if let snapshot = resolved.driver.captureSnapshot(
-            for: resolved.handle,
-            maxWidth: targetW,
-            maxHeight: targetH
-          ),
-            let image = NativeSurfaceLifecycleHelpers.makeSnapshotNodeImage(from: snapshot)
-          {
-            subtreeCache.nativeSurfaceSnapshots[id] = image
-            subtreeCache.markSubtreesContaining(entry.nodeID)
-            state.pendingSnapshotCommit = true
-          }
+          state.pendingSnapshotCaptures.append(
+            .init(
+              surfaceID: id, nodeID: entry.nodeID, driver: resolved.driver,
+              handle: resolved.handle, epoch: epoch, width: targetW, height: targetH
+            )
+          )
         }
-        state.occludedSurfaceIDs.insert(id)
       } else if state.occludedSurfaceIDs.remove(id) != nil
         || state.attemptedOcclusionSnapshotIDs.remove(id) != nil
       {
+        state.bumpOcclusionEpoch(for: id)
         state.attemptedOcclusionSnapshotIDs.remove(id)
+        state.pendingSnapshotCaptures.removeAll { $0.surfaceID == id }
         if subtreeCache.nativeSurfaceSnapshots.removeValue(forKey: id) != nil {
           subtreeCache.markSubtreesContaining(entry.nodeID)
           state.pendingSnapshotCommit = true
@@ -471,19 +466,18 @@ extension SerenaAppHost {
 
   private func pruneStaleSurfaceTracking(keeping activeIDs: Set<NativeSurfaceID>) {
     let state = nativeSurfaceState
-    state.lastAppliedPlacementByID = state.lastAppliedPlacementByID.filter {
-      activeIDs.contains($0.key)
-    }
-    state.lastNotifiedPlacementByID = state.lastNotifiedPlacementByID.filter {
-      activeIDs.contains($0.key)
-    }
-    state.occludedSurfaceIDs = state.occludedSurfaceIDs.filter { activeIDs.contains($0) }
-    state.attemptedOcclusionSnapshotIDs = state.attemptedOcclusionSnapshotIDs.filter {
-      activeIDs.contains($0)
+    let keep: (NativeSurfaceID) -> Bool = { activeIDs.contains($0) }
+    state.lastAppliedPlacementByID = state.lastAppliedPlacementByID.filter { keep($0.key) }
+    state.lastNotifiedPlacementByID = state.lastNotifiedPlacementByID.filter { keep($0.key) }
+    state.occludedSurfaceIDs = state.occludedSurfaceIDs.filter(keep)
+    state.attemptedOcclusionSnapshotIDs = state.attemptedOcclusionSnapshotIDs.filter(keep)
+    state.occlusionEpochByID = state.occlusionEpochByID.filter { keep($0.key) }
+    if !state.pendingSnapshotCaptures.isEmpty {
+      state.pendingSnapshotCaptures.removeAll { !keep($0.surfaceID) }
     }
     if !subtreeCache.nativeSurfaceSnapshots.isEmpty {
       subtreeCache.nativeSurfaceSnapshots = subtreeCache.nativeSurfaceSnapshots.filter {
-        activeIDs.contains($0.key)
+        keep($0.key)
       }
     }
   }

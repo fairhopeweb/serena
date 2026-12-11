@@ -68,7 +68,7 @@ struct DetailPane: View {
 High-frequency telemetry, audio meters, and scrubbers should not trigger ``AppActor`` view diffing on every display refresh.
 
 - **``Live``**: A lock-free 128-bit atomic slot supporting `Float`, `SIMD2<Float>`, `SIMD4<Float>`, and ``Color``. Write from any thread and bind directly to ``RenderActor`` with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`, or pass a `Live<Float>` to `Slider`.
-- **``LiveBars`` and ``LiveWaveformView``**: Stream 16-band spectrum levels (for example from ``AudioRecorder`` or ``MediaPlayer`` FFT analysis) straight into the GPU shader with zero ``AppActor`` commits.
+- **``LiveBars`` and ``LiveWaveformView``**: Stream 16-band spectrum levels straight into the GPU shader with zero ``AppActor`` commits.
 
 ## FontResolutionPolicy and AsyncImageLoader
 

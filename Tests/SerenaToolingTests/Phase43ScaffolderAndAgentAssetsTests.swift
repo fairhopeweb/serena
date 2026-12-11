@@ -170,7 +170,7 @@ struct Phase43ScaffolderAndAgentAssetsTests {
     #expect(llms.split(separator: "\n", omittingEmptySubsequences: false).count < 120)
     #expect(llmsFull.split(separator: "\n", omittingEmptySubsequences: false).count < 600)
 
-    for module in ["SerenaI18n", "SerenaMedia", "SerenaMermaid"] {
+    for module in ["SerenaI18n", "SerenaMermaid"] {
       #expect(llms.contains(module))
       #expect(llmsFull.contains(module))
     }

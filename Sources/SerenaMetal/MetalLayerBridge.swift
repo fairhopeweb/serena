@@ -1,19 +1,16 @@
 internal import SerenaCore
 internal import SerenaRender
 
-#if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+#if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
+  internal import CoreGraphics
   internal import Metal
   internal import QuartzCore
-#endif
-
-#if os(macOS) && canImport(CSerenaMacDesktop)
-  internal import CSerenaMacDesktop
 #endif
 
 /// `@safe` wrapper isolating an immutable `CAMetalDrawable` reference.
 @safe
 internal struct MetalDrawableRef: @unchecked Sendable {
-  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
     let raw: any CAMetalDrawable
 
     init(_ raw: any CAMetalDrawable) {
@@ -58,7 +55,7 @@ internal enum MetalLayerBridge {
     guard isSupportedDrawableFormat(pixelFormat) else {
       throw .surfaceError("Unsupported CAMetalLayer pixel format: \(pixelFormat)")
     }
-    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
       guard !layer.isNull else {
         throw .surfaceError("Cannot configure a null CAMetalLayer handle")
       }
@@ -69,6 +66,11 @@ internal enum MetalLayerBridge {
       guard let caLayer = borrowMetalLayer(layer) else {
         throw .surfaceError("Cannot configure a null CAMetalLayer handle")
       }
+      let cgColorSpaceName = cgColorSpaceName(for: colorSpace, enableEDR: enableEDR)
+      guard let cgColorSpace = CGColorSpace(name: cgColorSpaceName) else {
+        throw .surfaceError("Failed to create CGColorSpace for \(colorSpace)")
+      }
+      let metadata = makeEDRMetadata(enableEDR: enableEDR, mode: edrMetadata)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       caLayer.device = context.device
@@ -79,22 +81,10 @@ internal enum MetalLayerBridge {
       #if os(macOS)
         caLayer.displaySyncEnabled = presentMode.displaySyncEnabled
       #endif
+      caLayer.colorspace = cgColorSpace
+      caLayer.wantsExtendedDynamicRangeContent = enableEDR
+      caLayer.edrMetadata = metadata
       CATransaction.commit()
-      #if os(macOS) && canImport(CSerenaMacDesktop)
-        if let rawPtr = unsafe layer.rawPointer {
-          let applied = unsafe serena_mac_metal_configure_color_space(
-            rawPtr,
-            colorSpace.rawValue,
-            enableEDR ? 1 : 0,
-            edrMetadata.rawValue
-          )
-          if applied == 0 {
-            throw .surfaceError("Failed to configure CAMetalLayer color space or EDR metadata")
-          }
-        }
-      #else
-        _ = (colorSpace, enableEDR, edrMetadata)
-      #endif
     #else
       _ = (transparent, colorSpace, enableEDR, edrMetadata)
       throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
@@ -102,29 +92,29 @@ internal enum MetalLayerBridge {
   }
 
   static func layerColorSpace(_ layer: NativeSurfaceHandle) -> SurfaceColorSpace? {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      guard let rawPtr = unsafe layer.rawPointer else { return nil }
-      let raw = unsafe serena_mac_metal_layer_color_space(rawPtr)
-      return SurfaceColorSpace(rawValue: raw)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
+      guard let name = borrowMetalLayer(layer)?.colorspace?.name else { return nil }
+      if name == CGColorSpace.extendedLinearDisplayP3 {
+        return .extendedLinearDisplayP3
+      }
+      if name == CGColorSpace.extendedLinearSRGB {
+        return .extendedLinearSRGB
+      }
+      if name == CGColorSpace.displayP3 {
+        return .displayP3
+      }
+      if name == CGColorSpace.sRGB {
+        return .srgb
+      }
+      return nil
     #else
       _ = layer
       return nil
     #endif
   }
 
-  static func queryEDRHeadroom() -> EDRHeadroomInfo {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
-      var current: Float = 1.0
-      var potential: Float = 1.0
-      _ = unsafe serena_mac_screen_edr_headroom(&current, &potential)
-      return EDRHeadroomInfo(current: current, potential: potential)
-    #else
-      return EDRHeadroomInfo(current: 1.0, potential: 1.0)
-    #endif
-  }
-
   static func setTransparent(_ transparent: Bool, on layer: NativeSurfaceHandle) {
-    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
       guard let caLayer = borrowMetalLayer(layer) else { return }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -138,7 +128,7 @@ internal enum MetalLayerBridge {
   }
 
   static func isLayerOpaque(_ layer: NativeSurfaceHandle) -> Bool? {
-    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
       return borrowMetalLayer(layer)?.isOpaque
     #else
       _ = layer
@@ -147,7 +137,7 @@ internal enum MetalLayerBridge {
   }
 
   static func setPresentsWithTransaction(_ enabled: Bool, on layer: NativeSurfaceHandle) {
-    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
       guard let caLayer = borrowMetalLayer(layer) else { return }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -161,7 +151,7 @@ internal enum MetalLayerBridge {
   }
 
   static func nextDrawable(from layer: NativeSurfaceHandle) -> MetalOwnedDrawable? {
-    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+    #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
       guard let caLayer = borrowMetalLayer(layer),
         let drawable = caLayer.nextDrawable()
       else {
@@ -179,7 +169,45 @@ internal enum MetalLayerBridge {
     #endif
   }
 
-  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
+  #if SerenaMetal && canImport(Metal) && canImport(QuartzCore) && canImport(CoreGraphics)
+    private static func cgColorSpaceName(
+      for colorSpace: SurfaceColorSpace,
+      enableEDR: Bool
+    ) -> CFString {
+      if enableEDR && !colorSpace.isExtendedLinear {
+        return CGColorSpace.extendedLinearSRGB
+      }
+      switch colorSpace {
+      case .srgb:
+        return CGColorSpace.sRGB
+      case .displayP3:
+        return CGColorSpace.displayP3
+      case .extendedLinearSRGB:
+        return CGColorSpace.extendedLinearSRGB
+      case .extendedLinearDisplayP3:
+        return CGColorSpace.extendedLinearDisplayP3
+      }
+    }
+
+    private static func makeEDRMetadata(
+      enableEDR: Bool,
+      mode: EDRMetadataMode
+    ) -> CAEDRMetadata? {
+      guard enableEDR else { return nil }
+      switch mode {
+      case .none:
+        return nil
+      case .hdr10:
+        return CAEDRMetadata.hdr10(
+          minLuminance: 0.005,
+          maxLuminance: 1000.0,
+          opticalOutputScale: 100.0
+        )
+      case .hlg:
+        return CAEDRMetadata.hlg
+      }
+    }
+
     @safe
     private static func borrowMetalLayer(_ handle: NativeSurfaceHandle) -> CAMetalLayer? {
       guard !handle.isNull, let raw = unsafe handle.rawPointer else { return nil }

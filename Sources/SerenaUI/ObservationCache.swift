@@ -517,6 +517,7 @@ internal final class SubtreeCacheStore {
   internal var nativeSurfaceSnapshots: [NativeSurfaceID: NodeImage] = [:]
   internal weak var nativeSurfaceReconciler: NativeSurfaceReconciler?
   internal var nativeSurfaceParentWindow: NativeSurfaceHandle?
+  internal var hostServices: [ObjectIdentifier: any Sendable] = [:]
 
   internal func measureCanvasText(_ text: String, style: TextStyle) -> SIMD2<Float> {
     measureLayoutText(text, style: style, maxWidth: nil)

@@ -1,4 +1,0 @@
-module CSerenaMacDesktop {
-  header "cserena_mac_desktop.h"
-  export *
-}

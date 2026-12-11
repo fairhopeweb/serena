@@ -526,12 +526,5 @@ struct PhaseASerenaUICleanupTests {
     #expect(host.semanticTree.node(forKey: "outer-obj-leaf")?.label == "Outer#2|Outer")
     #expect(host.semanticTree.node(forKey: "inner-obj-leaf")?.label == "Inner#5|Inner")
     #expect(host.semanticTree.node(forKey: "restored-obj-leaf")?.label == "Outer#2|Outer")
-
-    // WebViewScriptMessageBox is plain Sendable and invokes its @AppActor handler cleanly.
-    var received: [String] = []
-    let box = WebViewScriptMessageBox { msg in received.append("\(msg.name):\(msg.body)") }
-    let forwardedBox = await Task.detached { box }.value
-    forwardedBox.handler(WebViewScriptMessage(name: "bridge", body: "ok"))
-    #expect(received == ["bridge:ok"])
   }
 }

@@ -1,56 +1,10 @@
+internal import SerenaCore
 import Synchronization
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
-/// `@safe` ref-counted leaf owning a dynamically opened `libwayland-client` `dlopen` handle.
-@safe
-private final class WaylandLibraryBox: @unchecked Sendable {
-  let path: String
-  private let handle: UnsafeMutableRawPointer?
-
-  @unsafe
-  init(path: String, handle: UnsafeMutableRawPointer?) {
-    self.path = path
-    unsafe self.handle = unsafe handle
-  }
-
-  deinit {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let opened = unsafe handle {
-        _ = unsafe dlclose(opened)
-      }
-    #endif
-  }
-
-  func resolve<T>(_ symbolName: String, as _: T.Type = T.self) -> T? {
-    guard !symbolName.isEmpty && !symbolName.utf8.contains(0) else { return nil }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return withExtendedLifetime(self) {
-        guard let opened = unsafe handle else { return nil }
-        let raw: UnsafeMutableRawPointer? = symbolName.withCString { cName in
-          unsafe dlsym(opened, cName)
-        }
-        guard let sym = unsafe raw else { return nil }
-        return unsafe unsafeBitCast(sym, to: T.self)
-      }
-    #else
-      return nil
-    #endif
-  }
-}
 
 /// `@safe` live `wl_display` connection binding `wl_registry`, `wl_compositor`, `wl_surface`,
 /// `wl_region`, and `zwlr_layer_shell_v1` / `zwlr_layer_surface_v1` dynamically via
-/// `libwayland-client.so.0`. Guarantees all `wl_proxy_destroy` calls execute strictly before
-/// `wl_display_disconnect` and `dlclose`.
+/// `SerenaCore.DynamicLibrary`. Guarantees all `wl_proxy_destroy` calls execute strictly before
+/// `wl_display_disconnect` and library unload.
 @safe
 internal final class WaylandLiveConnection: Sendable {
   internal static let unboundProtocolReason =
@@ -59,7 +13,7 @@ internal final class WaylandLiveConnection: Sendable {
 
   @safe
   private struct ConnectionState: @unchecked Sendable {
-    var libraryBox: WaylandLibraryBox?
+    var libraryBox: DynamicLibrary?
     var procs: WaylandClientProcs?
     var display: UnsafeMutableRawPointer?
     var registry: UnsafeMutableRawPointer?
@@ -98,6 +52,17 @@ internal final class WaylandLiveConnection: Sendable {
     disconnect()
   }
 
+  private static func resolveSymbol<T>(
+    _ name: String,
+    from library: DynamicLibrary,
+    as _: T.Type = T.self
+  ) -> T? {
+    withExtendedLifetime(library) {
+      guard let sym = unsafe library.symbolPointer(named: name) else { return nil }
+      return unsafe unsafeBitCast(sym, to: T.self)
+    }
+  }
+
   static func connect(
     probeResult: WaylandProbeResult,
     surfaceConfig: WaylandLayerSurfaceConfig? = nil,
@@ -105,24 +70,17 @@ internal final class WaylandLiveConnection: Sendable {
     height: UInt32 = 0
   ) throws(WaylandLayerShellError) -> WaylandLiveConnection {
     #if os(Linux) && (canImport(Glibc) || canImport(Musl))
-      guard let libraryPath = probeResult.waylandClientPath, !libraryPath.isEmpty,
-        !libraryPath.utf8.contains(0)
+      guard let libraryPath = probeResult.waylandClientPath,
+        let box = DynamicLibrary(path: libraryPath)
       else {
         throw .waylandUnavailable
       }
-      let rawHandle: UnsafeMutableRawPointer? = libraryPath.withCString { cPath in
-        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
-      }
-      guard let opened = unsafe rawHandle else {
-        throw .waylandUnavailable
-      }
-      let box = unsafe WaylandLibraryBox(path: libraryPath, handle: opened)
       guard
-        let connectFn: WaylandClientProcs.DisplayConnectFn = unsafe box.resolve(
-          "wl_display_connect"
+        let connectFn: WaylandClientProcs.DisplayConnectFn = unsafe Self.resolveSymbol(
+          "wl_display_connect", from: box
         ),
-        let disconnectFn: WaylandClientProcs.DisplayDisconnectFn = unsafe box.resolve(
-          "wl_display_disconnect"
+        let disconnectFn: WaylandClientProcs.DisplayDisconnectFn = unsafe Self.resolveSymbol(
+          "wl_display_disconnect", from: box
         )
       else {
         throw .waylandUnavailable
@@ -130,12 +88,12 @@ internal final class WaylandLiveConnection: Sendable {
       let procs = unsafe WaylandClientProcs(
         displayConnect: connectFn,
         displayDisconnect: disconnectFn,
-        displayRoundtrip: box.resolve("wl_display_roundtrip"),
-        displayDispatchPending: box.resolve("wl_display_dispatch_pending"),
-        displayFlush: box.resolve("wl_display_flush"),
-        proxyDestroy: box.resolve("wl_proxy_destroy"),
-        proxyAddListener: box.resolve("wl_proxy_add_listener"),
-        proxyMarshalArrayFlags: box.resolve("wl_proxy_marshal_array_flags")
+        displayRoundtrip: Self.resolveSymbol("wl_display_roundtrip", from: box),
+        displayDispatchPending: Self.resolveSymbol("wl_display_dispatch_pending", from: box),
+        displayFlush: Self.resolveSymbol("wl_display_flush", from: box),
+        proxyDestroy: Self.resolveSymbol("wl_proxy_destroy", from: box),
+        proxyAddListener: Self.resolveSymbol("wl_proxy_add_listener", from: box),
+        proxyMarshalArrayFlags: Self.resolveSymbol("wl_proxy_marshal_array_flags", from: box)
       )
       let displayName = probeResult.waylandDisplay ?? ""
       guard !displayName.utf8.contains(0) else {

@@ -198,32 +198,6 @@ struct Phase39DesktopShellTests {
 }
 
 extension Phase39DesktopShellTests {
-  // MARK: - DragOutCenter
-
-  @Test("DragOutCenter dispatches file/text drags & rejects empty or non-finite requests")
-  func dragOutCenterValidationAndDispatch() {
-    let mock = MockDragOutDriver()
-    let center = DragOutCenter(driver: mock)
-    let win = NativeSurfaceHandle(bitPattern: 0x2000)
-
-    #expect(center.dragFiles([], in: win, at: SIMD2(10, 20)) == .emptyPayload)
-    #expect(center.dragFiles(["", "bad\0path"], in: win, at: SIMD2(10, 20)) == .emptyPayload)
-    #expect(center.dragText("", in: win, at: SIMD2(10, 20)) == .emptyPayload)
-
-    #expect(center.dragFiles(["/tmp/a.png", "/tmp/b.png"], in: win, at: SIMD2(12, 34)) == .started)
-    #expect(center.dragText("hello world", in: win, at: SIMD2(50, 60)) == .started)
-    #expect(mock.recordedRequests.count == 2)
-    #expect(mock.recordedRequests[0].payload == .files(["/tmp/a.png", "/tmp/b.png"]))
-    #expect(mock.recordedRequests[1].payload == .text("hello world"))
-
-    let nanRes = center.dragText("bad-pos", in: win, at: SIMD2(.nan, 0))
-    if case .failed = nanRes {
-      #expect(true)
-    } else {
-      Issue.record("Expected non-finite drag position to fail")
-    }
-  }
-
   // MARK: - OSNotificationCenter
 
   @Test("OSNotificationCenter handles actions, inline replies, Linux argv, & unbundled macOS guard")

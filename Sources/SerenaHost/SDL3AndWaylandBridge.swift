@@ -1,20 +1,8 @@
 internal import SerenaCore
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
-/// `@safe` internal POSIX dynamic-loader helpers shared by `SDL3DynamicLoader` and
-/// `WaylandDynamicProbe`.
-@safe
-private enum DLProbe {
-  static func candidates(
+/// Candidate path helper shared by `SDL3DynamicLoader` and `WaylandDynamicProbe`.
+private enum DynamicCandidatePaths {
+  static func build(
     baseNames: [String],
     searchPaths: [String],
     defaults: [String],
@@ -32,18 +20,6 @@ private enum DLProbe {
     }
     return list
   }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    static func open(_ path: String) -> UnsafeMutableRawPointer? {
-      guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
-      return path.withCString { unsafe dlopen($0, RTLD_NOW | RTLD_LOCAL) }
-    }
-
-    static func has(_ handle: UnsafeMutableRawPointer, _ name: String) -> Bool {
-      guard !name.isEmpty && !name.utf8.contains(0) else { return false }
-      return name.withCString { unsafe dlsym(handle, $0) != nil }
-    }
-  #endif
 }
 
 /// Decoded SDL3 semantic version unpacked from `SDL_GetVersion()`.
@@ -387,13 +363,13 @@ package enum WaylandDynamicProbe {
     forceLibraryProbe: Bool = false
   ) -> WaylandProbeResult {
     let display = normalizeDisplay(waylandDisplayOverride ?? readWaylandDisplayEnvironment())
-    let wlCandidates = DLProbe.candidates(
+    let wlCandidates = DynamicCandidatePaths.build(
       baseNames: defaultWaylandCandidates,
       searchPaths: searchPaths,
       defaults: defaultWaylandCandidates,
       includeDefaults: includeDefaultCandidates
     )
-    let xkbCandidates = DLProbe.candidates(
+    let xkbCandidates = DynamicCandidatePaths.build(
       baseNames: defaultXKBCandidates,
       searchPaths: searchPaths,
       defaults: defaultXKBCandidates,
@@ -448,46 +424,40 @@ package enum WaylandDynamicProbe {
   private static func probeWaylandClient(
     candidates: [String]
   ) -> (path: String?, symbols: WaylandClientSymbols?) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var partial: (String, WaylandClientSymbols)?
-      for path in candidates {
-        guard let handle = unsafe DLProbe.open(path) else { continue }
-        defer { _ = unsafe dlclose(handle) }
-        let symbols = WaylandClientSymbols(
-          hasDisplayConnect: unsafe DLProbe.has(handle, "wl_display_connect"),
-          hasDisplayDisconnect: unsafe DLProbe.has(handle, "wl_display_disconnect"),
-          hasDisplayDispatch: unsafe DLProbe.has(handle, "wl_display_dispatch"),
-          hasDisplayRoundtrip: unsafe DLProbe.has(handle, "wl_display_roundtrip"),
-          hasProxyMarshalFlags: unsafe DLProbe.has(handle, "wl_proxy_marshal_flags")
-        )
-        if symbols.isComplete { return (path, symbols) }
-        if partial == nil { partial = (path, symbols) }
-      }
-      if let partial { return (partial.0, partial.1) }
-    #endif
+    var partial: (String, WaylandClientSymbols)?
+    for path in candidates {
+      guard let lib = DynamicLibrary(path: path) else { continue }
+      let symbols = WaylandClientSymbols(
+        hasDisplayConnect: lib.hasSymbol(named: "wl_display_connect"),
+        hasDisplayDisconnect: lib.hasSymbol(named: "wl_display_disconnect"),
+        hasDisplayDispatch: lib.hasSymbol(named: "wl_display_dispatch"),
+        hasDisplayRoundtrip: lib.hasSymbol(named: "wl_display_roundtrip"),
+        hasProxyMarshalFlags: lib.hasSymbol(named: "wl_proxy_marshal_flags")
+      )
+      if symbols.isComplete { return (path, symbols) }
+      if partial == nil { partial = (path, symbols) }
+    }
+    if let partial { return (partial.0, partial.1) }
     return (nil, nil)
   }
 
   private static func probeXKBCommon(
     candidates: [String]
   ) -> (path: String?, symbols: XKBCommonSymbols?) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      var partial: (String, XKBCommonSymbols)?
-      for path in candidates {
-        guard let handle = unsafe DLProbe.open(path) else { continue }
-        defer { _ = unsafe dlclose(handle) }
-        let symbols = XKBCommonSymbols(
-          hasContextNew: unsafe DLProbe.has(handle, "xkb_context_new"),
-          hasContextUnref: unsafe DLProbe.has(handle, "xkb_context_unref"),
-          hasKeymapNewFromString: unsafe DLProbe.has(handle, "xkb_keymap_new_from_string"),
-          hasStateNew: unsafe DLProbe.has(handle, "xkb_state_new"),
-          hasStateKeyGetUTF8: unsafe DLProbe.has(handle, "xkb_state_key_get_utf8")
-        )
-        if symbols.isComplete { return (path, symbols) }
-        if partial == nil { partial = (path, symbols) }
-      }
-      if let partial { return (partial.0, partial.1) }
-    #endif
+    var partial: (String, XKBCommonSymbols)?
+    for path in candidates {
+      guard let lib = DynamicLibrary(path: path) else { continue }
+      let symbols = XKBCommonSymbols(
+        hasContextNew: lib.hasSymbol(named: "xkb_context_new"),
+        hasContextUnref: lib.hasSymbol(named: "xkb_context_unref"),
+        hasKeymapNewFromString: lib.hasSymbol(named: "xkb_keymap_new_from_string"),
+        hasStateNew: lib.hasSymbol(named: "xkb_state_new"),
+        hasStateKeyGetUTF8: lib.hasSymbol(named: "xkb_state_key_get_utf8")
+      )
+      if symbols.isComplete { return (path, symbols) }
+      if partial == nil { partial = (path, symbols) }
+    }
+    if let partial { return (partial.0, partial.1) }
     return (nil, nil)
   }
 }

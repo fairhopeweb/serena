@@ -6,7 +6,8 @@ import Testing
 
 @testable import SerenaMetal
 
-#if SerenaMetal && canImport(QuartzCore)
+#if SerenaMetal && canImport(QuartzCore) && canImport(CoreGraphics)
+  import CoreGraphics
   import QuartzCore
 #endif
 
@@ -20,28 +21,35 @@ struct Phase40MetalHDREDRTests {
     #expect(defaultCfg.enableEDR == false)
     #expect(defaultCfg.edrMetadata == .none)
     #expect(defaultCfg.effectivePixelFormat == .bgra8Unorm)
+    #expect(defaultCfg.effectiveColorSpace == .srgb)
 
     let p3Cfg = MetalSurfaceConfiguration(
       width: 128, height: 128, colorSpace: .displayP3, enableEDR: false
     )
     #expect(p3Cfg.effectivePixelFormat == .bgra8Unorm)
+    #expect(p3Cfg.effectiveColorSpace == .displayP3)
 
     let edrCfg = MetalSurfaceConfiguration(
       width: 128, height: 128, colorSpace: .displayP3, enableEDR: true, edrMetadata: .hdr10
     )
     #expect(edrCfg.effectivePixelFormat == .rgba16Float)
+    #expect(edrCfg.effectiveColorSpace == .extendedLinearSRGB)
 
-    let extCfg = MetalSurfaceConfiguration(
+    let extSRGBCfg = MetalSurfaceConfiguration(
       width: 128, height: 128, colorSpace: .extendedLinearSRGB, enableEDR: false
     )
-    #expect(extCfg.effectivePixelFormat == .rgba16Float)
+    #expect(extSRGBCfg.effectivePixelFormat == .rgba16Float)
+    #expect(extSRGBCfg.effectiveColorSpace == .extendedLinearSRGB)
 
-    let headroom = MetalSurface.queryEDRHeadroom()
-    #expect(headroom.current.isFinite && headroom.potential.isFinite)
-    #expect(headroom.current >= 1.0 && headroom.potential >= headroom.current)
+    let extP3Cfg = MetalSurfaceConfiguration(
+      width: 128, height: 128, colorSpace: .extendedLinearDisplayP3, enableEDR: true,
+      edrMetadata: .hlg
+    )
+    #expect(extP3Cfg.effectivePixelFormat == .rgba16Float)
+    #expect(extP3Cfg.effectiveColorSpace == .extendedLinearDisplayP3)
   }
 
-  #if SerenaMetal && canImport(QuartzCore)
+  #if SerenaMetal && canImport(QuartzCore) && canImport(CoreGraphics)
     @Test(
       "MetalRenderer offscreen RGBA16Float presentBlit preserves HDR/EDR values > 1.0 on GPU",
       .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
@@ -71,7 +79,7 @@ struct Phase40MetalHDREDRTests {
     }
 
     @Test(
-      "MetalSurface configures CAMetalLayer P3, Extended Linear sRGB, EDR, and HDR10/HLG",
+      "MetalSurface configures CAMetalLayer sRGB, P3, extended linear spaces, EDR, and metadata",
       .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
     )
     func metalSurfaceHDREDRCAMetalLayerHardwareProof() throws {
@@ -87,7 +95,9 @@ struct Phase40MetalHDREDRTests {
         #expect(surface.colorSpace == .extendedLinearSRGB && surface.enableEDR)
         #expect(surface.edrMetadata == .hdr10 && surface.pixelFormat == .rgba16Float)
         #expect(caLayer.pixelFormat == .rgba16Float && caLayer.wantsExtendedDynamicRangeContent)
-        #expect(caLayer.colorspace != nil)
+        #expect(caLayer.colorspace?.name == CGColorSpace.extendedLinearSRGB)
+        #expect(caLayer.edrMetadata != nil)
+        #expect(surface.layerColorSpace == .extendedLinearSRGB)
 
         let globals = GlobalsUniform(viewport: SIMD2(64, 64))
         let instances = [GPUInstance(rect: SIMD4(8, 8, 48, 48), fill: SIMD4(1.6, 0.8, 0.3, 1.0))]
@@ -100,10 +110,14 @@ struct Phase40MetalHDREDRTests {
         try surface.configure(
           MetalSurfaceConfiguration(
             width: 64, height: 64, pixelFormat: .rgba16Float, presentMode: .fifo,
-            colorSpace: .extendedLinearSRGB, enableEDR: true, edrMetadata: .hlg
+            colorSpace: .extendedLinearDisplayP3, enableEDR: true, edrMetadata: .hlg
           )
         )
         #expect(surface.edrMetadata == .hlg && caLayer.wantsExtendedDynamicRangeContent)
+        #expect(caLayer.colorspace?.name == CGColorSpace.extendedLinearDisplayP3)
+        #expect(caLayer.edrMetadata != nil)
+        #expect(surface.effectiveColorSpace == .extendedLinearDisplayP3)
+        #expect(surface.layerColorSpace == .extendedLinearDisplayP3)
 
         try surface.configure(
           MetalSurfaceConfiguration(
@@ -113,7 +127,9 @@ struct Phase40MetalHDREDRTests {
         )
         #expect(surface.colorSpace == .displayP3 && !surface.enableEDR)
         #expect(surface.pixelFormat == .bgra8Unorm && caLayer.pixelFormat == .bgra8Unorm)
-        #expect(!caLayer.wantsExtendedDynamicRangeContent && caLayer.colorspace != nil)
+        #expect(!caLayer.wantsExtendedDynamicRangeContent)
+        #expect(caLayer.colorspace?.name == CGColorSpace.displayP3)
+        #expect(caLayer.edrMetadata == nil)
         #expect(surface.effectiveColorSpace == .displayP3)
         #expect(surface.layerColorSpace == .displayP3)
         let statusP3 = try surface.presentFrame(
@@ -125,10 +141,10 @@ struct Phase40MetalHDREDRTests {
     }
 
     @Test(
-      "Blocker 4: enableEDR promotes sRGB/Display P3 to extendedLinearSRGB on CAMetalLayer",
+      "enableEDR promotes sRGB/Display P3 to extendedLinearSRGB and clamps edrHeadroom",
       .enabled(if: MetalTestEnv.isMetalAvailableOrRequired)
     )
-    func edrPromotesColorSpaceToExtendedLinearSRGB() throws {
+    func edrPromotesColorSpaceAndClampsHeadroom() throws {
       let renderer = try MetalRenderer()
       let caLayer = CAMetalLayer()
       let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
@@ -139,9 +155,20 @@ struct Phase40MetalHDREDRTests {
         presentMode: .fifo, colorSpace: .displayP3, enableEDR: true, edrMetadata: .hdr10
       )
       try withExtendedLifetime(caLayer) {
+        #expect(surface.edrHeadroom == 1.0)
+        surface.edrHeadroom = 2.5
+        #expect(surface.edrHeadroom == 2.5)
+        surface.edrHeadroom = 0.25
+        #expect(surface.edrHeadroom == 1.0)
+        surface.edrHeadroom = .nan
+        #expect(surface.edrHeadroom == 1.0)
+        surface.edrHeadroom = .infinity
+        #expect(surface.edrHeadroom == 1.0)
+
         #expect(surface.effectiveColorSpace == .extendedLinearSRGB)
         #expect(surface.pixelFormat == .rgba16Float)
         #expect(surface.layerColorSpace == .extendedLinearSRGB)
+        #expect(caLayer.colorspace?.name == CGColorSpace.extendedLinearSRGB)
         #expect(caLayer.wantsExtendedDynamicRangeContent)
 
         try surface.configure(
@@ -152,6 +179,7 @@ struct Phase40MetalHDREDRTests {
         #expect(surface.effectiveColorSpace == .extendedLinearSRGB)
         #expect(surface.layerColorSpace == .extendedLinearSRGB)
         #expect(caLayer.pixelFormat == .rgba16Float)
+        #expect(caLayer.edrMetadata == nil)
 
         try surface.configure(
           MetalSurfaceConfiguration(
@@ -160,6 +188,7 @@ struct Phase40MetalHDREDRTests {
         )
         #expect(surface.effectiveColorSpace == .srgb)
         #expect(surface.layerColorSpace == .srgb)
+        #expect(caLayer.colorspace?.name == CGColorSpace.sRGB)
         #expect(!caLayer.wantsExtendedDynamicRangeContent)
       }
     }

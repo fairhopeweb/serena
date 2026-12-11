@@ -1,6 +1,41 @@
 public import SerenaCore
+@_exported public import SerenaHostSPI
 public import SerenaLayout
 import Synchronization
+
+#if os(macOS)
+  @_exported public import SerenaMacShell
+  @_exported public import SerenaMacWindow
+#endif
+
+/// Cross-platform daemon RunLoop and accessory-policy helpers bridging `SerenaMacWindow` on macOS.
+package enum DesktopAppRunLoop {
+  @discardableResult
+  package static func setAccessoryPolicy(_ accessory: Bool) -> Bool {
+    #if os(macOS)
+      return MacOverlayPanel.setAccessoryPolicy(accessory)
+    #else
+      _ = accessory
+      return false
+    #endif
+  }
+
+  @discardableResult
+  package static func waitAppEvents(timeoutMilliseconds: Int32) -> Bool {
+    #if os(macOS)
+      return MacOverlayPanel.waitAppEvents(timeoutMilliseconds: timeoutMilliseconds)
+    #else
+      _ = timeoutMilliseconds
+      return false
+    #endif
+  }
+
+  package static func wakeAppRunLoop() {
+    #if os(macOS)
+      MacOverlayPanel.wakeAppRunLoop()
+    #endif
+  }
+}
 
 /// Snapshot of a host window's mutable runtime geometry, scale, focus, and lifecycle state.
 public struct WindowState: Sendable, Equatable {

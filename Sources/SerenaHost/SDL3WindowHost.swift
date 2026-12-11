@@ -1,5 +1,10 @@
 public import SerenaCore
+internal import SerenaHostSPI
 import Synchronization
+
+#if os(macOS)
+  internal import SerenaMacWindow
+#endif
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
 public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
@@ -19,7 +24,7 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let window: SDLWindowHandle?
     let metalView: SDLMetalViewHandle?
     let macScrollBridge: SDL3MacScrollBridge?
-    let macInputRegionMonitorBits: UInt
+    let macInputRegionHandle: (any MacInputRegionHandle)?
     let hitTestRegistration: SDL3HitTestRegistration
     let liveResizeWatcher: SDL3LiveResizeWatcher?
     let cursors: [SDLCursorHandle]
@@ -32,7 +37,7 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var nsWindow: NativeSurfaceHandle?
     var metalView: SDLMetalViewHandle?
     var macScrollBridge: SDL3MacScrollBridge?
-    var macInputRegionMonitorBits: UInt = 0
+    var macInputRegionHandle: (any MacInputRegionHandle)?
     var inputRegions = InputRegionRects()
     var hitTestRegistration = SDL3HitTestRegistration()
     var liveResizeWatcher: SDL3LiveResizeWatcher?
@@ -94,9 +99,11 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     let nsWindow = Self.resolveCocoaWindowHandle(driver: driver, window: window)
     if let nsWindow {
       SDL3MacWindowChrome.applyTitlebarStyle(config.titlebarStyle, to: nsWindow)
-      if let overlaySpec {
-        _ = MacPanelBridge.configureOverlay(overlaySpec, on: nsWindow)
-      }
+      #if os(macOS)
+        if let overlaySpec {
+          _ = MacOverlayPanel.configureOverlay(overlaySpec, on: nsWindow)
+        }
+      #endif
     }
     var effectiveConfig = config
     effectiveConfig.visible = effectiveVisible

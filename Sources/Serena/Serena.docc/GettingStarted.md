@@ -53,7 +53,7 @@ Each scaffolded project includes:
 - `.mcp.json` zero-config Model Context Protocol configuration pointing at `serena mcp`.
 - `AGENTS.md` project invariants and verification checklist for coding agents.
 - `.swift-format` and `.swift-version` (`6.4`).
-- `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTooling/HeadlessSession`` and ``/SerenaTooling/PixelDiff``.
+- `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTooling/HeadlessSession`` and ``PixelDiff``.
 
 ## Configure Package.swift manually
 
@@ -85,7 +85,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
 
-The slim `Serena` umbrella product re-exports all 16 core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n`, `SerenaMedia`, and `SerenaMermaid`) and opens live GPU windows via ``App`` and ``Window`` with zero `swift-nio`, `swift-service-lifecycle`, `swift-syntax`, or `swift-argument-parser` dependencies. Slim ``App`` executables also support lightweight dev-mode window overrides through ``SlimAppDevOverrides`` (`SERENA_DEV_TITLE`/`--title`, `SERENA_DEV_THEME`/`--theme light|dark`, and `SERENA_DEV_SIZE`/`--size <WxH>`, with CLI flags taking precedence over environment variables). Add `.product(name: "SerenaTooling", package: "serena")` (and optionally `SerenaInspector`) when you want opt-in ``/SerenaTooling/ToolingApp`` CLI capture flags, multi-scene `--scene` / `--list-scenes` routing, hot tokens, or live JSON-RPC inspection.
+The slim `Serena` umbrella product re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n` and `SerenaMermaid`) and opens live GPU windows via ``App`` and ``Window`` with zero `swift-nio`, `swift-service-lifecycle`, `swift-syntax`, or `swift-argument-parser` dependencies. Slim ``App`` executables also support lightweight dev-mode window overrides through ``SlimAppDevOverrides`` (`SERENA_DEV_TITLE`/`--title`, `SERENA_DEV_THEME`/`--theme light|dark`, and `SERENA_DEV_SIZE`/`--size <WxH>`, with CLI flags taking precedence over environment variables). Add `.product(name: "SerenaTooling", package: "serena")` (and optionally `SerenaInspector`) when you want opt-in ``/SerenaTooling/ToolingApp`` CLI capture flags, multi-scene `--scene` / `--list-scenes` routing, hot tokens, or live JSON-RPC inspection.
 
 ## Write a declarative App entry point
 

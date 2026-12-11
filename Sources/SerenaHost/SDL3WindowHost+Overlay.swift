@@ -1,6 +1,11 @@
 private import SerenaCore
+public import SerenaHostSPI
 public import SerenaLayout
 import Synchronization
+
+#if os(macOS)
+  internal import SerenaMacWindow
+#endif
 
 extension SDL3WindowHost {
   /// Atomically updates logical window position and size.
@@ -18,12 +23,14 @@ extension SDL3WindowHost {
         return false
       }
       var appliedMac = false
-      if let nsWindow = current.nsWindow {
-        appliedMac = MacPanelBridge.setFrame(
-          LayoutRect(x: sanitized.x, y: sanitized.y, width: w, height: h),
-          on: nsWindow
-        )
-      }
+      #if os(macOS)
+        if let nsWindow = current.nsWindow {
+          appliedMac = MacOverlayPanel.setFrame(
+            LayoutRect(x: sanitized.x, y: sanitized.y, width: w, height: h),
+            on: nsWindow
+          )
+        }
+      #endif
       if !appliedMac {
         _ = driver.setWindowPosition(
           for: window,
@@ -62,13 +69,15 @@ extension SDL3WindowHost {
       else {
         return false
       }
-      let nonActivating = current.windowState.overlaySpec?.nonActivating ?? false
       var appliedMac = false
-      if let nsWindow = current.nsWindow {
-        appliedMac = MacPanelBridge.setVisible(
-          visible, nonActivating: nonActivating, on: nsWindow
-        )
-      }
+      #if os(macOS)
+        let nonActivating = current.windowState.overlaySpec?.nonActivating ?? false
+        if let nsWindow = current.nsWindow {
+          appliedMac = MacOverlayPanel.setVisible(
+            visible, nonActivating: nonActivating, on: nsWindow
+          )
+        }
+      #endif
       if !appliedMac {
         if visible {
           driver.showWindow(window)
@@ -91,52 +100,83 @@ extension SDL3WindowHost {
   /// Updates regional click-through interactive hit-test rectangles on overlay windows.
   public func setInputRegions(_ regions: [LayoutRect]) {
     let sanitized = InputRegionRects(regions)
-    state.withLock { current in
-      guard current.windowState.isOpen, !current.closeRequested else { return }
+    let macUpdate = state.withLock {
+      current -> (NativeSurfaceHandle, Bool, (any MacInputRegionHandle)?)? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
       current.inputRegions = sanitized
-      if let nsWindow = current.nsWindow {
-        let passThrough = current.windowState.overlaySpec?.passThroughPointer ?? false
-        current.macInputRegionMonitorBits = MacPanelBridge.setInputRegions(
+      guard let nsWindow = current.nsWindow else { return nil }
+      let passThrough = current.windowState.overlaySpec?.passThroughPointer ?? false
+      return (nsWindow, passThrough, current.macInputRegionHandle)
+    }
+    #if os(macOS)
+      if let (nsWindow, passThrough, existing) = macUpdate {
+        let updated = MacOverlayPanel.setInputRegions(
           sanitized,
           passThroughDefault: passThrough,
-          existingMonitorBits: current.macInputRegionMonitorBits,
+          existing: existing,
           on: nsWindow
         )
+        let orphaned: (any MacInputRegionHandle)? = state.withLock { current in
+          guard current.windowState.isOpen, !current.closeRequested else { return updated }
+          current.macInputRegionHandle = updated
+          return nil
+        }
+        orphaned?.invalidate()
       }
-    }
+    #else
+      _ = macUpdate
+    #endif
   }
 
   /// Applies floating overlay & non-activating panel settings live.
   public func setOverlaySpec(_ spec: OverlaySpec) {
-    state.withLock { current in
-      guard current.windowState.isOpen, !current.closeRequested else { return }
+    let macUpdate = state.withLock {
+      current -> (NativeSurfaceHandle, InputRegionRects, (any MacInputRegionHandle)?)? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
       current.windowState.overlaySpec = spec
-      if let nsWindow = current.nsWindow {
-        _ = MacPanelBridge.configureOverlay(spec, on: nsWindow)
-        current.macInputRegionMonitorBits = MacPanelBridge.setInputRegions(
-          current.inputRegions,
+      guard let nsWindow = current.nsWindow else { return nil }
+      return (nsWindow, current.inputRegions, current.macInputRegionHandle)
+    }
+    #if os(macOS)
+      if let (nsWindow, regions, existing) = macUpdate {
+        _ = MacOverlayPanel.configureOverlay(spec, on: nsWindow)
+        let updated = MacOverlayPanel.setInputRegions(
+          regions,
           passThroughDefault: spec.passThroughPointer,
-          existingMonitorBits: current.macInputRegionMonitorBits,
+          existing: existing,
           on: nsWindow
         )
+        let orphaned: (any MacInputRegionHandle)? = state.withLock { current in
+          guard current.windowState.isOpen, !current.closeRequested else { return updated }
+          current.macInputRegionHandle = updated
+          return nil
+        }
+        orphaned?.invalidate()
       }
-    }
+    #else
+      _ = macUpdate
+    #endif
   }
 
   /// Configures native behind-window blur / glass material behind the swapchain layer.
   public func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float) {
     let safeR = cornerRadius.isFinite ? max(cornerRadius, 0.0) : 0.0
-    state.withLock { current in
-      guard current.windowState.isOpen, !current.closeRequested else { return }
+    let nsWindow = state.withLock { current -> NativeSurfaceHandle? in
+      guard current.windowState.isOpen, !current.closeRequested else { return nil }
       if var spec = current.windowState.overlaySpec {
         spec.behindWindowMaterial = material
         spec.cornerRadius = safeR
         current.windowState.overlaySpec = spec
       }
-      if let nsWindow = current.nsWindow {
-        _ = MacPanelBridge.setBehindWindowMaterial(material, cornerRadius: safeR, on: nsWindow)
-      }
+      return current.nsWindow
     }
+    #if os(macOS)
+      if let nsWindow {
+        _ = MacOverlayPanel.setBehindWindowMaterial(material, cornerRadius: safeR, on: nsWindow)
+      }
+    #else
+      _ = nsWindow
+    #endif
   }
 
   /// Returns the current logical window frame in top-left desktop coordinates.
@@ -145,10 +185,12 @@ extension SDL3WindowHost {
       guard current.windowState.isOpen, !current.closeRequested else {
         return current.windowState.frame
       }
-      if let nsWindow = current.nsWindow, let macFrame = MacPanelBridge.getFrame(of: nsWindow) {
-        current.windowState.frameOrigin = SIMD2(macFrame.x, macFrame.y)
-        return macFrame
-      }
+      #if os(macOS)
+        if let nsWindow = current.nsWindow, let macFrame = MacOverlayPanel.getFrame(of: nsWindow) {
+          current.windowState.frameOrigin = SIMD2(macFrame.x, macFrame.y)
+          return macFrame
+        }
+      #endif
       if let driver = current.driver, let window = current.window,
         let pos = driver.windowPosition(for: window)
       {
@@ -172,12 +214,16 @@ extension SDL3WindowHost {
       current.windowState.frameAutosaveName = name.isEmpty ? nil : name
       return current.nsWindow
     }
-    if let nsWindow {
-      _ = MacShellBridge.setWindowFrameAutosaveName(name, on: nsWindow)
-    }
+    #if os(macOS)
+      if let nsWindow {
+        _ = MacWindowChrome.setFrameAutosaveName(name, on: nsWindow)
+      }
+    #else
+      _ = nsWindow
+    #endif
   }
 
-  /// Toggles native fullscreen via `CSerenaMacDesktop` on macOS or SDL3 fullscreen flag elsewhere.
+  /// Toggles native fullscreen via `SerenaMacWindow` on macOS or SDL3 fullscreen flag elsewhere.
   public func toggleFullScreen() {
     let macHandle = state.withLock { current -> NativeSurfaceHandle? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
@@ -195,15 +241,19 @@ extension SDL3WindowHost {
       }
       return nil
     }
-    if let macHandle {
-      _ = MacShellBridge.toggleWindowFullScreen(on: macHandle)
-      let isFS = MacShellBridge.isWindowFullScreen(macHandle)
-      state.withLock { current in
-        if current.windowState.isOpen && !current.closeRequested {
-          current.windowState.isFullScreen = isFS
+    #if os(macOS)
+      if let macHandle {
+        _ = MacWindowChrome.toggleFullScreen(on: macHandle)
+        let isFS = MacWindowChrome.isFullScreen(window: macHandle)
+        state.withLock { current in
+          if current.windowState.isOpen && !current.closeRequested {
+            current.windowState.isFullScreen = isFS
+          }
         }
       }
-    }
+    #else
+      _ = macHandle
+    #endif
   }
 
   /// Returns whether this window is currently in native fullscreen mode.
@@ -220,9 +270,11 @@ extension SDL3WindowHost {
       }
       return (nil, current.windowState.isFullScreen)
     }
-    if let nsWindow = snapshot.nsWindow {
-      return MacShellBridge.isWindowFullScreen(nsWindow)
-    }
+    #if os(macOS)
+      if let nsWindow = snapshot.nsWindow {
+        return MacWindowChrome.isFullScreen(window: nsWindow)
+      }
+    #endif
     return snapshot.fallback
   }
 }

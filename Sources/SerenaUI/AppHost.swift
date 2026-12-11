@@ -138,8 +138,7 @@ public final class SerenaAppHost<Root: View> {
     fontResolutionPolicy: FontResolutionPolicy? = nil,
     systemFontCatalog: SystemFontCatalog? = nil,
     transparent: Bool = false,
-    appStorageProvider: (any AppStorageProvider)? = nil,
-    webViewDriver: (any WebViewDriver)? = nil
+    appStorageProvider: (any AppStorageProvider)? = nil
   ) {
     self.root = root
     self.session = session
@@ -158,7 +157,6 @@ public final class SerenaAppHost<Root: View> {
       safeAreaInsets: safeAreaInsets
     )
     env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
-    env.webViewDriver = webViewDriver ?? HeadlessWebViewDriver()
     self.environment = env
     self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
@@ -180,8 +178,7 @@ public final class SerenaAppHost<Root: View> {
     fontResolutionPolicy: FontResolutionPolicy = .bundledOnly,
     systemFontCatalog: SystemFontCatalog = .shared,
     transparent: Bool = false,
-    appStorageProvider: (any AppStorageProvider)? = nil,
-    webViewDriver: (any WebViewDriver)? = nil
+    appStorageProvider: (any AppStorageProvider)? = nil
   ) async -> SerenaAppHost<Root> {
     let initialClear = transparent ? Color.clear : theme.palette.canvas
     let pipeline = await RenderPipeline(
@@ -210,8 +207,7 @@ public final class SerenaAppHost<Root: View> {
       reducedMotion: reducedMotion,
       clock: clock,
       transparent: transparent,
-      appStorageProvider: appStorageProvider,
-      webViewDriver: webViewDriver
+      appStorageProvider: appStorageProvider
     )
   }
 

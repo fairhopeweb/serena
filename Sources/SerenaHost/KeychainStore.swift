@@ -1,85 +1,16 @@
 private import SerenaCore
+public import SerenaHostSPI
 private import Subprocess
 private import Synchronization
 
-/// Structured errors emitted by `SecureCredentialStore` implementations.
-public enum CredentialStoreError: Error, Sendable, Equatable, CustomStringConvertible {
-  case invalidIdentifier
-  case notFound
-  case authenticationFailed
-  case unavailable(String)
-  case platformFailure(String)
-
-  public var description: String {
-    switch self {
-    case .invalidIdentifier:
-      return "Credential service and account identifiers must be non-empty without NUL bytes"
-    case .notFound:
-      return "Credential was not found"
-    case .authenticationFailed:
-      return "OS keychain authentication failed or was cancelled"
-    case .unavailable(let detail):
-      return "Secure credential store unavailable: \(detail)"
-    case .platformFailure(let detail):
-      return "Secure credential store failure: \(detail)"
-    }
-  }
-}
-
-/// Cross-platform OS credential storage abstraction (macOS Keychain, Linux Secret Service via
-/// `secret-tool`, and zeroizing in-memory store for tests/headless runs).
-public protocol SecureCredentialStore: Sendable {
-  func setSecret(
-    _ secret: [UInt8],
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError)
-
-  func getSecret(
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) -> [UInt8]?
-
-  func deleteSecret(
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError)
-}
-
-extension SecureCredentialStore {
-  /// Validates `service` and `account` identifiers.
-  package static func isValidIdentifier(_ value: String) -> Bool {
-    !value.isEmpty
-      && !value.utf8.contains(0)
-      && value.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F })
-  }
-
-  /// Stores a UTF-8 password string, securely wiping temporary staging bytes afterward.
-  public func setPassword(
-    _ password: String,
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) {
-    var bytes = Array(password.utf8)
-    defer { ProcessMetrics.secureZero(&bytes) }
-    try await setSecret(bytes, service: service, account: account)
-  }
-
-  /// Reads a UTF-8 password string (`nil` if absent), wiping the retrieved raw buffer afterward.
-  public func getPassword(
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) -> String? {
-    guard var bytes = try await getSecret(service: service, account: account) else { return nil }
-    defer { ProcessMetrics.secureZero(&bytes) }
-    return String(decoding: bytes, as: UTF8.self)
-  }
-}
+#if os(macOS)
+  internal import SerenaMacShell
+#endif
 
 /// Factory creating the default platform-appropriate `SecureCredentialStore`.
 public enum SecureCredentialStoreFactory {
   public static func makeDefault() -> any SecureCredentialStore {
-    #if os(macOS) && canImport(CSerenaMacDesktop)
+    #if os(macOS)
       return MacKeychainStore()
     #elseif os(Linux)
       return LinuxSecretStore()
@@ -117,58 +48,6 @@ public struct UnsupportedCredentialStore: SecureCredentialStore, Sendable {
     account _: String
   ) async throws(CredentialStoreError) {
     throw .unavailable(reason)
-  }
-}
-
-/// macOS `Security.framework` generic-password Keychain store backed by `MacShellBridge`.
-public final class MacKeychainStore: SecureCredentialStore, Sendable {
-  public init() {}
-
-  public func setSecret(
-    _ secret: [UInt8],
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) {
-    guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
-      throw .invalidIdentifier
-    }
-    let status = MacShellBridge.keychainSet(service: service, account: account, secret: secret)
-    try Self.checkStatus(status)
-  }
-
-  public func getSecret(
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) -> [UInt8]? {
-    guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
-      throw .invalidIdentifier
-    }
-    let (status, bytes) = MacShellBridge.keychainGet(service: service, account: account)
-    if status == .notFound { return nil }
-    try Self.checkStatus(status)
-    return bytes
-  }
-
-  public func deleteSecret(
-    service: String,
-    account: String
-  ) async throws(CredentialStoreError) {
-    guard Self.isValidIdentifier(service) && Self.isValidIdentifier(account) else {
-      throw .invalidIdentifier
-    }
-    let status = MacShellBridge.keychainDelete(service: service, account: account)
-    if status == .notFound { return }
-    try Self.checkStatus(status)
-  }
-
-  private static func checkStatus(_ status: MacKeychainStatus) throws(CredentialStoreError) {
-    switch status {
-    case .ok: return
-    case .notFound: throw .notFound
-    case .invalidArgs: throw .invalidIdentifier
-    case .authFailed: throw .authenticationFailed
-    case .error: throw .platformFailure("macOS Security.framework keychain call failed")
-    }
   }
 }
 

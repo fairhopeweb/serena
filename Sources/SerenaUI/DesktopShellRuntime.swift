@@ -16,7 +16,6 @@ internal final class DesktopShellServicesRuntime: Sendable {
   let notifications: OSNotificationCenter
   let desktopServices: OSDesktopServices
   let credentialStore: any SecureCredentialStore
-  let webViewDriver: any WebViewDriver
   let appMetadata: AppMetadata
   let appStorageProvider: any AppStorageProvider
   let commandMenus: [CommandMenu]
@@ -46,14 +45,12 @@ internal final class DesktopShellServicesRuntime: Sendable {
       self.notifications = OSNotificationCenter()
       self.desktopServices = OSDesktopServices()
       self.credentialStore = SecureCredentialStoreFactory.makeDefault()
-      self.webViewDriver = WebViewDriverFactory.makeLiveDefault()
     } else {
       self.fileDialogs = FileDialogCenter(driver: MockFileDialogDriver())
       self.nativeMenus = NativeMenuCenter(driver: MockNativeMenuDriver())
       self.notifications = OSNotificationCenter(driver: MockOSNotificationDriver())
       self.desktopServices = OSDesktopServices(driver: MockDesktopLauncherDriver())
       self.credentialStore = InMemoryCredentialStore()
-      self.webViewDriver = WebViewDriverFactory.makeHeadless()
     }
   }
 
@@ -167,7 +164,7 @@ internal final class DesktopShellServicesRuntime: Sendable {
     env.notifications = notifications
     env.desktopServices = desktopServices
     env.credentialStore = credentialStore
-    env.webViewDriver = webViewDriver
+    env.isHeadlessSession = !useLiveOSDrivers
     env.appMetadata = appMetadata
     env.appStorageProvider = appStorageProvider
   }

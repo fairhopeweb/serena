@@ -1,4 +1,5 @@
 import SerenaCore
+import SerenaLayout
 import Testing
 
 @testable import SerenaHost
@@ -8,8 +9,8 @@ struct SDL3MacScrollBridgeTests {
   @Test("Precise trackpad phases map mayBegin, began, and changed 1:1 with native phases")
   func preciseTrackpadBeginAndChanged() throws {
     let mayBegin = try #require(
-      SDL3MacScrollBridge.roundTripThroughCStruct(
-        SDL3MacScrollSample(
+      SDL3MacScrollBridge.translateSample(
+        MacScrollSample(
           x: 120.0,
           y: 240.0,
           deltaX: 0.0,
@@ -33,7 +34,7 @@ struct SDL3MacScrollBridgeTests {
 
     let began = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 122.0,
           y: 244.0,
           deltaX: 4.5,
@@ -53,7 +54,7 @@ struct SDL3MacScrollBridgeTests {
 
     let changed = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 122.0,
           y: 244.0,
           deltaX: -3.25,
@@ -76,7 +77,7 @@ struct SDL3MacScrollBridgeTests {
   func preciseTrackpadEndedAndCancelled() throws {
     let ended = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
           phase: 4, momentumPhase: 0, hasPrecise: 1, timestamp: 10.53
         )
@@ -87,7 +88,7 @@ struct SDL3MacScrollBridgeTests {
 
     let cancelled = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 122.0, y: 244.0, deltaX: 0.0, deltaY: 0.0,
           phase: 5, momentumPhase: 0, hasPrecise: 1, timestamp: 10.54
         )
@@ -107,8 +108,8 @@ struct SDL3MacScrollBridgeTests {
     ]
     for (rawMomentum, expectedMomentum, dy) in cases {
       let event = try #require(
-        SDL3MacScrollBridge.roundTripThroughCStruct(
-          SDL3MacScrollSample(
+        SDL3MacScrollBridge.translateSample(
+          MacScrollSample(
             x: 300.0,
             y: 180.0,
             deltaX: 1.5,
@@ -131,7 +132,7 @@ struct SDL3MacScrollBridgeTests {
   @Test("Stationary zero-delta sample is skipped while non-zero or momentum samples pass through")
   func stationaryHandling() throws {
     let zeroStationary = SDL3MacScrollBridge.translateSample(
-      SDL3MacScrollSample(
+      MacScrollSample(
         x: 50.0,
         y: 60.0,
         deltaX: 0.0,
@@ -145,7 +146,7 @@ struct SDL3MacScrollBridgeTests {
     #expect(zeroStationary == nil)
 
     let nanStationary = SDL3MacScrollBridge.translateSample(
-      SDL3MacScrollSample(
+      MacScrollSample(
         x: 50.0,
         y: 60.0,
         deltaX: .nan,
@@ -160,7 +161,7 @@ struct SDL3MacScrollBridgeTests {
 
     let movingStationary = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 50.0,
           y: 60.0,
           deltaX: 0.0,
@@ -178,7 +179,7 @@ struct SDL3MacScrollBridgeTests {
 
     let momentumStationary = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 50.0,
           y: 60.0,
           deltaX: 0.0,
@@ -197,8 +198,8 @@ struct SDL3MacScrollBridgeTests {
   @Test("Non-precise notched wheel scales by 32 pt/line with .discrete phase and no native phases")
   func nonPreciseNotchedWheel() throws {
     let wheelDown = try #require(
-      SDL3MacScrollBridge.roundTripThroughCStruct(
-        SDL3MacScrollSample(
+      SDL3MacScrollBridge.translateSample(
+        MacScrollSample(
           x: 400.0,
           y: 250.0,
           deltaX: 0.0,
@@ -219,7 +220,7 @@ struct SDL3MacScrollBridgeTests {
 
     let wheelHorizontal = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 400.0,
           y: 250.0,
           deltaX: 2.0,
@@ -239,7 +240,7 @@ struct SDL3MacScrollBridgeTests {
     // Smooth-scroll device without OS phases keeps 1:1 scale and hasNativePhases == false.
     let phaselessPrecise = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 10.0,
           y: 20.0,
           deltaX: 0.0,
@@ -274,7 +275,7 @@ extension SDL3MacScrollBridgeTests {
     ]
     for (phase, momentum, dx, dy) in zeroDeltaCases {
       let dropped = SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 200.0,
           y: 150.0,
           deltaX: dx,
@@ -291,7 +292,7 @@ extension SDL3MacScrollBridgeTests {
     // Non-zero delta non-precise events stay strictly .discrete regardless of phase/momentum bits.
     let phasedWheel = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 200.0,
           y: 150.0,
           deltaX: 0.0,
@@ -311,7 +312,7 @@ extension SDL3MacScrollBridgeTests {
 
     let momentumWheel = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 200.0,
           y: 150.0,
           deltaX: -1.0,
@@ -343,7 +344,7 @@ extension SDL3MacScrollBridgeTests {
 
     let event = try #require(
       SDL3MacScrollBridge.translateSample(
-        SDL3MacScrollSample(
+        MacScrollSample(
           x: 10.0,
           y: 20.0,
           deltaX: 0.0,
@@ -416,35 +417,27 @@ extension SDL3MacScrollBridgeTests {
     #endif
   }
 
-  @Test("CSerenaMacScroll C ABI is linked unconditionally on macOS independent of BundledSDL3")
-  func macScrollCStructLinkedIndependentlyOfBundledSDL3() throws {
-    #if os(macOS)
-      #expect(SDL3MacScrollBridge.cSampleLayoutSize == 32)
-      let event = try #require(
-        SDL3MacScrollBridge.roundTripThroughCStruct(
-          SDL3MacScrollSample(
-            x: 64.0, y: 96.0, deltaX: -2.5, deltaY: 11.25,
-            phase: 3, momentumPhase: 0, hasPrecise: 1,
-            modifiers: (1 << 0) | (1 << 2), timestamp: 123.456
-          )
+  @Test("Pure-Swift SerenaMacWindow scroll sample translation runs cleanly on macOS")
+  func macScrollPureSwiftSampleTranslation() throws {
+    let event = try #require(
+      SDL3MacScrollBridge.translateSample(
+        MacScrollSample(
+          x: 64.0, y: 96.0, deltaX: -2.5, deltaY: 11.25,
+          phase: 3, momentumPhase: 0, hasPrecise: 1,
+          modifiers: (1 << 0) | (1 << 2), timestamp: 123.456
         )
       )
-      #expect(event.position == SIMD2<Float>(64.0, 96.0))
-      #expect(event.delta == SIMD2<Float>(-2.5, 11.25))
-      #expect(event.phase == .changed && event.momentumPhase == .none)
-      #expect(event.isPrecise && event.hasNativePhases && event.modifiers == [.shift, .alt])
-    #else
-      #expect(SDL3MacScrollBridge.cSampleLayoutSize == nil)
-    #endif
+    )
+    #expect(event.position == SIMD2<Float>(64.0, 96.0))
+    #expect(event.delta == SIMD2<Float>(-2.5, 11.25))
+    #expect(event.phase == .changed && event.momentumPhase == .none)
+    #expect(event.isPrecise && event.hasNativePhases && event.modifiers == [.shift, .alt])
+    #expect(MemoryLayout<MacScrollSample>.size == 32)
   }
 
-  @Test("Native scroll draining syncs translator.lastPointerPosition and C ABI struct is 32 bytes")
-  func pointerSyncAndCStructABI() {
-    #if os(macOS)
-      #expect(SDL3MacScrollBridge.cSampleLayoutSize == 32)
-    #else
-      #expect(SDL3MacScrollBridge.cSampleLayoutSize == nil)
-    #endif
+  @Test("Native scroll draining syncs translator.lastPointerPosition and MacScrollSample is 32B")
+  func pointerSyncAndSampleLayout() {
+    #expect(MemoryLayout<MacScrollSample>.size == 32)
 
     var translator = SDL3EventTranslator(activeWindowID: 1, hasNativeMacScrollMonitor: true)
     var windowState = WindowState(config: WindowConfig(width: 800.0, height: 600.0))
@@ -506,37 +499,56 @@ extension SDL3LiveIntegrationTests {
     )
     defer { host.close() }
 
-    let bridge = try #require(
-      SDL3MacScrollBridge.install(
-        nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
-        wakeShared: host.wakeShared
+    #if os(macOS)
+      // Off-main synthetic pointer is defensively rejected without dereferencing memory.
+      #expect(
+        SDL3MacScrollBridge.install(
+          nsWindow: NativeSurfaceHandle(bitPattern: 0x1000),
+          wakeShared: host.wakeShared
+        ) == nil
       )
-    )
-    #expect(bridge.drainEvents().isEmpty)
 
-    await withTaskGroup(of: Void.self) { group in
-      for _ in 0..<4 {
-        group.addTask {
-          for _ in 0..<32 {
-            _ = bridge.drainEvents()
+      let panelHandle = try #require(
+        await MainActor.run {
+          MacOverlayPanel.createNativePanel(
+            frame: LayoutRect(x: 0, y: 0, width: 320, height: 240),
+            spec: .floatingHUD
+          )
+        }
+      )
+      let bridge = try #require(
+        await MainActor.run {
+          SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
+        }
+      )
+      #expect(bridge.drainEvents().isEmpty)
+
+      await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<4 {
+          group.addTask {
+            for _ in 0..<32 {
+              _ = bridge.drainEvents()
+            }
           }
         }
+        group.addTask {
+          bridge.uninstall()
+          bridge.uninstall()
+        }
       }
-      group.addTask {
-        bridge.uninstall()
-        bridge.uninstall()
-      }
-    }
-    #expect(bridge.drainEvents().isEmpty)
+      #expect(bridge.drainEvents().isEmpty)
 
-    // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
-    do {
-      let transient = SDL3MacScrollBridge.install(
-        nsWindow: NativeSurfaceHandle(bitPattern: 0x2000),
-        wakeShared: host.wakeShared
-      )
-      #expect(transient != nil)
-      #expect(transient?.drainEvents().isEmpty == true)
-    }
+      // Dropping without explicit uninstall exercises deinit without leaking or retain cycles.
+      do {
+        let transient = await MainActor.run {
+          SDL3MacScrollBridge.install(nsWindow: panelHandle, wakeShared: host.wakeShared)
+        }
+        #expect(transient != nil)
+        #expect(transient?.drainEvents().isEmpty == true)
+      }
+      await MainActor.run {
+        MacOverlayPanel.destroyNativePanel(panelHandle)
+      }
+    #endif
   }
 }

@@ -89,13 +89,8 @@ internal enum NativeSurfaceSource {
         NativeSurfaceReconciler?
       ) -> Void
   )
-  case managed(
-    surfaceID: NativeSurfaceID,
-    resolveDriverAndHandle:
-      @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?,
-    snapshot: NativeSurfaceSnapshot?,
-    onPollEvents: (@AppActor () -> Void)?,
-    onDisappear: (@AppActor () -> Void)?
+  case managedDelegate(
+    resolve: @AppActor (StructuralPath, inout LoweringSession) -> ManagedNativeSurfaceRenderSpec
   )
 }
 
@@ -167,33 +162,59 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
     }
   }
 
-  internal init(
-    managedSurfaceID: NativeSurfaceID,
+  /// Package-scoped initializer allowing sibling modules (such as `SerenaWebView`) to retain a
+  /// `PrunableNativeSurfaceController` and produce either a live native surface or a diagnostic
+  /// error card through `NativeSurfaceView`.
+  @AppActor
+  package init<Controller: PrunableNativeSurfaceController>(
+    makeController: @escaping @AppActor () -> Controller,
+    syncAndDescribe:
+      @escaping @AppActor (
+        Controller,
+        inout ManagedNativeSurfaceCommitContext?
+      ) -> ManagedNativeSurfaceRenderSpec,
     cornerRadius: Float = 0,
-    semanticRole: SemanticRole,
-    semanticLabel: String,
-    semanticValue: String?,
-    snapshot: NativeSurfaceSnapshot? = nil,
-    resolveDriverAndHandle:
-      @escaping @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?,
     onPlacementChange: (@AppActor (NativeSurfacePlacement) -> Void)? = nil,
-    onPollEvents: (@AppActor () -> Void)? = nil,
-    onDisappear: (@AppActor () -> Void)? = nil,
     provenance: SourceProvenance
   ) {
     self.cornerRadius = (cornerRadius.isFinite && cornerRadius > 0) ? cornerRadius : 0
-    self.semanticRole = semanticRole
-    self.semanticLabel = semanticLabel
-    self.semanticValue = semanticValue
+    self.semanticRole = .generic
+    self.semanticLabel = "Native Surface"
+    self.semanticValue = nil
     self.onPlacementChange = onPlacementChange
     self.provenance = provenance
-    self.source = .managed(
-      surfaceID: managedSurfaceID,
-      resolveDriverAndHandle: resolveDriverAndHandle,
-      snapshot: snapshot,
-      onPollEvents: onPollEvents,
-      onDisappear: onDisappear
-    )
+    self.source = .managedDelegate { statePath, session in
+      let controller = NativeSurfaceLifecycleHelpers.retainStateObject(
+        at: statePath, in: &session, create: makeController
+      )
+      var commitContext: ManagedNativeSurfaceCommitContext?
+      if session.isCommit {
+        let tracker = session.cache.tracker
+        let ownerSlot = session.activeSubtreeSlotStack.last
+        let cache = session.cache
+        commitContext = ManagedNativeSurfaceCommitContext(
+          environment: session.environment,
+          parentWindow: cache.nativeSurfaceParentWindow,
+          reconciler: cache.nativeSurfaceReconciler,
+          makeWakeClosure: { [weak tracker] in
+            { [weak tracker] in
+              if let ownerSlot {
+                tracker?.markSlotDirtyUnchecked(ownerSlot)
+              }
+              tracker?.markRootDirty()
+            }
+          },
+          resolveHostService: { key, create in
+            cache.resolveHostService(for: key, create: create)
+          }
+        )
+      }
+      let spec = syncAndDescribe(controller, &commitContext)
+      if let callbacks = commitContext?.postCommitCallbacks, !callbacks.isEmpty {
+        session.collectedPostCommitCallbacks.append(contentsOf: callbacks)
+      }
+      return spec
+    }
   }
 
   @AppActor
@@ -202,26 +223,26 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
     path: StructuralPath,
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
+    let nodePath = session.resolvePath(path, key: overlayPatch?.id)
+    let statePath = nodePath.child(tag: 0x5E, value: 0)
+    let resolved = resolveSource(at: statePath, in: &session)
+
     var base = Self.makeBasePatch(
       overlay: overlayPatch,
       depth: session.containerDepth,
       parentAxis: session.parentStackAxis,
       cornerRadius: cornerRadius,
-      role: semanticRole,
-      label: semanticLabel,
-      value: semanticValue
+      role: resolved.semanticRole,
+      label: resolved.semanticLabel,
+      value: resolved.semanticValue
     )
     let resolvedMerged = overlayPatch.map { base.merged(with: $0) } ?? base
-    let nodePath = session.resolvePath(path, key: resolvedMerged.id)
-    let statePath = nodePath.child(tag: 0x5E, value: 0)
-
-    let resolved = resolveSource(at: statePath, in: &session)
     if let diagnostic = resolved.diagnosticError {
       return NativeSurfaceLifecycleHelpers.lowerDiagnosticErrorCard(
-        title: semanticLabel.isEmpty ? "Native Surface Unavailable" : semanticLabel,
+        title: resolved.diagnosticTitle,
         message: diagnostic,
-        role: semanticRole,
-        semanticLabel: semanticLabel.isEmpty ? "Native Surface Unavailable" : semanticLabel,
+        role: resolved.semanticRole,
+        semanticLabel: resolved.diagnosticLabel,
         nodePath: nodePath,
         mergedPatch: resolvedMerged,
         provenance: provenance,
@@ -266,6 +287,11 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
 extension NativeSurfaceView {
   private struct ResolvedSource {
     let surfaceID: NativeSurfaceID
+    let semanticRole: SemanticRole
+    let semanticLabel: String
+    let semanticValue: String?
+    let diagnosticTitle: String
+    let diagnosticLabel: String
     let resolveDriverAndHandle:
       @AppActor () -> (driver: any NativeSurfaceDriver, handle: EmbeddedSurfaceHandle)?
     let snapshot: NativeSurfaceSnapshot?
@@ -279,6 +305,7 @@ extension NativeSurfaceView {
     at statePath: StructuralPath,
     in session: inout LoweringSession
   ) -> ResolvedSource {
+    let defaultDiagnostic = semanticLabel.isEmpty ? "Native Surface Unavailable" : semanticLabel
     switch source {
     case .placeholder(let explicitID, let snapshot):
       let id: NativeSurfaceID
@@ -292,6 +319,11 @@ extension NativeSurfaceView {
       }
       return ResolvedSource(
         surfaceID: id,
+        semanticRole: semanticRole,
+        semanticLabel: semanticLabel,
+        semanticValue: semanticValue,
+        diagnosticTitle: defaultDiagnostic,
+        diagnosticLabel: defaultDiagnostic,
         resolveDriverAndHandle: { nil },
         snapshot: snapshot,
         diagnosticError: nil,
@@ -313,6 +345,11 @@ extension NativeSurfaceView {
       }
       return ResolvedSource(
         surfaceID: controller.surfaceID,
+        semanticRole: semanticRole,
+        semanticLabel: semanticLabel,
+        semanticValue: semanticValue,
+        diagnosticTitle: defaultDiagnostic,
+        diagnosticLabel: defaultDiagnostic,
         resolveDriverAndHandle: { [weak controller] in
           guard let controller, let driver = controller.driver, controller.handle.isValid else {
             return nil
@@ -327,16 +364,20 @@ extension NativeSurfaceView {
         }
       )
 
-    case .managed(
-      let surfaceID, let resolveDriverAndHandle, let snapshot, let onPollEvents, let onDisappear
-    ):
+    case .managedDelegate(let resolve):
+      let spec = resolve(statePath, &session)
       return ResolvedSource(
-        surfaceID: surfaceID,
-        resolveDriverAndHandle: resolveDriverAndHandle,
-        snapshot: snapshot,
-        diagnosticError: nil,
-        onPollEvents: onPollEvents,
-        onDisappear: onDisappear
+        surfaceID: spec.surfaceID,
+        semanticRole: spec.semanticRole,
+        semanticLabel: spec.semanticLabel,
+        semanticValue: spec.semanticValue,
+        diagnosticTitle: spec.diagnosticTitle,
+        diagnosticLabel: spec.diagnosticLabel,
+        resolveDriverAndHandle: spec.resolveDriverAndHandle,
+        snapshot: nil,
+        diagnosticError: spec.diagnosticError,
+        onPollEvents: spec.onPollEvents,
+        onDisappear: spec.onDisappear
       )
     }
   }

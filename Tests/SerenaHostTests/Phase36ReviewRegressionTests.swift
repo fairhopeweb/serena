@@ -137,15 +137,19 @@ struct Phase36ReviewRegressionTests {
 
   #if os(macOS)
     @Test(
-      "Blocker 1: ARM64 C11 atomic seqlock produces zero torn snapshots under concurrent stress")
-    func macDisplayLinkSeqlockConcurrentStress() async {
-      let bridge = MacDisplayLinkBridge()
+      "Blocker 1: MacDisplayLink produces zero torn snapshots under concurrent stress")
+    func macDisplayLinkSnapshotConcurrentStress() async {
+      let bridge = MacDisplayLink()
       guard bridge.isAvailable else { return }
+      let readerStarted = Atomic<Bool>(false)
       let done = Atomic<Bool>(false)
       let tornCount = Atomic<Int>(0)
       let readCount = Atomic<Int>(0)
 
       let writer = Task.detached {
+        while !readerStarted.load(ordering: .acquiring) {
+          await Task.yield()
+        }
         for idx in 1...4_000 {
           let fired = Double(idx)
           let target = fired + (1.0 / 120.0)
@@ -159,7 +163,8 @@ struct Phase36ReviewRegressionTests {
 
       let reader = Task.detached {
         var lastTick: UInt64 = 0
-        while !done.load(ordering: .acquiring) {
+        readerStarted.store(true, ordering: .releasing)
+        repeat {
           if let snap = bridge.readSnapshot(), snap.tickCount > 0 {
             readCount.add(1, ordering: .relaxed)
             if snap.tickCount < lastTick {
@@ -172,19 +177,19 @@ struct Phase36ReviewRegressionTests {
               tornCount.add(1, ordering: .relaxed)
             }
           }
-        }
+        } while !done.load(ordering: .acquiring)
       }
 
       await writer.value
       await reader.value
-      bridge.destroy()
+      bridge.invalidate()
       #expect(tornCount.load(ordering: .acquiring) == 0)
       #expect(readCount.load(ordering: .acquiring) > 0)
     }
 
     @Test("Blocker 2: Concurrent handle read/drain vs destroy/shutdown never UAFs or deadlocks")
     func macConcurrentHandleLeaseAndStopDeadlockSafety() async {
-      let stopBridge = MacDisplayLinkBridge()
+      let stopBridge = MacDisplayLink()
       if stopBridge.isAvailable {
         let onTickCalls = Atomic<Int>(0)
         stopBridge.setOnTick {
@@ -195,17 +200,17 @@ struct Phase36ReviewRegressionTests {
         #expect(stopBridge.start())
         try? await Task.sleep(for: .milliseconds(35))
         #expect(stopBridge.stop())
-        stopBridge.destroy()
+        stopBridge.invalidate()
       }
 
       for _ in 0..<8 {
-        let bridge = MacDisplayLinkBridge()
+        let bridge = MacDisplayLink()
         let reader = Task.detached {
           for _ in 0..<400 { _ = bridge.readSnapshot() }
         }
         let destroyer = Task.detached {
           try? await Task.sleep(for: .milliseconds(1))
-          bridge.destroy()
+          bridge.invalidate()
         }
         await reader.value
         await destroyer.value
@@ -265,10 +270,32 @@ struct Phase36ReviewRegressionTests {
 
     @Test("macOS defensive NULL, non-NSWindow, & off-main-thread safety guards")
     func macDesktopBridgeDefensiveSafety() async {
-      #expect(MacPanelBridge.verifyNullPointerSafety())
-      let nonWinOk = await MainActor.run { MacPanelBridge.verifyNonWindowSafety() }
+      let nullHandle = NativeSurfaceHandle(bitPattern: 0)
+      #expect(!MacOverlayPanel.configureOverlay(.floatingHUD, on: nullHandle))
+      #expect(
+        !MacOverlayPanel.setFrame(LayoutRect(x: 0, y: 0, width: 100, height: 100), on: nullHandle))
+      #expect(MacOverlayPanel.getFrame(of: nullHandle) == nil)
+      #expect(!MacOverlayPanel.setVisible(true, nonActivating: true, on: nullHandle))
+      #expect(
+        !MacOverlayPanel.setBehindWindowMaterial(.hudWindow, cornerRadius: 12.0, on: nullHandle))
+      #expect(MacOverlayPanel.metalLayer(for: nullHandle) == nil)
+
+      let nonWinOk = await MainActor.run { MacOverlayPanel.verifyNonWindowSafety() }
       #expect(nonWinOk)
-      let bgOk = await Task.detached { MacPanelBridge.verifyOffMainThreadSafety() }.value
+
+      let bgOk = await Task.detached {
+        let sentinel = NativeSurfaceHandle(bitPattern: 0x1000)
+        return !MacOverlayPanel.configureOverlay(.floatingHUD, on: sentinel)
+          && !MacOverlayPanel.setFrame(
+            LayoutRect(x: 0, y: 0, width: 100, height: 100), on: sentinel
+          )
+          && MacOverlayPanel.getFrame(of: sentinel) == nil
+          && !MacOverlayPanel.setVisible(true, nonActivating: true, on: sentinel)
+          && !MacOverlayPanel.setBehindWindowMaterial(
+            .hudWindow, cornerRadius: 8.0, on: sentinel
+          )
+          && MacOverlayPanel.metalLayer(for: sentinel) == nil
+      }.value
       #expect(bgOk)
       #expect(MacCarbonKeyMap.carbonKeyCode(for: .space) == 0x31)
       #expect(MacCarbonKeyMap.carbonModifiers(for: [.meta, .alt]) == (0x0100 | 0x0800))

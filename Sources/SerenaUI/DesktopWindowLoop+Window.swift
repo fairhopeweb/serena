@@ -316,8 +316,7 @@ extension DesktopWindowLoop {
       preferNativeWebGPU: preferNativeWebGPU,
       fontResolutionPolicy: .asyncNonBlocking,
       transparent: descriptor.transparent,
-      appStorageProvider: shellServices?.appStorageProvider,
-      webViewDriver: shellServices?.webViewDriver
+      appStorageProvider: shellServices?.appStorageProvider
     )
     appHost.attachNativeSurfaceReconciler(nativeSurfaceReconciler, parentWindow: parentWindow)
     appHost.applySceneEnvironment { env in

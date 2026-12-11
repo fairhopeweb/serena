@@ -1,4 +1,0 @@
-module CSerenaMacScroll {
-  header "cserena_mac_scroll.h"
-  export *
-}

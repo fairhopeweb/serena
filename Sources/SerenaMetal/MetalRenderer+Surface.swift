@@ -18,19 +18,23 @@ public final class MetalSurface: GPUSurfaceHandle {
   public private(set) var presentsWithTransaction = false
   public var needsFreshPresent = true
 
-  /// Queries the active display's Extended Dynamic Range headroom (`current >= 1.0`,
-  /// `potential >= current`, main-thread-safe with `1.0` fallback).
-  public static func queryEDRHeadroom() -> EDRHeadroomInfo {
-    MetalLayerBridge.queryEDRHeadroom()
+  /// Current display Extended Dynamic Range headroom (`>= 1.0`), updated by the windowing host.
+  public var edrHeadroom: Float = 1.0 {
+    didSet {
+      if !edrHeadroom.isFinite || edrHeadroom < 1.0 {
+        edrHeadroom = 1.0
+      }
+    }
   }
 
-  /// Effective color space applied to the host `CAMetalLayer` (promoted to `.extendedLinearSRGB`
-  /// whenever `enableEDR` is active so the layer matches the linear extended blit output).
+  /// Effective color space applied to the host `CAMetalLayer` (non-extended color spaces are
+  /// promoted to `.extendedLinearSRGB` whenever `enableEDR` is active so the layer matches the
+  /// linear extended blit output).
   public var effectiveColorSpace: SurfaceColorSpace {
-    enableEDR ? .extendedLinearSRGB : colorSpace
+    (enableEDR && !colorSpace.isExtendedLinear) ? .extendedLinearSRGB : colorSpace
   }
 
-  /// Reads the underlying `CAMetalLayer.colorspace` classification when running on macOS Metal.
+  /// Reads the underlying `CAMetalLayer.colorspace` classification when running on Apple Metal.
   internal var layerColorSpace: SurfaceColorSpace? {
     MetalLayerBridge.layerColorSpace(layerHandle)
   }
@@ -106,9 +110,11 @@ public final class MetalSurface: GPUSurfaceHandle {
     let resolvedEnableEDR = enableEDR ?? self.enableEDR
     let resolvedMetadata = edrMetadata ?? self.edrMetadata
     let resolvedEffectiveColorSpace: SurfaceColorSpace =
-      resolvedEnableEDR ? .extendedLinearSRGB : resolvedColorSpace
+      (resolvedEnableEDR && !resolvedColorSpace.isExtendedLinear)
+      ? .extendedLinearSRGB
+      : resolvedColorSpace
     let effectiveFormat: MetalPixelFormat =
-      (resolvedEnableEDR || resolvedEffectiveColorSpace == .extendedLinearSRGB)
+      (resolvedEnableEDR || resolvedEffectiveColorSpace.isExtendedLinear)
       ? .rgba16Float
       : pixelFormat
     let maxDim = context.adapterInfo.maxTextureDimension2D
@@ -234,7 +240,7 @@ public final class MetalSurface: GPUSurfaceHandle {
     let effectiveKeptDraw: KeptDraw =
       (needsFreshPresent || suboptimal) ? .whole(reason: .invalidated) : keptDraw
     let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
-    let linearExtended = effectiveColorSpace == .extendedLinearSRGB
+    let linearExtended = effectiveColorSpace.isExtendedLinear
     do {
       try renderer.renderToDrawable(
         drawable: drawable,

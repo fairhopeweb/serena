@@ -21,37 +21,6 @@ let coreSwiftSettings: [SwiftSetting] = [
   let defaultTraits: Set<String> = ["BundledWGPU", "BundledSDL3", "BundledAccessKit"]
 #endif
 
-let cSerenaMacDesktopObjCSources: [String] = [
-  "serena_mac_panel.m",
-  "serena_mac_shortcuts.m",
-  "serena_mac_tray.m",
-  "serena_mac_displaylink.m",
-  "serena_mac_shell.m",
-  "serena_mac_dialogs_menus.m",
-  "serena_mac_hdr_spell.m",
-  "serena_mac_media.m",
-  "serena_mac_open_url.m",
-  "serena_mac_webview.m",
-]
-
-let cSerenaMacDesktopStubSources: [String] = [
-  "serena_mac_desktop_stub.c",
-  "serena_mac_open_url_stub.c",
-  "serena_mac_webview_stub.c",
-]
-
-#if os(macOS)
-  let cSerenaMacScrollSources: [String] = ["serena_mac_scroll.m"]
-  let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll_stub.c"]
-  let cSerenaMacDesktopSources: [String] = cSerenaMacDesktopObjCSources
-  let cSerenaMacDesktopExclude: [String] = cSerenaMacDesktopStubSources
-#else
-  let cSerenaMacScrollSources: [String] = ["serena_mac_scroll_stub.c"]
-  let cSerenaMacScrollExclude: [String] = ["serena_mac_scroll.m"]
-  let cSerenaMacDesktopSources: [String] = cSerenaMacDesktopStubSources
-  let cSerenaMacDesktopExclude: [String] = cSerenaMacDesktopObjCSources
-#endif
-
 /// Helper for standard declarative sample app executables.
 func exampleAppTarget(_ name: String) -> Target {
   .executableTarget(
@@ -85,8 +54,8 @@ let package = Package(
     .library(name: "SerenaUI", targets: ["SerenaUI"]),
     .library(name: "SerenaKit", targets: ["SerenaKit"]),
     .library(name: "SerenaI18n", targets: ["SerenaI18n"]),
-    .library(name: "SerenaMedia", targets: ["SerenaMedia"]),
     .library(name: "SerenaMermaid", targets: ["SerenaMermaid"]),
+    .library(name: "SerenaWebView", targets: ["SerenaWebView"]),
     .library(name: "SerenaMacros", targets: ["SerenaMacros"]),
     .library(name: "SerenaInspector", targets: ["SerenaInspector"]),
     .library(name: "SerenaTooling", targets: ["SerenaTooling"]),
@@ -188,15 +157,14 @@ let package = Package(
       dependencies: [
         "SerenaCore",
         "SerenaRender",
-        .target(
-          name: "CSerenaMacDesktop",
-          condition: .when(platforms: [.macOS])
-        ),
       ],
       swiftSettings: coreSwiftSettings,
       linkerSettings: [
         .linkedFramework("Metal", .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])),
         .linkedFramework("QuartzCore", .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])),
+        .linkedFramework(
+          "CoreGraphics", .when(platforms: [.macOS, .iOS], traits: ["SerenaMetal"])
+        ),
       ]
     ),
     .target(
@@ -378,35 +346,38 @@ let package = Package(
       ]
     ),
     .target(
-      name: "CSerenaMacScroll",
-      exclude: cSerenaMacScrollExclude,
-      sources: cSerenaMacScrollSources,
-      publicHeadersPath: "include",
+      name: "SerenaHostSPI",
+      dependencies: ["SerenaCore", "SerenaLayout"],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaMacWindow",
+      dependencies: ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
+      swiftSettings: coreSwiftSettings,
       linkerSettings: [
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
-        .linkedFramework("Foundation", .when(platforms: [.macOS])),
-        .linkedLibrary("objc", .when(platforms: [.macOS])),
+        .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
       ]
     ),
     .target(
-      name: "CSerenaMacDesktop",
-      exclude: cSerenaMacDesktopExclude,
-      sources: cSerenaMacDesktopSources,
-      publicHeadersPath: "include",
+      name: "SerenaMacShell",
+      dependencies: ["SerenaCore", "SerenaHostSPI"],
+      swiftSettings: coreSwiftSettings,
       linkerSettings: [
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
-        .linkedFramework("AVFoundation", .when(platforms: [.macOS])),
         .linkedFramework("Carbon", .when(platforms: [.macOS])),
-        .linkedFramework("CoreGraphics", .when(platforms: [.macOS])),
-        .linkedFramework("CoreMedia", .when(platforms: [.macOS])),
-        .linkedFramework("CoreVideo", .when(platforms: [.macOS])),
-        .linkedFramework("Foundation", .when(platforms: [.macOS])),
-        .linkedFramework("QuartzCore", .when(platforms: [.macOS])),
         .linkedFramework("Security", .when(platforms: [.macOS])),
         .linkedFramework("UniformTypeIdentifiers", .when(platforms: [.macOS])),
         .linkedFramework("UserNotifications", .when(platforms: [.macOS])),
+      ]
+    ),
+    .target(
+      name: "SerenaMacWebView",
+      dependencies: ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
+      swiftSettings: coreSwiftSettings,
+      linkerSettings: [
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
         .linkedFramework("WebKit", .when(platforms: [.macOS])),
-        .linkedLibrary("objc", .when(platforms: [.macOS])),
       ]
     ),
     .target(
@@ -417,12 +388,13 @@ let package = Package(
           name: "CSerenaSDL3Bridge",
           condition: .when(platforms: [.macOS, .linux, .windows], traits: ["BundledSDL3"])
         ),
+        "SerenaHostSPI",
         .target(
-          name: "CSerenaMacScroll",
+          name: "SerenaMacWindow",
           condition: .when(platforms: [.macOS])
         ),
         .target(
-          name: "CSerenaMacDesktop",
+          name: "SerenaMacShell",
           condition: .when(platforms: [.macOS])
         ),
         .product(name: "Subprocess", package: "swift-subprocess"),
@@ -454,27 +426,32 @@ let package = Package(
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaEdit",
+        "SerenaHostSPI",
         "SerenaHost",
+      ],
+      swiftSettings: coreSwiftSettings
+    ),
+    .target(
+      name: "SerenaWebView",
+      dependencies: [
+        "SerenaCore",
+        "SerenaLayout",
+        "SerenaRender",
+        "SerenaRuntime",
+        "SerenaA11y",
+        "SerenaHostSPI",
+        "SerenaHost",
+        "SerenaUI",
+        .target(
+          name: "SerenaMacWebView",
+          condition: .when(platforms: [.macOS])
+        ),
       ],
       swiftSettings: coreSwiftSettings
     ),
     .target(
       name: "SerenaMermaid",
       dependencies: ["SerenaCore", "SerenaUI"],
-      swiftSettings: coreSwiftSettings
-    ),
-    .target(
-      name: "SerenaMedia",
-      dependencies: [
-        "SerenaCore",
-        "SerenaRender",
-        "SerenaImage",
-        "SerenaUI",
-        .target(
-          name: "CSerenaMacDesktop",
-          condition: .when(platforms: [.macOS])
-        ),
-      ],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -528,6 +505,7 @@ let package = Package(
         "SerenaImage",
         "SerenaRuntime",
         "SerenaA11y",
+        "SerenaHostSPI",
         "SerenaHost",
         "SerenaUI",
         "SerenaInspector",
@@ -572,7 +550,6 @@ let package = Package(
       dependencies: [
         "SerenaCore",
         "SerenaI18n",
-        "SerenaMedia",
         "SerenaMermaid",
         "SerenaMotion",
         "SerenaLayout",
@@ -583,6 +560,7 @@ let package = Package(
         "SerenaRuntime",
         "SerenaA11y",
         "SerenaEdit",
+        "SerenaHostSPI",
         "SerenaHost",
         "SerenaUI",
         "SerenaKit",
@@ -720,22 +698,25 @@ let package = Package(
     serenaTestTarget(
       "SerenaHostTests",
       [
-        "SerenaHost", "CSDL3", "SerenaGPU", "SerenaRender", "SerenaRuntime", "SerenaLayout",
-        "SerenaCore",
+        "SerenaHost", "SerenaHostSPI", "CSDL3", "SerenaGPU", "SerenaRender", "SerenaRuntime",
+        "SerenaLayout", "SerenaCore",
       ]
     ),
     serenaTestTarget("SerenaI18nTests", ["SerenaI18n", "SerenaCore", "SerenaUI"]),
     serenaTestTarget("SerenaMermaidTests", ["SerenaMermaid", "SerenaCore", "SerenaUI"]),
     serenaTestTarget(
-      "SerenaMediaTests",
-      ["SerenaMedia", "SerenaCore", "SerenaRender", "SerenaImage", "SerenaUI"]
+      "SerenaWebViewTests",
+      [
+        "SerenaWebView", "SerenaHostSPI", "SerenaUI", "SerenaHost", "SerenaRender",
+        "SerenaRuntime", "SerenaA11y", "SerenaLayout", "SerenaCore", "SerenaTooling",
+      ]
     ),
     serenaTestTarget(
       "SerenaUITests",
       [
-        "SerenaUI", "SerenaI18n", "SerenaHost", "SerenaEdit", "SerenaA11y", "SerenaRuntime",
-        "SerenaGPU", "SerenaRender", "SerenaRef", "SerenaText", "SerenaMotion", "SerenaLayout",
-        "SerenaCore",
+        "SerenaUI", "SerenaI18n", "SerenaHostSPI", "SerenaHost", "SerenaEdit", "SerenaA11y",
+        "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaRef", "SerenaText", "SerenaMotion",
+        "SerenaLayout", "SerenaCore",
       ]
     ),
     serenaTestTarget(
@@ -759,8 +740,8 @@ let package = Package(
     serenaTestTarget(
       "SerenaToolingTests",
       [
-        "SerenaTooling", "SerenaInspector", "SerenaUI", "SerenaHost", "SerenaA11y",
-        "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaRef", "SerenaCore",
+        "SerenaTooling", "SerenaInspector", "SerenaUI", "SerenaHostSPI", "SerenaHost",
+        "SerenaA11y", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaRef", "SerenaCore",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
@@ -785,7 +766,7 @@ let package = Package(
         .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
       ]
     ),
-    serenaTestTarget("SerenaSpikeTests", ["Serena"]),
+    serenaTestTarget("SerenaSpikeTests", ["Serena", "SerenaWebView"]),
   ],
   swiftLanguageModes: [.v6]
 )
