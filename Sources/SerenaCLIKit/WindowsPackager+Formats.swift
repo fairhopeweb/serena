@@ -60,17 +60,18 @@ extension WindowsPackager {
 
     var warnings: [String] = []
     #if os(Windows)
-      let resPath = PackageFileSystem.joinPath(destinationDir, "\(context.productName).res")
+      // Resolve the script, output, icon and manifest relative to the same staging directory.
+      let arguments = ["/fo", "\(context.productName).res", rcFileName]
       if await PackageCommandRunner.isAvailable("llvm-rc") {
         _ = try await PackageCommandRunner.run(
           "llvm-rc",
-          arguments: ["/fo", resPath, rcPath],
+          arguments: arguments,
           workingDirectory: destinationDir
         )
       } else if await PackageCommandRunner.isAvailable("rc.exe") {
         _ = try await PackageCommandRunner.run(
           "rc.exe",
-          arguments: ["/nologo", "/fo", resPath, rcPath],
+          arguments: ["/nologo"] + arguments,
           workingDirectory: destinationDir
         )
       } else {

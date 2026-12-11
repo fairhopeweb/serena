@@ -95,8 +95,12 @@ jobs:
 
           Write-Host "==> serena-cli --format portable-win"
           if (Test-Path ".serena-dist") { Remove-Item -Recurse -Force ".serena-dist" }
-          & $cli --product serena-studio --format portable-win --binary $studio --output .serena-dist
+          & $cli --package-path Examples --product serena-studio --format portable-win --binary $studio --output .serena-dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $stage = Join-Path .serena-dist 'serena-studio-windows-x86_64'
+          foreach ($name in 'serena-studio.exe', 'serena-studio.exe.manifest', 'serena-studio.res') {
+            if ((Get-Item (Join-Path $stage $name)).Length -eq 0) { throw "Empty artifact: $name" }
+          }
           Get-ChildItem -Path ".serena-dist" -Recurse | Select-Object FullName, Length
 
   windows-tests:

@@ -478,17 +478,24 @@ struct Phase44WindowsFormatTests {
     defer { Phase44Support.removeTree(root) }
     let fakeExe = PackageFileSystem.joinPath(root, "nova-app.exe")
     try POSIXFileIO.writeBytes([0x4D, 0x5A, 0x90, 0x00], to: fakeExe)
+    let relativeOutput = PackageFileSystem.makeTemporaryPath(in: ".", prefix: "serena-dist")
+    defer { Phase44Support.removeTree(relativeOutput) }
     let res = try await AppPackager.package(
       PackageOptions(
-        product: "nova-app", format: .portableWin,
-        outputDirectory: PackageFileSystem.joinPath(root, "dist"),
+        product: "nova-app", format: .portableWin, outputDirectory: relativeOutput,
         prebuiltBinaryPath: fakeExe, manifest: Phase44Support.sampleManifest(),
         displayName: "NovaWin", version: "2.5.0", strip: false, sign: .none, verify: false
       )
     )
     let portICO = try POSIXFileIO.readBytes(at: "\(res.artifactPath)/nova-app.ico")
     #expect(PackageIconSynthesizer.isValidICO(portICO))
-    #expect(PackageFileSystem.isRegularFile(at: "\(res.artifactPath)/nova-app.rc"))
+    let script = try POSIXFileIO.readUTF8(at: "\(res.artifactPath)/nova-app.rc")
+    #expect(script.contains("IDI_APP_ICON ICON \"nova-app.ico\""))
+    #if os(Windows)
+      if res.warnings.isEmpty {
+        #expect(PackageFileSystem.fileSize(at: "\(res.artifactPath)/nova-app.res") > 0)
+      }
+    #endif
   }
 
   @Test("Windows MSIX staging (AppxManifest + Assets) and installer-win (.iss + .nsi + .ico)")
