@@ -44,7 +44,9 @@ public final class GlobalShortcutCenter: Sendable {
   public let driver: any GlobalShortcutDriver
   private let storage = Mutex(Storage())
 
-  public init(driver: any GlobalShortcutDriver = GlobalShortcutDriverFactory.makeDefault()) {
+  public init(
+    driver: any GlobalShortcutDriver = DesktopShellDriverRegistry.makeGlobalShortcutDriver()
+  ) {
     self.driver = driver
   }
 

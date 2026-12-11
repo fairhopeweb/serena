@@ -1,6 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaRender

@@ -166,6 +166,8 @@ private func findDescriptor(_ node: NodeDescriptor, key: String) -> NodeDescript
 
 @Suite("SerenaUI Phase 11 Wave B2a ScrollView, Sticky Section, 1M List, & Lazy Stacks")
 struct SerenaUIPhase11ListScrollTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("1M-row variable-height List: <=35 nodes, O(log N) jump <1ms, anchor-stable, 0-commit")
   @AppActor
   func millionRowVariableHeightList() async throws {

@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 6 SerenaRuntime Live Surface & Backend Preservation")
 struct SerenaRuntimeSurfaceTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Surface lifecycle rejects null handles cleanly and detachSurface is idempotent")
   func surfaceLifecycleNullRejectionAndIdempotentDetach() async throws {
     for preferGPU in [false, true] {

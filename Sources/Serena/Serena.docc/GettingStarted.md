@@ -21,7 +21,7 @@ Check the installed CLI version with `serena version` (or `swift run serena-cli 
 
 ## Scaffold an agent-ready project
 
-Generate a complete starter package with `serena init` (backed by ``/SerenaTooling/ProjectScaffolder``). Five templates are built in:
+Generate a complete starter package with `serena init` (`ProjectScaffolder`). Five templates are built in:
 
 | Template | Layout and starter components |
 | --- | --- |
@@ -41,7 +41,7 @@ swift run serena-cli init HelloSerena --template three-pane
 # Or via the SwiftPM command plugin inside an existing package depending on Serena
 swift package --allow-writing-to-package-directory serena init --name HelloSerena --template settings
 
-# Minimize the executable dependency graph (Serena only in app target; SerenaTooling kept in Tests/)
+# Minimize the executable dependency graph (Serena only in app target; SerenaTesting kept in Tests/)
 serena init HelloSlimApp --template counter --slim
 ```
 
@@ -53,7 +53,7 @@ Each scaffolded project includes:
 - `.mcp.json` zero-config Model Context Protocol configuration pointing at `serena mcp`.
 - `AGENTS.md` project invariants and verification checklist for coding agents.
 - `.swift-format` and `.swift-version` (`6.4`).
-- `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTooling/HeadlessSession`` and ``PixelDiff``.
+- `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTesting/HeadlessSession`` and ``PixelDiff``.
 
 ## Configure Package.swift manually
 
@@ -85,7 +85,7 @@ let package = Package(
 
 SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
 
-The slim `Serena` umbrella product re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n` and `SerenaMermaid`) and opens live GPU windows via ``App`` and ``Window`` with zero `swift-nio`, `swift-service-lifecycle`, `swift-syntax`, or `swift-argument-parser` dependencies. Slim ``App`` executables also support lightweight dev-mode window overrides through ``SlimAppDevOverrides`` (`SERENA_DEV_TITLE`/`--title`, `SERENA_DEV_THEME`/`--theme light|dark`, and `SERENA_DEV_SIZE`/`--size <WxH>`, with CLI flags taking precedence over environment variables). Add `.product(name: "SerenaTooling", package: "serena")` (and optionally `SerenaInspector`) when you want opt-in ``/SerenaTooling/ToolingApp`` CLI capture flags, multi-scene `--scene` / `--list-scenes` routing, hot tokens, or live JSON-RPC inspection.
+The slim `Serena` umbrella product re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaDesktop`, `SerenaI18n`, and `SerenaMermaid`) and opens live GPU windows via ``App`` and ``Window`` with zero `swift-nio`, `swift-service-lifecycle`, `swift-syntax`, or `swift-argument-parser` dependencies. Slim ``App`` executables also support lightweight dev-mode window overrides through ``SlimAppDevOverrides`` (`SERENA_DEV_TITLE`/`--title`, `SERENA_DEV_THEME`/`--theme light|dark`, and `SERENA_DEV_SIZE`/`--size <WxH>`, with CLI flags taking precedence over environment variables). Add `.product(name: "SerenaAppTooling", package: "serena")` (and optionally `SerenaInspector`) when you want opt-in ``/SerenaAppTooling/ToolingApp`` CLI capture flags, multi-scene `--scene` / `--list-scenes` routing, hot tokens, or live JSON-RPC inspection.
 
 ## Write a declarative App entry point
 
@@ -137,12 +137,12 @@ struct HelloSerenaApp: App {
 
 ## Opt into ToolingApp for CLI capture, NamedScene, and inspection
 
-When your target also depends on `SerenaTooling`, conform to ``/SerenaTooling/ToolingApp`` instead of ``App`` to gain built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--hot-tokens`, `--inspector-sock`, `--inspector-tcp`, `--scene`, `--list-scenes`, and `--help`) with zero manual `main()` code:
+When your target also depends on `SerenaAppTooling`, conform to ``/SerenaAppTooling/ToolingApp`` instead of ``App`` to gain built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--hot-tokens`, `--inspector-sock`, `--inspector-tcp`, `--scene`, `--list-scenes`, and `--help`) with zero manual `main()` code:
 
 ```swift
 import Observation
 import Serena
-import SerenaTooling
+import SerenaAppTooling
 
 @main
 struct HelloSerenaApp: ToolingApp {
@@ -160,7 +160,7 @@ struct HelloSerenaApp: ToolingApp {
 }
 ```
 
-Any ``App`` or ``/SerenaTooling/ToolingApp`` scene graph can also be inspected and rendered in-process inside `Swift Testing` suites via ``/SerenaTooling/HeadlessSession`` and ``/SerenaTooling/SerenaAppRunner``.
+Any ``App`` or ``/SerenaAppTooling/ToolingApp`` scene graph can also be inspected and rendered in-process inside `Swift Testing` suites via ``/SerenaTesting/HeadlessSession`` and ``/SerenaAppTooling/SerenaAppRunner``.
 
 ## Run interactively or headless
 
@@ -170,7 +170,7 @@ Launch a live GPU-rendered desktop window from the package directory:
 swift run
 ```
 
-Every ``/SerenaTooling/ToolingApp`` executable also supports headless capture and deterministic verification out of the box. Capture a settled PNG snapshot and semantic accessibility tree without opening a window:
+Every ``/SerenaAppTooling/ToolingApp`` executable also supports headless capture and deterministic verification out of the box. Capture a settled PNG snapshot and semantic accessibility tree without opening a window:
 
 ```bash
 swift run HelloSerena --snap /tmp/hello.png --tree /tmp/hello.json --settle
@@ -180,7 +180,7 @@ Inspect all supported runtime flags with `swift run HelloSerena --help` or list 
 
 ## Iterate with serena dev
 
-Start Serena's development loop via the SwiftPM command plugin, `swift run serena-cli dev`, or `serena dev` (backed by ``/SerenaTooling/DevRunner``):
+Start Serena's development loop via the SwiftPM command plugin, `swift run serena-cli dev`, or `serena dev`:
 
 ```bash
 # Inside a downstream package (workspace-local .serena/dev.sock works inside the sandbox)
@@ -190,7 +190,7 @@ swift package --allow-writing-to-package-directory serena dev --tokens tokens.js
 serena dev --tokens tokens.json
 ```
 
-`serena dev` watches `Sources/` (customizable with repeatable `--watch <path>`), applies live theme token patches via ``/SerenaTooling/TokenPatchLoader`` (`--tokens`), rebuilds and restarts the child executable on `.swift` edits, binds a workspace-local Unix domain inspector socket (`.serena/dev.sock`, with optional loopback TCP via `--inspector-tcp`), and records session metadata in `.serena/dev-session.json` so `serena mcp` discovers and reconnects automatically. Pass `--once` for a single build-and-launch cycle, `--dry-run` to preview the plan, `--traits` / `--disable-default-traits` to forward SwiftPM trait flags, or `-- <app-arguments>...` to forward arguments to the executable.
+`serena dev` watches `Sources/` (customizable with repeatable `--watch <path>`), applies live theme token patches via ``/SerenaAppTooling/TokenPatchLoader`` (`--tokens`), rebuilds and restarts the child executable on `.swift` edits, binds a workspace-local Unix domain inspector socket (`.serena/dev.sock`, with optional loopback TCP via `--inspector-tcp`), and records session metadata in `.serena/dev-session.json` so `serena mcp` discovers and reconnects automatically. Pass `--once` for a single build-and-launch cycle, `--dry-run` to preview the plan, `--traits` / `--disable-default-traits` to forward SwiftPM trait flags, or `-- <app-arguments>...` to forward arguments to the executable.
 
 ## Package for distribution
 

@@ -6,7 +6,7 @@ Structure reactive models, scoped view updates, structured async tasks, and two-
 
 Serena runs application logic and rendering on separate actors so layout or state mutations never stall animations or inertial scrolling:
 
-- **``AppActor`` (aliased ``UIActor``)**: Isolates `@Observable` view models, view lowering, ``LayoutStore``, ``SemanticTree``, ``FocusStateMachine``, and ``/SerenaTooling/HeadlessSession``.
+- **``AppActor`` (aliased ``UIActor``)**: Isolates `@Observable` view models, view lowering, ``LayoutStore``, ``SemanticTree``, ``FocusStateMachine``, and ``/SerenaTesting/HeadlessSession``.
 - **``RenderActor``**: Executes on a dedicated OS thread owned by ``DedicatedThreadExecutor``. Samples ``MotionScene`` springs, ``LoopTrack`` loops, ``ScrollPhysics``, and lock-free ``Live`` / ``LiveBars`` slots, encodes `GPUInstance` buffers, and submits one GPU command buffer per frame.
 - **Linear handoff**: ``AppActor`` hands committed state to ``RenderActor`` by transferring ownership of a noncopyable ``SceneCommit`` (`consuming SceneCommit: ~Copyable, Sendable`), eliminating shared mutable references and lock contention.
 

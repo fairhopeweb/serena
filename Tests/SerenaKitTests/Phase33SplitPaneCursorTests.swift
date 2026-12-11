@@ -47,6 +47,8 @@ private struct VerticalSplitCursorHarness: View {
 
 @Suite("Phase 33 SplitPane Divider Cursor")
 struct Phase33SplitPaneCursorTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Horizontal SplitPane divider hover reports .ewResize cursor")
   @AppActor
   func horizontalSplitPaneDividerCursor() async throws {

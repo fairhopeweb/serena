@@ -1,4 +1,4 @@
-internal import SerenaCore
+package import SerenaCore
 private import SerenaHost
 private import SerenaRuntime
 public import SerenaUI
@@ -47,15 +47,32 @@ public struct InspectorSceneController: Sendable {
   }
 }
 
-/// Cumulative theme overrides applied via `tokens.patch` so `theme.set` can preserve custom
-/// palette, radii, and spacing customizations cleanly.
-internal struct InspectorThemeOverrides: Sendable, Equatable {
-  var colorScheme: ColorScheme?
-  var colors: [String: Color] = [:]
-  var radii: [String: Float] = [:]
-  var spacing: [String: Float] = [:]
+/// Typed validation errors emitted by `InspectorThemePatcher.parseOverrides(_:)`.
+package enum InspectorThemePatchError: Error, Sendable, Equatable {
+  case invalidTokenValue(key: String, reason: String)
+}
 
-  mutating func merge(_ incoming: InspectorThemeOverrides) {
+/// Cumulative theme overrides applied via `tokens.patch` or `--hot-tokens` so `theme.set` and
+/// live token files share one canonical palette, radii, and spacing implementation.
+package struct InspectorThemeOverrides: Sendable, Equatable {
+  package var colorScheme: ColorScheme?
+  package var colors: [String: Color]
+  package var radii: [String: Float]
+  package var spacing: [String: Float]
+
+  package init(
+    colorScheme: ColorScheme? = nil,
+    colors: [String: Color] = [:],
+    radii: [String: Float] = [:],
+    spacing: [String: Float] = [:]
+  ) {
+    self.colorScheme = colorScheme
+    self.colors = colors
+    self.radii = radii
+    self.spacing = spacing
+  }
+
+  package mutating func merge(_ incoming: InspectorThemeOverrides) {
     if let scheme = incoming.colorScheme {
       colorScheme = scheme
     }
@@ -64,7 +81,7 @@ internal struct InspectorThemeOverrides: Sendable, Equatable {
     for (k, v) in incoming.spacing { spacing[k] = v }
   }
 
-  func apply(to base: Theme, applyColorScheme: Bool = true) -> Theme {
+  package func apply(to base: Theme, applyColorScheme: Bool = true) -> Theme {
     var result: Theme
     if applyColorScheme, let scheme = colorScheme, scheme != base.colorScheme {
       result = .preset(for: scheme)
@@ -138,22 +155,37 @@ internal struct InspectorThemeOverrides: Sendable, Equatable {
   }
 }
 
-internal enum InspectorThemePatcher {
-  static let maxMetricValue: Float = 16_384.0
+package enum InspectorThemePatcher {
+  package static let maxMetricValue: Float = 16_384.0
 
-  static func parse(
+  internal static func parse(
     _ dict: [String: JSONValue]
   ) throws -> (overrides: InspectorThemeOverrides, updatedFields: [String]) {
+    do {
+      return try Self.parseOverrides(dict)
+    } catch {
+      switch error {
+      case .invalidTokenValue(let key, let reason):
+        throw JSONRPCError.makeInvalidParams("Invalid token '\(key)': \(reason)")
+      }
+    }
+  }
+
+  package static func parseOverrides(
+    _ dict: [String: JSONValue]
+  ) throws(InspectorThemePatchError)
+    -> (overrides: InspectorThemeOverrides, updatedFields: [String])
+  {
     var overrides = InspectorThemeOverrides()
     var fields: Set<String> = []
     for key in dict.keys.sorted() {
       guard let value = dict[key] else { continue }
       if key == "colorScheme" || key == "scheme" || key == "theme" {
-        overrides.colorScheme = try Self.parseScheme(value, key: key)
+        overrides.colorScheme = try Self.parseSchemeValue(value, key: key)
         fields.insert("colorScheme")
       } else if key == "palette" {
         guard case .object(let nested) = value else {
-          throw JSONRPCError.makeInvalidParams("Token group 'palette' must be a JSON object")
+          throw .invalidTokenValue(key: key, reason: "expected JSON object")
         }
         for colorKey in nested.keys.sorted() {
           if let raw = nested[colorKey], let canonical = Self.canonicalColorKey(colorKey) {
@@ -163,7 +195,7 @@ internal enum InspectorThemePatcher {
         }
       } else if key == "radii" {
         guard case .object(let nested) = value else {
-          throw JSONRPCError.makeInvalidParams("Token group 'radii' must be a JSON object")
+          throw .invalidTokenValue(key: key, reason: "expected JSON object")
         }
         for radKey in nested.keys.sorted() {
           if let raw = nested[radKey], let canonical = Self.canonicalRadiusKey(radKey) {
@@ -173,7 +205,7 @@ internal enum InspectorThemePatcher {
         }
       } else if key == "spacing" || key == "padding" {
         guard case .object(let nested) = value else {
-          throw JSONRPCError.makeInvalidParams("Token group '\(key)' must be a JSON object")
+          throw .invalidTokenValue(key: key, reason: "expected JSON object")
         }
         for spaceKey in nested.keys.sorted() {
           if let raw = nested[spaceKey], let canonical = Self.canonicalSpacingKey(spaceKey) {
@@ -195,45 +227,70 @@ internal enum InspectorThemePatcher {
     return (overrides, fields.sorted())
   }
 
-  static func parseScheme(_ value: JSONValue, key: String) throws -> ColorScheme {
-    guard let raw = value.stringValue else {
+  internal static func parseScheme(_ value: JSONValue, key: String) throws -> ColorScheme {
+    do {
+      return try Self.parseSchemeValue(value, key: key)
+    } catch {
       throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be 'light' or 'dark'")
+    }
+  }
+
+  package static func parseSchemeValue(
+    _ value: JSONValue,
+    key: String
+  ) throws(InspectorThemePatchError) -> ColorScheme {
+    guard let raw = value.stringValue else {
+      throw .invalidTokenValue(key: key, reason: "expected 'light' or 'dark'")
     }
     switch raw.lowercased() {
     case "light": return .light
     case "dark": return .dark
     default:
-      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be 'light' or 'dark'")
+      throw .invalidTokenValue(key: key, reason: "expected 'light' or 'dark'")
     }
   }
 
-  private static func parseMetric(_ value: JSONValue, key: String) throws -> Float {
+  private static func parseMetric(
+    _ value: JSONValue,
+    key: String
+  ) throws(InspectorThemePatchError) -> Float {
     guard let num = value.doubleValue, num.isFinite && num >= 0.0 else {
-      throw JSONRPCError.makeInvalidParams("Token '\(key)' must be a non-negative finite number")
+      throw .invalidTokenValue(key: key, reason: "expected non-negative finite number")
     }
     let narrowed = Float(num)
     guard narrowed.isFinite && narrowed >= 0.0 && narrowed <= Self.maxMetricValue else {
-      throw JSONRPCError.makeInvalidParams(
-        "Token '\(key)' must be in 0...\(Int(Self.maxMetricValue))"
+      throw .invalidTokenValue(
+        key: key,
+        reason: "expected finite value in 0...\(Int(Self.maxMetricValue))"
       )
     }
     return narrowed
   }
 
-  private static func parseChannel(_ value: JSONValue?, key: String, ch: String) throws -> Float {
+  private static func parseChannel(
+    _ value: JSONValue?,
+    key: String,
+    ch: String
+  ) throws(InspectorThemePatchError) -> Float {
     guard let num = value?.doubleValue, num.isFinite && num >= 0.0 && num <= 1.0 else {
-      throw JSONRPCError.makeInvalidParams("Color token '\(key)' channel '\(ch)' must be in 0...1")
+      throw .invalidTokenValue(
+        key: key,
+        reason: "channel '\(ch)' must be a finite number in 0...1"
+      )
     }
     return Float(num)
   }
 
-  private static func parseColor(_ value: JSONValue, key: String) throws -> Color {
+  private static func parseColor(
+    _ value: JSONValue,
+    key: String
+  ) throws(InspectorThemePatchError) -> Color {
     switch value {
     case .string(let hex):
       return try Self.parseHexColor(hex, key: key)
     case .array(let items):
       guard items.count == 3 || items.count == 4 else {
-        throw JSONRPCError.makeInvalidParams("Color token '\(key)' requires 3 or 4 components")
+        throw .invalidTokenValue(key: key, reason: "expected [r, g, b] or [r, g, b, a]")
       }
       let r = try Self.parseChannel(items[0], key: key, ch: "r")
       let g = try Self.parseChannel(items[1], key: key, ch: "g")
@@ -244,23 +301,26 @@ internal enum InspectorThemePatcher {
       let r = try Self.parseChannel(dict["r"] ?? dict["red"], key: key, ch: "r")
       let g = try Self.parseChannel(dict["g"] ?? dict["green"], key: key, ch: "g")
       let b = try Self.parseChannel(dict["b"] ?? dict["blue"], key: key, ch: "b")
-      let a =
-        try (dict["a"] ?? dict["alpha"]).map { try Self.parseChannel($0, key: key, ch: "a") } ?? 1.0
+      let a: Float
+      if let rawAlpha = dict["a"] ?? dict["alpha"] {
+        a = try Self.parseChannel(rawAlpha, key: key, ch: "a")
+      } else {
+        a = 1.0
+      }
       return .srgb(red: r, green: g, blue: b, alpha: a)
     default:
-      throw JSONRPCError.makeInvalidParams(
-        "Color token '\(key)' must be hex string, [r,g,b], or object"
-      )
+      throw .invalidTokenValue(key: key, reason: "expected #RRGGBB string, [r,g,b], or object")
     }
   }
 
-  private static func parseHexColor(_ raw: String, key: String) throws -> Color {
+  private static func parseHexColor(
+    _ raw: String,
+    key: String
+  ) throws(InspectorThemePatchError) -> Color {
     let trimmed = raw.hasPrefix("#") ? String(raw.dropFirst()) : raw
     let byteCount = trimmed.utf8.count
     guard byteCount == 3 || byteCount == 4 || byteCount == 6 || byteCount == 8 else {
-      throw JSONRPCError.makeInvalidParams(
-        "Color token '\(key)' hex string must have 3, 4, 6, or 8 digits"
-      )
+      throw .invalidTokenValue(key: key, reason: "hex color must be 3, 4, 6, or 8 hex digits")
     }
     var nibbles: [UInt8] = []
     nibbles.reserveCapacity(byteCount)
@@ -270,7 +330,7 @@ internal enum InspectorThemePatcher {
       case 0x41...0x46: nibbles.append(byte - 0x41 + 10)
       case 0x61...0x66: nibbles.append(byte - 0x61 + 10)
       default:
-        throw JSONRPCError.makeInvalidParams("Invalid hex digit in color token '\(key)'")
+        throw .invalidTokenValue(key: key, reason: "invalid hex digit in color")
       }
     }
     switch nibbles.count {
@@ -287,9 +347,7 @@ internal enum InspectorThemePatcher {
       let a = nibbles.count == 8 ? Float((nibbles[6] << 4) | nibbles[7]) / 255.0 : 1.0
       return .srgb(red: r, green: g, blue: b, alpha: a)
     default:
-      throw JSONRPCError.makeInvalidParams(
-        "Color token '\(key)' hex string must have 3, 4, 6, or 8 digits"
-      )
+      throw .invalidTokenValue(key: key, reason: "hex color must be 3, 4, 6, or 8 hex digits")
     }
   }
 

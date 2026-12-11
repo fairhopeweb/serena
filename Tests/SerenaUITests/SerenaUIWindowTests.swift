@@ -63,6 +63,8 @@ private func centerPoint(of rect: LayoutRect) -> SIMD2<Float> {
 
 @Suite("SerenaUI Live Window, Wake, Cursor, IME & Clipboard Integration")
 struct SerenaUIWindowTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("onWakeNeeded fires on @Observable mutations, setTheme, invalidate, dispatch, and actions")
   @AppActor
   func onWakeNeededSignalsAllInvalidations() async throws {

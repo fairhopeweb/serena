@@ -185,6 +185,8 @@ private struct GridMaxSpanHost: View {
 
 @Suite("Phase 26A Review Blocker Regressions")
 struct Phase26ReviewRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   // MARK: - Blocker 1 & Suggestion 5 (TimelineView)
 
   @Test("Blocker 1: Periodic/Explicit schedules sanitize edge intervals, .distantPast, & NaN/sort")

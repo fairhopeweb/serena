@@ -7,6 +7,8 @@ import Testing
 
 @Suite("Phase 11 Wave A Canvas Primitives & zIndex")
 struct SerenaRuntimePhase11CanvasAndZIndexTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("CanvasPrimitive .rect/.circle/.capsule/.line/.triangle match SerenaRef on GPU")
   func canvasPrimitivesRenderAndMatchRef() async throws {
     let primitives: [CanvasPrimitive] = [
@@ -214,6 +216,8 @@ struct SerenaRuntimePhase11CanvasAndZIndexTests {
 
 @Suite("Phase 11 Wave A Sticky Headers, ScrollGeometry, & Lifecycle Diff")
 struct SerenaRuntimePhase11ScrollAndLifecycleTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("120 Hz GPU sticky header pins, pushes out, and updates pick(at:) with 0 @AppActor commits")
   func gpuStickyHeaderPinsAndPushesOutZeroAppCommits() async throws {
     let session = await AppSession.start(width: 160, height: 140, clearColor: .black)

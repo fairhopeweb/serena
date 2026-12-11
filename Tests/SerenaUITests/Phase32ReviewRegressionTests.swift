@@ -69,6 +69,8 @@ private struct Phase32CachedVTFView: View {
 
 @Suite("Phase 32 — Reviewer Regression Tests (Caching, Masks, SafeArea, Margins, RelativeFrame)")
 struct Phase32ReviewRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 1a: cached ObservedSubtree preserves hidden ViewThatFits candidate across commits")
   @AppActor
   func cachedObservedSubtreePreservesHiddenCustomChildren() async throws {

@@ -6,6 +6,8 @@ import Testing
 
 @Suite("NodeVisual offset, hidden, allowsHitTesting, and contentShapeRect")
 struct NodeVisualBehaviorTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("NodeVisual defaults, Equatable, and non-finite offset sanitization")
   func nodeVisualDefaultsAndSanitization() {
     let base = NodeVisual()

@@ -227,6 +227,8 @@ private enum ControlsTestHelpers {
 
 @Suite("SerenaUI Phase 11 Wave B2b Base Controls, Pickers, TextEditor, SecureField & Shapes")
 struct SerenaUIPhase11ControlsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Slider pointer drag, step snapping, keys, semantic adjust, Live<Float>, & edge guards")
   @AppActor
   func sliderInteractionsAndGuards() async throws {

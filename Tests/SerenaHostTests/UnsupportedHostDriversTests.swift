@@ -147,62 +147,30 @@ struct UnsupportedHostDriversTests {
     }
   }
 
-  @Test("Production default factories never return Mock or InMemory test drivers")
-  func productionFactoriesNeverReturnMocks() {
-    let tray = SystemTrayDriverFactory.makeDefault()
-    #expect(!(tray is MockSystemTrayDriver))
-    #if os(macOS)
-      #expect(tray is MacSystemTrayDriver)
-    #else
-      #expect(tray is UnsupportedSystemTrayDriver)
-    #endif
+  @Test("DesktopShellDriverRegistry defaults to honest Unsupported drivers and supports override")
+  func registryDefaultsToUnsupportedAndSupportsOverride() {
+    DesktopShellDriverRegistry.reset()
+    #expect(DesktopShellDriverRegistry.makeSystemTrayDriver() is UnsupportedSystemTrayDriver)
+    #expect(
+      DesktopShellDriverRegistry.makeGlobalShortcutDriver() is UnsupportedGlobalShortcutDriver
+    )
+    #expect(
+      DesktopShellDriverRegistry.makeOSNotificationDriver() is UnsupportedOSNotificationDriver
+    )
+    #expect(DesktopShellDriverRegistry.makeCredentialStore() is UnsupportedCredentialStore)
+    #expect(DesktopShellDriverRegistry.makeNativeMenuDriver() is UnsupportedNativeMenuDriver)
+    #expect(DesktopShellDriverRegistry.makeFileDialogDriver() is UnsupportedFileDialogDriver)
+    #expect(
+      DesktopShellDriverRegistry.makeDesktopLauncherDriver() is UnsupportedDesktopLauncherDriver
+    )
 
-    let shortcuts = GlobalShortcutDriverFactory.makeDefault()
-    #expect(!(shortcuts is MockGlobalShortcutDriver))
-    #if os(macOS)
-      #expect(shortcuts is MacGlobalShortcutDriver)
-    #else
-      #expect(shortcuts is UnsupportedGlobalShortcutDriver)
-    #endif
-
-    let notifications = OSNotificationDriverFactory.makeDefault()
-    #expect(!(notifications is MockOSNotificationDriver))
-    #if os(macOS)
-      #expect(notifications is MacOSNotificationDriver)
-    #elseif os(Linux)
-      #expect(notifications is LinuxOSNotificationDriver)
-    #else
-      #expect(notifications is UnsupportedOSNotificationDriver)
-    #endif
-
-    let credentials = SecureCredentialStoreFactory.makeDefault()
-    #expect(!(credentials is InMemoryCredentialStore))
-    #if os(macOS)
-      #expect(credentials is MacKeychainStore)
-    #elseif os(Linux)
-      #expect(credentials is LinuxSecretStore)
-    #else
-      #expect(credentials is UnsupportedCredentialStore)
-    #endif
-
-    let menus = NativeMenuDriverFactory.makeDefault()
-    #expect(!(menus is MockNativeMenuDriver))
-    #if os(macOS)
-      #expect(menus is MacNativeMenuDriver)
-    #else
-      #expect(menus is UnsupportedNativeMenuDriver)
-    #endif
-
-    let dialogs = FileDialogDriverFactory.makeDefault()
-    #expect(!(dialogs is MockFileDialogDriver))
-    #if os(macOS)
-      #expect(dialogs is MacFileDialogDriver)
-    #elseif os(Linux)
-      #expect(dialogs is LinuxFileDialogDriver)
-    #elseif os(Windows)
-      #expect(dialogs is Win32FileDialogDriver)
-    #else
-      #expect(dialogs is UnsupportedFileDialogDriver)
-    #endif
+    DesktopShellDriverRegistry.register(
+      fileDialog: { MockFileDialogDriver() },
+      desktopLauncher: { MockDesktopLauncherDriver() }
+    )
+    #expect(FileDialogCenter().driver is MockFileDialogDriver)
+    #expect(OSDesktopServices().driver is MockDesktopLauncherDriver)
+    DesktopShellDriverRegistry.reset()
+    #expect(FileDialogCenter().driver is UnsupportedFileDialogDriver)
   }
 }

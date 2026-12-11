@@ -1,5 +1,5 @@
 import Serena
-import SerenaTooling
+import SerenaAppTooling
 
 @main
 struct SerenaAgentWorkspaceApp: ToolingApp {

@@ -1,6 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaRender
@@ -10,7 +11,7 @@ import SerenaWebView
 import Synchronization
 import Testing
 
-@testable import SerenaTooling
+@testable import SerenaTesting
 
 #if canImport(FoundationEssentials)
   import FoundationEssentials
@@ -165,7 +166,7 @@ struct Phase49HeadlessWebViewTests {
     #expect(session.nativeSurfacePlacements.count == 1)
   }
 
-  @Test("LiveWindowSession forwards nativeWindowHandle & dismantles native surfaces cleanly")
+  @Test("DesktopAppLauncher forwards nativeWindowHandle & dismantles native surfaces cleanly")
   func liveWindowSessionForwardsParentWindowAndDismantleOrder() async throws {
     let expectedHandle = NativeSurfaceHandle(bitPattern: 0xCAFE_BABE_5678)
     let webDriver = RecordingParentWebViewDriver()
@@ -173,73 +174,62 @@ struct Phase49HeadlessWebViewTests {
     let customParent = Mutex<NativeSurfaceHandle?>(nil)
     let dismantleCalled = Mutex<Bool>(false)
 
-    let asyncController = LiveWindowController()
-    _ = try await LiveWindowSession.run(
-      config: LiveWindowConfig(
-        width: 320, height: 220, preferNativeWebGPU: false, visible: false,
-        maxFrames: 1, enableAccessibility: false, maxDurationSeconds: 2.0
-      ),
-      controller: asyncController,
-      windowFactory: { config in
-        Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
-      },
-      onReady: { ctrl, _ in ctrl.requestStop() },
-      makeRoot: {
-        VStack {
-          WebView(html: "<title>LiveAsync</title>")
-            .webViewDriver(webDriver)
+    let controller = DesktopAppController()
+    let runner = DedicatedWebViewWindowThread(name: "test.p49.webview.live")
+    defer { runner.executor.stop() }
+    _ = try await runner.runSync {
+      try DesktopAppLauncher.runSingleWindow(
+        width: 320,
+        height: 220,
+        options: DesktopLaunchOptions(
+          preferNativeWebGPU: false,
+          visible: false,
+          enableAccessibility: false,
+          maxFrames: 1,
+          maxDurationSeconds: 2.0
+        ),
+        controller: controller,
+        windowFactory: { config in
+          Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
+        },
+        onWindowsReady: { _ in controller.requestStop() },
+        makeRoot: {
+          VStack {
+            WebView(html: "<title>LiveDesktop</title>")
+              .webViewDriver(webDriver)
+              .frame(width: 200, height: 100)
+            Phase49LiveRepresentable(
+              driver: customDriver,
+              onMake: { h in customParent.withLock { $0 = h } },
+              onDismantle: { dismantleCalled.withLock { $0 = true } }
+            )
             .frame(width: 200, height: 100)
-          Phase49LiveRepresentable(
-            driver: customDriver,
-            onMake: { h in customParent.withLock { $0 = h } },
-            onDismantle: { dismantleCalled.withLock { $0 = true } }
-          )
-          .frame(width: 200, height: 100)
+          }
         }
-      }
-    )
+      )
+    }
 
     #expect(webDriver.capturedParents == [expectedHandle])
     #expect(customParent.withLock { $0 } == expectedHandle)
     #expect(dismantleCalled.withLock { $0 })
     #expect(webDriver.inner.activeSurfaceCount == 0)
     #expect(customDriver.activeCount == 0)
+  }
+}
 
-    let mainWebDriver = RecordingParentWebViewDriver()
-    let mainCustomDriver = RecordingParentSurfaceDriver()
-    let mainParent = Mutex<NativeSurfaceHandle?>(nil)
-    let mainDismantled = Mutex<Bool>(false)
-    let mainController = LiveWindowController()
-    _ = try LiveWindowSession.runOnMainThread(
-      config: LiveWindowConfig(
-        width: 320, height: 220, preferNativeWebGPU: false, visible: false,
-        maxFrames: 1, enableAccessibility: false, maxDurationSeconds: 2.0
-      ),
-      controller: mainController,
-      windowFactory: { config in
-        Phase49MockLiveWindowHost(config: config, nativeWindowHandle: expectedHandle)
-      },
-      onReady: { ctrl, _ in ctrl.requestStop() },
-      makeRoot: {
-        VStack {
-          WebView(html: "<title>LiveMain</title>")
-            .webViewDriver(mainWebDriver)
-            .frame(width: 200, height: 100)
-          Phase49LiveRepresentable(
-            driver: mainCustomDriver,
-            onMake: { h in mainParent.withLock { $0 = h } },
-            onDismantle: { mainDismantled.withLock { $0 = true } }
-          )
-          .frame(width: 200, height: 100)
-        }
-      }
-    )
+private actor DedicatedWebViewWindowThread {
+  nonisolated let executor: DedicatedThreadExecutor
 
-    #expect(mainWebDriver.capturedParents == [expectedHandle])
-    #expect(mainParent.withLock { $0 } == expectedHandle)
-    #expect(mainDismantled.withLock { $0 })
-    #expect(mainWebDriver.inner.activeSurfaceCount == 0)
-    #expect(mainCustomDriver.activeCount == 0)
+  init(name: String) {
+    self.executor = DedicatedThreadExecutor(name: name)
+  }
+
+  nonisolated var unownedExecutor: UnownedSerialExecutor {
+    unsafe executor.asUnownedSerialExecutor()
+  }
+
+  func runSync<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
+    try work()
   }
 }
 

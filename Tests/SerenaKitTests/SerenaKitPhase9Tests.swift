@@ -100,6 +100,8 @@ private enum Phase9KitHelpers {
 
 @Suite("SerenaKit Phase 9 Rich Text, GPU SVG Icons, Analytic ClipFade & Theme Scope")
 struct SerenaKitPhase9Tests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("CodeView lowers each highlighted line to one rich Text node with spans on Metal GPU")
   @AppActor
   func codeViewSingleNodeRichTextAndGPU() async throws {

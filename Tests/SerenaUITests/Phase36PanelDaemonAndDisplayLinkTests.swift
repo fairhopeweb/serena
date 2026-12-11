@@ -1,5 +1,6 @@
 import Observation
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaRender
@@ -265,6 +266,8 @@ private struct DaemonMenuBarApp: App {
 
 @Suite("Phase 36 OverlayPanel, ContentSizing, Daemon Mode, & 120 Hz DisplayLink UI")
 struct Phase36PanelDaemonAndDisplayLinkTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("ABI & memory layout budgets remain preserved after Phase 36 environment keys")
   func memoryLayoutInvariants() {
     #expect(MemoryLayout<GPUInstance>.size == 128)

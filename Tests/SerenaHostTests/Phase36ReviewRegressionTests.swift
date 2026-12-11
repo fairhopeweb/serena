@@ -215,57 +215,6 @@ struct Phase36ReviewRegressionTests {
         await reader.value
         await destroyer.value
       }
-
-      let shortcutDriver = MacGlobalShortcutDriver()
-      await MainActor.run { shortcutDriver.activateModifierMonitoring() }
-      let drainShortcuts = Task.detached {
-        for _ in 0..<300 { _ = shortcutDriver.drainNativeEvents() }
-      }
-      await MainActor.run { shortcutDriver.shutdown() }
-      await drainShortcuts.value
-
-      let trayDriver = MacSystemTrayDriver()
-      let trayInstalled = await MainActor.run {
-        trayDriver.install(
-          spec: SystemTrayItemSpec(id: "race-tray", title: "S"), wake: nil
-        )
-      }
-      #expect(trayInstalled)
-      let drainTray = Task.detached {
-        for _ in 0..<300 { _ = trayDriver.drainEvents() }
-      }
-      await MainActor.run {
-        trayDriver.remove(id: "race-tray")
-        trayDriver.shutdown()
-      }
-      await drainTray.value
-    }
-
-    @Test("Blocker 4: macOS Left+Right device modifier flags track overlapping release accurately")
-    func macLeftRightModifierDeviceMasks() {
-      let genericOpt: UInt64 = 1 << 19
-      let leftOpt: UInt64 = 0x0000_0020
-      let rightOpt: UInt64 = 0x0000_0040
-      let both = genericOpt | leftOpt | rightOpt
-      #expect(
-        MacGlobalShortcutDriver.evaluateModifierSideDown(side: .leftAlt, rawModifierFlags: both))
-      #expect(
-        MacGlobalShortcutDriver.evaluateModifierSideDown(side: .rightAlt, rawModifierFlags: both))
-
-      let rightOnly = genericOpt | rightOpt
-      #expect(
-        !MacGlobalShortcutDriver.evaluateModifierSideDown(
-          side: .leftAlt, rawModifierFlags: rightOnly
-        )
-      )
-      #expect(
-        MacGlobalShortcutDriver.evaluateModifierSideDown(
-          side: .rightAlt, rawModifierFlags: rightOnly
-        )
-      )
-      #expect(
-        !MacGlobalShortcutDriver.evaluateModifierSideDown(side: .rightAlt, rawModifierFlags: 0)
-      )
     }
 
     @Test("macOS defensive NULL, non-NSWindow, & off-main-thread safety guards")
@@ -297,8 +246,6 @@ struct Phase36ReviewRegressionTests {
           && MacOverlayPanel.metalLayer(for: sentinel) == nil
       }.value
       #expect(bgOk)
-      #expect(MacCarbonKeyMap.carbonKeyCode(for: .space) == 0x31)
-      #expect(MacCarbonKeyMap.carbonModifiers(for: [.meta, .alt]) == (0x0100 | 0x0800))
     }
   #endif
 }

@@ -1,25 +1,25 @@
 # Agent inspection and MCP
 
-Inspect, drive, profile, and visually verify Serena applications deterministically using the opt-in `SerenaTooling` and `SerenaInspector` products together with `serena dev`, the 23-tool `serena mcp` stdio server, `llms.txt`, and the installable coding-agent skill.
+Inspect, drive, profile, and visually verify Serena applications deterministically using the opt-in `SerenaAppTooling`, `SerenaTesting`, and `SerenaInspector` products together with `serena dev`, the 23-tool `serena mcp` stdio server, `llms.txt`, and the installable coding-agent skill.
 
 ## Deterministic headless CLI verification
 
-Add `.product(name: "SerenaTooling", package: "serena")` alongside `Serena` to launch applications with ``/SerenaTooling/ToolingApp`` or ``/SerenaTooling/SerenaAppRunner``. Every executable launched through ``/SerenaTooling/SerenaAppRunner`` accepts `CLIArgs` flags for repeatable capture, input replay, and scene discovery:
+Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` to launch applications with ``/SerenaAppTooling/ToolingApp`` or ``/SerenaAppTooling/SerenaAppRunner``. Every executable launched through ``/SerenaAppTooling/SerenaAppRunner`` accepts `CLIArgs` flags for repeatable capture, input replay, and scene discovery:
 
 | Flag | Purpose |
 | --- | --- |
 | `--snap OUT.png` | Write a deterministic RGBA8 PNG screenshot |
 | `--tree OUT.json` | Write the semantic accessibility tree with layout bounds and `#fileID:#line` provenance |
-| `--script FILE.json` | Replay timestamped synthetic input events on ``VirtualClock`` (``/SerenaTooling/ScriptReplay``) |
+| `--script FILE.json` | Replay timestamped synthetic input events on ``VirtualClock`` (``/SerenaTesting/ScriptReplay``) |
 | `--trace OUT.jsonl` | Export a motion-lint JSONL trace |
-| `--strip OUT.png` | Compose a tiled contact-sheet PNG across `--frames` and `--cols` (``/SerenaTooling/ContactStripComposer``) |
-| `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` via `ffmpeg` (`Subprocess` 1.0) |
+| `--strip OUT.png` | Compose a tiled contact-sheet PNG across `--frames` and `--cols` (``ContactStripComposer``) |
+| `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` via `ffmpeg` (`POSIXFFmpegRunner`) |
 | `--at SECONDS` | Advance ``VirtualClock`` to `SECONDS` before capture |
 | `--settle` | Advance frames until springs, animations, and commits settle |
 | `--size WxH`, `--scale N` | Configure logical viewport size (default `800x600`) and backing scale (default `1.0`) |
 | `--theme light\|dark`, `--fps N` | Select semantic color scheme and capture frame rate (default `60`) |
 | `--scene NAME`, `--list-scenes` | Select a registered scene or print registered scenes as JSON |
-| `--hot-tokens PATH` | Apply and live-watch JSON theme token overrides (``/SerenaTooling/TokenPatchLoader``) |
+| `--hot-tokens PATH` | Apply and live-watch JSON theme token overrides (``/SerenaAppTooling/TokenPatchLoader``) |
 | `--window`, `--headless` | Force interactive window mode or deterministic headless mode |
 | `--inspector-sock PATH` | Serve the live `SerenaInspector` JSON-RPC server on Unix domain socket `PATH` |
 | `--inspector-tcp HOST:PORT` | Serve the live `SerenaInspector` JSON-RPC server on a loopback TCP endpoint (`127.0.0.1`, `localhost`, or `::1`) |
@@ -69,15 +69,15 @@ Example request and response over the inspector socket:
 
 ## Registering scenes and live knobs
 
-Expose named scenes and live-tunable parameters directly to ``/SerenaTooling/SerenaAppRunner`` and `SerenaInspector` using plain Swift values and ``SourceProvenance``:
+Expose named scenes and live-tunable parameters directly to ``/SerenaAppTooling/SerenaAppRunner`` and `SerenaInspector` using plain Swift values and ``SourceProvenance``:
 
 - **`InspectorKnobStore`**: Registers typed float, boolean, and string knobs (`registerFloat`, `registerBool`, `registerString`) with bounds and call-site ``SourceProvenance`` for live mutation via `knob.list`, `knob.set`, and `KnobsHUDOverlay`.
-- **``/SerenaTooling/AppSceneEntry`` and ``/SerenaTooling/SceneRegistry``**: Registers named scenes and descriptions with ``/SerenaTooling/SerenaAppRunner`` for `--scene`, `--list-scenes`, `scene.list`, and `scene.switch`.
+- **``/SerenaAppTooling/AppSceneEntry`` and ``/SerenaAppTooling/SceneRegistry``**: Registers named scenes and descriptions with ``/SerenaAppTooling/SerenaAppRunner`` for `--scene`, `--list-scenes`, `scene.list`, and `scene.switch`.
 
 ```swift
 import Serena
 import SerenaInspector
-import SerenaTooling
+import SerenaAppTooling
 
 struct PanelKnobs: Sendable {
   static let cardRadiusID = "panel.radius"
@@ -106,14 +106,13 @@ let scenes = [
 
 Invoke the development runner via `serena dev` (preinstalled CLI), `swift run serena-cli dev` (inside the Serena checkout), or `swift package --allow-writing-to-package-directory serena dev` (inside a downstream package):
 
-- **Sub-50 ms OS file watching (``/SerenaTooling/NativeFileWatcher``)**: ``/SerenaTooling/DevRunner`` watches `Sources/` (plus repeatable `--watch <path>` directories) with kernel filesystem notifications (`kqueue` on Darwin, `inotify` on Linux, `FindFirstChangeNotificationW` on Windows, with automatic polling fallback via `--poll-ms`). On `.swift` edits, ``/SerenaTooling/DevRunner`` performs an incremental `swift build` and gracefully restarts the child process.
-- **In-place live token patching (``/SerenaTooling/TokenPatchLoader``)**: Edits to `--tokens tokens.json` apply directly inside the running app via `--hot-tokens` with zero rebuild or restart.
-- **Explicit C-ABI library reloading (``/SerenaTooling/DynamicViewReloader``)**: ``/SerenaTooling/DynamicViewReloader`` is an opt-in `@safe` `dlopen`/`dlsym`/`dlclose` loader for Swift `@c`-exported shared libraries that require explicit staged reloads; standard Swift `View.body` edits in `serena dev` rebuild and restart the child executable rather than hot-swapping Swift bodies automatically.
-- **Workspace-local socket and `.serena/dev-session.json` auto-discovery**: ``/SerenaTooling/DevRunner`` binds `<package-path>/.serena/dev.sock` by default (falling back to a short `/tmp/` hash path only when the Unix socket path exceeds 100 bytes), passes `SERENA_INSPECTOR_SOCK` and `--inspector-sock` (plus optional `--inspector-tcp`) to the child app process, and writes `<package-path>/.serena/dev-session.json` and `.serena/dev.log`. External MCP clients discover the active session from `.serena/dev-session.json` automatically without exporting shell variables.
+- **Sub-50 ms OS file watching (`NativeFileWatcher`)**: `DevRunner` watches `Sources/` (plus repeatable `--watch <path>` directories) with kernel filesystem notifications (`kqueue` on Darwin, `inotify` on Linux, `FindFirstChangeNotificationW` on Windows, with automatic polling fallback via `--poll-ms`). On `.swift` edits, `DevRunner` performs an incremental `swift build` and gracefully restarts the child process.
+- **In-place live token patching (``/SerenaAppTooling/TokenPatchLoader``)**: Edits to `--tokens tokens.json` apply directly inside the running app via `--hot-tokens` with zero rebuild or restart.
+- **Workspace-local socket and `.serena/dev-session.json` auto-discovery**: `DevRunner` binds `<package-path>/.serena/dev.sock` by default (falling back to a short `/tmp/` hash path only when the Unix socket path exceeds 100 bytes), passes `SERENA_INSPECTOR_SOCK` and `--inspector-sock` (plus optional `--inspector-tcp`) to the child app process, and writes `<package-path>/.serena/dev-session.json` and `.serena/dev.log`. External MCP clients discover the active session from `.serena/dev-session.json` automatically without exporting shell variables.
 
 ## MCP stdio server with serena mcp
 
-`serena mcp` (or `swift run serena-cli mcp`) runs ``/SerenaTooling/MCPServerBridge``, a pure-Swift Model Context Protocol stdio server with bounded backoff reconnection across `serena dev` rebuilds. When invoked with no flags inside a workspace running `serena dev`, it auto-discovers `.serena/dev-session.json`. You can also pass `--inspector-sock <path>`, `--tcp <host:port>`, or set `SERENA_INSPECTOR_SOCK` / `SERENA_INSPECTOR_TCP`.
+`serena mcp` (or `swift run serena-cli mcp`) runs `MCPServerBridge`, a pure-Swift Model Context Protocol stdio server with bounded backoff reconnection across `serena dev` rebuilds. When invoked with no flags inside a workspace running `serena dev`, it auto-discovers `.serena/dev-session.json`. You can also pass `--inspector-sock <path>`, `--tcp <host:port>`, or set `SERENA_INSPECTOR_SOCK` / `SERENA_INSPECTOR_TCP`.
 
 Every visual capture tool returns native MCP `type: "image"` (`mimeType: "image/png"`) content blocks alongside structured metadata so multimodal coding agents inspect rendered screenshots directly. All 23 tools include MCP tool annotations (`readOnlyHint`, `idempotentHint`, `destructiveHint`, `openWorldHint`):
 
@@ -164,4 +163,4 @@ Zero-config `.mcp.json` generated automatically by `serena init`:
 
 When running from a Serena repository checkout without a global `serena` binary on `PATH`, set `"command": "swift"` and `"args": ["run", "serena-cli", "mcp"]`.
 
-See <doc:TestingAndVerification> for automated ``/SerenaTooling/HeadlessSession`` testing patterns.
+See <doc:TestingAndVerification> for automated ``/SerenaTesting/HeadlessSession`` testing patterns.

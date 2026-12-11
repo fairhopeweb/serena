@@ -188,6 +188,8 @@ private func collectSeparators(_ node: NodeDescriptor, into out: inout [NodeDesc
 
 @Suite("Phase 34 — Forms, ListStyle, Auto-Measure, Swipe Scroll, Search Tokens, & Toolbar")
 struct Phase34FormsAndListsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("EnvironmentValues (8B) and EnvironmentDependency (<= 32B) remain strictly within budget")
   func environmentMemoryBudgets() {
     #expect(MemoryLayout<EnvironmentValues>.size == 8)

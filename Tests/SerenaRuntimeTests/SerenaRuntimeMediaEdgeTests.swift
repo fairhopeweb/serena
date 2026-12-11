@@ -8,6 +8,8 @@ import Testing
 
 @Suite("Phase 9 SerenaRuntime Media, ClipFade, & Span Edge Tests")
 struct SerenaRuntimeMediaEdgeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Mid-commit atlas eviction routes evicted sibling cleanly without cross-node corruption")
   func midCommitAtlasEvictionPreservesAllSiblingImages() async throws {
     let redFB = RGBA8Framebuffer(

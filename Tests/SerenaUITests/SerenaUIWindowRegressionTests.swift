@@ -31,6 +31,8 @@ private struct TextInputRegressionView: View {
 
 @Suite("SerenaUI Phase 6 Window & TextInput Review Regressions")
 struct SerenaUIWindowRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Active IME blocks Cut/Copy of preedit without deleting committed text; Paste commits")
   @AppActor
   func imeCompositionGuardsCutCopyAndAllowsPaste() async throws {

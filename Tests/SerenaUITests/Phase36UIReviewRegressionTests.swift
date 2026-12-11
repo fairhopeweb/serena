@@ -1,4 +1,5 @@
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaRender
@@ -95,6 +96,8 @@ private struct ClampedFitHeightApp: App {
 
 @Suite("Phase 36 Independent Review Blocker Regressions (SerenaUI)")
 struct Phase36UIReviewRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(
     "Blocker 4: Registering a shortcut via @Environment(\\.globalShortcuts) from @AppActor works")
   func environmentGlobalShortcutsRegistersFromAppActor() async throws {

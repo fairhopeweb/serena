@@ -51,7 +51,7 @@ extension SerenaAppHost {
   }
 
   /// Consumes and clears the pending foreground-activation request flag raised by `.handled` URLs.
-  internal func consumeBringToFrontRequested() -> Bool {
+  package func consumeBringToFrontRequested() -> Bool {
     guard pendingBringToFront else { return false }
     pendingBringToFront = false
     return true

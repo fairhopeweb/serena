@@ -54,6 +54,7 @@ private enum InspectorRegressionPOSIX {
 
 @Suite("Wave 43A: Inspector Blocker Regression Tests")
 struct Phase43InspectorRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
   @Test("Blocker 1: pixel.diff rejects POSIX FIFO without hanging, directories, caps, and bad PNG")
   @AppActor
   func pixelDiffRejectsFIFODirectoryOversizeAndCorruptInput() async throws {

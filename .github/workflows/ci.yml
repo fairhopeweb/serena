@@ -53,17 +53,35 @@ jobs:
           bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path /tmp/serena-ci-docs-build --strict
           rm -rf /tmp/serena-ci-docs /tmp/serena-ci-docs-build
 
-      - name: Verify umbrella Serena stays free of SwiftSyntax, Macros, NIO, and ServiceLifecycle
+      - name: Verify target purity (Serena, SerenaUI, SerenaTesting)
         run: |
-          rm -rf /tmp/serena-umbrella
+          rm -rf /tmp/serena-umbrella /tmp/serena-ui-purity /tmp/serena-testing-purity
           swift build -debug-info-format none --scratch-path /tmp/serena-umbrella --target Serena
-          for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle; do
+          for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle ArgumentParser SerenaWebView; do
             if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
               exit 1
             fi
           done
           rm -rf /tmp/serena-umbrella
+
+          swift build -debug-info-format none --scratch-path /tmp/serena-ui-purity --target SerenaUI
+          for forbidden_mod in SerenaGPU SerenaRef Subprocess NIOCore; do
+            if find /tmp/serena-ui-purity -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
+              echo "ERROR: Target SerenaUI unexpectedly compiled ${forbidden_mod}"
+              exit 1
+            fi
+          done
+          rm -rf /tmp/serena-ui-purity
+
+          swift build -debug-info-format none --scratch-path /tmp/serena-testing-purity --target SerenaTesting
+          for forbidden_mod in NIOCore Subprocess ArgumentParser ServiceLifecycle; do
+            if find /tmp/serena-testing-purity -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
+              echo "ERROR: Target SerenaTesting unexpectedly compiled ${forbidden_mod}"
+              exit 1
+            fi
+          done
+          rm -rf /tmp/serena-testing-purity
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |

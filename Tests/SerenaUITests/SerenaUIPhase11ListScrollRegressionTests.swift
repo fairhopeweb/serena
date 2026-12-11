@@ -195,6 +195,8 @@ private func countNodes(_ node: NodeDescriptor) -> Int {
 
 @Suite("SerenaUI Phase 11 Wave B2a Scroll/List Regression Suite")
 struct SerenaUIPhase11ListScrollRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Value-type ScrollPosition axis-filtered targetEdge, clamped offset, & clean unmount")
   @AppActor
   func scrollPositionZeroRetainCycleAndEdgeFiltering() async {

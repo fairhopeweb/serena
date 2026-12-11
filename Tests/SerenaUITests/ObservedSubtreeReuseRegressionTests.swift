@@ -103,6 +103,8 @@ private struct ScopedFallbackRoot: View {
 
 @Suite("SerenaUI ObservedSubtree O(1) Reuse Regressions")
 struct ObservedSubtreeReuseRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(
     "Clean ObservedSubtree reuses tables, lazy semanticTree, keys, rects, and unmount lifecycle"
   )

@@ -34,6 +34,8 @@ private struct I18nReaderView: View {
 
 @Suite("SerenaI18n Localization, Plurals, Formatters & Environment")
 struct SerenaI18nTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   // MARK: - BCP-47 LocaleID, RTL, POSIX, & RFC 4647 Negotiation
 
   @Test("LocaleID parses and canonicalizes BCP-47 tags and detects RTL accurately")
@@ -270,6 +272,8 @@ struct SerenaI18nTests {
 
 @Suite("SerenaI18n Formatters & Environment")
 struct SerenaI18nFormattersAndEnvTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   // MARK: - Pure-Swift Formatters
 
   @Test("DecimalFormatter formats decimals, integers, currencies, percents, and edge cases")

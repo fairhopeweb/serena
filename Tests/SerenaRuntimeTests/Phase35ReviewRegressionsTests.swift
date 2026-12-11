@@ -11,6 +11,8 @@ import Testing
 
 @Suite("Phase 35 Review Blocker Regressions (SerenaRuntime)")
 struct Phase35RuntimeReviewRegressionsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 4: Cached follower tracks matched source mount/resize and restores on unmount")
   @AppActor
   func matchedGeometryFollowerRestoresOriginalSizeAndInvalidatesCollectCache() async throws {

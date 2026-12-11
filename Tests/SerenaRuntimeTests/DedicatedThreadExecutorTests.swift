@@ -37,6 +37,8 @@ private actor TestExecutorActor {
 
 @Suite("Phase 2 SerenaRuntime Visual, Layout & Executor Regressions")
 struct DedicatedThreadExecutorTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("opacity < 1 prevents border fill bleed and isolates container group opacity")
   func opacityBorderNoBleedAndGroupIsolation() async throws {
     let session = await AppSession.start(width: 140, height: 80, clearColor: .black)

@@ -12,6 +12,8 @@ import Testing
 
 @Suite("Phase 27 End-to-End Color Emoji Pipeline: GPU vs SerenaRef & ImageAtlas Soundness")
 struct ColorEmojiPipelineTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Inline 'Hi ' + COLR & sbix color emoji + '!' renders on GPU and SerenaRef <= 1 delta")
   @AppActor
   func inlineColorEmojiMatchesGPURefWithinOneChannel() async throws {

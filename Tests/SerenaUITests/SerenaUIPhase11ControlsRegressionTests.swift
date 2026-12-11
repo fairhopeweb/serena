@@ -154,6 +154,8 @@ private enum RegressionHelpers {
 
 @Suite("SerenaUI Phase 11 Wave B2b Review Regressions")
 struct SerenaUIPhase11ControlsRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("SecureField masks semanticTree immediately before commit & strips single-line newlines")
   @AppActor
   func secureFieldImmediateMaskingAndSingleLinePaste() async throws {

@@ -16,6 +16,8 @@ import Testing
 
 @Suite("Phase 32 — Read-Only Text Selection & Glyph-Accurate Inline Links")
 struct Phase32SelectionAndLinksTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @AppActor
   private func sendPointer(
     _ host: SerenaAppHost<some View>,

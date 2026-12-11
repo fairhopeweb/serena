@@ -11,6 +11,8 @@ import Testing
 
 @Suite("SerenaKit Phase 8 Reviewer Regression Tests")
 struct SerenaKitRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("AnchorGeometry.resolve covers all 12 placements and oversized content clamping")
   func anchorGeometryAllTwelvePlacementsAndOversized() {
     let viewport = LayoutRect(x: 0, y: 0, width: 600, height: 500)

@@ -4,6 +4,8 @@ import Testing
 
 @Suite("Phase 41 — SerenaMermaid Blocker Regression Tests")
 struct SerenaMermaidRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 6: Adversarial Gantt durations and non-finite tasks never trap or yield NaN")
   func adversarialGanttDurationsAndNonFiniteTasks() {
     let parsed = MermaidParser.parse("gantt\n  A : 1e20d\n  B : 1e308w\n")

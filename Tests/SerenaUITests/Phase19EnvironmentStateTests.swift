@@ -317,6 +317,8 @@ private struct DeepStackProbeView: View {
 
 @Suite("Phase 19 Slice 3: Scoped EnvironmentValues, @State, @FocusState & Read-Only Lowering")
 struct Phase19EnvironmentStateTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("@Environment returns scoped values in body, .onPress, .onAppear, .onDisappear, and .task")
   @AppActor
   func scopedEnvironmentInBodyCallbacksAndLifecycle() async throws {

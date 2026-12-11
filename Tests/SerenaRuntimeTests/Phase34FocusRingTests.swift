@@ -8,6 +8,8 @@ import Testing
 
 @Suite("Phase 34 — Global Outset Focus Ring Rendering & GPU/Ref Parity")
 struct Phase34FocusRingTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("GPUInstance ABI stays 128 bytes and NodeVisual sanitizes focusRing fields")
   func abiAndNodeVisualSanitization() {
     #expect(MemoryLayout<GPUInstance>.size == 128)

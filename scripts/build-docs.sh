@@ -17,8 +17,8 @@ usage() {
 Usage: scripts/build-docs.sh [options]
 
 Builds a combined multi-target static DocC documentation site for Serena
-(Serena umbrella + 16 re-exported core modules, SerenaTooling, SerenaInspector,
-and SerenaPerf) and bundles root llms.txt and llms-full.txt alongside /docs.
+(Serena umbrella + re-exported core modules, SerenaTesting, SerenaAppTooling,
+SerenaInspector, and SerenaPerf) and bundles root llms.txt and llms-full.txt alongside /docs.
 
 Options:
   --out-dir <dir>             Output site directory (default: .serena-docs-site)
@@ -136,9 +136,9 @@ else
 fi
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-  echo "Extracting symbol graphs for Serena, SerenaInspector, SerenaTooling, and SerenaPerf..."
+  echo "Extracting symbol graphs for Serena, SerenaTesting, SerenaAppTooling, SerenaInspector, and SerenaPerf..."
   rm -f "${RAW_SG_DIR}"/*.symbols.json
-  for target in Serena SerenaInspector SerenaTooling SerenaPerf; do
+  for target in Serena SerenaTesting SerenaAppTooling SerenaInspector SerenaPerf; do
     echo "  -> swift build --target ${target}"
     swift build \
       --package-path "${REPO_ROOT}" \
@@ -196,7 +196,10 @@ build_module_archive() {
 }
 
 build_module_archive SerenaInspector
-build_module_archive SerenaTooling "${ARCHIVES_DIR}/SerenaInspector.doccarchive"
+build_module_archive SerenaTesting
+build_module_archive SerenaAppTooling \
+  "${ARCHIVES_DIR}/SerenaTesting.doccarchive" \
+  "${ARCHIVES_DIR}/SerenaInspector.doccarchive"
 build_module_archive SerenaPerf
 
 copy_module_graphs Serena
@@ -207,7 +210,8 @@ SERENA_CMD=(
   --fallback-bundle-identifier dev.serena.Serena
   --additional-symbol-graph-dir "${MOD_SG_ROOT}/Serena"
   --dependency "${ARCHIVES_DIR}/SerenaInspector.doccarchive"
-  --dependency "${ARCHIVES_DIR}/SerenaTooling.doccarchive"
+  --dependency "${ARCHIVES_DIR}/SerenaTesting.doccarchive"
+  --dependency "${ARCHIVES_DIR}/SerenaAppTooling.doccarchive"
   --dependency "${ARCHIVES_DIR}/SerenaPerf.doccarchive"
   --enable-experimental-external-link-support
   --no-transform-for-static-hosting
@@ -223,7 +227,8 @@ echo "Building DocC archive for Serena (catalog: Sources/Serena/Serena.docc, str
 echo "Merging combined documentation archive..."
 "${DOCC}" merge \
   "${ARCHIVES_DIR}/Serena.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaTooling.doccarchive" \
+  "${ARCHIVES_DIR}/SerenaTesting.doccarchive" \
+  "${ARCHIVES_DIR}/SerenaAppTooling.doccarchive" \
   "${ARCHIVES_DIR}/SerenaInspector.doccarchive" \
   "${ARCHIVES_DIR}/SerenaPerf.doccarchive" \
   --synthesized-landing-page-name Serena \

@@ -126,6 +126,7 @@ public enum SerenaBenchmarks {
     samples: Int = 7,
     warmup: Int = 2
   ) async -> BenchmarkResult {
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
     let outcome = await runMillionRowListAudit(samples: samples, warmup: warmup)
     return outcome.result
   }
@@ -137,6 +138,7 @@ public enum SerenaBenchmarks {
     samples: Int = 15,
     warmup: Int = 2
   ) async -> BenchmarkResult {
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
     let outcome = await Self.runMillionRowVariableListAudit(samples: samples, warmup: warmup)
     return outcome.result
   }

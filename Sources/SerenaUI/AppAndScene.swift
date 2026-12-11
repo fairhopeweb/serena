@@ -25,12 +25,6 @@ public protocol App: SendableMetatype {
 extension App {
   /// Default `nil` metadata delegating startup discovery to `AppMetadata.resolveDefault()`.
   public var metadata: AppMetadata? { nil }
-
-  /// Synchronous OS Thread-0 entry point launching this application's declared scenes.
-  public nonisolated static func main() throws {
-    let makeApp: @AppActor () -> Self = { Self() }
-    try DesktopAppLauncher.launch(makeApp: makeApp)
-  }
 }
 
 /// Declarative application scene protocol evaluated on `@AppActor`.

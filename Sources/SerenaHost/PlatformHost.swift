@@ -4,7 +4,6 @@ public import SerenaLayout
 import Synchronization
 
 #if os(macOS)
-  @_exported public import SerenaMacShell
   @_exported public import SerenaMacWindow
 #endif
 

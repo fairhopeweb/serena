@@ -105,6 +105,8 @@ private struct Phase32DynamicVTFView: View {
 
 @Suite("Phase 32 — SwiftUI Layout Protocol, Baselines, ZStack, FixedSize, Priority, & Modifiers")
 struct Phase32LayoutParityTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("ABI & size invariants: GPUInstance == 128B, EnvironmentValues == 8B, Dependency <= 32B")
   func abiAndSizeInvariants() {
     #expect(MemoryLayout<GPUInstance>.size == 128)

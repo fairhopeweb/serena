@@ -7,6 +7,7 @@ import SerenaRuntime
 import Synchronization
 import Testing
 
+@testable import SerenaDesktop
 @testable import SerenaUI
 
 #if canImport(FoundationEssentials)
@@ -135,6 +136,8 @@ private final class Phase39AutosaveMockHost: LiveWindowHost, Sendable {
 
 @Suite("Phase 39 Declarative Desktop Shell Modifiers & Environment (SerenaUI)")
 struct Phase39DesktopShellUITests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(
     "Memory layout invariants hold: EnvironmentValues == 8B, Dependency <= 32B, GPUInstance == 128B"
   )

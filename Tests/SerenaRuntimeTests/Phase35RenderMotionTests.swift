@@ -11,6 +11,8 @@ import Testing
 
 @Suite("Phase 35 RenderPipeline Visual Motion & GPU/Ref Parity")
 struct Phase35RenderMotionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func verifyRefParity(
     pipeline: RenderPipeline,
     width: Int,

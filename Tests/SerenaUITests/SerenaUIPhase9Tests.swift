@@ -203,6 +203,8 @@ private enum Phase9TestHelpers {
 
 @Suite("SerenaUI Phase 9 Rich Text, Image, ClipFade, Pointer Selection & ThemeScope")
 struct SerenaUIPhase9Tests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Rich Text(styledRuns:) & Text + Text lower into single NodeDescriptor and render on GPU")
   @AppActor
   func richTextSpansAndConcatenationGPU() async throws {

@@ -62,6 +62,8 @@ private struct CustomAcmeSymbolPack: SymbolPack {
 
 @Suite("Phase 29: Vector Symbol Engine, Optical Weights, Rendering Modes, & HiDPI Cache")
 struct Phase29VectorSymbolsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   internal static func findNode(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
     for child in root.children {

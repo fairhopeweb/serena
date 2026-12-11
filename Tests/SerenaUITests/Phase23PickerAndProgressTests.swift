@@ -197,6 +197,8 @@ private enum P23BHelpers {
 
 @Suite("Phase 23A Declarative Picker, ProgressView, & Environment Layout Invariants")
 struct Phase23PickerAndProgressTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Declarative Picker + .tag(_:) supports ForEach, optional tags, & all 6 styles")
   @AppActor
   func declarativePickerTagsAndBuiltInStyles() async throws {

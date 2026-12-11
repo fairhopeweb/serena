@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 6 SerenaRuntime Surface Edge & Regression Tests")
 struct SerenaRuntimeSurfaceEdgeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("60 in-place glyph page updates and page shrinks keep glyphPageCount strictly bounded")
   func inPlaceGlyphPageUpdatesAndShrinkKeepPageCountBounded() async throws {
     let pipeline = await RenderPipeline(width: 64, height: 64, clearColor: .black)

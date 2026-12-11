@@ -173,6 +173,8 @@ private let languageSamples: [CodeLanguage: String] = [
 
 @Suite("Wave 40B — 55-Language Incremental Highlighter")
 struct Phase40SyntaxHighlighterTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("All 56 CodeLanguage cases tokenize cleanly and losslessly with alias/extension resolution")
   func allFiftySixLanguagesLossless() {
     #expect(CodeLanguage.allCases.count == 56)
@@ -279,6 +281,8 @@ struct Phase40SyntaxHighlighterTests {
 
 @Suite("Wave 40B — Rich Developer & Form Widgets")
 struct Phase40RichWidgetsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("CalendarDate leap-year, weekday, and month arithmetic match proleptic Gregorian rules")
   func calendarDateMath() throws {
     #expect(MemoryLayout<GPUInstance>.size == 128)

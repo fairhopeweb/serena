@@ -7,6 +7,8 @@ import Testing
 
 @Suite("StylePatch Copy-on-Write Storage")
 struct StylePatchCoWTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("StylePatch and Optional<StylePatch> occupy a single pointer word")
   func singlePointerSizeLayout() {
     #expect(MemoryLayout<StylePatch>.size == MemoryLayout<AnyObject>.size)

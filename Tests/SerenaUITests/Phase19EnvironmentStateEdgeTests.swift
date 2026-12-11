@@ -182,6 +182,8 @@ private struct NestedLiveEnvironmentRootView: View {
 
 @Suite("Phase 19 Slice 3 Reviewer Regression Tests")
 struct Phase19EnvironmentStateEdgeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("ObservedSubtree respects overlayPatch .id(...) for direct and @State composite bodies")
   @AppActor
   func observedSubtreeRespectsOverlayIDAndResetsState() async throws {

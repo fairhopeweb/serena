@@ -7,6 +7,7 @@ import SerenaRuntime
 import Synchronization
 import Testing
 
+@testable import SerenaDesktop
 @testable import SerenaUI
 
 #if canImport(FoundationEssentials)
@@ -120,6 +121,8 @@ private struct Phase47RaiseTestApp: App {
 
 @Suite("Phase 47 — .onOpenURL Routing, OpenURLAction.Result, @Environment(\\.revealFile), & ABI")
 struct Phase47OpenURLRoutingTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("ABI size invariants hold after adding OpenURLAction.Result and revealFile")
   func abiSizeInvariants() {
     #expect(MemoryLayout<EnvironmentValues>.size == 8)

@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 24 Wave A: TabView, Structural Containers, Menu, & Table")
 struct Phase24ContainersAndTableTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("TabView renders tabs with badges, switches via click & keyboard skipping disabled tabs")
   @AppActor
   func tabViewBadgesClickAndKeyboard() async throws {

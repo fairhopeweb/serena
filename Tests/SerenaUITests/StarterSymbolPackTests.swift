@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 30: Curated Lucide 1.89.0 Starter Symbol Pack & 100% Rasterization Gate")
 struct StarterSymbolPackTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func countInkPixels(_ fb: RGBA8Framebuffer) -> Int {
     var count = 0
     for y in 0..<fb.height {

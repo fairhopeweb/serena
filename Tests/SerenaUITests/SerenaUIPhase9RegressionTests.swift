@@ -175,6 +175,8 @@ private enum Phase9RegHelpers {
 
 @Suite("SerenaUI Phase 9 Review Regressions")
 struct SerenaUIPhase9RegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Scrolled ScrollView TextField click, Shift+click, and live mid-drag scroll stay accurate")
   @AppActor
   func scrolledTextFieldSelectionAndLiveDrag() async throws {

@@ -26,7 +26,7 @@ extension SerenaAppHost {
   }
 
   /// Attaches an OS Thread-0 `NativeSurfaceReconciler` and optional parent window handle for live
-  /// desktop loops (`DesktopWindowLoop` / `LiveWindowSession`).
+  /// desktop loops (`DesktopWindowLoop`).
   package func attachNativeSurfaceReconciler(
     _ reconciler: NativeSurfaceReconciler?,
     parentWindow: NativeSurfaceHandle?

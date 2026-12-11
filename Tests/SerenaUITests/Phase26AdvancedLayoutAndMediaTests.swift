@@ -20,6 +20,8 @@ private enum Phase26SampleError: Error, Sendable, Equatable {
 
 @Suite("Phase 26A — Grid, ViewThatFits, Custom Layout, TimelineView, & AsyncImage")
 struct Phase26AdvancedLayoutAndMediaTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   // MARK: - Grid & GridRow
 
   @Test("Grid aligns columns across rows, spans .gridCellColumns, full-width Divider, and guides")

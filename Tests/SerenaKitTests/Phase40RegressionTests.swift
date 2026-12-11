@@ -5,6 +5,8 @@ import Testing
 
 @Suite("Wave 40B — Reviewer Blocker Regressions")
 struct Phase40ReviewerRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private func assertValidUTF8Lossless(_ line: String, language: CodeLanguage) {
     let bytes = Array(line.utf8)
     let tokens = CodeTokenizer.tokenize(line, language: language)

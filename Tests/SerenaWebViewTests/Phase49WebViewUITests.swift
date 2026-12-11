@@ -7,6 +7,7 @@ import SerenaRender
 import SerenaRuntime
 import Testing
 
+@testable import SerenaDesktop
 @testable import SerenaUI
 @testable import SerenaWebView
 
@@ -18,6 +19,7 @@ import Testing
 
 @Suite("Phase 49B — Declarative WebView, Clipping & Overlay Occlusion")
 struct Phase49WebViewUITests {
+  init() { ensureTestGPUBackendRegistered() }
   @Test(
     "Sheet overlay occlusion captures one-shot async snapshot behind .sheet and restores on dismiss"
   )

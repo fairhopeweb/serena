@@ -97,6 +97,8 @@ private struct GridAndScrollView: View {
 
 @Suite("SerenaUI Phase 3 Controls, Provenance & StylePatch")
 struct SerenaUIControlsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("TextField wires Tab/click focus, typing, backspace, undo/redo, and IME to TextEdit")
   @AppActor
   func textFieldInteractiveEditing() async throws {

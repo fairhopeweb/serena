@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 37 Expressive Effects, Physical Glass & AnimatedSymbolView UI")
 struct Phase37ExpressiveEffectsUITests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("ABI & Environment size invariants remain strictly preserved")
   func sizeInvariants() {
     #expect(MemoryLayout<EnvironmentValues>.size == 8)

@@ -1,5 +1,6 @@
 import Observation
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaMotion
@@ -152,6 +153,8 @@ private struct Blocker8LiveKeyframeApp: App {
 
 @Suite("Phase 35 Review Blocker Regressions (SerenaUI)")
 struct Phase35UIReviewRegressionsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 4 UI: Follower inside ObservedSubtree tracks source and restores on unmount")
   @AppActor
   func observedSubtreeMatchedGeometryFollowerLifecycle() async throws {

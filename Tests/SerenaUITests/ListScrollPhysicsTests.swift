@@ -65,6 +65,8 @@ private struct PhysicsListView: View {
 
 @Suite("SerenaUI Unified 120 Hz List Scroll Physics")
 struct ListScrollPhysicsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("List overscrolls at top with shifted rows, zero commits, and bounces back to 0")
   @AppActor
   func listTopOverscrollAndBounceBack() async throws {

@@ -7,6 +7,8 @@ import Testing
 
 @Suite("Phase 32 — AppSession Real Baselines, CustomLayoutSolver, & Selection Highlights")
 struct Phase32RuntimeBaselinesAndCustomTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("AppSession measures real text baselines for Flex AlignItems.firstBaseline & .lastBaseline")
   @AppActor
   func appSessionRealTextBaselines() async throws {

@@ -1,7 +1,7 @@
 internal import ArgumentParser
 private import Logging
+internal import SerenaCLIKit
 private import SerenaCore
-internal import SerenaTooling
 
 /// Top-level `serena` developer CLI built on `ArgumentParser` with `package` as the default
 /// subcommand, global `--log-level`, and stderr-only structured `swift-log` bootstrap.

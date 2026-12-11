@@ -267,6 +267,8 @@ private struct DestToolbarHostView: View {
 
 @Suite("Phase 24B Chrome (.inspector, .contextMenu, .help, .searchable, .toolbar)")
 struct Phase24ChromeAndToolbarTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Inspector toggles side pane preserving state, honors fixed/adaptive widths and dismiss()")
   @AppActor
   func inspectorToggleWidthsAndDismiss() async throws {

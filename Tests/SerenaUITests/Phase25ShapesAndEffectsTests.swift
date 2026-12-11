@@ -174,6 +174,8 @@ private struct Phase25ShapesEffectsScene: View {
 
 @Suite("Phase 25 Gradients, Shapes, Path, Canvas, Transforms, Masks, & Materials")
 struct Phase25ShapesAndEffectsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Angle arithmetic, conversions, Comparable, and non-finite sanitization")
   func angleArithmeticAndSanitization() {
     let right = Angle.degrees(90)

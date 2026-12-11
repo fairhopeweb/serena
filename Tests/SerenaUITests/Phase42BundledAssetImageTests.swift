@@ -41,6 +41,8 @@ private struct Phase42BundledImagesView: View {
 
 @Suite("Phase 42B — Bundled Image Assets: Image(filePath:), Image(named:in:), & BundleLocator")
 struct Phase42BundledAssetImageTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func makeTempDir(_ label: String) throws -> String {
     let name = "serena-p42b-\(label)-\(UInt64.random(in: 1...UInt64.max))"
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)

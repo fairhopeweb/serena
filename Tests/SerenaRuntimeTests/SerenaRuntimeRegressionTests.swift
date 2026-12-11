@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 2 SerenaRuntime Regression Suite")
 struct SerenaRuntimeRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Steady-state frames skip redraw (skippedRedraw == true, damageRectCount == 0)")
   func steadyStateFramesSkipRedraw() async throws {
     let session = await AppSession.start(width: 160, height: 100, clearColor: .black)

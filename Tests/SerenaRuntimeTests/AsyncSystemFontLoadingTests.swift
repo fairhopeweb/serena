@@ -16,6 +16,8 @@ import Testing
 
 @Suite("Phase 28: Non-Blocking @concurrent System Font Loading & Runtime Cache Invalidation")
 struct AsyncSystemFontLoadingTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(
     ".asyncNonBlocking avoids @AppActor I/O, deduplicates, loads off-actor, and matches GPU/Ref"
   )

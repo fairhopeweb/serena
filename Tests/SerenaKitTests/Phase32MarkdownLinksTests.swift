@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 32 — MarkdownView Glyph-Accurate Inline Links")
 struct Phase32MarkdownLinksTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @AppActor
   private func click(
     _ host: SerenaAppHost<some View>,

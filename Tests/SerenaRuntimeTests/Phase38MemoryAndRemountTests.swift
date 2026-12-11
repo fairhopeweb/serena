@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 38A: Hot/Cold Struct Budgets, SharedGlyphInstances, RSS, & CommitKind")
 struct Phase38MemoryAndRemountTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("NodeVisual <= 80 B, NodeDescriptor <= 240 B, GPUInstance == 128 B")
   func structMemoryLayoutBudgets() {
     #expect(MemoryLayout<NodeVisual>.size <= 80)

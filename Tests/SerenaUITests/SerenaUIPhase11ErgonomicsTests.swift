@@ -276,6 +276,8 @@ private struct LifecycleHostView: View {
 
 @Suite("SerenaUI Phase 11 Wave B1 Ergonomics (Binding, Environment, FocusState, Lifecycle)")
 struct SerenaUIPhase11ErgonomicsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Binding get/set, constant, nested dynamicMemberLookup, and @Bindable with @Observable")
   @AppActor
   func bindingAndBindableProjection() async throws {

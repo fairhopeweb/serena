@@ -122,6 +122,8 @@ private struct CustomTrackedHarnessView: View {
 
 @Suite("Phase 49B — NativeSurfaceView, Clipping & Reconciler")
 struct Phase49NativeSurfaceUITests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(
     "ABI budgets: EnvironmentValues == 8 B, EnvironmentDependency <= 32 B, GPUInstance == 128 B"
   )
@@ -269,6 +271,7 @@ struct Phase49NativeSurfaceUITests {
     let commitATask = Task { @AppActor in
       _ = await host.commit(at: 0.1)
     }
+    defer { driver.resumeAllPendingAsNil() }
     try await driver.waitForRequestCount(1)
 
     // While capture A is suspended, un-occlude (epoch 2) and re-occlude (epoch 3 -> capture B).
@@ -310,9 +313,14 @@ struct Phase49NativeSurfaceUITests {
 
 private final class ControlledAsyncSnapshotDriver: NativeSurfaceDriver {
   private struct Entry: @unchecked Sendable {
-    var continuation: CheckedContinuation<NativeSurfaceSnapshot?, Never>
+    var continuation: CheckedContinuation<NativeSurfaceSnapshot?, Never>?
     var width: Int
     var height: Int
+  }
+
+  private struct TimeoutError: Error, CustomStringConvertible {
+    let expected: Int
+    var description: String { "Timed out waiting for \(expected) async snapshot requests" }
   }
 
   private struct State: Sendable {
@@ -356,20 +364,23 @@ private final class ControlledAsyncSnapshotDriver: NativeSurfaceDriver {
   func destroySurface(_: EmbeddedSurfaceHandle) {}
 
   func waitForRequestCount(_ expected: Int) async throws {
-    for _ in 0..<200 {
+    for _ in 0..<2_000 {
       if state.withLock({ $0.requests.count >= expected }) { return }
       try await Task.sleep(for: .milliseconds(5))
     }
-    Issue.record("Timed out waiting for \(expected) async snapshot requests")
+    throw TimeoutError(expected: expected)
   }
 
   func resolveRequest(at index: Int, fill: SIMD4<UInt8>) {
-    let entry: Entry? = state.withLock { current in
+    let resolved: (CheckedContinuation<NativeSurfaceSnapshot?, Never>, Int, Int)? = state.withLock {
+      current in
       guard index >= 0 && index < current.requests.count else { return nil }
-      return current.requests[index]
+      guard let cont = current.requests[index].continuation else { return nil }
+      current.requests[index].continuation = nil
+      return (cont, current.requests[index].width, current.requests[index].height)
     }
-    guard let entry else { return }
-    var bytes = [UInt8](repeating: 0, count: entry.width * entry.height * 4)
+    guard let (continuation, width, height) = resolved else { return }
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
     var i = 0
     while i < bytes.count {
       bytes[i] = fill.x
@@ -378,9 +389,25 @@ private final class ControlledAsyncSnapshotDriver: NativeSurfaceDriver {
       bytes[i + 3] = fill.w
       i += 4
     }
-    entry.continuation.resume(
-      returning: NativeSurfaceSnapshot(width: entry.width, height: entry.height, rgba: bytes)
+    continuation.resume(
+      returning: NativeSurfaceSnapshot(width: width, height: height, rgba: bytes)
     )
+  }
+
+  func resumeAllPendingAsNil() {
+    let pending: [CheckedContinuation<NativeSurfaceSnapshot?, Never>] = state.withLock { current in
+      var drained: [CheckedContinuation<NativeSurfaceSnapshot?, Never>] = []
+      for idx in current.requests.indices {
+        if let cont = current.requests[idx].continuation {
+          current.requests[idx].continuation = nil
+          drained.append(cont)
+        }
+      }
+      return drained
+    }
+    for continuation in pending {
+      continuation.resume(returning: nil)
+    }
   }
 }
 

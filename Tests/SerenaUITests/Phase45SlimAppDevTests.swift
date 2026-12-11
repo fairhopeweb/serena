@@ -1,5 +1,6 @@
 import SerenaA11y
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaLayout
 import SerenaRuntime
@@ -29,6 +30,8 @@ private struct Phase45SlimPreviewApp: App {
 
 @Suite("Wave 45A: Slim App Dev-Mode Overrides", .serialized)
 struct Phase45SlimAppDevTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("SlimAppDevOverrides resolves SERENA_DEV_* env variables via SerenaConfiguration")
   func resolvesEnvironmentOverrides() {
     let resolved = SerenaConfiguration.withValues([

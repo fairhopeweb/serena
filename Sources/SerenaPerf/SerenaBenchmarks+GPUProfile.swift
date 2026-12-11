@@ -114,6 +114,7 @@ extension SerenaBenchmarks {
     frames: Int,
     warmup: Int
   ) async -> GPUProfileWorkloadReport {
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
     let model = GPUProfileStudioModel()
     let host = await SerenaAppHost.start(
       root: GPUProfileStudioView(model: model),
@@ -257,6 +258,7 @@ extension SerenaBenchmarks {
       )
     }
 
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
     let host = await SerenaAppHost.start(
       root: GPUProfileVariableListView(controller: controller),
       width: 800,

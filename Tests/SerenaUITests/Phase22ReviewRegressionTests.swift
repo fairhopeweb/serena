@@ -94,6 +94,8 @@ private func sendTap(
 
 @Suite("Phase 22 Wave 22B Review Blocker Regressions")
 struct Phase22ReviewRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 1: Inner text-environment modifiers win across composites & EnvironmentScope")
   @AppActor
   func innerWinsTextEnvironmentScoping() async throws {

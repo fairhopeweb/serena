@@ -1,28 +1,50 @@
-import ArgumentParser
 import Serena
+import SerenaAppTooling
 import SerenaInspector
-import SerenaTooling
 
-struct StudioOptions: ParsableArguments, Sendable {
-  @Flag(
-    name: .customLong("live-git"),
-    help: "Probe live local Git repository state and the SwiftNIO loopback health service."
-  )
+struct StudioOptions: ToolingExtraOptions, Sendable {
   var enableLiveServices = false
-
-  @Option(
-    name: .customLong("repo"),
-    help: ArgumentHelp(
-      "Git repository path probed in live mode (enables live services; default: .).",
-      valueName: "path"
-    )
-  )
   var repoPath: String?
 
-  mutating func validate() throws {
-    if let repoPath, repoPath.isEmpty {
-      throw ValidationError("--repo value must not be empty.")
+  static let helpLines: [String] = [
+    "  --live-git                 Probe live local Git repo and SwiftNIO loopback health service.",
+    "  --repo <path>              Git repository path probed in live mode (default: .).",
+  ]
+
+  static func parse(
+    extraArguments: [String]
+  ) throws(CLIArgsError) -> ToolingExtraParseResult<Self> {
+    var options = Self()
+    var index = 0
+    while index < extraArguments.count {
+      let token = extraArguments[index]
+      if token == "--live-git" {
+        options.enableLiveServices = true
+        index += 1
+      } else if token == "--repo" {
+        guard index + 1 < extraArguments.count else {
+          throw .missingValue(flag: "--repo")
+        }
+        let value = extraArguments[index + 1]
+        guard !value.isEmpty else {
+          throw .invalidArgument("--repo value must not be empty.")
+        }
+        options.repoPath = value
+        index += 2
+      } else if token.hasPrefix("--repo=") {
+        let value = String(token.dropFirst("--repo=".count))
+        guard !value.isEmpty else {
+          throw .invalidArgument("--repo value must not be empty.")
+        }
+        options.repoPath = value
+        index += 1
+      } else if token.hasPrefix("-") {
+        throw .unknownFlag(token)
+      } else {
+        throw .unexpectedPositionalArgument(token)
+      }
     }
+    return .parsed(options)
   }
 }
 

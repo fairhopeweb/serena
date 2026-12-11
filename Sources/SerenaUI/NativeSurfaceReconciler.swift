@@ -2,8 +2,8 @@ package import SerenaCore
 package import SerenaHost
 private import Synchronization
 
-/// `Mutex`-protected OS Thread-0 reconciler shared between `DesktopWindowLoop` and
-/// `LiveWindowSession`.
+/// `Mutex`-protected OS Thread-0 reconciler driving embedded native surfaces in
+/// `DesktopWindowLoop`.
 ///
 /// Tracks active `(driver, handle)` bindings keyed by `NativeSurfaceID`, applies
 /// `[NativeSurfacePlacement]` diffs in `O(surfaces)` strictly when changed, drains optional

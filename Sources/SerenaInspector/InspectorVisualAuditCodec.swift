@@ -200,35 +200,25 @@ internal enum InspectorVisualAuditCodec {
     guard let first = frames.first, first.width > 0 && first.height > 0 else {
       throw JSONRPCError.makeInternalError("Cannot compose contact strip from empty framebuffer")
     }
-    let fw = first.width
-    let fh = first.height
-    for (index, frame) in frames.enumerated() where frame.width != fw || frame.height != fh {
-      throw JSONRPCError.makeInternalError(
-        "Strip frame \(index) dimensions \(frame.width)x\(frame.height) differ from \(fw)x\(fh)"
-      )
-    }
     let sep = max(separatorWidth, 0)
-    let (totalW, _) = try Self.validateStripDimensions(
-      frameWidth: fw,
-      frameHeight: fh,
+    _ = try Self.validateStripDimensions(
+      frameWidth: first.width,
+      frameHeight: first.height,
       frameCount: frames.count,
       separatorWidth: sep
     )
-    var sheet = RGBA8Framebuffer(width: totalW, height: fh, clear: Self.stripSeparatorColor)
-    let rowBytes = fw * 4
-    let dstStride = totalW * 4
-    for (index, frame) in frames.enumerated() {
-      let dstX = index * (fw + sep)
-      for y in 0..<fh {
-        let srcStart = y * rowBytes
-        let dstStart = y * dstStride + dstX * 4
-        sheet.bytes.replaceSubrange(
-          dstStart..<(dstStart + rowBytes),
-          with: frame.bytes[srcStart..<(srcStart + rowBytes)]
-        )
-      }
+    do {
+      return try ContactStripComposer.compose(
+        frames,
+        columns: frames.count,
+        separatorWidth: sep,
+        includeOuterBorder: false,
+        separatorColor: Self.stripSeparatorColor,
+        backgroundColor: Self.stripSeparatorColor
+      )
+    } catch {
+      throw JSONRPCError.makeInternalError(error.description)
     }
-    return sheet
   }
 
   static func auditSemanticTree(

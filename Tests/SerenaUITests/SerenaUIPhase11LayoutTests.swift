@@ -162,6 +162,8 @@ private struct UnqualifiedFocusView: View {
 
 @Suite("SerenaUI Phase 11 Wave B1 Layout Composition, Geometry & Metal GPU Layering")
 struct SerenaUIPhase11LayoutTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Group preserves flat lowering with zero extra layout box and forwards modifiers")
   @AppActor
   func groupFlatLoweringAndModifierPropagation() async throws {

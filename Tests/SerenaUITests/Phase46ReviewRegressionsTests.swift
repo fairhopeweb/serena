@@ -54,6 +54,8 @@ private struct DirectMutationAndControlsView: View {
 
 @Suite("Phase 46 — Independent Review Blocker Regressions")
 struct Phase46ReviewRegressionsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func makeTempDir(tag: String) throws -> String {
     let suffix = UInt64.random(in: 100_000...999_999)
     let base = FileManager.default.temporaryDirectory.path

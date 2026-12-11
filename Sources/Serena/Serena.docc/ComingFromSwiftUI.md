@@ -9,7 +9,7 @@ Serena separates OS window event pumping, application state evaluation, and 120 
 | Concern | SwiftUI | Serena |
 | --- | --- | --- |
 | View models and UI state | `@MainActor @Observable` | ``AppActor`` (`@AppActor @Observable`; ``UIActor`` is an alias) |
-| OS window and input events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (``SDL3WindowHost`` / ``/SerenaTooling/LiveWindowSession``) |
+| OS window and input events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (``SDL3WindowHost`` / `DesktopWindowLoop`) |
 | Animations and GPU submission | Main thread / Core Animation | Dedicated OS thread ``RenderActor`` (``DedicatedThreadExecutor``) |
 | Cross-actor commit transfer | Implicit main-thread sync | Linear ownership via `consuming` ``SceneCommit`` (`~Copyable`) |
 | Background I/O and decoding | `Task.detached` / GCD | `@concurrent` async functions and `ServiceLifecycle` `ServiceGroup` |
@@ -74,7 +74,7 @@ High-frequency telemetry, audio meters, and scrubbers should not trigger ``AppAc
 
 Two defaults differ intentionally from Apple-platform SwiftUI so tests and CI remain deterministic and free of hidden network calls:
 
-- **``FontResolutionPolicy``**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTooling/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in ``SystemFontCatalog`` with `@concurrent` background loading). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
+- **``FontResolutionPolicy``**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTesting/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in ``SystemFontCatalog`` with `@concurrent` background loading). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
 - **``AsyncImageLoader``**: `AsyncImageLoader.default` supports `file://` URLs and `data:` URIs only. Loading `http://` or `https://` throws ``AsyncImageError`` (`.unsupportedURLScheme`) until you inject a custom loader via `.environment(\.asyncImageLoader, ...)`:
 
 ```swift
@@ -86,16 +86,16 @@ ContentView()
 
 ## Choosing App vs. ToolingApp
 
-| Capability | ``App`` (`Serena` only, `serena init --slim`) | ``/SerenaTooling/ToolingApp`` (`Serena` + `SerenaTooling`) |
+| Capability | ``App`` (`Serena` only, `serena init --slim`) | ``/SerenaAppTooling/ToolingApp`` (`Serena` + `SerenaAppTooling`) |
 | --- | --- | --- |
-| Executable dependencies | Slim `Serena` umbrella only | `Serena` plus `SerenaTooling` (`SwiftNIO`, `ArgumentParser`, `Subprocess`) |
+| Executable dependencies | Slim `Serena` umbrella only | `Serena` plus `SerenaAppTooling` (`SerenaInspector`, `ServiceLifecycle`) |
 | Live GPU desktop window | Yes | Yes |
 | Lightweight dev overrides | Yes via ``SlimAppDevOverrides`` (`SERENA_DEV_TITLE`/`--title`, `SERENA_DEV_THEME`/`--theme`, `SERENA_DEV_SIZE`/`--size`) | Yes (full `CLIArgs`) |
-| Built-in `--snap`, `--tree`, `--script`, `--strip` | No (use ``/SerenaTooling/HeadlessSession`` in `Tests/`) | Yes |
+| Built-in `--snap`, `--tree`, `--script`, `--strip` | No (use ``/SerenaTesting/HeadlessSession`` in `Tests/`) | Yes |
 | `serena dev` hot tokens and inspector socket | No | Yes |
 | `NamedScene`, `--scene`, and `--list-scenes` | No | Yes |
 
-Use ``/SerenaTooling/ToolingApp`` during development and autonomous agent verification, or choose `--slim` ``App`` when minimizing the shipping executable dependency graph while keeping ``/SerenaTooling/HeadlessSession`` in your test target.
+Use ``/SerenaAppTooling/ToolingApp`` during development and autonomous agent verification, or choose `--slim` ``App`` when minimizing the shipping executable dependency graph while keeping ``/SerenaTesting/HeadlessSession`` in your test target.
 
 ## See also
 

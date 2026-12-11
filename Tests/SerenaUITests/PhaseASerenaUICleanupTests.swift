@@ -227,6 +227,8 @@ private struct CustomReflectableRootView: View {
 
 @Suite("State Binding Cache, ProgressView Render Loops, & Environment Isolation")
 struct PhaseASerenaUICleanupTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Stateless composite views bypass Mirror after first-commit classification")
   @AppActor
   func statelessCompositeViewsBypassMirrorAfterFirstCommit() async throws {

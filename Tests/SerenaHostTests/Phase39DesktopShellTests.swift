@@ -57,71 +57,6 @@ struct Phase39DesktopShellTests {
     #expect(saveSpecs[0].allAllowedExtensions == ["json"])
   }
 
-  @Test("LinuxFileDialogDriver builds shell-injection-safe zenity/kdialog argv & parses stdout")
-  func linuxFileDialogArgBuilders() {
-    let hostileTitle = "Open; rm -rf / $(whoami) `id`\n\r"
-    let spec = OpenDialogSpec(
-      title: hostileTitle,
-      defaultDirectory: "/tmp/dir with spaces",
-      filters: [FileDialogFilter(name: "Docs", extensions: ["txt", "md"])],
-      canChooseFiles: true,
-      canChooseDirectories: false,
-      allowsMultipleSelection: true
-    )
-
-    let zenityArgs = LinuxFileDialogDriver.buildZenityOpenArguments(spec)
-    #expect(zenityArgs.contains("--file-selection"))
-    #expect(zenityArgs.contains("--multiple"))
-    #expect(zenityArgs.contains("--separator=\(LinuxFileDialogDriver.zenityPathSeparator)"))
-    #expect(zenityArgs.contains("--filename=/tmp/dir with spaces/"))
-    #expect(zenityArgs.contains("--file-filter=Docs | *.txt *.md"))
-    // Hostile payload stays confined inside a single argv option without control chars.
-    let titleArg = zenityArgs.first { $0.hasPrefix("--title=") }
-    #expect(titleArg == "--title=Open; rm -rf / $(whoami) `id`")
-
-    let kdialogOpen = LinuxFileDialogDriver.buildKDialogOpenArguments(spec)
-    #expect(kdialogOpen.contains("--getopenfilename"))
-    #expect(kdialogOpen.contains("--multiple"))
-    #expect(kdialogOpen.contains("--separate-output"))
-    #expect(kdialogOpen.contains("--"))
-    if let dashIdx = kdialogOpen.firstIndex(of: "--") {
-      #expect(kdialogOpen[dashIdx + 1] == "/tmp/dir with spaces")
-    }
-
-    let folderSpec = OpenDialogSpec.folder(title: "Folder", defaultDirectory: "/var/tmp")
-    #expect(LinuxFileDialogDriver.buildZenityOpenArguments(folderSpec).contains("--directory"))
-    #expect(
-      LinuxFileDialogDriver.buildKDialogOpenArguments(folderSpec).contains("--getexistingdirectory")
-    )
-
-    let saveSpec = SaveDialogSpec(
-      title: "Save",
-      defaultDirectory: "/tmp/out",
-      defaultFilename: "data.json",
-      filters: [FileDialogFilter(name: "JSON", extensions: ["json"])]
-    )
-    let zenitySave = LinuxFileDialogDriver.buildZenitySaveArguments(saveSpec)
-    #expect(zenitySave.contains("--save"))
-    #expect(zenitySave.contains("--confirm-overwrite"))
-    #expect(zenitySave.contains("--filename=/tmp/out/data.json"))
-
-    // Traversal filename with slashes is rejected from defaultFilename composition.
-    let badSave = SaveDialogSpec(defaultDirectory: "/tmp", defaultFilename: "../../etc/passwd")
-    let badZenity = LinuxFileDialogDriver.buildZenitySaveArguments(badSave)
-    #expect(badZenity.contains("--filename=/tmp/"))
-
-    let sep = LinuxFileDialogDriver.zenityPathSeparator
-    let parsed = LinuxFileDialogDriver.parseSelectedPaths(
-      "/tmp/a b.txt\(sep)/tmp/c;d.md\n", separator: sep
-    )
-    #expect(parsed == ["/tmp/a b.txt", "/tmp/c;d.md"])
-
-    let winFilter = Win32FileDialogDriver.buildWin32FilterUTF16([
-      FileDialogFilter(name: "Text", extensions: ["txt", "md"])
-    ])
-    #expect(winFilter.suffix(2) == [0, 0])
-  }
-
   // MARK: - NativeMenuCenter
 
   @Test("NativeMenuCenter installs main menu, popups context menu, flattens hierarchy, & routes")
@@ -233,24 +168,6 @@ extension Phase39DesktopShellTests {
     #expect(drained[0].userText == "Ship it!")
     #expect(received.withLock { $0 } == drained)
 
-    let linuxArgs = LinuxOSNotificationDriver.buildNotifySendArguments(spec, appName: "Serena")
-    #expect(linuxArgs.contains("--app-name=Serena"))
-    #expect(linuxArgs.contains("--action=mark-read=Mark Read"))
-    #expect(linuxArgs.contains("--action=reply=Reply"))
-    #expect(linuxArgs.contains("--"))
-    #expect(linuxArgs.contains("New Message"))
-    #expect(linuxArgs.contains("From Ada\nReady for release?"))
-
-    #if os(macOS)
-      // Unbundled swift test executable MUST safely return .unbundledExecutable with zero crash.
-      let macDriver = MacOSNotificationDriver()
-      #expect(!macDriver.isBundledApp)
-      let macStatus = await macDriver.post(spec, wake: nil)
-      #expect(macStatus == .unbundledExecutable)
-      #expect(macDriver.drainResponses().isEmpty)
-      macDriver.shutdown()
-    #endif
-
     center.shutdown()
     #expect(mock.shutdownCount == 1)
   }
@@ -291,13 +208,9 @@ extension Phase39DesktopShellTests {
     #expect(await services.revealInFileManager("bad\0path") == .invalidPath)
     #expect(mock.openedPaths == ["/tmp/notes.md"])
     #expect(mock.revealedPaths == ["/tmp/notes.md"])
-
-    #expect(SystemDesktopLauncherDriver.parentDirectory(for: "/a/b/c.txt") == "/a/b")
-    #expect(SystemDesktopLauncherDriver.parentDirectory(for: "/rootfile") == "/")
-    #expect(SystemDesktopLauncherDriver.parentDirectory(for: "local.txt") == ".")
   }
 
-  // MARK: - InMemoryCredentialStore & LinuxSecretStore Argv
+  // MARK: - InMemoryCredentialStore
 
   @Test("InMemoryCredentialStore supports CRUD, validation, & secureZero wipe accounting")
   func credentialStoreCRUDAndZeroization() async throws {
@@ -325,20 +238,6 @@ extension Phase39DesktopShellTests {
     await #expect(throws: CredentialStoreError.invalidIdentifier) {
       try await store.getSecret(service: "svc", account: "bad\0acct")
     }
-
-    // Linux secret-tool args include `--` option termination and never contain secret material.
-    let storeArgs = LinuxSecretStore.buildStoreArguments(service: "serena", account: "dev")
-    #expect(
-      storeArgs == ["store", "--label=serena:dev", "--", "service", "serena", "account", "dev"]
-    )
-    #expect(
-      LinuxSecretStore.buildLookupArguments(service: "serena", account: "dev")
-        == ["lookup", "--", "service", "serena", "account", "dev"]
-    )
-    #expect(
-      LinuxSecretStore.buildClearArguments(service: "serena", account: "dev")
-        == ["clear", "--", "service", "serena", "account", "dev"]
-    )
   }
 
   // MARK: - Window Frame Autosave & Fullscreen State (HeadlessHost & SDL3WindowHost)

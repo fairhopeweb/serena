@@ -20,6 +20,8 @@ private final class RemountDemoModel {
 
 @Suite("Phase 38A: Virtual-Scroll CommitKind.remount & Offscreen Focus Preservation")
 struct Phase38ScrollRemountTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @AppActor
   private final class EvalTracker {
     var sidebarEvals = 0

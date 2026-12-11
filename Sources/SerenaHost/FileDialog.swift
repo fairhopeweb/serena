@@ -1,25 +1,6 @@
 public import SerenaHostSPI
 private import Synchronization
 
-#if os(macOS)
-  internal import SerenaMacShell
-#endif
-
-/// Factory creating the default platform-appropriate `FileDialogDriver`.
-public enum FileDialogDriverFactory {
-  public static func makeDefault() -> any FileDialogDriver {
-    #if os(macOS)
-      return MacFileDialogDriver()
-    #elseif os(Linux)
-      return LinuxFileDialogDriver()
-    #elseif os(Windows)
-      return Win32FileDialogDriver()
-    #else
-      return UnsupportedFileDialogDriver()
-    #endif
-  }
-}
-
 /// Honest `FileDialogDriver` for platforms without a native file-dialog implementation.
 public struct UnsupportedFileDialogDriver: FileDialogDriver, Sendable {
   public let reason: String
@@ -96,7 +77,7 @@ public final class MockFileDialogDriver: FileDialogDriver, Sendable {
 public final class FileDialogCenter: Sendable {
   public let driver: any FileDialogDriver
 
-  public init(driver: any FileDialogDriver = FileDialogDriverFactory.makeDefault()) {
+  public init(driver: any FileDialogDriver = DesktopShellDriverRegistry.makeFileDialogDriver()) {
     self.driver = driver
   }
 

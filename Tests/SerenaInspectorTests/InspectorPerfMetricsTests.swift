@@ -70,6 +70,7 @@ internal enum PerfTestSocketPath {
 
 @Suite("SerenaInspector perf.metrics RPC")
 struct InspectorPerfMetricsTests {
+  init() { ensureTestGPUBackendRegistered() }
   @Test("perf.metrics over live UDS returns valid telemetry, clamps recentLimit, and resets ring")
   func perfMetricsLiveUDSAndReset() async throws {
     let socketPath = PerfTestSocketPath.unique()

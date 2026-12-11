@@ -192,6 +192,8 @@ private func findSemanticLabel(in tree: SemanticTree, key: String) -> String? {
 
 @Suite("Declarative App, Scene, & AnyView")
 struct DeclarativeAppAndSceneTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("AnyView short-circuits double-wrapping and preserves identical NodeID")
   @AppActor
   func anyViewNoDoubleWrapping() async throws {

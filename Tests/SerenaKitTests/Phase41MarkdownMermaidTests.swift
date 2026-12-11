@@ -7,6 +7,8 @@ import Testing
 
 @Suite("Phase 41 — MarkdownView Mermaid Block Integration")
 struct Phase41MarkdownMermaidTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("MarkdownView renders mermaid fences as MermaidDiagramView and swift fences as CodeView")
   @AppActor
   func markdownViewDispatchesMermaidAndCodeFences() async throws {

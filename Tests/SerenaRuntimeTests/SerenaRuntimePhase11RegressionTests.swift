@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 11 Wave A Blocker Regression Tests")
 struct SerenaRuntimePhase11RegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Paint order draws border over Canvas primitives and text over both on GPU and Ref")
   func canvasBorderAndTextPaintOrderMatchesRef() async throws {
     let textStyle = TextStyle(fontSize: 18, color: .white)

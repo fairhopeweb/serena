@@ -142,7 +142,7 @@ Use ``AnyLayout`` (`VStackLayout`, `HStackLayout`, `ZStackLayout`, or custom ``L
 
 Read active design tokens from `@Environment(\.theme)` (``Theme``) so views adapt automatically to light and dark modes (`theme.palette`, `theme.typography`, `theme.spacing`, `theme.radii`, `theme.elevation`).
 
-Override color scheme or custom themes per subtree with `.preferredColorScheme(_:)` and `.preferredTheme(_:)`. During development, pass `--tokens tokens.json` to `serena dev` (or `--hot-tokens tokens.json` to any ``/SerenaTooling/ToolingApp``) to patch tokens live via ``/SerenaTooling/TokenPatchLoader`` without restarting:
+Override color scheme or custom themes per subtree with `.preferredColorScheme(_:)` and `.preferredTheme(_:)`. During development, pass `--tokens tokens.json` to `serena dev` (or `--hot-tokens tokens.json` to any ``/SerenaAppTooling/ToolingApp``) to patch tokens live via ``/SerenaAppTooling/TokenPatchLoader`` without restarting:
 
 ```json
 {
@@ -164,7 +164,7 @@ Override color scheme or custom themes per subtree with `.preferredColorScheme(_
 
 ``LayoutStore`` computes ``LayoutExplanation`` records lazily on demand with zero steady-frame overhead. Inspect why a view received specific dimensions in three ways:
 
-- **In `Swift Testing`**: Call `try await session.explainLayout(key: "run-build-button")` on ``/SerenaTooling/HeadlessSession``.
+- **In `Swift Testing`**: Call `try await session.explainLayout(key: "run-build-button")` on ``/SerenaTesting/HeadlessSession``.
 - **Over MCP**: Call `serena_layout_explain` with `{"key": "run-build-button"}` and pair with `serena_layout_overlay` to visualize bounding boxes and `.id(...)` labels.
 - **Over JSON-RPC**: Invoke `layout.explain` against `InspectorServer` to inspect `display`, `availableWidth`, `availableHeight`, `intrinsicSize`, `clampedByMinMax`, `flexDelta`, `finalRect`, and `reason`.
 

@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 24 Wave A: Data Flow, ViewModifier, & Navigation")
 struct Phase24DataFlowAndNavTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("EnvironmentValues stays 8 bytes and EnvironmentDependency stays <= 32 bytes")
   func environmentMemoryLayoutBudgets() {
     #expect(MemoryLayout<EnvironmentValues>.size == MemoryLayout<Int>.size)

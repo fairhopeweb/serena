@@ -1,5 +1,4 @@
 public import SerenaCore
-import SerenaGPU
 import SerenaLayout
 public import SerenaMotion
 public import SerenaRender
@@ -91,16 +90,17 @@ public final class RenderPipeline {
     self.backend =
       backend
       ?? RenderBackendRegistry.makeBackend(
-        width: safeW,
-        height: safeH,
-        clearColor: clearColor.simd,
-        preferNativeGPU: preferNativeWebGPU
+        RenderBackendRequest(
+          width: safeW,
+          height: safeH,
+          clearColor: clearColor.simd,
+          preferNativeGPU: preferNativeWebGPU
+        )
       )
-      ?? SerenaGPUBackend(
+      ?? NullRenderPipelineBackend(
         width: safeW,
         height: safeH,
-        clearColor: clearColor.simd,
-        preferNativeWebGPU: preferNativeWebGPU
+        clearColor: clearColor.simd
       )
     self.surfaceTarget = nil
     self.motionTrace = MotionTrace(

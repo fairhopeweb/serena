@@ -1,5 +1,6 @@
 import SerenaA11y
 import SerenaCore
+import SerenaDesktop
 import SerenaHost
 import SerenaRuntime
 import Synchronization
@@ -174,6 +175,8 @@ private struct LifecycleTestApp: App {
 
 @Suite("Phase 46 — @AppStorage, FileAppStorageProvider, & Lifecycle Environment")
 struct Phase46AppStorageAndLifecycleTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func makeTempDir(tag: String) throws -> String {
     let suffix = UInt64.random(in: 100_000...999_999)
     let base = FileManager.default.temporaryDirectory.path

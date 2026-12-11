@@ -4,11 +4,11 @@ Write fast, deterministic `Swift Testing` suites that render Serena views offscr
 
 ## Mounting views with HeadlessSession and Swift Testing
 
-Serena uses `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Mount any ``View`` in an `@AppActor` test with ``/SerenaTooling/HeadlessSession`` to render settled PNGs, drive semantic actions, inspect layout explanations, and assert accessibility trees:
+Serena uses `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Mount any ``View`` in an `@AppActor` test with ``/SerenaTesting/HeadlessSession`` to render settled PNGs, drive semantic actions, inspect layout explanations, and assert accessibility trees:
 
 ```swift
 import Serena
-import SerenaTooling
+import SerenaTesting
 import Testing
 
 @Suite("Counter Visual & Semantic Verification")
@@ -46,7 +46,7 @@ Run tests locally with `swift test`, or require a real Metal or Lavapipe Vulkan 
 
 ## Deterministic input replay with ScriptReplay
 
-Use ``/SerenaTooling/ScriptReplay`` to execute repeatable multi-step user journeys on ``VirtualClock`` (both inside `Swift Testing` and via `--script <file.json>` on any ``/SerenaTooling/ToolingApp``):
+Use ``/SerenaTesting/ScriptReplay`` to execute repeatable multi-step user journeys on ``VirtualClock`` (both inside `Swift Testing` and via `--script <file.json>` on any ``/SerenaAppTooling/ToolingApp``):
 
 ```json
 [
@@ -61,7 +61,7 @@ Supported script actions include `click`, `move`, `press`, `focus`, `type`, `key
 
 ## Animation contact sheets with ContactStripComposer
 
-When debugging transitions, springs, or hover micro-interactions, tile sequential `RGBA8Framebuffer` frames into a single grid image using ``/SerenaTooling/ContactStripComposer`` (or CLI `--strip out.png --frames 12 --cols 4`):
+When debugging transitions, springs, or hover micro-interactions, tile sequential ``RGBA8Framebuffer`` frames into a single grid image using ``ContactStripComposer`` (or CLI `--strip out.png --frames 12 --cols 4`):
 
 ```swift
 let strip = try ContactStripComposer.compose(frames, columns: 4)

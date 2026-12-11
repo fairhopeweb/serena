@@ -1,21 +1,6 @@
 public import SerenaHostSPI
 import Synchronization
 
-#if os(macOS)
-  internal import SerenaMacShell
-#endif
-
-/// Factory creating the default platform-appropriate `SystemTrayDriver`.
-public enum SystemTrayDriverFactory {
-  public static func makeDefault() -> any SystemTrayDriver {
-    #if os(macOS)
-      return MacSystemTrayDriver()
-    #else
-      return UnsupportedSystemTrayDriver()
-    #endif
-  }
-}
-
 /// Honest `SystemTrayDriver` for platforms without a native system-tray implementation.
 public struct UnsupportedSystemTrayDriver: SystemTrayDriver, Sendable {
   public init() {}
@@ -121,7 +106,7 @@ public final class SystemTrayCenter: Sendable {
   public let driver: any SystemTrayDriver
   private let storage = Mutex(Storage())
 
-  public init(driver: any SystemTrayDriver = SystemTrayDriverFactory.makeDefault()) {
+  public init(driver: any SystemTrayDriver = DesktopShellDriverRegistry.makeSystemTrayDriver()) {
     self.driver = driver
   }
 

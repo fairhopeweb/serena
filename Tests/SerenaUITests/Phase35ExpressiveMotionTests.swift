@@ -174,6 +174,8 @@ private struct Phase35DragVelocityScene: View {
 
 @Suite("Phase 35 Expressive Motion, Completions, Transitions, & Animators")
 struct Phase35ExpressiveMotionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("withAnimation(_:completion:) fires on settle and immediately on no-op")
   @AppActor
   func withAnimationCompletionDeliveryAndNoOp() async throws {

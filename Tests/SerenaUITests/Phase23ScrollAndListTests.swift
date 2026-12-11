@@ -99,6 +99,8 @@ private func countDescriptors(_ node: NodeDescriptor) -> Int {
 
 @Suite("SerenaUI Phase 23 Wave 23B ScrollView, Value ScrollPosition, & Declarative List/Grids")
 struct Phase23ScrollAndListTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Value-type ScrollPosition equality, hashing, viewID unboxing, & scrollTo mutations")
   func valueTypeScrollPositionSemantics() {
     let empty = ScrollPosition()

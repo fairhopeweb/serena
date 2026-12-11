@@ -141,12 +141,12 @@ extension SerenaAppHost {
     }
   }
 
-  internal var hasActiveKeyframeAnimators: Bool {
+  package var hasActiveKeyframeAnimators: Bool {
     activeKeyframeDrivers.contains { $0.isActive }
   }
 
   @discardableResult
-  internal func stepActiveKeyframesIfNeeded(at timestamp: Double) async -> Bool {
+  package func stepActiveKeyframesIfNeeded(at timestamp: Double) async -> Bool {
     guard !activeKeyframeDrivers.isEmpty else { return false }
     var needsAdvance = false
     var dirtySlots: [Int] = []

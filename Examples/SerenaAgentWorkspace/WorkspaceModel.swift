@@ -225,7 +225,7 @@ private enum WorkspaceFixtures {
     WorkspaceFile(
       id: "app-runner",
       name: "AppRunner.swift",
-      path: "Sources/SerenaTooling/AppRunner.swift",
+      path: "Sources/SerenaAppTooling/AppRunner.swift",
       statusBadge: "M",
       addedLines: 14,
       removedLines: 3,

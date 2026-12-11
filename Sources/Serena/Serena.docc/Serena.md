@@ -4,7 +4,7 @@ A GPU-rendered, agent-native cross-platform UI framework written in Swift 6.4+.
 
 ## Overview
 
-Serena builds desktop and cross-platform graphical applications directly in Swift 6.4+ with a retained UI tree, two-actor execution (``AppActor`` and ``RenderActor``), a 128-byte instanced signed-distance-field (SDF) uber-shader, and Windfoil vector glyph outlines. Pair the slim `Serena` core UI umbrella with the opt-in `SerenaTooling` and `SerenaInspector` products to add deterministic headless screenshot capture, accessibility tree inspection, synthetic input replay, and a live JSON-RPC and Model Context Protocol (MCP) server without extra instrumentation.
+Serena builds desktop and cross-platform graphical applications directly in Swift 6.4+ with a retained UI tree, two-actor execution (``AppActor`` and ``RenderActor``), a 128-byte instanced signed-distance-field (SDF) uber-shader, and Windfoil vector glyph outlines. Pair the slim `Serena` core UI umbrella with the opt-in `SerenaTesting`, `SerenaAppTooling`, and `SerenaInspector` products to add deterministic headless screenshot capture, accessibility tree inspection, synthetic input replay, and a live JSON-RPC and Model Context Protocol (MCP) server without extra instrumentation.
 
 Serena enforces Swift 6 language mode, `.strictMemorySafety()`, and `.treatAllWarnings(as: .error)` across every module. Swift sources import zero legacy Apple frameworks (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`). Portable toolchain `FoundationEssentials` is guarded with `#if canImport(FoundationEssentials)` so non-Darwin platforms link pure-Swift `FoundationEssentials` with zero `Dispatch`, `CoreFoundation`, or `libFoundationICU`, while Darwin uses OS `Foundation`. Native Swift `import Metal` and `import QuartzCore` (for `CAMetalLayer` and `CAMetalDrawable`) live strictly inside the Apple-only `SerenaMetal` target behind `#if canImport(Metal)` and `#if canImport(QuartzCore)`. Platform C and Objective-C bridges live inside isolated internal leaf targets wrapped in `@safe` Swift interfaces.
 
@@ -17,7 +17,7 @@ Default desktop builds resolve native rendering, windowing, accessibility, and b
 
 ## Consumer products and framework modules
 
-Importing `Serena` re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaI18n` and `SerenaMermaid`) with zero `swift-nio`, `swift-service-lifecycle`, or `swift-argument-parser` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMermaid`, and opt-in `SerenaWebView`) let targets depend on a focused layer directly, while developer tooling, live inspection, and allocation benchmarks are opt-in library products (`SerenaInspector`, `SerenaTooling`, `SerenaPerf`).
+Importing `Serena` re-exports the core UI framework modules (`SerenaCore` through `SerenaKit`, including `SerenaDesktop`, `SerenaI18n`, and `SerenaMermaid`) with zero `swift-nio`, `swift-service-lifecycle`, or `swift-argument-parser` dependencies. Narrower core library products (`SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaDesktop`, `SerenaKit`, `SerenaI18n`, `SerenaMermaid`, and opt-in `SerenaWebView`) let targets depend on a focused layer directly, while headless test harnesses, app developer tooling, live inspection, and allocation benchmarks are opt-in library products (`SerenaTesting`, `SerenaAppTooling`, `SerenaInspector`, `SerenaPerf`).
 
 `SerenaMetal` and `SerenaRef` are internal rendering backend targets selected and linked automatically by `SerenaGPU` and `SerenaRuntime` based on active SwiftPM traits. Serena also exports the `SerenaPlugin` SwiftPM command plugin (verb `serena`), the `serena-cli` executable, and sample/benchmark executables (`serena-showcase`, `serena-agent-workspace`, `serena-studio`, `serena-mail`, `serena-settings`, `serena-launcher`, `serena-voice-hud`, `serena-bench`).
 
@@ -53,7 +53,8 @@ Importing `Serena` re-exports the core UI framework modules (`SerenaCore` throug
 | Product | Role |
 | --- | --- |
 | `SerenaInspector` | Embedded `SwiftNIO` + `ServiceLifecycle` Unix domain socket and loopback TCP JSON-RPC server (`InspectorServer`, `AppHostInspectorAdapter`, `InspectorKnobStore`, `KnobsHUDOverlay`) |
-| `SerenaTooling` | ``/SerenaTooling/ToolingApp``, ``/SerenaTooling/SerenaAppRunner``, ``/SerenaTooling/HeadlessSession``, ``/SerenaTooling/LiveWindowSession``, ``/SerenaTooling/DevRunner``, ``/SerenaTooling/MCPServerBridge``, ``/SerenaTooling/ScriptReplay``, ``/SerenaTooling/ContactStripComposer``, ``/SerenaTooling/MotionAuditReport``, ``/SerenaTooling/TokenPatchLoader``, ``/SerenaTooling/DynamicViewReloader``, ``/SerenaTooling/ProjectScaffolder``, and ``/SerenaTooling/AppPackager`` |
+| `SerenaTesting` | Zero-server headless `Swift Testing` harness (``/SerenaTesting/HeadlessSession``, ``/SerenaTesting/ScriptReplay``, ``/SerenaTesting/MotionAuditReport``, and ``/SerenaTesting/VideoRecorder``) |
+| `SerenaAppTooling` | Opt-in app CLI & live-dev runner (``/SerenaAppTooling/ToolingApp``, ``/SerenaAppTooling/SerenaAppRunner``, ``/SerenaAppTooling/SceneRegistry``, and ``/SerenaAppTooling/TokenPatchLoader``) |
 | `SerenaPerf` | Cross-platform heap counter `AllocationGate`, `ProductionDiagnosticsRecorder`, `PerfHUDOverlay`, and the `serena-bench` benchmark runner |
 
 ## Topics

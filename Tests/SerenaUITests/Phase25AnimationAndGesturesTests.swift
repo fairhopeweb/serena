@@ -28,6 +28,8 @@ private func sendPointer<V: View>(
 
 @Suite("Phase 25 Animations, Transitions, Namespace, Gestures, & Interactions")
 struct Phase25AnimationAndGesturesTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Animation presets, modifiers, reducedMotion, .animation(_:value:), and ContentTransition")
   @AppActor
   func animationsValueModifierAndContentTransition() async throws {
@@ -252,6 +254,8 @@ struct Phase25AnimationAndGesturesTests {
 
 @Suite("Phase 25 Review Blocker Regressions")
 struct Phase25ReviewBlockerRegressionsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 2: Gesture rebuilds refresh captured closures and swap recognizer types cleanly")
   @AppActor
   func gestureRebuildsRefreshClosuresAndSwapTypes() async throws {

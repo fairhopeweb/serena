@@ -222,6 +222,8 @@ private struct TextOnlySubtreeView: View {
 
 @Suite("Phase 19 Wave 1 Slice 2: StylePatch, StructuralPath, Lifecycle, & Controllers")
 struct Phase19StyleLifecycleTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("StylePatchFields > 64 bits set and clear extra fields cleanly across merge and overlay")
   @AppActor
   func stylePatchFieldsWideningAndClearing() async throws {

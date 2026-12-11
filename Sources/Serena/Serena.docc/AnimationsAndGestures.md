@@ -125,7 +125,7 @@ struct AudioMeterView: View {
 
 ## Auditing motion continuity with MotionAuditReport
 
-Verify smooth velocity continuity and zero frame hitches in `Swift Testing` via `HeadlessSession.recordTrace(for:fps:)`, which returns a ``/SerenaTooling/MotionAuditReport``:
+Verify smooth velocity continuity and zero frame hitches in `Swift Testing` via `HeadlessSession.recordTrace(for:fps:)`, which returns a ``/SerenaTesting/MotionAuditReport``:
 
 ```swift
 let report = try await session.recordTrace(for: .milliseconds(600), fps: 60)

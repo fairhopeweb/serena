@@ -111,6 +111,7 @@ private final class Phase43SceneBox {
 
 @Suite("Wave 43A: Extended Inspector RPCs")
 struct Phase43InspectorRPCsTests {
+  init() { ensureTestGPUBackendRegistered() }
   @Test("a11y.audit passes clean trees and flags unlabeled buttons, duplicate keys, and bad focus")
   @AppActor
   func a11yAuditDetectionAndPassing() async throws {

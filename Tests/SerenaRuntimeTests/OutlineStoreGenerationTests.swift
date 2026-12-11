@@ -10,6 +10,8 @@ import Testing
 
 @Suite("SerenaRuntime Outline Store Generation Sync Regression")
 struct OutlineStoreGenerationTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @RenderActor
   private static func snapshotBackendOutlineStore(
     _ pipeline: RenderPipeline

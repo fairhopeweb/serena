@@ -2,21 +2,6 @@ public import SerenaCore
 public import SerenaHostSPI
 private import Synchronization
 
-#if os(macOS)
-  internal import SerenaMacShell
-#endif
-
-/// Factory creating the default platform-appropriate `NativeMenuDriver`.
-public enum NativeMenuDriverFactory {
-  public static func makeDefault() -> any NativeMenuDriver {
-    #if os(macOS)
-      return MacNativeMenuDriver()
-    #else
-      return UnsupportedNativeMenuDriver()
-    #endif
-  }
-}
-
 /// Honest `NativeMenuDriver` for platforms without a native menu implementation.
 public struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
   public init() {}
@@ -131,7 +116,7 @@ public final class NativeMenuCenter: Sendable {
   public let driver: any NativeMenuDriver
   private let storage = Mutex(Storage())
 
-  public init(driver: any NativeMenuDriver = NativeMenuDriverFactory.makeDefault()) {
+  public init(driver: any NativeMenuDriver = DesktopShellDriverRegistry.makeNativeMenuDriver()) {
     self.driver = driver
   }
 

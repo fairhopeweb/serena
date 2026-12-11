@@ -214,6 +214,8 @@ private actor SelfDropExecutorActor {
 
 @Suite("DedicatedThreadExecutor Hardening")
 struct DedicatedThreadExecutorHardeningTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Self-thread deinit while jobs remain queued executes cleanly without UAF or deadlock")
   func selfThreadDeinitDropSafety() async {
     let siblingJobCount = 12

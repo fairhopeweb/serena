@@ -47,6 +47,8 @@ private enum P23Helpers {
 
 @Suite("Phase 23A Interactive Controls & @Environment Style Protocols")
 struct Phase23ControlsAndStylesTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Button supports ButtonRole, all 5 built-in ButtonStyles, custom isPressed, & ButtonSizing")
   @AppActor
   func buttonStylesRolesSizingAndPressedState() async throws {

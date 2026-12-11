@@ -212,6 +212,8 @@ private func findFirstSeparator(_ node: NodeDescriptor) -> NodeDescriptor? {
 
 @Suite("Phase 34 — Independent Review Blocker Regressions")
 struct Phase34ReviewRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Blocker 1: .focusEffectDisabled fast-path propagates & .focusEffectDisabled(false) wins")
   @AppActor
   func focusEffectDisabledFastPathAndReenable() async throws {

@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 2 SerenaRuntime Picking, Layout, Scroll & Presence")
 struct SerenaRuntimeInteractionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("pick(at:) returns exact top-to-bottom hit stack, GPUInstance range, and #fileID:#line")
   func pickReturnsTopToBottomStackWithProvenance() async throws {
     let session = await AppSession.start(width: 200, height: 160, clearColor: .black)

@@ -18,6 +18,8 @@ private final class EdgeOverlayModel {
 
 @Suite("SerenaKit Overlay & Primitive Edge Cases")
 struct SerenaKitEdgeCaseTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("SplitPaneGeometry, Tabs navigation, ProgressView, and Scrollbar sanitize edge inputs")
   @AppActor
   func clampingAndSanitizationEdgeCases() async throws {

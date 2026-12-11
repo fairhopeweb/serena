@@ -7,6 +7,8 @@ import Testing
 
 @Suite("Phase 41 — Streaming SerenaMermaid Engine")
 struct SerenaMermaidTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static let allTenSamples: [(kind: MermaidDiagramKind, source: String)] = [
     (
       .flowchart,

@@ -33,7 +33,7 @@ struct HeroBanner: View {
 
 `Image(named:in:)` probes `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, and `.svg` automatically and selects `@2x` / `@3x` HiDPI variants when present.
 
-When packaging with ``/SerenaTooling/AppPackager``, SwiftPM `.bundle` and `.resources` directories are automatically copied into:
+When packaging with `serena package` (`AppPackager`), SwiftPM `.bundle` and `.resources` directories are automatically copied into:
 
 - **macOS**: `<App>.app/Contents/Resources/*.bundle`
 - **Linux**: `<AppDir>/usr/share/*.resources` and alongside `usr/bin/`

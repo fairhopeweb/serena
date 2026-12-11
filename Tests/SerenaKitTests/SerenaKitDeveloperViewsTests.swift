@@ -177,6 +177,8 @@ private struct DevViewsShowcase: View {
 
 @Suite("SerenaKit Tokenizer, MarkdownParser & Developer Data Views")
 struct SerenaKitDeveloperViewsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private func assertLosslessTokens(
     _ line: String,
     language: CodeLanguage

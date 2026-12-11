@@ -75,7 +75,7 @@ extension SerenaAppHost {
     }
   }
 
-  /// Whether the underlying `SerenaGPUBackend` is executing on a real `wgpu-native` hardware GPU.
+  /// Whether the underlying `RenderPipelineBackend` is executing on a hardware GPU.
   public var isUsingHardwareGPU: Bool {
     get async {
       await session.isUsingHardwareGPU

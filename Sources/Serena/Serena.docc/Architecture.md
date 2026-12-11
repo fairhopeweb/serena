@@ -7,7 +7,7 @@ Understand Serena's two-actor execution model, linear `~Copyable` scene commits,
 Serena isolates application state evaluation from frame pacing and GPU submission across dedicated execution lanes:
 
 ```text
-  OS Main Thread (SDL3WindowHost / LiveWindowSession)
+  OS Main Thread (SDL3WindowHost / DesktopWindowLoop)
        │  bounded event slices · 0 GPU work when idle · < 1 ms wake via SDL3WakeHandle
        ▼
   @AppActor (SerenaAppHost · AppSession · ObservedSubtree · LayoutStore · TextSystem)
@@ -19,10 +19,10 @@ Serena isolates application state evaluation from frame pacing and GPU submissio
   GPU Backend (SerenaMetal on Apple · wgpu-native on Linux/Windows · SerenaRef CPU oracle)
 ```
 
-- **OS main thread (``SDL3WindowHost`` and ``/SerenaTooling/LiveWindowSession``)**: Pumps native window, pointer, keyboard, IME, and resize events in bounded slices. When the UI is idle and no springs are active, the loop parks with zero commits and zero GPU submissions, waking in under 1 ms via the thread-safe wake handle.
+- **OS main thread (``SDL3WindowHost`` and `DesktopWindowLoop`)**: Pumps native window, pointer, keyboard, IME, and resize events in bounded slices. When the UI is idle and no springs are active, the loop parks with zero commits and zero GPU submissions, waking in under 1 ms via the thread-safe wake handle.
 - **``AppActor`` (aliased as ``UIActor`` in `SerenaUI`)**: Owns `@Observable` models, SE-0506 ``ObservedSubtree`` dirty tracking, ``LayoutStore`` (Flexbox, CSS Grid, Block, Absolute, and lazy ``LayoutExplanation``), `TextSystem`, ``SemanticTree``, ``FocusStateMachine``, and `AppHostInspectorAdapter`.
 - **``RenderActor``**: Runs on a dedicated OS thread owned by ``DedicatedThreadExecutor`` (`pthread` and `pthread_cond` on Darwin, Linux Glibc/Musl, and Android; `CreateThread`, `SRWLOCK`, and `CONDITION_VARIABLE` on Windows). Owns ``RenderPipeline``, ``MotionScene`` analytic spring tracks and ``LoopTrack`` loops, ``ScrollPhysics``, lock-free ``Live`` and ``LiveBars`` sampling, `UniqueArray<GPUInstance>` encoding, and swapchain submission. Application-thread work on ``AppActor`` never blocks ``RenderActor`` animations or inertial scrolling.
-- **Background `@concurrent` tasks and `ServiceGroup`**: Asynchronous image decoding (`ImageCache.decodeAsync`), lazy system font indexing (``SystemFontCatalog``), the embedded `SwiftNIO` inspector (`InspectorServer`), live token file watching (`HotTokenWatcherService`), and `Subprocess` 1.0 jobs (``/SerenaTooling/VideoRecorder`` with `ffmpeg`) run outside both UI actors with structured cancellation via `ServiceLifecycle`.
+- **Background `@concurrent` tasks and `ServiceGroup`**: Asynchronous image decoding (`ImageCache.decodeAsync`), lazy system font indexing (``SystemFontCatalog``), the embedded `SwiftNIO` inspector (`InspectorServer`), live token file watching (`HotTokenWatcherService`), and `Subprocess` 1.0 jobs (``/SerenaTesting/VideoRecorder`` with `ffmpeg`) run outside both UI actors with structured cancellation via `ServiceLifecycle`.
 
 ## Linear scene commits with ~Copyable
 
@@ -71,7 +71,7 @@ Serena designs render, layout, and motion hot paths around value types and expli
 
 ## Zero legacy Apple frameworks and portable FoundationEssentials
 
-No cross-platform Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `CoreFoundation`, `Cocoa`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`. Concurrency, atomics, observation, and OS services come from the Swift 6.4 standard library, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging` in opt-in products such as `SerenaInspector` and `SerenaTooling`), and the built-in toolchain `FoundationEssentials` guarded as:
+No cross-platform Swift file in `Sources/` or `Examples/` imports `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `CoreFoundation`, `Cocoa`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation`. Concurrency, atomics, observation, and OS services come from the Swift 6.4 standard library, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, and `Logging` in opt-in products such as `SerenaInspector`, `SerenaAppTooling`, and `serena-cli`), and the built-in toolchain `FoundationEssentials` guarded as:
 
 ```swift
 #if canImport(FoundationEssentials)

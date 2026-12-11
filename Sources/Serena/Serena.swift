@@ -1,5 +1,6 @@
 @_exported public import SerenaA11y
 @_exported public import SerenaCore
+@_exported public import SerenaDesktop
 @_exported public import SerenaEdit
 @_exported public import SerenaGPU
 @_exported public import SerenaHost

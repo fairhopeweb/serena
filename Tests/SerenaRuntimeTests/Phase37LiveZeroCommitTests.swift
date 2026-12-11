@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 37 Zero-Commit Live<T>, LiveUniforms, LiveBars & Pointer Specular")
 struct Phase37LiveZeroCommitTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private func makeLiveSceneRoot(
     liveScale: Live<SIMD2<Float>>,
     liveRot: Live<Float>,

@@ -8,6 +8,7 @@ import SerenaRuntime
 import Synchronization
 import Testing
 
+@testable import SerenaDesktop
 @testable import SerenaUI
 
 // MARK: - Edge-Case Fixtures
@@ -147,6 +148,8 @@ private struct SafeAreaLeafView: View {
 
 @Suite("Phase 33 Review Blocker & Edge-Case Regressions")
 struct Phase33EdgeCaseRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("windowDragRegions subtracts interactive Button & TextField controls and respects modal")
   @AppActor
   func dragRegionsSubtractControlsAndRespectModal() async throws {

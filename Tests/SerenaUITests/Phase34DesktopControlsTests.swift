@@ -213,6 +213,8 @@ private func sendDrag(
 
 @Suite("Phase 34 — Outset Focus Rings, Resizable SplitView, & Portal Picker")
 struct Phase34DesktopControlsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Global outset focus ring applies on Tab-focused controls & honors .focusEffectDisabled")
   @AppActor
   func globalFocusRingAcrossControlsAndSuppression() async throws {

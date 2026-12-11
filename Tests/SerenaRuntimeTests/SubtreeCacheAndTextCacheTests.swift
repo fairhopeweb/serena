@@ -12,6 +12,8 @@ import Testing
 
 @Suite("SerenaRuntime Emitted Text Cache, Subtree Cache, & Incremental Commits")
 struct SubtreeCacheAndTextCacheTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("NodeDescriptor.cacheToken automatically resets to 0 on any property mutation")
   func nodeDescriptorCacheTokenAutoInvalidation() {
     var node = NodeDescriptor(

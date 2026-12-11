@@ -6,6 +6,8 @@ import Testing
 
 @Suite("SerenaRuntime ScrollGestureTracker Physics")
 struct ScrollGestureTrackerTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   internal static func makeScrollSession(
     contentHeight: Double = 4_000.0,
     viewportHeight: Float = 400.0,

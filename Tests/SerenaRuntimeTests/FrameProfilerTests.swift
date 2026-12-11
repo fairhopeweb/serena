@@ -8,6 +8,8 @@ import Testing
 
 @Suite("Phase 12 Wave A FrameProfilerRing & Runtime Telemetry")
 struct FrameProfilerTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Empty FrameProfilerRing produces zeroed summary and nil last sample")
   func emptyRingSummary() {
     let ring = FrameProfilerRing(capacity: 120)

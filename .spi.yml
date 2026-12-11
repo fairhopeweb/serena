@@ -1,4 +1,4 @@
 version: 1
 builder:
   configs:
-    - documentation_targets: [Serena, SerenaTooling]
+    - documentation_targets: [Serena, SerenaTesting, SerenaAppTooling, SerenaInspector]

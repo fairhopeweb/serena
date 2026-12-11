@@ -208,6 +208,8 @@ private struct ChromeDemoView: View {
 
 @Suite("SerenaKit Overlays, AnchorGeometry, Navigation & Chrome")
 struct SerenaKitTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("AnchorGeometry.resolve flips on edge collisions and shifts within viewport bounds")
   func anchorGeometryFlipAndShift() {
     let vp = LayoutRect(x: 0, y: 0, width: 400, height: 300)

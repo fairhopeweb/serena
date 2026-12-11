@@ -149,6 +149,7 @@ private final class KnobChangeRecorder: Sendable {
 
 @Suite("SerenaInspector Live SwiftNIO + ServiceLifecycle")
 struct SerenaInspectorTests {
+  init() { ensureTestGPUBackendRegistered() }
   @Test("Real Unix Domain Socket live session exercises all 10 inspector methods and cleans up")
   func unixDomainSocketFullLiveSession() async throws {
     let socketPath = TestSocketPaths.uniqueUnixSocketPath()

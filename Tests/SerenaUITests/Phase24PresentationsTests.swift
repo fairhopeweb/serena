@@ -217,6 +217,8 @@ private struct ConfirmationDemoView: View {
 
 @Suite("Phase 24B Presentations (Sheet, Popover, Alert, ConfirmationDialog)")
 struct Phase24PresentationsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Sheet traps modal focus, dismisses all ways, and fires onDismiss once")
   @AppActor
   func sheetLifecycleFocusAndExactOnceOnDismiss() async throws {

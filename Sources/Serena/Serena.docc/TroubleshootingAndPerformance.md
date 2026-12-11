@@ -25,7 +25,7 @@ Serena ships built-in instrumentation for both local profiling and production te
 - **`PerfHUDOverlay` (`SerenaPerf`)**: Declarative overlay view displaying real-time FPS, target refresh rate, CPU/GPU frame times, a 60-frame sparkline, cache hit rates, and per-subsystem memory usage fed from `PerfHUDSnapshot`.
 - **`KnobsHUDOverlay` (`SerenaInspector`)**: Floating developer HUD exposing registered `InspectorKnobStore` sliders, toggles, and text inputs directly inside a running desktop window.
 - **``ProcessMetrics`` and ``MemoryRegistry`` (`SerenaCore`)**: Query OS physical footprint (`physFootprintBytes()`, `peakFootprintBytes()`, `residentBytes()`) and track accounted bytes across retained UI trees, glyph atlases, image atlases, and GPU buffers.
-- **`serena_perf_metrics` MCP tool / `perf.metrics` RPC**: Reads the 120-frame ``FrameProfileSummary`` (`p50TotalMs`, `p95TotalMs`, lower/layout/encode/upload/submit/readback stage timings, draw/layer/instance counts, backend name, timestamp-query support, and process RSS) from any running ``/SerenaTooling/ToolingApp``.
+- **`serena_perf_metrics` MCP tool / `perf.metrics` RPC**: Reads the 120-frame ``FrameProfileSummary`` (`p50TotalMs`, `p95TotalMs`, lower/layout/encode/upload/submit/readback stage timings, draw/layer/instance counts, backend name, timestamp-query support, and process RSS) from any running ``/SerenaAppTooling/ToolingApp``.
 
 ## Metal shader caching: MTLBinaryArchive and .metallib
 
@@ -53,7 +53,7 @@ ls /usr/share/vulkan/icd.d/
 
 **Symptom**: A desktop window opens under XWayland instead of native Wayland, or fails to open inside a remote shell.
 
-**Fix**: Inspect or override SDL3's video driver with `SDL_VIDEO_DRIVER=wayland`, `SDL_VIDEO_DRIVER=x11`, or `SDL_VIDEO_DRIVER=dummy` (headless CI). Set `SERENA_HEADLESS=1` (or pass `--headless`) to prevent ``/SerenaTooling/SerenaAppRunner`` from opening a window even when a display server is present.
+**Fix**: Inspect or override SDL3's video driver with `SDL_VIDEO_DRIVER=wayland`, `SDL_VIDEO_DRIVER=x11`, or `SDL_VIDEO_DRIVER=dummy` (headless CI). Set `SERENA_HEADLESS=1` (or pass `--headless`) to prevent ``/SerenaAppTooling/SerenaAppRunner`` from opening a window even when a display server is present.
 
 ### macOS: switching between SerenaMetal and wgpu-native
 
@@ -67,7 +67,7 @@ ls /usr/share/vulkan/icd.d/
 
 **Diagnosis**: Check extended attributes with `xattr -l MyApp.app` (`com.apple.quarantine` confirms Gatekeeper quarantine).
 
-**Fix**: For local internal testing, clear quarantine with `xattr -dr com.apple.quarantine MyApp.app`. For external distribution, build with Developer ID signing and notarization (`swift package --disable-sandbox serena --format dmg --sign "Developer ID Application: ..." --notarize-profile <profile>`) and verify with `spctl -a -vvv -t exec MyApp.app`. ``/SerenaTooling/AppPackager`` staples the inner `.app` before creating the `.dmg` so offline Gatekeeper checks pass.
+**Fix**: For local internal testing, clear quarantine with `xattr -dr com.apple.quarantine MyApp.app`. For external distribution, build with Developer ID signing and notarization (`swift package --disable-sandbox serena --format dmg --sign "Developer ID Application: ..." --notarize-profile <profile>`) and verify with `spctl -a -vvv -t exec MyApp.app`. `serena package` staples the inner `.app` before creating the `.dmg` so offline Gatekeeper checks pass.
 
 ## See also
 

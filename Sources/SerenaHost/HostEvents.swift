@@ -291,7 +291,7 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
     Self.pixelDimension(height, scale: scaleFactor)
   }
 
-  internal static func sanitizeScale(_ scale: Float) -> Float {
+  package static func sanitizeScale(_ scale: Float) -> Float {
     (scale.isFinite && scale > 0.0) ? min(max(scale, 0.25), 16.0) : 1.0
   }
 

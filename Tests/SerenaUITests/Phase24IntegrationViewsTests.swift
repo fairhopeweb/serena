@@ -302,6 +302,8 @@ private struct NavObservedRootView: View {
 
 @Suite("Phase 24 Exit Gate Integration Views (MasterDetailSplit, SearchableTable, PopoverToolbar)")
 struct Phase24IntegrationViewsTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("MasterDetailSplit wires NavigationSplitView, List, NavigationStack, and Inspector")
   @AppActor
   func masterDetailSplitEndToEnd() async throws {

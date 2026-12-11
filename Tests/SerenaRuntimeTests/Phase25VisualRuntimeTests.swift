@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 25 Visual Runtime: Gradients, Transforms & HitTesting")
 struct Phase25VisualRuntimeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("NodeGradient .linear, .radialStops, .angular and edge cases match SerenaRef <= 2")
   func multiStopNodeGradientsParityAndEdgeCases() async throws {
     let root = Self.makeGradientTestTree()
@@ -275,6 +277,8 @@ extension Phase25VisualRuntimeTests {
 
 @Suite("Phase 25 Visual Runtime: Masks & Canvas Media")
 struct Phase25MaskAndCanvasRuntimeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("clipShapePrimitives and maskDescriptor match SerenaRef <= 2 and clamp hit bounds")
   func clipShapeAndMaskDescriptorParity() async throws {
     let root = Self.makeMaskedSceneTree()

@@ -129,6 +129,8 @@ private struct BoxListView: View {
 
 @Suite("SerenaUI Phase 3 Reactive DSL & Million-Row List")
 struct SerenaUITests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("LightSwitchView renders valid PNG, flips via pointer click, and spring-animates knob")
   @AppActor
   func lightSwitchEndToEnd() async throws {

@@ -169,6 +169,8 @@ private struct EphemeralNoteView: View {
 
 @Suite("SerenaUI Phase 3 Review Regressions")
 struct SerenaUIRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("SubtreeDirtyTracker clears needsCommit after setTheme, resize, and subtree retirement")
   @AppActor
   func dirtyTrackerSlotRetirementAndBounds() async throws {

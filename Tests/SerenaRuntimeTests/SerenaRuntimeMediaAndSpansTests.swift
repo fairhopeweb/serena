@@ -9,6 +9,8 @@ import Testing
 
 @Suite("Phase 9 SerenaRuntime Media, Rich TextSpans, & Analytic ClipFade Tests")
 struct SerenaRuntimeMediaAndSpansTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("NodeImage .stretch/.fit/.fill, tinted SVG icon, & rounded corners match SerenaRef")
   func nodeImageModesTintedSVGAndRoundedCorners() async throws {
     let triBand = MediaTestHelpers.makeHorizontalTriBandImage(width: 32, height: 16)

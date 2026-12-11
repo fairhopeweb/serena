@@ -43,6 +43,8 @@ private enum Phase9RegressionHelpers {
 
 @Suite("SerenaKit Phase 9 Reviewer Regression Tests")
 struct SerenaKitPhase9RegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("MarkdownView real pointer clicks fire single-link, multi-link, and linked heading URLs")
   @AppActor
   func markdownRealPointerClicksAcrossAllLinkShapes() async throws {

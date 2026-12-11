@@ -16,6 +16,8 @@ import Testing
 
 @Suite("Phase 28: SwiftUI-Aligned Font API, Environment Precedence, & Async Host Wiring")
 struct Phase28FontParityTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   private static func findNode(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
     for child in root.children {

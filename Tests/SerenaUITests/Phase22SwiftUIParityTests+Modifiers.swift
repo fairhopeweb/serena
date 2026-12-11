@@ -38,6 +38,8 @@ private func tapAt(
 
 @Suite("Phase 22 Wave 22B: Modifiers, Gestures, Accessibility, Typography, & Image")
 struct Phase22SwiftUIParityModifiersTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test(".frame(maxWidth: .infinity, alignment:), zero-arg .padding(), & Edge.Set padding")
   @AppActor
   func frameInfinityAlignmentAndPaddingOverloads() async throws {

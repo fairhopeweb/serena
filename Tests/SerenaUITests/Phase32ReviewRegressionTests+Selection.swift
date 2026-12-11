@@ -22,6 +22,8 @@ private final class Phase32SheetSelectionModel {
 
 @Suite("Phase 32 — Reviewer Regression Tests (Scrolled Links/Drag, Controls, Escape, Tab Links)")
 struct Phase32ReviewSelectionRegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @AppActor
   private func sendPointer(
     _ host: SerenaAppHost<some View>,

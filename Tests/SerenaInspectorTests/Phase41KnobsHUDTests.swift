@@ -7,6 +7,7 @@ import Testing
 
 @Suite("Phase 41 — Visual KnobsHUDOverlay & KnobsHUDModel")
 struct Phase41KnobsHUDTests {
+  init() { ensureTestGPUBackendRegistered() }
   @AppActor
   private func makeFixture() -> (
     store: InspectorKnobStore, model: KnobsHUDModel, pickerEvents: [Bool]

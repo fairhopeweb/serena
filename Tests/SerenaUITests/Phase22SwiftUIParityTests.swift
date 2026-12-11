@@ -108,6 +108,8 @@ private func findDescriptor(_ root: NodeDescriptor, key: String) -> NodeDescript
 
 @Suite("Phase 22 Wave 22B: Alignment, Geometry, ShapeStyle, Stacks, & Barriers")
 struct Phase22SwiftUIParityTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Alignment, UnitPoint, Axis.Set, Edge.Set, and CoordinateSpace value semantics")
   func valueTypesAndPresets() {
     #expect(Alignment.topLeading == Alignment(horizontal: .leading, vertical: .top))

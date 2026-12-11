@@ -102,6 +102,7 @@ private enum EdgeCaseFS {
 
 @Suite("SerenaInspector Security, Lifecycle, & Protocol Edge Cases")
 struct SerenaInspectorEdgeCaseTests {
+  init() { ensureTestGPUBackendRegistered() }
   #if !os(Windows)
     @Test("UDS server rejects regular files and symlinks via lstat/S_IFSOCK and leaves them intact")
     func udsRejectsRegularFileAndSymlink() async throws {

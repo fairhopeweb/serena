@@ -24,7 +24,7 @@ serena package --disable-default-traits --traits BundledWGPU,BundledSDL3,Bundled
 
 ## Declarative serena.json manifest
 
-Place a `serena.json` manifest at your package root (auto-discovered by ``/SerenaTooling/AppPackager`` or selected via `--manifest <path>`). Strict parsing rejects unknown keys, and CLI flags always override manifest values:
+Place a `serena.json` manifest at your package root (auto-discovered by `serena package` or selected via `--manifest <path>`). Strict parsing rejects unknown keys, and CLI flags always override manifest values:
 
 ```json
 {
@@ -47,7 +47,7 @@ Additional supported keys cover macOS `urlSchemes`, `documentTypes`, `privacyDes
 
 ## Packaging with serena, serena-cli, or swift package serena
 
-Invoke ``/SerenaTooling/AppPackager`` in whichever mode fits your environment:
+Invoke `serena package` in whichever mode fits your environment:
 
 - Downstream package plugin: `swift package --allow-writing-to-package-directory serena [package] [flags]`
 - Serena checkout: `swift run serena-cli package [flags]`
@@ -92,7 +92,7 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 
 ### All 12 supported PackageFormat values
 
-| Platform | ``/SerenaTooling/PackageFormat`` values | Highlights |
+| Platform | `PackageFormat` values | Highlights |
 | --- | --- | --- |
 | Cross-platform | `single-binary` | Stripped native executable suited for CLI utilities and Homebrew formulae |
 | macOS | `app` (default), `dmg`, `pkg` | Full `Info.plist` schema + `--info-plist` merge, optional `.xcassets` `Assets.car`, pure-Swift Retina `.icns`, dual-arch `lipo` verification on main binary and embedded dylibs, inside-out `codesign`, pre-DMG `.app` stapling, styled `.dmg`, and signed `.pkg` / Mac App Store sandbox signing |
@@ -101,7 +101,7 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 
 ## Purity audits and third-party attribution
 
-Release packaging strips local symbols by default (`--strip`) and verifies output integrity (`--verify`) through ``/SerenaTooling/DynamicDependencyAudit``:
+Release packaging strips local symbols by default (`--strip`) and verifies output integrity (`--verify`) through `DynamicDependencyAudit`:
 
 - **macOS (`otool -L` and `codesign`)**: Confirms every linked library lives under `/System/Library/` or `/usr/lib/` (or bundle-relative `@rpath/` for explicitly embedded frameworks) and runs `codesign --verify --deep --strict` on signed bundles.
 - **Linux (`ldd`)**: Accepts standard OS libraries plus `libswift*`, `libBlocksRuntime`, and `libFoundationEssentials` (including `swiftly`-managed toolchains), and strictly rejects `lib_FoundationICU`, `libFoundationInternationalization`, `libFoundation.so`, `libdispatch`, `libSDL3`, `libwgpu_native`, `libaccesskit`, `libwayland-client`, `libX11`, `libvulkan`, and build-machine paths.

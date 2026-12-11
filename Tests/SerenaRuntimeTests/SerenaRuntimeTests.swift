@@ -10,6 +10,8 @@ import Testing
 
 @Suite("Phase 2 SerenaRuntime End-to-End Pipeline")
 struct SerenaRuntimeTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Full @AppActor layout + TextSystem LeafMeasure -> @RenderActor -> valid PNG")
   func endToEndAppToRenderToPNG() async throws {
     let expectedRenderTID = RenderActor.shared.renderThreadID

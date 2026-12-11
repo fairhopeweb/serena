@@ -237,6 +237,8 @@ private struct MultilineOrSecureTestView: PrimitiveView, ViewLowerable {
 
 @Suite("SerenaUI Phase 11 Wave B1 Review Regressions & Wave B2 Input Hooks")
 struct SerenaUIPhase11B1RegressionTests {
+  init() { ensureTestGPUBackendRegistered() }
+
   @Test("Oscillating GeometryReader hits retry cap cleanly & composite root fills viewport")
   @AppActor
   func geometryReaderOscillationCapAndCompositeRoot() async throws {
