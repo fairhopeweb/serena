@@ -124,8 +124,7 @@ private enum RegressionFS {
     }
 
     static func isDescriptorOpen(_ fd: Int32) -> Bool {
-      var info = stat()
-      return unsafe fstat(fd, &info) == 0
+      fcntl(fd, F_GETFL, 0) != -1
     }
 
     static func readAvailable(from fd: Int32) -> String {
