@@ -393,7 +393,7 @@ private struct TimelineDriverState: Equatable, Sendable {
   let mountDate: Date
   var currentDate: Date
 
-  init(now: Date = Date.now) {
+  init(now: Date = TimelineClock.now) {
     self.mountDate = now
     self.currentDate = now
   }
@@ -478,7 +478,7 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View, Dir
     if let meta = schedule as? any TimelineScheduleMetadataProviding, meta.isTimelinePaused {
       return
     }
-    let effectiveStart = max(startDate, Date.now)
+    let effectiveStart = max(startDate, TimelineClock.now)
     var scopedEnv = EnvironmentValues.current
     scopedEnv.displayRefreshHz = displayRefreshHz
     var iterator = EnvironmentValues.$current.withValue(scopedEnv) {
@@ -503,18 +503,18 @@ public struct TimelineView<Schedule: TimelineSchedule, Content: View>: View, Dir
       nonAdvancingSteps = 0
       lastYieldedEntry = entry
 
-      var remaining = entry.timeIntervalSince(Date.now)
+      var remaining = entry.timeIntervalSince(TimelineClock.now)
       if remaining > 0 {
         flushPendingPast(&latestPastEntry, into: state)
         nonFutureSteps = 0
         while remaining > 0 {
           do {
-            try await Task.sleep(for: .seconds(min(remaining, 3_600.0)))
+            try await TimelineClock.sleep(for: .seconds(min(remaining, 3_600.0)))
           } catch {
             return
           }
           guard !Task.isCancelled else { return }
-          remaining = entry.timeIntervalSince(Date.now)
+          remaining = entry.timeIntervalSince(TimelineClock.now)
         }
         if entry != state.wrappedValue.currentDate {
           state.wrappedValue.currentDate = entry

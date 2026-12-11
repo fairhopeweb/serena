@@ -288,82 +288,96 @@ struct Phase26AdvancedLayoutAndMediaTests {
 // MARK: - TimelineView & AsyncImage Tests
 
 extension Phase26AdvancedLayoutAndMediaTests {
-  @Test("TimelineView advances .periodic ticks and cancels cleanly on unmount & host deinit")
   @AppActor
-  func timelineViewPeriodicAndDeinitCancellation() async throws {
-    let periodicModel = Phase26TimelineModel()
-    var periodicHost: SerenaAppHost<Phase26PeriodicTimelineHost>? = await SerenaAppHost.start(
-      root: Phase26PeriodicTimelineHost(model: periodicModel, start: .now, interval: 0.02),
-      width: 240,
-      height: 80
-    )
-    _ = await periodicHost?.commit(at: 0.0)
-    let advanced = await commitUntil(host: try #require(periodicHost)) {
-      periodicModel.recordedDates.count >= 3
-    }
-    #expect(advanced)
-    let firstDate = try #require(periodicModel.recordedDates.first)
-    let lastDate = try #require(periodicModel.recordedDates.last)
-    #expect(lastDate > firstDate)
-
-    periodicModel.mounted = false
-    _ = await periodicHost?.commit(at: 0.5)
-    #expect(periodicHost?.activeLifecycleTaskCount == 0)
-
-    periodicModel.mounted = true
-    _ = await periodicHost?.commit(at: 0.6)
-    #expect((periodicHost?.activeLifecycleTaskCount ?? 0) >= 1)
-    weak let weakHost = periodicHost
-    periodicHost = nil
-    #expect(weakHost == nil)
+  private func tick(_ host: SerenaAppHost<some View>, by step: Duration) async throws {
+    // Register before advancing, then wait for the timeline's state write before committing.
+    await host.clock.waitForWaiters(count: 1)
+    try Task.checkCancellation()
+    let (wakes, signal) = AsyncStream<Void>.makeStream()
+    host.setOnWakeNeeded { signal.yield() }
+    defer { host.setOnWakeNeeded(nil) }
+    var iterator = wakes.makeAsyncIterator()
+    host.clock.advance(by: step)
+    _ = await iterator.next()
+    try Task.checkCancellation()
+    await host.commit()
   }
 
-  @Test("TimelineView honors paused, reducedMotion cadence clamping, .explicit, & .everyMinute")
+  @Test("TimelineView .periodic ticks cancel on unmount & deinit", .timeLimit(.minutes(1)))
+  @AppActor
+  func timelineViewPeriodicAndDeinitCancellation() async throws {
+    let model = Phase26TimelineModel()
+    let start = Date(timeIntervalSinceReferenceDate: 0)
+    var host: SerenaAppHost<Phase26PeriodicTimelineHost>? = await SerenaAppHost.start(
+      root: Phase26PeriodicTimelineHost(model: model, start: start, interval: 1),
+      width: 240, height: 80
+    )
+    let clock = try #require(host?.clock)
+    try await TimelineClock.$virtual.withValue(clock) {
+      await host?.commit()
+      for _ in 0..<2 { try await tick(try #require(host), by: .seconds(1)) }
+      #expect(model.recordedDates.map(\.timeIntervalSinceReferenceDate) == [0, 1, 2])
+      await clock.waitForWaiters(count: 1)
+      model.mounted = false
+      await host?.commit()
+      #expect(host?.activeLifecycleTaskCount == 0)
+      #expect(clock.waiterCount == 0)
+
+      model.mounted = true
+      await host?.commit()
+      await clock.waitForWaiters(count: 1)
+      #expect(host?.activeLifecycleTaskCount == 1)
+    }
+    weak let weakHost = host
+    host = nil
+    #expect(weakHost == nil)
+    #expect(clock.waiterCount == 0)
+  }
+
+  @Test("TimelineView paused, reducedMotion, .explicit, & .everyMinute", .timeLimit(.minutes(1)))
   @AppActor
   func timelineViewAnimationPausedExplicitAndEveryMinute() async throws {
     let animModel = Phase26TimelineModel()
     animModel.paused = true
     let pausedHost = await SerenaAppHost.start(
       root: Phase26AnimationTimelineHost(model: animModel),
-      width: 200,
-      height: 60
+      width: 200, height: 60
     )
-    _ = await pausedHost.commit(at: 0.0)
-    try? await Task.sleep(for: .milliseconds(50))
-    _ = await pausedHost.commit(at: 0.05)
+    await pausedHost.commit()
+    let paused = await commitUntil(host: pausedHost) { pausedHost.activeLifecycleTaskCount == 0 }
+    #expect(paused)
     #expect(animModel.recordedDates.count == 1)
-    #expect(pausedHost.activeLifecycleTaskCount == 0)
 
     let reducedModel = Phase26TimelineModel()
     let reducedHost = await SerenaAppHost.start(
       root: Phase26AnimationTimelineHost(model: reducedModel),
-      width: 200,
-      height: 60,
-      reducedMotion: true
+      width: 200, height: 60, reducedMotion: true
     )
-    _ = await reducedHost.commit(at: 0.0)
+    await reducedHost.commit()
     #expect(reducedModel.recordedCadences.first == .seconds)
     let lowFreqStep = AnimationTimelineSchedule(minimumInterval: 0.01)
       .effectiveInterval(for: .lowFrequency)
     #expect(lowFreqStep >= 1.0)
     reducedHost.cancelAllLifecycleTasks()
 
+    let now = Date(timeIntervalSinceReferenceDate: 0)
+    let d1 = now.addingTimeInterval(1)
+    let d2 = now.addingTimeInterval(3)
+    #expect(ExplicitTimelineSchedule([d1, d2]).entries(from: now, mode: .normal) == [d1, d2])
     let expModel = Phase26TimelineModel()
     let expHost = await SerenaAppHost.start(
-      root: Phase26ExplicitTimelineHost(model: expModel, dates: []),
-      width: 200,
-      height: 60
+      root: Phase26ExplicitTimelineHost(model: expModel, dates: [d1, d2]), width: 200, height: 60
     )
-    let now = Date.now
-    let d1 = now.addingTimeInterval(0.05)
-    let d2 = now.addingTimeInterval(0.12)
-    #expect(ExplicitTimelineSchedule([d1, d2]).entries(from: now, mode: .normal) == [d1, d2])
-    expHost.root = Phase26ExplicitTimelineHost(model: expModel, dates: [d1, d2])
-    _ = await expHost.commit(at: 0.0)
-    let finishedExplicit = await commitUntil(host: expHost) {
-      expModel.recordedDates.contains(d2) && expHost.activeLifecycleTaskCount == 0
+    try await TimelineClock.$virtual.withValue(expHost.clock) {
+      await expHost.commit()
+      #expect(expModel.recordedDates == [now])
+      try await tick(expHost, by: .seconds(1))
+      #expect(expModel.recordedDates == [now, d1])
+      #expect(expHost.activeLifecycleTaskCount == 1)
+      try await tick(expHost, by: .seconds(2))
+      #expect(expModel.recordedDates == [now, d1, d2])
+      #expect(expHost.activeLifecycleTaskCount == 0)
     }
-    #expect(finishedExplicit)
 
     let minuteSeq = EveryMinuteTimelineSchedule().entries(from: now, mode: .normal)
     let minuteDates = Array(minuteSeq.prefix(2))
