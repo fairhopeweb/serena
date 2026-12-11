@@ -136,7 +136,8 @@ extension SerenaAppRunner {
     }
   }
 
-  /// Runs a declarative `App` in-process on `@UIActor` for headless capture and `Swift Testing`.
+  /// Runs a declarative `App` headlessly on `@UIActor` for capture and Swift Testing.
+  /// For a live window, use the app's synchronous `main()` instead of passing `--window`.
   @_disfavoredOverload
   @UIActor
   public static func run<A: App>(
@@ -156,6 +157,7 @@ extension SerenaAppRunner {
         standardOutput: CLIArgs.helpText(executableName: resolvedName)
       )
     }
+    try Self.validateHeadlessRun(args)
     let app = appType.init()
     let scenes = AppSceneCatalog.sceneEntries(for: app)
     return try await Self.run(
@@ -169,8 +171,8 @@ extension SerenaAppRunner {
     )
   }
 
-  /// Runs a declarative `ToolingApp` in-process on `@UIActor`, composing `ExtraOptions`,
-  /// `makeApp(options:context:)`, and `app.knobs`.
+  /// Runs a `ToolingApp` headlessly on `@UIActor`, passing a non-live context to `makeApp`.
+  /// For `--window`, call `launch` from a synchronous `main()` instead.
   @UIActor
   public static func run<A: ToolingApp>(
     _ appType: A.Type,
@@ -187,13 +189,11 @@ extension SerenaAppRunner {
     case .cleanExit(let output):
       return AppRunResult(exitCode: 0, standardOutput: output)
     case .parsed(let extra, let args):
+      try Self.validateHeadlessRun(args)
       if !args.listScenes {
         SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
       }
-      let context = ToolingLaunchContext(
-        args: args,
-        isLiveWindowMode: Self.computeIsLiveWindowMode(args: args)
-      )
+      let context = ToolingLaunchContext(args: args, isLiveWindowMode: false)
       let app = try await appType.makeApp(options: extra, context: context)
       let scenes = AppSceneCatalog.sceneEntries(for: app)
       return try await Self.run(
@@ -473,7 +473,7 @@ extension SerenaAppRunner {
 
   private static func computeIsLiveWindowMode(
     args: CLIArgs,
-    hasCustomWindowFactory: Bool = false
+    hasCustomWindowFactory: Bool
   ) -> Bool {
     let wantsLiveWindow = args.shouldRunLiveWindow
     let canOpenWindow = hasCustomWindowFactory || SDL3DynamicLoader.probe().isAvailable

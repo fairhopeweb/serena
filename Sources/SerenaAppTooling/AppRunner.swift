@@ -1,7 +1,6 @@
 public import Logging
 public import SerenaCore
 package import SerenaDesktop
-private import SerenaHost
 public import SerenaInspector
 public import SerenaRender
 private import SerenaTesting
@@ -130,7 +129,8 @@ public enum SerenaAppRunner {
     case ready(PreparedLaunch<Root>)
   }
 
-  /// Runs a multi-scene Serena application configured by CLI `arguments`.
+  /// Runs a multi-scene application headlessly using CLI `arguments`.
+  /// For `--window`, call `launch` from a synchronous `main()` instead.
   @UIActor
   public static func run<Root: View>(
     scenes: [AppSceneEntry<Root>],
@@ -153,7 +153,8 @@ public enum SerenaAppRunner {
     )
   }
 
-  /// Runs a multi-scene Serena application using pre-parsed `CLIArgs`.
+  /// Runs a multi-scene application headlessly using pre-parsed `CLIArgs`.
+  /// For `--window`, call `launch` from a synchronous `main()` instead.
   @UIActor
   public static func run<Root: View>(
     appName: String,
@@ -164,6 +165,7 @@ public enum SerenaAppRunner {
     logger: Logger? = nil,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
   ) async throws -> AppRunResult {
+    try Self.validateHeadlessRun(args)
     switch try Self.prepareLaunch(
       scenes: scenes,
       args: args,
@@ -179,19 +181,7 @@ public enum SerenaAppRunner {
         logLevel: plan.args.logLevel
       )
       return try await withLogger(scopedLogger) { activeLogger in
-        let wantsLiveWindow = plan.args.shouldRunLiveWindow
-        let shouldOpenLiveWindow =
-          plan.args.forceWindow || (wantsLiveWindow && SDL3DynamicLoader.probe().isAvailable)
-        if shouldOpenLiveWindow {
-          return try await Self.runLiveWindowOffActor(
-            plan: plan,
-            executableName: appName,
-            knobs: knobStore,
-            logger: activeLogger,
-            onInspectorReady: onInspectorReady
-          )
-        }
-        return try await Self.runHeadless(
+        try await Self.runHeadless(
           plan: plan,
           knobs: knobStore,
           logger: activeLogger,
@@ -201,7 +191,8 @@ public enum SerenaAppRunner {
     }
   }
 
-  /// Convenience single-scene entrypoint for apps with one root view.
+  /// Runs a single root view headlessly.
+  /// For `--window`, call `launch` from a synchronous `main()` instead.
   @UIActor
   public static func run<Root: View>(
     sceneName: String = "main",
@@ -236,6 +227,14 @@ extension SerenaAppRunner {
       return try CLIArgs.parse(arguments, dropExecutableName: dropExecutableName)
     } catch {
       throw .invalidCLIArgs(error)
+    }
+  }
+
+  internal static func validateHeadlessRun(_ args: CLIArgs) throws(AppRunnerError) {
+    if args.forceWindow && !args.showHelp && !args.listScenes {
+      throw .invalidCLIArgs(
+        .invalidArgument("--window requires SerenaAppRunner.launch(...) from a synchronous main().")
+      )
     }
   }
 

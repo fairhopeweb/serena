@@ -358,6 +358,62 @@ struct DeclarativeToolingAppRegressionTests {
     #expect(text.contains("named-default|"))
   }
 
+  @Test("Async help, clean exit and scene listing take precedence over --window")
+  @AppActor
+  func asyncWindowInformationalCommands() async throws {
+    RegressionTracker.reset()
+    let help = try await SerenaAppRunner.run(arguments: ["probe", "--window", "--help"]) {
+      Text("Help")
+    }
+    #expect(help.standardOutput.contains("--list-scenes"))
+    let version = try await SerenaAppRunner.run(
+      CleanExitAndLiveToolingApp.self, arguments: ["--window", "--print-version"]
+    )
+    #expect(version.standardOutput == "1.0.0")
+    #expect(RegressionTracker.snapshot().makeAppCount == 0)
+    let list = try await SerenaAppRunner.run(
+      CleanExitAndLiveToolingApp.self, arguments: ["--window", "--list-scenes"]
+    )
+    #expect(list.standardOutput.contains("secondary"))
+    #expect(RegressionTracker.snapshot().lastIsLiveWindowMode == false)
+  }
+
+  @Test("Async run defaults to headless for apps and scenes without arguments")
+  @AppActor
+  func asyncRunDefaultsToHeadless() async throws {
+    RegressionTracker.reset()
+    let app = try await SerenaAppRunner.run(CleanExitAndLiveToolingApp.self)
+    #expect(app.sceneName == "default")
+    #expect(app.liveWindowStats == nil)
+    #expect(RegressionTracker.snapshot().lastIsLiveWindowMode == false)
+
+    let scene = try await SerenaAppRunner.run(arguments: []) { Text("Headless") }
+    #expect(scene.sceneName == "main")
+    #expect(scene.liveWindowStats == nil)
+  }
+
+  @Test("Async run rejects --window before invoking app and scene factories")
+  @AppActor
+  func asyncRunRejectsWindow() async throws {
+    RegressionTracker.reset()
+    let expected = AppRunnerError.invalidCLIArgs(
+      .invalidArgument("--window requires SerenaAppRunner.launch(...) from a synchronous main().")
+    )
+    await #expect(throws: expected) {
+      try await SerenaAppRunner.run(CleanExitAndLiveToolingApp.self, arguments: ["--window"])
+    }
+    #expect(RegressionTracker.snapshot().makeAppCount == 0)
+    await #expect(throws: expected) {
+      try await SerenaAppRunner.run(MultiWindowWithNamedDefaultApp.self, arguments: ["--window"])
+    }
+    await #expect(throws: expected) {
+      try await SerenaAppRunner.run(arguments: ["probe", "--window"]) {
+        Issue.record("The scene factory must not run for --window")
+        return Text("Unexpected")
+      }
+    }
+  }
+
   @Test(
     "SerenaDesktop live window propagates .environment/.preferredTheme and --theme/--hot-tokens"
   )

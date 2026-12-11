@@ -165,7 +165,9 @@ struct HelloSerenaApp: ToolingApp {
 }
 ```
 
-Any ``App`` or ``/SerenaAppTooling/ToolingApp`` scene graph can also be inspected and rendered in-process inside `Swift Testing` suites via ``/SerenaTesting/HeadlessSession`` and ``/SerenaAppTooling/SerenaAppRunner``.
+For a live window, use the `@main` entry point above or call `SerenaAppRunner.launch` from a synchronous `main()` on the main thread. SDL uses that thread to create windows, pump events, and close them.
+
+For in-process inspection and rendering in Swift Testing, use ``/SerenaTesting/HeadlessSession`` or the async `run` methods on ``/SerenaAppTooling/SerenaAppRunner``. These methods run headlessly even when a display is available. They handle informational commands such as `--help` and `--list-scenes` first, then reject `--window` for execution.
 
 ## Run interactively or headless
 

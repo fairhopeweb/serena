@@ -20,7 +20,7 @@ Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` t
 | `--theme light\|dark`, `--fps N` | Select semantic color scheme and capture frame rate (default `60`) |
 | `--scene NAME`, `--list-scenes` | Select a registered scene or print registered scenes as JSON |
 | `--hot-tokens PATH` | Apply and live-watch JSON theme token overrides (``/SerenaAppTooling/TokenPatchLoader``) |
-| `--window`, `--headless` | Force interactive window mode or deterministic headless mode |
+| `--window`, `--headless` | Select a live window or headless capture at synchronous launch. Async `SerenaAppRunner.run` only supports headless execution. |
 | `--inspector-sock PATH` | Serve the live `SerenaInspector` JSON-RPC server on Unix domain socket `PATH` |
 | `--inspector-tcp HOST:PORT` | Serve the live `SerenaInspector` JSON-RPC server on a loopback TCP endpoint (`127.0.0.1`, `localhost`, or `::1`) |
 

@@ -8,22 +8,6 @@ internal import SerenaTesting
 public import SerenaUI
 public import ServiceLifecycle
 
-private actor DedicatedLiveWindowExecutor {
-  nonisolated let executor: DedicatedThreadExecutor
-
-  init(name: String) {
-    self.executor = DedicatedThreadExecutor(name: name)
-  }
-
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
-
-  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
-    try work()
-  }
-}
-
 extension SerenaAppRunner {
   /// Callback invoked once live desktop windows are ready on `DesktopWindowLoop`.
   package typealias LiveReadyCallback =
@@ -191,7 +175,7 @@ extension SerenaAppRunner {
     }
   }
 
-  internal static func runLiveSingleWindowSync<Root: View>(
+  private static func runLiveSingleWindowSync<Root: View>(
     plan: PreparedLaunch<Root>,
     executableName: String,
     knobs: InspectorKnobStore,
@@ -236,30 +220,6 @@ extension SerenaAppRunner {
       onWindowsReady: onWindowsReady,
       makeRoot: plan.selected.makeRoot
     )
-  }
-
-  internal static func runLiveWindowOffActor<Root: View>(
-    plan: PreparedLaunch<Root>,
-    executableName: String,
-    knobs: InspectorKnobStore,
-    logger: Logger,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?
-  ) async throws -> AppRunResult {
-    let worker = DedicatedLiveWindowExecutor(name: "serena.runner.window")
-    defer { worker.executor.stop() }
-    let liveStats = try await worker.run {
-      try Self.runLiveSingleWindowSync(
-        plan: plan,
-        executableName: executableName,
-        knobs: knobs,
-        logger: logger,
-        windowFactory: nil,
-        controller: DesktopAppController(),
-        onReady: nil,
-        onInspectorReady: onInspectorReady
-      )
-    }
-    return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
   }
 
   internal static func makeDesktopLoopHooks<Root: View>(
