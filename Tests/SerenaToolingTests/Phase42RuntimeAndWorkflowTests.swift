@@ -344,13 +344,13 @@ extension Phase42RuntimeAndWorkflowTests {
         #endif
 
         guard let url = Bundle.module.url(forResource: "logo", withExtension: "png") else {
-          fputs("MISSING_LOGO\\n", stderr)
+          print("MISSING_LOGO")
           exit(2)
         }
         let data = try Data(contentsOf: url)
         let magic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         guard Array(data.prefix(8)) == magic else {
-          fputs("BAD_PNG_MAGIC\\n", stderr)
+          print("BAD_PNG_MAGIC")
           exit(3)
         }
         print("BUNDLE_MODULE_OK:\\(data.count):\\(Bundle.module.bundlePath)")

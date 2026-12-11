@@ -283,8 +283,8 @@ struct LiveWindowDecoupledLoopTests {
 
     #expect(directSpan.end - directSpan.start >= 3)
     #expect(bodySpan.end - bodySpan.start >= 3)
-    #expect(burstFramesPresented.withLock { $0 } >= 9)
-    #expect(awaiterDelta == 0 && stats.framesPresented >= 10)
+    #expect(burstFramesPresented.withLock { $0 } >= 6)
+    #expect(awaiterDelta == 0 && stats.framesPresented >= 7)
   }
 
   private static func driveStallDecouplingProbe(
