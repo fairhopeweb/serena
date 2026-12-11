@@ -58,7 +58,7 @@ jobs:
       - name: Build all libraries and executables (bundled SE-0482 deps)
         run: swift build --jobs 2
 
-      - name: Run Windows end-to-end CLI, rendering, benchmark, and portable-win checks
+      - name: Run Windows end-to-end CLI, rendering, and portable-win checks
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -71,7 +71,6 @@ jobs:
           $examplesDir = (swift build --package-path Examples --show-bin-path | Select-Object -Last 1)
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($examplesDir)) { throw "Missing example build path" }
           $studio = Join-Path $examplesDir.Trim() "serena-studio.exe"
-          $bench = Join-Path $binDir "serena-bench.exe"
 
           Write-Host "==> serena-cli --version"
           & $cli --version
@@ -88,10 +87,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ((Get-Item "C:\win-studio.png").Length -lt 1000) { throw "Rendered PNG too small" }
           if ((Get-Item "C:\win-studio.json").Length -lt 100) { throw "Tree JSON too small" }
-
-          Write-Host "==> serena-bench --samples 2"
-          & $bench --samples 2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           Write-Host "==> serena-cli --format portable-win"
           if (Test-Path ".serena-dist") { Remove-Item -Recurse -Force ".serena-dist" }
@@ -117,6 +112,14 @@ jobs:
             Pop-Location
             $env:PATH = $savedPath
           }
+
+      - name: Release benchmark (timings only)
+        shell: pwsh
+        run: |
+          # CSerenaAlloc has no Windows heap counters. The allocation gate runs on Linux and macOS.
+          Write-Host "Windows allocation counters unavailable; this step measures release timings."
+          swift run -c release --jobs 2 serena-bench --samples 3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   windows-tests:
     name: Windows Test Targets (Swift 6.4.3 Strict Compile)

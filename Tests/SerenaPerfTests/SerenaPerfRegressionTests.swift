@@ -89,6 +89,24 @@ extension SerenaPerfTests {
     #expect(!bothBlockPos.isZeroNetAllocation)
   }
 
+  @Test("Allocation audit text distinguishes unavailable counters from measured results")
+  func allocationAuditStatus() {
+    func audit(bytes: Int64? = nil, allocations: UInt64? = nil) -> AllocationDelta {
+      AllocationDelta(
+        blocksDelta: 0, bytesDelta: bytes ?? 0, residentDelta: 0,
+        hasBlockCounter: false, hasByteCounter: bytes != nil,
+        cumulativeAllocations: allocations ?? 0, hasCumulativeCounter: allocations != nil
+      )
+    }
+
+    #expect(audit().auditStatus == "UNAVAILABLE")
+    #expect(!audit().isZeroAllocation)
+    #expect(audit(bytes: 0).auditStatus == "PASS")
+    #expect(audit(bytes: 1).auditStatus == "FAIL")
+    #expect(audit(allocations: 1).auditStatus == "FAIL")
+    #expect(audit(bytes: 0, allocations: 1).auditStatus == "FAIL")
+  }
+
   @Test("AllocationGate.measure clamps iterations >= 1 and detects >= 256 KiB allocations")
   func largeAllocationDetectionAndIterationClamp() {
     var retained: [[UInt64]] = []

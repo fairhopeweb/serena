@@ -101,7 +101,7 @@ struct SerenaBenchApp: AsyncParsableCommand {
       print(BenchmarkRunner.formatTable(results))
     }
     print("")
-    let allocStatus = allocationAudit.isZeroAllocation ? "PASS" : "FAIL"
+    let allocStatus = allocationAudit.auditStatus
     print(
       "Steady-frame 120 Hz allocation audit (250 nodes, 120 ticks): \(allocStatus) "
         + "(\(allocationAudit.counterSummary))"
@@ -112,6 +112,11 @@ struct SerenaBenchApp: AsyncParsableCommand {
 }
 
 extension AllocationDelta {
+  package var auditStatus: String {
+    guard hasAnyAllocatorCounter || hasCumulativeCounter else { return "UNAVAILABLE" }
+    return isZeroAllocation ? "PASS" : "FAIL"
+  }
+
   package var counterSummary: String {
     func measured(_ value: some BinaryInteger, _ available: Bool) -> String {
       available ? String(value) : "n/a"
