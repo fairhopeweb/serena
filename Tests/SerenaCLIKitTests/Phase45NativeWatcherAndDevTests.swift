@@ -126,7 +126,9 @@ enum Phase45WatcherFS {
 
 @Suite("Wave 45A: NativeFileWatcher & DevRunner Native Watch", .serialized)
 struct Phase45NativeWatcherAndDevTests {
-  @Test("NativeFileWatcher detects create, modify, in-place, nested subdir, & delete <150ms")
+  @Test(
+    "NativeFileWatcher detects create, modify, in-place, nested subdir, & delete <150ms",
+    .timeLimit(.minutes(1)))
   func nativeWatcherLifecycleLatency() async throws {
     let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-p45-watch")
     defer { Phase45WatcherFS.removeTree(root) }
@@ -182,9 +184,17 @@ struct Phase45NativeWatcherAndDevTests {
     #expect(deleteEvent != nil && deleteMs < 15_000.0)
 
     let tStop = clock.now
+    watcher.requestStop()
+    #expect(watcher.isStopped)
+    // Drain queued edits and require the worker to finish the stream before joining it.
+    await withTaskCancellationHandler {
+      for await _ in watcher.events {}
+    } onCancel: {
+      // Wake the kernel wait for teardown if the stop signal failed.
+      try? POSIXFileIO.writeUTF8("wake", to: fileA)
+    }
     watcher.stop()
     let stopMs = Phase45WatcherFS.elapsedMilliseconds(from: tStop, to: clock.now)
-    #expect(stopMs < 1_000.0 && watcher.isStopped)
     #expect(watcher.watchedDescriptorCount == 0 && watcher.openOSDescriptorCount == 0)
 
     print(
@@ -248,7 +258,9 @@ struct Phase45NativeWatcherAndDevTests {
     }
   }
 
-  @Test("Blocker 5: Polling fallback closes kq/inotify FD immediately and still emits edits")
+  @Test(
+    "Polling fallback releases native watches, emits edits and closes on stop",
+    .timeLimit(.minutes(1)))
   func nativeWatcherClampAndFDBudgetFallback() async throws {
     #expect(NativeFileWatcher.clampDebounceMs(1) == 5)
     #expect(NativeFileWatcher.clampDebounceMs(20) == 20)
@@ -264,7 +276,7 @@ struct Phase45NativeWatcherAndDevTests {
     }
 
     let watcher = NativeFileWatcher(
-      roots: [root],
+      roots: (0..<4).map { PackageFileSystem.joinPath(root, "Dir\($0)") },
       debounceMs: 10,
       maxWatchedDescriptors: 2,
       fallbackPollIntervalMs: 50
@@ -278,18 +290,19 @@ struct Phase45NativeWatcherAndDevTests {
       #expect(watcher.openOSDescriptorCount == 2)
     #endif
 
-    var iter = watcher.events.makeAsyncIterator()
-    try POSIXFileIO.writeUTF8(
-      "let x = 9999\n", to: PackageFileSystem.joinPath(root, "Dir0/F.swift")
-    )
-    let fallbackEvent = await Phase45WatcherFS.nextEvent(from: &iter, timeoutMs: 1_000)
-    #expect(fallbackEvent != nil && fallbackEvent?.usedPollingFallback == true)
+    try POSIXFileIO.writeUTF8("let x = 99\n", to: PackageFileSystem.joinPath(root, "Dir0/F.swift"))
+    let edit = await watcher.events.first { batch in
+      batch.paths.contains { $0.hasSuffix("F.swift") }
+    }
+    let fallbackEvent = try #require(edit)
+    #expect(fallbackEvent.usedPollingFallback && fallbackEvent.kind == .rescan)
 
-    let clock = ContinuousClock()
-    let tStop = clock.now
     watcher.stop()
-    #expect(Phase45WatcherFS.elapsedMilliseconds(from: tStop, to: clock.now) < 100.0)
-    #expect(watcher.openOSDescriptorCount == 0)
+    #expect(watcher.isStopped && watcher.openOSDescriptorCount == 0)
+    // Drain any atomic-write batches through stream completion.
+    for await batch in watcher.events {
+      #expect(batch.usedPollingFallback && batch.kind == .rescan)
+    }
   }
 
   @Test("DevOptions parses --watch-mode native|poll, defaults to native, and updates plan")

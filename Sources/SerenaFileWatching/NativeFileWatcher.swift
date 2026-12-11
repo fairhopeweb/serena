@@ -197,6 +197,8 @@ internal final class WatcherCore: @unchecked Sendable {
   let startupLock = OSConditionLock()
   let joinLock = Mutex<Void>(())
   var workerReady: Bool = false
+  // Called under startupLock immediately before the polling wait.
+  private let onPollWait: (@Sendable () -> Void)?
 
   #if canImport(Darwin)
     var kqFD: Int32 = -1
@@ -233,8 +235,10 @@ internal final class WatcherCore: @unchecked Sendable {
     maxWatchedDescriptors: Int,
     ignoredDirectories: Set<String>,
     fallbackPollIntervalMs: Int,
-    continuation: AsyncStream<NativeFileWatchEvent>.Continuation
+    continuation: AsyncStream<NativeFileWatchEvent>.Continuation,
+    onPollWait: (@Sendable () -> Void)? = nil
   ) {
+    self.onPollWait = onPollWait
     self.roots = roots
     self.debounceMs = debounceMs
     self.maxWatchedDescriptors = maxWatchedDescriptors
@@ -323,7 +327,8 @@ internal final class WatcherCore: @unchecked Sendable {
   /// Polling is interruptible even when the kernel failed to allocate a wake pipe or event.
   func waitAndPoll() {
     let stopped = startupLock.withLock {
-      startupLock.wait(timeoutMilliseconds: Int32(fallbackPollIntervalMs)) { !isStopped }
+      onPollWait?()
+      return startupLock.wait(timeoutMilliseconds: Int32(fallbackPollIntervalMs)) { !isStopped }
     }
     if !stopped { pollFallbackAndEmitIfChanged() }
   }

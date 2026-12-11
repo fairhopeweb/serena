@@ -87,7 +87,35 @@ struct CLILoopBehaviorTests {
     #expect(try DevRunner.readDevSession(inPackagePath: root) == nil)
   }
 
-  @Test("A stopped polling watcher wakes immediately and concurrent stop joins release all handles")
+  @Test("A stop request wakes a parked polling worker without a timer", .timeLimit(.minutes(1)))
+  func wakePollingWorker() async throws {
+    let root = try Self.workspace()
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+    let waiting = AsyncStream<Void>.makeStream()
+    let events = AsyncStream<NativeFileWatchEvent>.makeStream()
+    let worker = WatcherCore(
+      roots: [root, PackageFileSystem.joinPath(root, "Sources")], debounceMs: 20,
+      maxWatchedDescriptors: 1, ignoredDirectories: [], fallbackPollIntervalMs: -1,
+      continuation: events.continuation, onPollWait: { waiting.continuation.finish() }
+    )
+    worker.start()
+    defer { worker.stop() }
+    try #require(worker.isPollingFallbackActive)
+    for await _ in waiting.stream {}
+    // Reacquiring the lock proves the worker has entered its untimed condition wait.
+    worker.startupLock.withLock {}
+    worker.signalStopOnly()
+    await withTaskCancellationHandler {
+      // Only the worker can finish this stream until the deferred join.
+      var iterator = events.stream.makeAsyncIterator()
+      #expect(await iterator.next() == nil)
+    } onCancel: {
+      // Unblock teardown if the test watchdog catches a missing wake.
+      worker.startupLock.withLock { worker.startupLock.broadcast() }
+    }
+  }
+
+  @Test("Concurrent polling watcher stops join the worker and release all handles")
   func concurrentStop() async throws {
     let root = try Self.workspace()
     defer { try? PackageFileSystem.removeItemIfExists(at: root) }
@@ -96,8 +124,9 @@ struct CLILoopBehaviorTests {
       fallbackPollIntervalMs: 5_000
     )
     #expect(watcher.isPollingFallbackActive)
-    let start = ContinuousClock.now
+    #expect(watcher.openOSDescriptorCount > 0)
     watcher.requestStop()
+    #expect(watcher.isStopped)
     await withTaskGroup(of: Void.self) { group in
       for _ in 0..<8 {
         group.addTask {
@@ -106,13 +135,14 @@ struct CLILoopBehaviorTests {
         }
       }
     }
-    #expect(start.duration(to: .now) < .seconds(1))
     var iter = watcher.events.makeAsyncIterator()
     #expect(await iter.next() == nil)
   }
 
   #if !os(Windows)
-    @Test("A failed rebuild waits for another edit before relaunching and preserves child exit")
+    @Test(
+      "A failed rebuild ignores token edits and waits for Swift before preserving child exit",
+      .timeLimit(.minutes(1)))
     func restartAndRetry() async throws {
       let root = try Self.workspace()
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
@@ -121,38 +151,50 @@ struct CLILoopBehaviorTests {
       )
       let first = PackageFileSystem.joinPath(root, "first")
       let last = PackageFileSystem.joinPath(root, "last")
+      // Publish one complete edit, then stay alive until the runner cancels the child.
       try POSIXFileIO.writeUTF8(
-        "#!/bin/sh\nexec 1>&- 2>&-\necho changed > Sources/App.swift\nexec sleep 8\n", to: first)
+        """
+        #!/bin/sh
+        exec 1>&- 2>&-
+        echo changed > edit && mv edit Sources/App.swift || exit 1
+        exec sleep 120
+        """, to: first)
       try POSIXFileIO.writeUTF8("#!/bin/sh\nexit 37\n", to: last)
       try PackageFileSystem.setPermissions(0o755, at: first)
       try PackageFileSystem.setPermissions(0o755, at: last)
       let builds = Mutex<[String]>([])
-      let runner = Task {
-        try await DevRunner.executeSession(options: options) { _, _ async throws(PackageError) in
+      let (tokens, signal) = AsyncStream<Void>.makeStream()
+      async let runner = {
+        defer { signal.finish() }
+        return try await DevRunner.executeSession(options: options) {
+          _, _ async throws(PackageError) in
           let status = try DevRunner.readDevSession(inPackagePath: root)?.status ?? "missing"
           let count = builds.withLock {
             $0.append(status)
             return $0.count
           }
           if count == 1 { return first }
-          if count == 2 { throw .binaryNotFound(path: "Demo") }
+          if count == 2 {
+            try PackageFileSystem.writeUTF8(
+              "{}", to: PackageFileSystem.joinPath(root, "Sources/tokens.json"))
+            throw .binaryNotFound(path: "Demo")
+          }
           return last
+        } onTokensChanged: { _ in
+          signal.yield(())
         }
-      }
-      defer { runner.cancel() }
-      let deadline = ContinuousClock.now + .seconds(5)
-      while ContinuousClock.now < deadline {
-        let session = try? DevRunner.readDevSession(inPackagePath: root)
-        if session?.status == DevSessionStatus.buildFailed.rawValue { break }
-        try await Task.sleep(for: .milliseconds(10))
-      }
-      try await Task.sleep(for: .milliseconds(125))
+      }()
+      // A token-only scan proves the retry watcher is active without triggering another build.
+      var edits = tokens.makeAsyncIterator()
+      try #require(await edits.next() != nil)
       let failure = try #require(try DevRunner.readDevSession(inPackagePath: root))
-      try #require(failure.lastBuildStatus == DevBuildStatus.failed.rawValue)
+      #expect(failure.status == DevSessionStatus.buildFailed.rawValue)
+      #expect(failure.lastBuildStatus == DevBuildStatus.failed.rawValue)
       #expect(builds.withLock { $0 } == ["building", "rebuilding"])
       try POSIXFileIO.writeUTF8(
         "fixed again", to: PackageFileSystem.joinPath(root, "Sources/App.swift"))
-      #expect(try await runner.value == 37)
+      let code = try await runner
+      #expect(code == 37)
       #expect(builds.withLock { $0 } == ["building", "rebuilding", "rebuilding"])
       #expect(try DevRunner.readDevSession(inPackagePath: root) == nil)
     }

@@ -150,7 +150,8 @@ extension DevRunner {
         traits: options.traits,
         disableDefaultTraits: options.disableDefaultTraits
       )
-    }
+    },
+    onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)? = nil
   ) async throws(PackageError) -> Int32 {
     let productName: String
     if let explicit = options.product {
@@ -200,7 +201,7 @@ extension DevRunner {
       logger.info("Inspector socket configured")
       return try await Session(
         options: options, product: productName, launchArgs: launchArgs,
-        watchRoots: watchRoots, build: build
+        watchRoots: watchRoots, onTokensChanged: onTokensChanged, build: build
       ).run()
     }
   }
@@ -210,6 +211,7 @@ extension DevRunner {
     let product: String
     let launchArgs: [String]
     let watchRoots: [String]
+    let onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)?
     let build: Build
 
     func run() async throws(PackageError) -> Int32 {
@@ -238,7 +240,8 @@ extension DevRunner {
         case .waitForNextEdit(let attempt):
           if let next = await DevRunner.waitForSwiftEdit(
             roots: watchRoots, baseDirectory: options.packagePath, watchMode: options.watchMode,
-            pollIntervalMs: options.pollIntervalMs, baseline: snapshot
+            pollIntervalMs: options.pollIntervalMs, baseline: snapshot,
+            onTokensChanged: onTokensChanged
           ) {
             snapshot = next
             event = .sourceChanged(attempt)
@@ -310,7 +313,8 @@ extension DevRunner {
           group.addTask {
             let next = await DevRunner.waitForSwiftEdit(
               roots: watchRoots, baseDirectory: options.packagePath, watchMode: options.watchMode,
-              pollIntervalMs: options.pollIntervalMs, baseline: baseline
+              pollIntervalMs: options.pollIntervalMs, baseline: baseline,
+              onTokensChanged: onTokensChanged
             )
             return .edit(next)
           }
