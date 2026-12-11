@@ -17,7 +17,7 @@ jobs:
   linux:
     name: Linux (Swift 6.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     container:
       image: swift:6.4
     steps:
@@ -50,8 +50,8 @@ jobs:
 
       - name: Verify static DocC build
         run: |
-          bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path /tmp/serena-ci-docs-build --strict
-          rm -rf /tmp/serena-ci-docs /tmp/serena-ci-docs-build
+          bash scripts/build-docs.sh --out-dir /tmp/serena-ci-docs --scratch-path .build --strict
+          rm -rf /tmp/serena-ci-docs
 
       - name: Verify target purity (Serena, SerenaUI, SerenaTesting)
         run: |
