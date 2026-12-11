@@ -239,7 +239,10 @@ internal enum POSIXFFmpegRunner {
       let rc: Int32 = executablePath.withCString { cPath in
         argvPtrs.withUnsafeMutableBufferPointer { argvBuf in
           envPtrs.withUnsafeMutableBufferPointer { envBuf in
-            unsafe posix_spawn(&pid, cPath, &actions, nil, argvBuf.baseAddress, envBuf.baseAddress)
+            guard let argvBase = argvBuf.baseAddress, let envBase = envBuf.baseAddress else {
+              return EINVAL
+            }
+            return unsafe posix_spawn(&pid, cPath, &actions, nil, argvBase, envBase)
           }
         }
       }
