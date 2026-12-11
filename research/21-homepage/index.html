@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Serena: Desktop apps, written in Swift</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body id="top">
+  <header>
+    <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">Serena</a>
+    <nav aria-label="Main">
+      <a href="#examples">Examples</a>
+      <a href="../../Sources/Serena/Serena.docc/Serena.md">Docs</a>
+      <a href="https://github.com/vercel-labs/serena">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div>
+        <h1>Desktop apps,<br>written in <em>Swift.</em></h1>
+        <p>Serena is a GPU-rendered UI framework for macOS, Linux, and Windows.</p>
+        <div class="actions">
+          <a class="primary" href="../../Sources/Serena/Serena.docc/GettingStarted.md">
+            Get started <span aria-hidden="true">→</span>
+          </a>
+          <a href="#examples">View examples <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <img class="ribbon" src="ribbon.svg" width="560" height="460" fetchpriority="high" alt="">
+    </div>
+
+    <section id="examples" aria-labelledby="examples-heading">
+      <div class="switcher">
+        <h2 id="examples-heading">Built with Serena</h2>
+        <fieldset aria-label="Choose an example">
+          <label>
+            <input type="radio" name="example" value="launcher" aria-controls="launcher" checked>
+            Launcher
+          </label>
+          <label>
+            <input type="radio" name="example" value="workspace" aria-controls="workspace">
+            Workspace
+          </label>
+          <label>
+            <input type="radio" name="example" value="controls" aria-controls="controls">
+            Controls
+          </label>
+        </fieldset>
+      </div>
+
+      <article id="launcher" aria-label="Launcher">
+        <a class="preview" href="../../docs/assets/launcher-raycast.png">
+          <img src="../../docs/assets/launcher-raycast.png" width="1080" height="700"
+               alt="Full-size Launcher: translucent command palette and calculator">
+        </a>
+        <div>
+          <h3>A floating command palette</h3>
+          <p>A tinted glass panel keeps the backdrop visible behind search results
+            and an inline calculator.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaLauncher/LauncherView.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code>.frame(width: <span class="value">680</span>)
+.<span class="call">glassEffect</span>(
+  .regular.tint(paletteTint).interactive(),
+  in: <span class="type">RoundedRectangle</span>(
+    cornerRadius: <span class="value">16</span>, style: .continuous
+  )
+)</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-launcher --scene palette-dark --size 1080x700 --theme dark --snap launcher.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="workspace" aria-label="Workspace">
+        <a class="preview" href="../../docs/assets/workspace-agent.png">
+          <img src="../../docs/assets/workspace-agent.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Workspace screenshot: changed files, Swift diff and agent log">
+        </a>
+        <div>
+          <h3>Code review and agent logs</h3>
+          <p>A Swift patch sits above a simulated 50,000-row log. The list builds only the rows
+            in and around the visible range.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaAgentWorkspace/WorkspacePanes.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">List</span>(
+  count: <span class="type">WorkspaceModel</span>.totalLogRows,
+  estimatedRowHeight: <span class="type">Double</span>(
+    <span class="type">WorkspaceModel</span>.logRowHeight
+  ),
+  overscan: <span class="value">2</span>,
+  scrollOffset: model.logScrollOffset,
+  onScroll: { model.<span class="call">scrollLogs</span>(by: $0) }
+) { index in
+  <span class="call">logRow</span>(index: index)
+}</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-agent-workspace --scene diff-review --size 1280x800 --theme dark --snap workspace.png --settle</code>
+          </figure>
+        </div>
+      </article>
+
+      <article id="controls" aria-label="Controls">
+        <a class="preview" href="../../docs/assets/showcase-primitives.png">
+          <img src="../../docs/assets/showcase-primitives.png" width="1280" height="800"
+               loading="lazy" fetchpriority="low"
+               alt="Full-size Controls: inputs, shapes, chart and a million-row list">
+        </a>
+        <div>
+          <h3>Controls bound to state</h3>
+          <p>In this demo, the exposure slider and its label share a value. Dragging the slider
+            updates the percentage in the label.</p>
+          <figure>
+            <figcaption>
+              Swift excerpt
+              <a href="../../Examples/SerenaShowcase/PrimitivesScene.swift">
+                View source <span aria-hidden="true">→</span>
+              </a>
+            </figcaption>
+            <pre><code><span class="type">Slider</span>(
+  value: $model.exposure,
+  in: <span class="value">0...100</span>, step: <span class="value">1</span>
+) {
+  <span class="type">Text</span>(<span class="value">"Exposure (\(Int(model.exposure))%)"</span>)
+}
+.<span class="call">fillCrossAxis</span>()</code></pre>
+          </figure>
+          <figure>
+            <figcaption>Capture from the repo root · Swift 6.4+</figcaption>
+            <code class="command">swift run --package-path Examples serena-showcase --scene primitives --size 1280x800 --theme dark --snap controls.png --settle</code>
+          </figure>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <p>Serena · <a href="../../LICENSE">Apache-2.0</a></p>
+    <nav aria-label="Guides">
+      <a href="../../Sources/Serena/Serena.docc/GettingStarted.md">Getting started</a>
+      <a href="../../Sources/Serena/Serena.docc/ComingFromSwiftUI.md">Coming from SwiftUI</a>
+      <a href="../../Sources/Serena/Serena.docc/TestingAndVerification.md">Testing</a>
+    </nav>
+  </footer>
+</body>
+</html>
