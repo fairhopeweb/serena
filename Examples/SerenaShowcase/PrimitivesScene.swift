@@ -164,7 +164,7 @@ struct PrimitivesShowcaseView: View {
         .background(theme.palette.accentSubtle)
         .cornerRadius(theme.radii.xs)
         .flexShrink(0)
-      Text("SwiftUI Primitives & 1M-Row Variable List")
+      Text("Serena controls & 1M-row variable list")
         .font(theme.typography.callout)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
@@ -198,6 +198,9 @@ struct PrimitivesShowcaseView: View {
       RadioOption(value: "Balanced", label: "Balanced"),
       RadioOption(value: "Ultra", label: "Ultra"),
     ]
+    // Each radio option sizes its hit target from the label, not the group's outer frame.
+    var controlLabel = theme.typography.body
+    controlLabel.lineHeightMultiple = 1.5
     return VStack(alignment: .leading, spacing: 7) {
       Label("Controls & Inputs", badge: "UI")
       Picker("Pipeline", selection: $model.renderMode, options: modeOptions)
@@ -208,20 +211,25 @@ struct PrimitivesShowcaseView: View {
       .fillCrossAxis()
       HStack(alignment: .center, spacing: 14) {
         Checkbox("SDF AA", isOn: $model.antialiasing)
+          .id("primitives-antialiasing")
         Checkbox("Sticky Headers", isOn: $model.stickyHeaders)
+          .id("primitives-sticky-headers")
       }
+      .font(controlLabel)
       RadioGroup(
-        options: qualityOptions,
-        selection: $model.quality,
-        axis: .horizontal,
-        spacing: 12
+        options: qualityOptions, selection: $model.quality, axis: .horizontal, spacing: 12
       )
+      .font(controlLabel)
+      .id("primitives-quality")
+      .accessibilityLabel("Quality")
       HStack(alignment: .center, spacing: 8) {
         Stepper("Layers", value: $model.layerCount, in: 1...16)
         Spacer()
         Link("Spec Docs", destination: "https://serena.dev/docs") { url in
           model.lastOpenedURL = url
         }
+        .font(controlLabel)
+        .id("primitives-spec-docs")
       }
       .fillCrossAxis()
       HStack(alignment: .center, spacing: 12) {
