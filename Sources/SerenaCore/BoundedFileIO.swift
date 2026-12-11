@@ -86,7 +86,7 @@ package enum BoundedFileIO {
       let offset = try startOffset(fileSize: fileSize, maxBytes: maxBytes, tail: tail)
       if offset > 0 {
         var distance = LARGE_INTEGER()
-        distance.QuadPart = offset
+        unsafe distance.QuadPart = offset
         guard unsafe SetFilePointerEx(handle, distance, nil, DWORD(FILE_BEGIN)) else {
           throw .ioFailed(code: Int32(truncatingIfNeeded: GetLastError()))
         }
@@ -194,7 +194,7 @@ package enum BoundedFileIO {
       guard unsafe GetFileSizeEx(handle, &size) else {
         throw .ioFailed(code: Int32(truncatingIfNeeded: GetLastError()))
       }
-      return max(size.QuadPart, 0)
+      return max(unsafe size.QuadPart, 0)
     }
 
   #elseif !os(WASI) && canImport(SystemPackage)
