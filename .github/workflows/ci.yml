@@ -135,15 +135,17 @@ jobs:
             ca-certificates libvulkan1 mesa-vulkan-drivers
 
       - name: Build (bundled SE-0482 deps)
-        run: swift build
+        run: swift build -debug-info-format none
 
       - name: Test (full suite on Lavapipe Vulkan)
         env:
           SERENA_REQUIRE_GPU: "1"
-        run: swift test
+        run: swift test -debug-info-format none
 
       - name: Verify --disable-default-traits builds cleanly with zero binary deps
-        run: swift build --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
+        run: |
+          swift build -debug-info-format none --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
+          rm -rf /tmp/serena-notraits
 
       - name: Verify static DocC build
         run: |
@@ -153,16 +155,18 @@ jobs:
       - name: Verify umbrella Serena stays free of SwiftSyntax, Macros, NIO, and ServiceLifecycle
         run: |
           rm -rf /tmp/serena-umbrella
-          swift build --scratch-path /tmp/serena-umbrella --target Serena
+          swift build -debug-info-format none --scratch-path /tmp/serena-umbrella --target Serena
           for forbidden_mod in SwiftSyntax SerenaMacros SerenaMacrosPlugin NIOCore ServiceLifecycle; do
             if find /tmp/serena-umbrella -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
               echo "ERROR: Umbrella target Serena unexpectedly compiled ${forbidden_mod}"
               exit 1
             fi
           done
+          rm -rf /tmp/serena-umbrella
 
       - name: Release benchmark & 0-alloc steady-frame gate
         run: |
+          rm -rf .build
           swift build -c release --product serena-bench
           .build/release/serena-bench --samples 3 --check-alloc
 
