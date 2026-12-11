@@ -27,7 +27,7 @@ import Testing
 #endif
 
 /// Mock `LiveWindowHost` recording Phase 36 panel/overlay/frame/visibility/timestamp mutations.
-private final class Phase36OverlayMockHost: LiveWindowHost, Sendable {
+internal final class Phase36OverlayMockHost: LiveWindowHost, Sendable {
   private struct State: Sendable {
     var windowState: WindowState
     var queue: [HostEvent] = []
@@ -297,7 +297,7 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: false,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { MockGlobalShortcutDriver() },
           displayLinkPacerFactory: { _ in pacer }
@@ -309,36 +309,34 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
           return host
         },
         onWindowsReady: { handles in
-          let handle = handles[0]
-          let mock = handle.host as! Phase36OverlayMockHost
+          let handle = try #require(handles.first)
+          let mock = try #require(handle.host as? Phase36OverlayMockHost)
           #expect(mock.initialConfig.transparent)
           #expect(!mock.initialConfig.decorations)
           #expect(mock.overlaySpecs.first?.behindWindowMaterial == .hudWindow)
           #expect(mock.visibilityHistory.contains(false))
 
-          await { @AppActor in
-            modelBox.withLock { $0 }?.rowCount = 5
-          }()
+          let model = try #require(modelBox.withLock { $0 })
+          await { @AppActor in model.rowCount = 5 }()
 
-          let clock = ContinuousClock()
-          let deadline = clock.now.advanced(by: .seconds(2))
-          while clock.now < deadline {
-            if mock.frameHistory.contains(where: { abs($0.height - 250.0) <= 1.0 }) {
-              break
-            }
-            try? await Task.sleep(for: .milliseconds(10))
+          let resized = await waitUntilDesktopCondition {
+            guard mock.presentedTimestamps.count >= 2,
+              mock.frameHistory.contains(where: { abs($0.height - 250.0) <= 1.0 })
+            else { return false }
+            return await abs(handle.appHost.environment.viewportSize.y - 250.0) <= 1.0
           }
+          try #require(resized)
           controller.requestStop()
         }
       )
     }
 
-    let mock = hostsBox.withLock { $0.first! }
+    let mock = try #require(hostsBox.withLock { $0.first })
     #expect(stats.windowsOpened == 1)
     #expect(stats.framesPresented >= 2)
     #expect(mock.frameHistory.contains { abs($0.height - 250.0) <= 1.0 })
     let timestamps = mock.presentedTimestamps
-    #expect(timestamps.count >= 2)
+    try #require(timestamps.count >= 2)
     for idx in 1..<timestamps.count {
       #expect(timestamps[idx] > timestamps[idx - 1])
     }
@@ -360,7 +358,7 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: false,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { trayDriver },
           shortcutDriverFactory: { shortcutDriver },
           onShortcutCenterReady: { center in
@@ -380,36 +378,33 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
           return host
         },
         onWindowsReady: { handles in
-          #expect(handles.count == 2)
-          // Close BOTH initial windows so slots becomes completely empty (daemon stays alive!)
-          controller.requestClose(windowID: handles[0].windowID)
-          controller.requestClose(windowID: handles[1].windowID)
-          try? await Task.sleep(for: .milliseconds(40))
+          try #require(handles.count == 2)
+          for handle in handles { controller.requestClose(windowID: handle.windowID) }
+          let windowless = await waitUntilDesktopCondition {
+            handles.allSatisfy { !$0.host.windowState.isOpen }
+          }
+          try #require(windowless)
           #expect(!controller.isStopRequested)
 
-          // Fire global shortcut while daemon has 0 windows.
-          if let nativeID = shortcutDriver.registeredChords.keys.first {
-            shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 0.5))
-            shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 0.6))
-          }
-          // Click tray icon to re-summon the pre-declared OverlayPanel ("pill").
-          trayDriver.simulateClick(itemID: "tray")
+          // Deliver the shortcut while the daemon still has no windows.
+          let nativeID = try #require(shortcutDriver.registeredChords.keys.first)
+          shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 0.5))
+          shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 0.6))
+          try #require(await waitUntilDesktopCondition { shortcutFired.withLock { $0 } })
 
-          let clock = ContinuousClock()
-          let deadline = clock.now.advanced(by: .seconds(2))
-          while clock.now < deadline {
+          trayDriver.simulateClick(itemID: "tray")
+          let summoned = await waitUntilDesktopCondition {
             let pillHost = hostsByTitle.withLock { $0["Quick Pill"] }
-            if shortcutFired.withLock({ $0 }) && pillHost?.windowState.isVisible == true {
-              break
-            }
-            try? await Task.sleep(for: .milliseconds(10))
+            return pillHost?.windowState.isOpen == true && pillHost?.windowState.isVisible == true
           }
+          try #require(summoned)
           // Explicit quit via tray menu item cleanly exits the daemon loop.
           trayDriver.simulateMenuSelection(itemID: "tray", menuItemID: "quit")
         }
       )
     }
 
+    #expect(controller.isStopRequested)
     #expect(shortcutFired.withLock { $0 })
     #expect(stats.windowsOpened >= 3)
     #expect(trayDriver.shutdownCount == 1)

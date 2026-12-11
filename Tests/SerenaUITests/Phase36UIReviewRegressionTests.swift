@@ -111,26 +111,18 @@ struct Phase36UIReviewRegressionTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: false,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { shortcutDriver }
         ),
         controller: controller,
         windowFactory: { MockDesktopWindowHost(config: $0) },
         onWindowsReady: { _ in
-          let clock = ContinuousClock()
-          let deadline = clock.now.advanced(by: .seconds(2))
-          while clock.now < deadline && shortcutDriver.registeredChords.isEmpty {
-            try? await Task.sleep(for: .milliseconds(10))
-          }
-          if let nativeID = shortcutDriver.registeredChords.keys.first {
-            shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 1.0))
-            shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 1.1))
-          }
-          let waitFired = clock.now.advanced(by: .seconds(1))
-          while clock.now < waitFired && !fired.withLock({ $0 }) {
-            try? await Task.sleep(for: .milliseconds(10))
-          }
+          try #require(await waitUntilDesktopCondition { !shortcutDriver.registeredChords.isEmpty })
+          let nativeID = try #require(shortcutDriver.registeredChords.keys.first)
+          shortcutDriver.injectNativeEvent(.chordDown(nativeID: nativeID, timestamp: 1.0))
+          shortcutDriver.injectNativeEvent(.chordUp(nativeID: nativeID, timestamp: 1.1))
+          try #require(await waitUntilDesktopCondition { fired.withLock { $0 } })
           controller.requestStop()
         }
       )
@@ -152,7 +144,7 @@ struct Phase36UIReviewRegressionTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: false,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { trayDriver },
           shortcutDriverFactory: { MockGlobalShortcutDriver() }
         ),
@@ -160,7 +152,7 @@ struct Phase36UIReviewRegressionTests {
         windowFactory: { MockDesktopWindowHost(config: $0) },
         onWindowsReady: { handles in
           readyCount.withLock { $0 = handles.count }
-          try? await Task.sleep(for: .milliseconds(30))
+          try #require(trayDriver.installedItems["daemon-tray"] != nil)
           #expect(!controller.isStopRequested)
           trayDriver.simulateMenuSelection(itemID: "daemon-tray", menuItemID: "quit")
         }
@@ -168,6 +160,7 @@ struct Phase36UIReviewRegressionTests {
     }
     #expect(readyCount.withLock { $0 } == 0)
     #expect(stats.windowsOpened == 0)
+    #expect(controller.isStopRequested)
     #expect(trayDriver.shutdownCount == 1)
   }
 
@@ -175,7 +168,7 @@ struct Phase36UIReviewRegressionTests {
   func closingVisiblePanelAllowsSubsequentToggleToReopen() async throws {
     let trayDriver = MockSystemTrayDriver()
     let controller = DesktopAppController()
-    let openedCount = Mutex(0)
+    let hosts = Mutex<[Phase36OverlayMockHost]>([])
 
     let stats = try await runOffCooperativePool(name: "test.p36.reg.panelReopen") {
       try DesktopAppLauncher.run(
@@ -183,38 +176,42 @@ struct Phase36UIReviewRegressionTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: false,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { trayDriver },
           shortcutDriverFactory: { MockGlobalShortcutDriver() }
         ),
         controller: controller,
         windowFactory: { config in
-          openedCount.withLock { $0 += 1 }
-          return MockDesktopWindowHost(config: config)
+          let host = Phase36OverlayMockHost(config: config)
+          hosts.withLock { $0.append(host) }
+          return host
         },
         onWindowsReady: { handles in
-          #expect(handles.count == 1)
-          // Close the visible panel completely while daemon stays alive.
-          controller.requestClose(windowID: handles[0].windowID)
-          try? await Task.sleep(for: .milliseconds(40))
-          // A single tray click (toggle) must immediately re-open the panel.
+          try #require(handles.count == 1)
+          let panel = handles[0]
+          try #require(panel.host.windowState.isVisible)
+          controller.requestClose(windowID: panel.windowID)
+          // Tray events are pumped before pending close requests. Wait for actual teardown.
+          try #require(await waitUntilDesktopCondition { !panel.host.windowState.isOpen })
+          #expect(!controller.isStopRequested)
           trayDriver.simulateClick(itemID: "palette-tray")
-          let clock = ContinuousClock()
-          let deadline = clock.now.advanced(by: .seconds(2))
-          while clock.now < deadline && openedCount.withLock({ $0 }) < 2 {
-            try? await Task.sleep(for: .milliseconds(10))
+          let reopened = await waitUntilDesktopCondition {
+            let replacement = hosts.withLock { $0.count == 2 ? $0.last : nil }
+            return replacement?.visibilityHistory.last == true
           }
+          try #require(reopened)
           trayDriver.simulateMenuSelection(itemID: "palette-tray", menuItemID: "quit")
         }
       )
     }
-    #expect(openedCount.withLock { $0 } == 2)
+    #expect(controller.isStopRequested)
+    #expect(hosts.withLock { $0.count } == 2)
     #expect(stats.windowsOpened == 2)
   }
 
   @Test("Blocker 8: Clamped OS setFrame does not cause infinite ContentSizing resize ping-pong")
   func contentSizingClampedHostStabilizesWithoutPingPong() async throws {
-    let clampedHostBox = Mutex<ClampedContentSizingMockHost?>(nil)
+    let clampedHostBox = Mutex<Phase36OverlayMockHost?>(nil)
     let controller = DesktopAppController()
 
     _ = try await runOffCooperativePool(name: "test.p36.reg.clamped") {
@@ -223,117 +220,38 @@ struct Phase36UIReviewRegressionTests {
         options: DesktopLaunchOptions(
           preferNativeWebGPU: false,
           enableAccessibility: true,
-          maxDurationSeconds: 5.0,
+          maxDurationSeconds: 30.0,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { MockGlobalShortcutDriver() }
         ),
         controller: controller,
         windowFactory: { config in
-          let host = ClampedContentSizingMockHost(config: config, maxHeight: 180.0)
+          let host = Phase36OverlayMockHost(config: config, maxClampedHeight: 180.0)
           clampedHostBox.withLock { $0 = host }
           return host
         },
-        onWindowsReady: { _ in
-          try? await Task.sleep(for: .milliseconds(120))
+        onWindowsReady: { handles in
+          let panel = try #require(handles.first)
+          let clamped = await waitUntilDesktopCondition {
+            await panel.appHost.environment.viewportSize.y == 180
+          }
+          try #require(clamped)
+          // Exercise successive layout passes at the clamped size, even on a slow host.
+          for _ in 0..<3 {
+            let before = await panel.appHost.session.commitCount
+            panel.host.enqueueSynthetic(.resize(width: 400, height: 180))
+            let committed = await waitUntilDesktopCondition {
+              await panel.appHost.session.commitCount > before
+            }
+            try #require(committed)
+          }
           controller.requestStop()
         }
       )
     }
-    let setFrameCalls = clampedHostBox.withLock { $0?.setFrameCount ?? 0 }
+    let host = try #require(clampedHostBox.withLock { $0 })
+    #expect(host.windowState.height == 180)
+    let setFrameCalls = host.frameHistory.count
     #expect(setFrameCalls >= 1 && setFrameCalls <= 2)
-  }
-}
-
-private final class ClampedContentSizingMockHost: LiveWindowHost, Sendable {
-  private struct State: Sendable {
-    var windowState: WindowState
-    var queue: [HostEvent] = []
-    var pendingWake = false
-    var setFrameCount = 0
-  }
-
-  private struct Wake: WindowWakeHandle, Sendable {
-    weak var owner: ClampedContentSizingMockHost?
-    func wake() { owner?.state.withLock { $0.pendingWake = true } }
-  }
-
-  let videoDriverName = "mock-clamped"
-  let maxHeight: Float
-  private let state: Mutex<State>
-  private let memoryClipboard = MemoryClipboard()
-
-  init(config: WindowConfig, maxHeight: Float) {
-    self.maxHeight = maxHeight
-    self.state = Mutex(State(windowState: WindowState(config: config)))
-  }
-
-  var setFrameCount: Int { state.withLock { $0.setFrameCount } }
-  var windowState: WindowState { state.withLock { $0.windowState } }
-  var clipboard: any ClipboardStore { memoryClipboard }
-  var wakeHandle: any WindowWakeHandle { Wake(owner: self) }
-
-  func pollEvents() -> [HostEvent] { drainLocked() }
-  func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
-    let drained = drainLocked()
-    if !drained.isEmpty || timeoutMilliseconds == 0 { return drained }
-    let deadline = ContinuousClock.now.advanced(
-      by: .milliseconds(timeoutMilliseconds < 0 ? 15 : Int(timeoutMilliseconds))
-    )
-    while ContinuousClock.now < deadline {
-      let ready = state.withLock { !$0.windowState.isOpen || !$0.queue.isEmpty || $0.pendingWake }
-      if ready { return drainLocked() }
-    }
-    return drainLocked()
-  }
-
-  func enqueueSynthetic(_ event: HostEvent) {
-    state.withLock {
-      $0.queue.append(event)
-      $0.pendingWake = true
-    }
-  }
-  func present(framebuffer _: HostFramebuffer) {
-    state.withLock { $0.windowState.needsRedraw = false }
-  }
-  func requestRedraw() {
-    state.withLock {
-      $0.windowState.needsRedraw = true
-      $0.pendingWake = true
-    }
-  }
-  func close() {
-    state.withLock {
-      $0.windowState.isOpen = false
-      $0.pendingWake = true
-    }
-  }
-  func extractNativeSurface() throws -> NativeSurfaceDescriptor {
-    throw SDL3HostError.unsupportedVideoDriver(videoDriverName)
-  }
-  func setCursor(_: CursorStyle) {}
-  func setTitle(_ title: String) { state.withLock { $0.windowState.title = title } }
-  func startTextInput() {}
-  func stopTextInput() {}
-  func setTextInputArea(rect _: LayoutRect, cursorOffset _: Int32) {}
-
-  func setFrame(_ frame: LayoutRect) {
-    let clampedH = min(frame.height, maxHeight)
-    state.withLock { current in
-      current.setFrameCount += 1
-      current.windowState.width = frame.width
-      current.windowState.height = clampedH
-      current.queue.append(.resize(width: frame.width, height: clampedH))
-      current.pendingWake = true
-    }
-  }
-
-  private func drainLocked() -> [HostEvent] {
-    state.withLock { current in
-      current.pendingWake = false
-      guard !current.queue.isEmpty else { return [] }
-      var out: [HostEvent] = []
-      swap(&out, &current.queue)
-      return out
-    }
   }
 }
