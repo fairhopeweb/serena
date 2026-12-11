@@ -121,7 +121,9 @@ extension WindowsPackager {
     try Self.stageMSIXLogoAssets(iconPath: options.iconPath, into: assetsDir)
     let copiedBundles = try PackageResources.copyResourceBundles(
       resourceBundles, into: context.artifactPath)
-    let bundledDLLs = try Self.bundleWindowsSwiftRuntimeDLLs(into: context.artifactPath)
+    let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
+      into: context.artifactPath, verifiedExecutable: options.verify ? staged.exePath : nil
+    )
     let signed = try await Self.signWindowsTargetIfConfigured(
       targetPath: staged.exePath,
       options: options
@@ -186,7 +188,9 @@ extension WindowsPackager {
       resourceBundleNames: copiedBundles
     )
 
-    let bundledDLLs = try Self.bundleWindowsSwiftRuntimeDLLs(into: context.artifactPath)
+    let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
+      into: context.artifactPath, verifiedExecutable: options.verify ? staged.exePath : nil
+    )
     let signed = try await Self.signWindowsTargetIfConfigured(
       targetPath: staged.exePath,
       options: options

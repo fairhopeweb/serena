@@ -1,3 +1,11 @@
+private import SystemPackage
+
+#if canImport(FoundationEssentials)
+  internal import FoundationEssentials
+#else
+  internal import Foundation
+#endif
+
 package enum WindowsPackager {
   internal static var windowsArchLabel: String {
     #if arch(arm64)
@@ -44,7 +52,9 @@ package enum WindowsPackager {
 
     let copiedBundles = try PackageResources.copyResourceBundles(
       resourceBundles, into: context.artifactPath)
-    let bundledDLLs = try Self.bundleWindowsSwiftRuntimeDLLs(into: context.artifactPath)
+    let bundledDLLs = try await Self.bundleWindowsSwiftRuntimeDLLs(
+      into: context.artifactPath, verifiedExecutable: options.verify ? stagedExe : nil
+    )
 
     var signed = false
     if case .identity(let cert) = options.sign {
@@ -104,16 +114,17 @@ package enum WindowsPackager {
         reason: "Windows portable bundle missing executable or sidecar manifest"
       )
     }
-    var auditReport: DynamicDependencyAuditReport?
     #if os(Windows)
-      if let report = try await Self.runWindowsCOFFAudit(
-        binaryPath: stagedExe,
-        bundledLibraries: bundledDLLs
-      ) {
-        guard report.isPure else {
-          throw .auditFailed(violations: report.externalDependencies)
-        }
-        auditReport = report
+      guard
+        let report = try await Self.runWindowsCOFFAudit(
+          binaryPath: stagedExe,
+          bundledLibraries: bundledDLLs
+        )
+      else {
+        throw .toolNotFound("llvm-readobj or dumpbin")
+      }
+      guard report.isPure else {
+        throw .auditFailed(violations: report.externalDependencies)
       }
       if signed {
         _ = try await PackageCommandRunner.run(
@@ -121,48 +132,134 @@ package enum WindowsPackager {
           arguments: ["verify", "/pa", stagedExe]
         )
       }
+      return (report, true)
+    #else
+      return (nil, false)
     #endif
-    return (auditReport, true)
   }
 
   internal static func bundleWindowsSwiftRuntimeDLLs(
-    into destinationDir: String
-  ) throws(PackageError) -> [String] {
+    into destinationDir: String, verifiedExecutable: String?
+  ) async throws(PackageError) -> [String] {
     #if os(Windows)
-      guard let sdkRoot = PackageFileSystem.environmentVariable("SDKROOT") else {
-        return []
-      }
-      let runtimesRoot = PackageFileSystem.joinPath(
-        PackageFileSystem.parentDirectory(of: sdkRoot),
-        "Runtimes"
+      return try await Self.stageWindowsSwiftRuntime(
+        into: destinationDir, verifiedExecutable: verifiedExecutable,
+        environment: PackageFileSystem.environmentVariable, inspect: Self.runWindowsCOFFAudit
       )
-      let candidates = [
-        PackageFileSystem.joinPath(runtimesRoot, "Core\\usr\\bin"),
-        PackageFileSystem.joinPath(runtimesRoot, "usr\\bin"),
-        runtimesRoot,
-      ]
-      var copied: [String] = []
-      var seen: Set<String> = []
-      for dir in candidates where PackageFileSystem.isDirectory(at: dir) {
-        let entries = (try? PackageFileSystem.contentsOfDirectory(at: dir)) ?? []
-        for name in entries where name.lowercased().hasSuffix(".dll") {
-          guard !DynamicDependencyAudit.isWindowsForbiddenDLL(name) else { continue }
-          guard seen.insert(name.lowercased()).inserted else { continue }
-          let src = PackageFileSystem.joinPath(dir, name)
-          guard PackageFileSystem.isRegularFile(at: src) else { continue }
-          let dst = PackageFileSystem.joinPath(destinationDir, name)
-          try PackageFileSystem.copyRegularFileFollowingSymlinks(
-            from: src,
-            to: dst,
-            overwrite: true
-          )
-          copied.append(name)
-        }
-      }
-      return copied
     #else
       return []
     #endif
+  }
+
+  // Swift's Windows rtl.shared.lib.wxs installs these runtime libraries alongside VC runtime
+  // and other files. Never treat an arbitrary DLL in the directory as a Swift redistributable.
+  private static let swiftRuntimeDLLs = [
+    "BlocksRuntime.dll", "FoundationEssentials.dll",
+    "swiftCore.dll", "swiftCRT.dll", "swiftDispatch.dll", "swiftDistributed.dll",
+    "swiftObservation.dll", "swiftRegexBuilder.dll", "swiftRemoteMirror.dll", "swiftRuntime.dll",
+    "swiftSwiftOnoneSupport.dll", "swiftSynchronization.dll", "swiftWinSDK.dll",
+    "swift_Builtin_float.dll", "swift_Concurrency.dll", "swift_Differentiation.dll",
+    "swift_RegexParser.dll", "swift_StringProcessing.dll", "swift_Volatile.dll",
+  ]
+
+  internal static func stageWindowsSwiftRuntime(
+    into destinationDir: String, verifiedExecutable: String?, environment: (String) -> String?,
+    inspect: (String, [String]) async throws(PackageError) -> DynamicDependencyAuditReport?
+  ) async throws(PackageError) -> [String] {
+    let verifying = verifiedExecutable != nil
+    let imports: [String]
+    if let verifiedExecutable {
+      guard let report = try await inspect(verifiedExecutable, []) else {
+        throw .toolNotFound("llvm-readobj or dumpbin")
+      }
+      imports = report.externalDependencies
+    } else {
+      imports = Self.swiftRuntimeDLLs
+    }
+    let runtime = Self.swiftRuntimeDirectory(environment: environment)
+    var pending = imports.map { (importer: String?.none, dependency: $0) }
+    var copied: Set<String> = []
+    while let (importer, dependency) = pending.popLast() {
+      let key = dependency.lowercased()
+      let name: String
+      // Only the Swift overlay and concurrency executor may require the C dispatch runtime.
+      // Direct executable imports are still subject to the final COFF audit.
+      if key == "dispatch.dll",
+        importer == "swiftDispatch.dll" || importer == "swift_Concurrency.dll"
+      {
+        name = "dispatch.dll"
+      } else if let allowed = Self.swiftRuntimeDLLs.first(where: { $0.lowercased() == key }),
+        !DynamicDependencyAudit.isWindowsForbiddenDLL(allowed)
+      {
+        name = allowed
+      } else {
+        if verifying, let importer {
+          throw .auditFailed(violations: ["\(importer) imports \(dependency)"])
+        }
+        continue
+      }
+      guard !copied.contains(name) else { continue }
+      guard let source = runtime?.appending(name), Self.isRuntimeFile(source) else {
+        if verifying || importer != nil {
+          let origin = importer ?? verifiedExecutable ?? "Swift runtime"
+          throw .verificationFailed(
+            reason: "Missing Swift runtime DLL \(name) required by \(origin)")
+        }
+        continue
+      }
+      try PackageFileSystem.copyRegularFileFollowingSymlinks(
+        from: source.string, to: PackageFileSystem.joinPath(destinationDir, name)
+      )
+      copied.insert(name)
+      guard verifying || name == "swiftDispatch.dll" || name == "swift_Concurrency.dll" else {
+        continue
+      }
+      guard let report = try await inspect(source.string, []) else {
+        if verifying { throw .toolNotFound("llvm-readobj or dumpbin") }
+        continue
+      }
+      pending.append(contentsOf: report.externalDependencies.map { (name, $0) })
+    }
+    return copied.sorted()
+  }
+
+  private static func isRuntimeFile(_ path: FilePath) -> Bool {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: path.string)
+    return (attributes?[.type] as? FileAttributeType) == .typeRegular
+  }
+
+  private static func swiftRuntimeDirectory(environment: (String) -> String?) -> FilePath? {
+    // The installer gives Platforms and Runtimes the same root and product version.
+    if let sdkRoot = environment("SDKROOT") {
+      var sdk = FilePath(sdkRoot)
+      let suffix = sdk.components.suffix(6).map { $0.string.lowercased() }
+      if sdk.isAbsolute, sdk.isLexicallyNormal, suffix.count == 6, suffix[0] == "platforms",
+        suffix.dropFirst(2) == ["windows.platform", "developer", "sdks", "windows.sdk"]
+      {
+        sdk.components.removeLast(6)
+        let runtime = sdk.appending("Runtimes/\(suffix[1])/usr/bin")
+        if Self.isRuntimeFile(runtime.appending("swiftCore.dll")) { return runtime }
+      }
+    }
+
+    // A per-user installation adds its runtime to PATH. Only consider installer locations,
+    // never arbitrary directories containing swiftCore.dll or relative entries such as `.`.
+    let roots = [
+      environment("LOCALAPPDATA").map { FilePath($0).appending("Programs/Swift/Runtimes") },
+      environment("ProgramFiles").map { FilePath($0).appending("Swift/Runtimes") },
+    ].compactMap { $0?.string.lowercased() }
+    for entry in (environment("PATH") ?? "").split(separator: ";") {
+      let runtime = FilePath(String(entry))
+      guard runtime.isAbsolute, runtime.isLexicallyNormal,
+        FilePath(runtime.string.lowercased()).ends(with: "usr/bin")
+      else { continue }
+      var root = runtime
+      guard root.components.count >= 3 else { continue }
+      root.components.removeLast(3)
+      guard roots.contains(root.string.lowercased()) else { continue }
+      if Self.isRuntimeFile(runtime.appending("swiftCore.dll")) { return runtime }
+    }
+    return nil
   }
 
   #if os(Windows)
@@ -175,7 +272,7 @@ package enum WindowsPackager {
           "llvm-readobj",
           arguments: ["--coff-imports", binaryPath]
         )
-        return DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+        return try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
           output.stdout,
           bundledLibraries: bundledLibraries
         )
@@ -185,7 +282,7 @@ package enum WindowsPackager {
           "dumpbin",
           arguments: ["/dependents", binaryPath]
         )
-        return DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+        return try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
           output.stdout,
           bundledLibraries: bundledLibraries
         )

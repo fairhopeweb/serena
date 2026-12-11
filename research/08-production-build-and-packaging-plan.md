@@ -750,9 +750,10 @@ Core flags for `serena package`:
   MyApp-windows-x86_64/
   ├── MyApp.exe
   ├── MyApp.exe.manifest        # PerMonitorV2 HiDPI + UTF-8 code page + LongPathAware
-  ├── swiftCore.dll             # (plus Swift runtime DLLs copied from %SDKROOT%\..\Runtimes\)
+  ├── swiftCore.dll             # plus required DLLs from Runtimes\<version>\usr\bin
   └── *.resources/              # any SwiftPM resource bundles
   ```
+- The Swift 6.4.3 [installer layout](https://github.com/swiftlang/swift-installer-scripts/blob/swift-6.4.3-RELEASE/platforms/Windows/shared/shared.wxs) places `Platforms` and `Runtimes` under one installation root. Follow the executable's COFF imports through the [runtime DLL set](https://github.com/swiftlang/swift-installer-scripts/blob/swift-6.4.3-RELEASE/platforms/Windows/rtl/shared/lib/rtl.shared.lib.wxs). Only the [Swift dispatch overlay](https://github.com/swiftlang/swift-corelibs-libdispatch/blob/swift-6.4.3-RELEASE/src/swift/CMakeLists.txt) and [concurrency executor](https://github.com/swiftlang/swift/blob/swift-6.4.3-RELEASE/stdlib/public/Concurrency/CMakeLists.txt) may import `dispatch.dll`. `WindowsSwiftRuntimeTests` checks these edges, and Windows CI renders a Studio snapshot from the package with only Windows system directories on `PATH`.
 - **Generated `MyApp.exe.manifest`:** declares `<dpiAwareness>PerMonitorV2</dpiAwareness>` (prevents blurry 100%-scaled Windows DWM stretching on 150%/200% displays), `<activeCodePage>UTF-8</activeCodePage>`, and `<longPathAware>true</longPathAware>`.
 - **`--gui-subsystem` flag:** passes `-Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup` so double-clicking `MyApp.exe` opens only the Serena desktop window with no stray `cmd.exe` console window.
 - Optional Authenticode signing via `signtool.exe` when `--sign` is specified.

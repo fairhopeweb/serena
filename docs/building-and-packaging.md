@@ -168,7 +168,7 @@ HelloSerena.AppDir/
 
 ## Windows
 
-`swift build -c release` statically links `wgpu_native.lib`, `SDL3-static.lib`, and `accesskit.lib` directly into the `.exe` on `x86_64` (and `serena package` uses architecture-aware naming for both `x86_64` and `arm64`). `serena package --format portable-win` stages a self-contained `<App>-windows-<arch>/` directory (copying non-forbidden Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` and producing a `.zip` archive on Windows hosts):
+On `x86_64`, `swift build -c release` statically links `wgpu_native.lib`, `SDL3-static.lib`, and `accesskit.lib` into the executable. `serena package --format portable-win` stages the executable and its Swift runtime in `<App>-windows-<arch>/`, where `<arch>` is `x86_64` or `arm64`. On Windows, the packager also creates a `.zip` archive when `tar` is available:
 
 ```text
 HelloSerena-windows-x86_64/
@@ -176,7 +176,7 @@ HelloSerena-windows-x86_64/
 ├── HelloSerena.exe.manifest      # PerMonitorV2 HiDPI + UTF-8 code page + longPathAware
 ├── HelloSerena.ico               # Pure-Swift multi-resolution .ico synthesized from --icon
 ├── HelloSerena.rc                # Windows VERSIONINFO + icon PE resource script (.res via llvm-rc/rc.exe)
-├── swiftCore.dll                 # plus Swift runtime DLLs from %SDKROOT%\..\Runtimes\ (Windows hosts)
+├── swiftCore.dll                 # plus the other Swift runtime DLLs the app needs
 └── *.resources/                  # SwiftPM target resource bundles, if any
 ```
 
@@ -210,7 +210,8 @@ Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, s
 
 - **Pure-Swift `.ico` and `.rc` / `.res` generation**: `PackageIconSynthesizer` encodes a multi-resolution `<Product>.ico` from `.ico`, `.png`, `.jpg`, `.webp`, or `.svg`, writes `<Product>.rc` (`VERSIONINFO` + icon resource), and compiles `<Product>.res` via `llvm-rc` or `rc.exe` on Windows when available.
 - **Suppress the console window (`--gui-subsystem`)**: Passes `-Xlinker /SUBSYSTEM:WINDOWS -Xlinker /ENTRY:mainCRTStartup` so launching `HelloSerena.exe` from Explorer opens only the desktop window without a `cmd.exe` console.
-- **Swift runtime DLLs and COFF import audit**: On Windows hosts, copies Swift runtime DLLs from `%SDKROOT%\..\Runtimes\` next to `HelloSerena.exe`, audits imports via `llvm-readobj --coff-imports` (or `dumpbin /dependents`) through `DynamicDependencyAudit`, and packages `<App>-windows-<arch>/` into a `.zip` archive.
+- **Swift runtime DLLs**: The packager uses `SDKROOT` to locate `Runtimes\<version>\usr\bin` under the same Swift installation as `Platforms\<version>`. If that lookup fails, it checks `PATH` for a runtime under `%LOCALAPPDATA%\Programs\Swift` or `%ProgramFiles%\Swift`.
+- **COFF import audit**: On Windows, verification requires `llvm-readobj --coff-imports` or `dumpbin /dependents`. The packager follows imports from the executable through the approved Swift runtime DLLs and copies them next to the executable. It rejects unresolved dependencies. The Swift concurrency runtime and dispatch overlay can require `dispatch.dll`, but the executable cannot import it directly. Check for `audit=pure` and `verify=verified` in the package summary. Without a COFF tool, `--no-verify` cannot determine whether the runtime needs `dispatch.dll` and can leave the package incomplete. Use verification for distribution.
 - **RFC 3161 timestamped Authenticode signing**: Pass `--sign <cert-subject>` (and optional `--timestamp-url <url>`, defaulting to `http://timestamp.digicert.com`) to sign via `signtool.exe sign /fd SHA256 /tr <url> /td SHA256 /n <cert>` and verify with `signtool.exe verify /pa`.
 
 ## SwiftPM offline builds, CI caching, and private mirrors

@@ -95,16 +95,31 @@ jobs:
 
           Write-Host "==> serena-cli --format portable-win"
           if (Test-Path ".serena-dist") { Remove-Item -Recurse -Force ".serena-dist" }
-          & $cli --package-path Examples --product serena-studio --format portable-win --binary $studio --output .serena-dist
+          $summary = & $cli --package-path Examples --product serena-studio --format portable-win --binary $studio --output .serena-dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $stage = Join-Path .serena-dist 'serena-studio-windows-x86_64'
-          foreach ($name in 'serena-studio.exe', 'serena-studio.exe.manifest', 'serena-studio.res') {
+          $summary | Write-Host
+          if (-not ($summary -match 'audit=pure, .*verify=verified')) { throw "Missing verified COFF audit" }
+          $stage = Resolve-Path '.serena-dist/serena-studio-windows-x86_64'
+          foreach ($name in 'serena-studio.exe', 'serena-studio.exe.manifest', 'serena-studio.res', 'swiftCore.dll') {
             if ((Get-Item (Join-Path $stage $name)).Length -eq 0) { throw "Empty artifact: $name" }
           }
-          Get-ChildItem -Path ".serena-dist" -Recurse | Select-Object FullName, Length
+
+          Write-Host "==> Render from the packaged app without the installed Swift runtime on PATH"
+          $savedPath = $env:PATH
+          Push-Location $env:RUNNER_TEMP
+          try {
+            $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+            $snapshot = Join-Path $env:RUNNER_TEMP 'portable-studio.png'
+            & (Join-Path $stage 'serena-studio.exe') --scene diff-review --snap $snapshot --settle
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ((Get-Item $snapshot).Length -lt 1000) { throw "Packaged render too small" }
+          } finally {
+            Pop-Location
+            $env:PATH = $savedPath
+          }
 
   windows-tests:
-    name: Windows Test Targets (Swift 6.4.3 Strict Compile & Link)
+    name: Windows Test Targets (Swift 6.4.3 Strict Compile)
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

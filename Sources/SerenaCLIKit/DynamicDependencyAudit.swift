@@ -184,10 +184,11 @@ package enum DynamicDependencyAudit {
 
   /// Parses Windows `llvm-readobj --coff-imports` or `dumpbin /dependents` output into Windows
   /// system DLLs, bundle-relative staged DLLs, and unexpected/forbidden external DLLs.
+  /// Throws when no imports are recognized; empty or localized output cannot prove purity.
   package static func parseWindowsCOFFImportsOutput(
     _ output: String,
     bundledLibraries: [String] = []
-  ) -> DynamicDependencyAuditReport {
+  ) throws(PackageError) -> DynamicDependencyAuditReport {
     let bundledSet = Set(bundledLibraries.map { Self.windowsBasename(of: $0).lowercasedASCII() })
     let importedDLLs = Self.extractWindowsImportedDLLs(from: output)
 
@@ -212,6 +213,9 @@ package enum DynamicDependencyAudit {
       }
     }
 
+    guard !seen.isEmpty else {
+      throw .verificationFailed(reason: "No Windows COFF imports recognized")
+    }
     return DynamicDependencyAuditReport(
       systemDependencies: system,
       bundleRelativeDependencies: bundleRelative,
@@ -439,8 +443,8 @@ extension DynamicDependencyAudit {
 
   private static let windowsSystemDLLs: Set<String> = [
     "advapi32.dll", "avrt.dll", "bcrypt.dll", "bcryptprimitives.dll", "cfgmgr32.dll",
-    "comctl32.dll", "comdlg32.dll", "concrt140.dll", "crypt32.dll", "d2d1.dll", "d3d11.dll",
-    "d3d12.dll", "dbghelp.dll", "dinput8.dll", "dwmapi.dll", "dwrite.dll", "dxgi.dll",
+    "combase.dll", "comctl32.dll", "comdlg32.dll", "concrt140.dll", "crypt32.dll", "d2d1.dll",
+    "d3d11.dll", "d3d12.dll", "dbghelp.dll", "dinput8.dll", "dwmapi.dll", "dwrite.dll", "dxgi.dll",
     "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "kernelbase.dll",
     "mfplat.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcrt.dll",
     "mswsock.dll", "netapi32.dll", "normaliz.dll", "ntdll.dll", "ole32.dll", "oleacc.dll",
@@ -462,8 +466,8 @@ extension DynamicDependencyAudit {
     var readobjBlockDepth = 0
     var inDumpbinSection = false
 
-    for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
-      let trimmed = Self.stripTrailingCR(String(rawLine)).trimmingASCIIWhitespace()
+    for rawLine in output.split(whereSeparator: \.isNewline) {
+      let trimmed = String(rawLine).trimmingASCIIWhitespace()
       if trimmed.isEmpty {
         continue
       }
@@ -497,7 +501,7 @@ extension DynamicDependencyAudit {
       if inDumpbinSection {
         if lower == "summary" || lower.hasPrefix("dump of file") || trimmed.hasSuffix(":") {
           inDumpbinSection = false
-        } else if lower.hasSuffix(".dll") && !trimmed.contains(" ") {
+        } else if lower.hasSuffix(".dll") {
           dlls.append(trimmed)
         }
       }

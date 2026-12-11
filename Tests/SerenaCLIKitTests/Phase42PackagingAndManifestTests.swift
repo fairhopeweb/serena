@@ -281,8 +281,39 @@ struct Phase42PackagingAndManifestTests {
     #expect(sneakyReport.externalDependencies.count == 3)
   }
 
+  @Test("Windows COFF requires recognizable imports, even when only system DLLs are linked")
+  func windowsCOFFRequiresRecognizedImports() throws {
+    let failure = PackageError.verificationFailed(reason: "No Windows COFF imports recognized")
+    for output in [
+      "", "Das Abbild hat folgende Abhängigkeiten:\r\nswiftCore.dll\r\n", "Import {\n}",
+    ] {
+      #expect(throws: failure) { try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(output) }
+    }
+    let output = "Image has the following dependencies:\r\nCOMBASE.dll\r\n"
+    let report = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(output)
+    #expect(report.isPure)
+    #expect(report.systemDependencies == ["COMBASE.dll"])
+  }
+
+  @Test("Windows COFF accepts COM and bundled Swift DLLs case-insensitively, not unknown DLLs")
+  func windowsCOFFCombaseClassification() throws {
+    let imports =
+      "Image has the following dependencies:\r\n"
+      + "  ComBase.DLL\r\n  swiftCore.dll\r\n  combase vendor.dll  \r\nSummary"
+    let report = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      imports, bundledLibraries: ["SWIFTCORE.DLL"]
+    )
+    #expect(report.systemDependencies == ["ComBase.DLL"])
+    #expect(report.bundleRelativeDependencies == ["swiftCore.dll"])
+    #expect(report.externalDependencies == ["combase vendor.dll"])
+    #expect(!report.isPure)
+
+    let unbundled = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(imports)
+    #expect(unbundled.externalDependencies == ["swiftCore.dll", "combase vendor.dll"])
+  }
+
   @Test("Windows COFF imports parser handles llvm-readobj and dumpbin outputs")
-  func windowsCOFFImportsAuditParsing() {
+  func windowsCOFFImportsAuditParsing() throws {
     let readobjOutput = """
       File: DemoApp.exe
       Format: COFF-x86-64
@@ -305,9 +336,8 @@ struct Phase42PackagingAndManifestTests {
         Name: custom_vendor.dll
       }
       """
-    let withBundled = DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      readobjOutput,
-      bundledLibraries: ["swiftCore.dll"]
+    let withBundled = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      readobjOutput, bundledLibraries: ["swiftCore.dll"]
     )
     #expect(!withBundled.isPure)
     #expect(
@@ -336,9 +366,8 @@ struct Phase42PackagingAndManifestTests {
 
         Summary
       """
-    let dumpbinPure = DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      dumpbinOutput,
-      bundledLibraries: ["swiftCore.dll", "FoundationEssentials.dll"]
+    let dumpbinPure = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      dumpbinOutput, bundledLibraries: ["swiftCore.dll", "FoundationEssentials.dll"]
     )
     #expect(dumpbinPure.isPure)
     #expect(dumpbinPure.systemDependencies == ["KERNEL32.dll", "USER32.dll", "SHELL32.dll"])
@@ -353,9 +382,8 @@ struct Phase42PackagingAndManifestTests {
           wgpu_native.dll
         Summary
       """
-    let forbiddenWin = DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      forbiddenDumpbin,
-      bundledLibraries: ["SDL3.dll", "wgpu_native.dll"]
+    let forbiddenWin = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      forbiddenDumpbin, bundledLibraries: ["SDL3.dll", "wgpu_native.dll"]
     )
     #expect(!forbiddenWin.isPure)
     #expect(forbiddenWin.externalDependencies == ["SDL3.dll", "wgpu_native.dll"])
@@ -365,7 +393,7 @@ struct Phase42PackagingAndManifestTests {
 @Suite("Wave 42A: Security & Review Blocker Regressions")
 struct Phase42ReviewBlockerTests {
   @Test("Blocker 4: Windows COFF parser handles nested DelayImport blocks and rejects ICU/dispatch")
-  func windowsCOFFNestedDelayImportAndForbiddenDLLs() {
+  func windowsCOFFNestedDelayImportAndForbiddenDLLs() throws {
     let nestedReadobj = """
       File: SerenaApp.exe
       Format: COFF-x86-64
@@ -405,9 +433,8 @@ struct Phase42ReviewBlockerTests {
       "_FoundationICU.dll", "Foundation.dll", "dispatch.dll",
       "FoundationEssentials.dll", "swiftCore.dll",
     ]
-    let report = DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      nestedReadobj,
-      bundledLibraries: bundled
+    let report = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      nestedReadobj, bundledLibraries: bundled
     )
     #expect(!report.isPure)
     #expect(report.systemDependencies == ["KERNEL32.dll", "SHELL32.dll"])
