@@ -1,6 +1,7 @@
-import SerenaGPU
+public import SerenaCore
 import SerenaLayout
 import SerenaMotion
+import SerenaRender
 
 internal struct ScrollSpringTarget: BitwiseCopyable, Sendable, Equatable {
   var target: SIMD2<Double>

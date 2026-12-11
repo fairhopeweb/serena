@@ -1,3 +1,4 @@
+internal import SerenaCore
 internal import SerenaLayout
 public import SerenaText
 

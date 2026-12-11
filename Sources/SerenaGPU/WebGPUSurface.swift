@@ -1,103 +1,10 @@
 internal import CWebGPU
+internal import SerenaCore
 internal import SerenaRender
-
-#if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-  internal import SerenaMetal
-#endif
-
-/// Opaque, `Sendable`, `CWebGPU`-free handle wrapping a native OS window or layer pointer.
-@frozen
-@safe
-public struct NativeSurfaceHandle: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let bitPattern: UInt
-
-  @inlinable
-  public init(bitPattern: UInt) {
-    self.bitPattern = bitPattern
-  }
-
-  @unsafe
-  public init(_ pointer: UnsafeMutableRawPointer) {
-    self.bitPattern = UInt(bitPattern: pointer)
-  }
-
-  public var isNull: Bool { bitPattern == 0 }
-
-  internal var rawPointer: UnsafeMutableRawPointer? {
-    unsafe UnsafeMutableRawPointer(bitPattern: bitPattern)
-  }
-}
-
-/// Cross-platform native surface descriptor for attaching `GPUSurfaceTarget` to a live window
-/// without exposing `CWebGPU` types or legacy Apple frameworks.
-public enum NativeSurfaceDescriptor: Sendable, Equatable, Hashable {
-  /// macOS / iOS `CAMetalLayer` pointer (extracted via SDL3 `SDL_Metal_GetLayer`).
-  case metalLayer(NativeSurfaceHandle)
-  /// Linux Wayland `(wl_display*, wl_surface*)`.
-  case wayland(display: NativeSurfaceHandle, surface: NativeSurfaceHandle)
-  /// Linux X11 Xlib `(Display*, Window)`.
-  case xlib(display: NativeSurfaceHandle, window: UInt64)
-  /// Linux X11 XCB `(xcb_connection_t*, xcb_window_t)`.
-  case xcb(connection: NativeSurfaceHandle, window: UInt32)
-  /// Windows Win32 `(HINSTANCE, HWND)`.
-  case win32(hinstance: NativeSurfaceHandle, hwnd: NativeSurfaceHandle)
-  /// Android `ANativeWindow*`.
-  case androidNativeWindow(NativeSurfaceHandle)
-}
-
-/// Swapchain presentation pacing mode.
-@frozen
-public enum SurfacePresentMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  case fifo = 0
-  case fifoRelaxed = 1
-  case immediate = 2
-  case mailbox = 3
-}
-
-/// Portable swapchain alpha compositing mode negotiated with the OS compositor.
-@frozen
-public enum SurfaceCompositeAlphaMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  case auto = 0
-  case opaque = 1
-  case preMultiplied = 2
-  case postMultiplied = 3
-  case inherit = 4
-}
-
-/// Complete swapchain configuration applied when creating or reconfiguring a `GPUSurfaceTarget`.
-@frozen
-public struct SurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var width: Int
-  public var height: Int
-  public var presentMode: SurfacePresentMode
-  public var transparent: Bool
-
-  @inlinable
-  public init(
-    width: Int,
-    height: Int,
-    presentMode: SurfacePresentMode = .fifo,
-    transparent: Bool = false
-  ) {
-    self.width = width
-    self.height = height
-    self.presentMode = presentMode
-    self.transparent = transparent
-  }
-}
-
-/// Result of attempting to render and present one frame onto a live `GPUSurfaceTarget`.
-@frozen
-public enum SurfaceFrameStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  case presented = 0
-  case suboptimalPresented = 1
-  case skippedOccluded = 2
-  case needsReconfigure = 3
-}
 
 /// Internal `@safe` owner of a live `WGPUSurface` handle and its active configuration.
 @safe
-internal final class OwnedWebGPUSurface {
+internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
   let context: WebGPUContext
   let surface: SurfaceHandle
   var configuredFormat: WGPUTextureFormat

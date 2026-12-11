@@ -1,14 +1,4 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
 
 /// Visual property modulated by a render-thread `LoopSpec`.
 @frozen
@@ -130,9 +120,9 @@ public struct LoopSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
     switch waveform {
     case .sine:
       if autoreverses {
-        return 0.5 - 0.5 * cos(2.0 * Double.pi * u)
+        return 0.5 - 0.5 * SerenaMath.cos(2.0 * Double.pi * u)
       }
-      return 0.5 - 0.5 * cos(Double.pi * u)
+      return 0.5 - 0.5 * SerenaMath.cos(Double.pi * u)
     case .triangle:
       if autoreverses {
         return u < 0.5 ? (u * 2.0) : ((1.0 - u) * 2.0)

@@ -3,7 +3,7 @@ public import SerenaCore
 public import SerenaHost
 public import SerenaLayout
 private import SerenaMotion
-public import SerenaRef
+public import SerenaRender
 public import SerenaRuntime
 public import SerenaUI
 

@@ -6,7 +6,7 @@ import Synchronization
 #endif
 
 internal struct MetalUberPipelineKey: Hashable, Sendable {
-  let variant: MetalUberVariant
+  let variant: ActiveUberVariant
   let blendMode: MetalBlendMode
   let pinnedKind: PrimitiveKind?
   let pixelFormat: MetalPixelFormat
@@ -116,16 +116,16 @@ internal final class MetalPipelineCache: Sendable {
   }
 
   func uberPipeline(
-    variant: MetalUberVariant,
+    variant: ActiveUberVariant,
     blendMode: MetalBlendMode,
     pinnedKind: PrimitiveKind? = nil,
     pixelFormat: MetalPixelFormat = .rgba16Float
-  ) throws(MetalError) -> MetalRenderPipeline {
-    let effectiveVariant: MetalUberVariant =
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
+    let effectiveVariant: ActiveUberVariant =
       (variant == .lcdDualSource && blendMode != .dualSourceLCD) ? .windfoil : variant
     if effectiveVariant == .lcdDualSource && !supportsDualSource {
-      throw .pipelineCreationFailed(
-        name: "uber.lcdDualSource",
+      throw .shaderCompilationFailed(
+        shader: "uber.lcdDualSource",
         message: "Dual-source blending is unsupported on this Metal adapter"
       )
     }
@@ -154,7 +154,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropDown() throws(MetalError) -> MetalRenderPipeline {
+  func backdropDown() throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropDownPipeline },
       write: { $0.backdropDownPipeline = $1 },
@@ -168,7 +168,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropUp() throws(MetalError) -> MetalRenderPipeline {
+  func backdropUp() throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropUpPipeline },
       write: { $0.backdropUpPipeline = $1 },
@@ -182,7 +182,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func backdropComposite() throws(MetalError) -> MetalRenderPipeline {
+  func backdropComposite() throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.backdropCompositePipeline },
       write: { $0.backdropCompositePipeline = $1 },
@@ -196,7 +196,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func layerBlur(mode: UInt32 = 0, additive: Bool) throws(MetalError) -> MetalRenderPipeline {
+  func layerBlur(mode: UInt32 = 0, additive: Bool) throws(SerenaGPUError) -> MetalRenderPipeline {
     let key = MetalLayerBlurKey(mode: mode, additive: additive)
     return try cached(
       read: { $0.layerBlurPipelines[key] },
@@ -215,7 +215,7 @@ internal final class MetalPipelineCache: Sendable {
 
   func clearColor(
     pixelFormat: MetalPixelFormat = .rgba16Float
-  ) throws(MetalError) -> MetalRenderPipeline {
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.clearColorPipelines[pixelFormat] },
       write: { $0.clearColorPipelines[pixelFormat] = $1 },
@@ -229,7 +229,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func presentBlit(format: MetalPixelFormat) throws(MetalError) -> MetalRenderPipeline {
+  func presentBlit(format: MetalPixelFormat) throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.presentBlitPipelines[format] },
       write: { $0.presentBlitPipelines[format] = $1 },
@@ -243,7 +243,7 @@ internal final class MetalPipelineCache: Sendable {
     )
   }
 
-  func effectPipeline() throws(MetalError) -> MetalRenderPipeline {
+  func effectPipeline() throws(SerenaGPUError) -> MetalRenderPipeline {
     try cached(
       read: { $0.effectPipeline },
       write: { $0.effectPipeline = $1 },
@@ -261,31 +261,36 @@ internal final class MetalPipelineCache: Sendable {
     read: (State) -> MetalRenderPipeline?,
     write: (inout State, MetalRenderPipeline) -> Void,
     spec: PipelineSpec
-  ) throws(MetalError) -> MetalRenderPipeline {
-    let preflight: Result<MetalRenderPipeline?, MetalError> = state.withLock { s in
-      if s.closed { return .failure(.unavailable("MetalPipelineCache has been released")) }
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
+    let preflight: Result<MetalRenderPipeline?, SerenaGPUError> = state.withLock { s in
+      if s.closed {
+        return .failure(.hardwareUnavailable("MetalPipelineCache has been released"))
+      }
       return .success(read(s))
     }
     if let existing = try preflight.get() {
       return existing
     }
     let created = try createPipeline(spec)
-    let outcome: (result: Result<MetalRenderPipeline, MetalError>, discard: MetalRenderPipeline?) =
-      state.withLock { s in
-        if s.closed {
-          return (.failure(.unavailable("MetalPipelineCache has been released")), created)
+    let outcome:
+      (result: Result<MetalRenderPipeline, SerenaGPUError>, discard: MetalRenderPipeline?) =
+        state.withLock { s in
+          if s.closed {
+            return (
+              .failure(.hardwareUnavailable("MetalPipelineCache has been released")), created
+            )
+          }
+          if let winner = read(s) {
+            return (.success(winner), created)
+          }
+          write(&s, created)
+          return (.success(created), nil)
         }
-        if let winner = read(s) {
-          return (.success(winner), created)
-        }
-        write(&s, created)
-        return (.success(created), nil)
-      }
     _ = outcome.discard
     return try outcome.result.get()
   }
 
-  private func createPipeline(_ spec: PipelineSpec) throws(MetalError) -> MetalRenderPipeline {
+  private func createPipeline(_ spec: PipelineSpec) throws(SerenaGPUError) -> MetalRenderPipeline {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       let constants = MTLFunctionConstantValues()
       Self.setFunctionConstant(
@@ -301,15 +306,15 @@ internal final class MetalPipelineCache: Sendable {
         vertexFn = try library.makeFunction(name: spec.vertexFn, constantValues: constants)
         fragmentFn = try library.makeFunction(name: spec.fragmentFn, constantValues: constants)
       } catch {
-        throw .pipelineCreationFailed(name: spec.name, message: String(describing: error))
+        throw .shaderCompilationFailed(shader: spec.name, message: String(describing: error))
       }
 
       let descriptor = MTLRenderPipelineDescriptor()
       descriptor.vertexFunction = vertexFn
       descriptor.fragmentFunction = fragmentFn
       guard let attachment = descriptor.colorAttachments[0] else {
-        throw .pipelineCreationFailed(
-          name: spec.name, message: "Missing color attachment 0 on MTLRenderPipelineDescriptor")
+        throw .shaderCompilationFailed(
+          shader: spec.name, message: "Missing color attachment 0 on MTLRenderPipelineDescriptor")
       }
       attachment.pixelFormat = spec.pixelFormat.mtlPixelFormat
       attachment.writeMask = .all
@@ -328,10 +333,10 @@ internal final class MetalPipelineCache: Sendable {
         binaryArchive?.recordMissedPipeline(key: archiveKey, descriptor: descriptor)
         return MetalRenderPipeline(pipelineState)
       } catch {
-        throw .pipelineCreationFailed(name: spec.name, message: String(describing: error))
+        throw .shaderCompilationFailed(shader: spec.name, message: String(describing: error))
       }
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 }
@@ -386,27 +391,32 @@ extension MetalPipelineCache {
   func customEffectPipeline(
     shaderID: UInt32,
     mslFunction: String
-  ) throws(MetalError) -> MetalRenderPipeline {
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
     let keyHash = MetalLibraryCacheKey.fnv1a64("\(shaderID):\(mslFunction)")
-    let preflight: Result<MetalRenderPipeline?, MetalError> = state.withLock { s in
-      if s.closed { return .failure(.unavailable("MetalPipelineCache has been released")) }
+    let preflight: Result<MetalRenderPipeline?, SerenaGPUError> = state.withLock { s in
+      if s.closed {
+        return .failure(.hardwareUnavailable("MetalPipelineCache has been released"))
+      }
       return .success(s.customEffectPipelines[keyHash])
     }
     if let existing = try preflight.get() {
       return existing
     }
     let created = try createCustomEffectPipeline(shaderID: shaderID, mslFunction: mslFunction)
-    let outcome: (result: Result<MetalRenderPipeline, MetalError>, discard: MetalRenderPipeline?) =
-      state.withLock { s in
-        if s.closed {
-          return (.failure(.unavailable("MetalPipelineCache has been released")), created)
+    let outcome:
+      (result: Result<MetalRenderPipeline, SerenaGPUError>, discard: MetalRenderPipeline?) =
+        state.withLock { s in
+          if s.closed {
+            return (
+              .failure(.hardwareUnavailable("MetalPipelineCache has been released")), created
+            )
+          }
+          if let winner = s.customEffectPipelines[keyHash] {
+            return (.success(winner), created)
+          }
+          s.customEffectPipelines[keyHash] = created
+          return (.success(created), nil)
         }
-        if let winner = s.customEffectPipelines[keyHash] {
-          return (.success(winner), created)
-        }
-        s.customEffectPipelines[keyHash] = created
-        return (.success(created), nil)
-      }
     _ = outcome.discard
     return try outcome.result.get()
   }
@@ -414,7 +424,7 @@ extension MetalPipelineCache {
   private func createCustomEffectPipeline(
     shaderID: UInt32,
     mslFunction: String
-  ) throws(MetalError) -> MetalRenderPipeline {
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       let source = MetalShaders.customEffectMSL(body: mslFunction)
       let customLib = try MetalLibraryCache.shared.library(
@@ -423,8 +433,8 @@ extension MetalPipelineCache {
       guard let vertexFn = customLib.makeFunction(name: "effect_vs"),
         let fragmentFn = customLib.makeFunction(name: "effect_custom_fs")
       else {
-        throw .pipelineCreationFailed(
-          name: "customEffect.\(shaderID)",
+        throw .shaderCompilationFailed(
+          shader: "customEffect.\(shaderID)",
           message: "Missing effect_vs or effect_custom_fs entry point"
         )
       }
@@ -432,8 +442,8 @@ extension MetalPipelineCache {
       descriptor.vertexFunction = vertexFn
       descriptor.fragmentFunction = fragmentFn
       guard let attachment = descriptor.colorAttachments[0] else {
-        throw .pipelineCreationFailed(
-          name: "customEffect.\(shaderID)", message: "Missing color attachment 0")
+        throw .shaderCompilationFailed(
+          shader: "customEffect.\(shaderID)", message: "Missing color attachment 0")
       }
       attachment.pixelFormat = MetalPixelFormat.rgba16Float.mtlPixelFormat
       attachment.writeMask = .all
@@ -441,11 +451,11 @@ extension MetalPipelineCache {
       do {
         return MetalRenderPipeline(try device.makeRenderPipelineState(descriptor: descriptor))
       } catch {
-        throw .pipelineCreationFailed(
-          name: "customEffect.\(shaderID)", message: String(describing: error))
+        throw .shaderCompilationFailed(
+          shader: "customEffect.\(shaderID)", message: String(describing: error))
       }
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 }

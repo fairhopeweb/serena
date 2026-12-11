@@ -90,7 +90,7 @@ struct MetalGPUOnlySubmissionTests {
       )
     ]
 
-    var eagerBackend = try SerenaGPUBackend(
+    let eagerBackend = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clear,
@@ -100,7 +100,7 @@ struct MetalGPUOnlySubmissionTests {
     try eagerBackend.submit(globals: globals, instances: instances.span)
     let expectedFB = eagerBackend.framebuffer
 
-    var gpuOnlyBackend = try SerenaGPUBackend(
+    let gpuOnlyBackend = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clear,

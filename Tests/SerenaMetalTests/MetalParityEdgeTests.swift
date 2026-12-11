@@ -12,7 +12,7 @@ import Testing
 struct MetalParityEdgeTests {
   // MARK: - 5a. Partial-Damage Scissor Culling
 
-  @Test("Partial-damage MetalKeptDraw scissor culling matches full SerenaRef render <= 1")
+  @Test("Partial-damage KeptDraw scissor culling matches full SerenaRef render <= 1")
   func partialDamageScissorCullingParity() throws {
     let width = 220
     let height = 160
@@ -45,7 +45,8 @@ struct MetalParityEdgeTests {
     #expect(kept1.isWhole)
     let fb1 = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
-      instances: scene.span, keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      instances: scene.span, keptDraw: .whole(reason: .firstFrame), variant: .windfoil,
+      pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene.span)
     #expect(PixelDiff.compare(fb1, ref.framebuffer, channelTolerance: 1).maxChannelDelta <= 1)
@@ -168,12 +169,12 @@ struct MetalParityEdgeTests {
     #expect(renderer.lastSubmitTimings == .zero)
 
     let maxDim = renderer.context.adapterInfo.maxTextureDimension2D
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try renderer.renderOffscreen(
         width: -4, height: 16, clearColor: .zero, globals: globals, instances: Span<GPUInstance>()
       )
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try renderer.renderOffscreen(
         width: maxDim + 1, height: 16, clearColor: .zero, globals: globals,
         instances: Span<GPUInstance>()
@@ -210,22 +211,22 @@ struct MetalParityEdgeTests {
 
     // MetalSurface rejects null handle and invalid dimensions cleanly with `.surfaceError`,
     // and treats `(0, 0)` as an unconfigured surface matching `OwnedWebGPUSurface`.
-    let nullLayer = MetalLayerHandle(bitPattern: 0)
-    #expect(throws: MetalError.self) {
+    let nullLayer = NativeSurfaceHandle(bitPattern: 0)
+    #expect(throws: SerenaGPUError.self) {
       _ = try MetalSurface(
         context: renderer.context, layerHandle: nullLayer, width: 64, height: 64)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try MetalSurface(
         context: renderer.context, layerHandle: nullLayer, width: 0, height: 0)
     }
-    let fakeLayer = MetalLayerHandle(bitPattern: 0x1000)
+    let fakeLayer = NativeSurfaceHandle(bitPattern: 0x1000)
     let unconfigured = try MetalSurface(
       context: renderer.context, layerHandle: fakeLayer, width: 0, height: 0)
     #expect(unconfigured.isConfigured == false)
     #expect(unconfigured.width == 0 && unconfigured.height == 0)
     for (badW, badH) in [(0, 64), (64, 0), (-1, 32), (maxDim + 1, 32), (32, maxDim + 1)] {
-      #expect(throws: MetalError.self) {
+      #expect(throws: SerenaGPUError.self) {
         _ = try MetalSurface(
           context: renderer.context, layerHandle: fakeLayer, width: badW, height: badH)
       }

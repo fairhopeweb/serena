@@ -1,7 +1,8 @@
 import SerenaCore
 import SerenaLayout
-import SerenaMotion
 import Testing
+
+@testable import SerenaMotion
 
 @Suite("SerenaMotion Review Regressions")
 struct MotionRegressionTests {
@@ -271,5 +272,56 @@ struct MotionRegressionTests {
       visitedIDs.append(node.id)
     }
     #expect(visitedIDs == scene.presentedNodes().map(\.id))
+  }
+
+  // MARK: - 8. Pure-Swift hypot2 & cubeRoot IEEE-754 Edge Cases
+
+  @Test("TrackSegment.hypot2 and OKLab.cubeRoot preserve IEEE-754 NaN, Inf, -0.0, and magnitudes")
+  func hypot2AndCubeRootEdgeCases() {
+    // NaN propagation (must not be swallowed by Swift max/min).
+    #expect(TrackSegment.hypot2(.nan, 1.0).isNaN)
+    #expect(TrackSegment.hypot2(1.0, .nan).isNaN)
+    #expect(TrackSegment.hypot2(.nan, 0.0).isNaN)
+    #expect(TrackSegment.hypot2(0.0, .nan).isNaN)
+    #expect(TrackSegment.hypot2(.nan, .nan).isNaN)
+
+    // IEEE-754: hypot(±inf, anything including NaN) == +inf.
+    #expect(TrackSegment.hypot2(.infinity, .nan) == .infinity)
+    #expect(TrackSegment.hypot2(.nan, -.infinity) == .infinity)
+    #expect(TrackSegment.hypot2(-.infinity, 0.0) == .infinity)
+    #expect(TrackSegment.hypot2(1.0, .infinity) == .infinity)
+
+    // Signed zero and standard Pythagorean triples.
+    let zeroHyp = TrackSegment.hypot2(-0.0, -0.0)
+    #expect(zeroHyp == 0.0 && zeroHyp.sign == .plus)
+    #expect(abs(TrackSegment.hypot2(-3.0, 4.0) - 5.0) < 1e-12)
+
+    // Extreme magnitudes must not overflow or underflow.
+    let huge = TrackSegment.hypot2(3e200, 4e200)
+    #expect(huge.isFinite && abs(huge / 5e200 - 1.0) < 1e-12)
+    let tiny = TrackSegment.hypot2(3e-200, 4e-200)
+    #expect(tiny > 0.0 && abs(tiny / 5e-200 - 1.0) < 1e-12)
+
+    // OKLab.cubeRoot handles negative inputs, signed zeros, non-finite values, and extremes.
+    #expect(abs(OKLab.cubeRoot(8.0) - 2.0) < 1e-12)
+    #expect(abs(OKLab.cubeRoot(-8.0) + 2.0) < 1e-12)
+    #expect(abs(OKLab.cubeRoot(-27.0) + 3.0) < 1e-12)
+    let negZeroCube = OKLab.cubeRoot(-0.0)
+    #expect(negZeroCube == 0.0 && negZeroCube.sign == .minus)
+    #expect(OKLab.cubeRoot(.nan).isNaN)
+    #expect(OKLab.cubeRoot(.infinity) == .infinity)
+    #expect(OKLab.cubeRoot(-.infinity) == -.infinity)
+    let hugeCube = OKLab.cubeRoot(1e201)
+    #expect(hugeCube.isFinite && abs(hugeCube / 1e67 - 1.0) < 1e-12)
+    let tinyCube = OKLab.cubeRoot(-1e-201)
+    #expect(tinyCube < 0.0 && abs(tinyCube / -1e-67 - 1.0) < 1e-12)
+
+    // Negative wide-gamut linear RGB channels round-trip through OKLab without NaN.
+    let negLab = OKLab.linearToOKLab(r: -0.25, g: 0.5, b: -0.1)
+    #expect(negLab.l.isFinite && negLab.a.isFinite && negLab.b.isFinite)
+    let roundTrip = OKLab.oklabToLinear(l: negLab.l, a: negLab.a, b: negLab.b)
+    #expect(abs(roundTrip.r - (-0.25)) < 1e-6)
+    #expect(abs(roundTrip.g - 0.5) < 1e-6)
+    #expect(abs(roundTrip.b - (-0.1)) < 1e-6)
   }
 }

@@ -1,4 +1,5 @@
 internal import CWebGPU
+internal import SerenaRender
 
 @safe
 private struct CoreProcs {

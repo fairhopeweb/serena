@@ -1,16 +1,5 @@
-public import SerenaRef
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
+public import SerenaRender
 
 /// Row-major 3×3 color conversion matrix.
 @frozen
@@ -178,19 +167,19 @@ public enum TransferCurve: Sendable, Equatable {
     case .linear:
       return x
     case .srgb:
-      return x <= 0.04045 ? (x / 12.92) : powf((x + 0.055) / 1.055, 2.4)
+      return x <= 0.04045 ? (x / 12.92) : SerenaMath.pow((x + 0.055) / 1.055, 2.4)
     case .bt2020:
       let alpha: Float = 1.0992968
       let beta: Float = 0.018053968
-      return x < 4.5 * beta ? (x / 4.5) : powf((x + alpha - 1.0) / alpha, 1.0 / 0.45)
+      return x < 4.5 * beta ? (x / 4.5) : SerenaMath.pow((x + alpha - 1.0) / alpha, 1.0 / 0.45)
     case .gamma(let g):
       guard g.isFinite && g > 0 else { return x }
-      return powf(x, g)
+      return SerenaMath.pow(x, g)
     case .parametric(let g, let a, let b, let c, let d, let e, let f):
       let result: Float
       if x >= d {
         let base = max(a * x + b, 0)
-        result = powf(base, g) + e
+        result = SerenaMath.pow(base, g) + e
       } else {
         result = c * x + f
       }
@@ -209,15 +198,15 @@ public enum TransferCurve: Sendable, Equatable {
       return v
     case .srgb:
       let s = min(max(v, 0), 1)
-      return s <= 0.0031308 ? (s * 12.92) : (1.055 * powf(s, 1.0 / 2.4) - 0.055)
+      return s <= 0.0031308 ? (s * 12.92) : (1.055 * SerenaMath.pow(s, 1.0 / 2.4) - 0.055)
     case .bt2020:
       let alpha: Float = 1.0992968
       let beta: Float = 0.018053968
       let s = min(max(v, 0), 1)
-      return s < beta ? (4.5 * s) : (alpha * powf(s, 0.45) - (alpha - 1.0))
+      return s < beta ? (4.5 * s) : (alpha * SerenaMath.pow(s, 0.45) - (alpha - 1.0))
     case .gamma(let g):
       guard g.isFinite && g > 1e-6 else { return min(max(v, 0), 1) }
-      return powf(min(max(v, 0), 1), 1.0 / g)
+      return SerenaMath.pow(min(max(v, 0), 1), 1.0 / g)
     case .parametric, .lut:
       return invertMonotonic(target: min(max(v, 0), 1))
     }

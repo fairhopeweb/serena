@@ -135,7 +135,7 @@ struct SerenaGPUHardwareTests {
     let width = 320
     let height = 240
     let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
@@ -163,7 +163,7 @@ struct SerenaGPUHardwareTests {
     let width = 220
     let height = 140
     let clear = SIMD4<Float>(0.04, 0.05, 0.08, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 
@@ -190,7 +190,7 @@ struct SerenaGPUHardwareTests {
   @Test("Explicit packed Windfoil outline texels via setPackedOutlineTexels match SerenaRef")
   func packedOutlineTexelsHardwareParity() throws {
     let clear = SIMD4<Float>(0.04, 0.05, 0.08, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 80, height: 80, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 80, height: 80, clearColor: clear)
     var ref = SerenaRefBackend(width: 80, height: 80, clearColor: clear)
 
     let (outlines, squareRec, _) = HardwareTestEnv.makeOutlineStore()
@@ -224,7 +224,7 @@ struct SerenaGPUHardwareTests {
     let width = 220
     let height = 180
     let clear = SIMD4<Float>(0.05, 0.06, 0.09, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: width, height: height, clearColor: clear)
     var ref = SerenaRefBackend(width: width, height: height, clearColor: clear)
 

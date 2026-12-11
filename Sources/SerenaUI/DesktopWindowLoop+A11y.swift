@@ -1,5 +1,5 @@
 internal import SerenaA11y
-internal import SerenaGPU
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
 private import Synchronization

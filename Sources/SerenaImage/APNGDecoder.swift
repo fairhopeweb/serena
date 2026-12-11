@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift Animated PNG (APNG) decoder supporting `acTL`, `fcTL`, and `fdAT` chunks with
 /// full canvas disposal (`NONE`, `BACKGROUND`, `PREVIOUS`) and Porter-Duff blending (`SOURCE`,

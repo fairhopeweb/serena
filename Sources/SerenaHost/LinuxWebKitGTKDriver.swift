@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 
 #if os(Linux) && canImport(Glibc)
   private import Glibc

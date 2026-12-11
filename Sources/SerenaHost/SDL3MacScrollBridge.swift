@@ -1,4 +1,4 @@
-internal import SerenaGPU
+internal import SerenaCore
 
 #if canImport(CSerenaMacScroll)
   internal import CSerenaMacScroll

@@ -1,5 +1,5 @@
 private import SerenaCore
-public import SerenaRef
+public import SerenaRender
 public import Subprocess
 
 #if canImport(Darwin)

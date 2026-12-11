@@ -1,4 +1,5 @@
 public import SerenaCore
+public import SerenaRender
 
 /// Numeric CSS-compatible font weight in the range `100...900`.
 @frozen
@@ -70,7 +71,7 @@ public enum GlyphRenderMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashab
 /// Selects the outline record identifier packed into `GPUInstance.border.x` for Windfoil glyphs.
 @frozen
 public enum OutlineIndexMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  /// Index into `SerenaRef.WindfoilOutlineStore.records` (for `SerenaRefBackend`).
+  /// Index into `WindfoilOutlineStore.records`.
   case referenceStoreIndex = 0
   /// Absolute texel offset into `WindfoilPackedStore.texels` (for `ShadersWGSL.outlineWGSL`).
   case packedTexelOffset = 1
@@ -283,28 +284,6 @@ public struct QuadraticSegment: BitwiseCopyable, Sendable, Equatable, Hashable {
   public static func line(from start: SIMD2<Float>, to end: SIMD2<Float>) -> Self {
     Self(p0: start, p1: (start + end) * 0.5, p2: end)
   }
-}
-
-/// Axis-aligned bounding box of a glyph outline in y-up font units.
-@frozen
-public struct OutlineBounds: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var minX: Float
-  public var minY: Float
-  public var maxX: Float
-  public var maxY: Float
-
-  @inlinable
-  public init(minX: Float, minY: Float, maxX: Float, maxY: Float) {
-    self.minX = minX
-    self.minY = minY
-    self.maxX = maxX
-    self.maxY = maxY
-  }
-
-  @inlinable public static var zero: Self { Self(minX: 0, minY: 0, maxX: 0, maxY: 0) }
-  @inlinable public var width: Float { max(maxX - minX, 0) }
-  @inlinable public var height: Float { max(maxY - minY, 0) }
-  @inlinable public var isEmpty: Bool { maxX <= minX || maxY <= minY }
 }
 
 /// Closed quadratic Bezier contours and horizontal metrics for a single glyph in font units.

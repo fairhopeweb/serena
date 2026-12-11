@@ -1,17 +1,5 @@
 import SerenaCore
-import SerenaRef
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+import SerenaRender
 
 extension SFNTColorRasterizer {
   static func rasterize(
@@ -470,7 +458,14 @@ extension SFNTColorRasterizer {
         return nil
       }
       let rad = halfTurns * Float.pi
-      let m = Affine2D(a: cosf(rad), b: sinf(rad), c: -sinf(rad), d: cosf(rad), tx: 0, ty: 0)
+      let m = Affine2D(
+        a: SerenaMath.cos(rad),
+        b: SerenaMath.sin(rad),
+        c: -SerenaMath.sin(rad),
+        d: SerenaMath.cos(rad),
+        tx: 0,
+        ty: 0
+      )
       guard around else { return m }
       guard let cx = try? span.readInt16(at: offset + 6),
         let cy = try? span.readInt16(at: offset + 8)
@@ -486,8 +481,8 @@ extension SFNTColorRasterizer {
     else {
       return nil
     }
-    let b = tanf(ay * Float.pi)
-    let c = tanf(-ax * Float.pi)
+    let b = SerenaMath.tan(ay * Float.pi)
+    let c = SerenaMath.tan(-ax * Float.pi)
     guard b.isFinite && c.isFinite else { return nil }
     let m = Affine2D(a: 1, b: b, c: c, d: 1, tx: 0, ty: 0)
     guard around else { return m }

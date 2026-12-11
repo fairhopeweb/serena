@@ -1,5 +1,5 @@
 import SerenaCore
-import SerenaRef
+import SerenaRender
 
 extension SFNTColorRasterizer {
   static func resolveFillShader(

@@ -1,6 +1,6 @@
 import Testing
 
-@testable import SerenaRef
+@testable import SerenaRender
 
 @Suite("DEFLATE Dynamic Huffman (BTYPE=2)")
 struct DeflateDynamicHuffmanTests {

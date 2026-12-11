@@ -1,14 +1,4 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
 
 /// Single tightly-packed 8-bit RGBA pixel.
 @frozen
@@ -247,13 +237,13 @@ public struct RGBA8Framebuffer: Sendable, Equatable {
   public static func linearToSRGB(_ linear: Float) -> Float {
     guard linear.isFinite else { return 0.0 }
     let v = min(max(linear, 0.0), 1.0)
-    return v <= 0.0031308 ? (v * 12.92) : (1.055 * powf(v, 1.0 / 2.4) - 0.055)
+    return v <= 0.0031308 ? (v * 12.92) : (1.055 * SerenaMath.pow(v, 1.0 / 2.4) - 0.055)
   }
 
   public static func srgbToLinear(_ srgb: Float) -> Float {
     guard srgb.isFinite else { return 0.0 }
     let v = min(max(srgb, 0.0), 1.0)
-    return v <= 0.04045 ? (v / 12.92) : powf((v + 0.055) / 1.055, 2.4)
+    return v <= 0.04045 ? (v / 12.92) : SerenaMath.pow((v + 0.055) / 1.055, 2.4)
   }
 
   public static func encodeSRGB(_ linear: SIMD4<Float>) -> RGBA8Pixel {
@@ -304,6 +294,9 @@ public struct RGBA8Framebuffer: Sendable, Equatable {
 /// Premultiplied linear `SIMD4<Float>` intermediate framebuffer for isolated `Layer`/`LayerEnd`
 /// targets, `LayerBlur` Gaussian passes, and `BackdropBlur` dual-filter pyramids.
 public struct LinearFramebuffer: Sendable, Equatable {
+  /// Standard deviations of each dual-filter pyramid level, matching `backdrop_blur` shaders.
+  public static let dualFilterSigmas: [Float] = [1.58, 4.53, 9.62, 19.51, 39.15, 78.36, 156.2]
+
   public let width: Int
   public let height: Int
   public var pixels: [SIMD4<Float>]
@@ -397,8 +390,8 @@ public struct LinearFramebuffer: Sendable, Equatable {
     {
       return .zero
     }
-    let x0 = UberSDF.clampedInt(fx0, min: -2, max: width + 1)
-    let y0 = UberSDF.clampedInt(fy0, min: -2, max: height + 1)
+    let x0 = clampedInt(fx0, min: -2, max: width + 1)
+    let y0 = clampedInt(fy0, min: -2, max: height + 1)
 
     func fetch(_ ix: Int, _ iy: Int) -> SIMD4<Float> {
       if clampToEdge {
@@ -436,100 +429,5 @@ public struct LinearFramebuffer: Sendable, Equatable {
       }
     }
     return out
-  }
-}
-
-/// Exact pixel-diff oracle comparing two `RGBA8Framebuffer` images for GPU/CPU parity testing.
-public struct PixelDiff: Sendable, Equatable {
-  public let width: Int
-  public let height: Int
-  public let maxChannelDelta: UInt8
-  public let mismatchedPixels: Int
-  public let totalPixels: Int
-  public let meanAbsError: Double
-  public let psnr: Double
-  private let absDeltas: [UInt8]
-
-  public static func compare(
-    _ lhs: RGBA8Framebuffer,
-    _ rhs: RGBA8Framebuffer,
-    channelTolerance: UInt8 = 0
-  ) -> Self {
-    precondition(
-      lhs.width == rhs.width && lhs.height == rhs.height,
-      "PixelDiff requires framebuffers with matching dimensions"
-    )
-    let count = lhs.bytes.count
-    var maxDelta: UInt8 = 0
-    var mismatched = 0
-    var absSum: UInt64 = 0
-    var sqSum: UInt64 = 0
-    var deltas = [UInt8](repeating: 0, count: count)
-
-    var o = 0
-    while o < count {
-      let dr = absDiff(lhs.bytes[o], rhs.bytes[o])
-      let dg = absDiff(lhs.bytes[o + 1], rhs.bytes[o + 1])
-      let db = absDiff(lhs.bytes[o + 2], rhs.bytes[o + 2])
-      let da = absDiff(lhs.bytes[o + 3], rhs.bytes[o + 3])
-      deltas[o] = dr
-      deltas[o + 1] = dg
-      deltas[o + 2] = db
-      deltas[o + 3] = da
-
-      let pixelMax = max(max(dr, dg), max(db, da))
-      if pixelMax > maxDelta {
-        maxDelta = pixelMax
-      }
-      if pixelMax > channelTolerance {
-        mismatched += 1
-      }
-      let idr = UInt64(dr)
-      let idg = UInt64(dg)
-      let idb = UInt64(db)
-      let ida = UInt64(da)
-      absSum += idr + idg + idb + ida
-      sqSum += idr * idr + idg * idg + idb * idb + ida * ida
-      o += 4
-    }
-
-    let channels = max(Double(count), 1.0)
-    let mse = Double(sqSum) / channels
-    let psnrValue: Double = mse == 0.0 ? .infinity : 10.0 * log10((255.0 * 255.0) / mse)
-    return Self(
-      width: lhs.width,
-      height: lhs.height,
-      maxChannelDelta: maxDelta,
-      mismatchedPixels: mismatched,
-      totalPixels: lhs.width * lhs.height,
-      meanAbsError: Double(absSum) / channels,
-      psnr: psnrValue,
-      absDeltas: deltas
-    )
-  }
-
-  /// Generates a visual diff image: exact matches are black, mismatches scaled by `amplification`.
-  public func diffImage(amplification: Int = 4) -> RGBA8Framebuffer {
-    let scale = max(amplification, 1)
-    var out = RGBA8Framebuffer(width: width, height: height, clear: .black)
-    var o = 0
-    while o < absDeltas.count {
-      let dr = Int(absDeltas[o])
-      let dg = Int(absDeltas[o + 1])
-      let db = Int(absDeltas[o + 2])
-      let da = Int(absDeltas[o + 3])
-      if dr != 0 || dg != 0 || db != 0 || da != 0 {
-        out.bytes[o] = UInt8(min(max(dr, da) * scale, 255))
-        out.bytes[o + 1] = UInt8(min(dg * scale, 255))
-        out.bytes[o + 2] = UInt8(min(max(db, da) * scale, 255))
-        out.bytes[o + 3] = 255
-      }
-      o += 4
-    }
-    return out
-  }
-
-  private static func absDiff(_ a: UInt8, _ b: UInt8) -> UInt8 {
-    a >= b ? (a - b) : (b - a)
   }
 }

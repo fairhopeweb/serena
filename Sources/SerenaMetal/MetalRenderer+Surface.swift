@@ -1,15 +1,16 @@
+public import SerenaCore
 public import SerenaRender
 
 /// Native Apple `CAMetalLayer` presentation surface driving non-blocking 120 Hz Metal swapchain
 /// frames.
-public final class MetalSurface {
+public final class MetalSurface: GPUSurfaceHandle {
   public let context: MetalContext
-  public let layerHandle: MetalLayerHandle
+  public let layerHandle: NativeSurfaceHandle
   public private(set) var width = 0
   public private(set) var height = 0
   public private(set) var isConfigured = false
   public private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
-  public private(set) var presentMode: MetalPresentMode = .fifo
+  public private(set) var presentMode: SurfacePresentMode = .fifo
   public private(set) var transparent = false
   public private(set) var colorSpace: SurfaceColorSpace = .srgb
   public private(set) var enableEDR = false
@@ -41,15 +42,15 @@ public final class MetalSurface {
 
   public init(
     context: MetalContext,
-    layerHandle: MetalLayerHandle,
+    layerHandle: NativeSurfaceHandle,
     width: Int,
     height: Int,
-    presentMode: MetalPresentMode = .fifo,
+    presentMode: SurfacePresentMode = .fifo,
     transparent: Bool = false,
     colorSpace: SurfaceColorSpace = .srgb,
     enableEDR: Bool = false,
     edrMetadata: EDRMetadataMode = .none
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard !layerHandle.isNull else {
       throw .surfaceError("Cannot create MetalSurface from a null CAMetalLayer handle")
     }
@@ -75,7 +76,7 @@ public final class MetalSurface {
   }
 
   /// Applies a complete `MetalSurfaceConfiguration` to the host `CAMetalLayer`.
-  public func configure(_ configuration: MetalSurfaceConfiguration) throws(MetalError) {
+  public func configure(_ configuration: MetalSurfaceConfiguration) throws(SerenaGPUError) {
     try configure(
       width: configuration.width,
       height: configuration.height,
@@ -94,12 +95,12 @@ public final class MetalSurface {
     width: Int,
     height: Int,
     pixelFormat: MetalPixelFormat = .bgra8Unorm,
-    presentMode: MetalPresentMode,
+    presentMode: SurfacePresentMode,
     transparent: Bool? = nil,
     colorSpace: SurfaceColorSpace? = nil,
     enableEDR: Bool? = nil,
     edrMetadata: EDRMetadataMode? = nil
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let resolvedTransparent = transparent ?? self.transparent
     let resolvedColorSpace = colorSpace ?? self.colorSpace
     let resolvedEnableEDR = enableEDR ?? self.enableEDR
@@ -181,41 +182,57 @@ public final class MetalSurface {
     )
   }
 
+  package func configure(
+    width: Int,
+    height: Int,
+    presentMode: SurfacePresentMode,
+    transparent: Bool
+  ) throws(SerenaGPUError) {
+    try configure(
+      width: width,
+      height: height,
+      pixelFormat: pixelFormat,
+      presentMode: presentMode,
+      transparent: transparent
+    )
+  }
+
   /// Acquires the next `CAMetalDrawable`, encodes the entire frame into a single
   /// `MetalCommandBuffer` directly blitting to the drawable, and submits non-blocking presentation.
-  public func presentFrame(
+  package func presentFrame(
     renderer: MetalRenderer,
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan = .empty,
+    layerPlan: LayerFramePlan = .empty,
     retainedLayerIDs: Set<UInt64> = [],
-    keptDraw: MetalKeptDraw = .whole,
-    variant: MetalUberVariant = .windfoil,
+    keptDraw: KeptDraw = .whole(reason: .firstFrame),
+    variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
     effectPayloads: [GPUEffectPayload] = []
-  ) throws(MetalError) -> MetalSurfaceStatus {
+  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard isConfigured && width > 0 && height > 0 else {
       needsFreshPresent = true
       renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(MetalSubmitTimings(wasSkipped: true))
+      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
       return .needsReconfigure
     }
     guard let drawable = MetalLayerBridge.nextDrawable(from: layerHandle) else {
       needsFreshPresent = true
       renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(MetalSubmitTimings(wasSkipped: true))
+      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
       return .skippedOccluded
     }
     guard drawable.width > 0 && drawable.height > 0 else {
       needsFreshPresent = true
       renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(MetalSubmitTimings(wasSkipped: true))
+      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
       return .needsReconfigure
     }
 
     let suboptimal = drawable.width != width || drawable.height != height
-    let effectiveKeptDraw: MetalKeptDraw = (needsFreshPresent || suboptimal) ? .whole : keptDraw
+    let effectiveKeptDraw: KeptDraw =
+      (needsFreshPresent || suboptimal) ? .whole(reason: .invalidated) : keptDraw
     let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
     let linearExtended = effectiveColorSpace == .extendedLinearSRGB
     do {
@@ -248,26 +265,26 @@ public final class MetalSurface {
 extension MetalRenderer {
   /// Renders one offscreen frame through `presentBlit(format: .rgba16Float)` and returns the
   /// linear RGBA Float32 samples (preserving EDR luminance values `> 1.0`).
-  public func renderOffscreenRGBA16Float(
+  package func renderOffscreenRGBA16Float(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan = .empty,
+    layerPlan: LayerFramePlan = .empty,
     retainedLayerIDs: Set<UInt64> = [],
-    keptDraw: MetalKeptDraw = .whole,
-    variant: MetalUberVariant = .windfoil,
+    keptDraw: KeptDraw = .whole(reason: .firstFrame),
+    variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
     effectPayloads: [GPUEffectPayload] = [],
     linearExtended: Bool = true
-  ) throws(MetalError) -> [SIMD4<Float>] {
+  ) throws(SerenaGPUError) -> [SIMD4<Float>] {
     setLastSubmitTimings(.zero)
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard width > 0 && height > 0 && width <= maxDim && height <= maxDim else {
       throw .invalidViewport(width: Float(width), height: Float(height))
     }
-    let frameStart = MetalClock.now()
+    let frameStart = GPUClock.now()
     resetFrameCounters()
     let target = try MetalOwnedTexture(
       context: context,
@@ -290,7 +307,7 @@ extension MetalRenderer {
       variant: variant,
       pinnedEnabled: pinnedEnabled,
       effectPayloads: effectPayloads,
-      postMainPass: { cmd, mainTarget throws(MetalError) in
+      postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
         try encodePresentBlitPass(
           cmd: cmd,
           source: mainTarget,
@@ -301,21 +318,21 @@ extension MetalRenderer {
           linearExtended: linearExtended
         )
       },
-      commitPass: { cmd, slot throws(MetalError) in
+      commitPass: { cmd, slot throws(SerenaGPUError) in
         try cmd.commitAndWait()
         resources.clearSlotInFlight(slot)
       }
     )
-    let readbackStart = MetalClock.now()
+    let readbackStart = GPUClock.now()
     let pixels = try target.readbackRGBA16Float()
-    let frameEnd = MetalClock.now()
+    let frameEnd = GPUClock.now()
     setLastSubmitTimings(
-      MetalSubmitTimings(
+      GPUSubmitTimings(
         uploadMs: stageTimings.uploadMs,
         encodeMs: stageTimings.encodeMs,
         submitMs: stageTimings.submitMs,
-        readbackMs: MetalClock.elapsedMs(since: readbackStart, to: frameEnd),
-        totalGpuMs: MetalClock.elapsedMs(since: frameStart, to: frameEnd),
+        readbackMs: GPUClock.elapsedMs(since: readbackStart, to: frameEnd),
+        totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
         commandBufferCount: activeCommandBufferCount,
         drawCallCount: activeDrawCallCount,
         layerPassCount: activeLayerPassCount,
@@ -333,20 +350,20 @@ extension MetalRenderer {
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan,
+    layerPlan: LayerFramePlan,
     retainedLayerIDs: Set<UInt64>,
-    keptDraw: MetalKeptDraw,
-    variant: MetalUberVariant,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
     pinnedEnabled: Bool,
     effectPayloads: [GPUEffectPayload] = [],
     presentsWithTransaction: Bool = false
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     setLastSubmitTimings(.zero)
     let width = drawable.width
     let height = drawable.height
     guard width > 0 && height > 0 else { return }
 
-    let frameStart = MetalClock.now()
+    let frameStart = GPUClock.now()
     resetFrameCounters()
     let encodeSRGB = !linearExtended && !format.isSRGB && (globals.flags.x <= 0.5)
     let stageTimings = try encodeFrameToMainTarget(
@@ -361,7 +378,7 @@ extension MetalRenderer {
       variant: variant,
       pinnedEnabled: pinnedEnabled,
       effectPayloads: effectPayloads,
-      postMainPass: { cmd, mainTarget throws(MetalError) in
+      postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
         try encodePresentBlitPass(
           cmd: cmd,
           source: mainTarget,
@@ -371,7 +388,7 @@ extension MetalRenderer {
           linearExtended: linearExtended
         )
       },
-      commitPass: { cmd, slot throws(MetalError) in
+      commitPass: { cmd, slot throws(SerenaGPUError) in
         try cmd.presentAndCommit(
           drawable: drawable,
           presentsWithTransaction: presentsWithTransaction
@@ -385,12 +402,12 @@ extension MetalRenderer {
       }
     )
     setLastSubmitTimings(
-      MetalSubmitTimings(
+      GPUSubmitTimings(
         uploadMs: stageTimings.uploadMs,
         encodeMs: stageTimings.encodeMs,
         submitMs: stageTimings.submitMs,
         readbackMs: 0.0,
-        totalGpuMs: MetalClock.elapsedMs(since: frameStart),
+        totalGpuMs: GPUClock.elapsedMs(since: frameStart),
         commandBufferCount: activeCommandBufferCount,
         drawCallCount: activeDrawCallCount,
         layerPassCount: activeLayerPassCount,

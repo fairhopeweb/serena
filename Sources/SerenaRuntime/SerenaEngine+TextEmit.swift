@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaImage
 import SerenaLayout
 import SerenaRender

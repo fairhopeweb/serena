@@ -1,5 +1,6 @@
+public import SerenaCore
 public import SerenaMotion
-public import SerenaRuntime
+internal import SerenaRuntime
 
 /// Structured motion-audit report returned by `HeadlessSession.recordTrace(for:fps:)`.
 public struct MotionAuditReport: Sendable, Equatable {

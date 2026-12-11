@@ -14,9 +14,9 @@ struct TextLRUCacheTests {
     #expect(budget.maxLayoutBytes == 32 * 1_024 * 1_024)
   }
 
-  @Test("TextLRUCache promotes hits to MRU and evicts true LRU with free-slot recycling")
+  @Test("LRUCache promotes hits to MRU and evicts true LRU with free-slot recycling")
   func lruOrderAndRecycling() {
-    var cache = TextLRUCache<Int, String>()
+    var cache = LRUCache<Int, String>()
     #expect(cache.insert("a", forKey: 1, byteSize: 10, maxEntries: 3, maxBytes: 1_000) == 0)
     #expect(cache.insert("b", forKey: 2, byteSize: 10, maxEntries: 3, maxBytes: 1_000) == 0)
     #expect(cache.insert("c", forKey: 3, byteSize: 10, maxEntries: 3, maxBytes: 1_000) == 0)

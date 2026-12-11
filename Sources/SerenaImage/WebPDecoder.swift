@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift RFC 9649 WebP lossless (`VP8L`) and RFC 6386 lossy (`VP8` + `VP8X`/`ALPH`) decoder.
 public enum WebPDecoder {

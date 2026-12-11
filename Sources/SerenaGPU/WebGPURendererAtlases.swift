@@ -1,5 +1,4 @@
 internal import CWebGPU
-import SerenaRef
 import SerenaRender
 
 /// Manages persistent GPU resources (atlases, outline store, main/layer/readback targets, buffers).

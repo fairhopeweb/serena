@@ -1,14 +1,4 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
 
 @usableFromInline
 internal enum SegmentKind: UInt8, BitwiseCopyable, Sendable, Equatable {
@@ -184,29 +174,29 @@ internal struct TrackSegment: BitwiseCopyable, Sendable, Equatable {
       if c4 * tau > 700.0 {
         return (0.0, 0.0)
       }
-      let decay = exp(-c4 * tau)
+      let decay = SerenaMath.exp(-c4 * tau)
       let angle = c5 * tau
-      let c = cos(angle)
-      let s = sin(angle)
+      let c = SerenaMath.cos(angle)
+      let s = SerenaMath.sin(angle)
       return (decay * (c0 * c + c1 * s), decay * (c2 * c + c3 * s))
     case .springCritical:
       if c4 * tau > 700.0 {
         return (0.0, 0.0)
       }
-      let decay = exp(-c4 * tau)
+      let decay = SerenaMath.exp(-c4 * tau)
       return ((c0 + c1 * tau) * decay, (c2 + c3 * tau) * decay)
     case .springOverdamped:
       if -c2 * tau > 700.0 {
         return (0.0, 0.0)
       }
-      let e1 = exp(c2 * tau)
-      let e2 = (-c3 * tau > 700.0) ? 0.0 : exp(c3 * tau)
+      let e1 = SerenaMath.exp(c2 * tau)
+      let e2 = (-c3 * tau > 700.0) ? 0.0 : SerenaMath.exp(c3 * tau)
       return (c0 * e1 + c1 * e2, c0 * c2 * e1 + c1 * c3 * e2)
     case .decay:
       if c1 * tau > 700.0 {
         return (0.0, 0.0)
       }
-      let decay = exp(-c1 * tau)
+      let decay = SerenaMath.exp(-c1 * tau)
       return (c0 * decay, -c1 * c0 * decay)
     case .tween:
       let clampedTau = min(tau, c1)
@@ -271,16 +261,16 @@ extension TrackSegment {
     let b = (v0 + sigma * a) / wd
     let c2 = b * wd - sigma * a
     let c3 = -(a * wd + sigma * b)
-    let ampPos = hypot(a, b)
-    let ampVel = hypot(c2, c3)
-    let tp = ampPos > posEps ? log(ampPos / posEps) / sigma : 0.0
-    let tv = ampVel > velEps ? log(ampVel / velEps) / sigma : 0.0
+    let ampPos = hypot2(a, b)
+    let ampVel = hypot2(c2, c3)
+    let tp = ampPos > posEps ? SerenaMath.log(ampPos / posEps) / sigma : 0.0
+    let tv = ampVel > velEps ? SerenaMath.log(ampVel / velEps) / sigma : 0.0
     let rawSettle = max(tp, tv)
     let settle = rawSettle.isFinite ? min(max(rawSettle, 0.0), maxSettleSeconds) : maxSettleSeconds
     let logPos = max(posEps * 25.0, abs(a) * 0.015)
     let logVel = max(velEps * 25.0, abs(a) * 0.15)
-    let ltp = ampPos > logPos ? log(ampPos / logPos) / sigma : 0.0
-    let ltv = ampVel > logVel ? log(ampVel / logVel) / sigma : 0.0
+    let ltp = ampPos > logPos ? SerenaMath.log(ampPos / logPos) / sigma : 0.0
+    let ltv = ampVel > logVel ? SerenaMath.log(ampVel / logVel) / sigma : 0.0
     let rawLog = max(ltp, ltv)
     let logSettle = rawLog.isFinite ? min(max(rawLog, 0.0), settle) : settle
     return Self(
@@ -344,13 +334,13 @@ extension TrackSegment {
     velEps: Double
   ) -> Double {
     func tail(_ p: Double, _ q: Double, _ t: Double) -> Double {
-      let atT = (omega * t > 700.0) ? 0.0 : abs((p + q * t) * exp(-omega * t))
+      let atT = (omega * t > 700.0) ? 0.0 : abs((p + q * t) * SerenaMath.exp(-omega * t))
       if q == 0.0 {
         return atT
       }
       let extremum = 1.0 / omega - p / q
       if extremum > t && omega * extremum <= 700.0 {
-        return max(atT, abs((p + q * extremum) * exp(-omega * extremum)))
+        return max(atT, abs((p + q * extremum) * SerenaMath.exp(-omega * extremum)))
       }
       return atT
     }
@@ -372,10 +362,21 @@ extension TrackSegment {
     let absV1 = abs(c1 * r1)
     let absV2 = abs(c2 * r2)
     return bisectSettle(scale: -1.0 / r1) { t in
-      let e1 = (-r1 * t > 700.0) ? 0.0 : exp(r1 * t)
-      let e2 = (-r2 * t > 700.0) ? 0.0 : exp(r2 * t)
+      let e1 = (-r1 * t > 700.0) ? 0.0 : SerenaMath.exp(r1 * t)
+      let e2 = (-r2 * t > 700.0) ? 0.0 : SerenaMath.exp(r2 * t)
       return (absC1 * e1 + absC2 * e2) <= posEps && (absV1 * e1 + absV2 * e2) <= velEps
     }
+  }
+
+  internal static func hypot2(_ x: Double, _ y: Double) -> Double {
+    let ax = abs(x)
+    let ay = abs(y)
+    if ax.isInfinite || ay.isInfinite { return .infinity }
+    if ax.isNaN || ay.isNaN { return .nan }
+    let hi = max(ax, ay)
+    if hi == 0.0 { return 0.0 }
+    let lo = min(ax, ay) / hi
+    return hi * (1.0 + lo * lo).squareRoot()
   }
 
   private static func bisectSettle(scale: Double, _ settled: (Double) -> Bool) -> Double {

@@ -1,6 +1,6 @@
 private import SerenaCore
 public import SerenaImage
-private import SerenaRef
+private import SerenaRender
 internal import SerenaRuntime
 private import Synchronization
 

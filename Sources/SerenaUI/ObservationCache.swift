@@ -1,7 +1,6 @@
 import SerenaA11y
-import SerenaCore
+package import SerenaCore
 import SerenaEdit
-internal import SerenaGPU
 package import SerenaHost
 package import SerenaLayout
 package import SerenaRuntime

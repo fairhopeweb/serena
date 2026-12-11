@@ -1,3 +1,5 @@
+internal import SerenaRender
+
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
   internal import Metal
   internal import QuartzCore
@@ -197,15 +199,15 @@ internal final class MetalCommandBuffer {
   #endif
   private var committed = false
 
-  init(context: MetalContext) throws(MetalError) {
+  init(context: MetalContext) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let created = context.commandQueue.makeCommandBuffer() else {
-        throw .commandBufferFailed("Failed to allocate MTLCommandBuffer")
+        throw .deviceError("Failed to allocate MTLCommandBuffer")
       }
       self.context = context
       self.commandBuffer = created
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -214,9 +216,9 @@ internal final class MetalCommandBuffer {
     loadClear: Bool,
     clearColor: SIMD4<Float> = .zero,
     discardContents: Bool = false
-  ) throws(MetalError) -> MetalRenderEncoder {
+  ) throws(SerenaGPUError) -> MetalRenderEncoder {
     guard !committed else {
-      throw .commandBufferFailed("Metal command buffer was already committed")
+      throw .deviceError("Metal command buffer was already committed")
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       return try beginPass(
@@ -227,7 +229,7 @@ internal final class MetalCommandBuffer {
         errorMessage: "Failed to begin Metal render pass"
       )
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -236,9 +238,9 @@ internal final class MetalCommandBuffer {
     loadClear: Bool,
     clearColor: SIMD4<Float> = .zero,
     discardContents: Bool = false
-  ) throws(MetalError) -> MetalRenderEncoder {
+  ) throws(SerenaGPUError) -> MetalRenderEncoder {
     guard !committed else {
-      throw .commandBufferFailed("Metal command buffer was already committed")
+      throw .deviceError("Metal command buffer was already committed")
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       return try beginPass(
@@ -249,7 +251,7 @@ internal final class MetalCommandBuffer {
         errorMessage: "Failed to begin Metal drawable render pass"
       )
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -262,23 +264,23 @@ internal final class MetalCommandBuffer {
     dstY: Int = 0,
     width: Int,
     height: Int
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard !committed else {
-      throw .commandBufferFailed("Metal command buffer was already committed")
+      throw .deviceError("Metal command buffer was already committed")
     }
     guard width > 0 && height > 0 else { return }
     guard src.format == dst.format else {
-      throw .commandBufferFailed("Metal blit format mismatch: \(src.format) vs \(dst.format)")
+      throw .deviceError("Metal blit format mismatch: \(src.format) vs \(dst.format)")
     }
     guard srcX >= 0 && srcY >= 0 && dstX >= 0 && dstY >= 0,
       width <= src.width - srcX && height <= src.height - srcY,
       width <= dst.width - dstX && height <= dst.height - dstY
     else {
-      throw .commandBufferFailed("Metal texture blit copy region out of bounds")
+      throw .deviceError("Metal texture blit copy region out of bounds")
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard isOpen, let blit = commandBuffer.makeBlitCommandEncoder() else {
-        throw .commandBufferFailed("Metal texture blit copy failed (\(width)x\(height))")
+        throw .deviceError("Metal texture blit copy failed (\(width)x\(height))")
       }
       blit.copy(
         from: src.texture.raw,
@@ -293,50 +295,50 @@ internal final class MetalCommandBuffer {
       )
       blit.endEncoding()
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  func commitAndWait() throws(MetalError) {
+  func commitAndWait() throws(SerenaGPUError) {
     guard !committed else {
-      throw .commandBufferFailed("Metal command buffer was already committed")
+      throw .deviceError("Metal command buffer was already committed")
     }
     committed = true
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard isOpen else {
-        throw .commandBufferFailed("Metal command buffer was already committed")
+        throw .deviceError("Metal command buffer was already committed")
       }
       commandBuffer.commit()
       commandBuffer.waitUntilCompleted()
       guard commandBuffer.status == .completed else {
-        throw .commandBufferFailed(
+        throw .deviceError(
           Self.errorMessage(
             for: commandBuffer, fallback: "Metal command buffer execution failed"
           )
         )
       }
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
   func presentAndCommit(
     drawable: MetalOwnedDrawable,
     presentsWithTransaction: Bool = false
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard !committed else {
-      throw .commandBufferFailed("Metal command buffer was already committed")
+      throw .deviceError("Metal command buffer was already committed")
     }
     committed = true
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard isOpen else {
-        throw .commandBufferFailed("Metal command buffer was already committed")
+        throw .deviceError("Metal command buffer was already committed")
       }
       if presentsWithTransaction {
         commandBuffer.commit()
         commandBuffer.waitUntilScheduled()
         guard commandBuffer.status != .error else {
-          throw .commandBufferFailed(
+          throw .deviceError(
             Self.errorMessage(
               for: commandBuffer, fallback: "Metal command buffer execution failed"
             )
@@ -354,25 +356,25 @@ internal final class MetalCommandBuffer {
     #else
       _ = drawable
       _ = presentsWithTransaction
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  func waitUntilCompleted() throws(MetalError) {
+  func waitUntilCompleted() throws(SerenaGPUError) {
     guard committed else { return }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       if commandBuffer.status == .committed || commandBuffer.status == .scheduled {
         commandBuffer.waitUntilCompleted()
       }
       guard commandBuffer.status != .error else {
-        throw .commandBufferFailed(
+        throw .deviceError(
           Self.errorMessage(
             for: commandBuffer, fallback: "Metal command buffer execution failed"
           )
         )
       }
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -387,14 +389,14 @@ internal final class MetalCommandBuffer {
       clearColor: SIMD4<Float>,
       discardContents: Bool,
       errorMessage: String
-    ) throws(MetalError) -> MetalRenderEncoder {
+    ) throws(SerenaGPUError) -> MetalRenderEncoder {
       guard isOpen else {
-        throw .commandBufferFailed("Metal command buffer was already committed")
+        throw .deviceError("Metal command buffer was already committed")
       }
       let c = Self.sanitize(clearColor)
       let descriptor = MTLRenderPassDescriptor()
       guard let attachment = descriptor.colorAttachments[0] else {
-        throw .commandBufferFailed(errorMessage)
+        throw .deviceError(errorMessage)
       }
       attachment.texture = texture
       attachment.loadAction = discardContents ? .dontCare : (loadClear ? .clear : .load)
@@ -406,7 +408,7 @@ internal final class MetalCommandBuffer {
         alpha: Double(c.w)
       )
       guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
-        throw .commandBufferFailed(errorMessage)
+        throw .deviceError(errorMessage)
       }
       return MetalRenderEncoder(commandBuffer: self, encoder: encoder)
     }

@@ -1,12 +1,35 @@
 public import SerenaCore
-public import SerenaRef
+internal import SerenaRef
 public import SerenaRender
 
 /// GPU-backed `RenderBackend` orchestrating native Apple Metal or `wgpu-native` hardware
 /// rendering alongside `LayerPlanner`, `DamagePlanner`, and `ShaderVariantMachine`,
 /// with seamless deterministic fallback to `SerenaRefBackend` on GPU-less hosts.
-public struct SerenaGPUBackend: RenderBackend, ~Copyable {
+public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   public typealias BackendError = SerenaGPUError
+
+  /// Registers `SerenaGPUBackend` as the default `RenderBackendRegistry` factory for
+  /// `RenderPipeline`.
+  public static func registerAsDefaultPipelineBackend() {
+    RenderBackendRegistry.register { request in
+      if let backend = try? SerenaGPUBackend(
+        width: request.width,
+        height: request.height,
+        clearColor: request.clearColor,
+        executionMode: request.executionMode,
+        backendPreference: request.backendPreference
+      ) {
+        return backend
+      }
+      return SerenaGPUBackend(
+        width: request.width,
+        height: request.height,
+        clearColor: request.clearColor,
+        preferNativeWebGPU: request.preferNativeGPU,
+        backendPreference: request.backendPreference
+      )
+    }
+  }
 
   public let executionMode: GPUExecutionMode
   public let adapterInfo: WebGPUAdapterInfo
@@ -32,7 +55,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   /// Convenience initializer: `preferNativeWebGPU: true` uses `.automatic`; `false` uses
   /// `.referenceOnly`.
-  public init(
+  public convenience init(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,
@@ -62,7 +85,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   /// Explicit execution-mode initializer; throws `.hardwareUnavailable` when `.hardwareOnly`
   /// cannot initialize a hardware GPU device.
-  public init(
+  public convenience init(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,
@@ -205,7 +228,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 
   /// Uploads raw packed Windfoil outline texel words (4 `UInt32` words = 1 `RGBA32Uint` texel,
   /// 1024 texels per row) directly to the GPU outline texture.
-  public mutating func setPackedOutlineTexels(_ texels: [UInt32]) {
+  public func setPackedOutlineTexels(_ texels: [UInt32]) {
     hasPackedOutlineTexels = !texels.isEmpty
     if let renderer = hardwareRenderer {
       if texels.isEmpty {
@@ -219,7 +242,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   }
 
   /// Convenience overload accepting `[SIMD4<UInt32>]` directly from `WindfoilPackedStore.texels`.
-  public mutating func setPackedOutlineTexels(_ texels: [SIMD4<UInt32>]) {
+  public func setPackedOutlineTexels(_ texels: [SIMD4<UInt32>]) {
     hasPackedOutlineTexels = !texels.isEmpty
     if let renderer = hardwareRenderer {
       if texels.isEmpty {
@@ -261,7 +284,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   }
 
   @discardableResult
-  public mutating func registerImage(_ image: RGBA8Framebuffer) -> Int {
+  public func registerImage(_ image: RGBA8Framebuffer) -> Int {
     damagePlanner.invalidate()
     hardwareRenderer?.invalidateRetainedState()
     if let renderer = hardwareRenderer {
@@ -275,7 +298,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   }
 
   @discardableResult
-  public mutating func registerGlyphPage(_ page: GlyphPage) -> Int {
+  public func registerGlyphPage(_ page: GlyphPage) -> Int {
     damagePlanner.invalidate()
     hardwareRenderer?.invalidateRetainedState()
     if let renderer = hardwareRenderer {
@@ -289,7 +312,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
   }
 
   /// Invalidates retained partial-damage state so the next frame redraws whole.
-  public mutating func invalidateDamage() {
+  public func invalidateDamage() {
     damagePlanner.invalidate()
     hardwareRenderer?.invalidateRetainedState()
   }
@@ -298,7 +321,7 @@ public struct SerenaGPUBackend: RenderBackend, ~Copyable {
 extension SerenaGPUBackend {
   /// Submits one frame: steps `ShaderVariantMachine`, plans layers & damage, stages uploads,
   /// encodes `GPUFramePlan`, and executes real GPU rendering with RGBA8 readback (or CPU fallback).
-  public mutating func submit(
+  public func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
@@ -306,7 +329,7 @@ extension SerenaGPUBackend {
   }
 
   /// Submits one frame with optional `GPUEffectPayload` slots for `PrimitiveKind.effect`.
-  public mutating func submit(
+  public func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload]
@@ -318,7 +341,7 @@ extension SerenaGPUBackend {
 
   /// Submits one frame to the GPU-resident offscreen target and waits for GPU completion,
   /// skipping CPU RGBA8 readback allocation and copy (reads back lazily if `.framebuffer` is read).
-  public mutating func submitWithoutReadback(
+  public func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload] = []
@@ -328,7 +351,7 @@ extension SerenaGPUBackend {
     )
   }
 
-  private mutating func submitInternal(
+  private func submitInternal(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload],
@@ -397,7 +420,7 @@ extension SerenaGPUBackend {
 }
 
 extension SerenaGPUBackend {
-  internal mutating func prepareFrame(
+  internal func prepareFrame(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> (Int, Int, Bool, Bool, GPUFramePlan) {

@@ -1,6 +1,6 @@
 import Testing
 
-@testable import SerenaRef
+@testable import SerenaRender
 
 @Suite("PNG 5-Filter & Multi-Format Codec")
 struct PNGMultiFormatTests {

@@ -1,6 +1,6 @@
 public import SerenaCore
 public import SerenaImage
-public import SerenaRef
+public import SerenaRender
 private import Synchronization
 
 /// Built-in crisp 24×24 vector icons rasterizable via `SerenaImage.SVGRasterizer`.

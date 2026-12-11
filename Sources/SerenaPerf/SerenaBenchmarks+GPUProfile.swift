@@ -1,7 +1,6 @@
 private import SerenaCore
 private import SerenaGPU
 private import SerenaMotion
-private import SerenaRef
 private import SerenaRender
 private import SerenaRuntime
 private import SerenaUI
@@ -80,7 +79,7 @@ extension SerenaBenchmarks {
     let preRss = AllocationGate.processRSSBytes()
     let clock = ContinuousClock()
     let start = clock.now
-    var backend = Self.makeAutomaticGPUBackend(
+    let backend = Self.makeAutomaticGPUBackend(
       width: width,
       height: height,
       clearColor: clearColor
@@ -172,7 +171,7 @@ extension SerenaBenchmarks {
     let shadowColor = Color.srgb(red: 0.0, green: 0.0, blue: 0.0, alpha: 0.24)
     let borderColor = Color.srgb(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.16)
 
-    var backend = Self.makeAutomaticGPUBackend(
+    let backend = Self.makeAutomaticGPUBackend(
       width: width,
       height: height,
       clearColor: clearColor
@@ -188,7 +187,7 @@ extension SerenaBenchmarks {
     for _ in 0..<warmup {
       time += dt
       _ = Self.submitAnimatedQuadsFrame(
-        backend: &backend,
+        backend: backend,
         store: &store,
         palette: palette,
         time: time,
@@ -205,7 +204,7 @@ extension SerenaBenchmarks {
     for frameIdx in 0..<frames {
       time += dt
       let sample = Self.submitAnimatedQuadsFrame(
-        backend: &backend,
+        backend: backend,
         store: &store,
         palette: palette,
         time: time,
@@ -392,7 +391,7 @@ extension SerenaBenchmarks {
   }
 
   private static func submitAnimatedQuadsFrame(
-    backend: inout SerenaGPUBackend,
+    backend: SerenaGPUBackend,
     store: inout AnimationStore,
     palette: [Color],
     time: Double,

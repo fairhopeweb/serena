@@ -1,18 +1,6 @@
 public import SerenaCore
 public import SerenaLayout
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
 /// Single color stop in a multi-stop `NodeGradient`, with `location` sanitized to `[0, 1]`.
 @frozen
 public struct GradientStop: BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -163,8 +151,8 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
     }
     let prx = rotationPivot.x.isFinite ? rotationPivot.x : 0.0
     let pry = rotationPivot.y.isFinite ? rotationPivot.y : 0.0
-    let cs = cosf(angle)
-    let sn = sinf(angle)
+    let cs = SerenaMath.cos(angle)
+    let sn = SerenaMath.sin(angle)
     let rotT = Self(
       a: cs,
       b: sn,

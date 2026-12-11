@@ -1,5 +1,5 @@
 import SerenaA11y
-import SerenaCore
+public import SerenaCore
 import SerenaEdit
 import SerenaHost
 public import SerenaLayout

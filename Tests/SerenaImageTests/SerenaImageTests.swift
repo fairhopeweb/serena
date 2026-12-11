@@ -1,5 +1,5 @@
 import SerenaImage
-import SerenaRef
+import SerenaRender
 import Testing
 
 @Suite("SerenaImage Core, SVG, Mipmaps, Atlas, & Cache")

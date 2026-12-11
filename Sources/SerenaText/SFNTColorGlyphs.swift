@@ -1,5 +1,5 @@
 import SerenaCore
-public import SerenaRef
+public import SerenaRender
 
 /// Decoded or rasterized color glyph bitmap ready for inline staging into `ImageAtlas`.
 public struct ColorGlyphBitmap: Sendable, Equatable {

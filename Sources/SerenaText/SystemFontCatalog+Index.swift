@@ -1,3 +1,4 @@
+private import SerenaCore
 import Synchronization
 
 /// Fast-path lookup, lazy metadata indexing, and bounded LRU cache internals for
@@ -258,37 +259,26 @@ extension SystemFontCatalog {
       guard bytes <= maxCachedBytes else {
         return
       }
-      s.tick &+= 1
-      if let previous = s.facesBySource[source] {
-        s.stats.cachedBytes -= previous.byteSize
-      }
-      s.facesBySource[source] = CachedFaceEntry(
-        key: source, face: face, byteSize: bytes, lastAccessTick: s.tick
-      )
-      s.stats.cachedBytes += bytes
-      evictIfNeededLocked(&s, preserving: source)
-      s.stats.cachedFaceCount = s.facesBySource.count
-    }
-  }
-
-  private func evictIfNeededLocked(_ s: inout State, preserving newest: FaceSourceKey) {
-    while s.facesBySource.count > maxCachedFaces || s.stats.cachedBytes > maxCachedBytes {
-      var victimKey: FaceSourceKey?
-      var oldestTick = UInt64.max
-      for (key, entry) in s.facesBySource where key != newest {
-        if entry.lastAccessTick < oldestTick {
-          oldestTick = entry.lastAccessTick
-          victimKey = key
+      var evictedVictims: [FaceSourceKey] = []
+      let evicted = s.facesBySource.insert(
+        face,
+        forKey: source,
+        byteSize: bytes,
+        maxEntries: maxCachedFaces,
+        maxBytes: maxCachedBytes,
+        onEvict: { victim, _ in
+          evictedVictims.append(victim)
         }
+      )
+      if evicted > 0 {
+        s.stats.evictions += evicted
+        let victimSet = Set(evictedVictims)
+        s.familyQueryToSource = s.familyQueryToSource.filter { !victimSet.contains($0.value) }
+        s.fallbackQueryToSource = s.fallbackQueryToSource.filter { !victimSet.contains($0.value) }
+        s.fallbackScalarToSource = s.fallbackScalarToSource.filter { !victimSet.contains($0.value) }
       }
-      guard let victim = victimKey, let removed = s.facesBySource.removeValue(forKey: victim) else {
-        break
-      }
-      s.stats.cachedBytes = max(s.stats.cachedBytes - removed.byteSize, 0)
-      s.stats.evictions += 1
-      s.familyQueryToSource = s.familyQueryToSource.filter { $0.value != victim }
-      s.fallbackQueryToSource = s.fallbackQueryToSource.filter { $0.value != victim }
-      s.fallbackScalarToSource = s.fallbackScalarToSource.filter { $0.value != victim }
+      s.stats.cachedBytes = s.facesBySource.totalBytes
+      s.stats.cachedFaceCount = s.facesBySource.count
     }
   }
 
@@ -296,18 +286,14 @@ extension SystemFontCatalog {
     _ s: inout State,
     source: FaceSourceKey
   ) -> SFNTFontFace? {
-    guard var entry = s.facesBySource[source] else { return nil }
-    s.tick &+= 1
-    entry.lastAccessTick = s.tick
-    s.facesBySource[source] = entry
-    return entry.face
+    s.facesBySource.get(source)
   }
 
   internal func recordFamilyBinding(key: FamilyQueryKey, source: FaceSourceKey) {
     state.withLock { s in
       s.negativeFamilyMisses.remove(key)
       s.stats.negativeMissCount = s.negativeFamilyMisses.count + s.negativeFallbackMisses.count
-      guard s.facesBySource[source] != nil else { return }
+      guard s.facesBySource.peek(source) != nil else { return }
       Self.pruneDictionaryIfNeeded(&s.familyQueryToSource, limit: Self.maxScalarMappingEntries)
       s.familyQueryToSource[key] = source
     }
@@ -321,7 +307,7 @@ extension SystemFontCatalog {
     state.withLock { s in
       s.negativeFallbackMisses.remove(scalarKey)
       s.stats.negativeMissCount = s.negativeFamilyMisses.count + s.negativeFallbackMisses.count
-      guard s.facesBySource[source] != nil else { return }
+      guard s.facesBySource.peek(source) != nil else { return }
       Self.pruneDictionaryIfNeeded(&s.fallbackScalarToSource, limit: Self.maxScalarMappingEntries)
       s.fallbackScalarToSource[scalarKey] = source
       if s.fallbackQueryToSource[scriptKey] == nil {

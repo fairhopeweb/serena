@@ -1,6 +1,7 @@
-import SerenaGPU
+import SerenaCore
 import SerenaHost
 import SerenaInspector
+import SerenaRender
 import SerenaRuntime
 import SerenaTooling
 import Synchronization

@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension JPEGDecoder {
   /// Zig-zag scan index -> natural 8×8 row-major coefficient index (`row * 8 + col`).

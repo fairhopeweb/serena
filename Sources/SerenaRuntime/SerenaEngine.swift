@@ -2,7 +2,6 @@ public import SerenaCore
 public import SerenaImage
 public import SerenaLayout
 public import SerenaMotion
-import SerenaRef
 import SerenaRender
 public import SerenaText
 import Synchronization

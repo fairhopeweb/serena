@@ -1,4 +1,5 @@
 import SerenaCore
+import SerenaRender
 import SerenaText
 import Testing
 

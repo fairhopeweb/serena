@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift vector SVG rasterizer with 4×4 supersampled exact winding/even-odd coverage
 /// composited in premultiplied linear light into an sRGB `RGBA8Framebuffer`.

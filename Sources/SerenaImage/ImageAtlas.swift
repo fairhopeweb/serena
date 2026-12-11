@@ -1,33 +1,4 @@
-public import SerenaRef
-
-/// Dirty texel rectangle tracking modified RGBA8 atlas regions for incremental GPU uploads.
-@frozen
-public struct ImageAtlasDirtyRect: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Int
-  public var y: Int
-  public var width: Int
-  public var height: Int
-
-  @inlinable
-  public init(x: Int, y: Int, width: Int, height: Int) {
-    self.x = x
-    self.y = y
-    self.width = width
-    self.height = height
-  }
-
-  @inlinable public var maxX: Int { x + width }
-  @inlinable public var maxY: Int { y + height }
-
-  @inlinable
-  public func union(_ other: Self) -> Self {
-    let minX = min(x, other.x)
-    let minY = min(y, other.y)
-    let hiX = max(maxX, other.maxX)
-    let hiY = max(maxY, other.maxY)
-    return Self(x: minX, y: minY, width: hiX - minX, height: hiY - minY)
-  }
-}
+public import SerenaRender
 
 /// Placement handle returned by `ImageAtlas` for a packed RGBA8 image region.
 @frozen
@@ -74,7 +45,7 @@ private struct ImageAtlasPageSlot: Sendable {
   var framebuffer: RGBA8Framebuffer
   var generation: UInt64
   var lastUsedTick: UInt64
-  var dirtyRect: ImageAtlasDirtyRect?
+  var dirtyRect: AtlasDirtyRect?
   var shelves: [ImageAtlasShelf]
   var nextShelfY: Int
   var liveEntryCount: Int
@@ -93,7 +64,7 @@ private struct ImageAtlasPageSlot: Sendable {
     framebuffer.clear(to: .clear)
     self.generation = generation
     self.lastUsedTick = tick
-    self.dirtyRect = ImageAtlasDirtyRect(
+    self.dirtyRect = AtlasDirtyRect(
       x: 0,
       y: 0,
       width: framebuffer.width,
@@ -144,7 +115,7 @@ private struct ImageAtlasPageSlot: Sendable {
         with: source.bytes[srcStart..<(srcStart + rowBytes)]
       )
     }
-    let rect = ImageAtlasDirtyRect(x: dstX, y: dstY, width: source.width, height: source.height)
+    let rect = AtlasDirtyRect(x: dstX, y: dstY, width: source.width, height: source.height)
     dirtyRect = dirtyRect.map { $0.union(rect) } ?? rect
   }
 }
@@ -197,14 +168,14 @@ public struct ImageAtlas: ~Copyable, Sendable {
   public var pageBytesUsed: Int { pageSlots.count * pageWidth * pageHeight * 4 }
   public var maxPageCount: Int { max(maxBytes / (pageWidth * pageHeight * 4), 1) }
 
-  /// Snapshot of all resident RGBA8 atlas pages ready for GPU or `SerenaRef.AtlasResources`.
+  /// Snapshot of all resident RGBA8 atlas pages ready for GPU or `AtlasResources`.
   public var pages: [RGBA8Framebuffer] {
     pageSlots.map(\.framebuffer)
   }
 
   /// Returns and clears dirty rectangles across all resident pages for incremental GPU upload.
-  public mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: ImageAtlasDirtyRect)] {
-    var result: [(pageIndex: Int, rect: ImageAtlasDirtyRect)] = []
+  public mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: AtlasDirtyRect)] {
+    var result: [(pageIndex: Int, rect: AtlasDirtyRect)] = []
     for idx in 0..<pageSlots.count {
       if let rect = pageSlots[idx].dirtyRect {
         result.append((pageIndex: idx, rect: rect))

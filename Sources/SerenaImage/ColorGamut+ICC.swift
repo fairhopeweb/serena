@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 /// Pure-Swift ICC v2/v4 matrix+TRC profile parser and embedded metadata extractor for PNG
 /// (`iCCP`, `sRGB`, `cHRM`, `gAMA`), JPEG (`APP2` `ICC_PROFILE` multi-chunk reassembly),
@@ -300,7 +300,12 @@ extension ICCProfileParser {
       throw .unsupportedFeature("Unsupported PNG iCCP compression method")
     }
     let compressed = Array(payload[(nulIndex + 2)...])
-    let inflated = try ZlibInflater.inflateZlib(compressed, maxOutputSize: maxICCBytes)
+    let inflated: [UInt8]
+    do {
+      (inflated, _) = try DeflateCodec.inflateZlib(compressed, maxOutputSize: maxICCBytes)
+    } catch let error {
+      throw ImageDecoder.mapPNGError(error)
+    }
     return try parseICC(inflated)
   }
 

@@ -1,8 +1,9 @@
 import Observation
 import SerenaA11y
-import SerenaGPU
+import SerenaCore
 import SerenaHost
 import SerenaLayout
+import SerenaRender
 import SerenaRuntime
 import SerenaUI
 import Synchronization

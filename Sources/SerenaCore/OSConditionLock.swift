@@ -1,0 +1,267 @@
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#elseif canImport(Android)
+  private import Android
+#elseif os(Windows)
+  private import WinSDK
+#endif
+
+/// Portable `@safe` OS mutex + condition variable leaf wrapping POSIX
+/// `pthread_mutex_t`/`pthread_cond_t` (with monotonic timed waits via
+/// `pthread_cond_timedwait_relative_np` on Darwin and `CLOCK_MONOTONIC` on Linux/Android) and
+/// Windows `SRWLOCK`/`CONDITION_VARIABLE`.
+///
+/// Designed for low-level thread handoffs (`DedicatedThreadExecutor`, `MainThreadAwaiter`,
+/// `SingleInstanceHandoff`, `DaemonWakeGate`) without Apple's `Dispatch`.
+@safe
+public final class OSConditionLock: @unchecked Sendable {
+  #if os(Windows)
+    private let srwLock: UnsafeMutablePointer<SRWLOCK>
+    private let cond: UnsafeMutablePointer<CONDITION_VARIABLE>
+  #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+    private let mutex: UnsafeMutablePointer<pthread_mutex_t>
+    private let cond: UnsafeMutablePointer<pthread_cond_t>
+  #endif
+
+  public init() {
+    #if os(Windows)
+      let lockPtr = UnsafeMutablePointer<SRWLOCK>.allocate(capacity: 1)
+      let condPtr = UnsafeMutablePointer<CONDITION_VARIABLE>.allocate(capacity: 1)
+      unsafe lockPtr.initialize(to: SRWLOCK())
+      unsafe condPtr.initialize(to: CONDITION_VARIABLE())
+      unsafe InitializeSRWLock(lockPtr)
+      unsafe InitializeConditionVariable(condPtr)
+      unsafe self.srwLock = lockPtr
+      unsafe self.cond = condPtr
+    #elseif canImport(Darwin)
+      let mutexPtr = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+      let condPtr = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
+      unsafe mutexPtr.initialize(to: pthread_mutex_t())
+      unsafe condPtr.initialize(to: pthread_cond_t())
+      let mutexStatus = unsafe pthread_mutex_init(mutexPtr, nil)
+      precondition(mutexStatus == 0, "pthread_mutex_init failed (errno: \(mutexStatus))")
+      let condStatus = unsafe pthread_cond_init(condPtr, nil)
+      precondition(condStatus == 0, "pthread_cond_init failed (errno: \(condStatus))")
+      unsafe self.mutex = mutexPtr
+      unsafe self.cond = condPtr
+    #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+      let mutexPtr = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+      let condPtr = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
+      unsafe mutexPtr.initialize(to: pthread_mutex_t())
+      unsafe condPtr.initialize(to: pthread_cond_t())
+      let mutexStatus = unsafe pthread_mutex_init(mutexPtr, nil)
+      precondition(mutexStatus == 0, "pthread_mutex_init failed (errno: \(mutexStatus))")
+      var attr = pthread_condattr_t()
+      let attrStatus = unsafe pthread_condattr_init(&attr)
+      precondition(attrStatus == 0, "pthread_condattr_init failed (errno: \(attrStatus))")
+      let clockStatus = unsafe pthread_condattr_setclock(&attr, clockid_t(CLOCK_MONOTONIC))
+      precondition(clockStatus == 0, "pthread_condattr_setclock failed (errno: \(clockStatus))")
+      let condStatus = unsafe pthread_cond_init(condPtr, &attr)
+      _ = unsafe pthread_condattr_destroy(&attr)
+      precondition(condStatus == 0, "pthread_cond_init failed (errno: \(condStatus))")
+      unsafe self.mutex = mutexPtr
+      unsafe self.cond = condPtr
+    #endif
+  }
+
+  deinit {
+    #if os(Windows)
+      unsafe cond.deallocate()
+      unsafe srwLock.deallocate()
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      _ = unsafe pthread_cond_destroy(cond)
+      _ = unsafe pthread_mutex_destroy(mutex)
+      unsafe cond.deallocate()
+      unsafe mutex.deallocate()
+    #endif
+  }
+
+  /// Acquires the underlying mutex exclusively.
+  public func lock() {
+    #if os(Windows)
+      unsafe AcquireSRWLockExclusive(srwLock)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      _ = unsafe pthread_mutex_lock(mutex)
+    #endif
+  }
+
+  /// Releases the underlying mutex.
+  public func unlock() {
+    #if os(Windows)
+      unsafe ReleaseSRWLockExclusive(srwLock)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      _ = unsafe pthread_mutex_unlock(mutex)
+    #endif
+  }
+
+  /// Executes `body` while holding the lock.
+  public func withLock<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
+    lock()
+    defer { unlock() }
+    return try body()
+  }
+
+  /// Atomically releases the lock and sleeps until woken by `signal()` or `broadcast()`, then
+  /// reacquires the lock before returning. Caller must hold the lock.
+  public func wait() {
+    withExtendedLifetime(self) {
+      #if os(Windows)
+        _ = unsafe SleepConditionVariableSRW(cond, srwLock, WinSDK.INFINITE, 0)
+      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+        _ = unsafe pthread_cond_wait(cond, mutex)
+      #endif
+    }
+  }
+
+  /// Atomically releases the lock and sleeps until woken or `timeoutMilliseconds` elapses on a
+  /// monotonic clock.
+  ///
+  /// - Returns: `true` if woken before the deadline (including spurious wakeups), or `false`
+  ///   when the timeout expired. Caller must hold the lock.
+  @discardableResult
+  public func wait(timeoutMilliseconds: Int32) -> Bool {
+    if timeoutMilliseconds < 0 {
+      wait()
+      return true
+    }
+    if timeoutMilliseconds == 0 {
+      return false
+    }
+    return withExtendedLifetime(self) {
+      #if os(Windows)
+        return unsafe SleepConditionVariableSRW(cond, srwLock, DWORD(timeoutMilliseconds), 0)
+      #elseif canImport(Darwin)
+        var rel = Self.relativeTimespec(milliseconds: Int64(timeoutMilliseconds))
+        let rc = unsafe pthread_cond_timedwait_relative_np(cond, mutex, &rel)
+        return rc != ETIMEDOUT
+      #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+        var ts = Self.absoluteMonotonicDeadline(afterMilliseconds: timeoutMilliseconds)
+        let rc = unsafe pthread_cond_timedwait(cond, mutex, &ts)
+        return rc != ETIMEDOUT
+      #else
+        return false
+      #endif
+    }
+  }
+
+  /// Repeatedly calls `wait()` while `predicate()` remains `true`. Caller must hold the lock.
+  public func wait(while predicate: () -> Bool) {
+    while predicate() {
+      wait()
+    }
+  }
+
+  /// Repeatedly waits up to a single monotonic deadline of `timeoutMilliseconds` while
+  /// `predicate()` remains `true`.
+  ///
+  /// - Returns: `true` if `predicate()` became `false`, or `false` if the deadline elapsed while
+  ///   `predicate()` remained `true`. Caller must hold the lock.
+  @discardableResult
+  public func wait(timeoutMilliseconds: Int32, while predicate: () -> Bool) -> Bool {
+    if !predicate() {
+      return true
+    }
+    if timeoutMilliseconds < 0 {
+      wait(while: predicate)
+      return true
+    }
+    if timeoutMilliseconds == 0 {
+      return false
+    }
+    return withExtendedLifetime(self) {
+      #if os(Windows)
+        let start = ContinuousClock.now
+        let total = Duration.milliseconds(Int64(timeoutMilliseconds))
+        while predicate() {
+          let elapsed = start.duration(to: ContinuousClock.now)
+          if elapsed >= total {
+            return false
+          }
+          let rem = total - elapsed
+          let remMs = max(1, Self.durationMilliseconds(rem))
+          _ = unsafe SleepConditionVariableSRW(cond, srwLock, DWORD(remMs), 0)
+        }
+        return true
+      #elseif canImport(Darwin)
+        let start = ContinuousClock.now
+        let total = Duration.milliseconds(Int64(timeoutMilliseconds))
+        while predicate() {
+          let elapsed = start.duration(to: ContinuousClock.now)
+          if elapsed >= total {
+            return false
+          }
+          var rel = Self.relativeTimespec(duration: total - elapsed)
+          let rc = unsafe pthread_cond_timedwait_relative_np(cond, mutex, &rel)
+          if rc == ETIMEDOUT {
+            return !predicate()
+          }
+        }
+        return true
+      #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+        var ts = Self.absoluteMonotonicDeadline(afterMilliseconds: timeoutMilliseconds)
+        while predicate() {
+          let rc = unsafe pthread_cond_timedwait(cond, mutex, &ts)
+          if rc != 0 && rc != EINTR {
+            return !predicate()
+          }
+        }
+        return true
+      #else
+        return !predicate()
+      #endif
+    }
+  }
+
+  /// Wakes one thread waiting on this condition variable.
+  public func signal() {
+    #if os(Windows)
+      unsafe WakeConditionVariable(cond)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      _ = unsafe pthread_cond_signal(cond)
+    #endif
+  }
+
+  /// Wakes all threads waiting on this condition variable.
+  public func broadcast() {
+    #if os(Windows)
+      unsafe WakeAllConditionVariable(cond)
+    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
+      _ = unsafe pthread_cond_broadcast(cond)
+    #endif
+  }
+
+  #if canImport(Darwin)
+    private static func relativeTimespec(milliseconds ms: Int64) -> timespec {
+      let clamped = max(ms, 0)
+      return timespec(tv_sec: Int(clamped / 1_000), tv_nsec: Int((clamped % 1_000) * 1_000_000))
+    }
+
+    private static func relativeTimespec(duration: Duration) -> timespec {
+      let (sec, atto) = duration.components
+      if sec < 0 || (sec == 0 && atto <= 0) {
+        return timespec(tv_sec: 0, tv_nsec: 1)
+      }
+      let ns = max(atto / 1_000_000_000, sec == 0 ? 1 : 0)
+      return timespec(tv_sec: Int(sec), tv_nsec: Int(ns))
+    }
+  #elseif canImport(Glibc) || canImport(Musl) || canImport(Android)
+    private static func absoluteMonotonicDeadline(afterMilliseconds ms: Int32) -> timespec {
+      var ts = timespec()
+      _ = unsafe clock_gettime(clockid_t(CLOCK_MONOTONIC), &ts)
+      let addNs = Int64(ms) * 1_000_000
+      let totalNs = Int64(ts.tv_nsec) + addNs
+      ts.tv_sec += Int(totalNs / 1_000_000_000)
+      ts.tv_nsec = Int(totalNs % 1_000_000_000)
+      return ts
+    }
+  #elseif os(Windows)
+    private static func durationMilliseconds(_ duration: Duration) -> Int64 {
+      let (sec, atto) = duration.components
+      return sec * 1_000 + atto / 1_000_000_000_000_000
+    }
+  #endif
+}

@@ -1,6 +1,6 @@
 public import SerenaCore
-public import SerenaGPU
 public import SerenaHost
+public import SerenaRender
 public import SerenaRuntime
 
 /// Declarative entry point for a Serena desktop application.

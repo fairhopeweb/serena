@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaRef
+public import SerenaRender
 
 /// Lifecycle phase of a `MediaPlayer`.
 public enum MediaPlayerState: Sendable, Equatable {

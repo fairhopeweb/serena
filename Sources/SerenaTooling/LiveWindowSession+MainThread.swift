@@ -1,8 +1,9 @@
 internal import Logging
 internal import SerenaA11y
-private import SerenaGPU
+private import SerenaCore
 internal import SerenaHost
 internal import SerenaInspector
+private import SerenaRender
 internal import SerenaRuntime
 internal import SerenaUI
 internal import ServiceLifecycle

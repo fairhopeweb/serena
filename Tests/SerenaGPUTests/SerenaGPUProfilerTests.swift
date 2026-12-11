@@ -63,7 +63,7 @@ struct SerenaGPUProfilerTests {
     .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
   )
   func hardwareGPUProbeAndTimings() throws {
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     #expect(gpu.isUsingHardwareGPU == true)
     #expect(gpu.lastSubmitTimings == .zero)
 
@@ -114,7 +114,7 @@ struct SerenaGPUProfilerTests {
     .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
   )
   func hardwareGPUIsolatedLayerPassCount() throws {
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     let instances: [GPUInstance] = [
       GPUInstance.roundedRect(
         rect: SIMD4(0, 0, 128, 128),
@@ -145,7 +145,7 @@ struct SerenaGPUProfilerTests {
 
   @Test("SerenaRef software mode populates honest timings and marks steady-state skip")
   func softwareReferenceHonestTimings() throws {
-    var backend = try SerenaGPUBackend(
+    let backend = try SerenaGPUBackend(
       width: 96,
       height: 96,
       clearColor: SIMD4(0.05, 0.05, 0.08, 1.0),
@@ -184,7 +184,7 @@ struct SerenaGPUProfilerTests {
 
   @Test("Invalid viewport throw resets lastSubmitTimings to zero without leaking prior timings")
   func invalidViewportResetsTimingsToZero() throws {
-    var backend = try SerenaGPUBackend(
+    let backend = try SerenaGPUBackend(
       width: 96,
       height: 96,
       clearColor: SIMD4(0.05, 0.05, 0.08, 1.0),
@@ -230,7 +230,7 @@ struct SerenaGPUProfilerTests {
     .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
   )
   func hardwareGPUBackdropBlurDrawCount() throws {
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 128)
     let instances: [GPUInstance] = [
       GPUInstance.roundedRect(
         rect: SIMD4(0, 0, 128, 128),

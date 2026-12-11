@@ -75,7 +75,7 @@ struct Phase36WebGPUTransparentSurfaceTests {
     #expect(config.transparent)
     #expect(config.width == 640 && config.height == 400 && config.presentMode == .fifo)
 
-    var backend = SerenaGPUBackend(width: 16, height: 16, clearColor: .zero)
+    let backend = SerenaGPUBackend(width: 16, height: 16, clearColor: .zero)
     let globals = GlobalsUniform(viewport: SIMD2(16, 16))
     let instances: [GPUInstance] = [
       GPUInstance(rect: SIMD4(4, 4, 8, 8), fill: SIMD4(0.0, 1.0, 0.0, 1.0))

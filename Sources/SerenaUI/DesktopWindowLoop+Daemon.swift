@@ -1,4 +1,4 @@
-internal import SerenaGPU
+internal import SerenaCore
 package import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime

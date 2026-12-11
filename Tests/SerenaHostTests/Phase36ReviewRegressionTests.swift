@@ -1,5 +1,4 @@
 import SerenaCore
-import SerenaGPU
 import SerenaLayout
 import Synchronization
 import Testing

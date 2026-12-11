@@ -1,6 +1,6 @@
 public import SerenaCore
-public import SerenaGPU
 internal import SerenaHost
+public import SerenaRender
 internal import SerenaRuntime
 
 // MARK: - Window Chrome & Resizability Enums

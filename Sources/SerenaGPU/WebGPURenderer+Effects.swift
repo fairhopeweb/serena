@@ -1,5 +1,4 @@
 internal import CWebGPU
-import SerenaRef
 import SerenaRender
 
 // MARK: - PrimitiveKind.effect Encoding (Draw-Phase & Backdrop-Phase)

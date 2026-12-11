@@ -189,7 +189,7 @@ struct SerenaGPUMetalBridgeTests {
     let width = 180
     let height = 140
     let clear = SIMD4<Float>(0.05, 0.07, 0.11, 1.0)
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: width, height: height, clearColor: clear,
       executionMode: .hardwareOnly, backendPreference: .metal
     )
@@ -247,7 +247,7 @@ struct SerenaGPUMetalBridgeTests {
     let width = 180
     let height = 140
     let clear = SIMD4<Float>(0.05, 0.07, 0.11, 1.0)
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: width, height: height, clearColor: clear,
       executionMode: .hardwareOnly, backendPreference: .metal
     )

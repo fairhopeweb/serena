@@ -87,7 +87,7 @@ extension SerenaGPUMetalBridgeTests {
   )
   func metalAtlasMutationAndPackedOutlinesParity() throws {
     let clear = SIMD4<Float>(0.03, 0.05, 0.08, 1.0)
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: 96, height: 64, clearColor: clear,
       executionMode: .hardwareOnly, backendPreference: .metal
     )
@@ -146,13 +146,13 @@ extension SerenaGPUMetalBridgeTests {
     .enabled(if: SerenaGPUMetalBridgeTests.isSerenaMetalAvailableOrRequired)
   )
   func metalUnconfiguredSurfaceAndCrossBackendMismatch() throws {
-    var metalA = try SerenaGPUBackend(
+    let metalA = try SerenaGPUBackend(
       width: 64, height: 64, executionMode: .hardwareOnly, backendPreference: .metal
     )
-    var metalB = try SerenaGPUBackend(
+    let metalB = try SerenaGPUBackend(
       width: 64, height: 64, executionMode: .hardwareOnly, backendPreference: .metal
     )
-    var refOnly = try SerenaGPUBackend(width: 64, height: 64, executionMode: .referenceOnly)
+    let refOnly = try SerenaGPUBackend(width: 64, height: 64, executionMode: .referenceOnly)
 
     // Null handle must still fail at (0, 0).
     do {
@@ -174,7 +174,7 @@ extension SerenaGPUMetalBridgeTests {
     // Unconfigured present returns .needsReconfigure and skips cleanly.
     let globals = GlobalsUniform(viewport: SIMD2(64, 64))
     let status = try surface.renderAndPresent(
-      using: &metalA, globals: globals, instances: Span<GPUInstance>()
+      using: metalA, globals: globals, instances: Span<GPUInstance>()
     )
     #expect(status == .needsReconfigure)
     #expect(metalA.lastSubmitTimings.wasSkipped == true)
@@ -190,13 +190,13 @@ extension SerenaGPUMetalBridgeTests {
     // Cross-context Metal mismatch & reference-only backend reject cleanly.
     do {
       _ = try surface.renderAndPresent(
-        using: &metalB, globals: globals, instances: Span<GPUInstance>())
+        using: metalB, globals: globals, instances: Span<GPUInstance>())
       Issue.record("Expected .surfaceError when presenting Metal surface on different context")
     } catch SerenaGPUError.surfaceError {}
 
     do {
       _ = try surface.renderAndPresent(
-        using: &refOnly, globals: globals, instances: Span<GPUInstance>())
+        using: refOnly, globals: globals, instances: Span<GPUInstance>())
       Issue.record("Expected .hardwareUnavailable when presenting on referenceOnly backend")
     } catch SerenaGPUError.hardwareUnavailable {}
   }
@@ -212,7 +212,7 @@ extension SerenaGPUMetalBridgeTests {
     let metal = try SerenaGPUBackend(
       width: 64, height: 64, executionMode: .hardwareOnly, backendPreference: .metal
     )
-    var wgpu = try SerenaGPUBackend(
+    let wgpu = try SerenaGPUBackend(
       width: 64, height: 64, executionMode: .hardwareOnly, backendPreference: .wgpu
     )
     var surface = try metal.createSurfaceTarget(
@@ -224,7 +224,7 @@ extension SerenaGPUMetalBridgeTests {
     let globals = GlobalsUniform(viewport: SIMD2(64, 64))
     do {
       _ = try surface.renderAndPresent(
-        using: &wgpu, globals: globals, instances: Span<GPUInstance>())
+        using: wgpu, globals: globals, instances: Span<GPUInstance>())
       Issue.record("Expected .surfaceError when presenting Metal surface on WebGPU backend")
     } catch SerenaGPUError.surfaceError {}
   }

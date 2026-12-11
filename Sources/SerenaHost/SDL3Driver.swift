@@ -1,5 +1,5 @@
 internal import CSDL3
-internal import SerenaGPU
+internal import SerenaCore
 import Synchronization
 
 /// Process-global ref-counted SDL3 video subsystem session guarded by `Synchronization.Mutex`.

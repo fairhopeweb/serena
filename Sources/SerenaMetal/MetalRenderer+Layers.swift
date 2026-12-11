@@ -1,5 +1,4 @@
-import SerenaRef
-import SerenaRender
+internal import SerenaRender
 
 internal struct MetalPreparedLayers {
   let scopeByBegin: [Int: Int]
@@ -14,10 +13,10 @@ internal struct MetalPreparedLayers {
 extension MetalRenderer {
   internal func prepareIsolatedLayers(
     allInstances: inout [GPUInstance],
-    layerPlan: MetalLayerPlan,
+    layerPlan: LayerFramePlan,
     viewportWidth: Int,
     viewportHeight: Int
-  ) throws(MetalError) -> MetalPreparedLayers {
+  ) throws(SerenaGPUError) -> MetalPreparedLayers {
     var scopeByBegin: [Int: Int] = [:]
     var compositeIndices: [Int: Int] = [:]
     var layerRects: [Int: SIMD4<Float>] = [:]
@@ -34,7 +33,7 @@ extension MetalRenderer {
       }
       scopeByBegin[scope.beginIndex] = arrayIdx
       switch scope.disposition {
-      case .render(let plannedRect, let targetID), .cached(let plannedRect, let targetID):
+      case .render(let plannedRect, let targetID, _), .cached(let plannedRect, let targetID, _):
         let rect = computeLayerPixelRect(
           scope: scope,
           plannedRect: plannedRect,
@@ -43,14 +42,14 @@ extension MetalRenderer {
           viewportHeight: viewportHeight,
           maxDim: maxDim
         )
-        let texW = MetalLayerBounds.clampedInt(rect.z, min: 1, max: maxDim)
-        let texH = MetalLayerBounds.clampedInt(rect.w, min: 1, max: maxDim)
+        let texW = clampedInt(rect.z, min: 1, max: maxDim)
+        let texH = clampedInt(rect.w, min: 1, max: maxDim)
         let (texture, isFresh) = try resources.ensureLayerTarget(
           targetID: targetID, width: texW, height: texH)
         if isFresh { freshLayerScopes.insert(scope.index) }
         var comp = allInstances[scope.beginIndex]
-        if scope.isScaled, let scaleInfo = MetalLayerBounds.decodeLayerScale(comp) {
-          let scaled = MetalLayerBounds.scaledLayerRect(
+        if scope.isScaled, let scaleInfo = LayerPlanner.decodeLayerScale(comp) {
+          let scaled = LayerPlanner.scaledLayerRect(
             src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
           comp.rect = scaled.dst
           comp.uv = SIMD4(
@@ -82,7 +81,7 @@ extension MetalRenderer {
   }
 
   private func computeLayerPixelRect(
-    scope: MetalLayerScope,
+    scope: PlannedLayerScope,
     plannedRect: SIMD4<Float>,
     instances: [GPUInstance],
     viewportWidth: Int,
@@ -94,9 +93,9 @@ extension MetalRenderer {
     if sigma > 0.05 || scope.isTurned || scope.isScaled {
       let begin = instances[scope.beginIndex]
       let childStart = min(scope.beginIndex + 1, scope.endIndex)
-      var edges = MetalLayerBounds.initialEdges(for: begin)
+      var edges = LayerPlanner.initialEdges(for: begin)
       if sigma <= 0.05 && plannedRect.z > 0.0 && plannedRect.w > 0.0 {
-        edges = MetalLayerBounds.unionEdges(
+        edges = LayerPlanner.unionEdges(
           edges,
           SIMD4(
             plannedRect.x, plannedRect.y,
@@ -106,7 +105,7 @@ extension MetalRenderer {
       var dstInSkipDepth = 0
       for idx in childStart..<scope.endIndex {
         let child = instances[idx]
-        guard let kind = MetalPinnedPlanner.decodeKind(child) else { continue }
+        guard let kind = PinnedSpanPlanner.decodeKind(child) else { continue }
         if kind == .layer {
           if dstInSkipDepth > 0 || child.params.x == 2.0 {
             dstInSkipDepth += 1
@@ -117,18 +116,16 @@ extension MetalRenderer {
           continue
         }
         if dstInSkipDepth > 0 { continue }
-        if let b = MetalLayerBounds.primitiveEdges(child, kind: kind) {
-          edges = MetalLayerBounds.unionEdges(edges, b)
+        if let b = LayerPlanner.primitiveEdges(child, kind: kind) {
+          edges = LayerPlanner.unionEdges(edges, b)
         }
       }
       let pad: Float = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 1.0
       if edges.z > edges.x && edges.w > edges.y {
         let ox = (edges.x - pad).rounded(.down)
         let oy = (edges.y - pad).rounded(.down)
-        let w = Float(
-          MetalLayerBounds.clampedInt((edges.z + pad).rounded(.up) - ox, min: 1, max: maxDim))
-        let h = Float(
-          MetalLayerBounds.clampedInt((edges.w + pad).rounded(.up) - oy, min: 1, max: maxDim))
+        let w = Float(clampedInt((edges.z + pad).rounded(.up) - ox, min: 1, max: maxDim))
+        let h = Float(clampedInt((edges.w + pad).rounded(.up) - oy, min: 1, max: maxDim))
         return SIMD4(ox, oy, w, h)
       }
     }
@@ -138,8 +135,8 @@ extension MetalRenderer {
     let rawY1 = (plannedRect.y + plannedRect.w).rounded(.up)
     let x1 = scope.parentIndex == nil ? min(rawX1, Float(viewportWidth)) : rawX1
     let y1 = scope.parentIndex == nil ? min(rawY1, Float(viewportHeight)) : rawY1
-    let w = Float(MetalLayerBounds.clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
-    let h = Float(MetalLayerBounds.clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
+    let w = Float(clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
+    let h = Float(clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
     return SIMD4(ox, oy, w, h)
   }
 
@@ -147,7 +144,7 @@ extension MetalRenderer {
     cmd: MetalCommandBuffer,
     frame: MetalFrameContext,
     originalCount: Int
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let ordered = frame.layerPlan.scopes.sorted { lhs, rhs in
       if lhs.depth != rhs.depth { return lhs.depth > rhs.depth }
       return lhs.index < rhs.index
@@ -156,10 +153,10 @@ extension MetalRenderer {
       let targetID: UInt64
       let isCachedHit: Bool
       switch scope.disposition {
-      case .render(_, let id):
+      case .render(_, let id, _):
         targetID = id
         isCachedHit = false
-      case .cached(_, let id):
+      case .cached(_, let id, _):
         targetID = id
         isCachedHit =
           scope.isCached && isLayerTargetRendered(id)
@@ -173,8 +170,8 @@ extension MetalRenderer {
       else {
         continue
       }
-      let targetW = MetalLayerBounds.clampedInt(rect.z, min: 1, max: target.width)
-      let targetH = MetalLayerBounds.clampedInt(rect.w, min: 1, max: target.height)
+      let targetW = clampedInt(rect.z, min: 1, max: target.width)
+      let targetH = clampedInt(rect.w, min: 1, max: target.height)
       let childStart = min(scope.beginIndex + 1, min(scope.endIndex, originalCount))
       let childEnd = min(scope.endIndex, originalCount)
       activeLayerPassCount &+= 1
@@ -223,7 +220,7 @@ extension MetalRenderer {
     additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let projection =
       isMainTarget
       ? SIMD4<Float>.zero
@@ -240,7 +237,7 @@ extension MetalRenderer {
         cursor = scope.disposition == .inline ? (cursor + 1) : min(scope.endIndex + 1, hi)
         continue
       }
-      let cursorKind = MetalPinnedPlanner.decodeKind(frame.instances[cursor])
+      let cursorKind = PinnedSpanPlanner.decodeKind(frame.instances[cursor])
       if cursorKind == .backdropBlur {
         if segmentStart < cursor || needClear {
           try runTargetSubPass(
@@ -302,12 +299,12 @@ extension MetalRenderer {
     additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let enc = try cmd.beginRenderPass(target: target, loadClear: clear, clearColor: clearColor)
     defer { enc.end() }
     enc.setViewport(
-      width: MetalLayerBounds.clampedInt(targetSize.x, min: 1, max: target.width),
-      height: MetalLayerBounds.clampedInt(targetSize.y, min: 1, max: target.height)
+      width: clampedInt(targetSize.x, min: 1, max: target.width),
+      height: clampedInt(targetSize.y, min: 1, max: target.height)
     )
     enc.setScissor(
       x: scissor.x0, y: scissor.y0, width: scissor.width, height: scissor.height,
@@ -328,7 +325,7 @@ extension MetalRenderer {
     additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let lo = min(max(range.lowerBound, 0), frame.instances.count)
     let hi = min(max(range.upperBound, lo), frame.instances.count)
     var cursor = lo
@@ -336,7 +333,7 @@ extension MetalRenderer {
     var runGlyphPage: Int?
     var runImagePage: Int?
 
-    func flushRun(upTo end: Int) throws(MetalError) {
+    func flushRun(upTo end: Int) throws(SerenaGPUError) {
       guard let start = runStart, start < end else {
         runStart = nil
         return
@@ -362,7 +359,7 @@ extension MetalRenderer {
         continue
       }
       let inst = frame.instances[cursor]
-      let kind = MetalPinnedPlanner.decodeKind(inst)
+      let kind = PinnedSpanPlanner.decodeKind(inst)
       if kind == .layer || kind == .layerEnd || kind == .backdropBlur {
         try flushRun(upTo: cursor)
         cursor += 1
@@ -382,10 +379,10 @@ extension MetalRenderer {
       }
       let neededGlyph: Int? =
         (kind == .glyph && inst.radii.w <= 0.0)
-        ? MetalLayerBounds.clampedInt(inst.params.z, min: -1, max: 1_000_000) : nil
+        ? clampedInt(inst.params.z, min: -1, max: 1_000_000) : nil
       let neededImage: Int? =
         (kind == .image)
-        ? MetalLayerBounds.clampedInt(inst.params.x, min: -1, max: 1_000_000) : nil
+        ? clampedInt(inst.params.x, min: -1, max: 1_000_000) : nil
       if runStart != nil {
         let glyphConflict = neededGlyph != nil && runGlyphPage != nil && neededGlyph != runGlyphPage
         let imageConflict = neededImage != nil && runImagePage != nil && neededImage != runImagePage
@@ -401,13 +398,13 @@ extension MetalRenderer {
 
   private func compositeScopeIfNeeded(
     enc: MetalRenderEncoder,
-    scope: MetalLayerScope,
+    scope: PlannedLayerScope,
     cursor: Int,
     hi: Int,
     projection: SIMD4<Float>,
     additive: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) -> Int {
+  ) throws(SerenaGPUError) -> Int {
     switch scope.disposition {
     case .render, .cached:
       if let compIdx = frame.compositeIndices[scope.index],
@@ -435,7 +432,7 @@ extension MetalRenderer {
     additive: Bool,
     isMainTarget: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let blendMode: MetalBlendMode
     if additive {
       blendMode = .additive
@@ -444,7 +441,7 @@ extension MetalRenderer {
     } else {
       blendMode = .sourceOver
     }
-    let effectiveVariant: MetalUberVariant =
+    let effectiveVariant: ActiveUberVariant =
       (frame.variant == .lcdDualSource && blendMode != .dualSourceLCD) ? .windfoil : frame.variant
 
     bindUberResources(
@@ -454,8 +451,8 @@ extension MetalRenderer {
       glyphTexture: resources.glyphTexture(at: glyphPage),
       imageTexture: resources.imageTexture(at: imagePage)
     )
-    let spanPlan = MetalPinnedPlanner.plan(
-      instances: frame.instances,
+    let spanPlan = PinnedSpanPlanner.plan(
+      instances: frame.instances.span,
       range: range,
       pinnedAvailable: frame.pinnedEnabled && effectiveVariant != .lcdDualSource && !additive,
       isMainFrameTarget: isMainTarget,
@@ -468,8 +465,13 @@ extension MetalRenderer {
       issueInstancedDraw(enc: enc, pipeline: pipe, range: fullRange)
     case .pinnedRuns(let runs):
       for run in runs {
+        let pinnedKind: PrimitiveKind? =
+          switch run.pipeline {
+          case .generalUber: nil
+          case .pinned(let kind): kind
+          }
         let pipe = try context.pipelines.uberPipeline(
-          variant: effectiveVariant, blendMode: blendMode, pinnedKind: run.kind)
+          variant: effectiveVariant, blendMode: blendMode, pinnedKind: pinnedKind)
         issueInstancedDraw(enc: enc, pipeline: pipe, range: run.range)
       }
     }
@@ -483,8 +485,8 @@ extension MetalRenderer {
     additive: Bool,
     isDstIn: Bool,
     frame: MetalFrameContext
-  ) throws(MetalError) {
-    let effectiveVariant: MetalUberVariant =
+  ) throws(SerenaGPUError) {
+    let effectiveVariant: ActiveUberVariant =
       frame.variant == .lcdDualSource ? .windfoil : frame.variant
     let blendMode: MetalBlendMode = isDstIn ? .dstIn : (additive ? .additive : .sourceOver)
     let pipe = try context.pipelines.uberPipeline(

@@ -6,7 +6,7 @@ import SerenaA11y
 import SerenaCore
 import SerenaHost
 import SerenaInspector
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaUI
 import ServiceLifecycle

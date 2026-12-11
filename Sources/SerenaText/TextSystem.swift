@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaRef
+public import SerenaRender
 
 /// Tier-1 cache key for shaped paragraphs (width-, alignment-, and maxLines-independent).
 public struct ShapeCacheKey: Sendable, Equatable, Hashable {
@@ -196,10 +196,10 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var inFlightScriptKeys: Set<InFlightScriptKey> = []
   internal var resolvedFamilyRequestKeys: Set<NormalizedSystemFontKey> = []
   internal var failedRequestKeys: Set<NormalizedSystemFontKey> = []
-  internal var resolvedFontsCache = TextLRUCache<FontResolveKey, any FontFace>()
-  internal var transientFacesCache = TextLRUCache<UInt64, any FontFace>()
-  private var shapeCache = TextLRUCache<ShapeCacheKey, ShapedParagraph>()
-  private var layoutCache = TextLRUCache<WrapCacheKey, TextLayout>()
+  internal var resolvedFontsCache = LRUCache<FontResolveKey, any FontFace>()
+  internal var transientFacesCache = LRUCache<UInt64, any FontFace>()
+  private var shapeCache = LRUCache<ShapeCacheKey, ShapedParagraph>()
+  private var layoutCache = LRUCache<WrapCacheKey, TextLayout>()
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
 
   internal var resolvedFontCacheCount: Int { resolvedFontsCache.count }

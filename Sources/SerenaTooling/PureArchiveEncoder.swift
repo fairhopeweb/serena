@@ -1,4 +1,4 @@
-private import SerenaRef
+private import SerenaRender
 
 /// Single file or directory entry for pure-Swift POSIX `ustar` tar archive generation.
 public struct PureTarEntry: Sendable, Equatable {

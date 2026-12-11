@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Cache key identifying a rasterized R8 glyph mask in `R8GlyphAtlas`.
 @frozen
@@ -29,35 +29,6 @@ public struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
     self.skew = skew
     self.smoothingMode = resolved
     self.isLightOnDark = resolved == .none ? false : isLightOnDark
-  }
-}
-
-/// Tight dirty rectangle in texel coordinates tracking modified atlas pixels for GPU upload.
-@frozen
-public struct AtlasDirtyRect: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Int
-  public var y: Int
-  public var width: Int
-  public var height: Int
-
-  @inlinable
-  public init(x: Int, y: Int, width: Int, height: Int) {
-    self.x = x
-    self.y = y
-    self.width = width
-    self.height = height
-  }
-
-  @inlinable public var maxX: Int { x + width }
-  @inlinable public var maxY: Int { y + height }
-
-  @inlinable
-  public func union(_ other: Self) -> Self {
-    let minX = min(x, other.x)
-    let minY = min(y, other.y)
-    let hiX = max(maxX, other.maxX)
-    let hiY = max(maxY, other.maxY)
-    return Self(x: minX, y: minY, width: hiX - minX, height: hiY - minY)
   }
 }
 
@@ -253,7 +224,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
     currentFrame &+= 1
   }
 
-  /// Returns resident `SerenaRef.GlyphPage` snapshots for CPU oracle or GPU texture binding.
+  /// Returns resident `GlyphPage` snapshots for CPU oracle or GPU texture binding.
   public func glyphPages() -> [GlyphPage] {
     pages.map(\.page)
   }

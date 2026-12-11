@@ -15,7 +15,7 @@ struct Phase37EffectsParityTests {
     registry: EffectRegistry? = nil
   ) throws -> (gpu: RGBA8Framebuffer, ref: RGBA8Framebuffer, diff: PixelDiff) {
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clearColor,
@@ -325,7 +325,7 @@ struct Phase37EffectsParityTests {
       phase: .draw,
       wgslFunction: "fn broken_invalid_wgsl( ??? -> @@@"
     )
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: 64, height: 64,
       executionMode: .hardwareOnly,
       backendPreference: .wgpu

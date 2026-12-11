@@ -1,5 +1,5 @@
 private import SerenaImage
-private import SerenaRef
+private import SerenaRender
 private import Synchronization
 
 #if canImport(Darwin)

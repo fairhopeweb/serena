@@ -1,17 +1,5 @@
 public import SerenaCore
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
 /// Unit CSS `cubic-bezier(x1, y1, x2, y2)` easing curve solved with safeguarded Newton-Raphson
 /// iteration and bisection fallback.
 @frozen
@@ -181,7 +169,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
       return
     }
     let clamped = min(max(decelerationRate, 1e-6), 1.0 - 1e-6)
-    self.rate = max(-1000.0 * log(clamped), 1e-4)
+    self.rate = max(-1000.0 * SerenaMath.log(clamped), 1e-4)
   }
 
   /// Evaluates `(value, velocity)` at elapsed time `t >= 0` starting from `(from, velocity)`.
@@ -198,7 +186,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
     if !t.isFinite || rate * t > 700.0 {
       return Spring.Sample(value: safeFrom + safeVel / rate, velocity: 0.0)
     }
-    let decayFactor = exp(-rate * t)
+    let decayFactor = SerenaMath.exp(-rate * t)
     let displacement = (safeVel / rate) * (1.0 - decayFactor)
     return Spring.Sample(value: safeFrom + displacement, velocity: safeVel * decayFactor)
   }
@@ -211,7 +199,8 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
     return safeFrom + safeVel / rate
   }
 
-  /// Exact time in seconds until `|v(t)| <= velocityEpsilon` and remaining offset `<= positionEpsilon`.
+  /// Exact time in seconds until `|v(t)| <= velocityEpsilon` and remaining offset is within
+  /// `positionEpsilon`.
   public func settlingTime(
     initialVelocity velocity: Double,
     positionEpsilon: Double = 1e-3,
@@ -227,8 +216,8 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
     let pEps = positionEpsilon.isFinite ? max(positionEpsilon, 1e-9) : 1e-3
     let vEps = velocityEpsilon.isFinite ? max(velocityEpsilon, 1e-9) : 1e-2
     let distance = speed / rate
-    let tPos = distance > pEps ? log(distance / pEps) / rate : 0.0
-    let tVel = speed > vEps ? log(speed / vEps) / rate : 0.0
+    let tPos = distance > pEps ? SerenaMath.log(distance / pEps) / rate : 0.0
+    let tVel = speed > vEps ? SerenaMath.log(speed / vEps) / rate : 0.0
     let t = max(tPos, tVel)
     return t.isFinite ? min(max(t, 0.0), 120.0) : 120.0
   }
@@ -380,8 +369,8 @@ public enum MotionCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 }
 
-/// Premultiplied perceptual OKLab color (`L * alpha`, `a * alpha`, `b * alpha`, `alpha`) for smooth,
-/// hue-preserving color animation without grey midpoints or black-fringe transparency fades.
+/// Premultiplied perceptual OKLab color (`L * alpha`, `a * alpha`, `b * alpha`, `alpha`) for
+/// smooth, hue-preserving color animation without grey midpoints or black-fringe fades.
 @frozen
 public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Premultiplied perceptual lightness (`L * alpha`).
@@ -466,13 +455,19 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
     g: Double,
     b: Double
   ) -> (l: Double, a: Double, b: Double) {
-    let lRoot = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-    let mRoot = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-    let sRoot = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    let lRoot = cubeRoot(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let mRoot = cubeRoot(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let sRoot = cubeRoot(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
     let capL = 0.2104542553 * lRoot + 0.7936177850 * mRoot - 0.0040720468 * sRoot
     let okA = 1.9779984951 * lRoot - 2.4285922050 * mRoot + 0.4505937099 * sRoot
     let okB = 0.0259040371 * lRoot + 0.7827717662 * mRoot - 0.8086757660 * sRoot
     return (capL, okA, okB)
+  }
+
+  internal static func cubeRoot(_ x: Double) -> Double {
+    if x == 0.0 || !x.isFinite { return x }
+    let mag = SerenaMath.pow(abs(x), 1.0 / 3.0)
+    return x < 0.0 ? -mag : mag
   }
 
   /// Björn Ottosson's OKLab -> linear sRGB inverse transform.

@@ -1,5 +1,5 @@
 import SerenaImage
-import SerenaRef
+import SerenaRender
 import Testing
 
 @Suite("SVGRasterizer Phase 29 Symbol Fidelity (Arcs, Caps/Joins, & SVGRasterOptions)")

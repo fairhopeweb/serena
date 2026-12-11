@@ -1,4 +1,4 @@
-import SerenaRender
+public import SerenaRender
 import Synchronization
 
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -117,12 +117,12 @@ internal final class MetalLibraryCache: Sendable {
     context: MetalContext,
     source: String,
     shaderName: String = "customMSL"
-  ) throws(MetalError) -> UInt {
+  ) throws(SerenaGPUError) -> UInt {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       let lib = try library(device: context.device, source: source, shaderName: shaderName)
       return UInt(bitPattern: ObjectIdentifier(lib))
     #else
-      throw .unavailable("SerenaMetal is unavailable in this build configuration")
+      throw .hardwareUnavailable("SerenaMetal is unavailable in this build configuration")
     #endif
   }
 
@@ -132,7 +132,7 @@ internal final class MetalLibraryCache: Sendable {
       source: String,
       shaderName: String = "unifiedMSL",
       precomputedHash: UInt64? = nil
-    ) throws(MetalError) -> any MTLLibrary {
+    ) throws(SerenaGPUError) -> any MTLLibrary {
       try libraryWithCacheStatus(
         device: device,
         source: source,
@@ -146,7 +146,7 @@ internal final class MetalLibraryCache: Sendable {
       source: String,
       shaderName: String = "unifiedMSL",
       precomputedHash: UInt64? = nil
-    ) throws(MetalError) -> (library: any MTLLibrary, fromCache: Bool) {
+    ) throws(SerenaGPUError) -> (library: any MTLLibrary, fromCache: Bool) {
       let key = MetalLibraryCacheKey(
         registryID: device.registryID,
         source: source,
@@ -191,7 +191,7 @@ internal final class MetalLibraryCache: Sendable {
       device: any MTLDevice,
       source: String,
       shaderName: String
-    ) throws(MetalError) -> any MTLLibrary {
+    ) throws(SerenaGPUError) -> any MTLLibrary {
       let options = MTLCompileOptions()
       options.mathMode = .fast
       options.optimizationLevel = .default
@@ -260,7 +260,10 @@ public final class MetalContext: Sendable {
   )
 
   /// Capabilities and identity of the active Metal GPU adapter.
-  public let adapterInfo: MetalAdapterInfo
+  public let adapterInfo: WebGPUAdapterInfo
+
+  /// Hardware Metal device registry identifier used to key compiled binary archives.
+  public let deviceRegistryID: UInt64
 
   /// Cold-start shader library and `MTLBinaryArchive` load telemetry for this context.
   public let startupMetrics: MetalStartupMetrics
@@ -286,7 +289,7 @@ public final class MetalContext: Sendable {
   /// Initializes a native Apple Metal device, retrieves or loads the unified shader library
   /// (precompiled `.metallib` when valid, bounded process cache, or runtime MSL fallback), opens
   /// the persistent `MTLBinaryArchive`, and prepares the on-demand pipeline cache.
-  public convenience init() throws(MetalError) {
+  public convenience init() throws(SerenaGPUError) {
     try self.init(
       archiveDirectory: nil,
       metallibPath: nil,
@@ -302,23 +305,24 @@ public final class MetalContext: Sendable {
     metallibPath: String? = nil,
     disableBinaryArchive: Bool = false,
     bypassProcessLibraryCache: Bool = false
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let device = MTLCreateSystemDefaultDevice() else {
-        throw .unavailable("No Metal device available")
+        throw .hardwareUnavailable("No Metal device available")
       }
       guard let commandQueue = device.makeCommandQueue() else {
-        throw .unavailable("Failed to create MTLCommandQueue")
+        throw .hardwareUnavailable("Failed to create MTLCommandQueue")
       }
       let maxTex =
         (device.supportsFamily(.apple3) || device.supportsFamily(.metal3)) ? 16_384 : 8_192
-      let info = MetalAdapterInfo(
+      let info = WebGPUAdapterInfo(
+        backendKind: .metalNative,
         name: device.name,
-        hasUnifiedMemory: device.hasUnifiedMemory,
-        maxTextureDimension2D: maxTex,
+        libraryPath: "<native:Metal>",
         supportsDualSourceBlending: true,
-        supportsTimestampQueries: device.supportsCounterSampling(.atStageBoundary),
-        registryID: device.registryID
+        supportsUnifiedMemoryDirectWrite: device.hasUnifiedMemory,
+        maxTextureDimension2D: maxTex,
+        supportsTimestampQueries: device.supportsCounterSampling(.atStageBoundary)
       )
 
       let cacheDir = MetalBinaryArchiveCache.resolveCacheDirectory(override: archiveDirectory)
@@ -340,6 +344,7 @@ public final class MetalContext: Sendable {
       let sampler = try Self.createLinearSampler(device: device)
 
       self.adapterInfo = info
+      self.deviceRegistryID = device.registryID
       self.startupMetrics = MetalStartupMetrics(
         librarySource: loadedLib.source,
         binaryArchiveLoaded: archiveCache.loadedFromDisk,
@@ -363,7 +368,7 @@ public final class MetalContext: Sendable {
       _ = metallibPath
       _ = disableBinaryArchive
       _ = bypassProcessLibraryCache
-      throw .unavailable("SerenaMetal is unavailable in this build configuration")
+      throw .hardwareUnavailable("SerenaMetal is unavailable in this build configuration")
     #endif
   }
 
@@ -380,7 +385,7 @@ public final class MetalContext: Sendable {
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU, returning
   /// the validated pipeline names.
-  public func validateAllShaders() throws(MetalError) -> [String] {
+  public func validateAllShaders() throws(SerenaGPUError) -> [String] {
     var validated: [String] = []
     validated.reserveCapacity(19)
 
@@ -435,7 +440,7 @@ public final class MetalContext: Sendable {
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     private static func createLinearSampler(
       device: any MTLDevice
-    ) throws(MetalError) -> MetalSampler {
+    ) throws(SerenaGPUError) -> MetalSampler {
       let descriptor = MTLSamplerDescriptor()
       descriptor.minFilter = .linear
       descriptor.magFilter = .linear
@@ -447,7 +452,7 @@ public final class MetalContext: Sendable {
       descriptor.lodMinClamp = 0.0
       descriptor.lodMaxClamp = 32.0
       guard let sampler = device.makeSamplerState(descriptor: descriptor) else {
-        throw .resourceCreationFailed("Failed to create linear MTLSamplerState")
+        throw .deviceError("Failed to create linear MTLSamplerState")
       }
       return MetalSampler(sampler)
     }

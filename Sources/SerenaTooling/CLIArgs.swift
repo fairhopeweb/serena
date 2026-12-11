@@ -1,7 +1,7 @@
 private import ArgumentParser
 public import Logging
 private import SerenaCore
-public import SerenaGPU
+public import SerenaRender
 public import SerenaUI
 
 /// Typed validation errors emitted by `CLIArgs.parse(_:dropExecutableName:)` and

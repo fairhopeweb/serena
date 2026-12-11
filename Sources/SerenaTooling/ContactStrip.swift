@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Errors thrown by `ContactStripComposer` when composing a contact-sheet image.
 public enum ContactStripError: Error, Sendable, Equatable, CustomStringConvertible {

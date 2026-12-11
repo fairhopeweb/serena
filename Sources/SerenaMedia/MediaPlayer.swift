@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaRef
+public import SerenaRender
 import Synchronization
 
 // MARK: - Thumbnail Generator

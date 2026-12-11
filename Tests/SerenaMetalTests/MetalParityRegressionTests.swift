@@ -31,12 +31,12 @@ struct MetalParityRegressionTests {
     ]
 
     // Frame 1 at 48x48: allocates 64x64 bucketed target, renders columns 0..<48.
-    let scope1 = MetalLayerScope(
+    let scope1 = PlannedLayerScope(
       index: 0, beginIndex: 0, endIndex: 2, parentIndex: nil, depth: 0,
-      disposition: .render(rect: SIMD4(0, 0, 48, 48), targetID: targetID),
+      disposition: .render(rect: SIMD4(0, 0, 48, 48), targetID: targetID, cache: nil),
       blurSigma: 0, isAdditive: false, isTurned: false
     )
-    let plan1 = MetalLayerPlan(scopes: [scope1], hasIsolatedLayers: true)
+    let plan1 = LayerFramePlan(scopes: [scope1], hasIsolatedLayers: true)
     let g1 = GlobalsUniform(viewport: SIMD2(48, 48))
     let fb1 = try renderer.renderOffscreen(
       width: 48, height: 48, clearColor: clear, globals: g1,
@@ -50,12 +50,12 @@ struct MetalParityRegressionTests {
     // Frame 2 widens viewport to 60x48 (still inside the same 64x64 bucket -> isFresh == false).
     // Even if planner marks `.cached`, resize must invalidate `renderedLayerTargetIDs` so columns
     // 48..<60 are re-rendered instead of sampling unrendered stale texels.
-    let scope2 = MetalLayerScope(
+    let scope2 = PlannedLayerScope(
       index: 0, beginIndex: 0, endIndex: 2, parentIndex: nil, depth: 0,
-      disposition: .cached(rect: SIMD4(0, 0, 60, 48), targetID: targetID),
+      disposition: .cached(rect: SIMD4(0, 0, 60, 48), targetID: targetID, cache: nil),
       blurSigma: 0, isAdditive: false, isTurned: false
     )
-    let plan2 = MetalLayerPlan(scopes: [scope2], hasIsolatedLayers: true)
+    let plan2 = LayerFramePlan(scopes: [scope2], hasIsolatedLayers: true)
     let g2 = GlobalsUniform(viewport: SIMD2(60, 48))
     let fb2 = try renderer.renderOffscreen(
       width: 60, height: 48, clearColor: clear, globals: g2,
@@ -180,7 +180,7 @@ struct MetalParityRegressionTests {
     ]
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
     let plan = planner.plan(instances: scene.span, viewport: globals.viewport)
-    let metalPlan = MetalParityHelpers.toMetalLayerPlan(plan)
+    let metalPlan = plan
     #expect(metalPlan.hasBlurOrEffect)
 
     // Prime retained target, then pass `.partial(...)` with `hasBlurOrEffect == true` to confirm

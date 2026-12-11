@@ -1,3 +1,4 @@
+private import SerenaCore
 import Synchronization
 
 #if canImport(Darwin)
@@ -44,12 +45,9 @@ extension HarfBuzzDynamicLoader {
       variations: variations
     )
     if let hit = fontCache.withLock({ state -> CachedHarfBuzzFont? in
-      guard var entry = state.entries[key] else { return nil }
-      state.clock &+= 1
-      entry.lastUsed = state.clock
-      state.entries[key] = entry
+      guard let font = state.entries.get(key) else { return nil }
       state.hits &+= 1
-      return entry.font
+      return font
     }) {
       return hit
     }
@@ -66,24 +64,22 @@ extension HarfBuzzDynamicLoader {
       return nil
     }
 
-    var evicted: CachedHarfBuzzFont?
+    var evicted: [CachedHarfBuzzFont] = []
     let resolved = fontCache.withLock { state -> CachedHarfBuzzFont in
-      if var existing = state.entries[key] {
-        state.clock &+= 1
-        existing.lastUsed = state.clock
-        state.entries[key] = existing
+      if let existing = state.entries.get(key) {
         state.hits &+= 1
-        evicted = created
-        return existing.font
+        evicted.append(created)
+        return existing
       }
-      if state.entries.count >= maxCachedFonts,
-        let victimKey = state.entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key
-      {
-        evicted = state.entries.removeValue(forKey: victimKey)?.font
-      }
-      state.clock &+= 1
       state.misses &+= 1
-      state.entries[key] = CacheEntry(font: created, lastUsed: state.clock)
+      state.entries.insert(
+        created,
+        forKey: key,
+        maxEntries: maxCachedFonts,
+        onEvict: { _, font in
+          evicted.append(font)
+        }
+      )
       return created
     }
     _ = evicted

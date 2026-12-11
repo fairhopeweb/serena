@@ -1,14 +1,5 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
+private import SerenaRender
 
 /// Built-in pure-Swift geometric vector font covering printable ASCII (`U+0020...U+007E`) plus
 /// `.notdef` (glyph ID `0`) with closed quadratic Bezier contours.
@@ -313,16 +304,16 @@ struct VectorGlyphCanvas {
     let degToRad: Float = 0.017453292519943295
     let delta = (endDeg - startDeg) / Float(steps)
     let halfRad = abs(delta) * 0.5 * degToRad
-    let invCos = 1.0 / max(cosf(halfRad), 0.1)
+    let invCos = 1.0 / max(SerenaMath.cos(halfRad), 0.1)
     var out: [QuadraticSegment] = []
     out.reserveCapacity(steps)
     for s in 0..<steps {
       let a0 = (startDeg + delta * Float(s)) * degToRad
       let a1 = (startDeg + delta * Float(s + 1)) * degToRad
       let am = (a0 + a1) * 0.5
-      let p0 = pt(cx + cosf(a0) * rx, cy + sinf(a0) * ry)
-      let p1 = pt(cx + cosf(am) * rx * invCos, cy + sinf(am) * ry * invCos)
-      let p2 = pt(cx + cosf(a1) * rx, cy + sinf(a1) * ry)
+      let p0 = pt(cx + SerenaMath.cos(a0) * rx, cy + SerenaMath.sin(a0) * ry)
+      let p1 = pt(cx + SerenaMath.cos(am) * rx * invCos, cy + SerenaMath.sin(am) * ry * invCos)
+      let p2 = pt(cx + SerenaMath.cos(a1) * rx, cy + SerenaMath.sin(a1) * ry)
       out.append(QuadraticSegment(p0: p0, p1: p1, p2: p2))
     }
     return out

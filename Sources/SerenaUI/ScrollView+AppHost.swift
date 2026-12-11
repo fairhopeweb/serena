@@ -1,4 +1,4 @@
-private import SerenaCore
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaMotion

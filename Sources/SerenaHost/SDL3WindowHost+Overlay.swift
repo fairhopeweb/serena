@@ -1,4 +1,4 @@
-private import SerenaGPU
+private import SerenaCore
 public import SerenaLayout
 import Synchronization
 

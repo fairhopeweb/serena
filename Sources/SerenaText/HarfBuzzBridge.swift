@@ -1,3 +1,4 @@
+internal import SerenaCore
 import Synchronization
 
 #if canImport(Darwin)
@@ -183,14 +184,8 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     )
   }
 
-  internal struct CacheEntry: Sendable {
-    let font: CachedHarfBuzzFont
-    var lastUsed: UInt64
-  }
-
   internal struct FontCacheState: Sendable {
-    var entries: [FontCacheKey: CacheEntry] = [:]
-    var clock: UInt64 = 0
+    var entries = LRUCache<FontCacheKey, CachedHarfBuzzFont>()
     var hits: UInt64 = 0
     var misses: UInt64 = 0
   }

@@ -1,9 +1,10 @@
 internal import SerenaA11y
-public import SerenaGPU
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaInspector
 internal import SerenaLayout
 private import SerenaMotion
+public import SerenaRender
 internal import SerenaRuntime
 public import SerenaUI
 internal import ServiceLifecycle

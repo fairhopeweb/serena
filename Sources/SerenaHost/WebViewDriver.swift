@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 
 /// Configuration applied when creating an embedded `WebView` native surface.
 public struct WebViewConfiguration: Sendable, Equatable, Hashable {

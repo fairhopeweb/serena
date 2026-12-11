@@ -1,6 +1,3 @@
-package import SerenaRef
-package import SerenaRender
-
 /// Reason why `DamagePlanner` fell back to redrawing the whole frame.
 package enum WholeFrameReason: Sendable, Equatable {
   case firstFrame
@@ -25,6 +22,11 @@ package enum KeptDraw: Sendable, Equatable {
 
   package var isWhole: Bool {
     if case .whole = self { return true }
+    return false
+  }
+
+  package var isPartialDamage: Bool {
+    if case .partial = self { return true }
     return false
   }
 

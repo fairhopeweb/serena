@@ -1,17 +1,20 @@
-import SerenaRef
-import SerenaRender
+internal import SerenaCore
+internal import SerenaRender
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+/// 64-byte uniform struct matching `BackdropLevelUniform` in `MetalShaders.swift`.
+internal struct MetalBackdropLevelUniform: BitwiseCopyable {
+  var w: SIMD4<Float>
+  var region: SIMD4<Float>
+  var map: SIMD4<Float>
+  var place: SIMD4<Float>
+}
+
+/// 2080-byte uniform struct matching `LayerBlurUniforms` in `MetalShaders.swift`.
+internal struct MetalLayerBlurUniforms: BitwiseCopyable {
+  var config: SIMD4<Float>
+  var mapping: SIMD4<Float>
+  var taps: InlineArray<128, SIMD4<Float>>
+}
 
 // MARK: - Layer Gaussian Blur & Backdrop Dual-Filter Blur
 
@@ -23,7 +26,7 @@ extension MetalRenderer {
     height: Int,
     sigma: Float,
     isAdditive: Bool
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let (taps, tapCount) = Self.buildGaussianTaps(sigma: sigma)
     let scratch = try resources.makeScratchLinearTarget(width: width, height: height)
 
@@ -59,7 +62,7 @@ extension MetalRenderer {
     height: Int,
     pipeline: MetalRenderPipeline,
     uniforms: MetalLayerBlurUniforms
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let enc = try cmd.beginRenderPass(target: destination, loadClear: true, clearColor: .zero)
     defer { enc.end() }
     enc.setPipeline(pipeline)
@@ -84,20 +87,20 @@ extension MetalRenderer {
     backdropIndex: Int,
     projection: SIMD4<Float>,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let inst = frame.instances[backdropIndex]
     guard inst.fill.w > 0.0 && inst.rect.z > 0.0 && inst.rect.w > 0.0 else { return }
     let sigma = (inst.params.x.isFinite && inst.params.x > 0.0) ? inst.params.x : 0.0
     let reach = min(sigma, 156.2) * 3.0 + 2.0
-    let maxW = MetalLayerBounds.clampedInt(targetSize.x, min: 0, max: target.width)
-    let maxH = MetalLayerBounds.clampedInt(targetSize.y, min: 0, max: target.height)
-    let x0 = MetalLayerBounds.clampedInt(
+    let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
+    let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
+    let x0 = clampedInt(
       (inst.rect.x - reach - targetOrigin.x).rounded(.down), min: 0, max: maxW)
-    let y0 = MetalLayerBounds.clampedInt(
+    let y0 = clampedInt(
       (inst.rect.y - reach - targetOrigin.y).rounded(.down), min: 0, max: maxH)
-    let x1 = MetalLayerBounds.clampedInt(
+    let x1 = clampedInt(
       (inst.rect.x + inst.rect.z + reach - targetOrigin.x).rounded(.up), min: x0, max: maxW)
-    let y1 = MetalLayerBounds.clampedInt(
+    let y1 = clampedInt(
       (inst.rect.y + inst.rect.w + reach - targetOrigin.y).rounded(.up), min: y0, max: maxH)
     let regionW = x1 - x0
     let regionH = y1 - y0
@@ -127,7 +130,7 @@ extension MetalRenderer {
     cmd: MetalCommandBuffer,
     regionTex: MetalOwnedTexture,
     sigma: Float
-  ) throws(MetalError) -> MetalOwnedTexture {
+  ) throws(SerenaGPUError) -> MetalOwnedTexture {
     let sigmas = LinearFramebuffer.dualFilterSigmas
     let topMax = sigmas.count - 1
     let clamped = min(max(sigma, sigmas[0]), sigmas[topMax])
@@ -203,7 +206,7 @@ extension MetalRenderer {
     backdropIndex: Int,
     projection: SIMD4<Float>,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let compUniform = MetalBackdropLevelUniform(
       w: .zero, region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: place)
     let compPipe = try context.pipelines.backdropComposite()
@@ -235,14 +238,14 @@ extension MetalRenderer {
   ) -> (InlineArray<128, SIMD4<Float>>, Int) {
     // 1 center tap + 127 bilinear-paired taps cover radius <= 254 with exact unit energy.
     let safeSigma = (sigma.isFinite && sigma > 0.05) ? sigma : 0.05
-    let radius = MetalLayerBounds.clampedInt((safeSigma * 3.0).rounded(.up), min: 1, max: 254)
+    let radius = clampedInt((safeSigma * 3.0).rounded(.up), min: 1, max: 254)
     var weights = [Float](repeating: 0, count: radius + 1)
     let invTwoSigmaSq = 1.0 / (2.0 * safeSigma * safeSigma)
     weights[0] = 1.0
     var sum: Float = 1.0
     for k in 1...radius {
       let fk = Float(k)
-      let w = expf(-(fk * fk) * invTwoSigmaSq)
+      let w = SerenaMath.exp(-(fk * fk) * invTwoSigmaSq)
       weights[k] = w
       sum += 2.0 * w
     }
@@ -286,7 +289,7 @@ extension MetalRenderer {
     target: MetalOwnedTexture,
     clearColor: SIMD4<Float>,
     scissor: PixelRect
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let clearPipe = try context.pipelines.clearColor(pixelFormat: target.format)
     let enc = try cmd.beginRenderPass(target: target, loadClear: false)
     defer { enc.end() }
@@ -309,7 +312,7 @@ extension MetalRenderer {
     height: Int,
     encodeSRGB: Bool,
     linearExtended: Bool = false
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let blitPipe = try context.pipelines.presentBlit(format: destination.format)
     let fullOverwrite = width == destination.width && height == destination.height
     let enc = try cmd.beginRenderPass(
@@ -331,7 +334,7 @@ extension MetalRenderer {
     format: MetalPixelFormat,
     encodeSRGB: Bool,
     linearExtended: Bool = false
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let blitPipe = try context.pipelines.presentBlit(format: format)
     let enc = try cmd.beginDrawablePass(
       drawable: drawable, loadClear: false, clearColor: .zero, discardContents: true

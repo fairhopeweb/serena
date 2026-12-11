@@ -1,14 +1,4 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
 
 /// Axis locking mode for 2D `ScrollPhysics`.
 @frozen
@@ -391,8 +381,8 @@ extension ScrollPhysics {
       return false
     }
     let ratio = 1.0 - (bound - pos) * decay.rate / vel
-    let tCross = ratio > 0.0 ? min(max(-log(ratio) / decay.rate, 0.0), dt) : 0.0
-    let vCross = vel * exp(-decay.rate * tCross)
+    let tCross = ratio > 0.0 ? min(max(-SerenaMath.log(ratio) / decay.rate, 0.0), dt) : 0.0
+    let vCross = vel * SerenaMath.exp(-decay.rate * tCross)
     let remaining = max(0.0, dt - tCross)
     if remaining == 0.0 {
       pos = bound

@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift ISO/IEC 10918-1 baseline sequential (`SOF0`) and progressive (`SOF2`) DCT JPEG
 /// decoder.

@@ -1,5 +1,5 @@
 private import SerenaImage
-public import SerenaRef
+public import SerenaRender
 
 /// Decoded single entry inside a Windows `.ico` container.
 public struct ICOEntry: Sendable, Equatable {

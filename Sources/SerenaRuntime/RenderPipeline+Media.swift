@@ -1,8 +1,6 @@
 import SerenaCore
-import SerenaGPU
 import SerenaLayout
 import SerenaMotion
-import SerenaRef
 import SerenaRender
 
 internal struct ClipFadeContext {
@@ -23,7 +21,7 @@ internal struct ClipFadeContext {
     guard !isEmpty else {
       return .zero
     }
-    return UberSDF.packFade(
+    return GPUInstance.packFade(
       widths: widthsPx,
       origins: originsPx,
       clip: clipPx,

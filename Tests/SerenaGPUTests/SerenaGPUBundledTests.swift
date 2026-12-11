@@ -93,7 +93,7 @@ struct SerenaGPUBundledTests {
     let width = 160
     let height = 120
     let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
-    var wgpu = try SerenaGPUBackend(
+    let wgpu = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clear,
@@ -147,7 +147,7 @@ struct SerenaGPUBundledTests {
     let height = 120
     let clear = SIMD4<Float>(0.06, 0.08, 0.12, 1.0)
     let envPref = GPUBackendPreference.envBackendPreference()
-    var defaultGPU = try SerenaGPUBackend(
+    let defaultGPU = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clear,

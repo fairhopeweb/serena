@@ -1,9 +1,10 @@
 public import Logging
 public import SerenaA11y
-internal import SerenaGPU
+internal import SerenaCore
 public import SerenaHost
 public import SerenaInspector
 internal import SerenaLayout
+internal import SerenaRender
 public import SerenaUI
 public import ServiceLifecycle
 

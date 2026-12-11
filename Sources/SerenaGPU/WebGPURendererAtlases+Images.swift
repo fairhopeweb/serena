@@ -1,5 +1,5 @@
 internal import CWebGPU
-import SerenaRef
+internal import SerenaRender
 
 extension WebGPUResourcePool {
   var imageCount: Int { imageTextures.count }

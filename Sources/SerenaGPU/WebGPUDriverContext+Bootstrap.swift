@@ -1,4 +1,5 @@
 internal import CWebGPU
+internal import SerenaRender
 
 private struct AdapterCallbackPayload: Sendable {
   var status: WGPURequestAdapterStatus = WGPURequestAdapterStatus_Unavailable

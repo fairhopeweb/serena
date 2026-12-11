@@ -1,4 +1,5 @@
 private import Observation
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaRuntime
 

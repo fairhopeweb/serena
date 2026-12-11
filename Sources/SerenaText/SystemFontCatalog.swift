@@ -1,3 +1,4 @@
+internal import SerenaCore
 import Synchronization
 
 /// Telemetry describing lazy indexing, LRU memory usage, and negative-miss caching in
@@ -56,23 +57,15 @@ public final class SystemFontCatalog: Sendable {
     let normalizedPostScript: String?
   }
 
-  internal struct CachedFaceEntry: Sendable {
-    let key: FaceSourceKey
-    let face: SFNTFontFace
-    let byteSize: Int
-    var lastAccessTick: UInt64
-  }
-
   internal struct State: Sendable {
     var hasScannedDirectories = false
     var indexedFaces: [IndexedFaceRecord] = []
-    var facesBySource: [FaceSourceKey: CachedFaceEntry] = [:]
+    var facesBySource = LRUCache<FaceSourceKey, SFNTFontFace>()
     var familyQueryToSource: [FamilyQueryKey: FaceSourceKey] = [:]
     var fallbackQueryToSource: [FallbackQueryKey: FaceSourceKey] = [:]
     var fallbackScalarToSource: [FallbackScalarKey: FaceSourceKey] = [:]
     var negativeFamilyMisses: Set<FamilyQueryKey> = []
     var negativeFallbackMisses: Set<FallbackScalarKey> = []
-    var tick: UInt64 = 0
     var stats = SystemFontCatalogStats()
   }
 

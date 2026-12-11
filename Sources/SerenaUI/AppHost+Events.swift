@@ -1,9 +1,9 @@
 public import SerenaA11y
-private import SerenaCore
+public import SerenaCore
 private import SerenaEdit
 public import SerenaHost
 private import SerenaLayout
-public import SerenaRuntime
+internal import SerenaRuntime
 
 extension SerenaAppHost {
   /// Routes a platform `HostEvent` to pointer hit-testing, `FocusStateMachine`, `TextEdit`, IME,

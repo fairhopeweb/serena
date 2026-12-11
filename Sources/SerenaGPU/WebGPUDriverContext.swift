@@ -1,4 +1,5 @@
 internal import CWebGPU
+internal import SerenaRender
 import Synchronization
 
 #if canImport(Darwin)

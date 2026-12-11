@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift GIF87a / GIF89a static and animated decoder.
 ///

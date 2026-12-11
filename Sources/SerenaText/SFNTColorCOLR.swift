@@ -1,5 +1,5 @@
 import SerenaCore
-import SerenaRef
+import SerenaRender
 
 /// Parsed OpenType `CPAL` palette table (BGRA color records + `0xFFFF` foreground sentinel).
 struct SFNTCPALTable: Sendable {

@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Optical font smoothing strength replicating macOS CoreGraphics stem darkening
 /// (`AppleFontSmoothing`).

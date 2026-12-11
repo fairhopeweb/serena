@@ -1,4 +1,3 @@
-import SerenaRef
 import SerenaRender
 
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -36,21 +35,21 @@ internal final class MetalOwnedBuffer: Sendable {
   let buffer: MetalBufferRef
   let byteLength: Int
 
-  init(context: MetalContext, byteLength: Int) throws(MetalError) {
+  init(context: MetalContext, byteLength: Int) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard byteLength >= 0 && byteLength <= Int.max - 15 else {
-        throw .resourceCreationFailed("Invalid shared MTLBuffer byteLength (\(byteLength))")
+        throw .deviceError("Invalid shared MTLBuffer byteLength (\(byteLength))")
       }
       let aligned = max(((byteLength + 15) / 16) * 16, 16)
       guard let created = context.device.makeBuffer(length: aligned, options: .storageModeShared)
       else {
-        throw .resourceCreationFailed("Failed to allocate shared MTLBuffer (\(aligned) bytes)")
+        throw .deviceError("Failed to allocate shared MTLBuffer (\(aligned) bytes)")
       }
       self.context = context
       self.buffer = MetalBufferRef(created)
       self.byteLength = aligned
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -101,10 +100,10 @@ internal final class MetalOwnedTexture: Sendable {
     format: MetalPixelFormat,
     usage: MetalTextureUsage,
     shared: Bool
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard width >= 1 && height >= 1 && width <= maxDim && height <= maxDim else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "MTLTexture dimensions out of bounds: \(width)x\(height) (max \(maxDim))"
       )
     }
@@ -118,7 +117,7 @@ internal final class MetalOwnedTexture: Sendable {
       descriptor.usage = usage.mtlTextureUsage
       descriptor.storageMode = shared ? .shared : .private
       guard let created = context.device.makeTexture(descriptor: descriptor) else {
-        throw .resourceCreationFailed("Failed to create MTLTexture (\(width)x\(height) \(format))")
+        throw .deviceError("Failed to create MTLTexture (\(width)x\(height) \(format))")
       }
       self.context = context
       self.texture = MetalTextureRef(created)
@@ -127,7 +126,7 @@ internal final class MetalOwnedTexture: Sendable {
       self.format = format
       self.isShared = shared
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -138,7 +137,7 @@ internal final class MetalOwnedTexture: Sendable {
     height uploadH: Int,
     bytes: [UInt8],
     bytesPerRow: Int
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     try uploadElements(
       x: x,
       y: y,
@@ -156,22 +155,22 @@ internal final class MetalOwnedTexture: Sendable {
     height uploadH: Int,
     elements: [T],
     bytesPerRow: Int
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard uploadW > 0 && uploadH > 0 else {
-      throw .resourceCreationFailed("MTLTexture upload dimensions must be positive")
+      throw .deviceError("MTLTexture upload dimensions must be positive")
     }
     guard x >= 0 && y >= 0 && uploadW <= width - x && uploadH <= height - y else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "MTLTexture upload rect (\(x),\(y) \(uploadW)x\(uploadH)) exceeds \(width)x\(height)"
       )
     }
     guard isShared else {
-      throw .resourceCreationFailed("Cannot upload directly into private MTLTexture")
+      throw .deviceError("Cannot upload directly into private MTLTexture")
     }
     let bpp = format.bytesPerPixel
     let (minRow, rowOv) = uploadW.multipliedReportingOverflow(by: bpp)
     guard !rowOv && bytesPerRow >= minRow else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "MTLTexture upload bytesPerRow \(bytesPerRow) smaller than required \(minRow)"
       )
     }
@@ -181,13 +180,13 @@ internal final class MetalOwnedTexture: Sendable {
       by: MemoryLayout<T>.stride
     )
     guard !priorOv && !reqOv && !availOv && availableBytes >= requiredBytes else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "MTLTexture upload buffer too small: got \(availableBytes), need \(requiredBytes)"
       )
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard texture.raw.storageMode != .private else {
-        throw .resourceCreationFailed("Cannot upload directly into private MTLTexture")
+        throw .deviceError("Cannot upload directly into private MTLTexture")
       }
       let region = MTLRegion(
         origin: MTLOrigin(x: x, y: y, z: 0),
@@ -204,24 +203,24 @@ internal final class MetalOwnedTexture: Sendable {
         return true
       }
       guard copied else {
-        throw .resourceCreationFailed(
+        throw .deviceError(
           "MTLTexture upload failed (\(uploadW)x\(uploadH) at \(x),\(y))"
         )
       }
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  func readbackRGBA8() throws(MetalError) -> RGBA8Framebuffer {
+  func readbackRGBA8() throws(SerenaGPUError) -> RGBA8Framebuffer {
     guard format == .rgba8Unorm || format == .rgba8UnormSRGB else {
-      throw .readbackFailed("RGBA8 readback requires rgba8Unorm target, got \(format)")
+      throw .deviceError("RGBA8 readback requires rgba8Unorm target, got \(format)")
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       let (rowBytes, rowOv) = width.multipliedReportingOverflow(by: 4)
       let (byteCount, totalOv) = rowBytes.multipliedReportingOverflow(by: height)
       guard !rowOv && !totalOv && byteCount > 0 else {
-        throw .readbackFailed("MTLTexture RGBA8 readback size overflow (\(width)x\(height))")
+        throw .deviceError("MTLTexture RGBA8 readback size overflow (\(width)x\(height))")
       }
       var out = [UInt8](repeating: 0, count: byteCount)
       if texture.raw.storageMode == .shared {
@@ -243,23 +242,23 @@ internal final class MetalOwnedTexture: Sendable {
       try readbackPrivateRGBA8(into: &out, rowBytes: rowBytes)
       return RGBA8Framebuffer(width: width, height: height, bytes: out)
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  func readbackRGBA16Float() throws(MetalError) -> [SIMD4<Float>] {
+  func readbackRGBA16Float() throws(SerenaGPUError) -> [SIMD4<Float>] {
     guard format == .rgba16Float else {
-      throw .readbackFailed("RGBA16Float readback requires rgba16Float target, got \(format)")
+      throw .deviceError("RGBA16Float readback requires rgba16Float target, got \(format)")
     }
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard texture.raw.storageMode == .shared else {
-        throw .readbackFailed("RGBA16Float readback requires shared MTLTexture")
+        throw .deviceError("RGBA16Float readback requires shared MTLTexture")
       }
       let (rowBytes, rowOv) = width.multipliedReportingOverflow(by: 8)
       let (pixelCount, pixOv) = width.multipliedReportingOverflow(by: height)
       let (halfCount, halfOv) = pixelCount.multipliedReportingOverflow(by: 4)
       guard !rowOv && !pixOv && !halfOv && pixelCount > 0 else {
-        throw .readbackFailed("MTLTexture RGBA16Float readback size overflow")
+        throw .deviceError("MTLTexture RGBA16Float readback size overflow")
       }
       var rawHalves = [UInt16](repeating: 0, count: halfCount)
       let region = MTLRegion(
@@ -290,7 +289,7 @@ internal final class MetalOwnedTexture: Sendable {
       }
       return pixels
     #else
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
@@ -320,21 +319,21 @@ internal final class MetalOwnedTexture: Sendable {
     private func readbackPrivateRGBA8(
       into out: inout [UInt8],
       rowBytes: Int
-    ) throws(MetalError) {
+    ) throws(SerenaGPUError) {
       guard rowBytes <= Int.max - 255 else {
-        throw .readbackFailed("MTLTexture readback stride overflow (\(width)x\(height))")
+        throw .deviceError("MTLTexture readback stride overflow (\(width)x\(height))")
       }
       let alignedRow = ((rowBytes + 255) / 256) * 256
       let (totalBytes, totalOv) = alignedRow.multipliedReportingOverflow(by: height)
       guard !totalOv && totalBytes > 0 else {
-        throw .readbackFailed("MTLTexture readback staging overflow (\(width)x\(height))")
+        throw .deviceError("MTLTexture readback staging overflow (\(width)x\(height))")
       }
       guard
         let staging = context.device.makeBuffer(length: totalBytes, options: .storageModeShared),
         let cmd = context.commandQueue.makeCommandBuffer(),
         let blit = cmd.makeBlitCommandEncoder()
       else {
-        throw .readbackFailed("Failed to allocate Metal readback staging resources")
+        throw .deviceError("Failed to allocate Metal readback staging resources")
       }
       blit.copy(
         from: texture.raw,
@@ -352,7 +351,7 @@ internal final class MetalOwnedTexture: Sendable {
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else {
         let detail = cmd.error.map { String(describing: $0) } ?? "Command buffer failed"
-        throw .readbackFailed("MTLTexture RGBA8 readback failed: \(detail)")
+        throw .deviceError("MTLTexture RGBA8 readback failed: \(detail)")
       }
       let src = unsafe staging.contents()
       out.withUnsafeMutableBytes { raw in
@@ -390,7 +389,7 @@ internal final class MetalResourcePool {
   private var instanceRingSlot = 0
   var layerTargetCache: [UInt64: MetalOwnedTexture] = [:]
 
-  init(context: MetalContext) throws(MetalError) {
+  init(context: MetalContext) throws(SerenaGPUError) {
     self.context = context
     self.dummyGlyphTexture = try Self.makeDummyTexture(context: context, format: .r8Unorm)
     self.dummyImageTexture = try Self.makeDummyTexture(context: context, format: .rgba8UnormSRGB)
@@ -401,7 +400,7 @@ internal final class MetalResourcePool {
     waitAllInFlight()
   }
 
-  func ensureMainLinearTarget(width: Int, height: Int) throws(MetalError) -> MetalOwnedTexture {
+  func ensureMainLinearTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture {
     if let existing = mainLinearTarget, existing.width == width && existing.height == height {
       return existing
     }
@@ -417,7 +416,7 @@ internal final class MetalResourcePool {
     return tex
   }
 
-  func ensureReadbackTarget(width: Int, height: Int) throws(MetalError) -> MetalOwnedTexture {
+  func ensureReadbackTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture {
     if let existing = readbackTarget, existing.width == width && existing.height == height {
       return existing
     }
@@ -437,7 +436,7 @@ internal final class MetalResourcePool {
     width: Int,
     height: Int,
     srgb: Bool
-  ) throws(MetalError) -> MetalOwnedTexture {
+  ) throws(SerenaGPUError) -> MetalOwnedTexture {
     let format: MetalPixelFormat = srgb ? .rgba8UnormSRGB : .rgba8Unorm
     if let existing = privateOffscreenTarget,
       existing.width == width && existing.height == height && existing.format == format
@@ -456,13 +455,13 @@ internal final class MetalResourcePool {
     return tex
   }
 
-  func uploadInstances(_ instances: [GPUInstance]) throws(MetalError) -> MetalOwnedBuffer {
+  func uploadInstances(_ instances: [GPUInstance]) throws(SerenaGPUError) -> MetalOwnedBuffer {
     try uploadInstancesWithSlot(instances).buffer
   }
 
   func uploadInstancesWithSlot(
     _ instances: [GPUInstance]
-  ) throws(MetalError) -> (buffer: MetalOwnedBuffer, slot: Int) {
+  ) throws(SerenaGPUError) -> (buffer: MetalOwnedBuffer, slot: Int) {
     let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
     let (buf, slot) = try ensureInstanceBuffer(minBytes: byteCount)
     if !instances.isEmpty {
@@ -471,7 +470,9 @@ internal final class MetalResourcePool {
     return (buf, slot)
   }
 
-  func uploadInstancesSpan(_ instances: Span<GPUInstance>) throws(MetalError) -> MetalOwnedBuffer {
+  func uploadInstancesSpan(_ instances: Span<GPUInstance>) throws(SerenaGPUError)
+    -> MetalOwnedBuffer
+  {
     let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
     let (buf, _) = try ensureInstanceBuffer(minBytes: byteCount)
     if !instances.isEmpty {
@@ -501,7 +502,7 @@ internal final class MetalResourcePool {
 
   private func ensureInstanceBuffer(
     minBytes: Int
-  ) throws(MetalError) -> (buffer: MetalOwnedBuffer, slot: Int) {
+  ) throws(SerenaGPUError) -> (buffer: MetalOwnedBuffer, slot: Int) {
     let slot = instanceRingSlot
     instanceRingSlot = (slot + 1) % instanceBufferRing.count
     if let old = inFlightCommands[slot] {
@@ -521,7 +522,7 @@ internal final class MetalResourcePool {
   private static func makeDummyTexture(
     context: MetalContext,
     format: MetalPixelFormat
-  ) throws(MetalError) -> MetalOwnedTexture {
+  ) throws(SerenaGPUError) -> MetalOwnedTexture {
     let tex = try MetalOwnedTexture(
       context: context,
       width: 1,

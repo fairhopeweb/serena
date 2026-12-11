@@ -4,7 +4,7 @@ import SerenaCore
 import SerenaHost
 import SerenaInspector
 import SerenaLayout
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaTooling
 import SerenaUI

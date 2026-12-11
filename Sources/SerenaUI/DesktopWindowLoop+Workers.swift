@@ -1,6 +1,6 @@
 internal import SerenaA11y
-internal import SerenaGPU
 internal import SerenaHost
+internal import SerenaRender
 internal import SerenaRuntime
 
 // MARK: - Decoupled @AppActor & @RenderActor Per-Window Workers

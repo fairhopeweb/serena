@@ -1,4 +1,4 @@
-internal import SerenaRef
+internal import SerenaRender
 
 extension PackageIconSynthesizer {
   internal static func fittedSubrectDimensions(

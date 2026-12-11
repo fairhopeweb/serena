@@ -1,7 +1,6 @@
 public import SerenaCore
 public import SerenaLayout
 public import SerenaMotion
-public import SerenaRef
 public import SerenaRender
 
 /// Classification of a `SceneCommit` produced by `AppSession` and applied by `RenderPipeline`.

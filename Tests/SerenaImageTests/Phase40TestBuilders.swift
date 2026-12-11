@@ -1,5 +1,5 @@
 import SerenaImage
-import SerenaRef
+import SerenaRender
 
 /// Synthetic binary builders for Phase 40 WebP, GIF89a, APNG, and ICC v2/v4 tests.
 internal enum Phase40TestBuilders {

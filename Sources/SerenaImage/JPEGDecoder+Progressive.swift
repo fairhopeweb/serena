@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension JPEGDecoder {
   private static let maxProgressiveBlocks = 1_500_000

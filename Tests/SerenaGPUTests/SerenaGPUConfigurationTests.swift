@@ -1,5 +1,6 @@
 import Logging
 import SerenaCore
+import SerenaRender
 import Synchronization
 import Testing
 

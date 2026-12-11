@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension WebPDecoder {
   internal struct VP8BoolDecoder {

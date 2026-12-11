@@ -3,7 +3,7 @@ import SerenaA11y
 import SerenaHost
 import SerenaKit
 import SerenaLayout
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaUI
 import Testing

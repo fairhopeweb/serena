@@ -2,7 +2,6 @@ private import SerenaCore
 private import SerenaGPU
 private import SerenaLayout
 private import SerenaMotion
-private import SerenaRef
 private import SerenaRender
 
 /// Canonical `PLAN.md` performance workloads and steady-frame allocation audits.
@@ -162,7 +161,7 @@ public enum SerenaBenchmarks {
       samples: samples,
       budgetMs: coldFirstFrameBudgetMs
     ) {
-      var backend = SerenaGPUBackend(
+      let backend = SerenaGPUBackend(
         width: width,
         height: height,
         clearColor: clearColor,

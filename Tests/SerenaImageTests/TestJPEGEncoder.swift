@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 /// Deterministic pure-Swift baseline JPEG encoder helper for codec round-trip tests.
 enum TestJPEGEncoder {

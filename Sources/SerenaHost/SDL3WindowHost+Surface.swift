@@ -1,5 +1,5 @@
 internal import CSDL3
-public import SerenaGPU
+public import SerenaCore
 internal import SerenaLayout
 import Synchronization
 

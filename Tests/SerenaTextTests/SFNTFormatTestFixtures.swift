@@ -1,5 +1,5 @@
 import SerenaCore
-import SerenaRef
+import SerenaRender
 import SerenaText
 
 /// Pure-Swift binary fixture builders for Phase 27 SFNT tests (`.ttc`, CFF/CFF2, variable, color).

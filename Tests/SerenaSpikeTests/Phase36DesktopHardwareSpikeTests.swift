@@ -94,7 +94,7 @@ struct Phase36DesktopHardwareSpikeTests {
 
           var presented = false
           if let layer {
-            var backend = SerenaGPUBackend(width: 320, height: 160, clearColor: .zero)
+            let backend = SerenaGPUBackend(width: 320, height: 160, clearColor: .zero)
             if backend.isUsingHardwareGPU {
               var surface = try backend.createSurfaceTarget(
                 descriptor: .metalLayer(layer),
@@ -108,7 +108,7 @@ struct Phase36DesktopHardwareSpikeTests {
                 GPUInstance(rect: SIMD4(10, 10, 100, 40), fill: SIMD4(0.2, 0.5, 1.0, 0.8))
               ]
               let status = try surface.renderAndPresent(
-                using: &backend, globals: globals, instances: inst.span
+                using: backend, globals: globals, instances: inst.span
               )
               presented = (status == .presented || status == .suboptimalPresented)
             }

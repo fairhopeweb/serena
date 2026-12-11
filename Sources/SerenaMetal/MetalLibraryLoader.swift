@@ -126,15 +126,17 @@ internal enum MetalLibraryLoader {
       environment: [String: String]? = nil,
       cacheDirectory: URL?,
       bypassProcessCache: Bool
-    ) throws(MetalError) -> (library: any MTLLibrary, source: MetalLibrarySource, loadMs: Double) {
-      let start = MetalClock.now()
+    ) throws(SerenaGPUError) -> (
+      library: any MTLLibrary, source: MetalLibrarySource, loadMs: Double
+    ) {
+      let start = GPUClock.now()
       let hasExplicitMetallib = metallibPath != nil
       if !bypassProcessCache && !hasExplicitMetallib,
         let cached = MetalLibraryCache.shared.lookupCached(
           device: device, source: source, precomputedHash: mslHash
         )
       {
-        return (cached, .processCache, MetalClock.elapsedMs(since: start))
+        return (cached, .processCache, GPUClock.elapsedMs(since: start))
       }
 
       let candidates = resolveCandidateMetallibURLs(
@@ -154,14 +156,14 @@ internal enum MetalLibraryLoader {
         } else {
           resolved = precompiled
         }
-        return (resolved, .precompiledMetallib, MetalClock.elapsedMs(since: start))
+        return (resolved, .precompiledMetallib, GPUClock.elapsedMs(since: start))
       }
 
       if bypassProcessCache {
         let compiled = try MetalLibraryCache.compileMSL(
           device: device, source: source, shaderName: "unifiedMSL"
         )
-        return (compiled, .runtimeMSL, MetalClock.elapsedMs(since: start))
+        return (compiled, .runtimeMSL, GPUClock.elapsedMs(since: start))
       }
 
       let result = try MetalLibraryCache.shared.libraryWithCacheStatus(
@@ -170,7 +172,7 @@ internal enum MetalLibraryLoader {
       return (
         result.library,
         result.fromCache ? .processCache : .runtimeMSL,
-        MetalClock.elapsedMs(since: start)
+        GPUClock.elapsedMs(since: start)
       )
     }
 

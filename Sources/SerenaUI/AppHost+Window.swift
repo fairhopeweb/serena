@@ -1,7 +1,8 @@
 private import SerenaA11y
-public import SerenaGPU
+public import SerenaCore
 public import SerenaHost
 public import SerenaLayout
+public import SerenaRender
 public import SerenaRuntime
 
 extension SerenaAppHost {

@@ -1,4 +1,4 @@
-import SerenaCore
+public import SerenaCore
 public import SerenaLayout
 public import SerenaMotion
 import SerenaRender

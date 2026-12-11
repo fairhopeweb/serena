@@ -1,10 +1,9 @@
 internal import SerenaA11y
 internal import SerenaCore
-internal import SerenaGPU
 internal import SerenaHost
 internal import SerenaImage
 internal import SerenaLayout
-internal import SerenaRef
+internal import SerenaRender
 internal import SerenaRuntime
 private import Synchronization
 

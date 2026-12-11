@@ -1,3 +1,6 @@
+internal import SerenaCore
+internal import SerenaRender
+
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
   internal import Metal
   internal import QuartzCore
@@ -42,16 +45,16 @@ internal enum MetalLayerBridge {
 
   static func configure(
     context: MetalContext,
-    layer: MetalLayerHandle,
+    layer: NativeSurfaceHandle,
     width: Int,
     height: Int,
     pixelFormat: MetalPixelFormat,
-    presentMode: MetalPresentMode,
+    presentMode: SurfacePresentMode,
     transparent: Bool = false,
     colorSpace: SurfaceColorSpace = .srgb,
     enableEDR: Bool = false,
     edrMetadata: EDRMetadataMode = .none
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard isSupportedDrawableFormat(pixelFormat) else {
       throw .surfaceError("Unsupported CAMetalLayer pixel format: \(pixelFormat)")
     }
@@ -94,11 +97,11 @@ internal enum MetalLayerBridge {
       #endif
     #else
       _ = (transparent, colorSpace, enableEDR, edrMetadata)
-      throw .unavailable("SerenaMetal is unavailable without the SerenaMetal trait")
+      throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
 
-  static func layerColorSpace(_ layer: MetalLayerHandle) -> SurfaceColorSpace? {
+  static func layerColorSpace(_ layer: NativeSurfaceHandle) -> SurfaceColorSpace? {
     #if os(macOS) && canImport(CSerenaMacDesktop)
       guard let rawPtr = unsafe layer.rawPointer else { return nil }
       let raw = unsafe serena_mac_metal_layer_color_space(rawPtr)
@@ -120,7 +123,7 @@ internal enum MetalLayerBridge {
     #endif
   }
 
-  static func setTransparent(_ transparent: Bool, on layer: MetalLayerHandle) {
+  static func setTransparent(_ transparent: Bool, on layer: NativeSurfaceHandle) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let caLayer = borrowMetalLayer(layer) else { return }
       CATransaction.begin()
@@ -134,7 +137,7 @@ internal enum MetalLayerBridge {
     #endif
   }
 
-  static func isLayerOpaque(_ layer: MetalLayerHandle) -> Bool? {
+  static func isLayerOpaque(_ layer: NativeSurfaceHandle) -> Bool? {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       return borrowMetalLayer(layer)?.isOpaque
     #else
@@ -143,7 +146,7 @@ internal enum MetalLayerBridge {
     #endif
   }
 
-  static func setPresentsWithTransaction(_ enabled: Bool, on layer: MetalLayerHandle) {
+  static func setPresentsWithTransaction(_ enabled: Bool, on layer: NativeSurfaceHandle) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let caLayer = borrowMetalLayer(layer) else { return }
       CATransaction.begin()
@@ -157,7 +160,7 @@ internal enum MetalLayerBridge {
     #endif
   }
 
-  static func nextDrawable(from layer: MetalLayerHandle) -> MetalOwnedDrawable? {
+  static func nextDrawable(from layer: NativeSurfaceHandle) -> MetalOwnedDrawable? {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard let caLayer = borrowMetalLayer(layer),
         let drawable = caLayer.nextDrawable()
@@ -178,7 +181,7 @@ internal enum MetalLayerBridge {
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     @safe
-    private static func borrowMetalLayer(_ handle: MetalLayerHandle) -> CAMetalLayer? {
+    private static func borrowMetalLayer(_ handle: NativeSurfaceHandle) -> CAMetalLayer? {
       guard !handle.isNull, let raw = unsafe handle.rawPointer else { return nil }
       return unsafe Unmanaged<CAMetalLayer>.fromOpaque(raw).takeUnretainedValue()
     }

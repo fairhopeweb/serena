@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaRef
+internal import SerenaRender
 public import SerenaUI
 
 /// Declarative `SerenaUI.View` rendering a `MediaPlayer`'s active `RGBA8Framebuffer` with an

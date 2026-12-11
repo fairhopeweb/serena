@@ -1,5 +1,6 @@
-import SerenaGPU
+import SerenaCore
 import SerenaInspector
+import SerenaRender
 import SerenaTooling
 import Synchronization
 import Testing

@@ -1,4 +1,5 @@
 internal import CWebGPU
+internal import SerenaRender
 
 /// `@safe` owned `WGPUBuffer` handle released deterministically in `deinit`.
 @safe

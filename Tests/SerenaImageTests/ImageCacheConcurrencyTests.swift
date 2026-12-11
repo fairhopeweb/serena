@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 import Synchronization
 import Testing
 

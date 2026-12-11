@@ -22,42 +22,6 @@ internal enum MetalTestEnv {
 }
 
 internal enum MetalParityHelpers {
-  static func toMetalLayerPlan(_ plan: LayerFramePlan) -> MetalLayerPlan {
-    let scopes = plan.scopes.map { s in
-      let disp: MetalLayerDisposition
-      switch s.disposition {
-      case .skip:
-        disp = .skip
-      case .inline:
-        disp = .inline
-      case .render(let rect, let targetID, _):
-        disp = .render(rect: rect, targetID: targetID)
-      case .cached(let rect, let targetID, _):
-        disp = .cached(rect: rect, targetID: targetID)
-      }
-      return MetalLayerScope(
-        index: s.index,
-        beginIndex: s.beginIndex,
-        endIndex: s.endIndex,
-        parentIndex: s.parentIndex,
-        depth: s.depth,
-        disposition: disp,
-        blurSigma: s.blurSigma,
-        isAdditive: s.isAdditive,
-        isDstIn: s.isDstIn,
-        isTurned: s.isTurned,
-        isScaled: s.isScaled
-      )
-    }
-    return MetalLayerPlan(
-      scopes: scopes,
-      hasUnbalancedScopes: plan.hasUnbalancedScopes,
-      hasIsolatedLayers: plan.hasIsolatedLayers,
-      hasTurnedLayers: plan.hasTurnedLayers,
-      hasBlurOrEffect: plan.hasBlurOrEffect
-    )
-  }
-
   static func retainedIDs(from planner: borrowing LayerPlanner) -> Set<UInt64> {
     var ids: Set<UInt64> = []
     for target in planner.active {
@@ -165,7 +129,7 @@ struct MetalPureSwiftUnitTests {
     #expect(MemoryLayout<MetalLayerBlurUniforms>.stride == 2_080)
   }
 
-  @Test("MetalPinnedPlanner splits homogeneous pinned runs and falls back on mixed noise")
+  @Test("PinnedSpanPlanner splits homogeneous pinned runs and falls back on mixed noise")
   func pinnedPlannerHeuristics() {
     var homogeneous: [GPUInstance] = []
     for k in 0..<10 {
@@ -176,20 +140,20 @@ struct MetalPureSwiftUnitTests {
       homogeneous.append(
         GPUInstance.roundedRect(rect: SIMD4(Float(k) * 8, 0, 6, 6), fill: .white))
     }
-    let plan = MetalPinnedPlanner.plan(
-      instances: homogeneous, range: 0..<homogeneous.count,
+    let plan = PinnedSpanPlanner.plan(
+      instances: homogeneous.span, range: 0..<homogeneous.count,
       pinnedAvailable: true, isMainFrameTarget: true, isLCDDualSource: false
     )
     if case .pinnedRuns(let runs) = plan {
       #expect(runs.count == 2)
-      #expect(runs[0].kind == .shadow && runs[0].range == 0..<10)
-      #expect(runs[1].kind == .rect && runs[1].range == 10..<20)
+      #expect(runs[0].pipeline == .pinned(.shadow) && runs[0].range == 0..<10)
+      #expect(runs[1].pipeline == .pinned(.rect) && runs[1].range == 10..<20)
     } else {
       Issue.record("Expected two pinned runs for homogeneous shadow/rect spans")
     }
 
-    let lcdPlan = MetalPinnedPlanner.plan(
-      instances: homogeneous, range: 0..<homogeneous.count,
+    let lcdPlan = PinnedSpanPlanner.plan(
+      instances: homogeneous.span, range: 0..<homogeneous.count,
       pinnedAvailable: true, isMainFrameTarget: true, isLCDDualSource: true
     )
     if case .singleUber(let r) = lcdPlan {
@@ -199,7 +163,7 @@ struct MetalPureSwiftUnitTests {
     }
   }
 
-  @Test("MetalDamageCuller culls disjoint primitives and preserves layer subtrees atomically")
+  @Test("DamagePlanner culls disjoint primitives and preserves layer subtrees atomically")
   func damageCullerBehavior() {
     let instances: [GPUInstance] = [
       GPUInstance.roundedRect(rect: SIMD4(10, 10, 20, 20), fill: .white),
@@ -211,8 +175,8 @@ struct MetalPureSwiftUnitTests {
       PixelRect(x0: 0, y0: 0, x1: 40, y1: 40),
       PixelRect(x0: 140, y0: 140, x1: 190, y1: 190),
     ]
-    let culled = MetalDamageCuller.cullInstances(
-      instances: instances, count: instances.count, to: rects, viewport: SIMD2(200, 200)
+    let culled = DamagePlanner.cullInstances(
+      instances: instances.span, to: rects, viewport: SIMD2(200, 200)
     )
     #expect(culled[0] == [0..<1])
     #expect(culled[1] == [1..<4])
@@ -236,7 +200,7 @@ struct MetalPureSwiftUnitTests {
     .enabled(if: !MetalTestEnv.isMetalCompiledIn)
   )
   func disabledTraitRendererFallback() {
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try MetalRenderer()
     }
   }

@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 /// Deterministic pure-Swift RFC 9649 WebP VP8L lossless encoder helper for bit-exact parity tests.
 enum TestWebPEncoder {

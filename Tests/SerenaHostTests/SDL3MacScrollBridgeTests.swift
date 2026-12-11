@@ -1,5 +1,4 @@
 import SerenaCore
-import SerenaGPU
 import Testing
 
 @testable import SerenaHost

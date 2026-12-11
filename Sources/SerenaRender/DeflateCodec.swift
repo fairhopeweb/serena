@@ -1,5 +1,5 @@
 /// Pure-Swift RFC 1950 zlib + RFC 1951 DEFLATE codec (stored, fixed-Huffman, and dynamic-Huffman).
-enum DeflateCodec {
+package enum DeflateCodec {
   private static let lengthBases: [UInt16] = [
     3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
     131, 163, 195, 227, 258,
@@ -33,8 +33,10 @@ enum DeflateCodec {
     maxBits: 5
   )
 
-  static func inflateZlib(_ data: [UInt8], maxOutputSize: Int) throws(PNGError) -> ([UInt8], UInt32)
-  {
+  package static func inflateZlib(
+    _ data: [UInt8],
+    maxOutputSize: Int
+  ) throws(PNGError) -> ([UInt8], UInt32) {
     guard data.count >= 6 else { throw PNGError.invalidZlibHeader }
     let cmf = UInt16(data[0])
     let flg = UInt16(data[1])
@@ -246,7 +248,7 @@ enum DeflateCodec {
 }
 
 extension DeflateCodec {
-  static func encodeZlibStored(_ raw: [UInt8]) -> [UInt8] {
+  package static func encodeZlibStored(_ raw: [UInt8]) -> [UInt8] {
     let maxBlock = 65_535
     let blocks = max((raw.count + maxBlock - 1) / maxBlock, 1)
     var out: [UInt8] = [0x78, 0x01]
@@ -271,7 +273,7 @@ extension DeflateCodec {
     return out
   }
 
-  static func encodeZlibFixedHuffman(_ raw: [UInt8], rowStride: Int) -> [UInt8] {
+  package static func encodeZlibFixedHuffman(_ raw: [UInt8], rowStride: Int) -> [UInt8] {
     var writer = BitWriter()
     writer.writeBits(1, count: 1)  // BFINAL = 1
     writer.writeBits(1, count: 2)  // BTYPE = 01 (fixed Huffman)

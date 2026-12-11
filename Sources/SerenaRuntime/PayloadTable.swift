@@ -1,3 +1,5 @@
+import SerenaCore
+
 /// Dense contiguous table mapping `NodeID` to `PresentedNodePayload` using swap-remove slot
 /// indexing, avoiding sparse 65,536-bucket dictionary overhead for large payload values.
 internal struct PayloadTable: Sendable {

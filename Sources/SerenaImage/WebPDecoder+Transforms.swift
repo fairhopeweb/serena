@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension WebPDecoder {
   internal enum Transform: Sendable {

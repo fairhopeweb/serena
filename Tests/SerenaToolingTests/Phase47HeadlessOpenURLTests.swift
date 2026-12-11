@@ -2,6 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaHost
+import SerenaRender
 import SerenaRuntime
 import SerenaUI
 import Testing

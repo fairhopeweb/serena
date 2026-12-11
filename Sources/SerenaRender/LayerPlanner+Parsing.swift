@@ -1,21 +1,9 @@
-import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
 
 /// Safely converts any `Float` (including `NaN`, `±infinity`, or values past `Int` range) to a
 /// clamped `Int` in `[lo, hi]` without trapping.
 @inlinable
-internal func clampedInt(_ value: Float, min lo: Int, max hi: Int) -> Int {
+package func clampedInt(_ value: Float, min lo: Int, max hi: Int) -> Int {
   guard lo <= hi else { return lo }
   if value.isNaN { return lo }
   let safeLo = max(lo, -1_073_741_824)
@@ -27,16 +15,15 @@ internal func clampedInt(_ value: Float, min lo: Int, max hi: Int) -> Int {
 
 /// Computes the world-space axis-aligned bounding box `[minX, minY, maxX, maxY]` of `rect` rotated
 /// by `angle` radians about its center, expanded by `pad` pixels.
-internal func rotatedRectBounds(rect: SIMD4<Float>, angle: Float, pad: Float = 1.0) -> SIMD4<Float>
-{
+package func rotatedRectBounds(rect: SIMD4<Float>, angle: Float, pad: Float = 1.0) -> SIMD4<Float> {
   let minX = rect.x
   let minY = rect.y
   let maxX = rect.x + rect.z
   let maxY = rect.y + rect.w
   let cx = minX + rect.z * 0.5
   let cy = minY + rect.w * 0.5
-  let c = cosf(angle)
-  let s = sinf(angle)
+  let c = SerenaMath.cos(angle)
+  let s = SerenaMath.sin(angle)
   let xs = [minX, maxX, maxX, minX]
   let ys = [minY, minY, maxY, maxY]
   var loX = Float.greatestFiniteMagnitude
@@ -242,7 +229,7 @@ extension LayerPlanner {
 }
 
 extension LayerPlanner {
-  static func decodeLayerScale(
+  package static func decodeLayerScale(
     _ inst: GPUInstance
   ) -> (pivot: SIMD2<Float>, scale: SIMD2<Float>)? {
     guard inst.params.w == 0.0 else { return nil }
@@ -255,7 +242,7 @@ extension LayerPlanner {
     return (SIMD2(px, py), SIMD2(sx, sy))
   }
 
-  static func scaledLayerRect(
+  package static func scaledLayerRect(
     src: SIMD4<Float>,
     pivot: SIMD2<Float>,
     scale: SIMD2<Float>
@@ -303,8 +290,8 @@ extension LayerPlanner {
     pivot: SIMD2<Float>,
     pad: Float
   ) -> SIMD4<Float> {
-    let c = cosf(angle)
-    let s = sinf(angle)
+    let c = SerenaMath.cos(angle)
+    let s = SerenaMath.sin(angle)
     let xs = [rect.x, rect.x + rect.z, rect.x + rect.z, rect.x]
     let ys = [rect.y, rect.y, rect.y + rect.w, rect.y + rect.w]
     var loX = Float.greatestFiniteMagnitude
@@ -341,7 +328,7 @@ extension LayerPlanner {
     return LayerCacheKey(nodeID: nodeID, signature: signature)
   }
 
-  static func initialEdges(for inst: GPUInstance) -> SIMD4<Float> {
+  package static func initialEdges(for inst: GPUInstance) -> SIMD4<Float> {
     if inst.rect.z > 0.0 && inst.rect.w > 0.0 && inst.rect.x.isFinite && inst.rect.y.isFinite {
       return SIMD4(inst.rect.x, inst.rect.y, inst.rect.x + inst.rect.z, inst.rect.y + inst.rect.w)
     }
@@ -351,13 +338,13 @@ extension LayerPlanner {
     )
   }
 
-  static func unionEdges(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
+  package static func unionEdges(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
     if a.z <= a.x || a.w <= a.y { return b }
     if b.z <= b.x || b.w <= b.y { return a }
     return SIMD4(min(a.x, b.x), min(a.y, b.y), max(a.z, b.z), max(a.w, b.w))
   }
 
-  static func rectFromEdges(_ edges: SIMD4<Float>) -> SIMD4<Float> {
+  package static func rectFromEdges(_ edges: SIMD4<Float>) -> SIMD4<Float> {
     guard edges.x.isFinite && edges.y.isFinite && edges.z.isFinite && edges.w.isFinite,
       edges.z > edges.x && edges.w > edges.y
     else {
@@ -366,7 +353,7 @@ extension LayerPlanner {
     return SIMD4(edges.x, edges.y, edges.z - edges.x, edges.w - edges.y)
   }
 
-  static func primitiveEdges(_ inst: GPUInstance, kind: PrimitiveKind) -> SIMD4<Float>? {
+  package static func primitiveEdges(_ inst: GPUInstance, kind: PrimitiveKind) -> SIMD4<Float>? {
     switch kind {
     case .segment:
       let pad = min(max(inst.params.x, 0.5), 4096.0) + 1.5

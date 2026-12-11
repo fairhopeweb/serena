@@ -1,6 +1,6 @@
 import Observation
 import SerenaCore
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaTooling
 import SerenaUI

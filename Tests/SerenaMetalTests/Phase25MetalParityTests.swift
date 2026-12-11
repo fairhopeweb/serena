@@ -31,9 +31,9 @@ struct Phase25MetalParityTests {
       clearColor: clearColor,
       globals: globals,
       instances: instances.span,
-      layerPlan: MetalParityHelpers.toMetalLayerPlan(plan),
+      layerPlan: plan,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner),
-      keptDraw: .whole,
+      keptDraw: .whole(reason: .firstFrame),
       variant: .windfoil,
       pinnedEnabled: true
     )

@@ -1,4 +1,4 @@
-package import SerenaGPU
+package import SerenaCore
 package import SerenaLayout
 
 #if os(macOS) && canImport(CSerenaMacDesktop)

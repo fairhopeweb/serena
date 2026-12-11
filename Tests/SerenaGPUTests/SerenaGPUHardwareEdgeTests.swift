@@ -12,7 +12,7 @@ struct SerenaGPUHardwareEdgeTests {
   )
   func multiFrameLifecycleAndPartialDamage() throws {
     let clear = SIMD4<Float>(0.08, 0.10, 0.14, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 160, height: 120, clearColor: clear)
     var ref = SerenaRefBackend(width: 160, height: 120, clearColor: clear)
 
@@ -81,7 +81,7 @@ struct SerenaGPUHardwareEdgeTests {
   )
   func advancedLayerModesAndCacheReuse() throws {
     let clear = SIMD4<Float>(0.05, 0.05, 0.07, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
@@ -155,7 +155,7 @@ struct SerenaGPUHardwareEdgeTests {
   )
   func pinnedPipelinesHardwareParity() throws {
     let clear = SIMD4<Float>(0.04, 0.06, 0.09, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
@@ -212,7 +212,7 @@ struct SerenaGPUHardwareEdgeTests {
   )
   func multiPageAtlasesAndSRGBBlendParity() throws {
     let clear = SIMD4<Float>(0.04, 0.06, 0.09, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 200, height: 140, clearColor: clear)
     var ref = SerenaRefBackend(width: 200, height: 140, clearColor: clear)
 
@@ -281,7 +281,7 @@ struct SerenaGPUHardwareEdgeTests {
     let scene = [GPUInstance.roundedRect(rect: SIMD4(4, 4, 24, 24), radius: 6, fill: .white)]
     let globals = GlobalsUniform(viewport: SIMD2(32, 32))
     for _ in 0..<4 {
-      var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
+      let gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
       try gpu.submit(globals: globals, instances: scene.span)
       #expect(gpu.framebuffer.pixel(x: 16, y: 16) == .white)
       // Null native surface handle fails safely with `.surfaceError` without crashing.

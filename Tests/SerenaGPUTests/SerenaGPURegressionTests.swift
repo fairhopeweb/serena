@@ -73,7 +73,8 @@ struct SerenaGPURegressionTests {
       Issue.record("Expected tight partial rect for image with params.z flags")
     }
 
-    // Rotated glyph (wide 40x10 rotated 90 deg) must expand vertical dirty bounds past y in [100, 110].
+    // Rotated glyph (wide 40x10 rotated 90 deg) must expand vertical dirty bounds past
+    // y in [100, 110].
     let rotGlyph1 = [
       GPUInstance(
         rect: SIMD4(100, 100, 40, 10),
@@ -103,7 +104,7 @@ struct SerenaGPURegressionTests {
     let globals2 = GlobalsUniform(viewport: SIMD2(64, 64), splitTime: SIMD2(1.0, 0.016))
     let scene = [GPUInstance.roundedRect(rect: SIMD4(8, 8, 24, 24), fill: .white)]
 
-    var gpu = SerenaGPUBackend(width: 64, height: 64, clearColor: .zero, preferNativeWebGPU: false)
+    let gpu = SerenaGPUBackend(width: 64, height: 64, clearColor: .zero, preferNativeWebGPU: false)
     try gpu.submit(globals: globals1, instances: scene.span)
 
     // Changing splitTime triggers redraw.
@@ -198,7 +199,8 @@ struct SerenaGPUBoundaryRegressionTests {
       Issue.record("Expected grown cache key to miss undersized retained target")
     }
 
-    // Oversized spare guard: 1 MiB spare budget preserves existing 512 KiB spare when a 2 MiB target parks.
+    // Oversized spare guard: 1 MiB spare budget preserves existing 512 KiB spare when a 2 MiB
+    // target parks.
     var tightSpare = LayerPlanner(spareBudgetBytes: 1024 * 1024)
     let smallLayer: [GPUInstance] = [
       GPUInstance.layerBegin(rect: SIMD4(0, 0, 256, 256), opacity: 0.5),
@@ -259,7 +261,7 @@ struct SerenaGPUBoundaryRegressionTests {
   )
   func backendPassEncodingPinnedGateAndResize() throws {
     let rect = GPUInstance.roundedRect(rect: SIMD4(10, 10, 40, 40), fill: .white)
-    var gpu = SerenaGPUBackend(
+    let gpu = SerenaGPUBackend(
       width: 100, height: 100, clearColor: .zero, preferNativeWebGPU: false)
 
     // Classic variant must NOT use pinned Windfoil pipelines (4 vs 5 bindings).

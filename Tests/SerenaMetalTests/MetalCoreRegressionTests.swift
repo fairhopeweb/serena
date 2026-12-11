@@ -128,7 +128,7 @@ struct MetalCoreRegressionTests {
     _ = try ctx.pipelines.clearColor(pixelFormat: .rgba8Unorm)
     ctx.pipelines.releaseAll()
     ctx.pipelines.releaseAll()
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try ctx.pipelines.clearColor(pixelFormat: .rgba8Unorm)
     }
   }
@@ -145,20 +145,20 @@ struct MetalCoreRegressionTests {
     )
     let validBytes = [UInt8](repeating: 0xAB, count: 4 * 4 * 4)
 
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try sharedRGBA.upload(x: -1, y: 0, width: 2, height: 2, bytes: validBytes, bytesPerRow: 8)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try sharedRGBA.upload(x: 3, y: 0, width: 2, height: 2, bytes: validBytes, bytesPerRow: 8)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try sharedRGBA.upload(x: 0, y: 0, width: 4, height: 4, bytes: validBytes, bytesPerRow: 8)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try sharedRGBA.upload(
         x: 0, y: 0, width: 4, height: 4, bytes: [UInt8](repeating: 0, count: 16), bytesPerRow: 16)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try sharedRGBA.upload(x: 0, y: 0, width: 0, height: 4, bytes: validBytes, bytesPerRow: 16)
     }
 
@@ -166,7 +166,7 @@ struct MetalCoreRegressionTests {
       context: ctx, width: 4, height: 4, format: .rgba8Unorm,
       usage: [.shaderRead], shared: false
     )
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try privateTex.upload(x: 0, y: 0, width: 4, height: 4, bytes: validBytes, bytesPerRow: 16)
     }
 
@@ -174,7 +174,7 @@ struct MetalCoreRegressionTests {
       context: ctx, width: 4, height: 4, format: .rgba16Float,
       usage: [.renderTarget], shared: false
     )
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try linearTex.readbackRGBA8()
     }
   }
@@ -185,16 +185,16 @@ struct MetalCoreRegressionTests {
   )
   func doubleCommitLayerAndBlitGuards() throws {
     let ctx = try MetalContext()
-    let dummyLayer = MetalLayerHandle(bitPattern: 0x1000)
-    #expect(throws: MetalError.self) {
+    let dummyLayer = NativeSurfaceHandle(bitPattern: 0x1000)
+    #expect(throws: SerenaGPUError.self) {
       try MetalLayerBridge.configure(
         context: ctx, layer: dummyLayer, width: 64, height: 64,
         pixelFormat: .rgba8Unorm, presentMode: .fifo
       )
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try MetalLayerBridge.configure(
-        context: ctx, layer: MetalLayerHandle(bitPattern: 0), width: 64, height: 64,
+        context: ctx, layer: NativeSurfaceHandle(bitPattern: 0), width: 64, height: 64,
         pixelFormat: .bgra8Unorm, presentMode: .fifo
       )
     }
@@ -213,25 +213,25 @@ struct MetalCoreRegressionTests {
     )
 
     let cmd = try MetalCommandBuffer(context: ctx)
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try cmd.blitCopyTexture(src: srcRGBA, srcX: -1, srcY: 0, dst: dstRGBA, width: 2, height: 2)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try cmd.blitCopyTexture(src: srcRGBA, srcX: 3, srcY: 0, dst: dstRGBA, width: 2, height: 2)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try cmd.blitCopyTexture(src: srcRGBA, srcX: 0, srcY: 0, dst: linearTex, width: 2, height: 2)
     }
     try cmd.blitCopyTexture(src: srcRGBA, srcX: 0, srcY: 0, dst: dstRGBA, width: 4, height: 4)
     try cmd.commitAndWait()
 
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try cmd.commitAndWait()
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try cmd.beginRenderPass(target: dstRGBA, loadClear: true)
     }
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       try cmd.blitCopyTexture(src: srcRGBA, srcX: 0, srcY: 0, dst: dstRGBA, width: 2, height: 2)
     }
   }
@@ -339,7 +339,7 @@ extension MetalCoreRegressionTests {
       let renderer = try MetalRenderer()
       let caLayer = CAMetalLayer()
       let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
-      let layerHandle = MetalLayerHandle(bitPattern: UInt(bitPattern: rawPtr))
+      let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
       let surface = try MetalSurface(
         context: renderer.context,
         layerHandle: layerHandle,

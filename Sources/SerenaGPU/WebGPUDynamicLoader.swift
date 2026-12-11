@@ -1,4 +1,5 @@
 internal import SerenaCore
+package import SerenaRender
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -9,70 +10,6 @@ internal import SerenaCore
 #if canImport(CSerenaWGPUBridge)
   internal import CSerenaWGPUBridge
 #endif
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
-  internal import WinSDK
-#endif
-
-/// Active execution backend powering `SerenaGPUBackend`.
-@frozen
-public enum WebGPUBackendKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
-  /// Google Dawn (`libwebgpu_dawn`) dynamically loaded via `webgpu.h` C ABI.
-  case dawn = 0
-  /// `wgpu-native` (statically bundled or dynamically loaded) via `webgpu.h` C ABI.
-  case wgpuNative = 1
-  /// Deterministic pure-Swift `SerenaRefBackend` software fallback on GPU-less hosts.
-  case softwareReference = 2
-  /// Native Apple Metal backend (zero wgpu-native / Naga overhead).
-  case metalNative = 3
-}
-
-/// Capabilities and identity reported for the active WebGPU or software fallback adapter.
-public struct WebGPUAdapterInfo: Sendable, Equatable {
-  public let backendKind: WebGPUBackendKind
-  public let name: String
-  public let libraryPath: String?
-  public let supportsDualSourceBlending: Bool
-  public let supportsUnifiedMemoryDirectWrite: Bool
-  public let maxTextureDimension2D: Int
-  public let supportsTimestampQueries: Bool
-
-  public init(
-    backendKind: WebGPUBackendKind,
-    name: String,
-    libraryPath: String? = nil,
-    supportsDualSourceBlending: Bool = true,
-    supportsUnifiedMemoryDirectWrite: Bool = false,
-    maxTextureDimension2D: Int = 8_192,
-    supportsTimestampQueries: Bool = false
-  ) {
-    self.backendKind = backendKind
-    self.name = name
-    self.libraryPath = libraryPath
-    self.supportsDualSourceBlending = supportsDualSourceBlending
-    self.supportsUnifiedMemoryDirectWrite = supportsUnifiedMemoryDirectWrite
-    self.maxTextureDimension2D = maxTextureDimension2D
-    self.supportsTimestampQueries = supportsTimestampQueries
-  }
-
-  public static let softwareReference = Self(
-    backendKind: .softwareReference,
-    name: "SerenaRef Deterministic Software Adapter",
-    libraryPath: nil,
-    supportsDualSourceBlending: true,
-    supportsUnifiedMemoryDirectWrite: true,
-    maxTextureDimension2D: 8_192,
-    supportsTimestampQueries: false
-  )
-}
 
 /// Resolved `webgpu.h` C ABI function presence snapshot from a dynamically loaded library.
 package struct WebGPUProcTable: BitwiseCopyable, Sendable, Equatable {
@@ -122,22 +59,18 @@ package struct WebGPUProbeResult: Sendable, Equatable {
   }
 }
 
-/// `@safe` ref-counted leaf owning either a dynamically opened shared library handle (`dlopen` or
-/// `LoadLibraryW`) or a statically linked bundled `wgpu-native` symbol provider.
+/// `@safe` ref-counted leaf owning either a `SerenaCore.DynamicLibrary` handle or a statically
+/// linked bundled `wgpu-native` symbol provider.
 ///
 /// `WebGPUContext` retains this box and releases every WGPU object inside
 /// `withExtendedLifetime(libraryBox)` before ARC invokes `deinit`.
 @safe
-internal final class WebGPULibraryBox: @unchecked Sendable {
+internal final class WebGPULibraryBox: Sendable {
   static let bundledLibrarySentinel = "<bundled:wgpu-native>"
 
   let path: String
   private let isBundledStatic: Bool
-  #if os(Windows)
-    private let module: HMODULE?
-  #else
-    private let handle: UnsafeMutableRawPointer?
-  #endif
+  private let library: DynamicLibrary?
 
   static var isBundledStaticAvailable: Bool {
     #if canImport(CSerenaWGPUBridge)
@@ -152,48 +85,21 @@ internal final class WebGPULibraryBox: @unchecked Sendable {
   init(bundledPath: String) {
     self.path = bundledPath
     self.isBundledStatic = true
-    #if os(Windows)
-      unsafe self.module = nil
-    #else
-      unsafe self.handle = nil
-    #endif
+    self.library = nil
   }
 
-  #if os(Windows)
-    @unsafe
-    init(path: String, module: HMODULE?) {
-      self.path = path
-      self.isBundledStatic = false
-      unsafe self.module = unsafe module
-    }
-  #else
-    @unsafe
-    init(path: String, handle: UnsafeMutableRawPointer?) {
-      self.path = path
-      self.isBundledStatic = false
-      unsafe self.handle = unsafe handle
-    }
-  #endif
+  private init(library: DynamicLibrary) {
+    self.path = library.path
+    self.isBundledStatic = false
+    self.library = library
+  }
 
   static func openDynamic(_ path: String) -> WebGPULibraryBox? {
-    guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
-    #if os(Windows)
-      let loaded: HMODULE? = path.withCString(encodedAs: UTF16.self) { cPath in
-        unsafe LoadLibraryW(cPath)
-      }
-      guard let module = unsafe loaded else { return nil }
-      return unsafe WebGPULibraryBox(path: path, module: module)
-    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let opened: UnsafeMutableRawPointer? = path.withCString { cPath in
-        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
-      }
-      guard let handle = unsafe opened else { return nil }
-      return unsafe WebGPULibraryBox(path: path, handle: handle)
-    #else
-      return nil
-    #endif
+    guard let lib = DynamicLibrary(path: path) else { return nil }
+    return WebGPULibraryBox(library: lib)
   }
 
+  @unsafe
   func loadSymbol(_ name: String) -> UnsafeMutableRawPointer? {
     guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
     if isBundledStatic {
@@ -206,35 +112,7 @@ internal final class WebGPULibraryBox: @unchecked Sendable {
         return nil
       #endif
     }
-    return unsafe withExtendedLifetime(self) {
-      #if os(Windows)
-        guard let loaded = unsafe module else { return nil }
-        return name.withCString { cName in
-          guard let proc = unsafe GetProcAddress(loaded, cName) else { return nil }
-          return unsafe unsafeBitCast(proc, to: UnsafeMutableRawPointer.self)
-        }
-      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-        guard let handle = unsafe self.handle else { return nil }
-        return name.withCString { cName in
-          unsafe dlsym(handle, cName)
-        }
-      #else
-        return nil
-      #endif
-    }
-  }
-
-  deinit {
-    guard !isBundledStatic else { return }
-    #if os(Windows)
-      if let loaded = unsafe module {
-        _ = unsafe FreeLibrary(loaded)
-      }
-    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let handle = unsafe handle {
-        _ = unsafe dlclose(handle)
-      }
-    #endif
+    return unsafe library?.symbolPointer(named: name)
   }
 }
 

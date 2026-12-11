@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension SVGRasterizer {
   private static let maxDashEntries = 1_024

@@ -1,5 +1,4 @@
 public import SerenaCore
-public import SerenaRuntime
 
 /// Pure, `Attempt`-fenced state machine governing hover tooltip and menu intent delays.
 public enum HoverDelayMachine: StateMachine {

@@ -45,9 +45,9 @@ struct MetalParityAdvancedTests {
     let plan1 = planner.plan(instances: scene1.span, viewport: globals.viewport)
     let fb1 = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
-      instances: scene1.span, layerPlan: MetalParityHelpers.toMetalLayerPlan(plan1),
+      instances: scene1.span, layerPlan: plan1,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner),
-      keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      keptDraw: .whole(reason: .firstFrame), variant: .windfoil, pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene1.span)
     let diff1 = PixelDiff.compare(fb1, ref.framebuffer, channelTolerance: 1)
@@ -63,14 +63,14 @@ struct MetalParityAdvancedTests {
         )
       ]
     let plan2 = planner.plan(instances: scene2.span, viewport: globals.viewport)
-    let metalPlan2 = MetalParityHelpers.toMetalLayerPlan(plan2)
+    let metalPlan2 = plan2
     #expect(metalPlan2.scopes[0].isCached)
 
     let fb2 = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
       instances: scene2.span, layerPlan: metalPlan2,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner),
-      keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      keptDraw: .whole(reason: .firstFrame), variant: .windfoil, pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene2.span)
     let diff2 = PixelDiff.compare(fb2, ref.framebuffer, channelTolerance: 1)
@@ -111,9 +111,9 @@ struct MetalParityAdvancedTests {
     let plan = planner.plan(instances: scene.span, viewport: globals.viewport)
     let fb = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
-      instances: scene.span, layerPlan: MetalParityHelpers.toMetalLayerPlan(plan),
+      instances: scene.span, layerPlan: plan,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner),
-      keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      keptDraw: .whole(reason: .firstFrame), variant: .windfoil, pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene.span)
 
@@ -158,9 +158,9 @@ struct MetalParityAdvancedTests {
     let plan = planner.plan(instances: scene.span, viewport: globals.viewport)
     let fb = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
-      instances: scene.span, layerPlan: MetalParityHelpers.toMetalLayerPlan(plan),
+      instances: scene.span, layerPlan: plan,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner),
-      keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      keptDraw: .whole(reason: .firstFrame), variant: .windfoil, pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene.span)
 
@@ -180,7 +180,7 @@ struct MetalParityAdvancedTests {
     let bigPlan = planner.plan(instances: bigScene.span, viewport: g16.viewport)
     let bigFB = try renderer.renderOffscreen(
       width: 16, height: 16, clearColor: SIMD4(0, 0, 0, 1), globals: g16,
-      instances: bigScene.span, layerPlan: MetalParityHelpers.toMetalLayerPlan(bigPlan),
+      instances: bigScene.span, layerPlan: bigPlan,
       retainedLayerIDs: MetalParityHelpers.retainedIDs(from: planner)
     )
     ref16.submit(globals: g16, instances: bigScene.span)

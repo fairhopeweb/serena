@@ -2,7 +2,7 @@ import SerenaCore
 import SerenaGPU
 import SerenaLayout
 import SerenaMotion
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaText
 import Testing

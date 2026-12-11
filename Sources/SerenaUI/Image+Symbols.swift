@@ -2,7 +2,7 @@ private import SerenaA11y
 internal import SerenaCore
 internal import SerenaImage
 private import SerenaLayout
-internal import SerenaRef
+internal import SerenaRender
 internal import SerenaRuntime
 private import SerenaText
 

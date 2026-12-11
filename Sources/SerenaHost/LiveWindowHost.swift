@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 public import SerenaLayout
 
 /// Semantic OS mouse cursor appearance requested by the host shell.

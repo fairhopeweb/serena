@@ -1,4 +1,5 @@
-public import SerenaRef
+private import SerenaCore
+public import SerenaRender
 private import Synchronization
 
 /// Snapshot of `ImageCache` occupancy and deduplication telemetry.
@@ -28,12 +29,6 @@ public final class ImageCache: Sendable {
     case custom(CustomDecoder)
   }
 
-  private struct CacheEntry: Sendable {
-    var framebuffer: RGBA8Framebuffer
-    var byteCount: Int
-    var lastUsedTick: UInt64
-  }
-
   private struct InFlightEntry: Sendable {
     let key: ImageKey
     let generation: UInt64
@@ -45,11 +40,9 @@ public final class ImageCache: Sendable {
   }
 
   private struct State: Sendable {
-    var entries: [ImageKey: CacheEntry] = [:]
+    var entries = LRUCache<ImageKey, RGBA8Framebuffer>()
     var inFlightByKey: [ImageKey: UInt64] = [:]
     var inFlightByID: [UInt64: InFlightEntry] = [:]
-    var currentBytes = 0
-    var tick: UInt64 = 0
     var generation: UInt64 = 0
     var nextEntryID: UInt64 = 1
     var nextWaiterID: UInt64 = 1
@@ -87,7 +80,7 @@ public final class ImageCache: Sendable {
     state.withLock { s in
       ImageCacheStats(
         entryCount: s.entries.count,
-        bytesUsed: s.currentBytes,
+        bytesUsed: s.entries.totalBytes,
         decodeCount: s.decodeCount,
         cacheHitCount: s.cacheHitCount,
         inFlightDeduplicatedCount: s.inFlightDeduplicatedCount,
@@ -99,12 +92,9 @@ public final class ImageCache: Sendable {
   /// Synchronously looks up a cached framebuffer for `key`, refreshing its LRU rank on hit.
   public func cached(for key: ImageKey) -> RGBA8Framebuffer? {
     state.withLock { s in
-      guard var entry = s.entries[key] else { return nil }
-      s.tick &+= 1
-      entry.lastUsedTick = s.tick
-      s.entries[key] = entry
+      guard let framebuffer = s.entries.get(key) else { return nil }
       s.cacheHitCount += 1
-      return entry.framebuffer
+      return framebuffer
     }
   }
 
@@ -118,9 +108,7 @@ public final class ImageCache: Sendable {
   /// Removes a single entry from the cache and fences any in-flight decode for `key`.
   public func remove(for key: ImageKey) {
     state.withLock { s in
-      if let removed = s.entries.removeValue(forKey: key) {
-        s.currentBytes = max(s.currentBytes - removed.byteCount, 0)
-      }
+      _ = s.entries.removeValue(forKey: key)
       if let existingID = s.inFlightByKey.removeValue(forKey: key) {
         s.inFlightByID[existingID]?.shouldPopulateCache = false
       }
@@ -134,7 +122,6 @@ public final class ImageCache: Sendable {
       s.generation &+= 1
       s.entries.removeAll(keepingCapacity: true)
       s.inFlightByKey.removeAll(keepingCapacity: true)
-      s.currentBytes = 0
     }
   }
 
@@ -182,12 +169,9 @@ public final class ImageCache: Sendable {
 extension ImageCache {
   private func acquireDecodeSlot(for key: ImageKey) -> AcquireResult {
     state.withLock { s in
-      if var entry = s.entries[key] {
-        s.tick &+= 1
-        entry.lastUsedTick = s.tick
-        s.entries[key] = entry
+      if let framebuffer = s.entries.get(key) {
         s.cacheHitCount += 1
-        return .hit(entry.framebuffer)
+        return .hit(framebuffer)
       }
       let waiterID = s.nextWaiterID
       s.nextWaiterID &+= 1
@@ -356,29 +340,17 @@ extension ImageCache {
     for key: ImageKey
   ) {
     let byteCount = framebuffer.bytes.count
-    if let previous = s.entries.removeValue(forKey: key) {
-      s.currentBytes = max(s.currentBytes - previous.byteCount, 0)
+    guard byteCount <= maxBytes else {
+      _ = s.entries.removeValue(forKey: key)
+      return
     }
-    guard byteCount <= maxBytes else { return }
-    while !s.entries.isEmpty && s.currentBytes + byteCount > maxBytes {
-      var victimKey: ImageKey?
-      var oldestTick = UInt64.max
-      for (candidateKey, entry) in s.entries where entry.lastUsedTick < oldestTick {
-        oldestTick = entry.lastUsedTick
-        victimKey = candidateKey
-      }
-      guard let evictKey = victimKey else { break }
-      if let removed = s.entries.removeValue(forKey: evictKey) {
-        s.currentBytes = max(s.currentBytes - removed.byteCount, 0)
-        s.evictionCount += 1
-      }
-    }
-    s.tick &+= 1
-    s.entries[key] = CacheEntry(
-      framebuffer: framebuffer,
-      byteCount: byteCount,
-      lastUsedTick: s.tick
+    let evicted = s.entries.insert(
+      framebuffer,
+      forKey: key,
+      byteSize: byteCount,
+      maxEntries: Int.max,
+      maxBytes: maxBytes
     )
-    s.currentBytes += byteCount
+    s.evictionCount += evicted
   }
 }

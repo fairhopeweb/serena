@@ -1,5 +1,5 @@
 import SerenaCore
-import SerenaRef
+import SerenaRender
 import SerenaText
 
 /// Shared COLR v0/v1 and CBLC/CBDT binary fixture builders for `SFNTColorGlyphTests`.

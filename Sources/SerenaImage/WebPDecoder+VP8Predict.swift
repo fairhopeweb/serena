@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 /// RFC 6386 VP8 transforms (4×4 WHT & 4×4 IDCT), intra prediction (16×16, 8×8, 4×4), and
 /// BT.601 YUV420 -> RGBA8 conversion.

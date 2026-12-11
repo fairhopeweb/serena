@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension WebPDecoder {
   /// Decodes an RFC 9649 §2.7.2 `ALPH` chunk (uncompressed or VP8L-compressed + 4 spatial filters).

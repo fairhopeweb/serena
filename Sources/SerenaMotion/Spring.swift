@@ -1,14 +1,4 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+private import SerenaCore
 
 /// Closed-form analytic spring parameterized by perceptual `(duration, bounce)`, matching SwiftUI
 /// and Rune's `Spring::new(duration, bounce)`.
@@ -91,7 +81,7 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
         return Sample(value: target, velocity: 0.0)
       }
       let b = v0 + w * a
-      let decay = exp(-w * t)
+      let decay = SerenaMath.exp(-w * t)
       let displacement = (a + b * t) * decay
       let vel = (b - w * (a + b * t)) * decay
       return Sample(value: target + displacement, velocity: vel)
@@ -102,9 +92,9 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
       }
       let wd = w * (1.0 - z * z).squareRoot()
       let b = (v0 + sigma * a) / wd
-      let decay = exp(-sigma * t)
-      let c = cos(wd * t)
-      let s = sin(wd * t)
+      let decay = SerenaMath.exp(-sigma * t)
+      let c = SerenaMath.cos(wd * t)
+      let s = SerenaMath.sin(wd * t)
       let displacement = decay * (a * c + b * s)
       let vel = decay * ((b * wd - sigma * a) * c - (a * wd + sigma * b) * s)
       return Sample(value: target + displacement, velocity: vel)
@@ -117,8 +107,8 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
       }
       let c1 = (v0 - r2 * a) / (r1 - r2)
       let c2 = a - c1
-      let e1 = exp(r1 * t)
-      let e2 = (-r2 * t > 700.0) ? 0.0 : exp(r2 * t)
+      let e1 = SerenaMath.exp(r1 * t)
+      let e2 = (-r2 * t > 700.0) ? 0.0 : SerenaMath.exp(r2 * t)
       let displacement = c1 * e1 + c2 * e2
       let vel = c1 * r1 * e1 + c2 * r2 * e2
       return Sample(value: target + displacement, velocity: vel)

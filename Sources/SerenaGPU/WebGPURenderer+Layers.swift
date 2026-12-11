@@ -1,5 +1,4 @@
 internal import CWebGPU
-import SerenaRef
 import SerenaRender
 
 internal struct PreparedLayers {

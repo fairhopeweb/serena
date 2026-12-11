@@ -1,4 +1,4 @@
-package import SerenaGPU
+package import SerenaCore
 package import SerenaHost
 private import Synchronization
 

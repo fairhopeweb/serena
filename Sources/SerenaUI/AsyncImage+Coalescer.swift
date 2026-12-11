@@ -1,5 +1,5 @@
 internal import SerenaImage
-internal import SerenaRef
+internal import SerenaRender
 private import Synchronization
 
 #if canImport(FoundationEssentials)

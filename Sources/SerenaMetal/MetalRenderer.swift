@@ -1,4 +1,3 @@
-public import SerenaRef
 public import SerenaRender
 
 internal struct MetalFrameContext {
@@ -7,10 +6,10 @@ internal struct MetalFrameContext {
   let effectPayloads: [GPUEffectPayload]
   let instanceBuffer: MetalOwnedBuffer
   let instanceSlot: Int
-  let variant: MetalUberVariant
+  let variant: ActiveUberVariant
   let pinnedEnabled: Bool
   let clearColor: SIMD4<Float>
-  let layerPlan: MetalLayerPlan
+  let layerPlan: LayerFramePlan
   let scopeByBegin: [Int: Int]
   let compositeIndices: [Int: Int]
   let layerRects: [Int: SIMD4<Float>]
@@ -27,11 +26,12 @@ public final class MetalRenderer {
   public var validateSwapchainFrames = false
   public var effectRegistry: EffectRegistry?
   package var failedCustomEffectKeys: Set<UInt64> = []
-  public private(set) var lastSubmitTimings: MetalSubmitTimings = .zero
+  public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
 
   internal var activeDrawCallCount = 0
   internal var activeLayerPassCount = 0
   internal var activeCommandBufferCount = 0
+  internal var defaultPresentsWithTransaction = false
 
   private var renderedLayerTargetIDs: Set<UInt64> = []
   private var hasRetainedMainTarget = false
@@ -40,22 +40,22 @@ public final class MetalRenderer {
   private var lastOffscreenTarget: MetalOwnedTexture?
   private var scratchInstances: [GPUInstance] = []
 
-  public init(context: MetalContext) throws(MetalError) {
+  public init(context: MetalContext) throws(SerenaGPUError) {
     self.context = context
     self.resources = try MetalResourcePool(context: context)
   }
 
-  public convenience init() throws(MetalError) {
+  public convenience init() throws(SerenaGPUError) {
     try self.init(context: try MetalContext())
   }
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU.
-  public func validateAllShaders() throws(MetalError) -> [String] {
+  public func validateAllShaders() throws(SerenaGPUError) -> [String] {
     try context.validateAllShaders()
   }
 
   /// Precompiles the primary uber-shader pipeline for `variant`.
-  public func compileVariant(_ variant: MetalUberVariant) throws(MetalError) {
+  package func compileVariant(_ variant: ActiveUberVariant) throws(SerenaGPUError) {
     switch variant {
     case .classic:
       _ = try context.pipelines.uberPipeline(variant: .classic, blendMode: .sourceOver)
@@ -81,7 +81,7 @@ public final class MetalRenderer {
     )
   }
 
-  internal func setLastSubmitTimings(_ timings: MetalSubmitTimings) {
+  internal func setLastSubmitTimings(_ timings: GPUSubmitTimings) {
     lastSubmitTimings = timings
   }
 
@@ -104,27 +104,27 @@ public final class MetalRenderer {
   public var glyphPageCount: Int { resources.glyphPageCount }
   public var imageCount: Int { resources.imageCount }
 
-  public func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(MetalError) {
+  public func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
     try resources.uploadOutlineStore(store)
     invalidateRetainedState()
   }
 
-  public func uploadPackedOutlineWords(_ words: [UInt32]) throws(MetalError) {
+  public func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError) {
     try resources.uploadPackedOutlineWords(words)
     invalidateRetainedState()
   }
 
-  public func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(MetalError) {
+  public func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(SerenaGPUError) {
     try resources.uploadPackedOutlineSIMD4(texels)
     invalidateRetainedState()
   }
 
-  public func uploadImage(_ image: RGBA8Framebuffer) throws(MetalError) {
+  public func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     try resources.uploadImage(image)
     invalidateRetainedState()
   }
 
-  public func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(MetalError) {
+  public func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     try resources.replaceImage(at: index, image)
     invalidateRetainedState()
   }
@@ -144,12 +144,12 @@ public final class MetalRenderer {
     invalidateRetainedState()
   }
 
-  public func uploadGlyphPage(_ page: GlyphPage) throws(MetalError) {
+  public func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
     try resources.uploadGlyphPage(page)
     invalidateRetainedState()
   }
 
-  public func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(MetalError) {
+  public func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(SerenaGPUError) {
     try resources.replaceGlyphPage(at: index, page)
     invalidateRetainedState()
   }
@@ -175,26 +175,26 @@ public final class MetalRenderer {
 extension MetalRenderer {
   /// Renders one frame on a single `MetalCommandBuffer` and reads back `RGBA8Framebuffer` via
   /// unified-memory `MTLStorageModeShared` texture readback.
-  public func renderOffscreen(
+  package func renderOffscreen(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan = .empty,
+    layerPlan: LayerFramePlan = .empty,
     retainedLayerIDs: Set<UInt64> = [],
-    keptDraw: MetalKeptDraw = .whole,
-    variant: MetalUberVariant = .windfoil,
+    keptDraw: KeptDraw = .whole(reason: .firstFrame),
+    variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
     effectPayloads: [GPUEffectPayload] = []
-  ) throws(MetalError) -> RGBA8Framebuffer {
+  ) throws(SerenaGPUError) -> RGBA8Framebuffer {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
       lastOffscreenTarget = nil
       return RGBA8Framebuffer(width: width, height: height)
     }
 
-    let frameStart = MetalClock.now()
+    let frameStart = GPUClock.now()
     resetFrameCounters()
     let readbackTarget = try resources.ensureReadbackTarget(width: width, height: height)
     let encodeSRGB = globals.flags.x <= 0.5
@@ -206,7 +206,7 @@ extension MetalRenderer {
     )
     lastOffscreenTarget = readbackTarget
 
-    let readbackStart = MetalClock.now()
+    let readbackStart = GPUClock.now()
     let framebuffer: RGBA8Framebuffer
     do {
       framebuffer = try readbackTarget.readbackRGBA8()
@@ -216,14 +216,14 @@ extension MetalRenderer {
       lastSubmitTimings = .zero
       throw error
     }
-    let frameEnd = MetalClock.now()
+    let frameEnd = GPUClock.now()
 
-    lastSubmitTimings = MetalSubmitTimings(
+    lastSubmitTimings = GPUSubmitTimings(
       uploadMs: stageTimings.uploadMs,
       encodeMs: stageTimings.encodeMs,
       submitMs: stageTimings.submitMs,
-      readbackMs: MetalClock.elapsedMs(since: readbackStart, to: frameEnd),
-      totalGpuMs: MetalClock.elapsedMs(since: frameStart, to: frameEnd),
+      readbackMs: GPUClock.elapsedMs(since: readbackStart, to: frameEnd),
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
       commandBufferCount: activeCommandBufferCount,
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
@@ -235,26 +235,26 @@ extension MetalRenderer {
 
   /// Renders one frame on a single `MetalCommandBuffer` into the GPU-resident offscreen target
   /// and waits for GPU completion, skipping the CPU `RGBA8Framebuffer` readback copy.
-  public func renderOffscreenGPUOnly(
+  package func renderOffscreenGPUOnly(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan = .empty,
+    layerPlan: LayerFramePlan = .empty,
     retainedLayerIDs: Set<UInt64> = [],
-    keptDraw: MetalKeptDraw = .whole,
-    variant: MetalUberVariant = .windfoil,
+    keptDraw: KeptDraw = .whole(reason: .firstFrame),
+    variant: ActiveUberVariant = .windfoil,
     pinnedEnabled: Bool = true,
     effectPayloads: [GPUEffectPayload] = []
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
     guard try validateOffscreenViewport(width: width, height: height) else {
       lastOffscreenTarget = nil
       return
     }
 
-    let frameStart = MetalClock.now()
+    let frameStart = GPUClock.now()
     resetFrameCounters()
     let encodeSRGB = globals.flags.x <= 0.5
     let offscreenTarget = try resources.ensurePrivateOffscreenTarget(
@@ -268,14 +268,14 @@ extension MetalRenderer {
       encodeSRGB: !offscreenTarget.format.isSRGB && encodeSRGB
     )
     lastOffscreenTarget = offscreenTarget
-    let frameEnd = MetalClock.now()
+    let frameEnd = GPUClock.now()
 
-    lastSubmitTimings = MetalSubmitTimings(
+    lastSubmitTimings = GPUSubmitTimings(
       uploadMs: stageTimings.uploadMs,
       encodeMs: stageTimings.encodeMs,
       submitMs: stageTimings.submitMs,
       readbackMs: 0.0,
-      totalGpuMs: MetalClock.elapsedMs(since: frameStart, to: frameEnd),
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
       commandBufferCount: activeCommandBufferCount,
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
@@ -285,14 +285,14 @@ extension MetalRenderer {
   }
 
   /// Reads back the most recently rendered offscreen target on demand, if one is resident.
-  public func readbackLastOffscreenTarget() throws(MetalError) -> RGBA8Framebuffer? {
+  public func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer? {
     guard let target = lastOffscreenTarget else {
       return nil
     }
     return try target.readbackRGBA8()
   }
 
-  private func validateOffscreenViewport(width: Int, height: Int) throws(MetalError) -> Bool {
+  private func validateOffscreenViewport(width: Int, height: Int) throws(SerenaGPUError) -> Bool {
     if width < 0 || height < 0 {
       throw .invalidViewport(width: Float(width), height: Float(height))
     }
@@ -310,28 +310,28 @@ extension MetalRenderer {
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan,
+    layerPlan: LayerFramePlan,
     retainedLayerIDs: Set<UInt64>,
-    keptDraw: MetalKeptDraw,
-    variant: MetalUberVariant,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
     pinnedEnabled: Bool,
     effectPayloads: [GPUEffectPayload],
     readbackTarget: MetalOwnedTexture,
     encodeSRGB: Bool
-  ) throws(MetalError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
+  ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
     do {
       return try encodeFrameToMainTarget(
         width: width, height: height, clearColor: clearColor, globals: globals,
         instances: instances, layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs,
         keptDraw: keptDraw, variant: variant, pinnedEnabled: pinnedEnabled,
         effectPayloads: effectPayloads,
-        postMainPass: { cmd, mainTarget throws(MetalError) in
+        postMainPass: { cmd, mainTarget throws(SerenaGPUError) in
           try encodePresentBlitPass(
             cmd: cmd, source: mainTarget, destination: readbackTarget,
             width: width, height: height, encodeSRGB: encodeSRGB
           )
         },
-        commitPass: { cmd, slot throws(MetalError) in
+        commitPass: { cmd, slot throws(SerenaGPUError) in
           try cmd.commitAndWait()
           resources.clearSlotInFlight(slot)
         }
@@ -352,16 +352,16 @@ extension MetalRenderer {
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan,
+    layerPlan: LayerFramePlan,
     retainedLayerIDs: Set<UInt64>,
-    keptDraw: MetalKeptDraw,
-    variant: MetalUberVariant,
+    keptDraw: KeptDraw,
+    variant: ActiveUberVariant,
     pinnedEnabled: Bool,
     effectPayloads: [GPUEffectPayload] = [],
-    postMainPass: (MetalCommandBuffer, MetalOwnedTexture) throws(MetalError) -> Void,
-    commitPass: (MetalCommandBuffer, Int) throws(MetalError) -> Void
-  ) throws(MetalError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
-    let uploadStart = MetalClock.now()
+    postMainPass: (MetalCommandBuffer, MetalOwnedTexture) throws(SerenaGPUError) -> Void,
+    commitPass: (MetalCommandBuffer, Int) throws(SerenaGPUError) -> Void
+  ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
+    let uploadStart = GPUClock.now()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
     if retainedWidth != width || retainedHeight != height {
       invalidateRetainedState()
@@ -379,7 +379,7 @@ extension MetalRenderer {
       recycled.removeAll(keepingCapacity: true)
       scratchInstances = recycled
     }
-    let uploadEnd = MetalClock.now()
+    let uploadEnd = GPUClock.now()
 
     var slotCommitted = false
     defer {
@@ -405,19 +405,19 @@ extension MetalRenderer {
       )
     }
     try postMainPass(cmd, mainTarget)
-    let encodeEnd = MetalClock.now()
+    let encodeEnd = GPUClock.now()
 
     try commitPass(cmd, frame.instanceSlot)
     slotCommitted = true
     activeCommandBufferCount &+= 1
-    let submitEnd = MetalClock.now()
+    let submitEnd = GPUClock.now()
 
     hasRetainedMainTarget = true
     pruneLayerTargets(layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs)
     return (
-      uploadMs: MetalClock.elapsedMs(since: uploadStart, to: uploadEnd),
-      encodeMs: MetalClock.elapsedMs(since: uploadEnd, to: encodeEnd),
-      submitMs: MetalClock.elapsedMs(since: encodeEnd, to: submitEnd)
+      uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
+      encodeMs: GPUClock.elapsedMs(since: uploadEnd, to: encodeEnd),
+      submitMs: GPUClock.elapsedMs(since: encodeEnd, to: submitEnd)
     )
   }
 
@@ -427,11 +427,11 @@ extension MetalRenderer {
     clearColor: SIMD4<Float>,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
-    layerPlan: MetalLayerPlan,
-    variant: MetalUberVariant,
+    layerPlan: LayerFramePlan,
+    variant: ActiveUberVariant,
     pinnedEnabled: Bool,
     effectPayloads: [GPUEffectPayload]
-  ) throws(MetalError) -> MetalFrameContext {
+  ) throws(SerenaGPUError) -> MetalFrameContext {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
     var allInstances: [GPUInstance] = []
@@ -472,12 +472,12 @@ extension MetalRenderer {
     rects: [PixelRect],
     frame: MetalFrameContext,
     originalCount: Int
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard !rects.isEmpty else { return }
     let clearPipe = try context.pipelines.clearColor(pixelFormat: .rgba16Float)
-    let culled = MetalDamageCuller.cullInstances(
-      instances: frame.instances,
-      count: originalCount,
+    let limit = min(max(originalCount, 0), frame.instances.count)
+    let culled = DamagePlanner.cullInstances(
+      instances: frame.instances.span.extracting(0..<limit),
       to: rects,
       viewport: frame.globals.viewport
     )
@@ -525,7 +525,7 @@ extension MetalRenderer {
     return dirtyArea * 10 < viewportArea * 6
   }
 
-  private func pruneLayerTargets(layerPlan: MetalLayerPlan, retainedLayerIDs: Set<UInt64>) {
+  private func pruneLayerTargets(layerPlan: LayerFramePlan, retainedLayerIDs: Set<UInt64>) {
     var keepIDs = retainedLayerIDs
     for scope in layerPlan.scopes {
       if let id = scope.disposition.targetID { keepIDs.insert(id) }

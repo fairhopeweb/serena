@@ -1,5 +1,4 @@
 package import SerenaCore
-package import SerenaRender
 
 /// Cache identity `(nodeID, signature)` attached to a retained `.layer` scope (`El::cache`).
 package struct LayerCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -25,6 +24,11 @@ package enum LayerDisposition: Sendable, Equatable {
 
   package var isRender: Bool {
     if case .render = self { return true }
+    return false
+  }
+
+  package var isCached: Bool {
+    if case .cached = self { return true }
     return false
   }
 
@@ -108,6 +112,8 @@ package struct PlannedLayerScope: Sendable, Equatable {
   package let isTurned: Bool
   package let isScaled: Bool
 
+  package var isCached: Bool { disposition.isCached }
+
   package init(
     index: Int,
     beginIndex: Int,
@@ -147,6 +153,30 @@ package struct LayerFramePlan: Sendable, Equatable {
   package let retainedBytes: UInt64
   package let spareBytes: UInt64
   package let targetAllocationsThisFrame: UInt64
+
+  package init(
+    scopes: [PlannedLayerScope],
+    splits: [PassSplitMarker] = [],
+    hasUnbalancedScopes: Bool = false,
+    hasIsolatedLayers: Bool = false,
+    hasTurnedLayers: Bool = false,
+    hasBlurOrEffect: Bool = false,
+    activeTargetCount: Int = 0,
+    retainedBytes: UInt64 = 0,
+    spareBytes: UInt64 = 0,
+    targetAllocationsThisFrame: UInt64 = 0
+  ) {
+    self.scopes = scopes
+    self.splits = splits
+    self.hasUnbalancedScopes = hasUnbalancedScopes
+    self.hasIsolatedLayers = hasIsolatedLayers
+    self.hasTurnedLayers = hasTurnedLayers
+    self.hasBlurOrEffect = hasBlurOrEffect
+    self.activeTargetCount = activeTargetCount
+    self.retainedBytes = retainedBytes
+    self.spareBytes = spareBytes
+    self.targetAllocationsThisFrame = targetAllocationsThisFrame
+  }
 
   package static let empty = Self(
     scopes: [],

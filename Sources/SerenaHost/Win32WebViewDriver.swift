@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 
 #if os(Windows)
   internal import WinSDK

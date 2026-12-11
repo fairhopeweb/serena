@@ -2,7 +2,7 @@ import Observation
 import SerenaCore
 import SerenaImage
 import SerenaLayout
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import Synchronization
 @testable import SerenaUI

@@ -1,14 +1,13 @@
-import SerenaCore
-public import SerenaGPU
+public import SerenaCore
 import SerenaLayout
 public import SerenaMotion
-import SerenaRender
+public import SerenaRender
 
 extension RenderPipeline {
   /// Whether a live OS swapchain surface is currently attached to this pipeline.
   public var hasAttachedSurface: Bool { surfaceTarget != nil }
 
-  /// Whether the underlying `SerenaGPUBackend` is executing on a real `wgpu-native` GPU device.
+  /// Whether the underlying `RenderPipelineBackend` is executing on a hardware GPU device.
   public var isUsingHardwareGPU: Bool { backend.isUsingHardwareGPU }
 
   /// Whether CoreAnimation transaction-synchronized presentation is active for live resize.
@@ -25,7 +24,7 @@ extension RenderPipeline {
     }
   }
 
-  /// Active hardware WebGPU adapter metadata, or `nil` when running on `SerenaRef` fallback.
+  /// Active hardware GPU adapter metadata, or `nil` when running on the software fallback.
   public var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
 
   /// Whether `MotionScene` or any active `ScrollPhysics` still require continuous frame pacing,
@@ -202,7 +201,7 @@ extension RenderPipeline {
     do {
       var status = try Self.presentInstances(
         surface: &surface,
-        backend: &backend,
+        backend: backend,
         globals: prepared.globals,
         instances: instanceBuffer,
         effectPayloads: effectPayloadsScratch
@@ -240,7 +239,7 @@ extension RenderPipeline {
     backend.invalidateDamage()
     return try Self.presentInstances(
       surface: &surface,
-      backend: &backend,
+      backend: backend,
       globals: globals,
       instances: instanceBuffer,
       effectPayloads: effectPayloadsScratch
@@ -249,13 +248,13 @@ extension RenderPipeline {
 
   private static func presentInstances(
     surface: inout GPUSurfaceTarget,
-    backend: inout SerenaGPUBackend,
+    backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: borrowing UniqueArray<GPUInstance>,
     effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     try surface.renderAndPresent(
-      using: &backend, globals: globals, instances: instances.span, effectPayloads: effectPayloads
+      using: backend, globals: globals, instances: instances.span, effectPayloads: effectPayloads
     )
   }
 }
@@ -275,7 +274,7 @@ extension AppSession {
     }
   }
 
-  /// Active hardware WebGPU adapter metadata, or `nil` when running on `SerenaRef` fallback.
+  /// Active hardware GPU adapter metadata, or `nil` when running on the software fallback.
   public var activeAdapterInfo: WebGPUAdapterInfo? {
     get async {
       await pipeline.activeAdapterInfo

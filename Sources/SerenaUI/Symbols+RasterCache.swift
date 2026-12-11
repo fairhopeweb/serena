@@ -1,6 +1,6 @@
 public import SerenaCore
 public import SerenaImage
-public import SerenaRef
+public import SerenaRender
 private import Synchronization
 
 /// Cached HiDPI rasterized vector symbol paired with its content-addressed `ImageKey`.

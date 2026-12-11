@@ -1,5 +1,4 @@
 public import SerenaCore
-public import SerenaGPU
 public import SerenaLayout
 import Synchronization
 

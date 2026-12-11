@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 private import Synchronization
 
 #if os(macOS) && canImport(CSerenaMacDesktop)

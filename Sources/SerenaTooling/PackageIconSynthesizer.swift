@@ -1,5 +1,5 @@
 private import SerenaImage
-public import SerenaRef
+public import SerenaRender
 
 /// Pure-Swift multi-resolution application icon synthesizer, resampler, and `.icns`/PNG encoder.
 public enum PackageIconSynthesizer {

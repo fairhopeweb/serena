@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 import Synchronization
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.

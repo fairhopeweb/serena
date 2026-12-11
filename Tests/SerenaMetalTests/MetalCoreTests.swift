@@ -22,20 +22,20 @@ struct MetalCoreTests {
     #expect(!MetalPixelFormat.rgba16Float.isSRGB)
     #expect(!MetalPixelFormat.rgba8Unorm.isSRGB)
 
-    #expect(MetalPresentMode.fifo.displaySyncEnabled)
-    #expect(MetalPresentMode.fifoRelaxed.displaySyncEnabled)
-    #expect(!MetalPresentMode.immediate.displaySyncEnabled)
-    #expect(!MetalPresentMode.mailbox.displaySyncEnabled)
+    #expect(SurfacePresentMode.fifo.displaySyncEnabled)
+    #expect(SurfacePresentMode.fifoRelaxed.displaySyncEnabled)
+    #expect(!SurfacePresentMode.immediate.displaySyncEnabled)
+    #expect(!SurfacePresentMode.mailbox.displaySyncEnabled)
 
-    #expect(MetalLayerHandle(bitPattern: 0).isNull)
-    #expect(!MetalLayerHandle(bitPattern: 0x1000).isNull)
+    #expect(NativeSurfaceHandle(bitPattern: 0).isNull)
+    #expect(!NativeSurfaceHandle(bitPattern: 0x1000).isNull)
 
-    #expect(MetalKeptDraw.whole.isWhole)
-    #expect(!MetalKeptDraw.whole.isNoOpSkip)
-    #expect(MetalKeptDraw.partial([]).isNoOpSkip)
-    #expect(!MetalKeptDraw.partial([PixelRect(x0: 0, y0: 0, x1: 8, y1: 8)]).isNoOpSkip)
+    #expect(KeptDraw.whole(reason: .firstFrame).isWhole)
+    #expect(!KeptDraw.whole(reason: .firstFrame).isNoOpSkip)
+    #expect(KeptDraw.partial([]).isNoOpSkip)
+    #expect(!KeptDraw.partial([PixelRect(x0: 0, y0: 0, x1: 8, y1: 8)]).isNoOpSkip)
 
-    let sanitized = MetalSubmitTimings(
+    let sanitized = GPUSubmitTimings(
       uploadMs: .nan,
       encodeMs: -3.0,
       submitMs: .infinity,
@@ -99,7 +99,7 @@ struct MetalCoreTests {
     #expect(!ctx.adapterInfo.name.isEmpty)
     #expect(ctx.adapterInfo.maxTextureDimension2D >= 8_192)
     #expect(ctx.adapterInfo.supportsDualSourceBlending)
-    #expect(ctx.adapterInfo.registryID != 0)
+    #expect(ctx.deviceRegistryID != 0)
   }
 
   @Test(
@@ -142,7 +142,7 @@ struct MetalCoreTests {
     let (sec, atto) = elapsed.components
     let ms = Double(sec) * 1_000.0 + Double(atto) / 1_000_000_000_000_000.0
 
-    #expect(cached.adapterInfo.registryID == warm.adapterInfo.registryID)
+    #expect(cached.deviceRegistryID == warm.deviceRegistryID)
     #expect(ms < 25.0, "Expected cached MetalContext init < 25 ms, measured \(ms) ms")
   }
 
@@ -349,7 +349,7 @@ struct MetalCoreTests {
   )
   func disabledTraitFallback() {
     #expect(!MetalContext.isSupported)
-    #expect(throws: MetalError.self) {
+    #expect(throws: SerenaGPUError.self) {
       _ = try MetalContext()
     }
   }

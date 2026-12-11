@@ -25,7 +25,7 @@ struct MetalParityTests {
     let metalFB = try renderer.renderOffscreen(
       width: width, height: height, clearColor: clear, globals: globals,
       instances: scene.span, layerPlan: .empty, retainedLayerIDs: [],
-      keptDraw: .whole, variant: .windfoil, pinnedEnabled: true
+      keptDraw: .whole(reason: .firstFrame), variant: .windfoil, pinnedEnabled: true
     )
     ref.submit(globals: globals, instances: scene.span)
 

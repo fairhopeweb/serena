@@ -1,7 +1,7 @@
 internal import SerenaA11y
-internal import SerenaGPU
 internal import SerenaHost
 internal import SerenaLayout
+internal import SerenaRender
 private import Synchronization
 
 /// Thread-safe wake proxy delegating wakes to whichever open window OS Thread 0 currently blocks

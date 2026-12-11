@@ -17,7 +17,7 @@ struct Phase25GPUParityTests {
     preference: GPUBackendPreference? = nil
   ) throws -> PixelDiff {
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: width,
       height: height,
       clearColor: clearColor,
@@ -182,7 +182,7 @@ struct Phase25GPUParityTests {
     let scene = Self.makeScaleRotateLayerScene()
     let globals = GlobalsUniform(viewport: SIMD2(200, 180))
     let clear = SIMD4<Float>(0.05, 0.06, 0.08, 1.0)
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: 200, height: 180, clearColor: clear, executionMode: .hardwareOnly
     )
     var ref = SerenaRefBackend(width: 200, height: 180, clearColor: clear)
@@ -210,7 +210,7 @@ struct Phase25GPUParityTests {
     let globals = GlobalsUniform(viewport: SIMD2(180, 140))
     let clear = SIMD4<Float>(0.05, 0.06, 0.08, 1.0)
 
-    var gpu = try SerenaGPUBackend(
+    let gpu = try SerenaGPUBackend(
       width: 180, height: 140, clearColor: clear, executionMode: .hardwareOnly
     )
     var ref = SerenaRefBackend(width: 180, height: 140, clearColor: clear)

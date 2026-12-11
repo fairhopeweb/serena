@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaGPU
 import SerenaRef
 import SerenaRender
@@ -38,7 +39,7 @@ struct Phase36TransparentSurfaceTests {
       let renderer = try MetalRenderer()
       let caLayer = CAMetalLayer()
       let rawPtr = unsafe Unmanaged.passUnretained(caLayer).toOpaque()
-      let layerHandle = MetalLayerHandle(bitPattern: UInt(bitPattern: rawPtr))
+      let layerHandle = NativeSurfaceHandle(bitPattern: UInt(bitPattern: rawPtr))
 
       let surface = try MetalSurface(
         context: renderer.context,

@@ -1,5 +1,3 @@
-package import SerenaRender
-
 /// Balanced `Layer`/`LayerEnd` scope planner managing pooled `Rgba16Float` targets across
 /// `active`, `retained` (64 MiB LRU cache budget), and `spare` (32 MiB spare pool).
 package struct LayerPlanner: ~Copyable {

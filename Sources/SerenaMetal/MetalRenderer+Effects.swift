@@ -1,5 +1,4 @@
-import SerenaRef
-import SerenaRender
+internal import SerenaRender
 
 // MARK: - PrimitiveKind.effect Encoding (Draw-Phase & Backdrop-Phase)
 
@@ -35,10 +34,10 @@ extension MetalRenderer {
     payload: GPUEffectPayload,
     projection: SIMD4<Float>,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard Self.isValidPayload(payload) else { return }
-    let maxW = MetalLayerBounds.clampedInt(targetSize.x, min: 0, max: target.width)
-    let maxH = MetalLayerBounds.clampedInt(targetSize.y, min: 0, max: target.height)
+    let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
+    let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
     let cap = payload.backdropCaptureRegion(
       targetOrigin: targetOrigin, targetWidth: maxW, targetHeight: maxH
     )
@@ -87,7 +86,7 @@ extension MetalRenderer {
     backdropPlace: SIMD4<Float>,
     projection: SIMD4<Float>,
     frame: MetalFrameContext
-  ) throws(MetalError) {
+  ) throws(SerenaGPUError) {
     guard Self.isValidPayload(payload) else { return }
     let pipe = try resolveEffectPipeline(for: payload)
     let inst = frame.instances[effectIndex]
@@ -111,7 +110,7 @@ extension MetalRenderer {
 
   private func resolveEffectPipeline(
     for payload: GPUEffectPayload
-  ) throws(MetalError) -> MetalRenderPipeline {
+  ) throws(SerenaGPUError) -> MetalRenderPipeline {
     if payload.kind == .custom && payload.customShaderID != 0,
       let custom = effectRegistry?.shader(for: payload.customShaderID)
         ?? EffectRegistry.shared.shader(for: payload.customShaderID),

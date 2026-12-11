@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaRender
 
 /// Zero-allocation monotonic duration helper backed by Swift's `ContinuousClock`.
 internal enum FrameProfilerClock {

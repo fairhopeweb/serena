@@ -50,8 +50,8 @@ public struct MetalStartupMetrics: Sendable, Equatable {
     self.librarySource = librarySource
     self.binaryArchiveLoaded = binaryArchiveLoaded
     self.binaryArchivePath = binaryArchivePath
-    self.libraryLoadMs = MetalSubmitTimings.sanitizeDuration(libraryLoadMs)
-    self.archiveLoadMs = MetalSubmitTimings.sanitizeDuration(archiveLoadMs)
+    self.libraryLoadMs = GPUSubmitTimings.sanitizeDuration(libraryLoadMs)
+    self.archiveLoadMs = GPUSubmitTimings.sanitizeDuration(archiveLoadMs)
   }
 }
 
@@ -119,13 +119,13 @@ internal final class MetalBinaryArchiveCache: Sendable {
       disableBinaryArchive: Bool,
       environment: [String: String]? = nil
     ) {
-      let start = MetalClock.now()
+      let start = GPUClock.now()
       self.device = device
       if Self.isArchiveDisabled(explicitFlag: disableBinaryArchive, environment: environment) {
         self.loadedFromDisk = false
         self.archivePath = nil
         self.archiveURL = nil
-        self.loadDurationMs = MetalClock.elapsedMs(since: start)
+        self.loadDurationMs = GPUClock.elapsedMs(since: start)
         self.state = Mutex<State>(State())
         return
       }
@@ -138,7 +138,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
         self.loadedFromDisk = false
         self.archivePath = nil
         self.archiveURL = nil
-        self.loadDurationMs = MetalClock.elapsedMs(since: start)
+        self.loadDurationMs = GPUClock.elapsedMs(since: start)
         self.state = Mutex<State>(State())
         return
       }
@@ -158,7 +158,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
       self.loadedFromDisk = opened.loadedFromDisk
       self.archivePath = opened.archive != nil ? url.path : nil
       self.archiveURL = opened.archive != nil ? url : nil
-      self.loadDurationMs = MetalClock.elapsedMs(since: start)
+      self.loadDurationMs = GPUClock.elapsedMs(since: start)
       self.state = Mutex<State>(initialState)
     }
 

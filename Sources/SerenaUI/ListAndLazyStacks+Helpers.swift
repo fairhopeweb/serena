@@ -1,5 +1,5 @@
 internal import SerenaA11y
-private import SerenaCore
+internal import SerenaCore
 internal import SerenaLayout
 internal import SerenaMotion
 internal import SerenaRuntime

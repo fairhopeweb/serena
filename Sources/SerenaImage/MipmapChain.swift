@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Full linear-light premultiplied mipmap pyramid from `width × height` down to `1 × 1`.
 ///

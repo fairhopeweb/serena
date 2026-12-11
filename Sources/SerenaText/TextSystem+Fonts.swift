@@ -1,3 +1,5 @@
+private import SerenaCore
+
 /// Font resolution, family-alias matching, and per-run fallback construction for `TextSystem`.
 extension TextSystem {
   internal mutating func cacheTransientFaceIfNeeded(_ face: any FontFace) {

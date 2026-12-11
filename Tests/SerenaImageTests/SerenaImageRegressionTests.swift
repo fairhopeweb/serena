@@ -1,5 +1,5 @@
 import SerenaImage
-import SerenaRef
+import SerenaRender
 import Testing
 
 @Suite("SerenaImage Codec Regression Tests")

@@ -1,8 +1,8 @@
 public import Logging
 public import SerenaCore
-public import SerenaGPU
 private import SerenaHost
 public import SerenaInspector
+public import SerenaRender
 public import SerenaUI
 public import ServiceLifecycle
 

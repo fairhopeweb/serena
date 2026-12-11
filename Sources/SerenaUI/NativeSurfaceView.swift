@@ -1,6 +1,5 @@
 public import SerenaA11y
 public import SerenaCore
-public import SerenaGPU
 public import SerenaHost
 internal import SerenaLayout
 public import SerenaRuntime

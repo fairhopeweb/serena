@@ -1,6 +1,6 @@
 public import SerenaCore
-internal import SerenaGPU
 public import SerenaHost
+internal import SerenaRender
 internal import SerenaRuntime
 
 /// Resolved descriptor for a `MenuBarExtra` system tray scene declared in an `App`.

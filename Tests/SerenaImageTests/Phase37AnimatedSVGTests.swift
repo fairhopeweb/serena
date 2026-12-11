@@ -1,5 +1,5 @@
 import SerenaImage
-import SerenaRef
+import SerenaRender
 import Testing
 
 @Suite("Phase 37 Bounded Monochrome SMIL Animated SVG Icons")

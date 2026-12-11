@@ -1,19 +1,18 @@
 public import SerenaCore
-package import SerenaRuntime
 
 /// Declarative reactive UI view protocol evaluated on `@AppActor`.
 public protocol View: SendableMetatype {
   associatedtype Body: View
 
   @ViewBuilder
-  @AppActor
+  @UIActor
   var body: Body { get }
 }
 
 extension Never: View {
   public typealias Body = Never
 
-  @AppActor
+  @UIActor
   public var body: Never {
     fatalError("Primitive SerenaUI views do not evaluate `body`.")
   }
@@ -24,7 +23,7 @@ extension Never: View {
 public protocol PrimitiveView: View where Body == Never {}
 
 extension PrimitiveView {
-  @AppActor
+  @UIActor
   public var body: Never {
     fatalError("Primitive SerenaUI views do not evaluate `body`.")
   }
@@ -33,7 +32,7 @@ extension PrimitiveView {
 /// Internal protocol implemented by built-in views so `SerenaAppHost` lowers them with static
 /// dispatch and zero runtime reflection.
 internal protocol ViewLowerable {
-  @AppActor
+  @UIActor
   func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -145,21 +144,21 @@ package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
 public struct ObservedSubtree<Content: View>: PrimitiveView, ViewLowerable {
   public let id: String?
   public let provenance: SourceProvenance
-  internal let contentBuilder: @AppActor () -> Content
+  internal let contentBuilder: @UIActor () -> Content
 
   public init(
     id: String? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
-    @ViewBuilder content: @escaping @AppActor () -> Content
+    @ViewBuilder content: @escaping @UIActor () -> Content
   ) {
     self.id = id
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.contentBuilder = content
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,

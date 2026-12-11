@@ -11,7 +11,7 @@ struct SerenaGPUImageAtlasTests {
   )
   func thirtyInPlaceImageReplacementsStayBounded() throws {
     let clear = SIMD4<Float>(0.02, 0.03, 0.05, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 96,
       height: 48,
       clearColor: clear
@@ -70,7 +70,7 @@ struct SerenaGPUImageAtlasTests {
   )
   func imagePageResizeAppendAndTruncateParity() throws {
     let clear = SIMD4<Float>(0.02, 0.03, 0.05, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 96,
       height: 48,
       clearColor: clear
@@ -146,7 +146,7 @@ struct SerenaGPUImageAtlasTests {
 
   @Test("Out-of-bounds image replace/truncate and empty image replacements stay safe in lockstep")
   func imageAtlasEdgeGuardsStaySafe() throws {
-    var gpu = try SerenaGPUBackend(width: 32, height: 32, executionMode: .automatic)
+    let gpu = try SerenaGPUBackend(width: 32, height: 32, executionMode: .automatic)
     var ref = SerenaRefBackend(width: 32, height: 32)
     let sample = Self.makeSolidImage(width: 8, height: 8, pixel: .white)
     let empty = RGBA8Framebuffer(width: 0, height: 0)
@@ -196,7 +196,7 @@ struct SerenaGPUImageAtlasTests {
     .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
   )
   func replacingDummySlotWith1x1LeavesOtherDummySlotsUntouched() throws {
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 48,
       height: 24,
       clearColor: .zero

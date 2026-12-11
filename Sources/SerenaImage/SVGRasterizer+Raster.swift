@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 extension SVGRasterizer {
   internal static func buildFillEdges(from subpaths: [([SIMD2<Float>], Bool)]) -> [Edge] {

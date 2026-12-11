@@ -1,4 +1,5 @@
-public import SerenaRef
+private import SerenaCore
+public import SerenaRender
 private import Synchronization
 
 /// Evaluated SMIL override produced for one animation channel at a sampled timestamp.
@@ -306,8 +307,7 @@ public final class AnimatedIconTileCache: Sendable {
   }
 
   private struct State: Sendable {
-    var entries: [CacheKey: CachedEntry] = [:]
-    var order: [CacheKey] = []
+    var entries = LRUCache<CacheKey, CachedEntry>()
     var skippedUploads: UInt64 = 0
     var totalUploads: UInt64 = 0
   }
@@ -325,8 +325,7 @@ public final class AnimatedIconTileCache: Sendable {
 
   public func clear() {
     state.withLock { current in
-      current.entries.removeAll()
-      current.order.removeAll()
+      current.entries.removeAll(keepingCapacity: false)
       current.skippedUploads = 0
       current.totalUploads = 0
     }
@@ -346,11 +345,7 @@ public final class AnimatedIconTileCache: Sendable {
       iconHash: icon.sourceHash, width: size.width, height: size.height, options: options
     )
     return state.withLock { current in
-      if var existing = current.entries[key] {
-        if let idx = current.order.firstIndex(of: key) {
-          current.order.remove(at: idx)
-          current.order.append(key)
-        }
+      if var existing = current.entries.get(key) {
         if existing.front.bytes == rendered.bytes {
           current.skippedUploads &+= 1
           return AnimatedIconCacheFrame(
@@ -360,20 +355,15 @@ public final class AnimatedIconTileCache: Sendable {
         }
         existing.front = rendered
         existing.generation &+= 1
-        current.entries[key] = existing
+        current.entries.insert(existing, forKey: key, maxEntries: maxEntries)
         current.totalUploads &+= 1
         return AnimatedIconCacheFrame(
           framebuffer: existing.front, changed: true,
           state: frameState, generation: existing.generation
         )
       }
-      while current.entries.count >= maxEntries, !current.order.isEmpty {
-        let evicted = current.order.removeFirst()
-        current.entries.removeValue(forKey: evicted)
-      }
       let entry = CachedEntry(front: rendered, generation: 1)
-      current.entries[key] = entry
-      current.order.append(key)
+      current.entries.insert(entry, forKey: key, maxEntries: maxEntries)
       current.totalUploads &+= 1
       return AnimatedIconCacheFrame(
         framebuffer: entry.front, changed: true, state: frameState, generation: 1

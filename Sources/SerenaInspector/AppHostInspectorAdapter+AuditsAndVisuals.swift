@@ -1,7 +1,7 @@
 private import SerenaA11y
 private import SerenaCore
 private import SerenaLayout
-private import SerenaRef
+private import SerenaRender
 private import SerenaRuntime
 private import SerenaUI
 

@@ -1,8 +1,7 @@
 public import SerenaCore
-public import SerenaGPU
+import SerenaGPU
 import SerenaLayout
 public import SerenaMotion
-public import SerenaRef
 public import SerenaRender
 
 internal struct PreparedRenderFrame {
@@ -17,7 +16,7 @@ internal struct PreparedRenderFrame {
 
 /// `@RenderActor`-isolated presentation pipeline pinned to Serena's dedicated render thread.
 ///
-/// Owns `MotionScene`, per-node `ScrollPhysics`, `SerenaGPUBackend`, `MotionTrace`, retained
+/// Owns `MotionScene`, per-node `ScrollPhysics`, `RenderPipelineBackend`, `MotionTrace`, retained
 /// node payloads, and live hit-testing state. Advances springs, scrolls, and lock-free `Live<T>`
 /// bindings at 120 Hz without calling back into `@AppActor`.
 @RenderActor
@@ -30,7 +29,7 @@ public final class RenderPipeline {
   internal var scrollBars: [NodeID: ScrollBarOverlayState] = [:]
   internal var virtualScrollBaseOffsets: [NodeID: Double] = [:]
   internal var lastSyncedVirtualOffsets: [NodeID: Double] = [:]
-  internal var backend: SerenaGPUBackend
+  internal let backend: any RenderPipelineBackend
   internal var surfaceTarget: GPUSurfaceTarget?
   internal var motionTrace: MotionTrace
   internal var payloadsByID = PayloadTable()
@@ -79,7 +78,8 @@ public final class RenderPipeline {
     preferNativeWebGPU: Bool = true,
     reducedMotion: Bool = false,
     traceLaunch: String = "serena",
-    traceHz: Double = 120.0
+    traceHz: Double = 120.0,
+    backend: (any RenderPipelineBackend)? = nil
   ) {
     let safeW = min(max(width, 0), 8_192)
     let safeH = min(max(height, 0), 8_192)
@@ -88,12 +88,20 @@ public final class RenderPipeline {
     self.traceLaunch = traceLaunch
     self.traceHz = traceHz
     self.motionScene = MotionScene(capacity: 64, reducedMotion: reducedMotion)
-    self.backend = SerenaGPUBackend(
-      width: safeW,
-      height: safeH,
-      clearColor: clearColor.simd,
-      preferNativeWebGPU: preferNativeWebGPU
-    )
+    self.backend =
+      backend
+      ?? RenderBackendRegistry.makeBackend(
+        width: safeW,
+        height: safeH,
+        clearColor: clearColor.simd,
+        preferNativeGPU: preferNativeWebGPU
+      )
+      ?? SerenaGPUBackend(
+        width: safeW,
+        height: safeH,
+        clearColor: clearColor.simd,
+        preferNativeWebGPU: preferNativeWebGPU
+      )
     self.surfaceTarget = nil
     self.motionTrace = MotionTrace(
       launch: traceLaunch,
@@ -117,6 +125,7 @@ public final class RenderPipeline {
   public var hasPendingMotionCompletions: Bool { motionScene.completionEventCount > 0 }
   public var adapterInfo: WebGPUAdapterInfo { backend.adapterInfo }
   public var lastFramePlan: GPUFramePlan { backend.lastFramePlan }
+  public var lastSubmitTimings: GPUSubmitTimings { backend.lastSubmitTimings }
   public var glyphPageCount: Int { backend.glyphPageCount }
   public var imageCount: Int { backend.imageCount }
 
@@ -228,7 +237,7 @@ public final class RenderPipeline {
 
   /// Advances `MotionScene` and `ScrollPhysics` to `timestamp`, samples lock-free `Live<T>`
   /// bindings, encodes `UniqueArray<GPUInstance>`, submits `Span<GPUInstance>` to
-  /// `SerenaGPUBackend`, updates presented hit-test entries, and returns `FrameStats`.
+  /// `RenderPipelineBackend`, updates presented hit-test entries, and returns `FrameStats`.
   ///
   /// Pass `readback: false` to execute GPU work into the GPU-resident offscreen target without
   /// copying pixels back to CPU memory on every frame.
@@ -248,7 +257,7 @@ public final class RenderPipeline {
       }
     }
     try Self.submitInstances(
-      backend: &backend, globals: prepared.globals, instances: instanceBuffer,
+      backend: backend, globals: prepared.globals, instances: instanceBuffer,
       effectPayloads: effectPayloadsScratch, readback: readback
     )
     return finishRenderFrame(prepared, recordTrace: recordTrace)
@@ -395,7 +404,7 @@ extension RenderPipeline {
   }
 
   private static func submitInstances(
-    backend: inout SerenaGPUBackend,
+    backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: borrowing UniqueArray<GPUInstance>,
     effectPayloads: [GPUEffectPayload],

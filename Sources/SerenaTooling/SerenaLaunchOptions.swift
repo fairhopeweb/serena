@@ -1,8 +1,8 @@
 public import ArgumentParser
 private import Logging
 private import SerenaCore
-private import SerenaGPU
 private import SerenaInspector
+private import SerenaRender
 private import SerenaUI
 
 /// Reusable `ArgumentParser` option group declaring all Serena application launch flags.

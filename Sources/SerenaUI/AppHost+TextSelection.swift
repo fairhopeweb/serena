@@ -1,4 +1,5 @@
 import SerenaA11y
+import SerenaCore
 import SerenaEdit
 import SerenaHost
 import SerenaLayout

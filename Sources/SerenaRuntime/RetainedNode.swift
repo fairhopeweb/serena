@@ -3,38 +3,11 @@ public import SerenaLayout
 public import SerenaMotion
 public import SerenaText
 
-/// Stable unique identifier for a retained runtime node across commits, layout, motion,
-/// scroll physics, and hit testing.
-@frozen
-public struct NodeID:
-  RawRepresentable, ExpressibleByIntegerLiteral, BitwiseCopyable, Sendable, Equatable, Hashable,
-  CustomStringConvertible
-{
-  public let rawValue: UInt64
-
-  @inlinable
-  public init(rawValue: UInt64) {
-    self.rawValue = rawValue
-  }
-
-  @inlinable
-  public init(_ rawValue: UInt64) {
-    self.rawValue = rawValue
-  }
-
-  @inlinable
-  public init(integerLiteral value: UInt64) {
-    self.rawValue = value
-  }
-
+extension NodeID {
   /// Matching identity key for `SerenaMotion.MotionScene`.
   @inlinable
   public var motionID: MotionNodeID {
     MotionNodeID(rawValue)
-  }
-
-  public var description: String {
-    "NodeID(\(rawValue))"
   }
 }
 

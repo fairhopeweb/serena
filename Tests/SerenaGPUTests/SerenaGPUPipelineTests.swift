@@ -281,7 +281,7 @@ struct SerenaGPUBackendParityTests {
 
     let clear = SIMD4<Float>(0.05, 0.07, 0.10, 1.0)
     let globals = GlobalsUniform(viewport: SIMD2(160, 120))
-    var gpu = SerenaGPUBackend(
+    let gpu = SerenaGPUBackend(
       width: 160, height: 120, clearColor: clear, preferNativeWebGPU: false)
     var ref = SerenaRefBackend(width: 160, height: 120, clearColor: clear)
 
@@ -313,7 +313,7 @@ struct SerenaGPUBackendParityTests {
   func backendInvalidViewportAndLCDPromotion() throws {
     let clear = SIMD4<Float>(0.05, 0.07, 0.10, 1.0)
     let globals = GlobalsUniform(viewport: SIMD2(160, 120))
-    var gpu = SerenaGPUBackend(
+    let gpu = SerenaGPUBackend(
       width: 160, height: 120, clearColor: clear, preferNativeWebGPU: false)
     var ref = SerenaRefBackend(width: 160, height: 120, clearColor: clear)
 
@@ -330,6 +330,24 @@ struct SerenaGPUBackendParityTests {
       against: &ref, globals: globals, instances: lcdScene.span)
     #expect(diffLCD.maxChannelDelta == 0)
     #expect(gpu.shaderVariantState.activeVariant == .lcdDualSource)
+  }
+
+  @Test(
+    "SerenaGPUBackend conforms to RenderPipelineBackend and registers with RenderBackendRegistry")
+  func renderPipelineBackendRegistration() throws {
+    SerenaGPUBackend.registerAsDefaultPipelineBackend()
+    defer { RenderBackendRegistry.reset() }
+    #expect(RenderBackendRegistry.hasRegisteredFactory)
+    let created = RenderBackendRegistry.makeBackend(
+      width: 32, height: 32, clearColor: .zero, preferNativeGPU: false
+    )
+    #expect(created != nil)
+    if let backend = created {
+      let globals = GlobalsUniform(viewport: SIMD2(32, 32))
+      let instances = [GPUInstance.roundedRect(rect: SIMD4(4, 4, 24, 24), fill: .white)]
+      try backend.submit(globals: globals, instances: instances.span)
+      #expect(backend.framebuffer.pixel(x: 16, y: 16) == .white)
+    }
   }
 
   private static func makeParityScene() -> (WindfoilOutlineStore, [GPUInstance]) {

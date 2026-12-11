@@ -1,30 +1,4 @@
-import SerenaRender
-
-/// Axis-aligned integer pixel rectangle `[x0, y0, x1, y1)`.
-@frozen
-public struct PixelRect: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x0: Int
-  public var y0: Int
-  public var x1: Int
-  public var y1: Int
-
-  @inlinable
-  public init(x0: Int, y0: Int, x1: Int, y1: Int) {
-    self.x0 = x0
-    self.y0 = y0
-    self.x1 = x1
-    self.y1 = y1
-  }
-
-  @inlinable public var isEmpty: Bool { x1 <= x0 || y1 <= y0 }
-  @inlinable public var width: Int { max(x1 - x0, 0) }
-  @inlinable public var height: Int { max(y1 - y0, 0) }
-
-  @inlinable
-  public func intersected(with other: Self) -> Self {
-    Self(x0: max(x0, other.x0), y0: max(y0, other.y0), x1: min(x1, other.x1), y1: min(y1, other.y1))
-  }
-}
+internal import SerenaRender
 
 struct PrerenderedLayer: Sendable {
   let origin: SIMD2<Float>

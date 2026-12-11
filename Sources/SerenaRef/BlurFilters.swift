@@ -1,19 +1,7 @@
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
+public import SerenaRender
 
 extension LinearFramebuffer {
-  /// Standard deviations of each dual-filter pyramid level, matching Rune's `backdrop_blur.rs`.
-  public static let dualFilterSigmas: [Float] = [1.58, 4.53, 9.62, 19.51, 39.15, 78.36, 156.2]
-
   /// Separable 1D Gaussian blur (`LayerBlur`) with transparent zero-extension at boundaries.
   public func gaussianBlur(sigma: Float, saturateSource: Bool = false) -> Self {
     guard width > 0 && height > 0 && sigma.isFinite && sigma > 0.05 else { return self }
@@ -144,7 +132,7 @@ extension LinearFramebuffer {
     weights[0] = 1.0
     for k in 1...radius {
       let fk = Float(k)
-      let w = expf(-(fk * fk) * invTwoSigmaSq)
+      let w = SerenaMath.exp(-(fk * fk) * invTwoSigmaSq)
       weights[k] = w
       sum += 2.0 * w
     }

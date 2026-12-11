@@ -5,7 +5,6 @@ import SerenaHost
 import SerenaImage
 import SerenaKit
 import SerenaLayout
-import SerenaRef
 import SerenaRender
 import SerenaRuntime
 import SerenaUI

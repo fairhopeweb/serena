@@ -1,5 +1,6 @@
-import SerenaGPU
+public import SerenaCore
 import SerenaMotion
+import SerenaRender
 
 extension RenderPipeline {
   private static let discreteWheelSpring = Spring(duration: 0.14, bounce: 0.0)

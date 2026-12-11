@@ -1,7 +1,7 @@
 import SerenaCore
 import SerenaImage
 import SerenaLayout
-import SerenaRef
+import SerenaRender
 import SerenaText
 import Testing
 

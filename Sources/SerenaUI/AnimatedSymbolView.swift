@@ -2,7 +2,7 @@ private import SerenaA11y
 public import SerenaCore
 public import SerenaImage
 private import SerenaLayout
-private import SerenaRef
+private import SerenaRender
 public import SerenaRuntime
 
 /// Built-in monochrome SMIL animated SVG starter symbols ready for drop-in use via

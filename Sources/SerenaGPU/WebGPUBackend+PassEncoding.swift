@@ -1,22 +1,22 @@
-import SerenaCore
-public import SerenaRef
-package import SerenaRender
+internal import SerenaCore
+package import SerenaRef
+public import SerenaRender
 
 extension SerenaGPUBackend {
   /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`)
   /// on the underlying hardware renderer during macOS live resize.
-  public mutating func setPresentsWithTransaction(_ enabled: Bool) {
+  public func setPresentsWithTransaction(_ enabled: Bool) {
     presentsWithTransaction = enabled
     hardwareRenderer?.setPresentsWithTransaction(enabled)
   }
 
   /// Toggles transaction-synchronized presentation on both the renderer and an attached surface.
-  public mutating func setPresentsWithTransaction(
+  public func setPresentsWithTransaction(
     _ enabled: Bool,
     on surface: borrowing GPUSurfaceTarget
   ) {
     presentsWithTransaction = enabled
-    hardwareRenderer?.setPresentsWithTransaction(enabled, on: surface.storage)
+    hardwareRenderer?.setPresentsWithTransaction(enabled, on: surface.handle)
   }
 
   /// Number of currently registered RGBA8 image atlas pages.
@@ -24,7 +24,7 @@ extension SerenaGPUBackend {
 
   /// Replaces the RGBA8 image atlas page at `index` in-place (overwriting the GPU texture without
   /// reallocating when dimensions match) and invalidates retained partial-damage state.
-  public mutating func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
+  public func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
     guard index >= 0 && index < referenceBackend.imageCount else {
       return
     }
@@ -42,7 +42,7 @@ extension SerenaGPUBackend {
 
   /// Truncates registered RGBA8 image atlas pages to at most `count` pages and invalidates retained
   /// partial-damage state when pages are removed.
-  public mutating func truncateImages(to count: Int) {
+  public func truncateImages(to count: Int) {
     let clamped = max(count, 0)
     guard clamped < referenceBackend.imageCount else {
       return
@@ -58,7 +58,7 @@ extension SerenaGPUBackend {
 
   /// Replaces the R8 glyph atlas page at `index` in-place (overwriting the GPU texture without
   /// reallocating when dimensions match) and invalidates retained partial-damage state.
-  public mutating func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
+  public func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
     guard index >= 0 && index < referenceBackend.glyphPageCount else {
       return
     }
@@ -76,7 +76,7 @@ extension SerenaGPUBackend {
 
   /// Truncates registered R8 glyph atlas pages to at most `count` pages and invalidates retained
   /// partial-damage state when pages are removed.
-  public mutating func truncateGlyphPages(to count: Int) {
+  public func truncateGlyphPages(to count: Int) {
     let clamped = max(count, 0)
     guard clamped < referenceBackend.glyphPageCount else {
       return
@@ -96,7 +96,7 @@ extension SerenaGPUBackend {
   }
 
   /// Submits the exact same frame to both `self` and `reference`, returning their `PixelDiff`.
-  package mutating func submitAndVerifyParity(
+  package func submitAndVerifyParity(
     against reference: inout SerenaRefBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
@@ -108,8 +108,23 @@ extension SerenaGPUBackend {
     return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
   }
 
-  internal mutating func presentToSurface(
-    _ storage: GPUSurfaceTarget.Storage,
+  /// Renders and presents one frame directly onto `surface` without CPU readback.
+  public func present(
+    to surface: borrowing GPUSurfaceTarget,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload] = []
+  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
+    try presentToSurface(
+      surface.handle,
+      globals: globals,
+      instances: instances,
+      effectPayloads: effectPayloads
+    )
+  }
+
+  internal func presentToSurface(
+    _ handle: any GPUSurfaceHandle,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload] = []
@@ -118,28 +133,28 @@ extension SerenaGPUBackend {
     guard let renderer = hardwareRenderer else {
       throw .hardwareUnavailable("Real GPU device is required for surface presentation")
     }
-    guard renderer.acceptsSurface(storage) else {
+    guard renderer.acceptsSurface(handle) else {
       throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
     }
-    guard storage.isConfigured && storage.width > 0 && storage.height > 0 else {
-      storage.needsFreshPresent = true
+    guard handle.isConfigured && handle.width > 0 && handle.height > 0 else {
+      handle.needsFreshPresent = true
       damagePlanner.invalidate()
       renderer.invalidateRetainedState()
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
       return .needsReconfigure
     }
     var surfaceGlobals = globals
-    surfaceGlobals.viewport = SIMD2(Float(storage.width), Float(storage.height))
-    if storage.needsFreshPresent { damagePlanner.invalidate() }
+    surfaceGlobals.viewport = SIMD2(Float(handle.width), Float(handle.height))
+    if handle.needsFreshPresent { damagePlanner.invalidate() }
     let (_, _, zeroArea, skipped, plan) = try prepareFrame(
       globals: surfaceGlobals, instances: instances)
-    if zeroArea || (skipped && !storage.needsFreshPresent) {
+    if zeroArea || (skipped && !handle.needsFreshPresent) {
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped && !zeroArea)
       return .presented
     }
     do {
       let status = try renderer.presentSurface(
-        storage,
+        handle,
         clearColor: referenceBackend.clearColor,
         globals: surfaceGlobals,
         instances: instances,
@@ -150,30 +165,30 @@ extension SerenaGPUBackend {
         pinnedEnabled: pinnedPipelinesEnabled,
         effectPayloads: effectPayloads
       )
-      applySurfacePresentStatus(status, storage: storage, renderer: renderer)
+      applySurfacePresentStatus(status, handle: handle, renderer: renderer)
       return status
     } catch {
-      storage.needsFreshPresent = true
+      handle.needsFreshPresent = true
       damagePlanner.invalidate()
       renderer.invalidateRetainedState()
       throw error
     }
   }
 
-  private mutating func applySurfacePresentStatus(
+  private func applySurfacePresentStatus(
     _ status: SurfaceFrameStatus,
-    storage: GPUSurfaceTarget.Storage,
+    handle: any GPUSurfaceHandle,
     renderer: any GPUHardwareRenderer
   ) {
     switch status {
     case .presented:
-      storage.needsFreshPresent = false
+      handle.needsFreshPresent = false
       lastSubmitTimings = renderer.lastSubmitTimings
     case .suboptimalPresented:
-      storage.needsFreshPresent = true
+      handle.needsFreshPresent = true
       lastSubmitTimings = renderer.lastSubmitTimings
     case .skippedOccluded, .needsReconfigure:
-      storage.needsFreshPresent = true
+      handle.needsFreshPresent = true
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
       damagePlanner.invalidate()
       renderer.invalidateRetainedState()
@@ -182,7 +197,7 @@ extension SerenaGPUBackend {
 }
 
 extension SerenaGPUBackend {
-  internal mutating func stepShaderVariantIfNeeded(instances: Span<GPUInstance>) {
+  internal func stepShaderVariantIfNeeded(instances: Span<GPUInstance>) {
     var wantsOutlines = false
     var wantsLCD = false
     for idx in 0..<instances.count {
@@ -203,7 +218,7 @@ extension SerenaGPUBackend {
     }
   }
 
-  private mutating func driveVariantMachine(event: ShaderVariantMachine.Event) {
+  private func driveVariantMachine(event: ShaderVariantMachine.Event) {
     var queue: [ShaderVariantMachine.Event] = [event]
     while !queue.isEmpty {
       let nextEvent = queue.removeFirst()

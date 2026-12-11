@@ -1,6 +1,6 @@
 public import SerenaCore
 public import SerenaImage
-public import SerenaRef
+public import SerenaRender
 
 /// Aspect-ratio scaling policy for rendering a `NodeImage` inside its node bounds.
 @frozen

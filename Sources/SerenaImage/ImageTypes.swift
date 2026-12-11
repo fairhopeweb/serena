@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 /// Supported encoded image container and vector formats recognized by `ImageDecoder`.
 public enum ImageFormat: String, Sendable, Equatable, Hashable {
@@ -222,7 +222,7 @@ public enum ImageDecoder {
     }
   }
 
-  private static func mapPNGError(_ error: PNGError) -> ImageError {
+  internal static func mapPNGError(_ error: PNGError) -> ImageError {
     switch error {
     case .invalidSignature:
       return .invalidHeader("Invalid PNG signature")

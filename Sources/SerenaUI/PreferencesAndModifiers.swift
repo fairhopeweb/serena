@@ -1,4 +1,4 @@
-public import SerenaRuntime
+internal import SerenaCore
 
 // MARK: - PreferenceKey
 
@@ -110,7 +110,7 @@ internal struct PreferenceObserverKey: Sendable, Equatable, Hashable {
 internal struct CollectedPreferenceObserver {
   internal let key: PreferenceObserverKey
   internal let value: AnyPreferenceValue
-  internal let fire: @AppActor () -> Void
+  internal let fire: @UIActor () -> Void
 }
 
 internal struct LoweredRootResult {
@@ -120,9 +120,9 @@ internal struct LoweredRootResult {
   internal let presentationOverlays: [PresentationOverlayEntry]
   internal let presentationEscapeHandlers: [PresentationEscapeHandler]
   internal let openURLHandlers: [CollectedOpenURLHandler]
-  internal let postCommitCallbacks: [@AppActor () -> Void]
+  internal let postCommitCallbacks: [@UIActor () -> Void]
   internal let coordinateSpaces: [CoordinateSpace: NodeID]
-  internal let animationCompletions: [(token: UInt64, callback: @AppActor () -> Void)]
+  internal let animationCompletions: [(token: UInt64, callback: @UIActor () -> Void)]
   internal let activeKeyframes: [any KeyframeDriverHandle]
   internal let protectedPathWasVisited: Bool
 }
@@ -145,7 +145,7 @@ extension LoweringSession {
     path: StructuralPath,
     keyID: ObjectIdentifier,
     value: AnyPreferenceValue,
-    fire: @escaping @AppActor () -> Void
+    fire: @escaping @UIActor () -> Void
   ) {
     guard isCommit else { return }
     var occurrence = 0
@@ -173,7 +173,7 @@ extension SerenaAppHost {
       preferenceValuesByKey = preferenceValuesByKey.filter { visitedKeys.contains($0.key) }
     }
     guard !observers.isEmpty else { return }
-    var callbacks: [@AppActor () -> Void] = []
+    var callbacks: [@UIActor () -> Void] = []
     for observer in observers {
       if let previous = preferenceValuesByKey[observer.key],
         previous.matches(observer.value)
@@ -203,7 +203,7 @@ package struct PreferenceModifierView<
     self.value = value
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -224,14 +224,14 @@ package struct TransformPreferenceModifierView<
   K: PreferenceKey
 >: PrimitiveView, ViewLowerable {
   package let content: Content
-  package let transform: @AppActor (inout K.Value) -> Void
+  package let transform: @UIActor (inout K.Value) -> Void
 
-  package init(content: Content, transform: @escaping @AppActor (inout K.Value) -> Void) {
+  package init(content: Content, transform: @escaping @UIActor (inout K.Value) -> Void) {
     self.content = content
     self.transform = transform
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -254,14 +254,14 @@ package struct PreferenceChangeObserverView<
   K: PreferenceKey
 >: PrimitiveView, ViewLowerable {
   package let content: Content
-  package let action: @AppActor (K.Value) -> Void
+  package let action: @UIActor (K.Value) -> Void
 
-  package init(content: Content, action: @escaping @AppActor (K.Value) -> Void) {
+  package init(content: Content, action: @escaping @UIActor (K.Value) -> Void) {
     self.content = content
     self.action = action
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -298,7 +298,7 @@ public struct ViewModifierContent: PrimitiveView, ViewLowerable {
     self.wrapped = AnyView(content)
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -314,7 +314,7 @@ public protocol ViewModifier: SendableMetatype {
   typealias Content = ViewModifierContent
 
   @ViewBuilder
-  @AppActor
+  @UIActor
   func body(content: Content) -> Body
 }
 
@@ -330,7 +330,7 @@ package struct ViewModifierView<
     self.modifier = modifier
   }
 
-  @AppActor
+  @UIActor
   internal func lower(
     in session: inout LoweringSession,
     path: StructuralPath,
@@ -355,7 +355,7 @@ extension View {
   /// Transforms the accumulated preference value for `key` propagated upward from this subtree.
   public func transformPreference<K: PreferenceKey>(
     _ key: K.Type,
-    _ callback: @escaping @AppActor (inout K.Value) -> Void
+    _ callback: @escaping @UIActor (inout K.Value) -> Void
   ) -> some View {
     TransformPreferenceModifierView<Self, K>(content: self, transform: callback)
   }
@@ -364,7 +364,7 @@ extension View {
   /// `action` on initial mount and whenever the reduced value changes.
   public func onPreferenceChange<K: PreferenceKey>(
     _ key: K.Type,
-    perform action: @escaping @AppActor (K.Value) -> Void
+    perform action: @escaping @UIActor (K.Value) -> Void
   ) -> some View {
     PreferenceChangeObserverView<Self, K>(content: self, action: action)
   }

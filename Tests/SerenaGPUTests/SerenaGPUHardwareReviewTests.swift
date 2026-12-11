@@ -25,7 +25,7 @@ struct SerenaGPUHardwareReviewTests {
     .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
   )
   func surfaceDescriptorsNullAndBoundsGuards() throws {
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32)
     let nullHandle = NativeSurfaceHandle(bitPattern: 0)
     let descriptors: [NativeSurfaceDescriptor] = [
       .metalLayer(nullHandle),
@@ -91,7 +91,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func non64MultipleViewportsAndEmptyScene() throws {
     let clear = SIMD4<Float>(0.18, 0.32, 0.55, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
     var ref = SerenaRefBackend(width: 1, height: 1, clearColor: clear)
 
     let sizes = [(1, 1), (3, 5), (63, 1), (65, 3)]
@@ -135,7 +135,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func nonFiniteClearColorAndPrimitiveSanitization() throws {
     let badClear = SIMD4<Float>(.nan, .infinity, -.infinity, .nan)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(
+    let gpu = try HardwareTestEnv.makeHardwareBackend(
       width: 48, height: 48, clearColor: badClear)
     var ref = SerenaRefBackend(width: 48, height: 48, clearColor: badClear)
 
@@ -170,7 +170,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func backdropBlurExtremesAndMultipleSplits() throws {
     let clear = SIMD4<Float>(0.1, 0.2, 0.35, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 1, height: 1, clearColor: clear)
     var ref = SerenaRefBackend(width: 1, height: 1, clearColor: clear)
 
     // 1x1 viewport with BackdropBlur.
@@ -214,7 +214,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func largeSigmaLayerBlurEnergyConservation() throws {
     let clear = SIMD4<Float>(0.0, 0.0, 0.0, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 32, height: 32, clearColor: clear)
     var ref = SerenaRefBackend(width: 32, height: 32, clearColor: clear)
 
     // Uniform white rect inside a sigma=120 blurred layer: radius clamps to 254 with unit sum so
@@ -244,7 +244,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func lcdDualSourceWithIsolatedAndAdditiveLayers() throws {
     let clear = SIMD4<Float>(0.05, 0.07, 0.10, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 140, height: 100, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 140, height: 100, clearColor: clear)
     let (outlines, squareRec, _) = HardwareTestEnv.makeOutlineStore()
     gpu.outlineStore = outlines
 
@@ -285,7 +285,7 @@ struct SerenaGPUHardwareReviewTests {
   )
   func cachedLayerEvictionAndMultiRectPartialDamage() throws {
     let clear = SIMD4<Float>(0.05, 0.06, 0.08, 1.0)
-    var gpu = try HardwareTestEnv.makeHardwareBackend(width: 240, height: 180, clearColor: clear)
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 240, height: 180, clearColor: clear)
     var ref = SerenaRefBackend(width: 240, height: 180, clearColor: clear)
     let globals = GlobalsUniform(viewport: SIMD2(240, 180))
 

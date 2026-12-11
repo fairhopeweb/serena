@@ -1,4 +1,4 @@
-public import SerenaGPU
+public import SerenaCore
 private import Synchronization
 
 /// Payload initiated from an application window into the host OS drag-and-drop subsystem.

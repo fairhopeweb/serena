@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaLayout
-internal import SerenaRef
+internal import SerenaRender
 internal import SerenaRuntime
 
 internal enum InspectorVisualAuditCodec {

@@ -1,4 +1,4 @@
-public import SerenaRef
+public import SerenaRender
 
 #if os(macOS) && canImport(CSerenaMacDesktop)
   internal import CSerenaMacDesktop

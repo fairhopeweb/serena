@@ -1,4 +1,4 @@
-import SerenaRef
+import SerenaRender
 
 // MARK: - Glyph & Image Atlas Management
 
@@ -6,7 +6,7 @@ extension MetalResourcePool {
   var glyphPageCount: Int { glyphTextures.count }
   var imageCount: Int { imageTextures.count }
 
-  func uploadGlyphPage(_ page: GlyphPage) throws(MetalError) {
+  func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard page.width > 0 && page.height > 0 && page.width <= maxDim && page.height <= maxDim else {
       glyphTextures.append(dummyGlyphTexture)
@@ -26,7 +26,7 @@ extension MetalResourcePool {
     glyphTextures.append(tex)
   }
 
-  func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(MetalError) {
+  func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(SerenaGPUError) {
     guard index >= 0 && index < glyphTextures.count else { return }
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard page.width > 0 && page.height > 0 && page.width <= maxDim && page.height <= maxDim else {
@@ -63,7 +63,7 @@ extension MetalResourcePool {
     }
   }
 
-  func uploadImage(_ image: RGBA8Framebuffer) throws(MetalError) {
+  func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard image.width > 0 && image.height > 0 && image.width <= maxDim && image.height <= maxDim
     else {
@@ -84,7 +84,7 @@ extension MetalResourcePool {
     imageTextures.append(tex)
   }
 
-  func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(MetalError) {
+  func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     guard index >= 0 && index < imageTextures.count else { return }
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard image.width > 0 && image.height > 0 && image.width <= maxDim && image.height <= maxDim
@@ -136,20 +136,20 @@ extension MetalResourcePool {
     return imageTextures[pageIndex]
   }
 
-  private static func validateGlyphPage(_ page: GlyphPage) throws(MetalError) {
+  private static func validateGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
     let (expected, overflow) = page.width.multipliedReportingOverflow(by: page.height)
     guard !overflow && page.bytes.count >= expected else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "GlyphPage buffer too small: got \(page.bytes.count), need \(page.width)x\(page.height)"
       )
     }
   }
 
-  private static func validateImage(_ image: RGBA8Framebuffer) throws(MetalError) {
+  private static func validateImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     let (pixels, pOv) = image.width.multipliedReportingOverflow(by: image.height)
     let (expected, bOv) = pixels.multipliedReportingOverflow(by: 4)
     guard !pOv && !bOv && image.bytes.count >= expected else {
-      throw .resourceCreationFailed(
+      throw .deviceError(
         "Image buffer too small: got \(image.bytes.count), need \(image.width)x\(image.height)"
       )
     }
@@ -165,7 +165,7 @@ extension MetalResourcePool {
 
   /// Packs a `WindfoilOutlineStore` into a 1024-wide `RGBA32Uint` texture matching
   /// `WebGPUResourcePool.uploadOutlineStore(_:)` bit-for-bit.
-  func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(MetalError) {
+  func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
     guard let store, !store.records.isEmpty else {
       outlineTexture = nil
       return
@@ -196,7 +196,7 @@ extension MetalResourcePool {
   }
 
   /// Uploads raw `UInt32` packed Windfoil words (4 `UInt32` = 1 `RGBA32Uint` texel, 1024 wide).
-  func uploadPackedOutlineWords(_ words: [UInt32]) throws(MetalError) {
+  func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError) {
     guard !words.isEmpty else {
       outlineTexture = nil
       return
@@ -215,7 +215,7 @@ extension MetalResourcePool {
     try uploadPackedOutlineSIMD4(texels)
   }
 
-  func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(MetalError) {
+  func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(SerenaGPUError) {
     guard !texels.isEmpty else {
       outlineTexture = nil
       return
@@ -244,7 +244,7 @@ extension MetalResourcePool {
     targetID: UInt64,
     width: Int,
     height: Int
-  ) throws(MetalError) -> (texture: MetalOwnedTexture, isFresh: Bool) {
+  ) throws(SerenaGPUError) -> (texture: MetalOwnedTexture, isFresh: Bool) {
     if let cached = layerTargetCache[targetID],
       cached.width >= width && cached.height >= height
     {
@@ -264,7 +264,8 @@ extension MetalResourcePool {
     return (tex, true)
   }
 
-  func makeScratchLinearTarget(width: Int, height: Int) throws(MetalError) -> MetalOwnedTexture {
+  func makeScratchLinearTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture
+  {
     try MetalOwnedTexture(
       context: context,
       width: max(width, 1),

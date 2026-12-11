@@ -1,5 +1,4 @@
 import SerenaCore
-public import SerenaRef
 public import SerenaRender
 
 /// Positioned color-glyph quad and decoded RGBA8 bitmap emitted inline during text emission.
@@ -18,7 +17,7 @@ public struct ColorGlyphQuadPlacement: Sendable {
   }
 }
 
-/// `GPUInstance` emission, Windfoil outline compilation, and `SerenaRefBackend` resource binding.
+/// `GPUInstance` emission and Windfoil outline compilation.
 extension TextSystem {
   /// Emits 128-byte `GPUInstance` glyph quads and underline/strikethrough rects for `layout`.
   ///
@@ -73,7 +72,7 @@ extension TextSystem {
   }
 
   /// Emits monochrome glyph/decoration instances and collects all inline `ColorGlyphQuadPlacement`s
-  /// separately for direct `SerenaRef` inspection and staging.
+  /// separately for direct CPU/GPU inspection and staging.
   public mutating func emitInstancesWithColorGlyphs(
     for layout: TextLayout,
     style: TextStyle = TextStyle(),
@@ -347,13 +346,7 @@ extension TextSystem {
     return defaultFace
   }
 
-  /// Installs current R8 glyph pages and Windfoil outline store onto a `SerenaRefBackend`.
-  public func installResources(into backend: inout SerenaRefBackend) {
-    backend.glyphPages = atlas.glyphPages()
-    backend.outlineStore = outlineStore
-  }
-
-  /// Creates a `@Sendable` `SerenaRefBackend.outlineEvaluator` backed by `packedOutlineStore`
+  /// Creates a `@Sendable` outline evaluator backed by `packedOutlineStore`
   /// for verifying `.packedTexelOffset` instances matching `ShadersWGSL.outlineWGSL`.
   public func makePackedOutlineEvaluator() -> (@Sendable (GPUInstance, SIMD2<Float>) -> Float) {
     let storeSnapshot = packedOutlineStore

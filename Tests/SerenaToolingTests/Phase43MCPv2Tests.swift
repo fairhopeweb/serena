@@ -1,7 +1,7 @@
 import Observation
 import SerenaCore
 import SerenaInspector
-import SerenaRef
+import SerenaRender
 import SerenaRuntime
 import SerenaUI
 import Synchronization
