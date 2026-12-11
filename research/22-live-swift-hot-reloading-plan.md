@@ -1,6 +1,6 @@
-# 20 — State-Preserving Live Swift Hot Reloading Plan (`serena dev --hot`)
+# 22 — State-Preserving Live Swift Hot Reloading Plan (`serena dev --hot`)
 
-**Status:** Research & Roadmap  
+**Status:** Research & Roadmap (`0.2.0` — After Doc 20 Cleanup & Doc 21 `0.1.0` Public Launch)  
 **Baseline Audited:** Serena (`Sources/SerenaTooling/HotReloadHost.swift`, `DevRunner.swift`, `DevRunner+Loop.swift`, `Sources/SerenaUI/State.swift`, `AppHost.swift`, `DesktopWindowLoop.swift`, `Package.swift`)  
 **Goal:** Deliver true sub-second, state-preserving live Swift hot reloading in `serena dev --hot` on macOS and Linux (with a clear Windows `LoadLibraryW` path), turning Serena's existing `DynamicViewReloader` and `StructuralPath`-keyed `ViewStateStore` into a first-class interactive and coding-agent superpower.
 
