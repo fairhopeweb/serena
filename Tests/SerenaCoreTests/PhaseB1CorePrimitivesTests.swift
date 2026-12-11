@@ -193,7 +193,7 @@ struct PhaseB1CorePrimitivesTests {
 
   @Test("CoreBoundedFileIO reads regular files, detects missing/oversized, and rejects directories")
   func boundedFileIOChecks() throws {
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("serena-core-b1-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
