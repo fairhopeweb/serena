@@ -8,6 +8,9 @@ name: Windows CI (Manual)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -19,16 +22,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-
-      - name: Disable Windows Defender real-time scan for CI workspace
-        shell: pwsh
-        run: |
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $true
-            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
-          } catch {
-            Write-Host "Defender exclusion skipped: $_"
-          }
 
       - name: Visual Studio developer environment
         uses: compnerd/gha-setup-vsdevenv@v7
@@ -113,16 +106,6 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Disable Windows Defender real-time scan for CI workspace
-        shell: pwsh
-        run: |
-          try {
-            Set-MpPreference -DisableRealtimeMonitoring $true
-            Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, "$env:LOCALAPPDATA\Programs\Swift", $env:TEMP
-          } catch {
-            Write-Host "Defender exclusion skipped: $_"
-          }
-
       - name: Visual Studio developer environment
         uses: compnerd/gha-setup-vsdevenv@v7
 
@@ -157,7 +140,7 @@ jobs:
 
       # Swift 6.4.3 on Windows has a `swift-frontend.exe` hang specifically inside
       # `SerenaRuntimeTests` (observed under both `swiftbuild` and native `llbuild`), which blocks
-      # monolithic `swift test` from completing on CI. Compile all other 14 non-Metal Swift Testing
+      # monolithic `swift test` from completing on CI. Compile the selected Swift Testing
       # targets via native `llbuild` to enforce Windows strict-memory-safety and warnings-as-errors
       # parity across `Tests/`, while `windows` runs live Windows binaries (`serena-cli`,
       # `serena-studio`, `serena-bench`, and `portable-win`).

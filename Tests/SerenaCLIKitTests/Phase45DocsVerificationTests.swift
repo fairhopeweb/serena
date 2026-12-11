@@ -138,23 +138,10 @@ struct Phase45DocsVerificationTests {
     for rel in [".github/workflows/ci.yml", ".github/workflows/docs.yml"] {
       let text = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(root, rel))
       #expect(!text.contains("\t"), "Tab found in \(rel)")
+      #expect(!text.lowercased().contains("python"), "Unexpected Python dependency in \(rel)")
       let issues = Self.workflowRunBlockIssues(text)
       #expect(issues.isEmpty, "Workflow run: issues in \(rel): \(issues)")
     }
-
-    let ciWorkflow = try POSIXFileIO.readUTF8(
-      at: PackageFileSystem.joinPath(root, ".github/workflows/ci.yml")
-    )
-    #expect(!ciWorkflow.lowercased().contains("python"))
-
-    let docsWorkflow = try POSIXFileIO.readUTF8(
-      at: PackageFileSystem.joinPath(root, ".github/workflows/docs.yml")
-    )
-    #expect(!docsWorkflow.lowercased().contains("python"))
-    #expect(docsWorkflow.contains("Phase45DocsVerificationTests"))
-    #expect(docsWorkflow.contains("scripts/build-docs.sh"))
-    #expect(docsWorkflow.contains("vercel@41"))
-    #expect(docsWorkflow.contains("vercel deploy --prebuilt"))
 
     let buildScript = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(root, "scripts/build-docs.sh")
@@ -180,6 +167,35 @@ struct Phase45DocsVerificationTests {
               run: echo ${{ inputs.tag }}
       """
     #expect(Self.workflowRunBlockIssues(brokenYAML).count == 3)
+  }
+
+  @Test("Docs transport only the prebuilt tarball and deploy only with explicit opt-in")
+  func docsArtifactAndProductionGate() throws {
+    let path = PackageFileSystem.joinPath(Self.repoRootDirectory(), ".github/workflows/docs.yml")
+    let workflow = try POSIXFileIO.readUTF8(at: path)
+    #expect(!workflow.contains("include-hidden-files"))
+    #expect(!workflow.contains("exit 0"))
+    let gate = """
+          if: >-
+            vars.DOCS_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+            (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          runs-on:
+      """
+    var rest = workflow[...]
+    for token in [
+      "Phase45DocsVerificationTests", "scripts/build-docs.sh",
+      "tar -cf serena-docs-site.tar .vercel/output\n", "tar -xf serena-docs-site.tar -C",
+      "diff -r .vercel/output", "actions/upload-artifact", "name: serena-docs-site\n",
+      "path: serena-docs-site.tar\n", "if-no-files-found: error",
+      "deploy-vercel:", "needs: build-and-verify", gate,
+      "actions/download-artifact", "name: serena-docs-site\n", "tar -xf serena-docs-site.tar\n",
+      "test -f .vercel/output/config.json", "test -f .vercel/output/static/docs/index.html",
+      "${VERCEL_TOKEN:?", "${VERCEL_ORG_ID:?", "${VERCEL_PROJECT_ID:?",
+      "vercel@41", "vercel deploy --prebuilt --prod",
+    ] {
+      let range = try #require(rest.firstRange(of: token), "Missing or misplaced: \(token)")
+      rest = rest[range.upperBound...]
+    }
   }
 
   @Test("All 16 DocC catalog files exist, resolve <doc:...> links, and are curated in Serena.md")
@@ -293,7 +309,8 @@ struct Phase45DocsVerificationTests {
     let readme = try load("README.md")
     let examples = try load("Examples/Package.swift")
     for suffix in [
-      "showcase", "agent-workspace", "studio", "mail", "settings", "launcher", "voice-hud",
+      "press", "trail", "beat", "showcase", "agent-workspace", "studio", "mail", "settings",
+      "launcher", "voice-hud",
     ] {
       let product = "serena-\(suffix)"
       #expect(examples.contains("\"\(product)\""))

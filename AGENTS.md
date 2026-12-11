@@ -51,7 +51,7 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
     fallback when no hardware adapter is available; set `SERENA_REQUIRE_GPU=1` to make them
     require a real GPU and fail without one (CI sets it on Lavapipe).
   - `swift build --package-path Examples` and `swift test --package-path Examples` verify the
-    seven apps and app-facing contracts without access to package-only declarations.
+    desktop apps and app-facing contracts without access to package-only declarations.
   - `swift test --package-path Macros` verifies the independently resolved macro package.
   - `bash scripts/build-docs.sh --strict` checks the public DocC catalog.
   - `swift run -c release serena-bench --samples 3 --check-alloc` checks steady frames.

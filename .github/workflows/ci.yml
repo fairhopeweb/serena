@@ -9,6 +9,9 @@ on:
     branches: [main, dev]
   pull_request:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -74,7 +77,7 @@ jobs:
           swift build -debug-info-format none --scratch-path /tmp/serena-notraits --disable-default-traits --target SerenaUI
           rm -rf /tmp/serena-notraits
 
-      - name: Build the seven desktop examples as external consumers
+      - name: Build and test the desktop examples as external consumers
         run: |
           swift build --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
           swift test --package-path Examples --scratch-path /tmp/serena-examples -debug-info-format none
