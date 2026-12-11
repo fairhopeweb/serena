@@ -20,6 +20,37 @@ import Testing
 
 @Suite("Phase 47 — SingleInstanceHandoff Review Blocker Regressions (B3–B5)", .serialized)
 struct Phase47HandoffRegressionsTests {
+  #if canImport(Darwin) || os(Linux) || os(Windows)
+    @Test("SingleInstanceHandoff preserves a batch larger than the pipe and read buffers")
+    func largeBatchRoundTrip() throws {
+      #if os(Windows)
+        let dir: String? = nil
+      #else
+        let dir = try Self.makeTempDir(tag: "large")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+      #endif
+      let id = "com.serena.p47.large.\(UInt64.random(in: 100_000...999_999))"
+      let received = Mutex<[String]>([])
+      let started = SingleInstanceHandoff.startServer(
+        identifier: id, directory: dir, allowedSchemes: ["myapp"],
+        onURLs: { urls in received.withLock { $0.append(contentsOf: urls) } }, wake: {}
+      )
+      let server = try #require(started)
+
+      // A single write exceeds the Windows pipe's 8 KiB quota and spans many 4 KiB reads.
+      let urls = (0..<24).map { index in
+        "myapp://large/\(index)/" + String(repeating: "x", count: 3_000 + index)
+      }
+      let forwarded = SingleInstanceHandoff.tryForwardURLs(
+        urls, identifier: id, directory: dir, allowedSchemes: ["myapp"], timeoutMilliseconds: 2_000
+      )
+      // The acknowledgement precedes callback delivery. Join the worker before inspecting it.
+      server.stop()
+      #expect(forwarded)
+      #expect(received.withLock { $0 } == urls)
+    }
+  #endif
+
   #if canImport(Darwin) || os(Linux)
     private static func makeTempDir(tag: String) throws -> String {
       let suffix = UInt64.random(in: 100_000...999_999)

@@ -3,39 +3,33 @@
   private import WinSDK
 
   extension SingleInstanceHandoff {
-    internal static func waitOverlapped(
+    // Keep the original OVERLAPPED and all I/O storage borrowed until completion, even on cancel.
+    fileprivate static func waitOverlapped(
       pipe: HANDLE,
-      ov: inout OVERLAPPED,
+      ov: UnsafeMutablePointer<OVERLAPPED>,
       ioEventBits: UInt,
       stopEventBits: UInt,
-      deadline: ContinuousClock.Instant
+      deadline: ContinuousClock.Instant?
     ) -> DWORD? {
-      let rem = remainingMilliseconds(until: deadline)
-      guard rem > 0 else {
-        _ = unsafe CancelIo(pipe)
-        var unused: DWORD = 0
-        _ = unsafe GetOverlappedResult(pipe, &ov, &unused, true)
-        return nil
-      }
-      var handleBits: [UInt] = stopEventBits != 0 ? [ioEventBits, stopEventBits] : [ioEventBits]
+      let timeout = deadline.map { DWORD(remainingMilliseconds(until: $0)) } ?? INFINITE
+      let handleBits: [UInt] = stopEventBits != 0 ? [ioEventBits, stopEventBits] : [ioEventBits]
       let waitRC = handleBits.withUnsafeBufferPointer { buf -> DWORD in
-        guard let base = buf.baseAddress else { return DWORD(WAIT_FAILED) }
+        guard timeout > 0, let base = buf.baseAddress else { return DWORD(WAIT_FAILED) }
         return unsafe base.withMemoryRebound(to: HANDLE?.self, capacity: buf.count) { ptr in
-          unsafe WaitForMultipleObjects(DWORD(buf.count), ptr, false, DWORD(rem))
+          unsafe WaitForMultipleObjects(DWORD(buf.count), ptr, false, timeout)
         }
       }
+      var transferred: DWORD = 0
       if waitRC == WAIT_OBJECT_0 {
-        var transferred: DWORD = 0
-        guard unsafe GetOverlappedResult(pipe, &ov, &transferred, false) else { return nil }
+        guard unsafe GetOverlappedResult(pipe, ov, &transferred, false) else { return nil }
         return transferred
       }
       _ = unsafe CancelIo(pipe)
-      var unused: DWORD = 0
-      _ = unsafe GetOverlappedResult(pipe, &ov, &unused, true)
+      _ = unsafe GetOverlappedResult(pipe, ov, &transferred, true)
       return nil
     }
 
-    internal static func writeOverlapped(
+    fileprivate static func writeOverlapped(
       pipe: HANDLE,
       bytes: [UInt8],
       ioEventBits: UInt,
@@ -46,32 +40,34 @@
       var offset = 0
       while offset < bytes.count {
         guard remainingMilliseconds(until: deadline) > 0 else { return false }
-        var ov = OVERLAPPED()
+        var ov = unsafe OVERLAPPED()
         unsafe ov.hEvent = ioEvent
         _ = unsafe ResetEvent(ioEvent)
         var written: DWORD = 0
         let count = bytes.count - offset
-        let ok = bytes.withUnsafeBytes { raw -> Bool in
-          guard let base = raw.baseAddress else { return false }
-          return unsafe WriteFile(pipe, base.advanced(by: offset), DWORD(count), &written, &ov)
+        let completed = bytes.withUnsafeBytes { raw -> DWORD? in
+          guard let base = raw.baseAddress else { return nil }
+          return withUnsafeMutablePointer(to: &ov) { operation in
+            withUnsafeMutablePointer(to: &written) { result in
+              if unsafe WriteFile(pipe, base.advanced(by: offset), DWORD(count), result, operation)
+              {
+                return unsafe result.pointee
+              }
+              guard GetLastError() == DWORD(ERROR_IO_PENDING) else { return nil }
+              return unsafe waitOverlapped(
+                pipe: pipe, ov: operation, ioEventBits: ioEventBits,
+                stopEventBits: stopEventBits, deadline: deadline
+              )
+            }
+          }
         }
-        if ok {
-          offset += Int(written)
-          continue
-        }
-        guard GetLastError() == DWORD(ERROR_IO_PENDING) else { return false }
-        guard
-          let completed = waitOverlapped(
-            pipe: pipe, ov: &ov, ioEventBits: ioEventBits,
-            stopEventBits: stopEventBits, deadline: deadline
-          ), completed > 0
-        else { return false }
+        guard let completed, completed > 0 else { return false }
         offset += Int(completed)
       }
       return true
     }
 
-    internal static func readOverlappedChunk(
+    fileprivate static func readOverlappedChunk(
       pipe: HANDLE,
       buffer: inout [UInt8],
       maxCount: Int,
@@ -80,31 +76,33 @@
       deadline: ContinuousClock.Instant
     ) -> (count: Int, eof: Bool, ok: Bool) {
       guard let ioEvent = unsafe HANDLE(bitPattern: ioEventBits) else { return (0, false, false) }
-      var ov = OVERLAPPED()
+      var ov = unsafe OVERLAPPED()
       unsafe ov.hEvent = ioEvent
       _ = unsafe ResetEvent(ioEvent)
       var readCount: DWORD = 0
-      let immediate = buffer.withUnsafeMutableBytes { raw -> Bool in
-        guard let base = raw.baseAddress else { return false }
-        return unsafe ReadFile(pipe, base, DWORD(maxCount), &readCount, &ov)
+      return buffer.withUnsafeMutableBytes { raw in
+        guard let base = raw.baseAddress else { return (0, false, false) }
+        return withUnsafeMutablePointer(to: &ov) { operation in
+          withUnsafeMutablePointer(to: &readCount) { result in
+            if unsafe ReadFile(pipe, base, DWORD(maxCount), result, operation) {
+              let count = unsafe result.pointee
+              return (Int(count), count == 0, true)
+            }
+            let err = GetLastError()
+            if err == DWORD(ERROR_BROKEN_PIPE) { return (0, true, true) }
+            guard err == DWORD(ERROR_IO_PENDING) else { return (0, false, false) }
+            guard
+              let completed = unsafe waitOverlapped(
+                pipe: pipe, ov: operation, ioEventBits: ioEventBits,
+                stopEventBits: stopEventBits, deadline: deadline
+              )
+            else {
+              return (0, GetLastError() == DWORD(ERROR_BROKEN_PIPE), false)
+            }
+            return (Int(completed), completed == 0, true)
+          }
+        }
       }
-      if immediate {
-        return (Int(readCount), readCount == 0, true)
-      }
-      let err = GetLastError()
-      if err == DWORD(ERROR_BROKEN_PIPE) {
-        return (0, true, true)
-      }
-      guard err == DWORD(ERROR_IO_PENDING) else { return (0, false, false) }
-      guard
-        let completed = waitOverlapped(
-          pipe: pipe, ov: &ov, ioEventBits: ioEventBits,
-          stopEventBits: stopEventBits, deadline: deadline
-        )
-      else {
-        return (0, GetLastError() == DWORD(ERROR_BROKEN_PIPE), false)
-      }
-      return (Int(completed), completed == 0, true)
     }
 
     internal static func tryForwardWindows(
@@ -124,7 +122,7 @@
       var framed = payload
       framed.append(0x0A)
       guard
-        writeOverlapped(
+        unsafe writeOverlapped(
           pipe: pipe, bytes: framed, ioEventBits: ioEventBits,
           stopEventBits: 0, deadline: deadline
         )
@@ -132,7 +130,7 @@
       var ack: [UInt8] = []
       var scratch = [UInt8](repeating: 0, count: 16)
       while ack.count < 3 {
-        let step = readOverlappedChunk(
+        let step = unsafe readOverlappedChunk(
           pipe: pipe, buffer: &scratch, maxCount: 16 - ack.count,
           ioEventBits: ioEventBits, stopEventBits: 0, deadline: deadline
         )
@@ -153,7 +151,7 @@
         let handle = wide.withUnsafeBufferPointer { buf in
           unsafe CreateFileW(
             buf.baseAddress,
-            DWORD(GENERIC_READ | GENERIC_WRITE),
+            DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE),
             0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_OVERLAPPED), nil
           )
         }
@@ -370,8 +368,11 @@
       while !control.withLock({ $0.stopped }) {
         let pipeBits = takeNextPipeBits()
         guard pipeBits != 0, let activePipe = unsafe HANDLE(bitPattern: pipeBits) else { break }
-        if waitForClient(pipe: activePipe, ioEventBits: ioEventBits, stopEventBits: stopEventBits) {
-          handleClient(pipe: activePipe, ioEventBits: ioEventBits, stopEventBits: stopEventBits)
+        if unsafe waitForClient(
+          pipe: activePipe, ioEventBits: ioEventBits, stopEventBits: stopEventBits)
+        {
+          unsafe handleClient(
+            pipe: activePipe, ioEventBits: ioEventBits, stopEventBits: stopEventBits)
           _ = unsafe DisconnectNamedPipe(activePipe)
         }
         _ = unsafe CloseHandle(activePipe)
@@ -392,28 +393,19 @@
 
     private func waitForClient(pipe: HANDLE, ioEventBits: UInt, stopEventBits: UInt) -> Bool {
       guard let ioEvent = unsafe HANDLE(bitPattern: ioEventBits) else { return false }
-      var ov = OVERLAPPED()
+      var ov = unsafe OVERLAPPED()
       unsafe ov.hEvent = ioEvent
       _ = unsafe ResetEvent(ioEvent)
-      if unsafe ConnectNamedPipe(pipe, &ov) { return true }
-      let err = GetLastError()
-      if err == DWORD(ERROR_PIPE_CONNECTED) { return true }
-      guard err == DWORD(ERROR_IO_PENDING) else { return false }
-      var handleBits: [UInt] = [ioEventBits, stopEventBits]
-      let waitRC = handleBits.withUnsafeBufferPointer { buf -> DWORD in
-        guard let base = buf.baseAddress else { return DWORD(WAIT_FAILED) }
-        return unsafe base.withMemoryRebound(to: HANDLE?.self, capacity: buf.count) { ptr in
-          unsafe WaitForMultipleObjects(DWORD(buf.count), ptr, false, INFINITE)
-        }
+      return withUnsafeMutablePointer(to: &ov) { operation in
+        if unsafe ConnectNamedPipe(pipe, operation) { return true }
+        let err = GetLastError()
+        if err == DWORD(ERROR_PIPE_CONNECTED) { return true }
+        guard err == DWORD(ERROR_IO_PENDING) else { return false }
+        return unsafe SingleInstanceHandoff.waitOverlapped(
+          pipe: pipe, ov: operation, ioEventBits: ioEventBits,
+          stopEventBits: stopEventBits, deadline: nil
+        ) != nil
       }
-      if waitRC == WAIT_OBJECT_0 {
-        var transferred: DWORD = 0
-        return unsafe GetOverlappedResult(pipe, &ov, &transferred, false)
-      }
-      _ = unsafe CancelIo(pipe)
-      var unused: DWORD = 0
-      _ = unsafe GetOverlappedResult(pipe, &ov, &unused, true)
-      return false
     }
 
     private func handleClient(pipe: HANDLE, ioEventBits: UInt, stopEventBits: UInt) {
@@ -424,7 +416,7 @@
       while collected.count < SingleInstanceHandoff.maxPayloadBytes {
         if control.withLock({ $0.stopped }) { return }
         let limit = min(scratch.count, SingleInstanceHandoff.maxPayloadBytes - collected.count)
-        let step = SingleInstanceHandoff.readOverlappedChunk(
+        let step = unsafe SingleInstanceHandoff.readOverlappedChunk(
           pipe: pipe, buffer: &scratch, maxCount: limit,
           ioEventBits: ioEventBits, stopEventBits: stopEventBits, deadline: deadline
         )
@@ -448,7 +440,7 @@
       let urls = SingleInstanceHandoff.parseForwardedPayload(
         collected, allowedSchemes: allowedSchemes, allowHTTP: allowHTTP
       )
-      _ = SingleInstanceHandoff.writeOverlapped(
+      _ = unsafe SingleInstanceHandoff.writeOverlapped(
         pipe: pipe, bytes: [0x4F, 0x4B, 0x0A],
         ioEventBits: ioEventBits, stopEventBits: stopEventBits, deadline: deadline
       )
