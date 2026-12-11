@@ -11,9 +11,10 @@ public import SerenaText
 /// annotate `@AppActor`-isolated APIs under `InternalImportsByDefault` across debug and WMO builds.
 public typealias UIActor = AppActor
 
-/// `@AppActor`-isolated reactive UI host connecting Serena's Swifty View DSL, SE-0506 per-subtree
-/// `Observation` invalidation, `AppSession` layout/text commits, `@RenderActor RenderPipeline`,
-/// `FocusStateMachine`, `SerenaEdit.TextEdit`, and `SemanticTree` inspection.
+/// `@AppActor`-isolated reactive UI host orchestrating Serena's Swifty View DSL, SE-0506
+/// per-subtree `Observation` invalidation, `AppSession` layout/text commits, `@RenderActor`
+/// presentation, and cohesive owned collaborators (`CommitTableIndex`, `LifecycleCoordinator`,
+/// `GeometryPreferenceStore`, `TextSelectionCoordinator`, `PointerArena`, `NativeSurfaceHostState`).
 @AppActor
 public final class SerenaAppHost<Root: View> {
   public var root: Root {
@@ -21,26 +22,21 @@ public final class SerenaAppHost<Root: View> {
       invalidateAllSubtrees()
     }
   }
-  public let session: AppSession
+  package let session: AppSession
   public let clock: VirtualClock
   public internal(set) var environment: EnvironmentValues
   public internal(set) var scale: Float
   public var isTransparent: Bool = false
   public internal(set) var semanticTree: SemanticTree {
-    get {
-      if semanticTreeNeedsRebuild {
-        materializeSemanticTree()
-      }
-      return storedSemanticTree
-    }
+    get { tables.semanticTree(session: session, subtreeCache: subtreeCache) }
     set {
-      storedSemanticTree = newValue
-      semanticTreeNeedsRebuild = false
+      tables.storedSemanticTree = newValue
+      tables.semanticTreeNeedsRebuild = false
     }
   }
   public internal(set) var isCloseRequested: Bool = false
   /// Commit classification (`full`, `delta`, or `remount`) of the most recent scene commit.
-  public internal(set) var lastCommitKind: CommitKind = .full
+  package internal(set) var lastCommitKind: CommitKind = .full
   /// Whether render-side visual state (such as a `ScrollView` scroll offset) awaits presentation.
   public internal(set) var needsPresent: Bool = false
   /// Optional OS or test clipboard wired to `TextField` copy/cut/paste keyboard shortcuts.
@@ -54,79 +50,32 @@ public final class SerenaAppHost<Root: View> {
   /// Outcome of the most recently dispatched incoming deep link on this host.
   public internal(set) var lastOpenURLResult: OpenURLAction.Result?
 
+  // MARK: - Owned @AppActor Collaborators
+
   internal let subtreeCache = SubtreeCacheStore()
-  internal var storedSemanticTree: SemanticTree
-  internal var semanticTreeNeedsRebuild: Bool = false
-  internal var pendingSemanticSnapshot: PendingSemanticSnapshot?
-  internal var cachedLiveNodeIDs: Set<NodeID> = []
-  internal var previousTableTokens: [UInt64] = []
-  internal var previousTableTokenSet: Set<UInt64> = []
-  internal var previousDirectLiveNodeIDs: [NodeID] = []
-  internal var previousDirectKeys: [String] = []
-  internal var previousTablesByToken: [UInt64: PreviousSubtreeTableSummary] = [:]
-  internal var offscreenFocus: OffscreenFocusRecord?
-  internal var hasDuplicateTableKeys: Bool = false
-  internal var hasDuplicateLiveNodeIDs: Bool = false
-  internal var actionsByNodeID: [NodeID: ActionRecord] = [:]
-  internal var keyToNodeID: [String: NodeID] = [:]
-  internal var focusRegistrationsByNodeID: [NodeID: [FocusBindingRegistration]] = [:]
-  internal var orderedFocusRegistrations:
-    [(nodeID: NodeID, registration: FocusBindingRegistration)] = []
-  internal var previousFocusStoresByID: [ObjectIdentifier: any AnyFocusBindingStore] = [:]
-  internal var lifecycleByNodeID: [NodeID: NodeLifecycleSpec] = [:]
-  internal var orderedLifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)] = []
-  internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
-  internal let lifecycleTaskStore = LifecycleTaskStore()
+  internal let tables = CommitTableIndex()
+  internal let lifecycle = LifecycleCoordinator()
+  internal let geometry = GeometryPreferenceStore()
+  internal let textSelection = TextSelectionCoordinator()
+  internal let pointerArena = PointerArena()
+  internal let nativeSurfaceState = NativeSurfaceHostState()
+  internal let motionState = MotionHostState()
   internal let systemFontTaskStore = SystemFontTaskStore()
   internal let defaultFontResolutionPolicy: FontResolutionPolicy
-  internal var geometryReaderReportsByNodeID: [NodeID: GeometryReaderReport] = [:]
-  internal var geometryReaderRetriesByNodeID: [NodeID: Int] = [:]
-  internal var autoMeasureRetriesByNodeID: [NodeID: Int] = [:]
-  internal var autoMeasureLastOffsetByNodeID: [NodeID: Double] = [:]
-  internal var lastExternalInvalidationEpoch: UInt64 = 0
-  internal var orderedGeometryObservers: [(nodeID: NodeID, observers: [GeometryChangeObserver])] =
-    []
-  internal var geometryChangeValuesByNodeID: [NodeID: [any Sendable]] = [:]
-  internal var preferenceValuesByKey: [PreferenceObserverKey: AnyPreferenceValue] = [:]
+
   internal var activePresentationEscapeHandlers: [PresentationEscapeHandler] = []
   internal var activeOpenURLHandlers: [CollectedOpenURLHandler] = []
   internal var pendingBringToFront: Bool = false
-  internal var tapTrackerByNodeID: [NodeID: (count: Int, lastTimestamp: Double)] = [:]
-  internal var focusState = FocusMachineState()
-  internal var focusSequence = AttemptSequence()
-  internal var dragState: DragMachine.State = .idle
-  internal var dragSequence = AttemptSequence()
-  internal var activePointerCaptureNodeID: NodeID?
-  internal var activeScrollGestureNodeID: NodeID?
-  internal var activeSwipeScrollNodeID: NodeID?
-  internal var activeSwipePointerCandidates: [NodeID] = []
-  internal var activeSwipePointerOwnerID: NodeID?
-  internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
-  internal var textSelectionDragState: TextSelectionDragState = .idle
-  internal var readOnlyTextSelection: ReadOnlyTextSelectionState? = nil
-  internal var pendingInlineLink: PendingInlineLinkClick? = nil
-  internal var lastPointerPosition: SIMD2<Float>? = nil
-  internal var orderedSelectableTextNodeIDs: [NodeID] = []
-  internal var orderedWindowDragRegionNodeIDs: [NodeID] = []
-  internal var inlineLinkActionsBySemanticID: [SemanticNodeID: @AppActor () -> Void] = [:]
-  internal var hiddenLifecycleNodeIDs: Set<NodeID> = []
-  internal var hoveredNodeIDs: Set<NodeID> = []
-  internal var lastHoverHitNodeIDs: [NodeID] = []
-  internal var lastHoverHits: [PickHit] = []
-  internal let gestureHost = GestureHostState()
-  internal var pendingAnimationCompletions: [UInt64: @AppActor () -> Void] = [:]
-  internal var activeKeyframeDrivers: [any KeyframeDriverHandle] = []
   internal var onWakeNeeded: (@Sendable () -> Void)?
   internal var lastTimestamp: Double = 0.0
   internal var pendingBackgroundStorageFlush: Bool = false
-  internal let nativeSurfaceState = NativeSurfaceHostState()
 
   deinit {
-    lifecycleTaskStore.cancelAll()
+    lifecycle.cancelAll()
     systemFontTaskStore.cancelAll()
   }
 
-  public init(
+  package init(
     root: Root,
     session: AppSession,
     viewport: SIMD2<Float> = SIMD2(800, 600),
@@ -158,7 +107,6 @@ public final class SerenaAppHost<Root: View> {
     )
     env.appStorageProvider = appStorageProvider ?? MemoryAppStorageProvider()
     self.environment = env
-    self.storedSemanticTree = SemanticTree(rootID: SemanticNodeID(1))
   }
 
   /// Convenience factory spinning up `AppSession` and `@RenderActor RenderPipeline` for `root`.
@@ -211,37 +159,37 @@ public final class SerenaAppHost<Root: View> {
     )
   }
 
-  /// Underlying `@RenderActor` presentation pipeline.
-  public var pipeline: RenderPipeline { session.pipeline }
-
-  /// Currently focused node ID managed by `FocusStateMachine`, if any.
-  public var focusedNodeID: SemanticNodeID? { focusState.focusedNodeID }
-
-  /// Whether any tracked `@Observable` property or environment change awaits commit.
+  package var pipeline: RenderPipeline { session.pipeline }
+  public var focusedNodeID: SemanticNodeID? { tables.focusState.focusedNodeID }
   public var needsCommit: Bool { subtreeCache.tracker.hasAnyDirty }
 
-  /// Returns `needsPresent` and clears the flag.
+  public func setClipboardText(_ text: String) {
+    clipboard?.write(.plainText(text))
+  }
+
+  public var selectedReadOnlyText: String? {
+    textSelection.selectedReadOnlyText(
+      orderedSelectableNodeIDs: tables.orderedSelectableTextNodeIDs,
+      session: session
+    )
+  }
+
   package func consumeNeedsPresent() -> Bool {
     let pending = needsPresent
     needsPresent = false
     return pending
   }
 
-  /// Total number of `ObservedSubtree` evaluations executed across all commits.
   package var subtreeEvaluationCount: Int { subtreeCache.totalSubtreeEvaluations }
 
-  /// Number of times the `ObservedSubtree` with explicit `id` was evaluated.
   package func evaluationCount(forSubtree id: String) -> Int {
     subtreeCache.evaluationCountByDebugID[id] ?? 0
   }
 
-  /// Forces every cached `ObservedSubtree` to re-evaluate on the next commit.
   public func invalidateAllSubtrees() {
     subtreeCache.invalidateAll()
   }
 
-  /// Updates the active `Theme` and schedules a commit so subtrees reading `\.theme` or
-  /// `\.colorScheme` re-evaluate cleanly.
   public func setTheme(_ theme: Theme) {
     environment.theme = theme
     session.clearColor = isTransparent ? .clear : theme.palette.canvas
@@ -252,28 +200,17 @@ public final class SerenaAppHost<Root: View> {
 // MARK: - Lowering, Commit, & Rendering
 
 extension SerenaAppHost {
-
-  /// Evaluates `root` and lowers it to a `NodeDescriptor` tree without committing to `session`
-  /// or clearing pending `needsCommit` state.
   package func lowerDescriptor() -> NodeDescriptor {
     let pending = subtreeCache.tracker.peekPendingTransactions()
-    var lowered = evaluateAndLowerRoot(
-      commitMode: false,
-      slotTransactions: pending.bySlot
-    ).node
+    var lowered = evaluateAndLowerRoot(commitMode: false, slotTransactions: pending.bySlot).node
     if let tx = AnimationTransaction.current ?? pending.root {
       AnimationTransactionApplier.stamp(
-        tx,
-        reducedMotion: environment.reducedMotion,
-        onto: &lowered
+        tx, reducedMotion: environment.reducedMotion, onto: &lowered
       )
     }
     return lowered.materializeDescriptor(canSkipSubtree: nil)
   }
 
-  /// Synchronously evaluates `root` (reusing clean SE-0506 `ObservedSubtree` caches), computes
-  /// layout and text shaping, updates `SemanticTree` + `FocusStateMachine`, and produces a linear
-  /// `SceneCommit` ready to transfer to `@RenderActor`.
   package func buildSceneCommit(at timestamp: Double? = nil) -> SceneCommit {
     var unusedRoot: LoweredNode?
     return buildSceneCommitInternal(at: timestamp, forPipeline: false, resyncRoot: &unusedRoot)
@@ -285,83 +222,95 @@ extension SerenaAppHost {
     resyncRoot: inout LoweredNode?
   ) -> SceneCommit {
     let resolvedTime = resolveTimestamp(timestamp)
-    resetExternalRetriesIfNeeded()
+    geometry.resetExternalRetriesIfNeeded(
+      externalEpoch: subtreeCache.tracker.externalInvalidationEpoch
+    )
     let scrollFlags = subtreeCache.tracker.consumeScrollDirtyFlags()
     let isScrollRemount = scrollFlags.isScrollOnly && session.commitCount > 0
-    let preCommitFocus = capturePreCommitFocusSnapshot(
-      hadScrollDirty: scrollFlags.hadScrollDirty && session.commitCount > 0
+    let preCommitFocus = tables.capturePreCommitFocusSnapshot(
+      hadScrollDirty: scrollFlags.hadScrollDirty && session.commitCount > 0,
+      session: session, subtreeCache: subtreeCache
     )
-    let loweredFocus = effectiveFocusedNodeID
-    let loweredPressed = activePressedNodeID
+    let loweredFocus = tables.effectiveFocusedNodeID
+    let loweredPressed = pointerArena.activePressedNodeID
     let pendingTx = subtreeCache.tracker.consumePendingTransactions()
     let activeTransaction = AnimationTransaction.current ?? pendingTx.root
     let (loweredRoot, loweredResult) = lowerForCommit(
-      activeTransaction: activeTransaction,
-      slotTransactions: pendingTx.bySlot,
-      at: resolvedTime,
-      protectedStatePath: preCommitFocus?.statePath
+      activeTransaction: activeTransaction, slotTransactions: pendingTx.bySlot,
+      at: resolvedTime, protectedStatePath: preCommitFocus?.statePath
     )
 
-    activeKeyframeDrivers = loweredResult.activeKeyframes
-    let commitTokens = registerCommitCompletions(
-      txBoxes: pendingTx.completions,
-      activeTransaction: activeTransaction,
+    motionState.activeKeyframeDrivers = loweredResult.activeKeyframes
+    let commitTokens = motionState.registerCommitCompletions(
+      txBoxes: pendingTx.completions, activeTransaction: activeTransaction,
       loweredCompletions: loweredResult.animationCompletions
     )
-    let commitExitAnim = resolveCommitExitAnimation(activeTransaction: activeTransaction)
     var matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)] = []
-    let tableSummary = collectCommitTables(from: loweredRoot, matchedEntries: &matchedEntries)
+    let tableSummary = tables.collect(
+      from: loweredRoot, subtreeCache: subtreeCache, lifecycle: lifecycle, geometry: geometry,
+      gestureHost: pointerArena.gestureHost, nativeSurfaceState: nativeSurfaceState,
+      matchedEntries: &matchedEntries
+    )
     let matchedFollowerLinks = buildMatchedGeometryFollowerLinks(from: matchedEntries)
-    let liveNodeIDs = cachedLiveNodeIDs
-    gestureHost.coordinateSpaceNodeIDs = loweredResult.coordinateSpaces
-    let protectedNode = resolveProtectedNodeIDForCommit(
+    let liveNodeIDs = tables.cachedLiveNodeIDs
+    pointerArena.gestureHost.coordinateSpaceNodeIDs = loweredResult.coordinateSpaces
+    let protectedNode = tables.resolveProtectedNodeIDForCommit(
       preCommitFocus: preCommitFocus, liveNodeIDs: liveNodeIDs,
-      protectedPathWasVisited: loweredResult.protectedPathWasVisited
+      protectedPathWasVisited: loweredResult.protectedPathWasVisited, subtreeCache: subtreeCache
     )
     pruneHostStateForCommit(liveNodeIDs: liveNodeIDs, preservingNodeID: protectedNode)
 
     let sessionRef = session
     let materializedRoot = loweredRoot.materializeDescriptor(
-      canSkipSubtree: forPipeline
-        ? { sessionRef.canReuseSubtree(nodeID: $0, token: $1) }
-        : nil
+      canSkipSubtree: forPipeline ? { sessionRef.canReuseSubtree(nodeID: $0, token: $1) } : nil
     )
     let sceneCommit = buildSessionSceneCommit(
       root: materializedRoot, at: resolvedTime, forPipeline: forPipeline,
-      isScrollRemount: isScrollRemount, commitExitAnimation: commitExitAnim,
+      isScrollRemount: isScrollRemount,
+      commitExitAnimation: activeTransaction?.resolvedSpec(
+        reducedMotion: environment.reducedMotion
+      ),
       commitCompletionTokens: commitTokens, matchedGeometryLinks: matchedFollowerLinks
     )
     lastCommitKind = sceneCommit.kind
-    reconcileSemanticAndFocusAfterCommit(
+    tables.reconcileSemanticAndFocusAfterCommit(
       tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed,
       liveNodeIDs: liveNodeIDs, preCommitFocus: preCommitFocus,
-      protectedPathWasVisited: loweredResult.protectedPathWasVisited
+      protectedPathWasVisited: loweredResult.protectedPathWasVisited,
+      session: session, subtreeCache: subtreeCache, textSelection: textSelection
     )
-    reconcileGeometryAfterCommit(liveNodeIDs: liveNodeIDs)
-    reconcileAutoMeasuredListRows(liveNodeIDs: liveNodeIDs)
+    reconcilePostCommitSubsystems(
+      liveNodeIDs: liveNodeIDs, loweredRoot: loweredRoot, loweredResult: loweredResult,
+      matchedEntries: matchedEntries, matchedFollowerLinks: matchedFollowerLinks
+    )
+    if forPipeline { resyncRoot = loweredRoot }
+    return sceneCommit
+  }
+
+  private func reconcilePostCommitSubsystems(
+    liveNodeIDs: Set<NodeID>,
+    loweredRoot: LoweredNode,
+    loweredResult: LoweredRootResult,
+    matchedEntries: [(nodeID: NodeID, spec: MatchedGeometrySpec)],
+    matchedFollowerLinks: [NodeID: MatchedGeometryFollowerLink]
+  ) {
+    geometry.reconcileGeometry(
+      liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
+    )
+    geometry.reconcileAutoMeasuredListRows(
+      liveNodeIDs: liveNodeIDs, session: session, subtreeCache: subtreeCache
+    )
     reconcileMatchedGeometryAfterCommit(
       entries: matchedEntries, resolvedSameCommitLinks: matchedFollowerLinks
     )
     reconcileLifecycleAndBackgroundStorage(liveNodeIDs: liveNodeIDs)
-    reconcilePreferenceChangesAfterCommit(from: loweredResult)
+    geometry.reconcilePreferences(from: loweredResult)
     reconcilePresentationsAfterCommit(from: loweredResult)
     reconcileOpenURLHandlersAfterCommit(from: loweredResult)
     reconcileNativeSurfacesAfterCommit(
       rootNode: loweredRoot, overlays: loweredResult.presentationOverlays
     )
     schedulePendingSystemFontLoads()
-    if forPipeline {
-      resyncRoot = loweredRoot
-    }
-    return sceneCommit
-  }
-
-  private func resetExternalRetriesIfNeeded() {
-    let externalEpoch = subtreeCache.tracker.externalInvalidationEpoch
-    guard externalEpoch != lastExternalInvalidationEpoch else { return }
-    geometryReaderRetriesByNodeID.removeAll(keepingCapacity: true)
-    autoMeasureRetriesByNodeID.removeAll(keepingCapacity: true)
-    lastExternalInvalidationEpoch = externalEpoch
   }
 
   private func pruneHostStateForCommit(
@@ -377,16 +326,28 @@ extension SerenaAppHost {
       subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
     }
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
-    pruneStaleHostInteractionState(keeping: liveNodeIDs)
-    pruneReadOnlySelection(keeping: liveNodeIDs)
-    gestureHost.prune(keeping: liveNodeIDs, actions: actionsByNodeID)
-    if !tapTrackerByNodeID.isEmpty {
-      tapTrackerByNodeID = tapTrackerByNodeID.filter { id, _ in
-        liveNodeIDs.contains(id)
-          && actionsByNodeID[id]?.multiTap != nil
-          && actionsByNodeID[id]?.disabled != true
+    pointerArena.prune(keeping: liveNodeIDs, actions: tables.actionsByNodeID)
+    subtreeCache.scrollHost.lastVirtualSyncTargetByNodeID =
+      subtreeCache.scrollHost.lastVirtualSyncTargetByNodeID.filter { nodeID, target in
+        guard liveNodeIDs.contains(nodeID),
+          let record = tables.actionsByNodeID[nodeID],
+          record.onVirtualScroll != nil
+        else { return false }
+        return abs(record.virtualScrollBaseOffset - target) <= 1.0
       }
+    if case .active(let fieldNodeID, _, _, _) = textSelection.editableDragState,
+      !liveNodeIDs.contains(fieldNodeID)
+        || tables.actionsByNodeID[fieldNodeID]?.textEditBinding == nil
+        || tables.actionsByNodeID[fieldNodeID]?.disabled == true
+    {
+      textSelection.editableDragState = .idle
     }
+    textSelection.pruneReadOnlySelection(
+      keeping: liveNodeIDs,
+      orderedSelectableNodeIDs: tables.orderedSelectableTextNodeIDs,
+      accentColor: environment.theme.palette.accent,
+      session: session
+    )
   }
 
   private func buildSessionSceneCommit(
@@ -402,14 +363,9 @@ extension SerenaAppHost {
     if forPipeline {
       let cache = subtreeCache
       return session.buildCommitForPipeline(
-        root: root,
-        viewport: environment.viewportSize,
-        scale: scale,
-        at: timestamp,
-        clearColor: effectiveClearColor,
-        commitExitAnimation: commitExitAnimation,
-        commitCompletionTokens: commitCompletionTokens,
-        matchedGeometryLinks: matchedGeometryLinks,
+        root: root, viewport: environment.viewportSize, scale: scale, at: timestamp,
+        clearColor: effectiveClearColor, commitExitAnimation: commitExitAnimation,
+        commitCompletionTokens: commitCompletionTokens, matchedGeometryLinks: matchedGeometryLinks,
         isScrollRemount: isScrollRemount,
         expandSkippedSubtree: { _, token in
           cache.tablesByToken[token]?.rootNode.materializeDescriptor(canSkipSubtree: nil)
@@ -417,19 +373,13 @@ extension SerenaAppHost {
       )
     }
     return session.buildCommit(
-      root: root,
-      viewport: environment.viewportSize,
-      scale: scale,
-      at: timestamp,
-      clearColor: effectiveClearColor,
-      commitExitAnimation: commitExitAnimation,
-      commitCompletionTokens: commitCompletionTokens,
-      matchedGeometryLinks: matchedGeometryLinks,
+      root: root, viewport: environment.viewportSize, scale: scale, at: timestamp,
+      clearColor: effectiveClearColor, commitExitAnimation: commitExitAnimation,
+      commitCompletionTokens: commitCompletionTokens, matchedGeometryLinks: matchedGeometryLinks,
       isScrollRemount: isScrollRemount
     )
   }
 
-  /// Evaluates `root`, builds a linear `SceneCommit`, and applies it on `@RenderActor`.
   @discardableResult
   public func commit(at timestamp: Double? = nil) async -> UInt64 {
     let resolvedTime = resolveTimestamp(timestamp)
@@ -442,12 +392,11 @@ extension SerenaAppHost {
       session.markPipelineCommitApplied(commitID)
       await applyPendingProgrammaticScrollPositions()
       await finalizeNativeSurfacesAfterCommit(at: resolvedTime)
-      if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
+      if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
       return commitID
     }
     let fullRoot =
-      loweredRoot?.materializeDescriptor(canSkipSubtree: nil)
-      ?? NodeDescriptor(id: NodeID(1))
+      loweredRoot?.materializeDescriptor(canSkipSubtree: nil) ?? NodeDescriptor(id: NodeID(1))
     let fullCommit = session.buildFullResyncCommit(root: fullRoot)
     let fullID = fullCommit.commitID
     lastCommitKind = fullCommit.kind
@@ -455,11 +404,10 @@ extension SerenaAppHost {
     session.markPipelineCommitApplied(fullID)
     await applyPendingProgrammaticScrollPositions()
     await finalizeNativeSurfacesAfterCommit(at: resolvedTime)
-    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
+    if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
     return fullID
   }
 
-  /// Evaluates `root`, commits the scene linearly to `@RenderActor`, and renders one frame.
   @discardableResult
   public func commitAndRender(
     at timestamp: Double? = nil,
@@ -470,16 +418,12 @@ extension SerenaAppHost {
     _ = await commit(at: resolvedTime)
     needsPresent = false
     let stats = try await session.pipeline.renderFrame(
-      at: resolvedTime,
-      recordTrace: recordTrace,
-      readback: readback
+      at: resolvedTime, recordTrace: recordTrace, readback: readback
     )
-    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
+    if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
     return stats
   }
 
-  /// Steps presentation animations, springs, and scroll physics on `@RenderActor` without running
-  /// a new `@AppActor` view commit.
   @discardableResult
   public func renderFrame(
     at timestamp: Double,
@@ -490,19 +434,13 @@ extension SerenaAppHost {
     await stepActiveKeyframesIfNeeded(at: resolvedTime)
     needsPresent = false
     let stats = try await session.pipeline.renderFrame(
-      at: resolvedTime,
-      recordTrace: recordTrace,
-      readback: readback
+      at: resolvedTime, recordTrace: recordTrace, readback: readback
     )
     await refreshNativeSurfaceScrollPlacementsIfNeeded()
-    if !pendingAnimationCompletions.isEmpty { await drainMotionCompletions() }
+    if !motionState.pendingCompletions.isEmpty { await drainMotionCompletions() }
     return stats
   }
-}
 
-// MARK: - Internal Commit Helpers
-
-extension SerenaAppHost {
   internal func resolveTimestamp(_ explicit: Double?) -> Double {
     if let explicit, explicit.isFinite {
       lastTimestamp = explicit
@@ -514,14 +452,5 @@ extension SerenaAppHost {
       return lastTimestamp
     }
     return lastTimestamp
-  }
-
-  internal var activePressedNodeID: NodeID? {
-    switch dragState {
-    case .armed(let id, _, .primary), .dragging(let id, _, _, _, .primary):
-      return id
-    default:
-      return nil
-    }
   }
 }

@@ -91,7 +91,7 @@ extension SerenaAppRunner {
 
   /// Synchronously launches `appType` from `ToolingApp.main()`, printing stdout or `formatSummary`
   /// and translating CLI validation or runtime failures into clean process exit codes.
-  public static func launchAndExit<A: ToolingApp>(
+  package static func launchAndExit<A: ToolingApp>(
     _ appType: A.Type,
     arguments: [String] = CommandLine.arguments,
     dropExecutableName: Bool = true,

@@ -1,16 +1,16 @@
 import SerenaCore
-public import SerenaRender
+package import SerenaRender
 
 /// Positioned color-glyph quad and decoded RGBA8 bitmap emitted inline during text emission.
-public struct ColorGlyphQuadPlacement: Sendable {
+package struct ColorGlyphQuadPlacement: Sendable {
   /// Target quad `[x, y, width, height]` in device pixels.
-  public var rect: SIMD4<Float>
+  package var rect: SIMD4<Float>
   /// Active clip rect `[x0, y0, x1, y1]` in device pixels.
-  public var clip: SIMD4<Float>
+  package var clip: SIMD4<Float>
   /// Decoded or rasterized straight-sRGB RGBA8 color-glyph bitmap.
-  public var bitmap: ColorGlyphBitmap
+  package var bitmap: ColorGlyphBitmap
 
-  public init(rect: SIMD4<Float>, clip: SIMD4<Float>, bitmap: ColorGlyphBitmap) {
+  package init(rect: SIMD4<Float>, clip: SIMD4<Float>, bitmap: ColorGlyphBitmap) {
     self.rect = rect
     self.clip = clip
     self.bitmap = bitmap
@@ -23,7 +23,7 @@ extension TextSystem {
   ///
   /// When `mode == .atlasR8` and a glyph's rasterized bounds exceed the atlas page dimensions,
   /// this automatically falls back to `.windfoilOutline` for that glyph instead of trapping.
-  public mutating func emitInstances(
+  package mutating func emitInstances(
     for layout: TextLayout,
     style: TextStyle = TextStyle(),
     origin: SIMD2<Float> = .zero,
@@ -46,7 +46,7 @@ extension TextSystem {
 
   /// Emits `GPUInstance` records for `layout`, routing inline color glyphs (`sbix`, `CBDT`,
   /// `COLR`+`CPAL`) through `colorGlyphSink` in exact run order before monochrome fallback.
-  public mutating func emitInstances(
+  package mutating func emitInstances(
     for layout: TextLayout,
     style: TextStyle = TextStyle(),
     origin: SIMD2<Float> = .zero,
@@ -73,7 +73,7 @@ extension TextSystem {
 
   /// Emits monochrome glyph/decoration instances and collects all inline `ColorGlyphQuadPlacement`s
   /// separately for direct CPU/GPU inspection and staging.
-  public mutating func emitInstancesWithColorGlyphs(
+  package mutating func emitInstancesWithColorGlyphs(
     for layout: TextLayout,
     style: TextStyle = TextStyle(),
     origin: SIMD2<Float> = .zero,
@@ -99,7 +99,7 @@ extension TextSystem {
   }
 
   /// Convenience helper laying out and emitting monochrome instances + collected color glyphs.
-  public mutating func emitInstancesWithColorGlyphs(
+  package mutating func emitInstancesWithColorGlyphs(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle(),
@@ -123,7 +123,7 @@ extension TextSystem {
   }
 
   /// Convenience helper laying out and emitting `GPUInstance` records in one call.
-  public mutating func emitInstances(
+  package mutating func emitInstances(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle(),
@@ -149,7 +149,7 @@ extension TextSystem {
   }
 
   /// Convenience helper laying out and emitting `GPUInstance` records with inline `colorGlyphSink`.
-  public mutating func emitInstances(
+  package mutating func emitInstances(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle(),
@@ -194,7 +194,9 @@ extension TextSystem {
     let defaultFace = resolveFontCached(for: style)
     let z = max(deviceScale, 0.25)
     let baselineOffset = style.baselineOffset.isFinite ? style.baselineOffset : 0.0
-    prepareOutlinesForLayout(layout, style: style, defaultFace: defaultFace)
+    if !defersOutlineEviction {
+      prepareOutlinesForLayout(layout, style: style, defaultFace: defaultFace)
+    }
 
     var instances: [GPUInstance] = []
     let estimatedGlyphs = layout.lines.reduce(0) { $0 + $1.glyphs.count }
@@ -220,12 +222,9 @@ extension TextSystem {
 
         if !emittedColor {
           let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
-          let outlineRecord = ensureCompiledOutline(
-            face: face, glyphID: glyph.glyphID, skew: skew, allowReset: false
-          )
+          let rec = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
           let scale = face.metrics.scale(forFontSize: glyph.fontSize)
-          if scale.isFinite && scale > 0.0,
-            let rec = outlineRecord, rec.recordIndex >= 0 && !rec.bounds.isEmpty,
+          if scale.isFinite && scale > 0.0, rec.recordIndex >= 0 && !rec.bounds.isEmpty,
             let inst = emitGlyphInstance(
               face: face, glyph: glyph, record: rec, penX: penX, baselineY: baseY,
               scale: scale, skew: skew, deviceScale: z, mode: mode,
@@ -244,28 +243,38 @@ extension TextSystem {
     return instances
   }
 
+  /// At most one full rebuild per commit. The rebuilt working set may itself exceed the target;
+  /// retaining it until the next commit keeps every live instance's record index valid.
+  package mutating func evictExcessOutlines() -> Bool {
+    guard compiledOutlines.count > cacheBudget.maxCompiledOutlines else { return false }
+    resetOutlineStores()
+    return true
+  }
+
+  private mutating func resetOutlineStores() {
+    compiledOutlines.removeAll(keepingCapacity: true)
+    outlineStore = WindfoilOutlineStore()
+    packedOutlineStore = WindfoilPackedStore()
+    outlineStoreGeneration &+= 1
+  }
+
   private mutating func prepareOutlinesForLayout(
     _ layout: TextLayout,
     style: TextStyle,
     defaultFace: SFNTFontFace
   ) {
-    let generationStart = outlineStoreGeneration
-    var allowReset = true
-    for _ in 0..<2 {
-      for line in layout.lines {
-        for glyph in line.glyphs {
-          guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
-            glyph.x.isFinite && glyph.baselineY.isFinite
-          else { continue }
-          let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
-          let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
-          _ = ensureCompiledOutline(
-            face: face, glyphID: glyph.glyphID, skew: skew, allowReset: allowReset
-          )
-          if allowReset && outlineStoreGeneration != generationStart { allowReset = false }
-        }
+    // Standalone emission pins the store for one layout. If preflight fills it, the emission
+    // pass rebuilds only the live outlines without invoking a color glyph sink twice.
+    for line in layout.lines {
+      for glyph in line.glyphs {
+        guard glyph.fontSize.isFinite && glyph.fontSize > 0.0,
+          glyph.x.isFinite && glyph.baselineY.isFinite
+        else { continue }
+        let face = resolveGlyphFace(glyph: glyph, style: style, defaultFace: defaultFace)
+        let skew: Float = (glyph.fontStyle != .normal && face.fontStyle == .normal) ? 0.21 : 0.0
+        _ = ensureCompiledOutline(face: face, glyphID: glyph.glyphID, skew: skew)
+        if evictExcessOutlines() { return }
       }
-      if outlineStoreGeneration == generationStart { break }
     }
   }
 
@@ -348,7 +357,7 @@ extension TextSystem {
 
   /// Creates a `@Sendable` outline evaluator backed by `packedOutlineStore`
   /// for verifying `.packedTexelOffset` instances matching `ShadersWGSL.outlineWGSL`.
-  public func makePackedOutlineEvaluator() -> (@Sendable (GPUInstance, SIMD2<Float>) -> Float) {
+  package func makePackedOutlineEvaluator() -> (@Sendable (GPUInstance, SIMD2<Float>) -> Float) {
     let storeSnapshot = packedOutlineStore
     return { instance, point in
       let z = instance.radii.w
@@ -369,19 +378,10 @@ extension TextSystem {
   private mutating func ensureCompiledOutline(
     face: SFNTFontFace,
     glyphID: UInt32,
-    skew: Float,
-    allowReset: Bool
-  ) -> CachedOutlineRecord? {
+    skew: Float
+  ) -> CachedOutlineRecord {
     let key = CachedOutlineKey(faceID: face.faceID, glyphID: glyphID, skewBits: skew.bitPattern)
-    if let cached = compiledOutlines[key] {
-      return cached
-    }
-    if allowReset && compiledOutlines.count >= cacheBudget.maxCompiledOutlines {
-      compiledOutlines.removeAll(keepingCapacity: true)
-      outlineStore = WindfoilOutlineStore()
-      packedOutlineStore = WindfoilPackedStore()
-      outlineStoreGeneration &+= 1
-    }
+    if let cached = compiledOutlines[key] { return cached }
     guard let outline = face.outline(for: glyphID), !outline.isEmpty else {
       let empty = CachedOutlineRecord(recordIndex: -1, packedOffset: 0, bounds: .zero)
       compiledOutlines[key] = empty
@@ -397,7 +397,9 @@ extension TextSystem {
     compiledOutlines[key] = record
     return record
   }
+}
 
+extension TextSystem {
   private mutating func emitGlyphInstance(
     face: SFNTFontFace,
     glyph: PositionedGlyph,

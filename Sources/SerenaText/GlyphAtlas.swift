@@ -1,18 +1,18 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Cache key identifying a rasterized R8 glyph mask in `R8GlyphAtlas`.
 @frozen
-public struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var faceID: UInt64
-  public var glyphID: UInt32
-  public var fontSizeBits: UInt32
-  public var subpixelX: UInt8
-  public var skew: Int8
-  public var smoothingMode: FontSmoothingMode
-  public var isLightOnDark: Bool
+package struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var faceID: UInt64
+  package var glyphID: UInt32
+  package var fontSizeBits: UInt32
+  package var subpixelX: UInt8
+  package var skew: Int8
+  package var smoothingMode: FontSmoothingMode
+  package var isLightOnDark: Bool
 
   @inlinable
-  public init(
+  package init(
     faceID: UInt64,
     glyphID: UInt32,
     fontSize: Float,
@@ -34,19 +34,19 @@ public struct GlyphCacheKey: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Placement of a rasterized glyph inside an R8 `GlyphPage`.
 @frozen
-public struct AtlasGlyphEntry: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var pageIndex: Int
-  public var pageGeneration: UInt64
-  public var x: Int
-  public var y: Int
-  public var width: Int
-  public var height: Int
-  public var bearingX: Int
-  public var bearingY: Int
-  public var isEmpty: Bool
+package struct AtlasGlyphEntry: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var pageIndex: Int
+  package var pageGeneration: UInt64
+  package var x: Int
+  package var y: Int
+  package var width: Int
+  package var height: Int
+  package var bearingX: Int
+  package var bearingY: Int
+  package var isEmpty: Bool
 
   @inlinable
-  public init(
+  package init(
     pageIndex: Int,
     pageGeneration: UInt64,
     x: Int,
@@ -69,7 +69,7 @@ public struct AtlasGlyphEntry: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public static var empty: Self {
+  package static var empty: Self {
     Self(
       pageIndex: 0, pageGeneration: 0, x: 0, y: 0, width: 0, height: 0,
       bearingX: 0, bearingY: 0, isEmpty: true
@@ -163,24 +163,24 @@ private struct AtlasPageSlot: Sendable {
 
 /// Non-copyable shelf-packing R8 glyph atlas with dirty-rect tracking, LRU page eviction,
 /// byte-budget enforcement, and Windfoil CPU mask rasterization.
-public struct R8GlyphAtlas: ~Copyable, Sendable {
-  public static let defaultPageSize = 1_024
-  public static let defaultByteBudget = 4 * 1_024 * 1_024
+package struct R8GlyphAtlas: ~Copyable, Sendable {
+  package static let defaultPageSize = 1_024
+  package static let defaultByteBudget = 4 * 1_024 * 1_024
 
-  public let pageWidth: Int
-  public let pageHeight: Int
-  public let byteBudget: Int
-  public var smoothingMode: FontSmoothingMode
+  package let pageWidth: Int
+  package let pageHeight: Int
+  package let byteBudget: Int
+  package var smoothingMode: FontSmoothingMode
 
-  public private(set) var currentFrame: UInt64 = 1
-  public private(set) var generation: UInt64 = 1
-  public private(set) var evictionCount: Int = 0
-  public private(set) var rasterizedCount: Int = 0
+  package private(set) var currentFrame: UInt64 = 1
+  package private(set) var generation: UInt64 = 1
+  package private(set) var evictionCount: Int = 0
+  package private(set) var rasterizedCount: Int = 0
 
   private var pages: [AtlasPageSlot] = []
   private var entries: [GlyphCacheKey: AtlasGlyphEntry] = [:]
 
-  public init(
+  package init(
     pageWidth: Int = R8GlyphAtlas.defaultPageSize,
     pageHeight: Int = R8GlyphAtlas.defaultPageSize,
     byteBudget: Int = R8GlyphAtlas.defaultByteBudget,
@@ -195,7 +195,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
   }
 
   /// Builds a `GlyphCacheKey` tagged with this atlas's active `smoothingMode`.
-  public func makeCacheKey(
+  package func makeCacheKey(
     faceID: UInt64,
     glyphID: UInt32,
     fontSize: Float,
@@ -214,23 +214,23 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
     )
   }
 
-  public var pageCount: Int { pages.count }
-  public var cachedGlyphCount: Int { entries.count }
-  public var bytesUsed: Int { pages.count * pageWidth * pageHeight }
-  public var maxPageCount: Int { max(byteBudget / (pageWidth * pageHeight), 1) }
+  package var pageCount: Int { pages.count }
+  package var cachedGlyphCount: Int { entries.count }
+  package var bytesUsed: Int { pages.count * pageWidth * pageHeight }
+  package var maxPageCount: Int { max(byteBudget / (pageWidth * pageHeight), 1) }
 
   /// Advances the logical frame counter used for LRU page aging.
-  public mutating func beginFrame() {
+  package mutating func beginFrame() {
     currentFrame &+= 1
   }
 
   /// Returns resident `GlyphPage` snapshots for CPU oracle or GPU texture binding.
-  public func glyphPages() -> [GlyphPage] {
+  package func glyphPages() -> [GlyphPage] {
     pages.map(\.page)
   }
 
   /// Returns and clears dirty rectangles across all resident pages for incremental GPU upload.
-  public mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: AtlasDirtyRect)] {
+  package mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: AtlasDirtyRect)] {
     var result: [(pageIndex: Int, rect: AtlasDirtyRect)] = []
     for idx in 0..<pages.count {
       if let rect = pages[idx].dirtyRect {
@@ -242,7 +242,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
   }
 
   /// Looks up a previously rasterized glyph and refreshes its page's LRU frame timestamp.
-  public mutating func lookup(_ key: GlyphCacheKey) -> AtlasGlyphEntry? {
+  package mutating func lookup(_ key: GlyphCacheKey) -> AtlasGlyphEntry? {
     guard let entry = entries[key] else { return nil }
     if entry.isEmpty { return entry }
     guard entry.pageIndex < pages.count,
@@ -257,7 +257,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
 
   /// Rasterizes a glyph directly from `WindfoilOutlineStore` into the R8 atlas (or returns a
   /// deduplicated cached entry). CPU boot and GPU Windfoil outlines share identical coverage math.
-  public mutating func rasterizeAndCache(
+  package mutating func rasterizeAndCache(
     key: GlyphCacheKey,
     outlineStore: WindfoilOutlineStore,
     recordIndex: Int,
@@ -351,7 +351,7 @@ public struct R8GlyphAtlas: ~Copyable, Sendable {
   }
 
   /// Evaluates exact Windfoil coverage for every texel center, producing identical masks to GPU.
-  public static func rasterizeWindfoilMask(
+  package static func rasterizeWindfoilMask(
     outlineStore: WindfoilOutlineStore,
     recordIndex: Int,
     scale: Float,

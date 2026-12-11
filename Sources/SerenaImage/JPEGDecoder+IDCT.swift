@@ -2,7 +2,7 @@ import SerenaRender
 
 extension JPEGDecoder {
   /// Zig-zag scan index -> natural 8×8 row-major coefficient index (`row * 8 + col`).
-  internal static let zigZagToNatural: [Int] = [
+  internal static let zigZagToNatural: InlineArray<64, Int> = [
     0, 1, 8, 16, 9, 2, 3, 10,
     17, 24, 32, 25, 18, 11, 4, 5,
     12, 19, 26, 33, 40, 48, 41, 34,
@@ -14,8 +14,8 @@ extension JPEGDecoder {
   ]
 
   /// Exact orthonormal 8×8 1D IDCT basis `0.5 * C(u) * cos((2x + 1) * u * pi / 16)`.
-  private static let idctBasis: [Double] = {
-    let halfCos: [Double] = [
+  private static let idctBasis: InlineArray<64, Double> = {
+    let halfCos: InlineArray<8, Double> = [
       0.35355339059327376,
       0.49039264020161522,
       0.46193976625564337,
@@ -25,7 +25,7 @@ extension JPEGDecoder {
       0.19134171618254492,
       0.09754516100806417,
     ]
-    var matrix = [Double](repeating: 0.0, count: 64)
+    var matrix = InlineArray<64, Double>(repeating: 0.0)
     for x in 0..<8 {
       matrix[x * 8] = halfCos[0]
       for u in 1..<8 {
@@ -64,9 +64,9 @@ extension JPEGDecoder {
 
     var reader = BitReader(bytes: bytes, offset: scanOffset)
     var dcPredictors = [Int](repeating: 0, count: frame.components.count)
-    var coeffs = [Double](repeating: 0.0, count: 64)
-    var idctTemp = [Double](repeating: 0.0, count: 64)
-    var blockPixels = [UInt8](repeating: 0, count: 64)
+    var coeffs = InlineArray<64, Double>(repeating: 0.0)
+    var idctTemp = InlineArray<64, Double>(repeating: 0.0)
+    var blockPixels = InlineArray<64, UInt8>(repeating: 0)
 
     var mcuPlanes = frame.components.map { comp in
       [UInt8](repeating: 0, count: comp.hSample * 8 * comp.vSample * 8)
@@ -122,9 +122,9 @@ extension JPEGDecoder {
     dcTables: [HuffmanTable?],
     acTables: [HuffmanTable?],
     dcPredictors: inout [Int],
-    coeffs: inout [Double],
-    idctTemp: inout [Double],
-    blockPixels: inout [UInt8],
+    coeffs: inout InlineArray<64, Double>,
+    idctTemp: inout InlineArray<64, Double>,
+    blockPixels: inout InlineArray<64, UInt8>,
     mcuPlanes: inout [[UInt8]]
   ) throws(ImageError) {
     for scanComp in scanComponents {
@@ -171,7 +171,7 @@ extension JPEGDecoder {
     acTable: HuffmanTable,
     quantTable: [Int],
     dcPredictor: inout Int,
-    coeffs: inout [Double]
+    coeffs: inout InlineArray<64, Double>
   ) throws(ImageError) -> Bool {
     for i in 0..<64 {
       coeffs[i] = 0.0
@@ -221,10 +221,10 @@ extension JPEGDecoder {
 
   /// Exact separable 8×8 2D IDCT with +128 level shift and clamping to `[0, 255]`.
   internal static func inverseDCT8x8(
-    coeffs: [Double],
+    coeffs: borrowing InlineArray<64, Double>,
     hasAC: Bool,
-    temp: inout [Double],
-    output: inout [UInt8]
+    temp: inout InlineArray<64, Double>,
+    output: inout InlineArray<64, UInt8>
   ) {
     if !hasAC {
       let dcSample = clampByte(coeffs[0] * 0.125 + 128.0)
@@ -233,7 +233,6 @@ extension JPEGDecoder {
       }
       return
     }
-    let basis = idctBasis
     // Horizontal 1D IDCT across each row v.
     for v in 0..<8 {
       let rowOffset = v * 8
@@ -241,7 +240,7 @@ extension JPEGDecoder {
         let basisRow = x * 8
         var sum = 0.0
         for u in 0..<8 {
-          sum += coeffs[rowOffset + u] * basis[basisRow + u]
+          sum += coeffs[rowOffset + u] * idctBasis[basisRow + u]
         }
         temp[rowOffset + x] = sum
       }
@@ -253,7 +252,7 @@ extension JPEGDecoder {
       for x in 0..<8 {
         var sum = 0.0
         for v in 0..<8 {
-          sum += temp[v * 8 + x] * basis[basisRow + v]
+          sum += temp[v * 8 + x] * idctBasis[basisRow + v]
         }
         output[outRow + x] = clampByte(sum + 128.0)
       }
@@ -261,7 +260,7 @@ extension JPEGDecoder {
   }
 
   internal static func copyBlockToMCUPlane(
-    block: [UInt8],
+    block: borrowing InlineArray<64, UInt8>,
     plane: inout [UInt8],
     planeStride: Int,
     blockX: Int,

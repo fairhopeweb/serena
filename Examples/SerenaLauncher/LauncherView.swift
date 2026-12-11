@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaMotion
 
 /// Full-desktop ambient wallpaper showcase framing `LauncherView` so physical `LiquidGlass`
 /// refraction, Fresnel rims, and frosted backdrops visibly bend colorful wallpaper behind it.
@@ -207,7 +208,11 @@ struct LauncherView: View {
       if model.isActionsOpen {
         model.toggleActions()
       } else {
-        togglePanel(id: "launcher")
+        #if os(macOS)
+          togglePanel(id: "launcher")
+        #else
+          model.query = ""
+        #endif
       }
       return true
     case .k where key.modifiers.contains(.meta):
@@ -317,7 +322,7 @@ struct LauncherView: View {
     .border(borderCol, width: 1)
     .cornerRadius(11)
     .padding(top: 10, leading: 12, bottom: 4, trailing: 12)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("launcher-calc-banner")
   }
 
@@ -493,7 +498,7 @@ extension LauncherView {
     }
     .buttonStyle(.plain)
     .frame(width: .percent(1.0), height: .points(38))
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .cursor(.pointer)
     .id("launcher-row-\(item.id)")
   }

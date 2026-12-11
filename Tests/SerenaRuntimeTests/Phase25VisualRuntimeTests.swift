@@ -81,8 +81,7 @@ struct Phase25VisualRuntimeTests {
               ),
               visual: NodeVisual(
                 background: Color(red: 0.8, green: 0.2, blue: 0.2, alpha: 1.0),
-                scale: SIMD2(2.0, 2.0),
-                scaleAnchor: SIMD2(0.5, 0.5)
+                transform: .init(scale: SIMD2(2.0, 2.0), scaleAnchor: SIMD2(0.5, 0.5))
               ),
               children: [
                 NodeDescriptor(
@@ -93,8 +92,10 @@ struct Phase25VisualRuntimeTests {
                   ),
                   visual: NodeVisual(
                     background: Color(red: 0.2, green: 0.8, blue: 0.4, alpha: 1.0),
-                    rotationRadians: Float.pi * 0.5,
-                    rotationAnchor: SIMD2(0.5, 0.5)
+                    transform: .init(
+                      rotationRadians: Float.pi * 0.5,
+                      rotationAnchor: SIMD2(0.5, 0.5)
+                    )
                   )
                 )
               ]
@@ -231,7 +232,7 @@ extension Phase25VisualRuntimeTests {
         position: .absolute, insets: PositionInsets(top: top, left: left),
         width: .points(w), height: .points(h)
       ),
-      visual: NodeVisual(gradient: gradient, cornerRadii: SIMD4(repeating: radius))
+      visual: NodeVisual(cornerRadii: SIMD4(repeating: radius), content: .init(gradient: gradient))
     )
   }
 
@@ -251,10 +252,12 @@ extension Phase25VisualRuntimeTests {
           visual: NodeVisual(
             background: Color(red: 0.9, green: 0.25, blue: 0.2, alpha: 1.0),
             cornerRadii: SIMD4(repeating: 6),
-            scale: SIMD2(1.5, 0.75),
-            scaleAnchor: SIMD2(0.5, 0.5),
-            rotationRadians: Float.pi * 0.25,
-            rotationAnchor: SIMD2(0.5, 0.5)
+            transform: .init(
+              scale: SIMD2(1.5, 0.75),
+              scaleAnchor: SIMD2(0.5, 0.5),
+              rotationRadians: Float.pi * 0.25,
+              rotationAnchor: SIMD2(0.5, 0.5)
+            )
           ),
           children: [
             NodeDescriptor(
@@ -332,7 +335,7 @@ struct Phase25MaskAndCanvasRuntimeTests {
     let root = NodeDescriptor(
       id: 1,
       style: CompactStyle(width: .points(200), height: .points(100)),
-      visual: NodeVisual(background: .black, canvasPrimitives: primitives)
+      visual: NodeVisual(background: .black, content: .init(canvasPrimitives: primitives))
     )
 
     let (gpuFB, refFB) = try await MediaTestHelpers.renderOnGPUAndRef(
@@ -366,8 +369,10 @@ struct Phase25MaskAndCanvasRuntimeTests {
       id: 1,
       style: CompactStyle(width: .points(160), height: .points(120)),
       visual: NodeVisual(
-        gradient: .angular(
-          stops: unsortedStops, center: SIMD2(0.5, 0.5), startAngle: Float.pi, endAngle: 0.0
+        content: .init(
+          gradient: .angular(
+            stops: unsortedStops, center: SIMD2(0.5, 0.5), startAngle: Float.pi, endAngle: 0.0
+          )
         )
       ),
       children: [
@@ -378,11 +383,12 @@ struct Phase25MaskAndCanvasRuntimeTests {
             width: .points(80), height: .points(60)
           ),
           visual: NodeVisual(
-            gradient: .radialStops(
-              stops: unsortedStops, center: SIMD2(0.5, 0.5), startRadius: 4, endRadius: 36
+            content: .init(
+              gradient: .radialStops(
+                stops: unsortedStops, center: SIMD2(0.5, 0.5), startRadius: 4, endRadius: 36
+              )
             ),
-            scale: SIMD2(1.2, 1.2),
-            rotationRadians: 0.25
+            transform: .init(scale: SIMD2(1.2, 1.2), rotationRadians: 0.25)
           ),
           children: [
             NodeDescriptor(
@@ -403,10 +409,10 @@ struct Phase25MaskAndCanvasRuntimeTests {
 
     let before = await { @RenderActor in
       (
-        pipeline.emitStackScratch.capacity,
-        pipeline.activePathScratch.capacity,
-        pipeline.nextHitsScratch.capacity,
-        pipeline.gradientStopsScratch.capacity
+        pipeline.encoder.emitStackScratch.capacity,
+        pipeline.encoder.activePathScratch.capacity,
+        pipeline.sceneTree.nextHitsScratch.capacity,
+        pipeline.encoder.gradientEmitter.stopsScratch.capacity
       )
     }()
     #expect(before.0 > 0 && before.1 > 0 && before.2 >= 3 && before.3 == 0)
@@ -416,11 +422,11 @@ struct Phase25MaskAndCanvasRuntimeTests {
     }
     let after = await { @RenderActor in
       (
-        pipeline.emitStackScratch.capacity,
-        pipeline.activePathScratch.capacity,
-        pipeline.nextHitsScratch.capacity,
-        pipeline.gradientStopsScratch.capacity,
-        pipeline.emitStackScratch.isEmpty
+        pipeline.encoder.emitStackScratch.capacity,
+        pipeline.encoder.activePathScratch.capacity,
+        pipeline.sceneTree.nextHitsScratch.capacity,
+        pipeline.encoder.gradientEmitter.stopsScratch.capacity,
+        pipeline.encoder.emitStackScratch.isEmpty
       )
     }()
     #expect(after.0 == before.0 && after.1 == before.1 && after.2 == before.2)
@@ -452,7 +458,10 @@ struct Phase25MaskAndCanvasRuntimeTests {
             position: .absolute, insets: PositionInsets(top: 15, left: 10),
             width: .points(100), height: .points(100)
           ),
-          visual: NodeVisual(gradient: grad, clipShapePrimitives: diamondMask),
+          visual: NodeVisual(
+            content: .init(gradient: grad),
+            layer: .init(clipShapePrimitives: diamondMask)
+          ),
           children: [
             NodeDescriptor(
               id: 3,

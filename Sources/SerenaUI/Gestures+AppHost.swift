@@ -170,11 +170,7 @@ internal final class GestureHostState {
 
   internal enum DragDropSession {
     case idle
-    case armed(
-      sourceNodeID: NodeID,
-      startPos: SIMD2<Float>,
-      produce: @AppActor () -> AnyDragPayload
-    )
+    case armed(sourceNodeID: NodeID, startPos: SIMD2<Float>)
     case dragging(
       sourceNodeID: NodeID,
       payload: AnyDragPayload,
@@ -250,8 +246,12 @@ internal final class GestureHostState {
     switch dragDropSession {
     case .idle:
       break
-    case .armed(let src, _, _):
-      if !liveNodeIDs.contains(src) { dragDropSession = .idle }
+    case .armed(let src, _):
+      if !liveNodeIDs.contains(src) || actions[src]?.disabled == true
+        || actions[src]?.draggable == nil
+      {
+        dragDropSession = .idle
+      }
     case .dragging(let src, let payload, var targeted):
       if !liveNodeIDs.contains(src) {
         for id in targeted { actions[id]?.dropDestination?.isTargeted?(false) }
@@ -287,17 +287,7 @@ extension SerenaAppHost {
   /// Advances time-based active gestures (such as `LongPressGesture`) to `timestamp`.
   public func advanceGestures(at timestamp: Double) {
     let resolved = resolveTimestamp(timestamp)
-    guard !gestureHost.activeRecognizers.isEmpty else { return }
-    let pos = gestureHost.lastPointerPosition
-    let lookup = makeSpaceOriginLookup()
-    for entry in gestureHost.activeRecognizers where !entry.recognizer.isTerminal {
-      let rect = session.lastLayoutRect(for: entry.nodeID) ?? .zero
-      _ = entry.recognizer.handle(
-        .tick(timestamp: resolved, position: pos, nodeRect: rect),
-        spaceOrigin: lookup
-      )
-    }
-    gestureHost.activeRecognizers.removeAll { $0.recognizer.isTerminal }
+    pointerArena.advanceGestures(at: resolved, session: session)
   }
 
   /// Dispatches an explicit pinch magnification gesture phase at `position`.
@@ -310,9 +300,11 @@ extension SerenaAppHost {
     let resolved = resolveTimestamp(timestamp)
     let result = await session.pipeline.pick(at: position)
     let activeHits = effectiveHits(from: result.hits)
-    routeContinuousGesture(
+    pointerArena.routeContinuousGesture(
       .magnify(delta: delta, position: position, phase: phase, timestamp: resolved),
-      hits: activeHits
+      hits: activeHits,
+      actions: tables.actionsByNodeID,
+      session: session
     )
     notifyWakeNeeded()
   }
@@ -327,57 +319,13 @@ extension SerenaAppHost {
     let resolved = resolveTimestamp(timestamp)
     let result = await session.pipeline.pick(at: position)
     let activeHits = effectiveHits(from: result.hits)
-    routeContinuousGesture(
+    pointerArena.routeContinuousGesture(
       .rotate(delta: angleDelta, position: position, phase: phase, timestamp: resolved),
-      hits: activeHits
+      hits: activeHits,
+      actions: tables.actionsByNodeID,
+      session: session
     )
     notifyWakeNeeded()
-  }
-
-  internal func handleGesturesPointer(
-    _ pointer: PointerEvent,
-    hits: [PickHit],
-    at timestamp: Double
-  ) {
-    let event = PointerEvent(
-      position: pointer.position,
-      button: pointer.button,
-      phase: pointer.phase,
-      clickCount: pointer.clickCount,
-      modifiers: pointer.modifiers,
-      timestamp: timestamp
-    )
-    gestureHost.lastPointerPosition = event.position
-    let lookup = makeSpaceOriginLookup()
-
-    switch event.phase {
-    case .down:
-      gestureHost.suppressChildPress = false
-      gestureHost.activeRecognizers = collectGestureCandidates(from: hits)
-      dispatchPointerToActiveRecognizers(event, hits: hits, lookup: lookup)
-      handleDragDropPointerDown(event, hits: hits)
-      handleReorderPointerDown(event, hits: hits)
-    case .moved:
-      dispatchPointerToActiveRecognizers(event, hits: hits, lookup: lookup)
-      handleDragDropPointerMoved(event, hits: hits)
-      handleReorderPointerMoved(event)
-    case .up:
-      dispatchPointerToActiveRecognizers(event, hits: hits, lookup: lookup)
-      gestureHost.activeRecognizers.removeAll { $0.recognizer.isTerminal }
-      handleDragDropPointerUp(event, hits: hits)
-      handleReorderPointerUp(event)
-    case .cancelled:
-      for entry in gestureHost.activeRecognizers where !entry.recognizer.isTerminal {
-        let rect = session.lastLayoutRect(for: entry.nodeID) ?? .zero
-        _ = entry.recognizer.handle(
-          .pointer(event, nodeRect: rect, hitNode: false),
-          spaceOrigin: lookup
-        )
-      }
-      gestureHost.cancelAll(actions: actionsByNodeID)
-    case .entered, .exited:
-      break
-    }
   }
 
   internal func handleMagnifyEvent(_ magnify: MagnifyEvent, at timestamp: Double) async {
@@ -388,100 +336,5 @@ extension SerenaAppHost {
       phase: phase,
       timestamp: timestamp
     )
-  }
-
-  private func dispatchPointerToActiveRecognizers(
-    _ event: PointerEvent,
-    hits: [PickHit],
-    lookup: (CoordinateSpace) -> SIMD2<Float>
-  ) {
-    for entry in gestureHost.activeRecognizers where !entry.recognizer.isTerminal {
-      let rect = session.lastLayoutRect(for: entry.nodeID) ?? .zero
-      let isHit = hits.contains(where: { $0.nodeID == entry.nodeID })
-      _ = entry.recognizer.handle(
-        .pointer(event, nodeRect: rect, hitNode: isHit),
-        spaceOrigin: lookup
-      )
-      if entry.priority == .high && entry.recognizer.hasRecognized {
-        gestureHost.suppressChildPress = true
-      }
-    }
-  }
-
-  private func collectGestureCandidates(
-    from hits: [PickHit]
-  ) -> [GestureHostState.ActiveRecognizerEntry] {
-    var high: [GestureHostState.ActiveRecognizerEntry] = []
-    var normal: [GestureHostState.ActiveRecognizerEntry] = []
-    var simultaneous: [GestureHostState.ActiveRecognizerEntry] = []
-
-    var blockedDescendants = false
-    for hit in hits.reversed() {
-      guard let record = actionsByNodeID[hit.nodeID], !record.disabled,
-        !record.gestures.isEmpty
-      else { continue }
-      for (idx, attachment) in record.gestures.enumerated() {
-        let includeSelf = attachment.mask.contains(.gesture) && !blockedDescendants
-        if includeSelf {
-          let recognizer = obtainRecognizer(for: hit.nodeID, index: idx, attachment: attachment)
-          let entry = GestureHostState.ActiveRecognizerEntry(
-            nodeID: hit.nodeID,
-            attachmentIndex: idx,
-            priority: attachment.priority,
-            recognizer: recognizer
-          )
-          switch attachment.priority {
-          case .high: high.append(entry)
-          case .normal: normal.insert(entry, at: 0)
-          case .simultaneous: simultaneous.append(entry)
-          }
-        }
-        if !attachment.mask.contains(.subviews) {
-          blockedDescendants = true
-        }
-      }
-    }
-
-    var selected: [GestureHostState.ActiveRecognizerEntry] = []
-    if let topHigh = high.first {
-      selected.append(topHigh)
-    } else if let topNormal = normal.first {
-      selected.append(topNormal)
-    }
-    selected.append(contentsOf: simultaneous)
-    return selected
-  }
-
-  private func obtainRecognizer(
-    for nodeID: NodeID,
-    index: Int,
-    attachment: GestureAttachment
-  ) -> any AnyGestureRecognizer {
-    let key = GestureHostState.PersistentRecognizerKey(nodeID: nodeID, attachmentIndex: index)
-    let fresh = attachment.buildRecognizer()
-    if let existing = gestureHost.persistentRecognizers[key], !existing.isTerminal {
-      fresh.adoptInFlightState(from: existing)
-    }
-    gestureHost.persistentRecognizers[key] = fresh
-    return fresh
-  }
-
-  private func routeContinuousGesture(_ input: GestureInput, hits: [PickHit]) {
-    let candidates = collectGestureCandidates(from: hits)
-    let lookup = makeSpaceOriginLookup()
-    for entry in candidates {
-      _ = entry.recognizer.handle(input, spaceOrigin: lookup)
-    }
-  }
-
-  private func makeSpaceOriginLookup() -> (CoordinateSpace) -> SIMD2<Float> {
-    let sessionRef = session
-    let spaces = gestureHost.coordinateSpaceNodeIDs
-    return { space in
-      guard let nodeID = spaces[space], let rect = sessionRef.lastLayoutRect(for: nodeID) else {
-        return .zero
-      }
-      return SIMD2(rect.x, rect.y)
-    }
   }
 }

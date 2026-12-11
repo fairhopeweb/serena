@@ -4,15 +4,15 @@ Map SwiftUI habits to Serena's Swift 6.4+ runtime, threading model, modifier bar
 
 ## Concurrency: @AppActor instead of @MainActor
 
-Serena separates OS window event pumping, application state evaluation, and 120 Hz GPU submission into three execution lanes:
+Serena separates OS window event pumping, application state evaluation, and GPU submission into three execution lanes:
 
 | Concern | SwiftUI | Serena |
 | --- | --- | --- |
-| View models and UI state | `@MainActor @Observable` | ``AppActor`` (`@AppActor @Observable`; ``UIActor`` is an alias) |
-| OS window and input events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (``SDL3WindowHost`` / `DesktopWindowLoop`) |
-| Animations and GPU submission | Main thread / Core Animation | Dedicated OS thread ``RenderActor`` (``DedicatedThreadExecutor``) |
-| Cross-actor commit transfer | Implicit main-thread sync | Linear ownership via `consuming` ``SceneCommit`` (`~Copyable`) |
-| Background I/O and decoding | `Task.detached` / GCD | `@concurrent` async functions and `ServiceLifecycle` `ServiceGroup` |
+| View models and UI state | `@MainActor @Observable` | `AppActor` (`@AppActor @Observable`; ``UIActor`` is an alias) |
+| OS window and input events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `DesktopWindowLoop`) |
+| Animations and GPU submission | Main thread / Core Animation | Dedicated OS thread `RenderActor` (`DedicatedThreadExecutor`) |
+| Cross-actor commit transfer | Implicit main-thread sync | Linear ownership via `consuming` `SceneCommit` (`~Copyable`) |
+| Background I/O and decoding | `Task.detached` / GCD | `@concurrent` async functions and structured concurrency |
 
 Never import `Dispatch` or annotate Serena view models with `@MainActor`.
 
@@ -46,7 +46,7 @@ Text("Status")
 ## Macro-free lazy @State and @Environment(Model.self)
 
 - **Zero-macro lazy ``State``**: ``State`` requires no `swift-syntax` macro plugin. Its initializer captures `@autoclosure @AppActor () -> Value` and binds lazily to a `StructuralPath` slot in `ViewStateStore`, initializing once per mounted view identity.
-- **Type-keyed ``Environment``**: Inject `@AppActor @Observable` models with `.environment(model)` and read them with `@Environment(Model.self)`, alongside key-path values such as `@Environment(\.theme)`, `@Environment(\.colorScheme)`, `@Environment(\.dismiss)`, and `@Environment(\.i18n)`.
+- **Type-keyed ``Environment``**: Inject `@AppActor @Observable` models with `.environment(model)` and read them with `@Environment(Model.self)`, alongside key-path values such as `@Environment(\.theme)`, `@Environment(\.colorScheme)`, `@Environment(\.dismiss)`, and, with `SerenaI18n` imported, `@Environment(\.i18n)`.
 - **Scoped updates with ``ObservedSubtree``**: Wrap heavy branches in ``ObservedSubtree`` so SE-0506 `Observation` invalidates only the subtree reading a mutated property.
 
 ```swift
@@ -63,18 +63,18 @@ struct DetailPane: View {
 }
 ```
 
-## 120 Hz zero-commit Live<T> and LiveBars
+## Render-side updates with Live and LiveBars
 
-High-frequency telemetry, audio meters, and scrubbers should not trigger ``AppActor`` view diffing on every display refresh.
+High-frequency telemetry, audio meters, and scrubbers should not trigger `AppActor` view diffing on every display refresh.
 
-- **``Live``**: A lock-free 128-bit atomic slot supporting `Float`, `SIMD2<Float>`, `SIMD4<Float>`, and ``Color``. Write from any thread and bind directly to ``RenderActor`` with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`, or pass a `Live<Float>` to `Slider`.
-- **``LiveBars`` and ``LiveWaveformView``**: Stream 16-band spectrum levels straight into the GPU shader with zero ``AppActor`` commits.
+- **``Live``**: A lock-free 128-bit atomic slot supporting `Float`, `SIMD2<Float>`, `SIMD4<Float>`, and ``Color``. Write from any thread and bind directly to `RenderActor` with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`, or pass a `Live<Float>` to `Slider`.
+- **``LiveBars`` and ``LiveWaveformView``**: Stream 16-band spectrum levels straight into the GPU shader with zero `AppActor` commits.
 
 ## FontResolutionPolicy and AsyncImageLoader
 
 Two defaults differ intentionally from Apple-platform SwiftUI so tests and CI remain deterministic and free of hidden network calls:
 
-- **``FontResolutionPolicy``**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTesting/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in ``SystemFontCatalog`` with `@concurrent` background loading). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
+- **`FontResolutionPolicy`**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTesting/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in `SystemFontCatalog` with `@concurrent` background loading). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
 - **``AsyncImageLoader``**: `AsyncImageLoader.default` supports `file://` URLs and `data:` URIs only. Loading `http://` or `https://` throws ``AsyncImageError`` (`.unsupportedURLScheme`) until you inject a custom loader via `.environment(\.asyncImageLoader, ...)`:
 
 ```swift

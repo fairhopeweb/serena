@@ -1,5 +1,5 @@
 private import SerenaCore
-public import SerenaHostSPI
+package import SerenaHostSPI
 
 #if os(Linux)
   private import Subprocess
@@ -14,8 +14,8 @@ public import SerenaHostSPI
 #endif
 
 /// Factory creating the default platform-appropriate `DesktopLauncherDriver`.
-public enum DesktopLauncherDriverFactory {
-  public static func makeDefault() -> any DesktopLauncherDriver {
+package enum DesktopLauncherDriverFactory {
+  package static func makeDefault() -> any DesktopLauncherDriver {
     SystemDesktopLauncherDriver()
   }
 }
@@ -23,11 +23,11 @@ public enum DesktopLauncherDriverFactory {
 /// Cross-platform OS workspace launcher backed by `NSWorkspace` on macOS, `Subprocess` `xdg-open`
 /// on Linux, and `ShellExecuteW` on Windows.
 @safe
-public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable {
-  public init() {}
+package final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable {
+  package init() {}
 
   /// Computes the parent directory of `path` used by Linux file-manager reveal fallback.
-  public static func parentDirectory(for path: String) -> String {
+  package static func parentDirectory(for path: String) -> String {
     var trimmed = path
     while trimmed.count > 1 && (trimmed.hasSuffix("/") || trimmed.hasSuffix("\\")) {
       trimmed.removeLast()
@@ -42,12 +42,12 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
   }
 
   /// Builds safe argv array for Linux `xdg-open`, guarding leading-dash filenames.
-  public static func buildLinuxXDGOpenArguments(target: String) -> [String] {
+  package static func buildLinuxXDGOpenArguments(target: String) -> [String] {
     let safeTarget = target.hasPrefix("-") ? "./\(target)" : target
     return [safeTarget]
   }
 
-  public func openURLSynchronously(_ sanitizedURL: String) -> DesktopLaunchResult? {
+  package func openURLSynchronously(_ sanitizedURL: String) -> DesktopLaunchResult? {
     #if os(macOS)
       return MacDesktopLauncher.openURL(sanitizedURL)
         ? .launched : .failed("NSWorkspace failed to open URL")
@@ -59,7 +59,7 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
     #endif
   }
 
-  public func openURL(_ sanitizedURL: String) async -> DesktopLaunchResult {
+  package func openURL(_ sanitizedURL: String) async -> DesktopLaunchResult {
     if let syncResult = openURLSynchronously(sanitizedURL) {
       return syncResult
     }
@@ -70,7 +70,7 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
     #endif
   }
 
-  public func openPath(_ path: String) async -> DesktopLaunchResult {
+  package func openPath(_ path: String) async -> DesktopLaunchResult {
     #if os(macOS)
       return MacDesktopLauncher.openPath(path)
         ? .launched : .failed("NSWorkspace failed to open path")
@@ -84,7 +84,7 @@ public final class SystemDesktopLauncherDriver: DesktopLauncherDriver, Sendable 
     #endif
   }
 
-  public func revealInFileManager(_ path: String) async -> DesktopLaunchResult {
+  package func revealInFileManager(_ path: String) async -> DesktopLaunchResult {
     #if os(macOS)
       return MacDesktopLauncher.revealPath(path)
         ? .launched : .failed("NSWorkspace failed to reveal path")

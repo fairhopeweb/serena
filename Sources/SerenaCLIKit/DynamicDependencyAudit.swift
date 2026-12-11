@@ -1,19 +1,19 @@
 private import SerenaCore
 
 /// Classification result produced by auditing Mach-O (`otool -L`) or ELF (`ldd`) dependencies.
-public struct DynamicDependencyAuditReport: Sendable, Equatable {
+package struct DynamicDependencyAuditReport: Sendable, Equatable {
   /// Standard operating system or language runtime shared libraries.
-  public let systemDependencies: [String]
+  package let systemDependencies: [String]
   /// Bundle-relative shared library references (`@rpath/`, `@executable_path/`, `@loader_path/`,
   /// or `$ORIGIN` / staged bundle `usr/lib`).
-  public let bundleRelativeDependencies: [String]
+  package let bundleRelativeDependencies: [String]
   /// Unexpected third-party, build-machine, missing, or forbidden hard-linked shared libraries.
-  public let externalDependencies: [String]
+  package let externalDependencies: [String]
 
   /// Returns `true` when zero unexpected or forbidden external dependencies are linked.
-  public var isPure: Bool { externalDependencies.isEmpty }
+  package var isPure: Bool { externalDependencies.isEmpty }
 
-  public init(
+  package init(
     systemDependencies: [String] = [],
     bundleRelativeDependencies: [String] = [],
     externalDependencies: [String] = []
@@ -26,7 +26,7 @@ public struct DynamicDependencyAuditReport: Sendable, Equatable {
 
 /// Pure-Swift dynamic linkage purity auditor for macOS `otool -L` / `otool -l`, Linux `ldd`,
 /// and Windows `llvm-readobj --coff-imports` / `dumpbin /dependents`.
-public enum DynamicDependencyAudit {
+package enum DynamicDependencyAudit {
   private static let macOSSystemPrefixes: [String] = ["/System/Library/", "/usr/lib/"]
   private static let macOSBundleRelativePrefixes: [String] = [
     "@executable_path/", "@loader_path/", "@rpath/",
@@ -56,7 +56,7 @@ public enum DynamicDependencyAudit {
   ]
 
   /// Parses `otool -L` output for `binaryPath` into OS-safe, bundle-relative, and external libs.
-  public static func parseOtoolOutput(
+  package static func parseOtoolOutput(
     _ output: String,
     binaryPath: String
   ) -> DynamicDependencyAuditReport {
@@ -105,7 +105,7 @@ public enum DynamicDependencyAudit {
   }
 
   /// Extracts `LC_RPATH` path entries strictly from `cmd LC_RPATH` load commands in `otool -l`.
-  public static func parseOtoolRpaths(_ output: String) -> [String] {
+  package static func parseOtoolRpaths(_ output: String) -> [String] {
     var rpaths: [String] = []
     var inRpathCommand = false
 
@@ -135,7 +135,7 @@ public enum DynamicDependencyAudit {
   /// directory resides under `/home/` or `/Users/`. Swift runtime libraries installed under
   /// `swiftly` (`/.local/share/swiftly/`, `/.swiftly/`, or `$SWIFTLY_HOME_DIR`) are accepted as
   /// runtime dependencies without permitting arbitrary `/home/` libraries.
-  public static func parseLddOutput(
+  package static func parseLddOutput(
     _ output: String,
     bundleLibraryPrefix: String? = nil,
     swiftlyHomeDir: String? = nil
@@ -184,7 +184,7 @@ public enum DynamicDependencyAudit {
 
   /// Parses Windows `llvm-readobj --coff-imports` or `dumpbin /dependents` output into Windows
   /// system DLLs, bundle-relative staged DLLs, and unexpected/forbidden external DLLs.
-  public static func parseWindowsCOFFImportsOutput(
+  package static func parseWindowsCOFFImportsOutput(
     _ output: String,
     bundledLibraries: [String] = []
   ) -> DynamicDependencyAuditReport {

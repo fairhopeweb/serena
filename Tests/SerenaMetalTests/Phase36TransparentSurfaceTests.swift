@@ -65,8 +65,10 @@ struct Phase36TransparentSurfaceTests {
           instances: instances.span
         )
         #expect(status1 == .presented || status1 == .suboptimalPresented)
+        #expect(surface.needsFreshPresent == (status1 == .suboptimalPresented))
 
         surface.setTransparent(false)
+        #expect(surface.needsFreshPresent)
         #expect(!surface.transparent)
         #expect(surface.isLayerOpaque == true)
         #expect(caLayer.isOpaque == true)

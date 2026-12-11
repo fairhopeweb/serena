@@ -1,11 +1,19 @@
-import Serena
-import Synchronization
+import SerenaHost
+import SerenaHostSPI
 import Testing
+
+#if os(macOS)
+  import SerenaCore
+  import SerenaLayout
+  import SerenaMacShell
+  import SerenaMacWindow
+  import Synchronization
+#endif
 
 @Suite("Phase 39 Native Desktop OS Shell Hardware Spike")
 struct Phase39MacShellHardwareSpikeTests {
-  @Test("Umbrella Serena exports Phase 39 OS shell services & declarative modifiers")
-  func umbrellaExportsPhase39ShellAPIs() async throws {
+  @Test("Shell services work with mock drivers and in-memory storage")
+  func shellServicesWithMockDrivers() async throws {
     let dialogs = FileDialogCenter(driver: MockFileDialogDriver(defaultOpenResult: .cancelled))
     #expect(await dialogs.openFiles().isCancelled)
 

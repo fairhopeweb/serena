@@ -12,14 +12,14 @@ private import SerenaText
 /// `onEditingChanged` drag lifecycle, keyboard/semantic adjustment, and lock-free `Live<Float>`.
 public struct Slider<Label: View, ValueLabel: View>: View {
   private let doubleBinding: Binding<Double>
-  public let bounds: ClosedRange<Double>
-  public let step: Double?
-  public let ticks: [Double]
-  public let liveProgress: Live<Float>?
-  public let onEditingChanged: @AppActor (Bool) -> Void
-  public let labelView: Label
-  public let minimumValueLabel: ValueLabel
-  public let maximumValueLabel: ValueLabel
+  internal let bounds: ClosedRange<Double>
+  internal let step: Double?
+  internal let ticks: [Double]
+  internal let liveProgress: Live<Float>?
+  internal let onEditingChanged: @AppActor (Bool) -> Void
+  internal let labelView: Label
+  internal let minimumValueLabel: ValueLabel
+  internal let maximumValueLabel: ValueLabel
   private let inferredLabel: String?
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
@@ -143,7 +143,7 @@ public struct Slider<Label: View, ValueLabel: View>: View {
           Spacer()
           trackSection
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       )
     } else {
       content = AnyView(
@@ -199,7 +199,7 @@ public struct Slider<Label: View, ValueLabel: View>: View {
           .flexGrow(1)
           maximumValueLabel.font(theme.typography.caption)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       } else {
         trackBody(trackH: trackH, barH: barH, thumbD: thumbD, frac: frac, activeColor: activeColor)
       }
@@ -350,9 +350,9 @@ public struct Slider<Label: View, ValueLabel: View>: View {
 
 /// Theme-driven binary checkbox with crisp GPU `CanvasPrimitive` checkmark segments.
 public struct Checkbox: View {
-  public let title: String
-  public let isOn: Binding<Bool>
-  public let isDisabled: Bool
+  internal let title: String
+  internal let isOn: Binding<Bool>
+  internal let isDisabled: Bool
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.controlSize) private var controlSize

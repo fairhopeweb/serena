@@ -245,6 +245,81 @@ struct AppPackagerFileSystemRegressionTests {
     return dir
   }
 
+  @Test(
+    "Directory formats reject an input binary inside the artifact before clearing it",
+    arguments: [PackageFormat.app, .portableWin, .msix, .installerWin, .flatpak]
+  )
+  func protectsStagedBinary(format: PackageFormat) async throws {
+    let root = try Self.makeTempDir(prefix: "repackage")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+    let options = PackageOptions(product: "Foo", format: format, outputDirectory: root)
+    let context = try await AppPackager.resolveContext(for: options)
+    let directory = PackageFileSystem.joinPath(context.artifactPath, "Contents/MacOS")
+    try PackageFileSystem.createDirectory(at: directory)
+    let binary = PackageFileSystem.joinPath(directory, "Foo")
+    try PackageFileSystem.writeBytes([1, 2, 3], to: binary)
+    await #expect(
+      throws: PackageError.invalidPath(
+        field: "artifact", path: context.artifactPath,
+        reason: "overlaps packaging input '\(binary)'"
+      )
+    ) {
+      _ = try await AppPackager.packageForFormat(
+        context: context, binaryPath: binary, resourceBundles: []
+      )
+    }
+    #expect(try PackageFileSystem.readBytes(at: binary) == [1, 2, 3])
+  }
+
+  @Test("Staging rejects overlapping resource trees but allows a similarly named sibling")
+  func protectsResourceTree() async throws {
+    let root = try Self.makeTempDir(prefix: "resource-tree")
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+    let options = PackageOptions(product: "Foo", format: .portableWin, outputDirectory: root)
+    let context = try await AppPackager.resolveContext(for: options)
+    let directory = context.artifactPath
+    let bundle = PackageFileSystem.joinPath(directory, "Data.bundle")
+    try PackageFileSystem.createDirectory(at: bundle)
+    let binary = directory + ".exe"
+    try PackageFileSystem.writeBytes([1], to: binary)
+    for resource in [bundle, directory, root] {
+      #expect(throws: PackageError.self) {
+        try context.clearStagingDirectory(
+          at: directory, binaryPath: binary, resourceBundles: [resource])
+      }
+      #expect(PackageFileSystem.isDirectory(at: bundle))
+    }
+    try context.clearStagingDirectory(at: directory, binaryPath: binary, resourceBundles: [])
+    #expect(!PackageFileSystem.fileExists(at: directory))
+    #expect(try PackageFileSystem.readBytes(at: binary) == [1])
+  }
+
+  #if !os(Windows)
+    @Test("Staging protects symlinks both into and out of the artifact")
+    func protectsSymlinkedInputs() throws {
+      let root = try Self.makeTempDir(prefix: "repackage-link")
+      defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+      let directory = PackageFileSystem.joinPath(root, "Foo.app")
+      try PackageFileSystem.createDirectory(at: directory)
+      for (source, destination) in [(directory, root), (root, directory)] {
+        let binary = PackageFileSystem.joinPath(source, "Foo")
+        let link = PackageFileSystem.joinPath(destination, "Link")
+        try PackageFileSystem.writeBytes([1], to: binary)
+        try PackageFileSystem.createSymbolicLink(at: link, destination: binary)
+        #expect(throws: PackageError.self) {
+          try PackageFileSystem.removeItemIfExists(at: directory, protecting: [link])
+        }
+        #expect(try PackageFileSystem.readBytes(at: link) == [1])
+      }
+      let alias = PackageFileSystem.joinPath(root, "Alias.app")
+      try PackageFileSystem.createSymbolicLink(at: alias, destination: directory)
+      #expect(throws: PackageError.self) {
+        try PackageFileSystem.removeItemIfExists(at: alias, protecting: ["\(directory)/Foo"])
+      }
+      #expect(PackageFileSystem.isDirectory(at: alias))
+    }
+  #endif
+
   @Test("removeItemIfExists rejects root/dot paths; copyItem rejects same-file & descendant copies")
   func filesystemSafetyGuards() throws {
     for forbidden in ["/", "///", ".", ".."] {
@@ -449,11 +524,11 @@ struct AppPackagerFileSystemRegressionTests {
       destination: backingDir
     )
 
-    let discovered = AppPackager.discoverResourceBundles(in: [firstDir, secondDir])
+    let discovered = PackageResources.discoverResourceBundles(in: [firstDir, secondDir])
     let names = discovered.map { PackageFileSystem.lastPathComponent(of: $0) }
     #expect(names == ["Alpha_Alpha.resources", "Beta_Beta.resources"])
 
-    let copied = try AppPackager.copyResourceBundles(discovered, into: outDir)
+    let copied = try PackageResources.copyResourceBundles(discovered, into: outDir)
     #expect(copied == ["Alpha_Alpha.resources", "Beta_Beta.resources"])
 
     // Delete backingDir to confirm Beta_Beta.resources was copied as a real standalone directory.

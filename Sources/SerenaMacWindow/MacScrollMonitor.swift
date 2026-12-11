@@ -1,13 +1,13 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaCore
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift local `NSEvent` scroll-wheel monitor capturing native trackpad phases, momentum
   /// phases, and precise deltas into a bounded `Mutex` ring buffer with ARC-safe off-main teardown.
   @safe
-  public final class MacScrollMonitor: MacScrollMonitorHandle, Sendable {
+  package final class MacScrollMonitor: MacScrollMonitorHandle, Sendable {
     private static let ringCapacity: Int = 256
 
     private struct RingStorage: Sendable {
@@ -27,18 +27,11 @@
       }
     }
 
-    /// Thread-0-only weak window holder so the monitor never retains or dangles `NSWindow`.
-    @MainActor
-    private final class WindowRef {
-      weak var window: NSWindow?
-      init(_ window: NSWindow) { self.window = window }
-    }
-
     private final class SharedState: Sendable {
       let storage: Mutex<RingStorage>
-      let windowRef: MainActorWindowBox
+      let windowRef: WeakWindowBox
 
-      init(windowRef: MainActorWindowBox, wake: @escaping @Sendable () -> Void) {
+      init(windowRef: WeakWindowBox, wake: @escaping @Sendable () -> Void) {
         self.windowRef = windowRef
         self.storage = Mutex(RingStorage(wake: wake))
       }
@@ -68,27 +61,6 @@
       }
     }
 
-    /// `@safe` Sendable container for the `@MainActor`-isolated `WindowRef`.
-    @safe
-    private final class MainActorWindowBox: @unchecked Sendable {
-      private let ref: WindowRef
-
-      @MainActor
-      init(_ window: NSWindow) {
-        self.ref = WindowRef(window)
-      }
-
-      @MainActor
-      var window: NSWindow? {
-        ref.window
-      }
-
-      @MainActor
-      func clear() {
-        ref.window = nil
-      }
-    }
-
     private let state: SharedState
 
     private init(state: SharedState) {
@@ -100,7 +72,7 @@
     }
 
     /// Installs a local scroll-wheel monitor bound strictly to `window` on OS Thread 0.
-    public static func install(
+    package static func install(
       window: NativeSurfaceHandle,
       wake: @escaping @Sendable () -> Void
     ) -> MacScrollMonitor? {
@@ -109,8 +81,7 @@
           return nil
         }
         UserDefaults.standard.register(defaults: ["AppleMomentumScrollSupported": true])
-        let windowBox = MainActorWindowBox(nsWindow)
-        let shared = SharedState(windowRef: windowBox, wake: wake)
+        let shared = SharedState(windowRef: WeakWindowBox(nsWindow), wake: wake)
         guard
           let rawToken = NSEvent.addLocalMonitorForEvents(
             matching: .scrollWheel,
@@ -131,7 +102,7 @@
     }
 
     /// Drains up to `maxCount` buffered scroll samples in FIFO order.
-    public func drainSamples(maxCount: Int) -> [MacScrollSample] {
+    package func drainSamples(maxCount: Int) -> [MacScrollSample] {
       guard maxCount > 0 else { return [] }
       return state.storage.withLock { current in
         guard !current.isUninstalled, current.count > 0 else { return [] }
@@ -152,7 +123,7 @@
 
     /// Idempotently removes the `NSEvent` monitor, marshaling teardown onto Thread 0 if invoked
     /// from a background thread.
-    public func uninstall() {
+    package func uninstall() {
       let token: EventMonitorTokenBox? = state.storage.withLock { current in
         guard !current.isUninstalled else { return nil }
         current.isUninstalled = true
@@ -164,15 +135,9 @@
         return existing
       }
       let windowBox = state.windowRef
-      if let token {
-        MacThread0Trampoline.performOnMainThread {
-          windowBox.clear()
-          token.remove()
-        }
-      } else {
-        MacThread0Trampoline.performOnMainThread {
-          windowBox.clear()
-        }
+      MacThread0Trampoline.performOnMainThread {
+        windowBox.window = nil
+        token?.remove()
       }
     }
 

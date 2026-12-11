@@ -317,13 +317,13 @@ extension SystemFontCatalog {
     }
   }
 
-  internal func recordFamilyNegativeMiss(_ key: FamilyQueryKey) {
+  internal func recordFamilyNegativeMiss(_ key: FamilyQueryKey) -> Bool {
     state.withLock { s in
-      if !s.negativeFamilyMisses.contains(key) {
-        Self.pruneNegativeMissesIfNeededLocked(&s)
-        s.negativeFamilyMisses.insert(key)
-      }
+      guard !s.negativeFamilyMisses.contains(key) else { return false }
+      Self.pruneNegativeMissesIfNeededLocked(&s)
+      s.negativeFamilyMisses.insert(key)
       s.stats.negativeMissCount = s.negativeFamilyMisses.count + s.negativeFallbackMisses.count
+      return true
     }
   }
 

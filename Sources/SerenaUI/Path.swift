@@ -2,18 +2,6 @@ public import SerenaCore
 public import SerenaLayout
 public import SerenaRuntime
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
 /// Winding and antialiasing policy used when filling or clipping vector shapes.
 @frozen
 public struct FillStyle: BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -258,8 +246,8 @@ public struct Path: Shape, Sendable, Equatable {
     }
     let steps = min(max(Int((abs(sweep) / (Double.pi / 16.0)).rounded(.up)), 4), 256)
     let startPt = SIMD2<Float>(
-      center.x + radius * Float(cos(startAngle.radians)),
-      center.y + radius * Float(sin(startAngle.radians))
+      center.x + radius * Float(SerenaMath.cos(startAngle.radians)),
+      center.y + radius * Float(SerenaMath.sin(startAngle.radians))
     )
     if lastPoint == nil {
       move(to: startPt)
@@ -270,8 +258,8 @@ public struct Path: Shape, Sendable, Equatable {
       let theta = startAngle.radians + sweep * (Double(i) / Double(steps))
       addLine(
         to: SIMD2<Float>(
-          center.x + radius * Float(cos(theta)),
-          center.y + radius * Float(sin(theta))
+          center.x + radius * Float(SerenaMath.cos(theta)),
+          center.y + radius * Float(SerenaMath.sin(theta))
         )
       )
     }

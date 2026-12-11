@@ -149,35 +149,6 @@ public struct SymbolIcon: Sendable, Equatable, Hashable {
     return startsXML && findASCIIFolded(bytes, needle: svgNeedle) != nil
   }
 
-  internal static func replaceLiteral(_ source: String, target: String, with replacement: String)
-    -> String
-  {
-    let src = Array(source.utf8)
-    let needle = Array(target.utf8)
-    let rep = Array(replacement.utf8)
-    guard !needle.isEmpty && src.count >= needle.count else { return source }
-    var out: [UInt8] = []
-    out.reserveCapacity(src.count)
-    var i = 0
-    while i < src.count {
-      if i + needle.count <= src.count {
-        var matched = true
-        for j in 0..<needle.count where src[i + j] != needle[j] {
-          matched = false
-          break
-        }
-        if matched {
-          out.append(contentsOf: rep)
-          i += needle.count
-          continue
-        }
-      }
-      out.append(src[i])
-      i += 1
-    }
-    return String(decoding: out, as: UTF8.self)
-  }
-
   internal static func containsASCIIFolded(_ haystack: String, needle: String) -> Bool {
     let hayBytes = Array(haystack.utf8)
     let needleBytes = Array(needle.utf8).map { ($0 >= 0x41 && $0 <= 0x5A) ? ($0 + 32) : $0 }

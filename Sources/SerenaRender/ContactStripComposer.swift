@@ -1,5 +1,5 @@
 /// Errors thrown by `ContactStripComposer` when composing a contact-sheet image.
-public enum ContactStripError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum ContactStripError: Error, Sendable, Equatable, CustomStringConvertible {
   case emptyFrames
   case invalidFrameDimensions(width: Int, height: Int)
   case mismatchedDimensions(
@@ -11,7 +11,7 @@ public enum ContactStripError: Error, Sendable, Equatable, CustomStringConvertib
   )
   case dimensionsTooLarge(width: Int, height: Int)
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .emptyFrames:
       return "Contact strip requires at least one framebuffer"
@@ -27,19 +27,19 @@ public enum ContactStripError: Error, Sendable, Equatable, CustomStringConvertib
 
 /// Tiles an ordered sequence of `RGBA8Framebuffer` snapshots into a single contact-sheet
 /// framebuffer or PNG (`--strip OUT.png`) with configurable columns and separator borders.
-public enum ContactStripComposer {
+package enum ContactStripComposer {
   /// Default separator color between tiles (subtle dark slate).
-  public static let defaultSeparatorColor = RGBA8Pixel(r: 44, g: 48, b: 56, a: 255)
+  package static let defaultSeparatorColor = RGBA8Pixel(r: 44, g: 48, b: 56, a: 255)
   /// Default background fill for trailing empty grid cells.
-  public static let defaultBackgroundColor = RGBA8Pixel(r: 18, g: 20, b: 24, a: 255)
+  package static let defaultBackgroundColor = RGBA8Pixel(r: 18, g: 20, b: 24, a: 255)
   /// Maximum safe output dimension along either axis.
-  public static let maxSheetDimension: Int = 16_384
+  package static let maxSheetDimension: Int = 16_384
 
   /// Composes `frames` left-to-right, top-to-bottom into one contact-sheet `RGBA8Framebuffer`.
   ///
   /// When `columns` exceeds `frames.count`, the sheet width shrinks to `frames.count` columns so
   /// single-row strips avoid dead trailing margin.
-  public static func compose(
+  package static func compose(
     _ frames: [RGBA8Framebuffer],
     columns: Int = 4,
     separatorWidth: Int = 1,
@@ -118,7 +118,7 @@ public enum ContactStripComposer {
   }
 
   /// Composes `frames` into a contact-sheet framebuffer and encodes it as a valid RGBA8 PNG.
-  public static func encodePNG(
+  package static func encodePNG(
     _ frames: [RGBA8Framebuffer],
     columns: Int = 4,
     separatorWidth: Int = 1,

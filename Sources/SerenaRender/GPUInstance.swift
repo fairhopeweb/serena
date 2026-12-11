@@ -1,10 +1,10 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Primitive discriminant stored in `GPUInstance.params.y`, matching the WGSL uber-shader ABI.
 ///
 /// Mirrors Rune's 14-kind instanced uber-quad architecture (`crates/rune/src/render/instance.rs`).
 @frozen
-public enum PrimitiveKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum PrimitiveKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case rect = 0
   case shadow = 1
   case glyph = 2
@@ -21,22 +21,22 @@ public enum PrimitiveKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
   case backdropBlur = 13
 
   @inlinable
-  public var shaderValue: Float {
+  package var shaderValue: Float {
     Float(rawValue)
   }
 }
 
 /// 32-byte per-frame uniform block bound at `@group(0) @binding(0)` by the uber-shader.
 @frozen
-public struct GlobalsUniform: BitwiseCopyable, Sendable, Equatable {
-  public var viewport: SIMD2<Float>
+package struct GlobalsUniform: BitwiseCopyable, Sendable, Equatable {
+  package var viewport: SIMD2<Float>
   /// Split presentation timestamp `[tHi, tLo]` for analytic GPU springs.
-  public var splitTime: SIMD2<Float>
+  package var splitTime: SIMD2<Float>
   /// `[srgbBlend, byteSource, fadeStop0, fadeStop1]`.
-  public var flags: SIMD4<Float>
+  package var flags: SIMD4<Float>
 
   @inlinable
-  public init(
+  package init(
     viewport: SIMD2<Float>,
     splitTime: SIMD2<Float> = .zero,
     flags: SIMD4<Float> = .zero
@@ -52,29 +52,29 @@ public struct GlobalsUniform: BitwiseCopyable, Sendable, Equatable {
 /// Layout is verified at compile/test time to match WGSL `@location(0)...(7)` vertex instance
 /// attributes with zero padding bytes, making `Span<GPUInstance>` / `RawSpan` uploads zero-copy.
 @frozen
-public struct GPUInstance: BitwiseCopyable, Sendable, Equatable {
+package struct GPUInstance: BitwiseCopyable, Sendable, Equatable {
   /// `[x, y, width, height]` in device pixels.
-  public var rect: SIMD4<Float>
+  package var rect: SIMD4<Float>
   /// Corner radii `[tl, tr, br, bl]` (negative selects Apple continuous squircle curve).
-  public var radii: SIMD4<Float>
+  package var radii: SIMD4<Float>
   /// Premultiplied linear RGBA fill color.
-  public var fill: SIMD4<Float>
+  package var fill: SIMD4<Float>
   /// Premultiplied linear RGBA border color (or kind-specific metadata for glyph/image/layer).
-  public var border: SIMD4<Float>
+  package var border: SIMD4<Float>
   /// `[borderWidth, kind, shadowSigma, opacityOrGamma]`.
-  public var params: SIMD4<Float>
+  package var params: SIMD4<Float>
   /// Atlas UV rect, gradient stops, or per-side border widths.
-  public var uv: SIMD4<Float>
+  package var uv: SIMD4<Float>
   /// Clip rect `[x0, y0, x1, y1]` in device pixels.
-  public var clip: SIMD4<Float>
+  package var clip: SIMD4<Float>
   /// Packed f16 soft-edge fade widths (`fade[0..1]`), normalized offsets (`fade[2]`), and
   /// signed/mixed clip corner radii (`fade[3]`).
-  public var fade: SIMD4<UInt32>
+  package var fade: SIMD4<UInt32>
 
-  public static let noClip = SIMD4<Float>(-1e6, -1e6, 1e6, 1e6)
+  package static let noClip = SIMD4<Float>(-1e6, -1e6, 1e6, 1e6)
 
   @inlinable
-  public init(
+  package init(
     rect: SIMD4<Float>,
     radii: SIMD4<Float> = .zero,
     fill: SIMD4<Float> = .zero,
@@ -96,7 +96,7 @@ public struct GPUInstance: BitwiseCopyable, Sendable, Equatable {
 
   /// Convenience factory for a rounded rectangle primitive (`PrimitiveKind.rect`).
   @inlinable
-  public static func roundedRect(
+  package static func roundedRect(
     rect: SIMD4<Float>,
     radius: Float = 0,
     fill: Color,
@@ -118,7 +118,7 @@ public struct GPUInstance: BitwiseCopyable, Sendable, Equatable {
 
   /// Convenience factory for an analytic Gaussian rounded-box shadow (`PrimitiveKind.shadow`).
   @inlinable
-  public static func shadow(
+  package static func shadow(
     rect: SIMD4<Float>,
     radius: Float = 0,
     color: Color,
@@ -140,7 +140,7 @@ public struct GPUInstance: BitwiseCopyable, Sendable, Equatable {
 
 /// Abstract GPU/CPU rendering backend contract (implemented by `SerenaRef` CPU oracle in Phase 1
 /// and WebGPU/Dawn or Vulkan/Metal in Phase 2).
-public protocol RenderBackend: ~Copyable {
+package protocol RenderBackend: ~Copyable {
   associatedtype BackendError: Error
 
   mutating func submit(

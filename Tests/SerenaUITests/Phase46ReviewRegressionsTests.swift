@@ -101,6 +101,23 @@ struct Phase46ReviewRegressionsTests {
     #endif
   }
 
+  @Test("Preferences initialization leaves a nonempty directory untouched")
+  func preferencesDirectoryIsNotQuarantined() throws {
+    let root = try Self.makeTempDir(tag: "preferences-directory")
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    let path = "\(root)/preferences.json"
+    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+    let child = URL(fileURLWithPath: "\(path)/important.txt")
+    let contents = Data("keep me".utf8)
+    try contents.write(to: child)
+
+    let provider = FileAppStorageProvider(filePath: path)
+    #expect(provider.allKeys.isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: "\(path).corrupt"))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: path) == ["important.txt"])
+    #expect(try Data(contentsOf: child) == contents)
+  }
+
   @Test("FileAppStorageProvider atomically replaces existing files and overwrites stale .corrupt")
   func atomicReplacementAndCorruptOverwrite() throws {
     let dir = try Self.makeTempDir(tag: "atomic-replace")

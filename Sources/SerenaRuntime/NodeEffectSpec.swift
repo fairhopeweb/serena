@@ -1,29 +1,29 @@
-public import SerenaCore
-public import SerenaRender
+package import SerenaCore
+package import SerenaRender
 
 /// Retained render-thread specification for `PrimitiveKind.effect` attached to `NodeVisual`.
-public struct NodeEffectSpec: Sendable, Equatable {
-  public var kind: EffectKind
-  public var phase: EffectPhase
-  public var style: UInt32
-  public var customShaderID: UInt32
-  public var intensity: Float
-  public var radius: Float
-  public var speed: Float
-  public var param0: Float
-  public var param1: Float
-  public var color0: Color
-  public var color1: Color
-  public var color2: Color
-  public var color3: Color
-  public var liveUniforms: LiveUniforms?
-  public var liveBars: LiveBars?
-  public var glassContainerID: NodeID?
-  public var glassContainerSpacing: Float
-  public var isInteractiveGlass: Bool
-  public var animated: Bool
+package struct NodeEffectSpec: Sendable, Equatable {
+  package var kind: EffectKind
+  package var phase: EffectPhase
+  package var style: UInt32
+  package var customShaderID: UInt32
+  package var intensity: Float
+  package var radius: Float
+  package var speed: Float
+  package var param0: Float
+  package var param1: Float
+  package var color0: Color
+  package var color1: Color
+  package var color2: Color
+  package var color3: Color
+  package var liveUniforms: LiveUniforms?
+  package var liveBars: LiveBars?
+  package var glassContainerID: NodeID?
+  package var glassContainerSpacing: Float
+  package var isInteractiveGlass: Bool
+  package var animated: Bool
 
-  public init(
+  package init(
     kind: EffectKind,
     phase: EffectPhase = .draw,
     style: UInt32 = 0,
@@ -67,7 +67,7 @@ public struct NodeEffectSpec: Sendable, Equatable {
   }
 
   /// Whether this effect draws behind the node's own background fill and children.
-  public var drawsBeforeBackground: Bool {
+  package var drawsBeforeBackground: Bool {
     switch kind {
     case .glow, .pulse, .liquidGlass, .meshGradient, .audioBars:
       return true
@@ -78,7 +78,7 @@ public struct NodeEffectSpec: Sendable, Equatable {
     }
   }
 
-  public static func == (lhs: Self, rhs: Self) -> Bool {
+  package static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.kind == rhs.kind
       && lhs.phase == rhs.phase
       && lhs.style == rhs.style

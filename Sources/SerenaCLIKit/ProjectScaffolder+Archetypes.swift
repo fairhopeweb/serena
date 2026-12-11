@@ -80,7 +80,7 @@ extension ProjectScaffolder {
               .id("settings-row-\\(section.id)")
             }
             .listStyle(.sidebar)
-            .alignSelf(.stretch)
+            .fillCrossAxis()
             .flexGrow(1)
             .id("settings-sidebar")
           }
@@ -212,7 +212,7 @@ extension ProjectScaffolder {
           folderID: "archive",
           sender: "Design Systems",
           subject: "Tokenized palette ready",
-          body: "Edit tokens.json during serena dev to hot-reload palette and radii live.",
+          body: "Use theme tokens for consistent colors and corner radii across views.",
           isStarred: false
         ),
       ]
@@ -326,7 +326,12 @@ extension ProjectScaffolder {
                 .accessibilityAddTraits(.isHeader)
                 .id("detail-subject")
               Spacer()
-              Badge(message.sender, variant: .accent)
+              Text(message.sender)
+                .font(theme.typography.caption)
+                .foregroundStyle(theme.palette.accent)
+                .padding(horizontal: 8, vertical: 2)
+                .background(theme.palette.accentSubtle)
+                .cornerRadius(theme.radii.pill)
               Button(message.isStarred ? "Unstar" : "Star") { model.toggleStarForSelected() }
                 .buttonStyle(.bordered)
                 .id("toggle-star-button")

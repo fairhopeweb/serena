@@ -58,11 +58,11 @@ struct Phase32RuntimeBaselinesAndCustomTests {
       style: CompactStyle(width: .points(60), height: .points(30)),
       visual: NodeVisual(background: .green)
     )
-    let customBox = CustomLayoutBox(cacheKey: 42) { containerID, availW, availH, driver in
+    let customBox = CustomLayoutBox(cacheKey: 42) { context, availW, availH, driver in
       guard let c0 = driver.childID(at: 0), let c1 = driver.childID(at: 1) else { return .zero }
       let m = driver.measureChild(c1, availableWidth: availW, availableHeight: availH)
       if driver.isPerformingLayout {
-        AppSession.markCustomChildHidden(c0, in: containerID)
+        context.markChildHidden(c0)
         driver.placeChild(c1, x: 10, y: 10, width: m.size.x, height: m.size.y)
       }
       return LeafMeasurement(size: SIMD2(m.size.x + 10, m.size.y + 10))
@@ -139,13 +139,13 @@ struct Phase32RuntimeBaselinesAndCustomTests {
     let keptID = NodeID(rawValue: 902)
     let reusedID = NodeID(rawValue: 903)
 
-    let solver = CustomLayoutBox(cacheKey: 0xD04A_0001) { cid, availW, availH, driver in
+    let solver = CustomLayoutBox(cacheKey: 0xD04A_0001) { context, availW, availH, driver in
       guard let c0 = driver.childID(at: 0) else { return .zero }
       let m0 = driver.measureChild(c0, availableWidth: availW, availableHeight: availH)
       if driver.isPerformingLayout {
         driver.placeChild(c0, x: 0, y: 0, width: m0.size.x, height: m0.size.y)
         if driver.childCount > 1, let c1 = driver.childID(at: 1) {
-          AppSession.markCustomChildHidden(c1, in: cid)
+          context.markChildHidden(c1)
         }
       }
       return m0
@@ -220,14 +220,14 @@ struct Phase32RuntimeBaselinesAndCustomTests {
       var pickBlue = false
     }
     let flag = SelectorFlag()
-    let solver = CustomLayoutBox(cacheKey: 0) { cid, availW, availH, driver in
+    let solver = CustomLayoutBox(cacheKey: 0) { context, availW, availH, driver in
       guard let c0 = driver.childID(at: 0), let c1 = driver.childID(at: 1) else { return .zero }
       let chosen = flag.pickBlue ? c1 : c0
       let hidden = flag.pickBlue ? c0 : c1
       let m = driver.measureChild(chosen, availableWidth: availW, availableHeight: availH)
       if driver.isPerformingLayout {
         driver.placeChild(chosen, x: 0, y: 0, width: m.size.x, height: m.size.y)
-        AppSession.markCustomChildHidden(hidden, in: cid)
+        context.markChildHidden(hidden)
       }
       return m
     }

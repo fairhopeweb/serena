@@ -1,15 +1,17 @@
-import Serena
-import Synchronization
+import SerenaHost
+import SerenaHostSPI
+import SerenaUI
 import Testing
 
-#if canImport(Darwin)
-  import Darwin
+#if os(macOS)
+  import SerenaDesktop
+  import Synchronization
 #endif
 
 @Suite("Phase 47 — macOS Apple Event kAEGetURL Ingress Hardware Spike", .serialized)
 struct Phase47MacOpenURLSpikeTests {
-  @Test("Umbrella Serena exports Phase 47 deep-link, handoff, & revealFile APIs")
-  func umbrellaExportsPhase47APIs() async {
+  @Test("Deep links, handoff paths, and file reveal actions validate their inputs")
+  func deepLinksHandoffAndFileReveal() async {
     #expect(OpenURLValidator.validate("serena://spike/1") == "serena://spike/1")
     #expect(OpenURLValidator.validate("javascript:alert(1)") == nil)
     #expect(SingleInstanceHandoff.socketPath(forIdentifier: "com.serena.spike").utf8.count <= 100)

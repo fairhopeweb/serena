@@ -1,5 +1,5 @@
 /// Errors thrown while parsing binary TrueType/OpenType (`sfnt`) font files.
-public enum SFNTError: Error, Sendable, Equatable {
+package enum SFNTError: Error, Sendable, Equatable {
   case truncatedData
   case invalidSignature(UInt32)
   case missingRequiredTable(String)
@@ -95,7 +95,7 @@ extension Span where Element == UInt8 {
 }
 
 /// Pure-Swift binary TrueType/OpenType (`sfnt` / `ttcf`) parser reading `RawSpan` or `[UInt8]`.
-public enum SFNTParser {
+package enum SFNTParser {
   static let tagHead: UInt32 = 0x6865_6164
   static let tagMaxp: UInt32 = 0x6D61_7870
   static let tagHhea: UInt32 = 0x6868_6561
@@ -124,17 +124,17 @@ public enum SFNTParser {
 
   /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection directly from a `RawSpan`.
   @safe
-  public static func parse(_ rawBytes: RawSpan) throws(SFNTError) -> SFNTFontFace {
+  package static func parse(_ rawBytes: RawSpan) throws(SFNTError) -> SFNTFontFace {
     try parseFace(rawBytes, index: 0)
   }
 
   /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection from `[UInt8]`.
-  public static func parse(_ bytes: [UInt8]) throws(SFNTError) -> SFNTFontFace {
+  package static func parse(_ bytes: [UInt8]) throws(SFNTError) -> SFNTFontFace {
     try parseFace(bytes, index: 0)
   }
 
   /// Parses face 0 of an SFNT binary font or `.ttc`/`.otc` collection from `Span<UInt8>`.
-  public static func parse(_ bytes: Span<UInt8>) throws(SFNTError) -> SFNTFontFace {
+  package static func parse(_ bytes: Span<UInt8>) throws(SFNTError) -> SFNTFontFace {
     try parseFace(bytes, index: 0)
   }
 

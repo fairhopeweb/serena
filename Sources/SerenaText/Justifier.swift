@@ -1,26 +1,26 @@
 /// Policy parameters for `KnuthPlassJustifier` total-fit paragraph line breaking.
 @frozen
-public struct JustifyOptions: BitwiseCopyable, Sendable, Equatable {
+package struct JustifyOptions: BitwiseCopyable, Sendable, Equatable {
   /// Maximum preferred space stretch as a fraction of the natural space width.
-  public var stretchRatio: Double
+  package var stretchRatio: Double
   /// Maximum allowed space shrink as a fraction of the natural space width (`0...1`).
-  public var shrinkRatio: Double
+  package var shrinkRatio: Double
   /// Multiplier penalizing compressed lines relative to stretched lines.
-  public var compressionPenalty: Double
+  package var compressionPenalty: Double
   /// Extra stretch allowance (as a fraction of line width) during the emergency DP pass.
-  public var emergencyStretch: Double
+  package var emergencyStretch: Double
   /// Penalty added when consecutive lines differ by more than one fitness class.
-  public var adjacentFitnessPenalty: Double
+  package var adjacentFitnessPenalty: Double
   /// Preferred minimum fill fraction for the paragraph's final line.
-  public var lastLineTargetFill: Double
+  package var lastLineTargetFill: Double
   /// Penalty for an underfilled widow final line.
-  public var widowPenalty: Double
+  package var widowPenalty: Double
   /// When `true`, spaces stretch/shrink to meet `lineWidth` flush; when `false`, optimizes
   /// balanced ragged-right slack demerits across the paragraph.
-  public var justify: Bool
+  package var justify: Bool
 
   @inlinable
-  public init(
+  package init(
     stretchRatio: Double = 0.6,
     shrinkRatio: Double = 0.25,
     compressionPenalty: Double = 2.0,
@@ -49,15 +49,15 @@ public struct JustifyOptions: BitwiseCopyable, Sendable, Equatable {
 
 /// Measured word box and trailing inter-word space width supplied to `KnuthPlassJustifier`.
 @frozen
-public struct JustifyWord: BitwiseCopyable, Sendable, Equatable {
-  public var width: Double
-  public var spaceAfter: Double
-  public var characterCount: Int
-  public var itemStart: Int
-  public var itemEnd: Int
+package struct JustifyWord: BitwiseCopyable, Sendable, Equatable {
+  package var width: Double
+  package var spaceAfter: Double
+  package var characterCount: Int
+  package var itemStart: Int
+  package var itemEnd: Int
 
   @inlinable
-  public init(
+  package init(
     width: Double,
     spaceAfter: Double,
     characterCount: Int = 1,
@@ -74,35 +74,35 @@ public struct JustifyWord: BitwiseCopyable, Sendable, Equatable {
 
 /// One solved line produced by `KnuthPlassJustifier`.
 @frozen
-public struct JustifiedLine: BitwiseCopyable, Sendable, Equatable {
-  public var wordStart: Int
-  public var wordEnd: Int
-  public var naturalWidth: Double
-  public var targetWidth: Double
-  public var extraWordSpacing: Double
-  public var demerits: Double
-  public var fitnessClass: UInt8
-  public var isLastLine: Bool
+package struct JustifiedLine: BitwiseCopyable, Sendable, Equatable {
+  package var wordStart: Int
+  package var wordEnd: Int
+  package var naturalWidth: Double
+  package var targetWidth: Double
+  package var extraWordSpacing: Double
+  package var demerits: Double
+  package var fitnessClass: UInt8
+  package var isLastLine: Bool
 
   @inlinable
-  public var wordCount: Int { max(wordEnd - wordStart, 0) }
+  package var wordCount: Int { max(wordEnd - wordStart, 0) }
 
   @inlinable
-  public var gapCount: Int { max(wordEnd - wordStart - 1, 0) }
+  package var gapCount: Int { max(wordEnd - wordStart - 1, 0) }
 
   @inlinable
-  public var renderedWidth: Double {
+  package var renderedWidth: Double {
     naturalWidth + extraWordSpacing * Double(gapCount)
   }
 }
 
 /// Complete paragraph break solution from `KnuthPlassJustifier`.
-public struct JustifyResult: Sendable, Equatable {
-  public var lines: [JustifiedLine]
-  public var totalDemerits: Double
-  public var usedFallback: Bool
+package struct JustifyResult: Sendable, Equatable {
+  package var lines: [JustifiedLine]
+  package var totalDemerits: Double
+  package var usedFallback: Bool
 
-  public init(lines: [JustifiedLine], totalDemerits: Double, usedFallback: Bool) {
+  package init(lines: [JustifiedLine], totalDemerits: Double, usedFallback: Bool) {
     self.lines = lines
     self.totalDemerits = totalDemerits
     self.usedFallback = usedFallback
@@ -111,11 +111,11 @@ public struct JustifyResult: Sendable, Equatable {
 
 /// Optimal total-fit Knuth-Plass paragraph line breaker minimizing raggedness and spacing demerits
 /// across the whole paragraph, with an emergency pass and greedy fallback.
-public enum KnuthPlassJustifier {
+package enum KnuthPlassJustifier {
   private static let fitnessCount = 4
 
   /// Solves optimal line breaks for `words` within `lineWidth`.
-  public static func solve(
+  package static func solve(
     words: [JustifyWord],
     lineWidth: Double,
     options: JustifyOptions = JustifyOptions()
@@ -140,7 +140,7 @@ public enum KnuthPlassJustifier {
   }
 
   /// First-fit greedy line breaker used both as baseline comparator and guaranteed fallback.
-  public static func greedySolve(
+  package static func greedySolve(
     words: [JustifyWord],
     lineWidth: Double
   ) -> JustifyResult {
@@ -180,7 +180,7 @@ public enum KnuthPlassJustifier {
   }
 
   /// Classic sum-of-squared-slack raggedness score over non-last lines (lower = more balanced).
-  public static func raggednessScore(
+  package static func raggednessScore(
     lines: [JustifiedLine],
     lineWidth: Double
   ) -> Double {

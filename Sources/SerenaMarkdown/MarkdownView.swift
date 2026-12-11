@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText
@@ -31,11 +31,11 @@ extension View {
 
 /// Streaming-safe Markdown renderer combining `Inter` typography with pluggable fenced code blocks.
 public struct MarkdownView: View {
-  public let blocks: [MarkdownBlock]
-  public let keyPrefix: String?
-  public let onOpenLink: (@AppActor (String) -> Void)?
-  public let codeBlockRenderer: MarkdownCodeBlockRenderer?
-  public let provenance: SourceProvenance
+  package let blocks: [MarkdownBlock]
+  package let keyPrefix: String?
+  package let onOpenLink: (@AppActor (String) -> Void)?
+  package let codeBlockRenderer: MarkdownCodeBlockRenderer?
+  package let provenance: SourceProvenance
   @Environment(\.theme) private var theme
   @Environment(\.markdownCodeBlockRenderer) private var envCodeBlockRenderer
 
@@ -80,7 +80,7 @@ public struct MarkdownView: View {
     VStack(alignment: .leading, spacing: theme.spacing.sm) {
       ForEach(0..<blocks.count, id: \.self) { index in
         blockView(blocks[index], index: index, theme: theme, prefix: prefix)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
       }
     }
     .accessibilityLabel("Markdown")
@@ -207,7 +207,7 @@ public struct MarkdownView: View {
     return HStack(alignment: .top, spacing: theme.spacing.sm) {
       Box()
         .frame(width: 3)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .background(theme.palette.accent)
         .cornerRadius(theme.radii.pill)
       inlineFlow(inlines: inlines, baseStyle: style, theme: theme)

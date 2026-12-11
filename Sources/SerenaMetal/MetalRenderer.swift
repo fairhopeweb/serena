@@ -1,4 +1,4 @@
-public import SerenaRender
+package import SerenaRender
 
 internal struct MetalFrameContext {
   let globals: GlobalsUniform
@@ -9,48 +9,41 @@ internal struct MetalFrameContext {
   let variant: ActiveUberVariant
   let pinnedEnabled: Bool
   let clearColor: SIMD4<Float>
-  let layerPlan: LayerFramePlan
-  let scopeByBegin: [Int: Int]
-  let compositeIndices: [Int: Int]
-  let layerRects: [Int: SIMD4<Float>]
-  let layerTextures: [Int: MetalOwnedTexture]
-  let freshLayerScopes: Set<Int>
+  let layers: GPUPreparedLayers<MetalOwnedTexture>
 }
 
 /// Native single-command-buffer Apple Metal frame execution engine supporting `RGBA16Float`
 /// linear rendering, isolated & cached layers, Gaussian layer blur, dual-filter backdrop blur,
 /// partial-damage scissor culling, unified-memory readback, and 120 Hz `CAMetalLayer` presentation.
-public final class MetalRenderer {
-  public let context: MetalContext
+package final class MetalRenderer {
+  package let context: MetalContext
   internal let resources: MetalResourcePool
-  public var validateSwapchainFrames = false
-  public var effectRegistry: EffectRegistry?
+  package var validateSwapchainFrames = false
+  package var effectRegistry: EffectRegistry?
   package var failedCustomEffectKeys: Set<UInt64> = []
-  public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
+  package var lastSubmitTimings: GPUSubmitTimings = .zero
 
   internal var activeDrawCallCount = 0
   internal var activeLayerPassCount = 0
   internal var activeCommandBufferCount = 0
   internal var defaultPresentsWithTransaction = false
 
-  private var renderedLayerTargetIDs: Set<UInt64> = []
-  private var hasRetainedMainTarget = false
-  private var retainedWidth = 0
-  private var retainedHeight = 0
+  private var renderedLayerSizes: [UInt64: SIMD2<Int>] = [:]
+  private var mainSurface = SurfaceLifecycleMachine.State.unconfigured
   private var lastOffscreenTarget: MetalOwnedTexture?
   private var scratchInstances: [GPUInstance] = []
 
-  public init(context: MetalContext) throws(SerenaGPUError) {
+  package init(context: MetalContext) throws(SerenaGPUError) {
     self.context = context
     self.resources = try MetalResourcePool(context: context)
   }
 
-  public convenience init() throws(SerenaGPUError) {
+  package convenience init() throws(SerenaGPUError) {
     try self.init(context: try MetalContext())
   }
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU.
-  public func validateAllShaders() throws(SerenaGPUError) -> [String] {
+  package func validateAllShaders() throws(SerenaGPUError) -> [String] {
     try context.validateAllShaders()
   }
 
@@ -67,9 +60,9 @@ public final class MetalRenderer {
   }
 
   /// Invalidates retained main framebuffer and cached isolated layer render flags.
-  public func invalidateRetainedState() {
-    hasRetainedMainTarget = false
-    renderedLayerTargetIDs.removeAll(keepingCapacity: true)
+  package func invalidateRetainedState() {
+    mainSurface.send(.invalidate)
+    renderedLayerSizes.removeAll(keepingCapacity: true)
   }
 
   internal static func sanitizeColor(_ color: SIMD4<Float>) -> SIMD4<Float> {
@@ -81,16 +74,12 @@ public final class MetalRenderer {
     )
   }
 
-  internal func setLastSubmitTimings(_ timings: GPUSubmitTimings) {
-    lastSubmitTimings = timings
+  package func isLayerTargetRendered(_ targetID: UInt64, size: SIMD2<Int>) -> Bool {
+    renderedLayerSizes[targetID] == size
   }
 
-  internal func isLayerTargetRendered(_ targetID: UInt64) -> Bool {
-    renderedLayerTargetIDs.contains(targetID)
-  }
-
-  internal func markLayerTargetRendered(_ targetID: UInt64) {
-    renderedLayerTargetIDs.insert(targetID)
+  internal func markLayerTargetRendered(_ targetID: UInt64, size: SIMD2<Int>) {
+    renderedLayerSizes[targetID] = size
   }
 
   internal func resetFrameCounters() {
@@ -101,70 +90,70 @@ public final class MetalRenderer {
 
   // MARK: - Resource Upload Forwarding
 
-  public var glyphPageCount: Int { resources.glyphPageCount }
-  public var imageCount: Int { resources.imageCount }
+  package var glyphPageCount: Int { resources.glyphPageCount }
+  package var imageCount: Int { resources.imageCount }
 
-  public func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
+  package func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError) {
     try resources.uploadOutlineStore(store)
     invalidateRetainedState()
   }
 
-  public func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError) {
+  package func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError) {
     try resources.uploadPackedOutlineWords(words)
     invalidateRetainedState()
   }
 
-  public func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(SerenaGPUError) {
+  package func uploadPackedOutlineSIMD4(_ texels: [SIMD4<UInt32>]) throws(SerenaGPUError) {
     try resources.uploadPackedOutlineSIMD4(texels)
     invalidateRetainedState()
   }
 
-  public func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
+  package func uploadImage(_ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     try resources.uploadImage(image)
     invalidateRetainedState()
   }
 
-  public func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(SerenaGPUError) {
+  package func replaceImage(at index: Int, _ image: RGBA8Framebuffer) throws(SerenaGPUError) {
     try resources.replaceImage(at: index, image)
     invalidateRetainedState()
   }
 
-  public func appendDummyImage() {
+  package func appendDummyImage() {
     resources.appendDummyImage()
     invalidateRetainedState()
   }
 
-  public func setDummyImage(at index: Int) {
+  package func setDummyImage(at index: Int) {
     resources.setDummyImage(at: index)
     invalidateRetainedState()
   }
 
-  public func truncateImages(to count: Int) {
+  package func truncateImages(to count: Int) {
     resources.truncateImages(to: count)
     invalidateRetainedState()
   }
 
-  public func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
+  package func uploadGlyphPage(_ page: GlyphPage) throws(SerenaGPUError) {
     try resources.uploadGlyphPage(page)
     invalidateRetainedState()
   }
 
-  public func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(SerenaGPUError) {
+  package func replaceGlyphPage(at index: Int, _ page: GlyphPage) throws(SerenaGPUError) {
     try resources.replaceGlyphPage(at: index, page)
     invalidateRetainedState()
   }
 
-  public func appendDummyGlyphPage() {
+  package func appendDummyGlyphPage() {
     resources.appendDummyGlyphPage()
     invalidateRetainedState()
   }
 
-  public func setDummyGlyphPage(at index: Int) {
+  package func setDummyGlyphPage(at index: Int) {
     resources.setDummyGlyphPage(at: index)
     invalidateRetainedState()
   }
 
-  public func truncateGlyphPages(to count: Int) {
+  package func truncateGlyphPages(to count: Int) {
     resources.truncateGlyphPages(to: count)
     invalidateRetainedState()
   }
@@ -285,7 +274,7 @@ extension MetalRenderer {
   }
 
   /// Reads back the most recently rendered offscreen target on demand, if one is resident.
-  public func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer? {
+  package func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer? {
     guard let target = lastOffscreenTarget else {
       return nil
     }
@@ -363,10 +352,8 @@ extension MetalRenderer {
   ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
     let uploadStart = GPUClock.now()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
-    if retainedWidth != width || retainedHeight != height {
-      invalidateRetainedState()
-      retainedWidth = width
-      retainedHeight = height
+    if mainSurface.width != width || mainSurface.height != height {
+      mainSurface.send(.configured(width: width, height: height))
     }
     var frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
@@ -388,13 +375,13 @@ extension MetalRenderer {
       }
     }
     let cmd = try MetalCommandBuffer(context: context)
-    try renderAllIsolatedLayers(cmd: cmd, frame: frame, originalCount: instances.count)
-    if keptDraw.isPartialDamage && hasRetainedMainTarget && !layerPlan.hasBlurOrEffect,
+    try renderAllIsolatedLayers(cmd: cmd, frame: frame)
+    if keptDraw.isPartialDamage && !mainSurface.needsFreshPresent && !layerPlan.hasBlurOrEffect,
       case .partial(let rects) = keptDraw,
       Self.shouldUsePartialMainPass(rects: rects, width: width, height: height)
     {
       try encodePartialMainPass(
-        cmd: cmd, target: mainTarget, rects: rects, frame: frame, originalCount: instances.count
+        cmd: cmd, target: mainTarget, rects: rects, frame: frame, instances: instances
       )
     } else {
       try encodeTargetRange(
@@ -412,7 +399,7 @@ extension MetalRenderer {
     activeCommandBufferCount &+= 1
     let submitEnd = GPUClock.now()
 
-    hasRetainedMainTarget = true
+    mainSurface.send(.frame(.presented))
     pruneLayerTargets(layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs)
     return (
       uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
@@ -441,12 +428,12 @@ extension MetalRenderer {
     for idx in 0..<instances.count {
       allInstances.append(instances[idx])
     }
-    let prepared = try prepareIsolatedLayers(
-      allInstances: &allInstances,
-      layerPlan: layerPlan,
-      viewportWidth: width,
-      viewportHeight: height
-    )
+    let prepared = try GPUPreparedLayers<MetalOwnedTexture>(
+      allInstances: &allInstances, layerPlan: layerPlan,
+      maxDim: context.adapterInfo.maxTextureDimension2D
+    ) { id, w, h throws(SerenaGPUError) in
+      try resources.ensureLayerTarget(targetID: id, width: w, height: h)
+    }
     let (instBuf, instSlot) = try resources.uploadInstancesWithSlot(allInstances)
     return MetalFrameContext(
       globals: gpuGlobals,
@@ -457,12 +444,7 @@ extension MetalRenderer {
       variant: variant,
       pinnedEnabled: pinnedEnabled,
       clearColor: clearColor,
-      layerPlan: layerPlan,
-      scopeByBegin: prepared.scopeByBegin,
-      compositeIndices: prepared.compositeIndices,
-      layerRects: prepared.layerRects,
-      layerTextures: prepared.layerTextures,
-      freshLayerScopes: prepared.freshLayerScopes
+      layers: prepared
     )
   }
 
@@ -471,24 +453,18 @@ extension MetalRenderer {
     target: MetalOwnedTexture,
     rects: [PixelRect],
     frame: MetalFrameContext,
-    originalCount: Int
+    instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
     guard !rects.isEmpty else { return }
     let clearPipe = try context.pipelines.clearColor(pixelFormat: .rgba16Float)
-    let limit = min(max(originalCount, 0), frame.instances.count)
-    let culled = DamagePlanner.cullInstances(
-      instances: frame.instances.span.extracting(0..<limit),
-      to: rects,
-      viewport: frame.globals.viewport
-    )
     let enc = try cmd.beginRenderPass(target: target, loadClear: false)
     defer { enc.end() }
 
     enc.setViewport(width: target.width, height: target.height)
-    let targetRect = PixelRect(x0: 0, y0: 0, x1: target.width, y1: target.height)
-    for (rectIdx, rect) in rects.enumerated() {
-      let clamped = rect.intersected(with: targetRect)
-      guard !clamped.isEmpty else { continue }
+    try GPUFramePasses.renderDamage(
+      instances: instances, rects: rects,
+      width: target.width, height: target.height
+    ) { clamped, ranges throws(SerenaGPUError) in
       enc.setScissor(
         x: clamped.x0, y: clamped.y0, width: clamped.width, height: clamped.height,
         targetWidth: target.width, targetHeight: target.height
@@ -497,7 +473,7 @@ extension MetalRenderer {
       enc.setFragmentBytes(frame.clearColor, index: 0)
       enc.draw(primitive: .triangle, vertexCount: 3)
       activeDrawCallCount &+= 1
-      for subRange in culled[rectIdx] {
+      for subRange in ranges {
         try encodeInstanceRange(
           enc: enc,
           range: subRange,
@@ -526,13 +502,8 @@ extension MetalRenderer {
   }
 
   private func pruneLayerTargets(layerPlan: LayerFramePlan, retainedLayerIDs: Set<UInt64>) {
-    var keepIDs = retainedLayerIDs
-    for scope in layerPlan.scopes {
-      if let id = scope.disposition.targetID { keepIDs.insert(id) }
-    }
+    let keepIDs = layerPlan.layerTargetsToKeep(including: retainedLayerIDs)
     let evicted = resources.pruneLayerTargets(keeping: keepIDs)
-    if !evicted.isEmpty {
-      renderedLayerTargetIDs.subtract(evicted)
-    }
+    for id in evicted { renderedLayerSizes.removeValue(forKey: id) }
   }
 }

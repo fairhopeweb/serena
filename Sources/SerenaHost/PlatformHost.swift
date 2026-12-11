@@ -1,10 +1,10 @@
-public import SerenaCore
+package import SerenaCore
 @_exported public import SerenaHostSPI
-public import SerenaLayout
+package import SerenaLayout
 import Synchronization
 
 #if os(macOS)
-  @_exported public import SerenaMacWindow
+  internal import SerenaMacWindow
 #endif
 
 /// Cross-platform daemon RunLoop and accessory-policy helpers bridging `SerenaMacWindow` on macOS.
@@ -37,25 +37,25 @@ package enum DesktopAppRunLoop {
 }
 
 /// Snapshot of a host window's mutable runtime geometry, scale, focus, and lifecycle state.
-public struct WindowState: Sendable, Equatable {
-  public var title: String
-  public var width: Float
-  public var height: Float
-  public var frameOrigin: SIMD2<Float>
-  public var scaleFactor: Float
-  public var isFocused: Bool
-  public var isVisible: Bool
-  public var isOpen: Bool
-  public var hasPendingCloseRequest: Bool
-  public var theme: HostTheme
-  public var overlaySpec: OverlaySpec?
-  public var needsRedraw: Bool
-  public var safeAreaInsets: EdgeInsets
-  public var isInLiveResize: Bool
-  public var isFullScreen: Bool
-  public var frameAutosaveName: String?
+package struct WindowState: Sendable, Equatable {
+  package var title: String
+  package var width: Float
+  package var height: Float
+  package var frameOrigin: SIMD2<Float>
+  package var scaleFactor: Float
+  package var isFocused: Bool
+  package var isVisible: Bool
+  package var isOpen: Bool
+  package var hasPendingCloseRequest: Bool
+  package var theme: HostTheme
+  package var overlaySpec: OverlaySpec?
+  package var needsRedraw: Bool
+  package var safeAreaInsets: EdgeInsets
+  package var isInLiveResize: Bool
+  package var isFullScreen: Bool
+  package var frameAutosaveName: String?
 
-  public init(
+  package init(
     config: WindowConfig = WindowConfig(),
     overlaySpec: OverlaySpec? = nil,
     theme: HostTheme = .dark,
@@ -88,35 +88,35 @@ public struct WindowState: Sendable, Equatable {
   }
 
   /// Logical frame rectangle combining `frameOrigin` and logical `(width, height)`.
-  public var frame: LayoutRect {
+  package var frame: LayoutRect {
     LayoutRect(x: frameOrigin.x, y: frameOrigin.y, width: width, height: height)
   }
 
   /// Logical viewport dimensions in points.
-  public var viewport: SIMD2<Float> {
+  package var viewport: SIMD2<Float> {
     SIMD2(width, height)
   }
 
   /// Backing framebuffer width in device pixels.
-  public var pixelWidth: Int {
+  package var pixelWidth: Int {
     WindowConfig.pixelDimension(width, scale: scaleFactor)
   }
 
   /// Backing framebuffer height in device pixels.
-  public var pixelHeight: Int {
+  package var pixelHeight: Int {
     WindowConfig.pixelDimension(height, scale: scaleFactor)
   }
 }
 
 /// Tightly-packed RGBA8 framebuffer handed off to a `PlatformHost` for presentation or capture.
-public struct HostFramebuffer: Sendable, Equatable {
-  public let width: Int
-  public let height: Int
-  public var bytes: [UInt8]
-  public let scaleFactor: Float
-  public let timestamp: Double
+package struct HostFramebuffer: Sendable, Equatable {
+  package let width: Int
+  package let height: Int
+  package var bytes: [UInt8]
+  package let scaleFactor: Float
+  package let timestamp: Double
 
-  public init(
+  package init(
     width: Int,
     height: Int,
     bytes: [UInt8],
@@ -136,7 +136,7 @@ public struct HostFramebuffer: Sendable, Equatable {
   }
 
   /// Creates a solid-filled RGBA8 framebuffer for deterministic tests and clear handoffs.
-  public init(
+  package init(
     width: Int,
     height: Int,
     fill pixel: SIMD4<UInt8> = SIMD4(0, 0, 0, 255),
@@ -161,14 +161,14 @@ public struct HostFramebuffer: Sendable, Equatable {
   }
 
   /// Reads the RGBA8 pixel at `(x, y)`.
-  public func pixel(x: Int, y: Int) -> SIMD4<UInt8> {
+  package func pixel(x: Int, y: Int) -> SIMD4<UInt8> {
     precondition(x >= 0 && x < width && y >= 0 && y < height, "Pixel coordinates out of bounds")
     let offset = (y * width + x) * 4
     return SIMD4(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3])
   }
 
   /// Writes the RGBA8 pixel at `(x, y)`.
-  public mutating func setPixel(x: Int, y: Int, _ pixel: SIMD4<UInt8>) {
+  package mutating func setPixel(x: Int, y: Int, _ pixel: SIMD4<UInt8>) {
     precondition(x >= 0 && x < width && y >= 0 && y < height, "Pixel coordinates out of bounds")
     let offset = (y * width + x) * 4
     bytes[offset] = pixel.x
@@ -178,13 +178,13 @@ public struct HostFramebuffer: Sendable, Equatable {
   }
 
   /// Total byte count (`width * height * 4`).
-  public var byteCount: Int {
+  package var byteCount: Int {
     bytes.count
   }
 }
 
 /// Cross-platform host windowing and event loop abstraction.
-public protocol PlatformHost: Sendable {
+package protocol PlatformHost: Sendable {
   var windowState: WindowState { get }
   var clipboard: any ClipboardStore { get }
 
@@ -196,19 +196,19 @@ public protocol PlatformHost: Sendable {
 }
 
 /// Timestamped host event scheduled for deterministic replay on a `HeadlessHost`.
-public struct HostScriptEvent: Sendable, Equatable {
+package struct HostScriptEvent: Sendable, Equatable {
   internal static let maxScriptSeconds: Double = 1e15
 
-  public let timestamp: VirtualClock.Instant
-  public let event: HostEvent
+  package let timestamp: VirtualClock.Instant
+  package let event: HostEvent
 
-  public init(timestamp: VirtualClock.Instant, event: HostEvent) {
+  package init(timestamp: VirtualClock.Instant, event: HostEvent) {
     self.timestamp = timestamp
     self.event = event
   }
 
   /// Convenience initializer accepting fractional virtual seconds since epoch `0`.
-  public init(atSeconds seconds: Double, event: HostEvent) {
+  package init(atSeconds seconds: Double, event: HostEvent) {
     self.timestamp = Self.instant(forSeconds: seconds)
     self.event = event
   }
@@ -221,7 +221,7 @@ public struct HostScriptEvent: Sendable, Equatable {
 
 /// Deterministic headless `PlatformHost` backed by `VirtualClock`, `MemoryClipboard`,
 /// scripted timestamped event replay, and in-memory framebuffer capture.
-public final class HeadlessHost: PlatformHost, Sendable {
+package final class HeadlessHost: PlatformHost, Sendable {
   private struct QueuedScript: Sendable {
     let sequence: UInt64
     let timestamp: VirtualClock.Instant
@@ -240,11 +240,11 @@ public final class HeadlessHost: PlatformHost, Sendable {
     var redrawRequestCount: UInt64 = 0
   }
 
-  public let clock: VirtualClock
-  public let memoryClipboard: MemoryClipboard
+  package let clock: VirtualClock
+  package let memoryClipboard: MemoryClipboard
   private let state: Mutex<InternalState>
 
-  public init(
+  package init(
     config: WindowConfig = WindowConfig(),
     overlaySpec: OverlaySpec? = nil,
     theme: HostTheme = .dark,
@@ -262,51 +262,51 @@ public final class HeadlessHost: PlatformHost, Sendable {
     )
   }
 
-  public var windowState: WindowState {
+  package var windowState: WindowState {
     state.withLock { $0.windowState }
   }
 
-  public var clipboard: any ClipboardStore {
+  package var clipboard: any ClipboardStore {
     memoryClipboard
   }
 
   /// Most recently presented framebuffer, if any.
-  public var lastPresentedFrame: HostFramebuffer? {
+  package var lastPresentedFrame: HostFramebuffer? {
     state.withLock { $0.lastPresentedFrame }
   }
 
   /// Rolling history of captured framebuffers (bounded by `maxCapturedFrames`).
-  public var capturedFrames: [HostFramebuffer] {
+  package var capturedFrames: [HostFramebuffer] {
     state.withLock { $0.capturedFrames }
   }
 
   /// Total number of frames handed off via `present(framebuffer:)`.
-  public var presentedFrameCount: UInt64 {
+  package var presentedFrameCount: UInt64 {
     state.withLock { $0.presentedFrameCount }
   }
 
   /// Total number of `requestRedraw()` calls observed by this host.
-  public var redrawRequestCount: UInt64 {
+  package var redrawRequestCount: UInt64 {
     state.withLock { $0.redrawRequestCount }
   }
 
   /// Number of scripted events still awaiting future timestamps.
-  public var pendingScriptEventCount: Int {
+  package var pendingScriptEventCount: Int {
     state.withLock { $0.scriptQueue.count }
   }
 
   /// Current fullscreen state tracked by this headless host.
-  public var isFullScreen: Bool {
+  package var isFullScreen: Bool {
     state.withLock { $0.windowState.isFullScreen }
   }
 
   /// Configured window frame autosave identifier, if any.
-  public var frameAutosaveName: String? {
+  package var frameAutosaveName: String? {
     state.withLock { $0.windowState.frameAutosaveName }
   }
 
   /// Records a window frame autosave identifier on this headless host.
-  public func setFrameAutosaveName(_ name: String) {
+  package func setFrameAutosaveName(_ name: String) {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.windowState.frameAutosaveName = name.isEmpty ? nil : name
@@ -314,7 +314,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
   }
 
   /// Toggles fullscreen state on this headless host and marks the window for redraw.
-  public func toggleFullScreen() {
+  package func toggleFullScreen() {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.windowState.isFullScreen.toggle()
@@ -323,7 +323,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
   }
 
   /// Schedules a single timestamped `HostScriptEvent` for deterministic virtual-clock replay.
-  public func enqueueScript(_ scriptEvent: HostScriptEvent) {
+  package func enqueueScript(_ scriptEvent: HostScriptEvent) {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.nextScriptSequence &+= 1
@@ -338,7 +338,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
   }
 
   /// Schedules a batch of timestamped `HostScriptEvent`s for deterministic replay.
-  public func enqueueScript(_ scriptEvents: [HostScriptEvent]) {
+  package func enqueueScript(_ scriptEvents: [HostScriptEvent]) {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       for item in scriptEvents {
@@ -356,7 +356,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
 
   /// Advances `clock` to `deadline` (if ahead of `clock.now`) and drains all scripted events due at
   /// or before `deadline` in exact `(timestamp, insertionOrder)` order.
-  public func drainDueEvents(upTo deadline: VirtualClock.Instant) -> [HostEvent] {
+  package func drainDueEvents(upTo deadline: VirtualClock.Instant) -> [HostEvent] {
     state.withLock { current in
       guard current.windowState.isOpen else { return [] }
       if deadline > clock.now {
@@ -367,12 +367,12 @@ public final class HeadlessHost: PlatformHost, Sendable {
   }
 
   /// Convenience helper advancing the virtual clock to `seconds` and draining due scripted events.
-  public func drainDueEvents(upToSeconds seconds: Double) -> [HostEvent] {
+  package func drainDueEvents(upToSeconds seconds: Double) -> [HostEvent] {
     drainDueEvents(upTo: HostScriptEvent.instant(forSeconds: seconds))
   }
 
   /// Advances `clock` by `duration` and drains all synthetic and due scripted events.
-  public func step(by duration: Duration) -> [HostEvent] {
+  package func step(by duration: Duration) -> [HostEvent] {
     precondition(duration >= .zero, "HeadlessHost step duration must be non-negative")
     return state.withLock { current in
       guard current.windowState.isOpen else { return [] }
@@ -381,21 +381,21 @@ public final class HeadlessHost: PlatformHost, Sendable {
     }
   }
 
-  public func pollEvents() -> [HostEvent] {
+  package func pollEvents() -> [HostEvent] {
     state.withLock { current in
       guard current.windowState.isOpen else { return [] }
       return Self.drainOpenEvents(at: clock.now, state: &current)
     }
   }
 
-  public func enqueueSynthetic(_ event: HostEvent) {
+  package func enqueueSynthetic(_ event: HostEvent) {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.syntheticQueue.append(event)
     }
   }
 
-  public func present(framebuffer: HostFramebuffer) {
+  package func present(framebuffer: HostFramebuffer) {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.lastPresentedFrame = framebuffer
@@ -410,7 +410,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
     }
   }
 
-  public func requestRedraw() {
+  package func requestRedraw() {
     state.withLock { current in
       guard current.windowState.isOpen else { return }
       current.windowState.needsRedraw = true
@@ -418,7 +418,7 @@ public final class HeadlessHost: PlatformHost, Sendable {
     }
   }
 
-  public func close() {
+  package func close() {
     state.withLock { current in
       current.windowState.isOpen = false
       current.windowState.isFocused = false

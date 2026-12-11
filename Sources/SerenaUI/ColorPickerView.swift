@@ -231,12 +231,12 @@ public struct ColorPicker: View {
     .black,
   ]
 
-  public let label: String
-  public let selection: Binding<Color>
-  public let swatches: [Color]
-  public let supportsOpacity: Bool
-  public let keyPrefix: String?
-  public let provenance: SourceProvenance
+  internal let label: String
+  internal let selection: Binding<Color>
+  internal let swatches: [Color]
+  internal let supportsOpacity: Bool
+  internal let keyPrefix: String?
+  internal let provenance: SourceProvenance
   @State private var rememberedHue: Double = 250.0
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
@@ -286,7 +286,7 @@ public struct ColorPicker: View {
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .role(.group)
+    .accessibilityRole(.group)
     .accessibilityLabel(label)
     .accessibilityValue(hexText)
     .id(prefix)
@@ -330,7 +330,7 @@ public struct ColorPicker: View {
                 .background(swatch)
                 .border(theme.palette.borderStrong, width: 1)
                 .cornerRadius(theme.radii.sm)
-                .role(.button)
+                .accessibilityRole(.button)
                 .accessibilityLabel("Swatch \(swatchHex)")
                 .disabled(disabled)
                 .focusable(!disabled)

@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaRender
 
 /// 24×24 continuous-squircle colored badge with optional `.glowEffect(.soft)` when selected.
 struct LauncherAppBadge: View {

@@ -21,14 +21,10 @@ public protocol EnvironmentKey {
 
 internal enum EnvironmentKeyID: Hashable, Sendable {
   case theme, colorScheme, isEnabled, reducedMotion, controlSize, viewportSize, safeAreaInsets
-  case scenePhase, deviceClass, layoutDirection, textSelectionEnabled
-  case tintColor, foregroundStyle, secondaryForegroundStyle, tertiaryForegroundStyle
-  case imageScale, symbolRenderingMode, symbolVariant, symbolCatalog
-  case font, semanticFont, fontDesign, fontWidth, fontFamily, fontWeight
-  case isBold, isItalic, isUnderlined, isStrikethrough
-  case multilineTextAlignment, lineLimit, truncationMode, minimumScaleFactor, baselineOffset
-  case openURL, dismiss, submitLabel, submitAction, buttonSizing
-  case buttonStyle, toggleStyle, textFieldStyle, pickerStyle, labelStyle, progressViewStyle
+  case scenePhase, deviceClass, layoutDirection
+  case tintColor, foregroundStyle
+  case font, semanticFont, fontWeight
+  case openURL, dismiss
   case object(ObjectIdentifier)
   case custom(ObjectIdentifier)
 }
@@ -145,41 +141,13 @@ internal enum EnvironmentDependency: Sendable {
   case scenePhase(ScenePhase)
   case deviceClass(DeviceClass)
   case layoutDirection(LayoutDirection)
-  case textSelectionEnabled(Bool)
   case tintColor(Color?)
   case foregroundStyle(SendableBox<AnyShapeStyle?>)
-  case secondaryForegroundStyle(SendableBox<AnyShapeStyle?>)
-  case tertiaryForegroundStyle(SendableBox<AnyShapeStyle?>)
-  case imageScale(ImageScale)
-  case symbolRenderingMode(SymbolRenderingMode?)
-  case symbolVariant(SymbolVariant)
-  case symbolCatalog(SymbolCatalog)
   case font(SendableBox<TextStyle?>)
   case semanticFont(SendableBox<Font?>)
-  case fontDesign(FontDesign?)
-  case fontWidth(FontWidth?)
-  case fontFamily(SendableBox<String?>)
   case fontWeight(FontWeight?)
-  case isBold(Bool?)
-  case isItalic(Bool?)
-  case isUnderlined(Bool?)
-  case isStrikethrough(Bool?)
-  case multilineTextAlignment(TextAlignment?)
-  case lineLimit(Int?)
-  case truncationMode(TruncationMode?)
-  case minimumScaleFactor(Float?)
-  case baselineOffset(Float?)
   case openURL(OpenURLAction)
   case dismiss(DismissAction)
-  case submitLabel(SubmitLabel)
-  case submitAction(SubmitAction?)
-  case buttonSizing(ButtonSizing)
-  case buttonStyle(AnyButtonStyle)
-  case toggleStyle(AnyToggleStyle)
-  case textFieldStyle(AnyTextFieldStyle)
-  case pickerStyle(AnyPickerStyle)
-  case labelStyle(AnyLabelStyle)
-  case progressViewStyle(AnyProgressViewStyle)
   case object(typeID: ObjectIdentifier, instanceID: ObjectIdentifier?)
   case custom(CustomEnvironmentDependency)
 }
@@ -204,36 +172,13 @@ public struct EnvironmentValues: Sendable, Equatable {
     var scenePhase: ScenePhase = .active
     var deviceClass: DeviceClass = .currentDefault
     var layoutDirection: LayoutDirection = .leftToRight
-    var textSelectionEnabled = false
     var tintColor: Color?
     var foregroundStyle: AnyShapeStyle?
-    var symbols = SymbolEnvironmentState()
     var font: TextStyle?
     var semanticFont: Font?
-    var fontDesign: FontDesign?
-    var fontWidth: FontWidth?
-    var fontFamily: String?
     var fontWeight: FontWeight?
-    var isBold: Bool?
-    var isItalic: Bool?
-    var isUnderlined: Bool?
-    var isStrikethrough: Bool?
-    var multilineTextAlignment: TextAlignment?
-    var lineLimit: Int?
-    var truncationMode: TruncationMode?
-    var minimumScaleFactor: Float?
-    var baselineOffset: Float?
     var openURL: OpenURLAction = .default
     var dismiss: DismissAction = .default
-    var submitLabel: SubmitLabel = .return
-    var submitAction: SubmitAction?
-    var buttonSizing: ButtonSizing = .automatic
-    var buttonStyle: AnyButtonStyle = .automaticSingleton
-    var toggleStyle: AnyToggleStyle = .automaticSingleton
-    var textFieldStyle: AnyTextFieldStyle = .automaticSingleton
-    var pickerStyle: AnyPickerStyle = .automaticSingleton
-    var labelStyle: AnyLabelStyle = .automaticSingleton
-    var progressViewStyle: AnyProgressViewStyle = .automaticSingleton
     var objects: [ObjectIdentifier: EnvironmentObjectBox] = [:]
     var custom: [ObjectIdentifier: AnyEnvironmentEntry] = [:]
 
@@ -249,36 +194,13 @@ public struct EnvironmentValues: Sendable, Equatable {
       clone.scenePhase = scenePhase
       clone.deviceClass = deviceClass
       clone.layoutDirection = layoutDirection
-      clone.textSelectionEnabled = textSelectionEnabled
       clone.tintColor = tintColor
       clone.foregroundStyle = foregroundStyle
-      clone.symbols = symbols
       clone.font = font
       clone.semanticFont = semanticFont
-      clone.fontDesign = fontDesign
-      clone.fontWidth = fontWidth
-      clone.fontFamily = fontFamily
       clone.fontWeight = fontWeight
-      clone.isBold = isBold
-      clone.isItalic = isItalic
-      clone.isUnderlined = isUnderlined
-      clone.isStrikethrough = isStrikethrough
-      clone.multilineTextAlignment = multilineTextAlignment
-      clone.lineLimit = lineLimit
-      clone.truncationMode = truncationMode
-      clone.minimumScaleFactor = minimumScaleFactor
-      clone.baselineOffset = baselineOffset
       clone.openURL = openURL
       clone.dismiss = dismiss
-      clone.submitLabel = submitLabel
-      clone.submitAction = submitAction
-      clone.buttonSizing = buttonSizing
-      clone.buttonStyle = buttonStyle
-      clone.toggleStyle = toggleStyle
-      clone.textFieldStyle = textFieldStyle
-      clone.pickerStyle = pickerStyle
-      clone.labelStyle = labelStyle
-      clone.progressViewStyle = progressViewStyle
       clone.objects = objects
       clone.custom = custom
       return clone
@@ -478,36 +400,13 @@ public struct EnvironmentValues: Sendable, Equatable {
       l.scenePhase == r.scenePhase,
       l.deviceClass == r.deviceClass,
       l.layoutDirection == r.layoutDirection,
-      l.textSelectionEnabled == r.textSelectionEnabled,
       l.tintColor == r.tintColor,
       l.foregroundStyle == r.foregroundStyle,
-      l.symbols == r.symbols,
       l.font == r.font,
       l.semanticFont == r.semanticFont,
-      l.fontDesign == r.fontDesign,
-      l.fontWidth == r.fontWidth,
-      l.fontFamily == r.fontFamily,
       l.fontWeight == r.fontWeight,
-      l.isBold == r.isBold,
-      l.isItalic == r.isItalic,
-      l.isUnderlined == r.isUnderlined,
-      l.isStrikethrough == r.isStrikethrough,
-      l.multilineTextAlignment == r.multilineTextAlignment,
-      l.lineLimit == r.lineLimit,
-      l.truncationMode == r.truncationMode,
-      l.minimumScaleFactor == r.minimumScaleFactor,
-      l.baselineOffset == r.baselineOffset,
       l.openURL == r.openURL,
       l.dismiss == r.dismiss,
-      l.submitLabel == r.submitLabel,
-      l.submitAction == r.submitAction,
-      l.buttonSizing == r.buttonSizing,
-      l.buttonStyle == r.buttonStyle,
-      l.toggleStyle == r.toggleStyle,
-      l.textFieldStyle == r.textFieldStyle,
-      l.pickerStyle == r.pickerStyle,
-      l.labelStyle == r.labelStyle,
-      l.progressViewStyle == r.progressViewStyle,
       l.objects.count == r.objects.count,
       l.custom.count == r.custom.count
     else { return false }

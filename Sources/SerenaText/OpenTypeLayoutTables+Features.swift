@@ -1,16 +1,16 @@
 /// Shared OpenType `LangSys` table listing required and optional feature indices.
-public struct OpenTypeLangSys: Sendable, Equatable {
-  public let requiredFeatureIndex: UInt16
-  public let featureIndices: [UInt16]
+package struct OpenTypeLangSys: Sendable, Equatable {
+  package let requiredFeatureIndex: UInt16
+  package let featureIndices: [UInt16]
 }
 
 /// Shared OpenType `Script` record mapping a script tag to its default and language systems.
-public struct OpenTypeScript: Sendable, Equatable {
-  public let tag: UInt32
-  public let defaultLangSys: OpenTypeLangSys?
-  public let langSysRecords: [(tag: UInt32, langSys: OpenTypeLangSys)]
+package struct OpenTypeScript: Sendable, Equatable {
+  package let tag: UInt32
+  package let defaultLangSys: OpenTypeLangSys?
+  package let langSysRecords: [(tag: UInt32, langSys: OpenTypeLangSys)]
 
-  public static func == (lhs: OpenTypeScript, rhs: OpenTypeScript) -> Bool {
+  package static func == (lhs: OpenTypeScript, rhs: OpenTypeScript) -> Bool {
     guard
       lhs.tag == rhs.tag && lhs.defaultLangSys == rhs.defaultLangSys
         && lhs.langSysRecords.count == rhs.langSysRecords.count
@@ -29,9 +29,9 @@ public struct OpenTypeScript: Sendable, Equatable {
 }
 
 /// Shared OpenType `Feature` record mapping a feature tag to ordered `LookupList` indices.
-public struct OpenTypeFeature: Sendable, Equatable {
-  public let tag: UInt32
-  public let lookupIndices: [UInt16]
+package struct OpenTypeFeature: Sendable, Equatable {
+  package let tag: UInt32
+  package let lookupIndices: [UInt16]
 }
 
 /// Shared `ScriptList` / `FeatureList` parser and lookup resolver for `GSUB` and `GPOS`.

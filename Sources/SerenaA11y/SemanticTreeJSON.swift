@@ -6,9 +6,9 @@ private import SerenaLayout
 /// Uses an iterative explicit stack for cycle-safe encoding of arbitrarily deep trees without
 /// recursion stack overflow, writing UTF-8 bytes directly into one pre-reserved buffer with
 /// inline RFC 8259 escaping and `NaN`/infinity/`-0.0` float sanitization.
-public enum SemanticTreeJSON {
+package enum SemanticTreeJSON {
   /// Encodes `tree` as a single deterministic RFC 8259 JSON object.
-  public static func encode(
+  package static func encode(
     _ tree: SemanticTree,
     includeProvenance: Bool = true,
     includeBounds: Bool = true

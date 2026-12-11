@@ -1,14 +1,13 @@
 # State and concurrency
 
-Structure reactive models, scoped view updates, structured async tasks, and two-actor commits cleanly across ``AppActor``, ``RenderActor``, and background `@concurrent` work.
+Structure reactive models, scoped view updates, structured async tasks, and two-actor commits cleanly across `AppActor`, `RenderActor`, and background `@concurrent` work.
 
 ## The @AppActor and @RenderActor split
 
-Serena runs application logic and rendering on separate actors so layout or state mutations never stall animations or inertial scrolling:
-
-- **``AppActor`` (aliased ``UIActor``)**: Isolates `@Observable` view models, view lowering, ``LayoutStore``, ``SemanticTree``, ``FocusStateMachine``, and ``/SerenaTesting/HeadlessSession``.
-- **``RenderActor``**: Executes on a dedicated OS thread owned by ``DedicatedThreadExecutor``. Samples ``MotionScene`` springs, ``LoopTrack`` loops, ``ScrollPhysics``, and lock-free ``Live`` / ``LiveBars`` slots, encodes `GPUInstance` buffers, and submits one GPU command buffer per frame.
-- **Linear handoff**: ``AppActor`` hands committed state to ``RenderActor`` by transferring ownership of a noncopyable ``SceneCommit`` (`consuming SceneCommit: ~Copyable, Sendable`), eliminating shared mutable references and lock contention.
+Use `@AppActor` (also called ``UIActor``) for view models and view evaluation. This actor
+also isolates ``/SerenaTesting/HeadlessSession``. The runtime transfers ownership of each
+noncopyable `SceneCommit` to `@RenderActor`, which samples motion and live values on a dedicated
+thread before encoding and submitting frames. See <doc:Architecture> for the full handoff.
 
 ## Modeling state with @Observable and ObservedSubtree
 
@@ -68,15 +67,16 @@ struct RepositorySearchView: View {
     }
     .onChange(of: query) { _, newValue in
       if newValue.isEmpty {
+        isLoading = false
         matches = []
       }
     }
     .task(id: query) {
       guard !query.isEmpty else { return }
       isLoading = true
-      defer { isLoading = false }
       let results = await searchFilesOffActor(matching: query)
       guard !Task.isCancelled else { return }
+      isLoading = false
       matches = results
     }
   }
@@ -85,7 +85,7 @@ struct RepositorySearchView: View {
 
 ## Offloading CPU and I/O with @concurrent
 
-Serena builds with `NonisolatedNonsendingByDefault` enabled across all modules. Mark CPU-intensive parsing, image decoding, indexing, or file I/O functions `@concurrent` so they explicitly hop off ``AppActor`` onto the Swift cooperative thread pool and return `Sendable` results:
+Serena builds with `NonisolatedNonsendingByDefault` enabled across all modules. Mark CPU-intensive parsing, image decoding, indexing, or file I/O functions `@concurrent` so they explicitly hop off `AppActor` onto the Swift cooperative thread pool and return `Sendable` results:
 
 ```swift
 @concurrent
@@ -95,11 +95,11 @@ func searchFilesOffActor(matching query: String) async -> [String] {
 }
 ```
 
-When you need continuous 120 Hz updates from an audio callback or background worker (such as FFT bars or drag scrubbers), write directly to ``Live`` or ``LiveBars`` rather than hopping back to ``AppActor`` every frame.
+When you need continuous updates from an audio callback or background worker (such as FFT bars or drag scrubbers), write directly to ``Live`` or ``LiveBars`` rather than hopping back to `AppActor` every frame.
 
 ## Strict memory safety and portable FoundationEssentials
 
-Every Serena target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Keep user code free of legacy Apple frameworks and guard foundation imports so the same target links pure-Swift `FoundationEssentials` on Linux and Windows:
+Serena configures Swift targets with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Keep platform frameworks out of portable app code and guard Foundation imports:
 
 ```swift
 #if canImport(FoundationEssentials)

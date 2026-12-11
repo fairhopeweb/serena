@@ -119,11 +119,11 @@ internal struct MermaidDiagramBuilder {
 /// Guarantees O(n) bounded work with hard node (`maxNodes`), edge (`maxEdges`), and line
 /// (`maxLines`) caps so truncated prefixes and adversarial inputs never hang, throw, or OOM.
 public enum MermaidParser {
-  public static let maxNodes = 512
-  public static let maxEdges = 1_024
-  public static let maxLines = 4_096
-  public static let maxLineBytes = 4_096
-  public static let maxSubgraphDepth = 32
+  package static let maxNodes = 512
+  package static let maxEdges = 1_024
+  package static let maxLines = 4_096
+  package static let maxLineBytes = 4_096
+  package static let maxSubgraphDepth = 32
 
   /// Parses `source` into a valid `MermaidDiagram`, safely tolerating truncated or streaming input.
   public static func parse(_ source: String) -> MermaidDiagram {

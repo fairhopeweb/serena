@@ -5,7 +5,7 @@
 #endif
 
 /// Errors thrown by Serena's RFC 8259 JSON parser and encoder.
-public enum JSONError: Error, Sendable, Equatable {
+package enum JSONError: Error, Sendable, Equatable {
   case emptyInput
   case maxDepthExceeded(limit: Int)
   case invalidUTF8
@@ -23,7 +23,7 @@ public enum JSONValue: Sendable, Equatable, Codable {
   case object([String: JSONValue])
 
   /// Default recursive nesting limit enforced during parsing.
-  public static let defaultMaxDepth: Int = 64
+  package static let defaultMaxDepth: Int = 64
 
   public var isNull: Bool {
     if case .null = self { return true }
@@ -110,7 +110,7 @@ public enum JSONValue: Sendable, Equatable, Codable {
   }
 
   /// Parses an RFC 8259 JSON document from a Swift `String`.
-  public static func parse(
+  package static func parse(
     _ text: String,
     maxDepth: Int = defaultMaxDepth
   ) throws(JSONError) -> JSONValue {
@@ -118,7 +118,7 @@ public enum JSONValue: Sendable, Equatable, Codable {
   }
 
   /// Parses an RFC 8259 JSON document from raw UTF-8 bytes.
-  public static func parse(
+  package static func parse(
     _ bytes: [UInt8],
     maxDepth: Int = defaultMaxDepth
   ) throws(JSONError) -> JSONValue {
@@ -142,12 +142,12 @@ public enum JSONValue: Sendable, Equatable, Codable {
   }
 
   /// Encodes this value into deterministic, sorted-key UTF-8 RFC 8259 JSON bytes.
-  public func encodeUTF8(pretty: Bool = false) -> [UInt8] {
+  package func encodeUTF8(pretty: Bool = false) -> [UInt8] {
     Array(encode(pretty: pretty).utf8)
   }
 
   /// Escapes `text` as a double-quoted RFC 8259 JSON string literal.
-  public static func escapeString(_ text: String) -> String {
+  package static func escapeString(_ text: String) -> String {
     JSONValue.string(text).encode()
   }
 
@@ -190,21 +190,21 @@ public enum JSONValue: Sendable, Equatable, Codable {
 }
 
 /// Errors thrown when decoding strict RFC 4648 Base64 strings.
-public enum Base64Error: Error, Sendable, Equatable {
+package enum Base64Error: Error, Sendable, Equatable {
   case invalidLength
   case invalidEncoding
   case invalidPadding
 }
 
 /// RFC 4648 Base64 encoder and strict canonical decoder backed by `FoundationEssentials.Data`.
-public enum Base64Codec {
+package enum Base64Codec {
   /// Encodes raw bytes into a standard RFC 4648 Base64 string with `=` padding.
-  public static func encode(_ bytes: [UInt8]) -> String {
+  package static func encode(_ bytes: [UInt8]) -> String {
     bytes.isEmpty ? "" : Data(bytes).base64EncodedString()
   }
 
   /// Decodes a canonical RFC 4648 Base64 string back into raw bytes.
-  public static func decode(_ text: String) throws(Base64Error) -> [UInt8] {
+  package static func decode(_ text: String) throws(Base64Error) -> [UInt8] {
     guard !text.isEmpty else { return [] }
     guard text.utf8.count % 4 == 0 else { throw .invalidLength }
     guard let data = Data(base64Encoded: text) else { throw .invalidEncoding }

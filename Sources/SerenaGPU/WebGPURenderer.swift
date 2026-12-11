@@ -10,12 +10,7 @@ internal struct FrameRenderContext {
   let variant: ActiveUberVariant
   let pinnedEnabled: Bool
   let clearColor: SIMD4<Float>
-  let layerPlan: LayerFramePlan
-  let scopeByBegin: [Int: Int]
-  let compositeIndices: [Int: Int]
-  let layerRects: [Int: SIMD4<Float>]
-  let layerTextures: [Int: OwnedGPUTexture]
-  let freshLayerScopes: Set<Int>
+  let layers: GPUPreparedLayers<OwnedGPUTexture>
 }
 
 /// `@safe` real WebGPU frame execution engine supporting offscreen readback and live swapchain
@@ -34,10 +29,8 @@ internal final class WebGPURenderer {
   var activeDrawCallCount = 0
   var activeLayerPassCount = 0
   var activeCommandBufferCount = 0
-  private var renderedLayerTargetIDs: Set<UInt64> = []
-  private var hasRetainedMainTarget: Bool = false
-  private var retainedWidth: Int = 0
-  private var retainedHeight: Int = 0
+  private var renderedLayerSizes: [UInt64: SIMD2<Int>] = [:]
+  private var mainSurface = SurfaceLifecycleMachine.State.unconfigured
   private var hasValidOffscreenTarget: Bool = false
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
@@ -56,9 +49,9 @@ internal final class WebGPURenderer {
   }
 
   func invalidateRetainedState() {
-    hasRetainedMainTarget = false
+    mainSurface.send(.invalidate)
     hasValidOffscreenTarget = false
-    renderedLayerTargetIDs.removeAll(keepingCapacity: true)
+    renderedLayerSizes.removeAll(keepingCapacity: true)
   }
 
   static func sanitizeColor(_ color: SIMD4<Float>) -> SIMD4<Float> {
@@ -70,12 +63,12 @@ internal final class WebGPURenderer {
     )
   }
 
-  func isLayerTargetRendered(_ targetID: UInt64) -> Bool {
-    renderedLayerTargetIDs.contains(targetID)
+  func isLayerTargetRendered(_ targetID: UInt64, size: SIMD2<Int>) -> Bool {
+    renderedLayerSizes[targetID] == size
   }
 
-  func markLayerTargetRendered(_ targetID: UInt64) {
-    renderedLayerTargetIDs.insert(targetID)
+  func markLayerTargetRendered(_ targetID: UInt64, size: SIMD2<Int>) {
+    renderedLayerSizes[targetID] = size
   }
 
   /// Renders one frame on the GPU and reads back `RGBA8Framebuffer` via 256B-aligned staging.
@@ -383,18 +376,17 @@ extension WebGPURenderer {
     for i in 0..<instances.count {
       allInstances.append(instances[i])
     }
-    let prepared = try prepareIsolatedLayers(
-      allInstances: &allInstances, layerPlan: layerPlan, viewportWidth: width,
-      viewportHeight: height
-    )
+    let prepared = try GPUPreparedLayers<OwnedGPUTexture>(
+      allInstances: &allInstances, layerPlan: layerPlan, maxDim: context.maxTextureDimension2D
+    ) { id, w, h throws(SerenaGPUError) in
+      try resources.ensureLayerTarget(targetID: id, width: w, height: h)
+    }
     let instBuf = try resources.uploadInstances(allInstances)
     return FrameRenderContext(
       globals: gpuGlobals, globalsSlice: globalsSlice, instances: allInstances,
       effectPayloads: effectPayloads,
       instanceBuffer: instBuf, variant: variant, pinnedEnabled: pinnedEnabled,
-      clearColor: clearColor, layerPlan: layerPlan, scopeByBegin: prepared.scopeByBegin,
-      compositeIndices: prepared.compositeIndices, layerRects: prepared.layerRects,
-      layerTextures: prepared.layerTextures, freshLayerScopes: prepared.freshLayerScopes
+      clearColor: clearColor, layers: prepared
     )
   }
 
@@ -417,10 +409,8 @@ extension WebGPURenderer {
     let uploadStart = GPUClock.now()
     uniformArena.reset()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
-    if retainedWidth != width || retainedHeight != height {
-      hasRetainedMainTarget = false
-      retainedWidth = width
-      retainedHeight = height
+    if mainSurface.width != width || mainSurface.height != height {
+      mainSurface.send(.configured(width: width, height: height))
     }
     let frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
@@ -438,13 +428,13 @@ extension WebGPURenderer {
     }
 
     try renderAllIsolatedLayers(
-      encoder: encoder, frame: frame, originalCount: instances.count,
+      encoder: encoder, frame: frame,
       ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
     )
-    if case .partial(let rects) = keptDraw, hasRetainedMainTarget {
+    if case .partial(let rects) = keptDraw, !mainSurface.needsFreshPresent {
       try encodePartialMainPass(
         encoder: encoder, target: mainTarget, rects: rects, frame: frame,
-        originalCount: instances.count, ephemeralBindGroups: &ephemeralBindGroups
+        instances: instances, ephemeralBindGroups: &ephemeralBindGroups
       )
     } else {
       try encodeTargetRange(
@@ -460,15 +450,10 @@ extension WebGPURenderer {
     try submitEncoder(encoder)
     let submitEnd = GPUClock.now()
 
-    hasRetainedMainTarget = true
-    var keepIDs = retainedLayerIDs
-    for scope in layerPlan.scopes {
-      if let id = scope.disposition.targetID { keepIDs.insert(id) }
-    }
+    mainSurface.send(.frame(.presented))
+    let keepIDs = layerPlan.layerTargetsToKeep(including: retainedLayerIDs)
     let evicted = resources.pruneUnusedLayerTargets(keeping: keepIDs)
-    if !evicted.isEmpty {
-      renderedLayerTargetIDs.subtract(evicted)
-    }
+    for id in evicted { renderedLayerSizes.removeValue(forKey: id) }
     return (
       uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
       encodeMs: GPUClock.elapsedMs(since: uploadEnd, to: encodeEnd),
@@ -495,24 +480,15 @@ extension WebGPURenderer {
     target: OwnedGPUTexture,
     rects: [PixelRect],
     frame: FrameRenderContext,
-    originalCount: Int,
+    instances: Span<GPUInstance>,
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
     guard !rects.isEmpty else { return }
     let projSlice = try uniformArena.write(SIMD4<Float>.zero)
     let clearSlice = try uniformArena.write(frame.clearColor)
-    let clearBG = try makeClearColorBindGroup(clearSlice: clearSlice)
+    let clearBG = try pipelines.makeClearColorBindGroup(clearSlice: clearSlice)
     ephemeralBindGroups.append(clearBG)
     let clearPipe = try pipelines.clearColor()
-
-    let culled: [[Range<Int>]]
-    if originalCount > 0 {
-      let baseSpan = Array(frame.instances[0..<originalCount])
-      culled = DamagePlanner.cullInstances(
-        instances: baseSpan.span, to: rects, viewport: frame.globals.viewport)
-    } else {
-      culled = rects.map { _ in [] }
-    }
 
     guard
       let pass = beginRenderPass(
@@ -523,10 +499,10 @@ extension WebGPURenderer {
     defer { endAndReleasePass(pass) }
 
     setPassViewport(pass: pass, width: target.width, height: target.height)
-    for (rectIdx, rect) in rects.enumerated() {
-      let clamped = rect.intersected(
-        with: PixelRect(x0: 0, y0: 0, x1: target.width, y1: target.height))
-      guard !clamped.isEmpty else { continue }
+    try GPUFramePasses.renderDamage(
+      instances: instances, rects: rects,
+      width: target.width, height: target.height
+    ) { clamped, ranges throws(SerenaGPUError) in
       setPassScissor(
         pass: pass, rect: clamped, targetWidth: target.width, targetHeight: target.height)
       withExtendedLifetime(context.libraryBox) {
@@ -536,7 +512,7 @@ extension WebGPURenderer {
         unsafe context.procs.renderPassEncoderDraw(pass.opaque, 3, 1, 0, 0)
       }
       activeDrawCallCount &+= 1
-      for subRange in culled[rectIdx] {
+      for subRange in ranges {
         try drawRangeInsideActivePass(
           pass: pass, range: subRange, projectionSlice: projSlice, additive: false,
           isMainTarget: true, frame: frame, ephemeralBindGroups: &ephemeralBindGroups

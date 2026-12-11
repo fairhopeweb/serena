@@ -144,6 +144,35 @@ struct Phase28FontParityTests {
     #expect(concat.fontWidth == 85.0)
   }
 
+  @Test("Host schedules a reissued family while the prior attempt is still claimed")
+  @AppActor
+  func reissuedFontHasIndependentTaskOwnership() async throws {
+    let host = await SerenaAppHost.start(
+      root: Text("A").font(.custom("ReissuedFamily", size: 20)),
+      width: 120, height: 40, preferNativeWebGPU: false,
+      fontResolutionPolicy: .asyncNonBlocking,
+      systemFontCatalog: SystemFontCatalog(searchDirectories: [], useFontconfig: false)
+    )
+    let root = host.lowerDescriptor()
+    let session = host.session
+    _ = session.buildCommit(root: root, viewport: SIMD2(120, 40), at: 0)
+    let stale = try #require(session.drainPendingSystemFontLoads().first)
+    let store = host.systemFontTaskStore
+    #expect(store.claim(stale))
+    #expect(!store.claim(stale))
+
+    // Stay on the app actor until both claims have been checked, without relying on task timing.
+    session.fontResolutionPolicy = .bundledOnly
+    session.fontResolutionPolicy = .asyncNonBlocking
+    _ = session.buildCommit(root: root, viewport: SIMD2(120, 40), at: 1)
+    host.schedulePendingSystemFontLoads()
+    #expect(host.activeSystemFontLoadCount == 2)
+    store.finish(stale)
+    #expect(host.activeSystemFontLoadCount == 1)
+    store.cancelAll()
+    #expect(host.activeSystemFontLoadCount == 0)
+  }
+
   @Test("Live SerenaAppHost .asyncNonBlocking loads off-actor, marks dirty, and cancels on deinit")
   @AppActor
   func liveAppHostAsyncFontLoadAndDeinitCancellation() async throws {
@@ -300,6 +329,43 @@ struct Phase28FontParityTests {
   }
 }
 
+extension Phase28FontParityTests {
+  @Test("A failed lead scalar wakes the host to resolve its suppressed script sibling")
+  @AppActor
+  func suppressedFallbackMissRetriesOnHost() async throws {
+    let dir = "/tmp/serena-font-retry-\(UInt64.random(in: 1...UInt64.max))"
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    try Data(Phase28FontFixture.makeWideTTF(family: "TestEmoji", scalar: 0x1F600)).write(
+      to: URL(fileURLWithPath: "\(dir)/emoji.ttf")
+    )
+    let catalog = SystemFontCatalog(searchDirectories: [dir], useFontconfig: false)
+    let host = await SerenaAppHost.start(
+      root: Text("\u{1F996}\u{1F600}").font(.custom("Inter", size: 24)).id("fallback"),
+      width: 140, height: 60, preferNativeWebGPU: false,
+      fontResolutionPolicy: .asyncNonBlocking, systemFontCatalog: catalog
+    )
+    _ = try await host.commitAndRender(at: 0)
+    let cold = await host.pipeline.framebuffer()
+    for frame in 1...2 {
+      for _ in 0..<200 where host.activeSystemFontLoadCount > 0 {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      try #require(host.activeSystemFontLoadCount == 0)
+      try #require(host.needsCommit)
+      let locale = host.session.preferredLocale
+      #expect(catalog.isKnownMissingFallback(forScalar: "\u{1F996}", locale: locale))
+      let sibling = catalog.cachedFallbackFace(forScalar: "\u{1F600}", locale: locale)
+      #expect((sibling != nil) == (frame == 2))
+      _ = try await host.commitAndRender(at: Double(frame) / 60)
+      #expect(host.lastCommitKind == .full)
+    }
+    let warm = await host.pipeline.framebuffer()
+    #expect(cold != warm)
+    #expect(host.activeSystemFontLoadCount == 0)
+  }
+}
+
 private enum Phase28FontFixture {
   private static func u16(_ v: UInt16, _ o: inout [UInt8]) {
     o.append(UInt8(v >> 8))
@@ -313,10 +379,10 @@ private enum Phase28FontFixture {
     o.append(UInt8(v & 0xFF))
   }
 
-  static func makeWideTTF(family: String) -> [UInt8] {
+  static func makeWideTTF(family: String, scalar: UInt32 = 0x41) -> [UInt8] {
     let (glyf, loca) = makeBlockGlyph()
     let tables = [
-      ("cmap", makeCmap()), ("glyf", glyf), ("head", makeHead()), ("hhea", makeHhea()),
+      ("cmap", makeCmap(scalar)), ("glyf", glyf), ("head", makeHead()), ("hhea", makeHhea()),
       ("hmtx", makeHmtx()), ("loca", loca), ("maxp", makeMaxp()), ("name", makeName(family)),
     ].sorted { $0.0 < $1.0 }
     var out: [UInt8] = []
@@ -379,7 +445,7 @@ private enum Phase28FontFixture {
     return d
   }
 
-  private static func makeCmap() -> [UInt8] {
+  private static func makeCmap(_ scalar: UInt32) -> [UInt8] {
     var d: [UInt8] = []
     u16(0, &d)
     u16(1, &d)
@@ -391,8 +457,8 @@ private enum Phase28FontFixture {
     u32(28, &d)
     u32(0, &d)
     u32(1, &d)
-    u32(0x41, &d)
-    u32(0x41, &d)
+    u32(scalar, &d)
+    u32(scalar, &d)
     u32(1, &d)
     return d
   }

@@ -119,7 +119,7 @@ private struct StretchAxisLayoutHost: View {
         VStackLayout(alignment: .leading, spacing: 0) {
           Box().frame(width: 50, height: 20).id("row-ly-child")
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("row-ly")
       }
       .frame(width: 300, height: 80)
@@ -147,7 +147,7 @@ private struct GridBlocker4Host: View {
         }
         Divider().id("g1-div")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("g1-root")
 
       // Multi-column Grid mixing a flexible cell and an unsized cell in the same column.
@@ -161,7 +161,7 @@ private struct GridBlocker4Host: View {
           Color.red.frame(height: 12).gridCellUnsizedAxes(.horizontal).id("g2-unsized")
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("g2-root")
     }
     .frame(width: 240, height: 200)
@@ -357,7 +357,7 @@ struct Phase26ReviewRegressionTests {
     _ = await host.commit(at: 0.016)
     #expect(host.needsCommit == false)
 
-    // .alignSelf(.stretch) inside HStack stretches height to 80 while keeping tight width 50.
+    // .fillCrossAxis() inside HStack stretches height to 80 while keeping tight width 50.
     let rowLy = try #require(host.layoutRect(forKey: "row-ly"))
     #expect(abs(rowLy.width - 50) < 0.5)
     #expect(abs(rowLy.height - 80) < 0.5)

@@ -16,29 +16,12 @@ import Testing
 @Suite("Phase 43B: 5-Archetype Scaffolder, llms.txt & Coding-Agent Skill Assets")
 struct Phase43ScaffolderAndAgentAssetsTests {
   private static let expectedMCPTools: [String] = [
-    "serena_ping",
-    "serena_tree_dump",
-    "serena_capture_png",
-    "serena_action_invoke",
-    "serena_input_dispatch",
-    "serena_knob_list",
-    "serena_knob_set",
-    "serena_layout_explain",
-    "serena_pick_pixel",
-    "serena_perf_metrics",
-    "serena_motion_inspect",
-    "serena_trace_export",
-    "serena_a11y_audit",
-    "serena_pixel_diff",
-    "serena_layout_overlay",
-    "serena_capture_strip",
-    "serena_tokens_patch",
-    "serena_theme_set",
-    "serena_window_resize",
-    "serena_scene_list",
-    "serena_scene_switch",
-    "serena_dev_status",
-    "serena_dev_logs",
+    "serena_ping", "serena_tree_dump", "serena_capture_png", "serena_action_invoke",
+    "serena_input_dispatch", "serena_knob_list", "serena_knob_set", "serena_layout_explain",
+    "serena_pick_pixel", "serena_perf_metrics", "serena_motion_inspect", "serena_trace_export",
+    "serena_a11y_audit", "serena_pixel_diff", "serena_layout_overlay", "serena_capture_strip",
+    "serena_tokens_patch", "serena_theme_set", "serena_window_resize", "serena_scene_list",
+    "serena_scene_switch", "serena_dev_status", "serena_dev_logs",
   ]
 
   @Test("InitOptions parses all 5 archetypes and --slim flag")
@@ -67,7 +50,7 @@ struct Phase43ScaffolderAndAgentAssetsTests {
     }
     for colliding in [
       "SerenaTesting", "serenatesting", "SerenaAppTooling", "serenaapptooling",
-      "Testing", "testing",
+      "SerenaRender", "serenarender", "Testing", "testing",
     ] {
       #expect(throws: PackageError.self) {
         try InitOptions.validatePackageName(colliding)
@@ -96,8 +79,9 @@ struct Phase43ScaffolderAndAgentAssetsTests {
       #expect(!manifest.contains("branch: \"main\"),"))
 
       let readme = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(dir, "README.md"))
-      #expect(readme.contains("swift package --allow-writing-to-package-directory serena dev"))
-      #expect(readme.contains("swift package --allow-writing-to-package-directory serena"))
+      let plugin = "swift package --allow-writing-to-package-directory serena"
+      #expect(readme.contains(plugin + " dev") == !slim)
+      #expect(readme.contains(plugin + "\n"))
 
       if await PackageCommandRunner.isAvailable("swift") {
         let output = try await PackageCommandRunner.run(
@@ -119,9 +103,8 @@ struct Phase43ScaffolderAndAgentAssetsTests {
 
     for template in InitTemplate.allCases {
       try Self.verifyScaffold(in: root, template: template, slim: false)
+      try Self.verifyScaffold(in: root, template: template, slim: true)
     }
-    try Self.verifyScaffold(in: root, template: .counter, slim: true)
-    try Self.verifyScaffold(in: root, template: .spotlightHUD, slim: true)
   }
 
   @Test("Every Image(systemName:) and symbol icon across all 5 templates resolves in starter pack")
@@ -175,7 +158,9 @@ struct Phase43ScaffolderAndAgentAssetsTests {
     #expect(llms.split(separator: "\n", omittingEmptySubsequences: false).count < 120)
     #expect(llmsFull.split(separator: "\n", omittingEmptySubsequences: false).count < 600)
 
-    for module in ["SerenaI18n", "SerenaMermaid"] {
+    for module in [
+      "SerenaI18n", "SerenaMermaid", "SerenaAppTooling", "SerenaTesting", "SerenaRender",
+    ] {
       #expect(llms.contains(module))
       #expect(llmsFull.contains(module))
     }
@@ -223,7 +208,7 @@ struct Phase43ScaffolderAndAgentAssetsTests {
 
   #if !os(Windows)
     @Test(
-      "Gated fast E2E scaffolded package compiles and passes swift test",
+      "Every template passes swift test against this checkout with and without tooling",
       .enabled(
         if: SerenaConfiguration.trimmedString(forKey: "serena.run.scaffold.e2e") == "1"
       )
@@ -233,22 +218,27 @@ struct Phase43ScaffolderAndAgentAssetsTests {
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
 
       let repoRoot = Self.repoRootDirectory()
-      let appDir = PackageFileSystem.joinPath(root, "SmokeCounter")
       let scratchDir = PackageFileSystem.joinPath(root, "scratch")
-      _ = try ProjectScaffolder.scaffold(
-        InitOptions(
-          name: "SmokeCounter",
-          outputDirectory: appDir,
-          template: .counter,
-          serenaPath: repoRoot
-        )
-      )
-      let output = try await PackageCommandRunner.run(
-        "swift",
-        arguments: ["test", "--scratch-path", scratchDir],
-        workingDirectory: appDir
-      )
-      #expect(output.succeeded)
+      // Keep one package path and lockfile so SwiftPM can reuse dependency builds.
+      for slim in [false, true] {
+        for template in InitTemplate.allCases {
+          try ProjectScaffolder.scaffold(
+            InitOptions(
+              name: "SmokeApp", outputDirectory: root, template: template, serenaPath: repoRoot,
+              slim: slim, overwrite: true
+            )
+          )
+          let output = try await PackageCommandRunner.runAllowingFailure(
+            "swift",
+            arguments: ["test", "--scratch-path", scratchDir, "-j", "1"],
+            workingDirectory: root
+          )
+          #expect(
+            output.succeeded,
+            "\(template.rawValue) slim=\(slim): \(output.stderr.suffix(4000)) \(output.stdout)"
+          )
+        }
+      }
     }
   #endif
 }
@@ -290,6 +280,15 @@ extension Phase43ScaffolderAndAgentAssetsTests {
 
     try Self.verifyManifestAndConfigFiles(in: dir, name: name, template: template)
     try Self.verifyPackageAndAppSources(in: dir, name: name, template: template, slim: slim)
+    for file in ["AGENTS.md", "README.md"] {
+      let guide = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(dir, file))
+      for marker in ["swift test", "serena package", "SerenaTesting", "SerenaRender"] {
+        #expect(guide.contains(marker))
+      }
+      #expect(guide.contains("serena dev") == !slim)
+      #expect(guide.contains("serena mcp") == !slim)
+      if file == "AGENTS.md" { #expect(guide.contains("@AppActor")) }
+    }
   }
 
   private static func verifyManifestAndConfigFiles(
@@ -324,11 +323,6 @@ extension Phase43ScaffolderAndAgentAssetsTests {
     for entry in [".build/", ".serena/", "dist/", ".DS_Store"] {
       #expect(gitignore.contains(entry))
     }
-
-    let agents = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(dir, "AGENTS.md"))
-    for marker in ["swift test", "serena dev", "serena mcp", "serena package", "@AppActor"] {
-      #expect(agents.contains(marker))
-    }
   }
 
   private static func verifyPackageAndAppSources(
@@ -350,7 +344,10 @@ extension Phase43ScaffolderAndAgentAssetsTests {
       #expect(execSection.contains(".product(name: \"Serena\""))
       #expect(execSection.contains(".product(name: \"SerenaAppTooling\"") == !slim)
       #expect(testSection.contains(".product(name: \"Serena\""))
-      #expect(testSection.contains(".product(name: \"SerenaTesting\""))
+      for dependency in ["SerenaRender", "SerenaTesting"] {
+        #expect(testSection.contains(".product(name: \"\(dependency)\""))
+        #expect(!execSection.contains(".product(name: \"\(dependency)\""))
+      }
     } else {
       Issue.record("Expected .testTarget in Package.swift for \(name)")
     }
@@ -372,7 +369,7 @@ extension Phase43ScaffolderAndAgentAssetsTests {
       at: PackageFileSystem.joinPath(dir, "Tests/\(name)Tests/\(name)Tests.swift")
     )
     let testMarkers = [
-      "import Testing",
+      "import SerenaRender", "import SerenaTesting", "import Testing",
       "HeadlessSession",
       "snapPNG()",
       "PixelDiff.compare",

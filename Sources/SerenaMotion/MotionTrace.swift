@@ -7,7 +7,7 @@ internal import SerenaLayout
 #endif
 
 /// Structured motion-lint JSONL trace recorder and velocity/frame continuity auditor.
-public struct MotionTrace: Sendable {
+package struct MotionTrace: Sendable {
   private struct SampleKey: BitwiseCopyable, Sendable, Equatable, Hashable {
     let node: MotionNodeID
     let property: MotionProperty
@@ -27,16 +27,16 @@ public struct MotionTrace: Sendable {
     let exited: [MotionNodeID]
   }
 
-  public let launch: String
-  public let width: Double
-  public let height: Double
-  public let hz: Double
-  public let scale: Double
+  package let launch: String
+  package let width: Double
+  package let height: Double
+  package let hz: Double
+  package let scale: Double
 
   private var frames: [TraceFrame] = []
   private var samples: [SampleKey: [TraceSample]] = [:]
 
-  public init(
+  package init(
     launch: String = "serena",
     width: Double = 1280.0,
     height: Double = 720.0,
@@ -51,12 +51,35 @@ public struct MotionTrace: Sendable {
   }
 
   /// Number of recorded frames.
-  public var frameCount: Int {
+  package var frameCount: Int {
     frames.count
   }
 
+  private static let traceLanes: [(MotionProperty, @Sendable (PresentedNode) -> Double)] = [
+    (.x, { Double($0.rect.x) }),
+    (.y, { Double($0.rect.y) }),
+    (.width, { Double($0.rect.width) }),
+    (.height, { Double($0.rect.height) }),
+    (.opacity, { $0.opacity }),
+    (.scale, { $0.scale.x }),
+    (.scaleY, { $0.scale.y }),
+    (.rotation, { $0.rotation }),
+    (.offsetX, { $0.offset.x }),
+    (.offsetY, { $0.offset.y }),
+    (.cornerRadius, { abs($0.cornerRadii.x) }),
+    (.cornerRadiusTR, { abs($0.cornerRadii.y) }),
+    (.cornerRadiusBR, { abs($0.cornerRadii.z) }),
+    (.cornerRadiusBL, { abs($0.cornerRadii.w) }),
+    (.borderWidth, { $0.borderWidth }),
+    (.shadowSigma, { $0.shadowSigma }),
+    (.shadowOffsetX, { $0.shadowOffset.x }),
+    (.shadowOffsetY, { $0.shadowOffset.y }),
+    (.blur, { $0.blur }),
+    (.backdropBlur, { $0.backdropBlur }),
+  ]
+
   /// Records a presented frame snapshot at `time` (seconds) for JSONL export and continuity checks.
-  public mutating func recordFrame(
+  package mutating func recordFrame(
     at time: Double,
     nodes: [PresentedNode],
     exited: [MotionNodeID] = []
@@ -64,37 +87,14 @@ public struct MotionTrace: Sendable {
     let frameIndex = frames.count + 1
     frames.append(TraceFrame(time: time, index: frameIndex, nodes: nodes, exited: exited))
     for node in nodes {
-      appendSample(at: time, node: node.id, property: .x, value: Double(node.rect.x))
-      appendSample(at: time, node: node.id, property: .y, value: Double(node.rect.y))
-      appendSample(at: time, node: node.id, property: .width, value: Double(node.rect.width))
-      appendSample(at: time, node: node.id, property: .height, value: Double(node.rect.height))
-      appendSample(at: time, node: node.id, property: .opacity, value: node.opacity)
-      appendSample(at: time, node: node.id, property: .scale, value: node.scale.x)
-      appendSample(at: time, node: node.id, property: .scaleY, value: node.scale.y)
-      appendSample(at: time, node: node.id, property: .rotation, value: node.rotation)
-      appendSample(at: time, node: node.id, property: .offsetX, value: node.offset.x)
-      appendSample(at: time, node: node.id, property: .offsetY, value: node.offset.y)
-      appendSample(at: time, node: node.id, property: .cornerRadius, value: abs(node.cornerRadii.x))
-      appendSample(
-        at: time, node: node.id, property: .cornerRadiusTR, value: abs(node.cornerRadii.y)
-      )
-      appendSample(
-        at: time, node: node.id, property: .cornerRadiusBR, value: abs(node.cornerRadii.z)
-      )
-      appendSample(
-        at: time, node: node.id, property: .cornerRadiusBL, value: abs(node.cornerRadii.w)
-      )
-      appendSample(at: time, node: node.id, property: .borderWidth, value: node.borderWidth)
-      appendSample(at: time, node: node.id, property: .shadowSigma, value: node.shadowSigma)
-      appendSample(at: time, node: node.id, property: .shadowOffsetX, value: node.shadowOffset.x)
-      appendSample(at: time, node: node.id, property: .shadowOffsetY, value: node.shadowOffset.y)
-      appendSample(at: time, node: node.id, property: .blur, value: node.blur)
-      appendSample(at: time, node: node.id, property: .backdropBlur, value: node.backdropBlur)
+      for (property, sample) in Self.traceLanes {
+        appendSample(at: time, node: node.id, property: property, value: sample(node))
+      }
     }
   }
 
   /// Records an explicit `(value, velocity)` sample for high-precision retarget continuity audits.
-  public mutating func recordSample(
+  package mutating func recordSample(
     at time: Double,
     node: MotionNodeID,
     property: MotionProperty,
@@ -111,7 +111,7 @@ public struct MotionTrace: Sendable {
   ///
   /// Returns `.infinity` if any sample is non-finite, timestamps move backwards, or displacement
   /// occurs at `dt <= 0`.
-  public func maxVelocityJump(node: MotionNodeID, property: MotionProperty) -> Double {
+  package func maxVelocityJump(node: MotionNodeID, property: MotionProperty) -> Double {
     guard let series = samples[SampleKey(node: node, property: property)], !series.isEmpty else {
       return 0.0
     }
@@ -121,7 +121,7 @@ public struct MotionTrace: Sendable {
   /// Largest elapsed time gap between consecutive recorded frames (seconds).
   ///
   /// Returns `.infinity` if any frame timestamp is non-finite or timestamps move backwards.
-  public func maxFrameDelta() -> Double {
+  package func maxFrameDelta() -> Double {
     var worst = 0.0
     for i in 0..<frames.count {
       guard frames[i].time.isFinite else {
@@ -140,7 +140,7 @@ public struct MotionTrace: Sendable {
 
   /// Returns `true` if any frame gap is non-monotonic/exceeds `maxFrameDelta` (default `1.5 / hz`)
   /// or any tracked property has a non-finite/teleport discontinuity or exceeds `maxVelocityJump`.
-  public func hasHitch(
+  package func hasHitch(
     maxFrameDelta limit: Double? = nil,
     maxVelocityJump velocityLimit: Double = .infinity
   ) -> Bool {
@@ -160,7 +160,7 @@ public struct MotionTrace: Sendable {
 
   /// Returns `true` if `(node, property)` exhibits a discontinuity or velocity jump above
   /// `velocityThreshold`.
-  public func hasHitch(
+  package func hasHitch(
     node: MotionNodeID,
     property: MotionProperty,
     velocityThreshold: Double
@@ -170,7 +170,7 @@ public struct MotionTrace: Sendable {
   }
 
   /// Serializes the recorded trace as deterministic motion-lint JSONL.
-  public func toJSONL() -> String {
+  package func toJSONL() -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
 

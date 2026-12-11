@@ -1,26 +1,26 @@
 /// Four-byte OpenType tag constants used by `GDEF`, `GSUB`, and `GPOS`.
-public enum OpenTypeTag {
-  public static let dflt: UInt32 = 0x4446_4C54  // 'DFLT'
-  public static let latn: UInt32 = 0x6C61_746E  // 'latn'
-  public static let arab: UInt32 = 0x6172_6162  // 'arab'
+package enum OpenTypeTag {
+  package static let dflt: UInt32 = 0x4446_4C54  // 'DFLT'
+  package static let latn: UInt32 = 0x6C61_746E  // 'latn'
+  package static let arab: UInt32 = 0x6172_6162  // 'arab'
 
-  public static let ccmp: UInt32 = 0x6363_6D70  // 'ccmp'
-  public static let locl: UInt32 = 0x6C6F_636C  // 'locl'
-  public static let isol: UInt32 = 0x6973_6F6C  // 'isol'
-  public static let initForm: UInt32 = 0x696E_6974  // 'init'
-  public static let medi: UInt32 = 0x6D65_6469  // 'medi'
-  public static let fina: UInt32 = 0x6669_6E61  // 'fina'
-  public static let rlig: UInt32 = 0x726C_6967  // 'rlig'
-  public static let liga: UInt32 = 0x6C69_6761  // 'liga'
-  public static let calt: UInt32 = 0x6361_6C74  // 'calt'
-  public static let clig: UInt32 = 0x636C_6967  // 'clig'
-  public static let dlig: UInt32 = 0x646C_6967  // 'dlig'
+  package static let ccmp: UInt32 = 0x6363_6D70  // 'ccmp'
+  package static let locl: UInt32 = 0x6C6F_636C  // 'locl'
+  package static let isol: UInt32 = 0x6973_6F6C  // 'isol'
+  package static let initForm: UInt32 = 0x696E_6974  // 'init'
+  package static let medi: UInt32 = 0x6D65_6469  // 'medi'
+  package static let fina: UInt32 = 0x6669_6E61  // 'fina'
+  package static let rlig: UInt32 = 0x726C_6967  // 'rlig'
+  package static let liga: UInt32 = 0x6C69_6761  // 'liga'
+  package static let calt: UInt32 = 0x6361_6C74  // 'calt'
+  package static let clig: UInt32 = 0x636C_6967  // 'clig'
+  package static let dlig: UInt32 = 0x646C_6967  // 'dlig'
 
-  public static let kern: UInt32 = 0x6B65_726E  // 'kern'
-  public static let mark: UInt32 = 0x6D61_726B  // 'mark'
-  public static let mkmk: UInt32 = 0x6D6B_6D6B  // 'mkmk'
-  public static let dist: UInt32 = 0x6469_7374  // 'dist'
-  public static let curs: UInt32 = 0x6375_7273  // 'curs'
+  package static let kern: UInt32 = 0x6B65_726E  // 'kern'
+  package static let mark: UInt32 = 0x6D61_726B  // 'mark'
+  package static let mkmk: UInt32 = 0x6D6B_6D6B  // 'mkmk'
+  package static let dist: UInt32 = 0x6469_7374  // 'dist'
+  package static let curs: UInt32 = 0x6375_7273  // 'curs'
 }
 
 /// Hard safety caps preventing adversarial/corrupt OpenType tables from OOM or hanging.
@@ -96,19 +96,19 @@ enum OpenTypeBinary {
 
 /// Inclusive glyph ID range mapping to contiguous coverage indices (`Coverage` Format 2).
 @frozen
-public struct OpenTypeCoverageRange: BitwiseCopyable, Sendable, Equatable {
-  public let startGlyph: UInt16
-  public let endGlyph: UInt16
-  public let startCoverageIndex: UInt16
+package struct OpenTypeCoverageRange: BitwiseCopyable, Sendable, Equatable {
+  package let startGlyph: UInt16
+  package let endGlyph: UInt16
+  package let startCoverageIndex: UInt16
 }
 
 /// OpenType `Coverage` table (Format 1 glyph list and Format 2 glyph ranges).
-public enum OpenTypeCoverage: Sendable, Equatable {
+package enum OpenTypeCoverage: Sendable, Equatable {
   case format1([UInt16])
   case format2([OpenTypeCoverageRange])
 
   /// Returns the zero-based coverage index of `glyphID`, or `nil` if uncovered.
-  public func index(of glyphID: UInt32) -> Int? {
+  package func index(of glyphID: UInt32) -> Int? {
     guard glyphID <= 0xFFFF else { return nil }
     let target = UInt16(glyphID)
     switch self {
@@ -185,19 +185,19 @@ public enum OpenTypeCoverage: Sendable, Equatable {
 
 /// Inclusive glyph ID range assigning a single class value (`ClassDef` Format 2).
 @frozen
-public struct OpenTypeClassRange: BitwiseCopyable, Sendable, Equatable {
-  public let startGlyph: UInt16
-  public let endGlyph: UInt16
-  public let classValue: UInt16
+package struct OpenTypeClassRange: BitwiseCopyable, Sendable, Equatable {
+  package let startGlyph: UInt16
+  package let endGlyph: UInt16
+  package let classValue: UInt16
 }
 
 /// OpenType `ClassDef` table (Format 1 array and Format 2 ranges).
-public enum OpenTypeClassDef: Sendable, Equatable {
+package enum OpenTypeClassDef: Sendable, Equatable {
   case format1(startGlyph: UInt16, classes: [UInt16])
   case format2([OpenTypeClassRange])
 
   /// Returns the class ID assigned to `glyphID`, or `0` when unspecified.
-  public func glyphClass(of glyphID: UInt32) -> UInt16 {
+  package func glyphClass(of glyphID: UInt32) -> UInt16 {
     guard glyphID <= 0xFFFF else { return 0 }
     let target = UInt16(glyphID)
     switch self {
@@ -270,19 +270,19 @@ public enum OpenTypeClassDef: Sendable, Equatable {
 
 /// Parsed OpenType `GDEF` table classifying base (`1`), ligature (`2`), mark (`3`), and component
 /// (`4`) glyphs plus mark attachment classes and mark glyph filtering sets.
-public struct OpenTypeGDEF: Sendable, Equatable {
-  public let glyphClassDef: OpenTypeClassDef?
-  public let markAttachClassDef: OpenTypeClassDef?
-  public let markGlyphSets: [OpenTypeCoverage]
+package struct OpenTypeGDEF: Sendable, Equatable {
+  package let glyphClassDef: OpenTypeClassDef?
+  package let markAttachClassDef: OpenTypeClassDef?
+  package let markGlyphSets: [OpenTypeCoverage]
 
   /// Returns `GDEF` glyph class (`1`=base, `2`=ligature, `3`=mark, `4`=component, `0`=unassigned).
-  public func glyphClass(for glyphID: UInt32) -> UInt16 {
+  package func glyphClass(for glyphID: UInt32) -> UInt16 {
     glyphClassDef?.glyphClass(of: glyphID) ?? 0
   }
 
   /// Evaluates OpenType lookup flags (`IgnoreBaseGlyphs`, `IgnoreLigatures`, `IgnoreMarks`,
   /// `MarkAttachmentType`, and `UseMarkFilteringSet`) against `glyphID`.
-  public func shouldIgnore(
+  package func shouldIgnore(
     glyphID: UInt32,
     lookupFlag: UInt16,
     markFilteringSet: UInt16?
@@ -376,21 +376,21 @@ public struct OpenTypeGDEF: Sendable, Equatable {
 
 /// Immutable parsed OpenType layout tables (`GDEF`, `GSUB`, `GPOS`) cached lazily on `SFNTFontFace`
 /// instances.
-public final class OpenTypeLayoutTables: Sendable {
-  public let gdef: OpenTypeGDEF?
-  public let gsub: OpenTypeGSUB?
-  public let gpos: OpenTypeGPOS?
+package final class OpenTypeLayoutTables: Sendable {
+  package let gdef: OpenTypeGDEF?
+  package let gsub: OpenTypeGSUB?
+  package let gpos: OpenTypeGPOS?
 
-  public var hasAny: Bool { gsub != nil || gpos != nil }
+  package var hasAny: Bool { gsub != nil || gpos != nil }
 
-  public init(gdef: OpenTypeGDEF?, gsub: OpenTypeGSUB?, gpos: OpenTypeGPOS?) {
+  package init(gdef: OpenTypeGDEF?, gsub: OpenTypeGSUB?, gpos: OpenTypeGPOS?) {
     self.gdef = gdef
     self.gsub = gsub
     self.gpos = gpos
   }
 
   /// Parses standalone `GDEF`, `GSUB`, and `GPOS` binary table payloads defensively.
-  public static func parse(
+  package static func parse(
     gdef: Span<UInt8>? = nil,
     gsub: Span<UInt8>? = nil,
     gpos: Span<UInt8>? = nil

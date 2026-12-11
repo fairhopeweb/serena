@@ -321,7 +321,7 @@ internal enum InspectorVisualAuditCodec {
 
   internal static func readBoundedRegularFile(at path: String, maxBytes: Int) throws -> [UInt8] {
     do {
-      return try BoundedFileReader.readAll(at: path, maxBytes: maxBytes, noFollow: false)
+      return try BoundedFileIO.readAll(at: path, maxBytes: maxBytes, noFollow: false)
     } catch {
       throw JSONRPCError.makeInvalidParams("Unable to read baselinePath '\(path)': \(error)")
     }

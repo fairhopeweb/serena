@@ -328,7 +328,9 @@ extension Phase38ScrollRemountTests {
     _ = await host.commit(at: 0.016)
     #expect(host.lastCommitKind == .remount)
     #expect(host.focusedNodeID == field0SemID)
-    #expect(host.offscreenFocus?.virtualScrollContainerID == host.nodeID(forKey: "remount-list"))
+    #expect(
+      host.tables.offscreenFocus?.virtualScrollContainerID == host.nodeID(forKey: "remount-list")
+    )
 
     // Type while offscreen, commit while still offscreen, then mutate unrelated state and commit.
     try await host.dispatch(
@@ -406,7 +408,7 @@ extension Phase38ScrollRemountTests {
     _ = await host.commit(at: 0.048)
     #expect(host.focusedNodeID == nil)
     #expect(focusStore.value == nil)
-    #expect(host.offscreenFocus == nil)
+    #expect(host.tables.offscreenFocus == nil)
     #expect(!host.subtreeCache.viewStateStore.containsPath(statePath))
     #expect(host.subtreeCache.retainedTextEdits[field0ID] == nil)
     #expect(host.subtreeCache.textFieldStatePathsByNodeID[field0ID] == nil)
@@ -445,7 +447,7 @@ extension Phase38ScrollRemountTests {
       .key(KeyEvent(code: .escape, isDown: true, timestamp: 0.032)), at: 0.032
     )
     #expect(host.focusedNodeID == nil)
-    #expect(host.offscreenFocus == nil)
+    #expect(host.tables.offscreenFocus == nil)
     #expect(focusStore.value == nil)
   }
 

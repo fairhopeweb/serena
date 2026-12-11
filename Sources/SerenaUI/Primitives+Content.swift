@@ -1,6 +1,6 @@
 private import SerenaA11y
 public import SerenaCore
-public import SerenaHost
+package import SerenaHostSPI
 private import SerenaLayout
 internal import SerenaMotion
 internal import SerenaRuntime
@@ -30,28 +30,28 @@ internal struct PendingStyleSpan: Sendable, Equatable {
 
 /// Leaf text view measured and rasterized by `SerenaText.TextSystem`.
 public struct Text: PrimitiveView, Equatable, ViewLowerable {
-  public var content: String
-  public var spans: [TextSpan]
+  public internal(set) var content: String
+  package var spans: [TextSpan]
   internal var pendingStyleSpans: [PendingStyleSpan]
-  public var linkRanges: [TextLinkRange]
-  public var explicitStyle: TextStyle?
-  public var explicitFont: Font?
-  public var fontDesignOverride: Font.Design?
-  public var fontWidthOverride: Font.Width?
-  public var fontFamilyOverride: String?
-  public var fontSizeOverride: Float?
-  public var weightOverride: FontWeight?
-  public var fontStyleOverride: FontStyle?
-  public var foregroundStyleOverride: AnyShapeStyle?
-  public var alignmentOverride: TextAlignment?
-  public var maxLinesOverride: Int?
+  internal var linkRanges: [TextLinkRange]
+  package var explicitStyle: TextStyle?
+  internal var explicitFont: Font?
+  internal var fontDesignOverride: Font.Design?
+  internal var fontWidthOverride: Font.Width?
+  package var fontFamilyOverride: String?
+  internal var fontSizeOverride: Float?
+  internal var weightOverride: FontWeight?
+  internal var fontStyleOverride: FontStyle?
+  internal var foregroundStyleOverride: AnyShapeStyle?
+  internal var alignmentOverride: TextAlignment?
+  internal var maxLinesOverride: Int?
   internal var hasExplicitLineLimit: Bool
-  public var truncationModeOverride: TruncationMode?
-  public var minimumScaleFactorOverride: Float?
-  public var baselineOffsetOverride: Float?
-  public var underlineOverride: Bool?
-  public var strikethroughOverride: Bool?
-  public let provenance: SourceProvenance
+  internal var truncationModeOverride: TruncationMode?
+  internal var minimumScaleFactorOverride: Float?
+  internal var baselineOffsetOverride: Float?
+  internal var underlineOverride: Bool?
+  internal var strikethroughOverride: Bool?
+  internal let provenance: SourceProvenance
 
   public init(
     _ content: String,
@@ -360,7 +360,7 @@ public struct Text: PrimitiveView, Equatable, ViewLowerable {
 /// Flexible layout spacer expanding along its parent stack's main axis.
 public struct Spacer: PrimitiveView, Equatable, ViewLowerable {
   public let minLength: Float
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     minLength: Float = 0,
@@ -411,7 +411,7 @@ public struct Divider: PrimitiveView, Equatable, ViewLowerable, PaintedLeafView 
   public let orientation: Orientation?
   public let thickness: Float
   public let color: Color?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     orientation: Orientation? = nil,
@@ -471,13 +471,13 @@ public struct Divider: PrimitiveView, Equatable, ViewLowerable, PaintedLeafView 
 }
 
 /// Anchored floating or modal overlay layer matching `SerenaHost.OverlaySpec`.
-public struct OverlayView<Content: View>: PrimitiveView, ViewLowerable {
-  public let spec: OverlaySpec
-  public let isModal: Bool
-  public let provenance: SourceProvenance
-  public let content: Content
+package struct OverlayView<Content: View>: PrimitiveView, ViewLowerable {
+  let spec: OverlaySpec
+  let isModal: Bool
+  let provenance: SourceProvenance
+  let content: Content
 
-  public init(
+  package init(
     spec: OverlaySpec = .floatingHUD,
     isModal: Bool = false,
     fileID: StaticString = #fileID,

@@ -63,6 +63,7 @@ extension ProjectScaffolder {
             dependencies: [
               .target(name: "\(options.name)"),
               .product(name: "Serena", package: "\(packageIdentity)"),
+              .product(name: "SerenaRender", package: "\(packageIdentity)"),
               .product(name: "SerenaTesting", package: "\(packageIdentity)"),
             ],
             swiftSettings: strictSwiftSettings
@@ -281,7 +282,7 @@ extension ProjectScaffolder {
               .buttonStyle(.bordered)
               .id("theme-toggle-button")
           }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
           .background(theme.palette.surface)
           Divider()
@@ -311,7 +312,7 @@ extension ProjectScaffolder {
                 .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
                 .id("file-row-\\(item.id)")
               }
-              .alignSelf(.stretch)
+              .fillCrossAxis()
               .flexGrow(1)
               .id("file-list")
             }
@@ -347,7 +348,7 @@ extension ProjectScaffolder {
             .padding(theme.spacing.md)
             .id("workspace-preview-card")
           }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           .flexGrow(1)
           .id("workspace-main-split")
         }

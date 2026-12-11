@@ -273,7 +273,7 @@ public struct GraphicsContext: Sendable, Equatable {
 /// Immediate-mode GPU 2D drawing view sized via `.frame(...)` and lowering directly to a single
 /// retained node with `NodeVisual.canvasPrimitives` and zero child layout nodes.
 public struct Canvas: PrimitiveView, ViewLowerable, PaintedLeafView {
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let renderer: @AppActor (inout GraphicsContext, SIMD2<Float>) -> Void
 
   public init(

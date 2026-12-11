@@ -4,103 +4,6 @@ import SerenaRender
 // MARK: - PrimitiveKind.effect Encoding (Draw-Phase & Backdrop-Phase)
 
 extension WebGPURenderer {
-  func handleBackdropSplitAt(
-    cursor: Int,
-    segmentStart: inout Int,
-    needClear: inout Bool,
-    encoder: CommandEncoderHandle,
-    target: OwnedGPUTexture,
-    targetOrigin: SIMD2<Float>,
-    targetSize: SIMD2<Float>,
-    scissor: PixelRect,
-    clearColor: SIMD4<Float>,
-    projValue: SIMD4<Float>,
-    projSlice: UniformSlice,
-    additive: Bool,
-    isMainTarget: Bool,
-    frame: FrameRenderContext,
-    ephemeralTextures: inout [OwnedGPUTexture],
-    ephemeralBindGroups: inout [OwnedBindGroup]
-  ) throws(SerenaGPUError) -> Bool {
-    let kind = PinnedSpanPlanner.decodeKind(frame.instances[cursor])
-    let isBackdropBlur = kind == .backdropBlur
-    let backdropEffect: GPUEffectPayload? =
-      if kind == .effect,
-        let payload = decodeEffectPayload(at: cursor, frame: frame),
-        payload.needsBackdrop
-      {
-        payload
-      } else {
-        nil
-      }
-    guard isBackdropBlur || backdropEffect != nil else { return false }
-    if segmentStart < cursor || needClear {
-      try runTargetSubPass(
-        encoder: encoder, target: target, targetSize: targetSize, scissor: scissor,
-        subRange: segmentStart..<cursor, clear: needClear, clearColor: clearColor,
-        projValue: projValue, projSlice: projSlice, additive: additive,
-        isMainTarget: isMainTarget, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
-      )
-      needClear = false
-    }
-    if let payload = backdropEffect {
-      try encodeEffectWithBackdrop(
-        encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
-        scissor: scissor, effectIndex: cursor, payload: payload, projection: projValue,
-        frame: frame, ephemeralTextures: &ephemeralTextures,
-        ephemeralBindGroups: &ephemeralBindGroups
-      )
-    } else {
-      try encodeBackdropBlurAndComposite(
-        encoder: encoder, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
-        scissor: scissor, backdropIndex: cursor, projectionSlice: projSlice, frame: frame,
-        ephemeralTextures: &ephemeralTextures, ephemeralBindGroups: &ephemeralBindGroups
-      )
-    }
-    segmentStart = cursor + 1
-    return true
-  }
-
-  func drawInlineEffectIfNeeded(
-    pass: RenderPassEncoderHandle,
-    cursor: Int,
-    projection: SIMD4<Float>,
-    frame: FrameRenderContext,
-    ephemeralBindGroups: inout [OwnedBindGroup]
-  ) throws(SerenaGPUError) {
-    guard let payload = decodeEffectPayload(at: cursor, frame: frame), !payload.needsBackdrop else {
-      return
-    }
-    try drawEffectInActivePass(
-      pass: pass, effectIndex: cursor, payload: payload,
-      backdropView: resources.dummyImageTexture.view,
-      blurredView: resources.dummyImageTexture.view,
-      backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0),
-      projection: projection, frame: frame, ephemeralBindGroups: &ephemeralBindGroups
-    )
-  }
-
-  func decodeEffectPayload(
-    at instanceIndex: Int,
-    frame: FrameRenderContext
-  ) -> GPUEffectPayload? {
-    let inst = frame.instances[instanceIndex]
-    let raw = Double(inst.params.x)
-    guard raw.isFinite && raw >= -0.5 && raw < Double(frame.effectPayloads.count) else {
-      return nil
-    }
-    let slot = Int(raw.rounded())
-    guard slot >= 0 && slot < frame.effectPayloads.count else { return nil }
-    return frame.effectPayloads[slot]
-  }
-
-  private static func isValidPayload(_ payload: GPUEffectPayload) -> Bool {
-    payload.timing.w.isFinite && payload.timing.w > 0.0
-      && payload.rect.x.isFinite && payload.rect.y.isFinite
-      && payload.rect.z.isFinite && payload.rect.w.isFinite
-      && payload.rect.z > 0.0 && payload.rect.w > 0.0
-  }
-
   func encodeEffectWithBackdrop(
     encoder: CommandEncoderHandle,
     target: OwnedGPUTexture,
@@ -114,7 +17,7 @@ extension WebGPURenderer {
     ephemeralTextures: inout [OwnedGPUTexture],
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
-    guard Self.isValidPayload(payload) else { return }
+    guard payload.isDrawable else { return }
     let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
     let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
     let cap = payload.backdropCaptureRegion(
@@ -183,7 +86,7 @@ extension WebGPURenderer {
     frame: FrameRenderContext,
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
-    guard Self.isValidPayload(payload) else { return }
+    guard payload.isDrawable else { return }
     let pipe = try resolveEffectPipeline(for: payload)
     let inst = frame.instances[effectIndex]
     let passUniform = EffectPassUniform(
@@ -194,7 +97,7 @@ extension WebGPURenderer {
     )
     let passSlice = try uniformArena.write(passUniform)
     let payloadSlice = try uniformArena.write(payload)
-    let bg = try makeEffectBindGroup(
+    let bg = try pipelines.makeEffectBindGroup(
       passSlice: passSlice,
       payloadSlice: payloadSlice,
       backdropView: backdropView,
@@ -228,43 +131,5 @@ extension WebGPURenderer {
       }
     }
     return try pipelines.effect()
-  }
-
-  func makeEffectBindGroup(
-    passSlice: UniformSlice,
-    payloadSlice: UniformSlice,
-    backdropView: TextureViewHandle,
-    blurredView: TextureViewHandle
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.effect",
-      layout: pipelines.effectBGL,
-      entries: [
-        bufferBGEntry(binding: 0, slice: passSlice),
-        bufferBGEntry(binding: 1, slice: payloadSlice),
-        textureBGEntry(binding: 2, view: backdropView),
-        textureBGEntry(binding: 3, view: blurredView),
-        samplerBGEntry(binding: 4, sampler: pipelines.linearSampler),
-      ]
-    )
-  }
-}
-
-extension WebGPUPipelineCache {
-  static func createEffectBGL(
-    context: WebGPUContext
-  ) throws(SerenaGPUError) -> BindGroupLayoutHandle {
-    let vsFs = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment
-    return try unsafe createBGL(
-      context: context,
-      label: "serena.bgl.effect",
-      entries: [
-        uniformEntry(binding: 0, visibility: vsFs),
-        uniformEntry(binding: 1, visibility: vsFs),
-        texture2DEntry(binding: 2, sampleType: WGPUTextureSampleType_Float),
-        texture2DEntry(binding: 3, sampleType: WGPUTextureSampleType_Float),
-        samplerEntry(binding: 4),
-      ]
-    )
   }
 }

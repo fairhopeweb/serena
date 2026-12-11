@@ -1,16 +1,5 @@
+internal import SerenaCore
 import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
 
 extension UberSDF {
   private static let quarterTurn: Float = 1.5707964
@@ -74,14 +63,14 @@ extension UberSDF {
         let vy = p.y - (size.y - e.z)
         s =
           (vx > 0.0 && vy > 0.0)
-          ? (sBR + atan2f(vy, vx) * rc.z)
+          ? (sBR + SerenaMath.atan2(vy, vx) * rc.z)
           : ((size.x - p.x < size.y - p.y) ? right : bottom)
       } else {
         let vx = p.x - (size.x - e.y)
         let vy = p.y - e.y
         s =
           (vx > 0.0 && vy < 0.0)
-          ? (sTR + atan2f(vx, -vy) * rc.y)
+          ? (sTR + SerenaMath.atan2(vx, -vy) * rc.y)
           : ((size.x - p.x < p.y) ? right : top)
       }
     } else if p.y > half.y {
@@ -89,14 +78,14 @@ extension UberSDF {
       let vy = p.y - (size.y - e.w)
       s =
         (vx < 0.0 && vy > 0.0)
-        ? (sBL + atan2f(-vx, vy) * rc.w)
+        ? (sBL + SerenaMath.atan2(-vx, vy) * rc.w)
         : ((p.x < size.y - p.y) ? left : bottom)
     } else {
       let vx = p.x - e.x
       let vy = p.y - e.x
       s =
         (vx < 0.0 && vy < 0.0)
-        ? (sTL + atan2f(-vy, -vx) * rc.x)
+        ? (sTL + SerenaMath.atan2(-vy, -vx) * rc.x)
         : ((p.x < p.y) ? left : top)
     }
     return (s, sTL + arc.x)
@@ -288,7 +277,7 @@ extension UberSDF {
     if gamma < 0.0 {
       return SIMD4(repeating: (rawCov * 255.0).rounded(.toNearestOrEven) / 255.0)
     }
-    return i.fill * (gamma == 1.0 ? rawCov : powf(clamp01(rawCov), gamma))
+    return i.fill * (gamma == 1.0 ? rawCov : SerenaMath.pow(clamp01(rawCov), gamma))
   }
 
   private static func evalOutlineGlyph(
@@ -316,7 +305,7 @@ extension UberSDF {
       cov = 0.0
     }
     if !cov.isFinite || cov <= 0.0 { return .zero }
-    return i.fill * (gamma == 1.0 ? clamp01(cov) : powf(clamp01(cov), gamma))
+    return i.fill * (gamma == 1.0 ? clamp01(cov) : SerenaMath.pow(clamp01(cov), gamma))
   }
 
   private static func sampleFilteredGlyph(
@@ -329,8 +318,8 @@ extension UberSDF {
     if turn != 0.0 {
       let center = SIMD2(i.rect.x + i.rect.z * 0.5, i.rect.y + i.rect.w * 0.5)
       let d = p - center
-      let c = cosf(turn)
-      let s = sinf(turn)
+      let c = SerenaMath.cos(turn)
+      let s = SerenaMath.sin(turn)
       sampleP = SIMD2(center.x + c * d.x + s * d.y, center.y - s * d.x + c * d.y)
     }
     if sampleP.x < i.rect.x || sampleP.y < i.rect.y

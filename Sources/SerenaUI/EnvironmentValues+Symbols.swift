@@ -1,118 +1,75 @@
 internal import SerenaCore
 internal import SerenaRuntime
 
-/// Grouped symbol and multi-style foreground state stored inline in `EnvironmentValues.Storage`.
-internal struct SymbolEnvironmentState: Sendable, Equatable {
-  var secondaryForegroundStyle: AnyShapeStyle?
-  var tertiaryForegroundStyle: AnyShapeStyle?
-  var imageScale: ImageScale = .medium
-  var symbolRenderingMode: SymbolRenderingMode?
-  var symbolVariant: SymbolVariant = .none
-  var symbolCatalog: SymbolCatalog = .default
+// MARK: - Symbol & Multi-Style Foreground Environment Keys
+
+private struct SecondaryForegroundStyleKey: EnvironmentKey {
+  static let defaultValue: AnyShapeStyle? = nil
+}
+
+private struct TertiaryForegroundStyleKey: EnvironmentKey {
+  static let defaultValue: AnyShapeStyle? = nil
+}
+
+private struct ImageScaleKey: EnvironmentKey {
+  static let defaultValue: ImageScale = .medium
+}
+
+private struct SymbolRenderingModeKey: EnvironmentKey {
+  static let defaultValue: SymbolRenderingMode? = nil
+}
+
+private struct SymbolVariantKey: EnvironmentKey {
+  static let defaultValue: SymbolVariant = .none
+}
+
+private struct SymbolCatalogKey: EnvironmentKey {
+  static let defaultValue: SymbolCatalog = .default
 }
 
 // MARK: - Symbol & Multi-Style Foreground Environment Properties
 
 extension EnvironmentValues {
+  internal static var symbolVariantKeyID: EnvironmentKeyID {
+    .custom(ObjectIdentifier(SymbolVariantKey.self))
+  }
+
   /// Secondary foreground `ShapeStyle` used by `.palette` vector symbols.
   public var secondaryForegroundStyle: AnyShapeStyle? {
-    get {
-      Self.activeRecorder?.record(.secondaryForegroundStyle) {
-        .secondaryForegroundStyle(SendableBox(storage.symbols.secondaryForegroundStyle))
-      }
-      return storage.symbols.secondaryForegroundStyle
-    }
-    set {
-      Self.activeWriteTracker?.record(.secondaryForegroundStyle)
-      guard storage.symbols.secondaryForegroundStyle != newValue else { return }
-      ensureUnique().symbols.secondaryForegroundStyle = newValue
-    }
+    get { self[SecondaryForegroundStyleKey.self] }
+    set { self[SecondaryForegroundStyleKey.self] = newValue }
   }
 
   /// Tertiary foreground `ShapeStyle` used by `.palette` vector symbols.
   public var tertiaryForegroundStyle: AnyShapeStyle? {
-    get {
-      Self.activeRecorder?.record(.tertiaryForegroundStyle) {
-        .tertiaryForegroundStyle(SendableBox(storage.symbols.tertiaryForegroundStyle))
-      }
-      return storage.symbols.tertiaryForegroundStyle
-    }
-    set {
-      Self.activeWriteTracker?.record(.tertiaryForegroundStyle)
-      guard storage.symbols.tertiaryForegroundStyle != newValue else { return }
-      ensureUnique().symbols.tertiaryForegroundStyle = newValue
-    }
+    get { self[TertiaryForegroundStyleKey.self] }
+    set { self[TertiaryForegroundStyleKey.self] = newValue }
   }
 
   /// Semantic scale tier (`.small`, `.medium`, `.large`) applied to descendant vector symbols.
   public var imageScale: ImageScale {
-    get {
-      Self.activeRecorder?.record(.imageScale) { .imageScale(storage.symbols.imageScale) }
-      return storage.symbols.imageScale
-    }
-    set {
-      Self.activeWriteTracker?.record(.imageScale)
-      guard storage.symbols.imageScale != newValue else { return }
-      ensureUnique().symbols.imageScale = newValue
-    }
+    get { self[ImageScaleKey.self] }
+    set { self[ImageScaleKey.self] = newValue }
   }
 
   /// Active rendering mode (`.monochrome`, `.hierarchical`, `.palette`, `.multicolor`, or `nil`
   /// for automatic selection) applied to descendant vector symbols.
   public var symbolRenderingMode: SymbolRenderingMode? {
-    get {
-      Self.activeRecorder?.record(.symbolRenderingMode) {
-        .symbolRenderingMode(storage.symbols.symbolRenderingMode)
-      }
-      return storage.symbols.symbolRenderingMode
-    }
-    set {
-      Self.activeWriteTracker?.record(.symbolRenderingMode)
-      guard storage.symbols.symbolRenderingMode != newValue else { return }
-      ensureUnique().symbols.symbolRenderingMode = newValue
-    }
+    get { self[SymbolRenderingModeKey.self] }
+    set { self[SymbolRenderingModeKey.self] = newValue }
   }
 
   /// Active SF-Symbols-compatible variant set applied to descendant vector symbols.
   public var symbolVariant: SymbolVariant {
-    get {
-      Self.activeRecorder?.record(.symbolVariant) {
-        .symbolVariant(storage.symbols.symbolVariant)
-      }
-      return storage.symbols.symbolVariant
-    }
-    set {
-      Self.activeWriteTracker?.record(.symbolVariant)
-      guard storage.symbols.symbolVariant != newValue else { return }
-      ensureUnique().symbols.symbolVariant = newValue
-    }
+    get { self[SymbolVariantKey.self] }
+    set { self[SymbolVariantKey.self] = newValue }
   }
 
   /// Active ordered stack of `SymbolPack`s used to resolve `Image(systemName:)`.
   public var symbolCatalog: SymbolCatalog {
-    get {
-      Self.activeRecorder?.record(.symbolCatalog) {
-        .symbolCatalog(storage.symbols.symbolCatalog)
-      }
-      return storage.symbols.symbolCatalog
-    }
-    set {
-      Self.activeWriteTracker?.record(.symbolCatalog)
-      guard storage.symbols.symbolCatalog != newValue else { return }
-      ensureUnique().symbols.symbolCatalog = newValue
-    }
+    get { self[SymbolCatalogKey.self] }
+    set { self[SymbolCatalogKey.self] = newValue }
   }
-
-  internal var rawSecondaryForegroundStyle: AnyShapeStyle? {
-    storage.symbols.secondaryForegroundStyle
-  }
-  internal var rawTertiaryForegroundStyle: AnyShapeStyle? {
-    storage.symbols.tertiaryForegroundStyle
-  }
-  internal var rawImageScale: ImageScale { storage.symbols.imageScale }
-  internal var rawSymbolRenderingMode: SymbolRenderingMode? { storage.symbols.symbolRenderingMode }
-  internal var rawSymbolVariant: SymbolVariant { storage.symbols.symbolVariant }
-  internal var rawSymbolCatalog: SymbolCatalog { storage.symbols.symbolCatalog }
 }
 
 // MARK: - Scoping Primitive for Derived Symbol Environment Transforms
@@ -169,16 +126,7 @@ extension View {
     _ primary: S1,
     _ secondary: S2
   ) -> some View {
-    let wrappedPrimary = AnyShapeStyle(primary)
-    let wrappedSecondary = AnyShapeStyle(secondary)
-    return updatingInheritedForegroundStyle { patch in
-      patch.foregroundStyle = wrappedPrimary
-      patch.secondaryForegroundStyle = wrappedSecondary
-      patch.tertiaryForegroundStyle = nil
-      patch.assigned.formUnion([
-        .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
-      ])
-    }
+    updatingInheritedForegroundStyle(AnyShapeStyle(primary), AnyShapeStyle(secondary))
   }
 
   /// Sets primary, secondary, and tertiary foreground `ShapeStyle` values for descendant
@@ -188,28 +136,9 @@ extension View {
     _ secondary: S2,
     _ tertiary: S3
   ) -> some View {
-    let wrappedPrimary = AnyShapeStyle(primary)
-    let wrappedSecondary = AnyShapeStyle(secondary)
-    let wrappedTertiary = AnyShapeStyle(tertiary)
-    return updatingInheritedForegroundStyle { patch in
-      patch.foregroundStyle = wrappedPrimary
-      patch.secondaryForegroundStyle = wrappedSecondary
-      patch.tertiaryForegroundStyle = wrappedTertiary
-      patch.assigned.formUnion([
-        .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
-      ])
-    }
-  }
-
-  internal func updatingInheritedForegroundStyle(
-    _ mutate: (inout StylePatch) -> Void
-  ) -> StyledView {
-    if let existing = self as? StyledView,
-      existing.stylePatch.assigned.contains(.foregroundStyle)
-    {
-      return existing
-    }
-    return updatingStyle(mutate)
+    updatingInheritedForegroundStyle(
+      AnyShapeStyle(primary), AnyShapeStyle(secondary), AnyShapeStyle(tertiary)
+    )
   }
 
   /// Sets the semantic `ImageScale` (`.small`, `.medium`, `.large`) for descendant vector symbols.
@@ -241,7 +170,7 @@ extension View {
     column: UInt = #column
   ) -> some View {
     SymbolEnvironmentTransformView(
-      shadowedKeys: variant == .none ? [.symbolVariant] : [],
+      shadowedKeys: variant == .none ? [EnvironmentValues.symbolVariantKeyID] : [],
       content: self,
       fileID: fileID,
       line: line,

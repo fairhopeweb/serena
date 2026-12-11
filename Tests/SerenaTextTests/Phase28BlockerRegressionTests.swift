@@ -118,20 +118,20 @@ struct Phase28BlockerRegressionTests {
 
     // Case A: Disjoint emoji fonts in the same script ("\u{1F600}\u{1F680}").
     _ = system.shape(text: "\u{1F600}\u{1F680}", style: style)
-    let reqs1 = system.drainPendingSystemFontRequests()
+    let reqs1 = system.drainPendingSystemFontLoads()
     #expect(reqs1.count == 1)
-    let faceA = catalog.resolveAndLoad(reqs1[0])
+    let faceA = catalog.resolveAndLoad(reqs1[0].request)
     #expect(faceA?.familyName == "EmojiA")
-    let installedA = system.completeSystemFontRequest(reqs1[0], face: faceA)
+    let installedA = system.completeSystemFontLoad(reqs1[0], face: faceA)
     #expect(installedA)
 
     // Frame 2 must NOT be blocked by stale pendingScriptKeys and MUST queue U+1F680 -> EmojiB!
     _ = system.shape(text: "\u{1F600}\u{1F680}", style: style)
-    let reqs2 = system.drainPendingSystemFontRequests()
+    let reqs2 = system.drainPendingSystemFontLoads()
     #expect(reqs2.count == 1)
-    let faceB = catalog.resolveAndLoad(reqs2[0])
+    let faceB = catalog.resolveAndLoad(reqs2[0].request)
     #expect(faceB?.familyName == "EmojiB")
-    let installedB = system.completeSystemFontRequest(reqs2[0], face: faceB)
+    let installedB = system.completeSystemFontLoad(reqs2[0], face: faceB)
     #expect(installedB)
 
     let finalGlyphs = system.shape(text: "\u{1F600}\u{1F680}", style: style).runs.flatMap(\.glyphs)
@@ -146,18 +146,18 @@ struct Phase28BlockerRegressionTests {
       fontResolutionPolicy: .asyncNonBlocking, systemFontCatalog: freshCatalog
     )
     _ = freshSystem.shape(text: "\u{1F996}\u{1F600}", style: style)
-    let missReqs = freshSystem.drainPendingSystemFontRequests()
+    let missReqs = freshSystem.drainPendingSystemFontLoads()
     #expect(missReqs.count == 1)
-    let installedMiss = freshSystem.completeSystemFontRequest(missReqs[0], face: nil)
-    #expect(!installedMiss)
+    let needsRetry = freshSystem.completeSystemFontLoad(missReqs[0], face: nil)
+    #expect(needsRetry)
 
     // Frame 2 skips negatively cached U+1F996 and successfully queues & resolves U+1F600!
     _ = freshSystem.shape(text: "\u{1F996}\u{1F600}", style: style)
-    let nextReqs = freshSystem.drainPendingSystemFontRequests()
+    let nextReqs = freshSystem.drainPendingSystemFontLoads()
     #expect(nextReqs.count == 1)
-    let recovered = freshCatalog.resolveAndLoad(nextReqs[0])
+    let recovered = freshCatalog.resolveAndLoad(nextReqs[0].request)
     #expect(recovered?.familyName == "EmojiA")
-    let installedRec = freshSystem.completeSystemFontRequest(nextReqs[0], face: recovered)
+    let installedRec = freshSystem.completeSystemFontLoad(nextReqs[0], face: recovered)
     #expect(installedRec)
   }
 
@@ -191,7 +191,7 @@ struct Phase28BlockerRegressionTests {
     #expect(syncSystem.stats.layoutHits == hitsBefore + variants.count)
 
     // Async non-blocking mode (even after catalog LRU evicts RegOnly!):
-    // completeSystemFontRequest returns false for an already-installed face & stops re-requesting.
+    // completeSystemFontLoad returns false for an already-installed face & stops re-requesting.
     let tinyCatalog = SystemFontCatalog(
       searchDirectories: [dir], useFontconfig: false, maxCachedFaces: 1
     )
@@ -200,10 +200,10 @@ struct Phase28BlockerRegressionTests {
     )
     let regularStyle = TextStyle(fontFamily: "RegOnly", fontSize: 16, weight: .regular)
     _ = asyncSystem.layout(text: "A", style: regularStyle)
-    let initReqs = asyncSystem.drainPendingSystemFontRequests()
+    let initReqs = asyncSystem.drainPendingSystemFontLoads()
     #expect(initReqs.count == 1)
-    let regFace = tinyCatalog.resolveAndLoad(initReqs[0])
-    let installedInit = asyncSystem.completeSystemFontRequest(initReqs[0], face: regFace)
+    let regFace = tinyCatalog.resolveAndLoad(initReqs[0].request)
+    let installedInit = asyncSystem.completeSystemFontLoad(initReqs[0], face: regFace)
     #expect(installedInit)
     let genAfterInstall = asyncSystem.registryGeneration
 
@@ -214,10 +214,10 @@ struct Phase28BlockerRegressionTests {
     // Request .bold & .italic -> loads same Regular face -> returns false & never bumps generation.
     for st in variants {
       _ = asyncSystem.layout(text: "A", style: st)
-      let reqs = asyncSystem.drainPendingSystemFontRequests()
+      let reqs = asyncSystem.drainPendingSystemFontLoads()
       for req in reqs {
-        let loaded = tinyCatalog.resolveAndLoad(req)
-        let changed = asyncSystem.completeSystemFontRequest(req, face: loaded)
+        let loaded = tinyCatalog.resolveAndLoad(req.request)
+        let changed = asyncSystem.completeSystemFontLoad(req, face: loaded)
         #expect(!changed)
       }
     }
@@ -228,7 +228,7 @@ struct Phase28BlockerRegressionTests {
     for st in variants {
       _ = asyncSystem.layout(text: "A", style: st)
     }
-    #expect(asyncSystem.drainPendingSystemFontRequests().isEmpty)
+    #expect(asyncSystem.drainPendingSystemFontLoads().isEmpty)
     #expect(asyncSystem.stats.layoutHits == steadyHits + variants.count)
   }
 

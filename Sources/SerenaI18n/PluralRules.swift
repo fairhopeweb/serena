@@ -20,30 +20,30 @@ public enum PluralType: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, C
 
 /// CLDR LDML Part 3 plural operands extracted from an integer, decimal, or numeric string.
 @frozen
-public struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
+package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Absolute value of the source number (`n`).
-  public let n: Double
+  package let n: Double
 
   /// Integer digits of `n` (`i`).
-  public let i: Int64
+  package let i: Int64
 
   /// Number of visible fraction digits including trailing zeros (`v`).
-  public let v: Int
+  package let v: Int
 
   /// Number of visible fraction digits excluding trailing zeros (`w`).
-  public let w: Int
+  package let w: Int
 
   /// Visible fraction digits including trailing zeros (`f`).
-  public let f: Int64
+  package let f: Int64
 
   /// Visible fraction digits excluding trailing zeros (`t`).
-  public let t: Int64
+  package let t: Int64
 
   /// Compact decimal exponent (`e`, `0` for standard numbers).
-  public let e: Int
+  package let e: Int
 
   @inlinable
-  public init(n: Double, i: Int64, v: Int, w: Int, f: Int64, t: Int64, e: Int = 0) {
+  package init(n: Double, i: Int64, v: Int, w: Int, f: Int64, t: Int64, e: Int = 0) {
     self.n = n.isFinite ? abs(n) : 0.0
     self.i = max(i, 0)
     self.v = max(v, 0)
@@ -55,7 +55,7 @@ public struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Creates exact integer operands (`v == 0, f == 0`).
   @inlinable
-  public init(integer value: Int) {
+  package init(integer value: Int) {
     let mag: UInt64 = value == Int.min ? UInt64(Int.max) + 1 : UInt64(value < 0 ? -value : value)
     let clampedI = mag > UInt64(Int64.max) ? Int64.max : Int64(mag)
     self.n = Double(mag)
@@ -69,7 +69,7 @@ public struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Creates operands from a floating-point value and optional explicit visible fraction digit
   /// count (e.g. `1.0` with `fractionDigits: 1` produces `v == 1, w == 0, f == 0`).
-  public init(decimal value: Double, fractionDigits: Int? = nil) {
+  package init(decimal value: Double, fractionDigits: Int? = nil) {
     guard value.isFinite else {
       self.init(n: 0, i: 0, v: 0, w: 0, f: 0, t: 0)
       return
@@ -133,7 +133,7 @@ public struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Parses an ASCII decimal string preserving visible trailing zeros (`"1.00"` -> `v = 2`).
-  public init?(parsing string: String) {
+  package init?(parsing string: String) {
     let trimmed = string.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else { return nil }
     let bytes = Array(trimmed.utf8)
@@ -212,7 +212,7 @@ public enum PluralRules {
   }
 
   /// Selects the CLDR plural category for precomputed `PluralOperands`.
-  public static func select(
+  package static func select(
     operands op: PluralOperands,
     locale: LocaleID,
     type: PluralType = .cardinal

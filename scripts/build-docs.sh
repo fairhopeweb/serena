@@ -16,15 +16,14 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build-docs.sh [options]
 
-Builds a combined multi-target static DocC documentation site for Serena
-(Serena umbrella + re-exported core modules, SerenaTesting, SerenaAppTooling,
-SerenaInspector, and SerenaPerf) and bundles root llms.txt and llms-full.txt alongside /docs.
+Builds a combined static DocC site for the documentation targets in .spi.yml
+and bundles root llms.txt and llms-full.txt alongside /docs.
 
 Options:
   --out-dir <dir>             Output site directory (default: .serena-docs-site)
   --scratch-path <dir>        SwiftPM scratch path (default: .build/docc-scratch)
   --hosting-base-path <path>  Static hosting base path (default: docs)
-  --strict                    Pass --warnings-as-errors to DocC for Serena.docc
+  --strict                    Treat DocC warnings as errors for every module
   --vercel-prebuilt           Also emit Build Output API v3 into .vercel/output
   --symbol-graph-dir <dir>    Use or write symbol graphs in <dir>
   --skip-build                Reuse existing symbol graphs in --symbol-graph-dir
@@ -74,6 +73,55 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# The base is both a relative output directory and a literal URL prefix.
+if [[ ! "${HOSTING_BASE_PATH}" =~ ^[a-zA-Z0-9_-][a-zA-Z0-9._-]*(/[a-zA-Z0-9_-][a-zA-Z0-9._-]*)*$ ]]; then
+  echo "ERROR: Invalid hosting base path: ${HOSTING_BASE_PATH}" >&2
+  exit 1
+fi
+
+# Keep unrelated output-directory contents intact. Record the three generated files so a
+# subsequent build can distinguish them from unrelated files with the same names.
+SITE_PATH="${OUT_DIR}/${HOSTING_BASE_PATH}"
+SIDECARS=(llms.txt llms-full.txt vercel.json)
+sidecar_checksums() {
+  (cd "$1" && cksum "${SIDECARS[@]}")
+}
+check_output() {
+  local name path part="${OUT_DIR}"
+  local components=()
+  IFS=/ read -r -a components <<< "${HOSTING_BASE_PATH}"
+  [[ -n "${OUT_DIR}" && ! -L "${OUT_DIR}" ]] || return 1
+  for name in "${components[@]}"; do
+    part="${part}/${name}"
+    [[ ! -L "${part}" ]] || return 1
+  done
+  if [[ -e "${SITE_PATH}" ]]; then
+    [[ -f "${SITE_PATH}/linkable-entities.json" && -f "${SITE_PATH}/.serena-outputs" ]] || return 1
+  fi
+  for name in "${SIDECARS[@]}"; do
+    path="${OUT_DIR}/${name}"
+    [[ "${components[0]}" != "${name}" && ! -L "${path}" ]] || return 1
+    if [[ -e "${path}" ]]; then
+      [[ -f "${path}" && -f "${SITE_PATH}/.serena-outputs" ]] || return 1
+    fi
+  done
+  if [[ -f "${SITE_PATH}/.serena-outputs" ]]; then
+    sidecar_checksums "${OUT_DIR}" | cmp -s - "${SITE_PATH}/.serena-outputs" || return 1
+  fi
+}
+if ! check_output; then
+  echo "ERROR: Unrecognized or modified output in ${OUT_DIR}; use a fresh --out-dir" >&2
+  exit 1
+fi
+
+# .spi.yml uses a single flow sequence of unquoted Swift target names.
+targets="$(sed -n 's/^ *- documentation_targets: *\[\(.*\)\] *$/\1/p' "${REPO_ROOT}/.spi.yml")"
+IFS=', ' read -r -a MODULES <<< "${targets}"
+if [[ "${MODULES[0]:-}" != Serena || "${#MODULES[@]}" -lt 2 ]]; then
+  echo "ERROR: Expected Serena and supporting documentation_targets in .spi.yml" >&2
+  exit 1
+fi
 
 resolve_docc() {
   if [[ -n "${DOCC_BIN:-}" ]]; then
@@ -127,18 +175,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -n "${EXTERNAL_SG_DIR}" ]]; then
+if [[ "${SKIP_BUILD}" -eq 1 ]]; then
+  if [[ -z "${EXTERNAL_SG_DIR}" || ! -d "${EXTERNAL_SG_DIR}" ]]; then
+    echo "ERROR: --skip-build needs an existing --symbol-graph-dir" >&2
+    exit 1
+  fi
   RAW_SG_DIR="${EXTERNAL_SG_DIR}"
-  mkdir -p "${RAW_SG_DIR}"
 else
+  # SwiftPM can skip unchanged modules even if their emitted graphs have been deleted.
+  # A fresh output path changes the compiler invocation and keeps partial builds private.
   RAW_SG_DIR="${WORK_DIR}/symbol-graphs"
   mkdir -p "${RAW_SG_DIR}"
-fi
-
-if [[ "${SKIP_BUILD}" -eq 0 ]]; then
-  echo "Extracting symbol graphs for Serena, SerenaTesting, SerenaAppTooling, SerenaInspector, and SerenaPerf..."
-  rm -f "${RAW_SG_DIR}"/*.symbols.json
-  for target in Serena SerenaTesting SerenaAppTooling SerenaInspector SerenaPerf; do
+  echo "Extracting symbol graphs for ${MODULES[*]}..."
+  for target in "${MODULES[@]}"; do
     echo "  -> swift build --target ${target}"
     swift build \
       --package-path "${REPO_ROOT}" \
@@ -147,6 +196,15 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
       -Xswiftc -emit-symbol-graph \
       -Xswiftc -emit-symbol-graph-dir -Xswiftc "${RAW_SG_DIR}"
   done
+  if [[ -n "${EXTERNAL_SG_DIR}" ]]; then
+    mkdir -p "${EXTERNAL_SG_DIR}"
+    for target in "${MODULES[@]}"; do
+      rm -f "${EXTERNAL_SG_DIR}/${target}.symbols.json" "${EXTERNAL_SG_DIR}/${target}"@*.symbols.json
+      for graph in "${RAW_SG_DIR}/${target}.symbols.json" "${RAW_SG_DIR}/${target}"@*.symbols.json; do
+        if [[ -f "${graph}" ]]; then cp "${graph}" "${EXTERNAL_SG_DIR}/"; fi
+      done
+    done
+  fi
 fi
 
 ARCHIVES_DIR="${WORK_DIR}/archives"
@@ -176,10 +234,15 @@ copy_module_graphs() {
 
 build_module_archive() {
   local module="$1"
-  shift
   copy_module_graphs "${module}"
-  local cmd=(
-    "${DOCC}" convert
+  local cmd=("${DOCC}" convert)
+  if [[ "${module}" == Serena ]]; then
+    cmd+=("${REPO_ROOT}/Sources/Serena/Serena.docc")
+  fi
+  if [[ "${STRICT_MODE}" -eq 1 ]]; then
+    cmd+=(--warnings-as-errors)
+  fi
+  cmd+=(
     --fallback-display-name "${module}"
     --fallback-bundle-identifier "dev.serena.${module}"
     --additional-symbol-graph-dir "${MOD_SG_ROOT}/${module}"
@@ -187,130 +250,100 @@ build_module_archive() {
     --no-transform-for-static-hosting
     --output-path "${ARCHIVES_DIR}/${module}.doccarchive"
   )
-  while [[ $# -gt 0 ]]; do
-    cmd+=(--dependency "$1")
-    shift
+  local dependency
+  for dependency in "${ARCHIVES[@]:1}"; do
+    cmd+=(--dependency "${dependency}")
   done
   echo "Building DocC archive for ${module}..."
   "${cmd[@]}"
 }
 
-build_module_archive SerenaInspector
-build_module_archive SerenaTesting
-build_module_archive SerenaAppTooling \
-  "${ARCHIVES_DIR}/SerenaTesting.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaInspector.doccarchive"
-build_module_archive SerenaPerf
-
-copy_module_graphs Serena
-SERENA_CMD=(
-  "${DOCC}" convert
-  "${REPO_ROOT}/Sources/Serena/Serena.docc"
-  --fallback-display-name Serena
-  --fallback-bundle-identifier dev.serena.Serena
-  --additional-symbol-graph-dir "${MOD_SG_ROOT}/Serena"
-  --dependency "${ARCHIVES_DIR}/SerenaInspector.doccarchive"
-  --dependency "${ARCHIVES_DIR}/SerenaTesting.doccarchive"
-  --dependency "${ARCHIVES_DIR}/SerenaAppTooling.doccarchive"
-  --dependency "${ARCHIVES_DIR}/SerenaPerf.doccarchive"
-  --enable-experimental-external-link-support
-  --no-transform-for-static-hosting
-  --output-path "${ARCHIVES_DIR}/Serena.doccarchive"
-)
-if [[ "${STRICT_MODE}" -eq 1 ]]; then
-  SERENA_CMD+=(--warnings-as-errors)
-fi
-
-echo "Building DocC archive for Serena (catalog: Sources/Serena/Serena.docc, strict=${STRICT_MODE})..."
-"${SERENA_CMD[@]}"
+# Resolve links to supporting modules before converting the umbrella catalog.
+ARCHIVES=("${ARCHIVES_DIR}/Serena.doccarchive")
+for module in "${MODULES[@]:1}"; do
+  build_module_archive "${module}"
+  ARCHIVES+=("${ARCHIVES_DIR}/${module}.doccarchive")
+done
+build_module_archive Serena
 
 echo "Merging combined documentation archive..."
-"${DOCC}" merge \
-  "${ARCHIVES_DIR}/Serena.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaTesting.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaAppTooling.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaInspector.doccarchive" \
-  "${ARCHIVES_DIR}/SerenaPerf.doccarchive" \
+"${DOCC}" merge "${ARCHIVES[@]}" \
   --synthesized-landing-page-name Serena \
   --synthesized-landing-page-kind Package \
   --output-path "${ARCHIVES_DIR}/Combined.doccarchive"
-
-rm -rf "${OUT_DIR}"
-mkdir -p "${OUT_DIR}"
 
 echo "Transforming combined archive for static hosting at /${HOSTING_BASE_PATH}..."
 "${DOCC}" process-archive transform-for-static-hosting \
   "${ARCHIVES_DIR}/Combined.doccarchive" \
   --hosting-base-path "${HOSTING_BASE_PATH}" \
-  --output-path "${OUT_DIR}/${HOSTING_BASE_PATH}"
+  --output-path "${WORK_DIR}/site"
 
-cp "${REPO_ROOT}/llms.txt" "${OUT_DIR}/llms.txt"
-cp "${REPO_ROOT}/llms-full.txt" "${OUT_DIR}/llms-full.txt"
-cp "${REPO_ROOT}/vercel.json" "${OUT_DIR}/vercel.json"
+cp "${REPO_ROOT}/llms.txt" "${REPO_ROOT}/llms-full.txt" "${WORK_DIR}/"
+sed "s|\"/docs|\"/${HOSTING_BASE_PATH}|g" "${REPO_ROOT}/vercel.json" > "${WORK_DIR}/vercel.json"
+sidecar_checksums "${WORK_DIR}" > "${WORK_DIR}/site/.serena-outputs"
+check_output
+mkdir -p "$(dirname "${SITE_PATH}")"
+if [[ -d "${SITE_PATH}" ]]; then mv "${SITE_PATH}" "${WORK_DIR}/previous"; fi
+mv "${WORK_DIR}/site" "${SITE_PATH}"
+for name in "${SIDECARS[@]}"; do mv -f "${WORK_DIR}/${name}" "${OUT_DIR}/${name}"; done
 
 if [[ "${VERCEL_PREBUILT}" -eq 1 ]]; then
   VERCEL_OUT="${REPO_ROOT}/.vercel/output"
   rm -rf "${VERCEL_OUT}"
-  mkdir -p "${VERCEL_OUT}/static"
+  mkdir -p "$(dirname "${VERCEL_OUT}/static/${HOSTING_BASE_PATH}")"
   cp -R "${OUT_DIR}/${HOSTING_BASE_PATH}" "${VERCEL_OUT}/static/${HOSTING_BASE_PATH}"
-  cp "${OUT_DIR}/llms.txt" "${VERCEL_OUT}/static/llms.txt"
-  cp "${OUT_DIR}/llms-full.txt" "${VERCEL_OUT}/static/llms-full.txt"
-  cat > "${VERCEL_OUT}/config.json" <<EOF
-{
-  "version": 3,
-  "routes": [
-    {
-      "src": "^/llms\\.txt$",
-      "headers": {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "public, max-age=300, s-maxage=3600"
-      },
-      "continue": true
-    },
-    {
-      "src": "^/llms-full\\.txt$",
-      "headers": {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "public, max-age=300, s-maxage=3600"
-      },
-      "continue": true
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/(css|js|img|images|downloads)/(.+)$",
-      "headers": {
-        "Cache-Control": "public, max-age=31536000, immutable"
-      },
-      "continue": true
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/data/(.+)$",
-      "headers": {
-        "Cache-Control": "public, max-age=300, s-maxage=3600"
-      },
-      "continue": true
-    },
-    {
-      "handle": "filesystem"
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/?$",
-      "dest": "/${HOSTING_BASE_PATH}/index.html"
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/index$",
-      "dest": "/${HOSTING_BASE_PATH}/index.html"
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/documentation(?:/.*)?$",
-      "dest": "/${HOSTING_BASE_PATH}/index.html"
-    },
-    {
-      "src": "^/${HOSTING_BASE_PATH}/tutorials(?:/.*)?$",
-      "dest": "/${HOSTING_BASE_PATH}/index.html"
-    }
-  ]
+  cp "${OUT_DIR}/llms.txt" "${OUT_DIR}/llms-full.txt" "${VERCEL_OUT}/static/"
+
+  # Build Output API v3 expects regex routes, not project-level headers and rewrites.
+  swift - "${OUT_DIR}/vercel.json" > "${VERCEL_OUT}/config.json" <<'SWIFT'
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+struct Project: Decodable {
+  struct Header: Decodable { let key, value: String }
+  struct Rule: Decodable {
+    let source: String
+    let headers: [Header]
+  }
+  struct Rewrite: Decodable { let source, destination: String }
+  let headers: [Rule]
+  let rewrites: [Rewrite]
 }
-EOF
+
+struct Output: Encodable {
+  struct Route: Encodable {
+    var src, dest, handle: String?
+    var headers: [String: String]?
+    var `continue`: Bool?
+  }
+  let version = 3
+  var routes: [Route] = []
+}
+
+// Preserve asset groups, escape literal dots, and allow an empty :path* suffix.
+func pattern(_ source: String) -> String {
+  let path = source.replacing(".", with: "\\.").replacing("/:path*", with: "(?:/.*)?")
+  return "^\(path)/?$"
+}
+
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+let project = try JSONDecoder().decode(Project.self, from: Data(contentsOf: url))
+var output = Output()
+for rule in project.headers {
+  let fields = Dictionary(uniqueKeysWithValues: rule.headers.map { ($0.key, $0.value) })
+  output.routes.append(.init(src: pattern(rule.source), headers: fields, continue: true))
+}
+output.routes.append(.init(handle: "filesystem"))
+for rule in project.rewrites {
+  output.routes.append(.init(src: pattern(rule.source), dest: rule.destination))
+}
+let encoder = JSONEncoder()
+encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+print(String(decoding: try encoder.encode(output), as: UTF8.self))
+SWIFT
   echo "Generated Vercel Build Output API v3 bundle at ${VERCEL_OUT}"
 fi
 

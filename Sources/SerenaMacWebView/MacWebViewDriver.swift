@@ -1,14 +1,14 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaCore
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift macOS `WKWebView` driver implementing `WebViewDriver` with strict RFC 3986
   /// fail-closed host/subframe policy enforcement, bounded script-message queuing with wake
   /// callbacks invoked outside the internal lock, and native `async` `WKWebView.takeSnapshot`.
   @safe
-  public final class MacWebViewDriver: WebViewDriver {
+  package final class MacWebViewDriver: WebViewDriver {
     private struct TableState: Sendable {
       var nextRawHandle: UInt64 = 1
       var entries: [EmbeddedSurfaceHandle: MacWebViewSurface] = [:]
@@ -16,7 +16,7 @@
 
     private let table = Mutex(TableState())
 
-    public init() {}
+    package init() {}
 
     deinit {
       let remaining = table.withLock { current -> [MacWebViewSurface] in
@@ -29,11 +29,11 @@
       }
     }
 
-    public var backendName: String { "macos-wkwebview" }
-    public var isAvailable: Bool { true }
+    package var backendName: String { "macos-wkwebview" }
+    package var isAvailable: Bool { true }
 
     /// Pumps the macOS main RunLoop briefly on OS Thread 0 to process pending WebKit IPC callbacks.
-    public static func pumpMainRunLoop(milliseconds: Int32 = 10) {
+    package static func pumpMainRunLoop(milliseconds: Int32 = 10) {
       let clamped = max(milliseconds, 0)
       _ = MacWebViewThread0.runIfMainThread {
         let deadline = Date(timeIntervalSinceNow: Double(clamped) / 1_000.0)
@@ -50,7 +50,7 @@
       }
     }
 
-    public func createWebView(
+    package func createWebView(
       parentWindow: NativeSurfaceHandle?,
       configuration: WebViewConfiguration,
       wake: (@Sendable () -> Void)?
@@ -85,7 +85,7 @@
       }
     }
 
-    public func updatePlacement(
+    package func updatePlacement(
       _ placement: NativeSurfacePlacement,
       for handle: EmbeddedSurfaceHandle
     ) {
@@ -95,7 +95,7 @@
       }
     }
 
-    public func load(
+    package func load(
       _ content: WebViewContent,
       in handle: EmbeddedSurfaceHandle
     ) throws(NativeSurfaceError) {
@@ -131,39 +131,39 @@
       }
     }
 
-    public func goBack(in handle: EmbeddedSurfaceHandle) {
+    package func goBack(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
       _ = MacWebViewThread0.runIfMainThread { surface.goBackOnMainThread() }
     }
 
-    public func goForward(in handle: EmbeddedSurfaceHandle) {
+    package func goForward(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
       _ = MacWebViewThread0.runIfMainThread { surface.goForwardOnMainThread() }
     }
 
-    public func reload(in handle: EmbeddedSurfaceHandle) {
+    package func reload(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
       _ = MacWebViewThread0.runIfMainThread { surface.reloadOnMainThread() }
     }
 
-    public func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
+    package func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
       guard !script.isEmpty, let surface = lookupSurface(handle) else { return }
       _ = MacWebViewThread0.runIfMainThread { surface.evaluateJavaScriptOnMainThread(script) }
     }
 
-    public func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
+    package func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
       guard let surface = lookupSurface(handle) else {
         return WebViewNavigationState()
       }
       return surface.navigationState()
     }
 
-    public func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
+    package func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
       guard let surface = lookupSurface(handle) else { return [] }
       return surface.pollScriptMessages()
     }
 
-    public func captureSnapshot(
+    package func captureSnapshot(
       for handle: EmbeddedSurfaceHandle,
       maxWidth: Int,
       maxHeight: Int
@@ -172,7 +172,7 @@
       return await surface.captureSnapshot(maxWidth: maxWidth, maxHeight: maxHeight)
     }
 
-    public func destroySurface(_ handle: EmbeddedSurfaceHandle) {
+    package func destroySurface(_ handle: EmbeddedSurfaceHandle) {
       let removed = table.withLock { $0.entries.removeValue(forKey: handle) }
       removed?.destroy()
     }

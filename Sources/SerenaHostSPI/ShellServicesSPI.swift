@@ -1,13 +1,13 @@
-public import SerenaCore
+package import SerenaCore
 
 // MARK: - Native File Dialogs SPI
 
 /// Allowed file type group displayed in native Open/Save dialogs.
-public struct FileDialogFilter: Sendable, Equatable, Hashable {
-  public let name: String
-  public let extensions: [String]
+package struct FileDialogFilter: Sendable, Equatable, Hashable {
+  package let name: String
+  package let extensions: [String]
 
-  public init(name: String, extensions: [String]) {
+  package init(name: String, extensions: [String]) {
     let cleaned = name.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
     self.name = String(String.UnicodeScalarView(cleaned)).trimmingASCIIWhitespace()
     self.extensions = Self.sanitizeExtensions(extensions)
@@ -15,7 +15,7 @@ public struct FileDialogFilter: Sendable, Equatable, Hashable {
 
   /// Normalizes filename extensions by stripping leading dots, trimming whitespace, and dropping
   /// empty, wildcard, or control-character entries.
-  public static func sanitizeExtensions(_ raw: [String]) -> [String] {
+  package static func sanitizeExtensions(_ raw: [String]) -> [String] {
     var result: [String] = []
     result.reserveCapacity(raw.count)
     var seen: Set<String> = []
@@ -42,17 +42,17 @@ public struct FileDialogFilter: Sendable, Equatable, Hashable {
 }
 
 /// Cross-platform specification for a native file or folder Open dialog.
-public struct OpenDialogSpec: Sendable, Equatable, Hashable {
-  public var title: String?
-  public var message: String?
-  public var prompt: String?
-  public var defaultDirectory: String?
-  public var filters: [FileDialogFilter]
-  public var canChooseFiles: Bool
-  public var canChooseDirectories: Bool
-  public var allowsMultipleSelection: Bool
+package struct OpenDialogSpec: Sendable, Equatable, Hashable {
+  package var title: String?
+  package var message: String?
+  package var prompt: String?
+  package var defaultDirectory: String?
+  package var filters: [FileDialogFilter]
+  package var canChooseFiles: Bool
+  package var canChooseDirectories: Bool
+  package var allowsMultipleSelection: Bool
 
-  public init(
+  package init(
     title: String? = nil,
     message: String? = nil,
     prompt: String? = nil,
@@ -73,12 +73,12 @@ public struct OpenDialogSpec: Sendable, Equatable, Hashable {
   }
 
   /// Flat deduplicated list of allowed filename extensions across all `filters`.
-  public var allAllowedExtensions: [String] {
+  package var allAllowedExtensions: [String] {
     FileDialogFilter.sanitizeExtensions(filters.flatMap(\.extensions))
   }
 
   /// Convenience spec for selecting one or more files.
-  public static func files(
+  package static func files(
     title: String? = nil,
     allowedExtensions: [String] = [],
     allowsMultipleSelection: Bool = false,
@@ -97,7 +97,7 @@ public struct OpenDialogSpec: Sendable, Equatable, Hashable {
   }
 
   /// Convenience spec for selecting a directory.
-  public static func folder(
+  package static func folder(
     title: String? = nil,
     defaultDirectory: String? = nil,
     allowsMultipleSelection: Bool = false
@@ -113,15 +113,15 @@ public struct OpenDialogSpec: Sendable, Equatable, Hashable {
 }
 
 /// Cross-platform specification for a native file Save dialog.
-public struct SaveDialogSpec: Sendable, Equatable, Hashable {
-  public var title: String?
-  public var message: String?
-  public var prompt: String?
-  public var defaultDirectory: String?
-  public var defaultFilename: String?
-  public var filters: [FileDialogFilter]
+package struct SaveDialogSpec: Sendable, Equatable, Hashable {
+  package var title: String?
+  package var message: String?
+  package var prompt: String?
+  package var defaultDirectory: String?
+  package var defaultFilename: String?
+  package var filters: [FileDialogFilter]
 
-  public init(
+  package init(
     title: String? = nil,
     message: String? = nil,
     prompt: String? = nil,
@@ -138,7 +138,7 @@ public struct SaveDialogSpec: Sendable, Equatable, Hashable {
   }
 
   /// Flat deduplicated list of allowed filename extensions across all `filters`.
-  public var allAllowedExtensions: [String] {
+  package var allAllowedExtensions: [String] {
     FileDialogFilter.sanitizeExtensions(filters.flatMap(\.extensions))
   }
 }
@@ -164,7 +164,7 @@ public enum FileDialogResult: Sendable, Equatable, Hashable {
 }
 
 /// Platform-agnostic native file dialog driver interface.
-public protocol FileDialogDriver: Sendable {
+package protocol FileDialogDriver: Sendable {
   func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult
   func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult
 }
@@ -172,17 +172,17 @@ public protocol FileDialogDriver: Sendable {
 // MARK: - Native Menu SPI
 
 /// Single entry inside a native application menu bar or OS context menu hierarchy.
-public struct NativeMenuItem: Sendable, Equatable, Hashable {
-  public var id: String
-  public var title: String
-  public var keyEquivalent: String?
-  public var modifiers: KeyModifiers
-  public var isSeparator: Bool
-  public var isEnabled: Bool
-  public var isChecked: Bool
-  public var children: [NativeMenuItem]
+package struct NativeMenuItem: Sendable, Equatable, Hashable {
+  package var id: String
+  package var title: String
+  package var keyEquivalent: String?
+  package var modifiers: KeyModifiers
+  package var isSeparator: Bool
+  package var isEnabled: Bool
+  package var isChecked: Bool
+  package var children: [NativeMenuItem]
 
-  public init(
+  package init(
     id: String,
     title: String,
     keyEquivalent: String? = nil,
@@ -202,11 +202,11 @@ public struct NativeMenuItem: Sendable, Equatable, Hashable {
     self.children = children
   }
 
-  public static func separator(id: String = "") -> Self {
+  package static func separator(id: String = "") -> Self {
     Self(id: id, title: "", isSeparator: true, isEnabled: false, isChecked: false)
   }
 
-  public static func submenu(
+  package static func submenu(
     id: String,
     title: String,
     isEnabled: Bool = true,
@@ -217,10 +217,10 @@ public struct NativeMenuItem: Sendable, Equatable, Hashable {
 }
 
 /// Complete hierarchical menu specification installed on the OS menu bar or shown as a popup.
-public struct NativeMenuSpec: Sendable, Equatable, Hashable {
-  public var items: [NativeMenuItem]
+package struct NativeMenuSpec: Sendable, Equatable, Hashable {
+  package var items: [NativeMenuItem]
 
-  public init(items: [NativeMenuItem] = []) {
+  package init(items: [NativeMenuItem] = []) {
     self.items = items
   }
 }
@@ -231,7 +231,7 @@ public enum NativeMenuEvent: Sendable, Equatable, Hashable {
 }
 
 /// Platform-agnostic native menu bar and OS context menu driver interface.
-public protocol NativeMenuDriver: Sendable {
+package protocol NativeMenuDriver: Sendable {
   @discardableResult
   func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool
 
@@ -335,17 +335,17 @@ public struct SystemTrayMenuItem: Sendable, Equatable, Hashable {
 }
 
 /// Cross-platform status-bar / system-tray icon & menu specification.
-public struct SystemTrayItemSpec: Sendable, Equatable, Hashable {
-  public var id: String
-  public var title: String
-  public var symbolName: String?
-  public var iconRGBA: [UInt8]?
-  public var iconWidth: Int
-  public var iconHeight: Int
-  public var tooltip: String?
-  public var menuItems: [SystemTrayMenuItem]
+package struct SystemTrayItemSpec: Sendable, Equatable, Hashable {
+  package var id: String
+  package var title: String
+  package var symbolName: String?
+  package var iconRGBA: [UInt8]?
+  package var iconWidth: Int
+  package var iconHeight: Int
+  package var tooltip: String?
+  package var menuItems: [SystemTrayMenuItem]
 
-  public init(
+  package init(
     id: String,
     title: String = "",
     symbolName: String? = nil,
@@ -375,13 +375,13 @@ public struct SystemTrayItemSpec: Sendable, Equatable, Hashable {
 }
 
 /// Semantic event delivered when the user clicks a tray icon or selects a menu item.
-public enum SystemTrayEvent: Sendable, Equatable, Hashable {
+package enum SystemTrayEvent: Sendable, Equatable, Hashable {
   case clicked(itemID: String)
   case menuItemSelected(itemID: String, menuItemID: String)
 }
 
 /// Platform-agnostic system tray driver interface.
-public protocol SystemTrayDriver: Sendable {
+package protocol SystemTrayDriver: Sendable {
   func install(spec: SystemTrayItemSpec, wake: (@Sendable () -> Void)?) -> Bool
   func update(spec: SystemTrayItemSpec)
   func drainEvents() -> [SystemTrayEvent]

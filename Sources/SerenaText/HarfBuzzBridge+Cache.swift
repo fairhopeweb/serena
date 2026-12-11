@@ -1,15 +1,5 @@
-private import SerenaCore
+internal import SerenaCore
 import Synchronization
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
 
 extension HarfBuzzDynamicLoader {
   internal static func makeCacheKey(
@@ -35,8 +25,7 @@ extension HarfBuzzDynamicLoader {
     faceIndex: UInt32,
     cacheKey: UInt64?,
     variations: [(tag: UInt32, value: Float)],
-    syms: SymbolTable,
-    box: HarfBuzzLibraryBox
+    syms: SymbolTable
   ) -> CachedHarfBuzzFont? {
     let key = Self.makeCacheKey(
       fontSpan: fontSpan,
@@ -57,8 +46,7 @@ extension HarfBuzzDynamicLoader {
         fontSpan: fontSpan,
         faceIndex: faceIndex,
         variations: variations,
-        syms: syms,
-        box: box
+        syms: syms
       )
     else {
       return nil
@@ -90,11 +78,10 @@ extension HarfBuzzDynamicLoader {
     fontSpan: Span<UInt8>,
     faceIndex: UInt32,
     variations: [(tag: UInt32, value: Float)],
-    syms: SymbolTable,
-    box: HarfBuzzLibraryBox
+    syms: SymbolTable
   ) -> CachedHarfBuzzFont? {
     guard let fontLen = UInt32(exactly: fontSpan.count) else { return nil }
-    return withExtendedLifetime(box) {
+    return withExtendedLifetime(syms.library) {
       fontSpan.withUnsafeBytes { rawFont -> CachedHarfBuzzFont? in
         guard let base = rawFont.baseAddress else { return nil }
         // HB_MEMORY_MODE_DUPLICATE = 0: HarfBuzz duplicates into its own heap blob so the cached
@@ -129,7 +116,7 @@ extension HarfBuzzDynamicLoader {
           font: font,
           faceDestroy: syms.faceDestroy,
           fontDestroy: syms.fontDestroy,
-          libraryBox: box
+          library: syms.library
         )
       }
     }
@@ -205,52 +192,49 @@ extension HarfBuzzDynamicLoader {
     return output
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func resolve<T>(_ handle: UnsafeMutableRawPointer, _ name: String) -> T? {
-      guard let sym = unsafe dlsym(handle, name) else { return nil }
-      return unsafe unsafeBitCast(sym, to: T.self)
+  internal static func loadSymbols(from lib: DynamicLibrary) -> SymbolTable? {
+    guard
+      let versionString: HBVersionStringFn = unsafe lib.unsafeSymbol(named: "hb_version_string"),
+      let blobCreate: HBBlobCreateFn = unsafe lib.unsafeSymbol(named: "hb_blob_create"),
+      let blobDestroy: HBDestroyFn = unsafe lib.unsafeSymbol(named: "hb_blob_destroy"),
+      let faceCreate: HBFaceCreateFn = unsafe lib.unsafeSymbol(named: "hb_face_create"),
+      let faceDestroy: HBDestroyFn = unsafe lib.unsafeSymbol(named: "hb_face_destroy"),
+      let fontCreate: HBFontCreateFn = unsafe lib.unsafeSymbol(named: "hb_font_create"),
+      let fontDestroy: HBDestroyFn = unsafe lib.unsafeSymbol(named: "hb_font_destroy"),
+      let bufferCreate: HBBufferCreateFn = unsafe lib.unsafeSymbol(named: "hb_buffer_create"),
+      let bufferDestroy: HBDestroyFn = unsafe lib.unsafeSymbol(named: "hb_buffer_destroy"),
+      let bufferAddUTF8: HBBufferAddUTF8Fn = unsafe lib.unsafeSymbol(named: "hb_buffer_add_utf8"),
+      let bufferGuess: HBBufferGuessFn = unsafe lib.unsafeSymbol(
+        named: "hb_buffer_guess_segment_properties"),
+      let bufferSetDirection: HBBufferSetDirFn = unsafe lib.unsafeSymbol(
+        named: "hb_buffer_set_direction"),
+      let shape: HBShapeFn = unsafe lib.unsafeSymbol(named: "hb_shape"),
+      let getInfos: HBGetRawArrayFn = unsafe lib.unsafeSymbol(named: "hb_buffer_get_glyph_infos"),
+      let getPositions: HBGetRawArrayFn = unsafe lib.unsafeSymbol(
+        named: "hb_buffer_get_glyph_positions")
+    else {
+      return nil
     }
-
-    internal static func loadSymbols(from h: UnsafeMutableRawPointer) -> SymbolTable? {
-      guard
-        let versionString: HBVersionStringFn = unsafe resolve(h, "hb_version_string"),
-        let blobCreate: HBBlobCreateFn = unsafe resolve(h, "hb_blob_create"),
-        let blobDestroy: HBDestroyFn = unsafe resolve(h, "hb_blob_destroy"),
-        let faceCreate: HBFaceCreateFn = unsafe resolve(h, "hb_face_create"),
-        let faceDestroy: HBDestroyFn = unsafe resolve(h, "hb_face_destroy"),
-        let fontCreate: HBFontCreateFn = unsafe resolve(h, "hb_font_create"),
-        let fontDestroy: HBDestroyFn = unsafe resolve(h, "hb_font_destroy"),
-        let bufferCreate: HBBufferCreateFn = unsafe resolve(h, "hb_buffer_create"),
-        let bufferDestroy: HBDestroyFn = unsafe resolve(h, "hb_buffer_destroy"),
-        let bufferAddUTF8: HBBufferAddUTF8Fn = unsafe resolve(h, "hb_buffer_add_utf8"),
-        let bufferGuess: HBBufferGuessFn = unsafe resolve(h, "hb_buffer_guess_segment_properties"),
-        let bufferSetDirection: HBBufferSetDirFn = unsafe resolve(h, "hb_buffer_set_direction"),
-        let shape: HBShapeFn = unsafe resolve(h, "hb_shape"),
-        let getInfos: HBGetRawArrayFn = unsafe resolve(h, "hb_buffer_get_glyph_infos"),
-        let getPositions: HBGetRawArrayFn = unsafe resolve(h, "hb_buffer_get_glyph_positions")
-      else {
-        return nil
-      }
-      return unsafe SymbolTable(
-        versionString: versionString,
-        blobCreate: blobCreate,
-        blobDestroy: blobDestroy,
-        faceCreate: faceCreate,
-        faceDestroy: faceDestroy,
-        faceMakeImmutable: resolve(h, "hb_face_make_immutable"),
-        fontCreate: fontCreate,
-        fontDestroy: fontDestroy,
-        fontSetVariations: resolve(h, "hb_font_set_variations"),
-        fontMakeImmutable: resolve(h, "hb_font_make_immutable"),
-        bufferCreate: bufferCreate,
-        bufferDestroy: bufferDestroy,
-        bufferAddUTF8: bufferAddUTF8,
-        bufferGuess: bufferGuess,
-        bufferSetDirection: bufferSetDirection,
-        shape: shape,
-        getInfos: getInfos,
-        getPositions: getPositions
-      )
-    }
-  #endif
+    return unsafe SymbolTable(
+      library: lib,
+      versionString: versionString,
+      blobCreate: blobCreate,
+      blobDestroy: blobDestroy,
+      faceCreate: faceCreate,
+      faceDestroy: faceDestroy,
+      faceMakeImmutable: lib.unsafeSymbol(named: "hb_face_make_immutable"),
+      fontCreate: fontCreate,
+      fontDestroy: fontDestroy,
+      fontSetVariations: lib.unsafeSymbol(named: "hb_font_set_variations"),
+      fontMakeImmutable: lib.unsafeSymbol(named: "hb_font_make_immutable"),
+      bufferCreate: bufferCreate,
+      bufferDestroy: bufferDestroy,
+      bufferAddUTF8: bufferAddUTF8,
+      bufferGuess: bufferGuess,
+      bufferSetDirection: bufferSetDirection,
+      shape: shape,
+      getInfos: getInfos,
+      getPositions: getPositions
+    )
+  }
 }

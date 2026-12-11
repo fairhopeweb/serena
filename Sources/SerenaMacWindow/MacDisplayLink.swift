@@ -1,261 +1,210 @@
 #if os(macOS)
   private import AppKit
   private import QuartzCore
-  public import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaCore
+  package import SerenaHostSPI
   private import Synchronization
 
-  /// Pure-Swift macOS `CADisplayLink` wrapper attached to `RunLoop.main` in `.common` mode with
-  /// clean headless fallback, thread-safe `start()`/`stop()`/`invalidate()`, and tear-free
-  /// `DisplayLinkSample` snapshot publication.
-  @safe
-  public final class MacDisplayLink: MacDisplayLinkHandle, Sendable {
+  /// Thread-0 attachment, thread-safe lifecycle and atomic publication of scanout samples.
+  package final class MacDisplayLink: MacDisplayLinkHandle, Sendable {
+    private enum Phase { case paused, running, invalidated }
+
     private struct SnapshotStorage: Sendable {
-      var targetScanoutSeconds: Double = 0.0
-      var firedAtSeconds: Double = 0.0
-      var nominalRefreshHz: Double = 60.0
-      var tickCount: UInt64 = 0
+      var phase: Phase = .paused
+      var targetFPS: Float?
+      var sample = DisplayLinkSample(
+        targetScanoutSeconds: 0, firedAtSeconds: 0, nominalRefreshHz: 60, tickCount: 0
+      )
       var onTick: (@Sendable () -> Void)?
-      var isRunning: Bool = false
-      var isInvalidated: Bool = false
-    }
-
-    private struct CachedDisplayMetrics: Sendable {
-      var maxRefreshHz: Double = 60.0
-      var edrHeadroom: Float = 1.0
-    }
-
-    private static let cachedMetrics = Mutex(CachedDisplayMetrics())
-
-    /// `@MainActor`-isolated `CADisplayLink` target & lifecycle holder.
-    @MainActor
-    private final class DisplayLinkTarget: NSObject {
-      private weak var ownerStorage: SharedStorage?
-      private var link: CADisplayLink?
-      private weak var window: NSWindow?
-
-      init(storage: SharedStorage, window: NSWindow?) {
-        self.ownerStorage = storage
-        self.window = window
-        super.init()
-      }
-
-      func attachIfNeeded() {
-        guard link == nil else { return }
-        let created: CADisplayLink?
-        if let win = window {
-          created = win.displayLink(target: self, selector: #selector(handleTick(_:)))
-        } else if let screen = NSScreen.main ?? NSScreen.screens.first {
-          created = screen.displayLink(target: self, selector: #selector(handleTick(_:)))
-        } else {
-          created = nil
-        }
-        guard let created else { return }
-        created.isPaused = true
-        created.add(to: .main, forMode: .common)
-        self.link = created
-      }
-
-      func applyPaused(_ paused: Bool) {
-        if !paused {
-          attachIfNeeded()
-        }
-        link?.isPaused = paused
-      }
-
-      func invalidateLink() {
-        link?.invalidate()
-        link = nil
-        window = nil
-      }
-
-      @objc
-      private func handleTick(_ displayLink: CADisplayLink) {
-        guard let ownerStorage else { return }
-        let firedAt = displayLink.timestamp
-        let targetScanout = displayLink.targetTimestamp
-        let duration = displayLink.duration
-        let hz: Double
-        if duration.isFinite && duration > 0.0 {
-          let computed = 1.0 / duration
-          hz = (computed.isFinite && computed >= 1.0 && computed <= 480.0) ? computed : 60.0
-        } else {
-          hz = 60.0
-        }
-        let callback: (@Sendable () -> Void)? = ownerStorage.mutex.withLock { current in
-          guard !current.isInvalidated else { return nil }
-          current.firedAtSeconds = firedAt
-          current.targetScanoutSeconds = targetScanout
-          current.nominalRefreshHz = hz
-          current.tickCount &+= 1
-          return current.onTick
-        }
-        callback?()
-      }
     }
 
     private final class SharedStorage: Sendable {
       let mutex: Mutex<SnapshotStorage>
 
       init(onTick: (@Sendable () -> Void)?) {
-        self.mutex = Mutex(SnapshotStorage(onTick: onTick))
+        mutex = Mutex(SnapshotStorage(onTick: onTick))
       }
     }
 
-    @safe
-    private final class TargetBox: @unchecked Sendable {
-      @MainActor
-      var target: DisplayLinkTarget?
+    @MainActor
+    private final class DisplayLinkTarget: NSObject {
+      private let storage: SharedStorage
+      private var link: CADisplayLink?
+      private weak var window: NSWindow?
 
-      @MainActor
-      func ensureTarget(storage: SharedStorage, window: NSWindow?) -> DisplayLinkTarget {
-        if let existing = target { return existing }
-        let created = DisplayLinkTarget(storage: storage, window: window)
-        self.target = created
-        return created
+      init?(storage: SharedStorage, handle: NativeSurfaceHandle?) {
+        self.storage = storage
+        super.init()
+        let selector = #selector(handleTick(_:))
+        let created: CADisplayLink
+        if let handle {
+          guard let win = MacThread0Trampoline.checkedNSWindow(from: handle) else { return nil }
+          window = win
+          created = win.displayLink(target: self, selector: selector)
+        } else if let screen = NSScreen.main ?? NSScreen.screens.first {
+          created = screen.displayLink(target: self, selector: selector)
+        } else {
+          return nil
+        }
+        created.isPaused = true
+        created.add(to: .main, forMode: .common)
+        link = created
       }
 
-      @MainActor
-      func invalidate() {
-        target?.invalidateLink()
-        target = nil
+      /// Re-read the desired state on Thread 0: a queued stop cannot pause a later restart.
+      func synchronize() {
+        guard let link else { return }
+        let (phase, fps) = storage.mutex.withLock { ($0.phase, $0.targetFPS) }
+        switch phase {
+        case .invalidated:
+          link.invalidate()
+          self.link = nil
+        case .paused:
+          link.isPaused = true
+        case .running:
+          if let fps {
+            link.preferredFrameRateRange = CAFrameRateRange(
+              minimum: min(30, fps), maximum: fps, preferred: fps
+            )
+          }
+          link.isPaused = false
+        }
+      }
+
+      func environment() -> DisplayEnvironmentInfo {
+        MacDisplayLink.environment(screen: window?.screen ?? NSScreen.main)
+      }
+
+      @objc
+      private func handleTick(_ displayLink: CADisplayLink) {
+        let fired = CACurrentMediaTime()
+        let target = displayLink.targetTimestamp
+        let duration = displayLink.duration
+        let hz = duration > 0 ? 1 / duration : 0
+        let callback: (@Sendable () -> Void)? = storage.mutex.withLock { current in
+          guard current.phase == .running else { return nil }
+          current.sample = DisplayLinkSample(
+            targetScanoutSeconds: target, firedAtSeconds: fired,
+            nominalRefreshHz: (1...480).contains(hz) ? hz : 60,
+            tickCount: current.sample.tickCount &+ 1
+          )
+          return current.onTick
+        }
+        callback?()
       }
     }
 
     private let storage: SharedStorage
-    private let targetBox = TargetBox()
+    private let target: DisplayLinkTarget?
 
-    public init(
+    /// Construct while the borrowed window handle is live on Thread 0. Never enqueue a raw
+    /// handle for later dereference, or silently attach an unavailable window to another display.
+    package init(
       window: NativeSurfaceHandle? = nil,
       onTick: (@Sendable () -> Void)? = nil
     ) {
       let shared = SharedStorage(onTick: onTick)
       self.storage = shared
-      let box = self.targetBox
-      if MacThread0Trampoline.isMainThread {
-        MainActor.assumeIsolated {
-          let nsWin = window.flatMap { MacThread0Trampoline.checkedNSWindow(from: $0) }
-          let target = box.ensureTarget(storage: shared, window: nsWin)
-          target.attachIfNeeded()
-        }
-      } else {
-        // Never defer raw `window` pointer dereference onto a future Thread-0 block (potential UAF
-        // if caller destroys the window first); off-main init attaches to `NSScreen` instead.
-        MacThread0Trampoline.performOnMainThread {
-          let shouldAttach = shared.mutex.withLock { !$0.isInvalidated }
-          guard shouldAttach else { return }
-          let target = box.ensureTarget(storage: shared, window: nil)
-          target.attachIfNeeded()
-          let wantsRunning = shared.mutex.withLock { !$0.isInvalidated && $0.isRunning }
-          if wantsRunning {
-            target.applyPaused(false)
-          }
-        }
-      }
+      self.target =
+        MacThread0Trampoline.runIfMainThread {
+          DisplayLinkTarget(storage: shared, handle: window)
+        } ?? nil
     }
 
-    deinit {
-      invalidate()
+    deinit { invalidate() }
+
+    package var isAvailable: Bool {
+      target != nil && storage.mutex.withLock { $0.phase != .invalidated }
     }
 
-    public var isAvailable: Bool {
-      storage.mutex.withLock { !$0.isInvalidated }
+    package var isRunning: Bool {
+      storage.mutex.withLock { $0.phase == .running }
     }
 
-    public var isRunning: Bool {
-      storage.mutex.withLock { !$0.isInvalidated && $0.isRunning }
-    }
-
-    public func setOnTick(_ handler: (@Sendable () -> Void)?) {
+    package func setOnTick(_ handler: (@Sendable () -> Void)?) {
       storage.mutex.withLock { current in
-        guard !current.isInvalidated else { return }
+        guard current.phase != .invalidated else { return }
         current.onTick = handler
       }
     }
 
+    package func setTargetFPS(_ fps: Double) {
+      guard (1...480).contains(fps), let target else { return }
+      let apply = storage.mutex.withLock { current in
+        current.targetFPS = Float(fps)
+        return current.phase == .running
+      }
+      if apply { MacThread0Trampoline.performOnMainThread { target.synchronize() } }
+    }
+
     @discardableResult
-    public func start() -> Bool {
-      let started = storage.mutex.withLock { current -> Bool in
-        guard !current.isInvalidated else { return false }
-        current.isRunning = true
+    package func start() -> Bool { transition(to: .running) }
+
+    @discardableResult
+    package func stop() -> Bool { transition(to: .paused) }
+
+    package func invalidate() { _ = transition(to: .invalidated) }
+
+    private func transition(to phase: Phase) -> Bool {
+      let valid = storage.mutex.withLock { current in
+        guard current.phase != .invalidated, target != nil || phase == .invalidated else {
+          return false
+        }
+        current.phase = phase
+        if phase == .invalidated { current.onTick = nil }
         return true
       }
-      guard started else { return false }
-      let shared = storage
-      let box = targetBox
-      MacThread0Trampoline.performOnMainThread {
-        let stillRunning = shared.mutex.withLock { !$0.isInvalidated && $0.isRunning }
-        guard stillRunning else { return }
-        let target = box.ensureTarget(storage: shared, window: nil)
-        target.applyPaused(false)
+      if valid, let target {
+        MacThread0Trampoline.performOnMainThread { target.synchronize() }
       }
-      return true
+      return valid
+    }
+
+    package func readSnapshot() -> DisplayLinkSample? {
+      storage.mutex.withLock { $0.phase == .invalidated ? nil : $0.sample }
     }
 
     @discardableResult
-    public func stop() -> Bool {
-      let valid = storage.mutex.withLock { current -> Bool in
-        guard !current.isInvalidated else { return false }
-        current.isRunning = false
-        return true
-      }
-      guard valid else { return false }
-      let box = targetBox
-      MacThread0Trampoline.performOnMainThread {
-        box.target?.applyPaused(true)
-      }
-      return true
-    }
-
-    public func readSnapshot() -> DisplayLinkSample? {
-      storage.mutex.withLock { current in
-        guard !current.isInvalidated else { return nil }
-        return DisplayLinkSample(
-          targetScanoutSeconds: current.targetScanoutSeconds,
-          firedAtSeconds: current.firedAtSeconds,
-          nominalRefreshHz: current.nominalRefreshHz,
-          tickCount: current.tickCount
-        )
-      }
-    }
-
-    @discardableResult
-    public func simulateTickForTesting(
+    package func simulateTickForTesting(
       targetScanoutSeconds: Double,
       firedAtSeconds: Double,
       nominalRefreshHz: Double
     ) -> Bool {
       storage.mutex.withLock { current in
-        guard !current.isInvalidated else { return false }
-        current.targetScanoutSeconds = targetScanoutSeconds
-        current.firedAtSeconds = firedAtSeconds
-        current.nominalRefreshHz = nominalRefreshHz
-        current.tickCount &+= 1
+        guard current.phase != .invalidated else { return false }
+        current.sample = DisplayLinkSample(
+          targetScanoutSeconds: targetScanoutSeconds, firedAtSeconds: firedAtSeconds,
+          nominalRefreshHz: nominalRefreshHz, tickCount: current.sample.tickCount &+ 1
+        )
         return true
       }
     }
 
-    public func invalidate() {
-      let needsCleanup = storage.mutex.withLock { current -> Bool in
-        guard !current.isInvalidated else { return false }
-        current.isInvalidated = true
-        current.isRunning = false
-        current.onTick = nil
-        return true
-      }
-      guard needsCleanup else { return }
-      let box = targetBox
-      MacThread0Trampoline.performOnMainThread {
-        box.invalidate()
-      }
+    /// Uses the weak window reference, never a borrowed handle after attachment.
+    package func currentEnvironment() -> DisplayEnvironmentInfo? {
+      guard let target else { return nil }
+      return MacThread0Trampoline.runIfMainThread { target.environment() }
     }
 
-    /// Queries live macOS refresh rate, Low Power Mode, thermal pressure, and EDR headroom.
-    public static func queryEnvironment(
+    /// Time remaining until the next scanout, in Core Animation's monotonic clock domain.
+    package var scanoutLeadSeconds: Double? {
+      guard let sample = readSnapshot(), sample.tickCount > 0 else { return nil }
+      let lead = sample.targetScanoutSeconds - CACurrentMediaTime()
+      return lead > 0 && lead <= 0.1 ? lead : nil
+    }
+
+    package static func queryEnvironment(
       for window: NativeSurfaceHandle? = nil
     ) -> DisplayEnvironmentInfo {
+      MacThread0Trampoline.runIfMainThread {
+        let screen = window.flatMap { MacThread0Trampoline.checkedNSWindow(from: $0)?.screen }
+        return environment(screen: screen ?? NSScreen.main)
+      } ?? DisplayEnvironmentInfo()
+    }
+
+    @MainActor
+    private static func environment(screen: NSScreen?) -> DisplayEnvironmentInfo {
       let proc = ProcessInfo.processInfo
-      let lowPower = proc.isLowPowerModeEnabled
       let thermal: ThermalLevel
       switch proc.thermalState {
       case .nominal: thermal = .nominal
@@ -264,28 +213,14 @@
       case .critical: thermal = .critical
       @unknown default: thermal = .nominal
       }
-
-      let liveMetrics: CachedDisplayMetrics? = MacThread0Trampoline.runIfMainThread {
-        let winScreen = window.flatMap {
-          MacThread0Trampoline.checkedNSWindow(from: $0)?.screen
-        }
-        guard let screen = winScreen ?? NSScreen.main ?? NSScreen.screens.first else {
-          return CachedDisplayMetrics()
-        }
-        let fps = Double(screen.maximumFramesPerSecond)
-        let hz = (fps.isFinite && fps >= 1.0 && fps <= 480.0) ? fps : 60.0
-        let rawEDR = screen.maximumExtendedDynamicRangeColorComponentValue
-        let edr: Float = (rawEDR.isFinite && rawEDR >= 1.0) ? Float(rawEDR) : 1.0
-        let measured = CachedDisplayMetrics(maxRefreshHz: hz, edrHeadroom: edr)
-        cachedMetrics.withLock { $0 = measured }
-        return measured
+      let screen = screen ?? NSScreen.screens.first
+      var hz = Double(screen?.maximumFramesPerSecond ?? 0)
+      if !(1...480).contains(hz), let interval = screen?.minimumRefreshInterval, interval > 0 {
+        hz = 1 / interval
       }
-      let metrics = liveMetrics ?? cachedMetrics.withLock { $0 }
       return DisplayEnvironmentInfo(
-        maxRefreshHz: metrics.maxRefreshHz,
-        isLowPowerMode: lowPower,
-        thermalState: thermal,
-        edrHeadroom: metrics.edrHeadroom
+        maxRefreshHz: hz, isLowPowerMode: proc.isLowPowerModeEnabled, thermalState: thermal,
+        edrHeadroom: Float(screen?.maximumExtendedDynamicRangeColorComponentValue ?? 1)
       )
     }
   }

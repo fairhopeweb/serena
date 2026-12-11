@@ -140,21 +140,13 @@ extension MotionScene {
       max(readTrack(tracks.presence, property: .presence, fallback: 1.0, node: id), 0.0), 1.0
     )
     let baseRect = readTrackRect(tracks: tracks, fallback: target.rect, node: id)
-    var opacity = readTrack(tracks.opacity, property: .opacity, fallback: target.opacity, node: id)
-    var scaleX = readTrack(tracks.scale, property: .scale, fallback: target.scale.x, node: id)
-    var scaleY =
-      ext.map { readTrack($0.scaleY, property: .scaleY, fallback: target.scale.y, node: id) }
-      ?? target.scale.y
-    var rotation = readTrack(
-      tracks.rotation, property: .rotation, fallback: target.rotation, node: id
-    )
-    var offsetX =
-      ext.map { readTrack($0.offsetX, property: .offsetX, fallback: target.offset.x, node: id) }
-      ?? target.offset.x
-    var offsetY =
-      ext.map { readTrack($0.offsetY, property: .offsetY, fallback: target.offset.y, node: id) }
-      ?? target.offset.y
-    var blur = readTrack(tracks.blur, property: .blur, fallback: target.blur, node: id)
+    var opacity = readCoreScalar(.opacity, tracks: tracks, target: target, node: id)
+    var scaleX = readCoreScalar(.scale, tracks: tracks, target: target, node: id)
+    var scaleY = readExtendedScalar(.scaleY, ext: ext, target: target, node: id)
+    var rotation = readCoreScalar(.rotation, tracks: tracks, target: target, node: id)
+    var offsetX = readExtendedScalar(.offsetX, ext: ext, target: target, node: id)
+    var offsetY = readExtendedScalar(.offsetY, ext: ext, target: target, node: id)
+    var blur = readCoreScalar(.blur, tracks: tracks, target: target, node: id)
 
     applyLoopsIfNeeded(
       record: record, opacity: &opacity, scaleX: &scaleX, scaleY: &scaleY,
@@ -162,11 +154,9 @@ extension MotionScene {
     )
 
     let extVis = sampleExtendedVisuals(id: id, ext: ext, target: target)
-    let fill = readTrackOKLab(
-      r: tracks.fillR, g: tracks.fillG, b: tracks.fillB, a: tracks.fillA, fallback: target.fill
-    )
+    let fill = readTrackOKLab(tracks.fill, fallback: target.fill)
     let radii = resolveRadii(
-      tracks: tracks, ext: ext, target: target.cornerRadii, mask: record.cornerSquircleMask, id: id
+      tracks: tracks, ext: ext, target: target, mask: record.cornerSquircleMask, id: id
     )
     return composePresentedTransition(
       record: record, ext: ext, baseRect: baseRect, presence: p, opacity: opacity,
@@ -207,9 +197,9 @@ extension MotionScene {
     let hasTransAnchor = (!reducedMotion && ep.hasNonIdentityScale && p < 0.999)
     let isScreenTravel =
       target.travelMode == .screen
-      && (isTrackActive(tracks.x) || isTrackActive(tracks.y)
-        || isTrackActive(tracks.right) || isTrackActive(tracks.bottom)
-        || (ext.map { isTrackActive($0.offsetX) || isTrackActive($0.offsetY) } ?? false))
+      && (isTrackActive(tracks.rect.x) || isTrackActive(tracks.rect.y)
+        || isTrackActive(tracks.rect.z) || isTrackActive(tracks.rect.w)
+        || (ext.map { isTrackActive($0[.offsetX]) || isTrackActive($0[.offsetY]) } ?? false))
 
     return PresentedNode(
       id: record.id,
@@ -292,29 +282,15 @@ extension MotionScene {
       )
     }
     return SampledExtendedVisuals(
-      borderColor: readTrackOKLab(
-        r: ext.borderR, g: ext.borderG, b: ext.borderB, a: ext.borderA, fallback: target.borderColor
-      ),
-      borderWidth: readTrack(
-        ext.borderWidth, property: .borderWidth, fallback: target.borderWidth, node: id
-      ),
-      shadowColor: readTrackOKLab(
-        r: ext.shadowR, g: ext.shadowG, b: ext.shadowB, a: ext.shadowA, fallback: target.shadowColor
-      ),
-      shadowSigma: readTrack(
-        ext.shadowSigma, property: .shadowSigma, fallback: target.shadowSigma, node: id
-      ),
+      borderColor: readTrackOKLab(ext[.border], fallback: target.borderColor),
+      borderWidth: readExtendedScalar(.borderWidth, ext: ext, target: target, node: id),
+      shadowColor: readTrackOKLab(ext[.shadow], fallback: target.shadowColor),
+      shadowSigma: readExtendedScalar(.shadowSigma, ext: ext, target: target, node: id),
       shadowOffset: SIMD2(
-        readTrack(
-          ext.shadowOffsetX, property: .shadowOffsetX, fallback: target.shadowOffset.x, node: id
-        ),
-        readTrack(
-          ext.shadowOffsetY, property: .shadowOffsetY, fallback: target.shadowOffset.y, node: id
-        )
+        readExtendedScalar(.shadowOffsetX, ext: ext, target: target, node: id),
+        readExtendedScalar(.shadowOffsetY, ext: ext, target: target, node: id)
       ),
-      backdropBlur: readTrack(
-        ext.backdropBlur, property: .backdropBlur, fallback: target.backdropBlur, node: id
-      ),
+      backdropBlur: readExtendedScalar(.backdropBlur, ext: ext, target: target, node: id),
       contentProgress: min(
         max(
           readTrack(
@@ -322,48 +298,49 @@ extension MotionScene {
           ), 0.0
         ), 1.0
       ),
-      foregroundColor: readTrackOKLab(
-        r: ext.foregroundR, g: ext.foregroundG, b: ext.foregroundB, a: ext.foregroundA,
-        fallback: target.foregroundColor
-      )
+      foregroundColor: readTrackOKLab(ext[.foreground], fallback: target.foregroundColor)
     )
   }
 
   private func resolveRadii(
     tracks: SceneTrackSlots,
     ext: ExtendedTrackSlots?,
-    target: SIMD4<Double>,
+    target: SceneTargetNode,
     mask: UInt8,
     id: MotionNodeID
   ) -> SIMD4<Double> {
-    let m0 = max(
-      0.0,
-      readTrack(tracks.cornerRadius, property: .cornerRadius, fallback: abs(target.x), node: id)
-    )
-    let m1 = max(
-      0.0,
-      ext.map {
-        readTrack($0.cornerRadiusTR, property: .cornerRadiusTR, fallback: abs(target.y), node: id)
-      } ?? abs(target.y)
-    )
-    let m2 = max(
-      0.0,
-      ext.map {
-        readTrack($0.cornerRadiusBR, property: .cornerRadiusBR, fallback: abs(target.z), node: id)
-      } ?? abs(target.z)
-    )
-    let m3 = max(
-      0.0,
-      ext.map {
-        readTrack($0.cornerRadiusBL, property: .cornerRadiusBL, fallback: abs(target.w), node: id)
-      } ?? abs(target.w)
-    )
+    let m0 = max(0.0, readCoreScalar(.cornerRadius, tracks: tracks, target: target, node: id))
+    let m1 = max(0.0, readExtendedScalar(.cornerRadiusTR, ext: ext, target: target, node: id))
+    let m2 = max(0.0, readExtendedScalar(.cornerRadiusBR, ext: ext, target: target, node: id))
+    let m3 = max(0.0, readExtendedScalar(.cornerRadiusBL, ext: ext, target: target, node: id))
     return SIMD4(
       (mask & (1 << 0)) != 0 && m0 > 0.0 ? -m0 : m0,
       (mask & (1 << 1)) != 0 && m1 > 0.0 ? -m1 : m1,
       (mask & (1 << 2)) != 0 && m2 > 0.0 ? -m2 : m2,
       (mask & (1 << 3)) != 0 && m3 > 0.0 ? -m3 : m3
     )
+  }
+
+  @inline(__always)
+  private func readCoreScalar(
+    _ lane: CoreScalarLane,
+    tracks: SceneTrackSlots,
+    target: SceneTargetNode,
+    node: MotionNodeID
+  ) -> Double {
+    readTrack(tracks[lane], property: lane.property, fallback: lane.value(from: target), node: node)
+  }
+
+  @inline(__always)
+  private func readExtendedScalar(
+    _ lane: ExtendedScalarLane,
+    ext: ExtendedTrackSlots?,
+    target: SceneTargetNode,
+    node: MotionNodeID
+  ) -> Double {
+    let fallback = lane.value(from: target)
+    guard let ext else { return fallback }
+    return readTrack(ext[lane], property: lane.property, fallback: fallback, node: node)
   }
 
   @inline(__always)
@@ -393,11 +370,11 @@ extension MotionScene {
     fallback: LayoutRect,
     node: MotionNodeID
   ) -> LayoutRect {
-    let xi = Int(tracks.x)
+    let xi = Int(tracks.rect.x)
     if xi < 0 { return fallback }
-    let yi = Int(tracks.y)
-    let ri = Int(tracks.right)
-    let bi = Int(tracks.bottom)
+    let yi = Int(tracks.rect.y)
+    let ri = Int(tracks.rect.z)
+    let bi = Int(tracks.rect.w)
     let count = store.values.count
     guard
       xi < count && yi >= 0 && yi < count && ri >= 0 && ri < count
@@ -414,17 +391,14 @@ extension MotionScene {
 
   @inline(__always)
   private func readTrackOKLab(
-    r: Int32,
-    g: Int32,
-    b: Int32,
-    a: Int32,
+    _ slots: SIMD4<Int32>,
     fallback: Color
   ) -> Color {
-    let ri = Int(r)
+    let ri = Int(slots.x)
     if ri < 0 { return fallback }
-    let gi = Int(g)
-    let bi = Int(b)
-    let ai = Int(a)
+    let gi = Int(slots.y)
+    let bi = Int(slots.z)
+    let ai = Int(slots.w)
     let count = store.values.count
     guard ri < count && gi >= 0 && gi < count && bi >= 0 && bi < count && ai >= 0 && ai < count
     else {

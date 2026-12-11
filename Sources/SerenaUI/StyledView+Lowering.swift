@@ -123,27 +123,12 @@ extension StyledView {
     guard !patch.assigned.isDisjoint(with: .textEnvironmentGroup) else {
       return patch.assigned.isEmpty ? nil : patch
     }
+    let remaining = patch.assigned.subtracting(.textEnvironmentGroup)
+    guard !remaining.isEmpty else { return nil }
     var stripped = patch
-    stripped.assigned.subtract(.textEnvironmentGroup)
-    stripped.foregroundStyle = nil
-    stripped.secondaryForegroundStyle = nil
-    stripped.tertiaryForegroundStyle = nil
-    stripped.textFont = nil
-    stripped.semanticFont = nil
-    stripped.fontDesign = nil
-    stripped.fontWidth = nil
-    stripped.fontFamily = nil
-    stripped.fontWeight = nil
-    stripped.isBold = nil
-    stripped.isItalic = nil
-    stripped.isUnderlined = nil
-    stripped.isStrikethrough = nil
-    stripped.multilineTextAlignment = nil
-    stripped.lineLimit = nil
-    stripped.truncationMode = nil
-    stripped.minimumScaleFactor = nil
-    stripped.baselineOffset = nil
-    return stripped.assigned.isEmpty ? nil : stripped
+    stripped.assigned = remaining
+    stripped.textEnvironment = EnvironmentValues()
+    return stripped
   }
 
   internal static func finalizeCursorOverlay(

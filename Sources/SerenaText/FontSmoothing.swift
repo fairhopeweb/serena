@@ -1,9 +1,10 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Optical font smoothing strength replicating macOS CoreGraphics stem darkening
 /// (`AppleFontSmoothing`).
 @frozen
-public enum FontSmoothingMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum FontSmoothingMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
+{
   /// Raw analytical Windfoil coverage with zero stem dilation.
   case none = 0
   /// Subtle horizontal stem weight boost matching macOS `AppleFontSmoothing = 1`.
@@ -17,7 +18,7 @@ public enum FontSmoothingMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
   /// Resolves `.platformDefault` to a concrete smoothing strength for the active OS.
   @inlinable
-  public var resolved: FontSmoothingMode {
+  package var resolved: FontSmoothingMode {
     guard self == .platformDefault else { return self }
     #if os(macOS)
       return .light
@@ -29,7 +30,7 @@ public enum FontSmoothingMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
 /// Physical horizontal LCD subpixel stripe ordering for `LCDSubpixelFilter`.
 @frozen
-public enum SubpixelLayout: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SubpixelLayout: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case rgb = 0
   case bgr = 1
 }
@@ -38,14 +39,14 @@ public enum SubpixelLayout: UInt8, BitwiseCopyable, Sendable, Equatable, Hashabl
 ///
 /// Replicates macOS `AppleFontSmoothing` optical stem weight at 1x and 2x without vertical edge
 /// blurring and strictly preserves zero-alpha exterior pixels.
-public enum FontSmoothingFilter {
+package enum FontSmoothingFilter {
   /// Returns the normalized stem-darkening gain for `(mode, isLightOnDark)`.
   ///
   /// Dark text on light backgrounds receives full CoreGraphics stem darkening to counteract sRGB
   /// irradiation; light text on dark backgrounds receives a softer optical gain to avoid halation
   /// while preserving strict `.strong > .medium > .light > .none` monotonicity.
   @inlinable
-  public static func stemDarkeningStrength(
+  package static func stemDarkeningStrength(
     for mode: FontSmoothingMode,
     isLightOnDark: Bool
   ) -> Float {
@@ -65,7 +66,7 @@ public enum FontSmoothingFilter {
   ///
   /// Strictly 1D horizontal along each scanline (never blurring vertical edges) and strictly
   /// zero-preserving on exterior `0`-alpha pixels.
-  public static func apply(
+  package static func apply(
     alpha: [UInt8],
     width: Int,
     height: Int,
@@ -107,9 +108,9 @@ public enum FontSmoothingFilter {
 
 /// ClearType/FreeType-matched 3× horizontal RGB subpixel coverage filter using a color-fringe-free
 /// symmetric 5-tap FIR kernel (`[1/16, 4/16, 6/16, 4/16, 1/16]`).
-public enum LCDSubpixelFilter {
+package enum LCDSubpixelFilter {
   /// Normalized 5-tap symmetric FIR weights (`sum == 1.0`, exact energy conservation).
-  public static let firWeights: [Float] = [
+  package static let firWeights: [Float] = [
     1.0 / 16.0,
     4.0 / 16.0,
     6.0 / 16.0,
@@ -119,7 +120,7 @@ public enum LCDSubpixelFilter {
 
   /// Applies the 5-tap symmetric FIR filter across a 3× horizontally oversampled coverage buffer
   /// (`width * 3 * height` bytes) and outputs packed RGB/BGR triplets (`width * height * 3`).
-  public static func filter(
+  package static func filter(
     oversampledAlpha: [UInt8],
     width: Int,
     height: Int,
@@ -159,7 +160,7 @@ public enum LCDSubpixelFilter {
 
   /// Evaluates 3× horizontal Windfoil outline coverage and runs the 5-tap FIR filter to produce
   /// color-fringe-free packed RGB/BGR subpixel masks (`width * height * 3` bytes).
-  public static func rasterizeSubpixelMask(
+  package static func rasterizeSubpixelMask(
     outlineStore: WindfoilOutlineStore,
     recordIndex: Int,
     scale: Float,

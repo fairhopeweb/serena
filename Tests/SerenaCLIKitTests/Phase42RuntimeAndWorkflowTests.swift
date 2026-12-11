@@ -127,7 +127,7 @@ struct Phase42RuntimeAndWorkflowTests {
   func serenaVersionWithGlobalFlags() throws {
     let parsedVersion = try TestVersionRootCLI.parseAsRoot(["--log-level", "debug", "version"])
     let versionSub = try #require(parsedVersion as? TestVersionSub)
-    #expect(try versionSub.global.resolveLogLevel() == .debug)
+    #expect(versionSub.global.logLevel == .debug)
     #expect(SerenaCLIInfo.version.hasPrefix("serena "))
   }
 

@@ -4,16 +4,6 @@ import Synchronization
 /// with zero steady-state allocations and direct `@RenderActor` wake notifications.
 @safe
 public final class LiveUniforms: Sendable {
-  private struct WakeObserver: Sendable {
-    let token: LiveWakeToken
-    let handler: @Sendable () -> Void
-  }
-
-  private struct WakeState: Sendable {
-    var nextToken: UInt64 = 0
-    var observers: [WakeObserver] = []
-  }
-
   #if _pointerBitWidth(_64)
     private let storage: Atomic<WordPair>
     private let generation: Atomic<UInt64>
@@ -25,8 +15,7 @@ public final class LiveUniforms: Sendable {
     private let storage: Mutex<FallbackState>
   #endif
 
-  private let hasWakeObservers = Atomic<Bool>(false)
-  private let wakeState = Mutex(WakeState())
+  private let wakeObservers: LiveWakeObservers
 
   public init(_ initialValue: SIMD4<Float> = .zero, onWake: (@Sendable () -> Void)? = nil) {
     let encoded = initialValue.encodeLiveBits() ?? LiveBits(low: 0, high: 0)
@@ -36,9 +25,7 @@ public final class LiveUniforms: Sendable {
     #else
       self.storage = Mutex(FallbackState(bits: encoded, version: 1))
     #endif
-    if let onWake {
-      _ = addWakeObserver(onWake)
-    }
+    self.wakeObservers = LiveWakeObservers(onWake)
   }
 
   /// Atomically reads the latest coherent `SIMD4<Float>` uniform vector.
@@ -54,8 +41,10 @@ public final class LiveUniforms: Sendable {
     #endif
   }
 
-  /// Monotonically increasing write counter for render-side change detection.
-  public var version: UInt64 {
+  /// Monotonic dirty hint, wrapping at `UInt64.max`. Each changed write advances it once
+  /// after publishing. Read it before sampling `value` and compare for inequality on the next
+  /// pass: a concurrent write can make the sample newer than the hint. They are not an atomic pair.
+  package var version: UInt64 {
     #if _pointerBitWidth(_64)
       return generation.load(ordering: .acquiring)
     #else
@@ -66,24 +55,13 @@ public final class LiveUniforms: Sendable {
   /// Registers a lightweight wake callback invoked outside internal locks when `set(_:)` changes
   /// the stored bit pattern.
   @discardableResult
-  public func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
-    wakeState.withLock { current in
-      current.nextToken &+= 1
-      let token = LiveWakeToken(rawValue: current.nextToken)
-      current.observers.append(WakeObserver(token: token, handler: handler))
-      hasWakeObservers.store(true, ordering: .sequentiallyConsistent)
-      return token
-    }
+  package func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+    wakeObservers.add(handler)
   }
 
   /// Unregisters the wake observer matching `token`.
-  public func removeWakeObserver(_ token: LiveWakeToken) {
-    wakeState.withLock { current in
-      current.observers.removeAll { $0.token == token }
-      if current.observers.isEmpty {
-        hasWakeObservers.store(false, ordering: .sequentiallyConsistent)
-      }
-    }
+  package func removeWakeObserver(_ token: LiveWakeToken) {
+    wakeObservers.remove(token)
   }
 
   /// Atomically publishes a new `SIMD4<Float>`. Rejects NaN, clamps infinities, normalizes `-0.0`.
@@ -95,9 +73,7 @@ public final class LiveUniforms: Sendable {
     guard storeBits(bits) else {
       return false
     }
-    if hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
-    }
+    wakeObservers.notify()
     return true
   }
 
@@ -147,8 +123,8 @@ public final class LiveUniforms: Sendable {
         return true
       }
     #endif
-    if changed && hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
+    if changed {
+      wakeObservers.notify()
     }
     return changed
   }
@@ -173,13 +149,6 @@ public final class LiveUniforms: Sendable {
       }
     #endif
   }
-
-  private func notifyWakeObservers() {
-    let snapshot = wakeState.withLock { $0.observers }
-    for observer in snapshot {
-      observer.handler()
-    }
-  }
 }
 
 /// Zero-allocation 16-bar fixed-size audio/telemetry waveform buffer shared between background
@@ -188,24 +157,13 @@ public final class LiveUniforms: Sendable {
 public final class LiveBars: Sendable {
   public static let capacity = 16
 
-  private struct WakeObserver: Sendable {
-    let token: LiveWakeToken
-    let handler: @Sendable () -> Void
-  }
-
-  private struct WakeState: Sendable {
-    var nextToken: UInt64 = 0
-    var observers: [WakeObserver] = []
-  }
-
   private struct BarsState: Sendable {
     var bars: InlineArray<16, Float>
     var version: UInt64
   }
 
   private let state: Mutex<BarsState>
-  private let hasWakeObservers = Atomic<Bool>(false)
-  private let wakeState = Mutex(WakeState())
+  private let wakeObservers: LiveWakeObservers
 
   public init(
     _ initialBars: InlineArray<16, Float> = InlineArray(repeating: 0.0),
@@ -216,9 +174,7 @@ public final class LiveBars: Sendable {
       sanitized[idx] = Self.clampBar(initialBars[idx])
     }
     self.state = Mutex(BarsState(bars: sanitized, version: 1))
-    if let onWake {
-      _ = addWakeObserver(onWake)
-    }
+    self.wakeObservers = LiveWakeObservers(onWake)
   }
 
   public convenience init(levels: [Float], onWake: (@Sendable () -> Void)? = nil) {
@@ -230,8 +186,10 @@ public final class LiveBars: Sendable {
     self.init(initial, onWake: onWake)
   }
 
-  /// Monotonically increasing write counter for render-side change detection.
-  public var version: UInt64 {
+  /// Monotonic dirty hint, wrapping at `UInt64.max`. Each changed write advances it once.
+  /// Read it before sampling the bars and compare for inequality on the next pass: a separate
+  /// `snapshot()` can already include a later write.
+  package var version: UInt64 {
     state.withLock { $0.version }
   }
 
@@ -241,7 +199,7 @@ public final class LiveBars: Sendable {
   }
 
   /// Reads all 16 bar levels packed into four `SIMD4<Float>` vectors for `GPUEffectPayload`.
-  public func snapshotSIMD() -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
+  package func snapshotSIMD() -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
     state.withLock { current in
       let b = current.bars
       return (
@@ -262,24 +220,13 @@ public final class LiveBars: Sendable {
   /// Registers a lightweight wake callback invoked strictly outside internal locks when bar levels
   /// change.
   @discardableResult
-  public func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
-    wakeState.withLock { current in
-      current.nextToken &+= 1
-      let token = LiveWakeToken(rawValue: current.nextToken)
-      current.observers.append(WakeObserver(token: token, handler: handler))
-      hasWakeObservers.store(true, ordering: .sequentiallyConsistent)
-      return token
-    }
+  package func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+    wakeObservers.add(handler)
   }
 
   /// Unregisters the wake observer matching `token`.
-  public func removeWakeObserver(_ token: LiveWakeToken) {
-    wakeState.withLock { current in
-      current.observers.removeAll { $0.token == token }
-      if current.observers.isEmpty {
-        hasWakeObservers.store(false, ordering: .sequentiallyConsistent)
-      }
-    }
+  package func removeWakeObserver(_ token: LiveWakeToken) {
+    wakeObservers.remove(token)
   }
 
   /// Atomically replaces all 16 bars from a fixed `InlineArray<16, Float>`.
@@ -299,8 +246,8 @@ public final class LiveBars: Sendable {
       }
       return didChange
     }
-    if changed && hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
+    if changed {
+      wakeObservers.notify()
     }
     return changed
   }
@@ -323,8 +270,8 @@ public final class LiveBars: Sendable {
       }
       return didChange
     }
-    if changed && hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
+    if changed {
+      wakeObservers.notify()
     }
     return changed
   }
@@ -376,8 +323,8 @@ public final class LiveBars: Sendable {
       current.version &+= 1
       return true
     }
-    if changed && hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
+    if changed {
+      wakeObservers.notify()
     }
     return changed
   }
@@ -391,12 +338,5 @@ public final class LiveBars: Sendable {
       return 0.0
     }
     return min(raw, 1.0)
-  }
-
-  private func notifyWakeObservers() {
-    let snapshot = wakeState.withLock { $0.observers }
-    for observer in snapshot {
-      observer.handler()
-    }
   }
 }

@@ -1,26 +1,30 @@
-internal import Serena
-public import SerenaPerf
+internal import SerenaCore
+internal import SerenaGPU
+internal import SerenaLayout
+internal import SerenaMotion
+package import SerenaPerf
+internal import SerenaRender
 
 /// Canonical `PLAN.md` performance workloads and steady-frame allocation audits.
-public enum SerenaBenchmarks {
+package enum SerenaBenchmarks {
   /// Stable benchmark identifiers executed by `runAll(samples:filter:)`.
-  public static let thousandSpringQuadsName = "thousand_spring_quads"
-  public static let millionRowListName = "million_row_list"
-  public static let millionRowVariableListName = "million_row_variable_list"
-  public static let coldFirstFrameName = "cold_first_frame"
-  public static let layoutSolve1000NodesName = "layout_solve_1000_nodes"
+  package static let thousandSpringQuadsName = "thousand_spring_quads"
+  package static let millionRowListName = "million_row_list"
+  package static let millionRowVariableListName = "million_row_variable_list"
+  package static let coldFirstFrameName = "cold_first_frame"
+  package static let layoutSolve1000NodesName = "layout_solve_1000_nodes"
 
   /// Release latency budgets from `PLAN.md` (milliseconds).
-  public static let thousandSpringQuadsBudgetMs = 4.0
-  public static let millionRowListBudgetMs = 1.5
-  public static let millionRowVariableListBudgetMs = 1.0
-  public static let coldFirstFrameBudgetMs = 150.0
-  public static let listMaxRealizedRows = 40
+  package static let thousandSpringQuadsBudgetMs = 4.0
+  package static let millionRowListBudgetMs = 1.5
+  package static let millionRowVariableListBudgetMs = 1.0
+  package static let coldFirstFrameBudgetMs = 150.0
+  package static let listMaxRealizedRows = 40
 
   /// Warms up a 250-node `AnimationStore`, `MotionScene`, `ScrollPhysics`, and pre-reserved
   /// `UniqueArray<GPUInstance>` encoder, then executes 120 steady-state animating ticks (1 second
   /// at 120 Hz) and returns the exact net heap delta.
-  public static func steadyFrameAllocationAudit() -> AllocationDelta {
+  package static func steadyFrameAllocationAudit() -> AllocationDelta {
     let nodeCount = 250
     let dt = 1.0 / 120.0
     var animStore = makeSteadyAnimationStore(nodeCount: nodeCount)
@@ -62,7 +66,7 @@ public enum SerenaBenchmarks {
 
   /// Benchmarks 1,000 spring-animated rounded rectangles plus analytic shadows ticked in
   /// `AnimationStore` and encoded into a pre-reserved `UniqueArray<GPUInstance>`.
-  public static func benchmarkThousandSpringQuads(
+  package static func benchmarkThousandSpringQuads(
     samples: Int = 7,
     warmup: Int = 2
   ) -> BenchmarkResult {
@@ -119,7 +123,7 @@ public enum SerenaBenchmarks {
 
   /// Benchmarks 1,000,000-row `List` scroll jumps and commits via `SerenaAppHost`
   /// while ensuring `<= 40` rows are realized on every commit.
-  public static func benchmarkMillionRowList(
+  package static func benchmarkMillionRowList(
     samples: Int = 7,
     warmup: Int = 2
   ) async -> BenchmarkResult {
@@ -131,7 +135,7 @@ public enum SerenaBenchmarks {
   /// Benchmarks 1,000,000-row variable-height `List` (`ListController` + Fenwick
   /// `VariableHeightIndex`) O(log N) seeks and `commitAndRender` frames via `SerenaAppHost`,
   /// verifying `<= 40` realized rows and 0 `@AppActor` commits during intra-window 120 Hz scroll.
-  public static func benchmarkMillionRowVariableList(
+  package static func benchmarkMillionRowVariableList(
     samples: Int = 15,
     warmup: Int = 2
   ) async -> BenchmarkResult {
@@ -142,7 +146,7 @@ public enum SerenaBenchmarks {
 
   /// Benchmarks constructing a fresh `SerenaGPUBackend` (`.automatic` hardware GPU when
   /// available, `SerenaRef` fallback otherwise) and submitting a 64-primitive UI frame.
-  public static func benchmarkColdFirstFrame(
+  package static func benchmarkColdFirstFrame(
     samples: Int = 7,
     warmup: Int = 1
   ) -> BenchmarkResult {
@@ -187,7 +191,7 @@ public enum SerenaBenchmarks {
   }
 
   /// Benchmarks pure-Swift `LayoutStore` solving a full 1,000-node nested Flexbox + Grid tree.
-  public static func benchmarkLayoutSolve1000Nodes(
+  package static func benchmarkLayoutSolve1000Nodes(
     samples: Int = 7,
     warmup: Int = 2
   ) -> BenchmarkResult {
@@ -229,7 +233,7 @@ public enum SerenaBenchmarks {
 
   /// Runs all canonical `PLAN.md` benchmarks (optionally filtered by case-insensitive substring)
   /// and returns their latency summaries with live process RSS.
-  public static func runAll(
+  package static func runAll(
     samples: Int = 7,
     warmup: Int? = nil,
     filter: String? = nil

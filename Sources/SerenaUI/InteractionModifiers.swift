@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaRuntime
@@ -221,22 +221,10 @@ package struct ReorderItemSpec {
 }
 
 /// Container enabling drag-to-reorder across descendant views marked with `.reorderable(id:)`.
-public struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let onMove: @AppActor ([Int], Int) -> Void
-  public let provenance: SourceProvenance
-
-  public init(
-    content: Content,
-    onMove: @escaping @AppActor ([Int], Int) -> Void,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.content = content
-    self.onMove = onMove
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
+internal struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let onMove: @AppActor ([Int], Int) -> Void
+  let provenance: SourceProvenance
 
   @AppActor
   internal func lower(
@@ -272,14 +260,9 @@ public struct ReorderContainerView<Content: View>: PrimitiveView, ViewLowerable 
 }
 
 /// Modifier marking an item inside a `.reorderContainer(onMove:)` eligible for drag reordering.
-public struct ReorderableView<Content: View>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  internal let itemID: AnySendableHashable
-
-  internal init<ID: Hashable & Sendable>(content: Content, id: ID) {
-    self.content = content
-    self.itemID = AnySendableHashable(id)
-  }
+internal struct ReorderableView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let itemID: AnySendableHashable
 
   @AppActor
   internal func lower(
@@ -359,18 +342,16 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> ReorderContainerView<Self> {
+  ) -> some View {
     ReorderContainerView(
       content: self,
       onMove: onMove,
-      fileID: fileID,
-      line: line,
-      column: column
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
 
   /// Marks this view as a draggable item inside the enclosing `.reorderContainer(onMove:)`.
-  public func reorderable<ID: Hashable & Sendable>(id: ID) -> ReorderableView<Self> {
-    ReorderableView(content: self, id: id)
+  public func reorderable<ID: Hashable & Sendable>(id: ID) -> some View {
+    ReorderableView(content: self, itemID: AnySendableHashable(id))
   }
 }

@@ -77,6 +77,8 @@ package struct LayerTargetDescriptor: BitwiseCopyable, Sendable, Equatable {
   package let height: Int
   package let bytes: UInt64
   package var cacheKey: LayerCacheKey?
+  /// Pixel coverage of the planned content, independent of the bucket capacity.
+  var contentSize: SIMD2<Int> = .zero
   package var lastUsedFrame: UInt64
   package var hasBlurScratch: Bool
 

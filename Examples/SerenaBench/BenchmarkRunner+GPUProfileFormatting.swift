@@ -1,9 +1,9 @@
-internal import Serena
-public import SerenaPerf
+package import SerenaPerf
+internal import SerenaRuntime
 
 extension BenchmarkRunner {
   /// Formats `report` as an aligned GitHub-flavored Markdown GPU profile summary and table.
-  public static func formatGPUProfileTable(_ report: GPUProfileReport) -> String {
+  package static func formatGPUProfileTable(_ report: GPUProfileReport) -> String {
     let adapter = Self.sanitizeTableCell(report.adapterName)
     let backend = Self.sanitizeTableCell(report.backendKind)
     let coldInit = Self.formatTableMetric(report.coldInitMs, places: 3)
@@ -51,7 +51,7 @@ extension BenchmarkRunner {
   }
 
   /// Formats `report` as a deterministic RFC 8259 JSON document.
-  public static func formatGPUProfileJSON(_ report: GPUProfileReport) -> String {
+  package static func formatGPUProfileJSON(_ report: GPUProfileReport) -> String {
     Self.encodePrettyJSON(GPUProfileJSONReport(report))
   }
 

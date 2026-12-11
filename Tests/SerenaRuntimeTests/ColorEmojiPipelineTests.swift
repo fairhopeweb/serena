@@ -106,7 +106,7 @@ struct ColorEmojiPipelineTests {
       let ts = Double(frame) * 0.016
       _ = await gpuSession.commit(root: root, viewport: SIMD2(180, 120), scale: 1.0, at: ts)
       _ = await refSession.commit(root: root, viewport: SIMD2(180, 120), scale: 1.0, at: ts)
-      #expect(gpuSession.collectSubtreeCache[10] == nil)
+      #expect(gpuSession.subtreeCache.collectSubtreeCache[10] == nil)
 
       _ = try await gpuSession.pipeline.renderFrame(at: ts)
       _ = try await refSession.pipeline.renderFrame(at: ts)
@@ -142,7 +142,7 @@ struct ColorEmojiPipelineTests {
         NodeDescriptor(
           id: 20, key: "evictor-image",
           style: CompactStyle(width: .points(24), height: .points(24)),
-          visual: NodeVisual(image: fillerImg)
+          visual: NodeVisual(content: .init(image: fillerImg))
         ),
         NodeDescriptor(
           id: 30, key: "second-emoji",
@@ -178,9 +178,11 @@ struct ColorEmojiPipelineTests {
       style: CompactStyle(width: .points(160), height: .points(60)),
       visual: NodeVisual(
         background: .black,
-        canvasPrimitives: [
-          .text("Go \u{1F600}!", style: style, origin: SIMD2(10, 12), maxWidth: 140)
-        ]
+        content: .init(
+          canvasPrimitives: [
+            .text("Go \u{1F600}!", style: style, origin: SIMD2(10, 12), maxWidth: 140)
+          ]
+        )
       )
     )
     let (gpuFB, refFB) = try await renderPair(root: root, width: 160, height: 60, fonts: [sbixFace])

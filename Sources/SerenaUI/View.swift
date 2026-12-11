@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Declarative reactive UI view protocol evaluated on `@AppActor`.
 public protocol View: SendableMetatype {
@@ -143,7 +143,7 @@ package struct StructuralPath: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// lowered subtree without re-evaluating `content` or its descendant `View.body` properties.
 public struct ObservedSubtree<Content: View>: PrimitiveView, ViewLowerable {
   public let id: String?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let contentBuilder: @UIActor () -> Content
 
   public init(

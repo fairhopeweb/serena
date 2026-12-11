@@ -41,25 +41,9 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
     self.inferredTitle = title
   }
 
-  public init(
-    _ title: String,
-    icon: BuiltInIcon,
-    description: Text? = nil
-  )
-  where
-    Label == SerenaUI.Label<Text, Image>,
-    Description == OptionalView<Text>,
-    Actions == EmptyView
-  {
-    self.labelView = SerenaUI.Label(title, icon: icon)
-    self.descriptionView = OptionalView(description)
-    self.actionsView = EmptyView()
-    self.inferredTitle = title
-  }
-
   @AppActor
   public var body: some View {
-    VStack(alignment: .center, spacing: theme.spacing.sm, justify: .center) {
+    VStack(spacing: theme.spacing.sm, contentAlignment: .center) {
       labelView
         .font(theme.typography.title)
         .fontWeight(.semiBold)
@@ -79,7 +63,7 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
     }
     .padding(theme.spacing.xl)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .role(.group)
+    .accessibilityRole(.group)
     .accessibilityLabel(inferredTitle ?? "Content Unavailable")
   }
 }

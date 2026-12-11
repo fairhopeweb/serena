@@ -277,7 +277,7 @@ struct PhaseB1CorePrimitivesTests {
     #expect(abs(SerenaMath.erf(6.0) - 1.0) < 1e-12)
   }
 
-  @Test("CoreBoundedFileIO reads regular files, detects missing/oversized, and rejects directories")
+  @Test("BoundedFileIO reads regular files, detects missing/oversized, and rejects directories")
   func boundedFileIOChecks() throws {
     let dir = FileManager.default.temporaryDirectory
       .appendingPathComponent("serena-core-b1-\(UUID().uuidString)", isDirectory: true)
@@ -288,19 +288,92 @@ struct PhaseB1CorePrimitivesTests {
     let payload: [UInt8] = [1, 2, 3, 4, 5, 6, 7, 8]
     try Data(payload).write(to: file)
 
-    #expect(CoreBoundedFileIO.readRegularFile(at: file.path, maxBytes: 16) == .ok(payload))
-    #expect(CoreBoundedFileIO.readRegularFile(at: file.path, maxBytes: Int.max) == .ok(payload))
-    #expect(CoreBoundedFileIO.readRegularFile(at: file.path, maxBytes: 4) == .oversized(8))
-    #expect(
-      CoreBoundedFileIO.readRegularFile(
-        at: dir.appendingPathComponent("missing.bin").path,
-        maxBytes: 16
-      ) == .missing
-    )
-    if case .unreadable = CoreBoundedFileIO.readRegularFile(at: dir.path, maxBytes: 16) {
-      // Directory properly rejected.
-    } else {
-      Issue.record("Expected directory read to return .unreadable")
+    #expect(try BoundedFileIO.readAll(at: file.path, maxBytes: 8) == payload)
+    #expect(try BoundedFileIO.readAll(at: file.path, maxBytes: Int.max) == payload)
+    #expect(throws: BoundedFileReadError.fileTooLarge(limit: 4, size: 8)) {
+      try BoundedFileIO.readAll(at: file.path, maxBytes: 4)
     }
+    #expect(throws: BoundedFileReadError.notFound) {
+      try BoundedFileIO.readAll(at: dir.appendingPathComponent("missing.bin").path, maxBytes: 16)
+    }
+    #expect(throws: BoundedFileReadError.self) {
+      try BoundedFileIO.readAll(at: dir.path, maxBytes: 16)
+    }
+    #expect(throws: BoundedFileReadError.invalidPath) {
+      try BoundedFileIO.readAll(at: file.path + "\0suffix", maxBytes: 16)
+    }
+    #expect(throws: BoundedFileReadError.invalidPath) {
+      try BoundedFileIO.readTail(at: file.path, maxBytes: -1)
+    }
+    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+      #expect(throws: BoundedFileReadError.ioFailed(code: ENOTDIR)) {
+        try BoundedFileIO.readAll(at: file.path + "/", maxBytes: 16)
+      }
+    #endif
+
+    let link = dir.appendingPathComponent("link.bin")
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: file.path)
+    #expect(try BoundedFileIO.readAll(at: link.path, maxBytes: 8) == payload)
+    #expect(throws: BoundedFileReadError.notRegularFile) {
+      try BoundedFileIO.readAll(at: link.path, maxBytes: 8, noFollow: true)
+    }
+    #expect(throws: BoundedFileReadError.notRegularFile) {
+      try BoundedFileIO.readTail(at: link.path, maxBytes: 4, noFollow: true)
+    }
+  }
+
+  @Test("Bounded tails seek over excess bytes, report truncation, and handle zero and Int.max")
+  func boundedTails() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data().write(to: file)
+    #expect(try BoundedFileIO.readAll(at: file.path, maxBytes: 0).isEmpty)
+    let payload = [UInt8](repeating: 0, count: 65_536) + [1, 2, 3]
+    try Data(payload).write(to: file)
+    for limit in [0, 2, 65_536, 65_537, payload.count, Int.max] {
+      let tail = try BoundedFileIO.readTail(at: file.path, maxBytes: limit)
+      #expect(tail.bytes == Array(payload.suffix(limit)))
+      #expect(tail.fileSize == Int64(payload.count))
+      #expect(tail.truncated == (payload.count > limit))
+    }
+  }
+
+  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    @Test("Atomic replacement sets mode 0600 and aborts before rename when chmod fails")
+    func atomicReplacementPermissions() throws {
+      let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      defer { try? FileManager.default.removeItem(at: dir) }
+      let temp = dir.appendingPathComponent("temp")
+      let target = dir.appendingPathComponent("preferences")
+      try Data([1]).write(to: temp)
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: temp.path)
+      #expect(CoreAtomicFileIO.atomicReplace(tempPath: temp.path, targetPath: target.path) == .ok)
+      var info = stat()
+      #expect(target.path.withCString { unsafe lstat($0, &info) } == 0)
+      #expect(info.st_mode & 0o777 == 0o600)
+
+      try FileManager.default.createSymbolicLink(
+        atPath: temp.path, withDestinationPath: dir.appendingPathComponent("missing").path
+      )
+      let result = CoreAtomicFileIO.atomicReplace(tempPath: temp.path, targetPath: target.path)
+      guard case .failed(operation: "chmod", reason: _) = result else {
+        Issue.record("Expected chmod failure, got \(result)")
+        return
+      }
+      #expect(try Data(contentsOf: target) == Data([1]))
+    }
+  #endif
+
+  @Test("The identity reader rejects growth beyond the limit after the initial stat")
+  func boundedIdentityRead() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data([1]).write(to: file)
+    let result = CoreAtomicFileIO.loadRegularFileWithIdentity(
+      at: file.path, maxFileBytes: 1, lookupCached: { _ -> Bool? in nil },
+      onAfterInitialStat: { try? Data([1, 2]).write(to: file) }
+    )
+    #expect(result == nil)
   }
 }

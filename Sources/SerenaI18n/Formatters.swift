@@ -11,17 +11,17 @@ public struct DecimalFormatter: Sendable, Equatable {
   }
 
   /// Locale-specific numeric punctuation and digit-grouping parameters.
-  public struct Symbols: Sendable, Equatable {
-    public let decimalSeparator: String
-    public let groupingSeparator: String
-    public let minusSign: String
-    public let percentSign: String
-    public let percentSpace: String
-    public let primaryGroupSize: Int
-    public let secondaryGroupSize: Int
-    public let currencySuffix: Bool
+  package struct Symbols: Sendable, Equatable {
+    package let decimalSeparator: String
+    package let groupingSeparator: String
+    package let minusSign: String
+    package let percentSign: String
+    package let percentSpace: String
+    package let primaryGroupSize: Int
+    package let secondaryGroupSize: Int
+    package let currencySuffix: Bool
 
-    public init(
+    package init(
       decimalSeparator: String,
       groupingSeparator: String,
       minusSign: String = "-",
@@ -42,12 +42,12 @@ public struct DecimalFormatter: Sendable, Equatable {
     }
   }
 
-  public let locale: LocaleID
-  public let style: Style
-  public let currencyCode: String
-  public let minimumFractionDigits: Int
-  public let maximumFractionDigits: Int
-  public let usesGroupingSeparator: Bool
+  package let locale: LocaleID
+  package let style: Style
+  package let currencyCode: String
+  package let minimumFractionDigits: Int
+  package let maximumFractionDigits: Int
+  package let usesGroupingSeparator: Bool
 
   public init(
     locale: LocaleID = .enUS,
@@ -88,7 +88,7 @@ public struct DecimalFormatter: Sendable, Equatable {
   }
 
   /// Resolves locale-specific punctuation and grouping rules.
-  public static func symbols(for locale: LocaleID) -> Symbols {
+  package static func symbols(for locale: LocaleID) -> Symbols {
     if (locale.language == "en" && locale.region == "IN") || locale.language == "hi" {
       return Symbols(
         decimalSeparator: ".",
@@ -322,8 +322,8 @@ public struct ListFormatter: Sendable, Equatable {
     let end: String
   }
 
-  public let locale: LocaleID
-  public let style: Style
+  package let locale: LocaleID
+  package let style: Style
 
   public init(locale: LocaleID = .enUS, style: Style = .conjunction) {
     self.locale = locale

@@ -103,6 +103,32 @@
       #expect(driver.attachNativeAdapter(windowHandle: 0x1600) == false)
     }
 
+    @Test("Discovery skips incomplete libraries and keeps the selected one through adapter free")
+    func retriesAfterIncompleteLibrary() throws {
+      let partial = try MockDylibHarness.buildMockDylib(
+        tag: "partial",
+        config: MockDylibConfig(includeActionRequestFree: false)
+      )
+      defer {
+        MockDylibHarness.cleanup(paths: [partial.dylibPath, partial.logPath, partial.sourcePath])
+      }
+      let complete = try MockDylibHarness.buildMockDylib(tag: "retry", includeQueuedRaise: true)
+      defer {
+        MockDylibHarness.cleanup(paths: [complete.dylibPath, complete.logPath, complete.sourcePath])
+      }
+
+      let driver = AccessKitLiveDriver(
+        candidatePaths: [complete.dylibPath + "\0invalid", partial.dylibPath, complete.dylibPath]
+      )
+      #expect(driver.loadedPath == complete.dylibPath)
+      #expect(driver.attachNativeAdapter(windowHandle: 0x1700))
+      #expect(!MockDylibHarness.readTextFile(path: complete.logPath).contains("DYLIB_UNLOAD"))
+      driver.close()
+      let log = MockDylibHarness.readTextFile(path: complete.logPath)
+      #expect(log.contains("ADAPTER_FREE"))
+      #expect(!MockDylibHarness.readTextFile(path: partial.logPath).contains("ADAPTER_NEW"))
+    }
+
     @Test("decodeTranslatedAction preserves 0.0 numeric payload even alongside string value")
     func decodeTranslatedActionPreservesZeroNumericPayload() {
       let decodedBoth = AccessKitNativeDelivery.decodeActionPayloadForTesting(

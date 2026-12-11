@@ -1,4 +1,4 @@
-public import SerenaHostSPI
+package import SerenaHostSPI
 private import Synchronization
 
 /// Thread-safe registry allowing `SerenaDesktop` to supply platform-native OS-shell driver
@@ -6,7 +6,7 @@ private import Synchronization
 /// `SerenaHost`.
 ///
 /// When no live factories are registered, every accessor returns an honest `Unsupported*` driver.
-public enum DesktopShellDriverRegistry: Sendable {
+package enum DesktopShellDriverRegistry: Sendable {
   private struct Storage: Sendable {
     var fileDialog: (@Sendable () -> any FileDialogDriver)?
     var globalShortcut: (@Sendable () -> any GlobalShortcutDriver)?
@@ -20,7 +20,7 @@ public enum DesktopShellDriverRegistry: Sendable {
   private static let storage = Mutex(Storage())
 
   /// Registers live OS-shell driver factories provided by a desktop shell module.
-  public static func register(
+  package static func register(
     fileDialog: (@Sendable () -> any FileDialogDriver)? = nil,
     globalShortcut: (@Sendable () -> any GlobalShortcutDriver)? = nil,
     nativeMenu: (@Sendable () -> any NativeMenuDriver)? = nil,
@@ -41,35 +41,35 @@ public enum DesktopShellDriverRegistry: Sendable {
   }
 
   /// Clears all registered factories (primarily for unit tests).
-  public static func reset() {
+  package static func reset() {
     storage.withLock { $0 = Storage() }
   }
 
-  public static func makeFileDialogDriver() -> any FileDialogDriver {
+  package static func makeFileDialogDriver() -> any FileDialogDriver {
     storage.withLock { $0.fileDialog }?() ?? UnsupportedFileDialogDriver()
   }
 
-  public static func makeGlobalShortcutDriver() -> any GlobalShortcutDriver {
+  package static func makeGlobalShortcutDriver() -> any GlobalShortcutDriver {
     storage.withLock { $0.globalShortcut }?() ?? UnsupportedGlobalShortcutDriver()
   }
 
-  public static func makeNativeMenuDriver() -> any NativeMenuDriver {
+  package static func makeNativeMenuDriver() -> any NativeMenuDriver {
     storage.withLock { $0.nativeMenu }?() ?? UnsupportedNativeMenuDriver()
   }
 
-  public static func makeDesktopLauncherDriver() -> any DesktopLauncherDriver {
+  package static func makeDesktopLauncherDriver() -> any DesktopLauncherDriver {
     storage.withLock { $0.desktopLauncher }?() ?? UnsupportedDesktopLauncherDriver()
   }
 
-  public static func makeOSNotificationDriver() -> any OSNotificationDriver {
+  package static func makeOSNotificationDriver() -> any OSNotificationDriver {
     storage.withLock { $0.osNotification }?() ?? UnsupportedOSNotificationDriver()
   }
 
-  public static func makeSystemTrayDriver() -> any SystemTrayDriver {
+  package static func makeSystemTrayDriver() -> any SystemTrayDriver {
     storage.withLock { $0.systemTray }?() ?? UnsupportedSystemTrayDriver()
   }
 
-  public static func makeCredentialStore() -> any SecureCredentialStore {
+  package static func makeCredentialStore() -> any SecureCredentialStore {
     storage.withLock { $0.credentialStore }?() ?? UnsupportedCredentialStore()
   }
 }

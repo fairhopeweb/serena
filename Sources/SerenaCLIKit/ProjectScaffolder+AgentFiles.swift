@@ -82,25 +82,42 @@ extension ProjectScaffolder {
     """ + "\n"
   }
 
-  internal static func renderAgentsGuide(_ options: InitOptions) -> String {
-    let appModeNote =
-      options.slim
-      ? "Slim `App` (`Serena` only); `Tests/` links `SerenaTesting` for `HeadlessSession`."
-      : "`ToolingApp` (`Serena` + `SerenaAppTooling`) with `--snap`, `--tree`, and `serena dev`."
-
+  private static func describeAppMode(slim: Bool) -> String {
+    let mode =
+      slim
+      ? "The slim `App` executable links only `Serena`. Use headless tests for visual checks."
+      : "The `ToolingApp` executable links `Serena` and `SerenaAppTooling` for live inspection."
     return """
-      # \(options.name) — Agent Guidelines
+      \(mode)
+      The test target uses `SerenaTesting` for `HeadlessSession` and `SerenaRender` for `PixelDiff`.
+      """
+  }
 
-      Template: `\(options.template.rawValue)` · Mode: \(appModeNote)
+  internal static func renderAgentsGuide(_ options: InitOptions) -> String {
+    let inspection =
+      options.slim
+      ? "2. Run `swift run` to check the desktop window. Live inspection requires `ToolingApp`."
+      : """
+      2. Start `serena dev`. The `serena mcp` bridge in `.mcp.json` discovers the session via
+         `.serena/dev-session.json`. Use these tools to inspect the running app:
+         - `serena_ping`, `serena_dev_status`, `serena_dev_logs`
+         - `serena_capture_png`, `serena_layout_overlay`, `serena_a11y_audit`, `serena_tree_dump`
+         - `serena_action_invoke`, `serena_input_dispatch`, `serena_pixel_diff`
+         - `serena_tokens_patch`, `serena_theme_set`, `serena_window_resize`
+      """
+    return """
+      # \(options.name) agent guidelines
+
+      Template: `\(options.template.rawValue)`
+
+      \(Self.describeAppMode(slim: options.slim))
 
       ## Commands
 
       - Build: `swift build`
-      - Test (`HeadlessSession` + PNG + `PixelDiff` + a11y): `swift test`
+      - Test: `swift test`
       - Format lint: `swift format lint --strict --recursive Sources Tests Package.swift`
       - Run app: `swift run`
-      - Live dev loop (hot `tokens.json` + `.serena/dev-session.json`): `serena dev`
-      - Stdio MCP v2 bridge (auto-configured in `.mcp.json`): `serena mcp`
       - Package release bundle (reads `serena.json`): `serena package --dry-run` / `serena package`
 
       ## Serena Invariants
@@ -113,14 +130,10 @@ extension ProjectScaffolder {
       - Add stable `.id("kebab-case-id")` and `.accessibilityLabel(...)` to interactive controls.
       - Write tests with `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) only.
 
-      ## Visual & Accessibility Verification Loop
+      ## Visual and accessibility checks
 
-      1. Run `swift test` to verify `HeadlessSession` rendering, `PixelDiff`, and semantic IDs.
-      2. Start `serena dev` and use MCP v2 tools via `.mcp.json`:
-         - `serena_ping`, `serena_dev_status`, `serena_dev_logs`
-         - `serena_capture_png`, `serena_layout_overlay`, `serena_a11y_audit`, `serena_tree_dump`
-         - `serena_action_invoke`, `serena_input_dispatch`, `serena_pixel_diff`
-         - `serena_tokens_patch`, `serena_theme_set`, `serena_window_resize`
+      1. Run `swift test` to check PNG output, semantic IDs, and pixel changes after interaction.
+      \(inspection)
       """ + "\n"
   }
 
@@ -128,6 +141,7 @@ extension ProjectScaffolder {
     let spec = Self.starterTestSpec(for: options.template)
     return """
       import Serena
+      import SerenaRender
       import SerenaTesting
       import Testing
 
@@ -247,38 +261,46 @@ extension ProjectScaffolder {
   }
 
   internal static func renderReadme(_ options: InitOptions) -> String {
-    """
-    # \(options.name)
+    let inspection =
+      options.slim
+      ? "Live inspection requires `ToolingApp` from `SerenaAppTooling`."
+      : """
+      ## Live development and MCP inspection
 
-    A cross-platform GPU-rendered Serena desktop app (`\(options.template.rawValue)`) in Swift 6.4+.
+      Start the development loop to rebuild on source changes and reload `tokens.json`.
+      The `serena mcp` bridge in `.mcp.json` reads `.serena/dev-session.json` to connect.
 
-    ## Run & Test
+      ```zsh
+      serena dev
+      # Or via SwiftPM command plugin (interactive: `swift package serena dev`):
+      swift package --allow-writing-to-package-directory serena dev
+      ```
+      """
+    return """
+      # \(options.name)
 
-    ```zsh
-    swift run
-    swift test
-    ```
+      A Serena desktop app (`\(options.template.rawValue)`) in Swift 6.4+.
 
-    ## Live Development & MCP Inspection
+      \(Self.describeAppMode(slim: options.slim))
 
-    Start hot-reload development watching `Sources/` and `tokens.json` with
-    `.serena/dev-session.json` auto-discovery for `.mcp.json` (`serena mcp`):
+      ## Run and test
 
-    ```zsh
-    serena dev
-    # Or via SwiftPM command plugin (interactive: `swift package serena dev`):
-    swift package --allow-writing-to-package-directory serena dev
-    ```
+      ```zsh
+      swift run
+      swift test
+      ```
 
-    ## Package Standalone App
+      \(inspection)
 
-    Configure bundle metadata in `serena.json`, then package:
+      ## Package a standalone app
 
-    ```zsh
-    serena package
-    # Or via SwiftPM command plugin (interactive: `swift package serena`):
-    swift package --allow-writing-to-package-directory serena
-    ```
-    """ + "\n"
+      Configure bundle metadata in `serena.json`, then package:
+
+      ```zsh
+      serena package
+      # Or via SwiftPM command plugin (interactive: `swift package serena`):
+      swift package --allow-writing-to-package-directory serena
+      ```
+      """ + "\n"
   }
 }

@@ -38,10 +38,7 @@ struct Phase37LiveZeroCommitTests {
       visual: NodeVisual(
         background: .blue,
         cornerRadii: SIMD4(repeating: 4.0),
-        liveScale: liveScale,
-        liveRotation: liveRot,
-        liveCornerRadii: liveRadii,
-        liveBlur: liveBlur,
+        live: .init(scale: liveScale, rotation: liveRot, cornerRadii: liveRadii, blur: liveBlur),
         effectSpec: NodeEffectSpec(
           kind: .glow, phase: .draw, intensity: 1.0, radius: 8.0,
           color0: .cyan, liveUniforms: liveUniforms
@@ -256,7 +253,7 @@ struct Phase37LiveZeroCommitTests {
     let transformedRoot = NodeDescriptor(
       id: NodeID(rawValue: 920),
       style: boxStyle,
-      visual: NodeVisual(scale: SIMD2(2.0, 2.0), rotationRadians: Float.pi / 2.0),
+      visual: NodeVisual(transform: .init(scale: SIMD2(2.0, 2.0), rotationRadians: Float.pi / 2.0)),
       children: [
         NodeDescriptor(
           id: NodeID(rawValue: 921),

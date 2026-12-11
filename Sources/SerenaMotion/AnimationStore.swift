@@ -1,22 +1,22 @@
 /// Stable identity key for an animated node inside `AnimationStore` and `MotionScene`.
 @frozen
-public struct MotionNodeID:
+package struct MotionNodeID:
   RawRepresentable, ExpressibleByIntegerLiteral, BitwiseCopyable, Sendable, Equatable, Hashable
 {
-  public let rawValue: UInt64
+  package let rawValue: UInt64
 
   @inlinable
-  public init(rawValue: UInt64) {
+  package init(rawValue: UInt64) {
     self.rawValue = rawValue
   }
 
   @inlinable
-  public init(_ rawValue: UInt64) {
+  package init(_ rawValue: UInt64) {
     self.rawValue = rawValue
   }
 
   @inlinable
-  public init(integerLiteral value: UInt64) {
+  package init(integerLiteral value: UInt64) {
     self.rawValue = value
   }
 }
@@ -71,7 +71,7 @@ public enum MotionProperty: UInt16, BitwiseCopyable, Sendable, Equatable, Hashab
 
   /// Settle thresholds `(position, velocity)` calibrated per property class.
   @inlinable
-  public var settleEpsilon: (position: Double, velocity: Double) {
+  package var settleEpsilon: (position: Double, velocity: Double) {
     switch self {
     case .x, .y, .width, .height, .right, .bottom, .offsetX, .offsetY,
       .cornerRadius, .cornerRadiusTR, .cornerRadiusBR, .cornerRadiusBL,
@@ -91,13 +91,13 @@ public enum MotionProperty: UInt16, BitwiseCopyable, Sendable, Equatable, Hashab
 
 /// Event emitted when a track reaches its resting target and leaves the active set.
 @frozen
-public struct SettledEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let node: MotionNodeID
-  public let property: MotionProperty
-  public let value: Double
+package struct SettledEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let node: MotionNodeID
+  package let property: MotionProperty
+  package let value: Double
 
   @inlinable
-  public init(node: MotionNodeID, property: MotionProperty, value: Double) {
+  package init(node: MotionNodeID, property: MotionProperty, value: Double) {
     self.node = node
     self.property = property
     self.value = value
@@ -114,8 +114,8 @@ internal struct TrackKey: BitwiseCopyable, Sendable, Equatable, Hashable {
 ///
 /// Hot `tick(at:)` walks only dense active track indices with zero CoW, zero ARC, and zero heap
 /// allocations once steady-state capacity is reached.
-public struct AnimationStore: ~Copyable, Sendable {
-  public private(set) var time: Double = 0.0
+package struct AnimationStore: ~Copyable, Sendable {
+  package private(set) var time: Double = 0.0
 
   internal var nodes: UniqueArray<MotionNodeID>
   internal var properties: UniqueArray<MotionProperty>
@@ -141,7 +141,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   internal var completionCounters: [UInt64: CompletionCounter] = [:]
   internal var liveTrackCount: Int = 0
 
-  public init(capacity: Int = 64) {
+  package init(capacity: Int = 64) {
     let cap = max(capacity, 8)
     self.nodes = UniqueArray(capacity: cap)
     self.properties = UniqueArray(capacity: cap)
@@ -162,29 +162,29 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Number of currently animating (or delay-waiting) tracks.
-  public var activeTrackCount: Int { activeIndices.count }
+  package var activeTrackCount: Int { activeIndices.count }
 
   /// Number of live tracks currently stored.
-  public var trackCount: Int { liveTrackCount }
+  package var trackCount: Int { liveTrackCount }
 
   /// Number of settled events accumulated since the last drain.
-  public var settledEventCount: Int { settledBuffer.count }
+  package var settledEventCount: Int { settledBuffer.count }
 
   /// Number of completion events accumulated since the last drain.
-  public var completionEventCount: Int { completionBuffer.count }
+  package var completionEventCount: Int { completionBuffer.count }
 
   /// Zero-allocation indexed read of a settled event accumulated since the last drain.
-  public func settledEvent(at index: Int) -> SettledEvent {
+  package func settledEvent(at index: Int) -> SettledEvent {
     settledBuffer[index]
   }
 
   /// Zero-allocation indexed read of a completion event accumulated since the last drain.
-  public func completionEvent(at index: Int) -> MotionCompletionEvent {
+  package func completionEvent(at index: Int) -> MotionCompletionEvent {
     completionBuffer[index]
   }
 
   /// Immediately snaps `(node, property)` to `value` with zero velocity, canceling any motion.
-  public mutating func set(
+  package mutating func set(
     node: MotionNodeID,
     property: MotionProperty,
     value: Double,
@@ -221,7 +221,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Animates `(node, property)` toward `target` with velocity-preserving retargeting.
-  public mutating func animate(
+  package mutating func animate(
     node: MotionNodeID,
     property: MotionProperty,
     to target: Double,
@@ -241,7 +241,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   /// Animates `(node, property)` toward `target` using full timing, repeat, blend, and completion
   /// options in `spec`.
   @discardableResult
-  public mutating func animate(
+  package mutating func animate(
     node: MotionNodeID,
     property: MotionProperty,
     to target: Double,
@@ -291,7 +291,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   /// Monotonically advances active tracks to `now`, emitting settle and completion events and
   /// returning whether any track remains active. Performs zero heap allocations once steady.
   @discardableResult
-  public mutating func tick(at now: Double) -> Bool {
+  package mutating func tick(at now: Double) -> Bool {
     guard now.isFinite else {
       return !activeIndices.isEmpty
     }
@@ -340,7 +340,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Current sampled scalar value for `(node, property)`.
-  public func value(node: MotionNodeID, property: MotionProperty) -> Double? {
+  package func value(node: MotionNodeID, property: MotionProperty) -> Double? {
     guard let idx = trackIndex[TrackKey(node: node, property: property)] else {
       return nil
     }
@@ -348,7 +348,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Current sampled instantaneous velocity for `(node, property)`.
-  public func velocity(node: MotionNodeID, property: MotionProperty) -> Double? {
+  package func velocity(node: MotionNodeID, property: MotionProperty) -> Double? {
     guard let idx = trackIndex[TrackKey(node: node, property: property)] else {
       return nil
     }
@@ -356,7 +356,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Whether `(node, property)` currently has an active or delayed animation.
-  public func isActive(node: MotionNodeID, property: MotionProperty) -> Bool {
+  package func isActive(node: MotionNodeID, property: MotionProperty) -> Bool {
     guard let idx = trackIndex[TrackKey(node: node, property: property)] else {
       return false
     }
@@ -364,7 +364,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Whether any property track on `node` is currently active.
-  public func hasActiveTracks(node: MotionNodeID) -> Bool {
+  package func hasActiveTracks(node: MotionNodeID) -> Bool {
     var cur = nodeHead[node] ?? -1
     while cur >= 0 {
       let idx = Int(cur)
@@ -383,7 +383,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Drains and returns all accumulated settled events while preserving internal buffer capacity.
-  public mutating func drainSettledEvents() -> [SettledEvent] {
+  package mutating func drainSettledEvents() -> [SettledEvent] {
     guard !settledBuffer.isEmpty else { return [] }
     var result: [SettledEvent] = []
     result.reserveCapacity(settledBuffer.count)
@@ -395,7 +395,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Zero-allocation settled-event drain.
-  public mutating func drainSettledEvents(into body: (SettledEvent) -> Void) {
+  package mutating func drainSettledEvents(into body: (SettledEvent) -> Void) {
     let count = settledBuffer.count
     for i in 0..<count {
       body(settledBuffer[i])
@@ -404,12 +404,12 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Clears accumulated settled events while preserving capacity.
-  public mutating func clearSettledEvents() {
+  package mutating func clearSettledEvents() {
     settledBuffer.removeAll()
   }
 
   /// Drains and returns all accumulated completion events while preserving internal capacity.
-  public mutating func drainCompletionEvents() -> [MotionCompletionEvent] {
+  package mutating func drainCompletionEvents() -> [MotionCompletionEvent] {
     guard !completionBuffer.isEmpty else { return [] }
     var result: [MotionCompletionEvent] = []
     result.reserveCapacity(completionBuffer.count)
@@ -421,7 +421,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Clears accumulated completion events while preserving capacity.
-  public mutating func clearCompletionEvents() {
+  package mutating func clearCompletionEvents() {
     completionBuffer.removeAll()
   }
 
@@ -431,7 +431,7 @@ public struct AnimationStore: ~Copyable, Sendable {
   }
 
   /// Removes all tracks belonging to `node` and recycles their SoA slots.
-  public mutating func remove(node: MotionNodeID) {
+  package mutating func remove(node: MotionNodeID) {
     guard var cur = nodeHead.removeValue(forKey: node) else {
       return
     }

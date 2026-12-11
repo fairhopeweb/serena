@@ -27,7 +27,7 @@ final class PrimitivesSceneModel {
     self.editorController = TextFieldController(
       text: "Line 1: Multi-line SerenaEdit buffer\n"
         + "Line 2: Caret, selection & undo ready\n"
-        + "Line 3: 120 Hz zero-alloc hot path"
+        + "Line 3: Select this line to edit"
     )
     self.secretController = TextFieldController(text: "serena-p11-key")
     self.sections = [
@@ -65,11 +65,8 @@ final class PrimitivesSceneModel {
       overscan: 4
     )
     Self.seedVariableHeights(into: controller)
-    let focusOffset = max(
-      0.0,
-      controller.index.offset(of: Self.initialFocusRow) - (Self.stickyHeaderHeight + 4.0)
-    )
-    controller.updateScrollOffset(focusOffset)
+    let rowOffset = controller.resolveTargetOffset(rowIndex: Self.initialFocusRow)
+    controller.updateScrollOffset(max(0.0, rowOffset - (Self.stickyHeaderHeight + 4.0)))
     self.listController = controller
   }
 
@@ -97,7 +94,7 @@ final class PrimitivesSceneModel {
       "Spring C1 retarget settled",
     ]
     let details = [
-      "Zero-alloc staging ring • 120 Hz",
+      "Staging buffer upload • Frame preview",
       "Anchor-locked height measurement",
       "Subpixel outline SDF cache hit",
       "Dirty-subtree cache reused",
@@ -135,11 +132,11 @@ struct PrimitivesShowcaseView: View {
       leftControlsAndInputsCard(theme: theme)
       VStack(alignment: .leading, spacing: 8) {
         PrimitivesShapesCard(theme: theme)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
         PrimitivesCanvasCard(model: model, theme: theme)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
         PrimitivesMillionListCard(model: model, theme: theme)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
       }
     }
     .padding(10)
@@ -171,12 +168,15 @@ struct PrimitivesShowcaseView: View {
         .font(theme.typography.callout)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
-        .role(.heading)
+        .accessibilityRole(.heading)
       Spacer()
       Text(statusText)
+        .lineLimit(1)
         .font(theme.typography.mono)
         .fontSize(11)
         .foregroundStyle(theme.palette.foregroundMuted)
+        .fixedSize(horizontal: true, vertical: false)
+        .flexShrink(0)
     }
     .gridSpan(columns: 2)
     .padding(horizontal: 10, vertical: 6)
@@ -205,7 +205,7 @@ struct PrimitivesShowcaseView: View {
       Slider(value: $model.exposure, in: 0...100, step: 1) {
         Text("Exposure (\(Int(model.exposure))%)")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       HStack(alignment: .center, spacing: 14) {
         Checkbox("SDF AA", isOn: $model.antialiasing)
         Checkbox("Sticky Headers", isOn: $model.stickyHeaders)
@@ -223,13 +223,13 @@ struct PrimitivesShowcaseView: View {
           model.lastOpenedURL = url
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       HStack(alignment: .center, spacing: 12) {
         ProgressView("Sync \(Int(model.exposure))%", value: model.exposure, total: 100.0)
           .flexGrow(1)
         ProgressView("Live", phase: 0.25)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       Text("Multi-line TextEditor")
         .font(theme.typography.caption)
@@ -241,7 +241,7 @@ struct PrimitivesShowcaseView: View {
         lineHeight: 17,
         label: "Multi-line Notes"
       )
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .frame(height: 82)
       .background(theme.palette.surfaceSubtle)
       .id("primitives-text-editor")
@@ -249,7 +249,7 @@ struct PrimitivesShowcaseView: View {
         .font(theme.typography.caption)
         .foregroundStyle(theme.palette.foregroundMuted)
       SecureField("Enter API token", controller: model.secretController, label: "API Token")
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .background(theme.palette.surfaceSubtle)
         .id("primitives-secure-field")
     }

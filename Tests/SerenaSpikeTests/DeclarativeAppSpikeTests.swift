@@ -1,5 +1,10 @@
 import Observation
-import Serena
+import SerenaCore
+import SerenaDesktop
+import SerenaHost
+import SerenaLayout
+import SerenaRuntime
+import SerenaUI
 import Synchronization
 import Testing
 

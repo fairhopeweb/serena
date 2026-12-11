@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaHost
 private import SerenaLayout
 private import SerenaMotion
@@ -32,7 +32,7 @@ internal enum FormSectionLayout {
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foregroundMuted)
         .padding(horizontal: 4, vertical: 0)
-        .role(.heading)
+        .accessibilityRole(.heading)
       let hNodes = session.lowerView(
         headerView,
         path: p.child(tag: 0x31, value: 0),
@@ -181,7 +181,7 @@ internal enum FormSectionLayout {
 /// cards with subtle dividers and consistent vertical rhythm.
 public struct Form<Content: View>: View {
   public let content: Content
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   @Environment(\.theme) private var theme
 
   public init(
@@ -201,12 +201,12 @@ public struct Form<Content: View>: View {
         content
       }
       .padding(theme.spacing.lg)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .environment(\.isInForm, true)
     .background(theme.palette.canvas)
-    .alignSelf(.stretch)
-    .role(.group)
+    .fillCrossAxis()
+    .accessibilityRole(.group)
     .accessibilityLabel("Form")
   }
 }
@@ -271,7 +271,7 @@ public struct DisclosureGroup<Label: View, Content: View>: View, DirectStateBind
 
     VStack(alignment: .leading, spacing: theme.spacing.xs) {
       HStack(alignment: .center, spacing: theme.spacing.xs) {
-        Image(icon: .chevronRight, size: 12)
+        Image(systemName: "chevron-right", size: 12)
           .foregroundStyle(iconColor)
           .rotationEffect(.degrees(expanded ? 90 : 0))
           .motion(.spring(.snappy))
@@ -308,13 +308,13 @@ public struct DisclosureGroup<Label: View, Content: View>: View, DirectStateBind
           content
         }
         .padding(top: 2, leading: theme.spacing.lg, bottom: 2, trailing: 0)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .motion(.spring(.snappy))
         .transition(.opacity)
       }
     }
-    .alignSelf(.stretch)
-    .role(.group)
+    .fillCrossAxis()
+    .accessibilityRole(.group)
   }
 }
 
@@ -397,8 +397,8 @@ public struct OutlineGroup<
         renderNode(item, depth: 0, ancestors: [])
       }
     }
-    .alignSelf(.stretch)
-    .role(.group)
+    .fillCrossAxis()
+    .accessibilityRole(.group)
     .accessibilityLabel("Outline")
   }
 
@@ -419,8 +419,8 @@ public struct OutlineGroup<
           rowContent(element)
         }
         .padding(top: 4, leading: indent + 4, bottom: 4, trailing: 6)
-        .alignSelf(.stretch)
-        .role(.listItem)
+        .fillCrossAxis()
+        .accessibilityRole(.listItem)
         .id("outline.row.\(rowID)")
       )
     }
@@ -460,7 +460,7 @@ public struct OutlineGroup<
     return AnyView(
       VStack(alignment: .leading, spacing: 2) {
         HStack(alignment: .center, spacing: theme.spacing.xs) {
-          Image(icon: isExpanded ? .chevronDown : .chevronRight, size: 12)
+          Image(systemName: isExpanded ? "chevron-down" : "chevron-right", size: 12)
             .foregroundStyle(
               disabled ? theme.palette.foregroundSubtle : theme.palette.foregroundMuted
             )
@@ -470,7 +470,7 @@ public struct OutlineGroup<
         }
         .padding(top: 4, leading: indent + 4, bottom: 4, trailing: 6)
         .cornerRadius(theme.radii.sm)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .controlSemantics(
           role: .button,
           label: "Toggle \(rowID)",
@@ -501,7 +501,7 @@ public struct OutlineGroup<
           }
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     )
   }
 }

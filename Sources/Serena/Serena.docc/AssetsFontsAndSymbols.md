@@ -1,13 +1,13 @@
 # Assets, fonts, symbols, and localization
 
-Load local and SwiftPM-bundled images reliably across `.app`, Linux AppDir, and Windows bundles, register custom and variable fonts, extend `SymbolPack`, animate SMIL icons, and localize strings with `SerenaI18n`.
+Load local and SwiftPM-bundled images reliably across `.app`, Linux AppDir, and Windows bundles, choose fonts, extend `SymbolPack`, animate SMIL icons, and localize strings with `SerenaI18n`.
 
 ## Local and SwiftPM-bundled images
 
 ``Image`` loads PNG, baseline/progressive JPEG, lossy/lossless WebP, animated GIF, and vector SVG assets without requiring `Foundation.Bundle` in public UI signatures:
 
 - **Direct filesystem paths**: Use `Image(filePath: "/path/to/photo.webp")` for user-selected or runtime-generated files.
-- **SwiftPM target resources via ``ResourceBundleRef``**: Declare `.resources([.process("Resources")])` or `.copy("Assets")` in `Package.swift`, then pass `Bundle.module.resourceURL` into ``ResourceBundleRef`` (or locate a named bundle via ``BundleLocator``):
+- **SwiftPM target resources via ``ResourceBundleRef``**: Declare `resources: [.process("Resources")]` or `resources: [.copy("Assets")]` on the target in `Package.swift`, then pass `Bundle.module.resourceURL` into ``ResourceBundleRef`` (or locate a named bundle via ``BundleLocator``):
 
 ```swift
 #if canImport(FoundationEssentials)
@@ -33,27 +33,33 @@ struct HeroBanner: View {
 
 `Image(named:in:)` probes `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, and `.svg` automatically and selects `@2x` / `@3x` HiDPI variants when present.
 
-When packaging with `serena package` (`AppPackager`), SwiftPM `.bundle` and `.resources` directories are automatically copied into:
+`serena package` copies SwiftPM `.bundle` and `.resources` directories into these locations:
 
-- **macOS**: `<App>.app/Contents/Resources/*.bundle`
-- **Linux**: `<AppDir>/usr/share/*.resources` and alongside `usr/bin/`
-- **Windows**: `<App>-windows-<arch>/*.resources`
+| Format | Bundle location |
+| --- | --- |
+| macOS `.app` | `<App>.app/Contents/Resources/` |
+| Linux tarball or AppImage | `<AppDir>/usr/bin/`, beside the executable |
+| Linux `deb` or `rpm` | `usr/lib/<product>/` in the staging tree |
+| Linux `flatpak` | `lib/<product>/` in the staging tree |
+| Windows `portable-win` | Beside the executable in the portable directory |
 
-``ResourceBundleRef`` and ``BundleLocator`` resolve all three layouts transparently.
+For `deb` and `rpm`, pass the installed bundle's parent directory to
+`ResourceBundleRef.locate(named:in:)`. Debian packages install bundles in `/usr/lib/<product>/`.
+The RPM spec uses `%{_libdir}/<product>/`, which depends on the distribution.
 
-## Bundled, custom, and variable fonts
+## Bundled and installed fonts
 
-Unspecified font families resolve to embedded SIL OFL **Inter v4.1** and **JetBrains Mono v2.304** (``BundledFonts``). To load custom `.ttf`, `.otf`, `.ttc`, or `.otc` files or instantiate continuous variable-font axes (`wght`, `wdth`, `opsz`, `ital`, `slnt`), parse faces with ``SFNTParser``, ``FontVariationAxisTag``, and ``FontVariationCoord``:
+Unspecified families resolve to the bundled Inter and JetBrains Mono faces. To request an
+installed font, set a font resolution policy and use the family name:
 
 ```swift
-let face = try SFNTParser.parse(fontBytes)
-let condensedBold = try face.instantiated(coords: [
-  FontVariationCoord(tag: .weight, value: 700),
-  FontVariationCoord(tag: .width, value: 85),
-])
+Text("Editorial")
+  .font(.custom("Georgia", size: 24))
+  .environment(\.fontResolutionPolicy, .synchronous)
 ```
 
-For installed OS typefaces and international script/emoji fallback, ``SystemFontCatalog`` discovers system fonts lazily according to `@Environment(\.fontResolutionPolicy)` (``FontResolutionPolicy``: `.bundledOnly`, `.synchronous`, or `.asyncNonBlocking`). See <doc:TypographyAndSymbols> for the full font and OpenType pipeline.
+Installed faces vary by system. Use `.bundledOnly` for repeatable tests. See
+<doc:TypographyAndSymbols> for the system font policies and variable font support.
 
 ## SymbolPack, SerenaStarterSymbolPack, and AnimatedSymbolView
 
@@ -70,9 +76,9 @@ HStack(spacing: 12) {
 }
 ```
 
-## Zero-allocation localization with SerenaI18n
+## Localize strings with SerenaI18n
 
-`SerenaI18n` (opt-in library) provides pure-Swift CLDR localization, plural rules, number/date/relative-time formatting, and automatic RTL `layoutDirection` synchronization through `LocaleID`, `MessageCatalog`, and `I18nContext` (`@Environment(\.i18n)`):
+Add the `SerenaI18n` product and `import SerenaI18n` to use message catalogs, plural rules, and number, list, and relative-time formatting. Inject a locale and catalog at the root of your view tree:
 
 ```swift
 let catalog = MessageCatalog(
@@ -85,7 +91,7 @@ let catalog = MessageCatalog(
     ),
     .fr: MessageTable(
       plurals: [
-        "items.count": PluralMessage(one: "{count} element", other: "{count} elements")
+        "items.count": PluralMessage(one: "{count} élément", other: "{count} éléments")
       ]
     ),
   ]
@@ -97,7 +103,7 @@ RootView()
   .i18n(context)
 ```
 
-Inside descendant views, read `@Environment(\.i18n)` to look up compile-time `StaticString` keys (`MessageKey`) with zero runtime ICU dependencies. Applying `.i18n(context)` updates `@Environment(\.layoutDirection)` automatically whenever `context.isRightToLeft` is `true` (for example Arabic or Hebrew locales).
+Inside descendant views, read `@Environment(\.i18n)` to look up messages by key (`MessageKey`). Applying `.i18n(context)` updates `@Environment(\.layoutDirection)` automatically whenever `context.isRightToLeft` is `true` (for example Arabic or Hebrew locales).
 
 ## See also
 

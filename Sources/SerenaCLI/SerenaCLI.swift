@@ -26,10 +26,8 @@ struct SerenaRootCommand: AsyncParsableCommand {
 }
 
 extension SerenaRootCommand {
-  fileprivate static func configureLogging(global: SerenaGlobalOptions) throws -> Logger.Level? {
-    let level = try global.resolveLogLevel()
-    SerenaLogging.bootstrapStandardError(defaultLevel: level, labelPrefix: "serena")
-    return level
+  fileprivate static func configureLogging(global: SerenaGlobalOptions) {
+    SerenaLogging.bootstrapStandardError(defaultLevel: global.logLevel, labelPrefix: "serena")
   }
 }
 
@@ -55,7 +53,7 @@ struct PackageCommand: AsyncParsableCommand {
   }
 
   mutating func run() async throws {
-    _ = try SerenaRootCommand.configureLogging(global: global)
+    SerenaRootCommand.configureLogging(global: global)
     let packageOptions: PackageOptions
     do {
       packageOptions = try options.toPackageOptions()
@@ -145,7 +143,7 @@ struct InitCommand: AsyncParsableCommand {
   }
 
   mutating func run() async throws {
-    _ = try SerenaRootCommand.configureLogging(global: global)
+    SerenaRootCommand.configureLogging(global: global)
     let initOptions: InitOptions
     do {
       initOptions = try options.toInitOptions()
@@ -194,7 +192,7 @@ struct DevCommand: AsyncParsableCommand {
   }
 
   mutating func run() async throws {
-    _ = try SerenaRootCommand.configureLogging(global: global)
+    SerenaRootCommand.configureLogging(global: global)
     let devOptions: DevOptions
     do {
       devOptions = try options.toDevOptions()
@@ -255,7 +253,7 @@ struct MCPCommand: AsyncParsableCommand {
   }
 
   mutating func run() async throws {
-    _ = try SerenaRootCommand.configureLogging(global: global)
+    SerenaRootCommand.configureLogging(global: global)
     let mcpOptions: MCPOptions
     do {
       mcpOptions = try options.toMCPOptions()
@@ -285,7 +283,7 @@ struct VersionCommand: AsyncParsableCommand {
   var global: SerenaGlobalOptions
 
   mutating func run() async throws {
-    _ = try SerenaRootCommand.configureLogging(global: global)
+    SerenaRootCommand.configureLogging(global: global)
     print(SerenaCLIInfo.version)
   }
 }

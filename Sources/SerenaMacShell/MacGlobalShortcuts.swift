@@ -1,13 +1,13 @@
 #if os(macOS)
   private import AppKit
   private import Carbon
-  public import SerenaHostSPI
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift macOS Carbon `RegisterEventHotKey` + `NSEvent` `flagsChanged` global shortcut
   /// driver with ARC-safe off-main teardown and wake-outside-lock event delivery.
   @safe
-  public final class MacGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
+  package final class MacGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     private static let ringCapacity: Int = 256
     private static let signature: OSType = 0x5352_4E41  // 'SRNA'
 
@@ -159,8 +159,7 @@
       }
     }
 
-    @safe
-    private final class NativeRegistration: @unchecked Sendable {
+    private final class NativeRegistration: Sendable {
       @MainActor
       private var impl: RegistrationImpl?
 
@@ -197,13 +196,13 @@
     private let state = SharedState()
     private let registration = NativeRegistration()
 
-    public init() {}
+    package init() {}
 
     deinit {
       shutdown()
     }
 
-    public func activateModifierMonitoring() {
+    package func activateModifierMonitoring() {
       let alive = state.storage.withLock { !$0.isDestroyed }
       guard alive else { return }
       let reg = registration
@@ -213,7 +212,7 @@
       }
     }
 
-    public func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
+    package func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
       guard let keyCode = MacCarbonKeyMap.carbonKeyCode(for: shortcut.key) else { return false }
       let mods = MacCarbonKeyMap.carbonModifiers(for: shortcut.modifiers)
       let alive = state.storage.withLock { !$0.isDestroyed }
@@ -226,14 +225,14 @@
       } ?? false
     }
 
-    public func unregisterChord(id: UInt32) {
+    package func unregisterChord(id: UInt32) {
       let reg = registration
       MacShellThread0.performOnMainThread {
         reg.unregisterHotKey(id: id)
       }
     }
 
-    public func checkConflict(for shortcut: GlobalShortcut) -> String? {
+    package func checkConflict(for shortcut: GlobalShortcut) -> String? {
       guard let keyCode = MacCarbonKeyMap.carbonKeyCode(for: shortcut.key) else { return nil }
       let mods = MacCarbonKeyMap.carbonModifiers(for: shortcut.modifiers)
       var rawHotKeys: Unmanaged<CFArray>?
@@ -260,7 +259,7 @@
       return nil
     }
 
-    public func drainNativeEvents() -> [GlobalShortcutNativeEvent] {
+    package func drainNativeEvents() -> [GlobalShortcutNativeEvent] {
       state.storage.withLock { current in
         guard !current.events.isEmpty else { return [] }
         var drained: [GlobalShortcutNativeEvent] = []
@@ -269,14 +268,14 @@
       }
     }
 
-    public func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
+    package func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
       state.storage.withLock { current in
         guard !current.isDestroyed else { return }
         current.wake = wake
       }
     }
 
-    public func shutdown() {
+    package func shutdown() {
       let shouldTeardown = state.storage.withLock { current -> Bool in
         let wasAlive = !current.isDestroyed
         current.isDestroyed = true

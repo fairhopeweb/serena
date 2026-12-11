@@ -30,7 +30,7 @@ private struct OscillatingGeometryView: View {
         let nextWidth: Float = proxy.size.x < 150 ? 200 : 100
         return Box().frame(width: nextWidth, height: 40).id("osc-child")
       }
-      .alignSelf(.start)
+      .stackAlignment(horizontal: .leading)
       .id("osc-reader")
     }
   }

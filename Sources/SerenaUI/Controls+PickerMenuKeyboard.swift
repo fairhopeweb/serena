@@ -3,17 +3,58 @@ internal import SerenaCore
 internal import SerenaHost
 internal import SerenaRuntime
 
+/// Tracks only the timed query. Labels and views stay in the picker on the app actor.
+internal enum TypeaheadSelectionMachine: PureStateMachine {
+  enum State: Sendable, Equatable {
+    case idle
+    case typing(String, timestamp: Double)
+  }
+
+  enum Event: Sendable {
+    case type(String, timestamp: Double)
+    case cycled(String)
+    case reset
+  }
+
+  enum Effect: Sendable, Equatable {
+    case search(prefix: String, fallback: String?)
+  }
+
+  static func step(state: inout State, event: Event) -> Effects<Effect> {
+    switch event {
+    case .type(let text, let timestamp):
+      let now = timestamp.isFinite ? timestamp : 0
+      let lower = text.lowercased()
+      let prefix: String
+      if case .typing(let previous, let last) = state, now >= last, now - last <= 0.6 {
+        prefix = String((previous + lower).prefix(64))
+      } else {
+        prefix = String(lower.prefix(64))
+      }
+      state = .typing(prefix, timestamp: now)
+      return .one(.search(prefix: prefix, fallback: prefix.count > lower.count ? lower : nil))
+    case .cycled(let prefix):
+      if case .typing(_, let timestamp) = state {
+        state = .typing(prefix, timestamp: timestamp)
+      }
+    case .reset:
+      state = .idle
+    }
+    return .none
+  }
+}
+
 @AppActor
 @Observable
 internal final class PickerMenuInteractionState {
   var highlightedIndex: Int?
-  @ObservationIgnored var typeaheadBuffer: String = ""
-  @ObservationIgnored var lastTypeaheadTimestamp: Double = -.infinity
+  @ObservationIgnored var typeahead = StateMachineRunner<TypeaheadSelectionMachine>(
+    initialState: .idle
+  )
 
   func reset() {
     highlightedIndex = nil
-    typeaheadBuffer = ""
-    lastTypeaheadTimestamp = -.infinity
+    typeahead.send(.reset)
   }
 }
 
@@ -99,17 +140,8 @@ extension Picker {
     else {
       return false
     }
-    let now = key.timestamp.isFinite ? key.timestamp : 0.0
-    let withinWindow =
-      interaction.lastTypeaheadTimestamp.isFinite
-      && now >= interaction.lastTypeaheadTimestamp
-      && (now - interaction.lastTypeaheadTimestamp) <= 0.6
-    let lower = typed.lowercased()
-    let rawQuery = withinWindow ? (interaction.typeaheadBuffer + lower) : lower
-    let query = rawQuery.count > 64 ? String(rawQuery.prefix(64)) : rawQuery
-    interaction.typeaheadBuffer = query
-    interaction.lastTypeaheadTimestamp = now
-
+    let effects = interaction.typeahead.send(.type(typed, timestamp: key.timestamp))
+    guard case .one(.search(let query, let fallback)) = effects else { return false }
     let anchor =
       interaction.highlightedIndex
       ?? options.firstIndex { $0.value == selection.wrappedValue }
@@ -118,12 +150,12 @@ extension Picker {
       interaction.highlightedIndex = match
       return true
     }
-    if query.count > lower.count,
+    if let fallback,
       let cycleMatch = Self.findTypeaheadMatch(
-        prefix: lower, startingAt: (anchor + 1) % options.count, in: options
+        prefix: fallback, startingAt: (anchor + 1) % options.count, in: options
       )
     {
-      interaction.typeaheadBuffer = lower
+      interaction.typeahead.send(.cycled(fallback))
       interaction.highlightedIndex = cycleMatch
       return true
     }

@@ -1,5 +1,4 @@
 private import SerenaCore
-private import SerenaInspector
 private import SerenaTesting
 private import Synchronization
 
@@ -10,13 +9,13 @@ private import Synchronization
 #endif
 
 /// Tail snapshot of `<packagePath>/.serena/dev.log`.
-public struct DevLogTail: Sendable, Equatable {
-  public let logPath: String
-  public let exists: Bool
-  public let lines: [String]
-  public let truncated: Bool
+package struct DevLogTail: Sendable, Equatable {
+  package let logPath: String
+  package let exists: Bool
+  package let lines: [String]
+  package let truncated: Bool
 
-  public init(logPath: String, exists: Bool, lines: [String], truncated: Bool) {
+  package init(logPath: String, exists: Bool, lines: [String], truncated: Bool) {
     self.logPath = logPath
     self.exists = exists
     self.lines = lines
@@ -26,11 +25,11 @@ public struct DevLogTail: Sendable, Equatable {
 
 extension DevRunner {
   /// Maximum retained byte size for `<packagePath>/.serena/dev.log` before tail rotation.
-  public static let maxDevLogBytes: Int = 1_048_576
+  package static let maxDevLogBytes: Int = 1_048_576
   private static let devLogLock = Mutex<Void>(())
 
   /// Returns `<packagePath>/.serena/dev.log`.
-  public static func devLogFilePath(forPackagePath packagePath: String) -> String {
+  package static func devLogFilePath(forPackagePath packagePath: String) -> String {
     PackageFileSystem.joinPath(
       Self.serenaStateDirectory(forPackagePath: packagePath),
       "dev.log"
@@ -39,7 +38,7 @@ extension DevRunner {
 
   /// Appends a timestamped structured log line into `<packagePath>/.serena/dev.log` with
   /// bounded size rotation (`maxDevLogBytes`).
-  public static func appendDevLogLine(
+  package static func appendDevLogLine(
     _ message: String,
     source: String = "dev",
     inPackagePath packagePath: String
@@ -51,7 +50,7 @@ extension DevRunner {
 
   /// Appends raw UTF-8 bytes into `<packagePath>/.serena/dev.log` using bounded tail reads so
   /// oversized external files or FIFOs never cause OOM or blocking hangs.
-  public static func appendDevLogBytes(_ bytes: [UInt8], inPackagePath packagePath: String) {
+  package static func appendDevLogBytes(_ bytes: [UInt8], inPackagePath packagePath: String) {
     guard !bytes.isEmpty else { return }
     Self.devLogLock.withLock { _ in
       let stateDir = Self.serenaStateDirectory(forPackagePath: packagePath)
@@ -60,7 +59,7 @@ extension DevRunner {
       var combined: [UInt8]
       var wasTruncated = false
       do {
-        let existing = try BoundedFileReader.readTail(
+        let existing = try BoundedFileIO.readTail(
           at: logPath, maxBytes: Self.maxDevLogBytes, noFollow: true
         )
         combined = existing.bytes
@@ -93,14 +92,14 @@ extension DevRunner {
 
   /// Reads the trailing `maxLines` (clamped `1...2000`) from `logPath` via a non-blocking
   /// `lseek`-bounded regular-file read, never hanging on FIFOs or loading oversized logs into RAM.
-  public static func readDevLogTail(
+  package static func readDevLogTail(
     at logPath: String,
     maxLines: Int = 100
   ) -> DevLogTail {
     let clampedLines = min(max(maxLines, 1), 2_000)
     let tail: (bytes: [UInt8], fileSize: Int64, truncated: Bool)
     do {
-      tail = try BoundedFileReader.readTail(
+      tail = try BoundedFileIO.readTail(
         at: logPath, maxBytes: Self.maxDevLogBytes, noFollow: true
       )
     } catch {
@@ -112,10 +111,8 @@ extension DevRunner {
     {
       slice = slice[slice.index(after: firstNewline)...]
     }
-    let decoded = String(decoding: slice, as: UTF8.self)
-    var allLines = decoded.split(separator: "\n", omittingEmptySubsequences: false).map {
-      line -> String in
-      line.hasSuffix("\r") ? String(line.dropLast()) : String(line)
+    var allLines = slice.split(separator: 0x0A, omittingEmptySubsequences: false).map { line in
+      String(decoding: line.last == 0x0D ? line.dropLast() : line, as: UTF8.self)
     }
     if allLines.last == "" {
       allLines.removeLast()
@@ -127,7 +124,7 @@ extension DevRunner {
   }
 
   /// Reads the trailing `maxLines` from `<packagePath>/.serena/dev.log`.
-  public static func readDevLogTail(
+  package static func readDevLogTail(
     inPackagePath packagePath: String,
     maxLines: Int = 100
   ) -> DevLogTail {
@@ -179,34 +176,5 @@ extension DevRunner {
       throw .binaryNotFound(path: binaryPath)
     }
     return binaryPath
-  }
-
-  internal static func buildInitialProduct(
-    options: DevOptions,
-    productName: String
-  ) async throws(PackageError) -> String {
-    do {
-      let binaryPath = try await Self.buildDebugProduct(
-        packagePath: options.packagePath,
-        productName: productName,
-        traits: options.traits,
-        disableDefaultTraits: options.disableDefaultTraits
-      )
-      Self.updateSessionState(
-        inPackagePath: options.packagePath, status: "running", lastBuildStatus: "succeeded"
-      )
-      Self.appendDevLogLine(
-        "Build succeeded: \(binaryPath)", source: "build", inPackagePath: options.packagePath
-      )
-      return binaryPath
-    } catch {
-      Self.updateSessionState(
-        inPackagePath: options.packagePath, status: "build_failed", lastBuildStatus: "failed"
-      )
-      Self.appendDevLogLine(
-        "Build failed: \(error)", source: "build", inPackagePath: options.packagePath
-      )
-      throw error
-    }
   }
 }

@@ -150,7 +150,7 @@ package struct DesktopLaunchOptions: Sendable {
   package var maxDurationSeconds: Double?
   package var trayDriverFactory: (@Sendable () -> any SystemTrayDriver)?
   package var shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)?
-  package var displayLinkPacer: DisplayLinkPacer?
+  package var displayLinkPacerFactory: (@Sendable (NativeSurfaceHandle?) -> DisplayLinkPacer)?
   package var onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)?
   package var appMetadata: AppMetadata?
   package var appStorageProvider: (any AppStorageProvider)?
@@ -164,7 +164,7 @@ package struct DesktopLaunchOptions: Sendable {
     maxDurationSeconds: Double? = nil,
     trayDriverFactory: (@Sendable () -> any SystemTrayDriver)? = nil,
     shortcutDriverFactory: (@Sendable () -> any GlobalShortcutDriver)? = nil,
-    displayLinkPacer: DisplayLinkPacer? = nil,
+    displayLinkPacerFactory: (@Sendable (NativeSurfaceHandle?) -> DisplayLinkPacer)? = nil,
     onShortcutCenterReady: (@Sendable (GlobalShortcutCenter) -> Void)? = nil,
     appMetadata: AppMetadata? = nil,
     appStorageProvider: (any AppStorageProvider)? = nil
@@ -177,7 +177,7 @@ package struct DesktopLaunchOptions: Sendable {
     self.maxDurationSeconds = maxDurationSeconds
     self.trayDriverFactory = trayDriverFactory
     self.shortcutDriverFactory = shortcutDriverFactory
-    self.displayLinkPacer = displayLinkPacer
+    self.displayLinkPacerFactory = displayLinkPacerFactory
     self.onShortcutCenterReady = onShortcutCenterReady
     self.appMetadata = appMetadata
     self.appStorageProvider = appStorageProvider

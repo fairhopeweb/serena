@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 
@@ -77,7 +77,7 @@ public struct Tab<Value: Hashable & Sendable, Content: View, Label: View>:
   public let labelView: Label
   public var badgeText: String?
   internal let inferredTitle: String?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     _ title: String,
@@ -92,24 +92,6 @@ public struct Tab<Value: Hashable & Sendable, Content: View, Label: View>:
       explicitValue: value,
       content: content(),
       labelView: SerenaUI.Label(title, systemImage: systemImage),
-      inferredTitle: title,
-      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
-    )
-  }
-
-  public init(
-    _ title: String,
-    icon: BuiltInIcon,
-    value: Value,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    @ViewBuilder content: () -> Content
-  ) where Label == SerenaUI.Label<Text, Image> {
-    self.init(
-      explicitValue: value,
-      content: content(),
-      labelView: SerenaUI.Label(title, icon: icon),
       inferredTitle: title,
       provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
@@ -162,23 +144,6 @@ public struct Tab<Value: Hashable & Sendable, Content: View, Label: View>:
       explicitValue: nil,
       content: content(),
       labelView: SerenaUI.Label(title, systemImage: systemImage),
-      inferredTitle: title,
-      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
-    )
-  }
-
-  public init(
-    _ title: String,
-    icon: BuiltInIcon,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    @ViewBuilder content: () -> Content
-  ) where Value == Int, Label == SerenaUI.Label<Text, Image> {
-    self.init(
-      explicitValue: nil,
-      content: content(),
-      labelView: SerenaUI.Label(title, icon: icon),
       inferredTitle: title,
       provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
@@ -286,7 +251,7 @@ public struct TabView<SelectionValue: Hashable & Sendable, Content: View>:
 {
   public let selection: Binding<SelectionValue>?
   public let content: Content
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     selection: Binding<SelectionValue>?,
@@ -374,7 +339,7 @@ public struct TabView<SelectionValue: Hashable & Sendable, Content: View>:
       }
     }
     let pagePath = nodePath.child(tag: 0x46, value: 1).child(id: activeTab.index)
-    let pageView = Box { activeTab.contentView }.alignSelf(.stretch).flexGrow(1).flexShrink(1)
+    let pageView = Box { activeTab.contentView }.fillCrossAxis().flexGrow(1).flexShrink(1)
     let pageNodes = session.withContainerDepth { s in
       s.withParentStackAxis(.vertical) { inner in
         inner.lowerView(pageView, path: pagePath, overlayPatch: nil)

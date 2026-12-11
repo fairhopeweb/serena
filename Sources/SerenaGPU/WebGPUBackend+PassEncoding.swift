@@ -1,36 +1,36 @@
 internal import SerenaCore
 package import SerenaRef
-public import SerenaRender
+package import SerenaRender
 
 extension SerenaGPUBackend {
   /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`)
   /// on the underlying hardware renderer during macOS live resize.
-  public func setPresentsWithTransaction(_ enabled: Bool) {
+  package func setPresentsWithTransaction(_ enabled: Bool) {
     presentsWithTransaction = enabled
-    hardwareRenderer?.setPresentsWithTransaction(enabled)
+    hardwareRenderer?.controls.setPresentsWithTransaction(enabled)
   }
 
   /// Toggles transaction-synchronized presentation on both the renderer and an attached surface.
-  public func setPresentsWithTransaction(
+  package func setPresentsWithTransaction(
     _ enabled: Bool,
     on surface: borrowing GPUSurfaceTarget
   ) {
     presentsWithTransaction = enabled
-    hardwareRenderer?.setPresentsWithTransaction(enabled, on: surface.handle)
+    hardwareRenderer?.controls.setPresentsWithTransaction(enabled, on: surface.handle)
   }
 
   /// Number of currently registered RGBA8 image atlas pages.
-  public var imageCount: Int { referenceBackend.imageCount }
+  package var imageCount: Int { referenceBackend.imageCount }
 
   /// Replaces the RGBA8 image atlas page at `index` in-place (overwriting the GPU texture without
   /// reallocating when dimensions match) and invalidates retained partial-damage state.
-  public func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
+  package func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
     guard index >= 0 && index < referenceBackend.imageCount else {
       return
     }
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
       do {
         try renderer.replaceImage(at: index, image)
       } catch {
@@ -42,29 +42,31 @@ extension SerenaGPUBackend {
 
   /// Truncates registered RGBA8 image atlas pages to at most `count` pages and invalidates retained
   /// partial-damage state when pages are removed.
-  public func truncateImages(to count: Int) {
+  package func truncateImages(to count: Int) {
     let clamped = max(count, 0)
     guard clamped < referenceBackend.imageCount else {
       return
     }
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    hardwareRenderer?.truncateImages(to: clamped)
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
+      renderer.truncateImages(to: clamped)
+    }
     referenceBackend.truncateImages(to: clamped)
   }
 
   /// Number of currently registered R8 glyph atlas pages.
-  public var glyphPageCount: Int { referenceBackend.glyphPageCount }
+  package var glyphPageCount: Int { referenceBackend.glyphPageCount }
 
   /// Replaces the R8 glyph atlas page at `index` in-place (overwriting the GPU texture without
   /// reallocating when dimensions match) and invalidates retained partial-damage state.
-  public func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
+  package func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
     guard index >= 0 && index < referenceBackend.glyphPageCount else {
       return
     }
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
       do {
         try renderer.replaceGlyphPage(at: index, page)
       } catch {
@@ -76,14 +78,16 @@ extension SerenaGPUBackend {
 
   /// Truncates registered R8 glyph atlas pages to at most `count` pages and invalidates retained
   /// partial-damage state when pages are removed.
-  public func truncateGlyphPages(to count: Int) {
+  package func truncateGlyphPages(to count: Int) {
     let clamped = max(count, 0)
     guard clamped < referenceBackend.glyphPageCount else {
       return
     }
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    hardwareRenderer?.truncateGlyphPages(to: clamped)
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
+      renderer.truncateGlyphPages(to: clamped)
+    }
     referenceBackend.truncateGlyphPages(to: clamped)
   }
 
@@ -109,35 +113,40 @@ extension SerenaGPUBackend {
   }
 
   /// Renders and presents one frame directly onto `surface` without CPU readback.
-  public func present(
+  package func present(
     to surface: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    try presentToSurface(
-      surface.handle,
-      globals: globals,
-      instances: instances,
-      effectPayloads: effectPayloads
-    )
-  }
-
-  internal func presentToSurface(
-    _ handle: any GPUSurfaceHandle,
-    globals: GlobalsUniform,
-    instances: Span<GPUInstance>,
-    effectPayloads: [GPUEffectPayload] = []
-  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     lastSubmitTimings = .zero
-    guard let renderer = hardwareRenderer else {
+    switch hardwareRenderer {
+    case .webGPU(let renderer):
+      return try presentToSurface(
+        surface.handle, renderer: renderer, globals: globals, instances: instances,
+        effectPayloads: effectPayloads)
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case .metal(let renderer):
+        return try presentToSurface(
+          surface.handle, renderer: renderer, globals: globals, instances: instances,
+          effectPayloads: effectPayloads)
+    #endif
+    case nil:
       throw .hardwareUnavailable("Real GPU device is required for surface presentation")
     }
+  }
+
+  private func presentToSurface(
+    _ handle: any GPUSurfaceHandle,
+    renderer: some GPUHardwareRenderer,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
     guard renderer.acceptsSurface(handle) else {
       throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
     }
-    guard handle.isConfigured && handle.width > 0 && handle.height > 0 else {
-      handle.needsFreshPresent = true
+    guard handle.isConfigured else {
       damagePlanner.invalidate()
       renderer.invalidateRetainedState()
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
@@ -145,10 +154,10 @@ extension SerenaGPUBackend {
     }
     var surfaceGlobals = globals
     surfaceGlobals.viewport = SIMD2(Float(handle.width), Float(handle.height))
-    if handle.needsFreshPresent { damagePlanner.invalidate() }
+    if handle.lifecycle.needsFreshPresent { damagePlanner.invalidate() }
     let (_, _, zeroArea, skipped, plan) = try prepareFrame(
-      globals: surfaceGlobals, instances: instances)
-    if zeroArea || (skipped && !handle.needsFreshPresent) {
+      renderer, globals: surfaceGlobals, instances: instances)
+    if zeroArea || (skipped && !handle.lifecycle.needsFreshPresent) {
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: skipped && !zeroArea)
       return .presented
     }
@@ -161,43 +170,26 @@ extension SerenaGPUBackend {
         layerPlan: plan.layerPlan,
         retainedLayerIDs: retainedLayerTargetIDs,
         keptDraw: plan.keptDraw,
-        variant: variantState.activeVariant,
+        variant: shaderVariantState.activeVariant,
         pinnedEnabled: pinnedPipelinesEnabled,
         effectPayloads: effectPayloads
       )
-      applySurfacePresentStatus(status, handle: handle, renderer: renderer)
+      lastSubmitTimings = renderer.lastSubmitTimings
+      if status == .skippedOccluded || status == .needsReconfigure {
+        damagePlanner.invalidate()
+      }
       return status
     } catch {
-      handle.needsFreshPresent = true
       damagePlanner.invalidate()
-      renderer.invalidateRetainedState()
       throw error
-    }
-  }
-
-  private func applySurfacePresentStatus(
-    _ status: SurfaceFrameStatus,
-    handle: any GPUSurfaceHandle,
-    renderer: any GPUHardwareRenderer
-  ) {
-    switch status {
-    case .presented:
-      handle.needsFreshPresent = false
-      lastSubmitTimings = renderer.lastSubmitTimings
-    case .suboptimalPresented:
-      handle.needsFreshPresent = true
-      lastSubmitTimings = renderer.lastSubmitTimings
-    case .skippedOccluded, .needsReconfigure:
-      handle.needsFreshPresent = true
-      lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
-      damagePlanner.invalidate()
-      renderer.invalidateRetainedState()
     }
   }
 }
 
 extension SerenaGPUBackend {
-  internal func stepShaderVariantIfNeeded(instances: Span<GPUInstance>) {
+  internal func stepShaderVariantIfNeeded(
+    _ renderer: (some GPUHardwareRenderer)?, instances: Span<GPUInstance>
+  ) {
     var wantsOutlines = false
     var wantsLCD = false
     for idx in 0..<instances.count {
@@ -212,54 +204,41 @@ extension SerenaGPUBackend {
       }
     }
     if wantsLCD {
-      driveVariantMachine(event: .lcdRequested)
+      driveVariantMachine(renderer, event: .lcdRequested)
     } else if wantsOutlines {
-      driveVariantMachine(event: .outlinesRequested)
+      driveVariantMachine(renderer, event: .outlinesRequested)
     }
   }
 
-  private func driveVariantMachine(event: ShaderVariantMachine.Event) {
-    var queue: [ShaderVariantMachine.Event] = [event]
-    while !queue.isEmpty {
-      let nextEvent = queue.removeFirst()
-      let effects = ShaderVariantMachine.step(
-        state: &variantState, sequence: &variantSequence, event: nextEvent
-      )
-      effects.forEachEffect { effect in
-        switch effect {
-        case .compileWindfoil(let attempt):
-          if let renderer = hardwareRenderer {
-            do {
-              try renderer.compileVariant(.windfoil)
-              queue.append(.windfoilBuilt(attempt: attempt, source: .compiledWGSL))
-            } catch {
-              queue.append(.windfoilFailed(attempt: attempt, reason: "\(error)"))
-            }
-          } else {
-            let wgsl = ShaderComposer.windfoilWGSL()
-            queue.append(
-              wgsl.isEmpty
-                ? .windfoilFailed(attempt: attempt, reason: "empty windfoil WGSL")
-                : .windfoilBuilt(attempt: attempt, source: .compiledWGSL)
-            )
+  private func driveVariantMachine(
+    _ renderer: (some GPUHardwareRenderer)?, event: ShaderVariantMachine.Event
+  ) {
+    variants.drain(event) { effect in
+      switch effect {
+      case .compileWindfoil(let attempt):
+        do {
+          if let renderer {
+            try renderer.compileVariant(.windfoil)
+          } else if ShaderComposer.windfoilWGSL().isEmpty {
+            return .windfoilFailed(attempt: attempt, reason: "empty windfoil WGSL")
           }
-        case .compileLCD(let attempt):
-          if !adapterInfo.supportsDualSourceBlending {
-            queue.append(.lcdFailed(attempt: attempt, reason: "dual-source blending unsupported"))
-          } else if let renderer = hardwareRenderer {
-            do {
-              try renderer.compileVariant(.lcdDualSource)
-              queue.append(.lcdBuilt(attempt: attempt))
-            } catch {
-              queue.append(.lcdFailed(attempt: attempt, reason: "\(error)"))
-            }
-          } else {
-            queue.append(.lcdBuilt(attempt: attempt))
-          }
-        case .adoptWindfoil, .adoptLCD, .fallbackToClassic,
-          .fallbackToGrayscaleWindfoil, .resetPipelines:
-          break
+          return .windfoilBuilt(attempt: attempt, source: .compiledWGSL)
+        } catch {
+          return .windfoilFailed(attempt: attempt, reason: "\(error)")
         }
+      case .compileLCD(let attempt):
+        guard adapterInfo.supportsDualSourceBlending else {
+          return .lcdFailed(attempt: attempt, reason: "dual-source blending unsupported")
+        }
+        do {
+          try renderer?.compileVariant(.lcdDualSource)
+          return .lcdBuilt(attempt: attempt)
+        } catch {
+          return .lcdFailed(attempt: attempt, reason: "\(error)")
+        }
+      case .adoptWindfoil, .adoptLCD, .fallbackToClassic,
+        .fallbackToGrayscaleWindfoil, .resetPipelines:
+        return nil
       }
     }
   }

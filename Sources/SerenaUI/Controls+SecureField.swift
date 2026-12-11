@@ -1,5 +1,5 @@
 internal import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaEdit
 internal import SerenaHost
 private import SerenaLayout
@@ -16,9 +16,9 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
     case binding(Binding<String>)
   }
 
-  public let label: String?
-  public let placeholder: String
-  public let provenance: SourceProvenance
+  internal let label: String?
+  internal let placeholder: String
+  internal let provenance: SourceProvenance
   private let backing: Backing
 
   public init(

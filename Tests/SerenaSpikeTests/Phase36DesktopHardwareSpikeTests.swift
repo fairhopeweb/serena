@@ -1,13 +1,21 @@
-import Serena
-import Synchronization
+import SerenaHost
+import SerenaHostSPI
+import SerenaUI
 import Testing
+
+#if os(macOS) && SerenaMetal
+  import SerenaCore
+  import SerenaGPU
+  import SerenaLayout
+  import SerenaMacShell
+  import SerenaMacWindow
+  import SerenaRender
+#endif
 
 @Suite("Phase 36 Desktop Overlay, Hotkey, Tray, & 120 Hz DisplayLink Hardware Spike")
 struct Phase36DesktopHardwareSpikeTests {
-  @Test(
-    "Umbrella Serena exports OverlayPanel, MenuBarExtra, GlobalShortcutCenter, Tray, & DisplayLink"
-  )
-  func umbrellaExportsPhase36APIs() async {
+  @Test("Desktop panels, menu bar extras, shortcuts, trays, and display pacing work together")
+  func desktopServicesAndDaemonScenes() async {
     let spec = OverlaySpec.floatingHUD
     #expect(spec.behindWindowMaterial == .hudWindow)
     #expect(spec.windowLevel == .overlay)

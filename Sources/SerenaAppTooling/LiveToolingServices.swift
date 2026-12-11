@@ -1,6 +1,6 @@
 internal import Logging
-private import SerenaCore
 internal import SerenaDesktop
+private import SerenaFileWatching
 internal import SerenaInspector
 private import SerenaRuntime
 private import SerenaTesting
@@ -20,74 +20,58 @@ package enum ToolingLifecycleSignals {
   }
 }
 
-/// Background `ServiceLifecycle.Service` polling `TokenPatchLoader` (< 50 ms) while a live
-/// inspector server runs, shutting down cleanly on cancellation and deduplicating parse errors.
+/// Reloads hot tokens on coalesced file events and suppresses repeat attempts for a bad edit.
 internal final class HotTokenWatcherService: Service, Sendable {
   private let tokenPath: String
-  private let pollInterval: Duration
   private let configuredLogger: Logger?
   private let applyOnce: @Sendable () async throws -> Void
 
   init(
     tokenPath: String,
-    pollInterval: Duration = .milliseconds(25),
     logger: Logger? = nil,
     applyOnce: @escaping @Sendable () async throws -> Void
   ) {
     self.tokenPath = tokenPath
-    self.pollInterval = pollInterval
     self.configuredLogger = logger
     self.applyOnce = applyOnce
   }
 
   func run() async throws {
-    let path = tokenPath
-    let interval = pollInterval
-    let step = applyOnce
-    let metadata: Logger.Metadata = ["token_path": "\(path)"]
-
-    let body: @Sendable (Logger) async throws -> Void = { serviceLogger in
-      try await cancelWhenGracefulShutdown {
-        var lastAttemptedStat = await Self.asyncFileStat(at: path)
-        while !Task.isCancelled {
-          let currentStat = await Self.asyncFileStat(at: path)
-          if let currentStat, currentStat != lastAttemptedStat {
-            lastAttemptedStat = currentStat
-            do {
-              try await step()
-            } catch is CancellationError {
-              break
-            } catch {
-              serviceLogger.warning("Hot token reload failed", error: error)
-            }
+    var logger = configuredLogger ?? Logger.current
+    logger[metadataKey: "serena.component"] = "hot-tokens"
+    logger[metadataKey: "token_path"] = .string(tokenPath)
+    await withLogger(logger) { scoped in
+      await cancelWhenGracefulShutdown { [self] in
+        let watcher = NativeFileWatcher(roots: [tokenPath])
+        defer { watcher.stop() }
+        await withTaskCancellationHandler {
+          // Reconcile once after registration to cover edits since the launch-time load.
+          var lastAttempted = POSIXFileIO.fileStat(at: tokenPath)
+          guard await reload(logger: scoped) else { return }
+          for await _ in watcher.events {
+            guard !Task.isCancelled else { return }
+            let current = POSIXFileIO.fileStat(at: tokenPath)
+            guard current != lastAttempted else { continue }
+            lastAttempted = current
+            if current != nil, !(await reload(logger: scoped)) { return }
           }
-          do {
-            try await Task.sleep(for: interval)
-          } catch is CancellationError {
-            break
-          }
+        } onCancel: {
+          watcher.requestStop()
         }
-      }
-    }
-
-    if var explicit = configuredLogger {
-      explicit[metadataKey: "serena.component"] = "hot-tokens"
-      for (key, value) in metadata {
-        explicit[metadataKey: key] = value
-      }
-      try await withLogger(explicit) { scoped in
-        try await body(scoped)
-      }
-    } else {
-      try await SerenaLogging.withComponent("hot-tokens", metadata: metadata) { scoped in
-        try await body(scoped)
       }
     }
   }
 
-  @concurrent
-  private static func asyncFileStat(at path: String) async -> POSIXFileStat? {
-    POSIXFileIO.fileStat(at: path)
+  private func reload(logger: Logger) async -> Bool {
+    guard !Task.isCancelled else { return false }
+    do {
+      try await applyOnce()
+    } catch is CancellationError {
+      return false
+    } catch {
+      logger.warning("Hot token reload failed", error: error)
+    }
+    return true
   }
 }
 
@@ -157,7 +141,8 @@ internal final class LiveToolingServicesBox: Sendable {
     guard !services.isEmpty else { return }
     let signals = hasInspectorCallback ? [] : ToolingLifecycleSignals.gracefulShutdown
     let group = ServiceGroup(services: services, gracefulShutdownSignals: signals)
-    let groupTask = Task.detached(priority: .utility) {
+    // The group spans the start and shutdown hooks; shutdown awaits this owned task.
+    let groupTask = Task(priority: .utility) {
       do {
         try await group.run()
       } catch {

@@ -5,8 +5,9 @@ import SerenaHost
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime
-import SerenaUI
 import Testing
+
+@testable import SerenaUI
 
 @AppActor
 @Observable

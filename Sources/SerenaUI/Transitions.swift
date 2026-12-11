@@ -1,6 +1,6 @@
 internal import SerenaCore
 internal import SerenaLayout
-public import SerenaMotion
+package import SerenaMotion
 internal import SerenaRuntime
 
 // MARK: - AnyTransition & ContentTransition
@@ -180,7 +180,7 @@ public struct AnyTransition: Sendable, Equatable {
   }
 
   /// Underlying `SerenaMotion.Transition` carrying both `enter` and `exit` endpoints.
-  public var motionTransition: Transition {
+  package var motionTransition: Transition {
     Transition(
       enter: insertion.toMotionEndpoint(reducedMotion: false),
       exit: removal.toMotionEndpoint(reducedMotion: false)
@@ -190,14 +190,9 @@ public struct AnyTransition: Sendable, Equatable {
 
 /// View wrapper applying `AnyTransition` onto its lowered node descriptors, always emitting both
 /// `enter` and `exit` endpoints on the very first commit.
-public struct TransitionView<Content: View>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let transition: AnyTransition
-
-  public init(content: Content, transition: AnyTransition) {
-    self.content = content
-    self.transition = transition
-  }
+internal struct TransitionView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let transition: AnyTransition
 
   @AppActor
   internal func lower(
@@ -238,7 +233,7 @@ extension EnvironmentValues {
 
 extension View {
   /// Associates a composable `AnyTransition` with insertion and removal of this view.
-  public func transition(_ transition: AnyTransition) -> TransitionView<Self> {
+  public func transition(_ transition: AnyTransition) -> some View {
     TransitionView(content: self, transition: transition)
   }
 

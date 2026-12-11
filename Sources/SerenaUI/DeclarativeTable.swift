@@ -105,7 +105,7 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .clipToBounds(true)
-    .role(.table)
+    .accessibilityRole(.table)
     .accessibilityLabel("Table")
   }
 
@@ -145,10 +145,10 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
       }
     }
     .frame(height: headerHeight)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
     .background(theme.palette.surfaceSubtle)
-    .role(.row)
+    .accessibilityRole(.row)
     .id("table.header")
   }
 
@@ -168,17 +168,16 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
       } else {
         ""
       }
-    let justify = Self.justify(for: column.alignment)
     let isSortable = column.comparator != nil
 
-    var cell = HStack(alignment: .center, spacing: theme.spacing.xs, justify: justify) {
+    var cell = HStack(spacing: theme.spacing.xs, contentAlignment: column.alignment) {
       Text("\(column.title)\(indicator)")
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
         .foregroundStyle(matchedSort != nil ? theme.palette.accent : theme.palette.foregroundMuted)
     }
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
-    .role(isSortable ? .button : .cell)
+    .accessibilityRole(isSortable ? .button : .cell)
     .accessibilityLabel(column.title)
     .id("table.col.\(index)")
 
@@ -213,7 +212,7 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
         List(slice, controller: controller, selection: multi, estimatedRowHeight: rowH) { row in
           Self.dataRow(row: row, columns: columns, height: rowHeight, theme: theme)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .flexShrink(1)
         .id("table.list")
@@ -224,7 +223,7 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
         List(slice, controller: controller, selection: single, estimatedRowHeight: rowH) { row in
           Self.dataRow(row: row, columns: columns, height: rowHeight, theme: theme)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .flexShrink(1)
         .id("table.list")
@@ -234,7 +233,7 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
       List(slice, controller: controller, selection: nil, estimatedRowHeight: rowH) { row in
         Self.dataRow(row: row, columns: columns, height: rowHeight, theme: theme)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .flexGrow(1)
       .flexShrink(1)
       .id("table.list")
@@ -251,19 +250,18 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
     HStack(alignment: .center, spacing: 0) {
       ForEach(Array(columns.enumerated()), id: \.offset) { pair in
         let col = pair.element
-        let justify = Self.justify(for: col.alignment)
-        let cell = HStack(alignment: .center, spacing: 0, justify: justify) {
+        let cell = HStack(spacing: 0, contentAlignment: col.alignment) {
           col.makeCell(row)
         }
         .padding(horizontal: theme.spacing.sm, vertical: 4)
-        .role(.cell)
+        .accessibilityRole(.cell)
         Self.applyColumnSizing(col, to: cell)
           .clipToBounds(true)
       }
     }
     .frame(minHeight: height)
-    .alignSelf(.stretch)
-    .role(.row)
+    .fillCrossAxis()
+    .accessibilityRole(.row)
     .id("table.row.\(row.id)")
   }
 
@@ -284,13 +282,5 @@ public struct Table<RowValue: Identifiable>: View, DirectStateBindable {
       styled = styled.frame(minWidth: column.minWidth, maxWidth: column.maxWidth)
     }
     return styled
-  }
-
-  private static func justify(for alignment: HorizontalAlignment) -> JustifyContent {
-    switch alignment {
-    case .leading: return .start
-    case .center: return .center
-    case .trailing: return .end
-    }
   }
 }

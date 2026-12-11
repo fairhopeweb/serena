@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 internal import SerenaText
@@ -7,19 +7,19 @@ public import SerenaUI
 /// Line-numbered `JetBrains Mono` syntax-highlighted code viewer with optional virtualized `List`
 /// backing.
 public struct CodeView: View {
-  public let lines: [String]
-  public let language: CodeLanguage
-  public let startingLineNumber: Int
-  public let highlightedLines: Set<Int>
-  public let showLineNumbers: Bool
-  public let fontSize: Float
-  public let lineHeight: Float
-  public let scrollOffset: Double
-  public let viewportHeight: Float?
-  public let keyPrefix: String?
-  public let onScroll: (@AppActor (Float) -> Void)?
-  public let onSelectLine: (@AppActor (Int) -> Void)?
-  public let provenance: SourceProvenance
+  package let lines: [String]
+  package let language: CodeLanguage
+  package let startingLineNumber: Int
+  package let highlightedLines: Set<Int>
+  package let showLineNumbers: Bool
+  package let fontSize: Float
+  package let lineHeight: Float
+  package let scrollOffset: Double
+  package let viewportHeight: Float?
+  package let keyPrefix: String?
+  package let onScroll: (@AppActor (Float) -> Void)?
+  package let onSelectLine: (@AppActor (Int) -> Void)?
+  package let provenance: SourceProvenance
   @Environment(\.theme) private var theme
 
   public init(
@@ -91,7 +91,7 @@ public struct CodeView: View {
   }
 
   /// Splits `source` on UTF-8 line endings (`\r\n`, `\n`, and standalone `\r`).
-  public static func splitSourceLines(_ source: String) -> [String] {
+  package static func splitSourceLines(_ source: String) -> [String] {
     guard !source.isEmpty else { return [] }
     var lines: [String] = []
     let bytes = Array(source.utf8)

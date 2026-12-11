@@ -38,7 +38,7 @@ internal struct SearchFieldChromeView: View {
     let provider = tokenProvider
     let hasClearableContent = !current.isEmpty || !chips.isEmpty
     let row = HStack(alignment: .center, spacing: 6) {
-      Image(icon: .search, size: 14)
+      Image(systemName: "search", size: 14)
         .foregroundStyle(theme.palette.foregroundMuted)
         .flexShrink(0)
       ForEach(Array(chips.enumerated()), id: \.element.id) { pair in
@@ -63,7 +63,7 @@ internal struct SearchFieldChromeView: View {
         .id(fieldID)
       if hasClearableContent {
         HStack(alignment: .center, spacing: 0) {
-          Image(icon: .close, size: 12)
+          Image(systemName: "x", size: 12)
             .foregroundStyle(theme.palette.foregroundMuted)
         }
         .padding(4)
@@ -90,7 +90,7 @@ internal struct SearchFieldChromeView: View {
         chips.isEmpty ? 190 : min(190 + Float(chips.count) * 76, 360)
       row.frame(width: .points(compactWidth), minHeight: .points(30)).flexShrink(0)
     } else {
-      row.frame(minHeight: 32).alignSelf(.stretch)
+      row.frame(minHeight: 32).fillCrossAxis()
     }
   }
 
@@ -101,7 +101,7 @@ internal struct SearchFieldChromeView: View {
         .font(theme.typography.caption)
         .foregroundStyle(theme.palette.accent)
       HStack(alignment: .center, spacing: 0) {
-        Image(icon: .close, size: 10)
+        Image(systemName: "x", size: 10)
           .foregroundStyle(theme.palette.accent)
       }
       .padding(2)
@@ -238,10 +238,10 @@ package struct SearchableModifierView<Base: View>: PrimitiveView, ViewLowerable 
       }
       .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
       .background(theme.palette.surface)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
     let headerNodes = session.withContainerDepth { s in
       s.withParentStackAxis(.vertical) { inner in

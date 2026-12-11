@@ -1,28 +1,28 @@
 # Typography, system fonts, and vector symbols
 
-Render cross-platform OpenType typography, variable font axes, multilingual script fallback, full-color emoji, and optical-weight vector symbols in pure Swift 6.4+ with zero legacy Apple UI frameworks and zero ``GPUInstance`` ABI changes.
+Render cross-platform OpenType typography, variable font axes, multilingual script fallback, full-color emoji, and optical-weight vector symbols in Serena views.
 
 ## Pure-Swift OpenType and SFNT engine
 
 `SerenaText` decodes and shapes typography directly in pure Swift across macOS, Linux, and Windows:
 
-- **Container formats**: Single-face TrueType (`.ttf`), PostScript OpenType CFF and CFF2 (`.otf`, including CID-keyed CJK fonts via `FDArray` and `FDSelect`), and font collections (`.ttc` and `.otc` via ``SFNTParser``).
-- **Pure-Swift OpenType shaping**: Native `GDEF`, `GSUB` (Single, Multiple, Alternate, Ligature, Contextual, and Chaining Contextual lookups), `GPOS` (kerning, mark-to-base, mark-to-ligature, mark-to-mark), BiDi reordering, and Arabic positional joining (`isol`, `init`, `medi`, `fina`), paired with optional variable-font HarfBuzz shaping.
-- **Variable fonts (`fvar`, `avar`, `gvar`, `HVAR`)**: Continuous weight (`wght`), width (`wdth`), optical size (`opsz`), italic (`ital`), and slant (`slnt`) instantiation through ``FontVariationAxisTag`` and ``FontVariationCoord``. Variation instances share immutable font bytes while isolating glyph, outline, and shape caches via deterministic face IDs.
-- **Color emoji and layered color glyphs**: Native decoding of Apple `sbix` PNG strikes, Google `CBDT`/`CBLC` bitmap strikes, and OpenType `COLR` v0/v1 + `CPAL` vector paint graphs. Decoded color glyphs stage into ``ImageAtlas`` (`PrimitiveKind.image`) inline alongside monochrome Windfoil glyph runs with `maxChannelDelta <= 1` parity across `SerenaMetal`, `wgpu-native`, and `SerenaRef`.
-- **Bundled deterministic defaults**: Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304** (embedded zero-copy via C23 `#embed` in ``BundledFonts``), keeping cross-platform layouts and golden snapshots reproducible.
+- **Container formats**: Single-face TrueType (`.ttf`), PostScript OpenType CFF and CFF2 (`.otf`, including CID-keyed CJK fonts via `FDArray` and `FDSelect`), and font collections (`.ttc` and `.otc` via `SFNTParser`).
+- **OpenType shaping**: The default Swift shaper uses `GDEF`, `GSUB`, and `GPOS` for glyph substitutions, Arabic joining, kerning, and mark positioning. Serena detects paragraph direction and reorders directional runs, but doesn't implement the full Unicode Bidirectional Algorithm. Installing a system library doesn't change the default shaper. Set `SERENA_SHAPER=harfbuzz` before launch to request dynamic HarfBuzz shaping. Runs fall back to Swift if the library or required variation support is unavailable.
+- **Variable fonts (`fvar`, `avar`, `gvar`, `HVAR`)**: Continuous weight (`wght`), width (`wdth`), optical size (`opsz`), italic (`ital`), and slant (`slnt`) instantiation through `FontVariationAxisTag` and `FontVariationCoord`. Variation instances share immutable font bytes while isolating glyph, outline, and shape caches via deterministic face IDs.
+- **Color emoji and layered color glyphs**: Native decoding of Apple `sbix` PNG strikes, Google `CBDT`/`CBLC` bitmap strikes, and OpenType `COLR` v0/v1 + `CPAL` vector paint graphs. Decoded color glyphs stage into `ImageAtlas` (`PrimitiveKind.image`) inline alongside monochrome Windfoil glyph runs.
+- **Bundled deterministic defaults**: Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304** (embedded zero-copy via C23 `#embed` in `BundledFonts`), keeping cross-platform layouts and golden snapshots reproducible.
 
 ## Lazy system font discovery and FontResolutionPolicy
 
-``SystemFontCatalog`` indexes installed OS font directories (`.ttf`, `.otf`, `.ttc`, `.otc`) lazily using header-only SFNT metadata inspection, backed by `libfontconfig.so.1` on Linux/BSD and fast-path OS candidate tables on macOS and Windows. Unicode script classification resolves CJK, Arabic, Hebrew, Devanagari, Thai, Cyrillic, Greek, symbols, and emoji automatically when bundled fonts lack a scalar.
+`SystemFontCatalog` indexes installed OS font directories (`.ttf`, `.otf`, `.ttc`, `.otc`) lazily using header-only SFNT metadata inspection, backed by `libfontconfig.so.1` on Linux/BSD and fast-path OS candidate tables on macOS and Windows. Unicode script classification resolves CJK, Arabic, Hebrew, Devanagari, Thai, Cyrillic, Greek, symbols, and emoji automatically when bundled fonts lack a scalar.
 
-Control system font resolution with ``FontResolutionPolicy``:
+Control system font resolution with `FontResolutionPolicy`:
 
 | Policy | Behavior | Recommended use |
 | --- | --- | --- |
 | `.bundledOnly` | Never scans OS font directories; renders exclusively with bundled and explicitly registered faces | Deterministic unit tests and hermetic CI golden snapshots |
 | `.synchronous` | Resolves requested families and script/emoji fallbacks synchronously on first miss | Headless CLI captures (`--snap`) and one-shot offscreen renders |
-| `.asyncNonBlocking` | Checks ``SystemFontCatalog``'s in-memory LRU cache in `O(1)` (`0 ms` UI hitch), dispatches deduplicated `@concurrent` background loads on cold miss, and commits one refresh when loaded | Live desktop windows (`DesktopWindowLoop` default) |
+| `.asyncNonBlocking` | Checks `SystemFontCatalog`'s in-memory LRU cache in `O(1)`, dispatches deduplicated `@concurrent` background loads on cold miss, and commits one refresh when loaded | Live desktop windows (`DesktopWindowLoop` default) |
 
 `DesktopWindowLoop` defaults to `.asyncNonBlocking`, while `SerenaAppHost` and ``/SerenaTesting/HeadlessSession`` default to `.bundledOnly` for deterministic rendering unless configured via `fontResolutionPolicy:` or declaratively on any ``Window``, `WindowGroup`, or `NamedScene`:
 
@@ -59,11 +59,9 @@ VStack(alignment: .leading, spacing: 8) {
 .fontWidth(.standard)
 ```
 
-Once resolved and cached, steady-state frames hit `TextSystem`'s `O(1)` font, shape, glyph, and image caches with zero per-frame heap allocations at 120 Hz.
-
 ## Optical-weight vector symbols and starter pack
 
-`Image(systemName:)` resolves lazily during ``AppActor`` lowering against `@Environment(\.symbolCatalog)` (``SymbolCatalog``), adapting automatically to active typography and display density:
+`Image(systemName:)` resolves lazily during `AppActor` lowering against `@Environment(\.symbolCatalog)` (``SymbolCatalog``), adapting automatically to active typography and display density:
 
 - **Font and scale adaptation**: When no explicit `size:` is provided, logical size tracks active `.font` size multiplied by `.imageScale(_:)` (`.small` `0.82x`, `.medium` `1.0x`, `.large` `1.28x`).
 - **Optical stroke weighting**: `SymbolMetrics.opticalStrokeWidth(base:weight:logicalSize:)` scales SVG stroke width monotonically across `.thin` through `.black` (`100...900`) and compensates gently for small (`<= 12 pt`) vs. display (`>= 48 pt`) sizes.
@@ -94,7 +92,7 @@ HStack(spacing: 12) {
 
 - **325 canonical symbols** (290 curated Lucide `1.89.0` 24x24 stroke icons across navigation, editing, files/code/git, alerts/security, media, typography/layout, communication, time/weather, charts/commerce, hardware, and window chrome, plus 35 explicit `.fill` and dual-layer palette-emblem variants) stored in **44.82 KB** of compact SVG fragments.
 - **565 SF Symbol and Lucide name aliases** (`"magnifyingglass"`, `"gearshape"`, `"arrow.triangle.branch"`, `"doc.text"`, `"slider.horizontal.3"`, `"waveform.path.ecg"`, `"bell.badge"`, `"person.2"`, `"sun.max"`, and Lucide kebab-case names).
-- **Licensing and reproducibility**: Distributed under the ISC License (verbatim notice in `docs/licenses/LUCIDE-LICENSE.txt`, including the MIT attribution for Feather-derived icons) and embedded directly as verified Swift data tables (`Sources/SerenaUI/StarterSymbolPack*.swift`).
+- **Licensing and reproducibility**: Distributed under the ISC License (verbatim notice in `docs/licenses/LUCIDE-LICENSE.txt`, including the MIT attribution for Feather-derived icons) and embedded through `CSerenaSymbols` and `SerenaSymbols`.
 
 ### Extending or overriding with custom symbol packs
 

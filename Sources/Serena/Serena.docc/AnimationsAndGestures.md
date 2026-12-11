@@ -1,10 +1,10 @@
-# Animations, gestures, and 120 Hz Live values
+# Animations, gestures, and live values
 
-Drive analytic springs, transitions, matched geometry, keyframe and phase animators, continuous render-thread loops, composable gestures, and zero-commit ``Live`` bindings at 120 Hz on ``RenderActor``.
+Drive analytic springs, transitions, matched geometry, keyframe and phase animators, continuous render-thread loops, composable gestures, and ``Live`` bindings on `RenderActor`.
 
 ## Implicit and explicit animations with completion criteria
 
-Wrap state mutations in ``withAnimation(_:_:)`` or ``withAnimation(_:completionCriteria:_:completion:)`` to animate layout and visual deltas on ``RenderActor`` with analytic ``Spring`` or cubic Bezier curves:
+Wrap state mutations in ``withAnimation(_:_:)`` or ``withAnimation(_:completionCriteria:_:completion:)`` to animate layout and visual deltas on `RenderActor` with analytic `Spring` or cubic Bezier curves:
 
 ```swift
 Button(isExpanded ? "Collapse" : "Expand") {
@@ -17,16 +17,17 @@ Button(isExpanded ? "Collapse" : "Expand") {
 .id("expand-toggle")
 ```
 
-``AnimationCompletionCriteria`` supports `.logicallyComplete` (fires as soon as a spring settles within visual tolerance) and `.removed` (fires when the track is fully removed). Attach `.animation(_:value:)` to a view subtree for value-driven implicit animations. Respect `@Environment(\.reducedMotion)` automatically or adjust non-essential motion when reduced motion is enabled.
+`AnimationCompletionCriteria` supports `.logicallyComplete` (fires as soon as a spring settles within visual tolerance) and `.removed` (fires when the track is fully removed). Attach `.animation(_:value:)` to a view subtree for value-driven implicit animations. Respect `@Environment(\.reducedMotion)` automatically or adjust non-essential motion when reduced motion is enabled.
 
 ## Transitions and @Namespace matched geometry
 
-Attach `.transition(_:)` with composable ``AnyTransition`` (`.opacity`, `.scale`, `.slide`, `.move(edge:)`, `.combined(with:)`) so mounting and unmounting views animate smoothly while ``MotionScene`` tracks exiting nodes until completion.
+Attach `.transition(_:)` with composable ``AnyTransition`` (`.opacity`, `.scale`, `.slide`, `.move(edge:)`, `.combined(with:)`) so mounting and unmounting views animate smoothly while `MotionScene` tracks exiting nodes until completion.
 
 Coordinate hero transitions between two view locations with ``Namespace`` and `.matchedGeometryEffect(id:in:)`:
 
 ```swift
 struct SegmentedTabs: View {
+  @Environment(\.theme) private var theme
   @Namespace private var tabNamespace
   @State private var selected = "code"
 
@@ -55,9 +56,9 @@ struct SegmentedTabs: View {
 
 Serena provides three structured motion primitives that avoid `Task.sleep` timer drift:
 
-- **``PhaseAnimator``**: Cycles through a sequence of `Equatable & Sendable` phases (triggered on value changes or looping continuously), advancing strictly on ``RenderActor`` completion callbacks.
-- **``KeyframeAnimator``**: Evaluates multi-track keyframe timelines (`LinearKeyframe`, `SpringKeyframe`, `CubicKeyframe`, `MoveKeyframe`) synchronized with ``RenderActor`` frame pacing.
-- **Render-thread ``LoopTrack`` via `.loopEffect(...)`**: Evaluates repeating sine, triangle, sawtooth, or eased oscillations directly on ``RenderActor`` at native display refresh rate (or stepped `fps`) with zero ``AppActor`` wakeups or commits:
+- **``PhaseAnimator``**: Cycles through a sequence of `Equatable & Sendable` phases (triggered on value changes or looping continuously), advancing strictly on `RenderActor` completion callbacks.
+- **``KeyframeAnimator``**: Evaluates multi-track keyframe timelines (`LinearKeyframe`, `SpringKeyframe`, `CubicKeyframe`, `MoveKeyframe`) synchronized with `RenderActor` frame pacing.
+- **Render-thread `LoopTrack` via `.loopEffect(...)`**: Evaluates repeating sine, triangle, sawtooth, or eased oscillations directly on `RenderActor` at native display refresh rate (or stepped `fps`) with zero `AppActor` wakeups or commits:
 
 ```swift
 Circle()
@@ -77,7 +78,7 @@ Circle()
 
 Attach ``TapGesture``, ``LongPressGesture``, ``DragGesture``, ``MagnifyGesture``, and ``RotateGesture`` via `.gesture(_:)`, `.simultaneousGesture(_:)`, or `.highPriorityGesture(_:)`. Compose gestures with `.sequenced(before:)`, `.simultaneously(with:)`, and `.exclusively(before:)`.
 
-``DragGesture`` tracks pointer velocity internally via ``VelocityTracker`` (least-squares velocity estimation over recent pointer samples) so flicks hand off continuous momentum into spring settle targets without velocity discontinuities:
+``DragGesture`` tracks pointer velocity internally via `VelocityTracker` (least-squares velocity estimation over recent pointer samples) so flicks hand off continuous momentum into spring settle targets without velocity discontinuities:
 
 ```swift
 RoundedRectangle(cornerRadius: 12)
@@ -99,7 +100,7 @@ RoundedRectangle(cornerRadius: 12)
 
 ## Zero-commit Live<T> and LiveBars
 
-When a value updates every frame from hardware input, playback position, or microphone FFT, publish into ``Live`` or ``LiveBars`` so ``RenderActor`` reads the latest value lock-free with zero view lowering:
+When a value updates every frame from hardware input, playback position, or microphone FFT, publish into ``Live`` or ``LiveBars`` so `RenderActor` reads the latest value without another view evaluation:
 
 ```swift
 struct AudioMeterView: View {

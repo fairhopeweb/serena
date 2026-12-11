@@ -43,7 +43,7 @@ private enum StaticStringBytes {
 public struct MessageKey: Sendable, Equatable, Hashable, ExpressibleByStringLiteral,
   CustomStringConvertible
 {
-  public let id: StaticString
+  package let id: StaticString
   private let cachedHash: UInt64
 
   public init(_ id: StaticString) {
@@ -70,12 +70,12 @@ public struct MessageKey: Sendable, Equatable, Hashable, ExpressibleByStringLite
 
 /// Immutable per-`PluralCategory` message templates with mandatory `.other` fallback.
 public struct PluralMessage: Sendable, Equatable {
-  public let zero: String?
-  public let one: String?
-  public let two: String?
-  public let few: String?
-  public let many: String?
-  public let other: String
+  package let zero: String?
+  package let one: String?
+  package let two: String?
+  package let few: String?
+  package let many: String?
+  package let other: String
 
   public init(
     zero: String? = nil,
@@ -94,7 +94,7 @@ public struct PluralMessage: Sendable, Equatable {
   }
 
   /// Resolves the template for `category`, falling back to `other` when unspecified.
-  public func template(for category: PluralCategory) -> String {
+  package func template(for category: PluralCategory) -> String {
     switch category {
     case .zero: return zero ?? other
     case .one: return one ?? other
@@ -119,8 +119,8 @@ public struct MessageTable: Sendable, Equatable {
   }
 
   private let staticMap: [MessageKey: StaticEntry]
-  public let messages: [MessageKey: String]
-  public let plurals: [MessageKey: PluralMessage]
+  package let messages: [MessageKey: String]
+  package let plurals: [MessageKey: PluralMessage]
 
   public init(
     staticMessages: [MessageKey: StaticString] = [:],
@@ -138,12 +138,12 @@ public struct MessageTable: Sendable, Equatable {
   }
 
   /// Returns an immortal `StaticString` directly without heap allocation if registered statically.
-  public func staticMessage(for key: MessageKey) -> StaticString? {
+  package func staticMessage(for key: MessageKey) -> StaticString? {
     staticMap[key]?.value
   }
 
   /// Returns a message template registered in either `staticMessages` or `messages`.
-  public func template(for key: MessageKey) -> String? {
+  package func template(for key: MessageKey) -> String? {
     if let staticEntry = staticMap[key] {
       return StaticStringBytes.toString(staticEntry.value)
     }
@@ -151,7 +151,7 @@ public struct MessageTable: Sendable, Equatable {
   }
 
   /// Returns a plural template group if registered for `key`.
-  public func pluralMessage(for key: MessageKey) -> PluralMessage? {
+  package func pluralMessage(for key: MessageKey) -> PluralMessage? {
     plurals[key]
   }
 }
@@ -161,7 +161,7 @@ public struct MessageCatalog: Sendable, Equatable {
   public static let empty = MessageCatalog(defaultLocale: .enUS, tables: [:])
 
   public let defaultLocale: LocaleID
-  public let tables: [LocaleID: MessageTable]
+  package let tables: [LocaleID: MessageTable]
   public let availableLocales: [LocaleID]
 
   public init(
@@ -175,7 +175,7 @@ public struct MessageCatalog: Sendable, Equatable {
 
   /// Zero-allocation lookup of a `StaticString` message following `locale`'s fallback chain,
   /// then `defaultLocale`'s fallback chain.
-  public func staticMessage(for key: MessageKey, locale: LocaleID) -> StaticString? {
+  package func staticMessage(for key: MessageKey, locale: LocaleID) -> StaticString? {
     if let direct = tables[locale]?.staticMessage(for: key) { return direct }
     for candidate in locale.fallbackChain where candidate != locale {
       if let hit = tables[candidate]?.staticMessage(for: key) { return hit }
@@ -190,7 +190,7 @@ public struct MessageCatalog: Sendable, Equatable {
   }
 
   /// Looks up a message template across `locale`'s fallback chain and `defaultLocale`.
-  public func template(for key: MessageKey, locale: LocaleID) -> String? {
+  package func template(for key: MessageKey, locale: LocaleID) -> String? {
     if let direct = tables[locale]?.template(for: key) { return direct }
     for candidate in locale.fallbackChain where candidate != locale {
       if let hit = tables[candidate]?.template(for: key) { return hit }
@@ -205,7 +205,7 @@ public struct MessageCatalog: Sendable, Equatable {
   }
 
   /// Looks up a plural message group across `locale`'s fallback chain and `defaultLocale`.
-  public func pluralMessage(for key: MessageKey, locale: LocaleID) -> PluralMessage? {
+  package func pluralMessage(for key: MessageKey, locale: LocaleID) -> PluralMessage? {
     if let direct = tables[locale]?.pluralMessage(for: key) { return direct }
     for candidate in locale.fallbackChain where candidate != locale {
       if let hit = tables[candidate]?.pluralMessage(for: key) { return hit }
@@ -301,7 +301,7 @@ public struct I18nContext: Sendable, Equatable {
   }
 
   /// Resolves a CLDR pluralized message for explicit `PluralOperands`.
-  public func plural(
+  package func plural(
     _ key: MessageKey,
     operands: PluralOperands,
     type: PluralType = .cardinal,
@@ -366,7 +366,7 @@ public struct I18nContext: Sendable, Equatable {
   // MARK: - Single-Pass Interpolation
 
   /// Single-pass O(n) `{name}` template interpolation that never re-expands substituted values.
-  public static func interpolate(_ template: String, arguments: [String: String]) -> String {
+  package static func interpolate(_ template: String, arguments: [String: String]) -> String {
     let bytes = Array(template.utf8)
     guard !bytes.isEmpty else { return template }
     var output = ""

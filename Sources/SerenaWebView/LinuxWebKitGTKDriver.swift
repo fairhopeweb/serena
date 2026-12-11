@@ -1,17 +1,17 @@
-public import SerenaCore
-public import SerenaHostSPI
+package import SerenaCore
+package import SerenaHostSPI
 
 /// Linux WebKitGTK `WebViewDriver` using `SerenaCore.DynamicLibrary` runtime discovery with zero
 /// hard link dependency so stock Linux apps stay portable when `WebView` is unused.
-public final class LinuxWebKitGTKDriver: WebViewDriver {
+package final class LinuxWebKitGTKDriver: WebViewDriver {
   /// Result of probing the system for a loadable WebKitGTK shared library.
-  public struct ProbeResult: Sendable, Equatable {
-    public let isAvailable: Bool
-    public let loadedLibraryName: String?
-    public let hasCreateSymbol: Bool
-    public let diagnostic: String
+  package struct ProbeResult: Sendable, Equatable {
+    package let isAvailable: Bool
+    package let loadedLibraryName: String?
+    package let hasCreateSymbol: Bool
+    package let diagnostic: String
 
-    public init(
+    package init(
       isAvailable: Bool,
       loadedLibraryName: String?,
       hasCreateSymbol: Bool,
@@ -25,28 +25,28 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
   }
 
   /// Ordered WebKitGTK SONAME candidates probed dynamically at runtime via `DynamicLibrary`.
-  public static let candidateLibraryNames: [String] = [
+  package static let candidateLibraryNames: [String] = [
     "libwebkitgtk-6.0.so.4",
     "libwebkitgtk-6.0.so",
     "libwebkit2gtk-4.1.so.0",
     "libwebkit2gtk-4.1.so",
   ]
 
-  public static let unavailableMessage: String =
+  package static let unavailableMessage: String =
     "WebKitGTK runtime library not found (install libwebkitgtk-6.0 or libwebkit2gtk-4.1)"
 
-  public init() {}
+  package init() {}
 
-  public var backendName: String { "linux-webkitgtk" }
+  package var backendName: String { "linux-webkitgtk" }
 
-  public var isAvailable: Bool {
+  package var isAvailable: Bool {
     Self.probeAvailability().isAvailable
   }
 
   /// Dynamically probes for a compatible WebKitGTK runtime library (`libwebkitgtk-6.0` or
   /// `libwebkit2gtk-4.1`) and verifies the `webkit_web_view_new` symbol without retaining the
   /// shared library open.
-  public static func probeAvailability() -> ProbeResult {
+  package static func probeAvailability() -> ProbeResult {
     #if os(Linux)
       for name in candidateLibraryNames {
         guard let library = DynamicLibrary(path: name, closeOnDeinit: true) else {
@@ -77,7 +77,7 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
     #endif
   }
 
-  public func createWebView(
+  package func createWebView(
     parentWindow: NativeSurfaceHandle?,
     configuration: WebViewConfiguration,
     wake: (@Sendable () -> Void)?
@@ -99,7 +99,7 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
     )
   }
 
-  public func updatePlacement(
+  package func updatePlacement(
     _ placement: NativeSurfacePlacement,
     for handle: EmbeddedSurfaceHandle
   ) {
@@ -107,7 +107,7 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
     _ = handle
   }
 
-  public func load(
+  package func load(
     _ content: WebViewContent,
     in handle: EmbeddedSurfaceHandle
   ) throws(NativeSurfaceError) {
@@ -116,34 +116,34 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
     throw .invalidHandle
   }
 
-  public func goBack(in handle: EmbeddedSurfaceHandle) {
+  package func goBack(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func goForward(in handle: EmbeddedSurfaceHandle) {
+  package func goForward(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func reload(in handle: EmbeddedSurfaceHandle) {
+  package func reload(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
+  package func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
     _ = script
     _ = handle
   }
 
-  public func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
+  package func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
     _ = handle
     return WebViewNavigationState()
   }
 
-  public func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
+  package func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
     _ = handle
     return []
   }
 
-  public func captureSnapshot(
+  package func captureSnapshot(
     for handle: EmbeddedSurfaceHandle,
     maxWidth: Int,
     maxHeight: Int
@@ -154,7 +154,7 @@ public final class LinuxWebKitGTKDriver: WebViewDriver {
     return nil
   }
 
-  public func destroySurface(_ handle: EmbeddedSurfaceHandle) {
+  package func destroySurface(_ handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 }

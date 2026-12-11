@@ -1,7 +1,7 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Pure-Swift RFC 9649 WebP lossless (`VP8L`) and RFC 6386 lossy (`VP8` + `VP8X`/`ALPH`) decoder.
-public enum WebPDecoder {
+package enum WebPDecoder {
   private static let maxRecursionDepth = 4
   private static let maxHuffmanGroups = 4_096
 
@@ -32,7 +32,7 @@ public enum WebPDecoder {
 
   /// Decodes a lossless (`VP8L`) or lossy (`VP8` + optional `VP8X`/`ALPH`) WebP into an
   /// `RGBA8Framebuffer`.
-  public static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
+  package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     switch try locatePayloadChunk(bytes) {
     case .vp8(let vp8Range, let alphaRange):
       return try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange)

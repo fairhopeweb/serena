@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaHost
 private import SerenaLayout
 internal import SerenaRuntime
@@ -225,12 +225,12 @@ public struct CalendarDate: BitwiseCopyable, Sendable, Equatable, Hashable, Comp
 /// Interactive calendar month-grid date picker with prev/next month navigation, optional closed
 /// range bounds clamping, and Left/Right/Up/Down keyboard navigation.
 public struct DatePicker: View {
-  public let selection: Binding<CalendarDate>
-  public let range: ClosedRange<CalendarDate>?
-  public let label: String
-  public let firstWeekday: CalendarDate.Weekday
-  public let keyPrefix: String?
-  public let provenance: SourceProvenance
+  internal let selection: Binding<CalendarDate>
+  internal let range: ClosedRange<CalendarDate>?
+  internal let label: String
+  internal let firstWeekday: CalendarDate.Weekday
+  internal let keyPrefix: String?
+  internal let provenance: SourceProvenance
   @State private var displayedMonthAnchor: CalendarDate?
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
@@ -272,7 +272,7 @@ public struct DatePicker: View {
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .role(.group)
+    .accessibilityRole(.group)
     .accessibilityLabel(label)
     .accessibilityValue(current.isoString)
     .focusable(!disabled)
@@ -390,7 +390,7 @@ public struct DatePicker: View {
       .frame(width: 28, height: 28, alignment: .center)
       .background(bg)
       .cornerRadius(theme.radii.sm)
-      .role(.button)
+      .accessibilityRole(.button)
       .accessibilityLabel(date.isoString)
       .disabled(cellDisabled)
       .focusable(!cellDisabled)

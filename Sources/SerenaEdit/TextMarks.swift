@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaText
+package import SerenaText
 
 /// Semantic inline formatting or atomic inline object attached to a UTF-8 byte range.
 public enum InlineMarkKind: Sendable, Equatable, Hashable {
@@ -22,12 +22,12 @@ public enum InlineMarkKind: Sendable, Equatable, Hashable {
   }
 
   /// True when caret movement and deletion treat this mark as an indivisible unit.
-  public var isAtomic: Bool {
+  package var isAtomic: Bool {
     isPill
   }
 
   /// Canonical nesting order for mark normalization.
-  public var sortOrder: UInt8 {
+  package var sortOrder: UInt8 {
     switch self {
     case .link:
       return 0
@@ -49,7 +49,7 @@ public enum InlineMarkKind: Sendable, Equatable, Hashable {
   }
 
   /// Returns true if two mark kinds belong to the same mutually-exclusive formatting category.
-  public func matchesCategory(of other: InlineMarkKind) -> Bool {
+  package func matchesCategory(of other: InlineMarkKind) -> Bool {
     switch (self, other) {
     case (.bold, .bold),
       (.italic, .italic),
@@ -105,13 +105,13 @@ public enum InlineMarkKind: Sendable, Equatable, Hashable {
 }
 
 /// Visual styling defaults used when projecting `InlineMark` spans into `SerenaText.TextSpan`.
-public struct MarkRenderTheme: Sendable, Equatable, Hashable {
-  public var linkColor: Color
-  public var codeColor: Color
-  public var codeLetterSpacing: Float
-  public var pillColor: Color
+package struct MarkRenderTheme: Sendable, Equatable, Hashable {
+  package var linkColor: Color
+  package var codeColor: Color
+  package var codeLetterSpacing: Float
+  package var pillColor: Color
 
-  public init(
+  package init(
     linkColor: Color = .srgb(red: 0.12, green: 0.42, blue: 0.88),
     codeColor: Color = .srgb(red: 0.68, green: 0.18, blue: 0.34),
     codeLetterSpacing: Float = 0.25,
@@ -123,7 +123,7 @@ public struct MarkRenderTheme: Sendable, Equatable, Hashable {
     self.pillColor = pillColor
   }
 
-  public static var `default`: Self { Self() }
+  package static var `default`: Self { Self() }
 }
 
 /// An inline mark covering a half-open UTF-8 byte range in a `TextEdit` document.
@@ -141,7 +141,7 @@ public struct InlineMark: Sendable, Equatable, Hashable {
   /// Adjusts this mark's byte range after replacing `editStart..<(editStart + removedLength)`
   /// with `insertedLength` bytes. Returns `nil` if the mark was completely deleted or an atomic
   /// `.pill` was partially/wholly modified.
-  public func adjust(
+  package func adjust(
     forEditAt editStart: Int,
     removedLength: Int,
     insertedLength: Int
@@ -197,7 +197,7 @@ public struct InlineMark: Sendable, Equatable, Hashable {
   }
 
   /// Projects this single `InlineMark` into a `SerenaText.TextSpan`.
-  public func toTextSpan(theme: MarkRenderTheme = .default) -> TextSpan {
+  package func toTextSpan(theme: MarkRenderTheme = .default) -> TextSpan {
     switch kind {
     case .bold:
       return TextSpan(range: range, weight: .bold)
@@ -224,7 +224,7 @@ public struct InlineMark: Sendable, Equatable, Hashable {
 
   /// Projects an arbitrary set of (possibly overlapping) `InlineMark`s into sorted,
   /// non-overlapping `SerenaText.TextSpan`s ready for `SerenaText` shaping and layout.
-  public static func toTextSpans(
+  package static func toTextSpans(
     _ marks: [InlineMark],
     theme: MarkRenderTheme = .default
   ) -> [TextSpan] {
@@ -263,7 +263,7 @@ public struct InlineMark: Sendable, Equatable, Hashable {
   }
 
   /// Clamps, deduplicates, and merges overlapping or adjacent identical non-atomic marks.
-  public static func normalize(_ marks: [InlineMark], documentLength: Int) -> [InlineMark] {
+  package static func normalize(_ marks: [InlineMark], documentLength: Int) -> [InlineMark] {
     let limit = max(documentLength, 0)
     var clipped: [InlineMark] = []
     clipped.reserveCapacity(marks.count)
@@ -354,7 +354,7 @@ public struct InlineMark: Sendable, Equatable, Hashable {
 
 extension Sequence where Element == InlineMark {
   /// Projects this sequence of `InlineMark`s into sorted, non-overlapping `SerenaText.TextSpan`s.
-  public func toTextSpans(theme: MarkRenderTheme = .default) -> [TextSpan] {
+  package func toTextSpans(theme: MarkRenderTheme = .default) -> [TextSpan] {
     InlineMark.toTextSpans(Array(self), theme: theme)
   }
 }
@@ -368,7 +368,7 @@ public enum BlockKind: Sendable, Equatable, Hashable {
   case codeBlock(language: String?)
 
   /// Returns a canonicalized block kind (clamping heading levels to `1...6`).
-  public var normalized: BlockKind {
+  package var normalized: BlockKind {
     switch self {
     case .heading(let level):
       return .heading(level: min(max(level, 1), 6))

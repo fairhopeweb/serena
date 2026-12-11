@@ -1,11 +1,11 @@
 /// Single timestamped 2D pointer sample stored inside `VelocityTracker`.
 @frozen
-public struct VelocitySample: BitwiseCopyable, Sendable, Equatable {
-  public var time: Double
-  public var position: SIMD2<Double>
+package struct VelocitySample: BitwiseCopyable, Sendable, Equatable {
+  package var time: Double
+  package var position: SIMD2<Double>
 
   @inlinable
-  public init(time: Double, position: SIMD2<Double>) {
+  package init(time: Double, position: SIMD2<Double>) {
     self.time = time
     self.position = position
   }
@@ -13,22 +13,22 @@ public struct VelocitySample: BitwiseCopyable, Sendable, Equatable {
 
 /// 20-sample least-squares linear regression velocity tracker with a 100 ms sliding window and
 /// 40 ms stop-gap reset for smooth, noise-resistant gesture-to-spring velocity handoff.
-public struct VelocityTracker: Sendable {
-  public static let capacity: Int = 20
-  public static let windowDuration: Double = 0.100
-  public static let stopGapDuration: Double = 0.040
-  public static let maxVelocityMagnitude: Double = 100_000.0
+package struct VelocityTracker: Sendable {
+  package static let capacity: Int = 20
+  package static let windowDuration: Double = 0.100
+  package static let stopGapDuration: Double = 0.040
+  package static let maxVelocityMagnitude: Double = 100_000.0
 
   private var samples: InlineArray<20, VelocitySample>
   private var head: Int = 0
-  public private(set) var sampleCount: Int = 0
+  package private(set) var sampleCount: Int = 0
 
-  public init() {
+  package init() {
     self.samples = InlineArray(repeating: VelocitySample(time: 0.0, position: .zero))
   }
 
   /// Clears all recorded samples.
-  public mutating func reset() {
+  package mutating func reset() {
     head = 0
     sampleCount = 0
   }
@@ -37,7 +37,7 @@ public struct VelocityTracker: Sendable {
   ///
   /// Resets the buffer automatically when timestamps move backwards or a pause of at least 40 ms
   /// elapses between consecutive samples.
-  public mutating func addSample(position: SIMD2<Double>, at timestamp: Double) {
+  package mutating func addSample(position: SIMD2<Double>, at timestamp: Double) {
     guard position.x.isFinite && position.y.isFinite && timestamp.isFinite else {
       return
     }
@@ -63,7 +63,7 @@ public struct VelocityTracker: Sendable {
   ///
   /// When `referenceTime` is provided and at least 40 ms have elapsed since the most recent sample,
   /// returns `.zero`.
-  public func velocity(at referenceTime: Double? = nil) -> SIMD2<Double> {
+  package func velocity(at referenceTime: Double? = nil) -> SIMD2<Double> {
     guard sampleCount >= 2 else {
       return .zero
     }

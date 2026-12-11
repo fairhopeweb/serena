@@ -71,9 +71,9 @@ extension AttributeDynamicLookup {
 /// Pure-Swift converter translating `FoundationEssentials.AttributedString` runs with
 /// `SerenaTextAttributes` into UTF-8 byte-range `SerenaText.TextSpan` records and synchronizing
 /// plain-text edits while preserving surrounding rich attribute runs.
-public enum SerenaAttributedTextCodec {
+package enum SerenaAttributedTextCodec {
   /// Extracts plain UTF-8 text and exact UTF-8 byte-range `TextSpan`s from `attributed`.
-  public static func extractPlainTextAndSpans(
+  package static func extractPlainTextAndSpans(
     from attributed: AttributedString
   ) -> (text: String, spans: [TextSpan]) {
     let extracted = extractPlainTextSpansAndLinks(from: attributed)
@@ -82,7 +82,7 @@ public enum SerenaAttributedTextCodec {
 
   /// Extracts plain UTF-8 text, UTF-8 byte-range `TextSpan`s, and sanitized inline `TextLinkRange`s
   /// from `attributed`.
-  public static func extractPlainTextSpansAndLinks(
+  internal static func extractPlainTextSpansAndLinks(
     from attributed: AttributedString
   ) -> (text: String, spans: [TextSpan], links: [TextLinkRange]) {
     var plain = ""
@@ -134,7 +134,7 @@ public enum SerenaAttributedTextCodec {
 
   /// Applies a plain-text edit from `oldAttributed` to `newText` by replacing only the minimal
   /// changed character subrange so unaffected `SerenaTextAttributes` runs remain intact.
-  public static func applyPlainTextEdit(
+  package static func applyPlainTextEdit(
     oldAttributed: AttributedString,
     newText: String
   ) -> AttributedString {

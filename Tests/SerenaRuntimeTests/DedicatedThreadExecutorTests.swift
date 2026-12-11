@@ -178,9 +178,7 @@ struct DedicatedThreadExecutorTests {
           style: CompactStyle(display: .none, width: .points(80), height: .points(40)),
           visual: NodeVisual(
             background: .white,
-            shadowColor: .white,
-            shadowSigma: 8,
-            shadowOffset: SIMD2(4, 4)
+            shadow: .init(color: .white, sigma: 8, offset: SIMD2(4, 4))
           ),
           text: ("Hidden", TextStyle(fontSize: 18, color: .white)),
           children: [

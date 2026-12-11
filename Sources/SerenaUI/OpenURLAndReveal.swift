@@ -182,15 +182,20 @@ public struct RevealFileAction: Sendable, Equatable {
     return true
   }
 
-  @safe
   private static func extractLocalFilePath(from url: URL) -> String? {
+    let raw = url.path
     #if os(Windows)
-      return url.withUnsafeFileSystemRepresentation { ptr in
-        guard let ptr = unsafe ptr else { return nil }
-        return unsafe String(cString: ptr)
+      let bytes = Array(raw.utf8)
+      if bytes.count >= 3,
+        bytes[0] == 0x2F,
+        (bytes[1] >= 0x41 && bytes[1] <= 0x5A) || (bytes[1] >= 0x61 && bytes[1] <= 0x7A),
+        bytes[2] == 0x3A
+      {
+        return String(raw.dropFirst())
       }
+      return raw
     #else
-      return url.path
+      return raw
     #endif
   }
 

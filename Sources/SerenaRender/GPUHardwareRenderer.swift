@@ -7,11 +7,12 @@ package protocol GPUHardwareRenderer: AnyObject {
   var validateSwapchainFrames: Bool { get set }
   var effectRegistry: EffectRegistry? { get set }
   var failedCustomEffectCount: Int { get }
-  var lastSubmitTimings: GPUSubmitTimings { get }
+  var lastSubmitTimings: GPUSubmitTimings { get set }
 
   func validateAllWGSLShaders() throws(SerenaGPUError) -> [String]
   func compileVariant(_ variant: ActiveUberVariant) throws(SerenaGPUError)
   func invalidateRetainedState()
+  func isLayerTargetRendered(_ targetID: UInt64, size: SIMD2<Int>) -> Bool
 
   func uploadOutlineStore(_ store: WindfoilOutlineStore?) throws(SerenaGPUError)
   func uploadPackedOutlineWords(_ words: [UInt32]) throws(SerenaGPUError)

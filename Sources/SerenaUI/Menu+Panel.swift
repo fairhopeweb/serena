@@ -96,7 +96,7 @@ extension Menu {
     menuEnv.buttonStyle = AnyButtonStyle(.plain)
     var rawItems = session.withScopedEnvironment(
       menuEnv,
-      shadowedKeys: [.dismiss, .buttonStyle],
+      shadowedKeys: [.dismiss, EnvironmentValues.buttonStyleKeyID],
       apply: { env in
         env.dismiss = dismiss
         env.buttonStyle = AnyButtonStyle(.plain)
@@ -150,9 +150,11 @@ extension Menu {
       borderColor: theme.palette.border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.md),
-      shadowColor: theme.elevation.md.color,
-      shadowSigma: theme.elevation.md.sigma,
-      shadowOffset: theme.elevation.md.offset
+      shadow: .init(
+        color: theme.elevation.md.color,
+        sigma: theme.elevation.md.sigma,
+        offset: theme.elevation.md.offset
+      )
     )
     patch.label = inferredTitle ?? "Menu"
     patch.assigned.formUnion([.position, .insets, .label])

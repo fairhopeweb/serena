@@ -3,7 +3,7 @@ import SerenaRender
 /// Pure-Swift ICC v2/v4 matrix+TRC profile parser and embedded metadata extractor for PNG
 /// (`iCCP`, `sRGB`, `cHRM`, `gAMA`), JPEG (`APP2` `ICC_PROFILE` multi-chunk reassembly),
 /// and WebP (`ICCP`).
-public enum ICCProfileParser {
+package enum ICCProfileParser {
   private static let maxICCBytes = 4 * 1_024 * 1_024
   private static let maxTagCount = 4_096
   private static let maxLUTEntries = 65_536
@@ -15,7 +15,7 @@ public enum ICCProfileParser {
 
   /// Auto-detects container format (PNG, JPEG, or WebP) and extracts an embedded color profile,
   /// returning `nil` if no color space metadata is present.
-  public static func extract(from bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
+  package static func extract(from bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
     switch ImageDecoder.detectFormat(bytes) {
     case .png:
       return try extractFromPNG(bytes)
@@ -29,7 +29,7 @@ public enum ICCProfileParser {
   }
 
   /// Parses raw ICC v2/v4 matrix+TRC profile bytes into a D65-adapted `ColorSpaceProfile`.
-  public static func parseICC(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile {
+  package static func parseICC(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile {
     guard bytes.count >= 132 && bytes.count <= maxICCBytes else {
       throw .invalidHeader("ICC profile size \(bytes.count) out of valid range")
     }
@@ -119,7 +119,7 @@ public enum ICCProfileParser {
 
 extension ICCProfileParser {
   /// Extracts color profile metadata from a PNG (`iCCP`, `sRGB`, or `cHRM`/`gAMA` chunks).
-  public static func extractFromPNG(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
+  package static func extractFromPNG(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
     guard bytes.count >= 8 && Array(bytes[0..<8]) == PNGCodec.signature else {
       throw .invalidHeader("Invalid PNG signature")
     }
@@ -200,7 +200,7 @@ extension ICCProfileParser {
   }
 
   /// Reassembles and parses multi-chunk JPEG `APP2` `ICC_PROFILE` segments.
-  public static func extractFromJPEG(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
+  package static func extractFromJPEG(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
     guard bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 else {
       throw .invalidHeader("Invalid JPEG SOI marker")
     }
@@ -264,7 +264,7 @@ extension ICCProfileParser {
   }
 
   /// Extracts and parses a WebP RIFF `ICCP` chunk if present.
-  public static func extractFromWebP(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
+  package static func extractFromWebP(_ bytes: [UInt8]) throws(ImageError) -> ColorSpaceProfile? {
     guard
       bytes.count >= 12
         && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46

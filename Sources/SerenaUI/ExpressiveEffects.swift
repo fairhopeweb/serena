@@ -10,7 +10,7 @@ public struct MeshGradient: PrimitiveView, ViewLowerable, PaintedLeafView {
   public let colors: [Color]
   public let speed: Float
   public let intensity: Float
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     colors: [Color],
@@ -212,7 +212,7 @@ public struct LiveWaveformView: PrimitiveView, ViewLowerable, PaintedLeafView {
   public let barCount: Int
   public let gapRatio: Float
   public let bottomAligned: Bool
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     bars: LiveBars,

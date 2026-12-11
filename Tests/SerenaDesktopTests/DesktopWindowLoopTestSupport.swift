@@ -61,6 +61,7 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   }
 
   let videoDriverName: String
+  let nativeWindowHandle: NativeSurfaceHandle?
   let initialConfig: WindowConfig
   private let state: Mutex<State>
   private let memoryClipboard = MemoryClipboard()
@@ -70,11 +71,13 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
   init(
     config: WindowConfig,
     videoDriverName: String = "mock",
+    nativeWindowHandle: NativeSurfaceHandle? = nil,
     initialSafeAreaInsets: EdgeInsets = .zero,
     sharedWake: SharedMockQueueWake? = nil,
     onBeforeClose: (@Sendable () -> Void)? = nil
   ) {
     self.videoDriverName = videoDriverName
+    self.nativeWindowHandle = nativeWindowHandle
     self.initialConfig = config
     self.state = Mutex(
       State(
@@ -235,6 +238,8 @@ internal final class MockDesktopWindowHost: LiveWindowHost, Sendable {
           current.windowState.needsRedraw = true
         case .liveResizeChange(let active):
           current.windowState.isInLiveResize = active
+        case .focusChange(let focused):
+          current.windowState.isFocused = focused
         default:
           break
         }

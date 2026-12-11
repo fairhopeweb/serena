@@ -1,6 +1,5 @@
 import Serena
 import SerenaAppTooling
-import SerenaInspector
 
 @main
 struct SerenaVoiceHUDApp: ToolingApp {
@@ -8,40 +7,46 @@ struct SerenaVoiceHUDApp: ToolingApp {
   static let abstract = "Hex-class 120 Hz floating voice-to-text pill HUD built with Serena."
 
   var body: some Scene {
-    OverlayPanel(
-      "Serena Voice",
-      id: "voice-hud",
-      width: 440,
-      height: 168,
-      overlaySpec: .floatingHUD,
-      behindWindowMaterial: .glass,
-      contentSizing: .fit,
-      initiallyVisible: false,
-      transparent: true
-    ) {
-      VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
-    }
-    .overlaySpec(.floatingHUD)
-    .behindWindowMaterial(.glass, cornerRadius: 28)
-    .contentSizing(.fit)
-    .initiallyVisible(false)
-    .preferredColorScheme(.dark)
-    .environment(\.fontResolutionPolicy, .synchronous)
+    #if os(macOS)
+      OverlayPanel(
+        "Serena Voice",
+        id: "voice-hud",
+        width: 440,
+        height: 168,
+        overlaySpec: .floatingHUD,
+        contentSizing: .fit,
+        initiallyVisible: false,
+        transparent: true
+      ) {
+        VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
+      }
+      .behindWindowMaterial(.glass, cornerRadius: 28)
+      .preferredColorScheme(.dark)
+      .environment(\.fontResolutionPolicy, .synchronous)
 
-    MenuBarExtra(
-      "Voice HUD",
-      id: "voice-tray",
-      systemImage: "mic.fill",
-      tooltip: "Serena Voice HUD — Hold Right ⌥ to Talk",
-      menuItems: [
-        SystemTrayMenuItem(id: "toggle-hud", title: "Toggle Voice HUD"),
-        SystemTrayMenuItem(id: "trigger-mode", title: "Hold Right ⌥ to Talk", isChecked: true),
-        .separator(id: "sep-voice"),
-        SystemTrayMenuItem(id: "quit", title: "Quit"),
-      ],
-      panelID: "voice-hud"
-    )
-    .daemonMode(true)
+      MenuBarExtra(
+        "Voice HUD",
+        id: "voice-tray",
+        systemImage: "mic.fill",
+        tooltip: "Serena Voice HUD — Hold Right ⌥ to Talk",
+        menuItems: [
+          .init(id: "toggle", title: "Toggle Voice HUD"),
+          .init(
+            id: "trigger-mode", title: "Hold Right ⌥ to Talk", isEnabled: false, isChecked: true),
+          .separator(id: "sep-voice"),
+          .init(id: "quit", title: "Quit"),
+        ],
+        panelID: "voice-hud"
+      )
+      .daemonMode(true)
+    #else
+      Window("Serena Voice", id: "voice-hud", width: 580, height: 200) {
+        VoiceHUDView(model: VoiceHUDModel.preset(for: "live-panel"))
+      }
+      .windowMinSize(width: 580, height: 200)
+      .preferredColorScheme(.dark)
+      .environment(\.fontResolutionPolicy, .synchronous)
+    #endif
 
     NamedScene(
       "recording-dark",

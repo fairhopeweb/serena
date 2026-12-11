@@ -5,18 +5,18 @@ private import SerenaLayout
 /// Diffing operates strictly over reachable nodes from `rootID` with deduplicated, cycle-free
 /// spanning-tree children, bit-aware `NaN`/`-0.0` bounds comparison, and synchronized `.focused`
 /// states so focus changes emit minimal updates for both old and new focused nodes.
-public struct SemanticTreeDiff: Sendable, Equatable {
-  public let added: [SemanticNode]
-  public let updated: [SemanticNode]
-  public let removed: [SemanticNodeID]
-  public let rootChanged: Bool
-  public let oldRootID: SemanticNodeID?
-  public let newRootID: SemanticNodeID
-  public let focusChanged: Bool
-  public let oldFocusedID: SemanticNodeID?
-  public let newFocusedID: SemanticNodeID?
+package struct SemanticTreeDiff: Sendable, Equatable {
+  package let added: [SemanticNode]
+  package let updated: [SemanticNode]
+  package let removed: [SemanticNodeID]
+  package let rootChanged: Bool
+  package let oldRootID: SemanticNodeID?
+  package let newRootID: SemanticNodeID
+  package let focusChanged: Bool
+  package let oldFocusedID: SemanticNodeID?
+  package let newFocusedID: SemanticNodeID?
 
-  public init(
+  package init(
     added: [SemanticNode],
     updated: [SemanticNode],
     removed: [SemanticNodeID],
@@ -39,12 +39,12 @@ public struct SemanticTreeDiff: Sendable, Equatable {
   }
 
   /// Whether no reachable nodes, root ID, or focus changed between snapshots.
-  public var isEmpty: Bool {
+  package var isEmpty: Bool {
     added.isEmpty && updated.isEmpty && removed.isEmpty && !rootChanged && !focusChanged
   }
 
   /// Computes a minimal, deterministically ordered diff from `previous` (or `nil`) to `next`.
-  public static func diff(from previous: SemanticTree?, to next: SemanticTree) -> Self {
+  package static func diff(from previous: SemanticTree?, to next: SemanticTree) -> Self {
     let nextReachable = canonicalReachableNodes(in: next)
     guard let previous else {
       let allAdded = nextReachable.values.sorted { $0.id < $1.id }

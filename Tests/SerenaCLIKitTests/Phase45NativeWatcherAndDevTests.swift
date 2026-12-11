@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 
 @testable import SerenaCLIKit
+@testable import SerenaFileWatching
 
 #if canImport(FoundationEssentials)
   import FoundationEssentials
@@ -18,7 +19,7 @@ import Testing
   import Musl
 #endif
 
-private enum Phase45WatcherFS {
+enum Phase45WatcherFS {
   static func makeTempDir(prefix: String) throws -> String {
     let token = UInt64.random(in: 100_000...999_999)
     let dir = PackageFileSystem.joinPath(POSIXFileIO.temporaryDirectory, "\(prefix)-\(token)")
@@ -192,6 +193,30 @@ struct Phase45NativeWatcherAndDevTests {
         + "inPlace=\(Int(inPlaceMs.rounded())), nested=\(Int(nestedEditMs.rounded())), "
         + "delete=\(Int(deleteMs.rounded())), stop=\(Int(stopMs.rounded()))"
     )
+  }
+
+  @Test("A single file stays watched across atomic replacements, deletion and recreation")
+  func watchesReplacementVnodes() async throws {
+    let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-replace")
+    defer { Phase45WatcherFS.removeTree(root) }
+    let path = PackageFileSystem.joinPath(root, "tokens.json")
+    try POSIXFileIO.writeUTF8("{}", to: path)
+    let watcher = NativeFileWatcher(roots: ["./tokens.json"], baseDirectory: root)
+    defer { watcher.stop() }
+    var iter = watcher.events.makeAsyncIterator()
+    for edit in 1...3 {
+      if edit == 3 {
+        try PackageFileSystem.removeItemIfExists(at: path)
+        try #require(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+      }
+      try POSIXFileIO.writeUTF8("{\"v\":\(edit)}", to: path)
+      let replacement = try #require(await Phase45WatcherFS.nextEvent(from: &iter))
+      #expect(!replacement.usedPollingFallback)
+      #expect(replacement.paths.count == 1 && replacement.paths[0].hasSuffix("tokens.json"))
+      #expect(Phase45WatcherFS.appendInPlace(" ", to: path))
+      let mutation = try #require(await Phase45WatcherFS.nextEvent(from: &iter))
+      #expect(mutation.paths == replacement.paths)
+    }
   }
 
   @Test("NativeFileWatcher stop() is idempotent, closes all FDs across bursts, & watches files")

@@ -5,119 +5,27 @@ internal import SerenaRuntime
 internal import SerenaUI
 private import Synchronization
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
-  private import WinSDK
-#endif
+/// Single-consumer wake gate for Thread 0 while a daemon has no open windows.
+/// A wake before the wait stays pending; multiple wakes coalesce into one pump pass.
+internal final class DaemonWakeGate: WindowWakeHandle {
+  private let gate = OSConditionLock()
+  private let signalled = Atomic(false)
 
-/// `@safe` zero-CPU OS blocking wake gate used by `DesktopWindowLoop` when running in windowless
-/// daemon mode (`slots.isEmpty`), woken immediately by tray clicks, global shortcuts, panel
-/// toggles, or explicit shutdown requests.
-@safe
-internal final class DaemonWakeGate: WindowWakeHandle, @unchecked Sendable {
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private let mutexPtr: UnsafeMutablePointer<pthread_mutex_t>
-    private let condPtr: UnsafeMutablePointer<pthread_cond_t>
-    private let signalled = Mutex(false)
-
-    init() {
-      let m = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
-      let c = UnsafeMutablePointer<pthread_cond_t>.allocate(capacity: 1)
-      unsafe m.initialize(to: pthread_mutex_t())
-      unsafe c.initialize(to: pthread_cond_t())
-      _ = unsafe pthread_mutex_init(m, nil)
-      _ = unsafe pthread_cond_init(c, nil)
-      unsafe self.mutexPtr = m
-      unsafe self.condPtr = c
+  func wake() {
+    gate.withLock {
+      signalled.store(true, ordering: .relaxed)
+      gate.signal()
     }
+  }
 
-    deinit {
-      _ = unsafe pthread_cond_destroy(condPtr)
-      _ = unsafe pthread_mutex_destroy(mutexPtr)
-      unsafe condPtr.deallocate()
-      unsafe mutexPtr.deallocate()
-    }
-
-    func wake() {
-      _ = unsafe pthread_mutex_lock(mutexPtr)
-      signalled.withLock { $0 = true }
-      _ = unsafe pthread_cond_broadcast(condPtr)
-      _ = unsafe pthread_mutex_unlock(mutexPtr)
-    }
-
-    func wait(timeoutMilliseconds: Int32) {
-      _ = unsafe pthread_mutex_lock(mutexPtr)
-      defer { _ = unsafe pthread_mutex_unlock(mutexPtr) }
-      if signalled.withLock({ current -> Bool in
-        if current {
-          current = false
-          return true
-        }
-        return false
-      }) {
-        return
+  func wait(timeoutMilliseconds: Int32) {
+    gate.withLock {
+      gate.wait(timeoutMilliseconds: timeoutMilliseconds) {
+        !signalled.load(ordering: .relaxed)
       }
-      if timeoutMilliseconds == 0 {
-        return
-      }
-      if timeoutMilliseconds < 0 {
-        while !signalled.withLock({ $0 }) {
-          _ = unsafe pthread_cond_wait(condPtr, mutexPtr)
-        }
-        signalled.withLock { $0 = false }
-        return
-      }
-      var ts = timespec()
-      _ = unsafe clock_gettime(CLOCK_REALTIME, &ts)
-      let addNs = Int64(timeoutMilliseconds) * 1_000_000
-      let totalNs = Int64(ts.tv_nsec) + addNs
-      ts.tv_sec += Int(totalNs / 1_000_000_000)
-      ts.tv_nsec = Int(totalNs % 1_000_000_000)
-      while !signalled.withLock({ $0 }) {
-        let rc = unsafe pthread_cond_timedwait(condPtr, mutexPtr, &ts)
-        if rc != 0 && rc != EINTR {
-          break
-        }
-      }
-      signalled.withLock { $0 = false }
+      signalled.store(false, ordering: .relaxed)
     }
-  #elseif os(Windows)
-    private let eventHandle: HANDLE?
-
-    init() {
-      unsafe self.eventHandle = CreateEventW(nil, false, false, nil)
-    }
-
-    deinit {
-      if let handle = unsafe eventHandle {
-        _ = unsafe CloseHandle(handle)
-      }
-    }
-
-    func wake() {
-      if let handle = unsafe eventHandle {
-        _ = unsafe SetEvent(handle)
-      }
-    }
-
-    func wait(timeoutMilliseconds: Int32) {
-      guard let handle = unsafe eventHandle else { return }
-      let ms: DWORD = timeoutMilliseconds < 0 ? INFINITE : DWORD(timeoutMilliseconds)
-      _ = unsafe WaitForSingleObject(handle, ms)
-    }
-  #else
-    private let signalled = Mutex(false)
-    init() {}
-    func wake() { signalled.withLock { $0 = true } }
-    func wait(timeoutMilliseconds _: Int32) { signalled.withLock { $0 = false } }
-  #endif
+  }
 }
 
 /// Thread-safe FIFO queue bridging `PanelController` / `TogglePanelAction` calls to OS Thread 0.
@@ -183,10 +91,13 @@ internal struct MacCocoaDaemonWakeHandle: WindowWakeHandle, Sendable {
   }
 }
 
-/// Session-scoped daemon, system-tray, global-shortcut, panel-controller, and 120 Hz DisplayLink
+/// Session-scoped daemon, system-tray, global-shortcut, and panel-controller
 /// services attached to `DesktopWindowLoop.SessionState`.
 internal final class DesktopDaemonRuntime: Sendable {
-  let isDaemonMode: Bool
+  private let runsAsDaemon: Bool
+  var isDaemonMode: Bool {
+    runsAsDaemon && (menuBarExtras.isEmpty || trayCenter.hasInstalledItems)
+  }
   let useMacCocoaRunLoop: Bool
   let menuBarExtras: [MenuBarExtraDescriptor]
   let daemonWakeGate = DaemonWakeGate()
@@ -195,7 +106,6 @@ internal final class DesktopDaemonRuntime: Sendable {
   let panelQueue: DesktopPanelQueue
   let panelController: PanelController
   let togglePanelAction: TogglePanelAction
-  let displayLinkPacer: DisplayLinkPacer
   let shellServices: DesktopShellServicesRuntime
   private let accessoryApplied = Mutex(false)
 
@@ -210,7 +120,7 @@ internal final class DesktopDaemonRuntime: Sendable {
     hasCustomWindowFactory: Bool = false,
     existingShellServices: DesktopShellServicesRuntime? = nil
   ) {
-    self.isDaemonMode = catalog.runsAsDaemon
+    self.runsAsDaemon = catalog.runsAsDaemon
     let useLiveOS =
       options.videoDriverOverride == nil && !hasCustomWindowFactory
       && options.trayDriverFactory == nil && options.shortcutDriverFactory == nil
@@ -243,9 +153,6 @@ internal final class DesktopDaemonRuntime: Sendable {
     self.togglePanelAction = TogglePanelAction { id in
       pQueue.enqueue(.toggle(id: id))
     }
-    self.displayLinkPacer =
-      options.displayLinkPacer
-      ?? DisplayLinkPacer(useNativeDisplayLink: options.videoDriverOverride == nil)
     shortcutCenter.setWakeHandler { activeWakeProxy.wake() }
     options.onShortcutCenterReady?(shortcutCenter)
   }
@@ -264,12 +171,13 @@ internal final class DesktopDaemonRuntime: Sendable {
     hasCocoaDriver: Bool
   ) {
     let pQueue = panelQueue
+    var failedInstallCount = 0
     for extra in menuBarExtras {
       let spec = extra.makeTrayItemSpec()
       let panelID = extra.panelID
       let onClick = extra.onClick
       let onMenu = extra.onMenuItemSelected
-      _ = trayCenter.install(
+      let installed = trayCenter.install(
         spec: spec,
         wake: { activeWakeProxy.wake() },
         handler: { event in
@@ -284,9 +192,23 @@ internal final class DesktopDaemonRuntime: Sendable {
               onMenu(menuItemID)
             } else if menuItemID == "quit" {
               controller.requestStop()
+            } else if let panelID {
+              switch menuItemID {
+              case "open", "open-\(panelID)": pQueue.enqueue(.show(id: panelID))
+              case "toggle", "toggle-\(panelID)": pQueue.enqueue(.toggle(id: panelID))
+              default: break
+              }
             }
           }
         }
+      )
+      if !installed { failedInstallCount += 1 }
+    }
+    if failedInstallCount > 0 {
+      SerenaLogging.logWarning(
+        component: "desktop",
+        "System tray driver could not install requested menu bar items",
+        metadata: ["failedCount": String(failedInstallCount)]
       )
     }
     if isDaemonMode && (hasCocoaDriver || useMacCocoaRunLoop) {
@@ -300,7 +222,6 @@ internal final class DesktopDaemonRuntime: Sendable {
 
   func shutdown() {
     panelQueue.close()
-    displayLinkPacer.stopImmediately()
     shellServices.shutdown()
     trayCenter.shutdown()
     shortcutCenter.shutdown()
@@ -326,7 +247,9 @@ extension DesktopWindowLoop {
   ) -> (any Error)? {
     do {
       try Self.bootstrapAllSlots(slots: &slots, surfaceDescriptors: surfaceDescriptors)
-      Self.flushAllShellUpdates(slots: &slots)
+      for index in slots.indices {
+        slots[index].applyPendingShellUpdates()
+      }
       Self.pruneClosedSlots(slots: &slots, usedIDs: &usedIDs, session: session)
       let hasCocoa = slots.contains { $0.context.host.videoDriverName == "cocoa" }
       session.daemon.installMenuBarExtras(
@@ -334,6 +257,11 @@ extension DesktopWindowLoop {
         controller: session.controller,
         hasCocoaDriver: hasCocoa
       )
+      if !session.daemon.menuBarExtras.isEmpty && !session.daemon.isDaemonMode,
+        !slots.contains(where: { $0.context.host.windowState.isVisible })
+      {
+        throw DesktopAppError.invalidConfiguration("No system tray item could be installed")
+      }
       session.activeWakeProxy.setPrimary(
         slots.first?.context.host.wakeHandle ?? session.daemon.idleDaemonWakeHandle
       )
@@ -421,7 +349,7 @@ extension DesktopWindowLoop {
           slot.context.host.setFrame(frame)
           let ws = slot.context.host.windowState
           _ = slot.context.shellControls.updateWindowGeometry(ws)
-          if slot.context.usedHardwareSurface && !Self.isSurfacePaused(ws) {
+          if slot.context.usedHardwareSurface && !ws.isSurfacePaused {
             slot.context.renderChannel.requestResizeAndPresent(
               width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: true
             )

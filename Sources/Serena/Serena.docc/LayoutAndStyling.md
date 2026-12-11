@@ -4,9 +4,10 @@ Compose responsive desktop interfaces with Serena's pure-Swift Flexbox, CSS Grid
 
 ## Flexbox and CSS Grid containers
 
-Serena's ``LayoutStore`` evaluates Flexbox, CSS Grid, Block, and Absolute positioning directly in pure Swift without external C layout engines:
+Serena's `LayoutStore` evaluates Flexbox, CSS Grid, Block, and Absolute positioning directly in pure Swift without external C layout engines:
 
-- **Stacks (``VStack``, ``HStack``, ``ZStack``)**: Map onto Flexbox rows/columns and overlay stacking with `.frame(...)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.alignSelf(_:)`, `.layoutPriority(_:)`, and `Spacer`.
+- **Stacks**: Use ``HStack`` for a row, ``VStack`` for a column, and ``ZStack`` for overlapping views. In a row or column, `alignment:` aligns children across the stack, while `contentAlignment:` positions the group along the stack. For example, `HStack(spacing: 8, contentAlignment: .trailing)` keeps 8 points between children and places the group at the trailing edge. `HStack(minimumSpacing: 8)` divides extra space equally between gaps instead.
+- **Child alignment**: Override one child's alignment with `.stackAlignment(vertical: .top)` in a row or `.stackAlignment(horizontal: .leading)` in a column. Use `.fillCrossAxis()` to fill the row's height or the column's width.
 - **CSS ``GridView``**: Defines explicit CSS track templates (fixed lengths, fractional `fr` tracks, and gaps) paired with `.gridSpan(columns:rows:)` on child items.
 
 ```swift
@@ -46,7 +47,7 @@ Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
       .gridColumnAlignment(.trailing)
   }
   GridRow {
-    Text("Note: verified on Apple Silicon and Lavapipe")
+    Text("Target: Metal and Vulkan")
       .gridCellColumns(2)
       .foregroundStyle(.secondary)
   }
@@ -75,6 +76,8 @@ ViewThatFits(in: .horizontal) {
 Implement ``Layout`` when you need custom geometric placement such as radial menus, flow-wrapping tag clouds, or masonry columns:
 
 ```swift
+import Serena
+
 struct FlowRowLayout: Layout {
   var spacing: Float = 8
 
@@ -142,7 +145,14 @@ Use ``AnyLayout`` (`VStackLayout`, `HStackLayout`, `ZStackLayout`, or custom ``L
 
 Read active design tokens from `@Environment(\.theme)` (``Theme``) so views adapt automatically to light and dark modes (`theme.palette`, `theme.typography`, `theme.spacing`, `theme.radii`, `theme.elevation`).
 
-Override color scheme or custom themes per subtree with `.preferredColorScheme(_:)` and `.preferredTheme(_:)`. During development, pass `--tokens tokens.json` to `serena dev` (or `--hot-tokens tokens.json` to any ``/SerenaAppTooling/ToolingApp``) to patch tokens live via ``/SerenaAppTooling/TokenPatchLoader`` without restarting:
+Apply `.preferredTheme(.dark)` to a view to set the theme and color scheme for its subtree.
+Use `.environment(\.colorScheme, .dark)` to override only the color scheme and keep the
+current theme tokens. To set a scene's initial color scheme, apply `.preferredColorScheme(.dark)`
+to the scene.
+
+During development, pass `--tokens tokens.json` to `serena dev` (or `--hot-tokens tokens.json`
+to any ``/SerenaAppTooling/ToolingApp``) to patch tokens live via
+``/SerenaAppTooling/TokenPatchLoader`` without restarting:
 
 ```json
 {
@@ -162,7 +172,7 @@ Override color scheme or custom themes per subtree with `.preferredColorScheme(_
 
 ## Debugging sizing with layout.explain
 
-``LayoutStore`` computes ``LayoutExplanation`` records lazily on demand with zero steady-frame overhead. Inspect why a view received specific dimensions in three ways:
+`LayoutStore` computes `LayoutExplanation` records lazily on demand with zero steady-frame overhead. Inspect why a view received specific dimensions in three ways:
 
 - **In `Swift Testing`**: Call `try await session.explainLayout(key: "run-build-button")` on ``/SerenaTesting/HeadlessSession``.
 - **Over MCP**: Call `serena_layout_explain` with `{"key": "run-build-button"}` and pair with `serena_layout_overlay` to visualize bounding boxes and `.id(...)` labels.

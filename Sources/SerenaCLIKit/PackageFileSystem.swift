@@ -115,7 +115,10 @@ internal enum PackageFileSystem {
     }
   }
 
-  internal static func removeItemIfExists(at path: String) throws(PackageError) {
+  internal static func removeItemIfExists(
+    at path: String,
+    protecting inputs: [String] = []
+  ) throws(PackageError) {
     guard POSIXFileIO.isValidPath(path) else {
       throw .fileOperationFailed(operation: "remove", path: path, reason: "invalid path")
     }
@@ -125,6 +128,9 @@ internal enum PackageFileSystem {
         path: path,
         reason: "refusing to delete root or special directory"
       )
+    }
+    if !inputs.isEmpty {
+      try Self.validateDisjointPaths(output: path, inputs: inputs)
     }
     guard Self.fileExists(at: path) else {
       return
@@ -325,6 +331,34 @@ internal enum PackageFileSystem {
 }
 
 extension PackageFileSystem {
+  private static func validateDisjointPaths(
+    output: String,
+    inputs: [String]
+  ) throws(PackageError) {
+    func key(_ path: String) -> String {
+      Self.normalizedComparisonKey(Self.canonicalPath(path))
+    }
+    func contains(_ directory: String, _ path: String) -> Bool {
+      path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
+    }
+
+    let target = key(output)
+    for input in inputs {
+      let source = key(input)
+      var overlaps = contains(target, source) || contains(source, target)
+      // A symlink inside the output may point outside it. Protect the link itself, too.
+      var ancestor = FilePath(URL(fileURLWithPath: input).path)
+      while !overlaps && ancestor.removeLastComponent() {
+        overlaps = contains(target, key(ancestor.string))
+      }
+      if overlaps {
+        throw .invalidPath(
+          field: "artifact", path: output, reason: "overlaps packaging input '\(input)'"
+        )
+      }
+    }
+  }
+
   private static func validateCopyEndpoints(
     from source: String,
     to destination: String,

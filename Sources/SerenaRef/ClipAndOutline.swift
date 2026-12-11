@@ -1,16 +1,16 @@
 internal import SerenaRender
 
 /// Decoded soft-edge rectangular and rounded/continuous clip mask (`clip.wgsl`).
-public struct ClipEvaluator: Sendable, Equatable {
-  public let rect: SIMD4<Float>
-  public let fadeWidths: SIMD4<Float>
-  public let offsets: SIMD4<Float>
-  public let stopFlags: SIMD4<UInt32>
-  public let stopTs: SIMD4<Float>
-  public let stopYs: SIMD4<Float>
-  public let radii: SIMD4<Float>?
+package struct ClipEvaluator: Sendable, Equatable {
+  package let rect: SIMD4<Float>
+  package let fadeWidths: SIMD4<Float>
+  package let offsets: SIMD4<Float>
+  package let stopFlags: SIMD4<UInt32>
+  package let stopTs: SIMD4<Float>
+  package let stopYs: SIMD4<Float>
+  package let radii: SIMD4<Float>?
 
-  public init(clip: SIMD4<Float>, fade: SIMD4<UInt32>, fadeStops: SIMD2<Float> = .zero) {
+  package init(clip: SIMD4<Float>, fade: SIMD4<UInt32>, fadeStops: SIMD2<Float> = .zero) {
     self.rect = clip
     if (fade.x | fade.y) != 0 {
       let xy = GPUInstance.unpackFloat16x2(fade.x)
@@ -56,7 +56,7 @@ public struct ClipEvaluator: Sendable, Equatable {
   }
 
   /// Returns clip coverage in `[0, 1]` at device-pixel center `point` (`clip_alpha_stops`).
-  public func alpha(at point: SIMD2<Float>) -> Float {
+  package func alpha(at point: SIMD2<Float>) -> Float {
     guard rect.x.isFinite && rect.y.isFinite && rect.z.isFinite && rect.w.isFinite,
       rect.z > rect.x && rect.w > rect.y,
       point.x.isFinite && point.y.isFinite
@@ -100,7 +100,7 @@ public struct ClipEvaluator: Sendable, Equatable {
 }
 
 extension UberSDF {
-  public static func ramp(distance d: Float, fade: Float) -> Float {
+  package static func ramp(distance d: Float, fade: Float) -> Float {
     guard d.isFinite && fade.isFinite else { return 0.0 }
     if fade == 0.0 {
       return clamp01(d + 0.5)
@@ -109,7 +109,7 @@ extension UberSDF {
     return fade < 0.0 ? x : (x * x * (3.0 - 2.0 * x))
   }
 
-  public static func rampStops(
+  package static func rampStops(
     distance d: Float,
     fade: Float,
     ts: SIMD4<Float>,
@@ -138,19 +138,19 @@ extension UberSDF {
     return 1.0
   }
 
-  public static func unpackFloat16(_ bits: UInt32) -> Float {
+  package static func unpackFloat16(_ bits: UInt32) -> Float {
     GPUInstance.unpackFloat16(bits)
   }
 
-  public static func unpackFloat16x2(_ packed: UInt32) -> SIMD2<Float> {
+  package static func unpackFloat16x2(_ packed: UInt32) -> SIMD2<Float> {
     GPUInstance.unpackFloat16x2(packed)
   }
 
-  public static func packFloat16(_ value: Float) -> UInt16 {
+  package static func packFloat16(_ value: Float) -> UInt16 {
     GPUInstance.packFloat16(value)
   }
 
-  public static func packFade(
+  package static func packFade(
     widths: SIMD4<Float>,
     origins: SIMD4<Float>,
     clip: SIMD4<Float>,
@@ -159,11 +159,11 @@ extension UberSDF {
     GPUInstance.packFade(widths: widths, origins: origins, clip: clip, clipRadii: clipRadii)
   }
 
-  public static func packClipRadii(clip: SIMD4<Float>, radii: SIMD4<Float>) -> UInt32 {
+  package static func packClipRadii(clip: SIMD4<Float>, radii: SIMD4<Float>) -> UInt32 {
     GPUInstance.packClipRadii(clip: clip, radii: radii)
   }
 
-  public static func unpackClipRadii(_ word: UInt32) -> SIMD4<Float> {
+  package static func unpackClipRadii(_ word: UInt32) -> SIMD4<Float> {
     GPUInstance.unpackClipRadii(word)
   }
 }

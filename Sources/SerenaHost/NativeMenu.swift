@@ -1,18 +1,18 @@
-public import SerenaCore
+package import SerenaCore
 public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `NativeMenuDriver` for platforms without a native menu implementation.
-public struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
-  public init() {}
+package struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
+  package init() {}
 
   @discardableResult
-  public func installMainMenu(_: NativeMenuSpec, wake _: (@Sendable () -> Void)?) -> Bool {
+  package func installMainMenu(_: NativeMenuSpec, wake _: (@Sendable () -> Void)?) -> Bool {
     false
   }
 
   @discardableResult
-  public func showContextMenu(
+  package func showContextMenu(
     _: NativeMenuSpec,
     in _: NativeSurfaceHandle,
     at _: SIMD2<Float>
@@ -20,19 +20,19 @@ public struct UnsupportedNativeMenuDriver: NativeMenuDriver, Sendable {
     false
   }
 
-  public func drainEvents() -> [NativeMenuEvent] { [] }
-  public func shutdown() {}
+  package func drainEvents() -> [NativeMenuEvent] { [] }
+  package func shutdown() {}
 }
 
 /// Recorded OS context-menu presentation request captured by `MockNativeMenuDriver`.
-public struct MockContextMenuRequest: Sendable, Equatable {
-  public let spec: NativeMenuSpec
-  public let windowHandle: NativeSurfaceHandle
-  public let position: SIMD2<Float>
+package struct MockContextMenuRequest: Sendable, Equatable {
+  package let spec: NativeMenuSpec
+  package let windowHandle: NativeSurfaceHandle
+  package let position: SIMD2<Float>
 }
 
 /// Deterministic mock `NativeMenuDriver` for headless tests across all platforms.
-public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
+package final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
   private struct Storage: Sendable {
     var mainMenu: NativeMenuSpec?
     var installMainMenuCount: Int = 0
@@ -44,14 +44,14 @@ public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
 
   private let storage = Mutex(Storage())
 
-  public init() {}
+  package init() {}
 
-  public var installedMainMenu: NativeMenuSpec? { storage.withLock { $0.mainMenu } }
-  public var installMainMenuCount: Int { storage.withLock { $0.installMainMenuCount } }
-  public var contextMenuRequests: [MockContextMenuRequest] { storage.withLock { $0.contextMenus } }
-  public var shutdownCount: Int { storage.withLock { $0.shutdownCount } }
+  package var installedMainMenu: NativeMenuSpec? { storage.withLock { $0.mainMenu } }
+  package var installMainMenuCount: Int { storage.withLock { $0.installMainMenuCount } }
+  package var contextMenuRequests: [MockContextMenuRequest] { storage.withLock { $0.contextMenus } }
+  package var shutdownCount: Int { storage.withLock { $0.shutdownCount } }
 
-  public func simulateItemSelected(id: String) {
+  package func simulateItemSelected(id: String) {
     let wake = storage.withLock { current -> (@Sendable () -> Void)? in
       current.events.append(.itemSelected(id: id))
       return current.wake
@@ -60,7 +60,7 @@ public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
   }
 
   @discardableResult
-  public func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool {
+  package func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool {
     storage.withLock { current in
       current.mainMenu = spec
       current.installMainMenuCount += 1
@@ -70,7 +70,7 @@ public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
   }
 
   @discardableResult
-  public func showContextMenu(
+  package func showContextMenu(
     _ spec: NativeMenuSpec,
     in windowHandle: NativeSurfaceHandle,
     at position: SIMD2<Float>
@@ -84,7 +84,7 @@ public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
     return true
   }
 
-  public func drainEvents() -> [NativeMenuEvent] {
+  package func drainEvents() -> [NativeMenuEvent] {
     storage.withLock { current in
       guard !current.events.isEmpty else { return [] }
       var drained: [NativeMenuEvent] = []
@@ -93,7 +93,7 @@ public final class MockNativeMenuDriver: NativeMenuDriver, Sendable {
     }
   }
 
-  public func shutdown() {
+  package func shutdown() {
     storage.withLock { current in
       current.mainMenu = nil
       current.wake = nil
@@ -113,10 +113,10 @@ public final class NativeMenuCenter: Sendable {
     var isShutDown: Bool = false
   }
 
-  public let driver: any NativeMenuDriver
+  package let driver: any NativeMenuDriver
   private let storage = Mutex(Storage())
 
-  public init(driver: any NativeMenuDriver = DesktopShellDriverRegistry.makeNativeMenuDriver()) {
+  package init(driver: any NativeMenuDriver = DesktopShellDriverRegistry.makeNativeMenuDriver()) {
     self.driver = driver
   }
 
@@ -125,7 +125,7 @@ public final class NativeMenuCenter: Sendable {
   }
 
   @discardableResult
-  public func installMainMenu(
+  package func installMainMenu(
     _ spec: NativeMenuSpec,
     wake: (@Sendable () -> Void)? = nil,
     handlers: [String: @Sendable () -> Void] = [:]
@@ -143,14 +143,14 @@ public final class NativeMenuCenter: Sendable {
   }
 
   /// Atomically refreshes main-menu action closures without rebuilding the native `NSMenu`.
-  public func updateMainMenuHandlers(_ handlers: [String: @Sendable () -> Void]) {
+  package func updateMainMenuHandlers(_ handlers: [String: @Sendable () -> Void]) {
     storage.withLock { current in
       current.mainMenuHandlers = handlers
     }
   }
 
   @discardableResult
-  public func showContextMenu(
+  package func showContextMenu(
     _ spec: NativeMenuSpec,
     in windowHandle: NativeSurfaceHandle,
     at position: SIMD2<Float>,
@@ -179,7 +179,7 @@ public final class NativeMenuCenter: Sendable {
   }
 
   @discardableResult
-  public func pollEvents() -> [NativeMenuEvent] {
+  package func pollEvents() -> [NativeMenuEvent] {
     let events = driver.drainEvents()
     guard !events.isEmpty else { return [] }
     let (mainHandlers, ctxHandlers, explicit, observer) = storage.withLock {
@@ -195,7 +195,7 @@ public final class NativeMenuCenter: Sendable {
     return events
   }
 
-  public func shutdown() {
+  package func shutdown() {
     let shouldShutdown = storage.withLock { current -> Bool in
       guard !current.isShutDown else { return false }
       current.isShutDown = true

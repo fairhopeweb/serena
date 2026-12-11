@@ -1,4 +1,4 @@
-public import SerenaRender
+package import SerenaRender
 import Synchronization
 
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -241,10 +241,10 @@ internal final class MetalLibraryCache: Sendable {
 /// Owner of an Apple Metal device, command queue, unified MSL library, linear sampler,
 /// and thread-safe compiled render pipeline cache.
 @safe
-public final class MetalContext: Sendable {
+package final class MetalContext: Sendable {
   /// Returns `true` when compiled with the `SerenaMetal` trait on Apple platforms and a hardware
   /// Metal device is available.
-  public static var isSupported: Bool {
+  package static var isSupported: Bool {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       return MTLCreateSystemDefaultDevice() != nil
     #else
@@ -260,13 +260,13 @@ public final class MetalContext: Sendable {
   )
 
   /// Capabilities and identity of the active Metal GPU adapter.
-  public let adapterInfo: WebGPUAdapterInfo
+  package let adapterInfo: WebGPUAdapterInfo
 
   /// Hardware Metal device registry identifier used to key compiled binary archives.
-  public let deviceRegistryID: UInt64
+  package let deviceRegistryID: UInt64
 
   /// Cold-start shader library and `MTLBinaryArchive` load telemetry for this context.
-  public let startupMetrics: MetalStartupMetrics
+  package let startupMetrics: MetalStartupMetrics
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     internal let device: any MTLDevice
@@ -289,7 +289,7 @@ public final class MetalContext: Sendable {
   /// Initializes a native Apple Metal device, retrieves or loads the unified shader library
   /// (precompiled `.metallib` when valid, bounded process cache, or runtime MSL fallback), opens
   /// the persistent `MTLBinaryArchive`, and prepares the on-demand pipeline cache.
-  public convenience init() throws(SerenaGPUError) {
+  package convenience init() throws(SerenaGPUError) {
     try self.init(
       archiveDirectory: nil,
       metallibPath: nil,
@@ -385,7 +385,7 @@ public final class MetalContext: Sendable {
 
   /// Compiles and caches every Metal render pipeline specialization on the active GPU, returning
   /// the validated pipeline names.
-  public func validateAllShaders() throws(SerenaGPUError) -> [String] {
+  package func validateAllShaders() throws(SerenaGPUError) -> [String] {
     var validated: [String] = []
     validated.reserveCapacity(19)
 

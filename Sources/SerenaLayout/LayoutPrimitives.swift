@@ -86,21 +86,21 @@ public struct EdgeInsets: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Logical edge bitmask designating CSS `margin: auto` edges on a `CompactStyle`.
 @frozen
-public struct AutoMarginEdges: OptionSet, BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let rawValue: UInt8
+package struct AutoMarginEdges: OptionSet, BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let rawValue: UInt8
 
   @inlinable
-  public init(rawValue: UInt8) {
+  package init(rawValue: UInt8) {
     self.rawValue = rawValue
   }
 
-  public static let top = AutoMarginEdges(rawValue: 1 << 0)
-  public static let leading = AutoMarginEdges(rawValue: 1 << 1)
-  public static let bottom = AutoMarginEdges(rawValue: 1 << 2)
-  public static let trailing = AutoMarginEdges(rawValue: 1 << 3)
-  public static let horizontal: AutoMarginEdges = [.leading, .trailing]
-  public static let vertical: AutoMarginEdges = [.top, .bottom]
-  public static let all: AutoMarginEdges = [.top, .leading, .bottom, .trailing]
+  package static let top = AutoMarginEdges(rawValue: 1 << 0)
+  package static let leading = AutoMarginEdges(rawValue: 1 << 1)
+  package static let bottom = AutoMarginEdges(rawValue: 1 << 2)
+  package static let trailing = AutoMarginEdges(rawValue: 1 << 3)
+  package static let horizontal: AutoMarginEdges = [.leading, .trailing]
+  package static let vertical: AutoMarginEdges = [.top, .bottom]
+  package static let all: AutoMarginEdges = [.top, .leading, .bottom, .trailing]
 }
 
 /// Compact 16-byte optional edge offsets for absolute positioning.
@@ -225,18 +225,18 @@ public struct PositionInsets: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Available layout space along a single axis for intrinsic and definite sizing probes.
 @frozen
-public enum AvailableSpace: BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum AvailableSpace: BitwiseCopyable, Sendable, Equatable, Hashable {
   case definite(Float)
   case minContent
   case maxContent
 
   @inlinable
-  public static func clampedDefinite(_ value: Float) -> AvailableSpace {
+  package static func clampedDefinite(_ value: Float) -> AvailableSpace {
     value.isFinite ? .definite(max(0, value)) : .maxContent
   }
 
   @inlinable
-  public var definiteValue: Float? {
+  package var definiteValue: Float? {
     if case .definite(let value) = self {
       return value.isFinite ? max(0, value) : nil
     }
@@ -244,19 +244,19 @@ public enum AvailableSpace: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public var isMinContent: Bool {
+  package var isMinContent: Bool {
     if case .minContent = self { return true }
     return false
   }
 
   @inlinable
-  public var isMaxContent: Bool {
+  package var isMaxContent: Bool {
     if case .maxContent = self { return true }
     return false
   }
 
   @inlinable
-  public func subtracting(_ amount: Float) -> AvailableSpace {
+  package func subtracting(_ amount: Float) -> AvailableSpace {
     switch self {
     case .definite(let value):
       let safeValue = value.isFinite ? value : 0
@@ -272,13 +272,13 @@ public enum AvailableSpace: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Intrinsic size and optional typographic baselines returned by `LeafMeasure` and custom solvers.
 @frozen
-public struct LeafMeasurement: BitwiseCopyable, Sendable, Equatable {
-  public var size: SIMD2<Float>
-  public var firstBaseline: Float?
-  public var lastBaseline: Float?
+package struct LeafMeasurement: BitwiseCopyable, Sendable, Equatable {
+  package var size: SIMD2<Float>
+  package var firstBaseline: Float?
+  package var lastBaseline: Float?
 
   @inlinable
-  public init(
+  package init(
     size: SIMD2<Float>,
     firstBaseline: Float? = nil,
     lastBaseline: Float? = nil
@@ -288,7 +288,7 @@ public struct LeafMeasurement: BitwiseCopyable, Sendable, Equatable {
     self.lastBaseline = lastBaseline
   }
 
-  public static let zero = LeafMeasurement(size: .zero)
+  package static let zero = LeafMeasurement(size: .zero)
 }
 
 @frozen
@@ -301,32 +301,32 @@ public enum DisplayMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
 }
 
 @frozen
-public enum FlexDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum FlexDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case row = 0
   case column = 1
   case rowReverse = 2
   case columnReverse = 3
 
   @inlinable
-  public var isRow: Bool {
+  package var isRow: Bool {
     self == .row || self == .rowReverse
   }
 
   @inlinable
-  public var isReverse: Bool {
+  package var isReverse: Bool {
     self == .rowReverse || self == .columnReverse
   }
 }
 
 @frozen
-public enum FlexWrap: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum FlexWrap: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case noWrap = 0
   case wrap = 1
   case wrapReverse = 2
 }
 
 @frozen
-public enum AlignItems: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum AlignItems: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case start = 0
   case center = 1
   case end = 2
@@ -336,7 +336,7 @@ public enum AlignItems: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
 }
 
 @frozen
-public enum AlignContent: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum AlignContent: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case start = 0
   case center = 1
   case end = 2
@@ -347,7 +347,7 @@ public enum AlignContent: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable 
 }
 
 @frozen
-public enum JustifyContent: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum JustifyContent: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case start = 0
   case center = 1
   case end = 2
@@ -363,7 +363,7 @@ public enum PositionType: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable 
 }
 
 @frozen
-public enum OverflowMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum OverflowMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case visible = 0
   case clip = 1
   case scroll = 2
@@ -391,19 +391,19 @@ public enum Dimension: BitwiseCopyable, Sendable, Equatable, Hashable {
   case percent(Float)
 
   @inlinable
-  public var isPercent: Bool {
+  package var isPercent: Bool {
     if case .percent = self { return true }
     return false
   }
 
   @inlinable
-  public var isFinitePoints: Bool {
+  package var isFinitePoints: Bool {
     if case .points(let value) = self { return value.isFinite }
     return false
   }
 
   @inlinable
-  public func resolve(against reference: Float?) -> Float? {
+  package func resolve(against reference: Float?) -> Float? {
     switch self {
     case .auto:
       return nil
@@ -456,7 +456,7 @@ public enum GridTrack: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// CSS Grid `repeat(auto-fill / auto-fit, minmax(minTrack, maxTrack))` repetition mode.
 @frozen
-public enum GridAutoRepeatMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum GridAutoRepeatMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case none = 0
   case autoFill = 1
   case autoFit = 2

@@ -1,16 +1,17 @@
 public import NIOCore
 public import NIOPosix
+private import SerenaCore
 private import Synchronization
 
 /// Typed parse errors for loopback-only TCP endpoint strings (`PORT`, `127.0.0.1:PORT`,
 /// `localhost:PORT`, `[::1]:PORT`).
-public enum LoopbackTCPParseError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum LoopbackTCPParseError: Error, Sendable, Equatable, CustomStringConvertible {
   case empty
   case invalidFormat(String)
   case nonLoopbackHost(String)
   case invalidPort(String, minPort: Int)
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .empty:
       return "TCP endpoint value must not be empty"
@@ -30,7 +31,7 @@ public enum LoopbackTCPParseError: Error, Sendable, Equatable, CustomStringConve
 extension InspectorTransport {
   /// Parses and validates a loopback-only TCP endpoint (`PORT`, `127.0.0.1:PORT`, `localhost:PORT`,
   /// or `[::1]:PORT`), requiring strict ASCII digits for the port and rejecting non-loopback hosts.
-  public static func parseLoopbackTCP(
+  package static func parseLoopbackTCP(
     _ raw: String,
     allowZeroPort: Bool
   ) throws(LoopbackTCPParseError) -> (host: String, port: Int) {
@@ -124,40 +125,20 @@ public enum InspectorClientError: Error, Sendable, Equatable {
 /// Lightweight async `NIOPosix` JSON-RPC 2.0 client for talking to a live `InspectorServer` over
 /// Unix Domain Sockets or loopback TCP.
 public final class InspectorClient: Sendable {
-  private final class PendingRequest: Sendable {
-    let token: UInt64
+  private struct PendingRequest: Sendable {
     let rawLine: String
-    private let continuation: Mutex<CheckedContinuation<String, any Error>?>
-
-    init(token: UInt64, rawLine: String, continuation: CheckedContinuation<String, any Error>) {
-      self.token = token
-      self.rawLine = rawLine
-      self.continuation = Mutex(continuation)
-    }
-
-    var isResolved: Bool {
-      continuation.withLock { $0 == nil }
-    }
-
-    @discardableResult
-    func resume(with result: Result<String, any Error>) -> Bool {
-      let taken: CheckedContinuation<String, any Error>? = continuation.withLock { slot in
-        let existing = slot
-        slot = nil
-        return existing
-      }
-      guard let taken else { return false }
-      taken.resume(with: result)
-      return true
-    }
+    let continuation: CheckedContinuation<String, any Error>
   }
 
   private struct State: Sendable {
+    var machine = StateMachineRunner<InspectorClientMachine>(initialState: .ready)
     var nextRequestID: Int64 = 1
-    var nextCallToken: UInt64 = 1
-    var isClosed: Bool = false
-    var pendingByToken: [UInt64: PendingRequest] = [:]
-    var cancelledTokens: Set<UInt64> = []
+    var pending: [Attempt: PendingRequest] = [:]
+
+    mutating func takePending() -> [PendingRequest] {
+      defer { pending.removeAll() }
+      return Array(pending.values)
+    }
   }
 
   private final class StateBox: Sendable {
@@ -165,7 +146,7 @@ public final class InspectorClient: Sendable {
   }
 
   private let channel: any Channel
-  private let requestContinuation: AsyncStream<PendingRequest>.Continuation
+  private let requestContinuation: AsyncStream<Attempt>.Continuation
   private let driverTask: Task<Void, Never>
   private let stateBox: StateBox
 
@@ -173,24 +154,17 @@ public final class InspectorClient: Sendable {
     self.channel = asyncChannel.channel
     let box = StateBox()
     self.stateBox = box
-
-    let (stream, continuation) = AsyncStream.makeStream(of: PendingRequest.self)
+    let (stream, continuation) = AsyncStream.makeStream(of: Attempt.self)
     self.requestContinuation = continuation
-
+    channel.closeFuture.whenComplete { _ in continuation.finish() }
     self.driverTask = Task {
-      await Self.driveConnection(
-        asyncChannel: asyncChannel,
-        requests: stream,
-        requestContinuation: continuation,
-        stateBox: box
-      )
+      await Self.driveConnection(asyncChannel: asyncChannel, requests: stream, stateBox: box)
+      continuation.finish()
     }
   }
 
   deinit {
-    stateBox.mutex.withLock { $0.isClosed = true }
-    requestContinuation.finish()
-    channel.close(promise: nil)
+    beginClose()
   }
 
   /// Connects to a running `InspectorServer` at `transport`.
@@ -199,6 +173,7 @@ public final class InspectorClient: Sendable {
     eventLoopGroup: any EventLoopGroup = MultiThreadedEventLoopGroup.singleton,
     maxLineBytes: Int = InspectorServer.defaultMaxLineBytes
   ) async throws -> InspectorClient {
+    try Task.checkCancellation()
     let lineCap = max(maxLineBytes, 1_024)
     var bootstrap = ClientBootstrap(group: eventLoopGroup)
       .connectTimeout(.seconds(5))
@@ -236,12 +211,17 @@ public final class InspectorClient: Sendable {
         channelInitializer: initializer
       )
     }
+    if Task.isCancelled {
+      try? await asyncChannel.channel.close().get()
+      throw CancellationError()
+    }
     return InspectorClient(asyncChannel: asyncChannel)
   }
 
   /// Sends a JSON-RPC 2.0 request for `method` and returns its decoded `result` payload.
   public func call(method: String, params: JSONValue? = nil) async throws -> JSONValue {
     try Task.checkCancellation()
+    try params?.validateRequestParameters()
     let requestID: Int64 = stateBox.mutex.withLock { current in
       let id = current.nextRequestID
       current.nextRequestID &+= 1
@@ -261,97 +241,88 @@ public final class InspectorClient: Sendable {
   }
 
   /// Sends a single newline-free JSON-RPC line and awaits the server's raw response line.
-  public func sendRawLine(_ line: String) async throws -> String {
+  package func sendRawLine(_ line: String) async throws -> String {
     try Task.checkCancellation()
     if line.utf8.contains(where: { $0 == 0x0A || $0 == 0x0D }) {
       throw InspectorFramingError.embeddedNewline
     }
-    let token: UInt64 = try stateBox.mutex.withLock { current in
-      if current.isClosed {
+    let attempt: Attempt = try stateBox.mutex.withLock { current in
+      guard case .one(.enqueue(let token)) = current.machine.send(.reserve) else {
         throw InspectorClientError.connectionClosed
       }
-      let next = current.nextCallToken
-      current.nextCallToken &+= 1
-      return next
+      return token
     }
-
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
-        let pending = PendingRequest(token: token, rawLine: line, continuation: continuation)
-        let immediateError: (any Error)? = stateBox.mutex.withLock { current in
-          if current.isClosed {
+        let error: (any Error)? = stateBox.mutex.withLock { current in
+          if Task.isCancelled { return CancellationError() }
+          guard current.machine.state.acceptsRequests else {
             return InspectorClientError.connectionClosed
           }
-          if current.cancelledTokens.remove(token) != nil {
-            return CancellationError()
-          }
-          current.pendingByToken[token] = pending
+          current.pending[attempt] = PendingRequest(rawLine: line, continuation: continuation)
           return nil
         }
-        if let immediateError {
-          pending.resume(with: .failure(immediateError))
-          return
-        }
-        let yieldResult = requestContinuation.yield(pending)
-        if case .terminated = yieldResult {
-          stateBox.mutex.withLock { current in
-            _ = current.pendingByToken.removeValue(forKey: token)
-          }
-          pending.resume(with: .failure(InspectorClientError.connectionClosed))
+        if let error {
+          continuation.resume(throwing: error)
+        } else if case .terminated = requestContinuation.yield(attempt) {
+          failRequest(attempt, error: InspectorClientError.connectionClosed)
         }
       }
     } onCancel: {
-      let cancelled: PendingRequest? = stateBox.mutex.withLock { current in
-        if let existing = current.pendingByToken.removeValue(forKey: token) {
-          return existing
-        }
-        current.cancelledTokens.insert(token)
-        return nil
-      }
-      cancelled?.resume(with: .failure(CancellationError()))
+      self.failRequest(attempt, error: CancellationError())
     }
+  }
+
+  private func failRequest(_ attempt: Attempt, error: any Error) {
+    let request = stateBox.mutex.withLock { $0.pending.removeValue(forKey: attempt) }
+    request?.continuation.resume(throwing: error)
   }
 
   /// Closes the underlying connection and awaits full channel shutdown.
   public func close() async {
-    stateBox.mutex.withLock { $0.isClosed = true }
+    beginClose()
+    await driverTask.value
+  }
+
+  private func beginClose() {
+    let pending: [PendingRequest]? = stateBox.mutex.withLock { current in
+      guard current.machine.send(.close) == .one(.beginClose) else { return nil }
+      return current.takePending()
+    }
+    guard let pending else { return }
     requestContinuation.finish()
     channel.close(promise: nil)
-    await driverTask.value
+    for request in pending {
+      request.continuation.resume(throwing: InspectorClientError.connectionClosed)
+    }
   }
 
   private static func driveConnection(
     asyncChannel: NIOAsyncChannel<String, String>,
-    requests: AsyncStream<PendingRequest>,
-    requestContinuation: AsyncStream<PendingRequest>.Continuation,
+    requests: AsyncStream<Attempt>,
     stateBox: StateBox
   ) async {
-    var iterator = requests.makeAsyncIterator()
-    var activeRequest: PendingRequest?
     var terminalError: any Error = InspectorClientError.connectionClosed
-
     do {
       try await asyncChannel.executeThenClose { inbound, outbound in
         var inboundIterator = inbound.makeAsyncIterator()
-        while let pending = await iterator.next() {
-          if pending.isResolved {
-            continue
+        for await attempt in requests {
+          let line: String? = stateBox.mutex.withLock { current in
+            guard let request = current.pending[attempt],
+              current.machine.send(.send(attempt)) == .one(.write(attempt))
+            else { return nil }
+            return request.rawLine
           }
-          activeRequest = pending
-          try await outbound.write(pending.rawLine)
-          guard let reply = try await inboundIterator.next() else {
-            activeRequest = nil
-            stateBox.mutex.withLock { current in
-              _ = current.pendingByToken.removeValue(forKey: pending.token)
+          guard let line else { continue }
+          try await outbound.write(line)
+          guard let reply = try await inboundIterator.next() else { break }
+          let request: PendingRequest? = stateBox.mutex.withLock { current in
+            guard current.machine.send(.reply(attempt)) == .one(.resolve(attempt)) else {
+              return nil
             }
-            pending.resume(with: .failure(InspectorClientError.connectionClosed))
-            break
+            return current.pending.removeValue(forKey: attempt)
           }
-          activeRequest = nil
-          stateBox.mutex.withLock { current in
-            _ = current.pendingByToken.removeValue(forKey: pending.token)
-          }
-          pending.resume(with: .success(reply))
+          request?.continuation.resume(returning: reply)
         }
       }
     } catch let error as ChannelError
@@ -362,23 +333,10 @@ public final class InspectorClient: Sendable {
       terminalError = error
     }
 
-    let remainingFromMap: [PendingRequest] = stateBox.mutex.withLock { current in
-      current.isClosed = true
-      let pending = Array(current.pendingByToken.values)
-      current.pendingByToken.removeAll()
-      current.cancelledTokens.removeAll()
-      return pending
+    let pending: [PendingRequest] = stateBox.mutex.withLock { current in
+      guard current.machine.send(.terminated) == .one(.finishClose) else { return [] }
+      return current.takePending()
     }
-    requestContinuation.finish()
-
-    if let inFlight = activeRequest {
-      inFlight.resume(with: .failure(terminalError))
-    }
-    for pending in remainingFromMap {
-      pending.resume(with: .failure(terminalError))
-    }
-    while let leftover = await iterator.next() {
-      leftover.resume(with: .failure(terminalError))
-    }
+    for request in pending { request.continuation.resume(throwing: terminalError) }
   }
 }

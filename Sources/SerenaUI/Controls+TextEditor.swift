@@ -1,5 +1,5 @@
 internal import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaEdit
 internal import SerenaHost
 private import SerenaLayout
@@ -23,11 +23,11 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     case attributed(Binding<AttributedString>)
   }
 
-  public let label: String?
-  public let placeholder: String
-  public let minHeight: Float
-  public let lineHeight: Float
-  public let provenance: SourceProvenance
+  internal let label: String?
+  internal let placeholder: String
+  internal let minHeight: Float
+  internal let lineHeight: Float
+  internal let provenance: SourceProvenance
   private let backing: Backing
 
   public init(

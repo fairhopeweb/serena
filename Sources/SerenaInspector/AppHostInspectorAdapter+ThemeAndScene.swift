@@ -1,16 +1,16 @@
 package import SerenaCore
 private import SerenaHost
 private import SerenaRuntime
-public import SerenaUI
+package import SerenaUI
 
 /// Summary of one scene exposed through the live inspector's `scene.list` RPC.
-public struct InspectorSceneSummary: Sendable, Equatable {
-  public let id: String
-  public let title: String
-  public let description: String
-  public let isActive: Bool
+package struct InspectorSceneSummary: Sendable, Equatable {
+  package let id: String
+  package let title: String
+  package let description: String
+  package let isActive: Bool
 
-  public init(
+  package init(
     id: String,
     title: String = "",
     description: String = "",
@@ -22,7 +22,7 @@ public struct InspectorSceneSummary: Sendable, Equatable {
     self.isActive = isActive
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     .object([
       "id": .string(id),
       "title": .string(title.isEmpty ? id : title),
@@ -34,11 +34,11 @@ public struct InspectorSceneSummary: Sendable, Equatable {
 
 /// Optional `@AppActor` scene listing and live switching callbacks wired into
 /// `AppHostInspectorAdapter`.
-public struct InspectorSceneController: Sendable {
-  public let listScenes: @AppActor @Sendable () -> [InspectorSceneSummary]
-  public let switchScene: @AppActor @Sendable (String) -> Bool
+package struct InspectorSceneController: Sendable {
+  package let listScenes: @AppActor @Sendable () -> [InspectorSceneSummary]
+  package let switchScene: @AppActor @Sendable (String) -> Bool
 
-  public init(
+  package init(
     listScenes: @escaping @AppActor @Sendable () -> [InspectorSceneSummary],
     switchScene: @escaping @AppActor @Sendable (String) -> Bool
   ) {
@@ -454,8 +454,10 @@ extension AppHostInspectorAdapter {
   }
 
   internal func handleWindowResize(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let rawW = try Self.requiredClampedResizeDim(args, key: "width")
-    let rawH = try Self.requiredClampedResizeDim(args, key: "height")
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.WindowResize.self, from: args
+    )
+    let (rawW, rawH) = try params.validatedDimensions()
     try await host.dispatch(.resize(width: Float(rawW), height: Float(rawH)), at: nil)
     if await host.hasAttachedWindowSurface {
       let pixelW = max(1, Int((Double(rawW) * Double(host.scale)).rounded()))
@@ -479,10 +481,10 @@ extension AppHostInspectorAdapter {
   }
 
   internal func handleSceneSwitch(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let rawID = args["id"] ?? args["scene"] ?? args["name"]
-    guard let sceneID = rawID?.stringValue, !sceneID.isEmpty else {
-      throw JSONRPCError.makeInvalidParams("Parameter 'id' must be a non-empty string")
-    }
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.SceneSwitch.self, from: args
+    )
+    let sceneID = try params.validatedSceneID()
     let switched = sceneController?.switchScene(sceneID) ?? false
     if switched {
       _ = try await commitAndRender(recordTrace: false)
@@ -524,16 +526,5 @@ extension AppHostInspectorAdapter {
       throw JSONRPCError.makeInvalidParams("Token patch JSON root must be an object")
     }
     return dict
-  }
-
-  private static func requiredClampedResizeDim(
-    _ args: [String: JSONValue],
-    key: String
-  ) throws -> Int {
-    guard let value = args[key]?.doubleValue, value.isFinite else {
-      throw JSONRPCError.makeInvalidParams("Parameter '\(key)' must be a finite number")
-    }
-    let clamped = min(max(value, 64.0), 8_192.0)
-    return Int(clamped.rounded())
   }
 }

@@ -1,6 +1,6 @@
 /// Unicode Arabic Joining Type (`ArabicShaping.txt`) governing cursive script shaping.
 @frozen
-public enum ArabicJoiningType: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum ArabicJoiningType: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Does not join on either side (`U`, including ZWNJ `U+200C`).
   case nonJoining = 0
   /// Joins only to the preceding character (`R`, e.g., Alef, Dal, Reh, Waw).
@@ -16,20 +16,20 @@ public enum ArabicJoiningType: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
   /// `true` when this type can connect to a preceding left-joining/dual/join-causing glyph.
   @inlinable
-  public var joinsRight: Bool {
+  package var joinsRight: Bool {
     self == .right || self == .dual || self == .joinCausing
   }
 
   /// `true` when this type can connect to a following right-joining/dual/join-causing glyph.
   @inlinable
-  public var joinsLeft: Bool {
+  package var joinsLeft: Bool {
     self == .left || self == .dual || self == .joinCausing
   }
 }
 
 /// Resolved positional joining form selecting OpenType `GSUB` Arabic feature lookups.
 @frozen
-public enum ArabicJoiningForm: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum ArabicJoiningForm: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case none = 0
   case isolated = 1
   case initial = 2
@@ -38,7 +38,7 @@ public enum ArabicJoiningForm: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
   /// OpenType `GSUB` feature tag (`isol`, `init`, `medi`, `fina`) for this positional form.
   @inlinable
-  public var featureTag: UInt32? {
+  package var featureTag: UInt32? {
     switch self {
     case .none: return nil
     case .isolated: return 0x6973_6F6C  // 'isol'
@@ -50,15 +50,15 @@ public enum ArabicJoiningForm: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 }
 
 /// Pure-Swift Unicode Chapter 9 Arabic/Syriac/N'Ko/Mandaic cursive joining engine.
-public enum ArabicShaping {
+package enum ArabicShaping {
   /// Mandatory OpenType `GSUB` feature tags applied before positional forms (`ccmp`, `locl`).
-  public static let preJoiningFeatureTags: [UInt32] = [
+  package static let preJoiningFeatureTags: [UInt32] = [
     0x6363_6D70,  // 'ccmp'
     0x6C6F_636C,  // 'locl'
   ]
 
   /// Positional OpenType `GSUB` feature tags gated per glyph by `ArabicJoiningForm`.
-  public static let positionalFeatureTags: [UInt32] = [
+  package static let positionalFeatureTags: [UInt32] = [
     0x6973_6F6C,  // 'isol'
     0x696E_6974,  // 'init'
     0x6D65_6469,  // 'medi'
@@ -66,7 +66,7 @@ public enum ArabicShaping {
   ]
 
   /// Mandatory OpenType `GSUB` feature tags applied after positional forms (including Lam-Alef).
-  public static let postJoiningFeatureTags: [UInt32] = [
+  package static let postJoiningFeatureTags: [UInt32] = [
     0x726C_6967,  // 'rlig'
     0x6361_6C74,  // 'calt'
     0x6C69_6761,  // 'liga'
@@ -75,7 +75,7 @@ public enum ArabicShaping {
 
   /// Returns `true` when `scalars` contains any cursive-joining Arabic, Syriac, N'Ko, or Mandaic
   /// character requiring positional `isol`/`init`/`medi`/`fina` shaping.
-  public static func containsArabicJoiningScript(_ scalars: [Unicode.Scalar]) -> Bool {
+  package static func containsArabicJoiningScript(_ scalars: [Unicode.Scalar]) -> Bool {
     for scalar in scalars {
       let v = scalar.value
       switch v {
@@ -90,7 +90,7 @@ public enum ArabicShaping {
   }
 
   /// Classifies a single Unicode scalar's cursive joining behavior per Unicode `ArabicShaping.txt`.
-  public static func joiningType(of scalar: Unicode.Scalar) -> ArabicJoiningType {
+  package static func joiningType(of scalar: Unicode.Scalar) -> ArabicJoiningType {
     let v = scalar.value
     if v == 0x200C { return .nonJoining }  // ZWNJ explicitly breaks joining
     if v == 0x200D { return .joinCausing }  // ZWJ explicitly forces joining
@@ -114,7 +114,7 @@ public enum ArabicShaping {
 
   /// Computes per-scalar positional joining forms (`isol`, `init`, `medi`, `fina`, or `.none`)
   /// across `scalars`, transparently skipping combining marks and honoring ZWJ/ZWNJ controls.
-  public static func computeJoiningForms(for scalars: [Unicode.Scalar]) -> [ArabicJoiningForm] {
+  package static func computeJoiningForms(for scalars: [Unicode.Scalar]) -> [ArabicJoiningForm] {
     let count = scalars.count
     guard count > 0 else { return [] }
     var types: [ArabicJoiningType] = []

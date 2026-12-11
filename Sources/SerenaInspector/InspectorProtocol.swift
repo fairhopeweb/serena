@@ -7,7 +7,7 @@ public enum JSONRPCID: Sendable, Equatable, Hashable {
   case string(String)
   case null
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     switch self {
     case .int(let value):
       return .int(value)
@@ -18,7 +18,7 @@ public enum JSONRPCID: Sendable, Equatable, Hashable {
     }
   }
 
-  public static func fromJSON(_ value: JSONValue) -> JSONRPCID? {
+  package static func fromJSON(_ value: JSONValue) -> JSONRPCID? {
     switch value {
     case .int(let num):
       return .int(num)
@@ -54,27 +54,27 @@ public struct JSONRPCError: Error, Sendable, Equatable, CustomStringConvertible 
     "JSONRPCError(code: \(code), message: \(message))"
   }
 
-  public static func makeParseError(_ message: String, data: JSONValue? = nil) -> Self {
+  package static func makeParseError(_ message: String, data: JSONValue? = nil) -> Self {
     Self(code: Self.parseError, message: message, data: data)
   }
 
-  public static func makeInvalidRequest(_ message: String, data: JSONValue? = nil) -> Self {
+  package static func makeInvalidRequest(_ message: String, data: JSONValue? = nil) -> Self {
     Self(code: Self.invalidRequest, message: message, data: data)
   }
 
-  public static func makeMethodNotFound(_ method: String) -> Self {
+  package static func makeMethodNotFound(_ method: String) -> Self {
     Self(code: Self.methodNotFound, message: "Method not found: \(method)")
   }
 
-  public static func makeInvalidParams(_ message: String, data: JSONValue? = nil) -> Self {
+  package static func makeInvalidParams(_ message: String, data: JSONValue? = nil) -> Self {
     Self(code: Self.invalidParams, message: message, data: data)
   }
 
-  public static func makeInternalError(_ message: String, data: JSONValue? = nil) -> Self {
+  package static func makeInternalError(_ message: String, data: JSONValue? = nil) -> Self {
     Self(code: Self.internalError, message: message, data: data)
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     var dict: [String: JSONValue] = [
       "code": .int(code),
       "message": .string(message),
@@ -85,7 +85,7 @@ public struct JSONRPCError: Error, Sendable, Equatable, CustomStringConvertible 
     return .object(dict)
   }
 
-  public static func fromJSON(_ value: JSONValue) -> Self? {
+  package static func fromJSON(_ value: JSONValue) -> Self? {
     guard case .object(let dict) = value,
       let code = dict["code"]?.intValue,
       let message = dict["message"]?.stringValue
@@ -97,24 +97,24 @@ public struct JSONRPCError: Error, Sendable, Equatable, CustomStringConvertible 
 }
 
 /// Failure returned by `JSONRPCRequest.parse(_:)`, preserving parsed request `id` when available.
-public struct JSONRPCRequestParseFailure: Error, Sendable, Equatable {
-  public let error: JSONRPCError
-  public let id: JSONRPCID
+package struct JSONRPCRequestParseFailure: Error, Sendable, Equatable {
+  package let error: JSONRPCError
+  package let id: JSONRPCID
 
-  public init(error: JSONRPCError, id: JSONRPCID) {
+  package init(error: JSONRPCError, id: JSONRPCID) {
     self.error = error
     self.id = id
   }
 }
 
 /// JSON-RPC 2.0 request message.
-public struct JSONRPCRequest: Sendable, Equatable {
-  public let jsonrpc: String
-  public let id: JSONRPCID?
-  public let method: String
-  public let params: JSONValue?
+package struct JSONRPCRequest: Sendable, Equatable {
+  package let jsonrpc: String
+  package let id: JSONRPCID?
+  package let method: String
+  package let params: JSONValue?
 
-  public init(
+  package init(
     id: JSONRPCID? = nil,
     method: String,
     params: JSONValue? = nil,
@@ -126,7 +126,7 @@ public struct JSONRPCRequest: Sendable, Equatable {
     self.params = params
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     var dict: [String: JSONValue] = [
       "jsonrpc": .string(jsonrpc),
       "method": .string(method),
@@ -140,12 +140,12 @@ public struct JSONRPCRequest: Sendable, Equatable {
     return .object(dict)
   }
 
-  public func encode() -> String {
+  package func encode() -> String {
     toJSON().encode()
   }
 
   /// Parses and validates a JSON-RPC 2.0 request line, preserving `id` on invalid-request errors.
-  public static func parse(
+  package static func parse(
     _ text: String
   ) -> Result<JSONRPCRequest, JSONRPCRequestParseFailure> {
     let raw: JSONValue
@@ -209,11 +209,11 @@ public struct JSONRPCRequest: Sendable, Equatable {
 }
 
 /// JSON-RPC 2.0 response message.
-public struct JSONRPCResponse: Sendable, Equatable {
-  public let jsonrpc: String
-  public let id: JSONRPCID
-  public let result: JSONValue?
-  public let error: JSONRPCError?
+package struct JSONRPCResponse: Sendable, Equatable {
+  package let jsonrpc: String
+  package let id: JSONRPCID
+  package let result: JSONValue?
+  package let error: JSONRPCError?
 
   private init(id: JSONRPCID, result: JSONValue?, error: JSONRPCError?) {
     self.jsonrpc = "2.0"
@@ -222,15 +222,15 @@ public struct JSONRPCResponse: Sendable, Equatable {
     self.error = error
   }
 
-  public static func success(id: JSONRPCID, result: JSONValue) -> Self {
+  package static func success(id: JSONRPCID, result: JSONValue) -> Self {
     Self(id: id, result: result, error: nil)
   }
 
-  public static func failure(id: JSONRPCID, error: JSONRPCError) -> Self {
+  package static func failure(id: JSONRPCID, error: JSONRPCError) -> Self {
     Self(id: id, result: nil, error: error)
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     var dict: [String: JSONValue] = [
       "jsonrpc": .string(jsonrpc),
       "id": id.toJSON(),
@@ -243,11 +243,11 @@ public struct JSONRPCResponse: Sendable, Equatable {
     return .object(dict)
   }
 
-  public func encode() -> String {
+  package func encode() -> String {
     toJSON().encode()
   }
 
-  public static func parse(_ text: String) throws(JSONRPCError) -> JSONRPCResponse {
+  package static func parse(_ text: String) throws(JSONRPCError) -> JSONRPCResponse {
     let raw: JSONValue
     do {
       raw = try JSONValue.parse(text)
@@ -283,7 +283,7 @@ public enum InspectorKnobValue: Sendable, Equatable {
   case bool(Bool)
   case string(String)
 
-  public var typeName: String {
+  package var typeName: String {
     switch self {
     case .float: return "float"
     case .bool: return "bool"
@@ -291,7 +291,7 @@ public enum InspectorKnobValue: Sendable, Equatable {
     }
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     switch self {
     case .float(let value): return .double(value)
     case .bool(let value): return .bool(value)
@@ -307,7 +307,7 @@ public struct InspectorKnobEntry: Sendable, Equatable {
   public let minValue: Double?
   public let maxValue: Double?
   public let description: String
-  public let provenance: SourceProvenance?
+  package let provenance: SourceProvenance?
 
   public init(
     id: String,
@@ -325,7 +325,7 @@ public struct InspectorKnobEntry: Sendable, Equatable {
     self.provenance = provenance
   }
 
-  public func toJSON() -> JSONValue {
+  package func toJSON() -> JSONValue {
     var dict: [String: JSONValue] = [
       "id": .string(id),
       "type": .string(value.typeName),
@@ -448,7 +448,7 @@ public final class InspectorKnobStore: Sendable {
   }
 
   @discardableResult
-  public func set(id: String, jsonValue: JSONValue) throws(JSONRPCError) -> InspectorKnobEntry {
+  package func set(id: String, jsonValue: JSONValue) throws(JSONRPCError) -> InspectorKnobEntry {
     typealias SetSuccess = (InspectorKnobEntry, (@Sendable (InspectorKnobEntry) -> Void)?)
     let outcome: Result<SetSuccess, JSONRPCError> = state.withLock { current in
       guard var entry = current.entries[id] else {

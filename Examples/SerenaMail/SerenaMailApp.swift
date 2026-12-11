@@ -1,6 +1,5 @@
 import Serena
 import SerenaAppTooling
-import SerenaInspector
 
 @main
 struct SerenaMailApp: ToolingApp {

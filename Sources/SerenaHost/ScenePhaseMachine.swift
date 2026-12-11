@@ -1,18 +1,18 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Explicit state machine coalescing OS focus, visibility, occlusion, minimization, and
 /// application foreground/background signals into exact edge-triggered `ScenePhase` transitions.
-public enum ScenePhaseMachine: StateMachine {
+package enum ScenePhaseMachine: StateMachine {
   /// Tracked OS window and application lifecycle flags along with the derived `currentPhase`.
-  public struct State: Sendable, Equatable, Hashable {
-    public var focused: Bool
-    public var visible: Bool
-    public var occluded: Bool
-    public var minimized: Bool
-    public var appBackgrounded: Bool
-    public var currentPhase: ScenePhase
+  package struct State: Sendable, Equatable, Hashable {
+    package var focused: Bool
+    package var visible: Bool
+    package var occluded: Bool
+    package var minimized: Bool
+    package var appBackgrounded: Bool
+    package var currentPhase: ScenePhase
 
-    public init(
+    package init(
       focused: Bool = true,
       visible: Bool = true,
       occluded: Bool = false,
@@ -34,7 +34,7 @@ public enum ScenePhaseMachine: StateMachine {
     }
 
     /// Computes the canonical `ScenePhase` from orthogonal OS window/app flags.
-    public static func derivePhase(
+    package static func derivePhase(
       focused: Bool,
       visible: Bool,
       occluded: Bool,
@@ -49,7 +49,7 @@ public enum ScenePhaseMachine: StateMachine {
   }
 
   /// Lifecycle signal consumed by `ScenePhaseMachine.step(state:sequence:event:)`.
-  public enum Event: Sendable, Equatable, Hashable {
+  package enum Event: Sendable, Equatable, Hashable {
     case focusChanged(Bool)
     case visibilityChanged(Bool)
     case occludedChanged(Bool)
@@ -59,12 +59,12 @@ public enum ScenePhaseMachine: StateMachine {
   }
 
   /// Edge-triggered effect emitted strictly when `State.currentPhase` changes.
-  public enum Effect: Sendable, Equatable, Hashable {
+  package enum Effect: Sendable, Equatable, Hashable {
     case phaseChanged(from: ScenePhase, to: ScenePhase)
     case flushStorage
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event

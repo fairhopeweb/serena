@@ -30,12 +30,12 @@ public enum MatchedGeometryTravelMode: UInt8, BitwiseCopyable, Sendable, Equatab
 
 /// Completion event emitted when every track tagged with `token` satisfies its completion criteria.
 @frozen
-public struct MotionCompletionEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let token: UInt64
-  public let finished: Bool
+package struct MotionCompletionEvent: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let token: UInt64
+  package let finished: Bool
 
   @inlinable
-  public init(token: UInt64, finished: Bool) {
+  package init(token: UInt64, finished: Bool) {
     self.token = token
     self.finished = finished
   }
@@ -44,22 +44,22 @@ public struct MotionCompletionEvent: BitwiseCopyable, Sendable, Equatable, Hasha
 /// Complete animation timing, repeat, velocity, blending, and completion specification for
 /// `AnimationStore` and `MotionScene`.
 @frozen
-public struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var curve: MotionCurve
-  public var delay: Double
+package struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var curve: MotionCurve
+  package var delay: Double
   /// `0` = play once, `> 0` = explicit cycle count, `-1` = repeat forever.
-  public var repeatCountRaw: Int32
-  public var autoreverses: Bool
-  public var hasInitialVelocity: Bool
-  public var initialVelocityValue: Double
-  public var blend: MotionBlend
-  public var completionToken: UInt64
-  public var completionCriteria: AnimationCompletionCriteria
+  package var repeatCountRaw: Int32
+  package var autoreverses: Bool
+  package var hasInitialVelocity: Bool
+  package var initialVelocityValue: Double
+  package var blend: MotionBlend
+  package var completionToken: UInt64
+  package var completionCriteria: AnimationCompletionCriteria
 
-  public static let instant = Self(curve: .instant)
+  package static let instant = Self(curve: .instant)
 
   @inlinable
-  public init(
+  package init(
     curve: MotionCurve = .spring(.snappy),
     delay: Double = 0.0,
     repeatCount: Int? = nil,
@@ -94,22 +94,22 @@ public struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashabl
   }
 
   @inlinable
-  public var repeatCount: Int? {
+  package var repeatCount: Int? {
     repeatCountRaw > 0 ? Int(repeatCountRaw) : nil
   }
 
   @inlinable
-  public var repeatForever: Bool {
+  package var repeatForever: Bool {
     repeatCountRaw < 0
   }
 
   @inlinable
-  public var initialVelocity: Double? {
+  package var initialVelocity: Double? {
     hasInitialVelocity ? initialVelocityValue : nil
   }
 
   @inlinable
-  public var isInstantWithoutDelay: Bool {
+  package var isInstantWithoutDelay: Bool {
     curve.isInstant && delay <= 0.0
   }
 
@@ -122,39 +122,39 @@ public struct MotionAnimationSpec: BitwiseCopyable, Sendable, Equatable, Hashabl
   }
 
   @inlinable
-  public static func spring(_ spring: Spring) -> Self {
+  package static func spring(_ spring: Spring) -> Self {
     Self(curve: .spring(spring))
   }
 
   @inlinable
-  public static func linear(duration: Double) -> Self {
+  package static func linear(duration: Double) -> Self {
     Self(curve: .linear(duration: duration))
   }
 
   @inlinable
-  public static func easeOut(duration: Double) -> Self {
+  package static func easeOut(duration: Double) -> Self {
     Self(curve: .easeOut(duration: duration))
   }
 
   @inlinable
-  public static func easeInOut(duration: Double) -> Self {
+  package static func easeInOut(duration: Double) -> Self {
     Self(curve: .easeInOut(duration: duration))
   }
 
   @inlinable
-  public static func tween(duration: Double, easing: CubicBezier) -> Self {
+  package static func tween(duration: Double, easing: CubicBezier) -> Self {
     Self(curve: .tween(duration: duration, easing: easing))
   }
 
   @inlinable
-  public func withCurve(_ next: MotionCurve) -> Self {
+  package func withCurve(_ next: MotionCurve) -> Self {
     var copy = self
     copy.curve = next
     return copy
   }
 
   @inlinable
-  public func withCompletion(
+  package func withCompletion(
     token: UInt64,
     criteria: AnimationCompletionCriteria = .logicallyComplete
   ) -> Self {

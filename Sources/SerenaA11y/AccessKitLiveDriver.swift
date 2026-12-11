@@ -1,13 +1,11 @@
-import Synchronization
-
 /// Incoming accessibility action dispatched from an OS screen reader or assistive technology.
-public struct AccessKitIncomingAction: Sendable, Equatable {
-  public let targetID: SemanticNodeID
-  public let action: SemanticAction
-  public let stringValue: String?
-  public let numericValue: Double?
+package struct AccessKitIncomingAction: Sendable, Equatable {
+  package let targetID: SemanticNodeID
+  package let action: SemanticAction
+  package let stringValue: String?
+  package let numericValue: Double?
 
-  public init(
+  package init(
     targetID: SemanticNodeID,
     action: SemanticAction,
     stringValue: String? = nil,
@@ -21,7 +19,7 @@ public struct AccessKitIncomingAction: Sendable, Equatable {
 }
 
 /// Thread-safe callback invoked when an OS accessibility action arrives for a semantic node.
-public typealias AccessKitActionCallback = @Sendable (AccessKitIncomingAction) -> Void
+package typealias AccessKitActionCallback = @Sendable (AccessKitIncomingAction) -> Void
 
 /// Canonical `accesskit-c` (`accesskit_action`) raw action codes for C-ABI translation.
 package enum AccessKitCActionCode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable,
@@ -147,28 +145,22 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
 /// `@safe` live `accesskit-c` C-ABI driver managing dynamic symbol resolution, serialized native
 /// adapter attachment/updates/teardown, and incoming assistive-technology action routing.
 @safe
-public final class AccessKitLiveDriver: Sendable {
-  private struct CallbackState: Sendable {
-    var actionCallback: AccessKitActionCallback?
-    var isClosed = false
-  }
-
-  public let loadedPath: String?
+package final class AccessKitLiveDriver: Sendable {
+  package let loadedPath: String?
   package let probedCandidates: [String]
   package let symbols: AccessKitLiveSymbolTable
 
   internal let nativeOpLock: AccessKitNativeOpCoordinator
-  private let callbackState: Mutex<CallbackState>
 
   /// Creates a driver using default 4-tier discovery (`SERENA_ACCESSKIT_LIB` -> bundled static
   /// `accesskit-c` -> system candidate paths -> headless fallback).
-  public convenience init(onAction: AccessKitActionCallback? = nil) {
+  package convenience init(onAction: AccessKitActionCallback? = nil) {
     self.init(candidatePaths: nil, onAction: onAction)
   }
 
   /// Creates a driver probing ONLY explicit `candidatePaths` via `dlopen` when non-nil, or using
   /// default 4-tier discovery when `candidatePaths` is `nil`.
-  public init(candidatePaths: [String]?, onAction: AccessKitActionCallback? = nil) {
+  package init(candidatePaths: [String]?, onAction: AccessKitActionCallback? = nil) {
     let loaded: AccessKitLibraryLoader.LoadedLibrary
     let probed: [String]
     if let candidatePaths {
@@ -182,14 +174,7 @@ public final class AccessKitLiveDriver: Sendable {
     self.loadedPath = loaded.path
     self.probedCandidates = probed
     self.symbols = loaded.symbols
-    self.nativeOpLock = AccessKitNativeOpCoordinator(
-      initialSlot: AccessKitNativeOpCoordinator.Slot(
-        libraryBox: loaded.libraryBox,
-        nativeProcs: loaded.nativeProcs,
-        nativeAdapter: nil
-      )
-    )
-    self.callbackState = Mutex(CallbackState(actionCallback: onAction))
+    self.nativeOpLock = AccessKitNativeOpCoordinator(loaded: loaded, onAction: onAction)
   }
 
   deinit {
@@ -198,109 +183,61 @@ public final class AccessKitLiveDriver: Sendable {
 
   /// True only when ALL required builder and platform adapter symbols were resolved and the driver
   /// remains open.
-  public var isNativeDeliveryCapable: Bool {
+  package var isNativeDeliveryCapable: Bool {
     guard symbols.isComplete else { return false }
-    return nativeOpLock.withLock { slot in
-      !slot.isClosed && !slot.closeInProgress && slot.libraryBox != nil && slot.nativeProcs != nil
-    }
+    return nativeOpLock.withLock { !$0.phase.isClosed && $0.library != nil }
   }
 
   /// Whether a live platform OS accessibility adapter is currently attached to this driver.
-  public var isAttachedToNativeAdapter: Bool {
-    nativeOpLock.withLock { !$0.isClosed && !$0.closeInProgress && $0.nativeAdapter != nil }
+  package var isAttachedToNativeAdapter: Bool {
+    nativeOpLock.withLock { $0.phase.adapter != nil }
   }
 
   internal var hasPendingInitialUpdate: Bool {
-    nativeOpLock.withLock {
-      !$0.isClosed && !$0.closeInProgress && ($0.nativeAdapter?.hasPendingInitialUpdate ?? false)
-    }
+    nativeOpLock.withLock { $0.phase.adapter?.hasPendingInitialUpdate ?? false }
   }
 
   /// Number of tree updates successfully delivered through a real native OS adapter.
-  public var nativeDeliveryCount: UInt64 {
+  package var nativeDeliveryCount: UInt64 {
     nativeOpLock.withLock { $0.nativeDeliveryCount }
   }
 
   /// Whether `close()` has been called on this driver.
-  public var isClosed: Bool {
-    callbackState.withLock { $0.isClosed }
+  package var isClosed: Bool {
+    nativeOpLock.withLock { $0.phase.isClosed }
   }
 
   /// Whether an incoming action callback is currently registered.
-  public var hasActionCallback: Bool {
-    callbackState.withLock { !$0.isClosed && $0.actionCallback != nil }
+  package var hasActionCallback: Bool {
+    nativeOpLock.withLock { $0.actionCallback != nil }
   }
 
   /// Registers or replaces the thread-safe callback invoked on incoming OS actions.
-  public func setActionCallback(_ callback: AccessKitActionCallback?) {
-    callbackState.withLock { current in
-      guard !current.isClosed else { return }
-      current.actionCallback = callback
+  package func setActionCallback(_ callback: AccessKitActionCallback?) {
+    var replacement = callback
+    nativeOpLock.withLock { current in
+      guard !current.phase.isClosed else { return }
+      swap(&current.actionCallback, &replacement)
     }
+    withExtendedLifetime(replacement) {}
   }
 
   /// Clears any registered incoming action callback.
-  public func clearActionCallback() {
+  package func clearActionCallback() {
     setActionCallback(nil)
   }
 
   /// Invokes the currently registered `AccessKitActionCallback` completely outside all locks.
   @discardableResult
-  public func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
-    let callback = callbackState.withLock { current -> AccessKitActionCallback? in
-      guard !current.isClosed else { return nil }
-      return current.actionCallback
-    }
-    guard let callback else { return false }
+  package func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
+    guard let callback = nativeOpLock.withLock({ $0.actionCallback }) else { return false }
     callback(action)
     return true
   }
 
   /// Tears down any live native OS adapter and trampoline context strictly before `dlclose`.
-  public func close() {
-    callbackState.withLock { current in
-      current.isClosed = true
-      current.actionCallback = nil
-    }
-    let selfTID = AccessKitNativeOpCoordinator.currentThreadID()
-    let teardown:
-      (
-        box: AccessKitLibraryBox?,
-        procs: AccessKitNativeProcs?,
-        adapter: AccessKitNativeAdapterBox?
-      )? = nativeOpLock.withExclusiveOrReentrantLock(selfTID: selfTID) { slot, isReentrant in
-        if isReentrant {
-          slot.isClosed = true
-          slot.closeInProgress = true
-          slot.detachRequestedDuringOp = true
-          if let adapter = slot.nativeAdapter {
-            slot.nativeAdapter = nil
-            slot.pendingFreeAdapter = adapter
-          }
-          return nil
-        }
-        guard !slot.isClosed else { return nil }
-        slot.isClosed = true
-        let box = slot.libraryBox
-        let procs = slot.nativeProcs
-        let adapter = slot.nativeAdapter
-        slot.libraryBox = nil
-        slot.nativeProcs = nil
-        slot.nativeAdapter = nil
-        if let box, let procs, let adapter {
-          slot.opOwnerThread = selfTID
-          slot.opDepth = 1
-          slot.detachRequestedDuringOp = false
-          return (box, procs, adapter)
-        }
-        return (box, nil, nil)
-      }
-    guard let teardown else { return }
-    if let box = teardown.box, let procs = teardown.procs, let adapter = teardown.adapter {
-      AccessKitNativeDelivery.freeAdapter(adapter, libraryBox: box, procs: procs)
-      completeNativeOp(box: box, procs: procs)
-    }
-    // `teardown.box` drops here, invoking `dlclose` strictly AFTER `platformAdapterFree`.
+  package func close() {
+    nativeOpLock.close()
   }
 }
 

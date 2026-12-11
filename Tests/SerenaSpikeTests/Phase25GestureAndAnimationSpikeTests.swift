@@ -1,5 +1,8 @@
 import Observation
-import Serena
+import SerenaCore
+import SerenaHost
+import SerenaMotion
+import SerenaUI
 import Testing
 
 @AppActor

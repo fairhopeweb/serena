@@ -4,12 +4,12 @@ internal import SerenaRuntime
 public import SerenaText
 
 /// Glyph-accurate inline hyperlink range attached to a lowered `SerenaUI.Text` node.
-public struct TextLinkRange: Sendable, Equatable {
-  public var range: Range<Int>
-  public var url: String
-  public var onOpen: (@AppActor (String) -> Void)?
+package struct TextLinkRange: Sendable, Equatable {
+  var range: Range<Int>
+  var url: String
+  var onOpen: (@AppActor (String) -> Void)?
 
-  public init(
+  init(
     range: Range<Int>,
     url: String,
     onOpen: (@AppActor (String) -> Void)? = nil
@@ -19,7 +19,7 @@ public struct TextLinkRange: Sendable, Equatable {
     self.onOpen = onOpen
   }
 
-  public static func == (lhs: Self, rhs: Self) -> Bool {
+  package static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.range == rhs.range && lhs.url == rhs.url && ((lhs.onOpen == nil) == (rhs.onOpen == nil))
   }
 }

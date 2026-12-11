@@ -1,6 +1,6 @@
 import Observation
-import Serena
-import Testing
+import SerenaA11y
+import SerenaUI
 
 #if canImport(FoundationEssentials)
   import FoundationEssentials
@@ -130,7 +130,7 @@ struct ParityMasterDetailSplitView: View {
       NavigationStack(path: $model.path) {
         VStack(alignment: .leading, spacing: 12) {
           Text(item.name)
-            .role(.heading)
+            .accessibilityRole(.heading)
             .id("detail-heading")
           Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
             GridRow {
@@ -187,8 +187,8 @@ struct ParityMasterDetailSplitView: View {
 final class ParitySearchableTableModel {
   var query = ""
   var selectedID: String?
-  var sortOrder: [Serena.KeyPathComparator<ParityItem>] = [
-    Serena.KeyPathComparator(\.name, order: .forward)
+  var sortOrder: [SerenaUI.KeyPathComparator<ParityItem>] = [
+    SerenaUI.KeyPathComparator(\.name, order: .forward)
   ]
 
   let allRows: [ParityItem] = [
@@ -222,7 +222,7 @@ struct ParitySearchableTableView: View {
           Text("Services: \(model.filteredRows.count)")
             .id("vtf-compact")
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("table-banner-vtf")
 
         Table(
@@ -233,7 +233,7 @@ struct ParitySearchableTableView: View {
           TableColumn("Service", value: \.name)
           TableColumn("Region", value: \.region)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .id("services-table")
       }
@@ -277,7 +277,7 @@ private struct ParitySheetPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Details Sheet")
-        .role(.heading)
+        .accessibilityRole(.heading)
         .id("toolbar-sheet-title")
       Button("Done") {
         dismiss()

@@ -1,32 +1,32 @@
 /// Single ligature rule inside a `GSUB` Lookup Type 4 LigatureSet.
-public struct GSUBLigature: Sendable, Equatable {
-  public let ligatureGlyph: UInt16
-  public let components: [UInt16]
+package struct GSUBLigature: Sendable, Equatable {
+  package let ligatureGlyph: UInt16
+  package let components: [UInt16]
 }
 
 /// Nested lookup reference executed during Contextual (Type 5) or Chaining Contextual (Type 6).
 @frozen
-public struct OpenTypeSeqLookupRecord: BitwiseCopyable, Sendable, Equatable {
-  public let sequenceIndex: UInt16
-  public let lookupListIndex: UInt16
+package struct OpenTypeSeqLookupRecord: BitwiseCopyable, Sendable, Equatable {
+  package let sequenceIndex: UInt16
+  package let lookupListIndex: UInt16
 }
 
 /// Rule entry inside `GSUB` Lookup Type 5 Format 1/2 (glyph or class input sequence).
-public struct OpenTypeSequenceRule: Sendable, Equatable {
-  public let inputSequence: [UInt16]
-  public let lookups: [OpenTypeSeqLookupRecord]
+package struct OpenTypeSequenceRule: Sendable, Equatable {
+  package let inputSequence: [UInt16]
+  package let lookups: [OpenTypeSeqLookupRecord]
 }
 
 /// Rule entry inside `GSUB` Lookup Type 6 Format 1/2 (backtrack, input, and lookahead IDs).
-public struct OpenTypeChainedRule: Sendable, Equatable {
-  public let backtrack: [UInt16]
-  public let input: [UInt16]
-  public let lookahead: [UInt16]
-  public let lookups: [OpenTypeSeqLookupRecord]
+package struct OpenTypeChainedRule: Sendable, Equatable {
+  package let backtrack: [UInt16]
+  package let input: [UInt16]
+  package let lookahead: [UInt16]
+  package let lookups: [OpenTypeSeqLookupRecord]
 }
 
 /// Parsed `GSUB` subtable supporting Lookup Types 1..6 (Type 7 Extension unwrapped during parse).
-public enum GSUBSubtable: Sendable {
+package enum GSUBSubtable: Sendable {
   case singleFormat1(coverage: OpenTypeCoverage, deltaGlyphID: Int16)
   case singleFormat2(coverage: OpenTypeCoverage, substitutes: [UInt16])
   case multiple(coverage: OpenTypeCoverage, sequences: [[UInt16]])
@@ -54,20 +54,20 @@ public enum GSUBSubtable: Sendable {
 }
 
 /// Single parsed `GSUB` lookup table with flags, optional mark filtering set, and subtables.
-public struct GSUBLookup: Sendable {
-  public let lookupType: UInt16
-  public let lookupFlag: UInt16
-  public let markFilteringSet: UInt16?
-  public let subtables: [GSUBSubtable]
+package struct GSUBLookup: Sendable {
+  package let lookupType: UInt16
+  package let lookupFlag: UInt16
+  package let markFilteringSet: UInt16?
+  package let subtables: [GSUBSubtable]
 }
 
 /// Parsed OpenType `GSUB` table (`ScriptList`, `FeatureList`, and `LookupList`).
-public struct OpenTypeGSUB: Sendable {
-  public let scripts: [OpenTypeScript]
-  public let features: [OpenTypeFeature]
-  public let lookups: [GSUBLookup]
+package struct OpenTypeGSUB: Sendable {
+  package let scripts: [OpenTypeScript]
+  package let features: [OpenTypeFeature]
+  package let lookups: [GSUBLookup]
 
-  public func activeLookups(
+  package func activeLookups(
     scriptTag: UInt32,
     featureTags: Set<UInt32>,
     includeRequired: Bool = true
@@ -82,7 +82,7 @@ public struct OpenTypeGSUB: Sendable {
     )
   }
 
-  public func positionalLookupMasks(scriptTag: UInt32) -> [(lookupIndex: Int, formMask: UInt8)] {
+  package func positionalLookupMasks(scriptTag: UInt32) -> [(lookupIndex: Int, formMask: UInt8)] {
     OpenTypeFeatureTables.positionalLookupMasks(
       scripts: scripts,
       features: features,

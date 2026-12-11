@@ -1,11 +1,11 @@
-public import SerenaCore
-public import SerenaHostSPI
+package import SerenaCore
+package import SerenaHostSPI
 private import SerenaLayout
 private import Synchronization
 
 /// Deterministic, thread-safe in-memory `WebViewDriver` for headless tests, golden snapshots,
 /// and cross-platform CI without OS browser runtime dependencies.
-public final class HeadlessWebViewDriver: WebViewDriver {
+package final class HeadlessWebViewDriver: WebViewDriver {
   private struct HistoryEntry: Sendable {
     var url: String?
     var title: String
@@ -34,42 +34,42 @@ public final class HeadlessWebViewDriver: WebViewDriver {
 
   private let state = Mutex(State())
 
-  public init() {}
+  package init() {}
 
-  public var backendName: String { "headless" }
-  public var isAvailable: Bool { true }
+  package var backendName: String { "headless" }
+  package var isAvailable: Bool { true }
 
   /// Number of currently allocated, non-destroyed headless webview surfaces.
-  public var activeSurfaceCount: Int {
+  package var activeSurfaceCount: Int {
     state.withLock { $0.surfaces.count }
   }
 
   /// Active surface handles sorted in allocation order.
-  public func activeHandles() -> [EmbeddedSurfaceHandle] {
+  package func activeHandles() -> [EmbeddedSurfaceHandle] {
     state.withLock { $0.surfaces.keys.sorted { $0.rawValue < $1.rawValue } }
   }
 
   /// Most recent placement applied to `handle`, if any.
-  public func lastPlacement(for handle: EmbeddedSurfaceHandle) -> NativeSurfacePlacement? {
+  package func lastPlacement(for handle: EmbeddedSurfaceHandle) -> NativeSurfacePlacement? {
     state.withLock { $0.surfaces[handle]?.lastPlacement }
   }
 
   /// Recorded JavaScript snippets passed to `evaluateJavaScript(_:in:)`.
-  public func evaluatedScripts(for handle: EmbeddedSurfaceHandle) -> [String] {
+  package func evaluatedScripts(for handle: EmbeddedSurfaceHandle) -> [String] {
     state.withLock { $0.surfaces[handle]?.evaluatedScripts ?? [] }
   }
 
   /// Number of times `reload(in:)` was called for `handle`.
-  public func reloadCount(for handle: EmbeddedSurfaceHandle) -> Int {
+  package func reloadCount(for handle: EmbeddedSurfaceHandle) -> Int {
     state.withLock { $0.surfaces[handle]?.reloadCount ?? 0 }
   }
 
   /// Configuration captured at `createWebView` time for `handle`.
-  public func configuration(for handle: EmbeddedSurfaceHandle) -> WebViewConfiguration? {
+  package func configuration(for handle: EmbeddedSurfaceHandle) -> WebViewConfiguration? {
     state.withLock { $0.surfaces[handle]?.configuration }
   }
 
-  public func createWebView(
+  package func createWebView(
     parentWindow: NativeSurfaceHandle?,
     configuration: WebViewConfiguration,
     wake: (@Sendable () -> Void)?
@@ -90,7 +90,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func updatePlacement(
+  package func updatePlacement(
     _ placement: NativeSurfacePlacement,
     for handle: EmbeddedSurfaceHandle
   ) {
@@ -100,7 +100,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func load(
+  package func load(
     _ content: WebViewContent,
     in handle: EmbeddedSurfaceHandle
   ) throws(NativeSurfaceError) {
@@ -133,7 +133,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func goBack(in handle: EmbeddedSurfaceHandle) {
+  package func goBack(in handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       guard var record = current.surfaces[handle], record.historyIndex > 0 else { return }
       record.historyIndex -= 1
@@ -142,7 +142,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func goForward(in handle: EmbeddedSurfaceHandle) {
+  package func goForward(in handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       guard var record = current.surfaces[handle],
         record.historyIndex >= 0,
@@ -156,7 +156,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func reload(in handle: EmbeddedSurfaceHandle) {
+  package func reload(in handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       guard var record = current.surfaces[handle] else { return }
       record.reloadCount += 1
@@ -165,7 +165,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
+  package func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
     guard !script.isEmpty else { return }
     state.withLock { current in
       guard var record = current.surfaces[handle] else { return }
@@ -176,7 +176,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
+  package func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
     state.withLock { current in
       guard let record = current.surfaces[handle] else {
         return WebViewNavigationState()
@@ -196,7 +196,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     }
   }
 
-  public func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
+  package func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
     state.withLock { current in
       guard var record = current.surfaces[handle], !record.messages.isEmpty else {
         return []
@@ -211,7 +211,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
   /// Injects a synthetic page-to-host script message into `handle`'s queue and invokes the
   /// surface's `wake` callback strictly outside the driver's mutex.
   @discardableResult
-  public func simulateScriptMessage(
+  package func simulateScriptMessage(
     name: String,
     body: String,
     for handle: EmbeddedSurfaceHandle
@@ -241,7 +241,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     return accepted
   }
 
-  public func captureSnapshot(
+  package func captureSnapshot(
     for handle: EmbeddedSurfaceHandle,
     maxWidth: Int,
     maxHeight: Int
@@ -269,7 +269,7 @@ public final class HeadlessWebViewDriver: WebViewDriver {
     return NativeSurfaceSnapshot(width: info.width, height: info.height, rgba: rgba)
   }
 
-  public func destroySurface(_ handle: EmbeddedSurfaceHandle) {
+  package func destroySurface(_ handle: EmbeddedSurfaceHandle) {
     state.withLock { current in
       _ = current.surfaces.removeValue(forKey: handle)
     }

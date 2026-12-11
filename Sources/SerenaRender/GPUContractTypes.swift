@@ -17,7 +17,7 @@ public enum SurfacePresentMode: UInt8, BitwiseCopyable, Sendable, Equatable, Has
 
 /// Portable swapchain alpha compositing mode negotiated with the OS compositor.
 @frozen
-public enum SurfaceCompositeAlphaMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SurfaceCompositeAlphaMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case auto = 0
   case opaque = 1
   case preMultiplied = 2
@@ -27,14 +27,14 @@ public enum SurfaceCompositeAlphaMode: UInt8, BitwiseCopyable, Sendable, Equatab
 
 /// Complete swapchain configuration applied when creating or reconfiguring a `GPUSurfaceTarget`.
 @frozen
-public struct SurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var width: Int
-  public var height: Int
-  public var presentMode: SurfacePresentMode
-  public var transparent: Bool
+package struct SurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var width: Int
+  package var height: Int
+  package var presentMode: SurfacePresentMode
+  package var transparent: Bool
 
   @inlinable
-  public init(
+  package init(
     width: Int,
     height: Int,
     presentMode: SurfacePresentMode = .fifo,
@@ -58,7 +58,7 @@ public enum SurfaceFrameStatus: UInt8, BitwiseCopyable, Sendable, Equatable, Has
 
 /// Active execution backend powering GPU submission.
 @frozen
-public enum WebGPUBackendKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum WebGPUBackendKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Google Dawn (`libwebgpu_dawn`) dynamically loaded via `webgpu.h` C ABI.
   case dawn = 0
   /// `wgpu-native` (statically bundled or dynamically loaded) via `webgpu.h` C ABI.
@@ -71,7 +71,7 @@ public enum WebGPUBackendKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
 /// Execution mode selecting hardware GPU vs deterministic pure-Swift `SerenaRef` rendering.
 @frozen
-public enum GPUExecutionMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum GPUExecutionMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Use native Apple Metal or `wgpu-native` hardware when available; fall back to `SerenaRef`.
   case automatic = 0
   /// Require real hardware GPU initialization; throw if unavailable.
@@ -82,7 +82,7 @@ public enum GPUExecutionMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hasha
 
 /// GPU backend selection preference controlled by `SERENA_GPU_BACKEND` or caller override.
 @frozen
-public enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Prefer native Apple Metal on supported Apple hosts, then WebGPU, then `SerenaRef`.
   case automatic = 0
   /// Restrict hardware initialization to native Apple Metal (`SerenaMetal`).
@@ -131,16 +131,16 @@ public enum GPUBackendPreference: UInt8, BitwiseCopyable, Sendable, Equatable, H
 }
 
 /// Capabilities and identity reported for the active GPU or software fallback adapter.
-public struct WebGPUAdapterInfo: Sendable, Equatable {
-  public let backendKind: WebGPUBackendKind
-  public let name: String
-  public let libraryPath: String?
-  public let supportsDualSourceBlending: Bool
-  public let supportsUnifiedMemoryDirectWrite: Bool
-  public let maxTextureDimension2D: Int
-  public let supportsTimestampQueries: Bool
+package struct WebGPUAdapterInfo: Sendable, Equatable {
+  package let backendKind: WebGPUBackendKind
+  package let name: String
+  package let libraryPath: String?
+  package let supportsDualSourceBlending: Bool
+  package let supportsUnifiedMemoryDirectWrite: Bool
+  package let maxTextureDimension2D: Int
+  package let supportsTimestampQueries: Bool
 
-  public init(
+  package init(
     backendKind: WebGPUBackendKind,
     name: String,
     libraryPath: String? = nil,
@@ -158,7 +158,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
     self.supportsTimestampQueries = supportsTimestampQueries
   }
 
-  public static let softwareReference = Self(
+  package static let softwareReference = Self(
     backendKind: .softwareReference,
     name: "SerenaRef Deterministic Software Adapter",
     libraryPath: nil,
@@ -170,7 +170,7 @@ public struct WebGPUAdapterInfo: Sendable, Equatable {
 }
 
 /// Errors thrown when submitted frame parameters or GPU operations fail.
-public enum SerenaGPUError: Error, Sendable, Equatable {
+package enum SerenaGPUError: Error, Sendable, Equatable {
   case invalidViewport(width: Float, height: Float)
   case shaderABIMismatch([String])
   case hardwareUnavailable(String)
@@ -207,19 +207,19 @@ package enum GPUClock {
 
 /// Per-submission GPU stage timings and command counters captured with zero heap allocations.
 @frozen
-public struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
-  public var uploadMs: Double
-  public var encodeMs: Double
-  public var submitMs: Double
-  public var readbackMs: Double
-  public var totalGpuMs: Double
-  public var commandBufferCount: Int
-  public var drawCallCount: Int
-  public var layerPassCount: Int
-  public var instanceCount: Int
-  public var wasSkipped: Bool
+package struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
+  package var uploadMs: Double
+  package var encodeMs: Double
+  package var submitMs: Double
+  package var readbackMs: Double
+  package var totalGpuMs: Double
+  package var commandBufferCount: Int
+  package var drawCallCount: Int
+  package var layerPassCount: Int
+  package var instanceCount: Int
+  package var wasSkipped: Bool
 
-  public static let zero = Self(
+  package static let zero = Self(
     uploadMs: 0.0,
     encodeMs: 0.0,
     submitMs: 0.0,
@@ -233,7 +233,7 @@ public struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
   )
 
   @inlinable
-  public init(
+  package init(
     uploadMs: Double = 0.0,
     encodeMs: Double = 0.0,
     submitMs: Double = 0.0,
@@ -264,14 +264,14 @@ public struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Complete typed execution plan produced on every GPU frame submission.
-public struct GPUFramePlan: Sendable, Equatable {
-  public let frameIndex: UInt64
-  public let backendKind: WebGPUBackendKind
+package struct GPUFramePlan: Sendable, Equatable {
+  package let frameIndex: UInt64
+  package let backendKind: WebGPUBackendKind
   package let activeShaderVariant: ActiveUberVariant
   package let layerPlan: LayerFramePlan
   package let keptDraw: KeptDraw
-  public let stagedBytes: Int
-  public let skippedRedraw: Bool
+  package let stagedBytes: Int
+  package let skippedRedraw: Bool
 
   package init(
     frameIndex: UInt64,
@@ -291,7 +291,7 @@ public struct GPUFramePlan: Sendable, Equatable {
     self.skippedRedraw = skippedRedraw
   }
 
-  public static let empty = Self(
+  package static let empty = Self(
     frameIndex: 0,
     backendKind: .softwareReference,
     activeShaderVariant: .classic,

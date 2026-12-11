@@ -1,13 +1,13 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaCore
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift macOS `NSMenu` main application menu bar and context menu driver with ARC-safe
   /// off-main teardown and wake-outside-lock event delivery.
   @safe
-  public final class MacNativeMenuDriver: NativeMenuDriver, Sendable {
+  package final class MacNativeMenuDriver: NativeMenuDriver, Sendable {
     private static let ringCapacity: Int = 128
     private static let maxDepth: Int = 16
 
@@ -127,8 +127,7 @@
       }
     }
 
-    @safe
-    private final class TargetBox: @unchecked Sendable {
+    private final class TargetBox: Sendable {
       @MainActor
       var target: MenuTarget?
 
@@ -156,14 +155,14 @@
     private let state = SharedState()
     private let targetBox = TargetBox()
 
-    public init() {}
+    package init() {}
 
     deinit {
       shutdown()
     }
 
     @discardableResult
-    public func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool {
+    package func installMainMenu(_ spec: NativeMenuSpec, wake: (@Sendable () -> Void)?) -> Bool {
       let alive = state.storage.withLock { current -> Bool in
         guard !current.isDestroyed else { return false }
         if let wake { current.wake = wake }
@@ -191,7 +190,7 @@
     }
 
     @discardableResult
-    public func showContextMenu(
+    package func showContextMenu(
       _ spec: NativeMenuSpec,
       in windowHandle: NativeSurfaceHandle,
       at position: SIMD2<Float>
@@ -242,7 +241,7 @@
       return true
     }
 
-    public func drainEvents() -> [NativeMenuEvent] {
+    package func drainEvents() -> [NativeMenuEvent] {
       state.storage.withLock { current in
         guard !current.events.isEmpty else { return [] }
         var drained: [NativeMenuEvent] = []
@@ -251,7 +250,7 @@
       }
     }
 
-    public func shutdown() {
+    package func shutdown() {
       let shouldTeardown = state.storage.withLock { current -> Bool in
         let wasAlive = !current.isDestroyed
         current.isDestroyed = true

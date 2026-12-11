@@ -63,7 +63,7 @@ public struct TextSelection: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Clamps `anchor` and `head` to `0...text.utf8.count` and snaps to UTF-8 scalar boundaries.
-  public func clamped(to text: String) -> Self {
+  package func clamped(to text: String) -> Self {
     Self(
       anchor: UTF8Boundary.snapToScalar(in: text, offset: anchor, roundUp: false),
       head: UTF8Boundary.snapToScalar(in: text, offset: head, roundUp: false)
@@ -71,7 +71,7 @@ public struct TextSelection: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Clamps `anchor` and `head` to `0...text.utf8.count` and snaps to extended grapheme boundaries.
-  public func snappedToGrapheme(in text: String) -> Self {
+  package func snappedToGrapheme(in text: String) -> Self {
     Self(
       anchor: UTF8Boundary.snapToGrapheme(in: text, offset: anchor, roundUp: false),
       head: UTF8Boundary.snapToGrapheme(in: text, offset: head, roundUp: false)
@@ -110,7 +110,7 @@ public struct SelectionSet: Sendable, Equatable, Hashable {
   }
 
   /// Creates a normalized selection set clamped safely to UTF-8 scalar boundaries of `text`.
-  public init(selections: [TextSelection], primaryIndex: Int = 0, clampingTo text: String) {
+  package init(selections: [TextSelection], primaryIndex: Int = 0, clampingTo text: String) {
     let clamped = selections.map { $0.clamped(to: text) }
     self.init(selections: clamped, primaryIndex: primaryIndex)
   }
@@ -164,7 +164,7 @@ public struct SelectionSet: Sendable, Equatable, Hashable {
   }
 
   /// Clamps every selection to `0...text.utf8.count` on UTF-8 scalar boundaries and re-normalizes.
-  public mutating func clamp(to text: String) {
+  package mutating func clamp(to text: String) {
     for idx in selections.indices {
       selections[idx] = selections[idx].clamped(to: text)
     }
@@ -172,14 +172,14 @@ public struct SelectionSet: Sendable, Equatable, Hashable {
   }
 
   /// Returns a copy clamped to UTF-8 scalar boundaries of `text` and re-normalized.
-  public func clamped(to text: String) -> Self {
+  package func clamped(to text: String) -> Self {
     var copy = self
     copy.clamp(to: text)
     return copy
   }
 
   /// Sorts selections in document order and merges overlapping ranges or colliding carets.
-  public mutating func normalize() {
+  package mutating func normalize() {
     guard !selections.isEmpty else {
       selections = [.caret(0)]
       primaryIndex = 0

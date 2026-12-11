@@ -34,13 +34,15 @@ struct SerenaRuntimePhase11RegressionTests {
             borderColor: Color(red: 1, green: 0, blue: 0, alpha: 1),
             borderWidth: 6,
             clipToBounds: true,
-            canvasPrimitives: [
-              .rect(
-                origin: .zero,
-                size: SIMD2(100, 60),
-                fill: Color(red: 0, green: 1, blue: 0, alpha: 1)
-              )
-            ]
+            content: .init(
+              canvasPrimitives: [
+                .rect(
+                  origin: .zero,
+                  size: SIMD2(100, 60),
+                  fill: Color(red: 0, green: 1, blue: 0, alpha: 1)
+                )
+              ]
+            )
           ),
           text: ("HI", textStyle)
         )
@@ -89,18 +91,20 @@ struct SerenaRuntimePhase11RegressionTests {
           ),
           visual: NodeVisual(
             opacity: 0.5,
-            canvasPrimitives: [
-              .rect(
-                origin: .zero,
-                size: SIMD2(60, 60),
-                fill: Color(red: 0, green: 0, blue: 1, alpha: 1)
-              ),
-              .rect(
-                origin: SIMD2(20, 0),
-                size: SIMD2(60, 60),
-                fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
-              ),
-            ]
+            content: .init(
+              canvasPrimitives: [
+                .rect(
+                  origin: .zero,
+                  size: SIMD2(60, 60),
+                  fill: Color(red: 0, green: 0, blue: 1, alpha: 1)
+                ),
+                .rect(
+                  origin: SIMD2(20, 0),
+                  size: SIMD2(60, 60),
+                  fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
+                ),
+              ]
+            )
           )
         )
       ]
@@ -130,13 +134,15 @@ struct SerenaRuntimePhase11RegressionTests {
           style: CompactStyle(width: .points(40), height: .points(40)),
           visual: NodeVisual(
             opacity: 0.5,
-            canvasPrimitives: [
-              .rect(
-                origin: .zero,
-                size: SIMD2(40, 40),
-                fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
-              )
-            ]
+            content: .init(
+              canvasPrimitives: [
+                .rect(
+                  origin: .zero,
+                  size: SIMD2(40, 40),
+                  fill: Color(red: 1, green: 0, blue: 0, alpha: 1)
+                )
+              ]
+            )
           )
         )
       ]
@@ -237,12 +243,14 @@ struct SerenaRuntimePhase11RegressionTests {
       style: CompactStyle(width: .points(160), height: .points(24), flexShrink: 0),
       visual: NodeVisual(
         background: Color(red: 1, green: 0, blue: 0, alpha: 1),
-        zIndex: 10,
-        stickyPin: StickyPinSpec(
-          scrollContainerID: 20,
-          pinTop: 0,
-          minContentY: 0,
-          maxContentY: 180
+        layer: .init(
+          zIndex: 10,
+          stickyPin: StickyPinSpec(
+            scrollContainerID: 20,
+            pinTop: 0,
+            minContentY: 0,
+            maxContentY: 180
+          )
         )
       )
     )
@@ -310,8 +318,7 @@ struct SerenaRuntimePhase11RegressionTests {
           ),
           visual: NodeVisual(
             background: Color(red: 1, green: 0, blue: 0, alpha: 1),
-            zIndex: 10,
-            stickyPin: pin
+            layer: .init(zIndex: 10, stickyPin: pin)
           )
         ),
         NodeDescriptor(

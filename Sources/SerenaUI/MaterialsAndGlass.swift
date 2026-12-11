@@ -153,9 +153,9 @@ extension EnvironmentValues {
 /// Grouping container coordinating shared backdrop isolation and spacing for sibling `.glassEffect`
 /// surfaces.
 public struct GlassEffectContainer<Content: View>: PrimitiveView, ViewLowerable {
-  public let spacing: Float?
-  public let provenance: SourceProvenance
-  public let content: Content
+  internal let spacing: Float?
+  internal let provenance: SourceProvenance
+  internal let content: Content
 
   public init(
     spacing: Float? = nil,
@@ -217,25 +217,11 @@ public struct GlassEffectContainer<Content: View>: PrimitiveView, ViewLowerable 
 
 /// View wrapper applying GPU backdrop blur, continuous squircle corners, and specular hairline
 /// border chrome for `.glassEffect(_:in:)`.
-public struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let glass: Glass
-  public let shape: ClipShape
-  public let provenance: SourceProvenance
-
-  public init(
-    content: Content,
-    glass: Glass,
-    shape: ClipShape,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.content = content
-    self.glass = glass
-    self.shape = shape
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
+internal struct GlassEffectView<Content: View, ClipShape: Shape>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let glass: Glass
+  let shape: ClipShape
+  let provenance: SourceProvenance
 
   @AppActor
   internal func lower(
@@ -385,14 +371,12 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> GlassEffectView<Self, Capsule> {
+  ) -> some View {
     GlassEffectView(
       content: self,
       glass: glass,
       shape: Capsule(),
-      fileID: fileID,
-      line: line,
-      column: column
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
 
@@ -403,14 +387,12 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> GlassEffectView<Self, S> {
+  ) -> some View {
     GlassEffectView(
       content: self,
       glass: glass,
       shape: shape,
-      fileID: fileID,
-      line: line,
-      column: column
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
 }

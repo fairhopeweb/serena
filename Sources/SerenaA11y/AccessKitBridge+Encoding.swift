@@ -1,25 +1,25 @@
 private import SerenaLayout
 
 /// Structured flat + binary C-ABI-ready tree update for AT-SPI, UIA, and NSAccessibility.
-public struct AccessKitEncodedUpdate: Sendable, Equatable {
+package struct AccessKitEncodedUpdate: Sendable, Equatable {
   package static let wireMagic: (UInt8, UInt8, UInt8, UInt8) = (0x53, 0x41, 0x31, 0x31)
   package static let wireVersion: UInt16 = 1
   package static let wireHeaderByteCount = 52
   package static let wireRecordByteCount = 100
 
-  public let sequenceNumber: UInt64
-  public let isInitialTree: Bool
-  public let rootChanged: Bool
-  public let focusChanged: Bool
-  public let rootID: SemanticNodeID
-  public let focusedID: SemanticNodeID?
+  package let sequenceNumber: UInt64
+  package let isInitialTree: Bool
+  package let rootChanged: Bool
+  package let focusChanged: Bool
+  package let rootID: SemanticNodeID
+  package let focusedID: SemanticNodeID?
   package let nodes: [AccessKitNodeRecord]
-  public let removedNodeIDs: [SemanticNodeID]
-  public let childIDs: [SemanticNodeID]
+  package let removedNodeIDs: [SemanticNodeID]
+  package let childIDs: [SemanticNodeID]
   package let customActionSlices: [AccessKitStringSlice]
-  public let customActionNames: [String]
+  package let customActionNames: [String]
   package let stringTable: [UInt8]
-  public let wireBytes: [UInt8]
+  package let wireBytes: [UInt8]
 
   /// Safely decodes a UTF-8 `slice` from `stringTable`, returning `nil` if absent or invalid.
   package func string(for slice: AccessKitStringSlice) -> String? {

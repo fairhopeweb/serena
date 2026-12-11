@@ -1,13 +1,13 @@
 #if os(macOS)
   internal import AppKit
-  public import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaCore
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift regional click-through monitor tracking pointer motion over a floating panel with
   /// a `weak var targetWindow: NSWindow?` reference and Thread-0-marshaled teardown.
   @safe
-  public final class MacInputRegionMonitor: MacInputRegionHandle, Sendable {
+  package final class MacInputRegionMonitor: MacInputRegionHandle, Sendable {
     private struct RegionStorage: Sendable {
       var regions: InputRegionRects
       var passThroughDefault: Bool
@@ -17,28 +17,16 @@
       var closeObserver: NotificationObserverBox?
     }
 
-    @safe
-    private final class NotificationObserverBox: @unchecked Sendable {
+    @MainActor
+    private final class NotificationObserverBox {
       private let observer: any NSObjectProtocol
 
       init(_ observer: any NSObjectProtocol) {
         self.observer = observer
       }
 
-      @MainActor
       func remove() {
         NotificationCenter.default.removeObserver(observer)
-      }
-    }
-
-    @safe
-    private final class WeakWindowBox: @unchecked Sendable {
-      @MainActor
-      weak var window: NSWindow?
-
-      @MainActor
-      init(_ window: NSWindow) {
-        self.window = window
       }
     }
 
@@ -136,7 +124,7 @@
       return MacInputRegionMonitor(state: shared)
     }
 
-    public func update(
+    package func update(
       regions: InputRegionRects,
       passThroughDefault: Bool,
       on window: NativeSurfaceHandle
@@ -171,7 +159,7 @@
       }
     }
 
-    public func invalidate() {
+    package func invalidate() {
       let resources = state.storage.withLock {
         current -> (EventMonitorTokenBox?, EventMonitorTokenBox?, NotificationObserverBox?) in
         current.isStopped = true

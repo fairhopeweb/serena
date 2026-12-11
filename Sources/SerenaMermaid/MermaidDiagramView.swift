@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 public import SerenaUI
 
 /// Theme-derived perceptual OKLab color palette for Mermaid diagram nodes, slices, and tracks.
@@ -48,9 +48,9 @@ internal struct MermaidDiagramPalette {
 /// Declarative streaming-safe Mermaid diagram renderer backed by `SerenaUI.Canvas`, `Path`, and
 /// theme-derived OKLab palettes.
 public struct MermaidDiagramView: View {
-  public let diagram: MermaidDiagram
-  public let maxWidth: Float
-  public let provenance: SourceProvenance
+  package let diagram: MermaidDiagram
+  package let maxWidth: Float
+  package let provenance: SourceProvenance
   @Environment(\.theme) private var theme
 
   public init(

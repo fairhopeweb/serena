@@ -21,14 +21,9 @@ extension Angle: KeyframeAnimatable {
 // MARK: - .loopEffect(...) Render-Thread Looping Modifier
 
 /// View modifier attaching one or more render-thread `LoopSpec`s evaluated on `@RenderActor`.
-public struct LoopEffectView<Content: View>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let spec: LoopSpec
-
-  public init(content: Content, spec: LoopSpec) {
-    self.content = content
-    self.spec = spec
-  }
+internal struct LoopEffectView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let spec: LoopSpec
 
   @AppActor
   internal func lower(
@@ -46,7 +41,7 @@ public struct LoopEffectView<Content: View>: PrimitiveView, ViewLowerable {
 extension View {
   /// Attaches a render-thread repeating `LoopSpec` evaluated at native refresh rate (or stepped
   /// `fps`) on `@RenderActor` with zero `@AppActor` timers or per-frame commits.
-  public func loopEffect(_ spec: LoopSpec) -> LoopEffectView<Self> {
+  public func loopEffect(_ spec: LoopSpec) -> some View {
     LoopEffectView(content: self, spec: spec)
   }
 
@@ -62,7 +57,7 @@ extension View {
     phaseOffset: Double = 0.0,
     fps: Double = 0.0,
     reducedMotionValue: Double? = nil
-  ) -> LoopEffectView<Self> {
+  ) -> some View {
     let spec = LoopSpec(
       property: property,
       from: from,
@@ -98,9 +93,9 @@ private final class PhaseAnimatorState<Phase: Equatable & Sendable> {
 public struct PhaseAnimator<Phase: Equatable & Sendable, Content: View>:
   PrimitiveView, ViewLowerable
 {
-  public let phases: [Phase]
-  public let content: @AppActor (Phase) -> Content
-  public let animation: @Sendable (Phase) -> Animation?
+  internal let phases: [Phase]
+  internal let content: @AppActor (Phase) -> Content
+  internal let animation: @Sendable (Phase) -> Animation?
   private let triggerKey: AnySendableHashable?
   private let isContinuous: Bool
 
@@ -292,9 +287,9 @@ private final class KeyframeAnimatorState<Value: Sendable>: KeyframeDriverHandle
 /// virtual clock and render frames.
 public struct KeyframeAnimator<Value: Sendable, Content: View>: PrimitiveView, ViewLowerable {
   public typealias TrackBuilder = @Sendable (Value) -> AnyKeyframeTrack<Value>
-  public let initialValue: Value
-  public let repeating: Bool
-  public let content: @AppActor (Value) -> Content
+  internal let initialValue: Value
+  internal let repeating: Bool
+  internal let content: @AppActor (Value) -> Content
   private let buildTracks: [TrackBuilder]
   private let triggerKey: AnySendableHashable?
 

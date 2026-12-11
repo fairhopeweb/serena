@@ -1,7 +1,6 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaHost
-internal import SerenaLayout
 internal import SerenaUI
 private import Synchronization
 
@@ -129,7 +128,7 @@ internal final class DesktopAccessibilityBridge: Sendable {
   }
 }
 
-// MARK: - Shell Control Sync, Event Coalescing, Geometry, & Timing Utilities
+// MARK: - Event Coalescing, Geometry, & Timing Utilities
 
 extension DesktopWindowLoop {
   internal static func validateOptions(_ options: DesktopLaunchOptions) throws {
@@ -215,137 +214,17 @@ extension DesktopWindowLoop {
     return false
   }
 
-  internal static func flushAllShellUpdates(slots: inout [DesktopWindowSlot]) {
-    for index in slots.indices {
-      _ = Self.applyPendingShellUpdates(slot: &slots[index])
-    }
-  }
-
-  @discardableResult
-  internal static func applyPendingShellUpdates(
-    slot: inout DesktopWindowSlot
-  ) -> DesktopShellControlSnapshot {
-    let (snapshot, pendingTree) = slot.context.shellControls.takeShellUpdate()
-    let hasPendingNativeCommands = slot.context.nativeSurfaceReconciler.hasPendingCommands
-    if snapshot.revision != slot.lastAppliedRevision || pendingTree != nil
-      || hasPendingNativeCommands
-    {
-      slot.lastAppliedRevision = snapshot.revision
-      Self.applyShellControls(
-        textInputRect: snapshot.activeTextInputRect,
-        cursorStyle: snapshot.activeCursorStyle,
-        dragRegions: snapshot.windowDragRegions,
-        to: slot.context.host,
-        state: &slot.shellSync
-      )
-      slot.context.nativeSurfaceReconciler.reconcile(snapshot.nativeSurfacePlacements)
-      if let desiredSize = snapshot.desiredContentSize,
-        slot.context.descriptor.contentSizing != .none
-      {
-        Self.applyContentSizingIfNeeded(desiredSize, slot: &slot)
-      }
-      if snapshot.bringToFrontGeneration != slot.shellSync.lastBringToFrontGeneration {
-        slot.shellSync.lastBringToFrontGeneration = snapshot.bringToFrontGeneration
-        slot.context.host.raise()
-        if slot.context.host.videoDriverName == "cocoa" {
-          MacOpenURLBridge.bringAppToFront()
-        }
-      }
-      if let tree = pendingTree, slot.context.a11yBridge?.submit(tree) == true {
-        slot.context.statsStore.incrementA11yUpdatesSubmitted()
-      }
-    }
-    return snapshot
-  }
-
-  private static func applyContentSizingIfNeeded(
-    _ desiredSize: SIMD2<Float>,
-    slot: inout DesktopWindowSlot
-  ) {
-    if let lastRequested = slot.shellSync.lastRequestedContentSize,
-      abs(desiredSize.x - lastRequested.x) <= 0.5 && abs(desiredSize.y - lastRequested.y) <= 0.5
-    {
-      return
-    }
-    let ctx = slot.context
-    let ws = ctx.host.windowState
-    slot.shellSync.lastRequestedContentSize = desiredSize
-    guard abs(desiredSize.x - ws.width) > 0.5 || abs(desiredSize.y - ws.height) > 0.5 else {
-      return
-    }
-    let currentFrame = ctx.host.windowFrame()
-    let nextFrame = LayoutRect(
-      x: currentFrame.x,
-      y: currentFrame.y,
-      width: desiredSize.x,
-      height: desiredSize.y
-    )
-    ctx.host.setFrame(nextFrame)
-    let updatedWS = ctx.host.windowState
-    _ = ctx.shellControls.updateWindowGeometry(updatedWS)
-    if !Self.isSurfacePaused(updatedWS) {
-      ctx.renderChannel.requestResizeAndPresent(
-        width: updatedWS.pixelWidth,
-        height: updatedWS.pixelHeight,
-        clearReconfigureRetry: true
-      )
-    }
-  }
-
-  private static func applyShellControls(
-    textInputRect: LayoutRect?,
-    cursorStyle: CursorStyle,
-    dragRegions: [LayoutRect],
-    to window: any LiveWindowHost,
-    state: inout DesktopShellSyncState
-  ) {
-    if let rect = textInputRect {
-      if state.lastTextInputRect != rect {
-        window.setTextInputArea(rect: rect, cursorOffset: 0)
-        state.lastTextInputRect = rect
-      }
-      if !state.isTextInputActive {
-        window.startTextInput()
-        state.isTextInputActive = true
-      }
-    } else if state.isTextInputActive {
-      window.stopTextInput()
-      state.isTextInputActive = false
-      state.lastTextInputRect = nil
-    }
-    if cursorStyle != state.lastCursorStyle {
-      window.setCursor(cursorStyle)
-      state.lastCursorStyle = cursorStyle
-    }
-    if dragRegions != state.lastDragRegions {
-      window.setDragRegions(dragRegions)
-      state.lastDragRegions = dragRegions
-    }
-  }
-
-  internal static func forwardPendingReconfigureIfNeeded(
-    snapshot: DesktopShellControlSnapshot,
-    context: DesktopWindowContext
-  ) {
-    guard snapshot.pendingReconfigure else { return }
-    let ws = context.host.windowState
-    _ = context.shellControls.updateWindowGeometry(ws)
-    context.shellControls.clearPendingReconfigure()
-    if !Self.isSurfacePaused(ws) && context.usedHardwareSurface {
-      context.renderChannel.requestResizeAndPresent(
-        width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: false
-      )
-    }
-  }
-
   internal static func forwardPumpedEventsAndState(
     events: [HostEvent],
     slot: inout DesktopWindowSlot
   ) {
     let ctx = slot.context
     let ws = ctx.host.windowState
+    let previousHz = ctx.displayLinkPacer.maximumRefreshHz
+    ctx.displayLinkPacer.updateEnvironment(isFocused: ws.isFocused, now: ctx.elapsedSeconds())
+    if previousHz != ctx.displayLinkPacer.maximumRefreshHz { ctx.appChannel.signalDirty() }
     let wasPaused = ctx.shellControls.updateWindowGeometry(ws)
-    let isNowPaused = Self.isSurfacePaused(ws)
+    let isNowPaused = ws.isSurfacePaused
     if wasPaused && !isNowPaused {
       ctx.appChannel.signalWindowUnpaused()
       ctx.renderChannel.requestPresent()
@@ -376,10 +255,6 @@ extension DesktopWindowLoop {
     window: any LiveWindowHost
   ) -> NativeSurfaceDescriptor? {
     try? window.extractNativeSurface()
-  }
-
-  internal static func isSurfacePaused(_ ws: WindowState) -> Bool {
-    ws.pixelWidth < 1 || ws.pixelHeight < 1
   }
 
   internal static func coalesceScrollEvents(_ events: [HostEvent]) -> [HostEvent] {

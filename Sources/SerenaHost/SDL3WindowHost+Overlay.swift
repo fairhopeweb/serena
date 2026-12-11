@@ -1,6 +1,6 @@
 private import SerenaCore
-public import SerenaHostSPI
-public import SerenaLayout
+package import SerenaHostSPI
+package import SerenaLayout
 import Synchronization
 
 #if os(macOS)
@@ -9,7 +9,7 @@ import Synchronization
 
 extension SDL3WindowHost {
   /// Atomically updates logical window position and size.
-  public func setFrame(_ frame: LayoutRect) {
+  package func setFrame(_ frame: LayoutRect) {
     let sanitized = WindowFrame(frame)
     let w = max(sanitized.width, 1.0)
     let h = max(sanitized.height, 1.0)
@@ -59,7 +59,7 @@ extension SDL3WindowHost {
   }
 
   /// Shows or hides the window without destroying its swapchain surface.
-  public func setVisible(_ visible: Bool) {
+  package func setVisible(_ visible: Bool) {
     let shouldWake = state.withLock { current -> Bool in
       guard
         current.windowState.isOpen,
@@ -71,10 +71,11 @@ extension SDL3WindowHost {
       }
       var appliedMac = false
       #if os(macOS)
-        let nonActivating = current.windowState.overlaySpec?.nonActivating ?? false
+        let overlay = current.windowState.overlaySpec
         if let nsWindow = current.nsWindow {
           appliedMac = MacOverlayPanel.setVisible(
-            visible, nonActivating: nonActivating, on: nsWindow
+            visible, nonActivating: overlay?.nonActivating ?? false,
+            canBecomeKey: overlay?.canBecomeKey ?? true, on: nsWindow
           )
         }
       #endif
@@ -98,7 +99,7 @@ extension SDL3WindowHost {
   }
 
   /// Updates regional click-through interactive hit-test rectangles on overlay windows.
-  public func setInputRegions(_ regions: [LayoutRect]) {
+  package func setInputRegions(_ regions: [LayoutRect]) {
     let sanitized = InputRegionRects(regions)
     let macUpdate = state.withLock {
       current -> (NativeSurfaceHandle, Bool, (any MacInputRegionHandle)?)? in
@@ -129,7 +130,7 @@ extension SDL3WindowHost {
   }
 
   /// Applies floating overlay & non-activating panel settings live.
-  public func setOverlaySpec(_ spec: OverlaySpec) {
+  package func setOverlaySpec(_ spec: OverlaySpec) {
     let macUpdate = state.withLock {
       current -> (NativeSurfaceHandle, InputRegionRects, (any MacInputRegionHandle)?)? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
@@ -159,7 +160,7 @@ extension SDL3WindowHost {
   }
 
   /// Configures native behind-window blur / glass material behind the swapchain layer.
-  public func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float) {
+  package func setBehindWindowMaterial(_ material: BehindWindowMaterial, cornerRadius: Float) {
     let safeR = cornerRadius.isFinite ? max(cornerRadius, 0.0) : 0.0
     let nsWindow = state.withLock { current -> NativeSurfaceHandle? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
@@ -180,7 +181,7 @@ extension SDL3WindowHost {
   }
 
   /// Returns the current logical window frame in top-left desktop coordinates.
-  public func windowFrame() -> LayoutRect {
+  package func windowFrame() -> LayoutRect {
     state.withLock { current in
       guard current.windowState.isOpen, !current.closeRequested else {
         return current.windowState.frame
@@ -208,7 +209,7 @@ extension SDL3WindowHost {
   }
 
   /// Configures the macOS `NSWindow` frame autosave identifier (and records it in `windowState`).
-  public func setFrameAutosaveName(_ name: String) {
+  package func setFrameAutosaveName(_ name: String) {
     let nsWindow = state.withLock { current -> NativeSurfaceHandle? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
       current.windowState.frameAutosaveName = name.isEmpty ? nil : name
@@ -224,7 +225,7 @@ extension SDL3WindowHost {
   }
 
   /// Toggles native fullscreen via `SerenaMacWindow` on macOS or SDL3 fullscreen flag elsewhere.
-  public func toggleFullScreen() {
+  package func toggleFullScreen() {
     let macHandle = state.withLock { current -> NativeSurfaceHandle? in
       guard current.windowState.isOpen, !current.closeRequested else { return nil }
       if let nsWindow = current.nsWindow {
@@ -257,7 +258,7 @@ extension SDL3WindowHost {
   }
 
   /// Returns whether this window is currently in native fullscreen mode.
-  public var isFullScreen: Bool {
+  package var isFullScreen: Bool {
     let snapshot = state.withLock { current -> (nsWindow: NativeSurfaceHandle?, fallback: Bool) in
       guard current.windowState.isOpen, !current.closeRequested else { return (nil, false) }
       if let nsWindow = current.nsWindow {

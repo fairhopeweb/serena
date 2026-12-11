@@ -1,6 +1,5 @@
 import Serena
 import SerenaAppTooling
-import SerenaInspector
 
 @main
 struct SerenaLauncherApp: ToolingApp {
@@ -8,41 +7,45 @@ struct SerenaLauncherApp: ToolingApp {
   static let abstract = "Raycast-class floating command palette launcher built with Serena."
 
   var body: some Scene {
-    OverlayPanel(
-      "Serena Launcher",
-      id: "launcher",
-      width: 680,
-      height: 492,
-      overlaySpec: .commandPalette,
-      behindWindowMaterial: .hudWindow,
-      contentSizing: .fitHeight,
-      initiallyVisible: false,
-      transparent: true
-    ) {
-      LauncherView(model: LauncherModel.preset(for: "live-panel"))
-    }
-    .overlaySpec(.commandPalette)
-    .behindWindowMaterial(.hudWindow, cornerRadius: 16)
-    .contentSizing(.fitHeight)
-    .initiallyVisible(false)
-    .windowMinSize(width: 680, height: 120)
-    .preferredColorScheme(.dark)
-    .environment(\.fontResolutionPolicy, .synchronous)
+    #if os(macOS)
+      OverlayPanel(
+        "Serena Launcher",
+        id: "launcher",
+        width: 680,
+        height: 492,
+        overlaySpec: .commandPalette,
+        contentSizing: .fitHeight,
+        initiallyVisible: false,
+        transparent: true
+      ) {
+        LauncherView(model: LauncherModel.preset(for: "live-panel"))
+      }
+      .behindWindowMaterial(.hudWindow, cornerRadius: 16)
+      .windowMinSize(width: 680, height: 120)
+      .preferredColorScheme(.dark)
+      .environment(\.fontResolutionPolicy, .synchronous)
 
-    MenuBarExtra(
-      "Launcher",
-      id: "launcher-tray",
-      systemImage: "magnifyingglass",
-      tooltip: "Serena Launcher (⌘Space)",
-      menuItems: [
-        SystemTrayMenuItem(id: "open-launcher", title: "Open Launcher (⌘Space)"),
-        SystemTrayMenuItem(id: "preferences", title: "Preferences"),
-        .separator(id: "sep-main"),
-        SystemTrayMenuItem(id: "quit", title: "Quit"),
-      ],
-      panelID: "launcher"
-    )
-    .daemonMode(true)
+      MenuBarExtra(
+        "Launcher",
+        id: "launcher-tray",
+        systemImage: "magnifyingglass",
+        tooltip: "Serena Launcher (⌘Space)",
+        menuItems: [
+          .init(id: "open", title: "Open Launcher (⌘Space)"),
+          .separator(id: "sep-main"),
+          .init(id: "quit", title: "Quit"),
+        ],
+        panelID: "launcher"
+      )
+      .daemonMode(true)
+    #else
+      Window("Serena Launcher", id: "launcher", width: 680, height: 640) {
+        LauncherView(model: LauncherModel.preset(for: "live-panel"))
+      }
+      .windowMinSize(width: 680, height: 640)
+      .preferredColorScheme(.dark)
+      .environment(\.fontResolutionPolicy, .synchronous)
+    #endif
 
     NamedScene(
       "palette-dark",

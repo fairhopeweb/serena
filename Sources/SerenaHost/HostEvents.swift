@@ -217,20 +217,20 @@ public enum HostEvent: Sendable, Equatable, Hashable {
 }
 
 /// Portable top-level window creation parameters.
-public struct WindowConfig: Sendable, Equatable, Hashable {
-  public var title: String
-  public var width: Float
-  public var height: Float
-  public var minSize: SIMD2<Float>
-  public var maxSize: SIMD2<Float>?
-  public var resizable: Bool
-  public var transparent: Bool
-  public var decorations: Bool
-  public var titlebarStyle: TitlebarStyle
-  public var scaleFactor: Float
-  public var visible: Bool
+package struct WindowConfig: Sendable, Equatable, Hashable {
+  package var title: String
+  package var width: Float
+  package var height: Float
+  package var minSize: SIMD2<Float>
+  package var maxSize: SIMD2<Float>?
+  package var resizable: Bool
+  package var transparent: Bool
+  package var decorations: Bool
+  package var titlebarStyle: TitlebarStyle
+  package var scaleFactor: Float
+  package var visible: Bool
 
-  public init(
+  package init(
     title: String = "Serena",
     width: Float = 800.0,
     height: Float = 600.0,
@@ -277,17 +277,17 @@ public struct WindowConfig: Sendable, Equatable, Hashable {
   }
 
   /// Logical viewport size in points.
-  public var viewport: SIMD2<Float> {
+  package var viewport: SIMD2<Float> {
     SIMD2(width, height)
   }
 
   /// Backing framebuffer width in device pixels.
-  public var pixelWidth: Int {
+  package var pixelWidth: Int {
     Self.pixelDimension(width, scale: scaleFactor)
   }
 
   /// Backing framebuffer height in device pixels.
-  public var pixelHeight: Int {
+  package var pixelHeight: Int {
     Self.pixelDimension(height, scale: scaleFactor)
   }
 

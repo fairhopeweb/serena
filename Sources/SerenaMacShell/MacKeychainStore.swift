@@ -1,7 +1,7 @@
 #if os(macOS)
   private import Security
   private import SerenaCore
-  public import SerenaHostSPI
+  package import SerenaHostSPI
 
   #if canImport(FoundationEssentials)
     private import FoundationEssentials
@@ -11,12 +11,12 @@
 
   /// Pure-Swift macOS `Security.framework` generic-password Keychain credential store.
   @safe
-  public final class MacKeychainStore: SecureCredentialStore, Sendable {
+  package final class MacKeychainStore: SecureCredentialStore, Sendable {
     private static let maxSecretBytes: Int = 1_048_576
 
-    public init() {}
+    package init() {}
 
-    public func setSecret(
+    package func setSecret(
       _ secret: [UInt8],
       service: String,
       account: String
@@ -44,7 +44,7 @@
       try Self.checkStatus(status)
     }
 
-    public func getSecret(
+    package func getSecret(
       service: String,
       account: String
     ) async throws(CredentialStoreError) -> [UInt8]? {
@@ -70,7 +70,7 @@
       return Array(data)
     }
 
-    public func deleteSecret(
+    package func deleteSecret(
       service: String,
       account: String
     ) async throws(CredentialStoreError) {

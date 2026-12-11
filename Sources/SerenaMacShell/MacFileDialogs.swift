@@ -1,14 +1,14 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaHostSPI
+  package import SerenaHostSPI
   private import UniformTypeIdentifiers
 
   /// Pure-Swift macOS `NSOpenPanel` / `NSSavePanel` file dialog driver using `UTType` filtering.
   @safe
-  public final class MacFileDialogDriver: FileDialogDriver, Sendable {
-    public init() {}
+  package final class MacFileDialogDriver: FileDialogDriver, Sendable {
+    package init() {}
 
-    public func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
+    package func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
       await MainActor.run {
         _ = NSApplication.shared
         let panel = NSOpenPanel()
@@ -31,7 +31,7 @@
       }
     }
 
-    public func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
+    package func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
       await MainActor.run {
         _ = NSApplication.shared
         let panel = NSSavePanel()

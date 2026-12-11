@@ -48,7 +48,7 @@ public enum VideoRecorderError: Error, Sendable, Equatable, CustomStringConverti
 /// cleanly on macOS and Linux with zero `Subprocess` or `NIOCore` dependencies.
 public struct VideoRecorder: Sendable {
   /// Maximum stderr bytes collected from `ffmpeg` for diagnostic messages.
-  public static let maxStderrBytes: Int = 65_536
+  package static let maxStderrBytes: Int = 65_536
 
   private enum ExecutableSpec: Sendable {
     case name(String)
@@ -90,12 +90,12 @@ public struct VideoRecorder: Sendable {
 
   /// Normalizes `outputPath` with an explicit `file:` protocol prefix so leading `-` flags or
   /// protocol schemes like `http://` cannot trigger `ffmpeg` option or network protocol injection.
-  public static func safeFFmpegOutputTarget(_ outputPath: String) -> String {
+  package static func safeFFmpegOutputTarget(_ outputPath: String) -> String {
     "file:\(outputPath)"
   }
 
   /// Builds the exact `ffmpeg` CLI arguments for streaming raw RGBA8 frames into `outputPath`.
-  public static func buildFFmpegArguments(
+  package static func buildFFmpegArguments(
     width: Int,
     height: Int,
     fps: Double,

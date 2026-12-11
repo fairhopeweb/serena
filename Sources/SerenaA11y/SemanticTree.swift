@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 public import SerenaLayout
 
 /// Stable 64-bit identifier for a node in Serena's unified semantic and accessibility tree.
@@ -67,7 +67,7 @@ public enum SemanticRole: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable,
   case webArea = 27
 
   /// Deterministic canonical role name used in JSON tree dumps and agent diagnostics.
-  public var jsonName: String {
+  package var jsonName: String {
     switch self {
     case .window: return "window"
     case .group: return "group"
@@ -117,7 +117,7 @@ public enum SemanticAction: Sendable, Equatable, Hashable {
   case custom(String)
 
   /// Deterministic canonical name for JSON serialization and diagnostics.
-  public var jsonName: String {
+  package var jsonName: String {
     switch self {
     case .press: return "press"
     case .focus: return "focus"
@@ -159,7 +159,7 @@ public struct SemanticStates: OptionSet, BitwiseCopyable, Sendable, Equatable, H
   public static let invalid = Self(rawValue: 1 << 11)
 
   /// Ordered canonical state names in ascending bit order for deterministic JSON encoding.
-  public var labels: [String] {
+  package var labels: [String] {
     var result: [String] = []
     if contains(.focusable) { result.append("focusable") }
     if contains(.focused) { result.append("focused") }
@@ -186,7 +186,7 @@ public enum LiveRegionPoliteness:
   case polite = 1
   case assertive = 2
 
-  public var jsonName: String {
+  package var jsonName: String {
     switch self {
     case .off: return "off"
     case .polite: return "polite"
@@ -210,10 +210,10 @@ public struct SemanticNode: Sendable, Equatable {
   public var setIndex: Int?
   public var setSize: Int?
   public var textSelection: Range<Int>?
-  public var provenance: SourceProvenance
+  package var provenance: SourceProvenance
   public var children: [SemanticNodeID]
 
-  public init(
+  package init(
     id: SemanticNodeID,
     key: String? = nil,
     role: SemanticRole,
@@ -257,7 +257,7 @@ public struct SemanticNode: Sendable, Equatable {
   }
 
   /// Whether this node acts as a visible, enabled modal focus-trap boundary.
-  public var isModalScope: Bool {
+  package var isModalScope: Bool {
     states.contains(.modal) && !states.contains(.hidden) && !states.contains(.disabled)
   }
 }
@@ -268,7 +268,7 @@ public struct SemanticTree: Sendable, Equatable {
   public var focusedID: SemanticNodeID?
   public var nodes: [SemanticNodeID: SemanticNode]
 
-  public init(
+  package init(
     rootID: SemanticNodeID,
     focusedID: SemanticNodeID? = nil,
     nodes: [SemanticNodeID: SemanticNode] = [:]
@@ -278,7 +278,7 @@ public struct SemanticTree: Sendable, Equatable {
     self.nodes = nodes
   }
 
-  public init(
+  package init(
     rootID: SemanticNodeID,
     focusedID: SemanticNodeID? = nil,
     nodeList: [SemanticNode]
@@ -334,7 +334,7 @@ public struct SemanticTree: Sendable, Equatable {
   }
 
   /// Iterative cycle-safe pre-order depth-first traversal starting from `startID` (default `rootID`).
-  public func traversePreOrder(
+  package func traversePreOrder(
     from startID: SemanticNodeID? = nil,
     skipHiddenSubtrees: Bool = false,
     skipDisabledSubtrees: Bool = false,
@@ -394,7 +394,7 @@ public struct SemanticTree: Sendable, Equatable {
   }
 
   /// Returns whether `candidateID` is reachable within the subtree of `ancestorID`.
-  public func isInSubtree(
+  package func isInSubtree(
     _ candidateID: SemanticNodeID,
     of ancestorID: SemanticNodeID,
     skipHiddenSubtrees: Bool = false,
@@ -425,7 +425,7 @@ public struct SemanticTree: Sendable, Equatable {
   }
 
   /// Returns the frontmost (last in pre-order) interactive `.modal` node ID, excluding `ignoring`.
-  public func topmostModalScopeID(ignoring: Set<SemanticNodeID> = []) -> SemanticNodeID? {
+  package func topmostModalScopeID(ignoring: Set<SemanticNodeID> = []) -> SemanticNodeID? {
     var topmost: SemanticNodeID?
     traversePreOrder(skipHiddenSubtrees: true, skipDisabledSubtrees: true) { node, _ in
       if node.isModalScope && !ignoring.contains(node.id) {

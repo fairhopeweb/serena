@@ -1,19 +1,19 @@
-public import SerenaCore
+package import SerenaCore
 private import SerenaLayout
 
 /// Current focus target and active modal scope tracked by `FocusStateMachine`.
-public enum FocusTargetState: Sendable, Equatable, Hashable {
+package enum FocusTargetState: Sendable, Equatable, Hashable {
   case unfocused
   case focused(nodeID: SemanticNodeID, scopeID: SemanticNodeID?)
 
-  public var nodeID: SemanticNodeID? {
+  package var nodeID: SemanticNodeID? {
     switch self {
     case .unfocused: return nil
     case .focused(let nodeID, _): return nodeID
     }
   }
 
-  public var scopeID: SemanticNodeID? {
+  package var scopeID: SemanticNodeID? {
     switch self {
     case .unfocused: return nil
     case .focused(_, let scopeID): return scopeID
@@ -23,7 +23,7 @@ public enum FocusTargetState: Sendable, Equatable, Hashable {
 
 /// Cardinal direction for 2D spatial focus movement (arrow keys, D-pad, or gamepad).
 @frozen
-public enum FocusDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum FocusDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case up = 0
   case down = 1
   case left = 2
@@ -32,12 +32,12 @@ public enum FocusDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashabl
 
 /// Active modal trap entry recording the focus target to restore when the modal exits.
 @frozen
-public struct ModalScopeRecord: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let scopeID: SemanticNodeID
-  public let restoreFocusID: SemanticNodeID?
-  public let isExplicit: Bool
+package struct ModalScopeRecord: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let scopeID: SemanticNodeID
+  package let restoreFocusID: SemanticNodeID?
+  package let isExplicit: Bool
 
-  public init(
+  package init(
     scopeID: SemanticNodeID,
     restoreFocusID: SemanticNodeID? = nil,
     isExplicit: Bool = true
@@ -49,14 +49,14 @@ public struct ModalScopeRecord: BitwiseCopyable, Sendable, Equatable, Hashable {
 }
 
 /// Complete pure state owned by `FocusStateMachine`.
-public struct FocusMachineState: Sendable, Equatable {
-  public var focus: FocusTargetState
-  public var tree: SemanticTree?
-  public var modalStack: [ModalScopeRecord]
-  public var dismissedModalScopes: Set<SemanticNodeID>
-  public var attempt: Attempt
+package struct FocusMachineState: Sendable, Equatable {
+  package var focus: FocusTargetState
+  package var tree: SemanticTree?
+  package var modalStack: [ModalScopeRecord]
+  package var dismissedModalScopes: Set<SemanticNodeID>
+  package var attempt: Attempt
 
-  public init(
+  package init(
     focus: FocusTargetState = .unfocused,
     tree: SemanticTree? = nil,
     modalStack: [ModalScopeRecord] = [],
@@ -70,10 +70,10 @@ public struct FocusMachineState: Sendable, Equatable {
     self.attempt = attempt
   }
 
-  public var focusedNodeID: SemanticNodeID? { focus.nodeID }
+  package var focusedNodeID: SemanticNodeID? { focus.nodeID }
 
   /// Topmost active modal scope currently trapping keyboard focus, if any.
-  public var activeScopeID: SemanticNodeID? {
+  package var activeScopeID: SemanticNodeID? {
     guard let tree else {
       return modalStack.last(where: { !dismissedModalScopes.contains($0.scopeID) })?.scopeID
     }
@@ -86,7 +86,7 @@ public struct FocusMachineState: Sendable, Equatable {
 }
 
 /// Input events driving `FocusStateMachine`.
-public enum FocusEvent: Sendable, Equatable {
+package enum FocusEvent: Sendable, Equatable {
   case focus(SemanticNodeID)
   case blur
   case tabNext
@@ -98,7 +98,7 @@ public enum FocusEvent: Sendable, Equatable {
 }
 
 /// Side effects emitted by pure `FocusStateMachine` transitions.
-public enum FocusEffect: Sendable, Equatable {
+package enum FocusEffect: Sendable, Equatable {
   case focusChanged(from: SemanticNodeID?, to: SemanticNodeID?, attempt: Attempt)
   case scrollIntoView(SemanticNodeID)
   case modalEntered(SemanticNodeID)
@@ -106,13 +106,13 @@ public enum FocusEffect: Sendable, Equatable {
 }
 
 /// Pure keyboard and spatial focus traversal helpers over a `SemanticTree`.
-public enum FocusNavigator {
+package enum FocusNavigator {
   /// Returns focusable node IDs in deterministic pre-order, skipping disabled and hidden subtrees.
   ///
   /// When `scopeID` is non-nil, traversal is strictly confined to that interactive subtree.
   /// When `scopeID` is nil and `respectModalScope` is true, traversal confines itself to the
   /// tree's topmost interactive `.modal` scope if one exists.
-  public static func focusableOrder(
+  package static func focusableOrder(
     in tree: SemanticTree,
     scopeID: SemanticNodeID? = nil,
     respectModalScope: Bool = true
@@ -135,7 +135,7 @@ public enum FocusNavigator {
   }
 
   /// Resolves the active modal scope from an explicit modal stack and tree `.modal` nodes.
-  public static func activeModalScope(
+  package static func activeModalScope(
     in tree: SemanticTree,
     modalStack: [ModalScopeRecord],
     dismissed: Set<SemanticNodeID> = []
@@ -163,7 +163,7 @@ public enum FocusNavigator {
   }
 
   /// Finds the best next focusable node from `currentID` along `direction` using 2D geometry.
-  public static func nextFocusable(
+  package static func nextFocusable(
     from currentID: SemanticNodeID,
     direction: FocusDirection,
     in tree: SemanticTree,
@@ -261,13 +261,13 @@ public enum FocusNavigator {
 }
 
 /// Explicit pure `SerenaCore.StateMachine` managing keyboard focus, modal traps, and recovery.
-public enum FocusStateMachine: StateMachine {
-  public typealias State = FocusMachineState
-  public typealias Event = FocusEvent
-  public typealias Effect = FocusEffect
+package enum FocusStateMachine: StateMachine {
+  package typealias State = FocusMachineState
+  package typealias Event = FocusEvent
+  package typealias Effect = FocusEffect
 
   /// Convenience forwarding to `FocusNavigator.nextFocusable(from:direction:in:scopeID:)`.
-  public static func nextFocusable(
+  package static func nextFocusable(
     from currentID: SemanticNodeID,
     direction: FocusDirection,
     in tree: SemanticTree,
@@ -281,7 +281,7 @@ public enum FocusStateMachine: StateMachine {
     )
   }
 
-  public static func step(
+  package static func step(
     state: inout FocusMachineState,
     sequence: inout AttemptSequence,
     event: FocusEvent

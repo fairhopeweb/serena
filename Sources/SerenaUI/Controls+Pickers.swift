@@ -1,6 +1,6 @@
 public import Observation
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 internal import SerenaHost
 private import SerenaLayout
 public import SerenaRuntime
@@ -77,14 +77,9 @@ internal final class PickerTagCollector {
 
 /// Primitive wrapper tagging a view with a `Hashable & Sendable` selection value for declarative
 /// `Picker` (and future selection containers).
-public struct TaggedView<Content: View, Tag: Hashable & Sendable>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let tagValue: Tag
-
-  public init(content: Content, tag: Tag) {
-    self.content = content
-    self.tagValue = tag
-  }
+internal struct TaggedView<Content: View, Tag: Hashable & Sendable>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let tagValue: Tag
 
   @AppActor
   internal func lower(
@@ -147,8 +142,8 @@ public struct TaggedView<Content: View, Tag: Hashable & Sendable>: PrimitiveView
 
 extension View {
   /// Associates a hashable selection tag with this view inside a declarative `Picker`.
-  public func tag<V: Hashable & Sendable>(_ tag: V) -> TaggedView<Self, V> {
-    TaggedView(content: self, tag: tag)
+  public func tag<V: Hashable & Sendable>(_ tag: V) -> some View {
+    TaggedView(content: self, tagValue: tag)
   }
 }
 
@@ -157,11 +152,11 @@ extension View {
 /// Single-selection radio button group supporting vertical/horizontal layouts, concentric GPU
 /// circle indicators, and Up/Down/Left/Right keyboard navigation skipping disabled options.
 public struct RadioGroup<Value: Hashable & Sendable>: View {
-  public let title: String?
-  public let options: [RadioOption<Value>]
-  public let selection: Binding<Value>
-  public let axis: ControlAxis
-  public let spacing: Float?
+  internal let title: String?
+  internal let options: [RadioOption<Value>]
+  internal let selection: Binding<Value>
+  internal let axis: ControlAxis
+  internal let spacing: Float?
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.controlSize) private var controlSize
@@ -330,10 +325,10 @@ public struct Picker<
     case state(PickerMenuState)
   }
 
-  public let title: String?
-  public let selection: Binding<SelectionValue>
-  public let labelView: Label
-  public let provenance: SourceProvenance
+  internal let title: String?
+  internal let selection: Binding<SelectionValue>
+  internal let labelView: Label
+  internal let provenance: SourceProvenance
   internal let optionSource: OptionSource
   internal let expansionSource: ExpansionSource
 

@@ -57,16 +57,16 @@ internal struct SDL3EventTranslator: Sendable {
   var isTextInputActive: Bool
   var scrollLinePixels: Float
   var preciseScrollPixels: Float
-  var hasNativeMacScrollMonitor: Bool
-  internal var lastPreciseWheelTimestampNS: UInt64
-  internal var activeTouchFingers: [TouchFingerKey: UInt64]
-  internal var isTwoFingerTrackpadContact: Bool
+  let hasNativeMacScrollMonitor: Bool
+  var scrollState = SDL3ScrollMachine.State()
+  private var dropBatch: SDL3DropMachine.Batch?
   internal var suppressedTextScancodes: Set<UInt32>
-  internal var isDropBatchActive: Bool
-  internal var pendingDropPaths: [String]
-  internal var pendingDropText: String?
-  internal var pendingDropPosition: SIMD2<Float>
-  internal var hasPendingDropPosition: Bool
+
+  var lastPreciseWheelTimestampNS: UInt64 { scrollState.lastPreciseNS ?? 0 }
+  var activeTouchFingers: [TouchFingerKey: UInt64] { scrollState.fingers }
+  var isTwoFingerTrackpadContact: Bool { scrollState.hasContact }
+  var isDropBatchActive: Bool { dropBatch != nil }
+
   internal var scenePhaseState: ScenePhaseMachine.State
   internal var scenePhaseSequence: AttemptSequence
 
@@ -97,15 +97,7 @@ internal struct SDL3EventTranslator: Sendable {
       (preciseScrollPixels.isFinite && preciseScrollPixels > 0.0)
       ? preciseScrollPixels : Self.defaultPreciseScrollPixels
     self.hasNativeMacScrollMonitor = hasNativeMacScrollMonitor
-    self.lastPreciseWheelTimestampNS = 0
-    self.activeTouchFingers = [:]
-    self.isTwoFingerTrackpadContact = false
     self.suppressedTextScancodes = []
-    self.isDropBatchActive = false
-    self.pendingDropPaths = []
-    self.pendingDropText = nil
-    self.pendingDropPosition = .zero
-    self.hasPendingDropPosition = false
     self.scenePhaseState = ScenePhaseMachine.State(
       focused: initialFocused,
       visible: initialVisible
@@ -120,12 +112,14 @@ internal struct SDL3EventTranslator: Sendable {
     }
   }
 
-  mutating func resetDropBatch(keepingCapacity: Bool = false) {
-    isDropBatchActive = false
-    pendingDropPaths.removeAll(keepingCapacity: keepingCapacity)
-    pendingDropText = nil
-    pendingDropPosition = .zero
-    hasPendingDropPosition = false
+  mutating func resetDropBatch() {
+    dropBatch = nil
+  }
+
+  private mutating func translateClose() -> SDL3TranslationResult {
+    scrollState = .init()
+    resetDropBatch()
+    return SDL3TranslationResult(events: [.closeRequested], needsRedraw: false, wasWakeEvent: false)
   }
 
   /// Round-trips `synthetic` through a real C `SerenaSDLEvent` union before translating.
@@ -149,14 +143,7 @@ internal struct SDL3EventTranslator: Sendable {
       }
       return .empty
     case .quit:
-      activeTouchFingers.removeAll(keepingCapacity: false)
-      isTwoFingerTrackpadContact = false
-      resetDropBatch()
-      return SDL3TranslationResult(
-        events: [.closeRequested],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
+      return translateClose()
     case .appWillEnterBackground:
       return translateScenePhaseSignal(.appBackgroundedChanged(true), needsRedraw: false)
     case .appDidEnterForeground:
@@ -244,11 +231,30 @@ internal struct SDL3EventTranslator: Sendable {
       return translateTextInput(windowID: windowID, text: text)
     case .textEditing(let windowID, let text, let start, let length):
       return translateTextEditing(windowID: windowID, text: text, start: start, length: length)
-    case .dropBegin, .dropFile, .dropText, .dropPosition, .dropComplete:
-      return translateDropEvent(event)
+    case .dropBegin(let id):
+      return translateDrop(.begin, windowID: id)
+    case .dropFile(let id, let path, let x, let y):
+      return translateDrop(.file(path, SIMD2(x, y)), windowID: id)
+    case .dropText(let id, let text, let x, let y):
+      return translateDrop(.text(text, SIMD2(x, y)), windowID: id)
+    case .dropPosition(let id, let x, let y):
+      return translateDrop(.position(SIMD2(x, y)), windowID: id)
+    case .dropComplete(let id):
+      return translateDrop(.complete, windowID: id)
     default:
       return .empty
     }
+  }
+
+  private mutating func translateDrop(
+    _ event: SDL3DropMachine.Event, windowID: UInt32
+  ) -> SDL3TranslationResult {
+    guard matchesWindow(windowID) else { return .empty }
+    var result = SDL3TranslationResult.empty
+    SDL3DropMachine.step(state: &dropBatch, event: event).forEachEffect {
+      result.events.append(.fileDrop($0))
+    }
+    return result
   }
 
   internal func matchesWindow(_ windowID: UInt32) -> Bool {
@@ -262,14 +268,7 @@ internal struct SDL3EventTranslator: Sendable {
     switch event {
     case .windowCloseRequested(let windowID):
       guard matchesWindow(windowID) else { return .empty }
-      activeTouchFingers.removeAll(keepingCapacity: false)
-      isTwoFingerTrackpadContact = false
-      resetDropBatch()
-      return SDL3TranslationResult(
-        events: [.closeRequested],
-        needsRedraw: false,
-        wasWakeEvent: false
-      )
+      return translateClose()
     case .windowResized(let windowID, let width, let height):
       return translateResized(windowID: windowID, width: width, height: height)
     case .windowPixelSizeChanged(let windowID, let pixelWidth, let pixelHeight):
@@ -312,8 +311,7 @@ internal struct SDL3EventTranslator: Sendable {
       return translateMouseCrossing(windowID: windowID, phase: .entered, timestampNS: ts)
     case .windowMouseLeave(let windowID, let ts):
       guard matchesWindow(windowID) else { return .empty }
-      lastPreciseWheelTimestampNS = 0
-      let cancelScroll = clearTouchFingersIfActive(timestampNS: ts)
+      let cancelScroll = cancelScrollGesture(timestampNS: ts)
       var result = translateMouseCrossing(windowID: windowID, phase: .exited, timestampNS: ts)
       if let cancelScroll {
         result.events.insert(.scroll(cancelScroll), at: 0)
@@ -461,9 +459,8 @@ extension SDL3EventTranslator {
 
   private mutating func translateWindowFocusLost(windowID: UInt32) -> SDL3TranslationResult {
     guard matchesWindow(windowID) else { return .empty }
-    let cancelScroll = clearTouchFingersIfActive(timestampNS: 0)
+    let cancelScroll = cancelScrollGesture(timestampNS: 0)
     pressedModifiers = []
-    lastPreciseWheelTimestampNS = 0
     suppressedTextScancodes.removeAll(keepingCapacity: true)
     resetDropBatch()
     var events: [HostEvent] = []

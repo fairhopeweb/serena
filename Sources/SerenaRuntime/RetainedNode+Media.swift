@@ -35,20 +35,20 @@ public struct NodeImage: Sendable, Equatable {
 
 /// Atlas-resolved image placement transferred inside `PresentedNodePayload` to `@RenderActor`.
 @frozen
-public struct ResolvedNodeImage: BitwiseCopyable, Sendable, Equatable {
-  public let pageIndex: Int
+package struct ResolvedNodeImage: BitwiseCopyable, Sendable, Equatable {
+  package let pageIndex: Int
   /// Normalized atlas UV coordinates `[u0, v0, u1, v1]` in `[0, 1]`.
-  public let uvRect: SIMD4<Float>
+  package let uvRect: SIMD4<Float>
   /// Exact atlas texel origin `[x, y]` within `pageIndex`.
-  public let atlasOriginX: Int
-  public let atlasOriginY: Int
-  public let imageWidth: Int
-  public let imageHeight: Int
-  public let contentMode: ImageContentMode
-  public let tint: Color?
-  public let nearest: Bool
+  package let atlasOriginX: Int
+  package let atlasOriginY: Int
+  package let imageWidth: Int
+  package let imageHeight: Int
+  package let contentMode: ImageContentMode
+  package let tint: Color?
+  package let nearest: Bool
 
-  public init(
+  package init(
     pageIndex: Int,
     uvRect: SIMD4<Float>,
     atlasOriginX: Int? = nil,

@@ -1,32 +1,23 @@
+private import SerenaCore
 import Synchronization
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
 /// Probe result describing whether `libfontconfig` was dynamically loaded at runtime.
-public struct FontconfigProbeResult: Sendable, Equatable {
-  public let isAvailable: Bool
-  public let loadedPath: String?
+package struct FontconfigProbeResult: Sendable, Equatable {
+  package let isAvailable: Bool
+  package let loadedPath: String?
 
-  public init(isAvailable: Bool, loadedPath: String?) {
+  package init(isAvailable: Bool, loadedPath: String?) {
     self.isAvailable = isAvailable
     self.loadedPath = loadedPath
   }
 }
 
 /// Resolved Fontconfig file path and `.ttc`/`.otc` collection face index.
-public struct FontconfigMatch: Sendable, Equatable {
-  public let path: String
-  public let faceIndex: Int
+package struct FontconfigMatch: Sendable, Equatable {
+  package let path: String
+  package let faceIndex: Int
 
-  public init(path: String, faceIndex: Int) {
+  package init(path: String, faceIndex: Int) {
     self.path = path
     self.faceIndex = faceIndex
   }
@@ -34,13 +25,13 @@ public struct FontconfigMatch: Sendable, Equatable {
 
 private let sharedFontconfigLoader = FontconfigDynamicLoader()
 
-/// Dynamic `dlopen` bridge to `libfontconfig.so.1` for cross-platform Linux/BSD font path,
+/// Dynamic bridge to `libfontconfig.so.1` for cross-platform Linux/BSD font path,
 /// collection face-index, and charset fallback resolution, caching its `FcConfig` across lookups.
 ///
 /// Requires zero link-time dependency on Fontconfig. All raw pointers and C calls are isolated
 /// inside this `@safe` leaf type with `withExtendedLifetime` guarding the dynamic library handle.
 @safe
-public final class FontconfigDynamicLoader: @unchecked Sendable {
+package final class FontconfigDynamicLoader: Sendable {
   private typealias FcInitLoadConfigFn = @convention(c) () -> OpaquePointer?
   private typealias FcConfigDestroyFn = @convention(c) (OpaquePointer?) -> Void
   private typealias FcPatternCreateFn = @convention(c) () -> OpaquePointer?
@@ -69,7 +60,8 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
   private typealias FcCharSetDestroyFn = @convention(c) (OpaquePointer?) -> Void
 
   @safe
-  private struct SymbolTable {
+  private struct SymbolTable: Sendable {
+    let library: DynamicLibrary
     let initLoadConfigAndFonts: FcInitLoadConfigFn
     let configDestroy: FcConfigDestroyFn
     let patternCreate: FcPatternCreateFn
@@ -88,21 +80,19 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
   }
 
   /// Process-wide lazily probed shared Fontconfig loader.
-  public static var shared: FontconfigDynamicLoader { sharedFontconfigLoader }
-  private static let callLock = Mutex<UInt8>(0)
+  package static var shared: FontconfigDynamicLoader { sharedFontconfigLoader }
 
-  public let probeResult: FontconfigProbeResult
-  private let handle: UnsafeMutableRawPointer?
+  package let probeResult: FontconfigProbeResult
   private let symbols: SymbolTable?
-  private var cachedConfig: OpaquePointer?
+  private let cachedConfig = unsafe Mutex<OpaquePointer?>(nil)
 
-  public var isAvailable: Bool { probeResult.isAvailable }
+  package var isAvailable: Bool { probeResult.isAvailable }
 
   internal var hasCachedConfig: Bool {
-    Self.callLock.withLock { _ in unsafe cachedConfig != nil }
+    unsafe cachedConfig.withLock { unsafe $0 != nil }
   }
 
-  public static var defaultCandidatePaths: [String] {
+  package static var defaultCandidatePaths: [String] {
     #if canImport(Glibc) || canImport(Musl) || canImport(Android)
       return ["libfontconfig.so.1", "libfontconfig.so"]
     #elseif canImport(Darwin)
@@ -116,65 +106,38 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
     #endif
   }
 
-  public init(candidatePaths: [String]? = nil) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let paths = candidatePaths ?? Self.defaultCandidatePaths
-      var loadedHandle: UnsafeMutableRawPointer?
-      var loadedPath: String?
-      var loadedSymbols: SymbolTable?
-
-      for path in paths {
-        guard POSIXFontDirectoryScanner.isValidPath(path) else { continue }
-        guard let h = path.withCString({ unsafe dlopen($0, RTLD_LAZY | RTLD_LOCAL) }) else {
-          continue
-        }
-        if let syms = unsafe Self.loadSymbols(from: h) {
-          unsafe loadedHandle = h
-          loadedPath = path
-          loadedSymbols = syms
-          break
-        }
-        unsafe dlclose(h)
-      }
-
-      unsafe self.handle = loadedHandle
-      self.symbols = loadedSymbols
-      unsafe self.cachedConfig = nil
-      self.probeResult = FontconfigProbeResult(
-        isAvailable: loadedSymbols != nil,
-        loadedPath: loadedPath
-      )
-    #else
-      unsafe self.handle = nil
-      self.symbols = nil
-      unsafe self.cachedConfig = nil
-      self.probeResult = FontconfigProbeResult(isAvailable: false, loadedPath: nil)
-    #endif
+  package init(candidatePaths: [String]? = nil) {
+    for path in candidatePaths ?? Self.defaultCandidatePaths {
+      guard let library = DynamicLibrary(path: path), let symbols = Self.loadSymbols(from: library)
+      else { continue }
+      self.symbols = symbols
+      self.probeResult = FontconfigProbeResult(isAvailable: true, loadedPath: library.path)
+      return
+    }
+    self.symbols = nil
+    self.probeResult = FontconfigProbeResult(isAvailable: false, loadedPath: nil)
   }
 
   deinit {
-    Self.callLock.withLock { _ in
-      if let syms = symbols, let config = unsafe cachedConfig {
-        unsafe cachedConfig = nil
-        unsafe syms.configDestroy(config)
+    guard let symbols else { return }
+    withExtendedLifetime(symbols.library) {
+      unsafe cachedConfig.withLock { config in
+        if let config = unsafe config {
+          unsafe symbols.configDestroy(config)
+        }
       }
     }
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let h = unsafe handle {
-        unsafe dlclose(h)
-      }
-    #endif
   }
 
   /// Resolves `family` via Fontconfig, returning any supported `.ttf`/`.otf`/`.ttc`/`.otc` path
   /// or `nil` when unavailable or when a non-generic family falls back to an unrelated font.
-  public func resolveFontPath(family: String) -> String? {
+  package func resolveFontPath(family: String) -> String? {
     resolveFontMatch(family: family, weight: nil, italic: false)?.path
   }
 
   /// Resolves `family`, optional `weight`, and `italic` slant via Fontconfig, returning both the
   /// matched file path and `.ttc`/`.otc` collection face index.
-  public func resolveFontMatch(
+  package func resolveFontMatch(
     family: String,
     weight: FontWeight? = nil,
     italic: Bool = false
@@ -184,26 +147,22 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
     }
     let normalizedRequest = Self.normalizedFamilyName(family)
     guard !normalizedRequest.isEmpty else { return nil }
-    return withExtendedLifetime(self) {
-      guard let syms = symbols else { return nil }
-      return Self.callLock.withLock { _ in
-        guard let config = unsafe ensureConfigLocked(syms: syms) else { return nil }
-        return unsafe Self.queryFamilyMatch(
-          syms: syms,
-          config: config,
-          family: family,
-          normalizedRequest: normalizedRequest,
-          weight: weight,
-          italic: italic
-        )
-      }
+    return unsafe withConfig { syms, config in
+      return unsafe Self.queryFamilyMatch(
+        syms: syms,
+        config: config,
+        family: family,
+        normalizedRequest: normalizedRequest,
+        weight: weight,
+        italic: italic
+      )
     }
   }
 
   /// Resolves a fallback font covering Unicode scalar `scalar` (with optional BCP-47 `locale`)
   /// using Fontconfig's `FcCharSet` matching, degrading gracefully to `nil` when charset symbols
   /// are unavailable.
-  public func resolveFallbackMatch(
+  package func resolveFallbackMatch(
     forScalar scalar: UInt32,
     locale: String? = nil
   ) -> FontconfigMatch? {
@@ -214,28 +173,29 @@ public final class FontconfigDynamicLoader: @unchecked Sendable {
     } else {
       validLocale = nil
     }
-    return withExtendedLifetime(self) {
-      guard let syms = symbols else { return nil }
-      return Self.callLock.withLock { _ in
-        guard let config = unsafe ensureConfigLocked(syms: syms) else { return nil }
-        return unsafe Self.queryFallbackMatch(
-          syms: syms,
-          config: config,
-          scalar: scalar,
-          locale: validLocale
-        )
-      }
+    return unsafe withConfig { syms, config in
+      return unsafe Self.queryFallbackMatch(
+        syms: syms,
+        config: config,
+        scalar: scalar,
+        locale: validLocale
+      )
     }
   }
 
-  @unsafe
-  private func ensureConfigLocked(syms: SymbolTable) -> OpaquePointer? {
-    if let existing = unsafe cachedConfig {
-      return unsafe existing
+  private func withConfig(
+    _ query: (SymbolTable, OpaquePointer) -> FontconfigMatch?
+  ) -> FontconfigMatch? {
+    guard let symbols else { return nil }
+    return withExtendedLifetime(symbols.library) {
+      unsafe cachedConfig.withLock { config in
+        if unsafe config == nil {
+          unsafe config = unsafe symbols.initLoadConfigAndFonts()
+        }
+        guard let config = unsafe config else { return nil }
+        return unsafe query(symbols, config)
+      }
     }
-    guard let loaded = unsafe syms.initLoadConfigAndFonts() else { return nil }
-    unsafe cachedConfig = unsafe loaded
-    return unsafe loaded
   }
 }
 
@@ -420,44 +380,37 @@ extension FontconfigDynamicLoader {
     }
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func resolve<T>(_ handle: UnsafeMutableRawPointer, _ name: String) -> T? {
-      let raw: UnsafeMutableRawPointer? = name.withCString { unsafe dlsym(handle, $0) }
-      guard let sym = unsafe raw else { return nil }
-      return unsafe unsafeBitCast(sym, to: T.self)
+  private static func loadSymbols(from lib: DynamicLibrary) -> SymbolTable? {
+    guard
+      let initLoad: FcInitLoadConfigFn = unsafe lib.unsafeSymbol(named: "FcInitLoadConfigAndFonts"),
+      let configDestroy: FcConfigDestroyFn = unsafe lib.unsafeSymbol(named: "FcConfigDestroy"),
+      let patCreate: FcPatternCreateFn = unsafe lib.unsafeSymbol(named: "FcPatternCreate"),
+      let patAddStr: FcPatternAddStringFn = unsafe lib.unsafeSymbol(named: "FcPatternAddString"),
+      let configSub: FcConfigSubstituteFn = unsafe lib.unsafeSymbol(named: "FcConfigSubstitute"),
+      let defaultSub: FcDefaultSubstituteFn = unsafe lib.unsafeSymbol(named: "FcDefaultSubstitute"),
+      let fontMatch: FcFontMatchFn = unsafe lib.unsafeSymbol(named: "FcFontMatch"),
+      let getString: FcPatternGetStringFn = unsafe lib.unsafeSymbol(named: "FcPatternGetString"),
+      let patDestroy: FcPatternDestroyFn = unsafe lib.unsafeSymbol(named: "FcPatternDestroy")
+    else {
+      return nil
     }
-
-    private static func loadSymbols(from h: UnsafeMutableRawPointer) -> SymbolTable? {
-      guard
-        let initLoad: FcInitLoadConfigFn = unsafe resolve(h, "FcInitLoadConfigAndFonts"),
-        let configDestroy: FcConfigDestroyFn = unsafe resolve(h, "FcConfigDestroy"),
-        let patCreate: FcPatternCreateFn = unsafe resolve(h, "FcPatternCreate"),
-        let patAddStr: FcPatternAddStringFn = unsafe resolve(h, "FcPatternAddString"),
-        let configSub: FcConfigSubstituteFn = unsafe resolve(h, "FcConfigSubstitute"),
-        let defaultSub: FcDefaultSubstituteFn = unsafe resolve(h, "FcDefaultSubstitute"),
-        let fontMatch: FcFontMatchFn = unsafe resolve(h, "FcFontMatch"),
-        let getString: FcPatternGetStringFn = unsafe resolve(h, "FcPatternGetString"),
-        let patDestroy: FcPatternDestroyFn = unsafe resolve(h, "FcPatternDestroy")
-      else {
-        return nil
-      }
-      return unsafe SymbolTable(
-        initLoadConfigAndFonts: initLoad,
-        configDestroy: configDestroy,
-        patternCreate: patCreate,
-        patternAddString: patAddStr,
-        patternAddInteger: resolve(h, "FcPatternAddInteger"),
-        configSubstitute: configSub,
-        defaultSubstitute: defaultSub,
-        fontMatch: fontMatch,
-        patternGetString: getString,
-        patternGetInteger: resolve(h, "FcPatternGetInteger"),
-        patternDestroy: patDestroy,
-        charSetCreate: resolve(h, "FcCharSetCreate"),
-        charSetAddChar: resolve(h, "FcCharSetAddChar"),
-        patternAddCharSet: resolve(h, "FcPatternAddCharSet"),
-        charSetDestroy: resolve(h, "FcCharSetDestroy")
-      )
-    }
-  #endif
+    return unsafe SymbolTable(
+      library: lib,
+      initLoadConfigAndFonts: initLoad,
+      configDestroy: configDestroy,
+      patternCreate: patCreate,
+      patternAddString: patAddStr,
+      patternAddInteger: lib.unsafeSymbol(named: "FcPatternAddInteger"),
+      configSubstitute: configSub,
+      defaultSubstitute: defaultSub,
+      fontMatch: fontMatch,
+      patternGetString: getString,
+      patternGetInteger: lib.unsafeSymbol(named: "FcPatternGetInteger"),
+      patternDestroy: patDestroy,
+      charSetCreate: lib.unsafeSymbol(named: "FcCharSetCreate"),
+      charSetAddChar: lib.unsafeSymbol(named: "FcCharSetAddChar"),
+      patternAddCharSet: lib.unsafeSymbol(named: "FcPatternAddCharSet"),
+      charSetDestroy: lib.unsafeSymbol(named: "FcCharSetDestroy")
+    )
+  }
 }

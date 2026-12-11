@@ -1,5 +1,5 @@
-public import Configuration
-public import Logging
+package import Configuration
+package import Logging
 
 #if canImport(Darwin)
   private import Darwin
@@ -22,7 +22,7 @@ public import Logging
 /// Reads from the live process environment by default (preserving exact-case lookups while
 /// supporting case-insensitive fallbacks without copying or sorting the full environment),
 /// and supports task-local overrides via `withReader(_:operation:)` and `withValues(_:operation:)`.
-public enum SerenaConfiguration: Sendable {
+package enum SerenaConfiguration: Sendable {
   @TaskLocal
   private static var overrideReader: ConfigReader?
 
@@ -33,12 +33,12 @@ public enum SerenaConfiguration: Sendable {
   /// When no task-local override is active, returns a shared reader backed by direct live process
   /// environment lookups so runtime environment changes are observed immediately without copying
   /// or sorting the entire process environment.
-  public static var current: ConfigReader {
+  package static var current: ConfigReader {
     overrideReader ?? liveProcessReader
   }
 
   /// Executes `operation` with `reader` bound as `SerenaConfiguration.current`.
-  public static func withReader<T, E: Error>(
+  package static func withReader<T, E: Error>(
     _ reader: ConfigReader,
     operation: () throws(E) -> T
   ) throws(E) -> T {
@@ -53,7 +53,7 @@ public enum SerenaConfiguration: Sendable {
   }
 
   /// Executes an asynchronous `operation` with `reader` bound as `SerenaConfiguration.current`.
-  public static nonisolated(nonsending) func withReader<T, E: Error>(
+  package static nonisolated(nonsending) func withReader<T, E: Error>(
     _ reader: ConfigReader,
     operation: nonisolated(nonsending) () async throws(E) -> T
   ) async throws(E) -> T {
@@ -72,7 +72,7 @@ public enum SerenaConfiguration: Sendable {
   ///
   /// Accepts both dot-separated keys (such as `"serena.gpu.backend"`) and environment variable
   /// names (such as `"SERENA_GPU_BACKEND"`, `"Temp"`, `"http_proxy"`, or `"HOME"`).
-  public static func withValues<T, E: Error>(
+  package static func withValues<T, E: Error>(
     _ values: [String: String],
     operation: () throws(E) -> T
   ) throws(E) -> T {
@@ -82,7 +82,7 @@ public enum SerenaConfiguration: Sendable {
 
   /// Executes an asynchronous `operation` with an isolated `InMemoryProvider`-backed configuration
   /// populated from `values`.
-  public static nonisolated(nonsending) func withValues<T, E: Error>(
+  package static nonisolated(nonsending) func withValues<T, E: Error>(
     _ values: [String: String],
     operation: nonisolated(nonsending) () async throws(E) -> T
   ) async throws(E) -> T {
@@ -95,7 +95,7 @@ public enum SerenaConfiguration: Sendable {
   ///
   /// Queries the exact `envName` key first so caller-provided exact keys take precedence, then
   /// falls back to the normalized dot-separated configuration key when distinct.
-  public static func environmentVariable(_ envName: String) -> String? {
+  package static func environmentVariable(_ envName: String) -> String? {
     guard !envName.isEmpty && !envName.utf8.contains(0) else { return nil }
     let reader = current
     if let value = reader.string(forKey: ConfigKey(envName)) {
@@ -108,14 +108,14 @@ public enum SerenaConfiguration: Sendable {
   }
 
   /// Reads a string configuration value for `key` (dot-key or environment-variable name).
-  public static func string(forKey key: String) -> String? {
+  package static func string(forKey key: String) -> String? {
     guard !key.isEmpty && !key.utf8.contains(0) else { return nil }
     return lookupString(forKey: key, in: current)
   }
 
   /// Reads a string configuration value for `key`, trimming leading/trailing whitespace and
   /// returning `nil` if the trimmed result is empty.
-  public static func trimmedString(forKey key: String) -> String? {
+  package static func trimmedString(forKey key: String) -> String? {
     guard let raw = string(forKey: key) else { return nil }
     let trimmed = raw.trimmingASCIIWhitespace()
     return trimmed.isEmpty ? nil : trimmed
@@ -126,7 +126,7 @@ public enum SerenaConfiguration: Sendable {
   ///
   /// Supports native boolean values as well as string encodings (`"true"`, `"false"`, `"1"`,
   /// `"0"`, `"yes"`, `"no"`, case-insensitive).
-  public static func bool(forKey key: String, default defaultValue: Bool = false) -> Bool {
+  package static func bool(forKey key: String, default defaultValue: Bool = false) -> Bool {
     guard !key.isEmpty && !key.utf8.contains(0) else { return defaultValue }
     let reader = current
     let configKey = ConfigKey(key)
@@ -150,7 +150,7 @@ public enum SerenaConfiguration: Sendable {
 
   /// Reads and parses a `Logger.Level` from `key` (defaults to `"serena.log.level"` /
   /// `SERENA_LOG_LEVEL`).
-  public static func logLevel(forKey key: String = "serena.log.level") -> Logger.Level? {
+  package static func logLevel(forKey key: String = "serena.log.level") -> Logger.Level? {
     guard let raw = trimmedString(forKey: key) else { return nil }
     return SerenaLogging.parseLogLevel(raw)
   }

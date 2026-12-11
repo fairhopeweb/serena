@@ -18,7 +18,7 @@ struct WorkspaceSidebarPane: View {
           .foregroundStyle(theme.palette.foregroundMuted)
           .id("sidebar-branch")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .padding(horizontal: theme.spacing.xs, vertical: theme.spacing.xs)
       Divider()
       Text("CHANGED FILES")
@@ -29,20 +29,20 @@ struct WorkspaceSidebarPane: View {
       VStack(alignment: .leading, spacing: theme.spacing.xs) {
         ForEach(model.files) { file in
           fileRow(file)
-            .alignSelf(.stretch)
+            .fillCrossAxis()
         }
       }
-      .alignSelf(.stretch)
-      .role(.list)
+      .fillCrossAxis()
+      .accessibilityRole(.list)
       .id("sidebar-file-tree")
       .accessibilityLabel("Workspace File Tree")
       Spacer()
       sidebarAgentCard
-        .alignSelf(.stretch)
+        .fillCrossAxis()
     }
     .padding(theme.spacing.sm)
     .frame(width: 252)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
     .background(theme.palette.surfaceSubtle)
     .id("sidebar-pane")
@@ -84,7 +84,7 @@ struct WorkspaceSidebarPane: View {
     .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
     .background(isSelected ? theme.palette.accentSubtle : .clear)
     .cornerRadius(theme.radii.sm)
-    .role(.listItem)
+    .accessibilityRole(.listItem)
     .focusable(true)
     .onPress { model.selectFile(id: file.id) }
     .id("file-\(file.id)")
@@ -135,7 +135,7 @@ struct WorkspaceEditorPane: View {
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(theme.palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
           .id("editor-pane-heading")
         Spacer()
         Text("+\(file.addedLines)  -\(file.removedLines)")
@@ -143,18 +143,18 @@ struct WorkspaceEditorPane: View {
           .foregroundStyle(theme.palette.success)
           .id("editor-diff-stats")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       VStack(alignment: .leading, spacing: 2) {
         ForEach(model.activeLines) { line in
           codeLineRow(line)
-            .alignSelf(.stretch)
+            .fillCrossAxis()
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("editor-code-lines")
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .padding(theme.spacing.sm)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
@@ -221,7 +221,7 @@ struct WorkspaceLogStreamPane: View {
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(theme.palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
           .id("log-stream-heading")
         Spacer()
         Text("Line #\(model.firstVisibleLogRow)")
@@ -236,7 +236,7 @@ struct WorkspaceLogStreamPane: View {
           .id("log-tail-button")
           .accessibilityLabel("Jump To Log Tail")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       List(
         count: WorkspaceModel.totalLogRows,
@@ -248,12 +248,12 @@ struct WorkspaceLogStreamPane: View {
         logRow(index: index)
       }
       .frame(width: .percent(1.0), height: .points(WorkspaceModel.logViewportHeight))
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .cornerRadius(theme.radii.xs)
       .id("agent-log-list")
       .accessibilityLabel("50,000 Row Agent Log Stream")
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .padding(theme.spacing.sm)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)

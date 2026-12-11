@@ -147,7 +147,7 @@ internal final class SDL3LibraryBox: Sendable {
 
 /// `@safe` leaf storing resolved SDL3 C ABI function pointers loaded via `dlsym`.
 @safe
-internal struct SDL3NativeProcs: @unchecked Sendable {
+internal struct SDL3NativeProcs: Sendable {
   let `init`: SerenaSDLProcInit
   let quit: SerenaSDLProcQuit
   let getVersion: SerenaSDLProcGetVersion
@@ -275,7 +275,7 @@ internal struct SDL3NativeProcs: @unchecked Sendable {
 }
 
 @safe
-private struct SDL3CoreProcs: @unchecked Sendable {
+private struct SDL3CoreProcs: Sendable {
   let initFn: SerenaSDLProcInit
   let quit: SerenaSDLProcQuit
   let getVersion: SerenaSDLProcGetVersion
@@ -285,7 +285,7 @@ private struct SDL3CoreProcs: @unchecked Sendable {
 }
 
 @safe
-private struct SDL3WindowProcs: @unchecked Sendable {
+private struct SDL3WindowProcs: Sendable {
   let createWindow: SerenaSDLProcCreateWindow
   let destroyWindow: SerenaSDLProcDestroyWindow
   let getWindowID: SerenaSDLProcGetWindowID
@@ -303,7 +303,7 @@ private struct SDL3WindowProcs: @unchecked Sendable {
 }
 
 @safe
-private struct SDL3EventAndIOProcs: @unchecked Sendable {
+private struct SDL3EventAndIOProcs: Sendable {
   let pollEvent: SerenaSDLProcPollEvent
   let waitEventTimeout: SerenaSDLProcWaitEventTimeout
   let registerEvents: SerenaSDLProcRegisterEvents

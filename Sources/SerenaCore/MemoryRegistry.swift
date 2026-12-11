@@ -1,18 +1,18 @@
 private import Synchronization
 
 /// Point-in-time snapshot of process physical footprint and named external memory gauges.
-public struct MemorySnapshot: Sendable, Equatable {
-  public let gpuBuffersBytes: UInt64
-  public let gpuTexturesBytes: UInt64
-  public let glyphAtlasBytes: UInt64
-  public let imageAtlasBytes: UInt64
-  public let retainedTreesBytes: UInt64
-  public let customGauges: [String: UInt64]
-  public let physFootprintBytes: UInt64
-  public let peakFootprintBytes: UInt64
-  public let residentBytes: UInt64
+package struct MemorySnapshot: Sendable, Equatable {
+  package let gpuBuffersBytes: UInt64
+  package let gpuTexturesBytes: UInt64
+  package let glyphAtlasBytes: UInt64
+  package let imageAtlasBytes: UInt64
+  package let retainedTreesBytes: UInt64
+  package let customGauges: [String: UInt64]
+  package let physFootprintBytes: UInt64
+  package let peakFootprintBytes: UInt64
+  package let residentBytes: UInt64
 
-  public init(
+  package init(
     gpuBuffersBytes: UInt64 = 0,
     gpuTexturesBytes: UInt64 = 0,
     glyphAtlasBytes: UInt64 = 0,
@@ -35,7 +35,7 @@ public struct MemorySnapshot: Sendable, Equatable {
   }
 
   /// Sum of all tracked built-in and custom external gauges (overflow-clamped to `UInt64.max`).
-  public var totalAccountedBytes: UInt64 {
+  package var totalAccountedBytes: UInt64 {
     var total = Self.saturatingAdd(gpuBuffersBytes, gpuTexturesBytes)
     total = Self.saturatingAdd(total, glyphAtlasBytes)
     total = Self.saturatingAdd(total, imageAtlasBytes)
@@ -48,7 +48,7 @@ public struct MemorySnapshot: Sendable, Equatable {
 
   /// Unaccounted process physical footprint (`physFootprintBytes - totalAccountedBytes`, saturating
   /// at `0`) for leak and regression detection.
-  public func unaccountedBytes() -> UInt64 {
+  package func unaccountedBytes() -> UInt64 {
     let accounted = totalAccountedBytes
     return physFootprintBytes > accounted ? (physFootprintBytes - accounted) : 0
   }
@@ -64,10 +64,10 @@ public struct MemorySnapshot: Sendable, Equatable {
 ///
 /// Updates to built-in gauges (`gpuBuffers`, `gpuTextures`, `glyphAtlas`, `imageAtlas`,
 /// `retainedTrees`) execute with zero heap allocations.
-public final class MemoryRegistry: Sendable {
+package final class MemoryRegistry: Sendable {
   /// Well-known built-in external memory gauges.
   @frozen
-  public enum Gauge: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+  package enum Gauge: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
     case gpuBuffers = 0
     case gpuTextures = 1
     case glyphAtlas = 2
@@ -105,21 +105,21 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Process-wide shared memory registry.
-  public static let shared = MemoryRegistry()
+  package static let shared = MemoryRegistry()
 
   private let state = Mutex(State())
 
-  public init() {}
+  package init() {}
 
   /// Sets built-in `gauge` to `bytes` with zero heap allocation.
-  public func set(_ gauge: Gauge, bytes: UInt64) {
+  package func set(_ gauge: Gauge, bytes: UInt64) {
     state.withLock { current in
       current.set(gauge, to: bytes)
     }
   }
 
   /// Adds `bytes` to built-in `gauge` using saturating addition.
-  public func add(_ gauge: Gauge, bytes: UInt64) {
+  package func add(_ gauge: Gauge, bytes: UInt64) {
     guard bytes > 0 else { return }
     state.withLock { current in
       let prev = current.value(for: gauge)
@@ -129,7 +129,7 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Subtracts `bytes` from built-in `gauge` using saturating subtraction.
-  public func subtract(_ gauge: Gauge, bytes: UInt64) {
+  package func subtract(_ gauge: Gauge, bytes: UInt64) {
     guard bytes > 0 else { return }
     state.withLock { current in
       let prev = current.value(for: gauge)
@@ -138,7 +138,7 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Adjusts built-in `gauge` from `previous` to `next` atomically with zero heap allocation.
-  public func update(_ gauge: Gauge, from previous: UInt64, to next: UInt64) {
+  package func update(_ gauge: Gauge, from previous: UInt64, to next: UInt64) {
     guard previous != next else { return }
     state.withLock { current in
       let cur = current.value(for: gauge)
@@ -153,19 +153,19 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Returns the current byte count recorded for built-in `gauge`.
-  public func bytes(for gauge: Gauge) -> UInt64 {
+  package func bytes(for gauge: Gauge) -> UInt64 {
     state.withLock { $0.value(for: gauge) }
   }
 
   /// Sets custom named gauge `key` to `bytes`.
-  public func set(custom key: String, bytes: UInt64) {
+  package func set(custom key: String, bytes: UInt64) {
     state.withLock { current in
       current.custom[key] = bytes
     }
   }
 
   /// Adds `bytes` to custom named gauge `key` using saturating addition.
-  public func add(custom key: String, bytes: UInt64) {
+  package func add(custom key: String, bytes: UInt64) {
     guard bytes > 0 else { return }
     state.withLock { current in
       let prev = current.custom[key] ?? 0
@@ -175,7 +175,7 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Subtracts `bytes` from custom named gauge `key` using saturating subtraction.
-  public func subtract(custom key: String, bytes: UInt64) {
+  package func subtract(custom key: String, bytes: UInt64) {
     guard bytes > 0 else { return }
     state.withLock { current in
       let prev = current.custom[key] ?? 0
@@ -184,26 +184,26 @@ public final class MemoryRegistry: Sendable {
   }
 
   /// Returns the current byte count recorded for custom gauge `key` (`0` if unset).
-  public func bytes(forCustom key: String) -> UInt64 {
+  package func bytes(forCustom key: String) -> UInt64 {
     state.withLock { $0.custom[key] ?? 0 }
   }
 
   /// Removes custom gauge `key` from the registry.
-  public func remove(custom key: String) {
+  package func remove(custom key: String) {
     state.withLock { current in
       _ = current.custom.removeValue(forKey: key)
     }
   }
 
   /// Resets all built-in gauges to `0` and clears all custom gauges.
-  public func reset() {
+  package func reset() {
     state.withLock { current in
       current = State()
     }
   }
 
   /// Captures a coherent snapshot of all gauges alongside live OS process footprint metrics.
-  public func snapshot() -> MemorySnapshot {
+  package func snapshot() -> MemorySnapshot {
     let captured = state.withLock { $0 }
     return MemorySnapshot(
       gpuBuffersBytes: captured.gpuBuffers,

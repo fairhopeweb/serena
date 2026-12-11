@@ -1,186 +1,21 @@
 internal import SerenaRender
 
-internal struct MetalPreparedLayers {
-  let scopeByBegin: [Int: Int]
-  let compositeIndices: [Int: Int]
-  let layerRects: [Int: SIMD4<Float>]
-  let layerTextures: [Int: MetalOwnedTexture]
-  let freshLayerScopes: Set<Int>
-}
-
-// MARK: - Isolated Layer Preparation & Rendering
-
 extension MetalRenderer {
-  internal func prepareIsolatedLayers(
-    allInstances: inout [GPUInstance],
-    layerPlan: LayerFramePlan,
-    viewportWidth: Int,
-    viewportHeight: Int
-  ) throws(SerenaGPUError) -> MetalPreparedLayers {
-    var scopeByBegin: [Int: Int] = [:]
-    var compositeIndices: [Int: Int] = [:]
-    var layerRects: [Int: SIMD4<Float>] = [:]
-    var layerTextures: [Int: MetalOwnedTexture] = [:]
-    var freshLayerScopes: Set<Int> = []
-    let maxDim = context.adapterInfo.maxTextureDimension2D
-    let originalCount = allInstances.count
-
-    for (arrayIdx, scope) in layerPlan.scopes.enumerated() {
-      guard scope.beginIndex >= 0 && scope.beginIndex < originalCount,
-        scope.endIndex >= scope.beginIndex && scope.endIndex <= originalCount
-      else {
-        continue
-      }
-      scopeByBegin[scope.beginIndex] = arrayIdx
-      switch scope.disposition {
-      case .render(let plannedRect, let targetID, _), .cached(let plannedRect, let targetID, _):
-        let rect = computeLayerPixelRect(
-          scope: scope,
-          plannedRect: plannedRect,
-          instances: allInstances,
-          viewportWidth: viewportWidth,
-          viewportHeight: viewportHeight,
-          maxDim: maxDim
-        )
-        let texW = clampedInt(rect.z, min: 1, max: maxDim)
-        let texH = clampedInt(rect.w, min: 1, max: maxDim)
-        let (texture, isFresh) = try resources.ensureLayerTarget(
-          targetID: targetID, width: texW, height: texH)
-        if isFresh { freshLayerScopes.insert(scope.index) }
-        var comp = allInstances[scope.beginIndex]
-        if scope.isScaled, let scaleInfo = LayerPlanner.decodeLayerScale(comp) {
-          let scaled = LayerPlanner.scaledLayerRect(
-            src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
-          comp.rect = scaled.dst
-          comp.uv = SIMD4(
-            scaled.flipX ? -1.0 : 0.0,
-            scaled.flipY ? -1.0 : 0.0,
-            rect.z,
-            rect.w
-          )
-        } else {
-          comp.rect = rect
-          comp.uv = .zero
-        }
-        let compIndex = allInstances.count
-        allInstances.append(comp)
-        compositeIndices[scope.index] = compIndex
-        layerRects[scope.index] = rect
-        layerTextures[scope.index] = texture
-      case .inline, .skip:
-        break
-      }
-    }
-    return MetalPreparedLayers(
-      scopeByBegin: scopeByBegin,
-      compositeIndices: compositeIndices,
-      layerRects: layerRects,
-      layerTextures: layerTextures,
-      freshLayerScopes: freshLayerScopes
-    )
-  }
-
-  private func computeLayerPixelRect(
-    scope: PlannedLayerScope,
-    plannedRect: SIMD4<Float>,
-    instances: [GPUInstance],
-    viewportWidth: Int,
-    viewportHeight: Int,
-    maxDim: Int
-  ) -> SIMD4<Float> {
-    let sigma =
-      (scope.blurSigma.isFinite && scope.blurSigma > 0.0) ? min(scope.blurSigma, 256.0) : 0.0
-    if sigma > 0.05 || scope.isTurned || scope.isScaled {
-      let begin = instances[scope.beginIndex]
-      let childStart = min(scope.beginIndex + 1, scope.endIndex)
-      var edges = LayerPlanner.initialEdges(for: begin)
-      if sigma <= 0.05 && plannedRect.z > 0.0 && plannedRect.w > 0.0 {
-        edges = LayerPlanner.unionEdges(
-          edges,
-          SIMD4(
-            plannedRect.x, plannedRect.y,
-            plannedRect.x + plannedRect.z, plannedRect.y + plannedRect.w)
-        )
-      }
-      var dstInSkipDepth = 0
-      for idx in childStart..<scope.endIndex {
-        let child = instances[idx]
-        guard let kind = PinnedSpanPlanner.decodeKind(child) else { continue }
-        if kind == .layer {
-          if dstInSkipDepth > 0 || child.params.x == 2.0 {
-            dstInSkipDepth += 1
-            continue
-          }
-        } else if kind == .layerEnd {
-          if dstInSkipDepth > 0 { dstInSkipDepth -= 1 }
-          continue
-        }
-        if dstInSkipDepth > 0 { continue }
-        if let b = LayerPlanner.primitiveEdges(child, kind: kind) {
-          edges = LayerPlanner.unionEdges(edges, b)
-        }
-      }
-      let pad: Float = sigma > 0.05 ? (sigma * 3.0).rounded(.up) + 1.0 : 1.0
-      if edges.z > edges.x && edges.w > edges.y {
-        let ox = (edges.x - pad).rounded(.down)
-        let oy = (edges.y - pad).rounded(.down)
-        let w = Float(clampedInt((edges.z + pad).rounded(.up) - ox, min: 1, max: maxDim))
-        let h = Float(clampedInt((edges.w + pad).rounded(.up) - oy, min: 1, max: maxDim))
-        return SIMD4(ox, oy, w, h)
-      }
-    }
-    let ox = plannedRect.x.rounded(.down)
-    let oy = plannedRect.y.rounded(.down)
-    let rawX1 = (plannedRect.x + plannedRect.z).rounded(.up)
-    let rawY1 = (plannedRect.y + plannedRect.w).rounded(.up)
-    let x1 = scope.parentIndex == nil ? min(rawX1, Float(viewportWidth)) : rawX1
-    let y1 = scope.parentIndex == nil ? min(rawY1, Float(viewportHeight)) : rawY1
-    let w = Float(clampedInt(max(x1 - ox, 1.0), min: 1, max: maxDim))
-    let h = Float(clampedInt(max(y1 - oy, 1.0), min: 1, max: maxDim))
-    return SIMD4(ox, oy, w, h)
-  }
-
   internal func renderAllIsolatedLayers(
     cmd: MetalCommandBuffer,
-    frame: MetalFrameContext,
-    originalCount: Int
+    frame: MetalFrameContext
   ) throws(SerenaGPUError) {
-    let ordered = frame.layerPlan.scopes.sorted { lhs, rhs in
-      if lhs.depth != rhs.depth { return lhs.depth > rhs.depth }
-      return lhs.index < rhs.index
-    }
-    for scope in ordered {
-      let targetID: UInt64
-      let isCachedHit: Bool
-      switch scope.disposition {
-      case .render(_, let id, _):
-        targetID = id
-        isCachedHit = false
-      case .cached(_, let id, _):
-        targetID = id
-        isCachedHit =
-          scope.isCached && isLayerTargetRendered(id)
-          && !frame.freshLayerScopes.contains(scope.index)
-      case .inline, .skip:
-        continue
-      }
-      if isCachedHit { continue }
-      guard let target = frame.layerTextures[scope.index],
-        let rect = frame.layerRects[scope.index]
-      else {
-        continue
-      }
+    try frame.layers.renderIsolated(isRendered: isLayerTargetRendered) {
+      scope, targetID, target, rect, childRange throws(SerenaGPUError) in
       let targetW = clampedInt(rect.z, min: 1, max: target.width)
       let targetH = clampedInt(rect.w, min: 1, max: target.height)
-      let childStart = min(scope.beginIndex + 1, min(scope.endIndex, originalCount))
-      let childEnd = min(scope.endIndex, originalCount)
       activeLayerPassCount &+= 1
       try encodeTargetRange(
         cmd: cmd,
         target: target,
         targetOrigin: SIMD2(rect.x, rect.y),
         targetSize: SIMD2(Float(targetW), Float(targetH)),
-        range: childStart..<childEnd,
+        range: childRange,
         scissor: PixelRect(x0: 0, y0: 0, x1: targetW, y1: targetH),
         clearTarget: true,
         clearColor: .zero,
@@ -188,8 +23,7 @@ extension MetalRenderer {
         isMainTarget: false,
         frame: frame
       )
-      let sigma =
-        (scope.blurSigma.isFinite && scope.blurSigma > 0.0) ? min(scope.blurSigma, 256.0) : 0.0
+      let sigma = scope.effectiveBlurSigma
       if sigma > 0.05 {
         try encodeLayerGaussianBlur(
           cmd: cmd,
@@ -200,7 +34,7 @@ extension MetalRenderer {
           isAdditive: scope.isAdditive
         )
       }
-      markLayerTargetRendered(targetID)
+      markLayerTargetRendered(targetID, size: SIMD2(targetW, targetH))
     }
   }
 }
@@ -225,65 +59,29 @@ extension MetalRenderer {
       isMainTarget
       ? SIMD4<Float>.zero
       : SIMD4<Float>(targetOrigin.x, targetOrigin.y, targetSize.x, targetSize.y)
-    let lo = min(max(range.lowerBound, 0), frame.instances.count)
-    let hi = min(max(range.upperBound, lo), frame.instances.count)
-    var needClear = clearTarget
-    var cursor = lo
-    var segmentStart = lo
-
-    while cursor < hi {
-      if let scopeIdx = frame.scopeByBegin[cursor] {
-        let scope = frame.layerPlan.scopes[scopeIdx]
-        cursor = scope.disposition == .inline ? (cursor + 1) : min(scope.endIndex + 1, hi)
-        continue
-      }
-      let cursorKind = PinnedSpanPlanner.decodeKind(frame.instances[cursor])
-      if cursorKind == .backdropBlur {
-        if segmentStart < cursor || needClear {
-          try runTargetSubPass(
-            cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
-            subRange: segmentStart..<cursor, clear: needClear, clearColor: clearColor,
-            projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
-          )
-          needClear = false
-        }
+    try frame.layers.encodeTarget(
+      range: range, clear: clearTarget, instances: frame.instances,
+      effects: frame.effectPayloads
+    ) { step throws(SerenaGPUError) in
+      switch step {
+      case .draw(let subRange, let clear):
+        try runTargetSubPass(
+          cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
+          subRange: subRange, clear: clear, clearColor: clearColor,
+          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
+        )
+      case .blur(let cursor):
         try encodeBackdropBlurAndComposite(
           cmd: cmd, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
           scissor: scissor, backdropIndex: cursor, projection: projection, frame: frame
         )
-        cursor += 1
-        segmentStart = cursor
-        continue
-      }
-      if cursorKind == .effect,
-        let payload = decodeEffectPayload(at: cursor, frame: frame),
-        payload.needsBackdrop
-      {
-        if segmentStart < cursor || needClear {
-          try runTargetSubPass(
-            cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
-            subRange: segmentStart..<cursor, clear: needClear, clearColor: clearColor,
-            projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
-          )
-          needClear = false
-        }
+      case .effect(let cursor, let payload):
         try encodeEffectWithBackdrop(
           cmd: cmd, target: target, targetOrigin: targetOrigin, targetSize: targetSize,
           scissor: scissor, effectIndex: cursor, payload: payload,
           projection: projection, frame: frame
         )
-        cursor += 1
-        segmentStart = cursor
-        continue
       }
-      cursor += 1
-    }
-    if segmentStart < hi || needClear {
-      try runTargetSubPass(
-        cmd: cmd, target: target, targetSize: targetSize, scissor: scissor,
-        subRange: segmentStart..<hi, clear: needClear, clearColor: clearColor,
-        projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
-      )
     }
   }
 
@@ -326,100 +124,27 @@ extension MetalRenderer {
     isMainTarget: Bool,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
-    let lo = min(max(range.lowerBound, 0), frame.instances.count)
-    let hi = min(max(range.upperBound, lo), frame.instances.count)
-    var cursor = lo
-    var runStart: Int?
-    var runGlyphPage: Int?
-    var runImagePage: Int?
-
-    func flushRun(upTo end: Int) throws(SerenaGPUError) {
-      guard let start = runStart, start < end else {
-        runStart = nil
-        return
-      }
-      let gPage = runGlyphPage ?? 0
-      let iPage = runImagePage ?? 0
-      runStart = nil
-      runGlyphPage = nil
-      runImagePage = nil
-      try drawPrimitiveRun(
-        enc: enc, range: start..<end, glyphPage: gPage, imagePage: iPage,
-        projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
-      )
-    }
-
-    while cursor < hi {
-      if let scopeIdx = frame.scopeByBegin[cursor] {
-        try flushRun(upTo: cursor)
-        cursor = try compositeScopeIfNeeded(
-          enc: enc, scope: frame.layerPlan.scopes[scopeIdx], cursor: cursor, hi: hi,
-          projection: projection, additive: additive, frame: frame
+    try frame.layers.encodeActivePass(
+      range: range, instances: frame.instances, effects: frame.effectPayloads
+    ) { draw throws(SerenaGPUError) in
+      switch draw {
+      case .primitives(let range, let glyphPage, let imagePage):
+        try drawPrimitiveRun(
+          enc: enc, range: range, glyphPage: glyphPage, imagePage: imagePage,
+          projection: projection, additive: additive, isMainTarget: isMainTarget, frame: frame
         )
-        continue
-      }
-      let inst = frame.instances[cursor]
-      let kind = PinnedSpanPlanner.decodeKind(inst)
-      if kind == .layer || kind == .layerEnd || kind == .backdropBlur {
-        try flushRun(upTo: cursor)
-        cursor += 1
-        continue
-      }
-      if kind == .effect {
-        try flushRun(upTo: cursor)
-        if let payload = decodeEffectPayload(at: cursor, frame: frame), !payload.needsBackdrop {
-          try drawEffectInActivePass(
-            enc: enc, effectIndex: cursor, payload: payload,
-            backdrop: resources.dummyImageTexture, blurred: resources.dummyImageTexture,
-            backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0), projection: projection, frame: frame
-          )
-        }
-        cursor += 1
-        continue
-      }
-      let neededGlyph: Int? =
-        (kind == .glyph && inst.radii.w <= 0.0)
-        ? clampedInt(inst.params.z, min: -1, max: 1_000_000) : nil
-      let neededImage: Int? =
-        (kind == .image)
-        ? clampedInt(inst.params.x, min: -1, max: 1_000_000) : nil
-      if runStart != nil {
-        let glyphConflict = neededGlyph != nil && runGlyphPage != nil && neededGlyph != runGlyphPage
-        let imageConflict = neededImage != nil && runImagePage != nil && neededImage != runImagePage
-        if glyphConflict || imageConflict { try flushRun(upTo: cursor) }
-      }
-      if runStart == nil { runStart = cursor }
-      if let g = neededGlyph { runGlyphPage = g }
-      if let img = neededImage { runImagePage = img }
-      cursor += 1
-    }
-    try flushRun(upTo: hi)
-  }
-
-  private func compositeScopeIfNeeded(
-    enc: MetalRenderEncoder,
-    scope: PlannedLayerScope,
-    cursor: Int,
-    hi: Int,
-    projection: SIMD4<Float>,
-    additive: Bool,
-    frame: MetalFrameContext
-  ) throws(SerenaGPUError) -> Int {
-    switch scope.disposition {
-    case .render, .cached:
-      if let compIdx = frame.compositeIndices[scope.index],
-        let layerTex = frame.layerTextures[scope.index]
-      {
+      case .composite(let index, let texture, let isDstIn):
         try drawLayerComposite(
-          enc: enc, compositeInstanceIndex: compIdx, layerTexture: layerTex,
-          projection: projection, additive: additive, isDstIn: scope.isDstIn, frame: frame
+          enc: enc, compositeInstanceIndex: index, layerTexture: texture,
+          projection: projection, additive: additive, isDstIn: isDstIn, frame: frame
+        )
+      case .effect(let index, let slot):
+        try drawEffectInActivePass(
+          enc: enc, effectIndex: index, payload: frame.effectPayloads[slot],
+          backdrop: resources.dummyImageTexture, blurred: resources.dummyImageTexture,
+          backdropPlace: SIMD4(0.0, 0.0, 1.0, 1.0), projection: projection, frame: frame
         )
       }
-      return min(scope.endIndex + 1, hi)
-    case .skip:
-      return min(scope.endIndex + 1, hi)
-    case .inline:
-      return cursor + 1
     }
   }
 

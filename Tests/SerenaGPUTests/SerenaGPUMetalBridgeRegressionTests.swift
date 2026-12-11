@@ -1,10 +1,57 @@
 import SerenaCore
-import SerenaGPU
 import SerenaRef
 import SerenaRender
 import Testing
 
+@testable import SerenaGPU
+
 extension SerenaGPUMetalBridgeTests {
+  @Test(
+    "Selected renderer retains the GPU-only frame across a skipped submit and lazy readback",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
+  func selectedRendererLazyReadback() throws {
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 16, height: 16)
+    switch try #require(gpu.hardwareRenderer) {
+    case .webGPU: #expect(gpu.adapterInfo.backendKind == .wgpuNative)
+    #if SerenaMetal && (os(macOS) || os(iOS))
+      case .metal: #expect(gpu.adapterInfo.backendKind == .metalNative)
+    #endif
+    }
+    let globals = GlobalsUniform(viewport: SIMD2(16, 16))
+    let scene = [GPUInstance.roundedRect(rect: SIMD4(2, 2, 12, 12), radius: 0, fill: .white)]
+    try gpu.submitWithoutReadback(globals: globals, instances: scene.span)
+    #expect(gpu.offscreenReadbackPending)
+    #expect(!gpu.hasCurrentFramebuffer)
+    try gpu.submit(globals: globals, instances: scene.span)
+    #expect(gpu.lastSubmitTimings.wasSkipped)
+    let readback = gpu.framebuffer
+    #expect(readback.pixel(x: 8, y: 8) == RGBA8Pixel(r: 255, g: 255, b: 255, a: 255))
+    #expect(!gpu.offscreenReadbackPending)
+    #expect(gpu.hasCurrentFramebuffer)
+    #expect(gpu.framebuffer == readback)
+  }
+
+  @Test(
+    "A fractional parent translation across a texture bucket preserves the isolated child",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
+  func fractionalParentRetainsChild() throws {
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 96, height: 64, clearColor: .zero)
+    let globals = GlobalsUniform(viewport: SIMD2(96, 64))
+    let key = LayerCacheKey(nodeID: 98, signature: 1)
+    for x: Float in [0, 0.5] {
+      let scene: [GPUInstance] = [
+        .layerBegin(rect: SIMD4(x, 0, 64, 64), cacheKey: key),
+        .layerBegin(rect: SIMD4(x + 8, 8, 48, 48), opacity: 0.75),
+        .roundedRect(rect: SIMD4(x + 12, 12, 40, 40), fill: .white), .layerEnd(), .layerEnd(),
+      ]
+      try gpu.submit(globals: globals, instances: scene.span)
+      #expect(gpu.lastFramePlan.layerPlan.scopes[1].disposition.isRender)
+      #expect(gpu.framebuffer.pixel(x: 32, y: 32).r > 180)
+    }
+  }
+
   @Test("Backend selection matrix: referenceOnly and reference preference beat searchPaths")
   func backendSelectionMatrix() throws {
     // `.referenceOnly` ignores preference and non-empty searchPaths.
@@ -13,7 +60,7 @@ extension SerenaGPUMetalBridgeTests {
         width: 32, height: 32, executionMode: .referenceOnly,
         searchPaths: ["/tmp"], backendPreference: pref
       )
-      #expect(refOnly.isUsingHardwareGPU == false)
+      #expect(refOnly.hardwareRenderer == nil)
       #expect(refOnly.adapterInfo.backendKind == .softwareReference)
       #expect(refOnly.activeAdapterInfo == nil)
     }

@@ -1,10 +1,10 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Pure state machine governing pointer click vs drag disambiguation with threshold hysteresis.
-public enum DragMachine: StateMachine {
-  public static let defaultThreshold: Float = 4.0
+package enum DragMachine: StateMachine {
+  package static let defaultThreshold: Float = 4.0
 
-  public enum State: Sendable, Equatable {
+  package enum State: Sendable, Equatable {
     case idle
     case armed(nodeID: NodeID, origin: SIMD2<Float>, button: PointerButton)
     case dragging(
@@ -16,14 +16,14 @@ public enum DragMachine: StateMachine {
     )
   }
 
-  public enum Event: Sendable, Equatable {
+  package enum Event: Sendable, Equatable {
     case pointerDown(nodeID: NodeID, position: SIMD2<Float>, button: PointerButton = .primary)
     case pointerMove(position: SIMD2<Float>, threshold: Float = DragMachine.defaultThreshold)
     case pointerUp(position: SIMD2<Float>, button: PointerButton = .primary)
     case cancel
   }
 
-  public enum Effect: Sendable, Equatable {
+  package enum Effect: Sendable, Equatable {
     case began(nodeID: NodeID, origin: SIMD2<Float>, current: SIMD2<Float>, delta: SIMD2<Float>)
     case moved(nodeID: NodeID, origin: SIMD2<Float>, current: SIMD2<Float>, delta: SIMD2<Float>)
     case ended(
@@ -36,7 +36,7 @@ public enum DragMachine: StateMachine {
     case cancelled(nodeID: NodeID, origin: SIMD2<Float>)
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event

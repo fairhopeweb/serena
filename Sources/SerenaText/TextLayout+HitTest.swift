@@ -1,25 +1,25 @@
 /// Axis-aligned rectangle in local text-layout coordinates (origin top-left, y-down).
 @frozen
-public struct TextRect: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Float
-  public var y: Float
-  public var width: Float
-  public var height: Float
+package struct TextRect: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var x: Float
+  package var y: Float
+  package var width: Float
+  package var height: Float
 
   @inlinable
-  public init(x: Float, y: Float, width: Float, height: Float) {
+  package init(x: Float, y: Float, width: Float, height: Float) {
     self.x = x.isFinite ? x : 0.0
     self.y = y.isFinite ? y : 0.0
     self.width = (width.isFinite && width >= 0.0) ? width : 0.0
     self.height = (height.isFinite && height >= 0.0) ? height : 0.0
   }
 
-  @inlinable public static var zero: Self { Self(x: 0, y: 0, width: 0, height: 0) }
-  @inlinable public var minX: Float { x }
-  @inlinable public var minY: Float { y }
-  @inlinable public var maxX: Float { x + width }
-  @inlinable public var maxY: Float { y + height }
-  @inlinable public var isEmpty: Bool { width <= 0.0 || height <= 0.0 }
+  @inlinable package static var zero: Self { Self(x: 0, y: 0, width: 0, height: 0) }
+  @inlinable package var minX: Float { x }
+  @inlinable package var minY: Float { y }
+  @inlinable package var maxX: Float { x + width }
+  @inlinable package var maxY: Float { y + height }
+  @inlinable package var isEmpty: Bool { width <= 0.0 || height <= 0.0 }
 }
 
 /// Interactive hit-testing, caret placement, visual selection geometry, and word/line selection.
@@ -49,7 +49,7 @@ extension TextLayout {
 
   /// Returns the UTF-8 byte start offset of the glyph cluster strictly containing `point`, or `nil`
   /// when `point` falls outside every line or glyph box (used for glyph-accurate inline link hits).
-  public func characterByteOffset(
+  package func characterByteOffset(
     at point: SIMD2<Float>,
     defaultLineHeight: Float = 16.0
   ) -> Int? {
@@ -83,7 +83,7 @@ extension TextLayout {
 
   /// Maps local `(x, y)` in text-layout coordinates to the closest valid UTF-8 cluster byte offset
   /// in `0...utf8ByteCount`.
-  public func hitTest(point: SIMD2<Float>, defaultLineHeight: Float = 16.0) -> Int {
+  package func hitTest(point: SIMD2<Float>, defaultLineHeight: Float = 16.0) -> Int {
     guard point.x.isFinite && point.y.isFinite, !lines.isEmpty else {
       return 0
     }
@@ -129,7 +129,7 @@ extension TextLayout {
 
   /// Returns the visual caret rectangle `(x, y, caretWidth, lineHeight)` for any UTF-8 byte offset
   /// clamped to `0...utf8ByteCount`.
-  public func caretRect(
+  package func caretRect(
     forByteOffset offset: Int,
     caretWidth: Float = 1.5,
     defaultLineHeight: Float = 16.0
@@ -151,7 +151,7 @@ extension TextLayout {
 
   /// Returns contiguous visual selection highlight rectangles per covered line, splitting cleanly
   /// across non-contiguous mixed LTR/RTL runs and marking covered empty lines with a narrow bar.
-  public func selectionRects(
+  package func selectionRects(
     for range: Range<Int>,
     defaultLineHeight: Float = 16.0
   ) -> [TextRect] {
@@ -195,7 +195,7 @@ extension TextLayout {
   }
 
   /// Returns the UTF-8 byte range of the laid-out line containing `offset` (for triple-click).
-  public func lineRange(atByteOffset offset: Int) -> Range<Int> {
+  package func lineRange(atByteOffset offset: Int) -> Range<Int> {
     guard !lines.isEmpty else { return 0..<0 }
     let clamped = clampByteOffset(offset)
     return lines[lineIndex(forByteOffset: clamped)].byteRange
@@ -205,7 +205,7 @@ extension TextLayout {
   ///
   /// Groups alphanumeric/underscore runs, punctuation/symbol runs, or horizontal whitespace runs
   /// on extended grapheme cluster boundaries so multi-byte UTF-8 scalars and ZWJ emoji never split.
-  public static func wordRange(atByteOffset offset: Int, in text: String) -> Range<Int> {
+  package static func wordRange(atByteOffset offset: Int, in text: String) -> Range<Int> {
     let utf8 = text.utf8
     let totalBytes = utf8.count
     guard totalBytes > 0 else { return 0..<0 }

@@ -267,23 +267,9 @@ struct Phase22SwiftUIParityModifiersTests {
     #expect(overrideStyle.underline == true)
   }
 
-  @Test("Image(systemName:), Image(icon:), .resizable, .aspectRatio, .interpolation, & .template")
+  @Test("Image(systemName:), .resizable, .aspectRatio, .interpolation, & .template")
   @AppActor
-  func imageSystemNameBuiltInIconAndModifiers() async throws {
-    // Every BuiltInIcon case rasterizes with visible pixels.
-    #expect(BuiltInIcon.allCases.count == 23)
-    for icon in BuiltInIcon.allCases {
-      let fb = try icon.rasterize(size: 24, colorHex: "#FFFFFF")
-      let hasLitPixel = fb.bytes.enumerated().contains { idx, byte in idx % 4 == 3 && byte > 0 }
-      #expect(hasLitPixel, "Expected non-empty pixels for BuiltInIcon.\(icon.rawValue)")
-    }
-    #expect(BuiltInIcon(systemName: "gear") == .gear)
-    #expect(BuiltInIcon(systemName: "magnifyingglass") == .search)
-    #expect(BuiltInIcon(systemName: "star.fill") == .star)
-    #expect(BuiltInIcon(systemName: "chevron.right") == .chevronRight)
-    #expect(BuiltInIcon(systemName: "sidebar.left") == .sidebarLeft)
-    #expect(BuiltInIcon(systemName: "trash") == .trash)
-
+  func imageSystemNameAndModifiers() async throws {
     var solidFB = RGBA8Framebuffer(width: 8, height: 4)
     for y in 0..<4 {
       for x in 0..<8 {
@@ -295,7 +281,7 @@ struct Phase22SwiftUIParityModifiersTests {
       Image(systemName: "gear", size: 20)
         .foregroundStyle(.orange)
         .id("sys-gear")
-      Image(icon: .star, size: 24)
+      Image(systemName: "star", size: 24)
         .renderingMode(.original)
         .id("icon-original")
       VStack(alignment: .leading, spacing: 4) {

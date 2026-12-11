@@ -134,8 +134,8 @@ public struct LabeledContent<Label: View, Content: View>: View {
       Spacer()
       content.foregroundStyle(valueColor)
     }
-    .alignSelf(.stretch)
-    .role(.group)
+    .fillCrossAxis()
+    .accessibilityRole(.group)
   }
 }
 

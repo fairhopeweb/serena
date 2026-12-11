@@ -90,13 +90,13 @@ extension WebPDecoder {
     let height: Int
     let segEnabled: Bool
     let segUpdateMap: Bool
-    let segProbs: [UInt8]
+    let segProbs: InlineArray<3, UInt8>
     let simpleFilter: Bool
     let sharpness: Int
     let lfDeltaEnabled: Bool
-    let refDeltas: [Int]
-    let modeDeltas: [Int]
-    let segments: [VP8SegmentQuant]
+    let refDeltas: InlineArray<4, Int>
+    let modeDeltas: InlineArray<4, Int>
+    let segments: InlineArray<4, VP8SegmentQuant>
     let coeffProbs: [UInt8]
     let mbNoSkipCoeff: Bool
     let probSkipFalse: UInt8
@@ -107,9 +107,9 @@ extension WebPDecoder {
     var enabled = false
     var updateMap = false
     var absValues = false
-    var qValues = [0, 0, 0, 0]
-    var lfValues = [0, 0, 0, 0]
-    var probs: [UInt8] = [255, 255, 255]
+    var qValues: InlineArray<4, Int> = [0, 0, 0, 0]
+    var lfValues: InlineArray<4, Int> = [0, 0, 0, 0]
+    var probs: InlineArray<3, UInt8> = [255, 255, 255]
   }
 
   /// Decodes an RFC 6386 lossy VP8 keyframe chunk (with optional `ALPH` alpha compositing).
@@ -181,7 +181,7 @@ extension WebPDecoder {
     let lf = try parseLoopFilterHeader(part0: &part0)
     let numPartitions = 1 << (try part0.readLiteral(2))
     let tokenPartitions = try parseTokenPartitions(
-      bytes: bytes, count: numPartitions, start: part0End, end: vp8End
+      bytes: bytes.span, count: numPartitions, start: part0End, end: vp8End
     )
 
     let yACQi = try part0.readLiteral(7)
@@ -233,8 +233,8 @@ extension WebPDecoder {
     let level: Int
     let sharpness: Int
     let deltaEnabled: Bool
-    let refDeltas: [Int]
-    let modeDeltas: [Int]
+    let refDeltas: InlineArray<4, Int>
+    let modeDeltas: InlineArray<4, Int>
   }
 
   private static func parseLoopFilterHeader(
@@ -244,8 +244,8 @@ extension WebPDecoder {
     let level = try part0.readLiteral(6)
     let sharpness = try part0.readLiteral(3)
     let deltaEnabled = (try part0.readBool(128)) != 0
-    var refDeltas = [0, 0, 0, 0]
-    var modeDeltas = [0, 0, 0, 0]
+    var refDeltas: InlineArray<4, Int> = [0, 0, 0, 0]
+    var modeDeltas: InlineArray<4, Int> = [0, 0, 0, 0]
     if deltaEnabled {
       if try readBoolFlag(&part0) {
         for i in 0..<4 {
@@ -295,7 +295,7 @@ extension WebPDecoder {
   }
 
   private static func parseTokenPartitions(
-    bytes: [UInt8],
+    bytes: Span<UInt8>,
     count: Int,
     start: Int,
     end: Int
@@ -329,10 +329,9 @@ extension WebPDecoder {
     baseQi: Int,
     baseLF: Int,
     deltas: (yDC: Int, y2DC: Int, y2AC: Int, uvDC: Int, uvAC: Int)
-  ) -> [VP8SegmentQuant] {
+  ) -> InlineArray<4, VP8SegmentQuant> {
     @inline(__always) func clampQ(_ v: Int) -> Int { min(max(v, 0), 127) }
-    var out: [VP8SegmentQuant] = []
-    out.reserveCapacity(4)
+    var out = InlineArray<4, VP8SegmentQuant>(repeating: VP8SegmentQuant())
     for i in 0..<4 {
       let rawQ = seg.absValues ? seg.qValues[i] : baseQi + seg.qValues[i]
       let qi = seg.enabled ? clampQ(rawQ) : clampQ(baseQi)
@@ -344,10 +343,8 @@ extension WebPDecoder {
       let y2AC = max((VP8Tables.acQLookup[clampQ(qi + deltas.y2AC)] * 155) / 100, 8)
       let uvDC = min(VP8Tables.dcQLookup[clampQ(qi + deltas.uvDC)], 132)
       let uvAC = VP8Tables.acQLookup[clampQ(qi + deltas.uvAC)]
-      out.append(
-        VP8SegmentQuant(
-          yDC: yDC, yAC: yAC, y2DC: y2DC, y2AC: y2AC, uvDC: uvDC, uvAC: uvAC, filterLevel: lf
-        )
+      out[i] = VP8SegmentQuant(
+        yDC: yDC, yAC: yAC, y2DC: y2DC, y2AC: y2AC, uvDC: uvDC, uvAC: uvAC, filterLevel: lf
       )
     }
     return out

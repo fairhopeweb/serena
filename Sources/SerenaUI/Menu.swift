@@ -1,6 +1,6 @@
 private import Observation
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaHost
 private import SerenaLayout
 internal import SerenaRuntime
@@ -17,10 +17,10 @@ internal final class MenuPresentationState {
 /// `AnchorGeometry.resolve` against the trigger's committed bounds, supporting nested
 /// buttons/dividers, global Escape/outside-click dismissal, and keyboard selection.
 public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
-  public let labelView: Label
-  public let content: Content
-  public let placement: AnchorPlacement
-  public let provenance: SourceProvenance
+  internal let labelView: Label
+  internal let content: Content
+  internal let placement: AnchorPlacement
+  internal let provenance: SourceProvenance
   internal let inferredTitle: String?
 
   public init(
@@ -158,7 +158,7 @@ public struct Menu<Label: View, Content: View>: PrimitiveView, ViewLowerable {
       }
     return HStack(alignment: .center, spacing: 6) {
       labelView.foregroundStyle(fg)
-      Image(icon: .chevronDown, size: 12)
+      Image(systemName: "chevron-down", size: 12)
         .foregroundStyle(chevronColor)
     }
     .padding(horizontal: 10, vertical: 6)

@@ -8,15 +8,10 @@
     let lock: UnsafeMutablePointer<SRWLOCK>
     let cond: UnsafeMutablePointer<CONDITION_VARIABLE>
     let atomicThreadID = Atomic<UInt64>(0)
-    let workerRunning = Atomic<Bool>(false)
+    let liveWorkerThreadID = Atomic<UInt64>(0)
     let postShutdownDrainThreadID = Atomic<UInt64>(0)
     var jobs: [UnownedJob]
-    var started = false
-    var shutdown = false
-    var workerFinished = false
-    var joinClaimed = false
-    var postShutdownDrainActive = false
-    var threadID: UInt64 = 0
+    var lifecycle = DedicatedWorkerLifecycle.starting
     var threadHandle: HANDLE?
 
     init(name: String) {
@@ -37,21 +32,14 @@
 
     func enqueue(_ job: consuming ExecutorJob) {
       let unowned = UnownedJob(job)
-      var shouldStartPostShutdownDrain = false
       unsafe AcquireSRWLockExclusive(lock)
       jobs.append(unowned)
-      if !workerFinished {
+      let wakeup = lifecycle.enqueue()
+      if wakeup == .signalWorker {
         unsafe WakeConditionVariable(cond)
-      } else if !postShutdownDrainActive {
-        postShutdownDrainActive = true
-        shouldStartPostShutdownDrain = true
       }
       unsafe ReleaseSRWLockExclusive(lock)
-      if shouldStartPostShutdownDrain {
-        Task.detached(priority: .utility) {
-          WindowsQueueBox.drainPostShutdown(box: self)
-        }
-      }
+      wakeup.scheduleDrainIfNeeded(self) { WindowsQueueBox.drainPostShutdown(box: $0) }
     }
 
     func asUnownedSerialExecutor() -> UnownedSerialExecutor {
@@ -74,10 +62,7 @@
     }
 
     func isCurrentThreadWorker() -> Bool {
-      guard workerRunning.load(ordering: .acquiring) else {
-        return false
-      }
-      let tid = atomicThreadID.load(ordering: .acquiring)
+      let tid = liveWorkerThreadID.load(ordering: .acquiring)
       return tid != 0 && DedicatedThreadExecutor.currentThreadNumericID() == tid
     }
 
@@ -91,34 +76,28 @@
 
     func waitForWorkerThreadID() -> UInt64 {
       unsafe AcquireSRWLockExclusive(lock)
-      while !started && !workerFinished {
+      while lifecycle.awaitingStartup {
         _ = unsafe SleepConditionVariableSRW(cond, lock, WinSDK.INFINITE, 0)
       }
-      let id = threadID
+      let id = atomicThreadID.load(ordering: .acquiring)
       unsafe ReleaseSRWLockExclusive(lock)
       return id
     }
 
     func stop() {
       unsafe AcquireSRWLockExclusive(lock)
-      shutdown = true
-      unsafe WakeAllConditionVariable(cond)
-
-      if isCurrentThreadWorker() {
+      switch lifecycle.requestStop(fromWorker: isCurrentThreadWorker()) {
+      case .detach:
         detachWorkerLocked()
-        unsafe ReleaseSRWLockExclusive(lock)
-        return
-      }
-
-      if joinClaimedWorkerLocked() {
-        workerFinished = true
+      case .join:
         unsafe WakeAllConditionVariable(cond)
-        unsafe ReleaseSRWLockExclusive(lock)
-        return
-      }
-
-      while !workerFinished {
-        _ = unsafe SleepConditionVariableSRW(cond, lock, WinSDK.INFINITE, 0)
+        joinWorkerLocked()
+      case .wait:
+        while !lifecycle.workerFinished {
+          _ = unsafe SleepConditionVariableSRW(cond, lock, WinSDK.INFINITE, 0)
+        }
+      case .none:
+        break
       }
       unsafe ReleaseSRWLockExclusive(lock)
     }
@@ -140,31 +119,18 @@
     }
 
     private func detachWorkerLocked() {
-      guard !joinClaimed else {
-        return
-      }
-      joinClaimed = true
-      if let active = unsafe threadHandle {
-        unsafe threadHandle = nil
-        _ = unsafe CloseHandle(active)
-      }
+      guard let active = unsafe threadHandle else { preconditionFailure("Missing worker handle") }
+      unsafe threadHandle = nil
+      _ = unsafe CloseHandle(active)
     }
 
-    private func joinClaimedWorkerLocked() -> Bool {
-      guard !joinClaimed else {
-        return false
-      }
-      guard let active = unsafe threadHandle else {
-        joinClaimed = true
-        return false
-      }
-      joinClaimed = true
+    private func joinWorkerLocked() {
+      guard let active = unsafe threadHandle else { preconditionFailure("Missing worker handle") }
       unsafe threadHandle = nil
       unsafe ReleaseSRWLockExclusive(lock)
       _ = unsafe WaitForSingleObject(active, WinSDK.INFINITE)
       _ = unsafe CloseHandle(active)
       unsafe AcquireSRWLockExclusive(lock)
-      return true
     }
 
     static func drainPostShutdown(box: WindowsQueueBox) {
@@ -174,7 +140,7 @@
       unsafe AcquireSRWLockExclusive(box.lock)
       while true {
         if box.jobs.isEmpty {
-          box.postShutdownDrainActive = false
+          box.lifecycle.drainFinished()
           unsafe ReleaseSRWLockExclusive(box.lock)
           break
         }
@@ -202,10 +168,10 @@
   /// without `Foundation.Thread` or `Dispatch`, preserving identical self-stop, concurrent-stop,
   /// and non-blocking post-shutdown serial drain guarantees as the POSIX implementation.
   @safe
-  public final class DedicatedThreadExecutor: SerialExecutor, Sendable {
+  package final class DedicatedThreadExecutor: SerialExecutor, Sendable {
     private let queue: WindowsQueueBox
 
-    public init(name: String = "serena.render") {
+    package init(name: String = "serena.render") {
       let box = WindowsQueueBox(name: name)
       self.queue = box
 
@@ -214,9 +180,6 @@
       let spawned = unsafe Self.spawnWorkerThread(box: box, rawBox: rawBox)
       if !spawned {
         let errorCode = GetLastError()
-        box.shutdown = true
-        box.workerFinished = true
-        box.joinClaimed = true
         unsafe ReleaseSRWLockExclusive(box.lock)
         unsafe Unmanaged<WindowsQueueBox>.fromOpaque(rawBox).release()
         preconditionFailure(
@@ -249,7 +212,6 @@
       }
       unsafe box.threadHandle = active
       let tid = UInt64(createdThreadID)
-      box.threadID = tid
       box.atomicThreadID.store(tid, ordering: .releasing)
       return true
     }
@@ -263,19 +225,18 @@
       batch.reserveCapacity(16)
 
       unsafe AcquireSRWLockExclusive(box.lock)
-      box.threadID = tid
       box.atomicThreadID.store(tid, ordering: .releasing)
-      box.workerRunning.store(true, ordering: .releasing)
-      box.started = true
+      box.liveWorkerThreadID.store(tid, ordering: .releasing)
+      box.lifecycle.workerStarted()
       unsafe WakeAllConditionVariable(box.cond)
 
       while true {
-        while box.jobs.isEmpty && !box.shutdown {
+        while box.jobs.isEmpty && box.lifecycle == .running {
           _ = unsafe SleepConditionVariableSRW(box.cond, box.lock, WinSDK.INFINITE, 0)
         }
-        if box.shutdown && box.jobs.isEmpty {
-          box.workerRunning.store(false, ordering: .releasing)
-          box.workerFinished = true
+        if box.jobs.isEmpty {
+          box.liveWorkerThreadID.store(0, ordering: .releasing)
+          box.lifecycle.workerExited()
           unsafe WakeAllConditionVariable(box.cond)
           unsafe ReleaseSRWLockExclusive(box.lock)
           break
@@ -291,33 +252,33 @@
       }
     }
 
-    public func enqueue(_ job: consuming ExecutorJob) {
+    package func enqueue(_ job: consuming ExecutorJob) {
       queue.enqueue(job)
     }
 
-    public func asUnownedSerialExecutor() -> UnownedSerialExecutor {
+    package func asUnownedSerialExecutor() -> UnownedSerialExecutor {
       unsafe queue.asUnownedSerialExecutor()
     }
 
-    public func checkIsolated() {
+    package func checkIsolated() {
       queue.checkIsolated()
     }
 
-    public func isIsolatingCurrentContext() -> Bool? {
+    package func isIsolatingCurrentContext() -> Bool? {
       queue.isIsolatingCurrentContext()
     }
 
-    public func isSameExclusiveExecutionContext(other: DedicatedThreadExecutor) -> Bool {
+    package func isSameExclusiveExecutionContext(other: DedicatedThreadExecutor) -> Bool {
       self === other || queue === other.queue
     }
 
     /// Returns `true` when invoked on this executor's dedicated OS worker thread (lock-free).
-    public var isCurrentThreadWorker: Bool {
+    package var isCurrentThreadWorker: Bool {
       queue.isCurrentThreadWorker()
     }
 
     /// Returns the numeric OS thread ID of the worker thread (lock-free once startup completes).
-    public var workerThreadID: UInt64 {
+    package var workerThreadID: UInt64 {
       let fast = queue.atomicThreadID.load(ordering: .acquiring)
       if fast != 0 {
         return fast
@@ -327,7 +288,7 @@
 
     /// Gracefully drains queued jobs and joins the dedicated OS thread (safe against concurrent
     /// `stop()` calls and self-thread invocation).
-    public func stop() {
+    package func stop() {
       queue.stop()
     }
 
@@ -355,7 +316,7 @@
     }
 
     /// Portable current OS thread numeric identifier for verifying executor affinity in tests.
-    public static func currentThreadNumericID() -> UInt64 {
+    package static func currentThreadNumericID() -> UInt64 {
       UInt64(GetCurrentThreadId())
     }
   }

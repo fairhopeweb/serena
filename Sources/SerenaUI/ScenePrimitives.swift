@@ -1,4 +1,4 @@
-public import SerenaCore
+internal import SerenaCore
 internal import SerenaHost
 public import SerenaRender
 internal import SerenaRuntime
@@ -38,7 +38,7 @@ public struct Window<Content: View>: PrimitiveScene, SceneLowerable {
   public let width: Int
   public let height: Int
   public let autoOpen: Bool
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let content: @AppActor () -> Content
 
   public init(
@@ -102,7 +102,7 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
   public let width: Int
   public let height: Int
   public let autoOpen: Bool
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let content: (@AppActor () -> Content)?
   internal let valueTypeID: ObjectIdentifier?
   internal let parameterizedContent: (@AppActor (any Sendable) -> AnyView?)?
@@ -244,7 +244,7 @@ public struct WindowGroup<Content: View>: PrimitiveScene, SceneLowerable {
 public struct NamedScene<Content: View>: PrimitiveScene, SceneLowerable {
   public let name: String
   public let description: String
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let content: @AppActor () -> Content
 
   public init(

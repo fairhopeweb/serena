@@ -12,17 +12,17 @@ public enum ScrollAxisLock: UInt8, BitwiseCopyable, Sendable, Equatable, Hashabl
 /// 2D inertial scroll physics with momentum decay, rubber-band overscroll, analytic bounce-back,
 /// and directional axis locking.
 @frozen
-public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
-  public var offset: SIMD2<Double>
-  public var velocity: SIMD2<Double>
-  public var contentSize: SIMD2<Double>
-  public var viewportSize: SIMD2<Double>
-  public var decay: DecayCurve
-  public var bounceSpring: Spring
-  public var axisLock: ScrollAxisLock
-  public var rubberBandCoefficient: Double
-  public var allowsOverscroll: Bool
-  public var alwaysBounce: Bool
+package struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
+  package var offset: SIMD2<Double>
+  package var velocity: SIMD2<Double>
+  package var contentSize: SIMD2<Double>
+  package var viewportSize: SIMD2<Double>
+  package var decay: DecayCurve
+  package var bounceSpring: Spring
+  package var axisLock: ScrollAxisLock
+  package var rubberBandCoefficient: Double
+  package var allowsOverscroll: Bool
+  package var alwaysBounce: Bool
 
   private var isDragging: Bool = false
   private var rawDragOffset: SIMD2<Double> = .zero
@@ -35,7 +35,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   private static let axisLockThreshold = 6.0
   private static let automaticBounceThreshold = 0.5
 
-  public init(
+  package init(
     contentSize: SIMD2<Double>,
     viewportSize: SIMD2<Double>,
     offset: SIMD2<Double> = .zero,
@@ -67,7 +67,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
 
   /// Maximum scrollable offset along each axis (`max(0, contentSize - viewportSize)`).
   @inlinable
-  public var maxOffset: SIMD2<Double> {
+  package var maxOffset: SIMD2<Double> {
     SIMD2(
       max(0.0, contentSize.x - viewportSize.x),
       max(0.0, contentSize.y - viewportSize.y)
@@ -76,16 +76,16 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
 
   /// Whether either axis is currently stretched outside `[0, maxOffset]`.
   @inlinable
-  public var isOverscrolled: Bool {
+  package var isOverscrolled: Bool {
     let bounds = maxOffset
     return offset.x < 0.0 || offset.x > bounds.x || offset.y < 0.0 || offset.y > bounds.y
   }
 
   /// Whether a direct drag gesture is currently active.
-  public var isCurrentlyDragging: Bool { isDragging }
+  package var isCurrentlyDragging: Bool { isDragging }
 
   /// Whether momentum decay or overscroll bounce-back is still active.
-  public var isAnimating: Bool {
+  package var isAnimating: Bool {
     if isDragging {
       return false
     }
@@ -96,7 +96,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
 
   /// Starts a direct drag gesture, arresting momentum and inverting rubber-band overscroll so
   /// catching an overscrolled viewport continues smoothly without a snap.
-  public mutating func beginDrag() {
+  package mutating func beginDrag() {
     isDragging = true
     velocity = .zero
     dragTravel = .zero
@@ -119,7 +119,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Applies an incremental drag delta with axis locking and rubber-band overscroll clamping.
-  public mutating func drag(by delta: SIMD2<Double>) {
+  package mutating func drag(by delta: SIMD2<Double>) {
     guard delta.x.isFinite && delta.y.isFinite else {
       return
     }
@@ -144,7 +144,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Releases the active drag gesture with the given velocity (points per second).
-  public mutating func endDrag(velocity releaseVelocity: SIMD2<Double>) {
+  package mutating func endDrag(velocity releaseVelocity: SIMD2<Double>) {
     isDragging = false
     let sanitized = SIMD2(
       releaseVelocity.x.isFinite ? releaseVelocity.x : 0.0,
@@ -156,7 +156,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Launches inertial scrolling immediately with `velocity` (respecting `axisLock`).
-  public mutating func fling(velocity launchVelocity: SIMD2<Double>) {
+  package mutating func fling(velocity launchVelocity: SIMD2<Double>) {
     isDragging = false
     resolvedAxis = 0
     dragTravel = .zero
@@ -169,7 +169,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
 
   /// Predicts where free momentum decay would come to rest (before boundary clamping).
   @inlinable
-  public func projectedOffset() -> SIMD2<Double> {
+  package func projectedOffset() -> SIMD2<Double> {
     SIMD2(
       decay.project(from: offset.x, velocity: velocity.x),
       decay.project(from: offset.y, velocity: velocity.y)
@@ -179,7 +179,7 @@ public struct ScrollPhysics: BitwiseCopyable, Sendable, Equatable {
   /// Advances scroll momentum and overscroll bounce-back by `dt` seconds. Returns `true` while
   /// motion remains active.
   @discardableResult
-  public mutating func step(dt: Double) -> Bool {
+  package mutating func step(dt: Double) -> Bool {
     if isDragging {
       return false
     }

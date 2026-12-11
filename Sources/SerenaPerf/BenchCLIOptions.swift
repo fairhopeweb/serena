@@ -1,20 +1,20 @@
-public import ArgumentParser
-public import Logging
+package import ArgumentParser
+package import Logging
 private import SerenaCore
 
 /// Typed allocation gate failure reported by `serena-bench`.
-public enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible {
   case allocationGateFailed(AllocationDelta)
 
   /// Standard POSIX exit code (`1` for allocation gate failures).
-  public var exitCode: Int32 {
+  package var exitCode: Int32 {
     switch self {
     case .allocationGateFailed:
       return ExitCode.failure.rawValue
     }
   }
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .allocationGateFailed(let delta):
       return
@@ -29,9 +29,9 @@ public enum BenchCLIError: Error, Sendable, Equatable, CustomStringConvertible {
 }
 
 /// Parsed command-line options for the `serena-bench` executable.
-public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
-  public static let defaultSamples = 7
-  public static let defaultGPUProfileFrames = 60
+package struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
+  package static let defaultSamples = 7
+  package static let defaultGPUProfileFrames = 60
 
   @Option(
     name: .long,
@@ -40,7 +40,7 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
       valueName: "N"
     )
   )
-  public var samples: Int?
+  package var samples: Int?
 
   @Option(
     name: .long,
@@ -49,7 +49,7 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
       valueName: "N"
     )
   )
-  public var warmup: Int?
+  package var warmup: Int?
 
   @Option(
     name: .long,
@@ -58,25 +58,25 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
       valueName: "substr"
     )
   )
-  public var filter: String?
+  package var filter: String?
 
   @Flag(
     name: .long,
     help: "Emit a pure-Swift RFC 8259 JSON report."
   )
-  public var json = false
+  package var json = false
 
   @Flag(
     name: .long,
     help: "Exit non-zero if steady-frame 120 Hz allocation gate fails."
   )
-  public var checkAlloc = false
+  package var checkAlloc = false
 
   @Flag(
     name: .long,
     help: "Profile GPU cold init, RSS delta, and per-stage frame timings."
   )
-  public var gpuProfile = false
+  package var gpuProfile = false
 
   @Option(
     name: .long,
@@ -86,11 +86,11 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
     ),
     transform: Self.parseLogLevel
   )
-  public var logLevel: Logger.Level?
+  package var logLevel: Logger.Level?
 
-  public init() {}
+  package init() {}
 
-  public init(
+  package init(
     samples: Int?,
     warmup: Int? = nil,
     filter: String? = nil,
@@ -109,16 +109,16 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
   }
 
   /// Sample count used for CPU/UI benchmarks: explicit `--samples N` when provided, otherwise `7`.
-  public var effectiveSamples: Int {
+  package var effectiveSamples: Int {
     max(samples ?? Self.defaultSamples, 1)
   }
 
   /// Frame count used by `--gpu-profile`: explicit `--samples N` when provided, otherwise `60`.
-  public var effectiveGPUProfileFrames: Int {
+  package var effectiveGPUProfileFrames: Int {
     max(samples ?? Self.defaultGPUProfileFrames, 1)
   }
 
-  public mutating func validate() throws {
+  package mutating func validate() throws {
     if let samples, samples <= 0 {
       throw ValidationError("--samples requires a positive integer, got '\(samples)'")
     }
@@ -130,7 +130,7 @@ public struct BenchCLIOptions: ParsableArguments, Sendable, Equatable {
     }
   }
 
-  public static func == (lhs: Self, rhs: Self) -> Bool {
+  package static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.samples == rhs.samples
       && lhs.warmup == rhs.warmup
       && lhs.filter == rhs.filter

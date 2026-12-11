@@ -36,14 +36,6 @@ internal struct PresentationOverlayEntry {
   internal let escapeHandler: PresentationEscapeHandler
 }
 
-@AppActor
-internal final class PresentationDismissTracker {
-  internal var wasPresented: Bool = false
-  internal var didFireDismissForCurrentSession: Bool = false
-  internal var latestOnDismiss: (@AppActor () -> Void)?
-  internal var latestLayer: EnvironmentScopeLayer?
-}
-
 /// `@AppActor`-isolated box allowing non-`Sendable` `AnyView` payloads to be referenced safely by
 /// `@AppActor`-isolated preference callbacks such as `NavigationBarToolbarItem`.
 @AppActor
@@ -282,74 +274,6 @@ internal enum PresentationPortalHelpers {
     session.cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
     return created
   }
-
-  @AppActor
-  internal static func reconcileDismissTransition(
-    tracker: PresentationDismissTracker,
-    isPresented: Bool,
-    onDismiss: (@AppActor () -> Void)?,
-    in session: inout LoweringSession
-  ) {
-    guard session.isCommit else { return }
-    let layer = session.environmentLayer
-    tracker.latestOnDismiss = onDismiss
-    tracker.latestLayer = layer
-    if isPresented {
-      tracker.wasPresented = true
-      tracker.didFireDismissForCurrentSession = false
-    } else if tracker.wasPresented && !tracker.didFireDismissForCurrentSession {
-      tracker.wasPresented = false
-      tracker.didFireDismissForCurrentSession = true
-      if let callback = onDismiss {
-        session.collectedPostCommitCallbacks.append {
-          layer.withCurrent { callback() }
-        }
-      }
-    }
-  }
-
-  @AppActor
-  internal static func fireDismissOnce(
-    tracker: PresentationDismissTracker,
-    isCurrentlyPresented: @AppActor () -> Bool,
-    setDismissed: @AppActor () -> Void
-  ) {
-    guard isCurrentlyPresented() else { return }
-    setDismissed()
-    guard tracker.wasPresented && !tracker.didFireDismissForCurrentSession else { return }
-    tracker.wasPresented = false
-    tracker.didFireDismissForCurrentSession = true
-    if let callback = tracker.latestOnDismiss {
-      if let layer = tracker.latestLayer {
-        layer.withCurrent { callback() }
-      } else {
-        callback()
-      }
-    }
-  }
-
-  @AppActor
-  internal static func enqueuePrunedDismissIfNeeded(
-    _ entry: AnyObject,
-    into session: inout LoweringSession
-  ) {
-    guard let tracker = entry as? PresentationDismissTracker,
-      tracker.wasPresented && !tracker.didFireDismissForCurrentSession
-    else {
-      return
-    }
-    tracker.wasPresented = false
-    tracker.didFireDismissForCurrentSession = true
-    guard let callback = tracker.latestOnDismiss else { return }
-    let layer = tracker.latestLayer
-    session.collectedPostCommitCallbacks.append {
-      if let layer {
-        layer.withCurrent { callback() }
-      } else {
-        callback()
-      }
-    }
-  }
 }
 
 // MARK: - Captured Environment Wrapper for Preference-Carried Views
@@ -411,13 +335,8 @@ package struct CapturedEnvironmentView<Content: View>: PrimitiveView, ViewLowera
     if a.tintColor != b.tintColor { keys.append(.tintColor) }
     if a.foregroundStyle != b.foregroundStyle { keys.append(.foregroundStyle) }
     if a.font != b.font { keys.append(.font) }
+    if a.semanticFont != b.semanticFont { keys.append(.semanticFont) }
     if a.fontWeight != b.fontWeight { keys.append(.fontWeight) }
-    if a.isBold != b.isBold { keys.append(.isBold) }
-    if a.isItalic != b.isItalic { keys.append(.isItalic) }
-    if a.isUnderlined != b.isUnderlined { keys.append(.isUnderlined) }
-    if a.isStrikethrough != b.isStrikethrough { keys.append(.isStrikethrough) }
-    if a.multilineTextAlignment != b.multilineTextAlignment { keys.append(.multilineTextAlignment) }
-    if a.lineLimit != b.lineLimit { keys.append(.lineLimit) }
     return keys
   }
 
@@ -430,15 +349,6 @@ package struct CapturedEnvironmentView<Content: View>: PrimitiveView, ViewLowera
     let b = captured.storage
     if a.openURL != b.openURL { keys.append(.openURL) }
     if a.dismiss != b.dismiss { keys.append(.dismiss) }
-    if a.submitLabel != b.submitLabel { keys.append(.submitLabel) }
-    if a.submitAction != b.submitAction { keys.append(.submitAction) }
-    if a.buttonSizing != b.buttonSizing { keys.append(.buttonSizing) }
-    if a.buttonStyle != b.buttonStyle { keys.append(.buttonStyle) }
-    if a.toggleStyle != b.toggleStyle { keys.append(.toggleStyle) }
-    if a.textFieldStyle != b.textFieldStyle { keys.append(.textFieldStyle) }
-    if a.pickerStyle != b.pickerStyle { keys.append(.pickerStyle) }
-    if a.labelStyle != b.labelStyle { keys.append(.labelStyle) }
-    if a.progressViewStyle != b.progressViewStyle { keys.append(.progressViewStyle) }
     for id in Set(a.objects.keys).union(b.objects.keys)
     where a.objects[id]?.instanceID != b.objects[id]?.instanceID {
       keys.append(.object(id))

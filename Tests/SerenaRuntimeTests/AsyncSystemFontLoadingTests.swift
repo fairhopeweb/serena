@@ -56,26 +56,28 @@ struct AsyncSystemFontLoadingTests {
     _ = try await gpuSession.pipeline.renderFrame(at: 0.0)
     let coldGPUFB = await gpuSession.pipeline.framebuffer()
 
-    let gpuRequests = gpuSession.drainPendingSystemFontRequests()
-    #expect(gpuRequests.count == 2)
+    let gpuTickets = gpuSession.drainPendingSystemFontLoads()
+    #expect(gpuTickets.count == 2)
     #expect(
-      gpuRequests.contains(.family(name: "RuntimeSynthFont", weight: .regular, style: .normal))
+      gpuTickets.map(\.request).contains(
+        .family(name: "RuntimeSynthFont", weight: .regular, style: .normal)
+      )
     )
     #expect(
-      gpuRequests.contains {
-        if case .scriptFallback(0x1F600, .emoji, _, _) = $0 { return true }
+      gpuTickets.contains {
+        if case .scriptFallback(0x1F600, .emoji, _, _) = $0.request { return true }
         return false
       }
     )
-    #expect(gpuSession.drainPendingSystemFontRequests().isEmpty)
+    #expect(gpuSession.drainPendingSystemFontLoads().isEmpty)
 
-    for req in gpuRequests {
-      let face = await Self.loadOffActor(request: req, catalog: catalog)
+    for req in gpuTickets {
+      let face = await Self.loadOffActor(request: req.request, catalog: catalog)
       #expect(face != nil)
-      #expect(gpuSession.completeSystemFontRequest(req, face: face))
+      #expect(gpuSession.completeSystemFontLoad(req, face: face))
     }
-    #expect(gpuSession.emittedTextCacheByNodeID.isEmpty)
-    #expect(gpuSession.collectSubtreeCache.isEmpty)
+    #expect(gpuSession.subtreeCache.emittedTextCacheByNodeID.isEmpty)
+    #expect(gpuSession.subtreeCache.collectSubtreeCache.isEmpty)
 
     _ = await gpuSession.commit(root: root, viewport: SIMD2(220, 84), scale: 1.0, at: 0.016)
     _ = try await gpuSession.pipeline.renderFrame(at: 0.016)
@@ -84,7 +86,7 @@ struct AsyncSystemFontLoadingTests {
 
     // Warm catalog hit on refSession -> zero pending requests, exact GPU vs SerenaRef parity!
     _ = await refSession.commit(root: root, viewport: SIMD2(220, 84), scale: 1.0, at: 0.016)
-    #expect(refSession.drainPendingSystemFontRequests().isEmpty)
+    #expect(refSession.drainPendingSystemFontLoads().isEmpty)
     _ = try await refSession.pipeline.renderFrame(at: 0.016)
     let loadedRefFB = await refSession.pipeline.framebuffer()
 
@@ -131,6 +133,51 @@ struct AsyncSystemFontLoadingTests {
     return count
   }
 
+  enum Reset: CaseIterable, Sendable {
+    case policy, locale, catalog
+  }
+
+  @Test("Session rejects stale loads after an epoch round trip", arguments: Reset.allCases)
+  @AppActor
+  func staleTicketCannotCompleteReissuedLoad(_ reset: Reset) async throws {
+    let catalog = SystemFontCatalog(searchDirectories: [], useFontconfig: false)
+    let session = await AppSession.start(
+      width: 120, height: 40, preferNativeWebGPU: false,
+      fontResolutionPolicy: .asyncNonBlocking, systemFontCatalog: catalog
+    )
+    let style = TextStyle(fontFamily: "RuntimeSynthFont", fontSize: 20)
+    let root = NodeDescriptor(
+      id: 1, style: CompactStyle(width: .points(120), height: .points(40)), text: ("A", style)
+    )
+    await session.commit(root: root, viewport: SIMD2(120, 40), at: 0)
+    let stale = try #require(session.drainPendingSystemFontLoads().first)
+    switch reset {
+    case .policy:
+      session.fontResolutionPolicy = .bundledOnly
+      session.fontResolutionPolicy = .asyncNonBlocking
+    case .locale:
+      let locale = session.preferredLocale
+      session.preferredLocale = "ja-JP"
+      session.preferredLocale = locale
+    case .catalog:
+      session.systemFontCatalog = SystemFontCatalog(searchDirectories: [], useFontconfig: false)
+      session.systemFontCatalog = catalog
+    }
+    await session.commit(root: root, viewport: SIMD2(120, 40), at: 1)
+    let current = try #require(session.drainPendingSystemFontLoads().first)
+    #expect(stale.request == current.request)
+    #expect(stale.attempt < current.attempt)
+    let face = try SFNTParser.parse(AsyncFontFixture.makeWideBlockTTF(family: "RuntimeSynthFont"))
+    let generation = session.textEmitter.registryGeneration
+    #expect(!session.completeSystemFontLoad(stale, face: face))
+    #expect(!session.completeSystemFontLoad(stale, face: nil))
+    #expect(session.textEmitter.registryGeneration == generation)
+    #expect(!session.subtreeCache.emittedTextCacheByNodeID.isEmpty)
+    #expect(session.completeSystemFontLoad(current, face: face))
+    #expect(session.textEmitter.registryGeneration == generation + 1)
+    #expect(session.subtreeCache.emittedTextCacheByNodeID.isEmpty)
+  }
+
   @Test("Negative miss completion caches miss and prevents repeat pending requests")
   @AppActor
   func negativeMissNeverRequeues() async {
@@ -150,13 +197,13 @@ struct AsyncSystemFontLoadingTests {
     )
 
     _ = await session.commit(root: root, viewport: SIMD2(120, 40), scale: 1.0, at: 0.0)
-    let reqs = session.drainPendingSystemFontRequests()
+    let reqs = session.drainPendingSystemFontLoads()
     #expect(reqs.count == 1)
-    let installed = session.completeSystemFontRequest(reqs[0], face: nil)
+    let installed = session.completeSystemFontLoad(reqs[0], face: nil)
     #expect(!installed)
 
     _ = await session.commit(root: root, viewport: SIMD2(120, 40), scale: 1.0, at: 0.016)
-    #expect(session.drainPendingSystemFontRequests().isEmpty)
+    #expect(session.drainPendingSystemFontLoads().isEmpty)
   }
 
   @concurrent

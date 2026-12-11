@@ -47,12 +47,12 @@ extension String {
 }
 
 /// Canonical URL allowlist validator shared across `SerenaUI`, `SerenaMarkdown`, and `SerenaEdit`.
-public enum SerenaURLSanitizer {
+package enum SerenaURLSanitizer {
   /// Validates and trims `raw`, permitting `https://`, `http://`, `mailto:`, optional `tel:`,
   /// and safe single-slash, relative, or fragment paths while rejecting dangerous schemes
   /// (`javascript:`, `vbscript:`, `data:`, `file:`), protocol-relative (`//`), backslash,
   /// empty-authority, and control-character vectors.
-  public static func sanitize(_ raw: String, allowTel: Bool = false) -> String? {
+  package static func sanitize(_ raw: String, allowTel: Bool = false) -> String? {
     let trimmed = raw.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else { return nil }
     for scalar in trimmed.unicodeScalars {

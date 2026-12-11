@@ -47,7 +47,7 @@
   // MARK: - Once-Resume Async Snapshot Gate
 
   internal final class SnapshotOnceContinuation: Sendable {
-    private struct Slot: @unchecked Sendable {
+    private struct Slot: Sendable {
       var continuation: CheckedContinuation<NativeSurfaceSnapshot?, Never>?
       var completed: Bool = false
       var pendingResult: NativeSurfaceSnapshot?
@@ -116,8 +116,7 @@
 
     /// Separate `@MainActor` holder so `destroy()` / `deinit` schedules main-thread UI teardown
     /// by capturing `uiBox` without ever capturing (or resurrecting) `MacWebViewSurface`.
-    @safe
-    internal final class UIBox: @unchecked Sendable {
+    internal final class UIBox: Sendable {
       @MainActor
       internal var resources: UIResources?
 

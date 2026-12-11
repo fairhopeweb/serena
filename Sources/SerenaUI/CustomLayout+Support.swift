@@ -202,60 +202,101 @@ extension ForEach: ViewCandidateContainer {
 
 // MARK: - Scoped Live CustomLayoutDriver Bridge & Flexibility Helpers
 
-/// Isolated `@safe` lexical bridge forwarding synchronous `LayoutSubview` probes and placements
-/// onto the active live `SerenaLayout.CustomLayoutDriver` without heap-allocating ephemeral stores.
+/// Scoped lexical bridge forwarding synchronous `LayoutSubview` probes and placements onto the
+/// active live `SerenaLayout.CustomLayoutDriver` without heap-allocating ephemeral stores.
 @AppActor
-@safe
 internal final class CustomDriverScope {
   internal static let infinityProbe: Float = 1_000_000
-  private var driverPtr: UnsafeMutablePointer<CustomLayoutDriver>?
 
-  @safe
+  private enum DriverAction {
+    case measure(
+      index: Int,
+      availW: AvailableSpace,
+      availH: AvailableSpace,
+      knownW: Float?,
+      knownH: Float?
+    )
+    case place(index: Int, x: Float, y: Float, width: Float, height: Float)
+  }
+
+  private var dispatch: ((DriverAction) -> LeafMeasurement)?
+  private var activePerformingLayout: Bool = false
+  private var activeLayoutDirection: LayoutDirection = .leftToRight
+
   internal func withDriver<R>(_ driver: inout CustomLayoutDriver, body: () -> R) -> R {
-    withUnsafeMutablePointer(to: &driver) { ptr in
-      let previous = unsafe driverPtr
-      unsafe driverPtr = ptr
-      defer { unsafe driverPtr = previous }
+    let performing = driver.isPerformingLayout
+    let direction = driver.layoutDirection
+    return runScoped(
+      performingLayout: performing,
+      layoutDirection: direction,
+      actionHandler: { action in
+        switch action {
+        case .measure(let index, let availW, let availH, let knownW, let knownH):
+          guard let childID = driver.childID(at: index) else { return .zero }
+          return driver.measureChild(
+            childID,
+            availableWidth: availW,
+            availableHeight: availH,
+            knownWidth: knownW,
+            knownHeight: knownH
+          )
+        case .place(let index, let x, let y, let width, let height):
+          guard let childID = driver.childID(at: index) else { return .zero }
+          driver.placeChild(childID, x: x, y: y, width: width, height: height)
+          return .zero
+        }
+      },
+      body: body
+    )
+  }
+
+  private func runScoped<R>(
+    performingLayout: Bool,
+    layoutDirection: LayoutDirection,
+    actionHandler: (DriverAction) -> LeafMeasurement,
+    body: () -> R
+  ) -> R {
+    withoutActuallyEscaping(actionHandler) { escaping in
+      let previousDispatch = dispatch
+      let previousPerforming = activePerformingLayout
+      let previousDirection = activeLayoutDirection
+      dispatch = escaping
+      activePerformingLayout = performingLayout
+      activeLayoutDirection = layoutDirection
+      defer {
+        dispatch = previousDispatch
+        activePerformingLayout = previousPerforming
+        activeLayoutDirection = previousDirection
+      }
       return body()
     }
   }
 
-  @safe
   internal var isPerformingLayout: Bool {
-    unsafe driverPtr?.pointee.isPerformingLayout ?? false
+    activePerformingLayout
   }
 
-  @safe
   internal var layoutDirection: LayoutDirection {
-    unsafe driverPtr?.pointee.layoutDirection ?? .leftToRight
+    activeLayoutDirection
   }
 
-  @safe
   internal func measureChild(
     at index: Int,
     proposal: ProposedViewSize,
     flexHorizontal: Bool,
     flexVertical: Bool
   ) -> LeafMeasurement {
-    guard let ptr = unsafe driverPtr, let childID = unsafe ptr.pointee.childID(at: index) else {
-      return .zero
-    }
     let resolvedW = Self.resolveProposedAxis(proposal.width)
     let resolvedH = Self.resolveProposedAxis(proposal.height)
     let availW: AvailableSpace = resolvedW.map { .definite($0) } ?? .maxContent
     let availH: AvailableSpace = resolvedH.map { .definite($0) } ?? .maxContent
     let knownW: Float? = flexHorizontal ? resolvedW : nil
     let knownH: Float? = flexVertical ? resolvedH : nil
-    return unsafe ptr.pointee.measureChild(
-      childID,
-      availableWidth: availW,
-      availableHeight: availH,
-      knownWidth: knownW,
-      knownHeight: knownH
-    )
+    return dispatch?(
+      .measure(index: index, availW: availW, availH: availH, knownW: knownW, knownH: knownH)
+    ) ?? .zero
   }
 
-  @safe
   internal func placeChild(
     at index: Int,
     x: Float,
@@ -263,10 +304,7 @@ internal final class CustomDriverScope {
     width: Float,
     height: Float
   ) {
-    guard let ptr = unsafe driverPtr, let childID = unsafe ptr.pointee.childID(at: index) else {
-      return
-    }
-    unsafe ptr.pointee.placeChild(childID, x: x, y: y, width: width, height: height)
+    _ = dispatch?(.place(index: index, x: x, y: y, width: width, height: height))
   }
 
   private static func resolveProposedAxis(_ value: Float?) -> Float? {

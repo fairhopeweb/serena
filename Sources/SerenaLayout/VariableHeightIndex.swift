@@ -5,14 +5,14 @@
 /// allocation until a measured row differs from `estimatedRowHeight`). Once specialized, height
 /// updates, offset queries, and offset-to-row lookups all run in `O(log N)` using a non-negative
 /// actual-stride `UniqueArray<Double>` Fenwick tree and direct binary lifting.
-public final class VariableHeightIndex {
+package final class VariableHeightIndex {
   private static let defaultEstimatedRowHeight = 44.0
   private static let heightEpsilon = 1e-6
   private static let minRebuildInterval = 4_096
 
-  public private(set) var count: Int
-  public let estimatedRowHeight: Double
-  public let spacing: Double
+  package private(set) var count: Int
+  package let estimatedRowHeight: Double
+  package let spacing: Double
 
   private let stride: Double
   private var measuredOverrides: [Int: Double]
@@ -24,7 +24,7 @@ public final class VariableHeightIndex {
   /// Non-finite or non-positive `estimatedRowHeight` falls back to `44.0`; negative or non-finite
   /// `spacing` falls back to `0.0`. No Fenwick buffer is allocated until a measured height
   /// diverges from `estimatedRowHeight`.
-  public init(count: Int, estimatedRowHeight: Double, spacing: Double = 0.0) {
+  package init(count: Int, estimatedRowHeight: Double, spacing: Double = 0.0) {
     let safeCount = min(max(count, 0), Int.max - 1)
     let safeEstimated =
       estimatedRowHeight.isFinite && estimatedRowHeight > 0.0
@@ -43,7 +43,7 @@ public final class VariableHeightIndex {
   }
 
   /// Number of rows with recorded measured height overrides.
-  public var measuredCount: Int {
+  package var measuredCount: Int {
     measuredOverrides.count
   }
 
@@ -51,7 +51,7 @@ public final class VariableHeightIndex {
   ///
   /// Computed directly from `offset(of: count - 1) + height(at: count - 1)` so
   /// `offset(of: count - 1) <= offset(of: count) == totalContentExtent` holds bit-for-bit.
-  public var totalContentExtent: Double {
+  package var totalContentExtent: Double {
     guard count > 0 else {
       return 0.0
     }
@@ -60,7 +60,7 @@ public final class VariableHeightIndex {
 
   /// Returns the current height (measured override or `estimatedRowHeight`) for `index`,
   /// or `0.0` when `index` is out of bounds.
-  public func height(at index: Int) -> Double {
+  package func height(at index: Int) -> Double {
     guard index >= 0 && index < count else {
       return 0.0
     }
@@ -71,7 +71,7 @@ public final class VariableHeightIndex {
   ///
   /// Indices `<= 0` return `0.0`; indices `>= count` return `totalContentExtent` (without trailing
   /// spacing after the final row).
-  public func offset(of index: Int) -> Double {
+  package func offset(of index: Int) -> Double {
     guard count > 0 && index > 0 else {
       return 0.0
     }
@@ -90,7 +90,7 @@ public final class VariableHeightIndex {
   /// Returns `0` when `count == 0`, `!y.isFinite`, or `y <= 0.0`, and `count - 1` when
   /// `y >= totalContentExtent`. For any interior offset, returns `i` such that
   /// `offset(of: i) <= y < offset(of: i + 1)`.
-  public func rowIndex(atOffset y: Double) -> Int {
+  package func rowIndex(atOffset y: Double) -> Int {
     guard count > 1 && y.isFinite && y > 0.0 else {
       return 0
     }
@@ -110,7 +110,7 @@ public final class VariableHeightIndex {
   /// returning `0.0`. Finite negative heights are clamped to `0.0`. Reverting all rows back to
   /// `estimatedRowHeight` releases the Fenwick buffer and restores the `O(1)` uniform fast path.
   @discardableResult
-  public func updateMeasuredHeight(at index: Int, height: Double) -> Double {
+  package func updateMeasuredHeight(at index: Int, height: Double) -> Double {
     guard index >= 0 && index < count && height.isFinite else {
       return 0.0
     }
@@ -142,7 +142,7 @@ public final class VariableHeightIndex {
   /// Updates the measured height for `index` and shifts `scrollOffset` by `delta` when
   /// `index < anchorIndex`, keeping `anchorIndex` pixel-locked on screen with zero scroll jump.
   @discardableResult
-  public func updateMeasuredHeightAnchored(
+  package func updateMeasuredHeightAnchored(
     at index: Int,
     height: Double,
     scrollOffset: inout Double,
@@ -163,7 +163,7 @@ public final class VariableHeightIndex {
   /// Computes the materialized row range intersecting
   /// `[viewportOffset, viewportOffset + viewportExtent)`, expanded by `overscan` rows on both ends
   /// and clamped to `0..<count`. Returns `0..<0` when empty, invalid, or disjoint from content.
-  public func visibleRange(
+  package func visibleRange(
     viewportOffset: Double,
     viewportExtent: Double,
     overscan: Int = 4
@@ -196,7 +196,7 @@ public final class VariableHeightIndex {
   }
 
   /// Resets the index to `count` unmeasured rows, releasing any allocated Fenwick storage.
-  public func reset(count: Int) {
+  package func reset(count: Int) {
     self.count = min(max(count, 0), Int.max - 1)
     self.measuredOverrides.removeAll(keepingCapacity: false)
     self.bit = UniqueArray<Double>()

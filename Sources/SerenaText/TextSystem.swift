@@ -1,26 +1,26 @@
-public import SerenaCore
-public import SerenaRender
+package import SerenaCore
+package import SerenaRender
 
 /// Tier-1 cache key for shaped paragraphs (width-, alignment-, and maxLines-independent).
-public struct ShapeCacheKey: Sendable, Equatable, Hashable {
-  public var faceID: UInt64
-  public var registryGeneration: UInt64
-  public var shaperBackendName: String
-  public var text: String
-  public var spans: [TextSpan]
-  public var fontFamily: String
-  public var fontSizeBits: UInt32
-  public var weight: FontWeight
-  public var style: FontStyle
-  public var fontWidthBits: UInt32
-  public var variationCoords: [FontVariationCoord]
-  public var letterSpacingBits: UInt32
-  public var direction: BaseDirection
-  public var color: Color
-  public var underline: Bool
-  public var strikethrough: Bool
+package struct ShapeCacheKey: Sendable, Equatable, Hashable {
+  package var faceID: UInt64
+  package var registryGeneration: UInt64
+  package var shaperBackendName: String
+  package var text: String
+  package var spans: [TextSpan]
+  package var fontFamily: String
+  package var fontSizeBits: UInt32
+  package var weight: FontWeight
+  package var style: FontStyle
+  package var fontWidthBits: UInt32
+  package var variationCoords: [FontVariationCoord]
+  package var letterSpacingBits: UInt32
+  package var direction: BaseDirection
+  package var color: Color
+  package var underline: Bool
+  package var strikethrough: Bool
 
-  public init(
+  package init(
     text: String,
     spans: [TextSpan],
     style: TextStyle,
@@ -48,17 +48,17 @@ public struct ShapeCacheKey: Sendable, Equatable, Hashable {
 }
 
 /// Tier-2 cache key for wrapped `TextLayout` lines referencing a tier-1 `ShapeCacheKey`.
-public struct WrapCacheKey: Sendable, Equatable, Hashable {
-  public var shapeKey: ShapeCacheKey
-  public var maxWidthBits: UInt32?
-  public var alignment: TextAlignment
-  public var maxLines: Int?
-  public var truncationMode: TruncationMode
-  public var minimumScaleFactorBits: UInt32
-  public var lineHeightMultipleBits: UInt32
-  public var useKnuthPlass: Bool
+package struct WrapCacheKey: Sendable, Equatable, Hashable {
+  package var shapeKey: ShapeCacheKey
+  package var maxWidthBits: UInt32?
+  package var alignment: TextAlignment
+  package var maxLines: Int?
+  package var truncationMode: TruncationMode
+  package var minimumScaleFactorBits: UInt32
+  package var lineHeightMultipleBits: UInt32
+  package var useKnuthPlass: Bool
 
-  public init(shapeKey: ShapeCacheKey, maxWidth: Float?, style: TextStyle) {
+  package init(shapeKey: ShapeCacheKey, maxWidth: Float?, style: TextStyle) {
     self.shapeKey = shapeKey
     if let w = maxWidth, w.isFinite {
       self.maxWidthBits = max(w, 0.0).bitPattern
@@ -78,16 +78,17 @@ public struct WrapCacheKey: Sendable, Equatable, Hashable {
 /// Entry and byte capacity limits for `TextSystem`'s shape, layout, font-resolution, and outline
 /// caches.
 @frozen
-public struct TextCacheBudget: BitwiseCopyable, Sendable, Equatable {
-  public var maxShapeEntries: Int
-  public var maxShapeBytes: Int
-  public var maxLayoutEntries: Int
-  public var maxLayoutBytes: Int
-  public var maxResolvedFontEntries: Int
-  public var maxCompiledOutlines: Int
+package struct TextCacheBudget: BitwiseCopyable, Sendable, Equatable {
+  package var maxShapeEntries: Int
+  package var maxShapeBytes: Int
+  package var maxLayoutEntries: Int
+  package var maxLayoutBytes: Int
+  package var maxResolvedFontEntries: Int
+  /// Retention target. A single layout or scene commit may require more live records.
+  package var maxCompiledOutlines: Int
 
   @inlinable
-  public init(
+  package init(
     maxShapeEntries: Int = 4_096,
     maxShapeBytes: Int = 16 * 1_024 * 1_024,
     maxLayoutEntries: Int = 8_192,
@@ -106,16 +107,16 @@ public struct TextCacheBudget: BitwiseCopyable, Sendable, Equatable {
 
 /// Cache telemetry for verifying two-tier shape hits, rewrap hits, and eviction budgets.
 @frozen
-public struct TextCacheStats: BitwiseCopyable, Sendable, Equatable {
-  public var shapeHits: Int = 0
-  public var shapeMisses: Int = 0
-  public var layoutHits: Int = 0
-  public var layoutMisses: Int = 0
-  public var shapeEntries: Int = 0
-  public var layoutEntries: Int = 0
-  public var shapeBytes: Int = 0
-  public var layoutBytes: Int = 0
-  public var evictions: Int = 0
+package struct TextCacheStats: BitwiseCopyable, Sendable, Equatable {
+  package var shapeHits: Int = 0
+  package var shapeMisses: Int = 0
+  package var layoutHits: Int = 0
+  package var layoutMisses: Int = 0
+  package var shapeEntries: Int = 0
+  package var layoutEntries: Int = 0
+  package var shapeBytes: Int = 0
+  package var layoutBytes: Int = 0
+  package var evictions: Int = 0
 }
 
 struct CachedOutlineKey: Hashable, Sendable {
@@ -132,16 +133,16 @@ struct CachedOutlineRecord: Sendable {
 
 /// Serena text engine with two-tier Shape & Rewrap cache, font registry, Windfoil outline compiler,
 /// R8 glyph atlas, `LeafMeasure`-compatible measurement, and 128-byte `GPUInstance` emission.
-public struct TextSystem: ~Copyable, Sendable {
-  public var atlas: R8GlyphAtlas
-  public var outlineStore: WindfoilOutlineStore
-  public var packedOutlineStore: WindfoilPackedStore
-  public let cacheBudget: TextCacheBudget
-  public private(set) var shaperBackend: any TextShaperBackend
-  public internal(set) var registryGeneration: UInt64 = 0
-  public internal(set) var outlineStoreGeneration: UInt64 = 0
-  public private(set) var stats: TextCacheStats = TextCacheStats()
-  public var fontResolutionPolicy: FontResolutionPolicy {
+package struct TextSystem: ~Copyable, Sendable {
+  package var atlas: R8GlyphAtlas
+  package var outlineStore: WindfoilOutlineStore
+  package var packedOutlineStore: WindfoilPackedStore
+  package let cacheBudget: TextCacheBudget
+  package private(set) var shaperBackend: any TextShaperBackend
+  package internal(set) var registryGeneration: UInt64 = 0
+  package internal(set) var outlineStoreGeneration: UInt64 = 0
+  package private(set) var stats: TextCacheStats = TextCacheStats()
+  package var fontResolutionPolicy: FontResolutionPolicy {
     didSet {
       if oldValue != fontResolutionPolicy {
         resetSystemFontRequestTracking()
@@ -149,7 +150,7 @@ public struct TextSystem: ~Copyable, Sendable {
       }
     }
   }
-  public var systemFontCatalog: SystemFontCatalog {
+  package var systemFontCatalog: SystemFontCatalog {
     didSet {
       if oldValue !== systemFontCatalog {
         resetSystemFontRequestTracking()
@@ -157,7 +158,7 @@ public struct TextSystem: ~Copyable, Sendable {
       }
     }
   }
-  public var preferredLocale: String? {
+  package var preferredLocale: String? {
     didSet {
       if oldValue != preferredLocale {
         resetSystemFontRequestTracking()
@@ -165,12 +166,16 @@ public struct TextSystem: ~Copyable, Sendable {
       }
     }
   }
-  public var fontSmoothingMode: FontSmoothingMode {
+  package var fontSmoothingMode: FontSmoothingMode {
     didSet {
       atlas.smoothingMode = fontSmoothingMode
     }
   }
-  public internal(set) var pendingSystemFontRequests: [SystemFontLoadRequest] = []
+
+  /// Current `Attempt` fencing epoch for asynchronous system font loads.
+  package var fontLoadEpoch: Attempt {
+    fontLoadState.epochAttempt
+  }
 
   internal struct FontResolveKey: Hashable, Sendable {
     let family: String
@@ -188,25 +193,22 @@ public struct TextSystem: ~Copyable, Sendable {
   internal var facesByID: [UInt64: SFNTFontFace] = [:]
   internal var registeredFaceIDs: Set<UInt64> = []
   internal var resolvedFamilyAliases: [String: [UInt64]] = [:]
-  internal var pendingRequestKeys: Set<NormalizedSystemFontKey> = []
-  internal var pendingScriptKeys: Set<InFlightScriptKey> = []
-  internal var suppressedScriptKeys: Set<InFlightScriptKey> = []
-  internal var inFlightRequestKeys: Set<NormalizedSystemFontKey> = []
-  internal var inFlightScriptKeys: Set<InFlightScriptKey> = []
-  internal var resolvedFamilyRequestKeys: Set<NormalizedSystemFontKey> = []
-  internal var failedRequestKeys: Set<NormalizedSystemFontKey> = []
+  internal var fontLoadState = FontLoadMachine.State()
+  internal var fontLoadSequence = AttemptSequence()
   internal var resolvedFontsCache = LRUCache<FontResolveKey, SFNTFontFace>()
   internal var transientFacesCache = LRUCache<UInt64, SFNTFontFace>()
   private var shapeCache = LRUCache<ShapeCacheKey, ShapedParagraph>()
   private var layoutCache = LRUCache<WrapCacheKey, TextLayout>()
   var compiledOutlines: [CachedOutlineKey: CachedOutlineRecord] = [:]
+  /// A scene collector owns eviction and can rebuild all payloads between passes.
+  package var defersOutlineEviction = false
 
   internal var resolvedFontCacheCount: Int { resolvedFontsCache.count }
   internal var compiledOutlineCount: Int { compiledOutlines.count }
 
   /// Returns `PureSwiftShaperBackend` deterministically on all platforms unless explicitly
   /// opted into HarfBuzz via `SERENA_SHAPER=harfbuzz`.
-  public static func defaultShaperBackend() -> any TextShaperBackend {
+  package static func defaultShaperBackend() -> any TextShaperBackend {
     defaultShaperBackend(
       environmentShaper: SerenaConfiguration.environmentVariable("SERENA_SHAPER")
     )
@@ -225,7 +227,7 @@ public struct TextSystem: ~Copyable, Sendable {
     return PureSwiftShaperBackend()
   }
 
-  public init(
+  package init(
     cacheBudget: TextCacheBudget = TextCacheBudget(),
     atlasPageSize: Int = R8GlyphAtlas.defaultPageSize,
     atlasByteBudget: Int = R8GlyphAtlas.defaultByteBudget,
@@ -261,21 +263,25 @@ public struct TextSystem: ~Copyable, Sendable {
 
   /// Registers an additional `SFNTFontFace` and invalidates cached shapes and layouts so
   /// subsequent queries resolve the new face cleanly.
-  public mutating func registerFont(_ face: SFNTFontFace) {
+  package mutating func registerFont(_ face: SFNTFontFace) {
     fonts.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
     if !face.variationAxes.isEmpty {
       hasVariableFonts = true
     }
-    resolvedFamilyRequestKeys.removeAll(keepingCapacity: true)
+    _ = FontLoadMachine.step(
+      state: &fontLoadState,
+      sequence: &fontLoadSequence,
+      event: .clearResolvedFamilies
+    )
     registryGeneration &+= 1
     invalidateTextCaches()
   }
 
   /// Registers a high-priority fallback font face consulted per cluster whenever the primary face
   /// returns `.notdef` (glyph ID `0`) for a non-whitespace scalar.
-  public mutating func registerFallbackFont(_ face: SFNTFontFace) {
+  package mutating func registerFallbackFont(_ face: SFNTFontFace) {
     fallbackFonts.append(face)
     facesByID[face.faceID] = face
     registeredFaceIDs.insert(face.faceID)
@@ -287,19 +293,19 @@ public struct TextSystem: ~Copyable, Sendable {
   }
 
   /// Replaces the active shaping backend and invalidates cached shapes and layouts.
-  public mutating func setShaperBackend(_ backend: any TextShaperBackend) {
+  package mutating func setShaperBackend(_ backend: any TextShaperBackend) {
     shaperBackend = backend
     registryGeneration &+= 1
     invalidateTextCaches()
   }
 
   /// Looks up any registered primary, bundled, or fallback `SFNTFontFace` by its `faceID`.
-  public func fontFace(forID faceID: UInt64) -> SFNTFontFace? {
+  package func fontFace(forID faceID: UInt64) -> SFNTFontFace? {
     facesByID[faceID]
   }
 
   /// Resolves the best matching registered font face for `style` (newer registrations win ties).
-  public func resolveFont(for style: TextStyle) -> SFNTFontFace {
+  package func resolveFont(for style: TextStyle) -> SFNTFontFace {
     Self.resolveFont(
       for: style,
       fonts: fonts,
@@ -325,7 +331,7 @@ public struct TextSystem: ~Copyable, Sendable {
   }
 
   /// Shapes or retrieves the cached tier-1 `ShapedParagraph` for `(text, spans, style)`.
-  public mutating func shape(
+  package mutating func shape(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle()
@@ -345,7 +351,7 @@ public struct TextSystem: ~Copyable, Sendable {
   /// Wraps and aligns text using the two-tier Shape & Rewrap cache.
   ///
   /// Resizing `maxWidth` re-wraps the cached tier-1 `ShapedParagraph` without re-shaping.
-  public mutating func layout(
+  package mutating func layout(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle(),
@@ -388,7 +394,7 @@ public struct TextSystem: ~Copyable, Sendable {
 
   /// Measures intrinsic `(width, height)` for `text`, directly pluggable into
   /// `SerenaLayout.LayoutStore`'s `LeafMeasure` callback.
-  public mutating func measure(
+  package mutating func measure(
     text: String,
     style: TextStyle = TextStyle(),
     maxWidth: Float? = nil,
@@ -400,7 +406,7 @@ public struct TextSystem: ~Copyable, Sendable {
 
   /// Measures intrinsic `(size, firstBaseline, lastBaseline)` for `text`, returning real
   /// typographic baselines for `SerenaLayout` baseline alignment.
-  public mutating func measureWithBaselines(
+  package mutating func measureWithBaselines(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle = TextStyle(),
@@ -433,7 +439,7 @@ extension TextSystem {
       policy: fontResolutionPolicy,
       catalog: systemFontCatalog,
       locale: preferredLocale,
-      knownFailed: failedRequestKeys
+      knownFailed: fontLoadState.failedKeys
     )
     var instantiatedFaces: [SFNTFontFace] = []
     var outcome = MissingScalarOutcome()

@@ -174,7 +174,7 @@ struct LauncherReplicaView: View {
     }
     .buttonStyle(.plain)
     .frame(width: .percent(1.0), height: .points(40))
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("launcher-row-\(item.id)")
   }
 
@@ -392,7 +392,7 @@ struct VoiceHUDReplicaView: View {
           in: Capsule()
         )
         .border(.clear, width: 0)
-        .alignSelf(.center)
+        .stackAlignment(horizontal: .center)
 
         Text(model.partialTranscript)
           .fontSize(13.5)
@@ -405,7 +405,7 @@ struct VoiceHUDReplicaView: View {
             in: RoundedRectangle(cornerRadius: 18, style: .continuous)
           )
           .border(.clear, width: 0)
-          .alignSelf(.center)
+          .stackAlignment(horizontal: .center)
       }
     }
     .frame(width: .percent(1.0), height: .percent(1.0))

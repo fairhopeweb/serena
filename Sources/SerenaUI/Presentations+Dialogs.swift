@@ -234,7 +234,7 @@ package struct DialogPresentationModifierView<
     let scopedPath = active.identity.map { basePath.child(id: $0) } ?? basePath
     let (messageNodes, rawActionNodes) = session.withScopedEnvironment(
       scopedEnv,
-      shadowedKeys: [.dismiss, navKeyID, .buttonStyle],
+      shadowedKeys: [.dismiss, navKeyID, EnvironmentValues.buttonStyleKeyID],
       apply: { env in
         env.dismiss = envDismiss
         env.navigationStackContext = nil
@@ -255,7 +255,7 @@ package struct DialogPresentationModifierView<
     if Self.countActionButtons(in: actionNodes) == 0 {
       actionNodes = session.withScopedEnvironment(
         scopedEnv,
-        shadowedKeys: [.dismiss, navKeyID, .buttonStyle],
+        shadowedKeys: [.dismiss, navKeyID, EnvironmentValues.buttonStyleKeyID],
         apply: { env in
           env.dismiss = envDismiss
           env.navigationStackContext = nil
@@ -316,10 +316,12 @@ extension DialogPresentationModifierView {
       borderColor: theme.palette.border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.lg),
-      shadowColor: theme.elevation.lg.color,
-      shadowSigma: theme.elevation.lg.sigma,
-      shadowOffset: theme.elevation.lg.offset,
-      layerIsolation: true
+      layerIsolation: true,
+      shadow: .init(
+        color: theme.elevation.lg.color,
+        sigma: theme.elevation.lg.sigma,
+        offset: theme.elevation.lg.offset
+      )
     )
     patch.id = "\(prefix).surface"
     patch.focusable = false
@@ -354,7 +356,7 @@ extension DialogPresentationModifierView {
         .font(theme.typography.title)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
-        .role(.heading)
+        .accessibilityRole(.heading)
         .accessibilityLabel(title)
         .id("\(prefix).title")
       cardChildren.append(

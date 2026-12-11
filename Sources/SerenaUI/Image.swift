@@ -49,12 +49,12 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
   public var tint: Color?
   public var nearest: Bool
   public var isResizable: Bool
-  public var explicitAspectRatio: Float?
+  internal var explicitAspectRatio: Float?
   public var interpolationQuality: ImageInterpolation
   public var renderingMode: ImageRenderingMode
-  public var intrinsicDisplaySize: SIMD2<Float>?
-  public var defaultAccessibilityLabel: String?
-  public let provenance: SourceProvenance
+  package var intrinsicDisplaySize: SIMD2<Float>?
+  internal var defaultAccessibilityLabel: String?
+  internal let provenance: SourceProvenance
 
   /// Content-addressed `ImageKey` for raster images or a lazily rasterized fallback key for
   /// deferred vector symbol views.
@@ -176,26 +176,6 @@ public struct Image: PrimitiveView, Sendable, Equatable, ViewLowerable, PaintedL
       line: line,
       column: column
     )
-  }
-
-  /// Creates a crisp template-tinted vector icon view from `BuiltInIcon` backed by
-  /// `SerenaStarterSymbolPack`.
-  public init(
-    icon: BuiltInIcon,
-    size: Float = 16,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    let symbol = SerenaStarterSymbolPack.shared.symbol(for: icon)
-    self.init(
-      symbol: symbol,
-      size: Self.sanitizeLogicalSize(size, fallback: 16),
-      fileID: fileID,
-      line: line,
-      column: column
-    )
-    self.renderingMode = .template
   }
 
   /// Creates a lazy HiDPI vector symbol image resolved against `@Environment(\.symbolCatalog)` at

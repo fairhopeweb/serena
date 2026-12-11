@@ -182,8 +182,7 @@ struct Phase33EdgeCaseRegressionTests {
     #expect(!host.windowDragRegions().isEmpty)
   }
 
-  @Test("drainRenderPresentationBurst retries reconfigure when idle with zero active animations")
-  func renderBurstRetriesReconfigureWhenIdle() async throws {
+  private func makeWorkerContext() async -> DesktopWindowContext {
     let descriptor = WindowSceneDescriptor(
       id: "retry", title: "Retry", width: 320, height: 200, isGroup: false,
       makeRoot: { AnyView(Text("Retry")) }
@@ -208,7 +207,7 @@ struct Phase33EdgeCaseRegressionTests {
       appChannel: appChannel,
       renderChannel: renderChannel
     )
-    let context = DesktopWindowContext(
+    return DesktopWindowContext(
       windowID: "retry",
       descriptor: descriptor,
       host: host,
@@ -222,11 +221,37 @@ struct Phase33EdgeCaseRegressionTests {
       options: DesktopLaunchOptions(preferNativeWebGPU: false, visible: false),
       elapsedSeconds: { 0.0 }
     )
-    let pipeline = appState.renderPipeline
+  }
+
+  @Test("A failed presentation cancels the idle app worker and stops the desktop session")
+  func failedPresentationStopsIdleWorker() async {
+    struct PresentationFailure: Error {}
+    let context = await makeWorkerContext()
+    _ = await context.appState.commitScene(at: 0, collectSemanticTree: false)
+    _ = await context.appState.consumePendingPresent()
+    _ = context.appChannel.drainPending()
+    context.renderChannel.requestPresent()
+
+    let errors = DesktopErrorBox()
+    let workers = DesktopWindowWorkers(context: context) { throw PresentationFailure() }
+    let task = workers.start(reportingTo: errors)
+    let watchdog = Task {
+      try await Task.sleep(for: .seconds(5))
+      Issue.record("Render failure did not release the idle app worker")
+      task.cancel()
+    }
+    await task.value
+    watchdog.cancel()
+    _ = await watchdog.result
+    #expect(errors.take() is PresentationFailure)
+    #expect(context.controller.isStopRequested)
+  }
+
+  @Test("drainRenderPresentationBurst retries reconfigure when idle with zero active animations")
+  func renderBurstRetriesReconfigureWhenIdle() async throws {
+    let context = await makeWorkerContext()
     let attempts = Mutex(0)
-    try await DesktopWindowLoop.drainRenderPresentationBurst(
-      initialTrigger: DesktopRenderTrigger(presentRequested: true),
-      pipeline: pipeline,
+    let workers = DesktopWindowWorkers(
       context: context,
       presentOverride: {
         let count = attempts.withLock { current -> Int in
@@ -239,6 +264,9 @@ struct Phase33EdgeCaseRegressionTests {
           retryCount: count == 1 ? 1 : 0
         )
       }
+    )
+    try await workers.drainRenderPresentationBurst(
+      initialTrigger: DesktopRenderTrigger(presentRequested: true)
     )
     #expect(attempts.withLock { $0 } == 2)
   }

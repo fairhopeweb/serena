@@ -4,6 +4,10 @@ import Testing
 
 @testable import SerenaHost
 
+#if os(macOS)
+  import SerenaMacWindow
+#endif
+
 @Suite("SDL3 macOS Native Scroll Bridge")
 struct SDL3MacScrollBridgeTests {
   @Test("Precise trackpad phases map mayBegin, began, and changed 1:1 with native phases")
@@ -409,14 +413,6 @@ extension SDL3MacScrollBridgeTests {
     )
   }
 
-  static var isMacOS: Bool {
-    #if os(macOS)
-      true
-    #else
-      false
-    #endif
-  }
-
   @Test("Pure-Swift SerenaMacWindow scroll sample translation runs cleanly on macOS")
   func macScrollPureSwiftSampleTranslation() throws {
     let event = try #require(
@@ -487,12 +483,10 @@ extension SDL3LiveIntegrationTests {
     _ = host.waitEvents(timeoutMilliseconds: 0)
   }
 
-  @Test(
-    "SDL3MacScrollBridge install, concurrent drain, idempotent uninstall, and deinit",
-    .enabled(if: SDL3MacScrollBridgeTests.isMacOS && SDL3TestEnv.isSDL3Available)
-  )
-  func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
-    #if os(macOS)
+  #if os(macOS)
+    @Test(
+      "Concurrent scroll drain and idempotent uninstall", .enabled(if: SDL3TestEnv.isSDL3Available))
+    func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
       let host = try SDL3WindowHost(
         config: WindowConfig(
           title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
@@ -549,6 +543,6 @@ extension SDL3LiveIntegrationTests {
       await MainActor.run {
         MacOverlayPanel.destroyNativePanel(panelHandle)
       }
-    #endif
-  }
+    }
+  #endif
 }

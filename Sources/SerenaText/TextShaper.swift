@@ -1,22 +1,22 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Single shaped glyph with source cluster byte offset and scaled positioning metrics.
 @frozen
-public struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var glyphID: UInt32
-  public var faceID: UInt64
-  public var cluster: Int
-  public var byteLength: UInt8
-  public var xAdvance: Float
-  public var yAdvance: Float
-  public var xOffset: Float
-  public var yOffset: Float
-  public var isWhitespace: Bool
-  public var isLineBreak: Bool
-  public var spanIndex: Int
+package struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var glyphID: UInt32
+  package var faceID: UInt64
+  package var cluster: Int
+  package var byteLength: UInt8
+  package var xAdvance: Float
+  package var yAdvance: Float
+  package var xOffset: Float
+  package var yOffset: Float
+  package var isWhitespace: Bool
+  package var isLineBreak: Bool
+  package var spanIndex: Int
 
   @inlinable
-  public init(
+  package init(
     glyphID: UInt32,
     cluster: Int,
     byteLength: UInt8 = 1,
@@ -44,20 +44,20 @@ public struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
 }
 
 /// Uniformly styled and directed sequence of shaped glyphs.
-public struct ShapedRun: Sendable, Equatable {
-  public var textRange: Range<Int>
-  public var direction: TextDirection
-  public var fontSize: Float
-  public var weight: FontWeight
-  public var fontStyle: FontStyle
-  public var color: Color
-  public var underline: Bool
-  public var strikethrough: Bool
-  public var letterSpacing: Float
-  public var glyphs: [ShapedGlyph]
-  public var totalAdvance: Float
+package struct ShapedRun: Sendable, Equatable {
+  package var textRange: Range<Int>
+  package var direction: TextDirection
+  package var fontSize: Float
+  package var weight: FontWeight
+  package var fontStyle: FontStyle
+  package var color: Color
+  package var underline: Bool
+  package var strikethrough: Bool
+  package var letterSpacing: Float
+  package var glyphs: [ShapedGlyph]
+  package var totalAdvance: Float
 
-  public init(
+  package init(
     textRange: Range<Int>,
     direction: TextDirection,
     fontSize: Float,
@@ -86,26 +86,26 @@ public struct ShapedRun: Sendable, Equatable {
 
 /// Line-break opportunity discovered by UAX #14-style scanning.
 @frozen
-public struct BreakOpportunity: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var byteOffset: Int
-  public var mandatory: Bool
+package struct BreakOpportunity: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var byteOffset: Int
+  package var mandatory: Bool
 
   @inlinable
-  public init(byteOffset: Int, mandatory: Bool) {
+  package init(byteOffset: Int, mandatory: Bool) {
     self.byteOffset = byteOffset
     self.mandatory = mandatory
   }
 }
 
 /// Cached tier-1 shaped paragraph representation reusable across arbitrary re-wrapping widths.
-public struct ShapedParagraph: Sendable, Equatable {
-  public var text: String
-  public var baseDirection: TextDirection
-  public var runs: [ShapedRun]
-  public var breakOpportunities: [BreakOpportunity]
-  public var estimatedByteSize: Int
+package struct ShapedParagraph: Sendable, Equatable {
+  package var text: String
+  package var baseDirection: TextDirection
+  package var runs: [ShapedRun]
+  package var breakOpportunities: [BreakOpportunity]
+  package var estimatedByteSize: Int
 
-  public init(
+  package init(
     text: String,
     baseDirection: TextDirection,
     runs: [ShapedRun],
@@ -138,9 +138,9 @@ struct ResolvedSpanStyle: Equatable {
 }
 
 /// Pure-Swift text shaper with UAX #9 BiDi detection, kerning, and UAX #14 line breaks.
-public enum TextShaper {
+package enum TextShaper {
   /// Detects base paragraph direction using UAX #9 rules P2/P3 (first strong outside isolates).
-  public static func detectBaseDirection(
+  package static func detectBaseDirection(
     _ text: String,
     requested: BaseDirection = .auto
   ) -> TextDirection {
@@ -152,7 +152,7 @@ public enum TextShaper {
   }
 
   /// Finds the first strong LTR or RTL character outside UAX #9 directional isolates.
-  public static func firstStrongDirection(in text: String) -> TextDirection? {
+  package static func firstStrongDirection(in text: String) -> TextDirection? {
     var isolateDepth = 0
     for scalar in text.unicodeScalars {
       switch scalar.value {
@@ -178,7 +178,7 @@ public enum TextShaper {
   /// boundaries, and directional boundaries; per-line UAX #9 L2 visual reversal happens post-wrap.
   /// Optional `faceResolver` resolves span-level `weight`/`style` overrides, `fallbackFaces`
   /// provides per-cluster `.notdef` fallback, and `backend` selects pure-Swift or HarfBuzz shaping.
-  public static func shape(
+  package static func shape(
     text: String,
     spans: [TextSpan] = [],
     style: TextStyle,
@@ -248,7 +248,7 @@ public enum TextShaper {
   }
 
   /// UAX #14-style line-break scanner returning UTF-8 byte offsets after breakable points.
-  public static func findBreakOpportunities(in text: String) -> [BreakOpportunity] {
+  package static func findBreakOpportunities(in text: String) -> [BreakOpportunity] {
     let scalars = collectScalars(in: text)
     guard !scalars.isEmpty else { return [] }
     var out: [BreakOpportunity] = []

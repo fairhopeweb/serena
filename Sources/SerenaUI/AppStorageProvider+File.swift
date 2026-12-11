@@ -1,35 +1,15 @@
 public import SerenaCore
 private import Synchronization
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
-  private import WinSDK
-#endif
-
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
 #else
   internal import Foundation
 #endif
 
-/// `@safe` leaf isolating POSIX and Win32 atomic file replacement and cleanup syscalls.
-@safe
+/// Pure-Swift preferences file I/O delegating atomic replacement and cleanup to `CoreAtomicFileIO`.
 internal enum AtomicPreferencesFileIO {
   private static let tempCounter = Mutex<UInt64>(0)
-
-  internal static func readBoundedFile(
-    at path: String,
-    maxBytes: Int
-  ) -> CoreBoundedFileReadResult {
-    CoreBoundedFileIO.readRegularFile(at: path, maxBytes: maxBytes)
-  }
 
   internal static func atomicWrite(_ data: Data, to targetPath: String) throws {
     guard AppStorageValidation.isValidPath(targetPath) else {
@@ -40,31 +20,25 @@ internal enum AtomicPreferencesFileIO {
     do {
       try data.write(to: URL(fileURLWithPath: tempPath), options: [])
     } catch {
-      removeFileBestEffort(at: tempPath)
+      CoreAtomicFileIO.removeFileBestEffort(at: tempPath)
       throw AppStorageError.ioFailure(operation: "write", path: tempPath, reason: "\(error)")
     }
-    try atomicReplace(tempPath: tempPath, targetPath: targetPath)
+    switch CoreAtomicFileIO.atomicReplace(
+      tempPath: tempPath,
+      targetPath: targetPath,
+      restrictPermissions: true
+    ) {
+    case .ok:
+      return
+    case .failed(let operation, let reason):
+      CoreAtomicFileIO.removeFileBestEffort(at: tempPath)
+      throw AppStorageError.ioFailure(operation: operation, path: targetPath, reason: reason)
+    }
   }
 
   internal static func quarantineCorruptFile(at path: String) {
     guard AppStorageValidation.isValidPath(path) else { return }
-    let corruptPath = "\(path).corrupt"
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      _ = path.withCString { src in
-        corruptPath.withCString { dst in
-          unsafe rename(src, dst)
-        }
-      }
-    #elseif os(Windows)
-      _ = path.withCString(encodedAs: UTF16.self) { srcWide in
-        corruptPath.withCString(encodedAs: UTF16.self) { dstWide in
-          unsafe MoveFileExW(srcWide, dstWide, DWORD(MOVEFILE_REPLACE_EXISTING))
-        }
-      }
-    #else
-      try? FileManager.default.removeItem(atPath: corruptPath)
-      try? FileManager.default.moveItem(atPath: path, toPath: corruptPath)
-    #endif
+    CoreAtomicFileIO.renameReplacingBestEffort(from: path, to: "\(path).corrupt")
   }
 
   private static func ensureParentDirectory(for targetPath: String) throws {
@@ -80,83 +54,14 @@ internal enum AtomicPreferencesFileIO {
     }
   }
 
-  private static func atomicReplace(tempPath: String, targetPath: String) throws {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      _ = tempPath.withCString { cPath in unsafe chmod(cPath, 0o600) }
-      let rc: Int32 = tempPath.withCString { src in
-        targetPath.withCString { dst in
-          unsafe rename(src, dst)
-        }
-      }
-      if rc != 0 {
-        let code = errno
-        removeFileBestEffort(at: tempPath)
-        throw AppStorageError.ioFailure(
-          operation: "rename", path: targetPath, reason: "errno \(code)"
-        )
-      }
-    #elseif os(Windows)
-      let moved: Bool = tempPath.withCString(encodedAs: UTF16.self) { srcWide in
-        targetPath.withCString(encodedAs: UTF16.self) { dstWide in
-          unsafe MoveFileExW(
-            srcWide,
-            dstWide,
-            DWORD(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
-          )
-        }
-      }
-      if !moved {
-        let code = GetLastError()
-        removeFileBestEffort(at: tempPath)
-        throw AppStorageError.ioFailure(
-          operation: "MoveFileExW", path: targetPath, reason: "win32 error \(code)"
-        )
-      }
-    #else
-      do {
-        if FileManager.default.fileExists(atPath: targetPath) {
-          try FileManager.default.removeItem(atPath: targetPath)
-        }
-        try FileManager.default.moveItem(atPath: tempPath, toPath: targetPath)
-      } catch {
-        removeFileBestEffort(at: tempPath)
-        throw AppStorageError.ioFailure(
-          operation: "replace", path: targetPath, reason: "\(error)"
-        )
-      }
-    #endif
-  }
-
-  private static func removeFileBestEffort(at path: String) {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      _ = path.withCString { cPath in unsafe unlink(cPath) }
-    #elseif os(Windows)
-      _ = path.withCString(encodedAs: UTF16.self) { wide in
-        unsafe DeleteFileW(wide)
-      }
-    #else
-      try? FileManager.default.removeItem(atPath: path)
-    #endif
-  }
-
   private static func makeTemporaryPath(for targetPath: String) -> String {
     let seq = tempCounter.withLock { current -> UInt64 in
       current &+= 1
       return current
     }
-    let pid = currentPID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let rand = UInt32.random(in: 100_000...999_999)
     return "\(targetPath).tmp-\(pid)-\(seq)-\(rand)"
-  }
-
-  private static func currentPID() -> Int32 {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return Int32(getpid())
-    #elseif os(Windows)
-      return Int32(truncatingIfNeeded: GetCurrentProcessId())
-    #else
-      return Int32(ProcessInfo.processInfo.processIdentifier)
-    #endif
   }
 }
 
@@ -170,18 +75,15 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
 
   private struct State: Sendable {
     var entries: [String: [UInt8]]
-    var dirty: Bool = false
-    var generation: UInt64 = 0
-    var flushedGeneration: UInt64 = 0
+    var flush = StateMachineRunner<AppStorageFlushMachine>(initialState: .clean)
     var diskFlushCount: Int = 0
-    var pendingFlushTask: Task<Void, Never>?
+    var timer: Task<Void, Never>?
   }
 
-  private enum SaveDecision: Sendable {
-    case unchanged
-    case limitExceeded(Int)
-    case flushNow(Task<Void, Never>?)
-    case debounced(Task<Void, Never>?)
+  private struct Snapshot: Sendable {
+    let attempt: Attempt
+    let entries: [String: [UInt8]]
+    let timerToCancel: Task<Void, Never>?
   }
 
   public let filePath: String
@@ -210,16 +112,7 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
   }
 
   deinit {
-    let pending = state.withLock { current -> Task<Void, Never>? in
-      let task = current.pendingFlushTask
-      current.pendingFlushTask = nil
-      return task
-    }
-    pending?.cancel()
-    let needsFlush = state.withLock { $0.dirty || $0.generation != $0.flushedGeneration }
-    if needsFlush {
-      try? performLockedFlush()
-    }
+    try? flush()
   }
 
   /// Number of atomic disk writes completed by this provider instance.
@@ -234,7 +127,7 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
 
   /// Whether in-memory mutations have not yet been flushed atomically to disk.
   public var hasPendingWrites: Bool {
-    state.withLock { $0.dirty || $0.generation != $0.flushedGeneration }
+    state.withLock { $0.flush.state != .clean }
   }
 
   public func loadRaw(forKey key: String) -> [UInt8]? {
@@ -244,35 +137,18 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
 
   public func saveRaw(_ bytes: [UInt8]?, forKey key: String) throws {
     try AppStorageValidation.validateKey(key)
-    let decision = state.withLock { current -> SaveDecision in
-      if current.entries[key] == bytes {
-        return .unchanged
-      }
+    try updateEntries { entries in
+      guard entries[key] != bytes else { return false }
       let projected = Self.projectedEncodedByteCount(
-        entries: current.entries,
+        entries: entries,
         replacingKey: key,
         with: bytes
       )
       if projected > Self.maxFileBytes {
-        return .limitExceeded(projected)
+        throw AppStorageError.storageLimitExceeded(bytes: projected, limit: Self.maxFileBytes)
       }
-      if let bytes {
-        current.entries[key] = bytes
-      } else {
-        current.entries.removeValue(forKey: key)
-      }
-      return markDirtyAndSchedule(&current)
-    }
-    switch decision {
-    case .unchanged:
-      return
-    case .limitExceeded(let bytes):
-      throw AppStorageError.storageLimitExceeded(bytes: bytes, limit: Self.maxFileBytes)
-    case .flushNow(let oldTask):
-      oldTask?.cancel()
-      try flush()
-    case .debounced(let oldTask):
-      oldTask?.cancel()
+      entries[key] = bytes
+      return true
     }
   }
 
@@ -280,52 +156,43 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
     let fileExistsOnDisk =
       AppStorageValidation.isValidPath(filePath)
       && FileManager.default.fileExists(atPath: filePath)
-    let decision = state.withLock { current -> SaveDecision in
-      guard !current.entries.isEmpty || fileExistsOnDisk else {
-        return .unchanged
-      }
-      current.entries.removeAll(keepingCapacity: false)
-      return markDirtyAndSchedule(&current)
-    }
-    switch decision {
-    case .flushNow(let oldTask):
-      oldTask?.cancel()
-      try flush()
-    case .debounced(let oldTask):
-      oldTask?.cancel()
-    case .unchanged, .limitExceeded:
-      return
+    try updateEntries { entries in
+      guard !entries.isEmpty || fileExistsOnDisk else { return false }
+      entries.removeAll(keepingCapacity: false)
+      return true
     }
   }
 
   public func flush() throws {
-    let previousTask = state.withLock { current -> Task<Void, Never>? in
-      let task = current.pendingFlushTask
-      current.pendingFlushTask = nil
-      return task
-    }
-    previousTask?.cancel()
-    try performLockedFlush()
+    try performLockedFlush(timer: nil)
   }
 
-  private func markDirtyAndSchedule(_ current: inout State) -> SaveDecision {
-    current.generation &+= 1
-    current.dirty = true
-    let oldTask = current.pendingFlushTask
-    current.pendingFlushTask = nil
-    if debounceMs == 0 {
-      return .flushNow(oldTask)
+  private func updateEntries(_ change: (inout [String: [UInt8]]) throws -> Bool) throws {
+    let result = try state.withLock { current -> (changed: Bool, previous: Task<Void, Never>?) in
+      guard try change(&current.entries) else { return (false, nil) }
+      let previous = current.timer
+      let effects = current.flush.send(.changed(debounced: debounceMs > 0))
+      if case .one(.schedule(let attempt)) = effects {
+        current.timer = makeTimer(attempt)
+      }
+      return (true, previous)
     }
+    result.previous?.cancel()
+    if result.changed && debounceMs == 0 { try flush() }
+  }
+
+  private func makeTimer(_ attempt: Attempt) -> Task<Void, Never> {
     let delayMs = debounceMs
-    current.pendingFlushTask = Task.detached(priority: .utility) { [weak self] in
+    // Inheriting the task-local environment could retain this provider until the timer fires.
+    return Task.detached(priority: .utility) { [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(delayMs))
       } catch {
         return
       }
-      guard let self, !Task.isCancelled else { return }
+      guard !Task.isCancelled, let self else { return }
       do {
-        try self.performLockedFlush()
+        try self.performLockedFlush(timer: attempt)
       } catch {
         SerenaLogging.logWarning(
           component: "appstorage",
@@ -334,34 +201,42 @@ public final class FileAppStorageProvider: AppStorageProvider, Sendable {
         )
       }
     }
-    return .debounced(oldTask)
   }
 
-  private func performLockedFlush() throws {
+  // Validate the timer only after acquiring ioLock: it may have been superseded while waiting.
+  private func takeSnapshot(timer: Attempt?) -> Snapshot? {
+    state.withLock { current in
+      guard case .one(.write(let attempt)) = current.flush.send(.flush(timer: timer)) else {
+        return nil
+      }
+      let pending = current.timer
+      current.timer = nil
+      return Snapshot(
+        attempt: attempt, entries: current.entries, timerToCancel: timer == nil ? pending : nil
+      )
+    }
+  }
+
+  private func performLockedFlush(timer: Attempt?) throws {
     try ioLock.withLock { _ in
-      while true {
-        let snapshot: (generation: UInt64, entries: [String: [UInt8]])? = state.withLock {
-          current in
-          guard current.dirty || current.generation != current.flushedGeneration else {
-            return nil
+      while let snapshot = takeSnapshot(timer: timer) {
+        snapshot.timerToCancel?.cancel()
+        do {
+          let encoded = try Self.encodeStorePayload(snapshot.entries)
+          try AtomicPreferencesFileIO.atomicWrite(encoded, to: filePath)
+        } catch {
+          state.withLock { current in
+            _ = current.flush.send(.finished(snapshot.attempt, persisted: false))
           }
-          return (current.generation, current.entries)
+          throw error
         }
-        guard let snapshot else { return }
-
-        let encoded = try Self.encodeStorePayload(snapshot.entries)
-        try AtomicPreferencesFileIO.atomicWrite(encoded, to: filePath)
-
-        let finished = state.withLock { current -> Bool in
+        let finished = state.withLock { current in
           current.diskFlushCount &+= 1
-          current.flushedGeneration = snapshot.generation
-          if current.generation == snapshot.generation {
-            current.dirty = false
-            return true
-          }
-          return false
+          current.flush.send(.finished(snapshot.attempt, persisted: true))
+          return current.flush.state == .clean
         }
-        if finished { return }
+        // Explicit flush drains concurrent mutations. A timer may write only its own batch.
+        if finished || timer != nil { return }
       }
     }
   }
@@ -434,27 +309,26 @@ extension FileAppStorageProvider {
   }
 
   private static func loadInitialEntries(from path: String) -> [String: [UInt8]] {
-    switch AtomicPreferencesFileIO.readBoundedFile(at: path, maxBytes: Self.maxFileBytes) {
-    case .missing:
-      return [:]
-    case .oversized(let size):
-      SerenaLogging.logWarning(
-        component: "appstorage",
-        "Preferences file exceeds 8 MiB limit; quarantining and starting clean",
-        metadata: ["path": path, "bytes": "\(size)"]
-      )
-      AtomicPreferencesFileIO.quarantineCorruptFile(at: path)
-      return [:]
-    case .unreadable(let reason):
-      SerenaLogging.logWarning(
-        component: "appstorage",
-        "Preferences file unreadable; quarantining and starting clean",
-        metadata: ["path": path, "reason": reason]
-      )
-      AtomicPreferencesFileIO.quarantineCorruptFile(at: path)
-      return [:]
-    case .ok(let bytes):
+    do {
+      let bytes = try BoundedFileIO.readAll(at: path, maxBytes: Self.maxFileBytes)
       return decodeInitialMap(Data(bytes), path: path)
+    } catch {
+      if error.isMissingPath { return [:] }
+      if case .fileTooLarge(_, let size) = error {
+        SerenaLogging.logWarning(
+          component: "appstorage",
+          "Preferences file exceeds 8 MiB limit; quarantining and starting clean",
+          metadata: ["path": path, "bytes": "\(size)"]
+        )
+        AtomicPreferencesFileIO.quarantineCorruptFile(at: path)
+      } else {
+        SerenaLogging.logWarning(
+          component: "appstorage",
+          "Preferences file unreadable; leaving path untouched",
+          metadata: ["path": path, "reason": error.description]
+        )
+      }
+      return [:]
     }
   }
 

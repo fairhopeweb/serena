@@ -1,18 +1,6 @@
 public import SerenaCore
 public import SerenaRuntime
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
-
 /// Axis-aligned rectangle shape with square corners.
 @frozen
 public struct Rectangle: InsettableShape, BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -277,7 +265,7 @@ public struct Ellipse: InsettableShape, BitwiseCopyable, Sendable, Equatable, Ha
     let step = (Float.pi * 2.0) / Float(segments)
     for i in 0..<segments {
       let theta = Float(i) * step
-      pts.append(SIMD2(cx + rx * cosf(theta), cy + ry * sinf(theta)))
+      pts.append(SIMD2(cx + rx * SerenaMath.cos(theta), cy + ry * SerenaMath.sin(theta)))
     }
     var out: [CanvasPrimitive] = []
     if fill.alpha > 0 {

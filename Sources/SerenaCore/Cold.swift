@@ -3,7 +3,7 @@
 /// Occupies a single optional object reference inline (`MemoryLayout<Cold<Value>>.size == 8` on
 /// 64-bit targets), incurring zero heap allocation while `nil` and cloning via
 /// `isKnownUniquelyReferenced` only when mutating a shared box.
-public struct Cold<Value> {
+package struct Cold<Value> {
   @usableFromInline
   internal final class Storage {
     @usableFromInline
@@ -20,19 +20,19 @@ public struct Cold<Value> {
 
   /// Creates an unallocated (`nil`) cold box with zero heap allocation.
   @inlinable
-  public init() {
+  package init() {
     self.storage = nil
   }
 
   /// Creates an allocated cold box wrapping `value`.
   @inlinable
-  public init(_ value: Value) {
+  package init(_ value: Value) {
     self.storage = Storage(value)
   }
 
   /// Creates a cold box from an optional value (`nil` allocates nothing).
   @inlinable
-  public init(optional value: Value?) {
+  package init(optional value: Value?) {
     if let value {
       self.storage = Storage(value)
     } else {
@@ -42,13 +42,13 @@ public struct Cold<Value> {
 
   /// Whether heap storage is currently allocated.
   @inlinable
-  public var isAllocated: Bool {
+  package var isAllocated: Bool {
     storage != nil
   }
 
   /// The boxed value, or `nil` when unallocated.
   @inlinable
-  public var value: Value? {
+  package var value: Value? {
     get { storage?.value }
     set {
       if let newValue {
@@ -65,13 +65,13 @@ public struct Cold<Value> {
 
   /// Returns whether `self` and `other` point to the identical backing box (or are both `nil`).
   @inlinable
-  public func sharesStorage(with other: Self) -> Bool {
+  package func sharesStorage(with other: Self) -> Bool {
     storage === other.storage
   }
 
   /// Reads the boxed value, or evaluates `defaultValue` without allocating when `nil`.
   @inlinable
-  public func valueOr(_ defaultValue: @autoclosure () -> Value) -> Value {
+  package func valueOr(_ defaultValue: @autoclosure () -> Value) -> Value {
     storage?.value ?? defaultValue()
   }
 
@@ -79,7 +79,7 @@ public struct Cold<Value> {
   /// when currently `nil`.
   @inlinable
   @discardableResult
-  public mutating func mutate<R>(
+  package mutating func mutate<R>(
     default defaultValue: @autoclosure () -> Value,
     _ body: (inout Value) -> R
   ) -> R {
@@ -95,7 +95,7 @@ public struct Cold<Value> {
   /// allocating otherwise.
   @inlinable
   @discardableResult
-  public mutating func mutateIfAllocated<R>(_ body: (inout Value) -> R) -> R? {
+  package mutating func mutateIfAllocated<R>(_ body: (inout Value) -> R) -> R? {
     guard storage != nil else {
       return nil
     }
@@ -110,13 +110,13 @@ public struct Cold<Value> {
 
   /// Releases backing storage, returning to the zero-allocation `nil` state.
   @inlinable
-  public mutating func clear() {
+  package mutating func clear() {
     storage = nil
   }
 
   /// Releases backing storage when `isDefault(value)` returns `true`.
   @inlinable
-  public mutating func clearIfDefault(_ isDefault: (Value) -> Bool) {
+  package mutating func clearIfDefault(_ isDefault: (Value) -> Bool) {
     if let box = storage, isDefault(box.value) {
       storage = nil
     }
@@ -127,7 +127,7 @@ extension Cold: @unchecked Sendable where Value: Sendable {}
 
 extension Cold: Equatable where Value: Equatable {
   @inlinable
-  public static func == (lhs: Self, rhs: Self) -> Bool {
+  package static func == (lhs: Self, rhs: Self) -> Bool {
     switch (lhs.storage, rhs.storage) {
     case (nil, nil):
       return true
@@ -141,7 +141,7 @@ extension Cold: Equatable where Value: Equatable {
 
 extension Cold: Hashable where Value: Hashable {
   @inlinable
-  public func hash(into hasher: inout Hasher) {
+  package func hash(into hasher: inout Hasher) {
     hasher.combine(storage?.value)
   }
 }

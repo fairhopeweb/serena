@@ -165,30 +165,6 @@ extension LoweringSession {
   }
 }
 
-extension SerenaAppHost {
-  internal func reconcilePreferenceChangesAfterCommit(from result: LoweredRootResult) {
-    let observers = result.preferenceObservers
-    let visitedKeys = result.visitedPreferenceKeys
-    if !preferenceValuesByKey.isEmpty {
-      preferenceValuesByKey = preferenceValuesByKey.filter { visitedKeys.contains($0.key) }
-    }
-    guard !observers.isEmpty else { return }
-    var callbacks: [@UIActor () -> Void] = []
-    for observer in observers {
-      if let previous = preferenceValuesByKey[observer.key],
-        previous.matches(observer.value)
-      {
-        continue
-      }
-      preferenceValuesByKey[observer.key] = observer.value
-      callbacks.append(observer.fire)
-    }
-    for callback in callbacks {
-      callback()
-    }
-  }
-}
-
 // MARK: - Preference Modifier Views
 
 package struct PreferenceModifierView<

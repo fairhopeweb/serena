@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Configuration applied when creating an embedded `WebView` native surface.
 public struct WebViewConfiguration: Sendable, Equatable, Hashable {
@@ -24,7 +24,7 @@ public struct WebViewConfiguration: Sendable, Equatable, Hashable {
 }
 
 /// Content source loaded into an embedded `WebView`.
-public enum WebViewContent: Sendable, Equatable, Hashable {
+package enum WebViewContent: Sendable, Equatable, Hashable {
   case url(String)
   case html(String, baseURL: String? = nil)
 }
@@ -67,18 +67,18 @@ public struct WebViewScriptMessage: Sendable, Equatable {
 }
 
 /// Pure-Swift RFC 3986 URL and host-allowlist validator for embedded `WebView` navigations.
-public enum WebViewHostValidator {
+package enum WebViewHostValidator {
   /// Maximum accepted UTF-8 byte length for a `WebView` URL.
-  public static let maxURLByteCount: Int = 4_096
+  package static let maxURLByteCount: Int = 4_096
 
   /// Schemes unconditionally blocked for top-level `WebView` navigations.
-  public static let forbiddenSchemes: Set<String> = [
+  package static let forbiddenSchemes: Set<String> = [
     "javascript", "vbscript", "data", "file",
   ]
 
   /// Normalizes an allowlisted host pattern (trimming whitespace and leading dots, lowercasing
   /// ASCII, and rejecting delimiters/control characters).
-  public static func normalizeHost(_ raw: String) -> String? {
+  package static func normalizeHost(_ raw: String) -> String? {
     var trimmed = raw.trimmingASCIIWhitespace()
     while trimmed.hasPrefix(".") {
       trimmed.removeFirst()
@@ -91,7 +91,7 @@ public enum WebViewHostValidator {
   /// scheme restrictions (`https`, `http`, or exact `about:blank`), absence of userinfo (`@`),
   /// and `allowedHosts` exact/subdomain matching.
   @discardableResult
-  public static func validateURL(
+  package static func validateURL(
     _ raw: String,
     allowedHosts: [String] = []
   ) throws(NativeSurfaceError) -> String {
@@ -132,7 +132,7 @@ public enum WebViewHostValidator {
   /// Validates an optional `baseURL` for `WebViewContent.html(_:baseURL:)`, requiring `http` or
   /// `https` and enforcing `allowedHosts` when configured.
   @discardableResult
-  public static func validateBaseURL(
+  package static func validateBaseURL(
     _ raw: String?,
     allowedHosts: [String] = []
   ) throws(NativeSurfaceError) -> String? {
@@ -145,7 +145,7 @@ public enum WebViewHostValidator {
   }
 
   /// Extracts the normalized lowercase host from a valid `http`/`https` URL, or `nil`.
-  public static func extractHost(from raw: String) -> String? {
+  package static func extractHost(from raw: String) -> String? {
     guard (try? validateURL(raw, allowedHosts: [])) != nil,
       let scheme = OpenURLValidator.extractScheme(from: raw),
       scheme == "http" || scheme == "https"
@@ -157,7 +157,7 @@ public enum WebViewHostValidator {
 
   /// Checks whether `host` matches any entry in `allowedHosts` (exact case-insensitive match or
   /// strict `.allowed` subdomain boundary). Malformed hosts always return `false`.
-  public static func isHostAllowed(_ host: String, allowedHosts: [String]) -> Bool {
+  package static func isHostAllowed(_ host: String, allowedHosts: [String]) -> Bool {
     let candidate = host.lowercasedASCII()
     guard isValidHostname(candidate) else { return false }
     guard !allowedHosts.isEmpty else { return true }
@@ -275,7 +275,7 @@ public enum WebViewHostValidator {
 
 /// Platform-neutral driver protocol extending `NativeSurfaceDriver` with embedded web content
 /// navigation, JavaScript evaluation, and script message bridging.
-public protocol WebViewDriver: NativeSurfaceDriver {
+package protocol WebViewDriver: NativeSurfaceDriver {
   func createWebView(
     parentWindow: NativeSurfaceHandle?,
     configuration: WebViewConfiguration,
@@ -296,7 +296,7 @@ public protocol WebViewDriver: NativeSurfaceDriver {
 }
 
 extension WebViewDriver {
-  public func createSurface(
+  package func createSurface(
     parentWindow: NativeSurfaceHandle?
   ) throws(NativeSurfaceError) -> EmbeddedSurfaceHandle {
     try createWebView(

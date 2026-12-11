@@ -73,7 +73,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($rawBinDir)) { throw "Failed to resolve swift build --show-bin-path" }
           $binDir = $rawBinDir.Trim()
           $cli = Join-Path $binDir "serena-cli.exe"
-          $studio = Join-Path $binDir "serena-studio.exe"
+          swift build --package-path Examples --jobs 2 --product serena-studio
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $examplesDir = (swift build --package-path Examples --show-bin-path | Select-Object -Last 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($examplesDir)) { throw "Missing example build path" }
+          $studio = Join-Path $examplesDir.Trim() "serena-studio.exe"
           $bench = Join-Path $binDir "serena-bench.exe"
 
           Write-Host "==> serena-cli --version"

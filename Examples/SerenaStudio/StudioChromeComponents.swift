@@ -99,7 +99,7 @@ struct StudioToastStack: View {
           .padding(.bottom, 40)
           .padding(.trailing, 16)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
       .frame(width: .percent(1.0), height: .percent(1.0))
     }

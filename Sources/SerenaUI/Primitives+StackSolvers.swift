@@ -15,14 +15,6 @@ internal enum StackCustomSolvers {
     let lastBaseline: Float?
   }
 
-  private struct GuidedItem {
-    let id: LayoutNodeID
-    let size: SIMD2<Float>
-    let crossRel: Float
-    let firstBaseline: Float?
-    let lastBaseline: Float?
-  }
-
   internal static func makeZStackSolver(
     alignment: Alignment,
     childGuides: [AlignmentGuideSpec?],
@@ -184,33 +176,54 @@ internal enum StackCustomSolvers {
     }
   }
 
-  internal static func makeGuidedHStackSolver(
-    alignment: VerticalAlignment,
-    spacing: Float,
-    childGuides: [AlignmentGuideSpec?],
-    isRoot: Bool,
-    hasDefiniteH: Bool
-  ) -> CustomLayoutBox {
-    CustomLayoutBox(cacheKey: 0) { _, availW, availH, driver in
-      solveGuidedStack(
-        isHorizontal: true, hAlign: .center, vAlign: alignment, spacing: spacing,
-        childGuides: childGuides, isRoot: isRoot, hasDefiniteH: hasDefiniteH,
-        availW: availW, availH: availH, driver: &driver
-      )
+}
+
+extension StackCustomSolvers {
+  private struct GuidedItem {
+    let id: LayoutNodeID
+    let size: SIMD2<Float>
+    let alignment: AlignItems
+    let crossRel: Float
+    let stretches: Bool
+    let firstBaseline: Float?
+  }
+
+  /// Children overriding the stack's alignment share a guide only with their own group.
+  private struct CrossBounds {
+    var lower = Float.greatestFiniteMagnitude
+    var upper = -Float.greatestFiniteMagnitude
+
+    mutating func include(_ origin: Float, size: Float) {
+      lower = min(lower, origin)
+      upper = max(upper, origin + size)
+    }
+
+    func position(of item: GuidedItem, in extent: Float) -> Float {
+      let free = extent - (upper - lower)
+      let offset: Float =
+        switch item.alignment {
+        case .start, .stretch, .firstBaseline: 0
+        case .center: free * 0.5
+        case .end, .lastBaseline: free
+        }
+      return offset + (item.crossRel - lower)
     }
   }
 
-  internal static func makeGuidedVStackSolver(
-    alignment: HorizontalAlignment,
-    spacing: Float,
+  internal static func makeGuidedStackSolver(
+    style: CompactStyle,
     childGuides: [AlignmentGuideSpec?],
-    isRoot: Bool,
-    hasDefiniteH: Bool
+    isRoot: Bool
   ) -> CustomLayoutBox {
-    CustomLayoutBox(cacheKey: 0) { _, availW, availH, driver in
+    let isHorizontal = style.direction == .row
+    let spacing = isHorizontal ? style.columnGap : style.rowGap
+    let alignment = style.alignItems
+    let placement = style.justifyContent
+    let naturalHeight = isRoot && style.height == .auto
+    return CustomLayoutBox(cacheKey: 0) { _, availW, availH, driver in
       solveGuidedStack(
-        isHorizontal: false, hAlign: alignment, vAlign: .center, spacing: spacing,
-        childGuides: childGuides, isRoot: isRoot, hasDefiniteH: hasDefiniteH,
+        isHorizontal: isHorizontal, alignment: alignment, placement: placement, spacing: spacing,
+        childGuides: childGuides, naturalHeight: naturalHeight,
         availW: availW, availH: availH, driver: &driver
       )
     }
@@ -218,12 +231,11 @@ internal enum StackCustomSolvers {
 
   private static func solveGuidedStack(
     isHorizontal: Bool,
-    hAlign: HorizontalAlignment,
-    vAlign: VerticalAlignment,
+    alignment: AlignItems,
+    placement: JustifyContent,
     spacing: Float,
     childGuides: [AlignmentGuideSpec?],
-    isRoot: Bool,
-    hasDefiniteH: Bool,
+    naturalHeight: Bool,
     availW: AvailableSpace,
     availH: AvailableSpace,
     driver: inout CustomLayoutDriver
@@ -234,8 +246,8 @@ internal enum StackCustomSolvers {
     var items: [GuidedItem] = []
     items.reserveCapacity(count)
     var sumMain: Float = 0
-    var minCross = Float.greatestFiniteMagnitude
-    var maxCross = -Float.greatestFiniteMagnitude
+    var bounds = InlineArray<6, CrossBounds>(repeating: CrossBounds())
+    var unionCross: Float = 0
 
     for i in 0..<count {
       guard let childID = driver.childID(at: i),
@@ -250,87 +262,101 @@ internal enum StackCustomSolvers {
       let dims = dimensions(for: m, guide: i < childGuides.count ? childGuides[i] : nil)
       let mainSize = isHorizontal ? dims.width : dims.height
       let crossSize = isHorizontal ? dims.height : dims.width
-      let crossRel = isHorizontal ? -dims[vAlign] : -dims[hAlign]
+      let effective = style.alignSelf ?? alignment
+      let crossRel = -crossGuide(effective, in: dims, isHorizontal: isHorizontal)
+      let group = Int(effective.rawValue)
+      bounds[group].include(crossRel, size: crossSize)
+      unionCross = max(unionCross, bounds[group].upper - bounds[group].lower)
       sumMain += mainSize
-      minCross = min(minCross, crossRel)
-      maxCross = max(maxCross, crossRel + crossSize)
+      let stretches =
+        effective == .stretch && (isHorizontal ? style.height : style.width) == .auto
+        && (style.aspectRatio == nil || mainSize == 0)
       items.append(
         GuidedItem(
-          id: childID, size: SIMD2(dims.width, dims.height), crossRel: crossRel,
-          firstBaseline: dims.firstBaseline, lastBaseline: dims.lastBaseline
+          id: childID, size: SIMD2(dims.width, dims.height), alignment: effective,
+          crossRel: crossRel, stretches: stretches, firstBaseline: dims.firstBaseline
         )
       )
     }
 
     guard !items.isEmpty else { return .zero }
-    let unionMain = sumMain + spacing * Float(max(0, items.count - 1))
-    let unionCross = max(0, maxCross - minCross)
+    let unionMain = sumMain + spacing * Float(items.count - 1)
     let naturalW = isHorizontal ? unionMain : unionCross
     let naturalH = isHorizontal ? unionCross : unionMain
-
+    let boxW = availW.definiteValue ?? naturalW
+    let boxH = naturalHeight ? naturalH : (availH.definiteValue ?? naturalH)
+    let (start, gap) = mainSpacing(
+      placement, free: (isHorizontal ? boxW : boxH) - unionMain, gap: spacing, count: items.count
+    )
     if driver.isPerformingLayout {
-      let boxW = availW.definiteValue ?? naturalW
-      let boxH = (isRoot && !hasDefiniteH) ? naturalH : (availH.definiteValue ?? naturalH)
       placeGuidedStackItems(
-        items: items, isHorizontal: isHorizontal, hAlign: hAlign, vAlign: vAlign,
-        spacing: spacing, minCross: minCross, unionCross: unionCross,
+        items: items, isHorizontal: isHorizontal, bounds: bounds, start: start, gap: gap,
         boxW: boxW, boxH: boxH, driver: &driver
       )
     }
     let firstB: Float? =
       isHorizontal
       ? items.first(where: { $0.firstBaseline != nil }).map {
-        ($0.crossRel - minCross) + ($0.firstBaseline ?? 0)
+        bounds[Int($0.alignment.rawValue)].position(of: $0, in: boxH) + ($0.firstBaseline ?? 0)
       }
-      : items.first?.firstBaseline
+      : items.first?.firstBaseline.map { start + $0 }
     return LeafMeasurement(
       size: SIMD2(naturalW, naturalH), firstBaseline: firstB, lastBaseline: firstB)
+  }
+
+  private static func crossGuide(
+    _ alignment: AlignItems, in dims: ViewDimensions, isHorizontal: Bool
+  ) -> Float {
+    switch alignment {
+    case .start: isHorizontal ? dims[.top] : dims[.leading]
+    case .center: isHorizontal ? dims[VerticalAlignment.center] : dims[HorizontalAlignment.center]
+    case .end: isHorizontal ? dims[.bottom] : dims[.trailing]
+    case .firstBaseline: isHorizontal ? dims[.firstTextBaseline] : 0
+    case .lastBaseline: isHorizontal ? dims[.lastTextBaseline] : dims.width
+    case .stretch: 0
+    }
+  }
+
+  private static func mainSpacing(
+    _ placement: JustifyContent, free: Float, gap: Float, count: Int
+  ) -> (Float, Float) {
+    switch placement {
+    case .start: return (0, gap)
+    case .center: return (free * 0.5, gap)
+    case .end: return (free, gap)
+    case .spaceBetween:
+      return (0, count > 1 ? gap + max(0, free) / Float(count - 1) : gap)
+    case .spaceAround, .spaceEvenly:
+      guard free > 0 else { return (free * 0.5, gap) }
+      let extra = free / Float(placement == .spaceAround ? count : count + 1)
+      return (placement == .spaceAround ? extra * 0.5 : extra, gap + extra)
+    }
   }
 
   private static func placeGuidedStackItems(
     items: [GuidedItem],
     isHorizontal: Bool,
-    hAlign: HorizontalAlignment,
-    vAlign: VerticalAlignment,
-    spacing: Float,
-    minCross: Float,
-    unionCross: Float,
+    bounds: borrowing InlineArray<6, CrossBounds>,
+    start: Float,
+    gap: Float,
     boxW: Float,
     boxH: Float,
     driver: inout CustomLayoutDriver
   ) {
     let isRTL = driver.layoutDirection.isRTL
     let crossBox = isHorizontal ? boxH : boxW
-    let crossOffset: Float =
-      if isHorizontal {
-        switch vAlign {
-        case .top, .firstTextBaseline: 0
-        case .center: (crossBox - unionCross) * 0.5
-        case .bottom, .lastTextBaseline: crossBox - unionCross
-        }
-      } else {
-        switch hAlign {
-        case .leading: 0
-        case .center: (crossBox - unionCross) * 0.5
-        case .trailing: crossBox - unionCross
-        }
-      }
-    var cursor: Float = 0
+    var cursor = start
     for item in items {
-      let crossLogical = crossOffset + (item.crossRel - minCross)
-      if isHorizontal {
-        let physX = isRTL ? (boxW - cursor - item.size.x) : cursor
-        driver.placeChild(
-          item.id, x: physX, y: crossLogical, width: item.size.x, height: item.size.y
-        )
-        cursor += item.size.x + spacing
-      } else {
-        let physX = isRTL ? (boxW - crossLogical - item.size.x) : crossLogical
-        driver.placeChild(
-          item.id, x: physX, y: cursor, width: item.size.x, height: item.size.y
-        )
-        cursor += item.size.y + spacing
-      }
+      let group = bounds[Int(item.alignment.rawValue)]
+      let crossLogical = group.position(of: item, in: crossBox)
+      let width = !isHorizontal && item.stretches ? boxW : item.size.x
+      let height = isHorizontal && item.stretches ? boxH : item.size.y
+      let logicalX = isHorizontal ? cursor : crossLogical
+      let physX = isRTL ? boxW - logicalX - width : logicalX
+      driver.placeChild(
+        item.id, x: physX, y: isHorizontal ? crossLogical : cursor, width: width, height: height
+      )
+      cursor += (isHorizontal ? width : height) + gap
     }
   }
 

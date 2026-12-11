@@ -3,6 +3,18 @@ import SerenaPerf
 import Testing
 
 extension SerenaPerfTests {
+  @Test("Text reports distinguish unmeasured counters from measured zeros")
+  func unavailableCounters() {
+    let delta = AllocationDelta(
+      blocksDelta: 0, bytesDelta: 0, residentDelta: 0,
+      hasBlockCounter: false, hasByteCounter: true
+    )
+    #expect(
+      delta.counterSummary == "blocksDelta=n/a, bytesDelta=0, "
+        + "cumulativeAllocations=n/a, cumulativeAllocatedBytes=n/a"
+    )
+  }
+
   @Test("AllocationDelta.isZeroAllocation enforces cumulative and net counters")
   func isZeroAllocationMatrix() {
     let transientCaught = AllocationDelta(

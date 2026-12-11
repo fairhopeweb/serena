@@ -10,15 +10,15 @@ struct PrimitivesShapesCard: View {
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(theme.palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
         Spacer()
         Text("5 Analytic SDFs")
           .font(theme.typography.caption)
           .foregroundStyle(theme.palette.foregroundMuted)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       PrimitivesShapesRow(theme: theme)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
     }
     .padding(10)
     .background(theme.palette.surface)
@@ -33,7 +33,7 @@ private struct PrimitivesShapesRow: View {
 
   var body: some View {
     let rim = theme.palette.borderStrong
-    HStack(alignment: .center, spacing: 6, justify: .spaceBetween) {
+    HStack(minimumSpacing: 6) {
       VStack(alignment: .center, spacing: 3) {
         Rectangle()
           .fill(theme.palette.accent)
@@ -91,13 +91,13 @@ struct PrimitivesCanvasCard: View {
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
         Spacer()
         Text("Bars • Sparkline • Peak")
           .font(theme.typography.caption)
           .foregroundStyle(palette.foregroundMuted)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Canvas { ctx, size in
         Self.drawTelemetryChart(ctx: &ctx, size: size, scale: exposureScale, palette: palette)
       }
@@ -186,14 +186,14 @@ struct PrimitivesMillionListCard: View {
           .font(theme.typography.callout)
           .fontWeight(.semiBold)
           .foregroundStyle(palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
         Spacer()
         Text("1,000,000 rows")
           .font(theme.typography.mono)
           .fontSize(11)
           .foregroundStyle(palette.accent)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       List(
         count: PrimitivesSceneModel.totalRows,
         controller: model.listController,
@@ -202,7 +202,7 @@ struct PrimitivesMillionListCard: View {
         sectionHeader: { PrimitivesStickyHeaderView(section: $0, theme: theme) },
         rowContent: { PrimitivesVariableRowView(index: $0, theme: theme) }
       )
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .frame(height: Float(PrimitivesSceneModel.listViewportHeight))
       .background(palette.surfaceSubtle)
       .border(palette.border, width: 1)
@@ -263,7 +263,7 @@ private struct PrimitivesVariableRowView: View {
     let palette = theme.palette
     let fill = index.isMultiple(of: 2) ? palette.surface : palette.surfaceSubtle
 
-    VStack(alignment: .leading, spacing: 2, justify: .center) {
+    VStack(alignment: .leading, spacing: 2, contentAlignment: .center) {
       HStack(alignment: .center, spacing: 6) {
         Text(meta.tag)
           .lineLimit(1)
@@ -292,7 +292,7 @@ private struct PrimitivesVariableRowView: View {
           .foregroundStyle(expanded ? palette.success : palette.foregroundSubtle)
           .flexShrink(0)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       if expanded {
         Text(meta.detail)
           .lineLimit(1)

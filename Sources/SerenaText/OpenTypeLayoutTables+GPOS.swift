@@ -1,13 +1,13 @@
 /// OpenType `GPOS` positioning deltas in font design units.
 @frozen
-public struct GPOSValueRecord: BitwiseCopyable, Sendable, Equatable {
-  public let xPlacement: Int16
-  public let yPlacement: Int16
-  public let xAdvance: Int16
-  public let yAdvance: Int16
+package struct GPOSValueRecord: BitwiseCopyable, Sendable, Equatable {
+  package let xPlacement: Int16
+  package let yPlacement: Int16
+  package let xAdvance: Int16
+  package let yAdvance: Int16
 
   @inlinable
-  public init(xPlacement: Int16, yPlacement: Int16, xAdvance: Int16, yAdvance: Int16) {
+  package init(xPlacement: Int16, yPlacement: Int16, xAdvance: Int16, yAdvance: Int16) {
     self.xPlacement = xPlacement
     self.yPlacement = yPlacement
     self.xAdvance = xAdvance
@@ -15,11 +15,11 @@ public struct GPOSValueRecord: BitwiseCopyable, Sendable, Equatable {
   }
 
   @inlinable
-  public var isZero: Bool {
+  package var isZero: Bool {
     xPlacement == 0 && yPlacement == 0 && xAdvance == 0 && yAdvance == 0
   }
 
-  @inlinable public static var zero: Self {
+  @inlinable package static var zero: Self {
     Self(xPlacement: 0, yPlacement: 0, xAdvance: 0, yAdvance: 0)
   }
 
@@ -67,9 +67,9 @@ public struct GPOSValueRecord: BitwiseCopyable, Sendable, Equatable {
 
 /// Anchor coordinate `(x, y)` in y-up font units (`Anchor` Formats 1, 2, and 3).
 @frozen
-public struct GPOSAnchor: BitwiseCopyable, Sendable, Equatable {
-  public let x: Int16
-  public let y: Int16
+package struct GPOSAnchor: BitwiseCopyable, Sendable, Equatable {
+  package let x: Int16
+  package let y: Int16
 
   static func parse(_ r: SFNTReader, offset: Int, end: Int) -> GPOSAnchor? {
     guard let fmt = OpenTypeBinary.u16(r, at: offset, end: end),
@@ -85,35 +85,35 @@ public struct GPOSAnchor: BitwiseCopyable, Sendable, Equatable {
 
 /// Single pair adjustment inside a `GPOS` Type 2 Format 1 `PairSet`.
 @frozen
-public struct GPOSPairValue: BitwiseCopyable, Sendable, Equatable {
-  public let secondGlyph: UInt16
-  public let value1: GPOSValueRecord
-  public let value2: GPOSValueRecord
+package struct GPOSPairValue: BitwiseCopyable, Sendable, Equatable {
+  package let secondGlyph: UInt16
+  package let value1: GPOSValueRecord
+  package let value2: GPOSValueRecord
 }
 
 /// Single `(value1, value2)` cell inside a `GPOS` Type 2 Format 2 class kerning matrix.
 @frozen
-public struct GPOSClassPair: BitwiseCopyable, Sendable, Equatable {
-  public let value1: GPOSValueRecord
-  public let value2: GPOSValueRecord
+package struct GPOSClassPair: BitwiseCopyable, Sendable, Equatable {
+  package let value1: GPOSValueRecord
+  package let value2: GPOSValueRecord
 }
 
 /// Single mark anchor record inside a `GPOS` Type 4 or Type 6 `MarkArray`.
 @frozen
-public struct GPOSMarkRecord: BitwiseCopyable, Sendable, Equatable {
-  public let markClass: UInt16
-  public let anchor: GPOSAnchor
+package struct GPOSMarkRecord: BitwiseCopyable, Sendable, Equatable {
+  package let markClass: UInt16
+  package let anchor: GPOSAnchor
 }
 
 /// Entry/exit anchors for `GPOS` Type 3 cursive attachment.
 @frozen
-public struct GPOSCursiveRecord: BitwiseCopyable, Sendable, Equatable {
-  public let entry: GPOSAnchor?
-  public let exit: GPOSAnchor?
+package struct GPOSCursiveRecord: BitwiseCopyable, Sendable, Equatable {
+  package let entry: GPOSAnchor?
+  package let exit: GPOSAnchor?
 }
 
 /// Parsed `GPOS` subtable supporting Lookup Types 1, 2, 3, 4, and 6 (Type 9 Extension unwrapped).
-public enum GPOSSubtable: Sendable {
+package enum GPOSSubtable: Sendable {
   case singleFormat1(coverage: OpenTypeCoverage, value: GPOSValueRecord)
   case singleFormat2(coverage: OpenTypeCoverage, values: [GPOSValueRecord])
   case pairFormat1(coverage: OpenTypeCoverage, hasValue2: Bool, pairSets: [[GPOSPairValue]])
@@ -144,20 +144,20 @@ public enum GPOSSubtable: Sendable {
 }
 
 /// Single parsed `GPOS` lookup table.
-public struct GPOSLookup: Sendable {
-  public let lookupType: UInt16
-  public let lookupFlag: UInt16
-  public let markFilteringSet: UInt16?
-  public let subtables: [GPOSSubtable]
+package struct GPOSLookup: Sendable {
+  package let lookupType: UInt16
+  package let lookupFlag: UInt16
+  package let markFilteringSet: UInt16?
+  package let subtables: [GPOSSubtable]
 }
 
 /// Parsed OpenType `GPOS` table (`ScriptList`, `FeatureList`, and `LookupList`).
-public struct OpenTypeGPOS: Sendable {
-  public let scripts: [OpenTypeScript]
-  public let features: [OpenTypeFeature]
-  public let lookups: [GPOSLookup]
+package struct OpenTypeGPOS: Sendable {
+  package let scripts: [OpenTypeScript]
+  package let features: [OpenTypeFeature]
+  package let lookups: [GPOSLookup]
 
-  public func activeLookups(
+  package func activeLookups(
     scriptTag: UInt32,
     featureTags: Set<UInt32>,
     includeRequired: Bool = true
@@ -172,7 +172,7 @@ public struct OpenTypeGPOS: Sendable {
     )
   }
 
-  public func hasFeature(_ featureTag: UInt32, scriptTag: UInt32) -> Bool {
+  package func hasFeature(_ featureTag: UInt32, scriptTag: UInt32) -> Bool {
     !activeLookups(scriptTag: scriptTag, featureTags: [featureTag]).isEmpty
   }
 

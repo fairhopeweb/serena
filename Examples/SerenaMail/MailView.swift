@@ -203,7 +203,7 @@ extension MailView {
           .font(.system(size: 10.5, weight: .semiBold))
           .foregroundStyle(theme.palette.foregroundSubtle)
           .padding(top: 6, leading: 10, bottom: 2, trailing: 10)
-          .role(.heading)
+          .accessibilityRole(.heading)
 
         ForEach(MailboxKind.allCases) { mailbox in
           mailboxRow(mailbox)
@@ -213,7 +213,7 @@ extension MailView {
       }
       .listStyle(.sidebar)
       .frame(maxHeight: 244)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .onChange(of: model.activeMailbox) { _, _ in
         if model.activeLabelFilter != nil {
           model.activeLabelFilter = nil
@@ -232,14 +232,14 @@ extension MailView {
         .id("mail-labels-disclosure")
       }
       .padding(horizontal: 10, vertical: 6)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
 
       Spacer()
       Divider()
       sidebarFooter()
     }
     .frame(minHeight: 0)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
     .flexShrink(1)
     .id("mail-sidebar-pane")
@@ -277,7 +277,7 @@ extension MailView {
         .flexShrink(0)
     }
     .padding(horizontal: 12, vertical: 10)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("mail-account-header")
   }
 
@@ -312,7 +312,7 @@ extension MailView {
           .flexShrink(0)
       }
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -335,7 +335,7 @@ extension MailView {
       .padding(horizontal: 8, vertical: 4)
       .background(selected ? theme.palette.selection : Color.clear)
       .cornerRadius(theme.radii.sm)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .buttonStyle(.plain)
     .id("mail-label-\(label.rawValue)")
@@ -353,7 +353,7 @@ extension MailView {
       Spacer()
     }
     .padding(horizontal: 12, vertical: 8)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 }
 
@@ -373,7 +373,7 @@ extension MailView {
           description: Text("Remove a search token or clear your query to view all mail.")
         )
         .flexGrow(1)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       } else {
         List(selection: $model.selectedMessageIDs) {
           ForEach(items) { message in
@@ -396,7 +396,7 @@ extension MailView {
               }
               .tag(message.id)
               .listRowSeparatorInsets(leading: 24, trailing: 0)
-              .listRowInsets(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 12))
+              .listRowInsets(.init(top: 8, leading: 10, bottom: 8, trailing: 12))
               .id("mail-row-\(message.id)")
           }
         }
@@ -405,12 +405,12 @@ extension MailView {
         .frame(minHeight: 0)
         .flexGrow(1)
         .flexShrink(1)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("mail-message-list")
       }
     }
     .frame(minHeight: 0)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
     .flexShrink(1)
     .id("mail-list-pane")
@@ -429,7 +429,7 @@ extension MailView {
     }
     .padding(horizontal: 12, vertical: 7)
     .background(theme.palette.surfaceSubtle.scaledOpacity(by: 0.6))
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -453,14 +453,14 @@ extension MailView {
           .foregroundStyle(theme.palette.foreground)
           .lineLimit(1)
           .truncationMode(.tail)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
 
         Text(message.preview)
           .font(.system(size: 11.5, weight: .regular))
           .foregroundStyle(theme.palette.foregroundMuted)
           .lineLimit(2)
           .truncationMode(.tail)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
 
         if !message.labels.isEmpty {
           messageRowLabels(message.labels)
@@ -469,7 +469,7 @@ extension MailView {
       .flexGrow(1)
       .flexShrink(1)
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -509,7 +509,7 @@ extension MailView {
         .layoutPriority(1)
         .fixedSize(horizontal: true, vertical: false)
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor

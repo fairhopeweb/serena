@@ -87,7 +87,7 @@ struct Phase43InspectorRegressionTests {
       }
     #endif
 
-    // 3. Byte cap enforced strictly in BoundedFileReader / readBoundedRegularFile.
+    // 3. Byte cap enforced strictly when reading a regular baseline file.
     let smallFile = "\(base)/small.bin"
     try Data(repeating: 0x41, count: 64).write(to: URL(fileURLWithPath: smallFile))
     #expect(throws: JSONRPCError.self) {

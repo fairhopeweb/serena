@@ -1,15 +1,15 @@
-public import Logging
+package import Logging
 private import SerenaCore
 private import SerenaInspector
-public import ServiceLifecycle
+package import ServiceLifecycle
 
 /// Pure-Swift JSON-RPC 2.0 Model Context Protocol (MCP) stdio bridge conforming to
 /// `ServiceLifecycle.Service`, supporting native multimodal PNG image responses, all 23 annotated
 /// tools, `resources/*`, `prompts/*`, workspace auto-discovery, and backoff reconnects.
-public struct MCPServerBridge: Service, Sendable {
-  public static let protocolVersion: String = "2025-03-26"
-  public static let serverName: String = "serena-mcp"
-  public static let serverVersion: String = "0.2.0"
+package struct MCPServerBridge: Service, Sendable {
+  package static let protocolVersion: String = "2025-03-26"
+  package static let serverName: String = "serena-mcp"
+  package static let serverVersion: String = "0.2.0"
 
   private enum StdioDriver: Sendable {
     case live
@@ -25,7 +25,7 @@ public struct MCPServerBridge: Service, Sendable {
   private let stdioDriver: StdioDriver
   private let configuredLogger: Logger?
 
-  public init(socketPath: String, logger: Logger? = nil) {
+  package init(socketPath: String, logger: Logger? = nil) {
     self.socketPath = socketPath
     self.workspacePath = MCPDiscovery.currentWorkspacePath()
     self.transport = ReconnectingMCPInspectorTransport(socketPath: socketPath)
@@ -33,7 +33,7 @@ public struct MCPServerBridge: Service, Sendable {
     self.configuredLogger = logger
   }
 
-  public init(options: MCPOptions, logger: Logger? = nil) {
+  package init(options: MCPOptions, logger: Logger? = nil) {
     self.socketPath = options.socketPath.isEmpty ? nil : options.socketPath
     self.workspacePath = options.workspacePath
     self.transport = ReconnectingMCPInspectorTransport(options: options)
@@ -57,7 +57,7 @@ public struct MCPServerBridge: Service, Sendable {
 
   /// Processes one newline-delimited JSON-RPC 2.0 MCP request line and returns an encoded JSON
   /// response line, or `nil` for blank lines and notifications.
-  public static func handleLine(
+  package static func handleLine(
     _ line: String,
     client: any MCPInspectorTransport,
     workspacePath: String? = nil
@@ -117,7 +117,7 @@ public struct MCPServerBridge: Service, Sendable {
 
   /// Runs the MCP stdio bridge loop until stdin EOF, graceful shutdown, or task cancellation,
   /// always closing its inspector transport before returning.
-  public func run() async throws {
+  package func run() async throws {
     if let socketPath {
       try PackageOptions.validateFilePath(socketPath, field: "inspector socket")
     }
@@ -141,7 +141,7 @@ public struct MCPServerBridge: Service, Sendable {
   }
 
   /// Runs `MCPServerBridge` inside `ServiceGroup` with `SIGINT`/`SIGTERM` graceful shutdown.
-  public static func runStdio(
+  package static func runStdio(
     socketPath: String,
     logger: Logger? = nil
   ) async throws(PackageError) {
@@ -151,7 +151,7 @@ public struct MCPServerBridge: Service, Sendable {
   }
 
   /// Runs `MCPServerBridge` configured by `MCPOptions` inside `ServiceGroup`.
-  public static func runStdio(
+  package static func runStdio(
     options: MCPOptions,
     logger: Logger? = nil
   ) async throws(PackageError) {

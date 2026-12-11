@@ -96,11 +96,7 @@ internal enum AccessKitNativeDelivery {
     let rawCtx = unsafe Unmanaged.passRetained(trampolineBox).toOpaque()
     let rawAdapter: UnsafeMutableRawPointer? = unsafe withExtendedLifetime(libraryBox) {
       #if os(Linux)
-        let newFn = unsafe unsafeBitCast(
-          procs.platformAdapterNewSymbol,
-          to: AccessKitNativeProcs.UnixAdapterNewFn.self
-        )
-        return unsafe newFn(
+        return unsafe procs.platformAdapterNew(
           Self.initialTreeTrampoline,
           rawCtx,
           Self.actionHandlerTrampoline,
@@ -112,11 +108,7 @@ internal enum AccessKitNativeDelivery {
         guard let rawWindow = unsafe UnsafeMutableRawPointer(bitPattern: windowHandle) else {
           return nil
         }
-        let newFn = unsafe unsafeBitCast(
-          procs.platformAdapterNewSymbol,
-          to: AccessKitNativeProcs.WindowAdapterNewFn.self
-        )
-        return unsafe newFn(
+        return unsafe procs.platformAdapterNew(
           rawWindow,
           Self.initialTreeTrampoline,
           rawCtx,
@@ -156,21 +148,17 @@ internal enum AccessKitNativeDelivery {
       return withUnsafeMutablePointer(to: &payload) { ptr in
         let rawCtx = UnsafeMutableRawPointer(ptr)
         #if os(Linux)
-          let updateFn = unsafe unsafeBitCast(
-            procs.platformAdapterUpdateSymbol,
-            to: AccessKitNativeProcs.UnixUpdateIfActiveFn.self
+          unsafe procs.platformAdapterUpdateIfActive(
+            adapter.pointer, Self.buildTreeUpdateTrampoline, rawCtx
           )
-          unsafe updateFn(adapter.pointer, Self.buildTreeUpdateTrampoline, rawCtx)
           return unsafe ptr.pointee.didBuild
         #elseif os(macOS) || os(Windows)
           guard let raise = unsafe procs.platformQueuedEventsRaise else {
             return false
           }
-          let updateFn = unsafe unsafeBitCast(
-            procs.platformAdapterUpdateSymbol,
-            to: AccessKitNativeProcs.QueuedUpdateIfActiveFn.self
+          let events = unsafe procs.platformAdapterUpdateIfActive(
+            adapter.pointer, Self.buildTreeUpdateTrampoline, rawCtx
           )
-          let events = unsafe updateFn(adapter.pointer, Self.buildTreeUpdateTrampoline, rawCtx)
           if let events = unsafe events {
             unsafe raise(events)
           }

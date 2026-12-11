@@ -68,19 +68,6 @@ private struct CapturingToolingLogHandler: LogHandler {
   }
 }
 
-private struct ComposedHostAppCommand: ParsableCommand {
-  static let configuration = CommandConfiguration(commandName: "serena-studio-demo")
-
-  @Flag(name: .customLong("live-git"))
-  var liveGit: Bool = false
-
-  @Option(name: .customLong("repo"))
-  var repoPath: String = "."
-
-  @OptionGroup
-  var launch: SerenaLaunchOptions
-}
-
 private struct TestRootCLI: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "serena",
@@ -157,11 +144,9 @@ private actor DedicatedWindowThreadRunner {
 
 @Suite("ArgumentParser OptionGroups, SerenaConfiguration & Unified ServiceGroup", .serialized)
 struct SerenaCLIAndLifecycleTests {
-  @Test("SerenaLaunchOptions composes via @OptionGroup, parses --log-level, and launches runner")
-  func launchOptionsOptionGroupAndLogLevel() async throws {
-    let parsed = try ComposedHostAppCommand.parse([
-      "--live-git",
-      "--repo", "/tmp/my-repo",
+  @Test("CLIArgs parses launch flags, --log-level, --help, and launches SerenaAppRunner")
+  func cliArgsParsingLogLevelAndRunner() async throws {
+    let args = try CLIArgs.parse([
       "--scene", "diff-review",
       "--size", "1024x768",
       "--scale", "2",
@@ -170,10 +155,6 @@ struct SerenaCLIAndLifecycleTests {
       "--settle",
       "--headless",
     ])
-    #expect(parsed.liveGit)
-    #expect(parsed.repoPath == "/tmp/my-repo")
-
-    let args = try parsed.launch.toCLIArgs()
     #expect(args.scene == "diff-review")
     #expect(args.width == 1024)
     #expect(args.height == 768)
@@ -318,7 +299,7 @@ struct SerenaCLIAndLifecycleTests {
       "--", "--scene", "diff-review", "--log-level", "trace",
     ])
     let devCmd = try #require(devParsed as? TestDevSub)
-    #expect(try devCmd.global.resolveLogLevel() == .debug)
+    #expect(devCmd.global.logLevel == .debug)
     let devOpts = try devCmd.options.toDevOptions()
     #expect(devOpts.once)
     #expect(devOpts.product == "Demo")

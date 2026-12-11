@@ -96,7 +96,7 @@ public struct AnimatedSymbolView: PrimitiveView, Sendable, Equatable, ViewLowera
   public let size: Float
   public let color: Color?
   public let time: Double
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     svg: String,
@@ -165,7 +165,7 @@ public struct AnimatedSymbolView: PrimitiveView, Sendable, Equatable, ViewLowera
   }
 
   /// Evaluates and caches the `RGBA8Framebuffer` for `timestamp` at integer pixel dimension `px`.
-  public func rasterizeFrame(
+  package func rasterizeFrame(
     at timestamp: Double? = nil,
     pixelSize: Int? = nil,
     cache: AnimatedIconTileCache = .shared

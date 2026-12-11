@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 
 #if canImport(Darwin)
   private import Darwin
@@ -10,15 +10,15 @@ public import SerenaCore
 
 /// Pure lifecycle state machine governing single-instance handoff server startup, shutdown,
 /// re-entrant self-stop from worker callbacks, and concurrent teardown waiters.
-public enum SingleInstanceServerMachine: StateMachine {
+package enum SingleInstanceServerMachine: StateMachine {
   /// Thread responsible for closing descriptors, unlinking the socket, and completing teardown.
-  public enum TeardownOwner: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  package enum TeardownOwner: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
     case caller
     case worker
   }
 
   /// Explicit server lifecycle phase.
-  public enum State: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package enum State: BitwiseCopyable, Sendable, Equatable, Hashable {
     case starting
     case running
     case stopping(TeardownOwner)
@@ -26,7 +26,7 @@ public enum SingleInstanceServerMachine: StateMachine {
   }
 
   /// Lifecycle transition input consumed by `SingleInstanceServerMachine.step`.
-  public enum Event: Sendable, Equatable, Hashable {
+  package enum Event: Sendable, Equatable, Hashable {
     case started
     case startFailed
     case stopRequested(fromWorker: Bool)
@@ -35,7 +35,7 @@ public enum SingleInstanceServerMachine: StateMachine {
   }
 
   /// Ordered side effect emitted by a lifecycle transition.
-  public enum Effect: Sendable, Equatable, Hashable {
+  package enum Effect: Sendable, Equatable, Hashable {
     case wakeWorker
     case joinAndTeardown
     case detachWorker
@@ -44,7 +44,7 @@ public enum SingleInstanceServerMachine: StateMachine {
     case broadcastStopped
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event
@@ -103,19 +103,19 @@ public enum SingleInstanceServerMachine: StateMachine {
 /// Cross-platform single-instance URI handoff server and client using POSIX Unix domain sockets
 /// on macOS/Linux and Windows named pipes (`\\.\pipe\serena-handoff-<hash>`) on Windows.
 @safe
-public enum SingleInstanceHandoff {
+package enum SingleInstanceHandoff {
   /// Upper bound on POSIX Unix domain socket paths for cross-platform `sun_path` safety.
-  public static let maxSocketPathBytes: Int = 100
+  package static let maxSocketPathBytes: Int = 100
 
   /// Maximum number of URIs accepted or forwarded per handoff connection.
-  public static let maxForwardedURLs: Int = 64
+  package static let maxForwardedURLs: Int = 64
 
   /// Maximum payload size read per connection (`64 * (4096 + 1)` bytes).
   internal static let maxPayloadBytes: Int =
     maxForwardedURLs * (OpenURLValidator.maxURLByteCount + 1)
 
   /// Deterministic 64-bit FNV-1a hash of `text` used to derive bounded socket/pipe names.
-  public static func fnv1a64(_ text: String) -> UInt64 {
+  package static func fnv1a64(_ text: String) -> UInt64 {
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for byte in text.utf8 {
       hash ^= UInt64(byte)
@@ -139,7 +139,7 @@ public enum SingleInstanceHandoff {
   /// Computes a deterministic bounded IPC path (`<= 100` UTF-8 bytes on POSIX, named pipe on
   /// Windows) for `identifier` inside `directory` (or the OS runtime/temp directory, falling back
   /// to a per-UID `0o700` directory under `/tmp`).
-  public static func socketPath(
+  package static func socketPath(
     forIdentifier identifier: String,
     directory: String? = nil
   ) -> String {
@@ -164,7 +164,7 @@ public enum SingleInstanceHandoff {
   /// Attempts to connect to an already-running primary instance and forward `urls` with a bounded
   /// cumulative timeout, returning `true` only when the primary acknowledges receipt (`OK\n`).
   @discardableResult
-  public static func tryForwardURLs(
+  package static func tryForwardURLs(
     _ urls: [String],
     identifier: String,
     directory: String? = nil,
@@ -192,7 +192,7 @@ public enum SingleInstanceHandoff {
   /// Recovers stale POSIX sockets only after confirming `lstat` reports an owner-matched
   /// `S_IFSOCK` (never following symlinks) and non-blocking `connect()` returns `ECONNREFUSED`;
   /// never steals an actively listening server.
-  public static func startServer(
+  package static func startServer(
     identifier: String,
     directory: String? = nil,
     allowedSchemes: [String] = [],
@@ -343,8 +343,8 @@ public enum SingleInstanceHandoff {
 /// Active single-instance URI handoff server handle supporting idempotent `stop()` and automatic
 /// teardown on `deinit` with zero leaked descriptors or lingering socket files.
 @safe
-public final class SingleInstanceHandoffServer: Sendable {
-  public let socketPath: String
+package final class SingleInstanceHandoffServer: Sendable {
+  package let socketPath: String
 
   #if canImport(Darwin) || os(Linux)
     private let posixCore: SingleInstancePOSIXCore
@@ -354,10 +354,10 @@ public final class SingleInstanceHandoffServer: Sendable {
       self.posixCore = posixCore
     }
 
-    public var isRunning: Bool { posixCore.isRunning }
+    package var isRunning: Bool { posixCore.isRunning }
     internal var hasOpenDescriptors: Bool { posixCore.hasOpenDescriptors }
 
-    public func stop() { posixCore.stop() }
+    package func stop() { posixCore.stop() }
   #elseif os(Windows)
     private let windowsCore: SingleInstanceWindowsCore
 
@@ -366,14 +366,14 @@ public final class SingleInstanceHandoffServer: Sendable {
       self.windowsCore = windowsCore
     }
 
-    public var isRunning: Bool { windowsCore.isRunning }
+    package var isRunning: Bool { windowsCore.isRunning }
     internal var hasOpenDescriptors: Bool { windowsCore.hasOpenDescriptors }
 
-    public func stop() { windowsCore.stop() }
+    package func stop() { windowsCore.stop() }
   #else
-    public var isRunning: Bool { false }
+    package var isRunning: Bool { false }
     internal var hasOpenDescriptors: Bool { false }
-    public func stop() {}
+    package func stop() {}
   #endif
 
   deinit {

@@ -43,7 +43,7 @@ extension PackageArtifacts {
 
   /// Sanitizes an application or product name into a valid Debian Policy §5.6.1 package name
   /// (`[a-z0-9+.-]`, minimum 2 characters, starting with alphanumeric).
-  public static func sanitizeDebianPackageName(_ raw: String) -> String {
+  package static func sanitizeDebianPackageName(_ raw: String) -> String {
     var out = ""
     for byte in raw.utf8 {
       let lower: UInt8 = (byte >= 0x41 && byte <= 0x5A) ? (byte + 32) : byte
@@ -67,7 +67,7 @@ extension PackageArtifacts {
 
   /// Sanitizes a version string per Debian Policy §5.6.12 (`[A-Za-z0-9.+~:-]` beginning with an
   /// ASCII digit, prefixing `"0~"` when the leading character is non-numeric).
-  public static func sanitizeDebianVersion(_ raw: String) -> String {
+  package static func sanitizeDebianVersion(_ raw: String) -> String {
     let cleaned = Self.stripDesktopControls(raw).trimmingASCIIWhitespace()
     var out = ""
     var previousWasDot = false
@@ -102,7 +102,7 @@ extension PackageArtifacts {
   }
 
   /// Sanitizes an RPM `Name:` header to `[A-Za-z0-9._+-]` without whitespace or shell metachars.
-  public static func sanitizeRPMName(_ raw: String) -> String {
+  package static func sanitizeRPMName(_ raw: String) -> String {
     let cleaned = Self.stripDesktopControls(raw).trimmingASCIIWhitespace()
     var out = ""
     for byte in cleaned.utf8 {
@@ -124,7 +124,7 @@ extension PackageArtifacts {
   }
 
   /// Sanitizes a version string for RPM `Version:` headers (disallowing `-` and control chars).
-  public static func sanitizeRPMVersion(_ raw: String) -> String {
+  package static func sanitizeRPMVersion(_ raw: String) -> String {
     var out = ""
     for byte in raw.utf8 {
       let isAlphaNum =
@@ -143,7 +143,7 @@ extension PackageArtifacts {
   }
 
   /// Renders a valid freedesktop AppStream 1.0 `.metainfo.xml` component descriptor.
-  public static func renderAppStreamMetainfo(
+  package static func renderAppStreamMetainfo(
     bundleIdentifier: String,
     displayName: String,
     executableName: String,
@@ -188,7 +188,7 @@ extension PackageArtifacts {
 
   /// Renders a Debian RFC 822 `control` metadata file with strict Policy §5.6.12 version and
   /// RFC 822 multiline description sanitization.
-  public static func renderDebianControl(
+  package static func renderDebianControl(
     packageName: String,
     version: String,
     architecture: String,
@@ -239,7 +239,7 @@ extension PackageArtifacts {
   /// Renders a complete RPM `.spec` file staging binary, `.desktop`, `.metainfo.xml`, full
   /// `hicolor` icon pyramid, resource bundles, and bundled Swift runtime libraries with strict
   /// shell and `%files` quoting.
-  public static func renderRPMSpec(
+  package static func renderRPMSpec(
     productName: String,
     displayName: String,
     bundleIdentifier: String,
@@ -385,7 +385,7 @@ extension PackageArtifacts {
   /// Renders a deterministic Flatpak JSON manifest declaring Wayland/X11/DRI GPU/D-Bus
   /// permissions and POSIX-quoted install commands for binary, desktop entry, metainfo, icons,
   /// resource bundles, and bundled runtime libraries.
-  public static func renderFlatpakManifest(
+  package static func renderFlatpakManifest(
     bundleIdentifier: String,
     productName: String,
     runtime: String = "org.freedesktop.Platform",

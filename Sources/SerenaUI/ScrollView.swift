@@ -1,6 +1,6 @@
 private import Observation
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 internal import SerenaLayout
 internal import SerenaMotion
 public import SerenaRuntime
@@ -162,7 +162,7 @@ extension EnvironmentValues {
 public struct ScrollView<Content: View>: PrimitiveView, ViewLowerable {
   public let axes: Axis.Set
   public let showsIndicators: Bool
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   public let content: Content
 
   public init(

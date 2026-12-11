@@ -1,5 +1,5 @@
-public import SerenaCore
-public import SerenaLayout
+package import SerenaCore
+package import SerenaLayout
 
 /// 4-byte aligned 4-float tuple avoiding 16-byte SIMD alignment padding in `NodeVisual`.
 internal struct PackedFloat4: BitwiseCopyable, Sendable, Equatable {
@@ -36,43 +36,157 @@ internal struct VisualFlags: OptionSet, BitwiseCopyable, Sendable, Equatable {
   internal static let defaultFlags: VisualFlags = [.allowsHitTesting]
 }
 
-/// Cold ("rare") visual fields stored behind `Cold<NodeVisualCold>` so standard nodes pay 8 bytes
-/// inline and zero heap allocation when only hot fields are configured.
-internal struct NodeVisualCold: Sendable, Equatable {
-  internal static let defaultScale = SIMD2<Float>(1.0, 1.0)
-  internal static let defaultAnchor = SIMD2<Float>(0.5, 0.5)
-  internal static let defaultFocusRingOutset: Float = 2.0
+package struct VisualContent: Sendable, Equatable {
+  internal var gradient: NodeGradient?
+  internal var image: NodeImage?
+  internal var canvasPrimitives: [CanvasPrimitive]
+  internal var selectionHighlightRects: [LayoutRect]
+  internal var selectionHighlightColor: Color
 
-  internal var gradient: NodeGradient? = nil
-  internal var image: NodeImage? = nil
-  internal var shadowColor: Color = .clear
-  internal var shadowSigma: Float = 0
-  internal var shadowOffset: SIMD2<Float> = .zero
-  internal var backdropBlurSigma: Float = 0
-  internal var layerBlurSigma: Float = 0
-  internal var clipFade: SIMD4<Float> = .zero
-  internal var liveBackground: Live<Color>? = nil
-  internal var liveOpacity: Live<Float>? = nil
-  internal var liveOffset: Live<SIMD2<Float>>? = nil
-  internal var liveScale: Live<SIMD2<Float>>? = nil
-  internal var liveRotation: Live<Float>? = nil
-  internal var liveCornerRadii: Live<SIMD4<Float>>? = nil
-  internal var liveBlur: Live<Float>? = nil
+  package init(
+    gradient: NodeGradient? = nil,
+    image: NodeImage? = nil,
+    canvasPrimitives: [CanvasPrimitive] = [],
+    selectionHighlightRects: [LayoutRect] = [],
+    selectionHighlightColor: Color = .clear
+  ) {
+    self.gradient = gradient
+    self.image = image
+    self.canvasPrimitives = canvasPrimitives
+    self.selectionHighlightRects = selectionHighlightRects
+    self.selectionHighlightColor = selectionHighlightColor
+  }
+}
+
+package struct VisualShadowStyle: BitwiseCopyable, Sendable, Equatable {
+  internal var color: Color
+  internal var sigma: Float
+  internal var offset: SIMD2<Float>
+
+  package init(color: Color = .clear, sigma: Float = 0, offset: SIMD2<Float> = .zero) {
+    self.color = color
+    self.sigma = NodeVisual.sanitizeNonNegative(sigma)
+    self.offset = NodeVisual.sanitizeFinite2(offset, fallback: 0)
+  }
+}
+
+package struct VisualLayerStyle: Sendable, Equatable {
+  internal var backdropBlurSigma: Float
+  internal var blurSigma: Float
+  internal var clipFade: SIMD4<Float>
+  internal var zIndex: Float
+  internal var stickyPin: StickyPinSpec?
+  internal var clipShapePrimitives: [CanvasPrimitive]
+
+  package init(
+    backdropBlurSigma: Float = 0,
+    blurSigma: Float = 0,
+    clipFade: SIMD4<Float> = .zero,
+    zIndex: Float = 0,
+    stickyPin: StickyPinSpec? = nil,
+    clipShapePrimitives: [CanvasPrimitive] = []
+  ) {
+    self.backdropBlurSigma = NodeVisual.sanitizeNonNegative(backdropBlurSigma)
+    self.blurSigma = NodeVisual.sanitizeNonNegative(blurSigma)
+    self.clipFade = NodeVisual.sanitizeNonNegative4(clipFade)
+    self.zIndex = NodeVisual.sanitizeFinite(zIndex)
+    self.stickyPin = stickyPin
+    self.clipShapePrimitives = clipShapePrimitives
+  }
+}
+
+package struct VisualTransformStyle: BitwiseCopyable, Sendable, Equatable {
+  internal static let defaultScale = SIMD2<Float>(1, 1)
+  internal static let defaultAnchor = SIMD2<Float>(0.5, 0.5)
+
+  internal var offset: SIMD2<Float>
+  internal var scale: SIMD2<Float>
+  internal var scaleAnchor: SIMD2<Float>
+  internal var rotationRadians: Float
+  internal var rotationAnchor: SIMD2<Float>
+
+  package init(
+    offset: SIMD2<Float> = .zero,
+    scale: SIMD2<Float> = SIMD2(1, 1),
+    scaleAnchor: SIMD2<Float> = SIMD2(0.5, 0.5),
+    rotationRadians: Float = 0,
+    rotationAnchor: SIMD2<Float> = SIMD2(0.5, 0.5)
+  ) {
+    self.offset = NodeVisual.sanitizeFinite2(offset, fallback: 0)
+    self.scale = NodeVisual.sanitizeFinite2(scale, fallback: 1)
+    self.scaleAnchor = NodeVisual.sanitizeFinite2(scaleAnchor, fallback: 0.5)
+    self.rotationRadians = NodeVisual.sanitizeFinite(rotationRadians)
+    self.rotationAnchor = NodeVisual.sanitizeFinite2(rotationAnchor, fallback: 0.5)
+  }
+}
+
+package struct VisualFocusRingStyle: BitwiseCopyable, Sendable, Equatable {
+  internal static let defaultOutset: Float = 2
+
+  internal var color: Color
+  internal var width: Float
+  internal var outset: Float
+
+  package init(color: Color = .clear, width: Float = 0, outset: Float = 2) {
+    self.color = color
+    self.width = NodeVisual.sanitizeNonNegative(width)
+    self.outset = NodeVisual.sanitizeNonNegative(outset)
+  }
+}
+
+package struct LiveVisualBindings: Sendable, Equatable {
+  internal var background: Live<Color>?
+  internal var opacity: Live<Float>?
+  internal var offset: Live<SIMD2<Float>>?
+  internal var scale: Live<SIMD2<Float>>?
+  internal var rotation: Live<Float>?
+  internal var cornerRadii: Live<SIMD4<Float>>?
+  internal var blur: Live<Float>?
+
+  package init(
+    background: Live<Color>? = nil,
+    opacity: Live<Float>? = nil,
+    offset: Live<SIMD2<Float>>? = nil,
+    scale: Live<SIMD2<Float>>? = nil,
+    rotation: Live<Float>? = nil,
+    cornerRadii: Live<SIMD4<Float>>? = nil,
+    blur: Live<Float>? = nil
+  ) {
+    self.background = background
+    self.opacity = opacity
+    self.offset = offset
+    self.scale = scale
+    self.rotation = rotation
+    self.cornerRadii = cornerRadii
+    self.blur = blur
+  }
+
+  internal var hasAnyNonBackground: Bool {
+    offset != nil || opacity != nil || scale != nil || rotation != nil
+      || cornerRadii != nil || blur != nil
+  }
+
+  package static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.background === rhs.background
+      && lhs.opacity === rhs.opacity
+      && lhs.offset === rhs.offset
+      && lhs.scale === rhs.scale
+      && lhs.rotation === rhs.rotation
+      && lhs.cornerRadii === rhs.cornerRadii
+      && lhs.blur === rhs.blur
+  }
+}
+
+/// Cold visual fields stored behind a single `Cold<NodeVisualCold>` box (`8` bytes inline on
+/// `NodeVisual`) so standard nodes incur zero heap allocation when only hot fields are used.
+internal struct NodeVisualCold: Sendable, Equatable {
+  internal var content = VisualContent()
+  internal var shadow = VisualShadowStyle()
+  internal var layer = VisualLayerStyle()
+  internal var live = LiveVisualBindings()
   internal var effectSpec: NodeEffectSpec? = nil
-  internal var canvasPrimitives: [CanvasPrimitive] = []
-  internal var zIndex: Float = 0.0
-  internal var stickyPin: StickyPinSpec? = nil
-  internal var offset: SIMD2<Float> = .zero
-  internal var scale: SIMD2<Float> = defaultScale
-  internal var scaleAnchor: SIMD2<Float> = defaultAnchor
-  internal var rotationRadians: Float = 0.0
-  internal var rotationAnchor: SIMD2<Float> = defaultAnchor
-  internal var clipShapePrimitives: [CanvasPrimitive] = []
-  internal var selectionHighlightRects: [LayoutRect] = []
-  internal var selectionHighlightColor: Color = .clear
-  internal var focusRingColor: Color = .clear
-  internal var focusRingWidth: Float = 0
-  internal var focusRingOutset: Float = defaultFocusRingOutset
+  internal var transform = VisualTransformStyle()
+  internal var focusRing = VisualFocusRingStyle()
 
   internal static let `default` = NodeVisualCold()
 
@@ -95,39 +209,6 @@ internal struct NodeVisualCold: Sendable, Equatable {
       return l == r
     }
   }
-
-  internal static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.gradient == rhs.gradient
-      && lhs.image == rhs.image
-      && lhs.shadowColor == rhs.shadowColor
-      && lhs.shadowSigma == rhs.shadowSigma
-      && lhs.shadowOffset == rhs.shadowOffset
-      && lhs.backdropBlurSigma == rhs.backdropBlurSigma
-      && lhs.layerBlurSigma == rhs.layerBlurSigma
-      && lhs.clipFade == rhs.clipFade
-      && lhs.liveBackground === rhs.liveBackground
-      && lhs.liveOpacity === rhs.liveOpacity
-      && lhs.liveOffset === rhs.liveOffset
-      && lhs.liveScale === rhs.liveScale
-      && lhs.liveRotation === rhs.liveRotation
-      && lhs.liveCornerRadii === rhs.liveCornerRadii
-      && lhs.liveBlur === rhs.liveBlur
-      && lhs.effectSpec == rhs.effectSpec
-      && lhs.canvasPrimitives == rhs.canvasPrimitives
-      && lhs.zIndex == rhs.zIndex
-      && lhs.stickyPin == rhs.stickyPin
-      && lhs.offset == rhs.offset
-      && lhs.scale == rhs.scale
-      && lhs.scaleAnchor == rhs.scaleAnchor
-      && lhs.rotationRadians == rhs.rotationRadians
-      && lhs.rotationAnchor == rhs.rotationAnchor
-      && lhs.clipShapePrimitives == rhs.clipShapePrimitives
-      && lhs.selectionHighlightRects == rhs.selectionHighlightRects
-      && lhs.selectionHighlightColor == rhs.selectionHighlightColor
-      && lhs.focusRingColor == rhs.focusRingColor
-      && lhs.focusRingWidth == rhs.focusRingWidth
-      && lhs.focusRingOutset == rhs.focusRingOutset
-  }
 }
 
 extension NodeVisual {
@@ -137,38 +218,53 @@ extension NodeVisual {
 
   internal var hasLiveOrEffectBindings: Bool {
     guard let c = cold.value else { return false }
-    return c.liveOffset != nil || c.liveOpacity != nil || c.liveScale != nil
-      || c.liveRotation != nil || c.liveCornerRadii != nil || c.liveBlur != nil
-      || c.effectSpec != nil
+    return c.live.hasAnyNonBackground || c.effectSpec != nil
+  }
+
+  private mutating func setCold<T: Equatable>(
+    _ keyPath: WritableKeyPath<NodeVisualCold, T>,
+    to value: T,
+    default defaultValue: T
+  ) {
+    if !cold.isAllocated && value == defaultValue { return }
+    cold.mutate(default: .default) { $0[keyPath: keyPath] = value }
+  }
+
+  private mutating func setColdRef<T: AnyObject>(
+    _ keyPath: WritableKeyPath<NodeVisualCold, T?>,
+    to value: T?
+  ) {
+    if !cold.isAllocated && value == nil { return }
+    cold.mutate(default: .default) { $0[keyPath: keyPath] = value }
   }
 
   /// Corner radii `[topLeft, topRight, bottomRight, bottomLeft]` (negative selects squircle).
-  public var cornerRadii: SIMD4<Float> {
+  package var cornerRadii: SIMD4<Float> {
     get { rawCornerRadii.simd }
     set { rawCornerRadii = PackedFloat4(Self.sanitizeFinite4(newValue)) }
   }
 
-  public var clipToBounds: Bool {
+  package var clipToBounds: Bool {
     get { flags.contains(.clipToBounds) }
     set { setFlag(.clipToBounds, newValue) }
   }
 
-  public var layerIsolation: Bool {
+  package var layerIsolation: Bool {
     get { flags.contains(.layerIsolation) }
     set { setFlag(.layerIsolation, newValue) }
   }
 
-  public var allowsHitTesting: Bool {
+  package var allowsHitTesting: Bool {
     get { flags.contains(.allowsHitTesting) }
     set { setFlag(.allowsHitTesting, newValue) }
   }
 
-  public var isVisuallyHidden: Bool {
+  package var isVisuallyHidden: Bool {
     get { flags.contains(.isVisuallyHidden) }
     set { setFlag(.isVisuallyHidden, newValue) }
   }
 
-  public var contentShapeRect: Bool {
+  package var contentShapeRect: Bool {
     get { flags.contains(.contentShapeRect) }
     set { setFlag(.contentShapeRect, newValue) }
   }
@@ -181,257 +277,178 @@ extension NodeVisual {
     }
   }
 
-  public var gradient: NodeGradient? {
-    get { cold.value?.gradient }
+  package var gradient: NodeGradient? {
+    get { cold.value?.content.gradient }
+    set { setCold(\.content.gradient, to: newValue, default: nil) }
+  }
+
+  package var image: NodeImage? {
+    get { cold.value?.content.image }
+    set { setCold(\.content.image, to: newValue, default: nil) }
+  }
+
+  package var shadowColor: Color {
+    get { cold.value?.shadow.color ?? .clear }
+    set { setCold(\.shadow.color, to: newValue, default: .clear) }
+  }
+
+  package var shadowSigma: Float {
+    get { cold.value?.shadow.sigma ?? 0 }
+    set { setCold(\.shadow.sigma, to: Self.sanitizeNonNegative(newValue), default: 0) }
+  }
+
+  package var shadowOffset: SIMD2<Float> {
+    get { cold.value?.shadow.offset ?? .zero }
     set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.gradient = newValue }
+      setCold(\.shadow.offset, to: Self.sanitizeFinite2(newValue, fallback: 0), default: .zero)
     }
   }
 
-  public var image: NodeImage? {
-    get { cold.value?.image }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.image = newValue }
-    }
+  package var backdropBlurSigma: Float {
+    get { cold.value?.layer.backdropBlurSigma ?? 0 }
+    set { setCold(\.layer.backdropBlurSigma, to: Self.sanitizeNonNegative(newValue), default: 0) }
   }
 
-  public var shadowColor: Color {
-    get { cold.value?.shadowColor ?? .clear }
-    set {
-      if !cold.isAllocated && newValue == .clear { return }
-      cold.mutate(default: .default) { $0.shadowColor = newValue }
-    }
-  }
-
-  public var shadowSigma: Float {
-    get { cold.value?.shadowSigma ?? 0 }
-    set {
-      let safe = Self.sanitizeNonNegative(newValue)
-      if !cold.isAllocated && safe == 0 { return }
-      cold.mutate(default: .default) { $0.shadowSigma = safe }
-    }
-  }
-
-  public var shadowOffset: SIMD2<Float> {
-    get { cold.value?.shadowOffset ?? .zero }
-    set {
-      let safe = Self.sanitizeFinite2(newValue, fallback: 0)
-      if !cold.isAllocated && safe == .zero { return }
-      cold.mutate(default: .default) { $0.shadowOffset = safe }
-    }
-  }
-
-  public var backdropBlurSigma: Float {
-    get { cold.value?.backdropBlurSigma ?? 0 }
-    set {
-      let safe = Self.sanitizeNonNegative(newValue)
-      if !cold.isAllocated && safe == 0 { return }
-      cold.mutate(default: .default) { $0.backdropBlurSigma = safe }
-    }
-  }
-
-  public var layerBlurSigma: Float {
-    get { cold.value?.layerBlurSigma ?? 0 }
-    set {
-      let safe = Self.sanitizeNonNegative(newValue)
-      if !cold.isAllocated && safe == 0 { return }
-      cold.mutate(default: .default) { $0.layerBlurSigma = safe }
-    }
+  package var layerBlurSigma: Float {
+    get { cold.value?.layer.blurSigma ?? 0 }
+    set { setCold(\.layer.blurSigma, to: Self.sanitizeNonNegative(newValue), default: 0) }
   }
 
   /// Soft-edge clip fade widths `[top, right, bottom, left]` in logical points.
-  public var clipFade: SIMD4<Float> {
-    get { cold.value?.clipFade ?? .zero }
-    set {
-      let safe = Self.sanitizeNonNegative4(newValue)
-      if !cold.isAllocated && safe == .zero { return }
-      cold.mutate(default: .default) { $0.clipFade = safe }
-    }
+  package var clipFade: SIMD4<Float> {
+    get { cold.value?.layer.clipFade ?? .zero }
+    set { setCold(\.layer.clipFade, to: Self.sanitizeNonNegative4(newValue), default: .zero) }
   }
 
-  public var liveBackground: Live<Color>? {
-    get { cold.value?.liveBackground }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveBackground = newValue }
-    }
+  package var liveBackground: Live<Color>? {
+    get { cold.value?.live.background }
+    set { setColdRef(\.live.background, to: newValue) }
   }
 
-  public var liveOpacity: Live<Float>? {
-    get { cold.value?.liveOpacity }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveOpacity = newValue }
-    }
+  package var liveOpacity: Live<Float>? {
+    get { cold.value?.live.opacity }
+    set { setColdRef(\.live.opacity, to: newValue) }
   }
 
-  public var liveOffset: Live<SIMD2<Float>>? {
-    get { cold.value?.liveOffset }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveOffset = newValue }
-    }
+  package var liveOffset: Live<SIMD2<Float>>? {
+    get { cold.value?.live.offset }
+    set { setColdRef(\.live.offset, to: newValue) }
   }
 
-  public var liveScale: Live<SIMD2<Float>>? {
-    get { cold.value?.liveScale }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveScale = newValue }
-    }
+  package var liveScale: Live<SIMD2<Float>>? {
+    get { cold.value?.live.scale }
+    set { setColdRef(\.live.scale, to: newValue) }
   }
 
-  public var liveRotation: Live<Float>? {
-    get { cold.value?.liveRotation }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveRotation = newValue }
-    }
+  package var liveRotation: Live<Float>? {
+    get { cold.value?.live.rotation }
+    set { setColdRef(\.live.rotation, to: newValue) }
   }
 
-  public var liveCornerRadii: Live<SIMD4<Float>>? {
-    get { cold.value?.liveCornerRadii }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveCornerRadii = newValue }
-    }
+  package var liveCornerRadii: Live<SIMD4<Float>>? {
+    get { cold.value?.live.cornerRadii }
+    set { setColdRef(\.live.cornerRadii, to: newValue) }
   }
 
-  public var liveBlur: Live<Float>? {
-    get { cold.value?.liveBlur }
-    set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.liveBlur = newValue }
-    }
+  package var liveBlur: Live<Float>? {
+    get { cold.value?.live.blur }
+    set { setColdRef(\.live.blur, to: newValue) }
   }
 
-  public var effectSpec: NodeEffectSpec? {
+  package var effectSpec: NodeEffectSpec? {
     get { cold.value?.effectSpec }
+    set { setCold(\.effectSpec, to: newValue, default: nil) }
+  }
+
+  package var canvasPrimitives: [CanvasPrimitive] {
+    get { cold.value?.content.canvasPrimitives ?? [] }
+    set { setCold(\.content.canvasPrimitives, to: newValue, default: []) }
+  }
+
+  package var zIndex: Float {
+    get { cold.value?.layer.zIndex ?? 0.0 }
+    set { setCold(\.layer.zIndex, to: Self.sanitizeFinite(newValue), default: 0) }
+  }
+
+  package var stickyPin: StickyPinSpec? {
+    get { cold.value?.layer.stickyPin }
+    set { setCold(\.layer.stickyPin, to: newValue, default: nil) }
+  }
+
+  package var offset: SIMD2<Float> {
+    get { cold.value?.transform.offset ?? .zero }
     set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.effectSpec = newValue }
+      setCold(\.transform.offset, to: Self.sanitizeFinite2(newValue, fallback: 0), default: .zero)
     }
   }
 
-  public var canvasPrimitives: [CanvasPrimitive] {
-    get { cold.value?.canvasPrimitives ?? [] }
+  package var scale: SIMD2<Float> {
+    get { cold.value?.transform.scale ?? VisualTransformStyle.defaultScale }
     set {
-      if !cold.isAllocated && newValue.isEmpty { return }
-      cold.mutate(default: .default) { $0.canvasPrimitives = newValue }
+      setCold(
+        \.transform.scale, to: Self.sanitizeFinite2(newValue, fallback: 1.0),
+        default: VisualTransformStyle.defaultScale
+      )
     }
   }
 
-  public var zIndex: Float {
-    get { cold.value?.zIndex ?? 0.0 }
+  package var scaleAnchor: SIMD2<Float> {
+    get { cold.value?.transform.scaleAnchor ?? VisualTransformStyle.defaultAnchor }
     set {
-      let safe = (!newValue.isFinite || newValue == 0.0) ? 0.0 : newValue
-      if !cold.isAllocated && safe == 0.0 { return }
-      cold.mutate(default: .default) { $0.zIndex = safe }
+      setCold(
+        \.transform.scaleAnchor, to: Self.sanitizeFinite2(newValue, fallback: 0.5),
+        default: VisualTransformStyle.defaultAnchor
+      )
     }
   }
 
-  public var stickyPin: StickyPinSpec? {
-    get { cold.value?.stickyPin }
+  package var rotationRadians: Float {
+    get { cold.value?.transform.rotationRadians ?? 0.0 }
+    set { setCold(\.transform.rotationRadians, to: Self.sanitizeFinite(newValue), default: 0) }
+  }
+
+  package var rotationAnchor: SIMD2<Float> {
+    get { cold.value?.transform.rotationAnchor ?? VisualTransformStyle.defaultAnchor }
     set {
-      if !cold.isAllocated && newValue == nil { return }
-      cold.mutate(default: .default) { $0.stickyPin = newValue }
+      setCold(
+        \.transform.rotationAnchor, to: Self.sanitizeFinite2(newValue, fallback: 0.5),
+        default: VisualTransformStyle.defaultAnchor
+      )
     }
   }
 
-  public var offset: SIMD2<Float> {
-    get { cold.value?.offset ?? .zero }
-    set {
-      let safe = Self.sanitizeFinite2(newValue, fallback: 0)
-      if !cold.isAllocated && safe == .zero { return }
-      cold.mutate(default: .default) { $0.offset = safe }
-    }
+  package var clipShapePrimitives: [CanvasPrimitive] {
+    get { cold.value?.layer.clipShapePrimitives ?? [] }
+    set { setCold(\.layer.clipShapePrimitives, to: newValue, default: []) }
   }
 
-  public var scale: SIMD2<Float> {
-    get { cold.value?.scale ?? NodeVisualCold.defaultScale }
-    set {
-      let safe = Self.sanitizeFinite2(newValue, fallback: 1.0)
-      if !cold.isAllocated && safe == NodeVisualCold.defaultScale { return }
-      cold.mutate(default: .default) { $0.scale = safe }
-    }
+  package var selectionHighlightRects: [LayoutRect] {
+    get { cold.value?.content.selectionHighlightRects ?? [] }
+    set { setCold(\.content.selectionHighlightRects, to: newValue, default: []) }
   }
 
-  public var scaleAnchor: SIMD2<Float> {
-    get { cold.value?.scaleAnchor ?? NodeVisualCold.defaultAnchor }
-    set {
-      let safe = Self.sanitizeFinite2(newValue, fallback: 0.5)
-      if !cold.isAllocated && safe == NodeVisualCold.defaultAnchor { return }
-      cold.mutate(default: .default) { $0.scaleAnchor = safe }
-    }
+  package var selectionHighlightColor: Color {
+    get { cold.value?.content.selectionHighlightColor ?? .clear }
+    set { setCold(\.content.selectionHighlightColor, to: newValue, default: .clear) }
   }
 
-  public var rotationRadians: Float {
-    get { cold.value?.rotationRadians ?? 0.0 }
-    set {
-      let safe = (!newValue.isFinite || newValue == 0.0) ? 0.0 : newValue
-      if !cold.isAllocated && safe == 0.0 { return }
-      cold.mutate(default: .default) { $0.rotationRadians = safe }
-    }
+  package var focusRingColor: Color {
+    get { cold.value?.focusRing.color ?? .clear }
+    set { setCold(\.focusRing.color, to: newValue, default: .clear) }
   }
 
-  public var rotationAnchor: SIMD2<Float> {
-    get { cold.value?.rotationAnchor ?? NodeVisualCold.defaultAnchor }
-    set {
-      let safe = Self.sanitizeFinite2(newValue, fallback: 0.5)
-      if !cold.isAllocated && safe == NodeVisualCold.defaultAnchor { return }
-      cold.mutate(default: .default) { $0.rotationAnchor = safe }
-    }
+  package var focusRingWidth: Float {
+    get { cold.value?.focusRing.width ?? 0 }
+    set { setCold(\.focusRing.width, to: Self.sanitizeNonNegative(newValue), default: 0) }
   }
 
-  public var clipShapePrimitives: [CanvasPrimitive] {
-    get { cold.value?.clipShapePrimitives ?? [] }
+  package var focusRingOutset: Float {
+    get { cold.value?.focusRing.outset ?? VisualFocusRingStyle.defaultOutset }
     set {
-      if !cold.isAllocated && newValue.isEmpty { return }
-      cold.mutate(default: .default) { $0.clipShapePrimitives = newValue }
-    }
-  }
-
-  public var selectionHighlightRects: [LayoutRect] {
-    get { cold.value?.selectionHighlightRects ?? [] }
-    set {
-      if !cold.isAllocated && newValue.isEmpty { return }
-      cold.mutate(default: .default) { $0.selectionHighlightRects = newValue }
-    }
-  }
-
-  public var selectionHighlightColor: Color {
-    get { cold.value?.selectionHighlightColor ?? .clear }
-    set {
-      if !cold.isAllocated && newValue == .clear { return }
-      cold.mutate(default: .default) { $0.selectionHighlightColor = newValue }
-    }
-  }
-
-  public var focusRingColor: Color {
-    get { cold.value?.focusRingColor ?? .clear }
-    set {
-      if !cold.isAllocated && newValue == .clear { return }
-      cold.mutate(default: .default) { $0.focusRingColor = newValue }
-    }
-  }
-
-  public var focusRingWidth: Float {
-    get { cold.value?.focusRingWidth ?? 0 }
-    set {
-      let safe = newValue.isFinite ? max(newValue, 0) : 0
-      if !cold.isAllocated && safe == 0 { return }
-      cold.mutate(default: .default) { $0.focusRingWidth = safe }
-    }
-  }
-
-  public var focusRingOutset: Float {
-    get { cold.value?.focusRingOutset ?? NodeVisualCold.defaultFocusRingOutset }
-    set {
-      let safe = newValue.isFinite ? max(newValue, 0) : 0
-      if !cold.isAllocated && safe == NodeVisualCold.defaultFocusRingOutset { return }
-      cold.mutate(default: .default) { $0.focusRingOutset = safe }
+      setCold(
+        \.focusRing.outset, to: Self.sanitizeNonNegative(newValue),
+        default: VisualFocusRingStyle.defaultOutset
+      )
     }
   }
 }

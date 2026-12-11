@@ -61,7 +61,7 @@ struct SerenaRuntimePhase11CanvasAndZIndexTests {
             width: .points(190),
             height: .points(100)
           ),
-          visual: NodeVisual(clipToBounds: true, canvasPrimitives: primitives)
+          visual: NodeVisual(clipToBounds: true, content: .init(canvasPrimitives: primitives))
         )
       ]
     )
@@ -123,7 +123,7 @@ struct SerenaRuntimePhase11CanvasAndZIndexTests {
           visual: NodeVisual(
             opacity: 0.5,
             clipToBounds: true,
-            canvasPrimitives: primitives
+            content: .init(canvasPrimitives: primitives)
           )
         )
       ]
@@ -151,7 +151,10 @@ struct SerenaRuntimePhase11CanvasAndZIndexTests {
     let session = await AppSession.start(width: 140, height: 100, clearColor: .black)
     let pipeline = await session.pipeline
 
-    var nanVisual = NodeVisual(background: Color(red: 0, green: 0, blue: 1, alpha: 1), zIndex: .nan)
+    var nanVisual = NodeVisual(
+      background: Color(red: 0, green: 0, blue: 1, alpha: 1),
+      layer: .init(zIndex: .nan)
+    )
     #expect(nanVisual.zIndex == 0.0)
     nanVisual.zIndex = .infinity
     #expect(nanVisual.zIndex == 0.0)
@@ -189,7 +192,7 @@ struct SerenaRuntimePhase11CanvasAndZIndexTests {
           width: .points(size),
           height: .points(size)
         ),
-        visual: NodeVisual(background: color, zIndex: zIndex)
+        visual: NodeVisual(background: color, layer: .init(zIndex: zIndex))
       )
     }
 
@@ -420,12 +423,14 @@ struct SerenaRuntimePhase11ScrollAndLifecycleTests {
       style: CompactStyle(width: .points(160), height: .points(30), flexShrink: 0),
       visual: NodeVisual(
         background: Color(red: 1, green: 0, blue: 0, alpha: 1),
-        zIndex: 10,
-        stickyPin: StickyPinSpec(
-          scrollContainerID: 10,
-          pinTop: 0,
-          minContentY: 0,
-          maxContentY: 160
+        layer: .init(
+          zIndex: 10,
+          stickyPin: StickyPinSpec(
+            scrollContainerID: 10,
+            pinTop: 0,
+            minContentY: 0,
+            maxContentY: 160
+          )
         )
       ),
       children: [
@@ -449,12 +454,14 @@ struct SerenaRuntimePhase11ScrollAndLifecycleTests {
       style: CompactStyle(width: .points(160), height: .points(30), flexShrink: 0),
       visual: NodeVisual(
         background: Color(red: 0, green: 0, blue: 1, alpha: 1),
-        zIndex: 10,
-        stickyPin: StickyPinSpec(
-          scrollContainerID: 10,
-          pinTop: 0,
-          minContentY: 160,
-          maxContentY: 320
+        layer: .init(
+          zIndex: 10,
+          stickyPin: StickyPinSpec(
+            scrollContainerID: 10,
+            pinTop: 0,
+            minContentY: 160,
+            maxContentY: 320
+          )
         )
       )
     )

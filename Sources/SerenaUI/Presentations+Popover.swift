@@ -307,10 +307,12 @@ package struct PopoverModifierView<
       borderColor: theme.palette.border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.md),
-      shadowColor: theme.elevation.md.color,
-      shadowSigma: theme.elevation.md.sigma,
-      shadowOffset: theme.elevation.md.offset,
-      layerIsolation: true
+      layerIsolation: true,
+      shadow: .init(
+        color: theme.elevation.md.color,
+        sigma: theme.elevation.md.sigma,
+        offset: theme.elevation.md.offset
+      )
     )
     patch.id = key
     patch.focusable = false

@@ -1,6 +1,6 @@
 /// Scroll target snapping behavior for inertial scroll projections.
 @frozen
-public enum ScrollSnapBehavior: Sendable, Equatable, Hashable {
+package enum ScrollSnapBehavior: Sendable, Equatable, Hashable {
   case none
   case paging(pageExtent: Double)
   case viewAligned(itemOffsets: [Double])
@@ -8,13 +8,13 @@ public enum ScrollSnapBehavior: Sendable, Equatable, Hashable {
 }
 
 /// Pure-math scroll snap target planner with velocity direction bias and strict bounds clamping.
-public enum ScrollSnapPlanner {
+package enum ScrollSnapPlanner {
   private static let tieEpsilon = 1e-9
   private static let flickVelocityThreshold = 150.0
 
   /// Resolves a snapped scroll target within `0...max(0, maxOffset)` given a projected rest offset,
   /// current offset, release velocity (points per second), and `ScrollSnapBehavior`.
-  public static func snapTarget(
+  package static func snapTarget(
     projectedOffset: Double,
     currentOffset: Double,
     velocity: Double,

@@ -14,7 +14,6 @@ public enum HorizontalAlignment:
   case center = 1
   case trailing = 2
 
-  @inlinable
   internal var alignItems: AlignItems {
     switch self {
     case .leading: .start
@@ -23,7 +22,6 @@ public enum HorizontalAlignment:
     }
   }
 
-  @inlinable
   internal var justifyContent: JustifyContent {
     switch self {
     case .leading: .start
@@ -44,7 +42,6 @@ public enum VerticalAlignment:
   case firstTextBaseline = 3
   case lastTextBaseline = 4
 
-  @inlinable
   internal var alignItems: AlignItems {
     switch self {
     case .top: .start
@@ -55,7 +52,6 @@ public enum VerticalAlignment:
     }
   }
 
-  @inlinable
   internal var justifyContent: JustifyContent {
     switch self {
     case .top, .firstTextBaseline: .start

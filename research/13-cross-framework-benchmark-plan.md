@@ -45,7 +45,7 @@ Measured on a single Apple Silicon workstation:
 
 ## 4. Harness Layout & Reproducibility
 
-All standalone harnesses live under `Benchmarks/` (excluded from root `Package.swift` so root builds, Linux CI, and `Sources/` zero-legacy-Apple invariants are completely unaffected):
+The `serena-bench` companion repository contains the comparison harnesses. Place `serena`, `serena-bench`, and `rune` in the same parent directory:
 
 ```text
 Benchmarks/
@@ -56,7 +56,7 @@ Benchmarks/
 └── results/               # Latest machine-generated JSON + summary snapshot
 ```
 
-Run end-to-end:
+Run from the root of `serena-bench`:
 
 ```zsh
 ./Benchmarks/run.sh --rune-path ../rune --rounds 5
@@ -66,7 +66,7 @@ Run end-to-end:
 
 ## 5. Measured Results (Apple M5 Pro, 5 Alternating Rounds)
 
-Captured via `./Benchmarks/run.sh --rune-path ../rune --rounds 5` (raw JSON in [`Benchmarks/results/latest.json`](../Benchmarks/results/latest.json), markdown snapshot in [`Benchmarks/results/summary.md`](../Benchmarks/results/summary.md)). All samples, including outliers and GPU power-state ramp rounds, are retained.
+Captured via `./Benchmarks/run.sh --rune-path ../rune --rounds 5` (see `Benchmarks/results/latest.json` and `Benchmarks/results/summary.md` in `serena-bench`). All samples, including outliers and GPU power-state ramp rounds, are retained.
 
 - **Hardware & OS:** Apple M5 Pro (18 cores, 48.0 GiB unified memory), macOS `27.2.1` (`26B131`)
 - **Toolchains:** `Apple Swift version 6.4.3 (swift-6.4.3-RELEASE)` · `rustc 1.100.0 (0ef1bc386 2026-11-09)`

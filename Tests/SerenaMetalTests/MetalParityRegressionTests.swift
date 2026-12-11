@@ -72,6 +72,36 @@ struct MetalParityRegressionTests {
     #expect(fb2.pixel(x: 56, y: 24).b > 180)
   }
 
+  @Test("A drawable resize after planning keeps an independently cached nested layer visible")
+  func drawableResizeAfterPlanning() throws {
+    let renderer = try MetalRenderer()
+    var planner = LayerPlanner()
+    let globals = GlobalsUniform(viewport: SIMD2(64, 64))
+    let key = LayerCacheKey(nodeID: 78, signature: 1)
+    var scene: [GPUInstance] = [
+      .layerBegin(rect: SIMD4(0, 0, 48, 48), cacheKey: key),
+      .layerBegin(rect: SIMD4(8, 8, 32, 32), opacity: 0.75),
+      .roundedRect(rect: SIMD4(10, 10, 28, 28), fill: .white), .layerEnd(), .layerEnd(),
+    ]
+    for width in [64, 80] {
+      if width == 80 { scene.append(.roundedRect(rect: SIMD4(50, 4, 8, 8), fill: .white)) }
+      let plan = planner.plan(
+        instances: scene.span, viewport: globals.viewport,
+        isTargetRendered: renderer.isLayerTargetRendered)
+      // The shared encoder receives the actual target size only after the configured-size plan.
+      let frame = try renderer.renderOffscreen(
+        width: width, height: 64, clearColor: .zero, globals: globals,
+        instances: scene.span, layerPlan: plan)
+      if width == 80 {
+        #expect(plan.scopes[0].isCached)
+        #expect(plan.scopes[1].disposition == .skip)
+        #expect(renderer.lastSubmitTimings.layerPassCount == 0)
+        #expect(frame.pixel(x: 54, y: 8).r == 255)
+      }
+      #expect(frame.pixel(x: 24, y: 24).r > 180)
+    }
+  }
+
   // MARK: - 2. 3-Slot Ring Fence Cycling & Fresh Texture Replacement (No In-Place Race)
 
   @Test("Ring slot fence waits across > 5 frames and atlas replacement allocates fresh textures")

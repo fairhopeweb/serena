@@ -1,18 +1,20 @@
 private import Observation
-public import Serena
+internal import SerenaCore
+package import SerenaRuntime
+internal import SerenaUI
 
 /// Per-workload GPU profiling summary captured over a multi-frame run.
-public struct GPUProfileWorkloadReport: Sendable, Equatable {
+package struct GPUProfileWorkloadReport: Sendable, Equatable {
   /// Stable workload identifier (e.g. `multi_layer_studio_ui`).
-  public let name: String
+  package let name: String
   /// Number of measured frames executed for this workload.
-  public let frames: Int
+  package let frames: Int
   /// Aggregated rolling frame-stage telemetry and GPU counters.
-  public let summary: FrameProfileSummary
+  package let summary: FrameProfileSummary
   /// Live process RSS in bytes captured immediately after this workload finishes.
-  public let residentBytes: UInt64
+  package let residentBytes: UInt64
 
-  public init(
+  package init(
     name: String,
     frames: Int,
     summary: FrameProfileSummary,
@@ -27,30 +29,30 @@ public struct GPUProfileWorkloadReport: Sendable, Equatable {
 
 /// Complete GPU backend profile report including cold init, RSS delta, adapter metadata,
 /// and per-workload `FrameProfileSummary` breakdowns.
-public struct GPUProfileReport: Sendable, Equatable {
+package struct GPUProfileReport: Sendable, Equatable {
   /// Live process RSS in bytes captured before initializing a WebGPU context.
-  public let preGPURssBytes: UInt64
+  package let preGPURssBytes: UInt64
   /// Live process RSS in bytes captured immediately after cold WebGPU init + first frame.
-  public let postGPURssBytes: UInt64
+  package let postGPURssBytes: UInt64
   /// Signed RSS delta (`postGPURssBytes - preGPURssBytes`), saturated to `Int64`.
-  public let gpuRssDeltaBytes: Int64
+  package let gpuRssDeltaBytes: Int64
   /// Elapsed time in milliseconds for fresh `SerenaGPUBackend(executionMode: .automatic)`
   /// initialization plus submitting the first frame.
-  public let coldInitMs: Double
+  package let coldInitMs: Double
   /// Active GPU adapter name reported by the WebGPU backend (or CPU reference fallback).
-  public let adapterName: String
+  package let adapterName: String
   /// Active backend kind label (`"wgpu-native"`, `"dawn"`, or `"software-reference"`).
-  public let backendKind: String
+  package let backendKind: String
   /// Whether the active adapter exposes GPU timestamp queries.
-  public let supportsTimestampQueries: Bool
+  package let supportsTimestampQueries: Bool
   /// Whether rendering executed on a real hardware/Vulkan WebGPU device.
-  public let isUsingHardwareGPU: Bool
+  package let isUsingHardwareGPU: Bool
   /// Per-workload frame profiling summaries.
-  public let workloads: [GPUProfileWorkloadReport]
+  package let workloads: [GPUProfileWorkloadReport]
   /// Live process RSS in bytes captured at the end of the profiling run.
-  public let finalRssBytes: UInt64
+  package let finalRssBytes: UInt64
 
-  public init(
+  package init(
     preGPURssBytes: UInt64,
     postGPURssBytes: UInt64,
     gpuRssDeltaBytes: Int64,

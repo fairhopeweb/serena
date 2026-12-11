@@ -1,12 +1,12 @@
 /// Single xy-monotone quadratic Bezier contour piece for Windfoil closed-form box coverage.
 @frozen
-public struct QuadraticOutlinePiece: BitwiseCopyable, Sendable, Equatable {
-  public var p0: SIMD2<Float>
-  public var p1: SIMD2<Float>
-  public var p2: SIMD2<Float>
+package struct QuadraticOutlinePiece: BitwiseCopyable, Sendable, Equatable {
+  package var p0: SIMD2<Float>
+  package var p1: SIMD2<Float>
+  package var p2: SIMD2<Float>
 
   @inlinable
-  public init(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) {
+  package init(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) {
     self.p0 = p0
     self.p1 = p1
     self.p2 = p2
@@ -15,24 +15,24 @@ public struct QuadraticOutlinePiece: BitwiseCopyable, Sendable, Equatable {
 
 /// Axis-aligned bounding box of a glyph outline in y-up font units.
 @frozen
-public struct OutlineBounds: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var minX: Float
-  public var minY: Float
-  public var maxX: Float
-  public var maxY: Float
+package struct OutlineBounds: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var minX: Float
+  package var minY: Float
+  package var maxX: Float
+  package var maxY: Float
 
   @inlinable
-  public init(minX: Float, minY: Float, maxX: Float, maxY: Float) {
+  package init(minX: Float, minY: Float, maxX: Float, maxY: Float) {
     self.minX = minX
     self.minY = minY
     self.maxX = maxX
     self.maxY = maxY
   }
 
-  @inlinable public static var zero: Self { Self(minX: 0, minY: 0, maxX: 0, maxY: 0) }
-  @inlinable public var width: Float { max(maxX - minX, 0) }
-  @inlinable public var height: Float { max(maxY - minY, 0) }
-  @inlinable public var isEmpty: Bool { maxX <= minX || maxY <= minY }
+  @inlinable package static var zero: Self { Self(minX: 0, minY: 0, maxX: 0, maxY: 0) }
+  @inlinable package var width: Float { max(maxX - minX, 0) }
+  @inlinable package var height: Float { max(maxY - minY, 0) }
+  @inlinable package var isEmpty: Bool { maxX <= minX || maxY <= minY }
 }
 
 /// Banded xy-monotone Windfoil outline compiled from a glyph contour.
@@ -40,14 +40,14 @@ public struct OutlineBounds: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// Carries both the flat xy-monotone `QuadraticOutlinePiece` array (for `WindfoilOutlineStore`)
 /// and the GPU-ready `texture_2d<u32>` banded texel record with horizontal bands sorted by
 /// descending right-edge `maxX`.
-public struct CompiledOutline: Sendable, Equatable {
-  public let recordIndex: Int
-  public let pieces: [QuadraticOutlinePiece]
-  public let bounds: OutlineBounds
-  public let bandCount: Int
-  public let texels: [SIMD4<UInt32>]
+package struct CompiledOutline: Sendable, Equatable {
+  package let recordIndex: Int
+  package let pieces: [QuadraticOutlinePiece]
+  package let bounds: OutlineBounds
+  package let bandCount: Int
+  package let texels: [SIMD4<UInt32>]
 
-  public init(
+  package init(
     recordIndex: Int,
     pieces: [QuadraticOutlinePiece],
     bounds: OutlineBounds,
@@ -62,21 +62,21 @@ public struct CompiledOutline: Sendable, Equatable {
   }
 
   @inlinable
-  public var isEmpty: Bool {
+  package var isEmpty: Bool {
     pieces.isEmpty
   }
 }
 
 /// Pure-Swift Windfoil quadratic outline glyph store mirroring `outline.wgsl` closed-form
 /// box-filtered winding integral (`DesLauriers 2026`).
-public struct WindfoilOutlineStore: Sendable, Equatable {
-  public var records: [[QuadraticOutlinePiece]]
+package struct WindfoilOutlineStore: Sendable, Equatable {
+  package var records: [[QuadraticOutlinePiece]]
 
-  public init(records: [[QuadraticOutlinePiece]] = []) {
+  package init(records: [[QuadraticOutlinePiece]] = []) {
     self.records = records
   }
 
-  public mutating func register(_ pieces: [QuadraticOutlinePiece]) -> Int {
+  package mutating func register(_ pieces: [QuadraticOutlinePiece]) -> Int {
     let id = records.count
     records.append(pieces)
     return id
@@ -84,7 +84,7 @@ public struct WindfoilOutlineStore: Sendable, Equatable {
 
   /// Evaluates exact Windfoil box-filtered coverage of record `recordIndex` over pixel box
   /// `[-hx, hx] × [-hw, hw]` around `local` (rest px from pen, y-up) at font `scale`.
-  public func coverage(
+  package func coverage(
     recordIndex: Int,
     local: SIMD2<Float>,
     scale: Float,
@@ -188,21 +188,21 @@ public struct WindfoilOutlineStore: Sendable, Equatable {
 
 /// GPU-ready `texture_2d<u32>` banded Windfoil outline texture store (1024 texels per row) with
 /// band-accelerated CPU coverage matching `WindfoilOutlineStore.coverage`.
-public struct WindfoilPackedStore: Sendable, Equatable {
-  public static let rowWidth = 1_024
+package struct WindfoilPackedStore: Sendable, Equatable {
+  package static let rowWidth = 1_024
 
-  public private(set) var texels: [SIMD4<UInt32>]
-  public private(set) var usedTexels: Int
-  public private(set) var dirtyRows: Range<Int>?
+  package private(set) var texels: [SIMD4<UInt32>]
+  package private(set) var usedTexels: Int
+  package private(set) var dirtyRows: Range<Int>?
 
-  public init() {
+  package init() {
     self.texels = [SIMD4<UInt32>](repeating: .zero, count: Self.rowWidth)
     self.usedTexels = 1  // Texel 0 reserved as null record sentinel.
     self.dirtyRows = nil
   }
 
   /// Appends a compiled outline's banded texels, relocating offsets to absolute texel coordinates.
-  public mutating func append(_ compiled: CompiledOutline) -> UInt32 {
+  package mutating func append(_ compiled: CompiledOutline) -> UInt32 {
     guard !compiled.texels.isEmpty else { return 0 }
     let bandCount = Int(compiled.texels[0].y)
     guard bandCount > 0 && 1 + bandCount <= compiled.texels.count else { return 0 }
@@ -230,14 +230,14 @@ public struct WindfoilPackedStore: Sendable, Equatable {
     return baseU32
   }
 
-  public mutating func consumeDirtyRows() -> Range<Int>? {
+  package mutating func consumeDirtyRows() -> Range<Int>? {
     let current = dirtyRows
     dirtyRows = nil
     return current
   }
 
   /// Band-accelerated closed-form Windfoil box coverage matching `WindfoilOutlineStore.coverage`.
-  public func coverage(
+  package func coverage(
     recordOffset: UInt32,
     local: SIMD2<Float>,
     scale: Float,

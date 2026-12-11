@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 public import SerenaLayout
 public import SerenaRuntime
 
@@ -155,8 +155,12 @@ extension Layout {
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder _ content: () -> V
-  ) -> LayoutView<Self, V> {
-    LayoutView(self, fileID: fileID, line: line, column: column, content: content)
+  ) -> some View {
+    LayoutView(
+      layout: self,
+      content: content(),
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
+    )
   }
 }
 
@@ -175,22 +179,10 @@ private final class LayoutCacheBox<Cache> {
 
 /// Concrete `View` container executing a custom `Layout` value directly inside `LayoutStore` on
 /// Frame 0 with zero retry commits and zero ephemeral store allocations.
-public struct LayoutView<L: Layout, Content: View>: PrimitiveView, ViewLowerable {
-  public let layout: L
-  public let content: Content
-  public let provenance: SourceProvenance
-
-  public init(
-    _ layout: L,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    @ViewBuilder content: () -> Content
-  ) {
-    self.layout = layout
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.content = content()
-  }
+internal struct LayoutView<L: Layout, Content: View>: PrimitiveView, ViewLowerable {
+  let layout: L
+  let content: Content
+  let provenance: SourceProvenance
 
   @AppActor
   internal func lower(

@@ -1,10 +1,10 @@
 /// Deterministic generators for macOS, Linux, and Windows application packaging files.
-public enum PackageArtifacts {
+package enum PackageArtifacts {
   /// Eight-byte macOS `Contents/PkgInfo` payload (`"APPL????"`).
-  public static let pkgInfoBytes: [UInt8] = Array("APPL????".utf8)
+  package static let pkgInfoBytes: [UInt8] = Array("APPL????".utf8)
 
   /// Escapes XML 1.0 special characters (`&`, `<`, `>`, `"`, `'`) and strips illegal controls.
-  public static func escapeXML(_ text: String) -> String {
+  package static func escapeXML(_ text: String) -> String {
     var out = ""
     out.reserveCapacity(text.utf8.count)
     for scalar in text.unicodeScalars {
@@ -33,7 +33,7 @@ public enum PackageArtifacts {
   /// Renders a standards-compliant macOS `Contents/Info.plist` covering core bundle metadata,
   /// URL schemes, document types, `LSUIElement`, category, privacy descriptions, Sparkle keys,
   /// and copyright.
-  public static func renderInfoPlist(
+  package static func renderInfoPlist(
     executable: String,
     bundleIdentifier: String,
     displayName: String,
@@ -149,14 +149,14 @@ public enum PackageArtifacts {
   }
 
   /// Renders default hardened-runtime macOS entitlements plist.
-  public static func renderDefaultEntitlements(allowNetworkClient: Bool = false) -> String {
+  package static func renderDefaultEntitlements(allowNetworkClient: Bool = false) -> String {
     let entitlements: [String: PlistValue] =
       allowNetworkClient ? ["com.apple.security.network.client": .bool(true)] : [:]
     return Self.renderXMLPlistDocument(.dict(entitlements))
   }
 
   /// Renders a FreeDesktop `.desktop` entry, stripping newlines and control characters safely.
-  public static func renderDesktopEntry(
+  package static func renderDesktopEntry(
     displayName: String,
     executableName: String,
     iconName: String,
@@ -193,7 +193,7 @@ public enum PackageArtifacts {
   }
 
   /// Renders a POSIX `/bin/sh` AppDir `AppRun` launcher with safe single-quote escaping.
-  public static func renderAppRun(executableName: String) -> String {
+  package static func renderAppRun(executableName: String) -> String {
     let cleaned = Self.stripDesktopControls(executableName)
     let escaped = Self.escapePOSIXSingleQuoted(cleaned)
     return """
@@ -206,7 +206,7 @@ public enum PackageArtifacts {
   }
 
   /// Renders a Windows application manifest declaring `PerMonitorV2` HiDPI, UTF-8, and long paths.
-  public static func renderWindowsManifest(
+  package static func renderWindowsManifest(
     displayName: String,
     version: String,
     bundleIdentifier: String

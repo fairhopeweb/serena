@@ -1,5 +1,7 @@
-import Observation
-import Serena
+import SerenaA11y
+import SerenaHost
+import SerenaImage
+import SerenaUI
 import Testing
 
 #if canImport(FoundationEssentials)
@@ -8,7 +10,7 @@ import Testing
   import Foundation
 #endif
 
-@Suite("Phase 26 SwiftUI Parity Exit-Gate (import Serena only)")
+@Suite("Phase 26 SwiftUI Parity Exit-Gate")
 struct Phase26SwiftUIParityExitGateTests {
   private static func assertValidPNG(_ bytes: [UInt8]) {
     let magic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]

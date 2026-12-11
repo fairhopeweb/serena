@@ -1,5 +1,5 @@
-public import SerenaCore
-public import SerenaUI
+package import SerenaCore
+package import SerenaUI
 
 /// Supported languages (55 real languages + `.plain`) for pure-Swift incremental syntax
 /// highlighting in `CodeView`, `SplitDiffView`, and `MarkdownView`.
@@ -195,18 +195,18 @@ public struct SyntaxToken: Sendable, Equatable, Hashable {
 
 /// Theme-derived perceptual OKLab syntax highlighting palette (brand-free).
 @frozen
-public struct SyntaxPalette: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let plain: Color
-  public let keyword: Color
-  public let type: Color
-  public let string: Color
-  public let number: Color
-  public let comment: Color
-  public let attribute: Color
-  public let punctuation: Color
-  public let `operator`: Color
+package struct SyntaxPalette: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let plain: Color
+  package let keyword: Color
+  package let type: Color
+  package let string: Color
+  package let number: Color
+  package let comment: Color
+  package let attribute: Color
+  package let punctuation: Color
+  package let `operator`: Color
 
-  public static func forTheme(_ theme: Theme) -> Self {
+  package static func forTheme(_ theme: Theme) -> Self {
     let p = theme.palette
     if theme.colorScheme == .dark {
       return Self(
@@ -235,7 +235,7 @@ public struct SyntaxPalette: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Resolves the syntax color matching `kind`.
-  public func color(for kind: SyntaxTokenKind) -> Color {
+  package func color(for kind: SyntaxTokenKind) -> Color {
     switch kind {
     case .plain: return plain
     case .keyword: return keyword
@@ -252,10 +252,10 @@ public struct SyntaxPalette: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Compact bitwise-copyable incremental line-boundary lexer state propagated across source lines.
 @frozen
-public struct LineLexState: BitwiseCopyable, Sendable, Equatable, Hashable {
+package struct LineLexState: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Multiline construct currently open at a line boundary.
   @frozen
-  public enum Mode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+  package enum Mode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
     case normal = 0
     case blockComment = 1
     case multilineString = 2
@@ -264,19 +264,19 @@ public struct LineLexState: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Default initial state at the start of a document.
-  public static let initial = LineLexState()
+  package static let initial = LineLexState()
 
-  public var mode: Mode
+  package var mode: Mode
   /// Nesting depth for nested block comments (`/* */`, `{- -}`, `(* *)`, `#= =#`), raw-string
   /// `#` delimiter count (Rust), or `=` count (Lua long brackets).
-  public var nestingDepth: UInt16
+  package var nestingDepth: UInt16
   /// Opening delimiter byte (`"`, `'`, backtick, `[`, `~`, etc.) for multiline strings/fences.
-  public var delimiter: UInt8
+  package var delimiter: UInt8
   /// Compact `CodeLanguage` tag for embedded Markdown fenced code blocks.
-  public var subLanguageTag: UInt8
+  package var subLanguageTag: UInt8
 
   @inlinable
-  public init(
+  package init(
     mode: Mode = .normal,
     nestingDepth: UInt16 = 0,
     delimiter: UInt8 = 0,
@@ -309,10 +309,10 @@ public struct StepBudget: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// Result of incrementally tokenizing a single source line.
 public struct LineTokenizeResult: Sendable, Equatable {
   public let tokens: [SyntaxToken]
-  public let endState: LineLexState
+  package let endState: LineLexState
   public let hitBudget: Bool
 
-  public init(tokens: [SyntaxToken], endState: LineLexState, hitBudget: Bool) {
+  package init(tokens: [SyntaxToken], endState: LineLexState, hitBudget: Bool) {
     self.tokens = tokens
     self.endState = endState
     self.hitBudget = hitBudget
@@ -330,7 +330,7 @@ public enum CodeTokenizer {
   }
 
   /// Incrementally tokenizes one source line starting from `initialState`, bounded by `stepBudget`.
-  public static func tokenizeLine(
+  package static func tokenizeLine(
     _ line: String,
     language: CodeLanguage,
     initialState: LineLexState = .initial,

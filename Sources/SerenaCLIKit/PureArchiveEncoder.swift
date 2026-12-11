@@ -1,14 +1,14 @@
 private import SerenaRender
 
 /// Single file or directory entry for pure-Swift POSIX `ustar` tar archive generation.
-public struct PureTarEntry: Sendable, Equatable {
-  public var path: String
-  public var data: [UInt8]
-  public var mode: UInt32
-  public var isDirectory: Bool
-  public var mtime: UInt64
+package struct PureTarEntry: Sendable, Equatable {
+  package var path: String
+  package var data: [UInt8]
+  package var mode: UInt32
+  package var isDirectory: Bool
+  package var mtime: UInt64
 
-  public init(
+  package init(
     path: String,
     data: [UInt8] = [],
     mode: UInt32? = nil,
@@ -24,13 +24,13 @@ public struct PureTarEntry: Sendable, Equatable {
 }
 
 /// Single member for pure-Swift GNU/BSD `ar` archive encoding (used for Debian `.deb` files).
-public struct PureARMember: Sendable, Equatable {
-  public var name: String
-  public var data: [UInt8]
-  public var mtime: UInt64
-  public var mode: UInt32
+package struct PureARMember: Sendable, Equatable {
+  package var name: String
+  package var data: [UInt8]
+  package var mtime: UInt64
+  package var mode: UInt32
 
-  public init(
+  package init(
     name: String,
     data: [UInt8],
     mtime: UInt64 = 1_700_000_000,
@@ -43,30 +43,30 @@ public struct PureARMember: Sendable, Equatable {
   }
 }
 
-/// Pure-Swift, zero-dependency POSIX `ustar` tar, RFC 1952 gzip (STORED DEFLATE + IEEE CRC32),
-/// GNU/BSD `ar`, and RFC 1321 MD5 encoders for cross-platform Debian `.deb` synthesis.
-public enum PureArchiveEncoder {
+/// Pure-Swift, zero-dependency POSIX `ustar` tar, RFC 1952 gzip (RFC 1951 DEFLATE +
+/// IEEE CRC32), GNU/BSD `ar`, and RFC 1321 MD5 encoders for cross-platform Debian `.deb` synthesis.
+package enum PureArchiveEncoder {
   /// Eight-byte `ar` global header magic (`"!<arch>\n"`).
-  public static let arMagic: [UInt8] = Array("!<arch>\n".utf8)
+  package static let arMagic: [UInt8] = Array("!<arch>\n".utf8)
 
   /// Deterministic Debian `debian-binary` format version payload (`"2.0\n"`).
-  public static let debianBinaryPayload: [UInt8] = Array("2.0\n".utf8)
+  package static let debianBinaryPayload: [UInt8] = Array("2.0\n".utf8)
 
   /// Maximum 11-octal-digit value representable in POSIX `ustar` `size` and `mtime` fields
   /// (`0o77_777_777_777 == (1 << 33) - 1`).
-  public static let maxUstarOctalValue: UInt64 = 0o77_777_777_777
+  package static let maxUstarOctalValue: UInt64 = 0o77_777_777_777
 
   /// Maximum `ar` member payload size (10 ASCII decimal digits).
-  public static let maxARSize: UInt64 = 9_999_999_999
+  package static let maxARSize: UInt64 = 9_999_999_999
 
   /// Maximum `ar` member mtime (12 ASCII decimal digits).
-  public static let maxARMTime: UInt64 = 999_999_999_999
+  package static let maxARMTime: UInt64 = 999_999_999_999
 
   /// Maximum `ar` member octal mode (8 ASCII octal digits).
-  public static let maxARMode: UInt32 = 0o77_777_777
+  package static let maxARMode: UInt32 = 0o77_777_777
 
   /// Validates that `size` and `mtime` fit inside POSIX `ustar` 11-octal-digit header fields.
-  public static func validateUstarLimits(size: UInt64, mtime: UInt64) throws(PackageError) {
+  package static func validateUstarLimits(size: UInt64, mtime: UInt64) throws(PackageError) {
     guard size <= Self.maxUstarOctalValue else {
       throw .invalidConfiguration(
         "Tar entry size \(size) exceeds POSIX ustar maximum (\(Self.maxUstarOctalValue) bytes)"
@@ -81,7 +81,7 @@ public enum PureArchiveEncoder {
 
   /// Encodes `entries` into a POSIX.1-1988 `ustar` tar archive with 512-byte blocks and a
   /// 1024-byte zero trailer, rejecting duplicate, absolute, traversal, and oversized entries.
-  public static func encodeTar(_ entries: [PureTarEntry]) throws(PackageError) -> [UInt8] {
+  package static func encodeTar(_ entries: [PureTarEntry]) throws(PackageError) -> [UInt8] {
     var out: [UInt8] = []
     var seenKeys: Set<String> = []
     for entry in entries {
@@ -116,32 +116,11 @@ public enum PureArchiveEncoder {
     return out
   }
 
-  /// Encodes `data` into a deterministic RFC 1952 gzip stream using RFC 1951 STORED DEFLATE
-  /// blocks and IEEE 802.3 CRC32.
-  public static func encodeGzip(_ data: [UInt8]) -> [UInt8] {
-    var out: [UInt8] = []
-    let blockCount = max((data.count + 65_534) / 65_535, 1)
-    out.reserveCapacity(18 + data.count + blockCount * 5)
-
+  /// Encodes a deterministic RFC 1952 gzip stream with fixed-Huffman or stored DEFLATE blocks.
+  package static func encodeGzip(_ data: [UInt8]) -> [UInt8] {
     // RFC 1952 10-byte header: ID1, ID2, CM=8, FLG=0, MTIME=0, XFL=0, OS=3 (Unix)
-    out.append(contentsOf: [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03])
-
-    if data.isEmpty {
-      out.append(contentsOf: [0x01, 0x00, 0x00, 0xFF, 0xFF])
-    } else {
-      var offset = 0
-      while offset < data.count {
-        let chunkLen = min(65_535, data.count - offset)
-        let isFinal = (offset + chunkLen) >= data.count
-        out.append(isFinal ? 0x01 : 0x00)
-        let len = UInt16(chunkLen)
-        let nlen = ~len
-        Self.appendUInt16LE(len, to: &out)
-        Self.appendUInt16LE(nlen, to: &out)
-        out.append(contentsOf: data[offset..<(offset + chunkLen)])
-        offset += chunkLen
-      }
-    }
+    var out: [UInt8] = [0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03]
+    DeflateCodec.appendRaw(data, to: &out)
 
     let crc = PNGCodec.crc32(data)
     let isize = UInt32(truncatingIfNeeded: data.count)
@@ -152,7 +131,7 @@ public enum PureArchiveEncoder {
 
   /// Encodes `members` into a standard GNU/BSD `ar` archive with 60-byte ASCII headers and
   /// 2-byte newline alignment padding, rejecting duplicates, `/` in names, and field overflows.
-  public static func encodeAR(_ members: [PureARMember]) throws(PackageError) -> [UInt8] {
+  package static func encodeAR(_ members: [PureARMember]) throws(PackageError) -> [UInt8] {
     var out: [UInt8] = Self.arMagic
     var seenNames: Set<String> = []
     for member in members {
@@ -175,7 +154,7 @@ public enum PureArchiveEncoder {
 
   /// Assembles a spec-compliant Debian `.deb` binary package containing `debian-binary`,
   /// `control.tar.gz`, and `data.tar.gz`.
-  public static func encodeDebianPackage(
+  package static func encodeDebianPackage(
     controlEntries: [PureTarEntry],
     dataEntries: [PureTarEntry]
   ) throws(PackageError) -> [UInt8] {
@@ -191,7 +170,7 @@ public enum PureArchiveEncoder {
   }
 
   /// Computes a lowercase 32-hex-character RFC 1321 MD5 digest for Debian `md5sums` entries.
-  public static func md5Hex(_ data: [UInt8]) -> String {
+  package static func md5Hex(_ data: [UInt8]) -> String {
     let digest = Self.computeMD5(data)
     let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
     var chars: [UInt8] = []

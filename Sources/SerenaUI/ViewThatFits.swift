@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 
@@ -9,7 +9,7 @@ internal import SerenaRuntime
 public struct ViewThatFits<Content: View>: PrimitiveView, ViewLowerable {
   public let axes: Axis.Set
   public let content: Content
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     in axes: Axis.Set = [.horizontal, .vertical],
@@ -76,9 +76,9 @@ public struct ViewThatFits<Content: View>: PrimitiveView, ViewLowerable {
 
     let checkAxes = axes
     let cacheKey: UInt64 = 0xF175_0000_0000_0000 ^ UInt64(checkAxes.rawValue)
-    let customBox = CustomLayoutBox(cacheKey: cacheKey) { containerID, availW, availH, driver in
+    let customBox = CustomLayoutBox(cacheKey: cacheKey) { context, availW, availH, driver in
       Self.solve(
-        containerID: containerID,
+        context: context,
         axes: checkAxes,
         availW: availW,
         availH: availH,
@@ -144,7 +144,7 @@ public struct ViewThatFits<Content: View>: PrimitiveView, ViewLowerable {
 
   @AppActor
   private static func solve(
-    containerID: NodeID,
+    context: borrowing CustomLayoutContext,
     axes: Axis.Set,
     availW: AvailableSpace,
     availH: AvailableSpace,
@@ -175,7 +175,7 @@ public struct ViewThatFits<Content: View>: PrimitiveView, ViewLowerable {
             childID, x: 0, y: 0, width: winnerMeasurement.size.x, height: winnerMeasurement.size.y
           )
         } else {
-          AppSession.markCustomChildHidden(childID, in: containerID)
+          context.markChildHidden(childID)
         }
       }
     }

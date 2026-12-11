@@ -2,7 +2,7 @@
 ///
 /// Receives `(nodeID, availableContentWidth, availableContentHeight)` and returns the intrinsic
 /// content size and optional typographic baselines in points (excluding padding and border).
-public typealias LeafMeasure = (LayoutNodeID, AvailableSpace, AvailableSpace) -> LeafMeasurement
+package typealias LeafMeasure = (LayoutNodeID, AvailableSpace, AvailableSpace) -> LeafMeasurement
 
 /// Custom container layout solver invoked during `computeLayout` for `DisplayMode.custom` nodes.
 ///
@@ -10,7 +10,7 @@ public typealias LeafMeasure = (LayoutNodeID, AvailableSpace, AvailableSpace) ->
 /// the container's content-box `LeafMeasurement`. During `.performLayout`, the callback places
 /// children directly onto the live `LayoutStore` via `driver.placeChild(...)` with full cache
 /// reuse and zero ephemeral store allocations.
-public typealias CustomContainerSolver = (
+package typealias CustomContainerSolver = (
   LayoutNodeID, AvailableSpace, AvailableSpace, inout CustomLayoutDriver
 ) -> LeafMeasurement
 
@@ -19,7 +19,7 @@ public typealias CustomContainerSolver = (
 /// Stores dense `RetainedSlot`s, flat child slices, grid templates, incremental dirty caches,
 /// solver scratch stacks, and zero-ARC explanation records with no CoW checks or ARC traffic
 /// in the hot layout solvers.
-public struct LayoutStore: ~Copyable, Sendable {
+package struct LayoutStore: ~Copyable, Sendable {
   internal static let noIndex: UInt32 = .max
   internal static let maxSolveDepth = 512
 
@@ -44,33 +44,33 @@ public struct LayoutStore: ~Copyable, Sendable {
 
   /// When `false` (default), `explanations` stays empty (`capacity == 0`) during `computeLayout`
   /// and allocates/computes lazily on demand when `explain(node:)` is called.
-  public var recordExplanations: Bool {
+  package var recordExplanations: Bool {
     didSet {
       if recordExplanations {
         ensureExplanationsAllocated()
       }
     }
   }
-  public private(set) var liveNodeCount: Int
-  public internal(set) var lastCacheHitCount: Int
-  public internal(set) var lastComputedNodeCount: Int
+  package private(set) var liveNodeCount: Int
+  package internal(set) var lastCacheHitCount: Int
+  package internal(set) var lastComputedNodeCount: Int
   internal var liveChildLinks: Int
   internal var liveGridTracks: Int
   internal var solveDepth: Int
   internal var replayingExplanation: Bool
 
   /// Number of allocated `ExplanationRecord` entries currently stored (`0` while lazy).
-  public var explanationCount: Int {
+  package var explanationCount: Int {
     explanations.count
   }
 
   /// Capacity of the backing `explanations` buffer (`0` until explanations are requested).
-  public var explanationCapacity: Int {
+  package var explanationCapacity: Int {
     explanations.capacity
   }
 
   /// Estimated total retained heap bytes across `LayoutStore` arena buffers.
-  public var estimatedArenaBytes: UInt64 {
+  package var estimatedArenaBytes: UInt64 {
     let slotBytes = UInt64(slots.capacity) &* UInt64(MemoryLayout<RetainedSlot>.stride)
     let cacheBytes =
       UInt64(measureCaches.capacity) &* UInt64(MemoryLayout<MeasureCache>.stride)
@@ -83,7 +83,7 @@ public struct LayoutStore: ~Copyable, Sendable {
     return slotBytes &+ cacheBytes &+ childBytes &+ expBytes &+ gridBytes
   }
 
-  public init(capacity: Int = 32, recordExplanations: Bool = false) {
+  package init(capacity: Int = 32, recordExplanations: Bool = false) {
     let cap = max(4, capacity)
     self.slots = UniqueArray<RetainedSlot>(capacity: cap)
     self.measureCaches = UniqueArray<MeasureCache>()
@@ -143,7 +143,7 @@ public struct LayoutStore: ~Copyable, Sendable {
   }
 
   /// Adds a new layout node with the given style and returns its dense `LayoutNodeID`.
-  public mutating func addNode(style: CompactStyle = CompactStyle()) -> LayoutNodeID {
+  package mutating func addNode(style: CompactStyle = CompactStyle()) -> LayoutNodeID {
     liveNodeCount += 1
     if let reused = freeSlots.popLast() {
       let idx = Int(reused)
@@ -163,7 +163,7 @@ public struct LayoutStore: ~Copyable, Sendable {
   }
 
   /// Updates the style of `id`. Skips dirtying if the new style equals the stored style.
-  public mutating func setStyle(_ style: CompactStyle, for id: LayoutNodeID) {
+  package mutating func setStyle(_ style: CompactStyle, for id: LayoutNodeID) {
     guard let idx = liveSlotIndex(id) else {
       return
     }
@@ -176,7 +176,7 @@ public struct LayoutStore: ~Copyable, Sendable {
   }
 
   /// Returns the current style of `id`, or `nil` if the node does not exist.
-  public func style(of id: LayoutNodeID) -> CompactStyle? {
+  package func style(of id: LayoutNodeID) -> CompactStyle? {
     guard let idx = liveSlotIndex(id) else {
       return nil
     }
@@ -189,7 +189,7 @@ extension LayoutStore {
   ///
   /// Invalid/dead node IDs, duplicates, self-parenting, and ancestor cycles are filtered out.
   /// Reparenting a child detaches it from its previous live parent and marks that parent dirty.
-  public mutating func setChildren(_ children: [LayoutNodeID], for parent: LayoutNodeID) {
+  package mutating func setChildren(_ children: [LayoutNodeID], for parent: LayoutNodeID) {
     guard let pIdx = liveSlotIndex(parent) else {
       return
     }
@@ -243,7 +243,7 @@ extension LayoutStore {
   }
 
   /// Sets explicit CSS Grid column and row track templates for `id`.
-  public mutating func setGridTemplate(
+  package mutating func setGridTemplate(
     columns: [GridTrack],
     rows: [GridTrack] = [],
     for id: LayoutNodeID
@@ -312,7 +312,7 @@ extension LayoutStore {
   }
 
   /// Removes `id` from its parent, detaches its children, and recycles its slot.
-  public mutating func removeNode(_ id: LayoutNodeID) {
+  package mutating func removeNode(_ id: LayoutNodeID) {
     guard let idx = liveSlotIndex(id) else {
       return
     }
@@ -377,7 +377,7 @@ extension LayoutStore {
   }
 
   /// Marks `id` and all of its ancestors dirty, invalidating their layout caches.
-  public mutating func markDirty(_ id: LayoutNodeID) {
+  package mutating func markDirty(_ id: LayoutNodeID) {
     var current = id.rawValue
     var steps = 0
     let maxSteps = slots.count
@@ -405,7 +405,7 @@ extension LayoutStore {
   }
 
   /// Returns whether `id` currently requires re-layout.
-  public func isDirty(_ id: LayoutNodeID) -> Bool {
+  package func isDirty(_ id: LayoutNodeID) -> Bool {
     guard let idx = liveSlotIndex(id) else {
       return false
     }
@@ -415,7 +415,7 @@ extension LayoutStore {
 
 extension LayoutStore {
   /// Computes layout for the tree rooted at `root` within `(availableWidth, availableHeight)`.
-  public mutating func computeLayout(
+  package mutating func computeLayout(
     root: LayoutNodeID,
     availableWidth: Float,
     availableHeight: Float,
@@ -474,7 +474,7 @@ extension LayoutStore {
   }
 
   /// Visits each live direct child of `id` in order with zero heap allocation.
-  public func forEachChild(of id: LayoutNodeID, _ body: (LayoutNodeID) -> Void) {
+  package func forEachChild(of id: LayoutNodeID, _ body: (LayoutNodeID) -> Void) {
     guard let idx = liveSlotIndex(id) else { return }
     let start = Int(slots[idx].childStart)
     let count = Int(slots[idx].childCount)
@@ -487,7 +487,7 @@ extension LayoutStore {
   }
 
   /// Returns the computed rect of `id` relative to its parent's border box.
-  public func layout(of id: LayoutNodeID) -> LayoutRect {
+  package func layout(of id: LayoutNodeID) -> LayoutRect {
     guard let idx = liveSlotIndex(id) else {
       return .zero
     }
@@ -495,7 +495,7 @@ extension LayoutStore {
   }
 
   /// Returns the computed rect of `id` with its origin accumulated from the tree root.
-  public func absoluteLayout(of id: LayoutNodeID) -> LayoutRect {
+  package func absoluteLayout(of id: LayoutNodeID) -> LayoutRect {
     guard let idx = liveSlotIndex(id) else {
       return .zero
     }
@@ -519,7 +519,7 @@ extension LayoutStore {
   }
 
   /// Returns the computed first text baseline of `id` relative to its border-box top, if any.
-  public func firstBaseline(of id: LayoutNodeID) -> Float? {
+  package func firstBaseline(of id: LayoutNodeID) -> Float? {
     guard let idx = liveSlotIndex(id) else {
       return nil
     }
@@ -528,7 +528,7 @@ extension LayoutStore {
   }
 
   /// Returns the computed last text baseline of `id` relative to its border-box top, if any.
-  public func lastBaseline(of id: LayoutNodeID) -> Float? {
+  package func lastBaseline(of id: LayoutNodeID) -> Float? {
     guard let idx = liveSlotIndex(id) else {
       return nil
     }

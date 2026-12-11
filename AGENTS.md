@@ -45,11 +45,16 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 
 - Toolchain: **Swift 6.4+** pinned via `.swift-version` (`6.4`) and managed by `swiftly`.
 - After code changes, run the checks directly (CI runs the same commands as separate steps):
-  - `swift format lint --strict --recursive Sources Tests Examples Package.swift`
+  - `swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift`
   - `swift build`
   - `swift test` (use `--filter <Suite>` for focused runs). GPU suites pass on the software
     fallback when no hardware adapter is available; set `SERENA_REQUIRE_GPU=1` to make them
     require a real GPU and fail without one (CI sets it on Lavapipe).
+  - `swift build --package-path Examples` and `swift test --package-path Examples` verify the
+    seven apps and app-facing contracts without access to package-only declarations.
+  - `swift test --package-path Macros` verifies the independently resolved macro package.
+  - `bash scripts/build-docs.sh --strict` checks the public DocC catalog.
+  - `swift run -c release serena-bench --samples 3 --check-alloc` checks steady frames.
 - Linting uses only the toolchain's built-in `swift format` with the repo `.swift-format` config. Do not add SwiftLint or other third-party linters.
 - Use **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively — do not add `XCTest` targets or `XCTest`-dependent test helpers.
 - **CI matrix**: Automatic CI (`.github/workflows/ci.yml`) runs **Linux (`swift:6.4`)** and **macOS (`Xcode 27`)** on `push`/`pull_request`. **Windows CI** is disabled on automatic runs to save CI latency and runner cost; run it on demand via `.github/workflows/windows.yml` (`gh workflow run windows.yml`) before releases or after Windows-specific changes.

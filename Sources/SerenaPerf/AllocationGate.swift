@@ -3,20 +3,20 @@ private import Synchronization
 
 /// Point-in-time snapshot of live process heap usage and resident set size.
 @frozen
-public struct HeapSnapshot: BitwiseCopyable, Sendable, Equatable, Hashable {
+package struct HeapSnapshot: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Number of live heap allocations reported by the allocator (`0` when unavailable).
-  public let blocksInUse: UInt64
+  package let blocksInUse: UInt64
   /// Number of live allocated heap bytes reported by the allocator (`0` when unavailable).
-  public let bytesInUse: UInt64
+  package let bytesInUse: UInt64
   /// Live process resident set size (RSS) in bytes.
-  public let residentBytes: UInt64
+  package let residentBytes: UInt64
   /// Whether `blocksInUse` is backed by a live allocator counter on the current platform.
-  public let hasBlockCounter: Bool
+  package let hasBlockCounter: Bool
   /// Whether `bytesInUse` is backed by a live allocator counter on the current platform.
-  public let hasByteCounter: Bool
+  package let hasByteCounter: Bool
 
   @inlinable
-  public init(
+  package init(
     blocksInUse: UInt64,
     bytesInUse: UInt64,
     residentBytes: UInt64,
@@ -134,7 +134,7 @@ public enum AllocationGate {
   }
 
   /// Captures a point-in-time snapshot of live heap counters and process RSS.
-  public static func snapshot() -> HeapSnapshot {
+  package static func snapshot() -> HeapSnapshot {
     let raw = serena_read_heap_stats()
     return HeapSnapshot(
       blocksInUse: raw.blocks_in_use,
@@ -146,7 +146,7 @@ public enum AllocationGate {
   }
 
   /// Reads the live process resident set size (RSS) in bytes.
-  public static func processRSSBytes() -> UInt64 {
+  package static func processRSSBytes() -> UInt64 {
     serena_read_process_rss_bytes()
   }
 
@@ -206,7 +206,7 @@ public enum AllocationGate {
   }
 
   /// Computes an overflow-safe signed `AllocationDelta` between two `HeapSnapshot` readings.
-  public static func delta(
+  package static func delta(
     from before: HeapSnapshot,
     to after: HeapSnapshot,
     cumulativeAllocations: UInt64 = 0,

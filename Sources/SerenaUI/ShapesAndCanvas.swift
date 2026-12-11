@@ -82,13 +82,13 @@ extension InsettableShape {
 
 /// Concrete primitive view lowering any `Shape` directly into one leaf node's `canvasPrimitives`.
 public struct StyledShapeView<Content: Shape>: PrimitiveView, ViewLowerable, PaintedLeafView {
-  public let shape: Content
-  public let fillStyle: AnyShapeStyle
-  public let strokeStyle: AnyShapeStyle
-  public let lineWidth: Float
-  public let provenance: SourceProvenance
+  private let shape: Content
+  private let fillStyle: AnyShapeStyle
+  private let strokeStyle: AnyShapeStyle
+  private let lineWidth: Float
+  private let provenance: SourceProvenance
 
-  public init<F: ShapeStyle, S: ShapeStyle>(
+  fileprivate init<F: ShapeStyle, S: ShapeStyle>(
     shape: Content,
     fill: F,
     stroke: S,

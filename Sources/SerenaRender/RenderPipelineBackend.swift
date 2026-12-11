@@ -1,9 +1,9 @@
-public import SerenaCore
+package import SerenaCore
 private import Synchronization
 
 /// Backend-agnostic rendering contract consumed by `RenderPipeline` on `@RenderActor`,
 /// decoupling runtime and UI modules from concrete GPU driver modules (`SerenaGPU`, `SerenaMetal`).
-public protocol RenderPipelineBackend: AnyObject {
+package protocol RenderPipelineBackend: AnyObject {
   var adapterInfo: WebGPUAdapterInfo { get }
   var activeAdapterInfo: WebGPUAdapterInfo? { get }
   var isUsingHardwareGPU: Bool { get }
@@ -68,21 +68,21 @@ public protocol RenderPipelineBackend: AnyObject {
 }
 
 extension RenderPipelineBackend {
-  public func submit(
+  package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
     try submit(globals: globals, instances: instances, effectPayloads: [])
   }
 
-  public func submitWithoutReadback(
+  package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
     try submitWithoutReadback(globals: globals, instances: instances, effectPayloads: [])
   }
 
-  public func createSurfaceTarget(
+  package func createSurfaceTarget(
     descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
@@ -98,7 +98,7 @@ extension RenderPipelineBackend {
     )
   }
 
-  public func present(
+  package func present(
     to surface: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
@@ -109,16 +109,16 @@ extension RenderPipelineBackend {
 
 /// Parameters passed to a registered `RenderBackendRegistry` factory when constructing a backend.
 @frozen
-public struct RenderBackendRequest: Sendable, Equatable {
-  public var width: Int
-  public var height: Int
-  public var clearColor: SIMD4<Float>
-  public var preferNativeGPU: Bool
-  public var executionMode: GPUExecutionMode
-  public var backendPreference: GPUBackendPreference?
+package struct RenderBackendRequest: Sendable, Equatable {
+  package var width: Int
+  package var height: Int
+  package var clearColor: SIMD4<Float>
+  package var preferNativeGPU: Bool
+  package var executionMode: GPUExecutionMode
+  package var backendPreference: GPUBackendPreference?
 
   @inlinable
-  public init(
+  package init(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,
@@ -136,33 +136,33 @@ public struct RenderBackendRequest: Sendable, Equatable {
 }
 
 /// Factory closure constructing a `RenderPipelineBackend` for `RenderBackendRegistry`.
-public typealias RenderPipelineBackendFactory =
+package typealias RenderPipelineBackendFactory =
   @Sendable (RenderBackendRequest) -> any RenderPipelineBackend
 
 /// Thread-safe registry allowing concrete GPU modules (`SerenaGPU`, `SerenaDesktop`) to supply
 /// the default `RenderPipelineBackend` implementation to `SerenaRuntime` without inverting target
 /// dependencies.
-public enum RenderBackendRegistry: Sendable {
+package enum RenderBackendRegistry: Sendable {
   private static let factoryStorage = Mutex<RenderPipelineBackendFactory?>(nil)
 
   /// Registers the process-wide default backend factory.
-  public static func register(_ factory: @escaping RenderPipelineBackendFactory) {
+  package static func register(_ factory: @escaping RenderPipelineBackendFactory) {
     factoryStorage.withLock { $0 = factory }
   }
 
   /// Clears any registered backend factory (primarily for unit tests).
-  public static func reset() {
+  package static func reset() {
     factoryStorage.withLock { $0 = nil }
   }
 
   /// Returns `true` when a backend factory has been registered.
-  public static var hasRegisteredFactory: Bool {
+  package static var hasRegisteredFactory: Bool {
     factoryStorage.withLock { $0 != nil }
   }
 
   /// Constructs a `RenderPipelineBackend` using the registered factory, or `nil` if none is
   /// registered.
-  public static func makeBackend(
+  package static func makeBackend(
     _ request: RenderBackendRequest
   ) -> (any RenderPipelineBackend)? {
     let factory = factoryStorage.withLock { $0 }
@@ -170,7 +170,7 @@ public enum RenderBackendRegistry: Sendable {
   }
 
   /// Convenience helper constructing a `RenderPipelineBackend` from basic viewport parameters.
-  public static func makeBackend(
+  package static func makeBackend(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,

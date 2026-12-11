@@ -285,7 +285,7 @@ extension NavigationStack {
         return built
       }
       return AnyView(
-        VStack(alignment: .center, spacing: theme.spacing.sm, justify: .center) {
+        VStack(spacing: theme.spacing.sm, contentAlignment: .center) {
           Text("No destination registered for \(String(describing: element.value))")
             .foregroundStyle(theme.palette.foregroundMuted)
         }
@@ -353,7 +353,7 @@ private struct NavigationBarChromeView: View {
       HStack(alignment: .center, spacing: theme.spacing.sm) {
         if canGoBack {
           HStack(alignment: .center, spacing: 4) {
-            Image(icon: .chevronLeft, size: 14)
+            Image(systemName: "chevron-left", size: 14)
               .foregroundStyle(theme.palette.accent)
             Text("Back")
               .font(theme.typography.callout)
@@ -380,7 +380,7 @@ private struct NavigationBarChromeView: View {
                 .font(theme.typography.title)
                 .fontWeight(.semiBold)
                 .foregroundStyle(theme.palette.foreground)
-                .role(.heading)
+                .accessibilityRole(.heading)
                 .accessibilityLabel(title)
                 .id("navigation.title")
             }
@@ -406,12 +406,12 @@ private struct NavigationBarChromeView: View {
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.sm)
       .frame(minHeight: 44)
       .background(theme.palette.surface)
-      .alignSelf(.stretch)
-      .role(.toolbar)
+      .fillCrossAxis()
+      .accessibilityRole(.toolbar)
       .accessibilityLabel(title ?? "Navigation Bar")
       Divider()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
   }
 }

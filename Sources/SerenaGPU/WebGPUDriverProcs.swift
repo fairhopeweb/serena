@@ -68,7 +68,7 @@ internal typealias SurfaceHandle = WGPUHandle<SurfaceTag>
 
 /// `@safe` leaf holding all dynamically resolved `webgpu.h` and `wgpu.h` C ABI function pointers.
 @safe
-internal struct WebGPUNativeProcs: @unchecked Sendable {
+internal struct WebGPUNativeProcs: Sendable {
   // Instance & extensions
   let createInstance: WGPUProcCreateInstance
   let instanceRelease: WGPUProcInstanceRelease

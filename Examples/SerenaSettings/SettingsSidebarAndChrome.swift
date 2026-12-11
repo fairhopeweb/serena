@@ -37,7 +37,7 @@ struct SettingsView: View {
       .frame(height: .auto, minHeight: .points(0))
       .flexGrow(1)
       .flexShrink(1)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("settings-split-view")
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
@@ -132,7 +132,7 @@ struct SettingsView: View {
     .padding(horizontal: 14, vertical: 0)
     .frame(height: 44)
     .background(theme.palette.surface)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
     .id("settings-titlebar")
   }
@@ -184,18 +184,18 @@ struct SettingsSidebarPane: View {
               .lineLimit(1)
             Spacer()
           }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           .tag(pane)
           .id("settings-sidebar-\(pane.rawValue)")
         }
       }
       .listStyle(.sidebar)
       .flexGrow(1)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("settings-sidebar-list")
     }
     .padding(top: 10, leading: 0, bottom: 8, trailing: 0)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
     .id("settings-sidebar-pane")
   }
@@ -228,7 +228,7 @@ struct SettingsSidebarPane: View {
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
     .padding(horizontal: 10, vertical: 0)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -272,7 +272,7 @@ struct SettingsSidebarPane: View {
     .border(theme.palette.border.scaledOpacity(by: 0.65), width: 1)
     .cornerRadius(theme.radii.md)
     .padding(horizontal: 10, vertical: 0)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("settings-profile-card")
   }
 }

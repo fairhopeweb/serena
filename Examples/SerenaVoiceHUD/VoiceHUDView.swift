@@ -1,5 +1,6 @@
 import Observation
 import Serena
+import SerenaRender
 
 /// Dark ambient studio wallpaper showcase framing the Hex-class floating voice HUD so physical
 /// `LiquidGlass` refraction, Fresnel specular, and `GlassEffectContainer` `smin` union shine.
@@ -191,9 +192,9 @@ struct VoiceHUDView: View {
   var body: some View {
     GlassEffectContainer(spacing: 14) {
       primaryPill()
-        .alignSelf(.center)
+        .stackAlignment(horizontal: .center)
       transcriptChip()
-        .alignSelf(.center)
+        .stackAlignment(horizontal: .center)
     }
     .onAppear {
       model.registerHoldToTalkTrigger(in: globalShortcuts, panelController: panelController)

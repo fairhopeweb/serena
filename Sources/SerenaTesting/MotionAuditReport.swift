@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 public import SerenaMotion
 internal import SerenaRuntime
 
@@ -52,7 +52,7 @@ public struct MotionAuditReport: Sendable, Equatable {
   }
 
   /// Largest observed velocity jump for `nodeID` across `property` (or all tracked properties).
-  public func maxVelocityJump(nodeID: NodeID, property: MotionProperty? = nil) -> Double {
+  package func maxVelocityJump(nodeID: NodeID, property: MotionProperty? = nil) -> Double {
     if let property {
       return trace.maxVelocityJump(node: nodeID.motionID, property: property)
     }

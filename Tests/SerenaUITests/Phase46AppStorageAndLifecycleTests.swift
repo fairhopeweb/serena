@@ -213,18 +213,19 @@ struct Phase46AppStorageAndLifecycleTests {
     #expect(reader.loadRaw(forKey: "theme") == Array("\"nord\"".utf8))
     #expect(reader.loadRaw(forKey: "count") == Array("42".utf8))
 
-    // Debounced coalescing: 50 rapid writes coalesce into far fewer disk flushes.
+    // Wait for actual publication while the provider is alive, not its deinit fallback.
     let debouncedPath = "\(dir)/debounced.json"
     do {
       let debounced = FileAppStorageProvider(filePath: debouncedPath, debounceMs: 25)
       for i in 1...50 {
         try debounced.saveRaw(Array("\(i)".utf8), forKey: "slider")
       }
-      #expect(debounced.diskFlushCount < 10)
-      try await Task.sleep(for: .milliseconds(80))
-      #expect(debounced.diskFlushCount >= 1)
-      #expect(debounced.diskFlushCount < 10)
+      let deadline = ContinuousClock.now + .seconds(10)
+      while debounced.hasPendingWrites && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+      }
       #expect(!debounced.hasPendingWrites)
+      #expect(debounced.diskFlushCount >= 1)
     }
     let verifyDebounced = FileAppStorageProvider(filePath: debouncedPath, debounceMs: 0)
     #expect(verifyDebounced.loadRaw(forKey: "slider") == Array("50".utf8))

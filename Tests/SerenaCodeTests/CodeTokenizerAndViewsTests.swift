@@ -24,7 +24,7 @@ private struct ThemeToggleCodeView: View {
         CodeView("let value = 42", language: .swift, keyPrefix: "theme-code")
           .id("theme-code-box")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(resolvedTheme.palette.canvas)
@@ -258,21 +258,21 @@ struct CodeTokenizerAndViewsTests {
           lineHeight: 22,
           keyPrefix: "code-rt"
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         CodeView(
           lines: ["plain text with spaces"],
           language: .plain,
           showLineNumbers: false,
           keyPrefix: "code-plain"
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         CodeView(
           lines: ["foo(())"],
           language: .swift,
           showLineNumbers: false,
           keyPrefix: "code-coal"
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
       .padding(12)
       .background(theme.palette.canvas),
@@ -344,11 +344,11 @@ struct CodeTokenizerAndViewsTests {
         SplitDiffView(
           lines: diffLines, language: .swift, mode: .split, title: "App.swift", keyPrefix: "sd"
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         SplitDiffView(
           lines: diffLines, language: .swift, mode: .unified, title: "App.swift", keyPrefix: "ud"
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
       .padding(8),
       width: 680,

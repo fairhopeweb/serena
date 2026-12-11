@@ -11,7 +11,7 @@ View modifiers write into a flat 8-byte Copy-on-Write `StylePatch` rather than w
 Core value types and modifier families include:
 
 - **Alignment, geometry, and style values**: `HorizontalAlignment`, `VerticalAlignment`, `Alignment`, `UnitPoint`, `Axis.Set`, `Edge.Set`, RTL-aware `EdgeInsets`, `CoordinateSpace`, ``Color`` (16-byte `BitwiseCopyable` `View & ShapeStyle`), semantic `ShapeStyle` tokens (`.primary`, `.secondary`, `.tertiary`, `.tint`, `.background`), and ``LinearGradient`` / ``RadialGradient`` / ``AngularGradient``.
-- **Layout**: `.frame(width:height:alignment:)`, `.frame(minWidth:idealWidth:maxWidth:minHeight:idealHeight:maxHeight:alignment:)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.alignSelf(_:)`, `.position(...)`, `.aspectRatio(_:contentMode:)`, `.gridSpan(columns:rows:)`, `.fixedSize(...)`, `.layoutPriority(_:)`, `.safeAreaPadding(...)`.
+- **Layout**: `.frame(width:height:alignment:)`, `.frame(minWidth:idealWidth:maxWidth:minHeight:idealHeight:maxHeight:alignment:)`, `.padding(...)`, `.margin(...)`, `.flexGrow(_:)`, `.flexShrink(_:)`, `.fillCrossAxis()`, `.stackAlignment(horizontal:)`, `.stackAlignment(vertical:)`, `.position(...)`, `.aspectRatio(_:contentMode:)`, `.gridSpan(columns:rows:)`, `.fixedSize(...)`, `.layoutPriority(_:)`, `.safeAreaPadding(...)`.
 - **Visuals, transforms, clips, glass, and effects**: `.background(_:)`, `.foregroundStyle(_:)`, `.tint(_:)`, `.cornerRadius(_:)`, `.cornerRadii(_:)`, `.squircleRadius(_:)`, `.border(_:width:)`, `.shadow(color:radius:x:y:)`, `.elevation(_:)`, `.scaleEffect(_:anchor:)`, `.rotationEffect(_:anchor:)`, `.clipShape(_:style:)`, `.mask(alignment:_:)`, `.clipToBounds(_:)`, `.clipFade(...)`, `.backdropBlur(_:)`, `.blur(radius:)`, `.opacity(_:)`, `.offset(x:y:)`, ``Material`` (`.ultraThinMaterial`, `.regularMaterial`, `.thickMaterial`), ``Glass`` via `.glassEffect(_:in:)`, ``GlassEffectContainer``, ``MeshGradient``, `.glowEffect(...)`, `.pulseEffect(...)`, `.shimmerEffect(...)`, `.grainEffect(...)`, `.shaderEffect(_:)`, `.layerEffect(_:)`, `.layerIsolation(_:)`, `.zIndex(_:)`.
 - **Motion, animations, and live bindings**: ``withAnimation(_:_:)``, ``withAnimation(_:completionCriteria:_:completion:)``, `.animation(_:value:)`, `.transition(_:)` with composable ``AnyTransition``, `.contentTransition(.numericText())`, ``Namespace`` + `.matchedGeometryEffect(id:in:)`, ``PhaseAnimator``, ``KeyframeAnimator``, `.loopEffect(...)`, `.liveOffset(_:)`, `.liveColor(_:)`, `.liveOpacity(_:)`, and ``LiveWaveformView`` backed by ``LiveBars``.
 - **Gestures, interactions, and semantics**: Composable ``Gesture`` protocol (``TapGesture``, ``LongPressGesture``, ``DragGesture``, ``MagnifyGesture``, ``RotateGesture``) via `.gesture(_:)`, `.simultaneousGesture(_:)`, `.highPriorityGesture(_:)`, `.onTapGesture(count:perform:)`, `.keyboardShortcut(_:modifiers:)`, `.draggable` / `.dropDestination`, `.reorderContainer` / `.reorderable`, `.swipeActionsContainer` / `.swipeActions`, `.id(_:)`, `.accessibilityLabel(_:)`, `.accessibilityValue(_:)`, `.accessibilityHint(_:)`, `.accessibilityAddTraits(_:)`, `.accessibilityHidden(_:)`, `.allowsHitTesting(_:)`, `.contentShape(_:)`, `.disabled(_:)`, `.focusable(_:)`, `.hidden()`, `.liveRegion(_:)`, `.onPress(_:)`, `.onHover(_:)`, `.onPointerEvent(_:)`, `.onKeyDown(_:)`.
@@ -20,13 +20,13 @@ Wrap expensive subtrees in ``ObservedSubtree`` to scope SE-0506 `Observation` tr
 
 ## State, bindings, environment, preferences, focus, and lifecycle
 
-Serena pairs cross-platform `Observation` (`@Observable`) with macro-free reactive wrappers isolated to ``AppActor``:
+Serena pairs cross-platform `Observation` (`@Observable`) with macro-free reactive wrappers isolated to `AppActor`:
 
 - **Lazy ``State``**: Stores view-local state keyed by `StructuralPath` using `@autoclosure` lazy initialization so reference models and initializers execute once per mounted view identity and persist across parent rebuilds.
 - **``Binding`` and ``Bindable``**: ``Binding`` supports `@dynamicMemberLookup` key-path projection (`$binding.childField`) and `Binding.constant(_:)`. ``Bindable`` projects any `ReferenceWritableKeyPath` on an `@AppActor @Observable` class into two-way ``Binding`` values via `$model.property`.
-- **``EnvironmentValues`` and ``Environment``**: Read key-path environment values (`theme`, `colorScheme`, `isEnabled`, `reducedMotion`, `controlSize`, `viewportSize`, `safeAreaInsets`, `dismiss`, `openURL`, `asyncImageLoader`, `imageCache`, `fontResolutionPolicy`, `i18n`, `globalShortcuts`, `togglePanel`, or custom `EnvironmentKey`s) via `@Environment(\.keyPath)`, and inject or read `@Observable` objects by type via `.environment(model)` and `@Environment(Model.self)`.
+- **``EnvironmentValues`` and ``Environment``**: Read key-path environment values (`theme`, `colorScheme`, `isEnabled`, `reducedMotion`, `controlSize`, `viewportSize`, `safeAreaInsets`, `dismiss`, `openURL`, `asyncImageLoader`, `imageCache`, `fontResolutionPolicy`, `i18n` (with `SerenaI18n`), `globalShortcuts`, `togglePanel`, or custom `EnvironmentKey`s) via `@Environment(\.keyPath)`, and inject or read `@Observable` objects by type via `.environment(model)` and `@Environment(Model.self)`.
 - **``PreferenceKey``**: Propagate structured data upward from descendant views via `.preference(key:value:)` and react to changes via `.onPreferenceChange(_:perform:)`.
-- **``FocusState``**: Bind a `Bool` or optional `Hashable & Sendable` focus field directly to ``FocusStateMachine`` using `.focused(_:)` or `.focused(_:equals:)`.
+- **``FocusState``**: Bind a `Bool` or optional `Hashable & Sendable` focus field directly to `FocusStateMachine` using `.focused(_:)` or `.focused(_:equals:)`.
 - **Lifecycle modifiers**: Attach `.onAppear(_:)`, `.onDisappear(_:)`, `.onChange(of:initial:_:)`, `.task(priority:_:)`, and `.task(id:priority:_:)` to any view. Structured tasks start on mount, cancel and restart automatically when `id` changes, and cancel cleanly on unmount or host teardown.
 
 ```swift
@@ -75,7 +75,7 @@ Arrange views with ``VStack``, ``HStack``, ``ZStack``, `Box`, CSS ``GridView``, 
 - **``ViewThatFits``**: Measure candidate views in declaration order along specified `Axis.Set` bounds and render the first candidate that fits (falling back to the last candidate when none fits).
 - **Custom ``Layout`` protocol and ``AnyLayout``**: Implement `sizeThatFits(proposal:subviews:cache:)` and `placeSubviews(in:proposal:subviews:cache:)` over `LayoutSubviews`, or swap dynamically between layouts with ``AnyLayout`` (`VStackLayout`, `HStackLayout`, `ZStackLayout`).
 - **`TimelineView`**: Re-evaluate content on structured `.task(id:)` schedules (`TimelineView(.animation)`, `.periodic(from:by:)`, `.everyMinute`, `.explicit(_:)`), automatically adapting cadence when `@Environment(\.reducedMotion)` is enabled.
-- **``AsyncImage`` and ``AsyncImageLoader``**: Decode images off-actor through `@Environment(\.asyncImageLoader)` and `@Environment(\.imageCache)` (``ImageCache``), exposing ``AsyncImagePhase`` (`.empty`, `.success(Image)`, `.failure(Error)`) with in-flight request coalescing and structured cancellation. ``AsyncImageLoader/default`` supports `file://` URLs and `data:` URIs built in and throws ``AsyncImageError`` (`.unsupportedURLScheme`) for `http://` and `https://` unless you inject a custom HTTP loader via `.environment(\.asyncImageLoader, ...)`.
+- **``AsyncImage`` and ``AsyncImageLoader``**: Decode images off-actor through `@Environment(\.asyncImageLoader)` and `@Environment(\.imageCache)` (`ImageCache`), exposing ``AsyncImagePhase`` (`.empty`, `.success(Image)`, `.failure(Error)`) with in-flight request coalescing and structured cancellation. ``AsyncImageLoader/default`` supports `file://` URLs and `data:` URIs built in and throws ``AsyncImageError`` (`.unsupportedURLScheme`) for `http://` and `https://` unless you inject a custom HTTP loader via `.environment(\.asyncImageLoader, ...)`.
 
 ## Navigation, structural containers, and auto-anchored presentations
 
@@ -84,7 +84,7 @@ Compose multi-pane desktop applications and modal workflows declaratively in `Se
 - **Navigation and tabular views**: ``NavigationStack`` (`NavigationPath`, `NavigationLink`, `.navigationDestination(for:)`, `.navigationTitle(_:)`, `.navigationSubtitle(_:)`), 2- and 3-column ``NavigationSplitView``, ``TabView``, and declarative ``Table`` with single/multi-row selection and 1M-row virtualization.
 - **Structural containers**: ``Form``, ``Section``, `DisclosureGroup`, `OutlineGroup`, `ContentUnavailableView`, and declarative `Menu`.
 - **Auto-anchored presentations and chrome**: Attach `.sheet(isPresented:onDismiss:content:)` / `.sheet(item:)`, `.popover(isPresented:attachmentAnchor:arrowEdge:content:)` / `.popover(item:)`, `.alert(_:isPresented:actions:message:)`, `.confirmationDialog(_:isPresented:actions:message:)`, `.inspector(isPresented:content:)`, `.contextMenu`, `.help(_:)`, `.searchable(text:prompt:)`, and `.toolbar { ToolbarItem / ToolbarSpacer }`. Popovers, tooltips, and context menus read committed layout bounds and resolve collision-aware viewport flips automatically, while sheets, popovers, and inspectors wire `@Environment(\.dismiss)` automatically.
-- **Desktop overlays and menu bar daemons**: Combine ``OverlayPanel`` with ``MenuBarExtra`` and ``GlobalShortcutCenter`` for Spotlight-style launchers and floating HUD daemons.
+- **Desktop overlays and menu bar daemons**: Combine ``OverlayPanel`` with ``MenuBarExtra`` and `GlobalShortcutCenter` for Spotlight-style launchers and floating HUD daemons.
 
 ## Interactive controls, images, and style protocols
 
@@ -95,7 +95,7 @@ Compose multi-pane desktop applications and modal workflows declaratively in `Se
 | `Button` | Push button honoring `.buttonStyle(_:)` (`.automatic`, `.plain`, `.bordered`, `.borderedProminent`, `.borderless`, `.link`, custom `ButtonStyle`) |
 | `Toggle` | Binary switch honoring `.toggleStyle(_:)` (`.automatic`, `.switch`, `.checkbox`, `.button`, custom `ToggleStyle`) |
 | `TextField` | Single-line `Binding<String>` or `TextFieldController` input honoring `.textFieldStyle(_:)` (`.plain`, `.roundedBorder`), `.submitLabel`, `.onSubmit`, IME, and undo/redo |
-| `TextEditor` | Multi-line `Binding<String>` or `TextFieldController` editing surface backed by ``TextEdit`` |
+| `TextEditor` | Multi-line `Binding<String>` or `TextFieldController` editing surface backed by `TextEdit` |
 | `SecureField` | Masked single-line password input |
 | `Slider` | Continuous or stepped horizontal slider (`Double`/`Float` ``Binding``) with optional lock-free ``Live`` output |
 | `Checkbox` | Toggleable checkbox with checked/unchecked semantic states |
@@ -140,20 +140,20 @@ Canvas { ctx, size in
 
 ## ScrollView and sticky sections
 
-``ScrollView`` runs inertial scroll physics on ``RenderActor`` at 120 Hz and exposes declarative controls on ``AppActor``:
+``ScrollView`` runs inertial scroll physics on `RenderActor` and exposes declarative controls on `AppActor`:
 
 - **Value-type ``ScrollPosition``**: Bound via `.scrollPosition($position)`, supporting `scrollTo(id:anchor:)`, `scrollTo(edge:)`, `scrollTo(x:)`, `scrollTo(y:)`, `scrollTo(point:)`, `viewID(type:)`, and bidirectional user-scroll writeback.
 - **``ScrollViewReader``**: Passes a `ScrollViewProxy` into its closure for programmatic `proxy.scrollTo(id, anchor:animated:)` jumps.
-- **Indicators, snapping, axis locking, edge fades, and geometry**: Configure `.scrollIndicators(_:)`, `.scrollTargetBehavior(_:)` (`.free`, `.viewAligned`, `.paging` resolved by ``ScrollSnapPlanner``), `.scrollGestureAxisLock(_:)`, `.scrollEdgeEffectStyle(_:for:)` (lowered directly onto GPU `clipFade`), and `.onScrollGeometryChange(for:of:action:)`.
-- **Sticky ``Section`` headers**: Wrap grouped content in ``Section`` inside a vertical ``ScrollView``, declarative ``List``, or ``LazyVStack`` (`pinnedViews: [.sectionHeaders]`) to attach GPU-pinned sticky headers resolved in `Double`-precision virtual coordinates by ``StickySectionMath``.
+- **Indicators, snapping, axis locking, edge fades, and geometry**: Configure `.scrollIndicators(_:)`, `.scrollTargetBehavior(_:)` (`.free`, `.viewAligned`, `.paging` resolved by `ScrollSnapPlanner`), `.scrollGestureAxisLock(_:)`, `.scrollEdgeEffectStyle(_:for:)` (lowered directly onto GPU `clipFade`), and `.onScrollGeometryChange(for:of:action:)`.
+- **Sticky ``Section`` headers**: Wrap grouped content in ``Section`` inside a vertical ``ScrollView``, declarative ``List``, or ``LazyVStack`` (`pinnedViews: [.sectionHeaders]`) to attach GPU-pinned sticky headers resolved in `Double`-precision virtual coordinates by `StickySectionMath`.
 
 ## Declarative and million-row variable-height List, lazy stacks, and grids
 
-``List``, ``LazyVStack``, ``LazyHStack``, ``LazyVGrid``, and ``LazyHGrid`` support both declarative ``ViewBuilder`` composition (``Section``, `ForEach`, static rows, `PinnedScrollableViews`, and ``GridItem`` tracks) and `O(1)` realized-node virtualization backed by ``VariableHeightIndex`` and ``ListController``:
+``List``, ``LazyVStack``, ``LazyHStack``, ``LazyVGrid``, and ``LazyHGrid`` support both declarative ``ViewBuilder`` composition (``Section``, `ForEach`, static rows, `PinnedScrollableViews`, and ``GridItem`` tracks) and `O(1)` realized-node virtualization backed by `VariableHeightIndex` and ``ListController``:
 
-- **Fenwick-tree ``VariableHeightIndex``**: Stores row heights in `Double`-precision virtual coordinates using a `UniqueArray<Double>` Binary Indexed Tree. When all rows match `estimatedRowHeight`, initialization allocates zero Fenwick storage and runs offset queries in `O(1)`. Once measured heights diverge, height updates, prefix-sum offsets (`offset(of:)`), and offset-to-row binary lifting (`rowIndex(atOffset:)`) run in `O(log N)`.
+- **Fenwick-tree `VariableHeightIndex`**: Stores row heights in `Double`-precision virtual coordinates using a `UniqueArray<Double>` Binary Indexed Tree. When all rows match `estimatedRowHeight`, initialization allocates zero Fenwick storage and runs offset queries in `O(1)`. Once measured heights diverge, height updates, prefix-sum offsets (`offset(of:)`), and offset-to-row binary lifting (`rowIndex(atOffset:)`) run in `O(log N)`.
 - **Anchor-locked height measurement**: Calling `ListController.reportMeasuredHeight(at:height:anchorIndex:)` adjusts `scrollOffset` atomically whenever rows above the visible anchor change height, preventing scroll jumps.
-- **Zero intra-window commits and 120 Hz scroll sync**: `ListController.needsWindowCommit(forScrollOffset:)` skips view lowering while scrolling stays within the materialized overscan window while synchronized with 120 Hz ``ScrollPhysics``.
+- **Overscan**: `ListController.needsWindowCommit(forScrollOffset:)` skips view lowering while scrolling stays within the materialized overscan window.
 
 ```swift
 List(
@@ -187,5 +187,5 @@ Specialized developer, document, localization, and macro packages stay opt-in so
 - **`SerenaCode`**: 56-language incremental syntax-highlighted `CodeView`, unified/side-by-side `SplitDiffView`, and `CodeTokenizer` (`IncrementalSyntaxDocument`, `StepBudget`).
 - **`SerenaMarkdown`**: Streaming linear-time `MarkdownParser` and `MarkdownView` with a pluggable `codeBlockRenderer` parameter and `EnvironmentValues.markdownCodeBlockRenderer` modifier (`.markdownCodeBlockRenderer(_:)`) so callers can render fenced code blocks with `SerenaCode.CodeView`, `SerenaMermaid.MermaidDiagramView`, or custom views with zero hard dependency.
 - **`SerenaMermaid`**: Streaming 10-diagram `MermaidParser` and theme-aware `MermaidDiagramView`.
-- **`SerenaI18n`**: Zero-allocation CLDR localization (`LocaleID`, `MessageCatalog`, `I18nContext`).
+- **`SerenaI18n`**: Message catalogs, plural rules, and number and relative-time formatting (`LocaleID`, `MessageCatalog`, `I18nContext`).
 - **`Macros/` (`SerenaMacros`)**: Isolated SwiftPM sub-package providing `@Entry` for custom `EnvironmentValues` and `FocusValues` without adding `swift-syntax` to the root package dependency graph.

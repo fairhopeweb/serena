@@ -107,7 +107,7 @@ public struct NativeSurfaceView: PrimitiveView, ViewLowerable {
   public let semanticLabel: String
   public let semanticValue: String?
   public let onPlacementChange: (@AppActor (NativeSurfacePlacement) -> Void)?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   internal let source: NativeSurfaceSource
 

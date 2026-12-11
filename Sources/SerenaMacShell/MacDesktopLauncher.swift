@@ -4,9 +4,9 @@
 
   /// Pure-Swift macOS `NSWorkspace` external URL, file-open, and Finder-reveal helpers.
   @safe
-  public enum MacDesktopLauncher {
+  package enum MacDesktopLauncher {
     /// Validates that `urlString` contains no control/whitespace chars and uses an external scheme.
-    public static func validateExternalURL(_ urlString: String) -> Bool {
+    package static func validateExternalURL(_ urlString: String) -> Bool {
       guard !urlString.isEmpty && !urlString.utf8.contains(0) else { return false }
       for scalar in urlString.unicodeScalars {
         let v = scalar.value
@@ -22,7 +22,7 @@
 
     /// Opens an external `http`/`https`/`mailto` URL via `NSWorkspace.shared`.
     @discardableResult
-    public static func openURL(_ urlString: String) -> Bool {
+    package static func openURL(_ urlString: String) -> Bool {
       guard validateExternalURL(urlString), let url = URL(string: urlString) else {
         return false
       }
@@ -31,14 +31,14 @@
 
     /// Opens a local file or directory path via `NSWorkspace.shared`.
     @discardableResult
-    public static func openPath(_ path: String) -> Bool {
+    package static func openPath(_ path: String) -> Bool {
       guard !path.isEmpty && !path.utf8.contains(0) else { return false }
       return NSWorkspace.shared.open(URL(fileURLWithPath: path))
     }
 
     /// Reveals and selects a local file or directory in Finder via `NSWorkspace.shared`.
     @discardableResult
-    public static func revealPath(_ path: String) -> Bool {
+    package static func revealPath(_ path: String) -> Bool {
       guard !path.isEmpty && !path.utf8.contains(0) else { return false }
       NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
       return true

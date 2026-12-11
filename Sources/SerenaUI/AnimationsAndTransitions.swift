@@ -156,7 +156,7 @@ public struct Animation: Sendable, Equatable, Hashable {
   }
 
   /// Resolved `SerenaMotion.MotionCurve` incorporating `speedFactor`.
-  public var motionCurve: MotionCurve {
+  package var motionCurve: MotionCurve {
     let invSpeed = 1.0 / max(speedFactor, 1e-4)
     switch curve {
     case .spring(let spring):
@@ -170,20 +170,6 @@ public struct Animation: Sendable, Equatable, Hashable {
     case .instant:
       return .instant
     }
-  }
-
-  /// Resolved `SerenaMotion.MotionAnimationSpec` capturing curve, delay, repeat, velocity, and
-  /// blend controls.
-  public var motionSpec: MotionAnimationSpec {
-    MotionAnimationSpec(
-      curve: motionCurve,
-      delay: delaySeconds,
-      repeatCount: repeatCountValue,
-      repeatForever: isRepeatingForever,
-      autoreverses: autoreverses,
-      initialVelocity: initialVelocityValue,
-      blend: blendMode
-    )
   }
 
   /// Resolves the effective `MotionCurve` honoring `reducedMotion`.
@@ -379,18 +365,12 @@ private final class PreviousAnimationValueBox<Value> {
 }
 
 /// View modifier stamping `animation` onto its lowered subtree strictly when `value` changes.
-public struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
+internal struct ValueAnimationView<Content: View, Value: Equatable & Sendable>:
   PrimitiveView, ViewLowerable
 {
-  public let content: Content
-  public let animation: Animation?
-  public let value: Value
-
-  public init(content: Content, animation: Animation?, value: Value) {
-    self.content = content
-    self.animation = animation
-    self.value = value
-  }
+  let content: Content
+  let animation: Animation?
+  let value: Value
 
   @AppActor
   internal func lower(
@@ -480,7 +460,7 @@ extension View {
   public func animation<V: Equatable & Sendable>(
     _ animation: Animation?,
     value: V
-  ) -> ValueAnimationView<Self, V> {
+  ) -> some View {
     ValueAnimationView(content: self, animation: animation, value: value)
   }
 }

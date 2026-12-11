@@ -1,19 +1,19 @@
 private import SerenaImage
-public import SerenaRender
+package import SerenaRender
 
 /// Pure-Swift multi-resolution application icon synthesizer, resampler, and `.icns`/PNG encoder.
-public enum PackageIconSynthesizer {
+package enum PackageIconSynthesizer {
   /// Four-byte Apple `.icns` container signature (`"icns"`).
-  public static let icnsMagic: [UInt8] = [0x69, 0x63, 0x6E, 0x73]
+  package static let icnsMagic: [UInt8] = [0x69, 0x63, 0x6E, 0x73]
 
   /// Maximum encoded icon input size accepted (32 MiB).
-  public static let maxIconInputBytes: Int = 32 * 1_024 * 1_024
+  package static let maxIconInputBytes: Int = 32 * 1_024 * 1_024
 
   /// Maximum target output icon dimension (4096 px).
-  public static let maxIconDimension: Int = 4_096
+  package static let maxIconDimension: Int = 4_096
 
   /// Canonical Apple `.icns` PNG chunk layout covering 16px through 1024px (`@1x` and `@2x`).
-  public static let icnsChunkSpec: [(fourCC: String, size: Int)] = [
+  package static let icnsChunkSpec: [(fourCC: String, size: Int)] = [
     ("icp4", 16),
     ("icp5", 32),
     ("icp6", 64),
@@ -35,13 +35,13 @@ public enum PackageIconSynthesizer {
   ]
 
   /// Returns `true` when `bytes` is a structurally valid Apple `.icns` container with image data.
-  public static func isValidICNS(_ bytes: [UInt8]) -> Bool {
+  package static func isValidICNS(_ bytes: [UInt8]) -> Bool {
     Self.extractICNSChunks(bytes) != nil
   }
 
   /// Parses an Apple `.icns` container into `(fourCC, payload)` chunks, returning `nil` if
   /// malformed, empty, or metadata-only.
-  public static func extractICNSChunks(
+  package static func extractICNSChunks(
     _ bytes: [UInt8]
   ) -> [(fourCC: String, payload: [UInt8])]? {
     guard bytes.count >= 16 && bytes.count <= Self.maxIconInputBytes else { return nil }
@@ -86,7 +86,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Synthesizes Serena's default procedural diamond-sparkle icon on a rounded squircle gradient.
-  public static func synthesizeDefaultIcon(size: Int = 1_024) -> RGBA8Framebuffer {
+  package static func synthesizeDefaultIcon(size: Int = 1_024) -> RGBA8Framebuffer {
     let clampedSize = min(max(size, 1), Self.maxIconDimension)
     var out = [UInt8](repeating: 0, count: clampedSize * clampedSize * 4)
     let invSize = 1.0 / Float(clampedSize)
@@ -111,7 +111,7 @@ public enum PackageIconSynthesizer {
   /// Resamples `source` directly into an aspect-preserving centered subrect inside a
   /// `size × size` square framebuffer using premultiplied linear light without allocating an
   /// oversized intermediate square canvas.
-  public static func resample(
+  package static func resample(
     _ source: RGBA8Framebuffer,
     toSquare size: Int
   ) -> RGBA8Framebuffer {
@@ -145,7 +145,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Encodes a complete multi-resolution Apple `.icns` container from `source`.
-  public static func encodeICNS(from source: RGBA8Framebuffer) -> [UInt8] {
+  package static func encodeICNS(from source: RGBA8Framebuffer) -> [UInt8] {
     var cachedPNGs: [Int: [UInt8]] = [:]
     let descendingSizes = [1_024, 512, 256, 128, 64, 32, 16]
     var previousLevel: RGBA8Framebuffer?
@@ -183,7 +183,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Encodes a square FreeDesktop PNG icon (default `256 × 256`) from `source`.
-  public static func encodeFreeDesktopPNG(
+  package static func encodeFreeDesktopPNG(
     from source: RGBA8Framebuffer,
     size: Int = 256
   ) -> [UInt8] {
@@ -193,7 +193,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Builds an Apple `.icns` container from raw `.icns`, `.png`, `.jpg`, `.webp`, or `.svg` bytes.
-  public static func encodeICNS(
+  package static func encodeICNS(
     fromEncodedImage bytes: [UInt8],
     sourcePath: String = "<memory>"
   ) throws(PackageError) -> [UInt8] {
@@ -209,7 +209,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Builds a square FreeDesktop PNG from raw `.icns`, `.png`, `.jpg`, `.webp`, or `.svg` bytes.
-  public static func encodeFreeDesktopPNG(
+  package static func encodeFreeDesktopPNG(
     fromEncodedImage bytes: [UInt8],
     size: Int = 256,
     sourcePath: String = "<memory>"
@@ -225,7 +225,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Loads `iconPath` (or synthesizes Serena's default 1024px Retina icon when `nil`) into `.icns`.
-  public static func loadOrSynthesizeICNS(iconPath: String?) throws(PackageError) -> [UInt8] {
+  package static func loadOrSynthesizeICNS(iconPath: String?) throws(PackageError) -> [UInt8] {
     guard let iconPath else {
       let base = Self.synthesizeDefaultIcon(size: 1_024)
       return Self.encodeICNS(from: base)
@@ -235,7 +235,7 @@ public enum PackageIconSynthesizer {
   }
 
   /// Loads `iconPath` (or synthesizes Serena's default icon when `nil`) into a FreeDesktop PNG.
-  public static func loadOrSynthesizeFreeDesktopPNG(
+  package static func loadOrSynthesizeFreeDesktopPNG(
     iconPath: String?,
     size: Int = 256
   ) throws(PackageError) -> [UInt8] {

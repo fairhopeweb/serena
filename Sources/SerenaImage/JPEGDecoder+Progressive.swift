@@ -470,9 +470,9 @@ extension JPEGDecoder {
 
     let mcuWidth = frame.maxH * 8
     let mcuHeight = frame.maxV * 8
-    var coeffs = [Double](repeating: 0.0, count: 64)
-    var idctTemp = [Double](repeating: 0.0, count: 64)
-    var blockPixels = [UInt8](repeating: 0, count: 64)
+    var coeffs = InlineArray<64, Double>(repeating: 0.0)
+    var idctTemp = InlineArray<64, Double>(repeating: 0.0)
+    var blockPixels = InlineArray<64, UInt8>(repeating: 0)
     var mcuPlanes = frame.components.map { comp in
       [UInt8](repeating: 0, count: comp.hSample * 8 * comp.vSample * 8)
     }
@@ -526,7 +526,7 @@ extension JPEGDecoder {
     source: [Int16],
     base: Int,
     quantTable: [Int],
-    into coeffs: inout [Double]
+    into coeffs: inout InlineArray<64, Double>
   ) -> Bool {
     coeffs[0] = Double(Int(source[base]) &* quantTable[0])
     var hasAC = false

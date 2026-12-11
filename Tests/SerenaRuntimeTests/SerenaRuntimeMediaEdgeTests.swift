@@ -102,7 +102,7 @@ struct SerenaRuntimeMediaEdgeTests {
         background: .clear,
         cornerRadii: SIMD4(20, 20, 20, 20),
         clipToBounds: true,
-        clipFade: SIMD4(20, 0, 20, 0)
+        layer: .init(clipFade: SIMD4(20, 0, 20, 0))
       ),
       children: [
         NodeDescriptor(
@@ -117,7 +117,7 @@ struct SerenaRuntimeMediaEdgeTests {
             background: .clear,
             cornerRadii: SIMD4(0, 12, 0, 12),
             clipToBounds: true,
-            clipFade: SIMD4(12, 16, 12, 16)
+            layer: .init(clipFade: SIMD4(12, 16, 12, 16))
           ),
           children: [
             NodeDescriptor(
@@ -157,7 +157,7 @@ struct SerenaRuntimeMediaEdgeTests {
       visual: NodeVisual(
         background: .clear,
         clipToBounds: true,
-        clipFade: SIMD4(8, 24, 16, 32)
+        layer: .init(clipFade: SIMD4(8, 24, 16, 32))
       ),
       children: [
         NodeDescriptor(
@@ -252,7 +252,7 @@ struct SerenaRuntimeMediaEdgeTests {
         NodeDescriptor(
           id: 2,
           style: CompactStyle(display: .none, width: .points(100), height: .points(40)),
-          visual: NodeVisual(image: NodeImage(key: imgKey, framebuffer: imgFB)),
+          visual: NodeVisual(content: .init(image: NodeImage(key: imgKey, framebuffer: imgFB))),
           text: (text, baseStyle),
           textSpans: spans
         )

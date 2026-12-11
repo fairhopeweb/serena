@@ -1,15 +1,15 @@
 /// Axis-aligned 2D rectangle in diagram points.
 @frozen
-public struct MermaidRect: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Float
-  public var y: Float
-  public var width: Float
-  public var height: Float
+package struct MermaidRect: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var x: Float
+  package var y: Float
+  package var width: Float
+  package var height: Float
 
-  public static let zero = MermaidRect(x: 0, y: 0, width: 0, height: 0)
+  package static let zero = MermaidRect(x: 0, y: 0, width: 0, height: 0)
 
   @inlinable
-  public init(x: Float, y: Float, width: Float, height: Float) {
+  package init(x: Float, y: Float, width: Float, height: Float) {
     self.x = x
     self.y = y
     self.width = width
@@ -18,16 +18,16 @@ public struct MermaidRect: BitwiseCopyable, Sendable, Equatable, Hashable {
 }
 
 /// Positioned 2D node produced by `MermaidLayout`.
-public struct MermaidLayoutNode: Sendable, Equatable {
-  public let id: String
-  public let label: String
-  public let shape: MermaidNodeShape
-  public let rect: MermaidRect
-  public let members: [String]
-  public let colorIndex: Int
-  public let depth: Int
+package struct MermaidLayoutNode: Sendable, Equatable {
+  package let id: String
+  package let label: String
+  package let shape: MermaidNodeShape
+  package let rect: MermaidRect
+  package let members: [String]
+  package let colorIndex: Int
+  package let depth: Int
 
-  public init(
+  package init(
     id: String,
     label: String,
     shape: MermaidNodeShape,
@@ -47,16 +47,16 @@ public struct MermaidLayoutNode: Sendable, Equatable {
 }
 
 /// Routed 2D polyline edge produced by `MermaidLayout`.
-public struct MermaidLayoutEdge: Sendable, Equatable {
-  public let fromID: String
-  public let toID: String
-  public let points: [SIMD2<Float>]
-  public let label: String?
-  public let labelPosition: SIMD2<Float>?
-  public let style: MermaidEdgeStyle
-  public let hasArrow: Bool
+package struct MermaidLayoutEdge: Sendable, Equatable {
+  package let fromID: String
+  package let toID: String
+  package let points: [SIMD2<Float>]
+  package let label: String?
+  package let labelPosition: SIMD2<Float>?
+  package let style: MermaidEdgeStyle
+  package let hasArrow: Bool
 
-  public init(
+  package init(
     fromID: String,
     toID: String,
     points: [SIMD2<Float>],
@@ -76,12 +76,12 @@ public struct MermaidLayoutEdge: Sendable, Equatable {
 }
 
 /// Bounding box for a laid-out flowchart subgraph or container.
-public struct MermaidLayoutGroup: Sendable, Equatable {
-  public let id: String
-  public let title: String
-  public let rect: MermaidRect
+package struct MermaidLayoutGroup: Sendable, Equatable {
+  package let id: String
+  package let title: String
+  package let rect: MermaidRect
 
-  public init(id: String, title: String, rect: MermaidRect) {
+  package init(id: String, title: String, rect: MermaidRect) {
     self.id = id
     self.title = title
     self.rect = rect
@@ -89,17 +89,17 @@ public struct MermaidLayoutGroup: Sendable, Equatable {
 }
 
 /// Radial wedge geometry for a Mermaid pie chart slice.
-public struct MermaidPieSlice: Sendable, Equatable {
-  public let label: String
-  public let value: Double
-  public let percentage: Double
-  public let center: SIMD2<Float>
-  public let radius: Float
-  public let startAngle: Float
-  public let endAngle: Float
-  public let colorIndex: Int
+package struct MermaidPieSlice: Sendable, Equatable {
+  package let label: String
+  package let value: Double
+  package let percentage: Double
+  package let center: SIMD2<Float>
+  package let radius: Float
+  package let startAngle: Float
+  package let endAngle: Float
+  package let colorIndex: Int
 
-  public init(
+  package init(
     label: String,
     value: Double,
     percentage: Double,
@@ -121,18 +121,18 @@ public struct MermaidPieSlice: Sendable, Equatable {
 }
 
 /// Horizontal track bar or milestone diamond inside a Mermaid Gantt layout.
-public struct MermaidGanttBar: Sendable, Equatable {
-  public let id: String
-  public let title: String
-  public let section: String
-  public let rect: MermaidRect
-  public let isMilestone: Bool
-  public let isDone: Bool
-  public let isActive: Bool
-  public let isCritical: Bool
-  public let colorIndex: Int
+package struct MermaidGanttBar: Sendable, Equatable {
+  package let id: String
+  package let title: String
+  package let section: String
+  package let rect: MermaidRect
+  package let isMilestone: Bool
+  package let isDone: Bool
+  package let isActive: Bool
+  package let isCritical: Bool
+  package let colorIndex: Int
 
-  public init(
+  package init(
     id: String,
     title: String,
     section: String,
@@ -156,13 +156,13 @@ public struct MermaidGanttBar: Sendable, Equatable {
 }
 
 /// Vertical sequence diagram participant lifeline.
-public struct MermaidLifeline: Sendable, Equatable {
-  public let participantID: String
-  public let x: Float
-  public let topY: Float
-  public let bottomY: Float
+package struct MermaidLifeline: Sendable, Equatable {
+  package let participantID: String
+  package let x: Float
+  package let topY: Float
+  package let bottomY: Float
 
-  public init(participantID: String, x: Float, topY: Float, bottomY: Float) {
+  package init(participantID: String, x: Float, topY: Float, bottomY: Float) {
     self.participantID = participantID
     self.x = x
     self.topY = topY
@@ -171,16 +171,16 @@ public struct MermaidLifeline: Sendable, Equatable {
 }
 
 /// Positioned standalone text label (title, legend, axis tick, branch name, or section header).
-public struct MermaidLayoutLabel: Sendable, Equatable {
-  public let text: String
-  public let position: SIMD2<Float>
-  public let fontSize: Float
-  public let isBold: Bool
-  public let isMuted: Bool
-  public let centered: Bool
-  public let swatchColorIndex: Int?
+package struct MermaidLayoutLabel: Sendable, Equatable {
+  package let text: String
+  package let position: SIMD2<Float>
+  package let fontSize: Float
+  package let isBold: Bool
+  package let isMuted: Bool
+  package let centered: Bool
+  package let swatchColorIndex: Int?
 
-  public init(
+  package init(
     text: String,
     position: SIMD2<Float>,
     fontSize: Float = 11.5,
@@ -200,20 +200,20 @@ public struct MermaidLayoutLabel: Sendable, Equatable {
 }
 
 /// Deterministic 2D scene geometry emitted by `MermaidLayout.layout(_:maxWidth:)`.
-public struct MermaidScene: Sendable, Equatable {
-  public let kind: MermaidDiagramKind
-  public let title: String?
-  public let width: Float
-  public let height: Float
-  public let nodes: [MermaidLayoutNode]
-  public let edges: [MermaidLayoutEdge]
-  public let groups: [MermaidLayoutGroup]
-  public let slices: [MermaidPieSlice]
-  public let bars: [MermaidGanttBar]
-  public let lifelines: [MermaidLifeline]
-  public let labels: [MermaidLayoutLabel]
+package struct MermaidScene: Sendable, Equatable {
+  package let kind: MermaidDiagramKind
+  package let title: String?
+  package let width: Float
+  package let height: Float
+  package let nodes: [MermaidLayoutNode]
+  package let edges: [MermaidLayoutEdge]
+  package let groups: [MermaidLayoutGroup]
+  package let slices: [MermaidPieSlice]
+  package let bars: [MermaidGanttBar]
+  package let lifelines: [MermaidLifeline]
+  package let labels: [MermaidLayoutLabel]
 
-  public init(
+  package init(
     kind: MermaidDiagramKind,
     title: String? = nil,
     width: Float,
@@ -240,7 +240,7 @@ public struct MermaidScene: Sendable, Equatable {
   }
 
   /// `true` when the laid-out scene contains no renderable geometry.
-  public var isEmpty: Bool {
+  package var isEmpty: Bool {
     nodes.isEmpty && edges.isEmpty && slices.isEmpty && bars.isEmpty && labels.isEmpty
   }
 }

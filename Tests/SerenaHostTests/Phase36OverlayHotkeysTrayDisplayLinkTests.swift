@@ -44,6 +44,11 @@ struct Phase36OverlayHotkeysTrayDisplayLinkTests {
     #expect((flags & 0x0001_0000) != 0)
     #expect((flags & 0x0002_0000) != 0)
     #expect((flags & 0x8000_0000) != 0)
+    let paletteFlags = SDL3WindowHost.buildWindowFlags(
+      config: cfg, visible: false, overlaySpec: palette, videoDriverName: "cocoa"
+    )
+    #expect((paletteFlags & 0x8000_0000) == 0)
+    #expect((paletteFlags & 0x0002_0000) != 0)
   }
 
   @Test("GlobalShortcutHoldMachine guarantees 1:1 Pressed/Released under repeat bursts")

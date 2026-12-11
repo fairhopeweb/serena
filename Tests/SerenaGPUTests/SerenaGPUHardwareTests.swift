@@ -22,6 +22,16 @@ internal enum HardwareTestEnv {
     GPUTestEnvironment.requiresGPU || cachedHardwareProbe
   }
 
+  // Metal availability alone cannot enable tests that explicitly select WebGPU.
+  private static let cachedWebGPUProbe =
+    (try? SerenaGPUBackend(
+      width: 1, height: 1, executionMode: .hardwareOnly, backendPreference: .wgpu
+    )) != nil
+
+  static var isWebGPUAvailableOrRequired: Bool {
+    GPUTestEnvironment.requiresGPU || cachedWebGPUProbe
+  }
+
   static func makeHardwareBackend(
     width: Int,
     height: Int,

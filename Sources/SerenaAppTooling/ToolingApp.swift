@@ -1,5 +1,5 @@
 public import SerenaInspector
-public import SerenaRuntime
+package import SerenaRuntime
 public import SerenaUI
 
 /// Outcome produced when parsing custom `ToolingApp.ExtraOptions` tokens.
@@ -52,7 +52,7 @@ public struct ToolingLaunchContext: Sendable {
   public let args: CLIArgs
   public let isLiveWindowMode: Bool
 
-  public init(args: CLIArgs, isLiveWindowMode: Bool) {
+  package init(args: CLIArgs, isLiveWindowMode: Bool) {
     self.args = args
     self.isLiveWindowMode = isLiveWindowMode
   }
@@ -121,26 +121,26 @@ extension AppSceneCatalog {
   /// Returns tooling `SceneDescriptor` entries for every window and named scene declared by
   /// `appType`.
   @AppActor
-  public static func descriptors<A: App>(for appType: A.Type) -> [SceneDescriptor] {
+  package static func descriptors<A: App>(for appType: A.Type) -> [SceneDescriptor] {
     descriptors(for: appType.init())
   }
 
   /// Returns tooling `SceneDescriptor` entries for every window and named scene declared by `app`.
   @AppActor
-  public static func descriptors<A: App>(for app: A) -> [SceneDescriptor] {
+  package static func descriptors<A: App>(for app: A) -> [SceneDescriptor] {
     sceneEntries(for: app).map(\.descriptor)
   }
 
   /// Resolves `app`'s scene graph into runnable `AppSceneEntry<AnyView>` entries.
   @AppActor
-  public static func sceneEntries<A: App>(for app: A) -> [AppSceneEntry<AnyView>] {
+  package static func sceneEntries<A: App>(for app: A) -> [AppSceneEntry<AnyView>] {
     sceneEntries(from: resolve(app))
   }
 
   /// Converts a `SceneCatalog` into runnable `AppSceneEntry<AnyView>` entries without duplicate
   /// scene names, placing `"default"` first whenever declared so launches without `--scene` select
   /// it deterministically.
-  public static func sceneEntries(from catalog: SceneCatalog) -> [AppSceneEntry<AnyView>] {
+  package static func sceneEntries(from catalog: SceneCatalog) -> [AppSceneEntry<AnyView>] {
     var namedByName: [String: AppSceneEntry<AnyView>] = [:]
     var namedOrder: [String] = []
     for named in catalog.namedScenes {

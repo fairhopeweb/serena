@@ -393,7 +393,7 @@ extension DesktopWindowLoop {
       return
     }
 
-    _ = Self.applyPendingShellUpdates(slot: &slot)
+    slot.applyPendingShellUpdates()
     if Self.shouldStopGlobal(session: session)
       || slot.context.shellControls.isCloseRequested
       || !slot.context.host.windowState.isOpen
@@ -405,10 +405,7 @@ extension DesktopWindowLoop {
       return
     }
 
-    let workerErrorBox = session.workerErrorBox
-    slot.workersTask = Task.detached(priority: .userInitiated) {
-      await Self.runWindowWorkerGroup(context: slotContext, workerErrorBox: workerErrorBox)
-    }
+    slot.startWorkers(reportingTo: session.workerErrorBox)
     slots.append(slot)
     if slots.count == 1 {
       session.activeWakeProxy.setPrimary(slots.first?.context.host.wakeHandle)

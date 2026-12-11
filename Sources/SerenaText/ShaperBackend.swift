@@ -1,13 +1,13 @@
 /// Input parameters for shaping a single uniform-face, uniform-direction text run.
-public struct ShapingRunRequest: Sendable, Equatable {
-  public var text: String
-  public var baseClusterOffset: Int
-  public var direction: TextDirection
-  public var fontSize: Float
-  public var letterSpacing: Float
-  public var spanIndex: Int
+package struct ShapingRunRequest: Sendable, Equatable {
+  package var text: String
+  package var baseClusterOffset: Int
+  package var direction: TextDirection
+  package var fontSize: Float
+  package var letterSpacing: Float
+  package var spanIndex: Int
 
-  public init(
+  package init(
     text: String,
     baseClusterOffset: Int = 0,
     direction: TextDirection = .ltr,
@@ -25,19 +25,19 @@ public struct ShapingRunRequest: Sendable, Equatable {
 }
 
 /// Pluggable text shaping backend (`PureSwiftShaperBackend` or `HarfBuzzShaperBackend`).
-public protocol TextShaperBackend: Sendable {
+package protocol TextShaperBackend: Sendable {
   var backendName: String { get }
   func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph]
 }
 
 /// Default zero-dependency pure-Swift shaper supporting full OpenType `GSUB`/`GPOS`/`GDEF`
 /// complex-script shaping (with an O(n) fast path for faces without OpenType layout tables).
-public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
-  public var backendName: String { "PureSwift" }
+package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
+  package var backendName: String { "PureSwift" }
 
-  public init() {}
+  package init() {}
 
-  public func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
+  package func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
     if let tables = face.openTypeLayout {
       return OpenTypeShaper.shapeRun(request, face: face, tables: tables)
@@ -92,21 +92,21 @@ public struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
 /// Automatically activates `hb_shape` whenever `libharfbuzz` is available on the host and the
 /// target `SFNTFontFace` exposes raw SFNT bytes via `rawFontBytes: [UInt8]?`. Seamlessly falls back
 /// to `PureSwiftShaperBackend` when either condition is unmet.
-public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
+package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   private let loader: HarfBuzzDynamicLoader
   private let fallback: PureSwiftShaperBackend
 
   /// `true` when the underlying `HarfBuzzDynamicLoader` resolved `libharfbuzz` symbols.
-  public var isHarfBuzzActive: Bool { loader.isAvailable }
+  package var isHarfBuzzActive: Bool { loader.isAvailable }
 
   /// `true` when `libharfbuzz` resolved `hb_font_set_variations` for variable-font shaping.
-  public var supportsVariations: Bool { loader.supportsVariations }
+  package var supportsVariations: Bool { loader.supportsVariations }
 
-  public var backendName: String {
+  package var backendName: String {
     loader.isAvailable ? "HarfBuzz" : "PureSwift"
   }
 
-  public init(
+  package init(
     loader: HarfBuzzDynamicLoader = HarfBuzzDynamicLoader.shared,
     fallback: PureSwiftShaperBackend = PureSwiftShaperBackend()
   ) {
@@ -115,14 +115,14 @@ public struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   }
 
   /// Returns `true` when `hb_shape` will be invoked for `face` instead of the pure-Swift fallback.
-  public func canShape(face: SFNTFontFace) -> Bool {
+  package func canShape(face: SFNTFontFace) -> Bool {
     if face.hasActiveVariations {
       return loader.supportsVariations && face.hasRawFontData
     }
     return loader.isAvailable && face.hasRawFontData
   }
 
-  public func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
+  package func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
     let variations = face.harfBuzzVariations
     if !variations.isEmpty && !loader.supportsVariations {

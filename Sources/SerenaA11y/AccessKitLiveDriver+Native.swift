@@ -5,95 +5,25 @@ internal import SerenaCore
   internal import CSerenaAccessKitBridge
 #endif
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
-  internal import WinSDK
-#endif
-
-/// `@safe` ref-counted owner of a dynamically loaded or statically bundled `accesskit-c` library.
+/// Keeps the selected dynamic library resident or resolves the linked AccessKit bridge.
 @safe
-internal final class AccessKitLibraryBox: @unchecked Sendable {
+internal enum AccessKitLibraryBox: Sendable {
   static let bundledLibrarySentinel = "<bundled:accesskit-c>"
 
-  let path: String
-  private let isBundledStatic: Bool
-  #if os(Windows)
-    private let module: HMODULE?
-  #else
-    private let handle: UnsafeMutableRawPointer?
-  #endif
+  case bundled
+  case dynamic(DynamicLibrary)
 
-  init(bundledPath: String) {
-    self.path = bundledPath
-    self.isBundledStatic = true
-    #if os(Windows)
-      unsafe self.module = nil
-    #else
-      unsafe self.handle = nil
-    #endif
-  }
-
-  #if os(Windows)
-    @unsafe
-    init(path: String, module: HMODULE?) {
-      self.path = path
-      self.isBundledStatic = false
-      unsafe self.module = unsafe module
-    }
-  #else
-    @unsafe
-    init(path: String, handle: UnsafeMutableRawPointer?) {
-      self.path = path
-      self.isBundledStatic = false
-      unsafe self.handle = unsafe handle
-    }
-  #endif
-
-  deinit {
-    guard !isBundledStatic else { return }
-    #if os(Windows)
-      if let loaded = unsafe module {
-        _ = unsafe FreeLibrary(loaded)
-      }
-    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      if let opened = unsafe handle {
-        _ = unsafe dlclose(opened)
-      }
-    #endif
-  }
-
+  @unsafe
   func resolveRawSymbol(_ name: String) -> UnsafeMutableRawPointer? {
-    guard !name.isEmpty && !name.utf8.contains(0) else { return nil }
-    if isBundledStatic {
+    switch self {
+    case .dynamic(let library):
+      return unsafe library.symbolPointer(named: name)
+    case .bundled:
       #if canImport(CSerenaAccessKitBridge)
+        guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
         return name.withCString { cName in
-          guard let raw = unsafe serena_accesskit_bundled_symbol(cName) else {
-            return nil
-          }
+          guard let raw = unsafe serena_accesskit_bundled_symbol(cName) else { return nil }
           return unsafe UnsafeMutableRawPointer(mutating: raw)
-        }
-      #else
-        return nil
-      #endif
-    }
-    return unsafe withExtendedLifetime(self) {
-      #if os(Windows)
-        guard let loaded = unsafe module else { return nil }
-        return name.withCString { cName in
-          guard let proc = unsafe GetProcAddress(loaded, cName) else { return nil }
-          return unsafe unsafeBitCast(proc, to: UnsafeMutableRawPointer.self)
-        }
-      #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-        guard let opened = unsafe handle else { return nil }
-        return name.withCString { cName in
-          unsafe dlsym(opened, cName)
         }
       #else
         return nil
@@ -108,7 +38,7 @@ internal final class AccessKitLibraryBox: @unchecked Sendable {
 
 /// `@safe` table of resolved `accesskit-c` C-ABI function pointers.
 @safe
-internal struct AccessKitNativeProcs: @unchecked Sendable {
+internal struct AccessKitNativeProcs: Sendable {
   typealias NodeNewFn = @convention(c) (UInt8) -> UnsafeMutableRawPointer?
   typealias NodeSetStringFn = @convention(c) (UnsafeMutableRawPointer, UnsafePointer<CChar>) -> Void
   typealias NodePushChildFn = @convention(c) (UnsafeMutableRawPointer, UInt64) -> Void
@@ -129,23 +59,27 @@ internal struct AccessKitNativeProcs: @unchecked Sendable {
   typealias ActionHandlerFn =
     @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void
   typealias DeactivationHandlerFn = @convention(c) (UnsafeMutableRawPointer?) -> Void
-  typealias UnixAdapterNewFn =
-    @convention(c) (
-      TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
-      ActionHandlerFn, UnsafeMutableRawPointer?,
-      DeactivationHandlerFn, UnsafeMutableRawPointer?
-    ) -> UnsafeMutableRawPointer?
-  typealias WindowAdapterNewFn =
-    @convention(c) (
-      UnsafeMutableRawPointer?,
-      TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
-      ActionHandlerFn, UnsafeMutableRawPointer?
-    ) -> UnsafeMutableRawPointer?
-  typealias UnixUpdateIfActiveFn =
-    @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) -> Void
-  typealias QueuedUpdateIfActiveFn =
-    @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) ->
-    UnsafeMutableRawPointer?
+  #if os(Linux)
+    typealias AdapterNewFn =
+      @convention(c) (
+        TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
+        ActionHandlerFn, UnsafeMutableRawPointer?,
+        DeactivationHandlerFn, UnsafeMutableRawPointer?
+      ) -> UnsafeMutableRawPointer?
+    typealias UpdateIfActiveFn =
+      @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) ->
+      Void
+  #else
+    typealias AdapterNewFn =
+      @convention(c) (
+        UnsafeMutableRawPointer?,
+        TreeUpdateFactoryFn, UnsafeMutableRawPointer?,
+        ActionHandlerFn, UnsafeMutableRawPointer?
+      ) -> UnsafeMutableRawPointer?
+    typealias UpdateIfActiveFn =
+      @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) ->
+      UnsafeMutableRawPointer?
+  #endif
   typealias QueuedEventsRaiseFn = @convention(c) (UnsafeMutableRawPointer) -> Void
   typealias AdapterFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
 
@@ -162,8 +96,8 @@ internal struct AccessKitNativeProcs: @unchecked Sendable {
   let treeUpdateSetTree: TreeUpdateSetTreeFn
   let treeUpdateFree: TreeUpdateFreeFn
   let actionRequestFree: ActionRequestFreeFn
-  let platformAdapterNewSymbol: UnsafeMutableRawPointer
-  let platformAdapterUpdateSymbol: UnsafeMutableRawPointer
+  let platformAdapterNew: AdapterNewFn
+  let platformAdapterUpdateIfActive: UpdateIfActiveFn
   let platformAdapterFree: AdapterFreeFn
   let platformQueuedEventsRaise: QueuedEventsRaiseFn?
 }
@@ -210,11 +144,7 @@ internal enum AccessKitLibraryLoader {
   }
 
   static var isBundledStaticCompiledIn: Bool {
-    #if canImport(CSerenaAccessKitBridge)
-      "accesskit_node_new".withCString { unsafe serena_accesskit_bundled_symbol($0) != nil }
-    #else
-      false
-    #endif
+    AccessKitLibraryBox.bundled.hasSymbol("accesskit_node_new")
   }
 
   static var requiresQueuedEventsRaise: Bool {
@@ -262,7 +192,7 @@ internal enum AccessKitLibraryLoader {
 
   static func loadBundledStatic() -> LoadedLibrary? {
     #if canImport(CSerenaAccessKitBridge)
-      let box = AccessKitLibraryBox(bundledPath: AccessKitLibraryBox.bundledLibrarySentinel)
+      let box = AccessKitLibraryBox.bundled
       let (table, procs) = Self.resolveProcs(from: box)
       guard table.isComplete, let procs else { return nil }
       return LoadedLibrary(
@@ -288,8 +218,8 @@ internal enum AccessKitLibraryLoader {
     // Tier 1: SERENA_ACCESSKIT_LIB environment override via dynamic loader.
     if let envPath = envOverride, !envPath.isEmpty, !envPath.utf8.contains(0) {
       probed.append(envPath)
-      if let box = Self.openLibrary(envPath), let value = acceptDynamic(box) {
-        return DiscoveryResult(match: (box, envPath, value), probedCandidates: probed)
+      if let match = Self.discoverDynamic(candidatePaths: [envPath], accept: acceptDynamic) {
+        return DiscoveryResult(match: match, probedCandidates: probed)
       }
     }
 
@@ -322,8 +252,9 @@ internal enum AccessKitLibraryLoader {
     candidatePaths: [String],
     accept: (AccessKitLibraryBox) -> Value?
   ) -> (box: AccessKitLibraryBox, path: String, value: Value)? {
-    for path in candidatePaths where !path.isEmpty && !path.utf8.contains(0) {
-      guard let box = Self.openLibrary(path) else { continue }
+    for path in candidatePaths {
+      guard let library = DynamicLibrary(path: path) else { continue }
+      let box = AccessKitLibraryBox.dynamic(library)
       if let value = accept(box) {
         return (box, path, value)
       }
@@ -384,30 +315,11 @@ internal enum AccessKitLibraryLoader {
     }
     return nil
   }
-
-  static func openLibrary(_ path: String) -> AccessKitLibraryBox? {
-    guard !path.isEmpty && !path.utf8.contains(0) else { return nil }
-    #if os(Windows)
-      let loaded: HMODULE? = path.withCString(encodedAs: UTF16.self) { cPath in
-        unsafe LoadLibraryW(cPath)
-      }
-      guard let module = unsafe loaded else { return nil }
-      return unsafe AccessKitLibraryBox(path: path, module: module)
-    #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let opened: UnsafeMutableRawPointer? = path.withCString { cPath in
-        unsafe dlopen(cPath, RTLD_NOW | RTLD_LOCAL)
-      }
-      guard let handle = unsafe opened else { return nil }
-      return unsafe AccessKitLibraryBox(path: path, handle: handle)
-    #else
-      return nil
-    #endif
-  }
 }
 
 extension AccessKitLibraryLoader {
   @safe
-  private struct RawSymbolPointers: @unchecked Sendable {
+  private struct RawSymbolPointers {
     let nodeNew: UnsafeMutableRawPointer?
     let nodeSetLabel: UnsafeMutableRawPointer?
     let nodePushChild: UnsafeMutableRawPointer?
@@ -539,8 +451,11 @@ extension AccessKitLibraryLoader {
         actionRequestFree,
         to: AccessKitNativeProcs.ActionRequestFreeFn.self
       ),
-      platformAdapterNewSymbol: adapterNew,
-      platformAdapterUpdateSymbol: adapterUpdate,
+      platformAdapterNew: unsafeBitCast(adapterNew, to: AccessKitNativeProcs.AdapterNewFn.self),
+      platformAdapterUpdateIfActive: unsafeBitCast(
+        adapterUpdate,
+        to: AccessKitNativeProcs.UpdateIfActiveFn.self
+      ),
       platformAdapterFree: unsafeBitCast(adapterFree, to: AccessKitNativeProcs.AdapterFreeFn.self),
       platformQueuedEventsRaise: raiseFn
     )

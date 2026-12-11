@@ -1,4 +1,4 @@
-public import SerenaRender
+package import SerenaRender
 
 internal protocol TileTarget {
   mutating func blendPixel(x: Int, y: Int, source: SIMD4<Float>)
@@ -42,12 +42,12 @@ internal struct LocalScratch {
 }
 
 /// Deterministic 64×32 tiled CPU rasterizer mirroring Serena's GPU uber-quad pipeline.
-public enum TiledRasterizer {
-  public static let tileWidth = 64
-  public static let tileHeight = 32
+package enum TiledRasterizer {
+  package static let tileWidth = 64
+  package static let tileHeight = 32
 
   /// Synchronously rasterizes `instances` into `framebuffer` using 64×32 tile binning.
-  public static func render(
+  package static func render(
     into framebuffer: inout RGBA8Framebuffer,
     clearColor: SIMD4<Float> = .zero,
     globals: GlobalsUniform,
@@ -163,7 +163,7 @@ public enum TiledRasterizer {
 
   /// Parallel tiled CPU rasterizer dispatching disjoint 32-pixel tile rows concurrently via
   /// `@concurrent` `TaskGroup` tasks. Output is bit-exact with synchronous `render(...)`.
-  public static func renderParallel(
+  package static func renderParallel(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,

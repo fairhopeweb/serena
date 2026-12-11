@@ -1,4 +1,4 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Zero-allocation monotonic duration helper backed by Swift's `ContinuousClock`.
 internal enum FrameProfilerClock {
@@ -21,25 +21,25 @@ internal enum FrameProfilerClock {
 
 /// Single frame's end-to-end stage timings and GPU submission counters.
 @frozen
-public struct FrameProfileSample: BitwiseCopyable, Sendable, Equatable {
-  public var frameIndex: UInt64
-  public var lowerMs: Double
-  public var layoutMs: Double
-  public var encodeMs: Double
-  public var uploadMs: Double
-  public var gpuSubmitMs: Double
-  public var readbackMs: Double
-  public var totalFrameMs: Double
-  public var instanceCount: Int
-  public var layerPassCount: Int
-  public var commandBufferCount: Int
-  public var drawCallCount: Int
-  public var wasSkipped: Bool
+package struct FrameProfileSample: BitwiseCopyable, Sendable, Equatable {
+  package var frameIndex: UInt64
+  package var lowerMs: Double
+  package var layoutMs: Double
+  package var encodeMs: Double
+  package var uploadMs: Double
+  package var gpuSubmitMs: Double
+  package var readbackMs: Double
+  package var totalFrameMs: Double
+  package var instanceCount: Int
+  package var layerPassCount: Int
+  package var commandBufferCount: Int
+  package var drawCallCount: Int
+  package var wasSkipped: Bool
 
-  public static let zero = Self()
+  package static let zero = Self()
 
   @inlinable
-  public init(
+  package init(
     frameIndex: UInt64 = 0,
     lowerMs: Double = 0.0,
     layoutMs: Double = 0.0,
@@ -95,28 +95,28 @@ public struct FrameProfileSample: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Aggregated percentile and throughput telemetry computed over a rolling `FrameProfilerRing`.
-public struct FrameProfileSummary: Sendable, Equatable {
-  public let sampleCount: Int
-  public let totalFramesRecorded: UInt64
-  public let p50TotalMs: Double
-  public let p95TotalMs: Double
-  public let p50LowerMs: Double
-  public let p50LayoutMs: Double
-  public let p50EncodeMs: Double
-  public let p50UploadMs: Double
-  public let p50GpuSubmitMs: Double
-  public let p50ReadbackMs: Double
-  public let avgInstances: Double
-  public let avgLayerPasses: Double
-  public let avgCommandBuffers: Double
-  public let avgDrawCalls: Double
-  public let skippedFrames: Int
-  public let adapterName: String
-  public let backendKind: String
-  public let supportsTimestampQueries: Bool
-  public let isUsingHardwareGPU: Bool
+package struct FrameProfileSummary: Sendable, Equatable {
+  package let sampleCount: Int
+  package let totalFramesRecorded: UInt64
+  package let p50TotalMs: Double
+  package let p95TotalMs: Double
+  package let p50LowerMs: Double
+  package let p50LayoutMs: Double
+  package let p50EncodeMs: Double
+  package let p50UploadMs: Double
+  package let p50GpuSubmitMs: Double
+  package let p50ReadbackMs: Double
+  package let avgInstances: Double
+  package let avgLayerPasses: Double
+  package let avgCommandBuffers: Double
+  package let avgDrawCalls: Double
+  package let skippedFrames: Int
+  package let adapterName: String
+  package let backendKind: String
+  package let supportsTimestampQueries: Bool
+  package let isUsingHardwareGPU: Bool
 
-  public init(
+  package init(
     sampleCount: Int = 0,
     totalFramesRecorded: UInt64 = 0,
     p50TotalMs: Double = 0.0,
@@ -215,14 +215,14 @@ private struct ProfileStageColumns {
 ///
 /// Pre-allocates its storage once on `init` and overwrites slots in place so `record(_:)` incurs
 /// zero heap allocations, zero ARC traffic, and zero copy-on-write checks on steady frames.
-public struct FrameProfilerRing: ~Copyable {
-  public let capacity: Int
-  public private(set) var totalFramesRecorded: UInt64
+package struct FrameProfilerRing: ~Copyable {
+  package let capacity: Int
+  package private(set) var totalFramesRecorded: UInt64
   private var storage: UniqueArray<FrameProfileSample>
   private var writeIndex: Int
   private var storedCount: Int
 
-  public init(capacity: Int = 120) {
+  package init(capacity: Int = 120) {
     let safeCapacity = max(capacity, 1)
     self.capacity = safeCapacity
     self.totalFramesRecorded = 0
@@ -231,11 +231,11 @@ public struct FrameProfilerRing: ~Copyable {
     self.storedCount = 0
   }
 
-  public var count: Int { storedCount }
-  public var isEmpty: Bool { storedCount == 0 }
+  package var count: Int { storedCount }
+  package var isEmpty: Bool { storedCount == 0 }
 
   /// Most recently recorded sample, or `nil` when empty.
-  public var last: FrameProfileSample? {
+  package var last: FrameProfileSample? {
     guard storedCount > 0 else {
       return nil
     }
@@ -244,7 +244,7 @@ public struct FrameProfilerRing: ~Copyable {
   }
 
   /// Appends `sample` into the circular ring in place with zero heap allocations.
-  public mutating func record(_ sample: FrameProfileSample) {
+  package mutating func record(_ sample: FrameProfileSample) {
     storage[writeIndex] = sample.sanitized()
     writeIndex += 1
     if writeIndex >= capacity {
@@ -257,14 +257,14 @@ public struct FrameProfilerRing: ~Copyable {
   }
 
   /// Clears recorded sample cursors and counters while keeping the pre-allocated ring storage.
-  public mutating func reset() {
+  package mutating func reset() {
     writeIndex = 0
     storedCount = 0
     totalFramesRecorded = 0
   }
 
   /// Returns up to `limit` most recent samples in chronological (oldest-to-newest) order.
-  public func recent(limit: Int = 120) -> [FrameProfileSample] {
+  package func recent(limit: Int = 120) -> [FrameProfileSample] {
     let take = min(max(limit, 0), storedCount)
     guard take > 0 else {
       return []
@@ -284,7 +284,7 @@ public struct FrameProfilerRing: ~Copyable {
   }
 
   /// Computes rolling p50/p95 latencies and average throughput metrics over stored samples.
-  public func summary(
+  package func summary(
     adapterName: String = "",
     backendKind: String = "",
     supportsTimestampQueries: Bool = false,
@@ -337,7 +337,7 @@ public struct FrameProfilerRing: ~Copyable {
   }
 
   /// Convenience overload populating adapter metadata directly from `WebGPUAdapterInfo`.
-  public func summary(
+  package func summary(
     adapterInfo: WebGPUAdapterInfo,
     isUsingHardwareGPU: Bool
   ) -> FrameProfileSummary {
@@ -350,7 +350,7 @@ public struct FrameProfilerRing: ~Copyable {
   }
 
   /// Linearly interpolated percentile over a pre-sorted ascending array of non-negative values.
-  public static func percentile(_ sortedSamples: [Double], fraction: Double) -> Double {
+  package static func percentile(_ sortedSamples: [Double], fraction: Double) -> Double {
     guard !sortedSamples.isEmpty else {
       return 0.0
     }
@@ -383,12 +383,12 @@ public struct FrameProfilerRing: ~Copyable {
 
 extension RenderPipeline {
   /// Most recently recorded frame profile sample, or `nil` before any frame is rendered.
-  public var lastFrameProfile: FrameProfileSample? {
+  package var lastFrameProfile: FrameProfileSample? {
     profilerRing.last
   }
 
   /// Aggregated rolling frame-stage telemetry and active GPU adapter capability summary.
-  public func profileSummary() -> FrameProfileSummary {
+  package func profileSummary() -> FrameProfileSummary {
     profilerRing.summary(
       adapterInfo: backend.adapterInfo,
       isUsingHardwareGPU: backend.isUsingHardwareGPU
@@ -396,12 +396,12 @@ extension RenderPipeline {
   }
 
   /// Up to `limit` most recent frame profile samples in chronological order.
-  public func recentFrameProfiles(limit: Int = 120) -> [FrameProfileSample] {
+  package func recentFrameProfiles(limit: Int = 120) -> [FrameProfileSample] {
     profilerRing.recent(limit: limit)
   }
 
   /// Resets the rolling frame profiler ring and clears any unconsumed commit timings.
-  public func resetProfile() {
+  package func resetProfile() {
     profilerRing.reset()
     pendingLowerMs = 0.0
     pendingLayoutMs = 0.0
@@ -424,7 +424,7 @@ extension RenderPipeline {
       gpuSubmitMs: gpu.submitMs,
       readbackMs: gpu.readbackMs,
       totalFrameMs: lowerMs + layoutMs + renderTotalMs,
-      instanceCount: instanceBuffer.count,
+      instanceCount: encoder.instanceBuffer.count,
       layerPassCount: gpu.layerPassCount,
       commandBufferCount: gpu.commandBufferCount,
       drawCallCount: gpu.drawCallCount,
@@ -436,27 +436,27 @@ extension RenderPipeline {
 
 extension AppSession {
   /// Records view-lowering duration (in milliseconds) to be attached to the next `SceneCommit`.
-  public func recordLowerDurationMs(_ durationMs: Double) {
+  package func recordLowerDurationMs(_ durationMs: Double) {
     pendingLowerMs = FrameProfileSample.sanitizeDuration(durationMs)
   }
 
   /// Returns the rolling frame-stage telemetry summary from `@RenderActor`.
-  public func profileSummary() async -> FrameProfileSummary {
+  package func profileSummary() async -> FrameProfileSummary {
     await pipeline.profileSummary()
   }
 
   /// Returns the most recently recorded frame profile sample from `@RenderActor`.
-  public func lastFrameProfile() async -> FrameProfileSample? {
+  package func lastFrameProfile() async -> FrameProfileSample? {
     await pipeline.lastFrameProfile
   }
 
   /// Returns up to `limit` most recent frame profile samples from `@RenderActor`.
-  public func recentFrameProfiles(limit: Int = 120) async -> [FrameProfileSample] {
+  package func recentFrameProfiles(limit: Int = 120) async -> [FrameProfileSample] {
     await pipeline.recentFrameProfiles(limit: limit)
   }
 
   /// Resets recorded lower timing on `@AppActor` and clears the rolling profiler on `@RenderActor`.
-  public func resetProfile() async {
+  package func resetProfile() async {
     pendingLowerMs = 0.0
     await pipeline.resetProfile()
   }

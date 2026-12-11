@@ -1,22 +1,22 @@
-public import SerenaHostSPI
+package import SerenaHostSPI
 import Synchronization
 
 /// Honest `SystemTrayDriver` for platforms without a native system-tray implementation.
-public struct UnsupportedSystemTrayDriver: SystemTrayDriver, Sendable {
-  public init() {}
+package struct UnsupportedSystemTrayDriver: SystemTrayDriver, Sendable {
+  package init() {}
 
-  public func install(spec _: SystemTrayItemSpec, wake _: (@Sendable () -> Void)?) -> Bool {
+  package func install(spec _: SystemTrayItemSpec, wake _: (@Sendable () -> Void)?) -> Bool {
     false
   }
 
-  public func update(spec _: SystemTrayItemSpec) {}
-  public func drainEvents() -> [SystemTrayEvent] { [] }
-  public func remove(id _: String) {}
-  public func shutdown() {}
+  package func update(spec _: SystemTrayItemSpec) {}
+  package func drainEvents() -> [SystemTrayEvent] { [] }
+  package func remove(id _: String) {}
+  package func shutdown() {}
 }
 
 /// Deterministic mock `SystemTrayDriver` for headless tests across all platforms.
-public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
+package final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
   private struct Storage: Sendable {
     var items: [String: SystemTrayItemSpec] = [:]
     var wakes: [String: @Sendable () -> Void] = [:]
@@ -26,17 +26,17 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
 
   private let storage = Mutex(Storage())
 
-  public init() {}
+  package init() {}
 
-  public var installedItems: [String: SystemTrayItemSpec] {
+  package var installedItems: [String: SystemTrayItemSpec] {
     storage.withLock { $0.items }
   }
 
-  public var shutdownCount: Int {
+  package var shutdownCount: Int {
     storage.withLock { $0.shutdownCount }
   }
 
-  public func simulateClick(itemID: String) {
+  package func simulateClick(itemID: String) {
     let wake = storage.withLock { current -> (@Sendable () -> Void)? in
       current.events.append(.clicked(itemID: itemID))
       return current.wakes[itemID] ?? current.wakes.values.first
@@ -44,7 +44,7 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
     wake?()
   }
 
-  public func simulateMenuSelection(itemID: String, menuItemID: String) {
+  package func simulateMenuSelection(itemID: String, menuItemID: String) {
     let wake = storage.withLock { current -> (@Sendable () -> Void)? in
       current.events.append(.menuItemSelected(itemID: itemID, menuItemID: menuItemID))
       return current.wakes[itemID] ?? current.wakes.values.first
@@ -52,7 +52,7 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
     wake?()
   }
 
-  public func install(spec: SystemTrayItemSpec, wake: (@Sendable () -> Void)?) -> Bool {
+  package func install(spec: SystemTrayItemSpec, wake: (@Sendable () -> Void)?) -> Bool {
     guard !spec.id.isEmpty else { return false }
     storage.withLock { current in
       current.items[spec.id] = spec
@@ -63,14 +63,14 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
     return true
   }
 
-  public func update(spec: SystemTrayItemSpec) {
+  package func update(spec: SystemTrayItemSpec) {
     storage.withLock { current in
       guard current.items[spec.id] != nil else { return }
       current.items[spec.id] = spec
     }
   }
 
-  public func drainEvents() -> [SystemTrayEvent] {
+  package func drainEvents() -> [SystemTrayEvent] {
     storage.withLock { current in
       guard !current.events.isEmpty else { return [] }
       var drained: [SystemTrayEvent] = []
@@ -79,14 +79,14 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
     }
   }
 
-  public func remove(id: String) {
+  package func remove(id: String) {
     storage.withLock { current in
       current.items.removeValue(forKey: id)
       current.wakes.removeValue(forKey: id)
     }
   }
 
-  public func shutdown() {
+  package func shutdown() {
     storage.withLock { current in
       current.items.removeAll(keepingCapacity: false)
       current.wakes.removeAll(keepingCapacity: false)
@@ -97,16 +97,18 @@ public final class MockSystemTrayDriver: SystemTrayDriver, Sendable {
 }
 
 /// High-level cross-platform system tray coordinator managing installed items and event callbacks.
-public final class SystemTrayCenter: Sendable {
+package final class SystemTrayCenter: Sendable {
   private struct Storage: Sendable {
     var handlers: [String: @Sendable (SystemTrayEvent) -> Void] = [:]
     var isShutDown: Bool = false
   }
 
-  public let driver: any SystemTrayDriver
+  package var hasInstalledItems: Bool { storage.withLock { !$0.handlers.isEmpty } }
+
+  package let driver: any SystemTrayDriver
   private let storage = Mutex(Storage())
 
-  public init(driver: any SystemTrayDriver = DesktopShellDriverRegistry.makeSystemTrayDriver()) {
+  package init(driver: any SystemTrayDriver = DesktopShellDriverRegistry.makeSystemTrayDriver()) {
     self.driver = driver
   }
 
@@ -115,7 +117,7 @@ public final class SystemTrayCenter: Sendable {
   }
 
   @discardableResult
-  public func install(
+  package func install(
     spec: SystemTrayItemSpec,
     wake: (@Sendable () -> Void)? = nil,
     handler: @escaping @Sendable (SystemTrayEvent) -> Void = { _ in }
@@ -125,12 +127,12 @@ public final class SystemTrayCenter: Sendable {
     return true
   }
 
-  public func update(spec: SystemTrayItemSpec) {
+  package func update(spec: SystemTrayItemSpec) {
     driver.update(spec: spec)
   }
 
   @discardableResult
-  public func pollEvents() -> [SystemTrayEvent] {
+  package func pollEvents() -> [SystemTrayEvent] {
     let events = driver.drainEvents()
     guard !events.isEmpty else { return [] }
     let handlers = storage.withLock { $0.handlers }
@@ -145,12 +147,12 @@ public final class SystemTrayCenter: Sendable {
     return events
   }
 
-  public func remove(id: String) {
+  package func remove(id: String) {
     storage.withLock { _ = $0.handlers.removeValue(forKey: id) }
     driver.remove(id: id)
   }
 
-  public func shutdown() {
+  package func shutdown() {
     let shouldShutdown = storage.withLock { current -> Bool in
       guard !current.isShutDown else { return false }
       current.isShutDown = true

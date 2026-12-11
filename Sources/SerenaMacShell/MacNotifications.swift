@@ -1,6 +1,6 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaHostSPI
+  package import SerenaHostSPI
   private import Synchronization
   private import UserNotifications
 
@@ -8,7 +8,7 @@
   /// (returning `.unbundledExecutable` without triggering `NSInternalInconsistencyException`),
   /// maintains a bounded category registry, and delivers action responses with wake outside lock.
   @safe
-  public final class MacOSNotificationDriver: OSNotificationDriver, Sendable {
+  package final class MacOSNotificationDriver: OSNotificationDriver, Sendable {
     private static let ringCapacity: Int = 128
     private static let maxCategories: Int = 64
 
@@ -113,7 +113,7 @@
 
     private let delegate = NotificationDelegate()
 
-    public init() {
+    package init() {
       if Self.checkIsBundledApp() {
         UNUserNotificationCenter.current().delegate = delegate
         delegate.storage.withLock { $0.attachedDelegate = true }
@@ -125,7 +125,7 @@
     }
 
     /// Returns `true` only when executing inside a signed/packaged `.app` bundle with a bundle ID.
-    public var isBundledApp: Bool {
+    package var isBundledApp: Bool {
       Self.checkIsBundledApp()
     }
 
@@ -165,7 +165,7 @@
       return delegate.upsertCategory(id: catID, actions: spec.actions).count
     }
 
-    public func post(
+    package func post(
       _ spec: OSNotificationSpec,
       wake: (@Sendable () -> Void)?
     ) async -> OSNotificationDeliveryStatus {
@@ -214,7 +214,7 @@
       }
     }
 
-    public func drainResponses() -> [OSNotificationResponse] {
+    package func drainResponses() -> [OSNotificationResponse] {
       delegate.storage.withLock { current in
         guard !current.responses.isEmpty else { return [] }
         var drained: [OSNotificationResponse] = []
@@ -223,7 +223,7 @@
       }
     }
 
-    public func shutdown() {
+    package func shutdown() {
       let detach = delegate.storage.withLock { current -> Bool in
         current.isDestroyed = true
         current.wake = nil

@@ -23,12 +23,12 @@ struct MailDetailPane: View {
             quotedReplyDisclosure(message)
           }
           .padding(horizontal: 22, vertical: 18)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
         }
         .frame(minHeight: 0)
         .flexGrow(1)
         .flexShrink(1)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
 
         if let banner = model.statusBanner {
           statusStrip(banner)
@@ -37,7 +37,7 @@ struct MailDetailPane: View {
         quickReplyBar(message)
       }
       .frame(height: .percent(1.0), minHeight: .points(0))
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .flexGrow(1)
       .flexShrink(1)
       .background(theme.palette.canvas)
@@ -85,11 +85,11 @@ struct MailDetailPane: View {
           .layoutPriority(1)
           .fixedSize(horizontal: true, vertical: false)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(horizontal: 22, vertical: 14)
     .background(theme.palette.surface.scaledOpacity(by: 0.7))
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("mail-detail-header")
   }
 
@@ -136,7 +136,7 @@ struct MailDetailPane: View {
     .background(theme.palette.surface)
     .border(theme.palette.border.scaledOpacity(by: 0.8), width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -169,7 +169,7 @@ struct MailDetailPane: View {
     return VStack(alignment: .leading, spacing: 12) {
       Text(message.leadParagraph)
         .font(bodyStyle)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("mail-body-p1")
 
       Text(
@@ -177,16 +177,16 @@ struct MailDetailPane: View {
         style: bodyStyle,
         onOpenLink: { url in model.recordOpenedLink(url) }
       )
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("mail-body-links")
 
       Text(message.closingParagraph)
         .font(bodyStyle)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("mail-body-p3")
     }
     .textSelection(.enabled)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -244,9 +244,9 @@ struct MailDetailPane: View {
         }
         Spacer()
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -258,7 +258,7 @@ struct MailDetailPane: View {
             .frame(width: 3)
             .background(theme.palette.accent.scaledOpacity(by: 0.6))
             .cornerRadius(2)
-            .alignSelf(.stretch)
+            .fillCrossAxis()
           VStack(alignment: .leading, spacing: 4) {
             Text("\(message.quotedSender) · \(message.quotedTimestamp)")
               .font(.system(size: 11.5, weight: .semiBold))
@@ -272,7 +272,7 @@ struct MailDetailPane: View {
         .padding(10)
         .background(theme.palette.surfaceSubtle)
         .cornerRadius(theme.radii.sm)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
       .id("mail-quoted-disclosure")
     }
@@ -280,7 +280,7 @@ struct MailDetailPane: View {
     .background(theme.palette.surface.scaledOpacity(by: 0.6))
     .border(theme.palette.border.scaledOpacity(by: 0.7), width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -299,7 +299,7 @@ struct MailDetailPane: View {
     }
     .padding(horizontal: 16, vertical: 7)
     .background(theme.palette.accentSubtle)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -323,7 +323,7 @@ struct MailDetailPane: View {
     }
     .padding(horizontal: 18, vertical: 12)
     .background(theme.palette.surface)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 }
 
@@ -348,13 +348,13 @@ struct MailComposerSheetView: View {
           .buttonStyle(.borderedProminent)
           .id("mail-composer-send")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       composerFieldRow(label: "To", text: $model.composerTo, id: "mail-composer-to")
       composerFieldRow(label: "Cc", text: $model.composerCc, id: "mail-composer-cc")
       composerFieldRow(label: "Subject", text: $model.composerSubject, id: "mail-composer-subject")
       TextEditor(text: $model.composerBody, placeholder: "Write your message…", minHeight: 160)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .id("mail-composer-body")
     }
     .padding(16)
@@ -373,7 +373,7 @@ struct MailComposerSheetView: View {
         .flexGrow(1)
         .id(id)
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 }
 
@@ -457,12 +457,12 @@ struct MailComposerWindowView: View {
         TextField("Subject", text: subjectBinding).id("mail-window-subject")
         TextEditor(text: bodyBinding, placeholder: "Write your message…", minHeight: 220)
           .flexGrow(1)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           .id("mail-window-body")
       }
       .padding(16)
       .flexGrow(1)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .frame(width: .percent(1.0), height: .percent(1.0))
     .background(theme.palette.canvas)

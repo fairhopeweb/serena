@@ -1,11 +1,16 @@
 /// Embedded unified Metal Shading Language (MSL 2.4+) shader suite providing bit-exact parity
 /// with Serena's WGSL shaders (`ShadersWGSL*.swift`) and 128-byte `GPUInstance` / 32-byte
 /// `GlobalsUniform` ABI.
-public enum MetalShaders {
+package enum MetalShaders {
+  /// The fixed-width FNV-1a key expected by the runtime's precompiled library loader.
+  package static func sourceHashHex(_ source: String) -> String {
+    MetalBinaryArchiveCache.formatHex64(MetalLibraryCacheKey.fnv1a64(source))
+  }
+
   /// Single unified MSL source compiled once per process and specialized via Metal function
   /// constants (`PINNED_KIND`, `USE_OUTLINE_TEX`, `OUTLINE_SUBPIXEL`, `BLUR_MODE`,
   /// `BLUR_ADDITIVE`).
-  public static let unifiedMSLSource: String = [
+  package static let unifiedMSLSource: String = [
     headerAndTypesMSL,
     clipMSL,
     outlineMSL,

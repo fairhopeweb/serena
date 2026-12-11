@@ -2,26 +2,26 @@ internal import CSerenaAlloc
 
 /// Cross-platform process memory metrics and secure memory zeroization backed by `CSerenaAlloc`.
 @safe
-public enum ProcessMetrics {
+package enum ProcessMetrics {
   /// Returns live process resident set size (RSS) in bytes (`0` when unavailable).
-  public static func residentBytes() -> UInt64 {
+  package static func residentBytes() -> UInt64 {
     serena_read_process_rss_bytes()
   }
 
   /// Returns live process physical memory footprint in bytes (`task_vm_info.phys_footprint` on
   /// Apple, `/proc/self/status` `VmRSS`/`RssAnon` on Linux, `PrivateUsage` on Windows).
-  public static func physFootprintBytes() -> UInt64 {
+  package static func physFootprintBytes() -> UInt64 {
     serena_read_process_phys_footprint_bytes()
   }
 
   /// Returns peak process physical footprint in bytes (`ledger_phys_footprint_peak` on Apple,
   /// `/proc/self/status` `VmHWM` on Linux, `PeakWorkingSetSize` on Windows).
-  public static func peakFootprintBytes() -> UInt64 {
+  package static func peakFootprintBytes() -> UInt64 {
     serena_read_process_peak_footprint_bytes()
   }
 
   /// Securely zeroes every byte in `buffer`, preventing dead-store elimination.
-  public static func secureZero(_ buffer: inout [UInt8]) {
+  package static func secureZero(_ buffer: inout [UInt8]) {
     guard !buffer.isEmpty else {
       return
     }
@@ -35,7 +35,7 @@ public enum ProcessMetrics {
 
   /// Securely zeroes every byte in `buffer`, preventing dead-store elimination.
   @unsafe
-  public static func secureZero(_ buffer: UnsafeMutableRawBufferPointer) {
+  package static func secureZero(_ buffer: UnsafeMutableRawBufferPointer) {
     guard let base = buffer.baseAddress, buffer.count > 0 else {
       return
     }

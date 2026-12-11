@@ -1,59 +1,55 @@
 internal import SerenaRuntime
-public import SerenaText
+internal import SerenaText
 private import Synchronization
 
 /// Thread-safe, `Mutex`-guarded task registry for in-flight `@concurrent` system font loads so
 /// `SerenaAppHost.deinit` cancels all background font resolution work with zero retain cycles.
 internal final class SystemFontTaskStore: Sendable {
+  private enum Entry: Sendable {
+    case claimed
+    case running(Task<Void, Never>)
+  }
+
   private struct State: Sendable {
     var isCancelled = false
-    var claimedRequests: Set<SystemFontLoadRequest> = []
-    var activeTasks: [SystemFontLoadRequest: Task<Void, Never>] = [:]
+    var entries: [FontLoadTicket: Entry] = [:]
   }
 
   private let state = Mutex<State>(State())
 
   internal var activeTaskCount: Int {
-    state.withLock { $0.claimedRequests.count }
+    state.withLock { $0.entries.count }
   }
 
-  internal func claim(_ request: SystemFontLoadRequest) -> Bool {
+  internal func claim(_ ticket: FontLoadTicket) -> Bool {
     state.withLock { s in
-      guard !s.isCancelled, !s.claimedRequests.contains(request) else { return false }
-      s.claimedRequests.insert(request)
+      guard !s.isCancelled, s.entries[ticket] == nil else { return false }
+      s.entries[ticket] = .claimed
       return true
     }
   }
 
-  internal func attach(_ task: Task<Void, Never>, for request: SystemFontLoadRequest) {
-    let shouldCancel: Bool = state.withLock { s in
-      if s.isCancelled || !s.claimedRequests.contains(request) {
-        return true
-      }
-      s.activeTasks[request] = task
+  internal func attach(_ task: Task<Void, Never>, for ticket: FontLoadTicket) {
+    let shouldCancel = state.withLock { s in
+      guard case .claimed = s.entries[ticket] else { return true }
+      s.entries[ticket] = .running(task)
       return false
     }
-    if shouldCancel {
-      task.cancel()
-    }
+    if shouldCancel { task.cancel() }
   }
 
-  internal func finish(_ request: SystemFontLoadRequest) {
-    state.withLock { s in
-      s.claimedRequests.remove(request)
-      s.activeTasks.removeValue(forKey: request)
-    }
+  internal func finish(_ ticket: FontLoadTicket) {
+    state.withLock { $0.entries[ticket] = nil }
   }
 
   internal func cancelAll() {
-    let toCancel: [Task<Void, Never>] = state.withLock { s in
+    let toCancel = state.withLock { s in
       s.isCancelled = true
-      let tasks = Array(s.activeTasks.values)
-      s.activeTasks.removeAll()
-      s.claimedRequests.removeAll()
-      return tasks
+      let entries = s.entries
+      s.entries = [:]
+      return entries
     }
-    for task in toCancel {
+    for case .running(let task) in toCancel.values {
       task.cancel()
     }
   }
@@ -65,30 +61,26 @@ extension SerenaAppHost {
     systemFontTaskStore.activeTaskCount
   }
 
-  /// Drains pending `SystemFontLoadRequest`s emitted by `AppSession` under `.asyncNonBlocking`
-  /// and spawns deduplicated off-actor `@concurrent` load tasks that hop back onto `@AppActor`.
+  /// Keep the original ticket through resolution: the same request can be in flight across epochs.
   internal func schedulePendingSystemFontLoads() {
     guard session.fontResolutionPolicy == .asyncNonBlocking else { return }
-    let pending = session.drainPendingSystemFontRequests()
+    let pending = session.drainPendingSystemFontLoads()
     guard !pending.isEmpty else { return }
     let catalog = session.systemFontCatalog
-    let locale = session.preferredLocale
     let store = systemFontTaskStore
 
-    for request in pending {
-      guard store.claim(request) else { continue }
+    for ticket in pending {
+      guard store.claim(ticket) else { continue }
       let task = Task<Void, Never> { [weak self] in
-        let face = await Self.resolveSystemFontOffActor(request: request, catalog: catalog)
-        store.finish(request)
-        guard !Task.isCancelled else { return }
-        self?.finishAsyncSystemFontLoad(
-          request: request,
-          face: face,
-          expectedCatalog: catalog,
-          expectedLocale: locale
-        )
+        defer { store.finish(ticket) }
+        let face = await Self.resolveSystemFontOffActor(request: ticket.request, catalog: catalog)
+        guard !Task.isCancelled, let self else { return }
+        if session.completeSystemFontLoad(ticket, face: face) {
+          needsPresent = true
+          subtreeCache.tracker.markRootDirty()
+        }
       }
-      store.attach(task, for: request)
+      store.attach(task, for: ticket)
     }
   }
 
@@ -99,24 +91,5 @@ extension SerenaAppHost {
   ) async -> SFNTFontFace? {
     guard !Task.isCancelled else { return nil }
     return catalog.resolveAndLoad(request)
-  }
-
-  private func finishAsyncSystemFontLoad(
-    request: SystemFontLoadRequest,
-    face: SFNTFontFace?,
-    expectedCatalog: SystemFontCatalog,
-    expectedLocale: String?
-  ) {
-    guard session.systemFontCatalog === expectedCatalog,
-      session.preferredLocale == expectedLocale,
-      session.fontResolutionPolicy == .asyncNonBlocking
-    else {
-      return
-    }
-    let installed = session.completeSystemFontRequest(request, face: face)
-    if installed {
-      needsPresent = true
-      subtreeCache.tracker.markRootDirty()
-    }
   }
 }

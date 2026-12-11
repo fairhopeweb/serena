@@ -1,9 +1,14 @@
 internal import SerenaA11y
+internal import SerenaCore
 internal import SerenaHost
 internal import SerenaLayout
 internal import SerenaRender
 internal import SerenaUI
 private import Synchronization
+
+extension WindowState {
+  internal var isSurfacePaused: Bool { pixelWidth < 1 || pixelHeight < 1 }
+}
 
 /// Thread-safe wake proxy delegating wakes to whichever open window OS Thread 0 currently blocks
 /// on, preserving any wake emitted before attachment or during primary-window failover.
@@ -50,9 +55,8 @@ internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var desiredContentSize: SIMD2<Float>?
   var nativeSurfacePlacements: [NativeSurfacePlacement] = []
   var isCloseRequested: Bool = false
-  var hasSurfacePaused: Bool = false
-  var pendingReconfigure: Bool = false
-  var reconfigureRetryCount: Int = 0
+  var surface = SurfaceLifecycleMachine.State.window(paused: false, recovery: .idle)
+  var pendingReconfigure: Bool { surface.pendingReconfigure }
   var bringToFrontGeneration: UInt64 = 0
 }
 
@@ -70,20 +74,9 @@ internal struct DesktopPresentRecordOutcome: Sendable {
   let retryCount: Int
 }
 
-internal struct DesktopShellSyncState: Sendable {
-  var isTextInputActive: Bool = false
-  var lastTextInputRect: LayoutRect?
-  var lastCursorStyle: CursorStyle = .default
-  var lastDragRegions: [LayoutRect] = []
-  var lastRequestedContentSize: SIMD2<Float>?
-  var lastBringToFrontGeneration: UInt64 = 0
-}
-
 /// Thread-safe O(1) per-window control store bridging OS Thread 0, `@AppActor`, and `@RenderActor`.
 /// All wake signals execute strictly outside the internal mutex so lock inversion is impossible.
 internal final class DesktopShellControlStore: Sendable {
-  internal static let maxConsecutiveReconfigureRetries = 8
-
   private struct Storage: Sendable {
     var snapshot = DesktopShellControlSnapshot()
     var pendingSemanticTree: SemanticTree?
@@ -103,7 +96,9 @@ internal final class DesktopShellControlStore: Sendable {
       scaleFactor: initialWindowState.scaleFactor,
       isWindowOpen: initialWindowState.isOpen
     )
-    initial.snapshot.hasSurfacePaused = DesktopWindowLoop.isSurfacePaused(initialWindowState)
+    initial.snapshot.surface.send(
+      .visibility(paused: initialWindowState.isSurfacePaused)
+    )
     self.storage = Mutex(initial)
     self.wakeHandle = wakeHandle
   }
@@ -119,7 +114,7 @@ internal final class DesktopShellControlStore: Sendable {
         pixelHeight: current.pixelHeight,
         scaleFactor: current.scaleFactor,
         isWindowOpen: current.isWindowOpen,
-        hasSurfacePaused: current.snapshot.hasSurfacePaused
+        hasSurfacePaused: current.snapshot.surface.isPaused
       )
     }
   }
@@ -127,14 +122,14 @@ internal final class DesktopShellControlStore: Sendable {
   /// Updates window geometry and open state from Thread 0; returns `true` if previously paused.
   @discardableResult
   internal func updateWindowGeometry(_ ws: WindowState) -> Bool {
-    let paused = DesktopWindowLoop.isSurfacePaused(ws)
+    let paused = ws.isSurfacePaused
     return storage.withLock { current in
-      let wasPaused = current.snapshot.hasSurfacePaused
+      let wasPaused = current.snapshot.surface.isPaused
       current.pixelWidth = ws.pixelWidth
       current.pixelHeight = ws.pixelHeight
       current.scaleFactor = ws.scaleFactor
       current.isWindowOpen = ws.isOpen
-      current.snapshot.hasSurfacePaused = paused
+      current.snapshot.surface.send(.visibility(paused: paused))
       return wasPaused
     }
   }
@@ -147,7 +142,7 @@ internal final class DesktopShellControlStore: Sendable {
       let pxH = WindowConfig.pixelDimension(logicalHeight, scale: scale)
       current.pixelWidth = pxW
       current.pixelHeight = pxH
-      current.snapshot.hasSurfacePaused = pxW < 1 || pxH < 1
+      current.snapshot.surface.send(.visibility(paused: pxW < 1 || pxH < 1))
     }
   }
 
@@ -228,13 +223,14 @@ internal final class DesktopShellControlStore: Sendable {
   }
 
   internal func clearPendingReconfigure() {
-    storage.withLock { $0.snapshot.pendingReconfigure = false }
+    storage.withLock { current in
+      _ = current.snapshot.surface.send(.reconfigureConsumed)
+    }
   }
 
   internal func resetReconfigureRetries() {
     storage.withLock { current in
-      current.snapshot.reconfigureRetryCount = 0
-      current.snapshot.pendingReconfigure = false
+      _ = current.snapshot.surface.send(.resetRetries)
     }
   }
 
@@ -245,55 +241,19 @@ internal final class DesktopShellControlStore: Sendable {
     maxFrames: Int?,
     suppressWake: Bool = false
   ) -> DesktopPresentRecordOutcome {
-    switch status {
-    case .presented, .suboptimalPresented:
-      let hitMax = statsStore.recordPresentedFrame(maxFrames: maxFrames)
-      storage.withLock { current in
-        current.snapshot.reconfigureRetryCount = 0
-        current.snapshot.pendingReconfigure = false
-      }
-      return DesktopPresentRecordOutcome(
-        hitMaxFrames: hitMax, shouldRetryReconfigure: false, retryCount: 0
-      )
-    case .skippedOccluded:
-      storage.withLock { current in
-        current.snapshot.reconfigureRetryCount = 0
-        current.snapshot.pendingReconfigure = false
-      }
-      return DesktopPresentRecordOutcome(
-        hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0
-      )
-    case .needsReconfigure:
-      let (outcome, shouldWake) = storage.withLock {
-        current -> (DesktopPresentRecordOutcome, Bool) in
-        guard usedHardwareSurface,
-          current.snapshot.reconfigureRetryCount < Self.maxConsecutiveReconfigureRetries
-        else {
-          current.snapshot.pendingReconfigure = false
-          return (
-            DesktopPresentRecordOutcome(
-              hitMaxFrames: false, shouldRetryReconfigure: false, retryCount: 0
-            ),
-            false
-          )
-        }
-        current.snapshot.reconfigureRetryCount += 1
-        current.snapshot.pendingReconfigure = true
-        current.snapshot.revision &+= 1
-        return (
-          DesktopPresentRecordOutcome(
-            hitMaxFrames: false,
-            shouldRetryReconfigure: true,
-            retryCount: current.snapshot.reconfigureRetryCount
-          ),
-          !suppressWake
-        )
-      }
-      if shouldWake {
-        wakeHandle.wake()
-      }
-      return outcome
+    let retry = storage.withLock { current -> Int? in
+      let effects = current.snapshot.surface.send(.frame(status, hardware: usedHardwareSurface))
+      guard case .one(.retryReconfigure(let count)) = effects else { return nil }
+      current.snapshot.revision &+= 1
+      return count
     }
+    if retry != nil && !suppressWake { wakeHandle.wake() }
+    let presented = status == .presented || status == .suboptimalPresented
+    return DesktopPresentRecordOutcome(
+      hitMaxFrames: presented && statsStore.recordPresentedFrame(maxFrames: maxFrames),
+      shouldRetryReconfigure: retry != nil,
+      retryCount: retry ?? 0
+    )
   }
 }
 

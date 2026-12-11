@@ -1,12 +1,12 @@
 internal import CSDL3
-public import SerenaCore
+package import SerenaCore
 internal import SerenaLayout
 import Synchronization
 
 extension SDL3WindowHost {
   // MARK: - Native Surface Extraction
 
-  public func extractNativeSurface() throws(SDL3HostError) -> NativeSurfaceDescriptor {
+  package func extractNativeSurface() throws(SDL3HostError) -> NativeSurfaceDescriptor {
     try state.withLock { current throws(SDL3HostError) in
       guard
         current.windowState.isOpen,
@@ -282,7 +282,10 @@ extension SDL3WindowHost {
         flags |= UInt64(SERENA_SDL_WINDOW_ALWAYS_ON_TOP)
       }
       if overlaySpec.nonActivating {
-        flags |= UInt64(SERENA_SDL_WINDOW_UTILITY | SERENA_SDL_WINDOW_NOT_FOCUSABLE)
+        flags |= UInt64(SERENA_SDL_WINDOW_UTILITY)
+        if !overlaySpec.canBecomeKey {
+          flags |= UInt64(SERENA_SDL_WINDOW_NOT_FOCUSABLE)
+        }
       }
     }
     if !isHeadlessDriver {

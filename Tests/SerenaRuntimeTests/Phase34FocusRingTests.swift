@@ -15,9 +15,11 @@ struct Phase34FocusRingTests {
     #expect(MemoryLayout<GPUInstance>.size == 128)
 
     var visual = NodeVisual(
-      focusRingColor: Color(red: 0.2, green: 0.5, blue: 1.0, alpha: 0.9),
-      focusRingWidth: -3.0,
-      focusRingOutset: .nan
+      focusRing: .init(
+        color: Color(red: 0.2, green: 0.5, blue: 1.0, alpha: 0.9),
+        width: -3.0,
+        outset: .nan
+      )
     )
     #expect(visual.focusRingWidth == 0)
     #expect(visual.focusRingOutset == 0)
@@ -63,9 +65,7 @@ struct Phase34FocusRingTests {
             background: cardFill,
             cornerRadii: SIMD4(repeating: 6),
             clipToBounds: true,
-            focusRingColor: focusColor,
-            focusRingWidth: 2.5,
-            focusRingOutset: 2.5
+            focusRing: .init(color: focusColor, width: 2.5, outset: 2.5)
           ),
           children: [
             NodeDescriptor(
@@ -87,9 +87,7 @@ struct Phase34FocusRingTests {
           visual: NodeVisual(
             background: cardFill,
             cornerRadii: SIMD4(repeating: -10),
-            focusRingColor: focusColor,
-            focusRingWidth: 2.5,
-            focusRingOutset: 2.5
+            focusRing: .init(color: focusColor, width: 2.5, outset: 2.5)
           )
         ),
       ]
@@ -153,9 +151,7 @@ struct Phase34FocusRingTests {
               ),
               visual: NodeVisual(
                 background: .white,
-                focusRingColor: focusColor,
-                focusRingWidth: 3.0,
-                focusRingOutset: 3.0
+                focusRing: .init(color: focusColor, width: 3.0, outset: 3.0)
               )
             )
           ]
@@ -209,11 +205,8 @@ struct Phase34FocusRingTests {
           ),
           visual: NodeVisual(
             background: fillColor,
-            scale: SIMD2(1.5, 1.5),
-            scaleAnchor: SIMD2(0.5, 0.5),
-            focusRingColor: focusColor,
-            focusRingWidth: 3.0,
-            focusRingOutset: 3.0
+            transform: .init(scale: SIMD2(1.5, 1.5), scaleAnchor: SIMD2(0.5, 0.5)),
+            focusRing: .init(color: focusColor, width: 3.0, outset: 3.0)
           ),
           maskDescriptor: [maskChild]
         )
@@ -263,10 +256,8 @@ struct Phase34FocusRingTests {
           ),
           visual: NodeVisual(
             background: .white,
-            liveOpacity: liveAlpha,
-            focusRingColor: focusColor,
-            focusRingWidth: 3.0,
-            focusRingOutset: 3.0
+            live: .init(opacity: liveAlpha),
+            focusRing: .init(color: focusColor, width: 3.0, outset: 3.0)
           ),
           maskDescriptor: [maskChild]
         )

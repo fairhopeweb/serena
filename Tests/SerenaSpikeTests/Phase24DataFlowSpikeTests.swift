@@ -1,6 +1,6 @@
 import Observation
-import Serena
-import Synchronization
+import SerenaA11y
+import SerenaUI
 import Testing
 
 // MARK: - Lazy @State Spike Fixtures

@@ -1,25 +1,26 @@
-public import SerenaCore
-public import SerenaRender
+package import SerenaCore
+package import SerenaRender
 
 /// Native Apple `CAMetalLayer` presentation surface driving non-blocking 120 Hz Metal swapchain
 /// frames.
-public final class MetalSurface: GPUSurfaceHandle {
-  public let context: MetalContext
-  public let layerHandle: NativeSurfaceHandle
-  public private(set) var width = 0
-  public private(set) var height = 0
-  public private(set) var isConfigured = false
-  public private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
-  public private(set) var presentMode: SurfacePresentMode = .fifo
-  public private(set) var transparent = false
-  public private(set) var colorSpace: SurfaceColorSpace = .srgb
-  public private(set) var enableEDR = false
-  public private(set) var edrMetadata: EDRMetadataMode = .none
-  public private(set) var presentsWithTransaction = false
-  public var needsFreshPresent = true
+package final class MetalSurface: GPUSurfaceHandle {
+  package let context: MetalContext
+  package let layerHandle: NativeSurfaceHandle
+  package var lifecycle = SurfaceLifecycleMachine.State.unconfigured
+  package var width: Int { lifecycle.width }
+  package var height: Int { lifecycle.height }
+  package var isConfigured: Bool { lifecycle.isConfigured }
+  package private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
+  package private(set) var presentMode: SurfacePresentMode = .fifo
+  package private(set) var transparent = false
+  package private(set) var colorSpace: SurfaceColorSpace = .srgb
+  package private(set) var enableEDR = false
+  package private(set) var edrMetadata: EDRMetadataMode = .none
+  package private(set) var presentsWithTransaction = false
+  package var needsFreshPresent: Bool { lifecycle.needsFreshPresent }
 
   /// Current display Extended Dynamic Range headroom (`>= 1.0`), updated by the windowing host.
-  public var edrHeadroom: Float = 1.0 {
+  package var edrHeadroom: Float = 1.0 {
     didSet {
       if !edrHeadroom.isFinite || edrHeadroom < 1.0 {
         edrHeadroom = 1.0
@@ -30,7 +31,7 @@ public final class MetalSurface: GPUSurfaceHandle {
   /// Effective color space applied to the host `CAMetalLayer` (non-extended color spaces are
   /// promoted to `.extendedLinearSRGB` whenever `enableEDR` is active so the layer matches the
   /// linear extended blit output).
-  public var effectiveColorSpace: SurfaceColorSpace {
+  package var effectiveColorSpace: SurfaceColorSpace {
     (enableEDR && !colorSpace.isExtendedLinear) ? .extendedLinearSRGB : colorSpace
   }
 
@@ -40,11 +41,11 @@ public final class MetalSurface: GPUSurfaceHandle {
   }
 
   /// Reads the underlying `CAMetalLayer.isOpaque` property when running on Apple Metal.
-  public var isLayerOpaque: Bool? {
+  package var isLayerOpaque: Bool? {
     MetalLayerBridge.isLayerOpaque(layerHandle)
   }
 
-  public init(
+  package init(
     context: MetalContext,
     layerHandle: NativeSurfaceHandle,
     width: Int,
@@ -80,7 +81,7 @@ public final class MetalSurface: GPUSurfaceHandle {
   }
 
   /// Applies a complete `MetalSurfaceConfiguration` to the host `CAMetalLayer`.
-  public func configure(_ configuration: MetalSurfaceConfiguration) throws(SerenaGPUError) {
+  package func configure(_ configuration: MetalSurfaceConfiguration) throws(SerenaGPUError) {
     try configure(
       width: configuration.width,
       height: configuration.height,
@@ -95,7 +96,7 @@ public final class MetalSurface: GPUSurfaceHandle {
 
   /// Configures the host `CAMetalLayer` for pixel format, color space, EDR headroom/metadata,
   /// alpha compositing, and presentation sync mode.
-  public func configure(
+  package func configure(
     width: Int,
     height: Int,
     pixelFormat: MetalPixelFormat = .bgra8Unorm,
@@ -135,26 +136,23 @@ public final class MetalSurface: GPUSurfaceHandle {
       enableEDR: resolvedEnableEDR,
       edrMetadata: resolvedMetadata
     )
-    self.width = width
-    self.height = height
+    lifecycle.send(.configured(width: width, height: height))
     self.pixelFormat = effectiveFormat
     self.presentMode = presentMode
     self.transparent = resolvedTransparent
     self.colorSpace = resolvedColorSpace
     self.enableEDR = resolvedEnableEDR
     self.edrMetadata = resolvedMetadata
-    self.isConfigured = true
-    self.needsFreshPresent = true
     if presentsWithTransaction {
       MetalLayerBridge.setPresentsWithTransaction(true, on: layerHandle)
     }
   }
 
   /// Updates `CAMetalLayer.isOpaque` live inside a disabled-action `CATransaction`.
-  public func setTransparent(_ enabled: Bool) {
+  package func setTransparent(_ enabled: Bool) {
     guard transparent != enabled else { return }
     transparent = enabled
-    needsFreshPresent = true
+    lifecycle.send(.invalidate)
     if isConfigured {
       MetalLayerBridge.setTransparent(enabled, on: layerHandle)
     }
@@ -162,7 +160,7 @@ public final class MetalSurface: GPUSurfaceHandle {
 
   /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`) for
   /// tear-free interactive macOS live resize.
-  public func setPresentsWithTransaction(_ enabled: Bool) {
+  package func setPresentsWithTransaction(_ enabled: Bool) {
     guard presentsWithTransaction != enabled else { return }
     presentsWithTransaction = enabled
     MetalLayerBridge.setPresentsWithTransaction(enabled, on: layerHandle)
@@ -217,31 +215,16 @@ public final class MetalSurface: GPUSurfaceHandle {
     pinnedEnabled: Bool = true,
     effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    guard isConfigured && width > 0 && height > 0 else {
-      needsFreshPresent = true
-      renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
-      return .needsReconfigure
-    }
-    guard let drawable = MetalLayerBridge.nextDrawable(from: layerHandle) else {
-      needsFreshPresent = true
-      renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
-      return .skippedOccluded
-    }
-    guard drawable.width > 0 && drawable.height > 0 else {
-      needsFreshPresent = true
-      renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(GPUSubmitTimings(wasSkipped: true))
-      return .needsReconfigure
-    }
-
-    let suboptimal = drawable.width != width || drawable.height != height
-    let effectiveKeptDraw: KeptDraw =
-      (needsFreshPresent || suboptimal) ? .whole(reason: .invalidated) : keptDraw
-    let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
-    let linearExtended = effectiveColorSpace.isExtendedLinear
-    do {
+    try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
+      guard let drawable = MetalLayerBridge.nextDrawable(from: layerHandle) else {
+        return .skippedOccluded
+      }
+      guard drawable.width > 0 && drawable.height > 0 else { return .needsReconfigure }
+      let suboptimal = drawable.width != width || drawable.height != height
+      let effectiveKeptDraw: KeptDraw =
+        (needsFreshPresent || suboptimal) ? .whole(reason: .invalidated) : keptDraw
+      let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
+      let linearExtended = effectiveColorSpace.isExtendedLinear
       try renderer.renderToDrawable(
         drawable: drawable,
         format: pixelFormat,
@@ -257,13 +240,7 @@ public final class MetalSurface: GPUSurfaceHandle {
         effectPayloads: effectPayloads,
         presentsWithTransaction: presentsWithTransaction
       )
-      needsFreshPresent = suboptimal
       return suboptimal ? .suboptimalPresented : .presented
-    } catch {
-      needsFreshPresent = true
-      renderer.invalidateRetainedState()
-      renderer.setLastSubmitTimings(.zero)
-      throw error
     }
   }
 }
@@ -285,7 +262,7 @@ extension MetalRenderer {
     effectPayloads: [GPUEffectPayload] = [],
     linearExtended: Bool = true
   ) throws(SerenaGPUError) -> [SIMD4<Float>] {
-    setLastSubmitTimings(.zero)
+    lastSubmitTimings = .zero
     let maxDim = context.adapterInfo.maxTextureDimension2D
     guard width > 0 && height > 0 && width <= maxDim && height <= maxDim else {
       throw .invalidViewport(width: Float(width), height: Float(height))
@@ -332,19 +309,17 @@ extension MetalRenderer {
     let readbackStart = GPUClock.now()
     let pixels = try target.readbackRGBA16Float()
     let frameEnd = GPUClock.now()
-    setLastSubmitTimings(
-      GPUSubmitTimings(
-        uploadMs: stageTimings.uploadMs,
-        encodeMs: stageTimings.encodeMs,
-        submitMs: stageTimings.submitMs,
-        readbackMs: GPUClock.elapsedMs(since: readbackStart, to: frameEnd),
-        totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
-        commandBufferCount: activeCommandBufferCount,
-        drawCallCount: activeDrawCallCount,
-        layerPassCount: activeLayerPassCount,
-        instanceCount: instances.count,
-        wasSkipped: false
-      )
+    lastSubmitTimings = GPUSubmitTimings(
+      uploadMs: stageTimings.uploadMs,
+      encodeMs: stageTimings.encodeMs,
+      submitMs: stageTimings.submitMs,
+      readbackMs: GPUClock.elapsedMs(since: readbackStart, to: frameEnd),
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart, to: frameEnd),
+      commandBufferCount: activeCommandBufferCount,
+      drawCallCount: activeDrawCallCount,
+      layerPassCount: activeLayerPassCount,
+      instanceCount: instances.count,
+      wasSkipped: false
     )
     return pixels
   }
@@ -364,7 +339,7 @@ extension MetalRenderer {
     effectPayloads: [GPUEffectPayload] = [],
     presentsWithTransaction: Bool = false
   ) throws(SerenaGPUError) {
-    setLastSubmitTimings(.zero)
+    lastSubmitTimings = .zero
     let width = drawable.width
     let height = drawable.height
     guard width > 0 && height > 0 else { return }
@@ -407,19 +382,17 @@ extension MetalRenderer {
         }
       }
     )
-    setLastSubmitTimings(
-      GPUSubmitTimings(
-        uploadMs: stageTimings.uploadMs,
-        encodeMs: stageTimings.encodeMs,
-        submitMs: stageTimings.submitMs,
-        readbackMs: 0.0,
-        totalGpuMs: GPUClock.elapsedMs(since: frameStart),
-        commandBufferCount: activeCommandBufferCount,
-        drawCallCount: activeDrawCallCount,
-        layerPassCount: activeLayerPassCount,
-        instanceCount: instances.count,
-        wasSkipped: false
-      )
+    lastSubmitTimings = GPUSubmitTimings(
+      uploadMs: stageTimings.uploadMs,
+      encodeMs: stageTimings.encodeMs,
+      submitMs: stageTimings.submitMs,
+      readbackMs: 0.0,
+      totalGpuMs: GPUClock.elapsedMs(since: frameStart),
+      commandBufferCount: activeCommandBufferCount,
+      drawCallCount: activeDrawCallCount,
+      layerPassCount: activeLayerPassCount,
+      instanceCount: instances.count,
+      wasSkipped: false
     )
   }
 }

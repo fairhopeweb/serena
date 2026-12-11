@@ -4,17 +4,17 @@ extension WebPDecoder {
   internal struct VP8MBContext {
     let mbCols: Int
     var topBModes: [Int]
-    var leftBModes: [Int]
+    var leftBModes: InlineArray<4, Int>
     var topNZ: [UInt8]
-    var leftNZ: [UInt8]
+    var leftNZ: InlineArray<9, UInt8>
 
     init(mbCols: Int) {
       self.mbCols = mbCols
       self.topBModes = [Int](repeating: 0, count: mbCols * 4)
-      self.leftBModes = [Int](repeating: 0, count: 4)
+      self.leftBModes = InlineArray<4, Int>(repeating: 0)
       // 9 contexts per MB column: [0..3]=Y, [4..5]=U, [6..7]=V, [8]=Y2.
       self.topNZ = [UInt8](repeating: 0, count: mbCols * 9)
-      self.leftNZ = [UInt8](repeating: 0, count: 9)
+      self.leftNZ = InlineArray<9, UInt8>(repeating: 0)
     }
   }
 
@@ -50,8 +50,8 @@ extension WebPDecoder {
     }
 
     var ctx = VP8MBContext(mbCols: mbCols)
-    var subModes = [Int](repeating: 0, count: 16)
-    var blockCoeffs = [Int](repeating: 0, count: 16)
+    var subModes = InlineArray<16, Int>(repeating: 0)
+    var blockCoeffs = InlineArray<16, Int>(repeating: 0)
     var lfLevels = [UInt8](repeating: 0, count: mbCols * mbRows)
     var lfInner = [UInt8](repeating: 0, count: mbCols * mbRows)
     let partMask = tokenDecoders.count - 1
@@ -82,7 +82,7 @@ extension WebPDecoder {
       lfLevels: lfLevels, lfInner: lfInner, header: header
     )
     return VP8TransformsAndPredict.yuv420ToRGBA8(
-      yPlane: planes.yPlane, uPlane: planes.uPlane, vPlane: planes.vPlane,
+      yPlane: planes.yPlane.span, uPlane: planes.uPlane.span, vPlane: planes.vPlane.span,
       yStride: planes.yStride, uvStride: planes.uvStride,
       width: header.width, height: header.height
     )
@@ -95,8 +95,8 @@ extension WebPDecoder {
     mbX: Int,
     mbY: Int,
     ctx: inout VP8MBContext,
-    subModes: inout [Int],
-    blockCoeffs: inout [Int],
+    subModes: inout InlineArray<16, Int>,
+    blockCoeffs: inout InlineArray<16, Int>,
     planes: inout VP8MBPlanes
   ) throws(ImageError) -> (level: UInt8, inner: UInt8) {
     let segID = try readSegmentID(part0: &part0, header: header)
@@ -165,7 +165,7 @@ extension WebPDecoder {
     part0: inout VP8BoolDecoder,
     mbX: Int,
     ctx: inout VP8MBContext,
-    subModes: inout [Int]
+    subModes: inout InlineArray<16, Int>
   ) throws(ImageError) {
     let topBase = mbX * 4
     for sy in 0..<4 {
@@ -194,10 +194,10 @@ extension WebPDecoder {
     mbY: Int,
     yMode: Int,
     uvMode: Int,
-    subModes: [Int],
+    subModes: borrowing InlineArray<16, Int>,
     isSkipped: Bool,
     ctx: inout VP8MBContext,
-    blockCoeffs: inout [Int],
+    blockCoeffs: inout InlineArray<16, Int>,
     planes: inout VP8MBPlanes
   ) throws(ImageError) -> Bool {
     let x0 = mbX * 16
@@ -239,7 +239,7 @@ extension WebPDecoder {
 
   private static func handleSkippedMB(
     yMode: Int,
-    subModes: [Int],
+    subModes: borrowing InlineArray<16, Int>,
     nzBase: Int,
     x0: Int,
     y0: Int,
@@ -270,16 +270,16 @@ extension WebPDecoder {
     header: VP8FrameHeader,
     quant: VP8SegmentQuant,
     yMode: Int,
-    subModes: [Int],
+    subModes: borrowing InlineArray<16, Int>,
     nzBase: Int,
     x0: Int,
     y0: Int,
     ctx: inout VP8MBContext,
-    blockCoeffs: inout [Int],
+    blockCoeffs: inout InlineArray<16, Int>,
     planes: inout VP8MBPlanes
   ) throws(ImageError) -> Bool {
     var anyNonZero = false
-    var y2DC = [Int](repeating: 0, count: 16)
+    var y2DC = InlineArray<16, Int>(repeating: 0)
     if yMode != 4 {
       let y2Ctx = Int(ctx.topNZ[nzBase + 8]) + Int(ctx.leftNZ[8])
       let nz = try decodeCoeffBlock(
@@ -331,7 +331,7 @@ extension WebPDecoder {
     ux0: Int,
     uy0: Int,
     ctx: inout VP8MBContext,
-    blockCoeffs: inout [Int],
+    blockCoeffs: inout InlineArray<16, Int>,
     planes: inout VP8MBPlanes
   ) throws(ImageError) -> Bool {
     var anyNonZero = false
@@ -374,7 +374,7 @@ extension WebPDecoder {
     initialCtx: Int,
     dcQuant: Int,
     acQuant: Int,
-    into coeffs: inout [Int]
+    into coeffs: inout InlineArray<16, Int>
   ) throws(ImageError) -> Bool {
     for i in 0..<16 { coeffs[i] = 0 }
     var ctx = initialCtx

@@ -2,7 +2,7 @@ private import Synchronization
 
 /// Discriminant identifying the GPU effect pipeline evaluated for a `PrimitiveKind.effect` slot.
 @frozen
-public enum EffectKind: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum EffectKind: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case meshGradient = 0
   case glow = 1
   case pulse = 2
@@ -38,7 +38,7 @@ public enum PulseStyle: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Optical preset for `EffectKind.liquidGlass`.
 @frozen
-public enum GlassVisualStyle: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum GlassVisualStyle: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case regular = 0
   case clear = 1
   case tinted = 2
@@ -47,42 +47,42 @@ public enum GlassVisualStyle: UInt32, BitwiseCopyable, Sendable, Equatable, Hash
 /// Fixed 256-byte (16 × 16-byte SIMD) C-ABI effect payload shared lockstep across Swift, MSL,
 /// WGSL, and `SerenaRef`.
 @frozen
-public struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
+package struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   /// `[x, y, width, height]` in device pixels.
-  public var rect: SIMD4<Float>
+  package var rect: SIMD4<Float>
   /// Corner radii `[tl, tr, br, bl]` in device pixels (negative selects Apple continuous squircle).
-  public var radii: SIMD4<Float>
+  package var radii: SIMD4<Float>
   /// Scissor clip rect `[x0, y0, x1, y1]` in device pixels.
-  public var clip: SIMD4<Float>
+  package var clip: SIMD4<Float>
   /// `[kind, phase, style, customShaderID]`.
-  public var header: SIMD4<UInt32>
+  package var header: SIMD4<UInt32>
   /// `[time, intensity, radius, opacity]`.
-  public var timing: SIMD4<Float>
+  package var timing: SIMD4<Float>
   /// `[param0, param1, pointerU, pointerV]` (bevel/speed/gap, smin-k/angle/align, pointer UV).
-  public var params: SIMD4<Float>
+  package var params: SIMD4<Float>
   /// Primary premultiplied linear RGBA color.
-  public var color0: SIMD4<Float>
+  package var color0: SIMD4<Float>
   /// Secondary premultiplied linear RGBA color.
-  public var color1: SIMD4<Float>
+  package var color1: SIMD4<Float>
   /// Tertiary premultiplied linear RGBA color.
-  public var color2: SIMD4<Float>
+  package var color2: SIMD4<Float>
   /// Quaternary premultiplied linear RGBA color.
-  public var color3: SIMD4<Float>
+  package var color3: SIMD4<Float>
   /// Optional paired sibling rect `[x, y, w, h]` for `GlassEffectContainer` `smin` smooth union.
-  public var siblingRect: SIMD4<Float>
+  package var siblingRect: SIMD4<Float>
   /// Optional paired sibling corner radii `[tl, tr, br, bl]`.
-  public var siblingRadii: SIMD4<Float>
+  package var siblingRadii: SIMD4<Float>
   /// Audio waveform bar levels `0...3` in `[0, 1]`.
-  public var bars0: SIMD4<Float>
+  package var bars0: SIMD4<Float>
   /// Audio waveform bar levels `4...7` in `[0, 1]`.
-  public var bars1: SIMD4<Float>
+  package var bars1: SIMD4<Float>
   /// Audio waveform bar levels `8...11` in `[0, 1]`.
-  public var bars2: SIMD4<Float>
+  package var bars2: SIMD4<Float>
   /// Audio waveform bar levels `12...15` in `[0, 1]`.
-  public var bars3: SIMD4<Float>
+  package var bars3: SIMD4<Float>
 
   @inlinable
-  public init(
+  package init(
     rect: SIMD4<Float>,
     radii: SIMD4<Float> = .zero,
     clip: SIMD4<Float> = GPUInstance.noClip,
@@ -125,33 +125,33 @@ public struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   }
 
   @inlinable
-  public var kind: EffectKind {
+  package var kind: EffectKind {
     EffectKind(rawValue: header.x) ?? .meshGradient
   }
 
   @inlinable
-  public var phase: EffectPhase {
+  package var phase: EffectPhase {
     EffectPhase(rawValue: header.y) ?? .draw
   }
 
   @inlinable
-  public var style: UInt32 {
+  package var style: UInt32 {
     header.z
   }
 
   @inlinable
-  public var customShaderID: UInt32 {
+  package var customShaderID: UInt32 {
     header.w
   }
 
   @inlinable
-  public var needsBackdrop: Bool {
+  package var needsBackdrop: Bool {
     kind == .liquidGlass || (kind == .custom && phase == .backdrop)
   }
 
   /// Outward pixel expansion beyond `rect` required for glow/pulse halos or AA edges.
   @inlinable
-  public var drawOutset: Float {
+  package var drawOutset: Float {
     let rawR = timing.z.isFinite ? min(max(timing.z, 0.0), 256.0) : 0.0
     switch kind {
     case .glow:
@@ -166,7 +166,7 @@ public struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
   /// World-space pixel bounding box `[x, y, width, height]` covering this effect (including glow
   /// halos or paired `liquidGlass` smooth-union siblings).
   @inlinable
-  public var drawBounds: SIMD4<Float> {
+  package var drawBounds: SIMD4<Float> {
     guard rect.x.isFinite && rect.y.isFinite && rect.z.isFinite && rect.w.isFinite,
       rect.z > 0.0 && rect.w > 0.0
     else {
@@ -195,7 +195,7 @@ public struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
 
   /// Clamped integer backdrop capture rectangle `(x0, y0, width, height)` in target-local pixels
   /// matching across `SerenaRef`, `SerenaMetal`, and `SerenaGPU`.
-  public func backdropCaptureRegion(
+  package func backdropCaptureRegion(
     targetOrigin: SIMD2<Float>,
     targetWidth: Int,
     targetHeight: Int
@@ -235,20 +235,20 @@ public struct GPUEffectPayload: BitwiseCopyable, Sendable, Equatable {
 
 /// 80-byte per-draw effect pass uniform block shared lockstep between Swift, MSL, and WGSL.
 @frozen
-public struct EffectPassUniform: BitwiseCopyable, Sendable, Equatable {
+package struct EffectPassUniform: BitwiseCopyable, Sendable, Equatable {
   /// `[viewport.x, viewport.y, splitTime.x, splitTime.y]`.
-  public var viewportTime: SIMD4<Float>
+  package var viewportTime: SIMD4<Float>
   /// `GlobalsUniform.flags`.
-  public var flags: SIMD4<Float>
+  package var flags: SIMD4<Float>
   /// Isolated layer projection `[originX, originY, width, height]` or `.zero` for main target.
-  public var projection: SIMD4<Float>
+  package var projection: SIMD4<Float>
   /// Captured backdrop placement `[originX, originY, width, height]` in world device pixels.
-  public var backdropPlace: SIMD4<Float>
+  package var backdropPlace: SIMD4<Float>
   /// Packed soft-edge clip fade words copied from the emitting `GPUInstance.fade`.
-  public var fade: SIMD4<UInt32>
+  package var fade: SIMD4<UInt32>
 
   @inlinable
-  public init(
+  package init(
     globals: GlobalsUniform,
     projection: SIMD4<Float> = .zero,
     backdropPlace: SIMD4<Float> = SIMD4(0.0, 0.0, 1.0, 1.0),
@@ -267,7 +267,7 @@ public struct EffectPassUniform: BitwiseCopyable, Sendable, Equatable {
 extension GPUInstance {
   /// Encodes a `PrimitiveKind.effect` draw record referencing `payloadIndex` in `effectPayloads`.
   @inlinable
-  public static func effect(
+  package static func effect(
     payloadIndex: Int,
     payload: GPUEffectPayload,
     fade: SIMD4<UInt32> = .zero
@@ -310,8 +310,7 @@ public struct EffectSite: BitwiseCopyable, Sendable, Equatable {
   public var phase: EffectPhase
   public var style: UInt32
 
-  @inlinable
-  public init(payload: GPUEffectPayload) {
+  package init(payload: GPUEffectPayload) {
     self.rect = payload.rect
     self.radii = payload.radii
     self.clip = payload.clip
@@ -343,20 +342,20 @@ public typealias CustomEffectCPUEvaluator =
 
 /// Registration record for a custom `ShaderEffect` (`.draw`) or `LayerEffect` (`.backdrop`) hook
 /// providing optional MSL, WGSL, and CPU (`SerenaRef`) fragment implementations.
-public struct CustomEffectShader: Sendable {
-  public let id: UInt32
-  public let name: String
-  public let phase: EffectPhase
+package struct CustomEffectShader: Sendable {
+  package let id: UInt32
+  package let name: String
+  package let phase: EffectPhase
   /// Optional WGSL `eval_custom_effect` body accepting
   /// `(p, uv, payload, backdrop, blurred)` and returning `vec4<f32>`.
-  public let wgslFunction: String?
+  package let wgslFunction: String?
   /// Optional MSL `eval_custom_effect` body accepting
   /// `(p, uv, payload, backdrop, blurred)` and returning `float4`.
-  public let mslFunction: String?
+  package let mslFunction: String?
   /// Optional CPU reference evaluator for `SerenaRef`.
-  public let cpuEvaluator: CustomEffectCPUEvaluator?
+  package let cpuEvaluator: CustomEffectCPUEvaluator?
 
-  public init(
+  package init(
     id: UInt32,
     name: String,
     phase: EffectPhase = .draw,
@@ -386,7 +385,7 @@ public final class EffectRegistry: Sendable {
 
   private let state = Mutex(State())
 
-  public init() {}
+  package init() {}
 
   /// Registers a custom effect shader and returns its unique non-zero `customShaderID`.
   @discardableResult
@@ -413,7 +412,7 @@ public final class EffectRegistry: Sendable {
   }
 
   /// Registers a `CustomEffectShader` under its explicit non-zero `id`.
-  public func register(_ shader: CustomEffectShader) {
+  package func register(_ shader: CustomEffectShader) {
     guard shader.id != 0 else { return }
     state.withLock { current in
       current.shaders[shader.id] = shader
@@ -424,7 +423,7 @@ public final class EffectRegistry: Sendable {
   }
 
   /// Looks up the registered shader for `id`, or `nil` if unknown.
-  public func shader(for id: UInt32) -> CustomEffectShader? {
+  package func shader(for id: UInt32) -> CustomEffectShader? {
     guard id != 0 else { return nil }
     return state.withLock { $0.shaders[id] }
   }

@@ -221,6 +221,11 @@ struct Phase47HandoffRegressionsTests {
       _ = close(trickleFD)
       #expect(forwarded)
       #expect(elapsedAfterForward < .milliseconds(1_500))
+      // The server acknowledges receipt before dispatching the application callback.
+      let deadline = trickleStart + .milliseconds(1_500)
+      while received.withLock({ $0.isEmpty }) && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+      }
       #expect(received.withLock { $0 } == ["myapp://after-slowloris"])
 
       // (b) Silent client holding open socket must not delay server.stop() beyond 250ms.

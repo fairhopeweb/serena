@@ -43,46 +43,55 @@ extension View {
   // MARK: - Inherited Typography & Foreground Styling
 
   private func updatingInheritedTextStyle(
-    conflicts: StylePatchFields,
-    _ mutate: (inout StylePatch) -> Void
+    _ fields: StylePatchFields,
+    conflicts: StylePatchFields? = nil,
+    _ mutate: (inout EnvironmentValues) -> Void
   ) -> StyledView {
     if let existing = self as? StyledView,
-      !existing.stylePatch.assigned.isDisjoint(with: conflicts)
+      !existing.stylePatch.assigned.isDisjoint(with: conflicts ?? fields)
     {
       return existing
     }
-    return updatingStyle(mutate)
+    return updatingStyle { patch in
+      mutate(&patch.textEnvironment)
+      patch.assigned.formUnion(fields)
+    }
+  }
+
+  internal func updatingInheritedForegroundStyle(
+    _ primary: AnyShapeStyle,
+    _ secondary: AnyShapeStyle? = nil,
+    _ tertiary: AnyShapeStyle? = nil
+  ) -> StyledView {
+    updatingInheritedTextStyle(
+      [.foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle],
+      conflicts: .foregroundStyle
+    ) { values in
+      values.foregroundStyle = primary
+      values.secondaryForegroundStyle = secondary
+      values.tertiaryForegroundStyle = tertiary
+    }
   }
 
   /// Sets the foreground `ShapeStyle` inherited by descendant `Text` and template `Image` views,
   /// clearing any inherited multi-style secondary/tertiary overrides in inner scope.
   public func foregroundStyle<S: ShapeStyle>(_ style: S) -> StyledView {
-    let wrapped = AnyShapeStyle(style)
-    return updatingInheritedTextStyle(conflicts: .foregroundStyle) { patch in
-      patch.foregroundStyle = wrapped
-      patch.secondaryForegroundStyle = nil
-      patch.tertiaryForegroundStyle = nil
-      patch.assigned.formUnion([
-        .foregroundStyle, .secondaryForegroundStyle, .tertiaryForegroundStyle,
-      ])
-    }
+    updatingInheritedForegroundStyle(AnyShapeStyle(style))
   }
 
   /// Sets the base `TextStyle` inherited by descendant `Text` views.
   public func font(_ style: TextStyle) -> StyledView {
-    updatingInheritedTextStyle(conflicts: [.textFont, .semanticFont]) { patch in
-      patch.textFont = style
-      patch.semanticFont = nil
-      patch.assigned.insert(.textFont)
+    updatingInheritedTextStyle(.textFont, conflicts: [.textFont, .semanticFont]) {
+      $0.font = style
+      $0.semanticFont = nil
     }
   }
 
   /// Sets the declarative SwiftUI-aligned `Font` inherited by descendant `Text` views.
   public func font(_ font: Font?) -> StyledView {
-    updatingInheritedTextStyle(conflicts: [.semanticFont, .textFont]) { patch in
-      patch.semanticFont = font
-      patch.textFont = nil
-      patch.assigned.insert(.semanticFont)
+    updatingInheritedTextStyle(.semanticFont, conflicts: [.semanticFont, .textFont]) {
+      $0.semanticFont = font
+      $0.font = nil
     }
   }
 
@@ -91,7 +100,7 @@ extension View {
     let assigned = existing.stylePatch.assigned
     if assigned.contains(.textFont) { return existing }
     if assigned.contains(.semanticFont),
-      let font = existing.stylePatch.semanticFont,
+      let font = existing.stylePatch.textEnvironment.rawSemanticFont,
       font.hasExplicitCustomFamily || font.hasExplicitDesign
     {
       return existing
@@ -103,29 +112,24 @@ extension View {
   /// descendant `Text` views.
   public func fontDesign(_ design: Font.Design?) -> StyledView {
     if let existing = hasExplicitInnerFaceOnStyledView() { return existing }
-    return updatingInheritedTextStyle(conflicts: [.fontDesign, .fontFamily]) { patch in
-      patch.fontDesign = design
-      patch.fontFamily = nil
-      patch.assigned.insert(.fontDesign)
+    return updatingInheritedTextStyle(.fontDesign, conflicts: [.fontDesign, .fontFamily]) {
+      $0.fontDesign = design
+      $0.fontFamily = nil
     }
   }
 
   /// Sets the OpenType `wdth` width (`.compressed`, `.condensed`, `.standard`, `.expanded`)
   /// inherited by descendant `Text` views.
   public func fontWidth(_ width: Font.Width?) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .fontWidth) { patch in
-      patch.fontWidth = width
-      patch.assigned.insert(.fontWidth)
-    }
+    updatingInheritedTextStyle(.fontWidth) { $0.fontWidth = width }
   }
 
   /// Sets the explicit font family name inherited by descendant `Text` views.
   public func fontFamily(_ family: String) -> StyledView {
     if let existing = hasExplicitInnerFaceOnStyledView() { return existing }
-    return updatingInheritedTextStyle(conflicts: [.fontFamily, .fontDesign]) { patch in
-      patch.fontFamily = family
-      patch.fontDesign = nil
-      patch.assigned.insert(.fontFamily)
+    return updatingInheritedTextStyle(.fontFamily, conflicts: [.fontFamily, .fontDesign]) {
+      $0.fontFamily = family
+      $0.fontDesign = nil
     }
   }
 
@@ -139,85 +143,57 @@ extension View {
 
   /// Sets the font weight inherited by descendant `Text` views.
   public func fontWeight(_ weight: FontWeight) -> StyledView {
-    updatingInheritedTextStyle(conflicts: [.fontWeight, .isBold]) { patch in
-      patch.fontWeight = weight
-      patch.assigned.insert(.fontWeight)
+    updatingInheritedTextStyle(.fontWeight, conflicts: [.fontWeight, .isBold]) {
+      $0.fontWeight = weight
     }
   }
 
   /// Toggles bold weight for descendant `Text` views.
   public func bold(_ isActive: Bool = true) -> StyledView {
-    updatingInheritedTextStyle(conflicts: [.isBold, .fontWeight]) { patch in
-      patch.isBold = isActive
-      patch.assigned.insert(.isBold)
-    }
+    updatingInheritedTextStyle(.isBold, conflicts: [.isBold, .fontWeight]) { $0.isBold = isActive }
   }
 
   /// Toggles italic slant for descendant `Text` views.
   public func italic(_ isActive: Bool = true) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .isItalic) { patch in
-      patch.isItalic = isActive
-      patch.assigned.insert(.isItalic)
-    }
+    updatingInheritedTextStyle(.isItalic) { $0.isItalic = isActive }
   }
 
   /// Toggles underline decoration for descendant `Text` views.
   public func underline(_ isActive: Bool = true) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .isUnderlined) { patch in
-      patch.isUnderlined = isActive
-      patch.assigned.insert(.isUnderlined)
-    }
+    updatingInheritedTextStyle(.isUnderlined) { $0.isUnderlined = isActive }
   }
 
   /// Toggles strikethrough decoration for descendant `Text` views.
   public func strikethrough(_ isActive: Bool = true) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .isStrikethrough) { patch in
-      patch.isStrikethrough = isActive
-      patch.assigned.insert(.isStrikethrough)
-    }
+    updatingInheritedTextStyle(.isStrikethrough) { $0.isStrikethrough = isActive }
   }
 
   /// Sets paragraph alignment inherited by descendant `Text` views.
   public func multilineTextAlignment(_ alignment: TextAlignment) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .multilineTextAlignment) { patch in
-      patch.multilineTextAlignment = alignment
-      patch.assigned.insert(.multilineTextAlignment)
-    }
+    updatingInheritedTextStyle(.multilineTextAlignment) { $0.multilineTextAlignment = alignment }
   }
 
   /// Sets the maximum line count inherited by descendant `Text` views (`nil` removes any limit).
   public func lineLimit(_ number: Int?) -> StyledView {
     let safe = number.map { max($0, 1) }
-    return updatingInheritedTextStyle(conflicts: .lineLimit) { patch in
-      patch.lineLimit = safe
-      patch.assigned.insert(.lineLimit)
-    }
+    return updatingInheritedTextStyle(.lineLimit) { $0.lineLimit = safe }
   }
 
   /// Sets the truncation mode (`.head`, `.middle`, `.tail`) inherited by descendant `Text` views.
   public func truncationMode(_ mode: TruncationMode) -> StyledView {
-    updatingInheritedTextStyle(conflicts: .truncationMode) { patch in
-      patch.truncationMode = mode
-      patch.assigned.insert(.truncationMode)
-    }
+    updatingInheritedTextStyle(.truncationMode) { $0.truncationMode = mode }
   }
 
   /// Sets the minimum font scale factor (`0.05...1.0`) inherited by descendant `Text` views.
   public func minimumScaleFactor(_ factor: Float) -> StyledView {
     let safe = TextStyle.sanitizeMinimumScaleFactor(factor)
-    return updatingInheritedTextStyle(conflicts: .minimumScaleFactor) { patch in
-      patch.minimumScaleFactor = safe
-      patch.assigned.insert(.minimumScaleFactor)
-    }
+    return updatingInheritedTextStyle(.minimumScaleFactor) { $0.minimumScaleFactor = safe }
   }
 
   /// Sets the vertical baseline offset in logical points inherited by descendant `Text` views.
   public func baselineOffset(_ offset: Float) -> StyledView {
     let safe = offset.isFinite ? offset : 0.0
-    return updatingInheritedTextStyle(conflicts: .baselineOffset) { patch in
-      patch.baselineOffset = safe
-      patch.assigned.insert(.baselineOffset)
-    }
+    return updatingInheritedTextStyle(.baselineOffset) { $0.baselineOffset = safe }
   }
 
   // MARK: - Identity & Accessibility
@@ -287,7 +263,8 @@ extension View {
     }
   }
 
-  package func role(_ role: SemanticRole) -> StyledView {
+  /// Sets the role exposed to assistive technologies for this view.
+  public func accessibilityRole(_ role: SemanticRole) -> StyledView {
     updatingStyle { patch in
       patch.role = role
       patch.assigned.insert(.role)

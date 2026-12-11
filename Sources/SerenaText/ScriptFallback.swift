@@ -1,11 +1,11 @@
 /// Normalized CJK regional preference extracted from a BCP-47 locale tag.
-public enum CJKLocalePreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum CJKLocalePreference: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case simplifiedChinese = 0
   case traditionalChinese = 1
   case japanese = 2
   case korean = 3
 
-  public static func resolve(from locale: String?) -> CJKLocalePreference {
+  package static func resolve(from locale: String?) -> CJKLocalePreference {
     guard let locale, !locale.isEmpty else { return .simplifiedChinese }
     let lower = String(locale.lowercased().map { $0 == "_" ? "-" : $0 })
     if lower.hasPrefix("ja") { return .japanese }
@@ -21,9 +21,9 @@ public enum CJKLocalePreference: UInt8, BitwiseCopyable, Sendable, Equatable, Ha
 
 /// Direct OS fast-path candidate filenames checked before full directory indexing so standard
 /// system fonts, emoji, and CJK scripts resolve in `< 1 ms`.
-public enum SystemFontFastPaths {
+package enum SystemFontFastPaths {
   /// Ordered candidate filenames for a generic design alias or well-known OS font family.
-  public static func familyCandidates(
+  package static func familyCandidates(
     forNormalizedFamily family: String,
     weight: FontWeight = .regular,
     style: FontStyle = .normal
@@ -38,7 +38,7 @@ public enum SystemFontFastPaths {
   }
 
   /// Ordered candidate filenames for per-script missing-glyph fallback on the current OS.
-  public static func scriptFallbackCandidates(
+  package static func scriptFallbackCandidates(
     for script: UnicodeScript,
     locale: String? = nil
   ) -> [String] {
@@ -54,7 +54,7 @@ public enum SystemFontFastPaths {
 
   /// Ordered CJK region tags (`"jp"`, `"kr"`, `"tc"`, `"sc"`) for ranking `.ttc` faces or
   /// directory-indexed CJK families according to `locale`.
-  public static func preferredCJKTokens(for locale: String?) -> [String] {
+  package static func preferredCJKTokens(for locale: String?) -> [String] {
     switch CJKLocalePreference.resolve(from: locale) {
     case .japanese:
       return ["jp", "hiragino", "gothic", "mincho", "ja", "sc", "tc", "kr"]

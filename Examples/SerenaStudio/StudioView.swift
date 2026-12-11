@@ -25,7 +25,7 @@ struct StudioView: View {
         ObservedSubtree(id: "studio-header") {
           Self.headerBar(model: model)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         Divider()
         NavigationSplitView(
           sidebarWidth: model.sidebarRatio * 1_000,
@@ -40,14 +40,14 @@ struct StudioView: View {
             StudioPanes.workspace(model: model)
           }
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .id("studio-main-split")
         Divider()
         ObservedSubtree(id: "studio-status-bar") {
           Self.statusBar(model: model)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
       .frame(width: .percent(1.0), height: .percent(1.0))
       .background(resolvedTheme.palette.canvas)
@@ -227,14 +227,14 @@ extension StudioView {
           controller: model.commandSearchController,
           placeholder: "Type a command (diff, code, markdown, events)..."
         )
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .background(theme.palette.surface)
         .border(theme.palette.border, width: 1)
         .id("studio-cmd-input")
 
         Self.commandPaletteList(model: model, items: items, theme: theme)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       Self.commandPaletteFooter(model: model, theme: theme)
     }
@@ -259,7 +259,7 @@ extension StudioView {
         .accessibilityLabel("Close dialog")
         .id("studio-cmd.close")
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -292,13 +292,13 @@ extension StudioView {
         .id("studio-cmd-menu.\(item.id)")
       }
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("studio-cmd-dropdown")
   }
 
   @AppActor
   private static func commandPaletteFooter(model: StudioModel, theme: Theme) -> StyledView {
-    HStack(alignment: .center, spacing: theme.spacing.sm, justify: .end) {
+    HStack(spacing: theme.spacing.sm, contentAlignment: .trailing) {
       Text("Esc to dismiss")
         .lineLimit(1)
         .font(theme.typography.caption)
@@ -314,7 +314,7 @@ extension StudioView {
       .buttonStyle(.borderedProminent)
       .id("studio-cmd-run")
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor

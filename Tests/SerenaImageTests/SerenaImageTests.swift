@@ -323,4 +323,27 @@ struct SerenaImageAtlasCacheTests {
     #expect(cache.cached(for: r2.key) != nil)
     #expect(cache.cached(for: r3.key) != nil)
   }
+
+  @Test("ImageDecoder.looksLikeSVG detects BOM, XML preamble, and rejects non-SVG via Span<UInt8>")
+  func looksLikeSVGSpanDetection() {
+    let direct = Array("  \n<SVG viewBox=\"0 0 10 10\"/>".utf8)
+    let bomXML = [UInt8](
+      [0xEF, 0xBB, 0xBF]
+        + Array("<?xml version=\"1.0\"?><!-- note --><svg width=\"8\" height=\"8\"></svg>".utf8)
+    )
+    let html = Array("<html><body>not svg</body></html>".utf8)
+    let svgPrefix = Array("<svgsomething/>".utf8)
+
+    let directIsSVG = ImageDecoder.looksLikeSVG(direct.span)
+    let bomXMLIsSVG = ImageDecoder.looksLikeSVG(bomXML.span)
+    let htmlIsSVG = ImageDecoder.looksLikeSVG(html.span)
+    let prefixIsSVG = ImageDecoder.looksLikeSVG(svgPrefix.span)
+    let detected = ImageDecoder.detectFormat(direct.span)
+
+    #expect(directIsSVG)
+    #expect(bomXMLIsSVG)
+    #expect(!htmlIsSVG)
+    #expect(!prefixIsSVG)
+    #expect(detected == .svg)
+  }
 }

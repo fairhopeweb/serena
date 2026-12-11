@@ -1,8 +1,8 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Thermal pressure tier reported by the OS power/thermal subsystem.
 @frozen
-public enum ThermalLevel: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum ThermalLevel: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case nominal = 0
   case fair = 1
   case serious = 2
@@ -11,14 +11,14 @@ public enum ThermalLevel: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable,
 
 /// Live OS display refresh rate, Low Power Mode, thermal pressure, and EDR headroom snapshot.
 @frozen
-public struct DisplayEnvironmentInfo: BitwiseCopyable, Sendable, Equatable {
-  public let maxRefreshHz: Double
-  public let isLowPowerMode: Bool
-  public let thermalState: ThermalLevel
-  public let edrHeadroom: Float
+package struct DisplayEnvironmentInfo: BitwiseCopyable, Sendable, Equatable {
+  package let maxRefreshHz: Double
+  package let isLowPowerMode: Bool
+  package let thermalState: ThermalLevel
+  package let edrHeadroom: Float
 
   @inlinable
-  public init(
+  package init(
     maxRefreshHz: Double = 60.0,
     isLowPowerMode: Bool = false,
     thermalState: ThermalLevel = .nominal,
@@ -35,14 +35,14 @@ public struct DisplayEnvironmentInfo: BitwiseCopyable, Sendable, Equatable {
 
 /// Atomic scanout timestamp snapshot published by a platform display link.
 @frozen
-public struct DisplayLinkSample: BitwiseCopyable, Sendable, Equatable {
-  public let targetScanoutSeconds: Double
-  public let firedAtSeconds: Double
-  public let nominalRefreshHz: Double
-  public let tickCount: UInt64
+package struct DisplayLinkSample: BitwiseCopyable, Sendable, Equatable {
+  package let targetScanoutSeconds: Double
+  package let firedAtSeconds: Double
+  package let nominalRefreshHz: Double
+  package let tickCount: UInt64
 
   @inlinable
-  public init(
+  package init(
     targetScanoutSeconds: Double,
     firedAtSeconds: Double,
     nominalRefreshHz: Double,
@@ -57,7 +57,7 @@ public struct DisplayLinkSample: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Platform-neutral handle managing a macOS `CADisplayLink` instance.
-public protocol MacDisplayLinkHandle: AnyObject, Sendable {
+package protocol MacDisplayLinkHandle: AnyObject, Sendable {
   var isAvailable: Bool { get }
   var isRunning: Bool { get }
 
@@ -77,13 +77,13 @@ public protocol MacDisplayLinkHandle: AnyObject, Sendable {
 }
 
 /// Platform-neutral handle owning a local macOS scroll-wheel monitor bound to an `NSWindow`.
-public protocol MacScrollMonitorHandle: AnyObject, Sendable {
+package protocol MacScrollMonitorHandle: AnyObject, Sendable {
   func drainSamples(maxCount: Int) -> [MacScrollSample]
   func uninstall()
 }
 
 /// Platform-neutral handle owning regional click-through pointer monitors for a floating panel.
-public protocol MacInputRegionHandle: AnyObject, Sendable {
+package protocol MacInputRegionHandle: AnyObject, Sendable {
   func update(
     regions: InputRegionRects,
     passThroughDefault: Bool,

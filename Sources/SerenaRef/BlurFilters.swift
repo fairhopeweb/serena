@@ -1,9 +1,9 @@
 internal import SerenaCore
-public import SerenaRender
+package import SerenaRender
 
 extension LinearFramebuffer {
   /// Separable 1D Gaussian blur (`LayerBlur`) with transparent zero-extension at boundaries.
-  public func gaussianBlur(sigma: Float, saturateSource: Bool = false) -> Self {
+  package func gaussianBlur(sigma: Float, saturateSource: Bool = false) -> Self {
     guard width > 0 && height > 0 && sigma.isFinite && sigma > 0.05 else { return self }
     let radius = UberSDF.clampedInt((sigma * 3.0).rounded(.up), min: 1, max: 512)
     let weights = Self.gaussianKernel(radius: radius, sigma: sigma)
@@ -37,7 +37,7 @@ extension LinearFramebuffer {
   }
 
   /// Fast separable multi-pass box blur with edge clamping.
-  public func boxBlur(radius: Int, passes: Int = 3) -> Self {
+  package func boxBlur(radius: Int, passes: Int = 3) -> Self {
     guard width > 0 && height > 0 && radius > 0 && passes > 0 else { return self }
     var current = self
     let invKernel = 1.0 / Float(radius * 2 + 1)
@@ -73,7 +73,7 @@ extension LinearFramebuffer {
 
   /// Dual-filter pyramid blur returning the half-resolution coarse pyramid output matching GPU
   /// `runDualFilterPyramid` before final bilinear composite sampling.
-  public func dualFilterBlurCoarse(sigma: Float) -> Self {
+  package func dualFilterBlurCoarse(sigma: Float) -> Self {
     guard width > 0 && height > 0 && sigma.isFinite && sigma > 0.05 else { return self }
     let sigmas = Self.dualFilterSigmas
     let topMax = sigmas.count - 1
@@ -110,7 +110,7 @@ extension LinearFramebuffer {
 
   /// Dual-filter pyramid blur matching Rune's `backdrop_blur.wgsl` (13-tap Jimenez downsample
   /// chain + 9-tap tent upsample chain with variance-linear level crossfade).
-  public func dualFilterBlur(sigma: Float) -> Self {
+  package func dualFilterBlur(sigma: Float) -> Self {
     guard width > 0 && height > 0 && sigma.isFinite && sigma > 0.05 else { return self }
     let coarse = dualFilterBlurCoarse(sigma: sigma)
     var output = Self(width: width, height: height)

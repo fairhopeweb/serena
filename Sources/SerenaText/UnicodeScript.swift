@@ -1,7 +1,7 @@
 /// Unified Unicode UAX #24 script and fallback bucket identifier used for OpenType shaping
 /// (`openTypeTag`) and automatic system fallback font selection.
 @frozen
-public enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case common = 0
   case inherited = 1
   case latin = 2
@@ -42,7 +42,7 @@ public enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
 
   /// Four-byte OpenType script tag (`DFLT`, `latn`, `arab`, `deva`, `hani`, etc.).
   @inlinable
-  public var openTypeTag: UInt32 {
+  package var openTypeTag: UInt32 {
     switch self {
     case .common, .inherited, .emoji, .symbols, .unknown: return 0x4446_4C54  // 'DFLT'
     case .latin: return 0x6C61_746E  // 'latn'
@@ -81,19 +81,19 @@ public enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
 
   /// `true` for cursive joining scripts requiring `ArabicShaping` positional masks.
   @inlinable
-  public var usesArabicJoining: Bool {
+  package var usesArabicJoining: Bool {
     self == .arabic || self == .syriac || self == .nko || self == .mandaic
   }
 
   /// `true` when this script inherits its resolved run script from adjacent characters.
   @inlinable
-  public var isNeutral: Bool {
+  package var isNeutral: Bool {
     self == .common || self == .inherited
   }
 
   /// Splits `text` into contiguous UAX #24 script runs, resolving `.common` and `.inherited`
   /// scalars (punctuation, digits, combining marks) to their neighboring concrete script.
-  public static func splitScriptRuns(in text: String) -> [ScriptRun] {
+  package static func splitScriptRuns(in text: String) -> [ScriptRun] {
     guard !text.isEmpty else { return [] }
     var rawScripts: [UnicodeScript] = []
     var byteStarts: [Int] = []
@@ -141,7 +141,7 @@ public enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
   }
 
   /// Returns the Unicode UAX #24 `UnicodeScript` property of `scalar`.
-  public static func of(_ scalar: Unicode.Scalar) -> UnicodeScript {
+  package static func of(_ scalar: Unicode.Scalar) -> UnicodeScript {
     let v = scalar.value
     if let alpha = alphabeticScript(v) { return alpha }
     if let southEast = southAndEastAsianScript(v) { return southEast }
@@ -215,20 +215,20 @@ public enum UnicodeScript: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
 }
 
 /// Contiguous UTF-8 byte range sharing a single resolved `UnicodeScript`.
-public struct ScriptRun: Sendable, Equatable, Hashable {
-  public var byteRange: Range<Int>
-  public var script: UnicodeScript
+package struct ScriptRun: Sendable, Equatable, Hashable {
+  package var byteRange: Range<Int>
+  package var script: UnicodeScript
 
-  public init(byteRange: Range<Int>, script: UnicodeScript) {
+  package init(byteRange: Range<Int>, script: UnicodeScript) {
     self.byteRange = byteRange
     self.script = script
   }
 }
 
 /// Pure-Swift Unicode scalar script classifier and emoji modifier detector for fallback fonts.
-public enum UnicodeScriptClassifier {
+package enum UnicodeScriptClassifier {
   /// Classifies `scalar` into its primary `UnicodeScript` bucket for fallback font selection.
-  public static func classify(_ scalar: Unicode.Scalar) -> UnicodeScript {
+  package static func classify(_ scalar: Unicode.Scalar) -> UnicodeScript {
     let v = scalar.value
     if isEmojiScalar(v) { return .emoji }
     let script = UnicodeScript.of(scalar)
@@ -240,7 +240,7 @@ public enum UnicodeScriptClassifier {
 
   /// Returns `true` for emoji joiners, presentation selectors, and Fitzpatrick skin-tone modifiers
   /// (`U+200D` ZWJ, `U+FE0F` VS16, `U+FE0E` VS15, and `U+1F3FB...U+1F3FF`).
-  public static func isEmojiModifierOrJoiner(_ scalar: Unicode.Scalar) -> Bool {
+  package static func isEmojiModifierOrJoiner(_ scalar: Unicode.Scalar) -> Bool {
     switch scalar.value {
     case 0x200D, 0xFE0E, 0xFE0F, 0x1F3FB...0x1F3FF:
       return true

@@ -19,7 +19,7 @@ public struct Stepper<Label: View>: View {
     dec: @AppActor () -> Void
   )
 
-  public let labelView: Label
+  internal let labelView: Label
   private let inferredTitle: String?
   private let evaluator: @AppActor (Bool) -> StepEvaluation
   @Environment(\.theme) private var theme

@@ -39,7 +39,7 @@ extension BenchmarkRunner {
 
   /// Formats `results` and an optional steady-frame `allocationAudit` as a deterministic
   /// RFC 8259 JSON document.
-  public static func formatJSON(
+  package static func formatJSON(
     _ results: [BenchmarkResult],
     allocationAudit: AllocationDelta?
   ) -> String {
@@ -57,12 +57,12 @@ extension BenchmarkRunner {
   }
 
   /// Formats a byte count in mebibytes (`MiB`) to two decimal places.
-  public static func formatMiB(_ bytes: UInt64) -> String {
+  package static func formatMiB(_ bytes: UInt64) -> String {
     formatDecimal(bytesToMiB(bytes), places: 2)
   }
 
   /// Formats a finite `Double` with a fixed number of fractional digits.
-  public static func formatDecimal(_ value: Double, places: Int) -> String {
+  package static func formatDecimal(_ value: Double, places: Int) -> String {
     let safePlaces = min(max(places, 0), 9)
     guard value.isFinite else {
       if safePlaces == 0 {

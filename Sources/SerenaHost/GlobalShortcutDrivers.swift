@@ -1,21 +1,21 @@
-public import SerenaHostSPI
+package import SerenaHostSPI
 import Synchronization
 
 /// Honest `GlobalShortcutDriver` for platforms without a native global-shortcut implementation.
-public struct UnsupportedGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
-  public init() {}
+package struct UnsupportedGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
+  package init() {}
 
-  public func registerChord(id _: UInt32, shortcut _: GlobalShortcut) -> Bool { false }
-  public func unregisterChord(id _: UInt32) {}
-  public func activateModifierMonitoring() {}
-  public func checkConflict(for _: GlobalShortcut) -> String? { nil }
-  public func drainNativeEvents() -> [GlobalShortcutNativeEvent] { [] }
-  public func setWakeHandler(_: (@Sendable () -> Void)?) {}
-  public func shutdown() {}
+  package func registerChord(id _: UInt32, shortcut _: GlobalShortcut) -> Bool { false }
+  package func unregisterChord(id _: UInt32) {}
+  package func activateModifierMonitoring() {}
+  package func checkConflict(for _: GlobalShortcut) -> String? { nil }
+  package func drainNativeEvents() -> [GlobalShortcutNativeEvent] { [] }
+  package func setWakeHandler(_: (@Sendable () -> Void)?) {}
+  package func shutdown() {}
 }
 
 /// Deterministic mock `GlobalShortcutDriver` for headless tests across all platforms.
-public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
+package final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
   private struct Storage: Sendable {
     var registeredChords: [UInt32: GlobalShortcut] = [:]
     var simulatedConflicts: [GlobalShortcut: String] = [:]
@@ -27,21 +27,21 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
 
   private let storage = Mutex(Storage())
 
-  public init() {}
+  package init() {}
 
-  public var registeredChords: [UInt32: GlobalShortcut] {
+  package var registeredChords: [UInt32: GlobalShortcut] {
     storage.withLock { $0.registeredChords }
   }
 
-  public var modifierActivationCount: Int {
+  package var modifierActivationCount: Int {
     storage.withLock { $0.modifierActivationCount }
   }
 
-  public var shutdownCount: Int {
+  package var shutdownCount: Int {
     storage.withLock { $0.shutdownCount }
   }
 
-  public func setSimulatedConflict(_ reason: String?, for shortcut: GlobalShortcut) {
+  package func setSimulatedConflict(_ reason: String?, for shortcut: GlobalShortcut) {
     storage.withLock { current in
       if let reason {
         current.simulatedConflicts[shortcut] = reason
@@ -51,7 +51,7 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     }
   }
 
-  public func injectNativeEvent(_ event: GlobalShortcutNativeEvent) {
+  package func injectNativeEvent(_ event: GlobalShortcutNativeEvent) {
     let wake = storage.withLock { current -> (@Sendable () -> Void)? in
       current.events.append(event)
       return current.wake
@@ -59,26 +59,26 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     wake?()
   }
 
-  public func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
+  package func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool {
     storage.withLock { current in
       current.registeredChords[id] = shortcut
       return true
     }
   }
 
-  public func unregisterChord(id: UInt32) {
+  package func unregisterChord(id: UInt32) {
     storage.withLock { _ = $0.registeredChords.removeValue(forKey: id) }
   }
 
-  public func activateModifierMonitoring() {
+  package func activateModifierMonitoring() {
     storage.withLock { $0.modifierActivationCount += 1 }
   }
 
-  public func checkConflict(for shortcut: GlobalShortcut) -> String? {
+  package func checkConflict(for shortcut: GlobalShortcut) -> String? {
     storage.withLock { $0.simulatedConflicts[shortcut] }
   }
 
-  public func drainNativeEvents() -> [GlobalShortcutNativeEvent] {
+  package func drainNativeEvents() -> [GlobalShortcutNativeEvent] {
     storage.withLock { current in
       guard !current.events.isEmpty else { return [] }
       var drained: [GlobalShortcutNativeEvent] = []
@@ -87,11 +87,11 @@ public final class MockGlobalShortcutDriver: GlobalShortcutDriver, Sendable {
     }
   }
 
-  public func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
+  package func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
     storage.withLock { $0.wake = wake }
   }
 
-  public func shutdown() {
+  package func shutdown() {
     storage.withLock { current in
       current.registeredChords.removeAll(keepingCapacity: false)
       current.events.removeAll(keepingCapacity: false)

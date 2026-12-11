@@ -1,20 +1,20 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Placement handle returned by `ImageAtlas` for a packed RGBA8 image region.
 @frozen
-public struct ImageAtlasAllocation: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let key: ImageKey
-  public let pageIndex: Int
-  public let x: Int
-  public let y: Int
-  public let width: Int
-  public let height: Int
+package struct ImageAtlasAllocation: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let key: ImageKey
+  package let pageIndex: Int
+  package let x: Int
+  package let y: Int
+  package let width: Int
+  package let height: Int
   /// Normalized UV coordinates `[u0, v0, u1, v1]` in `[0, 1]`.
-  public let uvRect: SIMD4<Float>
-  public let generation: UInt64
+  package let uvRect: SIMD4<Float>
+  package let generation: UInt64
 
   @inlinable
-  public init(
+  package init(
     key: ImageKey,
     pageIndex: Int,
     x: Int,
@@ -128,24 +128,24 @@ private struct ImageAtlasRecord: Sendable {
 
 /// Non-copyable shelf-packing RGBA8 image atlas with 1px gutter padding, dirty-rect tracking,
 /// and bounded decoded-byte + page LRU eviction.
-public struct ImageAtlas: ~Copyable, Sendable {
-  public static let defaultPageSize = 2_048
-  public static let defaultMaxBytes = 64 * 1_024 * 1_024
+package struct ImageAtlas: ~Copyable, Sendable {
+  package static let defaultPageSize = 2_048
+  package static let defaultMaxBytes = 64 * 1_024 * 1_024
 
-  public let pageWidth: Int
-  public let pageHeight: Int
-  public let maxBytes: Int
-  public let maxEntries: Int
+  package let pageWidth: Int
+  package let pageHeight: Int
+  package let maxBytes: Int
+  package let maxEntries: Int
 
-  public private(set) var currentTick: UInt64 = 1
-  public private(set) var generation: UInt64 = 1
-  public private(set) var evictionCount = 0
-  public private(set) var decodedBytesUsed = 0
+  package private(set) var currentTick: UInt64 = 1
+  package private(set) var generation: UInt64 = 1
+  package private(set) var evictionCount = 0
+  package private(set) var decodedBytesUsed = 0
 
   private var pageSlots: [ImageAtlasPageSlot]
   private var records: [ImageKey: ImageAtlasRecord] = [:]
 
-  public init(
+  package init(
     pageWidth: Int = Self.defaultPageSize,
     pageHeight: Int = Self.defaultPageSize,
     maxBytes: Int = Self.defaultMaxBytes,
@@ -163,18 +163,18 @@ public struct ImageAtlas: ~Copyable, Sendable {
     ]
   }
 
-  public var pageCount: Int { pageSlots.count }
-  public var entryCount: Int { records.count }
-  public var pageBytesUsed: Int { pageSlots.count * pageWidth * pageHeight * 4 }
-  public var maxPageCount: Int { max(maxBytes / (pageWidth * pageHeight * 4), 1) }
+  package var pageCount: Int { pageSlots.count }
+  package var entryCount: Int { records.count }
+  package var pageBytesUsed: Int { pageSlots.count * pageWidth * pageHeight * 4 }
+  package var maxPageCount: Int { max(maxBytes / (pageWidth * pageHeight * 4), 1) }
 
   /// Snapshot of all resident RGBA8 atlas pages ready for GPU or `AtlasResources`.
-  public var pages: [RGBA8Framebuffer] {
+  package var pages: [RGBA8Framebuffer] {
     pageSlots.map(\.framebuffer)
   }
 
   /// Returns and clears dirty rectangles across all resident pages for incremental GPU upload.
-  public mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: AtlasDirtyRect)] {
+  package mutating func consumeDirtyRects() -> [(pageIndex: Int, rect: AtlasDirtyRect)] {
     var result: [(pageIndex: Int, rect: AtlasDirtyRect)] = []
     for idx in 0..<pageSlots.count {
       if let rect = pageSlots[idx].dirtyRect {
@@ -186,7 +186,7 @@ public struct ImageAtlas: ~Copyable, Sendable {
   }
 
   /// Looks up a packed image by `key`, refreshing its LRU timestamp on hit.
-  public mutating func lookup(key: ImageKey) -> ImageAtlasAllocation? {
+  package mutating func lookup(key: ImageKey) -> ImageAtlasAllocation? {
     guard var record = records[key] else { return nil }
     let alloc = record.allocation
     guard alloc.pageIndex < pageSlots.count,
@@ -204,7 +204,7 @@ public struct ImageAtlas: ~Copyable, Sendable {
 
   /// Packs `framebuffer` into the atlas under `key`, returning its placement or `nil` if oversized.
   @discardableResult
-  public mutating func insert(
+  package mutating func insert(
     key: ImageKey,
     framebuffer: RGBA8Framebuffer
   ) -> ImageAtlasAllocation? {
@@ -255,12 +255,12 @@ public struct ImageAtlas: ~Copyable, Sendable {
   }
 
   /// Removes a single entry from the lookup table (reclaiming its page once empty).
-  public mutating func remove(key: ImageKey) {
+  package mutating func remove(key: ImageKey) {
     removeRecord(forKey: key)
   }
 
   /// Resets all pages and removes all cached atlas allocations.
-  public mutating func clear() {
+  package mutating func clear() {
     records.removeAll(keepingCapacity: true)
     decodedBytesUsed = 0
     currentTick &+= 1

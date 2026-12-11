@@ -67,9 +67,9 @@ struct Phase38MemoryAndRemountTests {
     #expect(reset == hotOnly)
 
     let liveOpacity = Live<Float>(0.5)
-    var withLiveA = NodeVisual(liveOpacity: liveOpacity)
-    let withLiveB = NodeVisual(liveOpacity: liveOpacity)
-    let withLiveC = NodeVisual(liveOpacity: Live<Float>(0.5))
+    var withLiveA = NodeVisual(live: .init(opacity: liveOpacity))
+    let withLiveB = NodeVisual(live: .init(opacity: liveOpacity))
+    let withLiveC = NodeVisual(live: .init(opacity: Live<Float>(0.5)))
     #expect(withLiveA == withLiveB)
     #expect(withLiveA != withLiveC)
     withLiveA.liveOpacity = nil
@@ -85,7 +85,7 @@ struct Phase38MemoryAndRemountTests {
       role: "button",
       label: "Press",
       style: CompactStyle(width: .points(120), height: .points(40)),
-      visual: NodeVisual(background: .blue, shadowSigma: 8, zIndex: 5),
+      visual: NodeVisual(background: .blue, shadow: .init(sigma: 8), layer: .init(zIndex: 5)),
       text: ("Hello", style),
       scrollEnabled: true,
       scrollAxisLock: .vertical,
@@ -128,8 +128,8 @@ struct Phase38MemoryAndRemountTests {
     )
 
     _ = await session.commit(root: root, viewport: SIMD2(300, 100), scale: 1.0, at: 0.0)
-    let cachedShared = session.emittedTextCacheByNodeID[2]?.sharedInstances
-    let pipelineShared = await session.pipeline.payloadsByID[2]?.sharedTextInstances
+    let cachedShared = session.subtreeCache.emittedTextCacheByNodeID[2]?.sharedInstances
+    let pipelineShared = await session.pipeline.sceneTree.payloadsByID[2]?.sharedTextInstances
 
     #expect(cachedShared != nil)
     #expect(pipelineShared != nil)
@@ -299,25 +299,25 @@ struct Phase38MemoryAndRemountTests {
 
     // Deterministic per-session retained byte budget (immune to concurrent GPU suites in-process).
     let layoutArenaBytes = session.layoutStore.estimatedArenaBytes
-    let payloadCount = await session.pipeline.payloadsByID.count
+    let payloadCount = await session.pipeline.sceneTree.payloadsByID.count
     let payloadTableBytes =
       UInt64(payloadCount) &* UInt64(MemoryLayout<PresentedNodePayload>.stride)
     var seenGlyphBuffers: Set<ObjectIdentifier> = []
     var uniqueGlyphBytes: UInt64 = 0
-    for entry in session.emittedTextCacheByNodeID.values {
+    for entry in session.subtreeCache.emittedTextCacheByNodeID.values {
       let buf = entry.sharedInstances
       if seenGlyphBuffers.insert(ObjectIdentifier(buf)).inserted {
         uniqueGlyphBytes &+=
           UInt64(buf.instances.count) &* UInt64(MemoryLayout<GPUInstance>.stride)
       }
     }
-    let glyphAtlasBytes = UInt64(max(session.textSystem.atlas.bytesUsed, 0))
+    let glyphAtlasBytes = UInt64(max(session.textEmitter.textSystem.atlas.bytesUsed, 0))
     let totalRetainedBytes =
       layoutArenaBytes &+ payloadTableBytes &+ uniqueGlyphBytes &+ glyphAtlasBytes
     let retainedMiB = Double(totalRetainedBytes) / (1024.0 * 1024.0)
 
     #expect(payloadCount == 25_051)
-    #expect(seenGlyphBuffers.count < session.emittedTextCacheByNodeID.count)
+    #expect(seenGlyphBuffers.count < session.subtreeCache.emittedTextCacheByNodeID.count)
     #expect(layoutArenaBytes < 24 * 1024 * 1024)
     #expect(retainedMiB < 64.0)
     #expect(ProcessMetrics.physFootprintBytes() > 0)
@@ -374,22 +374,19 @@ extension Phase38MemoryAndRemountTests {
     visual.layerBlurSigma = 2.0
     visual.clipFade = SIMD4(8.0, -1.0, .nan, 4.0)
     let fromInit = NodeVisual(
-      shadowSigma: 4.5,
-      shadowOffset: SIMD2(3.0, .nan),
-      backdropBlurSigma: 6.0,
-      layerBlurSigma: 2.0,
-      clipFade: SIMD4(8.0, -1.0, .nan, 4.0)
+      shadow: .init(sigma: 4.5, offset: SIMD2(3.0, .nan)),
+      layer: .init(backdropBlurSigma: 6.0, blurSigma: 2.0, clipFade: SIMD4(8.0, -1.0, .nan, 4.0))
     )
     #expect(visual == fromInit)
     #expect(visual == visual)
 
     // NodeDescriptor setters sanitize scroll fields and stay cold-unallocated for defaults.
-    var desc = NodeDescriptor(id: 77)
+    var desc = NodeDescriptor(id: 77, provenance: NodeDescriptorCold.defaultProvenance)
     desc.virtualScrollBaseOffset = .nan
     desc.virtualScrollBaseOffset = -.infinity
     desc.virtualScrollBaseOffset = -12.0
     #expect(desc.virtualScrollBaseOffset == 0.0)
-    #expect(desc.cold.value?.extrasBox.isAllocated != true)
+    #expect(!desc.cold.isAllocated)
 
     desc.scrollContentSizeOverride = SIMD2(.nan, -15.0)
     #expect(desc.scrollContentSizeOverride == SIMD2(0.0, 0.0))

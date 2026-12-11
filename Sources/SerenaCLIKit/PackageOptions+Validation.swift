@@ -2,7 +2,7 @@ private import SerenaCore
 
 extension PackageOptions {
   /// Validates all configured names, bundle identifiers, versions, URLs, and filesystem paths.
-  public func validate() throws(PackageError) {
+  package func validate() throws(PackageError) {
     if let product {
       try Self.validateSafeName(product, field: "product name")
     }
@@ -64,7 +64,7 @@ extension PackageOptions {
   }
 
   /// Validates a SwiftPM trait identifier against empty values, leading `-`, and unsafe characters.
-  public static func validateTraitName(_ name: String) throws(PackageError) {
+  package static func validateTraitName(_ name: String) throws(PackageError) {
     let trimmed = name.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty, trimmed == name else {
       throw .unsafeIdentifier(
@@ -94,7 +94,7 @@ extension PackageOptions {
 
   /// Validates a bundle, display, or product name against empty strings, surrounding whitespace,
   /// and path traversal.
-  public static func validateSafeName(
+  package static func validateSafeName(
     _ value: String,
     field: String
   ) throws(PackageError) {
@@ -135,7 +135,7 @@ extension PackageOptions {
   }
 
   /// Validates a reverse-DNS bundle or desktop identifier.
-  public static func validateBundleIdentifier(_ value: String) throws(PackageError) {
+  package static func validateBundleIdentifier(_ value: String) throws(PackageError) {
     guard !value.isEmpty else {
       throw .unsafeIdentifier(field: "bundle identifier", value: value, reason: "must not be empty")
     }
@@ -165,7 +165,7 @@ extension PackageOptions {
   }
 
   /// Validates a marketing version or build number string.
-  public static func validateVersion(_ value: String, field: String) throws(PackageError) {
+  package static func validateVersion(_ value: String, field: String) throws(PackageError) {
     guard !value.isEmpty else {
       throw .unsafeIdentifier(field: field, value: value, reason: "must not be empty")
     }
@@ -193,7 +193,7 @@ extension PackageOptions {
   }
 
   /// Validates a filesystem path against empty strings, leading '-', and control characters.
-  public static func validateFilePath(_ path: String, field: String) throws(PackageError) {
+  package static func validateFilePath(_ path: String, field: String) throws(PackageError) {
     let trimmed = path.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty else {
       throw .invalidPath(field: field, path: path, reason: "must not be empty")
@@ -218,7 +218,7 @@ extension PackageOptions {
 
   /// Validates that `value` is a strict `http://` or `https://` URL with a non-empty host and no
   /// whitespace, quotes, or control characters.
-  public static func validateHTTPURL(_ value: String, field: String) throws(PackageError) {
+  package static func validateHTTPURL(_ value: String, field: String) throws(PackageError) {
     let trimmed = value.trimmingASCIIWhitespace()
     guard !trimmed.isEmpty, trimmed == value else {
       throw .unsafeIdentifier(

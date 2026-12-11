@@ -258,7 +258,7 @@ final class LauncherModel {
     shortcutRegistered = true
     _ = center.register(
       id: "launcher.summon",
-      shortcut: GlobalShortcut(key: .space, modifiers: [.meta])
+      shortcut: .init(key: .space, modifiers: [.meta])
     ) { event in
       if case .pressed = event {
         togglePanel(id: "launcher")

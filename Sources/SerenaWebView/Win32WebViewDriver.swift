@@ -1,18 +1,18 @@
-public import SerenaCore
-public import SerenaHostSPI
+package import SerenaCore
+package import SerenaHostSPI
 
 /// Windows Edge WebView2 `WebViewDriver` using `SerenaCore.DynamicLibrary` probing for
 /// `WebView2Loader.dll` and `CreateCoreWebView2EnvironmentWithOptions` with zero hard link
 /// dependency on `WebView2Loader.lib`.
-public final class Win32WebViewDriver: WebViewDriver {
+package final class Win32WebViewDriver: WebViewDriver {
   /// Result of probing Windows for the Evergreen Edge WebView2 loader DLL and factory symbol.
-  public struct ProbeResult: Sendable, Equatable {
-    public let isAvailable: Bool
-    public let loaderDLLName: String
-    public let hasEnvironmentFactorySymbol: Bool
-    public let diagnostic: String
+  package struct ProbeResult: Sendable, Equatable {
+    package let isAvailable: Bool
+    package let loaderDLLName: String
+    package let hasEnvironmentFactorySymbol: Bool
+    package let diagnostic: String
 
-    public init(
+    package init(
       isAvailable: Bool,
       loaderDLLName: String,
       hasEnvironmentFactorySymbol: Bool,
@@ -25,23 +25,23 @@ public final class Win32WebViewDriver: WebViewDriver {
     }
   }
 
-  public static let loaderDLLName: String = "WebView2Loader.dll"
-  public static let environmentFactorySymbol: String = "CreateCoreWebView2EnvironmentWithOptions"
-  public static let unavailableMessage: String =
+  package static let loaderDLLName: String = "WebView2Loader.dll"
+  package static let environmentFactorySymbol: String = "CreateCoreWebView2EnvironmentWithOptions"
+  package static let unavailableMessage: String =
     "Microsoft Edge WebView2 runtime loader not available"
 
-  public init() {}
+  package init() {}
 
-  public var backendName: String { "win32-webview2" }
+  package var backendName: String { "win32-webview2" }
 
-  public var isAvailable: Bool {
+  package var isAvailable: Bool {
     Self.probeAvailability().isAvailable
   }
 
   /// Dynamically probes for `WebView2Loader.dll` and `CreateCoreWebView2EnvironmentWithOptions`
   /// on Windows without keeping the module loaded, returning `.isAvailable == false` cleanly when
   /// absent or on non-Windows platforms.
-  public static func probeAvailability() -> ProbeResult {
+  package static func probeAvailability() -> ProbeResult {
     #if os(Windows)
       guard let library = DynamicLibrary(path: loaderDLLName, closeOnDeinit: true) else {
         return ProbeResult(
@@ -70,7 +70,7 @@ public final class Win32WebViewDriver: WebViewDriver {
     #endif
   }
 
-  public func createWebView(
+  package func createWebView(
     parentWindow: NativeSurfaceHandle?,
     configuration: WebViewConfiguration,
     wake: (@Sendable () -> Void)?
@@ -89,7 +89,7 @@ public final class Win32WebViewDriver: WebViewDriver {
     )
   }
 
-  public func updatePlacement(
+  package func updatePlacement(
     _ placement: NativeSurfacePlacement,
     for handle: EmbeddedSurfaceHandle
   ) {
@@ -97,7 +97,7 @@ public final class Win32WebViewDriver: WebViewDriver {
     _ = handle
   }
 
-  public func load(
+  package func load(
     _ content: WebViewContent,
     in handle: EmbeddedSurfaceHandle
   ) throws(NativeSurfaceError) {
@@ -106,34 +106,34 @@ public final class Win32WebViewDriver: WebViewDriver {
     throw .invalidHandle
   }
 
-  public func goBack(in handle: EmbeddedSurfaceHandle) {
+  package func goBack(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func goForward(in handle: EmbeddedSurfaceHandle) {
+  package func goForward(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func reload(in handle: EmbeddedSurfaceHandle) {
+  package func reload(in handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 
-  public func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
+  package func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
     _ = script
     _ = handle
   }
 
-  public func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
+  package func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {
     _ = handle
     return WebViewNavigationState()
   }
 
-  public func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
+  package func pollScriptMessages(for handle: EmbeddedSurfaceHandle) -> [WebViewScriptMessage] {
     _ = handle
     return []
   }
 
-  public func captureSnapshot(
+  package func captureSnapshot(
     for handle: EmbeddedSurfaceHandle,
     maxWidth: Int,
     maxHeight: Int
@@ -144,7 +144,7 @@ public final class Win32WebViewDriver: WebViewDriver {
     return nil
   }
 
-  public func destroySurface(_ handle: EmbeddedSurfaceHandle) {
+  package func destroySurface(_ handle: EmbeddedSurfaceHandle) {
     _ = handle
   }
 }

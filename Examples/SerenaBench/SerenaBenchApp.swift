@@ -1,6 +1,6 @@
 import ArgumentParser
 import Logging
-import Serena
+import SerenaCore
 import SerenaPerf
 
 @main
@@ -103,16 +103,22 @@ struct SerenaBenchApp: AsyncParsableCommand {
     print("")
     let allocStatus = allocationAudit.isZeroAllocation ? "PASS" : "FAIL"
     print(
-      "Steady-frame 120 Hz allocation audit (250 nodes, 120 ticks): "
-        + "\(allocStatus) "
-        + "(blocksDelta=\(allocationAudit.blocksDelta), "
-        + "bytesDelta=\(allocationAudit.bytesDelta), "
-        + "cumulativeAllocations=\(allocationAudit.cumulativeAllocations), "
-        + "cumulativeAllocatedBytes=\(allocationAudit.cumulativeAllocatedBytes), "
-        + "hasBlockCounter=\(allocationAudit.hasBlockCounter), "
-        + "hasByteCounter=\(allocationAudit.hasByteCounter))"
+      "Steady-frame 120 Hz allocation audit (250 nodes, 120 ticks): \(allocStatus) "
+        + "(\(allocationAudit.counterSummary))"
     )
     let liveRSS = AllocationGate.processRSSBytes()
     print("Live process RSS: \(BenchmarkRunner.formatMiB(liveRSS)) MiB (\(liveRSS) bytes)")
+  }
+}
+
+extension AllocationDelta {
+  package var counterSummary: String {
+    func measured(_ value: some BinaryInteger, _ available: Bool) -> String {
+      available ? String(value) : "n/a"
+    }
+    return "blocksDelta=\(measured(blocksDelta, hasBlockCounter)), "
+      + "bytesDelta=\(measured(bytesDelta, hasByteCounter)), "
+      + "cumulativeAllocations=\(measured(cumulativeAllocations, hasCumulativeCounter)), "
+      + "cumulativeAllocatedBytes=\(measured(cumulativeAllocatedBytes, hasCumulativeCounter))"
   }
 }

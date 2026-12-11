@@ -1,13 +1,13 @@
 /// Vertical span of a scrollable section with a sticky header in virtual content coordinates.
 @frozen
-public struct StickySectionSpan: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var sectionIndex: Int
-  public var headerHeight: Double
-  public var sectionStart: Double
-  public var sectionEnd: Double
+package struct StickySectionSpan: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var sectionIndex: Int
+  package var headerHeight: Double
+  package var sectionStart: Double
+  package var sectionEnd: Double
 
   @inlinable
-  public init(
+  package init(
     sectionIndex: Int,
     headerHeight: Double,
     sectionStart: Double,
@@ -22,14 +22,14 @@ public struct StickySectionSpan: BitwiseCopyable, Sendable, Equatable, Hashable 
 
 /// Resolved sticky header placement and push-out transition progress for a section.
 @frozen
-public struct ResolvedStickyHeader: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var sectionIndex: Int
-  public var pinnedOffset: Double
-  public var isPinned: Bool
-  public var pushProgress: Double
+package struct ResolvedStickyHeader: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var sectionIndex: Int
+  package var pinnedOffset: Double
+  package var isPinned: Bool
+  package var pushProgress: Double
 
   @inlinable
-  public init(
+  package init(
     sectionIndex: Int,
     pinnedOffset: Double,
     isPinned: Bool,
@@ -43,10 +43,10 @@ public struct ResolvedStickyHeader: BitwiseCopyable, Sendable, Equatable, Hashab
 }
 
 /// Pure-math sticky section header resolution in `Double`-precision virtual scroll coordinates.
-public enum StickySectionMath {
+package enum StickySectionMath {
   /// Resolves the pinned coordinate, active pinning flag, and push-out progress (`0...1`) for a
   /// single `StickySectionSpan` at `scrollOffset + pinInset`.
-  public static func resolvePinnedOffset(
+  package static func resolvePinnedOffset(
     span: StickySectionSpan,
     scrollOffset: Double,
     pinInset: Double = 0.0
@@ -98,7 +98,7 @@ public enum StickySectionMath {
 
   /// Finds and resolves the active sticky section header covering `scrollOffset + pinInset` in
   /// `O(log S)` via binary search over sorted, non-overlapping `spans`.
-  public static func activePinnedHeader(
+  package static func activePinnedHeader(
     in spans: [StickySectionSpan],
     scrollOffset: Double,
     pinInset: Double = 0.0
@@ -111,7 +111,7 @@ public enum StickySectionMath {
   }
 
   /// Zero-allocation overload searching a contiguous `Span<StickySectionSpan>` in `O(log S)`.
-  public static func activePinnedHeader(
+  package static func activePinnedHeader(
     in spans: Span<StickySectionSpan>,
     scrollOffset: Double,
     pinInset: Double = 0.0

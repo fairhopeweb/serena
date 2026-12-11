@@ -8,6 +8,12 @@ import Testing
 
 @testable import SerenaUI
 
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
 @Suite("Phase 30: Curated Lucide 1.89.0 Starter Symbol Pack & 100% Rasterization Gate")
 struct StarterSymbolPackTests {
   init() { ensureTestGPUBackendRegistered() }
@@ -62,6 +68,81 @@ struct StarterSymbolPackTests {
     #expect(pack.symbol(named: "git-pull-request")?.accessibilityLabel == "Git Pull Request")
     #expect(MemoryLayout<EnvironmentValues>.size == MemoryLayout<Int>.size)
     #expect(MemoryLayout<EnvironmentDependency>.size <= 32)
+  }
+
+  @Test("Exact UTF-8 searches cover section boundaries, prefixes and both alias target kinds")
+  func binarySearchBoundaries() throws {
+    let pack = SerenaStarterSymbolPack.shared
+    for name in ["activity", "zoom-out", "bell.fill", "xmark.circle.fill", "x", "zoom-in"] {
+      #expect(pack.canonicalName(for: name) == name)
+      #expect(pack.symbol(named: name)?.name == name)
+    }
+    for (alias, target) in [
+      ("airplayaudio", "airplay"), ("zoom", "search"), ("zap.fill", "bolt.fill"),
+      ("x-circle.fill", "xmark.circle.fill"), ("xmark", "x"), ("gear", "settings"),
+    ] {
+      let expected = try #require(pack.symbol(named: target))
+      #expect(pack.canonicalName(for: alias) == target)
+      #expect(pack.symbol(named: alias) == expected)
+    }
+    for miss in ["", "!", "activit", "activity\0", "Bell", "bell.fil", "xmark.", "zoom-", "é"] {
+      #expect(pack.canonicalName(for: miss) == nil)
+      #expect(pack.symbol(named: miss) == nil)
+    }
+  }
+
+  @Test("Embedded binary symbol table preserves full parity across all 325 icons and 565 aliases")
+  func embeddedBinarySymbolPackFullParity() throws {
+    let pack = SerenaStarterSymbolPack.shared
+    let symbols = pack.allSymbolNames
+    let aliases = pack.allAliasNames
+    #expect(symbols.count == 325)
+    #expect(aliases.count == 565)
+
+    let expectedSolidFilled: Set<String> = [
+      "bolt.fill", "bookmark.fill", "bubble.left.fill", "circle.fill", "cloud.fill",
+      "flame.fill", "folder.fill", "heart.fill", "message.fill", "person.fill",
+      "play.fill", "shield.fill", "spark.fill", "square.fill", "square.grid.2x2.fill",
+      "star.fill",
+    ]
+    let expectedLayeredFill: Set<String> = [
+      "bell.fill", "checkmark.circle.fill", "doc.fill", "envelope.fill",
+      "exclamationmark.circle.fill", "exclamationmark.triangle.fill", "eye.fill", "flag.fill",
+      "gearshape.fill", "house.fill", "info.circle.fill", "lock.fill", "minus.circle.fill",
+      "pin.fill", "plus.circle.fill", "questionmark.circle.fill", "tag.fill", "trash.fill",
+      "xmark.circle.fill",
+    ]
+
+    var solidFilledSeen: Set<String> = []
+    var multicolorCount = 0
+    for name in symbols {
+      let icon = try #require(pack.symbol(named: name))
+      #expect(icon.name == name)
+      #expect(!icon.svgBody.isEmpty, "Empty svgBody for \(name)")
+      #expect(!icon.accessibilityLabel.isEmpty, "Empty accessibilityLabel for \(name)")
+      #expect(icon.viewBox == SIMD4(0, 0, 24, 24))
+      #expect(icon.defaultStrokeWidth == 2.0)
+      if icon.isFilled { solidFilledSeen.insert(name) }
+      if icon.isMulticolor { multicolorCount += 1 }
+      if expectedLayeredFill.contains(name) {
+        #expect(!icon.isFilled)
+        #expect(icon.svgBody.contains("fill=\"currentColor\""))
+      }
+      #expect(pack.canonicalName(for: name) == name)
+    }
+    #expect(solidFilledSeen == expectedSolidFilled)
+    #expect(multicolorCount == 0)
+
+    for alias in aliases {
+      let target = try #require(pack.canonicalName(for: alias))
+      let resolved = try #require(pack.symbol(named: alias))
+      let canonical = try #require(pack.symbol(named: target))
+      #expect(resolved == canonical)
+      #expect(!resolved.svgBody.isEmpty)
+    }
+
+    #expect(pack.symbol(named: "nonexistent.symbol.name") == nil)
+    #expect(pack.canonicalName(for: "nonexistent.symbol.name") == nil)
   }
 
   @Test("100% of canonical symbols and 100% of SF Symbol & Lucide aliases resolve & rasterize")
@@ -135,28 +216,22 @@ struct StarterSymbolPackTests {
     }
   }
 
-  @Test("BuiltInIcon.allCases unify cleanly onto SerenaStarterSymbolPack with non-empty rasters")
-  func builtInIconAllCasesUnified() throws {
-    #expect(BuiltInIcon.allCases.count == 23)
-    for icon in BuiltInIcon.allCases {
-      let starterSym = SerenaStarterSymbolPack.shared.symbol(for: icon)
-      #expect(starterSym.accessibilityLabel == icon.accessibilityLabel)
-
-      let directFB = try icon.rasterize(size: 48, colorHex: "#FFFFFF")
-      #expect(
-        Self.countInkPixels(directFB) > 0,
-        "BuiltInIcon.\(icon.rawValue) rasterized with zero ink"
-      )
-
-      let catalogSym = try #require(
-        SymbolCatalog.default.resolve(named: icon.rawValue),
-        "BuiltInIcon raw value '\(icon.rawValue)' must resolve via SymbolCatalog.default"
-      )
-      let catalogFB = try SVGRasterizer.rasterize(
-        catalogSym.fullSVGBytes(strokeWidth: catalogSym.defaultStrokeWidth),
-        targetSize: (width: 48, height: 48)
-      )
-      #expect(Self.countInkPixels(catalogFB) > 0)
+  @Test("Canonical system images provide descriptive accessibility labels")
+  func systemImageAccessibilityLabels() throws {
+    let catalog = SymbolCatalog.default
+    for (name, label) in [
+      ("file", "File"), ("folder.fill", "Folder"), ("git-branch", "Git Branch"),
+      ("check", "Check"), ("triangle-exclamation-point", "Warning"), ("x", "Close"),
+      ("search", "Search"), ("play.fill", "Play"), ("spark.fill", "Spark"),
+      ("plus", "Add"), ("minus", "Remove"), ("chevron-right", "Next"),
+      ("chevron-down", "Expand"), ("chevron-left", "Back"), ("settings", "Settings"),
+      ("panel-left", "Sidebar"), ("star", "Star"), ("trash", "Delete"),
+      ("info", "Info"), ("bell", "Notifications"), ("user", "Person"),
+      ("list", "List"), ("square.grid.2x2.fill", "Grid"),
+    ] {
+      let symbol = try #require(catalog.resolve(named: name))
+      #expect(symbol.name == name)
+      #expect(symbol.accessibilityLabel == label)
     }
   }
 
@@ -265,5 +340,79 @@ struct StarterSymbolPackTests {
     #expect(liveHost.session.fontResolutionPolicy == .synchronous)
     liveHost.applySceneEnvironment { $0.fontResolutionPolicy = nil }
     #expect(liveHost.session.fontResolutionPolicy == .asyncNonBlocking)
+  }
+}
+
+extension StarterSymbolPackTests {
+  @Test("Sorted SSYM indexes and first-use string interning reproduce the curated blob exactly")
+  func reproducibleSymbolTable() throws {
+    let pack = SerenaStarterSymbolPack.shared
+    let names = pack.allSymbolNames.sorted()
+    let strokes = names.filter { !$0.hasSuffix(".fill") }
+    let fills = names.filter { $0.hasSuffix(".fill") }
+    let aliases = pack.allAliasNames.sorted()
+    var encoder = SymbolTableEncoder()
+    for name in strokes + fills {
+      let icon = try #require(pack.symbol(named: name))
+      encoder.append(name)
+      encoder.append(icon.svgBody)
+      if name.hasSuffix(".fill") {
+        for value in [icon.viewBox.x, icon.viewBox.y, icon.viewBox.z, icon.viewBox.w] {
+          encoder.append(value.bitPattern)
+        }
+        encoder.append(icon.defaultStrokeWidth.bitPattern)
+        encoder.append((icon.isFilled ? 1 : 0) | (icon.isMulticolor ? 2 : 0))
+      }
+    }
+    for alias in aliases {
+      encoder.append(alias)
+      encoder.append(try #require(pack.canonicalName(for: alias)))
+    }
+    let bytes = encoder.finish(strokes: strokes.count, fills: fills.count, aliases: aliases.count)
+    let source = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Sources/CSerenaSymbols/data/starter_symbols.bin")
+    let blob = try Data(contentsOf: source)
+    #expect(bytes.elementsEqual(blob))
+    // FNV-1a pins the artwork and exact alias targets, independently of self-consistent lookups.
+    let fingerprint = bytes.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { hash, byte in
+      (hash ^ UInt64(byte)) &* 0x100_0000_01b3
+    }
+    #expect(fingerprint == 0xbf1c_b1ff_d4b6_de7d)
+  }
+}
+
+private struct SymbolTableEncoder {
+  private var records: [UInt32] = []
+  private var pool: [UInt8] = []
+  private var offsets: [String: UInt32] = [:]
+
+  mutating func append(_ word: UInt32) {
+    records.append(word)
+  }
+
+  mutating func append(_ string: String) {
+    if let offset = offsets[string] {
+      append(offset)
+    } else {
+      let offset = UInt32(pool.count)
+      offsets[string] = offset
+      pool.append(contentsOf: string.utf8)
+      append(offset)
+    }
+    append(UInt32(string.utf8.count))
+  }
+
+  func finish(strokes: Int, fills: Int, aliases: Int) -> [UInt8] {
+    let header: [UInt32] = [
+      0x4D59_5353, 1, UInt32(strokes), UInt32(fills), UInt32(aliases), UInt32(pool.count),
+    ]
+    var bytes: [UInt8] = []
+    for word in header + records {
+      for shift in stride(from: 0, to: 32, by: 8) {
+        bytes.append(UInt8(truncatingIfNeeded: word >> shift))
+      }
+    }
+    return bytes + pool
   }
 }

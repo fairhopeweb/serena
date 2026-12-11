@@ -1,4 +1,5 @@
-import Serena
+import SerenaCore
+import SerenaUI
 import Testing
 
 #if canImport(FoundationEssentials)

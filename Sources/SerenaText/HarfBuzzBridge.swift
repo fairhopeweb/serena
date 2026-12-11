@@ -1,28 +1,18 @@
 internal import SerenaCore
 import Synchronization
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
 /// Single glyph positioned by dynamically loaded HarfBuzz (`hb_shape`).
 @frozen
-public struct HarfBuzzShapedGlyph: BitwiseCopyable, Sendable, Equatable {
-  public var glyphID: UInt32
-  public var cluster: UInt32
-  public var xAdvance: Int32
-  public var yAdvance: Int32
-  public var xOffset: Int32
-  public var yOffset: Int32
+package struct HarfBuzzShapedGlyph: BitwiseCopyable, Sendable, Equatable {
+  package var glyphID: UInt32
+  package var cluster: UInt32
+  package var xAdvance: Int32
+  package var yAdvance: Int32
+  package var xOffset: Int32
+  package var yOffset: Int32
 
   @inlinable
-  public init(
+  package init(
     glyphID: UInt32,
     cluster: UInt32,
     xAdvance: Int32,
@@ -41,58 +31,39 @@ public struct HarfBuzzShapedGlyph: BitwiseCopyable, Sendable, Equatable {
 
 /// C-ABI compatible `hb_variation_t` axis coordinate passed to `hb_font_set_variations`.
 @frozen
-public struct HBVariationC: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var tag: UInt32
-  public var value: Float
+package struct HBVariationC: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var tag: UInt32
+  package var value: Float
 
   @inlinable
-  public init(tag: UInt32, value: Float) {
+  package init(tag: UInt32, value: Float) {
     self.tag = tag
     self.value = value
   }
 }
 
 /// Result of probing the host system for a shared HarfBuzz library.
-public struct HarfBuzzProbeResult: Sendable, Equatable {
-  public let isAvailable: Bool
-  public let loadedPath: String?
-  public let version: String?
+package struct HarfBuzzProbeResult: Sendable, Equatable {
+  package let isAvailable: Bool
+  package let loadedPath: String?
+  package let version: String?
 
-  public init(isAvailable: Bool, loadedPath: String?, version: String?) {
+  package init(isAvailable: Bool, loadedPath: String?, version: String?) {
     self.isAvailable = isAvailable
     self.loadedPath = loadedPath
     self.version = version
   }
 }
 
-/// `@safe` ref-counted owner of a dynamically opened `libharfbuzz` handle so cached `hb_face_t`
-/// and `hb_font_t` objects always destroy strictly before `dlclose`.
-@safe
-internal final class HarfBuzzLibraryBox: @unchecked Sendable {
-  private let handle: UnsafeMutableRawPointer
-
-  @unsafe
-  init(handle: UnsafeMutableRawPointer) {
-    unsafe self.handle = unsafe handle
-  }
-
-  deinit {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      _ = unsafe dlclose(handle)
-    #endif
-  }
-}
-
 /// Ref-counted cached `hb_face_t` + `hb_font_t` pair destroyed cleanly on eviction or `deinit`.
 @safe
-internal final class CachedHarfBuzzFont: @unchecked Sendable {
+internal final class CachedHarfBuzzFont: Sendable {
   typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
 
-  let face: OpaquePointer
-  let font: OpaquePointer
+  private let handles: Mutex<(face: OpaquePointer, font: OpaquePointer)>
   private let faceDestroy: DestroyFn
   private let fontDestroy: DestroyFn
-  private let libraryBox: HarfBuzzLibraryBox
+  private let library: DynamicLibrary
 
   @unsafe
   init(
@@ -100,26 +71,37 @@ internal final class CachedHarfBuzzFont: @unchecked Sendable {
     font: OpaquePointer,
     faceDestroy: DestroyFn,
     fontDestroy: DestroyFn,
-    libraryBox: HarfBuzzLibraryBox
+    library: DynamicLibrary
   ) {
-    unsafe self.face = unsafe face
-    unsafe self.font = unsafe font
+    // HB_MEMORY_MODE_DUPLICATE detaches both handles from the source span. The caller
+    // transfers its only references here; all later access is through this mutex.
+    nonisolated(unsafe) let owned = unsafe (face: face, font: font)
+    unsafe self.handles = unsafe Mutex(owned)
     unsafe self.faceDestroy = unsafe faceDestroy
     unsafe self.fontDestroy = unsafe fontDestroy
-    self.libraryBox = libraryBox
+    self.library = library
+  }
+
+  @unsafe
+  func shape(buffer: OpaquePointer, using shape: HarfBuzzDynamicLoader.HBShapeFn) {
+    unsafe handles.withLock { handles in
+      unsafe shape(handles.font, buffer, nil, 0)
+    }
   }
 
   deinit {
-    withExtendedLifetime(libraryBox) {
-      unsafe fontDestroy(font)
-      unsafe faceDestroy(face)
+    withExtendedLifetime(library) {
+      unsafe handles.withLock { handles in
+        unsafe fontDestroy(handles.font)
+        unsafe faceDestroy(handles.face)
+      }
     }
   }
 }
 
 private let sharedHarfBuzzLoader = HarfBuzzDynamicLoader()
 
-/// Dynamic `dlopen` prober and safe shaping bridge for `libharfbuzz.so.0` / `libharfbuzz.dylib`
+/// Dynamic prober and safe shaping bridge for `libharfbuzz.so.0` / `libharfbuzz.dylib`
 /// with a bounded LRU cache of `hb_face_t` / `hb_font_t` handles keyed by font content fingerprint
 /// and variable-font axis coordinates.
 ///
@@ -127,8 +109,8 @@ private let sharedHarfBuzzLoader = HarfBuzzDynamicLoader()
 /// Linux containers without HarfBuzz installed. All dynamic-loader pointers and C FFI calls are
 /// audited and isolated behind this `@safe` interface.
 @safe
-public final class HarfBuzzDynamicLoader: @unchecked Sendable {
-  public static let defaultMaxCachedFonts = 32
+package final class HarfBuzzDynamicLoader: Sendable {
+  package static let defaultMaxCachedFonts = 32
 
   internal typealias HBVersionStringFn = @convention(c) () -> UnsafePointer<CChar>?
   internal typealias HBBlobCreateFn =
@@ -152,7 +134,8 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     @convention(c) (OpaquePointer?, UnsafeMutablePointer<UInt32>?) -> UnsafeRawPointer?
 
   @safe
-  internal struct SymbolTable {
+  internal struct SymbolTable: Sendable {
+    let library: DynamicLibrary
     let versionString: HBVersionStringFn
     let blobCreate: HBBlobCreateFn
     let blobDestroy: HBDestroyFn
@@ -190,19 +173,18 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     var misses: UInt64 = 0
   }
 
-  public let probeResult: HarfBuzzProbeResult
-  internal let libraryBox: HarfBuzzLibraryBox?
+  package let probeResult: HarfBuzzProbeResult
   internal let symbols: SymbolTable?
   internal let maxCachedFonts: Int
   internal let fontCache: Mutex<FontCacheState>
 
-  /// Process-wide lazily probed shared loader avoiding repeated `dlopen` syscalls.
-  public static var shared: HarfBuzzDynamicLoader { sharedHarfBuzzLoader }
+  /// Process-wide lazily probed shared loader avoiding repeated library probes.
+  package static var shared: HarfBuzzDynamicLoader { sharedHarfBuzzLoader }
 
-  public var isAvailable: Bool { probeResult.isAvailable }
+  package var isAvailable: Bool { probeResult.isAvailable }
 
   /// `true` when `libharfbuzz` resolved `hb_font_set_variations` for variable-font shaping.
-  public var supportsVariations: Bool { symbols?.hasVariationsSymbol ?? false }
+  package var supportsVariations: Bool { symbols?.hasVariationsSymbol ?? false }
 
   internal var cachedFontCount: Int {
     fontCache.withLock { $0.entries.count }
@@ -212,7 +194,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     fontCache.withLock { ($0.hits, $0.misses) }
   }
 
-  public static var defaultCandidatePaths: [String] {
+  package static var defaultCandidatePaths: [String] {
     #if canImport(Darwin)
       return [
         "libharfbuzz.dylib",
@@ -229,7 +211,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
 
   /// Deterministic 64-bit FNV-1a hash of variable-font `(tag, value)` pairs used in font cache
   /// keys so distinct weights and optical sizes always resolve distinct `hb_font_t` handles.
-  public static func variationHash(_ variations: [(tag: UInt32, value: Float)]) -> UInt64 {
+  package static func variationHash(_ variations: [(tag: UInt32, value: Float)]) -> UInt64 {
     guard !variations.isEmpty else { return 0 }
     let sorted = variations.sorted { $0.tag < $1.tag }
     var hash: UInt64 = 0xCBF2_9CE4_8422_2325
@@ -247,51 +229,29 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     return hash == 0 ? 1 : hash
   }
 
-  public init(
+  package init(
     candidatePaths: [String]? = nil,
     maxCachedFonts: Int = HarfBuzzDynamicLoader.defaultMaxCachedFonts
   ) {
     self.maxCachedFonts = max(maxCachedFonts, 1)
     self.fontCache = Mutex(FontCacheState())
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      let paths = candidatePaths ?? Self.defaultCandidatePaths
-      var loadedBox: HarfBuzzLibraryBox?
-      var loadedPath: String?
-      var loadedSymbols: SymbolTable?
-      var loadedVersion: String?
-
-      for path in paths {
-        guard !path.isEmpty && !path.utf8.contains(0) else { continue }
-        guard let h = unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL) else { continue }
-        if let syms = unsafe Self.loadSymbols(from: h) {
-          loadedBox = unsafe HarfBuzzLibraryBox(handle: h)
-          loadedPath = path
-          loadedSymbols = syms
-          if let verPtr = unsafe syms.versionString() {
-            loadedVersion = unsafe String(cString: verPtr)
-          }
-          break
-        }
-        unsafe dlclose(h)
-      }
-
-      self.libraryBox = loadedBox
-      self.symbols = loadedSymbols
+    for path in candidatePaths ?? Self.defaultCandidatePaths {
+      guard let library = DynamicLibrary(path: path), let symbols = Self.loadSymbols(from: library)
+      else { continue }
+      self.symbols = symbols
+      let version = unsafe symbols.versionString().map { unsafe String(cString: $0) }
       self.probeResult = HarfBuzzProbeResult(
-        isAvailable: loadedSymbols != nil,
-        loadedPath: loadedPath,
-        version: loadedVersion
+        isAvailable: true, loadedPath: library.path, version: version
       )
-    #else
-      self.libraryBox = nil
-      self.symbols = nil
-      self.probeResult = HarfBuzzProbeResult(isAvailable: false, loadedPath: nil, version: nil)
-    #endif
+      return
+    }
+    self.symbols = nil
+    self.probeResult = HarfBuzzProbeResult(isAvailable: false, loadedPath: nil, version: nil)
   }
 
   /// Shapes UTF-8 `text` against raw SFNT `fontBytes` via `hb_shape`, or returns `nil` when
   /// HarfBuzz is unavailable on the current machine.
-  public func shape(
+  package func shape(
     text: String,
     fontBytes: [UInt8],
     faceIndex: UInt32 = 0,
@@ -314,7 +274,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
   ///
   /// Passing a stable `cacheKey` (such as `SFNTFontFace.faceID`) enables O(1) cache lookups without
   /// hashing the full font binary on steady-state shaping calls.
-  public func shape(
+  package func shape(
     text: String,
     fontSpan: Span<UInt8>,
     faceIndex: UInt32 = 0,
@@ -322,7 +282,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
     cacheKey: UInt64? = nil,
     variations: [(tag: UInt32, value: Float)] = []
   ) -> [HarfBuzzShapedGlyph]? {
-    guard let syms = symbols, let box = libraryBox, !fontSpan.isEmpty else { return nil }
+    guard let syms = symbols, !fontSpan.isEmpty else { return nil }
     if !variations.isEmpty && !syms.hasVariationsSymbol { return nil }
     if text.isEmpty { return [] }
     guard UInt32(exactly: fontSpan.count) != nil,
@@ -336,8 +296,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
         faceIndex: faceIndex,
         cacheKey: cacheKey,
         variations: variations,
-        syms: syms,
-        box: box
+        syms: syms
       )
     else {
       return nil
@@ -355,7 +314,7 @@ public final class HarfBuzzDynamicLoader: @unchecked Sendable {
       }
       unsafe syms.bufferSetDirection(buf, hbDir)
       unsafe syms.bufferGuess(buf)
-      unsafe syms.shape(cached.font, buf, nil, 0)
+      unsafe cached.shape(buffer: buf, using: syms.shape)
       return unsafe Self.extractGlyphs(syms: syms, buffer: buf)
     }
   }

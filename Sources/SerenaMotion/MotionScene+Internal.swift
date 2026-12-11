@@ -114,91 +114,48 @@ extension MotionScene {
       let validNext =
         target.rect.x.isFinite && target.rect.y.isFinite
         && target.rect.width.isFinite && target.rect.height.isFinite
-      if validNext && (!spatialSpec.isInstantWithoutDelay || records[slot].tracks.x >= 0) {
-        if records[slot].tracks.x < 0 {
+      if validNext && (!spatialSpec.isInstantWithoutDelay || records[slot].tracks.rect.x >= 0) {
+        if records[slot].tracks.rect.x < 0 {
           let pRect = previous.rect
-          records[slot].tracks.x = store.setReturningTrackIndex(
-            node: id, property: .x, value: Double(pRect.x), at: time)
-          records[slot].tracks.y = store.setReturningTrackIndex(
-            node: id, property: .y, value: Double(pRect.y), at: time)
-          records[slot].tracks.right = store.setReturningTrackIndex(
-            node: id, property: .right, value: Double(pRect.x + pRect.width), at: time)
-          records[slot].tracks.bottom = store.setReturningTrackIndex(
-            node: id, property: .bottom, value: Double(pRect.y + pRect.height), at: time)
+          records[slot].tracks.rect = SIMD4(
+            store.setReturningTrackIndex(node: id, property: .x, value: Double(pRect.x), at: time),
+            store.setReturningTrackIndex(node: id, property: .y, value: Double(pRect.y), at: time),
+            store.setReturningTrackIndex(
+              node: id, property: .right, value: Double(pRect.x + pRect.width), at: time
+            ),
+            store.setReturningTrackIndex(
+              node: id, property: .bottom, value: Double(pRect.y + pRect.height), at: time
+            )
+          )
           records[slot].hasCoreTracks = 1
         }
         store.animateRect(node: id, to: target.rect, spec: spatialSpec, at: time)
       }
     }
-    if target.opacity != previous.opacity {
-      animateCoreScalar(
-        slot: slot, keyPath: \.opacity, property: .opacity,
-        from: previous.opacity, to: target.opacity, spec: fadeSpec, at: time
-      )
-    }
-    if target.scale.x != previous.scale.x {
-      animateCoreScalar(
-        slot: slot, keyPath: \.scale, property: .scale,
-        from: previous.scale.x, to: target.scale.x, spec: spatialSpec, at: time
-      )
-    }
-    if target.rotation != previous.rotation {
-      animateCoreScalar(
-        slot: slot, keyPath: \.rotation, property: .rotation,
-        from: previous.rotation, to: target.rotation, spec: spatialSpec, at: time
-      )
-    }
-    if abs(target.cornerRadii.x) != abs(previous.cornerRadii.x) {
-      animateCoreScalar(
-        slot: slot, keyPath: \.cornerRadius, property: .cornerRadius,
-        from: abs(previous.cornerRadii.x), to: abs(target.cornerRadii.x),
-        spec: spatialSpec, at: time
-      )
-    }
-    if target.blur != previous.blur {
-      animateCoreScalar(
-        slot: slot, keyPath: \.blur, property: .blur,
-        from: previous.blur, to: target.blur, spec: spatialSpec, at: time
-      )
-    }
-    if target.fill != previous.fill {
-      if !fadeSpec.isInstantWithoutDelay || records[slot].tracks.fillR >= 0 {
-        if records[slot].tracks.fillR < 0 {
-          let prevLab = OKLab(previous.fill)
-          records[slot].tracks.fillR = store.setReturningTrackIndex(
-            node: id, property: .fillR, value: prevLab.l, at: time)
-          records[slot].tracks.fillG = store.setReturningTrackIndex(
-            node: id, property: .fillG, value: prevLab.a, at: time)
-          records[slot].tracks.fillB = store.setReturningTrackIndex(
-            node: id, property: .fillB, value: prevLab.b, at: time)
-          records[slot].tracks.fillA = store.setReturningTrackIndex(
-            node: id, property: .fillA, value: prevLab.alpha, at: time)
-          records[slot].hasCoreTracks = 1
-        }
-        store.animateColor(node: id, to: target.fill, spec: fadeSpec, at: time)
+    for lane in CoreScalarLane.allCases {
+      let prevValue = lane.value(from: previous)
+      let nextValue = lane.value(from: target)
+      guard nextValue != prevValue else { continue }
+      let spec = lane.usesFadeSpec ? fadeSpec : spatialSpec
+      var trackIdx = records[slot].tracks[lane]
+      if animateScalarSlot(
+        id: id, slot: &trackIdx, property: lane.property,
+        from: prevValue, to: nextValue, spec: spec, at: time
+      ) {
+        records[slot].tracks[lane] = trackIdx
+        records[slot].hasCoreTracks = 1
       }
     }
-  }
-
-  private mutating func animateCoreScalar(
-    slot: Int,
-    keyPath: WritableKeyPath<SceneTrackSlots, Int32>,
-    property: MotionProperty,
-    from previousValue: Double,
-    to nextValue: Double,
-    spec: MotionAnimationSpec,
-    at time: Double
-  ) {
-    let existing = records[slot].tracks[keyPath: keyPath]
-    guard !spec.isInstantWithoutDelay || existing >= 0 else { return }
-    let id = records[slot].id
-    if existing < 0 {
-      records[slot].tracks[keyPath: keyPath] = store.setReturningTrackIndex(
-        node: id, property: property, value: previousValue, at: time
-      )
-      records[slot].hasCoreTracks = 1
+    if target.fill != previous.fill {
+      var fillSlots = records[slot].tracks.fill
+      if animateColorSlot(
+        id: id, slots: &fillSlots, props: (.fillR, .fillG, .fillB, .fillA),
+        from: previous.fill, to: target.fill, spec: fadeSpec, at: time
+      ) {
+        records[slot].tracks.fill = fillSlots
+        records[slot].hasCoreTracks = 1
+      }
     }
-    _ = store.animate(node: id, property: property, to: nextValue, spec: spec, at: time)
   }
 
   internal mutating func scheduleMissingExits(

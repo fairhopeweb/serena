@@ -1,4 +1,4 @@
-public import SerenaLayout
+package import SerenaLayout
 
 /// Native desktop titlebar chrome style requested when creating or updating a window.
 @frozen
@@ -235,14 +235,14 @@ public struct OverlaySpec: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Sanitized desktop window frame in logical screen coordinates (top-left origin).
 @frozen
-public struct WindowFrame: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Float
-  public var y: Float
-  public var width: Float
-  public var height: Float
+package struct WindowFrame: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var x: Float
+  package var y: Float
+  package var width: Float
+  package var height: Float
 
   @inlinable
-  public init(x: Float, y: Float, width: Float, height: Float) {
+  package init(x: Float, y: Float, width: Float, height: Float) {
     self.x = x.isFinite ? x : 0.0
     self.y = y.isFinite ? y : 0.0
     self.width = width.isFinite ? max(width, 0.0) : 0.0
@@ -250,12 +250,12 @@ public struct WindowFrame: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public init(_ rect: LayoutRect) {
+  package init(_ rect: LayoutRect) {
     self.init(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
   }
 
   @inlinable
-  public var layoutRect: LayoutRect {
+  package var layoutRect: LayoutRect {
     LayoutRect(x: x, y: y, width: width, height: height)
   }
 }
@@ -264,10 +264,10 @@ public struct WindowFrame: BitwiseCopyable, Sendable, Equatable, Hashable {
 ///
 /// Empty regions mean the overlay uses its default `passThroughPointer` policy; non-empty regions
 /// accept pointer events strictly inside the union of `rects` and pass through elsewhere.
-public struct InputRegionRects: Sendable, Equatable, Hashable, ExpressibleByArrayLiteral {
-  public let rects: [LayoutRect]
+package struct InputRegionRects: Sendable, Equatable, Hashable, ExpressibleByArrayLiteral {
+  package let rects: [LayoutRect]
 
-  public init(_ rects: [LayoutRect] = []) {
+  package init(_ rects: [LayoutRect] = []) {
     var sanitized: [LayoutRect] = []
     sanitized.reserveCapacity(rects.count)
     for rect in rects {
@@ -281,15 +281,15 @@ public struct InputRegionRects: Sendable, Equatable, Hashable, ExpressibleByArra
     self.rects = sanitized
   }
 
-  public init(arrayLiteral elements: LayoutRect...) {
+  package init(arrayLiteral elements: LayoutRect...) {
     self.init(elements)
   }
 
-  public var isEmpty: Bool { rects.isEmpty }
-  public var count: Int { rects.count }
+  package var isEmpty: Bool { rects.isEmpty }
+  package var count: Int { rects.count }
 
   /// Returns `true` when `(x, y)` in logical window points lies inside any interactive rectangle.
-  public func contains(x: Float, y: Float) -> Bool {
+  package func contains(x: Float, y: Float) -> Bool {
     guard x.isFinite && y.isFinite else { return false }
     for rect in rects {
       if x >= rect.x && x < (rect.x + rect.width) && y >= rect.y && y < (rect.y + rect.height) {
@@ -302,7 +302,7 @@ public struct InputRegionRects: Sendable, Equatable, Hashable, ExpressibleByArra
 
 /// Raw macOS scroll phase value captured from `NSEvent.phase`.
 @frozen
-public enum MacScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum MacScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
   case none = 0
   case mayBegin = 1
   case began = 2
@@ -314,7 +314,7 @@ public enum MacScrollPhase: UInt8, BitwiseCopyable, Sendable, Equatable, Hashabl
 
 /// Raw macOS scroll momentum phase value captured from `NSEvent.momentumPhase`.
 @frozen
-public enum MacScrollMomentumPhase:
+package enum MacScrollMomentumPhase:
   UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
 {
   case none = 0
@@ -326,19 +326,19 @@ public enum MacScrollMomentumPhase:
 
 /// Pure-Swift scroll sample captured by `SerenaMacWindow` and translated by `SerenaHost`.
 @frozen
-public struct MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var x: Float
-  public var y: Float
-  public var deltaX: Float
-  public var deltaY: Float
-  public var phase: UInt8
-  public var momentumPhase: UInt8
-  public var hasPrecise: UInt8
-  public var modifiers: UInt8
-  public var timestamp: Double
+package struct MacScrollSample: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var x: Float
+  package var y: Float
+  package var deltaX: Float
+  package var deltaY: Float
+  package var phase: UInt8
+  package var momentumPhase: UInt8
+  package var hasPrecise: UInt8
+  package var modifiers: UInt8
+  package var timestamp: Double
 
   @inlinable
-  public init(
+  package init(
     x: Float = 0.0,
     y: Float = 0.0,
     deltaX: Float = 0.0,

@@ -1,5 +1,10 @@
-internal import Serena
+internal import SerenaCore
+internal import SerenaGPU
+internal import SerenaMotion
 internal import SerenaPerf
+internal import SerenaRender
+internal import SerenaRuntime
+internal import SerenaUI
 
 private struct ColdGPUInitMeasurement {
   let preRssBytes: UInt64
@@ -11,13 +16,13 @@ private struct ColdGPUInitMeasurement {
 
 extension SerenaBenchmarks {
   /// Stable GPU profiling workload identifiers executed by `runGPUProfile(frames:filter:)`.
-  public static let multiLayerStudioUIName = "multi_layer_studio_ui"
-  public static let thousandAnimatedQuadsGPUName = "thousand_animated_quads_gpu"
-  public static let variableList1MGPUScrollName = "variable_list_1m_gpu_scroll"
+  package static let multiLayerStudioUIName = "multi_layer_studio_ui"
+  package static let thousandAnimatedQuadsGPUName = "thousand_animated_quads_gpu"
+  package static let variableList1MGPUScrollName = "variable_list_1m_gpu_scroll"
 
   /// Profiles cold WebGPU initialization, process RSS delta, and 3 canonical GPU workloads at
   /// `800x600`, capturing per-stage `FrameProfileSummary` metrics and adapter capabilities.
-  public static func runGPUProfile(
+  package static func runGPUProfile(
     frames: Int = 60,
     warmup: Int? = nil,
     filter: String? = nil

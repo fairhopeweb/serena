@@ -1,5 +1,10 @@
-internal import Serena
+internal import SerenaCore
+internal import SerenaLayout
+internal import SerenaMotion
 package import SerenaPerf
+internal import SerenaRender
+internal import SerenaRuntime
+internal import SerenaUI
 
 @AppActor
 private final class BenchListTracker {
@@ -82,8 +87,8 @@ private enum BenchVariableListWorkload {
       }
     }
     precondition(
-      controller.index.measuredCount >= 128,
-      "Expected >= 128 scattered measured heights, got \(controller.index.measuredCount)"
+      controller.measuredRowCount >= 128,
+      "Expected >= 128 scattered measured heights, got \(controller.measuredRowCount)"
     )
   }
 

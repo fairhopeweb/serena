@@ -167,7 +167,12 @@ extension ProjectScaffolder {
                       .foregroundStyle(.secondary)
                   }
                   Spacer()
-                  Badge(command.shortcut, variant: .neutral)
+                  Text(command.shortcut)
+                    .font(theme.typography.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(horizontal: 8, vertical: 2)
+                    .background(theme.palette.surfaceSubtle)
+                    .cornerRadius(theme.radii.sm)
                 }
                 .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
               }

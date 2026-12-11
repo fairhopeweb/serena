@@ -1,26 +1,26 @@
 private import SerenaCore
-public import SerenaRender
+package import SerenaRender
 
 /// Row-major 3×3 color conversion matrix.
 @frozen
-public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
-  public var m00: Float
-  public var m01: Float
-  public var m02: Float
-  public var m10: Float
-  public var m11: Float
-  public var m12: Float
-  public var m20: Float
-  public var m21: Float
-  public var m22: Float
+package struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
+  package var m00: Float
+  package var m01: Float
+  package var m02: Float
+  package var m10: Float
+  package var m11: Float
+  package var m12: Float
+  package var m20: Float
+  package var m21: Float
+  package var m22: Float
 
-  public static let identity = Matrix3x3(
+  package static let identity = Matrix3x3(
     m00: 1, m01: 0, m02: 0,
     m10: 0, m11: 1, m12: 0,
     m20: 0, m21: 0, m22: 1
   )
 
-  public init(
+  package init(
     m00: Float, m01: Float, m02: Float,
     m10: Float, m11: Float, m12: Float,
     m20: Float, m21: Float, m22: Float
@@ -36,7 +36,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
     self.m22 = m22
   }
 
-  public func multiply(_ v: SIMD3<Float>) -> SIMD3<Float> {
+  package func multiply(_ v: SIMD3<Float>) -> SIMD3<Float> {
     SIMD3<Float>(
       m00 * v.x + m01 * v.y + m02 * v.z,
       m10 * v.x + m11 * v.y + m12 * v.z,
@@ -44,7 +44,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
     )
   }
 
-  public func multiplied(by rhs: Matrix3x3) -> Matrix3x3 {
+  package func multiplied(by rhs: Matrix3x3) -> Matrix3x3 {
     Matrix3x3(
       m00: m00 * rhs.m00 + m01 * rhs.m10 + m02 * rhs.m20,
       m01: m00 * rhs.m01 + m01 * rhs.m11 + m02 * rhs.m21,
@@ -58,7 +58,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
     )
   }
 
-  public func inverted() -> Matrix3x3? {
+  package func inverted() -> Matrix3x3? {
     let a = Double(m00)
     let b = Double(m01)
     let c = Double(m02)
@@ -89,7 +89,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Derives a linear RGB -> CIE XYZ matrix from CIE 1931 `(x, y)` primaries and white point.
-  public static func rgbToXYZ(
+  package static func rgbToXYZ(
     red: SIMD2<Float>,
     green: SIMD2<Float>,
     blue: SIMD2<Float>,
@@ -123,7 +123,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
   }
 
   /// Bradford chromatic adaptation matrix mapping CIE XYZ from `sourceWhite` to `destWhite`.
-  public static func bradfordAdaptation(
+  package static func bradfordAdaptation(
     from sourceWhite: SIMD3<Float>,
     to destWhite: SIMD3<Float>
   ) -> Matrix3x3 {
@@ -148,7 +148,7 @@ public struct Matrix3x3: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Electro-optical / opto-electronic transfer function for RGB color channels.
-public enum TransferCurve: Sendable, Equatable {
+package enum TransferCurve: Sendable, Equatable {
   case linear
   case srgb
   case bt2020
@@ -160,7 +160,7 @@ public enum TransferCurve: Sendable, Equatable {
   case lut([Float])
 
   /// Evaluates the EOTF (encoded `[0, 1]` -> linear light).
-  public func toLinear(_ value: Float) -> Float {
+  package func toLinear(_ value: Float) -> Float {
     guard value.isFinite else { return 0 }
     let x = min(max(value, 0), 1)
     switch self {
@@ -190,7 +190,7 @@ public enum TransferCurve: Sendable, Equatable {
   }
 
   /// Evaluates the inverse transfer curve (linear light -> encoded).
-  public func fromLinear(_ value: Float, clamp: Bool = true) -> Float {
+  package func fromLinear(_ value: Float, clamp: Bool = true) -> Float {
     guard value.isFinite else { return 0 }
     let v = clamp ? min(max(value, 0), 1) : value
     switch self {
@@ -243,18 +243,18 @@ public enum TransferCurve: Sendable, Equatable {
 
 /// Matrix + TRC RGB color space profile relative to the CIE 1931 D65 white point.
 public struct ColorSpaceProfile: Sendable, Equatable {
-  public static let d65WhiteXYZ = SIMD3<Float>(0.95045593, 1.0, 1.08905775)
-  public static let d50WhiteXYZ = SIMD3<Float>(0.96420288, 1.0, 0.82490540)
+  package static let d65WhiteXYZ = SIMD3<Float>(0.95045593, 1.0, 1.08905775)
+  package static let d50WhiteXYZ = SIMD3<Float>(0.96420288, 1.0, 0.82490540)
 
   public let name: String
-  public let toXYZD65: Matrix3x3
-  public let fromXYZD65: Matrix3x3
-  public let redTRC: TransferCurve
-  public let greenTRC: TransferCurve
-  public let blueTRC: TransferCurve
+  package let toXYZD65: Matrix3x3
+  package let fromXYZD65: Matrix3x3
+  package let redTRC: TransferCurve
+  package let greenTRC: TransferCurve
+  package let blueTRC: TransferCurve
   public let isExtendedRange: Bool
 
-  public init(
+  package init(
     name: String,
     toXYZD65: Matrix3x3,
     fromXYZD65: Matrix3x3,
@@ -342,9 +342,9 @@ public struct ColorSpaceProfile: Sendable, Equatable {
 
 /// Converts `RGBA8Framebuffer` images and RGB pixels between Display P3, BT.2020, custom ICC,
 /// sRGB, and extended linear sRGB color spaces with NaN-free clamping.
-public enum ColorGamutConverter {
+package enum ColorGamutConverter {
   /// Converts a single normalized RGB triplet from `source` to `destination`.
-  public static func convertPixel(
+  package static func convertPixel(
     _ rgb: SIMD3<Float>,
     from source: ColorSpaceProfile,
     to destination: ColorSpaceProfile
@@ -372,7 +372,7 @@ public enum ColorGamutConverter {
 
   /// Converts an `RGBA8Framebuffer` from `source` color space into `destination` (default `.srgb`),
   /// preserving alpha and clamping cleanly with zero NaNs.
-  public static func convert(
+  package static func convert(
     _ framebuffer: RGBA8Framebuffer,
     from source: ColorSpaceProfile,
     to destination: ColorSpaceProfile = .srgb
@@ -412,7 +412,7 @@ public enum ColorGamutConverter {
 
   /// Converts an `RGBA8Framebuffer` from `source` into a linear `LinearFramebuffer` in
   /// `destination` (default `.extendedLinearSRGB`, preserving out-of-sRGB-gamut values for EDR).
-  public static func convertToLinear(
+  package static func convertToLinear(
     _ framebuffer: RGBA8Framebuffer,
     from source: ColorSpaceProfile,
     to destination: ColorSpaceProfile = .extendedLinearSRGB

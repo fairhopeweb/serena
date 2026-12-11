@@ -11,10 +11,10 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
   var configuredAlphaMode: WGPUCompositeAlphaMode
   var configuredPresentMode: WGPUPresentMode
   var transparent: Bool
-  var width: Int
-  var height: Int
-  var isConfigured: Bool
-  var needsFreshPresent: Bool
+  var lifecycle = SurfaceLifecycleMachine.State.unconfigured
+  var width: Int { lifecycle.width }
+  var height: Int { lifecycle.height }
+  var isConfigured: Bool { lifecycle.isConfigured }
 
   init(
     context: WebGPUContext,
@@ -30,10 +30,6 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
     self.configuredAlphaMode = WGPUCompositeAlphaMode_Auto
     self.configuredPresentMode = WGPUPresentMode_Fifo
     self.transparent = false
-    self.width = 0
-    self.height = 0
-    self.isConfigured = false
-    self.needsFreshPresent = true
   }
 
   deinit {
@@ -87,10 +83,7 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
     self.configuredAlphaMode = chosen.alphaMode
     self.configuredPresentMode = chosen.presentMode
     self.transparent = transparent
-    self.width = width
-    self.height = height
-    self.isConfigured = true
-    self.needsFreshPresent = true
+    lifecycle.send(.configured(width: width, height: height))
   }
 
   private enum AcquiredSurfaceTexture {
@@ -152,53 +145,55 @@ internal final class OwnedWebGPUSurface: GPUSurfaceHandle {
     pinnedEnabled: Bool,
     effectPayloads: [GPUEffectPayload] = []
   ) throws(SerenaGPUError) -> SurfaceFrameStatus {
-    guard isConfigured && width > 0 && height > 0 else {
-      return .needsReconfigure
-    }
-    let texture: TextureHandle
-    let suboptimal: Bool
-    switch try acquireSurfaceTexture() {
-    case .ready(let tex, let isSuboptimal):
-      texture = tex
-      suboptimal = isSuboptimal
-    case .skippedOccluded:
-      return .skippedOccluded
-    case .needsReconfigure:
-      return .needsReconfigure
-    }
-    defer {
-      withExtendedLifetime(context.libraryBox) {
-        unsafe context.procs.textureRelease(texture.opaque)
+    try withPresentation(renderer: renderer) { () throws(SerenaGPUError) in
+      let texture: TextureHandle
+      let suboptimal: Bool
+      switch try acquireSurfaceTexture() {
+      case .ready(let tex, let isSuboptimal):
+        texture = tex
+        suboptimal = isSuboptimal
+      case .skippedOccluded:
+        return .skippedOccluded
+      case .needsReconfigure:
+        return .needsReconfigure
       }
-    }
-    let view: TextureViewHandle? = withExtendedLifetime(context.libraryBox) {
-      guard let raw = unsafe context.procs.textureCreateView(texture.opaque, nil) else {
-        return nil
+      defer {
+        withExtendedLifetime(context.libraryBox) {
+          unsafe context.procs.textureRelease(texture.opaque)
+        }
       }
-      return unsafe TextureViewHandle(raw)
-    }
-    guard let view else {
-      throw .surfaceError("Failed to create swapchain WGPUTextureView")
-    }
-    defer {
-      withExtendedLifetime(context.libraryBox) {
-        unsafe context.procs.textureViewRelease(view.opaque)
+      let view: TextureViewHandle? = withExtendedLifetime(context.libraryBox) {
+        guard let raw = unsafe context.procs.textureCreateView(texture.opaque, nil) else {
+          return nil
+        }
+        return unsafe TextureViewHandle(raw)
       }
+      guard let view else {
+        throw .surfaceError("Failed to create swapchain WGPUTextureView")
+      }
+      defer {
+        withExtendedLifetime(context.libraryBox) {
+          unsafe context.procs.textureViewRelease(view.opaque)
+        }
+      }
+      let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
+      try renderer.renderToTextureView(
+        destinationView: view, destinationFormat: configuredFormat, width: width, height: height,
+        clearColor: effectiveClear, globals: globals, instances: instances, layerPlan: layerPlan,
+        retainedLayerIDs: retainedLayerIDs,
+        keptDraw: lifecycle.needsFreshPresent || suboptimal
+          ? .whole(reason: .invalidated) : keptDraw,
+        variant: variant,
+        pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads
+      )
+      let presentStatus = withExtendedLifetime(context.libraryBox) {
+        unsafe context.procs.surfacePresent(surface.opaque)
+      }
+      guard presentStatus == WGPUStatus_Success else {
+        throw .surfaceError("wgpuSurfacePresent failed (\(presentStatus.rawValue))")
+      }
+      return suboptimal ? .suboptimalPresented : .presented
     }
-    let effectiveClear = Self.effectiveClearColor(clearColor, transparent: transparent)
-    try renderer.renderToTextureView(
-      destinationView: view, destinationFormat: configuredFormat, width: width, height: height,
-      clearColor: effectiveClear, globals: globals, instances: instances, layerPlan: layerPlan,
-      retainedLayerIDs: retainedLayerIDs, keptDraw: keptDraw, variant: variant,
-      pinnedEnabled: pinnedEnabled, effectPayloads: effectPayloads
-    )
-    let presentStatus = withExtendedLifetime(context.libraryBox) {
-      unsafe context.procs.surfacePresent(surface.opaque)
-    }
-    guard presentStatus == WGPUStatus_Success else {
-      throw .surfaceError("wgpuSurfacePresent failed (\(presentStatus.rawValue))")
-    }
-    return suboptimal ? .suboptimalPresented : .presented
   }
 }
 

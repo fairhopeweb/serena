@@ -13,7 +13,7 @@ private struct AppStorageProviderKey: EnvironmentKey {
 
 /// Weak wrapper allowing `SerenaAppHost` to flush view-scoped `.appStorageProvider(_:)`
 /// instances on `.background` and teardown without retaining deallocated providers.
-internal final class WeakAppStorageProviderBox: @unchecked Sendable {
+internal struct WeakAppStorageProviderBox: Sendable {
   internal weak var provider: (any AppStorageProvider)?
 
   internal init(_ provider: any AppStorageProvider) {
@@ -124,13 +124,13 @@ extension SerenaAppHost {
 
   internal func reconcileLifecycleAndBackgroundStorage(liveNodeIDs: Set<NodeID>) {
     guard pendingBackgroundStorageFlush else {
-      reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
+      lifecycle.reconcileAfterCommit(liveNodeIDs: liveNodeIDs, session: session)
       return
     }
     pendingBackgroundStorageFlush = false
     let collector = AppStorageWriteCollector()
     AppStorageStore.$activeWriteCollector.withValue(collector) {
-      reconcileLifecycleAfterCommit(liveNodeIDs: liveNodeIDs)
+      lifecycle.reconcileAfterCommit(liveNodeIDs: liveNodeIDs, session: session)
     }
     guard environment.scenePhase == .background else { return }
     let writtenProviders = collector.takeProviders()

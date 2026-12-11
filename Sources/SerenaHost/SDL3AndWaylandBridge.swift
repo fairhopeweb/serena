@@ -24,13 +24,15 @@ private enum DynamicCandidatePaths {
 
 /// Decoded SDL3 semantic version unpacked from `SDL_GetVersion()`.
 @frozen
-public struct SDL3Version: BitwiseCopyable, Sendable, Equatable, Hashable, CustomStringConvertible {
-  public let major: Int32
-  public let minor: Int32
-  public let micro: Int32
+package struct SDL3Version:
+  BitwiseCopyable, Sendable, Equatable, Hashable, CustomStringConvertible
+{
+  package let major: Int32
+  package let minor: Int32
+  package let micro: Int32
 
   @inlinable
-  public init(major: Int32, minor: Int32, micro: Int32) {
+  package init(major: Int32, minor: Int32, micro: Int32) {
     self.major = major
     self.minor = minor
     self.micro = micro
@@ -38,14 +40,14 @@ public struct SDL3Version: BitwiseCopyable, Sendable, Equatable, Hashable, Custo
 
   /// Decodes SDL3's decimal-packed integer (`major * 1_000_000 + minor * 1_000 + micro`).
   @inlinable
-  public init(packed: Int32) {
+  package init(packed: Int32) {
     let clamped = max(packed, 0)
     self.major = clamped / 1_000_000
     self.minor = (clamped / 1_000) % 1_000
     self.micro = clamped % 1_000
   }
 
-  public var description: String {
+  package var description: String {
     "\(major).\(minor).\(micro)"
   }
 }
@@ -116,7 +118,7 @@ package struct SDL3ProbeResult: Sendable, Equatable {
 /// `@safe` loader for SDL3 supporting statically bundled `libSDL3.a` as well as dynamic
 /// `dlopen`/`dlsym`/`dlclose` resolution of `libSDL3.so.0` / `libSDL3.dylib` / `SDL3.dll`.
 @safe
-package final class SDL3DynamicLoader: @unchecked Sendable {
+package final class SDL3DynamicLoader: Sendable {
   private typealias SDLGetVersionFn = @convention(c) () -> Int32
 
   package let probeResult: SDL3ProbeResult

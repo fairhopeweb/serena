@@ -1,12 +1,12 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaHostSPI
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift macOS `NSStatusItem` + `NSMenu` driver with ARC-managed RGBA8 `NSImage` rendering,
   /// wake-outside-lock delivery, and Thread-0-marshaled off-main teardown.
   @safe
-  public final class MacSystemTrayDriver: SystemTrayDriver, Sendable {
+  package final class MacSystemTrayDriver: SystemTrayDriver, Sendable {
     private static let ringCapacity: Int = 128
 
     private struct EventStorage: Sendable {
@@ -151,8 +151,7 @@
       }
     }
 
-    @safe
-    private final class SlotBox: @unchecked Sendable {
+    private final class SlotBox: Sendable {
       let state: ItemSharedState
       @MainActor
       private var target: TrayItemTarget?
@@ -177,13 +176,13 @@
 
     private let slots = Mutex<[String: SlotBox]>([:])
 
-    public init() {}
+    package init() {}
 
     deinit {
       shutdown()
     }
 
-    public func install(spec: SystemTrayItemSpec, wake: (@Sendable () -> Void)?) -> Bool {
+    package func install(spec: SystemTrayItemSpec, wake: (@Sendable () -> Void)?) -> Bool {
       guard !spec.id.isEmpty else { return false }
       remove(id: spec.id)
       let created: SlotBox? =
@@ -209,14 +208,14 @@
       return true
     }
 
-    public func update(spec: SystemTrayItemSpec) {
+    package func update(spec: SystemTrayItemSpec) {
       guard let slot = slots.withLock({ $0[spec.id] }) else { return }
       _ = MacShellThread0.runIfMainThread {
         slot.apply(spec)
       }
     }
 
-    public func drainEvents() -> [SystemTrayEvent] {
+    package func drainEvents() -> [SystemTrayEvent] {
       let allSlots = slots.withLock { Array($0.values) }
       var output: [SystemTrayEvent] = []
       for slot in allSlots {
@@ -231,12 +230,12 @@
       return output
     }
 
-    public func remove(id: String) {
+    package func remove(id: String) {
       guard let removed = slots.withLock({ $0.removeValue(forKey: id) }) else { return }
       Self.destroySlot(removed)
     }
 
-    public func shutdown() {
+    package func shutdown() {
       let all = slots.withLock { current -> [SlotBox] in
         let list = Array(current.values)
         current.removeAll(keepingCapacity: false)

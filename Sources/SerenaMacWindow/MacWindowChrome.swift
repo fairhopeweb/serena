@@ -1,15 +1,15 @@
 #if os(macOS)
   private import AppKit
-  public import SerenaCore
-  public import SerenaHostSPI
-  public import SerenaLayout
+  package import SerenaCore
+  package import SerenaHostSPI
+  package import SerenaLayout
 
   /// Pure-Swift macOS `NSWindow` chrome, safe-area inset, live-resize, fullscreen, frame autosave,
   /// and `NSScreen` EDR headroom helpers.
   @safe
-  public enum MacWindowChrome {
+  package enum MacWindowChrome {
     /// Applies `style` onto `window` while keeping traffic lights and window shadow intact.
-    public static func applyTitlebarStyle(
+    package static func applyTitlebarStyle(
       _ style: TitlebarStyle,
       to window: NativeSurfaceHandle
     ) {
@@ -37,7 +37,7 @@
 
     /// Queries real macOS titlebar and traffic-light safe-area insets in logical points, or `nil`
     /// when called off Thread 0 or for an invalid window handle.
-    public static func safeAreaInsets(for window: NativeSurfaceHandle) -> EdgeInsets? {
+    package static func safeAreaInsets(for window: NativeSurfaceHandle) -> EdgeInsets? {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return nil }
         guard win.styleMask.contains(.fullSizeContentView) else {
@@ -83,7 +83,7 @@
     }
 
     /// Returns whether `window` is currently inside a macOS interactive live-resize tracking loop.
-    public static func isInLiveResize(window: NativeSurfaceHandle) -> Bool {
+    package static func isInLiveResize(window: NativeSurfaceHandle) -> Bool {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return false }
         return win.inLiveResize
@@ -92,7 +92,7 @@
 
     /// Configures the `NSWindow` frame autosave name on Thread 0.
     @discardableResult
-    public static func setFrameAutosaveName(
+    package static func setFrameAutosaveName(
       _ name: String,
       on window: NativeSurfaceHandle
     ) -> Bool {
@@ -109,7 +109,7 @@
 
     /// Toggles native macOS fullscreen on `window`.
     @discardableResult
-    public static func toggleFullScreen(on window: NativeSurfaceHandle) -> Bool {
+    package static func toggleFullScreen(on window: NativeSurfaceHandle) -> Bool {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return false }
         win.toggleFullScreen(nil)
@@ -118,7 +118,7 @@
     }
 
     /// Returns whether `window` is currently in native macOS fullscreen mode.
-    public static func isFullScreen(window: NativeSurfaceHandle) -> Bool {
+    package static func isFullScreen(window: NativeSurfaceHandle) -> Bool {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return false }
         return win.styleMask.contains(.fullScreen)
@@ -126,7 +126,7 @@
     }
 
     /// Queries the current EDR headroom (`>= 1.0`) for `window`'s screen or the main screen.
-    public static func queryEDRHeadroom(for window: NativeSurfaceHandle? = nil) -> Float {
+    package static func queryEDRHeadroom(for window: NativeSurfaceHandle? = nil) -> Float {
       MacThread0Trampoline.runIfMainThread {
         let winScreen: NSScreen? = window.flatMap {
           MacThread0Trampoline.checkedNSWindow(from: $0)?.screen

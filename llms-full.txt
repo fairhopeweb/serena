@@ -1,13 +1,16 @@
 # Serena — Full Coding-Agent Reference
 
-Serena is a native, GPU-rendered, multi-threaded cross-platform UI framework written in Swift 6.4+ for macOS, Linux, and Windows. It exposes a SwiftUI-aligned declarative DSL backed by a pure-Swift layout engine, 128-byte SDF GPU uber-shader, Windfoil vector typography, and built-in deterministic headless + MCP inspection.
+Use Serena to build Swift 6.4+ desktop apps for macOS, Linux, and Windows. The
+[DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md)
+is the authoritative reference for the product map and workflows. This guide collects common
+agent tasks and runnable examples.
 
 ---
 
 ## 1. Non-Negotiable Engineering Invariants
 
 1. **Swift 6.4+ strict safety:** Every target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate any C FFI or pointer code behind small leaf types marked `@safe`.
-2. **Zero legacy Apple UI imports:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in `Sources/` or `Examples/`.
+2. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in portable views or models. The framework isolates native integration in platform-specific leaf targets.
 3. **Guarded `FoundationEssentials`:** When foundation types are required, write:
    ```swift
    #if canImport(FoundationEssentials)
@@ -25,34 +28,25 @@ Serena is a native, GPU-rendered, multi-threaded cross-platform UI framework wri
 
 ## 2. Products & Module Map
 
-### Umbrella & Core Libraries
-- **`Serena`** (slim umbrella; zero `swift-nio`, `ServiceLifecycle`, `Subprocess`, or `ArgumentParser` dependencies) re-exports 16 modules:
-  - `SerenaCore` — linear sRGB `Color`, 128-bit atomic `Live<T>` / `LiveUniforms` / `LiveBars`, `StateMachine` with `Attempt` fencing, `VirtualClock`, `SourceProvenance`.
-  - `SerenaMotion` — SoA `UniqueArray` `AnimationStore`, `MotionScene`, analytic `Spring`, `ScrollPhysics`, `MotionTrace`.
-  - `SerenaLayout` — Flexbox, CSS Grid, Block, Absolute `LayoutStore`, `LayoutExplanation`, `VariableHeightIndex`.
-  - `SerenaRender` — 128-byte `@frozen BitwiseCopyable` `GPUInstance`, 32-byte `GlobalsUniform`, `RenderBackend`.
-  - `SerenaGPU` — `SerenaGPUBackend` dispatch (`SERENA_GPU_BACKEND=auto|metal|wgpu|ref`), `wgpu-native` driver, `LayerPlanner`, `DamagePlanner`.
-  - `SerenaText` — pure-Swift SFNT/OpenType/CFF2/variable fonts, color emoji (`sbix`/`CBDT`/`COLR`+`CPAL`), bundled SIL OFL Inter v4.1 & JetBrains Mono v2.304, Windfoil `OutlineCompiler`, `SystemFontCatalog`, `FontResolutionPolicy`.
-  - `SerenaImage` — pure-Swift PNG/APNG, JPEG, WebP, GIF, SVG decoders, `ImageAtlas`, `@concurrent ImageCache`.
-  - `SerenaRuntime` — `@AppActor AppSession`, `@RenderActor RenderPipeline`, `SceneCommit: ~Copyable`, `FrameProfilerRing`.
-  - `SerenaA11y` — `SemanticTree`, RFC 8259 JSON export, `FocusStateMachine`, `AccessKitLiveDriver`.
-  - `SerenaEdit` — UTF-8 grapheme-safe multi-caret `TextEdit`, IME composition, `EditHistory`, HTML clipboard.
-  - `SerenaHost` — `PlatformHost`, `HeadlessHost`, `SDL3WindowHost`, `GlobalShortcutCenter`, native OS file dialogs, menus, drag-out, notifications, Keychain.
-  - `SerenaI18n` — zero-alloc CLDR plural/number/date formatting and localization (`@Environment(\.i18n)`).
-  - `SerenaMedia` — WAV/AIFF & platform audio/video capture/playback, 16-band FFT feeding `LiveBars`, `MediaPlayer`, `AudioRecorder`, `VideoPlayerView`.
-  - `SerenaMermaid` — streaming 10-diagram Mermaid renderer usable standalone or inside `MarkdownView`.
-  - `SerenaUI` — `@ViewBuilder` DSL, flat CoW `StylePatch`, lazy `@State`, `@Binding`, `@Bindable`, `@Environment`, `@FocusState`, `@Namespace`, `ObservedSubtree`, controls, `NavigationStack`, `NavigationSplitView`, `TabView`, `Form`, `List`, `Table`, `OverlayPanel`, `MenuBarExtra`, `SerenaStarterSymbolPack`.
-  - `SerenaKit` — `Tabs`, `SplitPane`, `Accordion`, `CodeView`, `SplitDiffView`, `MarkdownView`, `VirtualizedTable`, `TreeView`, `Charts`, `ColorPicker`, `DatePicker`, `ToastStack`, `Card`, `Badge`, `DockWorkspace`.
-- **Standalone core layer products:** `SerenaCore`, `SerenaMotion`, `SerenaLayout`, `SerenaRender`, `SerenaUI`, `SerenaKit`, `SerenaI18n`, `SerenaMedia`, `SerenaMermaid`.
-- **Internal render backends:** `SerenaMetal` (Apple native Metal + `CAMetalLayer`, enabled by `SerenaMetal` trait) and `SerenaRef` (64×32 tiled CPU SDF oracle, `PNGCodec`, `PixelDiff`).
-- **Opt-in developer/agent libraries:** `SerenaInspector` (`SwiftNIO` + `ServiceLifecycle` UDS/TCP JSON-RPC server), `SerenaTooling` (`ToolingApp`, `HeadlessSession`, `SerenaAppRunner`, `DevRunner`, `MCPServerBridge`, `AppPackager`, `ProjectScaffolder`), `SerenaPerf` (`AllocationGate`).
-- **CLI & Plugin:** `serena-cli` (`serena`) and `SerenaPlugin` (`swift package serena`).
+`import Serena` re-exports only `SerenaCore`, `SerenaUI`, and `SerenaDesktop`. For a desktop
+app, start with `App` and `Window`. Add each optional SwiftPM product to its consuming target
+and import that module explicitly:
+
+- `SerenaAppTooling` provides `ToolingApp` and CLI capture. `SerenaInspector` provides direct JSON-RPC access.
+- `SerenaTesting` provides `HeadlessSession`. `PixelDiff` and `PNGCodec` belong to `SerenaRender`.
+- Use `SerenaCode` for code views, `SerenaMarkdown` for Markdown, and `SerenaMermaid` for diagrams.
+- `SerenaI18n` adds message catalogs, plural rules, and number, list, and relative-time formatting. `SerenaWebView` adds native web views.
+- The separate `Macros/` package provides `SerenaMacros` for `@Entry`.
+
+In the Serena checkout, run `swift run --package-path Examples serena-showcase --window` for
+a sample app or `swift run -c release serena-bench --check-alloc` for the benchmark.
+On macOS, `swift run serena-metallib` compiles the unified Metal shader library.
 
 ---
 
 ## 3. Minimal Copy-Pasteable Apps
 
-### `Package.swift` (ToolingApp default; omit `SerenaTooling` from executable for `--slim`)
+### `Package.swift` (ToolingApp default; omit `SerenaAppTooling` from executable for `--slim`)
 
 ```swift
 // swift-tools-version: 6.4
@@ -68,7 +62,6 @@ let package = Package(
   name: "MyApp",
   platforms: [
     .macOS("27.0"),
-    .iOS("27.0"),
   ],
   dependencies: [
     .package(url: "https://github.com/vercel-labs/serena.git", branch: "main")
@@ -78,8 +71,8 @@ let package = Package(
       name: "MyApp",
       dependencies: [
         .product(name: "Serena", package: "serena"),
-        // Omit SerenaTooling here for slim App executables; keep it in testTarget.
-        .product(name: "SerenaTooling", package: "serena"),
+        // Omit SerenaAppTooling for a slim App executable.
+        .product(name: "SerenaAppTooling", package: "serena"),
       ],
       swiftSettings: strictSettings
     ),
@@ -88,7 +81,8 @@ let package = Package(
       dependencies: [
         .target(name: "MyApp"),
         .product(name: "Serena", package: "serena"),
-        .product(name: "SerenaTooling", package: "serena"),
+        .product(name: "SerenaTesting", package: "serena"),
+        .product(name: "SerenaRender", package: "serena"),
       ],
       swiftSettings: strictSettings
     ),
@@ -142,13 +136,13 @@ struct MyApp: App {
 }
 ```
 
-### Option B — Full `ToolingApp` (`Serena` + `SerenaTooling`)
+### Option B — Full `ToolingApp` (`Serena` + `SerenaAppTooling`)
 
-Adds built-in CLI flags (`--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--settle`, `--size`, `--scale`, `--theme`, `--scene`, `--list-scenes`, `--hot-tokens`, `--inspector-sock`, `--window`, `--headless`) with zero `main()` boilerplate:
+Keep `CounterView` from option A. Use this entry point for built-in CLI flags (`--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--settle`, `--size`, `--scale`, `--theme`, `--scene`, `--list-scenes`, `--hot-tokens`, `--inspector-sock`, `--window`, `--headless`) with zero `main()` boilerplate:
 
 ```swift
 import Serena
-import SerenaTooling
+import SerenaAppTooling
 
 @main
 struct MyApp: ToolingApp {
@@ -169,15 +163,15 @@ struct MyApp: ToolingApp {
 
 ---
 
-## 4. State, Layout, Media, & Scene Rules
+## 4. State, layout, and scenes
 
 - **`@AppActor` + `@Observable`:** Always annotate observable view models with `@AppActor @Observable`. Read them via `@State`, `@Bindable`, or `@Environment(Model.self)` (injected via `.environment(model)`).
 - **Zero-macro lazy `@State`:** `@State private var model = MyModel()` captures an `@autoclosure @AppActor` initializer keyed by `StructuralPath`; it initializes once per mounted identity and resets cleanly on unmount.
 - **`ObservedSubtree`:** Wrap heavy branches in `ObservedSubtree { ... }` to isolate SE-0506 observation tracking so unrelated state changes reuse cached lowered nodes.
 - **Flat `StylePatch` with order barriers:** Commutative modifiers coalesce into one 8-byte CoW `StylePatch`; order-sensitive transitions (e.g. `.padding(12).background(c1).padding(8).border(c2, width: 1)`) insert automatic layer barriers without nested generic types.
-- **120 Hz zero-commit `Live<T>` & `LiveBars`:** Publish continuous values from any thread via `Live<Float>`, `Live<SIMD2<Float>>`, `Live<SIMD4<Float>>`, `Live<Color>`, or 16-band `LiveBars` (rendered by `LiveWaveformView`) without triggering `@AppActor` layout or commits. Bind with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
+- **Render-side `Live<T>` & `LiveBars`:** Publish continuous values from any thread via `Live<Float>`, `Live<SIMD2<Float>>`, `Live<SIMD4<Float>>`, `Live<Color>`, or 16-band `LiveBars` (rendered by `LiveWaveformView`) without triggering `@AppActor` layout or commits. Bind with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
 - **Fonts & Symbols:**
-  - `FontResolutionPolicy`: `.bundledOnly` (deterministic CI/tests), `.synchronous` (headless snaps), `.asyncNonBlocking` (live windows, zero UI hitch).
+  - `FontResolutionPolicy`: `.bundledOnly` (deterministic CI/tests), `.synchronous` (headless snaps), `.asyncNonBlocking` (live windows).
   - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 stroke/filled symbols + 565 SF Symbol & Lucide aliases, e.g. `"magnifyingglass"`, `"gearshape"`, `"doc.text"`, `"envelope"`, `"star.fill"`, `"paintpalette"`, `"bell"`, `"terminal"`, `"sun.max"`, `"moon.stars"`).
 - **Bundled & Async Images:**
   - Local SwiftPM resources: wrap `Bundle.module.resourceURL` in `ResourceBundleRef(resourceURL:)` or `ResourceBundleRef.locate(named:in:)` and pass to `Image(named:in:)` (or load direct paths via `Image(filePath:)`).
@@ -190,7 +184,8 @@ struct MyApp: ToolingApp {
 
 ```swift
 import Serena
-import SerenaTooling
+import SerenaRender
+import SerenaTesting
 import Testing
 @testable import MyApp
 
@@ -270,6 +265,7 @@ Additional supported keys: `$schema`, `urlSchemes` (`[{name, schemes, role}]`), 
 # Scaffold (templates: counter | workspace | settings | three-pane | spotlight-hud)
 serena init MyApp --template workspace
 serena init MySlimApp --template counter --slim
+cd MyApp
 
 # Live dev loop (watches Sources/ + tokens.json, writes .serena/dev-session.json)
 serena dev
@@ -341,6 +337,6 @@ serena package --format tarball --static-swift-stdlib
 # Windows HiDPI portable bundle without console window
 serena package --format portable-win --gui-subsystem
 
-# Custom SwiftPM trait selection
+# Custom SwiftPM trait selection (for packages defining these traits)
 serena package --disable-default-traits --traits BundledWGPU,BundledSDL3,BundledAccessKit
 ```

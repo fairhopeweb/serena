@@ -1,16 +1,5 @@
-public import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
+package import SerenaRender
 
 extension TiledRasterizer {
   @inline(__always)
@@ -228,8 +217,8 @@ extension TiledRasterizer {
     if angle != 0.0 {
       let pivot = SIMD2(layer.begin.border.z, layer.begin.border.w)
       let q = p - pivot
-      let c = cosf(angle)
-      let s = sinf(angle)
+      let c = SerenaMath.cos(angle)
+      let s = SerenaMath.sin(angle)
       p1 = SIMD2(pivot.x + c * q.x + s * q.y, pivot.y + c * q.y - s * q.x)
     }
     let rel = SIMD2(p1.x - layer.dstRect.x, p1.y - layer.dstRect.y)
@@ -410,18 +399,18 @@ extension TiledRasterizer {
 }
 
 /// Pure-Swift CPU reference `RenderBackend` implementing Serena's 128-byte uber-quad ABI.
-public struct SerenaRefBackend: RenderBackend, ~Copyable {
-  public typealias BackendError = Never
+package struct SerenaRefBackend: RenderBackend, ~Copyable {
+  package typealias BackendError = Never
 
-  public var framebuffer: RGBA8Framebuffer
-  public var clearColor: SIMD4<Float>
-  public var atlasImages: [RGBA8Framebuffer]
-  public var glyphPages: [GlyphPage]
-  public var outlineStore: WindfoilOutlineStore?
-  public var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
-  public var effectRegistry: EffectRegistry?
+  package var framebuffer: RGBA8Framebuffer
+  package var clearColor: SIMD4<Float>
+  package var atlasImages: [RGBA8Framebuffer]
+  package var glyphPages: [GlyphPage]
+  package var outlineStore: WindfoilOutlineStore?
+  package var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
+  package var effectRegistry: EffectRegistry?
 
-  public init(width: Int, height: Int, clearColor: SIMD4<Float> = .zero) {
+  package init(width: Int, height: Int, clearColor: SIMD4<Float> = .zero) {
     self.framebuffer = RGBA8Framebuffer(width: width, height: height)
     self.clearColor = clearColor
     self.atlasImages = []
@@ -431,55 +420,58 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     self.effectRegistry = nil
   }
 
-  public var imageCount: Int { atlasImages.count }
+  package var imageCount: Int { atlasImages.count }
 
-  public mutating func registerImage(_ image: RGBA8Framebuffer) -> Int {
+  package mutating func registerImage(_ image: RGBA8Framebuffer) -> Int {
     let index = atlasImages.count
     atlasImages.append(image)
     return index
   }
 
-  public mutating func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
+  package mutating func replaceImage(at index: Int, _ image: RGBA8Framebuffer) {
     guard index >= 0 && index < atlasImages.count else {
       return
     }
     atlasImages[index] = image
   }
 
-  public mutating func truncateImages(to count: Int) {
+  package mutating func truncateImages(to count: Int) {
     let clamped = max(count, 0)
     if clamped < atlasImages.count {
       atlasImages.removeSubrange(clamped..<atlasImages.count)
     }
   }
 
-  public var glyphPageCount: Int { glyphPages.count }
+  package var glyphPageCount: Int { glyphPages.count }
 
-  public mutating func registerGlyphPage(_ page: GlyphPage) -> Int {
+  package mutating func registerGlyphPage(_ page: GlyphPage) -> Int {
     let index = glyphPages.count
     glyphPages.append(page)
     return index
   }
 
-  public mutating func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
+  package mutating func replaceGlyphPage(at index: Int, _ page: GlyphPage) {
     guard index >= 0 && index < glyphPages.count else {
       return
     }
     glyphPages[index] = page
   }
 
-  public mutating func truncateGlyphPages(to count: Int) {
+  package mutating func truncateGlyphPages(to count: Int) {
     let clamped = max(count, 0)
     if clamped < glyphPages.count {
       glyphPages.removeSubrange(clamped..<glyphPages.count)
     }
   }
 
-  public mutating func submit(globals: GlobalsUniform, instances: Span<GPUInstance>) throws(Never) {
+  package mutating func submit(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>
+  ) throws(Never) {
     submit(globals: globals, instances: instances, effectPayloads: [])
   }
 
-  public mutating func submit(
+  package mutating func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload]
@@ -500,7 +492,7 @@ public struct SerenaRefBackend: RenderBackend, ~Copyable {
     )
   }
 
-  public mutating func submitParallel(
+  package mutating func submitParallel(
     globals: GlobalsUniform,
     instances: [GPUInstance],
     effectPayloads: [GPUEffectPayload] = []

@@ -1,6 +1,7 @@
-public import ArgumentParser
+package import ArgumentParser
+private import SerenaFileWatching
 private import SerenaInspector
-public import SerenaTesting
+package import SerenaTesting
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -9,37 +10,41 @@ public import SerenaTesting
 #endif
 
 /// Filesystem watch backend used by `serena dev` and `DevRunner`.
-public enum DevWatchMode: String, Sendable, Equatable, CaseIterable {
+package enum DevWatchMode: String, Sendable, Equatable, CaseIterable, ExpressibleByArgument {
   case native
   case poll
+
+  package init?(argument: String) {
+    self.init(rawValue: argument.lowercased())
+  }
 }
 
 /// `ArgumentParser` option group for `serena dev`.
-public struct DevCLIOptions: ParsableArguments, Sendable {
+package struct DevCLIOptions: ParsableArguments, Sendable {
   @Option(
     name: .customLong("product"),
     help: ArgumentHelp("Executable product to build (default: auto-detect).", valueName: "name")
   )
-  public var product: String?
+  package var product: String?
 
   @Option(
     name: .customLong("package-path"),
     help: ArgumentHelp("SwiftPM package root directory (default: .).", valueName: "dir")
   )
-  public var packagePath: String?
+  package var packagePath: String?
 
   @Option(
     name: .customLong("watch"),
     parsing: .singleValue,
     help: ArgumentHelp("Path to watch for edits (repeatable; default: Sources).", valueName: "path")
   )
-  public var watchPaths: [String] = []
+  package var watchPaths: [String] = []
 
   @Option(
     name: .customLong("tokens"),
     help: ArgumentHelp("Theme token JSON file for live hot-reload.", valueName: "path")
   )
-  public var tokensPath: String?
+  package var tokensPath: String?
 
   @Option(
     name: .customLong("inspector-sock"),
@@ -48,16 +53,17 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       valueName: "path"
     )
   )
-  public var inspectorSocketPath: String?
+  package var inspectorSocketPath: String?
 
   @Option(
     name: .customLong("inspector-tcp"),
     help: ArgumentHelp(
       "Optional loopback TCP endpoint (PORT or loopback host:PORT) for live inspector RPCs.",
       valueName: "endpoint"
-    )
+    ),
+    transform: Self.parseLoopbackTCP
   )
-  public var inspectorTCPPort: String?
+  package var inspectorTCP: (host: String, port: Int)?
 
   @Option(
     name: .customLong("watch-mode"),
@@ -66,7 +72,7 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       valueName: "mode"
     )
   )
-  public var watchMode: String?
+  package var watchMode: DevWatchMode?
 
   @Option(
     name: .customLong("poll-ms"),
@@ -75,7 +81,7 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       valueName: "ms"
     )
   )
-  public var pollIntervalMs: String?
+  package var pollIntervalMs: Int?
 
   @Option(
     name: .customLong("traits"),
@@ -85,97 +91,53 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
       valueName: "list"
     )
   )
-  public var traits: [String] = []
+  package var traits: [String] = []
 
   @Flag(
     name: .customLong("disable-default-traits"),
     help: "Pass --disable-default-traits to SwiftPM debug builds."
   )
-  public var disableDefaultTraits: Bool = false
+  package var disableDefaultTraits: Bool = false
 
   @Flag(
     name: .customLong("once"),
     help: "Build and run a single launch cycle without watching."
   )
-  public var once: Bool = false
+  package var once: Bool = false
 
   @Flag(
     name: .customLong("dry-run"),
     help: "Print resolved dev plan without building or launching."
   )
-  public var dryRun: Bool = false
+  package var dryRun: Bool = false
 
   @Argument(
     parsing: .postTerminator,
     help: "Application arguments forwarded after '--'."
   )
-  public var passThroughArguments: [String] = []
+  package var passThroughArguments: [String] = []
 
-  public init() {}
+  package init() {}
 
   /// Validates and converts these parsed flags into a `DevOptions` value.
-  public func toDevOptions() throws(PackageError) -> DevOptions {
+  package func toDevOptions() throws(PackageError) -> DevOptions {
     let resolvedProduct = try Self.nonEmpty(product, flag: "--product")
     let resolvedPackage = try Self.nonEmpty(packagePath, flag: "--package-path") ?? "."
-    var resolvedWatch = ["Sources"]
-    if !watchPaths.isEmpty {
-      resolvedWatch = []
-      resolvedWatch.reserveCapacity(watchPaths.count)
-      for path in watchPaths {
-        guard !path.isEmpty else {
-          throw .emptyValue(flag: "--watch")
-        }
-        resolvedWatch.append(path)
-      }
-    }
+    guard !watchPaths.contains("") else { throw .emptyValue(flag: "--watch") }
     let resolvedTokens = try Self.nonEmpty(tokensPath, flag: "--tokens")
     let resolvedSocket = try Self.nonEmpty(inspectorSocketPath, flag: "--inspector-sock")
-    let resolvedTCPHost: String?
-    let resolvedTCPPort: Int?
-    if let rawTCP = try Self.nonEmpty(inspectorTCPPort, flag: "--inspector-tcp") {
-      do {
-        let (host, port) = try InspectorTransport.parseLoopbackTCP(rawTCP, allowZeroPort: true)
-        resolvedTCPHost = host
-        resolvedTCPPort = port
-      } catch {
-        throw .invalidConfiguration("Invalid --inspector-tcp '\(rawTCP)': \(error)")
-      }
-    } else {
-      resolvedTCPHost = nil
-      resolvedTCPPort = nil
-    }
-    let resolvedWatchMode: DevWatchMode
-    if let rawMode = try Self.nonEmpty(watchMode, flag: "--watch-mode") {
-      guard let parsed = DevWatchMode(rawValue: rawMode.lowercased()) else {
-        throw .invalidConfiguration(
-          "Invalid --watch-mode '\(rawMode)'; expected 'native' or 'poll'"
-        )
-      }
-      resolvedWatchMode = parsed
-    } else {
-      resolvedWatchMode = .native
-    }
-    let resolvedPoll: Int
-    if let rawPoll = try Self.nonEmpty(pollIntervalMs, flag: "--poll-ms") {
-      guard let parsed = Int(rawPoll) else {
-        throw .invalidConfiguration("Invalid --poll-ms '\(rawPoll)'; expected an integer")
-      }
-      resolvedPoll = DevOptions.clampPollInterval(parsed)
-    } else {
-      resolvedPoll = DevOptions.defaultPollIntervalMs
-    }
     let resolvedTraits = traits.isEmpty ? [] : try PackageOptions.parseTraitsList(traits)
 
     let options = DevOptions(
       product: resolvedProduct,
       packagePath: resolvedPackage,
-      watchPaths: resolvedWatch,
+      watchPaths: watchPaths,
       tokensPath: resolvedTokens,
       inspectorSocketPath: resolvedSocket,
-      inspectorTCPHost: resolvedTCPHost,
-      inspectorTCPPort: resolvedTCPPort,
-      watchMode: resolvedWatchMode,
-      pollIntervalMs: resolvedPoll,
+      inspectorTCPHost: inspectorTCP?.host,
+      inspectorTCPPort: inspectorTCP?.port,
+      watchMode: watchMode ?? .native,
+      pollIntervalMs: pollIntervalMs ?? NativeFileWatcher.defaultPollIntervalMs,
       traits: resolvedTraits,
       disableDefaultTraits: disableDefaultTraits,
       passThroughArguments: passThroughArguments,
@@ -186,42 +148,51 @@ public struct DevCLIOptions: ParsableArguments, Sendable {
     return options
   }
 
-  private static func nonEmpty(
-    _ value: String?,
-    flag: String
-  ) throws(PackageError) -> String? {
-    guard let value else { return nil }
-    guard !value.isEmpty else {
-      throw .emptyValue(flag: flag)
+  internal static func parseLoopbackTCP(
+    _ value: String
+  ) throws(PackageError) -> (host: String, port: Int) {
+    guard !value.isEmpty else { throw .emptyValue(flag: "--inspector-tcp") }
+    do {
+      return try InspectorTransport.parseLoopbackTCP(value, allowZeroPort: true)
+    } catch {
+      throw .invalidConfiguration("Invalid --inspector-tcp '\(value)': \(error)")
     }
-    return value
   }
 }
 
+extension DevCLIOptions: CLIOptionGroup {
+  internal static let diagnostics = CLIOptionDiagnostics(
+    options: [
+      "--product", "--package-path", "--watch", "--tokens", "--inspector-sock",
+      "--inspector-tcp", "--watch-mode", "--poll-ms", "--traits",
+    ],
+    flags: ["--disable-default-traits", "--once", "--dry-run"],
+    passthrough: true,
+    parseTCP: DevCLIOptions.parseLoopbackTCP
+  )
+}
+
 /// Configuration for `serena dev` and `DevRunner`.
-public struct DevOptions: Sendable, Equatable {
-  public static let minPollIntervalMs: Int = 50
-  public static let maxPollIntervalMs: Int = 5_000
-  public static let defaultPollIntervalMs: Int = 250
-  public static let maxUnixSocketPathBytes: Int = 100
+package struct DevOptions: Sendable, Equatable {
+  package static let maxUnixSocketPathBytes: Int = 100
 
-  public var product: String?
-  public var packagePath: String
-  public var watchPaths: [String]
-  public var tokensPath: String?
-  public var inspectorSocketPath: String
-  public var inspectorTCPHost: String?
-  public var inspectorTCPPort: Int?
-  public var watchMode: DevWatchMode
-  public var pollIntervalMs: Int
-  public var traits: [String]
-  public var disableDefaultTraits: Bool
-  public var passThroughArguments: [String]
-  public var once: Bool
-  public var dryRun: Bool
-  public var showHelp: Bool
+  package var product: String?
+  package var packagePath: String
+  package var watchPaths: [String]
+  package var tokensPath: String?
+  package var inspectorSocketPath: String
+  package var inspectorTCPHost: String?
+  package var inspectorTCPPort: Int?
+  package var watchMode: DevWatchMode
+  package var pollIntervalMs: Int
+  package var traits: [String]
+  package var disableDefaultTraits: Bool
+  package var passThroughArguments: [String]
+  package var once: Bool
+  package var dryRun: Bool
+  package var showHelp: Bool
 
-  public init(
+  package init(
     product: String? = nil,
     packagePath: String = ".",
     watchPaths: [String] = ["Sources"],
@@ -230,7 +201,7 @@ public struct DevOptions: Sendable, Equatable {
     inspectorTCPHost: String? = nil,
     inspectorTCPPort: Int? = nil,
     watchMode: DevWatchMode = .native,
-    pollIntervalMs: Int = defaultPollIntervalMs,
+    pollIntervalMs: Int = NativeFileWatcher.defaultPollIntervalMs,
     traits: [String] = [],
     disableDefaultTraits: Bool = false,
     passThroughArguments: [String] = [],
@@ -247,7 +218,7 @@ public struct DevOptions: Sendable, Equatable {
     self.inspectorTCPHost = inspectorTCPHost
     self.inspectorTCPPort = inspectorTCPPort
     self.watchMode = watchMode
-    self.pollIntervalMs = Self.clampPollInterval(pollIntervalMs)
+    self.pollIntervalMs = NativeFileWatcher.clampPollInterval(pollIntervalMs)
     self.traits = traits
     self.disableDefaultTraits = disableDefaultTraits
     self.passThroughArguments = passThroughArguments
@@ -259,7 +230,7 @@ public struct DevOptions: Sendable, Equatable {
   /// Returns a workspace-local `<packagePath>/.serena/dev.sock` path (staying inside SwiftPM's
   /// package sandbox), falling back to `/tmp/serena-dev-<hash>.sock` whenever the Unix socket
   /// path would exceed 100 UTF-8 bytes.
-  public static func defaultInspectorSocketPath(
+  package static func defaultInspectorSocketPath(
     forPackagePath packagePath: String = "."
   ) -> String {
     let normalizedRoot = Self.normalizedPackagePath(packagePath)
@@ -302,48 +273,37 @@ public struct DevOptions: Sendable, Equatable {
     return String(repeating: "0", count: 16 - hex.count) + hex
   }
 
-  /// Clamps `milliseconds` into `50...5000`.
-  public static func clampPollInterval(_ milliseconds: Int) -> Int {
-    min(max(milliseconds, Self.minPollIntervalMs), Self.maxPollIntervalMs)
-  }
-
   /// Parses CLI arguments via `DevCLIOptions` (`ArgumentParser`) and validates all fields.
-  public static func parse(_ arguments: [String]) throws(PackageError) -> DevOptions {
-    let parsed: DevCLIOptions
-    do {
-      parsed = try DevCLIOptions.parse(arguments)
-    } catch {
-      if error is CleanExit || DevCLIOptions.exitCode(for: error).isSuccess {
-        return DevOptions(showHelp: true)
-      }
-      throw ArgumentParserErrorMapper.packageError(from: error, type: DevCLIOptions.self)
+  package static func parse(_ arguments: [String]) throws(PackageError) -> DevOptions {
+    guard let parsed = try DevCLIOptions.parseOptions(arguments) else {
+      return DevOptions(showHelp: true)
     }
     return try parsed.toDevOptions()
   }
 }
 
 /// Partitioned filesystem delta classifying live token edits separately from Swift source edits.
-public struct SourceChangeSet: Sendable, Equatable {
-  public let tokenFileChanged: Bool
-  public let swiftFilesChanged: [String]
+package struct SourceChangeSet: Sendable, Equatable {
+  package let tokenFileChanged: Bool
+  package let swiftFilesChanged: [String]
 
-  public init(tokenFileChanged: Bool = false, swiftFilesChanged: [String] = []) {
+  package init(tokenFileChanged: Bool = false, swiftFilesChanged: [String] = []) {
     self.tokenFileChanged = tokenFileChanged
     self.swiftFilesChanged = swiftFilesChanged
   }
 
-  public var hasChanges: Bool {
+  package var hasChanges: Bool {
     tokenFileChanged || !swiftFilesChanged.isEmpty
   }
 
-  public var requiresRebuild: Bool {
+  package var requiresRebuild: Bool {
     !swiftFilesChanged.isEmpty
   }
 }
 
-/// Pure-POSIX recursive `.swift` and `.json` modification-time and size snapshot.
-public struct SourceTreeSnapshot: Sendable, Equatable {
-  public static let ignoredDirectories: Set<String> = [
+/// Recursive `.swift` and `.json` snapshot of file identity, modification time and size.
+package struct SourceTreeSnapshot: Sendable, Equatable {
+  package static let ignoredDirectories: Set<String> = [
     ".build",
     ".git",
     ".serena",
@@ -351,44 +311,38 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
     ".swiftpm",
   ]
 
-  public let entries: [String: POSIXFileStat]
+  package let entries: [String: POSIXFileStat]
 
-  public init(entries: [String: POSIXFileStat] = [:]) {
+  package init(entries: [String: POSIXFileStat] = [:]) {
     self.entries = entries
   }
 
   /// Scans `roots` recursively for `.swift` and `.json` regular files, ignoring build and VCS dirs.
-  public static func capture(
+  package static func capture(
     roots: [String],
     baseDirectory: String = "."
   ) -> SourceTreeSnapshot {
     var collected: [String: POSIXFileStat] = [:]
+    var visited: Set<String> = []
     for root in roots {
-      let resolved = Self.resolveRootPath(root, baseDirectory: baseDirectory)
-      Self.scanPath(resolved, depth: 0, into: &collected)
+      if Task.isCancelled { break }
+      let resolved = WatchPath.resolveRoot(root, baseDirectory: baseDirectory)
+      Self.scanPath(resolved, depth: 0, visited: &visited, into: &collected)
     }
     return SourceTreeSnapshot(entries: collected)
   }
 
-  /// Scans `roots` asynchronously off Swift's cooperative thread pool via `FoundationEssentials`.
+  /// Scans `roots` on the concurrent executor with cooperative cancellation during traversal.
   @concurrent
-  public static func captureAsync(
+  package static func captureAsync(
     roots: [String],
     baseDirectory: String = "."
   ) async -> SourceTreeSnapshot {
-    var collected: [String: POSIXFileStat] = [:]
-    for root in roots {
-      if Task.isCancelled {
-        break
-      }
-      let resolved = Self.resolveRootPath(root, baseDirectory: baseDirectory)
-      Self.scanPath(resolved, depth: 0, into: &collected)
-    }
-    return SourceTreeSnapshot(entries: collected)
+    capture(roots: roots, baseDirectory: baseDirectory)
   }
 
   /// Computes a deterministic `SourceChangeSet` comparing `previous` against `current`.
-  public static func diff(
+  package static func diff(
     from previous: SourceTreeSnapshot,
     to current: SourceTreeSnapshot
   ) -> SourceChangeSet {
@@ -414,7 +368,7 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
   private static func statsMatch(_ lhs: POSIXFileStat?, _ rhs: POSIXFileStat?) -> Bool {
     switch (lhs, rhs) {
     case (let a?, let b?):
-      return a.size == b.size
+      return a.device == b.device && a.fileNumber == b.fileNumber && a.size == b.size
         && a.modificationTime.isFinite
         && b.modificationTime.isFinite
         && abs(a.modificationTime - b.modificationTime) <= 1e-6
@@ -425,61 +379,38 @@ public struct SourceTreeSnapshot: Sendable, Equatable {
     }
   }
 
-  private static func resolveRootPath(_ root: String, baseDirectory: String) -> String {
-    if Self.isAbsolutePath(root) {
-      return root
-    }
-    var trimmed = root
-    while trimmed.hasPrefix("./") {
-      trimmed = String(trimmed.dropFirst(2))
-    }
-    if trimmed.isEmpty || trimmed == "." {
-      return baseDirectory
-    }
-    return PackageFileSystem.joinPath(baseDirectory, trimmed)
-  }
-
-  private static func isAbsolutePath(_ path: String) -> Bool {
-    if path.hasPrefix("/") || path.hasPrefix("\\") {
-      return true
-    }
-    let bytes = Array(path.utf8)
-    if bytes.count >= 2 && bytes[1] == 0x3A {
-      let first = bytes[0]
-      return (first >= 0x41 && first <= 0x5A) || (first >= 0x61 && first <= 0x7A)
-    }
-    return false
-  }
-
   private static func scanPath(
     _ path: String,
     depth: Int,
+    visited: inout Set<String>,
     into entries: inout [String: POSIXFileStat]
   ) {
-    guard depth < 32 else { return }
-    let baseName = PackageFileSystem.lastPathComponent(of: path)
+    guard depth < 32, !Task.isCancelled else { return }
+    let baseName = WatchPath.lastPathComponent(of: path)
     if Self.ignoredDirectories.contains(baseName) {
       return
     }
-    if PackageFileSystem.isRegularFile(at: path) {
+    if WatchPath.isRegularFile(at: path) {
       let lowered = baseName.lowercased()
       if lowered.hasSuffix(".swift") || lowered.hasSuffix(".json"),
-        let stamp = PackageFileSystem.fileModificationSnapshot(at: path)
+        let stamp = POSIXFileIO.fileStat(at: path)
       {
         entries[path] = stamp
       }
       return
     }
-    guard PackageFileSystem.isDirectory(at: path),
-      let children = try? PackageFileSystem.contentsOfDirectory(at: path)
+    guard depth == 0 || !WatchPath.isSymbolicLink(at: path),
+      WatchPath.isDirectory(at: path),
+      visited.insert(WatchPath.canonicalPath(for: path)).inserted,
+      let children = try? WatchPath.contentsOfDirectory(at: path)
     else {
       return
     }
-    for child in children {
-      if Self.ignoredDirectories.contains(child) {
-        continue
-      }
-      Self.scanPath(PackageFileSystem.joinPath(path, child), depth: depth + 1, into: &entries)
+    for child in children where !Self.ignoredDirectories.contains(child) {
+      if Task.isCancelled { break }
+      Self.scanPath(
+        WatchPath.joinPath(path, child), depth: depth + 1, visited: &visited, into: &entries
+      )
     }
   }
 }

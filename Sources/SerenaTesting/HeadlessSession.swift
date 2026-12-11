@@ -19,14 +19,14 @@ public import SerenaUI
 @AppActor
 public final class HeadlessSession<Root: View> {
   /// Maximum duration advanced in a single `advance(by:)` or `recordTrace(for:)` call (24 hours).
-  public static var maxAdvanceSeconds: Double { 86_400.0 }
+  package static var maxAdvanceSeconds: Double { 86_400.0 }
   /// Maximum deterministic simulation steps executed in one `advance(by:)` or `recordTrace(for:)`.
-  public static var maxStepCount: Int { 1_000_000 }
+  package static var maxStepCount: Int { 1_000_000 }
 
   public let host: SerenaAppHost<Root>
 
   /// Wraps an already constructed `SerenaAppHost`.
-  public init(host: SerenaAppHost<Root>) {
+  package init(host: SerenaAppHost<Root>) {
     SerenaGPUBackend.registerAsDefaultPipelineBackend()
     self.host = host
   }
@@ -104,7 +104,7 @@ public final class HeadlessSession<Root: View> {
   public var theme: Theme { host.environment.theme }
 
   /// Post-layout native surface placements published by the underlying `SerenaAppHost`.
-  public var nativeSurfacePlacements: [NativeSurfacePlacement] {
+  package var nativeSurfacePlacements: [NativeSurfacePlacement] {
     host.nativeSurfacePlacements
   }
 
@@ -335,7 +335,7 @@ extension HeadlessSession {
   }
 
   /// Performs pixel-to-provenance hit testing at logical `point`.
-  public func pick(at point: SIMD2<Float>) async throws -> PickResult {
+  package func pick(at point: SIMD2<Float>) async throws -> PickResult {
     try await flushIfNeeded()
     return await host.pick(at: point)
   }

@@ -7,9 +7,13 @@ description: Build, style, test, visually verify, and package native cross-platf
 
 Use this skill whenever creating, modifying, debugging, visually auditing, testing, or packaging a **Serena** Swift 6.4+ desktop UI application (`import Serena`, `ToolingApp`, `HeadlessSession`, `serena init`, `serena dev`, `serena mcp`, `serena package`, or `serena.json`).
 
+The [DocC catalog](../../../Sources/Serena/Serena.docc/Serena.md) is the authoritative guide to
+products and workflows. `import Serena` re-exports only `SerenaCore`, `SerenaUI`, and
+`SerenaDesktop`. Add optional products to the targets that use them and import them explicitly.
+
 ## Mandatory Invariants
 
-1. **Zero legacy Apple UI imports:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in `Sources/` or `Examples/`.
+1. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in portable app code. The framework isolates Apple integration in guarded leaf targets.
 2. **Guarded `FoundationEssentials`:** When foundation APIs are needed, guard them:
    ```swift
    #if canImport(FoundationEssentials)
@@ -21,8 +25,8 @@ Use this skill whenever creating, modifying, debugging, visually auditing, testi
 3. **`@AppActor`, never `@MainActor`:** Isolate `@Observable` models, view helper methods, and `HeadlessSession` tests to `@AppActor` (aliased `@UIActor`). `@RenderActor` runs animations, `Live<T>` sampling, and GPU submission on a dedicated OS thread.
 4. **Stable `.id(...)` and accessibility hooks:** Put `.id("kebab-case-id")` and `.accessibilityLabel(...)` on every interactive control (`Button`, `Toggle`, `Slider`, `Picker`, `TextField`, selectable rows) and root container. MCP `serena_action_invoke`, `serena_layout_explain`, `serena_a11y_audit`, and `HeadlessSession.press(id:)` rely on these hooks.
 5. **Choose `ToolingApp` vs. slim `App` intentionally:**
-   - **`ToolingApp`** (`Serena` + `SerenaTooling`): Default for active development and agent workflows — unlocks `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--inspector-sock`, `--hot-tokens`, `--scene`, `--list-scenes`, and `serena dev`.
-   - **Slim `App`** (`Serena` only via `serena init --slim`): Minimizes executable dependency graph (zero `swift-nio`, `ServiceLifecycle`, `Subprocess`, `ArgumentParser`) while keeping `SerenaTooling` in `Tests/<Name>Tests/` for `HeadlessSession` visual and accessibility testing.
+   - **`ToolingApp`** (`Serena` + `SerenaAppTooling`): Default for active development and agent workflows — unlocks `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--inspector-sock`, `--hot-tokens`, `--scene`, `--list-scenes`, and `serena dev`.
+   - **Slim `App`** (`Serena` only via `serena init --slim`): Keeps capture and inspection out of the executable. Add `SerenaTesting` for `HeadlessSession` and `SerenaRender` for `PixelDiff` to the test target.
 6. **Strict Swift 6.4+ hygiene:** Build with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Format and lint with `swift format lint --strict`. Write all tests with **Swift Testing** (`import Testing`, `@Suite`, `@Test`, `#expect`) — never `XCTest`.
 7. **Verified symbols only:** Pass only canonical Lucide 1.89.0 names or SF Symbol aliases present in `SerenaStarterSymbolPack.shared` to `Image(systemName:)`, and pin pre-1.0 SwiftPM dependencies to `branch: "main"` (or `--serena-path` locally).
 
@@ -37,7 +41,7 @@ Follow this loop whenever creating or editing Serena UI:
    - Mount the root view in an `@AppActor` Swift Testing `@Test` with `HeadlessSession(width:height:theme:)`.
    - Call `try await session.settle()`, verify `snapPNG()` returns a valid PNG, interact via `press(id:)` / `type(_:)` / `setTheme(_:)`, assert real rendered changes with `PixelDiff.compare(before, after)`, and assert semantic IDs/labels in `treeJSON()`.
    - Run `swift test` (or `SERENA_REQUIRE_GPU=1 swift test` when hardware/Lavapipe GPU verification is required).
-3. **Run the live dev + MCP v2 visual loop:**
+3. **Run the live dev + MCP v2 visual loop for `ToolingApp`:**
    - Start `serena dev` in the project root. It writes `.serena/dev-session.json` so `.mcp.json` (`serena mcp`) connects with zero manual socket flags and auto-reconnects across rebuilds.
    - Call `serena_ping` and `serena_dev_status` to confirm connection health.
    - Visually inspect rendered UI with `serena_capture_png` (returns a native MCP `type: "image"` PNG) and `serena_layout_overlay` (draws bounding boxes + `.id(...)` annotations).
@@ -47,6 +51,12 @@ Follow this loop whenever creating or editing Serena UI:
    - `swift format lint --strict --recursive Sources Tests Package.swift`
    - `swift build` and `swift test`
    - `serena package --dry-run` (and `serena package` when producing distributable artifacts).
+
+## Framework checkout
+
+Run `swift run --package-path Examples serena-showcase --window` for a desktop example.
+The benchmark (`swift run -c release serena-bench --check-alloc`) and macOS shader compiler
+(`swift run serena-metallib`) use the root package.
 
 ## Reference Guides
 

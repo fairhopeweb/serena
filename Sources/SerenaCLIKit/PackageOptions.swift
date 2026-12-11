@@ -1,7 +1,7 @@
-public import ArgumentParser
+package import ArgumentParser
 
 /// Target distribution format produced by `AppPackager` and `serena package`.
-public enum PackageFormat: String, Sendable, Equatable, CaseIterable, ExpressibleByArgument {
+package enum PackageFormat: String, Sendable, Equatable, CaseIterable, ExpressibleByArgument {
   case singleBinary = "single-binary"
   case app = "app"
   case dmg = "dmg"
@@ -15,12 +15,12 @@ public enum PackageFormat: String, Sendable, Equatable, CaseIterable, Expressibl
   case msix = "msix"
   case installerWin = "installer-win"
 
-  public init?(argument: String) {
+  package init?(argument: String) {
     self.init(rawValue: argument.lowercased())
   }
 
   /// Default distribution format for the current host operating system.
-  public static var hostDefault: Self {
+  package static var hostDefault: Self {
     #if os(macOS)
       return .app
     #elseif os(Windows)
@@ -32,13 +32,13 @@ public enum PackageFormat: String, Sendable, Equatable, CaseIterable, Expressibl
 }
 
 /// Code-signing behavior applied to staged executables, bundles, and disk images.
-public enum CodeSignMode: Sendable, Equatable {
+package enum CodeSignMode: Sendable, Equatable {
   case none
   case adHoc
   case identity(String)
 
   /// Default signing mode for the current host operating system.
-  public static var hostDefault: Self {
+  package static var hostDefault: Self {
     #if os(macOS)
       return .adHoc
     #else
@@ -48,7 +48,7 @@ public enum CodeSignMode: Sendable, Equatable {
 }
 
 /// Typed errors emitted by packaging option parsing, icon synthesis, auditing, and `AppPackager`.
-public enum PackageError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum PackageError: Error, Sendable, Equatable, CustomStringConvertible {
   case unknownFlag(String)
   case missingValue(flag: String)
   case emptyValue(flag: String)
@@ -69,7 +69,7 @@ public enum PackageError: Error, Sendable, Equatable, CustomStringConvertible {
   case verificationFailed(reason: String)
   case invalidConfiguration(String)
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .unknownFlag(let flag):
       return "Unknown option '\(flag)'"
@@ -132,75 +132,75 @@ internal struct PackageOptionOverrides: OptionSet, Sendable, Equatable {
 }
 
 /// Complete configuration for `serena package` and `AppPackager.package(_:)`.
-public struct PackageOptions: Sendable, Equatable {
-  public static let defaultVersion: String = "0.1.0"
-  public static let defaultBuildNumber: String = "1"
-  public static let defaultTimestampURL: String = "http://timestamp.digicert.com"
+package struct PackageOptions: Sendable, Equatable {
+  package static let defaultVersion: String = "0.1.0"
+  package static let defaultBuildNumber: String = "1"
+  package static let defaultTimestampURL: String = "http://timestamp.digicert.com"
 
-  public var product: String?
-  public var format: PackageFormat
-  public var outputDirectory: String
-  public var packagePath: String
-  public var prebuiltBinaryPath: String?
-  public var manifestPath: String?
-  public var manifest: SerenaAppManifest?
-  public var bundleIdentifier: String?
-  public var displayName: String?
-  public var version: String {
+  package var product: String?
+  package var format: PackageFormat
+  package var outputDirectory: String
+  package var packagePath: String
+  package var prebuiltBinaryPath: String?
+  package var manifestPath: String?
+  package var manifest: SerenaAppManifest?
+  package var bundleIdentifier: String?
+  package var displayName: String?
+  package var version: String {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.version) }
     }
   }
-  public var buildNumber: String {
+  package var buildNumber: String {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.buildNumber) }
     }
   }
-  public var iconPath: String?
-  public var infoPlistPath: String?
-  public var assetCatalogPath: String?
-  public var masProfilePath: String?
-  public var installerSignIdentity: String?
-  public var timestampURL: String {
+  package var iconPath: String?
+  package var infoPlistPath: String?
+  package var assetCatalogPath: String?
+  package var masProfilePath: String?
+  package var installerSignIdentity: String?
+  package var timestampURL: String {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.timestampURL) }
     }
   }
-  public var sparkleFeedURL: String?
-  public var strip: Bool
-  public var universal: Bool
-  public var staticSwiftStdlib: Bool {
+  package var sparkleFeedURL: String?
+  package var strip: Bool
+  package var universal: Bool
+  package var staticSwiftStdlib: Bool {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.staticSwiftStdlib) }
     }
   }
-  public var guiSubsystem: Bool {
+  package var guiSubsystem: Bool {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.guiSubsystem) }
     }
   }
-  public var traits: [String] {
+  package var traits: [String] {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.traits) }
     }
   }
-  public var disableDefaultTraits: Bool {
+  package var disableDefaultTraits: Bool {
     didSet {
       if !suppressMutationTracking { explicitOverrides.insert(.disableDefaultTraits) }
     }
   }
-  public var sign: CodeSignMode
-  public var entitlementsPath: String?
-  public var notarizeProfile: String?
-  public var verify: Bool
-  public var dryRun: Bool
-  public var showHelp: Bool
+  package var sign: CodeSignMode
+  package var entitlementsPath: String?
+  package var notarizeProfile: String?
+  package var verify: Bool
+  package var dryRun: Bool
+  package var showHelp: Bool
 
   internal var explicitOverrides: PackageOptionOverrides
   internal var manifestApplied: Bool
   internal var suppressMutationTracking: Bool
 
-  public init(
+  package init(
     product: String? = nil,
     format: PackageFormat = .hostDefault,
     outputDirectory: String = ".serena-dist",
@@ -276,7 +276,7 @@ public struct PackageOptions: Sendable, Equatable {
     self.suppressMutationTracking = false
   }
 
-  public static func == (lhs: Self, rhs: Self) -> Bool {
+  package static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.product == rhs.product
       && lhs.format == rhs.format
       && lhs.outputDirectory == rhs.outputDirectory
@@ -312,7 +312,7 @@ public struct PackageOptions: Sendable, Equatable {
 
 extension PackageOptions {
   /// Applies values from `manifest` for any option not explicitly overridden on the CLI or init.
-  public func applying(
+  package func applying(
     manifest: SerenaAppManifest,
     baseDirectory: String
   ) throws(PackageError) -> PackageOptions {
@@ -353,7 +353,7 @@ extension PackageOptions {
   }
 
   /// Loads `manifestPath` (or auto-discovers `<packagePath>/serena.json`) and merges unset fields.
-  public func resolvingManifest() throws(PackageError) -> PackageOptions {
+  package func resolvingManifest() throws(PackageError) -> PackageOptions {
     if manifestApplied {
       return self
     }

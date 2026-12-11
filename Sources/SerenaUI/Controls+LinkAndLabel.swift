@@ -19,7 +19,7 @@ public struct Link<Label: View>: View {
     case rawString(String, onOpen: (@AppActor (String) -> Void)?)
   }
 
-  public let labelView: Label
+  internal let labelView: Label
   private let inferredTitle: String?
   private let destination: Destination
   @Environment(\.theme) private var theme
@@ -76,7 +76,7 @@ public struct Link<Label: View>: View {
     SerenaURLSanitizer.sanitize(raw)
   }
 
-  /// Validates `url` through `SerenaURLSanitizer`, returning `nil` for unsafe schemes or hosts.
+  /// Validates `url` through `SerenaURLSanitizer`, returning `nil` for disallowed schemes or hosts.
   public static func sanitizeURL(_ url: URL) -> URL? {
     guard let safe = SerenaURLSanitizer.sanitize(url.absoluteString) else { return nil }
     return URL(string: safe)
@@ -138,7 +138,7 @@ public struct Link<Label: View>: View {
 
 /// Default pill badge icon view used by `Label(_:badge:)`.
 public struct LabelBadgeView: View {
-  public let badge: String
+  internal let badge: String
   @Environment(\.theme) private var theme
   public init(_ badge: String) { self.badge = badge }
 
@@ -157,9 +157,9 @@ public struct LabelBadgeView: View {
 /// Generic title + icon composition control honoring `@Environment(\.labelStyle)` (`.automatic`,
 /// `.iconOnly`, `.titleOnly`, `.titleAndIcon`, and custom `LabelStyle`).
 public struct Label<Title: View, Icon: View>: View {
-  public let titleView: Title
-  public let iconView: Icon
-  public let spacing: Float
+  internal let titleView: Title
+  internal let iconView: Icon
+  internal let spacing: Float
   private let inferredTitle: String?
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
@@ -182,14 +182,6 @@ public struct Label<Title: View, Icon: View>: View {
     self.inferredTitle = title
     self.titleView = Text(title)
     self.iconView = Image(systemName: systemImage, size: 16)
-    self.spacing = spacing.isFinite ? max(spacing, 0) : 6
-  }
-
-  public init(_ title: String, icon: BuiltInIcon, spacing: Float = 6)
-  where Title == Text, Icon == Image {
-    self.inferredTitle = title
-    self.titleView = Text(title)
-    self.iconView = Image(icon: icon, size: 16)
     self.spacing = spacing.isFinite ? max(spacing, 0) : 6
   }
 
@@ -235,7 +227,7 @@ public struct Label<Title: View, Icon: View>: View {
 
     return
       content
-      .role(.group)
+      .accessibilityRole(.group)
       .updatingStyle { patch in
         if let inferredTitle {
           patch.label = inferredTitle

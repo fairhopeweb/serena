@@ -65,7 +65,7 @@ struct SubtreeCacheAndTextCacheTests {
     )
     let layoutHitsAfter1 = session.textCacheStats.layoutHits
     let layoutMissesAfter1 = session.textCacheStats.layoutMisses
-    #expect(session.emittedTextCacheByNodeID[2] != nil)
+    #expect(session.subtreeCache.emittedTextCacheByNodeID[2] != nil)
 
     // Identical commit hits emittedTextCacheByNodeID without calling TextSystem.emitInstances!
     _ = await session.commit(
@@ -78,24 +78,26 @@ struct SubtreeCacheAndTextCacheTests {
     _ = await session.commit(
       root: makeTree(text: "Hello Serena"), viewport: SIMD2(320, 120), scale: 2.0, at: 0.032
     )
-    #expect(session.emittedTextCacheByNodeID[2]?.key.scaleBits == Float(2.0).bitPattern)
+    #expect(
+      session.subtreeCache.emittedTextCacheByNodeID[2]?.key.scaleBits == Float(2.0).bitPattern
+    )
 
     // registerFont invalidates emittedTextCacheByNodeID cleanly.
     session.registerFont(BundledFonts.jetBrainsMonoBold)
-    #expect(session.emittedTextCacheByNodeID.isEmpty)
+    #expect(session.subtreeCache.emittedTextCacheByNodeID.isEmpty)
 
     // Unmounting node 2 prunes its emitted text cache entry.
     _ = await session.commit(
       root: makeTree(text: "Hello Serena"), viewport: SIMD2(320, 120), scale: 2.0, at: 0.048
     )
-    #expect(session.emittedTextCacheByNodeID[2] != nil)
+    #expect(session.subtreeCache.emittedTextCacheByNodeID[2] != nil)
     _ = await session.commit(
       root: NodeDescriptor(id: 1, style: CompactStyle(width: .points(320), height: .points(120))),
       viewport: SIMD2(320, 120),
       scale: 2.0,
       at: 0.064
     )
-    #expect(session.emittedTextCacheByNodeID[2] == nil)
+    #expect(session.subtreeCache.emittedTextCacheByNodeID[2] == nil)
   }
 
   @Test(
@@ -195,7 +197,7 @@ struct SubtreeCacheAndTextCacheTests {
     _ = await session.commit(root: rootV4, viewport: SIMD2(240, 160), scale: 1.0, at: 0.048)
     #expect(session.lastLifecycleDiff.unmounted == [10, 110])
     #expect(session.lastLayoutRect(for: 10) == nil)
-    #expect(session.collectSubtreeCache[10] == nil)
+    #expect(session.subtreeCache.collectSubtreeCache[10] == nil)
   }
 
   @Test("Rejected incremental commit preserves lifecycle diff, new glyphs, and new images")
@@ -218,8 +220,10 @@ struct SubtreeCacheAndTextCacheTests {
       id: 20,
       style: CompactStyle(width: .points(40), height: .points(40)),
       visual: NodeVisual(
-        image: NodeImage(
-          key: ImageKey(lo: 11, hi: 0), framebuffer: redFB, contentMode: .stretch, nearest: true
+        content: .init(
+          image: NodeImage(
+            key: ImageKey(lo: 11, hi: 0), framebuffer: redFB, contentMode: .stretch, nearest: true
+          )
         )
       )
     )
@@ -252,8 +256,10 @@ struct SubtreeCacheAndTextCacheTests {
       id: 31,
       style: CompactStyle(width: .points(40), height: .points(40)),
       visual: NodeVisual(
-        image: NodeImage(
-          key: ImageKey(lo: 22, hi: 0), framebuffer: greenFB, contentMode: .stretch, nearest: true
+        content: .init(
+          image: NodeImage(
+            key: ImageKey(lo: 22, hi: 0), framebuffer: greenFB, contentMode: .stretch, nearest: true
+          )
         )
       )
     )
@@ -283,7 +289,7 @@ struct SubtreeCacheAndTextCacheTests {
     let session = await AppSession.start(width: 240, height: 140, preferNativeWebGPU: false)
     // 2-page 64x64 atlas: Frame 1 fills both pages, Frame 2 replaces filler with new glyphs that
     // evict page 0 mid-frame while Frame 2's live working set ("AAA" + "QRSTUV") fits in 2 pages.
-    session.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
+    session.textEmitter.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
     let style = TextStyle(fontSize: 22, color: Color(red: 1, green: 1, blue: 1, alpha: 1))
 
     let cleanTextGroup = NodeDescriptor(
@@ -308,8 +314,8 @@ struct SubtreeCacheAndTextCacheTests {
     // Second steady commit locks cleanTextGroup into collectSubtreeCache at the settled atlas gen.
     _ = await session.commit(root: root1, viewport: SIMD2(240, 140), scale: 1.0, at: 0.008)
     #expect(
-      session.collectSubtreeCache[10]?.key.glyphAtlasGeneration
-        == session.textSystem.atlas.generation
+      session.subtreeCache.collectSubtreeCache[10]?.key.glyphAtlasGeneration
+        == session.textEmitter.textSystem.atlas.generation
     )
 
     // Frame 2: cleanTextGroup is cached while siblingV2 forces LRU eviction of page 0 mid-frame.
@@ -326,7 +332,7 @@ struct SubtreeCacheAndTextCacheTests {
       children: [cleanTextGroup, siblingV2]
     )
     _ = await session.commit(root: root2, viewport: SIMD2(240, 140), scale: 1.0, at: 0.016)
-    #expect(session.textSystem.atlas.evictionCount > 0)
+    #expect(session.textEmitter.textSystem.atlas.evictionCount > 0)
 
     _ = try await session.pipeline.renderFrame(at: 0.016, readback: true)
     let fb = await session.pipeline.framebuffer()

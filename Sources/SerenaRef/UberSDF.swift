@@ -1,31 +1,20 @@
-public import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
+package import SerenaRender
 
 /// Pure-Swift scalar evaluator for Serena's 128-byte uber-quad SDF ABI, mirroring Rune's
 /// `shader.wgsl` and `clip.wgsl` function for function in `Float`.
-public enum UberSDF {
+package enum UberSDF {
   /// Apple continuous squircle tangent constant (`K·r` distance from corner along each edge).
-  public static let continuousK: Float = 1.52866483
+  package static let continuousK: Float = 1.52866483
   /// Peak interior shadow value of the 4-sample ±3σ midpoint quadrature (`3*(g(0.75)+g(2.25))`).
-  public static let shadowInside: Float = 0.99863125
+  package static let shadowInside: Float = 0.99863125
   private static let continuousPi: Float = 3.14159265
   private static let invTau: Float = 0.159154943
 
   // MARK: - Signed Distance Fields
 
   /// Apple continuous corner SDF (`sd_continuous` in `clip.wgsl`).
-  public static func sdContinuous(
+  package static func sdContinuous(
     point: SIMD2<Float>,
     half: SIMD2<Float>,
     radius: Float
@@ -36,14 +25,14 @@ public enum UberSDF {
     if v.x <= 0.0 || v.y <= 0.0 {
       return max(-q.x, -q.y)
     }
-    let u = atan2f(v.y, v.x) * (4.0 / continuousPi) - 1.0
+    let u = SerenaMath.atan2(v.y, v.x) * (4.0 / continuousPi) - 1.0
     let u2 = u * u
     let poly = 1.14602295 + u2 * (-0.37573161 + u2 * (0.30796609 - 0.07724354 * u2))
     return length2(v) - e * poly
   }
 
   /// Rounded rectangle SDF (`sd_rounded` in `clip.wgsl`). Negative radius selects squircle curve.
-  public static func sdRounded(
+  package static func sdRounded(
     point: SIMD2<Float>,
     half: SIMD2<Float>,
     radii: SIMD4<Float>
@@ -67,7 +56,7 @@ public enum UberSDF {
 
   // MARK: - Analytic Gaussian Shadow
 
-  public static func erfApprox(_ x: Float) -> Float {
+  package static func erfApprox(_ x: Float) -> Float {
     let s: Float = x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0)
     let a = abs(x)
     if a >= 5.5 { return s }
@@ -77,7 +66,7 @@ public enum UberSDF {
   }
 
   private static func gaussian(_ x: Float, sigma: Float) -> Float {
-    expf(-(x * x) / (2.0 * sigma * sigma)) / ((2.0 * continuousPi).squareRoot() * sigma)
+    SerenaMath.exp(-(x * x) / (2.0 * sigma * sigma)) / ((2.0 * continuousPi).squareRoot() * sigma)
   }
 
   private static func shadowX(
@@ -98,7 +87,7 @@ public enum UberSDF {
   }
 
   /// Evan Wallace's analytic 4-sample Gaussian rounded-box shadow with 6σ interior short-circuit.
-  public static func analyticShadow(
+  package static func analyticShadow(
     point: SIMD2<Float>,
     half: SIMD2<Float>,
     sigma: Float,
@@ -146,7 +135,7 @@ public enum UberSDF {
   // MARK: - Primitive Shading Entry Point
 
   /// Evaluates a single `GPUInstance` at device-pixel center `point`, returning premultiplied RGBA.
-  public static func evaluate(
+  package static func evaluate(
     instance: GPUInstance,
     at point: SIMD2<Float>,
     clip: ClipEvaluator,
@@ -166,7 +155,7 @@ public enum UberSDF {
     return clipCoverage <= 0.0 ? .zero : (unclipped * clipCoverage)
   }
 
-  public static func evaluateUnclipped(
+  package static func evaluateUnclipped(
     instance: GPUInstance,
     kind: PrimitiveKind,
     at point: SIMD2<Float>,
@@ -189,7 +178,7 @@ public enum UberSDF {
   }
 
   /// Layer composite round cutout hole (`hole_alpha` in `shader.wgsl`).
-  public static func holeAlpha(at point: SIMD2<Float>, hole: SIMD4<Float>) -> Float {
+  package static func holeAlpha(at point: SIMD2<Float>, hole: SIMD4<Float>) -> Float {
     if hole.w <= 0.0 { return 1.0 }
     let d = length2(SIMD2(point.x - hole.x, point.y - hole.y))
     return clamp01((d - (hole.z + hole.w) * 0.5) / max(hole.w - hole.z, 1.0) + 0.5)
@@ -323,7 +312,7 @@ public enum UberSDF {
       let rawAngle: Float =
         q.y == 0.0
         ? (q.x == 0.0 ? 0.0 : (q.x < 0.0 ? -1.57079633 : 1.57079633))
-        : atan2f(q.x, -q.y)
+        : SerenaMath.atan2(q.x, -q.y)
       let turn = (rawAngle - i.uv.w) * invTau
       t = turn - turn.rounded(.down)
     } else {

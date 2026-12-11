@@ -225,10 +225,10 @@ struct Phase42PackagingAndManifestTests {
     )
     let result = try await AppPackager.package(options)
     #if arch(arm64)
-      #expect(AppPackager.windowsArchLabel == "arm64")
+      #expect(WindowsPackager.windowsArchLabel == "arm64")
       #expect(result.artifactPath == "/tmp/serena-win-arch-plan/WinApp-windows-arm64")
     #else
-      #expect(AppPackager.windowsArchLabel == "x86_64")
+      #expect(WindowsPackager.windowsArchLabel == "x86_64")
       #expect(result.artifactPath == "/tmp/serena-win-arch-plan/WinApp-windows-x86_64")
     #endif
   }

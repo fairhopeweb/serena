@@ -122,7 +122,7 @@ struct Phase37EffectsParityTests {
 
   @Test(
     "WebGPU validates effect WGSL and matches SerenaRef on all built-in effects",
-    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
   )
   func builtInEffectsWebGPUParity() throws {
     let gpuCheck = try SerenaGPUBackend(
@@ -147,7 +147,7 @@ struct Phase37EffectsParityTests {
 
   @Test(
     "Physical LiquidGlass: Snell refraction, pointer specular, smin smooth-union & WebGPU parity",
-    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
   )
   func liquidGlassPhysicalAndSmoothUnionWebGPUParity() throws {
     let stripes = makeBackdropStripes()
@@ -205,7 +205,7 @@ struct Phase37EffectsParityTests {
 
   @Test(
     "Custom ShaderEffect (.draw) and LayerEffect (.backdrop) hooks execute on WebGPU + SerenaRef",
-    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
   )
   func customShaderAndLayerEffectHooksWebGPU() throws {
     let registry = EffectRegistry()
@@ -269,7 +269,10 @@ struct Phase37EffectsParityTests {
     #expect(invPx.r > 200 && invPx.b > 200 && invPx.g < 40)
   }
 
-  @Test("Blocker 3: WebGPU adversarial effects never trap/NaN and match SerenaRef parity")
+  @Test(
+    "WebGPU adversarial effects never trap/NaN and match SerenaRef parity",
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
+  )
   func webGPUAdversarialEffectsParity() throws {
     let glassInfK = GPUEffectPayload(
       rect: SIMD4(8, 8, 48, 36), radii: SIMD4(repeating: -14),
@@ -317,7 +320,10 @@ struct Phase37EffectsParityTests {
     #expect(diff.maxChannelDelta <= 2, "WebGPU adversarial delta=\(diff.maxChannelDelta)")
   }
 
-  @Test("Blocker 4: Broken custom WGSL falls back cleanly to built-in pipeline and memoizes")
+  @Test(
+    "Broken custom WGSL falls back cleanly to built-in pipeline and memoizes",
+    .enabled(if: HardwareTestEnv.isWebGPUAvailableOrRequired)
+  )
   func webGPUBrokenCustomShaderFallbackAndMemoization() throws {
     let registry = EffectRegistry()
     let brokenID = registry.register(

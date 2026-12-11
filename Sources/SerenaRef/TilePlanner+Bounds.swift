@@ -1,16 +1,5 @@
+internal import SerenaCore
 import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
 
 extension TilePlanner {
   static func decodeKind(_ inst: GPUInstance) -> PrimitiveKind {
@@ -308,8 +297,8 @@ extension TilePlanner {
     pivot: SIMD2<Float>
   ) -> SIMD4<Float> {
     if angle == 0.0 { return SIMD4(minX - 1.0, minY - 1.0, maxX + 1.0, maxY + 1.0) }
-    let c = cosf(angle)
-    let s = sinf(angle)
+    let c = SerenaMath.cos(angle)
+    let s = SerenaMath.sin(angle)
     let xs = [minX, maxX, maxX, minX]
     let ys = [minY, minY, maxY, maxY]
     var loX = Float.greatestFiniteMagnitude

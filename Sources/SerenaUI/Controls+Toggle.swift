@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 public import SerenaMotion
 internal import SerenaRuntime
@@ -7,11 +7,11 @@ internal import SerenaRuntime
 /// Interactive binary control supporting `Binding<Bool>` and `@Environment(\.toggleStyle)`
 /// (`.automatic`/`.switch`, `.checkbox`, `.button`, and custom `ToggleStyle`).
 public struct Toggle<Label: View>: PrimitiveView, ViewLowerable {
-  public let isOn: Binding<Bool>
-  public let inferredLabel: String?
-  public let defaultMotion: MotionCurve
-  public let provenance: SourceProvenance
-  public let labelView: Label
+  internal let isOn: Binding<Bool>
+  internal let inferredLabel: String?
+  internal let defaultMotion: MotionCurve
+  internal let provenance: SourceProvenance
+  internal let labelView: Label
 
   public init(
     isOn: Binding<Bool>,

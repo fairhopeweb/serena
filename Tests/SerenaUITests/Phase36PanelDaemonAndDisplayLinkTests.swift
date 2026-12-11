@@ -300,7 +300,7 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
           maxDurationSeconds: 5.0,
           trayDriverFactory: { MockSystemTrayDriver() },
           shortcutDriverFactory: { MockGlobalShortcutDriver() },
-          displayLinkPacer: pacer
+          displayLinkPacerFactory: { _ in pacer }
         ),
         controller: controller,
         windowFactory: { config in

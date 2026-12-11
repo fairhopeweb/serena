@@ -143,7 +143,7 @@ public struct LinearGradient: PrimitiveView, ShapeStyle, Equatable, Hashable, Vi
   public let gradient: Gradient
   public let startPoint: UnitPoint
   public let endPoint: UnitPoint
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     gradient: Gradient,
@@ -246,7 +246,7 @@ public struct RadialGradient: PrimitiveView, ShapeStyle, Equatable, Hashable, Vi
   public let center: UnitPoint
   public let startRadius: Float
   public let endRadius: Float
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     gradient: Gradient,
@@ -358,7 +358,7 @@ public struct AngularGradient: PrimitiveView, ShapeStyle, Equatable, Hashable, V
   public let center: UnitPoint
   public let startAngle: Angle
   public let endAngle: Angle
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     gradient: Gradient,

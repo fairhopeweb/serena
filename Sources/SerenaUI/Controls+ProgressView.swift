@@ -15,7 +15,7 @@ public struct ProgressView<Label: View>: View {
     case indeterminate(explicitPhase: Float?)
   }
 
-  public let labelView: Label?
+  internal let labelView: Label?
   private let inferredLabel: String?
   private let mode: Mode
   @Environment(\.theme) private var theme

@@ -1,0 +1,200 @@
+internal import CWebGPU
+internal import SerenaRender
+
+/// Bind groups are built alongside their layouts. The frame retains each result until submission.
+extension WebGPUPipelineCache {
+  private func bufferBGEntry(binding: UInt32, slice: UniformSlice) -> WGPUBindGroupEntry {
+    unsafe WGPUBindGroupEntry(
+      nextInChain: nil,
+      binding: binding,
+      buffer: slice.buffer.opaque,
+      offset: slice.offset,
+      size: slice.size,
+      sampler: nil,
+      textureView: nil
+    )
+  }
+
+  private func textureBGEntry(binding: UInt32, view: TextureViewHandle) -> WGPUBindGroupEntry {
+    unsafe WGPUBindGroupEntry(
+      nextInChain: nil,
+      binding: binding,
+      buffer: nil,
+      offset: 0,
+      size: 0,
+      sampler: nil,
+      textureView: view.opaque
+    )
+  }
+
+  private func samplerBGEntry(binding: UInt32, sampler: SamplerHandle) -> WGPUBindGroupEntry {
+    unsafe WGPUBindGroupEntry(
+      nextInChain: nil,
+      binding: binding,
+      buffer: nil,
+      offset: 0,
+      size: 0,
+      sampler: sampler.opaque,
+      textureView: nil
+    )
+  }
+
+  private func createBindGroup(
+    label: String,
+    layout: BindGroupLayoutHandle,
+    entries: [WGPUBindGroupEntry]
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    let created: BindGroupHandle? = withExtendedLifetime(context.libraryBox) {
+      entries.withUnsafeBufferPointer { buf in
+        unsafe WGPUStringBridge.withStringView(label) { labelView in
+          var desc = unsafe WGPUBindGroupDescriptor(
+            nextInChain: nil,
+            label: labelView,
+            layout: layout.opaque,
+            entryCount: buf.count,
+            entries: buf.baseAddress
+          )
+          guard let raw = unsafe context.procs.deviceCreateBindGroup(context.device.opaque, &desc)
+          else {
+            return nil
+          }
+          return unsafe BindGroupHandle(raw)
+        }
+      }
+    }
+    guard let created else {
+      throw .deviceError("Failed to create BindGroup \(label)")
+    }
+    return OwnedBindGroup(context: context, bindGroup: created)
+  }
+
+  func makeUberBindGroup(
+    outlineView: TextureViewHandle?,
+    globalsSlice: UniformSlice,
+    glyphView: TextureViewHandle,
+    imageView: TextureViewHandle,
+    projectionSlice: UniformSlice
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    var entries = unsafe [
+      bufferBGEntry(binding: 0, slice: globalsSlice),
+      textureBGEntry(binding: 1, view: glyphView),
+      textureBGEntry(binding: 2, view: imageView),
+      bufferBGEntry(binding: 3, slice: projectionSlice),
+    ]
+    let layout: BindGroupLayoutHandle
+    if let outlineView {
+      layout = uberWindfoilBGL
+      unsafe entries.append(textureBGEntry(binding: 4, view: outlineView))
+    } else {
+      layout = uberClassicBGL
+    }
+    return try unsafe createBindGroup(label: "serena.bg.uber", layout: layout, entries: entries)
+  }
+
+  func makeBackdropBlurBindGroup(
+    srcView: TextureViewHandle,
+    fineView: TextureViewHandle,
+    levelSlice: UniformSlice
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.backdrop.blur",
+      layout: backdropBlurBGL,
+      entries: [
+        textureBGEntry(binding: 0, view: srcView),
+        textureBGEntry(binding: 1, view: fineView),
+        samplerBGEntry(binding: 2, sampler: linearSampler),
+        bufferBGEntry(binding: 3, slice: levelSlice),
+      ]
+    )
+  }
+
+  func makeBackdropCompositeBindGroup(
+    blurredView: TextureViewHandle,
+    levelSlice: UniformSlice
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.backdrop.composite",
+      layout: backdropCompositeGroup1BGL,
+      entries: [
+        textureBGEntry(binding: 0, view: blurredView),
+        samplerBGEntry(binding: 1, sampler: linearSampler),
+        bufferBGEntry(binding: 2, slice: levelSlice),
+      ]
+    )
+  }
+
+  func makeLayerBlurBindGroup(
+    sourceView: TextureViewHandle,
+    uniformSlice: UniformSlice
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.layer.blur",
+      layout: layerBlurBGL,
+      entries: [
+        textureBGEntry(binding: 0, view: sourceView),
+        samplerBGEntry(binding: 1, sampler: linearSampler),
+        bufferBGEntry(binding: 2, slice: uniformSlice),
+      ]
+    )
+  }
+
+  func makePresentBlitBindGroup(
+    sourceView: TextureViewHandle,
+    modeSlice: UniformSlice
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.present.blit",
+      layout: presentBlitBGL,
+      entries: [
+        textureBGEntry(binding: 0, view: sourceView),
+        bufferBGEntry(binding: 1, slice: modeSlice),
+      ]
+    )
+  }
+
+  func makeClearColorBindGroup(clearSlice: UniformSlice) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.clear.color",
+      layout: clearColorBGL,
+      entries: [bufferBGEntry(binding: 0, slice: clearSlice)]
+    )
+  }
+
+  func makeEffectBindGroup(
+    passSlice: UniformSlice,
+    payloadSlice: UniformSlice,
+    backdropView: TextureViewHandle,
+    blurredView: TextureViewHandle
+  ) throws(SerenaGPUError) -> OwnedBindGroup {
+    try unsafe createBindGroup(
+      label: "serena.bg.effect",
+      layout: effectBGL,
+      entries: [
+        bufferBGEntry(binding: 0, slice: passSlice),
+        bufferBGEntry(binding: 1, slice: payloadSlice),
+        textureBGEntry(binding: 2, view: backdropView),
+        textureBGEntry(binding: 3, view: blurredView),
+        samplerBGEntry(binding: 4, sampler: linearSampler),
+      ]
+    )
+  }
+}
+
+extension WebGPUPipelineCache {
+  static func createEffectBGL(
+    context: WebGPUContext
+  ) throws(SerenaGPUError) -> BindGroupLayoutHandle {
+    let vsFs = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment
+    return try unsafe createBGL(
+      context: context,
+      label: "serena.bgl.effect",
+      entries: [
+        uniformEntry(binding: 0, visibility: vsFs),
+        uniformEntry(binding: 1, visibility: vsFs),
+        texture2DEntry(binding: 2, sampleType: WGPUTextureSampleType_Float),
+        texture2DEntry(binding: 3, sampleType: WGPUTextureSampleType_Float),
+        samplerEntry(binding: 4),
+      ]
+    )
+  }
+}

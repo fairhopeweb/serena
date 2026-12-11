@@ -38,13 +38,21 @@ internal final class DesktopWindowAppState {
   internal let appHost: SerenaAppHost<AnyView>
   internal nonisolated let renderPipeline: RenderPipeline
   private var lastObservedCommitID: UInt64 = 0
+  private var inheritedRefreshHz: Double?
   private nonisolated let virtualScrollThresholds = Mutex<[NodeID: Double]>([:])
   private nonisolated let activeKeyframesFlag = Mutex<Bool>(false)
 
-  internal init(appHost: SerenaAppHost<AnyView>) {
+  internal init(appHost: SerenaAppHost<AnyView>, inheritedRefreshHz: Double?) {
+    self.inheritedRefreshHz = inheritedRefreshHz
     self.appHost = appHost
     self.renderPipeline = appHost.pipeline
     self.activeKeyframesFlag.withLock { $0 = appHost.hasActiveKeyframeAnimators }
+  }
+
+  internal func syncRefreshRate(_ hz: Double) {
+    guard let inheritedRefreshHz, hz != inheritedRefreshHz else { return }
+    appHost.applySceneEnvironment { $0.displayRefreshHz = hz }
+    self.inheritedRefreshHz = hz
   }
 
   internal nonisolated func virtualScrollThresholdSnapshot() -> [NodeID: Double] {
@@ -263,15 +271,6 @@ internal final class DesktopWindowContext: Sendable {
   }
 }
 
-/// Thread-0-owned mutable state paired with each active `DesktopWindowContext`.
-internal struct DesktopWindowSlot {
-  let context: DesktopWindowContext
-  var shellSync = DesktopShellSyncState()
-  var lastAppliedRevision: UInt64 = 0
-  var lastForwardedWindowRedraw: Bool = false
-  var workersTask: Task<Void, Never>?
-}
-
 // MARK: - Per-Window Startup & Bootstrap
 
 extension DesktopWindowLoop {
@@ -309,8 +308,10 @@ extension DesktopWindowLoop {
     previewEnv.globalShortcuts = globalShortcuts
     previewEnv.displayRefreshHz = displayRefreshHz
     shellServices?.apply(to: &previewEnv)
-    descriptor.applyEnvironment(&previewEnv)
-    hooks.applyEnvironment?(&previewEnv)
+    let overridesRefresh = previewEnv.applyingDisplayRefreshOverrides { env in
+      descriptor.applyEnvironment(&env)
+      hooks.applyEnvironment?(&env)
+    }
     let rootView = makeRootOverride?() ?? descriptor.makeRoot()
     let appHost = await SerenaAppHost.start(
       root: rootView,
@@ -341,7 +342,9 @@ extension DesktopWindowLoop {
     appHost.clipboard = clipboard
     appHost.setOnWakeNeeded { appChannel.signalDirty() }
     await appHost.pipeline.setLiveWakeHandler { renderChannel.signalLiveValueChanged() }
-    let appState = DesktopWindowAppState(appHost: appHost)
+    let appState = DesktopWindowAppState(
+      appHost: appHost, inheritedRefreshHz: overridesRefresh ? nil : displayRefreshHz
+    )
     let isHardware = await appState.isUsingHardwareGPU()
     return (appState, isHardware)
   }
@@ -391,8 +394,7 @@ extension DesktopWindowLoop {
       if outcome.surfaceResized && context.usedHardwareSurface {
         let geom = context.shellControls.geometrySnapshot()
         if !geom.hasSurfacePaused {
-          await Self.resizeSurfaceOnRenderActor(
-            pipeline: context.appState.renderPipeline,
+          await context.resizeSurface(
             width: geom.pixelWidth,
             height: geom.pixelHeight
           )
@@ -406,7 +408,7 @@ extension DesktopWindowLoop {
         context.shellControls.markCloseRequested(suppressWake: true)
       }
     }
-    if !closedDuringBootstrap && !Self.shouldStopWindow(context) {
+    if !closedDuringBootstrap && !context.shouldStop {
       try await Self.presentBootstrapFrame(context: context)
     }
   }
@@ -415,7 +417,7 @@ extension DesktopWindowLoop {
     let ws = context.host.windowState
     _ = context.shellControls.updateWindowGeometry(ws)
     var committedTree: SemanticTree?
-    if !Self.isSurfacePaused(ws) {
+    if !ws.isSurfacePaused {
       let timestamp = context.elapsedSeconds()
       let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
       committedTree = await context.appState.commitScene(
@@ -441,15 +443,14 @@ extension DesktopWindowLoop {
         context.controller.requestStop()
       } else if record.shouldRetryReconfigure && context.usedHardwareSurface {
         let currentWS = context.host.windowState
-        if !Self.isSurfacePaused(currentWS) {
-          await Self.resizeSurfaceOnRenderActor(
-            pipeline: context.appState.renderPipeline,
+        if !currentWS.isSurfacePaused {
+          await context.resizeSurface(
             width: currentWS.pixelWidth,
             height: currentWS.pixelHeight
           )
         }
       }
-      if !Self.shouldStopWindow(context), let bridge = context.a11yBridge {
+      if !context.shouldStop, let bridge = context.a11yBridge {
         let actions = bridge.drainPendingActions()
         if !actions.isEmpty {
           let dispatched = await context.appState.dispatchAccessibilityActions(actions)

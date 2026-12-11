@@ -1,22 +1,22 @@
 import SerenaCore
-public import SerenaRender
+package import SerenaRender
 
 /// Decoded or rasterized color glyph bitmap ready for inline staging into `ImageAtlas`.
-public struct ColorGlyphBitmap: Sendable, Equatable {
+package struct ColorGlyphBitmap: Sendable, Equatable {
   /// Straight sRGB RGBA8 pixel buffer.
-  public var framebuffer: RGBA8Framebuffer
+  package var framebuffer: RGBA8Framebuffer
   /// Horizontal offset from `(penX, baselineY)` to the left edge of the quad in device pixels.
-  public var bearingX: Float
+  package var bearingX: Float
   /// Vertical offset ABOVE `baselineY` to the top edge of the quad in device pixels.
-  public var bearingY: Float
+  package var bearingY: Float
   /// Display width of the quad in device pixels.
-  public var displayWidth: Float
+  package var displayWidth: Float
   /// Display height of the quad in device pixels.
-  public var displayHeight: Float
+  package var displayHeight: Float
   /// Deterministic content key hashed from `(faceID, glyphID, strikeOrSize, palette)`.
-  public var cacheKey: UInt64
+  package var cacheKey: UInt64
 
-  public init(
+  package init(
     framebuffer: RGBA8Framebuffer,
     bearingX: Float,
     bearingY: Float,

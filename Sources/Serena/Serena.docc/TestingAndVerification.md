@@ -4,12 +4,18 @@ Write fast, deterministic `Swift Testing` suites that render Serena views offscr
 
 ## Mounting views with HeadlessSession and Swift Testing
 
-Serena uses `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Mount any ``View`` in an `@AppActor` test with ``/SerenaTesting/HeadlessSession`` to render settled PNGs, drive semantic actions, inspect layout explanations, and assert accessibility trees:
+Add the `Serena` and `SerenaTesting` products to your Swift Testing target. Add `SerenaRender`
+for `PixelDiff` and `PNGCodec`. The following test also depends on the `HelloSerena`
+executable target and uses `CounterView` from <doc:GettingStarted>. Mount the view
+on `@AppActor` with ``/SerenaTesting/HeadlessSession``, then compare the pixels and semantic tree
+before and after pressing the button:
 
 ```swift
 import Serena
+import SerenaRender
 import SerenaTesting
 import Testing
+@testable import HelloSerena
 
 @Suite("Counter Visual & Semantic Verification")
 struct CounterVerificationTests {
@@ -42,7 +48,7 @@ struct CounterVerificationTests {
 }
 ```
 
-Run tests locally with `swift test`, or require a real Metal or Lavapipe Vulkan adapter with `SERENA_REQUIRE_GPU=1 swift test`.
+Run tests locally with `swift test`. In the Serena checkout, `SERENA_REQUIRE_GPU=1 swift test` requires a GPU adapter for GPU suites.
 
 ## Deterministic input replay with ScriptReplay
 
@@ -59,24 +65,31 @@ Use ``/SerenaTesting/ScriptReplay`` to execute repeatable multi-step user journe
 
 Supported script actions include `click`, `move`, `press`, `focus`, `type`, `key`, `scroll`, `resize`, `theme`, and `settle`.
 
-## Animation contact sheets with ContactStripComposer
+## Animation contact sheets with HeadlessSession
 
-When debugging transitions, springs, or hover micro-interactions, tile sequential ``RGBA8Framebuffer`` frames into a single grid image using ``ContactStripComposer`` (or CLI `--strip out.png --frames 12 --cols 4`):
+After triggering an animation in a `HeadlessSession`, call `captureStrip` before `settle()`.
+This example captures 12 frames at the default 30 frames per second and returns the PNG bytes
+for a contact sheet with four columns:
 
 ```swift
-let strip = try ContactStripComposer.compose(frames, columns: 4)
-let pngBytes = try PNGCodec.encode(strip)
+let pngBytes = try await session.captureStrip(frames: 12, columns: 4)
 ```
 
-In live agent sessions, invoke the `serena_capture_strip` MCP tool to inspect the contact sheet directly as an image.
+To save a contact sheet with these settings, pass `--strip out.png --frames 12 --cols 4 --fps 30`
+to a `ToolingApp` executable. In a live session, use the
+`serena_capture_strip` MCP tool to inspect the contact sheet as an image.
 
 ## Pixel regression testing with PixelDiff
 
-- **``PixelDiff``**: Compares two ``RGBA8Framebuffer`` snapshots (or decoded PNGs) and reports `maxChannelDelta`, `mismatchedPixels`, `rmse`, and optional visual diff buffers. Use it to gate golden snapshots (typically `maxChannelDelta <= 1` on `SerenaMetal` and `<= 2` on Vulkan/Lavapipe) or prove an interaction produced a real visual change.
+Compare two `RGBA8Framebuffer` snapshots of the same width and height with
+`PixelDiff.compare(_:_:channelTolerance:)`. The result reports `maxChannelDelta`,
+`mismatchedPixels`, `meanAbsError`, and `psnr`. A pixel counts as a mismatch if any channel's
+absolute difference exceeds the tolerance. The default tolerance is `0`. Choose a tolerance
+for your backend and workload when comparing against a stored baseline.
 
 ## Automated accessibility auditing with serena_a11y_audit
 
-Every UI change should pass `serena_a11y_audit` (JSON-RPC `a11y.audit`), which scans the live ``SemanticTree`` and flags:
+Every UI change should pass `serena_a11y_audit` (JSON-RPC `a11y.audit`), which scans the live `SemanticTree` and flags:
 
 - Interactive controls (`Button`, `Toggle`, `TextField`, `Slider`, `Picker`) missing readable accessibility labels.
 - Duplicate `.id(...)` keys that break deterministic automation and focus addressing.

@@ -1,29 +1,24 @@
-public import SerenaCore
-public import SerenaImage
-public import SerenaRender
+package import SerenaCore
+package import SerenaImage
+package import SerenaRender
 private import Synchronization
 
 /// Cached HiDPI rasterized vector symbol paired with its content-addressed `ImageKey`.
-public struct CachedSymbolRaster: Sendable {
-  public let key: ImageKey
-  public let framebuffer: RGBA8Framebuffer
-
-  public init(key: ImageKey, framebuffer: RGBA8Framebuffer) {
-    self.key = key
-    self.framebuffer = framebuffer
-  }
+package struct CachedSymbolRaster: Sendable {
+  package let key: ImageKey
+  package let framebuffer: RGBA8Framebuffer
 }
 
 /// Bounded `Mutex`-guarded LRU cache of HiDPI rasterized `SymbolIcon` bitmaps.
-public final class SymbolRasterCache: Sendable {
-  public static let shared = SymbolRasterCache()
+package final class SymbolRasterCache: Sendable {
+  internal static let shared = SymbolRasterCache()
 
-  public struct Stats: Sendable, Equatable {
-    public let entryCount: Int
-    public let currentBytes: Int
-    public let hits: UInt64
-    public let misses: UInt64
-    public let evictions: UInt64
+  package struct Stats: Sendable, Equatable {
+    package let entryCount: Int
+    package let currentBytes: Int
+    package let hits: UInt64
+    package let misses: UInt64
+    package let evictions: UInt64
   }
 
   internal struct CacheKey: Hashable, Sendable {
@@ -62,16 +57,16 @@ public final class SymbolRasterCache: Sendable {
     var evictions: UInt64 = 0
   }
 
-  public let maxEntries: Int
-  public let maxBytes: Int
+  private let maxEntries: Int
+  private let maxBytes: Int
   private let state = Mutex(State())
 
-  public init(maxEntries: Int = 512, maxBytes: Int = 16 * 1_024 * 1_024) {
+  package init(maxEntries: Int = 512, maxBytes: Int = 16 * 1_024 * 1_024) {
     self.maxEntries = max(maxEntries, 1)
     self.maxBytes = max(maxBytes, 1)
   }
 
-  public var stats: Stats {
+  package var stats: Stats {
     state.withLock { s in
       Stats(
         entryCount: s.entryCount,
@@ -89,7 +84,7 @@ public final class SymbolRasterCache: Sendable {
     }
   }
 
-  public func clear() {
+  package func clear() {
     state.withLock { s in
       s.slots.removeAll(keepingCapacity: false)
       s.freeSlots.removeAll(keepingCapacity: false)
@@ -103,7 +98,7 @@ public final class SymbolRasterCache: Sendable {
 
   /// Resolves or rasterizes `icon` at exact physical `(width, height)` pixels with optical stroke
   /// scaling and layered color substitution, caching the resulting `RGBA8Framebuffer` in LRU order.
-  public func rasterize(
+  package func rasterize(
     icon: SymbolIcon,
     pixelSize: (width: Int, height: Int),
     strokeWidth: Float,

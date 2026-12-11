@@ -6,6 +6,10 @@ import Testing
 
 @testable import SerenaDesktop
 
+#if os(macOS)
+  import SerenaMacShell
+#endif
+
 @Suite("Desktop Live OS-Shell Drivers & Production Factory Defaults")
 struct DesktopOSDriversTests {
   @Test("Production default factories never return Mock or InMemory test drivers")

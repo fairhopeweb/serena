@@ -131,68 +131,30 @@ extension MetalRenderer {
     regionTex: MetalOwnedTexture,
     sigma: Float
   ) throws(SerenaGPUError) -> MetalOwnedTexture {
-    let sigmas = LinearFramebuffer.dualFilterSigmas
-    let topMax = sigmas.count - 1
-    let clamped = min(max(sigma, sigmas[0]), sigmas[topMax])
-    var targetLevel = topMax
-    for level in 1...topMax where clamped <= sigmas[level] {
-      targetLevel = level
-      break
-    }
-    let sigmaLo = sigmas[targetLevel - 1]
-    let sigmaHi = sigmas[targetLevel]
-    let denom = max(sigmaHi * sigmaHi - sigmaLo * sigmaLo, 1e-6)
-    let share = min(max((clamped * clamped - sigmaLo * sigmaLo) / denom, 0.0), 1.0)
-
     let downPipe = try context.pipelines.backdropDown()
     let upPipe = try context.pipelines.backdropUp()
-    var downChain: [MetalOwnedTexture] = []
-    downChain.reserveCapacity(targetLevel + 1)
-
-    for level in 0...targetLevel {
-      let src = level == 0 ? regionTex : downChain[level - 1]
-      let dstW = max(src.width / 2, 1)
-      let dstH = max(src.height / 2, 1)
-      let dst = try resources.makeScratchLinearTarget(width: dstW, height: dstH)
-      let levelU = MetalBackdropLevelUniform(
-        w: .zero, region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: .zero)
-      let enc = try cmd.beginRenderPass(target: dst, loadClear: true, clearColor: .zero)
-      enc.setPipeline(downPipe)
-      enc.setViewport(width: dstW, height: dstH)
-      enc.setScissor(x: 0, y: 0, width: dstW, height: dstH, targetWidth: dstW, targetHeight: dstH)
-      enc.setFragmentTexture(src, index: 0)
-      enc.setFragmentSampler(context.linearSampler, index: 0)
-      enc.setFragmentBytes(levelU, index: 0)
-      enc.draw(primitive: .triangle, vertexCount: 3)
-      enc.end()
-      activeDrawCallCount &+= 1
-      downChain.append(dst)
-    }
-
-    var coarse = downChain[targetLevel]
-    for level in stride(from: targetLevel - 1, through: 0, by: -1) {
-      let fine = downChain[level]
-      let weight: Float = (level + 1 == targetLevel) ? share : 1.0
-      let dst = try resources.makeScratchLinearTarget(width: fine.width, height: fine.height)
+    return try GPUFramePasses.dualFilter(source: regionTex, sigma: sigma) {
+      src, fine, _, weight throws(SerenaGPUError) in
+      let width = fine?.width ?? max(src.width / 2, 1)
+      let height = fine?.height ?? max(src.height / 2, 1)
+      let dst = try resources.makeScratchLinearTarget(width: width, height: height)
       let levelU = MetalBackdropLevelUniform(
         w: SIMD4(weight, 0, 0, 0), region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: .zero)
       let enc = try cmd.beginRenderPass(target: dst, loadClear: true, clearColor: .zero)
-      enc.setPipeline(upPipe)
-      enc.setViewport(width: fine.width, height: fine.height)
+      enc.setPipeline(fine == nil ? downPipe : upPipe)
+      enc.setViewport(width: width, height: height)
       enc.setScissor(
-        x: 0, y: 0, width: fine.width, height: fine.height,
-        targetWidth: fine.width, targetHeight: fine.height
+        x: 0, y: 0, width: width, height: height, targetWidth: width, targetHeight: height
       )
-      enc.setFragmentTexture(coarse, index: 0)
-      enc.setFragmentTexture(fine, index: 1)
+      enc.setFragmentTexture(src, index: 0)
+      if let fine { enc.setFragmentTexture(fine, index: 1) }
       enc.setFragmentSampler(context.linearSampler, index: 0)
       enc.setFragmentBytes(levelU, index: 0)
       enc.draw(primitive: .triangle, vertexCount: 3)
       enc.end()
       activeDrawCallCount &+= 1
-      coarse = dst
+      return dst
     }
-    return coarse
   }
 
   private func drawBackdropCompositePass(

@@ -28,7 +28,7 @@ public enum TokenPatchError: Error, Sendable, Equatable, CustomStringConvertible
 /// Live theme/token override bundle parsed from JSON via `SerenaInspector.InspectorThemePatcher`.
 public struct TokenPatch: Sendable, Equatable {
   /// Maximum safe logical-point metric accepted for radius and spacing token overrides.
-  public static let maxMetricValue: Float = InspectorThemePatcher.maxMetricValue
+  package static let maxMetricValue: Float = InspectorThemePatcher.maxMetricValue
 
   public var colorScheme: ColorScheme?
   public var colors: [String: Color]
@@ -47,12 +47,12 @@ public struct TokenPatch: Sendable, Equatable {
     self.spacing = spacing
   }
 
-  public var background: Color? { colors["background"] }
-  public var surface: Color? { colors["surface"] }
-  public var text: Color? { colors["text"] }
-  public var accent: Color? { colors["accent"] }
-  public var radiusMedium: Float? { radii["md"] }
-  public var paddingMedium: Float? { spacing["md"] }
+  package var background: Color? { colors["background"] }
+  package var surface: Color? { colors["surface"] }
+  package var text: Color? { colors["text"] }
+  package var accent: Color? { colors["accent"] }
+  package var radiusMedium: Float? { radii["md"] }
+  package var paddingMedium: Float? { spacing["md"] }
 
   /// Parses flat or grouped (`palette`, `radii`, `spacing`) JSON token overrides deterministically.
   public static func parse(_ json: String) throws(TokenPatchError) -> TokenPatch {
@@ -109,20 +109,20 @@ public final class TokenPatchLoader: Sendable {
     self.path = path
   }
 
-  public var lastModificationTime: Double? {
+  package var lastModificationTime: Double? {
     state.withLock { $0.lastStat?.modificationTime }
   }
 
-  public var latestPatch: TokenPatch? {
+  package var latestPatch: TokenPatch? {
     state.withLock { $0.latestPatch }
   }
 
-  public var reloadCount: Int {
+  package var reloadCount: Int {
     state.withLock { $0.reloadCount }
   }
 
-  /// Returns `true` if the token file has not been loaded yet or its mtime/size changed on disk.
-  public func hasChanged() -> Bool {
+  /// Returns `true` for a first load, a replacement, or a change to the file's mtime or size.
+  package func hasChanged() -> Bool {
     guard let current = POSIXFileIO.fileStat(at: path) else {
       return false
     }
@@ -132,14 +132,21 @@ public final class TokenPatchLoader: Sendable {
   /// Reads, parses, and caches the token patch from `path`.
   @discardableResult
   public func load() throws(TokenPatchError) -> TokenPatch {
+    try load(read: POSIXFileIO.readUTF8(at:))
+  }
+
+  internal func load(
+    read: (String) throws(FileIOError) -> String
+  ) throws(TokenPatchError) -> TokenPatch {
+    // A replacement during the read must remain visible to the next reload.
+    let fileStat = POSIXFileIO.fileStat(at: path)
     let text: String
     do {
-      text = try POSIXFileIO.readUTF8(at: path)
+      text = try read(path)
     } catch {
       throw .io(error)
     }
     let patch = try TokenPatch.parse(text)
-    let fileStat = POSIXFileIO.fileStat(at: path)
     state.withLock { current in
       current.lastStat = fileStat
       current.latestPatch = patch
@@ -159,7 +166,7 @@ public final class TokenPatchLoader: Sendable {
   /// Reloads changed token overrides and applies them onto `host` on `@AppActor`.
   @UIActor
   @discardableResult
-  public func applyIfChanged<Root: View>(
+  package func applyIfChanged<Root: View>(
     to host: SerenaAppHost<Root>,
     baseTheme: Theme? = nil
   ) throws(TokenPatchError) -> Bool {

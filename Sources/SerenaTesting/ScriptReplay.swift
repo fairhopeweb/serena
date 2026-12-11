@@ -142,7 +142,7 @@ private enum ScriptJSON: Decodable, Sendable {
 /// `FoundationEssentials.JSONDecoder`.
 public enum ScriptReplay {
   /// Maximum event timestamp accepted in a synthetic input script (24 hours in seconds).
-  public static let maxTimestampSeconds: Double = 86_400.0
+  package static let maxTimestampSeconds: Double = 86_400.0
 
   /// Parses a JSON array (or `{"events": [...]}` object) into stably time-sorted `[ScriptEvent]`.
   public static func parse(_ json: String) throws(ScriptReplayError) -> [ScriptEvent] {

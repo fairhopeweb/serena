@@ -124,9 +124,9 @@ internal struct MatchedGeometrySpec: Sendable, Equatable {
 
 /// View modifier synchronizing geometry (and shared `MotionNodeID` for hero swaps) across views
 /// sharing `(id, namespace)`.
-public struct MatchedGeometryView<Content: View>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  internal let spec: MatchedGeometrySpec
+internal struct MatchedGeometryView<Content: View>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let spec: MatchedGeometrySpec
 
   @AppActor
   internal func lower(
@@ -196,7 +196,7 @@ extension View {
     anchor: UnitPoint = .center,
     isSource: Bool = true,
     travel: MatchedGeometryTravelMode = .local
-  ) -> MatchedGeometryView<Self> {
+  ) -> some View {
     let key = MatchedGeometryKey(namespace: namespace, id: AnySendableHashable(id))
     let spec = MatchedGeometrySpec(
       key: key,

@@ -3,7 +3,7 @@
 /// All offsets are UTF-8 byte offsets into `String.utf8`. Every boundary operation is guaranteed
 /// never to split a multi-byte UTF-8 Unicode scalar, grapheme cluster (ZWJ emoji, combining marks),
 /// or CRLF line ending.
-public enum UTF8Boundary {
+package enum UTF8Boundary {
   private enum CharCategory: Equatable {
     case newline
     case whitespace
@@ -12,7 +12,7 @@ public enum UTF8Boundary {
   }
 
   /// Clamps `offset` to `0...text.utf8.count` and snaps to a valid UTF-8 Unicode scalar boundary.
-  public static func snapToScalar(
+  package static func snapToScalar(
     in text: String,
     offset: Int,
     roundUp: Bool = false
@@ -45,7 +45,7 @@ public enum UTF8Boundary {
   }
 
   /// Clamps `offset` to `0...text.utf8.count` and snaps to a valid extended grapheme boundary.
-  public static func snapToGrapheme(
+  package static func snapToGrapheme(
     in text: String,
     offset: Int,
     roundUp: Bool = false
@@ -74,7 +74,7 @@ public enum UTF8Boundary {
 
   /// Returns the UTF-8 byte offset of the grapheme cluster immediately preceding `offset`.
   /// When `offset` lands strictly mid-grapheme, returns the start of that grapheme cluster.
-  public static func previousGrapheme(before offset: Int, in text: String) -> Int {
+  package static func previousGrapheme(before offset: Int, in text: String) -> Int {
     let total = text.utf8.count
     let clamped = min(max(offset, 0), total)
     guard clamped > 0 else { return 0 }
@@ -90,7 +90,7 @@ public enum UTF8Boundary {
   }
 
   /// Returns the UTF-8 byte offset immediately after the grapheme cluster at `offset`.
-  public static func nextGrapheme(after offset: Int, in text: String) -> Int {
+  package static func nextGrapheme(after offset: Int, in text: String) -> Int {
     let total = text.utf8.count
     let snapped = snapToGrapheme(in: text, offset: offset, roundUp: false)
     guard snapped < total else { return total }
@@ -101,7 +101,7 @@ public enum UTF8Boundary {
   }
 
   /// Returns the UTF-8 byte offset of the start of the line containing `offset`.
-  public static func lineStart(for offset: Int, in text: String) -> Int {
+  package static func lineStart(for offset: Int, in text: String) -> Int {
     let utf8 = text.utf8
     var cur = snapToGrapheme(in: text, offset: offset, roundUp: false)
     while cur > 0 {
@@ -116,7 +116,7 @@ public enum UTF8Boundary {
   }
 
   /// Returns the UTF-8 byte offset of the end of the line containing `offset` (before line break).
-  public static func lineEnd(for offset: Int, in text: String) -> Int {
+  package static func lineEnd(for offset: Int, in text: String) -> Int {
     let utf8 = text.utf8
     let total = utf8.count
     var cur = snapToGrapheme(in: text, offset: offset, roundUp: false)
@@ -131,7 +131,7 @@ public enum UTF8Boundary {
   }
 
   /// Moves left by one word (skipping horizontal spaces, stopping at word/punctuation/line runs).
-  public static func previousWord(before offset: Int, in text: String) -> Int {
+  package static func previousWord(before offset: Int, in text: String) -> Int {
     let utf8 = text.utf8
     var cur = snapToGrapheme(in: text, offset: offset, roundUp: false)
     guard cur > 0 else { return 0 }
@@ -167,7 +167,7 @@ public enum UTF8Boundary {
   }
 
   /// Moves right by one word (skipping horizontal spaces, advancing across word/punctuation runs).
-  public static func nextWord(after offset: Int, in text: String) -> Int {
+  package static func nextWord(after offset: Int, in text: String) -> Int {
     let utf8 = text.utf8
     let total = utf8.count
     var cur = snapToGrapheme(in: text, offset: offset, roundUp: false)
@@ -201,7 +201,7 @@ public enum UTF8Boundary {
   }
 
   /// Extracts a UTF-8 byte range safely (clamping endpoints to scalar boundaries).
-  public static func slice(_ text: String, range: Range<Int>) -> String {
+  package static func slice(_ text: String, range: Range<Int>) -> String {
     let lo = snapToScalar(in: text, offset: range.lowerBound, roundUp: false)
     let hi = snapToScalar(in: text, offset: max(range.upperBound, lo), roundUp: false)
     guard lo < hi else { return "" }
@@ -212,7 +212,7 @@ public enum UTF8Boundary {
   }
 
   /// Replaces a UTF-8 byte range in `text`, clamping endpoints to scalar boundaries.
-  public static func replace(
+  package static func replace(
     in text: inout String,
     range: Range<Int>,
     with replacement: String
@@ -226,12 +226,12 @@ public enum UTF8Boundary {
   }
 
   /// Counts line breaks in `text`, treating `\r\n`, `\n`, and lone `\r` each as a single break.
-  public static func lineBreakCount(in text: String) -> Int {
+  package static func lineBreakCount(in text: String) -> Int {
     lineBreakCount(in: text.utf8)
   }
 
   /// Returns the 0-based paragraph index containing UTF-8 byte `offset`.
-  public static func paragraphIndex(of offset: Int, in text: String) -> Int {
+  package static func paragraphIndex(of offset: Int, in text: String) -> Int {
     let clamped = snapToGrapheme(in: text, offset: offset, roundUp: false)
     guard clamped > 0 else { return 0 }
     let utf8 = text.utf8

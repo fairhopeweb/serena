@@ -1,5 +1,5 @@
-public import SerenaCore
-public import SerenaLayout
+package import SerenaCore
+package import SerenaLayout
 
 /// Semantic OS mouse cursor appearance requested by the host shell.
 public enum CursorStyle: String, Sendable, Equatable, Hashable, CaseIterable {
@@ -22,12 +22,12 @@ public enum CursorStyle: String, Sendable, Equatable, Hashable, CaseIterable {
 
 /// Thread-safe handle used by background actors (`@AppActor`, `@RenderActor`, inspector UDS)
 /// to wake OS Thread 0 from `LiveWindowHost.waitEvents(timeoutMilliseconds:)`.
-public protocol WindowWakeHandle: Sendable {
+package protocol WindowWakeHandle: Sendable {
   func wake()
 }
 
 /// Structured error diagnostics emitted by the live SDL3 window host backend.
-public enum SDL3HostError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum SDL3HostError: Error, Sendable, Equatable, CustomStringConvertible {
   case libraryUnavailable(searchedPaths: [String])
   case missingSymbol(String)
   case initializationFailed(String)
@@ -37,7 +37,7 @@ public enum SDL3HostError: Error, Sendable, Equatable, CustomStringConvertible {
   case alreadyClosed
   case invalidSize(width: Int32, height: Int32)
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .libraryUnavailable(let paths):
       return "SDL3 shared library unavailable (searched: \(paths.joined(separator: ", ")))"
@@ -61,7 +61,7 @@ public enum SDL3HostError: Error, Sendable, Equatable, CustomStringConvertible {
 
 /// Interactive desktop window host extending `PlatformHost` with blocking event wait,
 /// thread-safe wakeup, native WebGPU surface extraction, system cursors, and IME control.
-public protocol LiveWindowHost: PlatformHost {
+package protocol LiveWindowHost: PlatformHost {
   var videoDriverName: String { get }
   var wakeHandle: any WindowWakeHandle { get }
 
@@ -100,26 +100,26 @@ public protocol LiveWindowHost: PlatformHost {
 }
 
 extension LiveWindowHost {
-  public func setMinSize(width _: Float, height _: Float) {}
-  public func setMaxSize(width _: Float, height _: Float) {}
-  public func setTitlebarStyle(_: TitlebarStyle) {}
-  public func setDragRegions(_: [LayoutRect]) {}
-  public func raise() {}
-  public func setLiveResizeHandler(
+  package func setMinSize(width _: Float, height _: Float) {}
+  package func setMaxSize(width _: Float, height _: Float) {}
+  package func setTitlebarStyle(_: TitlebarStyle) {}
+  package func setDragRegions(_: [LayoutRect]) {}
+  package func raise() {}
+  package func setLiveResizeHandler(
     _: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   ) {}
-  public func setFrame(_: LayoutRect) {}
-  public func setVisible(_: Bool) {}
-  public func setInputRegions(_: [LayoutRect]) {}
-  public func setOverlaySpec(_: OverlaySpec) {}
-  public func setBehindWindowMaterial(_: BehindWindowMaterial, cornerRadius _: Float) {}
-  public func windowFrame() -> LayoutRect {
+  package func setFrame(_: LayoutRect) {}
+  package func setVisible(_: Bool) {}
+  package func setInputRegions(_: [LayoutRect]) {}
+  package func setOverlaySpec(_: OverlaySpec) {}
+  package func setBehindWindowMaterial(_: BehindWindowMaterial, cornerRadius _: Float) {}
+  package func windowFrame() -> LayoutRect {
     windowState.frame
   }
-  public func setFrameAutosaveName(_: String) {}
-  public func toggleFullScreen() {}
-  public var isFullScreen: Bool { false }
-  public var nativeWindowHandle: NativeSurfaceHandle? { nil }
+  package func setFrameAutosaveName(_: String) {}
+  package func toggleFullScreen() {}
+  package var isFullScreen: Bool { false }
+  package var nativeWindowHandle: NativeSurfaceHandle? { nil }
 }
 
 /// Multi-window Thread-0 capability allowing peer windows to drain already-routed inbox and

@@ -23,7 +23,7 @@ public enum AnimatedIconFrameState: Sendable, Equatable {
 
 /// SMIL interpolation mode (`calcMode` attribute).
 @frozen
-public enum SMILCalcMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SMILCalcMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case linear = 0
   case discrete = 1
   case spline = 2
@@ -32,14 +32,14 @@ public enum SMILCalcMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable 
 
 /// SMIL end-of-active-duration fill behavior (`fill` attribute).
 @frozen
-public enum SMILFillMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SMILFillMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case remove = 0
   case freeze = 1
 }
 
 /// Supported `<animateTransform type="...">` transform kinds.
 @frozen
-public enum SMILTransformKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SMILTransformKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case translate = 0
   case scale = 1
   case rotate = 2
@@ -59,56 +59,56 @@ public enum SMILTransformKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
 /// Supported `<animate attributeName="...">` attributes.
 @frozen
-public enum SMILAttributeKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SMILAttributeKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case opacity = 0
   case strokeDashoffset = 1
   case strokeDasharray = 2
 }
 
 /// Target channel animated by a `SMILAnimation`.
-public enum SMILTargetKind: Sendable, Equatable, Hashable {
+package enum SMILTargetKind: Sendable, Equatable, Hashable {
   case transform(SMILTransformKind, additive: Bool)
   case attribute(SMILAttributeKind)
 }
 
 /// Repeat count specification (`repeatCount="indefinite"` or a finite positive count).
-public enum SMILRepeatCount: Sendable, Equatable, Hashable {
+package enum SMILRepeatCount: Sendable, Equatable, Hashable {
   case indefinite
   case finite(Double)
 }
 
 /// Cubic Bézier control points `(x1, y1, x2, y2)` parsed from `keySplines`.
 @frozen
-public struct SMILCubicSpline: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let x1: Double
-  public let y1: Double
-  public let x2: Double
-  public let y2: Double
+package struct SMILCubicSpline: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package let x1: Double
+  package let y1: Double
+  package let x2: Double
+  package let y2: Double
 
-  public init(x1: Double, y1: Double, x2: Double, y2: Double) {
+  package init(x1: Double, y1: Double, x2: Double, y2: Double) {
     self.x1 = min(max(x1.isFinite ? x1 : 0.0, 0.0), 1.0)
     self.y1 = y1.isFinite ? y1 : 0.0
     self.x2 = min(max(x2.isFinite ? x2 : 1.0, 0.0), 1.0)
     self.y2 = y2.isFinite ? y2 : 1.0
   }
 
-  public static let linear = Self(x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0)
+  package static let linear = Self(x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0)
 }
 
 /// Single compiled SMIL animation attached to a specific SVG element tag index.
-public struct SMILAnimation: Sendable, Equatable {
-  public let targetTagIndex: Int
-  public let target: SMILTargetKind
-  public let begin: Double
-  public let duration: Double
-  public let repeatCount: SMILRepeatCount
-  public let calcMode: SMILCalcMode
-  public let fill: SMILFillMode
-  public let values: [[Float]]
-  public let keyTimes: [Double]
-  public let keySplines: [SMILCubicSpline]
+package struct SMILAnimation: Sendable, Equatable {
+  package let targetTagIndex: Int
+  package let target: SMILTargetKind
+  package let begin: Double
+  package let duration: Double
+  package let repeatCount: SMILRepeatCount
+  package let calcMode: SMILCalcMode
+  package let fill: SMILFillMode
+  package let values: [[Float]]
+  package let keyTimes: [Double]
+  package let keySplines: [SMILCubicSpline]
 
-  public init(
+  package init(
     targetTagIndex: Int,
     target: SMILTargetKind,
     begin: Double,
@@ -140,7 +140,7 @@ public struct SMILAnimation: Sendable, Equatable {
   }
 
   /// Active end timestamp (`.infinity` for `.indefinite` repeat).
-  public var activeEnd: Double {
+  package var activeEnd: Double {
     switch repeatCount {
     case .indefinite:
       return .infinity
@@ -153,9 +153,9 @@ public struct SMILAnimation: Sendable, Equatable {
 /// Bounded SMIL SVG icon compiler enforcing `maxSVGBytes = 32_768`, `maxAnimations = 16`, and
 /// `maxKeyframeValues = 32`.
 public enum SMILIconCompiler {
-  public static let maxSVGBytes = 32_768
-  public static let maxAnimations = 16
-  public static let maxKeyframeValues = 32
+  package static let maxSVGBytes = 32_768
+  package static let maxAnimations = 16
+  package static let maxKeyframeValues = 32
 
   /// Compiles UTF-8 SVG markup into a bounded `AnimatedSVGIcon`.
   public static func compile(_ svgMarkup: String) throws(AnimatedSVGError) -> AnimatedSVGIcon {

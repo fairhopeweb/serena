@@ -5,7 +5,7 @@ package protocol GPUSurfaceHandle: AnyObject {
   var height: Int { get }
   var isConfigured: Bool { get }
   var transparent: Bool { get }
-  var needsFreshPresent: Bool { get set }
+  var lifecycle: SurfaceLifecycleMachine.State { get set }
 
   func configure(
     width: Int,
@@ -15,12 +15,35 @@ package protocol GPUSurfaceHandle: AnyObject {
   ) throws(SerenaGPUError)
 }
 
+extension GPUSurfaceHandle {
+  /// Direct surface users and the backend share one commit point, including acquisition errors.
+  package func withPresentation(
+    renderer: some GPUHardwareRenderer,
+    _ present: () throws(SerenaGPUError) -> SurfaceFrameStatus
+  ) throws(SerenaGPUError) -> SurfaceFrameStatus {
+    do {
+      let status: SurfaceFrameStatus = isConfigured ? try present() : .needsReconfigure
+      lifecycle.send(.frame(status))
+      if status == .skippedOccluded || status == .needsReconfigure {
+        renderer.invalidateRetainedState()
+        renderer.lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
+      }
+      return status
+    } catch {
+      lifecycle.send(.invalidate)
+      renderer.invalidateRetainedState()
+      renderer.lastSubmitTimings = .zero
+      throw error
+    }
+  }
+}
+
 /// Owned, `~Copyable` live swapchain presentation target dispatching seamlessly to any concrete
 /// GPU backend (`SerenaMetal` or `SerenaGPU` WebGPU).
-public struct GPUSurfaceTarget: ~Copyable {
+package struct GPUSurfaceTarget: ~Copyable {
   package let handle: any GPUSurfaceHandle
   package private(set) var presentMode: SurfacePresentMode
-  public private(set) var transparent: Bool
+  package private(set) var transparent: Bool
 
   package init(
     handle: any GPUSurfaceHandle,
@@ -32,11 +55,11 @@ public struct GPUSurfaceTarget: ~Copyable {
     self.transparent = transparent
   }
 
-  public var width: Int { handle.width }
-  public var height: Int { handle.height }
-  public var isConfigured: Bool { handle.isConfigured }
+  package var width: Int { handle.width }
+  package var height: Int { handle.height }
+  package var isConfigured: Bool { handle.isConfigured }
 
-  public mutating func configure(_ configuration: SurfaceConfiguration) throws(SerenaGPUError) {
+  package mutating func configure(_ configuration: SurfaceConfiguration) throws(SerenaGPUError) {
     try configure(
       width: configuration.width,
       height: configuration.height,
@@ -45,7 +68,7 @@ public struct GPUSurfaceTarget: ~Copyable {
     )
   }
 
-  public mutating func configure(
+  package mutating func configure(
     width: Int,
     height: Int,
     presentMode: SurfacePresentMode = .fifo,
@@ -62,7 +85,7 @@ public struct GPUSurfaceTarget: ~Copyable {
     self.transparent = resolvedTransparent
   }
 
-  public mutating func resize(width: Int, height: Int) throws(SerenaGPUError) {
+  package mutating func resize(width: Int, height: Int) throws(SerenaGPUError) {
     try handle.configure(
       width: width,
       height: height,
@@ -71,7 +94,7 @@ public struct GPUSurfaceTarget: ~Copyable {
     )
   }
 
-  public mutating func renderAndPresent(
+  package mutating func renderAndPresent(
     using backend: any RenderPipelineBackend,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,

@@ -1,5 +1,5 @@
 private import SerenaCore
-public import SerenaInspector
+package import SerenaInspector
 private import SerenaTesting
 
 #if canImport(FoundationEssentials)
@@ -9,11 +9,11 @@ private import SerenaTesting
 #endif
 
 /// Resolved inspector connection endpoint for `serena mcp`.
-public enum MCPEndpoint: Sendable, Equatable {
+package enum MCPEndpoint: Sendable, Equatable {
   case unixDomainSocket(path: String)
   case loopbackTCP(host: String, port: Int)
 
-  public var inspectorTransport: InspectorTransport {
+  package var inspectorTransport: InspectorTransport {
     switch self {
     case .unixDomainSocket(let path):
       return .unixDomainSocket(path: path)
@@ -24,10 +24,10 @@ public enum MCPEndpoint: Sendable, Equatable {
 }
 
 /// Errors thrown when auto-discovery cannot locate an active Serena dev session endpoint.
-public enum MCPDiscoveryError: Error, Sendable, Equatable, CustomStringConvertible {
+package enum MCPDiscoveryError: Error, Sendable, Equatable, CustomStringConvertible {
   case noActiveSession(workspacePath: String)
 
-  public var description: String {
+  package var description: String {
     switch self {
     case .noActiveSession(let workspacePath):
       return
@@ -39,19 +39,19 @@ public enum MCPDiscoveryError: Error, Sendable, Equatable, CustomStringConvertib
 }
 
 /// Discovered `.serena/dev-session.json` snapshot paired with its enclosing workspace root.
-public struct DiscoveredDevSession: Sendable, Equatable {
-  public let workspaceRoot: String
-  public let sessionFilePath: String
-  public let metadata: DevSessionMetadata
+package struct DiscoveredDevSession: Sendable, Equatable {
+  package let workspaceRoot: String
+  package let sessionFilePath: String
+  package let metadata: DevSessionMetadata
 
-  public init(workspaceRoot: String, sessionFilePath: String, metadata: DevSessionMetadata) {
+  package init(workspaceRoot: String, sessionFilePath: String, metadata: DevSessionMetadata) {
     self.workspaceRoot = workspaceRoot
     self.sessionFilePath = sessionFilePath
     self.metadata = metadata
   }
 
   /// Preferred `MCPEndpoint` advertised by this dev session.
-  public var preferredEndpoint: MCPEndpoint? {
+  package var preferredEndpoint: MCPEndpoint? {
     if !metadata.socketPath.isEmpty {
       return .unixDomainSocket(path: metadata.socketPath)
     }
@@ -67,16 +67,16 @@ public struct DiscoveredDevSession: Sendable, Equatable {
 }
 
 /// Workspace auto-discovery, loopback TCP validation, and offline dev-session inspection helpers.
-public enum MCPDiscovery {
-  public static let maxResourceReadBytes: Int = 4 * 1_024 * 1_024
+package enum MCPDiscovery {
+  package static let maxResourceReadBytes: Int = 4 * 1_024 * 1_024
 
   /// Returns the normalized current working directory path.
-  public static func currentWorkspacePath() -> String {
+  package static func currentWorkspacePath() -> String {
     DevOptions.normalizedPackagePath(FileManager.default.currentDirectoryPath)
   }
 
   /// Parses and validates a loopback-only TCP endpoint (`host:port`, `[::1]:port`, or bare `port`).
-  public static func parseLoopbackTCP(
+  package static func parseLoopbackTCP(
     _ raw: String
   ) throws(PackageError) -> (host: String, port: Int) {
     do {
@@ -89,7 +89,7 @@ public enum MCPDiscovery {
   }
 
   /// Walks upward from `workspacePath` looking for `.serena/dev-session.json`.
-  public static func discoverDevSession(
+  package static func discoverDevSession(
     startingAt workspacePath: String
   ) -> DiscoveredDevSession? {
     var current = DevOptions.normalizedPackagePath(workspacePath)
@@ -115,7 +115,7 @@ public enum MCPDiscovery {
   }
 
   /// Walks upward from `workspacePath` looking for a regular file at relative path `relativePath`.
-  public static func discoverFileUpward(
+  package static func discoverFileUpward(
     relativePath: String,
     startingAt workspacePath: String
   ) -> String? {
@@ -137,7 +137,7 @@ public enum MCPDiscovery {
 
   /// Resolves the active `InspectorTransport` for `options`, dynamically refreshing
   /// `.serena/dev-session.json` when auto-discovery is enabled.
-  public static func resolveLiveTransport(
+  package static func resolveLiveTransport(
     for options: MCPOptions,
     environment: (@Sendable (String) -> String?)? = nil
   ) throws -> InspectorTransport {
@@ -227,7 +227,7 @@ public enum MCPDiscovery {
       return nil
     }
     guard
-      let bytes = try? BoundedFileReader.readAll(at: path, maxBytes: maxBytes, noFollow: noFollow)
+      let bytes = try? BoundedFileIO.readAll(at: path, maxBytes: maxBytes, noFollow: noFollow)
     else {
       return nil
     }

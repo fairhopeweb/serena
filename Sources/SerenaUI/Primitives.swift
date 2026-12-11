@@ -1,11 +1,11 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
 
 /// General-purpose container view backed by a flex column layout node.
 public struct Box<Content: View>: PrimitiveView, ViewLowerable {
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   public let content: Content
 
   public init(
@@ -63,14 +63,15 @@ public struct Box<Content: View>: PrimitiveView, ViewLowerable {
 public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
   public let alignment: HorizontalAlignment
   public let spacing: Float?
-  public let justify: JustifyContent?
-  public let provenance: SourceProvenance
+  private var placement: JustifyContent
+  internal let provenance: SourceProvenance
   public let content: Content
 
+  /// Aligns the group of children within the available vertical space.
   public init(
     alignment: HorizontalAlignment = .center,
     spacing: Float? = nil,
-    justify: JustifyContent? = nil,
+    contentAlignment: VerticalAlignment = .top,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -78,9 +79,25 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
   ) {
     self.alignment = alignment
     self.spacing = spacing.flatMap { $0.isFinite ? max($0, 0) : nil }
-    self.justify = justify
+    self.placement = contentAlignment.justifyContent
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
+  }
+
+  /// Divides extra vertical space equally between children, keeping at least `minimumSpacing`.
+  public init(
+    alignment: HorizontalAlignment = .center,
+    minimumSpacing: Float,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.init(
+      alignment: alignment, spacing: minimumSpacing, fileID: fileID, line: line, column: column,
+      content: content
+    )
+    placement = .spaceBetween
   }
 
   @AppActor
@@ -94,7 +111,7 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     base.layout.display = .flex
     base.layout.direction = .column
     base.layout.alignItems = alignment.alignItems
-    base.layout.justifyContent = justify ?? .start
+    base.layout.justifyContent = placement
     base.layout.rowGap = resolvedSpacing
     base.layout.columnGap = resolvedSpacing
     base.role = .group
@@ -116,12 +133,8 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
     if hasMatchingGuide {
       var customPatch = merged
       customPatch.layout.display = .custom
-      let solver = StackCustomSolvers.makeGuidedVStackSolver(
-        alignment: alignment,
-        spacing: resolvedSpacing,
-        childGuides: children.map(\.alignmentGuides),
-        isRoot: isRoot,
-        hasDefiniteH: customPatch.layout.height != .auto
+      let solver = StackCustomSolvers.makeGuidedStackSolver(
+        style: customPatch.layout, childGuides: children.map(\.alignmentGuides), isRoot: isRoot
       )
       return [
         session.makeContainerNode(
@@ -148,14 +161,15 @@ public struct VStack<Content: View>: PrimitiveView, ViewLowerable {
 public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
   public let alignment: VerticalAlignment
   public let spacing: Float?
-  public let justify: JustifyContent?
-  public let provenance: SourceProvenance
+  private var placement: JustifyContent
+  internal let provenance: SourceProvenance
   public let content: Content
 
+  /// Aligns the group of children within the available horizontal space.
   public init(
     alignment: VerticalAlignment = .center,
     spacing: Float? = nil,
-    justify: JustifyContent? = nil,
+    contentAlignment: HorizontalAlignment = .leading,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -163,9 +177,25 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
   ) {
     self.alignment = alignment
     self.spacing = spacing.flatMap { $0.isFinite ? max($0, 0) : nil }
-    self.justify = justify
+    self.placement = contentAlignment.justifyContent
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.content = content()
+  }
+
+  /// Divides extra horizontal space equally between children, keeping at least `minimumSpacing`.
+  public init(
+    alignment: VerticalAlignment = .center,
+    minimumSpacing: Float,
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    @ViewBuilder content: () -> Content
+  ) {
+    self.init(
+      alignment: alignment, spacing: minimumSpacing, fileID: fileID, line: line, column: column,
+      content: content
+    )
+    placement = .spaceBetween
   }
 
   @AppActor
@@ -179,7 +209,7 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     base.layout.display = .flex
     base.layout.direction = .row
     base.layout.alignItems = alignment.alignItems
-    base.layout.justifyContent = justify ?? .start
+    base.layout.justifyContent = placement
     base.layout.rowGap = resolvedSpacing
     base.layout.columnGap = resolvedSpacing
     base.role = .group
@@ -199,12 +229,8 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
     if hasMatchingGuide {
       var customPatch = merged
       customPatch.layout.display = .custom
-      let solver = StackCustomSolvers.makeGuidedHStackSolver(
-        alignment: alignment,
-        spacing: resolvedSpacing,
-        childGuides: children.map(\.alignmentGuides),
-        isRoot: isRoot,
-        hasDefiniteH: customPatch.layout.height != .auto
+      let solver = StackCustomSolvers.makeGuidedStackSolver(
+        style: customPatch.layout, childGuides: children.map(\.alignmentGuides), isRoot: isRoot
       )
       return [
         session.makeContainerNode(
@@ -231,7 +257,7 @@ public struct HStack<Content: View>: PrimitiveView, ViewLowerable {
 /// child in 2D (including baselines, `.alignmentGuide`, and RTL) on Frame 0.
 public struct ZStack<Content: View>: PrimitiveView, ViewLowerable {
   public let alignment: Alignment
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   public let content: Content
 
   public init(
@@ -293,8 +319,9 @@ public struct GridView<Content: View>: PrimitiveView, ViewLowerable {
   public let rows: [GridTrack]
   public let rowGap: Float
   public let columnGap: Float
-  public let alignment: AlignItems
-  public let provenance: SourceProvenance
+  /// Vertical placement within each row. By default, children fill the row height.
+  public let alignment: VerticalAlignment?
+  internal let provenance: SourceProvenance
   public let content: Content
 
   public init(
@@ -302,7 +329,7 @@ public struct GridView<Content: View>: PrimitiveView, ViewLowerable {
     rows: [GridTrack] = [],
     rowGap: Float = 0,
     columnGap: Float = 0,
-    alignment: AlignItems = .stretch,
+    alignment: VerticalAlignment? = nil,
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column,
@@ -325,7 +352,7 @@ public struct GridView<Content: View>: PrimitiveView, ViewLowerable {
   ) -> [LoweredNode] {
     var base = StylePatch()
     base.layout.display = .grid
-    base.layout.alignItems = alignment
+    base.layout.alignItems = alignment?.alignItems ?? .stretch
     base.layout.rowGap = rowGap
     base.layout.columnGap = columnGap
     base.gridColumns = columns

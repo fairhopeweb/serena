@@ -1,4 +1,5 @@
 import Serena
+import SerenaMotion
 
 /// Multi-panel Serena showcase demonstrating surgical SE-0506 `ObservedSubtree` boundaries,
 /// spring-animated controls, frosted `backdropBlur` glass, 120 Hz `Live<Float>` meters,
@@ -13,7 +14,7 @@ struct ShowcaseView: View {
       ObservedSubtree(id: "showcase-hero") {
         ShowcaseHeroBanner(model: model, theme: theme)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       GridView(
         columns: [.fr(1.05), .fr(1.0)],
         rowGap: theme.spacing.md,
@@ -23,17 +24,17 @@ struct ShowcaseView: View {
           ObservedSubtree(id: "showcase-controls") {
             ShowcaseControlsPanel(model: model, theme: theme)
           }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           ObservedSubtree(id: "showcase-glass-card") {
             ShowcaseGlassTelemetryCard(model: model, theme: theme)
           }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
         }
         ObservedSubtree(id: "showcase-virtual-list") {
           ShowcaseListPanel(model: model, theme: theme)
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .flexGrow(1)
       .id("showcase-grid")
       .accessibilityLabel("Showcase Main Grid")
@@ -75,7 +76,7 @@ private struct ShowcaseHeroBanner: View {
         Text(model.lightsOn ? "Studio Lights Active" : "Studio Standby")
           .font(theme.typography.headline)
           .foregroundStyle(textColor)
-          .role(.heading)
+          .accessibilityRole(.heading)
           .id("hero-status-title")
           .accessibilityLabel(model.lightsOn ? "Studio Lights Active" : "Studio Standby")
         Text(heroSubtitle)
@@ -148,7 +149,7 @@ private struct ShowcaseControlsPanel: View {
         Text("Interactive Controls")
           .font(theme.typography.title)
           .foregroundStyle(theme.palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
           .id("controls-heading")
         Spacer()
         Text("Pulses: \(model.pulseCount)")
@@ -156,7 +157,7 @@ private struct ShowcaseControlsPanel: View {
           .foregroundStyle(theme.palette.foregroundMuted)
           .id("pulse-count-label")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       toggleRow(
         title: "Studio Lights",
         isOn: model.lightsOn,
@@ -191,7 +192,7 @@ private struct ShowcaseControlsPanel: View {
         .accessibilityLabel("Jump To Row 42000")
       }
       notesSection
-        .alignSelf(.stretch)
+        .fillCrossAxis()
     }
     .padding(theme.spacing.md)
     .background(theme.palette.surface)
@@ -214,7 +215,7 @@ private struct ShowcaseControlsPanel: View {
         controller: model.notesController,
         placeholder: "Type live notes..."
       )
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .background(theme.palette.surfaceElevated)
       .foregroundStyle(theme.palette.foreground)
       .border(theme.palette.border, width: 1)
@@ -272,7 +273,7 @@ private struct ShowcaseGlassTelemetryCard: View {
           Text("120 Hz Lock-Free Meter")
             .font(theme.typography.title)
             .foregroundStyle(theme.palette.foreground)
-            .role(.heading)
+            .accessibilityRole(.heading)
             .id("meter-heading")
           Spacer()
           Text("\(percent)%")
@@ -281,7 +282,7 @@ private struct ShowcaseGlassTelemetryCard: View {
             .foregroundStyle(accent)
             .id("meter-percent")
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         audioMeterBar(level: level, accent: accent)
         HStack(alignment: .center, spacing: theme.spacing.sm) {
           Text("Knobs: radius \(Int(radius))pt")
@@ -294,9 +295,9 @@ private struct ShowcaseGlassTelemetryCard: View {
             .foregroundStyle(theme.palette.foregroundMuted)
             .id("knob-boost-readout")
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .padding(theme.spacing.md)
       .background(glassFill)
       .backdropBlur(12)
@@ -348,7 +349,7 @@ private struct ShowcaseListPanel: View {
         Text("Virtual Stream (100,000 rows)")
           .font(theme.typography.title)
           .foregroundStyle(theme.palette.foreground)
-          .role(.heading)
+          .accessibilityRole(.heading)
           .id("virtual-list-heading")
         Spacer()
         Text("Row #\(model.firstVisibleRow)")
@@ -357,7 +358,7 @@ private struct ShowcaseListPanel: View {
           .id("virtual-row-indicator")
           .accessibilityLabel("First Visible Row")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       Divider()
       List(
         count: ShowcaseModel.totalRowCount,
@@ -371,7 +372,7 @@ private struct ShowcaseListPanel: View {
         virtualRow(index: index, accent: accent)
       }
       .frame(width: .percent(1.0), height: .points(ShowcaseModel.listViewportHeight))
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .cornerRadius(theme.radii.sm)
       .id("showcase-virtual-list")
       .accessibilityLabel("100,000 Row Virtual List")

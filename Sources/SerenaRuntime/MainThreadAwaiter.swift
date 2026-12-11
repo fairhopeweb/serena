@@ -33,44 +33,28 @@ package enum MainThreadAwaiter {
     }
   }
 
-  @safe
-  private final class ResultBox<Value: Sendable>: @unchecked Sendable {
-    private let conditionLock = OSConditionLock()
-    private var completed = false
-    private var value: Value?
-
-    func complete(with result: Value) {
-      conditionLock.withLock {
-        value = result
-        completed = true
-        conditionLock.signal()
-      }
-    }
-
-    func waitForResult() -> Value {
-      conditionLock.withLock {
-        conditionLock.wait(while: { !completed })
-        guard let resolved = value else {
-          preconditionFailure("MainThreadAwaiter completed without storing a result")
-        }
-        value = nil
-        return resolved
-      }
-    }
-  }
-
   /// Runs `operation` on a detached background task and blocks the calling OS thread until it
   /// completes, returning its result without scheduling work on `@MainActor`.
   package static func wait<T: Sendable>(
     _ operation: @escaping @Sendable () async -> T
   ) -> T {
     recordInvocation()
-    let box = ResultBox<T>()
+    let condition = OSConditionLock()
+    let result = Mutex<T?>(nil)
+    // The calling thread blocks, so the operation must not inherit its executor.
     Task.detached(priority: .userInitiated) {
-      let result = await operation()
-      box.complete(with: result)
+      let value = await operation()
+      condition.withLock {
+        result.withLock { $0 = .some(value) }
+        condition.signal()
+      }
     }
-    return box.waitForResult()
+    return condition.withLock {
+      while true {
+        if let value = result.withLock({ $0 }) { return value }
+        condition.wait()
+      }
+    }
   }
 
   /// Runs a throwing `operation` on a detached background task and blocks the calling OS thread
@@ -78,16 +62,13 @@ package enum MainThreadAwaiter {
   package static func waitThrowing<T: Sendable>(
     _ operation: @escaping @Sendable () async throws -> T
   ) throws -> T {
-    recordInvocation()
-    let box = ResultBox<Result<T, any Error>>()
-    Task.detached(priority: .userInitiated) {
+    let result: Result<T, any Error> = wait {
       do {
-        let result = try await operation()
-        box.complete(with: .success(result))
+        return .success(try await operation())
       } catch {
-        box.complete(with: .failure(error))
+        return .failure(error)
       }
     }
-    return try box.waitForResult().get()
+    return try result.get()
   }
 }

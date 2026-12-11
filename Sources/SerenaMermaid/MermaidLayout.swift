@@ -1,7 +1,7 @@
 /// Deterministic, cycle-safe 2D layout engine for all 10 Mermaid diagram types.
-public enum MermaidLayout {
+package enum MermaidLayout {
   /// Computes a finite, non-overlapping `MermaidScene` for `diagram`.
-  public static func layout(_ diagram: MermaidDiagram, maxWidth: Float = 720) -> MermaidScene {
+  package static func layout(_ diagram: MermaidDiagram, maxWidth: Float = 720) -> MermaidScene {
     let safeMax = MermaidLayoutGeometry.safeMaxWidth(maxWidth)
     guard !diagram.isEmpty else {
       return MermaidScene(kind: diagram.kind, title: diagram.title, width: 0, height: 0)

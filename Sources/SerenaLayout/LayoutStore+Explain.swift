@@ -4,7 +4,7 @@
 extension LayoutStore {
   /// Configures `repeat(auto-fill / auto-fit, minmax(minTrack, maxTrack))` column repetition
   /// on CSS Grid node `id`.
-  public mutating func setGridColumnAutoRepeat(
+  package mutating func setGridColumnAutoRepeat(
     mode: GridAutoRepeatMode,
     minTrack: Float,
     maxTrack: GridTrackMax = .fr(1),
@@ -59,7 +59,7 @@ extension LayoutStore {
   /// When `recordExplanations` was `false` during `computeLayout`, lazily enables explanation
   /// recording and reconstructs the node's explanation on demand from retained caches without
   /// altering computed layout rects or cache hit counters.
-  public mutating func explain(node: LayoutNodeID) -> LayoutExplanation? {
+  package mutating func explain(node: LayoutNodeID) -> LayoutExplanation? {
     guard let idx = liveSlotIndex(node) else {
       return nil
     }

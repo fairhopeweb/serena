@@ -19,8 +19,8 @@ public struct RelativeTimeFormatter: Sendable, Equatable {
     case auto = 1
   }
 
-  public let locale: LocaleID
-  public let numeric: NumericStyle
+  package let locale: LocaleID
+  package let numeric: NumericStyle
 
   public init(locale: LocaleID = .enUS, numeric: NumericStyle = .auto) {
     self.locale = locale

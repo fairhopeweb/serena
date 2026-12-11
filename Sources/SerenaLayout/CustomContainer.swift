@@ -4,7 +4,7 @@
 /// swap so custom container callbacks (`CustomLayout`, `ViewThatFits`, declarative grids) measure
 /// and place children directly against the live arena with full cache reuse and arbitrary nesting.
 
-public struct CustomLayoutDriver: ~Copyable {
+package struct CustomLayoutDriver: ~Copyable {
   internal var store: LayoutStore
   internal let containerIdx: Int
   internal let runMode: RunMode
@@ -17,22 +17,22 @@ public struct CustomLayoutDriver: ~Copyable {
   internal let customContainer: CustomContainerSolver
 
   /// Number of direct children attached to the active custom container.
-  public var childCount: Int {
+  package var childCount: Int {
     Int(store.slots[containerIdx].childCount)
   }
 
   /// Whether this invocation is performing final placement (`true`) or size probing (`false`).
-  public var isPerformingLayout: Bool {
+  package var isPerformingLayout: Bool {
     runMode == .performLayout
   }
 
   /// Resolved `LayoutDirection` of the active custom container.
-  public var layoutDirection: LayoutDirection {
+  package var layoutDirection: LayoutDirection {
     layoutDir
   }
 
   /// Returns the `LayoutNodeID` of the child at `index`, or `nil` if out of range.
-  public func childID(at index: Int) -> LayoutNodeID? {
+  package func childID(at index: Int) -> LayoutNodeID? {
     let count = Int(store.slots[containerIdx].childCount)
     guard index >= 0 && index < count else {
       return nil
@@ -42,7 +42,7 @@ public struct CustomLayoutDriver: ~Copyable {
   }
 
   /// Returns the `CompactStyle` of the child at `index`, or `nil` if out of range.
-  public func childStyle(at index: Int) -> CompactStyle? {
+  package func childStyle(at index: Int) -> CompactStyle? {
     guard let id = childID(at: index) else {
       return nil
     }
@@ -50,7 +50,7 @@ public struct CustomLayoutDriver: ~Copyable {
   }
 
   /// Returns the `CompactStyle` of `child`, or `nil` if `child` does not belong to this container.
-  public func style(of child: LayoutNodeID) -> CompactStyle? {
+  package func style(of child: LayoutNodeID) -> CompactStyle? {
     guard let idx = verifiedChildIndex(child) else {
       return nil
     }
@@ -58,7 +58,7 @@ public struct CustomLayoutDriver: ~Copyable {
   }
 
   /// Measures a direct child under `(availableWidth, availableHeight)` using the live cache.
-  public mutating func measureChild(
+  package mutating func measureChild(
     _ child: LayoutNodeID,
     availableWidth: AvailableSpace,
     availableHeight: AvailableSpace,
@@ -96,7 +96,7 @@ public struct CustomLayoutDriver: ~Copyable {
   /// Has no effect during size-only probes (`isPerformingLayout == false`) or for `display: .none`
   /// children. During final layout, solves the child's subtree at `(width, height)` with full
   /// `finalCache` reuse and stores its border-box-relative `LayoutRect`.
-  public mutating func placeChild(
+  package mutating func placeChild(
     _ child: LayoutNodeID,
     x: Float,
     y: Float,

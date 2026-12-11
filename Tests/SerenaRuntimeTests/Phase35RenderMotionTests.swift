@@ -104,13 +104,13 @@ struct Phase35RenderMotionTests {
             borderColor: Color(red: 1, green: 0, blue: 0, alpha: 1),
             borderWidth: 2,
             cornerRadii: SIMD4(-4, 4, -8, 2),
-            shadowColor: Color(red: 0, green: 0, blue: 0, alpha: 0.5),
-            shadowSigma: 2,
-            shadowOffset: SIMD2(0, 2),
-            backdropBlurSigma: 0,
-            offset: SIMD2(0, 0),
-            scale: SIMD2(1.0, 1.0),
-            rotationRadians: 0.0
+            shadow: .init(
+              color: Color(red: 0, green: 0, blue: 0, alpha: 0.5),
+              sigma: 2,
+              offset: SIMD2(0, 2)
+            ),
+            layer: .init(backdropBlurSigma: 0),
+            transform: .init(offset: SIMD2(0, 0), scale: SIMD2(1.0, 1.0), rotationRadians: 0.0)
           ),
           motion: .linear(duration: 0.4)
         )
@@ -299,9 +299,9 @@ extension Transition {
 extension RenderPipeline {
   fileprivate func instanceSnapshot() -> [GPUInstance] {
     var out: [GPUInstance] = []
-    out.reserveCapacity(instanceBuffer.count)
-    for i in 0..<instanceBuffer.count {
-      out.append(instanceBuffer[i])
+    out.reserveCapacity(encoder.instanceBuffer.count)
+    for i in 0..<encoder.instanceBuffer.count {
+      out.append(encoder.instanceBuffer[i])
     }
     return out
   }

@@ -5,17 +5,6 @@ private import SerenaUI
 internal enum InspectorPerfCodec {
   static let maxRecentLimit = 120
 
-  static func optionalRecentLimit(_ args: [String: JSONValue]) throws -> Int? {
-    guard let raw = args["recentLimit"], !raw.isNull else {
-      return nil
-    }
-    guard let value = raw.intValue else {
-      throw JSONRPCError.makeInvalidParams("Parameter 'recentLimit' must be an integer")
-    }
-    let clamped = min(max(value, Int64(0)), Int64(Self.maxRecentLimit))
-    return Int(clamped)
-  }
-
   @RenderActor
   static func snapshot(
     on pipeline: RenderPipeline,
@@ -91,8 +80,11 @@ internal enum InspectorPerfCodec {
 
 extension AppHostInspectorAdapter {
   internal func handlePerfMetrics(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let shouldReset = try InspectorAdapterCodec.optionalBool(args, key: "reset", default: false)
-    let recentLimit = try InspectorPerfCodec.optionalRecentLimit(args)
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.PerfMetrics.self, from: args
+    )
+    let shouldReset = params.reset ?? false
+    let recentLimit = params.validatedRecentLimit()
     if shouldReset {
       host.session.recordLowerDurationMs(0.0)
     }

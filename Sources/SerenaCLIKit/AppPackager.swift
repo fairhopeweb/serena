@@ -1,27 +1,21 @@
 private import SerenaCore
 private import SerenaInspector
 
-#if canImport(FoundationEssentials)
-  private import FoundationEssentials
-#else
-  private import Foundation
-#endif
-
 /// Summary returned by `AppPackager.package(_:)` describing the generated distribution artifact.
-public struct PackageResult: Sendable, Equatable {
-  public let productName: String
-  public let format: PackageFormat
-  public let artifactPath: String
-  public let binarySizeBytes: Int64
-  public let copiedResourceBundles: [String]
-  public let embeddedLibraries: [String]
-  public let auditReport: DynamicDependencyAuditReport?
-  public let signed: Bool
-  public let verified: Bool
-  public let dryRunPlan: [String]
-  public let warnings: [String]
+package struct PackageResult: Sendable, Equatable {
+  package let productName: String
+  package let format: PackageFormat
+  package let artifactPath: String
+  package let binarySizeBytes: Int64
+  package let copiedResourceBundles: [String]
+  package let embeddedLibraries: [String]
+  package let auditReport: DynamicDependencyAuditReport?
+  package let signed: Bool
+  package let verified: Bool
+  package let dryRunPlan: [String]
+  package let warnings: [String]
 
-  public init(
+  package init(
     productName: String,
     format: PackageFormat,
     artifactPath: String,
@@ -56,16 +50,30 @@ internal struct ResolvedPackageContext: Sendable {
   internal let displayName: String
   internal let bundleIdentifier: String
   internal let artifactPath: String
+
+  internal func clearStagingDirectory(
+    at path: String,
+    binaryPath: String,
+    resourceBundles: [String]
+  ) throws(PackageError) {
+    let files = [
+      options.manifestPath, options.iconPath, options.infoPlistPath, options.assetCatalogPath,
+      options.masProfilePath, options.entitlementsPath,
+    ].compactMap { $0 }
+    try PackageFileSystem.removeItemIfExists(
+      at: path, protecting: [binaryPath] + resourceBundles + files
+    )
+  }
 }
 
 /// Cross-platform standalone application packager driving `serena package` across macOS, Linux,
 /// and Windows.
-public struct AppPackager: Sendable {
-  public init() {}
+package struct AppPackager: Sendable {
+  package init() {}
 
   /// Builds (or consumes `--binary`), stages, optionally strips/signs/notarizes, and verifies a
   /// standalone Serena distribution artifact.
-  public static func package(
+  package static func package(
     _ options: PackageOptions
   ) async throws(PackageError) -> PackageResult {
     try options.validate()
@@ -91,12 +99,12 @@ public struct AppPackager: Sendable {
       }
     }
 
-    let resourceSearchDirs = Self.resourceSearchDirectories(
+    let resourceSearchDirs = PackageResources.resourceSearchDirectories(
       primaryDir: acquired.resourceSearchDir,
       binaryPath: acquired.binaryPath,
       packagePath: effectiveOptions.prebuiltBinaryPath == nil ? effectiveOptions.packagePath : nil
     )
-    let resourceBundles = Self.discoverResourceBundles(in: resourceSearchDirs)
+    let resourceBundles = PackageResources.discoverResourceBundles(in: resourceSearchDirs)
     return try await Self.packageForFormat(
       context: context,
       binaryPath: acquired.binaryPath,
@@ -105,7 +113,7 @@ public struct AppPackager: Sendable {
   }
 
   /// Extracts executable product names from `swift package dump-package` JSON output.
-  public static func parseExecutableProducts(
+  package static func parseExecutableProducts(
     fromDumpPackageJSON jsonText: String
   ) throws(PackageError) -> [String] {
     let root: JSONValue
@@ -139,7 +147,7 @@ public struct AppPackager: Sendable {
   }
 
   /// Derives a sanitized reverse-DNS bundle identifier from `productName`.
-  public static func defaultBundleIdentifier(for productName: String) -> String {
+  package static func defaultBundleIdentifier(for productName: String) -> String {
     var segment = ""
     var previousWasDash = false
     for byte in productName.utf8 {
@@ -434,82 +442,5 @@ extension AppPackager {
       resourceSearchDir: primaryBinDir,
       cleanupPaths: [tempUniversal]
     )
-  }
-
-  internal static func resourceSearchDirectories(
-    primaryDir: String,
-    binaryPath: String,
-    packagePath: String?
-  ) -> [String] {
-    var candidates: [String] = []
-    var seenCanonical: Set<String> = []
-
-    func appendIfNew(_ dir: String) {
-      guard !dir.isEmpty, PackageFileSystem.isDirectory(at: dir) else { return }
-      let canonical = URL(fileURLWithPath: dir).resolvingSymlinksInPath().standardizedFileURL.path
-      if seenCanonical.insert(canonical).inserted {
-        candidates.append(dir)
-      }
-    }
-
-    appendIfNew(primaryDir)
-    appendIfNew(PackageFileSystem.parentDirectory(of: binaryPath))
-    let resolvedBinary = URL(fileURLWithPath: binaryPath).resolvingSymlinksInPath().path
-    appendIfNew(PackageFileSystem.parentDirectory(of: resolvedBinary))
-
-    if let packagePath {
-      let buildDir = PackageFileSystem.joinPath(packagePath, ".build")
-      appendIfNew(PackageFileSystem.joinPath(buildDir, "release"))
-      let swiftBuildProducts = PackageFileSystem.joinPath(buildDir, "out/Products")
-      if let entries = try? PackageFileSystem.contentsOfDirectory(at: swiftBuildProducts) {
-        for entry in entries.sorted() where entry.lowercased().contains("release") {
-          appendIfNew(PackageFileSystem.joinPath(swiftBuildProducts, entry))
-        }
-      }
-    }
-    return candidates
-  }
-
-  internal static func discoverResourceBundles(in directory: String) -> [String] {
-    Self.discoverResourceBundles(in: [directory])
-  }
-
-  internal static func discoverResourceBundles(in directories: [String]) -> [String] {
-    var bundles: [String] = []
-    var seenNames: Set<String> = []
-    for directory in directories {
-      guard let entries = try? PackageFileSystem.contentsOfDirectory(at: directory) else {
-        continue
-      }
-      for entry in entries {
-        guard entry.hasSuffix(".bundle") || entry.hasSuffix(".resources") else {
-          continue
-        }
-        let fullPath = PackageFileSystem.joinPath(directory, entry)
-        guard PackageFileSystem.isDirectory(at: fullPath) else {
-          continue
-        }
-        guard seenNames.insert(entry).inserted else {
-          continue
-        }
-        bundles.append(fullPath)
-      }
-    }
-    return bundles
-  }
-
-  internal static func copyResourceBundles(
-    _ bundlePaths: [String],
-    into destinationDir: String
-  ) throws(PackageError) -> [String] {
-    var copiedNames: [String] = []
-    for bundlePath in bundlePaths {
-      let resolvedSource = URL(fileURLWithPath: bundlePath).resolvingSymlinksInPath().path
-      let name = PackageFileSystem.lastPathComponent(of: bundlePath)
-      let destination = PackageFileSystem.joinPath(destinationDir, name)
-      try PackageFileSystem.copyItem(from: resolvedSource, to: destination, overwrite: true)
-      copiedNames.append(name)
-    }
-    return copiedNames
   }
 }

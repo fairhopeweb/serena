@@ -1,6 +1,6 @@
 # 20 — Full-Repository Architecture Cleanup, Simplification, & Swift-Native Audit
 
-**Status:** Locked Decisions — Ready for Execution (Doc 19 Complete at `03484c9`; Next Before Doc 21 `0.1.0` & Doc 22 `0.2.0`)  
+**Status:** Implemented locally; integration and hardware gates remain open. See the [execution record](#11-execution-record).
 **Baseline Audited:** `vercel-labs/serena` (`03484c9`, Doc 19 Phase 49 complete), Swift `6.4.3`, `1,056` Swift files (`362,791` LOC across `36` source targets, `23` test targets, `8` example apps) + `16,595` LOC of C/ObjC (`38` `.h`/`.c`/`.m` files, incl. `6,582` LOC of MRC Objective-C/C stubs across `CSerenaMacDesktop` `5,926` LOC + `CSerenaMacScroll` `656` LOC)  
 **Execution Sequencing:** Doc 19 Complete (`03484c9`) -> **Land Doc 20 (this cleanup)** -> Land Doc 21 (`0.1.0` Public Launch under `vercel-labs/serena` + `CHarfBuzzBin`) -> Land Doc 22 (`0.2.0` Live Hot Reload)  
 **Goal:** Ruthlessly remove dead code, simulated/fake stubs, duplicated subsystems, **all Objective-C**, non-Swift repository baggage, inverted module boundaries, and God-objects before freezing the `0.1.0` public surface (Doc 21) and building `0.2.0` live hot reloading (Doc 22).
@@ -483,4 +483,53 @@ Structured for Serena's **Orchestrator -> Parallel Subagent Implementers -> Inde
 - **Scopes:**
   - *Orchestrator & Implementer F1:* Move the 7 UI `Examples/` apps into `Examples/Package.swift` (removing UI example products & `NIOHTTP1` from root `Package.swift`; keep a single internal `serena-bench` executable target or invoke via `--package-path Examples` and update `.github/workflows/ci.yml:164-177,211-221` for `serena-bench --check-alloc` and `serena-studio` `.app` packaging); execute **`D5`** (extract cross-framework `Benchmarks/{RuneBench,SwiftUIBench,run.sh,results}` into the dedicated `serena-bench` companion repo); delete `scripts/fetch-webgpu.sh`; replace `scripts/compile-metallib.sh`'s regex scraping with a Swift command importing `SerenaMetal`; deduplicate `scripts/build-docs.sh` vs `vercel.json` and align `.spi.yml`; update `README.md`, `ARCHITECTURE.md`, `PLAN.md`, `Serena.docc/`, `docs/`, `llms.txt`, `llms-full.txt`, and `.agents/skills/serena/` to match the cleaned architecture with zero factual drift.
 - **Exit Gate:** **Zero `.m`, `.rs`, `Cargo.toml`, `Cargo.lock`, embedded Python, or Perl files anywhere in the repository**; root `swift build`, `SERENA_REQUIRE_GPU=1 swift test`, `Examples/` build, `Macros/` test, `scripts/build-docs.sh --strict`, and Linux `swift:6.4` + macOS CI 100% green. Serena is now clean, minimal, 100% Swift-native, and ready for Doc 21 (`0.1.0` Public Launch + `CHarfBuzzBin`) followed by Doc 22 (`0.2.0` Live Hot Reload).
+
+## 11. Execution record
+
+Sections 1–10 describe the baseline, decisions, and planned gates. Use the
+[architecture map](../ARCHITECTURE.md) for current module ownership and the
+[integration checks](../PLAN.md#integration-checks) to reproduce local verification.
+
+- **Boundaries:** `Serena` exports `SerenaCore`, `SerenaUI`, and `SerenaDesktop`.
+  The seven apps in [Examples](../Examples/Package.swift) compile as external consumers.
+  [Macros](../Macros/Package.swift) owns SwiftSyntax. The Swift allocation benchmark stays
+  in the root package; cross-framework comparisons live in the local `serena-bench` sibling.
+- **State and ownership:** Frame encoding, retained nodes, scroll handling, and app-side
+  reconciliation have separate owners. Font loads and asynchronous services fence stale
+  completions. The CLI and app tooling share native file watching, including atomic saves.
+  Bounded reads and dynamic library handles live in `SerenaCore`.
+- **Source audit:** The `Sources/` change from `03484c9` removes over 30,000 net lines of
+  Swift, C, Objective-C, and headers, counting added files. The declaration count below is
+  2,538 against 6,689 at that revision. It measures selected declaration forms, not all
+  exported symbols. The source audit also counts 18 `@unchecked Sendable` conformances and
+  three `Task.detached` sites. There are no Objective-C sources or C stubs.
+
+```sh
+pattern='^[[:space:]]*public (struct|enum|class|protocol|func|var|let|typealias|actor) '
+git grep -hE "$pattern" 03484c9 -- 'Sources/*.swift' | wc -l
+git grep --untracked -hE "$pattern" -- 'Sources/*.swift' | wc -l
+```
+
+The [Linux property-list spike](20-property-list-decoder-spike.md) shows why packaging
+keeps its strict XML parser. Swift shaping is deterministic by default; dynamic HarfBuzz
+requires `SERENA_SHAPER=harfbuzz`. Static HarfBuzz distribution and full bidirectional
+run segmentation belong to Doc 21.
+
+**Local verification (Swift 6.4.3):** The default macOS suite, the required Metal + WebGPU
+suite, and the required Linux Lavapipe suite passed. Both release checks measured zero net
+bytes over 120 ticks. macOS also measured zero cumulative allocations; Linux does not expose
+that counter. All five starter templates passed their tests in default and slim modes.
+The slim executable's `otool -L` output excluded WebKit, AVFoundation, and CoreMedia. Strict DocC conversion, the macro
+suite, external consumer tests, and signed Studio app verification passed.
+
+The ARM64 Linux toolchain's `libswift_Concurrency.so` has a `DT_NEEDED` dependency on
+`libdispatch.so`. The Linux packaging check builds with `--static-swift-stdlib` and keeps
+the strict `ldd` audit. The SwiftPM plugin produced a verified release tarball; its extracted
+`AppRun --help` succeeded. Configuration uses only environment and in-memory providers, so
+it does not need the JSON provider's full Foundation dependency.
+
+**Open gates:** A [live display-link run](macos-window-display-link.md) requires a desktop
+with an active screen clock. Local ARM64 Linux tests use Lavapipe with `BundledSDL3` and
+`BundledWGPU`; the bundled Linux AccessKit artifact targets x86-64. These runs do not
+substitute for the Linux and macOS GitHub Actions jobs on the submitted revision.
 

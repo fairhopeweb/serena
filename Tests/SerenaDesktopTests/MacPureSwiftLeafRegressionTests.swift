@@ -5,6 +5,11 @@ import SerenaHostSPI
 import Synchronization
 import Testing
 
+#if os(macOS)
+  import SerenaMacShell
+  import SerenaMacWindow
+#endif
+
 @Suite("Pure-Swift macOS Leaf Regression Tests (Off-Main Teardown, RGBA8 Tray, EDR)")
 struct MacPureSwiftLeafRegressionTests {
   @Test("DisplayEnvironmentInfo sanitizes edrHeadroom to >= 1.0 on all platforms")

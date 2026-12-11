@@ -1,5 +1,5 @@
 /// Pure-Swift OpenType `GSUB` + `GPOS` + `GDEF` shaping engine invoked by `PureSwiftShaperBackend`.
-public enum OpenTypeShaper {
+package enum OpenTypeShaper {
   internal struct BufferGlyph {
     var glyphID: UInt32
     var cluster: Int
@@ -13,7 +13,7 @@ public enum OpenTypeShaper {
   }
 
   /// Shapes a uniform-face text run using parsed OpenType `GDEF`, `GSUB`, and `GPOS` tables.
-  public static func shapeRun(
+  package static func shapeRun(
     _ request: ShapingRunRequest,
     face: SFNTFontFace,
     tables: OpenTypeLayoutTables

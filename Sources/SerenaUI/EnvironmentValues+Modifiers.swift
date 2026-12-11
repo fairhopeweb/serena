@@ -4,6 +4,60 @@ public import SerenaLayout
 internal import SerenaRuntime
 public import SerenaText
 
+// MARK: - Cold Typography & Text Selection Environment Keys
+
+private struct FontDesignKey: EnvironmentKey {
+  static let defaultValue: Font.Design? = nil
+}
+
+private struct FontWidthKey: EnvironmentKey {
+  static let defaultValue: Font.Width? = nil
+}
+
+private struct FontFamilyKey: EnvironmentKey {
+  static let defaultValue: String? = nil
+}
+
+private struct IsBoldKey: EnvironmentKey {
+  static let defaultValue: Bool? = nil
+}
+
+private struct IsItalicKey: EnvironmentKey {
+  static let defaultValue: Bool? = nil
+}
+
+private struct IsUnderlinedKey: EnvironmentKey {
+  static let defaultValue: Bool? = nil
+}
+
+private struct IsStrikethroughKey: EnvironmentKey {
+  static let defaultValue: Bool? = nil
+}
+
+private struct MultilineTextAlignmentKey: EnvironmentKey {
+  static let defaultValue: TextAlignment? = nil
+}
+
+private struct LineLimitKey: EnvironmentKey {
+  static let defaultValue: Int? = nil
+}
+
+private struct TextSelectionEnabledKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+private struct TruncationModeKey: EnvironmentKey {
+  static let defaultValue: TruncationMode? = nil
+}
+
+private struct MinimumScaleFactorKey: EnvironmentKey {
+  static let defaultValue: Float? = nil
+}
+
+private struct BaselineOffsetKey: EnvironmentKey {
+  static let defaultValue: Float? = nil
+}
+
 // MARK: - Tint & Typography Environment Values
 
 extension EnvironmentValues {
@@ -66,42 +120,21 @@ extension EnvironmentValues {
   /// Inherited typeface design (`.serif`, `.rounded`, `.monospaced`, `.default`) applied to
   /// descendant `Text` views.
   public var fontDesign: Font.Design? {
-    get {
-      Self.activeRecorder?.record(.fontDesign) { .fontDesign(storage.fontDesign) }
-      return storage.fontDesign
-    }
-    set {
-      Self.activeWriteTracker?.record(.fontDesign)
-      guard storage.fontDesign != newValue else { return }
-      ensureUnique().fontDesign = newValue
-    }
+    get { self[FontDesignKey.self] }
+    set { self[FontDesignKey.self] = newValue }
   }
 
   /// Inherited OpenType glyph width (`.compressed`, `.condensed`, `.standard`, `.expanded`) applied
   /// to descendant `Text` views.
   public var fontWidth: Font.Width? {
-    get {
-      Self.activeRecorder?.record(.fontWidth) { .fontWidth(storage.fontWidth) }
-      return storage.fontWidth
-    }
-    set {
-      Self.activeWriteTracker?.record(.fontWidth)
-      guard storage.fontWidth != newValue else { return }
-      ensureUnique().fontWidth = newValue
-    }
+    get { self[FontWidthKey.self] }
+    set { self[FontWidthKey.self] = newValue }
   }
 
   /// Inherited explicit font family name applied to descendant `Text` views.
   public var fontFamily: String? {
-    get {
-      Self.activeRecorder?.record(.fontFamily) { .fontFamily(SendableBox(storage.fontFamily)) }
-      return storage.fontFamily
-    }
-    set {
-      Self.activeWriteTracker?.record(.fontFamily)
-      guard storage.fontFamily != newValue else { return }
-      ensureUnique().fontFamily = newValue
-    }
+    get { self[FontFamilyKey.self] }
+    set { self[FontFamilyKey.self] = newValue }
   }
 
   /// Inherited font weight applied to descendant `Text` views.
@@ -119,82 +152,38 @@ extension EnvironmentValues {
 
   /// Inherited bold toggle applied to descendant `Text` views.
   public var isBold: Bool? {
-    get {
-      Self.activeRecorder?.record(.isBold) { .isBold(storage.isBold) }
-      return storage.isBold
-    }
-    set {
-      Self.activeWriteTracker?.record(.isBold)
-      guard storage.isBold != newValue else { return }
-      ensureUnique().isBold = newValue
-    }
+    get { self[IsBoldKey.self] }
+    set { self[IsBoldKey.self] = newValue }
   }
 
   /// Inherited italic toggle applied to descendant `Text` views.
   public var isItalic: Bool? {
-    get {
-      Self.activeRecorder?.record(.isItalic) { .isItalic(storage.isItalic) }
-      return storage.isItalic
-    }
-    set {
-      Self.activeWriteTracker?.record(.isItalic)
-      guard storage.isItalic != newValue else { return }
-      ensureUnique().isItalic = newValue
-    }
+    get { self[IsItalicKey.self] }
+    set { self[IsItalicKey.self] = newValue }
   }
 
   /// Inherited underline toggle applied to descendant `Text` views.
   public var isUnderlined: Bool? {
-    get {
-      Self.activeRecorder?.record(.isUnderlined) { .isUnderlined(storage.isUnderlined) }
-      return storage.isUnderlined
-    }
-    set {
-      Self.activeWriteTracker?.record(.isUnderlined)
-      guard storage.isUnderlined != newValue else { return }
-      ensureUnique().isUnderlined = newValue
-    }
+    get { self[IsUnderlinedKey.self] }
+    set { self[IsUnderlinedKey.self] = newValue }
   }
 
   /// Inherited strikethrough toggle applied to descendant `Text` views.
   public var isStrikethrough: Bool? {
-    get {
-      Self.activeRecorder?.record(.isStrikethrough) { .isStrikethrough(storage.isStrikethrough) }
-      return storage.isStrikethrough
-    }
-    set {
-      Self.activeWriteTracker?.record(.isStrikethrough)
-      guard storage.isStrikethrough != newValue else { return }
-      ensureUnique().isStrikethrough = newValue
-    }
+    get { self[IsStrikethroughKey.self] }
+    set { self[IsStrikethroughKey.self] = newValue }
   }
 
   /// Inherited paragraph alignment applied to descendant `Text` views.
   public var multilineTextAlignment: TextAlignment? {
-    get {
-      Self.activeRecorder?.record(.multilineTextAlignment) {
-        .multilineTextAlignment(storage.multilineTextAlignment)
-      }
-      return storage.multilineTextAlignment
-    }
-    set {
-      Self.activeWriteTracker?.record(.multilineTextAlignment)
-      guard storage.multilineTextAlignment != newValue else { return }
-      ensureUnique().multilineTextAlignment = newValue
-    }
+    get { self[MultilineTextAlignmentKey.self] }
+    set { self[MultilineTextAlignmentKey.self] = newValue }
   }
 
   /// Inherited maximum line count applied to descendant `Text` views.
   public var lineLimit: Int? {
-    get {
-      Self.activeRecorder?.record(.lineLimit) { .lineLimit(storage.lineLimit) }
-      return storage.lineLimit
-    }
-    set {
-      Self.activeWriteTracker?.record(.lineLimit)
-      guard storage.lineLimit != newValue else { return }
-      ensureUnique().lineLimit = newValue
-    }
+    get { self[LineLimitKey.self] }
+    set { self[LineLimitKey.self] = newValue }
   }
 
   /// Active layout direction (`.leftToRight` or `.rightToLeft`) propagated to all layout nodes.
@@ -212,60 +201,67 @@ extension EnvironmentValues {
 
   /// Whether read-only `Text` views in this subtree permit pointer selection and clipboard copy.
   public var textSelectionEnabled: Bool {
-    get {
-      Self.activeRecorder?.record(.textSelectionEnabled) {
-        .textSelectionEnabled(storage.textSelectionEnabled)
-      }
-      return storage.textSelectionEnabled
-    }
-    set {
-      Self.activeWriteTracker?.record(.textSelectionEnabled)
-      guard storage.textSelectionEnabled != newValue else { return }
-      ensureUnique().textSelectionEnabled = newValue
-    }
+    get { self[TextSelectionEnabledKey.self] }
+    set { self[TextSelectionEnabledKey.self] = newValue }
+  }
+
+  internal static var textSelectionEnabledKeyID: EnvironmentKeyID {
+    .custom(ObjectIdentifier(TextSelectionEnabledKey.self))
   }
 
   /// Inherited ellipsis truncation mode applied to descendant `Text` views.
   public var truncationMode: TruncationMode? {
-    get {
-      Self.activeRecorder?.record(.truncationMode) { .truncationMode(storage.truncationMode) }
-      return storage.truncationMode
-    }
-    set {
-      Self.activeWriteTracker?.record(.truncationMode)
-      guard storage.truncationMode != newValue else { return }
-      ensureUnique().truncationMode = newValue
-    }
+    get { self[TruncationModeKey.self] }
+    set { self[TruncationModeKey.self] = newValue }
   }
 
   /// Inherited minimum font scale factor applied to descendant `Text` views.
   public var minimumScaleFactor: Float? {
-    get {
-      Self.activeRecorder?.record(.minimumScaleFactor) {
-        .minimumScaleFactor(storage.minimumScaleFactor)
-      }
-      return storage.minimumScaleFactor
-    }
-    set {
-      Self.activeWriteTracker?.record(.minimumScaleFactor)
-      let safe = newValue.map(TextStyle.sanitizeMinimumScaleFactor)
-      guard storage.minimumScaleFactor != safe else { return }
-      ensureUnique().minimumScaleFactor = safe
-    }
+    get { self[MinimumScaleFactorKey.self] }
+    set { self[MinimumScaleFactorKey.self] = newValue.map(TextStyle.sanitizeMinimumScaleFactor) }
   }
 
   /// Inherited vertical baseline offset in logical points applied to descendant `Text` views.
   public var baselineOffset: Float? {
-    get {
-      Self.activeRecorder?.record(.baselineOffset) { .baselineOffset(storage.baselineOffset) }
-      return storage.baselineOffset
+    get { self[BaselineOffsetKey.self] }
+    set { self[BaselineOffsetKey.self] = newValue.flatMap { $0.isFinite ? $0 : nil } }
+  }
+
+  /// Copy only assigned values, including explicit nils. The source is a patch, not a
+  /// dependency on the enclosing environment; destination writes still shadow inherited keys.
+  internal mutating func mergeText(from source: Self, fields: StylePatchFields) {
+    if Self.activeRecorder != nil {
+      Self.$activeRecorder.withValue(nil) { copyText(from: source, fields: fields) }
+    } else {
+      copyText(from: source, fields: fields)
     }
-    set {
-      Self.activeWriteTracker?.record(.baselineOffset)
-      let safe = newValue.flatMap { $0.isFinite ? $0 : nil }
-      guard storage.baselineOffset != safe else { return }
-      ensureUnique().baselineOffset = safe
+  }
+
+  private mutating func copyText(from source: Self, fields f: StylePatchFields) {
+    if f.contains(.foregroundStyle) { foregroundStyle = source.foregroundStyle }
+    if f.contains(.secondaryForegroundStyle) {
+      secondaryForegroundStyle = source.secondaryForegroundStyle
     }
+    if f.contains(.tertiaryForegroundStyle) {
+      tertiaryForegroundStyle = source.tertiaryForegroundStyle
+    }
+    if f.contains(.textFont) { font = source.font }
+    if f.contains(.semanticFont) { semanticFont = source.semanticFont }
+    if f.contains(.fontDesign) { fontDesign = source.fontDesign }
+    if f.contains(.fontWidth) { fontWidth = source.fontWidth }
+    if f.contains(.fontFamily) { fontFamily = source.fontFamily }
+    if f.contains(.fontWeight) { fontWeight = source.fontWeight }
+    if f.contains(.isBold) { isBold = source.isBold }
+    if f.contains(.isItalic) { isItalic = source.isItalic }
+    if f.contains(.isUnderlined) { isUnderlined = source.isUnderlined }
+    if f.contains(.isStrikethrough) { isStrikethrough = source.isStrikethrough }
+    if f.contains(.multilineTextAlignment) {
+      multilineTextAlignment = source.multilineTextAlignment
+    }
+    if f.contains(.lineLimit) { lineLimit = source.lineLimit }
+    if f.contains(.truncationMode) { truncationMode = source.truncationMode }
+    if f.contains(.minimumScaleFactor) { minimumScaleFactor = source.minimumScaleFactor }
+    if f.contains(.baselineOffset) { baselineOffset = source.baselineOffset }
   }
 
   internal var rawTheme: Theme { storage.themeBox.value }
@@ -279,40 +275,33 @@ extension EnvironmentValues {
   internal var rawViewportSize: SIMD2<Float> { storage.viewportSize }
   internal var rawSafeAreaInsets: EdgeInsets { storage.safeAreaInsets }
   internal var rawLayoutDirection: LayoutDirection { storage.layoutDirection }
-  internal var rawTextSelectionEnabled: Bool { storage.textSelectionEnabled }
   internal var rawTintColor: Color? { storage.tintColor }
   internal var rawForegroundStyle: AnyShapeStyle? { storage.foregroundStyle }
   internal var rawFont: TextStyle? { storage.font }
   internal var rawSemanticFont: Font? { storage.semanticFont }
-  internal var rawFontDesign: FontDesign? { storage.fontDesign }
-  internal var rawFontWidth: FontWidth? { storage.fontWidth }
-  internal var rawFontFamily: String? { storage.fontFamily }
   internal var rawFontWeight: FontWeight? { storage.fontWeight }
-  internal var rawIsBold: Bool? { storage.isBold }
-  internal var rawIsItalic: Bool? { storage.isItalic }
-  internal var rawIsUnderlined: Bool? { storage.isUnderlined }
-  internal var rawIsStrikethrough: Bool? { storage.isStrikethrough }
-  internal var rawMultilineTextAlignment: TextAlignment? { storage.multilineTextAlignment }
-  internal var rawLineLimit: Int? { storage.lineLimit }
-  internal var rawTruncationMode: TruncationMode? { storage.truncationMode }
-  internal var rawMinimumScaleFactor: Float? { storage.minimumScaleFactor }
-  internal var rawBaselineOffset: Float? { storage.baselineOffset }
 
   internal func rawCustomEntry(for id: ObjectIdentifier) -> AnyEnvironmentEntry? {
     storage.custom[id]
+  }
+
+  internal mutating func mutateTrackingKeys(
+    _ body: (inout EnvironmentValues) -> Void
+  ) -> [EnvironmentKeyID] {
+    let tracker = EnvironmentWriteTracker()
+    Self.$activeWriteTracker.withValue(tracker) {
+      Self.$activeRecorder.withValue(nil) {
+        body(&self)
+      }
+    }
+    return tracker.takeKeys()
   }
 
   internal mutating func setTrackingKeys<V>(
     _ keyPath: WritableKeyPath<EnvironmentValues, V>,
     to value: V
   ) -> [EnvironmentKeyID] {
-    let tracker = EnvironmentWriteTracker()
-    Self.$activeWriteTracker.withValue(tracker) {
-      Self.$activeRecorder.withValue(nil) {
-        self[keyPath: keyPath] = value
-      }
-    }
-    return tracker.takeKeys()
+    mutateTrackingKeys { $0[keyPath: keyPath] = value }
   }
 
   internal func withCurrent<T>(_ body: () throws -> T) rethrows -> T {

@@ -1,4 +1,4 @@
-public import SerenaCore
+internal import SerenaCore
 public import SerenaHost
 internal import SerenaRender
 internal import SerenaRuntime
@@ -16,9 +16,9 @@ public struct MenuBarExtraDescriptor: Sendable {
   public let panelID: String?
   public let onClick: (@Sendable () -> Void)?
   public let onMenuItemSelected: (@Sendable (String) -> Void)?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
-  public init(
+  internal init(
     id: String,
     title: String,
     symbolName: String? = nil,
@@ -46,7 +46,7 @@ public struct MenuBarExtraDescriptor: Sendable {
     self.provenance = provenance
   }
 
-  public func makeTrayItemSpec() -> SystemTrayItemSpec {
+  package func makeTrayItemSpec() -> SystemTrayItemSpec {
     SystemTrayItemSpec(
       id: id,
       title: title,
@@ -73,7 +73,7 @@ public struct OverlayPanel<Content: View>: PrimitiveScene, SceneLowerable {
   public let contentSizing: ContentSizing
   public let initiallyVisible: Bool
   public let transparent: Bool
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let content: @AppActor () -> Content
 
   public init(
@@ -162,7 +162,7 @@ public struct MenuBarExtra<Content: View>: PrimitiveScene, SceneLowerable {
   public let panelHeight: Int
   public let onClick: (@Sendable () -> Void)?
   public let onMenuItemSelected: (@Sendable (String) -> Void)?
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let content: (@AppActor () -> Content)?
 
   /// Declares a `MenuBarExtra` whose click toggles an inline prewarmed `OverlayPanel`.

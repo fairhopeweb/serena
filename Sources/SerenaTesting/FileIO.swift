@@ -35,25 +35,22 @@ public enum FileIOError: Error, Sendable, Equatable, CustomStringConvertible {
 
 /// Snapshot of file modification metadata returned by `POSIXFileIO.fileStat(at:)`.
 @frozen
-public struct POSIXFileStat: BitwiseCopyable, Sendable, Equatable {
-  public let modificationTime: Double
-  public let size: Int64
-
-  public init(modificationTime: Double, size: Int64) {
-    self.modificationTime = modificationTime
-    self.size = size
-  }
+package struct POSIXFileStat: BitwiseCopyable, Sendable, Equatable {
+  package let modificationTime: Double
+  package let size: Int64
+  package let device: UInt64?
+  package let fileNumber: UInt64?
 }
 
 /// Cross-platform file I/O helpers backed by `FoundationEssentials.FileManager` and `Data`.
-public enum POSIXFileIO {
+package enum POSIXFileIO {
   /// Returns `true` when `path` is non-empty and free of embedded NUL bytes.
-  public static func isValidPath(_ path: String) -> Bool {
+  package static func isValidPath(_ path: String) -> Bool {
     !path.isEmpty && !path.utf8.contains(0)
   }
 
   /// Reads all bytes from the file at `path`.
-  public static func readBytes(at path: String) throws(FileIOError) -> [UInt8] {
+  package static func readBytes(at path: String) throws(FileIOError) -> [UInt8] {
     guard Self.isValidPath(path) else {
       throw .invalidPath(path: path)
     }
@@ -66,7 +63,7 @@ public enum POSIXFileIO {
   }
 
   /// Reads and validates a UTF-8 text file at `path`.
-  public static func readUTF8(at path: String) throws(FileIOError) -> String {
+  package static func readUTF8(at path: String) throws(FileIOError) -> String {
     let bytes = try Self.readBytes(at: path)
     guard let text = String(validating: bytes, as: UTF8.self) else {
       throw .invalidUTF8(path: path)
@@ -75,7 +72,7 @@ public enum POSIXFileIO {
   }
 
   /// Atomically writes `bytes` to `path`, creating or replacing the file.
-  public static func writeBytes(_ bytes: [UInt8], to path: String) throws(FileIOError) {
+  package static func writeBytes(_ bytes: [UInt8], to path: String) throws(FileIOError) {
     guard Self.isValidPath(path) else {
       throw .invalidPath(path: path)
     }
@@ -87,12 +84,12 @@ public enum POSIXFileIO {
   }
 
   /// Atomically writes UTF-8 `text` to `path`, creating or replacing the file.
-  public static func writeUTF8(_ text: String, to path: String) throws(FileIOError) {
+  package static func writeUTF8(_ text: String, to path: String) throws(FileIOError) {
     try Self.writeBytes(Array(text.utf8), to: path)
   }
 
   /// Streams a copy of the file at `source` to `destination` without buffering the whole file.
-  public static func copyFile(from source: String, to destination: String) throws(FileIOError) {
+  package static func copyFile(from source: String, to destination: String) throws(FileIOError) {
     guard Self.isValidPath(source) else {
       throw .invalidPath(path: source)
     }
@@ -128,7 +125,7 @@ public enum POSIXFileIO {
   }
 
   /// Returns `true` if a filesystem entry exists at `path`.
-  public static func fileExists(at path: String) -> Bool {
+  package static func fileExists(at path: String) -> Bool {
     guard Self.isValidPath(path) else {
       return false
     }
@@ -136,7 +133,7 @@ public enum POSIXFileIO {
   }
 
   /// Returns `true` if `path` resolves to an existing executable regular file.
-  public static func isExecutableFile(at path: String) -> Bool {
+  package static func isExecutableFile(at path: String) -> Bool {
     guard Self.isValidPath(path) else {
       return false
     }
@@ -157,7 +154,7 @@ public enum POSIXFileIO {
   }
 
   /// Returns high-resolution modification time (seconds since Unix epoch) and byte size.
-  public static func fileStat(at path: String) -> POSIXFileStat? {
+  package static func fileStat(at path: String) -> POSIXFileStat? {
     guard Self.isValidPath(path) else {
       return nil
     }
@@ -171,18 +168,29 @@ public enum POSIXFileIO {
     guard let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 else {
       return nil
     }
-    let size = Self.extractInt64(attrs[.size]) ?? 0
-    return POSIXFileStat(modificationTime: mtime, size: size)
+    return POSIXFileStat(
+      modificationTime: mtime,
+      size: Self.extractInt64(attrs[.size]) ?? 0,
+      device: Self.identityBits(attrs[.systemNumber]),
+      fileNumber: Self.identityBits(attrs[.systemFileNumber])
+    )
+  }
+
+  private static func identityBits(_ raw: Any?) -> UInt64? {
+    if let value = raw as? any BinaryInteger { return UInt64(truncatingIfNeeded: value) }
+    if let value = raw as? UInt64 { return value }
+    if let value = raw as? Int64 { return UInt64(bitPattern: value) }
+    return nil
   }
 
   /// Returns the file's modification timestamp in seconds since Unix epoch, or `nil` if absent.
-  public static func modificationTime(at path: String) -> Double? {
+  package static func modificationTime(at path: String) -> Double? {
     Self.fileStat(at: path)?.modificationTime
   }
 
   /// Removes the entry at `path` if it exists; returns `true` when an entry was removed.
   @discardableResult
-  public static func removeIfExists(at path: String) -> Bool {
+  package static func removeIfExists(at path: String) -> Bool {
     guard Self.isValidPath(path) else {
       return false
     }
@@ -198,13 +206,13 @@ public enum POSIXFileIO {
   }
 
   /// Reads a process environment variable by `name`, returning `nil` if unset or invalid.
-  public static func environmentVariable(_ name: String) -> String? {
+  package static func environmentVariable(_ name: String) -> String? {
     SerenaConfiguration.environmentVariable(name)
   }
 
   /// Returns the platform temporary directory path without a trailing separator
   /// (except drive roots), honoring `TMPDIR`, `TEMP`, and `TMP`.
-  public static var temporaryDirectory: String {
+  package static var temporaryDirectory: String {
     var path = FileManager.default.temporaryDirectory.standardizedFileURL.path
     while path.count > 1 && (path.hasSuffix("/") || path.hasSuffix("\\")) {
       #if os(Windows)

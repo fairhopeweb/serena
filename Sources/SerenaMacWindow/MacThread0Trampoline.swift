@@ -28,9 +28,11 @@
         MainActor.assumeIsolated(body)
         return
       }
-      RunLoop.main.perform(inModes: [.common]) {
+      let loop = CFRunLoopGetMain()
+      CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) {
         MainActor.assumeIsolated(body)
       }
+      CFRunLoopWakeUp(loop)
     }
 
     /// Validates an opaque `NativeSurfaceHandle` as a live `NSWindow` on OS Thread 0.
@@ -71,17 +73,25 @@
     }
   }
 
-  /// `@safe` Sendable wrapper around an opaque `NSEvent` monitor token that is only ever passed
-  /// to `NSEvent.removeMonitor` on OS Thread 0.
-  @safe
-  internal final class EventMonitorTokenBox: @unchecked Sendable {
+  /// Thread-0-only weak window reference shared by the event monitors and their teardown.
+  @MainActor
+  internal final class WeakWindowBox {
+    internal weak var window: NSWindow?
+
+    internal init(_ window: NSWindow) {
+      self.window = window
+    }
+  }
+
+  /// Keeps the opaque `NSEvent` monitor token on Thread 0.
+  @MainActor
+  internal final class EventMonitorTokenBox {
     private let token: Any
 
     internal init(_ token: Any) {
       self.token = token
     }
 
-    @MainActor
     internal func remove() {
       NSEvent.removeMonitor(token)
     }

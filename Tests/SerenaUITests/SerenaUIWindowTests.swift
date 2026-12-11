@@ -38,7 +38,7 @@ private struct WindowTestView: View {
       Toggle("Feature", isOn: Binding(get: { model.toggleOn }, set: { model.toggleOn = $0 }))
         .id("feature-toggle")
       Text("Docs Link")
-        .role(.link)
+        .accessibilityRole(.link)
         .id("docs-link")
       TextField("Primary", controller: model.controller, placeholder: "Type here") { updated in
         model.lastChangedText = updated

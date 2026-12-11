@@ -20,7 +20,7 @@ public struct BenchmarkResult: Sendable, Equatable {
   /// `0 <= p50Ms <= budgetMs`.
   public let passedBudget: Bool
 
-  public init(
+  package init(
     name: String,
     samples: Int,
     minMs: Double,
@@ -125,13 +125,13 @@ public enum BenchmarkRunner {
   }
 
   /// Converts a Swift `Duration` into exact floating-point milliseconds.
-  public static func durationToMilliseconds(_ duration: Duration) -> Double {
+  package static func durationToMilliseconds(_ duration: Duration) -> Double {
     let (seconds, attoseconds) = duration.components
     return Double(seconds) * 1_000.0 + Double(attoseconds) / 1_000_000_000_000_000.0
   }
 
   /// Computes a deterministic linearly interpolated percentile over a pre-sorted ascending slice.
-  public static func percentile(_ sortedSamples: [Double], fraction: Double) -> Double {
+  package static func percentile(_ sortedSamples: [Double], fraction: Double) -> Double {
     guard !sortedSamples.isEmpty else {
       return 0.0
     }

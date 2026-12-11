@@ -60,8 +60,14 @@
     }
 
     private static func compileSharedLibrary(dylibPath: String, sourcePath: String) -> Int32 {
+      #if os(macOS)
+        // Use the SDK-aware system driver even when Swiftly is first in the parent PATH.
+        let compilers = ["/usr/bin/clang", "cc"]
+      #else
+        let compilers = ["clang", "cc"]
+      #endif
       var lastStatus: Int32 = -1
-      for compiler in ["clang", "cc"] {
+      for compiler in compilers {
         let status = runCompiler(
           executable: compiler,
           args: [compiler, "-shared", "-fPIC", "-O1", "-o", dylibPath, sourcePath]

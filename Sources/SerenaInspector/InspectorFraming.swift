@@ -13,7 +13,7 @@ package import NIOCore
 #endif
 
 /// Framing errors raised when a peer sends an oversized, non-UTF-8, or newline-injected frame.
-public enum InspectorFramingError: Error, Sendable, Equatable {
+package enum InspectorFramingError: Error, Sendable, Equatable {
   case lineTooLong(limit: Int)
   case invalidUTF8
   case embeddedNewline

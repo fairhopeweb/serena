@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 internal import SerenaLayout
 internal import SerenaRuntime
 
@@ -119,25 +119,11 @@ extension View {
 
 /// Container clipping `content` to any `Shape`, using the analytic SDF fast-path for `Rectangle`
 /// and `RoundedRectangle` and GPU `clipShapePrimitives` for arbitrary shapes.
-public struct ClipShapeView<Content: View, ClipShape: Shape>: PrimitiveView, ViewLowerable {
-  public let content: Content
-  public let shape: ClipShape
-  public let fillStyle: FillStyle
-  public let provenance: SourceProvenance
-
-  public init(
-    content: Content,
-    shape: ClipShape,
-    style: FillStyle = FillStyle(),
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column
-  ) {
-    self.content = content
-    self.shape = shape
-    self.fillStyle = style
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-  }
+internal struct ClipShapeView<Content: View, ClipShape: Shape>: PrimitiveView, ViewLowerable {
+  let content: Content
+  let shape: ClipShape
+  let fillStyle: FillStyle
+  let provenance: SourceProvenance
 
   @AppActor
   internal func lower(
@@ -232,25 +218,11 @@ public struct ClipShapeView<Content: View, ClipShape: Shape>: PrimitiveView, Vie
 // MARK: - MaskLayerView & .mask
 
 /// Container masking `content` using any `Mask` view lowered into `NodeDescriptor.maskDescriptor`.
-public struct MaskLayerView<Content: View, Mask: View>: PrimitiveView, ViewLowerable {
-  public let alignment: Alignment
-  public let provenance: SourceProvenance
-  public let content: Content
-  public let mask: Mask
-
-  public init(
-    alignment: Alignment = .center,
-    fileID: StaticString = #fileID,
-    line: UInt = #line,
-    column: UInt = #column,
-    content: Content,
-    @ViewBuilder mask: () -> Mask
-  ) {
-    self.alignment = alignment
-    self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.content = content
-    self.mask = mask()
-  }
+internal struct MaskLayerView<Content: View, Mask: View>: PrimitiveView, ViewLowerable {
+  let alignment: Alignment
+  let provenance: SourceProvenance
+  let content: Content
+  let mask: Mask
 
   @AppActor
   internal func lower(
@@ -336,14 +308,12 @@ extension View {
     fileID: StaticString = #fileID,
     line: UInt = #line,
     column: UInt = #column
-  ) -> ClipShapeView<Self, S> {
+  ) -> some View {
     ClipShapeView(
       content: self,
       shape: shape,
-      style: style,
-      fileID: fileID,
-      line: line,
-      column: column
+      fillStyle: style,
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column)
     )
   }
 
@@ -354,14 +324,12 @@ extension View {
     line: UInt = #line,
     column: UInt = #column,
     @ViewBuilder _ mask: () -> Mask
-  ) -> MaskLayerView<Self, Mask> {
+  ) -> some View {
     MaskLayerView(
       alignment: alignment,
-      fileID: fileID,
-      line: line,
-      column: column,
+      provenance: SourceProvenance(fileID: fileID, line: line, column: column),
       content: self,
-      mask: mask
+      mask: mask()
     )
   }
 }

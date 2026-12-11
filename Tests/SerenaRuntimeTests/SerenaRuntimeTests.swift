@@ -159,9 +159,7 @@ struct SerenaRuntimeTests {
             height: .points(40)
           ),
           visual: NodeVisual(
-            liveBackground: liveColor,
-            liveOpacity: liveOpacity,
-            liveOffset: liveOffset
+            live: .init(background: liveColor, opacity: liveOpacity, offset: liveOffset)
           )
         )
       ]
@@ -213,9 +211,11 @@ struct SerenaRuntimeTests {
       id: 1,
       style: CompactStyle(width: .points(160), height: .points(100)),
       visual: NodeVisual(
-        gradient: .vertical(
-          top: Color.srgb(red: 0.1, green: 0.2, blue: 0.6),
-          bottom: Color.srgb(red: 0.6, green: 0.2, blue: 0.3)
+        content: .init(
+          gradient: .vertical(
+            top: Color.srgb(red: 0.1, green: 0.2, blue: 0.6),
+            bottom: Color.srgb(red: 0.6, green: 0.2, blue: 0.3)
+          )
         )
       ),
       children: [
@@ -234,8 +234,8 @@ struct SerenaRuntimeTests {
             borderWidth: 1,
             cornerRadii: SIMD4(repeating: 10),
             opacity: 0.85,
-            backdropBlurSigma: 4,
-            layerIsolation: true
+            layerIsolation: true,
+            layer: .init(backdropBlurSigma: 4)
           ),
           children: [
             NodeDescriptor(
@@ -286,9 +286,11 @@ struct SerenaRuntimeTests {
             borderColor: .white,
             borderWidth: 1,
             cornerRadii: SIMD4(repeating: 8),
-            shadowColor: Color(red: 0, green: 0, blue: 0, alpha: 0.4),
-            shadowSigma: 4,
-            shadowOffset: SIMD2(0, 2)
+            shadow: .init(
+              color: Color(red: 0, green: 0, blue: 0, alpha: 0.4),
+              sigma: 4,
+              offset: SIMD2(0, 2)
+            )
           ),
           children: [
             NodeDescriptor(

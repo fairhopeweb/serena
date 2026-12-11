@@ -14,17 +14,6 @@ public struct LiveBits: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 }
 
-/// Token identifying a wake observer registered on a `Live<Value>` binding.
-@frozen
-public struct LiveWakeToken: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public let rawValue: UInt64
-
-  @inlinable
-  public init(rawValue: UInt64) {
-    self.rawValue = rawValue
-  }
-}
-
 /// Types that can be atomically published into a 128-bit `Live` slot.
 ///
 /// NaN is rejected (returns `nil`), infinities clamp to `±Float.greatestFiniteMagnitude`, and
@@ -121,16 +110,6 @@ extension Color: LiveValue {
 /// (`wasm32` / `armv7`), storage falls back cleanly to a `Mutex`-guarded `LiveBits` payload so
 /// high 32-bit lanes never truncate or trap.
 public final class Live<Value: LiveValue>: Sendable {
-  private struct WakeObserver: Sendable {
-    let token: LiveWakeToken
-    let handler: @Sendable () -> Void
-  }
-
-  private struct WakeState: Sendable {
-    var nextToken: UInt64 = 0
-    var observers: [WakeObserver] = []
-  }
-
   #if _pointerBitWidth(_64)
     private let storage: Atomic<WordPair>
     private let generation: Atomic<UInt64>
@@ -142,8 +121,7 @@ public final class Live<Value: LiveValue>: Sendable {
     private let storage: Mutex<FallbackState>
   #endif
 
-  private let hasWakeObservers = Atomic<Bool>(false)
-  private let wakeState = Mutex(WakeState())
+  private let wakeObservers: LiveWakeObservers
 
   public init(_ initialValue: Value, onWake: (@Sendable () -> Void)? = nil) {
     let encoded = initialValue.encodeLiveBits() ?? LiveBits(low: 0, high: 0)
@@ -153,9 +131,7 @@ public final class Live<Value: LiveValue>: Sendable {
     #else
       self.storage = Mutex(FallbackState(bits: encoded, version: 1))
     #endif
-    if let onWake {
-      _ = addWakeObserver(onWake)
-    }
+    self.wakeObservers = LiveWakeObservers(onWake)
   }
 
   /// Reads the latest coherent value atomically.
@@ -169,8 +145,10 @@ public final class Live<Value: LiveValue>: Sendable {
     #endif
   }
 
-  /// Monotonically increasing write counter for render-side change detection.
-  public var version: UInt64 {
+  /// Monotonic dirty hint, wrapping at `UInt64.max`. Each changed write advances it once
+  /// after publishing. Read it before sampling `value` and compare for inequality on the next
+  /// pass: a concurrent write can make the sample newer than the hint. They are not an atomic pair.
+  package var version: UInt64 {
     #if _pointerBitWidth(_64)
       return generation.load(ordering: .acquiring)
     #else
@@ -181,25 +159,14 @@ public final class Live<Value: LiveValue>: Sendable {
   /// Registers a lightweight wake callback invoked strictly outside internal locks whenever
   /// `set(_:)` publishes a changed bit pattern.
   @discardableResult
-  public func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
-    wakeState.withLock { current in
-      current.nextToken &+= 1
-      let token = LiveWakeToken(rawValue: current.nextToken)
-      current.observers.append(WakeObserver(token: token, handler: handler))
-      hasWakeObservers.store(true, ordering: .sequentiallyConsistent)
-      return token
-    }
+  package func addWakeObserver(_ handler: @escaping @Sendable () -> Void) -> LiveWakeToken {
+    wakeObservers.add(handler)
   }
 
   /// Unregisters the wake observer matching `token`. When no observers remain, subsequent writes
   /// return to the zero-lock fast path.
-  public func removeWakeObserver(_ token: LiveWakeToken) {
-    wakeState.withLock { current in
-      current.observers.removeAll { $0.token == token }
-      if current.observers.isEmpty {
-        hasWakeObservers.store(false, ordering: .sequentiallyConsistent)
-      }
-    }
+  package func removeWakeObserver(_ token: LiveWakeToken) {
+    wakeObservers.remove(token)
   }
 
   /// Atomically publishes a new value. Returns `true` if the encoded bit pattern changed.
@@ -211,9 +178,7 @@ public final class Live<Value: LiveValue>: Sendable {
     guard storeBits(bits) else {
       return false
     }
-    if hasWakeObservers.load(ordering: .sequentiallyConsistent) {
-      notifyWakeObservers()
-    }
+    wakeObservers.notify()
     return true
   }
 
@@ -236,12 +201,5 @@ public final class Live<Value: LiveValue>: Sendable {
         return true
       }
     #endif
-  }
-
-  private func notifyWakeObservers() {
-    let snapshot = wakeState.withLock { $0.observers }
-    for observer in snapshot {
-      observer.handler()
-    }
   }
 }

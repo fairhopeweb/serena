@@ -49,39 +49,39 @@ public enum CLIArgsError: Error, Sendable, Equatable, CustomStringConvertible {
 /// selection, live inspector serving, hot-token patching, and log-level control.
 public struct CLIArgs: Sendable, Equatable {
   /// Maximum finite timestamp supported by `--at` (24 hours in seconds).
-  public static let maxAtSeconds: Double = 86_400.0
+  package static let maxAtSeconds: Double = 86_400.0
 
-  public var snapPath: String?
-  public var treePath: String?
-  public var scriptPath: String?
-  public var tracePath: String?
-  public var stripPath: String?
-  public var videoPath: String?
-  public var atSeconds: Double?
+  package var snapPath: String?
+  package var treePath: String?
+  package var scriptPath: String?
+  package var tracePath: String?
+  package var stripPath: String?
+  package var videoPath: String?
+  package var atSeconds: Double?
   public var width: Int
   public var height: Int
   public var scale: Float
   public var colorScheme: ColorScheme
-  public var fps: Double
-  public var frames: Int?
-  public var columns: Int
-  public var settle: Bool
+  package var fps: Double
+  package var frames: Int?
+  package var columns: Int
+  package var settle: Bool
   public var scene: String?
   public var listScenes: Bool
-  public var inspectorSocketPath: String?
-  public var inspectorTCPHost: String?
-  public var inspectorTCPPort: Int?
-  public var hotTokensPath: String?
-  public var forceWindow: Bool
-  public var forceHeadless: Bool
-  public var title: String?
-  public var presentMode: SurfacePresentMode
-  public var logLevel: Logger.Level?
+  package var inspectorSocketPath: String?
+  package var inspectorTCPHost: String?
+  package var inspectorTCPPort: Int?
+  package var hotTokensPath: String?
+  package var forceWindow: Bool
+  package var forceHeadless: Bool
+  package var title: String?
+  package var presentMode: SurfacePresentMode
+  package var logLevel: Logger.Level?
   public var showHelp: Bool
-  public var showHiddenHelp: Bool
-  public var hasExplicitSize: Bool
-  public var hasExplicitTheme: Bool
-  public var hasExplicitPresentMode: Bool
+  package var showHiddenHelp: Bool
+  package var hasExplicitSize: Bool
+  package var hasExplicitTheme: Bool
+  package var hasExplicitPresentMode: Bool
 
   public init(
     snapPath: String? = nil,
@@ -150,17 +150,17 @@ public struct CLIArgs: Sendable, Equatable {
   }
 
   /// Whether any headless artifact export flag was specified.
-  public var hasHeadlessOutputs: Bool {
+  package var hasHeadlessOutputs: Bool {
     snapPath != nil || treePath != nil || tracePath != nil || stripPath != nil || videoPath != nil
   }
 
   /// Whether any headless export, script replay, or scene-listing flag was specified.
-  public var hasHeadlessOutputFlags: Bool {
+  package var hasHeadlessOutputFlags: Bool {
     hasHeadlessOutputs || scriptPath != nil || listScenes
   }
 
   /// Whether `SERENA_HEADLESS` is set to a truthy value (`1`, `true`, `yes`) in configuration.
-  public static var isSerenaHeadlessEnvSet: Bool {
+  package static var isSerenaHeadlessEnvSet: Bool {
     guard let raw = SerenaConfiguration.trimmedString(forKey: "serena.headless") else {
       return false
     }
@@ -184,14 +184,14 @@ public struct CLIArgs: Sendable, Equatable {
   }
 
   /// Deterministic live-window mode check accepting an explicit `SERENA_HEADLESS` state.
-  public func shouldRunLiveWindow(isHeadlessEnvSet: Bool) -> Bool {
+  package func shouldRunLiveWindow(isHeadlessEnvSet: Bool) -> Bool {
     forceWindow
       || (!forceHeadless && !hasHeadlessOutputFlags && inspectorSocketPath == nil
         && inspectorTCPPort == nil && !isHeadlessEnvSet)
   }
 
   /// Parses `CommandLine.arguments`, dropping the leading executable name automatically.
-  public static func parseCommandLine(
+  package static func parseCommandLine(
     _ argv: [String] = CommandLine.arguments
   ) throws(CLIArgsError) -> CLIArgs {
     try Self.parse(argv, dropExecutableName: true)
@@ -220,7 +220,7 @@ public struct CLIArgs: Sendable, Equatable {
 
   /// Parses built-in Serena flags and returns any unrecognized tokens in `extraArguments` for
   /// `ToolingApp.ExtraOptions` parsing.
-  public static func parseSplittingExtras(
+  package static func parseSplittingExtras(
     _ rawArguments: [String],
     dropExecutableName: Bool = false
   ) throws(CLIArgsError) -> (args: CLIArgs, extraArguments: [String]) {
@@ -280,7 +280,7 @@ public struct CLIArgs: Sendable, Equatable {
   }
 
   /// Generates a formatted `--help` usage guide for `executableName`.
-  public static func helpText(
+  package static func helpText(
     executableName: String = "serena",
     abstract: String = "",
     extraHelpLines: [String] = [],

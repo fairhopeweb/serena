@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText
@@ -66,17 +66,17 @@ public struct SplitDiffRow: Identifiable, Sendable, Equatable, Hashable {
 /// Syntax-highlighted unified or side-by-side split diff viewer with semantic added/removed
 /// tinting.
 public struct SplitDiffView: View {
-  public let lines: [DiffLine]
-  public let language: CodeLanguage
-  public let mode: DiffMode
-  public let title: String?
-  public let fontSize: Float
-  public let lineHeight: Float
-  public let scrollOffset: Double
-  public let viewportHeight: Float?
-  public let keyPrefix: String?
-  public let onScroll: (@AppActor (Float) -> Void)?
-  public let provenance: SourceProvenance
+  package let lines: [DiffLine]
+  package let language: CodeLanguage
+  package let mode: DiffMode
+  package let title: String?
+  package let fontSize: Float
+  package let lineHeight: Float
+  package let scrollOffset: Double
+  package let viewportHeight: Float?
+  package let keyPrefix: String?
+  package let onScroll: (@AppActor (Float) -> Void)?
+  package let provenance: SourceProvenance
   @Environment(\.theme) private var theme
 
   public init(
@@ -177,14 +177,14 @@ public struct SplitDiffView: View {
             .background(theme.palette.surfaceInteractive)
             .cornerRadius(theme.radii.pill)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
         .background(theme.palette.surfaceSubtle)
         Divider()
       }
 
       diffRowsView(theme: theme, syntax: syntax, monoStyle: monoStyle, prefix: prefix)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
     }
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
@@ -352,7 +352,7 @@ public struct SplitDiffView: View {
     guard let line else {
       return Box()
         .frame(width: .points(0), minHeight: .points(lineHeight))
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .flexShrink(1)
         .background(theme.palette.surfaceSubtle)
@@ -383,7 +383,7 @@ public struct SplitDiffView: View {
     }
     .padding(horizontal: theme.spacing.xs)
     .frame(width: .points(0), minHeight: .points(lineHeight))
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
     .flexShrink(1)
     .background(bg)

@@ -17,19 +17,19 @@ private import Synchronization
 
 /// Amortized O(N) newline-delimited UTF-8 line framer delegating to
 /// `SerenaInspector.BoundedLineFramer`.
-public struct MCPStdioLineBuffer: Sendable {
+package struct MCPStdioLineBuffer: Sendable {
   /// Default per-line frame cap (4 MiB) matching `SerenaInspector`.
-  public static let defaultMaxLineBytes: Int = BoundedLineFramer.defaultMaxLineBytes
+  package static let defaultMaxLineBytes: Int = BoundedLineFramer.defaultMaxLineBytes
 
-  public var maxLineBytes: Int { framer.maxLineBytes }
+  package var maxLineBytes: Int { framer.maxLineBytes }
   private var framer: BoundedLineFramer
 
-  public init(maxLineBytes: Int = defaultMaxLineBytes) {
+  package init(maxLineBytes: Int = defaultMaxLineBytes) {
     self.framer = BoundedLineFramer(maxLineBytes: maxLineBytes)
   }
 
   /// Appends incoming `bytes`, returning all completed UTF-8 lines (stripping a trailing `\r`).
-  public mutating func append(_ bytes: [UInt8]) throws(PackageError) -> [String] {
+  package mutating func append(_ bytes: [UInt8]) throws(PackageError) -> [String] {
     do {
       return try framer.append(bytes)
     } catch {
@@ -38,7 +38,7 @@ public struct MCPStdioLineBuffer: Sendable {
   }
 
   /// Flushes any trailing unterminated bytes at EOF as a final validated UTF-8 line.
-  public mutating func finish() throws(PackageError) -> String? {
+  package mutating func finish() throws(PackageError) -> String? {
     do {
       return try framer.finish()
     } catch {

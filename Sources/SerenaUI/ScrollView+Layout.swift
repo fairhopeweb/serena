@@ -21,6 +21,7 @@ internal final class ScrollHostBucket {
     [NodeID: (controller: ListController, rows: [(nodeID: NodeID, index: Int)])] = [:]
   internal var observerChainStack: [[StructuralPath]] = []
   internal var activeMomentumScrollNodeID: NodeID?
+  internal var lastVirtualSyncTargetByNodeID: [NodeID: Double] = [:]
 
   internal init() {}
 }

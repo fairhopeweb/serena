@@ -1,16 +1,16 @@
-public import SerenaCore
+package import SerenaCore
 internal import SerenaRef
-public import SerenaRender
+package import SerenaRender
 
 /// GPU-backed `RenderBackend` orchestrating native Apple Metal or `wgpu-native` hardware
 /// rendering alongside `LayerPlanner`, `DamagePlanner`, and `ShaderVariantMachine`,
 /// with seamless deterministic fallback to `SerenaRefBackend` on GPU-less hosts.
-public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
-  public typealias BackendError = SerenaGPUError
+package final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
+  package typealias BackendError = SerenaGPUError
 
   /// Registers `SerenaGPUBackend` as the default `RenderBackendRegistry` factory for
   /// `RenderPipeline`.
-  public static func registerAsDefaultPipelineBackend() {
+  package static func registerAsDefaultPipelineBackend() {
     RenderBackendRegistry.register { request in
       if let backend = try? SerenaGPUBackend(
         width: request.width,
@@ -31,15 +31,14 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     }
   }
 
-  public let executionMode: GPUExecutionMode
-  public let adapterInfo: WebGPUAdapterInfo
-  internal let hardwareRenderer: (any GPUHardwareRenderer)?
+  package let executionMode: GPUExecutionMode
+  package let adapterInfo: WebGPUAdapterInfo
+  internal let hardwareRenderer: GPURenderer?
   internal var referenceBackend: SerenaRefBackend
   internal var currentFramebuffer: RGBA8Framebuffer
   internal var layerPlanner: LayerPlanner
   internal var damagePlanner: DamagePlanner
-  internal var variantState: ShaderVariantMachine.State
-  internal var variantSequence: AttemptSequence
+  internal var variants = StateMachineRunner<ShaderVariantMachine>(initialState: .classic)
   internal var frameCounter: UInt64
   internal var pinnedPipelinesEnabled: Bool
   private var hasPackedOutlineTexels: Bool
@@ -49,13 +48,13 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   internal var lastViewportWidth: Int
   internal var lastViewportHeight: Int
 
-  public private(set) var lastFramePlan: GPUFramePlan
-  public internal(set) var lastSubmitTimings: GPUSubmitTimings = .zero
-  public internal(set) var presentsWithTransaction: Bool = false
+  package private(set) var lastFramePlan: GPUFramePlan
+  package internal(set) var lastSubmitTimings: GPUSubmitTimings = .zero
+  package internal(set) var presentsWithTransaction: Bool = false
 
   /// Convenience initializer: `preferNativeWebGPU: true` uses `.automatic`; `false` uses
   /// `.referenceOnly`.
-  public convenience init(
+  package convenience init(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,
@@ -65,10 +64,10 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     backendPreference: GPUBackendPreference? = nil
   ) {
     let mode: GPUExecutionMode = preferNativeWebGPU ? .automatic : .referenceOnly
-    let renderer: (any GPUHardwareRenderer)?
+    let renderer: GPURenderer?
     if mode == .automatic {
       let preference = backendPreference ?? GPUBackendPreference.envBackendPreference()
-      renderer = GPURendererFactory.tryInitialize(
+      renderer = try? GPURenderer.initialize(
         searchPaths: searchPaths, preference: preference)
     } else {
       renderer = nil
@@ -85,7 +84,7 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
 
   /// Explicit execution-mode initializer; throws `.hardwareUnavailable` when `.hardwareOnly`
   /// cannot initialize a hardware GPU device.
-  public convenience init(
+  package convenience init(
     width: Int,
     height: Int,
     clearColor: SIMD4<Float> = .zero,
@@ -94,17 +93,17 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     pinnedPipelinesEnabled: Bool = true,
     backendPreference: GPUBackendPreference? = nil
   ) throws(SerenaGPUError) {
-    let renderer: (any GPUHardwareRenderer)?
+    let renderer: GPURenderer?
     switch executionMode {
     case .referenceOnly:
       renderer = nil
     case .automatic:
       let preference = backendPreference ?? GPUBackendPreference.envBackendPreference()
-      renderer = GPURendererFactory.tryInitialize(
+      renderer = try? GPURenderer.initialize(
         searchPaths: searchPaths, preference: preference)
     case .hardwareOnly:
       let preference = backendPreference ?? GPUBackendPreference.envBackendPreference()
-      renderer = try GPURendererFactory.initializeRequired(
+      renderer = try GPURenderer.initialize(
         searchPaths: searchPaths, preference: preference)
     }
     self.init(
@@ -122,14 +121,14 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     height: Int,
     clearColor: SIMD4<Float>,
     executionMode: GPUExecutionMode,
-    renderer: (any GPUHardwareRenderer)?,
+    renderer: GPURenderer?,
     pinnedPipelinesEnabled: Bool
   ) {
     let safeW = max(width, 0)
     let safeH = max(height, 0)
     self.executionMode = executionMode
     self.hardwareRenderer = renderer
-    self.adapterInfo = renderer?.adapterInfo ?? .softwareReference
+    self.adapterInfo = renderer?.controls.adapterInfo ?? .softwareReference
     self.referenceBackend = SerenaRefBackend(
       width: renderer == nil ? safeW : 0,
       height: renderer == nil ? safeH : 0,
@@ -138,8 +137,6 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     self.currentFramebuffer = RGBA8Framebuffer(width: 0, height: 0)
     self.layerPlanner = LayerPlanner(maxTargetDimension: adapterInfo.maxTextureDimension2D)
     self.damagePlanner = DamagePlanner()
-    self.variantState = .classic
-    self.variantSequence = AttemptSequence()
     self.frameCounter = 0
     self.pinnedPipelinesEnabled = pinnedPipelinesEnabled
     self.hasPackedOutlineTexels = false
@@ -153,24 +150,26 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   }
 
   /// `true` when backed by a live hardware GPU device (native Apple Metal or WebGPU).
-  public var isUsingHardwareGPU: Bool {
+  package var isUsingHardwareGPU: Bool {
     hardwareRenderer != nil
   }
 
   /// Identity and limits of the active hardware adapter, or `nil` when running on `SerenaRef`.
-  public var activeAdapterInfo: WebGPUAdapterInfo? {
-    hardwareRenderer?.adapterInfo
+  package var activeAdapterInfo: WebGPUAdapterInfo? {
+    isUsingHardwareGPU ? adapterInfo : nil
   }
 
   /// Current rendered RGBA8 framebuffer (populated via GPU readback or `SerenaRef` fallback).
-  public var framebuffer: RGBA8Framebuffer {
+  package var framebuffer: RGBA8Framebuffer {
     guard isUsingHardwareGPU else {
       return referenceBackend.framebuffer
     }
-    if offscreenReadbackPending, let renderer = hardwareRenderer,
-      let readback = try? renderer.readbackLastOffscreenTarget()
+    if offscreenReadbackPending,
+      let readback = try? hardwareRenderer?.readbackLastOffscreenTarget()
     {
-      return readback
+      currentFramebuffer = readback
+      hasCurrentFramebuffer = true
+      offscreenReadbackPending = false
     }
     if hasCurrentFramebuffer {
       return currentFramebuffer
@@ -178,100 +177,97 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     return RGBA8Framebuffer(width: lastViewportWidth, height: lastViewportHeight)
   }
 
-  public var clearColor: SIMD4<Float> {
+  package var clearColor: SIMD4<Float> {
     get { referenceBackend.clearColor }
     set { referenceBackend.clearColor = newValue }
   }
 
-  package var shaderVariantState: ShaderVariantMachine.State { variantState }
-  package var failedCustomEffectCount: Int { hardwareRenderer?.failedCustomEffectCount ?? 0 }
+  package var shaderVariantState: ShaderVariantMachine.State { variants.state }
+  package var failedCustomEffectCount: Int {
+    hardwareRenderer?.controls.failedCustomEffectCount ?? 0
+  }
 
   /// When `true`, live swapchain frames push/pop a blocking validation scope (default `false` for
   /// non-blocking 120 Hz presentation; uncaptured device errors are always recorded).
-  public var validateSwapchainFrames: Bool {
-    get { hardwareRenderer?.validateSwapchainFrames ?? false }
-    set { hardwareRenderer?.validateSwapchainFrames = newValue }
+  package var validateSwapchainFrames: Bool {
+    get { hardwareRenderer?.controls.validateSwapchainFrames ?? false }
+    set { hardwareRenderer?.controls.validateSwapchainFrames = newValue }
   }
 
-  public var outlineStore: WindfoilOutlineStore? {
+  package var outlineStore: WindfoilOutlineStore? {
     get { referenceBackend.outlineStore }
     set {
       referenceBackend.outlineStore = newValue
-      if !hasPackedOutlineTexels, let renderer = hardwareRenderer {
+      if !hasPackedOutlineTexels, let renderer = hardwareRenderer?.controls {
         try? renderer.uploadOutlineStore(newValue)
       }
-      damagePlanner.invalidate()
-      hardwareRenderer?.invalidateRetainedState()
+      invalidateDamage()
     }
   }
 
-  public var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)? {
+  package var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)? {
     get { referenceBackend.outlineEvaluator }
     set {
       referenceBackend.outlineEvaluator = newValue
-      damagePlanner.invalidate()
-      hardwareRenderer?.invalidateRetainedState()
+      invalidateDamage()
     }
   }
 
   /// Optional custom `EffectRegistry` override used for `EffectKind.custom` shader lookups
   /// (falls back to `EffectRegistry.shared` when `nil`).
-  public var effectRegistry: EffectRegistry? {
+  package var effectRegistry: EffectRegistry? {
     get { referenceBackend.effectRegistry }
     set {
       referenceBackend.effectRegistry = newValue
-      hardwareRenderer?.effectRegistry = newValue
-      damagePlanner.invalidate()
-      hardwareRenderer?.invalidateRetainedState()
+      hardwareRenderer?.controls.effectRegistry = newValue
+      invalidateDamage()
     }
   }
 
   /// Uploads raw packed Windfoil outline texel words (4 `UInt32` words = 1 `RGBA32Uint` texel,
   /// 1024 texels per row) directly to the GPU outline texture.
-  public func setPackedOutlineTexels(_ texels: [UInt32]) {
+  package func setPackedOutlineTexels(_ texels: [UInt32]) {
     hasPackedOutlineTexels = !texels.isEmpty
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
       if texels.isEmpty {
         try? renderer.uploadOutlineStore(referenceBackend.outlineStore)
       } else {
         try? renderer.uploadPackedOutlineWords(texels)
       }
     }
-    damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
+    invalidateDamage()
   }
 
   /// Convenience overload accepting `[SIMD4<UInt32>]` directly from `WindfoilPackedStore.texels`.
-  public func setPackedOutlineTexels(_ texels: [SIMD4<UInt32>]) {
+  package func setPackedOutlineTexels(_ texels: [SIMD4<UInt32>]) {
     hasPackedOutlineTexels = !texels.isEmpty
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
       if texels.isEmpty {
         try? renderer.uploadOutlineStore(referenceBackend.outlineStore)
       } else {
         try? renderer.uploadPackedOutlineSIMD4(texels)
       }
     }
-    damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
+    invalidateDamage()
   }
 
   /// Compiles and validates every shader pipeline variant on the active hardware GPU.
-  public func validateAllWGSLShaders() throws(SerenaGPUError) -> [String] {
-    guard let renderer = hardwareRenderer else {
+  package func validateAllWGSLShaders() throws(SerenaGPUError) -> [String] {
+    guard let renderer = hardwareRenderer?.controls else {
       throw .hardwareUnavailable("Real GPU device is required to validate GPU shaders")
     }
     return try renderer.validateAllWGSLShaders()
   }
 
   /// Creates an owned `GPUSurfaceTarget` attached to a native OS window/layer handle.
-  public func createSurfaceTarget(
+  package func createSurfaceTarget(
     descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
     presentMode: SurfacePresentMode = .fifo,
     transparent: Bool = false
   ) throws(SerenaGPUError) -> GPUSurfaceTarget {
-    guard let renderer = hardwareRenderer else {
+    guard let renderer = hardwareRenderer?.controls else {
       throw .hardwareUnavailable("Real GPU device is required to create a GPUSurfaceTarget")
     }
     return try renderer.createSurfaceTarget(
@@ -284,10 +280,10 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   }
 
   @discardableResult
-  public func registerImage(_ image: RGBA8Framebuffer) -> Int {
+  package func registerImage(_ image: RGBA8Framebuffer) -> Int {
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
       do {
         try renderer.uploadImage(image)
       } catch {
@@ -298,10 +294,10 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   }
 
   @discardableResult
-  public func registerGlyphPage(_ page: GlyphPage) -> Int {
+  package func registerGlyphPage(_ page: GlyphPage) -> Int {
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
-    if let renderer = hardwareRenderer {
+    if let renderer = hardwareRenderer?.controls {
+      renderer.invalidateRetainedState()
       do {
         try renderer.uploadGlyphPage(page)
       } catch {
@@ -312,16 +308,16 @@ public final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
   }
 
   /// Invalidates retained partial-damage state so the next frame redraws whole.
-  public func invalidateDamage() {
+  package func invalidateDamage() {
     damagePlanner.invalidate()
-    hardwareRenderer?.invalidateRetainedState()
+    hardwareRenderer?.controls.invalidateRetainedState()
   }
 }
 
 extension SerenaGPUBackend {
   /// Submits one frame: steps `ShaderVariantMachine`, plans layers & damage, stages uploads,
   /// encodes `GPUFramePlan`, and executes real GPU rendering with RGBA8 readback (or CPU fallback).
-  public func submit(
+  package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) {
@@ -329,7 +325,7 @@ extension SerenaGPUBackend {
   }
 
   /// Submits one frame with optional `GPUEffectPayload` slots for `PrimitiveKind.effect`.
-  public func submit(
+  package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload]
@@ -341,7 +337,7 @@ extension SerenaGPUBackend {
 
   /// Submits one frame to the GPU-resident offscreen target and waits for GPU completion,
   /// skipping CPU RGBA8 readback allocation and copy (reads back lazily if `.framebuffer` is read).
-  public func submitWithoutReadback(
+  package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads: [GPUEffectPayload] = []
@@ -357,10 +353,36 @@ extension SerenaGPUBackend {
     effectPayloads: [GPUEffectPayload],
     readback: Bool
   ) throws(SerenaGPUError) {
+    switch hardwareRenderer {
+    case .webGPU(let renderer):
+      try submitFrame(
+        renderer, globals: globals, instances: instances, effectPayloads: effectPayloads,
+        readback: readback)
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case .metal(let renderer):
+        try submitFrame(
+          renderer, globals: globals, instances: instances, effectPayloads: effectPayloads,
+          readback: readback)
+    #endif
+    case nil:
+      try submitFrame(
+        WebGPURenderer?.none, globals: globals, instances: instances,
+        effectPayloads: effectPayloads,
+        readback: readback)
+    }
+  }
+
+  private func submitFrame(
+    _ renderer: (some GPUHardwareRenderer)?,
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload],
+    readback: Bool
+  ) throws(SerenaGPUError) {
     lastSubmitTimings = .zero
     let planStart = GPUClock.now()
     let (vpWidth, vpHeight, zeroArea, skipped, plan) = try prepareFrame(
-      globals: globals, instances: instances)
+      renderer, globals: globals, instances: instances)
     let planEncodeMs = GPUClock.elapsedMs(since: planStart)
 
     if zeroArea {
@@ -375,14 +397,14 @@ extension SerenaGPUBackend {
       return
     }
     let needsCPUOracle = referenceBackend.outlineEvaluator != nil && !hasPackedOutlineTexels
-    if let renderer = hardwareRenderer, !needsCPUOracle {
+    if let renderer, !needsCPUOracle {
       do {
         if readback {
           currentFramebuffer = try renderer.renderOffscreen(
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
             retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
-            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
+            variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
             effectPayloads: effectPayloads
           )
           hasCurrentFramebuffer = true
@@ -392,7 +414,7 @@ extension SerenaGPUBackend {
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
             retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
-            variant: variantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
+            variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
             effectPayloads: effectPayloads
           )
           hasCurrentFramebuffer = false
@@ -421,6 +443,7 @@ extension SerenaGPUBackend {
 
 extension SerenaGPUBackend {
   internal func prepareFrame(
+    _ renderer: (some GPUHardwareRenderer)?,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>
   ) throws(SerenaGPUError) -> (Int, Int, Bool, Bool, GPUFramePlan) {
@@ -434,9 +457,12 @@ extension SerenaGPUBackend {
     let maxDim = adapterInfo.maxTextureDimension2D
     let vpWidth = clampedInt(globals.viewport.x.rounded(.down), min: 0, max: maxDim)
     let vpHeight = clampedInt(globals.viewport.y.rounded(.down), min: 0, max: maxDim)
-    lastViewportWidth = vpWidth
-    lastViewportHeight = vpHeight
-    if !isUsingHardwareGPU,
+    if lastViewportWidth != vpWidth || lastViewportHeight != vpHeight {
+      renderer?.invalidateRetainedState()
+      lastViewportWidth = vpWidth
+      lastViewportHeight = vpHeight
+    }
+    if renderer == nil,
       referenceBackend.framebuffer.width != vpWidth
         || referenceBackend.framebuffer.height != vpHeight
     {
@@ -449,9 +475,12 @@ extension SerenaGPUBackend {
       damagePlanner.invalidate()
     }
 
-    stepShaderVariantIfNeeded(instances: instances)
+    stepShaderVariantIfNeeded(renderer, instances: instances)
 
-    let layerPlan = layerPlanner.plan(instances: instances, viewport: globals.viewport)
+    let layerPlan = layerPlanner.plan(instances: instances, viewport: globals.viewport) {
+      id, size in
+      renderer?.isLayerTargetRendered(id, size: size) ?? true
+    }
     let keptDraw = damagePlanner.plan(
       viewport: globals.viewport,
       clearColor: referenceBackend.clearColor,
@@ -467,7 +496,7 @@ extension SerenaGPUBackend {
     let plan = GPUFramePlan(
       frameIndex: frameCounter,
       backendKind: adapterInfo.backendKind,
-      activeShaderVariant: variantState.activeVariant,
+      activeShaderVariant: shaderVariantState.activeVariant,
       layerPlan: layerPlan,
       keptDraw: keptDraw,
       stagedBytes: stagedBytes,

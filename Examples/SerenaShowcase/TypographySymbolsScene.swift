@@ -41,7 +41,7 @@ struct TypographySymbolsScene: View {
         .font(theme.typography.callout)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
-        .role(.heading)
+        .accessibilityRole(.heading)
       Spacer()
       Text(stats)
         .font(theme.typography.mono)
@@ -67,7 +67,7 @@ private struct TypographyShowcasePanel: View {
       variableWeightAndWidthCard()
       multilingualEmojiCard()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -95,7 +95,7 @@ private struct TypographyShowcasePanel: View {
       .padding(horizontal: 10, vertical: 7)
       .background(theme.palette.surfaceSubtle)
       .cornerRadius(theme.radii.sm)
-      .alignSelf(.stretch)
+      .fillCrossAxis()
 
       GridView(columns: [.fr(1.0), .fr(1.0)], rows: [.auto, .auto], rowGap: 6, columnGap: 8) {
         designTile(label: ".default", sample: "System Sans", design: .default)
@@ -103,13 +103,13 @@ private struct TypographyShowcasePanel: View {
         designTile(label: ".rounded", sample: "Friendly Rounded", design: .rounded)
         designTile(label: ".monospaced", sample: "0xFF80 Monospace", design: .monospaced)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -165,7 +165,7 @@ private struct TypographyShowcasePanel: View {
           }
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
 
       Divider()
 
@@ -189,13 +189,13 @@ private struct TypographyShowcasePanel: View {
           .cornerRadius(theme.radii.sm)
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -220,7 +220,7 @@ private struct TypographyShowcasePanel: View {
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
   }
 
@@ -236,7 +236,7 @@ private struct TypographyShowcasePanel: View {
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .foregroundStyle(theme.palette.foregroundMuted)
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 }
 
@@ -299,7 +299,7 @@ private struct SymbolsShowcasePanel: View {
       modesVariantsAndCustomSVGCard()
       starterGridCard()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -340,13 +340,13 @@ private struct SymbolsShowcasePanel: View {
           scaleBadge(label: ".large", scale: .large)
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -406,7 +406,7 @@ private struct SymbolsShowcasePanel: View {
           Image(svg: Self.customPrismSVG, name: "serena-prism", size: 26)
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
 
       HStack(alignment: .center, spacing: 10) {
         Text(".symbolVariant")
@@ -418,13 +418,13 @@ private struct SymbolsShowcasePanel: View {
         variantTile(label: ".square", variant: .square)
         variantTile(label: ".slash", variant: .slash)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 
   @AppActor
@@ -486,13 +486,13 @@ private struct SymbolsShowcasePanel: View {
           .cornerRadius(theme.radii.sm)
         }
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
     }
     .padding(12)
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexGrow(1)
   }
 
@@ -508,6 +508,6 @@ private struct SymbolsShowcasePanel: View {
         .font(.system(size: 10, weight: .medium, design: .monospaced))
         .foregroundStyle(theme.palette.foregroundMuted)
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
   }
 }

@@ -126,7 +126,7 @@ struct Phase46PackagerAndHeadlessStorageTests {
       format: .portableWin, root: root, outDir: PackageFileSystem.joinPath(root, "win-out"),
       artifactName: "Demo Studio-windows-arm64", dummyBinary: dummyBinary, manifest: manifest
     )
-    let winResult = try await AppPackager.packageWindowsPortable(
+    let winResult = try await WindowsPackager.packageWindowsPortable(
       context: winCtx, binaryPath: dummyBinary, resourceBundles: []
     )
     let winMetaPath = PackageFileSystem.joinPath(
@@ -148,7 +148,7 @@ struct Phase46PackagerAndHeadlessStorageTests {
       artifactName: "Demo Studio.app", dummyBinary: dummyBinary, manifest: manifest
     )
     #if os(macOS)
-      _ = try await AppPackager.stageMacOSAppLayout(
+      _ = try await MacOSPackager.stageMacOSAppLayout(
         appBundlePath: macCtx.artifactPath, context: macCtx,
         binaryPath: dummyBinary, resourceBundles: []
       )
@@ -157,7 +157,7 @@ struct Phase46PackagerAndHeadlessStorageTests {
       try PackageFileSystem.createDirectory(
         at: PackageFileSystem.joinPath(macCtx.artifactPath, "Contents/MacOS")
       )
-      try AppPackager.writeSerenaMetadata(for: macCtx, toDirectory: macRes)
+      try PackageResources.writeSerenaMetadata(for: macCtx, toDirectory: macRes)
     #endif
     let resolvedMac = AppMetadata.resolveDefault(
       executablePath: PackageFileSystem.joinPath(macCtx.artifactPath, "Contents/MacOS/DemoBin"),

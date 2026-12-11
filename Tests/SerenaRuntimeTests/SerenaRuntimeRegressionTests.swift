@@ -272,8 +272,8 @@ struct SerenaRuntimeRegressionTests {
           ),
           visual: NodeVisual(
             background: Color(red: 0.05, green: 0.05, blue: 0.05, alpha: 0.1),
-            backdropBlurSigma: 6,
-            layerIsolation: true
+            layerIsolation: true,
+            layer: .init(backdropBlurSigma: 6)
           )
         ),
       ]
@@ -298,7 +298,7 @@ struct SerenaRuntimeRegressionTests {
               position: .absolute, insets: PositionInsets(top: 10, left: 10),
               width: .points(40), height: .points(40)
             ),
-            visual: NodeVisual(background: .white, layerBlurSigma: sigma),
+            visual: NodeVisual(background: .white, layer: .init(blurSigma: sigma)),
             motion: .linear(duration: 0.2)
           )
         ]

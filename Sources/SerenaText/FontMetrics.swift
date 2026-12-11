@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaRender
+package import SerenaRender
 
 /// Numeric CSS-compatible font weight in the range `100...900`.
 @frozen
@@ -54,7 +54,7 @@ public enum BaseDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable
 
 /// Resolved bidirectional flow direction for a paragraph or run.
 @frozen
-public enum TextDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum TextDirection: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case ltr = 0
   case rtl = 1
 }
@@ -70,7 +70,7 @@ public enum GlyphRenderMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashab
 
 /// Selects the outline record identifier packed into `GPUInstance.border.x` for Windfoil glyphs.
 @frozen
-public enum OutlineIndexMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum OutlineIndexMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Index into `WindfoilOutlineStore.records`.
   case referenceStoreIndex = 0
   /// Absolute texel offset into `WindfoilPackedStore.texels` (for `ShadersWGSL.outlineWGSL`).
@@ -121,14 +121,14 @@ public struct FontVariationAxisTag: BitwiseCopyable, Sendable, Equatable, Hashab
 
 /// Design-space variation axis declared in a variable font's `fvar` table.
 @frozen
-public struct FontVariationAxis: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var tag: FontVariationAxisTag
-  public var minValue: Float
-  public var defaultValue: Float
-  public var maxValue: Float
+package struct FontVariationAxis: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var tag: FontVariationAxisTag
+  package var minValue: Float
+  package var defaultValue: Float
+  package var maxValue: Float
 
   @inlinable
-  public init(
+  package init(
     tag: FontVariationAxisTag,
     minValue: Float,
     defaultValue: Float,
@@ -267,13 +267,13 @@ public struct TextSpan: Sendable, Equatable, Hashable {
 
 /// Single quadratic Bezier curve segment `(p0, p1, p2)` in y-up font design units.
 @frozen
-public struct QuadraticSegment: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var p0: SIMD2<Float>
-  public var p1: SIMD2<Float>
-  public var p2: SIMD2<Float>
+package struct QuadraticSegment: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var p0: SIMD2<Float>
+  package var p1: SIMD2<Float>
+  package var p2: SIMD2<Float>
 
   @inlinable
-  public init(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) {
+  package init(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>) {
     self.p0 = p0
     self.p1 = p1
     self.p2 = p2
@@ -281,20 +281,20 @@ public struct QuadraticSegment: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Creates a straight-line segment encoded as a degenerate quadratic Bezier.
   @inlinable
-  public static func line(from start: SIMD2<Float>, to end: SIMD2<Float>) -> Self {
+  package static func line(from start: SIMD2<Float>, to end: SIMD2<Float>) -> Self {
     Self(p0: start, p1: (start + end) * 0.5, p2: end)
   }
 }
 
 /// Closed quadratic Bezier contours and horizontal metrics for a single glyph in font units.
-public struct GlyphOutline: Sendable, Equatable {
-  public var glyphID: UInt32
-  public var contours: [[QuadraticSegment]]
-  public var advanceWidth: Float
-  public var leftSideBearing: Float
-  public var bounds: OutlineBounds
+package struct GlyphOutline: Sendable, Equatable {
+  package var glyphID: UInt32
+  package var contours: [[QuadraticSegment]]
+  package var advanceWidth: Float
+  package var leftSideBearing: Float
+  package var bounds: OutlineBounds
 
-  public init(
+  package init(
     glyphID: UInt32,
     contours: [[QuadraticSegment]],
     advanceWidth: Float,
@@ -309,11 +309,11 @@ public struct GlyphOutline: Sendable, Equatable {
   }
 
   @inlinable
-  public var isEmpty: Bool {
+  package var isEmpty: Bool {
     contours.allSatisfy(\.isEmpty)
   }
 
-  public static func computeBounds(of contours: [[QuadraticSegment]]) -> OutlineBounds {
+  package static func computeBounds(of contours: [[QuadraticSegment]]) -> OutlineBounds {
     var minX = Float.greatestFiniteMagnitude
     var minY = Float.greatestFiniteMagnitude
     var maxX = -Float.greatestFiniteMagnitude

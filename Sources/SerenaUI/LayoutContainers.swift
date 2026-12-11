@@ -1,11 +1,11 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 public import SerenaLayout
 internal import SerenaRuntime
 
 /// Transparent grouping container preserving flat lowering with zero extra layout box.
 public struct Group<Content: View>: PrimitiveView, ViewLowerable {
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   public let content: Content
 
   public init(
@@ -75,7 +75,7 @@ internal final class GeometryReaderReport {
 /// viewport on frame 0 and scheduling a follow-up commit whenever measured bounds or ancestor
 /// coordinate spaces change.
 public struct GeometryReader<Content: View>: PrimitiveView, ViewLowerable {
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let contentBuilder: @AppActor (GeometryProxy) -> Content
 
   public init(
@@ -171,7 +171,7 @@ package struct GeometryChangeModifierView<
   Content: View,
   Value: Equatable & Sendable
 >: PrimitiveView, ViewLowerable {
-  package let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   package let content: Content
   internal let transform: @AppActor (GeometryProxy) -> Value
   internal let action: @AppActor (Value, Value) -> Void
@@ -228,118 +228,5 @@ package struct GeometryChangeModifierView<
     )
     container.geometryChangeObservers.append(observer)
     return [container]
-  }
-}
-
-extension SerenaAppHost {
-  private static var maxGeometryReaderRetries: Int { 4 }
-
-  internal func reconcileGeometryAfterCommit(liveNodeIDs: Set<NodeID>) {
-    // 1. Prune GeometryReader retry counters and schedule bounded convergence retries.
-    let staleRetries = geometryReaderRetriesByNodeID.keys.filter {
-      !liveNodeIDs.contains($0) || geometryReaderReportsByNodeID[$0] == nil
-    }
-    for key in staleRetries {
-      geometryReaderRetriesByNodeID.removeValue(forKey: key)
-    }
-    for (nodeID, report) in geometryReaderReportsByNodeID {
-      let actualRect = GeometryProxy(frame: session.lastLayoutRect(for: nodeID) ?? .zero).frame
-      var matches = Self.matchesReport(actualRect, report)
-      if matches {
-        for entry in report.coordinateSpaces {
-          let actualSpace = session.lastLayoutRect(for: entry.nodeID)
-          let actualOrigin = actualSpace.map {
-            SIMD2<Float>($0.x.isFinite ? $0.x : 0, $0.y.isFinite ? $0.y : 0)
-          }
-          if !Self.optionalPointsApproximatelyEqual(actualOrigin, entry.reportedOrigin) {
-            matches = false
-            break
-          }
-        }
-      }
-      if matches {
-        geometryReaderRetriesByNodeID[nodeID] = 0
-      } else {
-        let retries = geometryReaderRetriesByNodeID[nodeID, default: 0]
-        if retries < Self.maxGeometryReaderRetries {
-          geometryReaderRetriesByNodeID[nodeID] = retries + 1
-          subtreeCache.markSubtreesContainingForGeometryRetry(nodeID)
-        }
-      }
-    }
-
-    // 2. Prune cached `.onGeometryChange` values for unmounted or detached observer nodes.
-    let activeObserverNodeIDs = Set(orderedGeometryObservers.map(\.nodeID))
-    let staleKeys = geometryChangeValuesByNodeID.keys.filter {
-      !activeObserverNodeIDs.contains($0)
-    }
-    for key in staleKeys {
-      geometryChangeValuesByNodeID.removeValue(forKey: key)
-    }
-
-    // 3. Evaluate `.onGeometryChange` observers with live `GeometryProxy` and deduplicate.
-    var callbacksToFire: [@AppActor () -> Void] = []
-    for entry in orderedGeometryObservers {
-      let nodeID = entry.nodeID
-      let actualRect = session.lastLayoutRect(for: nodeID) ?? .zero
-      let previousValues = geometryChangeValuesByNodeID[nodeID] ?? []
-      var nextValues: [any Sendable] = []
-      nextValues.reserveCapacity(entry.observers.count)
-      for (idx, observer) in entry.observers.enumerated() {
-        var namedOrigins: [CoordinateSpace: SIMD2<Float>] = [:]
-        for spaceEntry in observer.coordinateSpaces {
-          if let rect = session.lastLayoutRect(for: spaceEntry.nodeID) {
-            namedOrigins[spaceEntry.space] = SIMD2(
-              rect.x.isFinite ? rect.x : 0,
-              rect.y.isFinite ? rect.y : 0
-            )
-          }
-        }
-        let proxy = GeometryProxy(
-          frame: actualRect,
-          safeAreaInsets: observer.safeAreaInsets,
-          namedOrigins: namedOrigins
-        )
-        let prev: (any Sendable)? = idx < previousValues.count ? previousValues[idx] : nil
-        let result = observer.evaluate(proxy, prev)
-        nextValues.append(result.nextValue)
-        if let fire = result.fire {
-          callbacksToFire.append(fire)
-        }
-      }
-      geometryChangeValuesByNodeID[nodeID] = nextValues
-    }
-    for callback in callbacksToFire {
-      callback()
-    }
-  }
-
-  private static func matchesReport(_ actual: LayoutRect, _ report: GeometryReaderReport) -> Bool {
-    let rhs = report.reportedRect
-    let epsilon: Float = 1e-3
-    if let checkedAxes = report.checkedAxes {
-      let wOK = !checkedAxes.contains(.horizontal) || abs(actual.width - rhs.width) <= epsilon
-      let hOK = !checkedAxes.contains(.vertical) || abs(actual.height - rhs.height) <= epsilon
-      return wOK && hOK
-    }
-    return abs(actual.x - rhs.x) <= epsilon
-      && abs(actual.y - rhs.y) <= epsilon
-      && abs(actual.width - rhs.width) <= epsilon
-      && abs(actual.height - rhs.height) <= epsilon
-  }
-
-  private static func optionalPointsApproximatelyEqual(
-    _ lhs: SIMD2<Float>?,
-    _ rhs: SIMD2<Float>?
-  ) -> Bool {
-    switch (lhs, rhs) {
-    case (nil, nil):
-      return true
-    case (let a?, let b?):
-      let epsilon: Float = 1e-3
-      return abs(a.x - b.x) <= epsilon && abs(a.y - b.y) <= epsilon
-    default:
-      return false
-    }
   }
 }

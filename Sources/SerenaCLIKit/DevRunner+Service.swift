@@ -1,4 +1,6 @@
 private import Logging
+private import SerenaCore
+private import SerenaFileWatching
 private import SerenaInspector
 internal import SerenaTesting
 internal import ServiceLifecycle
@@ -24,21 +26,21 @@ internal import Synchronization
 #endif
 
 /// Workspace-local `.serena/dev-session.json` descriptor written by `DevRunner` while active.
-public struct DevSessionMetadata: Codable, Sendable, Equatable {
-  public var socketPath: String
-  public var tcpHost: String?
-  public var tcpPort: Int?
-  public var product: String
-  public var appName: String
-  public var packagePath: String
-  public var pid: Int32
-  public var status: String
-  public var lastBuildStatus: String
-  public var logPath: String
-  public var startedAtUnixSeconds: Int64
-  public var updatedAt: Int64
+package struct DevSessionMetadata: Codable, Sendable, Equatable {
+  package var socketPath: String
+  package var tcpHost: String?
+  package var tcpPort: Int?
+  package var product: String
+  package var appName: String
+  package var packagePath: String
+  package var pid: Int32
+  package var status: String
+  package var lastBuildStatus: String
+  package var logPath: String
+  package var startedAtUnixSeconds: Int64
+  package var updatedAt: Int64
 
-  public init(
+  package init(
     socketPath: String,
     product: String,
     packagePath: String,
@@ -67,7 +69,7 @@ public struct DevSessionMetadata: Codable, Sendable, Equatable {
     self.updatedAt = updatedAt ?? started
   }
 
-  public init(from decoder: any Decoder) throws {
+  package init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     let socket = try container.decodeIfPresent(String.self, forKey: .socketPath) ?? ""
     let tcpHost = try container.decodeIfPresent(String.self, forKey: .tcpHost)
@@ -104,7 +106,7 @@ public struct DevSessionMetadata: Codable, Sendable, Equatable {
 
 extension DevOptions {
   /// Validates configured identifiers, paths, traits, loopback TCP endpoint, and poll interval.
-  public func validate() throws(PackageError) {
+  package func validate() throws(PackageError) {
     if let product { try PackageOptions.validateSafeName(product, field: "product name") }
     try PackageOptions.validateFilePath(packagePath, field: "package")
     guard !watchPaths.isEmpty else {
@@ -128,12 +130,12 @@ extension DevOptions {
 
 extension DevRunner {
   /// Returns `<packagePath>/.serena`, the workspace-local state directory used by `serena dev`.
-  public static func serenaStateDirectory(forPackagePath packagePath: String) -> String {
+  package static func serenaStateDirectory(forPackagePath packagePath: String) -> String {
     PackageFileSystem.joinPath(packagePath, ".serena")
   }
 
   /// Returns `<packagePath>/.serena/dev-session.json`.
-  public static func devSessionFilePath(forPackagePath packagePath: String) -> String {
+  package static func devSessionFilePath(forPackagePath packagePath: String) -> String {
     PackageFileSystem.joinPath(
       Self.serenaStateDirectory(forPackagePath: packagePath),
       "dev-session.json"
@@ -143,7 +145,7 @@ extension DevRunner {
   /// Writes `session` atomically to `<packagePath>/.serena/dev-session.json`, creating `.serena/`
   /// when needed, and returns the written file path.
   @discardableResult
-  public static func writeDevSession(
+  package static func writeDevSession(
     _ session: DevSessionMetadata,
     inPackagePath packagePath: String
   ) throws(PackageError) -> String {
@@ -169,17 +171,17 @@ extension DevRunner {
   }
 
   /// Maximum permitted byte size for `.serena/dev-session.json` (1 MiB).
-  public static let maxDevSessionBytes: Int = 1_048_576
+  package static let maxDevSessionBytes: Int = 1_048_576
 
   /// Reads `<packagePath>/.serena/dev-session.json` safely via a bounded non-blocking fd read,
   /// rejecting symlinks, FIFOs, and oversized files; returns `nil` when absent.
-  public static func readDevSession(
+  package static func readDevSession(
     inPackagePath packagePath: String
   ) throws(PackageError) -> DevSessionMetadata? {
     let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
     let bytes: [UInt8]
     do {
-      bytes = try BoundedFileReader.readAll(
+      bytes = try BoundedFileIO.readAll(
         at: sessionPath,
         maxBytes: Self.maxDevSessionBytes,
         noFollow: true
@@ -192,7 +194,7 @@ extension DevRunner {
         path: sessionPath,
         reason: "dev-session.json must be a regular file (symlinks and FIFOs are rejected)"
       )
-    } catch BoundedFileReadError.fileTooLarge(let limit) {
+    } catch BoundedFileReadError.fileTooLarge(let limit, _) {
       throw .manifestParseFailed(reason: "dev-session.json exceeds \(limit) byte limit")
     } catch {
       throw .fileOperationFailed(
@@ -209,7 +211,7 @@ extension DevRunner {
   }
 
   /// Removes `<packagePath>/.serena/dev-session.json` if it exists.
-  public static func removeDevSession(inPackagePath packagePath: String) {
+  package static func removeDevSession(inPackagePath packagePath: String) {
     let sessionPath = Self.devSessionFilePath(forPackagePath: packagePath)
     if PackageFileSystem.isRegularFile(at: sessionPath) {
       try? PackageFileSystem.removeItemIfExists(at: sessionPath)
@@ -280,7 +282,7 @@ extension DevRunner {
     roots: [String],
     baseDirectory: String,
     watchMode: DevWatchMode = .native,
-    pollIntervalMs: Int = DevOptions.defaultPollIntervalMs,
+    pollIntervalMs: Int = NativeFileWatcher.defaultPollIntervalMs,
     debounceMs: Int = NativeFileWatcher.defaultDebounceMs,
     baseline: SourceTreeSnapshot,
     onTokensChanged: (@Sendable (SourceTreeSnapshot) -> Void)? = nil
@@ -319,6 +321,7 @@ extension DevRunner {
       roots: roots,
       baseDirectory: baseDirectory,
       debounceMs: debounceMs,
+      ignoredDirectories: SourceTreeSnapshot.ignoredDirectories,
       fallbackPollIntervalMs: pollIntervalMs
     )
     defer { watcher.stop() }
@@ -404,7 +407,7 @@ extension DevRunner {
 
 extension AppPackager {
   /// Detects the sole executable product in `packagePath` via `swift package dump-package`.
-  public static func detectSingleExecutableProduct(
+  package static func detectSingleExecutableProduct(
     in packagePath: String
   ) async throws(PackageError) -> String {
     let dump = try await PackageCommandRunner.run(
@@ -425,11 +428,6 @@ extension AppPackager {
 }
 
 extension PackageFileSystem {
-  /// Returns high-resolution modification time and byte size for `path`, or `nil` if unavailable.
-  internal static func fileModificationSnapshot(at path: String) -> POSIXFileStat? {
-    POSIXFileIO.fileStat(at: path)
-  }
-
   /// Removes a stale Unix domain socket file at `path` without touching regular files or dirs.
   internal static func removeSocketIfPresent(at path: String) {
     guard POSIXFileIO.isValidPath(path) else { return }

@@ -1,6 +1,6 @@
 public import Logging
 public import SerenaCore
-public import SerenaDesktop
+package import SerenaDesktop
 private import SerenaHost
 public import SerenaInspector
 public import SerenaRender
@@ -12,14 +12,14 @@ public import ServiceLifecycle
 public struct AppSceneEntry<Root: View>: Sendable {
   public let name: String
   public let description: String
-  public let provenance: SourceProvenance
-  public let defaultTitle: String?
-  public let defaultWidth: Int?
-  public let defaultHeight: Int?
-  public let defaultTheme: Theme?
-  public let presentMode: SurfacePresentMode?
-  public let applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)?
-  public let makeRoot: @UIActor () -> Root
+  package let provenance: SourceProvenance
+  package let defaultTitle: String?
+  package let defaultWidth: Int?
+  package let defaultHeight: Int?
+  package let defaultTheme: Theme?
+  package let presentMode: SurfacePresentMode?
+  package let applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)?
+  package let makeRoot: @UIActor () -> Root
 
   public init(
     name: String,
@@ -82,9 +82,9 @@ public struct AppRunResult: Sendable, Equatable {
   public let traceFrameCount: Int
   public let traceHasHitch: Bool?
   public let appliedHotTokens: Bool
-  public let liveWindowStats: DesktopWindowStats?
+  package let liveWindowStats: DesktopWindowStats?
 
-  public init(
+  package init(
     exitCode: Int32 = 0,
     standardOutput: String = "",
     sceneName: String? = nil,

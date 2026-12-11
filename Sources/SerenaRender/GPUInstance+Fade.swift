@@ -1,6 +1,6 @@
 extension GPUInstance {
   /// IEEE-754 binary16 decode matching `unpack_f16` in `clip.wgsl`.
-  public static func unpackFloat16(_ bits: UInt32) -> Float {
+  package static func unpackFloat16(_ bits: UInt32) -> Float {
     let h = bits & 0xFFFF
     let sign = (h & 0x8000) << 16
     let exp = (h >> 10) & 0x1F
@@ -15,11 +15,11 @@ extension GPUInstance {
     return Float(bitPattern: sign | ((exp + 112) << 23) | (mant << 13))
   }
 
-  public static func unpackFloat16x2(_ packed: UInt32) -> SIMD2<Float> {
+  package static func unpackFloat16x2(_ packed: UInt32) -> SIMD2<Float> {
     SIMD2(unpackFloat16(packed & 0xFFFF), unpackFloat16(packed >> 16))
   }
 
-  public static func packFloat16(_ value: Float) -> UInt16 {
+  package static func packFloat16(_ value: Float) -> UInt16 {
     guard value.isFinite else { return 0 }
     let clamped = min(max(value, -65_504.0), 65_504.0)
     let bits = clamped.bitPattern
@@ -37,7 +37,7 @@ extension GPUInstance {
   }
 
   /// Packs `[left, top, right, bottom]` soft-edge fade widths and clip origins into `fade`.
-  public static func packFade(
+  package static func packFade(
     widths: SIMD4<Float>,
     origins: SIMD4<Float>,
     clip: SIMD4<Float>,
@@ -62,7 +62,7 @@ extension GPUInstance {
   }
 
   /// Packs per-corner signed clip radii `[tl, tr, br, bl]` into `fade.w` (`pack_clip_radii`).
-  public static func packClipRadii(clip: SIMD4<Float>, radii: SIMD4<Float>) -> UInt32 {
+  package static func packClipRadii(clip: SIMD4<Float>, radii: SIMD4<Float>) -> UInt32 {
     guard clip.x.isFinite && clip.y.isFinite && clip.z.isFinite && clip.w.isFinite,
       clip.z > clip.x && clip.w > clip.y
     else {
@@ -93,7 +93,7 @@ extension GPUInstance {
   }
 
   /// Unpacks `fade.w` into four signed clip corner radii (`unpack_clip_radii` in `clip.wgsl`).
-  public static func unpackClipRadii(_ word: UInt32) -> SIMD4<Float> {
+  package static func unpackClipRadii(_ word: UInt32) -> SIMD4<Float> {
     if word == 0 { return .zero }
     if (word & 0x6000_0000) != 0x6000_0000 {
       return SIMD4(repeating: Float(bitPattern: word))

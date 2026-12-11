@@ -7,7 +7,7 @@ internal import SerenaCore
 #endif
 
 /// Typed errors thrown when loading an on-disk SFNT font file through `FontDiscovery`.
-public enum FontDiscoveryError: Error, Sendable, Equatable {
+package enum FontDiscoveryError: Error, Sendable, Equatable {
   case invalidPath(String)
   case openFailed(path: String, errno: Int32)
   case readFailed(path: String, errno: Int32)
@@ -19,15 +19,15 @@ public enum FontDiscoveryError: Error, Sendable, Equatable {
 /// Bounded cross-platform directory scanner discovering `.ttf`, `.otf`, `.ttc`, and `.otc` files
 /// across macOS, Linux, BSD, Android, and Windows font directories using portable
 /// `FoundationEssentials` `FileManager`.
-public enum POSIXFontDirectoryScanner {
-  public static let defaultMaxDepth: Int = 4
-  public static let defaultMaxEntriesVisited: Int = 4_096
-  public static let defaultLimit: Int = 256
-  public static let maxFontFileBytes: Int = 256 * 1_024 * 1_024
+package enum POSIXFontDirectoryScanner {
+  package static let defaultMaxDepth: Int = 4
+  package static let defaultMaxEntriesVisited: Int = 4_096
+  package static let defaultLimit: Int = 256
+  package static let maxFontFileBytes: Int = 256 * 1_024 * 1_024
 
   /// Returns `true` when `filename` ends with `.ttf`, `.otf`, `.ttc`, or `.otc` (ASCII
   /// case-insensitive).
-  public static func isSupportedFontFilename(_ filename: String) -> Bool {
+  package static func isSupportedFontFilename(_ filename: String) -> Bool {
     let lower = filename.lowercasedASCII()
     return lower.hasSuffix(".ttf") || lower.hasSuffix(".otf")
       || lower.hasSuffix(".ttc") || lower.hasSuffix(".otc")
@@ -44,7 +44,7 @@ public enum POSIXFontDirectoryScanner {
   }
 
   /// Standard OS font directories for the active platform.
-  public static var standardFontDirectories: [String] {
+  package static var standardFontDirectories: [String] {
     var dirs: [String]
     #if canImport(Darwin)
       dirs = [
@@ -78,13 +78,13 @@ public enum POSIXFontDirectoryScanner {
   }
 
   /// Returns `true` when `path` is non-empty and free of embedded NUL bytes.
-  public static func isValidPath(_ path: String) -> Bool {
+  package static func isValidPath(_ path: String) -> Bool {
     !path.isEmpty && !path.utf8.contains(0)
   }
 
   /// Scans `directories` for supported SFNT font files (`.ttf`, `.otf`, `.ttc`, `.otc`) with
   /// strict depth, entry, and result-count caps.
-  public static func scanFontFiles(
+  package static func scanFontFiles(
     in directories: [String],
     limit: Int = defaultLimit,
     maxDepth: Int = defaultMaxDepth,
@@ -136,14 +136,14 @@ public enum POSIXFontDirectoryScanner {
   }
 
   /// Returns `true` when `path` resolves to an existing readable regular file.
-  public static func isReadableRegularFile(at path: String) -> Bool {
+  package static func isReadableRegularFile(at path: String) -> Bool {
     guard isValidPath(path) else { return false }
     guard case .regularFile = inspectEntry(at: path) else { return false }
     return FileManager.default.isReadableFile(atPath: resolvePath(path))
   }
 
   /// Reads raw bytes from a regular file at `path` via portable `FoundationEssentials`.
-  public static func readRegularFileBytes(
+  package static func readRegularFileBytes(
     at path: String,
     maxBytes: Int = maxFontFileBytes
   ) throws(FontDiscoveryError) -> [UInt8] {
@@ -274,15 +274,15 @@ public enum POSIXFontDirectoryScanner {
 /// Uses `FontconfigDynamicLoader` (`libfontconfig.so.1`) when available with bounded
 /// `FoundationEssentials` directory scanning (`POSIXFontDirectoryScanner`) across macOS, Linux,
 /// BSD, Android, and Windows font directories.
-public enum FontDiscovery {
+package enum FontDiscovery {
   /// Standard platform font search directories.
-  public static var standardDirectories: [String] {
+  package static var standardDirectories: [String] {
     POSIXFontDirectoryScanner.standardFontDirectories
   }
 
   /// Lists up to `limit` SFNT font files (`.ttf`, `.otf`, `.ttc`, `.otc`) across `directories`
   /// using bounded traversal.
-  public static func listSystemFontFiles(
+  package static func listSystemFontFiles(
     in directories: [String] = POSIXFontDirectoryScanner.standardFontDirectories,
     limit: Int = POSIXFontDirectoryScanner.defaultLimit,
     maxDepth: Int = POSIXFontDirectoryScanner.defaultMaxDepth,
@@ -300,7 +300,7 @@ public enum FontDiscovery {
   ///
   /// When searching standard directories on systems with `libfontconfig`, consults Fontconfig
   /// first and falls back to bounded directory scanning by normalized family name.
-  public static func discoverSystemFontPath(
+  package static func discoverSystemFontPath(
     family: String,
     in directories: [String] = POSIXFontDirectoryScanner.standardFontDirectories,
     limit: Int = POSIXFontDirectoryScanner.defaultLimit
@@ -336,7 +336,7 @@ public enum FontDiscovery {
   }
 
   /// Loads and parses face `faceIndex` from an on-disk `.ttf`, `.otf`, `.ttc`, or `.otc` file.
-  public static func loadFace(
+  package static func loadFace(
     atPath path: String,
     faceIndex: Int = 0
   ) throws(FontDiscoveryError) -> SFNTFontFace {
@@ -349,7 +349,7 @@ public enum FontDiscovery {
   }
 
   /// Loads and parses every face from an on-disk `.ttf`, `.otf`, `.ttc`, or `.otc` file.
-  public static func loadCollection(
+  package static func loadCollection(
     atPath path: String
   ) throws(FontDiscoveryError) -> [SFNTFontFace] {
     let bytes = try POSIXFontDirectoryScanner.readRegularFileBytes(at: path)
@@ -362,7 +362,7 @@ public enum FontDiscovery {
 
   /// Reads lightweight SFNT/TTC face metadata headers without decoding outlines or copying the
   /// full file payload.
-  public static func inspectMetadata(
+  package static func inspectMetadata(
     atPath path: String
   ) throws(FontDiscoveryError) -> [SFNTFontMetadata] {
     try POSIXFontDirectoryScanner.withRegularFileSpan(at: path) { span throws(FontDiscoveryError) in

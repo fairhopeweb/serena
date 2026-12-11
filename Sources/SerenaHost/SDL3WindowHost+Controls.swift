@@ -1,5 +1,5 @@
 internal import CSDL3
-public import SerenaLayout
+package import SerenaLayout
 import Synchronization
 
 extension SDL3WindowHost {
@@ -7,20 +7,20 @@ extension SDL3WindowHost {
 
   /// Flushes pending clipboard writes/clears to SDL3 and refreshes external OS clipboard text.
   /// Must be called on OS Thread 0.
-  public func syncClipboardOnMainThread() {
+  package func syncClipboardOnMainThread() {
     guard let lease = beginEventPump() else { return }
     defer { endEventPump() }
     sdlClipboard.syncOnMainThread(driver: lease.driver)
   }
 
   /// Alias for `syncClipboardOnMainThread()` flushing queued clipboard writes on OS Thread 0.
-  public func flushClipboardOnMainThread() {
+  package func flushClipboardOnMainThread() {
     syncClipboardOnMainThread()
   }
 
   // MARK: - Cursor, Title, & IME Control
 
-  public func setCursor(_ style: CursorStyle) {
+  package func setCursor(_ style: CursorStyle) {
     state.withLock { current in
       guard current.windowState.isOpen, !current.closeRequested, let driver = current.driver else {
         return
@@ -36,7 +36,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setTitle(_ title: String) {
+  package func setTitle(_ title: String) {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -51,7 +51,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func startTextInput() {
+  package func startTextInput() {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -66,7 +66,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func stopTextInput() {
+  package func stopTextInput() {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -81,7 +81,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setTextInputArea(rect: LayoutRect, cursorOffset: Int32) {
+  package func setTextInputArea(rect: LayoutRect, cursorOffset: Int32) {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -101,7 +101,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setMinSize(width: Float, height: Float) {
+  package func setMinSize(width: Float, height: Float) {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -121,7 +121,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setMaxSize(width: Float, height: Float) {
+  package func setMaxSize(width: Float, height: Float) {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -141,7 +141,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setTitlebarStyle(_ style: TitlebarStyle) {
+  package func setTitlebarStyle(_ style: TitlebarStyle) {
     let shouldWake = state.withLock { current -> Bool in
       guard
         current.windowState.isOpen,
@@ -172,7 +172,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setDragRegions(_ regions: [LayoutRect]) {
+  package func setDragRegions(_ regions: [LayoutRect]) {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -186,7 +186,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func raise() {
+  package func raise() {
     state.withLock { current in
       guard
         current.windowState.isOpen,
@@ -200,7 +200,7 @@ extension SDL3WindowHost {
     }
   }
 
-  public func setLiveResizeHandler(
+  package func setLiveResizeHandler(
     _ handler: (@Sendable (_ inLiveResize: Bool, _ width: Float?, _ height: Float?) -> Void)?
   ) {
     let watcher = state.withLock { current -> SDL3LiveResizeWatcher? in

@@ -73,7 +73,7 @@ public struct LoopSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Evaluates the modulated property value at `time` (seconds) relative to `startTime`.
-  public func sample(
+  package func sample(
     at time: Double,
     startTime: Double = 0.0,
     reducedMotion: Bool = false
@@ -158,24 +158,24 @@ public struct LoopSpec: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Active node-bound loop instance evaluated on `@RenderActor`.
 @frozen
-public struct LoopTrack: BitwiseCopyable, Sendable, Equatable {
-  public var id: MotionNodeID
-  public var spec: LoopSpec
-  public var startTime: Double
+package struct LoopTrack: BitwiseCopyable, Sendable, Equatable {
+  package var id: MotionNodeID
+  package var spec: LoopSpec
+  package var startTime: Double
 
   @inlinable
-  public init(id: MotionNodeID, spec: LoopSpec, startTime: Double = 0.0) {
+  package init(id: MotionNodeID, spec: LoopSpec, startTime: Double = 0.0) {
     self.id = id
     self.spec = spec
     self.startTime = startTime.isFinite ? startTime : 0.0
   }
 
-  public func sample(at time: Double, reducedMotion: Bool = false) -> Double {
+  package func sample(at time: Double, reducedMotion: Bool = false) -> Double {
     spec.sample(at: time, startTime: startTime, reducedMotion: reducedMotion)
   }
 
   /// Next timestamp where a quantized (`fps > 0`) loop changes value.
-  public func nextStepTime(after time: Double) -> Double {
+  package func nextStepTime(after time: Double) -> Double {
     guard spec.fps > 0.0, time.isFinite else {
       return time
     }

@@ -247,7 +247,7 @@ internal struct SliderStepperLinkLabelView: View {
       Label("Settings", systemImage: "gear")
         .labelStyle(.titleAndIcon)
         .id("lbl-both")
-      Label("Files", icon: .folder)
+      Label("Files", systemImage: "folder.fill")
         .labelStyle(.iconOnly)
         .id("lbl-icon")
       Label("Docs", systemImage: "doc")

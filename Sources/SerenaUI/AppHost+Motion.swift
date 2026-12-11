@@ -4,6 +4,73 @@ internal import SerenaCore
 internal import SerenaMotion
 internal import SerenaRuntime
 
+/// `@AppActor` collaborator owning pending animation completion callbacks and active keyframe
+/// animator drivers for a `SerenaAppHost`.
+@AppActor
+internal final class MotionHostState {
+  internal var pendingCompletions: [UInt64: @AppActor () -> Void] = [:]
+  internal var activeKeyframeDrivers: [any KeyframeDriverHandle] = []
+
+  internal var hasActiveKeyframes: Bool {
+    activeKeyframeDrivers.contains { $0.isActive }
+  }
+
+  internal func registerCommitCompletions(
+    txBoxes: [AnimationCompletionBox],
+    activeTransaction: AnimationTransaction?,
+    loweredCompletions: [(token: UInt64, callback: @AppActor () -> Void)]
+  ) -> [UInt64] {
+    var tokens: [UInt64] = []
+    var seen: Set<UInt64> = []
+
+    func register(token: UInt64, callback: @escaping @AppActor () -> Void) {
+      guard token != 0, seen.insert(token).inserted else { return }
+      pendingCompletions[token] = callback
+      tokens.append(token)
+    }
+
+    for box in txBoxes { register(token: box.token, callback: box.callback) }
+    if let activeBox = activeTransaction?.completionBox {
+      activeBox.markAttached()
+      register(token: activeBox.token, callback: activeBox.callback)
+    }
+    for entry in loweredCompletions { register(token: entry.token, callback: entry.callback) }
+    return tokens
+  }
+
+  internal func drainCompletions(session: AppSession) async {
+    let events = await session.drainMotionCompletions()
+    guard !events.isEmpty else { return }
+    for event in events {
+      if let callback = pendingCompletions.removeValue(forKey: event.token) {
+        callback()
+      }
+    }
+  }
+
+  internal func advanceActiveKeyframes(
+    to timestamp: Double,
+    tracker: SubtreeDirtyTracker
+  ) -> Bool {
+    guard !activeKeyframeDrivers.isEmpty else { return false }
+    var needsAdvance = false
+    var dirtySlots: [Int] = []
+    var needsRootDirty = false
+    for driver in activeKeyframeDrivers where driver.advance(to: timestamp) {
+      needsAdvance = true
+      if let slot = driver.ownerSubtreeSlot {
+        dirtySlots.append(slot)
+      } else {
+        needsRootDirty = true
+      }
+    }
+    guard needsAdvance else { return false }
+    if needsRootDirty { tracker.markRootDirty() }
+    for slot in dirtySlots { tracker.markSlotDirtyUnchecked(slot) }
+    return true
+  }
+}
+
 extension SerenaAppHost {
   internal func lowerForCommit(
     activeTransaction: AnimationTransaction?,
@@ -20,9 +87,7 @@ extension SerenaAppHost {
     var node = result.node
     if let activeTransaction {
       AnimationTransactionApplier.stamp(
-        activeTransaction,
-        reducedMotion: environment.reducedMotion,
-        onto: &node
+        activeTransaction, reducedMotion: environment.reducedMotion, onto: &node
       )
     }
     return (node, result)
@@ -39,8 +104,8 @@ extension SerenaAppHost {
     var lowering = LoweringSession(
       environment: environment,
       scale: scale,
-      focusedNodeID: effectiveFocusedNodeID,
-      pressedNodeID: activePressedNodeID,
+      focusedNodeID: tables.effectiveFocusedNodeID,
+      pressedNodeID: pointerArena.activePressedNodeID,
       cache: subtreeCache,
       isCommit: commitMode,
       accessRecorder: recorder,
@@ -96,75 +161,20 @@ extension SerenaAppHost {
     )
   }
 
-  internal func registerCommitCompletions(
-    txBoxes: [AnimationCompletionBox],
-    activeTransaction: AnimationTransaction?,
-    loweredCompletions: [(token: UInt64, callback: @AppActor () -> Void)]
-  ) -> [UInt64] {
-    var tokens: [UInt64] = []
-    var seen: Set<UInt64> = []
-
-    func register(token: UInt64, callback: @escaping @AppActor () -> Void) {
-      guard token != 0, seen.insert(token).inserted else { return }
-      pendingAnimationCompletions[token] = callback
-      tokens.append(token)
-    }
-
-    for box in txBoxes {
-      register(token: box.token, callback: box.callback)
-    }
-    if let activeBox = activeTransaction?.completionBox {
-      activeBox.markAttached()
-      register(token: activeBox.token, callback: activeBox.callback)
-    }
-    for entry in loweredCompletions {
-      register(token: entry.token, callback: entry.callback)
-    }
-    return tokens
-  }
-
-  internal func resolveCommitExitAnimation(
-    activeTransaction: AnimationTransaction?
-  ) -> MotionAnimationSpec? {
-    activeTransaction?.resolvedSpec(reducedMotion: environment.reducedMotion)
-  }
-
   /// Drains completed `MotionCompletionEvent`s from `@RenderActor` and invokes registered
   /// `withAnimation(_:completion:)` and `PhaseAnimator` callbacks on `@AppActor`.
   public func drainMotionCompletions() async {
-    let events = await session.drainMotionCompletions()
-    guard !events.isEmpty else { return }
-    for event in events {
-      if let callback = pendingAnimationCompletions.removeValue(forKey: event.token) {
-        callback()
-      }
-    }
+    await motionState.drainCompletions(session: session)
   }
 
   package var hasActiveKeyframeAnimators: Bool {
-    activeKeyframeDrivers.contains { $0.isActive }
+    motionState.hasActiveKeyframes
   }
 
   @discardableResult
   package func stepActiveKeyframesIfNeeded(at timestamp: Double) async -> Bool {
-    guard !activeKeyframeDrivers.isEmpty else { return false }
-    var needsAdvance = false
-    var dirtySlots: [Int] = []
-    var needsRootDirty = false
-    for driver in activeKeyframeDrivers where driver.advance(to: timestamp) {
-      needsAdvance = true
-      if let slot = driver.ownerSubtreeSlot {
-        dirtySlots.append(slot)
-      } else {
-        needsRootDirty = true
-      }
-    }
-    guard needsAdvance else { return false }
-    if needsRootDirty {
-      subtreeCache.tracker.markRootDirty()
-    }
-    for slot in dirtySlots {
-      subtreeCache.tracker.markSlotDirtyUnchecked(slot)
+    guard motionState.advanceActiveKeyframes(to: timestamp, tracker: subtreeCache.tracker) else {
+      return false
     }
     _ = await commit(at: timestamp)
     return true

@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 
 extension TextEdit {
   // MARK: - IMEStateMachine Integration
@@ -7,7 +7,7 @@ extension TextEdit {
   ///
   /// When `attempt` is non-nil, the update is accepted only if composing with that exact `Attempt`.
   @discardableResult
-  public mutating func setMarkedText(
+  package mutating func setMarkedText(
     _ markedText: String,
     selectedRange: Range<Int>? = nil,
     attempt: Attempt? = nil
@@ -52,7 +52,7 @@ extension TextEdit {
   ///
   /// When `attempt` is non-nil, the commit is accepted only if composing with that exact `Attempt`.
   @discardableResult
-  public mutating func commitComposition(
+  package mutating func commitComposition(
     _ committedText: String? = nil,
     attempt: Attempt? = nil,
     timestamp: Duration? = nil
@@ -97,7 +97,7 @@ extension TextEdit {
   ///
   /// When `attempt` is non-nil, cancellation applies only if composing with that exact `Attempt`.
   @discardableResult
-  public mutating func cancelComposition(attempt: Attempt? = nil) -> Effects<IMEEffect> {
+  package mutating func cancelComposition(attempt: Attempt? = nil) -> Effects<IMEEffect> {
     guard imeState.isComposing else { return .none }
     if let attempt, attempt != imeState.activeAttempt {
       return .none

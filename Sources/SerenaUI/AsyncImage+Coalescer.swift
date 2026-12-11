@@ -32,18 +32,13 @@ internal final class AsyncImageFetchCoalescer: Sendable {
     var completedResult: Result<[UInt8], any Error>?
   }
 
-  private final class WeakCacheBox: @unchecked Sendable {
-    weak var cache: ImageCache?
-    init(_ cache: ImageCache) { self.cache = cache }
-  }
-
   private struct CachedURLEntry: Sendable {
     let imageKey: ImageKey
     var lastTick: UInt64
   }
 
   private struct CacheBucket: Sendable {
-    let weakCache: WeakCacheBox
+    weak var cache: ImageCache?
     var tick: UInt64 = 0
     var urlKeys: [FetchKey: CachedURLEntry] = [:]
   }
@@ -95,7 +90,7 @@ internal final class AsyncImageFetchCoalescer: Sendable {
     let cacheID = ObjectIdentifier(cache)
     return state.withLock { s in
       pruneDeadBucketsLocked(&s)
-      guard let bucket = s.buckets[cacheID], bucket.weakCache.cache === cache else { return 0 }
+      guard let bucket = s.buckets[cacheID], bucket.cache === cache else { return 0 }
       return bucket.urlKeys.count
     }
   }
@@ -110,7 +105,7 @@ extension AsyncImageFetchCoalescer {
     state.withLock { s in
       pruneDeadBucketsLocked(&s)
       guard var bucket = s.buckets[cacheID] else { return nil }
-      guard bucket.weakCache.cache === cache else {
+      guard bucket.cache === cache else {
         s.buckets.removeValue(forKey: cacheID)
         return nil
       }
@@ -134,7 +129,7 @@ extension AsyncImageFetchCoalescer {
     cache: ImageCache
   ) {
     state.withLock { s in
-      guard var bucket = s.buckets[cacheID], bucket.weakCache.cache === cache else { return }
+      guard var bucket = s.buckets[cacheID], bucket.cache === cache else { return }
       bucket.urlKeys.removeValue(forKey: key)
       s.buckets[cacheID] = bucket
     }
@@ -145,10 +140,10 @@ extension AsyncImageFetchCoalescer {
     state.withLock { s in
       pruneDeadBucketsLocked(&s)
       var bucket: CacheBucket
-      if let existing = s.buckets[cacheID], existing.weakCache.cache === cache {
+      if let existing = s.buckets[cacheID], existing.cache === cache {
         bucket = existing
       } else {
-        bucket = CacheBucket(weakCache: WeakCacheBox(cache))
+        bucket = CacheBucket(cache: cache)
       }
       if bucket.urlKeys[key] == nil && bucket.urlKeys.count >= Self.maxURLKeysPerCache {
         if let oldestKey = bucket.urlKeys.min(by: { $0.value.lastTick < $1.value.lastTick })?.key {
@@ -163,7 +158,7 @@ extension AsyncImageFetchCoalescer {
 
   private func pruneDeadBucketsLocked(_ s: inout State) {
     guard !s.buckets.isEmpty else { return }
-    let deadIDs = s.buckets.keys.filter { s.buckets[$0]?.weakCache.cache == nil }
+    let deadIDs = s.buckets.keys.filter { s.buckets[$0]?.cache == nil }
     for id in deadIDs {
       s.buckets.removeValue(forKey: id)
     }

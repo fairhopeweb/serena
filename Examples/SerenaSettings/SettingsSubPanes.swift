@@ -95,7 +95,7 @@ struct AboutMacSubPane: View {
             .foregroundStyle(theme.palette.foregroundMuted)
         }
         .padding(vertical: 8)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
 
       Section("Hardware") {

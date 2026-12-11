@@ -26,21 +26,21 @@ import Synchronization
 
 /// Origin of the compiled `MTLLibrary` loaded by `MetalContext`.
 @frozen
-public enum MetalLibrarySource: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum MetalLibrarySource: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case precompiledMetallib = 0
   case runtimeMSL = 1
   case processCache = 2
 }
 
 /// Startup telemetry recorded during `MetalContext` initialization.
-public struct MetalStartupMetrics: Sendable, Equatable {
-  public let librarySource: MetalLibrarySource
-  public let binaryArchiveLoaded: Bool
-  public let binaryArchivePath: String?
-  public let libraryLoadMs: Double
-  public let archiveLoadMs: Double
+package struct MetalStartupMetrics: Sendable, Equatable {
+  package let librarySource: MetalLibrarySource
+  package let binaryArchiveLoaded: Bool
+  package let binaryArchivePath: String?
+  package let libraryLoadMs: Double
+  package let archiveLoadMs: Double
 
-  public init(
+  package init(
     librarySource: MetalLibrarySource,
     binaryArchiveLoaded: Bool,
     binaryArchivePath: String?,
@@ -92,9 +92,8 @@ internal final class MetalBinaryArchiveCache: Sendable {
     var hasEntries = false
     var hitCount = 0
     var missCount = 0
-    var dirtyGeneration: UInt64 = 0
-    var flushedGeneration: UInt64 = 0
-    var flushScheduled = false
+    var flush = StateMachineRunner<MetalArchiveFlushMachine>(initialState: .clean)
+    var timer: Task<Void, Never>?
   }
 
   internal var stats: (hitCount: Int, missCount: Int) {
@@ -109,7 +108,7 @@ internal final class MetalBinaryArchiveCache: Sendable {
   #endif
   private let archiveURL: URL?
   private let state: Mutex<State>
-  private let flushLock = Mutex<UInt64>(0)
+  private let flushLock = Mutex(())
 
   #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
     init(
@@ -204,97 +203,78 @@ internal final class MetalBinaryArchiveCache: Sendable {
       guard let copy = descriptor.copy() as? MTLRenderPipelineDescriptor else { return }
       copy.binaryArchives = nil
       let boxed = SendablePipelineDescriptorBox(copy)
-      let shouldSchedule: Bool = state.withLock { s in
-        guard s.archive != nil else { return false }
+      state.withLock { s in
+        guard s.archive != nil else { return }
         Self.rememberDescriptor(key: key, descriptor: boxed, in: &s)
         if !s.pendingDescriptors.contains(where: { $0.key == key }) {
           s.pendingDescriptors.append((key: key, descriptor: boxed))
         }
-        s.dirtyGeneration &+= 1
-        if s.flushScheduled { return false }
-        s.flushScheduled = true
-        return true
-      }
-      guard shouldSchedule else { return }
-      Task.detached(priority: .utility) { [weak self] in
-        try? await Task.sleep(for: .milliseconds(25))
-        guard let self else { return }
-        _ = self.flushPendingSync()
+        guard case .one(.schedule(let attempt)) = s.flush.send(.missedPipeline) else { return }
+        s.timer = Task(priority: .utility) { [weak self] in
+          do {
+            try await Task.sleep(for: .milliseconds(25))
+          } catch {
+            return
+          }
+          self?.flushPendingSync(timer: attempt)
+        }
       }
     }
 
-    /// Synchronously adds all pending pipeline descriptors into the archive and atomically
-    /// serializes the archive to disk via temp file + POSIX `rename`.
-    ///
-    /// Serialized by `flushLock` so concurrent flushes cannot overwrite a newer archive snapshot
-    /// with an older temp file, while keeping `state` non-blocking for pipeline readers.
+    /// A synchronous flush supersedes the timer. Only one writer may serialize and rename at a
+    /// time, but producers can enqueue another batch while the file is being published.
     @discardableResult
-    func flushPendingSync() -> Bool {
+    func flushPendingSync(timer: Attempt? = nil) -> Bool {
       guard let destinationURL = archiveURL else { return false }
-      return flushLock.withLock { lastPersistedGeneration in
-        let parentDir = destinationURL.deletingLastPathComponent()
-        do {
-          try FileManager.default.createDirectory(
-            at: parentDir,
-            withIntermediateDirectories: true
-          )
-        } catch {
-          clearScheduledFlag()
-          return false
+      return flushLock.withLock { _ in
+        let attempt = state.withLock { s -> Attempt? in
+          guard case .one(.publish(let attempt)) = s.flush.send(.flush(timer)) else { return nil }
+          if timer == nil { s.timer?.cancel() }
+          s.timer = nil
+          return attempt
         }
-
-        let token = Self.flushCounter.wrappingAdd(1, ordering: .relaxed).newValue
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let rand = UInt32.random(in: 0...UInt32.max)
-        let tempName = ".\(destinationURL.lastPathComponent).tmp-\(pid)-\(token)-\(rand)"
-        let tempURL = parentDir.appendingPathComponent(tempName)
-
-        let serialized = drainAndSerialize(to: tempURL)
-        guard serialized.wrote else { return false }
-        guard serialized.generation >= lastPersistedGeneration else {
-          try? FileManager.default.removeItem(at: tempURL)
-          return false
-        }
-        guard Self.atomicRename(from: tempURL.path, to: destinationURL.path) else {
-          try? FileManager.default.removeItem(at: tempURL)
-          return false
-        }
-        lastPersistedGeneration = serialized.generation
+        guard let attempt else { return false }
+        let wrote = publish(to: destinationURL)
         state.withLock { s in
-          if s.flushedGeneration < serialized.generation {
-            s.flushedGeneration = serialized.generation
-          }
+          _ = s.flush.send(.finished(attempt, persisted: wrote))
         }
-        return true
+        return wrote
       }
     }
 
-    private func drainAndSerialize(to tempURL: URL) -> (wrote: Bool, generation: UInt64) {
+    private func publish(to destinationURL: URL) -> Bool {
+      let parentDir = destinationURL.deletingLastPathComponent()
+      do {
+        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+      } catch {
+        return false
+      }
+      let token = Self.flushCounter.wrappingAdd(1, ordering: .relaxed).newValue
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let rand = UInt32.random(in: 0...UInt32.max)
+      let tempName = ".\(destinationURL.lastPathComponent).tmp-\(pid)-\(token)-\(rand)"
+      let tempURL = parentDir.appendingPathComponent(tempName)
+      guard drainAndSerialize(to: tempURL) else { return false }
+      guard Self.atomicRename(from: tempURL.path, to: destinationURL.path) else {
+        try? FileManager.default.removeItem(at: tempURL)
+        return false
+      }
+      return true
+    }
+
+    private func drainAndSerialize(to tempURL: URL) -> Bool {
       state.withLock { s in
-        s.flushScheduled = false
-        guard let archive = s.archive?.raw else { return (false, s.dirtyGeneration) }
-        if s.pendingDescriptors.isEmpty && s.dirtyGeneration == s.flushedGeneration {
-          return (false, s.dirtyGeneration)
-        }
-        let queued = s.pendingDescriptors
-        var addedAny = false
-        for item in queued {
+        guard let archive = s.archive?.raw else { return false }
+        for item in s.pendingDescriptors {
           if (try? archive.addRenderPipelineFunctions(descriptor: item.descriptor.raw)) != nil {
-            addedAny = true
+            s.hasEntries = true
           }
         }
-        if addedAny {
-          s.hasEntries = true
-        }
-        guard s.hasEntries else {
-          s.pendingDescriptors.removeAll(keepingCapacity: true)
-          s.flushedGeneration = s.dirtyGeneration
-          return (false, s.dirtyGeneration)
-        }
+        guard s.hasEntries else { return false }
         do {
           try archive.serialize(to: tempURL)
           s.pendingDescriptors.removeAll(keepingCapacity: true)
-          return (true, s.dirtyGeneration)
+          return true
         } catch {
           try? FileManager.default.removeItem(at: tempURL)
           return rebuildAndSerialize(state: &s, to: tempURL)
@@ -305,11 +285,11 @@ internal final class MetalBinaryArchiveCache: Sendable {
     private func rebuildAndSerialize(
       state s: inout State,
       to tempURL: URL
-    ) -> (wrote: Bool, generation: UInt64) {
+    ) -> Bool {
       guard !s.recordedDescriptors.isEmpty,
         let fresh = try? device.makeBinaryArchive(descriptor: MTLBinaryArchiveDescriptor())
       else {
-        return (false, s.dirtyGeneration)
+        return false
       }
       var rebuiltCount = 0
       for item in s.recordedDescriptors {
@@ -317,16 +297,16 @@ internal final class MetalBinaryArchiveCache: Sendable {
           rebuiltCount += 1
         }
       }
-      guard rebuiltCount > 0 else { return (false, s.dirtyGeneration) }
+      guard rebuiltCount > 0 else { return false }
       do {
         try fresh.serialize(to: tempURL)
         s.archive = SendableBinaryArchiveBox(fresh)
         s.hasEntries = true
         s.pendingDescriptors.removeAll(keepingCapacity: true)
-        return (true, s.dirtyGeneration)
+        return true
       } catch {
         try? FileManager.default.removeItem(at: tempURL)
-        return (false, s.dirtyGeneration)
+        return false
       }
     }
 
@@ -344,12 +324,6 @@ internal final class MetalBinaryArchiveCache: Sendable {
       s.recordedKeys.insert(key)
     }
 
-    private func clearScheduledFlag() {
-      state.withLock { s in
-        s.flushScheduled = false
-      }
-    }
-
     private static func openOrCreateArchive(
       device: any MTLDevice,
       url: URL
@@ -362,6 +336,10 @@ internal final class MetalBinaryArchiveCache: Sendable {
           return (existing, true)
         }
         try? fm.removeItem(at: url)
+        SerenaLogging.logWarning(
+          component: "metal",
+          "Could not load the cached Metal binary archive; attempting to rebuild it"
+        )
       }
       let emptyDescriptor = MTLBinaryArchiveDescriptor()
       let fresh = try? device.makeBinaryArchive(descriptor: emptyDescriptor)

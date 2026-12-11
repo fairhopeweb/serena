@@ -89,7 +89,8 @@ package struct LayerPlanner: ~Copyable {
   package mutating func plan(
     instances: Span<GPUInstance>,
     viewport: SIMD2<Float>,
-    isolate: Bool = true
+    isolate: Bool = true,
+    isTargetRendered: (UInt64, SIMD2<Int>) -> Bool = { _, _ in true }
   ) -> LayerFramePlan {
     frameStamp &+= 1
     let allocationsBefore = totalTargetAllocations
@@ -108,13 +109,16 @@ package struct LayerPlanner: ~Copyable {
     var activeCacheBytes: UInt64 = 0
 
     claimCachedHits(
+      instances: instances,
       parsed: parsed.scopes,
+      isTargetRendered: isTargetRendered,
       isolate: isolate,
       dispositions: &dispositions,
       nextActive: &nextActive,
       activeCacheBytes: &activeCacheBytes
     )
     assignRemainingScopes(
+      instances: instances,
       parsed: parsed.scopes,
       viewport: viewport,
       isolate: isolate,
@@ -142,7 +146,9 @@ package struct LayerPlanner: ~Copyable {
   }
 
   private mutating func claimCachedHits(
+    instances: Span<GPUInstance>,
     parsed: [ParsedLayerScope],
+    isTargetRendered: (UInt64, SIMD2<Int>) -> Bool,
     isolate: Bool,
     dispositions: inout [LayerDisposition],
     nextActive: inout [LayerTargetDescriptor?],
@@ -157,16 +163,13 @@ package struct LayerPlanner: ~Copyable {
         continue
       }
       let rect = Self.rectFromEdges(scope.edges)
-      let width = clampedInt(rect.z.rounded(.up), min: 0, max: maxTargetDimension + 1)
-      let height = clampedInt(rect.w.rounded(.up), min: 0, max: maxTargetDimension + 1)
-      guard width > 0 && height > 0 else { continue }
+      guard rect.z > 0 && rect.w > 0 else { continue }
+      let size = cachePixelSize(scope, rect: rect, instances: instances)
+      // A cached parent suppresses every child pass. The bucket alone cannot prove coverage.
       guard
-        let retIdx = retained.firstIndex(where: {
-          $0.cacheKey == key && $0.width >= width && $0.height >= height
-        })
-      else {
-        continue
-      }
+        let retIdx = retained.firstIndex(where: { $0.cacheKey == key && $0.contentSize == size }),
+        isTargetRendered(retained[retIdx].id, size)
+      else { continue }
       let bytes = retained[retIdx].bytes
       let overBudget = activeCacheBytes + bytes > cacheBudgetBytes
       if overBudget && scope.beginIndex + 1 < scope.endIndex { continue }
@@ -182,6 +185,17 @@ package struct LayerPlanner: ~Copyable {
 }
 
 extension LayerPlanner {
+  private func cachePixelSize(
+    _ scope: ParsedLayerScope, rect: SIMD4<Float>, instances: Span<GPUInstance>
+  ) -> SIMD2<Int> {
+    let pixels = Self.layerPixelRect(
+      rect, begin: scope.beginIndex, end: scope.endIndex,
+      sigma: scope.blurSigma, transformed: scope.isTurned || scope.isScaled,
+      instances: instances, maxDim: maxTargetDimension + 1
+    )
+    return SIMD2(Int(pixels.z), Int(pixels.w))
+  }
+
   private func hasIneligibleAncestor(
     of scope: ParsedLayerScope,
     parsed: [ParsedLayerScope],
@@ -196,13 +210,16 @@ extension LayerPlanner {
     return false
   }
 
-  private func hasTransformedAncestor(
+  private func hasUnclippedAncestor(
     of scope: ParsedLayerScope,
     parsed: [ParsedLayerScope]
   ) -> Bool {
     var parent = scope.parentIndex
     while let p = parent {
-      if parsed[p].isTurned || parsed[p].isScaled || parsed[p].blurSigma > 0.05 {
+      let parentScope = parsed[p]
+      if parentScope.cacheKey != nil || parentScope.isTurned || parentScope.isScaled
+        || parentScope.blurSigma > 0.05
+      {
         return true
       }
       parent = parsed[p].parentIndex
@@ -211,6 +228,7 @@ extension LayerPlanner {
   }
 
   private mutating func assignRemainingScopes(
+    instances: Span<GPUInstance>,
     parsed: [ParsedLayerScope],
     viewport: SIMD2<Float>,
     isolate: Bool,
@@ -224,8 +242,9 @@ extension LayerPlanner {
       let scope = parsed[idx]
       let parentDisp = scope.parentIndex.map { dispositions[$0] }
       let parentAdditive = scope.parentIndex.map { parsed[$0].isAdditive } ?? false
-      let preserveParentBounds = hasTransformedAncestor(of: scope, parsed: parsed)
+      let preserveParentBounds = hasUnclippedAncestor(of: scope, parsed: parsed)
       let verdict = resolveScopeDisposition(
+        instances: instances,
         scope: scope,
         parentDisp: parentDisp,
         parentAdditive: parentAdditive,
@@ -242,6 +261,7 @@ extension LayerPlanner {
   }
 
   private mutating func resolveScopeDisposition(
+    instances: Span<GPUInstance>,
     scope: ParsedLayerScope,
     parentDisp: LayerDisposition?,
     parentAdditive: Bool,
@@ -280,6 +300,11 @@ extension LayerPlanner {
       width = 1
       height = 1
     }
+    if scope.cacheKey != nil {
+      let size = cachePixelSize(scope, rect: bounds, instances: instances)
+      width = size.x
+      height = size.y
+    }
     let bucket = Self.bucketDimensions(width: width, height: height)
     guard bucket.width <= maxTargetDimension && bucket.height <= maxTargetDimension else {
       return (.inline, nil)
@@ -296,10 +321,11 @@ extension LayerPlanner {
         dropRetained(nodeID: key.nodeID)
       }
     }
-    let target = acquireTarget(
+    var target = acquireTarget(
       slotIndex: slotIndex, width: width, height: height, bucket: bucket,
       cacheKey: assignedCache, needsBlur: scope.blurSigma > 0.05, reusableSlots: &reusableSlots
     )
+    target.contentSize = SIMD2(width, height)
     return (.render(rect: bounds, targetID: target.id, cache: assignedCache), target)
   }
 

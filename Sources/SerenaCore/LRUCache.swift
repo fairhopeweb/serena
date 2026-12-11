@@ -1,6 +1,6 @@
 /// Pure-Swift O(1) doubly-linked LRU cache backed by an index-addressed slot pool with
 /// free-list recycling and zero `unsafe` pointers.
-public struct LRUCache<Key: Hashable, Value> {
+package struct LRUCache<Key: Hashable, Value> {
   private static var none: Int { -1 }
 
   fileprivate struct Node {
@@ -18,19 +18,19 @@ public struct LRUCache<Key: Hashable, Value> {
   private var tail: Int = -1
 
   /// Total tracked byte footprint across all entries currently stored in the cache.
-  public private(set) var totalBytes: Int = 0
+  package private(set) var totalBytes: Int = 0
 
   /// Number of entries currently stored in the cache.
-  public var count: Int { indexByKey.count }
+  package var count: Int { indexByKey.count }
 
   /// Whether the cache contains zero entries.
-  public var isEmpty: Bool { indexByKey.isEmpty }
+  package var isEmpty: Bool { indexByKey.isEmpty }
 
   /// Creates an empty LRU cache.
-  public init() {}
+  package init() {}
 
   /// Retrieves the cached value for `key` and promotes it to the MRU head in O(1).
-  public mutating func get(_ key: Key) -> Value? {
+  package mutating func get(_ key: Key) -> Value? {
     guard let idx = indexByKey[key], let node = slots[idx] else {
       return nil
     }
@@ -39,7 +39,7 @@ public struct LRUCache<Key: Hashable, Value> {
   }
 
   /// Returns the cached value for `key` without modifying recency order.
-  public func peek(_ key: Key) -> Value? {
+  package func peek(_ key: Key) -> Value? {
     guard let idx = indexByKey[key], let node = slots[idx] else {
       return nil
     }
@@ -49,7 +49,7 @@ public struct LRUCache<Key: Hashable, Value> {
   /// Inserts or updates `value` for `key` at the MRU head and evicts LRU entries from the tail
   /// in O(1) per eviction until entry and byte budgets are satisfied (always preserving `key`).
   @discardableResult
-  public mutating func insert(
+  package mutating func insert(
     _ value: Value,
     forKey key: Key,
     byteSize: Int = 0,
@@ -68,7 +68,7 @@ public struct LRUCache<Key: Hashable, Value> {
 
   /// Inserts or updates `value` for `key` and invokes `onEvict` for each evicted `(key, value)`.
   @discardableResult
-  public mutating func insert(
+  package mutating func insert(
     _ value: Value,
     forKey key: Key,
     byteSize: Int = 0,
@@ -108,7 +108,7 @@ public struct LRUCache<Key: Hashable, Value> {
 
   /// Removes and returns the cached value for `key` in O(1), or `nil` when absent.
   @discardableResult
-  public mutating func removeValue(forKey key: Key) -> Value? {
+  package mutating func removeValue(forKey key: Key) -> Value? {
     guard let idx = indexByKey.removeValue(forKey: key), let removed = slots[idx] else {
       return nil
     }
@@ -120,7 +120,7 @@ public struct LRUCache<Key: Hashable, Value> {
   }
 
   /// Empties all entries while optionally preserving backing storage capacity.
-  public mutating func removeAll(keepingCapacity: Bool = true) {
+  package mutating func removeAll(keepingCapacity: Bool = true) {
     slots.removeAll(keepingCapacity: keepingCapacity)
     freeSlots.removeAll(keepingCapacity: keepingCapacity)
     indexByKey.removeAll(keepingCapacity: keepingCapacity)

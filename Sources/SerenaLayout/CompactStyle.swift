@@ -5,24 +5,24 @@
 /// for zero-ARC, cache-dense layout solving.
 
 @frozen
-public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
+package struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
   @usableFromInline
   internal var packedEnums0: UInt32
   @usableFromInline
   internal var packedEnums1: UInt32
-  public var gridColumnSpan: UInt16
-  public var gridRowSpan: UInt16
-  public var gridColumnStart: Int16
-  public var gridRowStart: Int16
-  public var padding: EdgeInsets
-  public var margin: EdgeInsets
-  public var border: EdgeInsets
-  public var insets: PositionInsets
-  public var rowGap: Float
-  public var columnGap: Float
-  public var flexGrow: Float
-  public var flexShrink: Float
-  public var layoutPriority: Float
+  package var gridColumnSpan: UInt16
+  package var gridRowSpan: UInt16
+  package var gridColumnStart: Int16
+  package var gridRowStart: Int16
+  package var padding: EdgeInsets
+  package var margin: EdgeInsets
+  package var border: EdgeInsets
+  package var insets: PositionInsets
+  package var rowGap: Float
+  package var columnGap: Float
+  package var flexGrow: Float
+  package var flexShrink: Float
+  package var layoutPriority: Float
   @usableFromInline
   internal var rawAspectRatio: Float
   @usableFromInline
@@ -41,7 +41,7 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
   internal var rawFlexBasis: Float
 
   @inlinable
-  public init(
+  package init(
     display: DisplayMode = .flex,
     direction: FlexDirection = .column,
     wrap: FlexWrap = .noWrap,
@@ -170,7 +170,7 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
   /// Convenience initializer accepting `Float` `width`/`height` (mapping non-finite values to
   /// `.auto`).
   @inlinable
-  public init(
+  package init(
     direction: FlexDirection = .column,
     padding: EdgeInsets = .zero,
     gap: Float = 0,
@@ -192,7 +192,7 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
 
   /// Convenience initializer accepting only a `Float` `height`.
   @inlinable
-  public init(
+  package init(
     direction: FlexDirection = .column,
     padding: EdgeInsets = .zero,
     gap: Float = 0,
@@ -212,7 +212,7 @@ public struct CompactStyle: BitwiseCopyable, Sendable, Equatable {
   }
 
   @inlinable
-  public static func == (lhs: CompactStyle, rhs: CompactStyle) -> Bool {
+  package static func == (lhs: CompactStyle, rhs: CompactStyle) -> Bool {
     lhs.packedEnums0 == rhs.packedEnums0
       && lhs.packedEnums1 == rhs.packedEnums1
       && lhs.gridColumnSpan == rhs.gridColumnSpan
@@ -273,31 +273,31 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var display: DisplayMode {
+  package var display: DisplayMode {
     get { DisplayMode(rawValue: UInt8(packedEnums0 & 0x7)) ?? .flex }
     set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 0) }
   }
 
   @inlinable
-  public var direction: FlexDirection {
+  package var direction: FlexDirection {
     get { FlexDirection(rawValue: UInt8((packedEnums0 >> 3) & 0x3)) ?? .column }
     set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 3) }
   }
 
   @inlinable
-  public var wrap: FlexWrap {
+  package var wrap: FlexWrap {
     get { FlexWrap(rawValue: UInt8((packedEnums0 >> 5) & 0x3)) ?? .noWrap }
     set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 5) }
   }
 
   @inlinable
-  public var alignItems: AlignItems {
+  package var alignItems: AlignItems {
     get { AlignItems(rawValue: UInt8((packedEnums0 >> 7) & 0x7)) ?? .stretch }
     set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 7) }
   }
 
   @inlinable
-  public var alignSelf: AlignItems? {
+  package var alignSelf: AlignItems? {
     get {
       let raw = UInt8((packedEnums0 >> 10) & 0x7)
       return raw == 7 ? nil : AlignItems(rawValue: raw)
@@ -306,25 +306,25 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var alignContent: AlignContent {
+  package var alignContent: AlignContent {
     get { AlignContent(rawValue: UInt8((packedEnums0 >> 13) & 0x7)) ?? .start }
     set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 13) }
   }
 
   @inlinable
-  public var justifyContent: JustifyContent {
+  package var justifyContent: JustifyContent {
     get { JustifyContent(rawValue: UInt8((packedEnums0 >> 16) & 0x7)) ?? .start }
     set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 16) }
   }
 
   @inlinable
-  public var justifyItems: AlignItems {
+  package var justifyItems: AlignItems {
     get { AlignItems(rawValue: UInt8((packedEnums0 >> 19) & 0x7)) ?? .stretch }
     set { setField0(UInt32(newValue.rawValue), mask: 0x7, shift: 19) }
   }
 
   @inlinable
-  public var justifySelf: AlignItems? {
+  package var justifySelf: AlignItems? {
     get {
       let raw = UInt8((packedEnums0 >> 22) & 0x7)
       return raw == 7 ? nil : AlignItems(rawValue: raw)
@@ -333,37 +333,37 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var position: PositionType {
+  package var position: PositionType {
     get { PositionType(rawValue: UInt8((packedEnums0 >> 25) & 0x1)) ?? .relative }
     set { setField0(UInt32(newValue.rawValue), mask: 0x1, shift: 25) }
   }
 
   @inlinable
-  public var autoMargins: AutoMarginEdges {
+  package var autoMargins: AutoMarginEdges {
     get { AutoMarginEdges(rawValue: UInt8((packedEnums0 >> 26) & 0xF)) }
     set { setField0(UInt32(newValue.rawValue), mask: 0xF, shift: 26) }
   }
 
   @inlinable
-  public var overflowX: OverflowMode {
+  package var overflowX: OverflowMode {
     get { OverflowMode(rawValue: UInt8((packedEnums0 >> 30) & 0x3)) ?? .visible }
     set { setField0(UInt32(newValue.rawValue), mask: 0x3, shift: 30) }
   }
 
   @inlinable
-  public var overflowY: OverflowMode {
+  package var overflowY: OverflowMode {
     get { OverflowMode(rawValue: UInt8(packedEnums1 & 0x3)) ?? .visible }
     set { setField1(UInt32(newValue.rawValue), mask: 0x3, shift: 0) }
   }
 
   @inlinable
-  public var layoutDirection: LayoutDirection {
+  package var layoutDirection: LayoutDirection {
     get { LayoutDirection(rawValue: UInt8((packedEnums1 >> 2) & 0x1)) ?? .leftToRight }
     set { setField1(UInt32(newValue.rawValue), mask: 0x1, shift: 2) }
   }
 
   @inlinable
-  public var aspectRatio: Float? {
+  package var aspectRatio: Float? {
     get { ((packedEnums1 >> 17) & 0x1) != 0 ? rawAspectRatio : nil }
     set {
       if let v = newValue {
@@ -377,7 +377,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var width: Dimension {
+  package var width: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 3) & 0x3, value: rawWidth) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -387,7 +387,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var height: Dimension {
+  package var height: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 5) & 0x3, value: rawHeight) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -397,7 +397,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var minWidth: Dimension {
+  package var minWidth: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 7) & 0x3, value: rawMinWidth) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -407,7 +407,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var minHeight: Dimension {
+  package var minHeight: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 9) & 0x3, value: rawMinHeight) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -417,7 +417,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var maxWidth: Dimension {
+  package var maxWidth: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 11) & 0x3, value: rawMaxWidth) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -427,7 +427,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var maxHeight: Dimension {
+  package var maxHeight: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 13) & 0x3, value: rawMaxHeight) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -437,7 +437,7 @@ extension CompactStyle {
   }
 
   @inlinable
-  public var flexBasis: Dimension {
+  package var flexBasis: Dimension {
     get { Self.decodeDimension(tag: (packedEnums1 >> 15) & 0x3, value: rawFlexBasis) }
     set {
       let (tag, v) = Self.encodeDimension(newValue)
@@ -448,7 +448,7 @@ extension CompactStyle {
 
   /// Main-axis gap convenience accessor.
   @inlinable
-  public var gap: Float {
+  package var gap: Float {
     get { direction.isRow ? columnGap : rowGap }
     set {
       rowGap = newValue

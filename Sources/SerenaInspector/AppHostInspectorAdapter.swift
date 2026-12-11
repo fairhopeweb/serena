@@ -2,23 +2,23 @@ private import SerenaA11y
 private import SerenaCore
 private import SerenaLayout
 private import SerenaRender
-public import SerenaRuntime
-public import SerenaUI
+package import SerenaRuntime
+package import SerenaUI
 private import Synchronization
 
 /// Bridges `@AppActor SerenaAppHost<Root>` and `InspectorKnobStore` to `InspectorTarget`,
 /// exposing Serena's full live agent JSON-RPC 2.0 inspection and interaction surface.
 @AppActor
-public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
-  public nonisolated static var protocolVersion: String { "1.0" }
+package final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
+  package nonisolated static var protocolVersion: String { "1.0" }
 
-  public let host: SerenaAppHost<Root>
-  public nonisolated let knobs: InspectorKnobStore
-  public let sceneController: InspectorSceneController?
+  package let host: SerenaAppHost<Root>
+  package nonisolated let knobs: InspectorKnobStore
+  package let sceneController: InspectorSceneController?
   internal var activeThemeOverrides: InspectorThemeOverrides?
   private nonisolated let latestFrameStats: Mutex<FrameStats?>
 
-  public init(
+  package init(
     host: SerenaAppHost<Root>,
     knobs: InspectorKnobStore = InspectorKnobStore(),
     sceneController: InspectorSceneController? = nil
@@ -31,13 +31,13 @@ public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
   }
 
   /// Records external `FrameStats` so `motion.inspect` reflects frames rendered by the host loop.
-  public nonisolated func recordFrameStats(_ stats: FrameStats) {
+  package nonisolated func recordFrameStats(_ stats: FrameStats) {
     latestFrameStats.withLock { $0 = stats }
   }
 
   /// Commits and renders one frame through `host` while recording its `FrameStats`.
   @discardableResult
-  public func commitAndRender(
+  package func commitAndRender(
     at timestamp: Double? = nil,
     recordTrace: Bool = false
   ) async throws -> FrameStats {
@@ -47,7 +47,7 @@ public final class AppHostInspectorAdapter<Root: View>: InspectorTarget {
   }
 
   @AppActor
-  public func handle(method: String, params: JSONValue?) async throws -> JSONValue {
+  package func handle(method: String, params: JSONValue?) async throws -> JSONValue {
     switch method {
     case "inspector.ping":
       _ = try InspectorAdapterCodec.objectParams(params)
@@ -120,27 +120,21 @@ extension AppHostInspectorAdapter {
   }
 
   private func handleTreeDump(_ args: [String: JSONValue]) throws -> JSONValue {
-    let includeProvenance = try InspectorAdapterCodec.optionalBool(
-      args,
-      key: "includeProvenance",
-      default: true
-    )
-    let includeBounds = try InspectorAdapterCodec.optionalBool(
-      args,
-      key: "includeBounds",
-      default: true
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.TreeDump.self, from: args
     )
     return InspectorAdapterCodec.encodeSemanticTree(
       host.semanticTree,
-      includeProvenance: includeProvenance,
-      includeBounds: includeBounds
+      includeProvenance: params.includeProvenance ?? true,
+      includeBounds: params.includeBounds ?? true
     )
   }
 
   private func handlePickPixel(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let x = try InspectorAdapterCodec.requiredFiniteFloat(args, key: "x", allowNegative: false)
-    let y = try InspectorAdapterCodec.requiredFiniteFloat(args, key: "y", allowNegative: false)
-    let result = await host.pick(at: SIMD2(x, y))
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.PickPixel.self, from: args
+    )
+    let result = await host.pick(at: try params.validatedPoint())
     let encodedHits: [JSONValue] = result.hits.map { hit in
       .object([
         "nodeID": .string(String(hit.nodeID.rawValue)),
@@ -305,7 +299,10 @@ extension AppHostInspectorAdapter {
   }
 
   private func handleCapturePNG(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let flush = try InspectorAdapterCodec.optionalBool(args, key: "flush", default: true)
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.Flush.self, from: args
+    )
+    let flush = params.flush ?? true
     let renderedFrames = await host.pipeline.renderedFrameCount
     if flush && (host.needsCommit || renderedFrames == 0) {
       let stats = try await host.commitAndRender(recordTrace: false)

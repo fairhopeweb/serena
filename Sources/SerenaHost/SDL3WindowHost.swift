@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 internal import SerenaHostSPI
 import Synchronization
 
@@ -7,7 +7,7 @@ import Synchronization
 #endif
 
 /// Live cross-platform desktop window host backed by dynamically loaded `libSDL3`.
-public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
+package final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
   internal static let maxDrainBatchCount = 4_096
 
   internal struct ActiveLease: Sendable {
@@ -49,27 +49,27 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
     var closeRequested: Bool = false
   }
 
-  public let videoDriverName: String
-  public let sdlVersion: SDL3Version
+  package let videoDriverName: String
+  package let sdlVersion: SDL3Version
 
   internal let state: Mutex<InternalState>
   internal let wakeShared: SDL3WakeHandle.SharedState
   internal let sdlClipboard: SDL3Clipboard
 
-  public var clipboard: any ClipboardStore {
+  package var clipboard: any ClipboardStore {
     sdlClipboard
   }
 
-  public var wakeHandle: any WindowWakeHandle {
+  package var wakeHandle: any WindowWakeHandle {
     SDL3WakeHandle(shared: wakeShared)
   }
 
-  public var windowState: WindowState {
+  package var windowState: WindowState {
     state.withLock { $0.windowState }
   }
 
   /// Opens a live SDL3 window using `config` and optional `videoDriverOverride` (e.g. `"dummy"`).
-  public init(
+  package init(
     config: WindowConfig = WindowConfig(),
     visible: Bool? = nil,
     overlaySpec: OverlaySpec? = nil,
@@ -179,14 +179,14 @@ public final class SDL3WindowHost: BufferedMultiWindowHost, Sendable {
 // MARK: - Event Pumping, Blocking Wait, & Main-Thread Clipboard Sync
 
 extension SDL3WindowHost {
-  public var nativeWindowHandle: NativeSurfaceHandle? {
+  package var nativeWindowHandle: NativeSurfaceHandle? {
     state.withLock { current in
       guard let handle = current.nsWindow, !handle.isNull else { return nil }
       return handle
     }
   }
 
-  public func pollEvents() -> [HostEvent] {
+  package func pollEvents() -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
@@ -247,7 +247,7 @@ extension SDL3WindowHost {
     return finalizeEventBatch(decodedEvents: decodedEvents, lease: lease)
   }
 
-  public func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
+  package func waitEvents(timeoutMilliseconds: Int32) -> [HostEvent] {
     guard let lease = beginEventPump() else { return [] }
     defer { endEventPump() }
     sdlClipboard.flushPendingWritesOnMainThread(driver: lease.driver)
@@ -317,7 +317,7 @@ extension SDL3WindowHost {
     )
   }
 
-  public func enqueueSynthetic(_ event: HostEvent) {
+  package func enqueueSynthetic(_ event: HostEvent) {
     let shouldWake = state.withLock { current -> Bool in
       guard current.windowState.isOpen && !current.closeRequested else { return false }
       current.syntheticQueue.append(event)
@@ -328,14 +328,14 @@ extension SDL3WindowHost {
     }
   }
 
-  public func present(framebuffer _: HostFramebuffer) {
+  package func present(framebuffer _: HostFramebuffer) {
     state.withLock { current in
       guard current.windowState.isOpen && !current.closeRequested else { return }
       current.windowState.needsRedraw = false
     }
   }
 
-  public func requestRedraw() {
+  package func requestRedraw() {
     let shouldWake = state.withLock { current -> Bool in
       guard current.windowState.isOpen && !current.closeRequested else { return false }
       current.windowState.needsRedraw = true
@@ -348,7 +348,7 @@ extension SDL3WindowHost {
 
   // MARK: - Shutdown & Event Pump Lifetime Fencing
 
-  public func close() {
+  package func close() {
     var shouldWakeBlockedPump = false
     var immediateTeardown: TeardownResources?
     var windowIDToUnregister: UInt32 = 0

@@ -16,7 +16,7 @@ struct WorkspaceView: View {
         ObservedSubtree(id: "workspace-header") {
           WorkspaceHeaderBar(model: model, theme: theme)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         Divider()
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
           ObservedSubtree(id: "workspace-editor") {
@@ -26,7 +26,7 @@ struct WorkspaceView: View {
             WorkspaceLogStreamPane(model: model, theme: theme)
           }
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
         .padding(theme.spacing.sm)
         .id("workspace-main-split")
@@ -34,14 +34,14 @@ struct WorkspaceView: View {
         ObservedSubtree(id: "workspace-composer") {
           WorkspacePromptComposer(model: model, theme: theme)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         Divider()
         ObservedSubtree(id: "workspace-status-bar") {
           WorkspaceStatusBar(model: model, theme: theme)
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .flexGrow(1)
       .id("workspace-main-column")
     }
@@ -78,9 +78,12 @@ private struct WorkspaceHeaderBar: View {
     let file = model.selectedFile
     HStack(alignment: .center, spacing: theme.spacing.sm) {
       Text(file.path)
+        .lineLimit(1)
+        .truncationMode(.head)
         .font(theme.typography.title)
+        .flexShrink(1)
         .foregroundStyle(theme.palette.foreground)
-        .role(.heading)
+        .accessibilityRole(.heading)
         .id("active-file-title")
         .accessibilityLabel(file.path)
       Spacer()
@@ -91,7 +94,7 @@ private struct WorkspaceHeaderBar: View {
     .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
     .frame(height: 46)
     .background(theme.palette.surface)
-    .role(.toolbar)
+    .accessibilityRole(.toolbar)
     .id("workspace-header")
     .accessibilityLabel("Workspace Header")
   }
@@ -100,6 +103,8 @@ private struct WorkspaceHeaderBar: View {
   private func modeButton(title: String, target: WorkspacePaneMode, id: String) -> some View {
     let isActive = model.paneMode == target
     return Button(title) { model.setPaneMode(target) }
+      .lineLimit(1)
+      .flexShrink(0)
       .padding(horizontal: theme.spacing.md, vertical: theme.spacing.xs)
       .background(isActive ? theme.palette.accent : theme.palette.surfaceInteractive)
       .foregroundStyle(isActive ? theme.palette.foregroundOnAccent : theme.palette.foreground)
@@ -118,6 +123,7 @@ private struct WorkspaceHeaderBar: View {
         label: "Header Status Pulse"
       )
       Text(model.agentStateLabel)
+        .lineLimit(1)
         .font(theme.typography.caption)
         .fontWeight(.semiBold)
         .foregroundStyle(theme.palette.foreground)
@@ -127,6 +133,7 @@ private struct WorkspaceHeaderBar: View {
     .background(theme.palette.surfaceSubtle)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.pill)
+    .flexShrink(0)
     .id("header-status-pill")
     .accessibilityLabel("Live Agent Status")
   }

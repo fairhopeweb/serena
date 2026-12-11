@@ -85,7 +85,7 @@ internal enum MediaTestHelpers {
         width: .points(size.x),
         height: .points(size.y)
       ),
-      visual: NodeVisual(image: image, cornerRadii: cornerRadii)
+      visual: NodeVisual(cornerRadii: cornerRadii, content: .init(image: image))
     )
   }
 

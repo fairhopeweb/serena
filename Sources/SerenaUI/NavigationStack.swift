@@ -1,6 +1,6 @@
 private import Observation
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 public import SerenaRuntime
 
@@ -273,8 +273,8 @@ public struct NavigationStack<Data, Root: View>: PrimitiveView, ViewLowerable {
     )
   }
 
-  public let root: Root
-  public let provenance: SourceProvenance
+  internal let root: Root
+  internal let provenance: SourceProvenance
   internal let pathSource: PathSource
 
   public init(
@@ -383,7 +383,7 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     case destination(Destination)
   }
 
-  public let labelView: Label
+  internal let labelView: Label
   private let inferredTitle: String?
   private let actionKind: ActionKind
   @Environment(\.theme) private var theme
@@ -453,9 +453,9 @@ public struct NavigationLink<Label: View, Destination: View>: View {
     }
 
     let fg = isActionable ? theme.palette.foreground : theme.palette.foregroundSubtle
-    return HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
+    return HStack(minimumSpacing: theme.spacing.sm) {
       labelView.foregroundStyle(fg)
-      Image(icon: .chevronRight, size: 12)
+      Image(systemName: "chevron-right", size: 12)
         .foregroundStyle(theme.palette.foregroundSubtle)
     }
     .padding(horizontal: theme.spacing.sm, vertical: 6)

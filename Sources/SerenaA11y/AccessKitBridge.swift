@@ -363,31 +363,31 @@ package final class AccessKitDynamicLoader: Sendable {
 
 /// Cumulative delivery and incremental-encoding metrics tracked by `AccessKitAdapter`.
 @frozen
-public struct AccessKitDeliveryStats: BitwiseCopyable, Sendable, Equatable {
-  public var treesSubmitted: UInt64 = 0
-  public var updatesEmitted: UInt64 = 0
-  public var noopSubmissions: UInt64 = 0
-  public var totalNodesEncoded: UInt64 = 0
-  public var totalNodesRemoved: UInt64 = 0
-  public var totalWireBytesEncoded: UInt64 = 0
-  public var nativeAvailable: Bool = false
-  public var nativeDeliveries: UInt64 = 0
-  public var headlessDeliveries: UInt64 = 0
+package struct AccessKitDeliveryStats: BitwiseCopyable, Sendable, Equatable {
+  package var treesSubmitted: UInt64 = 0
+  package var updatesEmitted: UInt64 = 0
+  package var noopSubmissions: UInt64 = 0
+  package var totalNodesEncoded: UInt64 = 0
+  package var totalNodesRemoved: UInt64 = 0
+  package var totalWireBytesEncoded: UInt64 = 0
+  package var nativeAvailable: Bool = false
+  package var nativeDeliveries: UInt64 = 0
+  package var headlessDeliveries: UInt64 = 0
 
-  public init() {}
+  package init() {}
 }
 
 /// Incremental accessibility bridge maintaining the previous `SemanticTree`, emitting minimal
 /// `AccessKitEncodedUpdate` deltas, and tracking delivery statistics cleanly.
-public struct AccessKitAdapter: Sendable {
-  public private(set) var previousTree: SemanticTree?
-  public private(set) var isActive: Bool
-  public private(set) var stats: AccessKitDeliveryStats
-  public private(set) var lastUpdate: AccessKitEncodedUpdate?
-  public let isNativeLibraryAvailable: Bool
-  public let liveDriver: AccessKitLiveDriver?
+package struct AccessKitAdapter: Sendable {
+  package private(set) var previousTree: SemanticTree?
+  package private(set) var isActive: Bool
+  package private(set) var stats: AccessKitDeliveryStats
+  package private(set) var lastUpdate: AccessKitEncodedUpdate?
+  package let isNativeLibraryAvailable: Bool
+  package let liveDriver: AccessKitLiveDriver?
 
-  public var onAction: AccessKitActionCallback? {
+  package var onAction: AccessKitActionCallback? {
     didSet {
       liveDriver?.setActionCallback(onAction)
     }
@@ -395,7 +395,7 @@ public struct AccessKitAdapter: Sendable {
 
   private let loader: AccessKitDynamicLoader?
 
-  public init(
+  package init(
     liveDriver: AccessKitLiveDriver? = nil,
     active: Bool = true,
     onAction: AccessKitActionCallback? = nil
@@ -434,7 +434,7 @@ public struct AccessKitAdapter: Sendable {
 
   /// Routes an incoming accessibility action through `liveDriver` (when attached) or `onAction`.
   @discardableResult
-  public func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
+  package func dispatchIncomingAction(_ action: AccessKitIncomingAction) -> Bool {
     if let liveDriver {
       return liveDriver.dispatchIncomingAction(action)
     }
@@ -443,24 +443,24 @@ public struct AccessKitAdapter: Sendable {
     return true
   }
 
-  public mutating func activate() {
+  package mutating func activate() {
     isActive = true
   }
 
-  public mutating func deactivate() {
+  package mutating func deactivate() {
     isActive = false
     previousTree = nil
     lastUpdate = nil
   }
 
-  public mutating func resetBaseline() {
+  package mutating func resetBaseline() {
     previousTree = nil
     lastUpdate = nil
   }
 
   /// Submits a new `SemanticTree`, returning a minimal `AccessKitEncodedUpdate` on change.
   @discardableResult
-  public mutating func submit(_ tree: SemanticTree) -> AccessKitEncodedUpdate? {
+  package mutating func submit(_ tree: SemanticTree) -> AccessKitEncodedUpdate? {
     stats.treesSubmitted += 1
     guard isActive else {
       stats.noopSubmissions += 1

@@ -151,7 +151,7 @@ extension ClipboardStore {
 }
 
 /// Thread-safe in-memory clipboard backed by `Synchronization.Mutex` for headless runs and tests.
-public final class MemoryClipboard: ClipboardStore, Sendable {
+package final class MemoryClipboard: ClipboardStore, Sendable {
   private struct Storage: Sendable {
     var payload: ClipboardPayload?
     var changeCount: UInt64 = 0
@@ -159,31 +159,31 @@ public final class MemoryClipboard: ClipboardStore, Sendable {
 
   private let storage: Mutex<Storage>
 
-  public init(initial: ClipboardPayload? = nil) {
+  package init(initial: ClipboardPayload? = nil) {
     self.storage = Mutex(Storage(payload: initial, changeCount: initial == nil ? 0 : 1))
   }
 
   /// Monotonically incremented counter bumped on every `write(_:)` or `clear()`.
-  public var changeCount: UInt64 {
+  package var changeCount: UInt64 {
     storage.withLock { $0.changeCount }
   }
 
-  public func read() -> ClipboardPayload? {
+  package func read() -> ClipboardPayload? {
     storage.withLock { $0.payload }
   }
 
-  public func write(_ payload: ClipboardPayload) {
+  package func write(_ payload: ClipboardPayload) {
     storage.withLock { state in
       state.payload = payload
       state.changeCount &+= 1
     }
   }
 
-  public func availableTypes() -> [ClipboardMIME] {
+  package func availableTypes() -> [ClipboardMIME] {
     storage.withLock { $0.payload?.availableTypes ?? [] }
   }
 
-  public func clear() {
+  package func clear() {
     storage.withLock { state in
       state.payload = nil
       state.changeCount &+= 1

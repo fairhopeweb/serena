@@ -1,9 +1,9 @@
-public import ArgumentParser
+package import ArgumentParser
 private import SerenaCore
 private import SerenaInspector
 
 /// `ArgumentParser` option group for `serena mcp`.
-public struct MCPCLIOptions: ParsableArguments, Sendable {
+package struct MCPCLIOptions: ParsableArguments, Sendable {
   @Option(
     name: [.customLong("inspector-sock"), .customLong("socket")],
     help: ArgumentHelp(
@@ -11,16 +11,17 @@ public struct MCPCLIOptions: ParsableArguments, Sendable {
       valueName: "path"
     )
   )
-  public var inspectorSocketPath: String?
+  package var inspectorSocketPath: String?
 
   @Option(
     name: [.customLong("tcp"), .customLong("inspector-tcp")],
     help: ArgumentHelp(
       "Loopback TCP endpoint (127.0.0.1:port, localhost:port, or [::1]:port).",
       valueName: "host:port"
-    )
+    ),
+    transform: MCPDiscovery.parseLoopbackTCP
   )
-  public var tcpEndpoint: String?
+  package var tcpEndpoint: (host: String, port: Int)?
 
   @Option(
     name: .customLong("workspace"),
@@ -29,13 +30,13 @@ public struct MCPCLIOptions: ParsableArguments, Sendable {
       valueName: "dir"
     )
   )
-  public var workspacePath: String?
+  package var workspacePath: String?
 
-  public init() {}
+  package init() {}
 
   /// Resolves explicit `--socket`/`--tcp`, upward `.serena/dev-session.json` discovery, or
   /// `SERENA_INSPECTOR_SOCK`/`SERENA_INSPECTOR_TCP` environment variables into `MCPOptions`.
-  public func toMCPOptions(
+  package func toMCPOptions(
     environment: (@Sendable (String) -> String?)? = nil
   ) throws(PackageError) -> MCPOptions {
     let resolvedWorkspace = try Self.resolveWorkspace(workspacePath)
@@ -54,8 +55,7 @@ public struct MCPCLIOptions: ParsableArguments, Sendable {
         showHelp: false
       )
     }
-    if let explicitTCP = tcpEndpoint {
-      let (host, port) = try MCPDiscovery.parseLoopbackTCP(explicitTCP)
+    if let (host, port) = tcpEndpoint {
       return MCPOptions(
         socketPath: "",
         tcpHost: host,
@@ -119,16 +119,23 @@ public struct MCPCLIOptions: ParsableArguments, Sendable {
   }
 }
 
-/// Configuration for `serena mcp` stdio Model Context Protocol server bridge.
-public struct MCPOptions: Sendable, Equatable {
-  public var socketPath: String
-  public var tcpHost: String?
-  public var tcpPort: Int?
-  public var workspacePath: String
-  public var autoDiscover: Bool
-  public var showHelp: Bool
+extension MCPCLIOptions: CLIOptionGroup {
+  internal static let diagnostics = CLIOptionDiagnostics(
+    options: ["--inspector-sock", "--socket", "--tcp", "--inspector-tcp", "--workspace"],
+    parseTCP: MCPDiscovery.parseLoopbackTCP
+  )
+}
 
-  public init(
+/// Configuration for `serena mcp` stdio Model Context Protocol server bridge.
+package struct MCPOptions: Sendable, Equatable {
+  package var socketPath: String
+  package var tcpHost: String?
+  package var tcpPort: Int?
+  package var workspacePath: String
+  package var autoDiscover: Bool
+  package var showHelp: Bool
+
+  package init(
     socketPath: String = "",
     tcpHost: String? = nil,
     tcpPort: Int? = nil,
@@ -145,7 +152,7 @@ public struct MCPOptions: Sendable, Equatable {
   }
 
   /// Resolved endpoint configured on this options value, if any.
-  public var endpoint: MCPEndpoint? {
+  package var endpoint: MCPEndpoint? {
     if !socketPath.isEmpty {
       return .unixDomainSocket(path: socketPath)
     }
@@ -157,22 +164,16 @@ public struct MCPOptions: Sendable, Equatable {
 
   /// Parses CLI arguments via `MCPCLIOptions` (`ArgumentParser`) with workspace auto-discovery
   /// and `SERENA_INSPECTOR_SOCK` / `SERENA_INSPECTOR_TCP` fallbacks.
-  public static func parse(
+  package static func parse(
     _ arguments: [String],
     environment: (@Sendable (String) -> String?)? = nil
   ) throws(PackageError) -> MCPOptions {
-    let parsed: MCPCLIOptions
-    do {
-      parsed = try MCPCLIOptions.parse(arguments)
-    } catch {
-      if error is CleanExit || MCPCLIOptions.exitCode(for: error).isSuccess {
-        let fallback =
-          environment?("SERENA_INSPECTOR_SOCK")
-          ?? SerenaConfiguration.string(forKey: "serena.inspector.sock")
-          ?? ""
-        return MCPOptions(socketPath: fallback, showHelp: true)
-      }
-      throw ArgumentParserErrorMapper.packageError(from: error, type: MCPCLIOptions.self)
+    guard let parsed = try MCPCLIOptions.parseOptions(arguments) else {
+      let fallback =
+        environment?("SERENA_INSPECTOR_SOCK")
+        ?? SerenaConfiguration.string(forKey: "serena.inspector.sock")
+        ?? ""
+      return MCPOptions(socketPath: fallback, showHelp: true)
     }
     return try parsed.toMCPOptions(environment: environment)
   }

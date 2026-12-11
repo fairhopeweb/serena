@@ -67,13 +67,13 @@ GlassEffectContainer(spacing: 16) {
 
 - **``MeshGradient``**: Standalone view or `.meshGradient(colors:speed:intensity:)` modifier rendering smooth 2x2 bilinear color meshes.
 - **Declarative visual effects**: `.glowEffect(color:radius:intensity:style:)` (`.soft`, `.neon`, `.aura`), `.pulseEffect(color:radius:speed:intensity:style:)` (`.radar`, `.breathe`, `.ripple`), `.shimmerEffect(color:speed:angle:intensity:bandWidth:)`, and `.grainEffect(intensity:color:)`.
-- **Custom shaders**: Register custom shader implementations in ``EffectRegistry`` and apply draw-phase effects with `.shaderEffect(_:)` (``ShaderEffectSpec``) or backdrop-sampling effects with `.layerEffect(_:)` (``LayerEffectSpec``), optionally driven at 120 Hz via lock-free live uniform bindings.
+- **Custom shaders**: Register custom shader implementations in `EffectRegistry` and apply draw-phase effects with `.shaderEffect(_:)` (``ShaderEffectSpec``) or backdrop-sampling effects with `.layerEffect(_:)` (``LayerEffectSpec``), optionally driven by live uniform bindings.
 
 ```swift
 VStack(alignment: .leading, spacing: 6) {
-  Text("Ready to deploy")
+  Text("Deployment preview")
     .font(theme.typography.headline)
-  Text("All verification gates passed")
+  Text("Review the build settings")
     .foregroundStyle(.secondary)
 }
 .padding(16)

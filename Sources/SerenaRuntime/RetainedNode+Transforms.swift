@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaLayout
+package import SerenaLayout
 
 /// Single color stop in a multi-stop `NodeGradient`, with `location` sanitized to `[0, 1]`.
 @frozen
@@ -46,18 +46,18 @@ public enum NodeGradient: Sendable, Equatable, Hashable {
 /// Compact 2D affine transform mapping local logical points to viewport logical points:
 /// `x' = a * x + c * y + tx`, `y' = b * x + d * y + ty`.
 @frozen
-public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var a: Float
-  public var b: Float
-  public var c: Float
-  public var d: Float
-  public var tx: Float
-  public var ty: Float
+package struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var a: Float
+  package var b: Float
+  package var c: Float
+  package var d: Float
+  package var tx: Float
+  package var ty: Float
 
-  public static let identity = Self(a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0)
+  package static let identity = Self(a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0)
 
   @inlinable
-  public init(a: Float, b: Float, c: Float, d: Float, tx: Float, ty: Float) {
+  package init(a: Float, b: Float, c: Float, d: Float, tx: Float, ty: Float) {
     self.a = a.isFinite ? a : 1.0
     self.b = b.isFinite ? b : 0.0
     self.c = c.isFinite ? c : 0.0
@@ -67,13 +67,13 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public var isIdentity: Bool {
+  package var isIdentity: Bool {
     a == 1.0 && b == 0.0 && c == 0.0 && d == 1.0 && tx == 0.0 && ty == 0.0
   }
 
   /// Applies this affine transform to `point`.
   @inlinable
-  public func apply(to point: SIMD2<Float>) -> SIMD2<Float> {
+  package func apply(to point: SIMD2<Float>) -> SIMD2<Float> {
     SIMD2(
       a * point.x + c * point.y + tx,
       b * point.x + d * point.y + ty
@@ -82,7 +82,7 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Returns `self * child` (applying `child` first, then `self`).
   @inlinable
-  public func concatenating(_ child: Self) -> Self {
+  package func concatenating(_ child: Self) -> Self {
     if isIdentity { return child }
     if child.isIdentity { return self }
     return Self(
@@ -97,7 +97,7 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Inverse affine transform, or `nil` when singular (e.g. zero scale).
   @inlinable
-  public var inverse: Self? {
+  package var inverse: Self? {
     if isIdentity { return .identity }
     let det = a * d - b * c
     guard det.isFinite && abs(det) > 1e-12 else { return nil }
@@ -117,7 +117,7 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Builds the local node transform: scale about `scalePivot`, then rotate about `rotationPivot`.
-  public static func nodeTransform(
+  package static func nodeTransform(
     scale: SIMD2<Float>,
     scalePivot: SIMD2<Float>,
     rotation: Float,
@@ -167,12 +167,11 @@ public struct HitTransform: BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Ancestor clip rectangle paired with the `HitTransform` active in that ancestor's space.
 @frozen
-public struct HitClip: BitwiseCopyable, Sendable, Equatable {
-  public var rect: LayoutRect
-  public var transform: HitTransform
+package struct HitClip: BitwiseCopyable, Sendable, Equatable {
+  package var rect: LayoutRect
+  package var transform: HitTransform
 
-  @inlinable
-  public init(rect: LayoutRect, transform: HitTransform = .identity) {
+  package init(rect: LayoutRect, transform: HitTransform = .identity) {
     self.rect = rect
     self.transform = transform
   }

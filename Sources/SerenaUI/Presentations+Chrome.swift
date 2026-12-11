@@ -448,11 +448,13 @@ package struct HelpModifierView<Base: View>: PrimitiveView, ViewLowerable {
       borderColor: border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.sm),
-      shadowColor: theme.elevation.sm.color,
-      shadowSigma: theme.elevation.sm.sigma,
-      shadowOffset: theme.elevation.sm.offset,
       layerIsolation: true,
-      allowsHitTesting: false
+      allowsHitTesting: false,
+      shadow: .init(
+        color: theme.elevation.sm.color,
+        sigma: theme.elevation.sm.sigma,
+        offset: theme.elevation.sm.offset
+      )
     )
     patch.id = key
     patch.focusable = false

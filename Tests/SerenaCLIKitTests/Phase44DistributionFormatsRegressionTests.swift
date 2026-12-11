@@ -93,7 +93,7 @@ struct Phase44ArchiveAndMacRegressions {
     }
 
     let emptyGz = PureArchiveEncoder.encodeGzip([])
-    #expect(emptyGz.count == 10 + 5 + 8 && Array(emptyGz[10..<15]) == [0x01, 0, 0, 0xFF, 0xFF])
+    #expect(emptyGz.count == 10 + 2 + 8 && Array(emptyGz[10..<12]) == [0x03, 0x00])
 
     #if !os(Windows)
       let root = try Phase44RegSupport.makeTempDir(prefix: "gz")
@@ -102,7 +102,9 @@ struct Phase44ArchiveAndMacRegressions {
       for i in 0..<big.count { big[i] = UInt8(truncatingIfNeeded: i &* 31 &+ 7) }
       let rawPath = PackageFileSystem.joinPath(root, "big.bin")
       let gzPath = "\(rawPath).gz"
-      try POSIXFileIO.writeBytes(PureArchiveEncoder.encodeGzip(big), to: gzPath)
+      let compressedBig = PureArchiveEncoder.encodeGzip(big)
+      #expect(compressedBig.count < big.count / 2)
+      try POSIXFileIO.writeBytes(compressedBig, to: gzPath)
       let res = try await Subprocess.run(
         .name("gzip"), arguments: ["-d", "-f", gzPath],
         output: .discarded, error: .string(limit: 4_096)
@@ -175,14 +177,15 @@ struct Phase44ArchiveAndMacRegressions {
   @Test("B4 & B5: lipo prefix spoofing, .pkg notarization validation, actool partial merge & .pkg")
   func lipoSpoofingPkgNotarizationAndActoolMerge() async throws {
     let spoofedThin = "Non-fat file: /tmp/files are: x86_64 arm64 /thin is architecture: arm64\n"
-    #expect(AppPackager.parseLipoInfoArchitectures(spoofedThin) == ["arm64"])
+    #expect(MacOSPackager.parseLipoInfoArchitectures(spoofedThin) == ["arm64"])
     #expect(throws: PackageError.self) {
-      try AppPackager.verifyUniversalArchitectures(lipoOutput: spoofedThin, binaryPath: "thin")
+      try MacOSPackager.verifyUniversalArchitectures(lipoOutput: spoofedThin, binaryPath: "thin")
     }
     let fatWeirdPath =
       "Architectures in the fat file: /tmp/a is architecture: arm64/lib.dylib are: x86_64 arm64\n"
-    #expect(AppPackager.parseLipoInfoArchitectures(fatWeirdPath) == ["x86_64", "arm64"])
-    try AppPackager.verifyUniversalArchitectures(lipoOutput: fatWeirdPath, binaryPath: "lib.dylib")
+    #expect(MacOSPackager.parseLipoInfoArchitectures(fatWeirdPath) == ["x86_64", "arm64"])
+    try MacOSPackager.verifyUniversalArchitectures(
+      lipoOutput: fatWeirdPath, binaryPath: "lib.dylib")
 
     #if os(macOS)
       let missingInstSign = PackageOptions(
@@ -219,7 +222,7 @@ struct Phase44ArchiveAndMacRegressions {
       </dict></plist>
       """
     try POSIXFileIO.writeUTF8(partialXML, to: partialPath)
-    try AppPackager.mergeActoolPartialPlist(at: partialPath, intoInfoPlistAt: infoPath)
+    try MacOSPackager.mergeActoolPartialPlist(at: partialPath, intoInfoPlistAt: infoPath)
     let mergedInfo = try POSIXFileIO.readUTF8(at: infoPath)
     #expect(mergedInfo.contains("<key>CFBundleIconName</key>"))
     #expect(mergedInfo.contains("<string>real-bin</string>") && !mergedInfo.contains("hijack"))
@@ -254,16 +257,16 @@ struct Phase44ArchiveAndMacRegressions {
 struct Phase44LinuxWindowsPluginRegressions {
   @Test("B6, B7 & B8: RPM/Flatpak quoting, RPATH, bundled libs/resources & Debian version/desc")
   func linuxQuotingRPathLibsAndDebianControl() throws {
-    #expect(AppPackager.linuxRuntimeRPath(for: .tarball, productName: "app") == "$ORIGIN/../lib")
-    #expect(AppPackager.linuxRuntimeRPath(for: .appImage, productName: "app") == "$ORIGIN/../lib")
+    #expect(LinuxPackager.linuxRuntimeRPath(for: .tarball, productName: "app") == "$ORIGIN/../lib")
+    #expect(LinuxPackager.linuxRuntimeRPath(for: .appImage, productName: "app") == "$ORIGIN/../lib")
     #expect(
-      AppPackager.linuxRuntimeRPath(for: .deb, productName: "app") == "$ORIGIN/../lib/app"
+      LinuxPackager.linuxRuntimeRPath(for: .deb, productName: "app") == "$ORIGIN/../lib/app"
     )
     #expect(
-      AppPackager.linuxRuntimeRPath(for: .flatpak, productName: "app") == "$ORIGIN/../lib/app"
+      LinuxPackager.linuxRuntimeRPath(for: .flatpak, productName: "app") == "$ORIGIN/../lib/app"
     )
     #expect(
-      AppPackager.linuxRuntimeRPath(for: .rpm, productName: "app")
+      LinuxPackager.linuxRuntimeRPath(for: .rpm, productName: "app")
         == "$ORIGIN/../lib/app:$ORIGIN/../lib64/app"
     )
 
@@ -307,12 +310,12 @@ struct Phase44LinuxWindowsPluginRegressions {
       format: .deb, outputDirectory: "out", productName: "nova",
       displayName: "Nova", version: "beta1", buildNumber: "7"
     )
-    #expect(debPath.hasSuffix("nova_0~beta1_\(AppPackager.debianArchLabel).deb"))
+    #expect(debPath.hasSuffix("nova_0~beta1_\(LinuxPackager.debianArchLabel).deb"))
     let rpmPath = AppPackager.resolveArtifactPath(
       format: .rpm, outputDirectory: "out", productName: "nova",
       displayName: "Nova", version: "1.2.0", buildNumber: "7"
     )
-    #expect(rpmPath.hasSuffix("nova-1.2.0-7.\(AppPackager.rpmArchLabel).rpm"))
+    #expect(rpmPath.hasSuffix("nova-1.2.0-7.\(LinuxPackager.rpmArchLabel).rpm"))
   }
 
   @Test("B9: ICO directory rejects overlapping/duplicate entry offsets DoS without allocating")
@@ -379,18 +382,18 @@ struct Phase44LinuxWindowsPluginRegressions {
 
     for badURL in ["javascript:alert(1)", "file:///etc/passwd", "ftp://ts.example.com"] {
       #expect(throws: PackageError.self) {
-        _ = try AppPackager.windowsSignArguments(
+        _ = try WindowsPackager.windowsSignArguments(
           certificate: "Acme", timestampURL: badURL, targetPath: "app.exe"
         )
       }
     }
     for badCert in ["", "/fd", "-bad", "bad\u{0}cert"] {
       #expect(throws: PackageError.self) {
-        _ = try AppPackager.windowsSignArguments(certificate: badCert, targetPath: "app.exe")
+        _ = try WindowsPackager.windowsSignArguments(certificate: badCert, targetPath: "app.exe")
       }
     }
     #expect(throws: PackageError.self) {
-      _ = try AppPackager.windowsSignArguments(certificate: "Acme", targetPath: "bad\u{07}.exe")
+      _ = try WindowsPackager.windowsSignArguments(certificate: "Acme", targetPath: "bad\u{07}.exe")
     }
   }
 }

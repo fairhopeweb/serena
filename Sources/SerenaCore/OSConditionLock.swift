@@ -18,7 +18,7 @@
 /// Designed for low-level thread handoffs (`DedicatedThreadExecutor`, `MainThreadAwaiter`,
 /// `SingleInstanceHandoff`, `DaemonWakeGate`) without Apple's `Dispatch`.
 @safe
-public final class OSConditionLock: @unchecked Sendable {
+package final class OSConditionLock: @unchecked Sendable {
   #if os(Windows)
     private let srwLock: UnsafeMutablePointer<SRWLOCK>
     private let cond: UnsafeMutablePointer<CONDITION_VARIABLE>
@@ -27,7 +27,7 @@ public final class OSConditionLock: @unchecked Sendable {
     private let cond: UnsafeMutablePointer<pthread_cond_t>
   #endif
 
-  public init() {
+  package init() {
     #if os(Windows)
       let lockPtr = UnsafeMutablePointer<SRWLOCK>.allocate(capacity: 1)
       let condPtr = UnsafeMutablePointer<CONDITION_VARIABLE>.allocate(capacity: 1)
@@ -81,7 +81,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Acquires the underlying mutex exclusively.
-  public func lock() {
+  package func lock() {
     #if os(Windows)
       unsafe AcquireSRWLockExclusive(srwLock)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -90,7 +90,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Releases the underlying mutex.
-  public func unlock() {
+  package func unlock() {
     #if os(Windows)
       unsafe ReleaseSRWLockExclusive(srwLock)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -99,7 +99,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Executes `body` while holding the lock.
-  public func withLock<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
+  package func withLock<T, E: Error>(_ body: () throws(E) -> T) throws(E) -> T {
     lock()
     defer { unlock() }
     return try body()
@@ -107,7 +107,7 @@ public final class OSConditionLock: @unchecked Sendable {
 
   /// Atomically releases the lock and sleeps until woken by `signal()` or `broadcast()`, then
   /// reacquires the lock before returning. Caller must hold the lock.
-  public func wait() {
+  package func wait() {
     withExtendedLifetime(self) {
       #if os(Windows)
         _ = unsafe SleepConditionVariableSRW(cond, srwLock, WinSDK.INFINITE, 0)
@@ -123,7 +123,7 @@ public final class OSConditionLock: @unchecked Sendable {
   /// - Returns: `true` if woken before the deadline (including spurious wakeups), or `false`
   ///   when the timeout expired. Caller must hold the lock.
   @discardableResult
-  public func wait(timeoutMilliseconds: Int32) -> Bool {
+  package func wait(timeoutMilliseconds: Int32) -> Bool {
     if timeoutMilliseconds < 0 {
       wait()
       return true
@@ -149,7 +149,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Repeatedly calls `wait()` while `predicate()` remains `true`. Caller must hold the lock.
-  public func wait(while predicate: () -> Bool) {
+  package func wait(while predicate: () -> Bool) {
     while predicate() {
       wait()
     }
@@ -161,7 +161,7 @@ public final class OSConditionLock: @unchecked Sendable {
   /// - Returns: `true` if `predicate()` became `false`, or `false` if the deadline elapsed while
   ///   `predicate()` remained `true`. Caller must hold the lock.
   @discardableResult
-  public func wait(timeoutMilliseconds: Int32, while predicate: () -> Bool) -> Bool {
+  package func wait(timeoutMilliseconds: Int32, while predicate: () -> Bool) -> Bool {
     if !predicate() {
       return true
     }
@@ -217,7 +217,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Wakes one thread waiting on this condition variable.
-  public func signal() {
+  package func signal() {
     #if os(Windows)
       unsafe WakeConditionVariable(cond)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
@@ -226,7 +226,7 @@ public final class OSConditionLock: @unchecked Sendable {
   }
 
   /// Wakes all threads waiting on this condition variable.
-  public func broadcast() {
+  package func broadcast() {
     #if os(Windows)
       unsafe WakeAllConditionVariable(cond)
     #elseif canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)

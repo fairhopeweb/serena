@@ -78,24 +78,11 @@ private struct CookbookFlowRowLayout: Layout {
 
 @Suite("Phase 45B: DocC Hosting, Cookbook Guides & Documentation Verification")
 struct Phase45DocsVerificationTests {
-  private static let expectedCookbookGuides: [String] = [
-    "ComingFromSwiftUI",
-    "LayoutAndStyling",
-    "StateAndConcurrency",
-    "AnimationsAndGestures",
-    "GraphicsMaterialsAndEffects",
-    "TestingAndVerification",
-    "AssetsFontsAndSymbols",
-    "TroubleshootingAndPerformance",
-  ]
-
-  private static let expectedCoreGuides: [String] = [
-    "GettingStarted",
-    "Architecture",
-    "PrimitivesAndLists",
-    "TypographyAndSymbols",
-    "MetalAndGPUBackends",
-    "AgentInspectionAndMCP",
+  private static let expectedGuides = [
+    "ComingFromSwiftUI", "LayoutAndStyling", "StateAndConcurrency", "AnimationsAndGestures",
+    "GraphicsMaterialsAndEffects", "TestingAndVerification", "AssetsFontsAndSymbols",
+    "TroubleshootingAndPerformance", "GettingStarted", "Architecture", "PrimitivesAndLists",
+    "TypographyAndSymbols", "MetalAndGPUBackends", "AgentInspectionAndMCP",
     "PackagingAndDistribution",
   ]
 
@@ -139,10 +126,14 @@ struct Phase45DocsVerificationTests {
     #expect(!spiText.contains("\t"))
     #expect(spiText.contains("version: 1"))
     #expect(spiText.contains("documentation_targets:"))
-    #expect(spiText.contains("Serena"))
-    #expect(spiText.contains("SerenaTesting"))
-    #expect(spiText.contains("SerenaAppTooling"))
-    #expect(spiText.contains("SerenaInspector"))
+    let targets = try #require(
+      spiText.split(separator: "\n").first { line in
+        line.contains("documentation_targets:")
+      })
+    let names = Set(targets.split { !$0.isLetter }.map(String.init))
+    for target in ["Serena", "SerenaTesting", "SerenaInspector", "SerenaAppTooling", "SerenaPerf"] {
+      #expect(names.contains(target), "Missing DocC target: \(target)")
+    }
 
     for rel in [".github/workflows/ci.yml", ".github/workflows/docs.yml"] {
       let text = try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(root, rel))
@@ -201,10 +192,9 @@ struct Phase45DocsVerificationTests {
     )
 
     #expect(mdNames.contains("Serena"))
-    for guide in Self.expectedCoreGuides + Self.expectedCookbookGuides {
+    for guide in Self.expectedGuides {
       #expect(mdNames.contains(guide), "Missing expected DocC guide '\(guide).md'")
     }
-    #expect(mdNames.count >= 16)
 
     for name in mdNames.sorted() {
       let filePath = PackageFileSystem.joinPath(doccDir, "\(name).md")
@@ -232,26 +222,27 @@ struct Phase45DocsVerificationTests {
   func consumerDocsPassContentAndAttributionInvariants() throws {
     let root = Self.repoRootDirectory()
     let doccDir = PackageFileSystem.joinPath(root, "Sources/Serena/Serena.docc")
-    let doccFiles = try PackageFileSystem.contentsOfDirectory(at: doccDir)
-      .filter { $0.hasSuffix(".md") }
-      .map { PackageFileSystem.joinPath(doccDir, $0) }
-    let readmePath = PackageFileSystem.joinPath(root, "README.md")
-
-    let pinCheckedFiles =
-      doccFiles + [
-        PackageFileSystem.joinPath(root, "docs/building-and-packaging.md"),
-        readmePath,
-        PackageFileSystem.joinPath(root, "llms.txt"),
-        PackageFileSystem.joinPath(root, "llms-full.txt"),
-      ]
-    for path in pinCheckedFiles where PackageFileSystem.isRegularFile(at: path) {
+    let consumerFiles = [
+      "docs/building-and-packaging.md", "README.md", "ARCHITECTURE.md", "PLAN.md", "llms.txt",
+      "llms-full.txt",
+    ].map { PackageFileSystem.joinPath(root, $0) }
+    let forbiddenTokens = [
+      "from: \"0.2.0\"", "Size2D", "Point2D", "ReadDirectoryChangesW", "SerenaTooling", "SerenaKit",
+      "SerenaMedia",
+      "LiveWindowSession", "scripts/compile-metallib.sh", "scripts/fetch-webgpu.sh",
+      "number/date", "pure-Swift `.rpm`", "`SerenaCore` through `SerenaDesktop`",
+    ]
+    let skills = Self.collectMarkdownFiles(
+      in: PackageFileSystem.joinPath(root, ".agents/skills/serena"))
+    for path in Self.collectMarkdownFiles(in: doccDir) + consumerFiles + skills {
       let text = try POSIXFileIO.readUTF8(at: path)
-      #expect(!text.contains("from: \"0.2.0\""), "Stale from: \"0.2.0\" pin in \(path)")
-    }
-
-    let forbiddenTokens = ["Size2D", "Point2D", "ReadDirectoryChangesW"]
-    for path in doccFiles + [readmePath] where PackageFileSystem.isRegularFile(at: path) {
-      let text = try POSIXFileIO.readUTF8(at: path)
+      for line in text.split(separator: "\n") where line.contains("swift run serena-") {
+        #expect(
+          line.contains("swift run serena-cli") || line.contains("swift run serena-metallib")
+            || line.contains("swift run serena-bench"),
+          "Run example apps with --package-path Examples in \(path): \(line)"
+        )
+      }
       for token in forbiddenTokens {
         #expect(!text.contains(token), "Forbidden token '\(token)' found in \(path)")
       }
@@ -269,10 +260,47 @@ struct Phase45DocsVerificationTests {
     let packagingDocc = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(doccDir, "PackagingAndDistribution.md")
     )
+    #expect(packagingRef.contains("Serena.docc/PackagingAndDistribution.md"))
+    #expect(packagingDocc.contains("rpmbuild -bb"))
+    #expect(packagingRef.contains("rpmbuild -bb"))
     for format in PackageFormat.allCases {
-      #expect(packagingRef.contains(format.rawValue))
-      #expect(packagingDocc.contains(format.rawValue))
+      #expect(packagingRef.contains("`\(format.rawValue)`"))
+      #expect(packagingDocc.contains("`\(format.rawValue)`"))
     }
+  }
+
+  @Test("DocC distinguishes the umbrella, optional products, and example executables")
+  func publicProductDocumentation() throws {
+    let root = Self.repoRootDirectory()
+    func load(_ path: String) throws -> String {
+      try POSIXFileIO.readUTF8(at: PackageFileSystem.joinPath(root, path))
+    }
+    let catalog = "Sources/Serena/Serena.docc"
+    let overview = try load("\(catalog)/Serena.md")
+    let exports = try load("Sources/Serena/Serena.swift").split(separator: "\n").compactMap {
+      line in
+      line.contains("@_exported") ? line.split(separator: " ").last.map(String.init) : nil
+    }
+    #expect(Set(exports) == ["SerenaCore", "SerenaUI", "SerenaDesktop"])
+    #expect(overview.contains("re-exports only `SerenaCore`, `SerenaUI`, and `SerenaDesktop`"))
+    #expect(overview.contains("relative-time formatting"))
+    let architecture = try load("\(catalog)/Architecture.md")
+    #expect(architecture.contains("GlobalShortcutHoldMachine"))
+    let testing = try load("\(catalog)/TestingAndVerification.md")
+    #expect(testing.contains("import SerenaRender"))
+    #expect(testing.contains("import SerenaTesting"))
+    #expect(try load("\(catalog)/MetalAndGPUBackends.md").contains("swift run serena-metallib"))
+    let readme = try load("README.md")
+    let examples = try load("Examples/Package.swift")
+    for suffix in [
+      "showcase", "agent-workspace", "studio", "mail", "settings", "launcher", "voice-hud",
+    ] {
+      let product = "serena-\(suffix)"
+      #expect(examples.contains("\"\(product)\""))
+      #expect(overview.contains("`\(product)`"))
+      #expect(readme.contains("swift run --package-path Examples \(product) "))
+    }
+    #expect(readme.contains("swift run -c release serena-bench"))
   }
 
   @Test("Cookbook API snippets compile and execute against real Serena types")
@@ -315,9 +343,11 @@ struct Phase45DocsVerificationTests {
   @Test("All relative Markdown links across repository docs resolve on disk")
   func markdownRelativeLinksAcrossRepositoryAreValid() throws {
     let root = Self.repoRootDirectory()
-    var files = ["README.md", "CHANGELOG.md", "PLAN.md", "llms.txt", "llms-full.txt"]
-      .map { PackageFileSystem.joinPath(root, $0) }
-      .filter { PackageFileSystem.isRegularFile(at: $0) }
+    var files = [
+      "README.md", "CHANGELOG.md", "ARCHITECTURE.md", "PLAN.md", "llms.txt", "llms-full.txt",
+    ]
+    .map { PackageFileSystem.joinPath(root, $0) }
+    .filter { PackageFileSystem.isRegularFile(at: $0) }
     for dir in ["docs", "research", "Sources/Serena/Serena.docc", ".agents/skills/serena"] {
       let fullDir = PackageFileSystem.joinPath(root, dir)
       if PackageFileSystem.isDirectory(at: fullDir) {
@@ -379,39 +409,26 @@ extension Phase45DocsVerificationTests {
 
   private static func extractDocLinks(from markdown: String) -> [String] {
     var results: [String] = []
-    var inFence = false
-    for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-      let line = String(rawLine)
-      let trimmed = line.trimmingASCIIWhitespace()
-      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        inFence.toggle()
-        continue
-      }
-      if inFence { continue }
-      let chars = Array(line)
-      var idx = 0
-      var inInlineCode = false
-      while idx < chars.count {
-        if chars[idx] == "`" {
-          inInlineCode.toggle()
-          idx += 1
-          continue
-        }
-        if !inInlineCode && idx + 5 < chars.count && chars[idx] == "<"
-          && String(chars[idx..<(idx + 5)]) == "<doc:"
-        {
-          var end = idx + 5
-          while end < chars.count && chars[end] != ">" { end += 1 }
-          if end < chars.count && end > idx + 5 {
-            results.append(String(chars[(idx + 5)..<end]))
-          }
-          idx = end + 1
-        } else {
-          idx += 1
-        }
+    for line in proseLines(markdown) {
+      for part in line.split(separator: "<doc:", omittingEmptySubsequences: false).dropFirst() {
+        if let end = part.firstIndex(of: ">") { results.append(String(part[..<end])) }
       }
     }
     return results
+  }
+
+  private static func proseLines(_ markdown: String) -> [String] {
+    var inFence = false
+    return markdown.split(separator: "\n").compactMap { raw in
+      let line = String(raw).trimmingASCIIWhitespace()
+      if line.hasPrefix("```") || line.hasPrefix("~~~") {
+        inFence.toggle()
+        return nil
+      }
+      if inFence { return nil }
+      return line.split(separator: "`", omittingEmptySubsequences: false).enumerated()
+        .compactMap { $0.offset.isMultiple(of: 2) ? $0.element : nil }.joined(separator: " ")
+    }
   }
 
   private static func workflowRunBlockIssues(_ yaml: String) -> [String] {
@@ -480,31 +497,17 @@ extension Phase45DocsVerificationTests {
 
   private static func extractRelativeMarkdownLinks(from markdown: String) -> [String] {
     var results: [String] = []
-    var inFence = false
-    for rawLine in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
-      let line = String(rawLine)
-      let trimmed = line.trimmingASCIIWhitespace()
-      if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-        inFence.toggle()
-        continue
-      }
-      if inFence { continue }
+    for line in proseLines(markdown) {
       let chars = Array(line)
       var idx = 0
-      var inCode = false
       while idx < chars.count {
-        if chars[idx] == "`" {
-          inCode.toggle()
-          idx += 1
-          continue
-        }
-        if !inCode && chars[idx] == "]" && idx + 1 < chars.count && chars[idx + 1] == "(" {
+        if chars[idx] == "]" && idx + 1 < chars.count && chars[idx + 1] == "(" {
           var end = idx + 2
           while end < chars.count && chars[end] != ")" { end += 1 }
           if end < chars.count {
             let raw = String(chars[(idx + 2)..<end]).trimmingASCIIWhitespace()
             let clean = raw.split(separator: " ", maxSplits: 1).first.map(String.init) ?? raw
-            let pathOnly = clean.split(separator: "#", maxSplits: 1).first.map(String.init) ?? ""
+            let pathOnly = String(clean.prefix { $0 != "#" })
             if !pathOnly.isEmpty && !pathOnly.hasPrefix("http://")
               && !pathOnly.hasPrefix("https://") && !pathOnly.hasPrefix("mailto:")
               && !pathOnly.hasPrefix("doc:") && !pathOnly.hasPrefix("serena://")

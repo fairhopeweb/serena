@@ -14,7 +14,7 @@ public struct IncrementalSyntaxDocument: Sendable, Equatable {
   public private(set) var lines: [String]
   public private(set) var stepBudget: StepBudget
   /// Number of lines re-tokenized during the most recent construction or edit operation.
-  public private(set) var lastRelexedLineCount: Int
+  package private(set) var lastRelexedLineCount: Int
   internal var cache: [CachedLine]
 
   public init(
@@ -52,7 +52,7 @@ public struct IncrementalSyntaxDocument: Sendable, Equatable {
   }
 
   /// Cached lexer state exiting line `index` (`.initial` when out of bounds).
-  public func state(afterLine index: Int) -> LineLexState {
+  package func state(afterLine index: Int) -> LineLexState {
     guard index >= 0 && index < cache.count else { return .initial }
     return cache[index].endState
   }

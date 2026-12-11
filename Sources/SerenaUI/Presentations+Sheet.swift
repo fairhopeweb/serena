@@ -17,8 +17,13 @@ package struct SheetModifierView<
   package let base: Base
   package let onDismiss: (@AppActor () -> Void)?
   package let provenance: SourceProvenance
-  private let resolveActive: @AppActor () -> (identity: AnyHashable?, content: SheetContent)?
-  private let isCurrentlyPresented: @AppActor () -> Bool
+  private struct ActiveSheet {
+    let identity: AnyHashable?
+    let content: SheetContent
+    let isPresented: @AppActor () -> Bool
+  }
+
+  private let resolveActive: @AppActor () -> ActiveSheet?
   private let setDismissed: @AppActor () -> Void
 
   internal init(
@@ -33,8 +38,11 @@ package struct SheetModifierView<
     self.base = base
     self.onDismiss = onDismiss
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
-    self.resolveActive = { isPresented.wrappedValue ? (nil, content()) : nil }
-    self.isCurrentlyPresented = { isPresented.wrappedValue }
+    self.resolveActive = {
+      guard isPresented.wrappedValue else { return nil }
+      return ActiveSheet(
+        identity: nil, content: content(), isPresented: { isPresented.wrappedValue })
+    }
     self.setDismissed = { isPresented.wrappedValue = false }
   }
 
@@ -52,9 +60,12 @@ package struct SheetModifierView<
     self.provenance = SourceProvenance(fileID: fileID, line: line, column: column)
     self.resolveActive = {
       guard let current = item.wrappedValue else { return nil }
-      return (AnyHashable(current.id), content(current))
+      let id = current.id
+      return ActiveSheet(
+        identity: AnyHashable(id), content: content(current),
+        isPresented: { item.wrappedValue?.id == id }
+      )
     }
-    self.isCurrentlyPresented = { item.wrappedValue != nil }
     self.setDismissed = { item.wrappedValue = nil }
   }
 
@@ -67,34 +78,28 @@ package struct SheetModifierView<
     let baseNodes = session.lowerView(base, path: path, overlayPatch: overlayPatch)
     let statePath = path.child(tag: 0x51, value: 0)
     let tracker = PresentationPortalHelpers.retainDismissTracker(at: statePath, in: &session)
-    let active = resolveActive()
-    PresentationPortalHelpers.reconcileDismissTransition(
-      tracker: tracker,
-      isPresented: active != nil,
-      onDismiss: onDismiss,
-      in: &session
-    )
-    guard let active else {
+    guard let active = resolveActive() else {
+      tracker.reconcile(contentPath: nil, onDismiss: onDismiss, in: &session)
       return baseNodes
     }
+    let overlayPath = path.child(tag: 0x51, value: 1)
+    let basePath = overlayPath.child(tag: 0x51, value: 3)
+    let contentPath = active.identity.map { basePath.child(id: $0) } ?? basePath
+    tracker.reconcile(contentPath: contentPath, onDismiss: onDismiss, in: &session)
 
     let anchorKey = PresentationPortalHelpers.anchorKey(for: baseNodes, overlayPatch: overlayPatch)
-    let checkPresented = isCurrentlyPresented
-    let clearPresented = setDismissed
-    let dismissAction: @AppActor () -> Void = {
-      PresentationPortalHelpers.fireDismissOnce(
-        tracker: tracker,
-        isCurrentlyPresented: checkPresented,
-        setDismissed: clearPresented
-      )
-    }
+    let checkPresented = active.isPresented
+    let dismissAction = tracker.dismissAction(
+      isCurrentlyPresented: checkPresented, setDismissed: setDismissed
+    )
 
     let insertIndex = session.collectedPresentationOverlays.count
     let overlayNode = lowerSheetOverlay(
-      active: active,
+      content: active.content,
+      contentPath: contentPath,
       anchorKey: anchorKey,
       dismiss: dismissAction,
-      path: path.child(tag: 0x51, value: 1),
+      path: overlayPath,
       in: &session
     )
     let entry = PresentationOverlayEntry(
@@ -114,7 +119,8 @@ package struct SheetModifierView<
 
   @AppActor
   private func lowerSheetOverlay(
-    active: (identity: AnyHashable?, content: SheetContent),
+    content: SheetContent,
+    contentPath: StructuralPath,
     anchorKey: String?,
     dismiss: @escaping @AppActor () -> Void,
     path: StructuralPath,
@@ -129,9 +135,6 @@ package struct SheetModifierView<
     scopedEnv.dismiss = envDismiss
     scopedEnv.navigationStackContext = nil
     let navKeyID = EnvironmentKeyID.custom(ObjectIdentifier(NavigationStackContextKey.self))
-    let baseContentPath = path.child(tag: 0x51, value: 3)
-    let contentPath =
-      active.identity.map { baseContentPath.child(id: $0) } ?? baseContentPath
     let contentNodes = session.withScopedEnvironment(
       scopedEnv,
       shadowedKeys: [.dismiss, navKeyID],
@@ -142,7 +145,7 @@ package struct SheetModifierView<
       body: { s in
         s.withContainerDepth { inner in
           inner.withParentStackAxis(.vertical) { inner in
-            inner.lowerView(active.content, path: contentPath, overlayPatch: nil)
+            inner.lowerView(content, path: contentPath, overlayPatch: nil)
           }
         }
       }
@@ -209,10 +212,12 @@ package struct SheetModifierView<
       borderColor: theme.palette.border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.lg),
-      shadowColor: theme.elevation.lg.color,
-      shadowSigma: theme.elevation.lg.sigma,
-      shadowOffset: theme.elevation.lg.offset,
-      layerIsolation: true
+      layerIsolation: true,
+      shadow: .init(
+        color: theme.elevation.lg.color,
+        sigma: theme.elevation.lg.sigma,
+        offset: theme.elevation.lg.offset
+      )
     )
     patch.id = key
     patch.focusable = false

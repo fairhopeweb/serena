@@ -1,6 +1,6 @@
 public import Observation
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 public import SerenaEdit
 private import SerenaLayout
 public import SerenaRuntime
@@ -11,11 +11,11 @@ private import SerenaText
 /// Interactive push button wired to focus navigation, pointer clicks, semantic `.press`,
 /// `@Environment(\.buttonStyle)`, `@Environment(\.buttonSizing)`, and `ButtonRole`.
 public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyleControl {
-  public let role: ButtonRole?
-  public let inferredLabel: String?
-  public let provenance: SourceProvenance
-  public let labelView: Label
-  public let action: @AppActor () -> Void
+  internal let role: ButtonRole?
+  internal let inferredLabel: String?
+  internal let provenance: SourceProvenance
+  internal let labelView: Label
+  internal let action: @AppActor () -> Void
 
   public init(
     role: ButtonRole? = nil,
@@ -294,7 +294,7 @@ public struct Button<Label: View>: PrimitiveView, ViewLowerable, DirectTextStyle
     scopedEnv.textSelectionEnabled = false
     return session.withScopedEnvironment(
       scopedEnv,
-      shadowedKeys: [.foregroundStyle, .textSelectionEnabled],
+      shadowedKeys: [.foregroundStyle, EnvironmentValues.textSelectionEnabledKeyID],
       apply: {
         $0.foregroundStyle = AnyShapeStyle(resolvedFG)
         $0.textSelectionEnabled = false
@@ -320,7 +320,7 @@ extension LoweringSession {
     scopedEnv.textSelectionEnabled = false
     return withScopedEnvironment(
       scopedEnv,
-      shadowedKeys: [.textSelectionEnabled],
+      shadowedKeys: [EnvironmentValues.textSelectionEnabledKeyID],
       apply: { $0.textSelectionEnabled = false },
       body: body
     )

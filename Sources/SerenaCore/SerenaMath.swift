@@ -14,10 +14,10 @@
 
 /// Centralized portable elementary scalar math wrappers isolating C math library imports in
 /// `SerenaCore`.
-public enum SerenaMath {
+package enum SerenaMath {
   // MARK: - Float
 
-  public static func sin(_ x: Float) -> Float {
+  package static func sin(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.sinf(x)
     #elseif canImport(Glibc)
@@ -35,7 +35,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func cos(_ x: Float) -> Float {
+  package static func cos(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.cosf(x)
     #elseif canImport(Glibc)
@@ -53,7 +53,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func tan(_ x: Float) -> Float {
+  package static func tan(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.tanf(x)
     #elseif canImport(Glibc)
@@ -71,7 +71,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func atan2(_ y: Float, _ x: Float) -> Float {
+  package static func atan2(_ y: Float, _ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.atan2f(y, x)
     #elseif canImport(Glibc)
@@ -89,7 +89,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func exp(_ x: Float) -> Float {
+  package static func exp(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.expf(x)
     #elseif canImport(Glibc)
@@ -107,7 +107,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func log(_ x: Float) -> Float {
+  package static func log(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.logf(x)
     #elseif canImport(Glibc)
@@ -125,7 +125,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func log10(_ x: Float) -> Float {
+  package static func log10(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.log10f(x)
     #elseif canImport(Glibc)
@@ -143,7 +143,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func pow(_ base: Float, _ exponent: Float) -> Float {
+  package static func pow(_ base: Float, _ exponent: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.powf(base, exponent)
     #elseif canImport(Glibc)
@@ -161,7 +161,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func erf(_ x: Float) -> Float {
+  package static func erf(_ x: Float) -> Float {
     #if canImport(Darwin)
       return Darwin.erff(x)
     #elseif canImport(Glibc)
@@ -181,7 +181,7 @@ public enum SerenaMath {
 
   // MARK: - Double
 
-  public static func sin(_ x: Double) -> Double {
+  package static func sin(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.sin(x)
     #elseif canImport(Glibc)
@@ -199,7 +199,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func cos(_ x: Double) -> Double {
+  package static func cos(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.cos(x)
     #elseif canImport(Glibc)
@@ -217,7 +217,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func tan(_ x: Double) -> Double {
+  package static func tan(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.tan(x)
     #elseif canImport(Glibc)
@@ -235,7 +235,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func atan2(_ y: Double, _ x: Double) -> Double {
+  package static func atan2(_ y: Double, _ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.atan2(y, x)
     #elseif canImport(Glibc)
@@ -253,7 +253,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func exp(_ x: Double) -> Double {
+  package static func exp(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.exp(x)
     #elseif canImport(Glibc)
@@ -271,7 +271,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func log(_ x: Double) -> Double {
+  package static func log(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.log(x)
     #elseif canImport(Glibc)
@@ -289,7 +289,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func log10(_ x: Double) -> Double {
+  package static func log10(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.log10(x)
     #elseif canImport(Glibc)
@@ -307,7 +307,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func pow(_ base: Double, _ exponent: Double) -> Double {
+  package static func pow(_ base: Double, _ exponent: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.pow(base, exponent)
     #elseif canImport(Glibc)
@@ -325,7 +325,7 @@ public enum SerenaMath {
     #endif
   }
 
-  public static func erf(_ x: Double) -> Double {
+  package static func erf(_ x: Double) -> Double {
     #if canImport(Darwin)
       return Darwin.erf(x)
     #elseif canImport(Glibc)

@@ -4,13 +4,13 @@ private import Synchronization
 
 /// Snapshot of `ImageCache` occupancy and deduplication telemetry.
 @frozen
-public struct ImageCacheStats: BitwiseCopyable, Sendable, Equatable {
-  public let entryCount: Int
-  public let bytesUsed: Int
-  public let decodeCount: Int
-  public let cacheHitCount: Int
-  public let inFlightDeduplicatedCount: Int
-  public let evictionCount: Int
+package struct ImageCacheStats: BitwiseCopyable, Sendable, Equatable {
+  package let entryCount: Int
+  package let bytesUsed: Int
+  package let decodeCount: Int
+  package let cacheHitCount: Int
+  package let inFlightDeduplicatedCount: Int
+  package let evictionCount: Int
 }
 
 /// Thread-safe, `Mutex`-backed content-addressed image cache with `@concurrent` off-actor
@@ -76,7 +76,7 @@ public final class ImageCache: Sendable {
     self.state = Mutex(State())
   }
 
-  public var stats: ImageCacheStats {
+  package var stats: ImageCacheStats {
     state.withLock { s in
       ImageCacheStats(
         entryCount: s.entries.count,
@@ -294,6 +294,17 @@ extension ImageCache {
     do {
       return .success(try ImageDecoder.decode(bytes, targetSize: targetSize))
     } catch {
+      guard !Task.isCancelled else { return .failure(error) }
+      switch error {
+      case .invalidHeader, .corruptData:
+        SerenaLogging.logWarning(
+          component: "image",
+          "Failed to decode malformed image data",
+          metadata: ["format": ImageDecoder.detectFormat(bytes).rawValue]
+        )
+      case .emptyInput, .unsupportedFormat, .unsupportedFeature, .dimensionsTooLarge:
+        break
+      }
       return .failure(error)
     }
   }

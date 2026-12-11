@@ -251,7 +251,7 @@ public struct WindowSceneDescriptor: Sendable {
   public let presentMode: SurfacePresentMode
   public let explicitTheme: Theme?
   public let colorScheme: ColorScheme?
-  public let provenance: SourceProvenance
+  package let provenance: SourceProvenance
   public let overlaySpec: OverlaySpec?
   public let contentSizing: ContentSizing
   public let initiallyVisible: Bool
@@ -323,7 +323,7 @@ public struct WindowSceneDescriptor: Sendable {
 
   /// Builds a portable `WindowConfig` forwarding every declared size, resizability, and chrome
   /// constraint from this descriptor.
-  public func makeWindowConfig(visible: Bool = true) -> WindowConfig {
+  package func makeWindowConfig(visible: Bool = true) -> WindowConfig {
     let w = Float(min(max(width, 1), 16_384))
     let h = Float(min(max(height, 1), 16_384))
     let defaultMin = SIMD2<Float>(min(w, 160.0), min(h, 120.0))
@@ -371,7 +371,7 @@ public struct NamedSceneDescriptor: Sendable {
   public let presentMode: SurfacePresentMode
   public let explicitTheme: Theme?
   public let colorScheme: ColorScheme?
-  public let provenance: SourceProvenance
+  package let provenance: SourceProvenance
   public let makeRoot: @AppActor () -> AnyView
   package let applyEnvironment: @Sendable (inout EnvironmentValues) -> Void
   package let themePreference: SceneThemePreference?

@@ -1,20 +1,20 @@
-public import SerenaCore
-public import SerenaLayout
+package import SerenaCore
+package import SerenaLayout
 
 /// Paint-order hit-test entry in logical viewport points.
-public struct HitEntry: Sendable, Equatable {
-  public var nodeID: NodeID
-  public var key: String?
-  public var role: String
-  public var label: String?
-  public var rect: LayoutRect
-  public var clipRect: LayoutRect
-  public var instanceRange: Range<Int>
-  public var provenance: SourceProvenance
-  public var transform: HitTransform
-  public var ancestorClips: [HitClip]
+package struct HitEntry: Sendable, Equatable {
+  package var nodeID: NodeID
+  package var key: String?
+  package var role: String
+  package var label: String?
+  package var rect: LayoutRect
+  package var clipRect: LayoutRect
+  package var instanceRange: Range<Int>
+  package var provenance: SourceProvenance
+  package var transform: HitTransform
+  package var ancestorClips: [HitClip]
 
-  public init(
+  package init(
     nodeID: NodeID,
     key: String? = nil,
     role: String = "view",
@@ -40,7 +40,7 @@ public struct HitEntry: Sendable, Equatable {
 
   /// Returns `true` when `point` (in viewport logical points) falls within this node's
   /// inverse-transformed `rect`, `clipRect`, and every enclosing ancestor clip.
-  public func contains(_ point: SIMD2<Float>) -> Bool {
+  package func contains(_ point: SIMD2<Float>) -> Bool {
     guard point.x.isFinite && point.y.isFinite else {
       return false
     }
@@ -87,16 +87,16 @@ public struct HitEntry: Sendable, Equatable {
 }
 
 /// Single hit entry inside a top-to-bottom `PickResult` stack.
-public struct PickHit: Sendable, Equatable {
-  public let nodeID: NodeID
-  public let key: String?
-  public let role: String
-  public let label: String?
-  public let provenance: SourceProvenance
-  public let instanceIndices: Range<Int>
-  public let rect: LayoutRect
+package struct PickHit: Sendable, Equatable {
+  package let nodeID: NodeID
+  package let key: String?
+  package let role: String
+  package let label: String?
+  package let provenance: SourceProvenance
+  package let instanceIndices: Range<Int>
+  package let rect: LayoutRect
 
-  public init(
+  package init(
     nodeID: NodeID,
     key: String?,
     role: String,
@@ -116,39 +116,39 @@ public struct PickHit: Sendable, Equatable {
 }
 
 /// Ordered top-to-bottom pixel-to-provenance hit stack at a logical `(x, y)` point.
-public struct PickResult: Sendable, Equatable {
-  public let point: SIMD2<Float>
+package struct PickResult: Sendable, Equatable {
+  package let point: SIMD2<Float>
   /// Frontmost (last-painted) hit first.
-  public let hits: [PickHit]
+  package let hits: [PickHit]
 
-  public init(point: SIMD2<Float>, hits: [PickHit]) {
+  package init(point: SIMD2<Float>, hits: [PickHit]) {
     self.point = point
     self.hits = hits
   }
 
-  public var isEmpty: Bool { hits.isEmpty }
-  public var topHit: PickHit? { hits.first }
-  public var nodeID: NodeID? { hits.first?.nodeID }
-  public var key: String? { hits.first?.key }
-  public var provenance: SourceProvenance? { hits.first?.provenance }
-  public var instanceIndices: Range<Int>? { hits.first?.instanceIndices }
-  public var rect: LayoutRect? { hits.first?.rect }
+  package var isEmpty: Bool { hits.isEmpty }
+  package var topHit: PickHit? { hits.first }
+  package var nodeID: NodeID? { hits.first?.nodeID }
+  package var key: String? { hits.first?.key }
+  package var provenance: SourceProvenance? { hits.first?.provenance }
+  package var instanceIndices: Range<Int>? { hits.first?.instanceIndices }
+  package var rect: LayoutRect? { hits.first?.rect }
 }
 
 /// Structured `@AppActor` node summary with resolved layout rect and `SourceProvenance`.
-public struct RuntimeNodeSnapshot: Sendable, Equatable {
-  public let nodeID: NodeID
-  public let layoutNodeID: LayoutNodeID
-  public let key: String?
-  public let role: String
-  public let label: String?
-  public let text: String?
-  public let rect: LayoutRect
-  public let provenance: SourceProvenance
-  public let scrollEnabled: Bool
-  public let children: [RuntimeNodeSnapshot]
+package struct RuntimeNodeSnapshot: Sendable, Equatable {
+  package let nodeID: NodeID
+  package let layoutNodeID: LayoutNodeID
+  package let key: String?
+  package let role: String
+  package let label: String?
+  package let text: String?
+  package let rect: LayoutRect
+  package let provenance: SourceProvenance
+  package let scrollEnabled: Bool
+  package let children: [RuntimeNodeSnapshot]
 
-  public init(
+  package init(
     nodeID: NodeID,
     layoutNodeID: LayoutNodeID,
     key: String?,

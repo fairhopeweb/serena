@@ -6,8 +6,8 @@ internal enum VP8TransformsAndPredict {
   private static let cospi8Sqrt2Minus1 = 20_091
   private static let sinpi8Sqrt2 = 35_468
 
-  static func inverseWHT4x4(_ input: [Int]) -> [Int] {
-    var temp = [Int](repeating: 0, count: 16)
+  static func inverseWHT4x4(_ input: borrowing InlineArray<16, Int>) -> InlineArray<16, Int> {
+    var temp = InlineArray<16, Int>(repeating: 0)
     for row in 0..<4 {
       let base = row * 4
       let a = input[base] &+ input[base + 3]
@@ -19,7 +19,7 @@ internal enum VP8TransformsAndPredict {
       temp[base + 2] = a &- b
       temp[base + 3] = d &- c
     }
-    var out = [Int](repeating: 0, count: 16)
+    var out = InlineArray<16, Int>(repeating: 0)
     for col in 0..<4 {
       let a = temp[col] &+ temp[col + 12]
       let b = temp[col + 4] &+ temp[col + 8]
@@ -34,13 +34,13 @@ internal enum VP8TransformsAndPredict {
   }
 
   static func addInverseDCT4x4(
-    coeffs: [Int],
+    coeffs: borrowing InlineArray<16, Int>,
     into plane: inout [UInt8],
     stride: Int,
     originX: Int,
     originY: Int
   ) {
-    var temp = [Int](repeating: 0, count: 16)
+    var temp = InlineArray<16, Int>(repeating: 0)
     for row in 0..<4 {
       let i = row * 4
       let a = coeffs[i] &+ coeffs[i + 2]
@@ -153,8 +153,8 @@ internal enum VP8TransformsAndPredict {
   ) {
     let px = x0 + subX * 4
     let py = y0 + subY * 4
-    var a = [Int](repeating: 127, count: 8)
-    var l = [Int](repeating: 129, count: 4)
+    var a = InlineArray<8, Int>(repeating: 127)
+    var l = InlineArray<4, Int>(repeating: 129)
     let p: Int
     if py > 0 {
       let topRow = (py - 1) * stride
@@ -192,9 +192,9 @@ internal enum VP8TransformsAndPredict {
   }
 
   static func yuv420ToRGBA8(
-    yPlane: [UInt8],
-    uPlane: [UInt8],
-    vPlane: [UInt8],
+    yPlane: Span<UInt8>,
+    uPlane: Span<UInt8>,
+    vPlane: Span<UInt8>,
     yStride: Int,
     uvStride: Int,
     width: Int,
@@ -236,7 +236,7 @@ extension VP8TransformsAndPredict {
   private static func avg3(_ u: Int, _ v: Int, _ w: Int) -> Int { (u + 2 * v + w + 2) >> 2 }
 
   private static func writeBlock4x4(
-    _ vals: [Int],
+    _ vals: borrowing InlineArray<16, Int>,
     plane: inout [UInt8],
     stride: Int,
     px: Int,
@@ -251,8 +251,8 @@ extension VP8TransformsAndPredict {
 
   private static func writeSubblock4x4(
     mode: Int,
-    a: [Int],
-    l: [Int],
+    a: borrowing InlineArray<8, Int>,
+    l: borrowing InlineArray<4, Int>,
     p: Int,
     plane: inout [UInt8],
     stride: Int,
@@ -261,15 +261,18 @@ extension VP8TransformsAndPredict {
   ) {
     switch mode {
     case 0:  // B_DC_PRED
-      let dc = (a[0] + a[1] + a[2] + a[3] + l[0] + l[1] + l[2] + l[3] + 4) >> 3
-      writeBlock4x4([Int](repeating: dc, count: 16), plane: &plane, stride: stride, px: px, py: py)
+      let dc = clampU8((a[0] + a[1] + a[2] + a[3] + l[0] + l[1] + l[2] + l[3] + 4) >> 3)
+      for y in 0..<4 {
+        let row = (py + y) * stride + px
+        for x in 0..<4 { plane[row + x] = dc }
+      }
     case 1:  // B_TM_PRED
       for y in 0..<4 {
         let row = (py + y) * stride + px
         for x in 0..<4 { plane[row + x] = clampU8(l[y] + a[x] - p) }
       }
     case 2:  // B_VE_PRED
-      let t = [
+      let t: InlineArray<4, Int> = [
         avg3(p, a[0], a[1]), avg3(a[0], a[1], a[2]),
         avg3(a[1], a[2], a[3]), avg3(a[2], a[3], a[4]),
       ]
@@ -278,7 +281,7 @@ extension VP8TransformsAndPredict {
         for x in 0..<4 { plane[row + x] = clampU8(t[x]) }
       }
     case 3:  // B_HE_PRED
-      let r = [
+      let r: InlineArray<4, Int> = [
         avg3(p, l[0], l[1]), avg3(l[0], l[1], l[2]),
         avg3(l[1], l[2], l[3]), avg3(l[2], l[3], l[3]),
       ]
@@ -287,7 +290,7 @@ extension VP8TransformsAndPredict {
         for x in 0..<4 { plane[row + x] = clampU8(r[y]) }
       }
     case 4:  // B_LD_PRED
-      let d = [
+      let d: InlineArray<7, Int> = [
         avg3(a[0], a[1], a[2]), avg3(a[1], a[2], a[3]), avg3(a[2], a[3], a[4]),
         avg3(a[3], a[4], a[5]), avg3(a[4], a[5], a[6]), avg3(a[5], a[6], a[7]),
         avg3(a[6], a[7], a[7]),
@@ -305,8 +308,8 @@ extension VP8TransformsAndPredict {
 
   private static func writeDirectionalSubblock4x4(
     mode: Int,
-    a: [Int],
-    l: [Int],
+    a: borrowing InlineArray<8, Int>,
+    l: borrowing InlineArray<4, Int>,
     p: Int,
     plane: inout [UInt8],
     stride: Int,
@@ -315,7 +318,7 @@ extension VP8TransformsAndPredict {
   ) {
     switch mode {
     case 5:  // B_RD_PRED
-      let e = [l[3], l[2], l[1], l[0], p, a[0], a[1], a[2], a[3]]
+      let e: InlineArray<9, Int> = [l[3], l[2], l[1], l[0], p, a[0], a[1], a[2], a[3]]
       for y in 0..<4 {
         let row = (py + y) * stride + px
         for x in 0..<4 {
@@ -324,7 +327,7 @@ extension VP8TransformsAndPredict {
         }
       }
     case 6:  // B_VR_PRED
-      let vals = [
+      let vals: InlineArray<16, Int> = [
         avg2(p, a[0]), avg2(a[0], a[1]), avg2(a[1], a[2]), avg2(a[2], a[3]),
         avg3(l[0], p, a[0]), avg3(p, a[0], a[1]), avg3(a[0], a[1], a[2]), avg3(a[1], a[2], a[3]),
         avg3(l[1], l[0], p), avg2(p, a[0]), avg2(a[0], a[1]), avg2(a[1], a[2]),
@@ -339,7 +342,7 @@ extension VP8TransformsAndPredict {
         plane[(py + 3) * stride + px + x] = clampU8(avg3(a[x + 1], a[x + 2], a[x + 3]))
       }
     case 8:  // B_HD_PRED
-      let vals = [
+      let vals: InlineArray<16, Int> = [
         avg2(l[0], p), avg3(l[0], p, a[0]), avg3(p, a[0], a[1]), avg3(a[0], a[1], a[2]),
         avg2(l[1], l[0]), avg3(l[1], l[0], p), avg2(l[0], p), avg3(l[0], p, a[0]),
         avg2(l[2], l[1]), avg3(l[2], l[1], l[0]), avg2(l[1], l[0]), avg3(l[1], l[0], p),
@@ -347,7 +350,7 @@ extension VP8TransformsAndPredict {
       ]
       writeBlock4x4(vals, plane: &plane, stride: stride, px: px, py: py)
     default:  // B_HU_PRED (9)
-      let vals = [
+      let vals: InlineArray<16, Int> = [
         avg2(l[0], l[1]), avg3(l[0], l[1], l[2]), avg2(l[1], l[2]), avg3(l[1], l[2], l[3]),
         avg2(l[1], l[2]), avg3(l[1], l[2], l[3]), avg2(l[2], l[3]), avg3(l[2], l[3], l[3]),
         avg2(l[2], l[3]), avg3(l[2], l[3], l[3]), l[3], l[3],

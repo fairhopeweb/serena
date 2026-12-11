@@ -89,16 +89,16 @@ public enum KeyframeSegmentKind: UInt8, BitwiseCopyable, Sendable, Equatable, Ha
 
 /// Single scalar keyframe entry inside `ScalarKeyframeTrack`.
 @frozen
-public struct ScalarKeyframe: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var target: Double
-  public var duration: Double
-  public var kind: KeyframeSegmentKind
-  public var spring: Spring
-  public var hasStartVelocity: Bool
-  public var startVelocityValue: Double
+package struct ScalarKeyframe: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var target: Double
+  package var duration: Double
+  package var kind: KeyframeSegmentKind
+  package var spring: Spring
+  package var hasStartVelocity: Bool
+  package var startVelocityValue: Double
 
   @inlinable
-  public init(
+  package init(
     target: Double,
     duration: Double,
     kind: KeyframeSegmentKind,
@@ -119,17 +119,17 @@ public struct ScalarKeyframe: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public var startVelocity: Double? {
+  package var startVelocity: Double? {
     hasStartVelocity ? startVelocityValue : nil
   }
 
   @inlinable
-  public static func linear(_ target: Double, duration: Double) -> Self {
+  package static func linear(_ target: Double, duration: Double) -> Self {
     Self(target: target, duration: duration, kind: .linear)
   }
 
   @inlinable
-  public static func spring(
+  package static func spring(
     _ target: Double,
     duration: Double? = nil,
     spring: Spring = .snappy,
@@ -145,7 +145,7 @@ public struct ScalarKeyframe: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public static func cubic(
+  package static func cubic(
     _ target: Double,
     duration: Double,
     startVelocity: Double? = nil
@@ -154,20 +154,20 @@ public struct ScalarKeyframe: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   @inlinable
-  public static func move(_ target: Double) -> Self {
+  package static func move(_ target: Double) -> Self {
     Self(target: target, duration: 0.0, kind: .move)
   }
 }
 
 /// Evaluates a sequence of scalar keyframes with linear, spring, Catmull-Rom C¹ cubic spline, and
 /// instantaneous move segments.
-public struct ScalarKeyframeTrack: Sendable, Equatable {
-  public let initialValue: Double
-  public let keyframes: [ScalarKeyframe]
-  public let totalDuration: Double
+package struct ScalarKeyframeTrack: Sendable, Equatable {
+  package let initialValue: Double
+  package let keyframes: [ScalarKeyframe]
+  package let totalDuration: Double
   private let knotValues: [Double]
 
-  public init(initialValue: Double, keyframes: [ScalarKeyframe]) {
+  package init(initialValue: Double, keyframes: [ScalarKeyframe]) {
     let safeInit = initialValue.isFinite ? initialValue : 0.0
     self.initialValue = safeInit
     self.keyframes = keyframes
@@ -188,7 +188,7 @@ public struct ScalarKeyframeTrack: Sendable, Equatable {
   }
 
   /// Samples `(value, velocity)` at elapsed time `elapsed` (seconds).
-  public func sample(at elapsed: Double) -> (value: Double, velocity: Double) {
+  package func sample(at elapsed: Double) -> (value: Double, velocity: Double) {
     guard !keyframes.isEmpty else {
       return (initialValue, 0.0)
     }

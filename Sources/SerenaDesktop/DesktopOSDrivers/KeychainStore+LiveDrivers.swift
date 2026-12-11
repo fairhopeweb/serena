@@ -1,6 +1,6 @@
 private import SerenaCore
 internal import SerenaHost
-public import SerenaHostSPI
+package import SerenaHostSPI
 private import Subprocess
 
 #if os(macOS)
@@ -8,8 +8,8 @@ private import Subprocess
 #endif
 
 /// Factory creating the default platform-appropriate `SecureCredentialStore`.
-public enum SecureCredentialStoreFactory {
-  public static func makeDefault() -> any SecureCredentialStore {
+package enum SecureCredentialStoreFactory {
+  package static func makeDefault() -> any SecureCredentialStore {
     #if os(macOS)
       return MacKeychainStore()
     #elseif os(Linux)
@@ -22,24 +22,24 @@ public enum SecureCredentialStoreFactory {
 
 /// Linux Secret Service credential store backed by `Subprocess` invoking `secret-tool`, streaming
 /// secrets exclusively via stdin so credentials never appear in argv / `/proc/<pid>/cmdline`.
-public final class LinuxSecretStore: SecureCredentialStore, Sendable {
-  public static let maxSecretBytes: Int = 1_048_576
+package final class LinuxSecretStore: SecureCredentialStore, Sendable {
+  package static let maxSecretBytes: Int = 1_048_576
 
-  public init() {}
+  package init() {}
 
-  public static func buildStoreArguments(service: String, account: String) -> [String] {
+  package static func buildStoreArguments(service: String, account: String) -> [String] {
     ["store", "--label=\(service):\(account)", "--", "service", service, "account", account]
   }
 
-  public static func buildLookupArguments(service: String, account: String) -> [String] {
+  package static func buildLookupArguments(service: String, account: String) -> [String] {
     ["lookup", "--", "service", service, "account", account]
   }
 
-  public static func buildClearArguments(service: String, account: String) -> [String] {
+  package static func buildClearArguments(service: String, account: String) -> [String] {
     ["clear", "--", "service", service, "account", account]
   }
 
-  public func setSecret(
+  package func setSecret(
     _ secret: [UInt8],
     service: String,
     account: String
@@ -74,7 +74,7 @@ public final class LinuxSecretStore: SecureCredentialStore, Sendable {
     }
   }
 
-  public func getSecret(
+  package func getSecret(
     service: String,
     account: String
   ) async throws(CredentialStoreError) -> [UInt8]? {
@@ -98,7 +98,7 @@ public final class LinuxSecretStore: SecureCredentialStore, Sendable {
     }
   }
 
-  public func deleteSecret(
+  package func deleteSecret(
     service: String,
     account: String
   ) async throws(CredentialStoreError) {

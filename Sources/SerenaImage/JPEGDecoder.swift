@@ -1,8 +1,8 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Pure-Swift ISO/IEC 10918-1 baseline sequential (`SOF0`) and progressive (`SOF2`) DCT JPEG
 /// decoder.
-public enum JPEGDecoder {
+package enum JPEGDecoder {
   internal struct ComponentSpec: Sendable {
     let id: UInt8
     let hSample: Int
@@ -27,7 +27,7 @@ public enum JPEGDecoder {
 
   /// Decodes a baseline (`SOF0`) or progressive (`SOF2`) DCT JPEG byte stream into an opaque
   /// `RGBA8Framebuffer`.
-  public static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
+  package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     guard bytes.count >= 4 else {
       throw .invalidHeader("JPEG input too short")
     }

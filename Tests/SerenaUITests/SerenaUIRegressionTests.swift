@@ -82,7 +82,7 @@ private struct BarrierView: View {
   var body: some View {
     ZStack {
       VStack(spacing: 12) {
-        Button("Background") { model.bgClicks += 1 }.alignSelf(.stretch).id("bg-btn")
+        Button("Background") { model.bgClicks += 1 }.fillCrossAxis().id("bg-btn")
 
         VStack(spacing: 8) {
           Button("Disabled Child") { model.disabledClicks += 1 }
@@ -111,7 +111,7 @@ private struct BarrierView: View {
       if model.showModal {
         OverlayView(spec: .floatingHUD, isModal: true) {
           VStack(spacing: 8) {
-            Button("Modal OK") { model.modalClicks += 1 }.alignSelf(.stretch).id("modal-ok")
+            Button("Modal OK") { model.modalClicks += 1 }.fillCrossAxis().id("modal-ok")
           }
           .padding(16)
           .frame(width: 240, height: 120)

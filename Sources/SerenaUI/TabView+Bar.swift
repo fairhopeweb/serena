@@ -136,7 +136,7 @@ extension TabView {
             }
             Box()
               .frame(height: 2)
-              .alignSelf(.stretch)
+              .fillCrossAxis()
               .background(isSelected ? theme.palette.accent : .clear)
               .cornerRadius(theme.radii.pill)
           }
@@ -166,12 +166,12 @@ extension TabView {
       }
       .padding(horizontal: theme.spacing.sm, vertical: theme.spacing.xs)
       .background(theme.palette.surfaceSubtle)
-      .alignSelf(.stretch)
-      .role(.tabList)
+      .fillCrossAxis()
+      .accessibilityRole(.tabList)
       .accessibilityLabel("Tabs")
       Divider()
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
   }
 

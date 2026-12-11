@@ -11,25 +11,35 @@ Run the built-in release benchmark suite and strict zero-allocation steady-frame
 swift build -c release --product serena-bench
 .build/release/serena-bench --samples 3 --check-alloc
 
-# Run hardware GPU profiling across SerenaMetal or wgpu-native
-SERENA_REQUIRE_GPU=1 swift run -c release serena-bench --gpu-profile --samples 30
+# Profile the selected rendering backend
+swift run -c release serena-bench --gpu-profile --samples 30
 ```
 
-`AllocationGate` wraps `malloc_zone_statistics` on macOS and `mallinfo2` on Linux (`CSerenaAlloc`) to assert `blocksDelta <= 0 && bytesDelta <= 0` across 120 steady-state 120 Hz frames. Use it inside `Swift Testing` performance suites to catch accidental heap allocations introduced in lowering, layout, or render-thread loops.
+`serena-bench` can fall back to the CPU reference renderer. Check the `Adapter:` line for
+the backend and `hardware` flag before comparing timings.
+
+`AllocationGate` measures allocation deltas during a steady-state workload. Compare results
+using the same platform, adapter, build mode, and sample count. A passing benchmark applies to
+that workload, not every application frame.
 
 ## Live profiling and memory telemetry
 
-Serena ships built-in instrumentation for both local profiling and runtime telemetry:
+Connect to a running ``/SerenaAppTooling/ToolingApp`` as described in <doc:AgentInspectionAndMCP>.
+Call the `serena_perf_metrics` MCP tool or the inspector's `perf.metrics` JSON-RPC method.
 
-- **``ProcessMetrics`` and ``MemoryRegistry`` (`SerenaCore`)**: Query OS physical footprint (`physFootprintBytes()`, `peakFootprintBytes()`, `residentBytes()`) and track accounted bytes across retained UI trees, glyph atlases, image atlases, and GPU buffers.
-- **`serena_perf_metrics` MCP tool / `perf.metrics` RPC**: Reads the 120-frame ``FrameProfileSummary`` (`p50TotalMs`, `p95TotalMs`, lower/layout/encode/upload/submit/readback stage timings, draw/layer/instance counts, backend name, timestamp-query support, and process RSS) from any running ``/SerenaAppTooling/ToolingApp``.
+The response summarizes up to 120 recent frames, including median (`p50TotalMs`) and
+95th-percentile (`p95TotalMs`) frame times. Pass `{"recentLimit": 30}` to inspect individual
+stage timings and draw counts for up to 30 frames in `recentFrames`.
+
+Check `backendKind` and `isUsingHardwareGPU` to confirm which renderer you're measuring.
+`residentBytes` reports the process's current resident set size (RSS) in bytes, or `0` if
+unavailable.
 
 ## Metal shader caching: MTLBinaryArchive and .metallib
 
-On macOS and iOS, `SerenaMetal` avoids repeated shader compilation across launches:
-
-- **Automatic persistent `MTLBinaryArchive`**: `MetalBinaryArchiveCache` caches compiled pipeline states on disk keyed by `(device.name, osVersion, mslHash)` and flushes updated archives asynchronously off the frame loop.
-- **Precompiled `.metallib` archives**: Run `scripts/compile-metallib.sh` to compile `MetalShaders.unifiedMSLSource` offline into a `.metallib` archive for zero runtime MSL compilation in production bundles.
+On macOS, `swift run serena-metallib` precompiles the shader library. This is independent of
+Metal's persistent pipeline cache. See <doc:MetalAndGPUBackends> for toolchain requirements,
+output paths, and runtime selection.
 
 ## Common platform troubleshooting
 
@@ -62,9 +72,11 @@ ls /usr/share/vulkan/icd.d/
 
 **Symptom**: Transferring an unsigned or ad-hoc-signed `.app` across Macs triggers a Gatekeeper warning.
 
-**Diagnosis**: Check extended attributes with `xattr -l MyApp.app` (`com.apple.quarantine` confirms Gatekeeper quarantine).
+**Diagnosis**: Run `codesign --verify --deep --strict MyApp.app` to check the bundle signature
+and `spctl -a -vvv -t exec MyApp.app` to inspect Gatekeeper's assessment.
 
-**Fix**: For local internal testing, clear quarantine with `xattr -dr com.apple.quarantine MyApp.app`. For external distribution, build with Developer ID signing and notarization (`swift package --disable-sandbox serena --format dmg --sign "Developer ID Application: ..." --notarize-profile <profile>`) and verify with `spctl -a -vvv -t exec MyApp.app`. `serena package` staples the inner `.app` before creating the `.dmg` so offline Gatekeeper checks pass.
+**Fix**: For external distribution, sign with a Developer ID certificate and notarize the app.
+See <doc:PackagingAndDistribution> for the signing and notarization flags.
 
 ## See also
 

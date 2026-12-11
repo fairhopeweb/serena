@@ -116,34 +116,36 @@ extension WebGPURenderer: GPUHardwareRenderer {
   }
 }
 
-/// Resolves the concrete hardware renderer according to `GPUBackendPreference` and `searchPaths`.
-internal enum GPURendererFactory {
-  static func tryInitialize(
-    searchPaths: [String],
-    preference: GPUBackendPreference
-  ) -> (any GPUHardwareRenderer)? {
-    switch preference {
-    case .reference:
-      return nil
-    case .wgpu:
-      return Self.tryInitializeWebGPU(searchPaths: searchPaths)
-    case .metal:
-      return Self.tryInitializeMetal()
-    case .automatic:
-      if searchPaths.contains(where: { !$0.isEmpty }) {
-        return Self.tryInitializeWebGPU(searchPaths: searchPaths)
-      }
-      if let metal = Self.tryInitializeMetal() {
-        return metal
-      }
-      return Self.tryInitializeWebGPU(searchPaths: [])
+/// A backend fixes its hardware choice at initialization; `nil` selects the reference renderer.
+internal enum GPURenderer {
+  case webGPU(WebGPURenderer)
+  #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+    case metal(MetalRenderer)
+  #endif
+
+  /// Resource and configuration access only. Frame submission switches to the concrete leaf.
+  var controls: any GPUHardwareRenderer {
+    switch self {
+    case .webGPU(let renderer): renderer
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case .metal(let renderer): renderer
+    #endif
     }
   }
 
-  static func initializeRequired(
+  func readbackLastOffscreenTarget() throws(SerenaGPUError) -> RGBA8Framebuffer? {
+    switch self {
+    case .webGPU(let renderer): try renderer.readbackLastOffscreenTarget()
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case .metal(let renderer): try renderer.readbackLastOffscreenTarget()
+    #endif
+    }
+  }
+
+  static func initialize(
     searchPaths: [String],
     preference: GPUBackendPreference
-  ) throws(SerenaGPUError) -> any GPUHardwareRenderer {
+  ) throws(SerenaGPUError) -> Self {
     switch preference {
     case .reference:
       throw .hardwareUnavailable("SERENA_GPU_BACKEND=ref disabled hardware GPU")
@@ -160,7 +162,7 @@ internal enum GPURendererFactory {
           do {
             return try Self.initializeMetal()
           } catch let metalError {
-            if let wgpu = Self.tryInitializeWebGPU(searchPaths: []) {
+            if let wgpu = try? Self.initializeWebGPU(searchPaths: []) {
               return wgpu
             }
             throw metalError
@@ -171,37 +173,22 @@ internal enum GPURendererFactory {
     }
   }
 
-  private static func tryInitializeWebGPU(searchPaths: [String]) -> WebGPURenderer? {
-    guard let loaded = WebGPUDynamicLoader.open(searchPaths: searchPaths) else { return nil }
-    guard let ctx = try? WebGPUContext(library: loaded) else { return nil }
-    return try? WebGPURenderer(context: ctx)
-  }
-
   private static func initializeWebGPU(
     searchPaths: [String]
-  ) throws(SerenaGPUError) -> WebGPURenderer {
+  ) throws(SerenaGPUError) -> Self {
     guard let loaded = WebGPUDynamicLoader.open(searchPaths: searchPaths) else {
       throw .hardwareUnavailable("No compatible libwgpu_native shared library found")
     }
     let ctx = try WebGPUContext(library: loaded)
-    return try WebGPURenderer(context: ctx)
+    return .webGPU(try WebGPURenderer(context: ctx))
   }
 
-  private static func tryInitializeMetal() -> (any GPUHardwareRenderer)? {
-    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
-      guard MetalContext.isSupported else { return nil }
-      return try? MetalRenderer()
-    #else
-      return nil
-    #endif
-  }
-
-  private static func initializeMetal() throws(SerenaGPUError) -> any GPUHardwareRenderer {
+  private static func initializeMetal() throws(SerenaGPUError) -> Self {
     #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
       guard MetalContext.isSupported else {
         throw .hardwareUnavailable("Native Apple Metal device is unavailable on this host")
       }
-      return try MetalRenderer()
+      return .metal(try MetalRenderer())
     #else
       throw .hardwareUnavailable(
         "SerenaMetal backend is not enabled in this build (requires SerenaMetal trait)"

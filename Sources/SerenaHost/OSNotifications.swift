@@ -2,18 +2,18 @@ public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `OSNotificationDriver` for platforms without a native notification implementation.
-public struct UnsupportedOSNotificationDriver: OSNotificationDriver, Sendable {
-  public init() {}
-  public func post(
+package struct UnsupportedOSNotificationDriver: OSNotificationDriver, Sendable {
+  package init() {}
+  package func post(
     _: OSNotificationSpec,
     wake _: (@Sendable () -> Void)?
   ) async -> OSNotificationDeliveryStatus { .unsupported }
-  public func drainResponses() -> [OSNotificationResponse] { [] }
-  public func shutdown() {}
+  package func drainResponses() -> [OSNotificationResponse] { [] }
+  package func shutdown() {}
 }
 
 /// Deterministic mock `OSNotificationDriver` for headless tests across all platforms.
-public final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
+package final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
   private struct Storage: Sendable {
     var posted: [OSNotificationSpec] = []
     var responses: [OSNotificationResponse] = []
@@ -24,18 +24,18 @@ public final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
 
   private let storage: Mutex<Storage>
 
-  public init(deliveryStatus: OSNotificationDeliveryStatus = .delivered) {
+  package init(deliveryStatus: OSNotificationDeliveryStatus = .delivered) {
     self.storage = Mutex(Storage(deliveryStatus: deliveryStatus))
   }
 
-  public var postedNotifications: [OSNotificationSpec] { storage.withLock { $0.posted } }
-  public var shutdownCount: Int { storage.withLock { $0.shutdownCount } }
+  package var postedNotifications: [OSNotificationSpec] { storage.withLock { $0.posted } }
+  package var shutdownCount: Int { storage.withLock { $0.shutdownCount } }
 
-  public func setDeliveryStatus(_ status: OSNotificationDeliveryStatus) {
+  package func setDeliveryStatus(_ status: OSNotificationDeliveryStatus) {
     storage.withLock { $0.deliveryStatus = status }
   }
 
-  public func simulateResponse(_ response: OSNotificationResponse) {
+  package func simulateResponse(_ response: OSNotificationResponse) {
     let wake = storage.withLock { current -> (@Sendable () -> Void)? in
       current.responses.append(response)
       return current.wake
@@ -43,7 +43,7 @@ public final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
     wake?()
   }
 
-  public func post(
+  package func post(
     _ spec: OSNotificationSpec,
     wake: (@Sendable () -> Void)?
   ) async -> OSNotificationDeliveryStatus {
@@ -57,7 +57,7 @@ public final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
     }
   }
 
-  public func drainResponses() -> [OSNotificationResponse] {
+  package func drainResponses() -> [OSNotificationResponse] {
     storage.withLock { current in
       guard !current.responses.isEmpty else { return [] }
       var drained: [OSNotificationResponse] = []
@@ -66,7 +66,7 @@ public final class MockOSNotificationDriver: OSNotificationDriver, Sendable {
     }
   }
 
-  public func shutdown() {
+  package func shutdown() {
     storage.withLock { current in
       current.wake = nil
       current.responses.removeAll(keepingCapacity: false)
@@ -83,10 +83,10 @@ public final class OSNotificationCenter: Sendable {
     var isShutDown: Bool = false
   }
 
-  public let driver: any OSNotificationDriver
+  package let driver: any OSNotificationDriver
   private let storage = Mutex(Storage())
 
-  public init(
+  package init(
     driver: any OSNotificationDriver = DesktopShellDriverRegistry.makeOSNotificationDriver()
   ) {
     self.driver = driver
@@ -100,7 +100,7 @@ public final class OSNotificationCenter: Sendable {
     storage.withLock { $0.responseHandler = handler }
   }
 
-  public func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
+  package func setWakeHandler(_ wake: (@Sendable () -> Void)?) {
     storage.withLock { $0.wakeHandler = wake }
   }
 
@@ -111,7 +111,7 @@ public final class OSNotificationCenter: Sendable {
   }
 
   @discardableResult
-  public func pollResponses() -> [OSNotificationResponse] {
+  package func pollResponses() -> [OSNotificationResponse] {
     let drained = driver.drainResponses()
     guard !drained.isEmpty else { return [] }
     let handler = storage.withLock { $0.responseHandler }
@@ -121,7 +121,7 @@ public final class OSNotificationCenter: Sendable {
     return drained
   }
 
-  public func shutdown() {
+  package func shutdown() {
     let shouldShutdown = storage.withLock { current -> Bool in
       guard !current.isShutDown else { return false }
       current.isShutDown = true

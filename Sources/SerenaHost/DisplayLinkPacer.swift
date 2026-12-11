@@ -1,5 +1,5 @@
-public import SerenaCore
-public import SerenaHostSPI
+package import SerenaCore
+package import SerenaHostSPI
 import Synchronization
 
 #if os(macOS)
@@ -8,7 +8,9 @@ import Synchronization
 
 /// Active motion/render pacing demand submitted to `DisplayLinkStateMachine`.
 @frozen
-public enum DisplayLinkDemand: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable {
+package enum DisplayLinkDemand:
+  UInt8, BitwiseCopyable, Sendable, Equatable, Hashable, CaseIterable
+{
   case none = 0
   case ambient = 1
   case interactive = 2
@@ -16,16 +18,16 @@ public enum DisplayLinkDemand: UInt8, BitwiseCopyable, Sendable, Equatable, Hash
 
 /// Thermal, Low Power Mode, focus, and warm-coasting policy for `DisplayLinkStateMachine`.
 @frozen
-public struct DisplayLinkPacingPolicy: BitwiseCopyable, Sendable, Equatable {
-  public var lowPowerModeCapHz: Double
-  public var seriousThermalCapHz: Double
-  public var criticalThermalCapHz: Double
-  public var unfocusedFPS: Double
-  public var ambientFPS: Double
-  public var coastDurationSeconds: Double
+package struct DisplayLinkPacingPolicy: BitwiseCopyable, Sendable, Equatable {
+  package var lowPowerModeCapHz: Double
+  package var seriousThermalCapHz: Double
+  package var criticalThermalCapHz: Double
+  package var unfocusedFPS: Double
+  package var ambientFPS: Double
+  package var coastDurationSeconds: Double
 
   @inlinable
-  public init(
+  package init(
     lowPowerModeCapHz: Double = 60.0,
     seriousThermalCapHz: Double = 60.0,
     criticalThermalCapHz: Double = 30.0,
@@ -53,20 +55,20 @@ public struct DisplayLinkPacingPolicy: BitwiseCopyable, Sendable, Equatable {
 /// 150 ms warm coasting after animations settle (for zero cold-start latency on rapid bursts while
 /// achieving 0 wakeups once idle), Low Power Mode 60 Hz capping, thermal throttling, and
 /// unfocused/ambient FPS steering.
-public enum DisplayLinkStateMachine: StateMachine {
-  public enum Phase: Sendable, Equatable {
+package enum DisplayLinkStateMachine: StateMachine {
+  package enum Phase: Sendable, Equatable {
     case idle
     case active(demand: DisplayLinkDemand, effectiveFPS: Double)
     case coasting(attempt: Attempt, deadline: Double, effectiveFPS: Double)
   }
 
-  public struct State: Sendable, Equatable {
-    public var phase: Phase
-    public var policy: DisplayLinkPacingPolicy
-    public var environment: DisplayEnvironmentInfo
-    public var isFocused: Bool
+  package struct State: Sendable, Equatable {
+    package var phase: Phase
+    package var policy: DisplayLinkPacingPolicy
+    package var environment: DisplayEnvironmentInfo
+    package var isFocused: Bool
 
-    public init(
+    package init(
       phase: Phase = .idle,
       policy: DisplayLinkPacingPolicy = DisplayLinkPacingPolicy(),
       environment: DisplayEnvironmentInfo = DisplayEnvironmentInfo(),
@@ -78,14 +80,14 @@ public enum DisplayLinkStateMachine: StateMachine {
       self.isFocused = isFocused
     }
 
-    public var isRunning: Bool {
+    package var isRunning: Bool {
       switch phase {
       case .idle: return false
       case .active, .coasting: return true
       }
     }
 
-    public var effectiveFPS: Double {
+    package var effectiveFPS: Double {
       switch phase {
       case .idle:
         return DisplayLinkStateMachine.resolveTargetFPS(
@@ -97,7 +99,7 @@ public enum DisplayLinkStateMachine: StateMachine {
     }
   }
 
-  public enum Event: Sendable, Equatable {
+  package enum Event: Sendable, Equatable {
     case demandChanged(DisplayLinkDemand, now: Double)
     case environmentChanged(DisplayEnvironmentInfo, isFocused: Bool, now: Double)
     case coastTimeout(attempt: Attempt, now: Double)
@@ -105,7 +107,7 @@ public enum DisplayLinkStateMachine: StateMachine {
     case stopImmediately
   }
 
-  public enum Effect: Sendable, Equatable {
+  package enum Effect: Sendable, Equatable {
     case startDisplayLink(targetFPS: Double)
     case updateTargetFPS(Double)
     case stopDisplayLink
@@ -113,7 +115,7 @@ public enum DisplayLinkStateMachine: StateMachine {
     case cancelCoastTimeout(attempt: Attempt)
   }
 
-  public static func resolveTargetFPS(
+  package static func resolveTargetFPS(
     demand: DisplayLinkDemand,
     policy: DisplayLinkPacingPolicy,
     environment: DisplayEnvironmentInfo,
@@ -140,7 +142,7 @@ public enum DisplayLinkStateMachine: StateMachine {
     return max(fps, 1.0)
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event
@@ -285,225 +287,218 @@ public enum DisplayLinkStateMachine: StateMachine {
   }
 }
 
-/// Live cross-platform 120 Hz display-link pacer combining `DisplayLinkStateMachine` with macOS
-/// `CADisplayLink` scanout timestamp prediction.
-public final class DisplayLinkPacer: Sendable {
+internal protocol PacedDisplayLink: MacDisplayLinkHandle {
+  var scanoutLeadSeconds: Double? { get }
+  func currentEnvironment() -> DisplayEnvironmentInfo?
+  func setTargetFPS(_ fps: Double)
+}
+
+#if os(macOS)
+  extension MacDisplayLink: PacedDisplayLink {}
+#endif
+
+/// One window's animation policy, display clock and monotonic scanout predictions.
+package final class DisplayLinkPacer: Sendable {
   private struct Storage: Sendable {
-    var machineState: DisplayLinkStateMachine.State
-    var sequence = AttemptSequence()
-    var lastDeliveredScanout: Double = -1.0
-    var baseHostOffsetSeconds: Double?
-    var simulatedMode: Bool
-    var isStartedOnHardware: Bool = false
+    var machine: StateMachineRunner<DisplayLinkStateMachine>
+    var lastDeliveredScanout: Double = -1
     var coastTask: Task<Void, Never>?
-    var activeCoastAttempt: Attempt?
   }
 
-  private let displayLink: (any MacDisplayLinkHandle)?
+  private let displayLink: (any PacedDisplayLink)?
   private let storage: Mutex<Storage>
+  private let pulse = DisplayLinkPulse()
 
-  /// Creates a `DisplayLinkPacer`. Pass `useNativeDisplayLink: false` for deterministic tests.
-  public init(
+  /// Supply the borrowed native window on OS Thread 0. Without an attached window, the
+  /// effective per-display interval supplies the clock without creating a hardware link.
+  package convenience init(
     policy: DisplayLinkPacingPolicy = DisplayLinkPacingPolicy(),
     initialEnvironment: DisplayEnvironmentInfo? = nil,
     useNativeDisplayLink: Bool = true,
+    window: NativeSurfaceHandle? = nil,
     onTick: (@Sendable () -> Void)? = nil
   ) {
-    let env =
-      initialEnvironment
-      ?? (useNativeDisplayLink ? Self.queryNativeEnvironment() : DisplayEnvironmentInfo())
-    let nativeLink: (any MacDisplayLinkHandle)?
+    let link: (any PacedDisplayLink)?
     #if os(macOS)
-      nativeLink = useNativeDisplayLink ? MacDisplayLink(onTick: onTick) : nil
+      link = useNativeDisplayLink ? window.map { MacDisplayLink(window: $0) } : nil
     #else
-      _ = onTick
-      nativeLink = nil
+      link = nil
     #endif
-    self.displayLink = nativeLink
-    self.storage = Mutex(
-      Storage(
-        machineState: DisplayLinkStateMachine.State(policy: policy, environment: env),
-        simulatedMode: nativeLink == nil || !(nativeLink?.isAvailable ?? false)
-      )
-    )
+    let environment =
+      initialEnvironment
+      ?? (useNativeDisplayLink
+        ? Self.queryNativeEnvironment(for: window) : DisplayEnvironmentInfo())
+    self.init(policy: policy, environment: environment, displayLink: link, onTick: onTick)
   }
 
-  deinit {
+  internal init(
+    policy: DisplayLinkPacingPolicy,
+    environment: DisplayEnvironmentInfo,
+    displayLink: (any PacedDisplayLink)?,
+    onTick: (@Sendable () -> Void)? = nil
+  ) {
+    self.displayLink = displayLink
+    let initial = DisplayLinkStateMachine.State(policy: policy, environment: environment)
+    storage = Mutex(Storage(machine: StateMachineRunner(initialState: initial)))
+    setOnTick(onTick)
+  }
+
+  deinit { invalidate() }
+
+  /// Detach before the host releases its window. The native target never borrows the handle again.
+  package func invalidate() {
     stopImmediately()
     displayLink?.invalidate()
   }
 
-  /// Queries the host display refresh rate, power/thermal state, and EDR headroom.
-  public static func queryNativeEnvironment(
+  package static func queryNativeEnvironment(
     for window: NativeSurfaceHandle? = nil
   ) -> DisplayEnvironmentInfo {
     #if os(macOS)
-      return MacDisplayLink.queryEnvironment(for: window)
+      MacDisplayLink.queryEnvironment(for: window)
     #else
-      _ = window
-      return DisplayEnvironmentInfo()
+      DisplayEnvironmentInfo()
     #endif
   }
 
-  public var state: DisplayLinkStateMachine.State {
-    storage.withLock { $0.machineState }
-  }
+  package var state: DisplayLinkStateMachine.State { storage.withLock { $0.machine.state } }
+  package var isRunning: Bool { state.isRunning }
+  package var maximumRefreshHz: Double { state.environment.maxRefreshHz }
+  package var effectiveRefreshHz: Double { state.effectiveFPS }
+  package var effectiveFrameIntervalSeconds: Double { 1 / max(effectiveRefreshHz, 1) }
 
-  public var isRunning: Bool {
-    storage.withLock { $0.machineState.isRunning }
-  }
-
-  public var maximumRefreshHz: Double {
-    storage.withLock { $0.machineState.environment.maxRefreshHz }
-  }
-
-  public var effectiveRefreshHz: Double {
-    storage.withLock { $0.machineState.effectiveFPS }
-  }
-
-  public var effectiveFrameIntervalSeconds: Double {
-    1.0 / max(effectiveRefreshHz, 1.0)
-  }
-
-  public func setOnTick(_ handler: (@Sendable () -> Void)?) {
-    displayLink?.setOnTick(handler)
+  package func setOnTick(_ handler: (@Sendable () -> Void)?) {
+    displayLink?.setOnTick { [pulse] in
+      pulse.signal()
+      handler?()
+    }
   }
 
   /// Updates active animation/render demand and applies start/stop/coast display-link effects.
-  public func setDemand(_ demand: DisplayLinkDemand, now: Double) {
-    let effects = storage.withLock { current in
-      DisplayLinkStateMachine.step(
-        state: &current.machineState,
-        sequence: &current.sequence,
-        event: .demandChanged(demand, now: now)
-      )
-    }
-    applyEffects(effects, now: now)
+  package func setDemand(_ demand: DisplayLinkDemand, now: Double) {
+    send(.demandChanged(demand, now: now), now: now)
   }
 
-  /// Refreshes OS display refresh rate, Low Power Mode, thermal state, and window focus state.
-  public func updateEnvironment(
+  /// Read the attached screen only on Thread 0. Other callers keep this window's measurements.
+  package func updateEnvironment(
     _ environment: DisplayEnvironmentInfo? = nil,
     isFocused: Bool,
     now: Double
   ) {
-    let resolvedEnv = environment ?? Self.queryNativeEnvironment()
-    let effects = storage.withLock { current in
-      DisplayLinkStateMachine.step(
-        state: &current.machineState,
-        sequence: &current.sequence,
-        event: .environmentChanged(resolvedEnv, isFocused: isFocused, now: now)
-      )
-    }
-    applyEffects(effects, now: now)
+    let resolved = environment ?? displayLink?.currentEnvironment() ?? state.environment
+    send(.environmentChanged(resolved, isFocused: isFocused, now: now), now: now)
   }
 
-  /// Advances coasting timer synchronously against `now`, stopping the display link once idle.
-  public func pollCoasting(now: Double) {
-    let effects = storage.withLock { current in
-      DisplayLinkStateMachine.step(
-        state: &current.machineState,
-        sequence: &current.sequence,
-        event: .tick(now: now)
-      )
-    }
-    applyEffects(effects, now: now)
+  package func pollCoasting(now: Double) {
+    send(.tick(now: now), now: now)
   }
 
-  /// Immediately stops the display link and returns to `.idle` (0 wakeups).
-  public func stopImmediately() {
-    let effects = storage.withLock { current in
-      DisplayLinkStateMachine.step(
-        state: &current.machineState,
-        sequence: &current.sequence,
-        event: .stopImmediately
-      )
-    }
-    applyEffects(effects, now: 0.0)
+  package func stopImmediately() {
+    send(.stopImmediately, now: 0)
   }
 
-  private func fireCoastTimeout(attempt: Attempt, due: Double) {
-    let effects = storage.withLock { current -> Effects<DisplayLinkStateMachine.Effect> in
-      if current.activeCoastAttempt == attempt {
-        current.activeCoastAttempt = nil
-        current.coastTask = nil
-      }
-      return DisplayLinkStateMachine.step(
-        state: &current.machineState,
-        sequence: &current.sequence,
-        event: .coastTimeout(attempt: attempt, now: due)
-      )
-    }
-    applyEffects(effects, now: due)
-  }
-
-  /// Returns a strictly monotonic predicted next-scanout timestamp (in session seconds relative to
-  /// `now`) suitable for sampling `@RenderActor` animations at exact display presentation time.
-  public func nextPresentationTimestamp(now rawNow: Double) -> Double {
-    let now = rawNow.isFinite ? max(rawNow, 0.0) : 0.0
-    let sample = displayLink?.readSnapshot()
-    return storage.withLock { current in
-      let frameInterval = 1.0 / max(current.machineState.effectiveFPS, 1.0)
-      var predicted = now + frameInterval
-      if let sample, sample.tickCount > 0,
-        sample.targetScanoutSeconds >= sample.firedAtSeconds
-      {
-        let lead = min(max(sample.targetScanoutSeconds - sample.firedAtSeconds, 0.0), 0.1)
-        if lead > 0.0 {
-          predicted = now + max(lead, frameInterval * 0.5)
+  /// Serialize state transitions and the complete effect batch together. Native setters only
+  /// publish intent and marshal to Thread 0; they never synchronously call the tick handler.
+  private func send(_ event: DisplayLinkStateMachine.Event, now: Double) {
+    storage.withLock { current in
+      let effects = current.machine.send(event)
+      effects.forEachEffect { effect in
+        switch effect {
+        case .startDisplayLink(let fps):
+          displayLink?.setTargetFPS(fps)
+          _ = displayLink?.start()
+        case .updateTargetFPS(let fps):
+          displayLink?.setTargetFPS(fps)
+        case .stopDisplayLink:
+          current.coastTask?.cancel()
+          current.coastTask = nil
+          _ = displayLink?.stop()
+        case .scheduleCoastTimeout(let attempt, let due):
+          let delay = due.isFinite ? min(max(due - (now.isFinite ? now : 0), 0.001), 5) : 0.150
+          current.coastTask = Task(priority: .utility) { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.send(.coastTimeout(attempt: attempt, now: due), now: due)
+          }
+        case .cancelCoastTimeout:
+          current.coastTask?.cancel()
+          current.coastTask = nil
         }
       }
-      if current.lastDeliveredScanout >= 0.0 && predicted <= current.lastDeliveredScanout {
-        predicted = current.lastDeliveredScanout + max(frameInterval * 0.01, 1e-6)
+    }
+  }
+
+  /// Wait for a real callback or the policy deadline if hidden, occluded, or headless.
+  package func waitForNextFrame(after start: ContinuousClock.Instant) async {
+    let deadline = start.advanced(by: .seconds(effectiveFrameIntervalSeconds))
+    guard ContinuousClock.now < deadline else {
+      await Task.yield()
+      return
+    }
+    if displayLink?.isRunning == true {
+      await pulse.wait(after: start, until: deadline)
+    } else {
+      try? await Task.sleep(until: deadline, clock: .continuous)
+    }
+  }
+
+  /// Project a fresh native scanout into session time, ignoring expired or paused samples.
+  package func nextPresentationTimestamp(now rawNow: Double) -> Double {
+    let now = rawNow.isFinite ? max(rawNow, 0) : 0
+    return storage.withLock { current in
+      let interval = 1 / max(current.machine.state.effectiveFPS, 1)
+      let lead = current.machine.state.isRunning ? displayLink?.scanoutLeadSeconds : nil
+      var predicted = now + (lead ?? interval)
+      if predicted <= current.lastDeliveredScanout {
+        predicted = current.lastDeliveredScanout + max(interval * 0.01, 1e-6)
       }
       current.lastDeliveredScanout = predicted
       return predicted
     }
   }
+}
 
-  private func cancelCoastTaskLocked(matching attempt: Attempt? = nil) -> Task<Void, Never>? {
-    storage.withLock { current in
-      if let attempt, current.activeCoastAttempt != attempt { return nil }
-      let old = current.coastTask
-      current.coastTask = nil
-      current.activeCoastAttempt = nil
-      return old
+/// Single-consumer edge-triggered wake. A tick during rendering satisfies the next wait; no
+/// backlog accumulates, and a late tick cannot cancel the following frame's deadline.
+private final class DisplayLinkPulse: Sendable {
+  private struct State: Sendable {
+    var lastTick: ContinuousClock.Instant?
+    var deadline: Task<Void, Never>?
+  }
+  private let state = Mutex(State())
+
+  func signal() {
+    let task = state.withLock { current in
+      current.lastTick = .now
+      return current.deadline
     }
+    task?.cancel()
   }
 
-  private func applyEffects(_ effects: Effects<DisplayLinkStateMachine.Effect>, now: Double) {
-    effects.forEachEffect { effect in
-      switch effect {
-      case .startDisplayLink:
-        cancelCoastTaskLocked()?.cancel()
-        if let displayLink, displayLink.start() {
-          storage.withLock { $0.isStartedOnHardware = true }
-        }
-      case .stopDisplayLink:
-        cancelCoastTaskLocked()?.cancel()
-        _ = displayLink?.stop()
-        storage.withLock { $0.isStartedOnHardware = false }
-      case .scheduleCoastTimeout(let attempt, let due):
-        let safeNow = now.isFinite ? now : 0.0
-        let delaySec = due.isFinite ? max(due - safeNow, 0.001) : 0.150
-        let delayNs = Int64((min(delaySec, 5.0) * 1_000_000_000.0).rounded())
-        let task = Task.detached(priority: .utility) { [weak self] in
-          try? await Task.sleep(for: .nanoseconds(delayNs))
-          guard !Task.isCancelled else { return }
-          self?.fireCoastTimeout(attempt: attempt, due: due)
-        }
-        let previous = storage.withLock { current -> Task<Void, Never>? in
-          let old = current.coastTask
-          current.coastTask = task
-          current.activeCoastAttempt = attempt
-          return old
-        }
-        previous?.cancel()
-      case .cancelCoastTimeout(let attempt):
-        cancelCoastTaskLocked(matching: attempt)?.cancel()
-      case .updateTargetFPS:
-        break
+  func wait(after start: ContinuousClock.Instant, until deadline: ContinuousClock.Instant) async {
+    let task = state.withLock { current -> Task<Void, Never>? in
+      let interval = start.duration(to: deadline)
+      // Give a live clock half a frame of scheduling slack. Racing the normal scanout with
+      // an equal-period timer would issue two frames when a callback is slightly late.
+      let timeout: ContinuousClock.Instant
+      if let tick = current.lastTick {
+        guard tick < start else { return nil }
+        timeout = tick.duration(to: start) < interval ? deadline + interval / 2 : deadline
+      } else {
+        timeout = deadline
       }
+      let sleeper = Task<Void, Never> {
+        try? await Task.sleep(until: timeout, clock: .continuous)
+      }
+      current.deadline = sleeper
+      return sleeper
     }
+    guard let task else { return }
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    state.withLock { $0.deadline = nil }
   }
 }

@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 import Synchronization
 
 /// Thread-safe lazy parser and cache for OpenType `GDEF`/`GSUB`/`GPOS` layout tables shared
@@ -124,16 +124,16 @@ internal enum RawFontBacking: Sendable {
 }
 
 /// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face.
-public struct SFNTFontFace: Sendable {
-  public let familyName: String
-  public let styleName: String
-  public let faceID: UInt64
-  public let faceIndex: Int
-  public let weight: FontWeight
-  public let fontStyle: FontStyle
-  public let metrics: FontMetrics
-  public let glyphCount: Int
-  public let normalizedVariationCoords: [Float]
+package struct SFNTFontFace: Sendable {
+  package let familyName: String
+  package let styleName: String
+  package let faceID: UInt64
+  package let faceIndex: Int
+  package let weight: FontWeight
+  package let fontStyle: FontStyle
+  package let metrics: FontMetrics
+  package let glyphCount: Int
+  package let normalizedVariationCoords: [Float]
   internal let activeVariationCoords: [FontVariationCoord]
 
   let baseFaceID: UInt64
@@ -149,7 +149,7 @@ public struct SFNTFontFace: Sendable {
   let openTypeLayoutBox: LazyOpenTypeLayoutBox?
   let rawFontBacking: RawFontBacking
 
-  public var variationAxes: [FontVariationAxis] {
+  package var variationAxes: [FontVariationAxis] {
     variations?.axes ?? []
   }
 
@@ -162,24 +162,24 @@ public struct SFNTFontFace: Sendable {
   }
 
   /// Lazily parsed and cached OpenType `GDEF`/`GSUB`/`GPOS` layout tables, or `nil` if absent.
-  public var openTypeLayout: OpenTypeLayoutTables? {
+  package var openTypeLayout: OpenTypeLayoutTables? {
     openTypeLayoutBox?.resolve(rawFontBacking: rawFontBacking)
   }
 
-  public var hasColorGlyphs: Bool {
+  package var hasColorGlyphs: Bool {
     colorTables?.hasAny ?? false
   }
 
-  public var rawFontBytes: [UInt8]? {
+  package var rawFontBytes: [UInt8]? {
     rawFontBacking.materializedBytes
   }
 
-  public var hasRawFontData: Bool {
+  package var hasRawFontData: Bool {
     !rawFontBacking.isEmpty
   }
 
   /// Estimated in-memory byte footprint used for bounded LRU caching in `SystemFontCatalog`.
-  public var estimatedByteSize: Int {
+  package var estimatedByteSize: Int {
     let base =
       rawFontBacking.byteCount
       + glyfData.count
@@ -193,12 +193,12 @@ public struct SFNTFontFace: Sendable {
     return max(base + colorBytes, 256)
   }
 
-  public func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
+  package func withRawFontSpan<R>(_ body: (Span<UInt8>) -> R) -> R? {
     rawFontBacking.withSpan(body)
   }
 
   /// Instantiates a variable font face at user-space variation coordinates, reusing parsed tables.
-  public func instantiated(coords: [FontVariationCoord]) -> SFNTFontFace {
+  package func instantiated(coords: [FontVariationCoord]) -> SFNTFontFace {
     guard let variations, !variations.axes.isEmpty else { return self }
     let (norm, resolvedWeight) = variations.normalize(coords: coords)
     let (instID, isDefault) = SFNTVariationTables.instanceFaceID(
@@ -260,12 +260,12 @@ public struct SFNTFontFace: Sendable {
     )
   }
 
-  public func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
+  package func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
     let gid = cmap.glyphID(for: scalar)
     return Int(gid) < glyphCount ? gid : 0
   }
 
-  public func advanceWidth(for glyphID: UInt32) -> Float {
+  package func advanceWidth(for glyphID: UInt32) -> Float {
     let idx = Int(glyphID)
     guard idx >= 0 && idx < advances.count else { return 0 }
     var adv = Float(advances[idx])
@@ -286,19 +286,19 @@ public struct SFNTFontFace: Sendable {
     return adv.isFinite ? max(adv, 0.0) : 0.0
   }
 
-  public func leftSideBearing(for glyphID: UInt32) -> Float {
+  package func leftSideBearing(for glyphID: UInt32) -> Float {
     let idx = Int(glyphID)
     guard idx >= 0 && idx < leftSideBearings.count else { return 0 }
     return Float(leftSideBearings[idx])
   }
 
-  public func kerning(left: UInt32, right: UInt32) -> Float {
+  package func kerning(left: UInt32, right: UInt32) -> Float {
     guard left <= 0xFFFF && right <= 0xFFFF else { return 0 }
     let key = (left << 16) | right
     return Float(kerningPairs[key] ?? 0)
   }
 
-  public func outline(for glyphID: UInt32) -> GlyphOutline? {
+  package func outline(for glyphID: UInt32) -> GlyphOutline? {
     let idx = Int(glyphID)
     guard idx >= 0 && idx < glyphCount else { return nil }
     if let cff = cffTable {
@@ -341,7 +341,7 @@ public struct SFNTFontFace: Sendable {
     )
   }
 
-  public func colorGlyph(
+  package func colorGlyph(
     for glyphID: UInt32,
     pixelSize: Float,
     foregroundColor: Color

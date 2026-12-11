@@ -39,7 +39,7 @@ extension Picker {
         } else {
           .clear
         }
-      HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
+      HStack(minimumSpacing: theme.spacing.sm) {
         optionLabelView(
           opt,
           foreground: off ? theme.palette.foregroundSubtle : theme.palette.foreground,
@@ -48,7 +48,7 @@ extension Picker {
         )
         Box().frame(width: 14, height: 14).flexShrink(0).canvasPrimitives(checkPrims)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .padding(horizontal: 10, vertical: 6)
       .frame(minHeight: 30)
       .flexShrink(0)
@@ -297,9 +297,11 @@ extension Picker {
       borderColor: theme.palette.border,
       borderWidth: 1,
       cornerRadii: SIMD4(repeating: theme.radii.md),
-      shadowColor: theme.elevation.md.color,
-      shadowSigma: theme.elevation.md.sigma,
-      shadowOffset: theme.elevation.md.offset
+      shadow: .init(
+        color: theme.elevation.md.color,
+        sigma: theme.elevation.md.sigma,
+        offset: theme.elevation.md.offset
+      )
     )
     patch.onPointer = { _, _ in }
     patch.onKeyDown = onKeyDown
@@ -416,7 +418,7 @@ extension Picker {
       }
     let y0: Float = isOpen ? 8 : 4
     let y1: Float = isOpen ? 4 : 8
-    return HStack(alignment: .center, spacing: theme.spacing.sm, justify: .spaceBetween) {
+    return HStack(minimumSpacing: theme.spacing.sm) {
       Text(currentLabel).foregroundStyle(
         disabled ? theme.palette.foregroundSubtle : theme.palette.foreground
       )

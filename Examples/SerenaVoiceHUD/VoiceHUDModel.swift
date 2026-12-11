@@ -19,8 +19,6 @@ final class VoiceHUDModel {
   var targetDestination: String
   var modelLabel: String
   var triggerRegistered: Bool
-  var holdState: GlobalShortcutHoldMachine.State
-  var holdSequence: AttemptSequence
 
   /// Lock-free 16-bar audio waveform buffer sampled directly by `@RenderActor` (`0` commits/sec).
   let audioBars: LiveBars
@@ -44,8 +42,6 @@ final class VoiceHUDModel {
     self.targetDestination = targetDestination
     self.modelLabel = modelLabel
     self.triggerRegistered = false
-    self.holdState = phase == .recording ? .modifierHeld(id: "voice.hold", side: .rightAlt) : .idle
-    self.holdSequence = AttemptSequence()
     self.audioBars = LiveBars(levels: initialLevels)
     self.haloScale = Live<SIMD2<Float>>(SIMD2(1.12, 1.12))
     self.haloOpacity = Live<Float>(0.82)
@@ -103,39 +99,6 @@ final class VoiceHUDModel {
     haloOpacity.set(0.45 + peak * 0.50)
   }
 
-  /// Advances the hold-to-talk `GlobalShortcutHoldMachine` for deterministic Right-Option hold.
-  func handleHoldKey(pressed: Bool, at timestamp: Double) {
-    let event: GlobalShortcutHoldMachine.Event =
-      pressed
-      ? .modifierDown(
-        id: "voice.hold",
-        side: .rightAlt,
-        mode: .hold,
-        window: 0.30,
-        timestamp: timestamp
-      )
-      : .modifierUp(id: "voice.hold", side: .rightAlt, timestamp: timestamp)
-    let effects = GlobalShortcutHoldMachine.step(
-      state: &holdState,
-      sequence: &holdSequence,
-      event: event
-    )
-    effects.forEachEffect { effect in
-      switch effect {
-      case .emitPressed:
-        withAnimation(.snappy(duration: 0.22)) {
-          phase = .recording
-        }
-      case .emitReleased:
-        withAnimation(.snappy(duration: 0.22)) {
-          phase = .transcribing
-        }
-      default:
-        break
-      }
-    }
-  }
-
   func toggleRecording() {
     withAnimation(.snappy(duration: 0.24, extraBounce: 0.06)) {
       switch phase {
@@ -168,20 +131,23 @@ final class VoiceHUDModel {
     triggerRegistered = true
     center.registerModifier(
       id: "voice.hold",
-      trigger: GlobalModifierTrigger(side: .rightAlt, mode: .hold)
+      trigger: .init(side: .rightAlt, mode: .hold)
     ) { [weak self] event in
+      let nextPhase: VoiceHUDPhase
       switch event {
-      case .pressed(_, let timestamp):
+      case .pressed:
         panelController.show(id: "voice-hud")
-        Task { @AppActor [weak self] in
-          self?.handleHoldKey(pressed: true, at: timestamp)
-        }
-      case .released(_, let timestamp):
-        Task { @AppActor [weak self] in
-          self?.handleHoldKey(pressed: false, at: timestamp)
-        }
+        nextPhase = .recording
+      case .released:
+        nextPhase = .transcribing
       case .triggered:
         panelController.toggle(id: "voice-hud")
+        return
+      }
+      Task { @AppActor [weak self] in
+        withAnimation(.snappy(duration: 0.22)) {
+          self?.phase = nextPhase
+        }
       }
     }
   }

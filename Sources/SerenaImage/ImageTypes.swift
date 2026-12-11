@@ -41,13 +41,12 @@ public struct AnimatedImage: Sendable, Equatable {
 /// with optional target rasterization dimensions (used for vector formats like SVG).
 @frozen
 public struct ImageKey: BitwiseCopyable, Sendable, Hashable, Equatable {
-  public let lo: UInt64
-  public let hi: UInt64
-  public let targetWidth: Int
-  public let targetHeight: Int
+  package let lo: UInt64
+  package let hi: UInt64
+  package let targetWidth: Int
+  package let targetHeight: Int
 
-  @inlinable
-  public init(lo: UInt64, hi: UInt64, targetWidth: Int = 0, targetHeight: Int = 0) {
+  package init(lo: UInt64, hi: UInt64, targetWidth: Int = 0, targetHeight: Int = 0) {
     self.lo = lo
     self.hi = hi
     self.targetWidth = targetWidth
@@ -89,15 +88,22 @@ public enum ImageError: Error, Sendable, Equatable {
 
 /// Format detection and unified entry point for all pure-Swift `SerenaImage` decoders.
 public enum ImageDecoder {
-  public static let maxDimension = 16_384
-  public static let maxPixels = 64_000_000
+  package static let maxDimension = 16_384
+  package static let maxPixels = 64_000_000
 
-  private static let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+  private static let pngMagic: InlineArray<8, UInt8> = [
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+  ]
 
   /// Identifies the image format from magic bytes or leading XML/SVG markup.
   public static func detectFormat(_ bytes: [UInt8]) -> ImageFormat {
+    detectFormat(bytes.span)
+  }
+
+  /// Zero-copy `Span<UInt8>` format detection from magic bytes or leading XML/SVG markup.
+  package static func detectFormat(_ bytes: Span<UInt8>) -> ImageFormat {
     guard !bytes.isEmpty else { return .unknown }
-    if bytes.count >= 8 && matchesPrefix(bytes, at: 0, pngMagic) {
+    if bytes.count >= 8 && matchesPNGMagic(bytes) {
       return .png
     }
     if bytes.count >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
@@ -259,7 +265,8 @@ public enum ImageDecoder {
     }
   }
 
-  private static func looksLikeSVG(_ bytes: [UInt8]) -> Bool {
+  /// Single-sourced zero-copy SVG markup detector shared across Serena modules.
+  package static func looksLikeSVG(_ bytes: Span<UInt8>) -> Bool {
     var index = 0
     if bytes.count >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
       index = 3
@@ -287,7 +294,12 @@ public enum ImageDecoder {
     return false
   }
 
-  private static func matchesSVGTag(_ bytes: [UInt8], at offset: Int) -> Bool {
+  /// Convenience array overload forwarding to the zero-copy `Span<UInt8>` SVG detector.
+  package static func looksLikeSVG(_ bytes: [UInt8]) -> Bool {
+    looksLikeSVG(bytes.span)
+  }
+
+  private static func matchesSVGTag(_ bytes: Span<UInt8>, at offset: Int) -> Bool {
     guard matchesASCIIInsensitive(bytes, at: offset, "<svg") else { return false }
     let after = offset + 4
     if after >= bytes.count { return false }
@@ -295,25 +307,26 @@ public enum ImageDecoder {
     return isASCIIWhitespace(next) || next == 0x3E || next == 0x2F
   }
 
-  private static func matchesPrefix(_ bytes: [UInt8], at offset: Int, _ expected: [UInt8]) -> Bool {
-    guard offset + expected.count <= bytes.count else { return false }
-    for i in 0..<expected.count {
-      if bytes[offset + i] != expected[i] { return false }
+  private static func matchesPNGMagic(_ bytes: Span<UInt8>) -> Bool {
+    for i in 0..<8 {
+      if bytes[i] != pngMagic[i] { return false }
     }
     return true
   }
 
   private static func matchesASCIIInsensitive(
-    _ bytes: [UInt8],
+    _ bytes: Span<UInt8>,
     at offset: Int,
     _ lowerASCII: String
   ) -> Bool {
-    let target = Array(lowerASCII.utf8)
-    guard offset + target.count <= bytes.count else { return false }
-    for i in 0..<target.count {
+    let utf8 = lowerASCII.utf8
+    guard offset + utf8.count <= bytes.count else { return false }
+    var i = 0
+    for expected in utf8 {
       let b = bytes[offset + i]
       let lowered = (b >= 0x41 && b <= 0x5A) ? (b + 32) : b
-      if lowered != target[i] { return false }
+      if lowered != expected { return false }
+      i += 1
     }
     return true
   }

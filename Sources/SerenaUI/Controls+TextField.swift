@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaEdit
 private import SerenaLayout
 internal import SerenaRuntime
@@ -15,10 +15,10 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
     case binding(Binding<String>)
   }
 
-  public let label: String?
-  public let placeholder: String
-  public let axis: Axis
-  public let provenance: SourceProvenance
+  internal let label: String?
+  internal let placeholder: String
+  internal let axis: Axis
+  internal let provenance: SourceProvenance
   internal let backing: Backing
 
   /// SwiftUI-aligned initializer backed by `Binding<String>` and a `ViewStateStore`-retained
@@ -347,7 +347,7 @@ internal struct StyledInnerField<Field: View>: PrimitiveView, ViewLowerable {
     scopedEnv.textFieldStyle = .plainSingleton
     return session.withScopedEnvironment(
       scopedEnv,
-      shadowedKeys: [.textFieldStyle],
+      shadowedKeys: [EnvironmentValues.textFieldStyleKeyID],
       apply: { $0.textFieldStyle = .plainSingleton },
       body: { session in
         session.lowerView(field, path: fixedPath, overlayPatch: combined)

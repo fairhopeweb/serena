@@ -1,5 +1,9 @@
 import Observation
-import Serena
+import SerenaCore
+import SerenaLayout
+import SerenaMotion
+import SerenaRender
+import SerenaRuntime
 import Synchronization
 import Testing
 

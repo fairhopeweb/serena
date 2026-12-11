@@ -1,12 +1,12 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Compiles `GlyphOutline` quadratic contours into xy-monotone banded Windfoil outline records.
-public enum OutlineCompiler {
-  public static let targetPiecesPerBand = 10
-  public static let maxBands = 64
+package enum OutlineCompiler {
+  package static let targetPiecesPerBand = 10
+  package static let maxBands = 64
 
   /// Compiles `outline` into xy-monotone pieces and a banded `texture_2d<u32>` texel stream.
-  public static func compile(
+  package static func compile(
     _ outline: GlyphOutline,
     skew: Float = 0.0
   ) -> CompiledOutline {
@@ -42,7 +42,7 @@ public enum OutlineCompiler {
   }
 
   /// Compiles `outline` and registers its xy-monotone pieces directly into `store`.
-  public static func compileAndRegister(
+  package static func compileAndRegister(
     _ outline: GlyphOutline,
     into store: inout WindfoilOutlineStore,
     skew: Float = 0.0
@@ -60,7 +60,7 @@ public enum OutlineCompiler {
   }
 
   /// Splits a quadratic Bezier at horizontal and vertical extrema into 1-3 xy-monotone pieces.
-  public static func splitMonotone(
+  package static func splitMonotone(
     _ seg: QuadraticSegment,
     into out: inout [QuadraticOutlinePiece]
   ) {

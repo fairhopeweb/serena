@@ -1,3 +1,5 @@
+internal import SerenaCore
+
 /// Controls how `TextSystem` resolves missing explicit OS font families and script/emoji fallbacks.
 @frozen
 public enum FontResolutionPolicy: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
@@ -12,7 +14,7 @@ public enum FontResolutionPolicy: UInt8, BitwiseCopyable, Sendable, Equatable, H
 
 /// Deduplicated asynchronous system font resolution request emitted by `TextSystem` under
 /// `FontResolutionPolicy.asyncNonBlocking`.
-public enum SystemFontLoadRequest: Sendable, Equatable, Hashable {
+package enum SystemFontLoadRequest: Sendable, Equatable, Hashable {
   case family(name: String, weight: FontWeight, style: FontStyle)
   case scriptFallback(scalar: UInt32, script: UnicodeScript, locale: String?, weight: FontWeight)
 }
@@ -56,14 +58,12 @@ internal struct MissingScalarContext {
 internal struct MissingScalarOutcome {
   var discoveredFallbacks: [SFNTFontFace] = []
   var queuedRequests: [SystemFontLoadRequest] = []
-  var failedKeys: [NormalizedSystemFontKey] = []
+  var failedRequests: [SystemFontLoadRequest] = []
 }
 
 /// Automatic system font resolution, pending request draining, and async completion for
 /// `TextSystem`.
 extension TextSystem {
-  internal static let maxTrackedRequestKeys: Int = 4_096
-
   internal static func handleMissingScalar(
     _ scalar: Unicode.Scalar,
     weight: FontWeight,
@@ -89,7 +89,7 @@ extension TextSystem {
         outcome.discoveredFallbacks.append(loaded)
         return loaded
       }
-      outcome.failedKeys.append(normKey)
+      outcome.failedRequests.append(req)
       return nil
     case .asyncNonBlocking:
       if let cached = context.catalog.cachedFallbackFace(
@@ -101,7 +101,7 @@ extension TextSystem {
       if context.catalog.isKnownMissingFallback(
         forScalar: scalar, script: script, locale: context.locale, weight: weight
       ) {
-        outcome.failedKeys.append(normKey)
+        outcome.failedRequests.append(req)
       } else {
         outcome.queuedRequests.append(req)
       }
@@ -113,11 +113,19 @@ extension TextSystem {
     _ outcome: MissingScalarOutcome,
     baseKey: ShapeCacheKey
   ) -> ShapeCacheKey {
-    for failed in outcome.failedKeys {
-      recordFailedRequestKey(failed)
+    for failed in outcome.failedRequests {
+      _ = FontLoadMachine.step(
+        state: &fontLoadState,
+        sequence: &fontLoadSequence,
+        event: .recordFailed(failed)
+      )
     }
     for req in outcome.queuedRequests {
-      enqueueSystemFontRequest(req, normalizedKey: NormalizedSystemFontKey(req))
+      _ = FontLoadMachine.step(
+        state: &fontLoadState,
+        sequence: &fontLoadSequence,
+        event: .enqueue(req)
+      )
     }
     var effectiveKey = baseKey
     if !outcome.discoveredFallbacks.isEmpty {
@@ -134,68 +142,57 @@ extension TextSystem {
     return effectiveKey
   }
 
-  /// Drains deduplicated pending `SystemFontLoadRequest`s queued under `.asyncNonBlocking` and
-  /// marks them in flight so subsequent commits do not re-enqueue duplicates before completion.
-  public mutating func drainPendingSystemFontRequests() -> [SystemFontLoadRequest] {
-    guard !pendingSystemFontRequests.isEmpty else { return [] }
-    let drained = pendingSystemFontRequests
-    pendingSystemFontRequests.removeAll(keepingCapacity: true)
-    pendingRequestKeys.removeAll(keepingCapacity: true)
-    pendingScriptKeys.removeAll(keepingCapacity: true)
-    for request in drained {
-      inFlightRequestKeys.insert(NormalizedSystemFontKey(request))
-      if case .scriptFallback(_, let script, let locale, let weight) = request {
-        inFlightScriptKeys.insert(
-          InFlightScriptKey(
-            script: script, locale: SystemFontCatalog.normalizeLocale(locale), weight: weight
-          )
-        )
+  /// Drains deduplicated pending system font requests stamped with their monotonic `Attempt`
+  /// fencing tokens so stale completions after policy/catalog/locale resets are ignored.
+  package mutating func drainPendingSystemFontLoads() -> [FontLoadTicket] {
+    let effects = FontLoadMachine.step(
+      state: &fontLoadState,
+      sequence: &fontLoadSequence,
+      event: .drainPending
+    )
+    var tickets: [FontLoadTicket] = []
+    effects.forEachEffect { effect in
+      if case .dispatch(let drained) = effect {
+        tickets = drained
       }
     }
-    return drained
+    return tickets
   }
 
-  /// Completes a drained `SystemFontLoadRequest`, registering `face` (when non-nil), bumping
-  /// `registryGeneration` and invalidating text caches only when state changed, or recording a
-  /// negative miss when `nil`.
-  ///
-  /// Returns `true` if a new font face or family alias was installed and callers should re-commit.
+  /// Registers `face` only if the drained ticket still identifies the active load in this epoch.
+  /// Returns `true` when callers must re-commit, either to use a newly installed face or to
+  /// resolve a sibling scalar that was waiting for a failed script fallback.
   @discardableResult
-  public mutating func completeSystemFontRequest(
-    _ request: SystemFontLoadRequest,
+  package mutating func completeSystemFontLoad(
+    _ ticket: FontLoadTicket,
     face: SFNTFontFace?
   ) -> Bool {
-    let normKey = NormalizedSystemFontKey(request)
-    inFlightRequestKeys.remove(normKey)
-    pendingRequestKeys.remove(normKey)
-    var scriptKey: InFlightScriptKey?
-    if case .scriptFallback(_, let script, let locale, let weight) = request {
-      let key = InFlightScriptKey(
-        script: script, locale: SystemFontCatalog.normalizeLocale(locale), weight: weight
-      )
-      inFlightScriptKeys.remove(key)
-      pendingScriptKeys.remove(key)
-      scriptKey = key
-    }
-
-    guard let face else {
-      recordFailedRequestKey(normKey)
-      if let scriptKey, suppressedScriptKeys.remove(scriptKey) != nil {
+    let effects = FontLoadMachine.step(
+      state: &fontLoadState,
+      sequence: &fontLoadSequence,
+      event: .complete(request: ticket.request, attempt: ticket.attempt, succeeded: face != nil)
+    )
+    var changed = false
+    effects.forEachEffect { effect in
+      switch effect {
+      case .install(let req, _):
+        guard let face else { return }
+        switch req {
+        case .family(let name, _, _):
+          changed = registerResolvedFamilyFace(
+            face, forNormalizedFamily: Self.normalizedFamily(name)
+          )
+        case .scriptFallback:
+          changed = registerResolvedFallbackFace(face)
+        }
+      case .invalidateCachesAfterSuppressedMiss:
         invalidateTextCaches()
+        changed = true
+      case .ignoreStaleCompletion, .dispatch:
+        break
       }
-      return false
     }
-
-    if let scriptKey {
-      suppressedScriptKeys.remove(scriptKey)
-    }
-    switch request {
-    case .family(let name, _, _):
-      recordResolvedFamilyKey(normKey)
-      return registerResolvedFamilyFace(face, forNormalizedFamily: Self.normalizedFamily(name))
-    case .scriptFallback:
-      return registerResolvedFallbackFace(face)
-    }
+    return changed
   }
 
   internal mutating func resolveSystemFamilyIfNeeded(for style: TextStyle) {
@@ -211,9 +208,7 @@ extension TextSystem {
       name: trimmed, weight: style.weight, style: style.style
     )
     let normKey = NormalizedSystemFontKey(request)
-    guard !failedRequestKeys.contains(normKey),
-      !resolvedFamilyRequestKeys.contains(normKey)
-    else {
+    guard !fontLoadState.hasFailedOrResolvedFamily(normKey) else {
       return
     }
 
@@ -224,49 +219,45 @@ extension TextSystem {
       if let face = systemFontCatalog.resolveAndLoad(
         family: trimmed, weight: style.weight, style: style.style
       ) {
-        recordResolvedFamilyKey(normKey)
+        _ = FontLoadMachine.step(
+          state: &fontLoadState,
+          sequence: &fontLoadSequence,
+          event: .recordResolvedFamily(request)
+        )
         _ = registerResolvedFamilyFace(face, forNormalizedFamily: target)
       } else {
-        recordFailedRequestKey(normKey)
+        _ = FontLoadMachine.step(
+          state: &fontLoadState,
+          sequence: &fontLoadSequence,
+          event: .recordFailed(request)
+        )
       }
     case .asyncNonBlocking:
       if let cached = systemFontCatalog.cachedFace(
         family: trimmed, weight: style.weight, style: style.style
       ) {
-        recordResolvedFamilyKey(normKey)
+        _ = FontLoadMachine.step(
+          state: &fontLoadState,
+          sequence: &fontLoadSequence,
+          event: .recordResolvedFamily(request)
+        )
         _ = registerResolvedFamilyFace(cached, forNormalizedFamily: target)
       } else if systemFontCatalog.isKnownMissing(
         family: trimmed, weight: style.weight, style: style.style
       ) {
-        recordFailedRequestKey(normKey)
+        _ = FontLoadMachine.step(
+          state: &fontLoadState,
+          sequence: &fontLoadSequence,
+          event: .recordFailed(request)
+        )
       } else {
-        enqueueSystemFontRequest(request, normalizedKey: normKey)
+        _ = FontLoadMachine.step(
+          state: &fontLoadState,
+          sequence: &fontLoadSequence,
+          event: .enqueue(request)
+        )
       }
     }
-  }
-
-  internal mutating func enqueueSystemFontRequest(
-    _ request: SystemFontLoadRequest,
-    normalizedKey: NormalizedSystemFontKey
-  ) {
-    guard !failedRequestKeys.contains(normalizedKey),
-      !inFlightRequestKeys.contains(normalizedKey),
-      !pendingRequestKeys.contains(normalizedKey)
-    else {
-      return
-    }
-    if case .scriptFallback(_, let script, let locale, let weight) = request {
-      let scriptKey = InFlightScriptKey(
-        script: script, locale: SystemFontCatalog.normalizeLocale(locale), weight: weight
-      )
-      if inFlightScriptKeys.contains(scriptKey) || pendingScriptKeys.contains(scriptKey) {
-        suppressedScriptKeys.insert(scriptKey)
-        return
-      }
-      pendingScriptKeys.insert(scriptKey)
-    }
-    pendingRequestKeys.insert(normalizedKey)
-    pendingSystemFontRequests.append(request)
   }
 
   @discardableResult
@@ -323,37 +314,11 @@ extension TextSystem {
   }
 
   internal mutating func resetSystemFontRequestTracking() {
-    pendingSystemFontRequests.removeAll(keepingCapacity: true)
-    pendingRequestKeys.removeAll(keepingCapacity: true)
-    pendingScriptKeys.removeAll(keepingCapacity: true)
-    suppressedScriptKeys.removeAll(keepingCapacity: true)
-    inFlightRequestKeys.removeAll(keepingCapacity: true)
-    inFlightScriptKeys.removeAll(keepingCapacity: true)
-    resolvedFamilyRequestKeys.removeAll(keepingCapacity: true)
-    failedRequestKeys.removeAll(keepingCapacity: true)
-  }
-
-  private mutating func recordFailedRequestKey(_ key: NormalizedSystemFontKey) {
-    if failedRequestKeys.count >= Self.maxTrackedRequestKeys && !failedRequestKeys.contains(key) {
-      Self.pruneSetQuarter(&failedRequestKeys)
-    }
-    failedRequestKeys.insert(key)
-  }
-
-  private mutating func recordResolvedFamilyKey(_ key: NormalizedSystemFontKey) {
-    if resolvedFamilyRequestKeys.count >= Self.maxTrackedRequestKeys
-      && !resolvedFamilyRequestKeys.contains(key)
-    {
-      Self.pruneSetQuarter(&resolvedFamilyRequestKeys)
-    }
-    resolvedFamilyRequestKeys.insert(key)
-  }
-
-  private static func pruneSetQuarter<T: Hashable>(_ set: inout Set<T>) {
-    let dropCount = max(1, set.count / 4)
-    for key in set.prefix(dropCount) {
-      set.remove(key)
-    }
+    _ = FontLoadMachine.step(
+      state: &fontLoadState,
+      sequence: &fontLoadSequence,
+      event: .resetEpoch
+    )
   }
 }
 

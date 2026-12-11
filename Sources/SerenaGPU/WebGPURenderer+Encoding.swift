@@ -108,7 +108,7 @@ extension WebGPURenderer {
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) {
     let modeSlice = try uniformArena.write(SIMD4<Float>(encodeSRGB ? 1.0 : 0.0, 0, 0, 0))
-    let bg = try makePresentBlitBindGroup(sourceView: source, modeSlice: modeSlice)
+    let bg = try pipelines.makePresentBlitBindGroup(sourceView: source, modeSlice: modeSlice)
     ephemeralBindGroups.append(bg)
     let pipe = try pipelines.presentBlit(format: destinationFormat)
     guard

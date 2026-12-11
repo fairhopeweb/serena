@@ -142,10 +142,49 @@ struct SerenaGPUHardwareEdgeTests {
     let d2 = try gpu.submitAndVerifyParity(
       against: &ref, globals: globals, instances: scene2.span, channelTolerance: 3)
     #expect(d2.maxChannelDelta <= 3)
-    if case .cached = gpu.lastFramePlan.layerPlan.scopes[2].disposition {
-      // Confirmed GPU cache hit reused retained RGBA16Float texture!
-    } else {
-      Issue.record("Expected cached layer to hit `.cached` disposition on frame 2")
+    #expect(gpu.lastFramePlan.layerPlan.scopes[2].isCached)
+
+    let resized = GlobalsUniform(viewport: SIMD2(201, 140))
+    ref.framebuffer = RGBA8Framebuffer(width: 201, height: 140)
+    for invalidate in [false, true] {
+      if invalidate { gpu.invalidateDamage() }
+      let diff = try gpu.submitAndVerifyParity(
+        against: &ref, globals: resized, instances: scene2.span, channelTolerance: 3)
+      #expect(diff.maxChannelDelta <= 3)
+      #expect(gpu.lastFramePlan.layerPlan.scopes[2].disposition.isRender)
+      #expect(gpu.lastFramePlan.layerPlan.scopes[3].disposition.isRender)
+    }
+  }
+
+  @Test(
+    "Translating a cached layer reveals its initially offscreen nested content",
+    .enabled(if: HardwareTestEnv.isHardwareAvailableOrRequired)
+  )
+  func translatedCachedLayerPreservesNestedContent() throws {
+    let gpu = try HardwareTestEnv.makeHardwareBackend(width: 128, height: 64, clearColor: .zero)
+    var ref = SerenaRefBackend(width: 128, height: 64, clearColor: .zero)
+    let globals = GlobalsUniform(viewport: SIMD2(128, 64))
+    let key = LayerCacheKey(nodeID: 97, signature: 1)
+    for x: Float in [96, 0] {
+      let parent = SIMD4<Float>(x, 0, 128, 64)
+      let child = SIMD4<Float>(x + 64, 8, 48, 48)
+      let scene: [GPUInstance] = [
+        .layerBegin(rect: parent, cacheKey: key),
+        .roundedRect(rect: parent, fill: .black),
+        .layerBegin(rect: child, opacity: 0.75),
+        .roundedRect(rect: child, fill: .white),
+        .layerEnd(), .layerEnd(),
+      ]
+      let diff = try gpu.submitAndVerifyParity(
+        against: &ref, globals: globals, instances: scene.span, channelTolerance: 2)
+      #expect(diff.maxChannelDelta <= 2)
+      if x == 96 {
+        #expect(gpu.lastFramePlan.layerPlan.scopes[1].disposition.isRender)
+      } else {
+        #expect(gpu.lastFramePlan.layerPlan.scopes[0].isCached)
+        #expect(gpu.lastSubmitTimings.layerPassCount == 0)
+        #expect(gpu.framebuffer.pixel(x: 84, y: 24).r > 180)
+      }
     }
   }
 

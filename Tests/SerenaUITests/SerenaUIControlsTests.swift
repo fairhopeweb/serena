@@ -230,7 +230,7 @@ struct SerenaUIControlsTests {
       .liveColor(liveFill)
       .liveOpacity(liveAlpha)
       .id("flat-card")
-      .role(.group)
+      .accessibilityRole(.group)
       .accessibilityLabel("Flat Card")
       .disabled(false)
       .focusable(true)

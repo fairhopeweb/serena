@@ -70,8 +70,8 @@ public final class SystemFontCatalog: Sendable {
   }
 
   public static let shared = SystemFontCatalog()
-  public static let maxNegativeMissEntries: Int = 4_096
-  public static let maxScalarMappingEntries: Int = 4_096
+  package static let maxNegativeMissEntries: Int = 4_096
+  package static let maxScalarMappingEntries: Int = 4_096
 
   private static var defaultUseFontconfig: Bool {
     #if canImport(Glibc) || canImport(Musl)
@@ -119,7 +119,7 @@ public final class SystemFontCatalog: Sendable {
 
   /// Returns an already-loaded face matching `(family, weight, style)` in `O(1)` without touching
   /// the filesystem.
-  public func cachedFace(
+  package func cachedFace(
     family: String,
     weight: FontWeight = .regular,
     style: FontStyle = .normal
@@ -135,7 +135,7 @@ public final class SystemFontCatalog: Sendable {
 
   /// Returns an already-loaded fallback face for `(script, locale, weight)` in `O(1)` without
   /// touching the filesystem.
-  public func cachedFallbackFace(
+  package func cachedFallbackFace(
     forScript script: UnicodeScript,
     locale: String? = nil,
     weight: FontWeight = .regular
@@ -150,7 +150,7 @@ public final class SystemFontCatalog: Sendable {
   }
 
   /// Returns an already-loaded fallback face covering `scalar` in `O(1)` without disk I/O.
-  public func cachedFallbackFace(
+  package func cachedFallbackFace(
     forScalar scalar: Unicode.Scalar,
     script: UnicodeScript? = nil,
     locale: String? = nil,
@@ -182,7 +182,7 @@ public final class SystemFontCatalog: Sendable {
   }
 
   /// Returns `true` when `(family, weight, style)` was already resolved as missing.
-  public func isKnownMissing(
+  package func isKnownMissing(
     family: String,
     weight: FontWeight = .regular,
     style: FontStyle = .normal
@@ -195,7 +195,7 @@ public final class SystemFontCatalog: Sendable {
 
   /// Returns `true` when a fallback for `(scalar, script, locale, weight)` was already confirmed
   /// absent.
-  public func isKnownMissingFallback(
+  package func isKnownMissingFallback(
     forScalar scalar: Unicode.Scalar,
     script: UnicodeScript? = nil,
     locale: String? = nil,
@@ -214,7 +214,7 @@ public final class SystemFontCatalog: Sendable {
   // MARK: - Stage 2: On-Demand Resolution & Loading
 
   /// Resolves, loads, and caches the best matching OS font face for `(family, weight, style)`.
-  public func resolveAndLoad(
+  package func resolveAndLoad(
     family: String,
     weight: FontWeight = .regular,
     style: FontStyle = .normal
@@ -240,22 +240,30 @@ public final class SystemFontCatalog: Sendable {
     }
 
     let indexed = ensureDirectoryIndexBuilt()
-    if let winner = Self.selectBestFamilyCandidate(
+    let winner = Self.selectBestFamilyCandidate(
       from: indexed, normalizedFamily: norm, weight: weight, style: style
-    ), let face = loadAndCacheFace(atPath: winner.path, faceIndex: winner.metadata.faceIndex) {
+    )
+    if let winner,
+      let face = loadAndCacheFace(atPath: winner.path, faceIndex: winner.metadata.faceIndex)
+    {
       recordFamilyBinding(
         key: key, source: FaceSourceKey(path: winner.path, faceIndex: winner.metadata.faceIndex)
       )
       return face
     }
 
-    recordFamilyNegativeMiss(key)
+    if recordFamilyNegativeMiss(key), winner != nil {
+      SerenaLogging.logWarning(
+        component: "text",
+        "Failed to load the matched system font face; using fallback fonts"
+      )
+    }
     return nil
   }
 
   /// Resolves, loads, and caches a fallback face verified to map `scalar` (`glyphID(for:) != 0`),
   /// falling through subsequent candidates if an earlier face lacks the scalar.
-  public func resolveAndLoadFallback(
+  package func resolveAndLoadFallback(
     forScalar scalar: Unicode.Scalar,
     script: UnicodeScript? = nil,
     locale: String? = nil,
@@ -314,7 +322,7 @@ public final class SystemFontCatalog: Sendable {
   }
 
   /// Executes a queued `SystemFontLoadRequest` synchronously (intended for `@concurrent` callers).
-  public func resolveAndLoad(_ request: SystemFontLoadRequest) -> SFNTFontFace? {
+  package func resolveAndLoad(_ request: SystemFontLoadRequest) -> SFNTFontFace? {
     switch request {
     case .family(let name, let weight, let style):
       return resolveAndLoad(family: name, weight: weight, style: style)

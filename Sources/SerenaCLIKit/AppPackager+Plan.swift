@@ -7,14 +7,6 @@ extension AppPackager {
     #endif
   }
 
-  internal static var windowsArchLabel: String {
-    #if arch(arm64)
-      return "arm64"
-    #else
-      return "x86_64"
-    #endif
-  }
-
   internal static func resolveArtifactPath(
     format: PackageFormat,
     outputDirectory: String,
@@ -27,7 +19,7 @@ extension AppPackager {
     switch format {
     case .singleBinary:
       #if os(Windows)
-        filename = Self.windowsExecutableFileName(for: productName)
+        filename = WindowsPackager.windowsExecutableFileName(for: productName)
       #else
         filename = productName
       #endif
@@ -44,16 +36,16 @@ extension AppPackager {
     case .deb:
       let debName = PackageArtifacts.sanitizeDebianPackageName(productName)
       let debVer = PackageArtifacts.sanitizeDebianVersion(version)
-      filename = "\(debName)_\(debVer)_\(Self.debianArchLabel).deb"
+      filename = "\(debName)_\(debVer)_\(LinuxPackager.debianArchLabel).deb"
     case .rpm:
       let rpmName = PackageArtifacts.sanitizeRPMName(productName)
       let rpmVer = PackageArtifacts.sanitizeRPMVersion(version)
       let rpmRel = PackageArtifacts.sanitizeRPMVersion(buildNumber)
-      filename = "\(rpmName)-\(rpmVer)-\(rpmRel).\(Self.rpmArchLabel).rpm"
+      filename = "\(rpmName)-\(rpmVer)-\(rpmRel).\(LinuxPackager.rpmArchLabel).rpm"
     case .flatpak:
       filename = "\(productName)-flatpak"
     case .portableWin:
-      filename = "\(displayName)-windows-\(Self.windowsArchLabel)"
+      filename = "\(displayName)-windows-\(WindowsPackager.windowsArchLabel)"
     case .msix:
       filename = "\(productName)-msix"
     case .installerWin:

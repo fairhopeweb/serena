@@ -45,6 +45,10 @@ struct ImportPolicyAuditTests {
     "SerenaMacWebView": ["AppKit", "WebKit"],
   ]
 
+  private static let cStdlibModules: Set<String> = [
+    "Darwin", "Glibc", "Musl", "Android", "WinSDK", "ucrt", "WASILibc",
+  ]
+
   private static let restrictedAppleModules: Set<String> = [
     "AppKit", "Metal", "QuartzCore", "CoreGraphics", "WebKit",
     "Carbon", "Security", "UniformTypeIdentifiers", "UserNotifications",
@@ -56,7 +60,7 @@ struct ImportPolicyAuditTests {
     let files = try Self.collectFiles(under: sourcesDir)
     var violations: [String] = []
     for rel in files {
-      if rel.hasSuffix(".m") || rel.hasSuffix(".mm") || rel.hasSuffix("_mac_stub.c")
+      if rel.hasSuffix(".m") || rel.hasSuffix(".mm") || rel.hasSuffix("_stub.c")
         || rel.contains("serena_mac_")
       {
         violations.append("Forbidden Objective-C / macOS C-stub file: Sources/\(rel)")
@@ -150,9 +154,22 @@ struct ImportPolicyAuditTests {
       let trimmed = stripped.trimmingASCIIWhitespace()
       Self.updateGuardStack(trimmed: trimmed, stack: &guardStack)
 
+      if sourceModule == "SerenaUI" && Self.containsWord("unsafe", in: trimmed) {
+        violations.append(
+          "\(relativePath):\(lineNumber): SerenaUI must stay free of `unsafe` expressions"
+        )
+      }
+
       for statement in Self.splitStatements(trimmed) {
         guard let parsed = Self.parseImport(from: statement) else { continue }
         let rootModule = String(parsed.module.split(separator: ".").first ?? "")
+
+        if sourceModule == "SerenaUI" && Self.cStdlibModules.contains(rootModule) {
+          violations.append(
+            "\(relativePath):\(lineNumber): SerenaUI must not import C stdlib \(rootModule)"
+          )
+          continue
+        }
 
         if Self.globallyBannedModules.contains(rootModule) {
           violations.append(
@@ -196,6 +213,32 @@ struct ImportPolicyAuditTests {
         }
       }
     }
+  }
+
+  private static func containsWord(_ word: String, in text: String) -> Bool {
+    let haystack = Array(text.utf8)
+    let needle = Array(word.utf8)
+    guard needle.count <= haystack.count else { return false }
+    func isIdent(_ b: UInt8) -> Bool {
+      (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+        || (b >= 0x30 && b <= 0x39) || b == 0x5F
+    }
+    var i = 0
+    while i <= haystack.count - needle.count {
+      var matched = true
+      for j in 0..<needle.count where haystack[i + j] != needle[j] {
+        matched = false
+        break
+      }
+      if matched {
+        let leftOK = i == 0 || !isIdent(haystack[i - 1])
+        let rightIdx = i + needle.count
+        let rightOK = rightIdx == haystack.count || !isIdent(haystack[rightIdx])
+        if leftOK && rightOK { return true }
+      }
+      i += 1
+    }
+    return false
   }
 
   private static func hasValidPlatformGuard(for module: String, in stack: [GuardKind]) -> Bool {

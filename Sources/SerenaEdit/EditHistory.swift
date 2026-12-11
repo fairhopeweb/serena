@@ -1,11 +1,11 @@
 /// Immutable snapshot of a `TextEdit` document's editable state for undo/redo history.
-public struct DocumentSnapshot: Sendable, Equatable {
-  public var text: String
-  public var selectionSet: SelectionSet
-  public var marks: [InlineMark]
-  public var blocks: [BlockKind]
+package struct DocumentSnapshot: Sendable, Equatable {
+  package var text: String
+  package var selectionSet: SelectionSet
+  package var marks: [InlineMark]
+  package var blocks: [BlockKind]
 
-  public init(
+  package init(
     text: String,
     selectionSet: SelectionSet,
     marks: [InlineMark],
@@ -19,7 +19,7 @@ public struct DocumentSnapshot: Sendable, Equatable {
 }
 
 /// Classification determining whether consecutive edits may coalesce into one undo step.
-public enum EditCoalescingKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum EditCoalescingKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case none = 0
   case singleCharacterTyping = 1
 }
@@ -29,10 +29,7 @@ public enum EditCoalescingKind: UInt8, BitwiseCopyable, Sendable, Equatable, Has
 /// Rapid single-grapheme non-whitespace typing at consecutive caret positions within
 /// `coalescingWindow` merges into a single undo entry. Whitespace, newlines, multi-character
 /// pastes, deletions, mark toggles, and selection jumps break coalescing groups cleanly.
-public struct EditHistory: Sendable, Equatable {
-  public static let defaultMaxEntries = 200
-  public static let defaultCoalescingWindow: Duration = .milliseconds(750)
-
+package struct EditHistory: Sendable, Equatable {
   private struct Entry: Sendable, Equatable {
     var before: DocumentSnapshot
     var after: DocumentSnapshot
@@ -41,57 +38,57 @@ public struct EditHistory: Sendable, Equatable {
     var lastCaretOffset: Int?
   }
 
-  public var maxEntries: Int {
+  package var maxEntries: Int {
     didSet {
       maxEntries = max(maxEntries, 0)
       trimToCapacity()
     }
   }
 
-  public var coalescingWindow: Duration
+  package var coalescingWindow: Duration
 
   private var undoStack: [Entry] = []
   private var redoStack: [Entry] = []
   private var coalescingOpen = false
 
-  public init(
-    maxEntries: Int = Self.defaultMaxEntries,
-    coalescingWindow: Duration = Self.defaultCoalescingWindow
+  package init(
+    maxEntries: Int = TextEdit.defaultMaxHistoryEntries,
+    coalescingWindow: Duration = TextEdit.defaultCoalescingWindow
   ) {
     self.maxEntries = max(maxEntries, 0)
     self.coalescingWindow = coalescingWindow
   }
 
-  public var canUndo: Bool {
+  package var canUndo: Bool {
     !undoStack.isEmpty
   }
 
-  public var canRedo: Bool {
+  package var canRedo: Bool {
     !redoStack.isEmpty
   }
 
-  public var undoCount: Int {
+  package var undoCount: Int {
     undoStack.count
   }
 
-  public var redoCount: Int {
+  package var redoCount: Int {
     redoStack.count
   }
 
   /// Explicitly closes the active coalescing group (called on navigation, selection jumps, etc.).
-  public mutating func breakGroup() {
+  package mutating func breakGroup() {
     coalescingOpen = false
   }
 
   /// Clears all undo and redo entries.
-  public mutating func clear() {
+  package mutating func clear() {
     undoStack.removeAll()
     redoStack.removeAll()
     coalescingOpen = false
   }
 
   /// Records a document change, coalescing rapid single-character typing when eligible.
-  public mutating func record(
+  package mutating func record(
     before: DocumentSnapshot,
     after: DocumentSnapshot,
     kind: EditCoalescingKind,
@@ -131,7 +128,7 @@ public struct EditHistory: Sendable, Equatable {
   }
 
   /// Pops the most recent undo entry and returns the snapshot to restore.
-  public mutating func undo() -> DocumentSnapshot? {
+  package mutating func undo() -> DocumentSnapshot? {
     guard let entry = undoStack.popLast() else { return nil }
     redoStack.append(entry)
     coalescingOpen = false
@@ -139,7 +136,7 @@ public struct EditHistory: Sendable, Equatable {
   }
 
   /// Pops the most recent redo entry and returns the snapshot to restore.
-  public mutating func redo() -> DocumentSnapshot? {
+  package mutating func redo() -> DocumentSnapshot? {
     guard let entry = redoStack.popLast() else { return nil }
     undoStack.append(entry)
     trimToCapacity()

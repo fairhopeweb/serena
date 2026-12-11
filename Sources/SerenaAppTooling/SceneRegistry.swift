@@ -6,7 +6,7 @@ private import Synchronization
 public struct SceneDescriptor: Sendable, Equatable {
   public let name: String
   public let description: String
-  public let provenance: SourceProvenance
+  package let provenance: SourceProvenance
 
   public init(
     name: String,
@@ -58,7 +58,7 @@ public final class SceneRegistry: Sendable {
   }
 
   /// Encodes all registered scene descriptors as a deterministic RFC 8259 JSON array.
-  public func listJSON() -> String {
+  package func listJSON() -> String {
     let encoded: [JSONValue] = all().map { descriptor in
       .object([
         "name": .string(descriptor.name),

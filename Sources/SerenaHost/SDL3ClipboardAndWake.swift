@@ -2,7 +2,7 @@ import Synchronization
 
 /// Thread-safe handle pushing a registered SDL3 wake user event to unblock
 /// `SDL3WindowHost.waitEvents(timeoutMilliseconds:)`. Safe no-op after `close()`.
-public struct SDL3WakeHandle: WindowWakeHandle, Sendable {
+package struct SDL3WakeHandle: WindowWakeHandle, Sendable {
   internal final class SharedState: Sendable {
     struct Storage: Sendable {
       var driver: SDL3Driver?
@@ -35,7 +35,7 @@ public struct SDL3WakeHandle: WindowWakeHandle, Sendable {
     self.shared = shared
   }
 
-  public func wake() {
+  package func wake() {
     shared.wake()
   }
 }

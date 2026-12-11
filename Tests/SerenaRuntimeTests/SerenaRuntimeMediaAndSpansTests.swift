@@ -146,7 +146,7 @@ struct SerenaRuntimeMediaAndSpansTests {
       let root = NodeDescriptor(
         id: 1,
         style: CompactStyle(width: .points(64), height: .points(64)),
-        visual: NodeVisual(image: image)
+        visual: NodeVisual(content: .init(image: image))
       )
       await session.commit(root: root, viewport: SIMD2(64, 64), at: Double(step) * 0.016)
       _ = try await pipeline.renderFrame(at: Double(step) * 0.016)
@@ -161,7 +161,7 @@ struct SerenaRuntimeMediaAndSpansTests {
       let steadyRoot = NodeDescriptor(
         id: 1,
         style: CompactStyle(width: .points(64), height: .points(64)),
-        visual: NodeVisual(image: steadyImage)
+        visual: NodeVisual(content: .init(image: steadyImage))
       )
       let steadyCommit = await session.buildCommit(
         root: steadyRoot,
@@ -316,7 +316,7 @@ struct SerenaRuntimeMediaAndSpansTests {
 extension SerenaRuntimeMediaAndSpansTests {
   @Test("Analytic GPU clipFade ramps smoothly across top & bottom 20px edges on GPU and SerenaRef")
   func analyticClipFadeTopAndBottomMonotonicity() async throws {
-    let sanitized = NodeVisual(clipFade: SIMD4(-5, .nan, .infinity, 12))
+    let sanitized = NodeVisual(layer: .init(clipFade: SIMD4(-5, .nan, .infinity, 12)))
     #expect(sanitized.clipFade == SIMD4(0, 0, 0, 12))
 
     let root = NodeDescriptor(
@@ -325,7 +325,7 @@ extension SerenaRuntimeMediaAndSpansTests {
       visual: NodeVisual(
         background: .clear,
         clipToBounds: true,
-        clipFade: SIMD4(20, 0, 20, 0)
+        layer: .init(clipFade: SIMD4(20, 0, 20, 0))
       ),
       children: [
         NodeDescriptor(
@@ -375,7 +375,7 @@ extension SerenaRuntimeMediaAndSpansTests {
         background: .clear,
         cornerRadii: SIMD4(repeating: -14),
         clipToBounds: true,
-        clipFade: SIMD4(12, 0, 12, 0)
+        layer: .init(clipFade: SIMD4(12, 0, 12, 0))
       ),
       children: [
         NodeDescriptor(

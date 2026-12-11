@@ -3,7 +3,7 @@ private import SerenaCore
 extension PackageArtifacts {
   /// Renders a Windows PE resource script (`.rc`) defining `IDI_APP_ICON`, `VS_VERSION_INFO`,
   /// and `1 RT_MANIFEST` with strict RC string escaping.
-  public static func renderWindowsResourceScript(
+  package static func renderWindowsResourceScript(
     productName: String,
     displayName: String,
     executableFileName: String,
@@ -66,7 +66,7 @@ extension PackageArtifacts {
 
   /// Renders a valid Windows MSIX `AppxManifest.xml` declaring `Identity`, `Properties`,
   /// `Applications`, `uap:VisualElements`, and `rescap:Capability Name="runFullTrust"`.
-  public static func renderMSIXManifest(
+  package static func renderMSIXManifest(
     bundleIdentifier: String,
     displayName: String,
     executableFileName: String,
@@ -143,7 +143,7 @@ extension PackageArtifacts {
   /// Renders a Windows Inno Setup (`.iss`) installer script separating unquoted `[Setup]`
   /// directive values from double-quoted `[Files]`/`[Icons]`/`[Run]` parameters and installing
   /// any staged SwiftPM resource bundles.
-  public static func renderInnoSetupScript(
+  package static func renderInnoSetupScript(
     productName: String,
     displayName: String,
     executableFileName: String,
@@ -218,7 +218,7 @@ extension PackageArtifacts {
 
   /// Renders a Windows NSIS (`.nsi`) installer script including runtime `*.dll` and recursive
   /// resource bundle install/uninstall entries with strict NSIS variable/quote escaping.
-  public static func renderNSISScript(
+  package static func renderNSISScript(
     productName: String,
     displayName: String,
     executableFileName: String,

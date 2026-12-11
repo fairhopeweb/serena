@@ -1,6 +1,116 @@
 internal import SerenaCore
 internal import SerenaLayout
 
+@usableFromInline
+internal enum CoreScalarLane: Int, CaseIterable, BitwiseCopyable, Sendable {
+  case opacity = 0
+  case scale = 1
+  case rotation = 2
+  case cornerRadius = 3
+  case blur = 4
+
+  @inline(__always)
+  var property: MotionProperty {
+    switch self {
+    case .opacity: .opacity
+    case .scale: .scale
+    case .rotation: .rotation
+    case .cornerRadius: .cornerRadius
+    case .blur: .blur
+    }
+  }
+
+  @inline(__always)
+  var usesFadeSpec: Bool {
+    self == .opacity
+  }
+
+  @inline(__always)
+  func value(from target: SceneTargetNode) -> Double {
+    switch self {
+    case .opacity: target.opacity
+    case .scale: target.scale.x
+    case .rotation: target.rotation
+    case .cornerRadius: abs(target.cornerRadii.x)
+    case .blur: target.blur
+    }
+  }
+}
+
+@usableFromInline
+internal enum ExtendedScalarLane: Int, CaseIterable, BitwiseCopyable, Sendable {
+  case scaleY = 0
+  case offsetX = 1
+  case offsetY = 2
+  case cornerRadiusTR = 3
+  case cornerRadiusBR = 4
+  case cornerRadiusBL = 5
+  case borderWidth = 6
+  case shadowSigma = 7
+  case shadowOffsetX = 8
+  case shadowOffsetY = 9
+  case backdropBlur = 10
+
+  @inline(__always)
+  var property: MotionProperty {
+    switch self {
+    case .scaleY: .scaleY
+    case .offsetX: .offsetX
+    case .offsetY: .offsetY
+    case .cornerRadiusTR: .cornerRadiusTR
+    case .cornerRadiusBR: .cornerRadiusBR
+    case .cornerRadiusBL: .cornerRadiusBL
+    case .borderWidth: .borderWidth
+    case .shadowSigma: .shadowSigma
+    case .shadowOffsetX: .shadowOffsetX
+    case .shadowOffsetY: .shadowOffsetY
+    case .backdropBlur: .backdropBlur
+    }
+  }
+
+  @inline(__always)
+  func value(from target: SceneTargetNode) -> Double {
+    switch self {
+    case .scaleY: target.scale.y
+    case .offsetX: target.offset.x
+    case .offsetY: target.offset.y
+    case .cornerRadiusTR: abs(target.cornerRadii.y)
+    case .cornerRadiusBR: abs(target.cornerRadii.z)
+    case .cornerRadiusBL: abs(target.cornerRadii.w)
+    case .borderWidth: target.borderWidth
+    case .shadowSigma: target.shadowSigma
+    case .shadowOffsetX: target.shadowOffset.x
+    case .shadowOffsetY: target.shadowOffset.y
+    case .backdropBlur: target.backdropBlur
+    }
+  }
+}
+
+@usableFromInline
+internal enum ExtendedColorLane: Int, CaseIterable, BitwiseCopyable, Sendable {
+  case border = 0
+  case shadow = 1
+  case foreground = 2
+
+  @inline(__always)
+  var properties: (MotionProperty, MotionProperty, MotionProperty, MotionProperty) {
+    switch self {
+    case .border: (.borderR, .borderG, .borderB, .borderA)
+    case .shadow: (.shadowR, .shadowG, .shadowB, .shadowA)
+    case .foreground: (.foregroundR, .foregroundG, .foregroundB, .foregroundA)
+    }
+  }
+
+  @inline(__always)
+  func value(from target: SceneTargetNode) -> Color {
+    switch self {
+    case .border: target.borderColor
+    case .shadow: target.shadowColor
+    case .foreground: target.foregroundColor
+    }
+  }
+}
+
 extension MotionScene {
   internal mutating func updateExtendedTracks(
     slot: Int,
@@ -11,174 +121,56 @@ extension MotionScene {
     at time: Double
   ) {
     let hasExt = records[slot].hasExtendedTracks != 0
-    let flags = ExtendedDiffFlags(previous: previous, target: target)
-    guard flags.any else { return }
     if spatialSpec.isInstantWithoutDelay && fadeSpec.isInstantWithoutDelay && !hasExt {
       return
     }
     let id = target.id
     var ext = hasExt ? (extendedTracks[id] ?? .unallocated) : .unallocated
-    let mutated = applyExtendedDiffs(
-      id: id, ext: &ext, flags: flags, previous: previous, target: target,
-      spatialSpec: spatialSpec, fadeSpec: fadeSpec, at: time
-    )
+    var mutated = false
+
+    for lane in ExtendedScalarLane.allCases {
+      let prevValue = lane.value(from: previous)
+      let nextValue = lane.value(from: target)
+      guard nextValue != prevValue else { continue }
+      var trackIdx = ext[lane]
+      if animateScalarSlot(
+        id: id, slot: &trackIdx, property: lane.property,
+        from: prevValue, to: nextValue, spec: spatialSpec, at: time
+      ) {
+        ext[lane] = trackIdx
+        mutated = true
+      }
+    }
+
+    for lane in ExtendedColorLane.allCases {
+      let prevColor = lane.value(from: previous)
+      let nextColor = lane.value(from: target)
+      guard nextColor != prevColor else { continue }
+      var colorSlots = ext[lane]
+      if animateColorSlot(
+        id: id, slots: &colorSlots, props: lane.properties,
+        from: prevColor, to: nextColor, spec: fadeSpec, at: time
+      ) {
+        ext[lane] = colorSlots
+        mutated = true
+      }
+    }
+
+    if target.contentTransitionGeneration != previous.contentTransitionGeneration {
+      if animateContentTransitionSlot(
+        id: id, slot: &ext.contentTransition, spec: fadeSpec, at: time
+      ) {
+        mutated = true
+      }
+    }
+
     if mutated {
       extendedTracks[id] = ext
       records[slot].hasExtendedTracks = 1
     }
   }
 
-  private struct ExtendedDiffFlags {
-    let scaleY: Bool
-    let offset: Bool
-    let radii: Bool
-    let border: Bool
-    let shadow: Bool
-    let backdrop: Bool
-    let content: Bool
-    let foreground: Bool
-
-    init(previous: SceneTargetNode, target: SceneTargetNode) {
-      self.scaleY = target.scale.y != previous.scale.y
-      self.offset = target.offset != previous.offset
-      self.radii =
-        abs(target.cornerRadii.y) != abs(previous.cornerRadii.y)
-        || abs(target.cornerRadii.z) != abs(previous.cornerRadii.z)
-        || abs(target.cornerRadii.w) != abs(previous.cornerRadii.w)
-      self.border =
-        target.borderColor != previous.borderColor || target.borderWidth != previous.borderWidth
-      self.shadow =
-        target.shadowColor != previous.shadowColor
-        || target.shadowSigma != previous.shadowSigma
-        || target.shadowOffset != previous.shadowOffset
-      self.backdrop = target.backdropBlur != previous.backdropBlur
-      self.content = target.contentTransitionGeneration != previous.contentTransitionGeneration
-      self.foreground = target.foregroundColor != previous.foregroundColor
-    }
-
-    var any: Bool {
-      scaleY || offset || radii || border || shadow || backdrop || content || foreground
-    }
-  }
-
-  private mutating func applyExtendedDiffs(
-    id: MotionNodeID,
-    ext: inout ExtendedTrackSlots,
-    flags: ExtendedDiffFlags,
-    previous: SceneTargetNode,
-    target: SceneTargetNode,
-    spatialSpec: MotionAnimationSpec,
-    fadeSpec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    var mutated = false
-    if flags.scaleY {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.scaleY, property: .scaleY,
-          from: previous.scale.y, to: target.scale.y, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if flags.offset {
-      mutated =
-        animateExtOffset(
-          id: id, ext: &ext, prev: previous.offset, next: target.offset,
-          spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if flags.radii {
-      mutated =
-        animateExtRadii(
-          id: id, ext: &ext, prev: previous.cornerRadii, next: target.cornerRadii,
-          spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if flags.border {
-      mutated =
-        animateExtBorder(
-          id: id, ext: &ext, prev: previous, next: target,
-          spatialSpec: spatialSpec, fadeSpec: fadeSpec, at: time
-        ) || mutated
-    }
-    if flags.shadow {
-      mutated =
-        animateExtShadow(
-          id: id, ext: &ext, prev: previous, next: target,
-          spatialSpec: spatialSpec, fadeSpec: fadeSpec, at: time
-        ) || mutated
-    }
-    if flags.backdrop {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.backdropBlur, property: .backdropBlur,
-          from: previous.backdropBlur, to: target.backdropBlur, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if flags.content {
-      mutated =
-        animateExtContentTransition(
-          id: id, slot: &ext.contentTransition, spec: fadeSpec, at: time
-        ) || mutated
-    }
-    if flags.foreground {
-      mutated =
-        animateExtColor(
-          id: id,
-          r: &ext.foregroundR, g: &ext.foregroundG, b: &ext.foregroundB, a: &ext.foregroundA,
-          props: (.foregroundR, .foregroundG, .foregroundB, .foregroundA),
-          from: previous.foregroundColor, to: target.foregroundColor, spec: fadeSpec, at: time
-        ) || mutated
-    }
-    return mutated
-  }
-
-  private mutating func animateExtOffset(
-    id: MotionNodeID,
-    ext: inout ExtendedTrackSlots,
-    prev: SIMD2<Double>,
-    next: SIMD2<Double>,
-    spec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    var mutated = false
-    if next.x != prev.x {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.offsetX, property: .offsetX,
-          from: prev.x, to: next.x, spec: spec, at: time
-        ) || mutated
-    }
-    if next.y != prev.y {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.offsetY, property: .offsetY,
-          from: prev.y, to: next.y, spec: spec, at: time
-        ) || mutated
-    }
-    return mutated
-  }
-
-  private mutating func animateExtContentTransition(
-    id: MotionNodeID,
-    slot: inout Int32,
-    spec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    if !spec.isInstantWithoutDelay {
-      slot = store.setReturningTrackIndex(
-        node: id, property: .contentTransition, value: 0.0, at: time
-      )
-      _ = store.animate(node: id, property: .contentTransition, to: 1.0, spec: spec, at: time)
-      return true
-    }
-    if slot >= 0 {
-      store.set(node: id, property: .contentTransition, value: 1.0, at: time)
-      return true
-    }
-    return false
-  }
-
-  private mutating func animateExtScalar(
+  internal mutating func animateScalarSlot(
     id: MotionNodeID,
     slot: inout Int32,
     property: MotionProperty,
@@ -197,130 +189,24 @@ extension MotionScene {
     return true
   }
 
-  private mutating func animateExtRadii(
+  internal mutating func animateColorSlot(
     id: MotionNodeID,
-    ext: inout ExtendedTrackSlots,
-    prev: SIMD4<Double>,
-    next: SIMD4<Double>,
-    spec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    var mutated = false
-    if abs(next.y) != abs(prev.y) {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.cornerRadiusTR, property: .cornerRadiusTR,
-          from: abs(prev.y), to: abs(next.y), spec: spec, at: time
-        ) || mutated
-    }
-    if abs(next.z) != abs(prev.z) {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.cornerRadiusBR, property: .cornerRadiusBR,
-          from: abs(prev.z), to: abs(next.z), spec: spec, at: time
-        ) || mutated
-    }
-    if abs(next.w) != abs(prev.w) {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.cornerRadiusBL, property: .cornerRadiusBL,
-          from: abs(prev.w), to: abs(next.w), spec: spec, at: time
-        ) || mutated
-    }
-    return mutated
-  }
-
-  private mutating func animateExtBorder(
-    id: MotionNodeID,
-    ext: inout ExtendedTrackSlots,
-    prev: SceneTargetNode,
-    next: SceneTargetNode,
-    spatialSpec: MotionAnimationSpec,
-    fadeSpec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    var mutated = false
-    if next.borderColor != prev.borderColor {
-      mutated =
-        animateExtColor(
-          id: id,
-          r: &ext.borderR, g: &ext.borderG, b: &ext.borderB, a: &ext.borderA,
-          props: (.borderR, .borderG, .borderB, .borderA),
-          from: prev.borderColor, to: next.borderColor, spec: fadeSpec, at: time
-        ) || mutated
-    }
-    if next.borderWidth != prev.borderWidth {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.borderWidth, property: .borderWidth,
-          from: prev.borderWidth, to: next.borderWidth, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    return mutated
-  }
-
-  private mutating func animateExtShadow(
-    id: MotionNodeID,
-    ext: inout ExtendedTrackSlots,
-    prev: SceneTargetNode,
-    next: SceneTargetNode,
-    spatialSpec: MotionAnimationSpec,
-    fadeSpec: MotionAnimationSpec,
-    at time: Double
-  ) -> Bool {
-    var mutated = false
-    if next.shadowColor != prev.shadowColor {
-      mutated =
-        animateExtColor(
-          id: id,
-          r: &ext.shadowR, g: &ext.shadowG, b: &ext.shadowB, a: &ext.shadowA,
-          props: (.shadowR, .shadowG, .shadowB, .shadowA),
-          from: prev.shadowColor, to: next.shadowColor, spec: fadeSpec, at: time
-        ) || mutated
-    }
-    if next.shadowSigma != prev.shadowSigma {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.shadowSigma, property: .shadowSigma,
-          from: prev.shadowSigma, to: next.shadowSigma, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if next.shadowOffset.x != prev.shadowOffset.x {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.shadowOffsetX, property: .shadowOffsetX,
-          from: prev.shadowOffset.x, to: next.shadowOffset.x, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    if next.shadowOffset.y != prev.shadowOffset.y {
-      mutated =
-        animateExtScalar(
-          id: id, slot: &ext.shadowOffsetY, property: .shadowOffsetY,
-          from: prev.shadowOffset.y, to: next.shadowOffset.y, spec: spatialSpec, at: time
-        ) || mutated
-    }
-    return mutated
-  }
-
-  private mutating func animateExtColor(
-    id: MotionNodeID,
-    r: inout Int32,
-    g: inout Int32,
-    b: inout Int32,
-    a: inout Int32,
+    slots: inout SIMD4<Int32>,
     props: (MotionProperty, MotionProperty, MotionProperty, MotionProperty),
     from prevColor: Color,
     to nextColor: Color,
     spec: MotionAnimationSpec,
     at time: Double
   ) -> Bool {
-    guard !spec.isInstantWithoutDelay || r >= 0 else { return false }
-    if r < 0 {
+    guard !spec.isInstantWithoutDelay || slots.x >= 0 else { return false }
+    if slots.x < 0 {
       let prevLab = OKLab(prevColor)
-      r = store.setReturningTrackIndex(node: id, property: props.0, value: prevLab.l, at: time)
-      g = store.setReturningTrackIndex(node: id, property: props.1, value: prevLab.a, at: time)
-      b = store.setReturningTrackIndex(node: id, property: props.2, value: prevLab.b, at: time)
-      a = store.setReturningTrackIndex(node: id, property: props.3, value: prevLab.alpha, at: time)
+      slots = SIMD4(
+        store.setReturningTrackIndex(node: id, property: props.0, value: prevLab.l, at: time),
+        store.setReturningTrackIndex(node: id, property: props.1, value: prevLab.a, at: time),
+        store.setReturningTrackIndex(node: id, property: props.2, value: prevLab.b, at: time),
+        store.setReturningTrackIndex(node: id, property: props.3, value: prevLab.alpha, at: time)
+      )
     }
     let nextLab = OKLab(nextColor)
     _ = store.animate(node: id, property: props.0, to: nextLab.l, spec: spec, at: time)
@@ -328,5 +214,25 @@ extension MotionScene {
     _ = store.animate(node: id, property: props.2, to: nextLab.b, spec: spec, at: time)
     _ = store.animate(node: id, property: props.3, to: nextLab.alpha, spec: spec, at: time)
     return true
+  }
+
+  private mutating func animateContentTransitionSlot(
+    id: MotionNodeID,
+    slot: inout Int32,
+    spec: MotionAnimationSpec,
+    at time: Double
+  ) -> Bool {
+    if !spec.isInstantWithoutDelay {
+      slot = store.setReturningTrackIndex(
+        node: id, property: .contentTransition, value: 0.0, at: time
+      )
+      _ = store.animate(node: id, property: .contentTransition, to: 1.0, spec: spec, at: time)
+      return true
+    }
+    if slot >= 0 {
+      store.set(node: id, property: .contentTransition, value: 1.0, at: time)
+      return true
+    }
+    return false
   }
 }

@@ -1,12 +1,12 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Pure-Swift `RenderPipelineBackend` fallback used when no concrete GPU or software rasterizer
 /// module has registered a factory in `RenderBackendRegistry`.
 ///
 /// Allows `SerenaRuntime` and `SerenaUI` to build and execute headless layout, motion, hit-testing,
 /// and accessibility workloads without linking `SerenaGPU` or `SerenaRef`.
-public final class NullRenderPipelineBackend: RenderPipelineBackend {
-  public let adapterInfo = WebGPUAdapterInfo(
+package final class NullRenderPipelineBackend: RenderPipelineBackend {
+  package let adapterInfo = WebGPUAdapterInfo(
     backendKind: .softwareReference,
     name: "Serena Null Pipeline Backend",
     libraryPath: nil,
@@ -15,27 +15,27 @@ public final class NullRenderPipelineBackend: RenderPipelineBackend {
     maxTextureDimension2D: 8_192,
     supportsTimestampQueries: false
   )
-  public var activeAdapterInfo: WebGPUAdapterInfo? { nil }
-  public var isUsingHardwareGPU: Bool { false }
-  public private(set) var presentsWithTransaction: Bool = false
-  public private(set) var lastFramePlan: GPUFramePlan = .empty
-  public private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
-  public private(set) var framebuffer: RGBA8Framebuffer
+  package var activeAdapterInfo: WebGPUAdapterInfo? { nil }
+  package var isUsingHardwareGPU: Bool { false }
+  package private(set) var presentsWithTransaction: Bool = false
+  package private(set) var lastFramePlan: GPUFramePlan = .empty
+  package private(set) var lastSubmitTimings: GPUSubmitTimings = .zero
+  package private(set) var framebuffer: RGBA8Framebuffer
 
-  public var clearColor: SIMD4<Float>
-  public var outlineStore: WindfoilOutlineStore?
-  public var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
-  public var effectRegistry: EffectRegistry?
-  public var validateSwapchainFrames: Bool = false
+  package var clearColor: SIMD4<Float>
+  package var outlineStore: WindfoilOutlineStore?
+  package var outlineEvaluator: (@Sendable (GPUInstance, SIMD2<Float>) -> Float)?
+  package var effectRegistry: EffectRegistry?
+  package var validateSwapchainFrames: Bool = false
 
   private var registeredImageCount: Int = 0
   private var registeredGlyphPageCount: Int = 0
   private var submittedFrameIndex: UInt64 = 0
 
-  public var glyphPageCount: Int { registeredGlyphPageCount }
-  public var imageCount: Int { registeredImageCount }
+  package var glyphPageCount: Int { registeredGlyphPageCount }
+  package var imageCount: Int { registeredImageCount }
 
-  public init(
+  package init(
     width: Int = 800,
     height: Int = 600,
     clearColor: SIMD4<Float> = .zero
@@ -50,56 +50,56 @@ public final class NullRenderPipelineBackend: RenderPipelineBackend {
     )
   }
 
-  public func setPackedOutlineTexels(_: [UInt32]) {}
-  public func setPackedOutlineTexels(_: [SIMD4<UInt32>]) {}
+  package func setPackedOutlineTexels(_: [UInt32]) {}
+  package func setPackedOutlineTexels(_: [SIMD4<UInt32>]) {}
 
-  public func setPresentsWithTransaction(_ enabled: Bool) {
+  package func setPresentsWithTransaction(_ enabled: Bool) {
     presentsWithTransaction = enabled
   }
 
-  public func setPresentsWithTransaction(_ enabled: Bool, on _: borrowing GPUSurfaceTarget) {
+  package func setPresentsWithTransaction(_ enabled: Bool, on _: borrowing GPUSurfaceTarget) {
     presentsWithTransaction = enabled
   }
 
   @discardableResult
-  public func registerImage(_: RGBA8Framebuffer) -> Int {
+  package func registerImage(_: RGBA8Framebuffer) -> Int {
     let index = registeredImageCount
     registeredImageCount += 1
     return index
   }
 
-  public func replaceImage(at index: Int, _: RGBA8Framebuffer) {
+  package func replaceImage(at index: Int, _: RGBA8Framebuffer) {
     guard index >= 0 && index < Int.max else { return }
     if index >= registeredImageCount {
       registeredImageCount = index + 1
     }
   }
 
-  public func truncateImages(to count: Int) {
+  package func truncateImages(to count: Int) {
     registeredImageCount = min(max(count, 0), registeredImageCount)
   }
 
   @discardableResult
-  public func registerGlyphPage(_: GlyphPage) -> Int {
+  package func registerGlyphPage(_: GlyphPage) -> Int {
     let index = registeredGlyphPageCount
     registeredGlyphPageCount += 1
     return index
   }
 
-  public func replaceGlyphPage(at index: Int, _: GlyphPage) {
+  package func replaceGlyphPage(at index: Int, _: GlyphPage) {
     guard index >= 0 && index < Int.max else { return }
     if index >= registeredGlyphPageCount {
       registeredGlyphPageCount = index + 1
     }
   }
 
-  public func truncateGlyphPages(to count: Int) {
+  package func truncateGlyphPages(to count: Int) {
     registeredGlyphPageCount = min(max(count, 0), registeredGlyphPageCount)
   }
 
-  public func invalidateDamage() {}
+  package func invalidateDamage() {}
 
-  public func createSurfaceTarget(
+  package func createSurfaceTarget(
     descriptor _: NativeSurfaceDescriptor,
     width _: Int,
     height _: Int,
@@ -109,7 +109,7 @@ public final class NullRenderPipelineBackend: RenderPipelineBackend {
     throw .surfaceError("NullRenderPipelineBackend does not support native surfaces")
   }
 
-  public func submit(
+  package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads _: [GPUEffectPayload]
@@ -127,7 +127,7 @@ public final class NullRenderPipelineBackend: RenderPipelineBackend {
     recordFrame(instanceCount: instances.count)
   }
 
-  public func submitWithoutReadback(
+  package func submitWithoutReadback(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,
     effectPayloads _: [GPUEffectPayload]
@@ -136,7 +136,7 @@ public final class NullRenderPipelineBackend: RenderPipelineBackend {
     recordFrame(instanceCount: instances.count)
   }
 
-  public func present(
+  package func present(
     to _: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
     instances: Span<GPUInstance>,

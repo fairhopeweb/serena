@@ -1,11 +1,11 @@
-public import SerenaCore
-public import SerenaHostSPI
+package import SerenaCore
+package import SerenaHostSPI
 
 /// Pure, `Attempt`-fenced `SerenaCore.StateMachine` governing chord hold-to-talk (exact 1:1
 /// `Pressed`/`Released` pairing with zero OS key auto-repeat duplicates) and modifier
 /// hold / double-tap / double-tap-and-hold gestures.
-public enum GlobalShortcutHoldMachine: StateMachine {
-  public enum State: Sendable, Equatable {
+package enum GlobalShortcutHoldMachine: StateMachine {
+  package enum State: Sendable, Equatable {
     case idle
     case chordHeld(id: String)
     case modifierHeld(id: String, side: ModifierKeySide)
@@ -28,7 +28,7 @@ public enum GlobalShortcutHoldMachine: StateMachine {
     case doubleTapHeld(id: String, side: ModifierKeySide)
   }
 
-  public enum Event: Sendable, Equatable {
+  package enum Event: Sendable, Equatable {
     case chordDown(id: String, timestamp: Double)
     case chordUp(id: String, timestamp: Double)
     case modifierDown(
@@ -44,7 +44,7 @@ public enum GlobalShortcutHoldMachine: StateMachine {
     case reset
   }
 
-  public enum Effect: Sendable, Equatable {
+  package enum Effect: Sendable, Equatable {
     case emitPressed(id: String, timestamp: Double)
     case emitReleased(id: String, timestamp: Double)
     case emitTriggered(id: String, timestamp: Double)
@@ -52,7 +52,7 @@ public enum GlobalShortcutHoldMachine: StateMachine {
     case cancelWindowExpiry(attempt: Attempt)
   }
 
-  public static func step(
+  package static func step(
     state: inout State,
     sequence: inout AttemptSequence,
     event: Event

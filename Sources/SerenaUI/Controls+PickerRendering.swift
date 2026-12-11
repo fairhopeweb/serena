@@ -112,7 +112,7 @@ extension Picker {
           .padding(horizontal: 10, vertical: 4)
           Box()
             .frame(height: 2)
-            .alignSelf(.stretch)
+            .fillCrossAxis()
             .background(on ? (off ? theme.palette.foregroundSubtle : theme.palette.accent) : .clear)
             .cornerRadius(1)
         }

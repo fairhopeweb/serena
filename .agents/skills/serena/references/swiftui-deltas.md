@@ -7,10 +7,10 @@ Serena uses a SwiftUI-aligned declarative DSL, but its threading, modifier repre
 | Concern | SwiftUI | Serena |
 | --- | --- | --- |
 | View models & state | `@MainActor @Observable` | `@AppActor @Observable` (`@UIActor` is an alias for `@AppActor`) |
-| OS window events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `LiveWindowSession`) |
+| OS window events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `DesktopWindowLoop`) |
 | Animations & GPU submit | Coupled to main thread / CoreAnimation | Dedicated OS thread `@RenderActor` (`DedicatedThreadExecutor`) |
 | Thread handoff | Implicit main-thread sync | Linear ownership transfer via `consuming SceneCommit: ~Copyable` |
-| Background decoding/IO | `Task.detached` / GCD | `@concurrent` async functions and `ServiceLifecycle` `ServiceGroup` |
+| Background decoding/IO | `Task.detached` / GCD | `@concurrent` async functions and structured concurrency |
 
 Never import `Dispatch` or annotate Serena views/models with `@MainActor`.
 
@@ -51,16 +51,16 @@ RootView()
 @Environment(\.panelController) private var panelController
 @Environment(\.togglePanel) private var togglePanel
 @Environment(\.globalShortcuts) private var globalShortcuts
-@Environment(\.i18n) private var i18n
+@Environment(\.i18n) private var i18n // Requires the SerenaI18n product and import.
 ```
 
-## 5. 120 Hz Zero-Commit `Live<T>` & `LiveBars`
+## 5. Render-side `Live<T>` & `LiveBars`
 
-Continuous 120 Hz animations (audio meters, scrubbers, live cursor tracking) should not trigger `@AppActor` view diffing or layout commits.
+Continuous animations (audio meters, scrubbers, live cursor tracking) should not trigger `@AppActor` view diffing or layout commits.
 
 - **`Live<Value>`**: Lock-free 128-bit `Atomic<WordPair>` slot (`Float`, `SIMD2<Float>`, `SIMD4<Float>`, `Color`) that rejects `NaN`, clamps infinities, and normalizes `-0.0`.
   - Bind directly to `@RenderActor` via `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`, or pass `liveProgress:` into `Slider`.
-- **`LiveBars` & `LiveWaveformView`**: 16-band lock-free bar levels updated at 120 Hz (e.g., from `SerenaMedia.AudioRecorder` / `MediaPlayer` FFT) and rendered directly in the GPU shader with zero `@AppActor` commits.
+- **`LiveBars` & `LiveWaveformView`**: Publish 16-band levels from your own audio or telemetry source without a new layout pass.
 
 ## 6. Fonts, `FontResolutionPolicy`, & Vector Symbols
 
@@ -68,7 +68,7 @@ Continuous 120 Hz animations (audio meters, scrubbers, live cursor tracking) sho
 - Control OS system font discovery via `@Environment(\.fontResolutionPolicy)`:
   - `.bundledOnly` — Never scans OS font directories (default for `SerenaAppHost` and `HeadlessSession` tests).
   - `.synchronous` — Resolves system fonts/emoji synchronously on first miss (recommended for headless `--snap` scenes).
-  - `.asyncNonBlocking` — `O(1)` cache hit with `@concurrent` background loading and zero UI hitch (default for live `DesktopWindowLoop`).
+  - `.asyncNonBlocking` — `O(1)` cache hit with `@concurrent` background loading and asynchronous font discovery (default for live `DesktopWindowLoop`).
 - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 icons + 565 SF Symbol/Lucide aliases). Supports `.font(...)`, `.imageScale(_:)`, `.symbolRenderingMode(.monochrome|.hierarchical|.palette|.multicolor)`, `.symbolVariant(_:)`, and custom `.symbolPack(_:)`.
 
 ## 7. `AsyncImageLoader` & Bundled Assets (`ResourceBundleRef`)
@@ -123,8 +123,8 @@ Inside `PaletteView`, read `@Environment(\.globalShortcuts)` (`GlobalShortcutCen
 
 | Capability | `@main struct MyApp: App` (`--slim`) | `@main struct MyApp: ToolingApp` (default) |
 | --- | --- | --- |
-| Executable dependencies | `Serena` only | `Serena` + `SerenaTooling` |
+| Executable dependencies | `Serena` only | `Serena` + `SerenaAppTooling` |
 | Live GPU window | Yes | Yes |
-| Built-in `--snap`/`--tree`/`--script`/`--strip` | No (use `HeadlessSession` in `Tests/`) | Yes |
+| Built-in `--snap`/`--tree`/`--script`/`--strip` | No (use `SerenaTesting.HeadlessSession` in `Tests/`) | Yes |
 | `serena dev` hot tokens & live inspector socket | No | Yes |
 | `NamedScene` + `--scene` / `--list-scenes` | No | Yes |

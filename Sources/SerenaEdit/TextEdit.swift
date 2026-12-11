@@ -1,14 +1,17 @@
-public import SerenaCore
-public import SerenaText
+internal import SerenaCore
+package import SerenaText
 
 /// Pure-Swift rich-text editing model supporting multi-caret selection, inline marks, atomic
 /// `.pill` objects, bounded coalescing undo/redo, and explicit `IMEStateMachine` composition.
 public struct TextEdit: Sendable, Equatable {
+  public static let defaultMaxHistoryEntries = 200
+  public static let defaultCoalescingWindow: Duration = .milliseconds(750)
+
   public internal(set) var text: String
   public internal(set) var selectionSet: SelectionSet
   public internal(set) var marks: [InlineMark]
   public internal(set) var blocks: [BlockKind]
-  public internal(set) var imeState: IMEState
+  package internal(set) var imeState: IMEState
 
   internal var imeAttemptSequence: AttemptSequence
   internal var preCompositionSnapshot: DocumentSnapshot?
@@ -20,8 +23,8 @@ public struct TextEdit: Sendable, Equatable {
     marks: [InlineMark] = [],
     blocks: [BlockKind] = [],
     selection: TextSelection? = nil,
-    maxHistoryEntries: Int = EditHistory.defaultMaxEntries,
-    coalescingWindow: Duration = EditHistory.defaultCoalescingWindow
+    maxHistoryEntries: Int = Self.defaultMaxHistoryEntries,
+    coalescingWindow: Duration = Self.defaultCoalescingWindow
   ) {
     self.text = text
     let initialSelection = selection ?? .caret(text.utf8.count)
@@ -69,12 +72,12 @@ public struct TextEdit: Sendable, Equatable {
   }
 
   /// Number of entries currently stored in the undo stack.
-  public var undoCount: Int {
+  package var undoCount: Int {
     history.undoCount
   }
 
   /// Number of entries currently stored in the redo stack.
-  public var redoCount: Int {
+  package var redoCount: Int {
     history.redoCount
   }
 
@@ -101,12 +104,12 @@ public struct TextEdit: Sendable, Equatable {
   }
 
   /// Projects all inline marks into sorted, non-overlapping `SerenaText.TextSpan`s.
-  public func textSpans(theme: MarkRenderTheme = .default) -> [TextSpan] {
+  package func textSpans(theme: MarkRenderTheme = .default) -> [TextSpan] {
     InlineMark.toTextSpans(marks, theme: theme)
   }
 
   /// Captures an immutable snapshot of the current text, selections, marks, and blocks.
-  public func snapshot() -> DocumentSnapshot {
+  package func snapshot() -> DocumentSnapshot {
     DocumentSnapshot(
       text: text,
       selectionSet: selectionSet,

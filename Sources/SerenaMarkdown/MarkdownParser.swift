@@ -130,7 +130,7 @@ public enum MarkdownParser {
 
   /// Validates and trims a link URL, rejecting protocol-relative, control-char, and non-allowlisted
   /// schemes (`javascript:`, `vbscript:`, `data:`).
-  public static func sanitizeURL(_ raw: String) -> String? {
+  package static func sanitizeURL(_ raw: String) -> String? {
     SerenaURLSanitizer.sanitize(raw)
   }
 

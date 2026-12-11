@@ -1,21 +1,21 @@
-public import SerenaCore
+package import SerenaCore
 import SerenaLayout
-public import SerenaMotion
-public import SerenaRender
+package import SerenaMotion
+package import SerenaRender
 
 extension RenderPipeline {
   /// Whether a live OS swapchain surface is currently attached to this pipeline.
-  public var hasAttachedSurface: Bool { surfaceTarget != nil }
+  package var hasAttachedSurface: Bool { surfaceTarget != nil }
 
   /// Whether the underlying `RenderPipelineBackend` is executing on a hardware GPU device.
-  public var isUsingHardwareGPU: Bool { backend.isUsingHardwareGPU }
+  package var isUsingHardwareGPU: Bool { backend.isUsingHardwareGPU }
 
   /// Whether CoreAnimation transaction-synchronized presentation is active for live resize.
-  public var presentsWithTransaction: Bool { backend.presentsWithTransaction }
+  package var presentsWithTransaction: Bool { backend.presentsWithTransaction }
 
   /// Toggles CoreAnimation transaction-synchronized presentation (`presentsWithTransaction`) on
   /// the attached Metal swapchain surface for tear-free macOS interactive live resize.
-  public func setPresentsWithTransaction(_ enabled: Bool) {
+  package func setPresentsWithTransaction(_ enabled: Bool) {
     if let surface = surfaceTarget.take() {
       backend.setPresentsWithTransaction(enabled, on: surface)
       surfaceTarget = consume surface
@@ -25,108 +25,22 @@ extension RenderPipeline {
   }
 
   /// Active hardware GPU adapter metadata, or `nil` when running on the software fallback.
-  public var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
+  package var activeAdapterInfo: WebGPUAdapterInfo? { backend.activeAdapterInfo }
 
-  /// Whether `MotionScene` or any active `ScrollPhysics` still require continuous frame pacing,
-  /// allowing live window loops to park idle once animations settle.
-  public var hasActiveAnimations: Bool {
-    if motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
-      || motionScene.hasActiveLoops || !scrollAnimations.isEmpty || hasActiveScrollBars
-      || hasAnimatedEffects
-    {
-      return true
-    }
-    for (nodeID, gesture) in scrollGestures where gesture.isActive {
-      if gesture.hasNativePhases {
-        continue
-      }
-      if !gesture.hasExplicitPhase {
-        return true
-      }
-      if scrollStates[nodeID]?.isCurrentlyDragging == true {
-        return true
-      }
-    }
-    return scrollStates.values.contains { $0.isAnimating }
+  /// Whether `MotionScene`, `ScrollCoordinator`, or animated effects require continuous pacing.
+  package var hasActiveAnimations: Bool {
+    motionScene.store.activeTrackCount > 0 || motionScene.exitingCount > 0
+      || motionScene.hasActiveLoops || encoder.hasAnimatedEffects || scroll.hasActiveAnimations
   }
 
   /// Registers a thread-safe wake callback invoked whenever any `Live<T>` binding attached to a
   /// mounted node publishes a changed value. Passing `nil` unregisters all observers immediately.
-  public func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) {
-    liveWakeRegistry.setHandler(handler, payloads: payloadsByID.values)
-  }
-
-  /// Synchronizes `Live<T>` wake observer registrations with currently mounted payloads when a
-  /// wake handler is installed.
-  internal func syncLiveWakeBindingsIfNeeded() {
-    guard liveWakeRegistry.hasHandler else { return }
-    liveWakeRegistry.sync(payloads: payloadsByID.values)
-  }
-
-  /// Whether any mounted virtualized `List` scroll container has drifted far enough from its last
-  /// synced row window (or settled with residual drift) to require an asynchronous `@AppActor`
-  /// row-window sync.
-  public var hasPendingVirtualScrollSync: Bool {
-    hasPendingVirtualScrollSync(thresholds: [:])
-  }
-
-  /// Returns live `(offset, projectedOffset, velocity)` from `ScrollPhysics` for `nodeID`, or `nil`
-  /// when `nodeID` is not a mounted scroll container.
-  public func scrollSnapKinematics(
-    for nodeID: NodeID
-  ) -> (offset: SIMD2<Double>, projectedOffset: SIMD2<Double>, velocity: SIMD2<Double>)? {
-    guard let physics = scrollStates[nodeID] else { return nil }
-    let projected = scrollAnimations[nodeID]?.target ?? physics.projectedOffset()
-    return (physics.offset, projected, physics.velocity)
-  }
-
-  /// Evaluates virtual-scroll row-window drift using explicit per-node thresholds
-  /// (`max(rowHeight, 16.0)`) when provided, falling back to the committed row child height.
-  public func hasPendingVirtualScrollSync(thresholds: [NodeID: Double]) -> Bool {
-    guard !virtualScrollBaseOffsets.isEmpty else { return false }
-    for (nodeID, baseY) in virtualScrollBaseOffsets {
-      guard let physics = scrollStates[nodeID] else { continue }
-      let clampedMax = physics.maxOffset.y.isFinite ? max(physics.maxOffset.y, 0.0) : 0.0
-      let rawY = physics.offset.y.isFinite ? physics.offset.y : 0.0
-      let targetY = min(max(rawY, 0.0), clampedMax)
-      let referenceY = lastSyncedVirtualOffsets[nodeID] ?? baseY
-      let delta = abs(targetY - referenceY)
-      let threshold = virtualScrollSyncThreshold(for: nodeID, explicitThresholds: thresholds)
-      let gesture = scrollGestures[nodeID]
-      let gestureNeedsTick =
-        (gesture?.isActive == true && gesture?.hasNativePhases == false)
-        && ((gesture?.hasExplicitPhase == false) || physics.isCurrentlyDragging)
-      let isActive =
-        physics.isAnimating || physics.isCurrentlyDragging || gestureNeedsTick
-        || (gesture?.isOSMomentumActive == true) || scrollAnimations[nodeID] != nil
-      if delta >= threshold || (!isActive && delta > 0.25) {
-        return true
-      }
-    }
-    return false
-  }
-
-  private func virtualScrollSyncThreshold(
-    for nodeID: NodeID,
-    explicitThresholds: [NodeID: Double]
-  ) -> Double {
-    if let explicit = explicitThresholds[nodeID], explicit.isFinite, explicit > 0.0 {
-      return max(explicit, 16.0)
-    }
-    if let firstChildID = payloadsByID[nodeID]?.childIDs.first,
-      let rowHeight = payloadsByID[firstChildID]?.layoutRect.height,
-      rowHeight.isFinite, rowHeight > 0.0
-    {
-      return max(Double(rowHeight), 16.0)
-    }
-    return 16.0
+  package func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) {
+    sceneTree.setLiveWakeHandler(handler)
   }
 
   /// Creates and configures a live `GPUSurfaceTarget` bound to a native OS window/layer handle.
-  ///
-  /// Rejects overlapping attachments, out-of-range dimensions, or null native handles cleanly
-  /// without mutating existing pipeline state.
-  public func attachSurface(
+  package func attachSurface(
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
@@ -145,11 +59,8 @@ extension RenderPipeline {
       )
     }
     let target = try backend.createSurfaceTarget(
-      descriptor: descriptor,
-      width: width,
-      height: height,
-      presentMode: presentMode,
-      transparent: transparent
+      descriptor: descriptor, width: width, height: height,
+      presentMode: presentMode, transparent: transparent
     )
     if backend.presentsWithTransaction {
       backend.setPresentsWithTransaction(true, on: target)
@@ -158,9 +69,8 @@ extension RenderPipeline {
     backend.invalidateDamage()
   }
 
-  /// Updates configured swapchain dimensions on the attached `GPUSurfaceTarget` and marks the
-  /// pipeline needing a fresh presentation on the next frame.
-  public func resizeSurface(width: Int, height: Int) throws(SerenaGPUError) {
+  /// Updates configured swapchain dimensions on the attached `GPUSurfaceTarget`.
+  package func resizeSurface(width: Int, height: Int) throws(SerenaGPUError) {
     guard var surface = surfaceTarget.take() else {
       throw .surfaceError("Cannot resize surface: no GPUSurfaceTarget is attached")
     }
@@ -174,21 +84,17 @@ extension RenderPipeline {
     }
   }
 
-  /// Detaches and releases the attached `GPUSurfaceTarget` synchronously on `@RenderActor` before
-  /// the host destroys its OS window or Metal view. Idempotent when no surface is attached.
-  public func detachSurface() {
+  /// Detaches and releases the attached `GPUSurfaceTarget` synchronously on `@RenderActor`.
+  package func detachSurface() {
     guard surfaceTarget != nil else { return }
     surfaceTarget = nil
     backend.invalidateDamage()
   }
 
-  /// Advances `MotionScene` and `ScrollPhysics`, encodes `UniqueArray<GPUInstance>`, presents
+  /// Advances `MotionScene` and `ScrollCoordinator`, encodes `UniqueArray<GPUInstance>`, presents
   /// directly to the attached swapchain surface with zero CPU readback stall, and records a
   /// `FrameProfileSample` into `profilerRing`.
-  ///
-  /// When no surface is attached, delegates cleanly to `renderFrame(at:recordTrace:)` and returns
-  /// `(stats, .presented)`.
-  public func renderAndPresentFrame(
+  package func renderAndPresentFrame(
     at timestamp: Double,
     recordTrace: Bool = false
   ) throws(SerenaGPUError) -> (stats: FrameStats, status: SurfaceFrameStatus) {
@@ -196,21 +102,14 @@ extension RenderPipeline {
       let stats = try renderFrame(at: timestamp, recordTrace: recordTrace)
       return (stats, .presented)
     }
-
     let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
     do {
       var status = try Self.presentInstances(
-        surface: &surface,
-        backend: backend,
-        globals: prepared.globals,
-        instances: instanceBuffer,
-        effectPayloads: effectPayloadsScratch
+        surface: &surface, backend: backend, globals: prepared.globals,
+        instances: encoder.instanceBuffer, effectPayloads: encoder.effectPayloads
       )
       if status == .needsReconfigure {
-        status = try retryPresentAfterReconfigure(
-          surface: &surface,
-          globals: prepared.globals
-        )
+        status = try retryPresentAfterReconfigure(surface: &surface, globals: prepared.globals)
       }
       surfaceTarget = consume surface
       let stats = finishRenderFrame(prepared, recordTrace: recordTrace)
@@ -238,11 +137,8 @@ extension RenderPipeline {
     }
     backend.invalidateDamage()
     return try Self.presentInstances(
-      surface: &surface,
-      backend: backend,
-      globals: globals,
-      instances: instanceBuffer,
-      effectPayloads: effectPayloadsScratch
+      surface: &surface, backend: backend, globals: globals,
+      instances: encoder.instanceBuffer, effectPayloads: encoder.effectPayloads
     )
   }
 
@@ -261,40 +157,32 @@ extension RenderPipeline {
 
 extension AppSession {
   /// Whether a live OS swapchain surface is currently attached to `pipeline`.
-  public var hasAttachedSurface: Bool {
-    get async {
-      await pipeline.hasAttachedSurface
-    }
+  package var hasAttachedSurface: Bool {
+    get async { await pipeline.hasAttachedSurface }
   }
 
-  /// Whether `pipeline` is executing on a real `wgpu-native` hardware GPU device.
-  public var isUsingHardwareGPU: Bool {
-    get async {
-      await pipeline.isUsingHardwareGPU
-    }
+  /// Whether `pipeline` is executing on a real hardware GPU device.
+  package var isUsingHardwareGPU: Bool {
+    get async { await pipeline.isUsingHardwareGPU }
   }
 
   /// Active hardware GPU adapter metadata, or `nil` when running on the software fallback.
-  public var activeAdapterInfo: WebGPUAdapterInfo? {
-    get async {
-      await pipeline.activeAdapterInfo
-    }
+  package var activeAdapterInfo: WebGPUAdapterInfo? {
+    get async { await pipeline.activeAdapterInfo }
   }
 
   /// Whether `pipeline` has active motion or scroll animations requiring continuous frame pacing.
-  public var hasActiveAnimations: Bool {
-    get async {
-      await pipeline.hasActiveAnimations
-    }
+  package var hasActiveAnimations: Bool {
+    get async { await pipeline.hasActiveAnimations }
   }
 
   /// Drains completed `MotionCompletionEvent`s emitted by `@RenderActor`.
-  public func drainMotionCompletions() async -> [MotionCompletionEvent] {
+  package func drainMotionCompletions() async -> [MotionCompletionEvent] {
     await pipeline.drainMotionCompletions()
   }
 
   /// Creates and configures a live `GPUSurfaceTarget` on `@RenderActor`.
-  public func attachSurface(
+  package func attachSurface(
     _ descriptor: NativeSurfaceDescriptor,
     width: Int,
     height: Int,
@@ -302,26 +190,22 @@ extension AppSession {
     transparent: Bool = false
   ) async throws(SerenaGPUError) {
     try await pipeline.attachSurface(
-      descriptor,
-      width: width,
-      height: height,
-      presentMode: presentMode,
-      transparent: transparent
+      descriptor, width: width, height: height, presentMode: presentMode, transparent: transparent
     )
   }
 
   /// Reconfigures the attached swapchain surface dimensions on `@RenderActor`.
-  public func resizeSurface(width: Int, height: Int) async throws(SerenaGPUError) {
+  package func resizeSurface(width: Int, height: Int) async throws(SerenaGPUError) {
     try await pipeline.resizeSurface(width: width, height: height)
   }
 
   /// Detaches and releases the live swapchain surface on `@RenderActor`.
-  public func detachSurface() async {
+  package func detachSurface() async {
     await pipeline.detachSurface()
   }
 
   /// Advances animations and presents one frame on `@RenderActor`.
-  public func renderAndPresentFrame(
+  package func renderAndPresentFrame(
     at timestamp: Double,
     recordTrace: Bool = false
   ) async throws(SerenaGPUError) -> (stats: FrameStats, status: SurfaceFrameStatus) {
@@ -329,19 +213,85 @@ extension AppSession {
   }
 
   /// Registers or clears the render-side `Live<T>` wake callback on `@RenderActor`.
-  public func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) async {
+  package func setLiveWakeHandler(_ handler: (@Sendable () -> Void)?) async {
     await pipeline.setLiveWakeHandler(handler)
   }
 
   /// Whether CoreAnimation transaction-synchronized presentation is currently enabled.
-  public var presentsWithTransaction: Bool {
-    get async {
-      await pipeline.presentsWithTransaction
-    }
+  package var presentsWithTransaction: Bool {
+    get async { await pipeline.presentsWithTransaction }
   }
 
   /// Toggles transaction-synchronized presentation on `@RenderActor` for tear-free live resize.
-  public func setPresentsWithTransaction(_ enabled: Bool) async {
+  package func setPresentsWithTransaction(_ enabled: Bool) async {
     await pipeline.setPresentsWithTransaction(enabled)
+  }
+
+  /// Returns live `ScrollGeometry` for `nodeID` sampled on `@RenderActor`.
+  package func scrollGeometry(for nodeID: NodeID) async -> ScrollGeometry? {
+    await pipeline.scrollGeometry(for: nodeID)
+  }
+
+  /// Programmatically updates `nodeID`'s scroll offset on `@RenderActor`.
+  package func setScrollOffset(
+    for nodeID: NodeID,
+    offset: SIMD2<Float>,
+    animated: Bool = false
+  ) async {
+    await pipeline.setScrollOffset(for: nodeID, offset: offset, animated: animated)
+  }
+
+  /// Snaps `nodeID`'s scroll offset toward `targetOffset` on `@RenderActor`.
+  package func applyScrollSnap(for nodeID: NodeID, targetOffset: SIMD2<Float>) async {
+    await pipeline.applyScrollSnap(for: nodeID, targetOffset: targetOffset)
+  }
+
+  /// Returns live `ScrollGeometry` snapshots for all mounted scroll containers on `@RenderActor`.
+  package func allScrollGeometries() async -> [NodeID: ScrollGeometry] {
+    await pipeline.allScrollGeometries()
+  }
+
+  internal func makeScrollSpec(for node: NodeDescriptor, rect: LayoutRect) -> ScrollSpec? {
+    guard node.scrollEnabled else { return nil }
+    let viewW = Double(Self.finiteNonNegative(rect.width))
+    let viewH = Double(Self.finiteNonNegative(rect.height))
+    if let override = node.scrollContentSizeOverride {
+      let contentW = max(override.x.isFinite ? max(override.x, 0.0) : 0.0, viewW)
+      let contentH = max(override.y.isFinite ? max(override.y, 0.0) : 0.0, viewH)
+      return ScrollSpec(
+        contentSize: SIMD2(contentW, contentH), viewportSize: SIMD2(viewW, viewH),
+        axisLock: node.scrollAxisLock, virtualScrollBaseOffset: node.virtualScrollBaseOffset,
+        isVirtualScroll: true, scrollShowsIndicators: node.scrollShowsIndicators
+      )
+    }
+    var maxRight = viewW
+    var maxBottom = viewH
+    let padTrailing = Double(
+      Self.finiteNonNegative(node.style.padding.trailing)
+        + Self.finiteNonNegative(node.style.border.trailing)
+    )
+    let padBottom = Double(
+      Self.finiteNonNegative(node.style.padding.bottom)
+        + Self.finiteNonNegative(node.style.border.bottom)
+    )
+    for child in node.children
+    where child.style.display != .none && child.label != "scroll-indicator" {
+      guard let childLayoutID = layoutNodeID(for: child.id) else { continue }
+      let childRect = layoutStore.absoluteLayout(of: childLayoutID)
+      let relRight =
+        Double(childRect.x + childRect.width - rect.x)
+        + Double(Self.finiteNonNegative(child.style.margin.trailing)) + padTrailing
+      let relBottom =
+        Double(childRect.y + childRect.height - rect.y)
+        + Double(Self.finiteNonNegative(child.style.margin.bottom)) + padBottom
+      if relRight.isFinite { maxRight = max(maxRight, relRight) }
+      if relBottom.isFinite { maxBottom = max(maxBottom, relBottom) }
+    }
+    return ScrollSpec(
+      contentSize: SIMD2(max(maxRight, 0.0), max(maxBottom, 0.0)),
+      viewportSize: SIMD2(viewW, viewH), axisLock: node.scrollAxisLock,
+      virtualScrollBaseOffset: node.virtualScrollBaseOffset,
+      scrollShowsIndicators: node.scrollShowsIndicators
+    )
   }
 }

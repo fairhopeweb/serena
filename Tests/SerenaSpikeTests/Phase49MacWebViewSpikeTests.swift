@@ -1,12 +1,17 @@
-import Serena
+import SerenaHostSPI
 import SerenaWebView
-import Synchronization
 import Testing
+
+#if os(macOS)
+  import SerenaLayout
+  import SerenaMacWebView
+  import Synchronization
+#endif
 
 @Suite("Phase 49 — macOS WKWebView Native Surface Hardware Spike", .serialized)
 struct Phase49MacWebViewSpikeTests {
-  @Test("Opt-in SerenaWebView exports NativeSurfaceDriver & WebViewDriver APIs")
-  func optInWebViewExportsPhase49APIs() throws {
+  @Test("Headless WebView loads HTML and the host validator accepts HTTPS URLs")
+  func headlessLoadingAndURLValidation() throws {
     let headless = WebViewDriverFactory.makeHeadless()
     let handle = try headless.createSurface(parentWindow: nil)
     defer { headless.destroySurface(handle) }

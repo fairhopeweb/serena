@@ -168,7 +168,7 @@ struct MarkdownParserAndViewTests {
     let host = await SerenaAppHost.start(
       root: VStack(alignment: .leading, spacing: 12) {
         MarkdownView(doc, keyPrefix: "md-rt") { url in opened.append(url) }
-          .alignSelf(.stretch)
+          .fillCrossAxis()
       }
       .padding(16)
       .background(theme.palette.canvas),

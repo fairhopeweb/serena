@@ -8,12 +8,12 @@ private import SerenaInspector
 #endif
 
 /// URL scheme declaration for macOS `CFBundleURLTypes` in `serena.json`.
-public struct URLSchemeEntry: Codable, Sendable, Equatable {
-  public var name: String?
-  public var schemes: [String]
-  public var role: String?
+package struct URLSchemeEntry: Codable, Sendable, Equatable {
+  package var name: String?
+  package var schemes: [String]
+  package var role: String?
 
-  public init(name: String? = nil, schemes: [String], role: String? = nil) {
+  package init(name: String? = nil, schemes: [String], role: String? = nil) {
     self.name = name
     self.schemes = schemes
     self.role = role
@@ -21,15 +21,15 @@ public struct URLSchemeEntry: Codable, Sendable, Equatable {
 }
 
 /// Document type association entry for `CFBundleDocumentTypes` and desktop MIME types.
-public struct DocumentTypeEntry: Codable, Sendable, Equatable {
-  public var name: String
-  public var role: String?
-  public var extensions: [String]?
-  public var contentTypes: [String]?
-  public var mimeTypes: [String]?
-  public var iconFile: String?
+package struct DocumentTypeEntry: Codable, Sendable, Equatable {
+  package var name: String
+  package var role: String?
+  package var extensions: [String]?
+  package var contentTypes: [String]?
+  package var mimeTypes: [String]?
+  package var iconFile: String?
 
-  public init(
+  package init(
     name: String,
     role: String? = nil,
     extensions: [String]? = nil,
@@ -47,11 +47,11 @@ public struct DocumentTypeEntry: Codable, Sendable, Equatable {
 }
 
 /// Sparkle auto-update feed configuration in `serena.json`.
-public struct SparkleConfig: Codable, Sendable, Equatable {
-  public var feedURL: String
-  public var publicEDKey: String
+package struct SparkleConfig: Codable, Sendable, Equatable {
+  package var feedURL: String
+  package var publicEDKey: String
 
-  public init(feedURL: String, publicEDKey: String) {
+  package init(feedURL: String, publicEDKey: String) {
     self.feedURL = feedURL
     self.publicEDKey = publicEDKey
   }
@@ -59,42 +59,42 @@ public struct SparkleConfig: Codable, Sendable, Equatable {
 
 /// Declarative `serena.json` application packaging manifest loaded via `--manifest` or
 /// auto-discovered in `<packagePath>/serena.json`.
-public struct SerenaAppManifest: Codable, Sendable, Equatable {
-  public static let defaultFilename: String = "serena.json"
+package struct SerenaAppManifest: Codable, Sendable, Equatable {
+  package static let defaultFilename: String = "serena.json"
 
-  public var name: String?
-  public var product: String?
-  public var displayName: String?
-  public var bundleId: String?
-  public var version: String?
-  public var build: String?
-  public var icon: String?
-  public var minimumOSVersion: String?
-  public var category: String?
-  public var lsUIElement: Bool?
-  public var urlSchemes: [URLSchemeEntry]?
-  public var documentTypes: [DocumentTypeEntry]?
-  public var privacyDescriptions: [String: String]?
-  public var sparkle: SparkleConfig?
-  public var entitlements: String?
-  public var infoPlistMerge: String?
-  public var assetCatalog: String?
-  public var masProfile: String?
-  public var installerSign: String?
-  public var timestampURL: String?
-  public var summary: String?
-  public var license: String?
-  public var homepage: String?
-  public var desktopCategories: [String]?
-  public var startupWMClass: String?
-  public var traits: [String]?
-  public var disableDefaultTraits: Bool?
-  public var staticSwiftStdlib: Bool?
-  public var guiSubsystem: Bool?
-  public var windowsPublisher: String?
-  public var copyright: String?
+  package var name: String?
+  package var product: String?
+  package var displayName: String?
+  package var bundleId: String?
+  package var version: String?
+  package var build: String?
+  package var icon: String?
+  package var minimumOSVersion: String?
+  package var category: String?
+  package var lsUIElement: Bool?
+  package var urlSchemes: [URLSchemeEntry]?
+  package var documentTypes: [DocumentTypeEntry]?
+  package var privacyDescriptions: [String: String]?
+  package var sparkle: SparkleConfig?
+  package var entitlements: String?
+  package var infoPlistMerge: String?
+  package var assetCatalog: String?
+  package var masProfile: String?
+  package var installerSign: String?
+  package var timestampURL: String?
+  package var summary: String?
+  package var license: String?
+  package var homepage: String?
+  package var desktopCategories: [String]?
+  package var startupWMClass: String?
+  package var traits: [String]?
+  package var disableDefaultTraits: Bool?
+  package var staticSwiftStdlib: Bool?
+  package var guiSubsystem: Bool?
+  package var windowsPublisher: String?
+  package var copyright: String?
 
-  public init(
+  package init(
     name: String? = nil,
     product: String? = nil,
     displayName: String? = nil,
@@ -161,7 +161,7 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
   }
 
   /// Parses and strictly validates a `serena.json` payload, rejecting unknown keys and bad types.
-  public static func parse(_ jsonText: String) throws(PackageError) -> SerenaAppManifest {
+  package static func parse(_ jsonText: String) throws(PackageError) -> SerenaAppManifest {
     let root: JSONValue
     do {
       root = try JSONValue.parse(jsonText)
@@ -181,7 +181,7 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
   }
 
   /// Loads and validates a `serena.json` manifest from `path`.
-  public static func load(from path: String) throws(PackageError) -> SerenaAppManifest {
+  package static func load(from path: String) throws(PackageError) -> SerenaAppManifest {
     try PackageOptions.validateFilePath(path, field: "manifest")
     guard PackageFileSystem.isRegularFile(at: path) else {
       throw .manifestParseFailed(reason: "manifest file not found at '\(path)'")
@@ -194,7 +194,7 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
   }
 
   /// Auto-discovers and loads `<packagePath>/serena.json` if present; returns `nil` when absent.
-  public static func discover(
+  package static func discover(
     in packagePath: String
   ) throws(PackageError) -> (manifest: SerenaAppManifest, path: String)? {
     let candidate = PackageFileSystem.joinPath(packagePath, Self.defaultFilename)
@@ -206,7 +206,7 @@ public struct SerenaAppManifest: Codable, Sendable, Equatable {
   }
 
   /// Validates all populated manifest identifiers, versions, paths, traits, and nested entries.
-  public func validate() throws(PackageError) {
+  package func validate() throws(PackageError) {
     if let name {
       try PackageOptions.validateSafeName(name, field: "manifest name")
     }

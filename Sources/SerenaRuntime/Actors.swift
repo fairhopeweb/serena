@@ -10,17 +10,17 @@ public actor AppActor {
 /// Owns the presented tree, analytic spring tracks, `Live<T>` sampling, 128-byte `GPUInstance`
 /// encoding, and GPU command submission — completely isolated from `@AppActor` pauses.
 @globalActor
-public actor RenderActor {
-  public static let shared = RenderActor()
+package actor RenderActor {
+  package static let shared = RenderActor()
 
   private let executor = DedicatedThreadExecutor(name: "serena.render")
 
-  public nonisolated var unownedExecutor: UnownedSerialExecutor {
+  package nonisolated var unownedExecutor: UnownedSerialExecutor {
     unsafe executor.asUnownedSerialExecutor()
   }
 
   /// Numeric OS thread ID of the dedicated render thread (lock-free once started).
-  public nonisolated var renderThreadID: UInt64 {
+  package nonisolated var renderThreadID: UInt64 {
     executor.workerThreadID
   }
 }

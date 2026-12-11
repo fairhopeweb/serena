@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText
@@ -20,7 +20,7 @@ internal protocol DirectTextStyleControl: View {}
 /// iterative barrier unrolling.
 public struct StyledView: PrimitiveView, ViewLowerable {
   package var stylePatch: StylePatch
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
   internal let wrapped: any View
   internal let isLayerBarrier: Bool
 

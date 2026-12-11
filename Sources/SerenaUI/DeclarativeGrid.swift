@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 
@@ -84,7 +84,7 @@ extension View {
 public struct GridRow<Content: View>: PrimitiveView, ViewLowerable {
   public let alignment: VerticalAlignment?
   public let content: Content
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     alignment: VerticalAlignment? = nil,
@@ -141,7 +141,7 @@ public struct Grid<Content: View>: PrimitiveView, ViewLowerable {
   public let horizontalSpacing: Float?
   public let verticalSpacing: Float?
   public let content: Content
-  public let provenance: SourceProvenance
+  internal let provenance: SourceProvenance
 
   public init(
     alignment: Alignment = .center,

@@ -41,10 +41,10 @@ public final class GlobalShortcutCenter: Sendable {
     var isShutDown: Bool = false
   }
 
-  public let driver: any GlobalShortcutDriver
+  package let driver: any GlobalShortcutDriver
   private let storage = Mutex(Storage())
 
-  public init(
+  package init(
     driver: any GlobalShortcutDriver = DesktopShellDriverRegistry.makeGlobalShortcutDriver()
   ) {
     self.driver = driver
@@ -62,7 +62,7 @@ public final class GlobalShortcutCenter: Sendable {
 
   /// Registers a thread-safe wake callback signaled whenever a native global shortcut arrives or
   /// a deferred registration requires OS Thread 0 flushing.
-  public func setWakeHandler(_ handler: (@Sendable () -> Void)?) {
+  package func setWakeHandler(_ handler: (@Sendable () -> Void)?) {
     storage.withLock { $0.wakeHandler = handler }
     driver.setWakeHandler(handler)
   }
@@ -174,7 +174,7 @@ public final class GlobalShortcutCenter: Sendable {
   /// Flushes any Thread-0 marshalled registrations, drains native shortcut events, advances state
   /// machines, invokes handlers, and returns emitted `GlobalShortcutEvent`s.
   @discardableResult
-  public func pollEvents(now: Double = 0.0) -> [GlobalShortcutEvent] {
+  package func pollEvents(now: Double = 0.0) -> [GlobalShortcutEvent] {
     flushPendingDriverOps()
     let nativeEvents = driver.drainNativeEvents()
     var dispatched: [(GlobalShortcutEvent, @Sendable (GlobalShortcutEvent) -> Void)] = []
@@ -194,7 +194,7 @@ public final class GlobalShortcutCenter: Sendable {
   }
 
   /// Shuts down the backing OS shortcut driver and clears all registrations (idempotent).
-  public func shutdown() {
+  package func shutdown() {
     let nativeIDs: [UInt32]? = storage.withLock { current in
       guard !current.isShutDown else { return nil }
       current.isShutDown = true

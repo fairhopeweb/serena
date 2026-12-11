@@ -138,7 +138,7 @@ struct Phase35RuntimeReviewRegressionsTests {
     #expect(applied == true)
     _ = try await session.pipeline.renderFrame(at: 0.02)
     #expect(await session.pipeline.hasActiveAnimations == false)
-    let activeLoopCount = await session.pipeline.activeLoopNodeIDs.count
+    let activeLoopCount = await session.pipeline.sceneTree.activeLoopNodeIDs.count
     #expect(activeLoopCount == 0)
   }
 
@@ -168,8 +168,8 @@ struct Phase35RuntimeReviewRegressionsTests {
     let refSession = await AppSession.start(
       width: 240, height: 120, clearColor: .black, preferNativeWebGPU: false
     )
-    gpuSession.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
-    refSession.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
+    gpuSession.textEmitter.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
+    refSession.textEmitter.textSystem = TextSystem(atlasPageSize: 64, atlasByteBudget: 64 * 64 * 2)
     gpuSession.registerFallbackFont(colrFace)
     refSession.registerFallbackFont(colrFace)
 
@@ -208,7 +208,7 @@ struct Phase35RuntimeReviewRegressionsTests {
     let root1 = makeRoot(numeric: "\u{1F3A8} 42", interp: "Go \u{1F3A8}", filler: "NOPQRSTUVWXYZ")
     _ = await gpuSession.commit(root: root1, viewport: SIMD2(240, 120), at: 0.0)
     _ = await refSession.commit(root: root1, viewport: SIMD2(240, 120), at: 0.0)
-    #expect(gpuSession.textSystem.atlas.evictionCount > 0)
+    #expect(gpuSession.textEmitter.textSystem.atlas.evictionCount > 0)
 
     _ = try await gpuSession.pipeline.renderFrame(at: 0.2)
     _ = try await refSession.pipeline.renderFrame(at: 0.2)
@@ -237,7 +237,7 @@ struct Phase35RuntimeReviewRegressionsTests {
         style: CompactStyle(width: .points(40), height: .points(40)),
         visual: NodeVisual(
           background: Color.srgb(red: 1.0, green: 0.2, blue: 0.2),
-          offset: travelOffset
+          transform: .init(offset: travelOffset)
         ),
         motionSpec: MotionAnimationSpec(curve: .linear(duration: 0.4)),
         travelMode: .screen
@@ -253,8 +253,7 @@ struct Phase35RuntimeReviewRegressionsTests {
         visual: NodeVisual(
           clipToBounds: true,
           allowsHitTesting: allowHits,
-          scale: SIMD2(2.0, 2.0),
-          scaleAnchor: SIMD2(0.5, 0.5)
+          transform: .init(scale: SIMD2(2.0, 2.0), scaleAnchor: SIMD2(0.5, 0.5))
         ),
         children: [child]
       )

@@ -94,7 +94,7 @@ struct SerenaCLIKitRegressionTests {
           let ping = try await client.call(method: "inspector.ping")
           #expect(ping["version"] == .string("1.0"))
 
-          // Write malformed JSON and wait across multiple poll ticks; watcher must not crash.
+          // Let the malformed edit reach the watcher before writing the recovery patch.
           try POSIXFileIO.writeUTF8("{not valid json", to: tokenPath)
           try await Task.sleep(for: .milliseconds(70))
 

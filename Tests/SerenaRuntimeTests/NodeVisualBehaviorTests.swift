@@ -16,10 +16,10 @@ struct NodeVisualBehaviorTests {
     #expect(base.isVisuallyHidden == false)
     #expect(base.contentShapeRect == false)
 
-    let nonFinite = NodeVisual(offset: SIMD2(.nan, .infinity))
+    let nonFinite = NodeVisual(transform: .init(offset: SIMD2(.nan, .infinity)))
     #expect(nonFinite.offset == .zero)
 
-    var mutated = NodeVisual(offset: SIMD2(12, -8))
+    var mutated = NodeVisual(transform: .init(offset: SIMD2(12, -8)))
     #expect(mutated.offset == SIMD2(12, -8))
     #expect(mutated != base)
     mutated.offset = SIMD2(-.infinity, 5)
@@ -47,8 +47,8 @@ struct NodeVisualBehaviorTests {
           style: CompactStyle(width: .points(60), height: .points(50)),
           visual: NodeVisual(
             background: Color(red: 1, green: 0, blue: 0, alpha: 1),
-            liveOffset: live,
-            offset: SIMD2(40, 30)
+            live: .init(offset: live),
+            transform: .init(offset: SIMD2(40, 30))
           ),
           children: [
             NodeDescriptor(
@@ -290,7 +290,7 @@ struct NodeVisualBehaviorTests {
   private static func makeLiveOpacityParityScene() -> NodeDescriptor {
     var nanVisual = NodeVisual(
       background: Color(red: 0, green: 1, blue: 0, alpha: 1),
-      liveOpacity: Live<Float>(0.5)
+      live: .init(opacity: Live<Float>(0.5))
     )
     nanVisual.opacity = .nan
     return NodeDescriptor(
@@ -307,7 +307,7 @@ struct NodeVisualBehaviorTests {
           visual: NodeVisual(
             background: Color(red: 1, green: 0, blue: 0, alpha: 1),
             opacity: 0.0,
-            liveOpacity: Live<Float>(1.0)
+            live: .init(opacity: Live<Float>(1.0))
           )
         ),
         NodeDescriptor(
@@ -319,7 +319,7 @@ struct NodeVisualBehaviorTests {
           visual: NodeVisual(
             background: Color(red: 1, green: 0, blue: 0, alpha: 1),
             opacity: 0.5,
-            liveOpacity: Live<Float>(0.0)
+            live: .init(opacity: Live<Float>(0.0))
           )
         ),
         NodeDescriptor(
@@ -331,7 +331,7 @@ struct NodeVisualBehaviorTests {
           visual: NodeVisual(
             background: Color(red: 1, green: 0, blue: 0, alpha: 1),
             opacity: 1.0,
-            liveOpacity: Live<Float>(.nan)
+            live: .init(opacity: Live<Float>(.nan))
           )
         ),
         NodeDescriptor(

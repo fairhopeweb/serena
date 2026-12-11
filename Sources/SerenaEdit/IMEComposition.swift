@@ -1,7 +1,7 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Explicit state of an active Input Method Editor (IME) composition session.
-public enum IMEState: Sendable, Equatable {
+package enum IMEState: Sendable, Equatable {
   case idle
   case composing(
     attempt: Attempt,
@@ -11,7 +11,7 @@ public enum IMEState: Sendable, Equatable {
   )
 
   /// True while uncommitted IME preedit text is active.
-  public var isComposing: Bool {
+  package var isComposing: Bool {
     if case .composing = self {
       return true
     }
@@ -19,7 +19,7 @@ public enum IMEState: Sendable, Equatable {
   }
 
   /// Active fencing `Attempt` while composing, or `nil` when idle.
-  public var activeAttempt: Attempt? {
+  package var activeAttempt: Attempt? {
     if case .composing(let attempt, _, _, _) = self {
       return attempt
     }
@@ -27,7 +27,7 @@ public enum IMEState: Sendable, Equatable {
   }
 
   /// Document UTF-8 byte range occupied by the active marked text, or `nil` when idle.
-  public var markedRange: Range<Int>? {
+  package var markedRange: Range<Int>? {
     if case .composing(_, let markedRange, _, _) = self {
       return markedRange
     }
@@ -35,7 +35,7 @@ public enum IMEState: Sendable, Equatable {
   }
 
   /// Current uncommitted preedit string, or `nil` when idle.
-  public var markedText: String? {
+  package var markedText: String? {
     if case .composing(_, _, let markedText, _) = self {
       return markedText
     }
@@ -44,7 +44,7 @@ public enum IMEState: Sendable, Equatable {
 }
 
 /// Input events driving `IMEStateMachine`.
-public enum IMEEvent: Sendable, Equatable {
+package enum IMEEvent: Sendable, Equatable {
   /// Updates or begins IME marked text with a selection range relative to the marked string.
   /// When `attempt` is non-nil, the event is accepted only while composing that exact `Attempt`.
   case setMarkedText(String, selectedRange: Range<Int>, attempt: Attempt? = nil)
@@ -59,13 +59,13 @@ public enum IMEEvent: Sendable, Equatable {
   case externalEdit
 
   /// Convenience shorthand for an unfenced `.cancel(attempt: nil)` event.
-  public static var cancel: Self {
+  package static var cancel: Self {
     .cancel(attempt: nil)
   }
 }
 
 /// Effects emitted by `IMEStateMachine` for the owning editor and platform host.
-public enum IMEEffect: Sendable, Equatable {
+package enum IMEEffect: Sendable, Equatable {
   /// Replace `range` in the document buffer with uncommitted marked `text`.
   case replaceMarkedRange(Range<Int>, with: String, attempt: Attempt)
   /// Replace `range` in the document buffer with final committed `text`.
@@ -78,12 +78,12 @@ public enum IMEEffect: Sendable, Equatable {
 
 /// Pure, deterministic `SerenaCore.StateMachine` managing IME composition lifecycle with
 /// monotonic `Attempt` fencing tokens.
-public enum IMEStateMachine: StateMachine {
-  public typealias State = IMEState
-  public typealias Event = IMEEvent
-  public typealias Effect = IMEEffect
+package enum IMEStateMachine: StateMachine {
+  package typealias State = IMEState
+  package typealias Event = IMEEvent
+  package typealias Effect = IMEEffect
 
-  public static func step(
+  package static func step(
     state: inout IMEState,
     sequence: inout AttemptSequence,
     event: IMEEvent
@@ -92,7 +92,7 @@ public enum IMEStateMachine: StateMachine {
   }
 
   /// Steps `state` using UTF-8 `insertionOffset` when entering composition from `.idle`.
-  public static func step(
+  package static func step(
     state: inout IMEState,
     sequence: inout AttemptSequence,
     event: IMEEvent,

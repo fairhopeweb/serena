@@ -3,12 +3,12 @@ public import SerenaRender
 private import Synchronization
 
 /// Evaluated SMIL override produced for one animation channel at a sampled timestamp.
-public struct SMILEvaluatedChannel: Sendable, Equatable {
-  public let targetTagIndex: Int
-  public let target: SMILTargetKind
-  public let values: [Float]
+package struct SMILEvaluatedChannel: Sendable, Equatable {
+  package let targetTagIndex: Int
+  package let target: SMILTargetKind
+  package let values: [Float]
 
-  public init(targetTagIndex: Int, target: SMILTargetKind, values: [Float]) {
+  package init(targetTagIndex: Int, target: SMILTargetKind, values: [Float]) {
     self.targetTagIndex = targetTagIndex
     self.target = target
     self.values = values
@@ -18,9 +18,9 @@ public struct SMILEvaluatedChannel: Sendable, Equatable {
 /// Compiled bounded monochrome SMIL animated SVG icon supporting `<animateTransform>` and
 /// `<animate>` evaluation and rasterization via `SVGRasterizer`.
 public struct AnimatedSVGIcon: Sendable, Equatable {
-  public let sourceHash: UInt64
+  package let sourceHash: UInt64
   internal let baseTags: [SVGRasterizer.XMLTag]
-  public let animations: [SMILAnimation]
+  package let animations: [SMILAnimation]
 
   /// Evaluates the progression state (`.moving`, `.waitingUntil(nextTime)`, or `.finished`) at
   /// `timestamp` (seconds).
@@ -48,7 +48,7 @@ public struct AnimatedSVGIcon: Sendable, Equatable {
   }
 
   /// Evaluates all active or frozen SMIL animations at `timestamp` (seconds).
-  public func evaluate(at timestamp: Double) -> [SMILEvaluatedChannel] {
+  package func evaluate(at timestamp: Double) -> [SMILEvaluatedChannel] {
     let t = timestamp.isFinite ? max(timestamp, 0.0) : 0.0
     var results: [SMILEvaluatedChannel] = []
     results.reserveCapacity(animations.count)
@@ -268,13 +268,13 @@ public struct AnimatedSVGIcon: Sendable, Equatable {
 }
 
 /// Result returned by `AnimatedIconTileCache.renderFrame(...)`.
-public struct AnimatedIconCacheFrame: Sendable, Equatable {
-  public let framebuffer: RGBA8Framebuffer
-  public let changed: Bool
-  public let state: AnimatedIconFrameState
-  public let generation: UInt64
+package struct AnimatedIconCacheFrame: Sendable, Equatable {
+  package let framebuffer: RGBA8Framebuffer
+  package let changed: Bool
+  package let state: AnimatedIconFrameState
+  package let generation: UInt64
 
-  public init(
+  package init(
     framebuffer: RGBA8Framebuffer,
     changed: Bool,
     state: AnimatedIconFrameState,
@@ -291,8 +291,8 @@ public struct AnimatedIconCacheFrame: Sendable, Equatable {
 /// consecutive frames quantize to identical `RGBA8Framebuffer` pixels, plus forward pixel-change
 /// probing.
 @safe
-public final class AnimatedIconTileCache: Sendable {
-  public static let shared = AnimatedIconTileCache(maxEntries: 32)
+package final class AnimatedIconTileCache: Sendable {
+  package static let shared = AnimatedIconTileCache(maxEntries: 32)
 
   private struct CacheKey: Hashable, Sendable {
     let iconHash: UInt64
@@ -312,18 +312,18 @@ public final class AnimatedIconTileCache: Sendable {
     var totalUploads: UInt64 = 0
   }
 
-  public let maxEntries: Int
+  package let maxEntries: Int
   private let state = Mutex(State())
 
-  public init(maxEntries: Int = 32) {
+  package init(maxEntries: Int = 32) {
     self.maxEntries = max(maxEntries, 1)
   }
 
-  public var entryCount: Int { state.withLock { $0.entries.count } }
-  public var skippedUploadCount: UInt64 { state.withLock { $0.skippedUploads } }
-  public var totalUploadCount: UInt64 { state.withLock { $0.totalUploads } }
+  package var entryCount: Int { state.withLock { $0.entries.count } }
+  package var skippedUploadCount: UInt64 { state.withLock { $0.skippedUploads } }
+  package var totalUploadCount: UInt64 { state.withLock { $0.totalUploads } }
 
-  public func clear() {
+  package func clear() {
     state.withLock { current in
       current.entries.removeAll(keepingCapacity: false)
       current.skippedUploads = 0
@@ -333,7 +333,7 @@ public final class AnimatedIconTileCache: Sendable {
 
   /// Rasterizes `icon` at `timestamp`, swaps the double-buffered slot only when pixels differ from
   /// the cached front buffer, and returns `changed == false` to skip redundant texture uploads.
-  public func renderFrame(
+  package func renderFrame(
     icon: AnimatedSVGIcon,
     at timestamp: Double,
     size: (width: Int, height: Int),
@@ -373,7 +373,7 @@ public final class AnimatedIconTileCache: Sendable {
 
   /// Probes forward from `timestamp` by `step` seconds (up to `maxSteps`) to locate the earliest
   /// future timestamp whose quantized `RGBA8Framebuffer` pixels visibly differ from `timestamp`.
-  public func probeNextPixelChange(
+  package func probeNextPixelChange(
     icon: AnimatedSVGIcon,
     from timestamp: Double,
     step: Double = 1.0 / 60.0,

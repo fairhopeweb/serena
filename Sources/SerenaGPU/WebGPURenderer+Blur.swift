@@ -45,8 +45,10 @@ extension WebGPURenderer {
     let horizSlice = try uniformArena.writeBytes(horizBytes)
     let vertSlice = try uniformArena.writeBytes(vertBytes)
 
-    let horizBG = try makeLayerBlurBindGroup(sourceView: target.view, uniformSlice: horizSlice)
-    let vertBG = try makeLayerBlurBindGroup(sourceView: scratch.view, uniformSlice: vertSlice)
+    let horizBG = try pipelines.makeLayerBlurBindGroup(
+      sourceView: target.view, uniformSlice: horizSlice)
+    let vertBG = try pipelines.makeLayerBlurBindGroup(
+      sourceView: scratch.view, uniformSlice: vertSlice)
     ephemeralBindGroups.append(horizBG)
     ephemeralBindGroups.append(vertBG)
 
@@ -167,12 +169,12 @@ extension WebGPURenderer {
     let compUniform = BackdropLevelUniform(
       w: .zero, region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: place)
     let compSlice = try uniformArena.write(compUniform)
-    let group0 = try makeUberBindGroup(
-      variant: .classic, globalsSlice: frame.globalsSlice,
+    let group0 = try pipelines.makeUberBindGroup(
+      outlineView: nil, globalsSlice: frame.globalsSlice,
       glyphView: resources.dummyGlyphTexture.view, imageView: resources.dummyImageTexture.view,
       projectionSlice: projectionSlice
     )
-    let group1 = try makeBackdropCompositeBindGroup(
+    let group1 = try pipelines.makeBackdropCompositeBindGroup(
       blurredView: blurredView, levelSlice: compSlice)
     ephemeralBindGroups.append(group0)
     ephemeralBindGroups.append(group1)
@@ -209,68 +211,28 @@ extension WebGPURenderer {
     ephemeralTextures: inout [OwnedGPUTexture],
     ephemeralBindGroups: inout [OwnedBindGroup]
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
-    let sigmas = LinearFramebuffer.dualFilterSigmas
-    let topMax = sigmas.count - 1
-    let clamped = min(max(sigma, sigmas[0]), sigmas[topMax])
-    var targetLevel = topMax
-    for level in 1...topMax where clamped <= sigmas[level] {
-      targetLevel = level
-      break
-    }
-    let sigmaLo = sigmas[targetLevel - 1]
-    let sigmaHi = sigmas[targetLevel]
-    let denom = max(sigmaHi * sigmaHi - sigmaLo * sigmaLo, 1e-6)
-    let share = min(max((clamped * clamped - sigmaLo * sigmaLo) / denom, 0.0), 1.0)
-
     let downPipe = try pipelines.backdropDown()
     let upPipe = try pipelines.backdropUp()
-    var downChain: [OwnedGPUTexture] = []
-    downChain.reserveCapacity(targetLevel + 1)
-
-    for level in 0...targetLevel {
-      let src = level == 0 ? regionTex : downChain[level - 1]
-      let dstW = max(src.width / 2, 1)
-      let dstH = max(src.height / 2, 1)
+    return try GPUFramePasses.dualFilter(source: regionTex, sigma: sigma) {
+      src, fine, level, weight throws(SerenaGPUError) in
+      let width = fine?.width ?? max(src.width / 2, 1)
+      let height = fine?.height ?? max(src.height / 2, 1)
+      let direction = fine == nil ? "down" : "up"
       let dst = try resources.makeScratchLinearTarget(
-        label: "serena.tex.backdrop.down.\(level)", width: dstW, height: dstH)
+        label: "serena.tex.backdrop.\(direction).\(level)", width: width, height: height)
       ephemeralTextures.append(dst)
       let levelU = BackdropLevelUniform(
-        w: .zero, region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: .zero)
+        w: SIMD4(weight, 0, 0, 0), region: SIMD4(0, 0, 1, 1), map: SIMD4(1, 1, 0, 0), place: .zero)
       let slice = try uniformArena.write(levelU)
-      let bg = try makeBackdropBlurBindGroup(
-        srcView: src.view, fineView: src.view, levelSlice: slice)
+      let bg = try pipelines.makeBackdropBlurBindGroup(
+        srcView: src.view, fineView: (fine ?? src).view, levelSlice: slice)
       ephemeralBindGroups.append(bg)
       try runFullscreenBlurPass(
-        encoder: encoder, targetView: dst.view, width: dstW, height: dstH,
-        pipeline: downPipe, bindGroup: bg.bindGroup
+        encoder: encoder, targetView: dst.view, width: width, height: height,
+        pipeline: fine == nil ? downPipe : upPipe, bindGroup: bg.bindGroup
       )
-      downChain.append(dst)
+      return dst
     }
-
-    var coarse = downChain[targetLevel]
-    for level in stride(from: targetLevel - 1, through: 0, by: -1) {
-      let fine = downChain[level]
-      let weight: Float = (level + 1 == targetLevel) ? share : 1.0
-      let dst = try resources.makeScratchLinearTarget(
-        label: "serena.tex.backdrop.up.\(level)", width: fine.width, height: fine.height)
-      ephemeralTextures.append(dst)
-      let levelU = BackdropLevelUniform(
-        w: SIMD4(weight, 0, 0, 0),
-        region: SIMD4(0, 0, 1, 1),
-        map: SIMD4(1, 1, 0, 0),
-        place: .zero
-      )
-      let slice = try uniformArena.write(levelU)
-      let bg = try makeBackdropBlurBindGroup(
-        srcView: coarse.view, fineView: fine.view, levelSlice: slice)
-      ephemeralBindGroups.append(bg)
-      try runFullscreenBlurPass(
-        encoder: encoder, targetView: dst.view, width: fine.width, height: fine.height,
-        pipeline: upPipe, bindGroup: bg.bindGroup
-      )
-      coarse = dst
-    }
-    return coarse
   }
 
   func copyTextureRegion(
@@ -368,166 +330,5 @@ extension WebGPURenderer {
       }
     }
     return out
-  }
-}
-
-// MARK: - Bind Group Helpers
-
-extension WebGPURenderer {
-  func bufferBGEntry(binding: UInt32, slice: UniformSlice) -> WGPUBindGroupEntry {
-    unsafe WGPUBindGroupEntry(
-      nextInChain: nil,
-      binding: binding,
-      buffer: slice.buffer.opaque,
-      offset: slice.offset,
-      size: slice.size,
-      sampler: nil,
-      textureView: nil
-    )
-  }
-
-  func textureBGEntry(binding: UInt32, view: TextureViewHandle) -> WGPUBindGroupEntry {
-    unsafe WGPUBindGroupEntry(
-      nextInChain: nil,
-      binding: binding,
-      buffer: nil,
-      offset: 0,
-      size: 0,
-      sampler: nil,
-      textureView: view.opaque
-    )
-  }
-
-  func samplerBGEntry(binding: UInt32, sampler: SamplerHandle) -> WGPUBindGroupEntry {
-    unsafe WGPUBindGroupEntry(
-      nextInChain: nil,
-      binding: binding,
-      buffer: nil,
-      offset: 0,
-      size: 0,
-      sampler: sampler.opaque,
-      textureView: nil
-    )
-  }
-
-  func createBindGroup(
-    label: String,
-    layout: BindGroupLayoutHandle,
-    entries: [WGPUBindGroupEntry]
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    let created: BindGroupHandle? = withExtendedLifetime(context.libraryBox) {
-      entries.withUnsafeBufferPointer { buf in
-        unsafe WGPUStringBridge.withStringView(label) { labelView in
-          var desc = unsafe WGPUBindGroupDescriptor(
-            nextInChain: nil,
-            label: labelView,
-            layout: layout.opaque,
-            entryCount: buf.count,
-            entries: buf.baseAddress
-          )
-          guard let raw = unsafe context.procs.deviceCreateBindGroup(context.device.opaque, &desc)
-          else {
-            return nil
-          }
-          return unsafe BindGroupHandle(raw)
-        }
-      }
-    }
-    guard let created else {
-      throw .deviceError("Failed to create BindGroup \(label)")
-    }
-    return OwnedBindGroup(context: context, bindGroup: created)
-  }
-
-  func makeUberBindGroup(
-    variant: ActiveUberVariant,
-    globalsSlice: UniformSlice,
-    glyphView: TextureViewHandle,
-    imageView: TextureViewHandle,
-    projectionSlice: UniformSlice
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    var entries = unsafe [
-      bufferBGEntry(binding: 0, slice: globalsSlice),
-      textureBGEntry(binding: 1, view: glyphView),
-      textureBGEntry(binding: 2, view: imageView),
-      bufferBGEntry(binding: 3, slice: projectionSlice),
-    ]
-    let layout: BindGroupLayoutHandle
-    if variant == .classic {
-      layout = pipelines.uberClassicBGL
-    } else {
-      layout = pipelines.uberWindfoilBGL
-      unsafe entries.append(textureBGEntry(binding: 4, view: resources.activeOutlineView))
-    }
-    return try unsafe createBindGroup(label: "serena.bg.uber", layout: layout, entries: entries)
-  }
-
-  func makeBackdropBlurBindGroup(
-    srcView: TextureViewHandle,
-    fineView: TextureViewHandle,
-    levelSlice: UniformSlice
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.backdrop.blur",
-      layout: pipelines.backdropBlurBGL,
-      entries: [
-        textureBGEntry(binding: 0, view: srcView),
-        textureBGEntry(binding: 1, view: fineView),
-        samplerBGEntry(binding: 2, sampler: pipelines.linearSampler),
-        bufferBGEntry(binding: 3, slice: levelSlice),
-      ]
-    )
-  }
-
-  func makeBackdropCompositeBindGroup(
-    blurredView: TextureViewHandle,
-    levelSlice: UniformSlice
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.backdrop.composite",
-      layout: pipelines.backdropCompositeGroup1BGL,
-      entries: [
-        textureBGEntry(binding: 0, view: blurredView),
-        samplerBGEntry(binding: 1, sampler: pipelines.linearSampler),
-        bufferBGEntry(binding: 2, slice: levelSlice),
-      ]
-    )
-  }
-
-  func makeLayerBlurBindGroup(
-    sourceView: TextureViewHandle,
-    uniformSlice: UniformSlice
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.layer.blur",
-      layout: pipelines.layerBlurBGL,
-      entries: [
-        textureBGEntry(binding: 0, view: sourceView),
-        samplerBGEntry(binding: 1, sampler: pipelines.linearSampler),
-        bufferBGEntry(binding: 2, slice: uniformSlice),
-      ]
-    )
-  }
-
-  func makePresentBlitBindGroup(
-    sourceView: TextureViewHandle,
-    modeSlice: UniformSlice
-  ) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.present.blit",
-      layout: pipelines.presentBlitBGL,
-      entries: [
-        textureBGEntry(binding: 0, view: sourceView),
-        bufferBGEntry(binding: 1, slice: modeSlice),
-      ]
-    )
-  }
-
-  func makeClearColorBindGroup(clearSlice: UniformSlice) throws(SerenaGPUError) -> OwnedBindGroup {
-    try unsafe createBindGroup(
-      label: "serena.bg.clear.color",
-      layout: pipelines.clearColorBGL,
-      entries: [bufferBGEntry(binding: 0, slice: clearSlice)]
-    )
   }
 }

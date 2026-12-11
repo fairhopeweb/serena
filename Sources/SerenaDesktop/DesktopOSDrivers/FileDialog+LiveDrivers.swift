@@ -1,6 +1,6 @@
 private import SerenaCore
 internal import SerenaHost
-public import SerenaHostSPI
+package import SerenaHostSPI
 private import Subprocess
 
 #if os(macOS)
@@ -12,8 +12,8 @@ private import Subprocess
 #endif
 
 /// Factory creating the default platform-appropriate `FileDialogDriver`.
-public enum FileDialogDriverFactory {
-  public static func makeDefault() -> any FileDialogDriver {
+package enum FileDialogDriverFactory {
+  package static func makeDefault() -> any FileDialogDriver {
     #if os(macOS)
       return MacFileDialogDriver()
     #elseif os(Linux)
@@ -28,13 +28,13 @@ public enum FileDialogDriverFactory {
 
 /// Linux desktop file dialog driver using `Subprocess` to invoke `zenity` or `kdialog` directly
 /// with argv arrays (zero shell invocation / zero shell injection).
-public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
-  public static let maxOutputBytes: Int = 1_048_576
-  public static let zenityPathSeparator: String = "\u{1F}"
+package final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
+  package static let maxOutputBytes: Int = 1_048_576
+  package static let zenityPathSeparator: String = "\u{1F}"
 
-  public init() {}
+  package init() {}
 
-  public func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
+  package func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
     if await Self.isToolAvailable("zenity") {
       let args = Self.buildZenityOpenArguments(spec)
       return await Self.runTool("zenity", arguments: args, separator: Self.zenityPathSeparator)
@@ -46,7 +46,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
     return .unavailable("Neither zenity nor kdialog is installed on PATH")
   }
 
-  public func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
+  package func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
     if await Self.isToolAvailable("zenity") {
       let args = Self.buildZenitySaveArguments(spec)
       return await Self.runTool("zenity", arguments: args, separator: "\n")
@@ -59,7 +59,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   /// Builds argv arguments for `zenity --file-selection` open dialogs without shell expansion.
-  public static func buildZenityOpenArguments(_ spec: OpenDialogSpec) -> [String] {
+  package static func buildZenityOpenArguments(_ spec: OpenDialogSpec) -> [String] {
     var args = ["--file-selection"]
     if let title = sanitizeCLIArg(spec.title) {
       args.append("--title=\(title)")
@@ -80,7 +80,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   /// Builds argv arguments for `zenity --file-selection --save` dialogs.
-  public static func buildZenitySaveArguments(_ spec: SaveDialogSpec) -> [String] {
+  package static func buildZenitySaveArguments(_ spec: SaveDialogSpec) -> [String] {
     var args = ["--file-selection", "--save", "--confirm-overwrite"]
     if let title = sanitizeCLIArg(spec.title) {
       args.append("--title=\(title)")
@@ -95,7 +95,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   /// Builds argv arguments for `kdialog` open dialogs with `--` option termination.
-  public static func buildKDialogOpenArguments(_ spec: OpenDialogSpec) -> [String] {
+  package static func buildKDialogOpenArguments(_ spec: OpenDialogSpec) -> [String] {
     var args: [String] = []
     if let title = sanitizeCLIArg(spec.title) {
       args.append("--title")
@@ -120,7 +120,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   /// Builds argv arguments for `kdialog --getsavefilename` dialogs with `--` option termination.
-  public static func buildKDialogSaveArguments(_ spec: SaveDialogSpec) -> [String] {
+  package static func buildKDialogSaveArguments(_ spec: SaveDialogSpec) -> [String] {
     var args: [String] = []
     if let title = sanitizeCLIArg(spec.title) {
       args.append("--title")
@@ -137,7 +137,7 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
   }
 
   /// Parses stdout emitted by `zenity` or `kdialog` into selected path strings.
-  public static func parseSelectedPaths(_ stdout: String, separator: String) -> [String] {
+  package static func parseSelectedPaths(_ stdout: String, separator: String) -> [String] {
     var trimmed = stdout
     while trimmed.last == "\n" || trimmed.last == "\r" {
       trimmed.removeLast()
@@ -222,11 +222,11 @@ public final class LinuxFileDialogDriver: FileDialogDriver, Sendable {
 
 /// Windows native `GetOpenFileNameW` / `GetSaveFileNameW` driver.
 @safe
-public final class Win32FileDialogDriver: FileDialogDriver, Sendable {
-  public init() {}
+package final class Win32FileDialogDriver: FileDialogDriver, Sendable {
+  package init() {}
 
   /// Builds a double-NUL-terminated UTF-16 filter sequence for `OPENFILENAMEW.lpstrFilter`.
-  public static func buildWin32FilterUTF16(_ filters: [FileDialogFilter]) -> [UInt16] {
+  package static func buildWin32FilterUTF16(_ filters: [FileDialogFilter]) -> [UInt16] {
     var units: [UInt16] = []
     for filter in filters where !filter.extensions.isEmpty {
       let pattern = filter.extensions.map { "*.\($0)" }.joined(separator: ";")
@@ -246,7 +246,7 @@ public final class Win32FileDialogDriver: FileDialogDriver, Sendable {
     return units
   }
 
-  public func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
+  package func showOpenPanel(_ spec: OpenDialogSpec) async -> FileDialogResult {
     #if os(Windows)
       return Self.runWin32Dialog(
         isSave: false,
@@ -262,7 +262,7 @@ public final class Win32FileDialogDriver: FileDialogDriver, Sendable {
     #endif
   }
 
-  public func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
+  package func showSavePanel(_ spec: SaveDialogSpec) async -> FileDialogResult {
     #if os(Windows)
       return Self.runWin32Dialog(
         isSave: true,

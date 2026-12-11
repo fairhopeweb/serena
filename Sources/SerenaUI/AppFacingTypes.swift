@@ -1,0 +1,23 @@
+// App-facing types used in view declarations and callbacks, without exporting backend modules.
+@_exported public import enum SerenaA11y.SemanticRole
+@_exported public import enum SerenaEdit.EditCommand
+@_exported public import struct SerenaEdit.SelectionSet
+@_exported public import struct SerenaEdit.TextEdit
+@_exported public import struct SerenaEdit.TextSelection
+@_exported public import class SerenaHost.GlobalShortcutCenter
+@_exported public import struct SerenaHost.KeyEvent
+@_exported public import struct SerenaHostSPI.EmbeddedSurfaceHandle
+@_exported public import struct SerenaHostSPI.GlobalModifierTrigger
+@_exported public import struct SerenaHostSPI.GlobalShortcut
+@_exported public import protocol SerenaHostSPI.NativeSurfaceDriver
+@_exported public import enum SerenaHostSPI.NativeSurfaceError
+@_exported public import struct SerenaHostSPI.NativeSurfaceID
+@_exported public import struct SerenaHostSPI.NativeSurfacePlacement
+@_exported public import struct SerenaHostSPI.NativeSurfaceSnapshot
+@_exported public import struct SerenaHostSPI.SystemTrayMenuItem
+@_exported public import struct SerenaLayout.EdgeInsets
+@_exported public import struct SerenaLayout.LayoutRect
+@_exported public import class SerenaRuntime.AppActor
+@_exported public import enum SerenaRuntime.CanvasPrimitive
+@_exported public import struct SerenaText.FontWeight
+@_exported public import struct SerenaText.TextStyle

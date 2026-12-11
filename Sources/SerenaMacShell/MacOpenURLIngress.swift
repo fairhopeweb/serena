@@ -1,13 +1,13 @@
 #if os(macOS)
   private import AppKit
   private import Carbon
-  public import SerenaHostSPI
+  package import SerenaHostSPI
   private import Synchronization
 
   /// Pure-Swift macOS `NSAppleEventManager` `kInternetEventClass`/`kAEGetURL` deep-link ingress
   /// driver with bounded `Mutex` URL ring, wake-outside-lock delivery, and Thread-0 registration.
   @safe
-  public final class MacOpenURLIngressDriver: OpenURLIngressDriver, Sendable {
+  package final class MacOpenURLIngressDriver: OpenURLIngressDriver, Sendable {
     private static let queueCapacity: Int = 64
     private static let maxURLBytes: Int = 4_096
 
@@ -68,7 +68,7 @@
     private let state: SharedState
     private let handler: AppleEventHandler
 
-    public init() {
+    package init() {
       let shared = SharedState()
       self.state = shared
       self.handler = AppleEventHandler(state: shared)
@@ -78,12 +78,12 @@
       uninstall()
     }
 
-    public var isInstalled: Bool {
+    package var isInstalled: Bool {
       state.storage.withLock { $0.isInstalled }
     }
 
     @discardableResult
-    public func install(wake: @escaping @Sendable () -> Void) -> Bool {
+    package func install(wake: @escaping @Sendable () -> Void) -> Bool {
       state.storage.withLock { current in
         current.wake = wake
         current.isInstalled = true
@@ -92,7 +92,7 @@
       return true
     }
 
-    public func uninstall() {
+    package func uninstall() {
       let wasInstalled = state.storage.withLock { current -> Bool in
         let prev = current.isInstalled
         current.isInstalled = false
@@ -105,14 +105,14 @@
       }
     }
 
-    public func pollNext() -> String? {
+    package func pollNext() -> String? {
       state.storage.withLock { current in
         guard current.isInstalled, !current.urls.isEmpty else { return nil }
         return current.urls.removeFirst()
       }
     }
 
-    public func pollAll() -> [String] {
+    package func pollAll() -> [String] {
       state.storage.withLock { current in
         guard current.isInstalled, !current.urls.isEmpty else { return [] }
         var drained: [String] = []
@@ -122,16 +122,16 @@
     }
 
     @discardableResult
-    public func enqueueForTesting(_ url: String) -> Bool {
+    package func enqueueForTesting(_ url: String) -> Bool {
       state.push(url)
     }
 
-    public func bringAppToFront() {
+    package func bringAppToFront() {
       Self.activateApplication()
     }
 
     /// Safely activates the running macOS application on OS Thread 0.
-    public static func activateApplication() {
+    package static func activateApplication() {
       MacShellThread0.performOnMainThread {
         guard let app = NSApp, app.activationPolicy() != .prohibited else { return }
         app.activate()

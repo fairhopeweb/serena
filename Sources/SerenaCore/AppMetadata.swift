@@ -454,12 +454,10 @@ extension AppMetadata {
   }
 
   private static func readBoundedFileData(at path: String) -> Data? {
-    switch CoreBoundedFileIO.readRegularFile(at: path, maxBytes: Self.maxMetadataFileBytes) {
-    case .ok(let bytes) where !bytes.isEmpty:
-      return Data(bytes)
-    default:
-      return nil
-    }
+    guard let bytes = try? BoundedFileIO.readAll(at: path, maxBytes: Self.maxMetadataFileBytes),
+      !bytes.isEmpty
+    else { return nil }
+    return Data(bytes)
   }
 
   private static func flattenURLSchemes(_ items: [ManifestURLSchemeItem]?) -> [String] {

@@ -7,17 +7,21 @@ private import SerenaUI
 
 extension AppHostInspectorAdapter {
   internal func handleA11yAudit(_ args: [String: JSONValue]) throws -> JSONValue {
-    let minTarget = try Self.parseOptionalMinTarget(args)
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.A11yAudit.self, from: args
+    )
     return InspectorVisualAuditCodec.auditSemanticTree(
       host.semanticTree,
       layoutRect: { host.layoutRect(for: $0) },
-      minTarget: minTarget
+      minTarget: try params.validatedMinTarget()
     )
   }
 
   internal func handleLayoutOverlay(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let flush = try InspectorAdapterCodec.optionalBool(args, key: "flush", default: true)
-    try await ensureRenderedFrameIfNeeded(flush: flush)
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.Flush.self, from: args
+    )
+    try await ensureRenderedFrameIfNeeded(flush: params.flush ?? true)
     var fb = await host.pipeline.framebuffer()
     guard fb.width > 0 && fb.height > 0 else {
       throw JSONRPCError.makeInternalError("Live framebuffer has zero dimensions")
@@ -83,11 +87,12 @@ extension AppHostInspectorAdapter {
   }
 
   internal func handlePixelDiff(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let tolerance = try Self.parseChannelTolerance(args)
-    let includeDiffPng = try InspectorAdapterCodec.optionalBool(
-      args, key: "includeDiffPng", default: true
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.PixelDiff.self, from: args
     )
-    let flush = try InspectorAdapterCodec.optionalBool(args, key: "flush", default: true)
+    let tolerance = try params.validatedTolerance()
+    let includeDiffPng = params.includeDiffPng ?? true
+    let flush = params.flush ?? true
     let baselineBytes = try InspectorVisualAuditCodec.loadBaselinePNGBytes(from: args)
     let baseline: RGBA8Framebuffer
     do {
@@ -131,8 +136,10 @@ extension AppHostInspectorAdapter {
   }
 
   internal func handleCaptureStrip(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let frameCount = try Self.parseStripFrameCount(args)
-    let stepSeconds = try Self.parseStripStepSeconds(args)
+    let params = try InspectorRequestPayloads.decode(
+      InspectorRequestPayloads.CaptureStrip.self, from: args
+    )
+    let (frameCount, stepSeconds) = try params.validated()
     try await ensureRenderedFrameIfNeeded(flush: true)
 
     let firstFrame = await host.pipeline.framebuffer()
@@ -180,41 +187,5 @@ extension AppHostInspectorAdapter {
       let stats = try await host.commitAndRender(recordTrace: false)
       recordFrameStats(stats)
     }
-  }
-
-  private static func parseOptionalMinTarget(_ args: [String: JSONValue]) throws -> Float {
-    guard let raw = args["minTargetSize"], !raw.isNull else {
-      return InspectorVisualAuditCodec.minHitTargetPoints
-    }
-    guard let val = raw.doubleValue, val.isFinite && val > 0.0 && val <= 1_024.0 else {
-      throw JSONRPCError.makeInvalidParams("Parameter 'minTargetSize' must be in (0, 1024]")
-    }
-    return Float(val)
-  }
-
-  private static func parseChannelTolerance(_ args: [String: JSONValue]) throws -> UInt8 {
-    guard let raw = args["channelTolerance"], !raw.isNull else { return 0 }
-    guard let value = raw.intValue, value >= 0 && value <= 255 else {
-      throw JSONRPCError.makeInvalidParams("Parameter 'channelTolerance' must be an int in 0...255")
-    }
-    return UInt8(value)
-  }
-
-  private static func parseStripFrameCount(_ args: [String: JSONValue]) throws -> Int {
-    guard let raw = args["frameCount"], !raw.isNull else { return 4 }
-    guard let value = raw.intValue else {
-      throw JSONRPCError.makeInvalidParams("Parameter 'frameCount' must be an integer")
-    }
-    return Int(min(max(value, Int64(1)), Int64(12)))
-  }
-
-  private static func parseStripStepSeconds(_ args: [String: JSONValue]) throws -> Double {
-    guard let raw = args["stepSeconds"], !raw.isNull else { return 0.05 }
-    guard let value = raw.doubleValue, value.isFinite && value >= 0.0 && value <= 3_600.0 else {
-      throw JSONRPCError.makeInvalidParams(
-        "Parameter 'stepSeconds' must be a finite number in 0...3600"
-      )
-    }
-    return value
   }
 }

@@ -3,6 +3,7 @@
     private import Darwin
   #elseif canImport(Glibc)
     private import Glibc
+    private import SerenaCore
   #elseif canImport(Musl)
     private import Musl
   #elseif canImport(Android)
@@ -16,21 +17,11 @@
     let mutex: UnsafeMutablePointer<pthread_mutex_t>
     let cond: UnsafeMutablePointer<pthread_cond_t>
     let atomicThreadID = Atomic<UInt64>(0)
-    let workerRunning = Atomic<Bool>(false)
+    let liveWorkerThreadID = Atomic<UInt64>(0)
     let postShutdownDrainThreadID = Atomic<UInt64>(0)
     var jobs: [UnownedJob]
-    var started = false
-    var shutdown = false
-    var workerFinished = false
-    var joinClaimed = false
-    var postShutdownDrainActive = false
-    var threadID: UInt64 = 0
-    #if canImport(Darwin) || canImport(Musl)
-      var thread: pthread_t?
-    #else
-      var thread: pthread_t = 0
-      var hasThread = false
-    #endif
+    var lifecycle = DedicatedWorkerLifecycle.starting
+    var thread: pthread_t?
 
     init(name: String) {
       self.threadName = name
@@ -54,21 +45,14 @@
 
     func enqueue(_ job: consuming ExecutorJob) {
       let unowned = UnownedJob(job)
-      var shouldStartPostShutdownDrain = false
       unsafe pthread_mutex_lock(mutex)
       jobs.append(unowned)
-      if !workerFinished {
+      let wakeup = lifecycle.enqueue()
+      if wakeup == .signalWorker {
         unsafe pthread_cond_signal(cond)
-      } else if !postShutdownDrainActive {
-        postShutdownDrainActive = true
-        shouldStartPostShutdownDrain = true
       }
       unsafe pthread_mutex_unlock(mutex)
-      if shouldStartPostShutdownDrain {
-        Task.detached(priority: .utility) {
-          POSIXQueueBox.drainPostShutdown(box: self)
-        }
-      }
+      wakeup.scheduleDrainIfNeeded(self) { POSIXQueueBox.drainPostShutdown(box: $0) }
     }
 
     func asUnownedSerialExecutor() -> UnownedSerialExecutor {
@@ -91,10 +75,7 @@
     }
 
     func isCurrentThreadWorker() -> Bool {
-      guard workerRunning.load(ordering: .acquiring) else {
-        return false
-      }
-      let tid = atomicThreadID.load(ordering: .acquiring)
+      let tid = liveWorkerThreadID.load(ordering: .acquiring)
       return tid != 0 && DedicatedThreadExecutor.currentThreadNumericID() == tid
     }
 
@@ -108,34 +89,28 @@
 
     func waitForWorkerThreadID() -> UInt64 {
       unsafe pthread_mutex_lock(mutex)
-      while !started && !workerFinished {
+      while lifecycle.awaitingStartup {
         unsafe pthread_cond_wait(cond, mutex)
       }
-      let id = threadID
+      let id = atomicThreadID.load(ordering: .acquiring)
       unsafe pthread_mutex_unlock(mutex)
       return id
     }
 
     func stop() {
       unsafe pthread_mutex_lock(mutex)
-      shutdown = true
-      unsafe pthread_cond_broadcast(cond)
-
-      if isCurrentThreadWorker() {
+      switch lifecycle.requestStop(fromWorker: isCurrentThreadWorker()) {
+      case .detach:
         detachWorkerLocked()
-        unsafe pthread_mutex_unlock(mutex)
-        return
-      }
-
-      if joinClaimedWorkerLocked() {
-        workerFinished = true
+      case .join:
         unsafe pthread_cond_broadcast(cond)
-        unsafe pthread_mutex_unlock(mutex)
-        return
-      }
-
-      while !workerFinished {
-        unsafe pthread_cond_wait(cond, mutex)
+        joinWorkerLocked()
+      case .wait:
+        while !lifecycle.workerFinished {
+          unsafe pthread_cond_wait(cond, mutex)
+        }
+      case .none:
+        break
       }
       unsafe pthread_mutex_unlock(mutex)
     }
@@ -157,52 +132,30 @@
     }
 
     private func detachWorkerLocked() {
-      guard !joinClaimed else {
-        return
-      }
-      joinClaimed = true
       #if canImport(Darwin) || canImport(Musl)
-        if let active = unsafe thread {
-          unsafe thread = nil
-          unsafe pthread_detach(active)
-        }
+        guard let active = unsafe thread else { preconditionFailure("Missing worker handle") }
+        unsafe thread = nil
+        unsafe pthread_detach(active)
       #else
-        if hasThread {
-          let active = thread
-          hasThread = false
-          pthread_detach(active)
-        }
+        guard let active = thread else { preconditionFailure("Missing worker handle") }
+        thread = nil
+        pthread_detach(active)
       #endif
     }
 
-    private func joinClaimedWorkerLocked() -> Bool {
-      guard !joinClaimed else {
-        return false
-      }
+    private func joinWorkerLocked() {
       #if canImport(Darwin) || canImport(Musl)
-        guard let active = unsafe thread else {
-          joinClaimed = true
-          return false
-        }
-        joinClaimed = true
+        guard let active = unsafe thread else { preconditionFailure("Missing worker handle") }
         unsafe thread = nil
         unsafe pthread_mutex_unlock(mutex)
         unsafe pthread_join(active, nil)
-        unsafe pthread_mutex_lock(mutex)
-        return true
       #else
-        guard hasThread else {
-          joinClaimed = true
-          return false
-        }
-        joinClaimed = true
-        hasThread = false
-        let active = thread
+        guard let active = thread else { preconditionFailure("Missing worker handle") }
+        thread = nil
         unsafe pthread_mutex_unlock(mutex)
         pthread_join(active, nil)
-        unsafe pthread_mutex_lock(mutex)
-        return true
       #endif
+      unsafe pthread_mutex_lock(mutex)
     }
 
     static func drainPostShutdown(box: POSIXQueueBox) {
@@ -212,7 +165,7 @@
       unsafe pthread_mutex_lock(box.mutex)
       while true {
         if box.jobs.isEmpty {
-          box.postShutdownDrainActive = false
+          box.lifecycle.drainFinished()
           unsafe pthread_mutex_unlock(box.mutex)
           break
         }
@@ -240,10 +193,10 @@
   /// `Foundation.Thread` so render-thread affinity works identically on Linux, Android, and macOS.
   /// All unsafe OS primitives are audited and encapsulated behind this `@safe` interface.
   @safe
-  public final class DedicatedThreadExecutor: SerialExecutor, Sendable {
+  package final class DedicatedThreadExecutor: SerialExecutor, Sendable {
     private let queue: POSIXQueueBox
 
-    public init(name: String = "serena.render") {
+    package init(name: String = "serena.render") {
       let box = POSIXQueueBox(name: name)
       self.queue = box
 
@@ -251,9 +204,6 @@
       unsafe pthread_mutex_lock(box.mutex)
       let status = unsafe Self.spawnWorkerThread(box: box, rawBox: rawBox)
       if status != 0 {
-        box.shutdown = true
-        box.workerFinished = true
-        box.joinClaimed = true
         unsafe pthread_mutex_unlock(box.mutex)
         unsafe Unmanaged<POSIXQueueBox>.fromOpaque(rawBox).release()
         preconditionFailure("Failed to spawn dedicated thread '\(name)' (errno: \(status))")
@@ -312,7 +262,6 @@
         )
         if status == 0 {
           box.thread = createdThread
-          box.hasThread = true
         }
         return status
       #endif
@@ -327,19 +276,18 @@
       batch.reserveCapacity(16)
 
       unsafe pthread_mutex_lock(box.mutex)
-      box.threadID = tid
       box.atomicThreadID.store(tid, ordering: .releasing)
-      box.workerRunning.store(true, ordering: .releasing)
-      box.started = true
+      box.liveWorkerThreadID.store(tid, ordering: .releasing)
+      box.lifecycle.workerStarted()
       unsafe pthread_cond_broadcast(box.cond)
 
       while true {
-        while box.jobs.isEmpty && !box.shutdown {
+        while box.jobs.isEmpty && box.lifecycle == .running {
           unsafe pthread_cond_wait(box.cond, box.mutex)
         }
-        if box.shutdown && box.jobs.isEmpty {
-          box.workerRunning.store(false, ordering: .releasing)
-          box.workerFinished = true
+        if box.jobs.isEmpty {
+          box.liveWorkerThreadID.store(0, ordering: .releasing)
+          box.lifecycle.workerExited()
           unsafe pthread_cond_broadcast(box.cond)
           unsafe pthread_mutex_unlock(box.mutex)
           break
@@ -355,33 +303,33 @@
       }
     }
 
-    public func enqueue(_ job: consuming ExecutorJob) {
+    package func enqueue(_ job: consuming ExecutorJob) {
       queue.enqueue(job)
     }
 
-    public func asUnownedSerialExecutor() -> UnownedSerialExecutor {
+    package func asUnownedSerialExecutor() -> UnownedSerialExecutor {
       unsafe queue.asUnownedSerialExecutor()
     }
 
-    public func checkIsolated() {
+    package func checkIsolated() {
       queue.checkIsolated()
     }
 
-    public func isIsolatingCurrentContext() -> Bool? {
+    package func isIsolatingCurrentContext() -> Bool? {
       queue.isIsolatingCurrentContext()
     }
 
-    public func isSameExclusiveExecutionContext(other: DedicatedThreadExecutor) -> Bool {
+    package func isSameExclusiveExecutionContext(other: DedicatedThreadExecutor) -> Bool {
       self === other || queue === other.queue
     }
 
     /// Returns `true` when invoked on this executor's dedicated OS worker thread (lock-free).
-    public var isCurrentThreadWorker: Bool {
+    package var isCurrentThreadWorker: Bool {
       queue.isCurrentThreadWorker()
     }
 
     /// Returns the numeric OS thread ID of the worker thread (lock-free once startup completes).
-    public var workerThreadID: UInt64 {
+    package var workerThreadID: UInt64 {
       let fast = queue.atomicThreadID.load(ordering: .acquiring)
       if fast != 0 {
         return fast
@@ -391,7 +339,7 @@
 
     /// Gracefully drains queued jobs and joins the dedicated OS thread (safe against concurrent
     /// `stop()` calls and self-thread invocation).
-    public func stop() {
+    package func stop() {
       queue.stop()
     }
 
@@ -417,21 +365,13 @@
           unsafe pthread_setname_np(cName)
         }
       #elseif canImport(Glibc)
-        let truncated = truncatedThreadName(name, maxUTF8Bytes: 15)
-        guard let handle = unsafe dlopen(nil, RTLD_LAZY) else {
-          return
-        }
-        defer {
-          _ = unsafe dlclose(handle)
-        }
-        let rawSymbol: UnsafeMutableRawPointer? = "pthread_setname_np".withCString { symbolName in
-          unsafe dlsym(handle, symbolName)
-        }
-        guard let symbol = unsafe rawSymbol else {
-          return
-        }
         typealias PthreadSetNameFn = @convention(c) (pthread_t, UnsafePointer<CChar>) -> Int32
-        let setName = unsafe unsafeBitCast(symbol, to: PthreadSetNameFn.self)
+        guard
+          let setName = unsafe DynamicLibrary.unsafeProcessSymbol(
+            named: "pthread_setname_np", as: PthreadSetNameFn.self
+          )
+        else { return }
+        let truncated = truncatedThreadName(name, maxUTF8Bytes: 15)
         _ = truncated.withCString { cName in
           unsafe setName(pthread_self(), cName)
         }
@@ -461,7 +401,7 @@
     }
 
     /// Portable current OS thread numeric identifier for verifying executor affinity in tests.
-    public static func currentThreadNumericID() -> UInt64 {
+    package static func currentThreadNumericID() -> UInt64 {
       #if canImport(Darwin)
         var tid: UInt64 = 0
         unsafe pthread_threadid_np(nil, &tid)

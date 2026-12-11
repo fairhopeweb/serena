@@ -1,0 +1,4 @@
+module CSerenaSymbols {
+    header "cserenasymbols.h"
+    export *
+}

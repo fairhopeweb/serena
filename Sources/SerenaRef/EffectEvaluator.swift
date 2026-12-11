@@ -1,25 +1,14 @@
-public import SerenaRender
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif canImport(ucrt)
-  private import ucrt
-#endif
+internal import SerenaCore
+package import SerenaRender
 
 /// Captured backdrop pair (unblurred + coarse dual-filter blurred) for `PrimitiveKind.effect`.
-public struct PreparedEffectBackdrop: Sendable {
-  public let origin: SIMD2<Float>
-  public let size: SIMD2<Float>
-  public let backdrop: LinearFramebuffer
-  public let blurred: LinearFramebuffer
+package struct PreparedEffectBackdrop: Sendable {
+  package let origin: SIMD2<Float>
+  package let size: SIMD2<Float>
+  package let backdrop: LinearFramebuffer
+  package let blurred: LinearFramebuffer
 
-  public init(
+  package init(
     origin: SIMD2<Float>,
     size: SIMD2<Float>,
     backdrop: LinearFramebuffer,
@@ -31,14 +20,14 @@ public struct PreparedEffectBackdrop: Sendable {
     self.blurred = blurred
   }
 
-  public func sampleBackdrop(at worldPoint: SIMD2<Float>) -> SIMD4<Float> {
+  package func sampleBackdrop(at worldPoint: SIMD2<Float>) -> SIMD4<Float> {
     guard size.x > 0.0 && size.y > 0.0 else { return .zero }
     let u = min(max((worldPoint.x - origin.x) / size.x, 0.0), 1.0)
     let v = min(max((worldPoint.y - origin.y) / size.y, 0.0), 1.0)
     return backdrop.sampleBilinearUV(u: u, v: v, clampToEdge: true)
   }
 
-  public func sampleBlurred(at worldPoint: SIMD2<Float>) -> SIMD4<Float> {
+  package func sampleBlurred(at worldPoint: SIMD2<Float>) -> SIMD4<Float> {
     guard size.x > 0.0 && size.y > 0.0 else { return .zero }
     let u = min(max((worldPoint.x - origin.x) / size.x, 0.0), 1.0)
     let v = min(max((worldPoint.y - origin.y) / size.y, 0.0), 1.0)
@@ -48,12 +37,12 @@ public struct PreparedEffectBackdrop: Sendable {
 
 /// Pure-Swift CPU reference evaluator for all `EffectKind` built-ins and custom `EffectRegistry`
 /// hooks, matching `MetalShaders+Effects.swift` (MSL) and `ShadersWGSL+Effects.swift` (WGSL).
-public enum EffectEvaluator {
+package enum EffectEvaluator {
   private static let pi: Float = 3.14159265
   private static let tau: Float = 6.28318530
 
   /// Evaluates `payload` at device-pixel center `point`, returning premultiplied linear RGBA.
-  public static func evaluate(
+  package static func evaluate(
     payload: GPUEffectPayload,
     at point: SIMD2<Float>,
     backdrop: PreparedEffectBackdrop? = nil,
@@ -113,8 +102,8 @@ public enum EffectEvaluator {
     let speed = (p.params.x.isFinite && p.params.x != 0.0) ? p.params.x : 1.0
     let t = (p.timing.x.isFinite ? p.timing.x : 0.0) * speed
     let amp = min(max(p.timing.y.isFinite ? p.timing.y : 0.0, 0.0), 0.5)
-    let wx = sinf(uv.y * pi + t) * cosf(uv.x * 2.0 - t * 0.7) * amp
-    let wy = cosf(uv.x * pi - t * 0.8) * sinf(uv.y * 2.0 + t * 0.6) * amp
+    let wx = SerenaMath.sin(uv.y * pi + t) * SerenaMath.cos(uv.x * 2.0 - t * 0.7) * amp
+    let wy = SerenaMath.cos(uv.x * pi - t * 0.8) * SerenaMath.sin(uv.y * 2.0 + t * 0.6) * amp
     let u = UberSDF.clamp01(uv.x + wx)
     let v = UberSDF.clamp01(uv.y + wy)
     let su = u * u * (3.0 - 2.0 * u)
@@ -139,11 +128,11 @@ public enum EffectEvaluator {
     let style = GlowStyle(rawValue: p.style) ?? .soft
     switch style {
     case .soft:
-      let w = UberSDF.clamp01(expf(-outside / radius) * cut * intensity)
+      let w = UberSDF.clamp01(SerenaMath.exp(-outside / radius) * cut * intensity)
       return p.color0 * (w * opacity)
     case .neon:
-      let core = expf(-abs(d) / max(radius * 0.18, 1.0))
-      let halo = expf(-outside / radius) * 0.55
+      let core = SerenaMath.exp(-abs(d) / max(radius * 0.18, 1.0))
+      let halo = SerenaMath.exp(-outside / radius) * 0.55
       let w = UberSDF.clamp01((core + halo) * cut * intensity)
       let coreBoost = UberSDF.clamp01(core * 0.6 * intensity)
       let a = UberSDF.clamp01(p.color0.w * w)
@@ -156,15 +145,15 @@ public enum EffectEvaluator {
       return SIMD4(rgb.x, rgb.y, rgb.z, a) * opacity
     case .aura:
       let time = p.timing.x.isFinite ? p.timing.x : 0.0
-      let angle = atan2f(local.y, local.x) + time * 1.2
-      let mixT = 0.5 + 0.5 * sinf(angle * 2.0)
+      let angle = SerenaMath.atan2(local.y, local.x) + time * 1.2
+      let mixT = 0.5 + 0.5 * SerenaMath.sin(angle * 2.0)
       let c2 =
         p.color1.w > 0.001
         ? p.color1
         : SIMD4(p.color0.z, p.color0.x, p.color0.y, p.color0.w)
       let tint = mix4(p.color0, c2, mixT)
-      let halo = expf(-outside / radius) * cut
-      let rim = expf(-abs(d) / max(radius * 0.35, 1.0)) * 0.4 * cut
+      let halo = SerenaMath.exp(-outside / radius) * cut
+      let rim = SerenaMath.exp(-abs(d) / max(radius * 0.35, 1.0)) * 0.4 * cut
       let w = UberSDF.clamp01((halo + rim) * intensity)
       return tint * (w * opacity)
     }
@@ -187,18 +176,18 @@ public enum EffectEvaluator {
       let ringDist = phase * radius
       let ringW = max(radius * 0.14, 2.0)
       let q = (d - ringDist) / ringW
-      let band = expf(-(q * q))
+      let band = SerenaMath.exp(-(q * q))
       let mask =
         (1.0 - phase) * smoothstep(-2.0, 0.5, d)
         * (1.0 - smoothstep(radius - 2.0, radius + 1.0, d))
       let w = UberSDF.clamp01(band * mask * intensity)
       return p.color0 * (w * opacity)
     case .breathe:
-      let breath = 0.5 - 0.5 * cosf(time * speed * tau)
+      let breath = 0.5 - 0.5 * SerenaMath.cos(time * speed * tau)
       let reach = max(radius * (0.35 + 0.65 * breath), 1.0)
       let outside = max(d, 0.0)
       let falloff =
-        expf(-outside / reach) * (1.0 - smoothstep(radius * 0.75, radius + 1.0, outside))
+        SerenaMath.exp(-outside / reach) * (1.0 - smoothstep(radius * 0.75, radius + 1.0, outside))
       let w = UberSDF.clamp01(falloff * (0.35 + 0.65 * breath) * intensity)
       return p.color0 * (w * opacity)
     case .ripple:
@@ -206,8 +195,8 @@ public enum EffectEvaluator {
       let rw = max(radius * 0.12, 1.75)
       let q0 = (d - phase * radius) / rw
       let q1 = (d - p1 * radius) / rw
-      let r0 = expf(-(q0 * q0)) * (1.0 - phase)
-      let r1 = expf(-(q1 * q1)) * (1.0 - p1)
+      let r0 = SerenaMath.exp(-(q0 * q0)) * (1.0 - phase)
+      let r1 = SerenaMath.exp(-(q1 * q1)) * (1.0 - p1)
       let mask =
         smoothstep(-2.0, 0.5, d) * (1.0 - smoothstep(radius - 2.0, radius + 1.0, d))
       let w = UberSDF.clamp01((r0 + r1) * mask * intensity)
@@ -224,9 +213,9 @@ public enum EffectEvaluator {
     if shapeCov <= 0.0 { return .zero }
     let intensity = UberSDF.clamp01(p.timing.y)
     let rawTime = (p.timing.x.isFinite && p.timing.x > 0.0) ? min(p.timing.x, 100_000.0) : 0.0
-    let safeX = min(max(floorf(point.x), 0.0), 1_048_575.0)
-    let safeY = min(max(floorf(point.y), 0.0), 1_048_575.0)
-    let safeT = min(max(floorf(rawTime * 24.0), 0.0), 2_400_000.0)
+    let safeX = min(max(point.x.rounded(.down), 0.0), 1_048_575.0)
+    let safeY = min(max(point.y.rounded(.down), 0.0), 1_048_575.0)
+    let safeT = min(max((rawTime * 24.0).rounded(.down), 0.0), 2_400_000.0)
     let hx = UInt32(safeX)
     let hy = UInt32(safeY)
     let ht = UInt32(safeT)
@@ -252,7 +241,7 @@ public enum EffectEvaluator {
     let angle = p.params.y.isFinite ? p.params.y : 0.45
     let bandW =
       (p.timing.z.isFinite && p.timing.z > 0.0) ? min(max(p.timing.z, 0.05), 1.0) : 0.28
-    let dir = SIMD2(cosf(angle), sinf(angle))
+    let dir = SIMD2(SerenaMath.cos(angle), SerenaMath.sin(angle))
     let proj = (uv.x - 0.5) * dir.x + (uv.y - 0.5) * dir.y + 0.5
     let sweep = fract(time * speed) * 2.2 - 0.6
     let highlight = UberSDF.clamp01(1.0 - abs(proj - sweep) / bandW)
@@ -369,7 +358,7 @@ extension EffectEvaluator {
     let v3 = SIMD3<Float>(0.0, 0.0, 1.0)
     let ndotv = UberSDF.clamp01(n3.z)
     let fresnel = 0.04 + 0.96 * safePow(1.0 - ndotv, 4.0)
-    let rimBand = expf(-abs(d + 0.75) * 0.9)
+    let rimBand = SerenaMath.exp(-abs(d + 0.75) * 0.9)
 
     let dirLight = normalize3(SIMD3<Float>(-0.45, -0.75, 0.48))
     let dirHalf = normalize3(dirLight + v3)
@@ -394,7 +383,7 @@ extension EffectEvaluator {
       let toPtr = ptrPx - point
       let ptrDist = (toPtr.x * toPtr.x + toPtr.y * toPtr.y).squareRoot()
       let denom = max(min(ptrBox.z, ptrBox.w) * 0.85, 24.0)
-      let falloff = expf(-ptrDist / denom)
+      let falloff = SerenaMath.exp(-ptrDist / denom)
       let ptrDir = normalize3(SIMD3(toPtr.x, toPtr.y, max(bevel * 2.5, 28.0)))
       let ptrHalf = normalize3(ptrDir + v3)
       ptrSpec = safePow(max(dot3(n3, ptrHalf), 0.0), 18.0) * falloff * 0.65
@@ -442,7 +431,7 @@ extension EffectEvaluator {
     let count = p.style > 0 ? Int(min(p.style, 16)) : 16
     let slotW = p.rect.z / Float(count)
     let rel = SIMD2(point.x - p.rect.x, point.y - p.rect.y)
-    let rawIdx = floorf(rel.x / max(slotW, 1e-4))
+    let rawIdx = (rel.x / max(slotW, 1e-4)).rounded(.down)
     let idx: Int
     if !rawIdx.isFinite || rawIdx <= 0.0 {
       idx = 0
@@ -530,11 +519,11 @@ extension EffectEvaluator {
   }
 
   internal static func fract(_ x: Float) -> Float {
-    x - floorf(x)
+    x - x.rounded(.down)
   }
 
   private static func safePow(_ x: Float, _ y: Float) -> Float {
-    x > 0.0 ? powf(x, y) : (y == 0.0 ? 1.0 : 0.0)
+    x > 0.0 ? SerenaMath.pow(x, y) : (y == 0.0 ? 1.0 : 0.0)
   }
 
   private static func dot3(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {

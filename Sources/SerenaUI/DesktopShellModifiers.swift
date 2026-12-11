@@ -187,7 +187,7 @@ public struct CommandMenu: Sendable {
   }
 
   /// Lowers a list of `CommandMenu` definitions into a `NativeMenuSpec` and action table.
-  public static func lowerToNativeSpec(
+  package static func lowerToNativeSpec(
     _ menus: [CommandMenu]
   ) -> (spec: NativeMenuSpec, handlers: [String: @Sendable () -> Void]) {
     var handlers: [String: @Sendable () -> Void] = [:]

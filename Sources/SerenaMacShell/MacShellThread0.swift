@@ -40,16 +40,15 @@
     }
   }
 
-  /// `@safe` Sendable wrapper around an opaque `NSEvent` monitor token removed on Thread 0.
-  @safe
-  internal final class ShellEventMonitorTokenBox: @unchecked Sendable {
+  /// Keeps the opaque `NSEvent` monitor token on Thread 0.
+  @MainActor
+  internal final class ShellEventMonitorTokenBox {
     private let token: Any
 
     internal init(_ token: Any) {
       self.token = token
     }
 
-    @MainActor
     internal func remove() {
       NSEvent.removeMonitor(token)
     }

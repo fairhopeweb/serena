@@ -1,10 +1,10 @@
-public import SerenaCore
-public import SerenaLayout
+package import SerenaCore
+package import SerenaLayout
 
 extension AnimationStore {
   /// Sets `node`'s layout frame immediately using independent per-edge tracks
   /// (`left = .x`, `top = .y`, `right = .right`, `bottom = .bottom`).
-  public mutating func setRect(node: MotionNodeID, rect: LayoutRect, at timestamp: Double? = nil) {
+  package mutating func setRect(node: MotionNodeID, rect: LayoutRect, at timestamp: Double? = nil) {
     guard rect.x.isFinite && rect.y.isFinite && rect.width.isFinite && rect.height.isFinite else {
       return
     }
@@ -16,7 +16,7 @@ extension AnimationStore {
 
   /// Animates `node`'s layout frame as four independent edge springs so stationary edges never
   /// jiggle while opposite edges move.
-  public mutating func animateRect(
+  package mutating func animateRect(
     node: MotionNodeID,
     to rect: LayoutRect,
     curve: MotionCurve = .spring(.snappy),
@@ -34,7 +34,7 @@ extension AnimationStore {
   }
 
   /// Animates `node`'s layout frame using a full `MotionAnimationSpec`.
-  public mutating func animateRect(
+  package mutating func animateRect(
     node: MotionNodeID,
     to rect: LayoutRect,
     spec: MotionAnimationSpec,
@@ -54,7 +54,7 @@ extension AnimationStore {
   }
 
   /// Animates `node`'s layout frame with separate horizontal and vertical edge curves.
-  public mutating func animateRect(
+  package mutating func animateRect(
     node: MotionNodeID,
     to rect: LayoutRect,
     horizontalCurve: MotionCurve,
@@ -90,7 +90,7 @@ extension AnimationStore {
   }
 
   /// Reads `node`'s current `LayoutRect` from per-edge tracks (falling back to `.width`/`.height`).
-  public func rect(node: MotionNodeID) -> LayoutRect? {
+  package func rect(node: MotionNodeID) -> LayoutRect? {
     guard let left = value(node: node, property: .x),
       let top = value(node: node, property: .y)
     else {
@@ -117,7 +117,7 @@ extension AnimationStore {
 
   /// Sets `node`'s fill color immediately, storing premultiplied `OKLab` lanes across
   /// `.fillR` (`L·α`), `.fillG` (`a·α`), `.fillB` (`b·α`), and `.fillA` (`α`).
-  public mutating func setColor(node: MotionNodeID, color: Color, at timestamp: Double? = nil) {
+  package mutating func setColor(node: MotionNodeID, color: Color, at timestamp: Double? = nil) {
     let lab = OKLab(color)
     set(node: node, property: .fillR, value: lab.l, at: timestamp)
     set(node: node, property: .fillG, value: lab.a, at: timestamp)
@@ -126,7 +126,7 @@ extension AnimationStore {
   }
 
   /// Animates `node`'s fill color in premultiplied `OKLab` space for smooth perceptual transitions.
-  public mutating func animateColor(
+  package mutating func animateColor(
     node: MotionNodeID,
     to color: Color,
     curve: MotionCurve = .spring(.snappy),
@@ -139,7 +139,7 @@ extension AnimationStore {
 
   /// Animates `node`'s fill color in premultiplied `OKLab` space using a full
   /// `MotionAnimationSpec`.
-  public mutating func animateColor(
+  package mutating func animateColor(
     node: MotionNodeID,
     to color: Color,
     spec: MotionAnimationSpec,
@@ -154,7 +154,7 @@ extension AnimationStore {
 
   /// Reads `node`'s current premultiplied linear `Color` decoded from its premultiplied `OKLab`
   /// lanes.
-  public func color(node: MotionNodeID) -> Color? {
+  package func color(node: MotionNodeID) -> Color? {
     guard let l = value(node: node, property: .fillR),
       let a = value(node: node, property: .fillG),
       let b = value(node: node, property: .fillB),

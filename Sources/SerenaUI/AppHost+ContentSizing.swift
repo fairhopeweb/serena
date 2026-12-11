@@ -1,4 +1,4 @@
-package import SerenaHost
+package import SerenaHostSPI
 internal import SerenaRuntime
 
 extension SerenaAppHost {

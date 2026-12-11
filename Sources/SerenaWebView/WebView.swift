@@ -1,5 +1,5 @@
 internal import SerenaA11y
-public import SerenaCore
+package import SerenaCore
 public import SerenaHostSPI
 internal import SerenaRuntime
 public import SerenaUI
@@ -37,7 +37,7 @@ extension EnvironmentValues {
   /// Automatically selects a headless driver inside `HeadlessSession` / unit tests and the live
   /// platform driver (`MacWebViewDriver`, `LinuxWebKitGTKDriver`, `Win32WebViewDriver`) inside
   /// live desktop apps unless explicitly overridden via `.webViewDriver(_:)`.
-  public var webViewDriver: any WebViewDriver {
+  package var webViewDriver: any WebViewDriver {
     get {
       if let explicit = self[WebViewDriverKey.self] {
         return explicit
@@ -61,7 +61,7 @@ extension EnvironmentValues {
 
 extension View {
   /// Overrides the `WebViewDriver` used by descendant `WebView` views.
-  public func webViewDriver(_ driver: any WebViewDriver) -> some View {
+  package func webViewDriver(_ driver: any WebViewDriver) -> some View {
     environment(\.webViewDriver, driver)
   }
 
@@ -89,10 +89,10 @@ public struct WebView: View {
     case html(String, baseURL: String?)
   }
 
-  public let configuration: WebViewConfiguration
-  public var onNavigationChange: (@AppActor (WebViewNavigationState) -> Void)?
-  public var onScriptMessage: (@AppActor (WebViewScriptMessage) -> Void)?
-  public let provenance: SourceProvenance
+  package let configuration: WebViewConfiguration
+  package var onNavigationChange: (@AppActor (WebViewNavigationState) -> Void)?
+  package var onScriptMessage: (@AppActor (WebViewScriptMessage) -> Void)?
+  package let provenance: SourceProvenance
 
   private let source: Source
 

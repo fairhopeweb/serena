@@ -131,6 +131,13 @@ extension EnvironmentValues {
     set { self[GlobalShortcutsKey.self] = newValue }
   }
 
+  /// Track writes, including assignments equal to the default or current screen rate.
+  package mutating func applyingDisplayRefreshOverrides(
+    _ apply: (inout EnvironmentValues) -> Void
+  ) -> Bool {
+    mutateTrackingKeys(apply).contains(.custom(ObjectIdentifier(DisplayRefreshHzKey.self)))
+  }
+
   /// Active display maximum refresh rate in Hz (e.g. `120.0` on ProMotion, `60.0` default).
   public var displayRefreshHz: Double {
     get { self[DisplayRefreshHzKey.self] }

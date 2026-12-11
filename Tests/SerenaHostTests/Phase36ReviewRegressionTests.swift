@@ -5,6 +5,10 @@ import Testing
 
 @testable import SerenaHost
 
+#if os(macOS)
+  import SerenaMacWindow
+#endif
+
 @Suite("Phase 36 Independent Review Blocker Regressions")
 struct Phase36ReviewRegressionTests {
   @Test("Blocker 4: Modifier-only registration activates driver without registering any chord")
@@ -68,8 +72,7 @@ struct Phase36ReviewRegressionTests {
     @Test(
       "Blocker 1: MacDisplayLink produces zero torn snapshots under concurrent stress")
     func macDisplayLinkSnapshotConcurrentStress() async {
-      let bridge = MacDisplayLink()
-      guard bridge.isAvailable else { return }
+      let bridge = await MainActor.run { MacDisplayLink() }
       let readerStarted = Atomic<Bool>(false)
       let done = Atomic<Bool>(false)
       let tornCount = Atomic<Int>(0)
@@ -122,7 +125,7 @@ struct Phase36ReviewRegressionTests {
 
     @Test("Blocker 2: Concurrent handle read/drain vs destroy/shutdown never UAFs or deadlocks")
     func macConcurrentHandleLeaseAndStopDeadlockSafety() async {
-      let stopBridge = MacDisplayLink()
+      let stopBridge = await MainActor.run { MacDisplayLink() }
       if stopBridge.isAvailable {
         let onTickCalls = Atomic<Int>(0)
         stopBridge.setOnTick {
@@ -137,7 +140,7 @@ struct Phase36ReviewRegressionTests {
       }
 
       for _ in 0..<8 {
-        let bridge = MacDisplayLink()
+        let bridge = await MainActor.run { MacDisplayLink() }
         let reader = Task.detached {
           for _ in 0..<400 { _ = bridge.readSnapshot() }
         }

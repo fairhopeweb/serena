@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaLayout
 internal import SerenaRuntime
 
@@ -28,10 +28,10 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>:
   public let sidebarWidth: Float
   public let contentWidth: Float
   public let showsHeaderBar: Bool
-  public let sidebar: Sidebar
-  public let content: Content
-  public let detail: Detail
-  public let provenance: SourceProvenance
+  internal let sidebar: Sidebar
+  internal let content: Content
+  internal let detail: Detail
+  internal let provenance: SourceProvenance
   internal let isThreeColumn: Bool
 
   /// Creates a 2-column split view pairing a collapsible `sidebar` with a primary `detail` pane.
@@ -117,7 +117,7 @@ public struct NavigationSplitView<Sidebar: View, Content: View, Detail: View>:
         splitHeaderBar(showSidebar: layout.showSidebar, theme: theme, onToggle: toggleAction)
         Divider()
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .flexShrink(0)
       let headerNodes = session.withContainerDepth { s in
         s.withParentStackAxis(.vertical) { inner in
@@ -457,7 +457,7 @@ extension NavigationSplitView {
   ) -> some View {
     HStack(alignment: .center, spacing: theme.spacing.sm) {
       HStack(alignment: .center, spacing: 4) {
-        Image(icon: .sidebarLeft, size: 16)
+        Image(systemName: "panel-left", size: 16)
           .foregroundStyle(theme.palette.foreground)
       }
       .padding(horizontal: 8, vertical: 5)
@@ -476,9 +476,9 @@ extension NavigationSplitView {
     .padding(horizontal: theme.spacing.sm, vertical: 6)
     .frame(minHeight: 36)
     .background(theme.palette.surface)
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .flexShrink(0)
-    .role(.toolbar)
+    .accessibilityRole(.toolbar)
     .accessibilityLabel("Split View Controls")
   }
 

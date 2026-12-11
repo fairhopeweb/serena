@@ -1,17 +1,17 @@
 /// Single release entry for Sparkle 2.x RSS appcast XML generation.
-public struct SparkleAppcastItem: Sendable, Equatable {
-  public var title: String
-  public var version: String
-  public var shortVersionString: String
-  public var downloadURL: String
-  public var edSignature: String
-  public var lengthBytes: Int64
-  public var minimumSystemVersion: String
-  public var pubDate: String?
-  public var releaseNotesHTML: String?
-  public var mimeType: String
+package struct SparkleAppcastItem: Sendable, Equatable {
+  package var title: String
+  package var version: String
+  package var shortVersionString: String
+  package var downloadURL: String
+  package var edSignature: String
+  package var lengthBytes: Int64
+  package var minimumSystemVersion: String
+  package var pubDate: String?
+  package var releaseNotesHTML: String?
+  package var mimeType: String
 
-  public init(
+  package init(
     title: String,
     version: String,
     shortVersionString: String,
@@ -59,7 +59,7 @@ extension PackageArtifacts {
 
   /// Merges top-level `<dict>` keys from `overrideXML` into `baseXML`, adding custom keys and
   /// overriding non-mandatory defaults while preserving mandatory bundle identity keys.
-  public static func mergeInfoPlist(
+  package static func mergeInfoPlist(
     _ baseXML: String,
     withOverrideXML overrideXML: String
   ) throws(PackageError) -> String {
@@ -76,7 +76,7 @@ extension PackageArtifacts {
 
   /// Validates an entitlements XML plist and returns `true` when
   /// `com.apple.security.app-sandbox` is explicitly set to `<true/>`.
-  public static func entitlementsContainAppSandbox(
+  package static func entitlementsContainAppSandbox(
     _ xmlText: String
   ) throws(PackageError) -> Bool {
     let dict = try XMLPlistParser.parseRootDictionary(xmlText, field: "entitlements")
@@ -84,7 +84,7 @@ extension PackageArtifacts {
   }
 
   /// Renders a `pkgbuild` component plist disabling bundle relocation for `bundleRelativePath`.
-  public static func renderPKGComponentPlist(bundleRelativePath: String) -> String {
+  package static func renderPKGComponentPlist(bundleRelativePath: String) -> String {
     let cleanPath = Self.stripIllegalXMLScalars(bundleRelativePath)
     let component: PlistValue = .array([
       .dict([
@@ -99,7 +99,7 @@ extension PackageArtifacts {
   }
 
   /// Renders a deterministic, XML-escaped Sparkle 2.x RSS appcast feed.
-  public static func renderSparkleAppcast(
+  package static func renderSparkleAppcast(
     channelTitle: String,
     channelLink: String? = nil,
     items: [SparkleAppcastItem]

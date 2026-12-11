@@ -1,17 +1,17 @@
 public import Observation
 private import SerenaA11y
 private import SerenaCore
-public import SerenaLayout
+package import SerenaLayout
 private import SerenaMotion
 public import SerenaRuntime
 
 // MARK: - ListController
 
-/// `@AppActor`-isolated observable virtual list controller backed by `VariableHeightIndex`.
+/// `@AppActor`-isolated observable controller for a virtual list with variable row heights.
 @AppActor
 @Observable
 public final class ListController {
-  public let index: VariableHeightIndex
+  package let index: VariableHeightIndex
   public private(set) var scrollOffset: Double
   @ObservationIgnored private var _viewportExtent: Double
   @ObservationIgnored private var _overscan: Int
@@ -70,6 +70,8 @@ public final class ListController {
   }
 
   public var count: Int { index.count }
+  /// Number of rows whose measured heights differ from the estimate.
+  public var measuredRowCount: Int { index.measuredCount }
   public var totalContentExtent: Double { index.totalContentExtent }
   public var maxScrollOffset: Double { max(0.0, index.totalContentExtent - viewportExtent) }
 
@@ -129,7 +131,7 @@ public final class ListController {
     return delta
   }
 
-  /// Resolves target scroll offset for `rowIndex` in `O(log N)` using `VariableHeightIndex`.
+  /// Resolves target scroll offset for `rowIndex` in `O(log N)`.
   public func resolveTargetOffset(rowIndex: Int, anchor: ScrollAnchor = .top) -> Double {
     guard count > 0 else { return 0.0 }
     let idx = min(max(rowIndex, 0), count - 1)

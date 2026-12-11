@@ -20,7 +20,7 @@ package final class MultiTapHandler {
 /// Flat, non-generic style, visual, motion, semantic, scroll, and interaction patch.
 ///
 /// Chaining commutative modifiers mutates fields directly on one flat Copy-on-Write `StylePatch`
-/// value rather than nesting generic wrapper trees.
+/// value backed by lazy sub-boxes rather than nesting generic wrapper trees.
 package struct StylePatch {
   private var storage: StylePatchStorage
 
@@ -50,23 +50,29 @@ package struct StylePatch {
     layoutPriority: Float? = nil
   ) {
     let storage = StylePatchStorage()
-    storage.layout = layout
-    storage.visual = visual
-    storage.scrollEnabled = scrollEnabled
-    storage.scrollAxisLock = scrollAxisLock
-    storage.id = id
-    storage.role = role
-    storage.label = label
-    storage.value = value
-    storage.checked = checked
-    storage.disabled = disabled
-    storage.focusable = focusable
-    storage.liveRegion = liveRegion
-    storage.onPointer = onPointer
-    storage.onKeyDown = onKeyDown
-    storage.onIncrement = onIncrement
-    storage.onDecrement = onDecrement
-    storage.layoutPriority = layoutPriority
+    if layout != defaultCompactStyle || layoutPriority != nil {
+      storage.layoutBox.current.compact = layout
+      storage.layoutBox.current.layoutPriority = layoutPriority
+    }
+    if visual != NodeVisual.empty {
+      storage.visualBox.current.node = visual
+    }
+    if id != nil || role != nil || label != nil || value != nil || checked != nil || disabled
+      || focusable != nil || liveRegion != .off
+    {
+      storage.semanticsBox.current = StyleSemanticsBox(
+        id: id, role: role, label: label, value: value, checked: checked, disabled: disabled,
+        focusable: focusable, liveRegion: liveRegion
+      )
+    }
+    if scrollEnabled || scrollAxisLock != .none || onPointer != nil || onKeyDown != nil
+      || onIncrement != nil || onDecrement != nil
+    {
+      storage.interactionBox.current = StyleInteractionBox(
+        scrollEnabled: scrollEnabled, scrollAxisLock: scrollAxisLock, onPointer: onPointer,
+        onKeyDown: onKeyDown, onIncrement: onIncrement, onDecrement: onDecrement
+      )
+    }
     storage.assigned = assigned ?? storage.inferAssignedFields()
     self.storage = storage
   }
@@ -96,6 +102,8 @@ package struct StylePatch {
   }
 }
 
+// MARK: - Layout & Visual Properties
+
 extension StylePatch {
   package var assigned: StylePatchFields {
     get { storage.assigned }
@@ -103,374 +111,313 @@ extension StylePatch {
   }
 
   package var layout: CompactStyle {
-    _read { yield storage.layout }
-    _modify { yield &ensureUnique().layout }
+    _read { yield storage.layoutBox.current.compact }
+    _modify { yield &ensureUnique().layoutBox.current.compact }
   }
 
   package var visual: NodeVisual {
-    _read { yield storage.visual }
-    _modify { yield &ensureUnique().visual }
+    _read { yield storage.visualBox.current.node }
+    _modify { yield &ensureUnique().visualBox.current.node }
   }
 
   package var gridColumns: [GridTrack] {
-    get { storage.gridColumns }
-    _modify { yield &ensureUnique().gridColumns }
+    get { storage.layoutBox.current.gridColumns }
+    _modify { yield &ensureUnique().layoutBox.current.gridColumns }
   }
 
   package var gridRows: [GridTrack] {
-    get { storage.gridRows }
-    _modify { yield &ensureUnique().gridRows }
-  }
-
-  package var motionSpec: MotionAnimationSpec? {
-    get { storage.motionSpec }
-    set { ensureUnique().motionSpec = newValue }
-  }
-
-  package var motion: MotionCurve? {
-    get { storage.motionSpec?.curve }
-    set { ensureUnique().motionSpec = newValue.map { MotionAnimationSpec(curve: $0) } }
-  }
-
-  package var transition: Transition? {
-    get { storage.transition }
-    set { ensureUnique().transition = newValue }
-  }
-
-  package var loopSpecs: [LoopSpec] {
-    get { storage.loopSpecs }
-    _modify { yield &ensureUnique().loopSpecs }
-  }
-
-  package var textContentTransition: TextContentTransitionMode {
-    get { storage.textContentTransition }
-    set { ensureUnique().textContentTransition = newValue }
-  }
-
-  package var scrollEnabled: Bool {
-    get { storage.scrollEnabled }
-    set { ensureUnique().scrollEnabled = newValue }
-  }
-
-  package var scrollAxisLock: ScrollAxisLock {
-    get { storage.scrollAxisLock }
-    set { ensureUnique().scrollAxisLock = newValue }
-  }
-
-  package var id: String? {
-    get { storage.id }
-    set { ensureUnique().id = newValue }
-  }
-
-  package var role: SemanticRole? {
-    get { storage.role }
-    set { ensureUnique().role = newValue }
-  }
-
-  package var label: String? {
-    get { storage.label }
-    set { ensureUnique().label = newValue }
-  }
-
-  package var value: String? {
-    get { storage.value }
-    set { ensureUnique().value = newValue }
-  }
-
-  package var accessibilityDescription: String? {
-    get { storage.accessibilityDescription }
-    set { ensureUnique().accessibilityDescription = newValue }
-  }
-
-  package var checked: Bool? {
-    get { storage.checked }
-    set { ensureUnique().checked = newValue }
-  }
-
-  package var disabled: Bool {
-    get { storage.disabled }
-    set { ensureUnique().disabled = newValue }
-  }
-
-  package var focusable: Bool? {
-    get { storage.focusable }
-    set { ensureUnique().focusable = newValue }
-  }
-
-  package var modal: Bool {
-    get { storage.modal }
-    set { ensureUnique().modal = newValue }
-  }
-
-  package var collapsed: Bool {
-    get { storage.collapsed }
-    set { ensureUnique().collapsed = newValue }
-  }
-
-  package var accessibilityHidden: Bool {
-    get { storage.accessibilityHidden }
-    set { ensureUnique().accessibilityHidden = newValue }
-  }
-
-  package var accessibilityTraits: AccessibilityTraits {
-    get { storage.accessibilityTraits }
-    set { ensureUnique().accessibilityTraits = newValue }
-  }
-
-  package var accessibilityIdentifier: String? {
-    get { storage.accessibilityIdentifier }
-    set { ensureUnique().accessibilityIdentifier = newValue }
-  }
-
-  package var liveRegion: LiveRegionPoliteness {
-    get { storage.liveRegion }
-    set { ensureUnique().liveRegion = newValue }
-  }
-
-  package var setIndex: Int? {
-    get { storage.setIndex }
-    set { ensureUnique().setIndex = newValue }
-  }
-
-  package var setSize: Int? {
-    get { storage.setSize }
-    set { ensureUnique().setSize = newValue }
-  }
-
-  package var textSelection: Range<Int>? {
-    get { storage.textSelection }
-    set { ensureUnique().textSelection = newValue }
-  }
-
-  package var textColor: Color? {
-    get { storage.textColor }
-    set { ensureUnique().textColor = newValue }
-  }
-
-  package var fontSize: Float? {
-    get { storage.fontSize }
-    set { ensureUnique().fontSize = newValue }
-  }
-
-  package var fontWeight: FontWeight? {
-    get { storage.fontWeight }
-    set { ensureUnique().fontWeight = newValue }
-  }
-
-  package var backgroundStyle: AnyShapeStyle? {
-    get { storage.backgroundStyle }
-    set { ensureUnique().backgroundStyle = newValue }
+    get { storage.layoutBox.current.gridRows }
+    _modify { yield &ensureUnique().layoutBox.current.gridRows }
   }
 
   package var defaultPaddingEdges: Edge.Set {
-    get { storage.defaultPaddingEdges }
-    set { ensureUnique().defaultPaddingEdges = newValue }
+    get { storage.layoutBox.current.defaultPaddingEdges }
+    set { ensureUnique().layoutBox.current.defaultPaddingEdges = newValue }
   }
 
   package var expandWidth: Bool {
-    get { storage.expandWidth }
-    set { ensureUnique().expandWidth = newValue }
+    get { storage.layoutBox.current.expandWidth }
+    set { ensureUnique().layoutBox.current.expandWidth = newValue }
   }
 
   package var expandHeight: Bool {
-    get { storage.expandHeight }
-    set { ensureUnique().expandHeight = newValue }
+    get { storage.layoutBox.current.expandHeight }
+    set { ensureUnique().layoutBox.current.expandHeight = newValue }
   }
 
   package var frameAlignment: Alignment? {
-    get { storage.frameAlignment }
-    set { ensureUnique().frameAlignment = newValue }
+    get { storage.layoutBox.current.frameAlignment }
+    set { ensureUnique().layoutBox.current.frameAlignment = newValue }
   }
 
-  package var foregroundStyle: AnyShapeStyle? {
-    get { storage.foregroundStyle }
-    set { ensureUnique().foregroundStyle = newValue }
+  package var layoutPriority: Float? {
+    get { storage.layoutBox.current.layoutPriority }
+    set {
+      let unique = ensureUnique()
+      unique.layoutBox.current.layoutPriority = newValue
+      unique.layoutBox.current.compact.layoutPriority =
+        (newValue?.isFinite == true) ? (newValue ?? 0) : 0
+      unique.assigned.insert(.layoutPriority)
+    }
   }
 
-  package var secondaryForegroundStyle: AnyShapeStyle? {
-    get { storage.secondaryForegroundStyle }
-    set { ensureUnique().secondaryForegroundStyle = newValue }
+  package var backgroundStyle: AnyShapeStyle? {
+    get { storage.visualBox.current.backgroundStyle }
+    set { ensureUnique().visualBox.current.backgroundStyle = newValue }
   }
 
-  package var tertiaryForegroundStyle: AnyShapeStyle? {
-    get { storage.tertiaryForegroundStyle }
-    set { ensureUnique().tertiaryForegroundStyle = newValue }
+  package var motionSpec: MotionAnimationSpec? {
+    get { storage.visualBox.current.motionSpec }
+    set { ensureUnique().visualBox.current.motionSpec = newValue }
   }
 
-  package var textFont: TextStyle? {
-    get { storage.textFont }
-    set { ensureUnique().textFont = newValue }
+  package var motion: MotionCurve? {
+    get { storage.visualBox.current.motionSpec?.curve }
+    set {
+      ensureUnique().visualBox.current.motionSpec = newValue.map { MotionAnimationSpec(curve: $0) }
+    }
   }
 
-  package var semanticFont: Font? {
-    get { storage.semanticFont }
-    set { ensureUnique().semanticFont = newValue }
+  package var transition: Transition? {
+    get { storage.visualBox.current.transition }
+    set { ensureUnique().visualBox.current.transition = newValue }
   }
 
-  package var fontDesign: FontDesign? {
-    get { storage.fontDesign }
-    set { ensureUnique().fontDesign = newValue }
+  package var loopSpecs: [LoopSpec] {
+    get { storage.visualBox.current.loopSpecs }
+    _modify { yield &ensureUnique().visualBox.current.loopSpecs }
   }
 
-  package var fontWidth: FontWidth? {
-    get { storage.fontWidth }
-    set { ensureUnique().fontWidth = newValue }
-  }
-
-  package var fontFamily: String? {
-    get { storage.fontFamily }
-    set { ensureUnique().fontFamily = newValue }
-  }
-
-  package var isBold: Bool? {
-    get { storage.isBold }
-    set { ensureUnique().isBold = newValue }
-  }
-
-  package var isItalic: Bool? {
-    get { storage.isItalic }
-    set { ensureUnique().isItalic = newValue }
-  }
-
-  package var isUnderlined: Bool? {
-    get { storage.isUnderlined }
-    set { ensureUnique().isUnderlined = newValue }
-  }
-
-  package var isStrikethrough: Bool? {
-    get { storage.isStrikethrough }
-    set { ensureUnique().isStrikethrough = newValue }
-  }
-
-  package var multilineTextAlignment: TextAlignment? {
-    get { storage.multilineTextAlignment }
-    set { ensureUnique().multilineTextAlignment = newValue }
-  }
-
-  package var lineLimit: Int? {
-    get { storage.lineLimit }
-    set { ensureUnique().lineLimit = newValue }
-  }
-
-  package var truncationMode: TruncationMode? {
-    get { storage.truncationMode }
-    set { ensureUnique().truncationMode = newValue }
-  }
-
-  package var minimumScaleFactor: Float? {
-    get { storage.minimumScaleFactor }
-    set { ensureUnique().minimumScaleFactor = newValue }
-  }
-
-  package var baselineOffset: Float? {
-    get { storage.baselineOffset }
-    set { ensureUnique().baselineOffset = newValue }
+  package var textContentTransition: TextContentTransitionMode {
+    get { storage.visualBox.current.textContentTransition }
+    set { ensureUnique().visualBox.current.textContentTransition = newValue }
   }
 }
 
+// MARK: - Typography & Foreground Properties
+
 extension StylePatch {
+  package var textColor: Color? {
+    get { storage.visualBox.current.textColor }
+    set { ensureUnique().visualBox.current.textColor = newValue }
+  }
+
+  package var fontSize: Float? {
+    get { storage.visualBox.current.fontSize }
+    set { ensureUnique().visualBox.current.fontSize = newValue }
+  }
+
+  /// Only values selected by `assigned` participate in a merge, including explicit nil resets.
+  internal var textEnvironment: EnvironmentValues {
+    _read { yield storage.textEnvironment }
+    _modify { yield &ensureUnique().textEnvironment }
+  }
+
+  package var fontWeight: FontWeight? {
+    get { storage.textEnvironment.rawFontWeight }
+    set { textEnvironment.fontWeight = newValue }
+  }
+
+  package var foregroundStyle: AnyShapeStyle? {
+    get { storage.textEnvironment.rawForegroundStyle }
+    set { textEnvironment.foregroundStyle = newValue }
+  }
+}
+
+// MARK: - Semantics
+
+extension StylePatch {
+  package var id: String? {
+    get { storage.semanticsBox.current.id }
+    set { ensureUnique().semanticsBox.current.id = newValue }
+  }
+
+  package var role: SemanticRole? {
+    get { storage.semanticsBox.current.role }
+    set { ensureUnique().semanticsBox.current.role = newValue }
+  }
+
+  package var label: String? {
+    get { storage.semanticsBox.current.label }
+    set { ensureUnique().semanticsBox.current.label = newValue }
+  }
+
+  package var value: String? {
+    get { storage.semanticsBox.current.value }
+    set { ensureUnique().semanticsBox.current.value = newValue }
+  }
+
+  package var accessibilityDescription: String? {
+    get { storage.semanticsBox.current.accessibilityDescription }
+    set { ensureUnique().semanticsBox.current.accessibilityDescription = newValue }
+  }
+
+  package var checked: Bool? {
+    get { storage.semanticsBox.current.checked }
+    set { ensureUnique().semanticsBox.current.checked = newValue }
+  }
+
+  package var disabled: Bool {
+    get { storage.semanticsBox.current.disabled }
+    set { ensureUnique().semanticsBox.current.disabled = newValue }
+  }
+
+  package var focusable: Bool? {
+    get { storage.semanticsBox.current.focusable }
+    set { ensureUnique().semanticsBox.current.focusable = newValue }
+  }
+
+  package var modal: Bool {
+    get { storage.semanticsBox.current.modal }
+    set { ensureUnique().semanticsBox.current.modal = newValue }
+  }
+
+  package var collapsed: Bool {
+    get { storage.semanticsBox.current.collapsed }
+    set { ensureUnique().semanticsBox.current.collapsed = newValue }
+  }
+
+  package var accessibilityHidden: Bool {
+    get { storage.semanticsBox.current.accessibilityHidden }
+    set { ensureUnique().semanticsBox.current.accessibilityHidden = newValue }
+  }
+
+  package var accessibilityTraits: AccessibilityTraits {
+    get { storage.semanticsBox.current.accessibilityTraits }
+    set { ensureUnique().semanticsBox.current.accessibilityTraits = newValue }
+  }
+
+  package var accessibilityIdentifier: String? {
+    get { storage.semanticsBox.current.accessibilityIdentifier }
+    set { ensureUnique().semanticsBox.current.accessibilityIdentifier = newValue }
+  }
+
+  package var liveRegion: LiveRegionPoliteness {
+    get { storage.semanticsBox.current.liveRegion }
+    set { ensureUnique().semanticsBox.current.liveRegion = newValue }
+  }
+
+  package var setIndex: Int? {
+    get { storage.semanticsBox.current.setIndex }
+    set { ensureUnique().semanticsBox.current.setIndex = newValue }
+  }
+
+  package var setSize: Int? {
+    get { storage.semanticsBox.current.setSize }
+    set { ensureUnique().semanticsBox.current.setSize = newValue }
+  }
+
+  package var textSelection: Range<Int>? {
+    get { storage.semanticsBox.current.textSelection }
+    set { ensureUnique().semanticsBox.current.textSelection = newValue }
+  }
+}
+
+// MARK: - Scroll & Interaction
+
+extension StylePatch {
+  package var scrollEnabled: Bool {
+    get { storage.interactionBox.current.scrollEnabled }
+    set { ensureUnique().interactionBox.current.scrollEnabled = newValue }
+  }
+
+  package var scrollAxisLock: ScrollAxisLock {
+    get { storage.interactionBox.current.scrollAxisLock }
+    set { ensureUnique().interactionBox.current.scrollAxisLock = newValue }
+  }
+
   package var onPress: (@AppActor () -> Void)? {
-    get { storage.onPress }
-    set { ensureUnique().onPress = newValue }
+    get { storage.interactionBox.current.onPress }
+    set { ensureUnique().interactionBox.current.onPress = newValue }
   }
 
   package var onHover: (@AppActor (Bool) -> Void)? {
-    get { storage.onHover }
-    set { ensureUnique().onHover = newValue }
+    get { storage.interactionBox.current.onHover }
+    set { ensureUnique().interactionBox.current.onHover = newValue }
   }
 
   package var onTextChange: (@AppActor (String) -> Void)? {
-    get { storage.onTextChange }
-    set { ensureUnique().onTextChange = newValue }
+    get { storage.interactionBox.current.onTextChange }
+    set { ensureUnique().interactionBox.current.onTextChange = newValue }
   }
 
   package var onPointer: (@AppActor (PointerEvent, LayoutRect) -> Void)? {
-    get { storage.onPointer }
+    get { storage.interactionBox.current.onPointer }
     set {
       let unique = ensureUnique()
-      unique.onPointer = newValue
+      unique.interactionBox.current.onPointer = newValue
       unique.assigned.insert(.onPointer)
     }
   }
 
   package var onKeyDown: (@AppActor (KeyEvent) -> Bool)? {
-    get { storage.onKeyDown }
+    get { storage.interactionBox.current.onKeyDown }
     set {
       let unique = ensureUnique()
-      unique.onKeyDown = newValue
+      unique.interactionBox.current.onKeyDown = newValue
       unique.assigned.insert(.onKeyDown)
     }
   }
 
   package var onIncrement: (@AppActor () -> Void)? {
-    get { storage.onIncrement }
+    get { storage.interactionBox.current.onIncrement }
     set {
       let unique = ensureUnique()
-      unique.onIncrement = newValue
+      unique.interactionBox.current.onIncrement = newValue
       unique.assigned.insert(.onIncrement)
     }
   }
 
   package var onDecrement: (@AppActor () -> Void)? {
-    get { storage.onDecrement }
+    get { storage.interactionBox.current.onDecrement }
     set {
       let unique = ensureUnique()
-      unique.onDecrement = newValue
+      unique.interactionBox.current.onDecrement = newValue
       unique.assigned.insert(.onDecrement)
     }
   }
 
   package var multiTap: MultiTapHandler? {
-    get { storage.multiTap }
+    get { storage.interactionBox.current.multiTap }
     set {
       let unique = ensureUnique()
-      unique.multiTap = newValue
+      unique.interactionBox.current.multiTap = newValue
       unique.assigned.insert(.multiTap)
     }
   }
 
   package var gestures: [GestureAttachment] {
-    get { storage.gestures }
-    _modify { yield &ensureUnique().gestures }
+    get { storage.interactionBox.current.gestures }
+    _modify { yield &ensureUnique().interactionBox.current.gestures }
   }
 
   package var keyboardShortcut: KeyboardShortcut? {
-    get { storage.keyboardShortcut }
-    set { ensureUnique().keyboardShortcut = newValue }
+    get { storage.interactionBox.current.keyboardShortcut }
+    set { ensureUnique().interactionBox.current.keyboardShortcut = newValue }
   }
 
   package var draggable: DraggableSpec? {
-    get { storage.draggable }
-    set { ensureUnique().draggable = newValue }
+    get { storage.interactionBox.current.draggable }
+    set { ensureUnique().interactionBox.current.draggable = newValue }
   }
 
   package var dropDestination: DropDestinationSpec? {
-    get { storage.dropDestination }
-    set { ensureUnique().dropDestination = newValue }
-  }
-
-  package var layoutPriority: Float? {
-    get { storage.layoutPriority }
-    set {
-      let unique = ensureUnique()
-      unique.layoutPriority = newValue
-      unique.layout.layoutPriority = (newValue?.isFinite == true) ? (newValue ?? 0) : 0
-      unique.assigned.insert(.layoutPriority)
-    }
+    get { storage.interactionBox.current.dropDestination }
+    set { ensureUnique().interactionBox.current.dropDestination = newValue }
   }
 
   package var isWindowDragRegion: Bool {
-    get { storage.isWindowDragRegion }
-    set { ensureUnique().isWindowDragRegion = newValue }
+    get { storage.interactionBox.current.isWindowDragRegion }
+    set { ensureUnique().interactionBox.current.isWindowDragRegion = newValue }
   }
 
   package var cursorStyle: CursorStyle? {
-    get { storage.cursorStyle }
-    set { ensureUnique().cursorStyle = newValue }
+    get { storage.interactionBox.current.cursorStyle }
+    set { ensureUnique().interactionBox.current.cursorStyle = newValue }
   }
 
   package var focusEffectDisabled: Bool {
-    get { storage.focusEffectDisabled }
-    set { ensureUnique().focusEffectDisabled = newValue }
+    get { storage.interactionBox.current.focusEffectDisabled }
+    set { ensureUnique().interactionBox.current.focusEffectDisabled = newValue }
   }
 }

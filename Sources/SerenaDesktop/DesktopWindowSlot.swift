@@ -1,0 +1,124 @@
+internal import SerenaCore
+internal import SerenaHost
+internal import SerenaLayout
+internal import SerenaUI
+
+/// Thread 0 owns the worker handle and the shell state applied to this window. Only the
+/// immutable context crosses into the app and render lanes.
+internal struct DesktopWindowSlot {
+  let context: DesktopWindowContext
+  var lastForwardedWindowRedraw = false
+  private(set) var workersTask: Task<Void, Never>?
+  private(set) var isTextInputActive = false
+  private var lastAppliedRevision: UInt64 = 0
+  private var lastTextInputRect: LayoutRect?
+  private var lastCursorStyle: CursorStyle = .default
+  private var lastDragRegions: [LayoutRect] = []
+  private var lastRequestedContentSize: SIMD2<Float>?
+  private var lastBringToFrontGeneration: UInt64 = 0
+
+  init(context: DesktopWindowContext) {
+    self.context = context
+  }
+
+  mutating func startWorkers(reportingTo errorBox: DesktopErrorBox) {
+    workersTask = DesktopWindowWorkers(context: context).start(reportingTo: errorBox)
+  }
+
+  @discardableResult
+  mutating func applyPendingShellUpdates() -> DesktopShellControlSnapshot {
+    let (snapshot, pendingTree) = context.shellControls.takeShellUpdate()
+    let hasPendingNativeCommands = context.nativeSurfaceReconciler.hasPendingCommands
+    if snapshot.revision != lastAppliedRevision || pendingTree != nil
+      || hasPendingNativeCommands
+    {
+      lastAppliedRevision = snapshot.revision
+      applyShellControls(snapshot)
+      context.nativeSurfaceReconciler.reconcile(snapshot.nativeSurfacePlacements)
+      if let desiredSize = snapshot.desiredContentSize,
+        context.descriptor.contentSizing != .none
+      {
+        applyContentSizingIfNeeded(desiredSize)
+      }
+      if snapshot.bringToFrontGeneration != lastBringToFrontGeneration {
+        lastBringToFrontGeneration = snapshot.bringToFrontGeneration
+        context.host.raise()
+        if context.host.videoDriverName == "cocoa" {
+          MacOpenURLBridge.bringAppToFront()
+        }
+      }
+      if let tree = pendingTree, context.a11yBridge?.submit(tree) == true {
+        context.statsStore.incrementA11yUpdatesSubmitted()
+      }
+    }
+    return snapshot
+  }
+
+  private mutating func applyContentSizingIfNeeded(_ desiredSize: SIMD2<Float>) {
+    if let lastRequested = lastRequestedContentSize,
+      abs(desiredSize.x - lastRequested.x) <= 0.5 && abs(desiredSize.y - lastRequested.y) <= 0.5
+    {
+      return
+    }
+    let ws = context.host.windowState
+    lastRequestedContentSize = desiredSize
+    guard abs(desiredSize.x - ws.width) > 0.5 || abs(desiredSize.y - ws.height) > 0.5 else {
+      return
+    }
+    let currentFrame = context.host.windowFrame()
+    let nextFrame = LayoutRect(
+      x: currentFrame.x,
+      y: currentFrame.y,
+      width: desiredSize.x,
+      height: desiredSize.y
+    )
+    context.host.setFrame(nextFrame)
+    let updatedWS = context.host.windowState
+    _ = context.shellControls.updateWindowGeometry(updatedWS)
+    if !updatedWS.isSurfacePaused {
+      context.renderChannel.requestResizeAndPresent(
+        width: updatedWS.pixelWidth,
+        height: updatedWS.pixelHeight,
+        clearReconfigureRetry: true
+      )
+    }
+  }
+
+  private mutating func applyShellControls(_ snapshot: DesktopShellControlSnapshot) {
+    let window = context.host
+    if let rect = snapshot.activeTextInputRect {
+      if lastTextInputRect != rect {
+        window.setTextInputArea(rect: rect, cursorOffset: 0)
+        lastTextInputRect = rect
+      }
+      if !isTextInputActive {
+        window.startTextInput()
+        isTextInputActive = true
+      }
+    } else if isTextInputActive {
+      window.stopTextInput()
+      isTextInputActive = false
+      lastTextInputRect = nil
+    }
+    if snapshot.activeCursorStyle != lastCursorStyle {
+      window.setCursor(snapshot.activeCursorStyle)
+      lastCursorStyle = snapshot.activeCursorStyle
+    }
+    if snapshot.windowDragRegions != lastDragRegions {
+      window.setDragRegions(snapshot.windowDragRegions)
+      lastDragRegions = snapshot.windowDragRegions
+    }
+  }
+
+  func forwardPendingReconfigureIfNeeded(snapshot: DesktopShellControlSnapshot) {
+    guard snapshot.pendingReconfigure else { return }
+    let ws = context.host.windowState
+    _ = context.shellControls.updateWindowGeometry(ws)
+    context.shellControls.clearPendingReconfigure()
+    if !ws.isSurfacePaused && context.usedHardwareSurface {
+      context.renderChannel.requestResizeAndPresent(
+        width: ws.pixelWidth, height: ws.pixelHeight, clearReconfigureRetry: false
+      )
+    }
+  }
+}

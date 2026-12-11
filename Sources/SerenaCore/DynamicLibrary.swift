@@ -16,11 +16,11 @@
 /// The loaded module handle is retained for the lifetime of the `DynamicLibrary` instance and
 /// automatically closed in `deinit` unless `closeOnDeinit` is `false`.
 @safe
-public final class DynamicLibrary: @unchecked Sendable {
+package final class DynamicLibrary: @unchecked Sendable {
   /// Path or library name passed when opening this dynamic library.
-  public let path: String
+  package let path: String
   /// Whether `deinit` closes the underlying OS library handle.
-  public let closeOnDeinit: Bool
+  package let closeOnDeinit: Bool
 
   #if os(Windows)
     private let module: HMODULE
@@ -29,7 +29,7 @@ public final class DynamicLibrary: @unchecked Sendable {
   #endif
 
   /// Opens a dynamic library at `path`, returning `nil` if `path` is invalid or cannot be loaded.
-  public init?(path: String, closeOnDeinit: Bool = true) {
+  package init?(path: String, closeOnDeinit: Bool = true) {
     guard !path.isEmpty, !path.utf8.contains(0) else {
       return nil
     }
@@ -62,7 +62,7 @@ public final class DynamicLibrary: @unchecked Sendable {
 
   /// Attempts to open each candidate path in order and returns the first successfully loaded
   /// `DynamicLibrary`.
-  public static func openFirst(
+  package static func openFirst(
     in candidates: [String],
     closeOnDeinit: Bool = true
   ) -> DynamicLibrary? {
@@ -84,7 +84,7 @@ public final class DynamicLibrary: @unchecked Sendable {
   }
 
   /// Resolves a C symbol by name and returns its non-zero address, or `nil` when absent.
-  public func symbolAddress(named name: String) -> UInt? {
+  package func symbolAddress(named name: String) -> UInt? {
     guard let raw = unsafe symbolPointer(named: name) else {
       return nil
     }
@@ -93,13 +93,13 @@ public final class DynamicLibrary: @unchecked Sendable {
   }
 
   /// Returns `true` when `name` resolves to a non-null symbol in this library.
-  public func hasSymbol(named name: String) -> Bool {
+  package func hasSymbol(named name: String) -> Bool {
     symbolAddress(named: name) != nil
   }
 
   /// Resolves a C symbol by name as a raw pointer for typed FFI binding inside `@safe` leaves.
   @unsafe
-  public func symbolPointer(named name: String) -> UnsafeMutableRawPointer? {
+  package func symbolPointer(named name: String) -> UnsafeMutableRawPointer? {
     guard !name.isEmpty, !name.utf8.contains(0) else {
       return nil
     }
@@ -123,12 +123,24 @@ public final class DynamicLibrary: @unchecked Sendable {
 
   /// Resolves a C symbol by name and casts it to the requested C function pointer or pointer type.
   @unsafe
-  public func unsafeSymbol<T>(named name: String, as type: T.Type = T.self) -> T? {
+  package func unsafeSymbol<T>(named name: String, as type: T.Type = T.self) -> T? {
     guard let raw = unsafe symbolPointer(named: name) else {
       return nil
     }
     return unsafe unsafeBitCast(raw, to: type)
   }
+
+  #if canImport(Glibc)
+    /// Glibc's `RTLD_DEFAULT` is a null handle. The caller must match the symbol's ABI and
+    /// ensure its defining library stays loaded while the function pointer is in use.
+    @unsafe
+    package static func unsafeProcessSymbol<T>(named name: String, as type: T.Type = T.self) -> T? {
+      guard !name.isEmpty, !name.utf8.contains(0) else { return nil }
+      let symbol = name.withCString { unsafe dlsym(nil, $0) }
+      guard let raw = unsafe symbol else { return nil }
+      return unsafe unsafeBitCast(raw, to: type)
+    }
+  #endif
 
   #if os(Windows)
     private static func windowsLoadFlags(for path: String) -> DWORD {

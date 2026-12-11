@@ -1,18 +1,18 @@
-@_exported public import SerenaHostSPI
+package import SerenaHostSPI
 
 #if os(macOS)
-  @_exported public import SerenaMacWebView
+  internal import SerenaMacWebView
 #endif
 
 /// Platform factory constructing the active live or headless `WebViewDriver`.
-public enum WebViewDriverFactory {
+package enum WebViewDriverFactory {
   internal static let sharedHeadlessDriver = HeadlessWebViewDriver()
   internal static let sharedLiveDriver: any WebViewDriver = makeLiveDefault()
 
   /// Returns the live OS `WebViewDriver` for the current platform (`MacWebViewDriver` on macOS,
   /// `LinuxWebKitGTKDriver` on Linux, `Win32WebViewDriver` on Windows, or `HeadlessWebViewDriver`
   /// on headless targets).
-  public static func makeLiveDefault() -> any WebViewDriver {
+  package static func makeLiveDefault() -> any WebViewDriver {
     #if os(macOS)
       return MacWebViewDriver()
     #elseif os(Linux)
@@ -25,7 +25,7 @@ public enum WebViewDriverFactory {
   }
 
   /// Returns a fresh isolated `HeadlessWebViewDriver` suitable for deterministic tests.
-  public static func makeHeadless() -> HeadlessWebViewDriver {
+  package static func makeHeadless() -> HeadlessWebViewDriver {
     HeadlessWebViewDriver()
   }
 }

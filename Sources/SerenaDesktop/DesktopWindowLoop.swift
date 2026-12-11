@@ -200,7 +200,12 @@ extension DesktopWindowLoop {
     let panelController = session.daemon.panelController
     let togglePanelAction = session.daemon.togglePanelAction
     let globalShortcuts = session.daemon.shortcutCenter
-    let displayRefreshHz = session.daemon.displayLinkPacer.maximumRefreshHz
+    let window = host.nativeWindowHandle
+    let pacer =
+      session.options.displayLinkPacerFactory?(window)
+      ?? DisplayLinkPacer(useNativeDisplayLink: host.videoDriverName == "cocoa", window: window)
+    pacer.updateEnvironment(isFocused: ws.isFocused, now: session.elapsedSeconds())
+    let displayRefreshHz = pacer.maximumRefreshHz
     let shellServices = session.daemon.shellServices
     let safeArea = ws.safeAreaInsets
     let hooks = session.hooks
@@ -212,7 +217,7 @@ extension DesktopWindowLoop {
         togglePanelAction: togglePanelAction, globalShortcuts: globalShortcuts,
         displayRefreshHz: displayRefreshHz, shellServices: shellServices,
         nativeSurfaceReconciler: nativeSurfaceReconciler,
-        parentWindow: host.nativeWindowHandle, makeRootOverride: makeRootOverride,
+        parentWindow: window, makeRootOverride: makeRootOverride,
         hooks: hooks, appChannel: appChannel, renderChannel: renderChannel
       )
     }
@@ -234,7 +239,7 @@ extension DesktopWindowLoop {
       shellControls: shellControls, appChannel: appChannel, renderChannel: renderChannel,
       a11yBridge: a11yBridge, nativeSurfaceReconciler: nativeSurfaceReconciler,
       controller: session.controller, statsStore: session.statsStore, options: session.options,
-      displayLinkPacer: session.daemon.displayLinkPacer, elapsedSeconds: session.elapsedSeconds
+      displayLinkPacer: pacer, elapsedSeconds: session.elapsedSeconds
     )
     return (DesktopWindowSlot(context: context), surfaceDescriptor)
   }
@@ -355,9 +360,7 @@ extension DesktopWindowLoop {
       guard !context.shellControls.isCloseRequested && context.host.windowState.isOpen else {
         continue
       }
-      slots[index].workersTask = Task.detached(priority: .userInitiated) {
-        await Self.runWindowWorkerGroup(context: context, workerErrorBox: workerErrorBox)
-      }
+      slots[index].startWorkers(reportingTo: workerErrorBox)
     }
   }
 
@@ -372,17 +375,12 @@ extension DesktopWindowLoop {
   ) -> Task<Void, Never>? {
     guard onPrimaryHostReady != nil || onWindowsReady != nil else { return nil }
     let handles = slots.map { $0.context.makeHandle() }
-    return Task.detached(priority: .userInitiated) {
-      do {
-        if let onPrimaryHostReady, let primary = handles.first {
-          try await onPrimaryHostReady(primary.appHost, controller)
-        }
-        if let onWindowsReady {
-          try await onWindowsReady(handles)
-        }
-      } catch {
-        callbackErrorBox.storeError(error)
-        controller.requestStop()
+    return startSessionTask(controller: controller, reportingTo: callbackErrorBox) {
+      if let onPrimaryHostReady, let primary = handles.first {
+        try await onPrimaryHostReady(primary.appHost, controller)
+      }
+      if let onWindowsReady {
+        try await onWindowsReady(handles)
       }
     }
   }
@@ -400,7 +398,7 @@ extension DesktopWindowLoop {
 
       var closingIndices: [Int] = []
       for index in slots.indices {
-        let snapshot = Self.applyPendingShellUpdates(slot: &slots[index])
+        let snapshot = slots[index].applyPendingShellUpdates()
         let ctx = slots[index].context
         if snapshot.isCloseRequested || !ctx.host.windowState.isOpen
           || session.controller.isCloseRequested(for: ctx.windowID)
@@ -408,7 +406,7 @@ extension DesktopWindowLoop {
           closingIndices.append(index)
           continue
         }
-        Self.forwardPendingReconfigureIfNeeded(snapshot: snapshot, context: ctx)
+        slots[index].forwardPendingReconfigureIfNeeded(snapshot: snapshot)
       }
 
       if !closingIndices.isEmpty {
@@ -478,9 +476,10 @@ extension DesktopWindowLoop {
       }
       await appState.clearWakeAndDetachSurface()
     }
+    ctx.displayLinkPacer.invalidate()
     ctx.nativeSurfaceReconciler.destroyAll()
     ctx.a11yBridge?.teardown()
-    if slot.shellSync.isTextInputActive {
+    if slot.isTextInputActive {
       ctx.host.stopTextInput()
     }
     ctx.host.close()
@@ -528,11 +527,12 @@ extension DesktopWindowLoop {
     }
 
     for slot in remaining.reversed() {
+      slot.context.displayLinkPacer.invalidate()
       slot.context.nativeSurfaceReconciler.destroyAll()
       slot.context.a11yBridge?.teardown()
     }
     for slot in remaining.reversed() {
-      if slot.shellSync.isTextInputActive {
+      if slot.isTextInputActive {
         slot.context.host.stopTextInput()
       }
       slot.context.host.close()

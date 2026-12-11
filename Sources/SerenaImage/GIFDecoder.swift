@@ -1,11 +1,11 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Pure-Swift GIF87a / GIF89a static and animated decoder.
 ///
 /// Supports global and local color tables, bounds-checked variable-width LZW decompression,
 /// 4-pass interlacing, Graphic Control Extension transparency and frame delays, canvas disposal
 /// methods (`.none`, `.background`, `.previous`), and `NETSCAPE2.0` loop counts.
-public enum GIFDecoder {
+package enum GIFDecoder {
   private static let maxFrames = 1_024
   private static let maxTotalPixels = 67_108_864
   private static let maxLZWStreamBytes = 64 * 1_024 * 1_024
@@ -28,7 +28,7 @@ public enum GIFDecoder {
   }
 
   /// Decodes the first frame of a GIF87a/GIF89a stream into an `RGBA8Framebuffer`.
-  public static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
+  package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     let animated = try decodeInternal(bytes, frameLimit: 1)
     guard let first = animated.frames.first else {
       throw .corruptData("GIF contains no image frames")
@@ -37,7 +37,7 @@ public enum GIFDecoder {
   }
 
   /// Decodes all frames of a GIF87a/GIF89a stream into an `AnimatedImage`.
-  public static func decodeAnimated(_ bytes: [UInt8]) throws(ImageError) -> AnimatedImage {
+  package static func decodeAnimated(_ bytes: [UInt8]) throws(ImageError) -> AnimatedImage {
     try decodeInternal(bytes, frameLimit: maxFrames)
   }
 

@@ -27,13 +27,13 @@ enum StudioPanes {
         StudioBadge("\(git.changes.count)", variant: .neutral)
           .id("studio-sidebar-change-count")
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .padding(horizontal: theme.spacing.xs)
 
       OutlineGroup(model.explorerRoots, children: \.children) { item in
         Self.explorerRow(item: item, model: model, theme: theme)
       }
-      .alignSelf(.stretch)
+      .fillCrossAxis()
       .id("studio-explorer-tree")
 
       Spacer()
@@ -97,9 +97,9 @@ enum StudioPanes {
           StudioBadge(loopback.statusCode == 200 ? "OK" : "WARN", variant: healthVariant)
             .id("studio-health-badge")
         }
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         ProgressView(value: model.verificationProgress)
-          .alignSelf(.stretch)
+          .fillCrossAxis()
           .accessibilityLabel("Verification Readiness")
           .id("studio-health-progress")
         Text("\(git.repoName)  +\(git.totalAddedLines) -\(git.totalRemovedLines)")
@@ -117,7 +117,7 @@ enum StudioPanes {
         .id("studio-loopback-stats")
       }
     }
-    .alignSelf(.stretch)
+    .fillCrossAxis()
     .id("studio-health-card")
   }
 
@@ -126,9 +126,9 @@ enum StudioPanes {
     let theme = model.resolvedTheme(from: Environment(\.theme).wrappedValue)
     return VStack(alignment: .leading, spacing: theme.spacing.sm) {
       Self.workspaceToolbar(model: model, theme: theme)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
       Self.activePaneContent(model: model, theme: theme)
-        .alignSelf(.stretch)
+        .fillCrossAxis()
         .flexGrow(1)
     }
     .padding(theme.spacing.md)
@@ -181,14 +181,15 @@ extension StudioPanes {
   }
 
   @AppActor
+  @ViewBuilder
   private static func toolbarActions(
     model: StudioModel,
     file: StudioFileDocument,
     theme: Theme
-  ) -> StyledView {
+  ) -> some View {
     switch model.activeTab {
     case .diff:
-      return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      HStack(alignment: .center, spacing: theme.spacing.xs) {
         Self.diffModeButton(
           title: "Split",
           target: .split,
@@ -207,15 +208,13 @@ extension StudioPanes {
           .flexShrink(0)
           .id("studio-diff-badge")
       }
-      .flexShrink(0)
     case .code:
-      return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      HStack(alignment: .center, spacing: theme.spacing.xs) {
         StudioBadge("Swift", variant: .accent)
         StudioBadge("\(Self.formatTenths(model.editorFontSize))pt", variant: .neutral)
       }
-      .updatingStyle { _ in }
     case .docs:
-      return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      HStack(alignment: .center, spacing: theme.spacing.xs) {
         StudioBadge("MarkdownParser", variant: .accent)
         Button(model.markdownChunkCount > 1 ? "Reset" : "Stream +") {
           model.appendMarkdownChunk()
@@ -227,9 +226,8 @@ extension StudioPanes {
         .cornerRadius(theme.radii.sm)
         .id("studio-md-stream-button")
       }
-      .updatingStyle { _ in }
     case .events:
-      return HStack(alignment: .center, spacing: theme.spacing.xs) {
+      HStack(alignment: .center, spacing: theme.spacing.xs) {
         Text("Row #\(model.firstVisibleEventRow)")
           .lineLimit(1)
           .font(theme.typography.mono)
@@ -251,7 +249,6 @@ extension StudioPanes {
           .cornerRadius(theme.radii.sm)
           .id("studio-events-tail-button")
       }
-      .updatingStyle { _ in }
     }
   }
 

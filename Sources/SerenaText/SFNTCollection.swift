@@ -1,21 +1,21 @@
 /// Lightweight font face metadata extracted from SFNT/TTC headers without copying outline tables.
-public struct SFNTFontMetadata: Sendable, Equatable, Hashable {
-  public var faceIndex: Int
-  public var familyName: String
-  public var styleName: String
-  public var typographicFamilyName: String?
-  public var typographicStyleName: String?
-  public var postScriptName: String?
-  public var weight: FontWeight
-  public var fontStyle: FontStyle
-  public var isMonospace: Bool
-  public var isVariable: Bool
-  public var weightAxisRange: ClosedRange<Float>?
-  public var widthAxisRange: ClosedRange<Float>?
-  public var hasColorTables: Bool
-  public var hasOutlines: Bool
+package struct SFNTFontMetadata: Sendable, Equatable, Hashable {
+  package var faceIndex: Int
+  package var familyName: String
+  package var styleName: String
+  package var typographicFamilyName: String?
+  package var typographicStyleName: String?
+  package var postScriptName: String?
+  package var weight: FontWeight
+  package var fontStyle: FontStyle
+  package var isMonospace: Bool
+  package var isVariable: Bool
+  package var weightAxisRange: ClosedRange<Float>?
+  package var widthAxisRange: ClosedRange<Float>?
+  package var hasColorTables: Bool
+  package var hasOutlines: Bool
 
-  public init(
+  package init(
     faceIndex: Int,
     familyName: String,
     styleName: String,
@@ -53,17 +53,17 @@ extension SFNTParser {
   static let maxCollectionFaceCount = 256
 
   /// Returns `1` for a single SFNT font or `numFonts` for a `.ttc`/`.otc` (`ttcf`) collection.
-  public static func faceCount(in bytes: Span<UInt8>) throws(SFNTError) -> Int {
+  package static func faceCount(in bytes: Span<UInt8>) throws(SFNTError) -> Int {
     try collectionDirectoryOffsets(in: bytes).count
   }
 
   /// Convenience overload returning face count for an in-memory `[UInt8]` font or collection.
-  public static func faceCount(in bytes: [UInt8]) throws(SFNTError) -> Int {
+  package static func faceCount(in bytes: [UInt8]) throws(SFNTError) -> Int {
     try faceCount(in: bytes.span)
   }
 
   /// Parses face `index` from a single SFNT or `.ttc`/`.otc` collection buffer.
-  public static func parseFace(
+  package static func parseFace(
     _ bytes: [UInt8],
     index: Int
   ) throws(SFNTError) -> SFNTFontFace {
@@ -75,7 +75,7 @@ extension SFNTParser {
   }
 
   /// Parses face `index` directly from a `Span<UInt8>` without copying the full font buffer.
-  public static func parseFace(
+  package static func parseFace(
     _ bytes: Span<UInt8>,
     index: Int
   ) throws(SFNTError) -> SFNTFontFace {
@@ -84,7 +84,7 @@ extension SFNTParser {
 
   /// Parses face `index` directly from a `RawSpan` without copying the full font buffer.
   @safe
-  public static func parseFace(
+  package static func parseFace(
     _ rawBytes: RawSpan,
     index: Int
   ) throws(SFNTError) -> SFNTFontFace {
@@ -95,7 +95,7 @@ extension SFNTParser {
   }
 
   /// Parses every face inside a single SFNT or `.ttc`/`.otc` collection buffer.
-  public static func parseCollection(_ bytes: [UInt8]) throws(SFNTError) -> [SFNTFontFace] {
+  package static func parseCollection(_ bytes: [UInt8]) throws(SFNTError) -> [SFNTFontFace] {
     let offsets = try collectionDirectoryOffsets(in: bytes.span)
     let backing: RawFontBacking = bytes.isEmpty ? .none : .owned(bytes)
     var faces: [SFNTFontFace] = []
@@ -114,7 +114,7 @@ extension SFNTParser {
   }
 
   /// Fast metadata-only inspection for face `faceIndex` reading only header/directory tables.
-  public static func inspectMetadata(
+  package static func inspectMetadata(
     _ bytes: Span<UInt8>,
     faceIndex: Int = 0
   ) throws(SFNTError) -> SFNTFontMetadata {
@@ -128,7 +128,7 @@ extension SFNTParser {
   }
 
   /// Convenience `[UInt8]` overload for fast metadata-only face inspection.
-  public static func inspectMetadata(
+  package static func inspectMetadata(
     _ bytes: [UInt8],
     faceIndex: Int = 0
   ) throws(SFNTError) -> SFNTFontMetadata {
@@ -136,7 +136,7 @@ extension SFNTParser {
   }
 
   /// Fast metadata-only inspection for all faces in a single SFNT or `.ttc`/`.otc` collection.
-  public static func inspectCollectionMetadata(
+  package static func inspectCollectionMetadata(
     _ bytes: Span<UInt8>
   ) throws(SFNTError) -> [SFNTFontMetadata] {
     let offsets = try collectionDirectoryOffsets(in: bytes)
@@ -151,7 +151,7 @@ extension SFNTParser {
   }
 
   /// Convenience `[UInt8]` overload for collection metadata inspection.
-  public static func inspectCollectionMetadata(
+  package static func inspectCollectionMetadata(
     _ bytes: [UInt8]
   ) throws(SFNTError) -> [SFNTFontMetadata] {
     try inspectCollectionMetadata(bytes.span)

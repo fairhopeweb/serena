@@ -1,9 +1,9 @@
 #if os(macOS)
   private import AppKit
   private import QuartzCore
-  public import SerenaCore
-  public import SerenaHostSPI
-  public import SerenaLayout
+  package import SerenaCore
+  package import SerenaHostSPI
+  package import SerenaLayout
   private import Synchronization
 
   // MARK: - Native Overlay Panel Subclasses
@@ -65,7 +65,7 @@
   /// Pure-Swift macOS floating overlay panel, atomic `CATransaction` frame positioning, typed
   /// `NSGlassEffectView` / `NSVisualEffectView` backdrop, and daemon RunLoop helpers.
   @safe
-  public enum MacOverlayPanel {
+  package enum MacOverlayPanel {
     private static let backdropViewID = NSUserInterfaceItemIdentifier(
       "com.serena.behindWindowMaterial"
     )
@@ -76,7 +76,7 @@
     private static let mainWakeSource = MainRunLoopWakeSource()
 
     /// Creates a native non-activating `NSPanel` subclass with a `CAMetalLayer`-backed view.
-    public static func createNativePanel(
+    package static func createNativePanel(
       frame: LayoutRect,
       spec: OverlaySpec
     ) -> NativeSurfaceHandle? {
@@ -124,7 +124,7 @@
     }
 
     /// Extracts the backing `CAMetalLayer` handle from a panel or Cocoa window.
-    public static func metalLayer(for window: NativeSurfaceHandle) -> NativeSurfaceHandle? {
+    package static func metalLayer(for window: NativeSurfaceHandle) -> NativeSurfaceHandle? {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window),
           let cv = win.contentView
@@ -146,7 +146,7 @@
     }
 
     /// Closes and releases a panel created via `createNativePanel`.
-    public static func destroyNativePanel(_ window: NativeSurfaceHandle) {
+    package static func destroyNativePanel(_ window: NativeSurfaceHandle) {
       _ = MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return }
         win.orderOut(nil)
@@ -157,7 +157,7 @@
 
     /// Applies floating overlay & non-activating panel settings onto a macOS `NSWindow`.
     @discardableResult
-    public static func configureOverlay(
+    package static func configureOverlay(
       _ spec: OverlaySpec,
       on window: NativeSurfaceHandle
     ) -> Bool {
@@ -209,7 +209,7 @@
 
     /// Atomically updates position & size of `window` inside a disabled-action `CATransaction`.
     @discardableResult
-    public static func setFrame(_ frame: LayoutRect, on window: NativeSurfaceHandle) -> Bool {
+    package static func setFrame(_ frame: LayoutRect, on window: NativeSurfaceHandle) -> Bool {
       guard frame.x.isFinite, frame.y.isFinite, frame.width.isFinite, frame.height.isFinite,
         frame.width >= 1.0, frame.height >= 1.0
       else {
@@ -237,7 +237,7 @@
     }
 
     /// Reads the current window frame in logical top-left desktop coordinates.
-    public static func getFrame(of window: NativeSurfaceHandle) -> LayoutRect? {
+    package static func getFrame(of window: NativeSurfaceHandle) -> LayoutRect? {
       MacThread0Trampoline.runIfMainThread {
         guard let win = MacThread0Trampoline.checkedNSWindow(from: window) else { return nil }
         let frame = win.frame
@@ -257,9 +257,10 @@
 
     /// Shows or hides `window` without destroying its backing swapchain.
     @discardableResult
-    public static func setVisible(
+    package static func setVisible(
       _ visible: Bool,
       nonActivating: Bool,
+      canBecomeKey: Bool = false,
       on window: NativeSurfaceHandle
     ) -> Bool {
       MacThread0Trampoline.runIfMainThread {
@@ -267,6 +268,7 @@
         if visible {
           if nonActivating {
             win.orderFrontRegardless()
+            if canBecomeKey && win.canBecomeKey { win.makeKey() }
           } else {
             win.makeKeyAndOrderFront(nil)
           }
@@ -278,7 +280,7 @@
     }
 
     /// Updates regional click-through hit-test rectangles, returning the active monitor handle.
-    public static func setInputRegions(
+    package static func setInputRegions(
       _ regions: InputRegionRects,
       passThroughDefault: Bool,
       existing: (any MacInputRegionHandle)?,
@@ -305,7 +307,7 @@
 
     /// Installs or removes a behind-window `NSGlassEffectView` / `NSVisualEffectView` backdrop.
     @discardableResult
-    public static func setBehindWindowMaterial(
+    package static func setBehindWindowMaterial(
       _ material: BehindWindowMaterial,
       cornerRadius: Float,
       on window: NativeSurfaceHandle
@@ -367,7 +369,7 @@
 
     /// Switches the macOS application between accessory (no Dock icon) and regular policy.
     @discardableResult
-    public static func setAccessoryPolicy(_ accessory: Bool) -> Bool {
+    package static func setAccessoryPolicy(_ accessory: Bool) -> Bool {
       MacThread0Trampoline.runIfMainThread {
         NSApplication.shared.setActivationPolicy(accessory ? .accessory : .regular)
       } ?? false
@@ -375,7 +377,7 @@
 
     /// Pumps the macOS main RunLoop / `NSApplication` event queue in windowless daemon mode.
     @discardableResult
-    public static func waitAppEvents(timeoutMilliseconds: Int32) -> Bool {
+    package static func waitAppEvents(timeoutMilliseconds: Int32) -> Bool {
       MacThread0Trampoline.runIfMainThread {
         let app = NSApplication.shared
         mainWakeSource.ensureInstalled()
@@ -397,7 +399,7 @@
     }
 
     /// Wakes the macOS main RunLoop cleanly from any thread.
-    public static func wakeAppRunLoop() {
+    package static func wakeAppRunLoop() {
       runLoopWoken.store(true, ordering: .releasing)
       mainWakeSource.signalAndWake()
     }

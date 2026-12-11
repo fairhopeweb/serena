@@ -93,7 +93,7 @@ public final class VirtualClock: Clock, Sendable {
   }
 
   /// Number of tasks currently suspended waiting for this virtual clock to advance.
-  public var waiterCount: Int {
+  package var waiterCount: Int {
     state.withLock { $0.waiters.count }
   }
 
@@ -101,7 +101,7 @@ public final class VirtualClock: Clock, Sendable {
   /// the calling task is cancelled.
   ///
   /// Eliminates `Task.yield()` flakiness in deterministic headless and unit tests.
-  public func waitForWaiters(count: Int) async {
+  package func waitForWaiters(count: Int) async {
     if count <= 0 || Task.isCancelled {
       return
     }

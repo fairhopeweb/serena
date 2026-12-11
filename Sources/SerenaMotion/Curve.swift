@@ -1,4 +1,4 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Unit CSS `cubic-bezier(x1, y1, x2, y2)` easing curve solved with safeguarded Newton-Raphson
 /// iteration and bisection fallback.
@@ -173,7 +173,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Evaluates `(value, velocity)` at elapsed time `t >= 0` starting from `(from, velocity)`.
-  public func sample(
+  package func sample(
     from: Double,
     initialVelocity velocity: Double,
     elapsed t: Double
@@ -193,7 +193,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Exact projected resting value as `t -> infinity`: `from + velocity / rate`.
   @inlinable
-  public func project(from: Double, velocity: Double) -> Double {
+  package func project(from: Double, velocity: Double) -> Double {
     let safeFrom = from.isFinite ? from : 0.0
     let safeVel = velocity.isFinite ? velocity : 0.0
     return safeFrom + safeVel / rate
@@ -201,7 +201,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Exact time in seconds until `|v(t)| <= velocityEpsilon` and remaining offset is within
   /// `positionEpsilon`.
-  public func settlingTime(
+  package func settlingTime(
     initialVelocity velocity: Double,
     positionEpsilon: Double = 1e-3,
     velocityEpsilon: Double = 1e-2
@@ -224,7 +224,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Odd, sublinear rubber-band mapping (`f(x) = (1 - 1 / (|x| * c / d + 1)) * d`).
   @inlinable
-  public static func rubberBand(
+  package static func rubberBand(
     overshoot: Double,
     dimension: Double,
     coefficient: Double = 0.55
@@ -243,7 +243,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Exact inverse of `rubberBand(overshoot:dimension:coefficient:)`.
   @inlinable
-  public static func inverseRubberBand(
+  package static func inverseRubberBand(
     offset: Double,
     dimension: Double,
     coefficient: Double = 0.55
@@ -264,7 +264,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Clamps `value` to `[lowerBound, upperBound]`, applying rubber-band resistance outside bounds.
   @inlinable
-  public static func rubberBandClamp(
+  package static func rubberBandClamp(
     _ value: Double,
     min lowerBound: Double,
     max upperBound: Double,
@@ -287,7 +287,7 @@ public struct DecayCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Maps a rubber-banded `offset` back to raw drag coordinates outside `[lowerBound, upperBound]`.
   @inlinable
-  public static func inverseRubberBandClamp(
+  package static func inverseRubberBandClamp(
     _ offset: Double,
     min lowerBound: Double,
     max upperBound: Double,
@@ -372,18 +372,18 @@ public enum MotionCurve: BitwiseCopyable, Sendable, Equatable, Hashable {
 /// Premultiplied perceptual OKLab color (`L * alpha`, `a * alpha`, `b * alpha`, `alpha`) for
 /// smooth, hue-preserving color animation without grey midpoints or black-fringe fades.
 @frozen
-public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
+package struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Premultiplied perceptual lightness (`L * alpha`).
-  public var l: Double
+  package var l: Double
   /// Premultiplied green-red opponent component (`a * alpha`).
-  public var a: Double
+  package var a: Double
   /// Premultiplied blue-yellow opponent component (`b * alpha`).
-  public var b: Double
+  package var b: Double
   /// Opacity in `[0, 1]`.
-  public var alpha: Double
+  package var alpha: Double
 
   @inlinable
-  public init(l: Double, a: Double, b: Double, alpha: Double = 1.0) {
+  package init(l: Double, a: Double, b: Double, alpha: Double = 1.0) {
     self.l = l.isFinite ? l : 0.0
     self.a = a.isFinite ? a : 0.0
     self.b = b.isFinite ? b : 0.0
@@ -391,7 +391,7 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Converts a premultiplied linear `Color` into premultiplied `OKLab`.
-  public init(_ color: Color) {
+  package init(_ color: Color) {
     guard color.red.isFinite && color.green.isFinite && color.blue.isFinite && color.alpha.isFinite
     else {
       self.l = 0.0
@@ -421,7 +421,7 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Converts premultiplied `OKLab` back into a premultiplied linear `Color`.
-  public func toColor() -> Color {
+  package func toColor() -> Color {
     guard l.isFinite && a.isFinite && b.isFinite && alpha.isFinite else {
       return .clear
     }
@@ -439,7 +439,7 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Linearly interpolates two premultiplied `OKLab` colors.
   @inlinable
-  public static func lerp(_ from: Self, _ to: Self, t: Double) -> Self {
+  package static func lerp(_ from: Self, _ to: Self, t: Double) -> Self {
     let safeT = t.isFinite ? t : 0.0
     return Self(
       l: from.l + (to.l - from.l) * safeT,
@@ -450,7 +450,7 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Björn Ottosson's linear sRGB -> OKLab transform.
-  public static func linearToOKLab(
+  package static func linearToOKLab(
     r: Double,
     g: Double,
     b: Double
@@ -471,7 +471,7 @@ public struct OKLab: BitwiseCopyable, Sendable, Equatable, Hashable {
   }
 
   /// Björn Ottosson's OKLab -> linear sRGB inverse transform.
-  public static func oklabToLinear(
+  package static func oklabToLinear(
     l: Double,
     a: Double,
     b: Double

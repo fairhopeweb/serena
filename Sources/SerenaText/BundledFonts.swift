@@ -50,11 +50,11 @@ private struct BundledFontCacheState: Sendable {
 /// Each `.ttf` binary is parsed directly from static C23 `#embed` `rodata` via `Span<UInt8>` once
 /// on first access and cached behind a `Synchronization.Mutex` with zero startup heap copies of
 /// the raw `.ttf` blobs and zero disk I/O.
-public enum BundledFonts {
+package enum BundledFonts {
   private static let cache = Mutex(BundledFontCacheState())
 
   /// Bundled `Inter` Regular (`FontWeight.regular`, 2048 upem).
-  public static var interRegular: SFNTFontFace {
+  package static var interRegular: SFNTFontFace {
     loadCached(
       kind: .interRegular,
       get: { $0.interRegular },
@@ -63,7 +63,7 @@ public enum BundledFonts {
   }
 
   /// Bundled `Inter` Bold (`FontWeight.bold`, 2048 upem).
-  public static var interBold: SFNTFontFace {
+  package static var interBold: SFNTFontFace {
     loadCached(
       kind: .interBold,
       get: { $0.interBold },
@@ -72,7 +72,7 @@ public enum BundledFonts {
   }
 
   /// Bundled `JetBrains Mono` Regular (`FontWeight.regular`, 1000 upem, monospace).
-  public static var jetBrainsMonoRegular: SFNTFontFace {
+  package static var jetBrainsMonoRegular: SFNTFontFace {
     loadCached(
       kind: .jetBrainsMonoRegular,
       get: { $0.jetBrainsMonoRegular },
@@ -81,7 +81,7 @@ public enum BundledFonts {
   }
 
   /// Bundled `JetBrains Mono` Bold (`FontWeight.bold`, 1000 upem, monospace).
-  public static var jetBrainsMonoBold: SFNTFontFace {
+  package static var jetBrainsMonoBold: SFNTFontFace {
     loadCached(
       kind: .jetBrainsMonoBold,
       get: { $0.jetBrainsMonoBold },
@@ -90,7 +90,7 @@ public enum BundledFonts {
   }
 
   /// All four bundled production SFNT font faces in registration order.
-  public static var allFaces: [SFNTFontFace] {
+  package static var allFaces: [SFNTFontFace] {
     [interRegular, interBold, jetBrainsMonoRegular, jetBrainsMonoBold]
   }
 

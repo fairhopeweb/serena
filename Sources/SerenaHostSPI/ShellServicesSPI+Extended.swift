@@ -69,7 +69,7 @@ public struct GlobalShortcutConflict: Sendable, Equatable, Hashable {
 }
 
 /// Low-level native hotkey or modifier-flag transition emitted by a `GlobalShortcutDriver`.
-public enum GlobalShortcutNativeEvent: Sendable, Equatable, Hashable {
+package enum GlobalShortcutNativeEvent: Sendable, Equatable, Hashable {
   case chordDown(nativeID: UInt32, timestamp: Double)
   case chordUp(nativeID: UInt32, timestamp: Double)
   case modifierChanged(side: ModifierKeySide, isPressed: Bool, timestamp: Double)
@@ -77,7 +77,7 @@ public enum GlobalShortcutNativeEvent: Sendable, Equatable, Hashable {
 }
 
 /// Platform-agnostic driver interface backing `GlobalShortcutCenter`.
-public protocol GlobalShortcutDriver: Sendable {
+package protocol GlobalShortcutDriver: Sendable {
   func registerChord(id: UInt32, shortcut: GlobalShortcut) -> Bool
   func unregisterChord(id: UInt32)
   func activateModifierMonitoring()
@@ -88,7 +88,7 @@ public protocol GlobalShortcutDriver: Sendable {
 }
 
 extension GlobalShortcutDriver {
-  public func activateModifierMonitoring() {}
+  package func activateModifierMonitoring() {}
 }
 
 /// Pure Carbon virtual key code and modifier translator (zero Carbon framework imports).
@@ -262,7 +262,7 @@ public enum OSNotificationDeliveryStatus: Sendable, Equatable, Hashable {
 }
 
 /// Platform-agnostic OS desktop notification driver interface.
-public protocol OSNotificationDriver: Sendable {
+package protocol OSNotificationDriver: Sendable {
   func post(
     _ spec: OSNotificationSpec,
     wake: (@Sendable () -> Void)?
@@ -356,7 +356,7 @@ public enum DesktopLaunchResult: Sendable, Equatable, Hashable {
 }
 
 /// Platform-agnostic driver opening URLs, local paths, and file-manager selections.
-public protocol DesktopLauncherDriver: Sendable {
+package protocol DesktopLauncherDriver: Sendable {
   func openURL(_ sanitizedURL: String) async -> DesktopLaunchResult
   func openPath(_ path: String) async -> DesktopLaunchResult
   func revealInFileManager(_ path: String) async -> DesktopLaunchResult
@@ -367,26 +367,26 @@ public protocol DesktopLauncherDriver: Sendable {
 }
 
 extension DesktopLauncherDriver {
-  public func openURLSynchronously(_: String) -> DesktopLaunchResult? { nil }
+  package func openURLSynchronously(_: String) -> DesktopLaunchResult? { nil }
 }
 
 /// Strict incoming deep-link URI validator and command-line `argv` URI extractor shared across
 /// macOS Apple Events, Linux/Windows launch arguments, and single-instance handoff sockets.
-public enum OpenURLValidator {
+package enum OpenURLValidator {
   /// Maximum accepted UTF-8 byte length for a single incoming deep-link URI.
-  public static let maxURLByteCount: Int = 4_096
+  package static let maxURLByteCount: Int = 4_096
 
   /// Maximum number of deep-link URIs accepted from a single launch `argv` invocation.
-  public static let maxLaunchURLCount: Int = 64
+  package static let maxLaunchURLCount: Int = 64
 
   /// Dangerous URI schemes unconditionally rejected regardless of `allowedSchemes`.
-  public static let forbiddenSchemes: Set<String> = [
+  package static let forbiddenSchemes: Set<String> = [
     "javascript", "vbscript", "data", "file",
   ]
 
   /// Extracts and lowercases the RFC 3986 URI scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`)
   /// preceding the first `:` in `raw`, returning `nil` if absent or malformed.
-  public static func extractScheme(from raw: String) -> String? {
+  package static func extractScheme(from raw: String) -> String? {
     let bytes = Array(raw.utf8)
     guard let colonIdx = bytes.firstIndex(of: 0x3A), colonIdx > 0 else { return nil }
     let first = bytes[0]
@@ -408,7 +408,7 @@ public enum OpenURLValidator {
 
   /// Normalizes a configured scheme string (trimming ASCII whitespace and optional trailing `:` or
   /// `://`, lowercasing ASCII, validating RFC 3986 syntax, and rejecting dangerous schemes).
-  public static func normalizeScheme(_ raw: String) -> String? {
+  package static func normalizeScheme(_ raw: String) -> String? {
     var trimmed = raw.trimmingASCIIWhitespace()
     if trimmed.hasSuffix("://") {
       trimmed.removeLast(3)
@@ -425,7 +425,7 @@ public enum OpenURLValidator {
   }
 
   /// Validates an incoming deep-link URI string.
-  public static func validate(
+  package static func validate(
     _ raw: String,
     allowedSchemes: [String] = [],
     allowHTTP: Bool = false
@@ -464,7 +464,7 @@ public enum OpenURLValidator {
   }
 
   /// Extracts validated deep-link URIs from a full process `CommandLine.arguments` array.
-  public static func parseLaunchURLArguments(
+  package static func parseLaunchURLArguments(
     _ arguments: [String],
     allowedSchemes: [String],
     allowHTTP: Bool = false
@@ -505,7 +505,7 @@ public enum OpenURLValidator {
 }
 
 /// Platform-agnostic incoming URL ingress driver (e.g. macOS `kAEGetURL` Apple Events).
-public protocol OpenURLIngressDriver: AnyObject, Sendable {
+package protocol OpenURLIngressDriver: AnyObject, Sendable {
   var isInstalled: Bool { get }
   @discardableResult
   func install(wake: @escaping @Sendable () -> Void) -> Bool

@@ -1,8 +1,8 @@
-public import SerenaRender
+package import SerenaRender
 
 /// Texture pixel formats supported by the native Apple Metal backend.
 @frozen
-public enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case rgba16Float = 0
   case rgba8Unorm = 1
   case bgra8Unorm = 2
@@ -12,7 +12,7 @@ public enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hash
   case rgba32Uint = 6
 
   @inlinable
-  public var bytesPerPixel: Int {
+  package var bytesPerPixel: Int {
     switch self {
     case .rgba16Float:
       return 8
@@ -26,14 +26,14 @@ public enum MetalPixelFormat: UInt32, BitwiseCopyable, Sendable, Equatable, Hash
   }
 
   @inlinable
-  public var isSRGB: Bool {
+  package var isSRGB: Bool {
     self == .bgra8UnormSRGB || self == .rgba8UnormSRGB
   }
 }
 
 /// Render pipeline color blend modes supported by the native Apple Metal backend.
 @frozen
-public enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashable {
   case sourceOver = 0
   case additive = 1
   case dualSourceLCD = 2
@@ -43,21 +43,21 @@ public enum MetalBlendMode: UInt32, BitwiseCopyable, Sendable, Equatable, Hashab
 
 /// Swapchain presentation color space applied to a host `CAMetalLayer`.
 @frozen
-public enum SurfaceColorSpace: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum SurfaceColorSpace: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case srgb = 0
   case displayP3 = 1
   case extendedLinearSRGB = 2
   case extendedLinearDisplayP3 = 3
 
   @inlinable
-  public var isExtendedLinear: Bool {
+  package var isExtendedLinear: Bool {
     self == .extendedLinearSRGB || self == .extendedLinearDisplayP3
   }
 }
 
 /// HDR / Extended Dynamic Range metadata attached to a `CAMetalLayer`.
 @frozen
-public enum EDRMetadataMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum EDRMetadataMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case none = 0
   case hdr10 = 1
   case hlg = 2
@@ -65,20 +65,20 @@ public enum EDRMetadataMode: UInt8, BitwiseCopyable, Sendable, Equatable, Hashab
 
 /// Complete swapchain configuration applied to a `MetalSurface` / `CAMetalLayer`.
 @frozen
-public struct MetalSurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
-  public var width: Int
-  public var height: Int
-  public var pixelFormat: MetalPixelFormat
-  public var presentMode: SurfacePresentMode
-  public var transparent: Bool
-  public var colorSpace: SurfaceColorSpace
-  public var enableEDR: Bool
-  public var edrMetadata: EDRMetadataMode
+package struct MetalSurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, Hashable {
+  package var width: Int
+  package var height: Int
+  package var pixelFormat: MetalPixelFormat
+  package var presentMode: SurfacePresentMode
+  package var transparent: Bool
+  package var colorSpace: SurfaceColorSpace
+  package var enableEDR: Bool
+  package var edrMetadata: EDRMetadataMode
 
   /// Resolved swapchain pixel format (automatically promoted to `.rgba16Float` for EDR or
   /// extended linear color spaces).
   @inlinable
-  public var effectivePixelFormat: MetalPixelFormat {
+  package var effectivePixelFormat: MetalPixelFormat {
     (enableEDR || colorSpace.isExtendedLinear) ? .rgba16Float : pixelFormat
   }
 
@@ -86,12 +86,12 @@ public struct MetalSurfaceConfiguration: BitwiseCopyable, Sendable, Equatable, H
   /// `.extendedLinearSRGB` whenever `enableEDR` is true so the `CAMetalLayer` matches the
   /// linear extended present-blit shader output).
   @inlinable
-  public var effectiveColorSpace: SurfaceColorSpace {
+  package var effectiveColorSpace: SurfaceColorSpace {
     (enableEDR && !colorSpace.isExtendedLinear) ? .extendedLinearSRGB : colorSpace
   }
 
   @inlinable
-  public init(
+  package init(
     width: Int,
     height: Int,
     pixelFormat: MetalPixelFormat = .bgra8Unorm,

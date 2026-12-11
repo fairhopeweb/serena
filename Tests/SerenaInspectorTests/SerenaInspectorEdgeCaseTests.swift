@@ -389,6 +389,35 @@ struct SerenaInspectorEdgeCaseTests {
     #expect(motion["renderedFrameCount"] == .int(1))
   }
 
+  @Test("Non-finite in-process parameters cannot become optional defaults or mutate the host")
+  func nonFiniteRequestParameters() async throws {
+    let adapter = await makeEdgeAdapter()
+    let before = try await adapter.handle(method: "inspector.ping", params: nil)
+    for value in [Double.nan, .infinity, -.infinity] {
+      for (method, key) in [
+        ("capture.strip", "stepSeconds"), ("capture.strip", "frameCount"),
+        ("a11y.audit", "minTargetSize"), ("perf.metrics", "recentLimit"),
+        ("tree.dump", "includeBounds"), ("capture.png", "flush"),
+      ] {
+        await expectRPCError(code: JSONRPCError.invalidParams) {
+          _ = try await adapter.handle(method: method, params: .object([key: .double(value)]))
+        }
+      }
+    }
+    await expectRPCError(code: JSONRPCError.invalidParams) {
+      _ = try await adapter.handle(
+        method: "tree.dump", params: .object(["nested": .array([.object(["x": .double(.nan)])])])
+      )
+    }
+    let after = try await adapter.handle(method: "inspector.ping", params: nil)
+    #expect(after["frameCount"] == before["frameCount"])
+    let explicitNull = try await adapter.handle(
+      method: "a11y.audit", params: .object(["minTargetSize": .null])
+    )
+    let omitted = try await adapter.handle(method: "a11y.audit", params: nil)
+    #expect(explicitNull == omitted)
+  }
+
   @Test("LineFramingDecoder handles byte-by-byte trickle + CRLF and encoder rejects CR/LF")
   func lineFramingIncrementalAndEncoderGuard() async throws {
     var outBuf = ByteBuffer()

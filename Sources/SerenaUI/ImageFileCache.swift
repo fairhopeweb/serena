@@ -1,206 +1,7 @@
+internal import SerenaCore
 private import SerenaImage
 private import SerenaRender
 private import Synchronization
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#endif
-
-#if canImport(FoundationEssentials)
-  internal import FoundationEssentials
-#else
-  internal import Foundation
-#endif
-
-// MARK: - File Identity & Bounded Single-FD Reader
-
-internal struct FileIdentityMetadata: Hashable, Sendable {
-  let mtimeSec: Int64
-  let mtimeNsec: Int64
-  let fileSize: UInt64
-}
-
-@safe
-internal enum BoundedRegularFileReader {
-  internal enum LoadOutcome: Sendable {
-    case cached(CachedFileImage)
-    case read(bytes: [UInt8], metadata: FileIdentityMetadata, consistent: Bool)
-  }
-
-  internal static func loadRegularFile(
-    at canonicalPath: String,
-    maxFileBytes: Int,
-    lookupCached: (FileIdentityMetadata) -> CachedFileImage?,
-    onAfterInitialStat: (() -> Void)? = nil
-  ) -> LoadOutcome? {
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      return loadPOSIX(
-        at: canonicalPath,
-        maxFileBytes: maxFileBytes,
-        lookupCached: lookupCached,
-        onAfterInitialStat: onAfterInitialStat
-      )
-    #else
-      return loadFallback(
-        at: canonicalPath,
-        maxFileBytes: maxFileBytes,
-        lookupCached: lookupCached,
-        onAfterInitialStat: onAfterInitialStat
-      )
-    #endif
-  }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func loadPOSIX(
-      at canonicalPath: String,
-      maxFileBytes: Int,
-      lookupCached: (FileIdentityMetadata) -> CachedFileImage?,
-      onAfterInitialStat: (() -> Void)?
-    ) -> LoadOutcome? {
-      let flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC
-      let fd: Int32 = canonicalPath.withCString { cPath in
-        unsafe open(cPath, flags)
-      }
-      guard fd >= 0 else { return nil }
-      defer { _ = close(fd) }
-
-      guard let metaBefore = statRegularFD(fd, maxFileBytes: maxFileBytes) else { return nil }
-      if let hit = lookupCached(metaBefore) { return .cached(hit) }
-
-      onAfterInitialStat?()
-      let expectedSize = Int(min(metaBefore.fileSize, UInt64(maxFileBytes)))
-      guard let bytes = readBoundedFD(fd, expectedSize: expectedSize, maxFileBytes: maxFileBytes)
-      else {
-        return nil
-      }
-      let metaAfter = statRegularFD(fd, maxFileBytes: maxFileBytes)
-      let consistent = ImageFileCache.isConsistentRead(
-        before: metaBefore,
-        after: metaAfter,
-        byteCount: bytes.count,
-        maxFileBytes: maxFileBytes
-      )
-      return .read(bytes: bytes, metadata: metaBefore, consistent: consistent)
-    }
-
-    private static func statRegularFD(_ fd: Int32, maxFileBytes: Int) -> FileIdentityMetadata? {
-      var st = stat()
-      guard unsafe fstat(fd, &st) == 0 else { return nil }
-      guard (UInt32(st.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFREG) else { return nil }
-      guard st.st_size > 0 else { return nil }
-      let size = UInt64(st.st_size)
-      guard size <= UInt64(maxFileBytes) else { return nil }
-      #if canImport(Darwin)
-        let mtimeSec = Int64(st.st_mtimespec.tv_sec)
-        let mtimeNsec = Int64(st.st_mtimespec.tv_nsec)
-      #else
-        let mtimeSec = Int64(st.st_mtim.tv_sec)
-        let mtimeNsec = Int64(st.st_mtim.tv_nsec)
-      #endif
-      return FileIdentityMetadata(mtimeSec: mtimeSec, mtimeNsec: mtimeNsec, fileSize: size)
-    }
-
-    private static func readBoundedFD(
-      _ fd: Int32,
-      expectedSize: Int,
-      maxFileBytes: Int
-    ) -> [UInt8]? {
-      let limit = (maxFileBytes < Int.max) ? (maxFileBytes + 1) : Int.max
-      let chunkSize = min(limit, 65_536)
-      var scratch = [UInt8](repeating: 0, count: chunkSize)
-      var output: [UInt8] = []
-      output.reserveCapacity(min(max(expectedSize, 0), 1_048_576))
-      while output.count < limit {
-        let toRead = min(chunkSize, limit - output.count)
-        let count: Int = scratch.withUnsafeMutableBytes { raw in
-          guard let base = raw.baseAddress else { return -1 }
-          return unsafe read(fd, base, toRead)
-        }
-        if count > 0 {
-          output.append(contentsOf: scratch[0..<count])
-        } else if count == 0 {
-          break
-        } else if errno == EINTR {
-          continue
-        } else {
-          return nil
-        }
-      }
-      guard !output.isEmpty && output.count <= maxFileBytes else { return nil }
-      return output
-    }
-  #else
-    private static func loadFallback(
-      at canonicalPath: String,
-      maxFileBytes: Int,
-      lookupCached: (FileIdentityMetadata) -> CachedFileImage?,
-      onAfterInitialStat: (() -> Void)?
-    ) -> LoadOutcome? {
-      guard let metaBefore = statFoundationRegular(at: canonicalPath, maxFileBytes: maxFileBytes)
-      else {
-        return nil
-      }
-      if let hit = lookupCached(metaBefore) { return .cached(hit) }
-
-      onAfterInitialStat?()
-      guard
-        let data = try? Data(contentsOf: URL(fileURLWithPath: canonicalPath)),
-        !data.isEmpty,
-        data.count <= maxFileBytes
-      else {
-        return nil
-      }
-      let metaAfter = statFoundationRegular(at: canonicalPath, maxFileBytes: maxFileBytes)
-      let consistent = ImageFileCache.isConsistentRead(
-        before: metaBefore,
-        after: metaAfter,
-        byteCount: data.count,
-        maxFileBytes: maxFileBytes
-      )
-      return .read(bytes: Array(data), metadata: metaBefore, consistent: consistent)
-    }
-
-    private static func statFoundationRegular(
-      at canonicalPath: String,
-      maxFileBytes: Int
-    ) -> FileIdentityMetadata? {
-      guard
-        let attrs = try? FileManager.default.attributesOfItem(atPath: canonicalPath),
-        (attrs[.type] as? FileAttributeType) == .typeRegular,
-        let size = extractUInt64(attrs[.size]),
-        size > 0,
-        size <= UInt64(maxFileBytes)
-      else {
-        return nil
-      }
-      let rawMtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0.0
-      let normalized = (rawMtime.isFinite && rawMtime != 0.0) ? rawMtime : 0.0
-      let clamped = min(max(normalized, -4.5e18), 4.5e18)
-      let whole = clamped.rounded(.towardZero)
-      let frac = clamped - whole
-      return FileIdentityMetadata(
-        mtimeSec: Int64(whole),
-        mtimeNsec: Int64((frac * 1_000_000_000.0).rounded()),
-        fileSize: size
-      )
-    }
-
-    private static func extractUInt64(_ raw: Any?) -> UInt64? {
-      if let value = raw as? UInt64 { return value }
-      if let value = raw as? Int64, value >= 0 { return UInt64(value) }
-      if let value = raw as? Int, value >= 0 { return UInt64(value) }
-      if let value = raw as? UInt { return UInt64(value) }
-      if let value = raw as? any BinaryInteger { return UInt64(exactly: value) }
-      return nil
-    }
-  #endif
-}
 
 // MARK: - Bounded Thread-Safe ImageFileCache
 
@@ -224,7 +25,7 @@ public final class ImageFileCache: Sendable {
 
   private struct CacheKey: Hashable, Sendable {
     let canonicalPath: String
-    let metadata: FileIdentityMetadata
+    let metadata: CoreFileIdentity
     let targetWidth: Int
     let targetHeight: Int
   }
@@ -302,7 +103,7 @@ public final class ImageFileCache: Sendable {
     let targetH = targetSize?.height ?? 0
 
     guard
-      let outcome = BoundedRegularFileReader.loadRegularFile(
+      let outcome = CoreAtomicFileIO.loadRegularFileWithIdentity(
         at: canonical,
         maxFileBytes: maxFileBytes,
         lookupCached: { meta in
@@ -320,7 +121,13 @@ public final class ImageFileCache: Sendable {
     switch outcome {
     case .cached(let hit):
       return hit
-    case .read(let bytes, let metadata, let consistent):
+    case .read(let bytes, let metadata, let afterMetadata):
+      let consistent = Self.isConsistentRead(
+        before: metadata,
+        after: afterMetadata,
+        byteCount: bytes.count,
+        maxFileBytes: maxFileBytes
+      )
       guard consistent else { return nil }
       guard
         let decoded = try? ImageDecoder.decode(bytes, targetSize: targetSize),
@@ -345,8 +152,8 @@ public final class ImageFileCache: Sendable {
 
 extension ImageFileCache {
   internal static func isConsistentRead(
-    before: FileIdentityMetadata,
-    after: FileIdentityMetadata?,
+    before: CoreFileIdentity,
+    after: CoreFileIdentity?,
     byteCount: Int,
     maxFileBytes: Int
   ) -> Bool {

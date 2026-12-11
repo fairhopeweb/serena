@@ -12,7 +12,7 @@ Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` t
 | `--tree OUT.json` | Write the semantic accessibility tree with layout bounds and `#fileID:#line` provenance |
 | `--script FILE.json` | Replay timestamped synthetic input events on ``VirtualClock`` (``/SerenaTesting/ScriptReplay``) |
 | `--trace OUT.jsonl` | Export a motion-lint JSONL trace |
-| `--strip OUT.png` | Compose a tiled contact-sheet PNG across `--frames` and `--cols` (``ContactStripComposer``) |
+| `--strip OUT.png` | Save a PNG contact sheet with `--frames` frames arranged in `--cols` columns |
 | `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` via `ffmpeg` (`POSIXFFmpegRunner`) |
 | `--at SECONDS` | Advance ``VirtualClock`` to `SECONDS` before capture |
 | `--settle` | Advance frames until springs, animations, and commits settle |
@@ -24,18 +24,17 @@ Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` t
 | `--inspector-sock PATH` | Serve the live `SerenaInspector` JSON-RPC server on Unix domain socket `PATH` |
 | `--inspector-tcp HOST:PORT` | Serve the live `SerenaInspector` JSON-RPC server on a loopback TCP endpoint (`127.0.0.1`, `localhost`, or `::1`) |
 
-Capture a settled screenshot and tree after replaying a synthetic interaction script:
+From the repository root, capture a settled screenshot and tree:
 
 ```bash
-swift run serena-showcase \
+swift run --package-path Examples serena-showcase \
   --scene primitives \
-  --script tests/click-flow.json \
   --snap /tmp/primitives.png \
   --tree /tmp/primitives.json \
   --settle
 ```
 
-`--script` accepts a JSON array (or `{"events": [...]}`) of timestamped events supporting `click`, `move`, `press`, `focus`, `type`, `key`, `scroll`, `resize`, `theme`, and `settle`:
+For apps that expose `search-input` and `increment-button`, save the following example as `flow.json` and pass `--script flow.json`. The flag accepts a JSON array (or `{"events": [...]}`) of timestamped events supporting `click`, `move`, `press`, `focus`, `type`, `key`, `scroll`, `resize`, `theme`, and `settle`:
 
 ```json
 [
@@ -51,8 +50,8 @@ swift run serena-showcase \
 `SerenaInspector` embeds a `SwiftNIO` (`NIOPosix`) + `ServiceLifecycle` newline-framed JSON-RPC 2.0 server (`InspectorServer`) bound to a Unix domain socket (`--inspector-sock <path>`) or loopback TCP (`--inspector-tcp 127.0.0.1:PORT`, useful on Windows or containers where Unix domain sockets are less convenient). Combine `--window` with either transport to inspect and drive an interactive desktop window live:
 
 ```bash
-swift run serena-showcase --window --inspector-sock .serena/dev.sock
-swift run serena-showcase --window --inspector-tcp 127.0.0.1:47890
+swift run --package-path Examples serena-showcase --window --inspector-sock /tmp/serena-showcase.sock
+swift run --package-path Examples serena-showcase --window --inspector-tcp 127.0.0.1:47890
 ```
 
 `AppHostInspectorAdapter` exposes 21 live JSON-RPC methods (`inspector.ping`, `tree.dump`, `capture.png`, `layout.overlay`, `capture.strip`, `pixel.diff`, `a11y.audit`, `layout.explain`, `pick.pixel`, `action.invoke`, `input.dispatch`, `knob.list`, `knob.set`, `tokens.patch`, `theme.set`, `window.resize`, `scene.list`, `scene.switch`, `motion.inspect`, `trace.export`, and `perf.metrics`).
@@ -106,9 +105,9 @@ let scenes = [
 
 Invoke the development runner via `serena dev` (preinstalled CLI), `swift run serena-cli dev` (inside the Serena checkout), or `swift package --allow-writing-to-package-directory serena dev` (inside a downstream package):
 
-- **Sub-50 ms OS file watching (`NativeFileWatcher`)**: `DevRunner` watches `Sources/` (plus repeatable `--watch <path>` directories) with kernel filesystem notifications (`kqueue` on Darwin, `inotify` on Linux, `FindFirstChangeNotificationW` on Windows, with automatic polling fallback via `--poll-ms`). On `.swift` edits, `DevRunner` performs an incremental `swift build` and gracefully restarts the child process.
+- **OS file watching (`NativeFileWatcher`)**: `DevRunner` watches `Sources/` (plus repeatable `--watch <path>` directories) with kernel filesystem notifications (`kqueue` on Darwin, `inotify` on Linux, `FindFirstChangeNotificationW` on Windows, with automatic polling fallback via `--poll-ms`). On `.swift` edits, `DevRunner` performs an incremental `swift build` and gracefully restarts the child process.
 - **In-place live token patching (``/SerenaAppTooling/TokenPatchLoader``)**: Edits to `--tokens tokens.json` apply directly inside the running app via `--hot-tokens` with zero rebuild or restart.
-- **Workspace-local socket and `.serena/dev-session.json` auto-discovery**: `DevRunner` binds `<package-path>/.serena/dev.sock` by default (falling back to a short `/tmp/` hash path only when the Unix socket path exceeds 100 bytes), passes `SERENA_INSPECTOR_SOCK` and `--inspector-sock` (plus optional `--inspector-tcp`) to the child app process, and writes `<package-path>/.serena/dev-session.json` and `.serena/dev.log`. External MCP clients discover the active session from `.serena/dev-session.json` automatically without exporting shell variables.
+- **Workspace-local socket and `.serena/dev-session.json` auto-discovery**: `DevRunner` configures `<package-path>/.serena/dev.sock` by default (falling back to a short `/tmp/` hash path only when the Unix socket path exceeds 100 bytes), passes `SERENA_INSPECTOR_SOCK` and `--inspector-sock` (plus optional `--inspector-tcp`) to the child app process, and writes `<package-path>/.serena/dev-session.json` and `.serena/dev.log`. External MCP clients discover the active session from `.serena/dev-session.json` automatically without exporting shell variables.
 
 ## MCP stdio server with serena mcp
 
@@ -123,7 +122,7 @@ Every visual capture tool returns native MCP `type: "image"` (`mimeType: "image/
 | `serena_capture_png` | `capture.png` | Read-only | Capture live framebuffer as native MCP `type: "image"` PNG |
 | `serena_layout_overlay` | `layout.overlay` | Read-only | Capture PNG annotated with bounding boxes and `.id(...)` labels |
 | `serena_capture_strip` | `capture.strip` | Read-only | Capture multi-frame animation contact sheet as MCP `type: "image"` PNG |
-| `serena_pixel_diff` | `pixel.diff` | Read-only | Diff framebuffer against a baseline PNG via ``PixelDiff`` + diff image |
+| `serena_pixel_diff` | `pixel.diff` | Read-only | Diff framebuffer against a baseline PNG via `PixelDiff` + diff image |
 | `serena_a11y_audit` | `a11y.audit` | Read-only | Lint unlabeled controls, duplicate `.id(...)`, `< 24 px` targets, and focus issues |
 | `serena_layout_explain` | `layout.explain` | Read-only | Explain Flexbox/Grid sizing, intrinsic size, clamps, and final rect |
 | `serena_pick_pixel` | `pick.pixel` | Read-only | Paint-order hit test at logical `(x, y)` with provenance |
@@ -146,9 +145,9 @@ Every visual capture tool returns native MCP `type: "image"` (`mimeType: "image/
 
 - **MCP `resources/*`**: Exposes live resources (`serena://tree`, `serena://tokens`, `serena://dev/session`, and `serena://docs/llms`) via `resources/list` and `resources/read`.
 - **MCP `prompts/*`**: Exposes guided workflow templates (`visual-qa-review`, `a11y-audit-fix`, and `motion-hitch-check`) via `prompts/list` and `prompts/get`.
-- **Agent discovery files**: Repository root `llms.txt` (compact index) and `llms-full.txt` (self-contained reference) are published alongside `/docs` on static hosting, and `.agents/skills/serena/SKILL.md` provides an installable coding-agent skill covering Serena's SwiftUI deltas and visual QA loop.
+- **Agent discovery files**: Repository root `llms.txt` (compact index) and `llms-full.txt` (self-contained reference) are included alongside `/docs` in the static site build, and `.agents/skills/serena/SKILL.md` provides an installable coding-agent skill covering Serena's SwiftUI deltas and visual QA loop.
 
-Zero-config `.mcp.json` generated automatically by `serena init`:
+The `.mcp.json` generated by `serena init` expects `serena` on `PATH`:
 
 ```json
 {

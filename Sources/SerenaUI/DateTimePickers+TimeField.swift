@@ -1,5 +1,5 @@
 private import SerenaA11y
-public import SerenaCore
+internal import SerenaCore
 private import SerenaHost
 private import SerenaLayout
 internal import SerenaRuntime
@@ -81,12 +81,12 @@ public struct TimeField: View {
     case second = 2
   }
 
-  public let label: String
-  public let time: Binding<ClockTime>
-  public let use24Hour: Bool
-  public let showSeconds: Bool
-  public let keyPrefix: String?
-  public let provenance: SourceProvenance
+  internal let label: String
+  internal let time: Binding<ClockTime>
+  internal let use24Hour: Bool
+  internal let showSeconds: Bool
+  internal let keyPrefix: String?
+  internal let provenance: SourceProvenance
   @State private var activeSegment: Segment = .hour
   @Environment(\.theme) private var theme
   @Environment(\.isEnabled) private var isEnabled
@@ -143,7 +143,7 @@ public struct TimeField: View {
     .background(theme.palette.surface)
     .border(theme.palette.border, width: 1)
     .cornerRadius(theme.radii.md)
-    .role(.group)
+    .accessibilityRole(.group)
     .accessibilityLabel(label)
     .accessibilityValue(current.formatted(use24Hour: use24Hour, showSeconds: showSeconds))
     .focusable(!disabled)

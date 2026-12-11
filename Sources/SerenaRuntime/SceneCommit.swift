@@ -1,11 +1,11 @@
-public import SerenaCore
-public import SerenaLayout
-public import SerenaMotion
-public import SerenaRender
+package import SerenaCore
+package import SerenaLayout
+package import SerenaMotion
+package import SerenaRender
 
 /// Classification of a `SceneCommit` produced by `AppSession` and applied by `RenderPipeline`.
 @frozen
-public enum CommitKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
+package enum CommitKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
   case full = 0
   case delta = 1
   case remount = 2
@@ -13,12 +13,12 @@ public enum CommitKind: UInt8, BitwiseCopyable, Sendable, Equatable, Hashable {
 
 /// Immutable shared reference backing emitted text `GPUInstance` arrays so `AppSession` caches
 /// and `@RenderActor` `RenderPipeline` share a single backing buffer with zero deep array copies.
-public final class SharedGlyphInstances: Sendable {
-  public static let empty = SharedGlyphInstances([])
+package final class SharedGlyphInstances: Sendable {
+  package static let empty = SharedGlyphInstances([])
 
-  public let instances: [GPUInstance]
+  package let instances: [GPUInstance]
 
-  public init(_ instances: [GPUInstance]) {
+  package init(_ instances: [GPUInstance]) {
     if instances.capacity > instances.count * 2 && instances.count > 0 {
       var compact: [GPUInstance] = []
       compact.reserveCapacity(instances.count)
@@ -29,22 +29,21 @@ public final class SharedGlyphInstances: Sendable {
     }
   }
 
-  public var count: Int { instances.count }
-  public var isEmpty: Bool { instances.isEmpty }
+  package var count: Int { instances.count }
+  package var isEmpty: Bool { instances.isEmpty }
 }
 
 /// Scrollable viewport and content extents committed from `@AppActor` to `@RenderActor`.
 @frozen
-public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
-  public var contentSize: SIMD2<Double>
-  public var viewportSize: SIMD2<Double>
-  public var axisLock: ScrollAxisLock
-  public var virtualScrollBaseOffset: Double
-  public var isVirtualScroll: Bool
-  public var scrollShowsIndicators: Bool
+package struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
+  package var contentSize: SIMD2<Double>
+  package var viewportSize: SIMD2<Double>
+  package var axisLock: ScrollAxisLock
+  package var virtualScrollBaseOffset: Double
+  package var isVirtualScroll: Bool
+  package var scrollShowsIndicators: Bool
 
-  @inlinable
-  public init(
+  package init(
     contentSize: SIMD2<Double>,
     viewportSize: SIMD2<Double>,
     axisLock: ScrollAxisLock = .none,
@@ -69,15 +68,15 @@ public struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Render-thread text transition glyph partitions for `.numericText()` and `.interpolate`.
-public struct NumericTextTransitionPayload: Sendable {
-  public let generation: UInt64
-  public let mode: TextContentTransitionMode
-  public let lineHeightPx: Float
-  public var staticInstances: [GPUInstance]
-  public var outgoingInstances: [GPUInstance]
-  public var incomingInstances: [GPUInstance]
+package struct NumericTextTransitionPayload: Sendable {
+  package let generation: UInt64
+  package let mode: TextContentTransitionMode
+  package let lineHeightPx: Float
+  package var staticInstances: [GPUInstance]
+  package var outgoingInstances: [GPUInstance]
+  package var incomingInstances: [GPUInstance]
 
-  public init(
+  package init(
     generation: UInt64,
     mode: TextContentTransitionMode,
     lineHeightPx: Float,
@@ -112,36 +111,36 @@ internal struct PresentedNodePayloadCold: Sendable {
 
 /// Render-side retained payload for a committed node, carrying visuals, shared pre-emitted local
 /// text quads, live 120 Hz bindings, scroll specification, hierarchy links, and source provenance.
-public struct PresentedNodePayload: Sendable {
+package struct PresentedNodePayload: Sendable {
   private static let noParentSentinel: UInt64 = .max
 
-  public let nodeID: NodeID
+  package let nodeID: NodeID
   internal let rawParentID: UInt64
-  public var childIDs: [NodeID]
-  public let key: String?
-  public let role: String
-  public let label: String?
-  public let layoutRect: LayoutRect
+  package var childIDs: [NodeID]
+  package let key: String?
+  package let role: String
+  package let label: String?
+  package let layoutRect: LayoutRect
   /// Padding + border offset (in logical points) from the node's border box to its text origin.
-  public let contentInsetOrigin: SIMD2<Float>
-  public let visual: NodeVisual
+  package let contentInsetOrigin: SIMD2<Float>
+  package let visual: NodeVisual
   /// Shared immutable glyph/decoration buffer emitted relative to `(0, 0)` in device pixels.
-  public var sharedTextInstances: SharedGlyphInstances
-  public let provenance: SourceProvenance
+  package var sharedTextInstances: SharedGlyphInstances
+  package let provenance: SourceProvenance
   internal var cold: Cold<PresentedNodePayloadCold>
 
-  public var parentID: NodeID? {
+  package var parentID: NodeID? {
     rawParentID == Self.noParentSentinel ? nil : NodeID(rawParentID)
   }
 
-  public var textInstances: [GPUInstance] {
+  package var textInstances: [GPUInstance] {
     get { sharedTextInstances.instances }
     set {
       sharedTextInstances = newValue.isEmpty ? .empty : SharedGlyphInstances(newValue)
     }
   }
 
-  public var maskChildIDs: [NodeID] {
+  package var maskChildIDs: [NodeID] {
     get { cold.value?.maskChildIDs ?? [] }
     set {
       if !cold.isAllocated && newValue.isEmpty { return }
@@ -149,7 +148,7 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var resolvedImage: ResolvedNodeImage? {
+  package var resolvedImage: ResolvedNodeImage? {
     get { cold.value?.resolvedImage }
     set {
       if !cold.isAllocated && newValue == nil { return }
@@ -157,7 +156,7 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var textTransition: NumericTextTransitionPayload? {
+  package var textTransition: NumericTextTransitionPayload? {
     get { cold.value?.textTransition }
     set {
       if !cold.isAllocated && newValue == nil { return }
@@ -165,11 +164,11 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var textContentTransition: TextContentTransitionMode {
+  package var textContentTransition: TextContentTransitionMode {
     cold.value?.textContentTransition ?? .none
   }
 
-  public var canvasTextInstances: [Int: [GPUInstance]] {
+  package var canvasTextInstances: [Int: [GPUInstance]] {
     get { cold.value?.canvasTextInstances ?? [:] }
     set {
       if !cold.isAllocated && newValue.isEmpty { return }
@@ -177,7 +176,7 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var canvasResolvedImages: [Int: ResolvedNodeImage] {
+  package var canvasResolvedImages: [Int: ResolvedNodeImage] {
     get { cold.value?.canvasResolvedImages ?? [:] }
     set {
       if !cold.isAllocated && newValue.isEmpty { return }
@@ -185,7 +184,7 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var clipShapeTextInstances: [Int: [GPUInstance]] {
+  package var clipShapeTextInstances: [Int: [GPUInstance]] {
     get { cold.value?.clipShapeTextInstances ?? [:] }
     set {
       if !cold.isAllocated && newValue.isEmpty { return }
@@ -193,7 +192,7 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var clipShapeResolvedImages: [Int: ResolvedNodeImage] {
+  package var clipShapeResolvedImages: [Int: ResolvedNodeImage] {
     get { cold.value?.clipShapeResolvedImages ?? [:] }
     set {
       if !cold.isAllocated && newValue.isEmpty { return }
@@ -201,11 +200,11 @@ public struct PresentedNodePayload: Sendable {
     }
   }
 
-  public var scrollSpec: ScrollSpec? {
+  package var scrollSpec: ScrollSpec? {
     cold.value?.scrollSpec
   }
 
-  public init(
+  package init(
     nodeID: NodeID,
     parentID: NodeID?,
     childIDs: [NodeID],
@@ -251,7 +250,7 @@ public struct PresentedNodePayload: Sendable {
     )
   }
 
-  public init(
+  package init(
     nodeID: NodeID,
     parentID: NodeID?,
     childIDs: [NodeID],
@@ -314,32 +313,32 @@ public struct PresentedNodePayload: Sendable {
 ///
 /// Carries layout targets, retained node payloads, glyph atlas and Windfoil outline snapshots,
 /// image atlas snapshots, commit kind, and paint-order hit entries.
-public struct SceneCommit: ~Copyable, Sendable {
-  public let commitID: UInt64
-  public let kind: CommitKind
-  public let timestamp: Double
-  public let viewport: SIMD2<Float>
-  public let scale: Float
-  public let clearColor: Color
-  public let animateInsertions: Bool
-  public internal(set) var targets: [SceneTargetNode]
-  public internal(set) var nodes: [PresentedNodePayload]
-  public let atlasGlyphPages: [GlyphPage]
-  public let atlasRevision: UInt64
-  public let atlasImagePages: [RGBA8Framebuffer]?
-  public let outlineStore: WindfoilOutlineStore?
-  public let outlineStoreGeneration: UInt64
-  public let hitEntries: [HitEntry]
-  public let lowerMs: Double
-  public let layoutMs: Double
-  public let commitExitAnimation: MotionAnimationSpec?
-  public let commitCompletionTokens: [UInt64]
-  public let loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])]
+package struct SceneCommit: ~Copyable, Sendable {
+  package let commitID: UInt64
+  package let kind: CommitKind
+  package let timestamp: Double
+  package let viewport: SIMD2<Float>
+  package let scale: Float
+  package let clearColor: Color
+  package let animateInsertions: Bool
+  package internal(set) var targets: [SceneTargetNode]
+  package internal(set) var nodes: [PresentedNodePayload]
+  package let atlasGlyphPages: [GlyphPage]
+  package let atlasRevision: UInt64
+  package let atlasImagePages: [RGBA8Framebuffer]?
+  package let outlineStore: WindfoilOutlineStore?
+  package let outlineStoreGeneration: UInt64
+  package let hitEntries: [HitEntry]
+  package let lowerMs: Double
+  package let layoutMs: Double
+  package let commitExitAnimation: MotionAnimationSpec?
+  package let commitCompletionTokens: [UInt64]
+  package let loopAttachments: [(nodeID: MotionNodeID, specs: [LoopSpec])]
   internal let incrementalBaseCommitID: UInt64?
   internal let incrementalRootNodeID: NodeID?
   internal let removedNodeIDs: [NodeID]
 
-  public init(
+  package init(
     commitID: UInt64,
     kind: CommitKind = .full,
     timestamp: Double,

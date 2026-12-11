@@ -253,7 +253,22 @@ extension View {
     }
   }
 
-  public func alignSelf(_ alignment: AlignItems?) -> StyledView {
+  /// Fills the available width in a vertical stack or height in a horizontal stack or grid.
+  public func fillCrossAxis() -> StyledView {
+    applyingStackAlignment(.stretch)
+  }
+
+  /// Overrides the horizontal alignment of this child in a vertical stack.
+  public func stackAlignment(horizontal alignment: HorizontalAlignment?) -> StyledView {
+    applyingStackAlignment(alignment?.alignItems)
+  }
+
+  /// Overrides the vertical alignment of this child in a horizontal stack or grid.
+  public func stackAlignment(vertical alignment: VerticalAlignment?) -> StyledView {
+    applyingStackAlignment(alignment?.alignItems)
+  }
+
+  private func applyingStackAlignment(_ alignment: AlignItems?) -> StyledView {
     updatingStyle { patch in
       patch.layout.alignSelf = alignment
       patch.assigned.insert(.alignSelf)

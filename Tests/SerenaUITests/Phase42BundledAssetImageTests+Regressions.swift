@@ -1,3 +1,4 @@
+import SerenaCore
 import SerenaImage
 import SerenaRender
 import Testing
@@ -216,7 +217,7 @@ extension Phase42BundledAssetImageTests {
     #expect(mtimeCache.stats.entryCount == 0)
 
     // Direct checks for shared post-read metadata helper (covers Windows path too).
-    let baseMeta = FileIdentityMetadata(mtimeSec: 1_700_000_000, mtimeNsec: 123, fileSize: 100)
+    let baseMeta = CoreFileIdentity(mtimeSec: 1_700_000_000, mtimeNsec: 123, fileSize: 100)
     #expect(
       ImageFileCache.isConsistentRead(
         before: baseMeta, after: baseMeta, byteCount: 100, maxFileBytes: 100
@@ -237,7 +238,7 @@ extension Phase42BundledAssetImageTests {
         before: baseMeta, after: baseMeta, byteCount: 101, maxFileBytes: 100
       )
     )
-    let diffNsec = FileIdentityMetadata(mtimeSec: 1_700_000_000, mtimeNsec: 124, fileSize: 100)
+    let diffNsec = CoreFileIdentity(mtimeSec: 1_700_000_000, mtimeNsec: 124, fileSize: 100)
     #expect(
       !ImageFileCache.isConsistentRead(
         before: baseMeta, after: diffNsec, byteCount: 100, maxFileBytes: 100

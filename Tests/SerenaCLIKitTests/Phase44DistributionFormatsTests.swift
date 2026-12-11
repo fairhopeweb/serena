@@ -203,11 +203,12 @@ struct Phase44OptionsAndMacTests {
 
     let fatOut = "Architectures in the fat file: /tmp/App:1/libfoo.dylib are: x86_64 arm64 \n"
     let thinOut = "Non-fat file: /tmp/App/libthin.dylib is architecture: arm64\n"
-    #expect(AppPackager.parseLipoInfoArchitectures(fatOut) == ["x86_64", "arm64"])
-    #expect(AppPackager.parseLipoInfoArchitectures(thinOut) == ["arm64"])
-    try AppPackager.verifyUniversalArchitectures(lipoOutput: fatOut, binaryPath: "libfoo.dylib")
+    #expect(MacOSPackager.parseLipoInfoArchitectures(fatOut) == ["x86_64", "arm64"])
+    #expect(MacOSPackager.parseLipoInfoArchitectures(thinOut) == ["arm64"])
+    try MacOSPackager.verifyUniversalArchitectures(lipoOutput: fatOut, binaryPath: "libfoo.dylib")
     #expect(throws: PackageError.self) {
-      try AppPackager.verifyUniversalArchitectures(lipoOutput: thinOut, binaryPath: "libthin.dylib")
+      try MacOSPackager.verifyUniversalArchitectures(
+        lipoOutput: thinOut, binaryPath: "libthin.dylib")
     }
 
     let sandboxEnt =
@@ -463,7 +464,7 @@ struct Phase44WindowsFormatTests {
     #expect(rc.contains("VALUE \"CompanyName\", \"Acme Inc\""))
     #expect(rc.contains("VALUE \"ProductName\", \"Nova \"\"Pro\"\" \\\\ Studio\""))
 
-    let signArgs = try AppPackager.windowsSignArguments(
+    let signArgs = try WindowsPackager.windowsSignArguments(
       certificate: "Acme Code Signing", timestampURL: "https://timestamp.digicert.com",
       targetPath: "C:\\dist\\nova-app.exe"
     )

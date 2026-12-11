@@ -49,7 +49,7 @@ public enum MermaidDirection: String, Sendable, Equatable, Hashable {
 }
 
 /// Visual shape of a parsed Mermaid node.
-public enum MermaidNodeShape: String, Sendable, Equatable, Hashable {
+package enum MermaidNodeShape: String, Sendable, Equatable, Hashable {
   case rect
   case rounded
   case stadium
@@ -70,23 +70,23 @@ public enum MermaidNodeShape: String, Sendable, Equatable, Hashable {
 }
 
 /// Stroke style for a parsed Mermaid edge.
-public enum MermaidEdgeStyle: String, Sendable, Equatable, Hashable {
+package enum MermaidEdgeStyle: String, Sendable, Equatable, Hashable {
   case solid
   case dotted
   case thick
 }
 
 /// Parsed logical node inside a `MermaidDiagram`.
-public struct MermaidNode: Sendable, Equatable {
-  public let id: String
-  public var label: String
-  public var shape: MermaidNodeShape
-  public var subgraph: String?
-  public var members: [String]
-  public var depth: Int
-  public let order: Int
+package struct MermaidNode: Sendable, Equatable {
+  package let id: String
+  package var label: String
+  package var shape: MermaidNodeShape
+  package var subgraph: String?
+  package var members: [String]
+  package var depth: Int
+  package let order: Int
 
-  public init(
+  package init(
     id: String,
     label: String,
     shape: MermaidNodeShape = .rect,
@@ -106,14 +106,14 @@ public struct MermaidNode: Sendable, Equatable {
 }
 
 /// Parsed directed or undirected relationship connecting two nodes.
-public struct MermaidEdge: Sendable, Equatable {
-  public let from: String
-  public let to: String
-  public let label: String?
-  public let style: MermaidEdgeStyle
-  public let hasArrow: Bool
+package struct MermaidEdge: Sendable, Equatable {
+  package let from: String
+  package let to: String
+  package let label: String?
+  package let style: MermaidEdgeStyle
+  package let hasArrow: Bool
 
-  public init(
+  package init(
     from: String,
     to: String,
     label: String? = nil,
@@ -129,12 +129,12 @@ public struct MermaidEdge: Sendable, Equatable {
 }
 
 /// Parsed subgraph container grouping a subset of flowchart nodes.
-public struct MermaidSubgraph: Sendable, Equatable {
-  public let id: String
-  public let title: String
-  public var nodeIDs: [String]
+package struct MermaidSubgraph: Sendable, Equatable {
+  package let id: String
+  package let title: String
+  package var nodeIDs: [String]
 
-  public init(id: String, title: String, nodeIDs: [String] = []) {
+  package init(id: String, title: String, nodeIDs: [String] = []) {
     self.id = id
     self.title = title
     self.nodeIDs = nodeIDs
@@ -142,12 +142,12 @@ public struct MermaidSubgraph: Sendable, Equatable {
 }
 
 /// Parsed sequence diagram annotation anchored to one or more participants.
-public struct MermaidSequenceNote: Sendable, Equatable {
-  public let participantIDs: [String]
-  public let text: String
-  public let afterMessageIndex: Int
+package struct MermaidSequenceNote: Sendable, Equatable {
+  package let participantIDs: [String]
+  package let text: String
+  package let afterMessageIndex: Int
 
-  public init(participantIDs: [String], text: String, afterMessageIndex: Int) {
+  package init(participantIDs: [String], text: String, afterMessageIndex: Int) {
     self.participantIDs = participantIDs
     self.text = text
     self.afterMessageIndex = afterMessageIndex
@@ -155,29 +155,29 @@ public struct MermaidSequenceNote: Sendable, Equatable {
 }
 
 /// Parsed slice inside a Mermaid pie chart.
-public struct MermaidPieItem: Sendable, Equatable {
-  public let label: String
-  public let value: Double
+package struct MermaidPieItem: Sendable, Equatable {
+  package let label: String
+  package let value: Double
 
-  public init(label: String, value: Double) {
+  package init(label: String, value: Double) {
     self.label = label
     self.value = value
   }
 }
 
 /// Parsed task bar or milestone inside a Mermaid Gantt chart.
-public struct MermaidGanttTask: Sendable, Equatable {
-  public let id: String
-  public let title: String
-  public let section: String
-  public let startDay: Double
-  public let durationDays: Double
-  public let isMilestone: Bool
-  public let isDone: Bool
-  public let isActive: Bool
-  public let isCritical: Bool
+package struct MermaidGanttTask: Sendable, Equatable {
+  package let id: String
+  package let title: String
+  package let section: String
+  package let startDay: Double
+  package let durationDays: Double
+  package let isMilestone: Bool
+  package let isDone: Bool
+  package let isActive: Bool
+  package let isCritical: Bool
 
-  public init(
+  package init(
     id: String,
     title: String,
     section: String,
@@ -205,17 +205,17 @@ public struct MermaidDiagram: Sendable, Equatable {
   public let kind: MermaidDiagramKind
   public let direction: MermaidDirection
   public let title: String?
-  public let showData: Bool
-  public let nodes: [MermaidNode]
-  public let edges: [MermaidEdge]
-  public let subgraphs: [MermaidSubgraph]
-  public let notes: [MermaidSequenceNote]
-  public let pieItems: [MermaidPieItem]
-  public let ganttTasks: [MermaidGanttTask]
+  package let showData: Bool
+  package let nodes: [MermaidNode]
+  package let edges: [MermaidEdge]
+  package let subgraphs: [MermaidSubgraph]
+  package let notes: [MermaidSequenceNote]
+  package let pieItems: [MermaidPieItem]
+  package let ganttTasks: [MermaidGanttTask]
   public let isComplete: Bool
   public let wasTruncated: Bool
 
-  public init(
+  package init(
     kind: MermaidDiagramKind,
     direction: MermaidDirection = .topToBottom,
     title: String? = nil,

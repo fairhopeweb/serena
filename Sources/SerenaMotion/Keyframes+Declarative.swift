@@ -1,10 +1,10 @@
 /// Type-erased keyframe entry emitted by `@KeyframeTrackContentBuilder`.
 public struct AnyKeyframe<Value: KeyframeAnimatable>: Sendable {
-  public let target: Value
-  public let duration: Double
-  public let kind: KeyframeSegmentKind
-  public let spring: Spring
-  public let startVelocity: Value?
+  fileprivate let target: Value
+  fileprivate let duration: Double
+  fileprivate let kind: KeyframeSegmentKind
+  fileprivate let spring: Spring
+  fileprivate let startVelocity: Value?
 
   public init(
     target: Value,
@@ -28,8 +28,8 @@ public protocol KeyframeTrackContent: Sendable {
 
 /// Linearly interpolated keyframe segment.
 public struct LinearKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
-  public let target: Value
-  public let duration: Double
+  private let target: Value
+  private let duration: Double
 
   public init(_ target: Value, duration: Double) {
     self.target = target
@@ -43,10 +43,10 @@ public struct LinearKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
 
 /// Spring-driven keyframe segment inheriting velocity across knots.
 public struct SpringKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
-  public let target: Value
-  public let duration: Double
-  public let spring: Spring
-  public let startVelocity: Value?
+  private let target: Value
+  private let duration: Double
+  private let spring: Spring
+  private let startVelocity: Value?
 
   public init(
     _ target: Value,
@@ -77,9 +77,9 @@ public struct SpringKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
 
 /// Catmull-Rom C¹ cubic spline keyframe segment.
 public struct CubicKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
-  public let target: Value
-  public let duration: Double
-  public let startVelocity: Value?
+  private let target: Value
+  private let duration: Double
+  private let startVelocity: Value?
 
   public init(_ target: Value, duration: Double, startVelocity: Value? = nil) {
     self.target = target
@@ -101,7 +101,7 @@ public struct CubicKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
 
 /// Instantaneous jump keyframe setting the value without interpolating.
 public struct MoveKeyframe<Value: KeyframeAnimatable>: KeyframeTrackContent {
-  public let target: Value
+  private let target: Value
 
   public init(_ target: Value) {
     self.target = target
@@ -143,7 +143,7 @@ public enum KeyframeTrackContentBuilder<Value: KeyframeAnimatable> {
 
 /// Type-erased compiled track applied to a `Root` value inside `KeyframeTimeline`.
 public struct AnyKeyframeTrack<Root: Sendable>: Sendable {
-  public let duration: Double
+  package let duration: Double
   private let applyAt: @Sendable (inout Root, Double) -> Void
 
   internal init(duration: Double, applyAt: @escaping @Sendable (inout Root, Double) -> Void) {
@@ -151,7 +151,7 @@ public struct AnyKeyframeTrack<Root: Sendable>: Sendable {
     self.applyAt = applyAt
   }
 
-  public func apply(to value: inout Root, at elapsed: Double) {
+  package func apply(to value: inout Root, at elapsed: Double) {
     applyAt(&value, elapsed)
   }
 }
@@ -160,7 +160,7 @@ public struct AnyKeyframeTrack<Root: Sendable>: Sendable {
 public struct KeyframeTrack<Root: Sendable, Value: KeyframeAnimatable>: Sendable {
   private let getValue: @Sendable (Root) -> Value
   private let setValue: @Sendable (inout Root, Value) -> Void
-  public let keyframes: [AnyKeyframe<Value>]
+  private let keyframes: [AnyKeyframe<Value>]
 
   public init(
     _ keyPath: any WritableKeyPath<Root, Value> & Sendable,
@@ -180,7 +180,7 @@ public struct KeyframeTrack<Root: Sendable, Value: KeyframeAnimatable>: Sendable
   }
 
   /// Compiles this track against `initialRoot` into per-lane `ScalarKeyframeTrack`s.
-  public func compile(initialRoot: Root) -> AnyKeyframeTrack<Root> {
+  package func compile(initialRoot: Root) -> AnyKeyframeTrack<Root> {
     let initialLanes = getValue(initialRoot).encodeKeyframeLanes()
     let laneCount = max(Value.keyframeLaneCount, initialLanes.count)
     var laneKeyframes = Array(repeating: [ScalarKeyframe](), count: laneCount)
@@ -224,12 +224,12 @@ public struct KeyframeTrack<Root: Sendable, Value: KeyframeAnimatable>: Sendable
 }
 
 /// Multi-track keyframe timeline evaluating all compiled `KeyframeTrack`s on a `Value`.
-public struct KeyframeTimeline<Value: Sendable>: Sendable {
-  public let initialValue: Value
-  public let tracks: [AnyKeyframeTrack<Value>]
-  public let duration: Double
+package struct KeyframeTimeline<Value: Sendable>: Sendable {
+  package let initialValue: Value
+  package let tracks: [AnyKeyframeTrack<Value>]
+  package let duration: Double
 
-  public init(initialValue: Value, tracks: [AnyKeyframeTrack<Value>]) {
+  package init(initialValue: Value, tracks: [AnyKeyframeTrack<Value>]) {
     self.initialValue = initialValue
     self.tracks = tracks
     var maxDur = 0.0
@@ -240,7 +240,7 @@ public struct KeyframeTimeline<Value: Sendable>: Sendable {
   }
 
   /// Evaluates the interpolated `Value` at elapsed `time` (seconds).
-  public func value(time: Double) -> Value {
+  package func value(time: Double) -> Value {
     var result = initialValue
     for track in tracks {
       track.apply(to: &result, at: time)

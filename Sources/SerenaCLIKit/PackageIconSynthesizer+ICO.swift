@@ -1,13 +1,13 @@
 private import SerenaImage
-public import SerenaRender
+package import SerenaRender
 
 /// Decoded single entry inside a Windows `.ico` container.
-public struct ICOEntry: Sendable, Equatable {
-  public let width: Int
-  public let height: Int
-  public let payload: [UInt8]
+package struct ICOEntry: Sendable, Equatable {
+  package let width: Int
+  package let height: Int
+  package let payload: [UInt8]
 
-  public init(width: Int, height: Int, payload: [UInt8]) {
+  package init(width: Int, height: Int, payload: [UInt8]) {
     self.width = width
     self.height = height
     self.payload = payload
@@ -15,11 +15,11 @@ public struct ICOEntry: Sendable, Equatable {
 }
 
 /// Complete FreeDesktop `hicolor` icon pyramid (`16..512` PNGs plus optional scalable SVG source).
-public struct FreeDesktopIconPyramid: Sendable, Equatable {
-  public let pngBySize: [Int: [UInt8]]
-  public let svgBytes: [UInt8]?
+package struct FreeDesktopIconPyramid: Sendable, Equatable {
+  package let pngBySize: [Int: [UInt8]]
+  package let svgBytes: [UInt8]?
 
-  public init(pngBySize: [Int: [UInt8]], svgBytes: [UInt8]? = nil) {
+  package init(pngBySize: [Int: [UInt8]], svgBytes: [UInt8]? = nil) {
     self.pngBySize = pngBySize
     self.svgBytes = svgBytes
   }
@@ -27,20 +27,20 @@ public struct FreeDesktopIconPyramid: Sendable, Equatable {
 
 extension PackageIconSynthesizer {
   /// Standard Windows `.ico` pixel sizes (`16` through `256`).
-  public static let icoSizes: [Int] = [16, 32, 48, 64, 128, 256]
+  package static let icoSizes: [Int] = [16, 32, 48, 64, 128, 256]
 
   /// Standard FreeDesktop `hicolor` icon sizes (`16` through `512`).
-  public static let freeDesktopIconSizes: [Int] = [16, 32, 48, 64, 128, 256, 512]
+  package static let freeDesktopIconSizes: [Int] = [16, 32, 48, 64, 128, 256, 512]
 
   /// Returns `true` when `bytes` is a structurally valid Windows `.ico` container with
   /// non-overlapping bounded image entries (without allocating image payloads).
-  public static func isValidICO(_ bytes: [UInt8]) -> Bool {
+  package static func isValidICO(_ bytes: [UInt8]) -> Bool {
     Self.parseICODirectory(bytes) != nil
   }
 
   /// Parses a Windows `.ico` container into its embedded image entries, returning `nil` when
   /// malformed, empty, truncated, or containing overlapping entry ranges.
-  public static func extractICOEntries(_ bytes: [UInt8]) -> [ICOEntry]? {
+  package static func extractICOEntries(_ bytes: [UInt8]) -> [ICOEntry]? {
     guard let directory = Self.parseICODirectory(bytes) else { return nil }
     var entries: [ICOEntry] = []
     entries.reserveCapacity(directory.count)
@@ -103,7 +103,7 @@ extension PackageIconSynthesizer {
 
   /// Encodes a pure-Swift multi-resolution Windows `.ico` container embedding RGBA8 PNG payloads
   /// for `16, 32, 48, 64, 128, 256` px.
-  public static func synthesizeICO(from source: RGBA8Framebuffer) -> [UInt8] {
+  package static func synthesizeICO(from source: RGBA8Framebuffer) -> [UInt8] {
     var pngBySize: [Int: [UInt8]] = [:]
     let powerOfTwoSizes = [256, 128, 64, 32, 16]
     var previousLevel: RGBA8Framebuffer?
@@ -159,7 +159,7 @@ extension PackageIconSynthesizer {
 
   /// Builds a multi-size Windows `.ico` from raw `.ico`, `.icns`, `.png`, `.jpg`, `.webp`,
   /// or `.svg` bytes.
-  public static func encodeICO(
+  package static func encodeICO(
     fromEncodedImage bytes: [UInt8],
     sourcePath: String = "<memory>"
   ) throws(PackageError) -> [UInt8] {
@@ -176,7 +176,7 @@ extension PackageIconSynthesizer {
   }
 
   /// Loads `iconPath` (or synthesizes Serena's default 256px icon when `nil`) into `.ico`.
-  public static func loadOrSynthesizeICO(iconPath: String?) throws(PackageError) -> [UInt8] {
+  package static func loadOrSynthesizeICO(iconPath: String?) throws(PackageError) -> [UInt8] {
     guard let iconPath else {
       let base = Self.synthesizeDefaultIcon(size: 256)
       return Self.synthesizeICO(from: base)
@@ -187,7 +187,7 @@ extension PackageIconSynthesizer {
 
   /// Synthesizes all FreeDesktop `hicolor` PNG sizes (`16, 32, 48, 64, 128, 256, 512`) from
   /// `source`, optionally preserving raw SVG bytes for `scalable/apps/`.
-  public static func synthesizeFreeDesktopPyramid(
+  package static func synthesizeFreeDesktopPyramid(
     from source: RGBA8Framebuffer,
     svgBytes: [UInt8]? = nil
   ) -> FreeDesktopIconPyramid {
@@ -212,7 +212,7 @@ extension PackageIconSynthesizer {
 
   /// Loads `iconPath` (or synthesizes Serena's default 512px icon when `nil`) into a complete
   /// FreeDesktop `hicolor` pyramid (`16..512` PNGs plus `scalable/*.svg` when SVG input is given).
-  public static func loadOrSynthesizeFreeDesktopPyramid(
+  package static func loadOrSynthesizeFreeDesktopPyramid(
     iconPath: String?
   ) throws(PackageError) -> FreeDesktopIconPyramid {
     guard let iconPath else {

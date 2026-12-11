@@ -199,7 +199,7 @@ enum StudioFixtures {
         "        blockView(blocks[i], idx: i)",
         "      }",
         "    }",
-        "    .role(.group)",
+        "    .accessibilityRole(.group)",
         "    .accessibilityLabel(\"Markdown\")",
         "  }",
         "}",

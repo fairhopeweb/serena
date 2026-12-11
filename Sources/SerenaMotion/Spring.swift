@@ -13,15 +13,15 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
   public let bounce: Double
 
   /// Natural angular frequency `omega = 2*pi / duration`.
-  public let omega: Double
+  package let omega: Double
   /// Damping ratio `zeta`: `1 - bounce` when `bounce >= 0`, `1 / (1 + bounce)` when `bounce < 0`.
-  public let zeta: Double
+  package let zeta: Double
 
   public static let snappy = Self(duration: 0.30, bounce: 0.0)
   public static let smooth = Self(duration: 0.40, bounce: 0.0)
   public static let bouncy = Self(duration: 0.45, bounce: 0.30)
   /// Critically damped scroll boundary bounce-back spring matching macOS `NSScrollView`.
-  public static let scrollBounce = Self(duration: 0.42, bounce: 0.0)
+  package static let scrollBounce = Self(duration: 0.42, bounce: 0.0)
 
   public init(duration: Double, bounce: Double = 0.0) {
     let safeDuration = duration.isFinite ? max(duration, 1e-4) : 0.30
@@ -38,12 +38,12 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Evaluated spring sample containing both position and instantaneous velocity.
   @frozen
-  public struct Sample: BitwiseCopyable, Sendable, Equatable {
-    public let value: Double
-    public let velocity: Double
+  package struct Sample: BitwiseCopyable, Sendable, Equatable {
+    package let value: Double
+    package let velocity: Double
 
     @inlinable
-    public init(value: Double, velocity: Double) {
+    package init(value: Double, velocity: Double) {
       self.value = value
       self.velocity = velocity
     }
@@ -51,7 +51,7 @@ public struct Spring: BitwiseCopyable, Sendable, Equatable, Hashable {
 
   /// Evaluates the closed-form solution at elapsed time `t >= 0` starting from `(from, velocity)`
   /// toward `target`.
-  public func sample(
+  package func sample(
     from: Double,
     to target: Double,
     initialVelocity velocity: Double = 0.0,

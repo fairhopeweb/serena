@@ -1,25 +1,25 @@
-public import SerenaCore
+package import SerenaCore
 
 /// Positioned glyph ready for R8 atlas or Windfoil outline `GPUInstance` emission.
 @frozen
-public struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
-  public var glyphID: UInt32
-  public var faceID: UInt64
-  public var cluster: Int
-  public var byteLength: UInt8
-  public var x: Float
-  public var baselineY: Float
-  public var advance: Float
-  public var fontSize: Float
-  public var color: Color
-  public var weight: FontWeight
-  public var fontStyle: FontStyle
-  public var direction: TextDirection
-  public var underline: Bool
-  public var strikethrough: Bool
+package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
+  package var glyphID: UInt32
+  package var faceID: UInt64
+  package var cluster: Int
+  package var byteLength: UInt8
+  package var x: Float
+  package var baselineY: Float
+  package var advance: Float
+  package var fontSize: Float
+  package var color: Color
+  package var weight: FontWeight
+  package var fontStyle: FontStyle
+  package var direction: TextDirection
+  package var underline: Bool
+  package var strikethrough: Bool
 
   @inlinable
-  public init(
+  package init(
     glyphID: UInt32,
     cluster: Int,
     byteLength: UInt8 = 1,
@@ -53,18 +53,18 @@ public struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
 }
 
 /// Single laid-out line of positioned glyphs and vertical metrics.
-public struct TextLine: Sendable, Equatable {
-  public var glyphs: [PositionedGlyph]
-  public var byteRange: Range<Int>
-  public var originX: Float
-  public var width: Float
-  public var ascent: Float
-  public var descent: Float
-  public var lineHeight: Float
-  public var baselineY: Float
-  public var wasTruncated: Bool
+package struct TextLine: Sendable, Equatable {
+  package var glyphs: [PositionedGlyph]
+  package var byteRange: Range<Int>
+  package var originX: Float
+  package var width: Float
+  package var ascent: Float
+  package var descent: Float
+  package var lineHeight: Float
+  package var baselineY: Float
+  package var wasTruncated: Bool
 
-  public init(
+  package init(
     glyphs: [PositionedGlyph],
     byteRange: Range<Int>,
     width: Float,
@@ -88,22 +88,22 @@ public struct TextLine: Sendable, Equatable {
 }
 
 /// Complete wrapped and aligned text layout (tier-2 cached by `TextSystem`).
-public struct TextLayout: Sendable, Equatable {
-  public var lines: [TextLine]
-  public var width: Float
-  public var height: Float
-  public var baseDirection: TextDirection
-  public var wasTruncated: Bool
-  public var utf8ByteCount: Int
-  public var estimatedByteSize: Int
+package struct TextLayout: Sendable, Equatable {
+  package var lines: [TextLine]
+  package var width: Float
+  package var height: Float
+  package var baseDirection: TextDirection
+  package var wasTruncated: Bool
+  package var utf8ByteCount: Int
+  package var estimatedByteSize: Int
 
   /// Distance from the top of the text layout box to the first line's typographic baseline, if any.
-  public var firstBaseline: Float? { lines.first?.baselineY }
+  package var firstBaseline: Float? { lines.first?.baselineY }
 
   /// Distance from the top of the text layout box to the last line's typographic baseline, if any.
-  public var lastBaseline: Float? { lines.last?.baselineY }
+  package var lastBaseline: Float? { lines.last?.baselineY }
 
-  public init(
+  package init(
     lines: [TextLine],
     width: Float,
     height: Float,

@@ -3,27 +3,6 @@ internal import SerenaRender
 // MARK: - PrimitiveKind.effect Encoding (Draw-Phase & Backdrop-Phase)
 
 extension MetalRenderer {
-  internal func decodeEffectPayload(
-    at instanceIndex: Int,
-    frame: MetalFrameContext
-  ) -> GPUEffectPayload? {
-    let inst = frame.instances[instanceIndex]
-    let raw = Double(inst.params.x)
-    guard raw.isFinite && raw >= -0.5 && raw < Double(frame.effectPayloads.count) else {
-      return nil
-    }
-    let slot = Int(raw.rounded())
-    guard slot >= 0 && slot < frame.effectPayloads.count else { return nil }
-    return frame.effectPayloads[slot]
-  }
-
-  private static func isValidPayload(_ payload: GPUEffectPayload) -> Bool {
-    payload.timing.w.isFinite && payload.timing.w > 0.0
-      && payload.rect.x.isFinite && payload.rect.y.isFinite
-      && payload.rect.z.isFinite && payload.rect.w.isFinite
-      && payload.rect.z > 0.0 && payload.rect.w > 0.0
-  }
-
   internal func encodeEffectWithBackdrop(
     cmd: MetalCommandBuffer,
     target: MetalOwnedTexture,
@@ -35,7 +14,7 @@ extension MetalRenderer {
     projection: SIMD4<Float>,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
-    guard Self.isValidPayload(payload) else { return }
+    guard payload.isDrawable else { return }
     let maxW = clampedInt(targetSize.x, min: 0, max: target.width)
     let maxH = clampedInt(targetSize.y, min: 0, max: target.height)
     let cap = payload.backdropCaptureRegion(
@@ -87,7 +66,7 @@ extension MetalRenderer {
     projection: SIMD4<Float>,
     frame: MetalFrameContext
   ) throws(SerenaGPUError) {
-    guard Self.isValidPayload(payload) else { return }
+    guard payload.isDrawable else { return }
     let pipe = try resolveEffectPipeline(for: payload)
     let inst = frame.instances[effectIndex]
     let passUniform = EffectPassUniform(
