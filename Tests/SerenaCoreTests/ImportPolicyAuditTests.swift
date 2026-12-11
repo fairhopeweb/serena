@@ -418,25 +418,19 @@ struct ImportPolicyAuditTests {
   private static func collectFiles(under root: URL) throws -> [String] {
     var result: [String] = []
     let fm = FileManager.default
-    guard fm.fileExists(atPath: root.path) else { return [] }
     let rootPath = root.standardizedFileURL.path
+    guard fm.fileExists(atPath: rootPath) else { return [] }
     let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-    var stack: [URL] = [root]
+    var stack: [String] = [rootPath]
     while let current = stack.popLast() {
-      let entries = try fm.contentsOfDirectory(
-        at: current,
-        includingPropertiesForKeys: [.isDirectoryKey],
-        options: [.skipsHiddenFiles]
-      )
-      for entry in entries {
-        let values = try entry.resourceValues(forKeys: [.isDirectoryKey])
-        if values.isDirectory == true {
-          stack.append(entry)
-        } else {
-          let path = entry.standardizedFileURL.path
-          if path.hasPrefix(prefix) {
-            result.append(String(path.dropFirst(prefix.count)))
-          }
+      let names = try fm.contentsOfDirectory(atPath: current)
+      for name in names where !name.hasPrefix(".") {
+        let full = current.hasSuffix("/") ? current + name : current + "/" + name
+        let attrs = try fm.attributesOfItem(atPath: full)
+        if (attrs[.type] as? FileAttributeType) == .typeDirectory {
+          stack.append(full)
+        } else if full.hasPrefix(prefix) {
+          result.append(String(full.dropFirst(prefix.count)))
         }
       }
     }

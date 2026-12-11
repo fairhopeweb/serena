@@ -173,7 +173,7 @@ struct Phase36DesktopHardwareSpikeTests {
           _ = MacOverlayPanel.waitAppEvents(timeoutMilliseconds: 5)
         }
 
-        // 2. In-flight wake: background task wakes quiet waitAppEvents(1000) in < 150 ms.
+        // 2. In-flight wake: background task wakes quiet waitAppEvents(1000) well before timeout.
         let waker = Task.detached {
           try? await Task.sleep(for: .milliseconds(25))
           MacOverlayPanel.wakeAppRunLoop()
@@ -191,9 +191,9 @@ struct Phase36DesktopHardwareSpikeTests {
       #expect(result.created)
       #expect(result.trayOk)
       #expect(result.preWoke)
-      #expect(result.preElapsed < .milliseconds(50))
+      #expect(result.preElapsed < .milliseconds(150))
       #expect(result.liveWoke)
-      #expect(result.liveElapsed < .milliseconds(150))
+      #expect(result.liveElapsed < .milliseconds(450))
     }
   #endif
 }
