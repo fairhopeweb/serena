@@ -492,14 +492,14 @@ extension SDL3LiveIntegrationTests {
     .enabled(if: SDL3MacScrollBridgeTests.isMacOS && SDL3TestEnv.isSDL3Available)
   )
   func macScrollBridgeLifecycleAndConcurrentUninstall() async throws {
-    let host = try SDL3WindowHost(
-      config: WindowConfig(
-        title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
-      videoDriverOverride: "dummy"
-    )
-    defer { host.close() }
-
     #if os(macOS)
+      let host = try SDL3WindowHost(
+        config: WindowConfig(
+          title: "Scroll Bridge Lifecycle", width: 320.0, height: 240.0, visible: false),
+        videoDriverOverride: "dummy"
+      )
+      defer { host.close() }
+
       // Off-main synthetic pointer is defensively rejected without dereferencing memory.
       #expect(
         SDL3MacScrollBridge.install(
