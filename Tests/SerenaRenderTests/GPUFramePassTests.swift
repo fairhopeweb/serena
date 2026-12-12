@@ -10,14 +10,15 @@ struct GPUFramePassTests {
   func backdropSplits() throws {
     let draw = GPUEffectPayload(rect: rect, kind: .glow)
     let glass = GPUEffectPayload(rect: rect, kind: .liquidGlass, phase: .backdrop)
-    var instances: [GPUInstance] = [
+    let instances: [GPUInstance] = [
       .backdropBlur(rect: rect, sigma: 2), .effect(payloadIndex: 1, payload: glass),
       .effect(payloadIndex: 0, payload: draw), .layerBegin(),
       .backdropBlur(rect: rect, sigma: 2), .layerEnd(), .effect(payloadIndex: 2, payload: glass),
     ]
     let plan = LayerFramePlan(scopes: [scope(index: 17, begin: 3, end: 5, depth: 0)])
+    var composites: [GPUInstance] = []
     let layers = try GPUPreparedLayers<Int>(
-      allInstances: &instances, layerPlan: plan, maxDim: 64
+      instances: instances.span, composites: &composites, layerPlan: plan, maxDim: 64
     ) { _, _, _ in (0, true) }
     var steps: [String] = []
     try layers.encodeTarget(
@@ -35,7 +36,7 @@ struct GPUFramePassTests {
 
   @Test("Only resident cache hits skip rendering; children run before parents")
   func layerOrder() throws {
-    var instances: [GPUInstance] = [
+    let instances: [GPUInstance] = [
       .layerBegin(), .layerBegin(), .layerEnd(), .layerBegin(), .layerEnd(), .layerEnd(),
     ]
     let plan = LayerFramePlan(scopes: [
@@ -44,15 +45,16 @@ struct GPUFramePassTests {
       scope(index: 7, begin: 3, end: 4, depth: 1),
       scope(index: 9, begin: 8, end: 10, depth: 1),
     ])
+    var composites: [GPUInstance] = []
     let layers = try GPUPreparedLayers<UInt64>(
-      allInstances: &instances, layerPlan: plan, maxDim: 64
+      instances: instances.span, composites: &composites, layerPlan: plan, maxDim: 64
     ) { id, _, _ in (id, id == 7) }
     var order: [UInt64] = []
     try layers.renderIsolated(
       isRendered: { _, _ in true }, encode: { _, id, _, _, _ in order.append(id) }
     )
     #expect(order == [7, 3])
-    #expect(instances.count == 9)
+    #expect(composites.count == 3)
     order.removeAll()
     try layers.renderIsolated(
       isRendered: { _, _ in false }, encode: { _, id, _, _, _ in order.append(id) }
@@ -70,7 +72,7 @@ struct GPUFramePassTests {
         params: SIMD4(0, PrimitiveKind.glyph.shaderValue, page, 1)
       )
     }
-    var instances: [GPUInstance] = [
+    let instances: [GPUInstance] = [
       glyph(1), .image(rect: rect, uv: rect, pageIndex: 4), glyph(2, outline: 1),
       glyph(2), .image(rect: rect, uv: rect, pageIndex: 5),
       .image(rect: rect, uv: rect, pageIndex: 6),
@@ -78,8 +80,9 @@ struct GPUFramePassTests {
       .effect(payloadIndex: 0, payload: draw), .effect(payloadIndex: 1, payload: glass),
       .backdropBlur(rect: rect, sigma: 1), glyph(.nan),
     ]
+    var composites: [GPUInstance] = []
     let layers = try GPUPreparedLayers<Int>(
-      allInstances: &instances,
+      instances: instances.span, composites: &composites,
       layerPlan: LayerFramePlan(scopes: [scope(index: 5, begin: 6, end: 8, depth: 0)]),
       maxDim: 64
     ) { _, _, _ in (44, true) }

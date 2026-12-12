@@ -184,12 +184,14 @@ internal final class WebGPUContext: Sendable {
   }
 
   /// Polls the device queue (blocking when `wait == true`).
-  func poll(wait: Bool) {
+  @discardableResult
+  func poll(wait: Bool) -> Bool {
     withExtendedLifetime(libraryBox) {
-      _ = unsafe procs.devicePoll(device.opaque, wait ? wgpuTrue : wgpuFalse, nil)
+      let idle = unsafe procs.devicePoll(device.opaque, wait ? wgpuTrue : wgpuFalse, nil)
       if let processEvents = unsafe procs.instanceProcessEvents {
         unsafe processEvents(instance.opaque)
       }
+      return idle != 0
     }
   }
 

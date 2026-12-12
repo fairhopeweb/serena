@@ -29,6 +29,7 @@ internal final class WebGPURenderer {
   var activeDrawCallCount = 0
   var activeLayerPassCount = 0
   var activeCommandBufferCount = 0
+  var submissions: [GPUFrameResources<OwnedGPUTexture, OwnedGPUBuffer>] = []
   private var renderedLayerSizes: [UInt64: SIMD2<Int>] = [:]
   private var mainSurface = SurfaceLifecycleMachine.State.unconfigured
   private var hasValidOffscreenTarget: Bool = false
@@ -37,8 +38,10 @@ internal final class WebGPURenderer {
     self.context = context
     self.pipelines = try WebGPUPipelineCache(context: context)
     self.resources = try WebGPUResourcePool(context: context)
-    self.uniformArena = try FrameUniformArena(context: context)
+    self.uniformArena = try FrameUniformArena(context: context, owner: resources.owner)
   }
+
+  deinit { collectSubmissions(wait: true) }
 
   func validateAllWGSLShaders() throws(SerenaGPUError) -> [String] {
     try pipelines.validateAllWGSLShaders()
@@ -49,6 +52,7 @@ internal final class WebGPURenderer {
   }
 
   func invalidateRetainedState() {
+    resources.instanceUpload.invalidate()
     mainSurface.send(.invalidate)
     hasValidOffscreenTarget = false
     renderedLayerSizes.removeAll(keepingCapacity: true)
@@ -160,6 +164,7 @@ internal final class WebGPURenderer {
       return nil
     }
 
+    collectSubmissions(wait: true)
     let frameStart = GPUClock.now()
     resetFrameCounters()
     var ephemeralTextures: [OwnedGPUTexture] = []
@@ -190,9 +195,7 @@ internal final class WebGPURenderer {
     }
 
     let validateStart = GPUClock.now()
-    if !readback {
-      context.poll(wait: true)
-    }
+    context.poll(wait: true)
     scopePopped = true
     try checkValidationAndUncaptured(label: "WebGPU render validation error")
     hasValidOffscreenTarget = true
@@ -213,6 +216,7 @@ internal final class WebGPURenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
     return framebuffer
@@ -246,6 +250,7 @@ internal final class WebGPURenderer {
       ephemeralTextures.removeAll()
     }
 
+    collectSubmissions(wait: false)
     let validate = validateSwapchainFrames
     if validate {
       _ = context.errorSink.drain()
@@ -275,6 +280,7 @@ internal final class WebGPURenderer {
       )
     }
 
+    trackSubmission(plan: layerPlan, scratch: ephemeralTextures)
     var validationMs = 0.0
     if validate {
       let validateStart = GPUClock.now()
@@ -292,6 +298,7 @@ internal final class WebGPURenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
   }
@@ -371,19 +378,16 @@ extension WebGPURenderer {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
     let globalsSlice = try uniformArena.write(gpuGlobals)
-    var allInstances: [GPUInstance] = []
-    allInstances.reserveCapacity(instances.count + layerPlan.scopes.count)
-    for i in 0..<instances.count {
-      allInstances.append(instances[i])
-    }
     let prepared = try GPUPreparedLayers<OwnedGPUTexture>(
-      allInstances: &allInstances, layerPlan: layerPlan, maxDim: context.maxTextureDimension2D
+      instances: instances, composites: &resources.composites, layerPlan: layerPlan,
+      maxDim: context.maxTextureDimension2D
     ) { id, w, h throws(SerenaGPUError) in
       try resources.ensureLayerTarget(targetID: id, width: w, height: h)
     }
-    let instBuf = try resources.uploadInstances(allInstances)
+    let instBuf = try resources.uploadInstances(instances, composites: resources.composites)
     return FrameRenderContext(
-      globals: gpuGlobals, globalsSlice: globalsSlice, instances: allInstances,
+      globals: gpuGlobals, globalsSlice: globalsSlice,
+      instances: resources.instanceUpload.instances,
       effectPayloads: effectPayloads,
       instanceBuffer: instBuf, variant: variant, pinnedEnabled: pinnedEnabled,
       clearColor: clearColor, layers: prepared
@@ -410,6 +414,7 @@ extension WebGPURenderer {
     uniformArena.reset()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
     if mainSurface.width != width || mainSurface.height != height {
+      resources.instanceUpload.invalidate()
       mainSurface.send(.configured(width: width, height: height))
     }
     let frame = try buildFrameContext(
@@ -451,14 +456,17 @@ extension WebGPURenderer {
     let submitEnd = GPUClock.now()
 
     mainSurface.send(.frame(.presented))
-    let keepIDs = layerPlan.layerTargetsToKeep(including: retainedLayerIDs)
-    let evicted = resources.pruneUnusedLayerTargets(keeping: keepIDs)
-    for id in evicted { renderedLayerSizes.removeValue(forKey: id) }
+    pruneLayerTargets(keeping: layerPlan.layerTargetsToKeep(including: retainedLayerIDs))
     return (
       uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
       encodeMs: GPUClock.elapsedMs(since: uploadEnd, to: encodeEnd),
       submitMs: GPUClock.elapsedMs(since: encodeEnd, to: submitEnd)
     )
+  }
+
+  func pruneLayerTargets(keeping keepIDs: Set<UInt64>) {
+    let evicted = resources.pruneUnusedLayerTargets(keeping: keepIDs)
+    for id in evicted { renderedLayerSizes.removeValue(forKey: id) }
   }
 
   private func submitEncoder(_ encoder: CommandEncoderHandle) throws(SerenaGPUError) {

@@ -128,7 +128,7 @@ struct Phase38MemoryAndColdTests {
     #expect(snap.imageAtlasBytes == 8_192)
     #expect(snap.retainedTreesBytes == 16_384)
     #expect(snap.customGauges["decodePool"] == 1_280)
-    #expect(snap.totalAccountedBytes == 1_300 + 2_048 + 8_192 + 16_384 + 1_280)
+    #expect(snap.totalAccountedBytes == 2_048 + 8_192 + 16_384 + 1_280)
     #expect(snap.physFootprintBytes > 0)
     #expect(snap.peakFootprintBytes >= snap.physFootprintBytes)
 
@@ -138,23 +138,23 @@ struct Phase38MemoryAndColdTests {
       retainedTreesBytes: 2_000,
       physFootprintBytes: 10_000
     )
-    #expect(leakSnap.totalAccountedBytes == 3_000)
-    #expect(leakSnap.unaccountedBytes() == 7_000)
+    #expect(leakSnap.totalAccountedBytes == 2_000)
+    #expect(leakSnap.unaccountedBytes() == 8_000)
 
     let overAccountedSnap = MemorySnapshot(
       gpuBuffersBytes: 8_000,
       retainedTreesBytes: 5_000,
       physFootprintBytes: 10_000
     )
-    #expect(overAccountedSnap.unaccountedBytes() == 0)
+    #expect(overAccountedSnap.unaccountedBytes() == 5_000)
 
     let overflowSnap = MemorySnapshot(
       gpuBuffersBytes: UInt64.max - 10,
       gpuTexturesBytes: 100,
       physFootprintBytes: UInt64.max
     )
-    #expect(overflowSnap.totalAccountedBytes == UInt64.max)
-    #expect(overflowSnap.unaccountedBytes() == 0)
+    #expect(overflowSnap.logicalGPUBytes == UInt64.max)
+    #expect(overflowSnap.unaccountedBytes() == UInt64.max)
 
     registry.remove(custom: "decodePool")
     #expect(registry.bytes(forCustom: "decodePool") == 0)

@@ -4,6 +4,9 @@ package import SerenaCore
 /// `WebGPURenderer` (`SerenaGPU`).
 package protocol GPUHardwareRenderer: AnyObject {
   var adapterInfo: WebGPUAdapterInfo { get }
+  var gpuResourceOwnerID: UInt64 { get }
+  func gpuInventory() -> GPUResourceInventory
+  func trimGPUResources(keeping ids: Set<UInt64>, hidden: Bool)
   var validateSwapchainFrames: Bool { get set }
   var effectRegistry: EffectRegistry? { get set }
   var failedCustomEffectCount: Int { get }

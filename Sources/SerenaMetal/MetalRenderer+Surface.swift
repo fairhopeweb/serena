@@ -270,7 +270,7 @@ extension MetalRenderer {
     let frameStart = GPUClock.now()
     resetFrameCounters()
     let target = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: resources.owner,
       width: width,
       height: height,
       format: .rgba16Float,
@@ -319,6 +319,7 @@ extension MetalRenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
     return pixels
@@ -378,7 +379,7 @@ extension MetalRenderer {
           try cmd.waitUntilCompleted()
           resources.clearSlotInFlight(slot)
         } else {
-          resources.markSlotInFlight(slot, commandBuffer: cmd)
+          resources.markSlotInFlight(slot, commandBuffer: cmd, layerPlan: layerPlan)
         }
       }
     )
@@ -392,6 +393,7 @@ extension MetalRenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
   }

@@ -1,16 +1,23 @@
 internal import SerenaRef
-internal import SerenaRender
+package import SerenaRender
 
 extension SerenaGPUBackend {
-  internal var retainedLayerTargetIDs: Set<UInt64> {
-    var ids: Set<UInt64> = []
-    for target in layerPlanner.active {
-      if let t = target { ids.insert(t.id) }
+  package var gpuResourceOwnerID: UInt64? { hardwareRenderer?.controls.gpuResourceOwnerID }
+
+  package func gpuInventory() -> GPUResourceInventory? {
+    hardwareRenderer?.controls.gpuInventory()
+  }
+
+  package func trimGPUResources(hidden: Bool) {
+    guard let renderer = hardwareRenderer?.controls else { return }
+    if hidden {
+      layerPlanner.reset()
+      damagePlanner.invalidate()
+      offscreenReadbackPending = false
+    } else {
+      layerPlanner.trimIdle()
     }
-    for target in layerPlanner.retained {
-      ids.insert(target.id)
-    }
-    return ids
+    renderer.trimGPUResources(keeping: layerPlanner.residentIDs, hidden: hidden)
   }
 
   internal func executeSoftwareReference(

@@ -366,24 +366,25 @@ extension UberSDF {
     let c = SIMD2(i.uv.x, i.uv.y)
     let area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     guard area2.isFinite && abs(area2) > 1e-6 else { return .zero }
-    let aa = UInt32(clampedInt(i.params.x + 0.5, min: 0, max: 7))
-    var cov: Float = 1.0
-    if (aa & 1) != 0 {
-      cov *= softEdge(p: p, a: a, b: b, c: c)
-    } else if !ownsEdge(p: p, a: a, b: b, c: c) {
-      return .zero
+    // Recomputing orientation relative to each edge can round to zero on thin triangles.
+    // Use the same signed area for soft normals and canonical shared-edge ownership.
+    let positive = area2 > 0
+    let aa = UInt32(clampedInt(i.params.x + 0.5, min: 0, max: 31))
+    func coverage(_ u: SIMD2<Float>, _ v: SIMD2<Float>, _ bit: UInt32) -> Float {
+      if (aa & bit) != 0 { return softEdge(p: p, a: u, b: v, positive: positive) }
+      return ownsEdge(p: p, a: u, b: v, positive: positive) ? 1 : 0
     }
-    if (aa & 2) != 0 {
-      cov *= softEdge(p: p, a: b, b: c, c: a)
-    } else if !ownsEdge(p: p, a: b, b: c, c: a) {
-      return .zero
+    if aa & 16 == 0 {
+      return i.fill * (coverage(a, b, 1) * coverage(b, c, 2) * coverage(c, a, 4))
     }
-    if (aa & 4) != 0 {
-      cov *= softEdge(p: p, a: c, b: a, c: b)
-    } else if !ownsEdge(p: p, a: c, b: a, c: b) {
-      return .zero
-    }
-    return i.fill * cov
+    let d = SIMD2(i.uv.z, i.uv.w)
+    if d != c && !ownsEdge(p: p, a: c, b: a, positive: positive) { return .zero }
+    // Each pair clips one pixel interval. Multiplying two opposing ramps would
+    // overestimate the coverage of a band narrower than a device pixel.
+    let opposite = d == c ? 1 : coverage(c, d, 4)
+    let height = max(0, coverage(a, b, 1) + opposite - 1)
+    let width = max(0, coverage(b, c, 2) + coverage(d, a, 8) - 1)
+    return i.fill * (width * height)
   }
 }
 
@@ -427,27 +428,26 @@ extension UberSDF {
     p: SIMD2<Float>,
     a: SIMD2<Float>,
     b: SIMD2<Float>,
-    c: SIMD2<Float>
+    positive: Bool
   ) -> Bool {
     let swap = a.x > b.x || (a.x == b.x && a.y > b.y)
     let lo = swap ? b : a
     let hi = swap ? a : b
     let e = hi - lo
-    let side = e.x * (c.y - lo.y) - e.y * (c.x - lo.x)
     let v = e.x * (p.y - lo.y) - e.y * (p.x - lo.x)
-    return side > 0.0 ? (v >= 0.0) : (v < 0.0)
+    return positive != swap ? (v >= 0.0) : (v < 0.0)
   }
 
   private static func softEdge(
     p: SIMD2<Float>,
     a: SIMD2<Float>,
     b: SIMD2<Float>,
-    c: SIMD2<Float>
+    positive: Bool
   ) -> Float {
     let e = b - a
     let len = max(length2(e), 1e-6)
     let n = SIMD2(-e.y / len, e.x / len)
-    let s: Float = ((c.x - a.x) * n.x + (c.y - a.y) * n.y) >= 0.0 ? 1.0 : -1.0
+    let s: Float = positive ? 1.0 : -1.0
     let d = ((p.x - a.x) * n.x + (p.y - a.y) * n.y) * s
     let t = ((p.x - a.x) * e.x + (p.y - a.y) * e.y) / max(e.x * e.x + e.y * e.y, 1e-6)
     if t < 0.0 || t > 1.0 {

@@ -147,8 +147,7 @@ extension SerenaGPUBackend {
       throw .surfaceError("GPUSurfaceTarget does not match the active SerenaGPUBackend")
     }
     guard handle.isConfigured else {
-      damagePlanner.invalidate()
-      renderer.invalidateRetainedState()
+      trimGPUResources(hidden: true)
       lastSubmitTimings = GPUSubmitTimings(wasSkipped: true)
       return .needsReconfigure
     }
@@ -168,19 +167,19 @@ extension SerenaGPUBackend {
         globals: surfaceGlobals,
         instances: instances,
         layerPlan: plan.layerPlan,
-        retainedLayerIDs: retainedLayerTargetIDs,
+        retainedLayerIDs: layerPlanner.residentIDs,
         keptDraw: plan.keptDraw,
         variant: shaderVariantState.activeVariant,
         pinnedEnabled: pinnedPipelinesEnabled,
         effectPayloads: effectPayloads
       )
-      lastSubmitTimings = renderer.lastSubmitTimings
+      recordHardwareSubmission(renderer.lastSubmitTimings)
       if status == .skippedOccluded || status == .needsReconfigure {
-        damagePlanner.invalidate()
+        trimGPUResources(hidden: true)
       }
       return status
     } catch {
-      damagePlanner.invalidate()
+      trimGPUResources(hidden: true)
       throw error
     }
   }

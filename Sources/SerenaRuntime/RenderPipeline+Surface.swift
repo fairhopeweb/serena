@@ -4,6 +4,14 @@ package import SerenaMotion
 package import SerenaRender
 
 extension RenderPipeline {
+  /// Joins this window's backend to the logical allocation gauges.
+  package var gpuResourceOwnerID: UInt64? { backend.gpuResourceOwnerID }
+
+  /// Relinquishes transient layer resources at idle and all window targets when hidden.
+  package func trimGPUResources(hidden: Bool) {
+    backend.trimGPUResources(hidden: hidden)
+  }
+
   /// Whether a live OS swapchain surface is currently attached to this pipeline.
   package var hasAttachedSurface: Bool { surfaceTarget != nil }
 
@@ -84,9 +92,16 @@ extension RenderPipeline {
     }
   }
 
+  /// Permanent close also retires the renderer if tooling retains this pipeline after teardown.
+  package func closeWindowResources() {
+    detachSurface()
+    backend.closeGPUResources()
+  }
+
   /// Detaches and releases the attached `GPUSurfaceTarget` synchronously on `@RenderActor`.
   package func detachSurface() {
     guard surfaceTarget != nil else { return }
+    trimGPUResources(hidden: true)
     surfaceTarget = nil
     backend.invalidateDamage()
   }

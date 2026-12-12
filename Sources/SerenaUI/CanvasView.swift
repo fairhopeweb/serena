@@ -59,20 +59,21 @@ public struct GraphicsContext: Sendable, Equatable {
 
   // MARK: - SwiftUI-Idiomatic Path, Text, & Image Drawing
 
-  /// Fills `path` using `shading`, tessellating Bézier curves and polygons directly into GPU
-  /// `CanvasPrimitive.triangle` records.
+  /// Fills all contours of `path` together, implicitly closing open contours. The default
+  /// rule paints nonzero winding; `FillStyle(eoFill: true)` paints odd winding instead.
+  /// A fill exceeding the tessellation budget is omitted as a whole.
   public mutating func fill(
     _ path: Path,
     with shading: Shading,
     style: FillStyle = FillStyle()
   ) {
-    _ = style
     guard shading.color.alpha > 0, !path.isEmpty else { return }
     let emitted = PathTessellator.tessellate(
       elements: path.elements,
       fill: shading.color,
       stroke: .clear,
-      lineWidth: 0
+      lineWidth: 0,
+      style: style
     )
     primitives.append(contentsOf: emitted)
   }

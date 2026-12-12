@@ -1,8 +1,9 @@
+internal import SerenaCore
 package import SerenaRender
 
 internal struct MetalFrameContext {
   let globals: GlobalsUniform
-  var instances: [GPUInstance]
+  let instances: [GPUInstance]
   let effectPayloads: [GPUEffectPayload]
   let instanceBuffer: MetalOwnedBuffer
   let instanceSlot: Int
@@ -31,7 +32,6 @@ package final class MetalRenderer {
   private var renderedLayerSizes: [UInt64: SIMD2<Int>] = [:]
   private var mainSurface = SurfaceLifecycleMachine.State.unconfigured
   private var lastOffscreenTarget: MetalOwnedTexture?
-  private var scratchInstances: [GPUInstance] = []
 
   package init(context: MetalContext) throws(SerenaGPUError) {
     self.context = context
@@ -61,6 +61,7 @@ package final class MetalRenderer {
 
   /// Invalidates retained main framebuffer and cached isolated layer render flags.
   package func invalidateRetainedState() {
+    resources.invalidateInstanceUploads()
     mainSurface.send(.invalidate)
     renderedLayerSizes.removeAll(keepingCapacity: true)
   }
@@ -217,6 +218,7 @@ extension MetalRenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
     return framebuffer
@@ -269,6 +271,7 @@ extension MetalRenderer {
       drawCallCount: activeDrawCallCount,
       layerPassCount: activeLayerPassCount,
       instanceCount: instances.count,
+      instanceBytesUploaded: resources.instanceBytesUploaded,
       wasSkipped: false
     )
   }
@@ -350,27 +353,24 @@ extension MetalRenderer {
     postMainPass: (MetalCommandBuffer, MetalOwnedTexture) throws(SerenaGPUError) -> Void,
     commitPass: (MetalCommandBuffer, Int) throws(SerenaGPUError) -> Void
   ) throws(SerenaGPUError) -> (uploadMs: Double, encodeMs: Double, submitMs: Double) {
+    defer { resources.scratch.removeAll(keepingCapacity: true) }
     let uploadStart = GPUClock.now()
     let mainTarget = try resources.ensureMainLinearTarget(width: width, height: height)
     if mainSurface.width != width || mainSurface.height != height {
+      resources.invalidateInstanceUploads()
       mainSurface.send(.configured(width: width, height: height))
     }
-    var frame = try buildFrameContext(
+    let frame = try buildFrameContext(
       width: width, height: height, clearColor: clearColor, globals: globals,
       instances: instances, layerPlan: layerPlan, variant: variant, pinnedEnabled: pinnedEnabled,
       effectPayloads: effectPayloads
     )
-    defer {
-      var recycled = frame.instances
-      frame.instances = []
-      recycled.removeAll(keepingCapacity: true)
-      scratchInstances = recycled
-    }
     let uploadEnd = GPUClock.now()
 
     var slotCommitted = false
     defer {
       if !slotCommitted {
+        resources.invalidateInstanceUploads()
         resources.clearSlotInFlight(frame.instanceSlot)
       }
     }
@@ -400,7 +400,7 @@ extension MetalRenderer {
     let submitEnd = GPUClock.now()
 
     mainSurface.send(.frame(.presented))
-    pruneLayerTargets(layerPlan: layerPlan, retainedLayerIDs: retainedLayerIDs)
+    pruneLayerTargets(keeping: layerPlan.layerTargetsToKeep(including: retainedLayerIDs))
     return (
       uploadMs: GPUClock.elapsedMs(since: uploadStart, to: uploadEnd),
       encodeMs: GPUClock.elapsedMs(since: uploadEnd, to: encodeEnd),
@@ -421,20 +421,14 @@ extension MetalRenderer {
   ) throws(SerenaGPUError) -> MetalFrameContext {
     var gpuGlobals = globals
     gpuGlobals.viewport = SIMD2(Float(width), Float(height))
-    var allInstances: [GPUInstance] = []
-    swap(&allInstances, &scratchInstances)
-    allInstances.removeAll(keepingCapacity: true)
-    allInstances.reserveCapacity(instances.count + layerPlan.scopes.count)
-    for idx in 0..<instances.count {
-      allInstances.append(instances[idx])
-    }
     let prepared = try GPUPreparedLayers<MetalOwnedTexture>(
-      allInstances: &allInstances, layerPlan: layerPlan,
+      instances: instances, composites: &resources.composites, layerPlan: layerPlan,
       maxDim: context.adapterInfo.maxTextureDimension2D
     ) { id, w, h throws(SerenaGPUError) in
       try resources.ensureLayerTarget(targetID: id, width: w, height: h)
     }
-    let (instBuf, instSlot) = try resources.uploadInstancesWithSlot(allInstances)
+    let (instBuf, instSlot, allInstances) = try resources.uploadInstancesWithSlot(
+      instances, composites: resources.composites)
     return MetalFrameContext(
       globals: gpuGlobals,
       instances: allInstances,
@@ -501,8 +495,23 @@ extension MetalRenderer {
     return dirtyArea * 10 < viewportArea * 6
   }
 
-  private func pruneLayerTargets(layerPlan: LayerFramePlan, retainedLayerIDs: Set<UInt64>) {
-    let keepIDs = layerPlan.layerTargetsToKeep(including: retainedLayerIDs)
+  package var gpuResourceOwnerID: UInt64 { resources.owner.id }
+
+  package func gpuInventory() -> GPUResourceInventory {
+    resources.inventory()
+  }
+
+  package func trimGPUResources(keeping ids: Set<UInt64>, hidden: Bool) {
+    resources.waitAllInFlight()
+    pruneLayerTargets(keeping: ids)
+    if hidden {
+      lastOffscreenTarget = nil
+      resources.releaseFrameTargets()
+      invalidateRetainedState()
+    }
+  }
+
+  private func pruneLayerTargets(keeping keepIDs: Set<UInt64>) {
     let evicted = resources.pruneLayerTargets(keeping: keepIDs)
     for id in evicted { renderedLayerSizes.removeValue(forKey: id) }
   }

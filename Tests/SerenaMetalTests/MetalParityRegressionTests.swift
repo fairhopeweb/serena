@@ -120,7 +120,7 @@ struct MetalParityRegressionTests {
         GPUInstance.roundedRect(
           rect: SIMD4(Float(i), 0, 4, 4), fill: Color(red: 1, green: 0, blue: 0, alpha: 1))
       ]
-      let (_, slot) = try renderer.resources.uploadInstancesWithSlot(inst)
+      let slot = try renderer.resources.uploadInstancesWithSlot(inst.span).slot
       seenSlots.append(slot)
       let cmd = try MetalCommandBuffer(context: renderer.context)
       let enc = try cmd.beginRenderPass(target: dummyTarget, loadClear: true, clearColor: .zero)

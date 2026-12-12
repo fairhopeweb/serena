@@ -5,6 +5,9 @@ private import Synchronization
 /// decoupling runtime and UI modules from concrete GPU driver modules (`SerenaGPU`, `SerenaMetal`).
 package protocol RenderPipelineBackend: AnyObject {
   var adapterInfo: WebGPUAdapterInfo { get }
+  var gpuResourceOwnerID: UInt64? { get }
+  func trimGPUResources(hidden: Bool)
+  func closeGPUResources()
   var activeAdapterInfo: WebGPUAdapterInfo? { get }
   var isUsingHardwareGPU: Bool { get }
   var presentsWithTransaction: Bool { get }
@@ -68,6 +71,10 @@ package protocol RenderPipelineBackend: AnyObject {
 }
 
 extension RenderPipelineBackend {
+  package var gpuResourceOwnerID: UInt64? { nil }
+  package func trimGPUResources(hidden: Bool) {}
+  package func closeGPUResources() {}
+
   package func submit(
     globals: GlobalsUniform,
     instances: Span<GPUInstance>

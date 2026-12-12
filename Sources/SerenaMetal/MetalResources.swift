@@ -1,3 +1,4 @@
+internal import SerenaCore
 import SerenaRender
 
 #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -30,12 +31,16 @@ internal struct MetalTextureRef: @unchecked Sendable {
 
 /// `@safe` owned `MTLStorageModeShared` buffer supporting zero-copy CPU writes and reads.
 @safe
-internal final class MetalOwnedBuffer: Sendable {
+internal final class MetalOwnedBuffer: GPUAllocation {
+  let owner: GPUResourceOwner
+  var gpuBytes: GPUMemoryBytes { GPUMemoryBytes(buffers: UInt64(byteLength)) }
   let context: MetalContext
   let buffer: MetalBufferRef
   let byteLength: Int
 
-  init(context: MetalContext, byteLength: Int) throws(SerenaGPUError) {
+  init(
+    context: MetalContext, owner: GPUResourceOwner = GPUResourceOwner(), byteLength: Int
+  ) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
       guard byteLength >= 0 && byteLength <= Int.max - 15 else {
         throw .deviceError("Invalid shared MTLBuffer byteLength (\(byteLength))")
@@ -47,11 +52,15 @@ internal final class MetalOwnedBuffer: Sendable {
       }
       self.context = context
       self.buffer = MetalBufferRef(created)
-      self.byteLength = aligned
+      self.byteLength = created.length
+      self.owner = owner
+      owner.allocate(gpuBytes)
     #else
       throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+
+  deinit { owner.release(gpuBytes) }
 
   func write(offset: Int = 0, bytes: RawSpan) {
     let count = bytes.byteCount
@@ -85,7 +94,11 @@ internal final class MetalOwnedBuffer: Sendable {
 
 /// `@safe` owned `MTLTexture` supporting direct shared uploads and unified-memory RGBA8 readback.
 @safe
-internal final class MetalOwnedTexture: Sendable {
+internal final class MetalOwnedTexture: GPUTextureAllocation {
+  let owner: GPUResourceOwner
+  var gpuBytes: GPUMemoryBytes {
+    GPUMemoryBytes(textures: UInt64(width) * UInt64(height) * UInt64(format.bytesPerPixel))
+  }
   let context: MetalContext
   let texture: MetalTextureRef
   let width: Int
@@ -95,6 +108,7 @@ internal final class MetalOwnedTexture: Sendable {
 
   init(
     context: MetalContext,
+    owner: GPUResourceOwner = GPUResourceOwner(),
     width: Int,
     height: Int,
     format: MetalPixelFormat,
@@ -125,10 +139,14 @@ internal final class MetalOwnedTexture: Sendable {
       self.height = height
       self.format = format
       self.isShared = shared
+      self.owner = owner
+      owner.allocate(gpuBytes)
     #else
       throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif
   }
+
+  deinit { owner.release(gpuBytes) }
 
   func upload(
     x: Int = 0,
@@ -328,8 +346,8 @@ internal final class MetalOwnedTexture: Sendable {
       guard !totalOv && totalBytes > 0 else {
         throw .deviceError("MTLTexture readback staging overflow (\(width)x\(height))")
       }
+      let staging = try MetalOwnedBuffer(context: context, owner: owner, byteLength: totalBytes)
       guard
-        let staging = context.device.makeBuffer(length: totalBytes, options: .storageModeShared),
         let cmd = context.commandQueue.makeCommandBuffer(),
         let blit = cmd.makeBlitCommandEncoder()
       else {
@@ -341,7 +359,7 @@ internal final class MetalOwnedTexture: Sendable {
         sourceLevel: 0,
         sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
         sourceSize: MTLSize(width: width, height: height, depth: 1),
-        to: staging,
+        to: staging.buffer.raw,
         destinationOffset: 0,
         destinationBytesPerRow: alignedRow,
         destinationBytesPerImage: totalBytes
@@ -353,7 +371,7 @@ internal final class MetalOwnedTexture: Sendable {
         let detail = cmd.error.map { String(describing: $0) } ?? "Command buffer failed"
         throw .deviceError("MTLTexture RGBA8 readback failed: \(detail)")
       }
-      let src = unsafe staging.contents()
+      let src = unsafe staging.buffer.raw.contents()
       out.withUnsafeMutableBytes { raw in
         guard let dst = raw.baseAddress else { return }
         for row in 0..<height {
@@ -363,176 +381,4 @@ internal final class MetalOwnedTexture: Sendable {
       }
     }
   #endif
-}
-
-/// `@safe` pool managing persistent Metal GPU resources: unified-memory instance buffer, dummy
-/// textures, `RGBA16Float` main/layer targets, `R8Unorm` glyph atlases, `RGBA8Unorm_sRGB` image
-/// pages, `RGBA32Uint` Windfoil outline store, and shared `RGBA8Unorm` readback target.
-@safe
-internal final class MetalResourcePool {
-  static let outlineRowWidth = 1_024
-  static let layerBucketSize = 64
-
-  let context: MetalContext
-  let dummyGlyphTexture: MetalOwnedTexture
-  let dummyImageTexture: MetalOwnedTexture
-  let dummyOutlineTexture: MetalOwnedTexture
-
-  var glyphTextures: [MetalOwnedTexture] = []
-  var imageTextures: [MetalOwnedTexture] = []
-  var outlineTexture: MetalOwnedTexture?
-  var mainLinearTarget: MetalOwnedTexture?
-  var readbackTarget: MetalOwnedTexture?
-  var privateOffscreenTarget: MetalOwnedTexture?
-  private var instanceBufferRing: [MetalOwnedBuffer?] = [nil, nil, nil]
-  private var inFlightCommands: [MetalCommandBuffer?] = [nil, nil, nil]
-  private var instanceRingSlot = 0
-  var layerTargetCache: [UInt64: MetalOwnedTexture] = [:]
-
-  init(context: MetalContext) throws(SerenaGPUError) {
-    self.context = context
-    self.dummyGlyphTexture = try Self.makeDummyTexture(context: context, format: .r8Unorm)
-    self.dummyImageTexture = try Self.makeDummyTexture(context: context, format: .rgba8UnormSRGB)
-    self.dummyOutlineTexture = try Self.makeDummyTexture(context: context, format: .rgba32Uint)
-  }
-
-  deinit {
-    waitAllInFlight()
-  }
-
-  func ensureMainLinearTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture {
-    if let existing = mainLinearTarget, existing.width == width && existing.height == height {
-      return existing
-    }
-    let tex = try MetalOwnedTexture(
-      context: context,
-      width: width,
-      height: height,
-      format: .rgba16Float,
-      usage: [.renderTarget, .shaderRead],
-      shared: false
-    )
-    mainLinearTarget = tex
-    return tex
-  }
-
-  func ensureReadbackTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture {
-    if let existing = readbackTarget, existing.width == width && existing.height == height {
-      return existing
-    }
-    let tex = try MetalOwnedTexture(
-      context: context,
-      width: width,
-      height: height,
-      format: .rgba8Unorm,
-      usage: [.renderTarget, .shaderRead],
-      shared: true
-    )
-    readbackTarget = tex
-    return tex
-  }
-
-  func ensurePrivateOffscreenTarget(
-    width: Int,
-    height: Int,
-    srgb: Bool
-  ) throws(SerenaGPUError) -> MetalOwnedTexture {
-    let format: MetalPixelFormat = srgb ? .rgba8UnormSRGB : .rgba8Unorm
-    if let existing = privateOffscreenTarget,
-      existing.width == width && existing.height == height && existing.format == format
-    {
-      return existing
-    }
-    let tex = try MetalOwnedTexture(
-      context: context,
-      width: width,
-      height: height,
-      format: format,
-      usage: [.renderTarget, .shaderRead],
-      shared: false
-    )
-    privateOffscreenTarget = tex
-    return tex
-  }
-
-  func uploadInstances(_ instances: [GPUInstance]) throws(SerenaGPUError) -> MetalOwnedBuffer {
-    try uploadInstancesWithSlot(instances).buffer
-  }
-
-  func uploadInstancesWithSlot(
-    _ instances: [GPUInstance]
-  ) throws(SerenaGPUError) -> (buffer: MetalOwnedBuffer, slot: Int) {
-    let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
-    let (buf, slot) = try ensureInstanceBuffer(minBytes: byteCount)
-    if !instances.isEmpty {
-      buf.write(offset: 0, bytes: unsafe instances.span.bytes)
-    }
-    return (buf, slot)
-  }
-
-  func uploadInstancesSpan(_ instances: Span<GPUInstance>) throws(SerenaGPUError)
-    -> MetalOwnedBuffer
-  {
-    let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
-    let (buf, _) = try ensureInstanceBuffer(minBytes: byteCount)
-    if !instances.isEmpty {
-      buf.write(offset: 0, bytes: unsafe instances.bytes)
-    }
-    return buf
-  }
-
-  func markSlotInFlight(_ slot: Int, commandBuffer: MetalCommandBuffer) {
-    guard slot >= 0 && slot < inFlightCommands.count else { return }
-    inFlightCommands[slot] = commandBuffer
-  }
-
-  func clearSlotInFlight(_ slot: Int) {
-    guard slot >= 0 && slot < inFlightCommands.count else { return }
-    inFlightCommands[slot] = nil
-  }
-
-  func waitAllInFlight() {
-    for idx in inFlightCommands.indices {
-      if let cmd = inFlightCommands[idx] {
-        try? cmd.waitUntilCompleted()
-        inFlightCommands[idx] = nil
-      }
-    }
-  }
-
-  private func ensureInstanceBuffer(
-    minBytes: Int
-  ) throws(SerenaGPUError) -> (buffer: MetalOwnedBuffer, slot: Int) {
-    let slot = instanceRingSlot
-    instanceRingSlot = (slot + 1) % instanceBufferRing.count
-    if let old = inFlightCommands[slot] {
-      try? old.waitUntilCompleted()
-      inFlightCommands[slot] = nil
-    }
-    if let existing = instanceBufferRing[slot], existing.byteLength >= minBytes {
-      return (existing, slot)
-    }
-    let prevCap = instanceBufferRing[slot]?.byteLength ?? 16_384
-    let nextCap = max(minBytes, prevCap * 2)
-    let created = try MetalOwnedBuffer(context: context, byteLength: nextCap)
-    instanceBufferRing[slot] = created
-    return (created, slot)
-  }
-
-  private static func makeDummyTexture(
-    context: MetalContext,
-    format: MetalPixelFormat
-  ) throws(SerenaGPUError) -> MetalOwnedTexture {
-    let tex = try MetalOwnedTexture(
-      context: context,
-      width: 1,
-      height: 1,
-      format: format,
-      usage: [.shaderRead],
-      shared: true
-    )
-    let zeros = [UInt8](repeating: 0, count: format.bytesPerPixel)
-    try tex.upload(width: 1, height: 1, bytes: zeros, bytesPerRow: format.bytesPerPixel)
-    return tex
-  }
 }

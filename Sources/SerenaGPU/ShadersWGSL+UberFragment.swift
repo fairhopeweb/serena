@@ -213,7 +213,8 @@ extension ShadersWGSL {
       } else if (kind > 4.5 && kind < 5.5) {
         col = i.fill * segment(screen, i.radii.xy, i.radii.zw, i.params.x, i.params.z > 0.5);
       } else if (kind > 5.5 && kind < 6.5) {
-        col = i.fill * triangle(screen, i.radii.xy, i.radii.zw, i.uv.xy, u32(i.params.x + 0.5));
+        col = i.fill
+          * triangle(screen, i.radii.xy, i.radii.zw, i.uv.xy, i.uv.zw, u32(i.params.x + 0.5));
       } else if (kind > 2.5) {
         if (kind < 3.5) {
           let spread = i.params.x;

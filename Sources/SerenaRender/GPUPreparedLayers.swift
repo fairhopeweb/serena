@@ -9,13 +9,15 @@ package struct GPUPreparedLayers<Texture> {
   private let layerPlan: LayerFramePlan
 
   package init(
-    allInstances: inout [GPUInstance],
+    instances: Span<GPUInstance>, composites: inout [GPUInstance],
     layerPlan: LayerFramePlan,
     maxDim: Int,
     acquire: (UInt64, Int, Int) throws(SerenaGPUError) -> (Texture, Bool)
   ) throws(SerenaGPUError) {
     self.layerPlan = layerPlan
-    let originalCount = allInstances.count
+    let originalCount = instances.count
+    composites.removeAll(keepingCapacity: true)
+    composites.reserveCapacity(layerPlan.scopes.count)
 
     for (arrayIdx, scope) in layerPlan.scopes.enumerated() {
       guard scope.beginIndex >= 0 && scope.beginIndex < originalCount,
@@ -29,13 +31,13 @@ package struct GPUPreparedLayers<Texture> {
         let rect = LayerPlanner.layerPixelRect(
           plannedRect, begin: scope.beginIndex, end: scope.endIndex,
           sigma: scope.effectiveBlurSigma, transformed: scope.isTurned || scope.isScaled,
-          instances: allInstances.span, maxDim: maxDim
+          instances: instances, maxDim: maxDim
         )
         let texW = clampedInt(rect.z, min: 1, max: maxDim)
         let texH = clampedInt(rect.w, min: 1, max: maxDim)
         let (texture, isFresh) = try acquire(targetID, texW, texH)
         if isFresh { freshLayerScopes.insert(scope.index) }
-        var comp = allInstances[scope.beginIndex]
+        var comp = instances[scope.beginIndex]
         if scope.isScaled, let scaleInfo = LayerPlanner.decodeLayerScale(comp) {
           let scaled = LayerPlanner.scaledLayerRect(
             src: rect, pivot: scaleInfo.pivot, scale: scaleInfo.scale)
@@ -50,8 +52,8 @@ package struct GPUPreparedLayers<Texture> {
           comp.rect = rect
           comp.uv = .zero
         }
-        let compIndex = allInstances.count
-        allInstances.append(comp)
+        let compIndex = originalCount + composites.count
+        composites.append(comp)
         compositeIndices[scope.index] = compIndex
         layerRects[scope.index] = rect
         layerTextures[scope.index] = texture

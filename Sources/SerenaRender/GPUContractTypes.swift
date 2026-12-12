@@ -217,6 +217,8 @@ package struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
   package var drawCallCount: Int
   package var layerPassCount: Int
   package var instanceCount: Int
+  /// Bytes written to the vertex buffer, including generated layer composites.
+  package var instanceBytesUploaded: Int
   package var wasSkipped: Bool
 
   package static let zero = Self(
@@ -243,6 +245,7 @@ package struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
     drawCallCount: Int = 0,
     layerPassCount: Int = 0,
     instanceCount: Int = 0,
+    instanceBytesUploaded: Int = 0,
     wasSkipped: Bool = false
   ) {
     self.uploadMs = Self.sanitizeDuration(uploadMs)
@@ -254,6 +257,7 @@ package struct GPUSubmitTimings: BitwiseCopyable, Sendable, Equatable {
     self.drawCallCount = max(drawCallCount, 0)
     self.layerPassCount = max(layerPassCount, 0)
     self.instanceCount = max(instanceCount, 0)
+    self.instanceBytesUploaded = max(instanceBytesUploaded, 0)
     self.wasSkipped = wasSkipped
   }
 
@@ -270,7 +274,8 @@ package struct GPUFramePlan: Sendable, Equatable {
   package let activeShaderVariant: ActiveUberVariant
   package let layerPlan: LayerFramePlan
   package let keptDraw: KeptDraw
-  package let stagedBytes: Int
+  /// Globals plus actual instance writes on hardware; source payload size on the reference path.
+  package var stagedBytes: Int
   package let skippedRedraw: Bool
 
   package init(

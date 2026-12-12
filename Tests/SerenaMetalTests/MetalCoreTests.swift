@@ -161,7 +161,7 @@ struct MetalCoreTests {
 
     let rect = GPUInstance.roundedRect(
       rect: SIMD4(2, 2, 10, 10), radius: 0, fill: Color(red: 1, green: 0, blue: 0, alpha: 1))
-    let instBuf = try pool.uploadInstances([rect])
+    let instBuf = try pool.uploadInstancesWithSlot([rect].span).buffer
     #expect(instBuf.byteLength >= MemoryLayout<GPUInstance>.stride)
 
     try pool.uploadGlyphPage(
@@ -295,7 +295,7 @@ struct MetalCoreTests {
         fill: Color(red: 0, green: 1, blue: 0, alpha: 1)
       ),
     ]
-    let instBuf = try pool.uploadInstances(instances)
+    let instBuf = try pool.uploadInstancesWithSlot(instances.span).buffer
     let globals = GlobalsUniform(viewport: SIMD2(Float(width), Float(height)))
     let projection = SIMD4<Float>.zero
 

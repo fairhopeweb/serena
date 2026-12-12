@@ -14,7 +14,7 @@ extension MetalResourcePool {
     }
     try Self.validateGlyphPage(page)
     let tex = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: page.width,
       height: page.height,
       format: .r8Unorm,
@@ -35,7 +35,7 @@ extension MetalResourcePool {
     }
     try Self.validateGlyphPage(page)
     let created = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: page.width,
       height: page.height,
       format: .r8Unorm,
@@ -72,7 +72,7 @@ extension MetalResourcePool {
     }
     try Self.validateImage(image)
     let tex = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: image.width,
       height: image.height,
       format: .rgba8UnormSRGB,
@@ -94,7 +94,7 @@ extension MetalResourcePool {
     }
     try Self.validateImage(image)
     let created = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: image.width,
       height: image.height,
       format: .rgba8UnormSRGB,
@@ -229,7 +229,7 @@ extension MetalResourcePool {
         contentsOf: repeatElement(SIMD4<UInt32>.zero, count: totalTexels - padded.count))
     }
     let tex = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: width,
       height: rows,
       format: .rgba32Uint,
@@ -250,10 +250,10 @@ extension MetalResourcePool {
     {
       return (cached, false)
     }
-    let bucket = Self.bucketDimensions(width: max(width, 1), height: max(height, 1))
+    let bucket = LayerPlanner.bucketDimensions(width: max(width, 1), height: max(height, 1))
     let maxDim = context.adapterInfo.maxTextureDimension2D
     let tex = try MetalOwnedTexture(
-      context: context,
+      context: context, owner: owner,
       width: min(max(bucket.width, 1), maxDim),
       height: min(max(bucket.height, 1), maxDim),
       format: .rgba16Float,
@@ -266,18 +266,19 @@ extension MetalResourcePool {
 
   func makeScratchLinearTarget(width: Int, height: Int) throws(SerenaGPUError) -> MetalOwnedTexture
   {
-    try MetalOwnedTexture(
-      context: context,
+    let target = try MetalOwnedTexture(
+      context: context, owner: owner,
       width: max(width, 1),
       height: max(height, 1),
       format: .rgba16Float,
       usage: [.renderTarget, .shaderRead],
       shared: false
     )
+    scratch.append(target)
+    return target
   }
 
   func pruneLayerTargets(keeping activeIDs: Set<UInt64>) -> Set<UInt64> {
-    if layerTargetCache.count <= 32 { return [] }
     var evicted: Set<UInt64> = []
     for key in layerTargetCache.keys where !activeIDs.contains(key) {
       evicted.insert(key)
@@ -286,11 +287,5 @@ extension MetalResourcePool {
       layerTargetCache.removeValue(forKey: key)
     }
     return evicted
-  }
-
-  static func bucketDimensions(width: Int, height: Int) -> (width: Int, height: Int) {
-    let bw = ((max(width, 0) + layerBucketSize - 1) / layerBucketSize) * layerBucketSize
-    let bh = ((max(height, 0) + layerBucketSize - 1) / layerBucketSize) * layerBucketSize
-    return (bw, bh)
   }
 }

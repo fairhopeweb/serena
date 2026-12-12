@@ -33,7 +33,7 @@ package final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
 
   package let executionMode: GPUExecutionMode
   package let adapterInfo: WebGPUAdapterInfo
-  internal let hardwareRenderer: GPURenderer?
+  internal private(set) var hardwareRenderer: GPURenderer?
   internal var referenceBackend: SerenaRefBackend
   internal var currentFramebuffer: RGBA8Framebuffer
   internal var layerPlanner: LayerPlanner
@@ -147,6 +147,11 @@ package final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
     self.lastViewportHeight = safeH
     self.lastFramePlan = .empty
     self.lastSubmitTimings = .zero
+  }
+
+  package func closeGPUResources() {
+    trimGPUResources(hidden: true)
+    hardwareRenderer = nil
   }
 
   /// `true` when backed by a live hardware GPU device (native Apple Metal or WebGPU).
@@ -403,7 +408,7 @@ extension SerenaGPUBackend {
           currentFramebuffer = try renderer.renderOffscreen(
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
-            retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
+            retainedLayerIDs: layerPlanner.residentIDs, keptDraw: plan.keptDraw,
             variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
             effectPayloads: effectPayloads
           )
@@ -413,21 +418,21 @@ extension SerenaGPUBackend {
           try renderer.renderOffscreenGPUOnly(
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
             globals: globals, instances: instances, layerPlan: plan.layerPlan,
-            retainedLayerIDs: retainedLayerTargetIDs, keptDraw: plan.keptDraw,
+            retainedLayerIDs: layerPlanner.residentIDs, keptDraw: plan.keptDraw,
             variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
             effectPayloads: effectPayloads
           )
           hasCurrentFramebuffer = false
           offscreenReadbackPending = true
         }
-        lastSubmitTimings = renderer.lastSubmitTimings
+        recordHardwareSubmission(renderer.lastSubmitTimings)
       } catch {
-        damagePlanner.invalidate()
-        renderer.invalidateRetainedState()
+        trimGPUResources(hidden: true)
         offscreenReadbackPending = false
         throw error
       }
     } else {
+      if renderer != nil { trimGPUResources(hidden: true) }
       lastSubmitTimings = executeSoftwareReference(
         width: vpWidth,
         height: vpHeight,
@@ -442,6 +447,11 @@ extension SerenaGPUBackend {
 }
 
 extension SerenaGPUBackend {
+  internal func recordHardwareSubmission(_ timings: GPUSubmitTimings) {
+    lastSubmitTimings = timings
+    lastFramePlan.stagedBytes = MemoryLayout<GlobalsUniform>.stride + timings.instanceBytesUploaded
+  }
+
   internal func prepareFrame(
     _ renderer: (some GPUHardwareRenderer)?,
     globals: GlobalsUniform,
@@ -477,18 +487,27 @@ extension SerenaGPUBackend {
 
     stepShaderVariantIfNeeded(renderer, instances: instances)
 
-    let layerPlan = layerPlanner.plan(instances: instances, viewport: globals.viewport) {
-      id, size in
-      renderer?.isLayerTargetRendered(id, size: size) ?? true
-    }
+    let zeroArea = vpWidth == 0 || vpHeight == 0
+    if zeroArea { trimGPUResources(hidden: true) }
     let keptDraw = damagePlanner.plan(
       viewport: globals.viewport,
       clearColor: referenceBackend.clearColor,
       globalsFlags: globals.flags,
       instances: instances
     )
-    let zeroArea = vpWidth == 0 || vpHeight == 0
     let skipped = !zeroArea && keptDraw.isNoOpSkip && frameCounter > 1 && !splitTimeChanged
+    // A no-op submits no passes. Do not claim content or allocate IDs without backing storage.
+    let layerPlan: LayerFramePlan
+    if zeroArea || skipped {
+      if skipped && layerPlanner.active.contains(where: { $0 != nil && $0?.cacheKey == nil }) {
+        trimGPUResources(hidden: false)
+      }
+      layerPlan = .empty
+    } else {
+      layerPlan = layerPlanner.plan(instances: instances, viewport: globals.viewport) { id, size in
+        renderer?.isLayerTargetRendered(id, size: size) ?? true
+      }
+    }
     let stagedBytes =
       MemoryLayout<GlobalsUniform>.stride
       + ((skipped || zeroArea) ? 0 : instances.count * MemoryLayout<GPUInstance>.stride)

@@ -57,6 +57,7 @@ extension GPUInstance {
     p2: SIMD2<Float>,
     fill: Color,
     aaEdgeMask: UInt32 = 7,
+    fourth: SIMD2<Float>? = nil,
     clip: SIMD4<Float> = Self.noClip,
     fade: SIMD4<UInt32> = .zero
   ) -> Self {
@@ -77,13 +78,15 @@ extension GPUInstance {
         uv: .zero, clip: clip, fade: fade
       )
     }
+    // Bit 4 selects trapezoid coverage; uv.zw stores the fourth vertex.
+    let mask = fourth == nil ? aaEdgeMask & 7 : (aaEdgeMask & 15) | 16
     return Self(
       rect: SIMD4(minX, minY, max(rectW, 0.0), max(rectH, 0.0)),
       radii: SIMD4(p0.x, p0.y, p1.x, p1.y),
       fill: fill.simd,
       border: .zero,
-      params: SIMD4(Float(aaEdgeMask & 7), PrimitiveKind.triangle.shaderValue, 0.0, 1.0),
-      uv: SIMD4(p2.x, p2.y, 0.0, 0.0),
+      params: SIMD4(Float(mask), PrimitiveKind.triangle.shaderValue, 0.0, 1.0),
+      uv: SIMD4(p2.x, p2.y, fourth?.x ?? 0, fourth?.y ?? 0),
       clip: clip,
       fade: fade
     )
@@ -173,8 +176,11 @@ internal enum CanvasEmitter {
       )
     case .line(let from, let to, let width, let color):
       emitLine(from: from, to: to, width: width, color: color, in: ctx, into: &instances)
-    case .triangle(let p0, let p1, let p2, let fill):
-      emitTriangle(p0: p0, p1: p1, p2: p2, fill: fill, in: ctx, into: &instances)
+    case .triangle(let p0, let p1, let p2, let fill, let aaEdgeMask, let fourth):
+      emitTriangle(
+        p0: p0, p1: p1, p2: p2, fill: fill, aaEdgeMask: aaEdgeMask, fourth: fourth,
+        in: ctx, into: &instances
+      )
     case .text(_, _, let origin, _):
       emitText(index: index, origin: origin, in: ctx, into: &instances)
     case .image(_, let imgRect):
@@ -320,6 +326,8 @@ internal enum CanvasEmitter {
     p1: SIMD2<Float>,
     p2: SIMD2<Float>,
     fill: Color,
+    aaEdgeMask: UInt32,
+    fourth: SIMD2<Float>?,
     in ctx: Context,
     into instances: inout UniqueArray<GPUInstance>
   ) {
@@ -332,7 +340,9 @@ internal enum CanvasEmitter {
     let a = SIMD2(ctx.originPx.x + p0.x * ctx.scale, ctx.originPx.y + p0.y * ctx.scale)
     let b = SIMD2(ctx.originPx.x + p1.x * ctx.scale, ctx.originPx.y + p1.y * ctx.scale)
     let c = SIMD2(ctx.originPx.x + p2.x * ctx.scale, ctx.originPx.y + p2.y * ctx.scale)
-    guard a.x.isFinite && a.y.isFinite,
+    let d = fourth.map { ctx.originPx + $0 * ctx.scale }
+    guard d?.x.isFinite != false, d?.y.isFinite != false,
+      a.x.isFinite && a.y.isFinite,
       b.x.isFinite && b.y.isFinite,
       c.x.isFinite && c.y.isFinite
     else {
@@ -344,7 +354,8 @@ internal enum CanvasEmitter {
     guard fillColor.alpha > 0.0 else { return }
     instances.append(
       GPUInstance.triangle(
-        p0: a, p1: b, p2: c, fill: fillColor, clip: ctx.clipPx, fade: ctx.clipFade
+        p0: a, p1: b, p2: c, fill: fillColor, aaEdgeMask: aaEdgeMask, fourth: d,
+        clip: ctx.clipPx, fade: ctx.clipFade
       )
     )
   }

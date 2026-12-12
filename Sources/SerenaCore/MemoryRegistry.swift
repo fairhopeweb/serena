@@ -2,6 +2,7 @@ private import Synchronization
 
 /// Point-in-time snapshot of process physical footprint and named external memory gauges.
 package struct MemorySnapshot: Sendable, Equatable {
+  package let gpuOwners: [UInt64: GPUMemoryBytes]
   package let gpuBuffersBytes: UInt64
   package let gpuTexturesBytes: UInt64
   package let glyphAtlasBytes: UInt64
@@ -13,6 +14,7 @@ package struct MemorySnapshot: Sendable, Equatable {
   package let residentBytes: UInt64
 
   package init(
+    gpuOwners: [UInt64: GPUMemoryBytes] = [:],
     gpuBuffersBytes: UInt64 = 0,
     gpuTexturesBytes: UInt64 = 0,
     glyphAtlasBytes: UInt64 = 0,
@@ -23,6 +25,7 @@ package struct MemorySnapshot: Sendable, Equatable {
     peakFootprintBytes: UInt64 = 0,
     residentBytes: UInt64 = 0
   ) {
+    self.gpuOwners = gpuOwners
     self.gpuBuffersBytes = gpuBuffersBytes
     self.gpuTexturesBytes = gpuTexturesBytes
     self.glyphAtlasBytes = glyphAtlasBytes
@@ -34,10 +37,15 @@ package struct MemorySnapshot: Sendable, Equatable {
     self.residentBytes = residentBytes
   }
 
-  /// Sum of all tracked built-in and custom external gauges (overflow-clamped to `UInt64.max`).
+  /// Logical resource capacity, not a measure of process footprint or physical VRAM.
+  package var logicalGPUBytes: UInt64 {
+    Self.saturatingAdd(gpuBuffersBytes, gpuTexturesBytes)
+  }
+
+  /// Host gauges only. GPU resources may reside in dedicated or unified memory; their logical
+  /// size cannot be subtracted from a process's physical footprint.
   package var totalAccountedBytes: UInt64 {
-    var total = Self.saturatingAdd(gpuBuffersBytes, gpuTexturesBytes)
-    total = Self.saturatingAdd(total, glyphAtlasBytes)
+    var total = glyphAtlasBytes
     total = Self.saturatingAdd(total, imageAtlasBytes)
     total = Self.saturatingAdd(total, retainedTreesBytes)
     for bytes in customGauges.values {
@@ -76,6 +84,7 @@ package final class MemoryRegistry: Sendable {
   }
 
   private struct State: Sendable {
+    var gpuOwners: [UInt64: GPUMemoryBytes] = [:]
     var gpuBuffers: UInt64 = 0
     var gpuTextures: UInt64 = 0
     var glyphAtlas: UInt64 = 0
@@ -206,6 +215,7 @@ package final class MemoryRegistry: Sendable {
   package func snapshot() -> MemorySnapshot {
     let captured = state.withLock { $0 }
     return MemorySnapshot(
+      gpuOwners: captured.gpuOwners,
       gpuBuffersBytes: captured.gpuBuffers,
       gpuTexturesBytes: captured.gpuTextures,
       glyphAtlasBytes: captured.glyphAtlas,
@@ -216,5 +226,57 @@ package final class MemoryRegistry: Sendable {
       peakFootprintBytes: ProcessMetrics.peakFootprintBytes(),
       residentBytes: ProcessMetrics.residentBytes()
     )
+  }
+}
+
+/// Logical bytes owned by one renderer, including its resources awaiting GPU completion.
+package struct GPUMemoryBytes: Sendable, Equatable {
+  package var buffers: UInt64
+  package var textures: UInt64
+
+  package init(buffers: UInt64 = 0, textures: UInt64 = 0) {
+    self.buffers = buffers
+    self.textures = textures
+  }
+}
+
+/// One ID per window's renderer pool, not per device or texture view. Allocation wrappers
+/// retain this value, so a delayed release is always charged to the original pool.
+package struct GPUResourceOwner: Sendable {
+  private static let nextID = Atomic<UInt64>(0)
+  package let id: UInt64
+  private let registry: MemoryRegistry
+
+  package init(registry: MemoryRegistry = .shared) {
+    self.id = Self.nextID.wrappingAdd(1, ordering: .relaxed).newValue
+    self.registry = registry
+  }
+
+  package func allocate(_ bytes: GPUMemoryBytes) {
+    registry.adjustGPU(owner: id, bytes: bytes, allocating: true)
+  }
+
+  package func release(_ bytes: GPUMemoryBytes) {
+    registry.adjustGPU(owner: id, bytes: bytes, allocating: false)
+  }
+}
+
+extension MemoryRegistry {
+  fileprivate func adjustGPU(owner: UInt64, bytes: GPUMemoryBytes, allocating: Bool) {
+    func adjust(_ value: UInt64, by delta: UInt64) -> UInt64 {
+      if !allocating { return value - min(value, delta) }
+      let (next, overflow) = value.addingReportingOverflow(delta)
+      return overflow ? .max : next
+    }
+    state.withLock { current in
+      var balance = current.gpuOwners[owner] ?? GPUMemoryBytes()
+      let buffers = allocating ? bytes.buffers : min(bytes.buffers, balance.buffers)
+      let textures = allocating ? bytes.textures : min(bytes.textures, balance.textures)
+      balance.buffers = adjust(balance.buffers, by: buffers)
+      balance.textures = adjust(balance.textures, by: textures)
+      current.gpuBuffers = adjust(current.gpuBuffers, by: buffers)
+      current.gpuTextures = adjust(current.gpuTextures, by: textures)
+      current.gpuOwners[owner] = balance == GPUMemoryBytes() ? nil : balance
+    }
   }
 }

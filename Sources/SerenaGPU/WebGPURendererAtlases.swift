@@ -1,4 +1,5 @@
 internal import CWebGPU
+internal import SerenaCore
 import SerenaRender
 
 /// Manages persistent GPU resources (atlases, outline store, main/layer/readback targets, buffers).
@@ -6,6 +7,7 @@ import SerenaRender
 internal final class WebGPUResourcePool {
   static let outlineRowWidth = 1_024
 
+  let owner = GPUResourceOwner()
   let context: WebGPUContext
   let dummyGlyphTexture: OwnedGPUTexture
   let dummyImageTexture: OwnedGPUTexture
@@ -17,21 +19,30 @@ internal final class WebGPUResourcePool {
   var mainLinearTarget: OwnedGPUTexture?
   var readbackTarget: OwnedGPUTexture?
   var readbackBuffer: OwnedGPUBuffer?
-  var instanceBuffer: OwnedGPUBuffer?
+  var instanceBuffer: OwnedGPUBuffer? {
+    didSet {
+      instanceUpload.invalidate(releasingStorage: instanceBuffer == nil)
+      if instanceBuffer == nil { composites.removeAll() }
+    }
+  }
+  var composites: [GPUInstance] = []
+  let instanceUpload = GPUInstanceUpload()
+  private(set) var instanceBytesUploaded = 0
   var layerTargetCache: [UInt64: OwnedGPUTexture] = [:]
 
   init(context: WebGPUContext) throws(SerenaGPUError) {
     self.context = context
     self.dummyGlyphTexture = try Self.makeDummyTexture(
-      context: context, label: "serena.tex.dummyGlyph", format: WGPUTextureFormat_R8Unorm, bpp: 1)
+      context: context, owner: owner, label: "serena.tex.dummyGlyph",
+      format: WGPUTextureFormat_R8Unorm, bpp: 1)
     self.dummyImageTexture = try Self.makeDummyTexture(
-      context: context,
+      context: context, owner: owner,
       label: "serena.tex.dummyImage",
       format: WGPUTextureFormat_RGBA8UnormSrgb,
       bpp: 4
     )
     self.dummyOutlineTexture = try Self.makeDummyTexture(
-      context: context,
+      context: context, owner: owner,
       label: "serena.tex.dummyOutline",
       format: WGPUTextureFormat_RGBA32Uint,
       bpp: 16
@@ -43,7 +54,7 @@ internal final class WebGPUResourcePool {
       return existing
     }
     let tex = try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: "serena.tex.mainLinear",
       width: width,
       height: height,
@@ -64,7 +75,7 @@ internal final class WebGPUResourcePool {
       target = existing
     } else {
       let created = try OwnedGPUTexture(
-        context: context,
+        context: context, owner: owner,
         label: "serena.tex.readbackRGBA8",
         width: width,
         height: height,
@@ -81,7 +92,7 @@ internal final class WebGPUResourcePool {
       buffer = existingBuf
     } else {
       let created = try OwnedGPUBuffer(
-        context: context,
+        context: context, owner: owner,
         label: "serena.buf.readback",
         size: max(requiredBytes, 256),
         usage: WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead
@@ -92,15 +103,18 @@ internal final class WebGPUResourcePool {
     return (target, buffer, paddedRow)
   }
 
-  func uploadInstances(_ instances: [GPUInstance]) throws(SerenaGPUError) -> OwnedGPUBuffer {
-    let byteCount = max(instances.count * MemoryLayout<GPUInstance>.stride, 128)
+  func uploadInstances(
+    _ instances: Span<GPUInstance>, composites: borrowing [GPUInstance]
+  ) throws(SerenaGPUError) -> OwnedGPUBuffer {
+    let byteCount = max(
+      (instances.count + composites.count) * MemoryLayout<GPUInstance>.stride, 128)
     let buf: OwnedGPUBuffer
     if let existing = instanceBuffer, existing.size >= byteCount {
       buf = existing
     } else {
       let nextCap = max(byteCount, (instanceBuffer?.size ?? 16_384) * 2)
       let created = try OwnedGPUBuffer(
-        context: context,
+        context: context, owner: owner,
         label: "serena.buf.instances",
         size: nextCap,
         usage: WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst
@@ -108,8 +122,10 @@ internal final class WebGPUResourcePool {
       instanceBuffer = created
       buf = created
     }
-    if !instances.isEmpty {
-      buf.write(offset: 0, bytes: unsafe instances.span.bytes)
+    // Queue writes are ordered after earlier submissions and before this frame on the same queue.
+    instanceBytesUploaded = instanceUpload.upload(instances, composites: composites) {
+      offset, bytes in
+      buf.write(offset: offset, bytes: bytes)
     }
     return buf
   }
@@ -186,7 +202,7 @@ extension WebGPUResourcePool {
     height: Int
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
     try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: label,
       width: width,
       height: height,
@@ -303,7 +319,7 @@ extension WebGPUResourcePool {
         contentsOf: repeatElement(SIMD4<UInt32>.zero, count: totalTexels - padded.count))
     }
     let tex = try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: "serena.tex.outlines",
       width: width,
       height: rows,
@@ -346,7 +362,7 @@ extension WebGPUResourcePool {
     let bucket = LayerPlanner.bucketDimensions(width: max(width, 1), height: max(height, 1))
     let maxDim = context.maxTextureDimension2D
     let tex = try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: "serena.tex.layer.\(targetID)",
       width: min(max(bucket.width, 1), maxDim),
       height: min(max(bucket.height, 1), maxDim),
@@ -364,7 +380,7 @@ extension WebGPUResourcePool {
     height: Int
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
     try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: label,
       width: max(width, 1),
       height: max(height, 1),
@@ -375,7 +391,6 @@ extension WebGPUResourcePool {
   }
 
   func pruneUnusedLayerTargets(keeping activeIDs: Set<UInt64>) -> Set<UInt64> {
-    if layerTargetCache.count <= 32 { return [] }
     var evicted: Set<UInt64> = []
     for key in layerTargetCache.keys where !activeIDs.contains(key) {
       evicted.insert(key)
@@ -406,12 +421,13 @@ extension WebGPUResourcePool {
 
   private static func makeDummyTexture(
     context: WebGPUContext,
+    owner: GPUResourceOwner,
     label: String,
     format: WGPUTextureFormat,
     bpp: Int
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
     let tex = try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: label,
       width: 1,
       height: 1,

@@ -198,6 +198,7 @@ internal final class MetalCommandBuffer {
     private let commandBuffer: any MTLCommandBuffer
   #endif
   private var committed = false
+  var submission: GPUFrameResources<MetalOwnedTexture, MetalOwnedBuffer>?
 
   init(context: MetalContext) throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
@@ -300,23 +301,17 @@ internal final class MetalCommandBuffer {
   }
 
   func commitAndWait() throws(SerenaGPUError) {
-    guard !committed else {
-      throw .deviceError("Metal command buffer was already committed")
-    }
-    committed = true
+    try commit()
+    try waitUntilCompleted()
+  }
+
+  func commit() throws(SerenaGPUError) {
     #if SerenaMetal && canImport(Metal) && canImport(QuartzCore)
-      guard isOpen else {
+      guard !committed, isOpen else {
         throw .deviceError("Metal command buffer was already committed")
       }
+      committed = true
       commandBuffer.commit()
-      commandBuffer.waitUntilCompleted()
-      guard commandBuffer.status == .completed else {
-        throw .deviceError(
-          Self.errorMessage(
-            for: commandBuffer, fallback: "Metal command buffer execution failed"
-          )
-        )
-      }
     #else
       throw .hardwareUnavailable("SerenaMetal is unavailable without the SerenaMetal trait")
     #endif

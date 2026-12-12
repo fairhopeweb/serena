@@ -147,27 +147,26 @@ extension MetalShaders {
       return clamp(0.5f - d, 0.0f, 1.0f) * weight;
     }
 
-    inline float edge(float2 p, float2 a, float2 b, float2 c) {
+    inline float edge(float2 p, float2 a, float2 b, bool positive) {
       float2 e = b - a;
       float l = max(length(e), 1e-6f);
       float2 n = float2(-e.y, e.x) / l;
-      float s = (dot(c - a, n) >= 0.0f) ? 1.0f : -1.0f;
+      float s = positive ? 1.0f : -1.0f;
       return dot(p - a, n) * s;
     }
 
-    inline bool owns(float2 p, float2 a, float2 b, float2 c) {
+    inline bool owns(float2 p, float2 a, float2 b, bool positive) {
       bool swap_ab = a.x > b.x || (a.x == b.x && a.y > b.y);
       float2 lo = swap_ab ? b : a;
       float2 hi = swap_ab ? a : b;
       float2 e = hi - lo;
-      float side = e.x * (c.y - lo.y) - e.y * (c.x - lo.x);
       float v = e.x * (p.y - lo.y) - e.y * (p.x - lo.x);
-      if (side > 0.0f) { return v >= 0.0f; }
+      if (positive != swap_ab) { return v >= 0.0f; }
       return v < 0.0f;
     }
 
-    inline float soft(float2 p, float2 a, float2 b, float2 c) {
-      float d = edge(p, a, b, c);
+    inline float soft(float2 p, float2 a, float2 b, bool positive) {
+      float d = edge(p, a, b, positive);
       float2 e = b - a;
       float t = dot(p - a, e) / max(dot(e, e), 1e-6f);
       if (t < 0.0f || t > 1.0f) {
@@ -176,17 +175,27 @@ extension MetalShaders {
       return clamp(d + 0.5f, 0.0f, 1.0f);
     }
 
-    inline float triangle_cov(float2 p, float2 a, float2 b, float2 c, uint aa) {
+    inline float triangle_edge(float2 p, float2 a, float2 b, bool pos, uint aa) {
+      if (aa != 0u) { return soft(p, a, b, pos); }
+      return owns(p, a, b, pos) ? 1.0f : 0.0f;
+    }
+
+    inline float triangle_cov(
+      float2 p, float2 a, float2 b, float2 c, float2 d, uint aa
+    ) {
       float area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
       if (abs(area2) <= 1e-6f) { return 0.0f; }
-      float cov = 1.0f;
-      if ((aa & 1u) == 1u) { cov = cov * soft(p, a, b, c); }
-      else if (!owns(p, a, b, c)) { return 0.0f; }
-      if ((aa & 2u) == 2u) { cov = cov * soft(p, b, c, a); }
-      else if (!owns(p, b, c, a)) { return 0.0f; }
-      if ((aa & 4u) == 4u) { cov = cov * soft(p, c, a, b); }
-      else if (!owns(p, c, a, b)) { return 0.0f; }
-      return cov;
+      bool pos = area2 > 0.0f;
+      float ab = triangle_edge(p, a, b, pos, aa & 1u);
+      float bc = triangle_edge(p, b, c, pos, aa & 2u);
+      if ((aa & 16u) == 0u) { return ab * bc * triangle_edge(p, c, a, pos, aa & 4u); }
+      float cd = 1.0f;
+      if (d.x != c.x || d.y != c.y) {
+        if (!owns(p, c, a, pos)) { return 0.0f; }
+        cd = triangle_edge(p, c, d, pos, aa & 4u);
+      }
+      float da = triangle_edge(p, d, a, pos, aa & 8u);
+      return max(0.0f, ab + cd - 1.0f) * max(0.0f, bc + da - 1.0f);
     }
 
     inline float3 srgb_encode(float3 x) {

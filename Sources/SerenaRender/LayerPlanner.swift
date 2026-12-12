@@ -78,6 +78,22 @@ package struct LayerPlanner: ~Copyable {
     return targetArea <= 2 * floorArea
   }
 
+  /// Idle windows need only reusable cached content, not transient or spare targets.
+  package mutating func trimIdle() {
+    for index in active.indices where active[index]?.cacheKey == nil {
+      active[index] = nil
+    }
+    spare.removeAll()
+  }
+
+  package var residentIDs: Set<UInt64> {
+    var ids: Set<UInt64> = []
+    for case let target? in active { ids.insert(target.id) }
+    for target in retained { ids.insert(target.id) }
+    for target in spare { ids.insert(target.id) }
+    return ids
+  }
+
   /// Releases all active, retained, and spare target descriptors.
   package mutating func reset() {
     active.removeAll()
@@ -164,7 +180,7 @@ package struct LayerPlanner: ~Copyable {
       }
       let rect = Self.rectFromEdges(scope.edges)
       guard rect.z > 0 && rect.w > 0 else { continue }
-      let size = cachePixelSize(scope, rect: rect, instances: instances)
+      let size = layerPixelSize(scope, rect: rect, instances: instances)
       // A cached parent suppresses every child pass. The bucket alone cannot prove coverage.
       guard
         let retIdx = retained.firstIndex(where: { $0.cacheKey == key && $0.contentSize == size }),
@@ -185,7 +201,7 @@ package struct LayerPlanner: ~Copyable {
 }
 
 extension LayerPlanner {
-  private func cachePixelSize(
+  private func layerPixelSize(
     _ scope: ParsedLayerScope, rect: SIMD4<Float>, instances: Span<GPUInstance>
   ) -> SIMD2<Int> {
     let pixels = Self.layerPixelRect(
@@ -292,41 +308,31 @@ extension LayerPlanner {
       scope.cacheKey != nil || scope.isTurned || scope.isScaled || scope.blurSigma > 0.05
       || preserveParentBounds
     var bounds = clampedTargetRect(rect, viewport: viewport, hasCache: preserveUnclipped)
-    var width = clampedInt(bounds.z.rounded(.up), min: 0, max: maxTargetDimension + 1)
-    var height = clampedInt(bounds.w.rounded(.up), min: 0, max: maxTargetDimension + 1)
-    if width <= 0 || height <= 0 {
+    if !(bounds.z > 0 && bounds.w > 0) {
       guard scope.isDstIn else { return (.skip, nil) }
       bounds = SIMD4(0.0, 0.0, 1.0, 1.0)
-      width = 1
-      height = 1
     }
-    if scope.cacheKey != nil {
-      let size = cachePixelSize(scope, rect: bounds, instances: instances)
-      width = size.x
-      height = size.y
-    }
+    let size = layerPixelSize(scope, rect: bounds, instances: instances)
+    let width = size.x
+    let height = size.y
     let bucket = Self.bucketDimensions(width: width, height: height)
     guard bucket.width <= maxTargetDimension && bucket.height <= maxTargetDimension else {
       return (.inline, nil)
     }
-    let bucketBytes = UInt64(bucket.width) * UInt64(bucket.height) * Self.rgba16FloatBPP
-    var assignedCache: LayerCacheKey?
-    if let key = scope.cacheKey {
-      if bucket.width <= maxCacheDimension && bucket.height <= maxCacheDimension
-        && activeCacheBytes + bucketBytes <= cacheBudgetBytes
-      {
-        activeCacheBytes += bucketBytes
-        assignedCache = key
-      } else {
-        dropRetained(nodeID: key.nodeID)
-      }
-    }
     var target = acquireTarget(
       slotIndex: slotIndex, width: width, height: height, bucket: bucket,
-      cacheKey: assignedCache, needsBlur: scope.blurSigma > 0.05, reusableSlots: &reusableSlots
+      cacheKey: scope.cacheKey, needsBlur: scope.blurSigma > 0.05, reusableSlots: &reusableSlots
     )
-    target.contentSize = SIMD2(width, height)
-    return (.render(rect: bounds, targetID: target.id, cache: assignedCache), target)
+    // A reused allocation may be larger than the minimum bucket. Charge its full capacity.
+    if target.cacheKey != nil, target.width <= maxCacheDimension,
+      target.height <= maxCacheDimension, target.bytes <= cacheBudgetBytes - activeCacheBytes
+    {
+      activeCacheBytes += target.bytes
+    } else {
+      target.cacheKey = nil
+    }
+    target.contentSize = size
+    return (.render(rect: bounds, targetID: target.id, cache: target.cacheKey), target)
   }
 
   private mutating func acquireTarget(
@@ -398,9 +404,4 @@ extension LayerPlanner {
     }
   }
 
-  private mutating func dropRetained(nodeID: UInt64) {
-    if let idx = retained.firstIndex(where: { $0.cacheKey?.nodeID == nodeID }) {
-      retained.remove(at: idx)
-    }
-  }
 }

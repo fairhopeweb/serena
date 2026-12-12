@@ -32,11 +32,16 @@ public enum CanvasPrimitive: Sendable, Equatable {
     width: Float,
     color: Color
   )
+  /// Bit i softens the edge from vertex i to its successor. For a trapezoid split
+  /// into triangles, `fourth` completes the base through vertex 2. Both
+  /// triangles then evaluate the same four boundaries and share a hard diagonal.
   case triangle(
     p0: SIMD2<Float>,
     p1: SIMD2<Float>,
     p2: SIMD2<Float>,
-    fill: Color
+    fill: Color,
+    aaEdgeMask: UInt32 = 7,
+    fourth: SIMD2<Float>? = nil
   )
   case text(
     String,

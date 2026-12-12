@@ -230,7 +230,7 @@ extension MetalShaders {
         col = i.fill * segment(screen, i.radii.xy, i.radii.zw, i.params.x, i.params.z > 0.5f);
       } else if (kind > 5.5f && kind < 6.5f) {
         col = i.fill
-          * triangle_cov(screen, i.radii.xy, i.radii.zw, i.uv.xy, uint(i.params.x + 0.5f));
+          * triangle_cov(screen, i.radii.xy, i.radii.zw, i.uv.xy, i.uv.zw, uint(i.params.x + 0.5f));
       } else if (kind > 2.5f) {
         if (kind < 3.5f) {
           float spread = i.params.x;

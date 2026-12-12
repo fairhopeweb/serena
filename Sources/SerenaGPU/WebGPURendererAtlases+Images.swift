@@ -88,7 +88,7 @@ extension WebGPUResourcePool {
     height: Int
   ) throws(SerenaGPUError) -> OwnedGPUTexture {
     try OwnedGPUTexture(
-      context: context,
+      context: context, owner: owner,
       label: label,
       width: width,
       height: height,
