@@ -27,7 +27,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [xcode-27, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        # VS 2022 supplies C++ headers compatible with the runner's LLVM 20 compiler.
+        runner: [xcode-27, ubuntu-latest, ubuntu-24.04-arm, windows-2022]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -67,14 +68,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          args=(swift test --jobs 3 --disable-default-traits --test-product SerenaTextTests
-                --filter HarfBuzzStatic)
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            docker run --rm -v "$PWD:/work" -w /work -e SERENA_BUNDLED_HARFBUZZ=1 \
-              -e SERENA_HARFBUZZ_FONTS=/work/hb-cache swift:6.4 "${args[@]}"
-          else
-            SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$GITHUB_WORKSPACE/hb-cache" "${args[@]}"
+          export SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$GITHUB_WORKSPACE/hb-cache"
+          run() {
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              docker run --rm -v "$PWD:/work" -w /work -e SERENA_BUNDLED_HARFBUZZ \
+                -e SERENA_HARFBUZZ_FONTS=/work/hb-cache swift:6.4 swift "$@"
+            else
+              swift "$@"
+            fi
+          }
+          args=(--jobs 3 --disable-default-traits)
+          # Swift Build emits a separate runner on ELF and COFF hosts. Building only the
+          # test product produces a shared library, not the executable used by swift test.
+          if [[ "$RUNNER_OS" != macOS ]]; then
+            run build "${args[@]}" --target SerenaTextTests-test-runner
+            args+=(--skip-build)
           fi
+          run test "${args[@]}" --test-product SerenaTextTests \
+            --filter HarfBuzzStatic 2>&1 | tee shaping-tests.log
+          grep -F 'Test run with 7 tests in 2 suites passed' shaping-tests.log
       - name: Archive the verified target manifest, checksums, and notices
         uses: actions/upload-artifact@v4
         with:
