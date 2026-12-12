@@ -55,6 +55,29 @@ private committed bytes rather than resident memory and can fall back to working
 
 [memory]: ../Sources/CSerenaAlloc/serena_alloc.c#L175-L304
 
+## Measured macOS release run
+
+On 2026-12-12, `SERENA_REQUIRE_GPU=1 bash scripts/check-endurance.sh --timed 300` with an
+isolated `SERENA_ENDURANCE_SCRATCH` passed (exit 0). The release product used `7054f39`
+sources and the focused runner from `61221dc`. Swift 6.4.3, arm64 macOS 27.2.1 (26B131),
+Apple M5 Pro, native Metal. No parallel builds or other benchmark jobs ran during measurement.
+
+| Check | Observed after three warm-up cycles |
+| --- | --- |
+| Duration and coverage | 300.022 s, 1,044 cycles, 4,176 frame samples |
+| Frame p95 | 1.017 ms offscreen |
+| Idle CPU and interrupts | 0.0281% of one core; 4.43 interrupt wakeups/s |
+| Host wake callbacks | 74 per active cycle; zero during every idle sample |
+| Process threads | 28 after warm-up, 24–28 measured, 24 at last idle |
+| RSS | 90,554,368 bytes after warm-up; maximum growth 3,555,328 bytes |
+| Physical footprint | 161,170,272 bytes after warm-up; maximum growth 3,637,248 bytes |
+| Logical GPU allocation | 1,478,933 bytes at each measured idle; zero before launch and after close |
+
+The high-water process footprint reached 202,326,904 bytes. Memory increased modestly within
+the preset bounds; this isn't a zero-growth claim. The two-second owner and deallocation
+checks passed. The measurements cover this Mac only. Repeat on Linux and Windows; don't apply
+these numbers to a native compositor or a hardware session on another platform.
+
 ## Scope and release evidence
 
 The test uses `HeadlessSession` and host APIs. Input, desktop drivers, scale changes and lifecycle
@@ -71,9 +94,24 @@ pipeline witnesses and per-renderer GPU gauges check teardown without retaining 
 
 No system settings, clipboard contents, user documents, display power or sleep state are changed.
 A GPU run is not proof of a presented native window. `SERENA_ENDURANCE_SCRATCH` selects an isolated
-SwiftPM scratch directory. On Windows without Bash, set `SERENA_ENDURANCE_SECONDS` and run
-`swift test -c release -j 2 --no-parallel --filter EnduranceTests/desktopEndurance`; record OS and
-CPU separately.
+SwiftPM scratch directory. Build the probe in isolation: the script selects the `SerenaSpikeTests`
+product and explicitly builds its runner on Linux and Windows. On Windows without Bash, run the
+following from a Visual Studio developer PowerShell and record OS and CPU separately:
+
+```powershell
+$env:SERENA_ENDURANCE_SECONDS = '300'
+swift build -c release -j 2 --target SerenaSpikeTests-test-runner
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+swift test -c release --skip-build --test-product SerenaSpikeTests `
+  --no-parallel --filter EnduranceTests/desktopEndurance
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+Require the `endurance closed` line and a passing test, not just exit 0. The
+[manual workflow](../.github/workflows/endurance.yml) runs the same 300-second protocol on
+Linux and Windows. Linux requires the Vulkan path on Lavapipe. Windows records the actual
+selected backend, including software fallback. Read `endurance scope=` before treating any
+result as GPU evidence. The per-job artifact contains the measurements and build diagnostics.
 
 Keep packaged-app evidence separate. For macOS, Wayland, X11 and Windows, record the exact build,
 OS version, CPU/GPU, backend, display scales, elapsed time and raw samples. Exercise Tab and reverse

@@ -28,6 +28,17 @@ a sheet can't prove that a second native window has its own accessibility tree. 
 checks below for each row. Record the actual window driver and renderer, not just the requested
 backend. A dummy display, XWayland on a Wayland desktop, and native X11 are distinct cases.
 
+For a renderer check on an isolated, trusted test desktop, append `--window` if absent and
+`--inspector-tcp 127.0.0.1:47890`. After the first frame, send the following single line to the
+[loopback inspector](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md#live-serenainspector-json-rpc-server).
+Record `backendKind`, `adapterName`, and `isUsingHardwareGPU`. Record the window driver from
+the desktop session separately. An adapter name alone doesn't establish physical acceleration.
+Quit the app to close the listener. Don't run this control endpoint on a shared desktop.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"perf.metrics","params":{}}
+```
+
 On Linux, extract each tarball. From its extraction directory, run `cd serena-mail.AppDir`
 for Mail or `cd serena-launcher.AppDir` for Launcher before running the session command below.
 The [Linux packager](../Sources/SerenaCLIKit/Distribution/LinuxPackager.swift) places `AppRun` inside that directory.
@@ -42,14 +53,16 @@ The [Linux packager](../Sources/SerenaCLIKit/Distribution/LinuxPackager.swift) p
 For Wayland, set `SERENA_SDL3_LIB` to the absolute path of a Wayland-enabled SDL3 first. The
 bundled `serena-deps` 0.1.2 Linux archives provide X11, not Wayland. A successful XWayland run
 doesn't satisfy the native Wayland row. Use Linux x86_64 for the bundled AccessKit path. If the
-library or reader connection is unavailable, mark the reader check blocked. For an unpackaged development reproduction only,
-run `swift run --package-path Examples serena-mail --window`.
+library or reader connection is unavailable, mark the reader check blocked. For an unpackaged
+development reproduction only, run `swift run --package-path Examples serena-mail --window`.
 
 ## 50. Verify a reader action in two windows
 
 1. Open [Serena Mail](../Examples/SerenaMail/SerenaMailApp.swift) with its fixture inbox.
-   Test both reader-at-launch and delayed activation. For the latter, use a lab session where
-   the reader first attaches after the initial render. If the adapter was already active,
+   Test both reader-at-launch and delayed activation. In the latter case, before attaching
+   the reader, collapse **Labels** in the inbox sidebar. The [disclosure](../Examples/SerenaMail/MailView.swift)
+   starts expanded. Confirm that the reader announces **Show labels**, not **Hide labels**.
+   Expand it through the reader and expect **Hide labels**. If the adapter was already active,
    record delayed activation as unverified.
 2. Navigate with the reader. Record the announced window, role, and name of
    [**Compose message**](../Examples/SerenaMail/MailThreads.swift) (`mail-toolbar-compose`).
@@ -116,7 +129,7 @@ Leave **To** empty. Use the native input method, not pasted text or injected pre
   - [ ] Drop one synthetic file anywhere in **Desktop lab**. Require `Drops: 1 · Files: 1`
         in that window, not just an SDL event. The lab counts receipts without reading files
         or displaying their paths.
-- [ ] Attach the [endurance measurements](22-endurance.md) and the non-skipped macOS display-link
+- [x] Attach the [endurance measurements](22-endurance.md) and the non-skipped macOS display-link
       result. Record `bash scripts/check-starters.sh` on macOS and Linux, and a Windows consumer
       run. Keep offscreen and live measurements separate.
 
@@ -132,22 +145,41 @@ showed the menu, focus field, file chooser, and drop counters without clipping. 
 system dialog or delivers a native file drop. The [display-link test](macos-window-display-link.md)
 ran without skipping and printed `tracking=3, resizing=3`.
 
-In a private Linux arm64 `swift:6.4` container, the packaged Mail app ran under Xvfb X11
-with bundled SDL3 3.4.22, and under both X11 and Weston with Ubuntu SDL3 3.4.2. This is a
-virtual desktop, not physical display or reader evidence. `ar t` and `nm` showed X11 support
-and no Wayland driver in both bundled GNU/Linux archives. Forcing Wayland on the bundled
-arm64 build returned `wayland not available` (exit 1). The same binary used the system driver
-with `SERENA_SDL3_LIB=/usr/lib/aarch64-linux-gnu/libSDL3.so.0 SDL_VIDEO_DRIVER=wayland`.
-The renderer reported Vulkan llvmpipe, LLVM 22.1.2. Two revision-checked presses of
-`mail-quoted-disclosure` expanded and collapsed the quoted message. The tree and 4,532 pixels
-changed. On X11 an independent window capture showed a populated inbox even when the first
-inspector readback was transparent. `InspectorSurfaceCaptureTests` covers the first frame,
-resource invalidation, layered drawing, hidden capture, and suboptimal presentation.
+The `7054f39` Linux lab used Ubuntu 26.04.1 arm64, Swift 6.4.3, Mesa 26.2.4 and `wgpu-native`
+with Vulkan llvmpipe (LLVM 22.1.2). Both CLI and Mail tarballs passed packaging verification.
+These are virtual desktops, not physical displays, physical GPUs or screen readers.
 
-`JOBS=4 bash scripts/check-starters.sh` passed on macOS with the same public API. All six
-generated consumers built and passed their generated tests. Counter, Workspace, Settings,
-Three Pane, and Spotlight HUD produced PNGs and semantic trees. The slim counter is a
-build-and-test check without a live launch.
+| SDL3 | Xvfb 21.1.22 (X11) | Weston 14.0.2 (Wayland) |
+| --- | --- | --- |
+| Bundled 3.4.22 | Pass | `wayland not available` (exit 1) |
+| Ubuntu 3.4.2 | Pass | Pass |
+
+`ar t` and `nm` showed X11 support and no Wayland driver in both bundled Linux archives.
+The same packaged executable used the system driver with
+`SERENA_SDL3_LIB=/usr/lib/aarch64-linux-gnu/libSDL3.so.0 SDL_VIDEO_DRIVER=wayland`.
+The overall four-leg command returned 1 because the bundled driver couldn't satisfy the
+forced Wayland request. Installing the library alone doesn't select it.
+
+On each successful leg, take `capture.png` immediately and after two and five seconds idle.
+All three 1280 × 800 images matched and showed the inbox. Two revision-checked presses of
+`mail-quoted-disclosure` expanded and collapsed the quoted message. The semantic body appeared
+and disappeared. Expansion changed 4,532 pixels; collapse restored the original exactly. On X11,
+independent client-window captures agreed within one RGB level. Weston recorded three buffer
+attachments and commits; no compositor pixel comparison is claimed. `InspectorSurfaceCaptureTests`
+covers first presentation, resource invalidation, layers, hidden capture and suboptimal sizes.
+
+`JOBS=4 bash scripts/check-starters.sh` passed on macOS with the same public API.
+The [Linux starter job](https://github.com/vercel-labs/serena)
+also passed on `7054f39`. All six consumers built and passed their generated tests. Counter,
+Workspace, Settings, Three Pane, and Spotlight HUD produced PNGs and semantic trees. The slim
+counter is a build-and-test check without a live launch.
+
+On Windows Server 2025 x86-64, Swift 6.4.3, the [manual job](https://github.com/vercel-labs/serena)
+built Studio as an external consumer at `7054f39`. It scaffolded WinDemo, rendered the review
+scene to PNG and a semantic tree, verified the portable package and rendered another PNG from
+that package with only Windows system directories on `PATH`. WinDemo itself wasn't built. The
+[strict compile job](https://github.com/vercel-labs/serena)
+built 21 selected test targets with default traits disabled. It didn't run the full test suite.
 
 Run these focused checks from the checkout root. Check discovery and skips as well as exit codes.
 The mock driver suite targets macOS and Linux. The input tests exercise editing and geometry,

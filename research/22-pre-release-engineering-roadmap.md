@@ -6,9 +6,10 @@ public release. Priority sets the order of work, not whether a phase is optional
 [release review](#release-review). [Swift hot reload](24-live-swift-hot-reloading-plan.md)
 is post-launch work.
 
-**Status: private verification.** A check mark requires reproducible evidence and independent
-review. An automated platform probe does not substitute for a reader, input method, or physical
-display session. See [desktop verification](22-desktop-verification.md) for the remaining lab work.
+**Private verification: 8 of 12 phases complete.** Keep launch on hold. The four open phases
+need [reader, IME and desktop sessions](22-desktop-verification.md) and [presentation measurements](#60-comparative-benchmarks).
+A check mark requires reproducible evidence and independent review. An automated provider
+probe isn't a screen reader test. Offscreen GPU completions aren't displayed frames.
 
 ## Scope and baseline
 
@@ -31,22 +32,22 @@ backend for this release. Use real desktop applications to decide which controls
 
 | Done | Phase | Priority | Required result | Evidence |
 | --- | --- | --- | --- | --- |
-| [ ] | [50](#50-native-accessibility) | P0 | Reader actions reach the right window. | `3b5012d` [native callbacks](22-native-accessibility.md) verified on Cocoa; VoiceOver, NVDA and Orca still required. |
-| [ ] | [51](#51-cached-subtree-correctness) | P0 | Cache hits behave like fresh evaluations. | `3b5012d` [gesture regression](../Tests/SerenaTestingTests/CachedSubtreeGestureTests.swift) and registration parity. |
-| [ ] | [52](#52-gpu-resource-ownership) | P0 | Both backends enforce byte budgets. | `bd5e95c` [inventories and retirement](22-gpu-residency.md) on Metal and WebGPU. |
-| [ ] | [53](#53-source-and-test-organization) | P0 | CI prevents structural exceptions from growing. | `1f2c97d` layout split and `7c37f92` [structure checks](../Tools/Structure). |
-| [ ] | [54](#54-host-boundaries-and-public-api) | P1 | UI builds without concrete drivers. | `3b5012d` [API inventory](22-public-api.md), fresh builds, and external consumer tests. |
+| [ ] | [50](#50-native-accessibility) | P0 | Reader actions reach the right window. | [Native provider checks](22-native-accessibility.md); VoiceOver, NVDA and Orca still required. |
+| [x] | [51](#51-cached-subtree-correctness) | P0 | Cache hits behave like fresh evaluations. | `3b5012d` [gesture regression](../Tests/SerenaTestingTests/CachedSubtreeGestureTests.swift) and registration parity. |
+| [x] | [52](#52-gpu-resource-ownership) | P0 | Both backends enforce byte budgets. | `bd5e95c` [inventories and retirement](22-gpu-residency.md) on Metal and WebGPU. |
+| [x] | [53](#53-source-and-test-organization) | P0 | CI prevents structural exceptions from growing. | `1f2c97d` layout split, `e1b9430` file moves, `f46207e` [CI ceilings](../Tools/Structure). |
+| [x] | [54](#54-host-boundaries-and-public-api) | P1 | UI builds without concrete drivers. | `3b5012d` [API inventory](22-public-api.md), fresh builds, and external consumer tests. |
 | [ ] | [55](#55-text-shaping-and-input) | P1 | Layout and native input agree. | `ffe223e` [Unicode](22-bidi.md) and [static shaping](22-harfbuzz.md); [live IME](22-desktop-verification.md#55-verify-candidate-placement-commit-and-cancellation) still required. |
-| [ ] | [56](#56-incremental-layout-and-gpu-uploads) | P1 | Eligible edits avoid root solves and full uploads. | `1f2c97d`, `bd5e95c` [work counters and output comparisons](22-uploads.md). |
-| [ ] | [57](#57-production-integration) | P1 | Each finding has a real caller or an explicit limit. | `b30d684` highlighting, `d515e56` smoothing, [picking contract](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
-| [ ] | [58](#58-inspection-and-replay) | P1 | Diagnose setups, reject stale actions, and replay failures. | `3b5012d`, `adeafd1` [inspector and capture guide](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
+| [x] | [56](#56-incremental-layout-and-gpu-uploads) | P1 | Eligible edits avoid root solves and full uploads. | `ca41468` [same edit, both counters and pixel parity](22-uploads.md#one-edit-through-both-stages) on Metal and WebGPU. |
+| [x] | [57](#57-production-integration) | P1 | Each finding has a real caller or an explicit limit. | `b30d684` highlighting, `d515e56` smoothing, [picking contract](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
+| [x] | [58](#58-inspection-and-replay) | P1 | Diagnose setups, reject stale actions, and replay failures. | `3b5012d`, `adeafd1` [inspector and capture guide](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md). |
 | [ ] | [59](#59-desktop-integration-and-endurance) | P1 | Packaged apps pass native and recovery checks. | [Endurance](22-endurance.md) and [desktop matrix](22-desktop-verification.md). |
 | [ ] | [60](#60-comparative-benchmarks) | P1 | Paired measurements cover the candidate and current Rune. | Private runs; visible measurements need an unlocked, active display. |
-| [ ] | [61](#61-application-driven-controls) | P2 | A separate app verifies the controls. | `3b5012d` [Studio worktree review](22-controls.md), packaged and headless. |
+| [x] | [61](#61-application-driven-controls) | P2 | A separate app verifies the controls. | `3b5012d` [Studio worktree review](22-controls.md), packaged and headless. |
 
 Use `0d295ad` for the private performance and API baselines. `3b5012d` ties the host split,
 registration replay, hidden-window retirement, text input, inspection, and app fixtures together.
-The independent reviews caught work that isolated tests missed: a hidden panel needed to commit
+Independent review caught cases that isolated tests missed: a hidden panel needed to commit
 without drawing, an editor could change controller without changing focus ID, and an inspector
 window could outlive the primary window's Git task. Regression checks cover those cases. Repeat
 affected measurements on the candidate named in the release review.
@@ -114,9 +115,20 @@ inventories. The steady-frame allocation benchmark alone can't prove this.
 
 ## 53. Source and test organization
 
-At the audit revision, `SerenaUI` has 176 Swift files in one directory. `LayoutStore` spans 24
-extensions in 18 files. Of 371 Swift files in `Tests/`, 141 have phase or wave numbers in their
-names. Small files alone don't tell a contributor where behavior lives.
+The capability move `e1b9430` kept every source in its target, grouped 670 files and renamed
+144 test files. SwiftPM listed the same 2,059 unique test IDs on both sides after translating
+136 suite names. The largest direct Swift folder has 30 files. The [CI rule](../.github/workflows/ci.yml)
+at `f46207e` checks the candidate against the [inventory](../scripts/structure-baseline.json) and
+rejects raised ceilings against the base revision. The [checker tests](../Tools/Structure/Tests/StructureTests)
+cover growth, reduction, and stale entries.
+
+The initial scan covered 1,251 Swift files and 153 exception paths. A path can have several
+limits. The 135 filename-family entries include the `AppHost` extensions and the `Controls`
+family, not 135 oversized files. Four files met the 550-line warning threshold; the largest
+was `Package.swift` at 797. The inventory also tracks function and type bodies, oversized
+extensions, line widths, 24 unchecked annotations and two unsafe isolation overrides. A count
+is a review trigger, not proof that an annotation is safe. The [architecture map](../ARCHITECTURE.md)
+identifies the owners of mutable state.
 
 - Group UI, text, runtime, host, and CLI files by capability within their existing targets.
   Name tests for behavior. Update discovery, CI filters, source-path checks, and links together.
@@ -289,6 +301,31 @@ threaded presentation separately from its default path.
 | Continuous resize, window churn, hidden idle | Peak and settled process memory, logical GPU bytes, wakeups |
 | Multilingual editing | Correctness, shaping time, caret and selection latency |
 
+### Private measurement record
+
+The 2026-12-12 series used `serena-bench` at `f989b45a618cb3a0955692f69f70e90d140f3f94`
+with a private harness patch, Serena `7054f39` and Rune `3b47d2867` on the same Apple M5 Pro.
+Five alternating rounds completed all 80 paired-process cases. Ten empty-target native release
+builds and ten label edits used ten build jobs each, one build at a time, with system and
+package caches retained. Source and executable digests changed on every edit. Two thousand
+verified batches of 4,096 operations covered caret and selection work. A separate five-round
+Serena comparison against `0d295ad` used matching release builds with no concurrent compiler.
+Keep the distributions, outliers and comparative results in the private review package.
+
+Private record: `phase60-private-7054f39.zip`, SHA-256
+`3e0f0f86e725e147fabac52581dd4b219aa022c0e539c15f04bbf0b10ce79ca3`.
+It includes raw samples, per-round and pooled summaries, build commands, harness patches and
+reproduction instructions. It isn't a dependency or a public benchmark.
+
+The retained-card commit doesn't submit a frame. Realized nodes and builder evaluations aren't
+layout measurements. The [joint counters](22-uploads.md#one-edit-through-both-stages) use a
+different scene. The text commit includes shaping and layout; it isn't an isolated shaper timer.
+No positive presentation timestamp was available in the locked-display rehearsal. Repeat live
+launch, edit-to-visible, input, 120 Hz presentation and resize/hidden-window trials on an
+unlocked, reserved desktop. Keep the optional threaded presenter separate. Don't substitute
+mapping for first visible content, driver-allocated bytes for logical GPU bytes, or an
+offscreen completion interval for a missed presentation.
+
 **Exit:** Record revisions, compiler flags, raw samples, median, tail latency, and observed
 regressions. Investigate regressions against Serena's own baseline before sign-off. Winning every
 comparison isn't a release requirement. Keep comparison runs private unless publication is
@@ -312,12 +349,50 @@ not an open-ended widget parity target.
 
 ## Release review
 
-For each phase, attach the implementing revision, test or reproduction, platform and backend,
-measured result, and independent review to its checklist row. A skipped required check stays open.
-If a revision changes an earlier result, rerun the affected checks before signing off.
+The reference runtime revision is `7054f39aa1916738d969412ccd64fc94624e9dce`. Changes to
+verification scripts, tests and these records don't change its executable sources. A skipped
+required check stays open. Repeat affected checks if the implementation changes.
+
+### Integration evidence
+
+On arm64 macOS 27.2.1, Apple M5 Pro, Swift 6.4.3, the [integration commands](../PLAN.md#integration-checks)
+included strict Swift formatting, a default build, a hardware-required pass with Metal and
+bundled WebGPU, a separate Examples build and tests (51), Macros (28), and strict static DocC.
+The hardware configuration discovered 2,059 tests in 388 suites. Swift Testing reported success;
+its skips were five inverse-trait checks and two opt-in process checks. The Unicode corpus,
+Cocoa accessibility and display-link probes all ran. The [launch](21-portability-and-concurrency-audit.md#application-startup)
+and [starter](22-desktop-verification.md#supporting-checks-and-evidence) checks ran separately.
+The [hosted docs job](https://github.com/vercel-labs/serena) built and
+verified the archive; deployment was skipped.
+
+Both [macOS](https://github.com/vercel-labs/serena)
+and [Linux](https://github.com/vercel-labs/serena)
+passed the required GPU suite, allocation gate and package verification at `7054f39`. Linux
+used the Lavapipe Vulkan software driver. The static Linux benchmark reported zero net bytes;
+block and cumulative counters were unavailable. The Mac reported zeros for all four counters.
+The macOS job also verified the signed Studio bundle. Linux built a static Swift benchmark,
+verified the tarball and launched its extracted `AppRun --help`.
+
+`61221dc` isolates the endurance product and keeps all 48 reference pixel samples in a loop
+that Swift 6.4.3 can optimize. The ten release `PixelBlameTests` passed. `9c11960` isolates
+watcher descriptor accounting from parallel inspector listeners. A process-wide count in the
+shared test runner grew from 60 to 69 even though the watcher reported no owned descriptors.
+The child probe requires a positive armed count and an exact return to baseline on each stop.
+At `ca41468`, default `swift test` including the isolated probe and the retained-glyph regression
+passed on macOS (2,060 discovered tests in 389 suites). The structure check counted 1,252 Swift
+files and the same 153 exception paths. Both [provider jobs](https://github.com/vercel-labs/serena)
+passed. They exercised real AT-SPI and UI Automation clients without screen readers.
+
+The [full CI run](https://github.com/vercel-labs/serena) passed all five
+jobs at `7054f39`, including the isolated Linux audits and generated starters. [Windows CI](https://github.com/vercel-labs/serena)
+passed both jobs with Swift 6.4.3, including Studio packaging, a second render from the staged
+program, and release timings. Windows coverage is selected test compilation and execution of
+real binaries, not a full `swift test` or a heap-allocation audit.
+
+### Approval
 
 - [ ] All twelve phases have evidence and no unresolved review blockers.
-- [ ] The candidate passes the [integration checks](../PLAN.md#integration-checks), including
+- [x] `7054f39` passes the [integration checks](../PLAN.md#integration-checks), including
       strict formatting, framework and external consumer tests, macros, DocC, GPU checks, and
       allocation budgets. Record Linux and macOS CI and the manual Windows run for that revision.
 - [ ] The native accessibility, IME, display, and soak records identify real hardware or sessions.

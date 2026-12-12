@@ -93,6 +93,39 @@ run_tests SerenaDesktopTests --filter \
   'DesktopWindowLoopTests|DesktopWindowLoopRegressionTests|DesktopLoopHooksTests'
 ```
 
+## Out-of-process provider checks
+
+Run the [manual workflow](../.github/workflows/accessibility.yml) on the revision under test.
+It launches the real Mail executable from the separate Examples package. It doesn't use the
+inspector, synthesize keyboard input or require a logged-in user's desktop.
+
+```sh
+gh workflow run accessibility.yml --ref main -f platform=both
+```
+
+On Linux x86-64, Swift 6.4.3, AT-SPI 2.60.4, Python bindings 2.58.1,
+[both trials](https://github.com/vercel-labs/serena)
+passed at `ca41468`. The [launcher](../scripts/desktop-lab/linux/atspi.sh) checks the bundled
+Unix adapter symbol and creates a fresh Xvfb display, session bus and in-memory settings store
+for each trial. The [client](../scripts/desktop-lab/linux/atspi.py) enabled AT-SPI before launch
+or after observing inbox pixels while the private bus still reported `IsEnabled=false`.
+
+In each trial one application exposed **Serena Mail**. An AT-SPI click on **Compose message**
+created a second X11 window and a second accessibility frame containing **Subject** and
+**Message body**. Two **Toggle sidebar** actions removed and restored **Hide labels** in the
+inbox without replacing either window. A targeted X11 `WM_DELETE_WINDOW` closed the composer.
+It disappeared from both trees, and another AT-SPI click reopened it. This verifies late bus
+activation, routing and window retirement on X11. It doesn't test an inactive label edit,
+Wayland, reader focus tracking or Orca speech.
+
+On Windows Server 2025 x86-64, Swift 6.4.3, the [UI Automation job](https://github.com/vercel-labs/serena)
+passed at `ca41468`. The [PowerShell probe](../scripts/desktop-lab/windows/verify-mail.ps1)
+used the child process's threads to locate its two visible windows. UI Automation invoked
+**Compose message**, set **Subject** to `Draft 1`, and toggled the sidebar in the inbox without
+changing the draft. A targeted `WM_CLOSE` destroyed the composer. After reopening, **Subject**
+was empty. Setting `Draft 2`, toggling the sidebar back, and closing again all passed. This
+verifies native button dispatch and editable values, not NVDA announcements or keyboard focus.
+
 ## Screen reader checks still required
 
 | OS | Reader | Reader version | Observed behavior |
@@ -101,8 +134,9 @@ run_tests SerenaDesktopTests --filter \
 | Windows, version not measured | NVDA | Not measured | Not run |
 | Linux, distribution not measured | Orca | Not measured | Not run |
 
-For each reader, record the OS build, reader version, and app revision. Open two windows, change a
-label before activation, and confirm the reader reports the latest label. Move focus, invoke a
-button, and confirm only the owning window changes. Close that window, reopen it, and verify focus
-and a second press. Record the native delivery and handled action counts alongside the observed
-announcements. Linux and Windows also need target-native build and runtime verification.
+Follow the [two-window Mail protocol](22-desktop-verification.md#50-verify-a-reader-action-in-two-windows).
+Record the OS build, reader version and app revision. Check the changed **Labels** disclosure
+before and after activation, focus in each window, and button actions before and after reopening.
+Record native delivery and handled action counts separately when using a package test harness.
+The external Mail app can't read package-only stats. Mark its counts unavailable, not zero, and
+record exact announcements and observed actions. A harness count isn't a substitute for speech.

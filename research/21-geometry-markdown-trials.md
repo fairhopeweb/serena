@@ -38,7 +38,7 @@ candidate pairs, 32,768 crossings, 1,048,576 active-edge visits and 32,768 trian
 
 ## Markdown: keep the subset for Studio
 
-The 502 lines in `SerenaMarkdown/MarkdownParser*.swift` produce flat blocks and inline runs.
+The [Swift parser](../Sources/SerenaMarkdown/MarkdownParser.swift) produces flat blocks and inline runs.
 The probe's unclosed Swift fence emitted `let x = 1` as code; `[click](javascript:void(0))`
 emitted plain `click`. A nested bullet became a sibling, and a two-column pipe table became
 one paragraph. A richer parser alone cannot display either structure in this model.

@@ -1,7 +1,8 @@
 # Doc 22: Static HarfBuzz validation
 
 **The four-runner private proof passed.** [Run 49028628900](https://github.com/vercel-labs/serena)
-at `b8b6c42` verified HarfBuzz 15.2.0 on Apple silicon, AArch64 and x86-64 GNU/Linux, and x86-64
+at `b8b6c42` and [run 49031746487](https://github.com/vercel-labs/serena)
+at `7054f39` verified HarfBuzz 15.2.0 on Apple silicon, AArch64 and x86-64 GNU/Linux, and x86-64
 Windows. All four standalone programs matched seven runs by glyph ID, UTF-8 cluster, advance and
 offset. All four Swift adapters passed seven tests with default traits disabled. Intel macOS
 was not executed: this Mac can't run x86-64 code, and the Xcode 27 runner is arm64. Do not
@@ -70,8 +71,8 @@ unstaged build, an explicit request can probe the host, which doesn't qualify as
 
 ```bash
 SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$cache" \
-  swift test --disable-default-traits --filter HarfBuzzStaticTests
-env -u SERENA_BUNDLED_HARFBUZZ swift test --disable-default-traits --filter HarfBuzzStaticTests
+  swift test --disable-default-traits --filter HarfBuzzStatic
+env -u SERENA_BUNDLED_HARFBUZZ swift test --disable-default-traits --filter HarfBuzzStatic
 ```
 
 [HarfBuzzStaticTests](../Tests/SerenaTextTests/Shaping/HarfBuzzStaticTests.swift) checks selection and,

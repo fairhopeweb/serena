@@ -73,6 +73,10 @@ shared mounts, scene switching, and deterministic capture in the external exampl
   kernel event category and sorted path list are unnecessary. A runtime fallback to
   polling establishes a baseline before invalidating. A partial snapshot can't prove
   there were no changes. `FileWatchingRegressionTests` checks the transition and overflow.
+  `NativeWatcherAndDevTests` measures real descriptor counts in a child process on macOS and
+  Linux. Other suites open listeners concurrently, so the parent process count is not a leak
+  oracle. Each of 20 bursts must open descriptors and return exactly to baseline on stop.
+  Ten isolated repetitions and all 211 CLI tests passed on arm64 macOS.
 
 ### Tooling and distribution
 
@@ -99,7 +103,9 @@ shared mounts, scene switching, and deterministic capture in the external exampl
   formats must find the staged libraries without AppRun's environment. On Windows,
   authorize the executable's direct edge only with the overlay-to-runtime COFF edge and
   matching installed files. `LinuxRuntimePackagingTests` and `WindowsSwiftRuntimeTests`
-  cover paired and unpaired imports. Verify native packaging through the CI workflows.
+  cover paired and unpaired imports. The [packaging jobs](22-pre-release-engineering-roadmap.md#integration-evidence)
+  verified a static Swift Linux tarball and a signed macOS app. The [Windows consumer](22-desktop-verification.md#supporting-checks-and-evidence)
+  rendered from the portable package without the Swift installation on `PATH`.
 
 ### Reuse decisions beyond concurrency
 

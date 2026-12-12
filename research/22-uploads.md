@@ -7,6 +7,20 @@ The [hardware tests](../Tests/SerenaGPUTests/HardwareInstanceUploadTests.swift)
 require identical pixels to a forced full draw and allow at most one channel value of drift
 from `SerenaRef`. These measurements cover instance uploads, not layout or frame latency.
 
+## One edit through both stages
+
+The [joint test](../Tests/SerenaRuntimeTests/Scene/RetainedGlyphUploadTests.swift) at `ca41468`
+changes row 64 of 128 from `CHANNEL H` to `CHANNEL N`. Both glyphs are already in the atlas.
+On the Apple M5 Pro, the native Metal and bundled WebGPU cases both passed with hardware
+required. The same edit produced a delta commit, one regional solve, no root solve and one
+leaf measurement instead of 128. Exactly one instance changed, and only its atlas coordinates
+changed. The backend wrote 128 bytes instead of a full buffer of at least 131,072 bytes.
+
+The control session invalidates all layout results and the GPU damage baseline. The two runs
+matched on snapshot geometry and labels, picks on the changed and adjacent rows, all GPU
+instances and every framebuffer pixel. The edit changed the image. Replacing text with a
+different glyph count can still save layout work but requires a full instance upload.
+
 ## Layout work before submission
 
 The [retained list regression](../Tests/SerenaRuntimeTests/Scene/IncrementalCommitLayoutTests.swift)
@@ -47,15 +61,42 @@ storage need not satisfy the 16-byte alignment of `GPUInstance`.
 Run from the package root on a Metal-capable Mac. Both backend tests require hardware and
 explicitly select their renderer. The tests cover reordering, scrolling, resizing, backend
 recreation, layer composites, ring reuse, and storage reuse for unchanged and sparse edits.
+The reset case uses a fresh backend with no initialized mirror. It doesn't simulate device
+loss during an outstanding submission or prove automatic driver recovery.
 
 ```zsh
 swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
 SERENA_REQUIRE_GPU=1 swift test --traits SerenaMetal,BundledWGPU -j 2 \
-  --filter 'InstanceUpload|GPUFramePassTests|MetalParityRegressionTests'
+  --filter 'InstanceUpload|RetainedGlyphUploadTests|GPUFramePassTests|MetalParityRegressionTests'
 ```
 
-The isolated run selected the three renderer test targets and passed 19 tests. A separate
-optimized `AllocationGate` probe used 4 warmups and 4,096 iterations with 4,096 records per
-iteration. It measured zero cumulative allocations and zero net heap growth for the upload
+The isolated renderer run passed 19 tests. The joint runtime suite passed both additional
+hardware tests with `SERENA_REQUIRE_GPU=1`. A separate optimized `AllocationGate` probe used
+4 warmups and 4,096 iterations with 4,096 records per iteration. It measured zero cumulative
+allocations and zero net heap growth for the upload
 helper with unchanged input, one edit per iteration, and forced full writes to a CPU buffer.
 This probe excludes driver allocations and does not replace the steady-frame allocation gate.
+
+## Release checks at `7054f39`
+
+Swift 6.4.3, arm64 macOS 27.2.1, Apple M5 Pro, no active compilers. The benchmark at `0d295ad`
+and the candidate each ran once with `--samples 7 --check-alloc`. These are seven-sample
+sanity checks, not significance tests. The variable-list result under concurrent compilation
+was 1.085 ms at baseline, outside its 1 ms budget. Keep timed runs separate from builds.
+
+| Workload | Baseline p50 (ms) | Candidate p50 / p95 (ms) | p50 limit (ms) |
+| --- | ---: | ---: | ---: |
+| 1,000 spring quads | 0.175 | 0.175 / 0.177 | 4.0 |
+| One million fixed rows, jump and commit (480 × 480) | 0.322 | 0.280 / 0.382 | 1.5 |
+| One million variable rows, jump, commit and reference render (16 × 600) | 0.772 | 0.797 / 0.871 | 1.0 |
+| Cold first frame | 7.744 | 9.514 / 12.247 | 150 |
+| 1,000-node layout | 0.261 | 0.244 / 0.356 | No threshold |
+
+Check the latency rows against the limits directly. `--check-alloc` checks allocation counts,
+not timing thresholds. Both 250-node, 120-tick runs reported zero net blocks, net bytes, cumulative
+allocations and cumulative allocated bytes. `--gpu-profile --samples 30` reported
+`metal-native`, hardware and timestamps available. Cold GPU initialization plus the first
+frame took 49.714 ms. The multilayer UI, animated quads and list-scroll workloads measured
+2.841 / 3.174, 2.868 / 3.172 and 1.542 / 2.911 ms p50 / p95 respectively. These are GPU
+benchmark frames, not compositor timings. The cold first-frame row above is a distinct
+workload. Its increase warrants repeated paired measurements, not a claim of faster startup.
