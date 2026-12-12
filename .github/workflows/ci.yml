@@ -17,6 +17,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  structure:
+    name: Source structure and API inventory checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Verify the isolated development tools
+        run: |
+          swift format lint --strict --recursive Tools scripts research/22-bidi.swift
+          swift test --package-path Tools/Structure
+          swift test --package-path Tools/API
+          bash scripts/check-api-fixture.sh
+      - name: Enforce structural ceilings against the base revision
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          prior=$(mktemp)
+          trap 'rm -f "$prior"' EXIT
+          repo=(git -c safe.directory="$GITHUB_WORKSPACE")
+          args=("$PWD" --strict)
+          if [[ ! "$BASE" =~ ^0+$ ]]; then
+            "${repo[@]}" cat-file -e "$BASE^{commit}"
+            if "${repo[@]}" cat-file -e "$BASE:scripts/structure-baseline.json" 2>/dev/null; then
+              "${repo[@]}" show "$BASE:scripts/structure-baseline.json" > "$prior"
+              args+=(--against "$prior")
+            fi
+          fi
+          swift run --skip-build --package-path Tools/Structure check-structure "${args[@]}"
+
+  starters:
+    name: Generated starter consumers (Linux Swift 6.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: swift:6.4
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash scripts/check-starters.sh
+
   linux:
     name: Linux (Swift 6.4 + Bundled SE-0482 Deps + Lavapipe Vulkan)
     runs-on: ubuntu-latest
@@ -110,8 +155,8 @@ jobs:
           rm -rf /tmp/serena-umbrella
 
           swift build -debug-info-format none --scratch-path /tmp/serena-ui-purity --target SerenaUI
-          for forbidden_mod in SerenaGPU SerenaRef Subprocess NIOCore; do
-            if find /tmp/serena-ui-purity -name "${forbidden_mod}*.swiftmodule" | grep -q .; then
+          for forbidden_mod in SerenaHost SerenaGPU SerenaMetal SerenaMacWindow SerenaRef CSDL3 CSerenaSDL3Bridge Subprocess NIOCore; do
+            if find /tmp/serena-ui-purity \( -name "${forbidden_mod}.swiftmodule" -o -name "${forbidden_mod}-*.pcm" -o -name "${forbidden_mod}.build" \) | grep -q .; then
               echo "ERROR: Target SerenaUI unexpectedly compiled ${forbidden_mod}"
               exit 1
             fi

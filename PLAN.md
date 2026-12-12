@@ -22,8 +22,8 @@ without adding them to every build:
 
 - Keep `import Serena` limited to `SerenaCore`, `SerenaUI`, and `SerenaDesktop`. Check the
   [umbrella imports](Sources/Serena/Serena.swift) and build a consumer outside the root package.
-- Test `SerenaUI` independently of GPU implementations. Keep `SerenaTesting` independent of the
-  inspector server, and keep CLI orchestration in `SerenaCLIKit`. Build `serena-cli` without
+- Build `SerenaUI` without the concrete host, SDL, or GPU implementations. Keep `SerenaTesting`
+  independent of the inspector server and CLI orchestration in `SerenaCLIKit`. Build `serena-cli` without
   `SerenaTesting` or GPU backends. See the [portability and concurrency audit](research/21-portability-and-concurrency-audit.md).
 - Audit platform-specific imports and strict memory safety at each native boundary. Exercise
   renderer fallback separately from hardware-dependent tests.
@@ -32,7 +32,7 @@ without adding them to every build:
 - Build the [examples](Examples/Package.swift) as consumers. Keep the benchmark in the root package
   and test the [macro package](Macros/Package.swift) separately.
 - Maintain public guides in DocC. Check example commands, product names, package formats, and links
-  in `Phase45DocsVerificationTests` when changing any of them.
+  in `DocsVerificationTests` when changing any of them.
 
 ## Integration checks
 
@@ -48,9 +48,19 @@ swift build --target SerenaTesting
 swift build --package-path Examples
 swift test --package-path Examples
 swift test --package-path Macros
-swift test --filter Phase45DocsVerificationTests
-scripts/build-docs.sh --strict
+swift test --filter DocsVerificationTests
+bash scripts/build-docs.sh --strict
+swift format lint --strict --recursive Tools scripts research/22-bidi.swift
+swift test --package-path Tools/Structure
+swift run --package-path Tools/Structure check-structure "$PWD" --strict
+swift test --package-path Tools/API
+bash scripts/check-api-fixture.sh
 ```
+
+For source changes, compare [exported API inventories](research/22-public-api.md) on one
+host. The structure check requires an exact inventory of exceptions. After reducing a ceiling,
+write `check-structure "$PWD" --inventory` to a temporary file, review it, and update
+`scripts/structure-baseline.json`. CI rejects increases against the base revision.
 
 On macOS or Linux, run `bash scripts/check-starters.sh` before shipping changes to `serena init`.
 It creates temporary SwiftPM projects against this checkout, runs their generated tests, and

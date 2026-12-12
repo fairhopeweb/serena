@@ -1,0 +1,545 @@
+{
+  "Examples/SerenaBench" : {
+    "family SerenaBenchmarks" : 3
+  },
+  "Examples/SerenaLauncher/LauncherChromeAndActions.swift" : {
+    "type LauncherFooterBar / var body / get" : 82
+  },
+  "Examples/SerenaSettings/SettingsPanes.swift" : {
+    "type AppearanceSettingsPane / var body / get" : 116
+  },
+  "Examples/SerenaShowcase" : {
+    "family PrimitivesScene" : 2
+  },
+  "Examples/SerenaShowcase/PrimitivesScene.swift" : {
+    "type PrimitivesShowcaseView / func leftControlsAndInputsCard ( theme : Theme ) -> some View" : 80
+  },
+  "Examples/SerenaStudio" : {
+    "family StudioServices" : 2
+  },
+  "Macros/Sources/SerenaMacrosPlugin" : {
+    "family EntryMacro" : 3
+  },
+  "Package.swift" : {
+    "lines" : 797
+  },
+  "Sources/SerenaA11y" : {
+    "family AccessKitBridge" : 2,
+    "family AccessKitLiveDriver" : 3,
+    "family FocusNavigation" : 2
+  },
+  "Sources/SerenaA11y/AccessKitLiveDriver+Delivery.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaA11y/AccessKitNativeOpCoordinator.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaA11y/SemanticTree.swift" : {
+    "width #1" : 102
+  },
+  "Sources/SerenaAppTooling" : {
+    "family AppRunner" : 4,
+    "family VideoRecorder" : 2
+  },
+  "Sources/SerenaCLIKit/Artifacts" : {
+    "family PackageArtifacts" : 5,
+    "family PackageIconSynthesizer" : 3
+  },
+  "Sources/SerenaCLIKit/Commands" : {
+    "family Doctor" : 4
+  },
+  "Sources/SerenaCLIKit/Development" : {
+    "family DevRunner" : 5
+  },
+  "Sources/SerenaCLIKit/Distribution" : {
+    "family LinuxPackager" : 3,
+    "family MacOSPackager" : 2,
+    "family WindowsPackager" : 2
+  },
+  "Sources/SerenaCLIKit/MCP" : {
+    "family MCPBridge" : 8
+  },
+  "Sources/SerenaCLIKit/Packaging" : {
+    "family AppPackager" : 3,
+    "family PackageOptions" : 3
+  },
+  "Sources/SerenaCLIKit/Scaffolding" : {
+    "family ProjectScaffolder" : 5
+  },
+  "Sources/SerenaCLIKit/Scaffolding/ProjectScaffolder+Templates.swift" : {
+    "extension ProjectScaffolder" : 364
+  },
+  "Sources/SerenaCode" : {
+    "family CodeAndDiffViews" : 2,
+    "family CodeLanguageGrammar" : 2,
+    "family CodeTokenizer" : 6
+  },
+  "Sources/SerenaCore/Cold.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaCore/Color.swift" : {
+    "width #1" : 103
+  },
+  "Sources/SerenaCore/DynamicLibrary.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaCore/NativeWorker.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaCore/OSConditionLock.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaDesktop" : {
+    "family DesktopWindowLoop" : 6
+  },
+  "Sources/SerenaEdit" : {
+    "family TextEdit" : 3
+  },
+  "Sources/SerenaEdit/TextEdit+Internal.swift" : {
+    "extension TextEdit" : 391
+  },
+  "Sources/SerenaFileWatching" : {
+    "family NativeFileWatcher" : 6
+  },
+  "Sources/SerenaFileWatching/NativeFileWatcher.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaGPU" : {
+    "family ShadersWGSL" : 6,
+    "family WebGPUBackend" : 2,
+    "family WebGPUDriverContext" : 2,
+    "family WebGPUDriverPipelines" : 3,
+    "family WebGPUDriverProcs" : 2,
+    "family WebGPURenderer" : 6,
+    "family WebGPURendererAtlases" : 2
+  },
+  "Sources/SerenaGPU/ShadersWGSL+Outline.swift" : {
+    "width #1" : 103
+  },
+  "Sources/SerenaGPU/WebGPUDriverProcs.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaHost/Handoff" : {
+    "family SingleInstanceHandoff" : 4
+  },
+  "Sources/SerenaHost/Handoff/SingleInstanceHandoff+POSIXServer.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaHost/SDL3" : {
+    "family SDL3WindowHost" : 4
+  },
+  "Sources/SerenaHost/SDL3/SDL3DriverProcs.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaHost/SDL3Events" : {
+    "family SDL3EventCodec" : 2,
+    "family SDL3EventTranslator" : 5
+  },
+  "Sources/SerenaHostSPI/Desktop" : {
+    "family ShellServicesSPI" : 2
+  },
+  "Sources/SerenaI18n" : {
+    "family Formatters" : 2
+  },
+  "Sources/SerenaImage" : {
+    "family ColorGamut" : 2,
+    "family ImageCache" : 2,
+    "family JPEGDecoder" : 4,
+    "family SVGRasterizer" : 8,
+    "family WebPDecoder" : 9
+  },
+  "Sources/SerenaInspector" : {
+    "family AppHostInspectorAdapter" : 5
+  },
+  "Sources/SerenaLayout" : {
+    "family LayoutStore" : 2
+  },
+  "Sources/SerenaMacShell/MacGlobalShortcuts.swift" : {
+    "type MacGlobalShortcutDriver" : 419
+  },
+  "Sources/SerenaMacWebView" : {
+    "family MacWebViewSurface" : 2
+  },
+  "Sources/SerenaMacWindow/MacOverlayPanel.swift" : {
+    "type MacOverlayPanel" : 440
+  },
+  "Sources/SerenaMarkdown" : {
+    "family MarkdownParser" : 2
+  },
+  "Sources/SerenaMermaid" : {
+    "family MermaidLayout" : 6,
+    "family MermaidParser" : 4
+  },
+  "Sources/SerenaMetal" : {
+    "family MetalRenderer" : 6,
+    "family MetalResources" : 2,
+    "family MetalShaders" : 6
+  },
+  "Sources/SerenaMetal/MetalBinaryArchiveCache.swift" : {
+    "@unchecked" : 2
+  },
+  "Sources/SerenaMetal/MetalLayerBridge.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaMetal/MetalResources.swift" : {
+    "@unchecked" : 2
+  },
+  "Sources/SerenaMotion" : {
+    "family AnimationStore" : 4,
+    "family Keyframes" : 2,
+    "family MotionScene" : 4
+  },
+  "Sources/SerenaPerf" : {
+    "family BenchmarkRunner" : 2
+  },
+  "Sources/SerenaRef" : {
+    "family TilePlanner" : 2,
+    "family TiledRasterizer" : 2
+  },
+  "Sources/SerenaRef/UberSDFTextures.swift" : {
+    "extension UberSDF" : 407
+  },
+  "Sources/SerenaRender" : {
+    "family DeflateCodec" : 2,
+    "family GPUInstance" : 2,
+    "family LayerPlanner" : 2
+  },
+  "Sources/SerenaRuntime/Content" : {
+    "family AppTextEmitter" : 3
+  },
+  "Sources/SerenaRuntime/Content/AppTextEmitter+Transition.swift" : {
+    "extension AppTextEmitter" : 375
+  },
+  "Sources/SerenaRuntime/Execution" : {
+    "family DedicatedThreadExecutor" : 2
+  },
+  "Sources/SerenaRuntime/Execution/DedicatedThreadExecutor.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaRuntime/Reconciliation" : {
+    "family SerenaEngine" : 4,
+    "family SubtreeReconcileCache" : 2
+  },
+  "Sources/SerenaRuntime/Reconciliation/SerenaEngine+Collect.swift" : {
+    "extension AppSession / func collectSubtree ( node root : NodeDescriptor , parentID : NodeID ? , context : SubtreeCollectContext , scale : Float , reusedSubtreeRoots : Set < NodeID > , hadDuplicateNodeIDs : Bool , skipReusedPayloads : Bool , expandSkippedSubtree : ( ( NodeID , UInt64 ) -> NodeDescriptor ? ) ? = nil , emittedNodeIDs : inout Set < NodeID > , into builder : inout CommitBuilderState ) -> CollectOutcome" : 81
+  },
+  "Sources/SerenaRuntime/Reconciliation/SerenaEngine+Reconcile.swift" : {
+    "extension AppSession" : 400
+  },
+  "Sources/SerenaRuntime/Rendering" : {
+    "family RenderPipeline" : 2,
+    "family SceneEncoder" : 3
+  },
+  "Sources/SerenaRuntime/Rendering/SceneEncoder+Visuals.swift" : {
+    "extension SceneEncoder" : 512
+  },
+  "Sources/SerenaRuntime/Scene" : {
+    "family RetainedNode" : 8,
+    "family RetainedSceneTree" : 2
+  },
+  "Sources/SerenaRuntime/Scrolling" : {
+    "family ScrollCoordinator" : 2,
+    "family ScrollInteractionMachine" : 3
+  },
+  "Sources/SerenaRuntime/TextEditing" : {
+    "family AppSession" : 2
+  },
+  "Sources/SerenaText/Bidirectionality" : {
+    "family BidiParagraph" : 2
+  },
+  "Sources/SerenaText/FontFormats" : {
+    "family SFNTCFFCharString" : 2
+  },
+  "Sources/SerenaText/FontFormats/SFNTFontFace.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaText/Fonts" : {
+    "family SystemFontCatalog" : 3
+  },
+  "Sources/SerenaText/Layout" : {
+    "family TextLayout" : 4,
+    "family TextLayoutEngine" : 3
+  },
+  "Sources/SerenaText/Rasterization" : {
+    "family SFNTColorRasterizer" : 2
+  },
+  "Sources/SerenaText/Shaping" : {
+    "family HarfBuzzBridge" : 3,
+    "family OpenTypeLayoutTables" : 6,
+    "family OpenTypeShaper" : 4,
+    "family TextShaper" : 2
+  },
+  "Sources/SerenaText/Shaping/HarfBuzzBridge+Static.swift" : {
+    "nonisolated(unsafe)" : 1
+  },
+  "Sources/SerenaText/Shaping/HarfBuzzBridge.swift" : {
+    "nonisolated(unsafe)" : 1
+  },
+  "Sources/SerenaText/System" : {
+    "family TextSystem" : 5
+  },
+  "Sources/SerenaUI/Collections" : {
+    "family DeclarativeTable" : 2,
+    "family ListAndLazyStacks" : 8,
+    "family ScrollView" : 3
+  },
+  "Sources/SerenaUI/Collections/ScrollView+AppHost.swift" : {
+    "extension ScrollHostBucket" : 366
+  },
+  "Sources/SerenaUI/Controls" : {
+    "family ControlStyles" : 2,
+    "family Controls" : 12,
+    "family DateTimePickers" : 2,
+    "family Menu" : 2
+  },
+  "Sources/SerenaUI/Graphics" : {
+    "family PathTessellator" : 2
+  },
+  "Sources/SerenaUI/Hosting" : {
+    "family AppHost" : 12,
+    "family CommitTableIndex" : 2
+  },
+  "Sources/SerenaUI/Images" : {
+    "family AsyncImage" : 2,
+    "family Image" : 3,
+    "family Symbols" : 3
+  },
+  "Sources/SerenaUI/Interaction" : {
+    "family Gestures" : 7,
+    "family PointerArena" : 4
+  },
+  "Sources/SerenaUI/Interaction/PointerArena+Dispatch.swift" : {
+    "extension PointerArena" : 538
+  },
+  "Sources/SerenaUI/Layout" : {
+    "family CustomLayout" : 3,
+    "family DeclarativeGrid" : 2,
+    "family LayoutContainers" : 2
+  },
+  "Sources/SerenaUI/Motion" : {
+    "family TimelineView" : 2
+  },
+  "Sources/SerenaUI/NativeSurfaces" : {
+    "family NativeSurfaceView" : 2
+  },
+  "Sources/SerenaUI/NativeSurfaces/NativeSurfaceHostState+Placement.swift" : {
+    "extension NativeSurfaceHostState" : 459
+  },
+  "Sources/SerenaUI/Navigation" : {
+    "family NavigationSplitView" : 2,
+    "family NavigationStack" : 2,
+    "family TabView" : 2
+  },
+  "Sources/SerenaUI/Presentation" : {
+    "family Presentations" : 10
+  },
+  "Sources/SerenaUI/State" : {
+    "family EnvironmentValues" : 6,
+    "family ObservationCache" : 3
+  },
+  "Sources/SerenaUI/State/EnvironmentValues.swift" : {
+    "@unchecked" : 1
+  },
+  "Sources/SerenaUI/Storage" : {
+    "family AppStorageProvider" : 2
+  },
+  "Sources/SerenaUI/Styling" : {
+    "family StylePatch" : 6,
+    "family StyledView" : 3
+  },
+  "Sources/SerenaUI/TextInput" : {
+    "family TextSelectionCoordinator" : 6
+  },
+  "Sources/SerenaUI/Views" : {
+    "family Primitives" : 3
+  },
+  "Sources/SerenaWebView" : {
+    "family WebView" : 2
+  },
+  "Tests/SerenaCLIKitTests/Commands/CLIStateMachinesAndDeflateTests.swift" : {
+    "width #1" : 106,
+    "width #2" : 102
+  },
+  "Tests/SerenaGPUTests/EffectsParityTests.swift" : {
+    "type EffectsParityTests" : 354
+  },
+  "Tests/SerenaGPUTests/SerenaGPUBundledTests.swift" : {
+    "type SerenaGPUBundledTests" : 354
+  },
+  "Tests/SerenaHostTests/Handoff/OpenURLAndHandoffTests.swift" : {
+    "type OpenURLAndHandoffTests" : 515,
+    "type OpenURLAndHandoffTests / func singleInstanceHandoffEndToEnd ( ) async throws" : 86,
+    "type OpenURLAndHandoffTests / func singleInstanceServerMachineTransitions ( )" : 87
+  },
+  "Tests/SerenaI18nTests/SerenaI18nTests.swift" : {
+    "type SerenaI18nFormattersAndEnvTests / func relativeTimeAllTwelveLanguagesZeroEnglishLeakage ( )" : 80
+  },
+  "Tests/SerenaImageTests/SerenaImageRegressionTests.swift" : {
+    "width #1" : 101
+  },
+  "Tests/SerenaInspectorTests/InspectorPerfMetricsTests.swift" : {
+    "type InspectorPerfMetricsTests" : 350
+  },
+  "Tests/SerenaInspectorTests/SerenaInspectorEdgeCaseTests.swift" : {
+    "type SerenaInspectorEdgeCaseTests" : 384
+  },
+  "Tests/SerenaInspectorTests/SerenaInspectorTests.swift" : {
+    "lines" : 553
+  },
+  "Tests/SerenaLayoutTests/LayoutMeasureCacheRingTests.swift" : {
+    "type LayoutMeasureCacheRingTests / func nestedFlexCleanSiblingsHitMeasureCache ( )" : 88
+  },
+  "Tests/SerenaLayoutTests/SerenaLayoutEdgeCaseTests.swift" : {
+    "width #1" : 106,
+    "width #2" : 101
+  },
+  "Tests/SerenaLayoutTests/SerenaLayoutRegressionTests.swift" : {
+    "type SerenaLayoutRegressionTests" : 369,
+    "width #1" : 115,
+    "width #2" : 113,
+    "width #3" : 112,
+    "width #4" : 111,
+    "width #5" : 109,
+    "width #6" : 109,
+    "width #7" : 107,
+    "width #8" : 107,
+    "width #9" : 106
+  },
+  "Tests/SerenaLayoutTests/SerenaLayoutTests.swift" : {
+    "type SerenaLayoutTests" : 444,
+    "width #1" : 108,
+    "width #2" : 104,
+    "width #3" : 103
+  },
+  "Tests/SerenaMotionTests/MotionRegressionTests.swift" : {
+    "width #1" : 103,
+    "width #2" : 102,
+    "width #3" : 101
+  },
+  "Tests/SerenaMotionTests/MotionSceneTrackSlotsTests.swift" : {
+    "type MotionSceneTrackSlotsTests / func commitDeltaParityWithFullCommit ( )" : 84
+  },
+  "Tests/SerenaRefTests" : {
+    "family PixelBlame" : 2
+  },
+  "Tests/SerenaRefTests/SerenaRefEdgeCaseTests.swift" : {
+    "type SerenaRefEdgeCaseTests" : 392,
+    "type SerenaRefEdgeCaseTests / func largePNGAndMalformedHeaders ( ) throws" : 88
+  },
+  "Tests/SerenaRefTests/SerenaRefTests.swift" : {
+    "type SerenaRefTests" : 460,
+    "type SerenaRefTests / func gradientsSegmentsTrianglesAndDashedBorders ( )" : 112,
+    "type SerenaRefTests / func isolatedLayerAndBackdropBlur ( )" : 90,
+    "width #1" : 104,
+    "width #2" : 102
+  },
+  "Tests/SerenaRuntimeTests/Content/SerenaRuntimeMediaEdgeTests.swift" : {
+    "type SerenaRuntimeMediaEdgeTests / func multiLineWrappedTextSpansAndDisplayNoneSuppression ( ) async throws" : 85
+  },
+  "Tests/SerenaRuntimeTests/Execution/DedicatedThreadExecutorHardeningTests.swift" : {
+    "@unchecked" : 2
+  },
+  "Tests/SerenaRuntimeTests/Execution/DedicatedThreadExecutorTests.swift" : {
+    "width #1" : 101
+  },
+  "Tests/SerenaRuntimeTests/Rendering/NodeVisualBehaviorTests.swift" : {
+    "type NodeVisualBehaviorTests" : 442
+  },
+  "Tests/SerenaRuntimeTests/Scene/SubtreeCacheAndTextCacheTests.swift" : {
+    "type SubtreeCacheAndTextCacheTests" : 438,
+    "type SubtreeCacheAndTextCacheTests / func cachedSubtreeIncrementalCommitSoundness ( ) async throws" : 95,
+    "type SubtreeCacheAndTextCacheTests / func rejectedIncrementalCommitResyncsAtlasesAndLifecycleDiff ( ) async throws" : 80
+  },
+  "Tests/SerenaRuntimeTests/Scrolling" : {
+    "family ScrollGestureTrackerTests" : 3,
+    "family ScrollStateMachineTests" : 2
+  },
+  "Tests/SerenaSpikeTests/Desktop/MacWebViewSpikeTests.swift" : {
+    "type MacWebViewSpikeTests / func macLiveWKWebViewLifecycleAndSnapshotProof ( ) async throws" : 82
+  },
+  "Tests/SerenaSpikeTests/Text" : {
+    "family SystemFontFormatSpikeTests" : 2
+  },
+  "Tests/SerenaSpikeTests/Views" : {
+    "family DeclarativeAppFlowTests" : 2
+  },
+  "Tests/SerenaTestingTests" : {
+    "family LauncherAndVoiceHUDTests" : 2
+  },
+  "Tests/SerenaTestingTests/LauncherAndVoiceHUDTests+Fixtures.swift" : {
+    "type VoiceHUDReplicaView / var body / get" : 87
+  },
+  "Tests/SerenaTestingTests/MailAndSettingsTests.swift" : {
+    "type MailReplicaTestView / var body / get" : 85
+  },
+  "Tests/SerenaTextTests/FontFormats" : {
+    "family FontFormatSafetyTests" : 2,
+    "family SFNTFormatTestFixtures" : 2
+  },
+  "Tests/SerenaTextTests/Shaping" : {
+    "family OpenTypeShapingTests" : 3
+  },
+  "Tests/SerenaTextTests/Shaping/ProductionTypographyRegressionTests.swift" : {
+    "width #1" : 101
+  },
+  "Tests/SerenaTextTests/System/SerenaTextRegressionTests.swift" : {
+    "width #1" : 102,
+    "width #2" : 102,
+    "width #3" : 101
+  },
+  "Tests/SerenaTextTests/System/SerenaTextTests.swift" : {
+    "width #1" : 104,
+    "width #2" : 101
+  },
+  "Tests/SerenaUITests/Collections" : {
+    "family ListScrollPhysicsTests" : 2
+  },
+  "Tests/SerenaUITests/Controls" : {
+    "family ControlsAndStylesTests" : 2
+  },
+  "Tests/SerenaUITests/Graphics" : {
+    "family BundledAssetImageTests" : 2,
+    "family VectorSymbolsTests" : 2
+  },
+  "Tests/SerenaUITests/Graphics/ShapesAndEffectsTests.swift" : {
+    "type Phase25ShapesEffectsScene / var body / get" : 109
+  },
+  "Tests/SerenaUITests/Hosting/NativeSurfaceUITests.swift" : {
+    "@unchecked" : 1
+  },
+  "Tests/SerenaUITests/Hosting/OpenURLRoutingTests.swift" : {
+    "@unchecked" : 1
+  },
+  "Tests/SerenaUITests/Hosting/SerenaUIWindowTests.swift" : {
+    "type SerenaUIWindowTests / func activeTextInputAnchorAndCursorStyle ( ) async throws" : 80
+  },
+  "Tests/SerenaUITests/Layout" : {
+    "family AdvancedLayoutAndMediaTests" : 2
+  },
+  "Tests/SerenaUITests/Motion" : {
+    "family AnimationAndGesturesTests" : 2
+  },
+  "Tests/SerenaUITests/Motion/AnimationAndGesturesTests+Fixtures.swift" : {
+    "type Phase25GesturesScene / var body / get" : 103
+  },
+  "Tests/SerenaUITests/Navigation" : {
+    "family ContainersAndTableTests" : 2,
+    "family DataFlowAndNavigationTests" : 2,
+    "family PresentationsTests" : 2
+  },
+  "Tests/SerenaUITests/State/EnvironmentStateTests.swift" : {
+    "lines" : 551
+  },
+  "Tests/SerenaUITests/Styling/StyleLifecycleTests.swift" : {
+    "lines" : 550
+  },
+  "Tests/SerenaWebViewTests" : {
+    "family WebViewUITests" : 3
+  },
+  "Tests/SerenaWebViewTests/HeadlessWebViewTests.swift" : {
+    "@unchecked" : 1
+  },
+  "Tests/SerenaWebViewTests/WebViewUITests+Regressions.swift" : {
+    "@unchecked" : 1
+  }
+}
