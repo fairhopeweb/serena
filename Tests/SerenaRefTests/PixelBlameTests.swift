@@ -380,15 +380,19 @@ extension PixelBlameTests {
       width: s.width, height: s.height, clearColor: s.clear, globals: s.globals,
       instances: s.instances, resources: s.resources, effectPayloads: s.payloads
     )
-    for sy in stride(from: 4, to: s.height, by: 16) {
-      for sx in stride(from: 4, to: s.width, by: 16) {
+    var sy = 4
+    while sy < s.height {
+      var sx = 4
+      while sx < s.width {
         let rep = TiledRasterizer.blamePixel(
           x: sx, y: sy, width: s.width, height: s.height, clearColor: s.clear, globals: s.globals,
           instances: s.instances, resources: s.resources, effectPayloads: s.payloads,
           provenanceIDs: s.provenance
         )
         #expect(maxDelta(rep.finalRGBA, fb.pixel(x: sx, y: sy)) <= 1)
+        sx += 16
       }
+      sy += 16
     }
   }
 

@@ -29,12 +29,18 @@ case "$(uname -s)" in
   *) printf 'cpu=%s\n' "${PROCESSOR_IDENTIFIER:-unknown}" ;;
 esac
 
-args=(--configuration "$configuration" --no-parallel --filter EnduranceTests/desktopEndurance)
+args=(-j 2 --configuration "$configuration")
 if [[ -n "${SERENA_ENDURANCE_SCRATCH:-}" ]]; then
   args+=(--scratch-path "$SERENA_ENDURANCE_SCRATCH")
 fi
+# Build only the probe product. Swift Build generates a separate runner on Linux and Windows.
+if [[ $(uname -s) != Darwin ]]; then
+  swift build "${args[@]}" --target SerenaSpikeTests-test-runner
+  args+=(--skip-build)
+fi
 # SwiftPM can return success for a filter matching no tests. Require the post-teardown marker too.
-swift test -j 2 "${args[@]}" | awk '
+swift test "${args[@]}" --test-product SerenaSpikeTests --no-parallel \
+  --filter EnduranceTests/desktopEndurance | awk '
   { print; fflush() }
   /^endurance closed initialLogicalGPU=/ { closed = 1 }
   END { if (!closed) { print "Missing endurance completion marker" > "/dev/stderr"; exit 1 } }
