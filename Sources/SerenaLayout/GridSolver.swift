@@ -1,4 +1,4 @@
-/// Pure-Swift CSS Grid layout solver operating over `LayoutStore`'s `UniqueArray` scratch stacks.
+/// Pure-Swift CSS Grid layout solver operating over `LayoutSolver`'s `UniqueArray` scratch stacks.
 
 internal struct GridItemState: BitwiseCopyable, Sendable {
   internal var slotIndex: Int
@@ -82,24 +82,27 @@ internal struct GridMetrics: BitwiseCopyable {
   internal var isRTL: Bool
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   internal static let maxGridAutoRepeatTracks = 4_096
   internal static let maxGridOccupiedCells = 262_144
 
   internal mutating func solveGrid(
+    in arena: inout LayoutArena,
     _ nodeIdx: Int,
     input: borrowing SolveInput,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver? = nil
   ) -> SolveResult {
-    let box = Self.resolveBox(style: slots[nodeIdx].style, input: input, isContainer: true)
+    let box = Self.resolveBox(style: arena.slots[nodeIdx].style, input: input, isContainer: true)
     let itemBase = gridItemsScratch.count
     let trackBase = gridTracksScratch.count
     let setup = setupGridTracksAndPlacement(
+      in: &arena,
       nodeIdx: nodeIdx, box: box, trackBase: trackBase, itemBase: itemBase, runMode: input.runMode
     )
 
     resolveGridColumns(
+      in: &arena,
       itemBase: itemBase, itemCount: setup.itemCount, metrics: setup.metrics,
       targetW: setup.targetW, box: box, measureLeaf: measureLeaf, customContainer: customContainer
     )
@@ -108,6 +111,7 @@ extension LayoutStore {
       colBase: setup.metrics.colBase, colGap: setup.metrics.colGap
     )
     resolveGridRows(
+      in: &arena,
       itemBase: itemBase, itemCount: setup.itemCount, metrics: setup.metrics,
       targetH: setup.targetH, box: box, measureLeaf: measureLeaf, customContainer: customContainer
     )
@@ -116,15 +120,18 @@ extension LayoutStore {
     let baselines: (first: Float?, last: Float?)
     if input.runMode == .performLayout {
       baselines = positionGridItems(
+        in: &arena,
         itemBase: itemBase, itemCount: setup.itemCount, metrics: setup.metrics,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
       positionAbsoluteChildren(
+        in: &arena,
         parentIdx: nodeIdx, parentSize: finalized.finalSize,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
     } else {
       baselines = computeGridProbeBaselines(
+        in: arena,
         itemBase: itemBase, itemCount: setup.itemCount, metrics: setup.metrics
       )
     }
@@ -146,20 +153,24 @@ extension LayoutStore {
   }
 
   private mutating func setupGridTracksAndPlacement(
+    in arena: inout LayoutArena,
     nodeIdx: Int,
     box: borrowing ResolvedBox,
     trackBase: Int,
     itemBase: Int,
     runMode: RunMode
   ) -> (itemCount: Int, occCount: Int, metrics: GridMetrics, targetW: Float?, targetH: Float?) {
-    let style = slots[nodeIdx].style
+    let style = arena.slots[nodeIdx].style
     let colGap = LayoutSanitize.finiteNonNegative(style.columnGap)
     let rowGap = LayoutSanitize.finiteNonNegative(style.rowGap)
-    let tmplIdx = slots[nodeIdx].gridTemplateIndex
-    let repeatInfo = computeGridAutoRepeatColumns(tmplIdx: tmplIdx, box: box, colGap: colGap)
-    let explicitRowCount = tmplIdx != Self.noIndex ? Int(gridTemplates[Int(tmplIdx)].rowCount) : 0
+    let tmplIdx = arena.slots[nodeIdx].gridTemplateIndex
+    let repeatInfo = computeGridAutoRepeatColumns(
+      in: arena, tmplIdx: tmplIdx, box: box, colGap: colGap)
+    let explicitRowCount =
+      tmplIdx != LayoutStore.noIndex ? Int(arena.gridTemplates[Int(tmplIdx)].rowCount) : 0
 
     let placement = placeGridItems(
+      in: &arena,
       nodeIdx: nodeIdx, baseColCount: repeatInfo.colCount,
       minRows: explicitRowCount, runMode: runMode
     )
@@ -172,6 +183,7 @@ extension LayoutStore {
     let targetH = box.definiteH.map { max(0, $0 - insetV) }
 
     appendColumnTracks(
+      in: &arena,
       tmplIdx: tmplIdx, colCount: colCount, repeatInfo: repeatInfo, percentRef: targetW
     )
     if repeatInfo.mode == .autoFit {
@@ -181,7 +193,7 @@ extension LayoutStore {
       )
     }
     let rowBase = gridTracksScratch.count
-    appendRowTracks(tmplIdx: tmplIdx, rowCount: rowCount, percentRef: targetH)
+    appendRowTracks(in: &arena, tmplIdx: tmplIdx, rowCount: rowCount, percentRef: targetH)
 
     let metrics = GridMetrics(
       colBase: trackBase,
@@ -246,14 +258,15 @@ extension LayoutStore {
   }
 
   private func computeGridAutoRepeatColumns(
+    in arena: borrowing LayoutArena,
     tmplIdx: UInt32,
     box: borrowing ResolvedBox,
     colGap: Float
   ) -> (mode: GridAutoRepeatMode, colCount: Int, minTrack: Float, maxTrack: GridTrackMax) {
-    guard tmplIdx != Self.noIndex else {
+    guard tmplIdx != LayoutStore.noIndex else {
       return (.none, 1, 0, .fr(1))
     }
-    let entry = gridTemplates[Int(tmplIdx)]
+    let entry = arena.gridTemplates[Int(tmplIdx)]
     if entry.autoRepeatMode != .none {
       let safeMin = max(1, LayoutSanitize.finiteNonNegative(entry.autoRepeatMin))
       let insetH = box.insetH
@@ -297,6 +310,7 @@ extension LayoutStore {
   }
 
   private mutating func appendColumnTracks(
+    in arena: inout LayoutArena,
     tmplIdx: UInt32,
     colCount: Int,
     repeatInfo: (mode: GridAutoRepeatMode, colCount: Int, minTrack: Float, maxTrack: GridTrackMax),
@@ -310,19 +324,25 @@ extension LayoutStore {
       }
       return
     }
-    let explicitCols = tmplIdx != Self.noIndex ? Int(gridTemplates[Int(tmplIdx)].colCount) : 0
-    let colStart = tmplIdx != Self.noIndex ? Int(gridTemplates[Int(tmplIdx)].colStart) : 0
+    let explicitCols =
+      tmplIdx != LayoutStore.noIndex ? Int(arena.gridTemplates[Int(tmplIdx)].colCount) : 0
+    let colStart =
+      tmplIdx != LayoutStore.noIndex ? Int(arena.gridTemplates[Int(tmplIdx)].colStart) : 0
     for c in 0..<colCount {
-      let track: GridTrack = c < explicitCols ? gridTrackArena[colStart + c] : .auto
+      let track: GridTrack = c < explicitCols ? arena.gridTrackArena[colStart + c] : .auto
       gridTracksScratch.append(Self.makeInitialTrackState(track, percentRef: percentRef))
     }
   }
 
-  private mutating func appendRowTracks(tmplIdx: UInt32, rowCount: Int, percentRef: Float?) {
-    let explicitRows = tmplIdx != Self.noIndex ? Int(gridTemplates[Int(tmplIdx)].rowCount) : 0
-    let rowStart = tmplIdx != Self.noIndex ? Int(gridTemplates[Int(tmplIdx)].rowStart) : 0
+  private mutating func appendRowTracks(
+    in arena: inout LayoutArena, tmplIdx: UInt32, rowCount: Int, percentRef: Float?
+  ) {
+    let explicitRows =
+      tmplIdx != LayoutStore.noIndex ? Int(arena.gridTemplates[Int(tmplIdx)].rowCount) : 0
+    let rowStart =
+      tmplIdx != LayoutStore.noIndex ? Int(arena.gridTemplates[Int(tmplIdx)].rowStart) : 0
     for r in 0..<rowCount {
-      let track: GridTrack = r < explicitRows ? gridTrackArena[rowStart + r] : .auto
+      let track: GridTrack = r < explicitRows ? arena.gridTrackArena[rowStart + r] : .auto
       gridTracksScratch.append(Self.makeInitialTrackState(track, percentRef: percentRef))
     }
   }

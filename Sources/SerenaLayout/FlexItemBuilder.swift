@@ -14,17 +14,18 @@ private struct FlexResolvedItemDims {
   var aspectRatio: Float?
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   /// Appends a `FlexItem` to `flexItemsScratch`. Returns a `SolveInput` if an intrinsic
   /// `.computeSize` probe is required to determine `flexBaseSize`, or `nil` when resolved directly.
   internal mutating func prepareFlexItemOrAppend(
+    in arena: inout LayoutArena,
     childIdx: Int,
     axis: borrowing FlexAxisContext,
     parentW: Float?,
     parentH: Float?
   ) -> SolveInput? {
     let isRow = axis.isRow
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     let margins = Self.resolveFlexItemMargins(childStyle: cs, axis: axis)
     let dims = Self.resolveFlexItemDims(
       cs: cs, isRow: isRow, parentW: parentW, parentH: parentH

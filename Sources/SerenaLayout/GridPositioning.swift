@@ -1,8 +1,9 @@
 /// CSS Grid cell positioning (`justifyItems`/`justifySelf`, `alignItems`/`alignSelf`,
 /// per-row baselines, `autoMargins`, and RTL mirroring) and container baseline propagation.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func positionGridItems(
+    in arena: inout LayoutArena,
     itemBase: Int,
     itemCount: Int,
     metrics: GridMetrics,
@@ -16,12 +17,14 @@ extension LayoutStore {
 
     for i in 0..<itemCount {
       let idx = itemBase + i
-      let step = prepareGridItemPlacement(idx: idx, metrics: metrics)
+      let step = prepareGridItemPlacement(in: arena, idx: idx, metrics: metrics)
       let childResult = solveNode(
+        in: &arena,
         step.slotIndex, input: step.input, measureLeaf: measureLeaf,
         customContainer: customContainer
       )
       finishGridItemPlacement(
+        in: &arena,
         idx: idx,
         cellX: step.cellX,
         cellY: step.cellY,
@@ -39,11 +42,12 @@ extension LayoutStore {
   }
 
   private func prepareGridItemPlacement(
+    in arena: borrowing LayoutArena,
     idx: Int,
     metrics: GridMetrics
   ) -> (slotIndex: Int, cellX: Float, cellY: Float, cellW: Float, cellH: Float, input: SolveInput) {
     let item = gridItemsScratch[idx]
-    let cs = slots[item.slotIndex].style
+    let cs = arena.slots[item.slotIndex].style
     let cellW = item.resolvedCellW
     let cellH = spannedSize(
       trackBase: metrics.rowBase, start: item.rowStart, span: item.rowSpan, gap: metrics.rowGap
@@ -94,6 +98,7 @@ extension LayoutStore {
   }
 
   private mutating func finishGridItemPlacement(
+    in arena: inout LayoutArena,
     idx: Int,
     cellX: Float,
     cellY: Float,
@@ -110,17 +115,17 @@ extension LayoutStore {
     if childResult.firstBaseline != nil {
       gridItemsScratch[idx].firstBaseline = childResult.rawFirstBaseline
     } else if gridItemsScratch[idx].firstBaseline.isFinite && !replayingExplanation {
-      slots[slotIdx].rawFirstBaseline = gridItemsScratch[idx].firstBaseline
+      arena.slots[slotIdx].rawFirstBaseline = gridItemsScratch[idx].firstBaseline
     }
     if childResult.lastBaseline != nil {
       gridItemsScratch[idx].lastBaseline = childResult.rawLastBaseline
     } else if gridItemsScratch[idx].lastBaseline.isFinite && !replayingExplanation {
-      slots[slotIdx].rawLastBaseline = gridItemsScratch[idx].lastBaseline
+      arena.slots[slotIdx].rawLastBaseline = gridItemsScratch[idx].lastBaseline
     }
     gridItemsScratch[idx].measuredH = childResult.size.y
 
     let item = gridItemsScratch[idx]
-    let cs = slots[slotIdx].style
+    let cs = arena.slots[slotIdx].style
     let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: metrics.isRTL)
     let justify = cs.justifySelf ?? metrics.justifyItems
     let align = cs.alignSelf ?? metrics.alignItems
@@ -158,20 +163,20 @@ extension LayoutStore {
       width: childResult.size.x, height: childResult.size.y
     )
     if !replayingExplanation {
-      slots[slotIdx].layout = rect
+      arena.slots[slotIdx].layout = rect
     }
-    if recordExplanations {
-      resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
-      explanations[slotIdx].flags.insert(.gridItem)
-      explanations[slotIdx].gridColStart = UInt16(clamping: item.colStart)
-      explanations[slotIdx].gridColSpan = UInt16(clamping: item.colSpan)
-      explanations[slotIdx].gridRowStart = UInt16(clamping: item.rowStart)
-      explanations[slotIdx].gridRowSpan = UInt16(clamping: item.rowSpan)
+    if arena.recordExplanations {
+      arena.resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
+      arena.explanations[slotIdx].flags.insert(.gridItem)
+      arena.explanations[slotIdx].gridColStart = UInt16(clamping: item.colStart)
+      arena.explanations[slotIdx].gridColSpan = UInt16(clamping: item.colSpan)
+      arena.explanations[slotIdx].gridRowStart = UInt16(clamping: item.rowStart)
+      arena.explanations[slotIdx].gridRowSpan = UInt16(clamping: item.rowSpan)
       if item.leafMeasured {
-        explanations[slotIdx].flags.insert(.leafMeasured)
+        arena.explanations[slotIdx].flags.insert(.leafMeasured)
         if !childResult.leafMeasured {
-          explanations[slotIdx].intrinsicWidth = item.intrinsicW
-          explanations[slotIdx].intrinsicHeight = item.intrinsicH
+          arena.explanations[slotIdx].intrinsicWidth = item.intrinsicW
+          arena.explanations[slotIdx].intrinsicHeight = item.intrinsicH
         }
       }
     }
@@ -186,6 +191,7 @@ extension LayoutStore {
   }
 
   internal func computeGridProbeBaselines(
+    in arena: borrowing LayoutArena,
     itemBase: Int,
     itemCount: Int,
     metrics: GridMetrics
@@ -205,7 +211,7 @@ extension LayoutStore {
     var maxY = -Float.greatestFiniteMagnitude
     for i in 0..<itemCount {
       let item = gridItemsScratch[itemBase + i]
-      let cs = slots[item.slotIndex].style
+      let cs = arena.slots[item.slotIndex].style
       let cellY = gridTracksScratch[metrics.rowBase + item.rowStart].offset
       let cellH = spannedSize(
         trackBase: metrics.rowBase, start: item.rowStart, span: item.rowSpan, gap: metrics.rowGap

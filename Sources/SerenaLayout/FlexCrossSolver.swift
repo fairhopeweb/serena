@@ -1,8 +1,9 @@
 /// Flexbox cross-axis sizing, typographic baseline line alignment, cross-axis stretching, and
 /// multi-line `alignContent` distribution.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func resolveFlexLinesCrossSizes(
+    in arena: inout LayoutArena,
     lineBase: Int,
     lineCount: Int,
     itemBase: Int,
@@ -26,6 +27,7 @@ extension LayoutStore {
       for i in 0..<line.itemCount {
         let idx = itemBase + line.itemOffset + i
         let clampedCross = measureFlexItemCross(
+          in: &arena,
           idx: idx,
           axis: axis,
           parentW: parentW,
@@ -72,11 +74,12 @@ extension LayoutStore {
       flexLinesScratch[lineBase + l].lastMaxDescent = lastMaxDescent
       flexLinesScratch[lineBase + l].hasFirstBaselineItems = hasFirstBaseline
       flexLinesScratch[lineBase + l].hasLastBaselineItems = hasLastBaseline
-      stretchFlexLineItems(lineBase: lineBase + l, itemBase: itemBase)
+      stretchFlexLineItems(in: &arena, lineBase: lineBase + l, itemBase: itemBase)
     }
   }
 
   private mutating func measureFlexItemCross(
+    in arena: inout LayoutArena,
     idx: Int,
     axis: borrowing FlexAxisContext,
     parentW: Float?,
@@ -85,7 +88,7 @@ extension LayoutStore {
     customContainer: CustomContainerSolver?
   ) -> Float {
     let item = flexItemsScratch[idx]
-    let childStyle = slots[item.slotIndex].style
+    let childStyle = arena.slots[item.slotIndex].style
     let minC: Float? = item.minCross.isNaN ? nil : item.minCross
     let maxC: Float? = item.maxCross.isNaN ? nil : item.maxCross
     let needsRowBaseline =
@@ -111,6 +114,7 @@ extension LayoutStore {
         isRoot: false
       )
       let measured = solveNode(
+        in: &arena,
         item.slotIndex, input: probeInput, measureLeaf: measureLeaf,
         customContainer: customContainer
       )
@@ -134,6 +138,7 @@ extension LayoutStore {
       && (hasDefiniteStyleCross || didClamp || flexItemsScratch[idx].firstBaseline.isNaN)
     {
       probeItemBaseline(
+        in: &arena,
         idx: idx,
         knownW: axis.isRow ? item.targetMain : clampedCross,
         knownH: axis.isRow ? clampedCross : item.targetMain,
@@ -147,6 +152,7 @@ extension LayoutStore {
   }
 
   private mutating func probeItemBaseline(
+    in arena: inout LayoutArena,
     idx: Int,
     knownW: Float,
     knownH: Float,
@@ -156,9 +162,9 @@ extension LayoutStore {
     customContainer: CustomContainerSolver?
   ) {
     let slotIdx = flexItemsScratch[idx].slotIndex
-    let style = slots[slotIdx].style
+    let style = arena.slots[slotIdx].style
     let isLeaf =
-      slots[slotIdx].childCount == 0 && style.display != .grid
+      arena.slots[slotIdx].childCount == 0 && style.display != .grid
       && style.display != .custom
     if isLeaf {
       let pad = LayoutSanitize.finiteEdgesNonNegative(style.padding)
@@ -166,6 +172,7 @@ extension LayoutStore {
       let insetH = pad.horizontal + border.horizontal
       let insetV = pad.vertical + border.vertical
       let insetTop = pad.top + border.top
+      stats.leafMeasurements += 1
       let measured = measureLeaf(
         LayoutNodeID(rawValue: UInt32(slotIdx)),
         .definite(max(0, knownW - insetH)),
@@ -190,18 +197,21 @@ extension LayoutStore {
       isRoot: false
     )
     let measured = solveNode(
+      in: &arena,
       slotIdx, input: probeInput, measureLeaf: measureLeaf, customContainer: customContainer
     )
     flexItemsScratch[idx].firstBaseline = measured.rawFirstBaseline
     flexItemsScratch[idx].lastBaseline = measured.rawLastBaseline
   }
 
-  internal mutating func stretchFlexLineItems(lineBase: Int, itemBase: Int) {
+  internal mutating func stretchFlexLineItems(
+    in arena: inout LayoutArena, lineBase: Int, itemBase: Int
+  ) {
     let line = flexLinesScratch[lineBase]
     for i in 0..<line.itemCount {
       let idx = itemBase + line.itemOffset + i
       let item = flexItemsScratch[idx]
-      let childStyle = slots[item.slotIndex].style
+      let childStyle = arena.slots[item.slotIndex].style
       let hasAutoCross = item.autoCrossStart || item.autoCrossEnd
       let blockedByAspectRatio =
         Self.validAspectRatio(childStyle) != nil && (!item.styleMain.isNaN || item.targetMain > 0)
@@ -228,6 +238,7 @@ extension LayoutStore {
 
   /// Finalizes line cross sizes and returns `(leadingCross, betweenCross)` for `alignContent`.
   internal mutating func finalizeFlexLineCrossSizes(
+    in arena: inout LayoutArena,
     lineBase: Int,
     lineCount: Int,
     itemBase: Int,
@@ -240,7 +251,7 @@ extension LayoutStore {
     if axis.wrap == .noWrap && lineCount == 1 {
       if abs(flexLinesScratch[lineBase].crossSize - finalInnerCross) > 1e-4 {
         flexLinesScratch[lineBase].crossSize = finalInnerCross
-        stretchFlexLineItems(lineBase: lineBase, itemBase: itemBase)
+        stretchFlexLineItems(in: &arena, lineBase: lineBase, itemBase: itemBase)
       }
       return (0, axis.crossGap)
     }
@@ -254,7 +265,7 @@ extension LayoutStore {
       let extraPerLine = freeCross / Float(lineCount)
       for l in 0..<lineCount {
         flexLinesScratch[lineBase + l].crossSize += extraPerLine
-        stretchFlexLineItems(lineBase: lineBase + l, itemBase: itemBase)
+        stretchFlexLineItems(in: &arena, lineBase: lineBase + l, itemBase: itemBase)
       }
       return (0, axis.crossGap)
     }

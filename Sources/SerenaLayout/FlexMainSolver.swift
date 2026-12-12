@@ -1,7 +1,8 @@
 /// Flexbox CSS §9.7 main-axis freeze distribution and line available-space resolution.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func resolveFlexLinesMainSizes(
+    in arena: inout LayoutArena,
     lineBase: Int,
     lineCount: Int,
     itemBase: Int,
@@ -27,6 +28,7 @@ extension LayoutStore {
 
       if lineHasDistinctPriorities(itemStart: itemStart, count: line.itemCount) {
         resolvePriorityFlexLine(
+          in: &arena,
           itemStart: itemStart,
           count: line.itemCount,
           availableMain: lineAvailMain,
@@ -38,6 +40,7 @@ extension LayoutStore {
       } else {
         if sumHypothetical > lineAvailMain + 1e-4 {
           applyAutoMinSizesForShrinkingLine(
+            in: &arena,
             itemStart: itemStart,
             count: line.itemCount,
             axis: axis,

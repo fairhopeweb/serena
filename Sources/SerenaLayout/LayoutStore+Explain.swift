@@ -10,21 +10,21 @@ extension LayoutStore {
     maxTrack: GridTrackMax = .fr(1),
     for id: LayoutNodeID
   ) {
-    guard let idx = liveSlotIndex(id) else {
+    guard let idx = arena.liveSlotIndex(id) else {
       return
     }
     let safeMin = LayoutSanitize.finiteNonNegative(minTrack)
-    let existingIdx = slots[idx].gridTemplateIndex
+    let existingIdx = arena.slots[idx].gridTemplateIndex
     if existingIdx != Self.noIndex {
-      let prev = gridTemplates[Int(existingIdx)]
+      let prev = arena.gridTemplates[Int(existingIdx)]
       if prev.autoRepeatMode == mode && prev.autoRepeatMin == safeMin
         && prev.autoRepeatMax == maxTrack
       {
         return
       }
-      gridTemplates[Int(existingIdx)].autoRepeatMode = mode
-      gridTemplates[Int(existingIdx)].autoRepeatMin = safeMin
-      gridTemplates[Int(existingIdx)].autoRepeatMax = maxTrack
+      arena.gridTemplates[Int(existingIdx)].autoRepeatMode = mode
+      arena.gridTemplates[Int(existingIdx)].autoRepeatMin = safeMin
+      arena.gridTemplates[Int(existingIdx)].autoRepeatMax = maxTrack
     } else {
       let entry = GridTemplateEntry(
         colStart: 0,
@@ -37,21 +37,15 @@ extension LayoutStore {
         alive: true
       )
       if let reused = freeGridTemplates.popLast() {
-        gridTemplates[Int(reused)] = entry
-        slots[idx].gridTemplateIndex = reused
+        arena.gridTemplates[Int(reused)] = entry
+        arena.slots[idx].gridTemplateIndex = reused
       } else {
-        let newIndex = UInt32(gridTemplates.count)
-        gridTemplates.append(entry)
-        slots[idx].gridTemplateIndex = newIndex
+        let newIndex = UInt32(arena.gridTemplates.count)
+        arena.gridTemplates.append(entry)
+        arena.slots[idx].gridTemplateIndex = newIndex
       }
     }
     markDirty(id)
-  }
-
-  internal mutating func ensureExplanationsAllocated() {
-    while explanations.count < slots.count {
-      explanations.append(.empty)
-    }
   }
 
   /// Returns a diagnostic explanation for why `node` received its computed layout rect.
@@ -60,23 +54,19 @@ extension LayoutStore {
   /// recording and reconstructs the node's explanation on demand from retained caches without
   /// altering computed layout rects or cache hit counters.
   package mutating func explain(node: LayoutNodeID) -> LayoutExplanation? {
-    guard let idx = liveSlotIndex(node) else {
+    guard let idx = arena.liveSlotIndex(node) else {
       return nil
     }
-    if recordExplanations && idx < explanations.count && explanations[idx].valid {
-      return explanations[idx].materialize(nodeID: node)
+    if arena.recordExplanations && idx < arena.explanations.count && arena.explanations[idx].valid {
+      return arena.explanations[idx].materialize(nodeID: node)
     }
-    guard slots[idx].hasLaidOut else {
+    guard arena.slots[idx].hasLaidOut else {
       return nil
     }
-    if !recordExplanations {
-      recordExplanations = true
-    } else {
-      ensureExplanationsAllocated()
-    }
-    populateExplanationOnDemand(idx)
-    if idx < explanations.count && explanations[idx].valid {
-      return explanations[idx].materialize(nodeID: node)
+    recordExplanations = true
+    solver.populateExplanationOnDemand(in: &arena, idx)
+    if idx < arena.explanations.count && arena.explanations[idx].valid {
+      return arena.explanations[idx].materialize(nodeID: node)
     }
     return makeEphemeralFallbackExplanation(idx, nodeID: node)
   }
@@ -85,7 +75,7 @@ extension LayoutStore {
     _ idx: Int,
     nodeID: LayoutNodeID
   ) -> LayoutExplanation {
-    let slot = slots[idx]
+    let slot = arena.slots[idx]
     let record = ExplanationRecord(
       valid: true,
       display: slot.style.display,
@@ -106,9 +96,12 @@ extension LayoutStore {
     return record.materialize(nodeID: nodeID)
   }
 
-  private mutating func populateExplanationOnDemand(_ idx: Int) {
-    if isCollapsedByDisplayNone(idx) {
-      explanations[idx] = ExplanationRecord(
+}
+
+extension LayoutSolver {
+  internal mutating func populateExplanationOnDemand(in arena: inout LayoutArena, _ idx: Int) {
+    if isCollapsedByDisplayNone(in: arena, idx) {
+      arena.explanations[idx] = ExplanationRecord(
         valid: true,
         display: .none,
         availableWidth: .nan,
@@ -128,92 +121,94 @@ extension LayoutStore {
       return
     }
 
-    seedExplanationFromCache(idx)
-    let parentRaw = slots[idx].parent
-    if parentRaw == Self.noIndex {
-      if explanations[idx].valid {
-        explanations[idx].flags.insert(.isRoot)
+    seedExplanationFromCache(in: &arena, idx)
+    let parentRaw = arena.slots[idx].parent
+    if parentRaw == LayoutStore.noIndex {
+      if arena.explanations[idx].valid {
+        arena.explanations[idx].flags.insert(.isRoot)
       }
       return
     }
 
-    guard let pIdx = liveSlotIndex(LayoutNodeID(rawValue: parentRaw)) else {
+    guard let pIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: parentRaw)) else {
       return
     }
-    let parentDisplay = slots[pIdx].style.display
+    let parentDisplay = arena.slots[pIdx].style.display
     guard parentDisplay == .flex || parentDisplay == .grid || parentDisplay == .block,
-      !slots[pIdx].dirty,
-      slots[pIdx].finalCache.valid
+      !arena.slots[pIdx].dirty,
+      arena.slots[pIdx].finalCache.valid
     else {
       return
     }
 
-    replayParentExplanation(pIdx, display: parentDisplay)
+    replayParentExplanation(in: &arena, pIdx, display: parentDisplay)
   }
 
-  private func isCollapsedByDisplayNone(_ idx: Int) -> Bool {
+  private func isCollapsedByDisplayNone(in arena: borrowing LayoutArena, _ idx: Int) -> Bool {
     var cursor = UInt32(idx)
     var steps = 0
-    let limit = slots.count
-    while cursor != Self.noIndex && steps < limit {
+    let limit = arena.slots.count
+    while cursor != LayoutStore.noIndex && steps < limit {
       let curIdx = Int(cursor)
-      guard curIdx < slots.count && slots[curIdx].alive else {
+      guard curIdx < arena.slots.count && arena.slots[curIdx].alive else {
         break
       }
-      if slots[curIdx].style.display == .none {
+      if arena.slots[curIdx].style.display == .none {
         return true
       }
-      cursor = slots[curIdx].parent
+      cursor = arena.slots[curIdx].parent
       steps += 1
     }
     return false
   }
 
-  private mutating func seedExplanationFromCache(_ idx: Int) {
-    let slot = slots[idx]
-    guard slot.finalCache.valid else {
+  private mutating func seedExplanationFromCache(in arena: inout LayoutArena, _ idx: Int) {
+    let slot = arena.slots[idx]
+    guard !slot.dirty, slot.finalCache.valid else {
       return
     }
     let input = slot.finalCache.reconstructedInput(runMode: .performLayout)
-    recordNodeExplanation(
+    arena.recordNodeExplanation(
       idx, display: slot.style.display, input: input, result: slot.finalCache.result
     )
-    explanations[idx].finalRect = slot.layout
+    arena.explanations[idx].finalRect = slot.layout
     if input.isRoot {
-      explanations[idx].flags.insert(.isRoot)
+      arena.explanations[idx].flags.insert(.isRoot)
     }
   }
 
-  private mutating func replayParentExplanation(_ pIdx: Int, display: DisplayMode) {
-    let start = Int(slots[pIdx].childStart)
-    let count = Int(slots[pIdx].childCount)
+  private mutating func replayParentExplanation(
+    in arena: inout LayoutArena, _ pIdx: Int, display: DisplayMode
+  ) {
+    let start = Int(arena.slots[pIdx].childStart)
+    let count = Int(arena.slots[pIdx].childCount)
     var cachedLeaves: [UInt32: LeafMeasurement] = [:]
 
     replayingExplanation = true
     defer { replayingExplanation = false }
 
     for offset in 0..<count {
-      let raw = childArena[start + offset]
-      guard let cIdx = liveSlotIndex(LayoutNodeID(rawValue: raw)) else { continue }
-      if slots[cIdx].style.display == .none {
-        collapseDisplayNone(cIdx)
+      let raw = arena.childArena[start + offset]
+      guard let cIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: raw)) else { continue }
+      if arena.slots[cIdx].style.display == .none {
+        collapseDisplayNone(in: &arena, cIdx)
         continue
       }
-      seedExplanationFromCache(cIdx)
-      if slots[cIdx].finalCache.valid {
-        let cs = slots[cIdx].style
+      seedExplanationFromCache(in: &arena, cIdx)
+      if !arena.slots[cIdx].dirty, arena.slots[cIdx].finalCache.valid {
+        let cs = arena.slots[cIdx].style
         let pad = LayoutSanitize.finiteEdgesNonNegative(cs.padding)
         let border = LayoutSanitize.finiteEdgesNonNegative(cs.border)
-        let fc = slots[cIdx].finalCache
+        let fc = arena.slots[cIdx].finalCache
         let contentW = max(0, fc.resultIntrinsicW - pad.horizontal - border.horizontal)
         let contentH = max(0, fc.resultIntrinsicH - pad.vertical - border.vertical)
         let fb =
-          slots[cIdx].rawFirstBaseline.isFinite
-          ? (slots[cIdx].rawFirstBaseline - pad.top - border.top)
+          arena.slots[cIdx].rawFirstBaseline.isFinite
+          ? (arena.slots[cIdx].rawFirstBaseline - pad.top - border.top)
           : nil
         let lb =
-          slots[cIdx].rawLastBaseline.isFinite
-          ? (slots[cIdx].rawLastBaseline - pad.top - border.top)
+          arena.slots[cIdx].rawLastBaseline.isFinite
+          ? (arena.slots[cIdx].rawLastBaseline - pad.top - border.top)
           : nil
         cachedLeaves[raw] = LeafMeasurement(
           size: SIMD2(contentW, contentH), firstBaseline: fb, lastBaseline: lb
@@ -221,26 +216,27 @@ extension LayoutStore {
       }
     }
 
-    let savedHits = lastCacheHitCount
-    let savedComputed = lastComputedNodeCount
-    let parentInput = slots[pIdx].finalCache.reconstructedInput(runMode: .performLayout)
+    let savedStats = stats
+    let parentInput = arena.slots[pIdx].finalCache.reconstructedInput(runMode: .performLayout)
     let measureLeaf: LeafMeasure = { id, _, _ in cachedLeaves[id.rawValue] ?? .zero }
 
     solveDepth += 1
     switch display {
     case .flex:
-      _ = solveFlex(pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
+      _ = solveFlex(
+        in: &arena, pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
     case .grid:
-      _ = solveGrid(pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
+      _ = solveGrid(
+        in: &arena, pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
     case .block:
-      _ = solveBlock(pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
+      _ = solveBlock(
+        in: &arena, pIdx, input: parentInput, measureLeaf: measureLeaf, customContainer: nil)
     case .none, .custom:
       break
     }
     solveDepth -= 1
 
-    lastCacheHitCount = savedHits
-    lastComputedNodeCount = savedComputed
+    stats = savedStats
   }
 }
 

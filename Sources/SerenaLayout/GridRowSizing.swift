@@ -1,7 +1,8 @@
 /// CSS Grid row track sizing, per-row baseline accumulation, and intrinsic item measurement.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func resolveGridRows(
+    in arena: inout LayoutArena,
     itemBase: Int,
     itemCount: Int,
     metrics: GridMetrics,
@@ -15,12 +16,13 @@ extension LayoutStore {
       guard item.rowSpan == 1 else { continue }
       let tIdx = metrics.rowBase + item.rowStart
       let track = gridTracksScratch[tIdx].track
-      let cs = slots[item.slotIndex].style
+      let cs = arena.slots[item.slotIndex].style
       let align = cs.alignSelf ?? metrics.alignItems
       let wantsBaseline = align == .firstBaseline || align == .lastBaseline
       guard Self.trackNeedsRowMeasurement(track) || wantsBaseline else { continue }
 
       let measured = measureGridItemHeight(
+        in: &arena,
         itemIndex: itemBase + i, cellW: item.resolvedCellW, metrics: metrics,
         wantsBaseline: wantsBaseline, isAutoRow: Self.isUnboundedAutoRow(track),
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
@@ -42,6 +44,7 @@ extension LayoutStore {
       let item = gridItemsScratch[itemBase + i]
       guard item.rowSpan > 1 else { continue }
       distributeSpanningRowContribution(
+        in: &arena,
         itemIndex: itemBase + i, metrics: metrics, box: box,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -55,6 +58,7 @@ extension LayoutStore {
       forceMinMode: box.availInnerH.isMinContent
     )
     distributeFrTracks(
+      in: &arena,
       trackBase: metrics.rowBase,
       trackCount: metrics.rowCount,
       gap: metrics.rowGap,
@@ -70,6 +74,7 @@ extension LayoutStore {
   }
 
   private mutating func distributeSpanningRowContribution(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     metrics: GridMetrics,
     box: borrowing ResolvedBox,
@@ -87,6 +92,7 @@ extension LayoutStore {
     guard intrinsicCount > 0 || frWeightSum > 0 else { return }
 
     let measured = measureGridItemHeight(
+      in: &arena,
       itemIndex: itemIndex, cellW: item.resolvedCellW, metrics: metrics,
       wantsBaseline: false, isAutoRow: true,
       box: box, measureLeaf: measureLeaf, customContainer: customContainer
@@ -227,7 +233,7 @@ extension LayoutStore {
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   private static func isUnboundedAutoRow(_ track: GridTrack) -> Bool {
     switch track {
     case .auto, .minContent, .maxContent, .fitContent:
@@ -241,6 +247,7 @@ extension LayoutStore {
   }
 
   internal mutating func measureGridItemWidth(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     availMode: AvailableSpace,
     box: borrowing ResolvedBox,
@@ -248,7 +255,7 @@ extension LayoutStore {
     customContainer: CustomContainerSolver?
   ) -> Float {
     let childIdx = gridItemsScratch[itemIndex].slotIndex
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: false)
     let mH = pm.left + pm.right
     // Use `.maxContent` height for intrinsic `.minContent` column probes (or when container
@@ -267,6 +274,7 @@ extension LayoutStore {
       isRoot: false
     )
     let result = solveNode(
+      in: &arena,
       childIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer
     )
     if result.leafMeasured {
@@ -278,6 +286,7 @@ extension LayoutStore {
   }
 
   internal mutating func measureGridItemHeight(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     cellW: Float,
     metrics: GridMetrics,
@@ -288,7 +297,7 @@ extension LayoutStore {
     customContainer: CustomContainerSolver?
   ) -> (outerH: Float, itemH: Float, firstB: Float, lastB: Float, mTop: Float, mBottom: Float) {
     let childIdx = gridItemsScratch[itemIndex].slotIndex
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: metrics.isRTL)
     let mH = pm.left + pm.right
     let mV = pm.top + pm.bottom
@@ -331,12 +340,13 @@ extension LayoutStore {
       isRoot: false
     )
     let result = solveNode(
+      in: &arena,
       childIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer
     )
 
     var firstB = result.rawFirstBaseline
     var lastB = result.rawLastBaseline
-    if wantsBaseline && firstB.isNaN && slots[childIdx].childCount == 0
+    if wantsBaseline && firstB.isNaN && arena.slots[childIdx].childCount == 0
       && cs.display != .grid && cs.display != .custom
     {
       (firstB, lastB) = probeGridLeafBaselines(
@@ -355,7 +365,7 @@ extension LayoutStore {
     return (result.size.y + mV, result.size.y, firstB, lastB, pm.top, pm.bottom)
   }
 
-  private func probeGridLeafBaselines(
+  private mutating func probeGridLeafBaselines(
     childIdx: Int,
     cs: borrowing CompactStyle,
     size: SIMD2<Float>,
@@ -366,6 +376,7 @@ extension LayoutStore {
     let insetH = pad.horizontal + border.horizontal
     let insetV = pad.vertical + border.vertical
     let insetTop = pad.top + border.top
+    stats.leafMeasurements += 1
     let leafMeasured = measureLeaf(
       LayoutNodeID(rawValue: UInt32(childIdx)),
       .definite(max(0, size.x - insetH)),

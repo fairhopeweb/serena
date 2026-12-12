@@ -211,10 +211,10 @@ struct Phase38LazyExplanationTests {
     let customRectBefore = store.layout(of: customSibling)
     let customChildRectBefore = store.layout(of: customChild)
     let leafSlotIdx = Int(measuredLeaf.rawValue)
-    let leafMcIdx = Int(store.slots[leafSlotIdx].measureCacheIndex)
+    let leafMcIdx = Int(store.arena.slots[leafSlotIdx].measureCacheIndex)
     let leafCacheBefore =
-      leafMcIdx < store.measureCaches.count ? store.measureCaches[leafMcIdx] : nil
-    let overflowCountBefore = store.measureCacheOverflows.count
+      leafMcIdx < store.arena.measureCaches.count ? store.arena.measureCaches[leafMcIdx] : nil
+    let overflowCountBefore = store.arena.measureCacheOverflows.count
 
     let expNested = store.explain(node: nestedFlex)
     let expCustom = store.explain(node: customSibling)
@@ -222,9 +222,9 @@ struct Phase38LazyExplanationTests {
     #expect(expCustom?.finalRect == customRectBefore)
     #expect(store.layout(of: measuredLeaf) == leafRectBefore)
     #expect(store.layout(of: customChild) == customChildRectBefore)
-    #expect(store.measureCacheOverflows.count == overflowCountBefore)
+    #expect(store.arena.measureCacheOverflows.count == overflowCountBefore)
     if let before = leafCacheBefore {
-      let after = store.measureCaches[leafMcIdx]
+      let after = store.arena.measureCaches[leafMcIdx]
       #expect(after.validMask == before.validMask)
       #expect(after.referencedMask == before.referencedMask)
       #expect(after.clockHand == before.clockHand)
@@ -249,10 +249,10 @@ struct Phase38LazyExplanationTests {
     dirtyStore.markDirty(dRoot)
     let dirtyExp = dirtyStore.explain(node: dRoot)
     #expect(dirtyExp != nil)
-    #expect(dirtyStore.explanations[Int(dRoot.rawValue)].valid == false)
+    #expect(dirtyStore.arena.explanations[Int(dRoot.rawValue)].valid == false)
     dirtyStore.computeLayout(root: dRoot, availableWidth: 100, availableHeight: 40)
     let cleanExp = dirtyStore.explain(node: dRoot)
-    #expect(dirtyStore.explanations[Int(dRoot.rawValue)].valid == true)
+    #expect(dirtyStore.arena.explanations[Int(dRoot.rawValue)].valid == true)
     #expect(cleanExp?.availableWidth == 100)
   }
 
@@ -273,8 +273,8 @@ struct Phase38LazyExplanationTests {
     store.setChildren([leaf], for: root)
 
     let leafIdx = Int(leaf.rawValue)
-    let flags = store.slots[leafIdx].styleFlags
-    let mcIdx = store.ensureMeasureCache(for: leafIdx)
+    let flags = store.arena.slots[leafIdx].styleFlags
+    let mcIdx = store.arena.ensureMeasureCache(for: leafIdx)
 
     // Fill all 9 slots (2 inline + 7 overflow) and push 3 more probes to trigger clock eviction.
     for i in 0..<12 {
@@ -283,45 +283,47 @@ struct Phase38LazyExplanationTests {
         size: SIMD2(w, 20), intrinsicSize: SIMD2(w, 20),
         clampedByMinMax: false, aspectRatioApplied: false, leafMeasured: true
       )
-      store.measureCaches[mcIdx].store(
+      store.arena.measureCaches[mcIdx].store(
         input: Self.makeMeasureProbe(width: w, height: 100), styleFlags: flags, result: res,
-        overflows: &store.measureCacheOverflows, freeOverflows: &store.freeMeasureCacheOverflows
+        overflows: &store.arena.measureCacheOverflows,
+        freeOverflows: &store.arena.freeMeasureCacheOverflows
       )
     }
-    #expect(store.measureCaches[mcIdx].overflowIndex != LayoutStore.noIndex)
-    #expect(store.measureCacheOverflows.count == 1)
+    #expect(store.arena.measureCaches[mcIdx].overflowIndex != LayoutStore.noIndex)
+    #expect(store.arena.measureCacheOverflows.count == 1)
 
     let newest = Self.makeMeasureProbe(width: 160, height: 100)
     #expect(
-      store.measureCaches[mcIdx].peek(
-        newest, styleFlags: flags, overflows: store.measureCacheOverflows
+      store.arena.measureCaches[mcIdx].peek(
+        newest, styleFlags: flags, overflows: store.arena.measureCacheOverflows
       )?.size == SIMD2(160, 20)
     )
 
-    store.invalidateMeasureCache(for: leafIdx)
-    let hasEntriesAfterInvalidate = store.hasMeasureCacheEntries(for: leafIdx)
+    store.arena.invalidateMeasureCache(for: leafIdx)
+    let hasEntriesAfterInvalidate = store.arena.hasMeasureCacheEntries(for: leafIdx)
     #expect(!hasEntriesAfterInvalidate)
 
     store.removeNode(leaf)
-    #expect(store.freeMeasureCaches.count == 1)
-    #expect(store.freeMeasureCacheOverflows.count == 1)
+    #expect(store.arena.freeMeasureCaches.count == 1)
+    #expect(store.arena.freeMeasureCacheOverflows.count == 1)
 
     for _ in 0..<5 {
       let temp = store.addNode(style: CompactStyle())
       let tIdx = Int(temp.rawValue)
-      let tMc = store.ensureMeasureCache(for: tIdx)
+      let tMc = store.arena.ensureMeasureCache(for: tIdx)
       for j in 0..<4 {
-        store.measureCaches[tMc].store(
+        store.arena.measureCaches[tMc].store(
           input: Self.makeMeasureProbe(width: Float(30 + j * 10), height: 40),
-          styleFlags: store.slots[tIdx].styleFlags, result: .zero,
-          overflows: &store.measureCacheOverflows, freeOverflows: &store.freeMeasureCacheOverflows
+          styleFlags: store.arena.slots[tIdx].styleFlags, result: .zero,
+          overflows: &store.arena.measureCacheOverflows,
+          freeOverflows: &store.arena.freeMeasureCacheOverflows
         )
       }
       store.removeNode(temp)
     }
-    #expect(store.measureCaches.count == 1)
-    #expect(store.measureCacheOverflows.count == 1)
-    #expect(store.freeMeasureCaches.count == 1)
-    #expect(store.freeMeasureCacheOverflows.count == 1)
+    #expect(store.arena.measureCaches.count == 1)
+    #expect(store.arena.measureCacheOverflows.count == 1)
+    #expect(store.arena.freeMeasureCaches.count == 1)
+    #expect(store.arena.freeMeasureCacheOverflows.count == 1)
   }
 }

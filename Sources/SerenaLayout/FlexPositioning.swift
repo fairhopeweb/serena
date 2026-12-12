@@ -1,7 +1,8 @@
 /// Flexbox RTL/reverse/baseline-aware final line positioning and baseline propagation.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func positionFlexLines(
+    in arena: inout LayoutArena,
     lineBase: Int,
     lineCount: Int,
     itemBase: Int,
@@ -48,10 +49,12 @@ extension LayoutStore {
           isRoot: false
         )
         let childResult = solveNode(
+          in: &arena,
           step.slotIndex, input: childInput, measureLeaf: measureLeaf,
           customContainer: customContainer
         )
         finishFlexItemPlacement(
+          in: &arena,
           idx: idx, slotIdx: step.slotIndex, x: step.x, y: step.y,
           childResult: childResult, isRow: axis.isRow, lineCount: lineCount,
           firstB: &firstB, lastB: &lastB, minY: &minY, maxY: &maxY
@@ -123,6 +126,7 @@ extension LayoutStore {
   }
 
   private mutating func finishFlexItemPlacement(
+    in arena: inout LayoutArena,
     idx: Int,
     slotIdx: Int,
     x: Float,
@@ -141,7 +145,7 @@ extension LayoutStore {
       flexItemsScratch[idx].firstBaseline = resolvedFirst
     } else if flexItemsScratch[idx].firstBaseline.isFinite {
       resolvedFirst = flexItemsScratch[idx].firstBaseline
-      slots[slotIdx].rawFirstBaseline = resolvedFirst
+      arena.slots[slotIdx].rawFirstBaseline = resolvedFirst
     } else {
       resolvedFirst = .nan
     }
@@ -151,7 +155,7 @@ extension LayoutStore {
       flexItemsScratch[idx].lastBaseline = resolvedLast
     } else if flexItemsScratch[idx].lastBaseline.isFinite {
       resolvedLast = flexItemsScratch[idx].lastBaseline
-      slots[slotIdx].rawLastBaseline = resolvedLast
+      arena.slots[slotIdx].rawLastBaseline = resolvedLast
     } else {
       resolvedLast = .nan
     }
@@ -172,34 +176,34 @@ extension LayoutStore {
 
     let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
     if !replayingExplanation {
-      slots[slotIdx].layout = rect
+      arena.slots[slotIdx].layout = rect
     }
 
-    if recordExplanations {
+    if arena.recordExplanations {
       let item = flexItemsScratch[idx]
-      resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
-      explanations[slotIdx].flexDelta = item.flexDelta
-      explanations[slotIdx].clampedByMinMax =
-        explanations[slotIdx].clampedByMinMax || item.clampedByMinMax
-      explanations[slotIdx].flags.insert(.flexItem)
-      if isRow { explanations[slotIdx].flags.insert(.flexRowItem) }
-      if item.stretchedCross { explanations[slotIdx].flags.insert(.stretchedCrossAxis) }
+      arena.resetParentExplanation(slotIdx, selfResult: childResult, rect: rect)
+      arena.explanations[slotIdx].flexDelta = item.flexDelta
+      arena.explanations[slotIdx].clampedByMinMax =
+        arena.explanations[slotIdx].clampedByMinMax || item.clampedByMinMax
+      arena.explanations[slotIdx].flags.insert(.flexItem)
+      if isRow { arena.explanations[slotIdx].flags.insert(.flexRowItem) }
+      if item.stretchedCross { arena.explanations[slotIdx].flags.insert(.stretchedCrossAxis) }
       if item.leafMeasured {
-        explanations[slotIdx].flags.insert(.leafMeasured)
+        arena.explanations[slotIdx].flags.insert(.leafMeasured)
         if !childResult.leafMeasured {
-          explanations[slotIdx].intrinsicWidth = item.intrinsicW
-          explanations[slotIdx].intrinsicHeight = item.intrinsicH
+          arena.explanations[slotIdx].intrinsicWidth = item.intrinsicW
+          arena.explanations[slotIdx].intrinsicHeight = item.intrinsicH
         }
       }
       if lineCount > 1 {
-        explanations[slotIdx].flags.insert(.wrappedFlexLine)
-        explanations[slotIdx].flexLineIndex = item.lineIndex
+        arena.explanations[slotIdx].flags.insert(.wrappedFlexLine)
+        arena.explanations[slotIdx].flexLineIndex = item.lineIndex
       }
     }
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   internal func computeFlexProbeBaselines(
     lineBase: Int,
     lineCount: Int,

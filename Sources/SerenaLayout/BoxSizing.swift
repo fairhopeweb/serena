@@ -70,7 +70,7 @@ internal struct ResolvedBox: BitwiseCopyable, Sendable {
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   internal static func validAspectRatio(_ style: borrowing CompactStyle) -> Float? {
     guard let ratio = style.aspectRatio, ratio.isFinite, ratio > 0 else {
       return nil
@@ -289,12 +289,13 @@ extension LayoutStore {
     }
   }
 
-  internal func solveLeaf(
+  internal mutating func solveLeaf(
+    in arena: inout LayoutArena,
     _ nodeIdx: Int,
     input: borrowing SolveInput,
     measureLeaf: LeafMeasure
   ) -> SolveResult {
-    let box = Self.resolveBox(style: slots[nodeIdx].style, input: input, isContainer: false)
+    let box = Self.resolveBox(style: arena.slots[nodeIdx].style, input: input, isContainer: false)
 
     if let w = box.definiteW, let h = box.definiteH {
       let intrinsic = SIMD2(box.rawDefiniteW ?? w, box.rawDefiniteH ?? h)
@@ -308,6 +309,7 @@ extension LayoutStore {
     }
 
     let nodeID = LayoutNodeID(rawValue: UInt32(nodeIdx))
+    stats.leafMeasurements += 1
     let measured = measureLeaf(nodeID, box.availInnerW, box.availInnerH)
     let intrinsicW = LayoutSanitize.finiteNonNegative(measured.size.x) + box.insetH
     let intrinsicH = LayoutSanitize.finiteNonNegative(measured.size.y) + box.insetV
@@ -316,7 +318,7 @@ extension LayoutStore {
     var rawH = box.definiteH ?? intrinsicH
     var aspectApplied = box.aspectRatioApplied
 
-    if let ratio = Self.validAspectRatio(slots[nodeIdx].style),
+    if let ratio = Self.validAspectRatio(arena.slots[nodeIdx].style),
       box.definiteW == nil && box.definiteH == nil
     {
       if rawW > 0 {

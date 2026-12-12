@@ -180,6 +180,11 @@ extension AppSession {
     let outH = measured.height.isFinite ? max(measured.height, 0.0) : safeH
     return SIMD2(fitWidth ? outW : safeW, fitHeight ? outH : safeH)
   }
+}
+
+extension AppSession {
+  /// Work performed by the most recent layout pass, independent of scene delta assembly.
+  package var lastLayoutStats: LayoutPassStats { layoutStore.lastLayoutStats }
 
   // MARK: - Commit Building
 
@@ -326,6 +331,9 @@ extension AppSession {
     textEmitter.beginAtlasFrame()
     let prevMatchedEpoch = matchedGeometry.epoch
     if let rootLayoutID = reconcile.rootLayoutID {
+      if reconcile.hadDuplicateNodeIDs || lastCommitContext?.hadDuplicateNodeIDs == true {
+        layoutStore.invalidateAll()
+      }
       computeCommitLayout(rootLayoutID: rootLayoutID, viewport: viewport)
       matchedGeometry.resolve(
         links: matchedGeometryLinks,

@@ -3,16 +3,18 @@
 /// Enforces bounded occupancy (`maxGridOccupiedCells`) so extreme line indices or spans never
 /// trigger unbounded scratch allocations.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func placeGridItems(
+    in arena: inout LayoutArena,
     nodeIdx: Int,
     baseColCount: Int,
     minRows: Int,
     runMode: RunMode
   ) -> (itemCount: Int, colCount: Int, rowCount: Int, occCount: Int) {
-    let childStart = Int(slots[nodeIdx].childStart)
-    let childCount = Int(slots[nodeIdx].childCount)
+    let childStart = Int(arena.slots[nodeIdx].childStart)
+    let childCount = Int(arena.slots[nodeIdx].childCount)
     let colCount = scanRequiredGridColumns(
+      in: &arena,
       childStart: childStart, childCount: childCount, baseColCount: baseColCount, runMode: runMode
     )
     let maxRows = max(1, Self.maxGridOccupiedCells / max(1, colCount))
@@ -27,16 +29,19 @@ extension LayoutStore {
     var maxRowUsed = clampedMinRows
 
     placeExplicitBothGridItems(
+      in: &arena,
       childStart: childStart, childCount: childCount, colCount: colCount, maxRows: maxRows,
       occBase: occBase, occRows: &occRows, occCount: &occCount,
       itemCount: &itemCount, maxRowUsed: &maxRowUsed
     )
     placeExplicitRowGridItems(
+      in: &arena,
       childStart: childStart, childCount: childCount, colCount: colCount, maxRows: maxRows,
       occBase: occBase, occRows: &occRows, occCount: &occCount,
       itemCount: &itemCount, maxRowUsed: &maxRowUsed
     )
     placeAutoRowGridItems(
+      in: &arena,
       childStart: childStart, childCount: childCount, colCount: colCount, maxRows: maxRows,
       occBase: occBase, occRows: &occRows, occCount: &occCount,
       itemCount: &itemCount, maxRowUsed: &maxRowUsed
@@ -45,6 +50,7 @@ extension LayoutStore {
   }
 
   private mutating func scanRequiredGridColumns(
+    in arena: inout LayoutArena,
     childStart: Int,
     childCount: Int,
     baseColCount: Int,
@@ -52,11 +58,11 @@ extension LayoutStore {
   ) -> Int {
     var colCount = min(max(1, baseColCount), Self.maxGridAutoRepeatTracks)
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       if cs.display == .none {
-        if runMode == .performLayout { collapseDisplayNone(childIdx) }
+        if runMode == .performLayout { collapseDisplayNone(in: &arena, childIdx) }
         continue
       }
       guard cs.position != .absolute else { continue }
@@ -70,6 +76,7 @@ extension LayoutStore {
   }
 
   private mutating func placeExplicitBothGridItems(
+    in arena: inout LayoutArena,
     childStart: Int,
     childCount: Int,
     colCount: Int,
@@ -81,9 +88,9 @@ extension LayoutStore {
     maxRowUsed: inout Int
   ) {
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       guard cs.display != .none && cs.position != .absolute else { continue }
       guard cs.gridColumnStart > 0 && cs.gridRowStart > 0 else { continue }
 
@@ -105,6 +112,7 @@ extension LayoutStore {
   }
 
   private mutating func placeExplicitRowGridItems(
+    in arena: inout LayoutArena,
     childStart: Int,
     childCount: Int,
     colCount: Int,
@@ -116,9 +124,9 @@ extension LayoutStore {
     maxRowUsed: inout Int
   ) {
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       guard cs.display != .none && cs.position != .absolute else { continue }
       guard cs.gridRowStart > 0 && cs.gridColumnStart <= 0 else { continue }
 
@@ -149,6 +157,7 @@ extension LayoutStore {
   }
 
   private mutating func placeAutoRowGridItems(
+    in arena: inout LayoutArena,
     childStart: Int,
     childCount: Int,
     colCount: Int,
@@ -162,9 +171,9 @@ extension LayoutStore {
     var cursorRow = 0
     var cursorCol = 0
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       guard cs.display != .none && cs.position != .absolute else { continue }
       guard cs.gridRowStart <= 0 else { continue }
 

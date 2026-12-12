@@ -1,9 +1,9 @@
 /// Native two-pass SwiftUI `layoutPriority` main-axis distribution and CSS Flexbox §4.5 automatic
-/// minimum size resolution for `LayoutStore`.
+/// minimum size resolution for `LayoutSolver`.
 ///
 /// Operates strictly over `flexItemsScratch` with zero heap allocations.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal func lineHasDistinctPriorities(itemStart: Int, count: Int) -> Bool {
     guard count > 1 else { return false }
     let first = flexItemsScratch[itemStart].layoutPriority
@@ -19,6 +19,7 @@ extension LayoutStore {
   /// `min-height: auto`) to eligible items on a shrinking flex line while preserving any
   /// existing `minMain` (such as `aspectRatio`-transferred minimum bounds).
   internal mutating func applyAutoMinSizesForShrinkingLine(
+    in arena: inout LayoutArena,
     itemStart: Int,
     count: Int,
     axis: borrowing FlexAxisContext,
@@ -51,6 +52,7 @@ extension LayoutStore {
           isRoot: false
         )
         let measured = solveNode(
+          in: &arena,
           item.slotIndex, input: probeInput, measureLeaf: measureLeaf,
           customContainer: customContainer
         )
@@ -80,6 +82,7 @@ extension LayoutStore {
   ///    groups, protecting intra-group minimums and avoiding priority inversions on overflow.
   /// 3. Distributes any remaining positive space exclusively among `flexGrow > 0` items.
   internal mutating func resolvePriorityFlexLine(
+    in arena: inout LayoutArena,
     itemStart: Int,
     count: Int,
     availableMain: Float,
@@ -89,6 +92,7 @@ extension LayoutStore {
     customContainer: CustomContainerSolver?
   ) {
     let totalMargins = preparePriorityItems(
+      in: &arena,
       itemStart: itemStart, count: count, axis: axis,
       measureLeaf: measureLeaf, customContainer: customContainer
     )
@@ -165,6 +169,7 @@ extension LayoutStore {
   }
 
   private mutating func preparePriorityItems(
+    in arena: inout LayoutArena,
     itemStart: Int,
     count: Int,
     axis: borrowing FlexAxisContext,
@@ -199,6 +204,7 @@ extension LayoutStore {
           isRoot: false
         )
         let measured = solveNode(
+          in: &arena,
           item.slotIndex, input: probeInput, measureLeaf: measureLeaf,
           customContainer: customContainer
         )

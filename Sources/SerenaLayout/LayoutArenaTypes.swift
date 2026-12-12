@@ -1,5 +1,5 @@
-/// Internal `BitwiseCopyable` arena records, slot storage, and core node dispatch for
-/// `LayoutStore`.
+/// Dense retained geometry, child and track slices, and measurement and explanation caches.
+/// Solver scratch and recursion state have no place in the retained tree.
 
 internal struct GridTemplateEntry: BitwiseCopyable, Sendable {
   internal var colStart: UInt32
@@ -82,7 +82,27 @@ internal struct RetainedSlot: BitwiseCopyable, Sendable {
   }
 }
 
-extension LayoutStore {
+internal struct LayoutArena: ~Copyable, Sendable {
+  internal var slots: UniqueArray<RetainedSlot>
+  internal var measureCaches = UniqueArray<MeasureCache>()
+  internal var freeMeasureCaches = UniqueArray<UInt32>()
+  internal var measureCacheOverflows = UniqueArray<MeasureCacheOverflow>()
+  internal var freeMeasureCacheOverflows = UniqueArray<UInt32>()
+  internal var childArena: UniqueArray<UInt32>
+  internal var gridTemplates: UniqueArray<GridTemplateEntry>
+  internal var gridTrackArena: UniqueArray<GridTrack>
+  internal var explanations: UniqueArray<ExplanationRecord>
+  internal var recordExplanations: Bool
+
+  init(capacity: Int, recordExplanations: Bool) {
+    slots = UniqueArray(capacity: capacity)
+    childArena = UniqueArray(capacity: capacity)
+    gridTemplates = UniqueArray(capacity: capacity == 0 ? 0 : 4)
+    gridTrackArena = UniqueArray(capacity: capacity == 0 ? 0 : 16)
+    explanations = UniqueArray(capacity: recordExplanations ? capacity : 0)
+    self.recordExplanations = recordExplanations
+  }
+
   internal func liveSlotIndex(_ id: LayoutNodeID) -> Int? {
     let idx = Int(id.rawValue)
     guard idx >= 0 && idx < slots.count && slots[idx].alive else {
@@ -91,128 +111,15 @@ extension LayoutStore {
     return idx
   }
 
-  internal mutating func solveNode(
-    _ nodeIdx: Int,
-    input: borrowing SolveInput,
-    measureLeaf: LeafMeasure,
-    customContainer: CustomContainerSolver? = nil
-  ) -> SolveResult {
-    guard solveDepth < Self.maxSolveDepth else {
-      return .zero
-    }
-    let header = checkNodeEntry(nodeIdx, input: input)
-    if header.hit {
-      return header.cached
-    }
-
-    solveDepth += 1
-    let result: SolveResult
-    if header.display == .custom {
-      result = solveCustomContainer(
-        nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
-    } else if header.isLeaf {
-      result = solveLeaf(nodeIdx, input: input, measureLeaf: measureLeaf)
-    } else {
-      switch header.display {
-      case .flex:
-        result = solveFlex(
-          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
-      case .grid:
-        result = solveGrid(
-          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
-      case .block:
-        result = solveBlock(
-          nodeIdx, input: input, measureLeaf: measureLeaf, customContainer: customContainer)
-      case .none, .custom:
-        result = .zero
-      }
-    }
-    solveDepth -= 1
-
-    storeSolvedNode(nodeIdx, display: header.display, input: input, result: result)
-    return result
-  }
-
-  private mutating func checkNodeEntry(
-    _ nodeIdx: Int,
-    input: borrowing SolveInput
-  ) -> (hit: Bool, isLeaf: Bool, display: DisplayMode, cached: SolveResult) {
-    let display = slots[nodeIdx].style.display
-    if display == .none {
-      if input.runMode == .performLayout {
-        collapseDisplayNone(nodeIdx)
-      }
-      return (true, false, .none, .zero)
-    }
-    let flags = slots[nodeIdx].styleFlags
-    if input.runMode == .computeSize {
-      let mcIdx = slots[nodeIdx].measureCacheIndex
-      if mcIdx != Self.noIndex {
-        let cached: SolveResult? =
-          replayingExplanation
-          ? measureCaches[Int(mcIdx)].peek(
-            input, styleFlags: flags, overflows: measureCacheOverflows
-          )
-          : measureCaches[Int(mcIdx)].lookup(
-            input, styleFlags: flags, overflows: measureCacheOverflows
-          )
-        if let cached {
-          lastCacheHitCount += 1
-          return (true, false, display, cached)
-        }
-      }
-      if !slots[nodeIdx].dirty, slots[nodeIdx].finalCache.matches(input, styleFlags: flags) {
-        lastCacheHitCount += 1
-        return (true, false, display, slots[nodeIdx].finalCache.result)
-      }
-    } else if !slots[nodeIdx].dirty, slots[nodeIdx].finalCache.matches(input, styleFlags: flags) {
-      lastCacheHitCount += 1
-      return (true, false, display, slots[nodeIdx].finalCache.result)
-    }
-    if input.runMode == .performLayout {
-      lastComputedNodeCount += 1
-    }
-    let isLeaf = slots[nodeIdx].childCount == 0 && display != .grid && display != .custom
-    return (false, isLeaf, display, .zero)
-  }
-
-  private mutating func storeSolvedNode(
-    _ nodeIdx: Int,
-    display: DisplayMode,
-    input: borrowing SolveInput,
-    result: SolveResult
-  ) {
-    if replayingExplanation {
-      if input.runMode == .performLayout && recordExplanations {
-        recordNodeExplanation(nodeIdx, display: display, input: input, result: result)
-      }
-      return
-    }
-    if input.runMode == .performLayout {
-      slots[nodeIdx].dirty = false
-      slots[nodeIdx].hasLaidOut = true
-      slots[nodeIdx].rawFirstBaseline = result.rawFirstBaseline
-      slots[nodeIdx].rawLastBaseline = result.rawLastBaseline
-      slots[nodeIdx].finalCache.store(input: input, result: result)
-      if recordExplanations {
-        recordNodeExplanation(nodeIdx, display: display, input: input, result: result)
-      }
-    } else {
-      let flags = slots[nodeIdx].styleFlags
-      let mcIdx = ensureMeasureCache(for: nodeIdx)
-      measureCaches[mcIdx].store(
-        input: input,
-        styleFlags: flags,
-        result: result,
-        overflows: &measureCacheOverflows,
-        freeOverflows: &freeMeasureCacheOverflows
-      )
+  internal mutating func ensureExplanationsAllocated() {
+    while explanations.count < slots.count {
+      explanations.append(.empty)
     }
   }
 
   internal mutating func ensureMeasureCache(for nodeIdx: Int) -> Int {
     let existing = slots[nodeIdx].measureCacheIndex
-    if existing != Self.noIndex {
+    if existing != LayoutStore.noIndex {
       return Int(existing)
     }
     if let reused = freeMeasureCaches.popLast() {
@@ -228,58 +135,14 @@ extension LayoutStore {
 
   internal mutating func invalidateMeasureCache(for nodeIdx: Int) {
     let mcIdx = slots[nodeIdx].measureCacheIndex
-    if mcIdx != Self.noIndex {
+    if mcIdx != LayoutStore.noIndex {
       measureCaches[Int(mcIdx)].invalidate()
     }
   }
 
   internal func hasMeasureCacheEntries(for nodeIdx: Int) -> Bool {
     let mcIdx = slots[nodeIdx].measureCacheIndex
-    return mcIdx != Self.noIndex && measureCaches[Int(mcIdx)].validMask != 0
-  }
-
-  internal mutating func collapseDisplayNone(_ nodeIdx: Int, depth: Int = 0) {
-    guard depth < Self.maxSolveDepth else {
-      return
-    }
-    if !replayingExplanation {
-      slots[nodeIdx].layout = .zero
-      slots[nodeIdx].rawFirstBaseline = .nan
-      slots[nodeIdx].rawLastBaseline = .nan
-      slots[nodeIdx].dirty = false
-      slots[nodeIdx].hasLaidOut = true
-      slots[nodeIdx].finalCache.valid = false
-      invalidateMeasureCache(for: nodeIdx)
-    }
-    if recordExplanations {
-      ensureExplanationsAllocated()
-      explanations[nodeIdx] = ExplanationRecord(
-        valid: true,
-        display: .none,
-        availableWidth: .nan,
-        availableHeight: .nan,
-        intrinsicWidth: 0,
-        intrinsicHeight: 0,
-        clampedByMinMax: false,
-        flexDelta: 0,
-        finalRect: .zero,
-        flags: [.displayNone],
-        gridColStart: 0,
-        gridColSpan: 0,
-        gridRowStart: 0,
-        gridRowSpan: 0,
-        flexLineIndex: 0
-      )
-    }
-
-    let start = Int(slots[nodeIdx].childStart)
-    let count = Int(slots[nodeIdx].childCount)
-    for offset in 0..<count {
-      let childRaw = childArena[start + offset]
-      if let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) {
-        collapseDisplayNone(childIdx, depth: depth + 1)
-      }
-    }
+    return mcIdx != LayoutStore.noIndex && measureCaches[Int(mcIdx)].validMask != 0
   }
 
   internal mutating func resetParentExplanation(
@@ -347,23 +210,23 @@ extension LayoutStore {
       return filterValidChildrenSmall(children, for: parent)
     }
     var forbidden: Set<UInt32> = [parent.rawValue]
-    var ancestor = slots[Int(parent.rawValue)].parent
+    var ancestor = arena.slots[Int(parent.rawValue)].parent
     var steps = 0
-    let maxSteps = slots.count
+    let maxSteps = arena.slots.count
     while ancestor != Self.noIndex && steps < maxSteps {
       forbidden.insert(ancestor)
       let aIdx = Int(ancestor)
-      guard aIdx >= 0 && aIdx < slots.count && slots[aIdx].alive else {
+      guard aIdx >= 0 && aIdx < arena.slots.count && arena.slots[aIdx].alive else {
         break
       }
-      ancestor = slots[aIdx].parent
+      ancestor = arena.slots[aIdx].parent
       steps += 1
     }
 
     var accepted: [LayoutNodeID] = []
     accepted.reserveCapacity(children.count)
     for child in children {
-      guard liveSlotIndex(child) != nil else {
+      guard arena.liveSlotIndex(child) != nil else {
         continue
       }
       if forbidden.insert(child.rawValue).inserted {
@@ -381,7 +244,7 @@ extension LayoutStore {
     accepted.reserveCapacity(children.count)
     for child in children {
       let raw = child.rawValue
-      guard liveSlotIndex(child) != nil, raw != parent.rawValue else {
+      guard arena.liveSlotIndex(child) != nil, raw != parent.rawValue else {
         continue
       }
       var duplicate = false
@@ -398,36 +261,36 @@ extension LayoutStore {
   }
 
   private func isAncestor(_ candidate: UInt32, of nodeRaw: UInt32) -> Bool {
-    var cursor = slots[Int(nodeRaw)].parent
+    var cursor = arena.slots[Int(nodeRaw)].parent
     var steps = 0
-    let maxSteps = slots.count
+    let maxSteps = arena.slots.count
     while cursor != Self.noIndex && steps < maxSteps {
       if cursor == candidate {
         return true
       }
       let cIdx = Int(cursor)
-      guard cIdx >= 0 && cIdx < slots.count && slots[cIdx].alive else {
+      guard cIdx >= 0 && cIdx < arena.slots.count && arena.slots[cIdx].alive else {
         break
       }
-      cursor = slots[cIdx].parent
+      cursor = arena.slots[cIdx].parent
       steps += 1
     }
     return false
   }
 
   internal mutating func detachFromOtherParent(childRaw: UInt32, newParentRaw: UInt32) {
-    guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
+    guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
       return
     }
-    let oldParentRaw = slots[childIdx].parent
+    let oldParentRaw = arena.slots[childIdx].parent
     guard oldParentRaw != Self.noIndex && oldParentRaw != newParentRaw else {
       return
     }
-    if let oldParentIdx = liveSlotIndex(LayoutNodeID(rawValue: oldParentRaw)) {
+    if let oldParentIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: oldParentRaw)) {
       removeChildRaw(childRaw, fromParentIndex: oldParentIdx)
       markDirty(LayoutNodeID(rawValue: oldParentRaw))
     }
-    slots[childIdx].parent = Self.noIndex
+    arena.slots[childIdx].parent = Self.noIndex
   }
 
   internal mutating func appendGridTracks(
@@ -437,13 +300,13 @@ extension LayoutStore {
     autoRepeatMin: Float = 0,
     autoRepeatMax: GridTrackMax = .fr(1)
   ) -> GridTemplateEntry {
-    let colStart = UInt32(gridTrackArena.count)
+    let colStart = UInt32(arena.gridTrackArena.count)
     for track in columns {
-      gridTrackArena.append(track)
+      arena.gridTrackArena.append(track)
     }
-    let rowStart = UInt32(gridTrackArena.count)
+    let rowStart = UInt32(arena.gridTrackArena.count)
     for track in rows {
-      gridTrackArena.append(track)
+      arena.gridTrackArena.append(track)
     }
     return GridTemplateEntry(
       colStart: colStart,
@@ -459,25 +322,25 @@ extension LayoutStore {
 
   internal mutating func compactGridTrackArena() {
     var compacted = UniqueArray<GridTrack>(capacity: max(16, liveGridTracks))
-    for idx in 0..<gridTemplates.count where gridTemplates[idx].alive {
-      let entry = gridTemplates[idx]
+    for idx in 0..<arena.gridTemplates.count where arena.gridTemplates[idx].alive {
+      let entry = arena.gridTemplates[idx]
       let newColStart = UInt32(compacted.count)
       for offset in 0..<Int(entry.colCount) {
-        compacted.append(gridTrackArena[Int(entry.colStart) + offset])
+        compacted.append(arena.gridTrackArena[Int(entry.colStart) + offset])
       }
       let newRowStart = UInt32(compacted.count)
       for offset in 0..<Int(entry.rowCount) {
-        compacted.append(gridTrackArena[Int(entry.rowStart) + offset])
+        compacted.append(arena.gridTrackArena[Int(entry.rowStart) + offset])
       }
-      gridTemplates[idx].colStart = newColStart
-      gridTemplates[idx].rowStart = newRowStart
+      arena.gridTemplates[idx].colStart = newColStart
+      arena.gridTemplates[idx].rowStart = newRowStart
     }
-    gridTrackArena = compacted
+    arena.gridTrackArena = compacted
   }
 
   internal func childrenMatchSlice(_ children: [LayoutNodeID], start: Int) -> Bool {
     for i in 0..<children.count {
-      if childArena[start + i] != children[i].rawValue {
+      if arena.childArena[start + i] != children[i].rawValue {
         return false
       }
     }
@@ -485,42 +348,43 @@ extension LayoutStore {
   }
 
   internal mutating func attachParent(_ parentRaw: UInt32, toChildRaw childRaw: UInt32) {
-    guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
+    guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else {
       return
     }
-    slots[childIdx].parent = parentRaw
+    arena.slots[childIdx].parent = parentRaw
   }
 
   internal mutating func removeChildRaw(_ targetRaw: UInt32, fromParentIndex pIdx: Int) {
-    let start = Int(slots[pIdx].childStart)
-    let count = Int(slots[pIdx].childCount)
+    let start = Int(arena.slots[pIdx].childStart)
+    let count = Int(arena.slots[pIdx].childCount)
     var writeOffset = 0
     var removed = 0
     for readOffset in 0..<count {
-      let childRaw = childArena[start + readOffset]
+      let childRaw = arena.childArena[start + readOffset]
       if childRaw == targetRaw {
         removed += 1
       } else {
-        childArena[start + writeOffset] = childRaw
+        arena.childArena[start + writeOffset] = childRaw
         writeOffset += 1
       }
     }
-    slots[pIdx].childCount = UInt32(writeOffset)
+    arena.slots[pIdx].childCount = UInt32(writeOffset)
     liveChildLinks -= removed
   }
 
   internal mutating func compactChildArena() {
     var compacted = UniqueArray<UInt32>(capacity: max(16, liveChildLinks))
-    for idx in 0..<slots.count where slots[idx].alive && slots[idx].childCount > 0 {
-      let oldStart = Int(slots[idx].childStart)
-      let count = Int(slots[idx].childCount)
+    for idx in 0..<arena.slots.count where arena.slots[idx].alive && arena.slots[idx].childCount > 0
+    {
+      let oldStart = Int(arena.slots[idx].childStart)
+      let count = Int(arena.slots[idx].childCount)
       let newStart = UInt32(compacted.count)
       for offset in 0..<count {
-        compacted.append(childArena[oldStart + offset])
+        compacted.append(arena.childArena[oldStart + offset])
       }
-      slots[idx].childStart = newStart
+      arena.slots[idx].childStart = newStart
     }
-    childArena = compacted
+    arena.childArena = compacted
   }
 
   internal func gridTemplateMatches(
@@ -528,16 +392,16 @@ extension LayoutStore {
     columns: [GridTrack],
     rows: [GridTrack]
   ) -> Bool {
-    let entry = gridTemplates[entryIdx]
+    let entry = arena.gridTemplates[entryIdx]
     guard Int(entry.colCount) == columns.count && Int(entry.rowCount) == rows.count else {
       return false
     }
     let colStart = Int(entry.colStart)
-    for i in 0..<columns.count where gridTrackArena[colStart + i] != columns[i] {
+    for i in 0..<columns.count where arena.gridTrackArena[colStart + i] != columns[i] {
       return false
     }
     let rowStart = Int(entry.rowStart)
-    for i in 0..<rows.count where gridTrackArena[rowStart + i] != rows[i] {
+    for i in 0..<rows.count where arena.gridTrackArena[rowStart + i] != rows[i] {
       return false
     }
     return true

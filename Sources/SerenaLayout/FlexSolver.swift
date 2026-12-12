@@ -1,4 +1,4 @@
-/// Pure-Swift Flexbox layout solver operating over `LayoutStore`'s `UniqueArray` scratch stacks.
+/// Pure-Swift Flexbox layout solver operating over `LayoutSolver`'s `UniqueArray` scratch stacks.
 
 internal struct FlexItem: BitwiseCopyable, Sendable {
   internal static let flagFrozen: UInt16 = 1 << 0
@@ -135,28 +135,32 @@ internal struct FlexAxisContext: BitwiseCopyable {
   internal var justifyContent: JustifyContent
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func solveFlex(
+    in arena: inout LayoutArena,
     _ nodeIdx: Int,
     input: borrowing SolveInput,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver? = nil
   ) -> SolveResult {
-    let box = Self.resolveBox(style: slots[nodeIdx].style, input: input, isContainer: true)
-    let axis = Self.makeFlexAxisContext(style: slots[nodeIdx].style, box: box)
+    let box = Self.resolveBox(style: arena.slots[nodeIdx].style, input: input, isContainer: true)
+    let axis = Self.makeFlexAxisContext(style: arena.slots[nodeIdx].style, box: box)
     let itemBase = flexItemsScratch.count
     let lineBase = flexLinesScratch.count
 
     let itemCount = collectFlexItems(
+      in: &arena,
       nodeIdx: nodeIdx, axis: axis, runMode: input.runMode,
       measureLeaf: measureLeaf, customContainer: customContainer
     )
     let lineCount = collectFlexLines(itemBase: itemBase, itemCount: itemCount, axis: axis)
     resolveFlexLinesMainSizes(
+      in: &arena,
       lineBase: lineBase, lineCount: lineCount, itemBase: itemBase,
       axis: axis, measureLeaf: measureLeaf, customContainer: customContainer
     )
     resolveFlexLinesCrossSizes(
+      in: &arena,
       lineBase: lineBase, lineCount: lineCount, itemBase: itemBase,
       axis: axis, measureLeaf: measureLeaf, customContainer: customContainer
     )
@@ -165,6 +169,7 @@ extension LayoutStore {
       lineBase: lineBase, lineCount: lineCount, box: box, axis: axis
     )
     let (crossLeading, crossBetween) = finalizeFlexLineCrossSizes(
+      in: &arena,
       lineBase: lineBase, lineCount: lineCount, itemBase: itemBase,
       axis: axis, finalInnerCross: summary.finalInnerCross
     )
@@ -172,12 +177,14 @@ extension LayoutStore {
     let baselines: (first: Float?, last: Float?)
     if input.runMode == .performLayout {
       baselines = positionFlexLines(
+        in: &arena,
         lineBase: lineBase, lineCount: lineCount, itemBase: itemBase,
         axis: axis, finalSize: summary.finalSize, finalInnerMain: summary.finalInnerMain,
         crossLeading: crossLeading, crossBetween: crossBetween,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
       positionAbsoluteChildren(
+        in: &arena,
         parentIdx: nodeIdx, parentSize: summary.finalSize,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -282,32 +289,35 @@ extension LayoutStore {
   }
 
   private mutating func collectFlexItems(
+    in arena: inout LayoutArena,
     nodeIdx: Int,
     axis: borrowing FlexAxisContext,
     runMode: RunMode,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver?
   ) -> Int {
-    let childStart = Int(slots[nodeIdx].childStart)
-    let childCount = Int(slots[nodeIdx].childCount)
+    let childStart = Int(arena.slots[nodeIdx].childStart)
+    let childCount = Int(arena.slots[nodeIdx].childCount)
     var collected = 0
 
     let parentW = axis.isRow ? axis.definiteInnerMain : axis.definiteInnerCross
     let parentH = axis.isRow ? axis.definiteInnerCross : axis.definiteInnerMain
 
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      if slots[childIdx].style.display == .none {
-        if runMode == .performLayout { collapseDisplayNone(childIdx) }
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      if arena.slots[childIdx].style.display == .none {
+        if runMode == .performLayout { collapseDisplayNone(in: &arena, childIdx) }
         continue
       }
-      if slots[childIdx].style.position == .absolute { continue }
+      if arena.slots[childIdx].style.position == .absolute { continue }
 
       if let probeInput = prepareFlexItemOrAppend(
+        in: &arena,
         childIdx: childIdx, axis: axis, parentW: parentW, parentH: parentH
       ) {
         let measured = solveNode(
+          in: &arena,
           childIdx, input: probeInput, measureLeaf: measureLeaf, customContainer: customContainer
         )
         finalizeProbedFlexItem(

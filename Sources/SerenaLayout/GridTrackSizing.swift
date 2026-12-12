@@ -1,6 +1,6 @@
 /// CSS Grid track maximization, iterative `fr` freeze distribution, and LTR/RTL offset math.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func maximizeNonFrTracks(
     trackBase: Int,
     trackCount: Int,
@@ -75,6 +75,7 @@ extension LayoutStore {
   }
 
   internal mutating func distributeFrTracks(
+    in arena: inout LayoutArena,
     trackBase: Int,
     trackCount: Int,
     gap: Float,
@@ -105,6 +106,7 @@ extension LayoutStore {
       )
     } else {
       distributeUnconstrainedFrTracks(
+        in: &arena,
         trackBase: trackBase, trackCount: trackCount, gap: gap, isColumn: isColumn,
         metrics: metrics, itemBase: itemBase, itemCount: itemCount,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
@@ -164,6 +166,7 @@ extension LayoutStore {
   }
 
   private mutating func distributeUnconstrainedFrTracks(
+    in arena: inout LayoutArena,
     trackBase: Int,
     trackCount: Int,
     gap: Float,
@@ -202,12 +205,14 @@ extension LayoutStore {
       if isColumn {
         let mode: AvailableSpace = box.availInnerW.isMinContent ? .minContent : .maxContent
         needed = measureGridItemWidth(
+          in: &arena,
           itemIndex: itemBase + i, availMode: mode,
           box: box, measureLeaf: measureLeaf, customContainer: customContainer
         )
       } else {
         needed =
           measureGridItemHeight(
+            in: &arena,
             itemIndex: itemBase + i, cellW: item.resolvedCellW, metrics: metrics,
             box: box, measureLeaf: measureLeaf, customContainer: customContainer
           ).outerH

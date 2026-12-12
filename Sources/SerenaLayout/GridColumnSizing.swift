@@ -1,6 +1,6 @@
 /// CSS Grid column track initialization and intrinsic/spanning column resolution.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal static func makeInitialTrackState(
     _ track: GridTrack,
     percentRef: Float?
@@ -46,6 +46,7 @@ extension LayoutStore {
   }
 
   internal mutating func resolveGridColumns(
+    in arena: inout LayoutArena,
     itemBase: Int,
     itemCount: Int,
     metrics: GridMetrics,
@@ -63,6 +64,7 @@ extension LayoutStore {
       let tIdx = metrics.colBase + item.colStart
       if gridTracksScratch[tIdx].collapsed { continue }
       applySingleItemToColumnTrack(
+        in: &arena,
         itemIndex: itemBase + i,
         trackIndex: tIdx,
         forceMinMode: forceMinMode,
@@ -77,6 +79,7 @@ extension LayoutStore {
       let item = gridItemsScratch[itemBase + i]
       guard item.colSpan > 1 else { continue }
       distributeSpanningColumnContribution(
+        in: &arena,
         itemIndex: itemBase + i,
         metrics: metrics,
         forceMinMode: forceMinMode,
@@ -96,6 +99,7 @@ extension LayoutStore {
     )
 
     distributeFrTracks(
+      in: &arena,
       trackBase: metrics.colBase,
       trackCount: metrics.colCount,
       gap: metrics.colGap,
@@ -111,6 +115,7 @@ extension LayoutStore {
   }
 
   private mutating func applySingleItemToColumnTrack(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     trackIndex: Int,
     forceMinMode: Bool,
@@ -126,12 +131,14 @@ extension LayoutStore {
     case .percent:
       guard gridTracksScratch[trackIndex].growthLimit.isInfinite else { return }
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: forceMinMode ? .minContent : .maxContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
       gridTracksScratch[trackIndex].baseSize = max(gridTracksScratch[trackIndex].baseSize, w)
     case .minContent:
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .minContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -139,6 +146,7 @@ extension LayoutStore {
       gridTracksScratch[trackIndex].growthLimit = gridTracksScratch[trackIndex].baseSize
     case .maxContent:
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .maxContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -147,6 +155,7 @@ extension LayoutStore {
     case .auto:
       let mode: AvailableSpace = forceMinMode ? .minContent : .maxContent
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: mode,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -154,6 +163,7 @@ extension LayoutStore {
     case .fitContent(let cap):
       let safeCap = LayoutSanitize.finiteNonNegative(cap)
       let minW = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .minContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -161,6 +171,7 @@ extension LayoutStore {
         forceMinMode
         ? minW
         : measureGridItemWidth(
+          in: &arena,
           itemIndex: itemIndex, availMode: .maxContent,
           box: box, measureLeaf: measureLeaf, customContainer: customContainer
         )
@@ -175,12 +186,14 @@ extension LayoutStore {
     case .fr:
       guard !unconstrainedMax else { return }
       let minW = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .minContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
       gridTracksScratch[trackIndex].baseSize = max(gridTracksScratch[trackIndex].baseSize, minW)
     case .minmax(let minT, let maxT):
       applySingleItemToMinMaxColumn(
+        in: &arena,
         itemIndex: itemIndex, trackIndex: trackIndex, minT: minT, maxT: maxT,
         forceMinMode: forceMinMode, box: box,
         measureLeaf: measureLeaf, customContainer: customContainer
@@ -189,8 +202,9 @@ extension LayoutStore {
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   private mutating func applySingleItemToMinMaxColumn(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     trackIndex: Int,
     minT: GridTrackMin,
@@ -208,6 +222,7 @@ extension LayoutStore {
       break
     case .minContent, .auto:
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .minContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -215,6 +230,7 @@ extension LayoutStore {
       gridTracksScratch[trackIndex].baseSize = max(gridTracksScratch[trackIndex].baseSize, w)
     case .maxContent:
       let w = measureGridItemWidth(
+        in: &arena,
         itemIndex: itemIndex, availMode: .maxContent,
         box: box, measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -223,6 +239,7 @@ extension LayoutStore {
     }
 
     applySingleItemToMinMaxColumnMax(
+      in: &arena,
       itemIndex: itemIndex,
       trackIndex: trackIndex,
       maxT: maxT,
@@ -236,6 +253,7 @@ extension LayoutStore {
   }
 
   private mutating func applySingleItemToMinMaxColumnMax(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     trackIndex: Int,
     maxT: GridTrackMax,
@@ -255,6 +273,7 @@ extension LayoutStore {
         w = cachedMin
       } else {
         w = measureGridItemWidth(
+          in: &arena,
           itemIndex: itemIndex, availMode: .minContent,
           box: box, measureLeaf: measureLeaf, customContainer: customContainer
         )
@@ -270,6 +289,7 @@ extension LayoutStore {
           w = cachedMin
         } else {
           w = measureGridItemWidth(
+            in: &arena,
             itemIndex: itemIndex, availMode: .minContent,
             box: box, measureLeaf: measureLeaf, customContainer: customContainer
           )
@@ -278,6 +298,7 @@ extension LayoutStore {
         w = cachedMax
       } else {
         w = measureGridItemWidth(
+          in: &arena,
           itemIndex: itemIndex, availMode: .maxContent,
           box: box, measureLeaf: measureLeaf, customContainer: customContainer
         )
@@ -293,6 +314,7 @@ extension LayoutStore {
         maxW = cachedMax
       } else {
         maxW = measureGridItemWidth(
+          in: &arena,
           itemIndex: itemIndex, availMode: forceMinMode ? .minContent : .maxContent,
           box: box, measureLeaf: measureLeaf, customContainer: customContainer
         )
@@ -304,6 +326,7 @@ extension LayoutStore {
   }
 
   private mutating func distributeSpanningColumnContribution(
+    in arena: inout LayoutArena,
     itemIndex: Int,
     metrics: GridMetrics,
     forceMinMode: Bool,
@@ -326,6 +349,7 @@ extension LayoutStore {
     let availMode: AvailableSpace =
       (forceMinMode || (intrinsicCount == 0 && !unconstrainedMax)) ? .minContent : .maxContent
     let outerW = measureGridItemWidth(
+      in: &arena,
       itemIndex: itemIndex, availMode: availMode,
       box: box, measureLeaf: measureLeaf, customContainer: customContainer
     )

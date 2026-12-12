@@ -1,11 +1,12 @@
 /// Safe, zero-ARC, zero-allocation custom container driver for `DisplayMode.custom` nodes.
 ///
-/// Temporarily assumes unique ownership of the live `LayoutStore` via a zero-allocation sentinel
+/// Temporarily assumes unique ownership of the live arena and solver via a zero-allocation sentinel
 /// swap so custom container callbacks (`CustomLayout`, `ViewThatFits`, declarative grids) measure
 /// and place children directly against the live arena with full cache reuse and arbitrary nesting.
 
 package struct CustomLayoutDriver: ~Copyable {
-  internal var store: LayoutStore
+  internal var arena: LayoutArena
+  internal var solver: LayoutSolver
   internal let containerIdx: Int
   internal let runMode: RunMode
   internal let contentOriginX: Float
@@ -18,7 +19,7 @@ package struct CustomLayoutDriver: ~Copyable {
 
   /// Number of direct children attached to the active custom container.
   package var childCount: Int {
-    Int(store.slots[containerIdx].childCount)
+    Int(arena.slots[containerIdx].childCount)
   }
 
   /// Whether this invocation is performing final placement (`true`) or size probing (`false`).
@@ -33,12 +34,12 @@ package struct CustomLayoutDriver: ~Copyable {
 
   /// Returns the `LayoutNodeID` of the child at `index`, or `nil` if out of range.
   package func childID(at index: Int) -> LayoutNodeID? {
-    let count = Int(store.slots[containerIdx].childCount)
+    let count = Int(arena.slots[containerIdx].childCount)
     guard index >= 0 && index < count else {
       return nil
     }
-    let start = Int(store.slots[containerIdx].childStart)
-    return LayoutNodeID(rawValue: store.childArena[start + index])
+    let start = Int(arena.slots[containerIdx].childStart)
+    return LayoutNodeID(rawValue: arena.childArena[start + index])
   }
 
   /// Returns the `CompactStyle` of the child at `index`, or `nil` if out of range.
@@ -46,7 +47,7 @@ package struct CustomLayoutDriver: ~Copyable {
     guard let id = childID(at: index) else {
       return nil
     }
-    return store.style(of: id)
+    return style(of: id)
   }
 
   /// Returns the `CompactStyle` of `child`, or `nil` if `child` does not belong to this container.
@@ -54,7 +55,7 @@ package struct CustomLayoutDriver: ~Copyable {
     guard let idx = verifiedChildIndex(child) else {
       return nil
     }
-    return store.slots[idx].style
+    return arena.slots[idx].style
   }
 
   /// Measures a direct child under `(availableWidth, availableHeight)` using the live cache.
@@ -78,7 +79,8 @@ package struct CustomLayoutDriver: ~Copyable {
       runMode: .computeSize,
       isRoot: false
     )
-    let result = store.solveNode(
+    let result = solver.solveNode(
+      in: &arena,
       childIdx,
       input: childInput,
       measureLeaf: measureLeaf,
@@ -106,7 +108,7 @@ package struct CustomLayoutDriver: ~Copyable {
     guard runMode == .performLayout, let childIdx = verifiedChildIndex(child) else {
       return
     }
-    guard store.slots[childIdx].style.display != .none else {
+    guard arena.slots[childIdx].style.display != .none else {
       return
     }
     let safeX = LayoutSanitize.finiteOrZero(x)
@@ -123,7 +125,8 @@ package struct CustomLayoutDriver: ~Copyable {
       runMode: .performLayout,
       isRoot: false
     )
-    let childResult = store.solveNode(
+    let childResult = solver.solveNode(
+      in: &arena,
       childIdx,
       input: childInput,
       measureLeaf: measureLeaf,
@@ -135,19 +138,15 @@ package struct CustomLayoutDriver: ~Copyable {
       width: childResult.size.x,
       height: childResult.size.y
     )
-    if !store.replayingExplanation {
-      store.slots[childIdx].layout = rect
+    if !solver.replayingExplanation {
+      arena.slots[childIdx].layout = rect
     }
-    store.resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-  }
-
-  internal consuming func releaseStore() -> LayoutStore {
-    store
+    arena.resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
   }
 
   private func verifiedChildIndex(_ child: LayoutNodeID) -> Int? {
-    guard let childIdx = store.liveSlotIndex(child),
-      store.slots[childIdx].parent == UInt32(containerIdx)
+    guard let childIdx = arena.liveSlotIndex(child),
+      arena.slots[childIdx].parent == UInt32(containerIdx)
     else {
       return nil
     }
@@ -155,14 +154,15 @@ package struct CustomLayoutDriver: ~Copyable {
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func solveCustomContainer(
+    in arena: inout LayoutArena,
     _ nodeIdx: Int,
     input: borrowing SolveInput,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver?
   ) -> SolveResult {
-    let style = slots[nodeIdx].style
+    let style = arena.slots[nodeIdx].style
     let box = Self.resolveBox(style: style, input: input, isContainer: true)
     guard let customContainer else {
       let (w, wc) = box.clampWidth(box.definiteW ?? box.insetH)
@@ -177,7 +177,7 @@ extension LayoutStore {
     }
 
     if input.runMode == .performLayout {
-      prepareCustomContainerChildren(nodeIdx)
+      prepareCustomContainerChildren(in: &arena, nodeIdx)
     }
 
     let containerInnerW =
@@ -186,10 +186,12 @@ extension LayoutStore {
       box.definiteH.map { max(0, $0 - box.insetV) } ?? box.availInnerH.definiteValue
     let nodeID = LayoutNodeID(rawValue: UInt32(nodeIdx))
     let measured: LeafMeasurement = withoutActuallyEscaping(measureLeaf) { escapingLeaf in
-      var moved = LayoutStore(emptySentinel: ())
+      var moved = LayoutSolver(reserveScratch: false)
+      var tree = LayoutArena(capacity: 0, recordExplanations: false)
+      swap(&arena, &tree)
       swap(&self, &moved)
       var driver = CustomLayoutDriver(
-        store: moved,
+        arena: tree, solver: moved,
         containerIdx: nodeIdx,
         runMode: input.runMode,
         contentOriginX: box.insetLeft,
@@ -201,7 +203,8 @@ extension LayoutStore {
         customContainer: customContainer
       )
       let result = customContainer(nodeID, box.availInnerW, box.availInnerH, &driver)
-      self = driver.releaseStore()
+      swap(&self, &driver.solver)
+      swap(&arena, &driver.arena)
       return result
     }
 
@@ -213,6 +216,7 @@ extension LayoutStore {
 
     if input.runMode == .performLayout {
       positionAbsoluteChildren(
+        in: &arena,
         parentIdx: nodeIdx,
         parentSize: finalSize,
         measureLeaf: measureLeaf,
@@ -237,18 +241,19 @@ extension LayoutStore {
 
   /// Collapses direct `display: .none` children and clears non-absolute direct child rects before
   /// invoking the custom layout callback, preserving `finalCache` so placed children still hit.
-  private mutating func prepareCustomContainerChildren(_ nodeIdx: Int) {
-    let start = Int(slots[nodeIdx].childStart)
-    let count = Int(slots[nodeIdx].childCount)
+  private mutating func prepareCustomContainerChildren(in arena: inout LayoutArena, _ nodeIdx: Int)
+  {
+    let start = Int(arena.slots[nodeIdx].childStart)
+    let count = Int(arena.slots[nodeIdx].childCount)
     for offset in 0..<count {
-      let childRaw = childArena[start + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[start + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       if cs.display == .none {
-        collapseDisplayNone(childIdx)
+        collapseDisplayNone(in: &arena, childIdx)
       } else if cs.position != .absolute {
         if !replayingExplanation {
-          slots[childIdx].layout = .zero
+          arena.slots[childIdx].layout = .zero
         }
       }
     }

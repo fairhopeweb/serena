@@ -1,16 +1,17 @@
-/// Block layout and RTL/auto-margin-aware Absolute positioning solvers for `LayoutStore`.
+/// Block layout and RTL/auto-margin-aware Absolute positioning solvers for `LayoutSolver`.
 
-extension LayoutStore {
+extension LayoutSolver {
   internal mutating func solveBlock(
+    in arena: inout LayoutArena,
     _ nodeIdx: Int,
     input: borrowing SolveInput,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver? = nil
   ) -> SolveResult {
-    let box = Self.resolveBox(style: slots[nodeIdx].style, input: input, isContainer: true)
-    let childStart = Int(slots[nodeIdx].childStart)
-    let childCount = Int(slots[nodeIdx].childCount)
-    let isRTL = slots[nodeIdx].style.layoutDirection.isRTL
+    let box = Self.resolveBox(style: arena.slots[nodeIdx].style, input: input, isContainer: true)
+    let childStart = Int(arena.slots[nodeIdx].childStart)
+    let childCount = Int(arena.slots[nodeIdx].childCount)
+    let isRTL = arena.slots[nodeIdx].style.layoutDirection.isRTL
 
     let parentInnerW = box.definiteW.map { max(0, $0 - box.insetH) }
     let parentInnerH = box.definiteH.map { max(0, $0 - box.insetV) }
@@ -21,9 +22,10 @@ extension LayoutStore {
     var needsHorizontalPass = isRTL
 
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)),
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)),
         let prepared = prepareBlockChild(
+          in: &arena,
           childIdx: childIdx, box: box, parentInnerW: parentInnerW, parentInnerH: parentInnerH,
           runMode: input.runMode, isRTL: isRTL
         )
@@ -31,10 +33,12 @@ extension LayoutStore {
 
       if prepared.hasAutoH { needsHorizontalPass = true }
       let childResult = solveNode(
+        in: &arena,
         childIdx, input: prepared.childInput, measureLeaf: measureLeaf,
         customContainer: customContainer
       )
       recordBlockChildLayout(
+        in: &arena,
         childIdx: childIdx, childY: cursorY + prepared.mTop, mLeft: prepared.mLeft,
         insetLeft: box.insetLeft, runMode: input.runMode, childResult: childResult,
         firstBaseline: &firstBaseline, lastBaseline: &lastBaseline
@@ -52,10 +56,12 @@ extension LayoutStore {
     if input.runMode == .performLayout {
       if needsHorizontalPass {
         alignBlockChildrenHorizontally(
+          in: &arena,
           childStart: childStart, childCount: childCount, box: box, finalW: finalW, isRTL: isRTL
         )
       }
       positionAbsoluteChildren(
+        in: &arena,
         parentIdx: nodeIdx, parentSize: finalSize,
         measureLeaf: measureLeaf, customContainer: customContainer
       )
@@ -73,6 +79,7 @@ extension LayoutStore {
   }
 
   private mutating func recordBlockChildLayout(
+    in arena: inout LayoutArena,
     childIdx: Int,
     childY: Float,
     mLeft: Float,
@@ -96,16 +103,17 @@ extension LayoutStore {
         height: childResult.size.y
       )
       if !replayingExplanation {
-        slots[childIdx].layout = rect
+        arena.slots[childIdx].layout = rect
       }
-      if recordExplanations {
-        resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-        explanations[childIdx].flags.insert(.blockItem)
+      if arena.recordExplanations {
+        arena.resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+        arena.explanations[childIdx].flags.insert(.blockItem)
       }
     }
   }
 
   private mutating func prepareBlockChild(
+    in arena: inout LayoutArena,
     childIdx: Int,
     box: borrowing ResolvedBox,
     parentInnerW: Float?,
@@ -116,9 +124,9 @@ extension LayoutStore {
     childInput: SolveInput, mLeft: Float, mRight: Float, mTop: Float, mBottom: Float,
     hasAutoH: Bool
   )? {
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     if cs.display == .none {
-      if runMode == .performLayout { collapseDisplayNone(childIdx) }
+      if runMode == .performLayout { collapseDisplayNone(in: &arena, childIdx) }
       return nil
     }
     if cs.position == .absolute { return nil }
@@ -149,6 +157,7 @@ extension LayoutStore {
   }
 
   private mutating func alignBlockChildrenHorizontally(
+    in arena: inout LayoutArena,
     childStart: Int,
     childCount: Int,
     box: borrowing ResolvedBox,
@@ -157,13 +166,14 @@ extension LayoutStore {
   ) {
     let innerW = max(0, finalW - box.insetH)
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let cs = slots[childIdx].style
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let cs = arena.slots[childIdx].style
       guard cs.display != .none && cs.position != .absolute else { continue }
       let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
       let childW =
-        replayingExplanation ? explanations[childIdx].finalRect.width : slots[childIdx].layout.width
+        replayingExplanation
+        ? arena.explanations[childIdx].finalRect.width : arena.slots[childIdx].layout.width
       let freeX = max(0, innerW - childW - pm.left - pm.right)
       let x: Float
       if pm.autoLeft && pm.autoRight {
@@ -178,26 +188,27 @@ extension LayoutStore {
         x = box.insetLeft + pm.left
       }
       if !replayingExplanation {
-        slots[childIdx].layout.x = x
+        arena.slots[childIdx].layout.x = x
       }
-      if recordExplanations {
-        explanations[childIdx].finalRect.x = x
+      if arena.recordExplanations {
+        arena.explanations[childIdx].finalRect.x = x
       }
     }
   }
 }
 
-extension LayoutStore {
+extension LayoutSolver {
   /// Positions `position == .absolute` children relative to the parent's padding box.
   internal mutating func positionAbsoluteChildren(
+    in arena: inout LayoutArena,
     parentIdx: Int,
     parentSize: SIMD2<Float>,
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver? = nil
   ) {
-    let parentBorder = LayoutSanitize.finiteEdgesNonNegative(slots[parentIdx].style.border)
-    let parentPadding = LayoutSanitize.finiteEdgesNonNegative(slots[parentIdx].style.padding)
-    let isRTL = slots[parentIdx].style.layoutDirection.isRTL
+    let parentBorder = LayoutSanitize.finiteEdgesNonNegative(arena.slots[parentIdx].style.border)
+    let parentPadding = LayoutSanitize.finiteEdgesNonNegative(arena.slots[parentIdx].style.padding)
+    let isRTL = arena.slots[parentIdx].style.layoutDirection.isRTL
     let cbOrigin = SIMD2(isRTL ? parentBorder.trailing : parentBorder.leading, parentBorder.top)
     let cbSize = SIMD2(
       max(0, parentSize.x - parentBorder.horizontal),
@@ -207,14 +218,15 @@ extension LayoutStore {
     let padRight = isRTL ? parentPadding.leading : parentPadding.trailing
     let staticY = parentBorder.top + parentPadding.top
 
-    let childStart = Int(slots[parentIdx].childStart)
-    let childCount = Int(slots[parentIdx].childCount)
+    let childStart = Int(arena.slots[parentIdx].childStart)
+    let childCount = Int(arena.slots[parentIdx].childCount)
     for offset in 0..<childCount {
-      let childRaw = childArena[childStart + offset]
-      guard let childIdx = liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
-      let display = slots[childIdx].style.display
-      guard display != .none && slots[childIdx].style.position == .absolute else { continue }
+      let childRaw = arena.childArena[childStart + offset]
+      guard let childIdx = arena.liveSlotIndex(LayoutNodeID(rawValue: childRaw)) else { continue }
+      let display = arena.slots[childIdx].style.display
+      guard display != .none && arena.slots[childIdx].style.position == .absolute else { continue }
       positionSingleAbsoluteChild(
+        in: &arena,
         childIdx: childIdx,
         cbOrigin: cbOrigin,
         cbSize: cbSize,
@@ -229,6 +241,7 @@ extension LayoutStore {
   }
 
   private mutating func positionSingleAbsoluteChild(
+    in arena: inout LayoutArena,
     childIdx: Int,
     cbOrigin: SIMD2<Float>,
     cbSize: SIMD2<Float>,
@@ -239,11 +252,13 @@ extension LayoutStore {
     measureLeaf: LeafMeasure,
     customContainer: CustomContainerSolver?
   ) {
-    let setup = prepareAbsoluteChildInput(childIdx: childIdx, cbSize: cbSize, isRTL: isRTL)
+    let setup = prepareAbsoluteChildInput(
+      in: arena, childIdx: childIdx, cbSize: cbSize, isRTL: isRTL)
     let childResult = solveNode(
+      in: &arena,
       childIdx, input: setup.input, measureLeaf: measureLeaf, customContainer: customContainer
     )
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     let physLeft = isRTL ? cs.insets.right : cs.insets.left
     let physRight = isRTL ? cs.insets.left : cs.insets.right
     let pm = LayoutSanitize.physicalMargins(cs.margin, auto: cs.autoMargins, isRTL: isRTL)
@@ -279,26 +294,27 @@ extension LayoutStore {
 
     let rect = LayoutRect(x: x, y: y, width: childResult.size.x, height: childResult.size.y)
     if !replayingExplanation {
-      slots[childIdx].layout = rect
+      arena.slots[childIdx].layout = rect
     }
-    if recordExplanations {
-      resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
-      explanations[childIdx].clampedByMinMax =
-        explanations[childIdx].clampedByMinMax || setup.clampedAbs
-      explanations[childIdx].flags.insert(.absolutePositioned)
-      if cs.insets.top != nil { explanations[childIdx].flags.insert(.insetTop) }
-      if cs.insets.right != nil { explanations[childIdx].flags.insert(.insetRight) }
-      if cs.insets.bottom != nil { explanations[childIdx].flags.insert(.insetBottom) }
-      if cs.insets.left != nil { explanations[childIdx].flags.insert(.insetLeft) }
+    if arena.recordExplanations {
+      arena.resetParentExplanation(childIdx, selfResult: childResult, rect: rect)
+      arena.explanations[childIdx].clampedByMinMax =
+        arena.explanations[childIdx].clampedByMinMax || setup.clampedAbs
+      arena.explanations[childIdx].flags.insert(.absolutePositioned)
+      if cs.insets.top != nil { arena.explanations[childIdx].flags.insert(.insetTop) }
+      if cs.insets.right != nil { arena.explanations[childIdx].flags.insert(.insetRight) }
+      if cs.insets.bottom != nil { arena.explanations[childIdx].flags.insert(.insetBottom) }
+      if cs.insets.left != nil { arena.explanations[childIdx].flags.insert(.insetLeft) }
     }
   }
 
   private func prepareAbsoluteChildInput(
+    in arena: borrowing LayoutArena,
     childIdx: Int,
     cbSize: SIMD2<Float>,
     isRTL: Bool
   ) -> (input: SolveInput, clampedAbs: Bool) {
-    let cs = slots[childIdx].style
+    let cs = arena.slots[childIdx].style
     let physLeft = isRTL ? cs.insets.right : cs.insets.left
     let physRight = isRTL ? cs.insets.left : cs.insets.right
     let top = cs.insets.top
