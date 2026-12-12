@@ -1,3 +1,4 @@
+private import SerenaCore
 private import SystemPackage
 
 #if canImport(FoundationEssentials)
@@ -88,7 +89,7 @@ package enum WindowsPackager {
       artifactPath: context.artifactPath,
       binarySizeBytes: PackageFileSystem.fileSize(at: stagedExe),
       copiedResourceBundles: copiedBundles,
-      embeddedLibraries: bundledDLLs,
+      embeddedLibraries: bundledDLLs.libraries,
       auditReport: auditReport,
       signed: signed,
       verified: verified,
@@ -99,7 +100,7 @@ package enum WindowsPackager {
   internal static func verifyWindowsPortable(
     stagedExe: String,
     manifestPath: String,
-    bundledDLLs: [String],
+    bundledDLLs: StagedRuntime,
     signed: Bool,
     verify: Bool
   ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
@@ -116,16 +117,14 @@ package enum WindowsPackager {
     }
     #if os(Windows)
       guard
-        let report = try await Self.runWindowsCOFFAudit(
+        let imports = try await Self.runWindowsCOFFAudit(
           binaryPath: stagedExe,
-          bundledLibraries: bundledDLLs
+          bundledLibraries: bundledDLLs.libraries
         )
       else {
         throw .toolNotFound("llvm-readobj or dumpbin")
       }
-      guard report.isPure else {
-        throw .auditFailed(violations: report.externalDependencies)
-      }
+      let report = try bundledDLLs.verify(imports, executable: stagedExe)
       if signed {
         _ = try await PackageCommandRunner.run(
           "signtool.exe",
@@ -140,15 +139,48 @@ package enum WindowsPackager {
 
   internal static func bundleWindowsSwiftRuntimeDLLs(
     into destinationDir: String, verifiedExecutable: String?
-  ) async throws(PackageError) -> [String] {
+  ) async throws(PackageError) -> StagedRuntime {
     #if os(Windows)
       return try await Self.stageWindowsSwiftRuntime(
         into: destinationDir, verifiedExecutable: verifiedExecutable,
         environment: PackageFileSystem.environmentVariable, inspect: Self.runWindowsCOFFAudit
       )
     #else
-      return []
+      return StagedRuntime(libraries: [], directDispatch: nil)
     #endif
+  }
+
+  internal struct StagedRuntime {
+    let libraries: [String]
+    fileprivate let directDispatch: (executable: String, runtime: FilePath)?
+
+    /// Recheck the signed executable's imports and the staged pair. A list of DLL names alone
+    /// cannot establish the Swift overlay's dependency on this installation's C runtime.
+    func verify(
+      _ report: DynamicDependencyAuditReport, executable: String
+    ) throws(PackageError) -> DynamicDependencyAuditReport {
+      guard !report.isPure else { return report }
+      guard let directDispatch, directDispatch.executable == executable,
+        report.bundleRelativeDependencies.contains(where: {
+          $0.lowercasedASCII() == "swiftdispatch.dll"
+        }),
+        report.externalDependencies.count == 1,
+        report.externalDependencies[0].lowercasedASCII() == "dispatch.dll"
+      else { throw .auditFailed(violations: report.externalDependencies) }
+
+      let directory = FilePath(executable).removingLastComponent()
+      for name in ["swiftDispatch.dll", "dispatch.dll"] {
+        let source = directDispatch.runtime.appending(name)
+        let staged = directory.appending(name)
+        guard WindowsPackager.isRuntimeFile(source), WindowsPackager.isRuntimeFile(staged),
+          FileManager.default.contentsEqual(atPath: source.string, andPath: staged.string)
+        else { throw .verificationFailed(reason: "Staged Swift runtime mismatch: \(name)") }
+      }
+      return DynamicDependencyAuditReport(
+        systemDependencies: report.systemDependencies,
+        bundleRelativeDependencies: report.bundleRelativeDependencies + report.externalDependencies
+      )
+    }
   }
 
   // Swift's Windows rtl.shared.lib.wxs installs these runtime libraries alongside VC runtime
@@ -165,7 +197,7 @@ package enum WindowsPackager {
   internal static func stageWindowsSwiftRuntime(
     into destinationDir: String, verifiedExecutable: String?, environment: (String) -> String?,
     inspect: (String, [String]) async throws(PackageError) -> DynamicDependencyAuditReport?
-  ) async throws(PackageError) -> [String] {
+  ) async throws(PackageError) -> StagedRuntime {
     let verifying = verifiedExecutable != nil
     let imports: [String]
     if let verifiedExecutable {
@@ -179,14 +211,16 @@ package enum WindowsPackager {
     let runtime = Self.swiftRuntimeDirectory(environment: environment)
     var pending = imports.map { (importer: String?.none, dependency: $0) }
     var copied: Set<String> = []
+    var overlayImportsDispatch = false
     while let (importer, dependency) = pending.popLast() {
-      let key = dependency.lowercased()
+      let key = dependency.lowercasedASCII()
       let name: String
       // Only the Swift overlay and concurrency executor may require the C dispatch runtime.
-      // Direct executable imports are still subject to the final COFF audit.
+      // Never use an executable import to discover or select dispatch.dll.
       if key == "dispatch.dll",
         importer == "swiftDispatch.dll" || importer == "swift_Concurrency.dll"
       {
+        if importer == "swiftDispatch.dll" { overlayImportsDispatch = true }
         name = "dispatch.dll"
       } else if let allowed = Self.swiftRuntimeDLLs.first(where: { $0.lowercased() == key }),
         !DynamicDependencyAudit.isWindowsForbiddenDLL(allowed)
@@ -207,20 +241,33 @@ package enum WindowsPackager {
         }
         continue
       }
-      try PackageFileSystem.copyRegularFileFollowingSymlinks(
-        from: source.string, to: PackageFileSystem.joinPath(destinationDir, name)
-      )
+      let staged = PackageFileSystem.joinPath(destinationDir, name)
+      try PackageFileSystem.copyRegularFileFollowingSymlinks(from: source.string, to: staged)
       copied.insert(name)
       guard verifying || name == "swiftDispatch.dll" || name == "swift_Concurrency.dll" else {
         continue
       }
-      guard let report = try await inspect(source.string, []) else {
+      guard let report = try await inspect(staged, []) else {
         if verifying { throw .toolNotFound("llvm-readobj or dumpbin") }
+        // Swift installs the overlay and C runtime as one component. Without a COFF tool,
+        // keep the pair together but never issue evidence for verified executable imports.
+        if name == "swiftDispatch.dll" { pending.append((name, "dispatch.dll")) }
         continue
       }
       pending.append(contentsOf: report.externalDependencies.map { (name, $0) })
     }
-    return copied.sorted()
+    // Swift's Dispatch module autolinks both libraries. Require the actual COFF edges
+    // executable → overlay → dispatch, not just a concurrent executor that also uses dispatch.
+    if let verifiedExecutable,
+      let direct = imports.first(where: { $0.lowercasedASCII() == "dispatch.dll" })
+    {
+      guard let runtime, overlayImportsDispatch,
+        imports.contains(where: { $0.lowercasedASCII() == "swiftdispatch.dll" })
+      else { throw .auditFailed(violations: [direct]) }
+      return StagedRuntime(
+        libraries: copied.sorted(), directDispatch: (verifiedExecutable, runtime))
+    }
+    return StagedRuntime(libraries: copied.sorted(), directDispatch: nil)
   }
 
   private static func isRuntimeFile(_ path: FilePath) -> Bool {

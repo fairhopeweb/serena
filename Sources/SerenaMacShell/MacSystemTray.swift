@@ -1,6 +1,7 @@
 #if os(macOS)
   private import AppKit
   package import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
 
   /// Pure-Swift macOS `NSStatusItem` + `NSMenu` driver with ARC-managed RGBA8 `NSImage` rendering,
@@ -186,7 +187,7 @@
       guard !spec.id.isEmpty else { return false }
       remove(id: spec.id)
       let created: SlotBox? =
-        MacShellThread0.runIfMainThread {
+        MacThread0Trampoline.runIfMainThread {
           _ = NSApplication.shared
           let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
           let shared = ItemSharedState(itemID: spec.id, wake: wake)
@@ -210,7 +211,7 @@
 
     package func update(spec: SystemTrayItemSpec) {
       guard let slot = slots.withLock({ $0[spec.id] }) else { return }
-      _ = MacShellThread0.runIfMainThread {
+      _ = MacThread0Trampoline.runIfMainThread {
         slot.apply(spec)
       }
     }
@@ -252,7 +253,7 @@
         current.wake = nil
         current.events.removeAll(keepingCapacity: false)
       }
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         slot.teardown()
       }
     }

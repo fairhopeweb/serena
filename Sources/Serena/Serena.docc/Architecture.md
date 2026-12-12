@@ -22,7 +22,9 @@ Metal, WebGPU, or the CPU reference renderer
 - `AppActor` (also called ``UIActor``) isolates view models, state changes, layout, and the
   semantic tree. ``ObservedSubtree`` scopes observation to a branch of the view hierarchy.
 - `@RenderActor` runs on a dedicated OS thread. It samples spring tracks, scroll physics, and
-  live values before encoding a frame. Animations can continue between app commits.
+  live values before encoding a frame. Animations can continue between app commits. A serial
+  Dispatch queue orders work but can change threads between submissions, so the renderer owns
+  its worker for the lifetime of the actor.
 
 Work outside the frame loop includes background font discovery and image decoding. Optional
 services have their own lifetimes: for example, `SerenaInspector` uses SwiftNIO and

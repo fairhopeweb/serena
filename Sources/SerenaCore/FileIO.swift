@@ -1,5 +1,3 @@
-private import SerenaCore
-
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
 #else
@@ -88,42 +86,6 @@ package enum POSIXFileIO {
     try Self.writeBytes(Array(text.utf8), to: path)
   }
 
-  /// Streams a copy of the file at `source` to `destination` without buffering the whole file.
-  package static func copyFile(from source: String, to destination: String) throws(FileIOError) {
-    guard Self.isValidPath(source) else {
-      throw .invalidPath(path: source)
-    }
-    guard Self.isValidPath(destination) else {
-      throw .invalidPath(path: destination)
-    }
-    let resolvedSource = URL(fileURLWithPath: source).resolvingSymlinksInPath().path
-    let resolvedDest = URL(fileURLWithPath: destination).resolvingSymlinksInPath().path
-    guard FileManager.default.fileExists(atPath: resolvedSource) else {
-      throw .openFailed(path: source, errno: 2)
-    }
-    if resolvedSource == resolvedDest {
-      return
-    }
-    do {
-      if (try? FileManager.default.attributesOfItem(atPath: destination)) != nil {
-        let token = UInt32.random(in: 1...999_999)
-        let staging = "\(destination).tmp-\(Self.currentProcessID())-\(token)"
-        try FileManager.default.copyItem(atPath: resolvedSource, toPath: staging)
-        do {
-          try FileManager.default.removeItem(atPath: destination)
-          try FileManager.default.moveItem(atPath: staging, toPath: destination)
-        } catch {
-          try? FileManager.default.removeItem(atPath: staging)
-          throw error
-        }
-      } else {
-        try FileManager.default.copyItem(atPath: resolvedSource, toPath: destination)
-      }
-    } catch {
-      throw .writeFailed(path: destination, errno: Self.errorCode(from: error))
-    }
-  }
-
   /// Returns `true` if a filesystem entry exists at `path`.
   package static func fileExists(at path: String) -> Bool {
     guard Self.isValidPath(path) else {
@@ -205,11 +167,6 @@ package enum POSIXFileIO {
     }
   }
 
-  /// Reads a process environment variable by `name`, returning `nil` if unset or invalid.
-  package static func environmentVariable(_ name: String) -> String? {
-    SerenaConfiguration.environmentVariable(name)
-  }
-
   /// Returns the platform temporary directory path without a trailing separator
   /// (except drive roots), honoring `TMPDIR`, `TEMP`, and `TMP`.
   package static var temporaryDirectory: String {
@@ -223,11 +180,6 @@ package enum POSIXFileIO {
       path.removeLast()
     }
     return path
-  }
-
-  /// Returns the current process ID.
-  package static func currentProcessID() -> Int32 {
-    ProcessInfo.processInfo.processIdentifier
   }
 
   package static func extractInt64(_ raw: Any?) -> Int64? {

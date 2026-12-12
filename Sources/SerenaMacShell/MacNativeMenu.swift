@@ -2,6 +2,7 @@
   private import AppKit
   package import SerenaCore
   package import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
 
   /// Pure-Swift macOS `NSMenu` main application menu bar and context menu driver with ARC-safe
@@ -171,7 +172,7 @@
       guard alive else { return false }
       let shared = state
       let box = targetBox
-      return MacShellThread0.runIfMainThread {
+      return MacThread0Trampoline.runIfMainThread {
         let app = NSApplication.shared
         let target = box.ensureTarget(state: shared)
         if let old = target.activeMainMenu {
@@ -189,6 +190,14 @@
       } ?? false
     }
 
+    /// A non-null handle must refer to a live object. The cast checks its type, not its lifetime.
+    @MainActor
+    private static func checkedNSWindow(from handle: NativeSurfaceHandle) -> NSWindow? {
+      guard let raw = unsafe handle.rawPointer else { return nil }
+      let object = unsafe Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
+      return object as? NSWindow
+    }
+
     @discardableResult
     package func showContextMenu(
       _ spec: NativeMenuSpec,
@@ -200,8 +209,8 @@
       guard alive else { return false }
       let shared = state
       let box = targetBox
-      return MacShellThread0.runIfMainThread {
-        guard let win = MacShellThread0.checkedNSWindow(from: windowHandle),
+      return MacThread0Trampoline.runIfMainThread {
+        guard let win = Self.checkedNSWindow(from: windowHandle),
           let cv = win.contentView
         else {
           return false
@@ -225,7 +234,7 @@
     package func performItemForTesting(id: String) -> Bool {
       guard !id.isEmpty && !id.utf8.contains(0) else { return false }
       let box = targetBox
-      return MacShellThread0.runIfMainThread {
+      return MacThread0Trampoline.runIfMainThread {
         guard let target = box.target, let menu = target.activeMainMenu else { return false }
         return target.performItem(id: id, in: menu)
       } ?? false
@@ -260,7 +269,7 @@
       }
       guard shouldTeardown else { return }
       let box = targetBox
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         box.teardown()
       }
     }

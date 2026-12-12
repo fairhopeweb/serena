@@ -1,4 +1,4 @@
-import SerenaTesting
+import SerenaCore
 import Synchronization
 import Testing
 
@@ -67,11 +67,7 @@ enum Phase45WatcherFS {
   }
 
   static func encodeInotifyEvent(
-    wd: Int32,
-    mask: UInt32,
-    cookie: UInt32 = 0,
-    name: String = "",
-    declaredNameLen: UInt32? = nil
+    _ wd: Int32, _ mask: UInt32, _ name: String = "", declaredNameLen: UInt32? = nil
   ) -> [UInt8] {
     var nameBytes = Array(name.utf8)
     if !nameBytes.isEmpty { nameBytes.append(0) }
@@ -80,7 +76,7 @@ enum Phase45WatcherFS {
     var out: [UInt8] = []
     appendUInt32HostEndian(UInt32(bitPattern: wd), to: &out)
     appendUInt32HostEndian(mask, to: &out)
-    appendUInt32HostEndian(cookie, to: &out)
+    appendUInt32HostEndian(0, to: &out)  // cookie
     appendUInt32HostEndian(len, to: &out)
     out.append(contentsOf: nameBytes)
     return out
@@ -100,27 +96,20 @@ enum Phase45WatcherFS {
     #endif
   }
 
-  static func nextEvent(
-    from iterator: inout AsyncStream<NativeFileWatchEvent>.Iterator,
-    timeoutMs: Int = 5_000
-  ) async -> NativeFileWatchEvent? {
-    final class IteratorBox: @unchecked Sendable {
-      var iterator: AsyncStream<NativeFileWatchEvent>.Iterator
-      init(_ iterator: AsyncStream<NativeFileWatchEvent>.Iterator) { self.iterator = iterator }
-    }
-    let box = IteratorBox(iterator)
-    let event = await withTaskGroup(of: NativeFileWatchEvent?.self) { group in
-      group.addTask { await box.iterator.next() }
+  static func nextEvent(from events: AsyncStream<Void>, timeoutMs: Int = 5_000) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        var iterator = events.makeAsyncIterator()
+        return await iterator.next() != nil
+      }
       group.addTask {
         try? await Task.sleep(for: .milliseconds(timeoutMs))
-        return nil
+        return false
       }
-      let first = await group.next() ?? nil
+      let first = await group.next() ?? false
       group.cancelAll()
       return first
     }
-    iterator = box.iterator
-    return event
   }
 }
 
@@ -144,44 +133,43 @@ struct Phase45NativeWatcherAndDevTests {
     #expect(!watcher.isPollingFallbackActive && watcher.watchedDescriptorCount >= 1)
 
     let clock = ContinuousClock()
-    var iter = watcher.events.makeAsyncIterator()
 
     let fileA = PackageFileSystem.joinPath(root, "Alpha.swift")
     let tCreate = clock.now
     try POSIXFileIO.writeUTF8("let alpha = 1\n", to: fileA)
-    let createEvent = await Phase45WatcherFS.nextEvent(from: &iter)
+    let createEvent = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let createMs = Phase45WatcherFS.elapsedMilliseconds(from: tCreate, to: clock.now)
-    #expect(createEvent != nil && createEvent?.usedPollingFallback == false && createMs < 15_000.0)
+    #expect(createEvent && !watcher.isPollingFallbackActive && createMs < 15_000.0)
 
     let tModify = clock.now
     try POSIXFileIO.writeUTF8("let alpha = 22222\n", to: fileA)
-    let modifyEvent = await Phase45WatcherFS.nextEvent(from: &iter)
+    let modifyEvent = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let modifyMs = Phase45WatcherFS.elapsedMilliseconds(from: tModify, to: clock.now)
-    #expect(modifyEvent != nil && modifyMs < 15_000.0)
+    #expect(modifyEvent && modifyMs < 15_000.0)
 
     let tInPlace = clock.now
     #expect(Phase45WatcherFS.appendInPlace("// appended\n", to: fileA))
-    let inPlaceEvent = await Phase45WatcherFS.nextEvent(from: &iter)
+    let inPlaceEvent = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let inPlaceMs = Phase45WatcherFS.elapsedMilliseconds(from: tInPlace, to: clock.now)
-    #expect(inPlaceEvent != nil && inPlaceMs < 15_000.0)
+    #expect(inPlaceEvent && inPlaceMs < 15_000.0)
 
     let nestedDir = PackageFileSystem.joinPath(root, "Sub/Deep")
     try PackageFileSystem.createDirectory(at: nestedDir)
     let nestedFile = PackageFileSystem.joinPath(nestedDir, "Nested.swift")
     try POSIXFileIO.writeUTF8("let nested = 1\n", to: nestedFile)
-    #expect(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+    #expect(await Phase45WatcherFS.nextEvent(from: watcher.events))
 
     let tNestedEdit = clock.now
     try POSIXFileIO.writeUTF8("let nested = 99999\n", to: nestedFile)
-    let nestedEdit = await Phase45WatcherFS.nextEvent(from: &iter)
+    let nestedEdit = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let nestedEditMs = Phase45WatcherFS.elapsedMilliseconds(from: tNestedEdit, to: clock.now)
-    #expect(nestedEdit != nil && nestedEditMs < 15_000.0)
+    #expect(nestedEdit && nestedEditMs < 15_000.0)
 
     let tDelete = clock.now
     try PackageFileSystem.removeItemIfExists(at: fileA)
-    let deleteEvent = await Phase45WatcherFS.nextEvent(from: &iter)
+    let deleteEvent = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let deleteMs = Phase45WatcherFS.elapsedMilliseconds(from: tDelete, to: clock.now)
-    #expect(deleteEvent != nil && deleteMs < 15_000.0)
+    #expect(deleteEvent && deleteMs < 15_000.0)
 
     let tStop = clock.now
     watcher.requestStop()
@@ -213,19 +201,16 @@ struct Phase45NativeWatcherAndDevTests {
     try POSIXFileIO.writeUTF8("{}", to: path)
     let watcher = NativeFileWatcher(roots: ["./tokens.json"], baseDirectory: root)
     defer { watcher.stop() }
-    var iter = watcher.events.makeAsyncIterator()
     for edit in 1...3 {
       if edit == 3 {
         try PackageFileSystem.removeItemIfExists(at: path)
-        try #require(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+        try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
       }
       try POSIXFileIO.writeUTF8("{\"v\":\(edit)}", to: path)
-      let replacement = try #require(await Phase45WatcherFS.nextEvent(from: &iter))
-      #expect(!replacement.usedPollingFallback)
-      #expect(replacement.paths.count == 1 && replacement.paths[0].hasSuffix("tokens.json"))
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
+      #expect(!watcher.isPollingFallbackActive)
       #expect(Phase45WatcherFS.appendInPlace(" ", to: path))
-      let mutation = try #require(await Phase45WatcherFS.nextEvent(from: &iter))
-      #expect(mutation.paths == replacement.paths)
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
     }
   }
 
@@ -240,9 +225,8 @@ struct Phase45NativeWatcherAndDevTests {
     try POSIXFileIO.writeUTF8("{\"b\":1}\n", to: tokenB)
 
     let fileWatcher = NativeFileWatcher(roots: [tokenA, tokenB], debounceMs: 10)
-    var iter = fileWatcher.events.makeAsyncIterator()
     try POSIXFileIO.writeUTF8("{\"b\":2222}\n", to: tokenB)
-    #expect(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+    #expect(await Phase45WatcherFS.nextEvent(from: fileWatcher.events))
     fileWatcher.stop()
     fileWatcher.stop()
     #expect(fileWatcher.openOSDescriptorCount == 0)
@@ -291,18 +275,12 @@ struct Phase45NativeWatcherAndDevTests {
     #endif
 
     try POSIXFileIO.writeUTF8("let x = 99\n", to: PackageFileSystem.joinPath(root, "Dir0/F.swift"))
-    let edit = await watcher.events.first { batch in
-      batch.paths.contains { $0.hasSuffix("F.swift") }
-    }
-    let fallbackEvent = try #require(edit)
-    #expect(fallbackEvent.usedPollingFallback && fallbackEvent.kind == .rescan)
+    try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
+    #expect(watcher.isPollingFallbackActive)
 
     watcher.stop()
     #expect(watcher.isStopped && watcher.openOSDescriptorCount == 0)
-    // Drain any atomic-write batches through stream completion.
-    for await batch in watcher.events {
-      #expect(batch.usedPollingFallback && batch.kind == .rescan)
-    }
+    for await _ in watcher.events {}
   }
 
   @Test("DevOptions parses --watch-mode native|poll, defaults to native, and updates plan")
@@ -424,63 +402,54 @@ extension Phase45NativeWatcherAndDevTests {
       #expect(!watcher.isPollingFallbackActive && watcher.backend != .polling)
       #expect(watcher.watchedDescriptorCount <= 4)
 
-      var iter = watcher.events.makeAsyncIterator()
       let clock = ContinuousClock()
       let tEdit = clock.now
       try POSIXFileIO.writeUTF8("let ok = 99999\n", to: realFile)
-      let event = await Phase45WatcherFS.nextEvent(from: &iter)
+      let event = await Phase45WatcherFS.nextEvent(from: watcher.events)
       let ms = Phase45WatcherFS.elapsedMilliseconds(from: tEdit, to: clock.now)
-      #expect(event != nil && ms < 1_000.0)
+      #expect(event && ms < 1_000.0)
       watcher.stop()
       #expect(watcher.openOSDescriptorCount == 0)
     #endif
   }
 
-  @Test("Blocker 5: LinuxInotifyParser handles multi-event, truncation, IN_IGNORED, & overflow")
+  @Test("Inotify filters file roots, handles truncated records and rearms on overflow")
   func linuxInotifyParserEdgeCases() {
-    let pSrc = "/proj/Sources"
-    let pTok = "/proj/tokens.json"
+    let sources = "/proj/Sources"
     var targetByWD: [Int32: WatchTarget] = [
-      1: WatchTarget(path: pSrc, rootPath: pSrc, isDirectory: true, filterFileNames: nil),
-      2: WatchTarget(
-        path: "/proj", rootPath: pTok, isDirectory: true, filterFileNames: ["tokens.json"]
-      ),
-      10: WatchTarget(
-        path: "/proj/OldDir", rootPath: "/proj", isDirectory: true, filterFileNames: nil
-      ),
+      1: WatchTarget(path: sources, isDirectory: true, filterFileNames: nil),
+      2: WatchTarget(path: "/proj", isDirectory: true, filterFileNames: ["tokens.json"]),
+      10: WatchTarget(path: "/proj/OldDir", isDirectory: true, filterFileNames: nil),
     ]
-    var wdByPath: [String: Int32] = [pSrc: 1, "/proj": 2, "/proj/OldDir": 20]
+    var wdByPath: [String: Int32] = [sources: 1, "/proj": 2, "/proj/OldDir": 20]
 
-    var buf: [UInt8] = []
-    func push(_ wd: Int32, _ mask: UInt32, _ name: String = "", _ declLen: UInt32? = nil) {
-      let ev = Phase45WatcherFS.encodeInotifyEvent(
-        wd: wd, mask: mask, name: name, declaredNameLen: declLen
+    func parse(_ bytes: [UInt8]) -> ParsedInotifyBatch {
+      LinuxInotifyParser.parseLinuxInotifyBuffer(
+        bytes + Array(repeating: 0x41, count: 80), bytesRead: bytes.count,
+        targetByWD: &targetByWD, wdByPath: &wdByPath
       )
-      buf.append(contentsOf: ev)
     }
-    push(1, LinuxInotifyParser.maskCloseWrite, "App.swift")
-    push(2, LinuxInotifyParser.maskModify, "")
-    push(2, LinuxInotifyParser.maskModify, "other.json")
-    push(2, LinuxInotifyParser.maskCloseWrite, "tokens.json")
-    push(10, LinuxInotifyParser.maskIgnored)
-    push(-1, LinuxInotifyParser.maskQOverflow)
-    push(1, LinuxInotifyParser.maskCreate, "part", 64)
-    let bytesRead = buf.count
-    buf.append(contentsOf: Array(repeating: UInt8(0x41), count: 80))
+    let ignored =
+      Phase45WatcherFS.encodeInotifyEvent(2, LinuxInotifyParser.maskModify)
+      + Phase45WatcherFS.encodeInotifyEvent(2, LinuxInotifyParser.maskCreate, "other.json")
+      + Phase45WatcherFS.encodeInotifyEvent(
+        1, LinuxInotifyParser.maskCreate, "part", declaredNameLen: 64)
+    #expect(parse(ignored) == ParsedInotifyBatch())
 
-    let parsed = LinuxInotifyParser.parseLinuxInotifyBuffer(
-      buf, bytesRead: bytesRead, defaultRootPath: "/proj",
-      targetByWD: &targetByWD, wdByPath: &wdByPath
-    )
-    #expect(parsed.needsRescan && parsed.records.count == 3)
-    #expect(
-      parsed.records[0]
-        == ParsedInotifyRecord(path: "\(pSrc)/App.swift", rootPath: pSrc, kind: .modified)
-    )
-    #expect(parsed.records[1] == ParsedInotifyRecord(path: pTok, rootPath: pTok, kind: .modified))
-    #expect(
-      parsed.records[2] == ParsedInotifyRecord(path: "/proj", rootPath: "/proj", kind: .rescan)
-    )
+    let source = Phase45WatcherFS.encodeInotifyEvent(
+      1, LinuxInotifyParser.maskCloseWrite, "App.swift")
+    #expect(parse(source) == ParsedInotifyBatch(changed: true))
+    let tokens = Phase45WatcherFS.encodeInotifyEvent(
+      2, LinuxInotifyParser.maskCloseWrite, "tokens.json")
+    #expect(parse(tokens) == ParsedInotifyBatch(changed: true))
+    let replace = Phase45WatcherFS.encodeInotifyEvent(
+      2, LinuxInotifyParser.maskMovedTo, "tokens.json")
+    #expect(parse(replace) == ParsedInotifyBatch(changed: true, needsRescan: true))
+
+    let overflow = Phase45WatcherFS.encodeInotifyEvent(-1, LinuxInotifyParser.maskQOverflow)
+    #expect(parse(overflow) == ParsedInotifyBatch(changed: true, needsRescan: true))
+    let removal = Phase45WatcherFS.encodeInotifyEvent(10, LinuxInotifyParser.maskIgnored)
+    #expect(parse(source + removal) == ParsedInotifyBatch(changed: true, needsRescan: true))
     #expect(targetByWD[10] == nil && wdByPath["/proj/OldDir"] == 20)
   }
 
@@ -495,22 +464,21 @@ extension Phase45NativeWatcherAndDevTests {
 
     let watcher = NativeFileWatcher(roots: [root], debounceMs: 10)
     defer { watcher.stop() }
-    var iter = watcher.events.makeAsyncIterator()
 
     try PackageFileSystem.removeItemIfExists(at: subDir)
-    #expect(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+    #expect(await Phase45WatcherFS.nextEvent(from: watcher.events))
 
     try PackageFileSystem.createDirectory(at: subDir)
     let reborn = PackageFileSystem.joinPath(subDir, "Reborn.swift")
     try POSIXFileIO.writeUTF8("let reborn = 1\n", to: reborn)
-    #expect(await Phase45WatcherFS.nextEvent(from: &iter) != nil)
+    #expect(await Phase45WatcherFS.nextEvent(from: watcher.events))
 
     let clock = ContinuousClock()
     let tEdit = clock.now
     try POSIXFileIO.writeUTF8("let reborn = 99999\n", to: reborn)
-    let editEvent = await Phase45WatcherFS.nextEvent(from: &iter)
+    let editEvent = await Phase45WatcherFS.nextEvent(from: watcher.events)
     let editMs = Phase45WatcherFS.elapsedMilliseconds(from: tEdit, to: clock.now)
-    #expect(editEvent != nil && editMs < 1_000.0)
+    #expect(editEvent && editMs < 1_000.0)
     watcher.stop()
     #expect(watcher.openOSDescriptorCount == 0)
   }

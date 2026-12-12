@@ -2,6 +2,7 @@
   private import AppKit
   private import Carbon
   package import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
 
   /// Pure-Swift macOS `NSAppleEventManager` `kInternetEventClass`/`kAEGetURL` deep-link ingress
@@ -132,7 +133,7 @@
 
     /// Safely activates the running macOS application on OS Thread 0.
     package static func activateApplication() {
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         guard let app = NSApp, app.activationPolicy() != .prohibited else { return }
         app.activate()
       }
@@ -141,7 +142,7 @@
     private func syncRegistrationOnMainThread() {
       let shared = state
       let eventHandler = handler
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         let shouldRegister = shared.storage.withLock { $0.isInstalled }
         let manager = NSAppleEventManager.shared()
         if shouldRegister {

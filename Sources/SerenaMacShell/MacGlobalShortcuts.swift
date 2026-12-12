@@ -2,6 +2,7 @@
   private import AppKit
   private import Carbon
   package import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
 
   /// Pure-Swift macOS Carbon `RegisterEventHotKey` + `NSEvent` `flagsChanged` global shortcut
@@ -207,7 +208,7 @@
       guard alive else { return }
       let reg = registration
       let shared = state
-      _ = MacShellThread0.runIfMainThread {
+      _ = MacThread0Trampoline.runIfMainThread {
         reg.ensureInstalled(state: shared)
       }
     }
@@ -219,7 +220,7 @@
       guard alive else { return false }
       let reg = registration
       let shared = state
-      return MacShellThread0.runIfMainThread {
+      return MacThread0Trampoline.runIfMainThread {
         reg.ensureInstalled(state: shared)
         return reg.registerHotKey(id: id, keyCode: keyCode, modifiers: mods)
       } ?? false
@@ -227,7 +228,7 @@
 
     package func unregisterChord(id: UInt32) {
       let reg = registration
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         reg.unregisterHotKey(id: id)
       }
     }
@@ -285,7 +286,7 @@
       }
       guard shouldTeardown else { return }
       let reg = registration
-      MacShellThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         reg.teardown()
       }
     }
@@ -424,6 +425,20 @@
         return (raw & side) != 0
       }
       return (raw & generic) != 0
+    }
+  }
+
+  /// Keeps the opaque `NSEvent` monitor token on Thread 0.
+  @MainActor
+  private final class ShellEventMonitorTokenBox {
+    private let token: Any
+
+    init(_ token: Any) {
+      self.token = token
+    }
+
+    func remove() {
+      NSEvent.removeMonitor(token)
     }
   }
 #endif

@@ -63,15 +63,19 @@ func appTarget(_ name: String) -> Target {
   )
 }
 
-let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD"].map { app in
-  Target.testTarget(
+let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio"].map { app in
+  var dependencies: [Target.Dependency] = [
+    .target(name: "Serena\(app)"),
+    .product(name: "Serena", package: "serena"),
+    .product(name: "SerenaTesting", package: "serena"),
+    .product(name: "SerenaRender", package: "serena"),
+  ]
+  if app == "Studio" {
+    dependencies.append(.product(name: "SerenaAppTooling", package: "serena"))
+  }
+  return Target.testTarget(
     name: "\(app)Tests",
-    dependencies: [
-      .target(name: "Serena\(app)"),
-      .product(name: "Serena", package: "serena"),
-      .product(name: "SerenaTesting", package: "serena"),
-      .product(name: "SerenaRender", package: "serena"),
-    ],
+    dependencies: dependencies,
     swiftSettings: strictSettings
   )
 }

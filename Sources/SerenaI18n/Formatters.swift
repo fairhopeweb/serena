@@ -71,7 +71,7 @@ public struct DecimalFormatter: Sendable, Equatable {
       defaultMin = 0
       defaultMax = 0
     case .currency:
-      let frac = Self.zeroDecimalCurrencies.contains(self.currencyCode) ? 0 : 2
+      let frac = Self.currencyFractionDigits(for: self.currencyCode)
       defaultMin = frac
       defaultMax = frac
     case .percent:
@@ -161,26 +161,23 @@ public struct DecimalFormatter: Sendable, Equatable {
 
   /// Formats a floating-point value using the configured locale and style.
   public func format(_ value: Double) -> String {
-    if value.isNaN { return "NaN" }
-    let symbols = Self.symbols(for: locale)
-    if value.isInfinite {
-      return value < 0 ? symbols.minusSign + "\u{221E}" : "\u{221E}"
-    }
+    format(rounded(value))
+  }
 
-    let scaledValue = style == .percent ? value * 100.0 : value
-    if scaledValue.isInfinite {
-      return scaledValue < 0 ? symbols.minusSign + "\u{221E}" : "\u{221E}"
+  func format(_ quantity: RoundedDecimal) -> String {
+    if quantity.magnitude.isNaN { return "NaN" }
+    let symbols = Self.symbols(for: locale)
+    let isNeg = quantity.isNegative
+    if quantity.magnitude.isInfinite {
+      return isNeg ? symbols.minusSign + "\u{221E}" : "\u{221E}"
     }
-    let (isNeg, intPart, fracString) = Self.decomposeDecimal(
-      scaledValue,
-      minFraction: minimumFractionDigits,
-      maxFraction: maximumFractionDigits
-    )
-    let groupedInt = Self.groupDigits(intPart, symbols: symbols, enabled: usesGroupingSeparator)
-    var core = groupedInt
-    if !fracString.isEmpty {
+    let intPart = quantity.integer.map { String($0) } ?? String(quantity.magnitude)
+    var core = Self.groupDigits(intPart, symbols: symbols, enabled: usesGroupingSeparator)
+    if quantity.digits > 0 {
+      let fraction = String(quantity.fraction)
       core.append(symbols.decimalSeparator)
-      core.append(fracString)
+      core.append(String(repeating: "0", count: quantity.digits - fraction.utf8.count))
+      core.append(fraction)
     }
 
     switch style {
@@ -202,9 +199,19 @@ public struct DecimalFormatter: Sendable, Equatable {
 
   // MARK: - Helpers
 
-  private static let zeroDecimalCurrencies: Set<String> = [
-    "CLP", "HUF", "ISK", "JPY", "KRW", "TWD", "VND",
-  ]
+  /// CLDR 49.0.0, cldr-core/supplemental/currencyData.json: fractions._digits, not cash digits.
+  private static func currencyFractionDigits(for code: String) -> Int {
+    switch code {
+    case "ADP", "AFN", "ALL", "BIF", "BYR", "CLP", "COP", "DJF", "ESP", "GNF", "HUF", "IDR",
+      "IQD", "IRR", "ISK", "ITL", "JPY", "KMF", "KPW", "KRW", "LAK", "LBP", "LUF", "MGA",
+      "MGF", "MMK", "MRO", "PYG", "RWF", "SLL", "SOS", "STD", "SYP", "TMM", "TRL", "UGX",
+      "UYI", "VND", "VUV", "XAF", "XOF", "XPF", "YER", "ZMK", "ZWD":
+      return 0
+    case "BHD", "JOD", "KWD", "LYD", "OMR", "TND": return 3
+    case "CLF", "UYW": return 4
+    default: return 2
+    }
+  }
 
   private static func currencySymbol(for code: String) -> String {
     switch code {
@@ -226,54 +233,46 @@ public struct DecimalFormatter: Sendable, Equatable {
     }
   }
 
-  private static func decomposeDecimal(
-    _ value: Double,
-    minFraction: Int,
-    maxFraction: Int
-  ) -> (isNegative: Bool, intDigits: String, fracDigits: String) {
-    let isNeg = value < 0.0
-    let absVal = abs(value)
-    var scale: Double = 1.0
-    for _ in 0..<maxFraction { scale *= 10.0 }
-
-    let roundedScaled = (absVal * scale).rounded()
-    if roundedScaled == 0.0 {
-      let zeros = minFraction > 0 ? String(repeating: "0", count: minFraction) : ""
-      return (false, "0", zeros)
-    }
-
-    if roundedScaled >= 9e17 || !roundedScaled.isFinite {
-      let intStr = Self.formatUnsignedLarge(absVal.rounded())
-      let isPlainDigits = Self.isASCIIUnsignedInteger(intStr)
-      let zeros =
-        (isPlainDigits && minFraction > 0) ? String(repeating: "0", count: minFraction) : ""
-      return (isNeg, intStr, zeros)
-    }
-
-    var intScale: UInt64 = 1
-    for _ in 0..<maxFraction { intScale *= 10 }
-    let scaledInt = UInt64(roundedScaled)
-    let intPart = scaledInt / intScale
-    let fracPart = scaledInt % intScale
-
-    if maxFraction == 0 {
-      return (isNeg, String(intPart), "")
-    }
-    var fracChars = Array(String(fracPart))
-    if fracChars.count < maxFraction {
-      fracChars.insert(contentsOf: repeatElement("0", count: maxFraction - fracChars.count), at: 0)
-    }
-    while fracChars.count > minFraction && fracChars.last == "0" {
-      fracChars.removeLast()
-    }
-    return (isNeg, String(intPart), String(fracChars))
+  /// The unlocalized digits shared by formatting and plural selection. A missing integer
+  /// denotes a non-finite value or the scientific-notation fallback beyond UInt64.
+  struct RoundedDecimal {
+    let isNegative: Bool
+    let magnitude: Double
+    let integer: UInt64?
+    let fraction: Int64
+    let digits: Int
   }
 
-  private static func formatUnsignedLarge(_ value: Double) -> String {
-    if value >= 0.0 && value < Double(UInt64.max) {
-      return String(UInt64(value))
+  func rounded(_ value: Double) -> RoundedDecimal {
+    let magnitude = style == .percent ? abs(value) * 100 : abs(value)
+    // From 2^52 onward every finite Double is integral. Avoid scaling it or losing digits.
+    guard magnitude < 0x1p52 else {
+      let integer = UInt64(exactly: magnitude)
+      return RoundedDecimal(
+        isNegative: value < 0, magnitude: magnitude, integer: integer,
+        fraction: 0, digits: integer == nil ? 0 : minimumFractionDigits
+      )
     }
-    return String(value)
+
+    var scale: Int64 = 1
+    for _ in 0..<maximumFractionDigits { scale *= 10 }
+    // Round the whole quantity for ties like 1.2345. When scaling would lose unit precision,
+    // keep the integral part separate and round only the remaining fraction.
+    let scaled = magnitude * Double(scale)
+    let offset = scaled < 0x1p53 ? 0 : magnitude.rounded(.down)
+    let units = Int64(((magnitude - offset) * Double(scale)).rounded())
+    let integer = UInt64(offset) + UInt64(units / scale)
+    var fraction = units % scale
+    var digits = maximumFractionDigits
+    while digits > minimumFractionDigits && fraction % 10 == 0 {
+      fraction /= 10
+      digits -= 1
+    }
+    return RoundedDecimal(
+      isNegative: value < 0 && (integer != 0 || fraction != 0),
+      magnitude: offset + Double(units) / Double(scale),
+      integer: integer, fraction: fraction, digits: digits
+    )
   }
 
   private static func isASCIIUnsignedInteger(_ text: String) -> Bool {

@@ -14,7 +14,8 @@ without adding them to every build:
 - Keep `import Serena` limited to `SerenaCore`, `SerenaUI`, and `SerenaDesktop`. Check the
   [umbrella imports](Sources/Serena/Serena.swift) and build a consumer outside the root package.
 - Test `SerenaUI` independently of GPU implementations. Keep `SerenaTesting` independent of the
-  inspector server, and keep CLI orchestration in `SerenaCLIKit`.
+  inspector server, and keep CLI orchestration in `SerenaCLIKit`. Build `serena-cli` without
+  `SerenaTesting` or GPU backends. See the [portability and concurrency audit](research/23-portability-and-concurrency-audit.md).
 - Audit platform-specific imports and strict memory safety at each native boundary. Exercise
   renderer fallback separately from hardware-dependent tests.
 - Model timed transitions explicitly. Test cancellation, reentry, stale completions, and ownership

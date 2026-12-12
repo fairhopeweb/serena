@@ -61,7 +61,20 @@ Serena is pre-1.0 and has no compatibility obligations. Prefer clean architectur
 
 ## Architectural Invariants
 
-1. **Zero legacy Apple frameworks & portable `FoundationEssentials`**: Never import `UIKit`, `CoreText`, `CoreAnimation`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, `AVFoundation`, `CoreMedia`, `CoreVideo`, or bare unguarded `Foundation` anywhere in `Sources/` or `Examples/`. Use Swift stdlib, `Synchronization`, `Observation`, `swift-system`, the Swift-on-Server / Apple ecosystem (`SwiftNIO`, `ServiceLifecycle`, `Subprocess`, `Logging`, `Configuration`, `ArgumentParser`), and the built-in toolchain `FoundationEssentials` guarded as `#if canImport(FoundationEssentials) internal import FoundationEssentials #else internal import Foundation #endif`. Apple platform framework imports are strictly confined to four isolated pure-Swift leaf targets behind `#if os(macOS)` / `#if canImport(...)` (with zero Apple types exposed in `public`/`package` signatures, verified by `ImportPolicyAuditTests`): `SerenaMetal` (`Metal`, `QuartzCore`, `CoreGraphics`), `SerenaMacWindow` (`AppKit`, `QuartzCore`), `SerenaMacShell` (`AppKit`, `Carbon`, `Security`, `UniformTypeIdentifiers`, `UserNotifications`), and opt-in `SerenaMacWebView` (`AppKit`, `WebKit`). Zero Objective-C (`.m`) files exist in the repository.
+1. **Portable Swift and explicit platform boundaries**: Prefer Swift concurrency, `Synchronization`,
+   `Observation`, Swift System, and the Swift server libraries. Use `FoundationEssentials` under
+   `#if canImport(FoundationEssentials)` with `Foundation` only in the fallback branch. Restrict
+   `FoundationInternationalization` to opt-in `SerenaI18n`. Keep Dispatch out of app and view code.
+   Use `private` or `internal` imports under `#if canImport(Dispatch)` only at the blocking I/O
+   boundary in `SerenaCore`, the headless CLI entry point in `SerenaAppTooling`, and designated
+   Apple leaf targets. A serial queue doesn't guarantee thread affinity. Verify runtime dependencies
+   on each desktop platform before widening the policy.
+   Keep Apple types out of public and package signatures. Guard Apple frameworks in `SerenaMetal`
+   (Metal, QuartzCore, CoreGraphics), `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell`
+   (AppKit, Carbon, Security, UniformTypeIdentifiers, UserNotifications), and opt-in
+   `SerenaMacWebView` (AppKit, WebKit). `ImportPolicyAuditTests` enforces import boundaries in
+   `Sources/` and `Examples/`. No Objective-C sources, UIKit, CoreText, CoreAnimation, Combine,
+   SwiftUI, ObjectiveC, AVFoundation, CoreMedia, or CoreVideo imports.
 2. **Strict memory safety**: Every target builds with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate all `unsafe` pointers and C FFI calls inside small leaf types marked `@safe` (and audit Linux Glibc/Musl `UnnecessaryUnsafe` parity).
 3. **Zero-CoW / Zero-ARC hot paths**: Prefer `@frozen` `BitwiseCopyable` structs, `UniqueArray`, `UniqueBox`, `InlineArray`, and `Span`/`MutableSpan` in render, layout, and motion hot paths.
 4. **Two-actor discipline**: App state, layout, and `@Observable` commits stay on `@AppActor`; animations, `Live<T>` sampling, and GPU submission stay on `@RenderActor` (`DedicatedThreadExecutor`). Transfer commits linearly via `~Copyable` `SceneCommit` payloads.

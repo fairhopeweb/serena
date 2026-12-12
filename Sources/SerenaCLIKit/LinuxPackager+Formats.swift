@@ -102,6 +102,7 @@ extension LinuxPackager {
     let (auditReport, verified) = try await Self.verifyLinuxBinaryIfSupported(
       stagedBinaryPath: staged.binaryPath,
       usrLibPath: staged.usrLibPath,
+      bundledSwiftRuntime: staged.bundledRuntimeLibs,
       verify: options.verify
     )
 
@@ -177,6 +178,7 @@ extension LinuxPackager {
     let (auditReport, verified) = try await Self.verifyLinuxBinaryIfSupported(
       stagedBinaryPath: staged.binaryPath,
       usrLibPath: staged.usrLibPath,
+      bundledSwiftRuntime: staged.bundledRuntimeLibs,
       verify: options.verify
     )
 
@@ -299,6 +301,7 @@ extension LinuxPackager {
     let (auditReport, verified) = try await Self.verifyLinuxBinaryIfSupported(
       stagedBinaryPath: stagedBinary,
       usrLibPath: libDir,
+      bundledSwiftRuntime: bundledLibs,
       verify: options.verify
     )
     return PackageResult(
@@ -453,13 +456,15 @@ extension LinuxPackager {
   private static func verifyLinuxBinaryIfSupported(
     stagedBinaryPath: String,
     usrLibPath: String,
+    bundledSwiftRuntime: [String],
     verify: Bool
   ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
     guard verify else { return (nil, false) }
     #if os(Linux)
       let report = try await Self.runLddAudit(
         binaryPath: stagedBinaryPath,
-        bundleLibraryPrefix: usrLibPath
+        bundleLibraryPrefix: URL(fileURLWithPath: usrLibPath).resolvingSymlinksInPath().path,
+        bundledSwiftRuntime: bundledSwiftRuntime
       )
       guard report.isPure else {
         throw .auditFailed(violations: report.externalDependencies)

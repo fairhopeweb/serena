@@ -199,7 +199,7 @@ struct SerenaCLIAndLifecycleTests {
         Text("Diff Review Fixture").id("diff-review-label")
       }
     ]
-    let helpResult = try SerenaAppRunner.launch(
+    let helpResult = try await SerenaAppRunner.run(
       appName: "serena-studio-demo",
       description: "Demo Studio App",
       scenes: scenes,

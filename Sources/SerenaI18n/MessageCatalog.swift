@@ -268,12 +268,12 @@ public struct I18nContext: Sendable, Equatable {
     type: PluralType = .cardinal,
     arguments: [String: String] = [:]
   ) -> String {
-    let ops = PluralOperands(integer: count)
+    let category = PluralRules.select(count, locale: locale, type: type)
     var merged = arguments
     if merged["count"] == nil {
       merged["count"] = DecimalFormatter(locale: locale, style: .integer).format(count)
     }
-    return plural(key, operands: ops, type: type, arguments: merged)
+    return plural(key, category: category, arguments: merged)
   }
 
   /// Resolves a CLDR pluralized message for a decimal quantity, binding `{count}` automatically
@@ -285,29 +285,21 @@ public struct I18nContext: Sendable, Equatable {
     type: PluralType = .cardinal,
     arguments: [String: String] = [:]
   ) -> String {
-    let ops = PluralOperands(decimal: value, fractionDigits: fractionDigits)
+    let formatter = DecimalFormatter(
+      locale: locale, minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits
+    )
+    let rounded = formatter.rounded(value)
+    let category = PluralRules.select(rounded: rounded, locale: locale, type: type)
     var merged = arguments
     if merged["count"] == nil {
-      let minFrac = fractionDigits ?? 0
-      let maxFrac = fractionDigits ?? 3
-      merged["count"] = DecimalFormatter(
-        locale: locale,
-        style: .decimal,
-        minimumFractionDigits: minFrac,
-        maximumFractionDigits: maxFrac
-      ).format(value)
+      merged["count"] = formatter.format(rounded)
     }
-    return plural(key, operands: ops, type: type, arguments: merged)
+    return plural(key, category: category, arguments: merged)
   }
 
-  /// Resolves a CLDR pluralized message for explicit `PluralOperands`.
-  package func plural(
-    _ key: MessageKey,
-    operands: PluralOperands,
-    type: PluralType = .cardinal,
-    arguments: [String: String] = [:]
+  private func plural(
+    _ key: MessageKey, category: PluralCategory, arguments: [String: String]
   ) -> String {
-    let category = PluralRules.select(operands: operands, locale: locale, type: type)
     let template: String
     if let pluralMsg = catalog.pluralMessage(for: key, locale: locale) {
       template = pluralMsg.template(for: category)

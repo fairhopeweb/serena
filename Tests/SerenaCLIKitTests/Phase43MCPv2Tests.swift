@@ -4,7 +4,6 @@ import SerenaCore
 import SerenaInspector
 import SerenaRender
 import SerenaRuntime
-import SerenaTesting
 import SerenaUI
 import Synchronization
 import Testing
@@ -64,7 +63,7 @@ private enum Phase43TestFS {
   static func makeTempDir(prefix: String) throws -> String {
     let path = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,
-      "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
+      "\(prefix)-\(CoreAtomicFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
     )
     try PackageFileSystem.createDirectory(at: path)
     return path

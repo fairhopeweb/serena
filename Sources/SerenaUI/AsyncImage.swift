@@ -66,8 +66,8 @@ public struct AsyncImageLoader: Sendable, Equatable {
     }
   }
 
-  /// Default loader supporting local `file://` URLs (read off-actor) and inline `data:`
-  /// base64/UTF-8 URIs.
+  /// Default loader supporting regular local files up to ``ImageFileCache/defaultMaxFileBytes``
+  /// (32 MiB of encoded bytes) and inline `data:` base64/UTF-8 URIs.
   ///
   /// Remote schemes such as `http://` and `https://` throw
   /// ``AsyncImageError/unsupportedURLScheme(_:)`` by default; inject a custom ``AsyncImageLoader``
@@ -101,9 +101,20 @@ public struct AsyncImageLoader: Sendable, Equatable {
     let scheme = (url.scheme ?? "").lowercased()
     if url.isFileURL || scheme == "file" {
       do {
-        let data = try Data(contentsOf: url)
-        try Task.checkCancellation()
-        return Array(data)
+        return try await BlockingFileIO.shared.run {
+          if let host = url.host, !host.isEmpty, host.lowercased() != "localhost" {
+            throw BoundedFileReadError.invalidPath
+          }
+          guard !url.hasDirectoryPath else { throw BoundedFileReadError.notRegularFile }
+          #if os(Windows)
+            guard let path = localWindowsPath(url.path) else {
+              throw BoundedFileReadError.invalidPath
+            }
+          #else
+            let path = url.path
+          #endif
+          return try BoundedFileIO.readAll(at: path, maxBytes: ImageFileCache.defaultMaxFileBytes)
+        }
       } catch let error as CancellationError {
         throw error
       } catch {
@@ -114,6 +125,20 @@ public struct AsyncImageLoader: Sendable, Equatable {
       return try decodeDataURI(url.absoluteString)
     }
     throw AsyncImageError.unsupportedURLScheme(scheme)
+  }
+
+  /// An empty URL authority does not rule out a UNC or Win32 device path. Check the decoded
+  /// filesystem path, treating either separator as a slash just as CreateFileW does.
+  internal static func localWindowsPath(_ path: String) -> String? {
+    var local = path[...]
+    if local.hasPrefix("/"), let drive = local.dropFirst().first, drive.isASCII, drive.isLetter,
+      local.dropFirst(2).first == ":"
+    {
+      local.removeFirst()
+    }
+    let prefix = local.utf8.prefix(2)
+    guard prefix.count < 2 || !prefix.allSatisfy({ $0 == 0x2F || $0 == 0x5C }) else { return nil }
+    return String(local)
   }
 
   private static func decodeDataURI(_ uri: String) throws -> [UInt8] {

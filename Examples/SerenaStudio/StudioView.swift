@@ -56,6 +56,7 @@ struct StudioView: View {
       ObservedSubtree(id: "studio-toasts") {
         StudioToastStack(
           items: model.toasts,
+          loopbackStatus: model.loopbackStatus,
           onDismiss: { id in model.dismissToast(id: id) }
         )
         .id("studio-toast-stack")
@@ -69,6 +70,7 @@ struct StudioView: View {
       Self.commandPaletteSheet(model: model)
     }
     .preferredTheme(resolvedTheme)
+    .task { await model.telemetry.loadIfNeeded() }
   }
 }
 

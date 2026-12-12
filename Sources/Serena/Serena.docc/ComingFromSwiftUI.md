@@ -12,9 +12,10 @@ Serena separates OS window event pumping, application state evaluation, and GPU 
 | OS window and input events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `DesktopWindowLoop`) |
 | Animations and GPU submission | Main thread / Core Animation | Dedicated OS thread `RenderActor` (`DedicatedThreadExecutor`) |
 | Cross-actor commit transfer | Implicit main-thread sync | Linear ownership via `consuming` `SceneCommit` (`~Copyable`) |
-| Background I/O and decoding | `Task.detached` / GCD | `@concurrent` async functions and structured concurrency |
+| Background work | `Task.detached` / GCD | Structured tasks, `@concurrent` for CPU work, and asynchronous I/O |
 
-Never import `Dispatch` or annotate Serena view models with `@MainActor`.
+Keep view state on `@AppActor`. A Dispatch queue doesn't provide actor isolation, and the
+main queue serves the host rather than your view models. See <doc:StateAndConcurrency>.
 
 ```swift
 import Observation
@@ -74,7 +75,7 @@ High-frequency telemetry, audio meters, and scrubbers should not trigger `AppAct
 
 Two defaults differ intentionally from Apple-platform SwiftUI so tests and CI remain deterministic and free of hidden network calls:
 
-- **`FontResolutionPolicy`**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTesting/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in `SystemFontCatalog` with `@concurrent` background loading). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
+- **`FontResolutionPolicy`**: Unspecified font families resolve to bundled SIL OFL Inter v4.1 and JetBrains Mono v2.304. ``/SerenaTesting/HeadlessSession`` and `SerenaAppHost` default to `.bundledOnly` for hermetic golden snapshots, while live desktop windows default to `.asyncNonBlocking` (`O(1)` LRU lookup in `SystemFontCatalog` with bounded background I/O). Set `.environment(\.fontResolutionPolicy, .synchronous)` when headless `--snap` runs need OS script or emoji fallback.
 - **``AsyncImageLoader``**: `AsyncImageLoader.default` supports `file://` URLs and `data:` URIs only. Loading `http://` or `https://` throws ``AsyncImageError`` (`.unsupportedURLScheme`) until you inject a custom loader via `.environment(\.asyncImageLoader, ...)`:
 
 ```swift

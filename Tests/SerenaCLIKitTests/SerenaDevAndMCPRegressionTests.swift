@@ -2,7 +2,6 @@ import NIOCore
 import SerenaAppTooling
 import SerenaCore
 import SerenaInspector
-import SerenaTesting
 import Testing
 
 @testable import SerenaCLIKit
@@ -44,20 +43,21 @@ private struct EchoTransport: MCPInspectorTransport {
 }
 
 @safe
-private enum RegressionFS {
+enum RegressionFS {
   static func makeTempDir(prefix: String) throws -> String {
     let path = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,
-      "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
+      "\(prefix)-\(CoreAtomicFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999))"
     )
     try PackageFileSystem.createDirectory(at: path)
     return path
   }
 
   static func uniqueSocketPath(prefix: String) -> String {
-    PackageFileSystem.joinPath(
+    let nonce = UInt32.random(in: 100_000...999_999)
+    return PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,
-      "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
+      "\(prefix)-\(CoreAtomicFileIO.currentProcessID())-\(nonce).sock"
     )
   }
 

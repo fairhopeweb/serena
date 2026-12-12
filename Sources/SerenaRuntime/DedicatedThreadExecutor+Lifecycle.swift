@@ -10,20 +10,7 @@ internal enum DedicatedWorkerLifecycle: BitwiseCopyable, Sendable {
   case draining
 
   enum StopAction { case join, detach, wait, none }
-  enum Wakeup {
-    case signalWorker, startDrain, none
-
-    /// Call after unlocking. Only the drain owner captures and retains the queue in a task.
-    func scheduleDrainIfNeeded<Box: AnyObject & Sendable>(
-      _ box: Box,
-      using drain: @escaping @Sendable (Box) -> Void
-    ) {
-      guard self == .startDrain else { return }
-      Task.detached(priority: .utility) {
-        drain(box)
-      }
-    }
-  }
+  enum Wakeup { case signalWorker, startDrain, none }
 
   var awaitingStartup: Bool { self == .starting || self == .stoppingBeforeStart }
   var workerFinished: Bool { self == .stopped || self == .draining }

@@ -1,5 +1,5 @@
+import SerenaCore
 import SerenaInspector
-import SerenaTesting
 import Synchronization
 import Testing
 
@@ -104,7 +104,7 @@ private final class EchoGenerationTarget: InspectorTarget {
 private func uniqueMCPSocketPath(prefix: String) -> String {
   PackageFileSystem.joinPath(
     POSIXFileIO.temporaryDirectory,
-    "\(prefix)-\(POSIXFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
+    "\(prefix)-\(CoreAtomicFileIO.currentProcessID())-\(UInt32.random(in: 100_000...999_999)).sock"
   )
 }
 

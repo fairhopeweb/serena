@@ -1,4 +1,5 @@
 import Logging
+import Observation
 import Serena
 import Subprocess
 
@@ -7,6 +8,57 @@ import Subprocess
 #else
   private import SystemPackage
 #endif
+
+/// One Git and loopback sample shared by the mounted scene, scene switches, and CLI summary.
+@AppActor
+@Observable
+final class StudioTelemetry {
+  typealias Probe = @Sendable (String) async -> (StudioGitSnapshot, StudioLoopbackStatus)
+
+  private(set) var gitSnapshot = StudioGitSnapshot.deterministicFixture()
+  private(set) var loopbackStatus = StudioLoopbackStatus.deterministicFixture()
+  @ObservationIgnored private var pendingRepoPath: String?
+  @ObservationIgnored private var waiters: [AsyncStream<Void>.Continuation]?
+  private let probe: Probe
+
+  init(repoPath: String?, probe: @escaping Probe = StudioTelemetry.probeServices) {
+    self.pendingRepoPath = repoPath
+    self.probe = probe
+  }
+
+  func loadIfNeeded() async {
+    // The first mount owns the probe. Other mounts wait independently and can take over if
+    // that mount disappears before publishing a sample.
+    while waiters != nil, !Task.isCancelled {
+      let (completion, signal) = AsyncStream<Void>.makeStream()
+      waiters?.append(signal)
+      for await _ in completion {}
+    }
+    guard let repoPath = pendingRepoPath, !Task.isCancelled else { return }
+    waiters = []
+    defer {
+      for signal in waiters ?? [] { signal.finish() }
+      waiters = nil
+    }
+    let (git, loopback) = await probe(repoPath)
+    guard !Task.isCancelled else { return }
+    pendingRepoPath = nil
+    gitSnapshot = git
+    loopbackStatus = loopback
+  }
+
+  @concurrent
+  private static func probeServices(repoPath: String) async -> (
+    StudioGitSnapshot, StudioLoopbackStatus
+  ) {
+    await SerenaLogging.withComponent("studio") { _ in
+      let git = await StudioGitService.loadSnapshot(repoPath: repoPath)
+      guard !Task.isCancelled else { return (git, .deterministicFixture()) }
+      let loopback = await StudioLoopbackService.runSelfProbe(snapshot: git)
+      return (git, loopback)
+    }
+  }
+}
 
 /// Single modified or untracked repository file reported by `git status --porcelain`.
 struct StudioGitChange: Identifiable, Sendable, Equatable, Hashable {
@@ -222,6 +274,7 @@ enum StudioGitService {
     arguments: [String],
     workingDirectory: FilePath
   ) async -> String? {
+    guard !Task.isCancelled else { return nil }
     let commandSummary = arguments.joined(separator: " ")
     do {
       let result = try await Subprocess.run(

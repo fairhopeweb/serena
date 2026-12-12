@@ -1,11 +1,5 @@
-internal struct ParsedInotifyRecord: Sendable, Equatable {
-  let path: String
-  let rootPath: String
-  let kind: NativeFileWatchEventKind
-}
-
 internal struct ParsedInotifyBatch: Sendable, Equatable {
-  var records: [ParsedInotifyRecord] = []
+  var changed: Bool = false
   var needsRescan: Bool = false
 }
 
@@ -14,7 +8,6 @@ internal struct ParsedInotifyBatch: Sendable, Equatable {
 internal enum LinuxInotifyParser {
   static let headerSize: Int = 16
   static let maskModify: UInt32 = 0x0000_0002
-  static let maskAttrib: UInt32 = 0x0000_0004
   static let maskCloseWrite: UInt32 = 0x0000_0008
   static let maskMovedFrom: UInt32 = 0x0000_0040
   static let maskMovedTo: UInt32 = 0x0000_0080
@@ -31,7 +24,6 @@ internal enum LinuxInotifyParser {
   internal static func parseLinuxInotifyBuffer(
     _ buffer: [UInt8],
     bytesRead: Int,
-    defaultRootPath: String,
     targetByWD: inout [Int32: WatchTarget],
     wdByPath: inout [String: Int32]
   ) -> ParsedInotifyBatch {
@@ -49,9 +41,7 @@ internal enum LinuxInotifyParser {
 
       if (mask & Self.maskQOverflow) != 0 || wd == -1 {
         batch.needsRescan = true
-        batch.records.append(
-          ParsedInotifyRecord(path: defaultRootPath, rootPath: defaultRootPath, kind: .rescan)
-        )
+        batch.changed = true
         continue
       }
       if (mask & Self.maskIgnored) != 0 {
@@ -62,10 +52,11 @@ internal enum LinuxInotifyParser {
         continue
       }
       guard let target = targetByWD[wd] else { continue }
-      let name = Self.decodeCString(from: buffer, start: nameStart, length: nameLen, limit: limit)
-      if let filters = target.filterFileNames, name.isEmpty || !filters.contains(name) {
-        continue
+      if let filters = target.filterFileNames {
+        let name = Self.decodeCString(from: buffer, start: nameStart, length: nameLen, limit: limit)
+        guard !name.isEmpty, filters.contains(name) else { continue }
       }
+      batch.changed = true
       if ((mask & Self.maskIsDir != 0 || target.filterFileNames != nil)
         && (mask & (Self.maskCreate | Self.maskMovedTo | Self.maskDelete | Self.maskMovedFrom))
           != 0)
@@ -73,14 +64,6 @@ internal enum LinuxInotifyParser {
       {
         batch.needsRescan = true
       }
-      let logicalPath = target.logicalFilePaths[name]
-      let fullPath =
-        logicalPath ?? (name.isEmpty ? target.path : WatchPath.joinPath(target.path, name))
-      batch.records.append(
-        ParsedInotifyRecord(
-          path: fullPath, rootPath: logicalPath ?? target.rootPath, kind: Self.mapInotifyKind(mask)
-        )
-      )
     }
     return batch
   }
@@ -110,15 +93,6 @@ internal enum LinuxInotifyParser {
     var sliceEnd = start
     while sliceEnd < end && bytes[sliceEnd] != 0 { sliceEnd += 1 }
     return String(decoding: bytes[start..<sliceEnd], as: UTF8.self)
-  }
-
-  private static func mapInotifyKind(_ mask: UInt32) -> NativeFileWatchEventKind {
-    if (mask & Self.maskQOverflow) != 0 { return .rescan }
-    if (mask & Self.maskCreate) != 0 { return .created }
-    if (mask & Self.maskDelete) != 0 { return .deleted }
-    if (mask & (Self.maskMovedFrom | Self.maskMovedTo)) != 0 { return .renamed }
-    if (mask & (Self.maskModify | Self.maskCloseWrite)) != 0 { return .modified }
-    return .attributeChanged
   }
 }
 
@@ -153,10 +127,8 @@ internal enum LinuxInotifyParser {
         return
       }
       inotifyFD = fd
-      let effects = control.withLock { $0.step(.backendReady(.inotify)) }
-      if case .one(.activateBackend(.inotify)) = effects {
-        syncLinuxWatches()
-      }
+      syncLinuxWatches()
+      control.withLock { _ = $0.step(.backendReady(.inotify)) }
     }
 
     func syncLinuxWatches() {
@@ -253,13 +225,10 @@ internal enum LinuxInotifyParser {
       let parsed = LinuxInotifyParser.parseLinuxInotifyBuffer(
         buffer,
         bytesRead: n,
-        defaultRootPath: roots.first ?? ".",
         targetByWD: &targetByWD,
         wdByPath: &wdByPath
       )
-      for rec in parsed.records {
-        recordChange(path: rec.path, rootPath: rec.rootPath, kind: rec.kind)
-      }
+      if parsed.changed { recordChange() }
       if parsed.needsRescan && activeBackend == .inotify { syncLinuxWatches() }
     }
   }

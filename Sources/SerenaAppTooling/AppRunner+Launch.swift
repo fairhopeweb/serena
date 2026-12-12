@@ -1,137 +1,55 @@
 public import Logging
 private import SerenaCore
-package import SerenaDesktop
-package import SerenaHost
+internal import SerenaDesktop
+internal import SerenaHost
 public import SerenaInspector
-private import SerenaRuntime
 internal import SerenaTesting
 public import SerenaUI
-public import ServiceLifecycle
+internal import ServiceLifecycle
 
 extension SerenaAppRunner {
   /// Callback invoked once live desktop windows are ready on `DesktopWindowLoop`.
-  package typealias LiveReadyCallback =
+  internal typealias LiveReadyCallback =
     @Sendable (DesktopAppController, [DesktopWindowHandle]) async throws -> Void
 
-  /// Executes a one-shot asynchronous startup step off Thread 0 before synchronous app launch.
-  package static func runStartupStep<T: Sendable>(
-    _ operation: @escaping @Sendable () async -> T
-  ) -> T {
-    MainThreadAwaiter.wait(operation)
-  }
-
   /// Synchronously launches a multi-scene Serena application directly on OS Thread 0.
+  /// For headless operations, use the asynchronous `run` entry point.
+  @available(*, noasync, message: "Use SerenaAppRunner.run for async headless execution.")
   public static func launch<Root: View>(
     scenes: [AppSceneEntry<Root>],
     arguments: [String] = CommandLine.arguments,
     dropExecutableName: Bool = true,
     executableName: String = "serena",
     knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+    logger: Logger? = nil
   ) throws -> AppRunResult {
     let args = try Self.parseArguments(arguments, dropExecutableName: dropExecutableName)
-    return try Self.launchWithHooks(
+    return try Self.launch(
       appName: executableName,
       description: "",
       scenes: scenes,
       knobStore: knobs,
       args: args,
-      logger: logger,
-      windowFactory: nil,
-      controller: DesktopAppController(),
-      onReady: nil,
-      onInspectorReady: onInspectorReady
+      logger: logger
     )
   }
 
   /// Synchronously launches a multi-scene Serena application using pre-parsed `CLIArgs`.
+  @available(*, noasync, message: "Use SerenaAppRunner.run for async headless execution.")
   public static func launch<Root: View>(
     appName: String,
     description: String = "",
     scenes: [AppSceneEntry<Root>],
     knobStore: InspectorKnobStore = InspectorKnobStore(),
     args: CLIArgs,
-    logger: Logger? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+    logger: Logger? = nil
   ) throws -> AppRunResult {
-    try Self.launchWithHooks(
-      appName: appName,
-      description: description,
-      scenes: scenes,
-      knobStore: knobStore,
-      args: args,
-      logger: logger,
-      windowFactory: nil,
-      controller: DesktopAppController(),
-      onReady: nil,
-      onInspectorReady: onInspectorReady
-    )
-  }
-
-  /// Convenience single-scene synchronous launcher for applications with one root view.
-  public static func launch<Root: View>(
-    sceneName: String = "main",
-    description: String = "",
-    arguments: [String] = CommandLine.arguments,
-    dropExecutableName: Bool = true,
-    executableName: String = "serena",
-    knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil,
-    makeRoot: @escaping @UIActor () -> Root
-  ) throws -> AppRunResult {
-    let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
-    return try Self.launch(
-      scenes: [entry],
-      arguments: arguments,
-      dropExecutableName: dropExecutableName,
-      executableName: executableName,
-      knobs: knobs,
-      logger: logger,
-      onInspectorReady: onInspectorReady
-    )
-  }
-
-  package static func launchWithHooks<Root: View>(
-    scenes: [AppSceneEntry<Root>],
-    arguments: [String] = CommandLine.arguments,
-    dropExecutableName: Bool = true,
-    executableName: String = "serena",
-    knobs: InspectorKnobStore = InspectorKnobStore(),
-    logger: Logger? = nil,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
-    controller: DesktopAppController = DesktopAppController(),
-    onReady: LiveReadyCallback? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
-  ) throws -> AppRunResult {
-    let args = try Self.parseArguments(arguments, dropExecutableName: dropExecutableName)
-    return try Self.launchWithHooks(
-      appName: executableName,
-      description: "",
-      scenes: scenes,
-      knobStore: knobs,
-      args: args,
-      logger: logger,
-      windowFactory: windowFactory,
-      controller: controller,
-      onReady: onReady,
-      onInspectorReady: onInspectorReady
-    )
-  }
-
-  package static func launchWithHooks<Root: View>(
-    appName: String,
-    description: String = "",
-    scenes: [AppSceneEntry<Root>],
-    knobStore: InspectorKnobStore = InspectorKnobStore(),
-    args: CLIArgs,
-    logger: Logger? = nil,
-    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)? = nil,
-    controller: DesktopAppController = DesktopAppController(),
-    onReady: LiveReadyCallback? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
-  ) throws -> AppRunResult {
+    if !args.showHelp && !args.listScenes {
+      guard Self.computeIsLiveWindowMode(args: args, hasCustomWindowFactory: false) else {
+        throw Self.headlessLaunchError
+      }
+      try DesktopAppLauncher.validateLaunchContext(nativeWindow: true)
+    }
     switch try Self.prepareLaunch(
       scenes: scenes,
       args: args,
@@ -146,36 +64,48 @@ extension SerenaAppRunner {
         explicit: logger,
         logLevel: plan.args.logLevel
       )
-      let wantsLiveWindow = plan.args.shouldRunLiveWindow
-      let canOpenWindow = windowFactory != nil || SDL3DynamicLoader.probe().isAvailable
-      let shouldOpenLiveWindow = plan.args.forceWindow || (wantsLiveWindow && canOpenWindow)
-      if shouldOpenLiveWindow {
-        let liveStats = try Self.runLiveSingleWindowSync(
-          plan: plan,
-          executableName: appName,
-          knobs: knobStore,
-          logger: scopedLogger,
-          windowFactory: windowFactory,
-          controller: controller,
-          onReady: onReady,
-          onInspectorReady: onInspectorReady
-        )
-        return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
-      }
-      return try MainThreadAwaiter.waitThrowing {
-        try await withLogger(scopedLogger) { activeLogger in
-          try await Self.runHeadless(
-            plan: plan,
-            knobs: knobStore,
-            logger: activeLogger,
-            onInspectorReady: onInspectorReady
-          )
-        }
-      }
+      let liveStats = try Self.runLiveSingleWindowSync(
+        plan: plan,
+        executableName: appName,
+        knobs: knobStore,
+        logger: scopedLogger,
+        windowFactory: nil,
+        controller: DesktopAppController(),
+        onReady: nil,
+        onInspectorReady: nil
+      )
+      return Self.makeLiveWindowResult(plan: plan, liveStats: liveStats)
     }
   }
 
-  private static func runLiveSingleWindowSync<Root: View>(
+  /// Convenience single-scene synchronous launcher for applications with one root view.
+  @available(*, noasync, message: "Use SerenaAppRunner.run for async headless execution.")
+  public static func launch<Root: View>(
+    sceneName: String = "main",
+    description: String = "",
+    arguments: [String] = CommandLine.arguments,
+    dropExecutableName: Bool = true,
+    executableName: String = "serena",
+    knobs: InspectorKnobStore = InspectorKnobStore(),
+    logger: Logger? = nil,
+    makeRoot: @escaping @UIActor () -> Root
+  ) throws -> AppRunResult {
+    let entry = AppSceneEntry(name: sceneName, description: description, makeRoot: makeRoot)
+    return try Self.launch(
+      scenes: [entry],
+      arguments: arguments,
+      dropExecutableName: dropExecutableName,
+      executableName: executableName,
+      knobs: knobs,
+      logger: logger
+    )
+  }
+
+  internal static var headlessLaunchError: AppRunnerError {
+    .invalidCLIArgs(.invalidArgument("Use await SerenaAppRunner.run(...) for headless execution."))
+  }
+
+  internal static func runLiveSingleWindowSync<Root: View>(
     plan: PreparedLaunch<Root>,
     executableName: String,
     knobs: InspectorKnobStore,

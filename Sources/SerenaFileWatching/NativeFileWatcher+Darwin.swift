@@ -1,7 +1,6 @@
 #if canImport(Darwin)
   private import Darwin
   private import SerenaCore
-  private import SerenaTesting
   private import Synchronization
 
   extension WatcherCore {
@@ -31,24 +30,20 @@
         enablePollingFallback()
         return
       }
-      let effects = control.withLock { $0.step(.backendReady(.kqueue)) }
-      if case .one(.activateBackend(.kqueue)) = effects {
-        _ = syncDarwinWatches(initial: true)
-      }
+      syncDarwinWatches(initial: true)
+      control.withLock { _ = $0.step(.backendReady(.kqueue)) }
     }
 
-    @discardableResult
-    func syncDarwinWatches(initial: Bool) -> [WatchTarget] {
+    private func syncDarwinWatches(initial: Bool) {
       let (targets, exceeded) = enumerateTargets(includeFiles: true)
       if exceeded {
         enablePollingFallback()
-        return []
+        return
       }
       let nextPaths = Set(targets.map(\.path))
       for path in fdByPath.keys where !nextPaths.contains(path) {
         removeDarwinWatch(at: path)
       }
-      var added: [WatchTarget] = []
       for target in targets {
         if let names = target.filterFileNames {
           for name in names {
@@ -66,7 +61,7 @@
         guard fd >= 0 else {
           if errno == EMFILE || errno == ENFILE {
             enablePollingFallback()
-            return []
+            return
           }
           continue
         }
@@ -80,11 +75,10 @@
         }
         fdByPath[target.path] = fd
         pathByFD[fd] = target
-        if !initial { added.append(target) }
+        if !initial { recordChange() }
       }
       let count = fdByPath.count
       control.withLock { $0.watchedCount = count }
-      return added
     }
 
     private func removeDarwinWatch(at path: String) {
@@ -182,34 +176,15 @@
             // A parent notification can precede NOTE_DELETE on the replaced vnode. Reopen
             // the path on this rescan so the next in-place edit hits the new descriptor.
             removeDarwinWatch(at: filePath)
-            recordChange(
-              path: filePath, rootPath: filePath, kind: Self.mapVnodeKind(fflags)
-            )
+            recordChange()
           }
           continue
         }
-        let kind = Self.mapVnodeKind(fflags)
-        recordChange(
-          path: target.path, rootPath: target.rootPath, kind: kind
-        )
+        recordChange()
       }
       if needsRescan && !isStopped && !isPollingFallbackActive {
-        let added = syncDarwinWatches(initial: false)
-        for item in added {
-          let replaced = pending.paths.contains(item.path)
-          recordChange(
-            path: item.path, rootPath: item.rootPath,
-            kind: replaced ? .modified : .created, overrideKind: replaced
-          )
-        }
+        syncDarwinWatches(initial: false)
       }
-    }
-
-    private static func mapVnodeKind(_ fflags: UInt32) -> NativeFileWatchEventKind {
-      if (fflags & UInt32(NOTE_DELETE)) != 0 { return .deleted }
-      if (fflags & UInt32(NOTE_RENAME)) != 0 { return .renamed }
-      if (fflags & UInt32(NOTE_WRITE | NOTE_EXTEND | NOTE_LINK)) != 0 { return .modified }
-      return .attributeChanged
     }
   }
 #endif

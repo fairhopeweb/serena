@@ -1,5 +1,12 @@
 private import SerenaCore
 public import SerenaRender
+private import Subprocess
+
+#if canImport(System)
+  private import System
+#else
+  private import SystemPackage
+#endif
 
 /// Errors thrown by `VideoRecorder` when validating inputs, locating `ffmpeg`, or encoding video.
 public enum VideoRecorderError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -44,48 +51,47 @@ public enum VideoRecorderError: Error, Sendable, Equatable, CustomStringConverti
   }
 }
 
-/// Streams raw RGBA8 framebuffers to `ffmpeg` to encode `.mp4`, `.mov`, or `.webm` recordings
-/// cleanly on macOS and Linux with zero `Subprocess` or `NIOCore` dependencies.
+/// Streams raw RGBA8 framebuffers to `ffmpeg` for `.mp4`, `.mov`, or `.webm` recordings.
 public struct VideoRecorder: Sendable {
   /// Maximum stderr bytes collected from `ffmpeg` for diagnostic messages.
-  package static let maxStderrBytes: Int = 65_536
+  package static let maxStderrBytes = 65_536
 
-  private enum ExecutableSpec: Sendable {
-    case name(String)
-    case path(String)
-
-    var label: String {
-      switch self {
-      case .name(let name): return name
-      case .path(let path): return path
-      }
-    }
-  }
-
-  private let executableSpec: ExecutableSpec
-
-  public init() {
-    self.executableSpec = .name("ffmpeg")
-  }
+  private let executable: String
+  private let searchPath: Bool
 
   /// Creates a recorder resolving `executableName` on the inherited `PATH`.
-  public init(executableName: String) {
-    self.executableSpec = .name(executableName)
+  public init(executableName: String = "ffmpeg") {
+    executable = executableName
+    searchPath = !executableName.contains("/") && !executableName.contains("\\")
   }
 
   /// Creates a recorder targeting an explicit executable file path.
   public init(executablePath: String) {
-    self.executableSpec = .path(executablePath)
+    executable = executablePath
+    searchPath = false
   }
 
   /// Returns `true` when `executableName` resolves to an existing executable file on `PATH`.
   public static func isFFmpegAvailable(executableName: String = "ffmpeg") async -> Bool {
-    Self.resolveExecutableOnPATH(named: executableName) != nil
+    await Self(executableName: executableName).isFFmpegAvailable()
   }
 
   /// Resolves the configured `ffmpeg` binary on `PATH` or direct path and checks executability.
   public func isFFmpegAvailable() async -> Bool {
-    resolveExecutablePath() != nil
+    await resolveExecutable() != nil
+  }
+
+  private func resolveExecutable() async -> Executable? {
+    guard POSIXFileIO.isValidPath(executable) else { return nil }
+    let path: FilePath
+    if searchPath {
+      guard let found = try? await Executable.name(executable).resolveExecutablePath(in: .inherit)
+      else { return nil }
+      path = found
+    } else {
+      path = FilePath(executable)
+    }
+    return POSIXFileIO.isExecutableFile(at: path.string) ? .path(path) : nil
   }
 
   /// Normalizes `outputPath` with an explicit `file:` protocol prefix so leading `-` flags or
@@ -131,40 +137,25 @@ public struct VideoRecorder: Sendable {
     outputPath: String
   ) async throws(VideoRecorderError) {
     let (width, height) = try Self.validateInputs(frames: frames, fps: fps, outputPath: outputPath)
-    guard let resolvedPath = resolveExecutablePath() else {
-      throw .ffmpegNotFound(executable: executableSpec.label)
+    guard !Task.isCancelled else { throw Self.cancelled }
+    guard let resolved = await resolveExecutable() else {
+      throw .ffmpegNotFound(executable: executable)
     }
     let args = Self.buildFFmpegArguments(
       width: width, height: height, fps: fps, outputPath: outputPath
     )
-    let outcome = try await Self.runOffActor(
-      executablePath: resolvedPath, arguments: args, frames: frames
-    )
-    try Self.verifyOutcome(outcome)
-  }
-}
-
-extension VideoRecorder {
-  internal struct ProcessOutcome: Sendable {
-    var exitCode: Int32?
-    var terminatingSignal: Int32?
-    var stderr: String
-    var writeError: String?
+    do {
+      try Task.checkCancellation()
+      try await Self.stream(frames: frames, to: resolved, arguments: Arguments(args))
+    } catch {
+      if Task.isCancelled { throw Self.cancelled }
+      throw error as? VideoRecorderError ?? .launchFailed(String(describing: error))
+    }
   }
 
-  @concurrent
-  private static func runOffActor(
-    executablePath: String,
-    arguments: [String],
-    frames: [RGBA8Framebuffer]
-  ) async throws(VideoRecorderError) -> ProcessOutcome {
-    try POSIXFFmpegRunner.run(
-      executablePath: executablePath,
-      arguments: arguments,
-      frames: frames,
-      maxStderrBytes: Self.maxStderrBytes
-    )
-  }
+  private static let cancelled = VideoRecorderError.encodingFailed(
+    status: "cancelled", stderr: "Task was cancelled"
+  )
 
   private static func validateInputs(
     frames: [RGBA8Framebuffer],
@@ -189,60 +180,88 @@ extension VideoRecorder {
     return (width, height)
   }
 
-  private static func verifyOutcome(_ outcome: ProcessOutcome) throws(VideoRecorderError) {
-    let stderr = outcome.stderr.trimmingASCIIWhitespace()
-    let statusLabel: String
-    let succeeded: Bool
-    if let code = outcome.exitCode {
-      statusLabel = "exited(\(code))"
-      succeeded = code == 0
-    } else if let sig = outcome.terminatingSignal {
-      statusLabel = "signaled(\(sig))"
-      succeeded = false
-    } else {
-      statusLabel = "unknown"
-      succeeded = false
-    }
-    guard succeeded else {
-      throw .encodingFailed(status: statusLabel, stderr: stderr)
-    }
-    if let writeError = outcome.writeError {
-      throw .encodingFailed(
-        status: statusLabel,
-        stderr: stderr.isEmpty ? writeError : "\(writeError); \(stderr)"
-      )
-    }
-  }
-
-  private func resolveExecutablePath() -> String? {
-    switch executableSpec {
-    case .path(let path):
-      return POSIXFileIO.isExecutableFile(at: path) ? path : nil
-    case .name(let name):
-      return Self.resolveExecutableOnPATH(named: name)
-    }
-  }
-
-  private static func resolveExecutableOnPATH(named name: String) -> String? {
-    guard POSIXFileIO.isValidPath(name) else { return nil }
-    if name.contains("/") || name.contains("\\") {
-      return POSIXFileIO.isExecutableFile(at: name) ? name : nil
-    }
-    guard let pathEnv = SerenaConfiguration.environmentVariable("PATH") else { return nil }
+  @concurrent
+  private static func stream(
+    frames: [RGBA8Framebuffer], to executable: Executable, arguments: Arguments
+  ) async throws {
     #if os(Windows)
-      let sep: Character = ";"
+      let input = CustomWriteInput.inputWriter
     #else
-      let sep: Character = ":"
+      let (reader, writer) = try VideoFrameWriter.makePair()
+      var pendingReader: FileDescriptor? = reader
+      defer { try? pendingReader?.close() }
+      let input = FileDescriptorInput.fileDescriptor(reader, closeAfterSpawningProcess: false)
+      async let writing = writer.write(frames)
     #endif
-    for rawDir in pathEnv.split(separator: sep, omittingEmptySubsequences: true) {
-      let dir = String(rawDir)
-      let candidate = dir.hasSuffix("/") ? "\(dir)\(name)" : "\(dir)/\(name)"
-      if POSIXFileIO.isExecutableFile(at: candidate) {
-        return candidate
+    let result = try await Subprocess.run(
+      executable, arguments: arguments, input: input, output: .discarded, error: .sequence
+    ) { child in
+      #if os(Windows)
+        async let writing = write(frames, to: child.standardInputWriter)
+        let stderr = try await drain(child.standardError)
+        return await (stderr, writing)
+      #else
+        try pendingReader.take()?.close()
+        return try await drain(child.standardError)
+      #endif
+    }
+    #if os(Windows)
+      let (stderr, writeError) = result.closureResult
+    #else
+      // Only run's return proves the child exited. A live encoder may close stderr before
+      // reading stdin; a dead one's descendants may still hold stdin open without reading.
+      writer.finish()
+      let stderr = result.closureResult
+      let writeError = await writing
+    #endif
+    try Task.checkCancellation()
+    let status = result.terminationStatus
+    guard status.isSuccess else {
+      throw VideoRecorderError.encodingFailed(status: status.description, stderr: stderr)
+    }
+    if let writeError {
+      let detail = stderr.isEmpty ? writeError : "\(writeError); \(stderr)"
+      throw VideoRecorderError.encodingFailed(status: status.description, stderr: bounded(detail))
+    }
+  }
+
+  private static func drain(_ stream: SubprocessOutputSequence) async throws -> String {
+    var bytes: [UInt8] = []
+    for try await chunk in stream {
+      try Task.checkCancellation()
+      // Keep draining to EOF after the diagnostic prefix fills, or ffmpeg can stall on stderr.
+      let count = min(chunk.count, maxStderrBytes - bytes.count)
+      for index in 0..<count { bytes.append(chunk.bytes[index]) }
+    }
+    return bounded(String(decoding: bytes, as: UTF8.self).trimmingASCIIWhitespace())
+  }
+
+  private static func bounded(_ message: String) -> String {
+    // Decoding malformed UTF-8 can expand a single byte to a three-byte replacement character.
+    guard message.utf8.count > maxStderrBytes else { return message }
+    return String(decoding: message.utf8.prefix(maxStderrBytes - 3), as: UTF8.self)
+  }
+
+  #if os(Windows)
+    private static func write(
+      _ frames: [RGBA8Framebuffer], to writer: StandardInputWriter
+    ) async -> String? {
+      do {
+        for frame in frames {
+          try Task.checkCancellation()
+          guard try await writer.write(frame.bytes) == frame.bytes.count else {
+            try await writer.finish()
+            return "stdin write incomplete"
+          }
+        }
+        try await writer.finish()
+        return nil
+      } catch {
+        try? await writer.finish()
+        return "stdin write failed: \(error)"
       }
     }
-    return nil
-  }
+  #endif
 
   private static func isWebMPath(_ path: String) -> Bool {
     path.lowercased().hasSuffix(".webm")

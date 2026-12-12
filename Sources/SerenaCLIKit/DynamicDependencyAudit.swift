@@ -34,13 +34,13 @@ package enum DynamicDependencyAudit {
 
   private static let linuxAllowedLibraryPrefixes: [String] = [
     "linux-vdso", "ld-linux", "ld-musl", "libc.so", "libm.so", "libdl.so", "libpthread.so",
-    "librt.so", "libgcc_s.so", "libstdc++.so", "libswift", "libBlocksRuntime",
-    "libFoundationEssentials", "libatomic.so", "libutil.so",
+    "librt.so", "libgcc_s.so", "libstdc++.so", "libatomic.so", "libutil.so",
   ]
 
-  internal static let linuxSwiftRuntimePrefixes: [String] = [
-    "libswift", "libBlocksRuntime", "libFoundationEssentials",
-  ]
+  private static func isRuntimeFamily(_ name: String) -> Bool {
+    name.hasPrefix("libswift") || name.hasPrefix("libBlocksRuntime")
+      || name.hasPrefix("libFoundationEssentials") || name.hasPrefix("libdispatch")
+  }
 
   private static let linuxForbiddenLibraryPrefixes: [String] = [
     "libSDL3", "libwgpu_native", "libaccesskit", "libwayland-client", "libX11", "libvulkan",
@@ -138,14 +138,17 @@ package enum DynamicDependencyAudit {
   package static func parseLddOutput(
     _ output: String,
     bundleLibraryPrefix: String? = nil,
-    swiftlyHomeDir: String? = nil
+    swiftlyHomeDir: String? = nil,
+    bundledSwiftRuntime: [String] = []
   ) -> DynamicDependencyAuditReport {
     var system: [String] = []
     var bundleRelative: [String] = []
     var external: [String] = []
     var seen: Set<String> = []
+    var violations: Set<String> = []
 
     let normalizedPrefix = bundleLibraryPrefix.map(Self.normalizeDirectoryPrefix)
+    var expected = Set(bundledSwiftRuntime)
     let rawSwiftlyHome =
       swiftlyHomeDir ?? SerenaConfiguration.environmentVariable("SWIFTLY_HOME_DIR")
     let normalizedSwiftlyHome = rawSwiftlyHome.flatMap(Self.sanitizeSwiftlyHomePrefix)
@@ -156,24 +159,36 @@ package enum DynamicDependencyAudit {
         continue
       }
 
+      let (soname, path) = Self.splitLddEntry(trimmed)
+      // Only the checked ELF closure may use the Dispatch exception. A host copy (including
+      // one found through an absolute RPATH) cannot stand in for any staged runtime image.
+      if !bundledSwiftRuntime.isEmpty, Self.isLinuxSwiftRuntime(soname) {
+        if expected.remove(soname) != nil, let normalizedPrefix, let path,
+          path == normalizedPrefix + soname, !Self.containsParentTraversal(path)
+        {
+          bundleRelative.append(path)
+        } else {
+          external.append("\(soname) => \(path ?? "not found")")
+        }
+        continue
+      }
       let entry = Self.parseLddLine(
-        trimmed,
+        soname: soname,
+        resolvedPath: path,
         bundlePrefix: normalizedPrefix,
         swiftlyHomePrefix: normalizedSwiftlyHome
       )
-      guard !entry.key.isEmpty, seen.insert(entry.key).inserted else {
-        continue
-      }
-
+      guard !entry.key.isEmpty else { continue }
       switch entry.category {
       case .system:
-        system.append(entry.key)
+        if seen.insert(entry.key).inserted { system.append(entry.key) }
       case .bundleRelative:
-        bundleRelative.append(entry.key)
+        if seen.insert(entry.key).inserted { bundleRelative.append(entry.key) }
       case .external:
-        external.append(entry.key)
+        if violations.insert(entry.key).inserted { external.append(entry.key) }
       }
     }
+    external += expected.sorted().map { "\($0) => missing from staged runtime" }
 
     return DynamicDependencyAuditReport(
       systemDependencies: system,
@@ -198,11 +213,15 @@ package enum DynamicDependencyAudit {
     var seen: Set<String> = []
 
     for dll in importedDLLs {
-      let normalized = Self.windowsBasename(of: dll).lowercasedASCII()
+      // A path-qualified import does not resolve to the app-local DLL of the same name.
+      // Keep it distinct even when a bare import appears first.
+      let normalized = dll.lowercasedASCII()
       guard !normalized.isEmpty, seen.insert(normalized).inserted else {
         continue
       }
-      if Self.isWindowsForbiddenDLL(normalized) {
+      if Self.windowsBasename(of: dll) != dll || dll.contains(":")
+        || Self.isWindowsForbiddenDLL(normalized)
+      {
         external.append(dll)
       } else if bundledSet.contains(normalized) {
         bundleRelative.append(dll)
@@ -223,22 +242,27 @@ package enum DynamicDependencyAudit {
     )
   }
 
-  /// Extracts `(soname, resolvedPath)` entries for Swift runtime `.so` libraries from `ldd`.
-  internal static func extractLinuxSwiftRuntimeLibraries(
+  internal static func isLinuxSwiftRuntime(_ name: String) -> Bool {
+    name == "libdispatch.so" || name == "libBlocksRuntime.so"
+      || name == "libFoundationEssentials.so"
+      || (name.hasPrefix("libswift") && name.hasSuffix(".so"))
+  }
+
+  /// Candidates only: `ldd` cannot identify which image requested each dependency.
+  internal static func linuxRuntimeCandidates(
     fromLddOutput output: String
-  ) -> [(soname: String, resolvedPath: String)] {
-    var result: [(soname: String, resolvedPath: String)] = []
-    var seen: Set<String> = []
-    for rawLine in output.split(separator: "\n", omittingEmptySubsequences: false) {
-      let trimmed = Self.stripTrailingCR(String(rawLine)).trimmingASCIIWhitespace()
-      if Self.isIgnorableLddLine(trimmed) { continue }
-      let (soname, resolvedPath) = Self.splitLddEntry(trimmed)
-      guard let resolvedPath, !resolvedPath.isEmpty, resolvedPath != "not found" else { continue }
-      let libName = Self.basename(of: soname)
-      guard Self.hasAnyPrefix(libName, Self.linuxSwiftRuntimePrefixes) else { continue }
-      if seen.insert(libName).inserted {
-        result.append((soname: libName, resolvedPath: resolvedPath))
-      }
+  ) throws(PackageError) -> [String: String] {
+    var result: [String: String] = [:]
+    for rawLine in output.split(separator: "\n") {
+      let line = String(rawLine).trimmingASCIIWhitespace()
+      let (name, path) = Self.splitLddEntry(line)
+      let base = Self.basename(of: name)
+      guard Self.isRuntimeFamily(base) || Self.isRuntimeFamily(Self.basename(of: path ?? ""))
+      else { continue }
+      guard name == base, Self.isLinuxSwiftRuntime(name), let path, path.hasPrefix("/"),
+        !Self.containsParentTraversal(path), Self.basename(of: path) == name, result[name] == nil
+      else { throw .auditFailed(violations: [line]) }
+      result[name] = path
     }
     return result
   }
@@ -270,14 +294,12 @@ extension DynamicDependencyAudit {
   }
 
   private static func parseLddLine(
-    _ line: String,
+    soname: String,
+    resolvedPath: String?,
     bundlePrefix: String?,
     swiftlyHomePrefix: String?
   ) -> (key: String, category: DependencyCategory) {
-    let (soname, resolvedPath) = Self.splitLddEntry(line)
-    guard !soname.isEmpty else {
-      return ("", .system)
-    }
+    guard !soname.isEmpty else { return ("", .system) }
 
     if let resolvedPath, resolvedPath == "not found" {
       return ("\(soname) => not found", .external)
@@ -287,9 +309,11 @@ extension DynamicDependencyAudit {
     let libName = Self.basename(of: soname)
     let resolvedName = resolvedPath.map(Self.basename(of:))
 
+    let runtime = Self.isLinuxSwiftRuntime(libName)
     if Self.hasAnyPrefix(libName, Self.linuxForbiddenLibraryPrefixes)
-      || (resolvedName != nil
-        && Self.hasAnyPrefix(resolvedName ?? "", Self.linuxForbiddenLibraryPrefixes))
+      || Self.hasAnyPrefix(resolvedName ?? "", Self.linuxForbiddenLibraryPrefixes)
+      || ((Self.isRuntimeFamily(libName) || Self.isRuntimeFamily(resolvedName ?? ""))
+        && (!runtime || resolvedName != libName))
     {
       return (reportValue, .external)
     }
@@ -308,10 +332,7 @@ extension DynamicDependencyAudit {
       return (reportValue, .bundleRelative)
     }
 
-    if let resolvedPath,
-      let resolvedName,
-      Self.hasAnyPrefix(libName, Self.linuxSwiftRuntimePrefixes),
-      Self.hasAnyPrefix(resolvedName, Self.linuxSwiftRuntimePrefixes),
+    if let resolvedPath, runtime,
       !Self.containsAnyMarker(soname, Self.linuxForbiddenPathMarkers),
       Self.isSwiftlyToolchainRuntimePath(resolvedPath, swiftlyHomePrefix: swiftlyHomePrefix)
     {
@@ -325,7 +346,7 @@ extension DynamicDependencyAudit {
       return (reportValue, .external)
     }
 
-    if Self.hasAnyPrefix(libName, Self.linuxAllowedLibraryPrefixes) {
+    if runtime || Self.hasAnyPrefix(libName, Self.linuxAllowedLibraryPrefixes) {
       return (reportValue, .system)
     }
 

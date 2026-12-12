@@ -13,14 +13,14 @@ Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` t
 | `--script FILE.json` | Replay timestamped synthetic input events on ``VirtualClock`` (``/SerenaTesting/ScriptReplay``) |
 | `--trace OUT.jsonl` | Export a motion-lint JSONL trace |
 | `--strip OUT.png` | Save a PNG contact sheet with `--frames` frames arranged in `--cols` columns |
-| `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` via `ffmpeg` (`POSIXFFmpegRunner`) |
+| `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` with `VideoRecorder` and `ffmpeg` |
 | `--at SECONDS` | Advance ``VirtualClock`` to `SECONDS` before capture |
 | `--settle` | Advance frames until springs, animations, and commits settle |
 | `--size WxH`, `--scale N` | Configure logical viewport size (default `800x600`) and backing scale (default `1.0`) |
 | `--theme light\|dark`, `--fps N` | Select semantic color scheme and capture frame rate (default `60`) |
 | `--scene NAME`, `--list-scenes` | Select a registered scene or print registered scenes as JSON |
 | `--hot-tokens PATH` | Apply and live-watch JSON theme token overrides (``/SerenaAppTooling/TokenPatchLoader``) |
-| `--window`, `--headless` | Select a live window or headless capture at synchronous launch. Async `SerenaAppRunner.run` only supports headless execution. |
+| `--window`, `--headless` | Select a live window or headless capture in a `ToolingApp` executable. In process, use synchronous `SerenaAppRunner.launch` for live windows and async `SerenaAppRunner.run` for headless work. |
 | `--inspector-sock PATH` | Serve the live `SerenaInspector` JSON-RPC server on Unix domain socket `PATH` |
 | `--inspector-tcp HOST:PORT` | Serve the live `SerenaInspector` JSON-RPC server on a loopback TCP endpoint (`127.0.0.1`, `localhost`, or `::1`) |
 

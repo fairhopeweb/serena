@@ -123,7 +123,7 @@ private struct CleanExitAndLiveToolingApp: ToolingApp {
   static func makeApp(
     options _: RegressionCLIOptions,
     context: ToolingLaunchContext
-  ) async throws -> Self {
+  ) throws -> Self {
     RegressionTracker.recordMakeApp(isLiveWindowMode: context.isLiveWindowMode)
     return Self()
   }
@@ -175,7 +175,7 @@ private struct NonMainWindowWithNamedDefaultApp: App {
 
 private enum RegressionToolingFS {
   static func uniquePath(prefix: String, ext: String) -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
     return "\(POSIXFileIO.temporaryDirectory)/serena-p21-reg-\(prefix)-\(pid)-\(suffix).\(ext)"
   }
@@ -213,29 +213,21 @@ private enum RegressionToolingFS {
 
 // MARK: - Review Blocker & Cleanup Regressions
 
-internal actor DedicatedToolingSyncThread {
-  nonisolated let executor: DedicatedThreadExecutor
-
-  init(name: String) {
-    self.executor = DedicatedThreadExecutor(name: name)
-  }
-
-  nonisolated var unownedExecutor: UnownedSerialExecutor {
-    unsafe executor.asUnownedSerialExecutor()
-  }
-
-  func run<T: Sendable>(_ work: @Sendable () throws -> T) throws -> T {
-    try work()
-  }
-}
-
+/// A real synchronous caller outside Swift tasks, without blocking the cooperative pool.
 internal func runToolingOffCooperativePool<T: Sendable>(
   name: String = "test.tooling.sync",
   _ work: @escaping @Sendable () throws -> T
 ) async throws -> T {
-  let thread = DedicatedToolingSyncThread(name: name)
-  defer { thread.executor.stop() }
-  return try await thread.run(work)
+  try await withCheckedThrowingContinuation { continuation in
+    let worker = NativeWorker(name: name) {
+      continuation.resume(with: Result { try work() })
+    }
+    guard let worker else {
+      continuation.resume(throwing: DesktopAppError.invalidConfiguration("No test worker"))
+      return
+    }
+    worker.detach()
+  }
 }
 
 @Suite("Declarative ToolingApp Review Regressions", .serialized)
@@ -321,14 +313,16 @@ struct DeclarativeToolingAppRegressionTests {
     #expect(afterList.lastIsLiveWindowMode == false)
     #expect(afterList.formatSummaryCount == 0)
 
-    let headless = try await runToolingOffCooperativePool(name: "test.tooling.headless") {
-      try SerenaAppRunner.launch(
-        CleanExitAndLiveToolingApp.self,
-        arguments: ["--headless"],
-        dropExecutableName: false
-      )
+    await #expect(throws: SerenaAppRunner.headlessLaunchError) {
+      try await runToolingOffCooperativePool(name: "test.tooling.headless") {
+        try SerenaAppRunner.launch(
+          CleanExitAndLiveToolingApp.self,
+          arguments: ["--headless"],
+          dropExecutableName: false
+        )
+      }
     }
-    #expect(headless.exitCode == 0)
+    #expect(RegressionTracker.snapshot().makeAppCount == 1)
     #expect(RegressionTracker.snapshot().formatSummaryCount == 0)
   }
 

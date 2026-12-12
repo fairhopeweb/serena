@@ -3,25 +3,23 @@
   private import Darwin
   internal import SerenaCore
 
-  /// `@safe` Thread-0 synchronization and `NSWindow` pointer bridging helpers for
-  /// `SerenaMacWindow`.
+  /// Thread-0 callback scheduling shared by the guarded macOS drivers.
   @safe
-  internal enum MacThread0Trampoline {
-    internal static var isMainThread: Bool {
+  package enum MacThread0Trampoline {
+    private static var isMainThread: Bool {
       pthread_main_np() != 0
     }
 
     /// Runs `body` synchronously on `@MainActor` when already on OS Thread 0, or returns `nil`
     /// without touching AppKit when called from a background thread.
-    internal static func runIfMainThread<R: Sendable>(_ body: @MainActor () -> R) -> R? {
+    package static func runIfMainThread<R: Sendable>(_ body: @MainActor () -> R) -> R? {
       guard isMainThread else { return nil }
       return MainActor.assumeIsolated(body)
     }
 
-    /// Runs `body` synchronously when already on OS Thread 0, or schedules it onto `RunLoop.main`
-    /// in `.common` mode (waking the main RunLoop immediately without spawning a Swift `Task` that
-    /// could stall while Thread 0 is parked in SDL3 / `MainThreadAwaiter`).
-    internal static func performOnMainThread(
+    /// Runs inline on Thread 0. From other threads, wake the main run loop in common modes
+    /// so callbacks also run during event tracking. The host must still pump the run loop.
+    package static func performOnMainThread(
       _ body: @escaping @MainActor @Sendable () -> Void
     ) {
       if isMainThread {
@@ -35,16 +33,12 @@
       CFRunLoopWakeUp(loop)
     }
 
-    /// Validates an opaque `NativeSurfaceHandle` as a live `NSWindow` on OS Thread 0.
+    /// A non-null handle must refer to a live object. The cast checks its type, not its lifetime.
     @MainActor
     internal static func checkedNSWindow(from handle: NativeSurfaceHandle) -> NSWindow? {
-      guard !handle.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: handle.bitPattern)
-      else {
-        return nil
-      }
-      let obj = unsafe Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
-      return obj as? NSWindow
+      guard let raw = unsafe handle.rawPointer else { return nil }
+      let object = unsafe Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
+      return object as? NSWindow
     }
 
     /// Converts an owned `NSWindow` into a `+1` retained `NativeSurfaceHandle`.
@@ -57,11 +51,7 @@
     /// Releases a `+1` retained `NSWindow` previously created with `passRetainedWindow`.
     @MainActor
     internal static func releaseRetainedWindow(_ handle: NativeSurfaceHandle) {
-      guard !handle.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: handle.bitPattern)
-      else {
-        return
-      }
+      guard let raw = unsafe handle.rawPointer else { return }
       unsafe Unmanaged<AnyObject>.fromOpaque(raw).release()
     }
 

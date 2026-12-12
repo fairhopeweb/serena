@@ -25,7 +25,7 @@ struct WindowsSwiftRuntimeTests {
       "BlocksRuntime.dll", "FoundationEssentials.dll", "swiftCore.dll", "swiftCRT.dll",
       "swiftDispatch.dll", "swiftObservation.dll", "swiftSwiftOnoneSupport.dll",
       "swiftSynchronization.dll", "swiftWinSDK.dll", "swift_Concurrency.dll",
-      "swift_StringProcessing.dll",
+      "swift_StringProcessing.dll", "dispatch.dll",
     ]
     let ignored = [
       "Foundation.dll", "_FoundationICU.dll", "FoundationInternationalization.dll", "combase.dll",
@@ -40,41 +40,59 @@ struct WindowsSwiftRuntimeTests {
     let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
       into: stage, verifiedExecutable: nil, environment: { env[$0] }, inspect: { _, _ in nil }
     )
-    #expect(copied.sorted() == expected.sorted())
+    #expect(copied.libraries == expected.sorted())
     #expect(try PackageFileSystem.contentsOfDirectory(at: stage) == expected.sorted())
     let core = PackageFileSystem.joinPath(stage, "swiftCore.dll")
     #expect(try PackageFileSystem.readBytes(at: core) == Array(runtime.utf8))
   }
 
-  @Test(arguments: [true, false])
-  func followsRuntimeImportsButNeverApprovesDirectDispatch(overlayNeedsDispatch: Bool) async throws
-  {
+  @Test func unverifiedOverlayRequiresItsInstalledRuntimeWithoutCOFFTools() async throws {
+    let temp = try Phase42TestSupport.makeTempDir(prefix: "windows-no-tools")
+    defer { Phase42TestSupport.removeTree(temp) }
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    try makeRuntime(runtime, files: ["swiftCore.dll", "swiftDispatch.dll"])
+    let env = ["PATH": runtime, "LOCALAPPDATA": temp]
+    let missing = PackageError.verificationFailed(
+      reason: "Missing Swift runtime DLL dispatch.dll required by swiftDispatch.dll")
+    await #expect(throws: missing) {
+      _ = try await WindowsPackager.stageWindowsSwiftRuntime(
+        into: temp, verifiedExecutable: nil, environment: { env[$0] }, inspect: { _, _ in nil }
+      )
+    }
+  }
+
+  @Test(arguments: ["dispatch.dll", "swiftDispatch.dll"])
+  func verifiesDispatchOnlyThroughTheStagedSwiftOverlay(_ changed: String) async throws {
     let temp = try Phase42TestSupport.makeTempDir(prefix: "windows-imports")
     defer { Phase42TestSupport.removeTree(temp) }
     let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
     let stage = PackageFileSystem.joinPath(temp, "stage")
     try PackageFileSystem.createDirectory(at: stage)
+    let expected = [
+      "swiftCore.dll", "swiftDispatch.dll", "dispatch.dll", "BlocksRuntime.dll", "swiftCRT.dll",
+      "swift_Concurrency.dll",
+    ]
     try makeRuntime(
-      runtime,
-      files: [
-        "swiftCore.dll", "swiftDispatch.dll", "dispatch.dll", "BlocksRuntime.dll", "swiftCRT.dll",
-        "Foundation.dll", "_FoundationICU.dll", "swiftExtra.dll",
-      ]
-    )
+      runtime, files: expected + ["Foundation.dll", "_FoundationICU.dll", "swiftExtra.dll"])
     let env = ["PATH": runtime, "LOCALAPPDATA": temp]
-    let exeImports =
-      "Image has the following dependencies:\r\nSWIFTDISPATCH.DLL\r\ndispatch.dll\r\n"
     let environment: (String) -> String? = { env[$0] }
+    let exe = PackageFileSystem.joinPath(stage, "app.exe")
+    let exeImports =
+      "Image has the following dependencies:\r\nSWIFTDISPATCH.DLL\r\nDiSpAtCh.dll\r\n"
+      + "swift_Concurrency.dll\r\nKERNEL32.dll\r\n"
     let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
-      into: stage, verifiedExecutable: "app.exe", environment: environment
+      into: stage, verifiedExecutable: exe, environment: environment
     ) { path, _ async throws(PackageError) in
+      #expect(PackageFileSystem.parentDirectory(of: path) == stage)
       let output: String
       switch PackageFileSystem.lastPathComponent(of: path) {
       case "app.exe": output = exeImports
       case "swiftDispatch.dll":
         output =
           "Image has the following dependencies:\r\nSwiftCore.dll\r\nBlocksRuntime.dll\r\n"
-          + (overlayNeedsDispatch ? "DISPATCH.DLL\r\n" : "")
+          + "DISPATCH.DLL\r\n"
+      case "swift_Concurrency.dll":
+        output = "Image has the following dependencies:\r\ndispatch.dll\r\n"
       case "dispatch.dll":
         output = "Image has the following dependencies:\r\nswiftCRT.dll\r\n"
       default:
@@ -82,14 +100,97 @@ struct WindowsSwiftRuntimeTests {
       }
       return try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(output)
     }
-    var expected = ["swiftDispatch.dll", "swiftCore.dll", "BlocksRuntime.dll"]
-    if overlayNeedsDispatch { expected += ["dispatch.dll", "swiftCRT.dll"] }
-    #expect(copied == expected.sorted())
+    #expect(copied.libraries == expected.sorted())
+    #expect(try PackageFileSystem.contentsOfDirectory(at: stage) == expected.sorted())
     let report = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
-      exeImports, bundledLibraries: copied
+      exeImports, bundledLibraries: copied.libraries
     )
-    #expect(report.externalDependencies == ["dispatch.dll"])
-    #expect(!report.isPure)
+    #expect(report.externalDependencies == ["DiSpAtCh.dll"])
+    let verified = try copied.verify(report, executable: exe)
+    #expect(verified.isPure)
+    #expect(verified.systemDependencies == ["KERNEL32.dll"])
+    #expect(
+      verified.bundleRelativeDependencies == [
+        "SWIFTDISPATCH.DLL", "swift_Concurrency.dll", "DiSpAtCh.dll",
+      ])
+    #expect(throws: PackageError.auditFailed(violations: ["DiSpAtCh.dll"])) {
+      try copied.verify(report, executable: "other.exe")
+    }
+    try PackageFileSystem.writeUTF8("changed", to: PackageFileSystem.joinPath(stage, changed))
+    #expect(
+      throws: PackageError.verificationFailed(reason: "Staged Swift runtime mismatch: \(changed)")
+    ) {
+      try copied.verify(report, executable: exe)
+    }
+  }
+
+  @Test(arguments: [
+    ["dispatch.dll"],
+    ["dispatch.dll", "swift_Concurrency.dll"],
+    ["swiftDispatch.dll", "dispatch.dll"],
+    ["swiftDispatch.dll", "dispatch.dll", "swift_Concurrency.dll"],
+  ])
+  func rejectsDirectDispatchWithoutAnOverlayEdge(_ imports: [String]) async throws {
+    let temp = try Phase42TestSupport.makeTempDir(prefix: "windows-unpaired")
+    defer { Phase42TestSupport.removeTree(temp) }
+    let runtime = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.3/usr/bin")
+    try makeRuntime(
+      runtime,
+      files: [
+        "swiftCore.dll", "swiftDispatch.dll", "dispatch.dll", "swift_Concurrency.dll",
+      ])
+    let env = ["PATH": runtime, "LOCALAPPDATA": temp]
+    let environment: (String) -> String? = { env[$0] }
+    await #expect(throws: PackageError.auditFailed(violations: ["dispatch.dll"])) {
+      _ = try await WindowsPackager.stageWindowsSwiftRuntime(
+        into: temp, verifiedExecutable: "app.exe", environment: environment
+      ) { path, _ async throws(PackageError) in
+        switch PackageFileSystem.lastPathComponent(of: path) {
+        case "app.exe": return DynamicDependencyAuditReport(externalDependencies: imports)
+        case "swift_Concurrency.dll":
+          return DynamicDependencyAuditReport(externalDependencies: ["dispatch.dll"])
+        default: return DynamicDependencyAuditReport(systemDependencies: ["KERNEL32.dll"])
+        }
+      }
+    }
+  }
+
+  @Test func rejectsDispatchFromAnotherInstallationOrTheStagingDirectory() async throws {
+    let temp = try Phase42TestSupport.makeTempDir(prefix: "windows-installations")
+    defer { Phase42TestSupport.removeTree(temp) }
+    let root = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes")
+    let runtime = PackageFileSystem.joinPath(root, "6.4.3/usr/bin")
+    let other = PackageFileSystem.joinPath(root, "6.4.2/usr/bin")
+    try makeRuntime(runtime, files: ["swiftCore.dll", "swiftDispatch.dll"])
+    try makeRuntime(other, files: ["swiftCore.dll", "dispatch.dll"])
+    try makeRuntime(temp, files: ["dispatch.dll"])
+    let env = ["PATH": "\(runtime);\(other)", "LOCALAPPDATA": temp]
+    let environment: (String) -> String? = { env[$0] }
+    let missing = PackageError.verificationFailed(
+      reason: "Missing Swift runtime DLL dispatch.dll required by swiftDispatch.dll")
+    await #expect(throws: missing) {
+      _ = try await WindowsPackager.stageWindowsSwiftRuntime(
+        into: temp, verifiedExecutable: "app.exe", environment: environment
+      ) { path, _ async throws(PackageError) in
+        let imports = path == "app.exe" ? ["dispatch.dll", "swiftDispatch.dll"] : ["dispatch.dll"]
+        return DynamicDependencyAuditReport(externalDependencies: imports)
+      }
+    }
+  }
+
+  @Test func rejectsDispatchAliasesAndQualifiedImportsEvenAlongsideBareDLLs() throws {
+    let blocked = [
+      "dispatch.dll", "libdispatch.dll", "dispatchExtra.dll", "vendor\\dispatch.dll",
+      "vendor/swiftDispatch.dll", "C:swiftDispatch.dll", "vendor\\KERNEL32.dll",
+    ]
+    let lines = ["KERNEL32.dll", "swiftDispatch.dll"] + blocked
+    let report = try DynamicDependencyAudit.parseWindowsCOFFImportsOutput(
+      "Image has the following dependencies:\r\n" + lines.joined(separator: "\r\n"),
+      bundledLibraries: [
+        "swiftDispatch.dll", "dispatch.dll", "libdispatch.dll", "dispatchExtra.dll",
+      ]
+    )
+    #expect(report.externalDependencies == blocked)
   }
 
   @Test(arguments: ["swiftExtra.dll", "Foundation.dll", "dispatch.dll", "swiftCRT.dll"])
@@ -169,7 +270,7 @@ struct WindowsSwiftRuntimeTests {
     let runtime = PackageFileSystem.joinPath(temp, "Program Files/Swift/Runtimes/6.4.3/usr/bin")
     let partial = PackageFileSystem.joinPath(temp, "Programs/Swift/Runtimes/6.4.2/usr/bin")
     let foreign = PackageFileSystem.joinPath(temp, "Other/Swift/Runtimes/6.4.3/usr/bin")
-    try makeRuntime(runtime, files: ["swiftCore.dll", "swiftDispatch.dll", "unknown.dll"])
+    try makeRuntime(runtime, files: ["swiftCore.dll", "dispatch.dll", "unknown.dll"])
     try makeRuntime(partial, files: ["swiftWinSDK.dll"])
     try makeRuntime(foreign, files: ["swiftCore.dll", "swiftObservation.dll"])
     let stage = PackageFileSystem.joinPath(temp, "stage")
@@ -182,11 +283,11 @@ struct WindowsSwiftRuntimeTests {
     let missing = try await WindowsPackager.stageWindowsSwiftRuntime(
       into: stage, verifiedExecutable: nil, environment: { env[$0] }, inspect: { _, _ in nil }
     )
-    #expect(missing.isEmpty)
+    #expect(missing.libraries.isEmpty)
     env["PATH", default: ""] += ";\(runtime)/"
     let copied = try await WindowsPackager.stageWindowsSwiftRuntime(
       into: stage, verifiedExecutable: nil, environment: { env[$0] }, inspect: { _, _ in nil }
     )
-    #expect(copied.sorted() == ["swiftCore.dll", "swiftDispatch.dll"])
+    #expect(copied.libraries == ["swiftCore.dll"])
   }
 }

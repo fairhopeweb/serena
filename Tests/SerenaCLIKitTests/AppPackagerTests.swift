@@ -1,8 +1,8 @@
 import ArgumentParser
 import SerenaAppTooling
 import SerenaCLIKit
+import SerenaCore
 import SerenaRender
-import SerenaTesting
 import Testing
 
 #if canImport(FoundationEssentials)

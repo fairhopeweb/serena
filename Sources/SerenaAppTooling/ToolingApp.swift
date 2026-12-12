@@ -78,8 +78,17 @@ public protocol ToolingApp: App {
   /// Optional synchronous `@AppActor` initializer receiving parsed `ExtraOptions`.
   init(options: ExtraOptions)
 
-  /// Optional asynchronous `@AppActor` factory executed off OS Thread 0 before launching scenes.
+  /// Constructs the application synchronously on `@AppActor` before resolving scenes.
+  /// OS Thread 0 may be waiting. Do not block on main-actor or native event-loop work here,
+  /// in scene builders, or in `formatSummary`. Start asynchronous work in a view task.
   static func makeApp(
+    options: ExtraOptions,
+    context: ToolingLaunchContext
+  ) throws -> Self
+
+  /// Prepares a headless capture or inspector session. Asynchronous dependencies, including
+  /// `MainActor`, can run here. Help bypasses construction; listing scenes uses `makeApp`.
+  static func makeHeadlessApp(
     options: ExtraOptions,
     context: ToolingLaunchContext
   ) async throws -> Self
@@ -101,8 +110,15 @@ extension ToolingApp {
   public static func makeApp(
     options: ExtraOptions,
     context: ToolingLaunchContext
-  ) async throws -> Self {
+  ) throws -> Self {
     Self(options: options)
+  }
+
+  public static func makeHeadlessApp(
+    options: ExtraOptions,
+    context: ToolingLaunchContext
+  ) async throws -> Self {
+    try makeApp(options: options, context: context)
   }
 
   public func formatSummary(for result: AppRunResult) -> String? {
@@ -110,6 +126,7 @@ extension ToolingApp {
   }
 
   /// Synchronous OS Thread-0 entry point parsing CLI flags and launching this application.
+  @available(*, noasync, message: "Use SerenaAppRunner.run for async headless execution.")
   public nonisolated static func main() throws {
     try SerenaAppRunner.launchAndExit(Self.self)
   }

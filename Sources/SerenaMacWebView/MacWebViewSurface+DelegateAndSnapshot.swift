@@ -2,6 +2,7 @@
   internal import AppKit
   internal import SerenaCore
   internal import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
   internal import WebKit
 
@@ -235,7 +236,7 @@
             gate.finish(nil)
             return
           }
-          MacWebViewThread0.performOnMainThread { [weak self] in
+          MacThread0Trampoline.performOnMainThread { [weak self] in
             guard let self, !self.isDestroyed, let webView = box.resources?.webView else {
               cleanup()
               gate.finish(nil)

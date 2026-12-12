@@ -192,6 +192,11 @@ private actor SelfDropExecutorActor {
           Sleep(1)
         #endif
       }
+      guard executor.debugPendingJobCount() >= targetPending else {
+        // Unscheduled siblings can still use cachedUnownedExecutor. Keep their owner alive.
+        Issue.record("Timed out waiting for \(targetPending) queued siblings")
+        return (false, DedicatedThreadExecutor.currentThreadNumericID())
+      }
     }
 
     // Release the final strong reference to `DedicatedThreadExecutor` ON the worker thread itself

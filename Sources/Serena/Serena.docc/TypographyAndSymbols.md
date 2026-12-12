@@ -22,7 +22,7 @@ Control system font resolution with `FontResolutionPolicy`:
 | --- | --- | --- |
 | `.bundledOnly` | Never scans OS font directories; renders exclusively with bundled and explicitly registered faces | Deterministic unit tests and hermetic CI golden snapshots |
 | `.synchronous` | Resolves requested families and script/emoji fallbacks synchronously on first miss | Headless CLI captures (`--snap`) and one-shot offscreen renders |
-| `.asyncNonBlocking` | Checks `SystemFontCatalog`'s in-memory LRU cache in `O(1)`, dispatches deduplicated `@concurrent` background loads on cold miss, and commits one refresh when loaded | Live desktop windows (`DesktopWindowLoop` default) |
+| `.asyncNonBlocking` | Checks `SystemFontCatalog`'s in-memory LRU cache in `O(1)`, queues deduplicated loads on bounded I/O workers on a miss, and commits one refresh when loaded | Live desktop windows (`DesktopWindowLoop` default) |
 
 `DesktopWindowLoop` defaults to `.asyncNonBlocking`, while `SerenaAppHost` and ``/SerenaTesting/HeadlessSession`` default to `.bundledOnly` for deterministic rendering unless configured via `fontResolutionPolicy:` or declaratively on any ``Window``, `WindowGroup`, or `NamedScene`:
 

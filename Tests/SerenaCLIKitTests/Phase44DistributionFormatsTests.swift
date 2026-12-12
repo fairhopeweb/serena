@@ -1,7 +1,6 @@
 import SerenaCore
 import SerenaInspector
 import SerenaRender
-import SerenaTesting
 import Subprocess
 import Testing
 
@@ -16,7 +15,7 @@ import Testing
 private enum Phase44Support {
   static func makeTempDir(prefix: String) throws -> String {
     let token = UInt32.random(in: 100_000...999_999)
-    let name = "serena-p44-\(prefix)-\(POSIXFileIO.currentProcessID())-\(token)"
+    let name = "serena-p44-\(prefix)-\(CoreAtomicFileIO.currentProcessID())-\(token)"
     let dir = PackageFileSystem.joinPath(POSIXFileIO.temporaryDirectory, name)
     try PackageFileSystem.createDirectory(at: dir)
     return dir

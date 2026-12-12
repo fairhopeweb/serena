@@ -178,7 +178,7 @@ jobs:
             "SerenaHostTests", "SerenaDesktopTests", "SerenaUITests",
             "SerenaCodeTests", "SerenaMarkdownTests", "SerenaMermaidTests",
             "SerenaI18nTests", "SerenaWebViewTests", "SerenaPerfTests",
-            "SerenaInspectorTests", "SerenaTestingTests"
+            "SerenaInspectorTests", "SerenaTestingTests", "SerenaCLIKitTests"
           )
           foreach ($t in $targets) {
             Write-Host "=== Building $t ==="

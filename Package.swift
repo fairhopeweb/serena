@@ -339,7 +339,10 @@ let package = Package(
     ),
     .target(
       name: "SerenaMacShell",
-      dependencies: ["SerenaCore", "SerenaHostSPI"],
+      dependencies: [
+        "SerenaCore", "SerenaHostSPI",
+        .target(name: "SerenaMacWindow", condition: .when(platforms: [.macOS])),
+      ],
       swiftSettings: coreSwiftSettings,
       linkerSettings: [
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -351,7 +354,10 @@ let package = Package(
     ),
     .target(
       name: "SerenaMacWebView",
-      dependencies: ["SerenaCore", "SerenaLayout", "SerenaHostSPI"],
+      dependencies: [
+        "SerenaCore", "SerenaLayout", "SerenaHostSPI",
+        .target(name: "SerenaMacWindow", condition: .when(platforms: [.macOS])),
+      ],
       swiftSettings: coreSwiftSettings,
       linkerSettings: [
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
@@ -515,7 +521,7 @@ let package = Package(
     ),
     .target(
       name: "SerenaFileWatching",
-      dependencies: ["SerenaCore", "SerenaTesting"],
+      dependencies: ["SerenaCore"],
       swiftSettings: coreSwiftSettings
     ),
     .target(
@@ -530,6 +536,8 @@ let package = Package(
         "SerenaDesktop",
         "SerenaTesting",
         "SerenaInspector",
+        .product(name: "Subprocess", package: "swift-subprocess"),
+        .product(name: "SystemPackage", package: "swift-system"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "UnixSignals", package: "swift-service-lifecycle"),
         .product(name: "Logging", package: "swift-log"),
@@ -544,7 +552,6 @@ let package = Package(
         "SerenaRender",
         "SerenaImage",
         "SerenaInspector",
-        "SerenaTesting",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),

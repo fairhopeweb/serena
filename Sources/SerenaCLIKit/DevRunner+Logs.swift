@@ -1,11 +1,95 @@
 private import SerenaCore
-private import SerenaTesting
 private import Synchronization
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
 #else
   internal import Foundation
+#endif
+
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#elseif canImport(Android)
+  private import Android
+#endif
+
+#if !os(Windows)
+  private import SystemPackage
+#endif
+
+/// A single child shares a bounded batch across both output streams. Flushes stay ordered
+/// with appends, including the final drain after cancellation or a stream error.
+@safe
+internal final class DevLogBatch: Sendable {
+  internal static let capacity = 64 * 1_024
+  private let pending = Mutex<[UInt8]>([])
+  private let packagePath: String
+
+  internal init(packagePath: String) {
+    self.packagePath = packagePath
+  }
+
+  internal func append(_ span: RawSpan) {
+    span.withUnsafeBytes { raw in
+      pending.withLock { bytes in
+        var offset = 0
+        while offset < raw.count {
+          let count = min(raw.count - offset, Self.capacity - bytes.count)
+          unsafe bytes.append(contentsOf: raw[offset..<(offset + count)])
+          offset += count
+          if bytes.count == Self.capacity { flush(&bytes) }
+        }
+      }
+    }
+  }
+
+  private func flush(_ bytes: inout [UInt8]) {
+    guard !bytes.isEmpty else { return }
+    DevRunner.appendDevLogBytes(bytes, inPackagePath: packagePath)
+    bytes.removeAll(keepingCapacity: true)
+  }
+
+  internal func withPeriodicFlush(_ body: () async -> Void) async {
+    await withDiscardingTaskGroup { group in
+      group.addTask { [self] in
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+          pending.withLock { flush(&$0) }
+        }
+      }
+      await body()
+      group.cancelAll()
+    }
+    pending.withLock { flush(&$0) }
+  }
+}
+
+#if !os(Windows)
+  @safe
+  private enum DevLogFile {
+    /// Validate the descriptor we write, not a path snapshot. Never append to another
+    /// file via a symlink or hard link. Only a full regular file needs rotation.
+    static func appendIfFits(_ bytes: [UInt8], to path: String, limit: Int) throws -> Bool {
+      let fd = try FileDescriptor.open(
+        FilePath(path), .writeOnly,
+        options: [.create, .append, .noFollow, .nonBlocking, .closeOnExec],
+        permissions: .ownerReadWrite
+      )
+      defer { try? fd.close() }
+      var metadata = stat()
+      guard unsafe fstat(fd.rawValue, &metadata) == 0,
+        (UInt32(metadata.st_mode) & UInt32(S_IFMT)) == UInt32(S_IFREG),
+        metadata.st_nlink == 1, metadata.st_size >= 0
+      else { throw BoundedFileReadError.notRegularFile }
+      guard metadata.st_size <= Int64(limit - bytes.count) else { return false }
+      try fd.writeAll(bytes)
+      return true
+    }
+  }
 #endif
 
 /// Tail snapshot of `<packagePath>/.serena/dev.log`.
@@ -48,45 +132,40 @@ extension DevRunner {
     Self.appendDevLogBytes(Array("[\(ts)][\(source)] \(clean)".utf8), inPackagePath: packagePath)
   }
 
-  /// Appends raw UTF-8 bytes into `<packagePath>/.serena/dev.log` using bounded tail reads so
-  /// oversized external files or FIFOs never cause OOM or blocking hangs.
+  /// Append in place when possible. Rotation and the portable fallback replace the file
+  /// atomically, reading only the bounded tail that could fit alongside the new bytes.
   package static func appendDevLogBytes(_ bytes: [UInt8], inPackagePath packagePath: String) {
-    guard !bytes.isEmpty else { return }
+    guard !bytes.isEmpty, POSIXFileIO.isValidPath(packagePath) else { return }
     Self.devLogLock.withLock { _ in
       let stateDir = Self.serenaStateDirectory(forPackagePath: packagePath)
       try? PackageFileSystem.createDirectory(at: stateDir)
-      let logPath = Self.devLogFilePath(forPackagePath: packagePath)
+      let path = Self.devLogFilePath(forPackagePath: packagePath)
+      let limit = Self.maxDevLogBytes
       var combined: [UInt8]
-      var wasTruncated = false
+      var rotate = bytes.count > limit
       do {
+        #if !os(Windows)
+          if try DevLogFile.appendIfFits(bytes, to: path, limit: limit) { return }
+        #endif
         let existing = try BoundedFileIO.readTail(
-          at: logPath, maxBytes: Self.maxDevLogBytes, noFollow: true
+          at: path, maxBytes: max(0, limit - bytes.count), noFollow: true
         )
         combined = existing.bytes
-        wasTruncated = existing.truncated
+        rotate = rotate || existing.truncated
       } catch BoundedFileReadError.notFound {
         combined = []
       } catch {
         return
       }
-      if bytes.count > Self.maxDevLogBytes {
-        combined = Array(bytes.suffix(Self.maxDevLogBytes))
-        wasTruncated = true
-      } else {
-        combined.append(contentsOf: bytes)
-      }
-      if wasTruncated || combined.count > Self.maxDevLogBytes {
-        let keepTarget = min(combined.count, Self.maxDevLogBytes / 2)
-        let cutStart = max(0, combined.count - keepTarget)
-        var sliceStart = cutStart
-        if let newlineIndex = combined[cutStart...].firstIndex(of: 0x0A),
-          newlineIndex + 1 < combined.count
-        {
-          sliceStart = newlineIndex + 1
+      combined.append(contentsOf: bytes.suffix(limit))
+      if rotate {
+        var tail = combined.suffix(limit / 2)
+        if let newline = tail.firstIndex(of: 0x0A), newline + 1 < tail.endIndex {
+          tail = tail[(newline + 1)...]
         }
-        combined = Array(combined[sliceStart...])
+        combined = Array(tail)
       }
-      try? POSIXFileIO.writeBytes(combined, to: logPath)
+      try? POSIXFileIO.writeBytes(combined, to: path)
     }
   }
 

@@ -104,23 +104,9 @@ private enum ToolingTestPaths {
     }
     return nil
   }
-
-  static func containsASCII(_ bytes: [UInt8], marker: String) -> Bool {
-    let needle = Array(marker.utf8)
-    guard !needle.isEmpty && bytes.count >= needle.count else { return false }
-    for start in 0...(bytes.count - needle.count) {
-      var matched = true
-      for offset in 0..<needle.count where bytes[start + offset] != needle[offset] {
-        matched = false
-        break
-      }
-      if matched { return true }
-    }
-    return false
-  }
 }
 
-@Suite("SerenaTesting Headless Harness, CLI, Runner, Video & Hot Reload")
+@Suite("SerenaTesting Headless Harness, CLI, Runner & Hot Reload")
 struct SerenaTestingTests {
   @Test("HeadlessSession drives interactive UI, verifies PNG, tree, pick, layout, trace & strip")
   @AppActor
@@ -399,47 +385,6 @@ extension SerenaTestingTests {
     )
     #expect(result.exitCode == 0)
     #expect(!POSIXFileIO.fileExists(at: sockPath))
-  }
-
-  @Test("VideoRecorder encodes real MP4 via ffmpeg and reports missing ffmpeg cleanly")
-  func videoRecorderFFmpegIntegrationAndErrorHandling() async throws {
-    let frames: [RGBA8Framebuffer] = [
-      RGBA8Framebuffer(width: 64, height: 48, clear: RGBA8Pixel(r: 220, g: 60, b: 60, a: 255)),
-      RGBA8Framebuffer(width: 64, height: 48, clear: RGBA8Pixel(r: 60, g: 200, b: 80, a: 255)),
-      RGBA8Framebuffer(width: 64, height: 48, clear: RGBA8Pixel(r: 60, g: 120, b: 230, a: 255)),
-      RGBA8Framebuffer(width: 64, height: 48, clear: RGBA8Pixel(r: 240, g: 200, b: 40, a: 255)),
-    ]
-
-    let missingRecorder = VideoRecorder(executableName: "serena-definitely-missing-ffmpeg-bin")
-    #expect(!(await missingRecorder.isFFmpegAvailable()))
-    let unusedPath = ToolingTestPaths.uniquePath(prefix: "missing", ext: "mp4")
-    do {
-      try await missingRecorder.encode(frames: frames, fps: 24.0, outputPath: unusedPath)
-      Issue.record("Expected VideoRecorderError.ffmpegNotFound")
-    } catch {
-      #expect(error == .ffmpegNotFound(executable: "serena-definitely-missing-ffmpeg-bin"))
-    }
-
-    let recorder = VideoRecorder()
-    let available = await recorder.isFFmpegAvailable()
-    if available {
-      let mp4Path = ToolingTestPaths.uniquePath(prefix: "video", ext: "mp4")
-      defer { POSIXFileIO.removeIfExists(at: mp4Path) }
-
-      try await recorder.encode(frames: frames, fps: 24.0, outputPath: mp4Path)
-      #expect(POSIXFileIO.fileExists(at: mp4Path))
-      let mp4Bytes = try POSIXFileIO.readBytes(at: mp4Path)
-      #expect(mp4Bytes.count > 64)
-      #expect(ToolingTestPaths.containsASCII(mp4Bytes, marker: "ftyp"))
-    } else {
-      let mp4Path = ToolingTestPaths.uniquePath(prefix: "noffmpeg", ext: "mp4")
-      do {
-        try await recorder.encode(frames: frames, fps: 24.0, outputPath: mp4Path)
-        Issue.record("Expected ffmpegNotFound when ffmpeg is absent")
-      } catch {
-        #expect(error == .ffmpegNotFound(executable: "ffmpeg"))
-      }
-    }
   }
 
   @Test("TokenPatchLoader detects disk updates and patches live host Theme")

@@ -1,7 +1,6 @@
 import SerenaAppTooling
 import SerenaCore
 import SerenaInspector
-import SerenaTesting
 import SerenaUI
 import Testing
 
@@ -422,7 +421,7 @@ extension Phase43ScaffolderAndAgentAssetsTests {
   }
 
   private static func makeTempDir(prefix: String) throws -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
     let dir = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,

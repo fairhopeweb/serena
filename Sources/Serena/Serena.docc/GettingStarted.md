@@ -165,7 +165,15 @@ struct HelloSerenaApp: ToolingApp {
 }
 ```
 
-For a live window, use the `@main` entry point above or call `SerenaAppRunner.launch` from a synchronous `main()` on the main thread. SDL uses that thread to create windows, pump events, and close them.
+For a live window, use the `@main` entry point above or call `SerenaAppRunner.launch` from a
+synchronous `main()` on the main thread. SDL uses that thread to create windows, pump events,
+and close them. Don't call `launch` from a Swift task.
+
+`ToolingApp.makeApp(options:context:)` constructs the live app synchronously on `@AppActor`.
+The main thread waits for scene construction. Start asynchronous work in a view's `.task`
+so it can use the active window. For data you need before a headless capture, implement
+`makeHeadlessApp(options:context:) async throws -> Self`. Its default implementation calls
+`makeApp`. Help skips construction, and `--list-scenes` uses the synchronous factory.
 
 For in-process inspection and rendering in Swift Testing, use ``/SerenaTesting/HeadlessSession`` or the async `run` methods on ``/SerenaAppTooling/SerenaAppRunner``. These methods run headlessly even when a display is available. They handle informational commands such as `--help` and `--list-scenes` first, then reject `--window` for execution.
 

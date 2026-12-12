@@ -50,6 +50,7 @@ Use `.task(id:)` to tie async work to view mount state and input keys. Serena st
 
 ```swift
 struct RepositorySearchView: View {
+  let fileNames: [String]
   @State private var query = ""
   @State private var matches: [String] = []
   @State private var isLoading = false
@@ -74,7 +75,7 @@ struct RepositorySearchView: View {
     .task(id: query) {
       guard !query.isEmpty else { return }
       isLoading = true
-      let results = await searchFilesOffActor(matching: query)
+      let results = await searchFilesOffActor(matching: query, names: fileNames)
       guard !Task.isCancelled else { return }
       isLoading = false
       matches = results
@@ -83,17 +84,22 @@ struct RepositorySearchView: View {
 }
 ```
 
-## Offloading CPU and I/O with @concurrent
+## Separate CPU work from blocking I/O
 
-Serena builds with `NonisolatedNonsendingByDefault` enabled across all modules. Mark CPU-intensive parsing, image decoding, indexing, or file I/O functions `@concurrent` so they explicitly hop off `AppActor` onto the Swift cooperative thread pool and return `Sendable` results:
+Serena enables `NonisolatedNonsendingByDefault`. For CPU work such as searching an in-memory
+index, mark the async function `@concurrent` to run it off `AppActor` on Swift's cooperative
+thread pool. Return `Sendable` results to the caller.
 
 ```swift
 @concurrent
-func searchFilesOffActor(matching query: String) async -> [String] {
-  // Runs on the concurrent executor, never blocking @AppActor or @RenderActor.
-  await FileIndex.shared.search(query)
+func searchFilesOffActor(matching query: String, names: [String]) async -> [String] {
+  names.filter { $0.contains(query) }
 }
 ```
+
+`@concurrent` doesn't make a synchronous read nonblocking. Prefer asynchronous file APIs.
+For a blocking system call, isolate the call on a bounded set of workers and suspend the caller.
+Don't park a Swift task on a semaphore while it waits for another task to finish.
 
 When you need continuous updates from an audio callback or background worker (such as FFT bars or drag scrubbers), write directly to ``Live`` or ``LiveBars`` rather than hopping back to `AppActor` every frame.
 

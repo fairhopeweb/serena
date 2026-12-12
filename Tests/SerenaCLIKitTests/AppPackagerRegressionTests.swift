@@ -1,5 +1,5 @@
+import SerenaCore
 import SerenaRender
-import SerenaTesting
 import Subprocess
 import Testing
 

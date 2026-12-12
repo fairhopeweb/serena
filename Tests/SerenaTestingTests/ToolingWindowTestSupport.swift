@@ -264,7 +264,7 @@ internal final class MockLiveWindowHost: LiveWindowHost, Sendable {
 
 internal enum LiveTestHelpers {
   static func uniquePath(prefix: String, ext: String) -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
     return "\(POSIXFileIO.temporaryDirectory)/serena-live-\(prefix)-\(pid)-\(suffix).\(ext)"
   }

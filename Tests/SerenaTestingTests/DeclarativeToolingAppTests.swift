@@ -166,7 +166,7 @@ private struct DemoToolingApp: ToolingApp {
   static func makeApp(
     options: DemoExtraOptions,
     context: ToolingLaunchContext
-  ) async throws -> Self {
+  ) throws -> Self {
     LaunchCaptureStore.record(
       LaunchCaptureRecord(
         enablePro: options.enablePro,
@@ -225,7 +225,7 @@ private struct DemoToolingApp: ToolingApp {
 
 private enum DeclarativeTestFS {
   static func uniquePath(prefix: String, ext: String) -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
     return "\(POSIXFileIO.temporaryDirectory)/serena-p21-\(prefix)-\(pid)-\(suffix).\(ext)"
   }

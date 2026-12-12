@@ -1,6 +1,5 @@
 public import SerenaCore
 internal import SerenaInspector
-public import SerenaTesting
 public import SerenaUI
 private import Synchronization
 

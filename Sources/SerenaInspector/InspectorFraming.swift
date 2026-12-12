@@ -126,148 +126,84 @@ package enum POSIXSocketSupport {
   }
 }
 
-/// Amortized O(N) newline-delimited UTF-8 byte-chunk framer (`\n` / `\r\n`) shared by
-/// `SerenaInspector` and `SerenaCLIKit` MCP stdio transports.
-package struct BoundedLineFramer: Sendable {
-  package static let defaultMaxLineBytes: Int = 4_194_304
+/// Scans each byte once, even if the caller compacts its buffer between reads. A single
+/// trailing CR is stripped before LF or EOF; a lone CR at EOF yields one empty frame.
+private struct BoundedLineScanner: Sendable {
+  let maxLineBytes: Int
+  private var scannedBytes = 0
 
-  package let maxLineBytes: Int
-  private var storage: [UInt8] = []
-  private var readHead: Int = 0
-  private var scannedOffset: Int = 0
-
-  package init(maxLineBytes: Int = defaultMaxLineBytes) {
+  init(maxLineBytes: Int) {
     self.maxLineBytes = max(maxLineBytes, 1)
   }
 
-  /// Appends incoming `bytes`, returning all completed UTF-8 lines (stripping a trailing `\r`).
-  package mutating func append(_ bytes: [UInt8]) throws(InspectorFramingError) -> [String] {
-    if !bytes.isEmpty { storage.append(contentsOf: bytes) }
-    var lines: [String] = []
-    var cursor = scannedOffset
-    while cursor < storage.count {
-      if storage[cursor] == 0x0A {
-        lines.append(
-          try Self.decodeBoundedLine(
-            from: storage,
-            start: readHead,
-            end: cursor,
-            maxLineBytes: maxLineBytes
-          )
-        )
-        readHead = cursor + 1
-      }
-      cursor += 1
+  mutating func next(
+    in buffer: inout ByteBuffer,
+    atEOF: Bool = false
+  ) throws(InspectorFramingError) -> String? {
+    let view = buffer.readableBytesView
+    guard !view.isEmpty else { return nil }
+    let newline = view.dropFirst(scannedBytes).firstIndex(of: 0x0A)
+    let raw = view[..<(newline ?? view.endIndex)]
+    let line = raw.last == 0x0D ? raw.dropLast() : raw
+    guard line.count <= maxLineBytes else { throw .lineTooLong(limit: maxLineBytes) }
+    guard newline != nil || atEOF else {
+      scannedBytes = view.count
+      return nil
     }
-    scannedOffset = storage.count
-
-    let pendingLength = storage.count - readHead
-    let effectivePending =
-      (pendingLength > 0 && storage[storage.count - 1] == 0x0D)
-      ? (pendingLength - 1)
-      : pendingLength
-    if effectivePending > maxLineBytes {
-      throw .lineTooLong(limit: maxLineBytes)
-    }
-    compactIfNeeded()
-    return lines
-  }
-
-  /// Flushes any trailing unterminated bytes at EOF as a final validated UTF-8 line.
-  package mutating func finish() throws(InspectorFramingError) -> String? {
-    defer {
-      storage.removeAll(keepingCapacity: false)
-      readHead = 0
-      scannedOffset = 0
-    }
-    guard readHead < storage.count else { return nil }
-    return try Self.decodeBoundedLine(
-      from: storage,
-      start: readHead,
-      end: storage.count,
-      maxLineBytes: maxLineBytes
-    )
-  }
-
-  private mutating func compactIfNeeded() {
-    if readHead == storage.count {
-      storage.removeAll(keepingCapacity: true)
-      readHead = 0
-      scannedOffset = 0
-    } else if readHead >= 4_096 && readHead * 2 >= storage.count {
-      storage.removeFirst(readHead)
-      scannedOffset -= readHead
-      readHead = 0
-    }
-  }
-
-  private static func decodeBoundedLine(
-    from storage: [UInt8],
-    start: Int,
-    end: Int,
-    maxLineBytes: Int
-  ) throws(InspectorFramingError) -> String {
-    var lineEnd = end
-    if lineEnd > start && storage[lineEnd - 1] == 0x0D { lineEnd -= 1 }
-    if (lineEnd - start) > maxLineBytes {
-      throw .lineTooLong(limit: maxLineBytes)
-    }
-    guard let decoded = String(validating: storage[start..<lineEnd], as: UTF8.self) else {
-      throw .invalidUTF8
-    }
+    guard let decoded = String(validating: line, as: UTF8.self) else { throw .invalidUTF8 }
+    buffer.moveReaderIndex(forwardBy: raw.count + (newline == nil ? 0 : 1))
+    scannedBytes = 0
     return decoded
   }
 }
 
-/// Bounded O(N) newline-delimited UTF-8 frame decoder (`\n` / `\r\n`) protecting against DoS.
+/// Chunk-oriented adapter for readers that do not already provide NIO's cumulation buffer.
+package struct BoundedLineFramer: Sendable {
+  package static let defaultMaxLineBytes: Int = 4_194_304
+
+  package var maxLineBytes: Int { scanner.maxLineBytes }
+  private var scanner: BoundedLineScanner
+  private var storage = ByteBuffer()
+
+  package init(maxLineBytes: Int = defaultMaxLineBytes) {
+    scanner = BoundedLineScanner(maxLineBytes: maxLineBytes)
+  }
+
+  package mutating func append(_ bytes: [UInt8]) throws(InspectorFramingError) -> [String] {
+    storage.writeBytes(bytes)
+    var lines: [String] = []
+    while let line = try scanner.next(in: &storage) { lines.append(line) }
+    if storage.readableBytes == 0 {
+      storage.clear()
+    } else if storage.readerIndex >= 4_096 && storage.readerIndex >= storage.readableBytes {
+      storage.discardReadBytes()
+    }
+    return lines
+  }
+
+  package mutating func finish() throws(InspectorFramingError) -> String? {
+    defer { self = Self(maxLineBytes: maxLineBytes) }
+    return try scanner.next(in: &storage, atEOF: true)
+  }
+}
+
+/// Bounded newline-delimited UTF-8 frame decoder (`\n` / `\r\n`).
 package struct LineFramingDecoder: ByteToMessageDecoder {
   package typealias InboundOut = String
 
-  private let maxLineBytes: Int
-  private var scannedBytes: Int = 0
+  private var scanner: BoundedLineScanner
 
   package init(maxLineBytes: Int) {
-    self.maxLineBytes = max(maxLineBytes, 1)
+    scanner = BoundedLineScanner(maxLineBytes: maxLineBytes)
   }
 
   package mutating func decode(
     context: ChannelHandlerContext,
     buffer: inout ByteBuffer
   ) throws -> DecodingState {
-    let view = buffer.readableBytesView
-    let startOffset = min(scannedBytes, view.count)
-    let searchSlice = view.dropFirst(startOffset)
-    if let newlineIndex = searchSlice.firstIndex(of: 0x0A) {
-      let rawLength = view.distance(from: view.startIndex, to: newlineIndex)
-      scannedBytes = 0
-      let effectiveLength =
-        (rawLength > 0 && view[view.index(view.startIndex, offsetBy: rawLength - 1)] == 0x0D)
-        ? (rawLength - 1)
-        : rawLength
-      if effectiveLength > maxLineBytes {
-        throw InspectorFramingError.lineTooLong(limit: maxLineBytes)
-      }
-      var bytes = buffer.readBytes(length: rawLength) ?? []
-      buffer.moveReaderIndex(forwardBy: 1)
-      if bytes.last == 0x0D {
-        bytes.removeLast()
-      }
-      guard let line = String(validating: bytes, as: UTF8.self) else {
-        throw InspectorFramingError.invalidUTF8
-      }
-      context.fireChannelRead(wrapInboundOut(line))
-      return .continue
-    }
-    let effectivePending =
-      (buffer.readableBytes > 0 && view.last == 0x0D)
-      ? (buffer.readableBytes - 1)
-      : buffer.readableBytes
-    if effectivePending > maxLineBytes {
-      scannedBytes = 0
-      throw InspectorFramingError.lineTooLong(limit: maxLineBytes)
-    }
-    scannedBytes = view.count
-    return .needMoreData
+    guard let line = try scanner.next(in: &buffer) else { return .needMoreData }
+    context.fireChannelRead(wrapInboundOut(line))
+    return .continue
   }
 
   package mutating func decodeLast(
@@ -275,28 +211,8 @@ package struct LineFramingDecoder: ByteToMessageDecoder {
     buffer: inout ByteBuffer,
     seenEOF: Bool
   ) throws -> DecodingState {
-    while buffer.readableBytes > 0 {
-      let state = try decode(context: context, buffer: &buffer)
-      if state == .needMoreData {
-        break
-      }
-    }
-    scannedBytes = 0
-    if buffer.readableBytes > 0 {
-      let remaining = buffer.readableBytes
-      var bytes = buffer.readBytes(length: remaining) ?? []
-      if bytes.last == 0x0D {
-        bytes.removeLast()
-      }
-      if bytes.count > maxLineBytes {
-        throw InspectorFramingError.lineTooLong(limit: maxLineBytes)
-      }
-      if !bytes.isEmpty {
-        guard let line = String(validating: bytes, as: UTF8.self) else {
-          throw InspectorFramingError.invalidUTF8
-        }
-        context.fireChannelRead(wrapInboundOut(line))
-      }
+    while let line = try scanner.next(in: &buffer, atEOF: true) {
+      context.fireChannelRead(wrapInboundOut(line))
     }
     return .needMoreData
   }

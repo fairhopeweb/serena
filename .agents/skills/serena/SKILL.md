@@ -13,7 +13,7 @@ products and workflows. `import Serena` re-exports only `SerenaCore`, `SerenaUI`
 
 ## Mandatory Invariants
 
-1. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in portable app code. The framework isolates Apple integration in guarded leaf targets.
+1. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `ObjectiveC`, or bare unguarded `Foundation` in portable app code. The framework isolates Apple integration in guarded leaf targets. Keep Dispatch inside audited infrastructure boundaries, not in app views or models.
 2. **Guarded `FoundationEssentials`:** When foundation APIs are needed, guard them:
    ```swift
    #if canImport(FoundationEssentials)

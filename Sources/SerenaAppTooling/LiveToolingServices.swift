@@ -1,9 +1,9 @@
 internal import Logging
+private import SerenaCore
 internal import SerenaDesktop
 private import SerenaFileWatching
 internal import SerenaInspector
 private import SerenaRuntime
-private import SerenaTesting
 internal import SerenaUI
 internal import ServiceLifecycle
 private import Synchronization

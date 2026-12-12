@@ -3,7 +3,6 @@ import SerenaAppTooling
 import SerenaCore
 import SerenaInspector
 import SerenaRuntime
-import SerenaTesting
 import SerenaUI
 import Testing
 
@@ -12,7 +11,7 @@ import Testing
 @safe
 private enum DevTestFS {
   static func makeTempDir(prefix: String) throws -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
     let path = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,
@@ -23,7 +22,7 @@ private enum DevTestFS {
   }
 
   static func uniqueSocketPath(prefix: String) -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
     return PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,

@@ -1,7 +1,6 @@
 package import Logging
 private import SerenaCore
 private import SerenaInspector
-private import SerenaTesting
 internal import ServiceLifecycle
 private import Subprocess
 
@@ -185,7 +184,7 @@ extension DevRunner {
         socketPath: options.inspectorSocketPath,
         product: productName,
         packagePath: normalizedPackage,
-        pid: POSIXFileIO.currentProcessID(),
+        pid: CoreAtomicFileIO.currentProcessID(),
         tcpHost: options.inspectorTCPHost,
         tcpPort: options.inspectorTCPPort,
         appName: productName,
@@ -380,22 +379,25 @@ extension DevRunner {
     _ execution: Execution<NoInput, SequenceOutput, SequenceOutput>,
     packagePath: String
   ) async {
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask {
-        do {
-          for try await chunk in execution.standardOutput {
-            DevStreamIO.writeStdout(chunk)
-            Self.appendDevLogBytes(DevStreamIO.copyBytes(chunk), inPackagePath: packagePath)
-          }
-        } catch {}
-      }
-      group.addTask {
-        do {
-          for try await chunk in execution.standardError {
-            DevStreamIO.writeStderr(chunk)
-            Self.appendDevLogBytes(DevStreamIO.copyBytes(chunk), inPackagePath: packagePath)
-          }
-        } catch {}
+    let log = DevLogBatch(packagePath: packagePath)
+    await log.withPeriodicFlush {
+      await withDiscardingTaskGroup { group in
+        group.addTask {
+          do {
+            for try await chunk in execution.standardOutput {
+              DevStreamIO.writeStdout(chunk)
+              log.append(chunk.bytes)
+            }
+          } catch {}
+        }
+        group.addTask {
+          do {
+            for try await chunk in execution.standardError {
+              DevStreamIO.writeStderr(chunk)
+              log.append(chunk.bytes)
+            }
+          } catch {}
+        }
       }
     }
   }

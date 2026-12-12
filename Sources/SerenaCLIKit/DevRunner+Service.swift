@@ -2,7 +2,6 @@ private import Logging
 private import SerenaCore
 private import SerenaFileWatching
 private import SerenaInspector
-internal import SerenaTesting
 internal import ServiceLifecycle
 internal import Subprocess
 internal import Synchronization
@@ -13,16 +12,19 @@ internal import Synchronization
   internal import Foundation
 #endif
 
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif canImport(Android)
-  private import Android
-#elseif os(Windows)
+#if os(Windows)
   private import WinSDK
+#else
+  internal import SystemPackage
+  #if canImport(Darwin)
+    private import Darwin
+  #elseif canImport(Glibc)
+    private import Glibc
+  #elseif canImport(Musl)
+    private import Musl
+  #elseif canImport(Android)
+    private import Android
+  #endif
 #endif
 
 /// Workspace-local `.serena/dev-session.json` descriptor written by `DevRunner` while active.
@@ -468,53 +470,55 @@ internal final class DevRunnerService: Service, Sendable {
 /// Cross-platform zero-copy child stdout/stderr passthrough writer for `DevRunner`.
 @safe
 internal enum DevStreamIO {
-  internal static func copyBytes(_ chunk: SubprocessOutputSequence.Buffer) -> [UInt8] {
-    let span = chunk.bytes
-    let count = span.byteCount
-    guard count > 0 else { return [] }
-    return span.withUnsafeBytes { raw in
-      unsafe Array(raw)
-    }
-  }
-
   internal static func writeStdout(_ chunk: SubprocessOutputSequence.Buffer) {
-    let span = chunk.bytes
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      Self.writeSpan(span, to: STDOUT_FILENO)
-    #elseif os(Windows)
-      Self.writeWindowsSpan(span, stdHandle: STD_OUTPUT_HANDLE)
+    #if os(Windows)
+      Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_OUTPUT_HANDLE)
+    #else
+      Self.writeSpan(chunk.bytes, to: .standardOutput)
     #endif
   }
 
   internal static func writeStderr(_ chunk: SubprocessOutputSequence.Buffer) {
-    let span = chunk.bytes
-    #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-      Self.writeSpan(span, to: STDERR_FILENO)
-    #elseif os(Windows)
-      Self.writeWindowsSpan(span, stdHandle: STD_ERROR_HANDLE)
+    #if os(Windows)
+      Self.writeWindowsSpan(chunk.bytes, stdHandle: STD_ERROR_HANDLE)
+    #else
+      Self.writeSpan(chunk.bytes, to: .standardError)
     #endif
   }
 
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl) || canImport(Android)
-    private static func writeSpan(_ span: RawSpan, to fd: Int32) {
-      let byteCount = span.byteCount
-      guard byteCount > 0 else { return }
-      span.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        var offset = 0
-        while offset < byteCount {
-          let written = unsafe write(fd, base.advanced(by: offset), byteCount - offset)
-          if written > 0 {
-            offset += written
-          } else if written < 0 && errno == EINTR {
-            continue
-          } else {
-            break
-          }
+  #if !os(Windows)
+    /// A broken output pipe must not stop either child stream or change signal disposition.
+    internal static func writeSpan(_ span: RawSpan, to fd: FileDescriptor) {
+      guard span.byteCount > 0 else { return }
+      #if canImport(Darwin)
+        guard DevPipeProtection.begin(fd.rawValue) else { return }
+        defer { DevPipeProtection.end() }
+      #else
+        // Linux directs SIGPIPE to the writer thread. Keep this region synchronous.
+        var set = sigset_t()
+        var previous = sigset_t()
+        unsafe sigemptyset(&set)
+        unsafe sigaddset(&set, SIGPIPE)
+        guard unsafe pthread_sigmask(SIG_BLOCK, &set, &previous) == 0 else { return }
+        defer { _ = unsafe pthread_sigmask(SIG_SETMASK, &previous, nil) }
+        var pending = sigset_t()
+        guard unsafe sigpending(&pending) == 0 else { return }
+        let alreadyPending = unsafe sigismember(&pending, SIGPIPE) == 1
+      #endif
+      do {
+        try span.withUnsafeBytes { raw in
+          _ = try unsafe fd.writeAll(raw)
         }
+      } catch {
+        #if !canImport(Darwin)
+          // Drain only a newly queued signal; an ignored SIGPIPE may not queue one at all.
+          guard error as? Errno == .brokenPipe, !alreadyPending else { return }
+          var timeout = timespec()
+          while unsafe sigtimedwait(&set, nil, &timeout) == -1 && errno == EINTR {}
+        #endif
       }
     }
-  #elseif os(Windows)
+  #else
     private static func writeWindowsSpan(_ span: RawSpan, stdHandle: DWORD) {
       let byteCount = span.byteCount
       guard byteCount > 0 else { return }

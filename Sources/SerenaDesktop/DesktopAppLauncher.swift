@@ -1,6 +1,5 @@
 package import SerenaA11y
 package import SerenaCore
-internal import SerenaGPU
 package import SerenaHost
 package import SerenaRender
 internal import SerenaRuntime
@@ -9,6 +8,7 @@ private import Synchronization
 
 extension App {
   /// Synchronous OS Thread-0 entry point launching this application's declared scenes.
+  @available(*, noasync, message: "Launch from synchronous main on OS Thread 0.")
   public nonisolated static func main() throws {
     let makeApp: @AppActor () -> Self = { Self() }
     try DesktopAppLauncher.launch(makeApp: makeApp)
@@ -197,10 +197,13 @@ package struct DesktopLoopHooks: Sendable {
   package var traceLaunch: String?
   package var traceHz: Double?
   package var applyEnvironment: (@Sendable (inout EnvironmentValues) -> Void)?
+  /// Internal startup only. The native thread waits for completion and is not pumping events.
   package var onBeforeEventLoopStart:
     (@Sendable ([DesktopWindowHandle], DesktopAppController) async throws -> Void)?
   package var onPrimaryHostReady:
     (@AppActor @Sendable (SerenaAppHost<AnyView>, DesktopAppController) async throws -> Void)?
+  /// Shut down services after cancellation, before joining ready callbacks. Neither hook may
+  /// depend on OS Thread 0 or on a callback that is waiting for service shutdown.
   package var onAfterEventLoopExit: (@Sendable () async -> Void)?
 
   package init(
@@ -260,8 +263,18 @@ package struct DesktopWindowHandle: Sendable {
 /// Synchronous OS Thread-0 launcher powering `App.main()` with zero server or CLI dependencies.
 public enum DesktopAppLauncher {
   /// Launches the application produced by `makeApp` synchronously on OS Thread 0.
+  /// Neither `makeApp` nor scene construction may wait for the main actor or native events.
+  @available(*, noasync, message: "Launch from synchronous main on OS Thread 0.")
   public static func launch<A: App>(makeApp: @escaping @AppActor () -> A) throws {
+    try validateLaunchContext(nativeWindow: true)
     _ = try run(makeApp: makeApp)
+  }
+
+  package static func validateLaunchContext(nativeWindow: Bool) throws(DesktopAppError) {
+    guard MainThreadAwaiter.canBlockForLaunch(nativeWindow: nativeWindow) else {
+      throw .invalidConfiguration(
+        "Launch from synchronous main on OS Thread 0, outside Swift tasks.")
+    }
   }
 
   /// Runs the declarative multi-window desktop loop synchronously on the calling OS thread,
@@ -276,9 +289,7 @@ public enum DesktopAppLauncher {
     accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)? = nil,
     onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)? = nil
   ) throws -> DesktopWindowStats {
-    SerenaGPUBackend.registerAsDefaultPipelineBackend()
-    DesktopOSDrivers.registerDefaultFactories()
-    return try DesktopWindowLoop.run(
+    try DesktopWindowLoop.run(
       makeApp: makeApp,
       options: options,
       hooks: hooks,
@@ -305,8 +316,6 @@ public enum DesktopAppLauncher {
     onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)? = nil,
     makeRoot: @escaping @AppActor () -> Root
   ) throws -> DesktopWindowStats {
-    SerenaGPUBackend.registerAsDefaultPipelineBackend()
-    DesktopOSDrivers.registerDefaultFactories()
     let descriptor = WindowSceneDescriptor(
       id: id,
       title: hooks.initialTitle ?? title,
@@ -318,8 +327,29 @@ public enum DesktopAppLauncher {
       makeRoot: { AnyView(makeRoot()) },
       applyEnvironment: { _ in }
     )
-    let catalog = SceneCatalog(windows: [descriptor])
-    return try DesktopWindowLoop.runCatalog(
+    return try run(
+      catalog: SceneCatalog(windows: [descriptor]),
+      options: options,
+      hooks: hooks,
+      controller: controller,
+      windowFactory: windowFactory,
+      accessKitDriverFactory: accessKitDriverFactory,
+      onWindowsReady: onWindowsReady
+    )
+  }
+
+  /// Runs exactly the scene graph used to populate the tooling registry.
+  @discardableResult
+  package static func run(
+    catalog: SceneCatalog,
+    options: DesktopLaunchOptions,
+    hooks: DesktopLoopHooks,
+    controller: DesktopAppController,
+    windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?,
+    accessKitDriverFactory: (@Sendable () -> AccessKitLiveDriver?)? = nil,
+    onWindowsReady: (@Sendable ([DesktopWindowHandle]) async throws -> Void)?
+  ) throws -> DesktopWindowStats {
+    try DesktopWindowLoop.runCatalog(
       catalog,
       options: options,
       hooks: hooks,

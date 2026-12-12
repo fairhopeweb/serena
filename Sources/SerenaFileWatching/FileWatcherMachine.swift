@@ -31,10 +31,8 @@ package enum FileWatcherMachine: StateMachine {
 
   package enum Effect: Sendable, Equatable {
     case activateBackend(NativeFileWatcherBackend)
-    case collectChange
-    case emitBatch
+    case invalidate
     case enterPollingFallback
-    case emitRescan
     case wakeAndStop
   }
 
@@ -49,8 +47,7 @@ package enum FileWatcherMachine: StateMachine {
     case (_, .stopRequested):
       state = .stopped
       return .one(.wakeAndStop)
-    case (.starting, .backendReady(.polling)), (.starting, .fallbackToPolling),
-      (.watching, .fallbackToPolling):
+    case (.starting, .backendReady(.polling)), (.starting, .fallbackToPolling):
       state = .pollingFallback
       return .one(.enterPollingFallback)
     case (.starting, .backendReady(let backend)):
@@ -58,18 +55,17 @@ package enum FileWatcherMachine: StateMachine {
       return .one(.activateBackend(backend))
     case (.watching(let backend), .changeDetected(let deadline)):
       state = .debouncing(backend, sequence.next(), until: deadline)
-      return .one(.collectChange)
-    case (.debouncing, .changeDetected):
-      return .one(.collectChange)
+      return .none
     case (.debouncing(let backend, let active, let deadline), .timerFired(let timer, let now)):
       guard timer == active, now >= deadline else { return .none }
       state = .watching(backend)
-      return .one(.emitBatch)
-    case (.debouncing, .fallbackToPolling):
+      return .one(.invalidate)
+    case (.watching, .fallbackToPolling), (.debouncing, .fallbackToPolling):
       state = .pollingFallback
-      return .two(.emitBatch, .enterPollingFallback)
+      // A failed kernel wait may hide an edit. Establish the baseline before waking the reader.
+      return .two(.enterPollingFallback, .invalidate)
     case (.pollingFallback, .pollChanged):
-      return .one(.emitRescan)
+      return .one(.invalidate)
     default:
       return .none
     }

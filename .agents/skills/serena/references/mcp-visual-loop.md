@@ -87,7 +87,8 @@ See the [DocC packaging guide](../../../../Sources/Serena/Serena.docc/PackagingA
      serena package --format tarball --static-swift-stdlib
      serena package --format appimage
      ```
-     (`DynamicDependencyAudit` enforces zero forbidden `lib_FoundationICU` or `libdispatch` links.)
+     Dynamic packages require `readelf` to verify the Swift runtime graph. The packager rejects
+     `lib_FoundationICU` and any `libdispatch.so` outside the verified runtime bundle.
    - **Windows `portable-win`:**
      ```zsh
      serena package --format portable-win --gui-subsystem

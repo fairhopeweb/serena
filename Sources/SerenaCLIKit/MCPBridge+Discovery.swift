@@ -1,6 +1,5 @@
 private import SerenaCore
 package import SerenaInspector
-private import SerenaTesting
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials
@@ -204,7 +203,7 @@ package enum MCPDiscovery {
   internal static func safeDevLogPath(for discovered: DiscoveredDevSession) -> String {
     let defaultPath = DevRunner.devLogFilePath(forPackagePath: discovered.workspaceRoot)
     let candidate = discovered.metadata.logPath
-    guard !candidate.isEmpty, POSIXFileIO.isValidPath(candidate) else {
+    guard POSIXFileIO.isValidPath(candidate) else {
       return defaultPath
     }
     let serenaDir = DevRunner.serenaStateDirectory(forPackagePath: discovered.workspaceRoot)

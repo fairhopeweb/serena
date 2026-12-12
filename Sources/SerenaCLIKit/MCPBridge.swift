@@ -159,26 +159,6 @@ package struct MCPServerBridge: Service, Sendable {
       try PackageOptions.validateFilePath(options.socketPath, field: "inspector socket")
     }
     let bridge = MCPServerBridge(options: options, logger: logger)
-    let runGroup: @Sendable () async throws(PackageError) -> Void = {
-      let serviceGroup = ServiceGroup(
-        services: [bridge],
-        gracefulShutdownSignals: LifecycleSignals.gracefulShutdown
-      )
-      do {
-        try await serviceGroup.run()
-      } catch let error as PackageError {
-        throw error
-      } catch is CancellationError {
-        return
-      } catch {
-        throw .fileOperationFailed(
-          operation: "read",
-          path: "stdin",
-          reason: String(describing: error)
-        )
-      }
-    }
-
     var metadata: Logger.Metadata = ["workspace": "\(options.workspacePath)"]
     if !options.socketPath.isEmpty {
       metadata["inspector_socket"] = "\(options.socketPath)"
@@ -192,18 +172,38 @@ package struct MCPServerBridge: Service, Sendable {
         explicit[metadataKey: key] = value
       }
       try await withLogger(explicit) { _ async throws(PackageError) in
-        try await runGroup()
+        try await bridge.runStdioGroup()
       }
     } else {
       try await SerenaLogging.withComponent("mcp", metadata: metadata) {
         _ async throws(PackageError) in
-        try await runGroup()
+        try await bridge.runStdioGroup()
       }
     }
   }
 }
 
 extension MCPServerBridge {
+  /// Stdin EOF is normal completion for a finite CLI service. Keep thrown failures fatal.
+  internal func runStdioGroup() async throws(PackageError) {
+    let configuration = ServiceGroupConfiguration(
+      services: [.init(service: self, successTerminationBehavior: .gracefullyShutdownGroup)],
+      gracefulShutdownSignals: LifecycleSignals.gracefulShutdown,
+      logger: .current
+    )
+    do {
+      try await ServiceGroup(configuration: configuration).run()
+    } catch let error as PackageError {
+      throw error
+    } catch is CancellationError {
+      return
+    } catch {
+      throw .fileOperationFailed(
+        operation: "read", path: "stdin", reason: String(describing: error)
+      )
+    }
+  }
+
   private func executeBridgeLoop(logger: Logger) async throws {
     logger.debug("Starting Serena MCP stdio bridge")
     let workspace = workspacePath

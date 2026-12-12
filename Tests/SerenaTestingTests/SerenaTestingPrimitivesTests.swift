@@ -7,12 +7,6 @@ import SerenaTesting
 import SerenaUI
 import Testing
 
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
-#endif
-
 #if canImport(Darwin)
   import Darwin
 #elseif canImport(Glibc)
@@ -141,32 +135,6 @@ struct SerenaTestingPrimitivesTests {
     }
   }
 
-  @Test("VideoRecorder formats ffmpeg arguments for MP4, WebM, and odd viewport dimensions")
-  func videoRecorderArgumentGeneration() {
-    let mp4Args = VideoRecorder.buildFFmpegArguments(
-      width: 320,
-      height: 240,
-      fps: 60.0,
-      outputPath: "/tmp/demo.mp4"
-    )
-    #expect(mp4Args.contains("rawvideo"))
-    #expect(mp4Args.contains("rgba"))
-    #expect(mp4Args.contains("320x240"))
-    #expect(mp4Args.contains("libx264"))
-    #expect(mp4Args.contains("yuv420p"))
-    #expect(!mp4Args.contains("-vf"))
-
-    let oddWebmArgs = VideoRecorder.buildFFmpegArguments(
-      width: 321,
-      height: 241,
-      fps: 30.0,
-      outputPath: "/tmp/demo.webm"
-    )
-    #expect(oddWebmArgs.contains("-vf"))
-    #expect(oddWebmArgs.contains("pad=ceil(iw/2)*2:ceil(ih/2)*2"))
-    #expect(oddWebmArgs.contains("libvpx-vp9"))
-  }
-
   @Test("TokenPatch supports grouped palette/radii/spacing and RGB array/object colors")
   func tokenPatchAllColorFormats() throws {
     let json = """
@@ -207,88 +175,4 @@ struct SerenaTestingPrimitivesTests {
     #expect(trace.frameCount >= 24)
     #expect(trace.maxVelocityJump(id: "switch.knob").isFinite)
   }
-
-  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
-    @Test(
-      "VideoRecorder POSIX runner surfaces non-zero exit, early EPIPE, missing binary & cancellation"
-    )
-    func videoRecorderPOSIXRunnerErrorAndCancellationPaths() async throws {
-      let tmpDir = POSIXFileIO.temporaryDirectory
-      let token = UInt32.random(in: 100_000...999_999)
-      let failScript = "\(tmpDir)/serena-vid-fail-\(token).sh"
-      let epipeScript = "\(tmpDir)/serena-vid-epipe-\(token).sh"
-      let hangScript = "\(tmpDir)/serena-vid-hang-\(token).sh"
-      let outPath = "\(tmpDir)/serena-vid-out-\(token).mp4"
-      defer {
-        for p in [failScript, epipeScript, hangScript, outPath] {
-          POSIXFileIO.removeIfExists(at: p)
-        }
-      }
-
-      try POSIXFileIO.writeUTF8(
-        "#!/bin/sh\necho 'synthetic-stderr-boom' >&2\nexit 7\n", to: failScript)
-      try POSIXFileIO.writeUTF8("#!/bin/sh\nexec 0<&-\nexit 0\n", to: epipeScript)
-      try POSIXFileIO.writeUTF8("#!/bin/sh\nsleep 30\n", to: hangScript)
-      for p in [failScript, epipeScript, hangScript] {
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: p)
-      }
-
-      let frame = RGBA8Framebuffer(width: 64, height: 64, clear: .white)
-      let missing = VideoRecorder(executablePath: "\(tmpDir)/serena-no-such-bin-\(token)")
-      await #expect(
-        throws: VideoRecorderError.ffmpegNotFound(
-          executable: "\(tmpDir)/serena-no-such-bin-\(token)"
-        )
-      ) {
-        try await missing.encode(frames: [frame], fps: 30.0, outputPath: outPath)
-      }
-
-      let failing = VideoRecorder(executablePath: failScript)
-      do {
-        try await failing.encode(frames: [frame], fps: 30.0, outputPath: outPath)
-        Issue.record("Expected encodingFailed on non-zero exit")
-      } catch {
-        guard case .encodingFailed(let status, let stderr) = error else {
-          Issue.record("Unexpected error: \(error)")
-          return
-        }
-        #expect(status == "exited(7)")
-        #expect(stderr.contains("synthetic-stderr-boom"))
-      }
-
-      let earlyClose = VideoRecorder(executablePath: epipeScript)
-      let largeFrames = [RGBA8Framebuffer](repeating: frame, count: 64)
-      do {
-        try await earlyClose.encode(frames: largeFrames, fps: 30.0, outputPath: outPath)
-        Issue.record("Expected encodingFailed on early stdin EPIPE")
-      } catch {
-        guard case .encodingFailed(_, let stderr) = error else {
-          Issue.record("Unexpected error: \(error)")
-          return
-        }
-        #expect(stderr.contains("stdin write"))
-      }
-
-      let hanging = VideoRecorder(executablePath: hangScript)
-      let clock = ContinuousClock()
-      let started = clock.now
-      let cancelTask = Task {
-        try await hanging.encode(frames: [frame], fps: 30.0, outputPath: outPath)
-      }
-      try await Task.sleep(for: .milliseconds(80))
-      cancelTask.cancel()
-      do {
-        try await cancelTask.value
-        Issue.record("Expected cancelled encodingFailed")
-      } catch let error as VideoRecorderError {
-        guard case .encodingFailed(let status, _) = error else {
-          Issue.record("Unexpected error: \(error)")
-          return
-        }
-        #expect(status == "cancelled")
-      }
-      let elapsed = started.duration(to: clock.now)
-      #expect(elapsed < .seconds(3))
-    }
-  #endif
 }

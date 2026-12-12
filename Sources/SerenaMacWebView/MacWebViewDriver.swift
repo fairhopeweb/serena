@@ -2,6 +2,7 @@
   private import AppKit
   package import SerenaCore
   package import SerenaHostSPI
+  private import SerenaMacWindow
   private import Synchronization
 
   /// Pure-Swift macOS `WKWebView` driver implementing `WebViewDriver` with strict RFC 3986
@@ -35,7 +36,7 @@
     /// Pumps the macOS main RunLoop briefly on OS Thread 0 to process pending WebKit IPC callbacks.
     package static func pumpMainRunLoop(milliseconds: Int32 = 10) {
       let clamped = max(milliseconds, 0)
-      _ = MacWebViewThread0.runIfMainThread {
+      _ = MacThread0Trampoline.runIfMainThread {
         let deadline = Date(timeIntervalSinceNow: Double(clamped) / 1_000.0)
         _ = RunLoop.main.run(mode: .default, before: deadline)
         let app = NSApplication.shared
@@ -55,12 +56,8 @@
       configuration: WebViewConfiguration,
       wake: (@Sendable () -> Void)?
     ) throws(NativeSurfaceError) -> EmbeddedSurfaceHandle {
-      guard MacWebViewThread0.isMainThread else {
-        throw .creationFailed(
-          "Failed to create macOS WKWebView (requires main thread and valid parent NSWindow or nil)"
-        )
-      }
-      let createdResult: Result<MacWebViewSurface, NativeSurfaceError> = MainActor.assumeIsolated {
+      let created = MacThread0Trampoline.runIfMainThread {
+        () -> Result<MacWebViewSurface, NativeSurfaceError> in
         do throws(NativeSurfaceError) {
           let surface = try MacWebViewSurface.createOnMainThread(
             parentWindow: parentWindow,
@@ -72,7 +69,12 @@
           return .failure(error)
         }
       }
-      let surface = try createdResult.get()
+      guard let created else {
+        throw .creationFailed(
+          "Failed to create macOS WKWebView (requires main thread and valid parent NSWindow or nil)"
+        )
+      }
+      let surface = try created.get()
       return table.withLock { current in
         let raw = current.nextRawHandle
         current.nextRawHandle &+= 1
@@ -90,7 +92,7 @@
       for handle: EmbeddedSurfaceHandle
     ) {
       guard let surface = lookupSurface(handle) else { return }
-      _ = MacWebViewThread0.runIfMainThread {
+      _ = MacThread0Trampoline.runIfMainThread {
         surface.updatePlacementOnMainThread(placement)
       }
     }
@@ -107,7 +109,7 @@
       case .url(let raw):
         let valid = try WebViewHostValidator.validateURL(raw, allowedHosts: config.allowedHosts)
         let loaded =
-          MacWebViewThread0.runIfMainThread {
+          MacThread0Trampoline.runIfMainThread {
             surface.loadURLOnMainThread(valid)
           } ?? false
         guard loaded else {
@@ -122,7 +124,7 @@
           baseURL, allowedHosts: config.allowedHosts
         )
         let loaded =
-          MacWebViewThread0.runIfMainThread {
+          MacThread0Trampoline.runIfMainThread {
             surface.loadHTMLOnMainThread(html, baseURL: validBase)
           } ?? false
         guard loaded else {
@@ -133,22 +135,22 @@
 
     package func goBack(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
-      _ = MacWebViewThread0.runIfMainThread { surface.goBackOnMainThread() }
+      _ = MacThread0Trampoline.runIfMainThread { surface.goBackOnMainThread() }
     }
 
     package func goForward(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
-      _ = MacWebViewThread0.runIfMainThread { surface.goForwardOnMainThread() }
+      _ = MacThread0Trampoline.runIfMainThread { surface.goForwardOnMainThread() }
     }
 
     package func reload(in handle: EmbeddedSurfaceHandle) {
       guard let surface = lookupSurface(handle) else { return }
-      _ = MacWebViewThread0.runIfMainThread { surface.reloadOnMainThread() }
+      _ = MacThread0Trampoline.runIfMainThread { surface.reloadOnMainThread() }
     }
 
     package func evaluateJavaScript(_ script: String, in handle: EmbeddedSurfaceHandle) {
       guard !script.isEmpty, let surface = lookupSurface(handle) else { return }
-      _ = MacWebViewThread0.runIfMainThread { surface.evaluateJavaScriptOnMainThread(script) }
+      _ = MacThread0Trampoline.runIfMainThread { surface.evaluateJavaScriptOnMainThread(script) }
     }
 
     package func navigationState(for handle: EmbeddedSurfaceHandle) -> WebViewNavigationState {

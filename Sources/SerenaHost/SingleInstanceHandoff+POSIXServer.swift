@@ -28,12 +28,7 @@
     private let wake: @Sendable () -> Void
     private let gate = OSConditionLock()
     private var control: Control
-    #if canImport(Darwin) || canImport(Musl)
-      private var workerThread: pthread_t?
-    #else
-      private var workerThread: pthread_t = 0
-      private var hasWorkerThread: Bool = false
-    #endif
+    private var workerThread: NativeWorker?
 
     internal var isRunning: Bool {
       gate.withLock { control.lifecycle == .running }
@@ -85,7 +80,7 @@
         _ = path.withCString { unsafe unlink($0) }
         return nil
       }
-      guard let wakePipe = makeWakePipe() else {
+      guard let wakePipe = POSIXWakePipe.make() else {
         _ = close(listenFD)
         _ = path.withCString { unsafe unlink($0) }
         return nil
@@ -107,9 +102,8 @@
     }
 
     internal func stop() {
-      let caller = Self.currentThreadID()
-      var shouldJoinAndTeardown = false
-      var shouldDetach = false
+      let caller = NativeWorker.currentThreadID
+      var workerToJoin: NativeWorker?
 
       gate.withLock {
         let fromWorker = control.workerThreadID != 0 && control.workerThreadID == caller
@@ -118,11 +112,11 @@
         effects.forEachEffect { effect in
           switch effect {
           case .wakeWorker:
-            writeWakeByteLocked()
+            POSIXWakePipe.signal(control.wakeWriteFD)
           case .joinAndTeardown:
-            shouldJoinAndTeardown = true
+            workerToJoin = workerThread.take()
           case .detachWorker:
-            shouldDetach = true
+            workerThread.take()?.detach()
           case .waitForStopped:
             shouldWait = true
           case .closeResources, .broadcastStopped:
@@ -134,10 +128,8 @@
         }
       }
 
-      if shouldDetach {
-        detachWorkerHandle()
-      } else if shouldJoinAndTeardown {
-        joinWorkerHandle()
+      if let workerToJoin {
+        workerToJoin.join()
         closeResourcesAndUnlink()
         completeTeardown()
       }
@@ -147,7 +139,8 @@
       var shouldClose = false
       var shouldBroadcast = false
       let started = gate.withLock { () -> Bool in
-        if spawnThreadLocked() {
+        if let worker = NativeWorker(name: "serena.handoff", body: { self.runLoop() }) {
+          workerThread = worker
           _ = stepLifecycleLocked(.started)
           return true
         }
@@ -171,68 +164,9 @@
       return started
     }
 
-    private func spawnThreadLocked() -> Bool {
-      let rawCore = unsafe Unmanaged.passRetained(self).toOpaque()
-      #if canImport(Darwin)
-        var created: pthread_t?
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            let core = unsafe Unmanaged<SingleInstancePOSIXCore>.fromOpaque(ctx).takeRetainedValue()
-            core.runLoop()
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          unsafe workerThread = created
-          return true
-        }
-      #elseif canImport(Musl)
-        var created: pthread_t?
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            if let ctx = unsafe ctx {
-              let core = unsafe Unmanaged<SingleInstancePOSIXCore>.fromOpaque(ctx)
-                .takeRetainedValue()
-              core.runLoop()
-            }
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          unsafe workerThread = created
-          return true
-        }
-      #else
-        var created: pthread_t = 0
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            if let ctx = unsafe ctx {
-              let core = unsafe Unmanaged<SingleInstancePOSIXCore>.fromOpaque(ctx)
-                .takeRetainedValue()
-              core.runLoop()
-            }
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          workerThread = created
-          hasWorkerThread = true
-          return true
-        }
-      #endif
-      unsafe Unmanaged<SingleInstancePOSIXCore>.fromOpaque(rawCore).release()
-      return false
-    }
-
     private func runLoop() {
       let (listenFD, wakeReadFD) = gate.withLock { () -> (Int32, Int32) in
-        control.workerThreadID = Self.currentThreadID()
+        control.workerThreadID = NativeWorker.currentThreadID
         return (control.listenFD, control.wakeReadFD)
       }
       var pfds: [pollfd] = [
@@ -261,14 +195,14 @@
           acceptPendingClients(listenFD: listenFD, wakeReadFD: wakeReadFD)
         }
       }
-      var shouldDetach = false
       var shouldTeardown = false
       gate.withLock {
+        control.workerThreadID = 0
         let effects = stepLifecycleLocked(.workerExited)
         effects.forEachEffect { effect in
           switch effect {
           case .detachWorker:
-            shouldDetach = true
+            workerThread.take()?.detach()
           case .closeResources:
             shouldTeardown = true
           case .wakeWorker, .joinAndTeardown, .waitForStopped, .broadcastStopped:
@@ -276,7 +210,6 @@
           }
         }
       }
-      if shouldDetach { detachWorkerHandle() }
       if shouldTeardown {
         closeResourcesAndUnlink()
         completeTeardown()
@@ -328,56 +261,6 @@
       }
     }
 
-    private func writeWakeByteLocked() {
-      guard control.wakeWriteFD >= 0 else { return }
-      var byte: UInt8 = 1
-      _ = withUnsafePointer(to: &byte) { ptr in
-        unsafe write(control.wakeWriteFD, ptr, 1)
-      }
-    }
-
-    private func joinWorkerHandle() {
-      #if canImport(Darwin) || canImport(Musl)
-        gate.lock()
-        let thread = unsafe workerThread
-        unsafe workerThread = nil
-        gate.unlock()
-        if let thread = unsafe thread {
-          _ = unsafe pthread_join(thread, nil)
-        }
-      #else
-        let thread: pthread_t? = gate.withLock {
-          guard hasWorkerThread else { return nil }
-          hasWorkerThread = false
-          return workerThread
-        }
-        if let thread {
-          _ = pthread_join(thread, nil)
-        }
-      #endif
-    }
-
-    private func detachWorkerHandle() {
-      #if canImport(Darwin) || canImport(Musl)
-        gate.lock()
-        let thread = unsafe workerThread
-        unsafe workerThread = nil
-        gate.unlock()
-        if let thread = unsafe thread {
-          _ = unsafe pthread_detach(thread)
-        }
-      #else
-        let thread: pthread_t? = gate.withLock {
-          guard hasWorkerThread else { return nil }
-          hasWorkerThread = false
-          return workerThread
-        }
-        if let thread {
-          _ = pthread_detach(thread)
-        }
-      #endif
-    }
-
     private func stepLifecycleLocked(
       _ event: SingleInstanceServerMachine.Event
     ) -> Effects<SingleInstanceServerMachine.Effect> {
@@ -420,32 +303,6 @@
       if taken.1 >= 0 { _ = close(taken.1) }
       if taken.2 >= 0 { _ = close(taken.2) }
       if taken.3 { _ = path.withCString { unsafe unlink($0) } }
-    }
-
-    private static func makeWakePipe() -> (readFD: Int32, writeFD: Int32)? {
-      var fds: [Int32] = [-1, -1]
-      let rc = fds.withUnsafeMutableBufferPointer { buf in unsafe pipe(buf.baseAddress) }
-      guard rc == 0 else { return nil }
-      for fd in fds {
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-      }
-      #if canImport(Darwin)
-        _ = fcntl(fds[1], F_SETNOSIGPIPE, 1)
-      #endif
-      return (fds[0], fds[1])
-    }
-
-    private static func currentThreadID() -> UInt64 {
-      #if canImport(Darwin)
-        var tid: UInt64 = 0
-        unsafe pthread_threadid_np(nil, &tid)
-        return tid
-      #elseif canImport(Musl)
-        return UInt64(UInt(bitPattern: unsafe pthread_self()))
-      #else
-        return UInt64(pthread_self())
-      #endif
     }
   }
 #endif

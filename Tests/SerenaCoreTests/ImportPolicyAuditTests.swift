@@ -23,12 +23,10 @@ struct ImportPolicyAuditTests {
     "CoreAnimation",
     "Combine",
     "SwiftUI",
-    "Dispatch",
     "ObjectiveC",
     "AVFoundation",
     "CoreMedia",
     "CoreVideo",
-    "FoundationInternationalization",
     "FoundationNetworking",
     "FoundationXML",
   ]
@@ -79,13 +77,7 @@ struct ImportPolicyAuditTests {
         let fullRel = "\(rootName)/\(rel)"
         let url = dir.appendingPathComponent(rel)
         let text = try String(contentsOf: url, encoding: .utf8)
-        let moduleName = rootName == "Sources" ? String(rel.split(separator: "/").first ?? "") : ""
-        Self.auditFile(
-          relativePath: fullRel,
-          sourceModule: moduleName,
-          contents: text,
-          violations: &violations
-        )
+        violations += Self.auditFile(relativePath: fullRel, contents: text)
       }
     }
     #expect(violations.isEmpty, "\(violations.joined(separator: "\n"))")
@@ -106,12 +98,8 @@ struct ImportPolicyAuditTests {
       ("SerenaCore", "import Foundation", "bare import Foundation"),
     ]
     for entry in cases {
-      var violations: [String] = []
-      Self.auditFile(
-        relativePath: "Sources/\(entry.module)/Sample.swift",
-        sourceModule: entry.module,
-        contents: entry.code,
-        violations: &violations
+      let violations = Self.auditFile(
+        relativePath: "Sources/\(entry.module)/Sample.swift", contents: entry.code
       )
       #expect(
         violations.contains { $0.contains(entry.expectedFragment) },
@@ -129,29 +117,21 @@ struct ImportPolicyAuditTests {
 
   private struct ParsedImport {
     let module: String
-    let isPublicOrPackage: Bool
-    let isExported: Bool
+    let isNonExportedLeafImport: Bool
   }
 
-  private static func auditFile(
-    relativePath: String,
-    sourceModule: String,
-    contents: String,
-    violations: inout [String]
-  ) {
-    var inBlockComment = 0
-    var inMultilineString = false
+  static func auditFile(relativePath: String, contents: String) -> [String] {
+    let path = relativePath.split(separator: "/")
+    let sourceModule = path.count >= 3 && path[0] == "Sources" ? String(path[1]) : ""
+    var violations: [String] = []
+    var importPrefix = ""
+    var scanner = SourceScanner()
     var guardStack: [GuardKind] = []
     let lines = contents.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
 
     for (index, rawLine) in lines.enumerated() {
       let lineNumber = index + 1
-      let stripped = Self.stripCommentsAndMultiline(
-        String(rawLine),
-        inBlockComment: &inBlockComment,
-        inMultilineString: &inMultilineString
-      )
-      let trimmed = stripped.trimmingASCIIWhitespace()
+      let trimmed = scanner.code(in: rawLine).trimmingASCIIWhitespace()
       Self.updateGuardStack(trimmed: trimmed, stack: &guardStack)
 
       if sourceModule == "SerenaUI" && Self.containsWord("unsafe", in: trimmed) {
@@ -160,61 +140,75 @@ struct ImportPolicyAuditTests {
         )
       }
 
-      for statement in Self.splitStatements(trimmed) {
-        guard let parsed = Self.parseImport(from: statement) else { continue }
-        let rootModule = String(parsed.module.split(separator: ".").first ?? "")
-
-        if sourceModule == "SerenaUI" && Self.cStdlibModules.contains(rootModule) {
-          violations.append(
-            "\(relativePath):\(lineNumber): SerenaUI must not import C stdlib \(rootModule)"
-          )
+      for part in trimmed.split(separator: ";") {
+        let statement = String(part).trimmingASCIIWhitespace()
+        guard !statement.isEmpty else { continue }
+        guard let parsed = Self.parseImport(from: statement, prefix: &importPrefix) else {
           continue
         }
-
-        if Self.globallyBannedModules.contains(rootModule) {
-          violations.append(
-            "\(relativePath):\(lineNumber): forbidden framework import: \(statement)"
-          )
-          continue
-        }
-
-        if rootModule == "Foundation" {
-          let insideFEElse = guardStack.contains {
-            if case .feElse = $0 { return true }
-            return false
-          }
-          if !insideFEElse {
-            violations.append(
-              "\(relativePath):\(lineNumber): bare import Foundation; "
-                + "guard with #if canImport(FoundationEssentials) ... #else"
-            )
-          }
-          continue
-        }
-
-        if Self.restrictedAppleModules.contains(rootModule) {
-          let allowed = Self.leafAllowlist[sourceModule]?.contains(rootModule) ?? false
-          if !allowed {
-            violations.append(
-              "\(relativePath):\(lineNumber): import \(rootModule) is restricted to "
-                + "its designated macOS leaf target"
-            )
-          } else if parsed.isPublicOrPackage || parsed.isExported {
-            violations.append(
-              "\(relativePath):\(lineNumber): leaf import \(rootModule) must be non-public "
-                + "(internal/private) without @_exported"
-            )
-          } else if !Self.hasValidPlatformGuard(for: rootModule, in: guardStack) {
-            violations.append(
-              "\(relativePath):\(lineNumber): import \(rootModule) must be guarded by "
-                + "#if os(macOS) or #if canImport(\(rootModule))"
-            )
-          }
+        if let reason = violation(
+          for: parsed, sourceModule: sourceModule, relativePath: relativePath, guards: guardStack
+        ) {
+          violations.append("\(relativePath):\(lineNumber): \(reason)")
         }
       }
     }
+    return violations
   }
 
+  private static func violation(
+    for parsed: ParsedImport, sourceModule: String, relativePath: String, guards: [GuardKind]
+  ) -> String? {
+    let module = parsed.module
+    if sourceModule == "SerenaUI" && cStdlibModules.contains(module) {
+      return "SerenaUI must not import C stdlib \(module)"
+    }
+    if globallyBannedModules.contains(module) {
+      return "forbidden framework import: \(module)"
+    }
+    if module == "Foundation" {
+      let insideFEElse = guards.contains {
+        if case .feElse = $0 { return true }
+        return false
+      }
+      if insideFEElse { return nil }
+      return "bare import Foundation; guard with #if canImport(FoundationEssentials) ... #else"
+    }
+
+    let isAppleFramework = restrictedAppleModules.contains(module)
+    switch module {
+    case "Dispatch":
+      let isBlockingIO = isBlockingFileIO(relativePath)
+      let isHeadlessMain = relativePath == "Sources/SerenaAppTooling/AppRunner+HeadlessMain.swift"
+      guard isBlockingIO || isHeadlessMain || leafAllowlist[sourceModule] != nil else {
+        return "import Dispatch is restricted to blocking I/O, headless main and macOS leaves"
+      }
+    case "FoundationInternationalization":
+      guard sourceModule == "SerenaI18n" else {
+        return "import \(module) is restricted to SerenaI18n"
+      }
+    default:
+      guard isAppleFramework else { return nil }
+      guard leafAllowlist[sourceModule]?.contains(module) == true else {
+        return "import \(module) is restricted to its designated macOS leaf target"
+      }
+    }
+
+    guard parsed.isNonExportedLeafImport else {
+      return "leaf import \(module) must be non-public (internal/private) without @_exported"
+    }
+    let availability = "canImport(\(module))"
+    let allowed = isAppleFramework ? [availability, "os(macOS)"] : [availability]
+    let guarded = guards.contains {
+      guard case .platformGuard(let condition) = $0 else { return false }
+      return conditionGuaranteesPlatform(condition, allowed: allowed)
+    }
+    if guarded { return nil }
+    return "import \(module) must be guarded by #if \(allowed.joined(separator: " or #if "))"
+  }
+}
+
+extension ImportPolicyAuditTests {
   private static func containsWord(_ word: String, in text: String) -> Bool {
     let haystack = Array(text.utf8)
     let needle = Array(word.utf8)
@@ -241,20 +235,8 @@ struct ImportPolicyAuditTests {
     return false
   }
 
-  private static func hasValidPlatformGuard(for module: String, in stack: [GuardKind]) -> Bool {
-    for entry in stack {
-      if case .platformGuard(let condition) = entry,
-        Self.conditionGuaranteesPlatform(condition, module: module)
-      {
-        return true
-      }
-    }
-    return false
-  }
-
-  /// Every `||` disjunct must independently guarantee macOS/iOS or `canImport(module)` without
-  /// negation so `#if os(macOS) || os(Linux)` and `#if !canImport(AppKit)` are rejected.
-  private static func conditionGuaranteesPlatform(_ rawExpr: String, module: String) -> Bool {
+  /// A positive, allowed guard must hold on every side of `||`.
+  private static func conditionGuaranteesPlatform(_ rawExpr: String, allowed: [String]) -> Bool {
     let disjuncts = Self.splitTopLevel(rawExpr, separator: "||")
     guard !disjuncts.isEmpty else { return false }
     for disjunct in disjuncts {
@@ -262,7 +244,7 @@ struct ImportPolicyAuditTests {
       let hasPositiveMatch = conjuncts.contains { atom in
         let cleaned = Self.stripOuterParens(atom)
         if cleaned.hasPrefix("!") { return false }
-        return cleaned == "os(macOS)" || cleaned == "canImport(\(module))"
+        return allowed.contains(cleaned)
       }
       if !hasPositiveMatch {
         return false
@@ -322,10 +304,12 @@ struct ImportPolicyAuditTests {
   }
 
   private static func updateGuardStack(trimmed: String, stack: inout [GuardKind]) {
-    if trimmed.hasPrefix("#if ") {
-      stack.append(Self.classifyCondition(String(trimmed.dropFirst(4))))
-    } else if trimmed.hasPrefix("#elseif "), !stack.isEmpty {
-      stack[stack.count - 1] = Self.classifyCondition(String(trimmed.dropFirst(8)))
+    guard trimmed.first == "#" else { return }
+    let directive = trimmed.prefix { $0 == "#" || $0.isLetter }
+    if directive == "#if" {
+      stack.append(Self.classifyCondition(String(trimmed.dropFirst(directive.count))))
+    } else if directive == "#elseif", !stack.isEmpty {
+      stack[stack.count - 1] = Self.classifyCondition(String(trimmed.dropFirst(directive.count)))
     } else if trimmed == "#else", !stack.isEmpty {
       if case .feIf = stack[stack.count - 1] {
         stack[stack.count - 1] = .feElse
@@ -348,52 +332,36 @@ struct ImportPolicyAuditTests {
     return .other
   }
 
-  private static func splitStatements(_ line: String) -> [String] {
-    var result: [String] = []
-    var current = ""
-    var inString = false
-    var escaped = false
-    for ch in line {
-      if inString {
-        current.append(ch)
-        if escaped {
-          escaped = false
-        } else if ch == "\\" {
-          escaped = true
-        } else if ch == "\"" {
-          inString = false
-        }
-      } else if ch == "\"" {
-        inString = true
-        current.append(ch)
-      } else if ch == ";" {
-        let part = current.trimmingASCIIWhitespace()
-        if !part.isEmpty { result.append(part) }
-        current = ""
-      } else {
-        current.append(ch)
-      }
-    }
-    let tail = current.trimmingASCIIWhitespace()
-    if !tail.isEmpty { result.append(tail) }
-    return result
+  private static func isBlockingFileIO(_ path: String) -> Bool {
+    let base = "Sources/SerenaCore/BlockingFileIO"
+    if path == base + ".swift" { return true }
+    guard path.hasPrefix(base + "+"), path.hasSuffix(".swift") else { return false }
+    let suffix = path.dropFirst(base.count + 1).dropLast(".swift".count)
+    return !suffix.isEmpty && !suffix.contains("/")
   }
 
-  private static func parseImport(from statement: String) -> ParsedImport? {
-    let tokens = statement.split(whereSeparator: { $0 == " " || $0 == "\t" })
+  // Attributes, visibility, the import keyword and the module can occupy separate lines.
+  private static func parseImport(from statement: String, prefix: inout String) -> ParsedImport? {
+    let line = prefix + statement
+    prefix = ""
+    let tokens = line.split(whereSeparator: \.isWhitespace)
     var idx = 0
     var isExported = false
     while idx < tokens.count && tokens[idx].hasPrefix("@") {
       if tokens[idx] == "@_exported" { isExported = true }
       idx += 1
     }
-    var isPublicOrPackage = false
+    var explicitlyScoped = false
     let modifiers: Set<Substring> = ["public", "package", "internal", "private", "fileprivate"]
     if idx < tokens.count && modifiers.contains(tokens[idx]) {
-      isPublicOrPackage = tokens[idx] == "public" || tokens[idx] == "package"
+      explicitlyScoped = tokens[idx] == "private" || tokens[idx] == "internal"
       idx += 1
     }
-    guard idx < tokens.count && tokens[idx] == "import" else { return nil }
+    if idx == tokens.count {
+      prefix = line + " "
+      return nil
+    }
+    guard tokens[idx] == "import" else { return nil }
     idx += 1
     let kinds: Set<Substring> = [
       "typealias", "struct", "class", "enum", "protocol", "let", "var", "func",
@@ -401,61 +369,85 @@ struct ImportPolicyAuditTests {
     if idx < tokens.count && kinds.contains(tokens[idx]) {
       idx += 1
     }
-    guard idx < tokens.count else { return nil }
-    let cleaned = tokens[idx].prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "." }
-    guard !cleaned.isEmpty else { return nil }
+    guard idx < tokens.count else {
+      prefix = line + " "
+      return nil
+    }
+    let name = tokens[idx].drop(while: { $0 == "`" })
+    let module = name.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+    guard !module.isEmpty else { return nil }
     return ParsedImport(
-      module: String(cleaned),
-      isPublicOrPackage: isPublicOrPackage,
-      isExported: isExported
+      module: String(module), isNonExportedLeafImport: explicitlyScoped && !isExported
     )
   }
 
-  private static func stripCommentsAndMultiline(
-    _ line: String,
-    inBlockComment: inout Int,
-    inMultilineString: inout Bool
-  ) -> String {
-    let bytes = Array(line.utf8)
-    let count = bytes.count
-    var out: [UInt8] = []
-    out.reserveCapacity(count)
-    var i = 0
-    while i < count {
-      if inMultilineString {
-        if i + 2 < count && bytes[i] == 0x22 && bytes[i + 1] == 0x22 && bytes[i + 2] == 0x22 {
-          inMultilineString = false
-          i += 3
-        } else {
-          i += 1
+  /// Mask literals and comments before splitting statements. Interpolations resume Swift code
+  /// and may contain nested strings with their own raw delimiters.
+  private struct SourceScanner {
+    private struct Literal {
+      let closing: [UInt8]
+      let escape: [UInt8]
+      var interpolationDepth = 0
+    }
+
+    private var literals: [Literal] = []
+    private var commentDepth = 0
+
+    mutating func code(in line: Substring) -> String {
+      let bytes = Array(line.utf8)
+      var out: [UInt8] = []
+      out.reserveCapacity(bytes.count)
+      var i = 0
+      while i < bytes.count {
+        let byte = bytes[i]
+        if let literal = literals.last, literal.interpolationDepth == 0 {
+          if byte == 0x22 && bytes[i...].starts(with: literal.closing) {
+            i += literal.closing.count
+            literals.removeLast()
+          } else if byte == 0x5C && bytes[i...].starts(with: literal.escape) {
+            i += literal.escape.count
+            if i < bytes.count && bytes[i] == 0x28 {
+              literals[literals.count - 1].interpolationDepth = 1
+            }
+            i += 1
+          } else {
+            i += 1
+          }
+          continue
         }
-      } else if inBlockComment > 0 {
-        if i + 1 < count && bytes[i] == 0x2F && bytes[i + 1] == 0x2A {
-          inBlockComment += 1
+
+        if byte == 0x2F && i + 1 < bytes.count && bytes[i + 1] == 0x2A {
+          commentDepth += 1
+          out.append(0x20)
           i += 2
-        } else if i + 1 < count && bytes[i] == 0x2A && bytes[i + 1] == 0x2F {
-          inBlockComment -= 1
-          i += 2
+        } else if commentDepth > 0 {
+          if byte == 0x2A && i + 1 < bytes.count && bytes[i + 1] == 0x2F {
+            commentDepth -= 1
+            i += 2
+          } else {
+            i += 1
+          }
+        } else if byte == 0x2F && i + 1 < bytes.count && bytes[i + 1] == 0x2F {
+          break
+        } else if byte == 0x22 {
+          let hashes = Array(out.reversed().prefix { $0 == 0x23 })
+          out.removeLast(hashes.count)
+          out.append(0x20)
+          let quotes = bytes[i...].starts(with: [0x22, 0x22, 0x22]) ? 3 : 1
+          let closing = Array(repeating: UInt8(0x22), count: quotes) + hashes
+          literals.append(Literal(closing: closing, escape: [0x5C] + hashes))
+          i += quotes
         } else {
-          i += 1
-        }
-      } else {
-        if i + 1 < count && bytes[i] == 0x2F && bytes[i + 1] == 0x2F { break }
-        if i + 1 < count && bytes[i] == 0x2F && bytes[i + 1] == 0x2A {
-          inBlockComment += 1
-          i += 2
-        } else if i + 2 < count && bytes[i] == 0x22 && bytes[i + 1] == 0x22
-          && bytes[i + 2] == 0x22
-        {
-          inMultilineString = true
-          i += 3
-        } else {
-          out.append(bytes[i])
+          if !literals.isEmpty {
+            if byte == 0x28 { literals[literals.count - 1].interpolationDepth += 1 }
+            if byte == 0x29 { literals[literals.count - 1].interpolationDepth -= 1 }
+          }
+          out.append(byte)
           i += 1
         }
       }
+      return String(decoding: out, as: UTF8.self)
     }
-    return String(decoding: out, as: UTF8.self)
   }
 
   private static func collectFiles(under root: URL) throws -> [String] {

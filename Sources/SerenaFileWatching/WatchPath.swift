@@ -1,4 +1,4 @@
-private import SerenaTesting
+private import SerenaCore
 
 #if canImport(FoundationEssentials)
   private import FoundationEssentials

@@ -33,6 +33,7 @@ package enum LinuxPackager {
       appRunPath: staged.appRunPath,
       stagedBinaryPath: staged.binaryPath,
       usrLibPath: staged.usrLibPath,
+      bundledSwiftRuntime: staged.bundledRuntimeLibs,
       verify: options.verify
     )
 
@@ -200,39 +201,26 @@ package enum LinuxPackager {
       guard !staticSwiftStdlib else { return ([], []) }
       let lddOut = try await PackageCommandRunner.runAllowingFailure(
         "ldd", arguments: [stagedBinary])
-      let runtimeLibs = DynamicDependencyAudit.extractLinuxSwiftRuntimeLibraries(
-        fromLddOutput: lddOut.stdout
+      let candidates = try DynamicDependencyAudit.linuxRuntimeCandidates(
+        fromLddOutput: lddOut.stdout)
+      guard !candidates.isEmpty else { return ([], []) }
+      let copied = try await Self.stageSwiftRuntime(
+        binary: stagedBinary, candidates: candidates, destination: usrLib
       )
-      guard !runtimeLibs.isEmpty else { return ([], []) }
-      var copied: [String] = []
-      for lib in runtimeLibs where PackageFileSystem.isRegularFile(at: lib.resolvedPath) {
-        let dest = PackageFileSystem.joinPath(usrLib, lib.soname)
-        try PackageFileSystem.copyRegularFileFollowingSymlinks(
-          from: lib.resolvedPath,
-          to: dest,
-          overwrite: true
+      if await PackageCommandRunner.isAvailable("patchelf") {
+        _ = try await PackageCommandRunner.run(
+          "patchelf", arguments: ["--set-rpath", rpath, stagedBinary]
         )
-        copied.append(lib.soname)
+        return (copied, [])
       }
-      var warnings: [String] = []
-      if !copied.isEmpty {
-        if await PackageCommandRunner.isAvailable("patchelf") {
-          _ = try await PackageCommandRunner.run(
-            "patchelf",
-            arguments: ["--set-rpath", rpath, stagedBinary]
-          )
-        } else {
-          let warning =
-            "patchelf not found on PATH; skipped setting \(rpath) RPATH for "
-            + "\(copied.count) bundled Swift runtime libraries (launch via AppRun)"
-          Logger.current.warning(
-            "patchelf unavailable while bundling Linux Swift runtime libraries",
-            metadata: ["binary": "\(stagedBinary)", "bundled_count": "\(copied.count)"]
-          )
-          warnings.append(warning)
-        }
-      }
-      return (copied, warnings)
+      let warning =
+        "patchelf not found on PATH; skipped setting \(rpath) RPATH for "
+        + "\(copied.count) bundled Swift runtime libraries"
+      Logger.current.warning(
+        "patchelf unavailable while bundling Linux Swift runtime libraries",
+        metadata: ["binary": "\(stagedBinary)", "bundled_count": "\(copied.count)"]
+      )
+      return (copied, [warning])
     #else
       return ([], [])
     #endif
@@ -242,6 +230,7 @@ package enum LinuxPackager {
     appRunPath: String,
     stagedBinaryPath: String,
     usrLibPath: String,
+    bundledSwiftRuntime: [String],
     verify: Bool
   ) async throws(PackageError) -> (DynamicDependencyAuditReport?, Bool) {
     guard verify else {
@@ -250,7 +239,9 @@ package enum LinuxPackager {
     #if os(Linux)
       let report = try await Self.runLddAudit(
         binaryPath: stagedBinaryPath,
-        bundleLibraryPrefix: usrLibPath
+        bundleLibraryPrefix: usrLibPath,
+        bundledSwiftRuntime: bundledSwiftRuntime,
+        viaAppRun: true
       )
       guard report.isPure else {
         throw .auditFailed(violations: report.externalDependencies)
@@ -269,10 +260,13 @@ package enum LinuxPackager {
 
   internal static func runLddAudit(
     binaryPath: String,
-    bundleLibraryPrefix: String? = nil
+    bundleLibraryPrefix: String? = nil,
+    bundledSwiftRuntime: [String] = [],
+    viaAppRun: Bool = false
   ) async throws(PackageError) -> DynamicDependencyAuditReport {
-    let env: [String: String] =
-      bundleLibraryPrefix.map { ["LD_LIBRARY_PATH": $0] } ?? [:]
+    // AppRun exports its own library path. Installed binaries must resolve their RPATH
+    // without help from the packager or the developer’s environment.
+    let env = ["LD_LIBRARY_PATH": viaAppRun ? (bundleLibraryPrefix ?? "") : ""]
     let output = try await PackageCommandRunner.runAllowingFailure(
       "ldd",
       arguments: [binaryPath],
@@ -280,9 +274,10 @@ package enum LinuxPackager {
     )
     let combined = output.stdout + "\n" + output.stderr
     if !output.succeeded {
-      if combined.contains("not a dynamic executable")
-        || combined.contains("statically linked")
-        || combined.contains("static-pie linked")
+      if bundledSwiftRuntime.isEmpty,
+        combined.contains("not a dynamic executable")
+          || combined.contains("statically linked")
+          || combined.contains("static-pie linked")
       {
         return DynamicDependencyAuditReport()
       }
@@ -294,9 +289,14 @@ package enum LinuxPackager {
         stderr: detail
       )
     }
+    var trace = output.stdout
+    if !viaAppRun, !bundledSwiftRuntime.isEmpty {
+      trace = Self.normalizeInstalledRPath(in: trace, binaryPath: binaryPath)
+    }
     return DynamicDependencyAudit.parseLddOutput(
-      output.stdout,
-      bundleLibraryPrefix: bundleLibraryPrefix
+      trace,
+      bundleLibraryPrefix: bundleLibraryPrefix,
+      bundledSwiftRuntime: bundledSwiftRuntime
     )
   }
 }

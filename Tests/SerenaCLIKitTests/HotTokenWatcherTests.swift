@@ -1,4 +1,4 @@
-import SerenaTesting
+import SerenaCore
 import Testing
 
 @testable import SerenaAppTooling

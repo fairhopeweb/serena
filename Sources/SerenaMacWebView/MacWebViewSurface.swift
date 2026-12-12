@@ -1,48 +1,11 @@
 #if os(macOS)
   internal import AppKit
-  private import Darwin
   internal import SerenaCore
   internal import SerenaHostSPI
   internal import SerenaLayout
+  private import SerenaMacWindow
   internal import Synchronization
   internal import WebKit
-
-  // MARK: - Thread-0 Trampoline
-
-  @safe
-  internal enum MacWebViewThread0 {
-    internal static var isMainThread: Bool {
-      pthread_main_np() != 0
-    }
-
-    internal static func runIfMainThread<R: Sendable>(_ body: @MainActor () -> R) -> R? {
-      guard isMainThread else { return nil }
-      return MainActor.assumeIsolated(body)
-    }
-
-    internal static func performOnMainThread(
-      _ body: @escaping @MainActor @Sendable () -> Void
-    ) {
-      if isMainThread {
-        MainActor.assumeIsolated(body)
-        return
-      }
-      RunLoop.main.perform(inModes: [.common]) {
-        MainActor.assumeIsolated(body)
-      }
-    }
-
-    @MainActor
-    internal static func checkedNSWindow(from handle: NativeSurfaceHandle) -> NSWindow? {
-      guard !handle.isNull,
-        let raw = unsafe UnsafeMutableRawPointer(bitPattern: handle.bitPattern)
-      else {
-        return nil
-      }
-      let obj = unsafe Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
-      return obj as? NSWindow
-    }
-  }
 
   // MARK: - Once-Resume Async Snapshot Gate
 
@@ -172,6 +135,14 @@
       state.withLock { $0.isDestroyed }
     }
 
+    /// A non-null handle must refer to a live object. The cast checks its type, not its lifetime.
+    @MainActor
+    private static func checkedNSWindow(from handle: NativeSurfaceHandle) -> NSWindow? {
+      guard let raw = unsafe handle.rawPointer else { return nil }
+      let object = unsafe Unmanaged<AnyObject>.fromOpaque(raw).takeUnretainedValue()
+      return object as? NSWindow
+    }
+
     @MainActor
     internal static func createOnMainThread(
       parentWindow: NativeSurfaceHandle?,
@@ -182,7 +153,7 @@
       var offscreenWindow: NSWindow?
       let parentView: NSView
       if let parentWindow, !parentWindow.isNull {
-        guard let nsWin = MacWebViewThread0.checkedNSWindow(from: parentWindow),
+        guard let nsWin = Self.checkedNSWindow(from: parentWindow),
           let contentView = nsWin.contentView
         else {
           throw .creationFailed("Parent window handle is not a valid NSWindow with a contentView")
@@ -350,11 +321,9 @@
     }
 
     internal func navigationState() -> WebViewNavigationState {
-      if MacWebViewThread0.isMainThread {
-        MainActor.assumeIsolated {
-          if !isDestroyed, let webView = uiBox.resources?.webView {
-            syncNavigationState(from: webView, error: nil, setError: false, notifyWake: false)
-          }
+      _ = MacThread0Trampoline.runIfMainThread {
+        if !isDestroyed, let webView = uiBox.resources?.webView {
+          syncNavigationState(from: webView, error: nil, setError: false, notifyWake: false)
         }
       }
       return state.withLock { $0.navigation }
@@ -385,7 +354,7 @@
       }
       guard needsTeardown else { return }
       let box = uiBox
-      MacWebViewThread0.performOnMainThread {
+      MacThread0Trampoline.performOnMainThread {
         box.teardownOnMainThread()
       }
     }

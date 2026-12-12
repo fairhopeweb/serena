@@ -1,4 +1,5 @@
-import SerenaTesting
+import SerenaCore
+import Synchronization
 import Testing
 
 @testable import SerenaAppTooling
@@ -62,6 +63,75 @@ struct FileWatchingRegressionTests {
     #expect(changes.tokenFileChanged && changes.swiftFilesChanged == [swift])
   }
 
+  @Test(
+    "Only an armed backend invalidates when fallback absorbs an unread edit",
+    arguments: [false, true])
+  func fallbackWithoutDebounce(armed: Bool) async throws {
+    let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-kernel-error")
+    defer { Phase45WatcherFS.removeTree(root) }
+    let file = WatchPath.joinPath(root, "App.swift")
+    let worker = WatcherCore(
+      roots: [file], debounceMs: 20, maxWatchedDescriptors: 1, ignoredDirectories: [],
+      fallbackPollIntervalMs: 250
+    )
+    if armed { worker.control.withLock { _ = $0.step(.backendReady(.inotify)) } }
+    try POSIXFileIO.writeUTF8("changed", to: file)
+    #expect(worker.debounceTimeoutMs == nil)
+    worker.enablePollingFallback()
+    #expect(worker.isPollingFallbackActive)
+    worker.stop()
+    var iterator = worker.events.makeAsyncIterator()
+    #expect((await iterator.next() != nil) == armed)
+    #expect(await iterator.next() == nil)
+  }
+
+  @Test("Polling cannot suppress edits outside the snapshot budget")
+  func pollingOverflow() async throws {
+    let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-poll-overflow")
+    defer { Phase45WatcherFS.removeTree(root) }
+    let first = WatchPath.joinPath(root, "A.swift")
+    let last = WatchPath.joinPath(root, "Z.swift")
+    try POSIXFileIO.writeUTF8("first", to: first)
+    try POSIXFileIO.writeUTF8("last", to: last)
+    let worker = WatcherCore(
+      roots: [root], debounceMs: 20, maxWatchedDescriptors: 1, ignoredDirectories: [],
+      fallbackPollIntervalMs: 250, maxFallbackSnapshotEntries: 1
+    )
+    worker.enablePollingFallback()
+    try POSIXFileIO.writeUTF8("changed", to: last)
+    worker.pollFallbackAndEmitIfChanged()
+    try #require(await Phase45WatcherFS.nextEvent(from: worker.events))
+    // Shrinking back to the exact budget establishes a complete baseline again.
+    try PackageFileSystem.removeItemIfExists(at: last)
+    worker.pollFallbackAndEmitIfChanged()
+    try #require(await Phase45WatcherFS.nextEvent(from: worker.events))
+    worker.pollFallbackAndEmitIfChanged()
+    worker.stop()
+    var iterator = worker.events.makeAsyncIterator()
+    #expect(await iterator.next() == nil)
+  }
+
+  @Test("Polling invalidates only for changes and advances the baseline across roots")
+  func pollingInvalidations() async throws {
+    let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-polling")
+    defer { Phase45WatcherFS.removeTree(root) }
+    let files = ["App.swift", "tokens.json"].map { WatchPath.joinPath(root, $0) }
+    let worker = WatcherCore(
+      roots: files, debounceMs: 20, maxWatchedDescriptors: 1, ignoredDirectories: [],
+      fallbackPollIntervalMs: 250
+    )
+    worker.enablePollingFallback()
+    for file in files {
+      try POSIXFileIO.writeUTF8("changed", to: file)
+      worker.pollFallbackAndEmitIfChanged()
+      try #require(await Phase45WatcherFS.nextEvent(from: worker.events))
+    }
+    worker.pollFallbackAndEmitIfChanged()
+    worker.stop()
+    var iterator = worker.events.makeAsyncIterator()
+    #expect(await iterator.next() == nil)
+  }
+
   #if !os(Windows)
     @Test("Sync and async scans visit each directory once despite cyclic links and root aliases")
     func directoryCycles() async throws {
@@ -102,11 +172,9 @@ struct FileWatchingRegressionTests {
       try PackageFileSystem.createSymbolicLink(at: link, destination: "SourcesAlias/theme.json")
 
       // Exercise directory-only inotify planning on every host, including Darwin.
-      let (_, continuation) = AsyncStream<NativeFileWatchEvent>.makeStream()
-      defer { continuation.finish() }
       let core = WatcherCore(
         roots: [sources, link], debounceMs: 20, maxWatchedDescriptors: 2,
-        ignoredDirectories: [], fallbackPollIntervalMs: 250, continuation: continuation
+        ignoredDirectories: [], fallbackPollIntervalMs: 250
       )
       let plan = core.enumerateTargets(includeFiles: false)
       try #require(!plan.exceededBudget && plan.targets.count == 2)
@@ -116,11 +184,9 @@ struct FileWatchingRegressionTests {
 
       let watcher = NativeFileWatcher(roots: [sources, link])
       defer { watcher.stop() }
-      var events = watcher.events.makeAsyncIterator()
       try #require(Phase45WatcherFS.appendInPlace("\n", to: app))
-      let edit = try #require(await Phase45WatcherFS.nextEvent(from: &events))
-      #expect(!edit.usedPollingFallback)
-      #expect(edit.paths.contains { $0.hasSuffix("/Sources/App.swift") })
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
+      #expect(!watcher.isPollingFallbackActive)
     }
 
     @Test("File symlinks observe in-place writes and atomic saves in another directory")
@@ -135,28 +201,24 @@ struct FileWatchingRegressionTests {
       try PackageFileSystem.createSymbolicLink(at: link, destination: "shared/theme.json")
       let watcher = NativeFileWatcher(roots: [link])
       defer { watcher.stop() }
-      var events = watcher.events.makeAsyncIterator()
       for replace in [false, true, false] {
         if replace {
           try POSIXFileIO.writeUTF8("{ }", to: file)
         } else {
           try #require(Phase45WatcherFS.appendInPlace(" ", to: file))
         }
-        let edit = try #require(await Phase45WatcherFS.nextEvent(from: &events))
-        #expect(!edit.usedPollingFallback)
-        #expect(edit.paths.contains { $0.hasSuffix("/tokens.json") })
+        try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
+        #expect(!watcher.isPollingFallbackActive)
       }
 
       // Await deletion first: the vnode watch must be gone before the destination returns.
       try PackageFileSystem.removeItemIfExists(at: file)
-      let deletion = try #require(await Phase45WatcherFS.nextEvent(from: &events))
-      #expect(deletion.paths.contains { $0.hasSuffix("/tokens.json") })
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
       try POSIXFileIO.writeUTF8("{}", to: file)
-      let recreation = try #require(await Phase45WatcherFS.nextEvent(from: &events))
-      #expect(!recreation.usedPollingFallback && recreation.paths == deletion.paths)
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
       try #require(Phase45WatcherFS.appendInPlace(" ", to: file))
-      let mutation = try #require(await Phase45WatcherFS.nextEvent(from: &events))
-      #expect(mutation.paths == recreation.paths)
+      try #require(await Phase45WatcherFS.nextEvent(from: watcher.events))
+      #expect(!watcher.isPollingFallbackActive)
     }
   #endif
 }

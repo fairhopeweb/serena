@@ -111,9 +111,11 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 
 ### Linux packaging tools
 
-- Use `--static-swift-stdlib` when `ldd` reports `libdispatch.so` through the dynamic Swift
-  concurrency runtime. For `--binary`, run `swift build -c release --static-swift-stdlib`
-  first. Packaging doesn't relink an existing executable.
+- To link Swift statically, use `--static-swift-stdlib`. For `--binary`, run
+  `swift build -c release --static-swift-stdlib` first. Packaging doesn't relink an existing executable.
+- To bundle a dynamic Swift runtime, use the matching Swift toolchain and install `readelf`
+  (binutils) and `patchelf`. The packager compares the runtime paths from `swiftc -print-target-info`
+  with the libraries loaded by the executable. Run extracted AppDir bundles through `AppRun`.
 - `deb` builds the Debian archive in Swift without `dpkg-deb`.
 - `rpm` stages an RPM build tree and writes a `.spec` file, then runs `rpmbuild -bb`. If the
   tool is missing, install `rpmbuild` on `PATH` and rerun packaging.
@@ -124,7 +126,10 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 Release packaging strips local symbols by default (`--strip`) and verifies output integrity (`--verify`) through `DynamicDependencyAudit`:
 
 - **macOS (`otool -L` and `codesign`)**: Confirms every linked library lives under `/System/Library/` or `/usr/lib/` (or bundle-relative `@rpath/` for explicitly embedded frameworks) and runs `codesign --verify --deep --strict` on signed bundles.
-- **Linux (`ldd`)**: Accepts standard OS libraries plus `libswift*`, `libBlocksRuntime`, and `libFoundationEssentials` (including `swiftly`-managed toolchains), and strictly rejects `lib_FoundationICU`, `libFoundationInternationalization`, `libFoundation.so`, `libdispatch`, `libSDL3`, `libwgpu_native`, `libaccesskit`, `libwayland-client`, `libX11`, `libvulkan`, and build-machine paths.
+- **Linux (`ldd` and `readelf`)**: Checks dynamic Swift libraries against their staged copies.
+  `libdispatch.so` must belong to the verified Swift runtime graph. A direct dependency also
+  requires the Swift Dispatch overlay. The audit rejects unbundled Dispatch, full Foundation,
+  Foundation ICU, and hard links to SDL3, WebGPU, AccessKit, Wayland, X11, or Vulkan.
 - **Windows (`llvm-readobj --coff-imports` / `dumpbin /dependents`)**: Verifies only Windows system DLLs and staged Swift runtime DLLs are imported.
 
 Review the notices for the libraries and assets in your build. Bundled fonts use SIL OFL 1.1.

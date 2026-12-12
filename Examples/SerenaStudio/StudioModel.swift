@@ -92,8 +92,9 @@ final class StudioModel {
   var diffScrollOffset: Double
   var markdownChunkCount: Int
   var lastOpenedLink: String?
-  var gitSnapshot: StudioGitSnapshot
-  var loopbackStatus: StudioLoopbackStatus
+  let telemetry: StudioTelemetry
+  var gitSnapshot: StudioGitSnapshot { telemetry.gitSnapshot }
+  var loopbackStatus: StudioLoopbackStatus { telemetry.loopbackStatus }
   var isDarkOverride: Bool?
 
   let commandSearchController: TextFieldController
@@ -113,8 +114,7 @@ final class StudioModel {
     eventScrollOffset: Double = 0.0,
     markdownChunkCount: Int = 1,
     frameBudget: Float = 0.26,
-    gitSnapshot: StudioGitSnapshot = .deterministicFixture(),
-    loopbackStatus: StudioLoopbackStatus = .deterministicFixture(),
+    telemetry: StudioTelemetry,
     knobStore: InspectorKnobStore = StudioKnobs.makeStore()
   ) {
     self.activeTab = activeTab
@@ -132,8 +132,7 @@ final class StudioModel {
     self.diffScrollOffset = 0.0
     self.markdownChunkCount = max(1, min(markdownChunkCount, StudioFixtures.markdownChunks.count))
     self.lastOpenedLink = nil
-    self.gitSnapshot = gitSnapshot
-    self.loopbackStatus = loopbackStatus
+    self.telemetry = telemetry
     self.isDarkOverride = nil
     self.commandSearchController = TextFieldController(text: "")
     self.frameBudget = Live(min(max(frameBudget, 0.05), 1.0))
@@ -145,8 +144,7 @@ final class StudioModel {
   static func preset(
     for sceneName: String,
     knobStore: InspectorKnobStore,
-    gitSnapshot: StudioGitSnapshot = .deterministicFixture(),
-    loopbackStatus: StudioLoopbackStatus = .deterministicFixture()
+    telemetry: StudioTelemetry
   ) -> Self {
     switch sceneName {
     case "diff-review":
@@ -157,8 +155,7 @@ final class StudioModel {
         isCommandPaletteOpen: false,
         toasts: [],
         frameBudget: 0.28,
-        gitSnapshot: gitSnapshot,
-        loopbackStatus: loopbackStatus,
+        telemetry: telemetry,
         knobStore: knobStore
       )
     case "markdown-docs":
@@ -170,8 +167,7 @@ final class StudioModel {
         toasts: [],
         markdownChunkCount: 1,
         frameBudget: 0.22,
-        gitSnapshot: gitSnapshot,
-        loopbackStatus: loopbackStatus,
+        telemetry: telemetry,
         knobStore: knobStore
       )
     case "modal-command":
@@ -184,13 +180,12 @@ final class StudioModel {
           StudioToastItem(
             id: "toast-loopback",
             title: "NIO Loopback Healthy",
-            message: "GET /health 200 OK in \(loopbackStatus.formattedLatency)",
+            message: .loopback,
             severity: .success
           )
         ],
         frameBudget: 0.34,
-        gitSnapshot: gitSnapshot,
-        loopbackStatus: loopbackStatus,
+        telemetry: telemetry,
         knobStore: knobStore
       )
     default:
@@ -202,8 +197,7 @@ final class StudioModel {
         toasts: [],
         eventScrollOffset: 1_024.0 * Double(Self.eventRowHeight),
         frameBudget: 0.26,
-        gitSnapshot: gitSnapshot,
-        loopbackStatus: loopbackStatus,
+        telemetry: telemetry,
         knobStore: knobStore
       )
     }
@@ -449,7 +443,7 @@ extension StudioModel {
     let id = "studio-toast-\(nextToastNumber)"
     nextToastNumber += 1
     toasts.insert(
-      StudioToastItem(id: id, title: title, message: message, severity: severity), at: 0
+      StudioToastItem(id: id, title: title, message: .text(message), severity: severity), at: 0
     )
     if toasts.count > 3 {
       toasts = Array(toasts.prefix(3))

@@ -25,7 +25,7 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
   package let n: Double
 
   /// Integer digits of `n` (`i`).
-  package let i: Int64
+  package let i: UInt64
 
   /// Number of visible fraction digits including trailing zeros (`v`).
   package let v: Int
@@ -39,13 +39,16 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Visible fraction digits excluding trailing zeros (`t`).
   package let t: Int64
 
+  /// Exact integer value of CLDR `n`, ignoring visible zeros but never truncating a fraction.
+  var integralN: UInt64? { f == 0 ? i : nil }
+
   /// Compact decimal exponent (`e`, `0` for standard numbers).
   package let e: Int
 
   @inlinable
-  package init(n: Double, i: Int64, v: Int, w: Int, f: Int64, t: Int64, e: Int = 0) {
+  package init(n: Double, i: UInt64, v: Int, w: Int, f: Int64, t: Int64, e: Int = 0) {
     self.n = n.isFinite ? abs(n) : 0.0
-    self.i = max(i, 0)
+    self.i = i
     self.v = max(v, 0)
     self.w = max(w, 0)
     self.f = max(f, 0)
@@ -56,79 +59,22 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
   /// Creates exact integer operands (`v == 0, f == 0`).
   @inlinable
   package init(integer value: Int) {
-    let mag: UInt64 = value == Int.min ? UInt64(Int.max) + 1 : UInt64(value < 0 ? -value : value)
-    let clampedI = mag > UInt64(Int64.max) ? Int64.max : Int64(mag)
-    self.n = Double(mag)
-    self.i = clampedI
-    self.v = 0
-    self.w = 0
-    self.f = 0
-    self.t = 0
-    self.e = 0
+    let magnitude = UInt64(value.magnitude)
+    self.init(n: Double(magnitude), i: magnitude, v: 0, w: 0, f: 0, t: 0)
   }
 
-  /// Creates operands from a floating-point value and optional explicit visible fraction digit
-  /// count (e.g. `1.0` with `fractionDigits: 1` produces `v == 1, w == 0, f == 0`).
-  package init(decimal value: Double, fractionDigits: Int? = nil) {
-    guard value.isFinite else {
-      self.init(n: 0, i: 0, v: 0, w: 0, f: 0, t: 0)
-      return
-    }
-    let absVal = abs(value)
-    if let explicitDigits = fractionDigits {
-      let digits = min(max(explicitDigits, 0), 9)
-      let scale = Self.pow10(digits)
-      let scaled = (absVal * Double(scale)).rounded()
-      let total = scaled >= Double(Int64.max) ? Int64.max : Int64(scaled)
-      let intPart = total / scale
-      let fracPart = total % scale
-      var trimmedFrac = fracPart
-      var wCount = digits
-      while wCount > 0 && trimmedFrac % 10 == 0 {
-        trimmedFrac /= 10
-        wCount -= 1
-      }
-      self.init(
-        n: Double(total) / Double(scale),
-        i: intPart,
-        v: digits,
-        w: wCount,
-        f: fracPart,
-        t: trimmedFrac
-      )
-      return
-    }
-
-    let intDouble = absVal.rounded(.towardZero)
-    let intPart = intDouble >= Double(Int64.max) ? Int64.max : Int64(intDouble)
-    let frac = absVal - intDouble
-    if frac < 1e-9 {
-      self.init(n: intDouble, i: intPart, v: 0, w: 0, f: 0, t: 0)
-      return
-    }
-    let scale: Int64 = 1_000_000
-    var rawFrac = Int64((frac * Double(scale)).rounded())
-    var finalInt = intPart
-    if rawFrac >= scale {
-      finalInt = intPart < Int64.max ? intPart + 1 : intPart
-      rawFrac = 0
-    }
-    if rawFrac == 0 {
-      self.init(n: Double(finalInt), i: finalInt, v: 0, w: 0, f: 0, t: 0)
-      return
-    }
-    var digits = 6
-    while digits > 0 && rawFrac % 10 == 0 {
-      rawFrac /= 10
+  /// Retain visible trailing zeros in v and f, but exclude them from w and t.
+  init?(_ quantity: DecimalFormatter.RoundedDecimal) {
+    guard let integer = quantity.integer else { return nil }
+    var trimmed = quantity.fraction
+    var digits = quantity.digits
+    while digits > 0 && trimmed % 10 == 0 {
+      trimmed /= 10
       digits -= 1
     }
     self.init(
-      n: absVal,
-      i: finalInt,
-      v: digits,
-      w: digits,
-      f: rawFrac,
-      t: rawFrac
+      n: quantity.magnitude, i: integer, v: quantity.digits, w: digits,
+      f: quantity.fraction, t: trimmed
     )
   }
 
@@ -141,14 +87,13 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
     if bytes[0] == 0x2D || bytes[0] == 0x2B { idx += 1 }
     guard idx < bytes.count else { return nil }
 
-    var intVal: Int64 = 0
+    var intVal: UInt64 = 0
     var hasIntDigit = false
     while idx < bytes.count && bytes[idx] >= 0x30 && bytes[idx] <= 0x39 {
       hasIntDigit = true
-      let d = Int64(bytes[idx] - 0x30)
-      if intVal <= (Int64.max - d) / 10 {
-        intVal = intVal * 10 + d
-      }
+      let d = UInt64(bytes[idx] - 0x30)
+      guard intVal <= (UInt64.max - d) / 10 else { return nil }
+      intVal = intVal * 10 + d
       idx += 1
     }
 
@@ -163,9 +108,8 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
         hasFracDigit = true
         let d = Int64(bytes[idx] - 0x30)
         vCount += 1
-        if fVal <= (Int64.max - d) / 10 {
-          fVal = fVal * 10 + d
-        }
+        guard fVal <= (Int64.max - d) / 10 else { return nil }
+        fVal = fVal * 10 + d
         idx += 1
       }
       tVal = fVal
@@ -176,14 +120,8 @@ package struct PluralOperands: BitwiseCopyable, Sendable, Equatable, Hashable {
       }
     }
     guard idx == bytes.count && (hasIntDigit || hasFracDigit) else { return nil }
-    let parsedDouble = Double(trimmed).map(abs) ?? Double(intVal)
+    guard let parsedDouble = Double(trimmed), parsedDouble.isFinite else { return nil }
     self.init(n: parsedDouble, i: intVal, v: vCount, w: wCount, f: fVal, t: tVal)
-  }
-
-  private static func pow10(_ exp: Int) -> Int64 {
-    var result: Int64 = 1
-    for _ in 0..<exp { result *= 10 }
-    return result
   }
 }
 
@@ -198,17 +136,25 @@ public enum PluralRules {
     select(operands: PluralOperands(integer: count), locale: locale, type: type)
   }
 
-  /// Selects the CLDR plural category for a floating-point value with optional visible fraction
-  /// digit count.
+  /// Selects the CLDR category for the visible decimal digits. By default, round to at most
+  /// three places and trim trailing zeros. An explicit count fixes the number of visible places.
   public static func select(
     _ value: Double,
     fractionDigits: Int? = nil,
     locale: LocaleID,
     type: PluralType = .cardinal
   ) -> PluralCategory {
-    guard value.isFinite else { return .other }
-    let ops = PluralOperands(decimal: value, fractionDigits: fractionDigits)
-    return select(operands: ops, locale: locale, type: type)
+    let formatter = DecimalFormatter(
+      locale: locale, minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits
+    )
+    return select(rounded: formatter.rounded(value), locale: locale, type: type)
+  }
+
+  static func select(
+    rounded quantity: DecimalFormatter.RoundedDecimal, locale: LocaleID, type: PluralType
+  ) -> PluralCategory {
+    guard let operands = PluralOperands(quantity) else { return .other }
+    return select(operands: operands, locale: locale, type: type)
   }
 
   /// Selects the CLDR plural category for precomputed `PluralOperands`.
@@ -358,14 +304,13 @@ public enum PluralRules {
   }
 
   private static func cardinalArabic(_ op: PluralOperands) -> PluralCategory {
-    if op.n == 0.0 { return .zero }
-    if op.n == 1.0 { return .one }
-    if op.n == 2.0 { return .two }
-    if op.v == 0 {
-      let mod100 = op.i % 100
-      if (3...10).contains(mod100) { return .few }
-      if (11...99).contains(mod100) { return .many }
-    }
+    guard let n = op.integralN else { return .other }
+    if n == 0 { return .zero }
+    if n == 1 { return .one }
+    if n == 2 { return .two }
+    let mod100 = n % 100
+    if (3...10).contains(mod100) { return .few }
+    if (11...99).contains(mod100) { return .many }
     return .other
   }
 
@@ -416,7 +361,7 @@ public enum PluralRules {
   // MARK: - Ordinal Rules
 
   private static func selectOrdinal(_ op: PluralOperands, locale: LocaleID) -> PluralCategory {
-    let nInt = op.i
+    guard let nInt = op.integralN else { return .other }
     let mod10 = nInt % 10
     let mod100 = nInt % 100
     switch locale.language {

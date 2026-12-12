@@ -29,9 +29,13 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
   `SerenaMacWindow` (AppKit, QuartzCore), `SerenaMacShell` (desktop services), and
   `SerenaMacWebView` (AppKit, WebKit, opt-in). Keep platform types out of shared signatures.
   Isolate C interop behind narrow Swift wrappers and guard portable `FoundationEssentials` imports.
-- `SerenaTesting` provides the headless harness. `SerenaAppTooling` connects apps to capture
-  and inspection. `SerenaInspector` owns the SwiftNIO transport. The internal `SerenaCLIKit`
-  target implements scaffolding, the development runner, MCP, and packaging for `serena-cli`.
+- Use structured tasks for background work. `SerenaCore` runs local `AsyncImage` reads and
+  background font discovery on bounded Dispatch workers. Render submission requires a stable
+  worker, so `DedicatedThreadExecutor` uses a joinable `NativeWorker` and `OSConditionLock`.
+- `SerenaTesting` provides the headless harness. `SerenaAppTooling` handles capture and
+  inspection and streams frames to FFmpeg through `Subprocess`. `SerenaInspector` owns the
+  SwiftNIO transport. The internal `SerenaCLIKit` target implements scaffolding, the
+  development runner, MCP, and packaging for `serena-cli`.
   The runner and the app’s hot-token service share native event handling and debounce logic in
   `SerenaFileWatching`.
 - Run sample apps from [Examples](Examples/Package.swift). The root package owns `serena-bench`

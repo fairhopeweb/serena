@@ -150,7 +150,7 @@ package enum CoreAtomicFileIO {
     lookupCached: (CoreFileIdentity) -> Cached?,
     onAfterInitialStat: (() -> Void)? = nil
   ) -> CoreIdentityFileLoadOutcome<Cached>? {
-    guard maxFileBytes > 0, !path.isEmpty, !path.utf8.contains(0) else { return nil }
+    guard maxFileBytes > 0, POSIXFileIO.isValidPath(path) else { return nil }
     #if !os(WASI) && canImport(SystemPackage) && !os(Windows)
       guard let fd = try? BoundedFileIO.openPOSIX(path: path, noFollow: false) else { return nil }
       defer { try? fd.close() }

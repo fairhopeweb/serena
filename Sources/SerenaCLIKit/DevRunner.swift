@@ -1,7 +1,7 @@
 package import ArgumentParser
+package import SerenaCore
 private import SerenaFileWatching
 private import SerenaInspector
-package import SerenaTesting
 
 #if canImport(FoundationEssentials)
   internal import FoundationEssentials

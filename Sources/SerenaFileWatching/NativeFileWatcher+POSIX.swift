@@ -11,28 +11,10 @@
   #endif
 
   extension WatcherCore {
-    static func currentPOSIXThreadID() -> UInt64 {
-      #if canImport(Darwin)
-        var tid: UInt64 = 0
-        unsafe pthread_threadid_np(nil, &tid)
-        return tid
-      #elseif canImport(Musl)
-        return UInt64(UInt(bitPattern: unsafe pthread_self()))
-      #else
-        return UInt64(pthread_self())
-      #endif
-    }
-
     func makePOSIXWakePipe() -> Bool {
-      var fds: [Int32] = [-1, -1]
-      let rc = fds.withUnsafeMutableBufferPointer { buf in unsafe pipe(buf.baseAddress) }
-      guard rc == 0 else { return false }
-      for fd in fds {
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-      }
-      wakeReadFD = fds[0]
-      control.withLock { $0.wakeWriteFD = fds[1] }
+      guard let pipe = POSIXWakePipe.make() else { return false }
+      wakeReadFD = pipe.readFD
+      control.withLock { $0.wakeWriteFD = pipe.writeFD }
       return true
     }
 
@@ -47,111 +29,6 @@
         if n > 0 { continue }
         if n < 0 && errno == EINTR { continue }
         break
-      }
-    }
-
-    func spawnPOSIXThread() {
-      let rawCore = unsafe Unmanaged.passRetained(self).toOpaque()
-      #if canImport(Darwin)
-        var created: pthread_t?
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            let core = unsafe Unmanaged<WatcherCore>.fromOpaque(ctx).takeRetainedValue()
-            core.runWorker()
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          unsafe workerThread = created
-          waitForWorkerReady()
-          return
-        }
-      #elseif canImport(Musl)
-        var created: pthread_t?
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            if let ctx = unsafe ctx {
-              let core = unsafe Unmanaged<WatcherCore>.fromOpaque(ctx).takeRetainedValue()
-              core.runWorker()
-            }
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          unsafe workerThread = created
-          waitForWorkerReady()
-          return
-        }
-      #else
-        var created: pthread_t = 0
-        let status = unsafe pthread_create(
-          &created, nil,
-          { ctx in
-            if let ctx = unsafe ctx {
-              let core = unsafe Unmanaged<WatcherCore>.fromOpaque(ctx).takeRetainedValue()
-              core.runWorker()
-            }
-            return nil
-          },
-          rawCore
-        )
-        if status == 0 {
-          workerThread = created
-          hasWorkerThread = true
-          waitForWorkerReady()
-          return
-        }
-      #endif
-      unsafe Unmanaged<WatcherCore>.fromOpaque(rawCore).release()
-      closeBackendResources()
-      closeWakePipe()
-      continuation.finish()
-    }
-
-    private func waitForWorkerReady() {
-      startupLock.withLock {
-        startupLock.wait(while: { !workerReady })
-      }
-    }
-
-    private func markWorkerReady() {
-      startupLock.withLock {
-        workerReady = true
-        startupLock.broadcast()
-      }
-    }
-
-    func runWorker() {
-      control.withLock { $0.workerThreadID = Self.currentPOSIXThreadID() }
-      markWorkerReady()
-      #if canImport(Darwin)
-        runDarwinLoop()
-      #elseif os(Linux)
-        runLinuxLoop()
-      #endif
-      closeBackendResources()
-      continuation.finish()
-    }
-
-    func joinPOSIXThreadAndClosePipe() {
-      let callerTID = Self.currentPOSIXThreadID()
-      if control.withLock({ $0.workerThreadID != callerTID }) {
-        #if canImport(Darwin) || canImport(Musl)
-          if let thread = unsafe workerThread {
-            unsafe workerThread = nil
-            _ = unsafe pthread_join(thread, nil)
-          }
-        #else
-          if hasWorkerThread {
-            hasWorkerThread = false
-            _ = pthread_join(workerThread, nil)
-          }
-        #endif
-        closeWakePipe()
       }
     }
 

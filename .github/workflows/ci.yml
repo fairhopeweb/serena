@@ -127,6 +127,18 @@ jobs:
           done
           rm -rf /tmp/serena-testing-purity
 
+      - name: Verify CLI builds without the testing harness or GPU backends
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          swift build -debug-info-format none --scratch-path "$scratch" --product serena-cli
+          for module in SerenaTesting SerenaGPU SerenaRef SerenaMetal; do
+            if find "$scratch" -name "$module.swiftmodule" | grep -q .; then
+              echo "ERROR: serena-cli unexpectedly compiled $module"
+              exit 1
+            fi
+          done
+
       - name: Test isolated Macros sub-package
         run: |
           swift test -debug-info-format none --package-path Macros --scratch-path /tmp/serena-macros-test

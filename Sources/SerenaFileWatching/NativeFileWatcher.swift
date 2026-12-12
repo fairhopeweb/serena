@@ -1,5 +1,4 @@
 internal import SerenaCore
-internal import SerenaTesting
 internal import Synchronization
 
 #if canImport(FoundationEssentials)
@@ -8,13 +7,7 @@ internal import Synchronization
   internal import Foundation
 #endif
 
-#if canImport(Darwin)
-  internal import Darwin
-#elseif canImport(Glibc)
-  internal import Glibc
-#elseif canImport(Musl)
-  internal import Musl
-#elseif os(Windows)
+#if os(Windows)
   internal import WinSDK
 #endif
 
@@ -24,36 +17,6 @@ package enum NativeFileWatcherBackend: String, Sendable, Equatable, Hashable {
   case inotify
   case win32
   case polling
-}
-
-/// High-level filesystem event category emitted by `NativeFileWatcher`.
-package enum NativeFileWatchEventKind: String, Sendable, Equatable, Hashable {
-  case created
-  case modified
-  case deleted
-  case renamed
-  case attributeChanged
-  case rescan
-}
-
-/// Coalesced filesystem change batch emitted on `NativeFileWatcher.events`.
-package struct NativeFileWatchEvent: Sendable, Equatable, Hashable {
-  package let rootPath: String
-  package let paths: [String]
-  package let kind: NativeFileWatchEventKind
-  package let usedPollingFallback: Bool
-
-  package init(
-    rootPath: String,
-    paths: [String],
-    kind: NativeFileWatchEventKind,
-    usedPollingFallback: Bool = false
-  ) {
-    self.rootPath = rootPath
-    self.paths = paths
-    self.kind = kind
-    self.usedPollingFallback = usedPollingFallback
-  }
 }
 
 /// Cross-platform OS kernel file watcher backed by `kqueue` (`EVFILT_VNODE`) on Darwin,
@@ -69,8 +32,8 @@ package final class NativeFileWatcher: Sendable {
   package static let maxDebounceMs: Int = 500
   package static let defaultMaxWatchedDescriptors: Int = 512
 
-  /// Stream of coalesced filesystem change events; finishes cleanly when `stop()` is called.
-  package let events: AsyncStream<NativeFileWatchEvent>
+  /// Rescan all roots on each wake. Edits during a scan leave one more wake queued.
+  package var events: AsyncStream<Void> { core.events }
   package let debounceMs: Int
   package let maxWatchedDescriptors: Int
 
@@ -99,19 +62,14 @@ package final class NativeFileWatcher: Sendable {
     let clampedMaxFDs = max(maxWatchedDescriptors, 1)
     let clampedPoll = Self.clampPollInterval(fallbackPollIntervalMs)
     let resolvedRoots = Self.resolveRoots(roots, baseDirectory: baseDirectory)
-    let (stream, continuation) = AsyncStream<NativeFileWatchEvent>.makeStream(
-      bufferingPolicy: .bufferingNewest(64)
-    )
     let core = WatcherCore(
       roots: resolvedRoots,
       debounceMs: clampedDebounce,
       maxWatchedDescriptors: clampedMaxFDs,
       ignoredDirectories: ignoredDirectories,
-      fallbackPollIntervalMs: clampedPoll,
-      continuation: continuation
+      fallbackPollIntervalMs: clampedPoll
     )
-    continuation.onTermination = { _ in core.signalStopOnly() }
-    self.events = stream
+    core.continuation.onTermination = { [weak core] _ in core?.signalStopOnly() }
     self.debounceMs = clampedDebounce
     self.maxWatchedDescriptors = clampedMaxFDs
     self.core = core
@@ -167,7 +125,6 @@ package final class NativeFileWatcher: Sendable {
 
 internal struct WatchTarget: Sendable {
   let path: String
-  let rootPath: String
   let isDirectory: Bool
   var filterFileNames: Set<String>?
   var logicalFilePaths: [String: String] = [:]
@@ -180,6 +137,8 @@ internal final class WatcherCore: @unchecked Sendable {
     var sequence = AttemptSequence()
     var watchedCount: Int = 0
     var wakeWriteFD: Int32 = -1
+    var wakeReadFD: Int32 = -1
+    var backendFD: Int32 = -1
     var workerThreadID: UInt64 = 0
 
     mutating func step(_ event: FileWatcherMachine.Event) -> Effects<FileWatcherMachine.Effect> {
@@ -192,42 +151,44 @@ internal final class WatcherCore: @unchecked Sendable {
   let maxWatchedDescriptors: Int
   let ignoredDirectories: Set<String>
   let fallbackPollIntervalMs: Int
-  let continuation: AsyncStream<NativeFileWatchEvent>.Continuation
+  let events: AsyncStream<Void>
+  let continuation: AsyncStream<Void>.Continuation
   let control = Mutex(ControlState())
   let startupLock = OSConditionLock()
-  let joinLock = Mutex<Void>(())
-  var workerReady: Bool = false
+  private let worker = Mutex<NativeWorker?>(nil)
+  private var workerReady = false
   // Called under startupLock immediately before the polling wait.
-  private let onPollWait: (@Sendable () -> Void)?
+  private let onPollWait: (@Sendable (WatcherCore) -> Void)?
+
+  #if canImport(Darwin) || os(Linux)
+    var wakeReadFD: Int32 {
+      get { control.withLock { $0.wakeReadFD } }
+      set { control.withLock { $0.wakeReadFD = newValue } }
+    }
+  #endif
 
   #if canImport(Darwin)
-    var kqFD: Int32 = -1
-    var wakeReadFD: Int32 = -1
+    var kqFD: Int32 {
+      get { control.withLock { $0.backendFD } }
+      set { control.withLock { $0.backendFD = newValue } }
+    }
     var pathByFD: [Int32: WatchTarget] = [:]
     var fdByPath: [String: Int32] = [:]
     var filteredFileStats: [String: POSIXFileStat] = [:]
-    var workerThread: pthread_t?
   #elseif os(Linux)
-    var inotifyFD: Int32 = -1
-    var wakeReadFD: Int32 = -1
+    var inotifyFD: Int32 {
+      get { control.withLock { $0.backendFD } }
+      set { control.withLock { $0.backendFD = newValue } }
+    }
     var targetByWD: [Int32: WatchTarget] = [:]
     var wdByPath: [String: Int32] = [:]
-    #if canImport(Musl)
-      var workerThread: pthread_t?
-    #else
-      var workerThread: pthread_t = 0
-      var hasWorkerThread: Bool = false
-    #endif
   #elseif os(Windows)
     var wakeEventBits: UInt = 0
-    var dirHandles: [(root: String, handleBits: UInt)] = []
-    var workerThreadBits: UInt = 0
+    var dirHandles: [UInt] = []
   #endif
 
-  static let maxFallbackSnapshotEntries: Int = 8_192
-  // Only the worker owns batch payloads and the polling baseline.
-  var pending = PendingWatchBatch()
-  var fallbackSnapshot: [String: POSIXFileStat] = [:]
+  private let maxFallbackSnapshotEntries: Int
+  private var fallbackSnapshot: [String: POSIXFileStat]?
 
   init(
     roots: [String],
@@ -235,16 +196,17 @@ internal final class WatcherCore: @unchecked Sendable {
     maxWatchedDescriptors: Int,
     ignoredDirectories: Set<String>,
     fallbackPollIntervalMs: Int,
-    continuation: AsyncStream<NativeFileWatchEvent>.Continuation,
-    onPollWait: (@Sendable () -> Void)? = nil
+    maxFallbackSnapshotEntries: Int = 8_192,
+    onPollWait: (@Sendable (WatcherCore) -> Void)? = nil
   ) {
     self.onPollWait = onPollWait
+    self.maxFallbackSnapshotEntries = maxFallbackSnapshotEntries
     self.roots = roots
     self.debounceMs = debounceMs
     self.maxWatchedDescriptors = maxWatchedDescriptors
     self.ignoredDirectories = ignoredDirectories
     self.fallbackPollIntervalMs = fallbackPollIntervalMs
-    self.continuation = continuation
+    (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
   var backend: NativeFileWatcherBackend { control.withLock { $0.lifecycle.backend } }
@@ -256,35 +218,63 @@ internal final class WatcherCore: @unchecked Sendable {
   var isStopped: Bool { control.withLock { $0.lifecycle.isStopped } }
 
   var openOSDescriptorCount: Int {
-    let base = control.withLock { state -> Int in
-      state.watchedCount + (state.wakeWriteFD >= 0 ? 1 : 0)
+    control.withLock { state in
+      #if os(Windows)
+        return state.watchedCount + (wakeEventBits != 0 ? 1 : 0)
+      #else
+        return state.watchedCount + (state.wakeWriteFD >= 0 ? 1 : 0)
+          + (state.wakeReadFD >= 0 ? 1 : 0) + (state.backendFD >= 0 ? 1 : 0)
+      #endif
     }
-    #if canImport(Darwin)
-      return base + (kqFD >= 0 ? 1 : 0) + (wakeReadFD >= 0 ? 1 : 0)
-    #elseif os(Linux)
-      return base + (inotifyFD >= 0 ? 1 : 0) + (wakeReadFD >= 0 ? 1 : 0)
-    #elseif os(Windows)
-      let wakeCount = control.withLock { _ in wakeEventBits != 0 ? 1 : 0 }
-      return base + wakeCount
-    #else
-      return base
-    #endif
   }
 
   func start() {
     #if canImport(Darwin)
       setupDarwin()
-      spawnPOSIXThread()
     #elseif os(Linux)
       setupLinux()
-      spawnPOSIXThread()
     #elseif os(Windows)
       setupWindows()
-      spawnWindowsThread()
     #else
       enablePollingFallback()
-      continuation.finish()
     #endif
+    let started = worker.withLock { thread in
+      thread = NativeWorker(name: "serena-watch") { self.runWorker() }
+      return thread != nil
+    }
+    guard started else {
+      finishWorker()
+      return
+    }
+    startupLock.withLock { startupLock.wait(while: { !workerReady }) }
+  }
+
+  private func runWorker() {
+    control.withLock { $0.workerThreadID = NativeWorker.currentThreadID }
+    startupLock.withLock {
+      workerReady = true
+      startupLock.broadcast()
+    }
+    #if canImport(Darwin)
+      runDarwinLoop()
+    #elseif os(Linux)
+      runLinuxLoop()
+    #elseif os(Windows)
+      runWindowsLoop()
+    #endif
+    finishWorker()
+    control.withLock { $0.workerThreadID = 0 }
+  }
+
+  private func finishWorker() {
+    #if canImport(Darwin) || os(Linux)
+      closeBackendResources()
+      closeWakePipe()
+    #elseif os(Windows)
+      closeWindowsHandles()
+      closeWakeEvent()
+    #endif
+    continuation.finish()
   }
 
   func signalStopOnly() {
@@ -293,14 +283,7 @@ internal final class WatcherCore: @unchecked Sendable {
       guard case .one(.wakeAndStop) = state.step(.stopRequested) else { return false }
       if polling { return true }
       #if canImport(Darwin) || os(Linux)
-        if state.wakeWriteFD >= 0 {
-          var byte: UInt8 = 1
-          while true {
-            let n = withUnsafePointer(to: &byte) { ptr in unsafe write(state.wakeWriteFD, ptr, 1) }
-            if n < 0 && errno == EINTR { continue }
-            break
-          }
-        }
+        POSIXWakePipe.signal(state.wakeWriteFD)
       #elseif os(Windows)
         if wakeEventBits != 0, let ev = unsafe HANDLE(bitPattern: wakeEventBits) {
           _ = unsafe SetEvent(ev)
@@ -312,14 +295,20 @@ internal final class WatcherCore: @unchecked Sendable {
   }
 
   func stop() {
+    // The worker can be inside a polling callback with startupLock held, or a peer may
+    // already be joining it. Let the loop unwind without acquiring either lock.
+    let caller = NativeWorker.currentThreadID
+    let onWorker = control.withLock { state in
+      guard caller != 0, caller == state.workerThreadID else { return false }
+      _ = state.step(.stopRequested)
+      return true
+    }
+    if onWorker { return }
     signalStopOnly()
     // A second stop must not return while a peer is still joining the worker.
-    joinLock.withLock { _ in
-      #if canImport(Darwin) || os(Linux)
-        joinPOSIXThreadAndClosePipe()
-      #elseif os(Windows)
-        joinWindowsThreadAndCloseEvent()
-      #endif
+    worker.withLock { thread in
+      thread?.join()
+      thread = nil
     }
     continuation.finish()
   }
@@ -327,7 +316,7 @@ internal final class WatcherCore: @unchecked Sendable {
   /// Polling is interruptible even when the kernel failed to allocate a wake pipe or event.
   func waitAndPoll() {
     let stopped = startupLock.withLock {
-      onPollWait?()
+      onPollWait?(self)
       return startupLock.wait(timeoutMilliseconds: Int32(fallbackPollIntervalMs)) { !isStopped }
     }
     if !stopped { pollFallbackAndEmitIfChanged() }
@@ -337,8 +326,8 @@ internal final class WatcherCore: @unchecked Sendable {
     let effects = control.withLock { $0.step(.fallbackToPolling) }
     effects.forEachEffect { effect in
       switch effect {
-      case .emitBatch:
-        emitBatch()
+      case .invalidate:
+        continuation.yield(())
       case .enterPollingFallback:
         #if canImport(Darwin) || os(Linux)
           closeBackendResources()
@@ -354,26 +343,12 @@ internal final class WatcherCore: @unchecked Sendable {
 
   func pollFallbackAndEmitIfChanged() {
     let next = captureStatSnapshot()
-    guard next != fallbackSnapshot else { return }
-    var changed: [String] = []
-    var allKeys = Set(fallbackSnapshot.keys)
-    allKeys.formUnion(next.keys)
-    for key in allKeys.sorted() where fallbackSnapshot[key] != next[key] {
-      changed.append(key)
-    }
+    // A truncated scan cannot establish that nothing changed outside its budget.
+    guard next == nil || next != fallbackSnapshot else { return }
     fallbackSnapshot = next
     let effects = control.withLock { $0.step(.pollChanged) }
-    guard case .one(.emitRescan) = effects else { return }
-    continuation.yield(
-      NativeFileWatchEvent(
-        rootPath: roots.first ?? ".",
-        paths: changed,
-        kind: .rescan,
-        usedPollingFallback: true
-      )
-    )
+    if case .one(.invalidate) = effects { continuation.yield(()) }
   }
-
 }
 
 extension WatcherCore {
@@ -386,7 +361,7 @@ extension WatcherCore {
 
     for root in dirRoots {
       if !scanDirectory(
-        root, rootPath: root, depth: 0, includeFiles: includeFiles,
+        root, depth: 0, includeFiles: includeFiles,
         files: &files, directories: &directories, into: &targets
       ) {
         return ([], true)
@@ -403,9 +378,7 @@ extension WatcherCore {
         let index = directories[identity] ?? targets.count
         if index == targets.count {
           directories[identity] = index
-          targets.append(
-            WatchTarget(path: parent, rootPath: root, isDirectory: true, filterFileNames: [])
-          )
+          targets.append(WatchTarget(path: parent, isDirectory: true, filterFileNames: []))
         }
         targets[index].filterFileNames?.insert(name)
         if location != root || targets[index].path != parent {
@@ -414,9 +387,7 @@ extension WatcherCore {
         if targets.count > maxWatchedDescriptors { return ([], true) }
       }
       if includeFiles && WatchPath.isRegularFile(at: root), files.insert(root).inserted {
-        targets.append(
-          WatchTarget(path: root, rootPath: root, isDirectory: false, filterFileNames: nil)
-        )
+        targets.append(WatchTarget(path: root, isDirectory: false, filterFileNames: nil))
       }
       if targets.count > maxWatchedDescriptors { return ([], true) }
     }
@@ -425,7 +396,6 @@ extension WatcherCore {
 
   private func scanDirectory(
     _ dir: String,
-    rootPath: String,
     depth: Int,
     includeFiles: Bool,
     files: inout Set<String>,
@@ -440,9 +410,7 @@ extension WatcherCore {
     let identity = WatchPath.directoryIdentity(at: dir)
     guard directories[identity] == nil else { return true }
     directories[identity] = targets.count
-    targets.append(
-      WatchTarget(path: dir, rootPath: rootPath, isDirectory: true, filterFileNames: nil)
-    )
+    targets.append(WatchTarget(path: dir, isDirectory: true, filterFileNames: nil))
     if targets.count > maxWatchedDescriptors { return false }
     guard let children = try? WatchPath.contentsOfDirectory(at: dir) else { return true }
     for child in children where !ignoredDirectories.contains(child) {
@@ -450,16 +418,14 @@ extension WatcherCore {
       if WatchPath.isSymbolicLink(at: full) { continue }
       if WatchPath.isDirectory(at: full) {
         if !scanDirectory(
-          full, rootPath: rootPath, depth: depth + 1, includeFiles: includeFiles,
+          full, depth: depth + 1, includeFiles: includeFiles,
           files: &files, directories: &directories, into: &targets
         ) {
           return false
         }
       } else if includeFiles && WatchPath.isRegularFile(at: full) {
         if files.insert(full).inserted {
-          targets.append(
-            WatchTarget(path: full, rootPath: rootPath, isDirectory: false, filterFileNames: nil)
-          )
+          targets.append(WatchTarget(path: full, isDirectory: false, filterFileNames: nil))
           if targets.count > maxWatchedDescriptors { return false }
         }
       }
@@ -467,13 +433,15 @@ extension WatcherCore {
     return true
   }
 
-  private func captureStatSnapshot() -> [String: POSIXFileStat] {
+  private func captureStatSnapshot() -> [String: POSIXFileStat]? {
     var snapshot: [String: POSIXFileStat] = [:]
     var visitedCanonicalDirs: Set<String> = []
     for root in roots {
-      collectStats(
-        root, depth: 0, visitedCanonicalDirs: &visitedCanonicalDirs, into: &snapshot
-      )
+      guard
+        collectStats(
+          root, depth: 0, visitedCanonicalDirs: &visitedCanonicalDirs, into: &snapshot
+        )
+      else { return nil }
     }
     return snapshot
   }
@@ -483,28 +451,31 @@ extension WatcherCore {
     depth: Int,
     visitedCanonicalDirs: inout Set<String>,
     into snapshot: inout [String: POSIXFileStat]
-  ) {
-    guard depth < 32, snapshot.count < Self.maxFallbackSnapshotEntries else { return }
+  ) -> Bool {
+    guard depth < 32 else { return false }
     let base = WatchPath.lastPathComponent(of: path)
     if depth > 0 && (ignoredDirectories.contains(base) || WatchPath.isSymbolicLink(at: path)) {
-      return
+      return true
     }
     if WatchPath.isRegularFile(at: path) {
+      guard snapshot.count < maxFallbackSnapshotEntries else { return false }
       if let st = POSIXFileIO.fileStat(at: path) { snapshot[path] = st }
-      return
+      return true
     }
-    guard WatchPath.isDirectory(at: path) else { return }
+    guard WatchPath.isDirectory(at: path) else { return true }
     let canonical = WatchPath.canonicalPath(for: path)
     guard visitedCanonicalDirs.insert(canonical).inserted,
       let children = try? WatchPath.contentsOfDirectory(at: path)
-    else { return }
+    else { return true }
     for child in children where !ignoredDirectories.contains(child) {
-      if snapshot.count >= Self.maxFallbackSnapshotEntries { break }
       let full = WatchPath.joinPath(path, child)
       if WatchPath.isSymbolicLink(at: full) { continue }
-      collectStats(
-        full, depth: depth + 1, visitedCanonicalDirs: &visitedCanonicalDirs, into: &snapshot
-      )
+      guard
+        collectStats(
+          full, depth: depth + 1, visitedCanonicalDirs: &visitedCanonicalDirs, into: &snapshot
+        )
+      else { return false }
     }
+    return true
   }
 }

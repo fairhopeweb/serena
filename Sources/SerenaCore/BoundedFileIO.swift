@@ -78,7 +78,7 @@ package enum BoundedFileIO {
     noFollow: Bool,
     tail: Bool
   ) throws(BoundedFileReadError) -> (bytes: [UInt8], fileSize: Int64, truncated: Bool) {
-    guard !path.isEmpty, !path.utf8.contains(0), maxBytes >= 0 else { throw .invalidPath }
+    guard POSIXFileIO.isValidPath(path), maxBytes >= 0 else { throw .invalidPath }
     #if os(Windows)
       let handle = try unsafe openWindows(path: path, noFollow: noFollow)
       defer { _ = unsafe CloseHandle(handle) }

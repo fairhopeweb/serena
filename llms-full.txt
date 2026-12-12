@@ -10,7 +10,7 @@ agent tasks and runnable examples.
 ## 1. Non-Negotiable Engineering Invariants
 
 1. **Swift 6.4+ strict safety:** Every target compiles with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`. Isolate any C FFI or pointer code behind small leaf types marked `@safe`.
-2. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`, or bare unguarded `Foundation` in portable views or models. The framework isolates native integration in platform-specific leaf targets.
+2. **Portable app code:** Never import `AppKit`, `UIKit`, `CoreGraphics`, `CoreText`, `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `ObjectiveC`, or bare unguarded `Foundation` in portable views or models. The framework isolates native integration in platform-specific leaf targets. Use Swift tasks in app code. Keep Dispatch inside audited infrastructure boundaries.
 3. **Guarded `FoundationEssentials`:** When foundation types are required, write:
    ```swift
    #if canImport(FoundationEssentials)

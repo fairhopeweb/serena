@@ -1,5 +1,4 @@
 private import SerenaCore
-private import SerenaTesting
 private import SystemPackage
 
 #if canImport(FoundationEssentials)
@@ -324,7 +323,7 @@ internal enum PackageFileSystem {
   }
 
   internal static func makeTemporaryPath(in directory: String, prefix: String) -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
     return Self.joinPath(directory, ".\(prefix)-\(pid)-\(token)")
   }

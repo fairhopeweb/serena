@@ -9,6 +9,14 @@ import Testing
 @testable import SerenaDesktop
 @testable import SerenaUI
 
+#if canImport(Darwin)
+  private import Darwin
+#elseif canImport(Glibc)
+  private import Glibc
+#elseif canImport(Musl)
+  private import Musl
+#endif
+
 private enum DesktopHookTestError: Error, Equatable {
   case beforeStartFailed
   case primaryReadyFailed
@@ -85,7 +93,7 @@ struct DesktopLoopHooksTests {
     #expect(cfg.scaleFactor == 2.0)
     #expect(observedTheme.withLock { $0 } == .dark)
     #expect(observedReducedMotion.withLock { $0 } == true)
-    // Invoked once for previewEnv and once for applySceneEnvironment (not duplicated via descriptor).
+    // Called once for previewEnv and once for applySceneEnvironment, not via the descriptor.
     #expect(applyEnvCalls.withLock { $0 } == 2)
   }
 
@@ -212,4 +220,45 @@ struct DesktopLoopHooksTests {
     #expect(!a11yDriver.hasActionCallback)
     a11yDriver.close()
   }
+
+  #if canImport(Darwin) || canImport(Glibc) || canImport(Musl)
+    @Test("Service shutdown unblocks a cancelled ready callback before the native host closes")
+    func callbackAwaitingServiceShutdown() async {
+      await #expect(processExitsWith: .success) {
+        _ = alarm(20)
+        let order = Mutex<[String]>([])
+        let shutdown = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let hooks = DesktopLoopHooks(
+          onPrimaryHostReady: { _, controller in
+            await withCheckedContinuation { continuation in
+              shutdown.withLock { $0 = continuation }
+              controller.requestStop()
+            }
+            order.withLock { $0.append("ready-finished") }
+          },
+          onAfterEventLoopExit: {
+            order.withLock { $0.append("service-shutdown") }
+            let pending = shutdown.withLock { $0 }
+            pending?.resume()
+          }
+        )
+        let host = Mutex<MockDesktopWindowHost?>(nil)
+        _ = try await runOffCooperativePool {
+          try DesktopAppLauncher.runSingleWindow(
+            options: DesktopLaunchOptions(preferNativeWebGPU: false, enableAccessibility: false),
+            hooks: hooks,
+            windowFactory: { config in
+              let mock = MockDesktopWindowHost(config: config)
+              host.withLock { $0 = mock }
+              return mock
+            },
+            makeRoot: { Text("Shutdown") }
+          )
+        }
+        guard order.withLock({ $0 }) == ["service-shutdown", "ready-finished"],
+          host.withLock({ $0 })?.closeCount == 1
+        else { throw DesktopHookTestError.primaryReadyFailed }
+      }
+    }
+  #endif
 }

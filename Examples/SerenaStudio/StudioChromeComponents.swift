@@ -74,13 +74,26 @@ enum StudioToastSeverity: UInt8, Sendable, Equatable {
 struct StudioToastItem: Identifiable, Sendable, Equatable {
   let id: String
   let title: String
-  let message: String
+  let message: Message
   let severity: StudioToastSeverity
+
+  enum Message: Sendable, Equatable {
+    case text(String)
+    case loopback
+
+    func resolved(with status: StudioLoopbackStatus) -> String {
+      switch self {
+      case .text(let text): text
+      case .loopback: "GET /health 200 OK in \(status.formattedLatency)"
+      }
+    }
+  }
 }
 
 /// Bottom-trailing toast overlay local to `SerenaStudio`.
 struct StudioToastStack: View {
   let items: [StudioToastItem]
+  let loopbackStatus: StudioLoopbackStatus
   let onDismiss: @AppActor (String) -> Void
   @Environment(\.theme) private var theme
 
@@ -124,7 +137,7 @@ struct StudioToastStack: View {
           .font(theme.typography.caption)
           .fontWeight(.semiBold)
           .foregroundStyle(theme.palette.foreground)
-        Text(item.message)
+        Text(item.message.resolved(with: loopbackStatus))
           .lineLimit(1)
           .font(theme.typography.caption)
           .foregroundStyle(theme.palette.foregroundMuted)

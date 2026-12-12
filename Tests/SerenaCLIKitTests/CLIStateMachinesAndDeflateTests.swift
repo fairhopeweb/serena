@@ -1,7 +1,6 @@
 import SerenaCore
 import SerenaFileWatching
 import SerenaRender
-import SerenaTesting
 import Subprocess
 import Testing
 
@@ -105,10 +104,10 @@ struct CLIStateMachinesAndDeflateTests {
     #expect(state.backend == .kqueue)
     #expect(!state.isPollingFallbackActive && !state.isStopped)
 
-    // Descriptor budget exhaustion transitions to polling fallback.
+    // A running backend may miss an edit even without a pending timer.
     #expect(
       FileWatcherMachine.step(state: &state, sequence: &seq, event: .fallbackToPolling)
-        == .one(.enterPollingFallback)
+        == .two(.enterPollingFallback, .invalidate)
     )
     #expect(state == .pollingFallback)
     #expect(state.backend == .polling && state.isPollingFallbackActive)

@@ -1,6 +1,5 @@
 import SerenaCore
 import SerenaInspector
-import SerenaTesting
 import Synchronization
 import Testing
 
@@ -92,11 +91,10 @@ struct CLILoopBehaviorTests {
     let root = try Self.workspace()
     defer { try? PackageFileSystem.removeItemIfExists(at: root) }
     let waiting = AsyncStream<Void>.makeStream()
-    let events = AsyncStream<NativeFileWatchEvent>.makeStream()
     let worker = WatcherCore(
       roots: [root, PackageFileSystem.joinPath(root, "Sources")], debounceMs: 20,
       maxWatchedDescriptors: 1, ignoredDirectories: [], fallbackPollIntervalMs: -1,
-      continuation: events.continuation, onPollWait: { waiting.continuation.finish() }
+      onPollWait: { _ in waiting.continuation.finish() }
     )
     worker.start()
     defer { worker.stop() }
@@ -107,12 +105,29 @@ struct CLILoopBehaviorTests {
     worker.signalStopOnly()
     await withTaskCancellationHandler {
       // Only the worker can finish this stream until the deferred join.
-      var iterator = events.stream.makeAsyncIterator()
+      var iterator = worker.events.makeAsyncIterator()
       #expect(await iterator.next() == nil)
     } onCancel: {
       // Unblock teardown if the test watchdog catches a missing wake.
       worker.startupLock.withLock { worker.startupLock.broadcast() }
     }
+  }
+
+  @Test("The worker can stop itself from a polling callback", .timeLimit(.minutes(1)))
+  func workerSelfStop() async throws {
+    let root = try Self.workspace()
+    defer { try? PackageFileSystem.removeItemIfExists(at: root) }
+    let worker = WatcherCore(
+      roots: [root, PackageFileSystem.joinPath(root, "Sources")], debounceMs: 20,
+      maxWatchedDescriptors: 1, ignoredDirectories: [], fallbackPollIntervalMs: -1,
+      onPollWait: { $0.stop() }
+    )
+    worker.start()
+    var events = worker.events.makeAsyncIterator()
+    #expect(await events.next() == nil)
+    #expect(worker.isStopped)
+    #expect(worker.openOSDescriptorCount == 0)
+    worker.stop()
   }
 
   @Test("Concurrent polling watcher stops join the worker and release all handles")
@@ -205,12 +220,12 @@ struct CLILoopBehaviorTests {
     let now = ContinuousClock.now
     let deadline = now + .milliseconds(20)
     var machine = StateMachineRunner<FileWatcherMachine>(initialState: .watching(.inotify))
-    #expect(machine.send(.changeDetected(until: deadline)) == .one(.collectChange))
+    #expect(machine.send(.changeDetected(until: deadline)) == .none)
     let timer = machine.attempts.current
-    #expect(machine.send(.changeDetected(until: deadline + .seconds(1))) == .one(.collectChange))
+    #expect(machine.send(.changeDetected(until: deadline + .seconds(1))) == .none)
     #expect(machine.send(.timerFired(timer, now: now)) == .none)
-    #expect(machine.send(.timerFired(timer, now: deadline)) == .one(.emitBatch))
-    #expect(machine.send(.changeDetected(until: deadline)) == .one(.collectChange))
+    #expect(machine.send(.timerFired(timer, now: deadline)) == .one(.invalidate))
+    #expect(machine.send(.changeDetected(until: deadline)) == .none)
     #expect(machine.send(.timerFired(timer, now: deadline)) == .none)
     #expect(machine.send(.stopRequested) == .one(.wakeAndStop))
     let pending = machine.attempts.current
@@ -223,10 +238,9 @@ struct CLILoopBehaviorTests {
     func boundedInotifyRead() async throws {
       let root = try Self.workspace()
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
-      let (events, continuation) = AsyncStream<NativeFileWatchEvent>.makeStream()
       let worker = WatcherCore(
         roots: [root], debounceMs: 0, maxWatchedDescriptors: 10, ignoredDirectories: [],
-        fallbackPollIntervalMs: 250, continuation: continuation
+        fallbackPollIntervalMs: 250
       )
       worker.setupLinux()
       defer {
@@ -238,62 +252,73 @@ struct CLILoopBehaviorTests {
         try POSIXFileIO.writeUTF8("edit", to: PackageFileSystem.joinPath(root, "file-\(i)"))
       }
       var buffer = [UInt8](repeating: 0, count: 512)
-      worker.readLinuxInotifyBatch(buffer: &buffer)
-      worker.flushIfDue()
-      worker.readLinuxInotifyBatch(buffer: &buffer)
-      worker.flushIfDue()
-      continuation.finish()
-      var iter = events.makeAsyncIterator()
-      let first = try #require(await iter.next())
-      #expect(!first.paths.isEmpty && first.paths.count < 80)
-      #expect(await iter.next() != nil)
+      for _ in 0..<2 {
+        worker.readLinuxInotifyBatch(buffer: &buffer)
+        worker.flushIfDue()
+        try #require(await Phase45WatcherFS.nextEvent(from: worker.events))
+      }
     }
   #endif
 
+  @Test("Edits during a rescan leave exactly one more invalidation queued")
+  func coalescedInvalidations() async throws {
+    let worker = WatcherCore(
+      roots: [], debounceMs: 0, maxWatchedDescriptors: 10, ignoredDirectories: [],
+      fallbackPollIntervalMs: 250
+    )
+    worker.control.withLock { _ = $0.step(.backendReady(.kqueue)) }
+    worker.recordChange()
+    worker.flushIfDue()
+    try #require(await Phase45WatcherFS.nextEvent(from: worker.events))
+    // The reader is scanning while multiple independent debounce windows expire.
+    for _ in 0..<100 {
+      worker.recordChange()
+      worker.flushIfDue()
+    }
+    worker.stop()
+    var iterator = worker.events.makeAsyncIterator()
+    #expect(await iterator.next() != nil)
+    #expect(await iterator.next() == nil)
+  }
+
   @Test("A failed Windows notification rearm preserves the edit that triggered the wake")
   func failedRearm() async throws {
-    let (events, continuation) = AsyncStream<NativeFileWatchEvent>.makeStream()
     let worker = WatcherCore(
       roots: [], debounceMs: 500, maxWatchedDescriptors: 10, ignoredDirectories: [],
-      fallbackPollIntervalMs: 250, continuation: continuation
+      fallbackPollIntervalMs: 250
     )
     worker.control.withLock { control in
       let effects = control.step(.backendReady(.win32))
       #expect(effects == .one(.activateBackend(.win32)))
     }
-    worker.handleWindowsSignal(root: "Sources", rearmed: false)
+    worker.handleWindowsSignal(rearmed: false)
     #expect(worker.isPollingFallbackActive)
-    continuation.finish()
-    var iter = events.makeAsyncIterator()
-    let edit = try #require(await iter.next())
-    #expect(edit.paths == ["Sources"] && edit.kind == .modified)
+    worker.stop()
+    var iter = worker.events.makeAsyncIterator()
+    #expect(await iter.next() != nil)
     #expect(await iter.next() == nil)
   }
 
   @Test("Switching to polling flushes pending native edits and rejects stopped worker callbacks")
   func fallbackDuringDebounce() async throws {
-    let (events, continuation) = AsyncStream<NativeFileWatchEvent>.makeStream()
     let worker = WatcherCore(
       roots: [], debounceMs: 500, maxWatchedDescriptors: 10, ignoredDirectories: [],
-      fallbackPollIntervalMs: 250, continuation: continuation
+      fallbackPollIntervalMs: 250
     )
     worker.control.withLock { control in
       let effects = control.step(.backendReady(.kqueue))
       #expect(effects == .one(.activateBackend(.kqueue)))
     }
-    worker.recordChange(path: "B", rootPath: ".", kind: .modified)
-    worker.recordChange(path: "A", rootPath: ".", kind: .created)
-    worker.recordChange(path: "B", rootPath: ".", kind: .modified)
+    for _ in 0..<3 { worker.recordChange() }
     #expect(worker.debounceTimeoutMs != nil)
     worker.enablePollingFallback()
     #expect(worker.debounceTimeoutMs == nil)
     worker.signalStopOnly()
-    worker.recordChange(path: "C", rootPath: ".", kind: .created)
+    worker.recordChange()
     worker.flushIfDue()
-    continuation.finish()
-    var iterator = events.makeAsyncIterator()
-    let event = try #require(await iterator.next())
-    #expect(event.paths == ["A", "B"] && event.kind == .created)
+    worker.stop()
+    var iterator = worker.events.makeAsyncIterator()
+    #expect(await iterator.next() != nil)
     #expect(await iterator.next() == nil)
   }
 }

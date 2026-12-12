@@ -48,11 +48,12 @@ internal enum DesktopWindowLoop {
     DesktopOSDrivers.registerDefaultFactories()
     try Self.validateOptions(options)
 
-    let catalog = MainThreadAwaiter.wait {
-      await Self.resolveCatalogOnAppActor(makeApp: makeApp)
+    let resolved = MainThreadAwaiter.wait {
+      await ResolvedApp(makeApp)
     }
+    defer { withExtendedLifetime(resolved) {} }
     return try Self.runCatalog(
-      catalog,
+      resolved.catalog,
       options: options,
       hooks: hooks,
       controller: controller,
@@ -142,11 +143,17 @@ internal enum DesktopWindowLoop {
 // MARK: - Startup & Multi-Window Pump Loop
 
 extension DesktopWindowLoop {
+  /// A scene factory need not capture the non-Sendable application that owns its state.
   @AppActor
-  private static func resolveCatalogOnAppActor<A: App>(
-    makeApp: @escaping @AppActor () -> A
-  ) -> SceneCatalog {
-    AppSceneCatalog.resolve(makeApp())
+  private final class ResolvedApp<A: App> {
+    private let app: A
+    nonisolated let catalog: SceneCatalog
+
+    init(_ makeApp: @AppActor () -> A) {
+      let app = makeApp()
+      self.app = app
+      self.catalog = AppSceneCatalog.resolve(app)
+    }
   }
 
   private static func openAllHostsOnMainThread(
@@ -512,12 +519,9 @@ extension DesktopWindowLoop {
     let appStatesInReverse = remaining.reversed().map(\.context.appState)
     let afterExit = session.hooks.onAfterEventLoopExit
     MainThreadAwaiter.wait {
-      if let callbackTask {
-        await callbackTask.value
-      }
-      if let afterExit {
-        await afterExit()
-      }
+      // A ready callback may be waiting for service shutdown, even after cancellation.
+      await afterExit?()
+      await callbackTask?.value
       for task in workerTasks {
         await task.value
       }

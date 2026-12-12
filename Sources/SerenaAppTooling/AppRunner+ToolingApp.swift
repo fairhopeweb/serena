@@ -1,38 +1,11 @@
 public import Logging
 private import SerenaCore
-package import SerenaDesktop
-package import SerenaHost
+internal import SerenaDesktop
+internal import SerenaHost
 public import SerenaInspector
 private import SerenaRuntime
 public import SerenaUI
 public import ServiceLifecycle
-
-#if canImport(Darwin)
-  private import Darwin
-#elseif canImport(Glibc)
-  private import Glibc
-#elseif canImport(Musl)
-  private import Musl
-#elseif os(Windows)
-  private import ucrt
-#endif
-
-@safe
-private enum ProcessExiter {
-  static func exitProcess(_ code: Int32) -> Never {
-    #if canImport(Darwin)
-      Darwin.exit(code)
-    #elseif canImport(Glibc)
-      Glibc.exit(code)
-    #elseif canImport(Musl)
-      Musl.exit(code)
-    #elseif os(Windows)
-      ucrt.exit(code)
-    #else
-      fatalError("Process exit with code \(code)")
-    #endif
-  }
-}
 
 @AppActor
 private final class ToolingAppInstanceBox<AppType: ToolingApp> {
@@ -48,11 +21,10 @@ private final class ToolingAppInstanceBox<AppType: ToolingApp> {
 }
 
 private struct PreparedToolingApp<AppType: ToolingApp>: Sendable {
-  let makeApp: @AppActor @Sendable () -> AppType
+  let instance: ToolingAppInstanceBox<AppType>
   let catalog: SceneCatalog
   let scenes: [AppSceneEntry<AnyView>]
   let knobs: InspectorKnobStore
-  let formatSummary: @AppActor @Sendable (AppRunResult) -> String?
 }
 
 private enum ParsedToolingCLI<Extra: ToolingExtraOptions>: Sendable {
@@ -60,20 +32,16 @@ private enum ParsedToolingCLI<Extra: ToolingExtraOptions>: Sendable {
   case parsed(extra: Extra, args: CLIArgs)
 }
 
-private struct ToolingLaunchOutcome: Sendable {
-  let result: AppRunResult
-  let summary: String?
-}
-
 extension SerenaAppRunner {
   /// Synchronously parses CLI flags on OS Thread 0, constructs `appType` off Thread 0 via
   /// `makeApp(options:context:)`, and launches its declared scenes via `SerenaDesktop`.
+  /// Headless execution requires `run` or the application's process entry point.
+  @available(*, noasync, message: "Use SerenaAppRunner.run for async headless execution.")
   public static func launch<A: ToolingApp>(
     _ appType: A.Type,
     arguments: [String] = CommandLine.arguments,
     dropExecutableName: Bool = true,
-    logger: Logger? = nil,
-    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
+    logger: Logger? = nil
   ) throws -> AppRunResult {
     let outcome = try Self.launchToolingAppInternal(
       appType,
@@ -83,8 +51,8 @@ extension SerenaAppRunner {
       windowFactory: nil,
       controller: DesktopAppController(),
       onReady: nil,
-      onInspectorReady: onInspectorReady,
-      computeSummary: false
+      onInspectorReady: nil,
+      terminal: false
     )
     return outcome.result
   }
@@ -107,32 +75,14 @@ extension SerenaAppRunner {
         controller: DesktopAppController(),
         onReady: nil,
         onInspectorReady: nil,
-        computeSummary: true
+        terminal: true
       )
-      if !outcome.result.standardOutput.isEmpty {
-        print(outcome.result.standardOutput)
-      } else if let summary = outcome.summary, !summary.isEmpty {
-        print(summary)
-      }
+      ToolingProcessMain.printOutcome(outcome)
       if outcome.result.exitCode != 0 {
-        ProcessExiter.exitProcess(outcome.result.exitCode)
+        ToolingProcessMain.exitProcess(outcome.result.exitCode)
       }
-    } catch let error as AppRunnerError {
-      SerenaLogging.bootstrapStandardError()
-      Logger.current.error(
-        "\(A.executableName) CLI error",
-        error: error,
-        metadata: ["serena.component": "runner"]
-      )
-      ProcessExiter.exitProcess(64)
     } catch {
-      SerenaLogging.bootstrapStandardError()
-      Logger.current.error(
-        "\(A.executableName) failed",
-        error: error,
-        metadata: ["serena.component": "runner"]
-      )
-      ProcessExiter.exitProcess(1)
+      ToolingProcessMain.fail(error, executableName: appType.executableName)
     }
   }
 
@@ -159,6 +109,7 @@ extension SerenaAppRunner {
     }
     try Self.validateHeadlessRun(args)
     let app = appType.init()
+    defer { withExtendedLifetime(app) {} }
     let scenes = AppSceneCatalog.sceneEntries(for: app)
     return try await Self.run(
       appName: resolvedName,
@@ -171,7 +122,7 @@ extension SerenaAppRunner {
     )
   }
 
-  /// Runs a `ToolingApp` headlessly on `@UIActor`, passing a non-live context to `makeApp`.
+  /// Runs a `ToolingApp` headlessly on `@UIActor` without blocking the main actor.
   /// For `--window`, call `launch` from a synchronous `main()` instead.
   @UIActor
   public static func run<A: ToolingApp>(
@@ -189,26 +140,53 @@ extension SerenaAppRunner {
     case .cleanExit(let output):
       return AppRunResult(exitCode: 0, standardOutput: output)
     case .parsed(let extra, let args):
-      try Self.validateHeadlessRun(args)
-      if !args.listScenes {
-        SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
-      }
-      let context = ToolingLaunchContext(args: args, isLiveWindowMode: false)
-      let app = try await appType.makeApp(options: extra, context: context)
-      let scenes = AppSceneCatalog.sceneEntries(for: app)
-      return try await Self.run(
-        appName: appType.executableName,
-        description: appType.abstract,
-        scenes: scenes,
-        knobStore: app.knobs,
-        args: args,
-        logger: logger,
-        onInspectorReady: onInspectorReady
-      )
+      return try await Self.runHeadlessToolingApp(
+        appType, extra: extra, args: args, logger: logger,
+        onInspectorReady: onInspectorReady, computeSummary: false
+      ).result
     }
   }
 
-  package static func launchWithHooks<A: ToolingApp>(
+  @AppActor
+  private static func runHeadlessToolingApp<A: ToolingApp>(
+    _ appType: A.Type,
+    extra: A.ExtraOptions,
+    args: CLIArgs,
+    logger: Logger?,
+    onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
+    computeSummary: Bool
+  ) async throws -> ToolingLaunchOutcome {
+    try Self.validateHeadlessRun(args)
+    if !args.listScenes {
+      SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
+    }
+    let context = ToolingLaunchContext(args: args, isLiveWindowMode: false)
+    let scoped = Self.resolveRunnerLogger(explicit: logger, logLevel: args.logLevel)
+    return try await withLogger(scoped) { active in
+      let app =
+        if args.listScenes {
+          try appType.makeApp(options: extra, context: context)
+        } else {
+          try await appType.makeHeadlessApp(options: extra, context: context)
+        }
+      defer { withExtendedLifetime(app) {} }
+      let result = try await Self.run(
+        appName: appType.executableName,
+        description: appType.abstract,
+        scenes: AppSceneCatalog.sceneEntries(for: app),
+        knobStore: app.knobs,
+        args: args,
+        logger: active,
+        onInspectorReady: onInspectorReady
+      )
+      let summary =
+        computeSummary && result.standardOutput.isEmpty
+        ? app.formatSummary(for: result) : nil
+      return ToolingLaunchOutcome(result: result, summary: summary)
+    }
+  }
+
+  internal static func launchWithHooks<A: ToolingApp>(
     _ appType: A.Type,
     arguments: [String] = [],
     dropExecutableName: Bool = false,
@@ -227,7 +205,7 @@ extension SerenaAppRunner {
       controller: controller,
       onReady: onReady,
       onInspectorReady: onInspectorReady,
-      computeSummary: false
+      terminal: false
     ).result
   }
 }
@@ -242,7 +220,7 @@ extension SerenaAppRunner {
     controller: DesktopAppController,
     onReady: LiveReadyCallback?,
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)?,
-    computeSummary: Bool
+    terminal: Bool
   ) throws -> ToolingLaunchOutcome {
     switch try Self.parseToolingArguments(
       for: appType,
@@ -255,13 +233,26 @@ extension SerenaAppRunner {
         summary: nil
       )
     case .parsed(let extra, let args):
-      if !args.listScenes {
-        SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
-      }
       let isLiveWindowMode = Self.computeIsLiveWindowMode(
         args: args,
         hasCustomWindowFactory: windowFactory != nil
       )
+      if !isLiveWindowMode && !args.listScenes {
+        guard terminal else { throw Self.headlessLaunchError }
+        try DesktopAppLauncher.validateLaunchContext(nativeWindow: true)
+        ToolingProcessMain.runHeadless(executableName: appType.executableName) {
+          try await Self.runHeadlessToolingApp(
+            appType, extra: extra, args: args, logger: logger,
+            onInspectorReady: nil, computeSummary: true
+          )
+        }
+      }
+      if windowFactory == nil {
+        try DesktopAppLauncher.validateLaunchContext(nativeWindow: isLiveWindowMode)
+      }
+      if !args.listScenes {
+        SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
+      }
       let context = ToolingLaunchContext(args: args, isLiveWindowMode: isLiveWindowMode)
       let scopedLogger = Self.resolveRunnerLogger(explicit: logger, logLevel: args.logLevel)
       let prepared = try MainThreadAwaiter.waitThrowing {
@@ -269,6 +260,8 @@ extension SerenaAppRunner {
           try await Self.prepareToolingAppOnAppActor(appType, options: extra, context: context)
         }
       }
+      // Scene factories need not capture the app. Keep it alive through teardown and summary.
+      defer { withExtendedLifetime(prepared.instance) {} }
       let result = try Self.runPreparedToolingApp(
         prepared,
         appType: appType,
@@ -280,10 +273,9 @@ extension SerenaAppRunner {
         onInspectorReady: onInspectorReady
       )
       let summary: String?
-      if computeSummary && result.standardOutput.isEmpty {
-        let format = prepared.formatSummary
+      if terminal && result.standardOutput.isEmpty {
         summary = MainThreadAwaiter.wait {
-          await format(result)
+          await prepared.instance.formatSummary(for: result)
         }
       } else {
         summary = nil
@@ -305,21 +297,6 @@ extension SerenaAppRunner {
     let canUseFullCatalog =
       args.scene == nil && !prepared.catalog.windows.isEmpty
       && !prepared.catalog.namedScenes.contains(where: { $0.name.isEmpty || $0.name == "default" })
-    if !canUseFullCatalog {
-      return try Self.launchWithHooks(
-        appName: appType.executableName,
-        description: appType.abstract,
-        scenes: prepared.scenes,
-        knobStore: prepared.knobs,
-        args: args,
-        logger: scopedLogger,
-        windowFactory: windowFactory,
-        controller: controller,
-        onReady: onReady,
-        onInspectorReady: onInspectorReady
-      )
-    }
-
     switch try Self.prepareLaunch(
       scenes: prepared.scenes,
       args: args,
@@ -329,20 +306,13 @@ extension SerenaAppRunner {
     case .immediate(let result):
       return result
     case .ready(let plan):
-      let wantsLiveWindow = plan.args.shouldRunLiveWindow
-      let canOpenWindow = windowFactory != nil || SDL3DynamicLoader.probe().isAvailable
-      let shouldOpenLiveWindow = plan.args.forceWindow || (wantsLiveWindow && canOpenWindow)
-      if !shouldOpenLiveWindow {
-        return try MainThreadAwaiter.waitThrowing {
-          try await withLogger(scopedLogger) { activeLogger in
-            try await Self.runHeadless(
-              plan: plan,
-              knobs: prepared.knobs,
-              logger: activeLogger,
-              onInspectorReady: onInspectorReady
-            )
-          }
-        }
+      if !canUseFullCatalog {
+        let stats = try Self.runLiveSingleWindowSync(
+          plan: plan, executableName: appType.executableName,
+          knobs: prepared.knobs, logger: scopedLogger, windowFactory: windowFactory,
+          controller: controller, onReady: onReady, onInspectorReady: onInspectorReady
+        )
+        return Self.makeLiveWindowResult(plan: plan, liveStats: stats)
       }
       return try Self.runFullCatalogLiveWindow(
         prepared: prepared,
@@ -397,7 +367,7 @@ extension SerenaAppRunner {
       }
       : nil
     let liveStats = try DesktopAppLauncher.run(
-      makeApp: prepared.makeApp,
+      catalog: prepared.catalog,
       options: DesktopLaunchOptions(),
       hooks: hooks,
       controller: controller,
@@ -412,20 +382,15 @@ extension SerenaAppRunner {
     _ appType: A.Type,
     options: A.ExtraOptions,
     context: ToolingLaunchContext
-  ) async throws -> PreparedToolingApp<A> {
-    let app = try await appType.makeApp(options: options, context: context)
+  ) throws -> PreparedToolingApp<A> {
+    let app = try appType.makeApp(options: options, context: context)
     let catalog = AppSceneCatalog.resolve(app)
     let scenes = AppSceneCatalog.sceneEntries(from: catalog)
-    let knobs = app.knobs
-    let box = ToolingAppInstanceBox(app)
     return PreparedToolingApp(
-      makeApp: { box.app },
+      instance: ToolingAppInstanceBox(app),
       catalog: catalog,
       scenes: scenes,
-      knobs: knobs,
-      formatSummary: { result in
-        box.formatSummary(for: result)
-      }
+      knobs: app.knobs
     )
   }
 
@@ -471,12 +436,11 @@ extension SerenaAppRunner {
     }
   }
 
-  private static func computeIsLiveWindowMode(
+  internal static func computeIsLiveWindowMode(
     args: CLIArgs,
     hasCustomWindowFactory: Bool
   ) -> Bool {
-    let wantsLiveWindow = args.shouldRunLiveWindow
-    let canOpenWindow = hasCustomWindowFactory || SDL3DynamicLoader.probe().isAvailable
-    return args.forceWindow || (wantsLiveWindow && canOpenWindow)
+    guard !args.listScenes, args.shouldRunLiveWindow else { return false }
+    return args.forceWindow || hasCustomWindowFactory || SDL3DynamicLoader.probe().isAvailable
   }
 }

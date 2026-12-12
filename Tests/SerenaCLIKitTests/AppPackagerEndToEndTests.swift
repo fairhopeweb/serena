@@ -1,5 +1,5 @@
+import SerenaCore
 import SerenaRender
-import SerenaTesting
 import Subprocess
 import Testing
 
@@ -14,7 +14,7 @@ import Testing
 @safe
 private enum PackagerTestSupport {
   static func makeTempWorkspace(prefix: String) throws -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let suffix = UInt32.random(in: 100_000...999_999)
     let dir = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,

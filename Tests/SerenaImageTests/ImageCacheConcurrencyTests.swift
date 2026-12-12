@@ -235,6 +235,40 @@ struct ImageCacheConcurrencyTests {
     #expect(decodeCount.withLock { $0 } == 2)
   }
 
+  @Test("Cancelling a detached generation leaves a newer flight for the same key joinable")
+  func cancelInvalidatedDecodeDuringRetry() async throws {
+    let first = ImageTestGate()
+    let second = ImageTestGate()
+    let release = ImageTestGate()
+    let calls = Mutex(0)
+    let cache = ImageCache { _, _ in
+      let call = calls.withLock { count in
+        count += 1
+        return count
+      }
+      if call == 1 { first.open() } else { second.open() }
+      try await release.wait()
+      return Self.solidFramebuffer(r: UInt8(call))
+    }
+    let bytes: [UInt8] = [3, 2, 1]
+    let stale = Task { try await cache.decodeAsync(bytes) }
+    try await first.wait()
+    cache.remove(for: ImageKey.from(bytes: bytes))
+    let fresh = Task { try await cache.decodeAsync(bytes) }
+    try await second.wait()
+    stale.cancel()
+    await #expect(throws: CancellationError.self) { _ = try await stale.value }
+    let joined = Task { try await cache.decodeAsync(bytes) }
+    while cache.stats.inFlightDeduplicatedCount == 0 && calls.withLock({ $0 }) == 2 {
+      await Task.yield()
+    }
+    release.open()
+    let result = try await fresh.value
+    #expect(try await joined.value.framebuffer == result.framebuffer)
+    #expect(calls.withLock { $0 } == 2)
+    #expect(cache.cached(for: result.key) == Self.solidFramebuffer(r: 2))
+  }
+
   @Test("Concurrent callers deduplicate to exactly one decode invocation")
   func concurrentCallersDecodeOnce() async throws {
     let started = ImageTestGate()

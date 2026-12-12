@@ -1,13 +1,12 @@
 import SerenaCore
 import SerenaRender
-import SerenaTesting
 import Testing
 
 @testable import SerenaCLIKit
 
 internal enum Phase42TestSupport {
   static func makeTempDir(prefix: String) throws -> String {
-    let pid = POSIXFileIO.currentProcessID()
+    let pid = CoreAtomicFileIO.currentProcessID()
     let token = UInt32.random(in: 100_000...999_999)
     let dir = PackageFileSystem.joinPath(
       POSIXFileIO.temporaryDirectory,

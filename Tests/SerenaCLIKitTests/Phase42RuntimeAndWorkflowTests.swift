@@ -1,7 +1,7 @@
 import ArgumentParser
 import Logging
+import SerenaCore
 import SerenaRender
-import SerenaTesting
 import Subprocess
 import Testing
 

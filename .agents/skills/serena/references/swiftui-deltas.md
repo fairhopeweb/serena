@@ -10,9 +10,10 @@ Serena uses a SwiftUI-aligned declarative DSL, but its threading, modifier repre
 | OS window events | Main thread (`AppKit`/`UIKit`) | OS Thread 0 (`SDL3WindowHost` / `DesktopWindowLoop`) |
 | Animations & GPU submit | Coupled to main thread / CoreAnimation | Dedicated OS thread `@RenderActor` (`DedicatedThreadExecutor`) |
 | Thread handoff | Implicit main-thread sync | Linear ownership transfer via `consuming SceneCommit: ~Copyable` |
-| Background decoding/IO | `Task.detached` / GCD | `@concurrent` async functions and structured concurrency |
+| Background work | `Task.detached` / GCD | Structured tasks, `@concurrent` for CPU work, and asynchronous I/O |
 
-Never import `Dispatch` or annotate Serena views/models with `@MainActor`.
+Keep Dispatch behind infrastructure boundaries. Use `@AppActor` for views and models.
+A serial queue doesn't guarantee a dedicated thread. Don't block a cooperative worker on I/O.
 
 ## 2. Modifiers: Flat CoW `StylePatch` with Order Barriers
 
@@ -68,7 +69,7 @@ Continuous animations (audio meters, scrubbers, live cursor tracking) should not
 - Control OS system font discovery via `@Environment(\.fontResolutionPolicy)`:
   - `.bundledOnly` — Never scans OS font directories (default for `SerenaAppHost` and `HeadlessSession` tests).
   - `.synchronous` — Resolves system fonts/emoji synchronously on first miss (recommended for headless `--snap` scenes).
-  - `.asyncNonBlocking` — `O(1)` cache hit with `@concurrent` background loading and asynchronous font discovery (default for live `DesktopWindowLoop`).
+  - `.asyncNonBlocking` — `O(1)` cache hit with bounded background I/O for font discovery and loading (default for live `DesktopWindowLoop`).
 - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 icons + 565 SF Symbol/Lucide aliases). Supports `.font(...)`, `.imageScale(_:)`, `.symbolRenderingMode(.monochrome|.hierarchical|.palette|.multicolor)`, `.symbolVariant(_:)`, and custom `.symbolPack(_:)`.
 
 ## 7. `AsyncImageLoader` & Bundled Assets (`ResourceBundleRef`)

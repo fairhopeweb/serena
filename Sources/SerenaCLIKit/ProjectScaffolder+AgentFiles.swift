@@ -123,9 +123,9 @@ extension ProjectScaffolder {
       ## Serena Invariants
 
       - Swift 6.4+ with `.strictMemorySafety()` and `.treatAllWarnings(as: .error)`.
-      - Zero legacy Apple UI imports (`AppKit`, `UIKit`, `CoreGraphics`, `CoreText`,
-        `CoreAnimation`, `QuartzCore`, `Combine`, `SwiftUI`, `Dispatch`, `ObjectiveC`,
-        or bare unguarded `Foundation`).
+      - Keep Apple UI frameworks out of portable code. Use `FoundationEssentials` where
+        available and guard the `Foundation` fallback.
+      - Use structured concurrency for app tasks. Keep Dispatch queues out of views and models.
       - Isolate `@Observable` models and view helpers to `@AppActor` (never `@MainActor`).
       - Add stable `.id("kebab-case-id")` and `.accessibilityLabel(...)` to interactive controls.
       - Write tests with `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) only.

@@ -79,6 +79,11 @@ To save a contact sheet with these settings, pass `--strip out.png --frames 12 -
 to a `ToolingApp` executable. In a live session, use the
 `serena_capture_strip` MCP tool to inspect the contact sheet as an image.
 
+For a video, install `ffmpeg` on `PATH` and pass `--video out.mp4 --frames 60 --fps 30` to
+an executable that uses `ToolingApp`. To encode your own array of same-size `RGBA8Framebuffer`
+values, import `SerenaAppTooling` and use `VideoRecorder`. `HeadlessSession` doesn't require
+FFmpeg or the tooling product.
+
 ## Pixel regression testing with PixelDiff
 
 Compare two `RGBA8Framebuffer` snapshots of the same width and height with
