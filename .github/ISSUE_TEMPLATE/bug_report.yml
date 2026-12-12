@@ -1,0 +1,43 @@
+name: Bug report
+description: Report unexpected behavior in Serena, its tools, or an example app.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, stop here and follow `SECURITY.md` in the repository root.
+        Remove secrets and personal data from code, logs, and screenshots before posting.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the Serena version or commit, `swift --version`, OS, and architecture.
+      placeholder: |
+        Serena version or commit:
+        Swift version:
+        OS and architecture:
+        For rendering bugs, GPU and backend (Metal, WebGPU, or CPU fallback):
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Include a minimal Swift example or the exact command, example app, and scene.
+        List the actions that trigger the bug and how often it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen after those steps?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the exact error or a screenshot if it helps show the problem.
+    validations:
+      required: true

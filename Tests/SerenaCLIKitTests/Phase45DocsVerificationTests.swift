@@ -239,8 +239,8 @@ struct Phase45DocsVerificationTests {
     let root = Self.repoRootDirectory()
     let doccDir = PackageFileSystem.joinPath(root, "Sources/Serena/Serena.docc")
     let consumerFiles = [
-      "docs/building-and-packaging.md", "README.md", "ARCHITECTURE.md", "PLAN.md", "llms.txt",
-      "llms-full.txt",
+      "docs/building-and-packaging.md", "README.md", "ARCHITECTURE.md", "PLAN.md", "CHANGELOG.md",
+      "CONTRIBUTING.md", "llms.txt", "llms-full.txt",
     ].map { PackageFileSystem.joinPath(root, $0) }
     let forbiddenTokens = [
       "from: \"0.2.0\"", "Size2D", "Point2D", "ReadDirectoryChangesW", "SerenaTooling", "SerenaKit",
@@ -362,9 +362,10 @@ struct Phase45DocsVerificationTests {
     let root = Self.repoRootDirectory()
     var files = [
       "README.md", "CHANGELOG.md", "ARCHITECTURE.md", "PLAN.md", "llms.txt", "llms-full.txt",
+      "CONTRIBUTING.md", "SECURITY.md", "THIRD_PARTY_NOTICES.md",
+      ".github/PULL_REQUEST_TEMPLATE.md",
     ]
     .map { PackageFileSystem.joinPath(root, $0) }
-    .filter { PackageFileSystem.isRegularFile(at: $0) }
     for dir in ["docs", "research", "Sources/Serena/Serena.docc", ".agents/skills/serena"] {
       let fullDir = PackageFileSystem.joinPath(root, dir)
       if PackageFileSystem.isDirectory(at: fullDir) {

@@ -8,6 +8,10 @@ The root package selects native dependencies through SwiftPM traits. `serena-dep
 SDL3 and AccessKit artifacts. `serena-wgpu-deps` provides `wgpu-native`. These build settings
 are separate from the runtime backend preference in <doc:MetalAndGPUBackends>.
 
+A default trait doesn't guarantee a binary for every architecture. The Linux AccessKit bundle
+contains only `x86_64-unknown-linux-gnu`, not `aarch64-unknown-linux-gnu`. Windows arm64
+package naming doesn't imply bundled SDL3 or WebGPU support. See <doc:GettingStarted>.
+
 | Trait | Default platforms | Purpose |
 | --- | --- | --- |
 | `SerenaMetal` | macOS, iOS | Native Apple Metal backend using system `Metal.framework` |
@@ -114,8 +118,13 @@ Use `--allow-writing-to-package-directory` for sandboxed packaging (`.app`, `.ta
 - To link Swift statically, use `--static-swift-stdlib`. For `--binary`, run
   `swift build -c release --static-swift-stdlib` first. Packaging doesn't relink an existing executable.
 - To bundle a dynamic Swift runtime, use the matching Swift toolchain and install `readelf`
-  (binutils) and `patchelf`. The packager compares the runtime paths from `swiftc -print-target-info`
-  with the libraries loaded by the executable. Run extracted AppDir bundles through `AppRun`.
+  (binutils). The packager compares the runtime paths from `swiftc -print-target-info` with
+  the libraries loaded by the executable.
+- For `deb`, `rpm`, and `flatpak` packages with a dynamic Swift runtime, install `patchelf`
+  or link the executable with an equivalent `RUNPATH`. Verification fails if the installed
+  executable can't find the staged libraries without `LD_LIBRARY_PATH`.
+- For an extracted `tarball`, launch the app through `AppRun`. It sets `LD_LIBRARY_PATH` to
+  include the bundled libraries, so this launch path works without `patchelf`.
 - `deb` builds the Debian archive in Swift without `dpkg-deb`.
 - `rpm` stages an RPM build tree and writes a `.spec` file, then runs `rpmbuild -bb`. If the
   tool is missing, install `rpmbuild` on `PATH` and rerun packaging.
@@ -127,9 +136,11 @@ Release packaging strips local symbols by default (`--strip`) and verifies outpu
 
 - **macOS (`otool -L` and `codesign`)**: Confirms every linked library lives under `/System/Library/` or `/usr/lib/` (or bundle-relative `@rpath/` for explicitly embedded frameworks) and runs `codesign --verify --deep --strict` on signed bundles.
 - **Linux (`ldd` and `readelf`)**: Checks dynamic Swift libraries against their staged copies.
-  `libdispatch.so` must belong to the verified Swift runtime graph. A direct dependency also
-  requires the Swift Dispatch overlay. The audit rejects unbundled Dispatch, full Foundation,
-  Foundation ICU, and hard links to SDL3, WebGPU, AccessKit, Wayland, X11, or Vulkan.
+  The packager accepts `libdispatch.so` only within the verified Swift runtime bundle. The
+  Swift concurrency runtime and `libswiftDispatch.so` can depend on it. If the executable
+  imports `libdispatch.so` directly, it must also import `libswiftDispatch.so`. The audit
+  rejects unbundled Dispatch, full Foundation, Foundation ICU, and hard links to SDL3,
+  WebGPU, AccessKit, Wayland, X11, or Vulkan.
 - **Windows (`llvm-readobj --coff-imports` / `dumpbin /dependents`)**: Verifies only Windows system DLLs and staged Swift runtime DLLs are imported.
 
 Review the notices for the libraries and assets in your build. Bundled fonts use SIL OFL 1.1.

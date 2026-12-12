@@ -9,7 +9,6 @@ package import ServiceLifecycle
 package struct MCPServerBridge: Service, Sendable {
   package static let protocolVersion: String = "2025-03-26"
   package static let serverName: String = "serena-mcp"
-  package static let serverVersion: String = "0.2.0"
 
   private enum StdioDriver: Sendable {
     case live
@@ -268,7 +267,7 @@ extension MCPServerBridge {
       ]),
       "serverInfo": .object([
         "name": .string(Self.serverName),
-        "version": .string(Self.serverVersion),
+        "version": .string(SerenaCLIInfo.semanticVersion),
       ]),
     ])
     return JSONRPCResponse.success(id: id, result: payload).encode()

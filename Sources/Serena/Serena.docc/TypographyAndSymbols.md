@@ -7,10 +7,27 @@ Render cross-platform OpenType typography, variable font axes, multilingual scri
 `SerenaText` decodes and shapes typography directly in pure Swift across macOS, Linux, and Windows:
 
 - **Container formats**: Single-face TrueType (`.ttf`), PostScript OpenType CFF and CFF2 (`.otf`, including CID-keyed CJK fonts via `FDArray` and `FDSelect`), and font collections (`.ttc` and `.otc` via `SFNTParser`).
-- **OpenType shaping**: The default Swift shaper uses `GDEF`, `GSUB`, and `GPOS` for glyph substitutions, Arabic joining, kerning, and mark positioning. Serena detects paragraph direction and reorders directional runs, but doesn't implement the full Unicode Bidirectional Algorithm. Installing a system library doesn't change the default shaper. Set `SERENA_SHAPER=harfbuzz` before launch to request dynamic HarfBuzz shaping. Runs fall back to Swift if the library or required variation support is unavailable.
+- **OpenType shaping**: The default Swift shaper uses `GDEF`, `GSUB`, and `GPOS` for glyph substitutions, Arabic joining, kerning, and mark positioning.
 - **Variable fonts (`fvar`, `avar`, `gvar`, `HVAR`)**: Continuous weight (`wght`), width (`wdth`), optical size (`opsz`), italic (`ital`), and slant (`slnt`) instantiation through `FontVariationAxisTag` and `FontVariationCoord`. Variation instances share immutable font bytes while isolating glyph, outline, and shape caches via deterministic face IDs.
 - **Color emoji and layered color glyphs**: Native decoding of Apple `sbix` PNG strikes, Google `CBDT`/`CBLC` bitmap strikes, and OpenType `COLR` v0/v1 + `CPAL` vector paint graphs. Decoded color glyphs stage into `ImageAtlas` (`PrimitiveKind.image`) inline alongside monochrome Windfoil glyph runs.
 - **Bundled deterministic defaults**: Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304** (embedded zero-copy via C23 `#embed` in `BundledFonts`), keeping cross-platform layouts and golden snapshots reproducible.
+
+## Bidirectional text and complex scripts
+
+Serena detects a paragraph's base direction and reorders directional runs on each line.
+It doesn't implement the full Unicode Bidirectional Algorithm (BiDi, UAX #9). Check the
+order of numbers and punctuation in mixed left-to-right and right-to-left text, especially
+across line breaks.
+
+Font fallback can supply missing glyphs, but the Swift shaper supports only part of the
+OpenType behavior that complex scripts need. Check joining, substitutions, and mark placement
+with representative text and the fonts available on each target system.
+
+On macOS and Linux, install the HarfBuzz shared library and set `SERENA_SHAPER=harfbuzz`
+before launch to request HarfBuzz for individual runs. Serena falls back to Swift if the
+library, font data, or required variation support is unavailable. On Windows, Serena has no
+default HarfBuzz search paths and uses Swift. HarfBuzz doesn't change Serena's paragraph
+direction or BiDi handling.
 
 ## Lazy system font discovery and FontResolutionPolicy
 

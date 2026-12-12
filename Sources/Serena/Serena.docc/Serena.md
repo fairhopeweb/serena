@@ -4,7 +4,11 @@ Build GPU-rendered desktop apps for macOS, Linux, and Windows with Swift 6.4 or 
 
 ## Overview
 
-Start with <doc:GettingStarted> to create a window, update state, and capture a screenshot.
+Serena is pre-1.0. APIs and tooling can change between commits. Check the desktop requirements
+in <doc:GettingStarted>, then use the CLI from your checkout to create and test a counter app
+and capture a screenshot. See <doc:TypographyAndSymbols> for limitations on bidirectional text
+and complex scripts.
+
 If you know SwiftUI, see <doc:ComingFromSwiftUI> for differences in actor isolation,
 modifier ordering, and state lifetime.
 

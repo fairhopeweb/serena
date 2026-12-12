@@ -1,6 +1,12 @@
 # Serena
 
-> Build Swift 6.4+ desktop apps for macOS, Linux, and Windows. The [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md) is the authoritative product and API guide.
+> Serena is a pre-1.0 desktop UI framework for Swift 6.4+. APIs and tooling can change between commits. The [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md) is the authoritative product and API guide.
+
+## Start from a checkout
+
+- From the checkout root, run `swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena` with an unused output directory. Run `swift test` and `swift run HelloSerena --headless --settle --snap counter.png --tree counter.json` in `../HelloSerena`.
+- Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI runs CLI, rendering, packaging, and benchmark checks but only compiles selected Swift test targets. Windows arm64 packaging names don't imply desktop support.
+- Bidirectional (BiDi) text and complex-script shaping are partial. Test representative strings and fonts. On macOS and Linux, `SERENA_SHAPER=harfbuzz` requests optional shaping, not full Unicode BiDi. Windows uses the Swift shaper.
 
 ## Choose products by target
 
@@ -20,6 +26,11 @@
 - Use `Image(systemName:)` (backed by `SerenaStarterSymbolPack`, Lucide 1.89.0 ISC) and `ResourceBundleRef` / `Image(named:in:)` for bundled assets.
 
 ## CLI Workflow
+
+From the Serena checkout root, use `swift run serena-cli dev --package-path ../HelloSerena`,
+`swift run serena-cli mcp --workspace ../HelloSerena`, or
+`swift run serena-cli package --package-path ../HelloSerena --dry-run` for the counter app.
+The commands below assume `serena` is on `PATH`.
 
 - `serena init <Name> --template counter|workspace|settings|three-pane|spotlight-hud [--slim]`: Scaffold an agent-ready Swift 6.4+ project (`Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `Tests/`).
 - `serena dev`: With `ToolingApp`, watch `Sources/` and `tokens.json`, rebuild/restart on Swift edits, hot-reload tokens, and expose `.serena/dev-session.json` + inspector socket.

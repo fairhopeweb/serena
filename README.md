@@ -1,20 +1,58 @@
 # Serena
 
-Serena is a Swift 6.4+ UI framework for macOS, Linux, and Windows. Describe windows and controls
-with Swift views, update state on `@AppActor`, and run motion and GPU submission on a dedicated
-render thread. Desktop builds default to Metal on macOS and WebGPU on Linux and Windows.
+Serena is a pre-1.0 UI framework for building macOS, Linux, and Windows desktop apps in Swift.
+Describe windows and controls with Swift views, update state on `@AppActor`, and run motion
+and GPU submission on a dedicated render thread. APIs and tooling can change between commits.
 
-Start with the [DocC guides](Sources/Serena/Serena.docc/Serena.md), the authoritative reference
-for products, APIs, and workflows. [Getting started](Sources/Serena/Serena.docc/GettingStarted.md)
-walks through creating an app. To design a poster in [Press](Examples/SerenaPress), run:
-
-```sh
-swift run --package-path Examples serena-press --window
-```
+[Create a counter app from this checkout](#quickstart) or explore the
+[DocC guides](Sources/Serena/Serena.docc/Serena.md) for products, APIs, and workflows.
 
 ![Press poster studio with a two-ink wave print and live composition controls](docs/assets/press-overprint.png)
 
-Select a waypoint on the map in [Trail](Examples/SerenaTrail) or edit a 16-step rhythm in
+## Requirements and platform support
+
+Use Swift 6.4 or later with Swift Package Manager. Check `swift --version` and make sure
+SwiftPM can fetch the package dependencies and prebuilt native libraries on the first build.
+
+| Desktop target | Default renderer and window requirements | CI coverage and limits |
+| --- | --- | --- |
+| macOS 27.0+ | Metal, macOS 27 SDK | Automatic builds and tests with Xcode 27, including Metal and WebGPU tests |
+| Linux x86_64 (glibc) | WebGPU via Vulkan, Wayland or X11 | Automatic builds and tests using Mesa Lavapipe for Vulkan |
+| Linux arm64 (`aarch64`) | WebGPU and SDL3 binaries available | No bundled AccessKit for Linux arm64, so the default desktop dependency set is incomplete |
+| Windows x86_64 | WebGPU via D3D12 or Vulkan, Visual Studio C++ tools, and Windows SDK | Manual CI runs smoke checks and compiles selected Swift test targets without running them |
+| Windows arm64 | No bundled SDL3 or WebGPU for this target | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
+
+[Windows CI](.github/workflows/windows.yml) runs the CLI, captures a headless Studio scene,
+checks the `portable-win` bundle, and runs benchmark timings. It doesn't run `swift test`.
+See [automatic CI](.github/workflows/ci.yml) for the macOS and Linux checks.
+
+Serena supports a subset of the Unicode Bidirectional Algorithm (BiDi) and complex-script
+shaping. Test mixed-direction strings and line breaks with your target fonts. See
+[Typography and symbols](Sources/Serena/Serena.docc/TypographyAndSymbols.md) for limitations
+and optional HarfBuzz shaping on macOS and Linux.
+
+## Quickstart
+
+Start at the Serena checkout root in a POSIX shell or PowerShell. Choose a location where
+`../HelloSerena` doesn't exist. `--serena-path "$PWD"` writes the checkout's absolute path
+into the app's `Package.swift`. You don't need a separate CLI installation or a Serena tag.
+
+```sh
+swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena
+cd ../HelloSerena
+swift test
+swift run HelloSerena --headless --settle --snap counter.png --tree counter.json
+```
+
+The test presses **Increment** and checks for `Count: 1`. The last command starts a fresh
+counter and writes a screenshot and semantic tree in the app directory without opening a
+window. To try it interactively, run `swift run HelloSerena --window`. See
+[Getting started](Sources/Serena/Serena.docc/GettingStarted.md) for templates and CLI options.
+
+## Example apps
+
+Design a poster in [Press](Examples/SerenaPress), select a waypoint on the map in
+[Trail](Examples/SerenaTrail), or edit a 16-step rhythm in
 [Beat](Examples/SerenaBeat), a visual sequencer without audio. See [how to run each example](#run-from-this-repository).
 
 <p align="center">
@@ -58,8 +96,9 @@ Select a waypoint on the map in [Trail](Examples/SerenaTrail) or edit a 16-step 
 
 ## Write a desktop app
 
-Add the `Serena` product to your executable target as shown below. Put the app code in
-`Sources/MyApp/MyApp.swift`:
+For a smaller executable without the CLI capture and inspection tools, use `App` instead of
+the generated `ToolingApp`. This standalone example uses the `Serena` product only.
+Put the app code in `Sources/MyApp/MyApp.swift`:
 
 ```swift
 import Serena
@@ -146,9 +185,7 @@ add `SerenaTesting` to your test target for `HeadlessSession` and `SerenaRender`
 
 ## Run from this repository
 
-Use Swift 6.4 or later (see `.swift-version`). On macOS, the deployment target is 27.0.
-For Linux desktop windows, provide a Vulkan driver and a Wayland or X11 session.
-Run these commands from the repository root. The desktop apps are in the separate
+Run these commands from the Serena repository root. The desktop apps are in the separate
 [Examples package](Examples/Package.swift).
 
 ```sh
@@ -197,6 +234,7 @@ and [backend selection guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md)
 
 ## Repository resources
 
+- [Contributing](CONTRIBUTING.md) and [reporting security issues](SECURITY.md)
 - [Architecture](ARCHITECTURE.md) and [development plan](PLAN.md)
 - [Packaging recipes, CLI flags, and license notices](docs/building-and-packaging.md)
 - [Agent index](llms.txt), [agent reference](llms-full.txt), and [Serena skill](.agents/skills/serena/SKILL.md)
@@ -205,6 +243,7 @@ and [backend selection guide](Sources/Serena/Serena.docc/MetalAndGPUBackends.md)
 ## License
 
 Serena is licensed under the **[Apache License, Version 2.0](LICENSE)**.
+See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and bundled assets.
 
 Bundled fallback fonts in `Sources/CSerenaFonts/fonts/` (**Inter** and **JetBrains Mono**) are distributed under the SIL Open Font License 1.1 ([`Inter-LICENSE.txt`](Sources/CSerenaFonts/fonts/Inter-LICENSE.txt), [`JetBrainsMono-OFL.txt`](Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt)).
 

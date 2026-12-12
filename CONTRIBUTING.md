@@ -1,0 +1,49 @@
+# Contributing to Serena
+
+For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md).
+For other bugs and feature requests, search existing issues first. If you're proposing a public
+API change, describe the use case and show how you'd call the API before starting a large patch.
+
+## Make a change
+
+1. Fork the repository, clone your fork, and create a branch from `main`.
+2. Use Swift 6.4 or later. The macOS deployment target is 27.0. If you use `swiftly`, run
+   `swift --version` from the repository root to check the toolchain selected by
+   [`.swift-version`](.swift-version).
+3. Find the relevant module in the [architecture map](ARCHITECTURE.md). Follow the
+   [engineering guidelines](AGENTS.md) for platform boundaries, actor isolation, and memory safety.
+4. Add a Swift Testing case for behavior changes. For a bug fix, verify that the test fails without
+   the fix and passes with it. To test a view without opening a window, see
+   [testing and visual verification](Sources/Serena/Serena.docc/TestingAndVerification.md).
+
+Serena is pre-1.0. When changing an API, update all callers in `Sources/`, `Examples/`, and `Tests/`
+and the [DocC guides](Sources/Serena/Serena.docc/Serena.md) in the same pull request. Don't add
+compatibility shims.
+
+## Check your work
+
+Run these checks from the repository root for code changes:
+
+```sh
+swift format lint --strict --recursive Sources Tests Examples Plugins Macros Package.swift
+swift build
+swift test
+```
+
+Choose additional checks based on what changed:
+
+- Public APIs or example apps: `swift build --package-path Examples` and
+  `swift test --package-path Examples`. The examples use Serena as an external consumer.
+- Macros: `swift test --package-path Macros`.
+- DocC guides or public symbols: `bash scripts/build-docs.sh --strict`.
+- Rendering: `SERENA_REQUIRE_GPU=1 swift test` requires an adapter. See the
+  [integration checks](PLAN.md#integration-checks) for macOS backend parity and benchmarks.
+
+## Open a pull request
+
+Push your branch to your fork and open a pull request against `main`. Explain the user-visible
+change, link any related issue, and list the checks you ran and any you couldn't run. For visual
+changes, include before and after screenshots with the same window size and theme.
+
+[Section 5 of the Apache License 2.0](LICENSE#L130-L136) covers contributions you intentionally
+submit for inclusion in Serena.

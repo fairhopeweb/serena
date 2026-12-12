@@ -131,16 +131,34 @@ Vulkan and Wayland or X11. Inspect the resulting executable with `ldd` on the ta
 
 ### Relocatable `.tar.gz`, `AppImage`, `.deb`, `.rpm`, and `Flatpak`
 
-Use `--static-swift-stdlib` for a verified standalone build when your toolchain's dynamic
-`libswift_Concurrency.so` depends on `libdispatch.so`. This occurs in the ARM64 Swift 6.4.3
-Linux image. If you supply `--binary`, build it with `swift build -c release --static-swift-stdlib`
-first. Packaging a prebuilt executable cannot change how it was linked.
+For dynamic builds, install `readelf` and `ldd`. `serena package` follows ELF `DT_NEEDED`
+entries and copies the required Swift libraries from the runtime directories reported by
+`swiftc -print-target-info`. These can include `libswift*.so`, `libBlocksRuntime.so`,
+`libFoundationEssentials.so`, and `libdispatch.so`.
 
-With dynamic linking, `serena package` bundles `libswift*.so`, `libBlocksRuntime.so`, and
-`libFoundationEssentials.so`. When `patchelf` is available it sets ELF `RUNPATH` to
-`$ORIGIN/../lib` (or `$ORIGIN/../lib/<Product>` for `.deb`/`.rpm`/`.flatpak`). Without it,
-launch an extracted tarball through `AppRun` to locate the bundled libraries. Verification
-still rejects forbidden dependencies, including transitive ones.
+The packager accepts `libdispatch.so` imports from `libswift_Concurrency.so` and
+`libswiftDispatch.so`. The executable can import `libdispatch.so` directly only if it also
+imports the Swift overlay, `libswiftDispatch.so`.
+
+For static linking, pass `--static-swift-stdlib`. If you also pass `--binary`, build the
+executable with `swift build -c release --static-swift-stdlib` first. Packaging can't change
+how a prebuilt executable was linked.
+
+For dynamic `.deb`, `.rpm`, and Flatpak builds, install `patchelf` on `PATH` or supply a
+binary with the equivalent ELF `RUNPATH` already set. These formats launch the executable
+without `AppRun`. Verification clears `LD_LIBRARY_PATH`, so the executable must find the
+staged libraries on its own.
+
+| Format | `RUNPATH` set by `patchelf` |
+| --- | --- |
+| `.deb`, Flatpak | `$ORIGIN/../lib/<Product>` |
+| `.rpm` | `$ORIGIN/../lib/<Product>:$ORIGIN/../lib64/<Product>` |
+| Tarball, AppImage | `$ORIGIN/../lib` |
+
+The RPM path includes both directories because `%{_libdir}` can point to `lib` or `lib64`.
+Tarballs and AppImages can run without `patchelf` because `AppRun` adds the bundle's
+`usr/lib` to `LD_LIBRARY_PATH`. After extracting a tarball, launch `AppRun` instead of
+`usr/bin/<Product>`.
 
 `serena package` supports five Linux distribution formats with a full FreeDesktop `hicolor` icon pyramid (`16x16` through `512x512` PNGs plus optional `scalable/apps/*.svg`), `.desktop` entries with `StartupWMClass`, and AppStream `.metainfo.xml` metadata:
 
@@ -151,7 +169,7 @@ HelloSerena.AppDir/
 ├── com.acme.helloserena.png                  # 256x256 PNG synthesized via SerenaImage
 └── usr/
     ├── bin/
-    │   └── HelloSerena                       # stripped ELF with RUNPATH='$ORIGIN/../lib'
+    │   └── HelloSerena                       # ELF executable launched by AppRun
     ├── lib/                                  # Swift runtime .so files (empty if --static-swift-stdlib)
     └── share/
         ├── applications/com.acme.helloserena.desktop
@@ -164,7 +182,12 @@ HelloSerena.AppDir/
 - `--format deb` encodes a spec-compliant Debian `.deb` binary package (`debian-binary`, `control.tar.gz`, `data.tar.gz`) in pure Swift with zero `dpkg-deb` requirement.
 - `--format rpm` writes the `.spec` file and runs `rpmbuild -bb`. Install `rpmbuild` on `PATH` before packaging.
 - `--format flatpak` generates a Flatpak manifest (`<bundle-id>.json`), staged `/app` tree, `.desktop`, and AppStream `.metainfo.xml`.
-- With `--verify` enabled, `serena package` runs `ldd` through `DynamicDependencyAudit` to reject build-machine paths and strictly forbid `lib_FoundationICU`, `libFoundationInternationalization`, `libFoundation.so`, `libdispatch`, `libwgpu_native`, `libSDL3`, `libaccesskit`, `libvulkan`, `libwayland-client`, and `libX11`, while allowing `swiftly`-managed Swift runtime libraries.
+
+With `--verify` enabled, the packager uses `ldd` to check that each staged runtime library
+resolves to its exact path in the bundle. It rejects unbundled `libdispatch.so`, build-machine
+paths, and direct or transitive dependencies on `lib_FoundationICU`,
+`libFoundationInternationalization`, `libFoundation.so`, `libwgpu_native`, `libSDL3`,
+`libaccesskit`, `libvulkan`, `libwayland-client`, and `libX11`.
 
 ## Windows
 
@@ -247,49 +270,28 @@ Additional Windows formats include `--format msix` (stages `AppxManifest.xml`, s
 
 ## Third-party static library, font, and icon licensing
 
-Check the components and versions in your resolved build before including these notices.
-Include the licenses for the libraries and assets your application redistributes.
+Use [Serena's third-party notices](../THIRD_PARTY_NOTICES.md) as a starting point for your
+app's attribution. The `license` field in `serena.json` sets Linux package metadata. It
+doesn't add license files to your app.
 
-| Component | Version | License | Upstream repository | Source in Serena |
-| --- | --- | --- | --- | --- |
-| `wgpu-native` | `v29.0.1.1` | MIT OR Apache-2.0 | `https://github.com/gfx-rs/wgpu-native` | `swift-cloud/serena-wgpu-deps` (`BundledWGPU`) |
-| `SDL3` | `3.4.22` (`release-3.4.22`) | zlib | `https://github.com/libsdl-org/SDL` | `swift-cloud/serena-deps` (`BundledSDL3`) |
-| `accesskit-c` | `0.23.2` | Apache-2.0 OR MIT | `https://github.com/AccessKit/accesskit-c` | `swift-cloud/serena-deps` (`BundledAccessKit`) |
-| Inter | `v4.1` | SIL OFL 1.1 | `https://github.com/rsms/inter` | `CSerenaFonts` (C23 `#embed`) |
-| JetBrains Mono | `v2.304` | SIL OFL 1.1 | `https://github.com/JetBrains/JetBrainsMono` | `CSerenaFonts` (C23 `#embed`) |
-| Lucide | `1.89.0` | ISC (Feather-derived icons MIT) | `https://github.com/lucide-icons/lucide` | `SerenaStarterSymbolPack` (`docs/licenses/LUCIDE-LICENSE.txt`) |
+1. Check your resolved package versions, enabled traits, and bundled runtime libraries.
+   Include statically linked components even if they don't appear in a dynamic dependency audit.
+2. Collect the applicable license texts and notices, including both font licenses if you ship
+   the bundled fonts. For Lucide `1.89.0`, keep the ISC and Feather MIT notices together in
+   [`docs/licenses/LUCIDE-LICENSE.txt`](licenses/LUCIDE-LICENSE.txt).
+3. Add the notices to your distribution, for example in a `THIRD_PARTY_LICENSES.txt` file
+   or an About screen. Check that readers can open the full texts in the finished package
+   without access to the source checkout.
 
 ### Example attribution notice
 
-Include the following notice (together with the full SIL Open Font License 1.1 text from `Sources/CSerenaFonts/fonts/Inter-LICENSE.txt` and `Sources/CSerenaFonts/fonts/JetBrainsMono-OFL.txt`, as required by OFL Condition 2, and the verbatim Lucide ISC/MIT notice from `docs/licenses/LUCIDE-LICENSE.txt`) in your application's `THIRD_PARTY_LICENSES.txt` or About screen:
+For an app that includes the starter icons, you can introduce the full Lucide license
+text with this attribution:
 
 ```text
-Third-Party Software, Font, and Icon Notices
+Lucide 1.89.0 (ISC)
+Copyright (c) 2026 Lucide Icons and Contributors
 
-This application embeds or statically links the following open-source components:
-
-1. wgpu-native (v29.0.1.1)
-   https://github.com/gfx-rs/wgpu-native
-   Dual-licensed under the MIT License and the Apache License, Version 2.0.
-
-2. Simple DirectMedia Layer (SDL3, release-3.4.22)
-   https://github.com/libsdl-org/SDL
-   Licensed under the zlib License.
-
-3. AccessKit C bindings (accesskit-c, 0.23.2)
-   https://github.com/AccessKit/accesskit-c
-   Dual-licensed under the Apache License, Version 2.0 and the MIT License.
-
-4. Inter Font Software (v4.1)
-   Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
-   Licensed under the SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL).
-
-5. JetBrains Mono Font Software (v2.304)
-   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-   Licensed under the SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL).
-
-6. Lucide Icons (1.89.0)
-   Copyright (c) 2026 Lucide Icons and Contributors (https://github.com/lucide-icons/lucide)
-   Licensed under the ISC License (portions derived from Feather Icons, Copyright (c) 2013-present
-   Cole Bemis, licensed under the MIT License). Verbatim notice: docs/licenses/LUCIDE-LICENSE.txt.
+Portions derived from Feather (MIT)
+Copyright (c) 2013-present Cole Bemis
 ```

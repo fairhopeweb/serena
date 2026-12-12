@@ -1,0 +1,8 @@
+# Package boundaries and the build and release process
+/Package.swift           @AndrewBarba
+/Examples/Package.swift  @AndrewBarba
+/Macros/Package.swift    @AndrewBarba
+/.github/                @AndrewBarba
+/Formula/                @AndrewBarba
+/Plugins/                @AndrewBarba
+/scripts/                @AndrewBarba

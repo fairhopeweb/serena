@@ -1,9 +1,33 @@
 # Serena — Full Coding-Agent Reference
 
-Use Serena to build Swift 6.4+ desktop apps for macOS, Linux, and Windows. The
+Serena is a pre-1.0 desktop UI framework for Swift 6.4+. APIs and tooling can change between commits. The
 [DocC catalog](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/Serena.md)
 is the authoritative reference for the product map and workflows. This guide collects common
 agent tasks and runnable examples.
+
+## Start from a checkout
+
+Use SwiftPM with access to the dependencies and native binary artifacts. From the checkout
+root, choose an unused sibling directory `HelloSerena` and run:
+
+```sh
+swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena
+cd ../HelloSerena
+swift test
+swift run HelloSerena --headless --settle --snap counter.png --tree counter.json
+```
+
+The generated test presses **Increment** and checks for `Count: 1`. The capture writes a PNG
+and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to open it.
+
+- macOS 27.0+ defaults to Metal. Automatic Xcode 27 CI tests Metal and WebGPU.
+- Linux x86_64 (glibc) defaults to WebGPU via Vulkan. Live windows need Wayland or X11.
+  Automatic CI uses Mesa Lavapipe. Linux arm64 has SDL3 and WebGPU binaries but no bundled
+  AccessKit, so the default desktop dependency set is incomplete.
+- Windows x86_64 uses the Windows SDK, Visual Studio C++ tools, and WebGPU via D3D12 or Vulkan.
+  Manual CI runs CLI, headless rendering, `portable-win`, and benchmark checks. It compiles
+  selected Swift test targets without running them. Windows arm64 packaging names don't imply
+  bundled SDL3 or WebGPU support.
 
 ---
 
@@ -21,7 +45,7 @@ agent tasks and runnable examples.
    ```
 4. **Two-actor discipline:** Isolate `@Observable` models, view state, and `HeadlessSession` tests to `@AppActor` (aliased `@UIActor`), never `@MainActor`. `@RenderActor` executes on a dedicated OS thread (`DedicatedThreadExecutor`) and receives linear ownership via `consuming SceneCommit: ~Copyable`.
 5. **Testing & formatting:** Use `Swift Testing` (`import Testing`, `@Suite`, `@Test`, `#expect`) exclusively. Format and lint with `swift format lint --strict`.
-6. **Pre-1.0 dependency pinning:** Pin SwiftPM dependencies to `branch: "main"` (or local `--serena-path` during development, or `--serena-version` when targeting a tagged release).
+6. **Dependency selection:** Use `--serena-path` for local development. Otherwise `serena init` tracks `branch: "main"` unless `--serena-version` specifies a version floor.
 7. **Deterministic agent hooks:** Attach stable `.id("kebab-case-id")` and `.accessibilityLabel(...)` modifiers to interactive controls and key containers so `HeadlessSession` and MCP tools can address them reliably.
 
 ---
@@ -172,6 +196,7 @@ struct MyApp: ToolingApp {
 - **Render-side `Live<T>` & `LiveBars`:** Publish continuous values from any thread via `Live<Float>`, `Live<SIMD2<Float>>`, `Live<SIMD4<Float>>`, `Live<Color>`, or 16-band `LiveBars` (rendered by `LiveWaveformView`) without triggering `@AppActor` layout or commits. Bind with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
 - **Fonts & Symbols:**
   - `FontResolutionPolicy`: `.bundledOnly` (deterministic CI/tests), `.synchronous` (headless snaps), `.asyncNonBlocking` (live windows).
+  - Bidirectional (BiDi) text and complex-script shaping are partial. Test mixed-direction strings, joining, and mark placement with target fonts. On macOS and Linux, `SERENA_SHAPER=harfbuzz` requests dynamic HarfBuzz shaping with Swift fallback. Windows has no default HarfBuzz search paths. HarfBuzz doesn't provide full Unicode BiDi.
   - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 stroke/filled symbols + 565 SF Symbol & Lucide aliases, e.g. `"magnifyingglass"`, `"gearshape"`, `"doc.text"`, `"envelope"`, `"star.fill"`, `"paintpalette"`, `"bell"`, `"terminal"`, `"sun.max"`, `"moon.stars"`).
 - **Bundled & Async Images:**
   - Local SwiftPM resources: wrap `Bundle.module.resourceURL` in `ResourceBundleRef(resourceURL:)` or `ResourceBundleRef.locate(named:in:)` and pass to `Image(named:in:)` (or load direct paths via `Image(filePath:)`).
@@ -261,6 +286,15 @@ Additional supported keys: `$schema`, `urlSchemes` (`[{name, schemes, role}]`), 
 
 ### CLI Commands
 
+From the Serena checkout root, target the sibling counter app explicitly:
+
+- Start development: `swift run serena-cli dev --package-path ../HelloSerena`.
+- Connect the MCP client: `swift run serena-cli mcp --workspace ../HelloSerena`. This tells
+  the server where to find the app's `.serena/dev-session.json` while `dev` runs.
+- Preview packaging: `swift run serena-cli package --package-path ../HelloSerena --dry-run`.
+
+The examples below and the generated `.mcp.json` assume an executable named `serena` on `PATH`.
+
 ```zsh
 # Scaffold (templates: counter | workspace | settings | three-pane | spotlight-hud)
 serena init MyApp --template workspace
@@ -314,6 +348,14 @@ serena version
 ---
 
 ## 8. Packaging & Distribution Commands
+
+On Linux, dynamic Swift runtime packaging requires `readelf`. For `deb`, `rpm`, and
+`flatpak`, install `patchelf` or link with an equivalent `RUNPATH` so the executable can
+find the staged libraries without `LD_LIBRARY_PATH`. Launch an extracted tarball through
+`AppRun`, which sets `LD_LIBRARY_PATH` even without `patchelf`.
+
+The packager allows `libdispatch.so` only in the verified, staged Swift runtime. A direct
+import from the executable also requires `libswiftDispatch.so`.
 
 ```zsh
 # Preview resolved packaging plan without writing files

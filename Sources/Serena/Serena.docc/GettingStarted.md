@@ -1,27 +1,68 @@
 # Getting started
 
-Create, run, iterate on, test, and package a standalone Serena application with Swift 6.4+ and Swift Package Manager.
+Create a desktop app from a local Serena checkout, test it, and capture its first frame.
 
-## Prerequisites
+## Requirements and platform support
 
-- **Swift 6.4 or later**: Confirm `swift --version` reports `6.4` or later (managed via `swiftly` or an official Swift toolchain).
-- **macOS 27.0+**: Uses native Apple Metal (`SerenaMetal`) plus statically linked `SDL3` and `accesskit-c`.
-- **Linux (`x86_64` or `aarch64`)**: Uses statically linked `wgpu-native` (Vulkan), `SDL3`, and `accesskit-c`. Desktop sessions load `libvulkan.so.1` and Wayland or X11 client libraries at runtime. For Vulkan tests on Debian or Ubuntu without a physical GPU, install `libvulkan1` and `mesa-vulkan-drivers` (Lavapipe).
-- **Windows (`x86_64`, plus `arm64` packaging)**: Uses statically linked `wgpu-native` (D3D12/Vulkan), `SDL3`, and `accesskit-c` on `x86_64`, linked against standard Windows SDK libraries.
+Use Swift Package Manager with Swift 6.4 or later. Check `swift --version` and make sure
+SwiftPM can fetch the package dependencies and native binary artifacts. Serena is pre-1.0.
+Build the CLI and app from the same checkout to keep their APIs in sync.
 
-## CLI invocation options
+| Desktop target | Requirements and defaults | Verification |
+| --- | --- | --- |
+| macOS 27.0+ | macOS 27 SDK and Metal | Automatic builds and tests with Xcode 27, including WebGPU parity tests |
+| Linux x86_64 (glibc) | WebGPU via Vulkan (`libvulkan.so.1`), Wayland or X11 for live windows | Automatic builds and tests with Mesa Lavapipe |
+| Linux arm64 (`aarch64`) | SDL3 and WebGPU binaries, but no bundled AccessKit | The default desktop dependency set is incomplete |
+| Windows x86_64 | Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, headless rendering, portable bundle, and benchmark checks. CI compiles selected Swift test targets without running them |
+| Windows arm64 | No bundled SDL3 or WebGPU | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
-Serena exposes the developer CLI in three equivalent ways:
+For headless Vulkan tests on Debian or Ubuntu without a physical GPU, install `libvulkan1`
+and `mesa-vulkan-drivers`. See <doc:MetalAndGPUBackends> for renderer selection and
+<doc:PackagingAndDistribution> for SwiftPM traits. For multilingual apps, check the limits
+on bidirectional text and complex-script shaping in <doc:TypographyAndSymbols>.
 
-- **Preinstalled `serena` binary on `PATH`**: `serena <subcommand>`.
-- **Inside a Serena repository checkout**: `swift run serena-cli <subcommand>` (`Package.swift` defines the `serena-cli` executable product).
-- **Inside any downstream package depending on Serena**: `swift package --allow-writing-to-package-directory serena <subcommand>` via the `SerenaPlugin` SwiftPM command plugin.
+## Create and test a counter app
 
-Check the installed CLI version with `serena version` (or `swift run serena-cli version`).
+1. Start at the Serena checkout root in a POSIX shell or PowerShell. Make sure the sibling
+   directory `../HelloSerena` doesn't exist. `--serena-path "$PWD"` tells SwiftPM to use
+   the current checkout as a local dependency.
 
-## Scaffold an agent-ready project
+   ```sh
+   swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena
+   cd ../HelloSerena
+   ```
 
-Generate a complete starter package with `serena init` (`ProjectScaffolder`). Five templates are built in:
+2. Run the generated test. It presses **Increment**, checks that the pixels change, and
+   looks for `Count: 1` in the semantic tree.
+
+   ```sh
+   swift test
+   ```
+
+3. Capture a fresh instance of the app without opening a window.
+
+   ```sh
+   swift run HelloSerena --headless --settle --snap counter.png --tree counter.json
+   ```
+
+   Open `counter.png` and look for `Count: 0`. The semantic tree in `counter.json` includes
+   the ID `increment-button`. For a live window, run `swift run HelloSerena --window`.
+   Edit `Sources/HelloSerena/HelloSerenaApp.swift` to change the view.
+
+## Choose a CLI and template
+
+From the Serena checkout root, point the CLI at the app you created:
+
+| Task | Command |
+| --- | --- |
+| Start live development | `swift run serena-cli dev --package-path ../HelloSerena` |
+| Connect an MCP client to that session | `swift run serena-cli mcp --workspace ../HelloSerena` |
+| Preview the package plan | `swift run serena-cli package --package-path ../HelloSerena --dry-run` |
+
+From the app directory, use the SwiftPM plugin for development and packaging as shown below.
+Examples that use `serena <subcommand>` assume an executable named `serena` on `PATH`.
+
+Pass `--template` to `serena init` to choose a starter:
 
 | Template | Layout and starter components |
 | --- | --- |
@@ -31,35 +72,25 @@ Generate a complete starter package with `serena init` (`ProjectScaffolder`). Fi
 | `three-pane` | Three-column ``NavigationSplitView`` mail/client layout with virtualized list and detail pane |
 | `spotlight-hud` | Floating translucent ``OverlayPanel`` command palette with ``MenuBarExtra`` daemon mode and `GlobalShortcutCenter` |
 
-```bash
-# Scaffold with a preinstalled serena binary
-serena init HelloSerena --template workspace
+The default executable uses ``/SerenaAppTooling/ToolingApp``. Pass `--slim` to generate
+an ``App`` that depends only on `Serena`. The test target still supports headless tests,
+but the slim executable doesn't accept `--snap` or `--tree`.
 
-# Or from inside a Serena checkout
-swift run serena-cli init HelloSerena --template three-pane
+Each generated project includes:
 
-# Or via the SwiftPM command plugin inside an existing package depending on Serena
-swift package --allow-writing-to-package-directory serena init --name HelloSerena --template settings
-
-# Minimize the executable dependency graph (Serena only in app target; testing libraries kept in Tests/)
-serena init HelloSlimApp --template counter --slim
-```
-
-Each scaffolded project includes:
-
-- `Package.swift` pinned to `branch: "main"` (override with `--serena-path <dir>` for local development or `--serena-version <semver>` for a matching tag).
+- `Package.swift` with a local dependency when you pass `--serena-path`. Otherwise the CLI tracks `branch: "main"` unless you specify a version floor with `--serena-version`.
 - `serena.json` declarative packaging manifest.
 - `tokens.json` live theme token overrides for `serena dev`.
-- `.mcp.json` zero-config Model Context Protocol configuration pointing at `serena mcp`.
+- `.mcp.json` for Model Context Protocol clients. It expects `serena` on `PATH`.
 - `AGENTS.md` project invariants and verification checklist for coding agents.
 - `.swift-format` and `.swift-version` (`6.4`).
 - `Tests/<Name>Tests/` with a ready-to-run `Swift Testing` suite using ``/SerenaTesting/HeadlessSession`` and `SerenaRender.PixelDiff`.
 
 ## Configure Package.swift manually
 
-If you prefer to create the package yourself, put the following in `Package.swift` instead of
-running `serena init`. This example tracks `branch: "main"` and depends on the `Serena` product
-without the inspector server or CLI:
+If you used the CLI, keep the generated manifest and entry point. To create a package by
+hand, use the following `Package.swift` and `App` example. The manifest requires access to
+the Serena repository and tracks `branch: "main"` without the inspector server or CLI:
 
 ```swift
 // swift-tools-version: 6.4
@@ -84,7 +115,8 @@ let package = Package(
 )
 ```
 
-SwiftPM applies `platforms` on Darwin targets only. Linux and Windows Swift 6.4 toolchains provide `Synchronization`, `Observation`, `Span`, and `UniqueArray` directly in the standard library, so the same manifest builds without modification on macOS, Linux, and Windows.
+The `.macOS("27.0")` entry sets the macOS deployment target. On Linux and Windows, check
+that the bundled libraries cover your architecture before using the default traits.
 
 `import Serena` re-exports only `SerenaCore`, `SerenaUI`, and `SerenaDesktop`. The `App`
 entry point supports `--title`, `--theme light|dark`, and `--size <WxH>` window overrides.
@@ -195,7 +227,7 @@ Inspect all supported runtime flags with `swift run HelloSerena --help` or list 
 
 ## Iterate with serena dev
 
-Start Serena's development loop via the SwiftPM command plugin, `swift run serena-cli dev`, or `serena dev`:
+From the app directory, start Serena's development loop with one of these commands:
 
 ```bash
 # Inside a downstream package (workspace-local .serena/dev.sock works inside the sandbox)

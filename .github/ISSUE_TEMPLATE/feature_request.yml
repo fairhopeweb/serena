@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose a Serena API, tool, or workflow improvement.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, stop here and follow `SECURITY.md` in the repository root.
+        Remove secrets and personal data from examples before posting.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Use case
+      description: What are you trying to build, and where do you get stuck with Serena today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: |
+        Describe what should happen. A short Swift snippet or CLI example can show how
+        you'd use the feature. Mention any platform constraints.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What have you tried, and what tradeoffs did you encounter?

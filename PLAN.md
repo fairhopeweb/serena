@@ -43,6 +43,12 @@ swift test --filter Phase45DocsVerificationTests
 scripts/build-docs.sh --strict
 ```
 
+On macOS or Linux, run `bash scripts/check-starters.sh` before shipping changes to `serena init`.
+It creates temporary SwiftPM projects against this checkout, runs their generated tests, and
+checks headless captures for the tooling templates. It builds and tests the slim counter
+without launching its window.
+This checks the local framework, not a published package or an installed CLI.
+
 On a host with a supported adapter (including Mesa Lavapipe on Linux), require the adapter in
 GPU tests and profile a release build. Check the benchmark's `Adapter:` line for the backend it
 used. Inspect the sample screenshot for layout, text, colors, and clipping:

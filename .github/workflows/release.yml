@@ -11,13 +11,13 @@ on:
         required: true
         default: "v0.2.0"
       publish_release:
-        description: "Publish GitHub Release (leave false for dry-run artifact staging)"
+        description: "Publish from the matching tag ref only (false stages dry-run artifacts)"
         required: false
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -48,8 +48,12 @@ jobs:
             TAG="$INPUT_TAG"
             PUBLISH="$INPUT_PUBLISH"
           fi
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$'; then
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
             echo "ERROR: Invalid release tag '${TAG}'" >&2
+            exit 1
+          fi
+          if [ "$PUBLISH" = "true" ] && [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "ERROR: Select refs/tags/$TAG to publish, or disable publishing to stage." >&2
             exit 1
           fi
           VERSION="${TAG#v}"
@@ -84,7 +88,11 @@ jobs:
           cp "${BIN_DIR}/serena-cli" dist/stage/serena
           strip -x dist/stage/serena
           codesign --force --sign - dist/stage/serena
-          ./dist/stage/serena version
+          BANNER="$(./dist/stage/serena version)"
+          if [[ "$BANNER" != "serena ${VERSION} "* ]]; then
+            echo "ERROR: Expected serena ${VERSION}, got '${BANNER}'" >&2
+            exit 1
+          fi
           ARCHIVE="serena-${VERSION}-macos-arm64.tar.gz"
           COPYFILE_DISABLE=1 tar -czf "dist/${ARCHIVE}" -C dist/stage serena
           shasum -a 256 "dist/${ARCHIVE}"
@@ -117,6 +125,7 @@ jobs:
         run: swift --version
 
       - name: Build release serena-cli (${{ matrix.arch }})
+        shell: bash
         env:
           VERSION: ${{ needs.resolve-version.outputs.version }}
           ARCH: ${{ matrix.arch }}
@@ -127,7 +136,11 @@ jobs:
           mkdir -p dist/stage
           cp "${BIN_DIR}/serena-cli" dist/stage/serena
           strip --strip-unneeded dist/stage/serena
-          ./dist/stage/serena version
+          BANNER="$(./dist/stage/serena version)"
+          if [[ "$BANNER" != "serena ${VERSION} "* ]]; then
+            echo "ERROR: Expected serena ${VERSION}, got '${BANNER}'" >&2
+            exit 1
+          fi
           ARCHIVE="serena-${VERSION}-linux-${ARCH}.tar.gz"
           tar -czf "dist/${ARCHIVE}" -C dist/stage serena
           sha256sum "dist/${ARCHIVE}"
@@ -193,8 +206,11 @@ jobs:
           $binDir = $rawBinDir.Trim()
           New-Item -ItemType Directory -Force -Path dist\stage | Out-Null
           Copy-Item -Force (Join-Path $binDir "serena-cli.exe") dist\stage\serena.exe
-          & dist\stage\serena.exe version
+          $banner = & .\dist\stage\serena.exe version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($banner -cnotlike "serena $env:VERSION *") {
+            throw "Expected serena $env:VERSION, got '$banner'"
+          }
           $archive = "serena-$($env:VERSION)-windows-x86_64.zip"
           Compress-Archive -Path dist\stage\* -DestinationPath "dist\$archive" -Force
           Get-FileHash -Algorithm SHA256 "dist\$archive"
@@ -207,6 +223,8 @@ jobs:
 
   release:
     name: Checksums, Homebrew Formula, & Release
+    permissions:
+      contents: write
     needs:
       - resolve-version
       - build-macos-arm64
@@ -275,10 +293,16 @@ jobs:
           TAG: ${{ needs.resolve-version.outputs.tag }}
         run: |
           set -euo pipefail
+          git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+          TAG_COMMIT="$(git rev-parse 'FETCH_HEAD^{commit}')"
+          if [ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]; then
+            echo "ERROR: $TAG no longer points to the built revision" >&2
+            exit 1
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
-            gh release create "$TAG" release-assets/* \
+            gh release create "$TAG" release-assets/* --verify-tag \
               --title "Serena ${TAG}" \
               --generate-notes
           fi

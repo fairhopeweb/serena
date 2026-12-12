@@ -128,23 +128,31 @@ struct Phase42RuntimeAndWorkflowTests {
     let parsedVersion = try TestVersionRootCLI.parseAsRoot(["--log-level", "debug", "version"])
     let versionSub = try #require(parsedVersion as? TestVersionSub)
     #expect(versionSub.global.logLevel == .debug)
-    #expect(SerenaCLIInfo.version.hasPrefix("serena "))
+    #expect(SerenaCLIInfo.version == "serena \(SerenaCLIInfo.semanticVersion) (Swift 6.4+)")
   }
 
-  @Test("Blocker 6: release.yml avoids run-block expression injection & verifies tags and SHA256")
-  func releaseWorkflowHardeningChecks() throws {
+  @Test(
+    "release.yml avoids run-block expression injection and verifies tags and SHA256",
+    arguments: ["\n", "\r\n"]
+  )
+  func releaseWorkflowHardeningChecks(lineEnding: String) throws {
     let thisFile = #filePath
     let testsDir = PackageFileSystem.parentDirectory(of: thisFile)
     let repoRoot = PackageFileSystem.parentDirectory(
       of: PackageFileSystem.parentDirectory(of: testsDir)
     )
-    let workflowText = try POSIXFileIO.readUTF8(
+    let workflow = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(repoRoot, ".github/workflows/release.yml")
     )
+    // Exercise both checkout styles regardless of the host's Git settings.
+    let checkout = workflow.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+      .joined(separator: lineEnding)
+    let workflowText = checkout.replacing("\r\n", with: "\n")
     let templateText = try POSIXFileIO.readUTF8(
       at: PackageFileSystem.joinPath(repoRoot, "Formula/serena.rb.template")
     )
 
+    try Self.checkReleaseGuards(workflowText)
     #expect(workflowText.contains("cancel-in-progress: false"))
     #expect(workflowText.contains("^v[0-9]+\\.[0-9]+\\.[0-9]+([-.][A-Za-z0-9.]+)?$"))
     #expect(workflowText.contains("sha256sum -c SHA256SUMS.txt"))
@@ -186,6 +194,29 @@ struct Phase42RuntimeAndWorkflowTests {
     ] {
       #expect(templateText.contains(placeholder))
       #expect(workflowText.contains("s|\(placeholder)|"))
+    }
+  }
+
+  private static func checkReleaseGuards(_ workflow: String) throws {
+    #expect(workflow.contains("default: \"v\(SerenaCLIInfo.semanticVersion)\""))
+    #expect(workflow.contains("type: boolean\n        default: false"))
+    #expect(workflow.contains(#"[ "$PUBLISH" = "true" ] && [ "$GITHUB_REF" != "refs/tags/$TAG" ]"#))
+    #expect(workflow.contains("if: needs.resolve-version.outputs.publish == 'true'"))
+    #expect(workflow.contains(#"git fetch --no-tags --depth=1 origin "refs/tags/$TAG""#))
+    #expect(workflow.contains(#"[ "$TAG_COMMIT" != "$(git rev-parse HEAD)" ]"#))
+    #expect(workflow.contains(#"gh release create "$TAG" release-assets/* --verify-tag"#))
+
+    let builds = workflow.split(separator: "- name: Build release serena-cli").dropFirst()
+    try #require(builds.count == 3)
+    for build in builds {
+      #expect(build.contains("VERSION: ${{ needs.resolve-version.outputs.version }}"))
+      if build.hasPrefix(" (windows-x86_64)") {
+        #expect(build.contains(#"$banner = & .\dist\stage\serena.exe version"#))
+        #expect(build.contains(#"if ($banner -cnotlike "serena $env:VERSION *")"#))
+      } else {
+        #expect(build.contains(#"BANNER="$(./dist/stage/serena version)""#))
+        #expect(build.contains(#"if [[ "$BANNER" != "serena ${VERSION} "* ]]"#))
+      }
     }
   }
 

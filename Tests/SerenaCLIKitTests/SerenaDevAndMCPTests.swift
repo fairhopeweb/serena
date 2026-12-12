@@ -356,7 +356,8 @@ struct SerenaMCPBridgeTests {
     #expect(initResp.result?["capabilities"]?["resources"]?.objectValue != nil)
     #expect(initResp.result?["capabilities"]?["prompts"]?.objectValue != nil)
     #expect(initResp.result?["serverInfo"]?["name"]?.stringValue == "serena-mcp")
-    #expect(initResp.result?["serverInfo"]?["version"]?.stringValue == "0.2.0")
+    let serverVersion = initResp.result?["serverInfo"]?["version"]?.stringValue
+    #expect(serverVersion == SerenaCLIInfo.semanticVersion)
 
     let notifRaw = await MCPServerBridge.handleLine(
       "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
