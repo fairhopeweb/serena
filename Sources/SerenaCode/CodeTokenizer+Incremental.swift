@@ -86,24 +86,23 @@ public struct IncrementalSyntaxDocument: Sendable, Equatable {
     let safeRange = clampedLower..<clampedUpper
 
     lines.replaceSubrange(safeRange, with: newLines)
-    let placeholder = CachedLine(
-      startState: .initial,
-      endState: .initial,
-      tokens: [],
-      hitBudget: false
-    )
-    cache.replaceSubrange(
-      safeRange,
-      with: repeatElement(placeholder, count: newLines.count)
-    )
+    return relex(replacing: safeRange, insertedCount: newLines.count)
+  }
 
-    guard !lines.isEmpty else {
-      lastRelexedLineCount = 0
-      return 0..<0
+  @discardableResult
+  private mutating func relex(replacing range: Range<Int>, insertedCount: Int) -> Range<Int> {
+    if range.count != insertedCount {
+      let placeholder = CachedLine(
+        startState: .initial,
+        endState: .initial,
+        tokens: [],
+        hitBudget: false
+      )
+      cache.replaceSubrange(range, with: repeatElement(placeholder, count: insertedCount))
     }
 
-    let startLine = min(clampedLower, lines.count)
-    let forcedEnd = clampedLower + newLines.count
+    let startLine = range.lowerBound
+    let forcedEnd = startLine + insertedCount
     var state = startLine > 0 ? cache[startLine - 1].endState : .initial
     var cursor = startLine
     var relexed = 0
@@ -137,6 +136,34 @@ public struct IncrementalSyntaxDocument: Sendable, Equatable {
 
     lastRelexedLineCount = relexed
     return startLine..<(startLine + relexed)
+  }
+
+  /// Reconciles a view's immutable snapshot with the cached lines. Retain the incoming array
+  /// itself so a scroll using the same storage doesn't even have to compare line contents.
+  internal mutating func synchronize(with snapshot: [String], language: CodeLanguage) {
+    if self.language != language || lines.isEmpty {
+      self = Self(lines: snapshot, language: language, stepBudget: stepBudget)
+      return
+    }
+    lastRelexedLineCount = 0
+    guard !lines.span.isIdentical(to: snapshot.span) else { return }
+
+    // String equality permits canonically equivalent text with different token byte ranges.
+    let commonCount = min(lines.count, snapshot.count)
+    var start = 0
+    while start < commonCount && sameSourceBytes(lines[start], snapshot[start]) {
+      start += 1
+    }
+    var end = lines.count
+    var nextEnd = snapshot.count
+    while end > start && nextEnd > start && sameSourceBytes(lines[end - 1], snapshot[nextEnd - 1]) {
+      end -= 1
+      nextEnd -= 1
+    }
+    lines = snapshot
+    if start != end || start != nextEnd {
+      relex(replacing: start..<end, insertedCount: nextEnd - start)
+    }
   }
 
   /// Changes the document language and re-lexes all lines from scratch.
@@ -173,4 +200,8 @@ public struct IncrementalSyntaxDocument: Sendable, Equatable {
     cache = rebuilt
     lastRelexedLineCount = lines.count
   }
+}
+
+internal func sameSourceBytes(_ lhs: String, _ rhs: String) -> Bool {
+  lhs.utf8Span.span.isIdentical(to: rhs.utf8Span.span) || lhs.utf8.elementsEqual(rhs.utf8)
 }

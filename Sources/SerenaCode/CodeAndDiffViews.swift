@@ -5,16 +5,18 @@ internal import SerenaText
 public import SerenaUI
 
 /// Line-numbered `JetBrains Mono` syntax-highlighted code viewer with optional virtualized `List`
-/// backing.
+/// backing. Omit `scrollOffset` to let the list retain its own wheel position, or provide it
+/// with `onScroll` for external control. Line numbers are clamped to a contiguous `Int` range.
 public struct CodeView: View {
-  package let lines: [String]
+  private var input: CodeInput
+  @State private(set) var highlighting = CodeHighlighting()
   package let language: CodeLanguage
   package let startingLineNumber: Int
   package let highlightedLines: Set<Int>
   package let showLineNumbers: Bool
   package let fontSize: Float
   package let lineHeight: Float
-  package let scrollOffset: Double
+  package let scrollOffset: Double?
   package let viewportHeight: Float?
   package let keyPrefix: String?
   package let onScroll: (@AppActor (Float) -> Void)?
@@ -30,7 +32,7 @@ public struct CodeView: View {
     showLineNumbers: Bool = true,
     fontSize: Float = 13,
     lineHeight: Float = 20,
-    scrollOffset: Double = 0,
+    scrollOffset: Double? = nil,
     viewportHeight: Float? = nil,
     keyPrefix: String? = nil,
     onScroll: (@AppActor (Float) -> Void)? = nil,
@@ -40,7 +42,7 @@ public struct CodeView: View {
     column: UInt = #column
   ) {
     self.init(
-      lines: Self.splitSourceLines(source),
+      lines: [],
       language: language,
       startingLineNumber: startingLineNumber,
       highlightedLines: highlightedLines,
@@ -56,6 +58,7 @@ public struct CodeView: View {
       line: line,
       column: column
     )
+    self.input = .source(source)
   }
 
   public init(
@@ -66,7 +69,7 @@ public struct CodeView: View {
     showLineNumbers: Bool = true,
     fontSize: Float = 13,
     lineHeight: Float = 20,
-    scrollOffset: Double = 0,
+    scrollOffset: Double? = nil,
     viewportHeight: Float? = nil,
     keyPrefix: String? = nil,
     onScroll: (@AppActor (Float) -> Void)? = nil,
@@ -75,14 +78,14 @@ public struct CodeView: View {
     line: UInt = #line,
     column: UInt = #column
   ) {
-    self.lines = lines
+    self.input = .lines(lines)
     self.language = language
     self.startingLineNumber = max(startingLineNumber, 1)
     self.highlightedLines = highlightedLines
     self.showLineNumbers = showLineNumbers
     self.fontSize = fontSize.isFinite ? max(fontSize, 8) : 13
     self.lineHeight = lineHeight.isFinite ? max(lineHeight, 14) : 20
-    self.scrollOffset = scrollOffset.isFinite ? max(scrollOffset, 0.0) : 0.0
+    self.scrollOffset = scrollOffset.map { $0.isFinite ? max($0, 0.0) : 0.0 }
     self.viewportHeight = viewportHeight
     self.keyPrefix = keyPrefix
     self.onScroll = onScroll
@@ -123,22 +126,26 @@ public struct CodeView: View {
 
   @AppActor
   private func codeContainer(theme: Theme) -> StyledView {
+    let document = highlighting.resolve(input, language: language)
     let syntax = SyntaxPalette.forTheme(theme)
     let prefix = keyPrefix ?? "code"
-    let maxLineNumber = startingLineNumber + max(lines.count - 1, 0)
+    let lastIndex = max(document.lineCount - 1, 0)
+    let firstLine = min(startingLineNumber, Int.max - lastIndex)
+    let maxLineNumber = firstLine + lastIndex
     let gutterWidth = Float(max(String(maxLineNumber).count, 2)) * (fontSize * 0.65) + 16.0
 
     let listView: StyledView
     if let viewportHeight {
       listView = List(
-        count: lines.count,
+        count: document.lineCount,
         estimatedRowHeight: Double(lineHeight),
         overscan: 4,
         scrollOffset: scrollOffset,
         onScroll: onScroll
       ) { idx in
         codeLineRow(
-          index: idx,
+          lineNumber: firstLine + idx,
+          tokens: document.tokens(forLine: idx),
           gutterWidth: gutterWidth,
           theme: theme,
           syntax: syntax,
@@ -148,9 +155,10 @@ public struct CodeView: View {
       .frame(width: .percent(1.0), height: .points(viewportHeight))
     } else {
       listView = VStack(alignment: .leading, spacing: 0) {
-        ForEach(0..<lines.count, id: \.self) { idx in
+        ForEach(0..<document.lineCount, id: \.self) { idx in
           codeLineRow(
-            index: idx,
+            lineNumber: firstLine + idx,
+            tokens: document.tokens(forLine: idx),
             gutterWidth: gutterWidth,
             theme: theme,
             syntax: syntax,
@@ -173,16 +181,14 @@ public struct CodeView: View {
 
   @AppActor
   private func codeLineRow(
-    index: Int,
+    lineNumber: Int,
+    tokens: [SyntaxToken],
     gutterWidth: Float,
     theme: Theme,
     syntax: SyntaxPalette,
     prefix: String
   ) -> StyledView {
-    let lineNumber = startingLineNumber + index
     let isHighlighted = highlightedLines.contains(lineNumber)
-    let lineText = lines[index]
-    let tokens = CodeTokenizer.tokenize(lineText, language: language)
     let monoStyle = TextStyle(
       fontFamily: "JetBrains Mono",
       fontSize: fontSize,

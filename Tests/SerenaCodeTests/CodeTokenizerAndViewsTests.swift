@@ -32,7 +32,7 @@ private struct ThemeToggleCodeView: View {
   }
 }
 
-private enum CodeTestHelpers {
+enum CodeTestHelpers {
   static func find(_ root: NodeDescriptor, key: String) -> NodeDescriptor? {
     if root.key == key { return root }
     for child in root.children {

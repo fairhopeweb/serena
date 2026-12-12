@@ -64,7 +64,8 @@ public struct SplitDiffRow: Identifiable, Sendable, Equatable, Hashable {
 }
 
 /// Syntax-highlighted unified or side-by-side split diff viewer with semantic added/removed
-/// tinting.
+/// tinting. Omit `scrollOffset` for list-managed scrolling. Unified context lines show the new
+/// side’s syntax; split context lines reflect each side’s own lexical state.
 public struct SplitDiffView: View {
   package let lines: [DiffLine]
   package let language: CodeLanguage
@@ -72,12 +73,13 @@ public struct SplitDiffView: View {
   package let title: String?
   package let fontSize: Float
   package let lineHeight: Float
-  package let scrollOffset: Double
+  package let scrollOffset: Double?
   package let viewportHeight: Float?
   package let keyPrefix: String?
   package let onScroll: (@AppActor (Float) -> Void)?
   package let provenance: SourceProvenance
   @Environment(\.theme) private var theme
+  @State private(set) var highlighting = DiffHighlightingCache()
 
   public init(
     lines: [DiffLine],
@@ -86,7 +88,7 @@ public struct SplitDiffView: View {
     title: String? = nil,
     fontSize: Float = 12.5,
     lineHeight: Float = 20,
-    scrollOffset: Double = 0,
+    scrollOffset: Double? = nil,
     viewportHeight: Float? = nil,
     keyPrefix: String? = nil,
     onScroll: (@AppActor (Float) -> Void)? = nil,
@@ -100,7 +102,7 @@ public struct SplitDiffView: View {
     self.title = title
     self.fontSize = fontSize.isFinite ? max(fontSize, 8) : 12.5
     self.lineHeight = lineHeight.isFinite ? max(lineHeight, 14) : 20
-    self.scrollOffset = scrollOffset.isFinite ? max(scrollOffset, 0.0) : 0.0
+    self.scrollOffset = scrollOffset.map { $0.isFinite ? max($0, 0.0) : 0.0 }
     self.viewportHeight = viewportHeight
     self.keyPrefix = keyPrefix
     self.onScroll = onScroll
@@ -192,7 +194,9 @@ public struct SplitDiffView: View {
     .clipToBounds(true)
     .accessibilityLabel(title ?? "Diff Viewer")
   }
+}
 
+extension SplitDiffView {
   @AppActor
   private func diffRowsView(
     theme: Theme,
@@ -200,10 +204,13 @@ public struct SplitDiffView: View {
     monoStyle: TextStyle,
     prefix: String
   ) -> StyledView {
+    let document = highlighting.resolve(lines: lines, mode: mode, language: language)
     if mode == .unified {
       return diffListView(count: lines.count) { idx in
         unifiedRow(
           line: lines[idx],
+          tokens: lines[idx].kind == .removed
+            ? document.oldTokens(at: idx) : document.newTokens(at: idx),
           theme: theme,
           syntax: syntax,
           monoStyle: monoStyle,
@@ -211,10 +218,11 @@ public struct SplitDiffView: View {
         )
       }
     }
-    let rows = Self.buildSplitRows(from: lines)
-    return diffListView(count: rows.count) { idx in
+    return diffListView(count: document.splitRows.count) { idx in
       splitRow(
-        row: rows[idx],
+        row: document.splitRows[idx],
+        oldTokens: document.oldTokens(at: idx),
+        newTokens: document.newTokens(at: idx),
         theme: theme,
         syntax: syntax,
         monoStyle: monoStyle,
@@ -244,6 +252,7 @@ public struct SplitDiffView: View {
   @AppActor
   private func unifiedRow(
     line: DiffLine,
+    tokens: [SyntaxToken],
     theme: Theme,
     syntax: SyntaxPalette,
     monoStyle: TextStyle,
@@ -264,7 +273,6 @@ public struct SplitDiffView: View {
     let bg = lineBackground(for: line.kind, theme: theme)
     let marker = lineMarker(for: line.kind)
     let markerColor = lineMarkerColor(for: line.kind, theme: theme)
-    let tokens = CodeTokenizer.tokenize(line.text, language: language)
     let oldLabel = line.oldLineNumber.map(String.init) ?? ""
     let newLabel = line.newLineNumber.map(String.init) ?? ""
 
@@ -303,6 +311,8 @@ public struct SplitDiffView: View {
   @AppActor
   private func splitRow(
     row: SplitDiffRow,
+    oldTokens: [SyntaxToken],
+    newTokens: [SyntaxToken],
     theme: Theme,
     syntax: SyntaxPalette,
     monoStyle: TextStyle,
@@ -323,6 +333,7 @@ public struct SplitDiffView: View {
     return HStack(alignment: .center, spacing: 0) {
       splitSideCell(
         line: row.left,
+        tokens: oldTokens,
         lineNumber: row.left?.oldLineNumber,
         theme: theme,
         syntax: syntax,
@@ -331,6 +342,7 @@ public struct SplitDiffView: View {
       Divider()
       splitSideCell(
         line: row.right,
+        tokens: newTokens,
         lineNumber: row.right?.newLineNumber,
         theme: theme,
         syntax: syntax,
@@ -344,6 +356,7 @@ public struct SplitDiffView: View {
   @AppActor
   private func splitSideCell(
     line: DiffLine?,
+    tokens: [SyntaxToken],
     lineNumber: Int?,
     theme: Theme,
     syntax: SyntaxPalette,
@@ -360,7 +373,6 @@ public struct SplitDiffView: View {
     let bg = lineBackground(for: line.kind, theme: theme)
     let marker = lineMarker(for: line.kind)
     let markerColor = lineMarkerColor(for: line.kind, theme: theme)
-    let tokens = CodeTokenizer.tokenize(line.text, language: language)
     let numberText = lineNumber.map(String.init) ?? ""
 
     return HStack(alignment: .center, spacing: 0) {
