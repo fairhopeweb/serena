@@ -1,0 +1,72 @@
+name: Native accessibility (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Provider to exercise
+        type: choice
+        options: [both, linux, windows]
+        default: both
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: inputs.platform != 'windows'
+    name: AT-SPI on X11 (Swift 6.4)
+    runs-on: ubuntu-latest
+    container: swift:6.4
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Mail with bundled SDL and AccessKit
+        run: |
+          swift --version
+          swift build --package-path Examples -debug-info-format none --product serena-mail
+      - name: Install isolated desktop dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            binutils python3-pyatspi python3-dbus python3-xlib at-spi2-core dbus-daemon xvfb xauth \
+            libvulkan1 mesa-vulkan-drivers libx11-6 libxext6 libxcursor1 libxi6 libxrandr2 \
+            libxfixes3 libxss1 libxkbcommon0 libxrender1
+      - name: Exercise each activation order on its own bus and display
+        shell: bash
+        run: |
+          set -euo pipefail
+          mail="$(swift build --package-path Examples --show-bin-path)/serena-mail"
+          failed=0
+          for mode in startup delayed; do
+            bash scripts/desktop-lab/linux/atspi.sh "$mail" "$mode" || failed=1
+          done
+          exit "$failed"
+
+  windows:
+    if: inputs.platform != 'linux'
+    name: Windows UI Automation (Swift 6.4.3)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: compnerd/gha-setup-vsdevenv@v7
+      - uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Build Mail with bundled SDL and AccessKit
+        run: |
+          swift --version
+          swift build --package-path Examples --jobs 4 --product serena-mail
+      - name: Inspect the Mail child process and invoke its provider
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = swift build --package-path Examples --show-bin-path | Select-Object -Last 1
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($dir)) {
+            throw 'Missing build path for Examples'
+          }
+          $mail = Join-Path $dir.Trim() 'serena-mail.exe'
+          & .\scripts\desktop-lab\windows\verify-mail.ps1 -MailExe $mail
