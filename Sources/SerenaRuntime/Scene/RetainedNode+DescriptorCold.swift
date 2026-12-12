@@ -47,27 +47,27 @@ extension NodeDescriptor {
   }
 
   package var key: String? {
-    get { cold.value?.key }
+    get { cold[or: .empty].key }
     set { setCold(\.key, to: newValue, default: nil) }
   }
 
   package var role: String {
-    get { cold.value?.role ?? NodeDescriptorCold.defaultRole }
+    get { cold[or: .empty].role }
     set { setCold(\.role, to: newValue, default: NodeDescriptorCold.defaultRole) }
   }
 
   package var label: String? {
-    get { cold.value?.label }
+    get { cold[or: .empty].label }
     set { setCold(\.label, to: newValue, default: nil) }
   }
 
   package var provenance: SourceProvenance {
-    get { cold.value?.provenance ?? NodeDescriptorCold.defaultProvenance }
+    get { cold[or: .empty].provenance }
     set { setCold(\.provenance, to: newValue, default: NodeDescriptorCold.defaultProvenance) }
   }
 
   package var text: (String, TextStyle)? {
-    get { cold.value?.text }
+    get { cold[or: .empty].text }
     set {
       if cacheToken != 0 { cacheToken = 0 }
       if !cold.isAllocated && newValue == nil { return }
@@ -76,17 +76,17 @@ extension NodeDescriptor {
   }
 
   package var editingSelections: [EditingSelection] {
-    get { cold.value?.editingSelections ?? [] }
+    get { cold[or: .empty].editingSelections }
     set { setCold(\.editingSelections, to: newValue, default: []) }
   }
 
   package var textSpans: [TextSpan] {
-    get { cold.value?.textSpans ?? [] }
+    get { cold[or: .empty].textSpans }
     set { setCold(\.textSpans, to: newValue, default: []) }
   }
 
   package var motionSpec: MotionAnimationSpec? {
-    get { cold.value?.motionSpec }
+    get { cold[or: .empty].motionSpec }
     set { setCold(\.motionSpec, to: newValue, default: nil) }
   }
 
@@ -96,42 +96,42 @@ extension NodeDescriptor {
   }
 
   package var transition: Transition? {
-    get { cold.value?.transition }
+    get { cold[or: .empty].transition }
     set { setCold(\.transition, to: newValue, default: nil) }
   }
 
   package var loopSpecs: [LoopSpec] {
-    get { cold.value?.loopSpecs ?? [] }
+    get { cold[or: .empty].loopSpecs }
     set { setCold(\.loopSpecs, to: newValue, default: []) }
   }
 
   package var textContentTransition: TextContentTransitionMode {
-    get { cold.value?.textContentTransition ?? .none }
+    get { cold[or: .empty].textContentTransition }
     set { setCold(\.textContentTransition, to: newValue, default: .none) }
   }
 
   package var travelMode: MatchedGeometryTravelMode {
-    get { cold.value?.travelMode ?? .local }
+    get { cold[or: .empty].travelMode }
     set { setCold(\.travelMode, to: newValue, default: .local) }
   }
 
   package var scrollEnabled: Bool {
-    get { cold.value?.scrollEnabled ?? false }
+    get { cold[or: .empty].scrollEnabled }
     set { setCold(\.scrollEnabled, to: newValue, default: false) }
   }
 
   package var scrollAxisLock: ScrollAxisLock {
-    get { cold.value?.scrollAxisLock ?? .none }
+    get { cold[or: .empty].scrollAxisLock }
     set { setCold(\.scrollAxisLock, to: newValue, default: .none) }
   }
 
   package var scrollShowsIndicators: Bool {
-    get { cold.value?.scrollShowsIndicators ?? true }
+    get { cold[or: .empty].scrollShowsIndicators }
     set { setCold(\.scrollShowsIndicators, to: newValue, default: true) }
   }
 
   package var scrollContentSizeOverride: SIMD2<Double>? {
-    get { cold.value?.scrollContentSizeOverride }
+    get { cold[or: .empty].scrollContentSizeOverride }
     set {
       let safe = newValue.map {
         SIMD2($0.x.isFinite ? max($0.x, 0.0) : 0.0, $0.y.isFinite ? max($0.y, 0.0) : 0.0)
@@ -141,7 +141,7 @@ extension NodeDescriptor {
   }
 
   package var virtualScrollBaseOffset: Double {
-    get { cold.value?.virtualScrollBaseOffset ?? 0.0 }
+    get { cold[or: .empty].virtualScrollBaseOffset }
     set {
       let safe = newValue.isFinite ? max(newValue, 0.0) : 0.0
       setCold(\.virtualScrollBaseOffset, to: safe, default: 0.0)
@@ -149,17 +149,17 @@ extension NodeDescriptor {
   }
 
   package var gridColumns: [GridTrack] {
-    get { cold.value?.gridColumns ?? [] }
+    get { cold[or: .empty].gridColumns }
     set { setCold(\.gridColumns, to: newValue, default: []) }
   }
 
   package var gridRows: [GridTrack] {
-    get { cold.value?.gridRows ?? [] }
+    get { cold[or: .empty].gridRows }
     set { setCold(\.gridRows, to: newValue, default: []) }
   }
 
   package var customLayout: CustomLayoutBox? {
-    get { cold.value?.customLayout }
+    get { cold[or: .empty].customLayout }
     set {
       if cacheToken != 0 { cacheToken = 0 }
       if !cold.isAllocated && newValue == nil { return }
@@ -168,7 +168,7 @@ extension NodeDescriptor {
   }
 
   package var maskDescriptor: [NodeDescriptor] {
-    get { cold.value?.maskDescriptor ?? [] }
+    get { cold[or: .empty].maskDescriptor }
     set {
       if cacheToken != 0 { cacheToken = 0 }
       if !cold.isAllocated && newValue.isEmpty { return }

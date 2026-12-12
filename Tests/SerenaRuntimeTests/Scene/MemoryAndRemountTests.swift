@@ -331,6 +331,84 @@ struct MemoryAndRemountTests {
 }
 
 extension MemoryAndRemountTests {
+  @Test("Reading descriptor defaults preserves nil cold storage and the cache token")
+  func projectedDescriptorDefaults() {
+    let node = NodeDescriptor(
+      id: 1, provenance: NodeDescriptorCold.defaultProvenance, cacheToken: 7
+    )
+    #expect(!node.cold.isAllocated)
+    #expect(node.key == nil)
+    #expect(node.role == "view")
+    #expect(node.label == nil)
+    #expect(node.provenance == SourceProvenance(fileID: "", line: 0, column: 0))
+    #expect(node.text == nil)
+    #expect(node.textSpans.isEmpty)
+    #expect(node.editingSelections.isEmpty)
+    #expect(node.motionSpec == nil)
+    #expect(node.motion == nil)
+    #expect(node.transition == nil)
+    #expect(node.loopSpecs.isEmpty)
+    #expect(node.textContentTransition == .none)
+    #expect(node.travelMode == .local)
+    #expect(!node.scrollEnabled)
+    #expect(node.scrollAxisLock == .none)
+    #expect(node.scrollShowsIndicators)
+    #expect(node.scrollContentSizeOverride == nil)
+    #expect(node.virtualScrollBaseOffset == 0)
+    #expect(node.gridColumns.isEmpty)
+    #expect(node.gridRows.isEmpty)
+    #expect(node.customLayout == nil)
+    #expect(node.maskDescriptor.isEmpty)
+    #expect(node.cacheToken == 7)
+    #expect(!node.cold.isAllocated)
+  }
+
+  @Test("Projected descriptor fields preserve nested values and isolate shared mutations")
+  func projectedDescriptorPayload() {
+    let style = TextStyle(fontSize: 14, color: .white)
+    let span = TextSpan(range: 0..<3, color: .blue, weight: .bold)
+    let selection = EditingSelection(range: 0..<3, head: TextCaret(byteOffset: 3))
+    let spec = MotionAnimationSpec(curve: .linear(duration: 0.4))
+    let loop = LoopSpec(property: .opacity, from: 0.2, to: 1, duration: 0.4)
+    let layout = CustomLayoutBox(cacheKey: 42) { _, _, _, _ in .zero }
+    let source = SourceProvenance()
+    var node = NodeDescriptor(
+      id: 1, text: ("abc", style), textSpans: [span], motionSpec: spec, transition: .fade,
+      loopSpecs: [loop], textContentTransition: .interpolate, travelMode: .screen,
+      scrollContentSizeOverride: SIMD2(220, 90), gridRows: [.points(24)], customLayout: layout,
+      provenance: source, maskDescriptor: [NodeDescriptor(id: 2, key: "mask")]
+    )
+    node.editingSelections = [selection]
+    node.cacheToken = 11
+    var copy = node
+    #expect(copy.provenance == source)
+    #expect(copy.text?.1 == style)
+    #expect(copy.textSpans == [span])
+    #expect(copy.editingSelections == [selection])
+    #expect(copy.motionSpec == spec)
+    #expect(copy.motion == spec.curve)
+    #expect(copy.transition == .fade)
+    #expect(copy.loopSpecs == [loop])
+    #expect(copy.textContentTransition == .interpolate)
+    #expect(copy.travelMode == .screen)
+    #expect(copy.scrollContentSizeOverride == SIMD2(220, 90))
+    #expect(copy.gridRows == [.points(24)])
+    #expect(copy.customLayout === layout)
+    #expect(copy.maskDescriptor.first?.key == "mask")
+    #expect(copy.cold.sharesStorage(with: node.cold))
+    #expect(copy.cacheToken == 11)
+
+    copy.editingSelections.removeAll()
+    #expect(copy.cacheToken == 0)
+    #expect(!copy.cold.sharesStorage(with: node.cold))
+    copy.maskDescriptor[0].key = "changed"
+    #expect(copy.editingSelections.isEmpty)
+    #expect(copy.maskDescriptor.first?.key == "changed")
+    #expect(node.editingSelections == [selection])
+    #expect(node.maskDescriptor.first?.key == "mask")
+    #expect(node.cacheToken == 11)
+  }
+
   @Test("NodeVisual and NodeDescriptor setters sanitize NaN/infinity/negative values like init")
   func visualAndDescriptorSetterSanitizationParity() {
     var visual = NodeVisual.empty

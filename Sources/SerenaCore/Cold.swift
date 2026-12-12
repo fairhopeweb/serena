@@ -75,6 +75,19 @@ package struct Cold<Value> {
     storage?.value ?? defaultValue()
   }
 
+  /// Borrows the payload or a shared default for field access without copying the aggregate.
+  @inlinable
+  @inline(__always)
+  package subscript(or defaultValue: Value) -> Value {
+    _read {
+      if let storage {
+        yield storage.value
+      } else {
+        yield defaultValue
+      }
+    }
+  }
+
   /// Mutates the boxed value in place via copy-on-write, allocating from `defaultValue` first
   /// when currently `nil`.
   @inlinable

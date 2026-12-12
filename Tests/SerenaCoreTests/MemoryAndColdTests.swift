@@ -63,6 +63,31 @@ struct MemoryAndColdTests {
     #expect(empty == Cold<LargePayload>())
   }
 
+  @Test("Cold projection borrows a fallback or shared payload and preserves field lifetimes")
+  func projectedFields() {
+    let fallback = LargePayload(a: 7, label: "absent")
+    var box = Cold<LargePayload>()
+    #expect(box[or: fallback].a == 7)
+    #expect(box[or: LargePayload()].label == "default")
+    #expect(!box.isAllocated)
+
+    box.value = LargePayload(a: 42, label: String(repeating: "payload", count: 16))
+    var sibling = box
+    let projected = sibling[or: fallback].label
+    #expect(box[or: fallback].a == 42)
+    #expect(box.sharesStorage(with: sibling))
+    sibling.mutate(default: fallback) { $0.label = "changed" }
+    #expect(!box.sharesStorage(with: sibling))
+    #expect(sibling[or: fallback].label == "changed")
+    #expect(box[or: fallback].label == projected)
+
+    box.clear()
+    sibling.clear()
+    #expect(projected == String(repeating: "payload", count: 16))
+    #expect(box[or: fallback].label == "absent")
+    #expect(!box.isAllocated)
+  }
+
   @Test("Cold<Float> Equatable respects IEEE-754 NaN semantics")
   func coldEquatableNaNSemantics() {
     let a = Cold<Float>(.nan)
