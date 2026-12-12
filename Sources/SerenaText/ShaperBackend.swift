@@ -39,11 +39,23 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
 
   package func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
+    // L4: HarfBuzz performs its own mirroring. The generated mapping guarantees equal UTF-8
+    // widths, so substituting here preserves source offsets, GSUB, GPOS, and kerning.
+    var request = request
+    if request.direction == .rtl {
+      var mirrored = String()
+      for scalar in request.text.unicodeScalars {
+        let mate = BidiData.mirrors[scalar.value].flatMap(Unicode.Scalar.init)
+        mirrored.unicodeScalars.append(mate ?? scalar)
+      }
+      request.text = mirrored
+    }
     if let tables = face.openTypeLayout {
-      return OpenTypeShaper.shapeRun(request, face: face, tables: tables)
+      var glyphs = OpenTypeShaper.shapeRun(request, face: face, tables: tables)
+      request.applySpacing(to: &glyphs)
+      return glyphs
     }
     let scale = face.metrics.scale(forFontSize: request.fontSize)
-    let safeLetterSpacing = request.letterSpacing.isFinite ? request.letterSpacing : 0.0
     var glyphs: [ShapedGlyph] = []
     glyphs.reserveCapacity(request.text.unicodeScalars.count)
     var prevGID: UInt32?
@@ -60,15 +72,13 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
         }
       }
       let baseAdv = face.advanceWidth(for: gid)
-      let spacing: Float = baseAdv > 0 ? safeLetterSpacing : 0.0
-      let rawAdv = baseAdv * scale + spacing
+      let rawAdv = baseAdv * scale
       let adv = rawAdv.isFinite ? rawAdv : 0.0
-      let byteLen = UInt8(min(max(width, 1), 255))
       glyphs.append(
         ShapedGlyph(
           glyphID: gid,
           cluster: request.baseClusterOffset + localByte,
-          byteLength: byteLen,
+          byteLength: width,
           xAdvance: adv,
           isWhitespace: whitespace,
           isLineBreak: false,
@@ -79,6 +89,7 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
       prevGID = gid
       localByte += width
     }
+    request.applySpacing(to: &glyphs)
     return glyphs
   }
 
@@ -93,7 +104,7 @@ package struct PureSwiftShaperBackend: TextShaperBackend, Sendable {
 /// target `SFNTFontFace` exposes raw SFNT bytes via `rawFontBytes: [UInt8]?`. Seamlessly falls back
 /// to `PureSwiftShaperBackend` when either condition is unmet.
 package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
-  private let loader: HarfBuzzDynamicLoader
+  internal let loader: any HarfBuzzLoader
   private let fallback: PureSwiftShaperBackend
 
   /// `true` when the underlying `HarfBuzzDynamicLoader` resolved `libharfbuzz` symbols.
@@ -107,7 +118,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
   }
 
   package init(
-    loader: HarfBuzzDynamicLoader = HarfBuzzDynamicLoader.shared,
+    loader: any HarfBuzzLoader = HarfBuzzDynamicLoader.shared,
     fallback: PureSwiftShaperBackend = PureSwiftShaperBackend()
   ) {
     self.loader = loader
@@ -124,6 +135,24 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
 
   package func shapeRun(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     guard !request.text.isEmpty else { return [] }
+    // hb_buffer_guess_segment_properties chooses a single script. A direction and face can
+    // span multiple scripts; guessing across a script boundary loses Indic reordering.
+    let runs = UnicodeScript.splitScriptRuns(in: request.text)
+    guard runs.count > 1 else { return shapeScript(request, face: face) }
+    let utf8 = request.text.utf8
+    var glyphs: [ShapedGlyph] = []
+    for run in runs {
+      var part = request
+      let start = utf8.index(utf8.startIndex, offsetBy: run.byteRange.lowerBound)
+      let end = utf8.index(start, offsetBy: run.byteRange.count)
+      part.text = String(decoding: utf8[start..<end], as: UTF8.self)
+      part.baseClusterOffset += run.byteRange.lowerBound
+      glyphs.append(contentsOf: shapeScript(part, face: face))
+    }
+    return glyphs
+  }
+
+  private func shapeScript(_ request: ShapingRunRequest, face: SFNTFontFace) -> [ShapedGlyph] {
     let variations = face.harfBuzzVariations
     if !variations.isEmpty && !loader.supportsVariations {
       return fallback.shapeRun(request, face: face)
@@ -153,14 +182,13 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
     face: SFNTFontFace
   ) -> [ShapedGlyph] {
     guard !hbGlyphs.isEmpty else { return [] }
-    // HarfBuzz outputs RTL runs in visual order (descending clusters); TextLayoutEngine performs
-    // per-line UAX #9 L2 visual reversal post-wrap, so restore logical order here.
-    let ordered = request.direction == .rtl ? Array(hbGlyphs.reversed()) : hbGlyphs
+    // HarfBuzz supplies visual glyphs. Restore logical cluster order, retaining the placement
+    // order inside each cluster (e.g. Arabic marks preceding an advancing base).
+    let ordered = request.direction == .rtl ? logicalClusters(hbGlyphs) : hbGlyphs
     let utf8Count = request.text.utf8.count
     let maxCluster = max(utf8Count - 1, 0)
     let scalarMap = buildScalarByteMap(request.text)
     let scale = face.metrics.scale(forFontSize: request.fontSize)
-    let safeLS = request.letterSpacing.isFinite ? request.letterSpacing : 0.0
 
     var result: [ShapedGlyph] = []
     result.reserveCapacity(ordered.count)
@@ -174,8 +202,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
         utf8Count: utf8Count,
         scalarMap: scalarMap
       )
-      let spacing: Float = (g.xAdvance != 0 && byteLen > 0) ? safeLS : 0.0
-      let xAdv = sanitize(Float(g.xAdvance) * scale + spacing)
+      let xAdv = sanitize(Float(g.xAdvance) * scale)
       let yAdv = sanitize(Float(g.yAdvance) * scale)
       let xOff = sanitize(Float(g.xOffset) * scale)
       let yOff = sanitize(Float(g.yOffset) * scale)
@@ -194,6 +221,21 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
           faceID: face.faceID
         )
       )
+      result[idx].bidi.visualCluster = request.direction == .rtl
+    }
+    request.applySpacing(to: &result)
+    return result
+  }
+
+  private static func logicalClusters(_ glyphs: [HarfBuzzShapedGlyph]) -> [HarfBuzzShapedGlyph] {
+    var result: [HarfBuzzShapedGlyph] = []
+    result.reserveCapacity(glyphs.count)
+    var end = glyphs.count
+    while end > 0 {
+      var start = end - 1
+      while start > 0 && glyphs[start - 1].cluster == glyphs[start].cluster { start -= 1 }
+      result.append(contentsOf: glyphs[start..<end])
+      end = start
     }
     return result
   }
@@ -215,7 +257,7 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
     ordered: [HarfBuzzShapedGlyph],
     utf8Count: Int,
     scalarMap: [Int: Unicode.Scalar]
-  ) -> (byteLength: UInt8, isWhitespace: Bool) {
+  ) -> (byteLength: Int, isWhitespace: Bool) {
     let maxCluster = max(utf8Count - 1, 0)
     if index > 0 {
       let prevCluster = min(max(Int(ordered[index - 1].cluster), 0), maxCluster)
@@ -235,14 +277,13 @@ package struct HarfBuzzShaperBackend: TextShaperBackend, Sendable {
     }
     guard clusterEnd > relCluster else { return (0, false) }
     let spanBytes = clusterEnd - relCluster
-    let byteLen = UInt8(min(spanBytes, 255))
     let isWS: Bool
     if let sc = scalarMap[relCluster], UTF8.width(sc) == spanBytes {
       isWS = PureSwiftShaperBackend.isWhitespaceScalar(sc)
     } else {
       isWS = false
     }
-    return (byteLen, isWS)
+    return (spanBytes, isWS)
   }
 
   private static func sanitize(_ value: Float) -> Float {
@@ -302,7 +343,7 @@ extension TextShaper {
       }
       let request = ShapingRunRequest(
         text: subText, baseClusterOffset: baseOffset, direction: direction,
-        fontSize: runStyle.fontSize, letterSpacing: safeLetterSpacing, spanIndex: runStyle.spanIndex
+        fontSize: runStyle.fontSize, spanIndex: runStyle.spanIndex
       )
       for g in backend.shapeRun(request, face: resolvedFace) {
         glyphs.append(g)
@@ -332,7 +373,7 @@ extension TextShaper {
     safeLetterSpacing: Float,
     faceID: UInt64
   ) -> ShapedRun {
-    let byteLen = UInt8(min(max(range.upperBound - range.lowerBound, 0), 255))
+    let byteLen = range.count
     let breakGlyph = ShapedGlyph(
       glyphID: 0,
       cluster: range.lowerBound,

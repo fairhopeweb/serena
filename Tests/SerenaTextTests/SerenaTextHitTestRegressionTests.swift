@@ -6,7 +6,7 @@ import Testing
 struct SerenaTextHitTestRegressionTests {
   // MARK: - Blocker 1: Mixed BiDi Margins & Zero-Advance Combining Marks
 
-  @Test("Blocker 1: Mixed BiDi margin clicks clamp using baseDirection and line.byteRange")
+  @Test("Blocker 1: Mixed BiDi margin clicks clamp to physical cluster edges")
   func mixedBiDiMarginClamping() {
     var system = TextSystem()
     let style = TextStyle(fontFamily: "SerenaMono", fontSize: 20)
@@ -19,7 +19,7 @@ struct SerenaTextHitTestRegressionTests {
     let ltrLine = ltrLayout.lines[0]
     let ltrMidY = ltrLine.lineHeight * 0.5
     #expect(ltrLayout.hitTest(point: SIMD2(-20.0, ltrMidY)) == 0)
-    #expect(ltrLayout.hitTest(point: SIMD2(ltrLine.width + 40.0, ltrMidY)) == 10)
+    #expect(ltrLayout.hitTest(point: SIMD2(ltrLine.width + 40.0, ltrMidY)) == 6)
 
     // RTL paragraph ending with LTR run: "\u{05D0}\u{05D1} " (0..<5) + "Hello" (5..<10).
     let rtlEndingLTR = "\u{05D0}\u{05D1} Hello"
@@ -28,7 +28,7 @@ struct SerenaTextHitTestRegressionTests {
     #expect(rtlLayout.lines.count == 1)
     let rtlLine = rtlLayout.lines[0]
     let rtlMidY = rtlLine.lineHeight * 0.5
-    #expect(rtlLayout.hitTest(point: SIMD2(-20.0, rtlMidY)) == 10)
+    #expect(rtlLayout.hitTest(point: SIMD2(-20.0, rtlMidY)) == 5)
     #expect(rtlLayout.hitTest(point: SIMD2(rtlLine.originX + rtlLine.width + 40.0, rtlMidY)) == 0)
   }
 
@@ -77,12 +77,12 @@ struct SerenaTextHitTestRegressionTests {
       utf8ByteCount: 3
     )
 
-    // Left margin (< 0) clamps to 0, interior hits base glyph cleanly, right margin (>= 10) -> 3.
+    // Left margin (< 0) clamps to 0, interior hits base glyph cleanly, right margin (>= 10) -> 1.
     #expect(layout.hitTest(point: SIMD2(-5.0, 10.0)) == 0)
     #expect(layout.hitTest(point: SIMD2(-1.0, 10.0)) == 0)
     #expect(layout.hitTest(point: SIMD2(2.0, 10.0)) == 0)
     #expect(layout.hitTest(point: SIMD2(8.0, 10.0)) == 1)
-    #expect(layout.hitTest(point: SIMD2(12.0, 10.0)) == 3)
+    #expect(layout.hitTest(point: SIMD2(12.0, 10.0)) == 1)
   }
 
   // MARK: - Blocker 2: Vertical Band Sync with Non-Positive / Non-Finite lineHeight

@@ -3,10 +3,10 @@ package import SerenaCore
 /// Positioned glyph ready for R8 atlas or Windfoil outline `GPUInstance` emission.
 @frozen
 package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
-  package var glyphID: UInt32
   package var faceID: UInt64
   package var cluster: Int
-  package var byteLength: UInt8
+  package var byteLength: Int
+  package var glyphID: UInt32
   package var x: Float
   package var baselineY: Float
   package var advance: Float
@@ -14,15 +14,23 @@ package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
   package var color: Color
   package var weight: FontWeight
   package var fontStyle: FontStyle
-  package var direction: TextDirection
-  package var underline: Bool
-  package var strikethrough: Bool
+  // Pack flags so retaining both the typographic pen and the ink origin costs no extra stride.
+  @usableFromInline let flags: UInt8
+  package var direction: TextDirection { flags & 1 == 0 ? .ltr : .rtl }
+  package var underline: Bool { flags & 2 != 0 }
+  package var strikethrough: Bool { flags & 4 != 0 }
+  package var isSynthetic: Bool { flags & 8 != 0 }
+  package let penX: Float
+
+  // The line uses alignment padding as a parallel logical-to-visual permutation. The slot
+  // at logical index i identifies glyph i's physical position; .max means identity.
+  @usableFromInline var visualSlot: UInt32 = .max
 
   @inlinable
   package init(
     glyphID: UInt32,
     cluster: Int,
-    byteLength: UInt8 = 1,
+    byteLength: Int = 1,
     x: Float,
     baselineY: Float,
     advance: Float,
@@ -33,10 +41,13 @@ package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
     direction: TextDirection = .ltr,
     underline: Bool = false,
     strikethrough: Bool = false,
-    faceID: UInt64 = 0
+    faceID: UInt64 = 0,
+    isSynthetic: Bool = false,
+    penX: Float? = nil
   ) {
     self.glyphID = glyphID
     self.faceID = faceID
+    self.penX = penX ?? x
     self.cluster = cluster
     self.byteLength = byteLength
     self.x = x
@@ -46,23 +57,26 @@ package struct PositionedGlyph: BitwiseCopyable, Sendable, Equatable {
     self.color = color
     self.weight = weight
     self.fontStyle = fontStyle
-    self.direction = direction
-    self.underline = underline
-    self.strikethrough = strikethrough
+    self.flags =
+      direction.rawValue | (underline ? 2 : 0) | (strikethrough ? 4 : 0)
+      | (isSynthetic ? 8 : 0)
   }
 }
 
 /// Single laid-out line of positioned glyphs and vertical metrics.
 package struct TextLine: Sendable, Equatable {
-  package var glyphs: [PositionedGlyph]
+  package let glyphs: [PositionedGlyph]
   package var byteRange: Range<Int>
   package var originX: Float
+  package var baseDirection: TextDirection
+  package var wasTruncated: Bool
+  let indexedClusters: Bool
+  let topY: Float
   package var width: Float
   package var ascent: Float
   package var descent: Float
   package var lineHeight: Float
   package var baselineY: Float
-  package var wasTruncated: Bool
 
   package init(
     glyphs: [PositionedGlyph],
@@ -73,10 +87,16 @@ package struct TextLine: Sendable, Equatable {
     lineHeight: Float,
     baselineY: Float,
     wasTruncated: Bool = false,
-    originX: Float = 0.0
+    originX: Float = 0.0,
+    baseDirection: TextDirection = .ltr,
+    indexedClusters: Bool = false,
+    topY: Float = -1
   ) {
     self.glyphs = glyphs
+    self.indexedClusters = indexedClusters
+    self.topY = topY
     self.byteRange = byteRange
+    self.baseDirection = baseDirection
     self.originX = originX.isFinite ? originX : 0.0
     self.width = width
     self.ascent = ascent
@@ -89,12 +109,13 @@ package struct TextLine: Sendable, Equatable {
 
 /// Complete wrapped and aligned text layout (tier-2 cached by `TextSystem`).
 package struct TextLayout: Sendable, Equatable {
-  package var lines: [TextLine]
+  package let lines: [TextLine]
   package var width: Float
   package var height: Float
   package var baseDirection: TextDirection
   package var wasTruncated: Bool
-  package var utf8ByteCount: Int
+  let indexedHeights: Bool
+  package let utf8ByteCount: Int
   package var estimatedByteSize: Int
 
   /// Distance from the top of the text layout box to the first line's typographic baseline, if any.
@@ -116,9 +137,18 @@ package struct TextLayout: Sendable, Equatable {
     self.height = height
     self.baseDirection = baseDirection
     self.wasTruncated = wasTruncated
-    let inferredBytes = lines.map(\.byteRange.upperBound).max() ?? 0
-    self.utf8ByteCount = max(utf8ByteCount ?? inferredBytes, 0)
-    let glyphCount = lines.reduce(0) { $0 + $1.glyphs.count }
+    var glyphCount = 0
+    var bytes = max(utf8ByteCount ?? 0, 0)
+    var validHeights = true
+    for line in lines {
+      bytes = max(bytes, line.byteRange.upperBound)
+      glyphCount += line.glyphs.count
+      if line.topY < 0 || !line.lineHeight.isFinite || line.lineHeight <= 0 {
+        validHeights = false
+      }
+    }
+    self.indexedHeights = validHeights
+    self.utf8ByteCount = bytes
     self.estimatedByteSize =
       lines.count * MemoryLayout<TextLine>.stride
       + glyphCount * MemoryLayout<PositionedGlyph>.stride

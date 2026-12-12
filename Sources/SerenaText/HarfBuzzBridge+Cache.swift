@@ -1,13 +1,85 @@
 internal import SerenaCore
 import Synchronization
 
-extension HarfBuzzDynamicLoader {
+internal enum HarfBuzzFontCacheKey: Hashable, Sendable {
+  case explicit(id: UInt64, byteCount: Int, faceIndex: UInt32, variationsHash: UInt64)
+  case contentHash(
+    hashLo: UInt64, hashHi: UInt64, byteCount: Int, faceIndex: UInt32, variationsHash: UInt64
+  )
+}
+
+/// The lock protects lookup and insertion only. Construct fonts and release evicted handles
+/// outside the lock; active shaping calls keep their own strong references.
+internal struct HarfBuzzFontCache<Font: AnyObject & Sendable>: ~Copyable, Sendable {
+  internal struct State: Sendable {
+    var entries = LRUCache<HarfBuzzFontCacheKey, Font>()
+    var hits: UInt64 = 0
+    var misses: UInt64 = 0
+  }
+
+  private let state = Mutex(State())
+  private let capacity: Int
+
+  init(maxCachedFonts: Int) {
+    capacity = max(1, maxCachedFonts)
+  }
+
+  var count: Int { state.withLock { $0.entries.count } }
+  var stats: (hits: UInt64, misses: UInt64) { state.withLock { ($0.hits, $0.misses) } }
+
+  func resolve(_ key: HarfBuzzFontCacheKey, create: () -> Font?) -> Font? {
+    if let hit = state.withLock({ state -> Font? in
+      guard let font = state.entries.get(key) else { return nil }
+      state.hits &+= 1
+      return font
+    }) {
+      return hit
+    }
+    guard let created = create() else { return nil }
+    var evicted: Font?
+    let resolved = state.withLock { state -> Font in
+      if let existing = state.entries.get(key) {
+        state.hits &+= 1
+        return existing
+      }
+      state.misses &+= 1
+      state.entries.insert(created, forKey: key, maxEntries: capacity) { _, font in
+        evicted = font
+      }
+      return created
+    }
+    withExtendedLifetime((created, evicted)) {}
+    return resolved
+  }
+}
+
+extension HarfBuzzLoader {
+  /// Deterministic 64-bit FNV-1a hash of variable-font `(tag, value)` pairs used in font cache
+  /// keys so distinct weights and optical sizes always resolve distinct `hb_font_t` handles.
+  package static func variationHash(_ variations: [(tag: UInt32, value: Float)]) -> UInt64 {
+    guard !variations.isEmpty else { return 0 }
+    let sorted = variations.sorted { $0.tag < $1.tag }
+    var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+    let prime: UInt64 = 0x0000_0100_0000_01B3
+    for item in sorted {
+      let normalized = item.value.isFinite ? (item.value == 0.0 ? 0.0 : item.value) : 0.0
+      let bits = normalized.bitPattern
+      for shift in stride(from: 24, through: 0, by: -8) {
+        hash = (hash ^ UInt64((item.tag >> shift) & 0xFF)) &* prime
+      }
+      for shift in stride(from: 24, through: 0, by: -8) {
+        hash = (hash ^ UInt64((bits >> shift) & 0xFF)) &* prime
+      }
+    }
+    return hash == 0 ? 1 : hash
+  }
+
   internal static func makeCacheKey(
     fontSpan: Span<UInt8>,
     faceIndex: UInt32,
     cacheKey: UInt64?,
     variations: [(tag: UInt32, value: Float)]
-  ) -> FontCacheKey {
+  ) -> HarfBuzzFontCacheKey {
     let varHash = variationHash(variations)
     if let cacheKey {
       return .explicit(
@@ -20,61 +92,43 @@ extension HarfBuzzDynamicLoader {
     return fingerprint(fontSpan, faceIndex: faceIndex, variationsHash: varHash)
   }
 
-  internal func resolveCachedFont(
-    fontSpan: Span<UInt8>,
+  private static func fingerprint(
+    _ bytes: Span<UInt8>,
     faceIndex: UInt32,
-    cacheKey: UInt64?,
-    variations: [(tag: UInt32, value: Float)],
-    syms: SymbolTable
-  ) -> CachedHarfBuzzFont? {
-    let key = Self.makeCacheKey(
-      fontSpan: fontSpan,
-      faceIndex: faceIndex,
-      cacheKey: cacheKey,
-      variations: variations
-    )
-    if let hit = fontCache.withLock({ state -> CachedHarfBuzzFont? in
-      guard let font = state.entries.get(key) else { return nil }
-      state.hits &+= 1
-      return font
-    }) {
-      return hit
-    }
-
-    guard
-      let created = Self.buildCachedFont(
-        fontSpan: fontSpan,
-        faceIndex: faceIndex,
-        variations: variations,
-        syms: syms
-      )
-    else {
-      return nil
-    }
-
-    var evicted: [CachedHarfBuzzFont] = []
-    let resolved = fontCache.withLock { state -> CachedHarfBuzzFont in
-      if let existing = state.entries.get(key) {
-        state.hits &+= 1
-        evicted.append(created)
-        return existing
+    variationsHash: UInt64
+  ) -> HarfBuzzFontCacheKey {
+    var lo: UInt64 = 0xCBF2_9CE4_8422_2325
+    var hi: UInt64 = 0x9E37_79B9_7F4A_7C15
+    bytes.withUnsafeBytes { raw in
+      let count = raw.count
+      guard let base = raw.baseAddress else { return }
+      var offset = 0
+      while offset + 8 <= count {
+        let word = unsafe base.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+        lo = (lo ^ word) &* 0x0000_0100_0000_01B3
+        hi = (hi ^ (word &+ UInt64(offset))) &* 0xBF58_476D_1CE4_E5B9
+        offset += 8
       }
-      state.misses &+= 1
-      state.entries.insert(
-        created,
-        forKey: key,
-        maxEntries: maxCachedFonts,
-        onEvict: { _, font in
-          evicted.append(font)
-        }
-      )
-      return created
+      while offset < count {
+        let b = UInt64(unsafe base.load(fromByteOffset: offset, as: UInt8.self))
+        lo = (lo ^ b) &* 0x0000_0100_0000_01B3
+        hi = (hi ^ (b << 5)) &* 0xBF58_476D_1CE4_E5B9
+        offset += 1
+      }
     }
-    _ = evicted
-    return resolved
+    return .contentHash(
+      hashLo: lo,
+      hashHi: hi,
+      byteCount: bytes.count,
+      faceIndex: faceIndex,
+      variationsHash: variationsHash
+    )
   }
 
-  private static func buildCachedFont(
+}
+
+extension HarfBuzzDynamicLoader {
+  internal static func buildCachedFont(
     fontSpan: Span<UInt8>,
     faceIndex: UInt32,
     variations: [(tag: UInt32, value: Float)],
@@ -120,39 +174,6 @@ extension HarfBuzzDynamicLoader {
         )
       }
     }
-  }
-
-  private static func fingerprint(
-    _ bytes: Span<UInt8>,
-    faceIndex: UInt32,
-    variationsHash: UInt64
-  ) -> FontCacheKey {
-    var lo: UInt64 = 0xCBF2_9CE4_8422_2325
-    var hi: UInt64 = 0x9E37_79B9_7F4A_7C15
-    bytes.withUnsafeBytes { raw in
-      let count = raw.count
-      guard let base = raw.baseAddress else { return }
-      var offset = 0
-      while offset + 8 <= count {
-        let word = unsafe base.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
-        lo = (lo ^ word) &* 0x0000_0100_0000_01B3
-        hi = (hi ^ (word &+ UInt64(offset))) &* 0xBF58_476D_1CE4_E5B9
-        offset += 8
-      }
-      while offset < count {
-        let b = UInt64(unsafe base.load(fromByteOffset: offset, as: UInt8.self))
-        lo = (lo ^ b) &* 0x0000_0100_0000_01B3
-        hi = (hi ^ (b << 5)) &* 0xBF58_476D_1CE4_E5B9
-        offset += 1
-      }
-    }
-    return .contentHash(
-      hashLo: lo,
-      hashHi: hi,
-      byteCount: bytes.count,
-      faceIndex: faceIndex,
-      variationsHash: variationsHash
-    )
   }
 
   internal static func extractGlyphs(

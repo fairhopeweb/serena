@@ -14,20 +14,35 @@ Render cross-platform OpenType typography, variable font axes, multilingual scri
 
 ## Bidirectional text and complex scripts
 
-Serena detects a paragraph's base direction and reorders directional runs on each line.
-It doesn't implement the full Unicode Bidirectional Algorithm (BiDi, UAX #9). Check the
-order of numbers and punctuation in mixed left-to-right and right-to-left text, especially
-across line breaks.
+Serena uses Unicode 17.0 data and the Unicode Bidirectional Algorithm (BiDi, UAX #9 revision 51)
+to resolve paragraph direction, including isolates, numbers, and paired brackets. It wraps
+text in logical order, then reorders each line for display. At a direction change or a soft
+line break, one UTF-8 offset can have two visual caret positions. Selections and copied text
+stay in logical order.
 
-Font fallback can supply missing glyphs, but the Swift shaper supports only part of the
-OpenType behavior that complex scripts need. Check joining, substitutions, and mark placement
-with representative text and the fonts available on each target system.
+The resolver passes the Unicode 17.0 `BidiTest` and `BidiCharacterTest` cases for embedding
+levels and visual order through rule L2. Those tests don't establish glyph coverage, mark
+placement, or native input method behavior. Test wrapping, joining, and editing with your
+app's fonts and input methods on each target platform.
 
-On macOS and Linux, install the HarfBuzz shared library and set `SERENA_SHAPER=harfbuzz`
-before launch to request HarfBuzz for individual runs. Serena falls back to Swift if the
-library, font data, or required variation support is unavailable. On Windows, Serena has no
-default HarfBuzz search paths and uses Swift. HarfBuzz doesn't change Serena's paragraph
-direction or BiDi handling.
+### Choose a shaper
+
+Swift is the default shaper on every platform. To request HarfBuzz for individual text runs,
+set `SERENA_SHAPER=harfbuzz` when launching the app. Both shapers use Serena's paragraph
+resolution and line ordering.
+
+- **Default build:** On macOS and Linux, Serena looks for a HarfBuzz shared library. Windows
+  has no default search paths. If the library is unavailable, Serena uses Swift.
+- **Local static build:** Stage the pinned HarfBuzz 15.2.0 artifact at
+  `.serena-native/CHarfBuzzBin.artifactbundle` in the Serena checkout and build with
+  `SERENA_BUNDLED_HARFBUZZ=1`. This build setting is independent of SwiftPM traits. It
+  requires a matching artifact variant and doesn't change the runtime default. With
+  `SERENA_SHAPER=harfbuzz`, the app uses the linked library without probing the host.
+  The linked adapter tests cover Apple silicon macOS, including Arabic, Hebrew, and
+  Devanagari samples with specific Noto fonts.
+
+If HarfBuzz can't shape a run, Serena falls back to Swift for that run. Neither shaper can
+supply a glyph missing from all available fonts.
 
 ## Lazy system font discovery and FontResolutionPolicy
 

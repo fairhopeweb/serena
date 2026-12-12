@@ -28,7 +28,6 @@ package enum OpenTypeShaper {
         baseClusterOffset: request.baseClusterOffset,
         direction: request.direction,
         fontSize: request.fontSize,
-        letterSpacing: request.letterSpacing,
         spanIndex: request.spanIndex,
         face: face,
         tables: tables
@@ -48,7 +47,6 @@ package enum OpenTypeShaper {
         baseClusterOffset: request.baseClusterOffset + run.byteRange.lowerBound,
         direction: request.direction,
         fontSize: request.fontSize,
-        letterSpacing: request.letterSpacing,
         spanIndex: request.spanIndex,
         face: face,
         tables: tables
@@ -64,7 +62,6 @@ package enum OpenTypeShaper {
     baseClusterOffset: Int,
     direction: TextDirection,
     fontSize: Float,
-    letterSpacing: Float,
     spanIndex: Int,
     face: SFNTFontFace,
     tables: OpenTypeLayoutTables
@@ -115,7 +112,6 @@ package enum OpenTypeShaper {
       buffer,
       baseClusterOffset: baseClusterOffset,
       fontSize: fontSize,
-      letterSpacing: letterSpacing,
       spanIndex: spanIndex,
       face: face
     )
@@ -155,18 +151,15 @@ package enum OpenTypeShaper {
     _ buffer: [BufferGlyph],
     baseClusterOffset: Int,
     fontSize: Float,
-    letterSpacing: Float,
     spanIndex: Int,
     face: SFNTFontFace
   ) -> [ShapedGlyph] {
     let scale = face.metrics.scale(forFontSize: fontSize)
-    let safeLS = letterSpacing.isFinite ? letterSpacing : 0.0
     var out: [ShapedGlyph] = []
     out.reserveCapacity(buffer.count)
     for g in buffer {
-      let byteLen = UInt8(min(max(g.byteLength, 0), 255))
-      let spacing: Float = (g.xAdvance > 0 && byteLen > 0) ? safeLS : 0.0
-      let rawXAdv = g.xAdvance * scale + spacing
+      let byteLen = max(g.byteLength, 0)
+      let rawXAdv = g.xAdvance * scale
       let rawYAdv = g.yAdvance * scale
       let rawXOff = g.xOffset * scale
       let rawYOff = g.yOffset * scale

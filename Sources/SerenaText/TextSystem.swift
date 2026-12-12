@@ -6,7 +6,17 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
   package var faceID: UInt64
   package var registryGeneration: UInt64
   package var shaperBackendName: String
-  package var text: String
+  // Swift String equality is canonically equivalent; cached cluster offsets require exact bytes.
+  private struct Source: Sendable, Hashable {
+    let text: String
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.text.utf8.elementsEqual(rhs.text.utf8)
+    }
+
+    func hash(into hasher: inout Hasher) { hasher.combine(text) }
+  }
+  private var source: Source
   package var spans: [TextSpan]
   package var fontFamily: String
   package var fontSizeBits: UInt32
@@ -31,7 +41,7 @@ package struct ShapeCacheKey: Sendable, Equatable, Hashable {
     self.faceID = faceID
     self.registryGeneration = registryGeneration
     self.shaperBackendName = shaperBackendName
-    self.text = text
+    self.source = Source(text: text)
     self.spans = spans
     self.fontFamily = style.fontFamily
     self.fontSizeBits = style.fontSize.bitPattern
@@ -221,7 +231,11 @@ package struct TextSystem: ~Copyable, Sendable {
       let trimmed =
         raw.drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace).reversed()
       if String(trimmed).lowercased() == "harfbuzz" {
-        return HarfBuzzShaperBackend()
+        #if BundledHarfBuzz
+          return HarfBuzzShaperBackend(loader: HarfBuzzStaticLoader.shared)
+        #else
+          return HarfBuzzShaperBackend()
+        #endif
       }
     }
     return PureSwiftShaperBackend()

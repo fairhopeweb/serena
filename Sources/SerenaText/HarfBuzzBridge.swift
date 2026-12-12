@@ -1,7 +1,24 @@
 internal import SerenaCore
 import Synchronization
 
-/// Single glyph positioned by dynamically loaded HarfBuzz (`hb_shape`).
+/// A run-level bridge. No font handles, buffers, or borrowed glyph arrays escape into layout.
+package protocol HarfBuzzLoader: Sendable {
+  var isAvailable: Bool { get }
+  var supportsVariations: Bool { get }
+
+  func shape(
+    text: String,
+    fontSpan: Span<UInt8>,
+    faceIndex: UInt32,
+    direction: TextDirection,
+    cacheKey: UInt64?,
+    variations: [(tag: UInt32, value: Float)]
+  ) -> [HarfBuzzShapedGlyph]?
+}
+
+extension HarfBuzzDynamicLoader: HarfBuzzLoader {}
+
+/// Single glyph positioned by HarfBuzz (`hb_shape`).
 @frozen
 package struct HarfBuzzShapedGlyph: BitwiseCopyable, Sendable, Equatable {
   package var glyphID: UInt32
@@ -160,23 +177,9 @@ package final class HarfBuzzDynamicLoader: Sendable {
     }
   }
 
-  internal enum FontCacheKey: Hashable, Sendable {
-    case explicit(id: UInt64, byteCount: Int, faceIndex: UInt32, variationsHash: UInt64)
-    case contentHash(
-      hashLo: UInt64, hashHi: UInt64, byteCount: Int, faceIndex: UInt32, variationsHash: UInt64
-    )
-  }
-
-  internal struct FontCacheState: Sendable {
-    var entries = LRUCache<FontCacheKey, CachedHarfBuzzFont>()
-    var hits: UInt64 = 0
-    var misses: UInt64 = 0
-  }
-
   package let probeResult: HarfBuzzProbeResult
   internal let symbols: SymbolTable?
-  internal let maxCachedFonts: Int
-  internal let fontCache: Mutex<FontCacheState>
+  private let fontCache: HarfBuzzFontCache<CachedHarfBuzzFont>
 
   /// Process-wide lazily probed shared loader avoiding repeated library probes.
   package static var shared: HarfBuzzDynamicLoader { sharedHarfBuzzLoader }
@@ -187,11 +190,11 @@ package final class HarfBuzzDynamicLoader: Sendable {
   package var supportsVariations: Bool { symbols?.hasVariationsSymbol ?? false }
 
   internal var cachedFontCount: Int {
-    fontCache.withLock { $0.entries.count }
+    fontCache.count
   }
 
   internal var cacheStats: (hits: UInt64, misses: UInt64) {
-    fontCache.withLock { ($0.hits, $0.misses) }
+    fontCache.stats
   }
 
   package static var defaultCandidatePaths: [String] {
@@ -209,32 +212,11 @@ package final class HarfBuzzDynamicLoader: Sendable {
     #endif
   }
 
-  /// Deterministic 64-bit FNV-1a hash of variable-font `(tag, value)` pairs used in font cache
-  /// keys so distinct weights and optical sizes always resolve distinct `hb_font_t` handles.
-  package static func variationHash(_ variations: [(tag: UInt32, value: Float)]) -> UInt64 {
-    guard !variations.isEmpty else { return 0 }
-    let sorted = variations.sorted { $0.tag < $1.tag }
-    var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-    let prime: UInt64 = 0x0000_0100_0000_01B3
-    for item in sorted {
-      let normalized = item.value.isFinite ? (item.value == 0.0 ? 0.0 : item.value) : 0.0
-      let bits = normalized.bitPattern
-      for shift in stride(from: 24, through: 0, by: -8) {
-        hash = (hash ^ UInt64((item.tag >> shift) & 0xFF)) &* prime
-      }
-      for shift in stride(from: 24, through: 0, by: -8) {
-        hash = (hash ^ UInt64((bits >> shift) & 0xFF)) &* prime
-      }
-    }
-    return hash == 0 ? 1 : hash
-  }
-
   package init(
     candidatePaths: [String]? = nil,
     maxCachedFonts: Int = HarfBuzzDynamicLoader.defaultMaxCachedFonts
   ) {
-    self.maxCachedFonts = max(maxCachedFonts, 1)
-    self.fontCache = Mutex(FontCacheState())
+    self.fontCache = HarfBuzzFontCache(maxCachedFonts: maxCachedFonts)
     for path in candidatePaths ?? Self.defaultCandidatePaths {
       guard let library = DynamicLibrary(path: path), let symbols = Self.loadSymbols(from: library)
       else { continue }
@@ -290,17 +272,15 @@ package final class HarfBuzzDynamicLoader: Sendable {
     else {
       return nil
     }
-    guard
-      let cached = resolveCachedFont(
-        fontSpan: fontSpan,
-        faceIndex: faceIndex,
-        cacheKey: cacheKey,
-        variations: variations,
-        syms: syms
+    let key = Self.makeCacheKey(
+      fontSpan: fontSpan, faceIndex: faceIndex, cacheKey: cacheKey, variations: variations
+    )
+    let cached = fontCache.resolve(key) {
+      Self.buildCachedFont(
+        fontSpan: fontSpan, faceIndex: faceIndex, variations: variations, syms: syms
       )
-    else {
-      return nil
     }
+    guard let cached else { return nil }
 
     // HB_DIRECTION_LTR = 4, HB_DIRECTION_RTL = 5.
     let hbDir: UInt32 = direction == .rtl ? 5 : 4

@@ -1,0 +1,87 @@
+name: Static shaping proof
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Fetch and verify pinned sources and fonts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/harfbuzz/stage.sh --fetch-only hb-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: harfbuzz-inputs
+          path: hb-cache/
+          if-no-files-found: error
+          retention-days: 1
+
+  native:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [xcode-27, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: harfbuzz-inputs
+          path: hb-cache
+      - name: Select Xcode 27
+        if: runner.os == 'macOS'
+        run: |
+          if [ -d /Applications/Xcode_27.2.app/Contents/Developer ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          fi
+      - name: Prepare Windows developer environment
+        if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-vsdevenv@v7
+      - name: Install Windows Swift toolchain
+        if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Build static library and run C proof on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/harfbuzz/stage.ps1 -Cache hb-cache -Output .serena-native
+      - name: Build static library and run C proof on macOS
+        if: runner.os == 'macOS'
+        run: bash scripts/harfbuzz/stage.sh hb-cache .serena-native
+      - name: Build static library and run C proof on Linux
+        if: runner.os == 'Linux'
+        run: |
+          docker pull swift:6.4
+          bash scripts/harfbuzz/stage.sh --docker hb-cache .serena-native
+      - name: Exercise the linked Swift adapter without other bundled libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(swift test --jobs 3 --disable-default-traits --test-product SerenaTextTests
+                --filter HarfBuzzStatic)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            docker run --rm -v "$PWD:/work" -w /work -e SERENA_BUNDLED_HARFBUZZ=1 \
+              -e SERENA_HARFBUZZ_FONTS=/work/hb-cache swift:6.4 "${args[@]}"
+          else
+            SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$GITHUB_WORKSPACE/hb-cache" "${args[@]}"
+          fi
+      - name: Archive the verified target manifest, checksums, and notices
+        uses: actions/upload-artifact@v4
+        with:
+          name: shaping-proof-${{ matrix.runner }}
+          include-hidden-files: true
+          path: |
+            .serena-native/CHarfBuzzBin.artifactbundle/info.json
+            .serena-native/CHarfBuzzBin.artifactbundle/SHA256SUMS
+            .serena-native/CHarfBuzzBin.artifactbundle/licenses/
+          if-no-files-found: error

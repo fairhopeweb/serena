@@ -150,7 +150,8 @@ extension TextLayoutEngine {
     let color = template?.color ?? style.color
     let weight = template?.weight ?? style.weight
     let fontStyle = template?.fontStyle ?? style.style
-    let dir = template?.direction ?? .ltr
+    let base = template?.glyph.bidi.base ?? (style.direction == .rtl ? 1 : 0)
+    let bidi = BidiUnit(level: base, base: base, original: .on)
     let scale = face.metrics.scale(forFontSize: fontSize)
     let safeLS = style.letterSpacing.isFinite ? style.letterSpacing : 0.0
 
@@ -158,15 +159,16 @@ extension TextLayoutEngine {
     if unicodeEllipsisGID != 0 {
       let rawAdv = face.advanceWidth(for: unicodeEllipsisGID) * scale + safeLS
       let adv = (rawAdv.isFinite && rawAdv >= 0.0) ? rawAdv : 0.0
-      let g = ShapedGlyph(
+      var g = ShapedGlyph(
         glyphID: unicodeEllipsisGID,
         cluster: cluster,
         byteLength: 0,
         xAdvance: adv,
         faceID: face.faceID
       )
+      g.bidi = bidi
       let item = StyledItem(
-        glyph: g, direction: dir, fontSize: fontSize, weight: weight, fontStyle: fontStyle,
+        glyph: g, fontSize: fontSize, weight: weight, fontStyle: fontStyle,
         color: color, underline: false, strikethrough: false, runIndex: -1
       )
       return ([item], adv)
@@ -178,12 +180,13 @@ extension TextLayoutEngine {
     var dots: [StyledItem] = []
     dots.reserveCapacity(3)
     for _ in 0..<3 {
-      let g = ShapedGlyph(
+      var g = ShapedGlyph(
         glyphID: dotGID, cluster: cluster, byteLength: 0, xAdvance: dotAdv, faceID: face.faceID
       )
+      g.bidi = bidi
       dots.append(
         StyledItem(
-          glyph: g, direction: dir, fontSize: fontSize, weight: weight, fontStyle: fontStyle,
+          glyph: g, fontSize: fontSize, weight: weight, fontStyle: fontStyle,
           color: color, underline: false, strikethrough: false, runIndex: -1
         )
       )

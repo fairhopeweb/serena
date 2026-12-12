@@ -25,6 +25,7 @@ func serenaTestTarget(_ name: String, _ dependencies: [Target.Dependency]) -> Ta
   .testTarget(name: name, dependencies: dependencies, swiftSettings: coreSwiftSettings)
 }
 
+let stageHarfBuzz = Context.environment["SERENA_BUNDLED_HARFBUZZ"] == "1"
 let package = Package(
   name: "Serena",
   // Darwin minimum OS floors for Swift 6.4 stdlib Synchronization, Observation (SE-0506), Span,
@@ -204,8 +205,10 @@ let package = Package(
     ),
     .target(
       name: "SerenaText",
-      dependencies: ["CSerenaFonts", "SerenaCore", "SerenaRender"],
-      swiftSettings: coreSwiftSettings
+      dependencies: ["CSerenaFonts", "SerenaCore", "SerenaRender"]
+        + (stageHarfBuzz ? ["CHarfBuzzBin"] : []),
+      swiftSettings: coreSwiftSettings + (stageHarfBuzz ? [.define("BundledHarfBuzz")] : []),
+      linkerSettings: stageHarfBuzz ? [.linkedLibrary("m", .when(platforms: [.linux]))] : []
     ),
     .target(
       name: "SerenaImage",
@@ -785,6 +788,9 @@ let package = Package(
         .target(name: "SerenaMacShell", condition: .when(platforms: [.macOS])),
       ]
     ),
-  ],
+  ]
+    + (stageHarfBuzz
+      ? [.binaryTarget(name: "CHarfBuzzBin", path: ".serena-native/CHarfBuzzBin.artifactbundle")]
+      : []),
   swiftLanguageModes: [.v6]
 )

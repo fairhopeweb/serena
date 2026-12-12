@@ -4,7 +4,6 @@ import SerenaCore
 enum TextLayoutEngine {
   struct StyledItem {
     var glyph: ShapedGlyph
-    var direction: TextDirection
     var fontSize: Float
     var weight: FontWeight
     var fontStyle: FontStyle
@@ -20,11 +19,13 @@ enum TextLayoutEngine {
     var extraWordSpacing: Float
     var wasTruncated: Bool
     var fallbackByteOffset: Int
+    var fallbackDirection: TextDirection?
   }
 
   internal struct HardParagraph {
     var items: [StyledItem]
     var startByteOffset: Int
+    var direction: TextDirection
   }
 
   private struct WordBox {
@@ -54,15 +55,16 @@ enum TextLayoutEngine {
     }
     let constrainedWidth: Float? =
       if let w = maxWidth, w.isFinite { max(w, 0.0) } else { nil }
-    let paragraphs = Self.splitHardParagraphs(flat)
+    let paragraphs = Self.splitHardParagraphs(flat, requested: style.direction)
 
+    let breakOffsets = Set(shaped.breakOpportunities.map(\.byteOffset))
     var rawLines: [RawLine] = []
     for para in paragraphs {
       Self.wrapHardParagraph(
         para,
         maxWidth: constrainedWidth,
         style: style,
-        breaks: shaped.breakOpportunities,
+        breaks: breakOffsets,
         into: &rawLines
       )
     }
@@ -99,7 +101,6 @@ enum TextLayoutEngine {
         items.append(
           StyledItem(
             glyph: g,
-            direction: run.direction,
             fontSize: run.fontSize,
             weight: run.weight,
             fontStyle: run.fontStyle,
@@ -114,21 +115,28 @@ enum TextLayoutEngine {
     return items
   }
 
-  private static func splitHardParagraphs(_ items: [StyledItem]) -> [HardParagraph] {
+  private static func splitHardParagraphs(
+    _ items: [StyledItem], requested: BaseDirection
+  ) -> [HardParagraph] {
     guard !items.isEmpty else { return [] }
     var result: [HardParagraph] = []
     var current: [StyledItem] = []
     var paraStartByte = items[0].glyph.cluster
+    var direction = items[0].glyph.bidi.paragraphDirection
     for item in items {
+      direction = item.glyph.bidi.paragraphDirection
       if item.glyph.isLineBreak {
-        result.append(HardParagraph(items: current, startByteOffset: paraStartByte))
+        result.append(
+          HardParagraph(items: current, startByteOffset: paraStartByte, direction: direction))
+        if item.glyph.bidi.original == .b { direction = requested == .rtl ? .rtl : .ltr }
         current = []
         paraStartByte = item.glyph.cluster + Int(item.glyph.byteLength)
       } else {
         current.append(item)
       }
     }
-    result.append(HardParagraph(items: current, startByteOffset: paraStartByte))
+    result.append(
+      HardParagraph(items: current, startByteOffset: paraStartByte, direction: direction))
     return result
   }
 
@@ -136,7 +144,7 @@ enum TextLayoutEngine {
     _ para: HardParagraph,
     maxWidth: Float?,
     style: TextStyle,
-    breaks: [BreakOpportunity],
+    breaks: Set<Int>,
     into out: inout [RawLine]
   ) {
     let items = para.items
@@ -147,7 +155,8 @@ enum TextLayoutEngine {
           items: [],
           extraWordSpacing: 0,
           wasTruncated: false,
-          fallbackByteOffset: fallbackOffset
+          fallbackByteOffset: fallbackOffset,
+          fallbackDirection: para.direction
         )
       )
       return
@@ -164,7 +173,8 @@ enum TextLayoutEngine {
           items: [],
           extraWordSpacing: 0,
           wasTruncated: false,
-          fallbackByteOffset: fallbackOffset
+          fallbackByteOffset: fallbackOffset,
+          fallbackDirection: para.direction
         )
       )
       return
@@ -193,9 +203,8 @@ enum TextLayoutEngine {
 
   private static func buildWordBoxes(
     _ items: [StyledItem],
-    breaks: [BreakOpportunity]
+    breaks: Set<Int>
   ) -> [WordBox] {
-    let breakOffsets = Set(breaks.map(\.byteOffset))
     var words: [WordBox] = []
     var idx = 0
 
@@ -205,7 +214,8 @@ enum TextLayoutEngine {
       while idx < items.count && !items[idx].glyph.isWhitespace {
         wordWidth += items[idx].glyph.xAdvance
         idx += 1
-        if idx < items.count && breakOffsets.contains(items[idx].glyph.cluster)
+        if idx < items.count && items[idx - 1].glyph.cluster != items[idx].glyph.cluster
+          && breaks.contains(items[idx].glyph.cluster)
           && !items[idx].glyph.isWhitespace
         {
           break
@@ -414,10 +424,10 @@ extension TextLayoutEngine {
           into: &out
         )
       } else {
-        for space in pendingSpaces {
-          guard width + space.glyph.xAdvance <= maxWidth + 1e-4 else { break }
-          lineItems.append(space)
-          width += space.glyph.xAdvance
+        for space in groupClusters(pendingSpaces) {
+          guard width + space.width <= maxWidth + 1e-4 else { break }
+          lineItems.append(contentsOf: space.items)
+          width += space.width
         }
       }
     }
@@ -434,14 +444,14 @@ extension TextLayoutEngine {
   ) {
     var chunk: [StyledItem] = []
     var width: Float = 0.0
-    for item in items {
-      if !chunk.isEmpty && width + item.glyph.xAdvance > maxWidth + 1e-4 {
+    for cluster in groupClusters(items) {
+      if width > 0 && cluster.width > 0 && width + cluster.width > maxWidth + 1e-4 {
         out.append(Self.makeRawLine(items: chunk, fallbackByteOffset: fallbackByteOffset))
         chunk = []
         width = 0.0
       }
-      chunk.append(item)
-      width += item.glyph.xAdvance
+      chunk.append(contentsOf: cluster.items)
+      width += cluster.width
     }
     if !chunk.isEmpty {
       out.append(Self.makeRawLine(items: chunk, fallbackByteOffset: fallbackByteOffset))

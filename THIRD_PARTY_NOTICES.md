@@ -31,6 +31,17 @@ If you redistribute headers, retain their notices:
 These are the top-level native library notices. Check the dependencies compiled into each
 platform archive, including Rust crates, before redistributing it.
 
+## Unicode and text shaping
+
+SerenaText includes generated bidirectional data and test vectors from Unicode 17.0.0.
+Retain the [Unicode License v3](docs/licenses/UNICODE-LICENSE.txt) with these data files.
+See the [generation record](research/22-bidi.md) for the inputs and checksums.
+
+The opt-in [static shaping checks](research/22-harfbuzz.md) stage HarfBuzz 15.2.0 and Noto
+font fixtures locally. The staged bundle includes `licenses/HarfBuzz.txt` and
+`licenses/Microsoft-USE.txt`. Keep those notices with any distribution that links this build.
+The Noto fixtures are test inputs, not app resources. Their license is in the input cache.
+
 ## Embedded fonts and icons
 
 `CSerenaFonts` embeds the regular and bold faces of both families. Each license includes

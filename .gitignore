@@ -1,6 +1,7 @@
 .build/
 .swiftpm/
 .serena-deps/
+.serena-native/
 .serena-docs-site/
 .vercel/
 .DS_Store

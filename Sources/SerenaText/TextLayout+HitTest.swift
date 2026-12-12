@@ -26,18 +26,21 @@ package struct TextRect: BitwiseCopyable, Sendable, Equatable, Hashable {
 extension TextLayout {
   private static let emptyLineSelectionWidth: Float = 4.0
 
-  private struct ClusterCell {
+  struct ClusterCell {
     var byteStart: Int
     var byteEnd: Int
     var minX: Float
     var maxX: Float
     var direction: TextDirection
+    var glyphs: Range<Int>
 
     var midX: Float { minX + (maxX - minX) * 0.5 }
     var leadingEdgeX: Float { direction == .rtl ? maxX : minX }
     var trailingEdgeX: Float { direction == .rtl ? minX : maxX }
-    var leftEdgeByteOffset: Int { direction == .rtl ? byteEnd : byteStart }
-    var rightEdgeByteOffset: Int { direction == .rtl ? byteStart : byteEnd }
+    var leadingCaret: TextCaret { TextCaret(byteOffset: byteStart) }
+    var trailingCaret: TextCaret { TextCaret(byteOffset: byteEnd, affinity: .upstream) }
+    var leftCaret: TextCaret { direction == .rtl ? trailingCaret : leadingCaret }
+    var rightCaret: TextCaret { direction == .rtl ? leadingCaret : trailingCaret }
   }
 
   private enum WordClass: Equatable {
@@ -58,21 +61,13 @@ extension TextLayout {
     }
     let safeDefaultH =
       (defaultLineHeight.isFinite && defaultLineHeight > 0.0) ? defaultLineHeight : 16.0
-    var topY: Float = 0.0
-    var matchedLine: TextLine?
-    for line in lines {
-      let lineH = Self.sanitizedLineHeight(line.lineHeight, fallback: safeDefaultH)
-      if point.y >= topY && point.y < topY + lineH {
-        matchedLine = line
-        break
-      }
-      topY += lineH
-    }
-    guard let line = matchedLine else {
-      return nil
-    }
-    let cells = Self.buildClusterCells(for: line)
-    for cell in cells {
+    let index = lineIndex(forY: point.y, defaultLineHeight: safeDefaultH)
+    let line = lines[index]
+    let top = lineTopY(at: index, defaultLineHeight: safeDefaultH)
+    guard point.y >= top,
+      point.y < top + Self.sanitizedLineHeight(line.lineHeight, fallback: safeDefaultH)
+    else { return nil }
+    for cell in ClusterCursor(line) {
       guard cell.maxX > cell.minX else { continue }
       if point.x >= cell.minX && point.x < cell.maxX {
         return clampByteOffset(cell.byteStart)
@@ -84,47 +79,30 @@ extension TextLayout {
   /// Maps local `(x, y)` in text-layout coordinates to the closest valid UTF-8 cluster byte offset
   /// in `0...utf8ByteCount`.
   package func hitTest(point: SIMD2<Float>, defaultLineHeight: Float = 16.0) -> Int {
+    hitTestCaret(point: point, defaultLineHeight: defaultLineHeight).byteOffset
+  }
+
+  package func hitTestCaret(point: SIMD2<Float>, defaultLineHeight: Float = 16) -> TextCaret {
     guard point.x.isFinite && point.y.isFinite, !lines.isEmpty else {
-      return 0
+      return TextCaret(byteOffset: 0)
     }
     let safeDefaultH =
       (defaultLineHeight.isFinite && defaultLineHeight > 0.0) ? defaultLineHeight : 16.0
     let line = lines[lineIndex(forY: point.y, defaultLineHeight: safeDefaultH)]
-    let allCells = Self.buildClusterCells(for: line)
-    guard !allCells.isEmpty else {
-      return clampByteOffset(line.byteRange.lowerBound)
-    }
-    let positiveCells = allCells.filter { $0.maxX > $0.minX }
-    let cells = positiveCells.isEmpty ? allCells : positiveCells
-    var lineMinX = cells[0].minX
-    var lineMaxX = cells[0].maxX
-    for cell in cells.dropFirst() {
-      lineMinX = min(lineMinX, cell.minX)
-      lineMaxX = max(lineMaxX, cell.maxX)
-    }
-    if point.x < lineMinX {
-      let edge = baseDirection == .rtl ? line.byteRange.upperBound : line.byteRange.lowerBound
-      return clampByteOffset(edge)
-    }
-    if point.x >= lineMaxX {
-      let edge = baseDirection == .rtl ? line.byteRange.lowerBound : line.byteRange.upperBound
-      return clampByteOffset(edge)
-    }
-    for idx in 0..<cells.count {
-      let cell = cells[idx]
-      guard point.x < cell.maxX else { continue }
-      if idx > 0 && point.x < cell.minX {
-        let prev = cells[idx - 1]
-        let distPrev = point.x - prev.maxX
-        let distCell = cell.minX - point.x
-        let chosen = distPrev <= distCell ? prev.rightEdgeByteOffset : cell.leftEdgeByteOffset
-        return clampByteOffset(chosen)
+    return hitTestCaret(x: point.x, in: line)
+  }
+
+  func hitTestCaret(x: Float, in line: TextLine) -> TextCaret {
+    var previous: ClusterCell?
+    for cell in ClusterCursor(line) where cell.maxX > cell.minX {
+      if x < cell.minX {
+        if let previous, x - previous.maxX <= cell.minX - x { return previous.rightCaret }
+        return cell.leftCaret
       }
-      let offset = point.x < cell.midX ? cell.leftEdgeByteOffset : cell.rightEdgeByteOffset
-      return clampByteOffset(offset)
+      if x < cell.maxX { return x < cell.midX ? cell.leftCaret : cell.rightCaret }
+      previous = cell
     }
-    let fallback = baseDirection == .rtl ? line.byteRange.lowerBound : line.byteRange.upperBound
-    return clampByteOffset(fallback)
+    return previous?.rightCaret ?? TextCaret(byteOffset: line.byteRange.lowerBound)
   }
 
   /// Returns the visual caret rectangle `(x, y, caretWidth, lineHeight)` for any UTF-8 byte offset
@@ -134,18 +112,26 @@ extension TextLayout {
     caretWidth: Float = 1.5,
     defaultLineHeight: Float = 16.0
   ) -> TextRect {
+    caretRect(
+      for: TextCaret(byteOffset: offset), caretWidth: caretWidth,
+      defaultLineHeight: defaultLineHeight)
+  }
+
+  package func caretRect(
+    for caret: TextCaret, caretWidth: Float = 1.5, defaultLineHeight: Float = 16
+  ) -> TextRect {
     let safeCaretWidth = (caretWidth.isFinite && caretWidth >= 0.0) ? caretWidth : 1.5
     let safeDefaultH =
       (defaultLineHeight.isFinite && defaultLineHeight > 0.0) ? defaultLineHeight : 16.0
     guard !lines.isEmpty else {
       return TextRect(x: 0.0, y: 0.0, width: safeCaretWidth, height: safeDefaultH)
     }
-    let clamped = clampByteOffset(offset)
-    let idx = lineIndex(forByteOffset: clamped)
+    let clamped = clampByteOffset(caret.byteOffset)
+    let idx = lineIndex(forByteOffset: clamped, affinity: caret.affinity)
     let line = lines[idx]
     let topY = lineTopY(at: idx, defaultLineHeight: safeDefaultH)
     let lineH = Self.sanitizedLineHeight(line.lineHeight, fallback: safeDefaultH)
-    let xPos = Self.caretX(forByteOffset: clamped, in: line)
+    let xPos = Self.anchor(for: caret, in: line).x
     return TextRect(x: xPos, y: topY, width: safeCaretWidth, height: lineH)
   }
 
@@ -165,8 +151,8 @@ extension TextLayout {
     var topY: Float = 0.0
     for line in lines {
       let lineH = Self.sanitizedLineHeight(line.lineHeight, fallback: safeDefaultH)
-      let cells = Self.buildClusterCells(for: line)
-      if cells.isEmpty {
+      var cursor = ClusterCursor(line)
+      if cursor.next() == nil {
         let pos = line.byteRange.lowerBound
         if start <= pos && pos < end {
           let xPos = line.originX.isFinite ? line.originX : 0.0
@@ -181,7 +167,7 @@ extension TextLayout {
         }
       } else {
         Self.appendLineSelectionRects(
-          cells: cells,
+          cells: ClusterCursor(line),
           selectionStart: start,
           selectionEnd: end,
           topY: topY,
@@ -197,8 +183,13 @@ extension TextLayout {
   /// Returns the UTF-8 byte range of the laid-out line containing `offset` (for triple-click).
   package func lineRange(atByteOffset offset: Int) -> Range<Int> {
     guard !lines.isEmpty else { return 0..<0 }
-    let clamped = clampByteOffset(offset)
-    return lines[lineIndex(forByteOffset: clamped)].byteRange
+    return lineRange(for: TextCaret(byteOffset: offset))
+  }
+
+  package func lineRange(for caret: TextCaret) -> Range<Int> {
+    guard !lines.isEmpty else { return 0..<0 }
+    let clamped = clampByteOffset(caret.byteOffset)
+    return lines[lineIndex(forByteOffset: clamped, affinity: caret.affinity)].byteRange
   }
 
   /// Returns the UTF-8 word byte range at `offset` in `text` (for double-click word selection).
@@ -240,13 +231,13 @@ extension TextLayout {
 }
 
 extension TextLayout {
-  private func clampByteOffset(_ offset: Int) -> Int {
-    let upper = max(utf8ByteCount, lines.map(\.byteRange.upperBound).max() ?? 0)
-    return min(max(offset, 0), max(upper, 0))
+  func clampByteOffset(_ offset: Int) -> Int {
+    min(max(offset, 0), utf8ByteCount)
   }
 
   private func lineIndex(forY y: Float, defaultLineHeight: Float) -> Int {
     if y < 0.0 { return 0 }
+    if indexedHeights { return precedingLine { $0.topY <= y } }
     var topY: Float = 0.0
     for idx in 0..<lines.count {
       let lineH = Self.sanitizedLineHeight(lines[idx].lineHeight, fallback: defaultLineHeight)
@@ -259,23 +250,26 @@ extension TextLayout {
     return lines.count - 1
   }
 
-  private func lineIndex(forByteOffset offset: Int) -> Int {
-    for idx in 0..<lines.count {
-      let range = lines[idx].byteRange
-      if range.isEmpty {
-        if offset == range.lowerBound { return idx }
-      } else if range.contains(offset) {
-        return idx
-      }
+  func lineIndex(forByteOffset offset: Int, affinity: TextCaretAffinity = .downstream) -> Int {
+    let index = precedingLine { $0.byteRange.lowerBound <= offset }
+    if affinity == .upstream && index > 0 && lines[index - 1].byteRange.upperBound == offset {
+      return index - 1
     }
-    for idx in stride(from: lines.count - 1, through: 0, by: -1)
-    where offset >= lines[idx].byteRange.lowerBound {
-      return idx
-    }
-    return 0
+    return index
   }
 
-  private func lineTopY(at index: Int, defaultLineHeight: Float) -> Float {
+  private func precedingLine(_ predicate: (TextLine) -> Bool) -> Int {
+    var low = 0
+    var high = lines.count
+    while low < high {
+      let mid = (low + high) / 2
+      if predicate(lines[mid]) { low = mid + 1 } else { high = mid }
+    }
+    return max(low - 1, 0)
+  }
+
+  func lineTopY(at index: Int, defaultLineHeight: Float) -> Float {
+    if indexedHeights { return lines[index].topY }
     var topY: Float = 0.0
     for idx in 0..<index {
       topY += Self.sanitizedLineHeight(lines[idx].lineHeight, fallback: defaultLineHeight)
@@ -283,93 +277,12 @@ extension TextLayout {
     return topY
   }
 
-  private static func sanitizedLineHeight(_ value: Float, fallback: Float) -> Float {
+  static func sanitizedLineHeight(_ value: Float, fallback: Float) -> Float {
     (value.isFinite && value > 0.0) ? value : fallback
   }
 
-  private static func buildClusterCells(for line: TextLine) -> [ClusterCell] {
-    guard !line.glyphs.isEmpty else { return [] }
-    var cells: [ClusterCell] = []
-    cells.reserveCapacity(line.glyphs.count)
-
-    var idx = 0
-    while idx < line.glyphs.count {
-      let first = line.glyphs[idx]
-      let cluster = first.cluster
-      let dir = first.direction
-      var totalBytes = Int(first.byteLength)
-      var minX = Float.greatestFiniteMagnitude
-      var maxX = -Float.greatestFiniteMagnitude
-      var hasAdvance = false
-      let fallbackX = first.x.isFinite ? first.x : 0.0
-
-      var endIdx = idx
-      while endIdx < line.glyphs.count
-        && line.glyphs[endIdx].cluster == cluster
-        && line.glyphs[endIdx].direction == dir
-      {
-        let g = line.glyphs[endIdx]
-        if endIdx > idx {
-          totalBytes += Int(g.byteLength)
-        }
-        let gx = g.x.isFinite ? g.x : fallbackX
-        let adv = (g.advance.isFinite && g.advance >= 0.0) ? g.advance : 0.0
-        if adv > 0.0 {
-          minX = min(minX, gx)
-          maxX = max(maxX, gx + adv)
-          hasAdvance = true
-        }
-        endIdx += 1
-      }
-
-      if totalBytes > 0 {
-        let cellMinX = hasAdvance ? minX : fallbackX
-        let cellMaxX = hasAdvance ? maxX : fallbackX
-        cells.append(
-          ClusterCell(
-            byteStart: cluster,
-            byteEnd: cluster + totalBytes,
-            minX: cellMinX,
-            maxX: cellMaxX,
-            direction: dir
-          )
-        )
-      }
-      idx = endIdx
-    }
-    return cells
-  }
-
-  private static func caretX(forByteOffset offset: Int, in line: TextLine) -> Float {
-    let cells = Self.buildClusterCells(for: line)
-    guard !cells.isEmpty else {
-      return line.originX.isFinite ? line.originX : 0.0
-    }
-    if let match = cells.first(where: { offset >= $0.byteStart && offset < $0.byteEnd }) {
-      return match.leadingEdgeX
-    }
-    var bestTrailing: ClusterCell?
-    for cell in cells where cell.byteEnd <= offset {
-      if let current = bestTrailing {
-        if cell.byteEnd >= current.byteEnd {
-          bestTrailing = cell
-        }
-      } else {
-        bestTrailing = cell
-      }
-    }
-    if let trailing = bestTrailing {
-      return trailing.trailingEdgeX
-    }
-    var earliest = cells[0]
-    for cell in cells.dropFirst() where cell.byteStart < earliest.byteStart {
-      earliest = cell
-    }
-    return earliest.leadingEdgeX
-  }
-
   private static func appendLineSelectionRects(
-    cells: [ClusterCell],
+    cells: ClusterCursor,
     selectionStart: Int,
     selectionEnd: Int,
     topY: Float,

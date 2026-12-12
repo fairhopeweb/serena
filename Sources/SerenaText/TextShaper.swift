@@ -3,23 +3,24 @@ package import SerenaCore
 /// Single shaped glyph with source cluster byte offset and scaled positioning metrics.
 @frozen
 package struct ShapedGlyph: BitwiseCopyable, Sendable, Equatable, Hashable {
-  package var glyphID: UInt32
   package var faceID: UInt64
   package var cluster: Int
-  package var byteLength: UInt8
+  package var byteLength: Int
+  package var glyphID: UInt32
   package var xAdvance: Float
   package var yAdvance: Float
   package var xOffset: Float
   package var yOffset: Float
   package var isWhitespace: Bool
   package var isLineBreak: Bool
+  @usableFromInline var bidi = BidiUnit.plain
   package var spanIndex: Int
 
   @inlinable
   package init(
     glyphID: UInt32,
     cluster: Int,
-    byteLength: UInt8 = 1,
+    byteLength: Int = 1,
     xAdvance: Float,
     yAdvance: Float = 0,
     xOffset: Float = 0,
@@ -153,23 +154,7 @@ package enum TextShaper {
 
   /// Finds the first strong LTR or RTL character outside UAX #9 directional isolates.
   package static func firstStrongDirection(in text: String) -> TextDirection? {
-    var isolateDepth = 0
-    for scalar in text.unicodeScalars {
-      switch scalar.value {
-      case 0x2066, 0x2067, 0x2068:  // LRI, RLI, FSI
-        isolateDepth += 1
-      case 0x2069:  // PDI
-        isolateDepth = max(isolateDepth - 1, 0)
-      case 0x000A, 0x000D, 0x2029:
-        if isolateDepth == 0 { return nil }
-      default:
-        guard isolateDepth == 0 else { continue }
-        if let dir = strongDirection(of: scalar) {
-          return dir
-        }
-      }
-    }
-    return nil
+    BidiParagraph.firstStrong(text.unicodeScalars.lazy.map(BidiClass.init))
   }
 
   /// Shapes `text` with optional rich inline `spans` against `face` in logical order.
@@ -189,21 +174,16 @@ package enum TextShaper {
     onMissingScalar: ((Unicode.Scalar, FontWeight) -> SFNTFontFace?)? = nil,
     backend: any TextShaperBackend = PureSwiftShaperBackend()
   ) -> ShapedParagraph {
-    let baseDir = detectBaseDirection(text, requested: style.direction)
-    let breaks = findBreakOpportunities(in: text)
-    guard !text.isEmpty else {
-      return ShapedParagraph(
-        text: text, baseDirection: baseDir, runs: [], breakOpportunities: breaks)
-    }
-
     let scalarEntries = collectScalars(in: text)
-    let directions = resolveScalarDirections(scalarEntries, baseDirection: baseDir)
+    let breaks = findBreakOpportunities(scalarEntries)
+    let units = resolveBidi(scalarEntries, requested: style.direction)
+    let baseDir = units.first?.paragraphDirection ?? (style.direction == .rtl ? .rtl : .ltr)
     let resolvedStyles = resolveScalarStyles(scalarEntries, spans: spans, baseStyle: style)
 
     var runs: [ShapedRun] = []
     var runStart = 0
     while runStart < scalarEntries.count {
-      let dir = directions[runStart]
+      let unit = units[runStart]
       let runStyle = resolvedStyles[runStart]
       let runEnd: Int
       if isLineBreakScalar(scalarEntries[runStart].scalar) {
@@ -216,8 +196,10 @@ package enum TextShaper {
         var cursor = runStart + 1
         while cursor < scalarEntries.count
           && !isLineBreakScalar(scalarEntries[cursor].scalar)
-          && directions[cursor] == dir
-          && resolvedStyles[cursor] == runStyle
+          && units[cursor].level == unit.level
+          && units[cursor].hidden == unit.hidden
+          && (scalarEntries[cursor].graphemeStart != scalarEntries[cursor].byteStart
+            || resolvedStyles[cursor] == runStyle)
         {
           cursor += 1
         }
@@ -226,15 +208,16 @@ package enum TextShaper {
       let runFace = faceResolver?(runStyle.weight, runStyle.fontStyle) ?? face
       let runFallbacks =
         fallbackResolver?(runStyle.weight, runStyle.fontStyle, runFace) ?? fallbackFaces
-      let run = shapeSingleRun(
+      var run = shapeSingleRun(
         scalars: scalarEntries[runStart..<runEnd],
-        direction: dir,
+        direction: unit.direction,
         runStyle: runStyle,
         face: runFace,
         fallbackFaces: runFallbacks,
         onMissingScalar: onMissingScalar,
         backend: backend
       )
+      attachClusters(to: &run, entries: scalarEntries, units: units, start: runStart)
       runs.append(run)
       runStart = runEnd
     }
@@ -249,7 +232,10 @@ package enum TextShaper {
 
   /// UAX #14-style line-break scanner returning UTF-8 byte offsets after breakable points.
   package static func findBreakOpportunities(in text: String) -> [BreakOpportunity] {
-    let scalars = collectScalars(in: text)
+    findBreakOpportunities(collectScalars(in: text))
+  }
+
+  private static func findBreakOpportunities(_ scalars: [ScalarEntry]) -> [BreakOpportunity] {
     guard !scalars.isEmpty else { return [] }
     var out: [BreakOpportunity] = []
     var idx = 0
@@ -312,39 +298,23 @@ extension TextShaper {
     let scalar: Unicode.Scalar
     let byteStart: Int
     let byteEnd: Int
+    let graphemeStart: Int
   }
 
   private static func collectScalars(in text: String) -> [ScalarEntry] {
     var result: [ScalarEntry] = []
     result.reserveCapacity(text.unicodeScalars.count)
     var byteOffset = 0
-    for scalar in text.unicodeScalars {
-      let len = UTF8.width(scalar)
-      result.append(ScalarEntry(scalar: scalar, byteStart: byteOffset, byteEnd: byteOffset + len))
-      byteOffset += len
-    }
-    return result
-  }
-
-  private static func resolveScalarDirections(
-    _ scalars: [ScalarEntry],
-    baseDirection: TextDirection
-  ) -> [TextDirection] {
-    var dirs = [TextDirection](repeating: baseDirection, count: scalars.count)
-    var current = baseDirection
-    for idx in 0..<scalars.count {
-      let sc = scalars[idx].scalar
-      if isMandatoryBreak(sc) || sc.value == 0x000D {
-        current = baseDirection
-        dirs[idx] = baseDirection
-      } else if let strong = strongDirection(of: sc) {
-        current = strong
-        dirs[idx] = strong
-      } else {
-        dirs[idx] = current
+    for character in text {
+      let start = byteOffset
+      for scalar in character.unicodeScalars {
+        let end = byteOffset + UTF8.width(scalar)
+        result.append(
+          ScalarEntry(scalar: scalar, byteStart: byteOffset, byteEnd: end, graphemeStart: start))
+        byteOffset = end
       }
     }
-    return dirs
+    return result
   }
 
   private static func resolveScalarStyles(
@@ -392,25 +362,9 @@ extension TextShaper {
     sc.value == 0x000D || isMandatoryBreak(sc)
   }
 
-  private static func strongDirection(of scalar: Unicode.Scalar) -> TextDirection? {
-    let v = scalar.value
-    // Strong RTL: Hebrew, Arabic, Syriac, Thaana, NKo, presentation forms, RLM, ALM, Adlam.
-    switch v {
-    case 0x0590...0x05FF, 0x0600...0x06FF, 0x0700...0x074F, 0x0750...0x07BF,
-      0x07C0...0x07FF, 0x08A0...0x08FF, 0x200F, 0xFB1D...0xFDFF, 0xFE70...0xFEFF,
-      0x1E900...0x1E95F:
-      return .rtl
-    case 0x0041...0x005A, 0x0061...0x007A, 0x00C0...0x02AF, 0x0370...0x052F,
-      0x0900...0x1FFF, 0x200E, 0x3040...0xA4CF, 0xAC00...0xD7AF:
-      return .ltr
-    default:
-      return nil
-    }
-  }
-
   private static func isMandatoryBreak(_ sc: Unicode.Scalar) -> Bool {
     switch sc.value {
-    case 0x000A, 0x000B, 0x000C, 0x0085, 0x2028, 0x2029: return true
+    case 0x000A, 0x000B, 0x000C, 0x001C...0x001E, 0x0085, 0x2028, 0x2029: return true
     default: return false
     }
   }

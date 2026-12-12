@@ -1,0 +1,79 @@
+# Phase 55: Static shaping in SerenaText
+
+**The private build selects a pinned HarfBuzz 15.2.0 only on request.** A staged artifact alone
+never changes the default shaper. Test the linked Swift adapter separately from the
+[standalone artifact proof](22-harfbuzz.md), which records build inputs, licenses, supported
+triples, and checksums. Neither a successful C probe nor a host installation verifies the adapter.
+
+## Run the adapter tests
+
+From the repository root, [stage the local artifact](22-harfbuzz.md#reproduce-the-proof) using
+the verified input cache. Keep the cache directory in `cache` for the Noto test faces. Run:
+
+```bash
+SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$cache" \
+  swift test --disable-default-traits --test-product SerenaTextTests --filter HarfBuzzStatic
+```
+
+`SERENA_BUNDLED_HARFBUZZ=1` adds the local SwiftPM binary target independently of the default
+traits. A missing target variant or inaccessible `CHarfBuzzBin` module fails the build. The tests
+require the pinned version and fonts. See the [input hashes](../scripts/harfbuzz/inputs.sha256)
+for the exact Inter and Noto files. No system font lookup participates in these fixtures.
+
+At runtime, [TextSystem](../Sources/SerenaText/TextSystem.swift) selects the Swift backend unless
+`SERENA_SHAPER=harfbuzz`. With the build switch enabled, that request selects the static driver.
+If shaping fails, the Swift backend handles the run without probing the host. Without the build
+switch, the same explicit request can use a dynamically loaded library and falls back to Swift if
+none is available. The tests inject the runtime setting into the production selection function.
+
+## Linked results
+
+On `arm64-apple-macosx` with Swift 6.4.3 and default traits disabled, all seven static adapter
+tests passed. `nm` showed local definitions of `_hb_shape_full` and `_hb_version_string` in the
+`SerenaTextTests` executable. `otool -L` listed no shared HarfBuzz dependency. This result is for
+the [Apple silicon archive](22-harfbuzz.md#measurements), not the other desktop targets. With
+`SERENA_BUNDLED_HARFBUZZ` unset and default traits disabled, the selection, fallback, and
+dynamic loader tests also passed.
+
+The synthetic variable face has a `wght` axis and a glyph with a 50-unit phantom point shift.
+The same glyph advanced 600 units at weight 400, 550 at 900, and 600 on a second request for
+400. The driver cached two fonts and reused the first one. HarfBuzz validates the complete
+32-byte `maxp` version 1.0 table, including its 13 fields after the glyph count.
+
+## What crosses the C boundary
+
+[HarfBuzzStaticLoader](../Sources/SerenaText/HarfBuzzBridge+Static.swift) accepts a borrowed
+font span and copies its bytes into an owned HarfBuzz blob. The font retains its face, which
+retains the blob. The cache keys the immutable font by identity or content, byte count, face
+index, and variation coordinates. Each call retains its font through the shape operation, even
+if a concurrent insert evicts it. Each buffer belongs to one call.
+
+The driver sets an explicit UTF-8 length, direction, and language `und`, then asks HarfBuzz to
+infer the script. The C module supplies `hb_variation_t`, `hb_glyph_info_t`, and
+`hb_glyph_position_t`. The adapter checks the record counts and copies glyph and position fields
+into Swift values before destroying the buffer. The
+[FFI spike](../Tests/SerenaTextTests/HarfBuzzStaticFFISpikeTests.swift)
+checks embedded NULs, signed offsets, lifetime across eviction, invalid faces, and concurrency.
+
+## Glyph fixtures
+
+The table uses `ID:UTF8Offset+advance` in HarfBuzz output order. Advances are font units. Inter
+uses 2,048 units per em and the Noto faces use 1,000. The
+[adapter tests](../Tests/SerenaTextTests/HarfBuzzStaticTests.swift)
+also check the backend's logical cluster order and UTF-8 lengths at size 20.
+
+| Text | Face | Glyphs |
+|---|---|---|
+| `a` + U+0301 | Inter Regular | `508:0+1150` |
+| `q` + U+0301 | Inter Regular | `849:0+1254 1770:0+0` |
+| `سلام` | Noto Sans Arabic | `770:6+484 705:2+599 1083:0+784` |
+| `سَلَام` | Noto Sans Arabic | `770:10+484 292:4+0 705:4+599 292:0+0 1083:0+784` |
+| `אב` | Noto Sans Hebrew | `12:2+572 3:0+632` |
+| `कि` | Noto Sans Devanagari | `607:0+259 25:0+762` |
+| `क्षि` | Noto Sans Devanagari | `610:0+259 179:0+712` |
+
+The two Arabic marks have offsets `(260, 256)` and `(266, -126)` in output order. The acute
+on `q` has offset `(-878, 0)`. Both Devanagari syllables start with the pre-base vowel sign in
+glyph order. `क्षि` maps 12 UTF-8 bytes to one cluster and advances 971 units, or
+19.42 at size 20. The shaper does not resolve paragraph levels or reorder wrapped lines. See the
+[bidirectional layout work](22-pre-release-engineering-roadmap.md#55-text-shaping-and-input).

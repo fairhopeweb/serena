@@ -98,6 +98,7 @@ struct SFNTTestBuilder {
     var d: [UInt8] = []
     appendUInt32(0x0001_0000, to: &d)
     appendUInt16(numGlyphs, to: &d)
+    d.append(contentsOf: repeatElement(0, count: 26))  // maxp 1.0 requires 13 more UInt16s.
     return d
   }
 

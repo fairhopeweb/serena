@@ -18,7 +18,8 @@ extension TextLayoutEngine {
       let line = Self.buildTextLine(
         raw: raw,
         cursorY: cursorY,
-        baseDirection: baseDirection,
+        baseDirection: raw.items.first?.glyph.bidi.paragraphDirection ?? raw.fallbackDirection
+          ?? baseDirection,
         style: style,
         maxWidth: maxWidth,
         face: face
@@ -46,7 +47,7 @@ extension TextLayoutEngine {
     maxWidth: Float?,
     face: SFNTFontFace
   ) -> TextLine {
-    let orderedItems = Self.reorderLineVisually(raw.items, baseDirection: baseDirection)
+    let (orderedItems, order) = Self.reorderLineVisually(raw.items)
     let maxFontSize = orderedItems.map(\.fontSize).max() ?? style.fontSize
     let ascent = face.metrics.ascent(forFontSize: maxFontSize)
     let descent = face.metrics.descent(forFontSize: maxFontSize)
@@ -65,7 +66,7 @@ extension TextLayoutEngine {
       alignWidth: maxWidth ?? lineWidth
     )
 
-    let (positioned, byteRange) = Self.positionGlyphs(
+    var result = Self.positionGlyphs(
       orderedItems: orderedItems,
       xOffset: xOffset,
       baselineY: baselineY,
@@ -73,16 +74,29 @@ extension TextLayoutEngine {
       fallbackByteOffset: raw.fallbackByteOffset
     )
 
+    // Reuse L2's permutation without retaining an extra navigation array. Formats can be
+    // hidden and truncation inserts synthetic glyphs, so those lines use the cluster cursor.
+    let indexed =
+      !raw.wasTruncated && result.glyphs.count == orderedItems.count
+      && result.glyphs.count < UInt32.max
+    if indexed {
+      for (visual, logical) in order.enumerated() {
+        result.glyphs[logical].visualSlot = UInt32(visual)
+      }
+    }
     return TextLine(
-      glyphs: positioned,
-      byteRange: byteRange,
+      glyphs: result.glyphs,
+      byteRange: result.byteRange,
       width: lineWidth,
       ascent: ascent,
       descent: descent,
       lineHeight: lineHeight,
       baselineY: baselineY,
       wasTruncated: raw.wasTruncated,
-      originX: xOffset
+      originX: xOffset,
+      baseDirection: baseDirection,
+      indexedClusters: indexed,
+      topY: cursorY
     )
   }
 
@@ -107,6 +121,7 @@ extension TextLayoutEngine {
         minByte = min(minByte, item.glyph.cluster)
         maxByte = max(maxByte, item.glyph.cluster + Int(item.glyph.byteLength))
       }
+      if item.glyph.bidi.hidden { continue }
       positioned.append(
         PositionedGlyph(
           glyphID: item.glyph.glyphID,
@@ -119,10 +134,12 @@ extension TextLayoutEngine {
           color: item.color,
           weight: item.weight,
           fontStyle: item.fontStyle,
-          direction: item.direction,
+          direction: item.glyph.bidi.direction,
           underline: item.underline,
           strikethrough: item.strikethrough,
-          faceID: item.glyph.faceID
+          faceID: item.glyph.faceID,
+          isSynthetic: item.runIndex < 0,
+          penX: penX
         )
       )
       penX += adv
@@ -149,35 +166,33 @@ extension TextLayoutEngine {
     return width
   }
 
-  /// UAX #9 L2 visual reordering for a single wrapped line: reverses glyphs inside every RTL run,
-  /// and reverses directional run order when `baseDirection == .rtl`.
-  private static func reorderLineVisually(
-    _ items: [StyledItem],
-    baseDirection: TextDirection
-  ) -> [StyledItem] {
-    guard !items.isEmpty else { return [] }
-    var groups: [(direction: TextDirection, items: [StyledItem])] = []
-    var currentDir = items[0].direction
-    var current: [StyledItem] = [items[0]]
-    for item in items.dropFirst() {
-      if item.direction == currentDir {
-        current.append(item)
-      } else {
-        groups.append((currentDir, currentDir == .rtl ? Array(current.reversed()) : current))
-        currentDir = item.direction
-        current = [item]
+  /// Every member of a cluster has the same level. Pure Swift positions RTL marks for a
+  /// reversed buffer; HarfBuzz already positions each cluster's glyphs in visual order.
+  private static func reorderLineVisually(_ items: [StyledItem]) -> ([StyledItem], [Int]) {
+    guard items.contains(where: { $0.glyph.bidi.level != 0 }) else { return (items, []) }
+    var units = items.map(\.glyph.bidi)
+    BidiUnit.resetLine(&units)
+    var order = BidiUnit.visualOrder(units)
+    var start = 0
+    while start < order.count {
+      let first = items[order[start]].glyph
+      var end = start + 1
+      if first.bidi.visualCluster && units[order[start]].direction == .rtl {
+        while end < order.count && items[order[end]].runIndex == items[order[start]].runIndex
+          && items[order[end]].glyph.cluster == first.cluster
+        {
+          end += 1
+        }
+        order[start..<end].reverse()
       }
+      start = end
     }
-    groups.append((currentDir, currentDir == .rtl ? Array(current.reversed()) : current))
-    if baseDirection == .rtl {
-      groups.reverse()
+    let ordered = order.map { i in
+      var item = items[i]
+      item.glyph.bidi = units[i]
+      return item
     }
-    var out: [StyledItem] = []
-    out.reserveCapacity(items.count)
-    for group in groups {
-      out.append(contentsOf: group.items)
-    }
-    return out
+    return (ordered, order)
   }
 
   private static func computeAlignmentOffset(
