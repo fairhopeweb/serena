@@ -255,8 +255,7 @@ package struct R8GlyphAtlas: ~Copyable, Sendable {
     return entry
   }
 
-  /// Rasterizes a glyph directly from `WindfoilOutlineStore` into the R8 atlas (or returns a
-  /// deduplicated cached entry). CPU boot and GPU Windfoil outlines share identical coverage math.
+  /// Returns a cached mask or rasterizes Windfoil coverage with the key's smoothing settings.
   package mutating func rasterizeAndCache(
     key: GlyphCacheKey,
     outlineStore: WindfoilOutlineStore,
@@ -350,8 +349,8 @@ package struct R8GlyphAtlas: ~Copyable, Sendable {
     return (minPxX, maxPxY, width, height)
   }
 
-  /// Evaluates exact Windfoil coverage for every texel center, producing identical masks to GPU.
-  package static func rasterizeWindfoilMask(
+  /// Samples Windfoil coverage at texel centers and quantizes to R8 before smoothing.
+  private static func rasterizeWindfoilMask(
     outlineStore: WindfoilOutlineStore,
     recordIndex: Int,
     scale: Float,

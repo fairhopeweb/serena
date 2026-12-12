@@ -3,17 +3,22 @@
 Serena targets Swift 6.4+ on macOS, Linux, and Windows. Use structured tasks and actor
 isolation for application logic. Use Dispatch for bounded blocking I/O and the headless
 process entry point. Keep the dedicated render worker: serialization alone does not
-provide stable thread identity. The probes below use the `91ce0bf` audit baseline.
+provide stable thread identity. The startup and toolchain probes below use Swift 6.4.3
+and a clean `git archive 0d295ad`. The linked native library, geometry, and Markdown
+trials report their own `91ce0bf` measurements.
 
 ## Runtime decisions and regression coverage
 
 ### Application startup
 
 The OS main thread owns the native event loop. If it blocks on `MainThreadAwaiter` while
-an app factory awaits `MainActor.run`, neither side can proceed. In an isolated macOS
-probe, a synchronous entry point waiting for an `@AppActor` operation returned `42` in the
-control case. With `await MainActor.run { 42 }`, it entered the factory but didn't return
-before the three-second watchdog fired. Changing the latch primitive cannot break this cycle.
+an app factory awaits `MainActor.run`, neither side can proceed. An isolated macOS probe
+compiled `OSConditionLock`, `MainThreadAwaiter`, and the `AppActor` declaration from the
+archive. With a synchronous `main`, `MainThreadAwaiter.wait` returned `42` from an
+`@AppActor` factory (exit 0). Adding `await MainActor.run { 42 }` logged entry into the
+factory but no result before `alarm(3)` terminated the process with `SIGALRM`. Running
+that same hop in a detached task while `main` called `dispatchMain()` printed `42` and
+exited 0. This checks the wait cycle, not a window or a full `ToolingApp` launch.
 
 - `ToolingApp.makeApp` constructs the app synchronously on `@AppActor`. Only run work
   that needs a live host after mount. Scene resolution, including app metadata, runs once.
@@ -106,54 +111,70 @@ switching, and deterministic capture in the external examples package.
   of independent contour fills and the cost of a richer Markdown document model.
   Neither a winding flag alone nor a parser swap supplies the missing rendering behavior.
 
-## What the toolchains actually do
+## Toolchain results
 
-- **macOS arm64:** `canImport(Dispatch)` is true. The Foundation guard selects `Foundation`.
-  The SDK's `dispatch/queue.h:39–46` explicitly disclaims worker identity. On a single serial
-  queue, 10,000 sequential async submissions used **2 distinct workers** in one run.
-- **Linux arm64, glibc:** the same probe used **6 distinct workers**. Both dynamic and
-  static-stdlib builds ran a `DispatchQueue` → `Mutex` → `DispatchSemaphore` handoff under
-  strict memory safety and warnings-as-errors. The distribution's `libswift_Concurrency.so`
-  has a **direct** `DT_NEEDED` entry for `libdispatch.so`. Even a static-stdlib async binary
-  without `import Dispatch` contained `dispatch_async`. Static linking removes a shared-library
-  requirement; it does not remove the implementation. The installed Swift 6.4.0 static Linux
-  SDK also contains the Dispatch module and `libdispatch.a` for arm64 and x86-64 musl;
-  presence on disk isn't an execution test.
-- **Windows:** the [Swift 6.4.3 overlay][overlay] and [concurrency runtime][concurrency] are
-  accounted for in `Sources/SerenaCLIKit/WindowsPackager.swift:154–222`. `swiftDispatch.dll`
-  and `swift_Concurrency.dll` can pull in `dispatch.dll`; direct executable imports of
-  `dispatch.dll` require verified overlay provenance. `WindowsSwiftRuntimeTests` exercises these edges
-  with fixtures. The local probe did not execute Windows binaries.
+Each run submitted 10,000 blocks to one serial queue, awaiting each result before
+submitting the next. Counts are distinct worker IDs **within each process**. They show
+thread changes, not concurrent execution of the blocks or a fixed pool size. The macOS
+SDK's `dispatch/queue.h:39–42` guarantees serialization but not worker identity.
+
+| Swift 6.4.3 target | First 3 runs | Repeat 3 runs | Foundation guard selected |
+|---|---|---|---|
+| macOS 27.2.1 arm64 | 3, 3, 3 | 3, 3, 3 | `Foundation` fallback |
+| Linux arm64, glibc 2.43 | 8, 16, 7 | 10, 8, 7 | `FoundationEssentials` |
+
+- **Dispatch availability:** A separate strict Swift 6 handoff probe compiled under
+  `#if canImport(Dispatch)` with warnings as errors. A serial queue wrote `42` under a
+  `Mutex` and signaled a `DispatchSemaphore`. The reader printed `42` and exited 0 on
+  macOS and in both dynamic and `-static-stdlib` Linux builds. The installed Swift 6.4.0
+  static Linux SDK contains the Dispatch module and `libdispatch.a` for arm64 and x86-64
+  musl. Neither musl target ran.
+- **Windows (source review only):** `WindowsPackager.stageWindowsSwiftRuntime` permits the
+  [Swift 6.4.3 overlay][overlay] and [concurrency runtime][concurrency] to request
+  `dispatch.dll`. For a verified executable importing it directly, `swift_Concurrency.dll`
+  alone doesn't suffice. The executable must also import `swiftDispatch.dll`, that overlay
+  must import `dispatch.dll`, and `StagedRuntime.verify` compares the staged pair with
+  the installed files. `WindowsSwiftRuntimeTests` uses fixtures for these checks. This
+  probe didn't run Windows binaries.
 - **Not universal:** don't infer that every Dispatch source, QoS, run loop, thread ID API or
   executor conformance is equivalent across targets. Do not impose a dependency on WASI,
   embedded, Android or mobile code based on desktop measurements.
 
 ### Controlled size and linkage comparison
 
-Same async `JSONEncoder` program, same compiler, stripped Linux arm64 executables.
-The rightmost column reports the dynamic build's dependency graph, not the static binary.
+All eight stripped Linux arm64 binaries ran and exited 0. Each variant adds one operation
+to the same async `JSONEncoder` program. Deltas compare `-static-stdlib` builds to `BASE`.
+Dynamic sizes exclude shared libraries.
 
-| Variant | `-static-stdlib` bytes | Delta | Dynamic dependencies of interest |
-|---|---:|---:|---|
-| `FoundationEssentials` | 12,767,352 | — | `libswift_Concurrency` → `libdispatch`, BlocksRuntime |
-| Add a Dispatch queue hop | 12,841,080 | +72 KiB | Direct `libdispatch`, `libswiftDispatch`, BlocksRuntime |
-| Add `FoundationInternationalization` currency formatting | 51,642,568 | +37.1 MiB | Internationalization and Foundation ICU |
-| Add `Foundation` and instantiate `NSCondition` | 56,778,520 | +42.0 MiB | Full Foundation, Internationalization, ICU and Dispatch |
+| Variant | Dynamic bytes | `-static-stdlib` bytes | Delta | Dynamic linkage of interest |
+|---|---:|---:|---:|---|
+| `BASE`: FoundationEssentials | 69,704 | 12,767,352 | 0 | Transitive Dispatch and BlocksRuntime |
+| `QUEUE`: queue hop | 69,832 | 12,841,080 | +72 KiB | Direct Dispatch, overlay, BlocksRuntime |
+| `LOCALE`: KWD | 69,736 | 51,642,568 | +37.1 MiB | FoundationInternationalization, ICU |
+| `CONDITION`: `NSCondition` | 69,720 | 56,778,520 | +42.0 MiB | Foundation, ICU, Dispatch |
 
-These are **probe deltas**, not per-API costs, startup/RSS measurements or expected Serena
-binary growth. Linker reachability matters. The static builds emitted GNU linker warnings
-about `mktemp` in the toolchain's `libFoundationEssentials.a`; all eight variants ran.
-Measure a clean slim example and tooling app separately before changing a product.
-`ldd` alone misses statically linked bulk.
+`ldd` found `libdispatch.so` even in `BASE`. `readelf -d` showed why: the executable
+needed `libswift_Concurrency.so`, which directly needed `libdispatch.so`. In `QUEUE`,
+the executable itself needed both `libdispatch.so` and `libswiftDispatch.so`. This is
+why `LinuxPackager.stageSwiftRuntime` inspects each requesting image instead of relying
+on a flat list of resolved libraries.
+
+None of the four `-static-stdlib` builds needed shared Dispatch, but `nm` found a local
+`dispatch_async` symbol in all four before stripping, including `BASE`. They still loaded
+system libraries such as `libc.so.6`. The linker warned about `mktemp` in the toolchain's
+`libFoundationEssentials.a` during each static build. These probe deltas don't measure
+per-API costs, startup time, memory use, or Serena package growth. Measure a clean slim
+example and tooling app separately before changing a product.
 
 ## Reproduction and limits
 
-Swift 6.4.3, arm64 macOS 27.2 and local Docker `swift:6.4` arm64 image `10df901a5bd3`.
-The following are standalone probes, not additions to portable app code.
+Both `swiftc --version` checks reported `swift-6.4.3-RELEASE`. The macOS target was
+`arm64-apple-macosx27.2.0`; local Docker `swift:6.4` image `10df901a5bd3` targeted
+`aarch64-unknown-linux-gnu`. These standalone probes didn't build a Serena package,
+run its regression suites, or verify installed application bundles.
 
-**Serial queue.** Save as `Affinity.swift`. Run on each host with
-`swiftc -swift-version 6 -strict-memory-safety -warnings-as-errors -parse-as-library -O Affinity.swift -o probe && ./probe`.
-Counts vary; a single observed worker would not prove a guarantee.
+**Serial queue.** Save as `Affinity.swift` in an empty directory. Counts vary. A single
+observed worker would not prove a guarantee.
 
 ```swift
 import Dispatch
@@ -177,6 +198,18 @@ func id() -> UInt64 { var tid: UInt64 = 0; unsafe pthread_threadid_np(nil, &tid)
     print("serial async worker IDs:", ids.count)
   }
 }
+```
+
+Run the same command on macOS and in the locally cached Linux container:
+
+```sh
+run='swiftc -j2 -swift-version 6 -strict-memory-safety -warnings-as-errors \
+  -parse-as-library -O Affinity.swift -o probe
+for i in 1 2 3; do ./probe; done'
+sh -ec "$run"
+docker run --rm --network none --pull never --workdir /tmp \
+  --mount "type=bind,src=$PWD/Affinity.swift,dst=/tmp/Affinity.swift,readonly" \
+  swift:6.4 sh -ec "$run"
 ```
 
 **Linux size and linkage.** Save as `probe.swift` in an empty temporary directory.
@@ -216,7 +249,7 @@ cd /tmp
 for name in BASE QUEUE CONDITION LOCALE; do
   for mode in dynamic static; do
     flags=(); if [[ $mode = static ]]; then flags=(-static-stdlib); fi
-    swiftc -swift-version 6 -strict-memory-safety -warnings-as-errors -parse-as-library \
+    swiftc -j2 -swift-version 6 -strict-memory-safety -warnings-as-errors -parse-as-library \
       -O "${flags[@]}" -D "$name" probe.swift -o probe
     strip -o "$name-$mode" probe
     stat --format='%n %s' "$name-$mode"

@@ -66,7 +66,9 @@ Use `MemoryLayout` checks to compare `GPUInstance` and `GlobalsUniform` size, st
 
 - **Bundled and system fonts**: `BundledFonts` embeds SIL OFL `Inter` v4.1 and `JetBrains Mono` v2.304 (Regular and Bold) into `CSerenaFonts` via C23 `#embed`, parsed once by the pure-Swift `SFNTParser` and process-cached behind `Synchronization.Mutex`. `SystemFontCatalog` discovers installed OS fonts according to the font resolution policy. The default Swift shaper handles ligatures, kerning, mark positioning, and Arabic joining. See <doc:TypographyAndSymbols> for direction handling and the optional HarfBuzz backend.
 - **Windfoil outline compilation**: `OutlineCompiler` splits quadratic Bezier glyph contours at horizontal and vertical extrema into xy-monotone segments and packs horizontal bands (up to `maxBands = 64`, `targetPiecesPerBand = 10`, sorted by descending `maxX`) into packed outline storage.
-- **GPU evaluation**: Shaders sample packed `RGBA32Uint` outline bands directly per pixel for crisp outlines at any scale or zoom level, alongside `R8GlyphAtlas` bitmap caching and optional dual-source LCD subpixel blending.
+- **GPU evaluation**: The outline path samples packed `RGBA32Uint` bands per pixel. The default
+  `R8GlyphAtlas` caches grayscale coverage with light stem darkening on macOS and no darkening
+  on Linux or Windows. The cache key includes the smoothing mode.
 
 ## Allocation and state management
 

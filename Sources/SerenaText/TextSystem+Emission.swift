@@ -424,13 +424,12 @@ extension TextSystem {
         let fill = glyph.color.simd
         let luminance = 0.2126 * fill.x + 0.7152 * fill.y + 0.0722 * fill.z
         let isLightOnDark = luminance > 0.5
-        let atlasKey = GlyphCacheKey(
+        let atlasKey = atlas.makeCacheKey(
           faceID: face.faceID,
           glyphID: glyph.glyphID,
           fontSize: fontSizePx,
           subpixelX: subpx,
           skew: skewDeg,
-          smoothingMode: fontSmoothingMode,
           isLightOnDark: isLightOnDark
         )
         let entry = atlas.rasterizeAndCache(
