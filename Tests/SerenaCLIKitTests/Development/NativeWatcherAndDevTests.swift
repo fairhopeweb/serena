@@ -30,15 +30,16 @@ enum Phase45WatcherFS {
     try? PackageFileSystem.removeItemIfExists(at: path)
   }
 
-  static func openFileDescriptorCount() -> Int? {
-    #if canImport(Darwin)
-      return (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd"))?.count
-    #elseif os(Linux)
-      return (try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd"))?.count
-    #else
-      return nil
-    #endif
-  }
+  #if canImport(Darwin) || os(Linux)
+    static func openFileDescriptorCount() throws -> Int {
+      #if canImport(Darwin)
+        let path = "/dev/fd"
+      #else
+        let path = "/proc/self/fd"
+      #endif
+      return try FileManager.default.contentsOfDirectory(atPath: path).count
+    }
+  #endif
 
   @safe
   static func appendInPlace(_ text: String, to path: String) -> Bool {
@@ -230,14 +231,43 @@ struct NativeWatcherAndDevTests {
     fileWatcher.stop()
     #expect(fileWatcher.openOSDescriptorCount == 0)
 
-    let stressBefore = Phase45WatcherFS.openFileDescriptorCount()
-    for _ in 0..<20 {
-      let burst = NativeFileWatcher(roots: [root], debounceMs: 10)
-      burst.stop()
-      #expect(burst.openOSDescriptorCount == 0)
+    #if canImport(Darwin) || os(Linux)
+      // Suite serialization does not isolate the process FD table from other suites.
+      await #expect(processExitsWith: .success) { [root = root as String] in
+        _ = alarm(20)
+        try NativeWatcherAndDevTests.checkStopBursts(root: root)
+      }
+    #else
+      try Self.checkStopBursts(root: root)
+    #endif
+  }
+
+  private static func checkStopBursts(root: String) throws {
+    enum Failure: Error {
+      case notArmed(iteration: Int)
+      case stillTracked(iteration: Int, count: Int)
+      case descriptorMismatch(iteration: Int, before: Int, after: Int)
     }
-    if let before = stressBefore, let after = Phase45WatcherFS.openFileDescriptorCount() {
-      #expect(after <= before + 8)
+    #if canImport(Darwin) || os(Linux)
+      let before = try Phase45WatcherFS.openFileDescriptorCount()
+    #endif
+    for iteration in 1...20 {
+      let burst = NativeFileWatcher(roots: [root], debounceMs: 10)
+      #if canImport(Darwin) || os(Linux)
+        guard !burst.isPollingFallbackActive, burst.watchedDescriptorCount > 0,
+          try Phase45WatcherFS.openFileDescriptorCount() > before
+        else { throw Failure.notArmed(iteration: iteration) }
+      #endif
+      burst.stop()
+      #if canImport(Darwin) || os(Linux)
+        let after = try Phase45WatcherFS.openFileDescriptorCount()
+        guard after == before else {
+          throw Failure.descriptorMismatch(iteration: iteration, before: before, after: after)
+        }
+      #endif
+      guard burst.openOSDescriptorCount == 0 else {
+        throw Failure.stillTracked(iteration: iteration, count: burst.openOSDescriptorCount)
+      }
     }
   }
 
