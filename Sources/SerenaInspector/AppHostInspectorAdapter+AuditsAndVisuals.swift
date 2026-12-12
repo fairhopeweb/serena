@@ -1,7 +1,7 @@
 private import SerenaA11y
 private import SerenaCore
 private import SerenaLayout
-private import SerenaRender
+internal import SerenaRender
 private import SerenaRuntime
 private import SerenaUI
 
@@ -21,8 +21,7 @@ extension AppHostInspectorAdapter {
     let params = try InspectorRequestPayloads.decode(
       InspectorRequestPayloads.Flush.self, from: args
     )
-    try await ensureRenderedFrameIfNeeded(flush: params.flush ?? true)
-    var fb = await host.pipeline.framebuffer()
+    var fb = try await captureFramebuffer(flush: params.flush ?? true, overlay: true)
     guard fb.width > 0 && fb.height > 0 else {
       throw JSONRPCError.makeInternalError("Live framebuffer has zero dimensions")
     }
@@ -101,8 +100,7 @@ extension AppHostInspectorAdapter {
       throw JSONRPCError.makeInvalidParams("Failed to decode baseline PNG: \(error)")
     }
 
-    try await ensureRenderedFrameIfNeeded(flush: flush)
-    let current = await host.pipeline.framebuffer()
+    let current = try await captureFramebuffer(flush: flush)
     guard current.width == baseline.width && current.height == baseline.height else {
       throw JSONRPCError.makeInvalidParams(
         "Baseline dimensions (\(baseline.width)x\(baseline.height)) do not match live framebuffer "
@@ -140,9 +138,7 @@ extension AppHostInspectorAdapter {
       InspectorRequestPayloads.CaptureStrip.self, from: args
     )
     let (frameCount, stepSeconds) = try params.validated()
-    try await ensureRenderedFrameIfNeeded(flush: true)
-
-    let firstFrame = await host.pipeline.framebuffer()
+    let firstFrame = try await captureFramebuffer(flush: true, forStrip: frameCount > 1)
     _ = try InspectorVisualAuditCodec.validateStripDimensions(
       frameWidth: firstFrame.width,
       frameHeight: firstFrame.height,
@@ -166,7 +162,11 @@ extension AppHostInspectorAdapter {
           stats = try await host.renderFrame(at: now, recordTrace: false)
         }
         recordFrameStats(stats)
-        frames.append(await host.pipeline.framebuffer())
+        let frame = try await host.pipeline.captureFramebuffer()
+        guard frame.width == firstFrame.width, frame.height == firstFrame.height else {
+          throw JSONRPCError.makeInternalError("Window resized during capture; retry capture.strip")
+        }
+        frames.append(frame)
       }
     }
 
@@ -181,11 +181,22 @@ extension AppHostInspectorAdapter {
     ])
   }
 
-  private func ensureRenderedFrameIfNeeded(flush: Bool) async throws {
+  internal func captureFramebuffer(
+    flush: Bool, overlay: Bool = false, forStrip: Bool = false
+  ) async throws -> RGBA8Framebuffer {
     let renderedFrames = await host.pipeline.renderedFrameCount
     if flush && (host.needsCommit || renderedFrames == 0) {
       let stats = try await host.commitAndRender(recordTrace: false)
       recordFrameStats(stats)
     }
+    let commit = host.session.commitCount
+    let scale = host.scale
+    let frame = try await host.pipeline.captureFramebuffer(
+      matchingCommit: overlay ? commit : nil, matchingScale: overlay ? scale : nil,
+      forStrip: forStrip)
+    if overlay && (commit != host.session.commitCount || scale != host.scale) {
+      throw JSONRPCError.makeInternalError("Layout changed during capture; retry layout.overlay")
+    }
+    return frame
   }
 }

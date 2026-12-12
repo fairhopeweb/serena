@@ -14,6 +14,7 @@ package protocol RenderPipelineBackend: AnyObject {
   var lastFramePlan: GPUFramePlan { get }
   var lastSubmitTimings: GPUSubmitTimings { get }
   var framebuffer: RGBA8Framebuffer { get }
+  func captureFramebuffer() throws(SerenaGPUError) -> RGBA8Framebuffer
 
   var clearColor: SIMD4<Float> { get set }
   var outlineStore: WindfoilOutlineStore? { get set }
@@ -62,6 +63,13 @@ package protocol RenderPipelineBackend: AnyObject {
     effectPayloads: [GPUEffectPayload]
   ) throws(SerenaGPUError)
 
+  /// Materializes an encoded surface frame in `framebuffer` without another presentation.
+  func readbackSurfaceFrame(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError)
+
   func present(
     to surface: borrowing GPUSurfaceTarget,
     globals: GlobalsUniform,
@@ -74,6 +82,15 @@ extension RenderPipelineBackend {
   package var gpuResourceOwnerID: UInt64? { nil }
   package func trimGPUResources(hidden: Bool) {}
   package func closeGPUResources() {}
+  package func captureFramebuffer() throws(SerenaGPUError) -> RGBA8Framebuffer { framebuffer }
+
+  package func readbackSurfaceFrame(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError) {
+    try submit(globals: globals, instances: instances, effectPayloads: effectPayloads)
+  }
 
   package func submit(
     globals: GlobalsUniform,

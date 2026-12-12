@@ -26,6 +26,10 @@ package final class RenderPipeline {
   internal let encoder = SceneEncoder()
   internal let backend: any RenderPipelineBackend
   internal var surfaceTarget: GPUSurfaceTarget?
+  internal var readbackSource: FrameReadback = .offscreen
+  internal var surfaceResourcesHidden = false
+  internal var renderedCommitID: UInt64 = 0
+  internal var renderedScale: Float = 1
   internal var motionTrace: MotionTrace
   internal var profilerRing = FrameProfilerRing(capacity: 120)
   internal var pendingLowerMs = 0.0
@@ -92,7 +96,10 @@ package final class RenderPipeline {
 
   package var effectRegistry: EffectRegistry? {
     get { backend.effectRegistry }
-    set { backend.effectRegistry = newValue }
+    set {
+      readbackSource.invalidateSurface()
+      backend.effectRegistry = newValue
+    }
   }
 
   package func presentedNode(for nodeID: NodeID) -> PresentedNode? {
@@ -204,11 +211,15 @@ package final class RenderPipeline {
     let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
     let hadSurface = surfaceTarget != nil
     if hadSurface { backend.invalidateDamage() }
-    defer { if hadSurface { backend.invalidateDamage() } }
+    defer {
+      if hadSurface { backend.invalidateDamage() }
+      if surfaceResourcesHidden { backend.trimGPUResources(hidden: true) }
+    }
     try Self.submitInstances(
       backend: backend, globals: prepared.globals, instances: encoder.instanceBuffer,
       effectPayloads: encoder.effectPayloads, readback: readback
     )
+    readbackSource = .offscreen
     return finishRenderFrame(prepared, recordTrace: recordTrace)
   }
 
@@ -225,20 +236,6 @@ package final class RenderPipeline {
     setPointerPosition(lastPosition)
     let result = pick(at: point)
     return (result, includePresentation ? hitEntries : [])
-  }
-
-  /// Encodes the current rendered framebuffer into a valid RGBA8 PNG byte stream.
-  package func capturePNG(
-    compression: PNGCodec.Compression = .fixedHuffman
-  ) throws(PNGError) -> [UInt8] {
-    let fb = backend.framebuffer
-    guard fb.width > 0 && fb.height > 0 else { throw .invalidIHDR }
-    return PNGCodec.encode(fb, compression: compression)
-  }
-
-  /// Returns a snapshot of the current rendered `RGBA8Framebuffer`.
-  package func framebuffer() -> RGBA8Framebuffer {
-    backend.framebuffer
   }
 
   /// Exports recorded `MotionTrace` frames as motion-lint JSONL.
@@ -360,6 +357,7 @@ extension RenderPipeline {
     at timestamp: Double,
     recordTrace: Bool
   ) -> PreparedRenderFrame {
+    readbackSource = .unavailable
     let frameStart = FrameProfilerClock.now()
     let (safeTimestamp, dt) = advanceTimestamp(to: timestamp)
     _ = motionScene.tick(at: safeTimestamp)
@@ -377,16 +375,7 @@ extension RenderPipeline {
     swap(&sceneTree.latestHitEntries, &sceneTree.nextHitsScratch)
     sceneTree.hitEntriesNeedRebuild = false
 
-    let maxDim = backend.adapterInfo.maxTextureDimension2D
-    let pixelW = SceneCommit.clampedPixelDimension(
-      Float(min(Double(viewport.x) * Double(scale), Double(maxDim))), maxDimension: maxDim
-    )
-    let pixelH = SceneCommit.clampedPixelDimension(
-      Float(min(Double(viewport.y) * Double(scale), Double(maxDim))), maxDimension: maxDim
-    )
-    let globals = GlobalsUniform(
-      viewport: SIMD2<Float>(Float(pixelW), Float(pixelH)), splitTime: .zero
-    )
+    let globals = GlobalsUniform(viewport: offscreenPixelSize, splitTime: .zero)
     return PreparedRenderFrame(
       frameStart: frameStart,
       sceneEncodeMs: FrameProfilerClock.elapsedMs(since: frameStart),
@@ -402,6 +391,8 @@ extension RenderPipeline {
     _ prepared: PreparedRenderFrame,
     recordTrace: Bool
   ) -> FrameStats {
+    renderedCommitID = latestCommitID
+    renderedScale = scale
     frameCounter &+= 1
     if recordTrace {
       motionTrace.recordFrame(
@@ -482,6 +473,7 @@ extension RenderPipeline {
       sceneTree.exitingNodeIDs.isEmpty
       && (backend.outlineStore?.records.count ?? 0) > installedOutlineCount
     if generationChanged || nextOutlineCount != installedOutlineCount || releaseExitRecords {
+      readbackSource.invalidateSurface()
       backend.outlineStore = sceneTree.preservingExitOutlines(
         outlineStore, from: backend.outlineStore,
         stablePrefixCount: generationChanged ? 0 : min(installedOutlineCount, nextOutlineCount)
@@ -491,6 +483,7 @@ extension RenderPipeline {
       installedOutlineGeneration = outlineStoreGeneration
       backend.invalidateDamage()
     } else if outlineStore != nil && backend.outlineStore == nil {
+      readbackSource.invalidateSurface()
       backend.outlineStore = outlineStore
     }
   }
@@ -508,6 +501,7 @@ extension RenderPipeline {
     if atlasRevision != 0 && atlasRevision == installedAtlasRevision { return }
     if atlasRevision != 0 && glyphPages.isEmpty { return }
     if atlasRevision == 0 && glyphPages == installedGlyphPages { return }
+    readbackSource.invalidateSurface()
     if glyphPages.count < installedGlyphPages.count {
       installedGlyphPages.removeLast(installedGlyphPages.count - glyphPages.count)
       backend.truncateGlyphPages(to: glyphPages.count)
@@ -529,6 +523,7 @@ extension RenderPipeline {
 
   private func syncImagePages(_ imagePages: [RGBA8Framebuffer]?) {
     guard let imagePages else { return }
+    if backend.imageCount > 0 { readbackSource.invalidateSurface() }
     if imagePages.count < backend.imageCount {
       backend.truncateImages(to: imagePages.count)
     }

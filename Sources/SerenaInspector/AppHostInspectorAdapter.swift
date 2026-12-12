@@ -304,14 +304,9 @@ extension AppHostInspectorAdapter {
     let params = try InspectorRequestPayloads.decode(
       InspectorRequestPayloads.Flush.self, from: args
     )
-    let flush = params.flush ?? true
-    let renderedFrames = await host.pipeline.renderedFrameCount
-    if flush && (host.needsCommit || renderedFrames == 0) {
-      let stats = try await host.commitAndRender(recordTrace: false)
-      recordFrameStats(stats)
-    }
-    let pngBytes = try await host.capturePNG()
-    let framebuffer = await host.pipeline.framebuffer()
+    let framebuffer = try await captureFramebuffer(flush: params.flush ?? true)
+    guard framebuffer.width > 0 && framebuffer.height > 0 else { throw PNGError.invalidIHDR }
+    let pngBytes = PNGCodec.encode(framebuffer)
     let encoded = Base64Codec.encode(pngBytes)
     return .object([
       "format": .string("png"),

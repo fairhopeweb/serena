@@ -3,6 +3,8 @@
 package protocol GPUSurfaceHandle: AnyObject {
   var width: Int { get }
   var height: Int { get }
+  /// Pixel size used for a successful suboptimal presentation, which may differ during resize.
+  var suboptimalPresentedSize: SIMD2<Int> { get }
   var isConfigured: Bool { get }
   var transparent: Bool { get }
   var lifecycle: SurfaceLifecycleMachine.State { get set }
@@ -16,6 +18,8 @@ package protocol GPUSurfaceHandle: AnyObject {
 }
 
 extension GPUSurfaceHandle {
+  package var suboptimalPresentedSize: SIMD2<Int> { SIMD2(width, height) }
+
   /// Direct surface users and the backend share one commit point, including acquisition errors.
   package func withPresentation(
     renderer: some GPUHardwareRenderer,

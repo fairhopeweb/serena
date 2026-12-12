@@ -108,6 +108,16 @@ Omitting `expectedRevision` skips the revision and pending-change checks. A clos
 still rejects semantic actions. `input.dispatch` doesn't check revisions. Use the live tree,
 not the headless `--tree` export.
 
+## Capturing a live window
+
+A directly presented frame need not have a CPU copy. A capture requests the rendered pixels
+on demand; it doesn't advance the animation clock to reconstruct that frame. By default,
+`capture.png` flushes pending app changes first. Pass `flush: false` to inspect the rendered
+frame without committing edits. A resource change, a closed surface, or a resize can make an
+exact capture unavailable. Wait for a complete presentation at the new size before retrying
+rather than treating a failed capture as a transparent image. Keep the window size stable
+throughout a strip capture.
+
 ## Registering scenes and live knobs
 
 Expose named scenes and live-tunable parameters directly to ``/SerenaAppTooling/SerenaAppRunner`` and `SerenaInspector` using plain Swift values and ``SourceProvenance``:

@@ -379,11 +379,13 @@ public final class EffectRegistry: Sendable {
   public static let shared = EffectRegistry()
 
   private struct State: Sendable {
+    var revision: UInt64 = 0
     var nextID: UInt32 = 1
     var shaders: [UInt32: CustomEffectShader] = [:]
   }
 
   private let state = Mutex(State())
+  package var revision: UInt64 { state.withLock { $0.revision } }
 
   package init() {}
 
@@ -399,6 +401,7 @@ public final class EffectRegistry: Sendable {
     state.withLock { current in
       let id = current.nextID
       current.nextID = current.nextID == .max ? 1 : current.nextID &+ 1
+      current.revision &+= 1
       current.shaders[id] = CustomEffectShader(
         id: id,
         name: name,
@@ -415,6 +418,7 @@ public final class EffectRegistry: Sendable {
   package func register(_ shader: CustomEffectShader) {
     guard shader.id != 0 else { return }
     state.withLock { current in
+      current.revision &+= 1
       current.shaders[shader.id] = shader
       if current.nextID <= shader.id {
         current.nextID = shader.id == .max ? 1 : shader.id &+ 1
@@ -430,6 +434,8 @@ public final class EffectRegistry: Sendable {
 
   /// Unregisters the shader for `id`.
   public func unregister(_ id: UInt32) {
-    _ = state.withLock { $0.shaders.removeValue(forKey: id) }
+    state.withLock { current in
+      if current.shaders.removeValue(forKey: id) != nil { current.revision &+= 1 }
+    }
   }
 }

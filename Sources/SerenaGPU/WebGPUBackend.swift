@@ -166,18 +166,20 @@ package final class SerenaGPUBackend: RenderBackend, RenderPipelineBackend {
 
   /// Current rendered RGBA8 framebuffer (populated via GPU readback or `SerenaRef` fallback).
   package var framebuffer: RGBA8Framebuffer {
-    guard isUsingHardwareGPU else {
-      return referenceBackend.framebuffer
-    }
-    if offscreenReadbackPending,
-      let readback = try? hardwareRenderer?.readbackLastOffscreenTarget()
-    {
+    (try? captureFramebuffer())
+      ?? RGBA8Framebuffer(width: lastViewportWidth, height: lastViewportHeight)
+  }
+
+  package func captureFramebuffer() throws(SerenaGPUError) -> RGBA8Framebuffer {
+    guard let hardwareRenderer else { return referenceBackend.framebuffer }
+    if offscreenReadbackPending, let readback = try hardwareRenderer.readbackLastOffscreenTarget() {
       currentFramebuffer = readback
       hasCurrentFramebuffer = true
       offscreenReadbackPending = false
     }
-    if hasCurrentFramebuffer {
-      return currentFramebuffer
+    if hasCurrentFramebuffer { return currentFramebuffer }
+    guard frameCounter == 0 else {
+      throw .surfaceError("Offscreen readback unavailable; retry after the next rendered frame")
     }
     return RGBA8Framebuffer(width: lastViewportWidth, height: lastViewportHeight)
   }
@@ -405,15 +407,9 @@ extension SerenaGPUBackend {
     if let renderer, !needsCPUOracle {
       do {
         if readback {
-          currentFramebuffer = try renderer.renderOffscreen(
-            width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,
-            globals: globals, instances: instances, layerPlan: plan.layerPlan,
-            retainedLayerIDs: layerPlanner.residentIDs, keptDraw: plan.keptDraw,
-            variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
-            effectPayloads: effectPayloads
-          )
-          hasCurrentFramebuffer = true
-          offscreenReadbackPending = false
+          try self.readback(
+            renderer, width: vpWidth, height: vpHeight, globals: globals, instances: instances,
+            effectPayloads: effectPayloads, layerPlan: plan.layerPlan, keptDraw: plan.keptDraw)
         } else {
           try renderer.renderOffscreenGPUOnly(
             width: vpWidth, height: vpHeight, clearColor: referenceBackend.clearColor,

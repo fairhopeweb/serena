@@ -112,6 +112,55 @@ extension SerenaGPUBackend {
     return PixelDiff.compare(framebuffer, reference.framebuffer, channelTolerance: channelTolerance)
   }
 
+  /// A surface capture is not another frame. Replan layers after idle eviction, but do not
+  /// advance the shader machine, frame index or published plan and profiler timings.
+  package func readbackSurfaceFrame(
+    globals: GlobalsUniform,
+    instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError) {
+    guard let width = Int(exactly: globals.viewport.x),
+      let height = Int(exactly: globals.viewport.y),
+      width > 0, height > 0, width <= adapterInfo.maxTextureDimension2D,
+      height <= adapterInfo.maxTextureDimension2D
+    else {
+      throw .invalidViewport(width: globals.viewport.x, height: globals.viewport.y)
+    }
+    // Surface preparation clips isolated layers to the configured viewport even when the
+    // acquired drawable has a different size. Keep that clip when replaying into the drawable size.
+    let viewport = SIMD2(Float(lastViewportWidth), Float(lastViewportHeight))
+    let layers = layerPlanner.plan(instances: instances, viewport: viewport) { _, _ in false }
+    switch hardwareRenderer {
+    case .webGPU(let renderer):
+      try readback(
+        renderer, width: width, height: height, globals: globals, instances: instances,
+        effectPayloads: effectPayloads, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
+    #if SerenaMetal && (os(macOS) || os(iOS)) && canImport(SerenaMetal)
+      case .metal(let renderer):
+        try readback(
+          renderer, width: width, height: height, globals: globals, instances: instances,
+          effectPayloads: effectPayloads, layerPlan: layers, keptDraw: .whole(reason: .invalidated))
+    #endif
+    case nil:
+      throw .hardwareUnavailable("Surface readback requires a live renderer")
+    }
+  }
+
+  internal func readback(
+    _ renderer: some GPUHardwareRenderer,
+    width: Int, height: Int, globals: GlobalsUniform, instances: Span<GPUInstance>,
+    effectPayloads: [GPUEffectPayload], layerPlan: LayerFramePlan, keptDraw: KeptDraw
+  ) throws(SerenaGPUError) {
+    currentFramebuffer = try renderer.renderOffscreen(
+      width: width, height: height, clearColor: referenceBackend.clearColor,
+      globals: globals, instances: instances, layerPlan: layerPlan,
+      retainedLayerIDs: layerPlanner.residentIDs, keptDraw: keptDraw,
+      variant: shaderVariantState.activeVariant, pinnedEnabled: pinnedPipelinesEnabled,
+      effectPayloads: effectPayloads)
+    hasCurrentFramebuffer = true
+    offscreenReadbackPending = false
+  }
+
   /// Renders and presents one frame directly onto `surface` without CPU readback.
   package func present(
     to surface: borrowing GPUSurfaceTarget,

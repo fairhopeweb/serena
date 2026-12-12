@@ -4,12 +4,94 @@ package import SerenaMotion
 package import SerenaRender
 private import SerenaText
 
+/// Only the surface-specific metadata is retained. The encoder owns the sampled frame until
+/// the next render, including animation values, live bindings and effect payloads.
+internal enum FrameReadback {
+  case offscreen
+  case surface(globals: GlobalsUniform, clear: SIMD4<Float>, shaderRevision: SIMD2<UInt64>?)
+  case unavailable
+
+  mutating func invalidateSurface() {
+    if case .surface = self { self = .unavailable }
+  }
+}
+
 extension RenderPipeline {
+  private var shaderRevision: SIMD2<UInt64> {
+    SIMD2(EffectRegistry.shared.revision, backend.effectRegistry?.revision ?? 0)
+  }
+
+  internal var offscreenPixelSize: SIMD2<Float> {
+    let maxDim = backend.adapterInfo.maxTextureDimension2D
+    func pixels(_ points: Float) -> Float {
+      let size = Float(min(Double(points) * Double(scale), Double(maxDim)))
+      return Float(SceneCommit.clampedPixelDimension(size, maxDimension: maxDim))
+    }
+    return SIMD2(pixels(viewport.x), pixels(viewport.y))
+  }
+
+  /// Materialize a directly presented frame once, without ticking, sampling or profiling again.
+  package func captureFramebuffer(
+    matchingCommit: UInt64? = nil, matchingScale: Float? = nil, forStrip: Bool = false
+  ) throws(SerenaGPUError) -> RGBA8Framebuffer {
+    let unavailable = SerenaGPUError.surfaceError(
+      "Frame resources changed; retry capture after the next presentation")
+    if let matchingCommit, matchingCommit != renderedCommitID { throw unavailable }
+    if let matchingScale, matchingScale != renderedScale { throw unavailable }
+    switch readbackSource {
+    case .offscreen: break
+    case .unavailable: throw unavailable
+    case .surface(let globals, let clear, let revision):
+      if let revision, revision != shaderRevision { throw unavailable }
+      let color = backend.clearColor
+      backend.clearColor = clear
+      backend.invalidateDamage()
+      defer {
+        backend.clearColor = color
+        backend.invalidateDamage()
+        backend.trimGPUResources(hidden: surfaceResourcesHidden)
+      }
+      try Self.readbackInstances(
+        backend: backend, globals: globals, instances: encoder.instanceBuffer,
+        effectPayloads: encoder.effectPayloads)
+      if let revision, revision != shaderRevision { throw unavailable }
+      readbackSource = .offscreen
+    }
+    let image = try backend.captureFramebuffer()
+    if forStrip && offscreenPixelSize != SIMD2(Float(image.width), Float(image.height)) {
+      throw .surfaceError("Surface and viewport sizes differ; retry capture after resize settles")
+    }
+    return image
+  }
+
+  private static func readbackInstances(
+    backend: any RenderPipelineBackend, globals: GlobalsUniform,
+    instances: borrowing UniqueArray<GPUInstance>, effectPayloads: [GPUEffectPayload]
+  ) throws(SerenaGPUError) {
+    try backend.readbackSurfaceFrame(
+      globals: globals, instances: instances.span, effectPayloads: effectPayloads)
+  }
+
+  /// Encodes the current rendered framebuffer into a valid RGBA8 PNG byte stream.
+  package func capturePNG(
+    compression: PNGCodec.Compression = .fixedHuffman
+  ) throws -> [UInt8] {
+    let fb = try captureFramebuffer()
+    guard fb.width > 0 && fb.height > 0 else { throw PNGError.invalidIHDR }
+    return PNGCodec.encode(fb, compression: compression)
+  }
+
+  /// Returns a snapshot of the current rendered `RGBA8Framebuffer`.
+  package func framebuffer() -> RGBA8Framebuffer {
+    backend.framebuffer
+  }
+
   /// Joins this window's backend to the logical allocation gauges.
   package var gpuResourceOwnerID: UInt64? { backend.gpuResourceOwnerID }
 
   /// Relinquishes transient layer resources at idle and all window targets when hidden.
   package func trimGPUResources(hidden: Bool) {
+    if hidden && hasAttachedSurface { surfaceResourcesHidden = true }
     backend.trimGPUResources(hidden: hidden)
   }
 
@@ -96,13 +178,16 @@ extension RenderPipeline {
   /// Permanent close also retires the renderer if tooling retains this pipeline after teardown.
   package func closeWindowResources() {
     detachSurface()
+    readbackSource = .unavailable
     backend.closeGPUResources()
   }
 
   /// Detaches and releases the attached `GPUSurfaceTarget` synchronously on `@RenderActor`.
   package func detachSurface() {
     guard surfaceTarget != nil else { return }
-    trimGPUResources(hidden: true)
+    readbackSource.invalidateSurface()
+    backend.trimGPUResources(hidden: true)
+    surfaceResourcesHidden = false
     surfaceTarget = nil
     backend.invalidateDamage()
   }
@@ -120,12 +205,30 @@ extension RenderPipeline {
     }
     let prepared = prepareRenderFrame(at: timestamp, recordTrace: recordTrace)
     do {
+      let revision =
+        encoder.effectPayloads.contains { $0.customShaderID != 0 }
+        ? shaderRevision : nil
       var status = try Self.presentInstances(
         surface: &surface, backend: backend, globals: prepared.globals,
         instances: encoder.instanceBuffer, effectPayloads: encoder.effectPayloads
       )
       if status == .needsReconfigure {
         status = try retryPresentAfterReconfigure(surface: &surface, globals: prepared.globals)
+      }
+      surfaceResourcesHidden = status == .skippedOccluded || status == .needsReconfigure
+      if status == .presented || status == .suboptimalPresented {
+        let size =
+          status == .suboptimalPresented
+          ? surface.handle.suboptimalPresentedSize : SIMD2(surface.width, surface.height)
+        var globals = prepared.globals
+        globals.viewport = SIMD2(Float(size.x), Float(size.y))
+        var clear = backend.clearColor
+        if surface.transparent {
+          for index in 0..<4 where !clear[index].isFinite { clear[index] = 0 }
+          let alpha = min(max(clear.w, 0), 1)
+          clear = clear.clamped(lowerBound: .zero, upperBound: SIMD4(repeating: alpha))
+        }
+        readbackSource = .surface(globals: globals, clear: clear, shaderRevision: revision)
       }
       surfaceTarget = consume surface
       let stats = finishRenderFrame(prepared, recordTrace: recordTrace)

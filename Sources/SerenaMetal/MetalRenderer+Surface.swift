@@ -9,6 +9,7 @@ package final class MetalSurface: GPUSurfaceHandle {
   package var lifecycle = SurfaceLifecycleMachine.State.unconfigured
   package var width: Int { lifecycle.width }
   package var height: Int { lifecycle.height }
+  package private(set) var suboptimalPresentedSize: SIMD2<Int> = .zero
   package var isConfigured: Bool { lifecycle.isConfigured }
   package private(set) var pixelFormat: MetalPixelFormat = .bgra8Unorm
   package private(set) var presentMode: SurfacePresentMode = .fifo
@@ -240,6 +241,7 @@ package final class MetalSurface: GPUSurfaceHandle {
         effectPayloads: effectPayloads,
         presentsWithTransaction: presentsWithTransaction
       )
+      if suboptimal { suboptimalPresentedSize = SIMD2(drawable.width, drawable.height) }
       return suboptimal ? .suboptimalPresented : .presented
     }
   }

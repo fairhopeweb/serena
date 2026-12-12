@@ -54,7 +54,7 @@ internal final class WebGPURenderer {
   func invalidateRetainedState() {
     resources.instanceUpload.invalidate()
     mainSurface.send(.invalidate)
-    hasValidOffscreenTarget = false
+    // Damage invalidates the linear render target, not an already resolved RGBA8 readback.
     renderedLayerSizes.removeAll(keepingCapacity: true)
   }
 
