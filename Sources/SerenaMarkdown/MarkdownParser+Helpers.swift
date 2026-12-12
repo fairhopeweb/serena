@@ -165,15 +165,6 @@ extension MarkdownParser {
     }
   }
 
-  internal static func appendText(_ str: String, to result: inout [MarkdownInline]) {
-    guard !str.isEmpty else { return }
-    if case .text(let previous) = result.last {
-      result[result.count - 1] = .text(previous + str)
-    } else {
-      result.append(.text(str))
-    }
-  }
-
   internal static func isEscapableASCII(_ b: UInt8) -> Bool {
     switch b {
     case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E:
@@ -277,21 +268,32 @@ extension MarkdownParser {
     guard closeBracket + 1 < bytes.count && bytes[closeBracket + 1] == 0x28 else {
       return nil
     }
-    var closeParen = closeBracket + 2
-    var parenDepth = 0
+    // A failed outer link may contain a complete inner link. Skip only unmatched
+    // openings, not the whole suffix, when the inline scanner visits it again.
+    let opening = closeBracket + 1
+    while let next = state.unclosedURLParens.last, next < opening {
+      state.unclosedURLParens.removeLast()
+    }
+    guard state.unclosedURLParens.last != opening else { return nil }
+    var closeParen = opening + 1
+    var nested: [Int] = []
     while closeParen < bytes.count {
       let c = bytes[closeParen]
       if c == 0x28 {
-        parenDepth += 1
+        nested.append(closeParen)
       } else if c == 0x29 {
-        if parenDepth == 0 { break }
-        parenDepth -= 1
+        if nested.isEmpty { break }
+        nested.removeLast()
       } else if c == 0x0A || c == 0x0D {
-        return nil
+        break
       }
       closeParen += 1
     }
-    guard closeParen < bytes.count else { return nil }
+    guard closeParen < bytes.count && bytes[closeParen] == 0x29 else {
+      nested.reverse()
+      state.unclosedURLParens = nested
+      return nil
+    }
 
     let label = String(decoding: bytes[(idx + 1)..<closeBracket], as: UTF8.self)
     let rawURL = String(decoding: bytes[(closeBracket + 2)..<closeParen], as: UTF8.self)

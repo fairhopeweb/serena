@@ -111,6 +111,7 @@ extension JPEGDecoder {
       }
     }
 
+    try validateBaselineEnd(bytes, at: reader.offset)
     return RGBA8Framebuffer(width: frame.width, height: frame.height, bytes: output)
   }
 

@@ -116,7 +116,8 @@ extension WebPDecoder {
   internal static func decodeVP8(
     _ bytes: [UInt8],
     vp8Range: Range<Int>,
-    alphaRange: Range<Int>?
+    alphaRange: Range<Int>?,
+    canvas: Canvas?
   ) throws(ImageError) -> RGBA8Framebuffer {
     guard vp8Range.count >= 10 else {
       throw .invalidHeader("VP8 chunk shorter than 10-byte keyframe header")
@@ -136,6 +137,7 @@ extension WebPDecoder {
     let width = Int(rawW & 0x3FFF)
     let height = Int(rawH & 0x3FFF)
     try ImageDecoder.validateDimensions(width: width, height: height)
+    try canvas?.check(width: width, height: height)
 
     let part0Start = base + 10
     let (part0End, ovPart0) = part0Start.addingReportingOverflow(firstPartSize)

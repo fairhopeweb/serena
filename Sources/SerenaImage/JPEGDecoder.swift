@@ -142,6 +142,19 @@ package enum JPEGDecoder {
     )
   }
 
+  /// The supported baseline scan contains all components. Metadata may precede EOI.
+  internal static func validateBaselineEnd(_ bytes: [UInt8], at start: Int) throws(ImageError) {
+    var offset = start
+    while offset < bytes.count {
+      switch try readNextMarker(bytes, offset: &offset) {
+      case 0xD9: return
+      case 0xE0...0xEF, 0xFE: _ = try readSegmentPayload(bytes, offset: &offset)
+      default: throw .corruptData("Unexpected marker after baseline JPEG scan")
+      }
+    }
+    throw .corruptData("Missing JPEG EOI marker")
+  }
+
   private static func readNextMarker(
     _ bytes: [UInt8],
     offset: inout Int

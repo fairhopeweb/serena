@@ -5,9 +5,20 @@ package enum WebPDecoder {
   private static let maxRecursionDepth = 4
   private static let maxHuffmanGroups = 4_096
 
+  struct Canvas {
+    let width: Int
+    let height: Int
+
+    func check(width: Int, height: Int) throws(ImageError) {
+      guard self.width == width, self.height == height else {
+        throw .invalidHeader("WebP frame dimensions differ from VP8X canvas")
+      }
+    }
+  }
+
   private enum WebPPayload {
-    case vp8l(Range<Int>)
-    case vp8(vp8: Range<Int>, alpha: Range<Int>?)
+    case vp8l(Range<Int>, Canvas?)
+    case vp8(vp8: Range<Int>, alpha: Range<Int>?, canvas: Canvas?)
   }
 
   /// RFC 9649 Section 3.4.2.2 2D backward-reference distance lookup table (`yi = b >> 4`,
@@ -34,16 +45,17 @@ package enum WebPDecoder {
   /// `RGBA8Framebuffer`.
   package static func decode(_ bytes: [UInt8]) throws(ImageError) -> RGBA8Framebuffer {
     switch try locatePayloadChunk(bytes) {
-    case .vp8(let vp8Range, let alphaRange):
-      return try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange)
-    case .vp8l(let payloadRange):
-      return try decodeVP8L(bytes, payloadRange: payloadRange)
+    case .vp8(let vp8Range, let alphaRange, let canvas):
+      return try decodeVP8(bytes, vp8Range: vp8Range, alphaRange: alphaRange, canvas: canvas)
+    case .vp8l(let payloadRange, let canvas):
+      return try decodeVP8L(bytes, payloadRange: payloadRange, canvas: canvas)
     }
   }
 
   private static func decodeVP8L(
     _ bytes: [UInt8],
-    payloadRange: Range<Int>
+    payloadRange: Range<Int>,
+    canvas: Canvas?
   ) throws(ImageError) -> RGBA8Framebuffer {
     guard payloadRange.count >= 5 else {
       throw .invalidHeader("VP8L chunk too short")
@@ -60,6 +72,7 @@ package enum WebPDecoder {
       throw .invalidHeader("Unsupported VP8L version \(version)")
     }
     try ImageDecoder.validateDimensions(width: width, height: height)
+    try canvas?.check(width: width, height: height)
 
     var reader = BitReader(bytes: bytes, range: (base + 5)..<payloadRange.upperBound)
     var transforms: [Transform] = []
@@ -113,7 +126,8 @@ package enum WebPDecoder {
     }
 
     var offset = 12
-    var sawVP8XAnimation = false
+    var canvas: Canvas?
+    var payload: WebPPayload?
     var alphaRange: Range<Int>?
     while offset + 8 <= riffEnd {
       let chunkSize = readUInt32LE(bytes, at: offset + 4)
@@ -130,16 +144,24 @@ package enum WebPDecoder {
       if f0 == 0x41 && f1 == 0x4C && f2 == 0x50 && f3 == 0x48 {
         alphaRange = payloadStart..<payloadEnd
       } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x4C {
-        return .vp8l(payloadStart..<payloadEnd)
+        if payload == nil { payload = .vp8l(payloadStart..<payloadEnd, canvas) }
       } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x20 {
-        return .vp8(vp8: payloadStart..<payloadEnd, alpha: alphaRange)
+        if payload == nil {
+          payload = .vp8(vp8: payloadStart..<payloadEnd, alpha: alphaRange, canvas: canvas)
+        }
       } else if f0 == 0x56 && f1 == 0x50 && f2 == 0x38 && f3 == 0x58 {
         guard chunkSize >= 10 else {
           throw .invalidHeader("Truncated VP8X chunk")
         }
         if (bytes[payloadStart] & 0x02) != 0 {
-          sawVP8XAnimation = true
+          throw .unsupportedFeature("Animated WebP not supported")
         }
+        guard canvas == nil else { throw .invalidHeader("Duplicate VP8X chunk") }
+        guard payload == nil else { throw .invalidHeader("VP8X chunk after image data") }
+        let width = readDimension(bytes, at: payloadStart + 4)
+        let height = readDimension(bytes, at: payloadStart + 7)
+        try ImageDecoder.validateDimensions(width: width, height: height)
+        canvas = Canvas(width: width, height: height)
       }
       let paddedSize = Int(chunkSize) + (Int(chunkSize) & 1)
       let (nextOffset, ovNext) = payloadStart.addingReportingOverflow(paddedSize)
@@ -148,12 +170,19 @@ package enum WebPDecoder {
       }
       offset = nextOffset
     }
-    if sawVP8XAnimation {
-      throw .unsupportedFeature("Animated WebP not supported")
+    guard let payload else {
+      throw .invalidHeader("Missing VP8 or VP8L chunk in WebP container")
     }
-    throw .invalidHeader("Missing VP8 or VP8L chunk in WebP container")
+    return payload
   }
 
+  private static func readDimension(_ bytes: [UInt8], at offset: Int) -> Int {
+    // VP8X stores each canvas dimension minus one as a little-endian 24-bit value.
+    1 + (Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8) | (Int(bytes[offset + 2]) << 16))
+  }
+}
+
+extension WebPDecoder {
   internal static func decodeImageStream(
     reader: inout BitReader,
     width: Int,

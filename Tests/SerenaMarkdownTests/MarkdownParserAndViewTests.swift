@@ -153,6 +153,30 @@ struct MarkdownParserAndViewTests {
     #expect(opened == nil)
   }
 
+  @Test("A Studio preview routes the open fence and only the safe link to app callbacks")
+  @AppActor
+  func studioPreviewCallbacks() async throws {
+    let input = "[Docs](https://serena.dev) [skip](javascript:void(0))\n\n```swift\nlet x = 1"
+    var opened: [String] = []
+    let host = await SerenaAppHost.start(
+      root: MarkdownView(
+        input, keyPrefix: "studio-md", onOpenLink: { opened.append($0) },
+        codeBlockRenderer: { language, code in AnyView(Text("\(language): \(code)")) }
+      ), width: 480, height: 160
+    )
+    _ = try await host.commitAndRender(at: 0)
+    let tree = host.lowerDescriptor()
+    let code = try #require(MarkdownTestHelpers.find(tree, key: "studio-md.codeblock.1"))
+    #expect(code.text?.0 == "swift: let x = 1")
+    let links = host.semanticTree.nodes(withRole: .link)
+    #expect(links.map(\.value) == ["https://serena.dev"])
+    let link = try #require(links.first)
+    try await MarkdownTestHelpers.click(
+      host, at: MarkdownTestHelpers.center(of: link.bounds), timestamp: 0.1
+    )
+    #expect(opened == ["https://serena.dev"])
+  }
+
   @Test("MarkdownView composes rich inline spans, pointer clicks, and empty direct blocks")
   @AppActor
   func markdownViewRichInlineSpansAndClicks() async throws {

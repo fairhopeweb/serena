@@ -32,6 +32,7 @@ public enum MarkdownParser {
     var noSingleStarFrom = Int.max
     var noSingleUnderFrom = Int.max
     var noLinkCloseFrom = Int.max
+    var unclosedURLParens: [Int] = []
   }
 
   private struct BlockAccumulator {
@@ -100,7 +101,7 @@ public enum MarkdownParser {
       guard !plainBuffer.isEmpty else { return }
       let str = String(decoding: plainBuffer, as: UTF8.self)
       plainBuffer.removeAll(keepingCapacity: true)
-      Self.appendText(str, to: &result)
+      result.append(.text(str))
     }
 
     while idx < bytes.count {
@@ -111,10 +112,10 @@ public enum MarkdownParser {
         continue
       }
       if let (inline, nextIdx) = Self.scanInlineToken(bytes: bytes, from: idx, state: &state) {
-        flushPlain()
         if case .text(let fallback) = inline {
-          Self.appendText(fallback, to: &result)
+          plainBuffer.append(contentsOf: fallback.utf8)
         } else {
+          flushPlain()
           result.append(inline)
         }
         idx = nextIdx

@@ -1,9 +1,13 @@
 # Doc 21: Native text and image trials
 
-**Keep the Swift defaults for this pass.** Prioritize a pinned HarfBuzz build and a separate
-bidirectional text (BiDi) trial. HarfBuzz changed Devanagari glyphs and advances, but both Serena
-shapers reversed digits in mixed Hebrew text. Defer codec adoption until the team chooses pixel
-tolerances: a WebP sampling option alone changed the maximum difference from 97 to 0 on one image.
+**Decision:** Keep the Swift JPEG and WebP decoders. The [expanded image corpus](21-codec-markdown-evidence.md)
+quantifies the effect of chroma sampling, sets per-image acceptance criteria, and exercises
+truncation and animation rejection. A WebP sampling option alone changed the maximum difference
+from 97 to 0 on one image. These trials don't justify a production codec dependency.
+
+The baseline experiments below separate shaping from paragraph ordering. HarfBuzz changed
+Devanagari glyphs and advances, but both shapers reversed digits in mixed Hebrew text. Test
+these contracts independently. Doc 22 covers the pinned shaping adapter and Unicode ordering.
 
 These are isolated measurements for [Doc 21](21-portability-and-concurrency-audit.md) at `91ce0bf`.
 No package, dependency, or runtime changes. The Linux probes ran on arm64 Ubuntu 26.04.1 in the
