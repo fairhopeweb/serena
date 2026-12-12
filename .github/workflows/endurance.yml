@@ -1,0 +1,56 @@
+name: Desktop endurance (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    name: Offscreen release soak (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Prepare Windows developer environment
+        if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-vsdevenv@v7
+      - name: Install Windows Swift toolchain
+        if: runner.os == 'Windows'
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      - name: Run on Windows and record the selected renderer
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swift --version
+          bash scripts/check-endurance.sh --timed 300 2>&1 | tee endurance.log
+      - name: Run on Linux with Vulkan Lavapipe
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work" -w /work -e SERENA_REQUIRE_GPU=1 swift:6.4 \
+            bash -euc '
+              swift --version
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                ca-certificates libvulkan1 mesa-vulkan-drivers
+              bash scripts/check-endurance.sh --timed 300
+            ' 2>&1 | tee endurance.log
+      - name: Keep measurements with the tested revision
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: endurance-${{ matrix.runner }}-${{ github.sha }}
+          path: endurance.log
+          if-no-files-found: error
+          retention-days: 14
