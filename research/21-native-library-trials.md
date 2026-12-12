@@ -1,11 +1,11 @@
-# Doc 23: Native text and image trials
+# Doc 21: Native text and image trials
 
 **Keep the Swift defaults for this pass.** Prioritize a pinned HarfBuzz build and a separate
 bidirectional text (BiDi) trial. HarfBuzz changed Devanagari glyphs and advances, but both Serena
 shapers reversed digits in mixed Hebrew text. Defer codec adoption until the team chooses pixel
 tolerances: a WebP sampling option alone changed the maximum difference from 97 to 0 on one image.
 
-These are isolated measurements for [Doc 23](23-portability-and-concurrency-audit.md) at `91ce0bf`.
+These are isolated measurements for [Doc 21](21-portability-and-concurrency-audit.md) at `91ce0bf`.
 No package, dependency, or runtime changes. The Linux probes ran on arm64 Ubuntu 26.04.1 in the
 `swift:6.4` image `10df901a5bd3` (Swift 6.4.3, Clang 21). ICU ran on arm64 macOS 27.2.
 

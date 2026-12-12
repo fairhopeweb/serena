@@ -1,6 +1,8 @@
 # Serena Research & Architecture Spikes
 
-Design notes, comparative analyses, and verified proofs backing Serena's architecture across Phases 0–49.
+Design notes, comparisons, and verification records for Serena. Each audit describes its stated
+revision. For current work, start with [Doc 22: Pre-release engineering roadmap](22-pre-release-engineering-roadmap.md).
+Complete phases 50–61 before starting the public launch runbook.
 
 ## Research Index
 
@@ -26,5 +28,6 @@ Design notes, comparative analyses, and verified proofs backing Serena's archite
 | [`18-production-packaging-docs-and-agent-readiness-plan.md`](18-production-packaging-docs-and-agent-readiness-plan.md) | Deep audit & implementation of production packaging (`serena.json`, 12 macOS/Linux/Windows formats), DocC Vercel `/docs` + `.spi.yml` + 8 cookbook guides, MCP v2 (`type: "image"`, 23 tools), `llms.txt`, `SKILL.md`, 5-archetype `serena init`, and `< 50 ms` `NativeFileWatcher` | **Built & Verified** (Phases 42–45) |
 | [`19-app-glue-lifecycle-native-surfaces-and-entry-macro-plan.md`](19-app-glue-lifecycle-native-surfaces-and-entry-macro-plan.md) | App-glue & ecosystem parity plan closing gaps vs. SwiftCrossUI: pure-Swift `@AppStorage`/`AppStorageProvider`, `.onOpenURL` deep links + live `openURL`/`revealFile` + `AppMetadata`, `@Environment(\.scenePhase)` & `deviceClass`, scoped `NativeSurfaceView`/`WebView`, and opt-in `SerenaMacros` `@Entry` | **Built & Verified** (Phases 46–49) |
 | [`20-architecture-cleanup-simplification-and-swift-native-audit.md`](20-architecture-cleanup-simplification-and-swift-native-audit.md) | Architecture audit, Swift-native platform boundaries, state machines, public API scope, external example apps, and benchmark separation. See the [execution record](20-architecture-cleanup-simplification-and-swift-native-audit.md#11-execution-record). | Local implementation; integration gates pending |
-| [`22-live-swift-hot-reloading-plan.md`](22-live-swift-hot-reloading-plan.md) | State-preserving live Swift hot reloading (`serena dev --hot`): shared dev runtime dylib linkage, `@c` `DynamicViewReloader` ABI & safe handle pinning, two-tier `ViewStateStore` preservation (`Codable` + stable-metadata adoption), `HotReloadMachine` + native watchers, non-destructive error banner, and MCP agent loop | Deferred to `0.2.0` (After Doc 21) |
-| [`23-portability-and-concurrency-audit.md`](23-portability-and-concurrency-audit.md) | Dispatch, render affinity, startup, blocking I/O, and runtime packaging. See the [native text and image trials](23-native-library-trials.md) and [Canvas and Markdown trials](23-geometry-markdown-trials.md). | Swift 6.4.3 implementation, regression suites, and arm64 probes |
+| [`21-portability-and-concurrency-audit.md`](21-portability-and-concurrency-audit.md) | Dispatch, render affinity, startup, blocking I/O, and runtime packaging. See the [native text and image trials](21-native-library-trials.md) and [Canvas and Markdown trials](21-geometry-markdown-trials.md). | Swift 6.4.3 implementation, regression suites, and arm64 probes |
+| [`22-pre-release-engineering-roadmap.md`](22-pre-release-engineering-roadmap.md) | Phases 50–61: correctness, GPU resource ownership, architecture, code hygiene, text, tooling, desktop verification, benchmarks, and application-driven controls. | Required before public launch. [Release review](22-pre-release-engineering-roadmap.md#release-review) pending. |
+| [`24-live-swift-hot-reloading-plan.md`](24-live-swift-hot-reloading-plan.md) | State-preserving `serena dev --hot`, development runtime linkage, and MCP integration. | Post-launch proposal, after Doc 23 |

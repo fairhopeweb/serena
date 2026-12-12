@@ -1,6 +1,6 @@
-# 23 — Canvas fill and Markdown feasibility
+# 21: Canvas fill and Markdown feasibility
 
-[Audit](23-portability-and-concurrency-audit.md) follow-up, `91ce0bf`, Swift 6.4.3, macOS arm64.
+[Audit](21-portability-and-concurrency-audit.md) follow-up, `91ce0bf`, Swift 6.4.3, macOS arm64.
 A standalone Swift probe used the checkout's Debug modules. The candidate comparisons below
 are source reviews, not integrations, performance measurements or cross-platform results.
 

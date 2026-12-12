@@ -1,4 +1,4 @@
-# 23: Portability, concurrency, and dependencies
+# 21: Portability, concurrency, and dependencies
 
 Serena targets Swift 6.4+ on macOS, Linux, and Windows. Use structured tasks and actor
 isolation for application logic. Use Dispatch for bounded blocking I/O and the headless
@@ -98,11 +98,11 @@ switching, and deterministic capture in the external examples package.
   fraction digits come from [CLDR 49](https://github.com/unicode-org/cldr-json/blob/49.0.0/cldr-json/cldr-core/supplemental/currencyData.json).
   The Swift formatter retains deterministic rounding and digits without imposing ICU
   on consumers. The following probe quantifies the binary tradeoff.
-- [Native text and image trials](23-native-library-trials.md) compare HarfBuzz,
+- [Native text and image trials](21-native-library-trials.md) compare HarfBuzz,
   bidirectional ordering, libjpeg-turbo, and libwebp. The distribution packages do not
   supply these artifacts, and the decoding and shaping results differ. Keep the default
   backends pending pinned desktop builds, conformance tests, and pixel tolerances.
-- [Canvas and Markdown trials](23-geometry-markdown-trials.md) document the limitations
+- [Canvas and Markdown trials](21-geometry-markdown-trials.md) document the limitations
   of independent contour fills and the cost of a richer Markdown document model.
   Neither a winding flag alone nor a parser swap supplies the missing rendering behavior.
 

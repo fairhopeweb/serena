@@ -1,9 +1,18 @@
 # Serena development plan
 
 Use the [DocC catalog](Sources/Serena/Serena.docc/Serena.md) for the current public API and
-[architecture](ARCHITECTURE.md) for the source map. This plan lists engineering work and the
-checks to run before integrating it. Research documents capture goals and experiments, not
-release status or verification results.
+[architecture](ARCHITECTURE.md) for the source map.
+
+## Release order
+
+1. Complete the [pre-release engineering roadmap](research/22-pre-release-engineering-roadmap.md)
+   while Serena is private. All twelve phases (50–61) are required. Start with native accessibility,
+   cached subtree correctness, GPU resource ownership, and code hygiene. Record evidence for each
+   phase before moving to the [release review](research/22-pre-release-engineering-roadmap.md#release-review).
+2. After sign-off, follow the [public launch runbook](research/23-going-public-and-self-hosted-binaries-plan.md).
+   Repository visibility, version selection, binary hosting, and publication belong to that plan.
+3. Evaluate [state-preserving Swift hot reload](research/24-live-swift-hot-reloading-plan.md)
+   after the first public release.
 
 ## Architecture and repository boundaries
 
@@ -15,7 +24,7 @@ without adding them to every build:
   [umbrella imports](Sources/Serena/Serena.swift) and build a consumer outside the root package.
 - Test `SerenaUI` independently of GPU implementations. Keep `SerenaTesting` independent of the
   inspector server, and keep CLI orchestration in `SerenaCLIKit`. Build `serena-cli` without
-  `SerenaTesting` or GPU backends. See the [portability and concurrency audit](research/23-portability-and-concurrency-audit.md).
+  `SerenaTesting` or GPU backends. See the [portability and concurrency audit](research/21-portability-and-concurrency-audit.md).
 - Audit platform-specific imports and strict memory safety at each native boundary. Exercise
   renderer fallback separately from hardware-dependent tests.
 - Model timed transitions explicitly. Test cancellation, reentry, stale completions, and ownership
@@ -80,4 +89,4 @@ These are the main references for planning a change:
 | Declarative UI | [App and scene](research/11-declarative-app-and-scene-entrypoint-plan.md), [primitives](research/12-swiftui-api-parity-and-primitives-plan.md), [lifecycle and native surfaces](research/19-app-glue-lifecycle-native-surfaces-and-entry-macro-plan.md) |
 | Visual fidelity | [Fonts and symbols](research/14-system-fonts-and-vector-symbols-plan.md), [layout](research/15-layout-engine-and-desktop-app-fidelity-audit.md), [motion](research/16-animation-motion-and-expressive-ui-audit.md) |
 | Performance | [Benchmark methodology](research/13-cross-framework-benchmark-plan.md), [gap analysis](research/17-comprehensive-gap-audit-vs-rune.md) |
-| Developer experience | [Packaging and agent workflows](research/18-production-packaging-docs-and-agent-readiness-plan.md), [distribution planning](research/21-going-public-and-self-hosted-binaries-plan.md), [hot reload proposal](research/22-live-swift-hot-reloading-plan.md) |
+| Developer experience | [Packaging and agent workflows](research/18-production-packaging-docs-and-agent-readiness-plan.md), [distribution planning](research/23-going-public-and-self-hosted-binaries-plan.md), [hot reload proposal](research/24-live-swift-hot-reloading-plan.md) |
