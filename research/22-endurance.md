@@ -100,7 +100,7 @@ following from a Visual Studio developer PowerShell and record OS and CPU separa
 
 ```powershell
 $env:SERENA_ENDURANCE_SECONDS = '300'
-swift build -c release -j 2 --target SerenaSpikeTests-test-runner
+swift build -c release -j 2 -Xswiftc -enable-testing --target SerenaSpikeTests-test-runner
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 swift test -c release --skip-build --test-product SerenaSpikeTests `
   --no-parallel --filter EnduranceTests/desktopEndurance

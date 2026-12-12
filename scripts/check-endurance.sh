@@ -35,7 +35,8 @@ if [[ -n "${SERENA_ENDURANCE_SCRATCH:-}" ]]; then
 fi
 # Build only the probe product. Swift Build generates a separate runner on Linux and Windows.
 if [[ $(uname -s) != Darwin ]]; then
-  swift build "${args[@]}" --target SerenaSpikeTests-test-runner
+  # The explicit runner build needs @testable access to SerenaCore even with release optimizations.
+  swift build "${args[@]}" -Xswiftc -enable-testing --target SerenaSpikeTests-test-runner
   args+=(--skip-build)
 fi
 # SwiftPM can return success for a filter matching no tests. Require the post-teardown marker too.
