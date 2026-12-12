@@ -1,10 +1,12 @@
 # Doc 22: Static HarfBuzz validation
 
-**Keep the desktop gate open.** The local SwiftPM proof for HarfBuzz 15.2.0 passed on Apple
-silicon and AArch64 GNU/Linux. Both produced the same glyph IDs, UTF-8 clusters, advances, and
-positioning offsets for seven runs. Windows and both Intel builds still need execution. Don't
-substitute an installed library for a missing variant. Public distribution belongs to
-[Doc 23](23-going-public-and-self-hosted-binaries-plan.md).
+**The four-runner private proof passed.** [Run 49028628900](https://github.com/vercel-labs/serena)
+at `b8b6c42` verified HarfBuzz 15.2.0 on Apple silicon, AArch64 and x86-64 GNU/Linux, and x86-64
+Windows. All four standalone programs matched seven runs by glyph ID, UTF-8 cluster, advance and
+offset. All four Swift adapters passed seven tests with default traits disabled. Intel macOS
+was not executed: this Mac can't run x86-64 code, and the Xcode 27 runner is arm64. Do not
+infer support from another library's artifact manifest or substitute a host library. Public
+distribution belongs to [Doc 23](23-going-public-and-self-hosted-binaries-plan.md).
 
 ## Reproduce the proof
 
@@ -47,7 +49,9 @@ $cache = Join-Path $env:RUNNER_TEMP 'hb-cache'
 ./scripts/harfbuzz/stage.ps1 -Cache $cache -Output .serena-native
 $env:SERENA_BUNDLED_HARFBUZZ = '1'
 $env:SERENA_HARFBUZZ_FONTS = $cache
-swift test --disable-default-traits --filter HarfBuzzStaticTests
+swift build --disable-default-traits --target SerenaTextTests-test-runner
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+swift test --disable-default-traits --skip-build --test-product SerenaTextTests --filter HarfBuzzStatic
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
@@ -91,8 +95,9 @@ SwiftPM dependencies. Neither check resolves paragraph levels or reorders wrappe
 
 ## Measurements
 
-The [build](../scripts/harfbuzz/build.sh) compiles upstream `src/harfbuzz.cc` with Clang 21,
-C++17, `-Os`, `-fno-rtti`, `-fno-exceptions`, and `HB_NO_GETENV`. Linux selects pthreads to
+The [build](../scripts/harfbuzz/build.sh) compiles upstream `src/harfbuzz.cc` with C++17,
+`-Os`, `-fno-rtti`, `-fno-exceptions`, and `HB_NO_GETENV`. The hosted run used Clang 21 on
+Linux and macOS, and Clang 19.1.5 with VS 2022 on Windows. Linux selects pthreads to
 avoid the `std::mutex` dependency on `libstdc++`. `llvm-ar rcsD` writes a deterministic archive.
 On a Mac without `llvm-ar`, the script uses `ZERO_AR_DATE=1 xcrun libtool -static -D`.
 Each artifact advertises only its own Swift target triple. No musl variant is configured.
@@ -109,18 +114,25 @@ cluster zero and advance 971 units in total. The Arabic mark has offsets `(344, 
 |---|---:|---:|---:|---|
 | `arm64-apple-macosx` | 1,918,200 | 2,303,756 | 1,121,736 | `libSystem.B.dylib` |
 | `aarch64-unknown-linux-gnu` | 3,403,100 | 3,788,677 | 1,353,024 | `libm.so.6`, `libc.so.6` |
-| `x86_64-apple-macosx` | Pending | | | |
-| `x86_64-unknown-linux-gnu` | Pending | | | |
-| `x86_64-unknown-windows-msvc` | Pending | | | |
+| `x86_64-apple-macosx` | Not executed | | | |
+| `x86_64-unknown-linux-gnu` | 3,219,860 | 3,605,434 | 1,187,448 | `libm.so.6`, `libc.so.6` |
+| `x86_64-unknown-windows-msvc` | 3,431,466 | 3,817,047 | 1,158,656 | Kernel32, VCRuntime140, Windows CRT API sets |
+
+For the hosted rows, add the archive byte count from the job log to the verified files in the
+artifact plus `SHA256SUMS`. The workflow retains metadata and licenses, not libraries or headers.
+The local header bytes matched all four manifests. The hosted Mac used Apple Swift 6.4.2, with
+a 1,913,408-byte archive, 2,298,964-byte bundle and 1,070,376-byte proof. Its archive checksum
+matches the Apple toolchain result below; its file-list checksum is
+`b3952390b7e951248ef22f7a9373e3fd66cfff5fbaa917be904e73458d148004`.
 
 Swift 6.4.3 ran on macOS 27.2.1 (SDK 27.2) and in the Linux container. Bundle sizes sum file
 lengths including headers, module map, licenses, metadata, and `SHA256SUMS`. Proof sizes are
 standalone executables, not estimates of Serena app growth. `otool -L` and `readelf -d` found
-no dynamic HarfBuzz. A second build in a fresh output directory produced a byte-identical
-bundle on each host (`diff -r`). The macOS proof executable varied by 16 bytes. A different
+no dynamic HarfBuzz. A second local build in a fresh output directory produced a byte-identical
+bundle on arm64 macOS and arm64 Linux (`diff -r`). The macOS proof executable varied by 16 bytes. A different
 compiler, SDK, or archiver can change the archive bytes.
 
-SHA-256 values, first for `libharfbuzz.a`, then for the complete file list `SHA256SUMS`:
+SHA-256 values, first for `libharfbuzz.a` (`harfbuzz.lib` on Windows), then for `SHA256SUMS`:
 
 ```text
 arm64-apple-macosx
@@ -129,6 +141,12 @@ e8e1ed875d8d3969609b495c21729bde04f810b7923cc50738c5e0b849680e70
 aarch64-unknown-linux-gnu
 ed75998069e0c399da34ee1e2be790fbc0707491c7282c0073a08dde3fadb1e5
 3d7b023e6573981fe5cd754c549190698ed79d660a419bde6a2ac5e60c7cbfdf
+x86_64-unknown-linux-gnu
+e39e62eec3ae65e51e673b7e8b330f62de412b147f2d0694a0897cce387dc579
+447198090b9ef4976a0094b53d1eeea9c09ff79ad4f8dc7811ee7be5c7a142a8
+x86_64-unknown-windows-msvc
+2c742c792aa32c3fc232662026df2a5b634bf2fec8ab536b5c35cb8bf08631e8
+a9e0826524fda12110aa00db00835673c5f8ce01708d9d4e781fa36b5620ae22
 ```
 
 To exercise both macOS tool fallbacks with Apple's Command Line Tools, run:

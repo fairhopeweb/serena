@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # VS 2022 supplies C++ headers compatible with the runner's LLVM 20 compiler.
+        # VS 2022 supplies C++ headers compatible with the runner's Clang toolchain.
         runner: [xcode-27, ubuntu-latest, ubuntu-24.04-arm, windows-2022]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45

@@ -11,9 +11,18 @@ From the repository root, [stage the local artifact](22-harfbuzz.md#reproduce-th
 the verified input cache. Keep the cache directory in `cache` for the Noto test faces. Run:
 
 ```bash
-SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$cache" \
-  swift test --disable-default-traits --test-product SerenaTextTests --filter HarfBuzzStatic
+export SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$cache"
+args=(--disable-default-traits)
+if [[ $(uname -s) != Darwin ]]; then
+  swift build "${args[@]}" --target SerenaTextTests-test-runner
+  args+=(--skip-build)
+fi
+swift test "${args[@]}" --test-product SerenaTextTests --filter HarfBuzzStatic
 ```
+
+Run the Windows commands in Git Bash from a Visual Studio developer shell. On Linux, selecting
+only the test product builds a `.so` without a runner. Build the runner **target** explicitly.
+Require seven passing tests in two suites; a zero-test run doesn't exercise the adapter.
 
 `SERENA_BUNDLED_HARFBUZZ=1` adds the local SwiftPM binary target independently of the default
 traits. A missing target variant or inaccessible `CHarfBuzzBin` module fails the build. The tests
@@ -28,12 +37,13 @@ none is available. The tests inject the runtime setting into the production sele
 
 ## Linked results
 
-On `arm64-apple-macosx` with Swift 6.4.3 and default traits disabled, all seven static adapter
-tests passed. `nm` showed local definitions of `_hb_shape_full` and `_hb_version_string` in the
-`SerenaTextTests` executable. `otool -L` listed no shared HarfBuzz dependency. This result is for
-the [Apple silicon archive](22-harfbuzz.md#measurements), not the other desktop targets. With
-`SERENA_BUNDLED_HARFBUZZ` unset and default traits disabled, the selection, fallback, and
-dynamic loader tests also passed.
+All seven adapter tests passed on the [four hosted targets](22-harfbuzz.md#measurements) with
+default traits disabled. The [workflow](../.github/workflows/shaping.yml) also requires the
+standalone proof and checks the test summary for missing suites. On `arm64-apple-macosx` with
+Swift 6.4.3, `nm` showed local definitions of `_hb_shape_full` and `_hb_version_string` in
+`SerenaTextTests`. `otool -L` listed no shared HarfBuzz dependency. On that Mac, with
+`SERENA_BUNDLED_HARFBUZZ` unset and default traits disabled, the selection, fallback and dynamic
+loader tests also passed.
 
 The synthetic variable face has a `wght` axis and a glyph with a 50-unit phantom point shift.
 The same glyph advanced 600 units at weight 400, 550 at 900, and 600 on a second request for
