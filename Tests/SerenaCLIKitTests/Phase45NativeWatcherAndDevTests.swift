@@ -1,5 +1,4 @@
 import SerenaCore
-import Synchronization
 import Testing
 
 @testable import SerenaCLIKit
@@ -323,7 +322,9 @@ extension Phase45NativeWatcherAndDevTests {
     #expect(!SourceTreeSnapshot.diff(from: asyncSnap, to: syncSnap).hasChanges)
   }
 
-  @Test("DevRunner native watch loop wakes on tokens.json then Swift edit cleanly (10x)")
+  @Test(
+    "DevRunner native watch loop wakes on tokens.json then Swift edit cleanly (10x)",
+    .timeLimit(.minutes(1)))
   func devRunnerNativeWatchTokensAndSwiftClassification() async throws {
     let root = try Phase45WatcherFS.makeTempDir(prefix: "serena-p45-devloop")
     defer { Phase45WatcherFS.removeTree(root) }
@@ -333,53 +334,42 @@ extension Phase45NativeWatcherAndDevTests {
     let swiftPath = PackageFileSystem.joinPath(sourcesDir, "App.swift")
     let tokensPath = PackageFileSystem.joinPath(root, "tokens.json")
     try POSIXFileIO.writeUTF8("let version = 0\n", to: swiftPath)
-    try POSIXFileIO.writeUTF8("{\"v\":0}\n", to: tokensPath)
+    try POSIXFileIO.writeUTF8("{}\n", to: tokensPath)
 
     let watchRoots = ["Sources", "tokens.json"]
-    let clock = ContinuousClock()
     for iter in 1...10 {
       let baseline = await SourceTreeSnapshot.captureAsync(roots: watchRoots, baseDirectory: root)
-      let tokenHitInstant = Mutex<ContinuousClock.Instant?>(nil)
-      let tokenHitCount = Mutex(0)
-      let watchTask = Task {
-        await DevRunner.waitForSwiftEdit(
+      // The initial scan runs after the native watcher is armed. Use it as a readiness signal.
+      try POSIXFileIO.writeUTF8("{\"v\":\(iter)}\n", to: tokensPath)
+      let (tokens, signal) = AsyncStream<SourceTreeSnapshot>.makeStream()
+      async let watch = {
+        defer { signal.finish() }
+        return await DevRunner.waitForSwiftEdit(
           roots: watchRoots,
           baseDirectory: root,
           watchMode: .native,
           pollIntervalMs: 5_000,
           debounceMs: 8,
           baseline: baseline,
-          onTokensChanged: { _ in
-            tokenHitInstant.withLock { $0 = clock.now }
-            tokenHitCount.withLock { $0 += 1 }
-          }
+          onTokensChanged: { signal.yield($0) }
         )
-      }
-      try await Task.sleep(for: .milliseconds(15))
+      }()
+      var edits = tokens.makeAsyncIterator()
+      let ready = try #require(await edits.next())
+      let tokenOnly = SourceChangeSet(tokenFileChanged: true)
+      #expect(SourceTreeSnapshot.diff(from: baseline, to: ready) == tokenOnly)
 
-      let tToken = clock.now
-      let pad = String(repeating: "a", count: iter)
-      try POSIXFileIO.writeUTF8("{\"v\":\(iter),\"pad\":\"\(pad)\"}\n", to: tokensPath)
-      var waited = 0
-      while tokenHitCount.withLock({ $0 }) == 0 && waited < 1_000 {
-        try await Task.sleep(for: .milliseconds(5))
-        waited += 5
-      }
-      #expect(tokenHitCount.withLock { $0 } == 1)
-      if let hit = tokenHitInstant.withLock({ $0 }) {
-        #expect(Phase45WatcherFS.elapsedMilliseconds(from: tToken, to: hit) < 1_000.0)
-      }
+      try POSIXFileIO.writeUTF8("{\"v\":\(iter),\"live\":true}\n", to: tokensPath)
+      let reloaded = try #require(await edits.next())
+      #expect(SourceTreeSnapshot.diff(from: ready, to: reloaded) == tokenOnly)
 
-      let tSwift = clock.now
       let tag = String(repeating: "x", count: iter)
       try POSIXFileIO.writeUTF8("let version = \(iter)_\(tag)\n", to: swiftPath)
-      let updated = await watchTask.value
-      let swiftMs = Phase45WatcherFS.elapsedMilliseconds(from: tSwift, to: clock.now)
-      #expect(updated != nil && swiftMs < 1_000.0)
-      if let updated {
-        let diff = SourceTreeSnapshot.diff(from: baseline, to: updated)
-        #expect(diff.requiresRebuild && diff.swiftFilesChanged == [swiftPath])
-      }
+      let result = await watch
+      let updated = try #require(result)
+      let diff = SourceTreeSnapshot.diff(from: reloaded, to: updated)
+      #expect(diff == SourceChangeSet(swiftFilesChanged: [swiftPath]))
+      #expect(await edits.next() == nil)
     }
   }
 

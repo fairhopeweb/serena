@@ -37,24 +37,30 @@ struct DevLogBatchTests {
     #expect(try POSIXFileIO.readBytes(at: path) == prefix + payload)
   }
 
-  @Test("Sparse output reaches disk while the child is running; cancellation drains the rest")
+  @Test(
+    "Sparse output reaches disk while the child is running; cancellation drains the rest",
+    .timeLimit(.minutes(1)))
   func periodicAndCancellationFlush() async throws {
     defer { try? PackageFileSystem.removeItemIfExists(at: root) }
     let log = DevLogBatch(packagePath: root)
-    let child = Task {
-      await log.withPeriodicFlush {
-        log.append(RawSpan(elements: Array("first\n".utf8).span))
-        try? await Task.sleep(for: .seconds(10))
-        log.append(RawSpan(elements: Array("last\n".utf8).span))
+    let first = Array("first\n".utf8)
+    try await withThrowingDiscardingTaskGroup { group in
+      group.addTask {
+        await log.withPeriodicFlush {
+          log.append(RawSpan(elements: first.span))
+          // Park until cancellation so the final drain cannot satisfy the first read.
+          let gate = AsyncStream<Void>.makeStream()
+          defer { gate.continuation.finish() }
+          for await _ in gate.stream {}
+          log.append(RawSpan(elements: Array("last\n".utf8).span))
+        }
       }
+      while PackageFileSystem.fileSize(at: path) < first.count {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      #expect(DevRunner.readDevLogTail(at: path).lines == ["first"])
+      group.cancelAll()
     }
-    let deadline = ContinuousClock.now + .seconds(4)
-    while ContinuousClock.now < deadline && PackageFileSystem.fileSize(at: path) < 6 {
-      try? await Task.sleep(for: .milliseconds(20))
-    }
-    #expect(DevRunner.readDevLogTail(at: path).lines == ["first"])
-    child.cancel()
-    await child.value
     #expect(try POSIXFileIO.readUTF8(at: path) == "first\nlast\n")
   }
 
