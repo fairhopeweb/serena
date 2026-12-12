@@ -65,6 +65,25 @@ into Swift values before destroying the buffer. The
 [FFI spike](../Tests/SerenaTextTests/Shaping/HarfBuzzStaticFFISpikeTests.swift)
 checks embedded NULs, signed offsets, lifetime across eviction, invalid faces, and concurrency.
 
+## Face lifetime during layout
+
+The optimized Linux x86-64 [endurance build](https://github.com/vercel-labs/serena)
+at `7841980` crashed during the first label measurement, before warm-up. The trace reached a
+format 4 segment count during primary face lookup. All four embedded fonts contain a Unicode
+format 12 table, which the [parser](../Sources/SerenaText/FontFormats/SFNTParserTables.swift)
+prefers. The trace doesn't establish a malformed font, an ownership defect or a compiler bug.
+This path uses the default Swift shaper, independently of the static HarfBuzz proof.
+
+An [immutable face](../Sources/SerenaText/FontFormats/SFNTFontFace.swift) owns its parsed tables
+and raw storage. Resolution and fallback pass a reference, not the table aggregate. Swift checks
+`Sendable` conformance. A variable instance owns its coordinates; cache keys use the resolved
+face ID, not object identity. Glyph decoding borrows bytes from a local array binding for the
+entire call. The [tests](../Tests/SerenaTextTests/FontFormats/SFNTFontFaceTests.swift) measure
+`Browse` on a fresh text system, assert exact Inter glyphs, cross to a bundled fallback and back,
+and resolve synthetic format 4 and 12 faces after their input spans expire. The optimized arm64
+macOS text run passed (152 discovered tests in 26 suites). Require the [Linux release soak](22-endurance.md)
+separately; a debug pass can't establish release behavior.
+
 ## Glyph fixtures
 
 The table uses `ID:UTF8Offset+advance` in HarfBuzz output order. Advances are font units. Inter

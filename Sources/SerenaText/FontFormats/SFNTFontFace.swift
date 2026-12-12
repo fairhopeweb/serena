@@ -123,8 +123,9 @@ internal enum RawFontBacking: Sendable {
   }
 }
 
-/// Parsed pure-Swift TrueType/OpenType (`sfnt`) font face.
-package struct SFNTFontFace: Sendable {
+/// Immutable TrueType/OpenType (`sfnt`) face. Registries and shaping runs share one owner
+/// for the parsed tables and raw backing, including across per-scalar fallback resolution.
+package final class SFNTFontFace: Sendable {
   package let familyName: String
   package let styleName: String
   package let faceID: UInt64
@@ -148,6 +149,54 @@ package struct SFNTFontFace: Sendable {
   let colorTables: SFNTColorTables?
   let openTypeLayoutBox: LazyOpenTypeLayoutBox?
   let rawFontBacking: RawFontBacking
+
+  init(
+    familyName: String,
+    styleName: String,
+    faceID: UInt64,
+    faceIndex: Int,
+    weight: FontWeight,
+    fontStyle: FontStyle,
+    metrics: FontMetrics,
+    glyphCount: Int,
+    normalizedVariationCoords: [Float],
+    activeVariationCoords: [FontVariationCoord],
+    baseFaceID: UInt64,
+    cmap: SFNTCmap,
+    advances: [UInt16],
+    leftSideBearings: [Int16],
+    kerningPairs: [UInt32: Int16],
+    locaOffsets: [Int],
+    glyfData: [UInt8],
+    cffTable: SFNTCFFTable?,
+    variations: SFNTVariationTables?,
+    colorTables: SFNTColorTables?,
+    openTypeLayoutBox: LazyOpenTypeLayoutBox?,
+    rawFontBacking: RawFontBacking
+  ) {
+    self.familyName = familyName
+    self.styleName = styleName
+    self.faceID = faceID
+    self.faceIndex = faceIndex
+    self.weight = weight
+    self.fontStyle = fontStyle
+    self.metrics = metrics
+    self.glyphCount = glyphCount
+    self.normalizedVariationCoords = normalizedVariationCoords
+    self.activeVariationCoords = activeVariationCoords
+    self.baseFaceID = baseFaceID
+    self.cmap = cmap
+    self.advances = advances
+    self.leftSideBearings = leftSideBearings
+    self.kerningPairs = kerningPairs
+    self.locaOffsets = locaOffsets
+    self.glyfData = glyfData
+    self.cffTable = cffTable
+    self.variations = variations
+    self.colorTables = colorTables
+    self.openTypeLayoutBox = openTypeLayoutBox
+    self.rawFontBacking = rawFontBacking
+  }
 
   package var variationAxes: [FontVariationAxis] {
     variations?.axes ?? []
@@ -233,33 +282,6 @@ package struct SFNTFontFace: Sendable {
     )
   }
 
-  internal func attachingStaticRodata(_ blob: StaticFontBlob) -> SFNTFontFace {
-    SFNTFontFace(
-      familyName: familyName,
-      styleName: styleName,
-      faceID: faceID,
-      faceIndex: faceIndex,
-      weight: weight,
-      fontStyle: fontStyle,
-      metrics: metrics,
-      glyphCount: glyphCount,
-      normalizedVariationCoords: normalizedVariationCoords,
-      activeVariationCoords: activeVariationCoords,
-      baseFaceID: baseFaceID,
-      cmap: cmap,
-      advances: advances,
-      leftSideBearings: leftSideBearings,
-      kerningPairs: kerningPairs,
-      locaOffsets: locaOffsets,
-      glyfData: glyfData,
-      cffTable: cffTable,
-      variations: variations,
-      colorTables: colorTables,
-      openTypeLayoutBox: openTypeLayoutBox,
-      rawFontBacking: .staticRodata(blob)
-    )
-  }
-
   package func glyphID(for scalar: Unicode.Scalar) -> UInt32 {
     let gid = cmap.glyphID(for: scalar)
     return Int(gid) < glyphCount ? gid : 0
@@ -273,8 +295,9 @@ package struct SFNTFontFace: Sendable {
       if let hvar = variations.hvar {
         adv += hvar.advanceDelta(for: glyphID, normalizedCoords: normalizedVariationCoords)
       } else if let gvar = variations.gvar, idx + 1 < locaOffsets.count {
+        let bytes = glyfData
         let ptCount = SFNTGlyphDecoder.glyphPointCount(
-          glyphID: glyphID, glyfBytes: glyfData.span, locaOffsets: locaOffsets
+          glyphID: glyphID, glyfBytes: bytes.span, locaOffsets: locaOffsets
         )
         if ptCount >= 0 {
           adv += gvar.phantomAdvanceDelta(
@@ -324,9 +347,10 @@ package struct SFNTFontFace: Sendable {
       )
     }
     let activeGVar = hasActiveVariations ? variations?.gvar : nil
+    let bytes = glyfData
     let decoded = try? SFNTGlyphDecoder.decodeGlyph(
       glyphID: glyphID,
-      glyfBytes: glyfData.span,
+      glyfBytes: bytes.span,
       locaOffsets: locaOffsets,
       depth: 0,
       gvar: activeGVar,
