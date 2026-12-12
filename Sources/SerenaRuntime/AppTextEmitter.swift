@@ -15,6 +15,7 @@ internal final class AppTextEmitter {
   internal var previousTextTransitionByNodeID: [NodeID: PreviousTextTransitionState] = [:]
   internal var readOnlySelectionHighlights: [NodeID: (range: Range<Int>, color: Color)] = [:]
   internal var selectionHighlightEpoch: UInt64 = 0
+  internal var horizontalReveal: (leaf: NodeID, offset: Float)?
   internal var atlasRevision: UInt64 = 0
   private var lastAtlasRasterizedCount = 0
   private var lastAtlasGeneration: UInt64 = 0
@@ -73,7 +74,8 @@ internal final class AppTextEmitter {
   ) {
     if let (text, textStyle) = node.text {
       let spec = CachedTextSpec(
-        text: text, sharedStyle: internStyle(textStyle), spans: node.textSpans
+        source: CachedTextSource(text: text), sharedStyle: internStyle(textStyle),
+        spans: node.textSpans
       )
       if textByLayoutID[layoutID] != spec {
         textByLayoutID[layoutID] = spec
@@ -89,6 +91,7 @@ internal final class AppTextEmitter {
   internal func pruneNode(_ nodeID: NodeID, layoutID: LayoutNodeID?) {
     if let layoutID { textByLayoutID.removeValue(forKey: layoutID) }
     readOnlySelectionHighlights.removeValue(forKey: nodeID)
+    if horizontalReveal?.leaf == nodeID { horizontalReveal = nil }
     previousTextTransitionByNodeID.removeValue(forKey: nodeID)
   }
 

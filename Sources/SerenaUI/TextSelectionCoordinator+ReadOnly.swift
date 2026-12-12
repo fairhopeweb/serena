@@ -1,6 +1,6 @@
 internal import SerenaA11y
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRuntime
 internal import SerenaText
@@ -117,10 +117,11 @@ extension TextSelectionCoordinator {
 
     let origin = Self.readOnlyTextOrigin(for: nodeID, hits: hits, session: session)
     let localPoint = pointer.position - origin
-    let offset = session.hitTestText(nodeID: nodeID, localPoint: localPoint) ?? 0
+    let caret =
+      session.hitTestText(nodeID: nodeID, localPoint: localPoint) ?? TextCaret(byteOffset: 0)
     applyReadOnlySelectionDown(
       nodeID: nodeID,
-      offset: offset,
+      caret: caret,
       clickCount: pointer.clickCount,
       shiftHeld: pointer.modifiers.contains(.shift),
       position: pointer.position,
@@ -171,7 +172,7 @@ extension TextSelectionCoordinator {
       for: targetNodeID, hits: hits, presentedRects: presentedRects, session: session
     )
     let localPoint = pointer.position - origin
-    guard let liveOffset = session.hitTestText(nodeID: targetNodeID, localPoint: localPoint) else {
+    guard let caret = session.hitTestText(nodeID: targetNodeID, localPoint: localPoint) else {
       return
     }
     let delta = pointer.position - state.downPosition
@@ -179,7 +180,7 @@ extension TextSelectionCoordinator {
       state.didDrag = true
     }
     Self.applyDraggedReadOnlyFocus(
-      targetNodeID: targetNodeID, liveOffset: liveOffset, session: session, into: &state
+      targetNodeID: targetNodeID, caret: caret, session: session, into: &state
     )
     readOnlySelection = state
     syncReadOnlySelectionHighlights(
@@ -257,7 +258,11 @@ extension TextSelectionCoordinator {
     }
     return false
   }
+}
 
+// MARK: - Selection Ranges & Highlights
+
+extension TextSelectionCoordinator {
   internal func clearReadOnlySelection(session: AppSession, markChanged: () -> Void) {
     readOnlySelection = nil
     if session.clearReadOnlySelectionHighlights() {
@@ -347,15 +352,20 @@ extension TextSelectionCoordinator {
       markChanged()
     }
   }
+}
 
+// MARK: - Pointer Anchors & Drag Targets
+
+extension TextSelectionCoordinator {
   private func applyReadOnlySelectionDown(
     nodeID: NodeID,
-    offset: Int,
+    caret: TextCaret,
     clickCount: Int,
     shiftHeld: Bool,
     position: SIMD2<Float>,
     session: AppSession
   ) {
+    let offset = caret.byteOffset
     if shiftHeld, let existing = readOnlySelection {
       readOnlySelection = ReadOnlyTextSelectionState(
         anchor: existing.anchor,
@@ -368,7 +378,7 @@ extension TextSelectionCoordinator {
       return
     }
     if clickCount >= 3 {
-      let line = session.textLineRange(nodeID: nodeID, byteOffset: offset) ?? offset..<offset
+      let line = session.textLineRange(nodeID: nodeID, caret: caret) ?? offset..<offset
       readOnlySelection = ReadOnlyTextSelectionState(
         anchor: ReadOnlyTextSelectionAnchor(nodeID: nodeID, byteOffset: line.lowerBound),
         focus: ReadOnlyTextSelectionAnchor(nodeID: nodeID, byteOffset: line.upperBound),
@@ -402,10 +412,11 @@ extension TextSelectionCoordinator {
 
   private static func applyDraggedReadOnlyFocus(
     targetNodeID: NodeID,
-    liveOffset: Int,
+    caret: TextCaret,
     session: AppSession,
     into state: inout ReadOnlyTextSelectionState
   ) {
+    let liveOffset = caret.byteOffset
     if targetNodeID == state.anchor.nodeID {
       switch state.granularity {
       case .character(let anchorOff):
@@ -423,7 +434,7 @@ extension TextSelectionCoordinator {
         )
       case .line(let origin):
         let liveLine =
-          session.textLineRange(nodeID: targetNodeID, byteOffset: liveOffset)
+          session.textLineRange(nodeID: targetNodeID, caret: caret)
           ?? liveOffset..<liveOffset
         state.anchor = ReadOnlyTextSelectionAnchor(
           nodeID: targetNodeID, byteOffset: min(origin.lowerBound, liveLine.lowerBound)

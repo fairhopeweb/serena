@@ -42,6 +42,8 @@ package struct VisualContent: Sendable, Equatable {
   internal var canvasPrimitives: [CanvasPrimitive]
   internal var selectionHighlightRects: [LayoutRect]
   internal var selectionHighlightColor: Color
+  internal var caretRects: [LayoutRect] = []
+  internal var caretColor: Color = .clear
 
   package init(
     gradient: NodeGradient? = nil,
@@ -420,6 +422,16 @@ extension NodeVisual {
   package var clipShapePrimitives: [CanvasPrimitive] {
     get { cold.value?.layer.clipShapePrimitives ?? [] }
     set { setCold(\.layer.clipShapePrimitives, to: newValue, default: []) }
+  }
+
+  internal var caretRects: [LayoutRect] {
+    get { cold.value?.content.caretRects ?? [] }
+    set { setCold(\.content.caretRects, to: newValue, default: []) }
+  }
+
+  package var caretColor: Color {
+    get { cold.value?.content.caretColor ?? .clear }
+    set { setCold(\.content.caretColor, to: newValue, default: .clear) }
   }
 
   package var selectionHighlightRects: [LayoutRect] {

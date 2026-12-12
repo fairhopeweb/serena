@@ -1,5 +1,6 @@
 internal import SerenaA11y
 internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRuntime
 internal import SerenaUI
@@ -245,7 +246,14 @@ extension DesktopWindowLoop {
     scaleOverride: Float? = nil,
     windowFactory: (@Sendable (WindowConfig) throws -> any LiveWindowHost)?
   ) throws -> any LiveWindowHost {
-    let effectiveVisible = options.visible && descriptor.initiallyVisible
+    #if os(Windows)
+      // AccessKit subclasses the HWND before the first show or focus.
+      let effectiveVisible =
+        !options.enableAccessibility && options.visible
+        && descriptor.initiallyVisible
+    #else
+      let effectiveVisible = options.visible && descriptor.initiallyVisible
+    #endif
     var windowConfig = descriptor.makeWindowConfig(visible: effectiveVisible)
     if let scaleOverride, scaleOverride.isFinite, scaleOverride > 0.0 {
       windowConfig.scaleFactor = WindowConfig.sanitizeScale(scaleOverride)
@@ -393,6 +401,7 @@ extension DesktopWindowLoop {
       return
     }
 
+    Self.installWindowAccessibility(slot.context)
     slot.applyPendingShellUpdates()
     if Self.shouldStopGlobal(session: session)
       || slot.context.shellControls.isCloseRequested

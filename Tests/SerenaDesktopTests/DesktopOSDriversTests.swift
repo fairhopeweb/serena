@@ -1,5 +1,4 @@
 import SerenaCore
-import SerenaHost
 import SerenaHostSPI
 import Synchronization
 import Testing
@@ -74,7 +73,7 @@ struct DesktopOSDriversTests {
     #expect(launcher is SystemDesktopLauncherDriver)
   }
 
-  @Test("DesktopOSDrivers.registerDefaultFactories wires SerenaHost default coordinators")
+  @Test("DesktopOSDrivers.registerDefaultFactories wires SerenaHostSPI default coordinators")
   func registerDefaultFactoriesWiresCoordinators() {
     DesktopOSDrivers.registerDefaultFactories()
     #expect(!(FileDialogCenter().driver is MockFileDialogDriver))

@@ -1,5 +1,6 @@
 import CSDL3
 import SerenaCore
+import SerenaHostSPI
 import Testing
 
 @testable import SerenaHost

@@ -1,4 +1,3 @@
-package import SerenaHostSPI
 import Synchronization
 
 /// Honest `SystemTrayDriver` for platforms without a native system-tray implementation.

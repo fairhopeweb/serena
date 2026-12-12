@@ -1,7 +1,7 @@
 private import SerenaA11y
 public import SerenaCore
 private import SerenaGPU
-public import SerenaHost
+public import SerenaHostSPI
 public import SerenaLayout
 private import SerenaMotion
 public import SerenaRender

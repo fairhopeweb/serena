@@ -1,6 +1,6 @@
 internal import SerenaA11y
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaMotion
 internal import SerenaRuntime
@@ -436,28 +436,23 @@ extension InspectorAdapterCodec {
     var encodedChildren: [JSONValue]
   }
 
-  /// Builds `JSONValue` directly from `SemanticTree` iteratively and cycle-safely without
-  /// intermediate JSON string encoding or reparsing.
   internal static func encodeSemanticTree(
-    _ tree: SemanticTree,
+    _ tree: SemanticTree, revision: InspectorTreeRevision,
     includeProvenance: Bool,
     includeBounds: Bool
   ) -> JSONValue {
-    let encodedRoot: JSONValue
-    if let rootNode = tree.nodes[tree.rootID] {
-      encodedRoot = encodeSemanticRoot(
-        rootNode,
-        in: tree,
-        includeProvenance: includeProvenance,
-        includeBounds: includeBounds
+    let encodedRoot = tree.nodes[tree.rootID].map {
+      encodeSemanticRoot(
+        $0, in: tree, includeProvenance: includeProvenance, includeBounds: includeBounds
       )
-    } else {
-      encodedRoot = .null
     }
     return .object([
-      "rootID": .int(Int64(clamping: tree.rootID.rawValue)),
-      "focusedID": tree.focusedID.map { .int(Int64(clamping: $0.rawValue)) } ?? .null,
-      "tree": encodedRoot,
+      "windowID": .string(revision.windowID),
+      "semanticRevision": .string(revision.token),
+      "needsCommit": .bool(revision.pending),
+      "rootID": .string(String(tree.rootID.rawValue)),
+      "focusedID": tree.focusedID.map { .string(String($0.rawValue)) } ?? .null,
+      "tree": encodedRoot ?? .null,
     ])
   }
 
@@ -508,7 +503,7 @@ extension InspectorAdapterCodec {
     children: [JSONValue]
   ) -> JSONValue {
     var fields: [String: JSONValue] = [
-      "id": .int(Int64(clamping: node.id.rawValue)),
+      "id": .string(String(node.id.rawValue)),
       "role": .string(node.role.jsonName),
     ]
     if let key = node.key { fields["key"] = .string(key) }

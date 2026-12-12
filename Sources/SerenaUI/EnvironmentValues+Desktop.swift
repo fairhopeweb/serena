@@ -1,4 +1,4 @@
-public import SerenaHost
+public import SerenaHostSPI
 public import SerenaLayout
 private import Synchronization
 

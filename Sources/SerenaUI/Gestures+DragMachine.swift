@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaMotion
 
 internal enum DragGestureMachine: PureStateMachine {

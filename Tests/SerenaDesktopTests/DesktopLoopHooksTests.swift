@@ -1,6 +1,6 @@
 import SerenaA11y
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import SerenaRender
 import SerenaRuntime
 import Synchronization

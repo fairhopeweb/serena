@@ -2,6 +2,7 @@ import Observation
 import SerenaCore
 import SerenaDesktop
 import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime
@@ -317,15 +318,7 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
           #expect(mock.visibilityHistory.contains(false))
 
           let model = try #require(modelBox.withLock { $0 })
-          await { @AppActor in model.rowCount = 5 }()
-
-          let resized = await waitUntilDesktopCondition {
-            guard mock.presentedTimestamps.count >= 2,
-              mock.frameHistory.contains(where: { abs($0.height - 250.0) <= 1.0 })
-            else { return false }
-            return await abs(handle.appHost.environment.viewportSize.y - 250.0) <= 1.0
-          }
-          try #require(resized)
+          try await Self.checkPanelHandoff(handle: handle, mock: mock, model: model)
           controller.requestStop()
         }
       )
@@ -340,6 +333,44 @@ struct Phase36PanelDaemonAndDisplayLinkTests {
     for idx in 1..<timestamps.count {
       #expect(timestamps[idx] > timestamps[idx - 1])
     }
+  }
+
+  @AppActor
+  private static func checkPanelHandoff(
+    handle: DesktopWindowHandle, mock: Phase36OverlayMockHost, model: FitHeightModel
+  ) async throws {
+    let prewarmed = await waitUntilDesktopCondition {
+      guard abs(mock.windowFrame().height - 100) <= 1 else { return false }
+      return await abs(handle.appHost.environment.viewportSize.y - 100) <= 1
+    }
+    try #require(prewarmed)
+    model.rowCount = 5
+    let resized = await waitUntilDesktopCondition {
+      guard mock.frameHistory.contains(where: { abs($0.height - 250) <= 1 }),
+        abs(mock.windowFrame().height - 250) <= 1
+      else { return false }
+      return await abs(handle.appHost.environment.viewportSize.y - 250) <= 1
+    }
+    try #require(resized)
+    #expect(!mock.windowState.isVisible)
+    #expect(mock.presentedTimestamps.isEmpty)
+    #expect(await handle.appHost.pipeline.renderedFrameCount == 0)
+
+    handle.appHost.environment.panelController.show(id: "launcher")
+    let shown = await waitUntilDesktopCondition {
+      mock.windowState.isVisible && !mock.presentedTimestamps.isEmpty
+    }
+    try #require(shown)
+    #expect(abs(handle.appHost.environment.viewportSize.y - 250) <= 1)
+    #expect(handle.appHost.environment.displayRefreshHz == 120)
+    let firstCount = mock.presentedTimestamps.count
+    model.rowCount = 6
+    let presented = await waitUntilDesktopCondition {
+      guard mock.presentedTimestamps.count > firstCount, abs(mock.windowFrame().height - 300) <= 1
+      else { return false }
+      return await abs(handle.appHost.environment.viewportSize.y - 300) <= 1
+    }
+    try #require(presented)
   }
 
   @Test(

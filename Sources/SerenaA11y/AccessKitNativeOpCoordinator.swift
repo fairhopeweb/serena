@@ -1,4 +1,5 @@
 internal import CAccessKit
+package import SerenaLayout
 
 /// Serializes native operations without holding the condition variable across FFI. The owner
 /// keeps the library and any adapter in use alive until it has honored detach or close.
@@ -211,7 +212,45 @@ extension AccessKitLiveDriver {
 
   /// Counts a delivery only when the native OS adapter executes the tree update factory.
   @discardableResult
-  package func deliverUpdate(_ update: AccessKitEncodedUpdate) -> Bool {
+  package func deliverUpdate(
+    _ update: AccessKitEncodedUpdate, tree: SemanticTree? = nil
+  ) -> Bool {
+    withAttachedAdapter { library, adapter in
+      adapter.callbacks.publish(update, tree: tree)
+      return AccessKitNativeDelivery.pushUpdate(
+        update, libraryBox: library.box, procs: library.procs, adapter: adapter
+      )
+    }
+  }
+
+  /// The macOS adapter returns owned events. Unix uses a void function; Windows handles
+  /// window focus inside its window procedure, not through the subclassing API.
+  package func updateWindowState(focused: Bool?, bounds: LayoutRect?) {
+    _ = withAttachedAdapter { library, adapter in
+      #if os(Linux)
+        if let bounds, let setBounds = unsafe library.procs.setBounds {
+          let rect = serena_accesskit_rect(
+            x0: Double(bounds.x), y0: Double(bounds.y),
+            x1: Double(bounds.x) + Double(bounds.width),
+            y1: Double(bounds.y) + Double(bounds.height)
+          )
+          unsafe setBounds(adapter.pointer, rect, rect)
+        }
+        if let focused { unsafe library.procs.focus?(adapter.pointer, focused) }
+      #elseif os(macOS)
+        if let focused, let focus = unsafe library.procs.focus,
+          let events = unsafe focus(adapter.pointer, focused)
+        {
+          unsafe library.procs.platformQueuedEventsRaise?(events)
+        }
+      #endif
+      return false
+    }
+  }
+
+  private func withAttachedAdapter(
+    _ deliver: (AccessKitNativeOpCoordinator.Library, AccessKitNativeAdapterBox) -> Bool
+  ) -> Bool {
     let work = nativeOpLock.withTurn {
       slot, thread -> (AccessKitNativeOpCoordinator.Library, AccessKitNativeAdapterBox)? in
       guard case .idle(let adapter?) = slot.phase, let library = slot.library else { return nil }
@@ -219,12 +258,7 @@ extension AccessKitLiveDriver {
       return (library, adapter)
     }
     guard let (library, adapter) = work else { return false }
-    let delivered = AccessKitNativeDelivery.pushUpdate(
-      update,
-      libraryBox: library.box,
-      procs: library.procs,
-      adapter: adapter
-    )
+    let delivered = deliver(library, adapter)
     nativeOpLock.finish(library, retaining: adapter, delivered: delivered)
     return delivered
   }

@@ -1,4 +1,5 @@
 private import SerenaCore
+internal import SerenaHostSPI
 
 /// Stable touch-device and finger identity tracked across SDL3 `FINGER_DOWN`/`UP`/`CANCELED`.
 internal struct TouchFingerKey: BitwiseCopyable, Sendable, Equatable, Hashable {

@@ -1,5 +1,6 @@
 import SerenaCore
 import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import Synchronization
 import Testing

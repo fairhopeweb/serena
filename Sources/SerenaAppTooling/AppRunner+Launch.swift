@@ -1,7 +1,7 @@
 public import Logging
 private import SerenaCore
 internal import SerenaDesktop
-internal import SerenaHost
+internal import SerenaHostSPI
 public import SerenaInspector
 internal import SerenaTesting
 public import SerenaUI
@@ -231,8 +231,9 @@ extension SerenaAppRunner {
       _ = try await session.stepFrame(at: session.clock.now.seconds, recordTrace: true)
     }
 
-    if let scriptPath = args.scriptPath {
-      let events = try ScriptReplay.parseFile(at: scriptPath)
+    let events =
+      try args.fixture?.events ?? args.scriptPath.map { try ScriptReplay.parseFile(at: $0) }
+    if let events {
       try await ScriptReplay.replay(events, on: session, fps: args.fps, recordTrace: recordTrace)
     }
 
@@ -265,13 +266,29 @@ extension SerenaAppRunner {
       try POSIXFileIO.writeBytes(png, to: snapPath)
       writtenFiles.append(snapPath)
     }
+    var snapshots: (tree: String?, trace: String?) = (nil, nil)
+    if args.fixture != nil {
+      snapshots = try await session.fixtureSnapshots(
+        includeTree: args.treePath != nil, includeTrace: args.tracePath != nil
+      )
+    }
     if let treePath = args.treePath {
-      let tree = try await session.treeJSON(includeProvenance: true, includeBounds: true)
+      let tree: String
+      if let projected = snapshots.tree {
+        tree = projected
+      } else {
+        tree = try await session.treeJSON(includeProvenance: true, includeBounds: true)
+      }
       try POSIXFileIO.writeUTF8(tree, to: treePath)
       writtenFiles.append(treePath)
     }
     if let tracePath = args.tracePath {
-      let jsonl = await session.host.exportTraceJSONL()
+      let jsonl: String
+      if let projected = snapshots.trace {
+        jsonl = projected
+      } else {
+        jsonl = await session.host.exportTraceJSONL()
+      }
       try POSIXFileIO.writeUTF8(jsonl, to: tracePath)
       writtenFiles.append(tracePath)
     }

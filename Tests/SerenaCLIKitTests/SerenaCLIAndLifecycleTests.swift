@@ -3,7 +3,7 @@ import Logging
 import SerenaAppTooling
 import SerenaCore
 import SerenaDesktop
-import SerenaHost
+import SerenaHostSPI
 import SerenaInspector
 import SerenaRuntime
 import SerenaTesting

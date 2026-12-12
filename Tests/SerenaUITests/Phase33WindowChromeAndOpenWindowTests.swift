@@ -2,7 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaDesktop
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime

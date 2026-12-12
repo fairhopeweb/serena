@@ -1,5 +1,4 @@
 import SerenaCore
-import SerenaHost
 import SerenaHostSPI
 import SerenaLayout
 import SerenaWebView

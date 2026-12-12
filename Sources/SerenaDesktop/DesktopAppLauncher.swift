@@ -1,6 +1,7 @@
 package import SerenaA11y
 package import SerenaCore
 package import SerenaHost
+package import SerenaHostSPI
 package import SerenaRender
 internal import SerenaRuntime
 public import SerenaUI
@@ -31,17 +32,22 @@ public enum DesktopAppError: Error, Sendable, Equatable, CustomStringConvertible
 }
 
 /// Telemetry summary returned when a desktop application window session exits cleanly.
-public struct DesktopWindowStats: Sendable, Equatable {
-  public let windowsOpened: Int
-  public let framesPresented: Int
-  public let eventsDispatched: Int
-  public let idleWaits: Int
-  public let usedHardwareSurface: Bool
-  public let videoDriver: String
-  public let a11yUpdatesSubmitted: Int
-  public let a11yActionsDispatched: Int
+package struct DesktopWindowStats: Sendable, Equatable {
+  package let windowsOpened: Int
+  package let framesPresented: Int
+  package let eventsDispatched: Int
+  package let idleWaits: Int
+  package let usedHardwareSurface: Bool
+  package let videoDriver: String
+  /// Encoded semantic changes, including snapshots held pending native activation.
+  package let a11yUpdatesSubmitted: Int
+  /// Encoded changes for which no native adapter was attached.
+  package let a11yHeadlessDeliveries: Int
+  /// Full activation snapshots and subsequent updates consumed by native adapters.
+  package let a11yNativeDeliveries: Int
+  package let a11yActionsDispatched: Int
 
-  public init(
+  package init(
     windowsOpened: Int,
     framesPresented: Int,
     eventsDispatched: Int,
@@ -49,6 +55,8 @@ public struct DesktopWindowStats: Sendable, Equatable {
     usedHardwareSurface: Bool,
     videoDriver: String,
     a11yUpdatesSubmitted: Int = 0,
+    a11yHeadlessDeliveries: Int = 0,
+    a11yNativeDeliveries: Int = 0,
     a11yActionsDispatched: Int = 0
   ) {
     self.windowsOpened = windowsOpened
@@ -58,13 +66,15 @@ public struct DesktopWindowStats: Sendable, Equatable {
     self.usedHardwareSurface = usedHardwareSurface
     self.videoDriver = videoDriver
     self.a11yUpdatesSubmitted = a11yUpdatesSubmitted
+    self.a11yHeadlessDeliveries = a11yHeadlessDeliveries
+    self.a11yNativeDeliveries = a11yNativeDeliveries
     self.a11yActionsDispatched = a11yActionsDispatched
   }
 }
 
 /// Thread-safe handle allowing tests, signals, or background tasks to wake Thread 0, close a
 /// specific open window, or request graceful application shutdown without lock inversion.
-public final class DesktopAppController: Sendable {
+package final class DesktopAppController: Sendable {
   private struct State: Sendable {
     var stopRequested: Bool = false
     var pendingWindowCloses: Set<String> = []
@@ -74,15 +84,15 @@ public final class DesktopAppController: Sendable {
 
   private let state = Mutex(State())
 
-  public init() {}
+  package init() {}
 
   /// Whether `requestStop()` has been called on this controller.
-  public var isStopRequested: Bool {
+  package var isStopRequested: Bool {
     state.withLock { $0.stopRequested }
   }
 
   /// Requests graceful exit of all open windows and immediately wakes OS Thread 0.
-  public func requestStop() {
+  package func requestStop() {
     let (wakeHandle, onStop): ((any WindowWakeHandle)?, (@Sendable () -> Void)?) = state.withLock {
       current in
       current.stopRequested = true
@@ -93,7 +103,7 @@ public final class DesktopAppController: Sendable {
   }
 
   /// Requests closing only the window matching `windowID`, keeping sibling windows alive.
-  public func requestClose(windowID: String) {
+  package func requestClose(windowID: String) {
     let wakeHandle = state.withLock { current -> (any WindowWakeHandle)? in
       current.pendingWindowCloses.insert(windowID)
       return current.wakeHandle
@@ -102,7 +112,7 @@ public final class DesktopAppController: Sendable {
   }
 
   /// Wakes OS Thread 0 from an idle `waitEvents` sleep without stopping the application.
-  public func wake() {
+  package func wake() {
     let wakeHandle = state.withLock { $0.wakeHandle }
     wakeHandle?.wake()
   }
@@ -246,17 +256,25 @@ package struct DesktopWindowHandle: Sendable {
   package let controller: DesktopAppController
   package let host: any LiveWindowHost
   package let appHost: SerenaAppHost<AnyView>
+  private weak var accessibilityBridge: DesktopAccessibilityBridge?
 
-  package init(
+  /// Window-wrapped tree accepted by the accessibility adapter, independent of native activation.
+  package var submittedAccessibility: (sequence: UInt64, tree: SemanticTree)? {
+    accessibilityBridge?.submittedSnapshot
+  }
+
+  internal init(
     windowID: String,
     controller: DesktopAppController,
     host: any LiveWindowHost,
-    appHost: SerenaAppHost<AnyView>
+    appHost: SerenaAppHost<AnyView>,
+    accessibilityBridge: DesktopAccessibilityBridge?
   ) {
     self.windowID = windowID
     self.controller = controller
     self.host = host
     self.appHost = appHost
+    self.accessibilityBridge = accessibilityBridge
   }
 }
 

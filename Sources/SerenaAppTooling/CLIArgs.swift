@@ -54,6 +54,8 @@ public struct CLIArgs: Sendable, Equatable {
   package var snapPath: String?
   package var treePath: String?
   package var scriptPath: String?
+  internal var fixtureRequest: FixtureRequest?
+  internal var fixture: FailureFixture?
   package var tracePath: String?
   package var stripPath: String?
   package var videoPath: String?
@@ -156,7 +158,7 @@ public struct CLIArgs: Sendable, Equatable {
 
   /// Whether any headless export, script replay, or scene-listing flag was specified.
   package var hasHeadlessOutputFlags: Bool {
-    hasHeadlessOutputs || scriptPath != nil || listScenes
+    hasHeadlessOutputs || scriptPath != nil || fixtureRequest != nil || listScenes
   }
 
   /// Whether `SERENA_HEADLESS` is set to a truthy value (`1`, `true`, `yes`) in configuration.
@@ -229,6 +231,7 @@ public struct CLIArgs: Sendable, Equatable {
       ? Array(rawArguments.dropFirst())
       : rawArguments
     var result = CLIArgs()
+    var flags: [String] = []
     var extras: [String] = []
     var index = 0
 
@@ -250,6 +253,7 @@ public struct CLIArgs: Sendable, Equatable {
         continue
       }
       if let (flag, inlineValue) = Self.splitFlag(token) {
+        flags.append(flag)
         if Self.boolFlags.contains(flag) {
           if inlineValue != nil {
             throw .unknownFlag("\(flag)=...")
@@ -275,6 +279,9 @@ public struct CLIArgs: Sendable, Equatable {
       }
       extras.append(token)
       index += 1
+    }
+    if !result.showHelp, let request = result.fixtureRequest {
+      try request.validate(flags: flags, args: result, hasExtras: !extras.isEmpty)
     }
     return (result, extras)
   }
@@ -315,13 +322,17 @@ extension CLIArgs {
     "--snap", "--tree", "--script", "--trace", "--strip", "--video",
     "--at", "--size", "--scale", "--theme", "--fps", "--frames", "--cols",
     "--scene", "--inspector-sock", "--inspector-tcp", "--hot-tokens",
-    "--title", "--present-mode", "--log-level",
+    "--title", "--present-mode", "--log-level", "--capture-fixture", "--replay-fixture",
   ]
 
   private static let builtInHelpLines: [String] = [
     "  --snap <out.png>           Write deterministic RGBA8 PNG snapshot.",
     "  --tree <out.json>          Write semantic + layout + #fileID:#line tree JSON.",
     "  --script <file.json>       Replay timestamped synthetic input script JSON.",
+    "  --capture-fixture <json>   Save --scene and sanitized --script for a public test scene.",
+    "                             Pointer, scroll, resize, theme and settle events only.",
+    "  --replay-fixture <json>    Replay a trusted fixture in this app. No automatic exports.",
+    "                             --tree, --snap and --trace may expose private content.",
     "  --trace <out.jsonl>        Write motion-lint JSONL trace.",
     "  --strip <out.png>          Write tiled contact-sheet PNG across --frames.",
     "  --video <out.mp4>          Encode raw RGBA8 video via ffmpeg (.mp4/.mov/.webm).",
@@ -376,6 +387,8 @@ extension CLIArgs {
     case "--snap": result.snapPath = value
     case "--tree": result.treePath = value
     case "--script": result.scriptPath = value
+    case "--capture-fixture": result.fixtureRequest = .capture(value)
+    case "--replay-fixture": result.fixtureRequest = .replay(value)
     case "--trace": result.tracePath = value
     case "--strip": result.stripPath = value
     case "--video": result.videoPath = value

@@ -1,7 +1,7 @@
 import SerenaA11y
 package import SerenaCore
 import SerenaEdit
-package import SerenaHost
+package import SerenaHostSPI
 package import SerenaLayout
 package import SerenaRuntime
 import SerenaText
@@ -160,14 +160,18 @@ internal final class SubtreeDirtyTracker: Sendable {
     handler?()
   }
 
-  internal func isDirty(slot: Int) -> Bool {
+  internal enum SlotStatus {
+    case clean, dirty, transferred
+  }
+
+  internal func status(slot: Int, parent: Int?) -> SlotStatus {
     state.withLock { current in
       guard slot >= 0 && slot < current.generations.count,
         Self.isActive(slot, in: current.activeWords)
-      else {
-        return true
-      }
-      return (current.dirtyWords[slot >> 6] & (UInt64(1) << UInt64(slot & 63))) != 0
+      else { return .dirty }
+      guard current.parents[slot] == parent else { return .transferred }
+      let mask = UInt64(1) << UInt64(slot & 63)
+      return (current.dirtyWords[slot >> 6] & mask) == 0 ? .clean : .dirty
     }
   }
 
@@ -321,14 +325,17 @@ internal final class SubtreeDirtyTracker: Sendable {
 }
 
 /// Binding connecting an interactive `TextField` node to its underlying `SerenaEdit.TextEdit`.
-internal enum TextEditBinding {
-  case controller(TextFieldController, onChange: (@AppActor (String) -> Void)?)
-  case retained(nodeID: NodeID, onChange: @AppActor (String) -> Void)
+internal struct TextEditBinding {
+  let controller: TextFieldController
+  var onChange: (@AppActor (String) -> Void)?
 }
 
 /// Text input binding bundled with multiline (`TextEditor`), secure (`SecureField`), and
 /// submit callback behavior.
 internal struct TextFieldBinding {
+  /// Displayed caret or IME clause captured with the text leaf, never a live controller read.
+  var inputSelection: (selection: TextSelection, affinity: TextCaretAffinity)?
+  var pendingSpans: (@AppActor (String) -> [TextSpan])?
   var editBinding: TextEditBinding
   var isMultiline: Bool
   var isSecure: Bool
@@ -358,9 +365,7 @@ internal enum TextSelectionDragGranularity: Sendable, Equatable {
 internal enum TextSelectionDragState: Sendable, Equatable {
   case idle
   case active(
-    fieldNodeID: NodeID,
-    textNodeID: NodeID,
-    presentationDelta: SIMD2<Float>,
+    fieldNodeID: NodeID, textNodeID: NodeID, windowToLayout: HitTransform,
     granularity: TextSelectionDragGranularity
   )
 }
@@ -459,21 +464,7 @@ package struct ActionRecord {
     return created
   }
 
-  internal var textEditBinding: TextEditBinding? {
-    get { textFieldBinding?.editBinding }
-    set {
-      if let newValue {
-        textFieldBinding = TextFieldBinding(
-          newValue,
-          isMultiline: textFieldBinding?.isMultiline ?? false,
-          isSecure: textFieldBinding?.isSecure ?? false,
-          onSubmit: textFieldBinding?.onSubmit
-        )
-      } else {
-        textFieldBinding = nil
-      }
-    }
-  }
+  internal var textEditBinding: TextEditBinding? { textFieldBinding?.editBinding }
 }
 
 /// Pre-layout semantic metadata produced during view lowering.
@@ -505,7 +496,6 @@ internal final class SubtreeCacheStore {
   internal var nextSubtreeCacheToken: UInt64 = 1
   internal var evaluationCountByDebugID: [String: Int] = [:]
   internal var totalSubtreeEvaluations: Int = 0
-  internal var retainedTextEdits: [NodeID: TextEdit] = [:]
   internal var textFieldStatePathsByNodeID: [NodeID: StructuralPath] = [:]
   internal var retainedPickerMenuStates: [NodeID: PickerMenuState] = [:]
   internal var previousFocusedNodeID: SemanticNodeID?

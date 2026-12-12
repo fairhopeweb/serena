@@ -47,7 +47,7 @@ package struct MotionTrace: Sendable {
     self.width = width.isFinite ? width : 0.0
     self.height = height.isFinite ? height : 0.0
     self.hz = hz.isFinite ? max(hz, 1.0) : 120.0
-    self.scale = scale.isFinite ? max(scale, 1.0) : 1.0
+    self.scale = scale.isFinite && scale > 0 ? scale : 1.0
   }
 
   /// Number of recorded frames.
@@ -170,7 +170,8 @@ package struct MotionTrace: Sendable {
   }
 
   /// Serializes the recorded trace as deterministic motion-lint JSONL.
-  package func toJSONL() -> String {
+  /// `mapNodeID` can assign stable fixture identities, including references in exit events.
+  package func toJSONL(mapNodeID: (UInt64) -> UInt64 = { $0 }) -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
 
@@ -195,7 +196,7 @@ package struct MotionTrace: Sendable {
     for frame in frames {
       let nodes = frame.nodes.map { node in
         TraceNodeRecord(
-          id: node.id.rawValue,
+          id: mapNodeID(node.id.rawValue),
           x: Self.sanitizeNumber(Double(node.rect.x)),
           y: Self.sanitizeNumber(Double(node.rect.y)),
           w: Self.sanitizeNumber(Double(node.rect.width)),
@@ -211,7 +212,7 @@ package struct MotionTrace: Sendable {
         t: Self.sanitizeNumber(frame.time * 1_000.0),
         n: frame.index,
         e: nodes,
-        g: frame.exited.isEmpty ? nil : frame.exited.map(\.rawValue)
+        g: frame.exited.isEmpty ? nil : frame.exited.map { mapNodeID($0.rawValue) }
       )
       if let encoded = try? encoder.encode(record) {
         out += String(decoding: encoded, as: UTF8.self)

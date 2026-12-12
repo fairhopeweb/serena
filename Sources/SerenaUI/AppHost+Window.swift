@@ -1,6 +1,6 @@
 private import SerenaA11y
 package import SerenaCore
-public import SerenaHost
+public import SerenaHostSPI
 package import SerenaLayout
 package import SerenaRender
 package import SerenaRuntime
@@ -111,20 +111,17 @@ extension SerenaAppHost {
     return thresholds
   }
 
-  package var activeTextInputRect: LayoutRect? {
-    guard let focusedSemID = tables.focusState.focusedNodeID,
-      tables.isEffectivelyInteractive(focusedSemID, session: session, subtreeCache: subtreeCache),
-      let semNode = semanticTree.node(for: focusedSemID),
-      !semNode.states.contains(.readOnly)
+  package var activeTextInputAnchor: TextInputAnchor? {
+    guard let id = tables.focusState.focusedNodeID,
+      tables.isEffectivelyInteractive(id, session: session, subtreeCache: subtreeCache),
+      let node = semanticTree.node(for: id), !node.states.contains(.readOnly),
+      let record = tables.actionsByNodeID[NodeID(id.rawValue)], !record.disabled,
+      let field = record.textFieldBinding
     else { return nil }
-    let nodeID = NodeID(focusedSemID.rawValue)
-    let record = tables.actionsByNodeID[nodeID]
-    guard record?.disabled != true else { return nil }
-    guard
-      record?.textEditBinding != nil || semNode.role == .textField
-        || semNode.role == .multilineTextField
-    else { return nil }
-    return session.lastLayoutRect(for: nodeID)
+    return TextSelectionCoordinator.inputAnchor(
+      for: field, fieldNodeID: NodeID(id.rawValue),
+      textNodeID: record.textContentNodeID ?? NodeID(id.rawValue), session: session
+    )
   }
 
   package func windowDragRegions() -> [LayoutRect] {

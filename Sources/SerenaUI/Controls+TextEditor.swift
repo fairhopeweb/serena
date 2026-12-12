@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 private import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 private import SerenaLayout
 private import SerenaMotion
 internal import SerenaRuntime
@@ -141,6 +141,14 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         to: nodeID,
         into: &node
       )
+      if case .attributed(let binding) = backing {
+        node.action?.textFieldBinding?.pendingSpans = { text in
+          let displayed = SerenaAttributedTextCodec.applyPlainTextEdit(
+            oldAttributed: binding.wrappedValue, newText: text
+          )
+          return SerenaAttributedTextCodec.extractPlainTextAndSpans(from: displayed).spans
+        }
+      }
     }
     return [node]
   }
@@ -195,6 +203,8 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
 
     var childPatch = StylePatch(role: .text, label: displayText)
     childPatch.layout.alignSelf = .stretch
+    // The scroll container measures its extent from the full text leaf, not the viewport.
+    childPatch.layout.flexShrink = 0
     return session.makeLeafNode(
       path: path,
       patch: childPatch,
@@ -226,7 +236,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         current.text,
         [],
         current.selection.range,
-        .controller(controller, onChange: combined)
+        .init(controller: controller, onChange: combined)
       )
     case .binding(let textBinding):
       let statePath = nodePath.child(tag: 0x2A, value: 0)
@@ -244,17 +254,22 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         current.text,
         [],
         current.selection.range,
-        .controller(controller, onChange: combined)
+        .init(controller: controller, onChange: combined)
       )
     case .attributed(let attrBinding):
-      let (plain, spans) = SerenaAttributedTextCodec.extractPlainTextAndSpans(
-        from: attrBinding.wrappedValue
-      )
+      let attributed = attrBinding.wrappedValue
       let statePath = nodePath.child(tag: 0x2A, value: 0)
       let controller = session.retainTextFieldController(
-        at: statePath, externalText: plain, nodeID: nodePath.nodeID
+        at: statePath, externalText: String(attributed.characters), nodeID: nodePath.nodeID
       )
       let current = controller.edit
+      // Shape attributed runs at their displayed byte offsets without writing preedit to the model.
+      let displayed =
+        current.isComposing
+        ? SerenaAttributedTextCodec.applyPlainTextEdit(
+          oldAttributed: attributed, newText: current.text
+        ) : attributed
+      let (_, spans) = SerenaAttributedTextCodec.extractPlainTextAndSpans(from: displayed)
       let combined: @AppActor (String) -> Void = { updated in
         attrBinding.wrappedValue = SerenaAttributedTextCodec.applyPlainTextEdit(
           oldAttributed: attrBinding.wrappedValue,
@@ -266,7 +281,7 @@ public struct TextEditor: PrimitiveView, ViewLowerable, DirectTextStyleControl {
         current.text,
         spans,
         current.selection.range,
-        .controller(controller, onChange: combined)
+        .init(controller: controller, onChange: combined)
       )
     }
   }

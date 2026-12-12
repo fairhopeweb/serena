@@ -1,5 +1,4 @@
 private import SerenaCore
-public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `DesktopLauncherDriver` for platforms without a native desktop workspace launcher.

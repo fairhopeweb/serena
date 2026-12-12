@@ -80,6 +80,14 @@ internal struct AccessKitNativeProcs: Sendable {
       @convention(c) (UnsafeMutableRawPointer, TreeUpdateFactoryFn, UnsafeMutableRawPointer?) ->
       UnsafeMutableRawPointer?
   #endif
+  #if os(Linux)
+    typealias FocusFn = @convention(c) (UnsafeMutableRawPointer, Bool) -> Void
+  #else
+    typealias FocusFn =
+      @convention(c) (UnsafeMutableRawPointer, Bool) -> UnsafeMutableRawPointer?
+  #endif
+  typealias SetBoundsFn =
+    @convention(c) (UnsafeMutableRawPointer, serena_accesskit_rect, serena_accesskit_rect) -> Void
   typealias QueuedEventsRaiseFn = @convention(c) (UnsafeMutableRawPointer) -> Void
   typealias AdapterFreeFn = @convention(c) (UnsafeMutableRawPointer) -> Void
 
@@ -99,6 +107,8 @@ internal struct AccessKitNativeProcs: Sendable {
   let platformAdapterNew: AdapterNewFn
   let platformAdapterUpdateIfActive: UpdateIfActiveFn
   let platformAdapterFree: AdapterFreeFn
+  let focus: FocusFn?
+  let setBounds: SetBoundsFn?
   let platformQueuedEventsRaise: QueuedEventsRaiseFn?
 }
 
@@ -149,6 +159,16 @@ internal enum AccessKitLibraryLoader {
 
   static var requiresQueuedEventsRaise: Bool {
     Self.platformAdapterSymbolNames?.raise != nil
+  }
+
+  static var focusSymbol: String? {
+    #if os(macOS)
+      "accesskit_macos_subclassing_adapter_update_view_focus_state"
+    #elseif os(Linux)
+      "accesskit_unix_adapter_update_window_focus_state"
+    #else
+      nil  // The Windows subclass handles focus messages directly.
+    #endif
   }
 
   static var platformAdapterSymbolNames:
@@ -336,6 +356,8 @@ extension AccessKitLibraryLoader {
     let adapterNew: UnsafeMutableRawPointer?
     let adapterUpdate: UnsafeMutableRawPointer?
     let adapterFree: UnsafeMutableRawPointer?
+    let focus: UnsafeMutableRawPointer?
+    let setBounds: UnsafeMutableRawPointer?
     let queuedRaise: UnsafeMutableRawPointer?
 
     var table: AccessKitLiveSymbolTable {
@@ -354,6 +376,7 @@ extension AccessKitLibraryLoader {
         hasTreeUpdateFree: unsafe updateFree != nil,
         hasActionRequestFree: unsafe actionRequestFree != nil,
         hasPlatformAdapterNew: unsafe adapterNew != nil,
+        hasPlatformFocus: AccessKitLibraryLoader.focusSymbol == nil || (unsafe focus != nil),
         hasPlatformAdapterUpdateIfActive: unsafe adapterUpdate != nil,
         hasPlatformAdapterFree: unsafe adapterFree != nil,
         hasPlatformQueuedEventsRaise: unsafe queuedRaise != nil,
@@ -362,7 +385,7 @@ extension AccessKitLibraryLoader {
     }
   }
 
-  fileprivate static func resolveProcs(
+  static func resolveProcs(
     from box: AccessKitLibraryBox
   ) -> (AccessKitLiveSymbolTable, AccessKitNativeProcs?) {
     let raw = Self.resolveRawPointers(from: box)
@@ -381,17 +404,19 @@ extension AccessKitLibraryLoader {
       nodeAddAction: box.resolveRawSymbol("accesskit_node_add_action"),
       nodeSetValue: box.resolveRawSymbol("accesskit_node_set_value"),
       nodeSetDisabled: box.resolveRawSymbol("accesskit_node_set_disabled"),
-      treeNew: box.resolveRawSymbol("accesskit_tree_info_new")
-        ?? box.resolveRawSymbol("accesskit_tree_new"),
+      // Multi-tree support is required for the target_tree field in action requests.
+      treeNew: box.hasSymbol("accesskit_tree_update_get_tree_id")
+        ? box.resolveRawSymbol("accesskit_tree_info_new") : nil,
       updateCap: box.resolveRawSymbol("accesskit_tree_update_with_capacity_and_focus"),
       updatePush: box.resolveRawSymbol("accesskit_tree_update_push_node"),
-      updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree_info")
-        ?? box.resolveRawSymbol("accesskit_tree_update_set_tree"),
+      updateSetTree: box.resolveRawSymbol("accesskit_tree_update_set_tree_info"),
       updateFree: box.resolveRawSymbol("accesskit_tree_update_free"),
       actionRequestFree: box.resolveRawSymbol("accesskit_action_request_free"),
       adapterNew: names.flatMap { unsafe box.resolveRawSymbol($0.new) },
       adapterUpdate: names.flatMap { unsafe box.resolveRawSymbol($0.update) },
       adapterFree: names.flatMap { unsafe box.resolveRawSymbol($0.free) },
+      focus: focusSymbol.flatMap { unsafe box.resolveRawSymbol($0) },
+      setBounds: box.resolveRawSymbol("accesskit_unix_adapter_set_root_window_bounds"),
       queuedRaise: names?.raise.flatMap { unsafe box.resolveRawSymbol($0) }
     )
   }
@@ -457,6 +482,10 @@ extension AccessKitLibraryLoader {
         to: AccessKitNativeProcs.UpdateIfActiveFn.self
       ),
       platformAdapterFree: unsafeBitCast(adapterFree, to: AccessKitNativeProcs.AdapterFreeFn.self),
+      focus: raw.focus.map { unsafe unsafeBitCast($0, to: AccessKitNativeProcs.FocusFn.self) },
+      setBounds: raw.setBounds.map {
+        unsafe unsafeBitCast($0, to: AccessKitNativeProcs.SetBoundsFn.self)
+      },
       platformQueuedEventsRaise: raiseFn
     )
   }

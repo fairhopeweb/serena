@@ -254,7 +254,7 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       return (
         current.text,
         current.selection.range,
-        .controller(controller, onChange: combinedChange)
+        .init(controller: controller, onChange: combinedChange)
       )
     case .binding(let textBinding):
       let external = textBinding.wrappedValue
@@ -270,7 +270,7 @@ public struct TextField: PrimitiveView, ViewLowerable, DirectTextStyleControl {
       return (
         current.text,
         current.selection.range,
-        .controller(controller, onChange: combinedChange)
+        .init(controller: controller, onChange: combinedChange)
       )
     }
   }

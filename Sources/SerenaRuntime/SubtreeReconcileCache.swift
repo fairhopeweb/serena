@@ -160,7 +160,7 @@ internal final class SubtreeReconcileCache {
     }
     guard spans.isEmpty && text.utf8.count <= 32 else { return nil }
     return SharedTextPoolKey(
-      text: text, style: style, wrapWidthBits: wrapWidth.bitPattern,
+      source: CachedTextSource(text: text), style: style, wrapWidthBits: wrapWidth.bitPattern,
       scaleBits: scale.bitPattern, glyphRenderMode: glyphRenderMode
     )
   }

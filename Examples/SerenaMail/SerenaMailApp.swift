@@ -6,7 +6,38 @@ struct SerenaMailApp: ToolingApp {
   static let executableName = "serena-mail"
   static let abstract = "Three-pane mail for the Fieldwork architecture studio."
 
+  struct ExtraOptions: ToolingExtraOptions {
+    static let helpLines = ["  --desktop-lab    Open the desktop verification window and menu."]
+    let desktopLab: Bool
+
+    init(arguments: [String]) throws(CLIArgsError) {
+      desktopLab = arguments == ["--desktop-lab"]
+      if !desktopLab { _ = try EmptyLaunchOptions.parse(extraArguments: arguments) }
+    }
+
+    static func parse(
+      extraArguments: [String]
+    ) throws(CLIArgsError) -> ToolingExtraParseResult<Self> {
+      .parsed(try Self(arguments: extraArguments))
+    }
+  }
+
+  private let desktopLab: Bool
+
+  init() { desktopLab = false }
+  init(options: ExtraOptions) { desktopLab = options.desktopLab }
+
   var body: some Scene {
+    if desktopLab {
+      let lab = MailDesktopLab()
+      Window("Desktop lab", id: "desktop-lab", width: 600, height: 460) { lab }
+        .commands([lab.menu])
+    } else {
+      mailScenes
+    }
+  }
+
+  @SceneBuilder private var mailScenes: some Scene {
     Window("Serena Mail", id: "main", width: 1280, height: 800) {
       MailView(model: MailModel.preset(for: "inbox-light"))
     }

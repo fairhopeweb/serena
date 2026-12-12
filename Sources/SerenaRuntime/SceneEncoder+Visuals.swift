@@ -71,15 +71,9 @@ extension SceneEncoder {
         )
       }
     }
-    emitNodeSelectionHighlights(
-      visual: visual, payload: payload, rect: rect, rectPx: rectPx,
-      clipPx: clipState.contentClipPx, clipFade: clipState.contentFade,
-      opacity: opacity, scale: scale
-    )
-    emitNodeText(
+    emitTextAndSelection(
       payload: payload, presented: presented, rect: rect, rectPx: rectPx,
-      clipPx: clipState.contentClipPx, clipFade: clipState.contentFade,
-      opacity: opacity, scale: scale, reducedMotion: state.reducedMotion
+      clipState: clipState, opacity: opacity, scale: scale, reducedMotion: state.reducedMotion
     )
     if !deferFocusRing {
       emitNodeFocusRingIfNeeded(
@@ -378,25 +372,43 @@ extension SceneEncoder {
     )
   }
 
-  private func emitNodeSelectionHighlights(
-    visual: NodeVisual,
-    payload: PresentedNodePayload,
-    rect: LayoutRect,
-    rectPx: SIMD4<Float>,
-    clipPx: SIMD4<Float>,
-    clipFade: SIMD4<UInt32>,
-    opacity: Float,
-    scale: Float
+  private func emitTextAndSelection(
+    payload: PresentedNodePayload, presented: PresentedNode, rect: LayoutRect,
+    rectPx: SIMD4<Float>, clipState: NodeClipState, opacity: Float, scale: Float,
+    reducedMotion: Bool
   ) {
-    guard !visual.selectionHighlightRects.isEmpty && visual.selectionHighlightColor.alpha > 0,
-      rectPx.z > 0 && rectPx.w > 0
-    else {
-      return
+    let visual = payload.visual
+    if !visual.selectionHighlightRects.isEmpty, rectPx.z > 0 && rectPx.w > 0 {
+      emitTextRects(
+        visual.selectionHighlightRects, color: visual.selectionHighlightColor,
+        payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
+      )
     }
-    let fill = visual.selectionHighlightColor.scaledOpacity(by: opacity).simd
+    emitNodeText(
+      payload: payload, presented: presented, rect: rect, rectPx: rectPx,
+      clipPx: clipState.contentClipPx, clipFade: clipState.contentFade,
+      opacity: opacity, scale: scale, reducedMotion: reducedMotion
+    )
+    // The insertion point sits above glyphs, including the prompt of an empty field.
+    if !visual.caretRects.isEmpty {
+      emitTextRects(
+        visual.caretRects, color: visual.caretColor,
+        payload: payload, rect: rect, clipState: clipState, opacity: opacity, scale: scale
+      )
+    }
+  }
+
+  private func emitTextRects(
+    _ rects: [LayoutRect], color: Color, payload: PresentedNodePayload, rect: LayoutRect,
+    clipState: NodeClipState, opacity: Float, scale: Float
+  ) {
+    guard color.alpha > 0 else { return }
+    let fill = color.scaledOpacity(by: opacity).simd
+    let clipPx = clipState.contentClipPx
+    let clipFade = clipState.contentFade
     let originX = rect.x + payload.contentInsetOrigin.x
     let originY = rect.y + payload.contentInsetOrigin.y
-    for sel in visual.selectionHighlightRects {
+    for sel in rects {
       guard sel.width.isFinite && sel.height.isFinite && sel.width > 0 && sel.height > 0,
         sel.x.isFinite && sel.y.isFinite
       else {

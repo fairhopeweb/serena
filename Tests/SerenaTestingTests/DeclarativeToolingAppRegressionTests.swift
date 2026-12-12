@@ -1,6 +1,6 @@
 import SerenaCore
 import SerenaDesktop
-import SerenaHost
+import SerenaHostSPI
 import SerenaInspector
 import SerenaLayout
 import SerenaRender

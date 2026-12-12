@@ -38,8 +38,10 @@ The [Linux packager](../Sources/SerenaCLIKit/LinuxPackager.swift) places `AppRun
 | Linux X11 | `SDL_VIDEO_DRIVER=x11 ./AppRun --window` | Orca and AT-SPI. Repeat after moving the window so stale screen coordinates are visible. |
 | Windows | From each portable package directory, run `.\serena-mail.exe --window` or `.\serena-launcher.exe --window` in PowerShell. | NVDA and UI Automation. Include the packaged manifest in the mixed-scale check. |
 
-Use Linux x86_64 for the bundled AccessKit path. If the library or reader connection is
-unavailable, mark the reader check blocked. For an unpackaged development reproduction only,
+For Wayland, set `SERENA_SDL3_LIB` to the absolute path of a Wayland-enabled SDL3 first. The
+bundled `serena-deps` 0.1.2 Linux archives provide X11, not Wayland. A successful XWayland run
+doesn't satisfy the native Wayland row. Use Linux x86_64 for the bundled AccessKit path. If the
+library or reader connection is unavailable, mark the reader check blocked. For an unpackaged development reproduction only,
 run `swift run --package-path Examples serena-mail --window`.
 
 ## 50. Verify a reader action in two windows
@@ -93,15 +95,26 @@ Leave **To** empty. Use the native input method, not pasted text or injected pre
       On macOS, check hidden-panel startup, open from the tray, dismiss, reopen, and quit.
       On Linux and Windows, verify that the fallback search window accepts input without a tray.
       This is an explicit app fallback, not a successful [tray registration](../Sources/SerenaDesktop/DesktopOSDrivers/SystemTray+LiveDrivers.swift).
-- [ ] Use a packaged consumer that exposes a menu command, a file dialog, and a file-drop
-      destination. Invoke the command once, cancel and accept the dialog in separate trials,
-      check restored focus each time, and drop a synthetic file. Verify a single receipt in the
-      intended window. Mail and Launcher don't expose this workflow. Without a consumer of the
-      [file-drop callback](../Sources/SerenaUI/AppHost+Events.swift), record a blocker, not a
-      pass from an SDL event alone. The default
-      [native menu driver](../Sources/SerenaDesktop/DesktopOSDrivers/NativeMenu+LiveDrivers.swift)
-      is macOS-only. On Linux the [dialog driver](../Sources/SerenaDesktop/DesktopOSDrivers/FileDialog+LiveDrivers.swift)
-      needs `zenity` or `kdialog`. Record unsupported paths and tested fallbacks separately.
+- [ ] Quit Mail and relaunch its packaged [desktop lab](../Examples/SerenaMail/MailDesktopLab.swift)
+      with `--window --desktop-lab`. On macOS pass the flags to `Contents/MacOS/serena-mail`
+      inside the app bundle. On Linux append `--desktop-lab` to the Mail command above; on
+      Windows run `.\serena-mail.exe --window --desktop-lab`. Don't use `--scene` for this
+      trial: single-scene launches omit the app's declared menu commands.
+  - [ ] On macOS invoke **Record command** once from the native application menu. Expect
+        `Native commands: 1`. The [native menu driver](../Sources/SerenaDesktop/DesktopOSDrivers/NativeMenu+LiveDrivers.swift)
+        is macOS-only. Test **In-window menu → Record command** separately on each OS. Expect
+        `In-window commands: 1` and no change to the native count. Record unsupported native
+        paths separately; a fallback isn't a native pass.
+  - [ ] Type `A` in **Focus probe**. Click **Choose file** and cancel. Expect `Dialog: Cancelled`
+        and `Probe focus: yes`. Without clicking the field, type `B`. Repeat and accept one
+        synthetic file. Expect `Dialog: Accepted`, `Probe focus: yes` and, after typing `C`,
+        `ABC`. Check typing after the OS has returned focus to the window. The label reports
+        field focus, not native window activation; a late focus-loss event can still clear it.
+        Record `Unavailable` as blocked. The Linux [dialog driver](../Sources/SerenaDesktop/DesktopOSDrivers/FileDialog+LiveDrivers.swift)
+        needs `zenity` or `kdialog`.
+  - [ ] Drop one synthetic file anywhere in **Desktop lab**. Require `Drops: 1 · Files: 1`
+        in that window, not just an SDL event. The lab counts receipts without reading files
+        or displaying their paths.
 - [ ] Attach the [endurance measurements](22-endurance.md) and the non-skipped macOS display-link
       result. Record `bash scripts/check-starters.sh` on macOS and Linux, and a Windows consumer
       run. Keep offscreen and live measurements separate.
@@ -117,7 +130,11 @@ swift test --filter AccessKitBundledTests
 swift test --filter AccessKitLiveDriverMockTests
 swift test --filter SerenaEditHistoryIMEHTMLTests
 swift test --filter activeTextInputAnchorAndCursorStyle
+swift test --package-path Examples --filter DesktopLabTests
 ```
+
+`DesktopLabTests` invokes the declared command action and uses headless dialog responses and
+synthetic drop events. It doesn't verify an OS menu, dialog, or native file transfer.
 
 [Linux and macOS CI](../.github/workflows/ci.yml) and the [manual Windows workflow](../.github/workflows/windows.yml)
 provide supporting build and test evidence. A packaged Studio PNG from Windows CI, a starter

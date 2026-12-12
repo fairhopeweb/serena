@@ -6,14 +6,15 @@
 
 - From the checkout root, run `swift run serena-cli init HelloSerena --template counter --serena-path "$PWD" --output ../HelloSerena` with an unused output directory. Run `swift test` and `swift run HelloSerena --headless --settle --snap counter.png --tree counter.json` in `../HelloSerena`.
 - Automatic CI runs tests on macOS 27+ (Metal and WebGPU) and Linux x86_64 (Vulkan via Lavapipe). Linux arm64 lacks bundled AccessKit. Manual Windows x86_64 CI runs CLI, rendering, packaging, and benchmark checks but only compiles selected Swift test targets. Windows arm64 packaging names don't imply desktop support.
-- Bidirectional (BiDi) text and complex-script shaping are partial. Test representative strings and fonts. On macOS and Linux, `SERENA_SHAPER=harfbuzz` requests optional shaping, not full Unicode BiDi. Windows uses the Swift shaper.
+- Serena resolves bidirectional paragraphs and reorders wrapped lines using Unicode 17.0. Swift shapes text by default. `SERENA_SHAPER=harfbuzz` requests run shaping via a host library on macOS or Linux, or the linked library in a staged `SERENA_BUNDLED_HARFBUZZ=1` build. Test your fonts and input methods.
 
 ## Choose products by target
 
 - `import Serena` re-exports only `SerenaCore`, `SerenaUI`, and `SerenaDesktop`. Use `@main App` to open a desktop window.
 - Add `SerenaAppTooling` for `ToolingApp` capture flags and live development. Import `SerenaInspector` for direct JSON-RPC integration.
 - Use `SerenaTesting` for `HeadlessSession` and `SerenaRender` for `PixelDiff`. Add them to the test target, not just the executable.
-- Optional domain products include `SerenaCode`, `SerenaMarkdown`, `SerenaMermaid`, `SerenaI18n`, and `SerenaWebView`. `SerenaMacros` belongs to the separate `Macros/` package.
+- Add `SerenaCode` for `CodeView` and `SplitDiffView`. Set `viewportHeight` to virtualize rows. `CodeView` reuses tokens across scrolls and updates highlighting after edits.
+- Other optional products include `SerenaMarkdown`, `SerenaMermaid`, `SerenaI18n`, and `SerenaWebView`. `SerenaMacros` belongs to the separate `Macros/` package.
 - In this checkout, run `swift run --package-path Examples serena-showcase --window`, `swift run -c release serena-bench --check-alloc`, or, on macOS, `swift run serena-metallib`.
 
 ## Key SwiftUI Deltas
@@ -33,12 +34,22 @@ From the Serena checkout root, use `swift run serena-cli dev --package-path ../H
 The commands below assume `serena` is on `PATH`.
 
 - `serena init <Name> --template counter|workspace|settings|three-pane|spotlight-hud [--slim]`: Scaffold an agent-ready Swift 6.4+ project (`Package.swift`, `serena.json`, `tokens.json`, `.mcp.json`, `AGENTS.md`, `Tests/`).
+- `serena doctor --json`: Check the toolchain, project, runtime settings, and packaging prerequisites. Errors exit with status `1`. Run the app separately to verify the display and GPU.
 - `serena dev`: With `ToolingApp`, watch `Sources/` and `tokens.json`, rebuild/restart on Swift edits, hot-reload tokens, and expose `.serena/dev-session.json` + inspector socket.
 - `serena mcp`: Stdio Model Context Protocol v2 server bridging live apps and `serena dev` sessions.
 - `serena package` (default subcommand): Build, strip, audit, sign, and package `.app`/`.dmg`, `.tar.gz`/`.AppImage`, or `portable-win` using `serena.json`.
 - `serena version`: Print the installed CLI version.
 
+For trusted synthetic scenes, pass `--scene`, `--script`, and `--capture-fixture case.json`
+to a `ToolingApp` executable. Replay with `--replay-fixture case.json`. See the
+[testing guide](https://github.com/vercel-labs/serena/blob/main/Sources/Serena/Serena.docc/TestingAndVerification.md)
+for supported events and output flags.
+
 ## MCP v2 Tool Index
+
+Pass `semanticRevision` from `serena_tree_dump` as `expectedRevision` to `serena_action_invoke`.
+On error `-32001`, refresh the tree and verify the window and target before retrying.
+On `-32002`, delivery is uncertain. Check the effect instead of repeating the action.
 
 - Connectivity & Diagnostics: `serena_ping`, `serena_perf_metrics`, `serena_motion_inspect`, `serena_trace_export`, `serena_dev_status`, `serena_dev_logs`.
 - Visual & Semantic Inspection: `serena_tree_dump`, `serena_capture_png`, `serena_layout_overlay`, `serena_capture_strip`, `serena_pixel_diff`, `serena_a11y_audit`, `serena_layout_explain`, `serena_pick_pixel`.

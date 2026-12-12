@@ -1,7 +1,7 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRuntime
 import Testing

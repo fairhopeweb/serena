@@ -1,5 +1,7 @@
 internal import SerenaA11y
+internal import SerenaCore
 internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaRender
 internal import SerenaRuntime
 internal import SerenaUI
@@ -41,6 +43,13 @@ extension DesktopWindowContext {
       return true
     }
     return !host.windowState.isOpen
+  }
+
+  /// Wake an idle render lane even when hiding generates no resize or redraw event.
+  func updateRenderVisibility(_ event: ScenePhaseMachine.Event) {
+    guard shellControls.updateRenderVisibility(event) else { return }
+    if !shellControls.geometrySnapshot().hasSurfacePaused { appChannel.signalWindowUnpaused() }
+    renderChannel.requestPresent()
   }
 
   @RenderActor
@@ -107,6 +116,9 @@ internal struct DesktopWindowWorkers: Sendable {
     context.appState.syncRefreshRate(context.displayLinkPacer.maximumRefreshHz)
 
     if !batch.events.isEmpty {
+      for case .scenePhaseChange(let phase) in batch.events {
+        context.updateRenderVisibility(.appBackgroundedChanged(phase == .background))
+      }
       context.statsStore.addEventsDispatched(batch.events.count)
       let outcome = try await context.appState.dispatchBatch(
         batch.events, elapsedSeconds: context.elapsedSeconds
@@ -175,32 +187,29 @@ internal struct DesktopWindowWorkers: Sendable {
     var shouldPresent = initialPresent
     let geom = context.shellControls.geometrySnapshot()
     let surfaceReady = !geom.hasSurfacePaused && !context.host.windowState.isSurfacePaused
+    let collectA11y = context.a11yBridge != nil
+    let needsLayout = surfaceReady || scenePhaseChanged || context.descriptor.contentSizing != .none
     var committedTree: SemanticTree?
-    if surfaceReady {
-      let collectA11y = context.a11yBridge != nil
-      if readiness.needsCommit {
-        committedTree = await context.appState.commitScene(
-          at: context.elapsedSeconds(), collectSemanticTree: collectA11y
-        )
-        shouldPresent = true
-      } else if readiness.hasUnobservedCommit {
-        committedTree = context.appState.consumeUnobservedSemanticTree(
-          collectSemanticTree: collectA11y
-        )
-        shouldPresent = true
-      }
-      if context.appState.consumePendingPresent() || context.appState.hasActiveKeyframesSnapshot() {
-        shouldPresent = true
-      }
-    } else if scenePhaseChanged && readiness.needsCommit {
-      _ = await context.appState.commitScene(
-        at: context.elapsedSeconds(), collectSemanticTree: false
+    if needsLayout && readiness.needsCommit {
+      // Keep the accessibility snapshot current even if a hidden panel only needs measurement.
+      committedTree = await context.appState.commitScene(
+        at: context.elapsedSeconds(), collectSemanticTree: collectA11y
       )
+      shouldPresent = true
+    } else if readiness.hasUnobservedCommit {
+      committedTree = context.appState.consumeUnobservedSemanticTree(
+        collectSemanticTree: collectA11y)
+      shouldPresent = true
+    }
+    if surfaceReady
+      && (context.appState.consumePendingPresent() || context.appState.hasActiveKeyframesSnapshot())
+    {
+      shouldPresent = true
     }
 
     let controls = context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
-      textInputRect: controls.activeTextInputRect,
+      textInputAnchor: controls.textInputAnchor,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
@@ -209,15 +218,13 @@ internal struct DesktopWindowWorkers: Sendable {
       semanticTree: committedTree
     )
 
-    if surfaceReady {
-      if surfaceResized {
-        context.shellControls.resetReconfigureRetries()
-        context.renderChannel.requestResizeAndPresent(
-          width: geom.pixelWidth, height: geom.pixelHeight, clearReconfigureRetry: true
-        )
-      } else if shouldPresent {
-        context.renderChannel.requestPresent()
-      }
+    if surfaceResized && geom.pixelWidth > 0 && geom.pixelHeight > 0 {
+      context.shellControls.resetReconfigureRetries()
+      context.renderChannel.requestResizeAndPresent(
+        width: geom.pixelWidth, height: geom.pixelHeight, clearReconfigureRetry: true
+      )
+    } else if shouldPresent || !surfaceReady {
+      context.renderChannel.requestPresent()
     }
     return false
   }
@@ -239,6 +246,9 @@ internal struct DesktopWindowWorkers: Sendable {
       try await drainRenderPresentationBurst(
         initialTrigger: context.renderChannel.drainPending()
       )
+    } else {
+      context.appState.renderPipeline.trimGPUResources(
+        hidden: context.shellControls.geometrySnapshot().hasSurfacePaused)
     }
 
     for await _ in context.renderChannel.signals {
@@ -258,9 +268,18 @@ internal struct DesktopWindowWorkers: Sendable {
     var retryingReconfigure = false
     while !Task.isCancelled && !context.shouldStop {
       let frameStart = clock.now
+      // A hidden window still consumes pending surface configuration, never a presentation.
       let shouldPresentThisPass = applyPendingRenderTrigger(
         pendingTrigger: &pendingTrigger, pipeline: pipeline
       )
+      let ws = context.host.windowState
+      if !ws.isOpen || ws.isSurfacePaused
+        || context.shellControls.geometrySnapshot().hasSurfacePaused
+      {
+        pipeline.trimGPUResources(hidden: true)
+        context.displayLinkPacer.stopImmediately()
+        return
+      }
       let hasActiveWork =
         pipeline.hasActiveAnimations || context.appState.hasActiveKeyframesSnapshot()
       let nowSec = context.elapsedSeconds()
@@ -268,15 +287,10 @@ internal struct DesktopWindowWorkers: Sendable {
       if !shouldPresentThisPass && !retryingReconfigure && !hasActiveWork {
         context.displayLinkPacer.pollCoasting(now: nowSec)
         if context.renderChannel.hasPendingWork { continue }
+        pipeline.trimGPUResources(hidden: false)
         return
       }
       retryingReconfigure = false
-
-      let ws = context.host.windowState
-      if !ws.isOpen || ws.isSurfacePaused {
-        context.displayLinkPacer.stopImmediately()
-        return
-      }
 
       let outcome: DesktopPresentRecordOutcome
       if let presentOverride {
@@ -299,6 +313,7 @@ internal struct DesktopWindowWorkers: Sendable {
       if !pipeline.hasActiveAnimations && !context.appState.hasActiveKeyframesSnapshot() {
         if context.renderChannel.hasPendingWork { continue }
         context.displayLinkPacer.setDemand(.none, now: context.elapsedSeconds())
+        pipeline.trimGPUResources(hidden: false)
         return
       }
       await paceNextAnimationFrame(frameStart: frameStart)
@@ -363,6 +378,7 @@ internal struct DesktopWindowWorkers: Sendable {
     let now = context.elapsedSeconds()
     let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: now)
     let (_, status) = try pipeline.renderAndPresentFrame(at: scanoutTimestamp, recordTrace: false)
+    context.shellControls.publishPresentedTextInput(in: pipeline, status: status)
     context.host.present(
       framebuffer: HostFramebuffer(
         width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: scanoutTimestamp

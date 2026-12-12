@@ -1,7 +1,7 @@
 private import Observation
 public import SerenaA11y
 public import SerenaCore
-public import SerenaHost
+public import SerenaHostSPI
 public import SerenaLayout
 import SerenaMotion
 public import SerenaRuntime
@@ -11,10 +11,9 @@ public import SerenaText
 /// annotate `@AppActor`-isolated APIs under `InternalImportsByDefault` across debug and WMO builds.
 public typealias UIActor = AppActor
 
-/// `@AppActor`-isolated reactive UI host orchestrating Serena's Swifty View DSL, SE-0506
-/// per-subtree `Observation` invalidation, `AppSession` layout/text commits, `@RenderActor`
-/// presentation, and cohesive owned collaborators (`CommitTableIndex`, `LifecycleCoordinator`,
-/// `GeometryPreferenceStore`, `TextSelectionCoordinator`, `PointerArena`, `NativeSurfaceHostState`).
+/// Owns view evaluation, subtree observation, and layout commits on `@AppActor`.
+/// The host coordinates input, lifecycle, preferences, and native surfaces. It sends
+/// committed scene changes to `@RenderActor` for presentation.
 @AppActor
 public final class SerenaAppHost<Root: View> {
   public var root: Root {
@@ -35,6 +34,12 @@ public final class SerenaAppHost<Root: View> {
     }
   }
   public internal(set) var isCloseRequested: Bool = false
+  /// Lifetime identity independent of scene names, native handles, and inspector connections.
+  package private(set) lazy var inspectionWindowID = String(
+    UInt128.random(in: .min ... .max), radix: 16
+  )
+  private var commitsInFlight = 0
+  package var hasPendingSemanticChanges: Bool { commitsInFlight > 0 || needsCommit }
   /// Commit classification (`full`, `delta`, or `remount`) of the most recent scene commit.
   package internal(set) var lastCommitKind: CommitKind = .full
   /// Whether render-side visual state (such as a `ScrollView` scroll offset) awaits presentation.
@@ -232,6 +237,7 @@ extension SerenaAppHost {
       session: session, subtreeCache: subtreeCache
     )
     let loweredFocus = tables.effectiveFocusedNodeID
+    let outgoingEdit = tables.textEditBinding(for: loweredFocus)
     let loweredPressed = pointerArena.activePressedNodeID
     let pendingTx = subtreeCache.tracker.consumePendingTransactions()
     let activeTransaction = AnimationTransaction.current ?? pendingTx.root
@@ -275,7 +281,7 @@ extension SerenaAppHost {
     lastCommitKind = sceneCommit.kind
     tables.reconcileSemanticAndFocusAfterCommit(
       tableSummary: tableSummary, loweredFocus: loweredFocus, loweredPressed: loweredPressed,
-      liveNodeIDs: liveNodeIDs, preCommitFocus: preCommitFocus,
+      liveNodeIDs: liveNodeIDs, preCommitFocus: preCommitFocus, outgoingEdit: outgoingEdit,
       protectedPathWasVisited: loweredResult.protectedPathWasVisited,
       session: session, subtreeCache: subtreeCache, textSelection: textSelection
     )
@@ -318,13 +324,7 @@ extension SerenaAppHost {
     preservingNodeID: NodeID? = nil
   ) {
     subtreeCache.previouslyMountedNodeIDs = liveNodeIDs
-    if let preservingNodeID, !liveNodeIDs.contains(preservingNodeID) {
-      var retainedForText = liveNodeIDs
-      retainedForText.insert(preservingNodeID)
-      subtreeCache.pruneRetainedTextEdits(keeping: retainedForText)
-    } else {
-      subtreeCache.pruneRetainedTextEdits(keeping: liveNodeIDs)
-    }
+    subtreeCache.pruneTextFieldStatePaths(keeping: liveNodeIDs, preserving: preservingNodeID)
     subtreeCache.pruneRetainedPickerMenuStates(keeping: liveNodeIDs)
     pointerArena.prune(keeping: liveNodeIDs, actions: tables.actionsByNodeID)
     subtreeCache.scrollHost.lastVirtualSyncTargetByNodeID =
@@ -382,6 +382,9 @@ extension SerenaAppHost {
 
   @discardableResult
   public func commit(at timestamp: Double? = nil) async -> UInt64 {
+    // Lowering can clear dirty bits before the render actor accepts this commit.
+    commitsInFlight += 1
+    defer { commitsInFlight -= 1 }
     let resolvedTime = resolveTimestamp(timestamp)
     var loweredRoot: LoweredNode?
     let sceneCommit = buildSceneCommitInternal(

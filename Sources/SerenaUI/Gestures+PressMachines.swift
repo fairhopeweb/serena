@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 
 internal enum TapGestureMachine: PureStateMachine {
   private static let interval = 0.45

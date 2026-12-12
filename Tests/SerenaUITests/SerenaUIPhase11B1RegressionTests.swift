@@ -2,7 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRuntime
 import SerenaText
@@ -222,7 +222,7 @@ private struct MultilineOrSecureTestView: PrimitiveView, ViewLowerable {
       provenance: SourceProvenance()
     )
     session.attachTextEditBinding(
-      .controller(controller, onChange: nil),
+      .init(controller: controller, onChange: nil),
       textNodeID: nodePath.nodeID,
       isMultiline: isMultiline,
       isSecure: isSecure,
@@ -517,9 +517,9 @@ struct SerenaUIPhase11B1RegressionTests {
     )
     #expect(multi.text.contains("line1\nline2"))
 
-    // Secure: activeTextInputRect works for typing, while Cmd+C and Cmd+X never touch clipboard.
+    // Secure: input anchors work for typing, while Cmd+C and Cmd+X never touch clipboard.
     #expect(await host.invokeSemanticAction(.focus, on: "secure-field") == true)
-    #expect(host.activeTextInputRect != nil)
+    #expect(host.activeTextInputAnchor != nil)
     clipboard.write(.plainText("preserved"))
     try await host.dispatch(.key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.2)), at: 0.2)
     try await host.dispatch(.key(KeyEvent(code: .c, modifiers: .meta, timestamp: 0.21)), at: 0.21)

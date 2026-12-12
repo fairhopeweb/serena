@@ -110,7 +110,7 @@ extension AppSession {
     )
   }
 
-  package func hitTestText(nodeID: NodeID, localPoint: SIMD2<Float>) -> Int? {
+  package func hitTestText(nodeID: NodeID, localPoint: SIMD2<Float>) -> TextCaret? {
     textEmitter.hitTestText(
       nodeID: nodeID, localPoint: localPoint, layoutIDByNodeID: layoutIDByNodeID,
       layoutStore: layoutStore, lastLayoutRect: lastLayoutRect(for: nodeID)
@@ -136,9 +136,9 @@ extension AppSession {
     )
   }
 
-  package func textLineRange(nodeID: NodeID, byteOffset: Int) -> Range<Int>? {
+  package func textLineRange(nodeID: NodeID, caret: TextCaret) -> Range<Int>? {
     textEmitter.textLineRange(
-      nodeID: nodeID, byteOffset: byteOffset, layoutIDByNodeID: layoutIDByNodeID,
+      nodeID: nodeID, caret: caret, layoutIDByNodeID: layoutIDByNodeID,
       layoutStore: layoutStore, lastLayoutRect: lastLayoutRect(for: nodeID)
     )
   }

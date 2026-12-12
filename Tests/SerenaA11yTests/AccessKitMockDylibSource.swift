@@ -3,8 +3,8 @@
     static func build(logPath: String, config: MockDylibConfig) -> String {
       headerAndActionTypes()
         + stateAndLogging(logPath: logPath)
-        + nodeBuilderFunctions()
-        + treeBuilderFunctions(includeActionRequestFree: config.includeActionRequestFree)
+        + nodeBuilderFunctions(multiTree: config.multiTreeABI)
+        + treeBuilderFunctions(config: config)
         + actionEmissionHelpers()
         + adapterCommonHelpers(config: config)
         + macOSPlatformFunctions(config: config)
@@ -95,6 +95,9 @@
         action_fn on_action;
         void *action_ctx;
         int fired_actions;
+        tree_factory_fn activate;
+        void *activation_ctx;
+        int attempts;
       } mock_adapter;
 
       static const char *g_log_path = "\(logPath)";
@@ -102,6 +105,7 @@
       static atomic_int g_live_adapters = 0;
       static atomic_int g_actions_allocated = 0;
       static atomic_int g_actions_freed = 0;
+      static void *retired_ctx;
 
       static void append_log(const char *line) {
         FILE *f = fopen(g_log_path, "a");
@@ -126,50 +130,60 @@
       """
     }
 
-    private static func nodeBuilderFunctions() -> String {
-      """
-      void *accesskit_node_new(uint8_t role) {
-        mock_node *n = (mock_node *)calloc(1, sizeof(mock_node));
-        if (n) n->role = role;
-        return n;
-      }
-      void accesskit_node_set_label(void *p, const char *s) {
-        mock_node *n = (mock_node *)p;
-        if (n && s) snprintf(n->label, sizeof(n->label), "%s", s);
-      }
-      void accesskit_node_push_child(void *p, uint64_t c) {
-        (void)c;
-        mock_node *n = (mock_node *)p;
-        if (n) n->child_count++;
-      }
-      void accesskit_node_set_bounds(void *p, mock_rect r) {
-        mock_node *n = (mock_node *)p;
-        if (n) n->bounds = r;
-      }
-      void accesskit_node_add_action(void *p, uint8_t a) {
-        mock_node *n = (mock_node *)p;
-        if (n && a < 32) n->actions |= (1u << a);
-      }
-      void accesskit_node_set_value(void *p, const char *s) {
-        mock_node *n = (mock_node *)p;
-        if (n && s) snprintf(n->value, sizeof(n->value), "%s", s);
-      }
-      void accesskit_node_set_disabled(void *p) {
-        mock_node *n = (mock_node *)p;
-        if (n) n->disabled = 1;
-      }
-      void *accesskit_tree_new(uint64_t root_id) {
-        uint64_t *r = (uint64_t *)malloc(sizeof(uint64_t));
-        if (r) *r = root_id;
-        return r;
-      }
+    private static func nodeBuilderFunctions(multiTree: Bool) -> String {
+      let treeNew = multiTree ? "accesskit_tree_info_new" : "accesskit_tree_new"
+      let treeID =
+        multiTree
+        ? "mock_tree_id accesskit_tree_update_get_tree_id(void *u) { return (mock_tree_id){0}; }"
+        : ""
+      return """
+        \(treeID)
+        void accesskit_node_free(void *p) { free(p); }
+        void *accesskit_node_new(uint8_t role) {
+          mock_node *n = (mock_node *)calloc(1, sizeof(mock_node));
+          if (n) n->role = role;
+          return n;
+        }
+        void accesskit_node_set_label(void *p, const char *s) {
+          mock_node *n = (mock_node *)p;
+          if (n && s) snprintf(n->label, sizeof(n->label), "%s", s);
+        }
+        void accesskit_node_push_child(void *p, uint64_t c) {
+          (void)c;
+          mock_node *n = (mock_node *)p;
+          if (n) n->child_count++;
+        }
+        void accesskit_node_set_bounds(void *p, mock_rect r) {
+          mock_node *n = (mock_node *)p;
+          if (n) n->bounds = r;
+        }
+        void accesskit_node_add_action(void *p, uint8_t a) {
+          mock_node *n = (mock_node *)p;
+          if (n && a < 32) n->actions |= (1u << a);
+        }
+        void accesskit_node_set_value(void *p, const char *s) {
+          mock_node *n = (mock_node *)p;
+          if (n && s) snprintf(n->value, sizeof(n->value), "%s", s);
+        }
+        void accesskit_node_set_disabled(void *p) {
+          mock_node *n = (mock_node *)p;
+          if (n) n->disabled = 1;
+        }
+        void *\(treeNew)(uint64_t root_id) {
+          uint64_t *r = (uint64_t *)malloc(sizeof(uint64_t));
+          if (r) *r = root_id;
+          return r;
+        }
 
-      """
+        """
     }
 
-    private static func treeBuilderFunctions(includeActionRequestFree: Bool) -> String {
+    private static func treeBuilderFunctions(config: MockDylibConfig) -> String {
+      let setTree =
+        config.multiTreeABI
+        ? "accesskit_tree_update_set_tree_info" : "accesskit_tree_update_set_tree"
       let actionFreeSource =
-        includeActionRequestFree
+        config.includeActionRequestFree
         ? """
         void accesskit_action_request_free(mock_action_request *req) {
           if (!req) return;
@@ -210,7 +224,7 @@
           append_log(buf);
           free(n);
         }
-        void accesskit_tree_update_set_tree(void *up, void *tp) {
+        void \(setTree)(void *up, void *tp) {
           mock_update *u = (mock_update *)up;
           uint64_t *r = (uint64_t *)tp;
           if (u && r) {
@@ -306,6 +320,14 @@
       return """
         static void run_update_common(mock_adapter *a, tree_factory_fn f, void *ctx) {
           if (atomic_fetch_add(&g_in_native_op, 1) != 0) append_log("CONCURRENT_RACE");
+          if (a->activate && ++a->attempts <= 2) {
+            if (a->attempts == 2) {
+              void *full = a->activate(a->activation_ctx);
+              if (full) accesskit_tree_update_free(full);
+            }
+            atomic_fetch_sub(&g_in_native_op, 1);
+            return;
+          }
           void *upd = f ? f(ctx) : NULL;
           if (upd) accesskit_tree_update_free(upd);
           \(emitBlock)
@@ -326,6 +348,7 @@
           if (allocs != frees) append_log("ACTION_LEAK");
           append_log("ADAPTER_FREE");
           append_log("ADAPTER_FREE_DONE");
+          retired_ctx = a->action_ctx;
           free(a);
           atomic_fetch_sub(&g_in_native_op, 1);
         }
@@ -369,6 +392,20 @@
         """
     }
 
+    private static func activation(_ config: MockDylibConfig) -> String {
+      let setup =
+        config.delayedActivation
+        ? "a->activate = init_fn; a->activation_ctx = init_ctx;"
+        : "run_init_activation(init_fn, init_ctx);"
+      guard config.fireRetiredActionOnReopen else { return setup }
+      return setup + """
+        if (retired_ctx) {
+          mock_action_request *req = alloc_action_request(0, 42ULL);
+          act_fn(req, retired_ctx);
+        }
+        """
+    }
+
     private static func macOSPlatformFunctions(config: MockDylibConfig) -> String {
       let macRaise =
         config.includeQueuedRaise
@@ -396,7 +433,7 @@
           }
           a->on_action = act_fn;
           a->action_ctx = act_ctx;
-          run_init_activation(init_fn, init_ctx);
+          \(activation(config))
           append_log("ADAPTER_NEW");
           atomic_fetch_sub(&g_in_native_op, 1);
           return a;
@@ -405,6 +442,10 @@
           void *ad, tree_factory_fn f, void *ctx
         ) {
           run_update_common((mock_adapter *)ad, f, ctx);
+          return malloc(16);
+        }
+        void *accesskit_macos_subclassing_adapter_update_view_focus_state(void *ad, bool f) {
+          append_log(f ? "FOCUS_ON" : "FOCUS_OFF");
           return malloc(16);
         }
         void accesskit_macos_subclassing_adapter_free(void *ad) {
@@ -436,13 +477,19 @@
           }
           a->on_action = act_fn;
           a->action_ctx = act_ctx;
-          run_init_activation(init_fn, init_ctx);
+          \(activation(config))
           append_log("ADAPTER_NEW");
           atomic_fetch_sub(&g_in_native_op, 1);
           return a;
         }
         void accesskit_unix_adapter_update_if_active(void *ad, tree_factory_fn f, void *ctx) {
           run_update_common((mock_adapter *)ad, f, ctx);
+        }
+        void accesskit_unix_adapter_update_window_focus_state(void *ad, bool f) {
+          append_log(f ? "FOCUS_ON" : "FOCUS_OFF");
+        }
+        void accesskit_unix_adapter_set_root_window_bounds(void *ad, mock_rect o, mock_rect i) {
+          append_log("SET_BOUNDS");
         }
         void accesskit_unix_adapter_free(void *ad) { free_common((mock_adapter *)ad); }
         #endif

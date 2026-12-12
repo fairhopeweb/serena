@@ -198,7 +198,13 @@ extension AppSession {
     into builder: inout CommitBuilderState
   ) -> Int {
     let payloadIndex = builder.nodes.count
-    let effectiveOffset = matchedGeometry.resolvedOffset(for: node.id) ?? node.visual.offset
+    var effectiveOffset = matchedGeometry.resolvedOffset(for: node.id) ?? node.visual.offset
+    var node = node
+    if !node.editingSelections.isEmpty {
+      effectiveOffset.x += resolveEditingSelection(for: &node, parentID: parentID, rect: absRect)
+    } else if textEmitter.horizontalReveal?.leaf == node.id {
+      textEmitter.horizontalReveal = nil
+    }
     let (payload, textTransitionGen) = buildPresentedPayload(
       node: node, parentID: parentID, absRect: absRect, effectiveOffset: effectiveOffset,
       payloadIndex: payloadIndex, scale: scale, into: &builder

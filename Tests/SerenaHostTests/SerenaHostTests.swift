@@ -1,10 +1,11 @@
 import SerenaCore
 import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRuntime
 import Testing
 
-@Suite("SerenaHost Interaction State Machines")
+@Suite("SerenaHostSPI Interaction State Machines")
 struct SerenaHostInteractionMachineTests {
   @Test("DragMachine keeps sub-threshold jitter armed and resolves release as click")
   func dragMachineClickDisambiguation() {
@@ -101,7 +102,7 @@ struct SerenaHostInteractionMachineTests {
   }
 }
 
-@Suite("SerenaHost Clipboard")
+@Suite("SerenaHostSPI Clipboard")
 struct SerenaHostClipboardTests {
   @Test("MemoryClipboard preserves multi-MIME payloads, concealed flag, and change count")
   func multiMIMEAndConcealedClipboard() throws {

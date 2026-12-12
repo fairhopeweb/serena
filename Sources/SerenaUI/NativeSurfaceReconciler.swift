@@ -1,5 +1,5 @@
 package import SerenaCore
-package import SerenaHost
+package import SerenaHostSPI
 private import Synchronization
 
 /// `Mutex`-protected OS Thread-0 reconciler driving embedded native surfaces in

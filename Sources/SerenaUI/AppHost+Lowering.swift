@@ -1,7 +1,6 @@
 import Observation
 import SerenaA11y
 import SerenaCore
-import SerenaEdit
 import SerenaLayout
 import SerenaRuntime
 import SerenaText
@@ -37,12 +36,14 @@ internal struct LoweringSession {
   internal var visitedSubtreePaths: Set<StructuralPath> = []
   internal var visitedStatePaths: Set<StructuralPath> = []
   internal var activeSubtreeSlotStack: [Int] = []
+  private var transferringSubtree = false
   internal var collectedChildPathsStack: [[StructuralPath]] = []
   internal var collectedStatePathsStack: [[StructuralPath]] = []
   internal var collectedPreferences = PreferenceValues()
   internal var collectedPreferenceObservers: [CollectedPreferenceObserver] = []
   internal var visitedPreferenceObserverKeys: Set<PreferenceObserverKey> = []
-  internal var collectedPreferenceKeysStack: [[PreferenceObserverKey]] = []
+  internal var collectedMatchedSourceOwners:
+    [MatchedGeometryKey: SubtreeRegistrations.MatchedSourceOwner] = [:]
   internal var collectedPresentationOverlays: [PresentationOverlayEntry] = []
   internal var collectedOpenURLHandlers: [CollectedOpenURLHandler] = []
   internal var collectedPostCommitCallbacks: [@AppActor () -> Void] = []
@@ -185,111 +186,109 @@ extension LoweringSession {
     debugID: String?,
     builder: @AppActor () -> Content
   ) -> [LoweredNode] {
-    if !isCommit {
-      if let existing = cache.entriesByPath[slotPath], canReuse(existing) {
-        collectedPreferences.merge(existing.preferences)
-        collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
-        collectedOpenURLHandlers.append(contentsOf: existing.openURLHandlers)
-        return existing.nodes
+    if isCommit {
+      visitedSubtreePaths.insert(slotPath)
+      if !collectedChildPathsStack.isEmpty {
+        collectedChildPathsStack[collectedChildPathsStack.count - 1].append(slotPath)
       }
-      let evaluated = EnvironmentValues.$current.withValue(environment) {
-        let built = builder()
-        return lowerView(built, path: slotPath.child(0), overlayPatch: nil)
-      }
-      if let existing = cache.entriesByPath[slotPath],
-        let slotTx = activeSlotTransactions[existing.slotIndex]
-      {
-        return stampSlotTransaction(slotTx, onto: evaluated)
-      }
-      return evaluated
     }
 
-    visitedSubtreePaths.insert(slotPath)
-    if !collectedChildPathsStack.isEmpty {
-      collectedChildPathsStack[collectedChildPathsStack.count - 1].append(slotPath)
+    let existing = cache.entriesByPath[slotPath]
+    let status =
+      existing.map {
+        cache.tracker.status(slot: $0.slotIndex, parent: activeSubtreeSlotStack.last)
+      } ?? .dirty
+    // A matched source carries its structural path across parents. Its descendants can still
+    // have the same direct parent but need to bind to the receiving builder and its dependencies.
+    let inheritedTransfer = transferringSubtree
+    if status == .transferred { transferringSubtree = true }
+    defer { transferringSubtree = inheritedTransfer }
+
+    let result: (nodes: [LoweredNode], registrations: SubtreeRegistrations)
+    if !transferringSubtree, status == .clean, let existing, canReuse(existing) {
+      if isCommit {
+        existing.liveEnvironment.rebind(to: environmentLayer)
+        accessRecorder?.replay(existing.environmentDependencies)
+        markVisitedTransitively(startingAt: existing)
+      }
+      result = (existing.nodes, existing.registrations)
+    } else if isCommit {
+      result = evaluateObservedSubtree(slotPath: slotPath, debugID: debugID, builder: builder)
+    } else {
+      if let existing { activeSubtreeSlotStack.append(existing.slotIndex) }
+      defer { if existing != nil { _ = activeSubtreeSlotStack.popLast() } }
+      result = captureRegistrations { session in
+        let nodes = EnvironmentValues.$current.withValue(session.environment) {
+          session.lowerView(builder(), path: slotPath.child(0), overlayPatch: nil)
+        }
+        if let existing, let tx = session.activeSlotTransactions[existing.slotIndex] {
+          return session.stampSlotTransaction(tx, onto: nodes)
+        }
+        return nodes
+      }
     }
-    if let existing = cache.entriesByPath[slotPath], canReuse(existing) {
-      existing.liveEnvironment.rebind(to: environmentLayer)
-      accessRecorder?.replay(existing.environmentDependencies)
-      collectedPreferences.merge(existing.preferences)
-      collectedPresentationOverlays.append(contentsOf: existing.presentationOverlays)
-      collectedOpenURLHandlers.append(contentsOf: existing.openURLHandlers)
-      markVisitedTransitively(startingAt: existing)
-      return existing.nodes
-    }
-    return evaluateObservedSubtree(slotPath: slotPath, debugID: debugID, builder: builder)
+    publish(result.registrations)
+    return result.nodes
+  }
+
+  private mutating func captureRegistrations(
+    _ body: (inout Self) -> [LoweredNode]
+  ) -> (nodes: [LoweredNode], registrations: SubtreeRegistrations) {
+    var batch = SubtreeRegistrations()
+    batch.exchange(with: &self)
+    let nodes = body(&self)
+    batch.exchange(with: &self)
+    return (nodes, batch)
   }
 
   private mutating func evaluateObservedSubtree<Content: View>(
     slotPath: StructuralPath,
     debugID: String?,
     builder: @AppActor () -> Content
-  ) -> [LoweredNode] {
+  ) -> (nodes: [LoweredNode], registrations: SubtreeRegistrations) {
     let parentSlot = activeSubtreeSlotStack.last
-    let slotIndex: Int
-    let previousCount: Int
-    if let existing = cache.entriesByPath[slotPath] {
-      slotIndex = existing.slotIndex
-      previousCount = existing.evaluationCount
-    } else {
-      slotIndex = cache.tracker.allocateSlot(parent: parentSlot)
-      previousCount = 0
-    }
-
-    let generation = cache.tracker.beginTracking(slot: slotIndex, parent: parentSlot)
+    let existing = cache.entriesByPath[slotPath]
     let tracker = cache.tracker
+    let slotIndex = existing?.slotIndex ?? tracker.allocateSlot(parent: parentSlot)
+    let generation = tracker.beginTracking(slot: slotIndex, parent: parentSlot)
     let subtreeLayer = EnvironmentScopeLayer(bridging: environmentLayer)
     let previousLayer = environmentLayer
     environmentLayer = subtreeLayer
     activeSubtreeSlotStack.append(slotIndex)
     collectedChildPathsStack.append([])
     collectedStatePathsStack.append([])
-    collectedPreferenceKeysStack.append([])
-    let outerPreferences = collectedPreferences
-    let outerOverlays = collectedPresentationOverlays
-    let outerOpenURLs = collectedOpenURLHandlers
-    let keyframeStart = collectedActiveKeyframes.count
-    collectedPreferences = PreferenceValues()
-    collectedPresentationOverlays = []
-    collectedOpenURLHandlers = []
     accessRecorder?.pushSubtree()
 
-    let loweredNodes = EnvironmentValues.$current.withValue(environment) {
-      withObservationTracking(options: .didSet) {
-        let built = builder()
-        return lowerView(built, path: slotPath.child(0), overlayPatch: nil)
-      } onChange: { [weak tracker] _ in
-        tracker?.markDirty(slot: slotIndex, expectedGeneration: generation)
+    let result = captureRegistrations { session in
+      EnvironmentValues.$current.withValue(session.environment) {
+        withObservationTracking(options: .didSet) {
+          session.lowerView(builder(), path: slotPath.child(0), overlayPatch: nil)
+        } onChange: { [weak tracker] _ in
+          tracker?.markDirty(slot: slotIndex, expectedGeneration: generation)
+        }
       }
     }
 
-    let subtreePreferences = collectedPreferences
-    let subtreeOverlays = collectedPresentationOverlays
-    let subtreeOpenURLs = collectedOpenURLHandlers
-    let subtreeKeyframes = Array(collectedActiveKeyframes[keyframeStart...])
-    collectedPreferences = outerPreferences
-    collectedPreferences.merge(subtreePreferences)
-    collectedPresentationOverlays = outerOverlays + subtreeOverlays
-    collectedOpenURLHandlers = outerOpenURLs + subtreeOpenURLs
     let dependencies = accessRecorder?.popSubtree() ?? []
     let childPaths = collectedChildPathsStack.popLast() ?? []
     let statePaths = collectedStatePathsStack.popLast() ?? []
     if !collectedStatePathsStack.isEmpty && !statePaths.isEmpty {
       collectedStatePathsStack[collectedStatePathsStack.count - 1].append(contentsOf: statePaths)
     }
-    let preferenceKeys = collectedPreferenceKeysStack.popLast() ?? []
     _ = activeSubtreeSlotStack.popLast()
     environmentLayer = previousLayer
 
     let stampedNodes = cache.storeEvaluatedSubtree(
-      slotPath: slotPath, slotIndex: slotIndex, debugID: debugID, previousCount: previousCount,
-      dependencies: dependencies, subtreeLayer: subtreeLayer, loweredNodes: loweredNodes,
-      childPaths: childPaths, statePaths: statePaths, subtreePreferences: subtreePreferences,
-      subtreeOverlays: subtreeOverlays, subtreeOpenURLs: subtreeOpenURLs,
-      preferenceKeys: preferenceKeys, activeKeyframes: subtreeKeyframes
+      slotPath: slotPath, slotIndex: slotIndex, debugID: debugID,
+      previousCount: existing?.evaluationCount ?? 0, dependencies: dependencies,
+      subtreeLayer: subtreeLayer, loweredNodes: result.nodes, childPaths: childPaths,
+      statePaths: statePaths, registrations: result.registrations
     )
-    return activeSlotTransactions[slotIndex].map { stampSlotTransaction($0, onto: stampedNodes) }
-      ?? stampedNodes
+    let nodes =
+      activeSlotTransactions[slotIndex].map {
+        stampSlotTransaction($0, onto: stampedNodes)
+      } ?? stampedNodes
+    return (nodes, result.registrations)
   }
 
   private func stampSlotTransaction(
@@ -308,9 +307,7 @@ extension LoweringSession {
   }
 
   private func canReuse(_ entry: CachedSubtreeEntry) -> Bool {
-    guard !cache.tracker.isDirty(slot: entry.slotIndex) else {
-      return false
-    }
+    guard matchesSourceOwnership(entry.registrations) else { return false }
     for dependency in entry.environmentDependencies {
       if !dependency.matches(environment) {
         return false
@@ -343,24 +340,11 @@ extension LoweringSession {
   /// stored `childPaths` in O(subtree children) time without dictionary scans.
   private mutating func markVisitedTransitively(startingAt entry: CachedSubtreeEntry) {
     recordRetainedStatePaths(entry.containedStatePaths)
-    for prefKey in entry.containedPreferenceObserverKeys {
-      visitedPreferenceObserverKeys.insert(prefKey)
-    }
-    for driver in entry.activeKeyframes where driver.isActive {
-      collectedActiveKeyframes.append(driver)
-    }
     guard !entry.childPaths.isEmpty else { return }
     var stack = entry.childPaths
     while let childPath = stack.popLast() {
       guard visitedSubtreePaths.insert(childPath).inserted else { continue }
       if let childEntry = cache.entriesByPath[childPath] {
-        recordRetainedStatePaths(childEntry.containedStatePaths)
-        for prefKey in childEntry.containedPreferenceObserverKeys {
-          visitedPreferenceObserverKeys.insert(prefKey)
-        }
-        for driver in childEntry.activeKeyframes where driver.isActive {
-          collectedActiveKeyframes.append(driver)
-        }
         if !childEntry.childPaths.isEmpty {
           stack.append(contentsOf: childEntry.childPaths)
         }
@@ -388,7 +372,7 @@ extension LoweringSession {
         as: TextFieldController.self,
         at: statePath,
         slot: 0
-      ), existing.text == externalText {
+      ), existing.edit.committedText.utf8.elementsEqual(externalText.utf8) {
         return existing
       }
       return TextFieldController(text: externalText)
@@ -405,35 +389,11 @@ extension LoweringSession {
       at: statePath,
       slot: 0
     ) {
-      if existing.rawText != externalText {
-        existing.syncExternalTextSilently(externalText)
-      }
+      existing.syncExternalTextSilently(externalText)
       return existing
     }
     let created = TextFieldController(text: externalText)
     cache.viewStateStore.storeEntry(created, at: statePath, slot: 0)
-    return created
-  }
-
-  internal mutating func syncRetainedTextEdit(
-    for nodeID: NodeID,
-    externalText: String
-  ) -> TextEdit {
-    if !isCommit {
-      if let existing = cache.retainedTextEdits[nodeID], existing.text == externalText {
-        return existing
-      }
-      return TextEdit(text: externalText)
-    }
-    if var existing = cache.retainedTextEdits[nodeID] {
-      if existing.text != externalText {
-        existing = TextEdit(text: externalText)
-        cache.retainedTextEdits[nodeID] = existing
-      }
-      return existing
-    }
-    let created = TextEdit(text: externalText)
-    cache.retainedTextEdits[nodeID] = created
     return created
   }
 }

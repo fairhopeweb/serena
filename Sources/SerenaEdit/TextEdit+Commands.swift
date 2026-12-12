@@ -1,3 +1,5 @@
+package import SerenaText
+
 /// High-level editing, navigation, multi-caret, history, and formatting commands for `TextEdit`.
 public enum EditCommand: Sendable, Equatable {
   case insertText(String)
@@ -33,9 +35,9 @@ extension TextEdit {
     case .deleteWordBackward:
       applyDeleteWordBackward(timestamp: timestamp)
     case .moveLeft(let extend):
-      applyMoveHorizontal(forward: false, extend: extend)
+      moveVisually(.horizontal(right: false), extend: extend)
     case .moveRight(let extend):
-      applyMoveHorizontal(forward: true, extend: extend)
+      moveVisually(.horizontal(right: true), extend: extend)
     case .moveWordLeft(let extend):
       applyMove(extend: extend) { edit, offset in
         edit.stepWordLeft(from: offset)
@@ -241,10 +243,146 @@ extension TextEdit {
     }
     insertPill(id: id, label: label, timestamp: timestamp)
   }
+}
 
-  // MARK: - Navigation Helpers
+package enum TextMovement {
+  case horizontal(right: Bool)
+  case vertical(down: Bool)
+  case lineEdge(right: Bool)
+}
 
-  private mutating func applyMoveHorizontal(forward: Bool, extend: Bool) {
+extension TextEdit {
+  internal struct VisualPosition: Sendable, Equatable {
+    var affinity: TextCaretAffinity = .downstream
+    var anchor: TextCaret?
+    var runAnchor: Int?
+    var preferredX: Float?
+  }
+
+  internal enum NavigationCache: Sendable {
+    case simple
+    case shaped(TextLayout)
+  }
+
+  package var caretAffinity: TextCaretAffinity { caretAffinity(for: selection) }
+
+  package func caretAffinity(for selection: TextSelection) -> TextCaretAffinity {
+    if let marked = imeState.markedRange, !marked.isEmpty, selection.head == marked.upperBound {
+      return .upstream
+    }
+    return visualPositions[selection]?.affinity ?? .downstream
+  }
+
+  private mutating func standaloneLayout() -> NavigationCache {
+    if let navigationCache { return navigationCache }
+    // Inter's punctuation can shape into ligatures. Only skip shaping simple Latin prose.
+    let simple = text.utf8.allSatisfy { byte in
+      byte == 32 || (48...57).contains(byte) || (65...90).contains(byte)
+        || (97...122).contains(byte)
+    }
+    let result: NavigationCache = simple ? .simple : .shaped(.unwrapped(text, spans: textSpans()))
+    navigationCache = result
+    return result
+  }
+
+  package mutating func setSelection(_ selection: TextSelection, headAffinity: TextCaretAffinity) {
+    let previous = visualPositions[self.selection] ?? VisualPosition()
+    let retainAnchor = !selection.isCollapsed && self.selection.anchor == selection.anchor
+    setSelection(selection)
+    if self.selection.head == selection.head && (headAffinity == .upstream || retainAnchor) {
+      let fixed = TextCaret(byteOffset: selection.anchor, affinity: previous.affinity)
+      visualPositions[self.selection] = VisualPosition(
+        affinity: headAffinity, anchor: retainAnchor ? previous.anchor ?? fixed : nil)
+    }
+  }
+
+  /// Use the displayed layout when available, retaining split-boundary affinity across key
+  /// events. Deletion remains a logical operation, independent of glyph direction.
+  package mutating func moveVisually(
+    _ movement: TextMovement, extend: Bool, layout: TextLayout? = nil
+  ) {
+    _ = interruptCompositionForExternalEdit()
+    let lines: TextLayout
+    switch layout.map(NavigationCache.shaped) ?? standaloneLayout() {
+    case .simple:
+      switch movement {
+      case .horizontal(let right): moveByGrapheme(forward: right, extend: extend)
+      case .lineEdge(let right):
+        apply(right ? .moveDocumentEnd(extend: extend) : .moveDocumentStart(extend: extend))
+      case .vertical: break
+      }
+      return
+    case .shaped(let value): lines = value
+    }
+    history.breakGroup()
+    var positions: [TextSelection: VisualPosition] = [:]
+    let moved = selections.map { current in
+      let position = visualPositions[current] ?? VisualPosition()
+      let from = TextCaret(byteOffset: current.head, affinity: position.affinity)
+      var preferredX: Float?
+      var target: TextCaret
+      switch movement {
+      case .horizontal(let right):
+        if !extend && !current.isCollapsed {
+          target =
+            lines.selectionEdgeCaret(for: current.range, right: right)
+            ?? TextCaret(byteOffset: right ? current.upperBound : current.lowerBound)
+        } else {
+          target = lines.visualCaret(from: from, movingRight: right)
+        }
+      case .vertical(let down):
+        preferredX = position.preferredX ?? lines.caretRect(for: from).x
+        target = lines.verticalCaret(from: from, movingDown: down, preferredX: preferredX)
+      case .lineEdge(let right):
+        target = lines.lineEdgeCaret(from: from, right: right)
+      }
+      let fixed = TextCaret(byteOffset: current.anchor, affinity: position.affinity)
+      let anchor = extend ? position.anchor ?? fixed : nil
+      var runAnchor = extend ? position.runAnchor : nil
+      var anchorByte = anchor?.byteOffset ?? current.anchor
+      if let anchor {
+        if !current.isCollapsed && Self.coincident(target, anchor, in: lines) {
+          target = anchor
+          runAnchor = nil
+        } else if current.isCollapsed, case .horizontal(let right) = movement, target != from {
+          // At a run boundary two logical positions share the same physical edge. Select
+          // the cell just crossed, but remember the original caret for Shift reversal.
+          let adjacent = lines.visualCaret(from: target, movingRight: !right)
+          if Self.coincident(adjacent, anchor, in: lines) { runAnchor = adjacent.byteOffset }
+        }
+        // Inside a reversed run, extend from the other logical edge. Once the head leaves
+        // that run the original anchor covers both the run and the following cells.
+        if let runAnchor, target.byteOffset != runAnchor,
+          min(anchorByte, runAnchor) <= target.byteOffset,
+          target.byteOffset <= max(anchorByte, runAnchor)
+        {
+          anchorByte = runAnchor
+        }
+      }
+      if let pill = pillContaining(target.byteOffset) {
+        target =
+          current.head <= pill.lowerBound
+          ? TextCaret(byteOffset: pill.upperBound, affinity: .upstream)
+          : TextCaret(byteOffset: pill.lowerBound)
+      }
+      let head = snapCaretToDocument(target.byteOffset)
+      let next = TextSelection(anchor: extend ? snapCaretToDocument(anchorByte) : head, head: head)
+      if target.affinity == .upstream || preferredX != nil || anchor != nil {
+        positions[next] = VisualPosition(
+          affinity: target.affinity, anchor: anchor, runAnchor: runAnchor, preferredX: preferredX
+        )
+      }
+      return next
+    }
+    selectionSet = SelectionSet(selections: moved, primaryIndex: selectionSet.primaryIndex)
+    visualPositions = positions
+  }
+
+  private static func coincident(_ a: TextCaret, _ b: TextCaret, in layout: TextLayout) -> Bool {
+    !layout.visuallyPrecedes(a, b) && !layout.visuallyPrecedes(b, a)
+  }
+
+  package mutating func moveByGrapheme(forward: Bool, extend: Bool) {
     _ = interruptCompositionForExternalEdit()
     history.breakGroup()
     var moved: [TextSelection] = []

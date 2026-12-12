@@ -2,6 +2,7 @@ internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaGPU
 internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaRender
 internal import SerenaRuntime
 internal import SerenaUI
@@ -316,6 +317,9 @@ extension DesktopWindowLoop {
         )
       }
     }
+    for slot in slots {
+      Self.installWindowAccessibility(slot.context)
+    }
   }
 
   internal static func pruneClosedSlots(
@@ -485,7 +489,7 @@ extension DesktopWindowLoop {
     }
     ctx.displayLinkPacer.invalidate()
     ctx.nativeSurfaceReconciler.destroyAll()
-    ctx.a11yBridge?.teardown()
+    ctx.a11yBridge?.teardown(recording: ctx.statsStore)
     if slot.isTextInputActive {
       ctx.host.stopTextInput()
     }
@@ -533,7 +537,7 @@ extension DesktopWindowLoop {
     for slot in remaining.reversed() {
       slot.context.displayLinkPacer.invalidate()
       slot.context.nativeSurfaceReconciler.destroyAll()
-      slot.context.a11yBridge?.teardown()
+      slot.context.a11yBridge?.teardown(recording: session.statsStore)
     }
     for slot in remaining.reversed() {
       if slot.isTextInputActive {

@@ -1,7 +1,4 @@
-/// Cross-platform windowing, input, IME, and overlay configuration primitives for `SerenaHost`.
-
 public import SerenaCore
-public import SerenaHostSPI
 public import SerenaLayout
 
 /// Mouse or stylus button identifier reported by pointer events.
@@ -295,7 +292,7 @@ package struct WindowConfig: Sendable, Equatable, Hashable {
     (scale.isFinite && scale > 0.0) ? min(max(scale, 0.25), 16.0) : 1.0
   }
 
-  internal static func sanitizeInsets(_ insets: EdgeInsets) -> EdgeInsets {
+  package static func sanitizeInsets(_ insets: EdgeInsets) -> EdgeInsets {
     EdgeInsets(
       top: (insets.top.isFinite && insets.top > 0.0) ? insets.top : 0.0,
       leading: (insets.leading.isFinite && insets.leading > 0.0) ? insets.leading : 0.0,

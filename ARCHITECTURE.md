@@ -7,8 +7,10 @@ those APIs. Check [Package.swift](Package.swift) for direct dependencies and pla
 
 ## Trace a frame
 
-1. `SerenaDesktop` runs `DesktopWindowLoop` on the OS main thread. `SerenaHost` handles SDL3
-   events and window operations. `SerenaHostSPI` defines shared host interfaces.
+1. `SerenaDesktop` runs `DesktopWindowLoop` on the OS main thread. Each slot owns its window,
+   accessibility provider, and worker channels. `SerenaHost` handles SDL3 events and window
+   operations. `SerenaUI` depends only on `SerenaHostSPI` for event values and service contracts.
+   `SerenaDesktop` selects live drivers; headless sessions can supply deterministic drivers.
 2. On `@AppActor`, `SerenaUI` lowers views and updates state. `SerenaLayout` solves geometry,
    `SerenaText` shapes glyphs, `SerenaImage` decodes assets, `SerenaEdit` handles editing, and
    `SerenaA11y` exposes semantics. `SerenaRuntime` carries the result in a noncopyable

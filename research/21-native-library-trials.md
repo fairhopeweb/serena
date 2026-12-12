@@ -7,7 +7,8 @@ from 97 to 0 on one image. These trials don't justify a production codec depende
 
 The baseline experiments below separate shaping from paragraph ordering. HarfBuzz changed
 Devanagari glyphs and advances, but both shapers reversed digits in mixed Hebrew text. Test
-these contracts independently. Doc 22 covers the pinned shaping adapter and Unicode ordering.
+these contracts independently. Doc 22 records the [pinned shaping adapter](22-static-shaping.md),
+[desktop artifacts](22-harfbuzz.md), and [Unicode ordering and caret rules](22-bidi.md).
 
 These are isolated measurements for [Doc 21](21-portability-and-concurrency-audit.md) at `91ce0bf`.
 No package, dependency, or runtime changes. The Linux probes ran on arm64 Ubuntu 26.04.1 in the

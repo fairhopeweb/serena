@@ -7,6 +7,16 @@
 #if __has_include("caccesskitbin.h")
 #include "caccesskitbin.h"
 
+_Static_assert(sizeof(accesskit_role) == 1, "AccessKit role ABI");
+_Static_assert(sizeof(accesskit_action) == 1, "AccessKit action ABI");
+_Static_assert(ACCESSKIT_ROLE_BUTTON == 18 && ACCESSKIT_ROLE_WINDOW == 133, "role codes");
+_Static_assert(ACCESSKIT_ACTION_CLICK == 0 && ACCESSKIT_ACTION_FOCUS == 1 &&
+               ACCESSKIT_ACTION_BLUR == 2 && ACCESSKIT_ACTION_COLLAPSE == 3 &&
+               ACCESSKIT_ACTION_EXPAND == 4 && ACCESSKIT_ACTION_CUSTOM_ACTION == 5 &&
+               ACCESSKIT_ACTION_DECREMENT == 6 && ACCESSKIT_ACTION_INCREMENT == 7 &&
+               ACCESSKIT_ACTION_SCROLL_INTO_VIEW == 15 && ACCESSKIT_ACTION_SET_VALUE == 20 &&
+               ACCESSKIT_ACTION_SHOW_CONTEXT_MENU == 21, "action codes");
+
 _Static_assert(
   sizeof(serena_accesskit_rect) == sizeof(struct accesskit_rect),
   "serena_accesskit_rect size mismatch with accesskit_rect"
@@ -89,6 +99,28 @@ _Static_assert(
   "NUMERIC_VALUE tag mismatch"
 );
 
+#if defined(ACCESSKIT_MACOS)
+#include <objc/runtime.h>
+#include <pthread.h>
+
+// Only an SDL3Window can require forwarding. The upstream function installs a
+// permanent method, so it must come from the statically linked archive, once on
+// the owning thread, never from a dlopen override or on NSWindow itself.
+static struct accesskit_macos_subclassing_adapter *serena_ak_for_window(
+    void *window, accesskit_activation_handler_callback activation, void *activation_ctx,
+    accesskit_action_handler_callback action, void *action_ctx) {
+  if (!window || !pthread_main_np()) return NULL;
+  static bool installed = false;
+  const char *name = object_getClassName((id)window);
+  if (!installed && name && strcmp(name, "SDL3Window") == 0) {
+    accesskit_macos_add_focus_forwarder_to_window_class(name);
+    installed = true;
+  }
+  return accesskit_macos_subclassing_adapter_for_window(
+      window, activation, activation_ctx, action, action_ctx);
+}
+#endif
+
 typedef struct SerenaAKSymEntry {
   const char *name;
   const void *addr;
@@ -105,21 +137,20 @@ static const SerenaAKSymEntry kSerenaAKSymbols[] = {
   SERENA_AK_SYM("accesskit_node_add_action", accesskit_node_add_action),
   SERENA_AK_SYM("accesskit_node_set_value", accesskit_node_set_value),
   SERENA_AK_SYM("accesskit_node_set_disabled", accesskit_node_set_disabled),
-  SERENA_AK_SYM("accesskit_tree_new", accesskit_tree_info_new),
+  SERENA_AK_SYM("accesskit_tree_update_get_tree_id", accesskit_tree_update_get_tree_id),
   SERENA_AK_SYM("accesskit_tree_info_new", accesskit_tree_info_new),
   SERENA_AK_SYM(
     "accesskit_tree_update_with_capacity_and_focus",
     accesskit_tree_update_with_capacity_and_focus
   ),
   SERENA_AK_SYM("accesskit_tree_update_push_node", accesskit_tree_update_push_node),
-  SERENA_AK_SYM("accesskit_tree_update_set_tree", accesskit_tree_update_set_tree_info),
   SERENA_AK_SYM("accesskit_tree_update_set_tree_info", accesskit_tree_update_set_tree_info),
   SERENA_AK_SYM("accesskit_tree_update_free", accesskit_tree_update_free),
   SERENA_AK_SYM("accesskit_action_request_free", accesskit_action_request_free),
 #if defined(ACCESSKIT_MACOS)
   SERENA_AK_SYM(
     "accesskit_macos_subclassing_adapter_for_window",
-    accesskit_macos_subclassing_adapter_for_window
+    serena_ak_for_window
   ),
   SERENA_AK_SYM(
     "accesskit_macos_subclassing_adapter_update_if_active",
@@ -129,10 +160,22 @@ static const SerenaAKSymEntry kSerenaAKSymbols[] = {
     "accesskit_macos_subclassing_adapter_free",
     accesskit_macos_subclassing_adapter_free
   ),
+  SERENA_AK_SYM(
+    "accesskit_macos_subclassing_adapter_update_view_focus_state",
+    accesskit_macos_subclassing_adapter_update_view_focus_state
+  ),
   SERENA_AK_SYM("accesskit_macos_queued_events_raise", accesskit_macos_queued_events_raise),
 #elif defined(__linux__) && !defined(__ANDROID__)
   SERENA_AK_SYM("accesskit_unix_adapter_new", accesskit_unix_adapter_new),
   SERENA_AK_SYM("accesskit_unix_adapter_update_if_active", accesskit_unix_adapter_update_if_active),
+  SERENA_AK_SYM(
+    "accesskit_unix_adapter_update_window_focus_state",
+    accesskit_unix_adapter_update_window_focus_state
+  ),
+  SERENA_AK_SYM(
+    "accesskit_unix_adapter_set_root_window_bounds",
+    accesskit_unix_adapter_set_root_window_bounds
+  ),
   SERENA_AK_SYM("accesskit_unix_adapter_free", accesskit_unix_adapter_free),
 #elif defined(_WIN32)
   SERENA_AK_SYM(

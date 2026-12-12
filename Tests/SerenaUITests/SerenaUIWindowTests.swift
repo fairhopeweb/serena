@@ -1,7 +1,7 @@
 import Observation
 import SerenaA11y
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime
@@ -134,9 +134,9 @@ struct SerenaUIWindowTests {
     #expect(!(await host.hasAttachedWindowSurface))
   }
 
-  @Test("activeTextInputRect tracks TextField focus and activeCursorStyle tracks hovered controls")
+  @Test("Input anchor tracks TextField focus and activeCursorStyle tracks hovered controls")
   @AppActor
-  func activeTextInputRectAndCursorStyle() async throws {
+  func activeTextInputAnchorAndCursorStyle() async throws {
     let model = WindowTestModel()
     let host = await SerenaAppHost.start(
       root: WindowTestView(model: model),
@@ -145,21 +145,23 @@ struct SerenaUIWindowTests {
     )
     _ = try await host.commitAndRender(at: 0.0)
 
-    #expect(host.activeTextInputRect == nil)
+    #expect(host.activeTextInputAnchor == nil)
     #expect(host.activeCursorStyle == .default)
 
     // Focusing a button does not expose an IME text input rect.
     #expect(await host.invokeSemanticAction(.focus, on: "inc-btn"))
-    #expect(host.activeTextInputRect == nil)
+    #expect(host.activeTextInputAnchor == nil)
 
-    // Focusing a TextField exposes its committed layout rect; blurring clears it.
+    // Only the caret, not the entire field, anchors native text input.
     #expect(await host.invokeSemanticAction(.focus, on: "primary-input"))
     let expectedRect = try #require(host.layoutRect(forKey: "primary-input"))
-    #expect(host.activeTextInputRect == expectedRect)
-    #expect(expectedRect.width > 0 && expectedRect.height > 0)
+    let anchor = try #require(host.activeTextInputAnchor)
+    let caret = try #require(await anchor.presented(in: host.pipeline)).rect
+    #expect(caret.width > 0 && caret.width < expectedRect.width)
+    #expect(caret.height > 0 && caret.height <= expectedRect.height)
 
     #expect(await host.invokeSemanticAction(.blur, on: "primary-input"))
-    #expect(host.activeTextInputRect == nil)
+    #expect(host.activeTextInputAnchor == nil)
 
     // Hovering Button -> .pointer.
     let btnRect = try #require(host.layoutRect(forKey: "inc-btn"))

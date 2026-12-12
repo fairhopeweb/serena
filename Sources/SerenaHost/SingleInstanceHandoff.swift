@@ -1,4 +1,5 @@
 package import SerenaCore
+internal import SerenaHostSPI
 
 #if canImport(Darwin)
   private import Darwin

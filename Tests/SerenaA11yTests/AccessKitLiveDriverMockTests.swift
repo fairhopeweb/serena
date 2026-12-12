@@ -55,8 +55,8 @@
       try Self.assertExpectedNativeLog(log)
     }
 
-    @Test("initialUpdate is consumed once on first activation and released from RAM")
-    func initialUpdateConsumedOnceAndReleased() throws {
+    @Test("Every activation receives a full snapshot and counts as native delivery")
+    func repeatedActivation() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
         tag: "initonce",
         config: MockDylibConfig(invokeInitTwice: true)
@@ -74,13 +74,12 @@
       let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
       defer { driver.close() }
       #expect(driver.attachNativeAdapter(windowHandle: 0x1200, initialUpdate: initial) == true)
-      #expect(driver.hasPendingInitialUpdate == false)
+      #expect(driver.nativeDeliveryCount == 2)
 
       driver.close()
       let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
       #expect(log.contains("INIT_BUILD_1_OK"))
-      #expect(log.contains("INIT_BUILD_2_NIL"))
-      #expect(!log.contains("INIT_BUILD_2_NONNIL"))
+      #expect(log.contains("INIT_BUILD_2_NONNIL"))
     }
 
     @Test("Dynamic dylib missing accesskit_action_request_free is rejected")

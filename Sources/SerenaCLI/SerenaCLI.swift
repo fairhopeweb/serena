@@ -15,6 +15,7 @@ struct SerenaRootCommand: AsyncParsableCommand {
       PackageCommand.self,
       InitCommand.self,
       DevCommand.self,
+      DoctorCommand.self,
       MCPCommand.self,
       VersionCommand.self,
     ],
@@ -269,6 +270,38 @@ struct MCPCommand: AsyncParsableCommand {
         throw ExitCode.failure
       }
     }
+  }
+}
+
+/// Checks prerequisites without building or launching the selected project.
+struct DoctorCommand: AsyncParsableCommand {
+  static let configuration = CommandConfiguration(
+    commandName: "doctor",
+    abstract: "Check the Swift toolchain, project, desktop runtime settings, and packaging tools.",
+    discussion: "Evaluates Package.swift with swift package dump-package. "
+      + "Exits 1 when a requirement fails. Does not open a window or initialize a GPU."
+  )
+
+  @OptionGroup
+  var global: SerenaGlobalOptions
+
+  @Option(help: "Swift package directory.")
+  var packagePath = "."
+
+  @Option(help: "Serena manifest path (default: discover serena.json in the package).")
+  var manifest: String?
+
+  @Option(help: "Check prerequisites for this distribution format.")
+  var format: PackageFormat = .hostDefault
+
+  @Flag(help: "Print a single JSON report to stdout, including on diagnostic failure.")
+  var json = false
+
+  mutating func run() async throws {
+    SerenaRootCommand.configureLogging(global: global)
+    let report = await Doctor.run(packagePath: packagePath, manifestPath: manifest, format: format)
+    print(try report.rendered(json: json))
+    if !report.ok { throw ExitCode.failure }
   }
 }
 

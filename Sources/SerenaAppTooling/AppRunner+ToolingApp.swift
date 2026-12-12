@@ -2,6 +2,7 @@ public import Logging
 private import SerenaCore
 internal import SerenaDesktop
 internal import SerenaHost
+internal import SerenaHostSPI
 public import SerenaInspector
 private import SerenaRuntime
 public import SerenaUI
@@ -157,6 +158,7 @@ extension SerenaAppRunner {
     computeSummary: Bool
   ) async throws -> ToolingLaunchOutcome {
     try Self.validateHeadlessRun(args)
+    let args = try args.resolvingFixture()
     if !args.listScenes {
       SerenaLogging.bootstrapStandardError(defaultLevel: args.logLevel)
     }

@@ -1,6 +1,6 @@
 package import SerenaA11y
 package import SerenaCore
-package import SerenaHost
+package import SerenaHostSPI
 package import SerenaLayout
 package import SerenaMotion
 package import SerenaRuntime

@@ -35,10 +35,10 @@ exited 0. This checks the wait cycle, not a window or a full `ToolingApp` launch
 SERENA_RUN_LAUNCH_E2E=1 swift test --filter ToolingProcessLaunchTests
 ```
 
-Studio starts live Git and loopback probes from a view task. An explicit `--live-git`
-or `--repo` for headless capture awaits telemetry before building the scene. Help and
-scene discovery don't probe. `StudioTests` exercises cancellation, shared mounts, scene
-switching, and deterministic capture in the external examples package.
+Studio starts live Git and loopback probes from a view task. For headless capture, `--repo`
+loads the [worktree patch](22-controls.md) for the default and diff-review scenes. `--live-git`
+requests telemetry. Help and scene discovery don't probe. `StudioTests` exercises cancellation,
+shared mounts, scene switching, and deterministic capture in the external examples package.
 
 ### Stable workers and asynchronous work
 
@@ -103,13 +103,15 @@ switching, and deterministic capture in the external examples package.
   fraction digits come from [CLDR 49](https://github.com/unicode-org/cldr-json/blob/49.0.0/cldr-json/cldr-core/supplemental/currencyData.json).
   The Swift formatter retains deterministic rounding and digits without imposing ICU
   on consumers. The following probe quantifies the binary tradeoff.
-- [Native text and image trials](21-native-library-trials.md) compare HarfBuzz,
-  bidirectional ordering, libjpeg-turbo, and libwebp. The distribution packages do not
-  supply these artifacts, and the decoding and shaping results differ. Keep the default
-  backends pending pinned desktop builds, conformance tests, and pixel tolerances.
-- [Canvas and Markdown trials](21-geometry-markdown-trials.md) document the limitations
-  of independent contour fills and the cost of a richer Markdown document model.
-  Neither a winding flag alone nor a parser swap supplies the missing rendering behavior.
+- [Native text and image trials](21-native-library-trials.md) separate shaping from
+  paragraph ordering. Both shapers use the [Unicode 17 resolver](22-bidi.md). The
+  [pinned HarfBuzz adapter](22-static-shaping.md) requires an explicit local artifact
+  and runtime selection. It isn't part of the default distribution.
+- The [codec and Markdown corpus](21-codec-markdown-evidence.md) supports keeping the Swift
+  decoders and bounded parser. Container validation rejects malformed or unsupported inputs;
+  a decoder's chroma policy matters when comparing pixels.
+- [Canvas fills](21-geometry-markdown-trials.md) resolve winding across contours before
+  rasterization. Check coverage against the reference renderer on both GPU backends.
 
 ## Toolchain results
 

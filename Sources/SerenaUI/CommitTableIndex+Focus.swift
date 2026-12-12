@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaRuntime
 
 // MARK: - Focus, Modal Scope, Offscreen Remount, & Semantic Actions on CommitTableIndex
@@ -63,45 +63,43 @@ extension CommitTableIndex {
     subtreeCache: SubtreeCacheStore,
     textSelection: TextSelectionCoordinator
   ) {
-    let savedOffscreen = offscreenFocus
+    let priorFocus = focusState.focusedNodeID
+    let outgoingEdit = textEditBinding(for: priorFocus)
     offscreenFocus = nil
     if semanticTreeNeedsRebuild {
       materializeSemanticTree(session: session, subtreeCache: subtreeCache)
     }
-    let priorFocus = focusState.focusedNodeID
     _ = FocusStateMachine.step(state: &focusState, sequence: &focusSequence, event: event)
     storedSemanticTree.focusedID = focusState.focusedNodeID
     if focusState.focusedNodeID != priorFocus {
       syncFocusStoresFromHostFocus()
       textSelection.clearEditableDragIfFocusLost(focusedNodeID: focusState.focusedNodeID)
-      cancelActiveIMEIfNeeded(
-        for: priorFocus, offscreenFallback: savedOffscreen, subtreeCache: subtreeCache
-      )
+      if let priorFocus, let outgoingEdit {
+        TextSelectionCoordinator.mutateTextEdit(
+          binding: outgoingEdit, nodeID: NodeID(priorFocus.rawValue), notifyOnChange: false,
+          tables: self, subtreeCache: subtreeCache
+        ) { edit in
+          edit.cancelComposition()
+        }
+      }
       subtreeCache.tracker.markRootDirty()
     }
   }
 
-  internal func cancelActiveIMEIfNeeded(
-    for semanticID: SemanticNodeID?,
-    offscreenFallback: OffscreenFocusRecord? = nil,
-    subtreeCache: SubtreeCacheStore
+  internal func textEditBinding(for semanticID: SemanticNodeID?) -> TextEditBinding? {
+    guard let semanticID else { return nil }
+    if offscreenFocus?.nodeID == semanticID { return offscreenFocus?.action?.textEditBinding }
+    return actionsByNodeID[NodeID(semanticID.rawValue)]?.textEditBinding
+  }
+
+  private func cancelOutgoingComposition(
+    _ binding: TextEditBinding, nodeID: NodeID, subtreeCache: SubtreeCacheStore
   ) {
-    guard let semanticID else { return }
-    let nodeID = NodeID(semanticID.rawValue)
-    let fallback = offscreenFallback ?? offscreenFocus
-    let binding =
-      actionsByNodeID[nodeID]?.textEditBinding
-      ?? (fallback?.nodeID == semanticID ? fallback?.action?.textEditBinding : nil)
-    guard let binding else { return }
-    TextSelectionCoordinator.mutateTextEdit(
-      binding: binding,
-      nodeID: nodeID,
-      notifyOnChange: false,
-      tables: self,
-      subtreeCache: subtreeCache
-    ) { edit in
-      if edit.isComposing { _ = edit.cancelComposition() }
-    }
+    guard binding.controller.edit.isComposing else { return }
+    // The rebuilt tables may lack the field's secure flag or refer to a different control.
+    // Restore the outgoing edit without publishing its text into the incoming semantic tree.
+    binding.controller.edit.cancelComposition()
+    subtreeCache.markSubtreesContaining(nodeID)
   }
 
   internal func dispatchInteractiveSemanticAction(
@@ -202,9 +200,11 @@ extension CommitTableIndex {
     }
     return false
   }
+}
 
-  // MARK: - Post-Commit Semantic, Focus, & Offscreen Scroll-Remount Reconciliation
+// MARK: - Focus and Offscreen Scroll-Remount Reconciliation
 
+extension CommitTableIndex {
   internal func capturePreCommitFocusSnapshot(
     hadScrollDirty: Bool,
     session: AppSession,
@@ -264,12 +264,12 @@ extension CommitTableIndex {
     loweredPressed: NodeID?,
     liveNodeIDs: Set<NodeID>,
     preCommitFocus: PreCommitFocusSnapshot?,
+    outgoingEdit: TextEditBinding?,
     protectedPathWasVisited: Bool,
     session: AppSession,
     subtreeCache: SubtreeCacheStore,
     textSelection: TextSelectionCoordinator
   ) {
-    let priorOffscreen = offscreenFocus
     let needsEagerFocusReconcile =
       tableSummary.hasFocusableOrModal
       || !orderedFocusRegistrations.isEmpty
@@ -317,12 +317,18 @@ extension CommitTableIndex {
     }
     subtreeCache.previousFocusedNodeID = loweredFocus
     subtreeCache.previousPressedNodeID = loweredPressed
-    if focusState.focusedNodeID != loweredFocus {
+    let focusChanged = focusState.focusedNodeID != loweredFocus
+    if focusChanged {
       textSelection.clearEditableDragIfFocusLost(focusedNodeID: focusState.focusedNodeID)
-      cancelActiveIMEIfNeeded(
-        for: loweredFocus, offscreenFallback: priorOffscreen, subtreeCache: subtreeCache
-      )
       subtreeCache.tracker.markRootDirty()
+    }
+    // A stable field ID can switch documents. Offscreen focus still owns its saved controller.
+    if let loweredFocus, let outgoingEdit,
+      focusChanged || textEditBinding(for: loweredFocus)?.controller !== outgoingEdit.controller
+    {
+      cancelOutgoingComposition(
+        outgoingEdit, nodeID: NodeID(loweredFocus.rawValue), subtreeCache: subtreeCache
+      )
     }
   }
 
@@ -362,7 +368,6 @@ extension CommitTableIndex {
     }
     let rawID = NodeID(snapshot.nodeID.rawValue)
     if !liveNodeIDs.contains(rawID) {
-      subtreeCache.retainedTextEdits.removeValue(forKey: rawID)
       subtreeCache.textFieldStatePathsByNodeID.removeValue(forKey: rawID)
     }
   }

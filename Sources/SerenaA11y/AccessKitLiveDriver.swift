@@ -54,6 +54,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   package let hasTreeUpdateFree: Bool
   package let hasActionRequestFree: Bool
   package let hasPlatformAdapterNew: Bool
+  package let hasPlatformFocus: Bool
   package let hasPlatformAdapterUpdateIfActive: Bool
   package let hasPlatformAdapterFree: Bool
   package let hasPlatformQueuedEventsRaise: Bool
@@ -74,6 +75,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasTreeUpdateFree: false,
     hasActionRequestFree: false,
     hasPlatformAdapterNew: false,
+    hasPlatformFocus: false,
     hasPlatformAdapterUpdateIfActive: false,
     hasPlatformAdapterFree: false,
     hasPlatformQueuedEventsRaise: false,
@@ -91,7 +93,8 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
   /// True only when all platform adapter lifecycle hooks (`new`/`update_if_active`/`free` and
   /// `queued_events_raise` where required by the OS) exist.
   package var hasAllPlatformAdapterSymbols: Bool {
-    hasPlatformAdapterNew && hasPlatformAdapterUpdateIfActive && hasPlatformAdapterFree
+    hasPlatformFocus && hasPlatformAdapterNew && hasPlatformAdapterUpdateIfActive
+      && hasPlatformAdapterFree
       && (!requiresPlatformQueuedEventsRaise || hasPlatformQueuedEventsRaise)
   }
 
@@ -116,6 +119,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     hasTreeUpdateFree: Bool,
     hasActionRequestFree: Bool,
     hasPlatformAdapterNew: Bool,
+    hasPlatformFocus: Bool = true,
     hasPlatformAdapterUpdateIfActive: Bool,
     hasPlatformAdapterFree: Bool,
     hasPlatformQueuedEventsRaise: Bool = true,
@@ -135,6 +139,7 @@ package struct AccessKitLiveSymbolTable: BitwiseCopyable, Sendable, Equatable {
     self.hasTreeUpdateFree = hasTreeUpdateFree
     self.hasActionRequestFree = hasActionRequestFree
     self.hasPlatformAdapterNew = hasPlatformAdapterNew
+    self.hasPlatformFocus = hasPlatformFocus
     self.hasPlatformAdapterUpdateIfActive = hasPlatformAdapterUpdateIfActive
     self.hasPlatformAdapterFree = hasPlatformAdapterFree
     self.hasPlatformQueuedEventsRaise = hasPlatformQueuedEventsRaise
@@ -191,10 +196,6 @@ package final class AccessKitLiveDriver: Sendable {
   /// Whether a live platform OS accessibility adapter is currently attached to this driver.
   package var isAttachedToNativeAdapter: Bool {
     nativeOpLock.withLock { $0.phase.adapter != nil }
-  }
-
-  internal var hasPendingInitialUpdate: Bool {
-    nativeOpLock.withLock { $0.phase.adapter?.hasPendingInitialUpdate ?? false }
   }
 
   /// Number of tree updates successfully delivered through a real native OS adapter.

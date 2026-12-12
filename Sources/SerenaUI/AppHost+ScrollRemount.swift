@@ -1,7 +1,7 @@
 import SerenaA11y
 package import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 public import SerenaLayout
 package import SerenaMotion
 package import SerenaRuntime
@@ -99,15 +99,10 @@ extension SubtreeCacheStore {
     }
   }
 
-  internal func pruneRetainedTextEdits(keeping liveNodeIDs: Set<NodeID>) {
-    if !retainedTextEdits.isEmpty {
-      let stale = retainedTextEdits.keys.filter { !liveNodeIDs.contains($0) }
-      for id in stale { retainedTextEdits.removeValue(forKey: id) }
-    }
-    if !textFieldStatePathsByNodeID.isEmpty {
-      let stalePaths = textFieldStatePathsByNodeID.keys.filter { !liveNodeIDs.contains($0) }
-      for id in stalePaths { textFieldStatePathsByNodeID.removeValue(forKey: id) }
-    }
+  internal func pruneTextFieldStatePaths(keeping liveNodeIDs: Set<NodeID>, preserving id: NodeID?) {
+    guard !textFieldStatePathsByNodeID.isEmpty else { return }
+    let stale = textFieldStatePathsByNodeID.keys.filter { $0 != id && !liveNodeIDs.contains($0) }
+    for nodeID in stale { textFieldStatePathsByNodeID.removeValue(forKey: nodeID) }
   }
 
   internal func retainedPickerMenuState(

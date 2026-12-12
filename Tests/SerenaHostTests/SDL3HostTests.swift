@@ -1,4 +1,5 @@
 import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import Testing
 

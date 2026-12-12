@@ -140,7 +140,7 @@ package enum SerenaAttributedTextCodec {
   ) -> AttributedString {
     let oldChars = oldAttributed.characters
     let oldPlain = String(oldChars)
-    if oldPlain == newText {
+    if oldPlain.utf8.elementsEqual(newText.utf8) {
       return oldAttributed
     }
     if oldChars.isEmpty {
@@ -150,7 +150,7 @@ package enum SerenaAttributedTextCodec {
     var oldStart = oldChars.startIndex
     var newStart = newText.startIndex
     while oldStart < oldChars.endIndex && newStart < newText.endIndex
-      && oldChars[oldStart] == newText[newStart]
+      && oldChars[oldStart].utf8.elementsEqual(newText[newStart].utf8)
     {
       oldStart = oldChars.index(after: oldStart)
       newStart = newText.index(after: newStart)
@@ -161,7 +161,7 @@ package enum SerenaAttributedTextCodec {
     while oldEnd > oldStart && newEnd > newStart {
       let prevOld = oldChars.index(before: oldEnd)
       let prevNew = newText.index(before: newEnd)
-      if oldChars[prevOld] != newText[prevNew] {
+      if !oldChars[prevOld].utf8.elementsEqual(newText[prevNew].utf8) {
         break
       }
       oldEnd = prevOld

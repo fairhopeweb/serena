@@ -166,6 +166,7 @@ public enum SerenaAppRunner {
     onInspectorReady: (@Sendable (InspectorServer, ServiceGroup) async throws -> Void)? = nil
   ) async throws -> AppRunResult {
     try Self.validateHeadlessRun(args)
+    let args = try args.resolvingFixture()
     switch try Self.prepareLaunch(
       scenes: scenes,
       args: args,
@@ -378,6 +379,7 @@ extension SerenaAppRunner {
   ) async throws -> AppRunResult {
     let selected = plan.selected
     let args = plan.args
+    var writtenFiles = try args.fixture?.prepare(for: plan) ?? []
     let session = try await HeadlessSession(
       width: plan.effectiveWidth,
       height: plan.effectiveHeight,
@@ -390,7 +392,7 @@ extension SerenaAppRunner {
       selected.makeRoot()
     }
 
-    let writtenFiles = try await Self.executeHeadlessPipeline(session: session, args: args)
+    writtenFiles += try await Self.executeHeadlessPipeline(session: session, args: args)
     let traceSummary = await session.traceSummary()
     let traceFrameCount = traceSummary.frameCount
     let traceHasHitch: Bool? = args.tracePath != nil ? traceSummary.hasHitch : nil

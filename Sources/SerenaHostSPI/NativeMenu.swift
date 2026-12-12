@@ -1,5 +1,4 @@
 package import SerenaCore
-public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `NativeMenuDriver` for platforms without a native menu implementation.

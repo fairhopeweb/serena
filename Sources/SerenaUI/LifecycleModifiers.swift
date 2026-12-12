@@ -1,3 +1,4 @@
+private import SerenaA11y
 package import SerenaCore
 internal import SerenaRuntime
 private import Synchronization
@@ -63,6 +64,7 @@ internal struct LifecycleOnChangeSpec {
 internal struct NodeLifecycleSpec {
   var onAppearHandlers: [@AppActor () -> Void] = []
   var onDisappearHandlers: [@AppActor () -> Void] = []
+  var fileDropHandlers: [@AppActor ([String]) -> Void] = []
   var tasks: [LifecycleTaskSpec] = []
   var onChanges: [LifecycleOnChangeSpec] = []
 }
@@ -213,6 +215,7 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
   internal enum Kind {
     case onAppear(@AppActor () -> Void)
     case onDisappear(@AppActor () -> Void)
+    case onFileDrop(@AppActor ([String]) -> Void)
     case task(LifecycleTaskSpec)
     case onChange(LifecycleOnChangeSpec)
   }
@@ -240,20 +243,26 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
     overlayPatch: StylePatch?
   ) -> [LoweredNode] {
     let nodes = session.lowerView(content, path: path, overlayPatch: overlayPatch)
-    let layer = session.environmentLayer
+    var target: LoweredNode
     if nodes.count == 1 {
-      var target = nodes[0]
-      appendLifecycle(to: &target, path: path, environmentLayer: layer)
-      return [target]
+      target = nodes[0]
+    } else {
+      target = session.makeContainerNode(
+        path: path, patch: StylePatch(), provenance: provenance, children: nodes
+      )
+      // Group distributes style to its children. Keep the synthetic container's reachability
+      // consistent even when another lifecycle modifier wraps it.
+      let interactive = nodes.contains {
+        $0.semantic.states.isDisjoint(with: [.hidden, .disabled])
+      }
+      if !interactive {
+        let hidden = nodes.allSatisfy { $0.semantic.states.contains(.hidden) }
+        target.semantic.states.insert(hidden ? .hidden : .disabled)
+      }
     }
-    var container = session.makeContainerNode(
-      path: path,
-      patch: StylePatch(),
-      provenance: provenance,
-      children: nodes
-    )
-    appendLifecycle(to: &container, path: path, environmentLayer: layer)
-    return [container]
+    if case .onFileDrop = kind, !session.environment.isEnabled { return [target] }
+    appendLifecycle(to: &target, path: path, environmentLayer: session.environmentLayer)
+    return [target]
   }
 
   @AppActor
@@ -268,6 +277,8 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
       spec.onAppearHandlers.append { environmentLayer.withCurrent { action() } }
     case .onDisappear(let action):
       spec.onDisappearHandlers.append { environmentLayer.withCurrent { action() } }
+    case .onFileDrop(let action):
+      spec.fileDropHandlers.append { paths in environmentLayer.withCurrent { action(paths) } }
     case .task(var taskSpec):
       let count = spec.tasks.count { $0.key.path == path && $0.key.provenance == provenance }
       let originalAction = taskSpec.action
@@ -292,6 +303,20 @@ package struct LifecycleModifierView<Content: View>: PrimitiveView, ViewLowerabl
 }
 
 extension View {
+  /// Receives file paths dropped anywhere in the window while this view is visible and enabled
+  /// in the active modal scope. Each handler runs once per drop, regardless of pointer position.
+  /// Text-only drops are ignored. Treat paths as untrusted input.
+  public func onFileDrop(
+    fileID: StaticString = #fileID,
+    line: UInt = #line,
+    column: UInt = #column,
+    _ action: @escaping @AppActor ([String]) -> Void
+  ) -> some View {
+    LifecycleModifierView(kind: .onFileDrop(action), fileID: fileID, line: line, column: column) {
+      self
+    }
+  }
+
   /// Runs `action` on `@AppActor` once when this view mounts into the retained scene tree.
   public func onAppear(
     fileID: StaticString = #fileID,

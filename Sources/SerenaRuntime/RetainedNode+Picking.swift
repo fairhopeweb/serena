@@ -95,23 +95,17 @@ package struct PickHit: Sendable, Equatable {
   package let provenance: SourceProvenance
   package let instanceIndices: Range<Int>
   package let rect: LayoutRect
+  package let transform: HitTransform
 
-  package init(
-    nodeID: NodeID,
-    key: String?,
-    role: String,
-    label: String?,
-    provenance: SourceProvenance,
-    instanceIndices: Range<Int>,
-    rect: LayoutRect
-  ) {
-    self.nodeID = nodeID
-    self.key = key
-    self.role = role
-    self.label = label
-    self.provenance = provenance
-    self.instanceIndices = instanceIndices
-    self.rect = rect
+  package init(_ entry: HitEntry) {
+    nodeID = entry.nodeID
+    key = entry.key
+    role = entry.role
+    label = entry.label
+    provenance = entry.provenance
+    instanceIndices = entry.instanceRange
+    rect = entry.rect
+    transform = entry.transform
   }
 }
 

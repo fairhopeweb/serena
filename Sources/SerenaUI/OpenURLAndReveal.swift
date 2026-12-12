@@ -1,4 +1,4 @@
-public import SerenaHost
+public import SerenaHostSPI
 
 #if canImport(FoundationEssentials)
   public import FoundationEssentials

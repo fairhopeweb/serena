@@ -339,10 +339,8 @@ public final class TextFieldController {
   public init(text: String = "") { self._edit = TextEdit(text: text) }
   public init(edit: TextEdit) { self._edit = edit }
 
-  internal var rawText: String { _edit.text }
-
   internal func syncExternalTextSilently(_ newText: String) {
-    guard _edit.text != newText else { return }
+    guard !_edit.committedText.utf8.elementsEqual(newText.utf8) else { return }
     var updated = TextEdit(text: newText)
     updated.setCaret(min(_edit.selection.head, newText.utf8.count))
     _edit = updated
@@ -397,7 +395,7 @@ public final class TextFieldController {
   private func commitEdit(_ newValue: TextEdit) {
     let previous = _edit
     guard newValue != previous else { return }
-    let textChanged = newValue.text != previous.text
+    let textChanged = !newValue.text.utf8.elementsEqual(previous.text.utf8)
     let selectionChanged = newValue.selectionSet != previous.selectionSet
     let undoChanged = newValue.canUndo != previous.canUndo
     let redoChanged = newValue.canRedo != previous.canRedo

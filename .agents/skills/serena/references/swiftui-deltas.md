@@ -66,6 +66,11 @@ Continuous animations (audio meters, scrubbers, live cursor tracking) should not
 ## 6. Fonts, `FontResolutionPolicy`, & Vector Symbols
 
 - Unspecified font families resolve deterministically to bundled SIL OFL **Inter v4.1** and **JetBrains Mono v2.304**.
+- Serena resolves bidirectional paragraphs and reorders each wrapped line independently of the
+  shaper. Test complex scripts with your app's fonts and input methods. Swift shapes runs by
+  default. Set `SERENA_SHAPER=harfbuzz` at launch to request HarfBuzz. Local static builds also
+  require a staged artifact and `SERENA_BUNDLED_HARFBUZZ=1` at build time. See the
+  [typography guide](../../../../Sources/Serena/Serena.docc/TypographyAndSymbols.md).
 - Control OS system font discovery via `@Environment(\.fontResolutionPolicy)`:
   - `.bundledOnly` — Never scans OS font directories (default for `SerenaAppHost` and `HeadlessSession` tests).
   - `.synchronous` — Resolves system fonts/emoji synchronously on first miss (recommended for headless `--snap` scenes).
@@ -129,3 +134,13 @@ Inside `PaletteView`, read `@Environment(\.globalShortcuts)` (`GlobalShortcutCen
 | Built-in `--snap`/`--tree`/`--script`/`--strip` | No (use `SerenaTesting.HeadlessSession` in `Tests/`) | Yes |
 | `serena dev` hot tokens & live inspector socket | No | Yes |
 | `NamedScene` + `--scene` / `--list-scenes` | No | Yes |
+| `--capture-fixture` / `--replay-fixture` | No | Yes, for trusted synthetic scenes |
+
+## 10. Read-only code and diff views
+
+Add the `SerenaCode` product and `import SerenaCode` for `CodeView` and `SplitDiffView`.
+Use `CodeView(source, language: .swift, viewportHeight: 320, keyPrefix: "review")` for a
+scrollable preview. The viewport virtualizes rows, not initial tokenization. Keep the view's
+identity stable to reuse cached tokens across edits. `highlightedLines` and `onSelectLine`
+use displayed line numbers, as do semantic IDs such as `review.line.1`. Use a distinct
+`keyPrefix` for each preview.

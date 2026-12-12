@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRuntime
 
@@ -23,8 +23,13 @@ extension PointerArena {
     } else if pointer.position.x.isFinite && pointer.position.y.isFinite {
       lastPointerPosition = pointer.position
     }
-    await session.pipeline.setPointerPosition(lastPointerPosition)
-    let result = await session.pipeline.pick(at: pointer.position)
+    let needsPresentation =
+      pointer.phase == .down
+      || (pointer.phase == .moved && textSelection.editableDragState != .idle)
+    let (result, presented) = await session.pipeline.pickPointer(
+      at: pointer.position, lastPosition: lastPointerPosition,
+      includePresentation: needsPresentation
+    )
     let activeHits = tables.effectiveHits(
       from: result.hits, session: session, subtreeCache: subtreeCache
     )
@@ -37,7 +42,7 @@ extension PointerArena {
       )
       handlePointerDownTargets(
         pointer,
-        hits: activeHits,
+        hits: activeHits, presented: presented,
         tables: tables,
         textSelection: textSelection,
         accentColor: accentColor,
@@ -51,7 +56,7 @@ extension PointerArena {
       )
     case .moved:
       await handlePointerMoved(
-        pointer,
+        pointer, presented: presented,
         rawHits: result.hits,
         activeHits: activeHits,
         at: timestamp,
@@ -280,7 +285,7 @@ extension PointerArena {
   }
 
   private func handlePointerMoved(
-    _ pointer: PointerEvent,
+    _ pointer: PointerEvent, presented: [HitEntry],
     rawHits: [PickHit],
     activeHits: [PickHit],
     at timestamp: Double,
@@ -310,8 +315,8 @@ extension PointerArena {
       sequence: &dragSequence,
       event: .pointerMove(position: pointer.position)
     )
-    await textSelection.handleEditablePointerMove(
-      pointer,
+    textSelection.handleEditablePointerMove(
+      pointer, presented: presented,
       hits: activeHits,
       tables: tables,
       session: session,
@@ -332,7 +337,7 @@ extension PointerArena {
 
   private func handlePointerDownTargets(
     _ pointer: PointerEvent,
-    hits: [PickHit],
+    hits: [PickHit], presented: [HitEntry],
     tables: CommitTableIndex,
     textSelection: TextSelectionCoordinator,
     accentColor: Color,
@@ -370,8 +375,8 @@ extension PointerArena {
       textSelection.clearReadOnlySelection(session: session, markChanged: markChanged)
       textSelection.pendingInlineLink = nil
       textSelection.handleEditablePointerDown(
-        pointer, fieldNodeID: textEditTarget, hits: hits,
-        actions: tables.actionsByNodeID, session: session, subtreeCache: subtreeCache,
+        pointer, fieldNodeID: textEditTarget, hits: hits, presented: presented,
+        actions: tables.actionsByNodeID, session: session,
         mutateTextEdit: { binding, nodeID, notify, body in
           TextSelectionCoordinator.mutateTextEdit(
             binding: binding, nodeID: nodeID, notifyOnChange: notify,

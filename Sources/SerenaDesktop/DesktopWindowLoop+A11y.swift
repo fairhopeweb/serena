@@ -1,8 +1,14 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaHost
+internal import SerenaHostSPI
+internal import SerenaLayout
 internal import SerenaUI
 private import Synchronization
+
+#if os(macOS)
+  private import Darwin
+#endif
 
 // MARK: - Per-Window Accessibility Bridge
 
@@ -63,11 +69,15 @@ internal final class DesktopAccessibilityBridge: Sendable {
   private struct State: Sendable {
     var adapter: AccessKitAdapter
     var isTornDown: Bool = false
+    var focused: Bool?
+    var frame: LayoutRect?
+    var window: WindowState?
+    var queue: DesktopA11yActionQueue
   }
 
   private let driver: AccessKitLiveDriver
   private let ownsDriver: Bool
-  private let actionQueue: DesktopA11yActionQueue
+  private let wakeHandle: any WindowWakeHandle
   private let state: Mutex<State>
 
   internal init(
@@ -78,36 +88,137 @@ internal final class DesktopAccessibilityBridge: Sendable {
     let queue = DesktopA11yActionQueue(wakeHandle: wakeHandle)
     self.driver = driver
     self.ownsDriver = ownsDriver
-    self.actionQueue = queue
+    self.wakeHandle = wakeHandle
     let adapter = AccessKitAdapter(
       liveDriver: driver,
       onAction: { incoming in
         queue.enqueue(incoming)
       }
     )
-    self.state = Mutex(State(adapter: adapter))
+    self.state = Mutex(State(adapter: adapter, queue: queue))
+  }
+
+  /// Read the snapshot and sequence atomically; the app's tree can be ahead of the OS pump.
+  var submittedSnapshot: (sequence: UInt64, tree: SemanticTree)? {
+    state.withLock { current in
+      guard !current.isTornDown, let tree = current.adapter.previousTree,
+        let update = current.adapter.lastUpdate
+      else { return nil }
+      return (update.sequenceNumber, tree)
+    }
   }
 
   internal var hasPendingActions: Bool {
-    let active = state.withLock { !$0.isTornDown }
-    return active && actionQueue.hasPending
+    state.withLock { !$0.isTornDown && $0.queue.hasPending }
   }
 
   internal func drainPendingActions() -> [AccessKitIncomingAction] {
-    let active = state.withLock { !$0.isTornDown }
-    guard active else { return [] }
-    return actionQueue.drain()
+    state.withLock { $0.isTornDown ? [] : $0.queue.drain() }
+  }
+
+  /// Installs on the window owner, after the initial app commit and before raising an HWND.
+  func install(on host: any LiveWindowHost, tree: SemanticTree?) -> Bool {
+    let window = host.windowState
+    let handle = Self.adapterHandle(for: host)
+    let encoded = state.withLock { current in
+      guard !current.isTornDown, current.window == nil else { return false }
+      current.window = window
+      if Self.isUnixWindow(host), !window.isVisible {
+        current.queue.close()
+        current.adapter.onAction = nil
+      }
+      let initial = Self.windowTree(tree, window: window)
+      return current.adapter.submit(initial, attachingWindow: handle) != nil
+    }
+    updateWindow(host, window: window)
+    return encoded
+  }
+
+  private static func adapterHandle(for host: any LiveWindowHost) -> UInt? {
+    #if os(macOS)
+      guard host.videoDriverName == "cocoa", pthread_main_np() != 0 else { return nil }
+      return host.nativeWindowHandle?.bitPattern
+    #elseif os(Windows)
+      guard host.videoDriverName == "windows", !host.windowState.isVisible else { return nil }
+      if let handle = host.nativeWindowHandle { return handle.bitPattern }
+      // Software windows also need a real HWND; a GPU surface is not required.
+      guard case .win32(_, let hwnd) = try? host.extractNativeSurface() else { return nil }
+      return hwnd.bitPattern
+    #elseif os(Linux)
+      // AT-SPI creates one adapter per window without a window pointer.
+      return isUnixWindow(host) && host.windowState.isVisible ? 0 : nil
+    #else
+      return nil
+    #endif
+  }
+
+  private static func isUnixWindow(_ host: any LiveWindowHost) -> Bool {
+    host.videoDriverName == "x11" || host.videoDriverName == "wayland"
+  }
+
+  /// AT-SPI has no native window handle to signal visibility. Retire its provider and
+  /// mailbox together, and reattach from the latest semantic state on reveal.
+  private func setUnixVisibility(_ visible: Bool, current: inout State) {
+    current.focused = nil
+    current.frame = nil
+    if visible {
+      let queue = DesktopA11yActionQueue(wakeHandle: wakeHandle)
+      current.queue = queue
+      current.adapter.onAction = { queue.enqueue($0) }
+      #if os(Linux)
+        current.adapter.attachCurrentTree(windowHandle: 0)
+      #endif
+    } else {
+      current.queue.close()
+      current.adapter.onAction = nil
+      driver.detachNativeAdapter()
+    }
+  }
+
+  func updateWindow(_ host: any LiveWindowHost, window: WindowState) {
+    let frame = host.videoDriverName == "x11" ? host.windowFrame() : nil
+    let changes: (Bool?, LayoutRect?) = state.withLock { current in
+      guard !current.isTornDown else { return (nil, nil) }
+      if Self.isUnixWindow(host), current.window?.isVisible != window.isVisible {
+        setUnixVisibility(window.isVisible, current: &current)
+      }
+      current.window = window
+      let focus = current.focused == window.isFocused ? nil : window.isFocused
+      let bounds = current.frame == frame ? nil : frame
+      current.focused = window.isFocused
+      current.frame = frame
+      return (focus, bounds)
+    }
+    if changes.0 != nil || changes.1 != nil {
+      driver.updateWindowState(focused: changes.0, bounds: changes.1)
+    }
+  }
+
+  /// Preserve an interactive view root as a child of the platform window. Even a paused
+  /// surface without a first layout has a valid activation snapshot.
+  private static func windowTree(_ content: SemanticTree?, window: WindowState) -> SemanticTree {
+    var tree = content ?? SemanticTree(rootID: 0)
+    var id = SemanticNodeID(0)
+    while tree.nodes[id] != nil { id = SemanticNodeID(id.rawValue &+ 1) }
+    let children = tree.nodes[tree.rootID] == nil ? [] : [tree.rootID]
+    tree.nodes[id] = SemanticNode(
+      id: id, role: .window, label: window.title,
+      bounds: LayoutRect(x: 0, y: 0, width: window.width, height: window.height),
+      children: children
+    )
+    tree.rootID = id
+    return tree
   }
 
   @discardableResult
   internal func submit(_ tree: SemanticTree) -> Bool {
     state.withLock { current in
-      guard !current.isTornDown else { return false }
-      return current.adapter.submit(tree) != nil
+      guard !current.isTornDown, let window = current.window else { return false }
+      return current.adapter.submit(Self.windowTree(tree, window: window)) != nil
     }
   }
 
-  internal func teardown() {
+  internal func teardown(recording stats: DesktopSessionStatsStore) {
     let shouldTeardown = state.withLock { current -> Bool in
       guard !current.isTornDown else { return false }
       current.isTornDown = true
@@ -115,8 +226,8 @@ internal final class DesktopAccessibilityBridge: Sendable {
       return true
     }
     guard shouldTeardown else { return }
-    actionQueue.close()
     state.withLock { current in
+      current.queue.close()
       current.adapter.onAction = nil
     }
     driver.clearActionCallback()
@@ -125,12 +236,35 @@ internal final class DesktopAccessibilityBridge: Sendable {
     } else {
       driver.detachNativeAdapter()
     }
+    stats.addAccessibilityDeliveries(state.withLock { $0.adapter.stats })
+  }
+}
+
+extension DesktopWindowContext {
+  func refreshAccessibilityWindow() {
+    a11yBridge?.updateWindow(host, window: host.windowState)
   }
 }
 
 // MARK: - Event Coalescing, Geometry, & Timing Utilities
 
 extension DesktopWindowLoop {
+  static func installWindowAccessibility(_ context: DesktopWindowContext) {
+    guard context.host.windowState.isOpen, !context.shellControls.isCloseRequested else { return }
+    if let bridge = context.a11yBridge,
+      bridge.install(on: context.host, tree: context.shellControls.takeBootstrapTree())
+    {
+      context.statsStore.incrementA11yUpdatesSubmitted()
+    }
+    #if os(Windows)
+      if context.options.enableAccessibility, context.options.visible,
+        context.descriptor.initiallyVisible
+      {
+        context.host.setVisible(true)
+      }
+    #endif
+  }
+
   internal static func validateOptions(_ options: DesktopLaunchOptions) throws {
     if let maxFrames = options.maxFrames, maxFrames < 0 {
       throw DesktopAppError.invalidConfiguration("maxFrames must be non-negative")
@@ -220,6 +354,7 @@ extension DesktopWindowLoop {
   ) {
     let ctx = slot.context
     let ws = ctx.host.windowState
+    ctx.a11yBridge?.updateWindow(ctx.host, window: ws)
     let previousHz = ctx.displayLinkPacer.maximumRefreshHz
     ctx.displayLinkPacer.updateEnvironment(isFocused: ws.isFocused, now: ctx.elapsedSeconds())
     if previousHz != ctx.displayLinkPacer.maximumRefreshHz { ctx.appChannel.signalDirty() }

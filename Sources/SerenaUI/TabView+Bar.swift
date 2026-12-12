@@ -1,5 +1,5 @@
 private import SerenaA11y
-private import SerenaHost
+private import SerenaHostSPI
 private import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText

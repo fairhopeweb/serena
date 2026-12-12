@@ -4,7 +4,7 @@ import NIOPosix
 import Observation
 import SerenaA11y
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import SerenaInspector
 import SerenaRender
 import SerenaRuntime

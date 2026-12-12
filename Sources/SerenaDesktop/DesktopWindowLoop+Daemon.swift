@@ -1,5 +1,6 @@
 internal import SerenaCore
-package import SerenaHost
+internal import SerenaHost
+package import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRuntime
 internal import SerenaUI
@@ -403,6 +404,8 @@ extension DesktopWindowLoop {
   ) {
     if let existing = Self.findPanelSlot(id: id, in: slots) {
       existing.context.host.setVisible(visible)
+      existing.context.updateRenderVisibility(.visibilityChanged(visible))
+      existing.context.refreshAccessibilityWindow()
       session.daemon.panelQueue.setVisibility(visible, for: existing.context.descriptor.id)
       if visible {
         existing.context.host.requestRedraw()
@@ -419,6 +422,8 @@ extension DesktopWindowLoop {
       Self.processPendingOpenWindowRequests(slots: &slots, usedIDs: &usedIDs, session: session)
       if let spawned = Self.findPanelSlot(id: id, in: slots) {
         spawned.context.host.setVisible(true)
+        spawned.context.updateRenderVisibility(.visibilityChanged(true))
+        spawned.context.refreshAccessibilityWindow()
         session.daemon.panelQueue.setVisibility(true, for: spawned.context.descriptor.id)
       }
     }

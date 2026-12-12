@@ -2,7 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaRuntime
 import Testing
 
@@ -179,7 +179,7 @@ struct SerenaUIWindowRegressionTests {
     #expect(clipboard.readPlainText() == "keep")
   }
 
-  @Test(".readOnly TextField hides activeTextInputRect, blocks edits, and still allows Copy")
+  @Test(".readOnly TextField hides the input anchor, blocks edits, and still allows Copy")
   @AppActor
   func readOnlyTextFieldGuards() async throws {
     let model = TextInputRegressionModel()
@@ -197,7 +197,7 @@ struct SerenaUIWindowRegressionTests {
     let nodeID = try #require(host.nodeID(forKey: "editor-field"))
     host.semanticTree.nodes[SemanticNodeID(nodeID.rawValue)]?.states.insert(.readOnly)
 
-    #expect(host.activeTextInputRect == nil)
+    #expect(host.activeTextInputAnchor == nil)
     try await host.dispatch(
       .key(KeyEvent(code: .a, modifiers: .meta, timestamp: 0.15)), at: 0.15
     )

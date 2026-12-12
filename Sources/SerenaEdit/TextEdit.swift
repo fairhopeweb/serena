@@ -1,5 +1,6 @@
 internal import SerenaCore
 package import SerenaText
+private import Synchronization
 
 /// Pure-Swift rich-text editing model supporting multi-caret selection, inline marks, atomic
 /// `.pill` objects, bounded coalescing undo/redo, and explicit `IMEStateMachine` composition.
@@ -7,15 +8,41 @@ public struct TextEdit: Sendable, Equatable {
   public static let defaultMaxHistoryEntries = 200
   public static let defaultCoalescingWindow: Duration = .milliseconds(750)
 
-  public internal(set) var text: String
-  public internal(set) var selectionSet: SelectionSet
-  public internal(set) var marks: [InlineMark]
+  // A revision is unique even when separate value copies receive edits before a layout commit.
+  private static let nextRevision = Atomic<UInt64>(0)
+  package private(set) var textRevision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed)
+    .newValue
+  public internal(set) var text: String {
+    didSet {
+      textRevision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).newValue
+      navigationCache = nil
+    }
+  }
+  public internal(set) var selectionSet: SelectionSet {
+    didSet { visualPositions = [:] }
+  }
+  // Layout-specific information is transient: a document edit or an explicit selection
+  // invalidates both split-boundary affinity and the preferred column for vertical movement.
+  internal var visualPositions: [TextSelection: VisualPosition] = [:]
+  internal var navigationCache: NavigationCache?
+  public internal(set) var marks: [InlineMark] {
+    didSet { navigationCache = nil }
+  }
   public internal(set) var blocks: [BlockKind]
   package internal(set) var imeState: IMEState
 
   internal var imeAttemptSequence: AttemptSequence
   internal var preCompositionSnapshot: DocumentSnapshot?
   internal var history: EditHistory
+
+  /// A cached layout is a derived value and never part of a document's observable state.
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.selectionSet == rhs.selectionSet && lhs.visualPositions == rhs.visualPositions
+      && lhs.text.utf8.elementsEqual(rhs.text.utf8) && lhs.marks == rhs.marks
+      && lhs.blocks == rhs.blocks
+      && lhs.imeState == rhs.imeState && lhs.imeAttemptSequence == rhs.imeAttemptSequence
+      && lhs.preCompositionSnapshot == rhs.preCompositionSnapshot && lhs.history == rhs.history
+  }
 
   /// Creates a `TextEdit` initialized with optional text, marks, blocks, selection, and limits.
   public init(
@@ -110,12 +137,14 @@ public struct TextEdit: Sendable, Equatable {
 
   /// Captures an immutable snapshot of the current text, selections, marks, and blocks.
   package func snapshot() -> DocumentSnapshot {
-    DocumentSnapshot(
+    var result = DocumentSnapshot(
       text: text,
       selectionSet: selectionSet,
       marks: marks,
       blocks: blocks
     )
+    result.visualPositions = visualPositions
+    return result
   }
 
   /// Explicitly ends the active typing coalescing group.

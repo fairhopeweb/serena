@@ -65,6 +65,62 @@ Use ``/SerenaTesting/ScriptReplay`` to execute repeatable multi-step user journe
 
 Supported script actions include `click`, `move`, `press`, `focus`, `type`, `key`, `scroll`, `resize`, `theme`, and `settle`.
 
+## Reproduce a failure with a headless fixture
+
+Use `--capture-fixture` to save a test case that another developer can replay without the
+original script. Use a public scene with synthetic data and replay only trusted fixtures.
+Pointer events can trigger app actions. Review screenshots, trees, and traces for private
+content before sharing them.
+
+1. From the Serena checkout root, save this script as `resize.json`:
+
+   ```json
+   [
+     { "at": 0, "action": "resize", "width": 960, "height": 720 },
+     { "at": 0.1, "action": "theme", "theme": "dark" },
+     { "at": 0.2, "action": "settle" }
+   ]
+   ```
+
+2. Run the Showcase app's `primitives` scene. Use distinct paths for the script, fixture,
+   and output files, even on case-sensitive file systems. Fixtures support only the light
+   and dark presets. If your scene has a custom theme, capture with `--theme light` or
+   `--theme dark` to override it. Otherwise capture fails before writing the fixture.
+
+   ```sh
+   swift run --package-path Examples serena-showcase --scene primitives \
+     --script resize.json --capture-fixture resize.fixture.json --snap capture.png
+   ```
+
+   The app writes the fixture before mounting the view. The JSON contains a versioned
+   manifest with the scene and capture settings, plus the parsed events. It doesn't record
+   a live session, app state, or output paths.
+
+3. Replay the fixture with the same app and compare `replay.png` with `capture.png`:
+
+   ```sh
+   swift run --package-path Examples serena-showcase \
+     --replay-fixture resize.fixture.json --snap replay.png
+   ```
+
+   Replay takes the scene, size, scale, theme, and timing from the fixture. Don't repeat
+   the capture options or pass app-specific arguments. Use `--snap` or `--tree` for fresh
+   artifacts. Use `--trace` on both runs or neither. If the scene defaults no longer match
+   the manifest, check the app revision or recapture the fixture.
+
+Fixtures accept `click`, `move`, `scroll`, `resize`, `theme`, and `settle`. Use `--script`
+without fixture capture for `press`, `focus`, `type`, or `key`.
+
+| Fixture input | Limits |
+| --- | --- |
+| Scene name | 1 to 128 ASCII letters, digits, hyphens, or underscores |
+| Script and fixture | Regular UTF-8 JSON files, at most 1 MiB each |
+| Events | 1 to 1,024 events, with timestamps and `--at` between 0 and 60 seconds |
+| Pointer coordinates and scroll deltas | Each `x`, `y`, `dx`, and `dy` must be within ±16,384 points |
+| `settle` events | Up to 2,400 `maxFrames` in total, with a default of 240 per event |
+| Viewport, including `resize` | At most 4,096 × 4,096 in both logical points and backing pixels |
+| `--scale` and `--fps` | Scale from 0.25 to 4 and frame rate from 1 to 240 |
+
 ## Animation contact sheets with HeadlessSession
 
 After triggering an animation in a `HeadlessSession`, call `captureStrip` before `settle()`.

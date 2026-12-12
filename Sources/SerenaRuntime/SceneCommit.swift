@@ -42,6 +42,7 @@ package struct ScrollSpec: BitwiseCopyable, Sendable, Equatable {
   package var virtualScrollBaseOffset: Double
   package var isVirtualScroll: Bool
   package var scrollShowsIndicators: Bool
+  internal var editingHead: LayoutRect? = nil
 
   package init(
     contentSize: SIMD2<Double>,

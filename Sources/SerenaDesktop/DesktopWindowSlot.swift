@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaUI
 
@@ -11,7 +11,7 @@ internal struct DesktopWindowSlot {
   private(set) var workersTask: Task<Void, Never>?
   private(set) var isTextInputActive = false
   private var lastAppliedRevision: UInt64 = 0
-  private var lastTextInputRect: LayoutRect?
+  private var lastTextInputArea: TextInputArea?
   private var lastCursorStyle: CursorStyle = .default
   private var lastDragRegions: [LayoutRect] = []
   private var lastRequestedContentSize: SIMD2<Float>?
@@ -86,10 +86,12 @@ internal struct DesktopWindowSlot {
 
   private mutating func applyShellControls(_ snapshot: DesktopShellControlSnapshot) {
     let window = context.host
-    if let rect = snapshot.activeTextInputRect {
-      if lastTextInputRect != rect {
-        window.setTextInputArea(rect: rect, cursorOffset: 0)
-        lastTextInputRect = rect
+    if snapshot.textInputActive {
+      let area = snapshot.textInputArea
+      if lastTextInputArea != area {
+        // Withdraw the candidate area while clipped without ending marked-text composition.
+        window.setTextInputArea(rect: area?.rect ?? .zero, cursorOffset: area?.cursorOffset ?? 0)
+        lastTextInputArea = area
       }
       if !isTextInputActive {
         window.startTextInput()
@@ -98,7 +100,7 @@ internal struct DesktopWindowSlot {
     } else if isTextInputActive {
       window.stopTextInput()
       isTextInputActive = false
-      lastTextInputRect = nil
+      lastTextInputArea = nil
     }
     if snapshot.activeCursorStyle != lastCursorStyle {
       window.setCursor(snapshot.activeCursorStyle)

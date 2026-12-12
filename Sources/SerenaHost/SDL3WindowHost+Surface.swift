@@ -1,5 +1,6 @@
 internal import CSDL3
 package import SerenaCore
+internal import SerenaHostSPI
 internal import SerenaLayout
 import Synchronization
 

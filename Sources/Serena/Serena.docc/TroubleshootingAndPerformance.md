@@ -60,7 +60,16 @@ ls /usr/share/vulkan/icd.d/
 
 **Symptom**: A desktop window opens under XWayland instead of native Wayland, or fails to open inside a remote shell.
 
-**Fix**: Inspect or override SDL3's video driver with `SDL_VIDEO_DRIVER=wayland`, `SDL_VIDEO_DRIVER=x11`, or `SDL_VIDEO_DRIVER=dummy` (headless CI). For a `ToolingApp` executable, set `SERENA_HEADLESS=1` or pass `--headless` to capture without opening a window. In-process callers should use the async `run` methods on ``/SerenaAppTooling/SerenaAppRunner`` for headless work. The synchronous `launch` methods require a live window for execution.
+**Fix**: The bundled Linux SDL3 archives include X11, not a native Wayland driver. Use
+`SDL_VIDEO_DRIVER=x11` with X11 or XWayland. For native Wayland, install a compatible SDL3
+built with Wayland support, set `SERENA_SDL3_LIB` to its absolute path, and launch with
+`SDL_VIDEO_DRIVER=wayland` in a Wayland session. Setting the driver name alone can't add a
+missing driver. Check the reported video driver before recording a native result.
+
+For headless CI, `SDL_VIDEO_DRIVER=dummy` exercises the window loop without a compositor.
+To capture without opening a window, set `SERENA_HEADLESS=1` or pass `--headless` to a
+`ToolingApp`. In-process callers should use the async `run` methods on
+``/SerenaAppTooling/SerenaAppRunner``. The synchronous `launch` methods require a live window.
 
 ### macOS: switching between SerenaMetal and wgpu-native
 

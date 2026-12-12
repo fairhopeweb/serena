@@ -1,6 +1,6 @@
 private import Observation
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaRuntime
 
 /// Tracks only the timed query. Labels and views stay in the picker on the app actor.

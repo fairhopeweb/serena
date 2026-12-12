@@ -11,15 +11,19 @@ Build the CLI and app from the same checkout to keep their APIs in sync.
 | Desktop target | Requirements and defaults | Verification |
 | --- | --- | --- |
 | macOS 27.0+ | macOS 27 SDK and Metal | Automatic builds and tests with Xcode 27, including WebGPU parity tests |
-| Linux x86_64 (glibc) | WebGPU via Vulkan (`libvulkan.so.1`), Wayland or X11 for live windows | Automatic builds and tests with Mesa Lavapipe |
+| Linux x86_64 (glibc) | WebGPU via Vulkan (`libvulkan.so.1`), X11 or XWayland with bundled SDL3 | Automatic builds and tests with Mesa Lavapipe |
 | Linux arm64 (`aarch64`) | SDL3 and WebGPU binaries, but no bundled AccessKit | The default desktop dependency set is incomplete |
 | Windows x86_64 | Visual Studio C++ tools, Windows SDK, WebGPU via D3D12 or Vulkan | Manual CLI, headless rendering, portable bundle, and benchmark checks. CI compiles selected Swift test targets without running them |
 | Windows arm64 | No bundled SDL3 or WebGPU | Packaging recognizes arm64, but CI doesn't build or run desktop apps for it |
 
+Native Wayland requires a Wayland-enabled SDL3. Set `SERENA_SDL3_LIB` to the shared library's
+absolute path. See <doc:TroubleshootingAndPerformance> for driver selection.
+
 For headless Vulkan tests on Debian or Ubuntu without a physical GPU, install `libvulkan1`
 and `mesa-vulkan-drivers`. See <doc:MetalAndGPUBackends> for renderer selection and
-<doc:PackagingAndDistribution> for SwiftPM traits. For multilingual apps, check the limits
-on bidirectional text and complex-script shaping in <doc:TypographyAndSymbols>.
+<doc:PackagingAndDistribution> for SwiftPM traits. Serena handles bidirectional text layout
+with either the default Swift shaper or optional HarfBuzz. For multilingual apps, see
+<doc:TypographyAndSymbols> and test your fonts and input methods on each target platform.
 
 ## Create and test a counter app
 
@@ -55,6 +59,7 @@ From the Serena checkout root, point the CLI at the app you created:
 
 | Task | Command |
 | --- | --- |
+| Check prerequisites | `swift run serena-cli doctor --package-path ../HelloSerena` |
 | Start live development | `swift run serena-cli dev --package-path ../HelloSerena` |
 | Connect an MCP client to that session | `swift run serena-cli mcp --workspace ../HelloSerena` |
 | Preview the package plan | `swift run serena-cli package --package-path ../HelloSerena --dry-run` |
@@ -62,7 +67,23 @@ From the Serena checkout root, point the CLI at the app you created:
 From the app directory, use the SwiftPM plugin for development and packaging as shown below.
 Examples that use `serena <subcommand>` assume an executable named `serena` on `PATH`.
 
-Pass `--template` to `serena init` to choose a starter:
+### Diagnose setup issues
+
+Run `serena doctor` in the app directory to check the Swift toolchain, local package paths,
+`serena.json`, desktop driver and renderer settings, and packaging tools. It evaluates
+`Package.swift` with `swift package dump-package` without resolving remote dependencies or
+building the app. Pass `--manifest` to select another manifest or `--format` to check a
+specific package format instead of the host default.
+
+For CI, `serena doctor --json` writes a report to standard output even when a check fails.
+Inspect `checks` for each status, message, and suggested `remedy` when available. Errors set
+`ok` to `false` and cause exit status `1`. Warnings alone don't fail the command. A passing
+report doesn't test the display or GPU. Launch the counter with `--window` and check the
+active renderer in the running app.
+
+### Choose a starter
+
+Pass one of these names to `serena init --template`:
 
 | Template | Layout and starter components |
 | --- | --- |
@@ -174,7 +195,10 @@ struct HelloSerenaApp: App {
 
 ## Opt into ToolingApp for CLI capture, NamedScene, and inspection
 
-When your target also depends on `SerenaAppTooling`, conform to ``/SerenaAppTooling/ToolingApp`` instead of ``App`` to gain built-in CLI flags (`--window`, `--headless`, `--snap`, `--tree`, `--script`, `--trace`, `--strip`, `--video`, `--hot-tokens`, `--inspector-sock`, `--inspector-tcp`, `--scene`, `--list-scenes`, and `--help`) with zero manual `main()` code:
+When your target also depends on `SerenaAppTooling`, conform to ``/SerenaAppTooling/ToolingApp``
+instead of ``App`` to capture screenshots, run scripts, and inspect live windows. Use
+`NamedScene` to expose a specific view for `--scene` and `--list-scenes`. To reproduce a
+failure with `--capture-fixture` and `--replay-fixture`, see <doc:TestingAndVerification>.
 
 ```swift
 import Observation

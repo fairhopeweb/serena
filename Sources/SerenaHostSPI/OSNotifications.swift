@@ -1,4 +1,3 @@
-public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `OSNotificationDriver` for platforms without a native notification implementation.

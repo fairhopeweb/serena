@@ -1,4 +1,5 @@
 import CSDL3
+import SerenaHostSPI
 import Synchronization
 import Testing
 

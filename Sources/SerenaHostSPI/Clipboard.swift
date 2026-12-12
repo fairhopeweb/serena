@@ -48,7 +48,7 @@ public enum ClipboardMIME: Sendable, Equatable, Hashable, CustomStringConvertibl
 /// Multi-MIME clipboard payload supporting rich representations and password-manager concealment.
 public struct ClipboardPayload: Sendable, Equatable {
   public var representations: [ClipboardMIME: [UInt8]]
-  /// Marks sensitive contents (such as passwords or tokens) so clipboard history managers omit them.
+  /// Asks clipboard history managers to omit sensitive contents such as passwords.
   public var isConcealed: Bool
 
   public init(

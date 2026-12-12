@@ -1,5 +1,5 @@
 private import SerenaCore
-public import SerenaHost
+public import SerenaHostSPI
 public import SerenaUI
 
 #if canImport(FoundationEssentials)

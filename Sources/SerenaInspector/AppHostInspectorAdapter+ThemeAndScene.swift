@@ -1,5 +1,5 @@
 package import SerenaCore
-private import SerenaHost
+private import SerenaHostSPI
 private import SerenaRuntime
 package import SerenaUI
 

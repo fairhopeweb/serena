@@ -11,6 +11,8 @@ Add `.product(name: "SerenaAppTooling", package: "serena")` alongside `Serena` t
 | `--snap OUT.png` | Write a deterministic RGBA8 PNG screenshot |
 | `--tree OUT.json` | Write the semantic accessibility tree with layout bounds and `#fileID:#line` provenance |
 | `--script FILE.json` | Replay timestamped synthetic input events on ``VirtualClock`` (``/SerenaTesting/ScriptReplay``) |
+| `--capture-fixture OUT.json` | Save a public `--scene`, capture settings, and a restricted synthetic `--script` for headless replay |
+| `--replay-fixture FILE.json` | Run a trusted fixture in this executable. Request output files separately. |
 | `--trace OUT.jsonl` | Export a motion-lint JSONL trace |
 | `--strip OUT.png` | Save a PNG contact sheet with `--frames` frames arranged in `--cols` columns |
 | `--video OUT.mp4` | Encode raw RGBA8 frames to `.mp4`, `.mov`, or `.webm` with `VideoRecorder` and `ffmpeg` |
@@ -45,6 +47,9 @@ For apps that expose `search-input` and `increment-button`, save the following e
 ]
 ```
 
+For a shareable test case, see <doc:TestingAndVerification>. Fixtures accept only pointer,
+scroll, resize, theme, and settle events. Use `--script` alone for the example above.
+
 ## Live SerenaInspector JSON-RPC server
 
 `SerenaInspector` embeds a `SwiftNIO` (`NIOPosix`) + `ServiceLifecycle` newline-framed JSON-RPC 2.0 server (`InspectorServer`) bound to a Unix domain socket (`--inspector-sock <path>`) or loopback TCP (`--inspector-tcp 127.0.0.1:PORT`, useful on Windows or containers where Unix domain sockets are less convenient). Combine `--window` with either transport to inspect and drive an interactive desktop window live:
@@ -65,6 +70,43 @@ Example request and response over the inspector socket:
 ```json
 {"jsonrpc":"2.0","id":1,"result":{"nodeID":"42","layoutNodeID":4,"display":"flex","availableWidth":800,"availableHeight":600,"intrinsicSize":{"width":118,"height":36},"clampedByMinMax":false,"flexDelta":0,"finalRect":{"x":341,"y":282,"width":118,"height":36},"reason":"flex item sized from intrinsic content"}}
 ```
+
+### Check the tree revision before invoking an action
+
+An app can commit a different action handler even if the screen looks unchanged. The revision
+identifies a commit in one window. Reconnecting to the same window doesn't change it, but a
+recreated window has a different revision even if it reuses a node ID. To check the revision
+before acting, use `tree.dump` and `action.invoke` together:
+
+1. Call `tree.dump` (`serena_tree_dump` in MCP). Check `windowID` and find the target by
+   `key` or node `id`. Keep node IDs as strings. If `needsCommit` is `true`, wait for the
+   update and fetch the tree again.
+2. Pass the opaque `semanticRevision` string from that result as `expectedRevision` to
+   `action.invoke` (`serena_action_invoke`). For the counter app in <doc:GettingStarted>,
+   replace `REVISION_FROM_TREE` with that string:
+
+   ```json
+   {
+     "key": "increment-button",
+     "action": "press",
+     "expectedRevision": "REVISION_FROM_TREE"
+   }
+   ```
+
+3. Check `invoked` and fetch a fresh tree to verify the result. For an MCP tool result with
+   `isError: true`, check the error code before deciding whether to retry:
+
+   - `-32001`: The inspector rejected the action before dispatch. Check `data.reason` for
+     `staleRevision`, `pendingChanges`, or `windowClosed`. Wait for pending changes to settle
+     or reconnect if the window closed. Fetch the tree again and verify the window, target,
+     and revision before retrying.
+   - `-32002`: The MCP bridge can't confirm delivery. The action may have run even if the
+     revision hasn't changed. Don't replay it. Inspect the tree and verify the effect before
+     deciding whether another action is needed.
+
+Omitting `expectedRevision` skips the revision and pending-change checks. A closing window
+still rejects semantic actions. `input.dispatch` doesn't check revisions. Use the live tree,
+not the headless `--tree` export.
 
 ## Registering scenes and live knobs
 

@@ -1,6 +1,6 @@
 public import SerenaA11y
 package import SerenaCore
-public import SerenaHost
+public import SerenaHostSPI
 internal import SerenaRuntime
 
 extension SerenaAppHost {
@@ -62,6 +62,11 @@ extension SerenaAppHost {
     }
   }
 
+  /// Controller-driven teardown can bypass the native close event.
+  package func markWindowClosed() {
+    isCloseRequested = true
+  }
+
   private func dispatchWindowOrEnvironmentEvent(_ event: HostEvent) {
     switch event {
     case .resize(let width, let height):
@@ -76,12 +81,24 @@ extension SerenaAppHost {
         subtreeCache.invalidateAll()
       }
     case .closeRequested:
-      isCloseRequested = true
+      markWindowClosed()
       notifyWakeNeeded()
     case .themeChange(let hostTheme):
       setTheme(.preset(for: ColorScheme(hostTheme)))
     case .fileDrop(let drop):
       onFileDrop?(drop)
+      let handlers = lifecycle.fileDropHandlers
+      if !drop.paths.isEmpty && !handlers.isEmpty && !isCloseRequested {
+        // A single walk excludes mask nodes and hidden ancestors, including cached subtrees.
+        semanticTree.traversePreOrder(
+          from: tables.focusState.activeScopeID,
+          skipHiddenSubtrees: true,
+          skipDisabledSubtrees: true
+        ) { node, _ in
+          guard let actions = handlers[NodeID(node.id.rawValue)] else { return }
+          for action in actions { action(drop.paths) }
+        }
+      }
       notifyWakeNeeded()
     case .safeAreaChange(let insets):
       let sanitized = EnvironmentValues.sanitizeInsets(insets)
@@ -109,7 +126,7 @@ extension SerenaAppHost {
     value: String? = nil
   ) async -> Bool {
     guard let nodeID = tables.keyToNodeID[key] else { return false }
-    return await invokeSemanticAction(action, on: nodeID, value: value)
+    return invokeSemanticAction(action, on: nodeID, value: value)
   }
 
   /// Triggers an accessibility/agent `SemanticAction` on `semanticID`.
@@ -119,16 +136,16 @@ extension SerenaAppHost {
     on semanticID: SemanticNodeID,
     value: String? = nil
   ) async -> Bool {
-    await invokeSemanticAction(action, on: NodeID(semanticID.rawValue), value: value)
+    invokeSemanticAction(action, on: NodeID(semanticID.rawValue), value: value)
   }
 
-  /// Triggers an accessibility/agent `SemanticAction` on `nodeID`.
+  /// Keep validation and dispatch in a single AppActor turn for revision-guarded callers.
   @discardableResult
   package func invokeSemanticAction(
     _ action: SemanticAction,
     on nodeID: NodeID,
     value: String? = nil
-  ) async -> Bool {
+  ) -> Bool {
     let semanticID = SemanticNodeID(nodeID.rawValue)
     guard semanticTree.node(for: semanticID) != nil else { return false }
     if action == .blur {

@@ -1,4 +1,3 @@
-public import SerenaHostSPI
 private import Synchronization
 
 /// Honest `FileDialogDriver` for platforms without a native file-dialog implementation.

@@ -1,5 +1,4 @@
 private import SerenaCore
-package import SerenaHostSPI
 private import Synchronization
 
 /// Honest `SecureCredentialStore` for platforms without a native OS credential store.

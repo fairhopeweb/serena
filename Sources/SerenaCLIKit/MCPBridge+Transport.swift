@@ -147,6 +147,14 @@ package actor ReconnectingMCPInspectorTransport: MCPInspectorTransport {
         }
         // Register the retry before yielding the actor to other requests on the lost client.
         async let closing: Void? = dropped?.close()
+        // An effect can run without a commit, so a revision is not an idempotency key.
+        if method == "action.invoke", error as? InspectorClientError != .connectionClosed {
+          throw JSONRPCError(
+            code: JSONRPCError.actionDeliveryUnknown,
+            message: "Action delivery is uncertain. Do not replay it. Call serena_tree_dump "
+              + "and verify the result before deciding whether a new action is needed."
+          )
+        }
         guard state != .closed else { throw InspectorClientError.connectionClosed }
         guard let delay = retry.delay(after: failures) else { throw error }
         failures += 1

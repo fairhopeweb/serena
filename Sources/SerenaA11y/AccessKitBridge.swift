@@ -327,36 +327,14 @@ package final class AccessKitDynamicLoader: Sendable {
     return table.isComplete ? table : nil
   }
 
-  private static var platformUpdateSymbolNames: [String] {
-    #if os(macOS)
-      return [
-        "accesskit_macos_subclassing_adapter_update_if_active",
-        "accesskit_macos_adapter_update_if_active",
-      ]
-    #elseif os(Linux)
-      return ["accesskit_unix_adapter_update_if_active"]
-    #elseif os(Windows)
-      return [
-        "accesskit_windows_subclassing_adapter_update_if_active",
-        "accesskit_windows_adapter_update_if_active",
-      ]
-    #elseif os(Android)
-      return ["accesskit_android_adapter_update_if_active"]
-    #else
-      return []
-    #endif
-  }
-
   private static func inspectDynamicSymbols(box: AccessKitLibraryBox) -> AccessKitSymbolTable {
-    let hasPlatform = Self.platformUpdateSymbolNames.contains { box.hasSymbol($0) }
-    let hasTreeNew =
-      box.hasSymbol("accesskit_tree_info_new") || box.hasSymbol("accesskit_tree_new")
+    let (symbols, _) = AccessKitLibraryLoader.resolveProcs(from: box)
     return AccessKitSymbolTable(
-      hasNodeNew: box.hasSymbol("accesskit_node_new"),
+      hasNodeNew: symbols.hasNodeNew,
       hasNodeFree: box.hasSymbol("accesskit_node_free"),
-      hasTreeNew: hasTreeNew,
-      hasTreeUpdateFree: box.hasSymbol("accesskit_tree_update_free"),
-      hasPlatformAdapterUpdate: hasPlatform
+      hasTreeNew: symbols.hasTreeNew,
+      hasTreeUpdateFree: symbols.hasTreeUpdateFree,
+      hasPlatformAdapterUpdate: symbols.isComplete
     )
   }
 }
@@ -382,7 +360,17 @@ package struct AccessKitDeliveryStats: BitwiseCopyable, Sendable, Equatable {
 package struct AccessKitAdapter: Sendable {
   package private(set) var previousTree: SemanticTree?
   package private(set) var isActive: Bool
-  package private(set) var stats: AccessKitDeliveryStats
+  private var metrics: AccessKitDeliveryStats
+  private let initialNativeCount: UInt64
+
+  /// Activation may deliver a snapshot between submissions, including after the last commit.
+  package var stats: AccessKitDeliveryStats {
+    var result = metrics
+    if let liveDriver {
+      result.nativeDeliveries = liveDriver.nativeDeliveryCount &- initialNativeCount
+    }
+    return result
+  }
   package private(set) var lastUpdate: AccessKitEncodedUpdate?
   package let isNativeLibraryAvailable: Bool
   package let liveDriver: AccessKitLiveDriver?
@@ -421,7 +409,8 @@ package struct AccessKitAdapter: Sendable {
     self.isActive = active
     var initialStats = AccessKitDeliveryStats()
     initialStats.nativeAvailable = available
-    self.stats = initialStats
+    self.metrics = initialStats
+    self.initialNativeCount = liveDriver?.nativeDeliveryCount ?? 0
     self.lastUpdate = nil
     self.loader = loader
     self.liveDriver = liveDriver
@@ -458,23 +447,34 @@ package struct AccessKitAdapter: Sendable {
     lastUpdate = nil
   }
 
+  /// Reinstalls a provider from the current snapshot, even if no app commit occurred on show.
+  package func attachCurrentTree(windowHandle: UInt) {
+    guard let tree = previousTree, isActive, let liveDriver else { return }
+    let snapshot = AccessKitEncodedUpdate.encode(
+      diff: .diff(from: nil, to: tree), sequenceNumber: metrics.updatesEmitted, isInitialTree: true
+    )
+    liveDriver.attachNativeAdapter(windowHandle: windowHandle, initialUpdate: snapshot)
+  }
+
   /// Submits a new `SemanticTree`, returning a minimal `AccessKitEncodedUpdate` on change.
   @discardableResult
-  package mutating func submit(_ tree: SemanticTree) -> AccessKitEncodedUpdate? {
-    stats.treesSubmitted += 1
+  package mutating func submit(
+    _ tree: SemanticTree, attachingWindow: UInt? = nil
+  ) -> AccessKitEncodedUpdate? {
+    metrics.treesSubmitted += 1
     guard isActive else {
-      stats.noopSubmissions += 1
+      metrics.noopSubmissions += 1
       return nil
     }
 
     let isInitial = previousTree == nil
     let diff = SemanticTreeDiff.diff(from: previousTree, to: tree)
     guard !diff.isEmpty else {
-      stats.noopSubmissions += 1
+      metrics.noopSubmissions += 1
       return nil
     }
 
-    let nextSeq = stats.updatesEmitted + 1
+    let nextSeq = metrics.updatesEmitted + 1
     let update = AccessKitEncodedUpdate.encode(
       diff: diff,
       sequenceNumber: nextSeq,
@@ -483,17 +483,22 @@ package struct AccessKitAdapter: Sendable {
 
     previousTree = tree
     lastUpdate = update
-    stats.updatesEmitted = nextSeq
-    stats.totalNodesEncoded += UInt64(update.nodes.count)
-    stats.totalNodesRemoved += UInt64(update.removedNodeIDs.count)
-    stats.totalWireBytesEncoded += UInt64(update.wireBytes.count)
-    stats.nativeAvailable =
+    metrics.updatesEmitted = nextSeq
+    metrics.totalNodesEncoded += UInt64(update.nodes.count)
+    metrics.totalNodesRemoved += UInt64(update.removedNodeIDs.count)
+    metrics.totalWireBytesEncoded += UInt64(update.wireBytes.count)
+    metrics.nativeAvailable =
       (liveDriver?.isNativeDeliveryCapable ?? false)
       || (loader?.canDeliverNativeUpdates() ?? false)
-    if let liveDriver, liveDriver.deliverUpdate(update) {
-      stats.nativeDeliveries += 1
+    if let liveDriver, let attachingWindow, isInitial {
+      if !liveDriver.attachNativeAdapter(windowHandle: attachingWindow, initialUpdate: update) {
+        metrics.headlessDeliveries += 1
+      }
+    } else if let liveDriver, liveDriver.isAttachedToNativeAdapter {
+      // Inactive adapters retain the snapshot for activation, not a headless delivery.
+      liveDriver.deliverUpdate(update, tree: tree)
     } else {
-      stats.headlessDeliveries += 1
+      metrics.headlessDeliveries += 1
     }
     return update
   }

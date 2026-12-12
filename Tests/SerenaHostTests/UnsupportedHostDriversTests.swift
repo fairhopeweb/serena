@@ -1,8 +1,7 @@
 import SerenaCore
+import SerenaHostSPI
 import Synchronization
 import Testing
-
-@testable import SerenaHost
 
 @Suite("Unsupported OS-Shell Drivers & Production Factory Defaults")
 struct UnsupportedHostDriversTests {
@@ -147,30 +146,21 @@ struct UnsupportedHostDriversTests {
     }
   }
 
-  @Test("DesktopShellDriverRegistry defaults to honest Unsupported drivers and supports override")
-  func registryDefaultsToUnsupportedAndSupportsOverride() {
-    DesktopShellDriverRegistry.reset()
-    #expect(DesktopShellDriverRegistry.makeSystemTrayDriver() is UnsupportedSystemTrayDriver)
-    #expect(
-      DesktopShellDriverRegistry.makeGlobalShortcutDriver() is UnsupportedGlobalShortcutDriver
-    )
-    #expect(
-      DesktopShellDriverRegistry.makeOSNotificationDriver() is UnsupportedOSNotificationDriver
-    )
-    #expect(DesktopShellDriverRegistry.makeCredentialStore() is UnsupportedCredentialStore)
-    #expect(DesktopShellDriverRegistry.makeNativeMenuDriver() is UnsupportedNativeMenuDriver)
-    #expect(DesktopShellDriverRegistry.makeFileDialogDriver() is UnsupportedFileDialogDriver)
-    #expect(
-      DesktopShellDriverRegistry.makeDesktopLauncherDriver() is UnsupportedDesktopLauncherDriver
-    )
+  @Test("Local shell overrides leave unsupported defaults and other factories intact")
+  func isolatedShellFactories() {
+    let defaults = DesktopShellDriverRegistry.Factories()
+    var overrides = defaults
+    overrides.fileDialog = { MockFileDialogDriver() }
+    overrides.desktopLauncher = { MockDesktopLauncherDriver() }
 
-    DesktopShellDriverRegistry.register(
-      fileDialog: { MockFileDialogDriver() },
-      desktopLauncher: { MockDesktopLauncherDriver() }
-    )
-    #expect(FileDialogCenter().driver is MockFileDialogDriver)
-    #expect(OSDesktopServices().driver is MockDesktopLauncherDriver)
-    DesktopShellDriverRegistry.reset()
-    #expect(FileDialogCenter().driver is UnsupportedFileDialogDriver)
+    #expect(FileDialogCenter(driver: overrides.fileDialog()).driver is MockFileDialogDriver)
+    let services = OSDesktopServices(driver: overrides.desktopLauncher())
+    #expect(services.driver is MockDesktopLauncherDriver)
+    #expect(overrides.systemTray() is UnsupportedSystemTrayDriver)
+    #expect(overrides.globalShortcut() is UnsupportedGlobalShortcutDriver)
+    #expect(overrides.osNotification() is UnsupportedOSNotificationDriver)
+    #expect(overrides.nativeMenu() is UnsupportedNativeMenuDriver)
+    #expect(defaults.fileDialog() is UnsupportedFileDialogDriver)
+    #expect(defaults.desktopLauncher() is UnsupportedDesktopLauncherDriver)
   }
 }

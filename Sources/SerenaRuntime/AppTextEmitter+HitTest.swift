@@ -64,7 +64,7 @@ extension AppTextEmitter {
     layoutIDByNodeID: [NodeID: LayoutNodeID],
     layoutStore: borrowing LayoutStore,
     lastLayoutRect: LayoutRect?
-  ) -> Int? {
+  ) -> TextCaret? {
     guard
       let (_, laidOut, defaultLineHeight) = resolvedTextLayout(
         for: nodeID, layoutIDByNodeID: layoutIDByNodeID,
@@ -73,7 +73,7 @@ extension AppTextEmitter {
     else {
       return nil
     }
-    return laidOut.hitTest(point: localPoint, defaultLineHeight: defaultLineHeight)
+    return laidOut.hitTestCaret(point: localPoint, defaultLineHeight: defaultLineHeight)
   }
 
   internal func textCaretRect(
@@ -120,7 +120,7 @@ extension AppTextEmitter {
 
   internal func textLineRange(
     nodeID: NodeID,
-    byteOffset: Int,
+    caret: TextCaret,
     layoutIDByNodeID: [NodeID: LayoutNodeID],
     layoutStore: borrowing LayoutStore,
     lastLayoutRect: LayoutRect?
@@ -133,7 +133,7 @@ extension AppTextEmitter {
     else {
       return nil
     }
-    return laidOut.lineRange(atByteOffset: byteOffset)
+    return laidOut.lineRange(for: caret)
   }
 
   internal func textWordRange(
@@ -147,15 +147,12 @@ extension AppTextEmitter {
     return TextLayout.wordRange(atByteOffset: byteOffset, in: spec.text)
   }
 
-  private func resolvedTextLayout(
+  internal func textWrapWidth(
     for nodeID: NodeID,
     layoutIDByNodeID: [NodeID: LayoutNodeID],
     layoutStore: borrowing LayoutStore,
     lastLayoutRect: LayoutRect?
-  ) -> (spec: CachedTextSpec, layout: TextLayout, defaultLineHeight: Float)? {
-    guard let spec = retainedTextSpec(for: nodeID, layoutIDByNodeID: layoutIDByNodeID) else {
-      return nil
-    }
+  ) -> Float {
     let rect = lastLayoutRect ?? .zero
     let horizontalInset: Float
     if let layoutID = layoutIDByNodeID[nodeID], let style = layoutStore.style(of: layoutID) {
@@ -168,9 +165,29 @@ extension AppTextEmitter {
       horizontalInset = 0
     }
     let contentWidth = max(0, AppSession.finiteNonNegative(rect.width) - horizontalInset)
-    let wrapWidth: Float = contentWidth > 0 ? (contentWidth + 0.01) : 0.0
+    return contentWidth > 0 ? (contentWidth + 0.01) : 0.0
+  }
+
+  internal func resolvedTextLayout(
+    for nodeID: NodeID,
+    layoutIDByNodeID: [NodeID: LayoutNodeID],
+    layoutStore: borrowing LayoutStore,
+    lastLayoutRect: LayoutRect?,
+    editing text: String? = nil,
+    spans: [TextSpan] = []
+  ) -> (spec: CachedTextSpec, layout: TextLayout, defaultLineHeight: Float)? {
+    guard let spec = retainedTextSpec(for: nodeID, layoutIDByNodeID: layoutIDByNodeID) else {
+      return nil
+    }
+    let wrapWidth = textWrapWidth(
+      for: nodeID, layoutIDByNodeID: layoutIDByNodeID,
+      layoutStore: layoutStore, lastLayoutRect: lastLayoutRect
+    )
+    // A pending single-line edit can outgrow the width of its committed text leaf.
+    let unbounded = text != nil && spec.style.maxLines == 1
     let laidOut = textSystem.layout(
-      text: spec.text, spans: spec.spans, style: spec.style, maxWidth: wrapWidth
+      text: text ?? spec.text, spans: text == nil ? spec.spans : spans, style: spec.style,
+      maxWidth: unbounded ? nil : wrapWidth
     )
     let face = textSystem.resolveFont(for: spec.style)
     let computedLineH = face.metrics.lineHeight(

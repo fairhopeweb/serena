@@ -2,6 +2,7 @@ import SerenaA11y
 import SerenaCore
 import SerenaDesktop
 import SerenaHost
+import SerenaHostSPI
 import SerenaRuntime
 import Synchronization
 import Testing

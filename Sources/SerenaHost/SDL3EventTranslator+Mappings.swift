@@ -1,4 +1,5 @@
 internal import CSDL3
+internal import SerenaHostSPI
 
 extension SDL3EventTranslator {
   // MARK: - Keyboard & IME Translation

@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 private import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 private import SerenaLayout
 internal import SerenaRuntime
 private import SerenaText
@@ -237,7 +237,7 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
         } else {
           nil
         }
-      return (current.text, .controller(controller, onChange: combined))
+      return (current.text, .init(controller: controller, onChange: combined))
     case .binding(let textBinding):
       let statePath = nodePath.child(tag: 0x2A, value: 0)
       let controller = session.retainTextFieldController(
@@ -250,7 +250,7 @@ public struct SecureField: PrimitiveView, ViewLowerable, DirectTextStyleControl 
         textBinding.wrappedValue = updated
         extraOnChange?(updated)
       }
-      return (current.text, .controller(controller, onChange: combined))
+      return (current.text, .init(controller: controller, onChange: combined))
     }
   }
 }

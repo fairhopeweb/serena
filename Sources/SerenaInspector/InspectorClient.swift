@@ -118,7 +118,10 @@ extension InspectorTransport {
 
 /// Errors thrown by `InspectorClient` on transport closure or protocol violations.
 public enum InspectorClientError: Error, Sendable, Equatable {
+  /// The connection closed before the driver began writing this request.
   case connectionClosed
+  /// A write started, but no reply confirms whether the server executed the request.
+  case deliveryUnknown
   case unexpectedResponseID(expected: JSONRPCID, received: JSONRPCID)
 }
 
@@ -135,9 +138,19 @@ public final class InspectorClient: Sendable {
     var nextRequestID: Int64 = 1
     var pending: [Attempt: PendingRequest] = [:]
 
-    mutating func takePending() -> [PendingRequest] {
+    // Snapshot the single possible write before the connection transition discards its token.
+    mutating func drain(
+      on event: InspectorClientMachine.Event,
+      writeError: any Error = InspectorClientError.deliveryUnknown
+    ) -> [(PendingRequest, any Error)]? {
+      let prior = machine.state
+      guard case .one = machine.send(event) else { return nil }
       defer { pending.removeAll() }
-      return Array(pending.values)
+      return pending.map { attempt, request in
+        let error =
+          prior == .awaitingReply(attempt) ? writeError : InspectorClientError.connectionClosed
+        return (request, error)
+      }
     }
   }
 
@@ -285,16 +298,10 @@ public final class InspectorClient: Sendable {
   }
 
   private func beginClose() {
-    let pending: [PendingRequest]? = stateBox.mutex.withLock { current in
-      guard current.machine.send(.close) == .one(.beginClose) else { return nil }
-      return current.takePending()
-    }
-    guard let pending else { return }
+    guard let pending = stateBox.mutex.withLock({ $0.drain(on: .close) }) else { return }
     requestContinuation.finish()
     channel.close(promise: nil)
-    for request in pending {
-      request.continuation.resume(throwing: InspectorClientError.connectionClosed)
-    }
+    for (request, error) in pending { request.continuation.resume(throwing: error) }
   }
 
   private static func driveConnection(
@@ -302,11 +309,12 @@ public final class InspectorClient: Sendable {
     requests: AsyncStream<Attempt>,
     stateBox: StateBox
   ) async {
-    var terminalError: any Error = InspectorClientError.connectionClosed
+    var terminalError: any Error = InspectorClientError.deliveryUnknown
     do {
       try await asyncChannel.executeThenClose { inbound, outbound in
         var inboundIterator = inbound.makeAsyncIterator()
         for await attempt in requests {
+          guard asyncChannel.channel.isActive else { break }
           let line: String? = stateBox.mutex.withLock { current in
             guard let request = current.pending[attempt],
               current.machine.send(.send(attempt)) == .one(.write(attempt))
@@ -328,15 +336,12 @@ public final class InspectorClient: Sendable {
     } catch let error as ChannelError
       where error == .ioOnClosedChannel || error == .eof || error == .alreadyClosed
     {
-      terminalError = InspectorClientError.connectionClosed
+      terminalError = InspectorClientError.deliveryUnknown
     } catch {
       terminalError = error
     }
 
-    let pending: [PendingRequest] = stateBox.mutex.withLock { current in
-      guard current.machine.send(.terminated) == .one(.finishClose) else { return [] }
-      return current.takePending()
-    }
-    for request in pending { request.continuation.resume(throwing: terminalError) }
+    let pending = stateBox.mutex.withLock { $0.drain(on: .terminated, writeError: terminalError) }
+    for (request, error) in pending ?? [] { request.continuation.resume(throwing: error) }
   }
 }

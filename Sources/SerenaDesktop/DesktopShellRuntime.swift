@@ -1,5 +1,6 @@
 internal import SerenaCore
 internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaUI
 private import Synchronization
 

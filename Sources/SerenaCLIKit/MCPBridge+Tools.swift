@@ -91,7 +91,8 @@ extension MCPToolCatalog {
     ),
     Self.tool(
       name: "serena_tree_dump",
-      description: "Dump the live semantic, layout, and source-provenance view tree as JSON.",
+      description: "Dump the live semantic tree with windowID, semanticRevision, and pending state."
+        + " Pass semanticRevision as expectedRevision to serena_action_invoke.",
       properties: [
         "includeProvenance": Self.prop(
           "boolean",
@@ -166,6 +167,11 @@ extension MCPToolCatalog {
             "press", "focus", "blur", "setValue", "select", "scrollIntoView",
             "increment", "decrement", "expand", "collapse", "showContextMenu",
           ]
+        ),
+        "expectedRevision": Self.prop(
+          "string",
+          "Opaque semanticRevision from serena_tree_dump. Rejects stale windows or pending changes;"
+            + " refresh the tree and verify the target before retrying."
         ),
         "value": Self.prop("string", "Replacement text value when action is 'setValue'."),
         "commit": Self.prop("boolean", "Commit and render immediately (default: true)."),

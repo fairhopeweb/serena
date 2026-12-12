@@ -2,7 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime
@@ -397,7 +397,8 @@ struct SerenaUIPhase9Tests {
     #expect(host.session.textCaretRect(nodeID: fieldID, byteOffset: 0) == nil)
     #expect(host.session.textSelectionRects(nodeID: fieldID, range: 0..<5).isEmpty)
     #expect(host.session.textWordRange(nodeID: textNodeID, byteOffset: 7) == 6..<10)
-    #expect(host.session.textLineRange(nodeID: textNodeID, byteOffset: 7) == 0..<16)
+    #expect(
+      host.session.textLineRange(nodeID: textNodeID, caret: TextCaret(byteOffset: 7)) == 0..<16)
 
     let caret0 = try #require(host.session.textCaretRect(nodeID: textNodeID, byteOffset: 0))
     let caret6 = try #require(host.session.textCaretRect(nodeID: textNodeID, byteOffset: 6))

@@ -1,6 +1,6 @@
 import Observation
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime

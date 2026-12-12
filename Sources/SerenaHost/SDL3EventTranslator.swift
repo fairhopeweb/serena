@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaHostSPI
 
 /// Pure query callbacks injected into `SDL3EventTranslator` for SDL3 events that require
 /// follow-up window or OS state inspection (display scale, system theme, logical/pixel size).

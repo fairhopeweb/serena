@@ -1,5 +1,5 @@
 package import SerenaCore
-internal import SerenaHostSPI
+package import SerenaHostSPI
 import Synchronization
 
 #if os(macOS)

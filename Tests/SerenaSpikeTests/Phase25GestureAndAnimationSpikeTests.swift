@@ -1,6 +1,6 @@
 import Observation
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import SerenaMotion
 import SerenaUI
 import Testing

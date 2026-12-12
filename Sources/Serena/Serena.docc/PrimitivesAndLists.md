@@ -118,6 +118,12 @@ Pair controls with `Text` (supporting rich `Text(spans:)`, `AttributedString`, a
 
 See <doc:AssetsFontsAndSymbols> for bundle packaging, custom fonts, and `SymbolPack` authoring.
 
+Use `.onFileDrop { paths in ... }` to receive file paths dropped anywhere in the window.
+Registration follows the mounted view: only visible, enabled receivers in the active modal
+scope participate. Each receiver runs once per drop. This isn't a pointer hit test, and
+text-only drops don't invoke the handler. Treat the paths as untrusted. Mail's `--desktop-lab`
+window demonstrates receipt without opening files.
+
 ## Analytic shapes, Path, and immediate-mode Canvas
 
 ``InsettableShape`` primitives compile directly to GPU SDF geometry with `.fill(_:)`, `.stroke(_:lineWidth:)`, and `.strokeBorder(_:lineWidth:)`: `Rectangle`, `RoundedRectangle(cornerRadius:style:)` (supporting `.circular` and `.continuous` squircle curvature), `Circle`, `Capsule`, `Ellipse`, `ConcentricRectangle`, and Bezier ``Path``.
@@ -137,6 +143,11 @@ Canvas { ctx, size in
 }
 .frame(width: 240, height: 80)
 ```
+
+`ctx.fill(path, with: shading)` closes open contours and applies nonzero winding to the
+whole path. Pass `style: FillStyle(eoFill: true)` to fill regions with odd crossing counts
+instead. This matters for holes, overlaps, and self-intersections. If the path exceeds the
+tessellator's work or output limits, the entire fill is omitted rather than truncated.
 
 ## ScrollView and sticky sections
 
@@ -180,11 +191,44 @@ List(
 }
 ```
 
-## Opt-in domain views and macros
+## Display source code and diffs
 
-Specialized developer, document, localization, and macro packages stay opt-in so default `import Serena` targets remain lean:
+Add the `SerenaCode` product to your target and import `SerenaCode` alongside `Serena`.
+Use `CodeView` to display a source string or pass an array with `CodeView(lines:)`.
+The viewer is read-only. `CodeLanguage` includes 55 languages and `.plain` for text without
+syntax highlighting. This excerpt numbers the first line 40 and highlights the second:
 
-- **`SerenaCode`**: 56-language incremental syntax-highlighted `CodeView`, unified/side-by-side `SplitDiffView`, and `CodeTokenizer` (`IncrementalSyntaxDocument`, `StepBudget`).
+```swift
+CodeView(
+  lines: ["let count = items.count", "return count"],
+  language: .swift,
+  startingLineNumber: 40,
+  highlightedLines: [41],
+  keyPrefix: "summary"
+)
+```
+
+The second row's ID is `summary.line.41`. Pass `onSelectLine` to receive the displayed line
+number when a user presses a row. Give each viewer a distinct `keyPrefix` so tests can address
+its rows.
+
+For long files, set `viewportHeight` to use a virtualized ``List``. This limits the rows
+Serena builds, not the source it tokenizes. `CodeView` tokenizes the whole document initially
+and reuses cached tokens while you scroll. After an edit, it retokenizes the changed range
+and continues until the lexer state matches the cached state. For example, inserting `/*`
+above the viewport can change visible highlighting without changing the visible text.
+Changing `language` retokenizes the document.
+
+For a diff, pass `[DiffLine]` to `SplitDiffView` and choose `.split` for side-by-side rows
+or `.unified` for inline changes. The viewer tracks multiline syntax separately for each
+side. Use `.hunkHeader` between unrelated sections to reset the lexer state.
+
+For direct access to tokens, use `CodeTokenizer` or keep an `IncrementalSyntaxDocument`
+with a `StepBudget`. Its `replaceLine(at:with:)` and `replaceLines(in:with:)` methods return
+the range of retokenized lines, using zero-based indices.
+
+## Other opt-in domain views and macros
+
 - **`SerenaMarkdown`**: Streaming linear-time `MarkdownParser` and `MarkdownView` with a pluggable `codeBlockRenderer` parameter and `EnvironmentValues.markdownCodeBlockRenderer` modifier (`.markdownCodeBlockRenderer(_:)`) so callers can render fenced code blocks with `SerenaCode.CodeView`, `SerenaMermaid.MermaidDiagramView`, or custom views with zero hard dependency.
 - **`SerenaMermaid`**: Streaming 10-diagram `MermaidParser` and theme-aware `MermaidDiagramView`.
 - **`SerenaI18n`**: Message catalogs, plural rules, and number and relative-time formatting (`LocaleID`, `MessageCatalog`, `I18nContext`).

@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaHostSPI
 
 /// No batch means standalone payloads are delivered immediately. An open batch owns all
 /// pending data, so completion or cancellation cannot leak position or content into the next.

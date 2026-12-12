@@ -443,11 +443,7 @@ internal struct CachedSubtreeEntry {
   var childPaths: [StructuralPath]
   var containedStatePaths: [StructuralPath]
   var containedNodeIDs: Set<NodeID>
-  var preferences: PreferenceValues
-  var presentationOverlays: [PresentationOverlayEntry]
-  var openURLHandlers: [CollectedOpenURLHandler]
-  var containedPreferenceObserverKeys: [PreferenceObserverKey]
-  var activeKeyframes: [any KeyframeDriverHandle]
+  var registrations: SubtreeRegistrations
   var evaluationCount: Int
 }
 
@@ -494,11 +490,7 @@ extension SubtreeCacheStore {
     loweredNodes: [LoweredNode],
     childPaths: [StructuralPath],
     statePaths: [StructuralPath],
-    subtreePreferences: PreferenceValues,
-    subtreeOverlays: [PresentationOverlayEntry],
-    subtreeOpenURLs: [CollectedOpenURLHandler],
-    preferenceKeys: [PreferenceObserverKey],
-    activeKeyframes: [any KeyframeDriverHandle]
+    registrations: SubtreeRegistrations
   ) -> [LoweredNode] {
     if let previousEntry = entriesByPath[slotPath] {
       releaseSubtreeTokens(previousEntry.subtreeTokens)
@@ -511,7 +503,7 @@ extension SubtreeCacheStore {
         for id in ids { contained.insert(id) }
       }
     }
-    for overlay in subtreeOverlays {
+    for overlay in registrations.overlays {
       LoweringSession.collectNodeIDs(overlay.node, into: &contained)
     }
     let nextCount = previousCount + 1
@@ -527,11 +519,7 @@ extension SubtreeCacheStore {
       childPaths: childPaths,
       containedStatePaths: statePaths,
       containedNodeIDs: contained,
-      preferences: subtreePreferences,
-      presentationOverlays: subtreeOverlays,
-      openURLHandlers: subtreeOpenURLs,
-      containedPreferenceObserverKeys: preferenceKeys,
-      activeKeyframes: activeKeyframes,
+      registrations: registrations,
       evaluationCount: nextCount
     )
     return stampedNodes

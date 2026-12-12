@@ -1,6 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRender
 internal import SerenaRuntime
@@ -16,7 +17,7 @@ internal struct DesktopAppReadiness: Sendable {
 }
 
 internal struct DesktopShellControls: Sendable {
-  let activeTextInputRect: LayoutRect?
+  let textInputAnchor: TextInputAnchor?
   let activeCursorStyle: CursorStyle
   let windowDragRegions: [LayoutRect]
   let desiredContentSize: SIMD2<Float>?
@@ -80,11 +81,12 @@ internal final class DesktopWindowAppState {
   }
 
   internal func clearWakeAndDetachSurface() async {
+    appHost.markWindowClosed()
     appHost.flushAppStorage()
     appHost.teardownNativeSurfaces()
     appHost.setOnWakeNeeded(nil)
     await renderPipeline.setLiveWakeHandler(nil)
-    await appHost.detachWindowSurface()
+    await renderPipeline.closeWindowResources()
   }
 
   internal func setNativeSurfaceParentWindow(_ handle: NativeSurfaceHandle?) {
@@ -107,7 +109,7 @@ internal final class DesktopWindowAppState {
       maxSize: descriptor.maxSize
     )
     return DesktopShellControls(
-      activeTextInputRect: appHost.activeTextInputRect,
+      textInputAnchor: appHost.activeTextInputAnchor,
       activeCursorStyle: appHost.activeCursorStyle,
       windowDragRegions: appHost.windowDragRegions(),
       desiredContentSize: desired,
@@ -146,12 +148,14 @@ internal final class DesktopWindowAppState {
   }
 
   internal func dispatchAccessibilityActions(_ actions: [AccessKitIncomingAction]) async -> Int {
+    var dispatched = 0
     for action in actions {
-      _ = await appHost.invokeSemanticAction(
-        action.action, on: action.targetID, value: action.stringValue
-      )
+      let value = action.stringValue ?? action.numericValue.map { String($0) }
+      if await appHost.invokeSemanticAction(action.action, on: action.targetID, value: value) {
+        dispatched += 1
+      }
     }
-    return actions.count
+    return dispatched
   }
 
   internal func commitScene(
@@ -266,7 +270,8 @@ internal final class DesktopWindowContext: Sendable {
       windowID: windowID,
       controller: controller,
       host: host,
-      appHost: appState.appHost
+      appHost: appState.appHost,
+      accessibilityBridge: a11yBridge
     )
   }
 }
@@ -377,9 +382,15 @@ extension DesktopWindowLoop {
       }
     }
     var closedDuringBootstrap = false
+    if !context.descriptor.initiallyVisible {
+      context.updateRenderVisibility(.visibilityChanged(false))
+    }
     if !initialEvents.isEmpty {
       var latestLiveResize: Bool?
       for event in initialEvents {
+        if case .scenePhaseChange(let phase) = event {
+          context.updateRenderVisibility(.appBackgroundedChanged(phase == .background))
+        }
         if case .liveResizeChange(let active) = event {
           latestLiveResize = active
         }
@@ -416,17 +427,23 @@ extension DesktopWindowLoop {
   private static func presentBootstrapFrame(context: DesktopWindowContext) async throws {
     let ws = context.host.windowState
     _ = context.shellControls.updateWindowGeometry(ws)
+    let timestamp = context.elapsedSeconds()
     var committedTree: SemanticTree?
-    if !ws.isSurfacePaused {
-      let timestamp = context.elapsedSeconds()
-      let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
+    // A prewarmed panel must install its lifecycle handlers and initial accessibility tree
+    // before the shortcut that reveals it can run. Only presentation depends on visibility.
+    if !ws.isSurfacePaused || context.descriptor.contentSizing != .none {
       committedTree = await context.appState.commitScene(
         at: timestamp, collectSemanticTree: context.a11yBridge != nil
       )
+    }
+    var frameStatus: SurfaceFrameStatus?
+    if !context.shellControls.geometrySnapshot().hasSurfacePaused {
+      let scanoutTimestamp = context.displayLinkPacer.nextPresentationTimestamp(now: timestamp)
       _ = await context.appState.consumePendingPresent()
       let (_, status) = try await context.appState.renderPipeline.renderAndPresentFrame(
         at: scanoutTimestamp, recordTrace: false
       )
+      frameStatus = status
       context.host.present(
         framebuffer: HostFramebuffer(
           width: 0, height: 0, bytes: [], scaleFactor: ws.scaleFactor, timestamp: scanoutTimestamp
@@ -460,7 +477,7 @@ extension DesktopWindowLoop {
     }
     let controls = await context.appState.queryShellControls(for: context.descriptor)
     context.shellControls.publishAppControls(
-      textInputRect: controls.activeTextInputRect,
+      textInputAnchor: controls.textInputAnchor,
       cursorStyle: controls.activeCursorStyle,
       dragRegions: controls.windowDragRegions,
       desiredContentSize: controls.desiredContentSize,
@@ -469,5 +486,10 @@ extension DesktopWindowLoop {
       semanticTree: committedTree,
       suppressWake: true
     )
+    if controls.textInputAnchor != nil, let frameStatus {
+      await context.shellControls.publishPresentedTextInput(
+        in: context.appState.renderPipeline, status: frameStatus, suppressWake: true
+      )
+    }
   }
 }

@@ -9,6 +9,7 @@ internal final class LifecycleCoordinator {
   internal var orderedLifecycles: [(nodeID: NodeID, spec: NodeLifecycleSpec)] = []
   internal var disappearHandlersByNodeID: [NodeID: [@AppActor () -> Void]] = [:]
   internal var hiddenLifecycleNodeIDs: Set<NodeID> = []
+  internal private(set) var fileDropHandlers: [NodeID: [@AppActor ([String]) -> Void]] = [:]
   nonisolated internal let taskStore = LifecycleTaskStore()
 
   internal var activeTaskCount: Int { taskStore.activeTaskCount }
@@ -44,9 +45,14 @@ internal final class LifecycleCoordinator {
 
     var nextDisappearHandlers: [NodeID: [@AppActor () -> Void]] = [:]
     nextDisappearHandlers.reserveCapacity(orderedLifecycles.count)
-    for entry in orderedLifecycles
-    where !entry.spec.onDisappearHandlers.isEmpty && !currentlyHidden.contains(entry.nodeID) {
-      nextDisappearHandlers[entry.nodeID] = entry.spec.onDisappearHandlers
+    fileDropHandlers.removeAll(keepingCapacity: true)
+    for entry in orderedLifecycles where !currentlyHidden.contains(entry.nodeID) {
+      if !entry.spec.onDisappearHandlers.isEmpty {
+        nextDisappearHandlers[entry.nodeID] = entry.spec.onDisappearHandlers
+      }
+      if !entry.spec.fileDropHandlers.isEmpty {
+        fileDropHandlers[entry.nodeID] = entry.spec.fileDropHandlers
+      }
     }
     disappearHandlersByNodeID = nextDisappearHandlers
 

@@ -1,5 +1,5 @@
 public import SerenaCore
-public import SerenaHost
+public import SerenaHostSPI
 private import SerenaLayout
 public import SerenaRuntime
 

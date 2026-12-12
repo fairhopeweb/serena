@@ -409,7 +409,6 @@ let package = Package(
         "SerenaA11y",
         "SerenaEdit",
         "SerenaHostSPI",
-        "SerenaHost",
       ],
       swiftSettings: coreSwiftSettings
     ),
@@ -499,7 +498,7 @@ let package = Package(
         "SerenaGPU",
         "SerenaRuntime",
         "SerenaA11y",
-        "SerenaHost",
+        "SerenaHostSPI",
         "SerenaUI",
       ],
       swiftSettings: coreSwiftSettings
@@ -513,7 +512,7 @@ let package = Package(
         "SerenaRender",
         "SerenaRuntime",
         "SerenaA11y",
-        "SerenaHost",
+        "SerenaHostSPI",
         "SerenaUI",
         .product(name: "NIOCore", package: "swift-nio"),
         .product(name: "NIOPosix", package: "swift-nio"),
@@ -534,6 +533,7 @@ let package = Package(
         "SerenaCore",
         "SerenaRender",
         "SerenaRuntime",
+        "SerenaHostSPI",
         "SerenaHost",
         "SerenaUI",
         "SerenaDesktop",
@@ -717,7 +717,7 @@ let package = Package(
       "SerenaUITests",
       [
         "SerenaImage",
-        "SerenaUI", "SerenaDesktop", "SerenaHost", "SerenaEdit",
+        "SerenaUI", "SerenaDesktop", "SerenaHost", "SerenaHostSPI", "SerenaEdit",
         "SerenaA11y", "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaText",
         "SerenaMotion", "SerenaLayout", "SerenaCore",
       ]
@@ -732,7 +732,7 @@ let package = Package(
     serenaTestTarget(
       "SerenaMarkdownTests",
       [
-        "SerenaA11y", "SerenaHost",
+        "SerenaA11y", "SerenaHostSPI",
         "SerenaMarkdown", "SerenaMermaid", "SerenaCode", "SerenaUI", "SerenaRuntime", "SerenaGPU",
         "SerenaRender", "SerenaText", "SerenaLayout", "SerenaCore",
       ]
@@ -741,7 +741,7 @@ let package = Package(
       "SerenaInspectorTests",
       [
         "SerenaLayout",
-        "SerenaInspector", "SerenaUI", "SerenaHost", "SerenaA11y",
+        "SerenaInspector", "SerenaUI", "SerenaHostSPI", "SerenaA11y",
         "SerenaRuntime", "SerenaGPU", "SerenaRender", "SerenaCore",
         .product(name: "Logging", package: "swift-log"),
         .product(name: "NIOCore", package: "swift-nio"),
@@ -754,8 +754,8 @@ let package = Package(
       [
         "SerenaLayout", "SerenaMotion",
         "SerenaTesting", "SerenaAppTooling", "SerenaDesktop", "SerenaInspector", "SerenaUI",
-        "SerenaHost", "SerenaA11y", "SerenaRuntime", "SerenaGPU",
-        "SerenaRender", "SerenaCore",
+        "SerenaHost", "SerenaHostSPI", "SerenaA11y", "SerenaRuntime", "SerenaGPU",
+        "SerenaRender", "SerenaCore", "SerenaEdit", "SerenaText",
       ]
     ),
     serenaTestTarget(
@@ -764,7 +764,7 @@ let package = Package(
         "SerenaFileWatching",
         "SerenaLayout",
         "SerenaCLIKit", "SerenaAppTooling", "SerenaTesting", "SerenaDesktop", "SerenaInspector",
-        "SerenaUI", "SerenaHost", "SerenaA11y", "SerenaRuntime", "SerenaGPU",
+        "SerenaUI", "SerenaHostSPI", "SerenaA11y", "SerenaRuntime", "SerenaGPU",
         "SerenaRender", "SerenaCore",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "Logging", package: "swift-log"),
@@ -781,8 +781,9 @@ let package = Package(
       "SerenaSpikeTests",
       [
         "SerenaCore", "SerenaUI", "SerenaDesktop", "SerenaWebView", "SerenaLayout", "SerenaA11y",
-        "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime",
+        "SerenaMotion", "SerenaRender", "SerenaGPU", "SerenaRuntime", "SerenaInspector",
         "SerenaText", "SerenaImage", "SerenaHost", "SerenaHostSPI", "SerenaTesting",
+        .product(name: "NIOCore", package: "swift-nio"),
         .target(name: "SerenaMacWebView", condition: .when(platforms: [.macOS])),
         .target(name: "SerenaMacWindow", condition: .when(platforms: [.macOS])),
         .target(name: "SerenaMacShell", condition: .when(platforms: [.macOS])),

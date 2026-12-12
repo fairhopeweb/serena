@@ -1,6 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaLayout
+private import SerenaMotion
 internal import SerenaRuntime
 internal import SerenaText
 
@@ -125,21 +126,9 @@ extension LoweringSession {
     into node: inout LoweredNode
   ) {
     let layer = environmentLayer
-    let wrappedBinding: TextEditBinding
-    switch binding {
-    case .controller(let controller, let onChange):
-      let wrappedOnChange: (@AppActor (String) -> Void)?
-      if let onChange {
-        wrappedOnChange = { text in layer.withCurrent { onChange(text) } }
-      } else {
-        wrappedOnChange = nil
-      }
-      wrappedBinding = .controller(controller, onChange: wrappedOnChange)
-    case .retained(let retainedNodeID, let onChange):
-      wrappedBinding = .retained(
-        nodeID: retainedNodeID,
-        onChange: { text in layer.withCurrent { onChange(text) } }
-      )
+    var wrappedBinding = binding
+    if let onChange = binding.onChange {
+      wrappedBinding.onChange = { text in layer.withCurrent { onChange(text) } }
     }
     let wrappedOnSubmit: (@AppActor () -> Void)?
     if let onSubmit {
@@ -161,6 +150,31 @@ extension LoweringSession {
       isSecure: isSecure,
       onSubmit: wrappedOnSubmit
     )
+    let focused = focusedNodeID == SemanticNodeID(nodeID.rawValue)
+    var paint: [EditingSelection] = []
+    record.textFieldBinding?.inputSelection = TextSelectionCoordinator.displayedSelection(
+      for: binding, secure: isSecure, paint: &paint, focused: focused
+    )
+    if let textNodeID,
+      let index = node.children.firstIndex(where: { $0.descriptor.id == textNodeID })
+    {
+      node.descriptor.visual.clipToBounds = true
+      node.children[index].descriptor.style.flexShrink = 0
+      if isMultiline && !node.descriptor.scrollEnabled {
+        node.descriptor.scrollEnabled = true
+        node.descriptor.scrollAxisLock = .vertical
+        record.scrollEnabled = true
+      }
+      if node.children[index].descriptor.text?.0.isEmpty == true {
+        node.children[index].descriptor.style.minWidth = .points(1.5)
+        node.children[index].descriptor.style.minHeight = .points(16)
+      }
+      if !paint.isEmpty {
+        node.children[index].descriptor.editingSelections = paint
+        node.children[index].descriptor.visual.selectionHighlightColor =
+          environment.theme.palette.accent
+      }
+    }
     record.textContentNodeID = textNodeID
     node.action = record
     if !node.semantic.states.contains(.disabled)

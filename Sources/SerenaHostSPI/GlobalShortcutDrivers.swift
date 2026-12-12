@@ -1,4 +1,3 @@
-package import SerenaHostSPI
 import Synchronization
 
 /// Honest `GlobalShortcutDriver` for platforms without a native global-shortcut implementation.

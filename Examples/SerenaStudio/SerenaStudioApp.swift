@@ -8,7 +8,7 @@ struct StudioOptions: ToolingExtraOptions, Sendable {
 
   static let helpLines: [String] = [
     "  --live-git                 Probe live local Git repo and SwiftNIO loopback health service.",
-    "  --repo <path>              Enable live probes for this Git repository (default: .).",
+    "  --repo <path>              Review unstaged changes in a local Git repository.",
   ]
 
   func repository(isLiveWindowMode: Bool) -> String? {
@@ -62,13 +62,17 @@ struct SerenaStudioApp: ToolingApp {
 
   let knobs = StudioKnobs.makeStore()
   let telemetry: StudioTelemetry
+  let review: StudioReview?
+  private let supportsInspector: Bool
 
   init() {
     self.init(telemetry: StudioTelemetry(repoPath: nil))
   }
 
-  init(telemetry: StudioTelemetry) {
+  init(telemetry: StudioTelemetry, review: StudioReview? = nil, supportsInspector: Bool = true) {
     self.telemetry = telemetry
+    self.review = review
+    self.supportsInspector = supportsInspector
   }
 
   static func makeApp(
@@ -76,6 +80,13 @@ struct SerenaStudioApp: ToolingApp {
     context: ToolingLaunchContext
   ) throws -> Self {
     guard !context.args.showHelp, !context.args.listScenes else { return Self() }
+    let scene = context.args.scene ?? "default"
+    if let path = options.repoPath, scene == "default" || scene == "diff-review" {
+      return Self(
+        telemetry: StudioTelemetry(repoPath: nil), review: StudioReview(path: path),
+        supportsInspector: context.args.scene == nil
+      )
+    }
     let repo = options.repository(isLiveWindowMode: context.isLiveWindowMode)
     return Self(telemetry: StudioTelemetry(repoPath: repo))
   }
@@ -85,17 +96,33 @@ struct SerenaStudioApp: ToolingApp {
     context: ToolingLaunchContext
   ) async throws -> Self {
     let app = try makeApp(options: options, context: context)
-    await app.telemetry.loadIfNeeded()
+    if let review = app.review {
+      await review.loadIfNeeded(for: review.attempt)
+    } else {
+      await app.telemetry.loadIfNeeded()
+    }
     return app
   }
 
-  private func workbench(for scene: String) -> StudioView {
-    StudioView(model: StudioModel.preset(for: scene, knobStore: knobs, telemetry: telemetry))
+  @ViewBuilder
+  private func workbench(for scene: String) -> some View {
+    if let review, scene == "default" || scene == "diff-review" {
+      StudioReviewView(review: review, supportsInspector: supportsInspector)
+    } else {
+      StudioView(model: StudioModel.preset(for: scene, knobStore: knobs, telemetry: telemetry))
+    }
   }
 
   var body: some Scene {
     Window("Serena Studio", width: 1280, height: 800) {
       workbench(for: "default")
+    }
+    .windowMinSize(width: 760, height: 400)
+    if let review, supportsInspector {
+      Window("Review inspector", id: "review-inspector", width: 540, height: 360) {
+        StudioReviewInspector(review: review)
+      }
+      .windowAutoOpen(false)
     }
     NamedScene(
       "diff-review",
@@ -121,6 +148,7 @@ struct SerenaStudioApp: ToolingApp {
   }
 
   func formatSummary(for result: AppRunResult) -> String? {
+    if let review { return "Git review: \(review.path) · \(review.summary)" }
     let sceneLabel = result.sceneName ?? "default"
     let knobIDs = knobs.list().map(\.id).joined(separator: ", ")
     let gitSnapshot = telemetry.gitSnapshot

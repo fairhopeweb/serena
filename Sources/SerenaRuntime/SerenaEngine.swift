@@ -31,16 +31,31 @@ internal final class SharedTextStyle: Sendable, Equatable, Hashable {
   func hash(into hasher: inout Hasher) { hasher.combine(value) }
 }
 
-internal struct CachedTextSpec: Equatable {
+/// Layout and glyph clusters index the source bytes, not canonically equivalent characters.
+internal struct CachedTextSource: Hashable {
   let text: String
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.text.utf8.elementsEqual(rhs.text.utf8)
+  }
+
+  func hash(into hasher: inout Hasher) {
+    hasher.combine(text.utf8.count)
+    for byte in text.utf8 { hasher.combine(byte) }
+  }
+}
+
+internal struct CachedTextSpec: Equatable {
+  let source: CachedTextSource
   let sharedStyle: SharedTextStyle
   let spans: [TextSpan]
 
+  var text: String { source.text }
   var style: TextStyle { sharedStyle.value }
 }
 
 internal struct SharedTextPoolKey: Hashable {
-  let text: String
+  let source: CachedTextSource
   let style: SharedTextStyle
   let wrapWidthBits: UInt32
   let scaleBits: UInt32

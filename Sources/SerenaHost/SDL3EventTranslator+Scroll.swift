@@ -1,4 +1,5 @@
 internal import SerenaCore
+internal import SerenaHostSPI
 
 /// SDL timestamps are sampled only by incoming events; no timer or async callback owns contact.
 /// A stale contact can end and a fresh one begin in the same transition, in that order.

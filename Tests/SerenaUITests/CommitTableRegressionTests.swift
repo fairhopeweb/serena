@@ -1,7 +1,7 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRuntime
 import Testing
@@ -99,17 +99,17 @@ struct CommitTableRegressionTests {
     let id = try #require(host.nodeID(forKey: "field"))
     let textID = try #require(host.tables.actionsByNodeID[id]?.textContentNodeID)
     host.textSelection.editableDragState = .active(
-      fieldNodeID: id, textNodeID: textID, presentationDelta: .zero,
+      fieldNodeID: id, textNodeID: textID, windowToLayout: .identity,
       granularity: .character(anchor: 0)
     )
     let move = PointerEvent(position: SIMD2(300, 25), button: .primary, phase: .moved)
     let drag = Task.immediate { @AppActor in
-      await host.textSelection.handleEditablePointerMove(
-        move, hits: [], tables: host.tables, session: host.session, subtreeCache: host.subtreeCache
-      )
+      try await host.dispatch(.pointer(move), at: 0.1)
     }
-    host.tables.actionsByNodeID[id]?.textEditBinding = .controller(current, onChange: nil)
-    await drag.value
+    host.tables.actionsByNodeID[id]?.textFieldBinding?.editBinding = .init(
+      controller: current, onChange: nil
+    )
+    try await drag.value
     #expect(initial.selection.range.isEmpty)
     #expect(current.selection.range == 0..<7)
   }

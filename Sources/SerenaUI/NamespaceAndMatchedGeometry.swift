@@ -138,7 +138,7 @@ internal struct MatchedGeometryView<Content: View>: PrimitiveView, ViewLowerable
     var targetPath = path
 
     if spec.isSource {
-      if session.claimedMatchedSourceKeys.insert(spec.key).inserted {
+      if session.claimMatchedSource(spec.key) {
         let typeName = String(reflecting: type(of: spec.key.id.base))
         let idDesc = String(describing: spec.key.id.base)
         targetPath = StructuralPath.root.child(

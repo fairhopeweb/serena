@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaRuntime
 
 /// Resolves the keyboard target against the current commit and arbitrates key and IME delivery.
@@ -39,7 +39,19 @@ internal struct KeyboardRouter {
     markHighlightChanged: () -> Void,
     dispatchEscape: () -> Bool
   ) {
-    guard key.isDown, !dispatchToFocusedAncestors(key) else { return }
+    guard key.isDown else { return }
+    // Candidate navigation, conversion and confirmation belong to the input method. Native
+    // platforms can deliver their physical key events alongside preedit / commit events.
+    if key.code != .tab, !key.modifiers.contains(.meta), !key.modifiers.contains(.control),
+      let target = focusedTarget, let field = target.field,
+      field.editBinding.controller.edit.isComposing
+    {
+      if key.code == .escape {
+        handleIME(.cancel, at: timestamp)
+      }
+      return
+    }
+    guard !dispatchToFocusedAncestors(key) else { return }
     if key.code == .tab {
       stepFocus(key.modifiers.contains(.shift) ? .tabPrevious : .tabNext)
       return
@@ -50,7 +62,11 @@ internal struct KeyboardRouter {
     if let target, let field = target.field {
       textSelection.routeTextFieldKey(
         key, fieldBinding: field, nodeID: NodeID(target.id.rawValue), at: timestamp,
-        readOnly: isReadOnly(target), clipboard: clipboard, subtreeCache: subtreeCache,
+        readOnly: isReadOnly(target), clipboard: clipboard,
+        navigation: TextNavigation(
+          session: session, coordinator: textSelection,
+          textNodeID: tables.actionsByNodeID[NodeID(target.id.rawValue)]?.textContentNodeID
+        ),
         mutateTextEdit: { binding, id, notify, body in
           TextSelectionCoordinator.mutateTextEdit(
             binding: binding, nodeID: id, notifyOnChange: notify,

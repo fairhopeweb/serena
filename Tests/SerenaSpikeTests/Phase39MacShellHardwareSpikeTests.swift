@@ -1,4 +1,3 @@
-import SerenaHost
 import SerenaHostSPI
 import Testing
 

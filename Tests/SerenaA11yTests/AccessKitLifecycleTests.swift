@@ -31,8 +31,8 @@ struct AccessKitLifecycleTests {
   }
 
   #if os(macOS) || os(Linux)
-    @Test("Detach during replacement cancels creation without freeing the adapter twice")
-    func cancelReplacement() throws {
+    @Test("Actions from retiring adapters cannot cancel a replacement or reach the new window")
+    func retireReplacement() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
         tag: "cancelreplacement", config: MockDylibConfig(fireActionOnFree: true)
       )
@@ -43,16 +43,9 @@ struct AccessKitLifecycleTests {
       }
       let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
       #expect(driver.attachNativeAdapter(windowHandle: 0x1400))
-      driver.setActionCallback { _ in
-        driver.detachNativeAdapter()
-        driver.detachNativeAdapter()
-        #expect(!driver.attachNativeAdapter(windowHandle: 0x1500))
-      }
-      #expect(!driver.attachNativeAdapter(windowHandle: 0x1600))
-      #expect(!driver.isAttachedToNativeAdapter)
-      #expect(driver.isNativeDeliveryCapable)
-      driver.clearActionCallback()
-      #expect(driver.attachNativeAdapter(windowHandle: 0x1700))
+      driver.setActionCallback { _ in Issue.record("Callback from retired adapter") }
+      #expect(driver.attachNativeAdapter(windowHandle: 0x1600))
+      #expect(driver.isAttachedToNativeAdapter)
       driver.close()
       let log = MockDylibHarness.readTextFile(path: artifacts.logPath)
       let lines = log.split(separator: "\n")
@@ -61,7 +54,7 @@ struct AccessKitLifecycleTests {
       #expect(!log.contains("CONCURRENT_RACE"))
     }
 
-    @Test("Deferred detach escalates to close and counts exactly one successful delivery")
+    @Test("Reentrant detach and close suppress subsequent native requests")
     func closeDuringDeferredFree() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
         tag: "escalateclose", config: MockDylibConfig(fireActionOnFree: true)
@@ -78,14 +71,13 @@ struct AccessKitLifecycleTests {
       #expect(driver.attachNativeAdapter(windowHandle: 0x1800))
       driver.setActionCallback { incoming in
         driver.detachNativeAdapter()
-        if incoming.targetID == SemanticNodeID(99) {
-          driver.close()
-          driver.detachNativeAdapter()
-          driver.close()
-          #expect(driver.isClosed)
-          #expect(!driver.isNativeDeliveryCapable)
-          #expect(!driver.hasActionCallback)
-        }
+        #expect(incoming.targetID == SemanticNodeID(2))
+        driver.close()
+        driver.detachNativeAdapter()
+        driver.close()
+        #expect(driver.isClosed)
+        #expect(!driver.isNativeDeliveryCapable)
+        #expect(!driver.hasActionCallback)
         #expect(!driver.isAttachedToNativeAdapter)
       }
       #expect(driver.deliverUpdate(update))

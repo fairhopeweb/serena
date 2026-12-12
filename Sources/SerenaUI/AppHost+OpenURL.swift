@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 
 #if canImport(FoundationEssentials)
   public import FoundationEssentials

@@ -1,5 +1,5 @@
 import SerenaCore
-import SerenaHost
+import SerenaHostSPI
 import Testing
 
 @testable import SerenaUI

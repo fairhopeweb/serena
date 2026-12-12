@@ -1,6 +1,6 @@
 private import SerenaA11y
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 public import SerenaRuntime
 
@@ -53,6 +53,7 @@ private struct SelectionSpec<ID: Hashable> {
   let count: Int
   let multi: Bool
   let get: @AppActor () -> Set<ID>
+  let boundRow: (@AppActor () -> Int?)?
   let set: @AppActor (Set<ID>, ID?) -> Void
   let idAt: @AppActor (Int) -> ID
   let onActivate: (@AppActor (ID) -> Void)?
@@ -66,7 +67,8 @@ internal enum ListSelectionEngine {
     _ count: Int,
     _ mode: SelectionMode<ID>,
     _ idAt: @escaping @AppActor (Int) -> ID,
-    _ onActivate: (@AppActor (ID) -> Void)?
+    _ onActivate: (@AppActor (ID) -> Void)?,
+    boundRow: (@AppActor () -> Int?)? = nil
   ) -> ListSelectionBridge {
     let (multi, get, set): (Bool, @AppActor () -> Set<ID>, @AppActor (Set<ID>, ID?) -> Void) =
       switch mode {
@@ -78,6 +80,7 @@ internal enum ListSelectionEngine {
       count: count,
       multi: multi,
       get: get,
+      boundRow: boundRow,
       set: set,
       idAt: idAt,
       onActivate: onActivate
@@ -208,12 +211,18 @@ internal enum ListSelectionEngine {
     _ bucket: ScrollHostBucket
   ) -> Int? {
     let total = s.count
-    if let stored = Self.validIndex(bucket.selectionCursors[listID]?.cursor, count: total) {
-      return stored
-    }
+    // A search or hunk jump can change the binding independently of pointer navigation.
+    if let boundRow = s.boundRow { return Self.validIndex(boundRow(), count: total) }
+    let stored = Self.validIndex(bucket.selectionCursors[listID]?.cursor, count: total)
+    if s.multi, let stored { return stored }
     let sel = s.get()
     guard !sel.isEmpty else { return nil }
-    for i in 0..<min(total, Self.maxSelectAll) where sel.contains(s.idAt(i)) { return i }
+    if let stored, sel.contains(s.idAt(stored)) { return stored }
+    let limit = s.multi ? min(total, Self.maxSelectAll) : total
+    for i in 0..<limit where sel.contains(s.idAt(i)) {
+      if !s.multi { bucket.selectionCursors[listID] = (i, i) }
+      return i
+    }
     return nil
   }
 }
@@ -236,7 +245,9 @@ extension List {
     @ViewBuilder rowContent: @escaping @AppActor (Int) -> RowContent
   ) {
     let safeCount = max(0, count)
-    let bridge = ListSelectionEngine.makeBridge(safeCount, .single(selection), { $0 }, onActivate)
+    let bridge = ListSelectionEngine.makeBridge(
+      safeCount, .single(selection), { $0 }, onActivate, boundRow: { selection.wrappedValue }
+    )
     self.init(
       indexed: IndexedSpec(
         count: safeCount,

@@ -270,9 +270,26 @@ enum StudioGitService {
     return commits
   }
 
+  /// Read only tracked, unstaged changes. No HEAD is needed for a newly initialized worktree.
+  @concurrent
+  static func reviewPatch(at path: String) async -> StudioPatch? {
+    guard !path.isEmpty, !path.utf8.contains(0),
+      let output = await runGit(
+        arguments: [
+          "--no-optional-locks", "-c", "core.fsmonitor=false", "diff", "--patch", "--no-color",
+          "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--unified=3",
+          "--inter-hunk-context=0", "--ignore-submodules=dirty", "--submodule=short", "--",
+        ],
+        workingDirectory: FilePath(path), limit: 4 * 1_024 * 1_024
+      ), !Task.isCancelled
+    else { return nil }
+    return StudioPatch(output)
+  }
+
   private static func runGit(
     arguments: [String],
-    workingDirectory: FilePath
+    workingDirectory: FilePath,
+    limit: Int = maxOutputBytes
   ) async -> String? {
     guard !Task.isCancelled else { return nil }
     let commandSummary = arguments.joined(separator: " ")
@@ -280,8 +297,11 @@ enum StudioGitService {
       let result = try await Subprocess.run(
         .name("git"),
         arguments: Arguments(arguments),
+        environment: .inherit.updating([
+          "GIT_DIR": nil, "GIT_WORK_TREE": nil, "GIT_INDEX_FILE": nil, "GIT_COMMON_DIR": nil,
+        ]),
         workingDirectory: workingDirectory,
-        output: .string(limit: Self.maxOutputBytes),
+        output: .string(limit: limit),
         error: .string(limit: Self.maxErrorBytes)
       )
       guard result.terminationStatus.isSuccess else {

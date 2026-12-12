@@ -1,3 +1,4 @@
+package import SerenaHostSPI
 import Synchronization
 
 /// Thread-safe handle pushing a registered SDL3 wake user event to unblock

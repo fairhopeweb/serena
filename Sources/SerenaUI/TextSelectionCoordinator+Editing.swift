@@ -1,7 +1,7 @@
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaRuntime
 
 extension TextSelectionCoordinator {
@@ -32,7 +32,7 @@ extension TextSelectionCoordinator {
     at timestamp: Double,
     readOnly: Bool,
     clipboard: (any ClipboardStore)?,
-    subtreeCache: SubtreeCacheStore,
+    navigation: TextNavigation,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
     onEscape: () -> Void,
     onFallbackShortcut: (KeyEvent) -> Bool
@@ -43,15 +43,15 @@ extension TextSelectionCoordinator {
     if (mods.contains(.meta) || mods.contains(.control)) && !mods.contains(.alt) {
       handleCommandShortcut(
         key, fieldBinding: fieldBinding, nodeID: nodeID, at: duration, readOnly: readOnly,
-        clipboard: clipboard, subtreeCache: subtreeCache,
+        clipboard: clipboard,
         mutateTextEdit: mutateTextEdit, onFallbackShortcut: onFallbackShortcut
       )
       return
     }
     applyNonCommandTextFieldKey(
       key, fieldBinding: fieldBinding, binding: binding, nodeID: nodeID, at: duration,
-      readOnly: readOnly, subtreeCache: subtreeCache, mutateTextEdit: mutateTextEdit,
-      onEscape: onEscape
+      readOnly: readOnly, navigation: navigation,
+      mutateTextEdit: mutateTextEdit, onEscape: onEscape
     )
   }
 
@@ -62,12 +62,11 @@ extension TextSelectionCoordinator {
     nodeID: NodeID,
     at duration: Duration,
     readOnly: Bool,
-    subtreeCache: SubtreeCacheStore,
+    navigation: TextNavigation,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
     onEscape: () -> Void
   ) {
     let mods = key.modifiers
-    let shift = mods.contains(.shift)
     switch key.code {
     case .enter:
       if fieldBinding.isMultiline {
@@ -76,12 +75,10 @@ extension TextSelectionCoordinator {
       } else if !key.isRepeat {
         fieldBinding.onSubmit?()
       }
-    case .arrowUp, .arrowDown:
-      guard fieldBinding.isMultiline else { return }
-      Self.moveTextVertically(
-        up: key.code == .arrowUp, extend: shift, binding: binding, nodeID: nodeID,
-        mutateTextEdit: mutateTextEdit
-      )
+    case .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .home, .end:
+      mutateTextEdit(binding, nodeID, false) {
+        navigation.move(key, in: &$0, field: fieldBinding)
+      }
     case .backspace:
       guard !readOnly else { return }
       let cmd: EditCommand = mods.contains(.alt) ? .deleteWordBackward : .deleteBackward
@@ -89,24 +86,8 @@ extension TextSelectionCoordinator {
     case .delete:
       guard !readOnly else { return }
       mutateTextEdit(binding, nodeID, true) { $0.apply(.deleteForward, timestamp: duration) }
-    case .arrowLeft:
-      let cmd: EditCommand =
-        mods.contains(.alt) ? .moveWordLeft(extend: shift) : .moveLeft(extend: shift)
-      mutateTextEdit(binding, nodeID, true) { $0.apply(cmd, timestamp: duration) }
-    case .arrowRight:
-      let cmd: EditCommand =
-        mods.contains(.alt) ? .moveWordRight(extend: shift) : .moveRight(extend: shift)
-      mutateTextEdit(binding, nodeID, true) { $0.apply(cmd, timestamp: duration) }
-    case .home:
-      mutateTextEdit(binding, nodeID, true) {
-        $0.apply(.moveLineStart(extend: shift), timestamp: duration)
-      }
-    case .end:
-      mutateTextEdit(binding, nodeID, true) {
-        $0.apply(.moveLineEnd(extend: shift), timestamp: duration)
-      }
     case .escape:
-      if Self.isComposing(binding: binding, subtreeCache: subtreeCache) {
+      if binding.controller.edit.isComposing {
         mutateTextEdit(binding, nodeID, false) { _ = $0.cancelComposition() }
       } else {
         onEscape()
@@ -126,7 +107,6 @@ extension TextSelectionCoordinator {
     at duration: Duration,
     readOnly: Bool,
     clipboard: (any ClipboardStore)?,
-    subtreeCache: SubtreeCacheStore,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void,
     onFallbackShortcut: (KeyEvent) -> Bool
   ) {
@@ -147,13 +127,13 @@ extension TextSelectionCoordinator {
       mutateTextEdit(binding, nodeID, true) { $0.apply(.selectAll, timestamp: duration) }
     case .c:
       guard !isSecure && !shift && !key.isRepeat, let clipboard else { return }
-      guard !Self.isComposing(binding: binding, subtreeCache: subtreeCache) else { return }
-      let selected = Self.nonEmptySelectedText(for: binding, subtreeCache: subtreeCache)
+      guard !binding.controller.edit.isComposing else { return }
+      let selected = Self.nonEmptySelectedText(for: binding)
       if !selected.isEmpty { clipboard.write(.plainText(selected)) }
     case .x:
       guard !isSecure && !readOnly && !shift && !key.isRepeat, let clipboard else { return }
-      guard !Self.isComposing(binding: binding, subtreeCache: subtreeCache) else { return }
-      let selected = Self.nonEmptySelectedText(for: binding, subtreeCache: subtreeCache)
+      guard !binding.controller.edit.isComposing else { return }
+      let selected = Self.nonEmptySelectedText(for: binding)
       guard !selected.isEmpty else { return }
       clipboard.write(.plainText(selected))
       mutateTextEdit(binding, nodeID, true) { edit in
@@ -183,25 +163,15 @@ extension TextSelectionCoordinator {
     subtreeCache: SubtreeCacheStore,
     mutate: (inout TextEdit) -> Void
   ) {
-    var edit: TextEdit
-    switch binding {
-    case .controller(let controller, _): edit = controller.edit
-    case .retained(let id, _): edit = subtreeCache.retainedTextEdits[id] ?? TextEdit()
-    }
+    var edit = binding.controller.edit
     let oldText = edit.text
-    let oldSelection = edit.selection.range
+    let oldCommitted = edit.committedText
+    let oldSelection = edit.selectionSet
+    let oldAffinity = edit.caretAffinity
     let oldIME = edit.imeState
     mutate(&edit)
-    let textChanged = edit.text != oldText
-    let onChange: (@AppActor (String) -> Void)?
-    switch binding {
-    case .controller(let controller, let callback):
-      if edit != controller.edit { controller.edit = edit }
-      onChange = callback
-    case .retained(let id, let callback):
-      subtreeCache.retainedTextEdits[id] = edit
-      onChange = callback
-    }
+    let textChanged = !edit.text.utf8.elementsEqual(oldText.utf8)
+    if edit != binding.controller.edit { binding.controller.edit = edit }
 
     // Publish the edit and end the tree's exclusive access before reentrant user callbacks.
     let semID = SemanticNodeID(nodeID.rawValue)
@@ -211,92 +181,19 @@ extension TextSelectionCoordinator {
       semNode.textSelection = isSecure ? nil : edit.selection.range
       tables.storedSemanticTree.nodes[semID] = semNode
     }
-    if textChanged || edit.selection.range != oldSelection || edit.imeState != oldIME {
+    if textChanged || edit.selectionSet != oldSelection || edit.imeState != oldIME
+      || edit.caretAffinity != oldAffinity
+    {
       subtreeCache.markSubtreesContaining(nodeID)
     }
-    if notifyOnChange && textChanged { onChange?(edit.text) }
-  }
-
-  private static func moveTextVertically(
-    up: Bool,
-    extend: Bool,
-    binding: TextEditBinding,
-    nodeID: NodeID,
-    mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void
-  ) {
-    mutateTextEdit(binding, nodeID, false) { edit in
-      let text = edit.text
-      let head = edit.selection.head
-      let curStart = UTF8Boundary.lineStart(for: head, in: text)
-      let curEnd = UTF8Boundary.lineEnd(for: head, in: text)
-      let colGraphemes = graphemeCount(in: text, from: curStart, to: head)
-      let targetHead: Int
-      if up {
-        if curStart == 0 {
-          targetHead = 0
-        } else {
-          let prevEnd = UTF8Boundary.previousGrapheme(before: curStart, in: text)
-          let prevStart = UTF8Boundary.lineStart(for: prevEnd, in: text)
-          targetHead = advanceGraphemes(colGraphemes, from: prevStart, limit: prevEnd, in: text)
-        }
-      } else if curEnd >= text.utf8.count {
-        targetHead = text.utf8.count
-      } else {
-        let nextStart = UTF8Boundary.nextGrapheme(after: curEnd, in: text)
-        let nextEnd = UTF8Boundary.lineEnd(for: nextStart, in: text)
-        targetHead = advanceGraphemes(colGraphemes, from: nextStart, limit: nextEnd, in: text)
-      }
-      if extend {
-        edit.setSelection(TextSelection(anchor: edit.selection.anchor, head: targetHead))
-      } else {
-        edit.setCaret(targetHead)
-      }
+    // Confirming an unchanged preedit still changes the binding. Cancel never publishes it.
+    if notifyOnChange && !edit.committedText.utf8.elementsEqual(oldCommitted.utf8) {
+      binding.onChange?(edit.committedText)
     }
   }
 
-  private static func graphemeCount(in text: String, from start: Int, to end: Int) -> Int {
-    var cursor = start
-    var count = 0
-    while cursor < end {
-      let next = UTF8Boundary.nextGrapheme(after: cursor, in: text)
-      if next <= cursor { break }
-      cursor = next
-      count += 1
-    }
-    return count
-  }
-
-  private static func advanceGraphemes(
-    _ count: Int, from start: Int, limit: Int, in text: String
-  ) -> Int {
-    var cursor = start
-    for _ in 0..<count {
-      if cursor >= limit { return limit }
-      let next = UTF8Boundary.nextGrapheme(after: cursor, in: text)
-      if next <= cursor || next > limit { return limit }
-      cursor = next
-    }
-    return min(cursor, limit)
-  }
-
-  private static func nonEmptySelectedText(
-    for binding: TextEditBinding, subtreeCache: SubtreeCacheStore
-  ) -> String {
-    let slices: [String] =
-      switch binding {
-      case .controller(let controller, _): controller.edit.selectedTexts
-      case .retained(let id, _): subtreeCache.retainedTextEdits[id]?.selectedTexts ?? []
-      }
-    return slices.filter { !$0.isEmpty }.joined(separator: "\n")
-  }
-
-  private static func isComposing(
-    binding: TextEditBinding, subtreeCache: SubtreeCacheStore
-  ) -> Bool {
-    switch binding {
-    case .controller(let controller, _): controller.edit.isComposing
-    case .retained(let id, _): subtreeCache.retainedTextEdits[id]?.isComposing ?? false
-    }
+  private static func nonEmptySelectedText(for binding: TextEditBinding) -> String {
+    binding.controller.edit.selectedTexts.filter { !$0.isEmpty }.joined(separator: "\n")
   }
 
   private static func sanitizeSingleLinePaste(_ raw: String) -> String {

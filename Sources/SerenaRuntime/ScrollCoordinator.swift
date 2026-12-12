@@ -13,6 +13,7 @@ internal struct ScrollContainerEntry: BitwiseCopyable, Sendable {
   var isVirtualScroll: Bool
   var virtualBaseOffset: Double
   var lastSyncedVirtualOffset: Double
+  var editingHead: LayoutRect?
 }
 
 /// `@RenderActor`-owned collaborator managing all mounted scroll containers, spring/momentum
@@ -108,6 +109,7 @@ internal final class ScrollCoordinator {
     }
     if var entry = containers[id] {
       let previousContentSize = entry.physics.contentSize
+      let resized = entry.physics.viewportSize != spec.viewportSize
       entry.physics.contentSize = spec.contentSize
       entry.physics.viewportSize = spec.viewportSize
       entry.physics.axisLock = spec.axisLock
@@ -141,6 +143,9 @@ internal final class ScrollCoordinator {
           entry.physics.velocity = .zero
         }
       }
+      if entry.editingHead != spec.editingHead || resized {
+        revealEditingHead(spec.editingHead, in: &entry)
+      }
       containers[id] = entry
     } else {
       let physics = ScrollPhysics(
@@ -152,14 +157,32 @@ internal final class ScrollCoordinator {
         axisLock: spec.axisLock,
         alwaysBounce: false
       )
-      containers[id] = ScrollContainerEntry(
+      var entry = ScrollContainerEntry(
         physics: physics,
         showsIndicators: spec.scrollShowsIndicators,
         isVirtualScroll: spec.isVirtualScroll,
         virtualBaseOffset: spec.virtualScrollBaseOffset,
         lastSyncedVirtualOffset: spec.virtualScrollBaseOffset
       )
+      if let head = spec.editingHead { revealEditingHead(head, in: &entry) }
+      containers[id] = entry
     }
+  }
+
+  /// Only a changed head or viewport reveals the insertion point; manual scrolling survives
+  /// unrelated commits, including while a native IME candidate is pinned to a clipped edge.
+  private func revealEditingHead(_ head: LayoutRect?, in entry: inout ScrollContainerEntry) {
+    entry.editingHead = head
+    guard let head else { return }
+    let offset = entry.physics.offset
+    let top = Double(head.y)
+    let minimum = top + Double(head.height) - entry.physics.viewportSize.y
+    let next = max(0, min(entry.physics.maxOffset.y, top, max(minimum, offset.y)))
+    guard abs(next - offset.y) > 0.001 else { return }
+    let snapshot = ScrollInteractionMachine.PhysicsSnapshot(physics: entry.physics)
+    _ = applyInteractionEvent(
+      .setOffset(target: SIMD2(offset.x, next), animated: false, physics: snapshot),
+      entry: &entry, fallbackTimestamp: 0)
   }
 
   internal func remove(for id: NodeID) {

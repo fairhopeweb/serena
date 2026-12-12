@@ -1,8 +1,9 @@
 internal import SerenaA11y
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRender
+internal import SerenaRuntime
 internal import SerenaUI
 private import Synchronization
 
@@ -49,7 +50,8 @@ internal final class ActiveWakeProxy: WindowWakeHandle, Sendable {
 /// Compact per-window shell-control snapshot read in O(1) on OS Thread 0 without actor hops.
 internal struct DesktopShellControlSnapshot: Sendable, Equatable {
   var revision: UInt64 = 0
-  var activeTextInputRect: LayoutRect?
+  var textInputActive = false
+  var textInputArea: TextInputArea?
   var activeCursorStyle: CursorStyle = .default
   var windowDragRegions: [LayoutRect] = []
   var desiredContentSize: SIMD2<Float>?
@@ -79,7 +81,9 @@ internal struct DesktopPresentRecordOutcome: Sendable {
 internal final class DesktopShellControlStore: Sendable {
   private struct Storage: Sendable {
     var snapshot = DesktopShellControlSnapshot()
+    var presentation = StateMachineRunner<ScenePhaseMachine>(initialState: .init())
     var pendingSemanticTree: SemanticTree?
+    var textInputAnchor: TextInputAnchor?
     var pixelWidth: Int
     var pixelHeight: Int
     var scaleFactor: Float
@@ -115,7 +119,18 @@ internal final class DesktopShellControlStore: Sendable {
         scaleFactor: current.scaleFactor,
         isWindowOpen: current.isWindowOpen,
         hasSurfacePaused: current.snapshot.surface.isPaused
+          || current.presentation.state.currentPhase == .background
       )
+    }
+  }
+
+  /// Positive pixel dimensions survive minimization and panel hiding. A resize alone cannot
+  /// restore visibility: both the scene and its panel must become visible again.
+  internal func updateRenderVisibility(_ event: ScenePhaseMachine.Event) -> Bool {
+    storage.withLock { current in
+      let previous = current.presentation.state.currentPhase
+      current.presentation.send(event)
+      return current.presentation.state.currentPhase != previous
     }
   }
 
@@ -146,8 +161,30 @@ internal final class DesktopShellControlStore: Sendable {
     }
   }
 
+  /// Never publish an unscrolled layout position between an app commit and its presentation.
+  /// Sampling hits outside the lock also keeps the shell's critical section constant-time.
+  @RenderActor
+  internal func publishPresentedTextInput(
+    in pipeline: RenderPipeline, status: SurfaceFrameStatus, suppressWake: Bool = false
+  ) {
+    guard status == .presented || status == .suboptimalPresented,
+      let anchor = storage.withLock({ $0.textInputAnchor }),
+      anchor.commitID == pipeline.lastCommitID
+    else { return }
+    let area = anchor.presented(in: pipeline)
+    let shouldWake = storage.withLock { current -> Bool in
+      guard current.textInputAnchor == anchor, current.snapshot.textInputArea != area else {
+        return false
+      }
+      current.snapshot.textInputArea = area
+      current.snapshot.revision &+= 1
+      return !suppressWake
+    }
+    if shouldWake { wakeHandle.wake() }
+  }
+
   internal func publishAppControls(
-    textInputRect: LayoutRect?,
+    textInputAnchor: TextInputAnchor?,
     cursorStyle: CursorStyle,
     dragRegions: [LayoutRect] = [],
     desiredContentSize: SIMD2<Float>? = nil,
@@ -158,8 +195,10 @@ internal final class DesktopShellControlStore: Sendable {
   ) {
     let shouldWake = storage.withLock { current -> Bool in
       var changed = false
-      if current.snapshot.activeTextInputRect != textInputRect {
-        current.snapshot.activeTextInputRect = textInputRect
+      current.textInputAnchor = textInputAnchor
+      if current.snapshot.textInputActive != (textInputAnchor != nil) {
+        current.snapshot.textInputActive = textInputAnchor != nil
+        current.snapshot.textInputArea = nil
         changed = true
       }
       if current.snapshot.activeCursorStyle != cursorStyle {
@@ -211,6 +250,14 @@ internal final class DesktopShellControlStore: Sendable {
     }
     if !suppressWake {
       wakeHandle.wake()
+    }
+  }
+
+  /// Thread 0 installs accessibility before applying any controls that can focus the window.
+  internal func takeBootstrapTree() -> SemanticTree? {
+    storage.withLock { current in
+      defer { current.pendingSemanticTree = nil }
+      return current.pendingSemanticTree
     }
   }
 
@@ -267,6 +314,8 @@ internal final class DesktopSessionStatsStore: Sendable {
     var usedHardwareSurface: Bool = false
     var videoDriver: String
     var a11yUpdatesSubmitted: Int = 0
+    var a11yHeadlessDeliveries: Int = 0
+    var a11yNativeDeliveries: Int = 0
     var a11yActionsDispatched: Int = 0
   }
 
@@ -308,6 +357,13 @@ internal final class DesktopSessionStatsStore: Sendable {
     state.withLock { $0.a11yUpdatesSubmitted += 1 }
   }
 
+  internal func addAccessibilityDeliveries(_ totals: AccessKitDeliveryStats) {
+    state.withLock { current in
+      current.a11yHeadlessDeliveries += Int(clamping: totals.headlessDeliveries)
+      current.a11yNativeDeliveries += Int(clamping: totals.nativeDeliveries)
+    }
+  }
+
   internal func addA11yActionsDispatched(_ count: Int) {
     guard count > 0 else { return }
     state.withLock { $0.a11yActionsDispatched += count }
@@ -323,6 +379,8 @@ internal final class DesktopSessionStatsStore: Sendable {
         usedHardwareSurface: current.usedHardwareSurface,
         videoDriver: current.videoDriver,
         a11yUpdatesSubmitted: current.a11yUpdatesSubmitted,
+        a11yHeadlessDeliveries: current.a11yHeadlessDeliveries,
+        a11yNativeDeliveries: current.a11yNativeDeliveries,
         a11yActionsDispatched: current.a11yActionsDispatched
       )
     }

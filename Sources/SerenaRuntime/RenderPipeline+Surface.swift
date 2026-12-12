@@ -2,6 +2,7 @@ package import SerenaCore
 import SerenaLayout
 package import SerenaMotion
 package import SerenaRender
+private import SerenaText
 
 extension RenderPipeline {
   /// Joins this window's backend to the logical allocation gauges.
@@ -279,6 +280,7 @@ extension AppSession {
         isVirtualScroll: true, scrollShowsIndicators: node.scrollShowsIndicators
       )
     }
+    var editingHead: LayoutRect?
     var maxRight = viewW
     var maxBottom = viewH
     let padTrailing = Double(
@@ -293,6 +295,13 @@ extension AppSession {
     where child.style.display != .none && child.label != "scroll-indicator" {
       guard let childLayoutID = layoutNodeID(for: child.id) else { continue }
       let childRect = layoutStore.absoluteLayout(of: childLayoutID)
+      if let selection = child.editingSelections.first,
+        let caret = textLayout(for: child.id)?.caretRect(for: selection.head)
+      {
+        let top = childRect.y - rect.y
+        editingHead = LayoutRect(
+          x: caret.x, y: caret.y, width: caret.width, height: caret.height + top + Float(padBottom))
+      }
       let relRight =
         Double(childRect.x + childRect.width - rect.x)
         + Double(Self.finiteNonNegative(child.style.margin.trailing)) + padTrailing
@@ -302,11 +311,13 @@ extension AppSession {
       if relRight.isFinite { maxRight = max(maxRight, relRight) }
       if relBottom.isFinite { maxBottom = max(maxBottom, relBottom) }
     }
-    return ScrollSpec(
+    var spec = ScrollSpec(
       contentSize: SIMD2(max(maxRight, 0.0), max(maxBottom, 0.0)),
       viewportSize: SIMD2(viewW, viewH), axisLock: node.scrollAxisLock,
       virtualScrollBaseOffset: node.virtualScrollBaseOffset,
       scrollShowsIndicators: node.scrollShowsIndicators
     )
+    spec.editingHead = editingHead
+    return spec
   }
 }

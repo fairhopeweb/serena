@@ -1,6 +1,6 @@
 private import SerenaA11y
 private import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 private import SerenaMotion
 internal import SerenaRuntime

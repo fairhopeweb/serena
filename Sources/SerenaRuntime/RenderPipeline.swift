@@ -217,6 +217,16 @@ package final class RenderPipeline {
     sceneTree.pick(at: point, viewport: viewport)
   }
 
+  /// A field's independently panned text leaf may not be under the pointer. Snapshot its
+  /// presentation with the pick so a render-only frame cannot change the coordinate space.
+  package func pickPointer(
+    at point: SIMD2<Float>, lastPosition: SIMD2<Float>?, includePresentation: Bool
+  ) -> (PickResult, [HitEntry]) {
+    setPointerPosition(lastPosition)
+    let result = pick(at: point)
+    return (result, includePresentation ? hitEntries : [])
+  }
+
   /// Encodes the current rendered framebuffer into a valid RGBA8 PNG byte stream.
   package func capturePNG(
     compression: PNGCodec.Compression = .fixedHuffman

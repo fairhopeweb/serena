@@ -1,7 +1,7 @@
 private import Observation
 private import SerenaA11y
 internal import SerenaCore
-private import SerenaHost
+private import SerenaHostSPI
 private import SerenaLayout
 internal import SerenaRuntime
 

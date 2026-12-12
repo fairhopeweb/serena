@@ -1,5 +1,5 @@
 internal import SerenaCore
-internal import SerenaHost
+internal import SerenaHostSPI
 
 /// One gesture owns a row at a time. Cancellation restores the settled offset, while a successful
 /// snap coordinates sibling rows before any primary action runs.

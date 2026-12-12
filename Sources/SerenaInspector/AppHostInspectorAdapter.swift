@@ -124,7 +124,7 @@ extension AppHostInspectorAdapter {
       InspectorRequestPayloads.TreeDump.self, from: args
     )
     return InspectorAdapterCodec.encodeSemanticTree(
-      host.semanticTree,
+      host.semanticTree, revision: InspectorTreeRevision(host),
       includeProvenance: params.includeProvenance ?? true,
       includeBounds: params.includeBounds ?? true
     )
@@ -236,7 +236,6 @@ extension AppHostInspectorAdapter {
   }
 
   private func handleActionInvoke(_ args: [String: JSONValue]) async throws -> JSONValue {
-    let resolvedID = try resolveNodeID(from: args)
     guard let actionName = args["action"]?.stringValue else {
       throw JSONRPCError.makeInvalidParams("Parameter 'action' must be a string")
     }
@@ -251,7 +250,10 @@ extension AppHostInspectorAdapter {
       key: "recordTrace",
       default: false
     )
-    let invoked = await host.invokeSemanticAction(action, on: resolvedID, value: value)
+    // Reject a stale tree before resolving even a vanished key. No suspension until dispatch.
+    try InspectorTreeRevision(host).validate(args["expectedRevision"])
+    let resolvedID = try resolveNodeID(from: args)
+    let invoked = host.invokeSemanticAction(action, on: resolvedID, value: value)
     if invoked && shouldCommit {
       let stats = try await host.commitAndRender(recordTrace: recordTrace)
       recordFrameStats(stats)

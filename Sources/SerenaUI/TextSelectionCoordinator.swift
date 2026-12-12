@@ -1,7 +1,7 @@
 internal import SerenaA11y
 internal import SerenaCore
 internal import SerenaEdit
-internal import SerenaHost
+internal import SerenaHostSPI
 internal import SerenaLayout
 internal import SerenaRuntime
 internal import SerenaText
@@ -10,6 +10,7 @@ internal import SerenaText
 /// read-only `Text` selection state, and glyph-accurate inline link click tracking.
 @AppActor
 internal final class TextSelectionCoordinator {
+  internal var navigationCache: TextNavigation.Cache?
   internal var editableDragState: TextSelectionDragState = .idle
   internal var readOnlySelection: ReadOnlyTextSelectionState?
   internal var pendingInlineLink: PendingInlineLinkClick?
@@ -38,10 +39,9 @@ internal final class TextSelectionCoordinator {
   internal func handleEditablePointerDown(
     _ pointer: PointerEvent,
     fieldNodeID: NodeID,
-    hits: [PickHit],
+    hits: [PickHit], presented: [HitEntry],
     actions: [NodeID: ActionRecord],
     session: AppSession,
-    subtreeCache: SubtreeCacheStore,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void
   ) {
     guard pointer.position.x.isFinite && pointer.position.y.isFinite else { return }
@@ -50,34 +50,35 @@ internal final class TextSelectionCoordinator {
     else { return }
 
     let textNodeID = record.textContentNodeID ?? fieldNodeID
-    let presentationDelta =
-      Self.presentationDelta(for: textNodeID, fieldNodeID: fieldNodeID, in: hits, session: session)
-      ?? .zero
-    let contentOrigin = Self.currentTextOrigin(
-      textNodeID: textNodeID,
-      fieldNodeID: fieldNodeID,
-      presentationDelta: presentationDelta,
-      session: session
-    )
+    guard
+      let transform = Self.windowToLayout(
+        textNodeID: textNodeID, fieldNodeID: fieldNodeID, hits: hits, presented: presented,
+        session: session
+      ),
+      let localPoint = Self.textPoint(
+        pointer.position, transform: transform, textNodeID: textNodeID,
+        fieldNodeID: fieldNodeID, session: session
+      )
+    else { return }
 
-    let (preCancelText, markedRange) = Self.currentEditState(
-      for: binding, subtreeCache: subtreeCache
-    )
+    let preCancelText = binding.controller.edit.text
+    let markedRange = binding.controller.edit.imeState.markedRange
     if markedRange != nil {
       mutateTextEdit(binding, fieldNodeID, false) { _ = $0.cancelComposition() }
     }
 
-    let documentText = Self.currentEditState(for: binding, subtreeCache: subtreeCache).text
+    let documentText = binding.controller.edit.text
     let isSecure = record.textFieldBinding?.isSecure == true
     let committed = session.committedText(for: textNodeID)
     let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
-    let isSynced = committed == expectedCommitted
+    let isSynced = committed?.utf8.elementsEqual(expectedCommitted.utf8) == true
     let granularity = resolveAndApplyPointerClick(
       pointer: pointer,
-      contentOrigin: contentOrigin,
+      localPoint: localPoint,
       documentText: documentText,
       committedText: committed,
       preCancelText: preCancelText,
+      pendingSpans: record.textFieldBinding?.pendingSpans,
       markedRange: markedRange,
       isSynced: isSynced,
       isSecure: isSecure,
@@ -91,39 +92,26 @@ internal final class TextSelectionCoordinator {
       editableDragState = .active(
         fieldNodeID: fieldNodeID,
         textNodeID: textNodeID,
-        presentationDelta: presentationDelta,
+        windowToLayout: transform,
         granularity: granularity
       )
     }
   }
 
   internal func handleEditablePointerMove(
-    _ pointer: PointerEvent,
+    _ pointer: PointerEvent, presented: [HitEntry],
     hits: [PickHit],
     tables: CommitTableIndex,
     session: AppSession,
     subtreeCache: SubtreeCacheStore
-  ) async {
+  ) {
     guard pointer.position.x.isFinite && pointer.position.y.isFinite else { return }
     guard
-      case .active(let fieldNodeID, let textNodeID, let storedDelta, let granularity) =
+      case .active(let fieldNodeID, let textNodeID, let storedTransform, let granularity) =
         editableDragState
     else { return }
     if let button = pointer.button, button != .primary { return }
 
-    let liveDelta = await Self.resolveLivePresentationDelta(
-      textNodeID: textNodeID,
-      fieldNodeID: fieldNodeID,
-      hits: hits,
-      fallback: storedDelta,
-      session: session
-    )
-    guard
-      case .active(let activeField, let activeText, _, let activeGranularity) = editableDragState,
-      activeField == fieldNodeID,
-      activeText == textNodeID,
-      activeGranularity == granularity
-    else { return }
     guard
       tables.isEffectivelyInteractive(
         SemanticNodeID(fieldNodeID.rawValue), session: session, subtreeCache: subtreeCache
@@ -136,20 +124,27 @@ internal final class TextSelectionCoordinator {
       editableDragState = .idle
       return
     }
-    if liveDelta != storedDelta {
+    guard
+      let transform = Self.windowToLayout(
+        textNodeID: textNodeID, fieldNodeID: fieldNodeID, hits: hits, presented: presented,
+        session: session, fallback: storedTransform
+      ),
+      let localPoint = Self.textPoint(
+        pointer.position, transform: transform, textNodeID: textNodeID,
+        fieldNodeID: fieldNodeID, session: session
+      )
+    else { return }
+    if transform != storedTransform {
       editableDragState = .active(
-        fieldNodeID: fieldNodeID,
-        textNodeID: textNodeID,
-        presentationDelta: liveDelta,
+        fieldNodeID: fieldNodeID, textNodeID: textNodeID, windowToLayout: transform,
         granularity: granularity
       )
     }
 
     applyDraggedSelection(
-      pointer: pointer,
+      localPoint: localPoint,
       fieldNodeID: fieldNodeID,
       textNodeID: textNodeID,
-      liveDelta: liveDelta,
       granularity: granularity,
       isSecure: record.textFieldBinding?.isSecure == true,
       binding: binding,
@@ -161,10 +156,11 @@ internal final class TextSelectionCoordinator {
 
   private func resolveAndApplyPointerClick(
     pointer: PointerEvent,
-    contentOrigin: SIMD2<Float>,
+    localPoint: SIMD2<Float>,
     documentText: String,
     committedText: String?,
     preCancelText: String,
+    pendingSpans: (@AppActor (String) -> [TextSpan])?,
     markedRange: Range<Int>?,
     isSynced: Bool,
     isSecure: Bool,
@@ -178,27 +174,35 @@ internal final class TextSelectionCoordinator {
       mutateTextEdit(binding, fieldNodeID, false) { $0.setCaret(0) }
       return .character(anchor: 0)
     }
-    let localPoint = pointer.position - contentOrigin
-    let offset: Int
-    if isSecure {
-      let fallback = documentText.count * "•".utf8.count
-      let rawOffset = session.hitTestText(nodeID: textNodeID, localPoint: localPoint) ?? fallback
-      offset = Self.plaintextOffset(fromMaskedByteOffset: rawOffset, in: documentText)
-    } else {
-      let rawOffset =
-        session.hitTestText(nodeID: textNodeID, localPoint: localPoint) ?? documentText.utf8.count
-      offset = Self.resolvedClickOffset(
-        rawOffset: rawOffset,
-        committedText: committedText,
-        preCancelText: preCancelText,
-        markedRange: markedRange,
-        postCancelText: documentText
-      )
-    }
+    let displayedPreedit =
+      isSecure && markedRange != nil ? Self.maskedBulletString(for: preCancelText) : preCancelText
+    let mapPreedit =
+      markedRange != nil && committedText?.utf8.elementsEqual(displayedPreedit.utf8) == true
+    let pending = !isSynced && !mapPreedit
+    let source = isSecure ? Self.maskedBulletString(for: documentText) : documentText
+    let layout = session.textLayout(
+      for: textNodeID, editing: pending ? source : nil,
+      spans: pending && !isSecure ? pendingSpans?(documentText) ?? [] : []
+    )
+    let hit = layout?.hitTestCaret(point: localPoint)
+    // Decode a displayed bullet against the marked document before removing its preedit.
+    let hitText = mapPreedit ? preCancelText : documentText
+    let rawOffset =
+      if isSecure, let hit {
+        Self.plaintextOffset(fromMaskedByteOffset: hit.byteOffset, in: hitText)
+      } else {
+        hit?.byteOffset ?? hitText.utf8.count
+      }
+    let offset = Self.resolvedClickOffset(
+      rawOffset: rawOffset, preCancelText: preCancelText,
+      markedRange: mapPreedit ? markedRange : nil, postCancelText: documentText)
     return applyTextPointerClick(
       clickCount: pointer.clickCount,
       shiftHeld: pointer.modifiers.contains(.shift),
-      byteOffset: offset,
+      caret: TextCaret(
+        byteOffset: offset,
+        affinity: !mapPreedit && !isSecure ? hit?.affinity ?? .downstream : .downstream),
+      layout: mapPreedit ? nil : layout,
       documentText: documentText,
       isSynced: isSynced,
       isSecure: isSecure,
@@ -211,10 +215,9 @@ internal final class TextSelectionCoordinator {
   }
 
   private func applyDraggedSelection(
-    pointer: PointerEvent,
+    localPoint: SIMD2<Float>,
     fieldNodeID: NodeID,
     textNodeID: NodeID,
-    liveDelta: SIMD2<Float>,
     granularity: TextSelectionDragGranularity,
     isSecure: Bool,
     binding: TextEditBinding,
@@ -222,28 +225,23 @@ internal final class TextSelectionCoordinator {
     subtreeCache: SubtreeCacheStore,
     tables: CommitTableIndex
   ) {
-    let documentText = Self.currentEditState(for: binding, subtreeCache: subtreeCache).text
+    let documentText = binding.controller.edit.text
     let expectedCommitted = isSecure ? Self.maskedBulletString(for: documentText) : documentText
-    guard !documentText.isEmpty, session.committedText(for: textNodeID) == expectedCommitted else {
+    guard !documentText.isEmpty,
+      session.committedText(for: textNodeID)?.utf8.elementsEqual(expectedCommitted.utf8) == true
+    else {
       return
     }
-    let contentOrigin = Self.currentTextOrigin(
-      textNodeID: textNodeID,
-      fieldNodeID: fieldNodeID,
-      presentationDelta: liveDelta,
-      session: session
-    )
-    let localPoint = pointer.position - contentOrigin
-    guard let rawOffset = session.hitTestText(nodeID: textNodeID, localPoint: localPoint) else {
-      return
-    }
+    guard let layout = session.textLayout(for: textNodeID) else { return }
+    let hit = layout.hitTestCaret(point: localPoint)
     let offset =
       isSecure
-      ? Self.plaintextOffset(fromMaskedByteOffset: rawOffset, in: documentText)
-      : rawOffset
+      ? Self.plaintextOffset(fromMaskedByteOffset: hit.byteOffset, in: documentText)
+      : hit.byteOffset
     let selection = Self.extendedDragSelection(
       granularity: granularity,
-      liveOffset: offset,
+      caret: isSecure ? TextCaret(byteOffset: offset) : hit,
+      layout: layout,
       isSecure: isSecure,
       documentLength: documentText.utf8.count,
       textNodeID: textNodeID,
@@ -252,13 +250,22 @@ internal final class TextSelectionCoordinator {
     Self.mutateTextEdit(
       binding: binding, nodeID: fieldNodeID, notifyOnChange: false,
       tables: tables, subtreeCache: subtreeCache
-    ) { $0.setSelection(selection) }
+    ) {
+      let affinity: TextCaretAffinity
+      if case .line = granularity, !isSecure {
+        affinity = selection.head > selection.anchor ? .upstream : .downstream
+      } else {
+        affinity = !isSecure && selection.head == offset ? hit.affinity : .downstream
+      }
+      $0.setSelection(selection, headAffinity: affinity)
+    }
   }
 
   private func applyTextPointerClick(
     clickCount: Int,
     shiftHeld: Bool,
-    byteOffset: Int,
+    caret: TextCaret,
+    layout: TextLayout?,
     documentText: String,
     isSynced: Bool,
     isSecure: Bool,
@@ -268,6 +275,7 @@ internal final class TextSelectionCoordinator {
     session: AppSession,
     mutateTextEdit: (TextEditBinding, NodeID, Bool, (inout TextEdit) -> Void) -> Void
   ) -> TextSelectionDragGranularity {
+    let byteOffset = caret.byteOffset
     if isSecure && clickCount >= 2 {
       let fullRange = 0..<documentText.utf8.count
       mutateTextEdit(binding, fieldNodeID, false) { $0.setSelection(.range(fullRange)) }
@@ -275,11 +283,11 @@ internal final class TextSelectionCoordinator {
     }
     if clickCount >= 3 {
       let lineRange =
-        (isSynced ? session.textLineRange(nodeID: textNodeID, byteOffset: byteOffset) : nil)
+        layout?.lineRange(for: caret)
         ?? Self.lineRange(atByteOffset: byteOffset, in: documentText)
       var resolvedRange = lineRange
       mutateTextEdit(binding, fieldNodeID, false) { edit in
-        edit.setSelection(.range(lineRange))
+        edit.setSelection(.range(lineRange), headAffinity: .upstream)
         resolvedRange = edit.selection.range
       }
       return .line(originRange: resolvedRange)
@@ -297,14 +305,10 @@ internal final class TextSelectionCoordinator {
     }
     var resolvedAnchor = byteOffset
     mutateTextEdit(binding, fieldNodeID, false) { edit in
-      if shiftHeld {
-        let anchor = edit.selection.anchor
-        edit.setSelection(TextSelection(anchor: anchor, head: byteOffset))
-        resolvedAnchor = edit.selection.anchor
-      } else {
-        edit.setCaret(byteOffset)
-        resolvedAnchor = edit.selection.anchor
-      }
+      let anchor = shiftHeld ? edit.selection.anchor : byteOffset
+      edit.setSelection(
+        TextSelection(anchor: anchor, head: byteOffset), headAffinity: caret.affinity)
+      resolvedAnchor = edit.selection.anchor
     }
     return .character(anchor: resolvedAnchor)
   }
@@ -313,45 +317,45 @@ internal final class TextSelectionCoordinator {
 // MARK: - Editable Selection Pure Helpers
 
 extension TextSelectionCoordinator {
-  private static func resolveLivePresentationDelta(
-    textNodeID: NodeID,
-    fieldNodeID: NodeID,
-    hits: [PickHit],
-    fallback: SIMD2<Float>,
-    session: AppSession
-  ) async -> SIMD2<Float> {
-    if let fromHits = presentationDelta(
-      for: textNodeID, fieldNodeID: fieldNodeID, in: hits, session: session
-    ) {
-      return fromHits
-    }
-    let entries = await session.pipeline.hitEntries
-    return presentationDelta(
-      for: textNodeID, fieldNodeID: fieldNodeID, in: entries, session: session
-    ) ?? fallback
+  /// Undo scale/rotation in window space before undoing the presentation offset of the leaf.
+  private static func windowToLayout(
+    textNodeID: NodeID, fieldNodeID: NodeID, hits: [PickHit], presented: [HitEntry],
+    session: AppSession, fallback: HitTransform? = nil
+  ) -> HitTransform? {
+    let leaf =
+      hits.first { $0.nodeID == textNodeID }
+      ?? presented.last { $0.nodeID == textNodeID }.map(PickHit.init)
+    guard let hit = leaf ?? presented.last(where: { $0.nodeID == fieldNodeID }).map(PickHit.init),
+      let layout = session.lastLayoutRect(for: hit.nodeID)
+    else { return fallback }
+    guard var inverse = hit.transform.inverse else { return nil }
+    inverse.tx -= hit.rect.x - layout.x
+    inverse.ty -= hit.rect.y - layout.y
+    return inverse
   }
 
-  private static func currentTextOrigin(
-    textNodeID: NodeID,
-    fieldNodeID: NodeID,
-    presentationDelta: SIMD2<Float>,
+  private static func textPoint(
+    _ point: SIMD2<Float>, transform: HitTransform, textNodeID: NodeID, fieldNodeID: NodeID,
     session: AppSession
-  ) -> SIMD2<Float> {
-    let baseOrigin =
-      session.textContentOrigin(for: textNodeID)
-      ?? session.textContentOrigin(for: fieldNodeID)
-      ?? .zero
-    return baseOrigin + presentationDelta
+  ) -> SIMD2<Float>? {
+    guard
+      let origin = session.textContentOrigin(for: textNodeID)
+        ?? session.textContentOrigin(for: fieldNodeID)
+    else { return nil }
+    let local = transform.apply(to: point) - origin
+    return local.x.isFinite && local.y.isFinite ? local : nil
   }
 
   private static func extendedDragSelection(
     granularity: TextSelectionDragGranularity,
-    liveOffset: Int,
+    caret: TextCaret,
+    layout: TextLayout,
     isSecure: Bool,
     documentLength: Int,
     textNodeID: NodeID,
     session: AppSession
   ) -> TextSelection {
+    let liveOffset = caret.byteOffset
     switch granularity {
     case .character(let anchor):
       return TextSelection(anchor: anchor, head: liveOffset)
@@ -363,85 +367,19 @@ extension TextSelectionCoordinator {
       return combinedRangeSelection(origin: originRange, target: target)
     case .line(let originRange):
       if isSecure { return .range(0..<documentLength) }
-      let target =
-        session.textLineRange(nodeID: textNodeID, byteOffset: liveOffset)
-        ?? (liveOffset..<liveOffset)
+      let target = layout.lineRange(for: caret)
       return combinedRangeSelection(origin: originRange, target: target)
     }
   }
 
-  private static func currentEditState(
-    for binding: TextEditBinding,
-    subtreeCache: SubtreeCacheStore
-  ) -> (text: String, marked: Range<Int>?) {
-    switch binding {
-    case .controller(let controller, _):
-      return (controller.edit.text, controller.edit.imeState.markedRange)
-    case .retained(let id, _):
-      guard let edit = subtreeCache.retainedTextEdits[id] else { return ("", nil) }
-      return (edit.text, edit.imeState.markedRange)
-    }
-  }
-
-  private static func presentationDelta(
-    for textNodeID: NodeID,
-    fieldNodeID: NodeID,
-    in hits: [PickHit],
-    session: AppSession
-  ) -> SIMD2<Float>? {
-    if let hit = hits.first(where: { $0.nodeID == textNodeID }),
-      let layout = session.lastLayoutRect(for: textNodeID),
-      let delta = rectDelta(from: layout, to: hit.rect)
-    {
-      return delta
-    }
-    if let hit = hits.first(where: { $0.nodeID == fieldNodeID }),
-      let layout = session.lastLayoutRect(for: fieldNodeID),
-      let delta = rectDelta(from: layout, to: hit.rect)
-    {
-      return delta
-    }
-    return nil
-  }
-
-  private static func presentationDelta(
-    for textNodeID: NodeID,
-    fieldNodeID: NodeID,
-    in entries: [HitEntry],
-    session: AppSession
-  ) -> SIMD2<Float>? {
-    if let entry = entries.last(where: { $0.nodeID == textNodeID }),
-      let layout = session.lastLayoutRect(for: textNodeID),
-      let delta = rectDelta(from: layout, to: entry.rect)
-    {
-      return delta
-    }
-    if let entry = entries.last(where: { $0.nodeID == fieldNodeID }),
-      let layout = session.lastLayoutRect(for: fieldNodeID),
-      let delta = rectDelta(from: layout, to: entry.rect)
-    {
-      return delta
-    }
-    return nil
-  }
-
-  private static func rectDelta(from layout: LayoutRect, to presented: LayoutRect) -> SIMD2<Float>?
-  {
-    let dx = presented.x - layout.x
-    let dy = presented.y - layout.y
-    guard dx.isFinite && dy.isFinite else { return nil }
-    return SIMD2(dx, dy)
-  }
-
   private static func resolvedClickOffset(
     rawOffset: Int,
-    committedText: String?,
     preCancelText: String,
     markedRange: Range<Int>?,
     postCancelText: String
   ) -> Int {
     let postCount = postCancelText.utf8.count
-    guard let markedRange, committedText == preCancelText else {
+    guard let markedRange else {
       return min(max(rawOffset, 0), postCount)
     }
     let preCount = preCancelText.utf8.count

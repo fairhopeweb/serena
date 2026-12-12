@@ -21,7 +21,8 @@ The generated test presses **Increment** and checks for `Count: 1`. The capture 
 and a semantic tree for a fresh counter. Run `swift run HelloSerena --window` to open it.
 
 - macOS 27.0+ defaults to Metal. Automatic Xcode 27 CI tests Metal and WebGPU.
-- Linux x86_64 (glibc) defaults to WebGPU via Vulkan. Live windows need Wayland or X11.
+- Linux x86_64 (glibc) defaults to WebGPU via Vulkan. Bundled SDL3 uses X11 or XWayland.
+  Native Wayland needs a Wayland-enabled SDL3 selected with `SERENA_SDL3_LIB`.
   Automatic CI uses Mesa Lavapipe. Linux arm64 has SDL3 and WebGPU binaries but no bundled
   AccessKit, so the default desktop dependency set is incomplete.
 - Windows x86_64 uses the Windows SDK, Visual Studio C++ tools, and WebGPU via D3D12 or Vulkan.
@@ -58,7 +59,12 @@ and import that module explicitly:
 
 - `SerenaAppTooling` provides `ToolingApp` and CLI capture. `SerenaInspector` provides direct JSON-RPC access.
 - `SerenaTesting` provides `HeadlessSession`. `PixelDiff` and `PNGCodec` belong to `SerenaRender`.
-- Use `SerenaCode` for code views, `SerenaMarkdown` for Markdown, and `SerenaMermaid` for diagrams.
+- Import `SerenaCode` for `CodeView` and `SplitDiffView`. Pass a string or use `CodeView(lines:)`.
+  Set `viewportHeight` to virtualize rows. `CodeView` tokenizes the document initially and reuses
+  tokens while scrolling. Edits can affect multiline highlighting beyond the viewport.
+  `highlightedLines`, `onSelectLine`, and IDs like `review.line.41` use the displayed numbers
+  set by `startingLineNumber`. Give each view a unique `keyPrefix` such as `"review"`.
+- Use `SerenaMarkdown` for Markdown and `SerenaMermaid` for diagrams.
 - `SerenaI18n` adds message catalogs, plural rules, and number, list, and relative-time formatting. `SerenaWebView` adds native web views.
 - The separate `Macros/` package provides `SerenaMacros` for `@Entry`.
 
@@ -196,7 +202,16 @@ struct MyApp: ToolingApp {
 - **Render-side `Live<T>` & `LiveBars`:** Publish continuous values from any thread via `Live<Float>`, `Live<SIMD2<Float>>`, `Live<SIMD4<Float>>`, `Live<Color>`, or 16-band `LiveBars` (rendered by `LiveWaveformView`) without triggering `@AppActor` layout or commits. Bind with `.liveOffset(_:)`, `.liveColor(_:)`, or `.liveOpacity(_:)`.
 - **Fonts & Symbols:**
   - `FontResolutionPolicy`: `.bundledOnly` (deterministic CI/tests), `.synchronous` (headless snaps), `.asyncNonBlocking` (live windows).
-  - Bidirectional (BiDi) text and complex-script shaping are partial. Test mixed-direction strings, joining, and mark placement with target fonts. On macOS and Linux, `SERENA_SHAPER=harfbuzz` requests dynamic HarfBuzz shaping with Swift fallback. Windows has no default HarfBuzz search paths. HarfBuzz doesn't provide full Unicode BiDi.
+  - Serena resolves bidirectional paragraphs with Unicode 17.0 data (UAX #9), wraps in logical
+    order, then reorders each line for display. Test joining, marks, and native text input
+    with the fonts and input methods on each target platform.
+  - Swift shapes text by default. `SERENA_SHAPER=harfbuzz` at launch requests HarfBuzz for
+    individual runs, with Swift fallback. Ordinary builds probe for a shared library on macOS
+    and Linux. Windows has no default search paths.
+  - For local static linking, stage HarfBuzz 15.2.0 at `.serena-native/CHarfBuzzBin.artifactbundle`
+    and build with `SERENA_BUNDLED_HARFBUZZ=1`. The same runtime request then uses the linked
+    library without a host probe. The linked adapter tests document Apple silicon macOS, not
+    every desktop target.
   - `Image(systemName:)` resolves against `SerenaStarterSymbolPack.shared` (325 canonical Lucide 1.89.0 stroke/filled symbols + 565 SF Symbol & Lucide aliases, e.g. `"magnifyingglass"`, `"gearshape"`, `"doc.text"`, `"envelope"`, `"star.fill"`, `"paintpalette"`, `"bell"`, `"terminal"`, `"sun.max"`, `"moon.stars"`).
 - **Bundled & Async Images:**
   - Local SwiftPM resources: wrap `Bundle.module.resourceURL` in `ResourceBundleRef(resourceURL:)` or `ResourceBundleRef.locate(named:in:)` and pass to `Image(named:in:)` (or load direct paths via `Image(filePath:)`).
@@ -288,6 +303,7 @@ Additional supported keys: `$schema`, `urlSchemes` (`[{name, schemes, role}]`), 
 
 From the Serena checkout root, target the sibling counter app explicitly:
 
+- Check prerequisites: `swift run serena-cli doctor --package-path ../HelloSerena --json`.
 - Start development: `swift run serena-cli dev --package-path ../HelloSerena`.
 - Connect the MCP client: `swift run serena-cli mcp --workspace ../HelloSerena`. This tells
   the server where to find the app's `.serena/dev-session.json` while `dev` runs.
@@ -313,6 +329,42 @@ swift run MyApp --snap /tmp/app.png --tree /tmp/tree.json --settle
 # Version
 serena version
 ```
+
+### Check the app environment
+
+Run `serena doctor` in the app directory to check the host, Swift toolchain, local package
+paths, runtime settings, and packaging prerequisites. It runs `swift package dump-package`
+and reads `serena.json` if present. Pass `--format` to select a package format or `--manifest`
+to select another manifest. It doesn't build the app or test the GPU or display. With `--json`,
+inspect `checks` for messages and remedies even on failure. Errors set `ok` to `false` and
+exit with status `1`. Warnings alone don't fail the command.
+
+### Replay a synthetic test case
+
+Use a `ToolingApp` executable with a public scene and synthetic data. From the Serena
+checkout root, save this script as `resize.json`:
+
+```json
+[
+  { "at": 0, "action": "resize", "width": 960, "height": 720 },
+  { "at": 0.1, "action": "settle" }
+]
+```
+
+```sh
+swift run --package-path Examples serena-showcase --scene primitives \
+  --script resize.json --capture-fixture resize.fixture.json --snap capture.png
+swift run --package-path Examples serena-showcase \
+  --replay-fixture resize.fixture.json --snap replay.png
+```
+
+A fixture stores the scene, capture settings, and parsed events, not a live session. Use
+`click`, `move`, `scroll`, `resize`, `theme`, or `settle`. Use plain `--script` for `press`,
+`focus`, `type`, or `key`. Keep pointer coordinates and scroll deltas within ±16,384 points.
+Capture scenes with custom themes using `--theme light` or `--theme dark` to select a preset.
+Replay only trusted fixtures. Don't pass theme overrides on replay. Request fresh `--tree`
+or `--snap` outputs explicitly and use `--trace` on both runs or neither. Review artifacts
+for private content before sharing.
 
 ### Zero-Config `.mcp.json`
 
@@ -343,7 +395,14 @@ serena version
 2. Call `serena_ping` and `serena_dev_status` (or read MCP resources `serena://tree`, `serena://tokens`, `serena://dev/session`, `serena://docs/llms` and prompts `visual-qa-review`, `a11y-audit-fix`, `motion-hitch-check`).
 3. Call `serena_capture_png` and inspect the returned PNG image directly; call `serena_layout_overlay` to verify bounds and `.id(...)` labels.
 4. Run `serena_a11y_audit` to catch unlabeled controls, duplicate `.id(...)` keys, or `< 24 px` hit targets.
-5. Exercise flows via `serena_action_invoke` / `serena_input_dispatch`, inspect animations via `serena_capture_strip` + `serena_motion_inspect`, and verify visual deltas with `serena_pixel_diff` or live theme tweaks with `serena_tokens_patch` / `serena_theme_set`.
+5. Call `serena_tree_dump` and check `windowID` and the target `key` or string `id`. If
+   `needsCommit` is true, wait and refresh. Pass the opaque `semanticRevision` string as
+   `expectedRevision` to `serena_action_invoke` with `key` or `nodeID` and the action.
+   On error `-32001`, refresh the tree and verify the window and target before retrying.
+   On `-32002`, delivery is uncertain. Check the effect instead of repeating the action.
+   Omitting the token skips the revision check. `serena_input_dispatch` doesn't check revisions.
+6. Check `invoked` and verify the change with a fresh tree and `serena_pixel_diff`. Inspect
+   animations with `serena_capture_strip` and `serena_motion_inspect`.
 
 ---
 

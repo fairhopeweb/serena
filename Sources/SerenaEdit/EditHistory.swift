@@ -2,6 +2,7 @@
 package struct DocumentSnapshot: Sendable, Equatable {
   package var text: String
   package var selectionSet: SelectionSet
+  internal var visualPositions: [TextSelection: TextEdit.VisualPosition] = [:]
   package var marks: [InlineMark]
   package var blocks: [BlockKind]
 
@@ -15,6 +16,12 @@ package struct DocumentSnapshot: Sendable, Equatable {
     self.selectionSet = selectionSet
     self.marks = marks
     self.blocks = blocks
+  }
+
+  package static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.selectionSet == rhs.selectionSet && lhs.visualPositions == rhs.visualPositions
+      && lhs.text.utf8.elementsEqual(rhs.text.utf8) && lhs.marks == rhs.marks
+      && lhs.blocks == rhs.blocks
   }
 }
 

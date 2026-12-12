@@ -92,6 +92,50 @@ struct SerenaConsumerTests {
   }
 
   @Test @AppActor
+  func keyboardAndShortcutCallbacks() {
+    let key: KeyCode = .k
+    let modifiers: KeyModifiers = [.meta, .shift]
+    let chord = GlobalShortcut(key: key, modifiers: modifiers)
+    let center: GlobalShortcutCenter = EnvironmentValues().globalShortcuts
+    let conflict: GlobalShortcutConflict? = center.checkConflict(for: chord)
+    #expect(conflict == nil)
+    let side: ModifierKeySide = .rightShift
+    let mode: GlobalModifierTriggerMode = .doubleTap
+    let trigger = GlobalModifierTrigger(side: side, mode: mode)
+    let id = "consumer-double-shift"
+    center.registerModifier(id: id, trigger: trigger) { (_: GlobalShortcutEvent) in }
+    defer { center.unregister(id: id) }
+    let matches: @AppActor (KeyEvent) -> Bool = { event in
+      event.code == chord.key && event.modifiers == chord.modifiers
+    }
+    _ = Text("Find").onKeyDown(matches)
+    #expect(matches(KeyEvent(code: key, modifiers: modifiers)))
+    #expect(!matches(KeyEvent(code: key)))
+  }
+
+  @Test @AppActor
+  func pointerAndScrollInput() {
+    let button: PointerButton = .primary
+    let phase: PointerPhase = .down
+    let pointer = PointerEvent(position: SIMD2(10, 20), button: button, phase: phase)
+    let cursor: CursorStyle = .pointer
+    var pressed: PointerButton?
+    let handle: @AppActor (PointerEvent, LayoutRect) -> Void = { event, _ in
+      if event.phase == .down { pressed = event.button }
+    }
+    _ = Text("Click").cursor(cursor).onPointerEvent(handle)
+    handle(pointer, LayoutRect(x: 0, y: 0, width: 40, height: 30))
+    #expect(pressed == button)
+    let scrollPhase: ScrollPhase = .changed
+    let momentum: ScrollMomentumPhase = .began
+    let scroll = ScrollEvent(
+      position: pointer.position, delta: SIMD2(0, 4), phase: scrollPhase, momentumPhase: momentum
+    )
+    #expect(scroll.position == SIMD2(10, 20))
+    #expect(scroll.momentumPhase == .began)
+  }
+
+  @Test @AppActor
   func textFieldSelection() {
     let selected = TextSelection(anchor: 5, head: 3)
     let edit = TextEdit(text: "café", selection: selected)

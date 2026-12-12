@@ -12,8 +12,11 @@
 
   internal struct MockDylibConfig: Sendable {
     var includeQueuedRaise: Bool = true
+    var multiTreeABI: Bool = true
     var includeActionRequestFree: Bool = true
     var invokeInitTwice: Bool = false
+    var delayedActivation: Bool = false
+    var fireRetiredActionOnReopen: Bool = false
     var fireActionOnFree: Bool = false
     var sleepOnFreeMs: Int = 0
     var emitSampleActionsOnUpdate: Bool = true

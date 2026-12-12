@@ -2,7 +2,7 @@ import Observation
 import SerenaA11y
 import SerenaCore
 import SerenaEdit
-import SerenaHost
+import SerenaHostSPI
 import SerenaLayout
 import SerenaRender
 import SerenaRuntime
@@ -189,7 +189,7 @@ struct Phase38ScrollRemountTests {
     }
     let field0SemID = SemanticNodeID(field0ID.rawValue)
 
-    #expect(await host.invokeSemanticAction(.focus, on: field0ID))
+    #expect(host.invokeSemanticAction(.focus, on: field0ID))
     #expect(host.focusedNodeID == field0SemID)
     #expect(focusStore.value == 0)
 
@@ -322,7 +322,7 @@ extension Phase38ScrollRemountTests {
       host.subtreeCache.viewStateStore.existingEntry(at: statePath, slot: 0)
     )
 
-    #expect(await host.invokeSemanticAction(.focus, on: field0ID))
+    #expect(host.invokeSemanticAction(.focus, on: field0ID))
     _ = await host.commit(at: 0.008)
     _ = controller.scrollTo(rowIndex: 2_500, anchor: .top)
     _ = await host.commit(at: 0.016)
@@ -395,7 +395,7 @@ extension Phase38ScrollRemountTests {
       host.subtreeCache.viewStateStore.existingEntry(at: statePath, slot: 0)
     )
 
-    #expect(await host.invokeSemanticAction(.focus, on: field0ID))
+    #expect(host.invokeSemanticAction(.focus, on: field0ID))
     _ = controller.scrollTo(rowIndex: 2_500, anchor: .top)
     _ = await host.commit(at: 0.016)
     try await host.dispatch(.ime(.preedit("ha", 0..<2)), at: 0.032)
@@ -410,7 +410,6 @@ extension Phase38ScrollRemountTests {
     #expect(focusStore.value == nil)
     #expect(host.tables.offscreenFocus == nil)
     #expect(!host.subtreeCache.viewStateStore.containsPath(statePath))
-    #expect(host.subtreeCache.retainedTextEdits[field0ID] == nil)
     #expect(host.subtreeCache.textFieldStatePathsByNodeID[field0ID] == nil)
     #expect(!ctrl.edit.isComposing)
   }
@@ -431,7 +430,7 @@ extension Phase38ScrollRemountTests {
 
     _ = await host.commit(at: 0.0)
     let button0ID = try #require(host.nodeID(forKey: "row-button-0"))
-    #expect(await host.invokeSemanticAction(.focus, on: button0ID))
+    #expect(host.invokeSemanticAction(.focus, on: button0ID))
     #expect(host.focusedNodeID == SemanticNodeID(button0ID.rawValue))
     #expect(focusStore.value == 0)
     _ = await host.commit(at: 0.008)

@@ -58,7 +58,7 @@ extension AppTextEmitter {
       return (nil, 0)
     }
 
-    if prev.text == text {
+    if prev.text.utf8.elementsEqual(text.utf8) {
       return resolveUnchangedTextTransition(
         nodeID: node.id, prev: &prev, mode: mode, text: text, style: textStyle,
         spans: node.textSpans, wrapWidth: wrapWidth, scale: scale,

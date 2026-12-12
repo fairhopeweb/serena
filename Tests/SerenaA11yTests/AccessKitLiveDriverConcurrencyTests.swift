@@ -56,7 +56,7 @@
       #expect(!log.contains("DOUBLE_SUBCLASS"))
     }
 
-    @Test("Re-entrant action callback during adapter teardown does not deadlock")
+    @Test("Action callback during adapter teardown is freed but not dispatched")
     func reentrantCallbackDuringTeardownDoesNotDeadlock() throws {
       let artifacts = try MockDylibHarness.buildMockDylib(
         tag: "teardownreenter",
@@ -68,30 +68,10 @@
         )
       }
 
-      var encoder = AccessKitAdapter()
-      let submitted = encoder.submit(AccessKitLiveDriverMockTests.makeNativeTestTree())
-      let encoded = try #require(submitted)
       let driver = AccessKitLiveDriver(candidatePaths: [artifacts.dylibPath])
-      let reentered = Mutex(false)
-      let deliveredDuringTeardown = Mutex(true)
-      let attachedDuringTeardown = Mutex(true)
-      let actions = Mutex<[AccessKitIncomingAction]>([])
-
-      driver.setActionCallback { incoming in
-        actions.withLock { $0.append(incoming) }
-        attachedDuringTeardown.withLock { $0 = driver.isAttachedToNativeAdapter }
-        deliveredDuringTeardown.withLock { $0 = driver.deliverUpdate(encoded) }
-        driver.detachNativeAdapter()
-        reentered.withLock { $0 = true }
-      }
-
-      #expect(driver.attachNativeAdapter(windowHandle: 0x1400) == true)
+      driver.setActionCallback { _ in Issue.record("Action reached a detached window") }
+      #expect(driver.attachNativeAdapter(windowHandle: 0x1400))
       driver.detachNativeAdapter()
-
-      #expect(reentered.withLock { $0 } == true)
-      #expect(attachedDuringTeardown.withLock { $0 } == false)
-      #expect(deliveredDuringTeardown.withLock { $0 } == false)
-      #expect(actions.withLock { $0 } == [AccessKitIncomingAction(targetID: 99, action: .press)])
       #expect(driver.isAttachedToNativeAdapter == false)
 
       #expect(driver.attachNativeAdapter(windowHandle: 0x1500) == true)

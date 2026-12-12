@@ -1,5 +1,4 @@
 private import SerenaCore
-internal import SerenaHost
 package import SerenaHostSPI
 private import Subprocess
 private import Synchronization

@@ -16,6 +16,7 @@ internal struct NodeDescriptorCold: Sendable {
   internal var provenance: SourceProvenance = defaultProvenance
   internal var text: (String, TextStyle)? = nil
   internal var textSpans: [TextSpan] = []
+  internal var editingSelections: [EditingSelection] = []
   internal var motionSpec: MotionAnimationSpec? = nil
   internal var transition: Transition? = nil
   internal var loopSpecs: [LoopSpec] = []
@@ -72,6 +73,11 @@ extension NodeDescriptor {
       if !cold.isAllocated && newValue == nil { return }
       cold.mutate(default: .empty) { $0.text = newValue }
     }
+  }
+
+  package var editingSelections: [EditingSelection] {
+    get { cold.value?.editingSelections ?? [] }
+    set { setCold(\.editingSelections, to: newValue, default: []) }
   }
 
   package var textSpans: [TextSpan] {

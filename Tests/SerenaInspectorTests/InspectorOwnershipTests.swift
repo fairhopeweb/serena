@@ -216,7 +216,8 @@ struct InspectorOwnershipTests {
     async let close: Void = client.close()
     await client.close()
     await close
-    for call in [held] + queued {
+    await #expect(throws: InspectorClientError.deliveryUnknown) { try await held.value }
+    for call in queued {
       await #expect(throws: InspectorClientError.connectionClosed) { try await call.value }
     }
     await #expect(throws: InspectorClientError.connectionClosed) {

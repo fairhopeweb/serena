@@ -72,6 +72,7 @@ let appTests = ["Trail", "Press", "Beat", "Mail", "VoiceHUD", "Studio"].map { ap
   ]
   if app == "Studio" {
     dependencies.append(.product(name: "SerenaAppTooling", package: "serena"))
+    dependencies.append(.product(name: "Subprocess", package: "swift-subprocess"))
   }
   return Target.testTarget(
     name: "\(app)Tests",

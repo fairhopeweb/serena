@@ -470,7 +470,7 @@ public struct Divider: PrimitiveView, Equatable, ViewLowerable, PaintedLeafView 
   }
 }
 
-/// Anchored floating or modal overlay layer matching `SerenaHost.OverlaySpec`.
+/// Anchored floating or modal overlay layer matching `SerenaHostSPI.OverlaySpec`.
 package struct OverlayView<Content: View>: PrimitiveView, ViewLowerable {
   let spec: OverlaySpec
   let isModal: Bool

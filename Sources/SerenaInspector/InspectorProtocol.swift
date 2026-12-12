@@ -39,6 +39,10 @@ public struct JSONRPCError: Error, Sendable, Equatable, CustomStringConvertible 
   public static let methodNotFound: Int64 = -32_601
   public static let invalidParams: Int64 = -32_602
   public static let internalError: Int64 = -32_603
+  /// The inspected window or semantic revision cannot safely receive this action.
+  public static let staleRevision: Int64 = -32_001
+  /// The bridge lost the action reply and cannot safely repeat the request.
+  public static let actionDeliveryUnknown: Int64 = -32_002
 
   public let code: Int64
   public let message: String

@@ -156,9 +156,6 @@ extension LoweringSession {
     }
     let key = PreferenceObserverKey(path: path, keyID: keyID, occurrence: occurrence)
     visitedPreferenceObserverKeys.insert(key)
-    if !collectedPreferenceKeysStack.isEmpty {
-      collectedPreferenceKeysStack[collectedPreferenceKeysStack.count - 1].append(key)
-    }
     collectedPreferenceObservers.append(
       CollectedPreferenceObserver(key: key, value: value, fire: fire)
     )

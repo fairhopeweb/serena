@@ -45,17 +45,7 @@ internal final class RetainedSceneTree {
     }
     var hits: [PickHit] = []
     for entry in latestHitEntries.reversed() where entry.contains(point) {
-      hits.append(
-        PickHit(
-          nodeID: entry.nodeID,
-          key: entry.key,
-          role: entry.role,
-          label: entry.label,
-          provenance: entry.provenance,
-          instanceIndices: entry.instanceRange,
-          rect: entry.rect
-        )
-      )
+      hits.append(PickHit(entry))
     }
     return PickResult(point: point, hits: hits)
   }
@@ -72,10 +62,7 @@ internal final class RetainedSceneTree {
     motionScene: inout MotionScene,
     scroll: ScrollCoordinator
   ) {
-    let previousOrder: [NodeID] =
-      committedOrderValid
-      ? committedOrder
-      : Array(committedNodeIDs).sorted { $0.rawValue < $1.rawValue }
+    let previousOrder = committedOrderValid ? committedOrder : priorOrder(of: committedNodeIDs)
     let previousExiting = exitingNodeIDs
     updateCommittedPayloads(nodes, scroll: scroll)
     committedOrderValid = true
@@ -121,6 +108,8 @@ internal final class RetainedSceneTree {
     motionScene: inout MotionScene,
     scroll: ScrollCoordinator
   ) {
+    // Delta membership is unordered. Fence both exit scheduling and drawing to the prior tree.
+    let removedIDs = removedIDs.count > 1 ? priorOrder(of: Set(removedIDs)) : removedIDs
     rootNodeID = newRootID
     committedOrderValid = false
 
@@ -297,6 +286,22 @@ internal final class RetainedSceneTree {
 }
 
 extension RetainedSceneTree {
+  private func priorOrder(of ids: Set<NodeID>) -> [NodeID] {
+    if committedOrderValid { return committedOrder.filter(ids.contains) }
+    var stack = rootNodeID.map { [$0] } ?? []
+    var seen: Set<NodeID> = []
+    var order: [NodeID] = []
+    order.reserveCapacity(ids.count)
+    while order.count < ids.count, let id = stack.popLast() {
+      guard let payload = payloadsByID[id], seen.insert(id).inserted else { continue }
+      if ids.contains(id) { order.append(id) }
+      stack.append(contentsOf: payload.maskChildIDs.reversed())
+      stack.append(contentsOf: payload.childIDs.reversed())
+    }
+    guard order.count < ids.count else { return order }
+    return order + ids.subtracting(seen).sorted { $0.rawValue < $1.rawValue }
+  }
+
   private func updateCommittedPayloads(
     _ nodes: [PresentedNodePayload],
     scroll: ScrollCoordinator

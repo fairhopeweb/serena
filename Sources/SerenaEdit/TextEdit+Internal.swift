@@ -3,6 +3,9 @@ package import SerenaCore
 extension TextEdit {
   // MARK: - IMEStateMachine Integration
 
+  /// The binding's document excludes provisional text, including when it replaces a selection.
+  package var committedText: String { preCompositionSnapshot?.text ?? text }
+
   /// Updates or starts IME marked text composition via `IMEStateMachine`.
   ///
   /// When `attempt` is non-nil, the update is accepted only if composing with that exact `Attempt`.
@@ -151,6 +154,7 @@ extension TextEdit {
     marks = snapshot.marks
     blocks = snapshot.blocks
     syncInvariants()
+    visualPositions = snapshot.visualPositions
   }
 
   /// Applies disjoint or overlapping edits back-to-front, returning resulting inserted ranges.

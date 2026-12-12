@@ -1,5 +1,4 @@
 package import SerenaCore
-package import SerenaHostSPI
 
 /// Pure, `Attempt`-fenced `SerenaCore.StateMachine` governing chord hold-to-talk (exact 1:1
 /// `Pressed`/`Released` pairing with zero OS key auto-repeat duplicates) and modifier

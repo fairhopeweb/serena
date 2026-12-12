@@ -1,75 +1,18 @@
 internal import CAccessKit
 private import SerenaLayout
-import Synchronization
 
-/// `@safe` retained C-ABI trampoline state owned by a live `AccessKitNativeAdapterBox`.
-@safe
-internal final class AccessKitActionTrampolineBox: Sendable {
-  private struct DriverRef {
-    weak var value: AccessKitLiveDriver?
-  }
-
-  private let driverRef: Mutex<DriverRef>
-  private let initialUpdate: Mutex<AccessKitEncodedUpdate?>
-  let procs: AccessKitNativeProcs
-
-  init(
-    driver: AccessKitLiveDriver,
-    initialUpdate: AccessKitEncodedUpdate?,
-    procs: AccessKitNativeProcs
-  ) {
-    self.driverRef = Mutex(DriverRef(value: driver))
-    self.initialUpdate = Mutex(initialUpdate)
-    self.procs = procs
-  }
-
-  var driver: AccessKitLiveDriver? {
-    driverRef.withLock { $0.value }
-  }
-
-  var hasPendingInitialUpdate: Bool {
-    initialUpdate.withLock { $0 != nil }
-  }
-
-  /// Consumes and releases the stored initial tree snapshot on first activation.
-  func takeInitialUpdate() -> AccessKitEncodedUpdate? {
-    initialUpdate.withLock { current in
-      let taken = current
-      current = nil
-      return taken
-    }
-  }
-}
-
-/// `@safe` owner of an opaque live platform adapter pointer and its retained C callback context.
+/// Opaque handle used exclusively by the coordinator's current operation owner.
 @safe
 internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
-  private let raw: UnsafeMutableRawPointer
-  private var retainedContext: UnsafeMutableRawPointer?
+  @unsafe let pointer: UnsafeMutableRawPointer
+  let token: UInt
+  let callbacks: AccessKitActionTrampolineBox
 
   @unsafe
-  init(_ raw: UnsafeMutableRawPointer, retainedContext: UnsafeMutableRawPointer) {
-    unsafe self.raw = unsafe raw
-    unsafe self.retainedContext = unsafe retainedContext
-  }
-
-  @unsafe
-  var pointer: UnsafeMutableRawPointer {
-    unsafe raw
-  }
-
-  var hasPendingInitialUpdate: Bool {
-    guard let ctx = unsafe retainedContext else { return false }
-    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).takeUnretainedValue()
-    return box.hasPendingInitialUpdate
-  }
-
-  /// Releases the retained `AccessKitActionTrampolineBox` strictly AFTER `platformAdapterFree`.
-  func releaseCallbackContext() {
-    if let ctx = unsafe retainedContext {
-      unsafe retainedContext = nil
-      unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(ctx).release()
-    }
+  init(_ raw: UnsafeMutableRawPointer, token: UInt, callbacks: AccessKitActionTrampolineBox) {
+    unsafe self.pointer = unsafe raw
+    self.token = token
+    self.callbacks = callbacks
   }
 }
 
@@ -77,7 +20,7 @@ internal final class AccessKitNativeAdapterBox: @unchecked Sendable {
 internal enum AccessKitNativeDelivery {
   private struct BuildPayload {
     let update: AccessKitEncodedUpdate
-    let procs: AccessKitNativeProcs
+    let callbacks: AccessKitActionTrampolineBox
     var didBuild = false
   }
 
@@ -93,7 +36,12 @@ internal enum AccessKitNativeDelivery {
       initialUpdate: initialUpdate,
       procs: procs
     )
-    let rawCtx = unsafe Unmanaged.passRetained(trampolineBox).toOpaque()
+    guard
+      let token = AccessKitCallbacks.register(
+        trampolineBox, library: .init(box: libraryBox, procs: procs)
+      )
+    else { return nil }
+    let rawCtx = unsafe UnsafeMutableRawPointer(bitPattern: token)
     let rawAdapter: UnsafeMutableRawPointer? = unsafe withExtendedLifetime(libraryBox) {
       #if os(Linux)
         return unsafe procs.platformAdapterNew(
@@ -120,10 +68,10 @@ internal enum AccessKitNativeDelivery {
       #endif
     }
     guard let adapterPtr = unsafe rawAdapter else {
-      unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx).release()
+      AccessKitCallbacks.unregister(token)
       return nil
     }
-    return unsafe AccessKitNativeAdapterBox(adapterPtr, retainedContext: rawCtx)
+    return unsafe AccessKitNativeAdapterBox(adapterPtr, token: token, callbacks: trampolineBox)
   }
 
   static func freeAdapter(
@@ -131,10 +79,10 @@ internal enum AccessKitNativeDelivery {
     libraryBox: AccessKitLibraryBox,
     procs: AccessKitNativeProcs
   ) {
+    AccessKitCallbacks.unregister(adapter.token)
     withExtendedLifetime(libraryBox) {
       unsafe procs.platformAdapterFree(adapter.pointer)
     }
-    adapter.releaseCallbackContext()
   }
 
   static func pushUpdate(
@@ -144,7 +92,7 @@ internal enum AccessKitNativeDelivery {
     adapter: AccessKitNativeAdapterBox
   ) -> Bool {
     withExtendedLifetime(libraryBox) {
-      var payload = BuildPayload(update: update, procs: procs)
+      var payload = BuildPayload(update: update, callbacks: adapter.callbacks)
       return withUnsafeMutablePointer(to: &payload) { ptr in
         let rawCtx = UnsafeMutableRawPointer(ptr)
         #if os(Linux)
@@ -230,40 +178,52 @@ internal enum AccessKitNativeDelivery {
 
   private static let initialTreeTrampoline: AccessKitNativeProcs.TreeUpdateFactoryFn = { rawCtx in
     guard let rawCtx = unsafe rawCtx else { return nil }
-    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
-      .takeUnretainedValue()
-    guard let update = box.takeInitialUpdate() else { return nil }
-    return unsafe buildNativeTreeUpdate(from: update, procs: box.procs)
+    let box = AccessKitCallbacks.context(UInt(bitPattern: rawCtx))
+    return unsafe box?.activate()
   }
 
   private static let actionHandlerTrampoline: AccessKitNativeProcs.ActionHandlerFn = {
     rawRequest, rawCtx in
     guard let rawRequest = unsafe rawRequest, let rawCtx = unsafe rawCtx else { return }
-    let box = unsafe Unmanaged<AccessKitActionTrampolineBox>.fromOpaque(rawCtx)
-      .takeUnretainedValue()
+    let token = UInt(bitPattern: rawCtx)
+    guard let box = AccessKitCallbacks.context(token) else {
+      unsafe AccessKitCallbacks.freeLateRequest(rawRequest, token: token)
+      return
+    }
     var translated = unsafe serena_accesskit_action_request()
     unsafe serena_accesskit_translate_action_request(rawRequest, &translated)
     let decoded = unsafe decodeTranslatedAction(translated)
     unsafe box.procs.actionRequestFree(rawRequest)
-    guard let driver = box.driver else { return }
-    _ = driver.dispatchRawAction(
-      code: decoded.actionCode,
-      targetID: decoded.targetID,
-      textValue: decoded.textValue,
-      numericValue: decoded.numericValue
-    )
+    guard let driver = box.actionTarget else { return }
+    guard
+      let action = driver.translateActionCode(
+        decoded.actionCode,
+        targetID: decoded.targetID,
+        textValue: decoded.textValue,
+        numericValue: decoded.numericValue
+      )
+    else { return }
+    let callback = driver.nativeOpLock.withLock { slot -> AccessKitActionCallback? in
+      guard slot.phase.adapter?.token == token else { return nil }
+      return slot.actionCallback
+    }
+    callback?(action)
   }
 
-  private static let deactivationTrampoline: AccessKitNativeProcs.DeactivationHandlerFn = { _ in }
+  private static let deactivationTrampoline: AccessKitNativeProcs.DeactivationHandlerFn = { raw in
+    guard let raw = unsafe raw else { return }
+    AccessKitCallbacks.context(UInt(bitPattern: raw))?.deactivate()
+  }
 
   private static let buildTreeUpdateTrampoline: AccessKitNativeProcs.TreeUpdateFactoryFn = {
     rawCtx in
     guard let rawCtx = unsafe rawCtx else { return nil }
     let payloadPtr = unsafe rawCtx.assumingMemoryBound(to: BuildPayload.self)
     let update = unsafe payloadPtr.pointee.update
-    let procs = unsafe payloadPtr.pointee.procs
-    guard let built = unsafe buildNativeTreeUpdate(from: update, procs: procs) else {
-      return nil
+    let callbacks = unsafe payloadPtr.pointee.callbacks
+    let delivery = callbacks.updateForFactory(update)
+    guard let built = unsafe buildNativeTreeUpdate(from: delivery, procs: callbacks.procs) else {
+      preconditionFailure("AccessKit failed to allocate a required tree update")
     }
     unsafe payloadPtr.pointee.didBuild = true
     return unsafe built
@@ -327,6 +287,7 @@ internal enum AccessKitNativeDelivery {
   ) {
     let pairs: [(AccessKitActionMask, AccessKitCActionCode)] = [
       (.press, .click),
+      (.select, .click),
       (.focus, .focus),
       (.blur, .blur),
       (.setValue, .setValue),

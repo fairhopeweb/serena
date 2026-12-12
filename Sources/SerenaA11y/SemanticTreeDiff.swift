@@ -46,6 +46,9 @@ package struct SemanticTreeDiff: Sendable, Equatable {
   /// Computes a minimal, deterministically ordered diff from `previous` (or `nil`) to `next`.
   package static func diff(from previous: SemanticTree?, to next: SemanticTree) -> Self {
     let nextReachable = canonicalReachableNodes(in: next)
+    // Virtualized rows may retain logical keyboard focus while outside the materialized
+    // tree. AccessKit requires its focus to resolve inside the reachable projection.
+    let nextFocus = next.focusedID.flatMap { nextReachable[$0]?.id }
     guard let previous else {
       let allAdded = nextReachable.values.sorted { $0.id < $1.id }
       return Self(
@@ -55,13 +58,14 @@ package struct SemanticTreeDiff: Sendable, Equatable {
         rootChanged: true,
         oldRootID: nil,
         newRootID: next.rootID,
-        focusChanged: next.focusedID != nil,
+        focusChanged: nextFocus != nil,
         oldFocusedID: nil,
-        newFocusedID: next.focusedID
+        newFocusedID: nextFocus
       )
     }
 
     let prevReachable = canonicalReachableNodes(in: previous)
+    let previousFocus = previous.focusedID.flatMap { prevReachable[$0]?.id }
     var added: [SemanticNode] = []
     var updated: [SemanticNode] = []
     var removed: [SemanticNodeID] = []
@@ -91,9 +95,9 @@ package struct SemanticTreeDiff: Sendable, Equatable {
       rootChanged: previous.rootID != next.rootID,
       oldRootID: previous.rootID,
       newRootID: next.rootID,
-      focusChanged: previous.focusedID != next.focusedID,
-      oldFocusedID: previous.focusedID,
-      newFocusedID: next.focusedID
+      focusChanged: previousFocus != nextFocus,
+      oldFocusedID: previousFocus,
+      newFocusedID: nextFocus
     )
   }
 
@@ -107,7 +111,10 @@ package struct SemanticTreeDiff: Sendable, Equatable {
   private static func canonicalReachableNodes(
     in tree: SemanticTree
   ) -> [SemanticNodeID: SemanticNode] {
-    guard tree.nodes[tree.rootID] != nil else { return [:] }
+    guard let root = tree.nodes[tree.rootID], !root.states.contains(.hidden) else {
+      // Native consumers require a root even when the entire app surface is hidden.
+      return [tree.rootID: SemanticNode(id: tree.rootID, role: .window)]
+    }
     var visited: Set<SemanticNodeID> = [tree.rootID]
     var stack: [WalkFrame] = [WalkFrame(id: tree.rootID, nextChildIndex: 0, cleanChildren: [])]
     var result: [SemanticNodeID: SemanticNode] = [:]
@@ -123,7 +130,9 @@ package struct SemanticTreeDiff: Sendable, Equatable {
       if stack[topIdx].nextChildIndex < rawNode.children.count {
         let childID = rawNode.children[stack[topIdx].nextChildIndex]
         stack[topIdx].nextChildIndex += 1
-        if tree.nodes[childID] != nil && visited.insert(childID).inserted {
+        if let child = tree.nodes[childID], !child.states.contains(.hidden),
+          visited.insert(childID).inserted
+        {
           stack[topIdx].cleanChildren.append(childID)
           stack.append(WalkFrame(id: childID, nextChildIndex: 0, cleanChildren: []))
         }
