@@ -3,7 +3,7 @@ import SerenaRef
 import SerenaRender
 import Testing
 
-@Suite("Phase 9 SerenaGPU Bounded Image Atlas Tests")
+@Suite("SerenaGPU Bounded Image Atlas Tests")
 struct SerenaGPUImageAtlasTests {
   @Test(
     "30 in-place same-size image replacements keep imageCount == 1 with GPU/Ref parity",

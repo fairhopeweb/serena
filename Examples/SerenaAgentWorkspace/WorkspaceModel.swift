@@ -253,7 +253,7 @@ private enum WorkspaceFixtures {
     WorkspaceFile(
       id: "list-stacks",
       name: "ListAndLazyStacks.swift",
-      path: "Sources/SerenaUI/ListAndLazyStacks.swift",
+      path: "Sources/SerenaUI/Collections/ListAndLazyStacks.swift",
       statusBadge: "M",
       addedLines: 19,
       removedLines: 6,
@@ -281,7 +281,7 @@ private enum WorkspaceFixtures {
     WorkspaceFile(
       id: "render-pipeline",
       name: "RenderPipeline.swift",
-      path: "Sources/SerenaRuntime/RenderPipeline+Encode.swift",
+      path: "Sources/SerenaRuntime/Rendering/RenderPipeline.swift",
       statusBadge: "A",
       addedLines: 28,
       removedLines: 0,

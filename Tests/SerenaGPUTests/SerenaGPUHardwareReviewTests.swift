@@ -5,7 +5,7 @@ import Testing
 
 @testable import SerenaGPU
 
-@Suite("SerenaGPU Phase 5 Review Regression Tests")
+@Suite("GPU hardware regressions")
 struct SerenaGPUHardwareReviewTests {
   // MARK: - 1. WGPUStringBridge WGPU_STRLEN, All 6 Surface Variants & Oversized Bounds
 

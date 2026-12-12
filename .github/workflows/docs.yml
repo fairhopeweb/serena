@@ -49,7 +49,7 @@ jobs:
           command -v docc
 
       - name: Run pure-Swift documentation & link verification tests
-        run: swift test --disable-default-traits --filter Phase45DocsVerificationTests
+        run: swift test --disable-default-traits --filter DocsVerificationTests
 
       - name: Build combined static DocC site and llms.txt bundle
         run: |

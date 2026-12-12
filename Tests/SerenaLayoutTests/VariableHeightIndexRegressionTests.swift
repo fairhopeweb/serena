@@ -35,7 +35,7 @@ private func expectNear(
   )
 }
 
-@Suite("Phase 11 Layout Regressions")
+@Suite("Variable-height index regressions")
 struct VariableHeightIndexRegressionTests {
   @Test("Blocker 1: Zero-height rows with spacing == 0 across 250 random trials")
   func zeroHeightRowsZeroSpacing250Trials() {

@@ -145,7 +145,7 @@ struct CodecTrialTests {
   func dimensionLimits() {
     for (w, h) in [(16_385, 1), (1, 16_385), (8_000, 8_001)] {
       let error = ImageError.dimensionsTooLarge(width: w, height: h)
-      let webp = Phase40TestBuilders.makeVP8XWebP(
+      let webp = CodecTestBuilders.makeVP8XWebP(
         width: w, height: h, flags: 0, extraChunks: [], vp8: []
       )
       #expect(throws: error) { _ = try ImageDecoder.decode(webp) }

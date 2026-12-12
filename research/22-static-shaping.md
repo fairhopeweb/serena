@@ -29,7 +29,7 @@ traits. A missing target variant or inaccessible `CHarfBuzzBin` module fails the
 require the pinned version and fonts. See the [input hashes](../scripts/harfbuzz/inputs.sha256)
 for the exact Inter and Noto files. No system font lookup participates in these fixtures.
 
-At runtime, [TextSystem](../Sources/SerenaText/TextSystem.swift) selects the Swift backend unless
+At runtime, [TextSystem](../Sources/SerenaText/System/TextSystem.swift) selects the Swift backend unless
 `SERENA_SHAPER=harfbuzz`. With the build switch enabled, that request selects the static driver.
 If shaping fails, the Swift backend handles the run without probing the host. Without the build
 switch, the same explicit request can use a dynamically loaded library and falls back to Swift if
@@ -52,7 +52,7 @@ The same glyph advanced 600 units at weight 400, 550 at 900, and 600 on a second
 
 ## What crosses the C boundary
 
-[HarfBuzzStaticLoader](../Sources/SerenaText/HarfBuzzBridge+Static.swift) accepts a borrowed
+[HarfBuzzStaticLoader](../Sources/SerenaText/Shaping/HarfBuzzBridge+Static.swift) accepts a borrowed
 font span and copies its bytes into an owned HarfBuzz blob. The font retains its face, which
 retains the blob. The cache keys the immutable font by identity or content, byte count, face
 index, and variation coordinates. Each call retains its font through the shape operation, even
@@ -62,14 +62,14 @@ The driver sets an explicit UTF-8 length, direction, and language `und`, then as
 infer the script. The C module supplies `hb_variation_t`, `hb_glyph_info_t`, and
 `hb_glyph_position_t`. The adapter checks the record counts and copies glyph and position fields
 into Swift values before destroying the buffer. The
-[FFI spike](../Tests/SerenaTextTests/HarfBuzzStaticFFISpikeTests.swift)
+[FFI spike](../Tests/SerenaTextTests/Shaping/HarfBuzzStaticFFISpikeTests.swift)
 checks embedded NULs, signed offsets, lifetime across eviction, invalid faces, and concurrency.
 
 ## Glyph fixtures
 
 The table uses `ID:UTF8Offset+advance` in HarfBuzz output order. Advances are font units. Inter
 uses 2,048 units per em and the Noto faces use 1,000. The
-[adapter tests](../Tests/SerenaTextTests/HarfBuzzStaticTests.swift)
+[adapter tests](../Tests/SerenaTextTests/Shaping/HarfBuzzStaticTests.swift)
 also check the backend's logical cluster order and UTF-8 lengths at size 20.
 
 | Text | Face | Glyphs |

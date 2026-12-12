@@ -25,7 +25,7 @@ swift test --scratch-path /tmp/serena-build-trials -j 2 --test-product SerenaMar
   passes the whole string to `MarkdownView` each time. `handleMarkdownLink` records the URL
   and shows a toast. `StudioMarkdownBlocks.renderer` tries Mermaid diagrams and falls back
   to `CodeView`. `MarkdownParserAndViewTests` exercises link dispatch and a custom open-fence
-  renderer in `SerenaAppHost`. `Phase41MarkdownMermaidTests` exercises diagram and code views.
+  renderer in `SerenaAppHost`. `MarkdownMermaidTests` exercises diagram and code views.
   These are host tests, not a run of the Studio executable.
 
 ## Image gates and results
@@ -130,7 +130,7 @@ packages. The Markdown package built in Swift 5 mode with Sendable warnings. Don
 these runs to estimate marginal app build time. No cold Studio build or packaged size claim.
 
 For the scratch codec driver, compile the five Swift inputs `CodecTrialFixtures`,
-`Phase40TestFixtures`, `Phase40TestBuilders`, `TestJPEGEncoder`, and `TestWebPEncoder` alongside
+`CodecTestFixtures`, `CodecTestBuilders`, `TestJPEGEncoder`, and `TestWebPEncoder` alongside
 `main.swift` against the Debug `SerenaImage` target. Write each `bytes` array and its
 `try ImageDecoder.decode(bytes).bytes` reference to separate files. Feed one encoded file per C
 process, limiting inputs to 8 KiB and outputs to 32×32. Link with `clang -Os -Wl,-dead_strip`

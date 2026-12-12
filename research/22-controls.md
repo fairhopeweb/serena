@@ -21,12 +21,12 @@ outside this workflow. Omit `--scene` for native window routing.
   In a live Metal capture, the animated switch track disappeared after an inspector resize from
   1,280 to 800 points until the next action. The semantic audit alone didn't detect that issue.
   The checkbox remained visible after repeating the same resize.
-- A click, then a search, then Down Arrow exposed a [list cursor](../Sources/SerenaUI/ListAndLazyStacks+Selection.swift)
+- A click, then a search, then Down Arrow exposed a [list cursor](../Sources/SerenaUI/Collections/ListAndLazyStacks+Selection.swift)
   issue: keyboard navigation must follow the binding even when a pointer cursor is cached.
   Indexed single selection reads the bound row directly. Collection single selection verifies
   the cached ID and searches the full collection if the binding changed. Only multi-selection
   limits its fallback search and range construction to 100,000 rows. The
-  [regression tests](../Tests/SerenaUITests/ListSelectionBindingTests.swift) exercise both
+  [regression tests](../Tests/SerenaUITests/Collections/ListSelectionBindingTests.swift) exercise both
   single-selection paths, including Return at ID 150,000 and Down Arrow at ID 170,000.
 - **Inspector** sends `openWindow(id:)` to a declared, non-auto-opening `Window` that shares
   the review model. Explicit `--scene default` and `--scene diff-review` runs omit the button

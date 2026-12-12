@@ -27,7 +27,7 @@ struct ImportPolicyCapabilityTests {
       "Sources/SerenaCore/BlockingFileIO/Other.swift",
       "Sources/SerenaUI/BlockingFileIO.swift",
       "Sources/SerenaAppTooling/Other.swift",
-      "Sources/SerenaRuntime/MainThreadAwaiter.swift",
+      "Sources/SerenaRuntime/Execution/MainThreadAwaiter.swift",
       "Sources/Serena/App.swift",
       Self.formatting,
       "Examples/SerenaCore/BlockingFileIO.swift",
@@ -43,7 +43,7 @@ struct ImportPolicyCapabilityTests {
     for path in [
       Self.blockingIO,
       "Sources/Serena/App.swift",
-      "Sources/SerenaUI/View.swift",
+      "Sources/SerenaUI/Views/View.swift",
       "Sources/SerenaDesktop/App.swift",
       "Sources/SerenaMacWindow/Window.swift",
       "Examples/SerenaI18n/Formatters.swift",
@@ -111,13 +111,13 @@ struct ImportPolicyCapabilityTests {
       "import `Dispatch`",
       "import struct\nFoundationInternationalization.SomeType",
     ] {
-      expectViolation("restricted", path: "Sources/SerenaUI/View.swift", code: code)
+      expectViolation("restricted", path: "Sources/SerenaUI/Views/View.swift", code: code)
     }
   }
 
   @Test("Comment delimiters in Swift strings cannot conceal a following import")
   func quotedCommentMarkers() {
-    let path = "Sources/SerenaUI/View.swift"
+    let path = "Sources/SerenaUI/Views/View.swift"
     for literal in [
       #""/*""#,
       #""escaped \" /*""#,
@@ -144,7 +144,7 @@ struct ImportPolicyCapabilityTests {
       import Dispatch
       */
       """##
-    let path = "Sources/SerenaUI/View.swift"
+    let path = "Sources/SerenaUI/Views/View.swift"
     #expect(ImportPolicyAuditTests.auditFile(relativePath: path, contents: code).isEmpty)
   }
 

@@ -31,7 +31,7 @@ internal func expectRect(
 
 @Suite("SerenaLayout")
 struct SerenaLayoutTests {
-  @Test("Phase 0 backwards-compatible primitives and CompactStyle defaults")
+  @Test("Layout primitives and CompactStyle defaults")
   func phase0BackwardsCompatibility() {
     let id = LayoutNodeID(rawValue: 7)
     #expect(id.rawValue == 7)

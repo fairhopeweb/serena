@@ -74,7 +74,7 @@ SERENA_BUNDLED_HARFBUZZ=1 SERENA_HARFBUZZ_FONTS="$cache" \
 env -u SERENA_BUNDLED_HARFBUZZ swift test --disable-default-traits --filter HarfBuzzStaticTests
 ```
 
-[HarfBuzzStaticTests](../Tests/SerenaTextTests/HarfBuzzStaticTests.swift) checks selection and,
+[HarfBuzzStaticTests](../Tests/SerenaTextTests/Shaping/HarfBuzzStaticTests.swift) checks selection and,
 when linked, the version, multilingual runs, logical cluster lengths, and variation coordinates.
 The standalone proof has no external Swift packages. The root tests require Serena's usual
 SwiftPM dependencies. Neither check resolves paragraph levels or reorders wrapped lines. See

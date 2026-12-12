@@ -30,7 +30,7 @@ backend. A dummy display, XWayland on a Wayland desktop, and native X11 are dist
 
 On Linux, extract each tarball. From its extraction directory, run `cd serena-mail.AppDir`
 for Mail or `cd serena-launcher.AppDir` for Launcher before running the session command below.
-The [Linux packager](../Sources/SerenaCLIKit/LinuxPackager.swift) places `AppRun` inside that directory.
+The [Linux packager](../Sources/SerenaCLIKit/Distribution/LinuxPackager.swift) places `AppRun` inside that directory.
 
 | Session | Packaged launch | Reader and desktop requirements |
 | --- | --- | --- |

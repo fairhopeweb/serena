@@ -70,9 +70,9 @@ audit or a mock driver alone can't close this gate.
 
 ## 51. Cached subtree correctness
 
-The [host](../Sources/SerenaUI/AppHost.swift) installs a new map each commit. A missing named
-space makes [pointer routing](../Sources/SerenaUI/PointerArena+Routing.swift) use a zero origin.
-The [lowering path](../Sources/SerenaUI/AppHost+Lowering.swift) publishes the registrations for
+The [host](../Sources/SerenaUI/Hosting/AppHost.swift) installs a new map each commit. A missing named
+space makes [pointer routing](../Sources/SerenaUI/Interaction/PointerArena+Routing.swift) use a zero origin.
+The [lowering path](../Sources/SerenaUI/Hosting/AppHost+Lowering.swift) publishes the registrations for
 both fresh and reused nodes. A cached subtree contributes once, in its current tree position.
 
 [CachedSubtreeGestureTests](../Tests/SerenaTestingTests/CachedSubtreeGestureTests.swift) mounts
@@ -86,7 +86,7 @@ the sibling's text, settles, then drags from `(30, 70)` to `(40, 80)` in window 
 | Forced invalidation | 2 | `(30, 20)` | `(40, 30)` | `(10, 10)` |
 
 The sibling edit changed pixels. The forced and reused frames were identical. The
-[registration tests](../Tests/SerenaUITests/CachedSubtreeRegistrationTests.swift) cover ordered
+[registration tests](../Tests/SerenaUITests/State/CachedSubtreeRegistrationTests.swift) cover ordered
 publication, transferred matched sources, keyframe ownership, and sheet dismissal.
 
 **Exit:** All three paths produce the fresh result, and the cache hit doesn't rerun the builder.
@@ -166,7 +166,7 @@ transforms and soft wraps. `EditingSelectionPaintTests` compares the painted sel
 clause and secure-field geometry. `IMEFocusReconciliationTests` checks focus loss and replacement
 of a controller at the same node.
 
-These are independent checks. The [editor](../Sources/SerenaUI/TextSelectionCoordinator+InputArea.swift) sends the
+These are independent checks. The [editor](../Sources/SerenaUI/TextInput/TextSelectionCoordinator+InputArea.swift) sends the
 scrolled caret or active composition clause to the window even when the field bounds don't
 change. `IMEGeometryTests` and `IMEPresentationTests` cover the geometry and presentation
 handoff. They do not show where a native input method places its candidate list.
@@ -199,9 +199,9 @@ The three findings have distinct production and test boundaries:
   an offscreen comment opener, re-lexes 42 lines, scrolls without lexing, and checks syntax
   colors and rendered pixels. This is portable Swift, not a platform editor service.
 - **Glyph masks (`d515e56`).** `SerenaRuntime.AppTextEmitter` calls `TextSystem.emitInstances`.
-  The [atlas](../Sources/SerenaText/GlyphAtlas.swift) caches grayscale R8 masks by resolved
+  The [atlas](../Sources/SerenaText/Rasterization/GlyphAtlas.swift) caches grayscale R8 masks by resolved
   mode and foreground polarity. The platform default is light stem darkening on macOS and raw
-  coverage elsewhere. [GlyphAtlasSmoothingTests](../Tests/SerenaTextTests/GlyphAtlasSmoothingTests.swift)
+  coverage elsewhere. [GlyphAtlasSmoothingTests](../Tests/SerenaTextTests/Rasterization/GlyphAtlasSmoothingTests.swift)
   renders through SerenaRef and checks seven distinct masks plus reuse. No LCD subpixel claim.
 - **Picking.** The [MCP tool](../Sources/Serena/Serena.docc/AgentInspectionAndMCP.md)
   `serena_pick_pixel` maps to `pick.pixel`. `AppHostInspectorAdapter` queries the host and

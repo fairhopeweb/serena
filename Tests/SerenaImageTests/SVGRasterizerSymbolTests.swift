@@ -2,7 +2,7 @@ import SerenaImage
 import SerenaRender
 import Testing
 
-@Suite("SVGRasterizer Phase 29 Symbol Fidelity (Arcs, Caps/Joins, & SVGRasterOptions)")
+@Suite("SVGRasterizer Symbol Fidelity (Arcs, Caps/Joins, & SVGRasterOptions)")
 struct SVGRasterizerSymbolTests {
   private static func totalAlpha(_ fb: RGBA8Framebuffer) -> Int {
     var sum = 0

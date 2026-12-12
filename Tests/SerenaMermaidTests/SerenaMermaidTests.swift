@@ -5,7 +5,7 @@ import SerenaRuntime
 import SerenaUI
 import Testing
 
-@Suite("Phase 41 — Streaming SerenaMermaid Engine")
+@Suite("Streaming SerenaMermaid Engine")
 struct SerenaMermaidTests {
   init() { ensureTestGPUBackendRegistered() }
 

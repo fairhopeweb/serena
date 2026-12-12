@@ -63,12 +63,12 @@ the working tree with both native Metal and bundled wgpu-native enabled. The bac
 
 ```sh
 filter='GPUResidencyTests|SerenaGPUPipelineTests|SerenaGPUHardwareEdgeTests'
-filter+='|SerenaGPUBoundaryRegressionTests|Phase25GPUParityTests|SerenaGPUBackendParityTests'
+filter+='|SerenaGPUBoundaryRegressionTests|GPUParityTests|SerenaGPUBackendParityTests'
 SERENA_REQUIRE_GPU=1 swift test --traits 'default,BundledWGPU' \
   --scratch-path /tmp/serena-build-residency -j 3 \
   --test-product SerenaGPUTests --filter "$filter"
 filter='MetalResidencyTests|MetalCoreTests|LayerResidencyTests'
-filter+="|GPUOwnerAccountingTests|Phase38MemoryAndColdTests"
+filter+="|GPUOwnerAccountingTests|MemoryAndColdTests"
 for product in SerenaMetalTests SerenaRenderTests SerenaCoreTests; do
   SERENA_REQUIRE_GPU=1 swift test --traits 'default,BundledWGPU' \
     --scratch-path /tmp/serena-build-residency -j 3 --test-product "$product" --filter "$filter"

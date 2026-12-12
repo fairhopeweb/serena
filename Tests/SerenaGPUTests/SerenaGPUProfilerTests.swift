@@ -3,7 +3,7 @@ import SerenaGPU
 import SerenaRender
 import Testing
 
-@Suite("Phase 12 Wave A SerenaGPU Profiler & TimestampQuery")
+@Suite("SerenaGPU Profiler & TimestampQuery")
 struct SerenaGPUProfilerTests {
   private static func makeSceneInstances(count: Int, offsetX: Float = 0.0) -> [GPUInstance] {
     var instances: [GPUInstance] = []

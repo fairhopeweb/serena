@@ -9,7 +9,7 @@ from `SerenaRef`. These measurements cover instance uploads, not layout or frame
 
 ## Layout work before submission
 
-The [retained list regression](../Tests/SerenaRuntimeTests/IncrementalCommitLayoutTests.swift)
+The [retained list regression](../Tests/SerenaRuntimeTests/Scene/IncrementalCommitLayoutTests.swift)
 compares every frame against a second session that invalidates its entire store. At `1f2c97d`,
 changing the title of one fixed row in a 385-node scene took one regional solve and no root
 solve. Measured visits fell from 513 to 3, computed nodes from 385 to 2, and leaf measurements

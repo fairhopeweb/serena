@@ -54,7 +54,7 @@ done
 shasum -a 256 "$ucd"/*.txt
 swift research/22-bidi.swift "$ucd" > "$ucd/BidiData.swift"
 swift format format --in-place "$ucd/BidiData.swift"
-cmp "$ucd/BidiData.swift" Sources/SerenaText/BidiData.swift
+cmp "$ucd/BidiData.swift" Sources/SerenaText/Bidirectionality/BidiData.swift
 SERENA_BIDI_UCD="$ucd" swift test --filter Bidi
 ```
 

@@ -2,7 +2,7 @@ import SerenaCore
 import SerenaMermaid
 import Testing
 
-@Suite("Phase 41 — SerenaMermaid Blocker Regression Tests")
+@Suite("Mermaid rendering regressions")
 struct SerenaMermaidRegressionTests {
   init() { ensureTestGPUBackendRegistered() }
 
