@@ -17,7 +17,7 @@ import Testing
   import WinSDK
 #endif
 
-@Suite("MCP stdio framing, backpressure and cancellation")
+@Suite("MCP stdio framing, backpressure and cancellation", .timeLimit(.minutes(1)))
 struct MCPStdioTests {
   @Test("MCP CLI service group accepts stdin EOF but propagates input failures")
   func stdioGroupCompletion() async throws {
@@ -118,7 +118,8 @@ struct MCPStdioTests {
       #expect(RegressionFS.isDescriptorOpen(file))
       #expect(try nonblockingFlag(output.writeFD) == outputFlags)
       _ = close(output.writeFD)
-      #expect(RegressionFS.readAvailable(from: output.readFD) == "[1234]\n[last]\n[]\n")
+      let received = try await RegressionFS.readPipeToEOF(from: output.readFD)
+      #expect(received == "[1234]\n[last]\n[]\n")
     }
 
     @Test("Framing failure restores both pipe descriptors")
@@ -150,25 +151,17 @@ struct MCPStdioTests {
       let input = try RegressionFS.openPath(path, flags: O_RDONLY)
       defer { _ = close(input) }
       let output = try RegressionFS.makePipe()
-      defer {
-        _ = close(output.readFD)
-        _ = close(output.writeFD)
-      }
-      try #require(fcntl(output.readFD, F_SETFL, O_NONBLOCK) == 0)
       let reply = String(repeating: "x", count: 1_048_576)
-      let task = Task {
+      // Only the session owns the writer. Its completion signals EOF even on a short flush.
+      async let session: Void = {
+        defer { _ = close(output.writeFD) }
         try await MCPStdioSession.run(inputFD: input, outputFD: output.writeFD) { _ in reply }
-      }
-      defer { task.cancel() }
-      let deadline = ContinuousClock.now + .seconds(5)
-      var received = ""
-      while !received.hasSuffix("\n"), ContinuousClock.now < deadline {
-        let chunk = RegressionFS.readAvailable(from: output.readFD)
-        if chunk.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
-        received += chunk
-      }
+      }()
+      defer { _ = close(output.readFD) }
+      let received = try await RegressionFS.readPipeToEOF(from: output.readFD)
+      try await session
       try #require(received.utf8.count == reply.utf8.count + 1)
-      try await task.value
+      #expect(received.hasSuffix("\n"))
       #expect(received.dropLast() == reply)
     }
 
@@ -191,15 +184,28 @@ struct MCPStdioTests {
 
   @Test("Cancel while peer holds input open or refuses to read output", arguments: [false, true])
   func cancelStalledPeer(stalledWrite: Bool) async throws {
+    let reply = stalledWrite ? String(repeating: "x", count: 1_048_576) : "ack"
+    let handleLine: @Sendable (String) async -> String? = { line in
+      #expect(line == "request")
+      return reply
+    }
+    var peerTransferred = false
     #if os(Windows)
       let input = try WindowsPipe()
-      let output = try WindowsPipe()
       defer {
-        input.closeBoth()
-        output.closeBoth()
+        input.closeRead()
+        if !peerTransferred { input.closeWrite() }
       }
       try input.sendRequest()
-      try await Self.checkCancellation(stalledWrite: stalledWrite) { handleLine in
+      let output = try WindowsPipe()
+      defer { output.closeWrite() }
+      peerTransferred = true
+      try await Self.checkCancellation {
+        try output.hasData()
+      } releasePeer: {
+        input.closeWrite()
+        output.closeRead()
+      } run: {
         try await MCPStdioSession.runWindows(
           inputBits: input.readBits, outputBits: output.writeBits, handleLine: handleLine
         )
@@ -208,18 +214,28 @@ struct MCPStdioTests {
       let root = try RegressionFS.makeTempDir(prefix: "serena-stalled-mcp")
       defer { try? PackageFileSystem.removeItemIfExists(at: root) }
       let path = "\(root)/lines"
-      try POSIXFileIO.writeUTF8("request\n", to: path)
+      try POSIXFileIO.writeUTF8(stalledWrite ? "request\n" : "", to: path)
       let file = try RegressionFS.openPath(path, flags: O_RDWR)
       defer { _ = close(file) }
       let pipe = try RegressionFS.makePipe()
-      defer {
-        _ = close(pipe.readFD)
-        _ = close(pipe.writeFD)
-      }
       let pipeFD = stalledWrite ? pipe.writeFD : pipe.readFD
+      let peerFD = stalledWrite ? pipe.readFD : pipe.writeFD
+      defer {
+        _ = close(pipeFD)
+        if !peerTransferred { _ = close(peerFD) }
+      }
       let flags = try nonblockingFlag(pipeFD)
       if !stalledWrite { try RegressionFS.writeAll(Array("request\n".utf8), to: pipe.writeFD) }
-      try await Self.checkCancellation(stalledWrite: stalledWrite) { handleLine in
+      peerTransferred = true
+      try await Self.checkCancellation {
+        // Observe a real pending write, or the acknowledgement in the shared file description.
+        if stalledWrite { return try Self.hasData(pipe.readFD) }
+        let offset = lseek(file, 0, SEEK_CUR)
+        try #require(offset >= 0)
+        return offset > 0
+      } releasePeer: {
+        _ = close(peerFD)
+      } run: {
         try await MCPStdioSession.run(
           inputFD: stalledWrite ? file : pipe.readFD,
           outputFD: stalledWrite ? pipe.writeFD : file,
@@ -231,39 +247,45 @@ struct MCPStdioTests {
     #endif
   }
 
-  private static func checkCancellation(
-    stalledWrite: Bool,
-    run: @escaping @Sendable (@Sendable (String) async -> String?) async throws -> Void
-  ) async throws {
-    let started = Mutex(false)
-    let finished = Mutex(false)
-    let response = stalledWrite ? String(repeating: "x", count: 1_048_576) : nil
-    let task = Task {
-      defer { finished.withLock { $0 = true } }
-      try await run { line in
-        #expect(line == "request")
-        started.withLock { $0 = true }
-        return response
-      }
+  #if !os(Windows)
+    @safe
+    private static func hasData(_ fd: Int32) throws -> Bool {
+      var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+      let result = unsafe poll(&descriptor, 1, 0)
+      if result < 0 && errno == EINTR { return false }
+      try #require(result >= 0)
+      return descriptor.revents & Int16(POLLIN) != 0
     }
-    defer { task.cancel() }
-    try await waitFor(started)
-    try await Task.sleep(for: .milliseconds(100))
-    #expect(!finished.withLock { $0 })
-    task.cancel()
-    // Fail before releasing the peer, but always let the fixture unwind on timeout.
-    try await waitFor(finished)
-    do {
-      try await task.value
-    } catch is CancellationError {}
-  }
+  #endif
 
-  private static func waitFor(_ flag: borrowing Mutex<Bool>) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while !flag.withLock({ $0 }), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(5))
+  static func checkCancellation(
+    ready: () throws -> Bool,
+    releasePeer: () -> Void,
+    run: @escaping @Sendable () async throws -> Void
+  ) async throws {
+    let finished = Mutex(false)
+    let done = AsyncStream<Void>.makeStream()
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      // On watchdog cancellation, release the peer before the structured join can block.
+      defer { releasePeer() }
+      group.addTask {
+        defer {
+          finished.withLock { $0 = true }
+          done.continuation.finish()
+        }
+        do {
+          try await run()
+        } catch is CancellationError where Task.isCancelled {}
+      }
+      while !finished.withLock({ $0 }), try !ready() {
+        try await Task.sleep(for: .milliseconds(1))
+      }
+      #expect(!finished.withLock { $0 })
+      group.cancelAll()
+      for await _ in done.stream {}
+      try Task.checkCancellation()
+      try await group.waitForAll()
     }
-    try #require(flag.withLock { $0 })
   }
 }
 
@@ -291,9 +313,14 @@ struct MCPStdioTests {
       try #require(ok && count == 8)
     }
 
-    func closeBoth() {
-      _ = unsafe CloseHandle(HANDLE(bitPattern: readBits))
-      _ = unsafe CloseHandle(HANDLE(bitPattern: writeBits))
+    func hasData() throws -> Bool {
+      var available: DWORD = 0
+      let ok = unsafe PeekNamedPipe(HANDLE(bitPattern: readBits), nil, 0, nil, &available, nil)
+      try #require(ok)
+      return available > 0
     }
+
+    func closeRead() { _ = unsafe CloseHandle(HANDLE(bitPattern: readBits)) }
+    func closeWrite() { _ = unsafe CloseHandle(HANDLE(bitPattern: writeBits)) }
   }
 #endif

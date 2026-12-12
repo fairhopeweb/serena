@@ -127,14 +127,26 @@ enum RegressionFS {
       fcntl(fd, F_GETFL, 0) != -1
     }
 
-    static func readAvailable(from fd: Int32) -> String {
-      var scratch = [UInt8](repeating: 0, count: 4_096)
-      let count: Int = scratch.withUnsafeMutableBytes { raw in
-        guard let base = raw.baseAddress else { return 0 }
-        return unsafe read(fd, base, raw.count)
+    static func readPipeToEOF(from fd: Int32) async throws -> String {
+      try #require(fcntl(fd, F_SETFL, O_NONBLOCK) == 0)
+      var bytes: [UInt8] = []
+      var scratch = [UInt8](repeating: 0, count: 16_384)
+      while true {
+        try Task.checkCancellation()
+        let count = scratch.withUnsafeMutableBytes { raw in
+          guard let base = raw.baseAddress else { return 0 }
+          return unsafe read(fd, base, raw.count)
+        }
+        if count > 0 {
+          bytes.append(contentsOf: scratch.prefix(count))
+        } else if count == 0 {
+          return try #require(String(validating: bytes, as: UTF8.self))
+        } else if errno == EAGAIN || errno == EWOULDBLOCK {
+          try await Task.sleep(for: .milliseconds(1))
+        } else if errno != EINTR {
+          throw FileIOError.readFailed(path: "pipe", errno: errno)
+        }
       }
-      guard count > 0 else { return "" }
-      return String(decoding: scratch[0..<count], as: UTF8.self)
     }
   #endif
 }
@@ -421,57 +433,53 @@ extension SerenaDevAndMCPRegressionTests {
   }
 
   #if !os(Windows)
-    @Test("MCPStdioSession serves NIOPipeBootstrap round-trip, half-closure EOF, and cancellation")
+    @Test(
+      "MCPStdioSession serves NIOPipeBootstrap round-trip, half-closure EOF, and cancellation",
+      .timeLimit(.minutes(1)))
     func mcpStdioNIOPipeRoundTripAndCancellation() async throws {
       let (inRead, inWrite) = try RegressionFS.makePipe()
-      let (outRead, outWrite) = try RegressionFS.makePipe()
-      defer {
-        _ = close(inRead)
-        _ = close(outRead)
-        _ = close(outWrite)
+      defer { _ = close(inRead) }
+      do {
+        defer { _ = close(inWrite) }
+        let requestLine = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n"
+        try RegressionFS.writeAll(Array(requestLine.utf8), to: inWrite)
       }
-
+      let (outRead, outWrite) = try RegressionFS.makePipe()
+      defer { _ = close(outRead) }
       let transport = EchoTransport()
-      let sessionTask = Task {
+      do {
+        defer { _ = close(outWrite) }
         try await MCPStdioSession.run(inputFD: inRead, outputFD: outWrite) { line in
           await MCPServerBridge.handleLine(line, client: transport)
         }
+        #expect(RegressionFS.isDescriptorOpen(inRead))
+        #expect(RegressionFS.isDescriptorOpen(outWrite))
       }
-
-      // Send a request and immediately close stdin write-end (half-closure EOF).
-      let requestLine = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n"
-      try RegressionFS.writeAll(Array(requestLine.utf8), to: inWrite)
-      _ = close(inWrite)
-
-      try await sessionTask.value
-
-      // Original descriptors must remain valid because MCPStdioSession duplicates them.
-      #expect(RegressionFS.isDescriptorOpen(inRead))
-      #expect(RegressionFS.isDescriptorOpen(outWrite))
-
-      let replyText = RegressionFS.readAvailable(from: outRead)
-      let replyLine = replyText.split(separator: "\n").first.map(String.init)
-      let parsed = try JSONRPCResponse.parse(#require(replyLine))
+      let replyText = try await RegressionFS.readPipeToEOF(from: outRead)
+      try #require(replyText.hasSuffix("\n"))
+      let parsed = try JSONRPCResponse.parse(String(replyText.dropLast()))
       #expect(parsed.id == .int(7))
       #expect(parsed.result == .object([:]))
 
-      // Open pipe cancelled while idle must exit promptly without blocking or leaking.
-      let (idleInRead, idleInWrite) = try RegressionFS.makePipe()
       let (idleOutRead, idleOutWrite) = try RegressionFS.makePipe()
       defer {
-        _ = close(idleInRead)
-        _ = close(idleInWrite)
         _ = close(idleOutRead)
         _ = close(idleOutWrite)
       }
-      let idleTask = Task {
+      let (idleInRead, idleInWrite) = try RegressionFS.makePipe()
+      defer { _ = close(idleInRead) }
+      try await MCPStdioTests.checkCancellation {
+        // O_NONBLOCK proves NIO has begun bootstrap, not that registration is complete.
+        let flags = fcntl(idleInRead, F_GETFL, 0)
+        try #require(flags >= 0)
+        return flags & O_NONBLOCK != 0
+      } releasePeer: {
+        _ = close(idleInWrite)
+      } run: {
         try await MCPStdioSession.run(inputFD: idleInRead, outputFD: idleOutWrite) { line in
           await MCPServerBridge.handleLine(line, client: transport)
         }
       }
-      try await Task.sleep(for: .milliseconds(30))
-      idleTask.cancel()
-      _ = try? await idleTask.value
     }
 
     @Test("MCPStdioSession routes /dev/null and regular files through fallback without EPERM")
