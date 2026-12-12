@@ -17,18 +17,20 @@ struct LayerResidencyTests {
       .layerEnd(),
     ]
     let reused = planner.plan(instances: narrower.span, viewport: viewport)
-    #expect(reused.scopes[0].disposition.targetID == id)
-    #expect(planner.active[0]?.cacheKey == nil)
-    #expect(planner.active[0]?.bytes == 128 * 64 * 8)
+    let reusedID = try #require(reused.scopes[0].disposition.targetID)
+    #expect(reusedID == id)
+    let active = try #require(planner.active[0])
+    #expect(active.cacheKey == nil)
+    #expect(active.bytes == 128 * 64 * 8)
     _ = planner.plan(instances: Span<GPUInstance>(), viewport: viewport)
     #expect(planner.retainedBytes == 0)
     #expect(planner.spareBytes == 128 * 64 * 8)
-    #expect(planner.residentIDs == [id])
+    #expect(planner.residentIDs == Set<UInt64>([id]))
     planner.trimIdle()
     #expect(planner.residentIDs.isEmpty)
   }
 
-  @Test func transformedTransientExtentAndSpareBudget() {
+  @Test func transformedTransientExtentAndSpareBudget() throws {
     let viewport = SIMD2<Float>(128, 128)
     for scale in [Float(1), 2] {
       var planner = LayerPlanner(spareBudgetBytes: 64 * 64 * 8)
@@ -38,7 +40,8 @@ struct LayerResidencyTests {
           scale: SIMD2(repeating: scale)), .layerEnd(),
       ]
       _ = planner.plan(instances: scene.span, viewport: viewport)
-      #expect(planner.active[0]?.bytes == 128 * 128 * 8)
+      let active = try #require(planner.active[0])
+      #expect(active.bytes == 128 * 128 * 8)
       _ = planner.plan(instances: Span<GPUInstance>(), viewport: viewport)
       #expect(planner.residentIDs.isEmpty)
     }
